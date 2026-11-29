@@ -72,6 +72,9 @@ kernel() {
 	done
 	export ARCH=arm64 CROSS_COMPILE=$W/tc/aarch64-linux-android-4.9/bin/aarch64-linux-android-
 	export CROSS_COMPILE_ARM32=$W/tc/arm-linux-androideabi-4.9/bin/arm-linux-androideabi-
+	# the kernel's version string ("Linux version ... (user@host)", /proc/version, uname) would otherwise carry the
+	# build machine's user and host name into the published image (2026-11-29: a local build showed the PC's name)
+	export KBUILD_BUILD_USER=quest1 KBUILD_BUILD_HOST=quest1-steamos
 
 	rm -rf out && mkdir out
 	{ tr -d '\r' < "$P/recon/kernel.config"; tr -d '\r' < "$P/kernel/steamos.config"

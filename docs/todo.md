@@ -48,9 +48,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
     nothing found yet lets the headset ask for less (vrlink only gives the decoder a 1536x6144 bound).
   - The edges look painted ("oil painting", user, 2026-11-17): it was the PC lowering the quality while the decoder
     was slow (fixed, item 13); to judge again, then 2.19's new `sharpening` settings.
-  - The controllers' battery levels don't reach the PC through vrlink (user, 2026-11-17): find which property vrlink
-    forwards (`Prop_DeviceBatteryPercentage_Float`, `Prop_DeviceProvidesBatteryStatus_Bool` on our driver's
-    controllers?) and set it.
+  - The controllers' battery levels don't reach the PC through vrlink (user, 2026-11-17). 2026-11-29: vrlink reads
+    1026, 1010, 1011, 1027, 1053 and 1012 (`ProvidesBatteryStatus`, `IsWireless`, `IsCharging`, `CanPowerOff`,
+    `IgnoreMotionForStandby`, `BatteryPercentage`) for the HMD and the left and right controller roles, at the start,
+    at each role change and on a timer, and in a stream the PC's SteamVR had them (an OpenVR probe on the PC:
+    provides=1, 100 % on both controllers, 97 % and charging on the HMD). So the levels do reach it now: ask the user
+    where they looked (the PC's dashboard, its status window?). `IsWireless` is unknown on our controllers (the
+    Touch controllers are wireless): a candidate if a PC view shows batteries for wireless devices only.
   - Picture quality (user, 2026-11-16: "a bit pixelated/blurry", the PC's desktop view unreadable): the PC alone sizes
     the stream (docs/streaming.md "Picture quality"), and caps each view by its GPU's generation (this PC's Pascal:
     1024; Turing 1280, Ampere and later 1344; no setting lifts it). The bitrate is now 160 (`driver_vrlink/
