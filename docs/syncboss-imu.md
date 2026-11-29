@@ -68,3 +68,14 @@ Prerequisites on the native system:
   (`PROX_PS_*`); without this it stalls 4 × the fallback timeout on open.
 - Init options `{0,0,1,1}`: byte 3 disables telemetry. With telemetry on (the default), `syncboss_init`
   spins forever in libbase `WaitForProperty` (libtelemetry waits for Android's hwservicemanager).
+
+## "SPI transaction rejected by SyncBoss" / "Bad magic number 0xcacacaca" (2026-11-29: harmless)
+
+The kernel logs these two lines together, several times a minute. The driver's own counters
+(`/sys/bus/spi/devices/spi12.0/control/stats`) on a boot of 12.5 minutes: 248 bad magic numbers, 248 rejected
+transactions, 0 bad checksums, at one transaction a millisecond (`transaction_period_us` 1000): 0.03 % of ~750,000.
+They come mostly in the first three minutes (39, 64 and 42 a minute, while the MCU brings up the IMU and the
+controllers), then 3-16 a minute. The MCU answers a transaction it isn't ready for with a filler pattern (0xcacacaca)
+and the driver drops that one; the next comes a millisecond later. q1trackd had 5000/5000 valid head samples in each
+10 s window over the same time. Nothing to fix.
+

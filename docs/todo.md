@@ -235,8 +235,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
   (OVRRemoteService and co., stubbed by ovrstub) sleep them through the sensors HAL; the HAL's IControllerProvider
   has getManagementClient() (libsyncboss's syncboss_input_sleep/_wake write controller register 0x06: not pairing,
   not firmware). Next: find the management client's sleep call and make ovrstub or quest1-standby use it.
-- The kernel logs "SPI transaction rejected by SyncBoss" / "Bad magic number 0xcacacaca" several times a
-  minute: compare with Android, check whether IMU or controller data is lost.
 - Controllers, more tests (user, 2026-11-12): one woken up late (battery out and in while Meta's stack starts) must
   still connect (docs/tracking-6dof.md); after a real tracking loss the headset keeps its last position and the
   controllers come back.
