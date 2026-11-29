@@ -163,7 +163,9 @@ service all started. Left, fixed since (not run again yet):
   Frame starts its client with `-skipinitialbootstrap` (its preinstalled client has no install record either:
   `package/` holds only `beta`); `steam.service` now does too, so the first-boot setup (Wi-Fi, login) runs
   offline.
-- `quest1-vrsession` failed once with "HMD not found": probably the missing tracking; to look at again.
+- `quest1-vrsession` failed once with "HMD not found" (OpenVR 108: `vrcmd --waitforquit` started 8 s after SteamVR,
+  before the driver had a headset, most likely because of the tracking above) and, with `Restart=no`, never came
+  back. It now restarts on failure every 10 s (`vrcmd` exits non-zero when its init fails, 253 checked).
 
 Third run (user's note): Steam started offline, but on its login screen, without the Frame's first-boot setup
 (language, Wi-Fi, time zone). Steam shows that setup only on a "factory image", one with

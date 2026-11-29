@@ -222,7 +222,10 @@ User=steamos
 $ENV
 ExecStartPre=/bin/sleep 8
 ExecStart=/usr/local/bin/steamvr-q1 vrcmd --waitforquit
-Restart=no
+# vrcmd stops at once with "Hmd Not Found" (108) when the driver has no headset yet (Monado or the tracking not up:
+# the first outside install, 2026-11-21): try again; it ends with 0 when SteamVR quits, and stays stopped then
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=quest1-steamvr.service
