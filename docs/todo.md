@@ -68,7 +68,7 @@ unusable as it is), then the tracking, then the stability; the rest after.
     Read 2026-11-20 from the PC's CSVs and the code (not worn): the PC predicts 83 ms ahead (97 ms on the worn night
     of 11-17) and that matches when the frame is shown (Submit Illumination - Predicted Display: +0.7 ms mean, +-6 ms),
     so it is not a wrong latency figure: it is a constant-velocity guess over ~90 ms (~27 deg at 300 deg/s). Of the
-    83 ms: encode 7, network 4-5, decode 13, then ~26 ms between the decoded frame and vrlink taking it, and 29 ms from
+    83 ms: encode 7, network 4-5, decode 13, then ~26 ms between the decoded frame and vrlink taking it (7 ms with the panels on, 2026-11-29: see the latency entry), and 29 ms from
     vrlink's submit to the photons.
     2026-11-21: the shim gives vrlink a braking rate while the head slows down (`brake_rate`, docs/streaming.md
     "The head's rate brakes"): in the stream, on the user's recorded sharp turns, the frames past the head p99
@@ -108,7 +108,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
     item 16); match the next ones with the shim's log (`journalctl -b | grep "quest1_v4l2: vrlink: [0-9]"`).
   - GPU (user, 2026-11-16: a stable 72 fps with margin, for PCs that send views above 1024): vrcompositor takes
     8-15 ms of GPU a frame with the stream depending on the session, ~12 typically (kgsl trace: one batch a frame), so
-    there is no margin. Not the layer's inset blend (off: the same), not memory fragmentation (compaction before a
+    there is no margin. 2026-11-29 (panels on, stream, no dashboard): vrcompositor 91 % of the GPU, 14.3 ms a frame,
+    Monado's warp 2.7 ms: 63 fps. Per pass (`/tmp/quest1-gputime`, 15.4 ms in 44 passes, Monado's preemption lands
+    ~3 ms in one of them): per eye ~2.4 ms of layers into vrcompositor's 1500x1664 images (a 9792-vertex pass 1.1 ms
+    then 0.34, two 3456-vertex ones, a 144-vertex one 0.5 ms), then the distortion pass ~2 ms, which draws the stream
+    and those layers into Monado's buffer (scene mode can't drop it while streaming: quest1_scanout.c). Drawing the
+    stream first into Monado's buffer and the layers over it would only save the layers' read back (~0.8 ms an eye). Not the layer's inset blend (off: the same), not memory fragmentation (compaction before a
     restart: the same), not Steam's webhelper (idle then). Sessions with the PC's inset widened
     (`preferredFoveatedAngle` +16) ran at 55-57 fps, +8 at 62-66, 0 at 66-72: unexplained. Next: a per-pass GPU profile
     during a stream (`/tmp/quest1-gputime` is not used while streaming: the user's call). `enableSimplifiedShaders` (off; the
@@ -135,11 +140,15 @@ unusable as it is), then the tracking, then the stability; the rest after.
   rectangle, black (the grid) between it and the edges. The PC's compositor draws the stream's views (vrlink forwards
   no skybox): check whether a Quest 3 on the same PC shows it too, and whether the wide view lacks the skybox in a PC
   capture (`driver_vrlink` "Dump H265"); the headset can only place the views it gets.
-- Steam Link VR latency (docs/streaming.md item 15; PC logs `vrlink_aftm_*.csv`, 2026-11-17): ~91 ms from the PC's
-  pose to the headset's display, of which decode 15 ms and ~34 ms waiting on the headset between the decode and
-  vrlink taking the frame (the PC predicts for that display time). The PC's `driver_vrlink/maxVideoQueueLatencyUs`
-  (not set: its value goes to the headset in message 0x24) and its 10-bit stream (8-bit decodes ~4 ms faster) are PC
-  settings: ask the user before trying them.
+- Steam Link VR latency (docs/streaming.md item 15; PC logs `vrlink_aftm_*.csv`). Measured again 2026-11-29 with the
+  panels on (IGNORE_PROX, nobody wearing it; the PC's log pairs each "Decode Query" with the newest "Decode End"
+  before it): decode 12.3 ms, from the decoded frame to vrlink taking it 7.2 ms (1-14: the phase of a 72 Hz frame,
+  as expected), from there to the light 30.9 ms (p10-p90 28.4-31.8); the PC predicted 79 ms ahead. The ~26-34 ms
+  wait noted before came from sessions with the panels off (vrcompositor at 9 fps). The 30.9 ms is nearly all
+  fixed: ~11.5 ms for vrlink's submit and vrcompositor's frame before Monado's tick (vrcompositor at 12.7 ms of GPU
+  plus Monado's warp, see the GPU entry), then ~19.5 ms to the middle of the panel (latched at the next vsync, 13.75
+  ms of scan-out). Levers left: vrcompositor's GPU time, the decode (8-bit decodes faster), the PC side. The PC's
+  `driver_vrlink/maxVideoQueueLatencyUs` and its 10-bit stream are PC settings: ask the user before trying them.
 - Steam Link from a PC, 2D (docs/streaming.md, section 1): it works well (user, 2026-11-12); more performance is
   welcome: the kernel emulates atomic instructions for Steam's programs (`emulate_atomic` in the profiles), the
   Vulkan/OpenGL semaphore is refused (glFinish fallback).
