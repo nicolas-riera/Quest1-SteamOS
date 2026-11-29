@@ -218,6 +218,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
   First worn use (user, 2026-11-17 night): after SteamVR restarted, the whole room had moved again, so the anchors
   don't hold the room yet. q1trackd's `room state` lines of that boot are kept locally (not in the repo, see the
   Streaming lag entry): check whether anchors were placed and located at all, then what moved the room.
+  Read 2026-11-29: in the 312 `room state` lines of that night there was never more than one room anchor (1/1 from
+  22:46): placeAnchor gives back the anchor nearby instead of a new one, and the user stayed in one area. From 22:59
+  (the engine went from 2 submaps to 1 and back to 2) it was never located again (0/1, state 2), and the room's
+  correction C stayed the identity all night: the anchors did nothing when the room moved. Next: anchors spread on
+  purpose (placeAnchor at the head's position only gives one per area: look for an API that places one at a given
+  pose, or place them while the user walks the room), and find why a persisted anchor is not found after a submap
+  change (the engine's anchor events in /var/log/quest1-map.log).
 - Worn test of the map state (2026-11-16, docs/boundary.md "Map state and the room"): the chaperone must hide during
   relocalizing/lost/bad and come back in place; check that vrcompositor's chaperone follows the collisionBounds alpha
   setting live (not verified without the headset worn), the Meta-like UX (black/passthrough while relocalizing) if
