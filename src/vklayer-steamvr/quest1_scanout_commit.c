@@ -166,6 +166,7 @@ static void qs_commit(struct qd_swapchain *sc, uint32_t idx, uint64_t frame)
 	qs_snapshot(sc, idx);
 	qs_trace_arm();
 	qs_ts_frame();
+	qs_stream_flag(); // Monado keeps 72 fps with the panels off while streaming (quest1_scanout.c)
 	// debug: /tmp/quest1-nomonado makes the layer commit the frames itself (A/B of Monado's presentation)
 	bool nomonado = access("/tmp/quest1-nomonado", F_OK) == 0;
 	if (nomonado && sc->mon_sock >= 0) {

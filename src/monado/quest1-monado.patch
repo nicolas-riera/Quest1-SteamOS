@@ -249,10 +249,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..0dadf7f
+index 0000000..f1fba07
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4282 @@
+@@ -0,0 +1,4306 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -397,6 +397,12 @@ index 0000000..0dadf7f
 +#define PRIV_FLAGS_UBWC_ALIGNED 0x08000000
 +//! Frame period while the headset is not worn: apps keep running, slowly.
 +#define MDP_IDLE_PERIOD_NS (MDP_PERIOD_NS * 8)
++//! Refreshed every second by the compat layer in vrcompositor while Steam Link VR streams (quest1_scanout.c,
++//! qs_stream_flag). With the panels off (nobody wearing the headset) the vsync thread then wakes every period instead
++//! of every 100 ms, so vrcompositors frames are still acknowledged at 72 a second: at ~9 fps the PCs pacing, rate
++//! control and prediction followed that rate and had to catch up when the headset was put on (a strong tremble for
++//! a moment, user 2026-11-17). Not in standby (MDP_STANDBY): the headset is asleep then.
++#define MDP_STREAMING "/tmp/quest1-streaming"
 +
 +// SyncBoss powerstate messages (drivers/staging/oculus uapi syncboss.h)
 +#define SYNCBOSS_DRIVER_MESSAGE_POWERSTATE_MSG 2
@@ -3871,6 +3877,24 @@ index 0000000..0dadf7f
 +	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 +}
 +
++//! Steam Link VR streams and the headset is not asleep (MDP_STREAMING), checked twice a second.
++static bool
++streaming_unworn(void)
++{
++	static int64_t checked;
++	static bool on;
++	int64_t now = os_monotonic_get_ns();
++	if (now - checked < U_TIME_1S_IN_NS / 2) {
++		return on;
++	}
++	checked = now;
++	struct stat st;
++	struct timespec rt;
++	clock_gettime(CLOCK_REALTIME, &rt);
++	on = stat(MDP_STREAMING, &st) == 0 && rt.tv_sec - st.st_mtime <= 3 && access(MDP_STANDBY, F_OK) != 0;
++	return on;
++}
++
 +static void *
 +vsync_thread_func(void *ptr)
 +{
@@ -3904,7 +3928,7 @@ index 0000000..0dadf7f
 +		struct pollfd p[2 + 2 * DIRECT_COMMITS] = {{t->vsync_fd, POLLPRI | POLLERR, 0}, {t->prox_fd, POLLIN, 0}};
 +		int nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
 +		int64_t ts = 0;
-+		if (poll(p, 2 + nfences, 100) > 0 && p[0].revents != 0) {
++		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? 14 : 100) > 0 && p[0].revents != 0) {
 +			lseek(t->vsync_fd, 0, SEEK_SET);
 +			ssize_t n = read(t->vsync_fd, buf, sizeof(buf) - 1);
 +			buf[n > 0 ? n : 0] = '\0';

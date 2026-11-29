@@ -110,6 +110,24 @@ static bool qs_streaming(void)
 	return (t && now - t < 1000000000ull) || (alive && now - alive < 2500000000ull);
 }
 
+// Told to Monado while streaming (comp_window_mdp.c, MDP_STREAMING): the file's time is refreshed once a second. With
+// the panels off (nobody wearing the headset) Monado acknowledged frames ten times a second, so vrcompositor and vrlink
+// ran at ~9 fps and the PC paced, sized and predicted for that; it now keeps 72 while a stream runs.
+#define QS_STREAMING_FILE "/tmp/quest1-streaming"
+static void qs_stream_flag(void)
+{
+	static uint64_t last;
+	uint64_t now = now_ns();
+	if (now - last < 1000000000ull || !qs_streaming())
+		return;
+	last = now;
+	int fd = open(QS_STREAMING_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		futimens(fd, NULL);
+		close(fd);
+	}
+}
+
 static void qs_scene_size_path(char *out, size_t n)
 {
 	const char *home = getenv("HOME");

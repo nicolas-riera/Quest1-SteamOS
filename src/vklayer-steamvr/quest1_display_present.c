@@ -127,8 +127,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const Vk
 			// The headset is not worn (Monado made /tmp/quest1-panels-off: the panels are off, no frame is shown):
 			// vrcompositor is held here to about 9 frames a second, the rate Monado gives OpenXR apps then, instead
 			// of rendering 72 a second for nobody (half a core and the GPU's work, measured 2026-11-10).
+			// Not while Steam Link VR streams (2026-11-29): vrlink and the PC then followed ~9 fps and had to catch up
+			// when the headset was put on; Monado acknowledges 72 frames a second then too (qs_stream_flag).
 			static uint64_t idle_last; // one presenting thread
-			if (access("/tmp/quest1-panels-off", F_OK) == 0) {
+			if (access("/tmp/quest1-panels-off", F_OK) == 0 && !qs_streaming()) {
 				uint64_t n = now_ns();
 				if (n - idle_last < QD_IDLE_PERIOD_NS)
 					usleep((useconds_t)((QD_IDLE_PERIOD_NS - (n - idle_last)) / 1000));
