@@ -345,6 +345,41 @@ chmod 755 /usr/bin/steamos-polkit-helpers/steamos-update /usr/bin/steamos-polkit
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-update /usr/local/bin/steamos-update
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
 
+# The Frame's first-boot setup (OOBE). Steam shows it only on a "factory image": /etc/steamos-oobe-image exists
+# (libtier0's Plat_IsSteamOS3FactoryImage; install-image.sh creates it on a fresh image). On a factory image the
+# setup always runs and the login stays blocked, and at its end Steam writes "CompletedOOBEStage1" "1" to its
+# registry, then reboots: on the Frame the day-one update installs a normal image then, without the file. Here
+# nothing installs an image, so this removes the file once the setup is done: at boot before Steam, and at shutdown
+# after Steam (Before= reverses then). Checked on the development headset (2026-11-29, the setup driven through
+# Steam's DevTools, the reboot held back): controllers, language, time zone, network, update, then
+# "SetOOBEComplete", "CompletedOOBEStage1" written at once, "Restarting PC" (logind Reboot).
+cat > /usr/local/sbin/q1-oobe-done <<'EOF'
+#!/bin/sh
+# Quest 1 (holo-steam-session.sh): the Frame's first-boot setup is done, Steam leaves its factory-image mode
+F=/etc/steamos-oobe-image
+[ -e $F ] || exit 0
+if grep -Eqs '"CompletedOOBEStage1"[[:space:]]+"1"' /home/steamos/.steam/registry.vdf; then
+	rm -f $F && echo "q1-oobe-done: first-boot setup done, $F removed"
+fi
+exit 0
+EOF
+chmod 755 /usr/local/sbin/q1-oobe-done
+cat > /etc/systemd/system/q1-oobe-done.service <<'EOF'
+[Unit]
+Description=Leave the first-boot setup's factory-image mode once the setup is done
+Before=steam.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/q1-oobe-done
+ExecStop=/usr/local/sbin/q1-oobe-done
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl enable q1-oobe-done.service
+
 cat > /etc/systemd/system/steam.service <<'EOF'
 [Unit]
 Description=Steam client (arm64, Big Picture)

@@ -108,6 +108,11 @@ sh holo-monado.sh
 sh holo-audio.sh install
 systemctl enable holo-audio.service
 sh holo-steam-session.sh install
+# The Steam Frame's first-boot setup (controllers, language, time zone, Wi-Fi, update) at the first start: Steam shows
+# it only on a "factory image", one with this file (Plat_IsSteamOS3FactoryImage), as the Frame ships. Without it a
+# fresh install went straight to Steam's login, which can't work offline (second outside install, 2026-11-21).
+# q1-oobe-done (holo-steam-session.sh) removes it once the setup is done, as the Frame's day-one update does.
+[ -e /home/steamos/.steam/registry.vdf ] || touch /etc/steamos-oobe-image
 sh holo-frame-mode.sh install
 sh holo-passthrough.sh install
 sh holo-perf.sh

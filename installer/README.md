@@ -165,6 +165,19 @@ service all started. Left, fixed since (not run again yet):
   offline.
 - `quest1-vrsession` failed once with "HMD not found": probably the missing tracking; to look at again.
 
+Third run (user's note): Steam started offline, but on its login screen, without the Frame's first-boot setup
+(language, Wi-Fi, time zone). Steam shows that setup only on a "factory image", one with
+`/etc/steamos-oobe-image` (libtier0's `Plat_IsSteamOS3FactoryImage`), as the Frame ships; elsewhere a client with
+no account counts the setup as done. `install-image.sh` now creates the file on a fresh image, and
+`q1-oobe-done` (`holo-steam-session.sh`) removes it once Steam has written `"CompletedOOBEStage1" "1"` to its
+registry (at the setup's end, before the reboot Steam then asks for; on the Frame the day-one update removes it).
+Checked on the development headset (2026-11-29): with the file, Steam opened the Frame setup (controllers,
+language, time zone, network, update), wrote the key at its end and asked for the reboot (held back for the test);
+`q1-oobe-done` then removed the file, and the next start showed the setup's second part (the controllers page
+again, one click), then the login and the library (`"CompletedOOBE" "1"` written then).
+The language list showed boxes for Chinese, Japanese and Korean: `noto-fonts-cjk` is now in `device/packages.txt`
+(the Frame has it too).
+
 ## The app
 
 [`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its install

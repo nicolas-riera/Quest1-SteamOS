@@ -310,7 +310,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## Steam settings and Steam
 
-- Steam's first-run setup of the Frame: untested.
+- Steam's first-run setup of the Frame (installer/README.md, third run): runs on the development headset with the
+  factory-image file; to see on a fresh install: the Wi-Fi password typed on the VR keyboard, Steam's own update
+  during the setup, the reboot (a flashed install restarts into SteamOS), then the login.
 - SteamVR restarted alone (Steam kept running) breaks Steam's VR UI: steamwebhelper's GPU process takes GPU page faults when
   vrcompositor stops (2026-11-11 17:50 and 17:51, two restarts) and the dashboard then shows its lower half empty and loses
   its bottom bar (restarting Steam brought it back, user). SteamVR alone should restart cleanly.
@@ -403,7 +405,7 @@ unusable as it is), then the tracking, then the stability; the rest after.
     default, `libxcomposite` in the build deps). A second run got Monado, SteamVR and Steam up; then q1trackd
     (libm), q1handsd (VrDriver.apk) and Steam offline (`-skipinitialbootstrap`) were fixed: installer/README.md,
     "To check on the headset". To see on a fresh install: tracking, controllers, the Frame setup connecting the
-    Wi-Fi with no network at first, Steam's login, quest1-vrsession's "HMD not found". On the development headset:
+    Wi-Fi with no network at first (the factory-image file, 2026-11-29), Steam's login, quest1-vrsession's "HMD not found". On the development headset:
     `-skipinitialbootstrap` changes nothing visible (the client still updates itself).
   - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json) is not published yet:
     build `tools/build-native.sh` and `tools/build-boot.sh` and push it, or the installer's default path fails.
