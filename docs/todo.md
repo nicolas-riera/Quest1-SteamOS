@@ -317,9 +317,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Steam's first-run setup of the Frame (installer/README.md, third run): runs on the development headset with the
   factory-image file; to see on a fresh install: the Wi-Fi password typed on the VR keyboard, Steam's own update
   during the setup, the reboot (a flashed install restarts into SteamOS), then the login.
-- SteamVR restarted alone (Steam kept running) breaks Steam's VR UI: steamwebhelper's GPU process takes GPU page faults when
-  vrcompositor stops (2026-11-11 17:50 and 17:51, two restarts) and the dashboard then shows its lower half empty and loses
-  its bottom bar (restarting Steam brought it back, user). SteamVR alone should restart cleanly.
 - Frame mode (docs/frame-mode.md, 2026-11-16: device type 5001): the user to check that the library shows the Frame's
   compatibility ratings and that nothing else in Steam broke (its settings' System and update pages, the startup
   movie).

@@ -229,3 +229,11 @@ fd was opened on, and a lookup that hits checks them with `fstat`; a stale entry
 ("fd 68 is no longer the decoder (closed behind the shim): forgotten", seen in steamwebhelper.log right after the fix).
 No cost when no encoder or decoder is tracked.
 
+## SteamVR restarted alone (no longer breaks Steam's VR UI, 2026-11-29)
+
+On 2026-11-11 a SteamVR restart with Steam kept running left the dashboard with its lower half empty and no bottom
+bar (steamwebhelper's GPU process took GPU page faults as vrcompositor stopped; restarting Steam fixed it). Checked
+again 2026-11-29 (`quest1-frame restart` through the lock, Steam left running): the new vrcompositor came up at
+71.7 fps and a snapshot of the dashboard panel (`snapcrop.py`) showed the whole library with its bottom bar, as
+before the restart; no GPU page fault at the restart (that boot's only ones were steamwebhelper's at Steam's start,
+132 s after boot).
