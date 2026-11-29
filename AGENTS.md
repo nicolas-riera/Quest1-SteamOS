@@ -183,7 +183,8 @@ whole sequence on their Quest 1 (2026-11-21): it booted, but the VR side did not
 development image had only by hand (fixed since, not yet run again: [installer/README.md](installer/README.md),
 "To check on the headset"). So a change that works on the development headset can still fail on a fresh image:
 anything it needs at the root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script. The
-`prebuilt` branch the installer downloads from is not published yet.
+`prebuilt` branch the installer downloads from was first built on 2026-11-29 (`tools/publish-prebuilt.sh`, see
+installer/README.md); it is pushed by hand.
 
 ## 6. Verifying a change
 

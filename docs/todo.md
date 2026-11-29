@@ -431,8 +431,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
     "To check on the headset". To see on a fresh install: tracking, controllers, the Frame setup connecting the
     Wi-Fi with no network at first (the factory-image file, 2026-11-29), Steam's login, quest1-vrsession's "HMD not found". (`-skipinitialbootstrap` on the development headset,
     2026-11-29: Steam starts as before and its background loop still checks Valve's CDN for client updates.)
-  - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json) is not published yet:
-    build `tools/build-native.sh` and `tools/build-boot.sh` and push it, or the installer's default path fails.
+  - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json): built and committed
+    locally on 2026-11-29 (tools/publish-prebuilt.sh), to be pushed by the user (`git push --force <remote>
+    prebuilt`); until then the installer's default path fails. Then: a whole install from the defaults.
 - While the headset's install system (the small Linux that builds the image on the headset) is building, the
   power LED blinks white <-> purple.
 - Dual boot with a boot selector in the headset (very low priority).

@@ -130,7 +130,12 @@ The user must not reinstall for each improvement. The system is split so that ea
   **0.0.1**.
 - The boot and installer images and our binaries are on the `prebuilt` branch (one commit, replaced by each
   build, so the history does not grow with binaries), which the app downloads. There is no CI (removed
-  2026-11-11): they are built locally and pushed there by hand.
+  2026-11-11): they are built locally and pushed there by hand: `tools/build-boot.sh` (kernel, image, installer),
+  `tools/build-native.sh` in a Holo aarch64 root (WSL: a chroot of `system.rootfs.zst` through qemu-user, ~1 h on 16
+  cores), then `tools/publish-prebuilt.sh <dir with the three files>` makes the branch's single commit with its
+  `manifest.json`, and `git push --force <remote> prebuilt` publishes it. First made 2026-11-29 (native 5.8 MB,
+  boot 22 MB, installer 36 MB; the fresh boot image checked on the development headset, no host or user name
+  left in any of the three).
 
 ## To check on the headset
 
