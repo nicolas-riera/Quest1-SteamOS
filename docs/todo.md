@@ -241,10 +241,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Sometimes, as the headset is put on, the floor's direction seems uncertain and is seen to adjust (user,
   2026-11-12; not remembered from Meta's OS). To investigate: gravity/orientation at the first poses after wake,
   and whether the room's floor comes from the relocalization above.
-- When Meta's tracking service is not running (stopped, restarting, not up yet), show the dark blue screen in the
-  headset, as Meta's OS does, instead of the VR scene (user, 2026-11-17: otherwise the whole VR world spins in every
-  direction and it is almost nauseating). Hook it on q1trackd's state (no fresh poses from the service) in Monado or
-  the driver, and fade back to the scene once poses come back.
+- Dark blue while Meta's tracking is stopped (done 2026-11-21, docs/tracking-6dof.md): to see worn, the colour
+  against Meta's own, and whether a fade back to the scene is wanted (it comes back at once today).
 
 ## Display
 
@@ -315,8 +313,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
 ## Steam settings and Steam
 
 - Steam's first-run setup of the Frame (installer/README.md, third run): runs on the development headset with the
-  factory-image file; to see on a fresh install: the Wi-Fi password typed on the VR keyboard, Steam's own update
-  during the setup, the reboot (a flashed install restarts into SteamOS), then the login.
+  factory-image file; to see on a fresh install: Steam's own update during the setup, the reboot (a flashed install
+  restarts into SteamOS), then the login. (The Wi-Fi password: in Steam's Internet settings, Connect on a protected
+  network opens "Enter password for ..." with the field focused and SteamVR's keyboard shown, 2026-11-29.)
 - Frame mode (docs/frame-mode.md, 2026-11-16: device type 5001): the user to check that the library shows the Frame's
   compatibility ratings and that nothing else in Steam broke (its settings' System and update pages, the startup
   movie).
