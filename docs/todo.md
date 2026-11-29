@@ -341,6 +341,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   it came back in Android). The memory log on `/userdata` stops in the middle of the shutdown with nothing wrong in
   it. To check: whether the kernel's power-off takes the modem down (Linux cannot stop it, and a stop hangs the SoC,
   docs: `device/holo-android-modem.sh`), which would leave a hang then the watchdog's reboot into Android.
+  2026-11-29: the reboot path is clean. Captured to the PC to its very end (a /dev/kmsg reader spared by
+  systemd-shutdown through an argv[0] starting with "@", writing each line to the USB serial console, COM6 on the PC):
+  logind Reboot as Steam calls it, units stopped, SIGTERM/SIGKILL, unmounts, loops, then the restart; Android was up
+  29 s after the call. A power-off differs only in the kernel's last call. Most likely explanation: the headset was
+  on USB, and a Qualcomm device powered off with a charger starts again in charger mode (`androidboot.mode=charger`);
+  booted with `fastboot boot`, that is Android's boot image, screen off: it looks like a crash, and holding power
+  starts Android. To check with the user there (it stays off or in charger mode): Steam's shut down unplugged (should
+  power off), then plugged (charger mode); see "Charging while off".
 - Charging while off (user, 2026-11-16): plugged in while off, the headset boots into a charging-only mode (the
   bootloader starts the boot image in charger mode: `androidboot.mode=charger` on the command line, Meta's OS then
   shows its battery screen and charges). Once SteamOS is flashed, that boot would start the whole of SteamOS. The
