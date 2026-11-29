@@ -30,8 +30,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
   (2026-11-16, after the CPU split, device/holo-cpuset.sh) it runs at ~71 fps with the dashboard open or not: check worn.
   - Putting the headset on: a strong tremble for a moment before the stream settles (user, 2026-11-17): the change
-    from 9 fps (panels off) to 72, the PC's rate control and prediction catching up. Measure it (stepsnap while
-    Monado switches the panels on) and find which side lags.
+    from 9 fps (panels off) to 72, the PC's rate control and prediction catching up. 2026-11-29 (e17c0f1): while a
+    stream runs the headset keeps 72 fps with the panels off. To judge worn: put-on during a stream; and to check
+    that it goes back to 9 fps once vrlink has exited.
   - The PC's chroma key (SteamVR beta, Camera settings, "Key Content": games draw a key colour where the room view
     should show): the headset shows the key colour (green). 2.19's vrcompositor keys only in its simplified shader
     for YUV ("spatial encoding 2") input, `distort_ps_achromatic_se2_ck`, and logs "Chroma key (virtual) room view
