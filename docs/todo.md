@@ -228,11 +228,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
     q1anchord stay in `rest`); still to do: validate after a reboot and worn ("Bad map tracking" a minute), then test the
     playspace over several sessions and reboots.
   - The playspace drawn at 21:40 was drawn while the tracking was failing (the frame may have slid under it).
-- Meta's tracking runs from boot, worn or not (trackingservice IOTcam ~50 % of a core, CtrllrCam ~11 %,
-  2026-11-08). Do as Meta's OS (user, 2026-11-09): after power-on, tracking stays off until the headset is worn the
-  first time; from then on it stays on, even when the headset is taken off. It stops only when the headset goes to
-  sleep (standby), and after waking it starts again only once the headset is worn. Check that the map and the
-  controllers come back fine after each start.
+- Meta's tracking in standby (user, 2026-11-29: running all the time is fine, it only has to stop in standby).
+  Steam's sleep (quest1-standby, ovrstub's SLEEP) stops the cameras: trackingservice 137 % of a core -> 46 %, back to
+  152 % and valid head samples after the wake (measured 2026-11-29, 20 s and 35 s standbys). What keeps running is
+  the controllers: CtrlTracking 31 %, IOTmotion 19 %, and they stay connected (user). On Android the Java services
+  (OVRRemoteService and co., stubbed by ovrstub) sleep them through the sensors HAL; the HAL's IControllerProvider
+  has getManagementClient() (libsyncboss's syncboss_input_sleep/_wake write controller register 0x06: not pairing,
+  not firmware). Next: find the management client's sleep call and make ovrstub or quest1-standby use it.
 - The kernel logs "SPI transaction rejected by SyncBoss" / "Bad magic number 0xcacacaca" several times a
   minute: compare with Android, check whether IMU or controller data is lost.
 - Controllers, more tests (user, 2026-11-12): one woken up late (battery out and in while Meta's stack starts) must
