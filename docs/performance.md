@@ -3,6 +3,41 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-01: memory (the stack froze during a stream with the dashboard and Chromium open)
+
+The user streamed (Steam Link VR), used the dashboard and opened Chromium; the stream lagged hard several times, then
+the whole stack froze (ping fine, SSH's banner timing out). The kernel log of that boot (Android's bugreport, LAST
+KMSG) has q1-hangwatch's D-state lines for nearly everything (Steam's and SteamVR's watchdogs, our daemons) in
+`bt_get` (waiting for a free block request) and `wait_on_page_bit_killable` (waiting for a page to come back from
+storage); no OOM, no panic. Five minutes before: 313 MB available, ~1.2 GB swapped (zram 3 GB at priority 100, then
+the 4 GB swap file on `/userdata`), swappiness 100, nothing that kills anything under pressure: swapping to storage
+until everything stalls.
+
+Breakdown on a fresh boot, SteamVR and Steam idle (`/root/membreak.sh`-style: meminfo, ION clients, KGSL, PSS from
+smaps): anonymous memory 1.42 GB, page cache 0.75 GB (shmem 0.27), ION 0.48 GB, KGSL 0.55 GB, slab 0.12 GB. By process
+(PSS): Steam's UI renderer 0.51-0.54 GB, Steam's browser process 0.34, its GPU process 0.17, `steam` 0.18, vrcompositor
+0.17, the vrwebhelpers 0.23, Meta's tracking 0.07.
+
+### Steam's UI renderer kept ~250 MB of freed heap (src/memtrim)
+
+Steam's renderer (steamwebhelper, the gamepadui pages) had 237 MB in glibc's main heap (`[heap]` in smaps) five
+minutes after a start. One `malloc_trim(0)` in it (gdb, as a test) took it from 534 to 280 MB, and MemAvailable from
+565 to 835 MB. The UI kept working (CDP evaluations, the pages there). That memory was free chunks spread over the
+heap, which free() never returns (it only trims the top). A Chromium memory pressure signal
+(`Memory.simulatePressureNotification` critical plus a GC, through CDP) gave back 9 MB, and a fixed mmap threshold
+(`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072`) changed nothing. The same trim in the other big processes gave
+0-12 MB (Steam's browser and GPU processes, `steam`, vrserver, the vrwebhelpers, vrdashboard, q1apps, Monado).
+
+`libquest1_memtrim.so` (src/memtrim, preloaded by steam-q1, first in the list) wraps `pthread_create`. In a process
+forked by a steamwebhelper zygote (Chromium's renderers; the zygotes stay single-threaded), the first thread it makes
+also starts a trim thread. Every 15 s that thread calls `malloc_trim(0)` when the process grew by 32 MB since the last
+trim and glibc holds at least 32 MB free. A first version that trimmed whenever glibc held 32 MB free ran every 15 s:
+glibc still counts the chunks as free after their pages are given back. Each trim held the arena lock 3-19 ms.
+
+Measured after a Steam restart: the first trim, 15 s in, took the renderer from 573 to 355 MB resident (34 ms). The
+next one, after it grew 55 MB, freed 2 MB in 1.5 ms. Then none until it grows again. Five minutes after the start the
+renderer has 298-304 MB of PSS (537-539 without). Trims are logged to Steam's `logs/steamwebhelper.log`.
+
 ## 2026-11-30: LSE atomics traps at half the cost (one user access window)
 
 With the headset idle (panels off, SteamVR, Steam and the dashboard up), the kernel still emulated ~104,000 LSE

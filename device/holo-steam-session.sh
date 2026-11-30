@@ -14,12 +14,13 @@
 # downstream msm_vidc driver takes (src/v4l2shim, docs/streaming.md). The same library has the decoder
 # (q1-hwdec <program> preloads it).
 # Usage (on the headset): [VKSRC=<src/vklayer-steamvr copy>] [V4L2SRC=<src/v4l2shim copy>] [RPSRC=<src/rpspectator copy>]
-#   [SCSRC=<src/q1screencast copy>] holo-steam-session.sh install
+#   [MTSRC=<src/memtrim copy>] [SCSRC=<src/q1screencast copy>] holo-steam-session.sh install
 #   VKSRC: build and install the Vulkan shim + dlopen redirect into /usr/local/lib/quest1-vk-steam
 #   V4L2SRC: build and install /usr/local/lib/libquest1_v4l2.so (the image has it from tools/build-native.sh;
 #            the copy needs src/vklayer-steamvr/quest1_views.h and src/steamvr-quest1/quest1_hmd_pose.h next to it,
 #            as in the repo)
 #   RPSRC: build and install /usr/local/lib/libquest1_rpspectator.so (src/rpspectator; same)
+#   MTSRC: build and install /usr/local/lib/libquest1_memtrim.so (src/memtrim; same)
 #   SCSRC: build and install /usr/local/bin/q1screencast (src/q1screencast; same)
 set -e
 
@@ -67,6 +68,10 @@ fi
 # Steam's VR stream gets Monado's spectator frames instead of vrclient's OpenGL path that crashed it (src/rpspectator)
 [ -f /usr/local/lib/libquest1_rpspectator.so ] &&
 	export LD_PRELOAD=/usr/local/lib/libquest1_rpspectator.so${LD_PRELOAD:+:$LD_PRELOAD}
+# Steam's UI renderers give the heap they freed back to the system (src/memtrim: ~250 MB five minutes after a start);
+# first in the list, so its pthread_create wrapper comes before the others'
+[ -f /usr/local/lib/libquest1_memtrim.so ] &&
+	export LD_PRELOAD=/usr/local/lib/libquest1_memtrim.so${LD_PRELOAD:+:$LD_PRELOAD}
 # exit status 42 = "restart me" (after a self-update), as steam.sh handles it
 while :; do
 	$S/steamrtarm64/steam "$@"
@@ -188,6 +193,11 @@ fi
 if [ -n "$RPSRC" ]; then
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_rpspectator.so \
 		"$RPSRC/quest1_rpspectator.c" "$RPSRC/quest1_overlayview.c" -ldl -lpthread
+fi
+if [ -n "$MTSRC" ]; then
+	gcc -std=gnu11 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_memtrim.so.new \
+		"$MTSRC/quest1_memtrim.c" -ldl -lpthread
+	mv /usr/local/lib/libquest1_memtrim.so.new /usr/local/lib/libquest1_memtrim.so
 fi
 if [ -n "$SCSRC" ]; then
 	gcc -std=gnu11 -O3 -Wall -o /usr/local/bin/q1screencast "$SCSRC/q1screencast.c" \
