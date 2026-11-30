@@ -83,6 +83,12 @@ at 13.6 ms a frame as before, one late commit at the moment the panels come on, 
 crash. Meta's tracking stays the big idle cost (trackingservice 70-110 % of a core worn or not: docs/todo.md,
 "tracking stays off until the headset is worn").
 
+2026-11-30: after a boot with nobody wearing the headset it still rendered 72 frames a second (71.7 fps, 2 min after
+boot): the boot animation (q1splash) blanks the panels itself when SteamVR shows nothing in time, so Monado found
+them already off and never made `/tmp/quest1-panels-off` (it did only on a change from on to off). Monado now makes
+the file whenever it finds the panels off; removing the file by hand with the headset on the table, it was back
+within a second and vrcompositor at 9.0 fps. The boot itself is to see at the next one.
+
 Also: the dashboard watcher (`vrdashboard-run`) ran two `pgrep` every 5 s (50 ms of CPU each with 600 tasks); it
 now looks the two processes up again only when the one it found is gone.
 

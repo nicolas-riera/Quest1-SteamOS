@@ -252,7 +252,7 @@ new file mode 100644
 index 0000000..f1fba07
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4306 @@
+@@ -0,0 +1,4315 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -1163,6 +1163,15 @@ index 0000000..f1fba07
 +		take_splash_locked(t, false);
 +	}
 +	if (on == t->unblanked) {
++		// Off already, never lit by us: q1splash blanks the panels itself when SteamVR shows nothing in time (a boot
++		// with nobody wearing the headset). MDP_PANELS_OFF was then never made, and vrcompositor's layer rendered 72
++		// frames a second for nobody until the first put-on (2026-11-30).
++		if (!on && access(MDP_PANELS_OFF, F_OK) != 0) {
++			int flag = open(MDP_PANELS_OFF, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++			if (flag >= 0) {
++				close(flag);
++			}
++		}
 +		return;
 +	}
 +	int gov = open("/sys/class/kgsl/kgsl-3d0/devfreq/governor", O_WRONLY | O_CLOEXEC);
