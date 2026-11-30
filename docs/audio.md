@@ -455,3 +455,9 @@ user's PipeWire from `/proc` over 8 s: 40-41 % of a core in stereo, 30.3-30.8 % 
 recording, PipeWire stays at ~2 %. vrlink opens the microphone whenever the PC records "Steam Link Microphone"
 (docs/streaming.md), so this applies during those streams. Not judged by ear: the
 signal is the same (the second channel was a copy), so the echo removal should be unchanged.
+
+Restarting the user's PipeWire for that test left Steam silent (user, the same evening). Steam's sounds come from
+its browser's audio service (a `steamwebhelper --utility-sub-type=audio.mojom.AudioService`), and Chromium's
+PulseAudio backend does not reconnect once its server goes away: that process was no longer among `pactl list
+clients`, while vrserver, vrcompositor and the vrwebhelpers had reconnected. `systemctl restart steam` brought it
+back. **After restarting PipeWire, restart Steam too.**
