@@ -226,8 +226,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Performance (docs/performance.md): GPU-bound, ~12.4 of 13.9 ms a frame. Levers left, all visible, so the user
   decides: achromatic distortion (vrcompositor's distortion pass is ~2 ms per eye), a lighter environment than Aurora
   (~4 ms; passthrough itself is cheaper), simpler controller models (~2 ms), the 4x MSAA of the dashboard layer.
-  Also: the LSE emulation kernel (`build/perf/boot-native-holo-lse.img`, built 2026-11-08) to boot and measure (the
-  running kernel traps ~150,000 LSE atomics a second with SteamVR up, 2026-11-16: ~12-24 % of a core; needs USB);
+  Also: the LSE atomics Valve's binaries trap on (~100,000 a second idle, 0.22 of a core since 2026-11-30's single
+  window, docs/performance.md): what is left is the exception itself and software PAN's TTBR0 switches;
   Meta's tracking threads starving when worn (Android pins syncboss to CPUs 0-3); memory (~500 MB available after
   boot; kswapd and loop0 busy while Steam is used).
 - Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): its artifacts are

@@ -3,6 +3,35 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-11-30: LSE atomics traps at half the cost (one user access window)
+
+With the headset idle (panels off, SteamVR, Steam and the dashboard up), the kernel still emulated ~104,000 LSE
+atomics a second (`/sys/module/lse_emul/parameters/count`), and `perf record -a` put 0.33-0.38 of a core in the trap
+path. vrserver's main thread spent 64 % of its time there. The instructions are Valve's: in vrserver, a `casal` to
+lock and a `swpal` to unlock a process-shared robust mutex (the two sites take half of its traps). In vrclient.so
+(our q1apps, every OpenVR client), `ldaddal` +1/-1 on `std::shared_ptr` counts in its protobuf IPC: ~600 traps per
+`PollNextEvent` round. They cannot be avoided without patching their binaries.
+
+Where a trap's time went (perf at 20 kHz on a micro-benchmark pinned to a big core, `ldaddal` in a loop): ~55 %
+right after six `isb`s. This kernel has software PAN (`ARM64_SW_TTBR0_PAN`: the Kryo 280 has no hardware PAN), so
+each user access window writes TTBR0 twice, each time with an `isb`. A trap opened three windows: `call_undef_hook`'s
+`get_user` of the instruction, `user_load` of the value, then the exclusive loop. Now `call_undef_hook` calls
+`lse_emul_fast` first, which does all three in one window. The helpers are plain asm with exception table entries,
+and a fault is signalled once the window is closed (kernel/lse_emul.c, kernel/lse-fast-undef.patch).
+
+Measured with `kpti=0` on both sides, big core:
+
+| | before | after |
+| --- | --- | --- |
+| `ldaddal` (one trap) | ~700 ns | ~380 ns |
+| `casal` + `swpal` (a lock and an unlock) | ~1230 ns | ~720 ns |
+| trap path, whole system idle | 0.38 of a core | 0.22 |
+
+Checked: a test of every LD<op>/ST<op>/SWP (A/R variants), CAS (A/L variants) and LDAPR at the four sizes, plus CASP,
+against a C reference with random values (1.2 million checks, 0 failures). Also: SIGSEGV on an unmapped address and
+SIGBUS on an unaligned one, both delivered and survived; 4 threads × 200k `ldaddal` on one word; 4 threads under a
+`casal`/`swpal` lock. Steam, SteamVR and the dashboard ran normally on that kernel.
+
 ## 2026-11-20: the passthrough's depth ran with no roomview shown (25-30 % of a core)
 
 A thread in vrserver took 25-30 % of a core for the whole SteamVR session, on CPUs 4-7 (per-thread CPU from
@@ -518,7 +547,7 @@ lists what is left to do).
   vrcompositor ~29k, steamwebhelper ~24k), 0.8 us each on a big core and 1.6 us on a little one,
   against ~20 ns native: ~10-15 % of one core. Make the emulation itself faster (trap path, hook
   lookup, decode). Not binary rewriting: patched Valve binaries break with Steam updates and
-  can't be shipped (user, 2026-11-03).
+  can't be shipped (user, 2026-11-03). (2026-11-30: one user access window per trap, see the top of this page.)
 - The kernel logs "SPI transaction rejected by SyncBoss" / "Bad magic number 0xcacacaca" several
   times a minute (2026-11-03): check against Android, and whether IMU or controller data is lost.
 - Lens distortion in Monado's warp (`/etc/quest1-warp-lens` = 1, off by default): vrcompositor hands
