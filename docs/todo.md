@@ -25,6 +25,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
   allocate less at once.
 - Microphone latency in Steam Link VR (~500 ms felt, user 2026-11-17, still there at the end of the night): the headset's capture holds ~20-40 ms; measure
   vrlink's path (its audio jitter buffer is 50 ms on the headset; the PC's side unknown).
+  2026-11-30, in a stream: the graph runs at 960 (20 ms) from the microphone through the echo canceller to vrlink
+  (`Valve VRLink Microphone Input`, mono s16). vrlink's `CAudioJitterBuffer` is made with a 50 ms target and a 24000
+  sample (500 ms) maximum: if the PC's receiving side has the same and the headset's clock runs faster than the PC's,
+  it would fill to that maximum, the ~500 ms felt. To measure end to end (a known signal linked into vrlink's input
+  with `pw-link`, recorded from the PC's "Steam Link Microphone"), but that day the PC's Steam Streaming audio
+  endpoints were not present ("Unknown" in Windows, vrlink: "Failed to find Steam Streaming Audio Devices" twice a
+  second; on 2026-11-17 it found them): the user to check the PC's sound devices first.
 - Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
   sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
@@ -115,7 +122,11 @@ unusable as it is), then the tracking, then the stability; the rest after.
     then 0.34, two 3456-vertex ones, a 144-vertex one 0.5 ms), then the distortion pass ~2 ms, which draws the stream
     and those layers into Monado's buffer (scene mode can't drop it while streaming: quest1_scanout.c). Drawing the
     stream first into Monado's buffer and the layers over it would only save the layers' read back (~0.8 ms an eye). Not the layer's inset blend (off: the same), not memory fragmentation (compaction before a
-    restart: the same), not Steam's webhelper (idle then). Sessions with the PC's inset widened
+    restart: the same), not Steam's webhelper (idle then). 2026-11-30, same bench (62 fps): the per-eye scene passes
+    are the headset's own controller model (9792 vertices, 1.5-1.9 ms for the eye it lies in front of on the table)
+    and the dashboard the PC shows at each session start (InitialOverlayToAutoShow), then the distortion pass 1.9-2.0
+    ms an eye: on the table the bench measures the controller and the dashboard more than the stream; measure worn,
+    dashboard closed, before cutting anything. Sessions with the PC's inset widened
     (`preferredFoveatedAngle` +16) ran at 55-57 fps, +8 at 62-66, 0 at 66-72: unexplained. Next: a per-pass GPU profile
     during a stream (`/tmp/quest1-gputime` is not used while streaming: the user's call). `enableSimplifiedShaders` (off; the
     shader choice needs it, docs/streaming.md "The distortion shader") saves 2.2 ms, but the stream's colours come out
