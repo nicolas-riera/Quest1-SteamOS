@@ -95,6 +95,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
     2026-11-20 (docs/streaming.md "Decoding: every frame DecodeSlow"): in those logs the delay hits a flat ~1 s
     (a full receive queue) in episodes of ~6 s, with the decoder late on every frame; the decoder's path is now
     ~6 ms shorter and steady (13.0 ms, p90 13.9). To judge worn: whether the lags still come.
+    2026-11-30 (docs/streaming.md "Stalls of 1-3 s worn"): caught worn in a Wi-Fi-only session: the Wi-Fi's
+    interrupts were on CPU 0, where tracking's realtime threads starve its receive work; moved to CPU 7. To judge
+    worn: a long session (Beat Saber's menu, 30+ min), stalls counted with the PC's "Bad link event: d=" over 300 ms.
     Logs of the night 2026-11-17 saved outside the repo (they hold connection IDs): `../vrlink-logs-2026-11-17/`
     (`pc/`: driver_vrlink, vrserver, vrcompositor, vrmonitor and 10 `vrlink_aftm_*.csv`; `headset/vlk/`: shim
     journal, vrlink, vrclient_vrlink, vrserver, vrcompositor, layer logs, meminfo; `headset/vlk2/`: Steam's
@@ -175,6 +178,17 @@ unusable as it is), then the tracking, then the stability; the rest after.
   and overlays, so everything on the hardware path and no CPU copy of the frames.
 
 ## Then: tracking, stability and the rest found by the user (2026-11-16 evening)
+
+- Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
+  restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's
+  `SBEventHandler` (FIFO 51) takes 1-670 ms on an IMU packet ("Long processing time detected for streaming packet
+  type 143"), the kernel's SyncBoss FIFO fills ("miscfifo syncboss_stream0 ... is full"), IMU samples are lost, and
+  the tracker drops into a big search; two of them (456 and 672 ms) froze the head for good ("Meta tracking
+  stopped" in Monado). Every 5-15 s while worn (96 from 20:30 to 20:40), none on the table, none in the worn logs of
+  2026-11-17: new since. Not the starvation of normal threads on CPUs 0-3 (FIFO 47 spinners on all four for 3 s: no
+  overrun, the thread waited in poll). The Wi-Fi's interrupts left CPU 0 the same evening (docs/streaming.md
+  "Stalls of 1-3 s worn"): see whether these stop with it. `/root/imucatch.sh` (headset only, not kept) logs the HAL's
+  and trackingservice's threads that are not asleep at each overrun, to `/userdata/q1-longrun/imu`.
 
 - Storage (development headset): the development leftovers are deleted (user's go, 2026-11-17: `.debug`, the old
   monado-service and library copies, `tmp`, `stream-crash-*`, old audio logs, the package cache): 5.8 GB free of the

@@ -22,6 +22,15 @@
 # busy cores) and q1anchord (a poll loop). Monado stays in `rest` with its RT threads (vsync 98, compositor 51-53).
 # android-* units must not set CPUAffinity=0-3 any more: from inside `rest` that mask is empty and the start fails.
 # Instead they run `q1-cpuset quick` as ExecStartPost, which moves the new unit's tasks to `tracking`.
+#
+# Interrupts: every device interrupt lands on CPU 0 by default (affinity 0-7, the GIC delivers to the first CPU), so
+# the Wi-Fi's too, and with it the receive path of the Steam Link VR stream: its softirq work, once it runs long, goes
+# to ksoftirqd/0, a normal thread that tracking's realtime threads (IOTcam, controllers) starve (RT_RUNTIME_SHARE lets
+# them borrow the other CPUs' runtime too). Worn, with the controllers tracked, the stream stopped for 1.4-3 s at a
+# time, every few minutes, the PC reporting "Bad link event"s; a 3 s FIFO 45 spinner on CPU 0 cut what wlan0 received
+# from ~8,300 to 1,500-4,800 packets per 0.5 s, and ksoftirqd/0 waited +780 ms (2026-11-30). With the Wi-Fi's
+# interrupts on CPU 7: the same spinner, 7,900-8,700, no missing picture. IRQS: name prefix -> CPU, applied at each
+# pass (the Wi-Fi's are registered only when the modem's firmware is up, after `setup`).
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -33,6 +42,8 @@ M = "/run/q1cpuset"
 SETS = {"tracking": "0-3", "rest": "4-7"}
 # android-* units that belong in `rest` (see holo-cpuset.sh)
 REST_UNITS = ("android-q1trackd.service", "android-q1anchord.service", "android-q1anchord-restore.service")
+# interrupts kept off the tracking CPUs (see holo-cpuset.sh): name prefix in /proc/interrupts -> CPU
+IRQS = {"WLAN_CE_": "7"}
 
 
 def mount():
@@ -97,8 +108,29 @@ def move(pid, want):
     return n
 
 
+def irqs():
+    try:
+        lines = open("/proc/interrupts").read().splitlines()[1:]
+    except OSError:
+        return
+    for line in lines:
+        f = line.split()
+        if not f or not f[0].endswith(":") or not f[0][:-1].isdigit():
+            continue
+        cpu = next((c for p, c in IRQS.items() if f[-1].startswith(p)), None)
+        if cpu is None:
+            continue
+        a = "/proc/irq/%s/smp_affinity_list" % f[0][:-1]
+        try:
+            if open(a).read().strip() != cpu:
+                open(a, "w").write(cpu)
+        except OSError:
+            pass
+
+
 def run(full, passes):
     mount()
+    irqs()
     total = 0
     for _ in range(passes):
         n = 0

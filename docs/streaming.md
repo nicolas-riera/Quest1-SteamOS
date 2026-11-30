@@ -920,6 +920,35 @@ any past session, the user's included, without the headset's logs (these go at i
   restarting Steam. On 2026-11-16 that killed Steam (SEGV, webhelpers SIGBUS) and Steam started no new session until
   restarted: gone with vrlink's exit fix of 2026-11-21 (it ends at exit() before its libraries' destructors).
 
+### Stalls of 1-3 s worn: the Wi-Fi's interrupts on a tracking CPU (2026-11-30)
+
+The user's "big lag": the stream goes, the headset falls back to its own home with vrlink waiting, the sound plays
+half a second, stops half a second, and so on; by itself in VR, sometimes almost constantly. Caught in a long
+Wi-Fi-only session (UDP on `usb0` dropped with iptables on the headset; Beat Saber's menu; a 5 s logger and a 0.5 s
+receive probe writing to `/userdata`):
+
+- Only while worn. On the table, 45 minutes streaming: no link stall over 1 s. Worn for ~25 minutes: the PC logged
+  "Bad link event: d=1419 / 642 / 669 / 971 / 2580 / 1701 / 3010 ms" (`driver_vrlink.txt`), its frames
+  `NotReceived` with `ClientRxLoss` and `PingSpike`; the headset received a sixth of the usual datagrams
+  (`/proc/net/snmp` InDatagrams), with no `RcvbufErrors` (nothing dropped at the sockets: the packets never got
+  there), and the shim logged up to 853 empty submits (12 s without a picture). vrlink's audio jitter buffer
+  underflowed and faded in and out, the half-second sound. One stall then lasts ~12 s instead of 2: the headset asks
+  for a retransmit the PC no longer has ("retransmit request for unknown message", tens of times) and resets the
+  stream four times in half a second. That recovery is vrlink's own; the stalls start it.
+- The cause: every device interrupt lands on CPU 0 (affinity 0-7, the GIC delivers to the first CPU), the Wi-Fi's
+  copy engines too (`WLAN_CE_1`, `WLAN_CE_10`: ~500 a second in a stream), and CPU 0 is one of Meta's tracking CPUs
+  (device/holo-cpuset.sh). Receive work that runs long goes from the interrupt's softirq to `ksoftirqd/0`, a normal
+  thread, and tracking's realtime threads take that CPU (IOTcam FIFO 48 at ~70 % of a core on the table, more worn
+  with the controllers tracked; the kernel's RT_RUNTIME_SHARE lets them borrow the other CPUs' runtime, so not even
+  the 5 % left to normal threads is kept). Shown on the table: a FIFO 45 spinner on CPU 0 for 3 s cut what `wlan0`
+  received from ~8,300 to 1,500-4,800 packets per 0.5 s, `ksoftirqd/0` waited 780 ms more, vrlink logged a missing
+  picture and its audio underflowed. Not the headset's Wi-Fi power save (off), not scans (no scan result since the
+  association), not memory (no allocation failure, the same available memory through the stalls).
+- Fix: `q1-cpuset` puts the Wi-Fi's interrupts on CPU 7 (`IRQS`, at each of its passes: they exist only once the
+  modem's firmware is up). The same spinner then: 7,900-8,700 packets per 0.5 s, nothing missing. Left on CPU 0 for
+  now, one change at a time: the video decoder's (`msm_vidc`), the GPU's, the display's and USB's interrupts.
+  To judge worn: whether the stalls still come in a long session.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
