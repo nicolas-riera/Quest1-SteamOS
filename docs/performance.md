@@ -32,6 +32,24 @@ against a C reference with random values (1.2 million checks, 0 failures). Also:
 SIGBUS on an unaligned one, both delivered and survived; 4 threads × 200k `ldaddal` on one word; 4 threads under a
 `casal`/`swpal` lock. Steam, SteamVR and the dashboard ran normally on that kernel.
 
+## 2026-11-30: software PAN off (`ARM64_SW_TTBR0_PAN`)
+
+What was left of a trap after the single window above was mostly software PAN again. The Kryo 280 has no hardware
+PAN, so Meta's config emulates it: TTBR0 points at an empty table while in the kernel, and every exception entry
+and exit switches it, plus every user access window, each time with an `isb`. kernel/steamos.config now turns it
+off (mainline's default). Measured on the headset, big core, `kpti=0` on both sides:
+
+| | software PAN | none |
+| --- | --- | --- |
+| `getppid` | ~185 ns | ~110 ns |
+| emulated `ldaddal` | ~380 ns | ~140 ns |
+| `casal` + `swpal` | ~720 ns | ~270 ns |
+| trap path, whole system idle | 0.17 of a core | 0.08 |
+
+vrserver idle: ~34 % -> ~25 % of a core. The LSE correctness test passed on that kernel too. The cost: a kernel bug
+that dereferences a user pointer is no longer stopped, so an exploit mitigation is gone (the Steam Deck has the
+same protection in hardware, SMAP, at no cost).
+
 ## 2026-11-30: the roomview mesh sent to every OpenVR client 30 times a second
 
 An OpenVR client polling events with the headset idle got ~184 events a second of an undocumented type 114
