@@ -322,6 +322,30 @@ for f in $(comm -23 "$all" "$used"); do rm -f "$f" && n=$((n + 1)); done
 exit 0
 EOF
 chmod 755 /usr/local/sbin/q1-shmclean
+# Also every 5 minutes (2026-12-01): when Steam stops, vrcompositor still maps the 25 MiB VR overlay buffers of the
+# instance that stops, so the stop's clean leaves them, 2 x 25 MiB per Steam restart until the next stop.
+cat > /etc/systemd/system/q1-shmclean.service <<'EOF'
+[Unit]
+Description=Remove Valve's orphaned shared memory segments
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/local/sbin/q1-shmclean
+EOF
+cat > /etc/systemd/system/q1-shmclean.timer <<'EOF'
+[Unit]
+Description=Remove Valve's orphaned shared memory segments
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable q1-shmclean.timer
 
 # Steam as a Steam Frame (user, 2026-11-16: "frame mode"): steamclient.so takes the device for a Frame (gaming
 # device type 5001: the library's compatibility ratings are the Frame's, `steam_frame_compat_category`) only when
