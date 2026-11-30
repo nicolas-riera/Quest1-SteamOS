@@ -32,6 +32,15 @@ unusable as it is), then the tracking, then the stability; the rest after.
   with `pw-link`, recorded from the PC's "Steam Link Microphone"), but that day the PC's Steam Streaming audio
   endpoints were not present ("Unknown" in Windows, vrlink: "Failed to find Steam Streaming Audio Devices" twice a
   second; on 2026-11-17 it found them): the user to check the PC's sound devices first.
+  Measured 2026-11-30 (devices back): vrlink opens the microphone only while something on the PC records "Steam Link
+  Microphone" (its `vrlink:input_FL/FR` ports appear then). Round trip PC -> headset -> PC, with the headset's
+  `vrlink:output` linked straight into `vrlink:input` (no speakers, no echo canceller) and chirps played on "Steam
+  Link Speakers" and found in the microphone by correlation (WASAPI, PortAudio's timestamps; DirectSound gives
+  ~300 ms more, its own 60 + 240 ms buffers that its timestamps leave out): 107-167 ms, so ~55-85 ms each way, plus
+  the echo canceller's 20-40 ms on the headset. A 1.5 s receive cut (UDP on wlan0 dropped) left no lasting delay
+  (115-150 ms right after). Over 10 minutes, chirps every 30 s: 117-167 ms, the last five ~20 ms above the first
+  five. Not ~500 ms in a fresh session: left to check whether it creeps up over hours (a clock drift would fill the
+  500 ms buffer slowly), with the same test in a long session.
 - Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
   sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
