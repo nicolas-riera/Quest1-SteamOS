@@ -1559,9 +1559,9 @@ index 0000000..f1fba07
 + * still and no longer marks it tracked (meta_thread: no new head sample for Q1_META_STALE_MS). Before, libossdk kept
 + * predicting its last sample to the time asked, with its velocity, and the view spun round and round (user,
 + * 2026-11-20). The panels show a plain dark blue then, as Meta's system does, instead of a world that cannot follow
-+ * the head: the display controller fills both pipes with a colour (no buffer, no GPU work).
-+ */
-+#define MDP_LOST_COLOR 0xff0a1a40u // ARGB
++ * the head: the display controller fills both pipes with a colour (no buffer, no GPU work). Steam's dark blue, as the
++ * spectator view shows while the headset is off (q1apps SPECT_IDLE_RGB; 0x0a1a40 until 2026-11-30: "not the same blue") */
++#define MDP_LOST_COLOR 0xff1b2838u // ARGB
 +
 +static bool
 +head_lost(struct mdp_target *t)
