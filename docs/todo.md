@@ -104,7 +104,11 @@ unusable as it is), then the tracking, then the stability; the rest after.
     libraries' destructors (core dump). Fixed in the shim (vrlink ends at exit() before them, 4 of 4 sessions clean
     after, 2 of 3 crashed before). Whether that was what took Steam and SteamVR down at the stream's stop: to see
     worn (stop a stream from the headset).
-    Find the crash in the logs above (Steam's `*.previous.txt`, vrserver, warnings) and reproduce it.
+    Read 2026-11-30 in the logs above: two processes crashed at 23:28:49 and 23:28:51, right after the session's end,
+    and their dumps were lost (systemd-coredump never worked on this kernel; `q1-core` keeps them now, in
+    `/var/lib/q1-cores`, with a `q1-core:` line in the kernel log), then a steamwebhelper GPU page fault at 23:29:10.
+    Two stream ends from the PC on 2026-11-30 were clean. At the next crash: `dmesg | grep q1-core`, then gdb on the
+    headset.
   - Position: vrlink submits no depth, so a position error of the PC's prediction is not corrected at all.
   - On a system that had run for hours, the stream was 16.6 px rms off the world in Monado's output (2.5-3 px fresh).
     Follow it over a long run (`mjit.py` every few minutes, with vrcompositor's fps, fds and memory) to find which of

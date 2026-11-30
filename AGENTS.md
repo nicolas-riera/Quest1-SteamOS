@@ -193,7 +193,8 @@ measurement, and say what you checked and what you didn't.
 
 - **Logs**: the layer writes one file per process, e.g. `/tmp/quest1-compat-vrcompositor.log` (its `display:`
   lines give vrcompositor's fps); `journalctl -u monado`, `-u steam`; SteamVR's own logs under the `steamos` user's
-  Steam directory; `/run/q1-restarts.log`.
+  Steam directory; `/run/q1-restarts.log`. Crashes: `dmesg | grep q1-core` and the compressed dumps in
+  `/var/lib/q1-cores` (the last 4; read them with gdb on the headset, they hold private memory: never copy them out).
 - **Without anyone wearing it**, the proximity sensor turns the panels off and Monado stops presenting, so frame
   rates and GPU numbers are meaningless. Turn the panels on with a volatile drop-in,
   `/run/systemd/system/monado.service.d/zz-measure.conf` with `Environment=QUEST1_IGNORE_PROX=1`, restart Monado then

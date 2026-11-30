@@ -177,6 +177,34 @@ RestartSec=5
 WantedBy=sysinit.target
 EOF
 
+# Core dumps. Holo's pattern hands them to systemd-coredump with %d and %F (a pidfd), which this 4.4 kernel does not
+# know, and PID 1 never accepts a connection on /run/systemd/coredump here either ("Failed to send coredump datagram:
+# Connection refused", the socket's NAccepted 0): every crash was lost, those at a Steam Link VR stream's end on
+# 2026-11-17 included. q1-core writes them itself, compressed, one at a time (another crash meanwhile is only logged),
+# the last 4 kept, none when less than 1.5 GB would stay free. They hold the process's memory (tokens, connection IDs):
+# read them on the headset (gdb), never copy them into the repository.
+cat > /usr/local/sbin/q1-core <<'EOF'
+#!/bin/sh
+# q1-core PID SIGNAL TIME COMM: the core on stdin (kernel.core_pattern)
+umask 077
+D=/var/lib/q1-cores
+mkdir -p -m 700 $D
+log() { echo "q1-core: $4 (pid $1) signal $2: $5" > /dev/kmsg; }
+exec 9> $D/.lock
+if ! flock -n 9; then
+	log "$@" "dropped (another dump is being written)"; exit 0
+fi
+if [ "$(df -Pk $D | awk 'NR == 2 { print $4 }')" -lt 1572864 ]; then
+	log "$@" "dropped (low disk space)"; exit 0
+fi
+ls -1t $D/core.* 2>/dev/null | tail -n +4 | xargs -r rm -f
+F=$D/core.$4.$1.$3.zst
+head -c 4294967296 | nice -n 10 zstd -q -1 -o "$F" && log "$@" "$F" || { rm -f "$F"; log "$@" "write failed"; }
+exit 0
+EOF
+chmod 755 /usr/local/sbin/q1-core
+echo 'kernel.core_pattern=|/usr/local/sbin/q1-core %P %s %t %e' > /etc/sysctl.d/90-quest1-core.conf
+
 systemctl daemon-reload
 systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
 systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
