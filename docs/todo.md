@@ -148,8 +148,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
     later than vrlink's pose history), one more CheckStuck; stable after that. With the orphaned /dev/shm segments
     gone (q1-shmclean), one 5 s window at 49 fps, then 70-72.
   Also: the PC's overlays show only when the PC's SteamVR started after
-  vrlink; stopping a session from the headset: find the call of the headset's own UI (`StopStreamingSession` is the
-  host's, docs/streaming.md "The PC's problem counts"); ended from the PC, vrlink exits cleanly (2026-11-30).
+  vrlink; stopping a session from the headset: Steam's client has no call for it (`StopStreamingSession` is the
+  host's), vrlink's own exit ends it, cleanly now (docs/streaming.md "The PC's problem counts").
   With the USB cable in, vrlink and the PC send the stream over the USB network too (each datagram on each link: about
   a core on the headset, 2026-11-12). Hiding usb0 from vrlink (getifaddrs, and dropping what it sends there) made it
   never connect ("Timed out getting information from the server"): the PC reached it over USB first.
@@ -348,9 +348,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Frame mode (docs/frame-mode.md, 2026-11-16: device type 5001): the user to check that the library shows the Frame's
   compatibility ratings and that nothing else in Steam broke (its settings' System and update pages, the startup
   movie).
-- Steam crashes (SEGV, its webhelpers SIGBUS) when vrlink is killed during a session (2026-11-16 21:58 and 22:24, a
-  test killing it by PID after the stream's stop did nothing). Not seen in normal use; vrlink's exit hang makes it
-  more likely.
 - The stream layer's variant D (wide views read from the NV12 frame, only the insets copied: -0.5..1.3 ms of GPU,
   streambench) was installed 2026-11-16 and the headset stopped answering minutes later (ping only, rebooted; no
   pstore record): not committed. Retry with the hang watch on (journal kept) before keeping it.

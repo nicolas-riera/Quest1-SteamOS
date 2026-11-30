@@ -913,7 +913,12 @@ any past session, the user's included, without the headset's logs (these go at i
   docs/todo.md).
 - Ending the stream from the PC (its SteamVR closed): vrlink exits ~4 s later, no crash, Steam stays up, and the
   headset goes back to 9 fps with the panels off. `StopStreamingSession` wants the session's ID
-  (`unStreamingSessionID`, the host's own streams to remote devices): without it, it throws and nothing stops.
+  (`unStreamingSessionID`, the host's own streams to remote devices): without it, it throws and nothing stops; the
+  client side (`SteamClient.Streaming`) only has `CancelStreamGame` for a launch in progress.
+- vrlink ended by SIGTERM mid-session (its main thread is `vrlinkrunthread`): gone in 1 s, no crash (`q1-core`
+  logged none), Steam and SteamVR up, the headset back to 9 fps, and a new session started at once without
+  restarting Steam. On 2026-11-16 that killed Steam (SEGV, webhelpers SIGBUS) and Steam started no new session until
+  restarted: gone with vrlink's exit fix of 2026-11-21 (it ends at exit() before its libraries' destructors).
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
