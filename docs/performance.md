@@ -32,6 +32,20 @@ against a C reference with random values (1.2 million checks, 0 failures). Also:
 SIGBUS on an unaligned one, both delivered and survived; 4 threads × 200k `ldaddal` on one word; 4 threads under a
 `casal`/`swpal` lock. Steam, SteamVR and the dashboard ran normally on that kernel.
 
+## 2026-11-30: kernel page table isolation off (`kpti=0`)
+
+Meta's 4.4 enables page table isolation (KPTI, `UNMAP_KERNEL_AT_EL0`) on every CPU when KASLR is built in:
+`unmap_kernel_at_el0()` returns true for `CONFIG_RANDOMIZE_BASE` before looking at the CPU at all. Every exception
+and syscall from user space then goes through the trampoline vectors and switches TTBR1. The Kryo 280's cores are
+Cortex-A73/A53 based, and neither is affected by Meltdown. Isolation here only hides the kernel's random base from
+timing attacks. The Steam Deck's CPU is not affected either, and it runs without isolation. `kpti=0` on the command
+line (tools/build-boot.sh) turns it off: the kernel logs "kernel page table isolation forced OFF by command line
+option".
+
+Measured on the same micro-benchmark, a big core, Steam and SteamVR idle: `getppid` 245 -> 185 ns, an emulated
+`ldaddal` 750 -> ~700 ns, `casal` + `swpal` 1340 -> ~1230 ns. Every syscall and exception gains, including Steam's
+futexes and the IPC of OpenVR's clients.
+
 ## 2026-11-20: the passthrough's depth ran with no roomview shown (25-30 % of a core)
 
 A thread in vrserver took 25-30 % of a core for the whole SteamVR session, on CPUs 4-7 (per-thread CPU from
