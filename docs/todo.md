@@ -261,6 +261,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   purpose (placeAnchor at the head's position only gives one per area: look for an API that places one at a given
   pose, or place them while the user walks the room), and find why a persisted anchor is not found after a submap
   change (the engine's anchor events in /var/log/quest1-map.log).
+  2026-11-30: the binder call has no pose to give. libossdk's proxy is
+  `BpTrackingEnvironment::placeAnchor(ParcelAnchorPlacementData*)`, output only, so the engine chooses where (the
+  head). A pose of our choosing needs the RuntimeIPC anchor server (`SlamAnchorServer`, InternalAnchorApiServer v2,
+  as Guardian uses it). Otherwise: place them while the user walks the room.
 - Worn test of the map state (2026-11-16, docs/boundary.md "Map state and the room"): the chaperone must hide during
   relocalizing/lost/bad and come back in place; check that vrcompositor's chaperone follows the collisionBounds alpha
   setting live (not verified without the headset worn), the Meta-like UX (black/passthrough while relocalizing) if
