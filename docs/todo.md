@@ -31,8 +31,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   (2026-11-16, after the CPU split, device/holo-cpuset.sh) it runs at ~71 fps with the dashboard open or not: check worn.
   - Putting the headset on: a strong tremble for a moment before the stream settles (user, 2026-11-17): the change
     from 9 fps (panels off) to 72, the PC's rate control and prediction catching up. 2026-11-29 (e17c0f1): while a
-    stream runs the headset keeps 72 fps with the panels off. To judge worn: put-on during a stream; and to check
-    that it goes back to 9 fps once vrlink has exited.
+    stream runs the headset keeps 72 fps with the panels off, and goes back to 9 fps ~4 s after vrlink has exited
+    (checked 2026-11-30). To judge worn: put-on during a stream.
   - The PC's chroma key (SteamVR beta, Camera settings, "Key Content": games draw a key colour where the room view
     should show): the headset shows the key colour (green). 2.19's vrcompositor keys only in its simplified shader
     for YUV ("spatial encoding 2") input, `distort_ps_achromatic_se2_ck`, and logs "Chroma key (virtual) room view
@@ -133,14 +133,11 @@ unusable as it is), then the tracking, then the stability; the rest after.
     later than vrlink's pose history), one more CheckStuck; stable after that. With the orphaned /dev/shm segments
     gone (q1-shmclean), one 5 s window at 49 fps, then 70-72.
   Also: the PC's overlays show only when the PC's SteamVR started after
-  vrlink; stopping a session from the headset (`StopStreamingSession`) does nothing and vrlink hangs on its way out.
+  vrlink; stopping a session from the headset: find the call of the headset's own UI (`StopStreamingSession` is the
+  host's, docs/streaming.md "The PC's problem counts"); ended from the PC, vrlink exits cleanly (2026-11-30).
   With the USB cable in, vrlink and the PC send the stream over the USB network too (each datagram on each link: about
   a core on the headset, 2026-11-12). Hiding usb0 from vrlink (getifaddrs, and dropping what it sends there) made it
   never connect ("Timed out getting information from the server"): the PC reached it over USB first.
-- VRChat's loading skybox (user, 2026-11-17, photo): the world's picture only inside the sharp inset's rounded
-  rectangle, black (the grid) between it and the edges. The PC's compositor draws the stream's views (vrlink forwards
-  no skybox): check whether a Quest 3 on the same PC shows it too, and whether the wide view lacks the skybox in a PC
-  capture (`driver_vrlink` "Dump H265"); the headset can only place the views it gets.
 - Steam Link VR latency (docs/streaming.md item 15; PC logs `vrlink_aftm_*.csv`). Measured again 2026-11-29 with the
   panels on (IGNORE_PROX, nobody wearing it; the PC's log pairs each "Decode Query" with the newest "Decode End"
   before it): decode 12.3 ms, from the decoded frame to vrlink taking it 7.2 ms (1-14: the phase of a 72 Hz frame,

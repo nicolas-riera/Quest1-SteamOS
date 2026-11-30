@@ -897,6 +897,24 @@ after vrlink's start on a quiet headset, 12-18 s under memory pressure.
   (after the size change above, the 16 of 960x3840 had stayed, 90 MB). vrlink holds 16 NV12 buffers (96 MB) after
   every start measured.
 
+### The PC's problem counts, and the stream's end (2026-11-30)
+
+The PC's `driver_vrlink.txt` sums the session's frames every 15 s (`[ProblemAttribution] N frames, outcomes: ...`,
+each outcome with its causes), and writes the session's totals to `vrlink_pa_<date>.json`: a quick health check of
+any past session, the user's included, without the headset's logs (these go at its next boot).
+
+- "Mispredicted" is most frames: 92 % with the panels off at 72 fps (2026-11-29 and 30), ~50 % with the panels on
+  (62 fps), 25-88 % in the worn night of 2026-11-17, so not new with the 72 fps of the panels-off stream. In the
+  session's `vrlink_aftm` CSV the shown time against the PC's predicted one ("Submit Illumination" - "Predicted
+  Display") is within +-7 ms (p50 -0.5 ms panels on), and the share past 2-3 ms matches the count: frames shown a
+  few milliseconds off the PC's guess, the phase of the 72 Hz vsync (with the panels off, Monado's 14 ms polled
+  ticks). About 1 degree at 300 deg/s: not the over-prediction felt worn.
+- The rest with the panels on is "NotDisplayed" (15-25 %): vrcompositor at 62 fps for the PC's 72 (GPU, see
+  docs/todo.md).
+- Ending the stream from the PC (its SteamVR closed): vrlink exits ~4 s later, no crash, Steam stays up, and the
+  headset goes back to 9 fps with the panels off. `StopStreamingSession` wants the session's ID
+  (`unStreamingSessionID`, the host's own streams to remote devices): without it, it throws and nothing stops.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
