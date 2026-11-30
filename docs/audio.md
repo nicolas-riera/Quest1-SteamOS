@@ -319,7 +319,8 @@ The user: the built-in microphone picks up everything, the speakers' sound and t
 
 - **Topology.** `monitor.mode = true`: the module creates no sink; it captures `quest1-mic` and takes
   `quest1-output`'s monitor as the echo reference (checked with `pw-link -l`), so game audio still goes straight to
-  `quest1-output`, no latency added. It offers the source `quest1-mic-aec` ("Microphone (echo cancelled)"), 1 channel,
+  `quest1-output`, no latency added. It offers the source `quest1-mic-aec` ("Microphone (echo cancelled)"), 1 channel
+  since 2026-11-30 (stereo before: see the end of this page),
   `priority.session = 2200` (above `quest1-mic`'s 2100). The capture side is `node.passive`: nothing runs until an
   application records from it.
 - **Settings.** WebRTC echo canceller and noise suppression (default on); AGC (`webrtc.gain_control`) off.
@@ -441,3 +442,16 @@ connector; 15 s was too long for the user), and nothing plays in standby.
 - Setting: "Play a sound when the charger is plugged in" on the "Oculus Quest" SteamVR settings page
   (`/settings/driver_quest1/chargeSound`, on when absent). The service reads it from `steamvr.vrsettings`.
 
+## 2026-11-30: the echo canceller ran on two copies of the microphone
+
+`pw-top` during a Steam Link VR stream showed `quest1-mic-aec-capture` and `quest1-mic-aec` in 2 channels (F32P 2),
+fed by the mono `quest1-mic`. The echo-cancel module gives every stream its own default layout (stereo) unless a
+stream's props say otherwise, so WebRTC cancelled the echo and suppressed the noise twice on the same signal. vrlink
+reads the microphone in mono. `capture.props` and `source.props` now carry `audio.channels = 1`,
+`audio.position = [ MONO ]`, and the echo reference (the output's monitor) stays stereo.
+
+Measured on the headset, something recording from `quest1-mic-aec` (pw-record to /dev/null, nothing kept), CPU of the
+user's PipeWire from `/proc` over 8 s: 40-41 % of a core in stereo, 30.3-30.8 % in mono (three runs). With nothing
+recording, PipeWire stays at ~2 %. vrlink opens the microphone whenever the PC records "Steam Link Microphone"
+(docs/streaming.md), so this applies during those streams. Not judged by ear: the
+signal is the same (the second channel was a copy), so the echo removal should be unchanged.

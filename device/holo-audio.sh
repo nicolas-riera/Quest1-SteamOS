@@ -424,12 +424,18 @@ context.modules = [
         node.name = "quest1-mic-aec-capture"
         target.object = "quest1-mic"
         node.passive = true
+        # the microphone is mono: without these the module ran WebRTC on two copies of it (stereo, the
+        # module's default), ~10 % of a core more while recording (2026-11-30); the echo reference stays stereo
+        audio.channels = 1
+        audio.position = [ MONO ]
       }
       source.props = {
         node.name = "quest1-mic-aec"
         node.description = "Microphone (echo cancelled)"
         media.class = Audio/Source
         priority.session = 2200
+        audio.channels = 1
+        audio.position = [ MONO ]
       }
       aec.args = {
         webrtc.gain_control = false
