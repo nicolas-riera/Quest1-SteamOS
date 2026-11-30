@@ -32,10 +32,10 @@ ALPINE_SHA256=4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50
 # busybox-extras
 ALPINE_PKGS="python3 tar zstd e2fsprogs blkid busybox-extras"
 DEBIAN=https://deb.debian.org/debian
-# Meta's command line, plus rng_core.default_quality=700 (as tools/mknative.sh) and kpti=0. kpti=0: Meta's 4.4 turns page table isolation on for every CPU when KASLR is built in ("KASLR robustness"),
-#   though the Kryo 280's cores (Cortex-A73/A53 based) are not affected by Meltdown, as the Steam Deck's CPU is not
-#   (it runs without it). Without it a syscall takes 185 instead of 245 ns and an LSE trap ~50 ns less
-#   (docs/performance.md, 2026-11-30).
+# Meta's command line, plus rng_core.default_quality=700 (as tools/mknative.sh) and kpti=0. kpti=0: Meta's 4.4
+# turns page table isolation on for every CPU when KASLR is built in ("KASLR robustness"), though the Kryo 280's
+# cores (Cortex-A73/A53 based) are not affected by Meltdown, as the Steam Deck's CPU is not (it runs without it).
+# Without it a syscall takes 185 instead of 245 ns and an LSE trap ~50 ns less (docs/performance.md, 2026-11-30).
 CMDLINE="androidboot.configfs=true androidboot.hardware=monterey ehci-hcd.park=3 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 sched_enable_hmp=1 sched_enable_power_aware=1 service_locator.enable=1 softdog.soft_panic=1 swiotlb=2048 user_debug=31 bootver=1596585601 cursysver=1596585601 minsysver=1 buildvariant=user veritykeyid=id:cc158dc3bf03e76f1e4f8e38b2841cb9f2d421e4 rng_core.default_quality=700 kpti=0"
 
 kernel() {
