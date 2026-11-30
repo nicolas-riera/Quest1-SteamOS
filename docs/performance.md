@@ -32,6 +32,22 @@ against a C reference with random values (1.2 million checks, 0 failures). Also:
 SIGBUS on an unaligned one, both delivered and survived; 4 threads × 200k `ldaddal` on one word; 4 threads under a
 `casal`/`swpal` lock. Steam, SteamVR and the dashboard ran normally on that kernel.
 
+## 2026-11-30: the roomview mesh sent to every OpenVR client 30 times a second
+
+An OpenVR client polling events with the headset idle got ~184 events a second of an undocumented type 114
+(`VREvent_Reserved_0114`). Each carries the receiving process's PID and an index. Six indices came 30 times a second
+each and three once a second. Those are the six properties of the passthrough mesh's data block and the three of its
+layout block, which the driver writes into vrserver's shared resource queues (camera.cpp `PublishMesh`): vrserver
+announces each write to every client, and there are ~15 (vrcompositor, the dashboard, Steam, its webhelpers, the
+vrwebhelpers, q1apps and our overlay tools). The driver republished the mesh at 30 Hz while the roomview was hidden,
+to keep it on the head for the next show. Now that happens 4 times a second while hidden, at once again when the
+roomview shows (seen within 200 ms), and the depth path is unchanged.
+
+Measured, headset idle, from `/proc` over 20 s: events of type 114 per client 184 -> 33 a second; all processes
+2.96 -> 2.56-2.66 cores; q1apps 5.4 -> 3.0 %, Steam's webhelpers 21 -> 15-18 %, vrserver 36.6 -> 34 % of a core.
+With `/dev/shm/quest1-roomview.shown` touched (as q1-ptprovider does while the roomview shows), the depth path
+published again (~70 events a second) and dropped back to 33 once it went stale.
+
 ## 2026-11-30: kernel page table isolation off (`kpti=0`)
 
 Meta's 4.4 enables page table isolation (KPTI, `UNMAP_KERNEL_AT_EL0`) on every CPU when KASLR is built in:

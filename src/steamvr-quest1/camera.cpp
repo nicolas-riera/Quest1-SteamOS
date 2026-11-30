@@ -1637,8 +1637,14 @@ private:
 				    !ring->Acquire(denseOn ? std::vector<int>{0, 2, 1, 3} : std::vector<int>{0, 2}, img, cap, 100)) {
 					if (!ring || !want || !shownNow) { // the mesh (sphere or last depth) follows the head
 						usleep(33000);
-						if (MeshPose(MonoNs(), false, meshPose))
+						// Hidden, 4 times a second: nobody draws the mesh, and vrserver announces each of a publish's
+						// shared resource writes to every OpenVR client (event 114, ~15 clients: 180 a second each at
+						// 30 Hz, 2026-11-30). It stays near the head for the next show (seen within 200 ms).
+						const int64_t now = MonoNs();
+						if ((shownNow || now - hiddenPublishNs >= 250000000LL) && MeshPose(now, false, meshPose)) {
 							PublishMesh(++meshId, false, meshPose);
+							hiddenPublishNs = now;
+						}
 					}
 					continue;
 				}
@@ -1744,6 +1750,7 @@ private:
 	}
 	float lastDepthPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; //!< the pose the latest depth mesh was published with
 	int64_t lastDepthNs = 0;
+	int64_t hiddenPublishNs = 0; //!< the last head-following publish while the roomview is hidden
 	int64_t depthSettingAt = -10000000000LL;
 	bool depthSetting = true, depthActive = true;
 	std::vector<float> prevR; //!< LogMeshStats
