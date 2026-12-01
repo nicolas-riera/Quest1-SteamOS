@@ -317,12 +317,32 @@ bool Read(int h, Frame *f)
 		f->headRot[k + 1] = c.head_rot[k], f->headPos[k] = c.head_pos[k];
 	const q1hands_hand &hd = c.hand[h];
 	f->sampleNs = hd.sample_ns;
-	if (!f->handsMode || !hd.tracked || !c.head_valid || now - hd.sample_ns > 250000000LL)
+	// Worn, 2026-11-17: in hands mode the controllers went away but no hand showed, and nothing said which step failed.
+	// While in hands mode, the first reason a hand is not used is logged (at most every 2 s per hand).
+	static int64_t lastWhy[2];
+	auto why = [&](const char *reason) {
+		if (f->handsMode && now - lastWhy[h] > 2000000000LL) {
+			lastWhy[h] = now;
+			fprintf(stderr, "quest1: hands: %s hand not used: %s (status %u tracked %u, sample %.0f ms old)\n",
+			        h ? "right" : "left", reason, (unsigned)hd.status, (unsigned)hd.tracked,
+			        (now - hd.sample_ns) / 1e6);
+		}
 		return true;
+	};
+	if (!f->handsMode)
+		return true;
+	if (!hd.tracked)
+		return why("not tracked by Meta's hand tracking");
+	if (!c.head_valid)
+		return why("no valid head pose in q1handsd");
+	if (now - hd.sample_ns > 250000000LL)
+		return why("sample older than 250 ms");
 	double scale = c.hand_scale > 0.5f && c.hand_scale < 1.8f ? c.hand_scale : 1.0;
 	HandPose hp;
-	if (!Pose(c, h, scale, &hp) || !EnsureRetarget(h, hp))
-		return true;
+	if (!Pose(c, h, scale, &hp))
+		return why("no pose from the joints");
+	if (!EnsureRetarget(h, hp))
+		return why("no retargeting (Valve's hand skeleton not loaded)");
 	const Valve &v = g_valve[h];
 	const Retarget &r = g_ret[h];
 
