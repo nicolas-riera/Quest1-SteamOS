@@ -249,12 +249,13 @@ Wants=android-trackingservice.service
 After=android-trackingservice.service
 PartOf=android-sensors-hal.service"
 	# q1handsd: Meta's hand tracking (libossdk) -> /run/q1track/hands for driver_quest1, and the hand/controller mode
-	# switch (/etc/quest1-hands: off, auto, hands; docs/hand-tracking.md). The hand skeleton comes from Meta's own
-	# runtime library, unpacked from the system partition's VrDriver.apk to a tmpfs at start
+	# switch (/etc/quest1-hands: off, auto, hands; docs/hand-tracking.md). The hand skeleton and mesh come from Meta's own
+	# runtime app, unpacked from the system partition's VrDriver.apk to a tmpfs at start and removed once converted
 	unit q1handsd "q1handsd (Meta hand tracking -> /run/q1track/hands for driver_quest1)" root 		"BindReadOnlyPaths=/usr/local/lib/q1track/q1handsd:/data/local/tmp/q1handsd
 TemporaryFileSystem=/data/local/tmp
 ExecStartPre=+/usr/local/sbin/q1-vrapi-extract
-ExecStartPre=-/usr/bin/env LD_LIBRARY_PATH=/run/q1track/vrapi /data/local/tmp/q1handsd skeleton /run/q1track/handskel.bin /run/q1track/vrapi/libvrapiimpl.so" 		"/data/local/tmp/q1handsd serve 90" "$W
+ExecStartPre=-/usr/bin/env LD_LIBRARY_PATH=/run/q1track/vrapi /data/local/tmp/q1handsd skeleton /run/q1track/handskel.bin /run/q1track/vrapi/libvrapiimpl.so
+ExecStartPre=-+/usr/local/sbin/q1-vrapi-extract clean" 		"/data/local/tmp/q1handsd serve 90" "$W
 Wants=android-trackingservice.service
 After=android-trackingservice.service
 PartOf=android-sensors-hal.service"

@@ -168,9 +168,9 @@ g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
-# Meta hand tracking overlays: skeleton and system-gesture mark (device/holo-hands.sh)
+# Meta hand tracking overlays: the hand meshes and the floating system button (device/holo-hands.sh)
 cd "$R/src/q1handviz"
-g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-handviz q1handviz.cpp $OVR
+g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-handviz q1handviz.cpp $OVR -ldl
 # Plat_IsGamescope() true for the quick menu's Performance tab only (device/holo-frame-perf.sh)
 gcc -O2 -Wall -shared -fPIC -o $D/usr/local/lib/libquest1_gamescopeid.so "$R/src/gamescopeid/gamescopeid.c" -ldl
 # desktop mode: a nested Plasma's Xvfb as the SteamVR overlay gamescope would make (device/holo-desktop.sh)

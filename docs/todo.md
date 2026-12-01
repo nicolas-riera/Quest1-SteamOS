@@ -480,7 +480,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
 ## Later
 
 - Light overclocks within what other MSM8998 devices run stable (GPU, CPU), watching temperatures.
-- Hand tracking.
 - x86 games (FEX, Proton): very low priority. Ruby / RPG Maker games (mkxp, OneShot) close at once on ARM64 Proton
   (the Steam Frame too): github.com/URFAVF3MBOY/quest2-steamos (code reuse allowed, credit it) puts the 17 bytes of
   x86 `_isatty` code Ruby looks for back into Proton's `ucrtbase.dll` on a game's first start (its docs/PROTON.md).
@@ -512,15 +511,16 @@ unusable as it is), then the tracking, then the stability; the rest after.
   buffer sharing with the display and preemption right. Their repositories (phoenix, packages, headset-template) may
   be reused for Steam Frame mode, room view, Steam Link, FEX/Proton/Lepton.
 
-## Hand tracking (branch hand-tracking, docs/hand-tracking.md)
-- Worn test of Meta's hands: `echo auto > /etc/quest1-hands`, then check tracked status values, the hand's pose space, the retargeted skeleton, pinch gestures (system / dashboard trigger).
-- Deploy the `android-q1handsd` unit in the image (holo-android-tracking setup, build-native) and merge the branch.
-- Menu icon near the palm (overlay) and a joint overlay; the vrlink hand path (probably controller inputs only).
-- Worn, 2026-11-17 (merged, setting on): the controllers disappear when put down, but no hand shows: no skeleton, no
-  palm mark (q1-handviz runs; check q1handsd's tracked status and the driver's hand device first).
-  2026-12-01: reviewed, no bug found by reading; q1handsd now logs head_valid, tracked, status and sample age every
-  2 s in hands mode (docs/hand-tracking.md, section 9). Next: worn test with the setting on, read that log.
-- The switch to hands (user): only when the controllers lie still, nothing on them is touched, and the hands are away
-  from them (not where the controllers are). Back to controllers on its own when one is picked up (a clear motion or
-  a touch); today a button must be pressed.
-
+## Hand tracking (docs/hand-tracking.md)
+- Worn test of the 2026-12-02 rework (section 10 of the doc; checked only with synthetic hands): the switch both ways
+  (put both controllers down; pick one up or touch it), the hands' look, the floating button and its debounce, the
+  pointer while pinching, no vibration. Logs: `quest1: hands:` in vrserver.txt, `journalctl -u q1-handviz`.
+- q1-handviz draws on the CPU: ~7 ms a hand picture on the loaded headset, ~45 % of a core with both hands at 25
+  pictures a second (2026-12-02). Drawing with the GPU (a small Vulkan pipeline into the same images) would take it
+  near zero.
+- Test Controller (SteamVR settings) with hands: opening the controller drop-down crashed vrcompositor (2026-12-01,
+  "Fatal: VkResult UNKNOWN_ERROR", vulkanrenderer.cpp:3719, right after CHmdWindowVulkanWSI::CreateHMDWindow with
+  eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does
+  with that second window.
+- Optional (user): "multimodal" toggle (Quest 1's cameras cannot track both: docs/hand-tracking.md section 2), the
+  Quest 2's hand tracking model; the vrlink hand path (controller inputs only today).

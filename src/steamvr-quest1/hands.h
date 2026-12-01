@@ -25,6 +25,12 @@ struct Frame
 	double pos[3] = {};
 	vr::VRBoneTransform_t bones[kBones]; //!< parent-space, bone 0 (root) identity
 	double pinchPoint[3] = {}; //!< midway between the thumb's and the index finger's tips, tracking space
+	//! where the pointer's ray goes through, tracking space: between the index knuckle and the thumb's base, which
+	//! stay put while the fingers pinch (the tips' midpoint moved the ray with every pinch: user, 2026-12-01)
+	double pointerPoint[3] = {};
+	//! Meta's hand mesh skinning: bone j's transform from the bind pose (model space) to the skeleton frame, scale
+	//! included, row-major 3x4 (q1handviz draws the mesh with it)
+	float skin[24][12] = {};
 	double palmNormal[3] = {}; //!< out of the palm, tracking space
 	double palmCenter[3] = {};
 	double joints[24][3] = {}; //!< Meta's 24 joints in the skeleton frame (wrist at the origin), meters

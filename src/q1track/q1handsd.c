@@ -10,10 +10,11 @@
  *
  * Usage: q1handsd serve [hz]          publish at hz (default 90) and manage the mode (/etc/quest1-hands)
  *        q1handsd dump [seconds]      print the hand state
- *        q1handsd skeleton <out> [lib]  write Meta's bind-pose hand skeleton (needs the runtime's libraries in
- *                                     /data/local/tmp/q1vrapi: device/q1-vrapi-extract.sh)
+ *        q1handsd skeleton <out> [lib] [mesh]  write Meta's bind-pose hand skeleton and its hand mesh (needs the
+ *                                     runtime's libraries and mesh resource: device/q1-vrapi-extract.sh)
  *
- * /etc/quest1-hands: "off" (default: never touch the preference), "auto" (hands when no controller is in use),
+ * /etc/quest1-hands: "off" (default: never touch the preference), "auto" (what driver_quest1 asks for: hands while
+ * the controllers lie put down),
  * "hands" (hands only).
  */
 #include <dlfcn.h>
@@ -30,6 +31,7 @@
 #include <unistd.h>
 
 #include "q1hands_shm.h"
+#include "../steamvr-quest1/handviz_shm.h"
 
 /* ---- bionic process start (crtbegin_dynamic without the NDK), as in q1trackd.c ---- */
 struct structors {
@@ -271,7 +273,80 @@ struct skel_file {
 #define SKEL_MAGIC 0x4c454b53u
 #define SKEL_PATH "/run/q1track/handskel.bin"
 
-static int do_skeleton(const char *out, const char *lib)
+/* Meta's hand mesh (ovrHandMesh). vrapi_GetHandMesh (read in the system's libvrapiimpl.so, 2026-12-01) loads it through
+ * Java's AssetManager, which this process has not got, from the app's resource res/raw/hand_left.ovrhandmesh_v0
+ * (0x31d20 bytes, header version 0xdf000001), and makes the right hand from it by negating the positions and
+ * normals and swapping each triangle's first and third index. q1-vrapi-extract unpacks that resource next to the
+ * libraries; this does the rest. Layout: version, NumVertices, NumIndices, then from 0x40 positions[3000] (xyz),
+ * indices[18000] (int16), normals[3000], uv0[3000] (xy), blend indices[3000] (4 x int16), blend weights[3000]
+ * (4 floats). */
+#define MESH_BYTES 0x31d20
+#define MESH_POS 0x40
+#define MESH_IDX 0x8ce0
+#define MESH_NRM 0x11980
+#define MESH_BONE 0x203e0
+#define MESH_WEIGHT 0x261a0
+
+static int do_mesh(const char *src, const char *out)
+{
+	static uint32_t buf[MESH_BYTES / 4];
+	const uint8_t *b = (const uint8_t *)buf;
+	int fd = open(src, O_RDONLY);
+	if (fd < 0 || read(fd, buf, sizeof(buf)) != (long)sizeof(buf) || buf[0] != 0xdf000001u) {
+		fprintf(stderr, "q1handsd: no hand mesh in %s\n", src);
+		if (fd >= 0)
+			close(fd);
+		return 1;
+	}
+	close(fd);
+	uint32_t nv = buf[1], ni = buf[2];
+	if (nv == 0 || nv > Q1HANDS_MESH_MAX_V || ni == 0 || ni > Q1HANDS_MESH_MAX_I || ni % 3) {
+		fprintf(stderr, "q1handsd: hand mesh %s: %u vertices, %u indices\n", src, nv, ni);
+		return 1;
+	}
+	static struct q1hands_mesh_file f;
+	f.magic = Q1HANDS_MESH_MAGIC;
+	f.version = 1;
+	for (int h = 0; h < 2; h++) {
+		struct q1hands_mesh_hand *o = &f.hand[h];
+		o->nv = nv, o->ni = ni;
+		memcpy(o->pos, b + MESH_POS, nv * 12);
+		memcpy(o->nrm, b + MESH_NRM, nv * 12);
+		memcpy(o->idx, b + MESH_IDX, ni * 2);
+		memcpy(o->bone, b + MESH_BONE, nv * 8);
+		memcpy(o->weight, b + MESH_WEIGHT, nv * 16);
+		for (uint32_t i = 0; i < ni; i++)
+			if (o->idx[i] < 0 || (uint32_t)o->idx[i] >= nv) {
+				fprintf(stderr, "q1handsd: hand mesh: index %u out of range\n", i);
+				return 1;
+			}
+		for (uint32_t v = 0; v < nv; v++)
+			for (int k = 0; k < 4; k++)
+				if (o->bone[v][k] < 0 || o->bone[v][k] >= Q1HANDS_SKEL_BONES)
+					o->bone[v][k] = 0, o->weight[v][k] = 0;
+		if (h == 1) { /* the right hand, as vrapi_GetHandMesh makes it */
+			for (uint32_t v = 0; v < nv; v++)
+				for (int k = 0; k < 3; k++)
+					o->pos[v][k] = -o->pos[v][k], o->nrm[v][k] = -o->nrm[v][k];
+			for (uint32_t i = 0; i + 2 < ni; i += 3) {
+				int16_t t = o->idx[i];
+				o->idx[i] = o->idx[i + 2], o->idx[i + 2] = t;
+			}
+		}
+	}
+	fd = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, &f, sizeof(f)) != (long)sizeof(f)) {
+		fprintf(stderr, "q1handsd: cannot write %s\n", out);
+		if (fd >= 0)
+			close(fd);
+		return 1;
+	}
+	close(fd);
+	fprintf(stderr, "q1handsd: hand mesh written to %s (%u vertices, %u indices a hand)\n", out, nv, ni);
+	return 0;
+}
+
+static int do_skeleton(const char *out, const char *lib, const char *mesh_out)
 {
 	void *l = dlopen(lib, RTLD_NOW);
 	if (!l) {
@@ -308,7 +383,11 @@ static int do_skeleton(const char *out, const char *lib)
 	}
 	close(fd);
 	fprintf(stderr, "q1handsd: skeleton written to %s\n", out);
-	return 0;
+	/* the mesh resource sits next to the library (q1-vrapi-extract) */
+	char src[512];
+	const char *slash = strrchr(lib, '/');
+	snprintf(src, sizeof(src), "%.*s/hand_left.ovrhandmesh_v0", slash ? (int)(slash - lib) : 1, slash ? lib : ".");
+	return do_mesh(src, mesh_out);
 }
 
 static void load_skeleton(struct q1hands_shm *m)
@@ -370,17 +449,23 @@ static int do_serve(double hz)
 	m->writer_pid = (uint32_t)getpid();
 	load_skeleton(m);
 	/* the file driver_quest1 (user steamos) writes for q1handviz: made here, as the directory is root's */
-	int vfd = open("/run/q1track/handviz", O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+	/* and that carries the driver's mode request. Never made smaller: the driver and q1handviz map it */
+	const volatile struct q1handviz_shm *viz = NULL;
+	int vfd = open(Q1HANDVIZ_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
 	if (vfd >= 0) {
+		struct stat vst;
 		fchmod(vfd, 0666);
-		if (ftruncate(vfd, 1024) != 0)
+		if (fstat(vfd, &vst) == 0 && vst.st_size < Q1HANDVIZ_FILE_SIZE && ftruncate(vfd, Q1HANDVIZ_FILE_SIZE) != 0)
 			fprintf(stderr, "q1handsd: handviz file size failed\n");
+		void *vp = mmap(NULL, sizeof(struct q1handviz_shm), PROT_READ, MAP_SHARED, vfd, 0);
+		if (vp != MAP_FAILED)
+			viz = vp;
 		close(vfd);
 	}
 	rename(Q1HANDS_SHM_PATH ".tmp", Q1HANDS_SHM_PATH);
 	fprintf(stderr, "q1handsd: publishing at %.0f Hz in %s\n", hz, Q1HANDS_SHM_PATH);
 
-	int64_t next = now_ns(), last_policy = 0, last_switch = 0, ctl_since = 0, idle_since = 0, last_log = 0;
+	int64_t next = now_ns(), last_policy = 0, last_switch = 0, last_log = 0;
 	int policy = 0, use_ctl = 0;
 	uint32_t last_status[2] = {~0u, ~0u}, last_tracked[2] = {2, 2};
 	static struct q1hands_shm w; /* built here, copied under the seqlock */
@@ -400,31 +485,24 @@ static int do_serve(double hz)
 		int use[2];
 		get_controllers(&w, use);
 		use_ctl = use[0] || use[1];
-		int any_ctl = w.controller_connected[0] || w.controller_connected[1];
 
 		/* mode policy: never touched while /etc/quest1-hands is "off" (what we set is put back) */
 		if (policy == 0) {
 			if (we_set && pref_hands == 1)
 				set_hands_pref(0);
 			we_set = 0;
-		} else if (t - last_switch > 3000000000LL) {
-			if (use_ctl) {
-				idle_since = 0;
-				if (!ctl_since)
-					ctl_since = t;
-			} else {
-				ctl_since = 0;
-				if (!idle_since)
-					idle_since = t;
-			}
+		} else if (t - last_switch > 500000000LL) {
+			/* "auto": driver_quest1 decides (controllers.cpp, State::UpdateMode: hands once both controllers lie
+			 * still and untouched, controllers the moment one is touched or picked up) and writes its request in the
+			 * handviz file at its update rate; read here at ours, so the switch starts within ~10 ms. Without a
+			 * fresh request (SteamVR not running) the controllers. 2026-12-01: this used to decide by itself from
+			 * libossdk's buttons and "in hand" (3 s idle, presses only), which switched with controllers in hand. */
 			int cur = pref_hands < 0 ? (int)w.hands_enabled : pref_hands;
-			int want = cur;
+			int want = 0;
 			if (policy == 2)
 				want = 1;
-			else if (use_ctl && t - ctl_since > 200000000LL)
-				want = 0;
-			else if (!use_ctl && (t - idle_since > 3000000000LL || !any_ctl))
-				want = 1;
+			else if (viz && viz->magic == Q1HANDVIZ_MAGIC && t - viz->wantNs < 1000000000LL)
+				want = viz->wantHands != 0;
 			if (want != cur) {
 				set_hands_pref(want);
 				last_switch = t;
@@ -490,9 +568,10 @@ int main(int argc, char **argv)
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	if (argc >= 3 && !strcmp(argv[1], "skeleton"))
-		return do_skeleton(argv[2], argc > 3 ? argv[3] : "/data/local/tmp/q1vrapi/libvrapiimpl.so");
+		return do_skeleton(argv[2], argc > 3 ? argv[3] : "/data/local/tmp/q1vrapi/libvrapiimpl.so",
+				   argc > 4 ? argv[4] : Q1HANDS_MESH_PATH);
 	if (argc < 2 || (strcmp(argv[1], "serve") && strcmp(argv[1], "dump"))) {
-		fprintf(stderr, "usage: %s serve [hz] | dump [seconds] | skeleton <out> [lib]\n", argv[0]);
+		fprintf(stderr, "usage: %s serve [hz] | dump [seconds] | skeleton <out> [lib] [mesh]\n", argv[0]);
 		return 2;
 	}
 	if (load_ossdk() < 0)

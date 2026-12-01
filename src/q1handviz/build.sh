@@ -3,5 +3,5 @@
 # it for the image. Output: ./q1-handviz (not committed).
 set -e
 cd "$(dirname "$0")"
-aarch64-linux-gnu-g++ -std=c++17 -O2 -Wall -I/root/openvr-sdk/headers -o q1-handviz q1handviz.cpp \
+aarch64-linux-gnu-g++ -std=c++17 -O2 -Wall -I/root/openvr-sdk/headers -I/root/Vulkan-Headers/include -o q1-handviz q1handviz.cpp -ldl \
 	-L/opt/q1libs -l:libopenvr_api.so -Wl,-rpath,/opt/steamvr/bin/linuxarm64 -Wl,--allow-shlib-undefined

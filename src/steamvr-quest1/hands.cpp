@@ -246,19 +246,26 @@ double MonoNow()
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+//! q1handsd's file, mapped again when it is a new file: q1handsd makes a new one at each start (rename), and a
+//! mapping of the old one read a frozen state until SteamVR restarted (2026-12-02)
 const q1hands_shm *Shm()
 {
 	static double lastTry;
-	if (g_shm)
-		return g_shm;
+	static ino_t mappedIno;
 	double now = MonoNow();
 	if (now - lastTry < 1.0)
-		return nullptr;
+		return g_shm;
 	lastTry = now;
+	struct stat st;
+	if (g_shm && (stat(Q1HANDS_SHM_PATH, &st) != 0 || st.st_ino != mappedIno)) {
+		munmap((void *)g_shm, sizeof(q1hands_shm));
+		g_shm = nullptr;
+	}
+	if (g_shm)
+		return g_shm;
 	int fd = open(Q1HANDS_SHM_PATH, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return nullptr;
-	struct stat st;
 	if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(q1hands_shm)) {
 		close(fd);
 		return nullptr;
@@ -268,6 +275,7 @@ const q1hands_shm *Shm()
 	if (m == MAP_FAILED)
 		return nullptr;
 	g_shm = (const q1hands_shm *)m;
+	mappedIno = st.st_ino;
 	fprintf(stderr, "quest1: hands: %s mapped\n", Q1HANDS_SHM_PATH);
 	return g_shm;
 }
@@ -360,6 +368,17 @@ bool Read(int h, Frame *f)
 	for (int j = 0; j < J_COUNT; j++)
 		for (int k = 0; k < 3; k++)
 			f->joints[j][k] = Pm[j][k];
+	// the mesh's skinning: a bind-pose vertex v goes to s A (v - Pbind) + Pm, A = M Rwt R Rbind^T
+	for (int j = 0; j < J_COUNT; j++) {
+		M3 A = Mul(r.M, Mul(Rwt, Mul(hp.R[j], Transpose(hp.Rbind[j]))));
+		double t[3];
+		MulV(A, hp.Pbind[j], t);
+		for (int i = 0; i < 3; i++) {
+			for (int k = 0; k < 3; k++)
+				f->skin[j][i * 4 + k] = (float)(scale * A.m[i * 3 + k]);
+			f->skin[j][i * 4 + 3] = (float)(Pm[j][i] - scale * t[i]);
+		}
+	}
 	{
 		double w[3];
 		MulV(Rwt, hp.palmNormal, w);
@@ -394,6 +413,7 @@ bool Read(int h, Frame *f)
 	for (int k = 0; k < 3; k++) {
 		f->pos[k] = hp.P[0][k];
 		f->pinchPoint[k] = 0.5 * (hp.P[J_THUMB_TIP][k] + hp.P[J_INDEX_TIP][k]);
+		f->pointerPoint[k] = 0.6 * hp.P[J_INDEX1][k] + 0.4 * hp.P[J_THUMB1][k];
 		f->palmNormal[k] = hp.palmNormal[k];
 		f->palmCenter[k] = hp.palmCenter[k];
 	}

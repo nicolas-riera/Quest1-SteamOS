@@ -42,6 +42,31 @@ struct q1hands_hand {
 	uint32_t version; /* hand tracking version */
 };
 
+/*
+ * Meta's hand mesh (the one Meta's OS draws), from vrapi_GetHandMesh in the system's own runtime library, written by
+ * "q1handsd skeleton" to a tmpfs at each start like the bind skeleton (never stored, never in the repository).
+ * Positions and normals are in the bind skeleton's model space (meters); each vertex follows up to four of the 24
+ * bones (bone, weight). The right hand is the left one mirrored through the origin, as Meta's runtime makes it.
+ */
+#define Q1HANDS_MESH_PATH "/run/q1track/handmesh.bin"
+#define Q1HANDS_MESH_MAGIC 0x4853454du /* "MESH" */
+#define Q1HANDS_MESH_MAX_V 3000
+#define Q1HANDS_MESH_MAX_I 18000
+
+struct q1hands_mesh_hand {
+	uint32_t nv, ni;
+	float pos[Q1HANDS_MESH_MAX_V][3];
+	float nrm[Q1HANDS_MESH_MAX_V][3];
+	int16_t idx[Q1HANDS_MESH_MAX_I];
+	int16_t bone[Q1HANDS_MESH_MAX_V][4];
+	float weight[Q1HANDS_MESH_MAX_V][4];
+};
+
+struct q1hands_mesh_file {
+	uint32_t magic, version;
+	struct q1hands_mesh_hand hand[2]; /* [0] left [1] right */
+};
+
 struct q1hands_shm {
 	uint32_t magic, version;
 	volatile uint32_t seq; /* odd while the writer updates the fields below */

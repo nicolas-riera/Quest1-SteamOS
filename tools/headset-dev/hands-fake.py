@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Fake q1handsd for testing driver_quest1's hand tracking without a worn headset (docs/hand-tracking.md).
 
-Writes /run/q1track/hands (same layout as src/q1track/q1hands_shm.h) with a right hand held up in front of the head,
+Writes /run/q1track/hands in place (same layout as src/q1track/q1hands_shm.h) with a right hand held up in front of the head,
 palm toward the face, the index finger curling now and then. Needs the skeleton file q1handsd made
 (/run/q1track/handskel.bin: run `q1handsd skeleton` once, or start android-q1handsd). Stop q1handsd first: both
-write the same file.  Usage: hands-fake.py [seconds] [left|right|both]
+write the same file. With the hands/controllers switch on (driver_quest1/handTracking) the driver only takes the hands
+once both controllers lie still and untouched.  Usage: hands-fake.py [seconds] [left|right|both]
 """
 import math
 import os
@@ -57,6 +58,7 @@ def main():
     t0 = time.monotonic()
     seq = 0
     n = 0
+    fd = None
     while time.monotonic() - t0 < secs:
         t = time.monotonic()
         ns = int(t * 1e9)
@@ -88,11 +90,16 @@ def main():
         blob = hdr + mid + hands + skel
         blob += b"\0" * (SIZE - len(blob))
         assert len(blob) == SIZE, len(blob)
+        # in place, as q1handsd writes it (driver_quest1 maps the file once: a new file each time was never seen);
+        # seq odd while writing
+        if fd is None:
+            fd = os.open(PATH, os.O_RDWR | os.O_CREAT, 0o644)
+            os.ftruncate(fd, SIZE)
+        os.pwrite(fd, struct.pack("<I", seq + 1), 8)
+        os.pwrite(fd, blob[:8], 0)
+        os.pwrite(fd, blob[12:], 12)
         seq += 2
-        tmp = PATH + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(blob[:8] + struct.pack("<I", seq) + blob[12:])
-        os.rename(tmp, PATH)
+        os.pwrite(fd, struct.pack("<I", seq), 8)
         n += 1
         time.sleep(1 / 60)
     os.unlink(PATH)

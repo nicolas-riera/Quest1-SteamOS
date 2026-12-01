@@ -49,10 +49,10 @@ trackingservice --libossdk--> q1handsd (bionic) --/run/q1track/hands--> driver_q
 
 ## 4. Hands vs controllers
 
-`/tmp/quest1-hands` (SteamVR setting) or `/etc/quest1-hands`: `off` (default, preference never touched), `auto`, `hands`. In `auto` q1handsd sets
-`hand_tracking_enabled` true when no controller is in use (no button/trigger/grip, not in hand by libossdk's own
-detection, 3 s) or none is connected, and false as soon as a controller is picked up (200 ms). A 3 s hold-off avoids
-flapping. Switching the cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the tracked hands.
+`/tmp/quest1-hands` (SteamVR setting) or `/etc/quest1-hands`: `off` (default, preference never touched), `auto`, `hands`. In `auto`
+driver_quest1 decides and q1handsd sets `hand_tracking_enabled` as it asks (since 2026-12-02, section 10): hands once
+both controllers lie still and untouched for 1.5 s, controllers the moment one is touched or picked up. Switching the
+cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the tracked hands.
 
 ### The switch: SteamVR settings, Oculus Quest page
 
@@ -70,11 +70,12 @@ setting that does exist already gives the nearest thing, hands when the controll
   (`/opt/steamvr/resources/skeletons/vr_glove_*_skeleton.glb`, read at run time): the frame change is derived from the
   two bind poses (wrist, index/middle/pinky knuckles), so no hard-coded axes. Index/middle/ring metacarpals follow the
   wrist, aux bones sit at the tips. The profile `quest1_touch_profile.json` lists the skeleton sources.
-* The tracked hand is the device: pose = wrist, raw (pointer) frame = pinch point on the ray from the shoulder, so the
-  laser works in the dashboard. No render model while the hand is the device (the skeleton is drawn by games; the
-  built-in hand visualisation of SteamVR/vrcompositor uses the skeleton too **[I]**).
-* Gestures: pinch (thumb-index tip < 21 mm, release 34 mm) with the palm facing the head = system button (Oculus/Menu),
-  otherwise trigger, only while the dashboard is open (`VREvent_DashboardActivated`). **[I]** thresholds untested.
+* The tracked hand is the device: pose = wrist, raw (pointer) frame = on the ray from the shoulder through a point
+  between the index knuckle and the thumb's base, filtered (section 10), so the laser works in the dashboard. No
+  render model while the hand is the device: q1handviz draws Meta's hand mesh (section 7).
+* Gestures (debounced, section 10): pinch (thumb-index tip < 21 mm, release 34 mm) with the palm facing the head =
+  the floating button (system: Oculus/Menu), otherwise trigger, only while the dashboard is open
+  (`VREvent_DashboardActivated`).
 
 ## 6. Steam Link VR (checked in the binaries, 2026-11-17)
 
@@ -100,11 +101,11 @@ setting that does exist already gives the nearest thing, hands when the controll
 
 ## 7. Visualisation
 
-`src/q1handviz` (`/usr/local/bin/q1-handviz`, unit from `device/holo-hands.sh`): a SteamVR overlay per tracked hand
-with the 24 joints drawn as a skeleton seen from the palm side, attached to the hand's tracked device, and, while the
-palm faces the user, the Oculus mark (right: ring) or Menu mark (left: bars) 7 cm in front of the palm (yellow while
-pinched). driver_quest1 publishes the joints and flags in `/run/q1track/handviz` (made by q1handsd, world-writable
-tmpfs file). Nothing is drawn while no hand is tracked. Untested on the headset (it was off SteamOS).
+`src/q1handviz` (`/usr/local/bin/q1-handviz`, unit from `device/holo-hands.sh`): Meta's own hand mesh, skinned
+with every bone, drawn as Meta's OS draws it (translucent grey, bright rim, faded toward the wrist), with the floating
+button while the palm faces the user. Since 2026-12-02 (section 10); before, a 2D skeleton picture. driver_quest1
+publishes the skinning and flags in `/run/q1track/handviz` (made by q1handsd, world-writable tmpfs file). Nothing is
+drawn while no hand is tracked.
 
 ## 8. Worn test and open items
 
@@ -138,3 +139,60 @@ q1handsd's log line now carries `head_valid`, and each hand's `tracked`, `status
 confidences, first four words of the record) so the offsets can be checked against what a real hand gives:
 `journalctl -u android-q1handsd -f`. The age must be tens of ms; a huge or negative age means `sample_ns` is not at
 0x08 or is in another clock.
+
+## 10. 2026-12-02: the switch, Meta's hand mesh, the floating button
+
+User, after the first worn test with hands showing: the switch must make sure the controllers are put down (no
+motion, nothing pressed, pushed or touched) and the hands are in front of the user and not where the controllers lie,
+and must come back to the controllers the moment one moves or is touched (it waited for a press); real 3D hands with
+each finger instead of the 2D picture; a floating Menu/Oculus button as on Meta's OS, and no easy double click; the
+pointer moved with each pinch, so aiming was impossible; the controllers vibrated under the hand's pointer.
+
+**The switch** (controllers.cpp, `State::UpdateMode`). driver_quest1 has everything OpenXR gives about the
+controllers: every capacitive sensor (A/B/X/Y, trigger, stick, thumb rest), the buttons, the stick's position, the
+angular velocity. To hands when both lie still (under 0.10 rad/s, or asleep) with nothing touched for 1.5 s; each
+controller's last tracked position is kept as where it lies. In hands mode a hand becomes its device only when first
+seen in front of the user (within 65 degrees of the view, 15 cm out) and 12 cm away from both resting places (a hand
+still holding a controller does not take over); until then the controllers stay shown, frozen where they lie (their
+pose is only IMU-predicted now). A hand lost for 0.3 s must qualify again; meanwhile its device shows nothing. Back
+to controllers as soon as one is touched or turns faster than 0.5 rad/s for two updates. The request goes to q1handsd
+through the handviz file (`wantHands`, `wantNs`); q1handsd reads it at 90 Hz and switches within ~10 ms (0.5 s apart
+at most); without a fresh request (no SteamVR) it goes back to the controllers. Logs (vrserver.txt): `quest1: hands:
+controllers put down`, `... controller <what> touched / picked up: controllers`, every 30 s `controllers in use:` with
+each controller's state, and why a seen hand is not taken. Checked on the headset with the controllers on the desk:
+asleep and still, the switch to hands came 1.5 s after SteamVR's start.
+
+**Meta's hand mesh.** `vrapi_GetHandMesh` (system `libvrapiimpl.so`) loads it through Java's AssetManager from
+`res/raw/hand_left.ovrhandmesh_v0` of `VrDriver.apk` (0x31d20 bytes: version 0xdf000001, 1360 vertices, 6942 indices,
+positions at 0x40, int16 indices, normals, UVs, 4 bone indices and weights a vertex) and makes the right hand by
+negating positions and normals and swapping each triangle's first and third index (read in its code). q1-vrapi-extract
+unpacks that resource with the libraries; `q1handsd skeleton` converts it to `/run/q1track/handmesh.bin`
+(`q1hands_mesh_file`); the unpacked files are then removed (~14 MB of RAM in a tmpfs). Nothing goes to storage or the
+repository. Checked: the vertices bound to each bone sit along that bone of the bind skeleton (both hands).
+
+**Drawing** (q1handviz). The driver publishes, per bone, the skinning from Meta's bind pose to the skeleton frame
+(`skin[24][12]`, scale included) and the skeleton's root in the device's frame. SteamVR's compositor has no skinned
+hand, so each hand is a stereo overlay (`SideBySide_Parallel`) attached to the hand's device: a quad through the hand,
+turned to the eyes and fitted to both eyes' views of it; each half is the mesh projected from that eye onto the quad,
+so the hand has its depth, and SteamVR's predicted device pose carries it between pictures. Drawn on the CPU (depth
+test: the nearest surface only, a translucent shell; faces whose normals look away skipped; spans per row), 288 px a
+side per eye, uploaded through Vulkan with a fence per picture (handed to SteamVR on a later pass: waiting at once
+took ~25 ms behind vrcompositor's GPU work). Measured with synthetic hands (`tools/headset-dev/hands-fake.py`, now
+writing in place): 6-7 ms a picture, ~45 % of a core for two hands at 25 pictures a second on the loaded headset
+(load average 11): GPU drawing is in docs/todo.md. The pictures were checked as text dumps on the headset (alpha
+channel only, no camera image): both hands, the two eyes' views, the wrist fade, the button.
+
+**The floating button**: over the web between the thumb and the index finger, 4 cm out of the palm, 1.9 cm across;
+a light disc with Meta's marks (Menu: three bars on the left hand; Oculus: the ring on the right), blue while
+pressed. Pressing = a pinch while the palm faces the user. Debounce: the pinch must last 25 ms and its release 60 ms;
+the palm must have faced the user for 0.2 s; a new press at least 0.6 s after the last release (the double clicks).
+
+**The pointer**: the ray from the shoulder through 0.6 x the index knuckle + 0.4 x the thumb's base (they stay put
+while the fingers pinch; the fingertips' midpoint moved with every pinch). Origin and direction one-euro filtered per
+hand sample; from a pinch's first sign to 0.25 s after it changed, nearly frozen, so a click lands where the ray was.
+
+**Haptics**: none while the hands are used (the dashboard's hover pulses went to the controllers on the table).
+
+**The hands file was read stale after q1handsd restarted**: q1handsd makes a new `/run/q1track/hands` at each start
+(rename), the driver kept its mapping of the old one and saw a frozen state until SteamVR restarted. It now maps the
+file again when its inode changes (checked once a second).
