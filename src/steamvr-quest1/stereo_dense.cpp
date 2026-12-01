@@ -590,13 +590,13 @@ void StereoDense::Update()
 	std::vector<uint8_t> predAge(cells, 0);
 	const bool predict = haveHistory_ && havePose_ && havePrevPose_;
 	float motion = 1; // 0 = the head has not moved since the previous frame, 1 = it has
+	double M[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, tM[3] = {0, 0, 0};
 	if (predict) {
 		// M = cur^-1 * prev maps a previous device-frame point to the current device frame
 		double Rc[9], Rp[9];
 		for (int r = 0; r < 3; r++)
 			for (int c = 0; c < 3; c++)
 				Rc[r * 3 + c] = pose_[r * 4 + c], Rp[r * 3 + c] = prevPose_[r * 4 + c];
-		double M[9], tM[3];
 		for (int r = 0; r < 3; r++) {
 			for (int c = 0; c < 3; c++) {
 				double s = 0;
@@ -609,11 +609,20 @@ void StereoDense::Update()
 				s += Rc[k * 3 + r] * (prevPose_[k * 4 + 3] - pose_[k * 4 + 3]);
 			tM[r] = s;
 		}
-		{
-			double tr = M[0] + M[4] + M[8], ang = acos(std::max(-1.0, std::min(1.0, (tr - 1) / 2))); // rotation angle, radians
-			double tl = sqrt(tM[0] * tM[0] + tM[1] * tM[1] + tM[2] * tM[2]);
-			motion = (float)std::min(1.0, std::max(ang / 0.012, tl / 0.02)); // 0.7 degrees or 2 cm = moving
-		}
+		double tr = M[0] + M[4] + M[8], ang = acos(std::max(-1.0, std::min(1.0, (tr - 1) / 2))); // rotation angle, radians
+		double tl = sqrt(tM[0] * tM[0] + tM[1] * tM[1] + tM[2] * tM[2]);
+		motion = (float)std::min(1.0, std::max(ang / 0.012, tl / 0.02)); // 0.7 degrees or 2 cm = moving
+	}
+	// With the head (nearly) still the scene in the device frame is static: what changes from one update to the next is
+	// noise. Measured on the table, 2026-12-01 (dark room, ~70 fresh cells an update): the mesh moved 3.5 % an update,
+	// measured cells 4.4 %, and ~60 cells an update switched between measured and filled with a 55 % jump each. So
+	// while still: a quarter of the process noise, measured cells kept 4x longer, and switches between measured and
+	// filled blended instead of jumped. Moving, nothing changes (motion = 1).
+	const float still = 1.0f - motion;
+	// ages count in quarters: +4 an update while moving, +1 while still (no cliff when the head starts to move again)
+	const int maxAge4 = p.maxAge * 4, ageStep = still > 0.5f ? 1 : 4;
+	const double qScale = 1.0 - 0.75 * still;
+	if (predict) {
 		// prediction of current cell j: its direction seen from the previous frame is R_prev^-1 R_cur d = M^T d (rotation part)
 		for (int j = 0; j < cells; j++) {
 			const double *d = &dirs_[j * 3];
@@ -622,7 +631,7 @@ void StereoDense::Update()
 			int i = CellOf(dp);
 			if (i < 0)
 				continue;
-			const bool fillOnly = prevInv_[i] <= 0 || prevAge_[i] > p.maxAge; // a carried membrane value, not a measurement
+			const bool fillOnly = prevInv_[i] <= 0 || prevAge_[i] > maxAge4; // a carried membrane value, not a measurement
 			const float carried = fillOnly ? prevFill_[i] : prevInv_[i];
 			if (carried <= 0)
 				continue;
@@ -637,9 +646,9 @@ void StereoDense::Update()
 				continue;
 			}
 			predInv[j] = (float)(1.0 / rc);
-			double q = p.processNoise * predInv[j];
+			double q = p.processNoise * qScale * predInv[j];
 			predVar[j] = prevVar_[i] + (float)(q * q);
-			predAge[j] = (uint8_t)std::min<int>(255, prevAge_[i] + 1);
+			predAge[j] = (uint8_t)std::min<int>(255, prevAge_[i] + ageStep);
 		}
 	}
 
@@ -678,11 +687,15 @@ void StereoDense::Update()
 			src_[j] = kFused, age_[j] = 0, conf_[j] = std::min(1.0f, cq + 0.2f);
 			has_[j] = 1, stats_.fused++;
 		} else if (meas) {
+			// a cell that was filled in (or had aged out) gets a measurement: still, it comes halfway at once, the rest at the
+			// next update (a lone measurement in a filled area popped by tens of percent)
+			if (still > 0.5f && predFill[j] > 0)
+				z = predFill[j] + 0.5f * (z - predFill[j]);
 			inv_[j] = z, var_[j] = vz, src_[j] = kMeasured, age_[j] = 0, conf_[j] = cq;
 			has_[j] = 1, stats_.measured++;
 		} else if (pred) {
 			inv_[j] = predInv[j], var_[j] = predVar[j], src_[j] = kFused, age_[j] = predAge[j];
-			conf_[j] = 0.3f * (1.0f - (float)predAge[j] / (float)p.maxAge);
+			conf_[j] = 0.3f * std::max(0.0f, 1.0f - (float)predAge[j] / (float)maxAge4);
 			has_[j] = 1, stats_.fused++;
 		} else {
 			src_[j] = kNone, conf_[j] = 0, age_[j] = 255;
@@ -748,7 +761,8 @@ void StereoDense::Update()
 			if (!has_[j]) {
 				float v = a[j];
 				// the membrane re-solves a little differently every frame: blend it into last frame's, unless it jumped
-				if (predFill[j] > 0 && fabsf(v - predFill[j]) < 0.35f * std::max(v, predFill[j]))
+				// (still, whatever the jump: a cell that loses its measurement slides to the membrane instead of popping)
+				if (predFill[j] > 0 && (still > 0.5f || fabsf(v - predFill[j]) < 0.35f * std::max(v, predFill[j])))
 					v = predFill[j] + (float)(p.fillBlend + (1 - p.fillBlend) * motion) * (v - predFill[j]);
 				inv_[j] = v, var_[j] = 1.0f, src_[j] = kFilled, conf_[j] = 0, age_[j] = 255;
 				stats_.filled++;
@@ -777,11 +791,12 @@ void StereoDense::Update()
 			depth_[j] = 1.0f / std::max(tmp_[j], 1e-3f);
 	}
 
-	// 6. remember (only measured/fused/floor cells carry over, not the membrane)
+	// 6. remember (only measured/fused/floor cells carry over as such; every cell's value is also kept as the starting point of
+	// its fill, so a cell that ages out or loses its measurement blends from where it was)
 	for (int j = 0; j < cells; j++) {
 		bool keep = src_[j] == kMeasured || src_[j] == kFused || src_[j] == kFloor;
 		prevInv_[j] = keep ? inv_[j] : 0, prevVar_[j] = var_[j], prevAge_[j] = keep ? age_[j] : 255;
-		prevFill_[j] = src_[j] == kFilled ? inv_[j] : 0;
+		prevFill_[j] = src_[j] != kNone ? inv_[j] : 0;
 	}
 	memcpy(prevPose_, pose_, sizeof(prevPose_));
 	havePrevPose_ = havePose_;

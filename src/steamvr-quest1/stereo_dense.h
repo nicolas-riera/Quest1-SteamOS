@@ -122,7 +122,7 @@ public:
 		double fuseGate = 0.18;               //!< relative inverse-depth change still taken as the same surface
 		double fuseNoise = 0.04;              //!< relative inverse-depth noise of one measurement
 		double processNoise = 0.02;           //!< relative inverse-depth change allowed per frame (variance growth)
-		int maxAge = 4;                       //!< frames a cell is kept without a new measurement
+		int maxAge = 4;                       //!< updates a cell is kept without a new measurement while moving (4x still)
 		double edgeBiasMin = 0.06, edgeBiasRamp = 0.10; //!< the low quantile counts only where it is this far (relative) below the median
 		double deadband = 2.0;                //!< innovations below this many sigmas are mostly ignored (a still scene stays still)
 		double fillBlend = 0.3;               //!< weight of a new membrane value against the carried one (unmeasured cells)
