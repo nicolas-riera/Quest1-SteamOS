@@ -364,11 +364,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
   2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
   vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
-- Turning the head fast sideways shows black at the edges, at best in one eye only (user, 2026-11-17): the
-  reprojected camera picture leaves areas no camera covers for that eye. Fill them, either by stretching the edge
-  pixels or by reprojecting the other camera's view into that eye.
-- q1-ptprovider takes 20-21 % of a core while passthrough shows (2026-11-16, after the composite's NEON rewrite:
-  docs/passthrough.md): the composite itself is ~2 ms an eye a camera frame; profile the rest (`perf top -p`).
+- The black nose side while turning (user, 2026-12-01) is filled from the other side's cameras through the depth,
+  and depth changes ease in (docs/passthrough.md "The nose side, and the ease"): check worn (turn the head both
+  ways; a hand coming in front, the seam near the nose).
+- The top cameras' part of each eye's picture is still mapped at 3 m (near objects up there a few degrees off,
+  doubled in the bottom/top blend band): the nose side's lattice through the depth would fix it.
+- q1-ptprovider takes 32-33 % of a core while passthrough shows (2026-12-01, with the nose side; 20-21 % before):
+  the composite is ~2 ms an eye a camera frame plus ~1.5 ms for the nose side.
 - The camera test in SteamVR's camera settings works (the four cameras, docs/passthrough.md "The camera test") but
   the whole dashboard panel lags while it runs (user, 2026-11-17), with no CPU saturation: the dashboard redraws the
   panel for each test picture (ten a second); find what makes that redraw slow here.

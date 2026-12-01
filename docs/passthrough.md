@@ -538,6 +538,55 @@ SteamVR start runs at 71.5-71.9 fps. The compiler no longer shows in the profile
 filled the cache), and no pipeline is refused. Everything vrcompositor builds at its own start comes from the cache
 too. `QUEST1_NO_PIPELINE_CACHE=1` turns it off.
 
+## The nose side, and the ease (2026-12-01)
+
+User, worn: turning the head sideways shows black in one eye (the left eye when turning right, the right eye when
+turning left), and the depth changes come all at once: "a bit of ease" wanted, as on Meta's engine.
+
+**The black.** A coverage map from the factory calibration (each direction on a sphere, which cameras see it):
+a side's two cameras see nothing beyond ~47 degrees towards the other eye at eye level (42 degrees at the top, 60
+at -30 degrees), and the other side's two cameras see all of it. The panels show 42 degrees on the nose side, so a
+head turn between capture and display (up to ~80 ms) brings that edge into view. Each eye's composite now fills its
+nose side (25 to 64 degrees from straight ahead) from the other side's cameras:
+
+- Those are ~11 cm away, so where they see a point depends on its depth: at 0.8 m the fixed 3 m mapping is off by
+  ~5 degrees. driver_quest1 publishes the depth grid it meshes (`/dev/shm/quest1-depth-grid`,
+  `q1cam_depth_grid` in quest1_camera_ring.h, with the head pose of its capture); the provider finds, for a lattice
+  of the eye's image every 8 pixels, where the pixel's ray meets that mesh (a few fixed-point steps along the ray,
+  with the grid's own head pose against the frame set's), then where the other side's two cameras see that point.
+  The pixels between lattice points step along each cell row. Both eyes then show the same point for the same
+  mesh vertex. `q1cam_depth_at` (the bilinear depth that slides to the nearer side across an edge) is shared by the
+  mesh and the provider, so both put a point at the same depth.
+- The seam: where the own cameras' weight (rising over 40 px from their image's edge) is under a half, the other
+  side's view is blended in as 1 - 2 x that weight. Its brightness follows the own cameras over that band.
+- Where the own cameras do not see at all (Run::Far), only while the head turns, the picture is made at half
+  resolution (every other pixel of every other row).
+- Check, `src/camtap/ptfill_test.cpp` (synthetic, numbers only: a textured sphere around the head rendered into the
+  four cameras through the real calibration, the composite compared with what each virtual camera should see):
+  sphere at 0.8 m, nose side mean error 33.6 (gray levels) with the fixed 3 m mapping, 3.5-3.7 with the depth
+  (2.8 where only the other side sees); at 2 m, 7.2 against 1.6. The own pixels' error (7.2 at 0.8 m) is the top
+  cameras' part, still mapped at 3 m (below).
+- Cost, live, roomview shown, A/B of the two binaries (`/root/ptcpu.sh`): q1-ptprovider 19-21 % of a core before,
+  32-33 % after. First version 41-46 %: every pixel interpolated alone, and 20 bytes of table per pixel (540 KB an
+  eye a frame); now eight pixels per cell row at once (NEON), tables only for the seam, the far part at half
+  resolution, the lattice in float.
+
+Still at 3 m: the top cameras' part of each eye's own composite (the upper part of the view, and its blend with
+the bottom camera), ~6 cm of parallax: near objects up there are a few degrees off, and doubled in the blend band.
+The same lattice through the depth would fix it.
+
+**The ease.** The depth comes 10 times a second, and each new grid replaced the mesh at once: every change was a
+step. The mesh is now published with every camera frame set (30 a second) and each vertex moves a share
+1 - exp(-dt / 45 ms) of the way to the newest grid's depth: 52 % after one frame set, 90 % after 100 ms (one depth
+update), 99 % after 200 ms. A hand coming in still lands at once to the eye, nothing jumps. Above 20 degrees a second
+of head turn between two grids the share grows, and from 60 the vertices take their target at once (the radii are
+in the head frame of the newest grid: easing from an old radius would drag the old depth along the view). Live,
+head still on the desk: the grid's output moves 1.2 % per update on average (p90 1.9 %).
+
+Also in this change, the grid's own output: two passes of a 3x3 bilateral average (neighbours within 6 % in inverse
+depth: flat areas smoothed, edges kept), and with the head still, a cell change under 4 % (noise) is taken a quarter
+per update while one from 8 % (something moved) goes through.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:

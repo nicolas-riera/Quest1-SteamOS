@@ -8,3 +8,5 @@ aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o ptprovider pt
 	-L/opt/q1libs -l:libopenvr_api.so -Wl,-rpath,/opt/steamvr/bin/linuxarm64 -Wl,--allow-shlib-undefined
 aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o composite_bench composite_bench.cpp \
 	-L/opt/q1libs -l:libopenvr_api.so -Wl,-rpath,/opt/steamvr/bin/linuxarm64 -Wl,--allow-shlib-undefined
+aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o ptfill_test ptfill_test.cpp \
+	-L/opt/q1libs -l:libopenvr_api.so -Wl,-rpath,/opt/steamvr/bin/linuxarm64 -Wl,--allow-shlib-undefined

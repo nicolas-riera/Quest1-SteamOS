@@ -90,6 +90,50 @@ struct q1cam_poses
 	struct q1cam_pose_entry entry[Q1CAM_POSES_COUNT];
 };
 
+/* The passthrough's depth as driver_quest1 meshes it (camera.cpp, the dense stereo grid), for the passthrough provider:
+ * each eye's image is filled from the other side's cameras where its own cameras do not see (the nose side, beyond ~47
+ * degrees), and those are ~11 cm away, so their pixels must be found through the same depth the roomview mesh has.
+ * depth_m[row * cols + col] is metres along the cell's direction from the head (device frame: x right, y up, -z
+ * forward; azimuth atan2(x, -z) from az_min to az_max over the columns, elevation asin(y) from el_max down to el_min
+ * over the rows), in the head frame at capture_mono_ns, whose raw pose is raw_from_head. valid 0: no depth (the fixed
+ * sphere of default_m). */
+#define Q1CAM_DEPTH_PATH "/dev/shm/quest1-depth-grid"
+#define Q1CAM_DEPTH_MAGIC 0x44433151u /* "Q1CD" */
+#define Q1CAM_DEPTH_MAX_CELLS 4096
+
+struct q1cam_depth_grid
+{
+	uint32_t magic;
+	volatile uint32_t seq; /* odd while the writer fills it */
+	uint32_t cols, rows, valid, _pad;
+	float az_min_deg, az_max_deg, el_min_deg, el_max_deg;
+	float default_m;
+	float fade_deg;          /* the mesh fades from the grid to default_m over this many degrees inside the grid's edge */
+	int64_t capture_mono_ns;
+	float raw_from_head[12]; /* row-major 3x4 */
+	float depth_m[Q1CAM_DEPTH_MAX_CELLS];
+};
+
+/* The depth the mesh takes at grid coordinates (gx, gy) (cell centres at integers, clamped to the grid): bilinear,
+ * except across a depth edge inside the 2x2 cells, where it slides to the nearer side (blending the near and the far
+ * side puts the point in mid-air and stretches the triangles over the edge: Meta's mesh.favor_foreground), smoothly,
+ * because a hard switch at one ratio makes a vertex hop as a cell's depth wavers around it. Used by the mesh
+ * (camera.cpp) and by the provider, so both place a point at the same depth. */
+static inline float q1cam_depth_at(const float *depth, int cols, int rows, float gx, float gy)
+{
+	gx = gx < 0 ? 0 : gx > cols - 1 ? (float)(cols - 1) : gx;
+	gy = gy < 0 ? 0 : gy > rows - 1 ? (float)(rows - 1) : gy;
+	int x0 = (int)gx, y0 = (int)gy, x1 = x0 + 1 < cols ? x0 + 1 : x0, y1 = y0 + 1 < rows ? y0 + 1 : y0;
+	float fx = gx - x0, fy = gy - y0;
+	float d00 = depth[y0 * cols + x0], d01 = depth[y0 * cols + x1], d10 = depth[y1 * cols + x0], d11 = depth[y1 * cols + x1];
+	float a = d00 * (1 - fx) + d01 * fx, b = d10 * (1 - fx) + d11 * fx, dd = a * (1 - fy) + b * fy;
+	float lo = d00 < d01 ? d00 : d01, hi = d00 > d01 ? d00 : d01;
+	lo = d10 < lo ? d10 : lo, lo = d11 < lo ? d11 : lo, hi = d10 > hi ? d10 : hi, hi = d11 > hi ? d11 : hi;
+	float t = (hi / lo - 1.15f) / 0.2f;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return dd + (lo - dd) * t;
+}
+
 static inline uint64_t q1cam_ring_file_size(uint32_t slot_bytes)
 {
 	return (uint64_t)sizeof(struct q1cam_ring_header) + (uint64_t)Q1CAM_RING_SLOTS * slot_bytes;

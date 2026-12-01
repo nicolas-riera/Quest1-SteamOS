@@ -126,7 +126,10 @@ public:
 		double edgeBiasMin = 0.06, edgeBiasRamp = 0.10; //!< the low quantile counts only where it is this far (relative) below the median
 		double deadband = 2.0;                //!< innovations below this many sigmas are mostly ignored (a still scene stays still)
 		double fillBlend = 0.3;               //!< weight of a new membrane value against the carried one (unmeasured cells)
-		double smoothRel = 0.08;              //!< output smoothing: neighbours within this relative inverse depth are averaged (0 = off)
+		double smoothRel = 0.06;              //!< output smoothing: neighbours within this relative inverse depth are averaged (0 = off)
+		int smoothPasses = 2;                 //!< passes of that 3x3 average
+		double settleRel = 0.08;              //!< still head: an output change from this (relative) up goes through at once
+		double settleMin = 0.25;              //!< still head: the share of a small change (under half settleRel) taken per update
 	};
 
 	void Configure(const Params &p);
@@ -160,12 +163,12 @@ private:
 	std::vector<StereoDenseRig *> rigs_;
 	std::vector<uint8_t> rigFresh_;
 	std::vector<double> dirs_;
-	std::vector<float> depth_, conf_, inv_, var_, prevInv_, prevVar_, tmp_, prevFill_;
+	std::vector<float> depth_, conf_, inv_, var_, prevInv_, prevVar_, tmp_, prevFill_, out_, prevOut_;
 	std::vector<uint8_t> src_, age_, prevAge_, has_;
 	std::vector<float> sampleR_;
 	std::vector<int32_t> sampleCell_, cellStart_, cellCount_;
 	double pose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, prevPose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-	bool havePose_ = false, havePrevPose_ = false, haveFloor_ = false, haveHistory_ = false;
+	bool havePose_ = false, havePrevPose_ = false, haveFloor_ = false, haveHistory_ = false, haveOut_ = false;
 	double floor_[4] = {0, 1, 0, 0};
 	Stats stats_;
 

@@ -509,7 +509,7 @@ void StereoDense::Configure(const Params &p)
 	haveHistory_ = false;
 }
 
-void StereoDense::ResetHistory() { haveHistory_ = false; }
+void StereoDense::ResetHistory() { haveHistory_ = false, haveOut_ = false; }
 
 void StereoDense::SetPose(const double *m)
 {
@@ -768,25 +768,45 @@ void StereoDense::Update()
 				stats_.filled++;
 			}
 		}
-		// output: an edge-preserving 3x3 average in inverse depth (the state above stays unsmoothed)
-		for (int r = 0; r < R; r++)
-			for (int c = 0; c < C; c++) {
-				const int j = r * C + c;
-				const float v0 = inv_[j];
-				float sum = 2 * v0, wsum = 2;
-				if (p.smoothRel > 0) {
-					const float tol = (float)p.smoothRel * v0;
+		// Output (the state above stays unsmoothed). User, worn, 2026-12-01: "smoothing so that the small errors don't show,
+		// but not so much that a real change of depth is not right at once", as Meta's depth engine does it.
+		// 1. space: smoothPasses passes of an edge-stopping 3x3 average in inverse depth (a bilateral filter: neighbours
+		//    within smoothRel weigh fully, one twice as far apart a seventh, so plateaus smooth and depth edges stay sharp);
+		std::vector<float> &src = out_;
+		src.assign(inv_.begin(), inv_.end());
+		for (int pass = 0; p.smoothRel > 0 && pass < p.smoothPasses; pass++) {
+			for (int r = 0; r < R; r++)
+				for (int c = 0; c < C; c++) {
+					const int j = r * C + c;
+					const float v0 = src[j], tol = (float)p.smoothRel * v0;
+					float sum = v0, wsum = 1;
 					for (int dr = -1; dr <= 1; dr++)
 						for (int dc = -1; dc <= 1; dc++) {
 							const int rr = r + dr, cc = c + dc;
 							if ((!dr && !dc) || rr < 0 || rr >= R || cc < 0 || cc >= C)
 								continue;
-							const float v = inv_[rr * C + cc], d = (v - v0) / tol, wk = (dr && dc ? 0.5f : 1.0f) / (1.0f + d * d);
+							const float v = src[rr * C + cc], d = (v - v0) / tol;
+							const float wk = (dr && dc ? 0.5f : 1.0f) * expf(-0.5f * d * d);
 							sum += wk * v, wsum += wk;
 						}
+					tmp_[j] = sum / wsum;
 				}
-				tmp_[j] = sum / wsum;
+			src.swap(tmp_);
+		}
+		// 2. time: with the head (nearly) still, a cell's output moves only part of the way when the change is small (noise),
+		//    and all of it from settleRel up (a real change: a hand coming in, a door opening). Moving, no time smoothing.
+		for (int j = 0; j < cells; j++) {
+			float v = src[j];
+			if (haveOut_ && prevOut_[j] > 0) {
+				const float rel = fabsf(v - prevOut_[j]) / std::max(v, prevOut_[j]);
+				const float kc = std::min(1.0f, std::max(0.0f, (rel - 0.5f * (float)p.settleRel) / (0.5f * (float)p.settleRel)));
+				const float k = std::max(motion, (float)p.settleMin + (1.0f - (float)p.settleMin) * kc);
+				v = prevOut_[j] + k * (v - prevOut_[j]);
 			}
+			tmp_[j] = v;
+		}
+		prevOut_.assign(tmp_.begin(), tmp_.end());
+		haveOut_ = true;
 		for (int j = 0; j < cells; j++)
 			depth_[j] = 1.0f / std::max(tmp_[j], 1e-3f);
 	}

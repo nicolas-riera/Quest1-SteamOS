@@ -1354,36 +1354,103 @@ private:
 			for (int i = 0; i < 3; i++)
 				verts[v * 3 + i] = defaultRadius * dirs[v * 3 + i];
 		prevR.clear();
+		tgtR.clear(), curR.clear(), easeNs = 0;
+		PublishGrid(false, 0, 0, 0, nullptr);
 	}
 
-	//! New radii for the sphere's vertices from the latest depth grid (bilinear), in place.
+	//! The radii the sphere's vertices move to (tgtR) from the latest depth grid (bilinear; with favorForeground, the nearer
+	//! side across a depth edge: q1cam_depth_at, which the provider uses too), fading to the default radius over the grid's
+	//! last 10 degrees. EaseStep moves the published vertices there.
 	template <class Grid>
 	void UpdateDepth(const Grid &depth, bool favorForeground = false)
 	{
 		const int cols = depth.Cols(), rows = depth.Rows();
+		grid.resize((size_t)cols * rows);
+		for (int i = 0; i < cols * rows; i++)
+			grid[i] = depth.Depth(i);
+		tgtR.assign(gridW.size(), defaultRadius);
 		for (size_t v = 0; v < gridW.size(); v++) {
-			float r = defaultRadius;
-			if (gridW[v] > 0) {
+			if (gridW[v] <= 0)
+				continue;
+			float dd;
+			if (favorForeground) {
+				dd = q1cam_depth_at(grid.data(), cols, rows, gridX[v], gridY[v]);
+			} else {
 				int x0 = (int)gridX[v], y0 = (int)gridY[v], x1 = std::min(x0 + 1, cols - 1), y1 = std::min(y0 + 1, rows - 1);
 				float fx = gridX[v] - x0, fy = gridY[v] - y0;
-				const float d00 = depth.Depth(y0 * cols + x0), d01 = depth.Depth(y0 * cols + x1), d10 = depth.Depth(y1 * cols + x0),
-				            d11 = depth.Depth(y1 * cols + x1);
-				float a = d00 * (1 - fx) + d01 * fx;
-				float b = d10 * (1 - fx) + d11 * fx;
-				float dd = a * (1 - fy) + b * fy;
-				if (favorForeground) {
-					// a depth edge inside the 2x2 cells: blending the near and the far side puts the vertex in mid-air and
-					// stretches the triangles across the edge; take the nearer side (Meta's mesh.favor_foreground)
-					float lo = std::min(std::min(d00, d01), std::min(d10, d11)), hi = std::max(std::max(d00, d01), std::max(d10, d11));
-					// (smoothly: a hard switch at one ratio makes a vertex hop as a cell's depth wavers around it)
-					float t = std::min(1.0f, std::max(0.0f, (hi / lo - 1.15f) / 0.2f));
-					dd += (lo - dd) * t;
-				}
-				r = defaultRadius + (dd - defaultRadius) * gridW[v];
+				float a = grid[y0 * cols + x0] * (1 - fx) + grid[y0 * cols + x1] * fx;
+				float b = grid[y1 * cols + x0] * (1 - fx) + grid[y1 * cols + x1] * fx;
+				dd = a * (1 - fy) + b * fy;
 			}
-			for (int i = 0; i < 3; i++)
-				verts[v * 3 + i] = r * dirs[v * 3 + i];
+			tgtR[v] = defaultRadius + (dd - defaultRadius) * gridW[v];
 		}
+	}
+
+	/*
+	 * The ease (user, 2026-12-01: "instead of a change happening all at once, a bit of ease", like Meta's depth): the
+	 * depth comes 10 times a second, and each new grid used to replace the mesh at once, so every change of depth was a
+	 * step, ten a second. Now the mesh is published with every camera frame set (30 a second) and each vertex moves a
+	 * share of the way to its target each time: 1 - exp(-dt / tau), tau = 45 ms, so a new depth is 52 % there after one
+	 * frame set, 90 % after 100 ms (one depth update), 99 % after 200 ms: a hand coming in still lands at once to the
+	 * eye, but nothing jumps. The radii are in the head frame of the newest depth; when the head turns fast between two
+	 * grids, the same vertex looks at another part of the room, and easing from its old radius would drag the old depth
+	 * along the view: above 20 degrees a second the share grows, and from 60 the vertices take their target at once
+	 * (the grid's own temporal filter stops at the same speeds, stereo_dense.cpp).
+	 */
+	void EaseStep(int64_t nowNs, double degPerS)
+	{
+		if (tgtR.size() != gridW.size())
+			return;
+		double a = 1;
+		if (curR.size() == tgtR.size() && easeNs) {
+			const double dt = std::min(0.5, std::max(0.0, (nowNs - easeNs) * 1e-9));
+			a = 1 - exp(-dt / 0.045);
+			a = std::max(a, std::min(1.0, std::max(0.0, (degPerS - 20) / 40)));
+		} else {
+			curR = tgtR;
+		}
+		easeNs = nowNs;
+		for (size_t v = 0; v < tgtR.size(); v++) {
+			curR[v] += (float)a * (tgtR[v] - curR[v]);
+			for (int i = 0; i < 3; i++)
+				verts[v * 3 + i] = curR[v] * dirs[v * 3 + i];
+		}
+	}
+
+	//! The grid the mesh was made from, for the provider (quest1_camera_ring.h, q1cam_depth_grid); valid = false: none.
+	void PublishGrid(bool valid, int cols, int rows, int64_t capNs, const float pose[12])
+	{
+		if (!gridShm) {
+			int fd = open(Q1CAM_DEPTH_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+			if (fd < 0)
+				return;
+			if (ftruncate(fd, sizeof(q1cam_depth_grid))) {
+				close(fd);
+				return;
+			}
+			void *m = mmap(nullptr, sizeof(q1cam_depth_grid), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+			close(fd);
+			if (m == MAP_FAILED)
+				return;
+			gridShm = (q1cam_depth_grid *)m;
+			gridShm->magic = Q1CAM_DEPTH_MAGIC;
+		}
+		q1cam_depth_grid *g = gridShm;
+		__atomic_store_n(&g->seq, g->seq + 1, __ATOMIC_RELEASE);
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		g->valid = valid && cols * rows <= Q1CAM_DEPTH_MAX_CELLS && grid.size() == (size_t)cols * rows;
+		if (g->valid) {
+			g->cols = cols, g->rows = rows;
+			g->az_min_deg = (float)denseParams.azMinDeg, g->az_max_deg = (float)denseParams.azMaxDeg;
+			g->el_min_deg = (float)denseParams.elMinDeg, g->el_max_deg = (float)denseParams.elMaxDeg;
+			g->fade_deg = 10;
+			g->capture_mono_ns = capNs;
+			memcpy(g->raw_from_head, pose, sizeof(g->raw_from_head));
+			memcpy(g->depth_m, grid.data(), grid.size() * sizeof(float));
+		}
+		g->default_m = defaultRadius;
+		__atomic_thread_fence(__ATOMIC_SEQ_CST);
+		__atomic_store_n(&g->seq, g->seq + 1, __ATOMIC_RELEASE);
 	}
 
 	//! Debug (QUEST1_CAMERA_DEPTH_STATS=<file>): one line per published mesh, with how much the depth part of the mesh moved since
@@ -1657,6 +1724,11 @@ private:
 					// every other frame set is enough and halves the CPU time
 					if (++frameSets % std::max(1, (int)lround(30.0 / std::max(1.0, atof(Env("QUEST1_CAMERA_DEPTH_HZ", "10"))))) != 0) {
 						ring->Done();
+						// between two grids: the vertices ease on towards the newest one (EaseStep), one mesh per frame set
+						if (lastDepthNs && MonoNs() - lastDepthNs < 1000000000LL && curR != tgtR) {
+							EaseStep(MonoNs(), easeDegPerS);
+							PublishMesh(++meshId, false, lastDepthPose);
+						}
 						continue;
 					}
 					int64_t t0 = MonoNs();
@@ -1681,13 +1753,24 @@ private:
 					dense.Update();
 					const int64_t tUpd1 = MonoNs();
 					UpdateDepth(dense, true);
+					// the head's turn rate since the previous grid (EaseStep: a fast turn takes the new depth at once)
+					easeDegPerS = 1e9;
+					if (havePose && lastDepthNs && cap > lastDepthCapNs && cap - lastDepthCapNs < 500000000LL) {
+						float tr = 0;
+						for (int r = 0; r < 3; r++)
+							for (int c = 0; c < 3; c++)
+								tr += meshPose[r * 4 + c] * lastDepthPose[r * 4 + c];
+						easeDegPerS = acos(std::max(-1.0f, std::min(1.0f, (tr - 1) / 2))) * 57.2958 / ((cap - lastDepthCapNs) * 1e-9);
+					}
+					EaseStep(MonoNs(), easeDegPerS);
 					LogGridStats();
 					msCompute += (tCompute - t0) / 1e6, msUpdate += (tUpd1 - tUpd0) / 1e6, msMesh += (MonoNs() - tUpd1) / 1e6;
 					cpuMs += ThreadCpuMs() - cpu0;
 					if (havePose) {
 						PublishMesh(++meshId, false, meshPose);
+						PublishGrid(true, dense.Cols(), dense.Rows(), cap, meshPose);
 						memcpy(lastDepthPose, meshPose, sizeof(lastDepthPose));
-						lastDepthNs = MonoNs();
+						lastDepthNs = MonoNs(), lastDepthCapNs = cap;
 						LogMeshStats("D", meshId, cap, true, meshPose);
 					}
 					computeNs += MonoNs() - t0, computed++;
@@ -1698,6 +1781,7 @@ private:
 				if (!ring->Done() || !ok)
 					continue; // torn frame set
 				UpdateDepth(depth);
+				EaseStep(MonoNs(), 1e9);
 				if (MeshPose(cap, true, meshPose))
 					PublishMesh(++meshId, false, meshPose);
 				computeNs += MonoNs() - t0, computed++;
@@ -1749,7 +1833,12 @@ private:
 		return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
 	}
 	float lastDepthPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; //!< the pose the latest depth mesh was published with
-	int64_t lastDepthNs = 0;
+	int64_t lastDepthNs = 0, lastDepthCapNs = 0;
+	std::vector<float> grid;       //!< the latest depth grid (UpdateDepth)
+	std::vector<float> tgtR, curR; //!< per vertex: the radius from the latest grid, the published one (EaseStep)
+	int64_t easeNs = 0;            //!< the last EaseStep
+	double easeDegPerS = 0;        //!< the head's turn rate between the last two grids
+	q1cam_depth_grid *gridShm = nullptr;
 	int64_t hiddenPublishNs = 0; //!< the last head-following publish while the roomview is hidden
 	int64_t depthSettingAt = -10000000000LL;
 	bool depthSetting = true, depthActive = true;
