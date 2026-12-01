@@ -188,6 +188,21 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## Then: tracking, stability and the rest found by the user (2026-11-16 evening)
 
+- vrcompositor crashes after a few apps opened and closed through q1apps (found 2026-12-01). Chromium (flatpak)
+  opened for 20 s and closed, 12 times in a row (`chromloop.sh`, headset only): vrcompositor died 3 times in 12, each
+  instance at its 3rd or 4th app overlay, about 1 s after q1apps made it; SteamVR restarts by itself, and Steam's
+  webhelper sometimes dies with it. The core: SIGSEGV in vrcompositor's `RenderThread`, a virtual call (vtable slot 7)
+  through a freed object, reached from a `std::map` lookup (key -> shared_ptr) in a function whose caller logs
+  "Failed to create new shared semaphore" (vrcompositor 2.19.3 +0x11ac00 -> +0x11a118, call at +0x11a140). The same
+  rate with: the 11-29 kernel (before the LSE rewrite, kpti=0, SW PAN off), the ION pools uncapped, the layer from
+  before 2026-12-01, overlay keys made unique, surfaces reused instead of destroyed, timeline semaphores destroyed 64
+  destroys later, the texture cleared and the overlay hidden before `DestroyOverlay`. With quest1-apps stopped, 0 in
+  12: it takes q1apps' dashboard overlays being made and destroyed. Next: an app's overlay reused for the next app
+  rather than destroyed (does a hidden dashboard overlay keep its tab?), or one test client that only creates and
+  destroys a dashboard overlay with `SetOverlayRaw` thumbnails, to see whether any client does it. The thumbnail
+  cannot be destroyed on its own (error 21). The user's "whole stack crashed, blue screen" of 2026-12-01 came as
+  Chromium was opened during a stream.
+
 - Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
   restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's
   `SBEventHandler` (FIFO 51) takes 1-670 ms on an IMU packet ("Long processing time detected for streaming packet
@@ -407,6 +422,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## System
 
+- Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): Steam's browser process keeps
+  ~120 MB of vrclient's 256 MB upload ring resident (kernel/kgsl-lazy.patch takes pages back 3/8 of the ring behind
+  the writer: 1/4 would save ~40 MB, 1/8 ~70, to check with a page animating in the dashboard, snapshots, no KGSL
+  fault); Monado's target (3 x 17.6 MB) and scratch (8 x 6.6 MB) images, unused while vrcompositor scans out
+  directly; the HUD's 8 x 9.8 MB. Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB
+  back): not garbage.
 - Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
   headset, only by this project when the user asks (a manual update of ours). The app's own update system must never
   delete the user's data on the headset. SteamOS and SteamVR updates must keep working without undoing our changes.
