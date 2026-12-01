@@ -57,6 +57,21 @@ later; it now does that when the image is destroyed. vrlink's buffers are someti
 imports instead of 16, right after a boot): the list leaves out the layer's own fds (they had filled a list of 6, and
 6 buffers stayed), and the fds of an import freed while another import of the same buffer lives go to that one.
 
+### The ION pools kept every freed page (kernel/ion-pool-cap.patch)
+
+Meta's ION system heap puts every page of a freed buffer in its pools (cached and uncached, per order) and gives
+them back only through its shrinker. After stream sessions the pools held 211-316 MB on an idle headset. These pages
+are counted in MemAvailable (`NR_INDIRECTLY_RECLAIMABLE_BYTES`), so that number hid them, but reclaim only takes
+them in proportion to the LRU pages it scans (`shrink_slab`, `DEFAULT_SEEKS`): under pressure, file pages are evicted
+and anonymous pages swapped while hundreds of MB of free pages wait in the pools. Each pool now keeps at most 16 MiB
+(module parameter `ion_page_pool.pool_cap_mb`, writable at run time); beyond it the pages go straight back to the
+page allocator. Secure pools are untouched.
+
+Measured on the same boot (2026-12-01), the cap raised at run time for one stream session: the pools held 316 MB
+afterwards and MemFree was 84 MB; emptied (`drop_caches` 2), MemFree 525 MB. With the cap, 0 MB at idle after the
+boot and 83-92 MB after a session. Streams start and run as before (72 fps); the stream's buffers come from the
+page allocator instead of the pools.
+
 Checked on the headset, two sessions after a SteamVR restart: 32 times "2 of the 2 fds ... now point at
 /dev/null", no 6 MB orphan left (ION in use back to 564 MB after each session), the second stream at 72 fps with
 the stream's picture drawn, vrcompositor the same process all along, no core dump. The freed pages first go back to

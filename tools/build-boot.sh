@@ -3,7 +3,8 @@
 #   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
-#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch, config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch
+#     + kernel/ion-pool-cap.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
@@ -64,6 +65,9 @@ kernel() {
 	git -C kernel apply "$P/kernel/cpuinfo-blank-line.patch"
 	# the fan follows the temperature (Meta's driver: slow up to 85 C, then full)
 	git -C kernel apply "$P/kernel/fan-curve.patch"
+	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
+	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
+	git -C kernel apply "$P/kernel/ion-pool-cap.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile

@@ -1,0 +1,117 @@
+diff --git a/drivers/staging/android/ion/ion_page_pool.c b/drivers/staging/android/ion/ion_page_pool.c
+index fec50977..fce230a9 100644
+--- a/drivers/staging/android/ion/ion_page_pool.c
++++ b/drivers/staging/android/ion/ion_page_pool.c
+@@ -23,8 +23,20 @@
+ #include <linux/slab.h>
+ #include <linux/swap.h>
+ #include <linux/vmalloc.h>
++#include <linux/moduleparam.h>
+ #include "ion_priv.h"
+ 
++/*
++ * Upper bound, in MiB per pool (one per order, cached and uncached), of the
++ * freed pages ion_page_pool_free() keeps. Beyond it the pages go straight back
++ * to the page allocator: without a bound every freed buffer stayed in the pools
++ * until memory pressure, hundreds of MB that the rest of the system had to swap
++ * around. 0 disables the pools. Secure pools are never capped (their pages are
++ * still assigned to a VMID and must not reach the buddy allocator).
++ */
++static unsigned int ion_pool_cap_mb = 16;
++module_param_named(pool_cap_mb, ion_pool_cap_mb, uint, 0644);
++
+ static void *ion_page_pool_alloc_pages(struct ion_page_pool *pool)
+ {
+ 	struct page *page;
+@@ -59,6 +71,13 @@ static void ion_page_pool_free_pages(struct ion_page_pool *pool,
+ static int ion_page_pool_add(struct ion_page_pool *pool, struct page *page)
+ {
+ 	mutex_lock(&pool->mutex);
++	if (pool->capped &&
++	    (((unsigned long)(pool->high_count + pool->low_count + 1)) <<
++	     (PAGE_SHIFT + pool->order)) > ((unsigned long)ion_pool_cap_mb << 20)) {
++		/* over the cap: the caller frees the page (and its accounting) */
++		mutex_unlock(&pool->mutex);
++		return -ENOSPC;
++	}
+ 	if (PageHighMem(page)) {
+ 		list_add_tail(&page->lru, &pool->high_items);
+ 		pool->high_count++;
+@@ -207,12 +226,18 @@ struct ion_page_pool *ion_page_pool_create(struct device *dev, gfp_t gfp_mask,
+ 	INIT_LIST_HEAD(&pool->high_items);
+ 	pool->gfp_mask = gfp_mask;
+ 	pool->order = order;
++	pool->capped = false;
+ 	mutex_init(&pool->mutex);
+ 	plist_node_init(&pool->list, order);
+ 
+ 	return pool;
+ }
+ 
++void ion_page_pool_set_capped(struct ion_page_pool *pool)
++{
++	pool->capped = true;
++}
++
+ void ion_page_pool_destroy(struct ion_page_pool *pool)
+ {
+ 	kfree(pool);
+diff --git a/drivers/staging/android/ion/ion_priv.h b/drivers/staging/android/ion/ion_priv.h
+index 77bd0f8e..74a75543 100644
+--- a/drivers/staging/android/ion/ion_priv.h
++++ b/drivers/staging/android/ion/ion_priv.h
+@@ -438,10 +438,12 @@ struct ion_page_pool {
+ 	gfp_t gfp_mask;
+ 	unsigned int order;
+ 	struct plist_node list;
++	bool capped;
+ };
+ 
+ struct ion_page_pool *ion_page_pool_create(struct device *dev, gfp_t gfp_mask,
+ 					   unsigned int order);
++void ion_page_pool_set_capped(struct ion_page_pool *pool);
+ void ion_page_pool_destroy(struct ion_page_pool *);
+ void *ion_page_pool_alloc(struct ion_page_pool *, bool *from_pool);
+ void *ion_page_pool_alloc_pool_only(struct ion_page_pool *);
+diff --git a/drivers/staging/android/ion/ion_system_heap.c b/drivers/staging/android/ion/ion_system_heap.c
+index a3d7ab54..d4bdd4e2 100644
+--- a/drivers/staging/android/ion/ion_system_heap.c
++++ b/drivers/staging/android/ion/ion_system_heap.c
+@@ -784,7 +784,8 @@ static void ion_system_heap_destroy_pools(struct ion_page_pool **pools)
+  * ion_system_heap_destroy_pools to destroy the pools.
+  */
+ static int ion_system_heap_create_pools(struct device *dev,
+-					struct ion_page_pool **pools)
++					struct ion_page_pool **pools,
++					bool capped)
+ {
+ 	int i;
+ 	for (i = 0; i < num_orders; i++) {
+@@ -796,6 +797,8 @@ static int ion_system_heap_create_pools(struct device *dev,
+ 		pool = ion_page_pool_create(dev, gfp_flags, orders[i]);
+ 		if (!pool)
+ 			goto err_create_pool;
++		if (capped)
++			ion_page_pool_set_capped(pool);
+ 		pools[i] = pool;
+ 	}
+ 	return 0;
+@@ -832,15 +835,15 @@ struct ion_heap *ion_system_heap_create(struct ion_platform_heap *data)
+ 			if (!heap->secure_pools[i])
+ 				goto err_create_secure_pools;
+ 			if (ion_system_heap_create_pools(
+-					dev, heap->secure_pools[i]))
++					dev, heap->secure_pools[i], false))
+ 				goto err_create_secure_pools;
+ 		}
+ 	}
+ 
+-	if (ion_system_heap_create_pools(dev, heap->uncached_pools))
++	if (ion_system_heap_create_pools(dev, heap->uncached_pools, true))
+ 		goto err_create_uncached_pools;
+ 
+-	if (ion_system_heap_create_pools(dev, heap->cached_pools))
++	if (ion_system_heap_create_pools(dev, heap->cached_pools, true))
+ 		goto err_create_cached_pools;
+ 
+ 	mutex_init(&heap->split_page_mutex);
