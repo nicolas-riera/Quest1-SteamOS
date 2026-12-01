@@ -1183,7 +1183,10 @@ private:
 			return;
 		}
 		// 3.75 degrees between vertices. 1.9 degrees (96 x 192) was tried for sharper object edges (2026-12-01) and looked
-		// worse worn (user): a finer mesh shows more of the depth grid's own noise.
+		// worse worn (user): a finer mesh shows more of the depth grid's own noise. It also crashed vrcompositor after
+		// ~90 s: its 224 KB of vertices are over the 64 KB vrcompositor updates inline (vkCmdUpdateBuffer), and the
+		// rest goes through a 256 MB linear transfer area that was not reset here ("Vulkan transfer ring buffer
+		// overflow; transfer size 224652", vulkanrenderer.cpp:5777). 49 x 97 vertices are 57 KB: keep a mesh under 64 KB.
 		rings = 48, segs = 96;
 		const float radius = (float)atof(Env("QUEST1_CAMERA_MESH_RADIUS", "3")), cy = 0.0f;
 		for (int r = 0; r <= rings; r++) {

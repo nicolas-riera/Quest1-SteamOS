@@ -604,6 +604,20 @@ Also in this change, the grid's own output: two passes of a 3x3 bilateral averag
 depth: flat areas smoothed, edges kept), and with the head still, a cell change under 4 % (noise) is taken a quarter
 per update while one from 8 % (something moved) goes through.
 
+## The view vanished with a still head (2026-12-02)
+
+User, worn: with the passthrough on and the headset still (and little moving in view), the passthrough vanished
+(back to the SteamVR home) while the dashboard still showed it on, until the head or something in view moved.
+Reproduced on the desk with the panels forced on: q1-ptprovider kept sending frames, but vrcompositor stopped taking
+them ("Depth mesh block queues disconnected", often 10 s after "connection") and so the depth stopped too. SteamVR
+logged "Invalid input type ... (/user/head/proximity)": the HMD had no proximity input, so SteamVR judged the user's
+presence by the head's motion alone (a still head = idle), and a moving object came back through the tracking pose's
+noise. Fix: Monado keeps `/tmp/quest1-unworn` while the proximity sensor is uncovered (the sensor alone:
+`/tmp/quest1-panels-off` also means "nothing presented for 1 s", which would have kept SteamVR in standby once it
+stopped presenting) and driver_quest1 reports it as the HMD's `/proximity` boolean, as SteamVR's own HMDs do. Checked
+on the desk, panels forced on (sensor ignored = worn): 100 s still, no disconnection, the room view's "shown" mark at
+most 0.3 s old (before: dropped every 10-30 s). With the sensor back and nobody wearing it, SteamVR gets "not worn".
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:

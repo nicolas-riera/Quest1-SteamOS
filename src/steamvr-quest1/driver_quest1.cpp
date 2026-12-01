@@ -1654,6 +1654,21 @@ public:
 		Quest1CameraAttach(c, [this] { return GetPose(); }, // camera.cpp: tracking cameras (off unless enabled)
 		                   [this](int64_t monoNs, HmdMatrix34_t &raw) { return xr.LocateRawAt(monoNs, raw); });
 
+		// The proximity sensor, as SteamVR's own HMDs report it (/proximity). Without it SteamVR guessed presence from
+		// the head's motion alone: a still head (and a still view) for ~10 s and the dashboard's "user idle" stopped the
+		// passthrough (vrcompositor disconnected the camera's depth mesh queues; user, 2026-12-01: it vanished until the
+		// head or something in view moved). Monado reads the sensor and keeps /tmp/quest1-unworn while it is uncovered
+		// (the sensor alone: /tmp/quest1-panels-off also means "nothing presented for 1 s", which would have kept SteamVR
+		// in standby for good once it stopped presenting).
+		{
+			EVRInputError ie = VRDriverInput()->CreateBooleanComponent(c, "/proximity", &proximity);
+			proximitySent = access("/tmp/quest1-unworn", F_OK) != 0;
+			if (ie == VRInputError_None)
+				VRDriverInput()->UpdateBooleanComponent(proximity, proximitySent != 0, 0);
+			else
+				proximity = k_ulInvalidInputComponentHandle;
+			Log("quest1: proximity component: %d (%s)\n", (int)ie, proximitySent ? "worn" : "not worn");
+		}
 		OpenHmdPose();
 		poseThreadRunning = true;
 		poseThread = std::thread([this] {
@@ -1668,6 +1683,14 @@ public:
 					ReadPoseAge();
 				if (tick % 128 == 64)
 					UpdateIpd();
+				if (tick % 32 == 16 && proximity != k_ulInvalidInputComponentHandle) {
+					const int worn = access("/tmp/quest1-unworn", F_OK) != 0;
+					if (worn != proximitySent) {
+						VRDriverInput()->UpdateBooleanComponent(proximity, worn, 0);
+						proximitySent = worn;
+						Log("quest1: proximity: %s\n", worn ? "worn" : "not worn");
+					}
+				}
 				WriteHmdPose();
 				if (MonotonicSeconds() - xr.lastPresent < 0.2)
 					continue;
@@ -2003,6 +2026,8 @@ public:
 private:
 	XrBackend &xr;
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
+	VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle; //!< /proximity (worn)
+	int proximitySent = -1;
 	std::mutex poseMutex;
 	DriverPose_t lastPose{};
 	std::thread poseThread;

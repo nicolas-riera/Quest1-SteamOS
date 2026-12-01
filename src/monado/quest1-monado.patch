@@ -249,10 +249,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..f1fba07
+index 0000000..635c5b4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4315 @@
+@@ -0,0 +1,4328 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -383,6 +383,10 @@ index 0000000..f1fba07
 +#define MDP_DIRECT_RT_PRIO 53
 +//! Exists while the panels are (going) off: an external scanout must not commit then.
 +#define MDP_PANELS_OFF "/tmp/quest1-panels-off"
++//! Exists while the proximity sensor says nobody wears the headset (the sensor alone: not standby, not "nothing
++//! presented"). driver_quest1 reports it to SteamVR as the HMD's /proximity: without it SteamVR judged presence by
++//! the head's motion and stopped the passthrough after ~10 s of a still head (user, 2026-12-01).
++#define MDP_UNWORN "/tmp/quest1-unworn"
 +//! Exists while the headset sleeps (quest1-standby): panels off as if the headset was removed.
 +#define MDP_STANDBY "/run/quest1-standby"
 +//! Exists while the boot animation (src/q1splash) keeps its last frame on the panels: we take them over when
@@ -1237,6 +1241,14 @@ index 0000000..f1fba07
 +				U_LOG_W("mdp: headset %s", worn ? "worn" : "removed");
 +			}
 +			t->prox_worn = worn;
++			if (!worn) {
++				int flag = open(MDP_UNWORN, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++				if (flag >= 0) {
++					close(flag);
++				}
++			} else {
++				unlink(MDP_UNWORN);
++			}
 +		}
 +	}
 +	update_worn_locked(t);
@@ -4509,6 +4521,7 @@ index 0000000..f1fba07
 +	// Shown until the sensor says otherwise: its first state comes right after opening.
 +	t->worn = true;
 +	t->prox_worn = true;
++	unlink(MDP_UNWORN); // worn until the sensor says otherwise
 +	t->prox_fd = -1;
 +	const char *ignore = getenv("QUEST1_IGNORE_PROX");
 +	if (ignore == NULL || strcmp(ignore, "1") != 0) {
