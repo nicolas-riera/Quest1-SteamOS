@@ -16,6 +16,8 @@
 ![banner](docs/readme_banner_RxVReality.jpeg)  
 *(Source : [RxVReality](https://www.reddit.com/user/RxVReality/))*
 
+![q1auroradashboard](docs/q1auroradashboard.png)
+
 **Native SteamOS on the Oculus Quest 1**, the way the Steam Frame runs it: Valve's SteamOS
 (Holo, arm64) boots directly on the headset as the main system, with no Android underneath.
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
