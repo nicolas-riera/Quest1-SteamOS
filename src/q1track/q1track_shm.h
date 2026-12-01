@@ -63,8 +63,8 @@ struct q1track_shm {
 	int64_t haptic_until_ns[2];
 
 	/* q1trackd's room correction (q1room.h): already applied to every pose above (diagnostics only).
-	 * state: 0 no reference anchor located yet (identity), 1 following located anchors, 2 holding (relocalizing) */
+	 * state: 1 following located anchors, 2 holding or carrying through frame jumps, 3 the saved map's own frame */
 	uint32_t room_state, room_anchors; /* anchors used by the last update */
-	float room_orientation[4], room_position[3]; /* T_room_world */
+	float room_orientation[4], room_position[3]; /* T_room_E (q1room.h) */
 	float room_err_m, room_err_deg; /* applied vs target */
 };

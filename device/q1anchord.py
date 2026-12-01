@@ -50,6 +50,7 @@ ROOMUUIDS = '/data/misc/tracking/room-anchors.uuid'  # anchors the room is tied 
 ROOMREFS = '/data/misc/tracking/room-anchors.bin'  # their reference poses (written by q1trackd)
 STATE = '/run/q1track/frame-state'
 MAPSTATE = '/run/q1track/map-state'
+UTCOFFSET = '/run/q1track/utc-offset'
 CLEAR = '/tmp/quest1-clear-map'
 PANELS_OFF = '/tmp/quest1-panels-off'
 CHAP = '/home/steamos/.local/share/Steam/config/chaperone_info.vrchap'
@@ -413,6 +414,8 @@ def main():
                 os.utime(MAPSTATE)  # the driver ignores a state that is no longer refreshed (q1anchord dead)
             if now - last_stat > MAPDB_STAT_EVERY:
                 last_stat = now
+                # q1trackd (bionic, no time zone data) stamps its lines in the map log with this offset
+                write_atomic(UTCOFFSET, str(time.localtime().tm_gmtoff))
                 n, b = mapdb_stats()
                 log('q1anchord: mapdb %d files, %d bytes' % (n, b))
             last_t = now

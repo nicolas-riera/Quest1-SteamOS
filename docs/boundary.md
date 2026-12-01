@@ -251,6 +251,47 @@ located one by one. Next: tie the playspace and the floor to persisted anchors (
 by the engine. No "verify your space" prompt: this OS's old Guardian asks, Meta's later versions removed it, and
 SteamOS has none (user: better so).
 
+## The room across sessions and frame jumps (2026-12-01)
+
+Measured with the headset still on a table (`framewatch.py`: the published head pose; any change is a frame change),
+through Meta's tracking SLEEP and RUNNING as Steam's standby does (ovrstub SIGUSR2/SIGUSR1, 30 s):
+
+- At each wake the engine starts a temporary map context: the head pose jumps 1.37 m and 95 degrees (the new
+  context's origin is the head, yaw 0), then once or twice more within the same second, then lands back in the
+  saved map. Three wakes landed within 9-15 mm and 0.4-0.7 degrees of each other: on the table the relocalization
+  between sessions is repeatable. (The first wake landed 27 mm from the pose before the sleep: that one had drifted
+  during 15 minutes of "Bad map tracking" in a dark room.)
+- The saved map (persisted 2026-11-17) is small and has not grown since: 60 key rigs, 617 map points, two L1 nodes,
+  `timeCount = 1` at every load. After each relocalization the engine tracks two contexts ("Tracking more than one
+  map context ... Skipping map building operations") and its validation fails after 2 bad frames ("Validation failed
+  after 0.066666 seconds of bad frames"), so the map is never extended: wherever the user stands outside the views it
+  holds, the engine cannot relocalize and runs in a temporary context, whose frame is arbitrary. Not solved: it needs
+  a worn session's log (below).
+- `placeAnchor` returns the anchor of the key rig being tracked (here the room anchor of 2026-11-20), never a new
+  one at the head: the room has as many anchors as the map has anchored key rigs (two).
+
+What changed in q1trackd (`src/q1track/q1room.h`):
+
+- The frames. Head poses and the anchor poses of AnchorStates are in the same frame E, the gravity-aligned root of
+  the current map context: the saved map's world anchor sits at its origin pitched 23 degrees, as in the engine's own
+  `T_gravityAlignedRoot_anchor` dump, and `placeAnchor` returns poses in it. The first version expressed its
+  corrections in the world anchor's pitched frame and applied them in E. That did no harm while the correction stayed
+  the identity, but a real one would have tilted the floor. Everything is in E now, and the world anchor is a
+  reference like the room anchors. The references were taken again (new file magic). Afterwards the correction
+  stayed at 0-6 mm and 0-0.7 degrees across sleeps.
+- Continuity. While the room is known to be right (anchors located, or the saved map tracking) and tracking stays
+  continuous, a frame jump of the engine (more than 5 cm or 4 degrees beyond what the head's own velocity explains,
+  2 ms apart) is absorbed into the correction: the room stays where it was through a temporary context and the
+  head goes on with the engine's odometry. When anchors or the saved map give the target again, the correction slews
+  back to it (2 cm/s, 2 deg/s), or snaps when the error is large. After a gap in position tracking (standby, covered
+  cameras), nothing is carried, because the head may have moved meanwhile. Without anchors, the saved map's own frame is
+  the target while q1anchord's map state is `tracking`. `q1room_test.c` runs it on synthetic poses: a 1.37 m / 95
+  degree jump, the return, a gap, another context.
+- What moves the room now goes to `/var/log/quest1-map.log`, which outlives the boot: each absorbed jump, the target
+  changes, and a line a minute. fakelogd folds the engine's repeated health-monitor lines into one line a minute
+  (they were ~65 % of the file, which covered only ~6 hours) and keeps 4 MB, so the next worn session where the room
+  goes wrong is still there to read.
+
 ## Notes moved from the to-do list (2026-11-08): Boundary
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only

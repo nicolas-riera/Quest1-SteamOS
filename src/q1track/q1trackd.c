@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,35 @@ static int read_engine_state(struct eng_state *st)
 	parse_anchor_states(buf, st);
 	return st->ok;
 }
+/* one line to the map log shared with fakelogd and q1anchord (wall-clock time; outlives the boot) */
+static void maplog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void maplog(const char *fmt, ...)
+{
+	char msg[400], stamp[32];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(msg, sizeof(msg), fmt, ap);
+	va_end(ap);
+	/* local time as the other writers of the file use: bionic has no time zone here, q1anchord writes the offset */
+	time_t now = time(NULL);
+	char off[16] = {0};
+	FILE *o = fopen("/run/q1track/utc-offset", "r");
+	if (o) {
+		if (!fgets(off, sizeof(off), o))
+			off[0] = 0;
+		fclose(o);
+	}
+	now += atol(off);
+	struct tm tm;
+	strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", gmtime_r(&now, &tm));
+	fprintf(stderr, "%s\n", msg);
+	FILE *f = fopen("/var/log/quest1-map.log", "a");
+	if (f) {
+		fprintf(f, "%s %s\n", stamp, msg);
+		fclose(f);
+	}
+}
+
 static volatile sig_atomic_t stop;
 
 static void on_signal(int s) { stop = 1; }
@@ -412,21 +442,17 @@ static int do_anchors(double seconds, double hz)
 		struct q1track_pose p;
 		get_head(now_ns(), &p);
 		read_engine_state(&st);
-		struct pose7 odo_w = p_ident();
-		for (int i = 0; i < AS_MAXANCH; i++)
-			if (st.a[i].located && room.have_world && !memcmp(st.a[i].uuid, room.world, 16))
-				odo_w = st.a[i].odo;
-		struct pose7 w_odo = p_inv(odo_w);
-		printf("%.1f head [%.3f %.3f %.3f] submaps %llu reloc %d | T_odo_world p [%.3f %.3f %.3f] q [%.3f %.3f %.3f %.3f]",
-		       (now_ns() - t0) / 1e9, p.position[0], p.position[1], p.position[2], (unsigned long long)st.nsub,
-		       st.reloc, odo_w.p[0], odo_w.p[1], odo_w.p[2], odo_w.q[0], odo_w.q[1], odo_w.q[2], odo_w.q[3]);
+		/* all in E, the frame of the head poses (q1room.h): "w" marks the saved map's world anchor, "r" a reference */
+		printf("%.1f head [%.3f %.3f %.3f] status %x submaps %llu reloc %d", (now_ns() - t0) / 1e9, p.position[0],
+		       p.position[1], p.position[2], p.status, (unsigned long long)st.nsub, st.reloc);
 		for (int i = 0; i < AS_MAXANCH; i++) {
 			if (st.a[i].handle == -1)
 				continue;
-			struct pose7 tw = p_mul(w_odo, st.a[i].odo);
-			printf(" | a%lld%s %s p [%.3f %.3f %.3f] q [%.3f %.3f %.3f %.3f]", (long long)st.a[i].handle,
-			       room_ref_find(&room, st.a[i].uuid) ? "r" : "", st.a[i].located ? "loc" : "unloc", tw.p[0],
-			       tw.p[1], tw.p[2], tw.q[0], tw.q[1], tw.q[2], tw.q[3]);
+			const struct pose7 *a = &st.a[i].odo;
+			printf(" | a%lld%s%s %s p [%.3f %.3f %.3f] q [%.3f %.3f %.3f %.3f]", (long long)st.a[i].handle,
+			       room.have_world && !memcmp(st.a[i].uuid, room.world, 16) ? "w" : "",
+			       room_ref_find(&room, st.a[i].uuid) ? "r" : "", st.a[i].located ? "loc" : "unloc", a->p[0],
+			       a->p[1], a->p[2], a->q[0], a->q[1], a->q[2], a->q[3]);
 		}
 		putchar('\n');
 		fflush(stdout);
@@ -462,7 +488,8 @@ static int do_serve(double hz)
 	struct sched_param sp = {.sched_priority = 52};
 	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
 		fprintf(stderr, "q1trackd: SCHED_FIFO 52 refused\n");
-	int64_t next = now_ns(), last_log = 0, last_ipd = 0, last_dev = 0, last_battery = 0, last_room = 0;
+	int64_t next = now_ns(), last_log = 0, last_ipd = 0, last_dev = 0, last_battery = 0, last_room = 0, last_world = 0;
+	int64_t last_maplog = 0;
 	uint64_t valid = 0, n = 0;
 	static struct room room;
 	static struct eng_state est;
@@ -474,32 +501,48 @@ static int do_serve(double hz)
 			room.have_world = 1;
 		}
 	}
-	int room_state = 0;
+	int room_state = 0, tracking = 0, last_target = -1;
 	fprintf(stderr, "q1trackd: room: %d reference anchors\n", room.nref);
 	float ipd = 0;
 	while (!stop) {
 		struct q1track_pose p;
 		int64_t t = now_ns();
 		get_head(t, &p);
+		if (t - last_world > 1000000000LL) { /* q1anchord's saved map: persisted, cleared or replaced */
+			last_world = t;
+			uint8_t w[1][16];
+			int have = uuids_read(WORLD_UUID, w, 1) == 1;
+			if (have != room.have_world || (have && memcmp(w[0], room.world, 16))) {
+				room_world_changed(&room, w[0], have);
+				maplog("q1trackd: room: the saved map changed (%s): references dropped", have ? "new world anchor" : "none saved");
+			}
+			tracking = map_tracking();
+		}
+		if (p.valid && room_track(&room, p.orientation, p.position, p.linear_velocity, p.angular_velocity,
+					  (p.status & Q1TRACK_POS_TRACKED) != 0, t))
+			maplog("q1trackd: room: the engine's frame jumped %.0f mm %.1f deg: absorbed, the room stays (jump %d)",
+			       room.jump_m * 1000, room.jump_deg, room.jumps);
 		if (t - last_room > 50000000LL) { /* anchors of the engine, 20 Hz */
 			last_room = t;
-			if (!room.have_world) { /* q1anchord saves the world anchor's uuid once the map is persisted */
-				uint8_t w[1][16];
-				if (uuids_read(WORLD_UUID, w, 1) == 1) {
-					memcpy(room.world, w[0], 16);
-					room.have_world = 1;
-				}
-			}
 			read_engine_state(&est);
 			if (p.valid)
-				room_update(&room, &est, p.position, t);
-			room_state = room.used ? 1 : (room.have_c ? 2 : 0);
-		}
-		if (room.have_c) {
-			if (p.valid) {
-				float *v[4] = {p.angular_velocity, p.linear_velocity, p.angular_acceleration, p.linear_acceleration};
-				room_apply(&room.c, p.orientation, p.position, v, 4);
+				room_update(&room, &est, p.position, tracking, t);
+			room_state = room.target == 1 ? 1 : room.target == 2 ? 3 : 2;
+			/* what moved the room, in the map log that outlives the boot: changes (at most every 5 s), else once a minute */
+			if ((room.target != last_target && t - last_maplog > 5000000000LL) || t - last_maplog > 60000000000LL) {
+				static const float id[4] = {0, 0, 0, 1};
+				maplog("q1trackd: room: %s, %d/%d anchors, C %.0f mm %.1f deg, target %.0f mm %.2f deg away, "
+				       "%d jumps absorbed", room.target == 1 ? "anchors" : room.target == 2 ? "saved map's frame" :
+				       room.carry ? "carried" : "held", room.used, room.nref,
+				       sqrtf(room.c.p[0] * room.c.p[0] + room.c.p[1] * room.c.p[1] + room.c.p[2] * room.c.p[2]) * 1000,
+				       q_angle_deg(room.c.q, id), room.err_m * 1000, room.err_deg, room.jumps);
+				last_target = room.target;
+				last_maplog = t;
 			}
+		}
+		if (p.valid) {
+			float *v[4] = {p.angular_velocity, p.linear_velocity, p.angular_acceleration, p.linear_acceleration};
+			room_apply(&room.c, p.orientation, p.position, v, 4);
 		}
 		if (t - last_ipd > 1000000000) {
 			ipd = get_ipd();

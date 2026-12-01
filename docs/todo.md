@@ -280,6 +280,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   `BpTrackingEnvironment::placeAnchor(ParcelAnchorPlacementData*)`, output only, so the engine chooses where (the
   head). A pose of our choosing needs the RuntimeIPC anchor server (`SlamAnchorServer`, InternalAnchorApiServer v2,
   as Guardian uses it). Otherwise: place them while the user walks the room.
+  2026-12-01 (docs/boundary.md "The room across sessions and frame jumps"): the room correction was in the wrong
+  frame (fixed), and the room is now carried through the engine's temporary contexts while tracking stays continuous.
+  On the table, relocalization after a standby is repeatable (9-15 mm, under 0.7 degrees). Left: the saved map never
+  grows (60 key rigs since 2026-11-17: the engine tracks two contexts after each relocalization and skips map
+  building), so outside its views no relocalization happens. To do with the user: a worn session, then read
+  `/var/log/quest1-map.log` (q1trackd's `room:` lines say what moved the room, the engine's lines whether the
+  validation ever completes and map building runs). If it never does, renew the map: clear it and persist a new one
+  from a worn walk around the room, carrying the room over with the head-pose jump at the clear (the same mechanism).
 - Worn test of the map state (2026-11-16, docs/boundary.md "Map state and the room"): the chaperone must hide during
   relocalizing/lost/bad and come back in place; check that vrcompositor's chaperone follows the collisionBounds alpha
   setting live (not verified without the headset worn), the Meta-like UX (black/passthrough while relocalizing) if

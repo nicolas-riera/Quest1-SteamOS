@@ -34,7 +34,18 @@ BURST, WINDOW = 20, 10.0
 window = {}  # tag -> [window start, lines printed, lines dropped]
 
 MAPLOG = '/var/log/quest1-map.log'  # shared with q1anchord
-MAPLOG_MAX = 1024 * 1024  # with the .1 copy about a week of map events (256 KB covered 3 days)
+# 2026-12-01: 1 MB covered only ~6 hours: the engine's health monitor repeats "Map tracking did not run", "Performing big
+# search" and "Perceptual HM" lines (each a throttled count) about once a second whenever map tracking struggles, ~65 %
+# of the lines. Those three are now counted and written as one line a minute (SUMMARY), and the file is larger: the
+# worn session where the room went wrong is still there when someone reads it. "Bad map tracking" lines stay one by one:
+# q1anchord weighs them for its "bad" state.
+MAPLOG_MAX = 4 * 1024 * 1024
+SUMMARY = (('Map tracking did not run', 'map tracking did not run'), ('Performing big search', 'big searches'),
+           ('Perceptual HM', '3DoF fallback delays'))
+SUMMARY_EVERY = 60.0
+summary = {}  # label -> occurrences (throttled counts included) since the last summary line
+summary_at = time.monotonic()
+throttled_re = re.compile(r'\[Throttled count=(\d+)\]')
 # The engine's map life: contexts, map tracking, relocalization, saving (VegaMapSaver, "Submaps in Vio have changed"),
 # why a map is not sent or built ("Rejecting map", "Skipping map building"), evictions, anchors. q1anchord reads
 # these lines to tell driver_quest1 whether the room can be shown (docs/boundary.md).
@@ -42,7 +53,7 @@ map_re = re.compile(r'Map Context|map context|[Mm]ap tracking|promoted|demoted|[
                     r'persistAnchor|loadMap|removeAllMaps|Anchor(Import|Export)|[Mm]ap ?[Ss]aver|Rejecting map|'
                     r'Skipping map building|Evicting|Submaps in Vio|[Pp]ose difference|Localization took|'
                     r'isRelocalizing|NoTracking|All submaps|Active map exists|no longer in the map|'
-                    r'Cannot find .* anchor|Removing LRU|Saving current active map')
+                    r'Cannot find .* anchor|Removing LRU|Saving current active map|Map valid|map building')
 
 
 def maplog(line):
@@ -119,7 +130,19 @@ while True:
     if ctl_re.search(msg):
         print('%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip()), flush=True)
         continue
-    if map_re.search(msg):
+    if summary and time.monotonic() - summary_at >= SUMMARY_EVERY:
+        maplog('fakelogd: last %.0f s: %s' % (time.monotonic() - summary_at,
+                                               ', '.join('%s %d' % kv for kv in sorted(summary.items()))))
+        summary.clear()
+        summary_at = time.monotonic()
+    if map_re.search(msg) or any(k in msg for k, _ in SUMMARY):
+        label = next((l for k, l in SUMMARY if k in msg), None)
+        if label:
+            m = throttled_re.search(msg)
+            if not summary:
+                summary_at = time.monotonic()
+            summary[label] = summary.get(label, 0) + 1 + (int(m.group(1)) if m else 0)  # as q1anchord counts them
+            continue
         line = '%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip())
         print(line, flush=True)
         maplog(line)

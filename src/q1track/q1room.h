@@ -3,16 +3,28 @@
  * The room tied to spatial anchors (docs/boundary.md "The room tied to anchors, as on Meta's OS").
  *
  * The engine locates every anchor from the landmarks around it (libossdk MapManager v13 getAnchorStates, a
- * seqlock copy of shared memory, no binder). q1anchord places and persists anchors around the room and lists their
- * uuids in ROOM_UUIDS. Here, each listed anchor that is located gets a reference pose the first time it is seen:
- * T_room_anchor, the anchor in the frame the room lives in. Afterwards, whenever anchors are located, the correction
- * C = T_room_world, estimated from the anchors (nearest weighted most), is applied to every pose q1trackd
- * publishes, so SteamVR, Monado, the chaperone, passthrough and the stream all see the room where it was.
- * C moves slowly toward its target (a small error is imperceptible), snaps only for a large one, and is held while
- * the engine relocalizes or no anchor is located.
+ * seqlock copy of shared memory, no binder). q1anchord persists the map's world anchor (WORLD_UUID) and places
+ * more anchors around the room (ROOM_UUIDS). Each of them that is located gets a reference pose the first time it is
+ * seen while the room is known to be right: T_room_anchor. Afterwards the correction C = T_room_engine, estimated
+ * from the located anchors (nearest weighted most), is applied to every pose q1trackd publishes, so SteamVR, Monado,
+ * the chaperone, passthrough and the stream all see the room where it was. C moves slowly toward its target (a
+ * small error is imperceptible) and snaps only for a large one.
  *
- * Frames (docs/boundary.md): the engine's world frame W is the frame of the persisted world anchor a1, so
- * T_W_anchor = inverse(T_odometry_a1) * T_odometry_submap * T_submap_anchor [G, to verify worn].
+ * Frames, measured 2026-12-01 (headset still on a table): the head poses and the anchor poses of AnchorStates
+ * (T_submap * T_submap_anchor) are in the same frame E, the gravity-aligned root of the engine's current map
+ * context: the saved map's world anchor sits at E's origin pitched 23 degrees (the head's pitch when it was placed),
+ * exactly the engine's own "T_gravityAlignedRoot_anchor" dump, and placeAnchor returns poses in it. The first
+ * version expressed the corrections in the world anchor's (pitched) frame and applied them in E: harmless while C
+ * stayed the identity (it did: one anchor, consistent), but a real correction would have tilted the floor. Now
+ * everything is in E, and the world anchor is a reference like the others.
+ *
+ * When E itself changes (the engine falls into a temporary map context after a tracking loss, then relocalizes),
+ * the head pose jumps by metres while the head did not move (2026-12-01, sleep/wake of the tracking on a table:
+ * 1.37 m and 95 degrees, then two more jumps within a second). While the room was right just before and tracking
+ * stayed continuous, such a jump is absorbed into C (the room stays where it was, the head moves on with the
+ * engine's odometry), until anchors or the saved map give the target again; then C slews (or snaps) to it. After a
+ * gap in tracking (standby, cameras covered) nothing is carried: the head may have moved meanwhile.
+ *
  * Pose7 = quaternion x,y,z,w then position x,y,z (OVR::Pose<float> layout).
  */
 #pragma once
@@ -104,7 +116,7 @@ struct eng_anchor {
 	int64_t handle;
 	uint8_t uuid[16];
 	int located;
-	struct pose7 odo; /* T_odometry_anchor */
+	struct pose7 odo; /* T_E_anchor: the anchor in the frame the head poses are in (see the top) */
 };
 
 struct eng_state {
@@ -146,7 +158,8 @@ static void parse_anchor_states(const uint8_t *b, struct eng_state *s)
 #define ROOM_REFS "/data/misc/tracking/room-anchors.bin"
 #define ROOM_UUIDS "/data/misc/tracking/room-anchors.uuid"
 #define WORLD_UUID "/data/misc/tracking/world-anchor.uuid"
-#define ROOM_MAGIC 0x31524d51u
+#define MAP_STATE "/run/q1track/map-state" /* q1anchord: "tracking" = the saved map (or none yet) tracks well */
+#define ROOM_MAGIC 0x32524d51u /* "QMR2": references in E (the first version's "QMR1" ones were in the world anchor's frame) */
 
 struct room_ref {
 	uint8_t uuid[16];
@@ -156,13 +169,21 @@ struct room_ref {
 struct room {
 	struct room_ref ref[ROOM_MAX];
 	int nref;
-	struct pose7 c;     /* applied T_room_world */
-	int have_c;
-	int used;           /* anchors used by the last update */
+	struct pose7 c;       /* applied T_room_E */
+	int have_c;           /* always 1: C starts as the identity (the room is the saved map's frame) */
+	int used;             /* anchors used by the last update */
+	int target;           /* 0 none, 1 anchors, 2 the saved map's own frame (map-state tracking, no anchor located) */
 	float err_m, err_deg; /* applied vs target at the last update */
 	uint8_t world[16];
 	int have_world;
 	int64_t last_ns;
+	/* continuity (room_track) */
+	struct pose7 prev;       /* last raw head pose (E) */
+	float prev_v[3], prev_w; /* its linear velocity and angular speed (rad/s) */
+	int64_t prev_ns, lost_ns;
+	int have_prev, carry;    /* carry: the room was right and tracking stayed continuous since: frame jumps are absorbed */
+	int jumps;               /* absorbed since start */
+	float jump_m, jump_deg;  /* the last one */
 };
 
 static int hexval(char c)
@@ -211,10 +232,24 @@ static int uuids_read(const char *path, uint8_t (*out)[16], int max)
 	return c;
 }
 
+/* whether q1anchord says the saved map (or, with none saved yet, the only one) is the current one and tracks well */
+static int map_tracking(void)
+{
+	char buf[16];
+	FILE *f = fopen(MAP_STATE, "r");
+	if (!f)
+		return 0;
+	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[n] = 0;
+	return !strncmp(buf, "tracking", 8);
+}
+
 static void room_load(struct room *r)
 {
 	memset(r, 0, sizeof(*r));
 	r->c = p_ident();
+	r->have_c = 1;
 	FILE *f = fopen(ROOM_REFS, "rb");
 	if (!f)
 		return;
@@ -244,56 +279,93 @@ static const struct pose7 *room_ref_find(const struct room *r, const uint8_t *uu
 	return NULL;
 }
 
+/* The saved map changed (cleared, or a new one persisted): the old references mean nothing in it. */
+static void room_world_changed(struct room *r, const uint8_t *world, int have)
+{
+	r->nref = 0;
+	r->have_world = have;
+	if (have)
+		memcpy(r->world, world, 16);
+	unlink(ROOM_REFS);
+}
+
 /* Correction limits: below SNAP the applied correction slews, above it jumps (a relocalization that moved the
  * world a lot; the driver hides the room meanwhile). */
 #define ROOM_SLEW_M_S 0.02f
 #define ROOM_SLEW_DEG_S 2.0f
 #define ROOM_SNAP_M 0.25f
 #define ROOM_SNAP_DEG 12.0f
+/* A new reference is taken only while the room is right: the anchors in use agree with C within these. */
+#define ROOM_TRUST_M 0.05f
+#define ROOM_TRUST_DEG 2.0f
+/* Frame jumps (room_track): a head pose this far from the previous one advanced by its velocity, 2 ms later, is the
+ * engine changing its frame (a head does not move 5 cm or turn 4 degrees beyond its own speed in 2 ms). */
+#define ROOM_JUMP_M 0.05f
+#define ROOM_JUMP_DEG 4.0f
+#define ROOM_GAP_NS 100000000LL   /* samples further apart than this are not compared */
+#define ROOM_LOST_NS 1000000000LL /* position untracked this long: continuity is lost */
 
 /*
- * One update (about 20 Hz). head = the head position in the engine's world frame W (before the correction).
+ * Every published head sample, before C is applied: absorbs the engine's frame jumps while the room is carried.
+ * pos_tracked: the sample's position is tracked (Q1TRACK_POS_TRACKED). Returns 1 when a jump was absorbed.
+ */
+static int room_track(struct room *r, const float *q, const float *p, const float *v, const float *w, int pos_tracked,
+		      int64_t now_ns)
+{
+	int jumped = 0;
+	if (!pos_tracked) {
+		if (!r->lost_ns)
+			r->lost_ns = now_ns;
+		if (now_ns - r->lost_ns > ROOM_LOST_NS)
+			r->carry = 0;
+		r->have_prev = 0;
+		return 0;
+	}
+	r->lost_ns = 0;
+	if (r->have_prev && now_ns - r->prev_ns < ROOM_GAP_NS) {
+		float dt = (float)(now_ns - r->prev_ns) * 1e-9f;
+		struct pose7 pred = r->prev;
+		for (int i = 0; i < 3; i++)
+			pred.p[i] += r->prev_v[i] * dt;
+		float dp[3] = {p[0] - pred.p[0], p[1] - pred.p[1], p[2] - pred.p[2]};
+		float dm = sqrtf(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]);
+		float da = q_angle_deg(q, r->prev.q) - r->prev_w * dt * 57.29578f;
+		if (r->carry && (dm > ROOM_JUMP_M || da > ROOM_JUMP_DEG)) {
+			/* C' * H_new = C * H_pred: the published pose goes on as if the frame had not changed */
+			struct pose7 h;
+			memcpy(h.q, q, sizeof(h.q));
+			memcpy(h.p, p, sizeof(h.p));
+			r->c = p_mul(r->c, p_mul(pred, p_inv(h)));
+			r->jumps++;
+			r->jump_m = dm, r->jump_deg = da > 0 ? da : 0;
+			jumped = 1;
+		}
+	}
+	memcpy(r->prev.q, q, sizeof(r->prev.q));
+	memcpy(r->prev.p, p, sizeof(r->prev.p));
+	memcpy(r->prev_v, v, sizeof(r->prev_v));
+	r->prev_w = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+	r->prev_ns = now_ns;
+	r->have_prev = 1;
+	return jumped;
+}
+
+/*
+ * One update (about 20 Hz). head = the head position in E (before the correction); tracking = map_tracking().
  * Returns 1 when the correction changed.
  */
-static int room_update(struct room *r, const struct eng_state *s, const float *head, int64_t now_ns)
+static int room_update(struct room *r, const struct eng_state *s, const float *head, int tracking, int64_t now_ns)
 {
 	float dt = r->last_ns ? (float)(now_ns - r->last_ns) * 1e-9f : 0;
 	r->last_ns = now_ns;
 	if (dt > 1)
 		dt = 1;
 	r->used = 0;
-	if (!s->ok || s->reloc || !r->have_world)
+	r->target = 0;
+	if (!s->ok || s->reloc) /* while the engine relocalizes its frame is about to change: keep C */
 		return 0;
-	struct pose7 odo_w = p_ident();
-	int found = 0;
-	for (int i = 0; i < AS_MAXANCH; i++)
-		if (s->a[i].located && !memcmp(s->a[i].uuid, r->world, 16)) {
-			odo_w = s->a[i].odo;
-			found = 1;
-		}
-	if (!found)
-		return 0;
-	struct pose7 w_odo = p_inv(odo_w);
 
-	/* new references: a listed anchor seen located, stored in the room frame through the applied correction */
-	uint8_t list[ROOM_MAX][16];
-	int nl = uuids_read(ROOM_UUIDS, list, ROOM_MAX);
-	int added = 0;
-	for (int k = 0; k < nl && r->nref < ROOM_MAX; k++) {
-		if (!memcmp(list[k], r->world, 16) || room_ref_find(r, list[k]))
-			continue;
-		for (int i = 0; i < AS_MAXANCH; i++)
-			if (s->a[i].located && !memcmp(s->a[i].uuid, list[k], 16)) {
-				memcpy(r->ref[r->nref].uuid, list[k], 16);
-				r->ref[r->nref].t_room_anchor = p_mul(r->c, p_mul(w_odo, s->a[i].odo));
-				r->nref++;
-				added = 1;
-			}
-	}
-	if (added)
-		room_save(r);
-
-	/* target: weighted blend of the per-anchor corrections C_i = T_room_anchor * inverse(T_W_anchor) */
+	/* target: weighted blend of the per-anchor corrections C_i = T_room_anchor * inverse(T_E_anchor) */
 	float qs[4] = {0, 0, 0, 0}, ps[3] = {0, 0, 0}, wsum = 0, qref[4] = {0, 0, 0, 1};
 	int n = 0;
 	for (int i = 0; i < AS_MAXANCH; i++) {
@@ -302,9 +374,9 @@ static int room_update(struct room *r, const struct eng_state *s, const float *h
 		const struct pose7 *ref = room_ref_find(r, s->a[i].uuid);
 		if (!ref)
 			continue;
-		struct pose7 t_w_a = p_mul(w_odo, s->a[i].odo);
-		struct pose7 ci = p_mul(*ref, p_inv(t_w_a));
-		float d[3] = {t_w_a.p[0] - head[0], t_w_a.p[1] - head[1], t_w_a.p[2] - head[2]};
+		const struct pose7 *t_e_a = &s->a[i].odo;
+		struct pose7 ci = p_mul(*ref, p_inv(*t_e_a));
+		float d[3] = {t_e_a->p[0] - head[0], t_e_a->p[1] - head[1], t_e_a->p[2] - head[2]};
 		float w = 1.0f / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + 0.25f);
 		if (n == 0)
 			memcpy(qref, ci.q, sizeof(qref));
@@ -316,22 +388,53 @@ static int room_update(struct room *r, const struct eng_state *s, const float *h
 		wsum += w;
 		n++;
 	}
-	r->used = n;
-	if (n == 0)
-		return 0;
 	struct pose7 tgt;
-	memcpy(tgt.q, qs, sizeof(qs));
-	q_norm(tgt.q);
-	for (int k = 0; k < 3; k++)
-		tgt.p[k] = ps[k] / wsum;
+	if (n) {
+		memcpy(tgt.q, qs, sizeof(qs));
+		q_norm(tgt.q);
+		for (int k = 0; k < 3; k++)
+			tgt.p[k] = ps[k] / wsum;
+		r->target = 1;
+	} else if (tracking) {
+		tgt = p_ident(); /* no anchor located, but the saved map tracks: the room is its frame as is */
+		r->target = 2;
+	} else {
+		return 0; /* nothing known: C holds (and room_track carries the room through frame jumps) */
+	}
+	r->used = n;
+	r->carry = 1;
 
 	float dp[3] = {tgt.p[0] - r->c.p[0], tgt.p[1] - r->c.p[1], tgt.p[2] - r->c.p[2]};
 	float dm = sqrtf(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]);
 	float dd = q_angle_deg(tgt.q, r->c.q);
 	r->err_m = dm, r->err_deg = dd;
-	if (!r->have_c || dm > ROOM_SNAP_M || dd > ROOM_SNAP_DEG) {
+
+	/* new references: the world anchor and the listed room anchors, located without one yet, while the room is
+	 * right (the anchors in use agree with C, or none has a reference yet and the saved map tracks) */
+	if ((n && dm < ROOM_TRUST_M && dd < ROOM_TRUST_DEG) || (r->nref == 0 && r->target == 2)) {
+		uint8_t list[ROOM_MAX + 1][16];
+		int nl = uuids_read(ROOM_UUIDS, list, ROOM_MAX);
+		if (r->have_world)
+			memcpy(list[nl++], r->world, 16);
+		int added = 0;
+		for (int k = 0; k < nl && r->nref < ROOM_MAX; k++) {
+			if (room_ref_find(r, list[k]))
+				continue;
+			for (int i = 0; i < AS_MAXANCH; i++)
+				if (s->a[i].located && !memcmp(s->a[i].uuid, list[k], 16)) {
+					memcpy(r->ref[r->nref].uuid, list[k], 16);
+					r->ref[r->nref].t_room_anchor = p_mul(tgt, s->a[i].odo);
+					r->nref++;
+					added = 1;
+					break;
+				}
+		}
+		if (added)
+			room_save(r);
+	}
+
+	if (dm > ROOM_SNAP_M || dd > ROOM_SNAP_DEG) {
 		r->c = tgt;
-		r->have_c = 1;
 		return 1;
 	}
 	if (dm < 1e-4f && dd < 0.01f)
