@@ -181,6 +181,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	pthread_cond_init(&d->cond, NULL);
 	pthread_create(&d->worker, NULL, worker_main, d);
 	pthread_create(&d->completer, NULL, completer_main, d);
+	pc_open(d, gdpa);
 
 	pthread_mutex_lock(&g_lock);
 	for (int i = 0; i < MAX_OBJS; i++)
@@ -197,6 +198,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
 {
 	struct device *d = device_of(device);
 	drain(d);
+	pc_close(d);
 	fx_destroy(d);
 	ub_drop(d, VK_NULL_HANDLE, NULL);
 	pthread_mutex_lock(&d->mutex);

@@ -518,6 +518,26 @@ same accuracy). The log gives the cost ("dense depth per update: match/grid/mesh
 (`QUEST1_CAMERA_DEPTH` 2), with a toggle on SteamVR's "Oculus Quest" page (`driver_quest1/passthroughDepth`, read
 once a second; off: the fixed sphere). User, worn: it works, with artifacts still too visible, "good enough" for now.
 
+## First activation: the pipeline cache (2026-12-01)
+
+User: the headset lags when passthrough turns on for the first time. Measured on the table (panels on, brightness at
+the minimum, the roomview switched by `/tmp/vrmailbox vrcompositor_systemlayer
+'{"type":"set_camera_roomview_enabled_forsceneapps","enabled":true}'`, as the dashboard does; with a playspace set
+up, `set_camera_roomview_enabled` does nothing, and a mailbox tool under /root can't be run as steamos). The first
+activation after a SteamVR start cost vrcompositor about 9 frames: 62.8 fps for that second. CTrackedCamera's "Late
+initialization" took 0.5 s, and perf on vrcompositor during the first 4 s put 21 % of its samples in the Adreno's
+shader compiler (`libllvm-qgl.so`) on the RenderThread. Those are the roomview's pipelines, one of them refused (-13)
+and built a second time rewritten by the layer. The second activation cost nothing: vrcompositor keeps its
+VkPipelineCache in memory only.
+
+The layer now creates every pipeline through one cache per device, loaded from
+`~/.cache/quest1-vklayer/<program>.pcache` and written back 3 s after the last new pipeline. The driver checks its
+own header and ignores data from another driver build. The layer also remembers the refused modules
+(`<program>.refused`) across starts. With the cache filled (215 KB for vrcompositor), the first activation after a
+SteamVR start runs at 71.5-71.9 fps. The compiler no longer shows in the profile (21 % before, 4.7 % on the run that
+filled the cache), and no pipeline is refused. Everything vrcompositor builds at its own start comes from the cache
+too. `QUEST1_NO_PIPELINE_CACHE=1` turns it off.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:

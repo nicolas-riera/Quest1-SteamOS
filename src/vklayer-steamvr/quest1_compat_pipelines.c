@@ -297,6 +297,9 @@ static void hash_remember(uint64_t h)
 	pthread_mutex_unlock(&g_lock);
 }
 
+// the pipeline cache on disk, and these hashes with it (2026-12-01)
+#include "quest1_compat_pcache.c"
+
 //! Retry of a refused graphics pipeline with its modules rewritten for its layout (null_missing_descriptors).
 static VkResult retry_pipeline(VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *c,
                                const VkAllocationCallbacks *alloc, VkPipeline *out, bool quiet)
@@ -339,10 +342,14 @@ static VkResult retry_pipeline(VkDevice device, VkPipelineCache cache, const VkG
 		VkGraphicsPipelineCreateInfo c2 = *c;
 		c2.pStages = st;
 		r = d->CreateGraphicsPipelines(device, cache, 1, &c2, alloc, out);
-		if (r == VK_SUCCESS)
+		if (r == VK_SUCCESS) {
+			unsigned before = fixed_count;
 			for (uint32_t s = 0; s < c->stageCount; s++)
 				if (tmp[s] && hashes[s])
 					hash_remember(hashes[s]);
+			if (fixed_count != before)
+				pc_refused_save(); // the next start builds these rewritten at once too
+		}
 		if (!quiet)
 		LOG("graphics pipeline retried with %u descriptor reads the layout lacks turned into 0 (%u stages): %d, "
 		    "pipeline %p\n", nulled, changed, r, r == VK_SUCCESS ? (void *)*out : NULL);
@@ -378,10 +385,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 		}
 		ci = single;
 	}
+	struct device *dev = device_of(device);
+	cache = pc_cache(dev, cache);
 	// a module that was refused before, and made to work by the rewrite: build it rewritten at once
-	if (n == 1 && fixed_count && ci[0].stageCount <= 8 && retry_pipeline(device, cache, &ci[0], alloc, &out[0], true) == VK_SUCCESS)
+	if (n == 1 && fixed_count && ci[0].stageCount <= 8 && retry_pipeline(device, cache, &ci[0], alloc, &out[0], true) == VK_SUCCESS) {
+		pc_touch(dev);
 		return VK_SUCCESS;
-	VkResult r = device_of(device)->CreateGraphicsPipelines(device, cache, n, ci, alloc, out);
+	}
+	VkResult r = dev->CreateGraphicsPipelines(device, cache, n, ci, alloc, out);
+	pc_touch(dev);
 	if (spirv_debug())
 		LOG("  -> %d, pipeline %p\n", r, n ? (void *)out[0] : NULL);
 	if (r != VK_SUCCESS) {
@@ -408,7 +420,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, Vk
 	if (spirv_debug())
 		for (uint32_t i = 0; i < n; i++)
 			log_stages("compute pipeline", &ci[i].stage, 1);
-	VkResult r = device_of(device)->CreateComputePipelines(device, cache, n, ci, alloc, out);
+	struct device *dev = device_of(device);
+	VkResult r = dev->CreateComputePipelines(device, pc_cache(dev, cache), n, ci, alloc, out);
+	pc_touch(dev);
 	if (spirv_debug())
 		LOG("  -> %d\n", r);
 	return r;

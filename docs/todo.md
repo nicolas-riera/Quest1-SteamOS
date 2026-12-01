@@ -336,11 +336,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   panel takes it**: Samsung's (`qcom,mdss_dsi_sdc_lightman_video` in `mdss_mdp.panel` on the command line, the dev
   headset's) does, AUO's stays at 72. So the setting shows 90 only on a panel known to work, and only once the kernel
   reports the rate, with a fall back to 72 if not.
-- Activating passthrough freezes the view (the only freeze left in Steam's VR UI, user 2026-11-12): vrcompositor
-  stalls ~0.3 s (2026-11-09 16:44:02, CTrackedCamera "Late initialization"): find what it builds then (pipelines?
-  camera textures?) and do it at start. Not reproduced on the table (2026-11-16, first activation after a SteamVR
-  start through the system layer's mailbox, `set_camera_roomview_enabled`): 71.6-71.9 fps, no late commit. Check it
-  worn with the dashboard's button (Steam's UI may be what stalls then).
+- The headset lags when passthrough turns on for the first time (user, 2026-12-01). The compile stall behind it is
+  gone (2026-12-01, docs/passthrough.md "First activation: the pipeline cache"): check it worn with the dashboard's
+  button, after a SteamVR start (the first start after installing the layer fills the cache).
 - Steam's VR UI frame rate (user, 2026-11-12: SteamVR itself is very fluid, Steam is "usable" but needs more
   performance): ~10 fps while a page animates, any damage size. The GPU is the limit now (100 % busy):
   ~24 ms of GPU per Steam frame in the gaps vrcompositor leaves, for the full composite of the 1920x1080 page, its

@@ -269,6 +269,7 @@ struct device
 	PFN_vkBeginCommandBuffer BeginCommandBuffer;
 	VkPhysicalDeviceMemoryProperties memprops; //!< for the vkCmdUpdateBuffer staging (ub_*)
 	void *fx;              //!< Facet emulation state (quest1_facet.c)
+	void *pc;              //!< the pipeline cache on disk (quest1_compat_pcache.c)
 	bool has_q0;           //!< first queue family of vkCreateDevice, for one-shot submissions
 	uint32_t q0_family;
 
