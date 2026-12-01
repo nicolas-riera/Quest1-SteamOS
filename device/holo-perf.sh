@@ -177,6 +177,34 @@ RestartSec=5
 WantedBy=sysinit.target
 EOF
 
+# q1-memguard (src/memguard, built by tools/build-native.sh; MGSRC=<src/memguard copy> builds it here): when memory
+# runs out, it ends the biggest app (a Chromium tab, a game) before the headset freezes. Linux 4.4 has no PSI, the
+# kernel's OOM killer acts long after the headset stopped answering, and there is no lmkd: on 2026-12-01 a stream with
+# the dashboard and Chromium open froze everything (storage thrash), and only the power button helped.
+if [ -n "$MGSRC" ]; then
+	gcc -std=gnu11 -O2 -Wall -Wextra -o /usr/local/sbin/q1-memguard.new "$MGSRC/q1_memguard.c"
+	mv /usr/local/sbin/q1-memguard.new /usr/local/sbin/q1-memguard
+fi
+cat > /etc/systemd/system/q1-memguard.service <<'EOF2'
+[Unit]
+Description=End the biggest app when memory runs out, before the headset freezes (q1-memguard)
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+ExecStart=/usr/local/sbin/q1-memguard
+OOMScoreAdjust=-1000
+LimitMEMLOCK=infinity
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=sysinit.target
+EOF2
+[ -x /usr/local/sbin/q1-memguard ] && systemctl enable q1-memguard.service ||
+	echo "holo-perf: /usr/local/sbin/q1-memguard missing (tools/build-native.sh, or MGSRC=)" >&2
+
 # Core dumps. Holo's pattern hands them to systemd-coredump with %d and %F (a pidfd), which this 4.4 kernel does not
 # know, and PID 1 never accepts a connection on /run/systemd/coredump here either ("Failed to send coredump datagram:
 # Connection refused", the socket's NAccepted 0): every crash was lost, those at a Steam Link VR stream's end on
@@ -208,6 +236,7 @@ echo 'kernel.core_pattern=|/usr/local/sbin/q1-core %P %s %t %e' > /etc/sysctl.d/
 systemctl daemon-reload
 systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
 systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
+[ -x /usr/local/sbin/q1-memguard ] && systemctl restart q1-memguard.service
 sysctl -q --system || true
 echo "holo-perf: zram swap on, sshd protected (restart sshd to apply: systemctl restart sshd)"
 

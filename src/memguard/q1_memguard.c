@@ -1,0 +1,203 @@
+// q1-memguard: when the headset runs out of memory, end the biggest app before everything freezes.
+//
+// 2026-12-01: the user streamed (Steam Link VR) with the dashboard and Chromium open; the whole stack froze and only
+// the power button brought the headset back. The kernel log of that boot had nearly every thread in D state in
+// bt_get / wait_on_page_bit_killable: program pages read back from storage again and again (docs/performance.md).
+// Linux 4.4 has no PSI and the kernel's OOM killer only acts once nothing at all can be reclaimed, long after the
+// headset stopped answering. Android has lmkd for that; Holo has nothing.
+//
+// Every half second this reads /proc/meminfo and /proc/vmstat. When MemAvailable stays under LOW_MB for LOW_S
+// seconds, or under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more (major
+// faults) for THRASH_S seconds, it kills the biggest app (resident memory, at least VICTIM_MIN_MB). Apps are
+// processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games from Steam's library
+// (their exe under a steamapps/ folder). Steam, SteamVR, Monado, Meta's tracking, the desktop and the system are
+// never ended: they are the headset. An app's child processes go first (a Chromium tab is a process of its own:
+// one tab goes, not the browser), the app's own process only when no child is big enough.
+// Measured on the headset (2026-11-30/12-01): during a stream MemAvailable stays at 350-380 MB with 0-15 major
+// faults a second, and dips to 110-163 MB for a moment as a stream starts or stops.
+//
+// Its memory is locked (mlockall) and it runs at a real-time priority so that it still runs while everything else
+// waits for storage. What it does goes to the kernel log, which survives a reboot.
+#define _GNU_SOURCE
+#include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef LOW_MB
+#define LOW_MB 80
+#endif
+#ifndef LOW_S
+#define LOW_S 2
+#endif
+#ifndef THRASH_MB
+#define THRASH_MB 200
+#endif
+#ifndef THRASH_FAULTS
+#define THRASH_FAULTS 2000
+#endif
+#ifndef THRASH_S
+#define THRASH_S 3
+#endif
+#ifndef VICTIM_MIN_MB
+#define VICTIM_MIN_MB 100
+#endif
+#define POLL_MS 500
+#define COOLDOWN_S 10 // after a kill: the victim's memory takes a moment to come back
+
+static int kmsg = -1;
+
+static void say(const char *fmt, ...)
+{
+	char line[512];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = snprintf(line, sizeof(line), "<4>q1-memguard: ");
+	n += vsnprintf(line + n, sizeof(line) - (size_t)n, fmt, ap);
+	va_end(ap);
+	if (n > (int)sizeof(line) - 1)
+		n = (int)sizeof(line) - 1;
+	if (kmsg < 0 || write(kmsg, line, (size_t)n) < 0)
+		fputs(line + 3, stderr);
+}
+
+//! The value of key (in kB) in an already-read /proc file, -1 if missing.
+static long field(const char *text, const char *key)
+{
+	const char *p = strstr(text, key);
+	return p ? strtol(p + strlen(key), NULL, 10) : -1;
+}
+
+static long read_into(const char *path, char *buf, size_t size)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	ssize_t n = read(fd, buf, size - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = 0;
+	return n;
+}
+
+static int is_app(int pid)
+{
+	char path[64], exe[512];
+	snprintf(path, sizeof(path), "/proc/%d/exe", pid);
+	ssize_t n = readlink(path, exe, sizeof(exe) - 1);
+	if (n <= 0)
+		return 0;
+	exe[n] = 0;
+	return !strncmp(exe, "/app/", 5) || strstr(exe, "/steamapps/") != NULL;
+}
+
+//! The app process with the most resident memory (MB in *mb), -1 if none has VICTIM_MIN_MB. With children, an
+//! app's child processes (a Chromium tab, its GPU process) go before the app itself (the whole browser).
+static int biggest_app(int children, long *mb, char *comm, size_t comm_size)
+{
+	static char status[4096];
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int best = -1;
+	long best_kb = (long)VICTIM_MIN_MB << 10;
+	while (d && (e = readdir(d))) {
+		if (!isdigit((unsigned char)e->d_name[0]))
+			continue;
+		int pid = atoi(e->d_name);
+		char path[64];
+		snprintf(path, sizeof(path), "/proc/%d/status", pid);
+		if (read_into(path, status, sizeof(status)) <= 0)
+			continue;
+		long kb = field(status, "VmRSS:");
+		if (kb <= best_kb || !is_app(pid) || (children && !is_app((int)field(status, "PPid:"))))
+			continue;
+		best = pid;
+		best_kb = kb;
+		const char *name = strstr(status, "Name:");
+		if (name) {
+			name += 5;
+			while (*name == ' ' || *name == '\t')
+				name++;
+			size_t i = 0;
+			while (name[i] && name[i] != '\n' && i + 1 < comm_size) {
+				comm[i] = name[i];
+				i++;
+			}
+			comm[i] = 0;
+		}
+	}
+	if (d)
+		closedir(d);
+	*mb = best_kb >> 10;
+	return best;
+}
+
+static double now_s(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+int main(void)
+{
+	static char meminfo[4096], vmstat[16384];
+	kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
+		say("mlockall failed, running anyway\n");
+	struct sched_param sp = {.sched_priority = 1};
+	sched_setscheduler(0, SCHED_FIFO, &sp);
+
+	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d major faults/s for %d s\n", LOW_MB, LOW_S,
+	    THRASH_MB, THRASH_FAULTS, THRASH_S);
+	double low_since = 0, thrash_since = 0, quiet_until = 0, last_t = now_s();
+	long last_faults = -1;
+	int nothing_logged = 0;
+	for (;;) {
+		usleep(POLL_MS * 1000);
+		if (read_into("/proc/meminfo", meminfo, sizeof(meminfo)) <= 0 ||
+		    read_into("/proc/vmstat", vmstat, sizeof(vmstat)) <= 0)
+			continue;
+		const double t = now_s();
+		const long avail_mb = field(meminfo, "MemAvailable:") >> 10;
+		const long faults = field(vmstat, "\npgmajfault ");
+		const double rate = last_faults >= 0 && t > last_t ? (faults - last_faults) / (t - last_t) : 0;
+		last_faults = faults;
+		last_t = t;
+
+		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
+		thrash_since = avail_mb < THRASH_MB && rate >= THRASH_FAULTS ? (thrash_since ? thrash_since : t) : 0;
+		const int low = low_since && t - low_since >= LOW_S;
+		const int thrash = thrash_since && t - thrash_since >= THRASH_S;
+		if ((!low && !thrash) || t < quiet_until)
+			continue;
+
+		char comm[64] = "?";
+		long mb = 0;
+		int pid = biggest_app(1, &mb, comm, sizeof(comm));
+		if (pid < 0)
+			pid = biggest_app(0, &mb, comm, sizeof(comm));
+		if (pid < 0) {
+			if (!nothing_logged++)
+				say("%ld MB available, %.0f major faults/s: no app of %d MB or more to end\n", avail_mb, rate,
+				    VICTIM_MIN_MB);
+			quiet_until = t + COOLDOWN_S;
+			continue;
+		}
+		nothing_logged = 0;
+		if (kill(pid, SIGKILL) == 0)
+			say("%ld MB available, %.0f major faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
+			    pid, mb);
+		low_since = thrash_since = 0;
+		quiet_until = t + COOLDOWN_S;
+	}
+}

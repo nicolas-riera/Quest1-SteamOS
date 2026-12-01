@@ -72,6 +72,24 @@ afterwards and MemFree was 84 MB; emptied (`drop_caches` 2), MemFree 525 MB. Wit
 boot and 83-92 MB after a session. Streams start and run as before (72 fps); the stream's buffers come from the
 page allocator instead of the pools.
 
+### q1-memguard: the biggest app goes before the headset freezes (src/memguard)
+
+Less memory used does not stop someone from opening one more thing. Linux 4.4 has no PSI, the kernel's OOM killer
+acts only once nothing at all can be reclaimed (long after the headset stopped answering), and Holo has no lmkd.
+`q1-memguard` (device/holo-perf.sh, built by tools/build-native.sh) reads `/proc/meminfo` and `/proc/vmstat` twice a
+second. When MemAvailable stays under 80 MB for 2 s, or under 200 MB while pages are read back from storage at 2000
+major faults a second or more for 3 s, it kills the biggest app process with at least 100 MB resident. Apps are
+flatpak apps (exe under `/app/`: Chromium) and games from Steam's library (exe under `steamapps/`); an app's child
+processes go first, so a Chromium tab goes before the browser. Steam, SteamVR, Monado, Meta's tracking and the
+system are never touched. It is locked in memory, runs at SCHED_FIFO 1 with OOMScoreAdjust -1000, and logs to the
+kernel log (kept across a reboot by pstore). The thresholds sit below what a normal stream does: MemAvailable
+350-380 MB with 0-15 major faults a second, dips to 110-163 MB for a moment as a stream starts or stops.
+
+Checked on the headset with builds whose thresholds were raised above the current state: without an app, "no app of
+100 MB or more to end" and nothing killed; with Chromium open, its browser process (166 MB) ended, and with the
+minimum lowered to 50 MB a child process (66 MB) ended and the browser stayed; Steam, SteamVR and Monado untouched.
+Not checked: a real thrash (that freezes the headset, and only the power button gets it back).
+
 Checked on the headset, two sessions after a SteamVR restart: 32 times "2 of the 2 fds ... now point at
 /dev/null", no 6 MB orphan left (ION in use back to 564 MB after each session), the second stream at 72 fps with
 the stream's picture drawn, vrcompositor the same process all along, no core dump. The freed pages first go back to
