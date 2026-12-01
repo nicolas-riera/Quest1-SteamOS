@@ -217,7 +217,7 @@ static AHardwareBuffer *qnv_model(unsigned w, unsigned h, uint64_t usage, qdb_de
 // away, so every stream session left vrlink's 16 frame buffers alive in it: 96 MB more of ION after each session,
 // until SteamVR restarted (2026-12-01: 32 buffers of 6 MB orphaned after two sessions, each held only by two fds of
 // vrcompositor's that were there before the import). See qnv_free_memory (quest1_modifier_export.c).
-#define QNV_FOREIGN 6
+#define QNV_FOREIGN 16
 static struct
 {
 	VkDeviceMemory mem;
@@ -235,7 +235,22 @@ static bool qnv_same_file(int a, int b)
 	return a >= 0 && b >= 0 && syscall(SYS_kcmp, getpid(), getpid(), 0 /* KCMP_FILE */, a, b) == 0;
 }
 
-//! The process's other fds of fd's file (not fd, not skip): at most max of them in out[], their count.
+static bool qsp_owns_fd(int fd); // quest1_modifier_pose.c
+
+//! Whether fd is one the layer keeps of an NV12 import (here or in quest1_modifier_pose.c).
+static bool qnv_layer_fd(int fd)
+{
+	bool r = false;
+	pthread_mutex_lock(&qdb_lock);
+	for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && !r; k++)
+		r = qnv_imp[k].mem && qnv_imp[k].fd == fd;
+	pthread_mutex_unlock(&qdb_lock);
+	return r || qsp_owns_fd(fd);
+}
+
+//! vrcompositor's other fds of fd's file (not fd, not skip, none of the layer's): at most max of them in out[], their
+//! count. (2026-12-01: when vrlink's buffers were imported twice, the layer's own fds of the first import filled a
+//! list of 6 and the fds vrcompositor received the second time were missed: 6 buffers stayed.)
 static int qnv_fds_of(int fd, int skip, int *out, int max)
 {
 	int n = 0;
@@ -247,7 +262,7 @@ static int qnv_fds_of(int fd, int skip, int *out, int max)
 		if (e->d_name[0] < '0' || e->d_name[0] > '9')
 			continue;
 		int x = atoi(e->d_name);
-		if (x != fd && x != skip && x != dirfd(dir) && qnv_same_file(fd, x))
+		if (x != fd && x != skip && x != dirfd(dir) && qnv_same_file(fd, x) && !qnv_layer_fd(x))
 			out[n++] = x;
 	}
 	closedir(dir);

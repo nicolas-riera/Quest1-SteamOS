@@ -255,10 +255,18 @@ static void qnv_free_memory(VkDeviceMemory m)
 				qnv_imp[k].mem = VK_NULL_HANDLE;
 				atomic_fetch_sub(&qnv_nimp, 1);
 			}
-		// another import of the same buffer still alive: its fds stay as they are
+		// another import of the same buffer still alive: the fds stay as they are, and go with that one
 		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && fd >= 0 && nforeign; k++)
-			if (qnv_imp[k].mem && qnv_same_file(fd, qnv_imp[k].fd))
+			if (qnv_imp[k].mem && qnv_same_file(fd, qnv_imp[k].fd)) {
+				for (int i = 0; i < nforeign; i++) {
+					int j = 0;
+					while (j < qnv_imp[k].nforeign && qnv_imp[k].foreign[j] != foreign[i])
+						j++;
+					if (j == qnv_imp[k].nforeign && j < QNV_FOREIGN)
+						qnv_imp[k].foreign[qnv_imp[k].nforeign++] = foreign[i];
+				}
 				nforeign = 0;
+			}
 		pthread_mutex_unlock(&qdb_lock);
 		if (fd >= 0) {
 			qnv_release_foreign(fd, foreign, nforeign);

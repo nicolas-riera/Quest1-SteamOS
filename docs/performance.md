@@ -53,7 +53,9 @@ fds of that dma-buf (not the one it gives the import). When that memory is freed
 buffer is alive, those that are still that buffer are pointed at `/dev/null` with `dup3`. They are not closed, so a
 later close or use by vrcompositor reaches `/dev/null`, never a file opened since under the same number. The layer
 also closed its own fd of the frame buffers it never matched to vrlink's (7 of 16 in a session) only 64 imports
-later; it now does that when the image is destroyed.
+later; it now does that when the image is destroyed. vrlink's buffers are sometimes imported twice in a session (32
+imports instead of 16, right after a boot): the list leaves out the layer's own fds (they had filled a list of 6, and
+6 buffers stayed), and the fds of an import freed while another import of the same buffer lives go to that one.
 
 Checked on the headset, two sessions after a SteamVR restart: 32 times "2 of the 2 fds ... now point at
 /dev/null", no 6 MB orphan left (ION in use back to 564 MB after each session), the second stream at 72 fps with
