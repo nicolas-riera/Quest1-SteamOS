@@ -570,6 +570,7 @@ nose side (25 to 64 degrees from straight ahead) from the other side's cameras:
   32-33 % after. First version 41-46 %: every pixel interpolated alone, and 20 bytes of table per pixel (540 KB an
   eye a frame); now eight pixels per cell row at once (NEON), tables only for the seam, the far part at half
   resolution, the lattice in float.
+- User, worn, after: "the black zone is fixed".
 
 Still at 3 m: the top cameras' part of each eye's own composite (the upper part of the view, and its blend with
 the bottom camera), ~6 cm of parallax: near objects up there are a few degrees off, and doubled in the blend band.
@@ -578,10 +579,26 @@ The same lattice through the depth would fix it.
 **The ease.** The depth comes 10 times a second, and each new grid replaced the mesh at once: every change was a
 step. The mesh is now published with every camera frame set (30 a second) and each vertex moves a share
 1 - exp(-dt / 45 ms) of the way to the newest grid's depth: 52 % after one frame set, 90 % after 100 ms (one depth
-update), 99 % after 200 ms. A hand coming in still lands at once to the eye, nothing jumps. Above 20 degrees a second
-of head turn between two grids the share grows, and from 60 the vertices take their target at once (the radii are
-in the head frame of the newest grid: easing from an old radius would drag the old depth along the view). Live,
-head still on the desk: the grid's output moves 1.2 % per update on average (p90 1.9 %).
+update), 99 % after 200 ms. A hand coming in still lands at once to the eye, nothing jumps. Live, head still on the
+desk: the grid's output moves 1.2 % per update on average (p90 1.9 %).
+
+The radii are in the head frame of the newest grid. The first version gave up easing from 20 degrees a second of
+head turn (easing from a vertex's old radius drags the old depth along the view), so turning brought the steps
+back, and the user saw "a slight lag, mostly when turning the head". Now, when a grid comes with the head turned
+(over ~0.6 degrees), the published radii are first carried into the new head frame: each vertex takes the radius
+the old mesh had in the same room direction (bilinear on the sphere), and the easing goes on from there. Only above
+150 degrees a second do the vertices take their target at once. A finer mesh (1.9 degrees, 96 x 192) was tried for
+sharper object edges and looked worse worn (user): it shows more of the grid's own noise; back to 3.75 degrees.
+
+**Artifacts in the grid itself** (user, worn: parts of the picture distort, come back, distort again, sometimes
+flicker; everywhere, mostly within a metre). The cause: a single wrong match (a repeated texture, a reflection) was
+fused into its cell at once, and the fill and the output smoothing spread it around before the next update took it
+back. Now a measurement that disagrees with the cell's fused (or filled) depth by more than the fusion gate is held,
+and only taken when the next one (within three updates) agrees with it, as their mean: a real change costs one
+update (100 ms, eased), a lone outlier never shows. The held values and the previous output are carried with the
+head motion (the same reprojection as the fused state), so the confirmation and the output's settle also work
+while the head moves (they had been reset by any motion: the user saw the artifacts come back when moving). User,
+worn, after both: "still it's much better", moving "much better, some left at object edges".
 
 Also in this change, the grid's own output: two passes of a 3x3 bilateral average (neighbours within 6 % in inverse
 depth: flat areas smoothed, edges kept), and with the head still, a cell change under 4 % (noise) is taken a quarter

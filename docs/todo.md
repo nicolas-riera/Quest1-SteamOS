@@ -245,8 +245,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   window and 0.08 without software PAN, docs/performance.md): what is left is the exception itself;
   Meta's tracking threads starving when worn (Android pins syncboss to CPUs 0-3); memory (~500 MB available after
   boot; kswapd and loop0 busy while Steam is used).
-- Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): its artifacts are
-  still too visible (user), and it costs CPU while the roomview shows (~25 % of a core; no longer when hidden,
+- Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): much better since
+  2026-12-01 (user; object edges left, Passthrough below), and it costs CPU while the roomview shows (~25 % of a core; no longer when hidden,
   2026-11-20); Meta's route (disparity from the Venus encoder's motion vectors) next.
 - Audio: a click at each Steam start (user, 2026-11-12: still there; the crackle is gone). The output no longer
   closes between sounds (docs/audio.md), so find what Steam does at its start: a sound of its own, or a stream it
@@ -364,9 +364,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
   2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
   vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
-- The black nose side while turning (user, 2026-12-01) is filled from the other side's cameras through the depth,
-  and depth changes ease in (docs/passthrough.md "The nose side, and the ease"): check worn (turn the head both
-  ways; a hand coming in front, the seam near the nose).
+- Depth artifacts left at object edges (user, worn, 2026-12-01, after the confirmed measurements): the grid is
+  64 x 48 (~2.2 degrees a cell) and the mesh 3.75 degrees, so an edge is a ramp a few degrees wide; a finer mesh
+  showed more noise. Edges need their own handling (snap the mesh across a depth step instead of blending it).
 - The top cameras' part of each eye's picture is still mapped at 3 m (near objects up there a few degrees off,
   doubled in the bottom/top blend band): the nose side's lattice through the depth would fix it.
 - q1-ptprovider takes 32-33 % of a core while passthrough shows (2026-12-01, with the nose side; 20-21 % before):

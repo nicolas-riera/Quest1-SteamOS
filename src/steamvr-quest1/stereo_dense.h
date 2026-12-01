@@ -155,7 +155,7 @@ public:
 	uint8_t CellSource(int cell) const { return src_[cell]; }
 	void ResetHistory();
 
-	struct Stats { int measured = 0, fused = 0, floor = 0, filled = 0; };
+	struct Stats { int measured = 0, fused = 0, floor = 0, filled = 0, held = 0, confirmed = 0; };
 	const Stats &LastStats() const { return stats_; }
 
 private:
@@ -165,6 +165,8 @@ private:
 	std::vector<double> dirs_;
 	std::vector<float> depth_, conf_, inv_, var_, prevInv_, prevVar_, tmp_, prevFill_, out_, prevOut_;
 	std::vector<uint8_t> src_, age_, prevAge_, has_;
+	std::vector<float> pend_;      //!< a disagreeing measurement waiting for a second one (inverse depth; 0 = none)
+	std::vector<uint8_t> pendAge_; //!< updates since it (255 = none)
 	std::vector<float> sampleR_;
 	std::vector<int32_t> sampleCell_, cellStart_, cellCount_;
 	double pose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, prevPose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};

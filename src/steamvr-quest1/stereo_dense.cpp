@@ -505,6 +505,7 @@ void StereoDense::Configure(const Params &p)
 	depth_.assign(cells, (float)p.defaultDepthM), conf_.assign(cells, 0);
 	inv_.assign(cells, 0), var_.assign(cells, 0), prevInv_.assign(cells, 0), prevVar_.assign(cells, 0), tmp_.assign(cells, 0), prevFill_.assign(cells, 0);
 	src_.assign(cells, 0), age_.assign(cells, 0), prevAge_.assign(cells, 0), has_.assign(cells, 0);
+	pend_.assign(cells, 0), pendAge_.assign(cells, 255);
 	cellStart_.assign(cells + 1, 0), cellCount_.assign(cells, 0);
 	haveHistory_ = false;
 }
@@ -586,8 +587,8 @@ void StereoDense::Update()
 	}
 
 	// 2. prediction from the previous frame (inverse warp: rotation and translation of the head between the frames)
-	std::vector<float> predInv(cells, 0), predVar(cells, 0), predFill(cells, 0);
-	std::vector<uint8_t> predAge(cells, 0);
+	std::vector<float> predInv(cells, 0), predVar(cells, 0), predFill(cells, 0), predOut(cells, 0), predPend(cells, 0);
+	std::vector<uint8_t> predAge(cells, 0), predPendAge(cells, 255);
 	const bool predict = haveHistory_ && havePose_ && havePrevPose_;
 	float motion = 1; // 0 = the head has not moved since the previous frame, 1 = it has
 	double M[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, tM[3] = {0, 0, 0};
@@ -631,6 +632,22 @@ void StereoDense::Update()
 			int i = CellOf(dp);
 			if (i < 0)
 				continue;
+			// the previous output and a pending measurement move with the head too (in the world they stay put): the
+			// smoothing and the confirmation below then work while the head moves (user, 2026-12-01: still was much
+			// better, moving brought the artifacts back: both used to be off as soon as the head moved)
+			auto warp = [&](float inv) -> float {
+				if (inv <= 0)
+					return 0;
+				const double rr = 1.0 / inv, q[3] = {dp[0] * rr, dp[1] * rr, dp[2] * rr};
+				const double c[3] = {M[0] * q[0] + M[1] * q[1] + M[2] * q[2] + tM[0], M[3] * q[0] + M[4] * q[1] + M[5] * q[2] + tM[1],
+				                     M[6] * q[0] + M[7] * q[1] + M[8] * q[2] + tM[2]};
+				const double rcw = sqrt(Dot(c, c));
+				return rcw < p.nearM || rcw > p.farM * 1.5 ? 0.0f : (float)(1.0 / rcw);
+			};
+			if (haveOut_)
+				predOut[j] = warp(prevOut_[i]);
+			if (pendAge_[i] < 255 && (predPend[j] = warp(pend_[i])) > 0)
+				predPendAge[j] = pendAge_[i];
 			const bool fillOnly = prevInv_[i] <= 0 || prevAge_[i] > maxAge4; // a carried membrane value, not a measurement
 			const float carried = fillOnly ? prevFill_[i] : prevInv_[i];
 			if (carried <= 0)
@@ -654,6 +671,10 @@ void StereoDense::Update()
 
 	// 3. measure, fuse
 	std::fill(has_.begin(), has_.end(), 0);
+	if (predict)
+		pend_.swap(predPend), pendAge_.swap(predPendAge);
+	else
+		std::fill(pend_.begin(), pend_.end(), 0.0f), std::fill(pendAge_.begin(), pendAge_.end(), (uint8_t)255);
 	for (int j = 0; j < cells; j++) {
 		const int n = cellCount_[j];
 		bool meas = false;
@@ -676,6 +697,28 @@ void StereoDense::Update()
 			meas = true;
 		}
 		const bool pred = predInv[j] > 0;
+		// A measurement that disagrees with what the cell holds (fused or filled) is taken only once a second one agrees with
+		// it within the gate (pend_, kept 3 updates: the rigs take turns; carried with the head's motion like the cells). User, worn, 2026-12-01:
+		// still, "some parts of the image distort, then come back, then do it again, sometimes a flicker", mostly within a
+		// metre. A lone wrong match replaced the cell at once, was carried ~1.6 s as fused, then dropped; the membrane
+		// spread it over the untextured cells around it. Real changes now land one update (100 ms) later, then ease in.
+		if (meas && (pred || predFill[j] > 0) &&
+		    !(pred && fabsf(z - predInv[j]) < (float)p.fuseGate * std::max(z, predInv[j]))) {
+			const bool confirmed = pendAge_[j] < 3 && pend_[j] > 0 && fabsf(z - pend_[j]) < (float)p.fuseGate * std::max(z, pend_[j]);
+			if (confirmed) {
+				z = 0.5f * (z + pend_[j]);
+				pend_[j] = 0, pendAge_[j] = 255;
+				stats_.confirmed++;
+			} else {
+				pend_[j] = z, pendAge_[j] = 0;
+				meas = false; // held: the cell keeps its prediction or its fill
+				stats_.held++;
+			}
+		} else if (meas) {
+			pend_[j] = 0, pendAge_[j] = 255;
+		}
+		if (!meas && pendAge_[j] < 255)
+			pendAge_[j]++;
 		if (meas && pred && fabsf(z - predInv[j]) < (float)p.fuseGate * std::max(z, predInv[j])) {
 			float K = predVar[j] / (predVar[j] + vz);
 			// deadband: an innovation within the measurement's own noise is mostly noise; let it through quadratically
@@ -687,10 +730,6 @@ void StereoDense::Update()
 			src_[j] = kFused, age_[j] = 0, conf_[j] = std::min(1.0f, cq + 0.2f);
 			has_[j] = 1, stats_.fused++;
 		} else if (meas) {
-			// a cell that was filled in (or had aged out) gets a measurement: still, it comes halfway at once, the rest at the
-			// next update (a lone measurement in a filled area popped by tens of percent)
-			if (still > 0.5f && predFill[j] > 0)
-				z = predFill[j] + 0.5f * (z - predFill[j]);
 			inv_[j] = z, var_[j] = vz, src_[j] = kMeasured, age_[j] = 0, conf_[j] = cq;
 			has_[j] = 1, stats_.measured++;
 		} else if (pred) {
@@ -763,7 +802,7 @@ void StereoDense::Update()
 				// the membrane re-solves a little differently every frame: blend it into last frame's, unless it jumped
 				// (still, whatever the jump: a cell that loses its measurement slides to the membrane instead of popping)
 				if (predFill[j] > 0 && (still > 0.5f || fabsf(v - predFill[j]) < 0.35f * std::max(v, predFill[j])))
-					v = predFill[j] + (float)(p.fillBlend + (1 - p.fillBlend) * motion) * (v - predFill[j]);
+					v = predFill[j] + (float)(p.fillBlend + (1 - p.fillBlend) * 0.5 * motion) * (v - predFill[j]);
 				inv_[j] = v, var_[j] = 1.0f, src_[j] = kFilled, conf_[j] = 0, age_[j] = 255;
 				stats_.filled++;
 			}
@@ -793,15 +832,17 @@ void StereoDense::Update()
 				}
 			src.swap(tmp_);
 		}
-		// 2. time: with the head (nearly) still, a cell's output moves only part of the way when the change is small (noise),
-		//    and all of it from settleRel up (a real change: a hand coming in, a door opening). Moving, no time smoothing.
+		// 2. time: a cell's output moves only part of the way when the change is small (noise), and all of it from settleRel
+		//    up (a real change: a hand coming in, a door opening). Against the previous output carried with the head's
+		//    motion (predOut), so it holds while the head moves too; without a pose, against the same cell.
 		for (int j = 0; j < cells; j++) {
 			float v = src[j];
-			if (haveOut_ && prevOut_[j] > 0) {
-				const float rel = fabsf(v - prevOut_[j]) / std::max(v, prevOut_[j]);
+			const float prev = predict ? predOut[j] : haveOut_ ? prevOut_[j] : 0;
+			if (prev > 0) {
+				const float rel = fabsf(v - prev) / std::max(v, prev);
 				const float kc = std::min(1.0f, std::max(0.0f, (rel - 0.5f * (float)p.settleRel) / (0.5f * (float)p.settleRel)));
-				const float k = std::max(motion, (float)p.settleMin + (1.0f - (float)p.settleMin) * kc);
-				v = prevOut_[j] + k * (v - prevOut_[j]);
+				const float k = (float)p.settleMin + (1.0f - (float)p.settleMin) * kc;
+				v = prev + k * (v - prev);
 			}
 			tmp_[j] = v;
 		}

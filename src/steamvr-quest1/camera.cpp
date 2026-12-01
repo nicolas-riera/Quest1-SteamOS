@@ -1182,7 +1182,9 @@ private:
 			CLog("quest1 camera: no IVRPaths (%d), no depth mesh\n", (int)err);
 			return;
 		}
-		const int rings = 48, segs = 96;
+		// 3.75 degrees between vertices. 1.9 degrees (96 x 192) was tried for sharper object edges (2026-12-01) and looked
+		// worse worn (user): a finer mesh shows more of the depth grid's own noise.
+		rings = 48, segs = 96;
 		const float radius = (float)atof(Env("QUEST1_CAMERA_MESH_RADIUS", "3")), cy = 0.0f;
 		for (int r = 0; r <= rings; r++) {
 			float th = (float)M_PI * r / rings;
@@ -1392,11 +1394,45 @@ private:
 	 * step, ten a second. Now the mesh is published with every camera frame set (30 a second) and each vertex moves a
 	 * share of the way to its target each time: 1 - exp(-dt / tau), tau = 45 ms, so a new depth is 52 % there after one
 	 * frame set, 90 % after 100 ms (one depth update), 99 % after 200 ms: a hand coming in still lands at once to the
-	 * eye, but nothing jumps. The radii are in the head frame of the newest depth; when the head turns fast between two
-	 * grids, the same vertex looks at another part of the room, and easing from its old radius would drag the old depth
-	 * along the view: above 20 degrees a second the share grows, and from 60 the vertices take their target at once
-	 * (the grid's own temporal filter stops at the same speeds, stereo_dense.cpp).
+	 * eye, but nothing jumps. The radii are in the head frame of the newest depth: when a grid comes with the head turned,
+	 * WarpEase first carries the published radii into the new head frame (each vertex takes the radius the old mesh had
+	 * in the same room direction), so the easing never drags the old depth along the view (user, 2026-12-01: "a slight
+	 * lag, mostly when turning the head": it eased from the radius the same vertex had while looking elsewhere, and
+	 * from 20 degrees a second gave up easing altogether). Only above 150 degrees a second do the vertices jump.
 	 */
+	void WarpEase(const float oldPose[12], const float newPose[12])
+	{
+		if (curR.size() != dirs.size() / 3 || !rings || !segs)
+			return;
+		float Rd[9]; // old head frame <- new head frame: Rold^T Rnew
+		for (int i = 0; i < 3; i++)
+			for (int j = 0; j < 3; j++)
+				Rd[i * 3 + j] = oldPose[0 * 4 + i] * newPose[0 * 4 + j] + oldPose[1 * 4 + i] * newPose[1 * 4 + j] +
+				                oldPose[2 * 4 + i] * newPose[2 * 4 + j];
+		if (Rd[0] + Rd[4] + Rd[8] > 2.99995f) // under ~0.6 degrees: nothing to carry
+			return;
+		warpR.resize(curR.size());
+		for (size_t v = 0; v < curR.size(); v++) {
+			if (gridW[v] <= 0) {
+				warpR[v] = curR[v];
+				continue;
+			}
+			const float *d = &dirs[v * 3];
+			const float o[3] = {Rd[0] * d[0] + Rd[1] * d[1] + Rd[2] * d[2], Rd[3] * d[0] + Rd[4] * d[1] + Rd[5] * d[2],
+			                    Rd[6] * d[0] + Rd[7] * d[1] + Rd[8] * d[2]};
+			// the sphere's parametrisation (BuildMesh): d = (sin th cos ph, cos th, sin th sin ph)
+			float th = acosf(std::max(-1.0f, std::min(1.0f, o[1]))), ph = atan2f(o[2], o[0]);
+			if (ph < 0)
+				ph += 2 * (float)M_PI;
+			const float fr = th / (float)M_PI * rings, fs = ph / (2 * (float)M_PI) * segs;
+			const int r0 = std::min(rings - 1, (int)fr), s0 = std::min(segs - 1, (int)fs);
+			const float ar = fr - r0, as = fs - s0;
+			const int W = segs + 1, i00 = r0 * W + s0;
+			warpR[v] = (curR[i00] * (1 - as) + curR[i00 + 1] * as) * (1 - ar) + (curR[i00 + W] * (1 - as) + curR[i00 + W + 1] * as) * ar;
+		}
+		curR.swap(warpR);
+	}
+
 	void EaseStep(int64_t nowNs, double degPerS)
 	{
 		if (tgtR.size() != gridW.size())
@@ -1405,7 +1441,8 @@ private:
 		if (curR.size() == tgtR.size() && easeNs) {
 			const double dt = std::min(0.5, std::max(0.0, (nowNs - easeNs) * 1e-9));
 			a = 1 - exp(-dt / 0.045);
-			a = std::max(a, std::min(1.0, std::max(0.0, (degPerS - 20) / 40)));
+			if (degPerS > 150)
+				a = 1;
 		} else {
 			curR = tgtR;
 		}
@@ -1762,6 +1799,8 @@ private:
 								tr += meshPose[r * 4 + c] * lastDepthPose[r * 4 + c];
 						easeDegPerS = acos(std::max(-1.0f, std::min(1.0f, (tr - 1) / 2))) * 57.2958 / ((cap - lastDepthCapNs) * 1e-9);
 					}
+					if (havePose && lastDepthNs)
+						WarpEase(lastDepthPose, meshPose);
 					EaseStep(MonoNs(), easeDegPerS);
 					LogGridStats();
 					msCompute += (tCompute - t0) / 1e6, msUpdate += (tUpd1 - tUpd0) / 1e6, msMesh += (MonoNs() - tUpd1) / 1e6;
@@ -1836,6 +1875,8 @@ private:
 	int64_t lastDepthNs = 0, lastDepthCapNs = 0;
 	std::vector<float> grid;       //!< the latest depth grid (UpdateDepth)
 	std::vector<float> tgtR, curR; //!< per vertex: the radius from the latest grid, the published one (EaseStep)
+	std::vector<float> warpR;      //!< WarpEase's scratch
+	int rings = 0, segs = 0;       //!< the sphere mesh (BuildMesh)
 	int64_t easeNs = 0;            //!< the last EaseStep
 	double easeDegPerS = 0;        //!< the head's turn rate between the last two grids
 	q1cam_depth_grid *gridShm = nullptr;
