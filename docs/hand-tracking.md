@@ -114,3 +114,27 @@ tmpfs file). Nothing is drawn while no hand is tracked. Untested on the headset 
 * Deploy: image build runs `holo-hands.sh install`, the `android-q1handsd` unit comes from `holo-android-tracking.sh`.
   `tools/headset-dev/hands-fake.py` tests the driver without wearing the headset (it rewrites the file, so use
   q1handsd's in-place writes for long runs).
+
+## 9. 2026-12-01: why no hand showed (code review) and the diagnostics
+
+Worn test of 2026-11-17: the controllers went away (hands mode) but no hand appeared. Read end to end
+(q1handsd `parse_hand` -> shm -> `hands.cpp` `Read()` -> `controllers.cpp` `UpdateHand` -> `PublishViz`): no bug found
+by reading alone, so what is certain and what is not:
+
+* **[V by reading]** The clocks agree: q1handsd stamps `update_ns` and reads libossdk with `CLOCK_MONOTONIC`, as
+  q1trackd does for the head (its `(t - sample_ns)` age line is already used); `Read()` compares with the same clock.
+  `head_valid` is set with the same test as q1trackd's `get_head` (`b[0xA0]` and `b[0x00]`), so it is set whenever the
+  head tracker answers.
+* **[I]** Everything that is still a guess is in `parse_hand`: the offsets of `status` (0x00), `sample_ns` (0x08), the
+  root pose (0x18/0x28) and the confidences (0x1C0), and the `tracked` verdict (some confidence >= 0 and a unit root
+  quaternion). A wrong offset gives `tracked 0` (nothing is shown, no error) or a stale-looking `sample_ns` (dropped by
+  the 250 ms test in `Read()`).
+* The chain in hands mode, with the log line that names each break: q1handsd `tracked`/`head_valid`/age (new, below);
+  driver `quest1: hands: <side> hand not used: <reason>` (e963087); `quest1: <side> hand tracked: the hand is the
+  device` once the device takes over; `quest1: hands: <side> retargeting ready`.
+
+q1handsd's log line now carries `head_valid`, and each hand's `tracked`, `status` and sample age in ms (against its own
+`CLOCK_MONOTONIC`), every 2 s while the system tracks hands (30 s otherwise), plus one `raw` line per hand (root pose,
+confidences, first four words of the record) so the offsets can be checked against what a real hand gives:
+`journalctl -u android-q1handsd -f`. The age must be tens of ms; a huge or negative age means `sample_ns` is not at
+0x08 or is in another clock.

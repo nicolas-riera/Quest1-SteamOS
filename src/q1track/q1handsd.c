@@ -440,10 +440,29 @@ static int do_serve(double hz)
 				last_status[h] = w.hand[h].status;
 				last_tracked[h] = w.hand[h].tracked;
 			}
-		if (t - last_log > 30000000000LL) {
-			fprintf(stderr, "q1handsd: mode %u enabled %u ctl in use %d connected %u %u in hand %u %u\n", w.mode,
-				w.hands_enabled, use_ctl, w.controller_connected[0], w.controller_connected[1],
-				w.controller_in_hand[0], w.controller_in_hand[1]);
+		/* 2026-12-01: the worn test of 2026-11-17 showed no hand and nothing said where the chain broke: while the system
+		 * tracks hands, every 2 s (30 s otherwise) the verdict inputs, each hand's sample age (ms against our own
+		 * CLOCK_MONOTONIC: it must be small, driver_quest1 drops a sample older than 250 ms) and the head's validity */
+		if (t - last_log > (w.hands_enabled ? 2000000000LL : 30000000000LL)) {
+			fprintf(stderr,
+				"q1handsd: mode %u enabled %u head_valid %u ctl in use %d connected %u %u in hand %u %u"
+				" | L tracked %u status %u age %.0f ms | R tracked %u status %u age %.0f ms\n",
+				w.mode, w.hands_enabled, w.head_valid, use_ctl, w.controller_connected[0],
+				w.controller_connected[1], w.controller_in_hand[0], w.controller_in_hand[1], w.hand[0].tracked,
+				w.hand[0].status, (t - w.hand[0].sample_ns) / 1e6, w.hand[1].tracked, w.hand[1].status,
+				(t - w.hand[1].sample_ns) / 1e6);
+			if (w.hands_enabled)
+				for (int h = 0; h < 2; h++) {
+					const uint8_t *r = w.raw + h * HAND_STRIDE;
+					fprintf(stderr, "q1handsd: raw %c root rot %.3f %.3f %.3f %.3f pos %.3f %.3f %.3f conf %.2f %.2f"
+							" %.2f %.2f %.2f first words %08x %08x %08x %08x\n",
+						h ? 'R' : 'L', w.hand[h].root_rot[0], w.hand[h].root_rot[1], w.hand[h].root_rot[2],
+						w.hand[h].root_rot[3], w.hand[h].root_pos[0], w.hand[h].root_pos[1],
+						w.hand[h].root_pos[2], w.hand[h].confidence[0], w.hand[h].confidence[1],
+						w.hand[h].confidence[2], w.hand[h].confidence[3], w.hand[h].confidence[4],
+						*(const uint32_t *)r, *(const uint32_t *)(r + 4), *(const uint32_t *)(r + 8),
+						*(const uint32_t *)(r + 12));
+				}
 			last_log = t;
 		}
 

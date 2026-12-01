@@ -516,6 +516,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Menu icon near the palm (overlay) and a joint overlay; the vrlink hand path (probably controller inputs only).
 - Worn, 2026-11-17 (merged, setting on): the controllers disappear when put down, but no hand shows: no skeleton, no
   palm mark (q1-handviz runs; check q1handsd's tracked status and the driver's hand device first).
+  2026-12-01: reviewed, no bug found by reading; q1handsd now logs head_valid, tracked, status and sample age every
+  2 s in hands mode (docs/hand-tracking.md, section 9). Next: worn test with the setting on, read that log.
 - The switch to hands (user): only when the controllers lie still, nothing on them is touched, and the hands are away
   from them (not where the controllers are). Back to controllers on its own when one is picked up (a clear motion or
   a touch); today a button must be pressed.
