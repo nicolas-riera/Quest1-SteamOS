@@ -38,6 +38,29 @@ Measured after a Steam restart: the first trim, 15 s in, took the renderer from 
 next one, after it grew 55 MB, freed 2 MB in 1.5 ms. Then none until it grows again. Five minutes after the start the
 renderer has 298-304 MB of PSS (537-539 without). Trims are logged to Steam's `logs/steamwebhelper.log`.
 
+### Each stream session left vrlink's 16 frame buffers (96 MB) in vrcompositor
+
+The ION system heap's orphaned buffers (`/sys/kernel/debug/ion/heaps/system`: their ion handle is closed, a dma-buf
+reference keeps them) grew by 16 buffers of 6.02 MB after every Steam Link VR session: vrlink's frame buffers, the
+ones venus decodes into (src/v4l2shim). After two sessions, 32 of them (192 MB) until SteamVR restarted. Grouping
+vrcompositor's dma-buf fds by file (`kcmp(KCMP_FILE)` from outside, no ptrace stop) showed each of these buffers held
+only by 2 fds of vrcompositor's: no mapping, no KGSL attachment. A traced build of the layer showed the 2 fds there
+before vrcompositor's import even starts: the fds it received with the frame buffer. vrcompositor frees the memory
+it imported when vrlink disconnects (our `vkFreeMemory` hook sees all 16), but never closes these fds.
+
+The layer (quest1_modifier_extfmt.c, quest1_modifier_export.c) now notes, at each NV12 import, vrcompositor's other
+fds of that dma-buf (not the one it gives the import). When that memory is freed, and no other import of the same
+buffer is alive, those that are still that buffer are pointed at `/dev/null` with `dup3`. They are not closed, so a
+later close or use by vrcompositor reaches `/dev/null`, never a file opened since under the same number. The layer
+also closed its own fd of the frame buffers it never matched to vrlink's (7 of 16 in a session) only 64 imports
+later; it now does that when the image is destroyed.
+
+Checked on the headset, two sessions after a SteamVR restart: 32 times "2 of the 2 fds ... now point at
+/dev/null", no 6 MB orphan left (ION in use back to 564 MB after each session), the second stream at 72 fps with
+the stream's picture drawn, vrcompositor the same process all along, no core dump. The freed pages first go back to
+the ION pool (`pool total` 211 -> 307 MB), which gives them up under memory pressure or reuses them for the next
+stream.
+
 ## 2026-11-30: LSE atomics traps at half the cost (one user access window)
 
 With the headset idle (panels off, SteamVR, Steam and the dashboard up), the kernel still emulated ~104,000 LSE

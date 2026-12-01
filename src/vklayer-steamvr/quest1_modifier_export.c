@@ -214,20 +214,54 @@ static AHardwareBuffer *qnv_exported(VkDeviceMemory m)
 	return b;
 }
 
+//! A frame buffer's import is freed: the fds vrcompositor had of it before the import (qnv_imp's foreign[]), which it
+//! never closes, are pointed at /dev/null (dup3 onto the same numbers), so that the buffer itself goes. Only those
+//! that are still that buffer, and only when no other import of it is alive. They are not closed: should
+//! vrcompositor close or use one later, it gets /dev/null, never a file opened since under the same number.
+static void qnv_release_foreign(int own, const int *foreign, int n)
+{
+	static atomic_int null_fd = -2;
+	static atomic_uint logs;
+	int z = atomic_load(&null_fd);
+	if (z == -2) {
+		int nz = open("/dev/null", O_RDONLY | O_CLOEXEC), expected = -2;
+		if (atomic_compare_exchange_strong(&null_fd, &expected, nz))
+			z = nz;
+		else {
+			if (nz >= 0)
+				close(nz);
+			z = expected;
+		}
+	}
+	int done = 0;
+	for (int i = 0; z >= 0 && i < n; i++)
+		if (qnv_same_file(own, foreign[i]) && dup3(z, foreign[i], O_CLOEXEC) == foreign[i])
+			done++;
+	if (n && atomic_fetch_add(&logs, 1) < 64)
+		LOG("stream: frame buffer freed: %d of the %d fds vrcompositor kept of it now point at /dev/null\n", done, n);
+}
+
 //! After vkFreeMemory: our gralloc buffer of exported memory goes too.
 static void qnv_free_memory(VkDeviceMemory m)
 {
 	if (m && atomic_load(&qnv_nimp)) {
-		int fd = -1;
+		int fd = -1, nforeign = 0, foreign[QNV_FOREIGN];
 		pthread_mutex_lock(&qdb_lock);
 		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && fd < 0; k++)
 			if (qnv_imp[k].mem == m) {
 				fd = qnv_imp[k].fd;
+				nforeign = qnv_imp[k].nforeign;
+				memcpy(foreign, qnv_imp[k].foreign, sizeof(foreign));
 				qnv_imp[k].mem = VK_NULL_HANDLE;
 				atomic_fetch_sub(&qnv_nimp, 1);
 			}
+		// another import of the same buffer still alive: its fds stay as they are
+		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && fd >= 0 && nforeign; k++)
+			if (qnv_imp[k].mem && qnv_same_file(fd, qnv_imp[k].fd))
+				nforeign = 0;
 		pthread_mutex_unlock(&qdb_lock);
 		if (fd >= 0) {
+			qnv_release_foreign(fd, foreign, nforeign);
 			close(fd);
 			return;
 		}

@@ -308,6 +308,26 @@ static void qsp_image_imported(VkImage image, int fd)
 	LOG("stream: NV12 image %p imported: vrlink's frame buffer %d\n", (void *)image, frame);
 }
 
+//! A destroyed image: the fd kept while its buffer was not known goes (it kept the buffer alive: 2026-12-01, 7 of
+//! vrlink's 16 buffers were never found in a session and stayed until 64 imports later).
+static void qsp_image_forget(VkImage image)
+{
+	int own = -1;
+	if (!image)
+		return;
+	pthread_mutex_lock(&qsp_imfd_lock);
+	for (unsigned k = 0; k < QSP_IMAGES; k++)
+		if (qsp_imfd[k].image == image) {
+			own = qsp_imfd[k].own;
+			qsp_imfd[k].image = VK_NULL_HANDLE;
+			qsp_imfd[k].own = -1;
+			qsp_imfd[k].frame = -1;
+		}
+	pthread_mutex_unlock(&qsp_imfd_lock);
+	if (own >= 0)
+		close(own);
+}
+
 //! The frame buffer image is, -1 if not known (tried again once a second).
 static int qsp_image_known(VkImage image, uint64_t now)
 {

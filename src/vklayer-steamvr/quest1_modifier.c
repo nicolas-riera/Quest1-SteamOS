@@ -200,11 +200,13 @@ static bool qdb_mod_base(VkImage image, VkDeviceSize *base)
 }
 
 static void qnv_forget(VkImage image);
+static void qsp_image_forget(VkImage image);
 
 //! Forget a destroyed image (with a modifier, or NV12).
 static void qdb_mod_forget(VkImage image)
 {
 	qnv_forget(image);
+	qsp_image_forget(image);
 	if (!atomic_load(&qdb_nmods))
 		return;
 	pthread_mutex_lock(&qdb_lock);

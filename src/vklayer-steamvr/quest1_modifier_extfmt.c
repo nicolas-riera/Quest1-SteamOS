@@ -212,16 +212,49 @@ static AHardwareBuffer *qnv_model(unsigned w, unsigned h, uint64_t usage, qdb_de
 // The dma-buf of each NV12 import, for vkGetMemoryFdKHR: vrcompositor exports what it imported again ("prepare image
 // for export", as a cross-process shared resource), which the blob cannot do for memory of a gralloc buffer; without
 // it every frame vrlink submits is an invalid texture (2026-11-11).
+// The fds vrcompositor had of the buffer before importing it are kept too (foreign[]): vrcompositor (SteamVR 2.19.3)
+// never closes the fds it receives with vrlink's frame buffers, also after it freed their memory when vrlink went
+// away, so every stream session left vrlink's 16 frame buffers alive in it: 96 MB more of ION after each session,
+// until SteamVR restarted (2026-12-01: 32 buffers of 6 MB orphaned after two sessions, each held only by two fds of
+// vrcompositor's that were there before the import). See qnv_free_memory (quest1_modifier_export.c).
+#define QNV_FOREIGN 6
 static struct
 {
 	VkDeviceMemory mem;
 	int fd;
+	int nforeign;
+	int foreign[QNV_FOREIGN];
 } qnv_imp[128];
 static atomic_int qnv_nimp;
 
 static void qsp_image_imported(VkImage image, int fd); // quest1_modifier_pose.c
 
-static void qnv_imported(VkDeviceMemory m, int fd)
+//! Whether fds a and b of this process are the same file (KCMP_FILE: same dma-buf).
+static bool qnv_same_file(int a, int b)
+{
+	return a >= 0 && b >= 0 && syscall(SYS_kcmp, getpid(), getpid(), 0 /* KCMP_FILE */, a, b) == 0;
+}
+
+//! The process's other fds of fd's file (not fd, not skip): at most max of them in out[], their count.
+static int qnv_fds_of(int fd, int skip, int *out, int max)
+{
+	int n = 0;
+	DIR *dir = opendir("/proc/self/fd");
+	if (!dir)
+		return 0;
+	struct dirent *e;
+	while (n < max && (e = readdir(dir))) {
+		if (e->d_name[0] < '0' || e->d_name[0] > '9')
+			continue;
+		int x = atoi(e->d_name);
+		if (x != fd && x != skip && x != dirfd(dir) && qnv_same_file(fd, x))
+			out[n++] = x;
+	}
+	closedir(dir);
+	return n;
+}
+
+static void qnv_imported(VkDeviceMemory m, int fd, const int *foreign, int nforeign)
 {
 	int own = fcntl(fd, F_DUPFD_CLOEXEC, 0);
 	unsigned k = 0;
@@ -231,6 +264,8 @@ static void qnv_imported(VkDeviceMemory m, int fd)
 	if (own >= 0 && k < sizeof(qnv_imp) / sizeof(qnv_imp[0])) {
 		qnv_imp[k].mem = m;
 		qnv_imp[k].fd = own;
+		qnv_imp[k].nforeign = nforeign;
+		memcpy(qnv_imp[k].foreign, foreign, (size_t)nforeign * sizeof(int));
 		atomic_fetch_add(&qnv_nimp, 1);
 		own = -1;
 	}
@@ -267,6 +302,10 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 	    (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)d->gdpa(device, "vkGetAndroidHardwareBufferPropertiesANDROID");
 	AHardwareBuffer *b = NULL;
 	off_t size = lseek(fd, 0, SEEK_END);
+	// vrcompositor's own fds of the buffer (not the one it gives the import, which the import owns)
+	const VkImportMemoryFdInfoKHR *given = find_struct(ai->pNext, VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR);
+	int foreign[QNV_FOREIGN];
+	const int nforeign = qnv_fds_of(fd, given ? given->fd : -1, foreign, QNV_FOREIGN);
 	// gralloc takes the buffer only when its size is exactly the one it gives that frame: with the video usage it is
 	// venus's own (room for the decoder's metadata after the planes), without it just the two planes
 	static const uint64_t usages[] = {QNV_AHB_USAGE, QNV_AHB_USAGE & ~(1ull << 16)};
@@ -309,7 +348,7 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 		                           (uint32_t)__builtin_ctz(props.memoryTypeBits)};
 		*r = d->AllocateMemory(device, &mi, alloc, out);
 		if (*r == VK_SUCCESS) {
-			qnv_imported(*out, fd);
+			qnv_imported(*out, fd, foreign, nforeign);
 			qsp_image_imported(ded->image, fd); // which of vrlink's buffers it is (quest1_modifier_pose.c)
 			// the frame's luma for qcp_hold
 			void *m = mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0);
