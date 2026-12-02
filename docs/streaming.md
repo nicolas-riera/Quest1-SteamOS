@@ -1008,7 +1008,14 @@ receive probe writing to `/userdata`):
     reverted at once all the same (a firmware hang ends every session).
   - vrlink's realtime threads kept off CPU 7 (affinity 4-6, set live): 4 runs of 95 s alternated with the stream
     running, 4-7 / 4-6 / 4-7 / 4-6: 0 / 0 / 0 / 1 dip (400 ms), `ksoftirqd/7`'s longest wait 20-60 ms in both. No
-    difference, and a dip came with `ksoftirqd/7` waiting at most 50 ms: its wait is not the whole story. Open.
+    difference.
+  - `ksoftirqd/7` at nice -20 (still a normal thread, set live), alternated with nice 0: its total wait 15.8 / 17.3 s
+    per 95 s at nice 0, 10.3 / 9.1 s at -20 (CPU 7's normal threads were most of its wait: 22 s per 95 s with vrlink's
+    realtime threads already off CPU 7). Dips 0 / 0 / 0 / 1, and that dip (150 ms) came with `ksoftirqd/7` waiting
+    14 ms in it.
+  So the receive dips seen on the table are not `ksoftirqd/7`'s wait, and the FIFO 45 result was likely luck (dips
+  are rare on the table: 2 runs of 6 had one). That day the headset's Wi-Fi was the PC's own hotspot
+  (192.168.137.x), not the usual router. Open: what the dips are (the driver's receive ring, the radio).
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

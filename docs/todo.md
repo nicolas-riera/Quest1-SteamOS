@@ -115,8 +115,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
     worn: a long session (Beat Saber's menu, 30+ min), stalls counted with the PC's "Bad link event: d=" over 300 ms.
     2026-12-02 worn: stalls of 3.6-9.5 s again (dashboard and Steam in use), `ksoftirqd/7` waiting up to 360 ms
     behind realtime threads on CPU 7. `ksoftirqd/7` FIFO 45 removed the dips on the table but the Wi-Fi's firmware
-    hung 75 s later (reverted); vrlink's realtime threads off CPU 7 changed nothing (docs/streaming.md, same
-    section). Open: the cause of the dips beyond `ksoftirqd/7`'s wait (a dip came with it waiting 50 ms at most).
+    hung 75 s later (reverted); vrlink's realtime threads off CPU 7 and `ksoftirqd/7` at nice -20 changed nothing
+    measurable, and a dip came with `ksoftirqd/7` waiting 14 ms in it (docs/streaming.md, same section): its wait
+    is not the cause. Open: what the dips are; catch one worn with the driver's own counters.
     Also worn that day: the PC's SteamVR aborted on its watchdog 4 times, each 15-35 s after the PC's Steam hung on
     a library on an unreachable network drive (the user removed that library; nothing on the headset).
     Logs of the night 2026-11-17 saved outside the repo (they hold connection IDs): `../vrlink-logs-2026-11-17/`
