@@ -209,6 +209,17 @@ the UI clean. A likely cause for NO_MUTABLE: ANGLE does view some images in anot
 the flag promises it won't; MEM_CACHE reuses memory the GPU may still read. To find out which one, and a safe form
 (e.g. drop the flag only for formats with no view of another format), before turning either back on.
 
+Both back on (2026-12-02). The corruption of that day was, at least mostly, the V4L2 shim's stale fds (next section,
+fixed the same evening), which gave the same white panels and missing pictures. The shim now keeps the images it made
+without the flag and logs, once per format pair, any view of one in another format and any format list with another
+format in it (`CreateImageViewNoMutable`, `quest1_vkshim.c`). Panels on, nobody wearing it, `pagebench.sh` (dashboard
+shown, a box animated on the VR page, 15 s, three runs each, same boot): without the flags the page drew 9.5 / 8.8 /
+11.1 fps; NO_MUTABLE 13.6 / 13.1 / 14.4; NO_MUTABLE and MEM_CACHE 20.5 / 18.0 / 18.6; vrcompositor 71.4-71.7 fps in
+all. Nothing logged by the shim (ANGLE views those images in their own format only); GPU page faults of steamwebhelper
+only within a minute of a Steam, SteamVR or Monado restart, as many without the flags; Steam's page crisp in cropped
+snapshots (text, pictures, prices); no new error in `cef_log.txt`. Set in `steam-webhelper-gpu`
+(device/holo-steam-session.sh). To judge worn: Steam's UI and the dashboard for corruption or white flashes.
+
 ## White panels, missing text and pictures: the V4L2 shim's stale fds (fixed 2026-11-17)
 
 The corruption that stayed with both flags off (whole panels white, the sidebar missing, pages without text or

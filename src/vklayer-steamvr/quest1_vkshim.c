@@ -343,29 +343,149 @@ static bool no_mutable(void)
 	return v;
 }
 
+// The images made without the flag, with their format: a view of one of them in another format is undefined (the
+// blob may read compressed memory as plain), so each such view is logged once per format pair.
+#define NM_SLOTS 8192
+static struct {
+	VkImage img; //!< VK_NULL_HANDLE: slot free
+	VkFormat fmt;
+} nm_tab[NM_SLOTS];
+static pthread_mutex_t nm_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t nm_hash(VkImage i)
+{
+	return (uint32_t)(((uintptr_t)i >> 4) * 2654435761u) % NM_SLOTS;
+}
+
+static int nm_find(VkImage i) //!< lock held; -1 if absent
+{
+	for (uint32_t k = 0, h = nm_hash(i); k < NM_SLOTS; k++) {
+		uint32_t s = (h + k) % NM_SLOTS;
+		if (nm_tab[s].img == i)
+			return (int)s;
+		if (nm_tab[s].img == VK_NULL_HANDLE)
+			return -1;
+	}
+	return -1;
+}
+
+static void nm_put(VkImage i, VkFormat f) //!< lock held
+{
+	for (uint32_t k = 0, h = nm_hash(i); k < NM_SLOTS; k++) {
+		uint32_t s = (h + k) % NM_SLOTS;
+		if (nm_tab[s].img == VK_NULL_HANDLE || nm_tab[s].img == i) {
+			nm_tab[s].img = i;
+			nm_tab[s].fmt = f;
+			return;
+		}
+	}
+}
+
+static void nm_erase(int s) //!< lock held: the entries after it in its probe chain are put in again
+{
+	nm_tab[s].img = VK_NULL_HANDLE;
+	for (uint32_t j = (uint32_t)(s + 1) % NM_SLOTS; nm_tab[j].img != VK_NULL_HANDLE; j = (j + 1) % NM_SLOTS) {
+		VkImage i = nm_tab[j].img;
+		VkFormat f = nm_tab[j].fmt;
+		nm_tab[j].img = VK_NULL_HANDLE;
+		nm_put(i, f);
+	}
+}
+
+//! Log once per (a, b, what) triple.
+static void nm_log_once(const char *what, VkFormat a, VkFormat b)
+{
+	static struct {
+		const char *what;
+		VkFormat a, b;
+	} seen[64];
+	static int n;
+	pthread_mutex_lock(&nm_lock);
+	for (int k = 0; k < n; k++)
+		if (seen[k].what == what && seen[k].a == a && seen[k].b == b) {
+			pthread_mutex_unlock(&nm_lock);
+			return;
+		}
+	if (n < 64)
+		seen[n].what = what, seen[n].a = a, seen[n].b = b, n++;
+	pthread_mutex_unlock(&nm_lock);
+	fprintf(stderr, "quest1_vkshim[%d]: %s: format %d, then %d\n", (int)getpid(), what, a, b);
+}
+
 static PFN_vkCreateImage real_create_image;
+static PFN_vkDestroyImage real_destroy_image;
+static PFN_vkCreateImageView real_create_image_view;
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateImageNoMutable(VkDevice d, const VkImageCreateInfo *ci,
                                                            const VkAllocationCallbacks *alloc, VkImage *out)
 {
 	bool external = false;
-	for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext)
+	for (const VkBaseInStructure *p = ci->pNext; p; p = p->pNext) {
 		external |= p->sType == VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+		if (p->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) {
+			const VkImageFormatListCreateInfo *l = (const VkImageFormatListCreateInfo *)p;
+			for (uint32_t k = 0; k < l->viewFormatCount; k++)
+				if (l->pViewFormats[k] != ci->format)
+					nm_log_once("an image's format list", ci->format, l->pViewFormats[k]);
+		}
+	}
 	if ((ci->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) && (ci->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) &&
 	    ci->tiling == VK_IMAGE_TILING_OPTIMAL && !external) {
 		VkImageCreateInfo c = *ci;
 		c.flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-		return real_create_image(d, &c, alloc, out);
+		VkResult r = real_create_image(d, &c, alloc, out);
+		if (r == VK_SUCCESS) {
+			pthread_mutex_lock(&nm_lock);
+			nm_put(*out, ci->format);
+			pthread_mutex_unlock(&nm_lock);
+		}
+		return r;
 	}
 	return real_create_image(d, ci, alloc, out);
 }
 
-//! Our vkCreateImage when the option is on, else NULL. *real gets the next one.
+static VKAPI_ATTR void VKAPI_CALL DestroyImageNoMutable(VkDevice d, VkImage i, const VkAllocationCallbacks *alloc)
+{
+	if (i != VK_NULL_HANDLE) {
+		pthread_mutex_lock(&nm_lock);
+		int s = nm_find(i);
+		if (s >= 0)
+			nm_erase(s);
+		pthread_mutex_unlock(&nm_lock);
+	}
+	real_destroy_image(d, i, alloc);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateImageViewNoMutable(VkDevice d, const VkImageViewCreateInfo *ci,
+                                                               const VkAllocationCallbacks *alloc, VkImageView *out)
+{
+	pthread_mutex_lock(&nm_lock);
+	int s = nm_find(ci->image);
+	VkFormat f = s >= 0 ? nm_tab[s].fmt : ci->format;
+	pthread_mutex_unlock(&nm_lock);
+	if (f != ci->format)
+		nm_log_once("a view of an image made without MUTABLE_FORMAT", f, ci->format);
+	return real_create_image_view(d, ci, alloc, out);
+}
+
+//! Our image entry points when the option is on, else NULL. *real gets the next one.
 static PFN_vkVoidFunction no_mutable_proc(const char *name, PFN_vkVoidFunction next)
 {
-	if (!no_mutable() || !next || strcmp(name, "vkCreateImage") != 0)
+	if (!no_mutable() || !next)
 		return NULL;
-	real_create_image = (PFN_vkCreateImage)next;
-	return (PFN_vkVoidFunction)CreateImageNoMutable;
+	if (strcmp(name, "vkCreateImage") == 0) {
+		real_create_image = (PFN_vkCreateImage)next;
+		return (PFN_vkVoidFunction)CreateImageNoMutable;
+	}
+	if (strcmp(name, "vkDestroyImage") == 0) {
+		real_destroy_image = (PFN_vkDestroyImage)next;
+		return (PFN_vkVoidFunction)DestroyImageNoMutable;
+	}
+	if (strcmp(name, "vkCreateImageView") == 0) {
+		real_create_image_view = (PFN_vkCreateImageView)next;
+		return (PFN_vkVoidFunction)CreateImageViewNoMutable;
+	}
+	return NULL;
 }
 
 // --- device memory cache (QUEST1_VKSHIM_MEM_CACHE=1, set by steam-webhelper-gpu) ---------------------------------------
