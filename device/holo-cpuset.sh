@@ -31,14 +31,6 @@
 # from ~8,300 to 1,500-4,800 packets per 0.5 s, and ksoftirqd/0 waited +780 ms (2026-11-30). With the Wi-Fi's
 # interrupts on CPU 7: the same spinner, 7,900-8,700, no missing picture. IRQS: name prefix -> CPU, applied at each
 # pass (the Wi-Fi's are registered only when the modem's firmware is up, after `setup`).
-# The same starvation then moved to CPU 7: vrlink's receive threads (FIFO 40, made realtime by the V4L2 shim), its
-# event and decoder threads, PipeWire's data loops (FIFO 83-88) run on 4-7, and ksoftirqd/7, which delivers the very
-# packets they wait for, is a normal thread: it waited 422 s in 1 h 54 of uptime, up to 360 ms at once (sched
-# wait_max), and wlan0's receive rate fell to nothing for 315-411 ms twice in 95 s while the dashboard was opened and
-# closed during a stream (the PC: "Bad link event", NetworkSlow), the worn stalls of 2026-12-02. So the ksoftirqd of
-# each CPU named in IRQS runs SCHED_FIFO KSOFTIRQD_PRIO, above vrlink's threads and below PipeWire's and Monado's: 0
-# dips in two runs (95 and 125 s) of the same test, wait_max 0.4 ms; without it in the same session, dozens of bad link events.
-# It only runs when there is softirq work left over, so it costs nothing otherwise.
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -52,8 +44,6 @@ SETS = {"tracking": "0-3", "rest": "4-7"}
 REST_UNITS = ("android-q1trackd.service", "android-q1anchord.service", "android-q1anchord-restore.service")
 # interrupts kept off the tracking CPUs (see holo-cpuset.sh): name prefix in /proc/interrupts -> CPU
 IRQS = {"WLAN_CE_": "7"}
-# realtime priority of those CPUs' ksoftirqd (see holo-cpuset.sh): above vrlink's receive threads (FIFO 40)
-KSOFTIRQD_PRIO = 45
 
 
 def mount():
@@ -136,15 +126,6 @@ def irqs():
                 open(a, "w").write(cpu)
         except OSError:
             pass
-    for cpu in set(IRQS.values()):
-        for pid in os.listdir("/proc"):
-            try:
-                if pid.isdigit() and open("/proc/%s/comm" % pid).read().strip() == "ksoftirqd/" + cpu:
-                    if os.sched_getscheduler(int(pid)) != os.SCHED_FIFO:
-                        os.sched_setscheduler(int(pid), os.SCHED_FIFO, os.sched_param(KSOFTIRQD_PRIO))
-                    break
-            except OSError:
-                pass
 
 
 def run(full, passes):
