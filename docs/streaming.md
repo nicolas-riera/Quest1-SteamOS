@@ -393,7 +393,7 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
    whose size is exactly the one it gives the frame (venus's `VENUS_BUFFER_SIZE` with the video usage: the planes, 4096, and 16 kB or 8
    rows of metadata room), which the decoder's buffers are. `test_modifier`: NV12 at 1920x1080, 2880x1600, 1832x1920 and 1024x4096
    sampled through an NV12 conversion give BT.709's colours.
-3. With both, `Init complete`: vrlink links to the PC (UDP over the PC's hotspot), sends the chaperone, gets a session id; then the PC
+3. With both, `Init complete`: vrlink links to the PC (UDP over Wi-Fi, through the headset's own router), sends the chaperone, gets a session id; then the PC
    sends nothing and vrlink quits after 15 s ("Timed out getting information from the server"; it then crashes on its way out).
    The PC got a Valve Index: vrlink ships default bindings for Knuckles and Frame controllers only, so SteamVR gives the Touch
    controllers the Knuckles ones and shows vrlink a simulated Index (model "Index", LHR-FFFFFFF0, Knuckles). Found by attaching gdb to
@@ -1014,8 +1014,7 @@ receive probe writing to `/userdata`):
     realtime threads already off CPU 7). Dips 0 / 0 / 0 / 1, and that dip (150 ms) came with `ksoftirqd/7` waiting
     14 ms in it.
   So the receive dips seen on the table are not `ksoftirqd/7`'s wait, and the FIFO 45 result was likely luck (dips
-  are rare on the table: 2 runs of 6 had one). That day the headset's Wi-Fi was the PC's own hotspot
-  (192.168.137.x), not the usual router. Open: what the dips are (the driver's receive ring, the radio).
+  are rare on the table: 2 runs of 6 had one). Open: what the dips are (the driver's receive ring, the radio).
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
