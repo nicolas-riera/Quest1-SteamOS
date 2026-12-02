@@ -39,8 +39,9 @@ struct Frame
 	bool controllerInHand = false; //!< libossdk's own detection for this hand's controller
 	bool controllerConnected = false;
 	//! this hand's controller read from libossdk directly (in hands mode OpenXR reports a sleeping controller as
-	//! disconnected with nothing pressed): a button, sensor, trigger or grip in use, and how fast it turns (-1 no pose)
-	bool controllerActive = false;
+	//! disconnected with nothing pressed): how many uses started (a press or touch beginning, trigger or grip pulled,
+	//! libossdk's "in hand"), and how fast it turns (-1 no pose)
+	uint32_t controllerEvents = 0;
 	double controllerAngVel = -1;
 };
 

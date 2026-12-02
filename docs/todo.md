@@ -512,9 +512,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   be reused for Steam Frame mode, room view, Steam Link, FEX/Proton/Lepton.
 
 ## Hand tracking (docs/hand-tracking.md)
-- Worn test of the fixes after the first worn test of the rework (sections 10 and 11 of the doc): back to the
-  controllers on a press or a pick-up (q1handsd's `hands mode: ... controller in use` lines say whether libossdk
-  reports a sleeping controller's buttons and motion), the hands' frame rate, the pointer's and the button's height,
+- Worn test of the fixes after the first worn test of the rework (sections 10 to 12 of the doc): no back and forth
+  with a controller held still, back to the controllers on a press or a pick-up (q1handsd's `hands mode: ... controller bits` and `turning` lines say what
+  libossdk reports of a sleeping controller), the hands' frame rate, the pointer's and the button's height,
   the Oculus mark, the little finger (the `bends` lines: is it always at rest in Meta's data?), a double pinch.
   Logs: `quest1: hands:` in vrserver.txt and the `steamvr-q1` journal, `journalctl -u android-q1handsd -u q1-handviz`.
 - The `bends` log line in hands.cpp is a diagnostic for that test: remove it once the little finger is settled.

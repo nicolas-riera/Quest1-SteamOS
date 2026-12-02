@@ -191,10 +191,23 @@ static void refresh_devices(void)
 	}
 }
 
-/* [0] left (handedness 1), [1] right (2): in hand by libossdk's own detection, or a button, capacitive sensor,
- * trigger or grip used; and how fast it turns (its IMU still reports in hands mode once it is moved) */
+/* Controller bits (OSSDK::Input::v1::Button, docs/tracking-ipc.md 4): 0 trigger, 1 home, 2 back, 3 stick click, 4-5
+ * A/B (X/Y), 6-10 capacitive touches (trigger, stick, A/X, B/Y, thumb rest), 11-15 the same sensors' *proximity* (a
+ * finger near: the hand holding the controller or the table it lies on sets them, Monado does not use them), 16-17
+ * the trigger and grip as buttons. 2026-12-02: counting every bit, a controller lying still read "in use" all the time
+ * and the hands mode turned back to the controllers 12 ms after each switch, once a second. */
+#define CTL_EVENT_BITS 0x307FFu  /* presses and touches, no proximity */
+#define CTL_PRESS_BITS 0x3003Fu  /* presses only */
+
+/* [0] left (handedness 1), [1] right (2): whether it is in use (presses, touches, trigger, grip, libossdk's "in hand":
+ * the log's "ctl in use"); controller_events counts the starts of a use (a press or touch that begins, the trigger or
+ * grip pulled, "in hand" turning on, a sleeping controller woken by a press) for driver_quest1's way back from hands
+ * mode: a start, never a level (a sleeping controller keeps its last bits); and how fast it turns (its IMU reports
+ * in hands mode once it is moved) */
 static void get_controllers(struct q1hands_shm *m, int64_t t, int use[2])
 {
+	static struct { int valid; uint32_t mask; int trig, grip, in_hand; } prev[2];
+	static uint32_t logged_mask[2];
 	use[0] = use[1] = 0;
 	m->controller_in_hand[0] = m->controller_in_hand[1] = 0;
 	m->controller_connected[0] = m->controller_connected[1] = 0;
@@ -217,21 +230,42 @@ static void get_controllers(struct q1hands_shm *m, int64_t t, int use[2])
 				m->controller_angvel[slot] = __builtin_sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
 			}
 		}
-		int act = 0;
+		int valid = 0, trig_on = 0, grip_on = 0;
+		uint32_t mask = 0;
+		float trig = 0, grip = 0;
 		if (cinput) {
 			void **vt = *(void ***)cinput;
 			struct big_state s = ((cin_get_buttons_fn)vt[1])(cinput, devs[i].id);
 			if (s.b[0x98]) {
+				valid = 1;
 				for (int k = 0; k < 18; k++)
-					act |= s.b[k * 8] & 1;
-				float trig, grip;
+					if (s.b[k * 8] & 1)
+						mask |= 1u << k;
 				memcpy(&trig, s.b + 0x90, 4);
 				memcpy(&grip, s.b + 0x94, 4);
-				act |= trig > 0.1f || grip > 0.1f;
+				trig_on = trig > 0.25f;
+				grip_on = grip > 0.25f;
 			}
 		}
-		use[slot] = act || m->controller_in_hand[slot];
-		m->controller_active[slot] = use[slot];
+		const int in_hand = m->controller_in_hand[slot];
+		int start = 0;
+		if (valid && prev[slot].valid)
+			start = (mask & ~prev[slot].mask & CTL_EVENT_BITS) || (trig_on && !prev[slot].trig) ||
+				(grip_on && !prev[slot].grip);
+		else if (valid)
+			start = (mask & CTL_PRESS_BITS) != 0;
+		start |= in_hand && !prev[slot].in_hand;
+		if (start)
+			m->controller_events[slot]++;
+		prev[slot].valid = valid, prev[slot].mask = mask, prev[slot].trig = trig_on, prev[slot].grip = grip_on;
+		prev[slot].in_hand = in_hand;
+		use[slot] = (mask & CTL_EVENT_BITS) || trig > 0.1f || grip > 0.1f || in_hand;
+		/* in hands mode, every change of the bits (proximity included), for the next worn test */
+		if (m->hands_enabled && mask != logged_mask[slot]) {
+			fprintf(stderr, "q1handsd: hands mode: %s controller bits %05x (valid %d, trigger %.2f, grip %.2f, in hand %d)%s\n",
+				slot ? "right" : "left", mask, valid, trig, grip, in_hand, start ? ": a use starts" : "");
+			logged_mask[slot] = mask;
+		}
 	}
 }
 
@@ -495,20 +529,15 @@ static int do_serve(double hz)
 		int use[2];
 		get_controllers(&w, t, use);
 		use_ctl = use[0] || use[1];
-		/* in hands mode, what driver_quest1 switches back on (controller_active, controller_angvel) */
-		static int last_use[2];
+		/* in hands mode, what driver_quest1 switches back on (controller_events, controller_angvel) */
 		static int64_t moved_log[2];
 		for (int h = 0; h < 2 && w.hands_enabled; h++) {
-			if (use[h] != last_use[h])
-				fprintf(stderr, "q1handsd: hands mode: %s controller %s (in hand %u)\n", h ? "right" : "left",
-					use[h] ? "in use" : "idle", w.controller_in_hand[h]);
 			if (w.controller_angvel[h] > 0.5f && t - moved_log[h] > 2000000000LL) {
 				moved_log[h] = t;
 				fprintf(stderr, "q1handsd: hands mode: %s controller turning %.2f rad/s\n", h ? "right" : "left",
 					w.controller_angvel[h]);
 			}
 		}
-		last_use[0] = use[0], last_use[1] = use[1];
 
 		/* mode policy: never touched while /etc/quest1-hands is "off" (what we set is put back) */
 		if (policy == 0) {

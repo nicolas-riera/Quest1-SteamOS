@@ -250,3 +250,33 @@ at rest, so when all three of its joints are within 2 degrees of rest it follows
 turned away from its bind pose as the ring finger's matching joint is). Meta's tracking engine has pinky degrees of
 freedom (`PINKY_MCP_FE` ... in `libtrackingengines.so`); whether a real hand gets them is for the worn test (the
 `bends` line every 5 s).
+
+## 12. 2026-12-02 (night): the switch went back and forth
+
+User, worn: switching to hands, the controllers vanished and came back, no hands, and they stayed frozen until a
+button press; holding a controller still, they vanished and came back every second. The user asked that after a
+failed try nothing be tried again before the controllers move.
+
+vrserver.txt: each "controllers put down: hands" was followed 12 ms later by "left (or right) controller in use:
+controllers", once a second. The level q1handsd published as "in use" (section 11) counted every one of libossdk's 18
+controller bits, and bits 11-15 are the capacitive sensors' *proximity* (a finger near the trigger, the stick, the
+buttons, the thumb rest: the hand holding the controller sets them, Monado does not use them), so a controller held
+still read "in use" for good while OpenXR, which the stillness test reads, said untouched. Each short hands mode put
+the controllers to sleep, hence frozen controllers until a press woke them.
+
+Now:
+* q1handsd counts the *starts* of a use per controller (`controller_events`, `q1hands_shm` version 3): a press or a
+  capacitive touch that begins (bits 0-10, 16, 17; no proximity bits), the trigger or the grip pulled past 0.25,
+  libossdk's "in hand" turning on, or a sleeping controller woken with a button held. A level never counts (a
+  sleeping controller keeps its last bits). In hands mode the driver goes back to the controllers when the count
+  changes from its value at the switch, or when a controller turns faster than 0.5 rad/s for two updates.
+* Stillness: every update under 0.03 rad/s (was 0.10) for 2 s when awake, 1.5 s when asleep. Logged: a controller on
+  the desk turns at 0.00-0.01 rad/s, one held still at ~0.05.
+* A try in which no hand became a device is not made again until a controller turns faster than 0.5 rad/s, at least
+  1.5 s after the controllers came back (the pick-up that brought them back does not count): `quest1: hands: no hand
+  was taken: waiting for a controller to move` and `... moved: the hands mode may be tried again`.
+* q1handsd logs each change of a controller's bits in hands mode (proximity included) with whether a use starts.
+
+Checked on the headset, not worn: with the controllers on the desk the switch to hands came after 2 s and stayed
+(before, it went back at once and on again every 1.5 s). The way back on a press and the held-still case are for the
+worn test.

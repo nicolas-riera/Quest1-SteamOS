@@ -456,6 +456,8 @@ struct Hand
 	// Meta's hand tracking (hands.cpp)
 	std::atomic<bool> handActive{false}; //!< the device is the tracked hand (no haptics then)
 	bool everActive = false; //!< a hand was this device since the hands mode began (until then the controller shows)
+	uint32_t eventsBase = 0;  //!< q1handsd's count of this controller's uses when the hands mode began
+	bool eventsBaseSet = false;
 	double handSeenAt = -10;
 	bool palmFacing = false, pinchDown = false;
 	double facingSince = 0;   //!< the palm has faced the user since then
@@ -504,6 +506,9 @@ struct State
 	std::atomic<bool> wantHands{false};
 	bool systemHands = false;
 	double wantChangedAt = 0;
+	//! the hands mode may be tried (UpdateMode): false after a try in which no hand became a device, until a
+	//! controller moves again (user, 2026-12-02)
+	bool handsArmed = true;
 
 	// knobs
 	std::atomic<float> pitchDeg{40.0f}; //!< default aim = IMU frame pitched up by this much (rift_s: 40)
@@ -923,11 +928,18 @@ static bool HandsSetting(double now)
  *   in front of the user and away from those places (not holding a controller), the controllers stay shown where
  *   they lie (UpdateHand).
  * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick) or turns
- *   faster than kPickupAngular for two updates in a row.
+ *   faster than kPickupAngular for two updates in a row. In hands mode the controllers sleep: both come from
+ *   libossdk through q1handsd, a touch as the start of a use (controller_events), never a level.
+ * - a try that ends without any hand having become a device is not made again before a controller moves (user,
+ *   2026-12-02: holding a controller still, the mode went back and forth every second).
  */
-constexpr double kQuietAngular = 0.10;  // rad/s (~6 deg/s): a controller held in a hand never stays under this
-constexpr double kQuietS = 1.5;
-constexpr double kPickupAngular = 0.5;  // rad/s (~30 deg/s)
+// A controller lying on a table turns at 0.00-0.01 rad/s (Meta's tracking, awake); held still in a hand, ~0.05
+// (worn, 2026-12-02: with 0.10 a controller held still went to hands mode). Asleep (Meta's tracking stops a still
+// controller after a while): put down for sure.
+constexpr double kQuietAngular = 0.03; // rad/s, every update of the window
+constexpr double kQuietS = 2.0;        // awake
+constexpr double kQuietAsleepS = 1.5;
+constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s)
 
 void State::UpdateMode(double now)
 {
@@ -948,8 +960,14 @@ void State::UpdateMode(double now)
 				c.quietSince = 0;
 			else if (!c.quietSince)
 				c.quietSince = now;
-			quiet = quiet && c.quietSince > 0 && now - c.quietSince > kQuietS;
+			quiet = quiet && c.quietSince > 0 && now - c.quietSince > (c.ctrlAwake ? kQuietS : kQuietAsleepS);
+			// a new motion, not the one that brought the controllers back (it goes on for a moment)
+			if (!handsArmed && now - wantChangedAt > 1.5 && c.ctrlAwake && c.angSpeed > kPickupAngular) {
+				handsArmed = true;
+				CLog("quest1: hands: %s controller moved: the hands mode may be tried again\n", h ? "right" : "left");
+			}
 		}
+		quiet = quiet && handsArmed;
 		// say why not, now and then, when the controllers lie still but something counts as touched (a sensor that
 		// reads its own case, the table)
 		static double whyAt = 0;
@@ -968,6 +986,7 @@ void State::UpdateMode(double now)
 				c.haveRest = c.haveCtrlPos;
 				c.everActive = false;
 				c.moveTicks = 0;
+				c.eventsBaseSet = false;
 			}
 			CLog("quest1: hands: controllers put down (left %s, right %s): hands\n",
 			     hands[0].ctrlAwake ? "still" : "asleep", hands[1].ctrlAwake ? "still" : "asleep");
@@ -981,6 +1000,12 @@ void State::UpdateMode(double now)
 				wantChangedAt = now;
 				CLog("quest1: hands: %s controller %s: controllers\n", h ? "right" : "left",
 				     c.touched ? c.touchedWhat : "picked up");
+				// a try in which no hand became a device: none again before a controller moves (user, 2026-12-02:
+				// a controller held still went back and forth every second)
+				if (!hands[0].everActive && !hands[1].everActive) {
+					handsArmed = false;
+					CLog("quest1: hands: no hand was taken: waiting for a controller to move before trying again\n");
+				}
 				for (Hand &x : hands) {
 					x.handActive = false;
 					x.quietSince = 0;
@@ -1059,9 +1084,12 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// nothing pressed (q1trackd drops a controller without a pose): a press or a pick-up shows only in libossdk,
 	// which q1handsd reads directly (worn, 2026-12-02: nothing brought the controllers back, not even a button).
 	if (handsMode && handRead && hf.valid) {
-		if (hf.controllerActive && !hd.touched) {
+		if (!hd.eventsBaseSet) {
+			hd.eventsBase = hf.controllerEvents;
+			hd.eventsBaseSet = true;
+		} else if (hf.controllerEvents != hd.eventsBase && !hd.touched) {
 			hd.touched = true;
-			hd.touchedWhat = "in use";
+			hd.touchedWhat = "pressed or touched (libossdk)";
 		}
 		if (hf.controllerAngVel > hd.angSpeed) {
 			hd.ctrlAwake = true;

@@ -320,7 +320,7 @@ bool Read(int h, Frame *f)
 	f->handsMode = c.mode == Q1HANDS_MODE_HANDS && c.hands_enabled;
 	f->controllerInHand = c.controller_in_hand[h] != 0;
 	f->controllerConnected = c.controller_connected[h] != 0;
-	f->controllerActive = c.controller_active[h] != 0;
+	f->controllerEvents = c.controller_events[h];
 	f->controllerAngVel = c.controller_angvel[h];
 	f->headValid = c.head_valid != 0;
 	f->headRot[0] = c.head_rot[3];
