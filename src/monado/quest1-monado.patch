@@ -222,10 +222,22 @@ index cc7d3b5..5ba2840 100644
 +	target_link_libraries(comp_main PRIVATE drv_qbridge)
 +endif()
 diff --git a/src/xrt/compositor/main/comp_compositor.c b/src/xrt/compositor/main/comp_compositor.c
-index a8fbd01..ca0e07c 100644
+index a8fbd01..41bab44 100644
 --- a/src/xrt/compositor/main/comp_compositor.c
 +++ b/src/xrt/compositor/main/comp_compositor.c
-@@ -838,6 +838,8 @@ const struct comp_target_factory *ctfs[] = {
+@@ -167,6 +167,11 @@ compositor_end_session(struct xrt_compositor *xc)
+ 	struct comp_compositor *c = comp_compositor(xc);
+ 	COMP_DEBUG(c, "END_SESSION");
+ 
++	// Quest 1: no app session renders through here (vrcompositor scans out itself): the images back.
++	if (c->r != NULL) {
++		comp_renderer_free_idle_images(c->r);
++	}
++
+ 	compositor_session_cleanup(c);
+ 
+ 	return XRT_SUCCESS;
+@@ -838,6 +843,8 @@ const struct comp_target_factory *ctfs[] = {
  #ifdef VK_USE_PLATFORM_DISPLAY_KHR
      &comp_target_factory_vk_display,
  #endif
@@ -234,6 +246,149 @@ index a8fbd01..ca0e07c 100644
      &comp_target_factory_debug_image,
  };
  
+diff --git a/src/xrt/compositor/main/comp_renderer.c b/src/xrt/compositor/main/comp_renderer.c
+index 9250e05..362cca3 100644
+--- a/src/xrt/compositor/main/comp_renderer.c
++++ b/src/xrt/compositor/main/comp_renderer.c
+@@ -170,6 +170,12 @@ struct comp_renderer
+ 	bool shared_present_semaphore_wait_once;
+ 
+ 	//! @}
++
++	//! Extent of the scratch images, made at the first frame rendered (see comp_renderer_draw).
++	VkExtent2D scratch_extent;
++
++	//! Frames in a row the target was not ready for (Quest 1: vrcompositor scans out itself).
++	uint32_t not_ready_count;
+ };
+ 
+ 
+@@ -643,17 +649,9 @@ renderer_init(struct comp_renderer *r, struct comp_compositor *c, VkExtent2D scr
+ 	r->fenced_buffer = -1;
+ 	r->rtr_array = NULL;
+ 
+-	// Setup the scratch images.
+-	bool bret = chl_scratch_ensure( //
+-	    &c->scratch,                // scratch
+-	    &c->nr,                     // struct render_resources
+-	    c->nr.view_count,           // view_count
+-	    scratch_extent,             // extent
+-	    VK_FORMAT_R8G8B8A8_SRGB);   // format
+-	if (!bret) {
+-		COMP_ERROR(c, "chl_scratch_ensure: false");
+-		assert(bret && "Whelp, can't return a error. But should never really fail.");
+-	}
++	// The scratch images are made at the first frame rendered (comp_renderer_draw): on the Quest 1, SteamVR's
++	// vrcompositor scans its frames out itself and they would sit unused (2 views x 4 images x 6.6 MB of ION).
++	r->scratch_extent = scratch_extent;
+ 
+ 	// Try to early-allocate these, in case we can.
+ 	renderer_ensure_images_and_renderings(r, false);
+@@ -1083,6 +1081,33 @@ dispatch_compute(struct comp_renderer *r,
+  *
+  */
+ 
++void
++comp_renderer_free_idle_images(struct comp_renderer *r)
++{
++	struct comp_compositor *c = r->c;
++	struct comp_target *ct = c->target;
++	bool scratch = c->scratch.view_count > 0;
++	bool target = ct != NULL && ct->free_images != NULL && comp_target_has_images(ct);
++	if (!scratch && !target) {
++		return;
++	}
++
++	// Nothing in flight may still use them.
++	renderer_wait_queue_idle(r);
++
++	chl_scratch_free_resources(&c->scratch, &c->nr);
++	if (target && ct->free_images(ct)) {
++		// The renderings hold views of the target's images: they are made again with them.
++		renderer_close_renderings_and_fences(r);
++	} else {
++		target = false;
++	}
++	if (scratch || target) {
++		COMP_INFO(c, "freed until the next frame rendered:%s%s", scratch ? " scratch images" : "",
++		          target ? " target images" : "");
++	}
++}
++
+ XRT_CHECK_RESULT xrt_result_t
+ comp_renderer_draw(struct comp_renderer *r)
+ {
+@@ -1110,8 +1135,15 @@ comp_renderer_draw(struct comp_renderer *r)
+ 
+ 		// Clear the rendering frame.
+ 		comp_frame_clear_locked(&c->frame.rendering);
++
++		// Quest 1: a session goes on while nothing is rendered here (vrcompositor has the panels,
++		// comp_window_mdp.c): every 5 s, give the images back that are not needed then.
++		if (++r->not_ready_count % (5 * 72) == 0) {
++			comp_renderer_free_idle_images(r);
++		}
+ 		return XRT_SUCCESS;
+ 	}
++	r->not_ready_count = 0;
+ 
+ 	comp_target_flush(ct);
+ 
+@@ -1134,6 +1166,16 @@ comp_renderer_draw(struct comp_renderer *r)
+ 	// Consistency check.
+ 	assert(!fast_path || c->base.layer_accum.layer_count >= 1);
+ 
++	if (!chl_scratch_ensure(            //
++	        &c->scratch,                // scratch
++	        &c->nr,                     // struct render_resources
++	        c->nr.view_count,           // view_count
++	        r->scratch_extent,          // extent
++	        VK_FORMAT_R8G8B8A8_SRGB)) { // format
++		COMP_ERROR(c, "chl_scratch_ensure: false");
++		return XRT_ERROR_VULKAN;
++	}
++
+ 	// For scratch image debugging.
+ 	struct chl_frame_state frame_state;
+ 	chl_frame_state_init( //
+diff --git a/src/xrt/compositor/main/comp_renderer.h b/src/xrt/compositor/main/comp_renderer.h
+index 3db8331..f79aa64 100644
+--- a/src/xrt/compositor/main/comp_renderer.h
++++ b/src/xrt/compositor/main/comp_renderer.h
+@@ -60,6 +60,16 @@ comp_renderer_destroy(struct comp_renderer **ptr_r);
+ XRT_CHECK_RESULT xrt_result_t
+ comp_renderer_draw(struct comp_renderer *r);
+ 
++/*!
++ * Frees the scratch images (2 views x 4 images) and, when the target allows it, the target's images, until the next
++ * frame rendered makes them again: on the Quest 1, SteamVR's vrcompositor scans its own frames out and nothing is
++ * rendered here for long stretches.
++ *
++ * @public @memberof comp_renderer
++ */
++void
++comp_renderer_free_idle_images(struct comp_renderer *r);
++
+ void
+ comp_renderer_add_debug_vars(struct comp_renderer *self);
+ 
+diff --git a/src/xrt/compositor/main/comp_target.h b/src/xrt/compositor/main/comp_target.h
+index abe2220..8d56963 100644
+--- a/src/xrt/compositor/main/comp_target.h
++++ b/src/xrt/compositor/main/comp_target.h
+@@ -217,6 +217,12 @@ struct comp_target
+ 	 */
+ 	bool (*has_images)(struct comp_target *ct);
+ 
++	/*!
++	 * Quest 1: frees the images while the target does not need them (optional, may be NULL), the GPU being idle.
++	 * Returns true when it did: the renderer then makes them again through @ref create_images.
++	 */
++	bool (*free_images)(struct comp_target *ct);
++
+ 	/*!
+ 	 * Acquire the next image for rendering.
+ 	 *
 diff --git a/src/xrt/compositor/main/comp_window.h b/src/xrt/compositor/main/comp_window.h
 index eb41c3c..5214613 100644
 --- a/src/xrt/compositor/main/comp_window.h
@@ -249,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..635c5b4
+index 0000000..107fee3
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4328 @@
+@@ -0,0 +1,4348 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -723,6 +878,7 @@ index 0000000..635c5b4
 +
 +	bool external;               //!< Another process scans out (external_scanout_active).
 +	int64_t external_checked_ns; //!< When MDP_EXTERNAL_SCANOUT was last read.
++	int64_t external_since_ns;   //!< When external last changed.
 +};
 +
 +static inline struct mdp_target *
@@ -4228,6 +4384,7 @@ index 0000000..635c5b4
 +	active = active || t->direct.client_fd >= 0 || now - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
 +	if (active != t->external) {
 +		U_LOG_W("mdp: external scanout %s", active ? "started: compositing paused" : "stopped");
++		t->external_since_ns = now;
 +	}
 +	t->external = active;
 +	return active;
@@ -4254,6 +4411,23 @@ index 0000000..635c5b4
 +target_has_images(struct comp_target *ct)
 +{
 +	return mdpt(ct)->base.images != NULL;
++}
++
++/*!
++ * While SteamVR's frames are on the panels (external scanout) the compositor renders nothing, so its 3 images
++ * (2880x1600, 17.6 MB of ION each) go back until it renders again (comp_renderer_free_idle_images). Only after a
++ * second of that: before, the panels may still scan out our last commit.
++ */
++static bool
++target_free_images(struct comp_target *ct)
++{
++	struct mdp_target *t = mdpt(ct);
++	if (t->base.images == NULL || !external_scanout_active(t) ||
++	    os_monotonic_get_ns() - t->external_since_ns < U_TIME_1S_IN_NS) {
++		return false;
++	}
++	free_images(t);
++	return true;
 +}
 +
 +static VkResult
@@ -4545,6 +4719,7 @@ index 0000000..635c5b4
 +	t->base.check_ready = target_check_ready;
 +	t->base.create_images = target_create_images;
 +	t->base.has_images = target_has_images;
++	t->base.free_images = target_free_images;
 +	t->base.acquire = target_acquire;
 +	t->base.present = target_present;
 +	t->base.wait_for_present = target_wait_for_present;

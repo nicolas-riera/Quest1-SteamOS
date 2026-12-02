@@ -384,6 +384,17 @@ private:
 	bool InitVulkan();
 	bool InitSession();
 	bool CreateSwapchains();
+	//! The swapchains are made at the first frame that goes through this driver: with direct scanout
+	//! (vrcompositor's frames go to Monado's socket, quest1_direct_proto.h) none does, and their 2 x 3
+	//! images (6.6 MB of ION each, in Monado) would sit unused.
+	bool EnsureSwapchains()
+	{
+		if (swapchain[1] || swapchainsTried)
+			return swapchain[1] != XR_NULL_HANDLE;
+		swapchainsTried = true;
+		return CreateSwapchains();
+	}
+	bool swapchainsTried = false;
 	Backbuffer *Import(SharedTextureHandle_t handle);
 	bool BlitHalves(const Backbuffer &bb, uint32_t srcWidth, uint32_t srcHeight, VkImageLayout srcLayout,
 	                const uint32_t index[2]);
@@ -522,7 +533,7 @@ bool XrBackend::Init()
 	eyeWidth = vcv[0].recommendedImageRectWidth;
 	eyeHeight = vcv[0].recommendedImageRectHeight;
 
-	if (!InitVulkan() || !InitSession() || !CreateSwapchains())
+	if (!InitVulkan() || !InitSession())
 		return false;
 
 	// xrLocateViews is only valid once the session has begun: wait for READY here (the frame
@@ -1494,7 +1505,7 @@ void XrBackend::FrameThread()
 		} else if (handle) {
 			bb = Import(handle);
 		}
-		if (bb && fs.shouldRender) {
+		if (bb && fs.shouldRender && EnsureSwapchains()) {
 			uint32_t idx[2];
 			XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
 			wi.timeout = XR_INFINITE_DURATION;

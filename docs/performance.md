@@ -3,6 +3,34 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-02: Monado's own images, unused while vrcompositor scans out (146 MB of ION)
+
+Monado held 224 MiB of ION on an idle headset (`/sys/kernel/debug/ion/heaps/system`, its client line; buffers by
+size from `/sys/kernel/debug/ion/clients/<pid>-0`): 3 x 17.6 MB (its 2880x1600 target images), 14 x 6.6 MB
+(1224x1360, the 85 % compositor scale) and 8 x 9.8 MB (the warp's UBWC output buffers, `warp ready: 4 x 2 output
+buffers`). While SteamVR runs, vrcompositor's frames reach Monado through the layer's socket and the warp writes into
+its own outputs: Monado's renderer draws nothing (`target_check_ready` is false, and the multi-compositor even stops
+its own session), so only the warp outputs are used.
+
+- The 6.6 MB images were Monado's scratch images (2 views x 4, made in `renderer_init`) and driver_quest1's two
+  OpenXR swapchains (3 images each, made at the session's start; only the path without Monado's socket blits into
+  them).
+- driver_quest1 makes its swapchains at the first frame that goes through it (`EnsureSwapchains`): none with direct
+  scanout.
+- Monado (src/monado/quest1-monado.patch, comp_renderer.c, comp_compositor.c, comp_target.h, comp_window_mdp.c): the
+  scratch images are made at the first frame rendered (`chl_scratch_ensure` in `comp_renderer_draw`), and
+  `comp_renderer_free_idle_images` gives them back at the end of the native session and every 5 s while a session goes
+  on without rendering. The target's images go back at the same moments through a new `comp_target` hook,
+  `free_images`: the MDP target frees them only after a second of external scanout (before that the panels may still
+  show our last commit). The renderer closes its renderings with them and makes both again through
+  `create_images` when it renders next.
+
+Measured on the headset (2026-12-02): Monado's ION 235 -> 137.5 MB with the scratch and swapchains gone, then
+another 53 MB with the target images (`freed until the next frame rendered: scratch images target images`).
+Panels on (bench): vrcompositor 71.8 fps, Monado 71.8/s warped, none never shown, no new GPU fault. Monado rendered
+its own frames again while SteamVR restarted (the images made again, no error), and freed them once vrcompositor
+had the panels.
+
 ## 2026-12-01: memory (the stack froze during a stream with the dashboard and Chromium open)
 
 The user streamed (Steam Link VR), used the dashboard and opened Chromium; the stream lagged hard several times, then

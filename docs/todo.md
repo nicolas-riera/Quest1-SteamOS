@@ -459,8 +459,7 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): Steam's browser process keeps
   ~120 MB of vrclient's 256 MB upload ring resident (kernel/kgsl-lazy.patch takes pages back 3/8 of the ring behind
   the writer: 1/4 would save ~40 MB, 1/8 ~70, to check with a page animating in the dashboard, snapshots, no KGSL
-  fault); Monado's target (3 x 17.6 MB) and scratch (8 x 6.6 MB) images, unused while vrcompositor scans out
-  directly; the HUD's 8 x 9.8 MB. Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB
+  fault); the warp's 8 output buffers (9.8 MB each, used at 72 Hz; 4 sets might be 3). Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB
   back): not garbage.
 - Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
   headset, only by this project when the user asks (a manual update of ours). The app's own update system must never
