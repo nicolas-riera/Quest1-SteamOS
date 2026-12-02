@@ -507,8 +507,13 @@ static void publish_pose(const void *eye, int32_t frame, uint64_t now)
 	memcpy(e->pose, m, sizeof(e->pose));
 	// which of vrlink's frame buffers is which dma-buf, for the layer's kcmp (quest1_views.h)
 	__atomic_store_n(&p->pid, (uint32_t)getpid(), __ATOMIC_RELAXED);
-	for (unsigned i = 0; i < Q1_POSES; i++)
-		__atomic_store_n(&p->fd[i], q1dec_client_fd(i), __ATOMIC_RELAXED);
+	bool changed = false;
+	for (unsigned i = 0; i < Q1_POSES; i++) {
+		int32_t f = q1dec_client_fd(i);
+		changed |= __atomic_exchange_n(&p->fd[i], f, __ATOMIC_RELAXED) != f;
+	}
+	if (changed) // new frame buffers (or the first ones): the layer learns its images' buffers again
+		__atomic_add_fetch(&p->fd_gen, 1, __ATOMIC_RELEASE);
 	__atomic_store_n(&e->seq, n, __ATOMIC_RELEASE);
 	__atomic_store_n(&p->n, n, __ATOMIC_RELEASE);
 }

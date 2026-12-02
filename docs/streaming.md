@@ -897,6 +897,30 @@ after vrlink's start on a quiet headset, 12-18 s under memory pressure.
   (after the size change above, the 16 of 960x3840 had stayed, 90 MB). vrlink holds 16 NV12 buffers (96 MB) after
   every start measured.
 
+### The stream's width changed during a session (2026-12-02)
+
+User: a stream started at 960 is fine, but moving the PC's Steam Link resolution slider during a session froze it,
+then it trembled, and the next moves broke the picture. Reproduced on the table with the PC's
+`driver_vrlink/streamFormatWidth` set live through `IVRSettings` (what the slider does), with snapshots:
+
+- **A smaller stream went unnoticed.** Going up (960 -> 1024) the firmware's frame buffers are too small, its
+  "insufficient" event carries the size and the client gets its SOURCE_CHANGE. Going down they suffice: with
+  `CONTINUE_DATA` (set at boot, see "Session start") the driver goes on by itself and its "sufficient" event carries
+  0x0; its CAPTURE format keeps the old size too. The shim took it for "nothing changed", vrlink never reallocated, and
+  the 960x3840 frames were read with the 1024x4096 layout (snapshot: chroma blotches, parts of the atlas at the top
+  and bottom). The shim now reads the coded size of each HEVC sequence parameter set it queues (`hevc_sps_size`, the
+  first 512 bytes of a packet) and takes it at a size-less "sufficient": 1024 -> 960 and 960 -> 832 then go the same
+  way as a larger stream, 0.7-0.9 s without a picture, the picture right in the snapshot.
+- **The frame buffers known by their fd's number.** When vrlink makes new frame buffers, the kernel hands the new
+  dma-bufs the numbers the old ones freed. The shim adopted a buffer again only when the number changed, so it could
+  go on decoding into an old buffer it kept alive; it now compares the files (`kcmp`). The layer learnt each NV12
+  image's buffer once, against the shim's table of vrlink's fds (`q1_poses.fd[]`), whose numbers had moved: pictures
+  stayed paired with another buffer's poses, the trembling (the minute after the user's change: 3,952 pictures with
+  their pose made up, 0.90 degrees away, against ~30 at 0.05 normally). The shim now counts the table's changes
+  (`fd_gen`) and the layer keeps its fd of each image and learns it again when the count moves (and closes it when
+  vrcompositor frees the import's memory). After 1024 -> 960 -> 832 live: no picture unknown, every picture found by
+  its buffer, poses made up 0.06 degrees away (the head still).
+
 ### The PC's problem counts, and the stream's end (2026-11-30)
 
 The PC's `driver_vrlink.txt` sums the session's frames every 15 s (`[ProblemAttribution] N frames, outcomes: ...`,

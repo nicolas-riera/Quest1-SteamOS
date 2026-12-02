@@ -175,6 +175,7 @@ struct q1dec {
 	struct v4l2_buffer fifo[MAXBUF]; // frames taken back by a flush, not given to the client yet
 	uint32_t fifo_used[MAXBUF], fifo_n;
 	uint64_t frames;
+	uint32_t sps_w, sps_h; // the size in the last HEVC sequence parameter set queued (0: none seen)
 	bool boot, booted; // CAPTURE is set up here until the stream's size is known (the client waits for it)
 	bool boot_sized;   // ... and is at the stream's size now: the client's CAPTURE calls are kept until its STREAMON
 	bool cap_pending;  // the client set its CAPTURE up meanwhile (DMABUF): pend_count buffers, the ones queued
@@ -1142,6 +1143,82 @@ static bool stream_start(uint32_t codec, const uint8_t *p, size_t n)
 	return !nal;
 }
 
+// --- the coded size from an HEVC sequence parameter set (seq_changed: the driver gives none for a smaller stream)
+struct bits {
+	const uint8_t *p;
+	size_t n, pos; // in bits; emulation prevention bytes already removed
+};
+
+static uint32_t bits_u(struct bits *b, unsigned k)
+{
+	uint32_t v = 0;
+	while (k--) {
+		size_t byte = b->pos >> 3;
+		v = v << 1 | (byte < b->n ? (b->p[byte] >> (7 - (b->pos & 7))) & 1 : 0);
+		b->pos++;
+	}
+	return v;
+}
+
+static uint32_t bits_ue(struct bits *b)
+{
+	unsigned z = 0;
+	while (z < 32 && b->pos < b->n * 8 && !bits_u(b, 1))
+		z++;
+	return z >= 32 ? 0 : ((1u << z) - 1) + bits_u(b, z);
+}
+
+//! The luma size coded in the first HEVC SPS among the first bytes of a packet; false if there is none.
+static bool hevc_sps_size(const uint8_t *p, size_t n, uint32_t *w, uint32_t *h)
+{
+	if (n > 512) // the parameter sets come first, before the picture
+		n = 512;
+	for (size_t i = 0; i + 5 < n; i++) {
+		if (p[i] || p[i + 1] || p[i + 2] != 1)
+			continue;
+		unsigned t = (p[i + 3] >> 1) & 0x3f;
+		if (t != 33) {
+			if (t < 32)
+				return false; // a picture: no SPS before it
+			i += 3;
+			continue;
+		}
+		uint8_t rbsp[96];
+		size_t m = 0;
+		for (size_t j = i + 5; j < n && m < sizeof(rbsp); j++) { // after the 2-byte NAL header, zeros 00 00 03 -> 00 00
+			if (j >= 2 && p[j] == 3 && p[j - 1] == 0 && p[j - 2] == 0)
+				continue;
+			rbsp[m++] = p[j];
+		}
+		struct bits b = {rbsp, m, 0};
+		bits_u(&b, 4);                      // sps_video_parameter_set_id
+		unsigned subs = bits_u(&b, 3);      // sps_max_sub_layers_minus1
+		bits_u(&b, 1);                      // temporal_id_nesting
+		bits_u(&b, 88), bits_u(&b, 8);      // general profile (2+1+5+32+48 bits), general_level_idc
+		unsigned prof = 0, lev = 0;
+		for (unsigned k = 0; k < subs; k++)
+			prof |= bits_u(&b, 1) << k, lev |= bits_u(&b, 1) << k;
+		if (subs)
+			for (unsigned k = subs; k < 8; k++)
+				bits_u(&b, 2);
+		for (unsigned k = 0; k < subs; k++) {
+			if (prof >> k & 1)
+				bits_u(&b, 32), bits_u(&b, 32), bits_u(&b, 24); // 88 bits
+			if (lev >> k & 1)
+				bits_u(&b, 8);
+		}
+		bits_ue(&b); // sps_seq_parameter_set_id
+		if (bits_ue(&b) == 3) // chroma_format_idc
+			bits_u(&b, 1);
+		uint32_t pw = bits_ue(&b), ph = bits_ue(&b);
+		if (!pw || !ph || pw > 8192 || ph > 8192 || b.pos > m * 8)
+			return false;
+		*w = pw, *h = ph;
+		return true;
+	}
+	return false;
+}
+
 // CAPTURE of our own for a client that waits for the stream's size before it sets CAPTURE up: the firmware session
 // starts with both queues streaming, and its "insufficient" at the first sequence header says the size.
 static int boot_capture(struct q1dec *e)
@@ -1343,6 +1420,16 @@ static void seq_changed(struct q1dec *e, const struct v4l2_event *ev)
 	const uint32_t *d = (const uint32_t *)ev->u.data;
 	uint32_t h = d[0], w = d[1];
 	bool insufficient = ev->type != EV_SETTINGS_SUFFICIENT;
+	// A smaller stream in a session (the PC's stream width lowered) fits the frame buffers: the driver says "sufficient"
+	// with no size (0x0) and, with CONTINUE_DATA (boot), goes on by itself, writing the smaller frames in the old
+	// buffers' layout. Taken for "nothing changed", the client was never told and the picture broke (chroma and the
+	// atlas misplaced; user, 2026-12-02). The driver's CAPTURE format keeps the old size too, so the size is the one
+	// of the last sequence parameter set queued (hevc_sps_size), the one the firmware just met.
+	if (!insufficient && e->frames && (!w || !h) && e->sps_w && e->sps_h) {
+		w = e->sps_w, h = e->sps_h;
+		logf_("sequence change after %llu frames: sufficient, %ux%u in its parameter set (CAPTURE %ux%u)",
+		      (unsigned long long)e->frames, w, h, e->cw, e->ch);
+	}
 	if (d[3] == BIT_DEPTH_10 && !e->ten_bit) {
 		e->ten_bit = true; // (the next CAPTURE set-up changes the mode: apply_cap_fmt)
 		e->cap_dirty = true;
@@ -1580,12 +1667,18 @@ static bool mine(struct q1dec *e, struct v4l2_buffer *b, int *q)
 	       b->index < e->count[*q] && b->length >= 1 && b->m.planes;
 }
 
-// the dma-buf the client brings for a frame buffer: an ION buffer (the only kind the driver takes), mapped here once
+// the dma-buf the client brings for a frame buffer: an ION buffer (the only kind the driver takes), mapped here once.
+// Known by its file, not its fd's number: when vrlink makes new frame buffers in a session (the PC's stream width
+// changed), the kernel gives the new ones the numbers the old ones just freed, often at the same index, and the decoder
+// went on writing into the old buffer this kept alive while vrlink showed the new one (user, 2026-12-02: the picture
+// broke after a width change).
 static int adopt_dmabuf(struct q1dec *e, uint32_t i, int fd)
 {
 	struct ionbuf *b = &e->b[CAP][i];
-	if (e->cap_cfd[i] == fd && b->size)
+	if (b->size && syscall(SYS_kcmp, getpid(), getpid(), 0 /* KCMP_FILE */, b->fd, fd) == 0) {
+		__atomic_store_n(&e->cap_cfd[i], fd, __ATOMIC_RELAXED);
 		return 0;
+	}
 	off_t len = lseek(fd, 0, SEEK_END);
 	if (len < (off_t)e->cap_size) {
 		logf_("frame buffer %u of the client is %lld bytes, the decoder needs %u", i, (long long)len, e->cap_size);
@@ -1678,6 +1771,9 @@ static int qbuf(struct q1dec *e, struct v4l2_buffer *b)
 		const struct v4l2_plane *pl = &b->m.planes[0];
 		const struct ionbuf *ib = &e->b[OUT][b->index];
 		size_t end = pl->bytesused < ib->size ? pl->bytesused : ib->size, off = pl->data_offset < end ? pl->data_offset : 0;
+		uint32_t sw, sh;
+		if (e->out_fmt.fmt.pix_mp.pixelformat == V4L2_PIX_FMT_HEVC && hevc_sps_size(ib->map + off, end - off, &sw, &sh))
+			e->sps_w = sw, e->sps_h = sh;
 		// Before the stream's start, a client that waits with epoll gets its packets back at once (our eventfd: its
 		// EPOLLOUT); vrlink sends pictures that need others until the I-frame it asks for after a reset of its own.
 		// So it does while it sets its CAPTURE up (await_cap): the firmware would hold them all, and vrlink takes

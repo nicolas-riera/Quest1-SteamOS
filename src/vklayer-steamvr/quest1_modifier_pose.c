@@ -161,7 +161,8 @@ static void qsp_paired(int kind, float dist)
 
 // --- Which submit of vrlink's the picture is, and its pose (quest1_views.h q1_poses)
 
-static bool qsp_poses_fd; //!< the shim publishes vrlink's frame buffers' fds (fd[] in q1_poses)
+static bool qsp_poses_fd;  //!< the shim publishes vrlink's frame buffers' fds (fd[] in q1_poses)
+static bool qsp_poses_gen; //!< and counts their changes (fd_gen)
 
 static const struct q1_poses *qsp_poses(void)
 {
@@ -177,7 +178,8 @@ static const struct q1_poses *qsp_poses(void)
 	const size_t old_size = offsetof(struct q1_poses, fd); // a shim without the frame buffers' fds
 	void *v = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)old_size
 	              ? mmap(NULL, sizeof(*m), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
-	qsp_poses_fd = v != MAP_FAILED && st.st_size >= (off_t)sizeof(*m);
+	qsp_poses_fd = v != MAP_FAILED && st.st_size >= (off_t)offsetof(struct q1_poses, fd_gen);
+	qsp_poses_gen = v != MAP_FAILED && st.st_size >= (off_t)sizeof(*m);
 	if (fd >= 0)
 		close(fd);
 	if (v == MAP_FAILED)
@@ -261,34 +263,52 @@ static int qsp_image_frame(VkImage image, int32_t last, uint64_t now)
 // were still guessed as the last submit, ~10 % of them wrongly, and worn the stream trembled now and then, nearly all
 // the time with the dashboard open (2026-11-17). (The handles vrlink submits name fds of vrcompositor's that are not
 // the buffer: a shared memory file each.)
+// Learnt again when the shim's fd_gen moves: when vrlink makes new frame buffers in a session (the PC's stream width
+// changed), the new buffers' fds take the numbers the old ones freed, at other indices too, and an image learnt
+// against the old table stayed paired with another buffer's poses (user, 2026-12-02: the stream trembled after a width
+// change; 3,900 pictures a minute had their pose made up, 0.9 degrees away, against ~30 before). So the layer keeps
+// its fd of every image until the image goes.
 static struct
 {
 	VkImage image;
-	int own;   //!< the layer's fd of its dma-buf, kept while its buffer is not known
-	int frame; //!< which of vrlink's frame buffers it is, -1 while not known
+	int own;      //!< the layer's fd of its dma-buf, kept while the image lives
+	int frame;    //!< which of vrlink's frame buffers it is, -1 while not known
+	uint32_t gen; //!< the shim's fd_gen it was learnt at
 	uint64_t tried_ns;
 } qsp_imfd[QSP_IMAGES];
 static unsigned qsp_imfd_next;
 static pthread_mutex_t qsp_imfd_lock = PTHREAD_MUTEX_INITIALIZER;
 
-//! Which of vrlink's frame buffers dma-buf fd `own` is, -1 if none (or no shim that tells).
+//! The shim's count of fd[] changes, 0 from a shim that has none.
+static uint32_t qsp_fd_gen(const struct q1_poses *p)
+{
+	return p && qsp_poses_gen ? __atomic_load_n(&p->fd_gen, __ATOMIC_ACQUIRE) : 0;
+}
+
+//! Which of vrlink's frame buffers dma-buf fd `own` is, -1 if none, more than one (a table being rewritten), or no shim
+//! that tells.
 static int qsp_frame_of(int own)
 {
 	const struct q1_poses *p = qsp_poses();
 	if (!p || !qsp_poses_fd || own < 0)
 		return -1;
 	pid_t me = getpid(), vr = (pid_t)__atomic_load_n(&p->pid, __ATOMIC_RELAXED);
+	int r = -1;
 	for (int i = 0; vr > 0 && i < Q1_POSES; i++) {
 		int f = __atomic_load_n(&p->fd[i], __ATOMIC_RELAXED);
-		if (f >= 0 && syscall(SYS_kcmp, me, vr, 0 /* KCMP_FILE */, own, f) == 0)
-			return i;
+		if (f >= 0 && syscall(SYS_kcmp, me, vr, 0 /* KCMP_FILE */, own, f) == 0) {
+			if (r >= 0)
+				return -1;
+			r = i;
+		}
 	}
-	return -1;
+	return r;
 }
 
 //! quest1_modifier_extfmt.c: NV12 image `image` was imported from dma-buf fd `fd` (an fd of the layer's own).
 static void qsp_image_imported(VkImage image, int fd)
 {
+	uint32_t gen = qsp_fd_gen(qsp_poses());
 	int own = fcntl(fd, F_DUPFD_CLOEXEC, 0), frame = qsp_frame_of(own);
 	pthread_mutex_lock(&qsp_imfd_lock);
 	unsigned k = 0;
@@ -300,11 +320,10 @@ static void qsp_image_imported(VkImage image, int fd)
 		close(qsp_imfd[k].own);
 	qsp_imfd[k].image = image;
 	qsp_imfd[k].frame = frame;
-	qsp_imfd[k].own = frame < 0 ? own : -1;
+	qsp_imfd[k].own = own;
+	qsp_imfd[k].gen = gen;
 	qsp_imfd[k].tried_ns = now_ns();
 	pthread_mutex_unlock(&qsp_imfd_lock);
-	if (frame >= 0 && own >= 0)
-		close(own);
 	LOG("stream: NV12 image %p imported: vrlink's frame buffer %d\n", (void *)image, frame);
 }
 
@@ -339,22 +358,41 @@ static void qsp_image_forget(VkImage image)
 		close(own);
 }
 
-//! The frame buffer image is, -1 if not known (tried again once a second).
+//! The memory of an NV12 import was freed (dma-buf fd `fd`, quest1_modifier_export.c qnv_free_memory): the images'
+//! own fds of that buffer go too, so that nothing here keeps vrlink's buffer alive (2026-12-01); what was learnt stays.
+static void qsp_release_file(int fd)
+{
+	int close_fds[QSP_IMAGES], n = 0;
+	pthread_mutex_lock(&qsp_imfd_lock);
+	for (unsigned k = 0; k < QSP_IMAGES; k++)
+		if (qsp_imfd[k].image && qsp_imfd[k].own >= 0 &&
+		    syscall(SYS_kcmp, getpid(), getpid(), 0 /* KCMP_FILE */, qsp_imfd[k].own, fd) == 0) {
+			close_fds[n++] = qsp_imfd[k].own;
+			qsp_imfd[k].own = -1;
+		}
+	pthread_mutex_unlock(&qsp_imfd_lock);
+	for (int i = 0; i < n; i++)
+		close(close_fds[i]);
+}
+
+//! The frame buffer image is, -1 if not known (tried again once a second, and at once when the shim's table changed).
 static int qsp_image_known(VkImage image, uint64_t now)
 {
 	int r = -1;
+	uint32_t gen = qsp_fd_gen(qsp_poses());
 	pthread_mutex_lock(&qsp_imfd_lock);
 	for (unsigned k = 0; k < QSP_IMAGES; k++) {
 		if (qsp_imfd[k].image != image)
 			continue;
-		if (qsp_imfd[k].frame < 0 && qsp_imfd[k].own >= 0 && now - qsp_imfd[k].tried_ns > 1000000000ull) {
+		bool moved = qsp_imfd[k].gen != gen;
+		if (qsp_imfd[k].own >= 0 && (moved || (qsp_imfd[k].frame < 0 && now - qsp_imfd[k].tried_ns > 1000000000ull))) {
+			int was = qsp_imfd[k].frame;
 			qsp_imfd[k].tried_ns = now;
+			qsp_imfd[k].gen = gen;
 			qsp_imfd[k].frame = qsp_frame_of(qsp_imfd[k].own);
-			if (qsp_imfd[k].frame >= 0) {
-				close(qsp_imfd[k].own);
-				qsp_imfd[k].own = -1;
-				LOG("stream: NV12 image %p: vrlink's frame buffer %d\n", (void *)image, qsp_imfd[k].frame);
-			}
+			if (qsp_imfd[k].frame != was)
+				LOG("stream: NV12 image %p: vrlink's frame buffer %d (was %d)\n", (void *)image, qsp_imfd[k].frame,
+				    was);
 		}
 		r = qsp_imfd[k].frame;
 		break;

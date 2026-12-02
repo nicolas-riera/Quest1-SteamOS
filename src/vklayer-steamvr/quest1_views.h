@@ -41,4 +41,8 @@ struct q1_poses
 	//! layer finds which buffer an image it imports is by comparing files (kcmp). After p[] so that a layer built
 	//! before it reads the rest as before.
 	int32_t fd[Q1_POSES];
+	//! Counts the changes of fd[]: vrlink made new frame buffers in the session (the PC's stream width changed), whose
+	//! fds may take the old ones' numbers at other indices, so what the layer learnt of each image is learnt again.
+	//! After fd[] so that the other side of an older build reads the rest as before.
+	uint32_t fd_gen;
 };

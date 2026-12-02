@@ -54,12 +54,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
     for YUV ("spatial encoding 2") input, `distort_ps_achromatic_se2_ck`, and logs "Chroma key (virtual) room view
     support"; the layer converts vrlink's NV12 itself, so the key must be applied there (alpha where the colour is
     near the key) with vrcompositor blending the stream over the room view.
-  - Encode sizes other than 1024 a view (user, 2026-11-17): below 1024 the picture is wrong in the headset; both
-    smaller and larger must work (the layer prewarms 1024x4096 buffers; venus's stride and alignment).
-    2026-11-20, the PC's width set to 832 then 960 during one session: 832x3328 (venus stride 896) and 960x3840
-    (stride 1024) decoded and shown right in a snapshot, the change of size mid-session too (a kernel WARN in
-    `__vb2_queue_cancel` at the reset, harmless). What broke that session was the tracking: lost, the roomview came up
-    and its pipeline crashed vrcompositor (fixed, 2fba144). Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
+  - Encode sizes other than 1024 a view: a width lowered during a session broke the picture and a change made it
+    tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
+    1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
     2,563,200 macroblocks/s, but 1024x4096 already takes 13 ms of firmware a frame: 1280x5120 would take ~20 ms (no
     72 Hz). Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
     nothing found yet lets the headset ask for less (vrlink only gives the decoder a 1536x6144 bound).

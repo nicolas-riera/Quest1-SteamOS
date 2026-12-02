@@ -270,6 +270,7 @@ static void qnv_free_memory(VkDeviceMemory m)
 		pthread_mutex_unlock(&qdb_lock);
 		if (fd >= 0) {
 			qnv_release_foreign(fd, foreign, nforeign);
+			qsp_release_file(fd); // (quest1_modifier_pose.c)
 			close(fd);
 			return;
 		}

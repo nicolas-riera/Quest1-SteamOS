@@ -201,6 +201,7 @@ static bool qdb_mod_base(VkImage image, VkDeviceSize *base)
 
 static void qnv_forget(VkImage image);
 static void qsp_image_forget(VkImage image);
+static void qsp_release_file(int fd); // quest1_modifier_pose.c
 
 //! Forget a destroyed image (with a modifier, or NV12).
 static void qdb_mod_forget(VkImage image)
