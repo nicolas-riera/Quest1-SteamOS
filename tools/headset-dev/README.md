@@ -23,6 +23,16 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `dprobe.cpp`: prints every second whether the dashboard is shown and whether the desktop overlay is active in it
   (build on the headset against the OpenVR headers, run as steamos with LD_LIBRARY_PATH to libopenvr_api.so).
 
+- `posecheck.cpp`: the HMD's pose in SteamVR's standing and raw spaces (averaged over 1 s), the standing zero pose and
+  the play area; with the headset lying still, compare it across SteamVR restarts and standbys (docs/boundary.md,
+  "The room moved at each SteamVR start"). Build on the headset: `g++ -O1 -I<openvr headers> posecheck.cpp -o posecheck
+  -L/opt/steamvr/bin/linuxarm64 -lopenvr_api -Wl,-rpath,/opt/steamvr/bin/linuxarm64`, run as steamos.
+- `browser-angle.patch` (not shipped, `git apply` to try it again): Steam's browser process on ANGLE instead of
+  Mesa's llvmpipe for its VR overlay textures (docs/steam-gpu.md "The browser process on ANGLE, again"): its own
+  library directory, RGBA overlay textures made BGRA, vrclient's sRGB shared texture taken as RGBA8 (no double sRGB
+  encoding), the vkshim's memory cache. Steam's VR page 18-20 -> 35-55 fps, but GPU page faults and vrcompositor
+  crashes followed.
+
 Stream picture placement (docs/streaming.md, "Measuring where the stream's frames land"):
 
 - `fake-motion.patch`: test-only patch for driver_quest1 (`git apply`, never commit it applied): `/tmp/q1-fake-yaw`

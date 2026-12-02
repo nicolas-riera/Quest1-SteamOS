@@ -178,6 +178,38 @@ shared texture freed or replaced by vrclient (overlay reallocation) while vrcomp
 semaphore between them. The patch is not in the repo; the pieces above are what it needs.
 
 
+### The browser process on ANGLE, again (2026-12-02, not shipped)
+
+Tried again (`tools/headset-dev/browser-angle.patch`, the pieces above plus what follows), panels on, Steam's VR page
+with a box animating (`pagebench`) and a pointer sweeping its tiles (`hoverlat`, Event Timing over CDP):
+
+- Steam's VR page 18-20 -> 35-55 fps, the browser process 48 -> 10-20 % of a core, vrcompositor 71.6-71.8 fps.
+- **Washed out** (user, worn): vrclient makes the texture it shares with vrcompositor `VK_FORMAT_R8G8B8A8_SRGB` /
+  `GL_SRGB8_ALPHA8` and fills it with `glBlitFramebuffer`. Desktop OpenGL copies the bytes (GL_FRAMEBUFFER_SRGB off);
+  OpenGL ES always encodes into an sRGB target, so the page's pixels, already sRGB, were encoded twice. Taking that
+  texture as RGBA8 in `glTexStorageMem2DEXT` copies the bytes as they are (darkest tenth of the dashboard 23 -> 9 of
+  255; user: fixed).
+- **vrclient's 100 ms wait.** `CVRCompositorSharedTextures::EndCommandBuffer` (vrclient, 2.19.3) waits 100 ms for its
+  copy (`vkWaitForFences`, 0x5f5e100 ns), then logs "Timed out waiting for gpu!" and goes on as if it were done. With
+  Steam's processes below vrcompositor on the GPU, 100 ms is often not enough (one wait took 1048 ms). The compat layer
+  now makes vrclient's short waits wait until the GPU is done (5 s at most; `quest1_compat_sync.c`, kept: Steam
+  Link's stream client takes the same path).
+- **Hover latency** 30 -> 160-280 ms (median: 37 ms before the event reaches the page, 0 of processing, ~130 waiting
+  for the frame to be shown). The browser's slow CPU copy had kept Chromium from making more frames than the GPU could
+  take; on ANGLE every stage queues. Not changed by the GPU process's queue (`MAX_INFLIGHT` 2), nor by the browser's
+  GPU priority raised to vrcompositor's.
+- **GPU page faults** (`kgsl_iommu_fault_handler`, read translation fault), always at the same address, in the
+  contexts of Steam's GPU process, vrcompositor and once Monado (the fault's CIDR is the process id): bursts of a few,
+  mostly in the minutes after Steam starts. Not the GPU process's `NO_MUTABLE` nor `MEM_CACHE` (each turned off: still
+  there). Then vrcompositor crashed (SIGSEGV in the Adreno driver, vulkan.msm8998.so +0xc7a98, a null object at
+  +536) 6 minutes into a soak, and once more at the same place 1 minute after the browser went back to llvmpipe
+  (Steam restarting). Back on llvmpipe, a 15-minute soak (same hover and animation loop) gave no fault and no crash.
+  Not shipped.
+
+GPU budget behind it (kgsl trace, dashboard shown, nothing moving): vrcompositor 69 % of the GPU (8.9 ms a frame in
+scene mode, 52 passes), Monado 17 %: ~2 ms a frame are left for Steam, whose frames (~11 ms of GPU at LOW priority)
+then span several vsyncs. A faster Steam UI needs that GPU first (docs/todo.md).
+
 ## Steam VR page frame cost: UBWC and the readback allocation (2026-11-17)
 
 Measured with the kgsl trace (uncontended = vrcompositor stopped for 2 s, so the batch times are the GPU's own) and a

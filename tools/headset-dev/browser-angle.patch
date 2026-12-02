@@ -1,0 +1,194 @@
+diff --git a/device/holo-steam-session.sh b/device/holo-steam-session.sh
+index 6941724..9519023 100644
+--- a/device/holo-steam-session.sh
++++ b/device/holo-steam-session.sh
+@@ -151,6 +151,11 @@ if [ -f /usr/local/lib/libquest1_angle_egl.so ]; then
+ 	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-streamclient/libGL.so.1
+ 	[ -f /usr/local/lib/libquest1_streamdrm.so ] &&
+ 		ln -sfn ../libquest1_streamdrm.so /usr/local/lib/quest1-streamclient/libdrm.so.2
++	# Steam's browser process hands its VR overlay textures to SteamVR through the same ANGLE (on the GPU instead of
++	# Mesa's llvmpipe): the same two names, without the libdrm.so.2 (libcef can't link with it)
++	mkdir -p /usr/local/lib/quest1-steambrowser
++	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-steambrowser/libEGL.so.1
++	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-steambrowser/libGL.so.1
+ fi
+ # Hardware video decoding for a program that uses FFmpeg's V4L2 decoders (h264_v4l2m2m, hevc_v4l2m2m): the same
+ # library turns their calls into what the venus decoder takes (src/v4l2shim/quest1_vdec.c). For example
+diff --git a/src/v4l2shim/quest1_angle_egl.c b/src/v4l2shim/quest1_angle_egl.c
+index 0b1de31..2378590 100644
+--- a/src/v4l2shim/quest1_angle_egl.c
++++ b/src/v4l2shim/quest1_angle_egl.c
+@@ -1,4 +1,5 @@
+-// libquest1_angle_egl.so: libEGL.so.1 and libGL.so.1 for Steam's stream client, and for it only: they are found
++// libquest1_angle_egl.so: libEGL.so.1 and libGL.so.1 for Steam's stream client and Steam's browser process (its VR
++// overlay textures), and for them only: they are found
+ // under those names in /usr/local/lib/quest1-streamclient, a directory quest1_streamclient.c puts first in that
+ // process's library path. Everything goes to Steam's ANGLE (QUEST1_ANGLE_EGL, its libEGL.so: OpenGL ES on the
+ // Adreno's Vulkan).
+@@ -66,6 +67,7 @@ typedef long (*fn10)(long, long, long, long, long, long, long, long, long, long)
+ 			fprintf(stderr, "quest1_angle_egl: %s(%#lx, %#lx, %#lx, %#lx) = %#lx\n", #name, a, b, c, d, r); \
+ 		return r; \
+ 	}
++static void *tex_image_lookup(const char *name);
+ #define EGL(name) FWD(name, real, #name)
+ #define GL(name) FWD(name, gl, #name)
+ 
+@@ -82,7 +84,8 @@ EGL(eglBindTexImage) EGL(eglReleaseTexImage) EGL(eglCopyBuffers)
+ 
+ GL(glBindRenderbuffer) GL(glBindTexture) GL(glCheckFramebufferStatus) GL(glDeleteTextures) GL(glFinish) GL(glFlush)
+ GL(glGenTextures) GL(glGetError) GL(glGetIntegerv) GL(glGetRenderbufferParameteriv) GL(glGetStringi)
+-GL(glGetTexLevelParameteriv) GL(glPixelStorei) GL(glTexImage2D) GL(glTexParameteri)
++GL(glGetTexLevelParameteriv) GL(glPixelStorei) GL(glTexParameteri)
++FWD(glTexImage2D, tex_image_lookup, "glTexImage2D") // linked or looked up: the same (Steam's browser, below)
+ FWD(glGetTexImage, gl, "glGetTexImageANGLE")
+ 
+ // no list of devices in this ANGLE; SDL then takes the default display
+@@ -473,8 +476,55 @@ EXPORT unsigned int eglDestroyImageKHR(void *dpy, void *img)
+ 	return r;
+ }
+ 
++// Steam's browser process (QUEST1_ANGLE_BGRA_TEX, quest1_streamclient.c) makes each VR overlay texture RGBA
++// (glTexImage2D with no pixels) and fills it with CEF's BGRA pixels (glTexSubImage2D): desktop OpenGL converts them,
++// OpenGL ES refuses them (GL_INVALID_OPERATION, nothing uploaded). Such a texture is made BGRA
++// (GL_EXT_texture_format_BGRA8888) instead: the same bytes, read as RGBA by whoever samples or blits it (vrclient).
++#define GL_RGBA 0x1908
++#define GL_RGBA8 0x8058
++#define GL_BGRA_EXT 0x80E1
++#define GL_UNSIGNED_BYTE 0x1401
++static void q1_glTexImage2D_bgra(unsigned int target, int level, int ifmt, int w, int h, int border, unsigned int fmt,
++                                 unsigned int type, const void *px)
++{
++	static void (*p)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void *);
++	if (!p && !(*(void **)&p = gl("glTexImage2D")))
++		return;
++	if (target == GL_TEXTURE_2D && !px && (ifmt == GL_RGBA || ifmt == GL_RGBA8) && fmt == GL_RGBA &&
++	    type == GL_UNSIGNED_BYTE)
++		ifmt = GL_BGRA_EXT, fmt = GL_BGRA_EXT;
++	p(target, level, ifmt, w, h, border, fmt, type, px);
++}
++
++// vrclient makes the texture it shares with vrcompositor sRGB (GL_SRGB8_ALPHA8 on memory it allocated as
++// VK_FORMAT_R8G8B8A8_SRGB) and copies the app's texture into it with glBlitFramebuffer. Desktop OpenGL copies the
++// bytes as they are (GL_FRAMEBUFFER_SRGB off); OpenGL ES always encodes into an sRGB target, so the app's pixels,
++// already sRGB, were encoded twice: Steam's VR pages came out washed out (2026-12-02, browser on ANGLE). In the
++// browser (QUEST1_ANGLE_SRGB_RAW, quest1_streamclient.c) the shared texture is taken as RGBA8 instead: the same
++// bytes, copied as they are, and vrcompositor still reads them as sRGB.
++#define GL_SRGB8_ALPHA8 0x8C43
++static void q1_glTexStorageMem2DEXT(unsigned int target, int levels, unsigned int ifmt, int w, int h, unsigned int mem,
++                                    uint64_t offset)
++{
++	static void (*p)(unsigned int, int, unsigned int, int, int, unsigned int, uint64_t);
++	if (!p && !(*(void **)&p = gl("glTexStorageMem2DEXT")))
++		return;
++	if (ifmt == GL_SRGB8_ALPHA8)
++		ifmt = GL_RGBA8;
++	p(target, levels, ifmt, w, h, mem, offset);
++}
++
++static void *tex_image_lookup(const char *name)
++{
++	return getenv("QUEST1_ANGLE_BGRA_TEX") ? (void *)q1_glTexImage2D_bgra : gl(name);
++}
++
+ EXPORT void *eglGetProcAddress(const char *name)
+ {
++	if (!strcmp(name, "glTexImage2D"))
++		return tex_image_lookup(name);
++	if (!strcmp(name, "glTexStorageMem2DEXT") && getenv("QUEST1_ANGLE_SRGB_RAW"))
++		return (void *)q1_glTexStorageMem2DEXT;
+ 	// vrclient asks for "pglFramebufferRenderbuffer" (its own name for the pointer): the function meant
+ 	if (!strcmp(name, "pglFramebufferRenderbuffer"))
+ 		name++;
+diff --git a/src/v4l2shim/quest1_streamclient.c b/src/v4l2shim/quest1_streamclient.c
+index cedfd59..a264e13 100644
+--- a/src/v4l2shim/quest1_streamclient.c
++++ b/src/v4l2shim/quest1_streamclient.c
+@@ -10,8 +10,18 @@
+ // So the client, and no other process, gets libquest1_angle_egl.so as its libEGL.so.1 and libGL.so.1: the client
+ // starts itself again once with /usr/local/lib/quest1-streamclient first in its library path. Nothing of Valve's
+ // is changed.
++//
++// Steam's browser process (steamwebhelper without --type=) is the other: it draws nothing itself, but hands each
++// paint of Steam's VR pages to SteamVR as an OpenGL texture (SDL3 context on a hidden 1x1 window,
++// glTexSubImage2D of CEF's BGRA buffer, IVROverlay::SetOverlayTexture). On Mesa's llvmpipe vrclient cannot share
++// that texture with vrcompositor (steam.service hides llvmpipe's GL_EXT_memory_object so that it does not try) and
++// falls back to a blit and a glGetTexImage into shared memory, all on llvmpipe's threads: ~2 cores while a page
++// animates under the pointer (docs/steam-gpu.md). On ANGLE vrclient takes its GPU path, as for the stream client.
++// Its SDL goes through EGL (SDL_VIDEO_FORCE_EGL; GLX has no ANGLE behind it) and its RGBA textures are made BGRA
++// (QUEST1_ANGLE_BGRA_TEX, quest1_angle_egl.c): OpenGL ES refuses BGRA pixels into RGBA storage.
+ #define _GNU_SOURCE
+ #include <libgen.h>
++#include <stdbool.h>
+ #include <limits.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -19,10 +29,12 @@
+ #include <unistd.h>
+ 
+ #define GLDIR "/usr/local/lib/quest1-streamclient"
++// the browser's own: the stream client's directory also has a libdrm.so.2 of ours (quest1_streamdrm.c), which libcef
++// can't link with ("undefined symbol: drmPrimeHandleToFD")
++#define GLDIR_BROWSER "/usr/local/lib/quest1-steambrowser"
+ 
+ __attribute__((constructor)) static void quest1_streamclient_init(int argc, char **argv, char **envp)
+ {
+-	(void)argc;
+ 	(void)envp;
+ 	char exe[PATH_MAX], dir[PATH_MAX], lib[PATH_MAX + 32];
+ 	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+@@ -30,24 +42,49 @@ __attribute__((constructor)) static void quest1_streamclient_init(int argc, char
+ 		return;
+ 	exe[n] = 0;
+ 	const char *base = strrchr(exe, '/');
+-	if (!base || strcmp(base + 1, "streaming_client") != 0 || getenv("QUEST1_ANGLE_EGL"))
++	if (!base || getenv("QUEST1_ANGLE_EGL"))
++		return;
++	bool browser = false;
++	if (!strcmp(base + 1, "steamwebhelper")) {
++		for (int i = 1; i < argc; i++)
++			if (!strncmp(argv[i], "--type=", 7))
++				return; // Chromium's own processes: ANGLE already, through Chromium
++		browser = true;
++	} else if (strcmp(base + 1, "streaming_client") != 0)
+ 		return;
+ 	strcpy(dir, exe);
+ 	snprintf(lib, sizeof(lib), "%s/libEGL.so", dirname(dir));
+-	if (access(lib, R_OK) != 0 || access(GLDIR "/libEGL.so.1", R_OK) != 0 || access(GLDIR "/libGL.so.1", R_OK) != 0)
++	const char *gldir = browser ? GLDIR_BROWSER : GLDIR;
++	char egl1[PATH_MAX], gl1[PATH_MAX];
++	snprintf(egl1, sizeof(egl1), "%s/libEGL.so.1", gldir);
++	snprintf(gl1, sizeof(gl1), "%s/libGL.so.1", gldir);
++	if (access(lib, R_OK) != 0 || access(egl1, R_OK) != 0 || access(gl1, R_OK) != 0)
+ 		return;
+ 	setenv("QUEST1_ANGLE_EGL", lib, 1);
+ 	setenv("ANGLE_DEFAULT_PLATFORM", "vulkan", 1);
+-	setenv("SDL_RENDER_DRIVER", "opengles2", 1); // SDL's renderer on that context
++	if (browser) {
++		setenv("SDL_VIDEO_FORCE_EGL", "1", 1);
++		setenv("QUEST1_ANGLE_BGRA_TEX", "1", 1);
++		// vrclient copies each paint upside down into the texture it shares with vrcompositor (glBlitFramebuffer
++		// with the rows reversed), and the Adreno driver's flipped vkCmdBlitImage is wrong (the panel came out flat
++		// grey): ANGLE draws that copy instead, as in Chromium's GPU process (steam-webhelper-gpu)
++		setenv("ANGLE_FEATURE_OVERRIDES_ENABLED", "disableFlippingBlitWithCommand", 1);
++		// each paint's upload goes through a staging buffer ANGLE allocates and frees: keep freed memory for the next
++		// one (quest1_vkshim.c, as in Chromium's GPU process, steam-webhelper-gpu)
++		setenv("QUEST1_VKSHIM_MEM_CACHE", "1", 1);
++		setenv("QUEST1_ANGLE_SRGB_RAW", "1", 1); // vrclient's sRGB texture filled as it is (quest1_angle_egl.c)
++	} else
++		setenv("SDL_RENDER_DRIVER", "opengles2", 1); // SDL's renderer on that context
+ 	// the Adreno driver's dynamic vertex-binding stride draws nothing: without this every draw of the client is
+ 	// lost with no error (a clear still works), and the stream's window is transparent
+ 	setenv("ANGLE_FEATURE_OVERRIDES_DISABLED", "supportsExtendedDynamicState", 1);
+ 	const char *old = getenv("LD_LIBRARY_PATH");
+ 	char *path;
+-	if (asprintf(&path, GLDIR "%s%s", old ? ":" : "", old ? old : "") < 0)
++	if (asprintf(&path, "%s%s%s", gldir, old ? ":" : "", old ? old : "") < 0)
+ 		return;
+ 	setenv("LD_LIBRARY_PATH", path, 1);
+-	fprintf(stderr, "quest1_v4l2: stream client: OpenGL from ANGLE (%s)\n", lib);
++	const char *who = browser ? "Steam's browser" : "stream client";
++	fprintf(stderr, "quest1_v4l2: %s: OpenGL from ANGLE (%s)\n", who, lib);
+ 	execv(exe, argv);
+-	fprintf(stderr, "quest1_v4l2: stream client: could not start again\n");
++	fprintf(stderr, "quest1_v4l2: %s: could not start again\n", who);
+ }

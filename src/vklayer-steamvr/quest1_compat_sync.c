@@ -3,7 +3,34 @@
 
 // --- fences ----------------------------------------------------------------------------------------------
 
+// Whether the caller at ra is SteamVR's vrclient (its address range found once with dladdr).
+static bool caller_is_vrclient(const void *ra)
+{
+	static _Atomic uintptr_t lo, hi;
+	uintptr_t a = (uintptr_t)ra;
+	if (lo && a >= atomic_load(&lo) && a < atomic_load(&hi))
+		return true;
+	Dl_info info;
+	if (!dladdr(ra, &info) || !info.dli_fname || !strstr(info.dli_fname, "vrclient"))
+		return false;
+	if (!lo) {
+		// the end of its code: the next object's start is not known, so the range grows with each new caller
+		atomic_store(&hi, a + 1);
+		atomic_store(&lo, (uintptr_t)info.dli_fbase);
+	} else if (a >= atomic_load(&hi))
+		atomic_store(&hi, a + 1);
+	return true;
+}
+
 // Long timeouts (UINT64_MAX in particular) make the blob return VK_TIMEOUT at once: wait in steps.
+//
+// vrclient (CVRCompositorSharedTextures::EndCommandBuffer, SteamVR 2.19.3) waits 100 ms for the copy of an app's
+// OpenGL overlay texture into the one it shares with vrcompositor, then logs "Timed out waiting for gpu!" and goes
+// on as if the copy were done: the command buffer and the images are reused or freed while the GPU still runs it.
+// Steam's processes run below vrcompositor on the GPU (quest1_compat_device.c), so 100 ms is often not enough: with
+// Steam's browser process on ANGLE (2026-12-02, its VR pages' overlays) that gave GPU page faults in steamwebhelper,
+// then in vrcompositor at the same address, and on 2026-11-16 a GPU hang. So vrclient's short waits wait until the
+// work is done (5 s at most).
 static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n, const VkFence *fences, VkBool32 all,
                                                     uint64_t timeout)
 {
@@ -11,6 +38,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n,
 	q1_rt_cap();
 	const uint64_t step = 100000000ull; // 100 ms
 	ft("waitfences", n ? (int64_t)(uint64_t)fences[0] : 0);
+	if (timeout > 0 && timeout < 5000000000ull && caller_is_vrclient(__builtin_return_address(0))) {
+		uint64_t t0 = now_ns(), asked = timeout;
+		timeout = 5000000000ull;
+		VkResult r;
+		while ((r = d->WaitForFences(device, n, fences, all, step)) == VK_TIMEOUT && now_ns() - t0 < timeout)
+			;
+		uint64_t took = now_ns() - t0;
+		static _Atomic unsigned longer;
+		if (took > asked && atomic_fetch_add(&longer, 1) < 20)
+			LOG("vrclient's fence wait of %llu ms took %llu ms: waited for the GPU to finish (%d)\n",
+			    (unsigned long long)(asked / 1000000), (unsigned long long)(took / 1000000), r);
+		ft("waited", r);
+		return r;
+	}
 	if (timeout <= step) {
 		VkResult r0;
 		if (n != 1 || !qd_event_wait_pending(d, fences[0], &r0))
