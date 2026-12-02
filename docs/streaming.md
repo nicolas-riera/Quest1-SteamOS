@@ -948,6 +948,21 @@ receive probe writing to `/userdata`):
   modem's firmware is up). The same spinner then: 7,900-8,700 packets per 0.5 s, nothing missing. Left on CPU 0 for
   now, one change at a time: the video decoder's (`msm_vidc`), the GPU's, the display's and USB's interrupts.
   To judge worn: whether the stalls still come in a long session.
+- 2026-12-02, worn, Wi-Fi only (~40 minutes, Beat Saber, Google Earth VR): stalls of 3.6-9.5 s at 13:45 and
+  13:53-13:54, the user interacting with the dashboard and Steam. On the headset the same picture as before: the
+  received datagrams fell to a sixth with no socket drop, vrlink's audio underflowed, then "too many packets were
+  missing even to retransmit. Aborting stream" and the reset loop ("Received frame outside of backtrack window",
+  `iRXFrameID` stuck on the lost frame) for up to 9.5 s. The receive path had moved to CPU 7, but CPU 7 has its own
+  realtime threads: vrlink's receive, event and decoder threads (FIFO 36-40, made realtime by the shim) and
+  PipeWire's data loops (FIFO 83-88). `ksoftirqd/7` had waited 422 s in 1 h 54 of uptime, up to 360 ms at once
+  (`se.statistics.wait_max` in `/proc/<pid>/sched`). On the table, stream running, the dashboard opened and closed
+  every 10 s with a scroll of Steam's page (`rxwatch.py`: wlan0's rate every 50 ms, a dip is under 30 % of the
+  running median for 150 ms and more): 2 dips of 315 and 411 ms in 95 s, the PC logging "Bad link event" at the same
+  second. Fix: `q1-cpuset` makes the ksoftirqd of the CPUs in `IRQS` SCHED_FIFO 45 (above vrlink's threads, below
+  PipeWire's and Monado's; it runs only when softirq work is left over). Same test after: 0 dips in 95 s and in
+  125 s, `wait_max` 0.4 ms. The PC's own "Bad link event" count did not tell the two apart that afternoon (37-71 a
+  minute with and without, mostly 13-20 ms ones, while the PC's vrserver went on to hang for 10 s and abort): the
+  headset-side numbers are the measure. To judge worn.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
