@@ -313,6 +313,24 @@ standby (tracking asleep 30 s) 15 mm and 0.4 degree, the relocalization's spread
 none late. The frame differs from the one the old playspace was drawn in (that one was on the head at some SteamVR
 start): the playspace has to be set up once more, then it stays.
 
+## A new map, made walking the room (2026-12-02)
+
+User: the room comes back in place only when the headset stays where it was between boots; moved elsewhere, it lands
+anywhere. The saved map then was the one persisted on 2026-11-17 from one spot: its size stayed between 50 and 64 key
+rigs at every load from 2026-11-30 to 2026-12-02 (`keyrig # =` in `/var/log/quest1-map.log`), and mapdb kept the
+same size for hours. Outside the few views it holds the engine cannot relocalize, and the room follows a temporary
+context's arbitrary frame.
+
+The user cleared the map (SteamVR settings, Oculus Quest, "Clear") and set the playspace up again walking the room.
+q1anchord persisted the new map 48 s after the clear, and it grew while used: mapdb 3.3 -> 4.1 -> 5.1 -> 6.3 -> 6.9 MB
+in 7 minutes. After a relocalization (the user covered the cameras) the engine paused map building for its 30 s
+validation, then building went on (8.3 MB a minute later): the engine extends a saved map after a relocalization,
+so the old map's problem was the map, not the engine. Then, all in place (user): a standby, a tracking loss, a SteamVR
+restart, and a reboot (the map loaded with 68 key rigs, relocalized 2 s after the engine started, both room anchors
+located). Measured with `posecheck`, headset untouched on a table across the reboot: standing position within 1.5 cm,
+but its yaw 5.4 degrees off (raw yaw too: the relocalized frame itself turned). Not yet checked: a boot with the
+headset moved to another part of the room, and whether that 5 degrees comes back at the next boots.
+
 ## Notes moved from the to-do list (2026-11-08): Boundary
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
