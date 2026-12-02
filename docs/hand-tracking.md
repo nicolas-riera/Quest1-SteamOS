@@ -248,8 +248,8 @@ spread and three bends) and in its bone rotations alike, whatever the other fing
 86/106/80 degrees and pinky 0/1/0, and 0/0/0 in every sample logged (`bends` lines). A tracked finger is never exactly
 at rest, so when all three of its joints are within 2 degrees of rest it follows the ring finger's bend (each joint
 turned away from its bind pose as the ring finger's matching joint is). Meta's tracking engine has pinky degrees of
-freedom (`PINKY_MCP_FE` ... in `libtrackingengines.so`); whether a real hand gets them is for the worn test (the
-`bends` line every 5 s).
+freedom (`PINKY_MCP_FE` ... in `libtrackingengines.so`), and the user notes the little finger bends fine on Meta's OS:
+so what we read is not what Meta's runtime draws from, and the ring-finger copy is a stopgap (docs/todo.md).
 
 ## 12. 2026-12-02 (night): the switch went back and forth
 

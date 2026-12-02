@@ -512,15 +512,23 @@ unusable as it is), then the tracking, then the stability; the rest after.
   be reused for Steam Frame mode, room view, Steam Link, FEX/Proton/Lepton.
 
 ## Hand tracking (docs/hand-tracking.md)
-- Worn test of the fixes after the first worn test of the rework (sections 10 to 12 of the doc): no back and forth
-  with a controller held still, back to the controllers on a press or a pick-up (q1handsd's `hands mode: ... controller bits` and `turning` lines say what
-  libossdk reports of a sleeping controller), the hands' frame rate, the pointer's and the button's height,
-  the Oculus mark, the little finger (the `bends` lines: is it always at rest in Meta's data?), a double pinch.
-  Logs: `quest1: hands:` in vrserver.txt and the `steamvr-q1` journal, `journalctl -u android-q1handsd -u q1-handviz`.
-- The `bends` log line in hands.cpp is a diagnostic for that test: remove it once the little finger is settled.
+Paused on 2026-12-02 by the user ("still a LOT of work"); the state of then is in sections 10 to 12 of the doc. Open:
+- **The little finger** never bends, and it bends fine on Meta's OS: what q1handsd reads is not what Meta's runtime
+  draws from. In our copy of libossdk's state (`IHands v6::getState`, 0x248 bytes a hand) the pinky's joint angles
+  and bone rotations sit exactly at rest in every sample while the other fingers move (`bends` lines, section 11).
+  Leads: another version of the hands interface or of the state (`createHands(6)`: what do 7+ give?), the per-hand
+  extra data after the two records (+0x950, docs/tracking-ipc.md 3.5), what `libvrapiimpl.so` (`vrapi_GetHandPose`)
+  reads and computes before Meta's OS draws. Then remove the stopgap in hands.cpp (the pinky follows the ring finger
+  when it is exactly at rest) and the `bends` log line.
+- **The switch** (section 12, checked only with the controllers on the desk): worn, no back and forth with a
+  controller held still; back to the controllers on a press, a touch or a pick-up (q1handsd logs a sleeping
+  controller's bits and motion in hands mode: do presses and motion show at all?); the hands taken once both
+  controllers are down; no retry after a failed try until a controller moves.
+- **To check worn** (section 11, never seen by the user since): the hands' frame rate with the GPU drawing, the ray's
+  and the floating button's height, the Oculus mark's shape, a double pinch on Menu/Oculus, no vibration.
 - q1-handviz's remaining cost is per picture, on SteamVR's side (vrclient's copy and messages to vrcompositor, the
   layer's timeline threads): ~2 ms of CPU a picture, ~15 % of a core with two synthetic hands moving at 68 pictures a
-  second (2026-12-02).
+  second (2026-12-02). Real hands give ~30 samples a second each; a still hand is not redrawn.
 - Test Controller (SteamVR settings) with hands: opening the controller drop-down crashed vrcompositor (2026-12-01,
   "Fatal: VkResult UNKNOWN_ERROR", vulkanrenderer.cpp:3719, right after CHmdWindowVulkanWSI::CreateHMDWindow with
   eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does
