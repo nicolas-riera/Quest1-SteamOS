@@ -66,8 +66,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
     tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
     1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
     2,563,200 macroblocks/s; 1024x4096 takes ~13 ms from packet to frame but venus gives one every 8.5 ms when they
-    queue (2026-12-02, 10-bit at 160 Mbit/s), so 1280x5120 (x1.56) would hold ~75 fps at ~20 ms a frame: to try
-    (more latency, sharper). Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
+    queue (2026-12-02, 10-bit at 160 Mbit/s, `vdectest` on an NVENC clip with noise). 1280x5120 on the same kind of
+    clip: 77-83 fps flat out; paced at 72, 21 ms p50 but 45 ms p90 from packet to frame (frames queue now and
+    then): at the edge, more latency for a sharper picture; to judge worn if wanted. Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
     nothing found yet lets the headset ask for less (vrlink only gives the decoder a 1536x6144 bound).
   - The edges look painted ("oil painting", user, 2026-11-17): it was the PC lowering the quality while the decoder
     was slow (fixed, item 13); to judge again, then 2.19's new `sharpening` settings.
