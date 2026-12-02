@@ -62,6 +62,15 @@ unusable as it is), then the tracking, then the stability; the rest after.
     for YUV ("spatial encoding 2") input, `distort_ps_achromatic_se2_ck`, and logs "Chroma key (virtual) room view
     support"; the layer converts vrlink's NV12 itself, so the key must be applied there (alpha where the colour is
     near the key) with vrcompositor blending the stream over the room view.
+    What the Frame does (user, 2026-12-02): with the room view on during a stream, the PC draws its key colour
+    everywhere but its dashboard, so the PC's dashboard floats over the room. Read in vrcompositor 2.19.3 that day:
+    the distort shaders never sample the camera (the room view is its own draw, before the scene); `se2_ck` decodes
+    YCbCr (R=Cr, G=Y, B=Cb), keys in linear light (green: `G - max(R,B)`), outputs premultiplied rgb and alpha; the
+    key colour is a palette index in the layers' UBO (binding 6, each layer's 4th uint: 0 none, 1 red, 2 green, 3
+    blue, 4 cyan, 5 magenta, 6 yellow), the noise floor and thresholds in binding 4's fifth vec4 (`frame.v4` in
+    `distort_layered_identity.frag`). Plan: key in our replacement of `distort_ps_layered` from those same uniforms,
+    and enable (ONE, ONE_MINUS_SRC_ALPHA) blending on its pipeline; first check with a diagnostic build that the
+    uniforms carry the key while the room view is on (a build was installed, then taken off before the stream ran).
   - Encode sizes other than 1024 a view: a width lowered during a session broke the picture and a change made it
     tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
     1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
