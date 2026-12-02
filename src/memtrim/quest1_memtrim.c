@@ -13,6 +13,9 @@
 // child, the first pthread_create (renderers make threads at once) also starts one thread that wakes every
 // TRIM_PERIOD_S seconds and calls malloc_trim(0) when glibc holds more than TRIM_FREE_MB of free memory in its
 // arenas. Elsewhere (steam, the browser, games launched by Steam) pthread_create is passed through untouched.
+//
+// It also keeps steamwebhelper's browser process from freeing a VR overlay's texture holder twice
+// (quest1_overlayholder.c, included below: one translation unit).
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -21,6 +24,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "quest1_overlayholder.c"
 
 #define TRIM_PERIOD_S 15
 #define TRIM_FREE_MB 32
@@ -109,6 +114,7 @@ __attribute__((constructor)) static void init(void)
 	const char *base = strrchr(exe, '/');
 	if (strcmp(base ? base + 1 : exe, "steamwebhelper") != 0)
 		return;
+	overlayholder_init();
 	FILE *f = fopen("/proc/self/cmdline", "r");
 	if (!f)
 		return;

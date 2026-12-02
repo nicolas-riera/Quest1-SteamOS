@@ -269,9 +269,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - The room after a new map (docs/boundary.md "A new map, made walking the room", 2026-12-02): in place across a
   standby, a tracking loss, a SteamVR restart and a reboot (user). Left: a boot with the headset moved elsewhere in the
   room; the 5.4 degrees of yaw measured across that reboot (headset untouched): does it come back, and from where.
-- Steam's browser process aborts when a 2D game streamed from the PC is closed (user, 2026-12-02: Steam crashes):
-  glibc "free(): invalid size" on its main thread, right after the shim's decoder logged "closed" (core of 20:26:43).
-  The V4L2 shim's decoder close (asynchronous, quest1_vdec.c `q1dec_close_async`) is the first suspect.
+- Closing a game streamed from the PC while Steam's UI is in Frame mode (the gamescope answer, src/gamescopeid):
+  steamwebhelper's double free is guarded (docs/steam-gpu.md, 2026-12-02), but vrcompositor then crashed once in
+  three (heap corrupted: a "VR_Compo..." string written into a freed chunk, found when a client's Connection thread
+  exits), which restarts SteamVR; once, vrcompositor also stopped accepting new connections after a stream closed.
+  gamescopeid is off in Steam until that is understood (no Performance tab in VR meanwhile). Then, in Frame mode, the
+  games' resolution must default to the current one with no custom resolution (user, 2026-12-02).
 - The room comes off (rotated and moved, "quite a lot") after a tracking loss (user, 2026-11-17, docs/boundary.md
   "The room tied to anchors, as on Meta's OS"): the room is tied to the map's world origin, which moves when the
   engine relocalizes through another submap of the same map. Meta's OS (logcat of the same morning, same room) had

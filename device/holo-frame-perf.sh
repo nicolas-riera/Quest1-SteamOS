@@ -86,8 +86,9 @@ After=q1-steamos-manager.service
 [Service]
 Environment=STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
 # The Performance tab of the quick menu, in VR, needs the web UI's IN_GAMESCOPE (steamui.so's one Plat_IsGamescope call
-# for it); the shim answers yes to that call site only (src/gamescopeid). steam-q1 keeps an LD_PRELOAD from the environment.
-Environment=LD_PRELOAD=/usr/local/lib/libquest1_gamescopeid.so
+# for it); src/gamescopeid answers yes to that call site only, as LD_PRELOAD=/usr/local/lib/libquest1_gamescopeid.so
+# here (steam-q1 keeps an LD_PRELOAD from the environment). Off since 2026-12-02: in that mode closing a game crashes
+# vrcompositor (docs/todo.md, docs/steam-gpu.md "A streamed game's close crashed Steam's browser process").
 EOF
 
 cat > /etc/systemd/system/q1-perfhud.service <<'EOF'

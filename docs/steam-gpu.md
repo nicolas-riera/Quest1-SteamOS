@@ -272,6 +272,40 @@ fd was opened on, and a lookup that hits checks them with `fstat`; a stale entry
 ("fd 68 is no longer the decoder (closed behind the shim): forgotten", seen in steamwebhelper.log right after the fix).
 No cost when no encoder or decoder is tracked.
 
+## A streamed game's close crashed Steam's browser process: a double free in steamwebhelper (2026-12-02)
+
+User report: closing a game streamed from the PC crashes Steam on the headset. Reproduced without anyone wearing the
+headset: `steam steam://rungameid/<appid>` as `steamos` starts the stream, the game is closed on the PC, and
+steamwebhelper's browser process aborts a moment later in glibc ("corrupted double-linked list", "smallbin double
+linked list corrupted", or a SIGSEGV on a C++ object with a garbage vtable), most often inside the Adreno driver
+under vrclient's next overlay upload (vkResetCommandBuffer / vkBeginCommandBuffer): the heap was already broken.
+
+Found by A/B on Steam's preloads (a copy of steam-q1 in /run, one cycle of stream and close each):
+- it happens only when Steam's web UI believes it runs under gamescope (src/gamescopeid's answer, kept for the quick
+  menu's Performance tab): 7 crashes in 7 closes with it, 0 in 9 without it (and 0 in 2 with the library loaded but
+  answering no). memtrim, rpspectator, the V4L2 shim, the lazy KGSL ring and the compat layer's asynchronous
+  submission were each ruled out;
+- in that mode the UI makes an OpenVR dashboard overlay browser for each running game (`overlayBrowserInfoForVROnSteamOS`:
+  `browserType=2`, `pid=<appid>`), and the crash follows its close ("vroverlay_uid<appid>: Applying safe browser
+  shutdown workaround"; disabling that workaround, `STEAM_DISABLE_BROWSER_SHUTDOWN_WORKAROUND=1`, changed nothing).
+
+Cause (steamwebhelper of client build 1794536281, disassembled, then traced with gdb `dprintf`s on the browser
+process): each browser drawn into a SteamVR overlay keeps a 12-byte holder of the OpenGL texture its pages are uploaded
+through (browser +1408: texture id, width, height). Destroying the overlay (0x242e08 -> 0x242a38) frees the holder
+(0x246a88: glDeleteTextures, then operator delete) and leaves the pointer; the browser's destruction frees it again
+through the same function (0x23fef0 -> 0x246a88). The trace showed the same pointer freed from 0x242b1c and then from
+the destructor, and the SIGABRT right after. On the Steam Frame the holder is never made: steamwebhelper runs with
+`--prefer-gamescope-composer-vr` and gamescope composes the overlays (the upload, 0x240140, returns at once). Here,
+without gamescope, the overlays go through that CPU/OpenGL upload, where the double free is.
+
+Fix (src/memtrim/quest1_overlayholder.c, in libquest1_memtrim.so, preloaded into Steam): free() is wrapped, and a
+free whose return address is the one right after the holder's operator delete (which branches straight to free) is
+not done; the holder's texture id is zeroed, so that the second pass deletes texture 0 (ignored by OpenGL) and frees
+nothing. 12 bytes are kept per overlay closed or resized. The instructions there are checked once at the start; any
+other steamwebhelper build leaves free() alone and logs "overlay holder guard off". Checked: with the UI in Frame
+mode, 3 stream closes, 3 holders kept ("q1-memtrim: overlay texture holder ... kept" in steamwebhelper.log), no
+browser crash. Left open (docs/todo.md): vrcompositor crashed in one of those closes.
+
 ## SteamVR restarted alone (no longer breaks Steam's VR UI, 2026-11-29)
 
 On 2026-11-11 a SteamVR restart with Steam kept running left the dashboard with its lower half empty and no bottom
