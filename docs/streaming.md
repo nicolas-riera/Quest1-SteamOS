@@ -996,6 +996,19 @@ receive probe writing to `/userdata`):
   modem's firmware is up). The same spinner then: 7,900-8,700 packets per 0.5 s, nothing missing. Left on CPU 0 for
   now, one change at a time: the video decoder's (`msm_vidc`), the GPU's, the display's and USB's interrupts.
   To judge worn: whether the stalls still come in a long session.
+- 2026-12-02, worn, Wi-Fi only (~40 minutes): stalls of 3.6-9.5 s came back, the user on the dashboard and Steam;
+  the same picture on the headset (the received datagrams fell to a sixth with no socket drop, then vrlink's "too many
+  packets were missing even to retransmit" and its reset loop for up to 9.5 s). `ksoftirqd/7` had waited up to
+  360 ms at once (`wait_max` in `/proc/<pid>/sched`), behind vrlink's threads that the shim makes realtime (FIFO
+  36-40) and PipeWire's data loops (FIFO 83-88), all allowed on CPU 7. Tried and dropped:
+  - `ksoftirqd/7` SCHED_FIFO 45 (q1-cpuset): on the table 2 receive dips (wlan0 under 30 % of its running median for
+    150 ms and more, sampled every 50 ms, the dashboard opened and closed every 10 s) in 95 s before, none in 220 s
+    after, `wait_max` 0.4 ms; but 75 s later the Wi-Fi's firmware stopped answering ("WMA_DELETE_BSS_REQ timed out,
+    triggering recovery", every scan -16 after it) and only a reboot brought it back. Not proven to be the cause;
+    reverted at once all the same (a firmware hang ends every session).
+  - vrlink's realtime threads kept off CPU 7 (affinity 4-6, set live): 4 runs of 95 s alternated with the stream
+    running, 4-7 / 4-6 / 4-7 / 4-6: 0 / 0 / 0 / 1 dip (400 ms), `ksoftirqd/7`'s longest wait 20-60 ms in both. No
+    difference, and a dip came with `ksoftirqd/7` waiting at most 50 ms: its wait is not the whole story. Open.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

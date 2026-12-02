@@ -41,6 +41,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   (115-150 ms right after). Over 10 minutes, chirps every 30 s: 117-167 ms, the last five ~20 ms above the first
   five. Not ~500 ms in a fresh session: left to check whether it creeps up over hours (a clock drift would fill the
   500 ms buffer slowly), with the same test in a long session.
+- Microphone crackle in Steam Link VR (user, 2026-12-02, worn, ~40 minutes of games: "the mic crackles a lot", they
+  switched to a PC headset). Not reproduced on the table that day: the speakers playing a 12 s chord sequence at 60 %
+  and 95 %, the headset recording `quest1-mic` and `quest1-mic-aec` and the PC "Steam Link Microphone" through a
+  stream: no zero run or click beyond the recordings' starts, PipeWire's error count up by one per recording start
+  only; the echo canceller took the tone from 0.11 to 0.001 rms in ~1 s, once it did not cancel it for 10 s (0.05 rms
+  reached the PC). The user, speaking into it on the table: fine. Earlier (2026-12-02) a tone linked straight into
+  vrlink's input reached the PC clean with CPUs 4-7 saturated. Left: catch it worn (record "Steam Link Microphone" on
+  the PC during a game, with PipeWire's `pw-top` errors on the headset), and A/B the echo canceller then.
 - Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
   sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
@@ -57,8 +65,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   - Encode sizes other than 1024 a view: a width lowered during a session broke the picture and a change made it
     tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
     1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
-    2,563,200 macroblocks/s, but 1024x4096 already takes 13 ms of firmware a frame: 1280x5120 would take ~20 ms (no
-    72 Hz). Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
+    2,563,200 macroblocks/s; 1024x4096 takes ~13 ms from packet to frame but venus gives one every 8.5 ms when they
+    queue (2026-12-02, 10-bit at 160 Mbit/s), so 1280x5120 (x1.56) would hold ~75 fps at ~20 ms a frame: to try
+    (more latency, sharper). Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
     nothing found yet lets the headset ask for less (vrlink only gives the decoder a 1536x6144 bound).
   - The edges look painted ("oil painting", user, 2026-11-17): it was the PC lowering the quality while the decoder
     was slow (fixed, item 13); to judge again, then 2.19's new `sharpening` settings.
@@ -104,6 +113,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
     2026-11-30 (docs/streaming.md "Stalls of 1-3 s worn"): caught worn in a Wi-Fi-only session: the Wi-Fi's
     interrupts were on CPU 0, where tracking's realtime threads starve its receive work; moved to CPU 7. To judge
     worn: a long session (Beat Saber's menu, 30+ min), stalls counted with the PC's "Bad link event: d=" over 300 ms.
+    2026-12-02 worn: stalls of 3.6-9.5 s again (dashboard and Steam in use), `ksoftirqd/7` waiting up to 360 ms
+    behind realtime threads on CPU 7. `ksoftirqd/7` FIFO 45 removed the dips on the table but the Wi-Fi's firmware
+    hung 75 s later (reverted); vrlink's realtime threads off CPU 7 changed nothing (docs/streaming.md, same
+    section). Open: the cause of the dips beyond `ksoftirqd/7`'s wait (a dip came with it waiting 50 ms at most).
+    Also worn that day: the PC's SteamVR aborted on its watchdog 4 times, each 15-35 s after the PC's Steam hung on
+    a library on an unreachable network drive (the user removed that library; nothing on the headset).
     Logs of the night 2026-11-17 saved outside the repo (they hold connection IDs): `../vrlink-logs-2026-11-17/`
     (`pc/`: driver_vrlink, vrserver, vrcompositor, vrmonitor and 10 `vrlink_aftm_*.csv`; `headset/vlk/`: shim
     journal, vrlink, vrclient_vrlink, vrserver, vrcompositor, layer logs, meminfo; `headset/vlk2/`: Steam's
