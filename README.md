@@ -151,6 +151,7 @@ the headset they are used from its own partitions, mounted read-only.
 | [Desktop mode](docs/desktop.md) | The Steam Frame's desktop as a SteamVR overlay, and the Remote Play spectator |
 | [Bluetooth](docs/bluetooth.md) | The WCN3990's Bluetooth with BlueZ |
 | [Installer](installer/README.md) | Download, build and flash from a PC |
+| [Steam quick menu](docs/steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](docs/performance.md) | Where the frame time goes, what was measured and tried |
 | [To do](docs/todo.md) | What is left to do (done work moves to the pages above) |
 | [SteamOS image](docs/rootfs-build.md) | What the system image holds, and the plan to build and install it reproducibly |

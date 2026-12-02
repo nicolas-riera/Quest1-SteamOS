@@ -507,6 +507,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Steam's quick menu (docs/frame-features.md): the Performance tab and the time zone setting show (user, 2026-11-17).
   Left: check worn the manual GPU clock and the performance overlay's levels (`q1-perfhud`); a frame rate limiter
   (needs gamescope's atoms outside VR; in VR the Playtime profile, not set).
+- Our own tab in Steam's quick menu for headset-specific settings (docs/steam-quick-menu.md, researched 2026-12-02,
+  not prototyped): probe the QAM component through CDP on SharedJSContext (this Steam builds the tab list inside a plain
+  function, not in the memo Decky patches), then a throwaway tab, then the injector service `q1qamd` + local HTTP
+  service, and a `device/` script that creates `.cef-enable-remote-debugging` (today only a test leftover).
 
 ## Later
 
