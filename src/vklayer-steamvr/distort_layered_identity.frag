@@ -4,7 +4,8 @@
 // overlays' layer three times each, once per colour channel at the channel's own distorted place, and the three
 // places are the same here (driver_quest1's ComputeDistortion gives (u, v) to all three). This one reads each once
 // and otherwise does what it does: the app's eye masked to its bounds, from sRGB when asked, under the overlays
-// (premultiplied), scaled, to sRGB, scaled, floored. Same interface (bindings, inputs, entry point PS_DISTORT).
+// (premultiplied), scaled, to sRGB, scaled, floored; on 2.19 also the PC's chroma key (below). Same interface
+// (bindings, inputs, entry point PS_DISTORT).
 // Built twice (build_nv12_shaders.sh): as is for SteamVR 2.17 (the Frame's 0.3.0), and with STEAMVR_2_19 for 2.19
 // (the Frame's 0.5.9), whose shader has one more vec4 before the scales and takes the eye's bounds' centre from
 // row 1 (the middle of its min and max) instead of row 2.
@@ -112,8 +113,33 @@ void main()
 	c *= inside.x * inside.y;
 	if (frame.app_srgb != 0.0)
 		c = mix(pow(c * 0.947867334 + 0.0521327, vec3(2.4)), c * 0.0773993805, lessThanEqual(c, vec3(0.04045)));
+	float a = 1.0;
+#ifdef STEAMVR_2_19
+	// The PC's chroma key (2026-12-02): with the room view on during a Steam Link VR stream, the PC draws a key colour
+	// where the room should show (everywhere but its dashboard). vrcompositor keys it only in its shader for YCbCr
+	// input (distort_ps_achromatic_se2_ck), but the layer gives it vrlink's frames as RGB, so it is keyed here with
+	// the same inputs: the key colour as an index in each layer's 4th uint (0 none, 1 red, 2 green, 3 blue, 4 cyan,
+	// 5 magenta, 6 yellow; 0 while the room view is off, 2 with it on, read on the headset), the noise floor and the
+	// upper threshold in v4.xy (0.30 = the host's 77/255, and 0.85), an opacity floor in v4.w. Same measure as
+	// se2_ck, in linear light: the key's channels less the others; transparent from the threshold down to 1.5 times
+	// the noise floor; premultiplied, the key's share taken out of the colour (no green fringe). The pipeline blends
+	// it over the room view (quest1_compat_pipelines.c); alpha stays 1 when no key is set.
+	uint key = layers.layer[index].u3;
+	if (key >= 1u && key <= 6u) {
+		vec3 k3 = vec3(key == 1u || key == 5u || key == 6u, key == 2u || key == 4u || key == 6u,
+		               key == 3u || key == 4u || key == 5u);
+		vec3 on = mix(vec3(1.0), c, k3), off = mix(c, vec3(0.0), k3);
+		float k = clamp(min(min(on.r, on.g), on.b) - max(max(off.r, off.g), off.b), 0.0, 1.0);
+		float hi = frame.v4.y > 0.0 ? frame.v4.y : 0.85;
+		float lo = min(1.5 * frame.v4.x, hi - 0.1);
+		a = 1.0 - clamp((k - lo) / (hi - lo), 0.0, 1.0);
+		a += frame.v4.w * (1.0 - a);
+		c = clamp(c - (1.0 - a) * k3, vec3(0.0), vec3(a));
+	}
+#endif
 	vec4 o = texture(sampler2D(overlays, smp), green.zw);
-	vec3 r = (o.rgb + c * (1.0 - o.a)) * frame.scale.xyz;
+	float ao = o.a + a * (1.0 - o.a);
+	vec3 r = (o.rgb + c * (1.0 - o.a)) * frame.scale.xyz / max(ao, 1e-4);
 	r = mix(pow(r, vec3(0.41666667)) * 1.055 - 0.055, r * 12.92, lessThanEqual(r, vec3(0.0031308)));
-	color = vec4(max(r * frame.scale_srgb, vec3(frame.floor_)), 1.0);
+	color = vec4(max(r * frame.scale_srgb, vec3(frame.floor_)) * ao, ao);
 }

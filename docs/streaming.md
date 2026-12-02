@@ -1060,6 +1060,29 @@ which the layer does not replace (it replaces `distort_ps_layered` only), and th
 snapshots above were all taken with overlays in the pass. The layer's sRGB output stays, unused while the setting is
 off; to try again, replace the plain achromatic shader too and test with every overlay hidden.
 
+### The PC's chroma key (2026-12-02)
+
+With the room view on during a stream, the PC draws a key colour (green) everywhere but its dashboard, and the Steam
+Frame shows its dashboard over the room. vrcompositor 2.19.3 keys only in its shader for YCbCr input
+(`distort_ps_achromatic_se2_ck`); the layer gives it vrlink's frames as RGB, drawn by `distort_ps_layered`, so the
+key went nowhere: green over everything but the dashboard. The uniforms of `distort_ps_layered` carry what the key
+needs (read with a debug build, colours in a corner of the output, region means of snapshots): each layer's 4th uint
+is the key colour's index (0 with the room view off, 2 = green with it on), `frame.v4` holds the noise floor and the
+upper threshold (0.30 = the host's 77/255, and 0.85). So `distort_layered_identity.frag` now keys as `se2_ck` does
+(in linear light, transparent from the threshold down to 1.5 times the noise floor, premultiplied, the key's share
+taken out), and the layer turns blending on, (ONE, ONE_MINUS_SRC_ALPHA), for that shader's pipelines; alpha stays 1
+without a key, so the picture is unchanged otherwise. Checked: green pixels in the output, passthrough on, from most of
+the picture to 0-8 % (snapshots, counts only); worn (user): the cutout around the PC's dashboard is right.
+
+Left: the room view is drawn **over** the stream, so the dashboard still disappears (user: it fades out, then full
+passthrough). The dashboard's passthrough toggle is the system layer's room view for scene apps, drawn over them. On
+the Frame vrlink's submits carry the app's alpha-blend flag (bit 19, which also sets the scene alpha byte +3421/+3477)
+and the room view goes under the scene. `camera.forceSceneAlphaBlending` set live is not it (user: the room view then
+shows through all the time, translucent, and the toggle still hides the whole stream). To find: what vrcompositor
+does with `vrlink_roomview_request` and how the Frame's vrlink makes the toggled room view an underlay (vrlink's
+submit flags through the shim, the `/vrlink/steamvr/remote_roomview_*` paths). Also: with no overlay in the pass
+vrcompositor draws the stream with the plain achromatic shader, which is not keyed.
+
 Plan:
 0. ~~Capture vrlink's own output~~ done (above).
 1. ~~`/dev/video-dec0` and a decode test~~ done (`vrdevice_path`, items 5 and 6).

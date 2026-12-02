@@ -41,9 +41,26 @@ static uint32_t *mod_code_get(VkShaderModule m, uint32_t *words)
 	return c;
 }
 
+// The modules made from distort_layered_identity.frag: their pipelines blend (the chroma key, quest1_compat_pipelines.c)
+#define KEYED_MODULES 16
+static VkShaderModule keyed_modules[KEYED_MODULES];
+
+static bool module_is_keyed(VkShaderModule m)
+{
+	bool r = false;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < KEYED_MODULES && !r; i++)
+		r = m && keyed_modules[i] == m;
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
 static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m, const VkAllocationCallbacks *alloc)
 {
 	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < KEYED_MODULES; i++)
+		if (keyed_modules[i] == m)
+			keyed_modules[i] = VK_NULL_HANDLE;
 	for (unsigned i = 0; i < MOD_CODES; i++)
 		if (mod_codes[i].module == m && m) {
 			free(mod_codes[i].code);
@@ -109,7 +126,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 	VkShaderModuleCreateInfo rewritten, identity;
 	uint32_t *code = NULL, words = 0;
 	int v = distort_layered_version(ci);
+	bool keyed = false;
 	if (v >= 0 && distort_is_identity()) {
+		keyed = true;
 		identity = *ci;
 		identity.pCode = distort_layered[v].identity;
 		identity.codeSize = distort_layered[v].identity_size;
@@ -156,6 +175,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 	VkResult r = device_of(device)->CreateShaderModule(device, ci, alloc, out);
 	if (r == VK_SUCCESS && ci->codeSize >= 20 && ci->pCode[0] == 0x07230203)
 		mod_code_put(*out, ci->pCode, (uint32_t)(ci->codeSize / 4));
+	if (r == VK_SUCCESS && keyed) {
+		pthread_mutex_lock(&g_lock);
+		for (unsigned i = 0; i < KEYED_MODULES; i++)
+			if (!keyed_modules[i]) {
+				keyed_modules[i] = *out;
+				break;
+			}
+		pthread_mutex_unlock(&g_lock);
+	}
 	free(code);
 	if (dbg && r == VK_SUCCESS) {
 		pthread_mutex_lock(&g_lock);

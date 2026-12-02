@@ -385,6 +385,40 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 		}
 		ci = single;
 	}
+	// distort_layered_identity.frag's pipelines: premultiplied colour and alpha blended over what is in the target (the
+	// room view, drawn before the scene: the PC's chroma key, 2026-12-02). vrcompositor makes them opaque; the shader
+	// gives alpha 1 unless a key colour is set, so the picture is the same without the key.
+	VkGraphicsPipelineCreateInfo blended[16];
+	VkPipelineColorBlendStateCreateInfo cbs[16];
+	VkPipelineColorBlendAttachmentState att[16][4];
+	bool keyed = false;
+	for (uint32_t i = 0; i < n && n <= 16; i++)
+		for (uint32_t s = 0; s < ci[i].stageCount; s++)
+			keyed |= ci[i].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT && module_is_keyed(ci[i].pStages[s].module) &&
+			         ci[i].pColorBlendState && ci[i].pColorBlendState->attachmentCount <= 4;
+	if (keyed) {
+		for (uint32_t i = 0; i < n; i++) {
+			blended[i] = ci[i];
+			bool k = false;
+			for (uint32_t s = 0; s < ci[i].stageCount; s++)
+				k |= ci[i].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT && module_is_keyed(ci[i].pStages[s].module);
+			const VkPipelineColorBlendStateCreateInfo *cb = ci[i].pColorBlendState;
+			if (!k || !cb || cb->attachmentCount > 4)
+				continue;
+			cbs[i] = *cb;
+			for (uint32_t a = 0; a < cb->attachmentCount; a++) {
+				att[i][a] = cb->pAttachments[a];
+				att[i][a].blendEnable = VK_TRUE;
+				att[i][a].srcColorBlendFactor = att[i][a].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+				att[i][a].dstColorBlendFactor = att[i][a].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+				att[i][a].colorBlendOp = att[i][a].alphaBlendOp = VK_BLEND_OP_ADD;
+			}
+			cbs[i].pAttachments = att[i];
+			blended[i].pColorBlendState = &cbs[i];
+		}
+		ci = blended;
+		LOG("graphics pipeline: distort_ps_layered blends (the chroma key)\n");
+	}
 	struct device *dev = device_of(device);
 	cache = pc_cache(dev, cache);
 	// a module that was refused before, and made to work by the rewrite: build it rewritten at once
