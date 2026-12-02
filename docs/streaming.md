@@ -853,6 +853,30 @@ network delay and vrlink's ping climbed to ~1,000 ms in three episodes of ~6 s i
 with the decoder at the edge of its budget (DecodeSlow on every frame, the PC's frame rate rising and falling). Not
 reproduced yet with the faster decoder.
 
+### The decoder's time, measured again (2026-12-02)
+
+Worn that day (Beat Saber, Google Earth VR, the dashboard), the PC's `vrlink_aftm` put the decode (packet queued to
+frame taken) at 16 ms p50, against 12.5-13 on the table, and the PC's session totals put "DecodeSlow" on most frames.
+Where the time goes, table, 10-bit stream at 1024x4096 (the PC's default, which stays: the 10-bit path has to be the
+good one):
+- venus itself (ftrace `msm_vidc` ETB to FBD of the same timestamp, `vidcfw.sh`-style pairing): 12.6-13.1 ms p50, p90
+  13.7; ~10 ms plus ~1.5 ms per 100 kB of packet (10.9 ms at 50-100 kB, 13.0 at 200-250 kB, 14.0 at 250-300 kB);
+- from the FBD to vrlink's DQBUF: 0.22 ms p50 (p99 1.8): nothing left there since 2026-11-20;
+- venus at its top clock (533 MHz) for the whole session; its DDR vote at the device tree's cap
+  (`venus_bus_ddr` 4,946,000 kB/s, `qcom,bus-range-kbps`), and the DDR at its top anyway (`bimc_a_clk` 1804 MHz,
+  `cpubw` on `performance`); the SteamVR dashboard shown or hidden every 6 s: 12.7 ms p50 in both. No clock error in
+  the worn session's kernel log; vidc's thermal level 0 (its thermal handling aborts sessions, it lowers no clock).
+- `vdectest` (now `-f tp10`, `-D <DPB format>` and turbo with `-R`) on an NVENC Main10 1024x4096 clip at 160 Mbit/s
+  CBR with noise (~240 kB a frame), the stream stopped: flat out 117.8-118.4 fps in split mode with linear NV12 (what
+  the shim does), 118.2-118.4 with NV12 UBWC as the secondary output, 120.2-120.3 in primary mode with TP10 UBWC
+  frames (no second output at all). Paced at 72 fps, 16.2-16.4 ms from packet to frame in all three.
+
+So venus has room in throughput (one frame every 8.5 ms when they queue, against one every 13.9 ms), and the ~13 ms is
+one frame's way through its pipeline (its stages overlap across frames, not within one). Taking the 10-bit frames
+themselves into the layer (TP10 UBWC sampled by the GPU, no split mode) would save 2 %: not worth the change. The
+16 ms worn is heavier frames (the noise clip, at the same bitrate, takes 16 ms per frame) or packets queued behind
+each other after a receive stall ("Stalls of 1-3 s worn" below); the decoder's modes offer no lever.
+
 ### The head's rate brakes with the head (2026-11-21)
 
 The PC predicts the head at the rate the shim gives (vrlink's raw pose) for its horizon, which changes from session to

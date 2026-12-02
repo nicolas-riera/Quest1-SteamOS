@@ -1,8 +1,11 @@
 // vdectest: decode an H.264 or HEVC Annex-B stream on the Quest 1's venus decoder (downstream msm_vidc, /dev/video32)
 // through V4L2, write the decoded NV12 frames (cropped) and report speed and latency.
 //
-//   vdectest [-d /dev/video32] [-c h264|hevc] -s WxH [-f nv12|ubwc] [-m primary|split] [-O display|decode] [-R]
-//            [-g] [-r fps] [-n frames] [-o out.nv12] stream.264
+//   vdectest [-d /dev/video32] [-c h264|hevc] -s WxH [-f nv12|ubwc|tp10] [-m primary|split] [-D 0|1|2]
+//            [-O display|decode] [-R] [-g] [-r fps] [-n frames] [-o out.nv12] stream.264
+// -D: at the reconfiguration (a 10-bit stream's first sequence), the secondary output with this DPB format
+// (1 NV12 UBWC, 2 TP10 UBWC), set with S_EXT_CTRLS as the shim does (src/v4l2shim/quest1_vdec.c apply_cap_fmt).
+// -f tp10: CAPTURE in TP10 UBWC (a 10-bit stream in primary mode: the frames are the references).
 // -g: the frames go into gralloc buffers (AHardwareBuffers, through libhybris) instead of plain ION ones, as
 // Android's decoder does: the buffers the GPU can sample with no copy. Run it then with
 // LD_LIBRARY_PATH=/opt/hybris/lib LD_PRELOAD=/opt/hybris/lib/libbionictls.so.
@@ -44,6 +47,7 @@
 
 // --- msm_vidc's private V4L2 additions (values from the kernel's include/uapi/linux/{videodev2,v4l2-controls}.h)
 #define FMT_NV12_UBWC v4l2_fourcc('Q', '1', '2', '8')
+#define FMT_TP10_UBWC v4l2_fourcc('Q', '1', '2', 'A')
 #define VIDC_CID(n) ((V4L2_CTRL_CLASS_MPEG | 0x2000) + (n))
 #define CID_CONTINUE_DATA_TRANSFER VIDC_CID(5) // 1: keep decoding on a sufficient port change
 #define CID_OUTPUT_ORDER VIDC_CID(7)       // 0 display, 1 decode
@@ -51,6 +55,7 @@
 #define CID_DPB_COLOR_FORMAT VIDC_CID(73)   // 0 none, 1 UBWC
 #define CID_PRIORITY VIDC_CID(83)          // 0 realtime, 1 not (the firmware's values are inverted)
 #define CID_OPERATING_RATE VIDC_CID(84)    // frames per second, Q16
+#define CID_PERF_LEVEL VIDC_CID(26)        // 0 nominal, 2 turbo (the core's top clock)
 #define EV_VIDC(n) (V4L2_EVENT_PRIVATE_START + 0x1000 + (n))
 #define EV_FLUSH_DONE EV_VIDC(1)
 #define EV_SETTINGS_SUFFICIENT EV_VIDC(2)
@@ -367,7 +372,7 @@ static uint32_t min_capture_buffers(void)
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: vdectest [-d dev] [-c h264|hevc] -s WxH [-f nv12|ubwc] [-m primary|split] "
+	fprintf(stderr, "usage: vdectest [-d dev] [-c h264|hevc] -s WxH [-f nv12|ubwc|tp10] [-m primary|split] [-D fmt] "
 	                "[-O display|decode] [-R] [-g] [-r fps] [-n frames] [-o out.nv12] stream\n");
 	exit(2);
 }
@@ -375,15 +380,20 @@ static void usage(void)
 int main(int argc, char **argv)
 {
 	const char *devpath = "/dev/video32", *outpath = NULL, *mode = NULL;
-	int hevc = 0, ubwc = 0, decode_order = 0, realtime = 0, maxframes = 0, opt;
+	int hevc = 0, ubwc = 0, decode_order = 0, realtime = 0, maxframes = 0, dpb = -1, opt;
+	uint32_t capfmt = V4L2_PIX_FMT_NV12;
 	double fps = 0; // 0: feed as fast as the decoder takes it; else one access unit every 1/fps (a live stream)
 	uint32_t w = 0, h = 0;
-	while ((opt = getopt(argc, argv, "d:c:s:f:m:O:Rgr:n:o:")) != -1) {
+	while ((opt = getopt(argc, argv, "d:c:s:f:m:D:O:Rgr:n:o:")) != -1) {
 		switch (opt) {
 		case 'd': devpath = optarg; break;
 		case 'c': hevc = !strcmp(optarg, "hevc"); break;
 		case 's': if (sscanf(optarg, "%ux%u", &w, &h) != 2) usage(); break;
-		case 'f': ubwc = !strcmp(optarg, "ubwc"); break;
+		case 'f':
+			ubwc = strcmp(optarg, "nv12") != 0;
+			capfmt = !strcmp(optarg, "tp10") ? FMT_TP10_UBWC : ubwc ? FMT_NV12_UBWC : V4L2_PIX_FMT_NV12;
+			break;
+		case 'D': dpb = atoi(optarg); break;
 		case 'm': mode = optarg; break;
 		case 'O': decode_order = !strcmp(optarg, "decode"); break;
 		case 'R': realtime = 1; break;
@@ -450,7 +460,7 @@ int main(int argc, char **argv)
 	crop_h = h;
 	fc.fmt.pix_mp.width = (w + 15) & ~15u;
 	fc.fmt.pix_mp.height = (h + 15) & ~15u;
-	fc.fmt.pix_mp.pixelformat = ubwc ? FMT_NV12_UBWC : V4L2_PIX_FMT_NV12;
+	fc.fmt.pix_mp.pixelformat = capfmt;
 	if (xioctl(VIDIOC_S_FMT, &fc, "S_FMT capture") < 0)
 		return 1;
 	if (mode && !strcmp(mode, "split")) {
@@ -464,6 +474,7 @@ int main(int argc, char **argv)
 	if (realtime) { // the decoder's own LOWLATENCY_MODE control is the encoder's only
 		set_ctrl(CID_PRIORITY, 0, "PRIORITY realtime");
 		set_ctrl(CID_OPERATING_RATE, (int32_t)((fps > 0 ? fps : 60) * 65536), "OPERATING_RATE");
+		set_ctrl(CID_PERF_LEVEL, 2, "PERF_LEVEL turbo"); // as the shim does for a low-latency client
 	}
 
 	// input buffers
@@ -570,7 +581,15 @@ int main(int argc, char **argv)
 					struct v4l2_format nf = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE};
 					nf.fmt.pix_mp.width = rc_w; // as decoded (H.264 1088, HEVC 1080): no scaling in split mode
 					nf.fmt.pix_mp.height = rc_h;
-					nf.fmt.pix_mp.pixelformat = ubwc ? FMT_NV12_UBWC : V4L2_PIX_FMT_NV12;
+					nf.fmt.pix_mp.pixelformat = capfmt;
+					if (dpb >= 0) {
+						struct v4l2_ext_control x[2] = {{.id = CID_STREAM_OUTPUT_MODE, .value = 1},
+						                                {.id = CID_DPB_COLOR_FORMAT, .value = dpb}};
+						struct v4l2_ext_controls xs = {.ctrl_class = V4L2_CTRL_CLASS_MPEG, .count = 2, .controls = x};
+						if (xioctl(VIDIOC_S_EXT_CTRLS, &xs, "S_EXT_CTRLS secondary + DPB format") < 0)
+							return 1;
+						fprintf(stderr, "vdectest: secondary output, DPB format %d\n", dpb);
+					}
 					if (xioctl(VIDIOC_S_FMT, &nf, "S_FMT capture (reconfiguration)") < 0)
 						return 1;
 					capcount = min_capture_buffers();

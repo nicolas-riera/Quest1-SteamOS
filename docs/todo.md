@@ -169,8 +169,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   wait noted before came from sessions with the panels off (vrcompositor at 9 fps). The 30.9 ms is nearly all
   fixed: ~11.5 ms for vrlink's submit and vrcompositor's frame before Monado's tick (vrcompositor at 12.7 ms of GPU
   plus Monado's warp, see the GPU entry), then ~19.5 ms to the middle of the panel (latched at the next vsync, 13.75
-  ms of scan-out). Levers left: vrcompositor's GPU time, the decode (8-bit decodes faster), the PC side. The PC's
-  `driver_vrlink/maxVideoQueueLatencyUs` and its 10-bit stream are PC settings: ask the user before trying them.
+  ms of scan-out). Levers left: vrcompositor's GPU time, the PC side. The decode has none in venus's modes (2026-12-02,
+  docs/streaming.md "The decoder's time, measured again": ~13 ms is one frame's way through venus, which decodes 118
+  fps when frames queue); the 10-bit stream is the PC's default and stays (user, 2026-12-02). The PC's
+  `driver_vrlink/maxVideoQueueLatencyUs` is a PC setting: ask the user before trying it.
 - Steam Link from a PC, 2D (docs/streaming.md, section 1): it works well (user, 2026-11-12); more performance is
   welcome: the kernel emulates atomic instructions for Steam's programs (`emulate_atomic` in the profiles), the
   Vulkan/OpenGL semaphore is refused (glFinish fallback).
