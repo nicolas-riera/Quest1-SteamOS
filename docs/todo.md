@@ -266,6 +266,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Audio: a click at each Steam start (user, 2026-11-12: still there; the crackle is gone). The output no longer
   closes between sounds (docs/audio.md), so find what Steam does at its start: a sound of its own, or a stream it
   opens and closes.
+- The room after the per-session LOCAL fix (docs/boundary.md "The room moved at each SteamVR start", 2026-12-02):
+  the user sets the playspace up once more (its frame changed), then checks worn that it stays across SteamVR
+  restarts, standbys and a reboot; the floor's height with it.
 - The room comes off (rotated and moved, "quite a lot") after a tracking loss (user, 2026-11-17, docs/boundary.md
   "The room tied to anchors, as on Meta's OS"): the room is tied to the map's world origin, which moves when the
   engine relocalizes through another submap of the same map. Meta's OS (logcat of the same morning, same room) had
@@ -369,6 +372,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   "Known issues"). Move that copy to the GPU. Tried 2026-11-16 (docs/steam-gpu.md "The browser process on ANGLE"):
   it works and pays (browser 20 -> 8-13 % of a core, vrcompositor 72 instead of 61-66 fps while a page animates),
   but vrcompositor hung the GPU 5 minutes in (the only GPU hang of that boot): find why before shipping it.
+  Again 2026-12-02 (`tools/headset-dev/browser-angle.patch`, docs/steam-gpu.md "The browser process on ANGLE,
+  again"): the page 18-20 -> 35-55 fps, colours right; but hover latency 30 -> 160-280 ms (the GPU has ~2 ms a frame
+  left for Steam, so every stage queues) and GPU page faults at one fixed address in several processes' contexts,
+  then vrcompositor crashes in the Adreno driver. Needs: the faults' cause, and GPU freed for Steam (below).
+- User's goal (2026-12-02): Steam's UI twice as fast and as instant as possible, no visual concession (MSAA may go),
+  everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 69 % of it (8.9 ms a frame in
+  scene mode, 52 passes; 4.2 ms on 2.17 on 2026-11-08), Monado 17 %. Leads: the eye passes store their depth (D24S8,
+  ~10 MB an eye a frame) though nothing reads it after (Monado warps colour only); what 2.19 draws that 2.17 did not.
 - SteamVR's global render resolution slider: remove it as on the Steam Frame, later (user, 2026-11-09), without the
   side effects found so far (docs/frame-mode.md).
 

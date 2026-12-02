@@ -292,6 +292,27 @@ What changed in q1trackd (`src/q1track/q1room.h`):
   (they were ~65 % of the file, which covered only ~6 hours) and keeps 4 MB, so the next worn session where the room
   goes wrong is still there to read.
 
+## The room moved at each SteamVR start: Monado's per-session LOCAL space (2026-12-02)
+
+User: the position of the space does not persist. Measured with the headset lying still on a table (`posecheck`, an
+OpenVR client: the HMD's pose in the standing and raw spaces, averaged over 1 s, and the standing zero pose): across
+SteamVR restarts the headset's standing pose moved 11 cm and 13 degrees, and its raw pose was then exactly
+(0, 1.65, 0), yaw 0: the head at the origin. Meanwhile q1anchord had the saved map current and q1trackd had both room
+anchors located with a 5-8 mm correction: the room was held all along on Meta's side.
+
+The cause is in between. driver_quest1 rendered and located everything in OpenXR's LOCAL space, and Monado's
+static-role builders (ours, `target_builder_qbridge.c`) set `per_app_local_spaces`: each OpenXR session gets its own
+LOCAL, made at the head's pose (position and yaw) when it is created (`b_space_overseer.c` `create_local_space`).
+So each SteamVR start with tracking running put the room on the head. When tracking was not valid yet, as at a boot,
+LOCAL fell back to the root 1.6 m up: then the room came back, which is why it sometimes did.
+
+The driver now uses STAGE (Monado's root: Meta's map frame through q1trackd) 1.6 m up, which is exactly that
+fallback frame (Monado's shared LOCAL, `T_stage_local`), every session; LOCAL only when there is no STAGE. Measured:
+two SteamVR restarts, the standing pose the same within 0.2 mm and 0.01 degree (11 cm and 13 degrees before); a
+standby (tracking asleep 30 s) 15 mm and 0.4 degree, the relocalization's spread above; Monado 71.8 frames/s warped,
+none late. The frame differs from the one the old playspace was drawn in (that one was on the head at some SteamVR
+start): the playspace has to be set up once more, then it stays.
+
 ## Notes moved from the to-do list (2026-11-08): Boundary
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only

@@ -663,8 +663,22 @@ bool XrBackend::InitSession()
 	XR_CHECK(pxrCreateSession(instance, &sci, &session));
 	XrReferenceSpaceCreateInfo rsci{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
 	rsci.poseInReferenceSpace.orientation.w = 1;
-	rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-	XR_CHECK(pxrCreateReferenceSpace(session, &rsci, &local));
+	// The room must stay where Meta's saved map puts it (q1anchord, q1trackd), from one SteamVR session to the next.
+	// Monado gives each OpenXR session its own LOCAL space, made at the head's pose (position and yaw) when the session
+	// starts (b_space_overseer.c create_local_space, per_app_local_spaces of its static-role builders), so each SteamVR
+	// start with tracking running moved the whole room onto the head: 11 cm and 13 degrees after a restart on
+	// 2026-12-02, the headset lying still. (When tracking was not valid yet, at a boot, LOCAL fell back to the root
+	// 1.6 m up, which is why the room seemed to come back sometimes.) STAGE is that root (Meta's map frame through
+	// q1trackd), and 1.6 m up it is that same fallback frame, Monado's shared LOCAL (T_stage_local), every time.
+	rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+	rsci.poseInReferenceSpace.position.y = 1.6f;
+	if (XR_FAILED(pxrCreateReferenceSpace(session, &rsci, &local))) {
+		rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+		rsci.poseInReferenceSpace.position.y = 0;
+		XR_CHECK(pxrCreateReferenceSpace(session, &rsci, &local));
+		Log("quest1: no STAGE space: the room follows the head at each SteamVR start (LOCAL)\n");
+	}
+	rsci.poseInReferenceSpace.position.y = 0;
 	rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
 	XR_CHECK(pxrCreateReferenceSpace(session, &rsci, &view));
 	return true;
