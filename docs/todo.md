@@ -512,12 +512,15 @@ unusable as it is), then the tracking, then the stability; the rest after.
   be reused for Steam Frame mode, room view, Steam Link, FEX/Proton/Lepton.
 
 ## Hand tracking (docs/hand-tracking.md)
-- Worn test of the 2026-12-02 rework (section 10 of the doc; checked only with synthetic hands): the switch both ways
-  (put both controllers down; pick one up or touch it), the hands' look, the floating button and its debounce, the
-  pointer while pinching, no vibration. Logs: `quest1: hands:` in vrserver.txt, `journalctl -u q1-handviz`.
-- q1-handviz draws on the CPU: ~7 ms a hand picture on the loaded headset, ~45 % of a core with both hands at 25
-  pictures a second (2026-12-02). Drawing with the GPU (a small Vulkan pipeline into the same images) would take it
-  near zero.
+- Worn test of the fixes after the first worn test of the rework (sections 10 and 11 of the doc): back to the
+  controllers on a press or a pick-up (q1handsd's `hands mode: ... controller in use` lines say whether libossdk
+  reports a sleeping controller's buttons and motion), the hands' frame rate, the pointer's and the button's height,
+  the Oculus mark, the little finger (the `bends` lines: is it always at rest in Meta's data?), a double pinch.
+  Logs: `quest1: hands:` in vrserver.txt and the `steamvr-q1` journal, `journalctl -u android-q1handsd -u q1-handviz`.
+- The `bends` log line in hands.cpp is a diagnostic for that test: remove it once the little finger is settled.
+- q1-handviz's remaining cost is per picture, on SteamVR's side (vrclient's copy and messages to vrcompositor, the
+  layer's timeline threads): ~2 ms of CPU a picture, ~15 % of a core with two synthetic hands moving at 68 pictures a
+  second (2026-12-02).
 - Test Controller (SteamVR settings) with hands: opening the controller drop-down crashed vrcompositor (2026-12-01,
   "Fatal: VkResult UNKNOWN_ERROR", vulkanrenderer.cpp:3719, right after CHmdWindowVulkanWSI::CreateHMDWindow with
   eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does

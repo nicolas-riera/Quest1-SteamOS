@@ -15,7 +15,7 @@
 
 #define Q1HANDS_SHM_PATH "/run/q1track/hands"
 #define Q1HANDS_MAGIC 0x53444e48u /* "HNDS" */
-#define Q1HANDS_VERSION 1
+#define Q1HANDS_VERSION 2
 
 #define Q1HANDS_BONES 19 /* WristRoot, ForearmStub, Thumb0-3, Index1-3, Middle1-3, Ring1-3, Pinky0-3 */
 #define Q1HANDS_SKEL_BONES 24 /* the 19 plus the five finger tips (thumb, index, middle, ring, pinky) */
@@ -89,4 +89,9 @@ struct q1hands_shm {
 	float bind_pos[2][Q1HANDS_SKEL_BONES][3];
 	int16_t bind_parent[Q1HANDS_SKEL_BONES];
 	uint8_t raw[2048]; /* the first bytes of libossdk's hand state, for diagnostics */
+	/* each controller read from libossdk directly, [0] left [1] right: in hands mode trackingservice puts the
+	 * controllers to sleep and q1trackd (hence Monado, hence OpenXR) reports a controller without a pose as
+	 * disconnected with nothing pressed, so driver_quest1 sees a pick-up only here (version 2, 2026-12-02) */
+	uint32_t controller_active[2]; /* a button or a capacitive sensor, the trigger or the grip, or libossdk's "in hand" */
+	float controller_angvel[2];    /* rad/s; -1 = no pose */
 };

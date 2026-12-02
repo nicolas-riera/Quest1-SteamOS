@@ -880,10 +880,11 @@ static void PublishViz(int h, const q1hands::Frame *f, const Hand *hd, const Qua
 				o.joints[j][k] = (float)f->joints[j][k];
 		memcpy(o.skin, f->skin, sizeof(o.skin));
 		o.sample = (uint32_t)(f->sampleNs / 1000);
-		// the floating button (Meta's OS: Menu on the left hand, Oculus on the right): over the web between the
-		// thumb and the index finger, 4 cm out of the palm, toward the user who looks at the palm
+		// the floating button (Meta's OS: Menu on the left hand, Oculus on the right): between the thumb's and the
+		// index finger's tips, where the pinch closes, 2.5 cm out of the palm toward the user who looks at it (worn,
+		// 2026-12-02: over the web near the thumb's base it sat too low)
 		for (int k = 0; k < 3; k++)
-			o.button[k] = (float)(0.5 * (f->joints[3][k] + f->joints[6][k]) + 0.04 * f->palmDev[k]);
+			o.button[k] = (float)(0.5 * (f->joints[19][k] + f->joints[20][k]) + 0.025 * f->palmDev[k]);
 	}
 	m->updateNs = MonoNs();
 	__atomic_thread_fence(__ATOMIC_RELEASE);
@@ -1054,6 +1055,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		systemHands = hf.handsMode;
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
+	// In hands mode trackingservice puts the controllers to sleep, and OpenXR then reports them disconnected with
+	// nothing pressed (q1trackd drops a controller without a pose): a press or a pick-up shows only in libossdk,
+	// which q1handsd reads directly (worn, 2026-12-02: nothing brought the controllers back, not even a button).
+	if (handsMode && handRead && hf.valid) {
+		if (hf.controllerActive && !hd.touched) {
+			hd.touched = true;
+			hd.touchedWhat = "in use";
+		}
+		if (hf.controllerAngVel > hd.angSpeed) {
+			hd.ctrlAwake = true;
+			hd.angSpeed = hf.controllerAngVel;
+		}
+	}
 	XrPosef headAtHand = headPose;
 	Quat qx; // OpenXR local space from libossdk's tracking space
 	Vec tx;
@@ -1119,10 +1133,12 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	}
 	const bool useHand = hd.handActive && handSeen;
 
-	// gestures, debounced (user, 2026-12-01: a double click came too easily): the thumb and the index finger
-	// pinched (under 21 mm, apart again over 34 mm) for 25 ms, released for 60 ms. With the palm facing the user for
-	// 0.2 s it presses the floating button (the system button: Meta's Menu on the left, Oculus on the right), at
-	// most once every 0.6 s; otherwise it is a trigger click, in the dashboard only.
+	// gestures, debounced (user, 2026-12-01: one pinch gave a double click): the thumb and the index finger pinched
+	// (under 21 mm, apart again over 34 mm) for 25 ms, released for 60 ms, so a pinch's jitter makes one click. With
+	// the palm facing the user for 0.2 s it presses the floating button (the system button: Meta's Menu on the left,
+	// Oculus on the right); otherwise it is a trigger click, in the dashboard only. A deliberate double pinch must
+	// stay a double click (worn, 2026-12-02: a 0.6 s pause between presses made it impossible): 0.12 s at least
+	// from a release to the next press.
 	float gestureSystem = 0, gestureTrigger = 0;
 	if (useHand) {
 		Vec toHead = Normalize({headAtHand.position.x - palmC.x, headAtHand.position.y - palmC.y,
@@ -1141,7 +1157,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.pinchFlipAt = 0;
 			hd.pinchChangedAt = now;
 			if (raw) {
-				if (hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.6)
+				if (hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.12)
 					hd.pinchKind = PK_SYSTEM;
 				else if (!hd.palmFacing && dashboard && now - hd.triggerUpAt > 0.1)
 					hd.pinchKind = PK_TRIGGER;
@@ -1204,7 +1220,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			pp = {pp.x + tx.x, pp.y + tx.y, pp.z + tx.z};
 			Quat qhead{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y,
 			           headAtHand.orientation.z};
-			Vec shoulderOff = Rotate(YawOf(qhead), {d->left ? -0.16 : 0.16, -0.20, 0.05});
+			// the ray's pivot: the shoulder, a little low (worn, 2026-12-02: from 20 cm under the eyes the ray pointed
+			// too low for a hand held at the chest)
+			Vec shoulderOff = Rotate(YawOf(qhead), {d->left ? -0.16 : 0.16, -0.26, 0.05});
 			Vec shoulder{headAtHand.position.x + shoulderOff.x, headAtHand.position.y + shoulderOff.y,
 			             headAtHand.position.z + shoulderOff.z};
 			Vec dir = Normalize({pp.x - shoulder.x, pp.y - shoulder.y, pp.z - shoulder.z});

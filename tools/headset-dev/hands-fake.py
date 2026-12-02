@@ -15,7 +15,7 @@ import time
 
 PATH = "/run/q1track/hands"
 SKEL = "/run/q1track/handskel.bin"
-SIZE = 4368
+SIZE = 4384
 BONES, SB = 19, 24
 
 
@@ -82,13 +82,14 @@ def main():
             rec += struct.pack("<5f", *([0.9] * 5 if on else [-1.0] * 5)) + struct.pack("<5f", *([0.0] * 5))
             rec += struct.pack("<fI", 0.9, 6)
             hands += rec
-        hdr = struct.pack("<IIII", 0x53444E48, 1, 0, os.getpid())
+        hdr = struct.pack("<IIII", 0x53444E48, 2, 0, os.getpid())
         mid = struct.pack("<qQ", ns, n) + struct.pack("<II", 1, 1) + struct.pack("<2I2I", 0, 0, 1, 1)
         mid += struct.pack("<fI", 1.0, 1) + struct.pack("<4f3fI", 0, 0, 0, 1, 0, 1.6, 0, 1)
         skel = struct.pack("<%df" % (2 * SB * 4), *rot) + struct.pack("<%df" % (2 * SB * 3), *pos)
         skel += struct.pack("<%dh" % SB, *par)
         blob = hdr + mid + hands + skel
-        blob += b"\0" * (SIZE - len(blob))
+        blob += b"\0" * (SIZE - 16 - len(blob))  # raw[] stays zero
+        blob += struct.pack("<2I2f", 0, 0, -1.0, -1.0)  # version 2: controllers idle, no pose (asleep)
         assert len(blob) == SIZE, len(blob)
         # in place, as q1handsd writes it (driver_quest1 maps the file once: a new file each time was never seen);
         # seq odd while writing

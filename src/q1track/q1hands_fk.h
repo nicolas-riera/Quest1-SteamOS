@@ -86,6 +86,7 @@ enum Joint
 	J_WRIST = 0,
 	J_THUMB0 = 2,
 	J_THUMB1 = 3,
+	J_THUMB2 = 4,
 	J_THUMB3 = 5,
 	J_INDEX1 = 6,
 	J_MIDDLE1 = 9,

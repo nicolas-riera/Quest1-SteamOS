@@ -103,7 +103,8 @@ setting that does exist already gives the nearest thing, hands when the controll
 
 `src/q1handviz` (`/usr/local/bin/q1-handviz`, unit from `device/holo-hands.sh`): Meta's own hand mesh, skinned
 with every bone, drawn as Meta's OS draws it (translucent grey, bright rim, faded toward the wrist), with the floating
-button while the palm faces the user. Since 2026-12-02 (section 10); before, a 2D skeleton picture. driver_quest1
+button while the palm faces the user. Since 2026-12-02 (section 10); before, a 2D skeleton picture. Drawn on the GPU
+(section 11; the shaders are in `src/q1handviz/shaders`, compiled into `shaders.h` by `build-shaders.sh`). driver_quest1
 publishes the skinning and flags in `/run/q1track/handviz` (made by q1handsd, world-writable tmpfs file). Nothing is
 drawn while no hand is tracked.
 
@@ -196,3 +197,56 @@ hand sample; from a pinch's first sign to 0.25 s after it changed, nearly frozen
 **The hands file was read stale after q1handsd restarted**: q1handsd makes a new `/run/q1track/hands` at each start
 (rename), the driver kept its mapping of the old one and saw a frozen state until SteamVR restarted. It now maps the
 file again when its inode changes (checked once a second).
+
+## 11. 2026-12-02 (evening): after the first worn test of section 10
+
+User: the controllers never came back, not even with a button; the hands were laggy ("10 fps?") and must cost next
+to nothing; the pointer and the floating button sat too low; the Oculus mark was not Oculus's logo; the little finger
+did not bend; a double click on Menu/Oculus was impossible.
+
+**No way back to the controllers.** In hands mode trackingservice puts the controllers to sleep: their pose is
+invalid, and q1trackd reports a controller without a pose as disconnected with nothing pressed (`liveness()`, meant
+for a controller that is off), so Monado, OpenXR and the driver saw no press and no motion at all. q1handsd's own log
+of that test showed "ctl in use 0" throughout. q1handsd now reads each controller from libossdk directly (buttons and
+capacitive sensors, trigger, grip, libossdk's "in hand", and the angular speed of a pose when there is one) and
+publishes `controller_active` and `controller_angvel` (`q1hands_shm` version 2); in hands mode the driver takes either
+as a touch or a pick-up. Not checked yet with a press in hands mode (nobody to press): q1handsd logs `hands mode: left
+controller in use` and `... turning N rad/s` when it sees one.
+
+**The drawing went to the GPU.** The CPU drawing took 9-12 ms a picture with real hands and managed 15 pictures a
+second for both hands (q1handviz's own log of the test), with ~45 % of a core. q1handviz now skins and shades Meta's
+mesh in shaders (`src/q1handviz/shaders`: linear blend skinning with the 24 bone matrices, the fresnel rim, the fade, the
+pinch glow; the button as a quad with its disc and mark computed per pixel), 4x MSAA, 384 px a side per eye, three
+pictures per hand, command buffers recorded once: per picture the CPU fills ~1.5 KB of uniforms and submits
+(0.13-0.25 ms). A picture is made for each new hand sample, unless no joint moved 1.5 mm and no eye 4 mm relative to
+the hand since the last one (a still hand costs nothing). Checked with synthetic hands by reading the pictures back on
+the headset (alpha and colours as text: both hands, both eyes' parallax, the fade, the two marks).
+
+What remained was SteamVR's side. perf: 70 % of q1handviz's CPU in the kernel, under vrclient's `SetOverlayTexture`:
+vrclient copies each picture into an image of its own shared with vrcompositor (`R8G8B8A8_SRGB`, mutable, 9 levels),
+and between an UNORM and an sRGB image the Adreno driver records the copy with a 4.5 MB `vk_cmdbuffer` allocation
+(seen churning in `/sys/kernel/debug/kgsl/proc/<pid>/mem`), zeroed and cache-cleaned, freed when vrclient resets its
+command buffer: ~5 ms a picture, 50 % of a core for two hands moving at 60 samples a second. Neither a linear image
+nor one without UBWC changed it; an `R8G8B8A8_SRGB` picture did: a plain copy, 19 %. The shaders write linear
+colours, so the bits are the ones the UNORM picture had. With the still-hand test: 15 % of a core with two synthetic
+hands moving all the time at 68 pictures a second; real hands give ~30 samples a second each. The rest is per picture
+in vrclient (messages to vrcompositor) and the layer's timeline threads.
+
+**The pointer and the button.** The ray went through the thumb's base (near the wrist): now through the middle of the
+index knuckle and the thumb's knuckle, and its pivot is 26 cm under the eyes instead of 20 (it pointed down for a
+hand at the chest). The button sits where the pinch closes, between the thumb's and the index finger's tips, 2.5 cm
+out of the palm (it was over the web near the thumb's base).
+
+**The Oculus mark** is now the logo's shape: a wide rounded ring with a thick stroke (outline 1.20 x 0.74 of the
+disc's radius, stroke 0.18); it was a thin stadium a few pixels high, drawn on the CPU at a low resolution.
+
+**Double click.** The 0.6 s pause between two system pinches (against one pinch giving two clicks) made a deliberate
+double click impossible. One pinch giving two clicks is what the 25 ms / 60 ms debounce handles; the pause is now 0.12 s.
+
+**The little finger.** Meta's data carries it exactly at rest, in its joint angles (the 22 at 0x34: per finger,
+spread and three bends) and in its bone rotations alike, whatever the other fingers do: read on the headset, ring
+86/106/80 degrees and pinky 0/1/0, and 0/0/0 in every sample logged (`bends` lines). A tracked finger is never exactly
+at rest, so when all three of its joints are within 2 degrees of rest it follows the ring finger's bend (each joint
+turned away from its bind pose as the ring finger's matching joint is). Meta's tracking engine has pinky degrees of
+freedom (`PINKY_MCP_FE` ... in `libtrackingengines.so`); whether a real hand gets them is for the worn test (the
+`bends` line every 5 s).

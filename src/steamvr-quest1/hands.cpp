@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -319,6 +320,8 @@ bool Read(int h, Frame *f)
 	f->handsMode = c.mode == Q1HANDS_MODE_HANDS && c.hands_enabled;
 	f->controllerInHand = c.controller_in_hand[h] != 0;
 	f->controllerConnected = c.controller_connected[h] != 0;
+	f->controllerActive = c.controller_active[h] != 0;
+	f->controllerAngVel = c.controller_angvel[h];
 	f->headValid = c.head_valid != 0;
 	f->headRot[0] = c.head_rot[3];
 	for (int k = 0; k < 3; k++)
@@ -345,6 +348,58 @@ bool Read(int h, Frame *f)
 		return why("no valid head pose in q1handsd");
 	if (now - hd.sample_ns > 250000000LL)
 		return why("sample older than 250 ms");
+	// worn, 2026-12-02: the drawn little finger did not bend. Every 5 s, each finger's joints as tracked: degrees
+	// away from the bind pose (local rotations), thumb 2-5, index 6-8, middle 9-11, ring 12-14, pinky 15-18
+	static int64_t bendLog[2];
+	if (now - bendLog[h] > 5000000000LL) {
+		bendLog[h] = now;
+		char line[256];
+		int n = 0;
+		for (int j = 2; j < Q1HANDS_BONES && n < (int)sizeof(line) - 8; j++) {
+			const float *q = hd.bone_rot[j], *b = c.bind_rot[h][j];
+			double dw = fabs((double)q[3] * b[3] + (double)q[0] * b[0] + (double)q[1] * b[1] + (double)q[2] * b[2]);
+			n += snprintf(line + n, sizeof(line) - n, "%s%.0f", j == 2 || j == 6 || j == 9 || j == 12 || j == 15 ? " |" : " ",
+			              2 * acos(std::min(1.0, dw)) * 180 / M_PI);
+		}
+		fprintf(stderr, "quest1: hands: %s bends (deg from rest, thumb|index|middle|ring|pinky):%s\n",
+		        h ? "right" : "left", line);
+	}
+	// Meta's data carries the little finger exactly at rest (to the degree, in its joint angles and its bone
+	// rotations alike) whatever the other fingers do: Quest 1's tracking leaves it out here. A tracked finger never
+	// sits exactly at rest (tracking always moves it a little), so then it follows the ring finger's bend, as a hand
+	// does (worn, 2026-12-02: the drawn pinky never bent; Meta's raw data: ring 86/106/80 degrees, pinky 0/1/0, and
+	// 0/0/0 in every sample logged while the ring finger moved).
+	{
+		q1hands_hand &w = c.hand[h];
+		auto away = [&](int j) {
+			const float *q = w.bone_rot[j], *b = c.bind_rot[h][j];
+			double dw = fabs((double)q[3] * b[3] + (double)q[0] * b[0] + (double)q[1] * b[1] + (double)q[2] * b[2]);
+			return 2 * acos(std::min(1.0, dw)) * 180 / M_PI;
+		};
+		bool pinkyRest = away(16) < 2 && away(17) < 2 && away(18) < 2;
+		if (pinkyRest) {
+			static bool told[2];
+			if (!told[h]) {
+				told[h] = true;
+				fprintf(stderr, "quest1: hands: %s pinky at rest in Meta's data: it follows"
+				                " the ring finger\n", h ? "right" : "left");
+			}
+			for (int k = 0; k < 3; k++) { // pinky1..3 from ring1..3: the same turn away from each one's bind pose
+				const float *rb = c.bind_rot[h][12 + k], *rl = w.bone_rot[12 + k], *pb = c.bind_rot[h][16 + k];
+				// delta = conj(rb) * rl, then pinky = pb * delta (x y z w)
+				auto mul = [](const float *a, const float *b, float *o) {
+					o[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+					o[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+					o[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+					o[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+				};
+				const float rbc[4] = {-rb[0], -rb[1], -rb[2], rb[3]};
+				float delta[4];
+				mul(rbc, rl, delta);
+				mul(pb, delta, w.bone_rot[16 + k]);
+			}
+		}
+	}
 	double scale = c.hand_scale > 0.5f && c.hand_scale < 1.8f ? c.hand_scale : 1.0;
 	HandPose hp;
 	if (!Pose(c, h, scale, &hp))
@@ -413,7 +468,9 @@ bool Read(int h, Frame *f)
 	for (int k = 0; k < 3; k++) {
 		f->pos[k] = hp.P[0][k];
 		f->pinchPoint[k] = 0.5 * (hp.P[J_THUMB_TIP][k] + hp.P[J_INDEX_TIP][k]);
-		f->pointerPoint[k] = 0.6 * hp.P[J_INDEX1][k] + 0.4 * hp.P[J_THUMB1][k];
+		// the web between the index knuckle and the thumb's knuckle; worn, 2026-12-02: through the thumb's base
+		// (near the wrist) the ray started too low on the hand
+		f->pointerPoint[k] = 0.5 * hp.P[J_INDEX1][k] + 0.5 * hp.P[J_THUMB2][k];
 		f->palmNormal[k] = hp.palmNormal[k];
 		f->palmCenter[k] = hp.palmCenter[k];
 	}

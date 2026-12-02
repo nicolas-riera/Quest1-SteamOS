@@ -38,6 +38,10 @@ struct Frame
 	double pinchDist = 1;      //!< thumb tip to index tip, meters
 	bool controllerInHand = false; //!< libossdk's own detection for this hand's controller
 	bool controllerConnected = false;
+	//! this hand's controller read from libossdk directly (in hands mode OpenXR reports a sleeping controller as
+	//! disconnected with nothing pressed): a button, sensor, trigger or grip in use, and how fast it turns (-1 no pose)
+	bool controllerActive = false;
+	double controllerAngVel = -1;
 };
 
 //! The newest sample of hand `h` (0 left, 1 right).

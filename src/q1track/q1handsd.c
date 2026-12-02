@@ -55,6 +55,7 @@ typedef struct big_state (*get_state_ptr_fn)(void *self, const int64_t *t);
 typedef struct hands_state (*hands_get_state_fn)(void *self, const int64_t *t);
 typedef struct big_state (*cin_get_buttons_fn)(void *self, uint64_t id);
 typedef uint64_t (*is_in_hand_fn)(void *self, uint64_t id);
+typedef struct big_state (*ctrl_get_state_fn)(void *self, uint64_t id, int64_t t);
 typedef uint64_t (*u64_fn)(void *self);
 typedef uint64_t (*hub_changed_fn)(void *self, uint64_t *token);
 typedef struct dev_array (*hub_enum_fn)(void *self);
@@ -190,12 +191,14 @@ static void refresh_devices(void)
 	}
 }
 
-/* [0] left (handedness 1), [1] right (2): in hand by libossdk's own detection, or a button, trigger or grip used */
-static void get_controllers(struct q1hands_shm *m, int use[2])
+/* [0] left (handedness 1), [1] right (2): in hand by libossdk's own detection, or a button, capacitive sensor,
+ * trigger or grip used; and how fast it turns (its IMU still reports in hands mode once it is moved) */
+static void get_controllers(struct q1hands_shm *m, int64_t t, int use[2])
 {
 	use[0] = use[1] = 0;
 	m->controller_in_hand[0] = m->controller_in_hand[1] = 0;
 	m->controller_connected[0] = m->controller_connected[1] = 0;
+	m->controller_angvel[0] = m->controller_angvel[1] = -1.0f;
 	refresh_devices();
 	for (int i = 0; i < ndevs; i++) {
 		int slot = devs[i].hand == 1 ? 0 : devs[i].hand == 2 ? 1 : -1;
@@ -207,6 +210,12 @@ static void get_controllers(struct q1hands_shm *m, int use[2])
 			uint64_t r = ((is_in_hand_fn)vt[2])(ctrls, devs[i].id);
 			/* Optional<bool>: value in byte 0, has_value in byte 1 [I] */
 			m->controller_in_hand[slot] = ((r >> 8) & 1) && (r & 1);
+			struct big_state s = ((ctrl_get_state_fn)vt[0])(ctrls, devs[i].id, t);
+			if (s.b[0x98] && s.b[0x00]) { /* as q1trackd's get_ctrl_pose */
+				float w[3];
+				memcpy(w, s.b + 0x2c, 12);
+				m->controller_angvel[slot] = __builtin_sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+			}
 		}
 		int act = 0;
 		if (cinput) {
@@ -222,6 +231,7 @@ static void get_controllers(struct q1hands_shm *m, int use[2])
 			}
 		}
 		use[slot] = act || m->controller_in_hand[slot];
+		m->controller_active[slot] = use[slot];
 	}
 }
 
@@ -483,8 +493,22 @@ static int do_serve(double hz)
 		get_hands(t, &w);
 		w.mode = w.hands_enabled ? Q1HANDS_MODE_HANDS : Q1HANDS_MODE_CONTROLLERS;
 		int use[2];
-		get_controllers(&w, use);
+		get_controllers(&w, t, use);
 		use_ctl = use[0] || use[1];
+		/* in hands mode, what driver_quest1 switches back on (controller_active, controller_angvel) */
+		static int last_use[2];
+		static int64_t moved_log[2];
+		for (int h = 0; h < 2 && w.hands_enabled; h++) {
+			if (use[h] != last_use[h])
+				fprintf(stderr, "q1handsd: hands mode: %s controller %s (in hand %u)\n", h ? "right" : "left",
+					use[h] ? "in use" : "idle", w.controller_in_hand[h]);
+			if (w.controller_angvel[h] > 0.5f && t - moved_log[h] > 2000000000LL) {
+				moved_log[h] = t;
+				fprintf(stderr, "q1handsd: hands mode: %s controller turning %.2f rad/s\n", h ? "right" : "left",
+					w.controller_angvel[h]);
+			}
+		}
+		last_use[0] = use[0], last_use[1] = use[1];
 
 		/* mode policy: never touched while /etc/quest1-hands is "off" (what we set is put back) */
 		if (policy == 0) {

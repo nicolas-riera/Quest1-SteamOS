@@ -1,16 +1,20 @@
 // q1handviz: draws Meta's tracked hands in SteamVR the way Meta's OS does (docs/hand-tracking.md, "Visualisation"):
 // Meta's own hand mesh (q1handsd converts it from the system's runtime app to /run/q1track/handmesh.bin at each
 // start), skinned with every finger's bones, translucent grey with a bright rim, faded toward the wrist; and, while
-// the palm faces the user, the floating round button beside the hand (Menu on the left hand, Oculus on the right),
-// filled while pinched.
+// the palm faces the user, the floating round button by the fingertips (Menu on the left hand, Oculus on the right),
+// blue while pressed.
 //
 // SteamVR's compositor has no skinned hand of its own, so each hand is a stereo overlay (left half for the left eye,
 // right half for the right eye) on a quad attached to the hand's tracked device and turned to face the head: each
 // eye's half is the mesh projected from that eye onto the quad, so the hand has its depth, and the device's own pose
-// (predicted by SteamVR) carries it between our frames. Drawn on the CPU (~2300 triangles a hand, 2x supersampled),
-// uploaded through Vulkan (SetOverlayTexture; SetOverlayRaw leaks on this stack). What to draw comes from
-// driver_quest1 (handviz_shm.h): the bones' skinning in the skeleton frame and the skeleton's root in the device's
-// frame. Nothing is drawn without a tracked hand. Run as steamos with SteamVR running.
+// (predicted by SteamVR) carries it between our pictures. What to draw comes from driver_quest1 (handviz_shm.h): the
+// bones' skinning in the skeleton frame and the skeleton's root in the device's frame. Nothing is drawn without a
+// tracked hand. Run as steamos with SteamVR running.
+//
+// Drawn on the GPU (2026-12-02): skinning and shading in shaders (shaders/, compiled into shaders.h), 4x MSAA,
+// command buffers recorded once per picture slot; per picture the CPU only fills ~1.5 KB of uniforms and submits.
+// The CPU drawing it replaced took 6-12 ms a picture and, at most 30 pictures a second, ~45 % of a core for two
+// hands, and still showed the hands at ~8 pictures a second each when worn (user: "laggy, 10 fps?").
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
@@ -23,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +39,7 @@
 
 #include "../q1track/q1hands_shm.h"
 #include "../steamvr-quest1/handviz_shm.h"
+#include "shaders.h"
 
 using namespace vr;
 
@@ -98,49 +104,25 @@ float Smooth(float e0, float e1, float x)
 	return t * t * (3 - 2 * t);
 }
 
-// ---- Vulkan: one device, a staging buffer, images refreshed from CPU pixels (as src/q1desktop/q1overlay.h) ----
+// ---- Vulkan ----
 #define VK_GLOBAL_FNS(X) X(vkCreateInstance)
 #define VK_INSTANCE_FNS(X) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceQueueFamilyProperties) \
-	X(vkGetPhysicalDeviceMemoryProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
+	X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
 #define VK_DEVICE_FNS(X) X(vkGetDeviceQueue) X(vkCreateImage) X(vkGetImageMemoryRequirements) X(vkAllocateMemory) \
 	X(vkBindImageMemory) X(vkCreateBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkMapMemory) \
 	X(vkCreateCommandPool) X(vkAllocateCommandBuffers) X(vkCreateFence) X(vkBeginCommandBuffer) \
-	X(vkCmdPipelineBarrier) X(vkCmdCopyBufferToImage) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkWaitForFences) \
-	X(vkResetFences) X(vkGetFenceStatus) X(vkResetCommandBuffer)
+	X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkWaitForFences) X(vkResetFences) X(vkGetFenceStatus) \
+	X(vkCreateImageView) X(vkCreateRenderPass) X(vkCreateFramebuffer) X(vkCreateShaderModule) \
+	X(vkCreatePipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateDescriptorSetLayout) \
+	X(vkCreateDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdBeginRenderPass) \
+	X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) \
+	X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) \
+	X(vkCmdDrawIndexed)
 #define VK_DECLARE(f) PFN_##f f;
 VK_GLOBAL_FNS(VK_DECLARE)
 VK_INSTANCE_FNS(VK_DECLARE)
 VK_DEVICE_FNS(VK_DECLARE)
 PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
-
-struct Gfx
-{
-	VkInstance instance = VK_NULL_HANDLE;
-	VkPhysicalDevice phys = VK_NULL_HANDLE;
-	VkDevice device = VK_NULL_HANDLE;
-	VkQueue queue = VK_NULL_HANDLE;
-	uint32_t family = 0;
-	VkCommandPool pool = VK_NULL_HANDLE;
-};
-
-//! One overlay picture: the image, its own staging buffer, command buffer and fence. The copy is submitted and the
-//! picture handed to SteamVR only once its fence has signalled, on a later pass: waiting for it at once cost ~25 ms
-//! a picture behind vrcompositor's GPU work (33 ms a hand picture in all, 2026-12-02).
-struct Tex
-{
-	VkImage image = VK_NULL_HANDLE;
-	VkDeviceMemory mem = VK_NULL_HANDLE;
-	VkBuffer staging = VK_NULL_HANDLE;
-	VkDeviceMemory stagingMem = VK_NULL_HANDLE;
-	uint8_t *stagingMap = nullptr;
-	VkCommandBuffer cmd = VK_NULL_HANDLE;
-	VkFence fence = VK_NULL_HANDLE;
-	uint32_t w = 0, h = 0;
-	bool first = true;
-	bool pending = false;    // submitted, not handed to SteamVR yet
-	HmdMatrix34_t place = {}; // where the picture belongs (device-relative) and its width
-	float width = 0;
-};
 
 #define VKOK(x) \
 	do { \
@@ -151,6 +133,67 @@ struct Tex
 		} \
 	} while (0)
 
+// Per eye, in the overlay's picture (two eyes side by side). The hand covers ~400 panel pixels at arm's length.
+constexpr uint32_t kEye = 384;
+// sRGB: vrclient copies each picture into an R8G8B8A8_SRGB image of its own, and from an UNORM one the Adreno
+// driver made that copy through a 4.5 MB allocation of its own each time, zeroed and freed again (~5 ms of the
+// kernel's CPU a picture: 50 % of a core for two hands, 2026-12-02); same format, a plain copy (~19 %). The shaders
+// write linear colours (common.glsl), so the bits are the same as before.
+constexpr VkFormat kColor = VK_FORMAT_R8G8B8A8_SRGB, kDepth = VK_FORMAT_D16_UNORM;
+constexpr int kSlots = 3; // pictures per hand: one shown, one on its way, one being drawn
+constexpr float kNear = 0.02f, kFar = 3.0f;
+
+//! the shaders' uniform block (shaders/common.glsl), std140
+struct Uniforms
+{
+	float skin[72][4];
+	float eyePos[2][4];
+	float ax[4], ay[4], nz[4];
+	float proj[2][4];
+	float params[4];
+	float button[4];
+	float buttonFlags[4];
+};
+
+struct Vertex // Meta's mesh, one vertex (hand.vert's inputs)
+{
+	float pos[3], nrm[3], bone[4], weight[4], extra[2];
+};
+
+struct Gfx
+{
+	VkInstance instance = VK_NULL_HANDLE;
+	VkPhysicalDevice phys = VK_NULL_HANDLE;
+	VkDevice device = VK_NULL_HANDLE;
+	VkQueue queue = VK_NULL_HANDLE;
+	uint32_t family = 0;
+	VkCommandPool pool = VK_NULL_HANDLE;
+	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_4_BIT;
+	VkRenderPass pass = VK_NULL_HANDLE;
+	VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
+	VkDescriptorPool dpool = VK_NULL_HANDLE;
+	VkPipelineLayout layout = VK_NULL_HANDLE;
+	VkPipeline handPipe = VK_NULL_HANDLE, buttonPipe = VK_NULL_HANDLE;
+	VkImageView msView = VK_NULL_HANDLE, depthView = VK_NULL_HANDLE; // shared by every picture (one queue, in order)
+};
+
+//! One overlay picture: the image SteamVR shows, its framebuffer, uniforms, its recorded commands and fence. Handed
+//! to SteamVR only once its fence has signalled, on a later pass (waiting at once: ~25 ms behind vrcompositor's GPU
+//! work, 2026-12-02).
+struct Slot
+{
+	VkImage image = VK_NULL_HANDLE;
+	VkFramebuffer fb = VK_NULL_HANDLE;
+	VkBuffer ubo = VK_NULL_HANDLE;
+	Uniforms *uni = nullptr;
+	VkDescriptorSet ds = VK_NULL_HANDLE;
+	VkCommandBuffer cmd = VK_NULL_HANDLE;
+	VkFence fence = VK_NULL_HANDLE;
+	bool pending = false;     // submitted, not handed to SteamVR yet
+	HmdMatrix34_t place = {}; // where the picture belongs (device-relative) and its width
+	float width = 0;
+};
+
 std::vector<std::string> Split(const std::string &s)
 {
 	std::vector<std::string> v;
@@ -160,15 +203,158 @@ std::vector<std::string> Split(const std::string &s)
 	return v;
 }
 
-uint32_t MemType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags want)
+uint32_t MemType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags orWant = 0)
 {
 	VkPhysicalDeviceMemoryProperties p;
 	vkGetPhysicalDeviceMemoryProperties(phys, &p);
-	for (uint32_t i = 0; i < p.memoryTypeCount; i++)
-		if ((bits & 1u << i) && (p.memoryTypes[i].propertyFlags & want) == want)
-			return i;
+	for (VkMemoryPropertyFlags w : {want, orWant})
+		for (uint32_t i = 0; w && i < p.memoryTypeCount; i++)
+			if ((bits & 1u << i) && (p.memoryTypes[i].propertyFlags & w) == w)
+				return i;
 	fprintf(stderr, "q1handviz: no Vulkan memory type\n");
 	exit(1);
+}
+
+VkDeviceMemory Alloc(const Gfx &g, VkMemoryRequirements mr, VkMemoryPropertyFlags want, VkMemoryPropertyFlags orWant = 0)
+{
+	VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+	mai.allocationSize = mr.size;
+	mai.memoryTypeIndex = MemType(g.phys, mr.memoryTypeBits, want, orWant);
+	VkDeviceMemory m;
+	VKOK(vkAllocateMemory(g.device, &mai, nullptr, &m));
+	return m;
+}
+
+//! a host-visible buffer, mapped
+VkBuffer HostBuffer(const Gfx &g, VkDeviceSize size, VkBufferUsageFlags usage, void **map)
+{
+	VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+	bi.size = size;
+	bi.usage = usage;
+	VkBuffer b;
+	VKOK(vkCreateBuffer(g.device, &bi, nullptr, &b));
+	VkMemoryRequirements mr;
+	vkGetBufferMemoryRequirements(g.device, b, &mr);
+	VkDeviceMemory m = Alloc(g, mr, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+	VKOK(vkBindBufferMemory(g.device, b, m, 0));
+	VKOK(vkMapMemory(g.device, m, 0, VK_WHOLE_SIZE, 0, map));
+	return b;
+}
+
+VkImageView Image(const Gfx &g, VkFormat format, VkSampleCountFlagBits samples, VkImageUsageFlags usage,
+                  VkImageAspectFlags aspect, VkImage *out)
+{
+	VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+	ii.imageType = VK_IMAGE_TYPE_2D;
+	ii.format = format;
+	ii.extent = {kEye * 2, kEye, 1};
+	ii.mipLevels = 1;
+	ii.arrayLayers = 1;
+	ii.samples = samples;
+	ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+	ii.usage = usage;
+	ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	VkImage img;
+	VKOK(vkCreateImage(g.device, &ii, nullptr, &img));
+	VkMemoryRequirements mr;
+	vkGetImageMemoryRequirements(g.device, img, &mr);
+	const bool transient = usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+	VkDeviceMemory m = Alloc(g, mr, transient ? VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+	                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+	VKOK(vkBindImageMemory(g.device, img, m, 0));
+	VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+	vi.image = img;
+	vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+	vi.format = format;
+	vi.subresourceRange = {aspect, 0, 1, 0, 1};
+	VkImageView v;
+	VKOK(vkCreateImageView(g.device, &vi, nullptr, &v));
+	if (out)
+		*out = img;
+	return v;
+}
+
+VkShaderModule Shader(const Gfx &g, const uint32_t *code, size_t bytes)
+{
+	VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+	ci.codeSize = bytes;
+	ci.pCode = code;
+	VkShaderModule m;
+	VKOK(vkCreateShaderModule(g.device, &ci, nullptr, &m));
+	return m;
+}
+
+VkPipeline Pipeline(const Gfx &g, bool hand)
+{
+	VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+	                                         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+	st[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+	st[0].module = hand ? Shader(g, kHandVert, sizeof(kHandVert)) : Shader(g, kButtonVert, sizeof(kButtonVert));
+	st[0].pName = "main";
+	st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+	st[1].module = hand ? Shader(g, kHandFrag, sizeof(kHandFrag)) : Shader(g, kButtonFrag, sizeof(kButtonFrag));
+	st[1].pName = "main";
+	VkVertexInputBindingDescription vb{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+	VkVertexInputAttributeDescription va[5] = {
+	    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pos)},
+	    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, nrm)},
+	    {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, bone)},
+	    {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, weight)},
+	    {4, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, extra)}};
+	VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+	if (hand) {
+		vi.vertexBindingDescriptionCount = 1;
+		vi.pVertexBindingDescriptions = &vb;
+		vi.vertexAttributeDescriptionCount = 5;
+		vi.pVertexAttributeDescriptions = va;
+	}
+	VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+	ia.topology = hand ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+	VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+	vp.viewportCount = vp.scissorCount = 1;
+	VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+	rs.polygonMode = VK_POLYGON_MODE_FILL;
+	rs.cullMode = VK_CULL_MODE_NONE; // a closed mesh: the depth test keeps the nearest surface
+	rs.lineWidth = 1;
+	VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+	ms.rasterizationSamples = g.samples;
+	VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+	ds.depthTestEnable = ds.depthWriteEnable = hand;
+	ds.depthCompareOp = VK_COMPARE_OP_LESS;
+	VkPipelineColorBlendAttachmentState ba{};
+	ba.colorWriteMask = 0xf;
+	if (!hand) { // over the hand, straight alpha (nearly: the disc is 95 % opaque)
+		ba.blendEnable = VK_TRUE;
+		ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+		ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		ba.colorBlendOp = VK_BLEND_OP_ADD;
+		ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+		ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		ba.alphaBlendOp = VK_BLEND_OP_ADD;
+	}
+	VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+	cb.attachmentCount = 1;
+	cb.pAttachments = &ba;
+	VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+	VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+	dy.dynamicStateCount = 2;
+	dy.pDynamicStates = dyn;
+	VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+	pi.stageCount = 2;
+	pi.pStages = st;
+	pi.pVertexInputState = &vi;
+	pi.pInputAssemblyState = &ia;
+	pi.pViewportState = &vp;
+	pi.pRasterizationState = &rs;
+	pi.pMultisampleState = &ms;
+	pi.pDepthStencilState = &ds;
+	pi.pColorBlendState = &cb;
+	pi.pDynamicState = &dy;
+	pi.layout = g.layout;
+	pi.renderPass = g.pass;
+	VkPipeline p;
+	VKOK(vkCreateGraphicsPipelines(g.device, VK_NULL_HANDLE, 1, &pi, nullptr, &p));
+	return p;
 }
 
 void GfxInit(Gfx &g)
@@ -230,123 +416,106 @@ void GfxInit(Gfx &g)
 	VK_DEVICE_FNS(VK_LOAD_DEVICE)
 	vkGetDeviceQueue(g.device, g.family, 0, &g.queue);
 	VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-	pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	pci.queueFamilyIndex = g.family;
 	VKOK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+
+	VkPhysicalDeviceProperties props;
+	vkGetPhysicalDeviceProperties(g.phys, &props);
+	if (!(props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts & VK_SAMPLE_COUNT_4_BIT))
+		g.samples = VK_SAMPLE_COUNT_1_BIT;
+	const bool msaa = g.samples != VK_SAMPLE_COUNT_1_BIT;
+
+	// the render pass: (multisampled colour, depth) -> the picture, left for SteamVR in TRANSFER_SRC_OPTIMAL as
+	// OpenVR expects of submitted Vulkan textures. The multisampled attachments are shared by every picture: one
+	// queue, and the dependency from the previous pass covers their reuse.
+	VkAttachmentDescription at[3] = {};
+	at[0].format = kColor;
+	at[0].samples = g.samples;
+	at[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+	at[0].storeOp = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+	at[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	at[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	at[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	at[0].finalLayout = msaa ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	at[1] = at[0];
+	at[1].format = kDepth;
+	at[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+	at[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+	at[2] = at[0];
+	at[2].samples = VK_SAMPLE_COUNT_1_BIT;
+	at[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+	at[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	at[2].finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+	    depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}, resolveRef{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+	VkSubpassDescription sp{};
+	sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+	sp.colorAttachmentCount = 1;
+	sp.pColorAttachments = &colorRef;
+	sp.pResolveAttachments = msaa ? &resolveRef : nullptr;
+	sp.pDepthStencilAttachment = &depthRef;
+	VkSubpassDependency dep[2] = {};
+	dep[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+	dep[0].dstSubpass = 0;
+	dep[0].srcStageMask = dep[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+	                                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+	                                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+	dep[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+	dep[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+	                       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+	dep[1].srcSubpass = 0;
+	dep[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+	dep[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+	dep[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+	dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+	dep[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+	VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+	rp.attachmentCount = msaa ? 3 : 2;
+	rp.pAttachments = at;
+	rp.subpassCount = 1;
+	rp.pSubpasses = &sp;
+	rp.dependencyCount = 2;
+	rp.pDependencies = dep;
+	VKOK(vkCreateRenderPass(g.device, &rp, nullptr, &g.pass));
+
+	if (msaa)
+		g.msView = Image(g, kColor, g.samples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+		                 VK_IMAGE_ASPECT_COLOR_BIT, nullptr);
+	g.depthView = Image(g, kDepth, g.samples,
+	                    VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+	                    VK_IMAGE_ASPECT_DEPTH_BIT, nullptr);
+
+	VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+	                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+	VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+	dl.bindingCount = 1;
+	dl.pBindings = &b;
+	VKOK(vkCreateDescriptorSetLayout(g.device, &dl, nullptr, &g.dsl));
+	VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * kSlots};
+	VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+	dpi.maxSets = 2 * kSlots;
+	dpi.poolSizeCount = 1;
+	dpi.pPoolSizes = &ps;
+	VKOK(vkCreateDescriptorPool(g.device, &dpi, nullptr, &g.dpool));
+	VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(int32_t)};
+	VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+	pl.setLayoutCount = 1;
+	pl.pSetLayouts = &g.dsl;
+	pl.pushConstantRangeCount = 1;
+	pl.pPushConstantRanges = &pr;
+	VKOK(vkCreatePipelineLayout(g.device, &pl, nullptr, &g.layout));
+	g.handPipe = Pipeline(g, true);
+	g.buttonPipe = Pipeline(g, false);
 }
 
-void TexInit(Gfx &g, Tex &t, uint32_t w, uint32_t h)
+// ---- Meta's hand mesh, on the GPU ----
+struct HandMesh
 {
-	t.w = w, t.h = h;
-	VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-	ii.imageType = VK_IMAGE_TYPE_2D;
-	ii.format = VK_FORMAT_R8G8B8A8_UNORM;
-	ii.extent = {w, h, 1};
-	ii.mipLevels = 1;
-	ii.arrayLayers = 1;
-	ii.samples = VK_SAMPLE_COUNT_1_BIT;
-	ii.tiling = VK_IMAGE_TILING_OPTIMAL;
-	ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-	ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	VKOK(vkCreateImage(g.device, &ii, nullptr, &t.image));
-	VkMemoryRequirements mr;
-	vkGetImageMemoryRequirements(g.device, t.image, &mr);
-	VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-	mai.allocationSize = mr.size;
-	mai.memoryTypeIndex = MemType(g.phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-	VKOK(vkAllocateMemory(g.device, &mai, nullptr, &t.mem));
-	VKOK(vkBindImageMemory(g.device, t.image, t.mem, 0));
-	VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-	bi.size = (VkDeviceSize)w * h * 4;
-	bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-	VKOK(vkCreateBuffer(g.device, &bi, nullptr, &t.staging));
-	vkGetBufferMemoryRequirements(g.device, t.staging, &mr);
-	mai.allocationSize = mr.size;
-	mai.memoryTypeIndex =
-	    MemType(g.phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-	VKOK(vkAllocateMemory(g.device, &mai, nullptr, &t.stagingMem));
-	VKOK(vkBindBufferMemory(g.device, t.staging, t.stagingMem, 0));
-	VKOK(vkMapMemory(g.device, t.stagingMem, 0, VK_WHOLE_SIZE, 0, (void **)&t.stagingMap));
-	VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-	cai.commandPool = g.pool;
-	cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	cai.commandBufferCount = 1;
-	VKOK(vkAllocateCommandBuffers(g.device, &cai, &t.cmd));
-	VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-	fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-	VKOK(vkCreateFence(g.device, &fci, nullptr, &t.fence));
-}
-
-//! the whole picture into the image, left in TRANSFER_SRC_OPTIMAL as OpenVR expects of submitted Vulkan textures;
-//! returns once submitted (t.fence signals when done)
-void Upload(Gfx &g, Tex &t, const uint8_t *rgba)
-{
-	VKOK(vkWaitForFences(g.device, 1, &t.fence, VK_TRUE, 1000000000ull)); // its previous copy (long done)
-	VKOK(vkResetFences(g.device, 1, &t.fence));
-	memcpy(t.stagingMap, rgba, (size_t)t.w * t.h * 4);
-	VKOK(vkResetCommandBuffer(t.cmd, 0));
-	VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-	cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	VKOK(vkBeginCommandBuffer(t.cmd, &cbi));
-	VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-	b.srcAccessMask = t.first ? 0 : VK_ACCESS_TRANSFER_READ_BIT;
-	b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	b.oldLayout = t.first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	b.image = t.image;
-	b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-	vkCmdPipelineBarrier(t.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-	                     1, &b);
-	VkBufferImageCopy r{};
-	r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-	r.imageExtent = {t.w, t.h, 1};
-	vkCmdCopyBufferToImage(t.cmd, t.staging, t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
-	b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-	vkCmdPipelineBarrier(t.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-	                     VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-	                     1, &b);
-	VKOK(vkEndCommandBuffer(t.cmd));
-	VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-	si.commandBufferCount = 1;
-	si.pCommandBuffers = &t.cmd;
-	VKOK(vkQueueSubmit(g.queue, 1, &si, t.fence));
-	t.first = false;
-	t.pending = true;
-}
-
-Texture_t AsTexture(const Gfx &g, const Tex &t, VRVulkanTextureData_t &vk)
-{
-	vk = {};
-	vk.m_nImage = (uint64_t)t.image;
-	vk.m_pDevice = g.device;
-	vk.m_pPhysicalDevice = g.phys;
-	vk.m_pInstance = g.instance;
-	vk.m_pQueue = g.queue;
-	vk.m_nQueueFamilyIndex = g.family;
-	vk.m_nWidth = t.w;
-	vk.m_nHeight = t.h;
-	vk.m_nFormat = VK_FORMAT_R8G8B8A8_UNORM;
-	vk.m_nSampleCount = 1;
-	return {&vk, TextureType_Vulkan, ColorSpace_Gamma};
-}
-
-// ---- Meta's hand mesh ----
-struct Mesh
-{
-	int nv = 0, ni = 0;
-	std::vector<V3> pos, nrm;
-	std::vector<int16_t> idx;
-	std::vector<int16_t> bone;  // 4 a vertex
-	std::vector<float> weight;  // 4 a vertex
-	std::vector<float> fade;    // 0 at the forearm's cut .. 1 from the wrist on (Meta fades its hands there)
-	std::vector<float> tipGlow; // how much a vertex belongs to the thumb's or the index finger's tip (pinch glow)
+	VkBuffer vb = VK_NULL_HANDLE, ib = VK_NULL_HANDLE;
+	uint32_t indices = 0;
 };
 
-bool LoadMeshes(Mesh m[2])
+bool LoadMeshes(const Gfx &g, HandMesh m[2])
 {
 	int fd = open(Q1HANDS_MESH_PATH, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
@@ -361,189 +530,147 @@ bool LoadMeshes(Mesh m[2])
 		const q1hands_mesh_hand &s = f->hand[h];
 		if (!s.nv || s.nv > Q1HANDS_MESH_MAX_V || !s.ni || s.ni > Q1HANDS_MESH_MAX_I)
 			return false;
-		Mesh &o = m[h];
-		o.nv = s.nv, o.ni = s.ni;
-		o.pos.resize(o.nv), o.nrm.resize(o.nv), o.fade.resize(o.nv), o.tipGlow.resize(o.nv);
-		o.bone.assign(&s.bone[0][0], &s.bone[0][0] + o.nv * 4);
-		o.weight.assign(&s.weight[0][0], &s.weight[0][0] + o.nv * 4);
-		o.idx.assign(s.idx, s.idx + o.ni);
-		for (int v = 0; v < o.nv; v++) {
-			o.pos[v] = {s.pos[v][0], s.pos[v][1], s.pos[v][2]};
-			o.nrm[v] = {s.nrm[v][0], s.nrm[v][1], s.nrm[v][2]};
-			// the bind pose runs along +X from the wrist (left hand; the right one is mirrored through the origin)
-			float along = h ? -o.pos[v].x : o.pos[v].x;
-			o.fade[v] = Smooth(-0.018f, 0.025f, along);
-			float g = 0;
+	}
+	for (int h = 0; h < 2; h++) {
+		const q1hands_mesh_hand &s = f->hand[h];
+		void *map;
+		m[h].vb = HostBuffer(g, sizeof(Vertex) * s.nv, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &map);
+		Vertex *v = (Vertex *)map;
+		for (uint32_t i = 0; i < s.nv; i++) {
+			Vertex &o = v[i];
+			memcpy(o.pos, s.pos[i], sizeof(o.pos));
+			memcpy(o.nrm, s.nrm[i], sizeof(o.nrm));
+			float glow = 0;
 			for (int k = 0; k < 4; k++) {
-				int b = s.bone[v][k];
+				int b = s.bone[i][k];
+				o.bone[k] = (float)b;
+				o.weight[k] = s.weight[i][k];
 				if (b == 5 || b == 19 || b == 8 || b == 20) // thumb and index distal bones and their tips
-					g += s.weight[v][k];
+					glow += s.weight[i][k];
 			}
-			o.tipGlow[v] = g;
+			// the bind pose runs along +X from the wrist (left hand; the right one is mirrored through the origin):
+			// faded out toward the forearm's cut, as Meta's hands
+			float along = h ? -s.pos[i][0] : s.pos[i][0];
+			o.extra[0] = Smooth(-0.018f, 0.025f, along);
+			o.extra[1] = glow;
 		}
+		m[h].ib = HostBuffer(g, sizeof(int16_t) * s.ni, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, &map);
+		memcpy(map, s.idx, sizeof(int16_t) * s.ni);
+		m[h].indices = s.ni;
 	}
 	return true;
 }
 
-// ---- the software renderer ----
-// Per eye, in the overlay texture, drawn at that size: 2x supersampling (224 px a side) cost ~12 ms a picture on
-// the headset's loaded CPU, 65 % of a core for two hands at their ~30 samples a second (2026-12-02); the compositor's
-// filtering smooths the edges, and the empty pixels carry the rim's colour so that it adds no dark fringe.
-constexpr int kOut = 288;
-constexpr int kSS = 1;
-constexpr int kIn = kOut * kSS;
-constexpr uint32_t kEmpty = 0x00f0ebebu; // RGBA bytes 235 235 240 0: the rim's colour, transparent
-
-struct Target
+//! a picture slot for hand mesh `hm`: its image, framebuffer, uniforms and its commands, recorded once
+void SlotInit(Gfx &g, Slot &s, const HandMesh &hm)
 {
-	std::vector<float> z;      // distance along the quad's normal, 0 = empty
-	std::vector<uint8_t> rgba; // straight alpha
-	int x0 = 0, y0 = 0, x1 = -1, y1 = -1; // what was drawn (inclusive); only that is cleared and resolved
-	Target() : z((size_t)kIn * kIn, 0.0f), rgba((size_t)kIn * kIn * 4, 0)
-	{
-		std::fill((uint32_t *)rgba.data(), (uint32_t *)rgba.data() + (size_t)kIn * kIn, kEmpty);
-	}
-	void Clear()
-	{
-		for (int y = y0; y <= y1; y++) {
-			memset(&z[(size_t)y * kIn + x0], 0, (x1 - x0 + 1) * sizeof(float));
-			uint32_t *p = (uint32_t *)&rgba[((size_t)y * kIn + x0) * 4];
-			std::fill(p, p + (x1 - x0 + 1), kEmpty);
-		}
-		x0 = y0 = kIn, x1 = y1 = -1;
-	}
-	void Touch(int ax, int ay, int bx, int by)
-	{
-		x0 = std::min(x0, ax), y0 = std::min(y0, ay), x1 = std::max(x1, bx), y1 = std::max(y1, by);
-	}
-};
+	VkImageView view = Image(g, kColor, VK_SAMPLE_COUNT_1_BIT,
+	                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+	                         VK_IMAGE_ASPECT_COLOR_BIT, &s.image);
+	const bool msaa = g.samples != VK_SAMPLE_COUNT_1_BIT;
+	VkImageView views[3] = {msaa ? g.msView : view, g.depthView, view};
+	VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+	fi.renderPass = g.pass;
+	fi.attachmentCount = msaa ? 3 : 2;
+	fi.pAttachments = views;
+	fi.width = kEye * 2;
+	fi.height = kEye;
+	fi.layers = 1;
+	VKOK(vkCreateFramebuffer(g.device, &fi, nullptr, &s.fb));
+	void *map;
+	s.ubo = HostBuffer(g, sizeof(Uniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &map);
+	s.uni = (Uniforms *)map;
+	memset(s.uni, 0, sizeof(Uniforms));
+	VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+	da.descriptorPool = g.dpool;
+	da.descriptorSetCount = 1;
+	da.pSetLayouts = &g.dsl;
+	VKOK(vkAllocateDescriptorSets(g.device, &da, &s.ds));
+	VkDescriptorBufferInfo bi{s.ubo, 0, sizeof(Uniforms)};
+	VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+	w.dstSet = s.ds;
+	w.descriptorCount = 1;
+	w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	w.pBufferInfo = &bi;
+	vkUpdateDescriptorSets(g.device, 1, &w, 0, nullptr);
+	VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+	fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+	VKOK(vkCreateFence(g.device, &fci, nullptr, &s.fence));
 
-struct PV // a projected vertex
-{
-	float x, y, z; // internal pixels, depth
-	float r, g, b, a;
-	bool ok;
-	bool front; // its normal faces the eye
-};
-
-//! one triangle into t with a depth test (nearest surface only: the hand is a translucent shell, Meta-like).
-//! Triangles whose three normals face away from the eye are skipped (hidden behind the front ones: half the work);
-//! each row's covered span comes from the three edge functions directly, so only covered pixels are visited (every
-//! pixel of the bounding box tested was 8 ms a picture on the headset, 2026-12-02).
-void Triangle(Target &t, const PV &a, const PV &b, const PV &c)
-{
-	if (!a.ok || !b.ok || !c.ok || !(a.front || b.front || c.front))
-		return;
-	float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-	if (fabsf(area) < 1e-6f)
-		return;
-	int bx0 = std::max(0, (int)floorf(std::min({a.x, b.x, c.x}))), bx1 = std::min(kIn - 1, (int)ceilf(std::max({a.x, b.x, c.x})));
-	int by0 = std::max(0, (int)floorf(std::min({a.y, b.y, c.y}))), by1 = std::min(kIn - 1, (int)ceilf(std::max({a.y, b.y, c.y})));
-	if (bx0 > bx1 || by0 > by1)
-		return;
-	const float inv = 1.0f / area;
-	// barycentrics, linear in the pixel centre (px, py): w = W + dx px + dy py
-	const float w0dx = (b.y - c.y) * inv, w0dy = (c.x - b.x) * inv, w0c = (b.x * c.y - b.y * c.x) * inv;
-	const float w1dx = (c.y - a.y) * inv, w1dy = (a.x - c.x) * inv, w1c = (c.x * a.y - c.y * a.x) * inv;
-	const float w2dx = -w0dx - w1dx, w2dy = -w0dy - w1dy, w2c = 1 - w0c - w1c;
-	const float dzx = w0dx * a.z + w1dx * b.z + w2dx * c.z;
-	const float cr[3] = {a.r, b.r, c.r}, cg[3] = {a.g, b.g, c.g}, cb[3] = {a.b, b.b, c.b}, ca[3] = {a.a, b.a, c.a};
-	bool any = false;
-	int sx0 = kIn, sx1 = -1, sy0 = kIn, sy1 = -1;
-	for (int y = by0; y <= by1; y++) {
-		const float py = y + 0.5f;
-		const float e[3] = {w0c + w0dy * py, w1c + w1dy * py, w2c + w2dy * py}, d[3] = {w0dx, w1dx, w2dx};
-		float lo = bx0 + 0.5f, hi = bx1 + 0.5f; // pixel centres with every w >= 0
-		for (int k = 0; k < 3; k++) {
-			if (d[k] > 1e-12f)
-				lo = std::max(lo, -e[k] / d[k]);
-			else if (d[k] < -1e-12f)
-				hi = std::min(hi, -e[k] / d[k]);
-			else if (e[k] < 0)
-				hi = -1;
+	VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+	cai.commandPool = g.pool;
+	cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	cai.commandBufferCount = 1;
+	VKOK(vkAllocateCommandBuffers(g.device, &cai, &s.cmd));
+	VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	VKOK(vkBeginCommandBuffer(s.cmd, &cbi));
+	// empty pixels carry the rim's colour, transparent, so that the compositor's filtering adds no dark fringe
+	VkClearValue clear[3];
+	auto lin = [](float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); };
+	clear[0].color = {{lin(235 / 255.0f), lin(235 / 255.0f), lin(240 / 255.0f), 0.0f}};
+	clear[1].depthStencil = {1.0f, 0};
+	clear[2] = clear[0];
+	VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+	rb.renderPass = g.pass;
+	rb.framebuffer = s.fb;
+	rb.renderArea.extent = {kEye * 2, kEye};
+	rb.clearValueCount = msaa ? 3 : 2;
+	rb.pClearValues = clear;
+	vkCmdBeginRenderPass(s.cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
+	vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &s.ds, 0, nullptr);
+	for (int pass = 0; pass < 2; pass++) { // the hand, then the button over it
+		vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pass ? g.buttonPipe : g.handPipe);
+		if (!pass) {
+			VkDeviceSize off = 0;
+			vkCmdBindVertexBuffers(s.cmd, 0, 1, &hm.vb, &off);
+			vkCmdBindIndexBuffer(s.cmd, hm.ib, 0, VK_INDEX_TYPE_UINT16);
 		}
-		const int xa = std::max(bx0, (int)ceilf(lo - 0.5f)), xb = std::min(bx1, (int)floorf(hi - 0.5f));
-		if (xa > xb)
-			continue;
-		float px = xa + 0.5f;
-		float w0 = e[0] + d[0] * px, w1 = e[1] + d[1] * px;
-		float z = w0 * a.z + w1 * b.z + (1 - w0 - w1) * c.z;
-		float *zr = &t.z[(size_t)y * kIn];
-		uint8_t *pr = &t.rgba[(size_t)y * kIn * 4];
-		for (int x = xa; x <= xb; x++, w0 += d[0], w1 += d[1], z += dzx) {
-			if (zr[x] != 0 && zr[x] <= z)
-				continue;
-			zr[x] = z;
-			const float w0c_ = std::max(0.0f, w0), w1c_ = std::max(0.0f, w1), w2c_ = std::max(0.0f, 1 - w0 - w1);
-			uint8_t *p = pr + x * 4;
-			p[0] = (uint8_t)std::min(255.0f, (w0c_ * cr[0] + w1c_ * cr[1] + w2c_ * cr[2]) * 255);
-			p[1] = (uint8_t)std::min(255.0f, (w0c_ * cg[0] + w1c_ * cg[1] + w2c_ * cg[2]) * 255);
-			p[2] = (uint8_t)std::min(255.0f, (w0c_ * cb[0] + w1c_ * cb[1] + w2c_ * cb[2]) * 255);
-			p[3] = (uint8_t)std::min(255.0f, (w0c_ * ca[0] + w1c_ * ca[1] + w2c_ * ca[2]) * 255);
+		for (int32_t e = 0; e < 2; e++) {
+			VkViewport vp{(float)(e * kEye), 0, (float)kEye, (float)kEye, 0, 1};
+			VkRect2D sc{{(int32_t)(e * kEye), 0}, {kEye, kEye}};
+			vkCmdSetViewport(s.cmd, 0, 1, &vp);
+			vkCmdSetScissor(s.cmd, 0, 1, &sc);
+			vkCmdPushConstants(s.cmd, g.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(e), &e);
+			if (pass)
+				vkCmdDraw(s.cmd, 4, 1, 0, 0);
+			else
+				vkCmdDrawIndexed(s.cmd, hm.indices, 1, 0, 0, 0);
 		}
-		any = true;
-		sx0 = std::min(sx0, xa), sx1 = std::max(sx1, xb), sy0 = std::min(sy0, y), sy1 = y;
 	}
-	if (any)
-		t.Touch(sx0, sy0, sx1, sy1);
+	vkCmdEndRenderPass(s.cmd);
+	VKOK(vkEndCommandBuffer(s.cmd));
 }
 
-//! the floating button: a disc of radius rad (internal pixels) at cx, cy, over what is drawn
-void Button(Target &t, float cx, float cy, float rad, bool oculus, bool down)
+Texture_t AsTexture(const Gfx &g, const Slot &s, VRVulkanTextureData_t &vk)
 {
-	int x0 = std::max(0, (int)(cx - rad - 2)), x1 = std::min(kIn - 1, (int)(cx + rad + 2));
-	int y0 = std::max(0, (int)(cy - rad - 2)), y1 = std::min(kIn - 1, (int)(cy + rad + 2));
-	if (x0 > x1 || y0 > y1)
-		return;
-	t.Touch(x0, y0, x1, y1);
-	// Meta's look: a light disc with a dark mark; pressed, its accent blue with a white mark
-	const float disc[3] = {down ? 0.10f : 0.92f, down ? 0.46f : 0.92f, down ? 0.95f : 0.94f};
-	const float mark[3] = {down ? 1.0f : 0.16f, down ? 1.0f : 0.16f, down ? 1.0f : 0.19f};
-	for (int y = y0; y <= y1; y++)
-		for (int x = x0; x <= x1; x++) {
-			float u = (x + 0.5f - cx) / rad, v = (y + 0.5f - cy) / rad;
-			float r = sqrtf(u * u + v * v);
-			float cover = std::min(1.0f, std::max(0.0f, (1 - r) * rad)); // ~1 px soft edge
-			if (cover <= 0)
-				continue;
-			float m; // the mark's coverage
-			if (oculus) { // a stadium-shaped ring
-				float qx = std::max(0.0f, fabsf(u) - 0.22f), d = sqrtf(qx * qx + v * v) - 0.27f;
-				m = std::min(1.0f, std::max(0.0f, (0.075f - fabsf(d)) * rad));
-			} else { // three bars
-				float best = 1e9f;
-				for (int k = -1; k <= 1; k++) {
-					float qx = std::max(0.0f, fabsf(u) - 0.30f), qy = v - k * 0.27f;
-					best = std::min(best, sqrtf(qx * qx + qy * qy) - 0.065f);
-				}
-				m = std::min(1.0f, std::max(0.0f, -best * rad));
-			}
-			uint8_t *p = &t.rgba[((size_t)y * kIn + x) * 4];
-			float a = 0.95f * cover, da = p[3] / 255.0f, oa = a + da * (1 - a);
-			for (int k = 0; k < 3; k++) {
-				float c = disc[k] + (mark[k] - disc[k]) * m;
-				p[k] = (uint8_t)std::min(255.0f, (c * a + p[k] / 255.0f * da * (1 - a)) / std::max(oa, 1e-6f) * 255);
-			}
-			p[3] = (uint8_t)(oa * 255);
-		}
+	vk = {};
+	vk.m_nImage = (uint64_t)s.image;
+	vk.m_pDevice = g.device;
+	vk.m_pPhysicalDevice = g.phys;
+	vk.m_pInstance = g.instance;
+	vk.m_pQueue = g.queue;
+	vk.m_nQueueFamilyIndex = g.family;
+	vk.m_nWidth = kEye * 2;
+	vk.m_nHeight = kEye;
+	vk.m_nFormat = kColor;
+	vk.m_nSampleCount = 1;
+	return {&vk, TextureType_Vulkan, ColorSpace_Gamma};
 }
 
-//! one eye's drawing into its half of the overlay's picture
-void Resolve(const Target &t, uint8_t *out, int outStride, int xOff)
-{
-	static_assert(kSS == 1, "drawn at the picture's size");
-	for (int y = 0; y < kOut; y++)
-		memcpy(&out[((size_t)y * outStride + xOff) * 4], &t.rgba[(size_t)y * kIn * 4], kOut * 4);
-}
+void Set4(float *d, V3 v, float w = 0) { d[0] = v.x, d[1] = v.y, d[2] = v.z, d[3] = w; }
 
 struct HandOv
 {
 	VROverlayHandle_t ov = k_ulOverlayHandleInvalid;
-	Tex tex[2];
-	int next = 0;
+	Slot slot[kSlots];
+	int showing = -1; // the slot SteamVR has now
 	bool shown = false;
 	double lastDraw = 0;
 	uint32_t lastSample = 0;
+	// what the last picture was drawn from (pictures of a still hand are not made again)
+	V3 drawnJoint[24] = {}, drawnEye[2] = {};
+	uint32_t drawnFlags = 0;
+	bool drawnValid = false;
 	TrackedDeviceIndex_t dev = k_unTrackedDeviceIndexInvalid;
 	double devAsked = -10;
 };
@@ -562,12 +689,13 @@ int main()
 		fprintf(stderr, "q1handviz: VR_Init: %s\n", VR_GetVRInitErrorAsEnglishDescription(err));
 		return 1;
 	}
-	Mesh mesh[2];
-	while (!LoadMeshes(mesh)) // q1handsd writes it at its start
-		sleep(5);
-	fprintf(stderr, "q1handviz: Meta's hand mesh: %d vertices, %d triangles a hand\n", mesh[0].nv, mesh[0].ni / 3);
 	Gfx g;
 	GfxInit(g);
+	HandMesh mesh[2];
+	while (!LoadMeshes(g, mesh)) // q1handsd writes it at its start
+		sleep(5);
+	fprintf(stderr, "q1handviz: Meta's hand mesh: %u triangles a hand, drawn on the GPU (%dx MSAA)\n",
+	        mesh[0].indices / 3, (int)g.samples);
 	HandOv ov[2];
 	for (int h = 0; h < 2; h++) {
 		char name[48];
@@ -576,19 +704,15 @@ int main()
 		VROverlay()->SetOverlayFlag(ov[h].ov, VROverlayFlags_SideBySide_Parallel, true);
 		VROverlay()->SetOverlayFlag(ov[h].ov, VROverlayFlags_SortWithNonSceneOverlays, true);
 		VROverlay()->SetOverlaySortOrder(ov[h].ov, 80);
-		for (Tex &t : ov[h].tex)
-			TexInit(g, t, kOut * 2, kOut);
+		for (Slot &s : ov[h].slot)
+			SlotInit(g, s, mesh[h]);
 	}
 	q1handviz_shm *m = nullptr;
-	Target target;
-	std::vector<uint8_t> picture((size_t)kOut * 2 * kOut * 4);
-	std::vector<V3> vs, ns; // skinned vertices and normals, device frame
-	std::vector<PV> pv;
 	bool idle = true;
-	double lastLog = 0, drawMs = 0, uploadMs = 0;
+	double lastLog = 0, cpuMs = 0;
 	int draws = 0;
 	for (;;) {
-		usleep(idle ? 250000 : 1000000 / 120);
+		usleep(idle ? 250000 : 1000000 / 120); // hand samples come ~30 a second
 		VREvent_t ev;
 		while (VRSystem()->PollNextEvent(&ev, sizeof(ev)))
 			if (ev.eventType == VREvent_Quit) {
@@ -615,7 +739,8 @@ int main()
 		bool havePoses = false;
 		for (int h = 0; h < 2; h++) {
 			HandOv &o = ov[h];
-			for (Tex &t : o.tex) // a picture whose copy has finished goes to SteamVR, with where it belongs
+			for (int i = 0; i < kSlots; i++) { // a picture the GPU has finished goes to SteamVR, with where it belongs
+				Slot &t = o.slot[i];
 				if (t.pending && vkGetFenceStatus(g.device, t.fence) == VK_SUCCESS) {
 					t.pending = false;
 					VRVulkanTextureData_t vk;
@@ -623,16 +748,17 @@ int main()
 					VROverlay()->SetOverlayTexture(o.ov, &texture);
 					VROverlay()->SetOverlayWidthInMeters(o.ov, t.width);
 					VROverlay()->SetOverlayTransformTrackedDeviceRelative(o.ov, o.dev, &t.place);
+					o.showing = i;
 					if (!o.shown) {
 						VROverlay()->ShowOverlay(o.ov);
 						o.shown = true;
 					}
 				}
+			}
 			q1handviz_hand c;
-			uint32_t seq = 0;
 			bool copied = false;
 			for (int tries = 0; tries < 5 && !copied; tries++) {
-				seq = m->seq;
+				uint32_t seq = m->seq;
 				__atomic_thread_fence(__ATOMIC_ACQUIRE);
 				memcpy(&c, (const void *)&m->hand[h], sizeof(c));
 				__atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -654,19 +780,16 @@ int main()
 				if (o.shown)
 					VROverlay()->HideOverlay(o.ov);
 				o.shown = false;
+				o.drawnValid = false;
 				continue;
 			}
-			// a new picture for each new hand sample, at most 30 a second (~6 ms each), at least 10 a second for the
-			// eyes' positions; the device's pose (SteamVR's, predicted) carries the overlay in between
-			if ((c.sample == o.lastSample && now - o.lastDraw < 0.1) || now - o.lastDraw < 0.032)
+			// a picture when a new hand sample or the eyes' positions (checked every 50 ms) change it; the device's
+			// pose (SteamVR's, predicted) carries the overlay in between
+			if (c.sample == o.lastSample && now - o.lastDraw < 0.05)
 				continue;
-			Tex &tx = o.tex[o.next];
-			if (tx.pending)
-				continue; // the previous copy into it is still running
 			o.lastSample = c.sample;
 			o.lastDraw = now;
 			const double t0 = Now();
-			const Mesh &me = mesh[h];
 			// the eyes, in the device's frame
 			const Rigid head = FromHmd(poses[k_unTrackedDeviceIndex_Hmd].mDeviceToAbsoluteTracking);
 			const Rigid devInv = Inverse(FromHmd(poses[o.dev].mDeviceToAbsoluteTracking));
@@ -676,32 +799,41 @@ int main()
 				eye[e] = Apply(devInv, Apply(head, eh.t));
 			}
 			const V3 up = Norm(Rot(devInv, {0, 1, 0}));
-			// skinning: the skeleton frame from Meta's bind pose, then the device frame
-			vs.resize(me.nv), ns.resize(me.nv);
-			V3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
-			for (int v = 0; v < me.nv; v++) {
-				float M[12] = {};
-				for (int k = 0; k < 4; k++) {
-					float w = me.weight[v * 4 + k];
-					if (w <= 0)
-						continue;
-					const float *s = c.skin[me.bone[v * 4 + k]];
-					for (int i = 0; i < 12; i++)
-						M[i] += w * s[i];
-				}
-				const V3 p = me.pos[v], n = me.nrm[v];
-				V3 ps{M[0] * p.x + M[1] * p.y + M[2] * p.z + M[3], M[4] * p.x + M[5] * p.y + M[6] * p.z + M[7],
-				      M[8] * p.x + M[9] * p.y + M[10] * p.z + M[11]};
-				V3 nsk{M[0] * n.x + M[1] * n.y + M[2] * n.z, M[4] * n.x + M[5] * n.y + M[6] * n.z,
-				       M[8] * n.x + M[9] * n.y + M[10] * n.z};
-				vs[v] = QRot(c.rootRot, ps) + V3{c.rootPos[0], c.rootPos[1], c.rootPos[2]};
-				ns[v] = Norm(QRot(c.rootRot, nsk));
-				lo = {std::min(lo.x, vs[v].x), std::min(lo.y, vs[v].y), std::min(lo.z, vs[v].z)};
-				hi = {std::max(hi.x, vs[v].x), std::max(hi.y, vs[v].y), std::max(hi.z, vs[v].z)};
+			const V3 root{c.rootPos[0], c.rootPos[1], c.rootPos[2]};
+			// the joints in the device frame bound the mesh (its flesh: 2.2 cm around them)
+			V3 joint[24], lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+			float moved = 0; // the most a joint moved in the device frame since the last picture, squared
+			for (int j = 0; j < 24; j++) {
+				joint[j] = QRot(c.rootRot, {c.joints[j][0], c.joints[j][1], c.joints[j][2]}) + root;
+				lo = {std::min(lo.x, joint[j].x), std::min(lo.y, joint[j].y), std::min(lo.z, joint[j].z)};
+				hi = {std::max(hi.x, joint[j].x), std::max(hi.y, joint[j].y), std::max(hi.z, joint[j].z)};
+				V3 dj = joint[j] - o.drawnJoint[j];
+				moved = std::max(moved, Dot(dj, dj));
 			}
-			const V3 btn = QRot(c.rootRot, {c.button[0], c.button[1], c.button[2]}) +
-			               V3{c.rootPos[0], c.rootPos[1], c.rootPos[2]};
-			const float btnR = 0.0095f;
+			// Each picture costs mostly SteamVR's side (vrclient's copy and messages to vrcompositor, ~1 ms of CPU):
+			// a hand that holds still is not drawn again. Under 1.5 mm for the joints and 4 mm for the eyes
+			// (relative to the hand: what the picture's parallax depends on), the difference is under a pixel.
+			const uint32_t flags = (c.palmFacing ? 1 : 0) | (c.buttonDown ? 2 : 0) | (c.pinch ? 4 : 0);
+			V3 de0 = eye[0] - o.drawnEye[0], de1 = eye[1] - o.drawnEye[1];
+			if (o.drawnValid && flags == o.drawnFlags && moved < 0.0015f * 0.0015f &&
+			    std::max(Dot(de0, de0), Dot(de1, de1)) < 0.004f * 0.004f)
+				continue;
+			int free = -1;
+			for (int i = 0; i < kSlots && free < 0; i++)
+				if (i != o.showing && !o.slot[i].pending)
+					free = i;
+			if (free < 0) {
+				o.lastSample = 0; // the GPU is behind: again on the next pass
+				continue;
+			}
+			Slot &s = o.slot[free];
+			memcpy(o.drawnJoint, joint, sizeof(joint));
+			o.drawnEye[0] = eye[0], o.drawnEye[1] = eye[1];
+			o.drawnFlags = flags;
+			o.drawnValid = true;
+			const float kFlesh = 0.022f;
+			const V3 btn = QRot(c.rootRot, {c.button[0], c.button[1], c.button[2]}) + root;
+			const float btnR = c.palmFacing ? 0.0095f * (c.buttonDown ? 0.9f : 1.0f) : 0.0f;
 			// the quad: through the hand's middle, facing the point between the eyes, fitted to both eyes' views
 			V3 C = (lo + hi) * 0.5f;
 			const V3 mid = (eye[0] + eye[1]) * 0.5f;
@@ -709,85 +841,84 @@ int main()
 			V3 ax = Cross(up, n);
 			ax = Dot(ax, ax) < 1e-6f ? V3{1, 0, 0} : Norm(ax);
 			const V3 ay = Cross(n, ax);
-			auto toPlane = [&](V3 e, V3 v, float *u, float *w, float *t) -> bool {
+			float umin = 1e9f, umax = -1e9f, wmin = 1e9f, wmax = -1e9f;
+			auto fit = [&](V3 e, V3 v, float r) {
 				V3 d = v - e;
 				float den = Dot(n, d);
-				if (den > -1e-5f)
-					return false;
-				*t = Dot(n, C - e) / den;
-				V3 q = e + d * *t - C;
-				*u = Dot(q, ax), *w = Dot(q, ay);
-				return true;
+				if (den > -1e-3f)
+					return;
+				float t = Dot(n, C - e) / den;
+				V3 q = e + d * t - C;
+				float u = Dot(q, ax), w = Dot(q, ay), rr = r * t * 1.15f;
+				umin = std::min(umin, u - rr), umax = std::max(umax, u + rr), wmin = std::min(wmin, w - rr),
+				wmax = std::max(wmax, w + rr);
 			};
-			float umin = 1e9f, umax = -1e9f, wmin = 1e9f, wmax = -1e9f;
 			for (int e = 0; e < 2; e++) {
-				for (int v = 0; v < me.nv; v += 3) {
-					float u, w, t;
-					if (toPlane(eye[e], vs[v], &u, &w, &t))
-						umin = std::min(umin, u), umax = std::max(umax, u), wmin = std::min(wmin, w), wmax = std::max(wmax, w);
-				}
-				float u, w, t;
-				if (c.palmFacing && toPlane(eye[e], btn, &u, &w, &t)) {
-					float r = btnR * t;
-					umin = std::min(umin, u - r), umax = std::max(umax, u + r), wmin = std::min(wmin, w - r),
-					wmax = std::max(wmax, w + r);
-				}
+				for (const V3 &j : joint)
+					fit(eye[e], j, kFlesh);
+				if (btnR > 0)
+					fit(eye[e], btn, btnR);
 			}
 			if (umin > umax) {
 				if (o.shown)
 					VROverlay()->HideOverlay(o.ov);
 				o.shown = false;
+				o.drawnValid = false;
 				continue;
 			}
 			C = C + ax * ((umin + umax) * 0.5f) + ay * ((wmin + wmax) * 0.5f); // same plane, centred
-			const float half = std::min(0.3f, std::max(std::max(umax - umin, wmax - wmin) * 0.5f + 0.01f, 0.04f));
-			const float pxPerM = kIn / (2 * half);
-			for (int e = 0; e < 2; e++) {
-				target.Clear();
-				pv.resize(me.nv);
-				for (int v = 0; v < me.nv; v++) {
-					PV &q = pv[v];
-					float u, w, t;
-					q.ok = toPlane(eye[e], vs[v], &u, &w, &t);
-					if (!q.ok)
-						continue;
-					q.x = (u / (2 * half) + 0.5f) * kIn;
-					q.y = (0.5f - w / (2 * half)) * kIn;
-					q.z = Dot(n, eye[e] - vs[v]);
-					// translucent grey, bright at the silhouette (fresnel), faded toward the wrist; the thumb and
-					// index tips glow while pinched
-					V3 toEye = Norm(eye[e] - vs[v]);
-					const float facing = Dot(ns[v], toEye);
-				q.front = facing > -0.05f;
-				float ndv = fabsf(facing);
-					float rim = powf(1 - ndv, 2.2f);
-					float glow = c.pinch ? me.tipGlow[v] * 0.5f : 0;
-					q.r = 0.30f + 0.62f * rim + glow * 0.4f;
-					q.g = 0.31f + 0.62f * rim + glow * 0.6f;
-					q.b = 0.34f + 0.62f * rim + glow;
-					q.a = (0.42f + 0.5f * rim + glow * 0.3f) * me.fade[v];
-				}
-				for (int i = 0; i + 2 < me.ni; i += 3)
-					Triangle(target, pv[me.idx[i]], pv[me.idx[i + 1]], pv[me.idx[i + 2]]);
-				float u, w, t;
-				if (c.palmFacing && toPlane(eye[e], btn, &u, &w, &t))
-					Button(target, (u / (2 * half) + 0.5f) * kIn, (0.5f - w / (2 * half)) * kIn,
-					       btnR * t * pxPerM * (c.buttonDown ? 0.9f : 1.0f), h == 1, c.buttonDown);
-				Resolve(target, picture.data(), kOut * 2, e * kOut);
+			const float half = std::min(0.3f, std::max(std::max(umax - umin, wmax - wmin) * 0.5f, 0.04f));
+
+			// the uniforms: skinning folded with the root into the device frame, the eyes, the quad
+			Uniforms &U = *s.uni;
+			float R[9];
+			{
+				const float *q = c.rootRot; // w x y z
+				V3 cx = QRot(q, {1, 0, 0}), cy = QRot(q, {0, 1, 0}), cz = QRot(q, {0, 0, 1});
+				float r[9] = {cx.x, cy.x, cz.x, cx.y, cy.y, cz.y, cx.z, cy.z, cz.z};
+				memcpy(R, r, sizeof(R));
 			}
-			const double t1 = Now();
-			o.next ^= 1;
-			tx.place = {{{ax.x, ay.x, n.x, C.x}, {ax.y, ay.y, n.y, C.y}, {ax.z, ay.z, n.z, C.z}}};
-			tx.width = 2 * half;
-			Upload(g, tx, picture.data());
-			drawMs += (t1 - t0) * 1e3;
-			uploadMs += (Now() - t1) * 1e3;
+			const float rp[3] = {root.x, root.y, root.z};
+			for (int j = 0; j < 24; j++) {
+				const float *S = c.skin[j];
+				for (int i = 0; i < 3; i++) {
+					float *row = U.skin[j * 3 + i];
+					for (int k = 0; k < 4; k++)
+						row[k] = R[i * 3] * S[k] + R[i * 3 + 1] * S[4 + k] + R[i * 3 + 2] * S[8 + k];
+					row[3] += rp[i];
+				}
+			}
+			for (int e = 0; e < 2; e++) {
+				Set4(U.eyePos[e], eye[e]);
+				U.proj[e][0] = Dot(eye[e] - C, n);
+				U.proj[e][1] = Dot(C - eye[e], ax);
+				U.proj[e][2] = Dot(C - eye[e], ay);
+				U.proj[e][3] = half;
+			}
+			Set4(U.ax, ax);
+			Set4(U.ay, ay);
+			Set4(U.nz, n);
+			U.params[0] = c.pinch ? 1.0f : 0.0f;
+			U.params[1] = kNear;
+			U.params[2] = kFar;
+			Set4(U.button, btn, btnR);
+			U.buttonFlags[0] = h == 1 ? 1.0f : 0.0f;
+			U.buttonFlags[1] = c.buttonDown ? 1.0f : 0.0f;
+			s.place = {{{ax.x, ay.x, n.x, C.x}, {ax.y, ay.y, n.y, C.y}, {ax.z, ay.z, n.z, C.z}}};
+			s.width = 2 * half;
+			VKOK(vkResetFences(g.device, 1, &s.fence));
+			VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+			si.commandBufferCount = 1;
+			si.pCommandBuffers = &s.cmd;
+			VKOK(vkQueueSubmit(g.queue, 1, &si, s.fence));
+			s.pending = true;
+			cpuMs += (Now() - t0) * 1e3;
 			draws++;
 		}
 		if (draws && now - lastLog > 30) {
-			fprintf(stderr, "q1handviz: %d hand pictures in %.0f s, each %.2f ms drawn + %.2f ms to submit\n", draws,
-			        now - lastLog, drawMs / draws, uploadMs / draws);
-			lastLog = now, drawMs = uploadMs = 0, draws = 0;
+			fprintf(stderr, "q1handviz: %d hand pictures in %.0f s, %.3f ms of CPU each\n", draws, now - lastLog,
+			        cpuMs / draws);
+			lastLog = now, cpuMs = 0, draws = 0;
 		}
 	}
 }
