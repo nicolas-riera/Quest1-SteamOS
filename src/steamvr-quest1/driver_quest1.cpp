@@ -1665,6 +1665,11 @@ public:
 		// buttons (Playspace menu, Floor/Boundary) run ConstructStore.setRoomSetupStep(), which ignores
 		// every step except 0/1 ("HMD doesnt support setRoomSetupStep") unless this is true
 		VRProperties()->SetBoolProperty(c, (ETrackedDeviceProperty)11004, true);
+		// Property 2121 (not in the public headers; SteamVR 2.19.3's vrserver reads it into the settings page's
+		// systemInfo.resolution_per_app, vrserver 0x150e90): the render resolution is chosen per application, as on
+		// the Steam Frame, and SteamVR's video settings hide their global Auto/Custom resolution control. The range is
+		// pinned to 100 % (quest1-frame-settings, recommendedResolutionMultiplierMin/Max = 1.0).
+		VRProperties()->SetBoolProperty(c, (ETrackedDeviceProperty)2121, true);
 		// SteamVR's display brightness (Video settings, Steam's quick menu): steamvr/analogGain, applied to the
 		// panels by Monado (PollSettingsActions; a gain in the display engine, the backlight stays where the panels
 		// match). The dashboard's slider shows 100 * gain^(1/2.2) % and starts at 100 * MinUI %: 20 % = a 3 % gain.

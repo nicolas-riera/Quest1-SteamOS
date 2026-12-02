@@ -85,6 +85,16 @@ FRAME = {
         # vrcompositor otherwise ignores the driver's per-channel distortion: no chromatic
         # aberration correction at all (red/cyan fringes towards the edges; 2026-11-03)
         "enableAchromaticDistortion": False,
+        # The render resolution is the panels' own (the driver's recommended size, 100 %), and cannot be changed:
+        # the Adreno 540 has no headroom for more, and less blurs everything (user, 2026-12-02: no custom
+        # resolution by default, not changeable). SteamVR's "Auto" would take 150 % here (its GPU benchmark,
+        # GpuSpeed/gpuSpeedRenderTargetScale = 1.5), so the range of every resolution control (SteamVR's video
+        # settings, the Performance tab of Steam's quick menu) is 1.0 to 1.0. The Frame's settings: 0.45 to 2.5.
+        "supersampleManualOverride": False,
+        "supersampleScale": 1.0,
+        "recommendedResolutionMultiplierMin": 1.0,
+        "recommendedResolutionMultiplierMax": 1.0,
+        "showRecommendedResolutionPercentage": False,
     },
 }
 # The port's own choices (driver selection, Adreno 540 performance), set only where the key is absent:
@@ -96,8 +106,6 @@ PORT = {
         "activateMultipleDrivers": False,
         "enableLinuxVulkanAsync": True,     # high-priority queue for vrcompositor
         "motionSmoothing": False,
-        "supersampleManualOverride": True,  # 100 %: the GPU has no headroom for more
-        "supersampleScale": 1,
         "allowSupersampleFiltering": False,
         "sharpening": False,
         "overlayMips": 1,

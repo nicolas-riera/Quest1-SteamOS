@@ -84,3 +84,19 @@ The Frame has no global resolution slider. `Prop_Hmd_RecommendedResolutionIsPerA
 but games without their own setting then get vrcompositor's automatic 150 % (1496x1664); `GpuSpeed/ignoreGpuSpeed`
 (back to 1224x1360) also drops vrcompositor's own scene to 1224x1360 and broke scene mode. Both reverted (commit
 10eb27f).
+
+## The render resolution fixed at the current one, as on the Frame (2026-12-03)
+
+User: by default the resolution was "custom" and could be changed (SteamVR's video settings and the Performance tab);
+the default must be the current resolution, not changeable. Custom came from our own settings
+(`supersampleManualOverride: true`, `supersampleScale: 1` in holo-frame-mode.sh). Now:
+
+- driver_quest1 sets property 2121 again (vrserver 2.19.3 reads it at 0x150e90 into the settings page's
+  `systemInfo.resolution_per_app`): the global Auto/Custom control is hidden, as on the Frame.
+- quest1-frame-settings (run before each SteamVR start) forces `supersampleManualOverride: false`,
+  `supersampleScale: 1.0`, and pins the range to 100 %: `recommendedResolutionMultiplierMin` and `...Max` = 1.0
+  (the Frame's own file has 0.45 and 2.5), `showRecommendedResolutionPercentage: false`. The pinned range is what
+  keeps the 150 % automatic scale of 2026-11-09 away.
+
+Measured after a SteamVR restart: the settings file holds those values, and vrcompositor's scene is still 1500x1664
+(the size it had with Custom 100 %).
