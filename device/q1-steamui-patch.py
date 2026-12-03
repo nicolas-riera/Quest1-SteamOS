@@ -1,0 +1,103 @@
+#!/usr/bin/python3
+"""q1-steamui-patch: keeps Steam's web UI off its per-game VR overlay browsers (docs/frame-features.md).
+
+The Performance tab of the quick menu, in VR, needs the web UI's IN_GAMESCOPE (src/gamescopeid). IN_GAMESCOPE also
+turns on the OverlayStore's "VR on SteamOS" path (sp.js, `get isVROnSteamOS(){return this.m_bVRMode&&IN_GAMESCOPE}`):
+one OpenVR dashboard overlay browser per running app (`vroverlay_uid<appid>`), which on the Steam Frame gamescope
+composites (steamwebhelper's --prefer-gamescope-composer-vr). Here its textures go to vrcompositor, and closing a
+game destroyed them in ways Valve's code never meets on the Frame: steamwebhelper freed a texture holder twice
+(guarded in src/memtrim since 2026-12-02), then vrcompositor crashed once in three on a freed resource state.
+
+m_bVRMode is read by that getter only, and is set by OnVRModeChanged, a plain prototype method that a mobx reaction
+calls through the instance. Shadowing it on the instance with one that always passes false keeps isVROnSteamOS false
+(the overlay goes through SteamClient.Overlay.GetOverlayBrowserInfo, as without IN_GAMESCOPE), and IN_GAMESCOPE stays
+true for the quick menu. Injected through Steam's CEF remote debugging (127.0.0.1:8080, enabled by the
+.cef-enable-remote-debugging file this unit creates), into SharedJSContext, as Decky Loader does: checked every few
+seconds, re-applied when the context reloads. Steam's files are not changed."""
+import base64, json, os, socket, struct, sys, time, urllib.request
+
+PORT = 8080
+TARGET = 'SharedJSContext'
+PATCH = r'''(() => {
+  const o = window.overlayStore;
+  if (!o || typeof o.OnVRModeChanged !== 'function') return 'wait';
+  if (o.__q1NoVROverlays) return 'ok';
+  const orig = Object.getPrototypeOf(o).OnVRModeChanged;
+  o.OnVRModeChanged = function () { return orig.call(this, false); };
+  o.__q1NoVROverlays = true;
+  o.OnVRModeChanged(false);
+  return 'patched';
+})()'''
+
+
+def evaluate(ws_url, expr, timeout=5.0):
+    hostport, path = ws_url.split('//', 1)[1].split('/', 1)
+    host, port = hostport.split(':')
+    s = socket.create_connection((host, int(port)), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode()
+        s.sendall(('GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                   'Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n' % (path, hostport, key)).encode())
+        buf = b''
+        while b'\r\n\r\n' not in buf:
+            d = s.recv(4096)
+            if not d:
+                raise OSError('closed during handshake')
+            buf += d
+        if b' 101 ' not in buf.split(b'\r\n', 1)[0]:
+            raise OSError('handshake refused')
+        buf = buf.split(b'\r\n\r\n', 1)[1]
+        data = json.dumps({'id': 1, 'method': 'Runtime.evaluate',
+                           'params': {'expression': expr, 'returnByValue': True}}).encode()
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack('>H', n))
+        s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+        def need(k):
+            nonlocal buf
+            while len(buf) < k:
+                d = s.recv(65536)
+                if not d:
+                    raise OSError('closed')
+                buf += d
+        while True:
+            need(2)
+            n, o = buf[1] & 0x7f, 2
+            if n == 126:
+                need(4)
+                n, o = struct.unpack('>H', buf[2:4])[0], 4
+            elif n == 127:
+                need(10)
+                n, o = struct.unpack('>Q', buf[2:10])[0], 10
+            need(o + n)
+            frame, buf = buf[o:o + n], buf[o + n:]
+            msg = json.loads(frame)
+            if msg.get('id') == 1:
+                r = msg.get('result', {})
+                if 'exceptionDetails' in r:
+                    return 'exception: %s' % r['exceptionDetails'].get('text', '?')
+                return r.get('result', {}).get('value')
+    finally:
+        s.close()
+
+
+def main():
+    last = None
+    while True:
+        state = 'no Steam UI'
+        try:
+            targets = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT, timeout=3))
+            t = next((t for t in targets if t.get('title') == TARGET and t.get('webSocketDebuggerUrl')), None)
+            if t:
+                state = evaluate(t['webSocketDebuggerUrl'], PATCH)
+        except (OSError, ValueError) as e:
+            state = 'no Steam UI' if isinstance(e, (ConnectionError, urllib.error.URLError)) else 'error: %s' % e
+        if state != last and state != 'ok':
+            print('q1-steamui-patch: %s' % state, flush=True)
+        last = state
+        time.sleep(1 if state in ('wait', 'no Steam UI') else 5)
+
+
+if __name__ == '__main__':
+    main()

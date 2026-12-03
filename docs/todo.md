@@ -23,6 +23,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
   more: maybe a coincidence (that restart pair froze it before), but not to retry blindly. Next: a smaller step
   (`min_free_kbytes` 49152 -> 65536, or extra_free 16 MB) with the freeze capture running, and stream starts that
   allocate less at once.
+- 3.5 mm jacks, both plugged (user, 2026-12-03): left channel in the left jack, right channel in the right jack
+  (Meta's two earbuds); one jack alone keeps stereo. Switching on a plug works (quest1-jack, docs/audio.md). First
+  measure the wiring: a left-only then right-only tone at low volume, stereo headphones in one jack, then both
+  earbuds (ask the user before playing). If the jacks are not already wired L/R, the machine driver needs per-jack
+  reports (two more snd_soc_jacks from `msm_cm710x_jack_status_check`, kernel patch) for quest1-jack to switch the
+  channel map.
 - Microphone latency in Steam Link VR (~500 ms felt, user 2026-11-17, still there at the end of the night): the headset's capture holds ~20-40 ms; measure
   vrlink's path (its audio jitter buffer is 50 ms on the headset; the PC's side unknown).
   2026-11-30, in a stream: the graph runs at 960 (20 ms) from the microphone through the echo canceller to vrlink
@@ -269,12 +275,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - The room after a new map (docs/boundary.md "A new map, made walking the room", 2026-12-02): in place across a
   standby, a tracking loss, a SteamVR restart and a reboot (user). Left: a boot with the headset moved elsewhere in the
   room; the 5.4 degrees of yaw measured across that reboot (headset untouched): does it come back, and from where.
-- Closing a game streamed from the PC while Steam's UI is in Frame mode (the gamescope answer, src/gamescopeid):
-  steamwebhelper's double free is guarded (docs/steam-gpu.md, 2026-12-02), but vrcompositor then crashed once in
-  three (heap corrupted: a "VR_Compo..." string written into a freed chunk, found when a client's Connection thread
-  exits), which restarts SteamVR; once, vrcompositor also stopped accepting new connections after a stream closed.
-  gamescopeid is off in Steam until that is understood (no Performance tab in VR meanwhile). Then, in Frame mode, the
-  games' resolution must default to the current one with no custom resolution (user, 2026-12-02).
+- vrcompositor aborts ("double free or corruption") when a 2D game streamed from the PC starts or closes: once in
+  three (2026-12-02/03). The cores agree: vrcompositor writes a shared semaphore's name into a resource state that was
+  already freed (0x2cce64/0x2ccf6c from 0x2d9928, 0x2e18a0; SteamVR 2.19.3), which restarts SteamVR. First blamed on
+  the per-app VR overlay browsers that IN_GAMESCOPE opens in Steam's web UI (Frame mode, src/gamescopeid); those are
+  now kept away (q1-steamui-patch, docs/frame-features.md) and the abort still came, at the 2nd stream start of
+  2026-12-03 00:07:27, same stack. So it is vrcompositor's overlay create/destroy path, likely the same bug as the
+  q1apps item (apps opened and closed, "Failed to create new shared semaphore"), not Frame mode. steamwebhelper's
+  own double free on close is guarded (docs/steam-gpu.md, 2026-12-02).
 - The room comes off (rotated and moved, "quite a lot") after a tracking loss (user, 2026-11-17, docs/boundary.md
   "The room tied to anchors, as on Meta's OS"): the room is tied to the map's world origin, which moves when the
   engine relocalizes through another submap of the same map. Meta's OS (logcat of the same morning, same room) had
@@ -386,8 +394,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 69 % of it (8.9 ms a frame in
   scene mode, 52 passes; 4.2 ms on 2.17 on 2026-11-08), Monado 17 %. Leads: the eye passes store their depth (D24S8,
   ~10 MB an eye a frame) though nothing reads it after (Monado warps colour only); what 2.19 draws that 2.17 did not.
-- SteamVR's global render resolution slider: remove it as on the Steam Frame, later (user, 2026-11-09), without the
-  side effects found so far (docs/frame-mode.md).
+- SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
+  and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
 
 ## Passthrough
 

@@ -45,6 +45,15 @@ is in the **Advanced view**, in three groups:
   lists every caller with its answer) and forwards every other call. The offset moves with Steam client updates:
   when the tab disappears after an update, read the callers from the log. Checked (2026-11-17): only that site
   answers 1; the tab shows, and so does the time zone setting (another `IN_GAMESCOPE` item).
+- 2026-12-03: `IN_GAMESCOPE` also turns on the OverlayStore's "VR on SteamOS" path in the web UI (sp.js,
+  `get isVROnSteamOS(){return this.m_bVRMode && IN_GAMESCOPE}`): one OpenVR dashboard overlay browser per running app
+  (`vroverlay_uid<appid>`), which the Frame's gamescope composites and which here went to vrcompositor; closing a
+  streamed game crashed steamwebhelper through them. `q1-steamui-patch` (device/q1-steamui-patch.py, a unit of
+  holo-frame-perf.sh) keeps that path off: through Steam's CEF remote debugging (127.0.0.1:8080, enabled by the
+  `.cef-enable-remote-debugging` file its unit creates), it shadows the OverlayStore's `OnVRModeChanged` with one that
+  always passes false, in the SharedJSContext, re-applied whenever the context reloads. Checked: `IN_GAMESCOPE` true
+  (the tab shows), `isVROnSteamOS` false, no per-app overlay browser created when a game starts. vrcompositor's own
+  abort on stream start/close still comes (docs/todo.md): it is not this path.
 
 ## Performance overlay
 

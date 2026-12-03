@@ -7,12 +7,15 @@
 #  - q1-perfhud.service: the Performance Overlay Level (Steam writes <Steam>/config/mangohud.conf for mangoapp, which
 #    needs gamescope: absent here) drawn as a head-locked SteamVR overlay. src/q1perfhud, built by tools/build-native.sh
 #    (/usr/local/bin/q1-perfhud). Steam writes that file only when told mangoapp is there: steam.service's drop-in.
+#  - The Performance tab itself: src/gamescopeid preloaded into Steam (IN_GAMESCOPE), and q1-steamui-patch.service,
+#    which keeps the web UI off the per-game VR overlay browsers IN_GAMESCOPE also turns on (device/q1-steamui-patch.py).
 set -e
 case "$1" in
 install) ;;
 uninstall)
-	systemctl disable --now q1-steamos-manager.service q1-perfhud.service 2>/dev/null || true
+	systemctl disable --now q1-steamos-manager.service q1-perfhud.service q1-steamui-patch.service 2>/dev/null || true
 	rm -f /etc/systemd/system/q1-steamos-manager.service /etc/systemd/system/q1-perfhud.service \
+		/etc/systemd/system/q1-steamui-patch.service /usr/local/sbin/q1-steamui-patch \
 		/etc/systemd/system/steam.service.d/q1-perfhud.conf /etc/systemd/system/quest1-steamvr.service.wants/q1-perfhud.service \
 		/usr/local/sbin/q1-steamos-manager /usr/local/sbin/q1-steamos-manager-perms /usr/local/lib/libquest1_gamescopeid.so \
 		/usr/share/dbus-1/system.d/com.steampowered.SteamOSManager1.conf
@@ -80,15 +83,34 @@ mkdir -p /etc/systemd/system/steam.service.d
 cat > /etc/systemd/system/steam.service.d/q1-perfhud.conf <<'EOF'
 # Steam connects to SteamOSManager (session bus, object manager at /) once at its start: the daemon goes first
 [Unit]
-Wants=q1-steamos-manager.service
+Wants=q1-steamos-manager.service q1-steamui-patch.service
 After=q1-steamos-manager.service
 
 [Service]
 Environment=STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
 # The Performance tab of the quick menu, in VR, needs the web UI's IN_GAMESCOPE (steamui.so's one Plat_IsGamescope call
-# for it); src/gamescopeid answers yes to that call site only, as LD_PRELOAD=/usr/local/lib/libquest1_gamescopeid.so
-# here (steam-q1 keeps an LD_PRELOAD from the environment). Off since 2026-12-02: in that mode closing a game crashes
-# vrcompositor (docs/todo.md, docs/steam-gpu.md "A streamed game's close crashed Steam's browser process").
+# for it); src/gamescopeid answers yes to that call site only (steam-q1 keeps an LD_PRELOAD from the environment).
+# q1-steamui-patch.service keeps the per-game VR overlay browsers IN_GAMESCOPE would also open away: closing a game
+# crashed steamwebhelper, then vrcompositor, through them (docs/frame-features.md, 2026-12-03).
+Environment=LD_PRELOAD=/usr/local/lib/libquest1_gamescopeid.so
+EOF
+
+install -m 755 "$(dirname "$0")/q1-steamui-patch.py" /usr/local/sbin/q1-steamui-patch
+cat > /etc/systemd/system/q1-steamui-patch.service <<'EOF'
+[Unit]
+Description=Keep Steam's web UI off its per-game VR overlay browsers (CDP, q1-steamui-patch)
+# with Steam: started before it (the remote debugging flag file is read at Steam's start), stopped with it
+Before=steam.service
+PartOf=steam.service
+
+[Service]
+User=steamos
+# Steam's CEF opens its remote debugging port (127.0.0.1:8080 only) when this file exists in its root
+ExecStartPre=/bin/sh -c 'mkdir -p /home/steamos/.local/share/Steam && touch /home/steamos/.local/share/Steam/.cef-enable-remote-debugging'
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/q1-steamui-patch
+Restart=always
+RestartSec=5
+Nice=5
 EOF
 
 cat > /etc/systemd/system/q1-perfhud.service <<'EOF'
