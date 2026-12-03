@@ -593,7 +593,8 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 // before vrlink's host took it. 16 frames (222 ms) holds 944 of the 1006 runs; a real cut to black shows 222 ms later.
 // 2026-12-03: still some flashes, "mostly with the dashboard open" (user, worn). The PC draws its dashboard after the
 // black, so such a frame can be well under 80 % black: a frame where QCP_FRESH_DARK of the 512 samples went black
-// since the last picture counts as black too (a scene that really goes dark still shows, QCP_HOLD_MAX frames later).
+// since the last picture, and whose other samples are mostly as they were (the dashboard), counts as black too (a
+// game's scene going dark keeps moving things lit and goes through at once; anything else QCP_HOLD_MAX frames later).
 enum { QCP_HOLD_MAX = 16, QCP_FRESH_DARK = 205 /* 40 % */ };
 static struct
 {
@@ -603,6 +604,7 @@ static struct
 	int run;              //!< black frames in a row
 	uint64_t picture;     //!< when the last frame with a picture came
 	uint64_t pic_mask[8]; //!< its black samples (qnv_dark)
+	uint8_t pic_luma[512]; //!< its samples' luma
 	unsigned held, held_partly, logged;
 	uint64_t log_ns;
 } qhold = {PTHREAD_MUTEX_INITIALIZER};

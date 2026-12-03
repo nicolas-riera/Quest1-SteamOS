@@ -2,9 +2,9 @@
 // Part of quest1_modifier.c (included by it, in this order: one translation unit).
 
 //! The share of NV12 image n's luma at black (512 samples spread over the frame), -1 if it is not mapped; which
-//! samples are black goes to mask. Each sample's cache line is cleaned and invalidated first: the decoder wrote the
-//! frame behind the CPU's cache.
-static float qnv_dark(int n, uint64_t mask[8])
+//! samples are black goes to mask, their luma to luma. Each sample's cache line is cleaned and invalidated first: the
+//! decoder wrote the frame behind the CPU's cache.
+static float qnv_dark(int n, uint64_t mask[8], uint8_t luma[512])
 {
 	pthread_mutex_lock(&qdb_lock);
 	const uint8_t *y = qnv[n].map;
@@ -26,11 +26,13 @@ static float qnv_dark(int n, uint64_t mask[8])
 #endif
 	unsigned dark = 0;
 	memset(mask, 0, 8 * sizeof(uint64_t));
-	for (unsigned i = 0; i < ROWS * COLS; i++)
-		if (*at[i] <= 28) { // video range: black is 16
+	for (unsigned i = 0; i < ROWS * COLS; i++) {
+		luma[i] = *at[i];
+		if (luma[i] <= 28) { // video range: black is 16
 			dark++;
 			mask[i / 64] |= 1ull << (i % 64);
 		}
+	}
 	return (float)dark / (ROWS * COLS);
 }
 
@@ -45,15 +47,24 @@ static bool qcp_hold(VkImage nv12)
 	}
 	int n = qnv_find(nv12);
 	uint64_t mask[8];
-	float dark = n >= 0 ? qnv_dark(n, mask) : -1;
+	uint8_t luma[512];
+	float dark = n >= 0 ? qnv_dark(n, mask, luma) : -1;
 	// samples black now that were not in the last picture: with the PC's dashboard open its black frames keep the
-	// dashboard (drawn last), so less of them is black than without it
-	unsigned fresh = 0;
+	// dashboard (drawn last), so less of them is black than without it. What is not black is then the dashboard as it
+	// was; a game's scene going dark (lights off) keeps moving things lit, so it is not taken for one.
+	unsigned fresh = 0, lit = 0, same = 0;
 	if (dark >= 0 && qhold.picture)
-		for (int i = 0; i < 8; i++)
-			fresh += (unsigned)__builtin_popcountll(mask[i] & ~qhold.pic_mask[i]);
+		for (unsigned i = 0; i < 512; i++) {
+			bool d = mask[i / 64] >> (i % 64) & 1, was = qhold.pic_mask[i / 64] >> (i % 64) & 1;
+			fresh += d && !was;
+			if (!d) {
+				lit++;
+				same += abs((int)luma[i] - (int)qhold.pic_luma[i]) <= 16;
+			}
+		}
 	uint64_t now = now_ns();
-	bool held = false, black = dark >= 0.8f || fresh >= QCP_FRESH_DARK;
+	bool held = false,
+	     black = dark >= 0.8f || (fresh >= QCP_FRESH_DARK && same * 4 >= lit * 3); // 3/4 of the rest unchanged
 	if (black) {
 		held = qhold.run < QCP_HOLD_MAX && qhold.picture && now - qhold.picture < 500000000ull;
 		qhold.run++;
@@ -64,6 +75,7 @@ static bool qcp_hold(VkImage nv12)
 		if (dark >= 0 && dark < 0.5f) {
 			qhold.picture = now;
 			memcpy(qhold.pic_mask, mask, sizeof(mask));
+			memcpy(qhold.pic_luma, luma, sizeof(luma));
 		}
 	}
 	qhold.last = nv12;
