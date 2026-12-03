@@ -24,6 +24,13 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   over CDP's browser target (no restart), then per thread how busy it was and its heaviest events (e.g. the browser's
   `CefRenderWidgetHostViewOSR::OnPaint`, the GPU process's `CopyOutput`). The trace holds page URLs: keep it on the
   headset.
+- `streamsim.cpp` (+ `streamsim.sh`, a WSL cross-build): a stand-in for vrlink with no PC, for GPU and frame-rate
+  benches of the stream's path: a recorded 1024x4096 HEVC atlas (10 bits; any content, the ffmpeg line is in the
+  file) decoded by venus through libquest1_v4l2.so, its frame buffers imported into vrcompositor with
+  `ImportDmabuf` and submitted as vrlink submits them (texture sets, the insets' places, its submit flags; `keyed`
+  for the PC's chroma key). Named `vrlink` (the layer and the shim act for that name), run as steamos outside
+  Steam's tree, no real stream running. Measured 2026-12-03 (GPU at 710 MHz, panels off): vrcompositor 11.9-12.1
+  ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
