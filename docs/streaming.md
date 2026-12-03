@@ -1015,6 +1015,14 @@ receive probe writing to `/userdata`):
     14 ms in it.
   So the receive dips seen on the table are not `ksoftirqd/7`'s wait, and the FIFO 45 result was likely luck (dips
   are rare on the table: 2 runs of 6 had one). Open: what the dips are (the driver's receive ring, the radio).
+- 2026-12-03, worn PCVR session (~65 min, USB plugged then Wi-Fi only): one stall at 00:59:06-00:59:15 (8.9 s),
+  the same picture: vrlink's "frame 6797 was entirely dropped", then "too many packets were missing even to
+  retransmit" and its reset; the headset's UDP counters had 0 RcvbufErrors and softnet 0 drops, so the packets were
+  lost before the kernel's socket. Over the session the substantive FEC retries were 11 in 28 min plugged and 33 in
+  37 min on Wi-Fi only, vrlink's audio underflows 14 and 36.
+- The same session, unplugging the USB cable (00:40:32): Steam's connection to the PC (TCP 27036) goes through usb0
+  when the cable is in (Steam's discovery runs on every interface; vrlink's multi-link uses that link), and vrlink
+  rebuilt its session when it went away (~5 s felt worn). Kept as it is: the USB link is wanted (user).
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
