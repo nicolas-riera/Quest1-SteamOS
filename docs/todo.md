@@ -49,6 +49,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   reached the PC). The user, speaking into it on the table: fine. Earlier (2026-12-02) a tone linked straight into
   vrlink's input reached the PC clean with CPUs 4-7 saturated. Left: catch it worn (record "Steam Link Microphone" on
   the PC during a game, with PipeWire's `pw-top` errors on the headset), and A/B the echo canceller then.
+- The PC's chroma key with the passthrough button (user, 2026-12-03: "the passthrough ignores the chroma key and
+  masks everything, the dashboard too, as if a flag were missing"). driver_quest1 now sets property 2119 (vrcompositor:
+  "Chroma key (virtual) room view support", read next to 2105; with it, the room view state skips the path that draws
+  it over the scene), installed 2026-12-03 02:29, no crash, nothing changed with the room view off (vrlink's submit
+  flags 0x18018, "Chroma key passthrough allowed"). To check worn: the passthrough button during a stream with the
+  PC's dashboard open; the shim logs vrlink's submit flags when they change (`journalctl -b | grep "submit flags"`):
+  on the Frame, bit 19 (0x80000) should come with the room view on. The button calls
+  `VROverlayInternal.SetCameraRoomViewEnabled` (vrwebhelper), not `camera.roomView`.
 - Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
   sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table

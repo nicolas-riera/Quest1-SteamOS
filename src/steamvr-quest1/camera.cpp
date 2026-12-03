@@ -2069,6 +2069,11 @@ void Quest1CameraAttach(PropertyContainerHandle_t container, std::function<Drive
 			// Prop_Hmd_SupportsRoomViewDirect_Bool (2105): vrcompositor copies it into the shared state byte that
 			// IVROverlayInternal::HasCameraRoomViewCapability returns (vrclient 0x21bad8): the dashboard's eye button
 			p->SetBoolProperty(container, Prop_Hmd_SupportsRoomViewDirect_Bool, true);
+			// 2119 (not in the public headers): vrcompositor 2.19.3 reads it next to 2105 (0x138948) into the byte it logs
+			// as "Chroma key (virtual) room view support"; with it set, the room view state no longer takes the path
+			// that draws it over the scene (0x12658c). The Frame's driver sets it: a stream keyed by the PC (green) shows
+			// the room under the PC's dashboard instead of the room over everything (user, 2026-12-03).
+			p->SetBoolProperty(container, (ETrackedDeviceProperty)2119, true);
 			// Hmd_CameraSettingsModel_Int32 (2122) = ECameraSettingsModel_SteamFrame: the dashboard's camera settings as on the
 			// Frame (no Edge A/B room view styles, which do not work here)
 			p->SetInt32Property(container, (ETrackedDeviceProperty)2122, 1);

@@ -610,6 +610,13 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		index = 0;
 	}
 	publish_views((const void *const[2]){eye_l, eye_r}, (const void *const[2]){bounds_l, bounds_r}, flags);
+	// The submit flags, logged when they change: vrcompositor reads its own bits from them (2026-12-02: bit 19, the
+	// app's alpha blend, puts the room view under the scene; spatial encoding), so a stream drawn wrong shows here.
+	static uint32_t logged_flags = ~0u;
+	if (eye_l && eye_r && count && flags != logged_flags) {
+		fprintf(stderr, "quest1_v4l2: vrlink: submit flags 0x%x\n", flags);
+		logged_flags = flags;
+	}
 	// An empty submit (no eyes, no textures) shows nothing: vrcompositor draws black for that frame. vrlink sends one
 	// when it has no picture ready in time, which happens when the headset is loaded (a stream's start: a dozen in the
 	// first 20 s, 2026-11-12), and the user saw the stream flash black. Between pictures it is left out, so that
