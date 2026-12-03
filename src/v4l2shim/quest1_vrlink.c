@@ -530,7 +530,7 @@ static void flash_log(const char *fmt, ...)
 	clock_gettime(CLOCK_REALTIME, &rt);
 	struct tm tm;
 	localtime_r(&rt.tv_sec, &tm);
-	char msg[160];
+	char msg[400];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(msg, sizeof(msg), fmt, ap);
@@ -539,14 +539,31 @@ static void flash_log(const char *fmt, ...)
 	        rt.tv_nsec / 1000000, msg);
 }
 
+//! Where a gap in the stream comes from (2026-12-03): what went into the headset's decoder and came out of it since
+//! the last picture (`at`: the decoder's flow then), so that a flash tells a decoder that held its frames (packets in,
+//! no frames out, a long decode time) from one that got nothing to decode (no packets: vrlink's receive) and from
+//! frames decoded but not submitted (vrlink's own wait).
+static void flow_text(char *s, size_t n, uint64_t now, const struct q1dec_flow *at)
+{
+	struct q1dec_flow f;
+	q1dec_client_flow(&f);
+	snprintf(s, n, "; decoder since the last picture: %u packets in, %u frames out, last packet %.0f ms ago, last frame "
+	         "%.0f ms ago, decode %.0f ms (max %.0f)", f.packets - at->packets, f.frames - at->frames,
+	         f.packet_ns ? (now - f.packet_ns) / 1e6 : -1.0, f.frame_ns ? (now - f.frame_ns) / 1e6 : -1.0,
+	         f.decode_ns / 1e6, f.decode_max_ns / 1e6);
+}
+
 static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t now)
 {
 	static uint64_t last_picture, gap_logged;
 	static unsigned black_run, black_total, empty_run, gaps_unlogged, green_run;
+	static struct q1dec_flow at; // the decoder's flow at the last picture
+	char flow[240];
 	if (passed_empty) {
 		if (!empty_run++) {
+			flow_text(flow, sizeof(flow), now, &at);
 			if (last_picture)
-				flash_log("empty submits passed on: no stream picture for %.0f ms", (now - last_picture) / 1e6);
+				flash_log("empty submits passed on: no stream picture for %.0f ms%s", (now - last_picture) / 1e6, flow);
 			else
 				flash_log("empty submits passed on: no stream picture yet");
 		}
@@ -563,13 +580,15 @@ static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t
 		if (now - gap_logged < 1000000000ull) {
 			gaps_unlogged++;
 		} else {
-			flash_log("no new picture for %.0f ms (%u more since the last such line)", (now - last_picture) / 1e6,
-			          gaps_unlogged);
+			flow_text(flow, sizeof(flow), now, &at);
+			flash_log("no new picture for %.0f ms (%u more since the last such line)%s", (now - last_picture) / 1e6,
+			          gaps_unlogged, flow);
 			gap_logged = now;
 			gaps_unlogged = 0;
 		}
 	}
 	last_picture = now;
+	q1dec_client_flow(&at);
 	// black: every sample at most 24 (video black is 16; Aurora, a dark scene, has means of 29-53 and bright stars)
 	unsigned m[4], peak, uv[2];
 	bool sampled = index >= 0 && q1dec_client_frame_sample((unsigned)index, m, &peak, uv);
@@ -594,6 +613,8 @@ static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t
 		black_run = 0;
 	}
 }
+
+#define EMPTY_PASS_NS 3000000000ull // empty submits go to vrcompositor after this long without a picture (below)
 
 static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint64_t *handles, const void *eye_l,
                            const void *eye_r, const void *bounds_l, const void *bounds_r, uint32_t flags,
@@ -621,6 +642,10 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 	// when it has no picture ready in time, which happens when the headset is loaded (a stream's start: a dozen in the
 	// first 20 s, 2026-11-12), and the user saw the stream flash black. Between pictures it is left out, so that
 	// vrcompositor shows the last picture again; a run of them (loading, the stream's end) still goes through.
+	// 2026-12-03: after 200 ms they went through, and the headset's decoding often had gaps longer than that (the
+	// journal's "empty submits passed on: no stream picture for 2xx ms", several a minute in some sessions): each was a
+	// black flash of the whole stream (user, worn). They now go through only after EMPTY_PASS_NS without a picture: up to
+	// then vrcompositor keeps the last picture, re-projected (it stays in place in the world).
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
@@ -628,7 +653,7 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 	bool picture = eye_l && eye_r && count;
 	if (picture)
 		last_picture = now;
-	else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < 200000000ull) {
+	else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < EMPTY_PASS_NS) {
 		return 0; // VRCompositorError_None
 	}
 	flash_watch(frame, picture, !picture && !eye_l && !eye_r && !count, now);

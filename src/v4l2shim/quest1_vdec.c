@@ -232,6 +232,55 @@ static bool known_loaded;                     // (vrlink's: from KNOWN_PATH, the
 #define KNOWN_PATH "/dev/shm/quest1-vrlink-stream-size"
 static atomic_bool client_submits;
 
+// The low-latency decoder's flow (q1dec_client_flow): each packet's time into venus by its timestamp, found again when
+// its frame comes out (vrlink's timestamps are unique, frames come in decode order).
+static struct
+{
+	pthread_mutex_t mu;
+	struct q1dec_flow f;
+	struct
+	{
+		struct timeval ts;
+		uint64_t ns;
+	} q[64];
+	unsigned qn;
+} flow = {PTHREAD_MUTEX_INITIALIZER};
+
+static void flow_packet(const struct timeval *ts, uint64_t now)
+{
+	pthread_mutex_lock(&flow.mu);
+	flow.f.packet_ns = now;
+	flow.f.packets++;
+	flow.q[flow.qn % 64].ts = *ts;
+	flow.q[flow.qn++ % 64].ns = now;
+	pthread_mutex_unlock(&flow.mu);
+}
+
+static void flow_frame(const struct timeval *ts, uint64_t now)
+{
+	pthread_mutex_lock(&flow.mu);
+	flow.f.frame_ns = now;
+	flow.f.frames++;
+	for (unsigned i = 0; i < 64 && i < flow.qn; i++) {
+		unsigned k = (flow.qn - 1 - i) % 64;
+		if (flow.q[k].ts.tv_sec == ts->tv_sec && flow.q[k].ts.tv_usec == ts->tv_usec) {
+			flow.f.decode_ns = now - flow.q[k].ns;
+			if (flow.f.decode_ns > flow.f.decode_max_ns)
+				flow.f.decode_max_ns = flow.f.decode_ns;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&flow.mu);
+}
+
+void q1dec_client_flow(struct q1dec_flow *f)
+{
+	pthread_mutex_lock(&flow.mu);
+	*f = flow.f;
+	flow.f.decode_max_ns = 0;
+	pthread_mutex_unlock(&flow.mu);
+}
+
 void q1dec_client_submits(void)
 {
 	if (!atomic_load_explicit(&client_submits, memory_order_relaxed))
@@ -1788,6 +1837,8 @@ static int qbuf(struct q1dec *e, struct v4l2_buffer *b)
 		}
 		if (e->start_seen && !waiting) {
 			r = drv_qbuf(e, OUT, b->index, b, 0);
+			if (r == 0 && e->epfd >= 0)
+				flow_packet(&b->timestamp, now_ns());
 		} else {
 			e->skipped[e->skipped_n] = b->index;
 			e->skipped_ts[e->skipped_n++] = b->timestamp;
@@ -1858,6 +1909,8 @@ static int dqbuf(struct q1dec *e, struct v4l2_buffer *b)
 	} else if (q == CAP) {
 		if (e->fifo_n) {
 			to_client(e, q, b, &e->fifo[0], e->fifo_used[0]);
+			if (e->epfd >= 0 && e->fifo_used[0])
+				flow_frame(&e->fifo[0].timestamp, now_ns());
 			e->fifo_n--;
 			memmove(&e->fifo[0], &e->fifo[1], e->fifo_n * sizeof(e->fifo[0]));
 			memmove(&e->fifo_used[0], &e->fifo_used[1], e->fifo_n * sizeof(e->fifo_used[0]));
@@ -1903,6 +1956,8 @@ static int dqbuf(struct q1dec *e, struct v4l2_buffer *b)
 				e->last_seen = true;
 		}
 		to_client(e, q, b, &d, q == CAP ? p[0].bytesused : 0);
+		if (q == CAP && p[0].bytesused && e->epfd >= 0)
+			flow_frame(&d.timestamp, now_ns());
 		pthread_mutex_unlock(&e->mu);
 		if (q == CAP)
 			keep_clock(e);

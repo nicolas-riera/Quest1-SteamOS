@@ -25,3 +25,12 @@ int q1dec_epoll_events(int epfd, struct epoll_event *ev, int n); // what the cli
 //! quarter of the picture's height (the stream's atlas stacks its four views) and its highest sample; and the mean of
 //! its chroma (U, V; 128 is grey) on a coarser grid. False if there is no such buffer, or it went away meanwhile.
 _Bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak, unsigned chroma[2]);
+//! The low-latency decoder's flow (vrlink's), for the lines that log a gap in the stream (quest1_vrlink.c): when its
+//! last packet went into venus and its last frame came out (CLOCK_MONOTONIC ns, 0: none yet), how many of each so far,
+//! the time the last frame took from its packet to its frame, and the longest such time since the last call.
+struct q1dec_flow
+{
+	unsigned long long packet_ns, frame_ns, decode_ns, decode_max_ns;
+	unsigned packets, frames;
+};
+void q1dec_client_flow(struct q1dec_flow *f);
