@@ -601,7 +601,16 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 // the same afternoon: turning the room view off froze the stream on the PC's key green for half a second (user),
 // the scene that came back after the green being darker; so the rest must still be as it was. Partly black frames
 // whose rest changed are logged with the time of day instead (the suspects if flashes are still seen).
-enum { QCP_HOLD_MAX = 72, QCP_FRESH_DARK = 205 /* 40 % */ };
+// 2026-12-03 evening: the 80 %-dark rule froze the stream on dark scenes: each time the room view went off, SteamVR's
+// dark void came back and was held up to a second (four runs of 23-109 frames in 6 s, user: "the stream freezes when
+// I turn the passthrough off"). A frame is now held only for fresh black holes (qcp_hold): QCP_FRESH_DARK of the
+// samples newly black, QCP_PURE_BLACK of those at the decoder's black (16), not a dark scene's 17-28 with its noise; the
+// rest of the picture may change (a frame 55-66 % black with the dashboard moving under the cursor was shown before).
+// A picture that is mostly one flat bright colour (the PC's key green with the room view on: QCP_FLAT of the samples
+// within 2 of one luma >= 100) is held QCP_HOLD_KEYED frames at most: as the room view goes off it is stale.
+enum { QCP_HOLD_MAX = 72, QCP_FRESH_DARK = 205 /* 40 % */, QCP_HOLD_KEYED = 4 };
+#define QCP_PURE_BLACK 0.95f
+#define QCP_FLAT 0.4f
 #define QCP_PICTURE_AGE_NS 1200000000ull // the last picture is not shown again after this
 static struct
 {
@@ -612,6 +621,7 @@ static struct
 	uint64_t picture;     //!< when the last frame with a picture came
 	uint64_t pic_mask[8]; //!< its black samples (qnv_dark)
 	uint8_t pic_luma[512]; //!< its samples' luma
+	bool pic_keyed;        //!< it is mostly one flat bright colour (the PC's key green)
 	unsigned held, held_partly, shown, runs, runs_long, partly_moved, logged;
 	uint64_t log_ns, moved_log_ns;
 } qhold = {PTHREAD_MUTEX_INITIALIZER};
