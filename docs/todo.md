@@ -393,9 +393,11 @@ unusable as it is), then the tracking, then the stability; the rest after.
   left for Steam, so every stage queues) and GPU page faults at one fixed address in several processes' contexts,
   then vrcompositor crashes in the Adreno driver. Needs: the faults' cause, and GPU freed for Steam (below).
 - User's goal (2026-12-02): Steam's UI twice as fast and as instant as possible, no visual concession (MSAA may go),
-  everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 69 % of it (8.9 ms a frame in
-  scene mode, 52 passes; 4.2 ms on 2.17 on 2026-11-08), Monado 17 %. Leads: the eye passes store their depth (D24S8,
-  ~10 MB an eye a frame) though nothing reads it after (Monado warps colour only); what 2.19 draws that 2.17 did not.
+  everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 7.35 ms a frame, Monado 2.6
+  ms a vsync, ~28 % left for Steam's pages (docs/performance.md, 2026-12-03: what each draw costs; not storing the
+  eyes' depth gained nothing, and 2.19 does not draw more than 2.17 did). Leads: the RGBA copy of each Steam page
+  frame in the GPU process (~10 % of its pixels, reader unknown); the top bar's blur(100px) backdrop (a 3072x1024
+  pass a frame).
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
   and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
 

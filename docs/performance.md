@@ -3,6 +3,34 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-03 (night): where the GPU goes with the dashboard and Steam's page (measured, nothing changed)
+
+Panels on, nobody wearing the headset, dashboard shown on Steam's library home, no stream; kgsl trace (`vrgpu.sh`,
+2 s windows, three per point, noise about 0.1 ms).
+
+**vrcompositor: 7.35 ms of GPU a frame** (71.8 fps), Monado's warp 2.6 ms a vsync: ~10 of the 13.9 ms, so Steam's
+pages get ~28 % of the GPU. The old lead "2.19 doubled vrcompositor's GPU time (4.2 ms on 2.17)" does not hold: the
+4.2 ms of 2026-11-08 came from another measure; the kgsl measures of 2.17 that night gave 8.3 ms with the library open.
+Per eye vrcompositor draws ~12 objects in one merged render pass. What each costs, from a layer build that skips the
+indexed draws of a given index count (both eyes, ms a frame): the environment's meshes 86814 indices 1.05, 8550 (two)
+0.75, 1674 (two) 0.55, 54576 0.2; two 144-index meshes, one drawn before the dashboard's overlays and one after,
+covering ~70 % of the pixels (a dim/tint over the scene), 0.75; the dashboard's two curved overlay quads (3456) 0.15;
+a 6-index quad 0.06. With every draw skipped, 2.0 ms are left (the eye passes' clears and stores). Not storing the
+eyes' depth changed nothing (7.43 ms). Everything there is visible, so none of it is a free cut.
+
+**Steam's VR page** (a box animated on it, `pagebench`): 21.7 frames a second, its GPU context busy 54 % in batches of
+~19 ms (with preemption), vrcompositor still 71.5 fps; the GPU process 63 % of a core, the browser process 50 %. With
+~28 % of the GPU free and ~11 ms of GPU a frame (docs/steam-gpu.md), ~25 fps is the ceiling: the page is GPU-bound.
+One frame of the page in the GPU process (render passes traced in the Vulkan shim): ~45 passes, ~22 Mpixel, BGRA:
+- the root (1920x1088) drawn in two parts around a blur: 18 draws, then a 3072x1024 pass with its downsample chain to
+  64x16 and two 2048x64 passes, then 4 more draws, then the 1920x1080 readback. The blur is the top bar's
+  `backdrop-filter: blur(100px)` (a 1280x40 CSS strip, `::before` of the header): at device scale 1.5 its backdrop
+  is read 3 sigma wider on each side, hence 3072x1024;
+- the hero picture with its masks (1984x704, two 1920x704), a 1024x1024 blur chain, the tiles' `brightness()` filters
+  (256-320 x 448 passes), a full-page pass (1920x1088, one draw);
+- every frame, in a submission of its own after the readback, one draw of the root image into a separate RGBA8
+  1920x1080 image (cleared first): ~10 % of the frame's pixels; what reads it is not known yet.
+
 ## 2026-12-02: Monado's own images, unused while vrcompositor scans out (146 MB of ION)
 
 Monado held 224 MiB of ION on an idle headset (`/sys/kernel/debug/ion/heaps/system`, its client line; buffers by
