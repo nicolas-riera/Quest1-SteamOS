@@ -41,6 +41,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   (115-150 ms right after). Over 10 minutes, chirps every 30 s: 117-167 ms, the last five ~20 ms above the first
   five. Not ~500 ms in a fresh session: left to check whether it creeps up over hours (a clock drift would fill the
   500 ms buffer slowly), with the same test in a long session.
+  2026-12-03: no clock drift on the headset's side: the echo-cancelled source read through the PulseAudio API (as
+  vrlink reads it) gives 48000.8 samples/s against CLOCK_MONOTONIC over 3 minutes (+17 ppm, least squares; the
+  hardware pointers of the card's playback and capture -27 and -11 ppm). pw-record reads ~1550 ppm short, its own
+  artefact (no node error), not the microphone's. So a buffer filling over hours would be the PC's clock, not this one.
 - Microphone crackle in Steam Link VR (user, 2026-12-02, worn, ~40 minutes of games: "the mic crackles a lot", they
   switched to a PC headset). Not reproduced on the table that day: the speakers playing a 12 s chord sequence at 60 %
   and 95 %, the headset recording `quest1-mic` and `quest1-mic-aec` and the PC "Steam Link Microphone" through a
