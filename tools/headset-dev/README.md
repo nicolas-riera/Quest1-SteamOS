@@ -20,6 +20,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `snapcrop.py OUT.png`: the dashboard panel only, cut from /tmp/quest1-snap.ppm (no room image around it).
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
+- `cdptrace.py SECONDS OUT` then `cdptrace.py sum OUT [T0ms T1ms]`: a Chromium trace of all of Steam's CEF processes
+  over CDP's browser target (no restart), then per thread how busy it was and its heaviest events (e.g. the browser's
+  `CefRenderWidgetHostViewOSR::OnPaint`, the GPU process's `CopyOutput`). The trace holds page URLs: keep it on the
+  headset.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
