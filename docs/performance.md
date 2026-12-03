@@ -37,8 +37,20 @@ bottom-up row copy into its upload ring 19 % plus 21 % in the kernel's kgsl-lazy
 ~10 ms, and 15 % of its CPU samples in the kernel zeroing and flushing an 8,355,840-byte (1920x1088x4) allocation
 the Adreno blob makes every frame (kgsl usage `vk_cmdbuffer`, from inside the driver, not through
 `vkAllocateMemory`: 112.8 MB/s). Without `QUEST1_VKSHIM_NO_MUTABLE` it is gone (6.3 MB/s of allocations): the blob
-stages each readback of a UBWC-compressed image through a new buffer. Not changed yet (the flag halves the page's
-GPU time).
+stages each transfer out of a UBWC-compressed image (here Chromium's readback of the 1920x1088 root image) through a
+new buffer. Fixed the same day in the Steam shim (`CmdCopyImageToBufferNoMutable`, quest1_vkshim.c): such a readback
+goes through an uncompressed image the shim keeps, filled by a same-size `vkCmdBlitImage` (a `vkCmdCopyImage` into
+it made the blob allocate the same staging buffer; the blit does not). A/B on one boot (two page benches each, Steam
+restarted between): the 8 MB allocations gone; `CopyOutput` 10.6 / 12.0 -> 3.3 / 3.2 ms; the GPU process's main
+thread busy 87-88 -> 69-70 %, kernel samples on it 20 -> 7 %; Steam's GPU batches unchanged (20-22 ms each, 43-63 %
+busy in both); page frames painted 12.3-13.1 -> 12.7-13.3 a second (the GPU still bounds them); colour check the
+same; no new GPU fault.
+
+**Change-to-overlay latency** (`e2elat.py`: a band on Steam's VR page changes colour over CDP, the compat layer in
+Steam's browser process logs when vrclient's upload of a frame carries it; 30 changes, page otherwise idle):
+median 129 ms, p90 152, 104-169 with the committed shim; 126 / 144, 99-165 with the readback change. A run in the
+first minute after Steam starts gives a median of 370-416 ms. The probe works only when Steam is restarted after
+the layer is installed (it runs in the browser process).
 
 Also measured: the 144-index mesh vrcompositor draws after the dashboard's overlays (0.8 ms a frame) changes 64 % of
 the pixels when skipped, the one before them (0.14 ms) 57 %: both visible, no free cut.

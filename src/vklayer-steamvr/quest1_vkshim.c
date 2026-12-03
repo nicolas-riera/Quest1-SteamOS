@@ -346,10 +346,13 @@ static bool no_mutable(void)
 // The images made without the flag, with their format: a view of one of them in another format is undefined (the
 // blob may read compressed memory as plain), so each such view is logged once per format pair.
 #define NM_SLOTS 8192
-static struct {
+struct nm_entry {
 	VkImage img; //!< VK_NULL_HANDLE: slot free
 	VkFormat fmt;
-} nm_tab[NM_SLOTS];
+	VkDevice dev;
+	uint32_t w, h; //!< extent, for a single-level 2D colour image (0: another kind)
+};
+static struct nm_entry nm_tab[NM_SLOTS];
 static pthread_mutex_t nm_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static uint32_t nm_hash(VkImage i)
@@ -369,13 +372,12 @@ static int nm_find(VkImage i) //!< lock held; -1 if absent
 	return -1;
 }
 
-static void nm_put(VkImage i, VkFormat f) //!< lock held
+static void nm_put(struct nm_entry e) //!< lock held
 {
-	for (uint32_t k = 0, h = nm_hash(i); k < NM_SLOTS; k++) {
+	for (uint32_t k = 0, h = nm_hash(e.img); k < NM_SLOTS; k++) {
 		uint32_t s = (h + k) % NM_SLOTS;
-		if (nm_tab[s].img == VK_NULL_HANDLE || nm_tab[s].img == i) {
-			nm_tab[s].img = i;
-			nm_tab[s].fmt = f;
+		if (nm_tab[s].img == VK_NULL_HANDLE || nm_tab[s].img == e.img) {
+			nm_tab[s] = e;
 			return;
 		}
 	}
@@ -385,10 +387,9 @@ static void nm_erase(int s) //!< lock held: the entries after it in its probe ch
 {
 	nm_tab[s].img = VK_NULL_HANDLE;
 	for (uint32_t j = (uint32_t)(s + 1) % NM_SLOTS; nm_tab[j].img != VK_NULL_HANDLE; j = (j + 1) % NM_SLOTS) {
-		VkImage i = nm_tab[j].img;
-		VkFormat f = nm_tab[j].fmt;
+		struct nm_entry e = nm_tab[j];
 		nm_tab[j].img = VK_NULL_HANDLE;
-		nm_put(i, f);
+		nm_put(e);
 	}
 }
 
@@ -435,8 +436,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImageNoMutable(VkDevice d, const VkI
 		c.flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 		VkResult r = real_create_image(d, &c, alloc, out);
 		if (r == VK_SUCCESS) {
+			const bool plain = ci->imageType == VK_IMAGE_TYPE_2D && ci->mipLevels == 1 && ci->arrayLayers == 1 &&
+			                   ci->samples == VK_SAMPLE_COUNT_1_BIT;
 			pthread_mutex_lock(&nm_lock);
-			nm_put(*out, ci->format);
+			nm_put((struct nm_entry){*out, ci->format, d, plain ? ci->extent.width : 0, plain ? ci->extent.height : 0});
 			pthread_mutex_unlock(&nm_lock);
 		}
 		return r;
@@ -468,6 +471,138 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateImageViewNoMutable(VkDevice d, const
 	return real_create_image_view(d, ci, alloc, out);
 }
 
+// Readbacks of compressed images. Chromium reads every frame of a Steam VR page back (vkCmdCopyImageToBuffer of the
+// 1920x1088 root image, one of the images made compressible above). For a transfer out of a UBWC image the blob
+// allocates a staging buffer the size of the image (8,355,840 bytes, kgsl usage "vk_cmdbuffer") and frees it with the
+// command buffer: the kernel zeroed and cache-flushed 8 MB a frame, ~15 % of the GPU process's main thread
+// (2026-12-03, perf; gone without the option). vkCmdCopyImage into an uncompressed image allocated it the same way;
+// vkCmdBlitImage does not. So such a readback is done here in two steps through an image the shim keeps (one per
+// device, format and size, created mutable-format, so not compressed): a same-size blit, then that image to the
+// buffer. Measured with a page animating (2026-12-03): CopyOutput 10.6-12.0 -> 2.9-3.0 ms of the main thread, the
+// change-to-overlay latency median 129 -> 119 ms, colours unchanged.
+#define RB_MIN_PIXELS (512u * 512u)
+#define RB_MAX 8
+static struct {
+	VkDevice dev;
+	VkFormat fmt;
+	uint32_t w, h;
+	VkImage img;
+	VkDeviceMemory mem;
+} rb_tab[RB_MAX];
+static int rb_n;
+static PFN_vkCmdCopyImageToBuffer real_copy_image_to_buffer;
+
+//! The shim's staging image for (d, fmt, w, h), made on first use; VK_NULL_HANDLE if it can't be (lock held).
+static VkImage rb_image(VkDevice d, VkFormat fmt, uint32_t w, uint32_t h)
+{
+	for (int k = 0; k < rb_n; k++)
+		if (rb_tab[k].dev == d && rb_tab[k].fmt == fmt && rb_tab[k].w == w && rb_tab[k].h == h)
+			return rb_tab[k].img;
+	if (rb_n == RB_MAX)
+		return VK_NULL_HANDLE;
+	PFN_vkGetImageMemoryRequirements reqs = (PFN_vkGetImageMemoryRequirements)down_gdpa(d, "vkGetImageMemoryRequirements");
+	PFN_vkAllocateMemory alloc = (PFN_vkAllocateMemory)down_gdpa(d, "vkAllocateMemory");
+	PFN_vkBindImageMemory bind = (PFN_vkBindImageMemory)down_gdpa(d, "vkBindImageMemory");
+	PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)down_gdpa(d, "vkFreeMemory");
+	if (!reqs || !alloc || !bind || !free_mem)
+		return VK_NULL_HANDLE;
+	const VkImageCreateInfo ci = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, // not compressed by the blob
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = fmt,
+		.extent = {w, h, 1},
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	};
+	VkImage img;
+	if (real_create_image(d, &ci, NULL, &img) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	VkMemoryRequirements r;
+	reqs(d, img, &r);
+	VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = r.size};
+	while (ai.memoryTypeIndex < 32 && !(r.memoryTypeBits & (1u << ai.memoryTypeIndex)))
+		ai.memoryTypeIndex++;
+	VkDeviceMemory mem;
+	if (ai.memoryTypeIndex == 32 || alloc(d, &ai, NULL, &mem) != VK_SUCCESS) {
+		real_destroy_image(d, img, NULL);
+		return VK_NULL_HANDLE;
+	}
+	if (bind(d, img, mem, 0) != VK_SUCCESS) {
+		real_destroy_image(d, img, NULL);
+		free_mem(d, mem, NULL);
+		return VK_NULL_HANDLE;
+	}
+	rb_tab[rb_n++] = (__typeof__(rb_tab[0])){d, fmt, w, h, img, mem};
+	fprintf(stderr, "quest1_vkshim[%d]: readback staging image %ux%u format %d (%llu bytes)\n", (int)getpid(), w, h,
+	        fmt, (unsigned long long)r.size);
+	return img;
+}
+
+static VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBufferNoMutable(VkCommandBuffer cb, VkImage src, VkImageLayout layout,
+                                                               VkBuffer dst, uint32_t n, const VkBufferImageCopy *r)
+{
+	struct nm_entry e = {0};
+	pthread_mutex_lock(&nm_lock);
+	int s = nm_find(src);
+	if (s >= 0)
+		e = nm_tab[s];
+	VkImage st = VK_NULL_HANDLE;
+	if (s >= 0 && e.w && (uint64_t)e.w * e.h >= RB_MIN_PIXELS && n >= 1 && n <= 4) {
+		bool ok = true;
+		for (uint32_t k = 0; k < n; k++)
+			ok &= r[k].imageSubresource.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT && r[k].imageSubresource.mipLevel == 0 &&
+			      r[k].imageSubresource.baseArrayLayer == 0 && r[k].imageSubresource.layerCount == 1;
+		if (ok)
+			st = rb_image(e.dev, e.fmt, e.w, e.h);
+	}
+	pthread_mutex_unlock(&nm_lock);
+	static PFN_vkCmdPipelineBarrier barrier;
+	static PFN_vkCmdBlitImage copy;
+	if (st && (!barrier || !copy)) {
+		barrier = (PFN_vkCmdPipelineBarrier)down_gdpa(e.dev, "vkCmdPipelineBarrier");
+		copy = (PFN_vkCmdBlitImage)down_gdpa(e.dev, "vkCmdBlitImage");
+	}
+	if (!st || !barrier || !copy) {
+		real_copy_image_to_buffer(cb, src, layout, dst, n, r);
+		return;
+	}
+	// The staging image is shared by every such copy: the barrier before also waits for the previous readback's
+	// transfer from it (barriers order against all earlier commands of the queue).
+	VkImageMemoryBarrier b = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcAccessMask = 0,
+		.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.image = st,
+		.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+	};
+	barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+	VkImageBlit c[4];
+	VkBufferImageCopy rr[4];
+	for (uint32_t k = 0; k < n; k++) {
+		const VkOffset3D o = r[k].imageOffset,
+		                 e1 = {o.x + (int32_t)r[k].imageExtent.width, o.y + (int32_t)r[k].imageExtent.height, o.z + 1};
+		c[k] = (VkImageBlit){r[k].imageSubresource, {o, e1}, r[k].imageSubresource, {o, e1}};
+		rr[k] = r[k];
+	}
+	copy(cb, src, layout, st, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, c, VK_FILTER_NEAREST);
+	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+	real_copy_image_to_buffer(cb, st, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, n, rr);
+}
+
 //! Our image entry points when the option is on, else NULL. *real gets the next one.
 static PFN_vkVoidFunction no_mutable_proc(const char *name, PFN_vkVoidFunction next)
 {
@@ -484,6 +619,10 @@ static PFN_vkVoidFunction no_mutable_proc(const char *name, PFN_vkVoidFunction n
 	if (strcmp(name, "vkCreateImageView") == 0) {
 		real_create_image_view = (PFN_vkCreateImageView)next;
 		return (PFN_vkVoidFunction)CreateImageViewNoMutable;
+	}
+	if (strcmp(name, "vkCmdCopyImageToBuffer") == 0) {
+		real_copy_image_to_buffer = (PFN_vkCmdCopyImageToBuffer)next;
+		return (PFN_vkVoidFunction)CmdCopyImageToBufferNoMutable;
 	}
 	return NULL;
 }
@@ -706,6 +845,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd
 {
 	return CreateDevice(pd, ci, alloc, out, last_instance);
 }
+
 
 EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name);
 

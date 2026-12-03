@@ -433,9 +433,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   ms a vsync, ~28 % left for Steam's pages (docs/performance.md, 2026-12-03: what each draw costs; not storing the
   eyes' depth gained nothing, and 2.19 does not draw more than 2.17 did). Only 12-15 page frames a second reach
   the overlay (docs/performance.md, 2026-12-03 morning: a Chromium trace over CDP): each frame waits for the GPU
-  process's readback, then for the browser's OnPaint (44-46 ms since its swizzle is gone). Leads, measured there:
-  the Adreno blob stages every readback of a UBWC image through a new 8.4 MB buffer (zeroed and flushed by the
-  kernel, ~15 % of the GPU process's main thread; gone without `NO_MUTABLE`); vrclient's writes into its lazy upload
+  process's readback, then for the browser's OnPaint (44-46 ms since its swizzle is gone); a page change reaches
+  vrclient's upload ~125 ms later (median). Leads, measured there: vrclient's writes into its lazy upload
   ring in the browser (~21 % of OnPaint in kgsl-lazy faults: IOMMU remap and zap per 64 KiB); the RGBA copy of
   each page frame in the GPU process (~10 % of its pixels, reader unknown); the top bar's blur(100px) backdrop.
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
