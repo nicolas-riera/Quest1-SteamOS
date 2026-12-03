@@ -461,3 +461,21 @@ its browser's audio service (a `steamwebhelper --utility-sub-type=audio.mojom.Au
 PulseAudio backend does not reconnect once its server goes away: that process was no longer among `pactl list
 clients`, while vrserver, vrcompositor and the vrwebhelpers had reconnected. `systemctl restart steam` brought it
 back. **After restarting PipeWire, restart Steam too.**
+
+## 2026-12-03: the 3.5 mm jacks switch the output again
+
+User, after a PCVR session: "neither jack works, whatever I plug, nothing happens". Since 2026-11-01 WirePlumber no
+longer drives the card (the fixed `quest1-output` node), so its `JackControl` switching was gone and only
+`holo-audio output headphones` moved the sound to the jacks. Detection itself worked: the two detect interrupts
+(`Left/Right headphone detection`, msmgpio 43 and 44) counted the plugs, and the machine driver reports either jack
+as `SW_HEADPHONE_INSERT` on its `... Headphone Jack` input device (and the ALSA `Headphone Jack` control).
+
+`quest1-jack` (installed by `holo-audio install`, or `holo-audio jack` alone) reads that input device, takes the
+current state at its start (EVIOCGSW) and runs `holo-audio output headphones|speaker` on each change. Checked: a plug
+in the right jack at 01:23:49 gave `Headphone Switch` on, `Speaker Switch` off, and the user heard the sound in it.
+Stream audio goes through the same `quest1-output`, so it follows.
+
+Left open: the kernel only reports both jacks together (`msm_cm710x_jack_status_check` returns left | right), and
+the TLMM debugfs line shows the pin's function, not its level, so which jack is plugged is not known from user space.
+The user wants, with both jacks plugged (Meta's two earbuds), the left channel in the left jack and the right one in
+the right jack; how the two jacks are wired to the codec's L/R outputs is to be measured first (docs/todo.md).

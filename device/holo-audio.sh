@@ -19,6 +19,7 @@
 #   holo-audio status
 #   holo-audio ucm          (re)write only the UCM profile
 #   holo-audio volkeys      (re)install only the volume-button daemon
+#   holo-audio jack         (re)install only the 3.5 mm jack daemon (speaker/headphone switching)
 # Never write 0 to /sys/kernel/boot_adsp/boot: that shuts the running ADSP down (subsystem_put).
 set -e
 L=/run/holo-audio
@@ -321,6 +322,84 @@ EOF
 	systemctl enable --now quest1-volkeys.service
 }
 
+install_jack() {
+	# The 3.5 mm jacks: since WirePlumber no longer drives the card (2026-11-01, install_pipewire_nodes), nothing
+	# switched the output on a plug any more (user, 2026-12-03: "neither jack works, whatever I plug, nothing
+	# happens"). The codec driver reports both jacks (left/right detect GPIOs) as SW_HEADPHONE_INSERT on its
+	# "... Headphone Jack" input device: this daemon applies `holo-audio output` on each change, and once at start.
+	cat > /usr/local/bin/quest1-jack <<'EOF'
+#!/usr/bin/python3
+# Quest 1 3.5 mm jacks -> holo-audio output headphones|speaker (docs/audio.md).
+import fcntl
+import os
+import struct
+import subprocess
+import sys
+import time
+
+EV_SW, SW_HEADPHONE_INSERT = 5, 2
+EVENT = struct.Struct("llHHi")
+EVIOCGSW = 0x8008451B  # _IOR('E', 0x1b, 8 bytes): the device's current switch states
+
+
+def find_device():
+    for ev in sorted(os.listdir("/sys/class/input")):
+        try:
+            with open(f"/sys/class/input/{ev}/device/name") as f:
+                if ev.startswith("event") and f.read().strip().endswith("Headphone Jack"):
+                    return f"/dev/input/{ev}"
+        except OSError:
+            pass
+    return None
+
+
+def apply(plugged, why):
+    out = "headphones" if plugged else "speaker"
+    r = subprocess.run(["/usr/local/sbin/holo-audio", "output", out], capture_output=True, text=True, timeout=10)
+    print(f"quest1-jack: {why}: {out}{' (' + r.stdout.strip() + ')' if r.stdout.strip() else ''}", flush=True)
+
+
+def main():
+    path = find_device()
+    while not path:  # the card registers once the ADSP runs (holo-audio start)
+        time.sleep(5)
+        path = find_device()
+    fd = os.open(path, os.O_RDONLY)
+    sw = bytearray(8)
+    fcntl.ioctl(fd, EVIOCGSW, sw)
+    plugged = bool(sw[0] & (1 << SW_HEADPHONE_INSERT))
+    apply(plugged, f"{path} at start")
+    while True:
+        data = os.read(fd, EVENT.size * 64)
+        for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
+            _, _, etype, code, value = EVENT.unpack_from(data, off)
+            if etype == EV_SW and code == SW_HEADPHONE_INSERT and bool(value) != plugged:
+                plugged = bool(value)
+                apply(plugged, "plugged" if plugged else "unplugged")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+EOF
+	chmod 755 /usr/local/bin/quest1-jack
+	cat > /etc/systemd/system/quest1-jack.service <<'EOF'
+[Unit]
+Description=Quest 1 3.5 mm jacks -> speaker/headphone output (quest1-jack)
+After=holo-audio.service
+
+[Service]
+ExecStart=/usr/local/bin/quest1-jack
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable quest1-jack.service
+	systemctl restart quest1-jack.service
+}
+
 # WirePlumber's ALSA monitor (ACP) builds a "Pro Audio" profile for every card by opening each of
 # its PCMs: on this card VoIP, SLIMBUS hostless, AFE proxy and other DSP front ends, which the ADSP
 # refuses; the first boot ended in an oops in msm_afe_hw_params. PipeWire 1.4 has no switch to skip
@@ -511,6 +590,7 @@ EOF
 	systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service
 	usermod -aG audio,input steamos 2>/dev/null || true
 	install_volkeys
+	install_jack
 	echo "holo-audio: installed; next: holo-audio start (boots the ADSP), then holo-audio enable"
 }
 
@@ -521,5 +601,6 @@ output) output "$2" ;;
 install) do_install ;;
 ucm) install_ucm; install_pipewire_nodes; install_pcm_access ;;
 volkeys) install_volkeys ;;
-*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys"; exit 1 ;;
+jack) install_jack ;;
+*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys | jack"; exit 1 ;;
 esac
