@@ -591,14 +591,18 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 // the headset's dashboard open and used. The PC's compositor logged at the same minutes "WaitForAcquire timed out;
 // rendering the next frame before the driver took the sync texture": the black is the PC's target overwritten
 // before vrlink's host took it. 16 frames (222 ms) holds 944 of the 1006 runs; a real cut to black shows 222 ms later.
-enum { QCP_HOLD_MAX = 16 };
+// 2026-12-03: still some flashes, "mostly with the dashboard open" (user, worn). The PC draws its dashboard after the
+// black, so such a frame can be well under 80 % black: a frame where QCP_FRESH_DARK of the 512 samples went black
+// since the last picture counts as black too (a scene that really goes dark still shows, QCP_HOLD_MAX frames later).
+enum { QCP_HOLD_MAX = 16, QCP_FRESH_DARK = 205 /* 40 % */ };
 static struct
 {
 	pthread_mutex_t lock;
 	VkImage last; //!< the frame decided last (vrcompositor copies a frame again until there is a new one)
 	bool last_held;
-	int run;           //!< black frames in a row
-	uint64_t picture;  //!< when the last frame with a picture came
-	unsigned held, logged;
+	int run;              //!< black frames in a row
+	uint64_t picture;     //!< when the last frame with a picture came
+	uint64_t pic_mask[8]; //!< its black samples (qnv_dark)
+	unsigned held, held_partly, logged;
 	uint64_t log_ns;
 } qhold = {PTHREAD_MUTEX_INITIALIZER};

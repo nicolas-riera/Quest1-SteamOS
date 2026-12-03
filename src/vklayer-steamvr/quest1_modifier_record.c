@@ -1,9 +1,10 @@
 // quest1_modifier_record: each stream frame's copy and inset pass, recorded once (black frames from the PC held back).
 // Part of quest1_modifier.c (included by it, in this order: one translation unit).
 
-//! The share of NV12 image n's luma at black (512 samples spread over the frame), -1 if it is not mapped. Each
-//! sample's cache line is cleaned and invalidated first: the decoder wrote the frame behind the CPU's cache.
-static float qnv_dark(int n)
+//! The share of NV12 image n's luma at black (512 samples spread over the frame), -1 if it is not mapped; which
+//! samples are black goes to mask. Each sample's cache line is cleaned and invalidated first: the decoder wrote the
+//! frame behind the CPU's cache.
+static float qnv_dark(int n, uint64_t mask[8])
 {
 	pthread_mutex_lock(&qdb_lock);
 	const uint8_t *y = qnv[n].map;
@@ -24,8 +25,12 @@ static float qnv_dark(int n)
 	__asm__ volatile("dsb ish" ::: "memory");
 #endif
 	unsigned dark = 0;
+	memset(mask, 0, 8 * sizeof(uint64_t));
 	for (unsigned i = 0; i < ROWS * COLS; i++)
-		dark += *at[i] <= 28; // video range: black is 16
+		if (*at[i] <= 28) { // video range: black is 16
+			dark++;
+			mask[i / 64] |= 1ull << (i % 64);
+		}
 	return (float)dark / (ROWS * COLS);
 }
 
@@ -39,22 +44,33 @@ static bool qcp_hold(VkImage nv12)
 		return held;
 	}
 	int n = qnv_find(nv12);
-	float dark = n >= 0 ? qnv_dark(n) : -1;
+	uint64_t mask[8];
+	float dark = n >= 0 ? qnv_dark(n, mask) : -1;
+	// samples black now that were not in the last picture: with the PC's dashboard open its black frames keep the
+	// dashboard (drawn last), so less of them is black than without it
+	unsigned fresh = 0;
+	if (dark >= 0 && qhold.picture)
+		for (int i = 0; i < 8; i++)
+			fresh += (unsigned)__builtin_popcountll(mask[i] & ~qhold.pic_mask[i]);
 	uint64_t now = now_ns();
-	bool held = false;
-	if (dark >= 0.8f) {
+	bool held = false, black = dark >= 0.8f || fresh >= QCP_FRESH_DARK;
+	if (black) {
 		held = qhold.run < QCP_HOLD_MAX && qhold.picture && now - qhold.picture < 500000000ull;
 		qhold.run++;
 		qhold.held += held;
+		qhold.held_partly += held && dark < 0.8f;
 	} else {
 		qhold.run = 0;
-		if (dark >= 0 && dark < 0.5f)
+		if (dark >= 0 && dark < 0.5f) {
 			qhold.picture = now;
+			memcpy(qhold.pic_mask, mask, sizeof(mask));
+		}
 	}
 	qhold.last = nv12;
 	qhold.last_held = held;
 	if (qhold.held != qhold.logged && now - qhold.log_ns > 10000000000ull) {
-		LOG("stream: %u black frames from the PC left out so far (the last picture stays)\n", qhold.held);
+		LOG("stream: %u black frames from the PC left out so far, %u of them partly black (the last picture stays)\n",
+		    qhold.held, qhold.held_partly);
 		qhold.logged = qhold.held;
 		qhold.log_ns = now;
 	}
