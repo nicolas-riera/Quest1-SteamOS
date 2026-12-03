@@ -1121,6 +1121,29 @@ clears it, with the `remote_*` paths, when that process disconnects. On the head
 `tools/headset-dev/chromapid.py`, `vrlinkpaths.c` (14:17, stream on, room view under: pid = vrlink,
 remote_scene_app_showing false). Suspect: with a PC game showing, the button takes the scene apps' room view path.
 
+2026-12-03 evening, the cause and the fix. The byte above was 1 (read-only scan of vrcompositor's memory) and the
+button took the "construction" room view path (setter 0x126ab8 -> 0x1269f8: `camera.enableConstructRoomView` true,
+the system layer's shared byte +0x43f45 at 1), yet the room still covered the whole stream. The room view is not
+drawn under the scene here: vrcompositor draws it into its **system layer** (the overlays' texture, binding 13 of the
+distortion shader), first, in a pass of its own (`tracked_camera_reprojection_simplified_rgb_nv12_ps`, blend
+ONE_MINUS_DST_ALPHA/ONE, target cleared to 0), then the headset's own overlays over it (bounds lines, the dashboard's
+geometry, `distort_geom_*`), and the distortion pass lays that layer over the app's eye: the room, opaque, over the
+whole stream. With the system layer left out of `distort_layered_identity.frag` while keyed (test build, worn): the
+PC's dashboard showed, the room and the headset's overlays did not. The Steam Frame draws the system layer in the
+distortion pass (`renderSystemLayerInDistortPass`, with `useFacetRenderer`): set here, vrcompositor crashed at its
+first frame (SIGSEGV at 0x2dc6f4, no render target bound while drawing "Aurora Sky and Floor"; as on 2026-11-08), and
+Facet runs at ~30 fps here (docs/performance.md). So the layer does it: vrlink's shim publishes the flags of each
+picture's submit (`quest1_views.h`), the layer finds the room view's shaders by their SteamVR files and makes a twin
+of each of their pipelines that writes no alpha, bound instead of it while vrlink's last picture (under 0.3 s old) has
+bit 19 (`qd_room_pipeline`). The system layer's alpha is then the headset's overlays' alone and its colour those
+overlays over the room, and the distortion shader puts the keyed picture between them: the overlays, then the stream
+(premultiplied), then the room; exact where the overlays are opaque or absent, the room taken as the layer's colour at
+their soft edges. Checked: a debug build painting the system layer's alpha showed 0 everywhere but the headset's
+overlays with the room view on, and the stream's alpha 1 on the PC's dashboard only; snapshots (viewed downscaled,
+deleted) with the PC's desktop view open and the room view on: the dashboard over the room in both eyes, the
+headset's overlays over it; the layer's log switches between keyed and not as the room view goes on and off (flags
+0x98018 / 0x18018). Left: a thin green line at the top of each eye with the room view on (the key's edge).
+
 Plan:
 0. ~~Capture vrlink's own output~~ done (above).
 1. ~~`/dev/video-dec0` and a decode test~~ done (`vrdevice_path`, items 5 and 6).

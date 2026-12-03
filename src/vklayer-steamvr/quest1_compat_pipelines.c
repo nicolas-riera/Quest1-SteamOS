@@ -360,7 +360,128 @@ static VkResult retry_pipeline(VkDevice device, VkPipelineCache cache, const VkG
 	return r;
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+// The room view under a keyed Steam Link VR stream (2026-12-03). With the room view on during a stream, the PC draws a
+// key colour where the room should show, and vrcompositor here draws the room view into its system layer (the overlays'
+// texture), which the distortion pass lays over the app's eye: the room covered the whole stream, the PC's dashboard
+// included (user, worn; with the system layer left out of the pass while keyed: the PC's dashboard showed, the room and
+// the headset's own overlays did not). The Steam Frame draws its system layer in the distortion pass
+// (renderSystemLayerInDistortPass), under the scene; here that crashes vrcompositor at its first frame (a null render
+// target while drawing the sky, 2026-11-08 and 2026-12-03 on 2.19.3) and Facet, which the Frame uses with it, runs at
+// ~30 fps. So while vrlink's pictures are keyed (its submits' alpha blend bit, quest1_views.h) the room view's pipelines
+// are swapped as they are bound for twins that write no alpha: the system layer's alpha is then the headset's overlays'
+// alone, its colour the overlays over the room, and distort_layered_identity.frag puts the keyed stream between them.
+static VKAPI_ATTR VkResult VKAPI_CALL create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                                                const VkGraphicsPipelineCreateInfo *ci,
+                                                                const VkAllocationCallbacks *alloc, VkPipeline *out);
+
+#define QD_ROOM_PIPES 48
+static struct
+{
+	VkPipeline pipe, under;
+	const char *name;
+} qd_room_pipes[QD_ROOM_PIPES];
+static _Atomic unsigned qd_room_count;
+
+static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *ci,
+                         const VkAllocationCallbacks *alloc, VkPipeline p)
+{
+	const char *name = NULL;
+	for (uint32_t s = 0; s < ci->stageCount && !name; s++)
+		if (ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+			name = module_room_name(ci->pStages[s].module);
+	if (!name || !p)
+		return;
+	const VkPipelineColorBlendStateCreateInfo *cb = ci->pColorBlendState;
+	const VkPipelineMultisampleStateCreateInfo *ms = ci->pMultisampleState;
+	bool alpha = false;
+	for (uint32_t a = 0; cb && cb->pAttachments && a < cb->attachmentCount; a++)
+		alpha |= (cb->pAttachments[a].colorWriteMask & VK_COLOR_COMPONENT_A_BIT) != 0;
+	LOG("room view: pipeline %p of %s: %d samples, %u attachments, blend %u (%d %d / %d %d), mask 0x%x\n", (void *)p,
+	    name, ms ? (int)ms->rasterizationSamples : 0, cb ? cb->attachmentCount : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].blendEnable : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].srcColorBlendFactor : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].dstColorBlendFactor : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].srcAlphaBlendFactor : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].dstAlphaBlendFactor : 0,
+	    cb && cb->attachmentCount ? cb->pAttachments[0].colorWriteMask : 0);
+	if (!alpha || cb->attachmentCount > 4)
+		return;
+	VkGraphicsPipelineCreateInfo v = *ci;
+	VkPipelineColorBlendStateCreateInfo vcb = *cb;
+	VkPipelineColorBlendAttachmentState att[4];
+	for (uint32_t a = 0; a < cb->attachmentCount; a++) {
+		att[a] = cb->pAttachments[a];
+		att[a].colorWriteMask &= ~VK_COLOR_COMPONENT_A_BIT;
+	}
+	vcb.pAttachments = att;
+	v.pColorBlendState = &vcb;
+	v.flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+	v.basePipelineHandle = VK_NULL_HANDLE;
+	v.basePipelineIndex = -1;
+	VkPipeline under = VK_NULL_HANDLE;
+	// through the layer's own path, as its original (made 1-sample, its modules rewritten when the blob needs it)
+	VkResult r = create_graphics_pipelines(device, cache, 1, &v, alloc, &under);
+	if (r != VK_SUCCESS || !under) {
+		LOG("room view: its twin without alpha refused: %d\n", r);
+		return;
+	}
+	pthread_mutex_lock(&g_lock);
+	unsigned i = 0;
+	while (i < QD_ROOM_PIPES && qd_room_pipes[i].pipe)
+		i++;
+	if (i < QD_ROOM_PIPES) {
+		qd_room_pipes[i].pipe = p;
+		qd_room_pipes[i].under = under;
+		qd_room_pipes[i].name = name;
+		atomic_fetch_add(&qd_room_count, 1);
+	}
+	pthread_mutex_unlock(&g_lock);
+	if (i == QD_ROOM_PIPES) {
+		LOG("room view: more than %d pipelines: the newer ones stay over the stream\n", QD_ROOM_PIPES);
+		device_of(device)->DestroyPipeline(device, under, alloc);
+	}
+}
+
+//! vkDestroyPipeline: a room view pipeline's twin goes with it
+static void qd_room_forget(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
+{
+	VkPipeline under = VK_NULL_HANDLE;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_ROOM_PIPES && !under; i++)
+		if (p && qd_room_pipes[i].pipe == p) {
+			under = qd_room_pipes[i].under;
+			qd_room_pipes[i].pipe = qd_room_pipes[i].under = VK_NULL_HANDLE;
+			atomic_fetch_sub(&qd_room_count, 1);
+		}
+	pthread_mutex_unlock(&g_lock);
+	if (under)
+		device_of(device)->DestroyPipeline(device, under, alloc);
+}
+
+//! vkCmdBindPipeline (quest1_scanout_cmds.c): the pipeline to bind instead of p, a room view's twin while keyed
+static VkPipeline qd_room_pipeline(VkPipeline p)
+{
+	if (!atomic_load(&qd_room_count))
+		return p;
+	bool keyed = qcp_stream_keyed();
+	static _Atomic int was = -1;
+	if (atomic_exchange(&was, keyed) != keyed)
+		LOG("room view: %s\n", keyed ? "the stream is keyed: the room view drawn without alpha, under it"
+		                             : "the stream is not keyed: the room view drawn as SteamVR does");
+	if (!keyed)
+		return p;
+	VkPipeline r = p;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_ROOM_PIPES; i++)
+		if (qd_room_pipes[i].pipe == p) {
+			r = qd_room_pipes[i].under;
+			break;
+		}
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
                                                               const VkGraphicsPipelineCreateInfo *ci,
                                                               const VkAllocationCallbacks *alloc, VkPipeline *out)
 {
@@ -445,6 +566,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 			r = VK_SUCCESS;
 	}
 	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                                              const VkGraphicsPipelineCreateInfo *ci,
+                                                              const VkAllocationCallbacks *alloc, VkPipeline *out)
+{
+	VkResult r = create_graphics_pipelines(device, cache, n, ci, alloc, out);
+	for (uint32_t i = 0; i < n; i++)
+		qd_room_note(device, cache, &ci[i], alloc, out[i]);
+	return r;
+}
+
+//! vkDestroyPipeline: a room view pipeline's twin goes with it
+static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
+{
+	qd_room_forget(device, p, alloc);
+	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t n,

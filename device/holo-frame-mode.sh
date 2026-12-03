@@ -110,7 +110,7 @@ PORT = {
         "sharpening": False,
         "overlayMips": 1,
         "overlayRenderQuality_2": 1,
-        "renderSystemLayerInDistortPass": False,  # True (the Steam Frame's): vrcompositor crashes at start (2026-11-08)
+        "renderSystemLayerInDistortPass": False,  # True (the Steam Frame's): vrcompositor crashes at its first frame (2026-11-08, again on 2.19.3 2026-12-03)
         "useFacetRenderer": False,
         "depthReprojectionMesh": False,
         "showMirrorView": False,

@@ -63,12 +63,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   reached the PC). The user, speaking into it on the table: fine. Earlier (2026-12-02) a tone linked straight into
   vrlink's input reached the PC clean with CPUs 4-7 saturated. Left: catch it worn (record "Steam Link Microphone" on
   the PC during a game, with PipeWire's `pw-top` errors on the headset), and A/B the echo canceller then.
-- The PC's chroma key with the passthrough button (user, 2026-12-03: "the passthrough ignores the chroma key and
-  masks everything, the dashboard too, as if a flag were missing"). Property 2119 on the headset made the button dead
-  (worn, 2026-12-03): removed (docs/streaming.md "The PC's chroma key", 2026-12-03). Measured without it, the room view
-  turned on through vrcompositor's mailbox like the button: vrlink submits with bit 19 (flags 0x98018), the PC's
-  dashboard stays (its region unchanged for 21 s) and the room replaces the rest. To check worn: the passthrough button
-  during a stream with the PC's dashboard open.
+- The PC's chroma key with the passthrough button: the room view now goes under the keyed stream (docs/streaming.md
+  "The PC's chroma key", 2026-12-03 evening; snapshots right). To check worn: the passthrough button during a stream
+  with the PC's dashboard open, the headset's own dashboard over it; a thin green line at the top of each eye is left.
 - Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
   sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
   when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
@@ -77,10 +74,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
     from 9 fps (panels off) to 72, the PC's rate control and prediction catching up. 2026-11-29 (e17c0f1): while a
     stream runs the headset keeps 72 fps with the panels off, and goes back to 9 fps ~4 s after vrlink has exited
     (checked 2026-11-30). To judge worn: put-on during a stream.
-  - The PC's chroma key (docs/streaming.md "The PC's chroma key"): the layer keys the green out (worn: the cutout
-    around the PC's dashboard is right, 2026-12-02), but vrcompositor draws the toggled room view over the stream, so
-    the dashboard still disappears. Find how the Frame's vrlink makes the room view go under the stream (its submit
-    flags, `vrlink_roomview_request`, `/vrlink/steamvr/remote_roomview_*`); `camera.forceSceneAlphaBlending` is not it.
   - Encode sizes other than 1024 a view: a width lowered during a session broke the picture and a change made it
     tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
     1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and

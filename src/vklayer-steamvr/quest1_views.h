@@ -18,6 +18,12 @@ struct q1_views
 	float wide[2][4];  //!< each eye's wide view in the atlas: u0 v0 u1 v1
 	float inset[2][4]; //!< the inset's place over it, in the atlas; the inset itself is the view just above
 	uint64_t alive_ns; //!< CLOCK_MONOTONIC, written every second while vrlink runs
+	//! The flags of vrlink's last submit with a picture, and its time (CLOCK_MONOTONIC): bit 19 (0x80000, the app's
+	//! alpha blend) is set while the PC keys its frames for the room view (quest1_compat_pipelines.c, qd_room_pipeline).
+	//! Last, so that a layer built before them reads the rest as before.
+	uint32_t submit_flags;
+	uint32_t pad_;
+	uint64_t submit_ns;
 };
 
 // The head pose of each frame vrlink submits, for vrcompositor's distortion (quest1_modifier_pose.c): the layer pairs

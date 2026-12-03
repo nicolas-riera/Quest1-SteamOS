@@ -651,9 +651,14 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 	uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 	static uint64_t last_picture;
 	bool picture = eye_l && eye_r && count;
-	if (picture)
+	if (picture) {
 		last_picture = now;
-	else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < EMPTY_PASS_NS) {
+		struct q1_views *v = views_open(); // the flags, for the room view under a keyed stream (quest1_views.h)
+		if (v) {
+			__atomic_store_n(&v->submit_flags, flags, __ATOMIC_RELAXED);
+			__atomic_store_n(&v->submit_ns, now, __ATOMIC_RELEASE);
+		}
+	} else if (!eye_l && !eye_r && !count && last_picture && now - last_picture < EMPTY_PASS_NS) {
 		return 0; // VRCompositorError_None
 	}
 	flash_watch(frame, picture, !picture && !eye_l && !eye_r && !count, now);

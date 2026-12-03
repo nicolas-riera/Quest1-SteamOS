@@ -141,7 +141,7 @@ static const struct q1_views *qcp_views_map(void)
 	atomic_store(&tried_ns, t);
 	int fd = open(Q1_VIEWS_PATH, O_RDONLY | O_CLOEXEC);
 	struct stat st;
-	void *p = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(*m)
+	void *p = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)offsetof(struct q1_views, submit_flags)
 	              ? mmap(NULL, sizeof(*m), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
 	if (fd >= 0)
 		close(fd);
@@ -161,6 +161,18 @@ static uint64_t qcp_vrlink_alive_ns(void)
 {
 	const struct q1_views *v = qcp_views_map();
 	return v ? __atomic_load_n(&v->alive_ns, __ATOMIC_RELAXED) : 0;
+}
+
+//! Whether vrlink submitted its last picture, under 0.3 s ago, with the app's alpha blend (bit 19): the PC keys its frames
+//! for the room view (quest1_views.h). A shim older than the flags leaves them at 0 (the views' file is shorter: the
+//! rest of its page reads as zeros).
+static bool qcp_stream_keyed(void)
+{
+	const struct q1_views *v = qcp_views_map();
+	if (!v)
+		return false;
+	uint64_t t = __atomic_load_n(&v->submit_ns, __ATOMIC_ACQUIRE);
+	return t && now_ns() - t < 300000000ull && (__atomic_load_n(&v->submit_flags, __ATOMIC_RELAXED) & 0x80000u);
 }
 
 //! vrlink's views (quest1_views.h) in vrcompositor, or false when it published none.

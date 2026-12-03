@@ -55,12 +55,22 @@ static bool module_is_keyed(VkShaderModule m)
 	return r;
 }
 
+#define ROOM_MODULES 48
+static struct
+{
+	VkShaderModule m;
+	const char *name;
+} room_modules[ROOM_MODULES];
+
 static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m, const VkAllocationCallbacks *alloc)
 {
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < KEYED_MODULES; i++)
 		if (keyed_modules[i] == m)
 			keyed_modules[i] = VK_NULL_HANDLE;
+	for (unsigned i = 0; i < ROOM_MODULES; i++)
+		if (room_modules[i].m == m)
+			room_modules[i].m = VK_NULL_HANDLE;
 	for (unsigned i = 0; i < MOD_CODES; i++)
 		if (mod_codes[i].module == m && m) {
 			free(mod_codes[i].code);
@@ -120,9 +130,82 @@ static int distort_layered_version(const VkShaderModuleCreateInfo *ci)
 	return -1;
 }
 
+// SteamVR's room view (the passthrough cameras) is drawn by its tracked_camera_*_ps shaders, which vrcompositor loads
+// from /opt/steamvr/resources/shaders/vulkan: their modules are found by comparing the code with those files
+// (quest1_compat_pipelines.c, qd_room_pipeline).
+#include <glob.h>
+#define ROOM_FILES 48
+static struct
+{
+	size_t size;
+	uint64_t fnv;
+	char name[80];
+} room_files[ROOM_FILES];
+static unsigned room_nfiles;
+static pthread_once_t room_once = PTHREAD_ONCE_INIT;
+
+static uint64_t fnv1a(const void *p, size_t n)
+{
+	uint64_t h = 0xcbf29ce484222325ull;
+	for (size_t i = 0; i < n; i++)
+		h = (h ^ ((const uint8_t *)p)[i]) * 0x100000001b3ull;
+	return h;
+}
+
+static void room_files_load(void)
+{
+	glob_t g;
+	if (glob("/opt/steamvr/resources/shaders/vulkan/tracked_camera*_ps.spv", 0, NULL, &g) != 0)
+		return;
+	for (size_t i = 0; i < g.gl_pathc && room_nfiles < ROOM_FILES; i++) {
+		FILE *f = fopen(g.gl_pathv[i], "rb");
+		if (!f)
+			continue;
+		uint8_t *b = NULL;
+		long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+		if (n > 0 && n < (8 << 20) && fseek(f, 0, SEEK_SET) == 0 && (b = malloc((size_t)n)) &&
+		    fread(b, 1, (size_t)n, f) == (size_t)n) {
+			const char *base = strrchr(g.gl_pathv[i], '/');
+			room_files[room_nfiles].size = (size_t)n;
+			room_files[room_nfiles].fnv = fnv1a(b, (size_t)n);
+			snprintf(room_files[room_nfiles].name, sizeof(room_files[0].name), "%s", base ? base + 1 : g.gl_pathv[i]);
+			room_nfiles++;
+		}
+		free(b);
+		fclose(f);
+	}
+	globfree(&g);
+}
+
+//! The file name of SteamVR's room view shader that ci is, or NULL
+static const char *room_file_of(const VkShaderModuleCreateInfo *ci)
+{
+	if (strcmp(program_invocation_short_name, "vrcompositor") != 0)
+		return NULL;
+	pthread_once(&room_once, room_files_load);
+	uint64_t h = 0;
+	for (unsigned i = 0; i < room_nfiles; i++)
+		if (ci->codeSize == room_files[i].size && (h || (h = fnv1a(ci->pCode, ci->codeSize))) && h == room_files[i].fnv)
+			return room_files[i].name;
+	return NULL;
+}
+
+//! The room view shader that module m is, or NULL
+static const char *module_room_name(VkShaderModule m)
+{
+	const char *r = NULL;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < ROOM_MODULES && !r; i++)
+		if (m && room_modules[i].m == m)
+			r = room_modules[i].name;
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo *ci,
                                                          const VkAllocationCallbacks *alloc, VkShaderModule *out)
 {
+	const char *room = room_file_of(ci);
 	VkShaderModuleCreateInfo rewritten, identity;
 	uint32_t *code = NULL, words = 0;
 	int v = distort_layered_version(ci);
@@ -175,6 +258,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 	VkResult r = device_of(device)->CreateShaderModule(device, ci, alloc, out);
 	if (r == VK_SUCCESS && ci->codeSize >= 20 && ci->pCode[0] == 0x07230203)
 		mod_code_put(*out, ci->pCode, (uint32_t)(ci->codeSize / 4));
+	if (r == VK_SUCCESS && room) {
+		pthread_mutex_lock(&g_lock);
+		for (unsigned i = 0; i < ROOM_MODULES; i++)
+			if (!room_modules[i].m) {
+				room_modules[i].m = *out;
+				room_modules[i].name = room;
+				break;
+			}
+		pthread_mutex_unlock(&g_lock);
+	}
 	if (r == VK_SUCCESS && keyed) {
 		pthread_mutex_lock(&g_lock);
 		for (unsigned i = 0; i < KEYED_MODULES; i++)

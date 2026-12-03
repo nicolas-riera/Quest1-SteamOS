@@ -284,12 +284,16 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qh_after_draw(cb);
 }
 
+static VkPipeline qd_room_pipeline(VkPipeline p); // quest1_compat_pipelines.c
+
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p)
 {
 	QS_TRACE_NEXT(PFN_vkCmdBindPipeline, "vkCmdBindPipeline")
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p BindPipeline %s %p\n", (void *)cb, bp == VK_PIPELINE_BIND_POINT_COMPUTE ? "compute" : "graphics",
 		    (void *)p);
+	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)
+		p = qd_room_pipeline(p); // the room view under a keyed stream (quest1_compat_pipelines.c)
 	next(cb, bp, p);
 }
 

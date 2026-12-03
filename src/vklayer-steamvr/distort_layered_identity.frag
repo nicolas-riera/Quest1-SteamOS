@@ -124,8 +124,12 @@ void main()
 	// se2_ck, in linear light: the key's channels less the others; transparent from the threshold down to 1.5 times
 	// the noise floor; premultiplied, the key's share taken out of the colour (no green fringe). The pipeline blends
 	// it over the room view (quest1_compat_pipelines.c); alpha stays 1 when no key is set.
+	// 2026-12-03: the room view is in the overlays' texture here (vrcompositor's system layer), drawn without alpha
+	// while the stream is keyed (quest1_compat_pipelines.c, qd_room_pipeline): its alpha is the headset's overlays'
+	// alone and its colour those overlays over the room, so the keyed picture goes between the two (below).
 	uint key = layers.layer[index].u3;
-	if (key >= 1u && key <= 6u) {
+	bool keyed = key >= 1u && key <= 6u;
+	if (keyed) {
 		vec3 k3 = vec3(key == 1u || key == 5u || key == 6u, key == 2u || key == 4u || key == 6u,
 		               key == 3u || key == 4u || key == 5u);
 		vec3 on = mix(vec3(1.0), c, k3), off = mix(c, vec3(0.0), k3);
@@ -140,6 +144,14 @@ void main()
 	vec4 o = texture(sampler2D(overlays, smp), green.zw);
 	float ao = o.a + a * (1.0 - o.a);
 	vec3 r = (o.rgb + c * (1.0 - o.a)) * frame.scale.xyz / max(ao, 1e-4);
+#ifdef STEAMVR_2_19
+	// keyed: o.rgb = overlays + (1 - o.a) room; the overlays, then the picture (premultiplied), then the room. Exact
+	// where the overlays are opaque or absent; at their soft edges the room is taken as o.rgb.
+	if (keyed) {
+		ao = 1.0;
+		r = (o.rgb * (1.0 - (1.0 - o.a) * a) + c * (1.0 - o.a)) * frame.scale.xyz;
+	}
+#endif
 	r = mix(pow(r, vec3(0.41666667)) * 1.055 - 0.055, r * 12.92, lessThanEqual(r, vec3(0.0031308)));
 	color = vec4(max(r * frame.scale_srgb, vec3(frame.floor_)) * ao, ao);
 }
