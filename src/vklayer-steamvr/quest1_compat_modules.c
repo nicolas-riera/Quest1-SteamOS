@@ -417,9 +417,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,
 	return r;
 }
 
+static bool qd_insets_pushed(void); // quest1_compat_pipelines.c
+struct qd_insets;
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo *ci,
                                                            const VkAllocationCallbacks *alloc, VkPipelineLayout *out)
 {
+	// the push constants of Steam Link VR's insets (qd_push_insets, quest1_compat_pipelines.c), in every layout of
+	// vrcompositor's that has none
+	VkPipelineLayoutCreateInfo with = *ci;
+	const VkPushConstantRange range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64 /* sizeof(struct qd_insets) */};
+	if (ci->pushConstantRangeCount == 0 && qd_insets_pushed()) {
+		with.pushConstantRangeCount = 1;
+		with.pPushConstantRanges = &range;
+		ci = &with;
+	}
 	VkResult r = device_of(device)->CreatePipelineLayout(device, ci, alloc, out);
 	if (r == VK_SUCCESS) {
 		char buf[480];

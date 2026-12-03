@@ -370,9 +370,9 @@ static VkResult retry_pipeline(VkDevice device, VkPipelineCache cache, const VkG
 // ~30 fps. So while vrlink's pictures are keyed (its submits' alpha blend bit, quest1_views.h) the room view's pipelines
 // are swapped as they are bound for twins that write no alpha: the system layer's alpha is then the headset's overlays'
 // alone, its colour the overlays over the room, and distort_layered_identity.frag puts the keyed stream between them.
-static VKAPI_ATTR VkResult VKAPI_CALL create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
-                                                                const VkGraphicsPipelineCreateInfo *ci,
-                                                                const VkAllocationCallbacks *alloc, VkPipeline *out);
+static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                         const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc,
+                                         VkPipeline *out);
 
 #define QD_ROOM_PIPES 48
 static struct
@@ -481,9 +481,9 @@ static VkPipeline qd_room_pipeline(VkPipeline p)
 	return r;
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
-                                                              const VkGraphicsPipelineCreateInfo *ci,
-                                                              const VkAllocationCallbacks *alloc, VkPipeline *out)
+static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                          const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc,
+                                          VkPipeline *out)
 {
 	if (spirv_debug())
 		for (uint32_t i = 0; i < n; i++)
@@ -568,21 +568,111 @@ static VKAPI_ATTR VkResult VKAPI_CALL create_graphics_pipelines(VkDevice device,
 	return r;
 }
 
+// Steam Link VR's insets, blended in by distort_layered_identity.frag (2026-12-03, qcp_inset_in_distortion): their
+// places reach it as push constants, set as vrcompositor binds that shader's pipelines. vrcompositor's pipeline layouts
+// have no push constants, so the layer gives each one it makes a fragment range for them (CreatePipelineLayout,
+// quest1_compat_modules.c): all of vrcompositor's layouts get the same, so the ones it binds its descriptor sets with
+// stay compatible with the pipelines'. The places came first from texels of the copy, read in every pixel: 2.4 ms of
+// GPU a frame more than this (streambench.c).
+struct qd_insets
+{
+	float place[2][4]; //!< per atlas half (top: the left eye), the inset over the wide view (u1 <= u0: none)
+	float tile[2][4];  //!< the inset made smaller, in the copy (its uv: u0 v0 u1 v1; qcp_tiles)
+};
+
+#define QD_INSET_PIPES 32
+static struct
+{
+	VkPipeline pipe;
+	VkPipelineLayout layout;
+} qd_inset_pipes[QD_INSET_PIPES];
+
+//! Whether the layer gives vrcompositor's pipeline layouts the insets' push constants.
+static bool qd_insets_pushed(void)
+{
+	static int on = -1;
+	if (on < 0)
+		on = strcmp(program_invocation_short_name, "vrcompositor") == 0 && qcp_inset_in_distortion();
+	return on;
+}
+
+static void qd_insets_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
+{
+	bool keyed = false;
+	for (uint32_t s = 0; s < ci->stageCount; s++)
+		keyed |= ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT && module_is_keyed(ci->pStages[s].module);
+	if (!keyed || !p || !qd_insets_pushed())
+		return;
+	pthread_mutex_lock(&g_lock);
+	unsigned i = 0;
+	while (i < QD_INSET_PIPES && qd_inset_pipes[i].pipe)
+		i++;
+	if (i < QD_INSET_PIPES) {
+		qd_inset_pipes[i].pipe = p;
+		qd_inset_pipes[i].layout = ci->layout;
+	}
+	pthread_mutex_unlock(&g_lock);
+	if (i == QD_INSET_PIPES)
+		LOG("stream: more than %d distortion pipelines: the insets are left out of the newer ones\n", QD_INSET_PIPES);
+}
+
+//! vkDestroyPipeline: a distortion pipeline is forgotten (its handle may come back as another pipeline's)
+static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
+{
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_INSET_PIPES; i++)
+		if (qd_inset_pipes[i].pipe == p)
+			qd_inset_pipes[i].pipe = VK_NULL_HANDLE;
+	pthread_mutex_unlock(&g_lock);
+	qd_room_forget(device, p, alloc);
+	device_of(device)->DestroyPipeline(device, p, alloc);
+}
+
+//! After vkCmdBindPipeline (quest1_scanout_cmds.c): the insets' places for distort_layered_identity.frag
+static void qd_push_insets(VkCommandBuffer cb, VkPipeline p)
+{
+	VkPipelineLayout layout = VK_NULL_HANDLE;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_INSET_PIPES && !layout; i++)
+		if (qd_inset_pipes[i].pipe == p)
+			layout = qd_inset_pipes[i].layout;
+	pthread_mutex_unlock(&g_lock);
+	if (!layout)
+		return;
+	struct qd_insets in = {{{0}}};
+	struct q1_views v;
+	int32_t tile[2][4];
+	float view[2][4];
+	const uint32_t fw = atomic_load(&qcp_frame_w), fh = atomic_load(&qcp_frame_h);
+	// only while the stream shows: its picture is then the only app texture (the shader checks no texture's size: that
+	// cost 0.5 ms of GPU a frame)
+	const bool streaming = now_ns() - atomic_load(&qs_stream_ns) < 500000000ull;
+	if (fw && fh && streaming && qcp_views(&v) && qcp_tiles(&v, fw, fh, tile, view))
+		for (int e = 0; e < 2; e++) {
+			const float *w = v.wide[e];
+			const int h = (w[1] + w[3]) * 0.5f < 0.5f ? 0 : 1;
+			memcpy(in.place[h], v.inset[e], sizeof(in.place[h]));
+			in.tile[h][0] = (float)tile[h][0] / (float)fw;
+			in.tile[h][1] = (float)tile[h][1] / (float)fh;
+			in.tile[h][2] = (float)(tile[h][0] + tile[h][2]) / (float)fw;
+			in.tile[h][3] = (float)(tile[h][1] + tile[h][3]) / (float)fh;
+		}
+	static PFN_vkCmdPushConstants push;
+	if (!push)
+		push = (PFN_vkCmdPushConstants)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdPushConstants");
+	push(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(in), &in);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
                                                               const VkGraphicsPipelineCreateInfo *ci,
                                                               const VkAllocationCallbacks *alloc, VkPipeline *out)
 {
 	VkResult r = create_graphics_pipelines(device, cache, n, ci, alloc, out);
-	for (uint32_t i = 0; i < n; i++)
+	for (uint32_t i = 0; i < n; i++) {
+		qd_insets_note(&ci[i], out[i]);
 		qd_room_note(device, cache, &ci[i], alloc, out[i]);
+	}
 	return r;
-}
-
-//! vkDestroyPipeline: a room view pipeline's twin goes with it
-static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
-{
-	qd_room_forget(device, p, alloc);
-	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t n,

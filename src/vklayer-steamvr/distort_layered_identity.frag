@@ -88,19 +88,63 @@ layout(location = 2) noperspective in vec4 blue;
 layout(location = 3) flat in uint index;
 layout(location = 0) out vec4 color;
 
+// Steam Link VR's sharp insets (2026-12-03). vrlink's frame is an atlas of four 1024x1024 views stacked, per eye the
+// sharp inset over the wide view it sits in (quest1_views.h); vrcompositor reads the wide views only. Each inset is
+// blended in here with the edge of Valve's own shader for the Frame (distort_ps_achromatic_se2): full up to 80 % of the
+// inset's half size, none at 99 %. Before, the layer blended them into an output 1.5 times the frame, in a pass of its
+// own with smaller levels of the copy. The layer's copy of the frame now holds each inset made smaller, at about the
+// size it is shown at, in the place of its own view, which nothing else reads (quest1_modifier_record.c,
+// nv12_down.frag), and this shader reads it with one tap; the places come in push constants that the layer adds to
+// vrcompositor's pipeline layouts and sets as it binds this shader's pipelines (quest1_compat_pipelines.c,
+// qd_push_insets). The distortion pass costs ~0.65 ms of GPU a frame more with the insets than without (2026-12-03,
+// tools/headset-dev/streamsim.cpp at 710 MHz). Ways that cost more, measured: the places read from texels of the copy
+// in every pixel (+2.4 ms: dependent reads), four taps a pixel over the inset's footprint instead of the tile, the
+// copy's height checked in every pixel (textureSize: +0.5 ms), the tiles below the frame in a taller copy with
+// vrcompositor's coordinates scaled in every pixel (+0.4 ms more: the main read then no longer straight from the
+// interpolated coordinates), the copy's texture picked per read with `?:` (the blob read all three of the app's
+// textures).
+layout(push_constant) uniform Insets
+{
+	vec4 place[2]; // per atlas half (top: the left eye), the inset over the wide view: u0 v0 u1 v1 (u1 <= u0: none)
+	vec4 tile[2];  // the inset made smaller, in the copy's uv
+} insets;
+
+// One function per app texture (T: app[0], app[1], app[2]), each reading only its own (not passed as a function
+// argument, nor picked per read: the blob then read all three). The layer pushes places only while the stream shows
+// (its picture is then the only app texture); a pixel outside the inset's place leaves at once.
+#define INSET(NAME, T)                                                                                                 \
+	vec3 NAME(vec2 uv)                                                                                                 \
+	{                                                                                                                  \
+		vec3 c = texture(sampler2D(T, smp), uv).rgb;                                                                   \
+		int h = uv.y < 0.5 ? 0 : 1;                                                                                    \
+		vec4 place = insets.place[h];                                                                                  \
+		if (uv.x <= place.x || uv.x >= place.z || uv.y <= place.y || uv.y >= place.w)                                  \
+			return c;                                                                                                  \
+		vec2 f = (uv - place.xy) / (place.zw - place.xy);                                                              \
+		vec2 e = abs(f * 2.0 - 1.0);                                                                                   \
+		float w = 1.0 - clamp((max(e.x, e.y) - 0.8) * 5.2631578, 0.0, 1.0);                                            \
+		if (w <= 0.0)                                                                                                  \
+			return c;                                                                                                  \
+		vec3 t = texture(sampler2D(T, smp), mix(insets.tile[h].xy, insets.tile[h].zw, f)).rgb;                         \
+		return mix(c, t, w);                                                                                           \
+	}
+INSET(inset0, app[0])
+INSET(inset1, app[1])
+INSET(inset2, app[2])
+
 void main()
 {
 	vec2 uv = green.xy;
 	vec3 c;
 	switch (index) {
 	case 0u:
-		c = texture(sampler2D(app[0], smp), uv).rgb;
+		c = inset0(uv);
 		break;
 	case 1u:
-		c = texture(sampler2D(app[1], smp), uv).rgb;
+		c = inset1(uv);
 		break;
 	default:
-		c = texture(sampler2D(app[2], smp), uv).rgb;
+		c = inset2(uv);
 		break;
 	}
 	mat4 b = frame.eye == 0u ? layers.layer[index].eye[0].bounds : layers.layer[index].eye[1].bounds;

@@ -284,6 +284,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qh_after_draw(cb);
 }
 
+static void qd_push_insets(VkCommandBuffer cb, VkPipeline p); // quest1_compat_pipelines.c
+
 static VkPipeline qd_room_pipeline(VkPipeline p); // quest1_compat_pipelines.c
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p)
@@ -295,6 +297,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)
 		p = qd_room_pipeline(p); // the room view under a keyed stream (quest1_compat_pipelines.c)
 	next(cb, bp, p);
+	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)
+		qd_push_insets(cb, p); // Steam Link VR's insets for the distortion pass (quest1_compat_pipelines.c)
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdEndRenderPass(VkCommandBuffer cb)

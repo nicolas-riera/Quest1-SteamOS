@@ -542,6 +542,26 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
       the two the inset's level falls between (~0.96 here: levels 0 and 1): made over the insets' rows only and
       without the unread level, 0.57 ms, so ~0.9 ms of GPU less a stream frame, the same picture. A fragment pass
       per level instead of the blits, or the output as one pass per eye band: no gain.
+    - 2026-12-03: the insets are blended in vrcompositor's distortion pass instead, as Valve's `se2` shader does on
+      the Frame (`qcp_inset_in_distortion`; the old path stays for `enableSimplifiedShaders`). The layer's one pass
+      copies the wide views only (a few rows around them, read at their edges) and makes each inset smaller, to about
+      the size it is shown at (1.5 times its place in the atlas: vrcompositor's eye buffers are 1500x1664 over a
+      1024x1024 wide view), into a tile in the place of its own view, which nothing reads then (`qcp_tiles`,
+      `nv12_down.frag`: four bilinear taps over the ~1.8-texel footprint of each pixel, read straight from the NV12
+      frame). The copy keeps the frame's size, so vrcompositor reads it with its own coordinates; no output pass, no
+      smaller levels, ~45 MB less. `distort_layered_identity.frag` reads the tile with one tap inside the inset's place,
+      which comes in push constants that the layer adds to vrcompositor's pipeline layouts and sets as it binds that
+      shader's pipelines (`qd_push_insets`), only while the stream shows. Measured with the stream simulator
+      (`tools/headset-dev/streamsim.cpp`, dashboard shown, GPU at 710 MHz as worn, each part by skipping it live in a
+      test build): vrcompositor 11.7 -> 10.8 ms of GPU a frame; the layer's passes 2.6 -> 0.9 ms, the distortion pass
+      4.45 -> 5.25 ms (4.6 with no inset at all). Ways that cost more, measured the same way: four taps a pixel in the
+      distortion pass instead of the tile (6.2 ms for that pass, in a real stream), the copy's height checked in every pixel
+      (`textureSize`: +0.5 ms), the tiles below the frame in a taller copy with vrcompositor's coordinates scaled in
+      every pixel (+0.4 ms more: the main read no longer straight from the interpolated coordinates), the places read
+      from texels of the copy in every pixel (+2.4 ms), the copy's texture picked per read with `?:` (the blob read all
+      three of the app's textures: 19-20 ms a frame instead of 15-16). The picture: the wide views are resampled once
+      instead of twice (sharper), the insets as before in place (snapshots of the simulator's atlas, whose insets have
+      another hue than their wide views: the same rectangles as the old path's, no line at the wide views' edges).
     - The copies (and outputs) of one size share one memory: each frame copies only the frame vrcompositor then reads.
       vrlink shares 16 frame buffers, and 16 copies of 16 MB each were made as the session started: the headset swapped
       ~700 MB within seconds and stalled (Monado's re-projection too). ~150-250 MB now; vrcompositor's GPU memory went

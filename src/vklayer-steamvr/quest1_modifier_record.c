@@ -161,7 +161,7 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	pthread_mutex_lock(&qcs.lock);
 	struct qnv_copy c = qcp[k];
 	pthread_mutex_unlock(&qcs.lock);
-	if (!c.fb)
+	if (!c.fb && !c.out_fb)
 		return;
 	if (qcp_hold(c.nv12)) {
 		atomic_store(&qs_stream_ns, now_ns()); // still streaming
@@ -182,15 +182,55 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	atomic_store(&copied, (uint64_t)c.nv12);
 	qsp_picture(cb, c.nv12, true); // vrlink's last submit before now (quest1_modifier_pose.c)
 	VkRect2D area = {{0, 0}, {c.w, c.h}};
-	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qcs.rp, c.fb, area, 0, NULL};
+	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qcs.rp, c.fb ? c.fb : c.out_fb, area, 0, NULL};
 	begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
 	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pipe);
 	VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
 	viewport(cb, 0, 1, &v);
-	scissor(cb, 0, 1, &area);
 	sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pl, 0, 1, &c.set, 0, NULL);
-	draw(cb, 3, 1, 0, 0);
+	// With the insets blended in vrcompositor's distortion pass (qcp_inset_in_distortion), the wide views only (and a
+	// few rows around them, read at their edges), then each inset made smaller into its tile, in its own view's place
+	// (nv12_down.frag): the distortion pass reads a tile with one tap. The layer's passes take ~0.9 ms of GPU a frame
+	// this way, 2.6 with the output pass and its levels (2026-12-03, tools/headset-dev/streamsim.cpp at 710 MHz).
+	struct q1_views tv;
+	int32_t tile[2][4];
+	float tview[2][4];
+	const bool tiles = !c.fb && qcs.pipe3 && qcp_views(&tv) && qcp_tiles(&tv, c.w, c.h, tile, tview);
+	for (int e = 0; e < (tiles ? 2 : 1); e++) {
+		VkRect2D rows = area;
+		if (tiles) { // the wide view below the inset view
+			int32_t y0 = (int32_t)(tview[e][3] * c.h) - QCP_EDGE, y1 = (int32_t)((2 * tview[e][3] - tview[e][1]) * c.h) + QCP_EDGE;
+			y0 = y0 < 0 ? 0 : y0;
+			y1 = y1 > (int32_t)c.h ? (int32_t)c.h : y1;
+			rows.offset.y = y0;
+			rows.extent.height = (uint32_t)(y1 > y0 ? y1 - y0 : 0);
+		}
+		scissor(cb, 0, 1, &rows);
+		draw(cb, 3, 1, 0, 0);
+	}
+	if (tiles) {
+		bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pipe3);
+		sets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pl3, 0, 1, &c.set, 0, NULL);
+		for (int e = 0; e < 2; e++) {
+			VkViewport tv_ = {(float)tile[e][0], (float)tile[e][1], (float)tile[e][2], (float)tile[e][3], 0, 1};
+			VkRect2D ts = {{tile[e][0], tile[e][1]}, {(uint32_t)tile[e][2], (uint32_t)tile[e][3]}};
+			viewport(cb, 0, 1, &tv_);
+			scissor(cb, 0, 1, &ts);
+			// the inset's texels per pixel of the tile, and the taps' offset over that footprint
+			float sx = (tview[e][2] - tview[e][0]) * c.w / tile[e][2], sy = (tview[e][3] - tview[e][1]) * c.h / tile[e][3];
+			float st = sx > sy ? sx : sy, o = st <= 2 ? (st > 1 ? (st - 1) * 0.5f : 0) : st * 0.25f;
+			struct qcp_down pc = {{tview[e][0], tview[e][1], tview[e][2], tview[e][3]}, {o / c.w, o / c.h}};
+			push(cb, qcs.pl3, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+			draw(cb, 3, 1, 0, 0);
+		}
+	}
 	end(cb);
+	if (!c.fb) {
+		atomic_store(&qcp_frame_w, c.w); // (the insets' push constants: qd_push_insets)
+		atomic_store(&qcp_frame_h, c.h);
+		atomic_store(&qs_stream_ns, now_ns()); // (quest1_scanout.c: vrcompositor's distortion pass shows it)
+		return;
+	}
 	// The insets' places (vrlink, quest1_views.h) and the level each is read at in the output (its texels per output
 	// pixel), before the levels are made: only what the inset pass reads is made.
 	struct q1_views views;
