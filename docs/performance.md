@@ -31,6 +31,13 @@ One frame of the page in the GPU process (render passes traced in the Vulkan shi
 - every frame, in a submission of its own after the readback, one draw of the root image into a separate RGBA8
   1920x1080 image (cleared first): ~10 % of the frame's pixels; what reads it is not known yet.
 
+CSS A/B on that page (same night, 03:30, CDP into Steam's VR page, no restart; a box animated 15 s, three rounds,
+the first dropped: Steam had just started): base 22.6 / 22.9 fps; the full-page opacity-0 element with the identity
+backdrop filter hidden 21.9 / 22.0; the tiles' identity `brightness(1)` filter removed ~17 (worse: Chromium then
+composites those layers differently); the top bar's blur(100px) removed 22.1 / 23.5. vrcompositor stayed at
+71.4-71.8. None of these passes bounds the page: it stays ~22 fps with the GPU process at ~66 % and the browser
+process at ~58 % of a core, so the next lead is the CPU side of each frame (readback, browser, vrclient's upload).
+
 ## 2026-12-02: Monado's own images, unused while vrcompositor scans out (146 MB of ION)
 
 Monado held 224 MiB of ION on an idle headset (`/sys/kernel/debug/ion/heaps/system`, its client line; buffers by
