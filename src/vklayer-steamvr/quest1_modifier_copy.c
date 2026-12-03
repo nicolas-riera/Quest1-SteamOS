@@ -586,7 +586,12 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 // headset's tracking steady as the PC saw it), so it is not made here. The output is one image (qcp_out_get): without
 // a copy it keeps the last picture, so a frame that is suddenly almost all black after a picture is not copied. A
 // black that lasts is the app's own (a fade, a loading screen) and goes through after QCP_HOLD_MAX frames.
-enum { QCP_HOLD_MAX = 4 };
+// 2026-12-03: 4 frames left most of them visible. A worn PCVR session (65 min, a game running on the PC) had 1006
+// runs: 717 of 1-4 frames, 227 of 5-16, 62 longer; the user saw black flashes covering the whole stream, mostly with
+// the headset's dashboard open and used. The PC's compositor logged at the same minutes "WaitForAcquire timed out;
+// rendering the next frame before the driver took the sync texture": the black is the PC's target overwritten
+// before vrlink's host took it. 16 frames (222 ms) holds 944 of the 1006 runs; a real cut to black shows 222 ms later.
+enum { QCP_HOLD_MAX = 16 };
 static struct
 {
 	pthread_mutex_t lock;
