@@ -14,7 +14,8 @@
 //  - the overlay's mouse, scroll and keyboard events become XTest input on :1: pointing at an app's overlay (or
 //    the dashboard showing it) raises that app's windows under the cover and gives it the keyboard focus;
 //  - closing the overlay from its control bar asks the app's windows to close (WM_DELETE_WINDOW), then kills
-//    the client if it is still there 5 s later;
+//    the client if it is still there 5 s later; a closed app's overlay is parked without a tab and given to the next
+//    app, never destroyed (vrcompositor 2.19.3 dies after a few destroyed ones);
 //  - during a Remote Play session (Steam's stream threads exist) it makes SPECT_TRIGGER: Monado then writes the VR
 //    view (NV12) to /dev/shm/quest1-spectator and q1screencast streams it from there, as the Frame streams what the
 //    headset shows (comp_window_mdp.c spect_tick, src/q1screencast). The cover turns dark blue for the session: that
@@ -362,28 +363,50 @@ static void mark(XID client, const Rect &r)
 		it->second.dirty.add(r.cut({0, 0, W, H}));
 }
 
+// A closed app's overlay is parked (no dashboard tab) and given to the next app instead of being destroyed.
+// 2026-12-03 (docs/todo.md, tools/headset-dev/ovloop.cpp): vrcompositor 2.19.3 dies during the 3rd textured dashboard
+// overlay made after others were destroyed, every time, whatever the client does around DestroyOverlay; overlays that
+// are never destroyed never set it off.
+struct Parked {
+	VROverlayHandle_t ov, thumb;
+	std::string key;
+	Surface surf;
+};
+static std::vector<Parked> parked;
+
 static void app_create(XID client, Window w)
 {
 	App &a = apps[client];
-	char key[64];
-	snprintf(key, sizeof(key), "quest1.app.%lx", client);
-	a.key = key;
 	a.name = window_name(w);
-	EVROverlayError oe = VROverlay()->CreateDashboardOverlay(a.key.c_str(), a.name.c_str(), &a.ov, &a.thumb);
-	if (oe != VROverlayError_None) {
-		fprintf(stderr, "q1apps: CreateDashboardOverlay(%s): %s\n", key, VROverlay()->GetOverlayErrorNameFromEnum(oe));
-		a.ov = k_ulOverlayHandleInvalid;
-		return;
-	}
-	overlay_setup(a.ov, width_m, W, H);
 	if (!gfx_ready) {
 		gfx_init(gfx, (VkDeviceSize)W * H * 4);
 		gfx_ready = true;
 	}
-	surface_init(gfx, a.surf, W, H, true);
+	if (!parked.empty()) {
+		Parked p = parked.back();
+		parked.pop_back();
+		a.ov = p.ov, a.thumb = p.thumb, a.key = p.key, a.surf = p.surf;
+		VROverlay()->SetOverlayName(a.ov, a.name.c_str());
+		static const uint8_t clear_px[4] = {0, 0, 0, 0}; // the last app's icon goes until this one's comes
+		VROverlay()->SetOverlayRaw(a.thumb, (void *)clear_px, 1, 1, 4);
+		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, false);
+	} else {
+		char key[64];
+		snprintf(key, sizeof(key), "quest1.app.%lx", client);
+		a.key = key;
+		EVROverlayError oe = VROverlay()->CreateDashboardOverlay(a.key.c_str(), a.name.c_str(), &a.ov, &a.thumb);
+		if (oe != VROverlayError_None) {
+			fprintf(stderr, "q1apps: CreateDashboardOverlay(%s): %s\n", key,
+			        VROverlay()->GetOverlayErrorNameFromEnum(oe));
+			a.ov = k_ulOverlayHandleInvalid;
+			return;
+		}
+		overlay_setup(a.ov, width_m, W, H);
+		surface_init(gfx, a.surf, W, H, true);
+	}
 	a.canvas.assign((size_t)W * H * 4, 0);
 	a.dirty = {0, 0, W, H};
-	fprintf(stderr, "q1apps: \"%s\" (client 0x%lx) shown as %s\n", a.name.c_str(), client, key);
+	fprintf(stderr, "q1apps: \"%s\" (client 0x%lx) shown as %s\n", a.name.c_str(), client, a.key.c_str());
 	VROverlay()->ShowDashboard(a.key.c_str());
 }
 
@@ -391,10 +414,16 @@ static void app_destroy(XID client)
 {
 	App &a = apps[client];
 	fprintf(stderr, "q1apps: \"%s\" gone\n", a.name.c_str());
-	if (a.ov != k_ulOverlayHandleInvalid)
-		VROverlay()->DestroyOverlay(a.ov);
-	if (gfx_ready)
+	if (a.ov != k_ulOverlayHandleInvalid) {
+		// parked for the next app (above): no tab, nothing shown
+		if (VROverlay()->IsOverlayVisible(a.ov))
+			VROverlay()->HideOverlay(a.ov);
+		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, true);
+		VROverlay()->SetOverlayName(a.ov, "");
+		parked.push_back({a.ov, a.thumb, a.key, a.surf});
+	} else if (gfx_ready) {
 		surface_destroy(gfx, a.surf);
+	}
 	apps.erase(client);
 	if (front == client)
 		front = 0;
@@ -769,6 +798,11 @@ int main()
 		}
 		for (XID c : done)
 			app_destroy(c);
+		for (auto &p : parked) { // nobody reads a parked overlay's events
+			VREvent_t ev;
+			while (VROverlay()->PollNextOverlayEvent(p.ov, &ev, sizeof(ev))) {
+			}
+		}
 		spect_poll(t);
 
 		VREvent_t ev;

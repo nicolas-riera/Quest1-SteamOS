@@ -5,7 +5,8 @@
 // Usage (as steamos, SteamVR running): ovloop CYCLES LIFE_S [thumb] [notex] [keepimg] [oneimg] [clear]
 //   keepimg: the cycle's image is never destroyed (a new one each cycle); oneimg: one image for every cycle;
 //   clear: ClearOverlayTexture, then 1 s, before DestroyOverlay; nodestroy: overlays left alive; noshow: no ShowDashboard;
-//   sizes: each overlay's texture 8 px wider than the last
+//   sizes: each overlay's texture 8 px wider than the last; park: one overlay, its tab hidden (NoDashboardTab) between
+//   cycles instead of destroyed
 // Build on the headset: g++ -std=c++17 -O2 -I<openvr headers> -I../../src/q1desktop -o ovloop ovloop.cpp
 //   /opt/steamvr/bin/linuxarm64/libopenvr_api.so -ldl -lX11 -lXtst
 #include "q1overlay.h"
@@ -19,7 +20,7 @@ int main(int argc, char **argv)
 	}
 	int cycles = atoi(argv[1]);
 	double life = atof(argv[2]);
-	bool thumb = false, tex = true, keepimg = false, oneimg = false, clear = false, nodestroy = false, noshow = false, sizes = false;
+	bool thumb = false, tex = true, keepimg = false, oneimg = false, clear = false, nodestroy = false, noshow = false, sizes = false, park = false;
 	for (int i = 3; i < argc; i++) {
 		thumb = thumb || !strcmp(argv[i], "thumb");
 		tex = tex && strcmp(argv[i], "notex");
@@ -29,6 +30,7 @@ int main(int argc, char **argv)
 		nodestroy = nodestroy || !strcmp(argv[i], "nodestroy");
 		noshow = noshow || !strcmp(argv[i], "noshow");
 		sizes = sizes || !strcmp(argv[i], "sizes");
+		park = park || !strcmp(argv[i], "park");
 	}
 	EVRInitError e = VRInitError_None;
 	VR_Init(&e, VRApplication_Overlay);
@@ -49,10 +51,17 @@ int main(int argc, char **argv)
 	if (oneimg)
 		surface_init(gfx, one, W, H, true);
 	for (int c = 0; c < cycles; c++) {
-		char key[64];
-		snprintf(key, sizeof(key), "quest1.ovloop.%d.%d", (int)getpid(), c);
-		VROverlayHandle_t ov = k_ulOverlayHandleInvalid, th = k_ulOverlayHandleInvalid;
-		EVROverlayError oe = VROverlay()->CreateDashboardOverlay(key, "ovloop", &ov, &th);
+		static char key[64];
+		static VROverlayHandle_t ov = k_ulOverlayHandleInvalid, th = k_ulOverlayHandleInvalid;
+		EVROverlayError oe = VROverlayError_None;
+		if (park && ov != k_ulOverlayHandleInvalid) {
+			// park: the overlay parked at the end of the last cycle comes back with a tab
+			VROverlay()->SetOverlayFlag(ov, VROverlayFlags_NoDashboardTab, false);
+			VROverlay()->SetOverlayName(ov, "ovloop again");
+		} else {
+			snprintf(key, sizeof(key), "quest1.ovloop.%d.%d", (int)getpid(), c);
+			oe = VROverlay()->CreateDashboardOverlay(key, "ovloop", &ov, &th);
+		}
 		if (oe != VROverlayError_None) {
 			fprintf(stderr, "ovloop: cycle %d: CreateDashboardOverlay: %d\n", c, (int)oe);
 			break;
@@ -100,9 +109,14 @@ int main(int argc, char **argv)
 			VROverlay()->ClearOverlayTexture(ov);
 			usleep(1000000);
 		}
-		if (!nodestroy)
+		if (park) {
+			// park: no tab, kept for the next cycle instead of destroyed
+			VROverlay()->SetOverlayFlag(ov, VROverlayFlags_NoDashboardTab, true);
+		} else if (!nodestroy) {
 			VROverlay()->DestroyOverlay(ov);
-		if (keepimg || nodestroy)
+			ov = k_ulOverlayHandleInvalid;
+		}
+		if (keepimg || nodestroy || park)
 			kept.push_back(fresh);
 		else if (!oneimg)
 			surface_destroy(gfx, fresh);

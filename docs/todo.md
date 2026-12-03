@@ -248,8 +248,11 @@ unusable as it is), then the tracking, then the stability; the rest after.
   `ShowDashboard` (probably never drawn, so never imported), no texture at all. A memory trace (test-only layer
   build): vrcompositor makes three exportable 4921676-byte images for the first overlay and the client imports them;
   the next overlays make none (vrclient reuses them), and the third makes a 3.4 MB one just before the crash.
-  Next: find what vrcompositor imports at that moment (the fd it gets from 0x2cd2d0 and why the blob refuses it), or
-  have q1apps keep a closed app's overlay for the next app instead of destroying it.
+  q1apps now parks a closed app's overlay (no tab) for the next app instead of destroying it (docs/desktop.md):
+  Chromium opened and closed 12 times, vrcompositor up all along; `ovloop ... park` 10 of 10. Left: the user to
+  check worn that a closed app's tab goes and the next app's comes with its own name and icon; Steam's own 2D stream
+  overlay (same abort) is Valve's client: find what vrcompositor imports at that moment (the fd it gets from
+  0x2cd2d0 and why the blob refuses it).
 
 - Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
   restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's

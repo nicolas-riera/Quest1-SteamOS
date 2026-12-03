@@ -120,6 +120,11 @@ dashboard like on the Frame.
   shown and at most at `Q1A_HZ` (default 60). Main windows fill the screen, dialogs are centred.
 - Laser input goes through XTest: pointing at an overlay raises its app (then the cover again) and gives it the
   focus. Closing the tab sends `WM_DELETE_WINDOW`, then kills the client 5 s later.
+- A closed app's overlay is not destroyed: it is parked (`VROverlayFlags_NoDashboardTab`, empty name, hidden) and
+  the next app gets it, with its own name and icon (2026-12-03). vrcompositor 2.19.3 dies during the 3rd textured
+  dashboard overlay shown after others were destroyed, every time (docs/todo.md, `tools/headset-dev/ovloop.cpp`);
+  overlays never destroyed never set it off. Measured: Chromium opened and closed 12 times through Steam's display,
+  vrcompositor up all along (before: dead at the 3rd or 4th app of each instance).
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow; SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 
