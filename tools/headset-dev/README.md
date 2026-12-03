@@ -28,6 +28,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
   thumbnail), to find what makes vrcompositor crash (docs/todo.md); build line in the file.
+- `vrlinkpaths.c`: prints vrlink's `/vrlink/steamvr/*` paths (chroma key client pid, PC scene app showing, room view)
+  each time one changes, with the time of day; `chromapid.py` logs the shared word vrcompositor also checks. Both
+  read-only, to find why the room view sometimes covers the stream (docs/streaming.md, "The PC's chroma key").
 - `dprobe.cpp`: prints every second whether the dashboard is shown and whether the desktop overlay is active in it
   (build on the headset against the OpenVR headers, run as steamos with LD_LIBRARY_PATH to libopenvr_api.so).
 

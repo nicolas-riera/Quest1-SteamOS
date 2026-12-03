@@ -1104,6 +1104,23 @@ mailbox (`set_camera_roomview_enabled`, what the button does; `_forsceneapps` do
 open: submit flags 0x98018; snapshots compared on the headset (counts only): the PC's dashboard region unchanged for
 21 s, 8 % of the rest of the PC's picture kept (the room view in its place).
 
+2026-12-03 afternoon: worn, the room view still replaced the whole stream, the PC's dashboard included (user: "on
+the PC side it is right, the problem is the headset's"); reproduced on the table at 13:42 (snapshot cells: 100 % of
+the screen the tinted room, flags 0x98018 all the same), then at 14:02 the same test kept the PC's non-green parts
+(cells equal to the room view off). So it comes and goes. What decides it, from vrcompositor 2.19.3 (read-only
+disassembly): one byte, `this+0x15bf` ("chroma passthrough active"), set at 0x134748 per frame:
+`pid && pid == the submitting scene app's pid (frame +3416) && shared_state.u32 at +0xc41c != 0`, where `pid` is
+`/vrlink/steamvr/chromakey_passthrough_client_pid` (read with IVRPaths into `this+2560` by 0x138984, with
+`remote_roomview_enabled`, `remote_scene_app_showing` and property 2119). At 0x1353ec the scene is replaced when the
+room view is on and the byte is 0 (the fade-out, then full passthrough, seen worn); with the byte at 1 our layer's key
+and blend put the room under. vrlink writes its pid to that path when the host has the chroma key capability (bit 45)
+and `camera.roomViewStyle` is not 3 (translucent) ("Chroma key passthrough allowed"); the shared word holds the pid
+of the process that called vrclient's setter (0x220be8, which also broadcasts event 830), and vrserver (0xe64a4)
+clears it, with the `remote_*` paths, when that process disconnects. On the headset the word held vrlink's pid
+(14:02, `/dev/shm/u1000-Shm_*` of 0xef3dc bytes, offset 0xc41c). Loggers of that word and of the paths:
+`tools/headset-dev/chromapid.py`, `vrlinkpaths.c` (14:17, stream on, room view under: pid = vrlink,
+remote_scene_app_showing false). Suspect: with a PC game showing, the button takes the scene apps' room view path.
+
 Plan:
 0. ~~Capture vrlink's own output~~ done (above).
 1. ~~`/dev/video-dec0` and a decode test~~ done (`vrdevice_path`, items 5 and 6).
