@@ -81,35 +81,3 @@ Nice=10
 WantedBy=multi-user.target
 EOF2
 systemctl enable q1-wifipower.service
-
-# Steam never reaches the PC through the USB link (2026-12-03). Steam's discovery runs on every interface, so with
-# the headset on USB its connection to the PC (TCP 27036) went through usb0 while vrlink's video went through the
-# Wi-Fi; unplugging the cable then cut that connection and vrlink rebuilt its session: ~50 s of gaps and resets in a
-# PCVR session (00:40:32-00:41:34). Steam's ports (27031-27037: discovery, control, Remote Play) are closed on usb0,
-# both ways; ssh and the rest of the USB link are untouched. REJECT going out so Steam gives up at once.
-cat > /usr/local/sbin/q1-usb0-nosteam <<'EOF2'
-#!/bin/sh
-# q1-usb0-nosteam: keep Steam (ports 27031-27037) off the USB link to the PC (holo-wifi.sh)
-iptables -w -N Q1_USB0 2>/dev/null || iptables -w -F Q1_USB0
-iptables -w -A Q1_USB0 -p tcp -m multiport --ports 27031:27037 -j REJECT --reject-with tcp-reset
-iptables -w -A Q1_USB0 -p udp -m multiport --ports 27031:27037 -j REJECT
-for c in "INPUT -i usb0" "OUTPUT -o usb0"; do
-	iptables -w -C $c -j Q1_USB0 2>/dev/null || iptables -w -I $c -j Q1_USB0
-done
-EOF2
-chmod 755 /usr/local/sbin/q1-usb0-nosteam
-cat > /etc/systemd/system/q1-usb0-nosteam.service <<'EOF2'
-[Unit]
-Description=Keep Steam off the USB link to the PC (q1-usb0-nosteam)
-Before=steam.service network-pre.target
-Wants=network-pre.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/local/sbin/q1-usb0-nosteam
-
-[Install]
-WantedBy=multi-user.target
-EOF2
-systemctl enable q1-usb0-nosteam.service
