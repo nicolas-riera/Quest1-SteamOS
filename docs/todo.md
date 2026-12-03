@@ -285,6 +285,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
   2026-12-03 00:07:27, same stack. So it is vrcompositor's overlay create/destroy path, likely the same bug as the
   q1apps item (apps opened and closed, "Failed to create new shared semaphore"), not Frame mode. steamwebhelper's
   own double free on close is guarded (docs/steam-gpu.md, 2026-12-02).
+  Core of 2026-12-03 00:07 read further (gdb on the headset): the abort is in vrcompositor's deferred-release queue
+  (0x2d9af0 walks a per-frame list of {type, object}, 0x2d98d0 calls the object's deleting destructor), destroying a
+  `CSharedImageLinux` (type 12; RTTI), whose own tree erase (0x2ccf6c/0x2cce64) hits the corrupted heap. That list had
+  19 entries, no object twice; the heap held one more pointer to the image, next to a `CSharedResourceBaseLinux`. So a
+  shared image is released while something still refers to it, and the next shared semaphore opened writes into it.
+  Valve's lifetime bug, triggered by clients that create and drop overlay textures (Steam's 2D stream, q1apps):
+  look for the client call sequence that leads to it (overlay texture set then destroyed within a frame?) to avoid it
+  in our clients.
 - The room comes off (rotated and moved, "quite a lot") after a tracking loss (user, 2026-11-17, docs/boundary.md
   "The room tied to anchors, as on Meta's OS"): the room is tied to the map's world origin, which moves when the
   engine relocalizes through another submap of the same map. Meta's OS (logcat of the same morning, same room) had
