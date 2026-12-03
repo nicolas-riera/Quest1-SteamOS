@@ -19,6 +19,12 @@ start)
 		j=0; while [ $j -lt 30 ] && ! running; do sleep 2; j=$((j + 1)); done
 	done
 	running && echo "vrstream: vrlink runs" || { echo "vrstream: vrlink did not start"; exit 1; } ;;
-stop) js "SteamClient.RemotePlay.StopStreamingSession()" >/dev/null ;;
+stop)
+	# Steam's client has no call that ends a session here (StopStreamingSession is the host's own and wants its ID);
+	# vrlink ended by SIGTERM leaves cleanly and Steam can start a new session at once (docs/streaming.md)
+	p=$(pgrep -x vrlinkrunthread) || exit 0
+	kill -TERM $p
+	i=0; while kill -0 $p 2>/dev/null && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+	if kill -0 $p 2>/dev/null; then echo "vrstream: vrlink still there"; exit 1; fi ;;
 *) echo "usage: $0 start|stop"; exit 2 ;;
 esac
