@@ -175,12 +175,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
     washed (the simplified shaders take its texture as linear): an sRGB view of the copy fixes the colours but, made
     mutable, costs ~9 ms (45 fps). Next: copies in an sRGB format of their own, the copy shaders writing linear.
     2026-12-03, with the stream simulator (tools/headset-dev/streamsim.cpp: same path, no PC; GPU at 710 MHz as worn,
-    each part measured by skipping it live in a test build): the insets now blended in the distortion pass,
-    vrcompositor 11.7 -> 10.8 ms a frame (docs/streaming.md item 11). What is left of the 10.8: the distortion pass
-    5.25 ms (bandwidth: it reads the 1500x1664 layer image the eye passes wrote, and writes Monado's buffer), the
-    layer's copy 0.9, the eye passes ~4.7 (the dashboard still; the controllers add ~2 ms when awake), and Monado's
-    warp ~2.5 ms a vsync on top. Next: draw the stream into the eye passes' own target first and the overlays over it
-    (no layer image written then read again: ~1.5 ms if it holds), which needs vrcompositor's commands reordered.
+    each part measured by skipping it live in a test build): vrcompositor 11.9 -> 9.9 ms a frame with the dashboard
+    shown (the insets blended in the distortion pass, that shader without the chroma key while unkeyed:
+    docs/streaming.md item 11). Left of the 9.9: the distortion pass 4.4 ms (its sRGB pow() 0.8, the insets 0.65),
+    the layer's copy 0.9, the eye passes ~4.6 (the dashboard still; the controllers add ~2 ms when awake), and
+    Monado's warp ~2.5 ms a vsync on top. Not worth it, measured: drawing the stream into the eye passes first (the
+    overlays' read is 0.25 ms), skipping the sRGB conversions where nothing covers the picture (slower). Next: the
+    controllers' cost worn, the sRGB conversions by the hardware (sRGB views: the copy and Monado's buffer).
   - Start of a session: vrcompositor at 22-45 fps for 2-4 s (Monado's re-projection holds the head steady: 0 late),
     ~250 MB swapped (2026-11-16): vrcompositor +232 MB (ION +174, KGSL +58), vrlink's frame buffers, the decoder's
     references, and vrlink's first decoder always reset (two rounds of 16 imports). Freeing memory as vrlink starts did

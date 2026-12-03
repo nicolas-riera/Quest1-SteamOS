@@ -41,9 +41,22 @@ static uint32_t *mod_code_get(VkShaderModule m, uint32_t *words)
 	return c;
 }
 
-// The modules made from distort_layered_identity.frag: their pipelines blend (the chroma key, quest1_compat_pipelines.c)
+// The modules made from distort_layered_identity.frag: their pipelines blend (the chroma key, quest1_compat_pipelines.c);
+// each with its twin without the chroma key (NO_KEY), when the version has one
 #define KEYED_MODULES 16
-static VkShaderModule keyed_modules[KEYED_MODULES];
+static VkShaderModule keyed_modules[KEYED_MODULES], plain_modules[KEYED_MODULES];
+
+//! The twin of keyed module m without the chroma key, or VK_NULL_HANDLE
+static VkShaderModule module_plain_of(VkShaderModule m)
+{
+	VkShaderModule r = VK_NULL_HANDLE;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < KEYED_MODULES && !r; i++)
+		if (m && keyed_modules[i] == m)
+			r = plain_modules[i];
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
 
 static bool module_is_keyed(VkShaderModule m)
 {
@@ -64,10 +77,14 @@ static struct
 
 static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m, const VkAllocationCallbacks *alloc)
 {
+	VkShaderModule plain = VK_NULL_HANDLE;
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < KEYED_MODULES; i++)
-		if (keyed_modules[i] == m)
+		if (keyed_modules[i] == m && m) {
 			keyed_modules[i] = VK_NULL_HANDLE;
+			plain = plain_modules[i];
+			plain_modules[i] = VK_NULL_HANDLE;
+		}
 	for (unsigned i = 0; i < ROOM_MODULES; i++)
 		if (room_modules[i].m == m)
 			room_modules[i].m = VK_NULL_HANDLE;
@@ -78,6 +95,8 @@ static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderM
 			mod_codes[i].code = NULL;
 		}
 	pthread_mutex_unlock(&g_lock);
+	if (plain)
+		device_of(device)->DestroyShaderModule(device, plain, NULL);
 	device_of(device)->DestroyShaderModule(device, m, alloc);
 }
 
@@ -94,11 +113,13 @@ static const struct {
 	uint64_t fnv;
 	const uint32_t *identity;
 	size_t identity_size;
+	const uint32_t *plain; //!< without the chroma key (NO_KEY), or NULL
+	size_t plain_size;
 	const char *version;
 } distort_layered[] = {
-	{7724, 0x2151f5242dccf0a6ull, distort_layered_identity_frag, sizeof(distort_layered_identity_frag), "2.17"},
+	{7724, 0x2151f5242dccf0a6ull, distort_layered_identity_frag, sizeof(distort_layered_identity_frag), NULL, 0, "2.17"},
 	{7896, 0xc854a56d1d36b547ull, distort_layered_identity_2_19_frag, sizeof(distort_layered_identity_2_19_frag),
-	 "2.19"},
+	 distort_layered_identity_2_19_plain_frag, sizeof(distort_layered_identity_2_19_plain_frag), "2.19"},
 };
 
 static bool distort_is_identity(void)
@@ -269,13 +290,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 		pthread_mutex_unlock(&g_lock);
 	}
 	if (r == VK_SUCCESS && keyed) {
+		VkShaderModule plain = VK_NULL_HANDLE;
+		VkShaderModuleCreateInfo pc = identity;
+		pc.pCode = distort_layered[v].plain;
+		pc.codeSize = distort_layered[v].plain_size;
+		if (pc.pCode && device_of(device)->CreateShaderModule(device, &pc, NULL, &plain) != VK_SUCCESS)
+			plain = VK_NULL_HANDLE;
 		pthread_mutex_lock(&g_lock);
 		for (unsigned i = 0; i < KEYED_MODULES; i++)
 			if (!keyed_modules[i]) {
 				keyed_modules[i] = *out;
+				plain_modules[i] = plain;
+				plain = VK_NULL_HANDLE;
 				break;
 			}
 		pthread_mutex_unlock(&g_lock);
+		if (plain)
+			device_of(device)->DestroyShaderModule(device, plain, NULL);
 	}
 	free(code);
 	if (dbg && r == VK_SUCCESS) {

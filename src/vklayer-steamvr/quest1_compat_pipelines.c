@@ -580,6 +580,13 @@ struct qd_insets
 	float tile[2][4];  //!< the inset made smaller, in the copy (its uv: u0 v0 u1 v1; qcp_tiles)
 };
 
+//! the distortion pass's pipelines and their twins without the chroma key (qd_plain_note)
+#define QD_PLAIN_PIPES 32
+static struct
+{
+	VkPipeline pipe, plain;
+} qd_plain_pipes[QD_PLAIN_PIPES];
+
 #define QD_INSET_PIPES 32
 static struct
 {
@@ -619,11 +626,19 @@ static void qd_insets_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 //! vkDestroyPipeline: a distortion pipeline is forgotten (its handle may come back as another pipeline's)
 static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
 {
+	VkPipeline plain = VK_NULL_HANDLE;
 	pthread_mutex_lock(&g_lock);
 	for (unsigned i = 0; i < QD_INSET_PIPES; i++)
 		if (qd_inset_pipes[i].pipe == p)
 			qd_inset_pipes[i].pipe = VK_NULL_HANDLE;
+	for (unsigned i = 0; i < QD_PLAIN_PIPES; i++)
+		if (qd_plain_pipes[i].pipe == p && p) {
+			plain = qd_plain_pipes[i].plain;
+			qd_plain_pipes[i].pipe = qd_plain_pipes[i].plain = VK_NULL_HANDLE;
+		}
 	pthread_mutex_unlock(&g_lock);
+	if (plain)
+		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
@@ -663,6 +678,63 @@ static void qd_push_insets(VkCommandBuffer cb, VkPipeline p)
 	push(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(in), &in);
 }
 
+// The distortion pass's pipelines (distort_layered_identity.frag) each have a twin made with that shader without the
+// chroma key (NO_KEY), bound instead while the stream's pictures are not keyed (vrlink's submit flags, the same test as
+// the room view's twins: qcp_stream_keyed). The key's code alone, never run without a key, cost ~0.85 ms of GPU a
+// frame (2026-12-03, tools/headset-dev/streamsim.cpp at 710 MHz: fewer pixels in flight).
+static void qd_plain_note(VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *ci,
+                          const VkAllocationCallbacks *alloc, VkPipeline p)
+{
+	VkShaderModule plain = VK_NULL_HANDLE;
+	uint32_t fs = 0;
+	for (uint32_t s = 0; s < ci->stageCount && s < 8 && !plain; s++)
+		if (ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT && (plain = module_plain_of(ci->pStages[s].module)))
+			fs = s;
+	if (!plain || !p)
+		return;
+	VkPipelineShaderStageCreateInfo st[8];
+	memcpy(st, ci->pStages, ci->stageCount * sizeof(st[0]));
+	st[fs].module = plain;
+	VkGraphicsPipelineCreateInfo v = *ci;
+	v.pStages = st;
+	v.flags &= ~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+	v.basePipelineHandle = VK_NULL_HANDLE;
+	v.basePipelineIndex = -1;
+	VkPipeline twin = VK_NULL_HANDLE;
+	VkResult r = create_graphics_pipelines(device, cache, 1, &v, alloc, &twin); // (the layer's own path, as p)
+	if (r != VK_SUCCESS || !twin) {
+		LOG("stream: the distortion pipeline's twin without the chroma key refused: %d%c", r, 10);
+		return;
+	}
+	pthread_mutex_lock(&g_lock);
+	unsigned i = 0;
+	while (i < QD_PLAIN_PIPES && qd_plain_pipes[i].pipe)
+		i++;
+	if (i < QD_PLAIN_PIPES) {
+		qd_plain_pipes[i].pipe = p;
+		qd_plain_pipes[i].plain = twin;
+		twin = VK_NULL_HANDLE;
+	}
+	pthread_mutex_unlock(&g_lock);
+	if (twin)
+		device_of(device)->DestroyPipeline(device, twin, alloc);
+}
+
+//! At vkCmdBindPipeline (quest1_scanout_cmds.c): the distortion pipeline without the chroma key while the stream's
+//! pictures are not keyed
+static VkPipeline qd_plain_pipeline(VkPipeline p)
+{
+	VkPipeline r = p;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_PLAIN_PIPES; i++)
+		if (qd_plain_pipes[i].pipe == p && p) {
+			r = qd_plain_pipes[i].plain;
+			break;
+		}
+	pthread_mutex_unlock(&g_lock);
+	return r != p && !qcp_stream_keyed() ? r : p;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, VkPipelineCache cache, uint32_t n,
                                                               const VkGraphicsPipelineCreateInfo *ci,
                                                               const VkAllocationCallbacks *alloc, VkPipeline *out)
@@ -671,6 +743,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 	for (uint32_t i = 0; i < n; i++) {
 		qd_insets_note(&ci[i], out[i]);
 		qd_room_note(device, cache, &ci[i], alloc, out[i]);
+		qd_plain_note(device, cache, &ci[i], alloc, out[i]);
 	}
 	return r;
 }

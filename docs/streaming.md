@@ -562,6 +562,17 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
       three of the app's textures: 19-20 ms a frame instead of 15-16). The picture: the wide views are resampled once
       instead of twice (sharper), the insets as before in place (snapshots of the simulator's atlas, whose insets have
       another hue than their wide views: the same rectangles as the old path's, no line at the wide views' edges).
+    - 2026-12-03, the distortion shader itself (same simulator, each variant measured by skipping its draw live): with
+      its texture reads alone it would cost 1.35 ms a frame, a constant colour 0.85, so ~3.9 of its 5.25 ms were
+      computation. The chroma key's code, though never run without a key, cost 0.85 ms by its mere presence (the
+      registers it takes leave fewer pixels in flight): the layer builds the shader twice (`NO_KEY`) and binds the
+      pipeline without the key while vrlink's pictures are not keyed (`qd_plain_pipeline`; the same test as the room
+      view's twins). Each layer's uniforms read with a constant index instead of `index`: 0.1 ms. The sRGB decoding
+      and encoding (six `pow()`) cost 0.8 ms; skipping them where nothing covers the picture (an early branch) made
+      it 0.55 ms slower, so they stay. Not reading the overlays' texture saved only 0.25 ms, so drawing the stream
+      into the eye passes' own target first (no layer image written then read) is not worth reordering vrcompositor's
+      commands. vrcompositor 10.8 -> 9.9-10.0 ms of GPU a frame (the distortion pass 5.25 -> 4.4), 11.9-12.1 before
+      the day's two changes.
     - The copies (and outputs) of one size share one memory: each frame copies only the frame vrcompositor then reads.
       vrlink shares 16 frame buffers, and 16 copies of 16 MB each were made as the session started: the headset swapped
       ~700 MB within seconds and stalled (Monado's re-projection too). ~150-250 MB now; vrcompositor's GPU memory went

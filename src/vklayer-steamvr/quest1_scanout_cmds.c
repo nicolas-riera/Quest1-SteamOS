@@ -286,7 +286,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 
 static void qd_push_insets(VkCommandBuffer cb, VkPipeline p); // quest1_compat_pipelines.c
 
-static VkPipeline qd_room_pipeline(VkPipeline p); // quest1_compat_pipelines.c
+static VkPipeline qd_room_pipeline(VkPipeline p);  // quest1_compat_pipelines.c
+static VkPipeline qd_plain_pipeline(VkPipeline p); // quest1_compat_pipelines.c
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline p)
 {
@@ -294,11 +295,14 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p BindPipeline %s %p\n", (void *)cb, bp == VK_PIPELINE_BIND_POINT_COMPUTE ? "compute" : "graphics",
 		    (void *)p);
-	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)
-		p = qd_room_pipeline(p); // the room view under a keyed stream (quest1_compat_pipelines.c)
+	const VkPipeline bound = p;
+	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+		p = qd_room_pipeline(p);  // the room view under a keyed stream (quest1_compat_pipelines.c)
+		p = qd_plain_pipeline(p); // the distortion pass without the chroma key while the stream is not keyed
+	}
 	next(cb, bp, p);
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)
-		qd_push_insets(cb, p); // Steam Link VR's insets for the distortion pass (quest1_compat_pipelines.c)
+		qd_push_insets(cb, bound); // Steam Link VR's insets for the distortion pass (quest1_compat_pipelines.c)
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdEndRenderPass(VkCommandBuffer cb)

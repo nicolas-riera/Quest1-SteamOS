@@ -128,37 +128,56 @@ layout(push_constant) uniform Insets
 		vec3 t = texture(sampler2D(T, smp), mix(insets.tile[h].xy, insets.tile[h].zw, f)).rgb;                         \
 		return mix(c, t, w);                                                                                           \
 	}
+// layer N's bounds for this eye (2.17: column 2 = centre and half size; 2.19: column 1 = min and max, column 2 zw =
+// half size) and its key colour (2.19)
+#ifdef STEAMVR_2_19
+#define EYE_BOUNDS(B) vec4(((B)[1].xy + (B)[1].zw) * 0.5, (B)[2].zw)
+#define KEY(N) layers.layer[N].u3
+#else
+#define EYE_BOUNDS(B) ((B)[2])
+#define KEY(N) 0u
+#endif
+#define BOUNDS(N) (frame.eye == 0u ? EYE_BOUNDS(layers.layer[N].eye[0].bounds) : EYE_BOUNDS(layers.layer[N].eye[1].bounds))
+
 INSET(inset0, app[0])
 INSET(inset1, app[1])
 INSET(inset2, app[2])
 
 void main()
 {
+	// Each layer's own uniforms are read in its case, with a constant index: indexed by `index` (a varying, which the
+	// compiler does not know to be the same in every pixel) they were loaded in every pixel (2026-12-03: 0.1 ms of GPU
+	// a frame over the two eyes, tools/headset-dev/streamsim.cpp at 710 MHz).
 	vec2 uv = green.xy;
 	vec3 c;
+	vec4 bounds; // the eye's bounds: centre, half size
+	uint key = 0u;
 	switch (index) {
 	case 0u:
 		c = inset0(uv);
+		bounds = BOUNDS(0);
+		key = KEY(0);
 		break;
 	case 1u:
 		c = inset1(uv);
+		bounds = BOUNDS(1);
+		key = KEY(1);
 		break;
 	default:
 		c = inset2(uv);
+		bounds = BOUNDS(2);
+		key = KEY(2);
 		break;
 	}
-	mat4 b = frame.eye == 0u ? layers.layer[index].eye[0].bounds : layers.layer[index].eye[1].bounds;
-#ifdef STEAMVR_2_19
-	vec2 centre = (b[1].xy + b[1].zw) * 0.5;
-#else
-	vec2 centre = b[2].xy;
-#endif
-	vec2 inside = step(abs(uv - centre), b[2].zw);
+	vec2 inside = step(abs(uv - bounds.xy), bounds.zw);
 	c *= inside.x * inside.y;
 	if (frame.app_srgb != 0.0)
 		c = mix(pow(c * 0.947867334 + 0.0521327, vec3(2.4)), c * 0.0773993805, lessThanEqual(c, vec3(0.04045)));
 	float a = 1.0;
-#ifdef STEAMVR_2_19
+	// NO_KEY: the same shader without the chroma key, which the layer binds while the stream's pictures are not keyed
+	// (quest1_compat_pipelines.c, qd_plain_pipeline): the key's code alone, never run without a key, cost ~0.85 ms of
+	// GPU a frame over the two eyes (2026-12-03, tools/headset-dev/streamsim.cpp at 710 MHz: fewer pixels in flight).
+#if defined(STEAMVR_2_19) && !defined(NO_KEY)
 	// The PC's chroma key (2026-12-02): with the room view on during a Steam Link VR stream, the PC draws a key colour
 	// where the room should show (everywhere but its dashboard). vrcompositor keys it only in its shader for YCbCr
 	// input (distort_ps_achromatic_se2_ck), but the layer gives it vrlink's frames as RGB, so it is keyed here with
@@ -171,7 +190,6 @@ void main()
 	// 2026-12-03: the room view is in the overlays' texture here (vrcompositor's system layer), drawn without alpha
 	// while the stream is keyed (quest1_compat_pipelines.c, qd_room_pipeline): its alpha is the headset's overlays'
 	// alone and its colour those overlays over the room, so the keyed picture goes between the two (below).
-	uint key = layers.layer[index].u3;
 	bool keyed = key >= 1u && key <= 6u;
 	if (keyed) {
 		vec3 k3 = vec3(key == 1u || key == 5u || key == 6u, key == 2u || key == 4u || key == 6u,
@@ -188,7 +206,7 @@ void main()
 	vec4 o = texture(sampler2D(overlays, smp), green.zw);
 	float ao = o.a + a * (1.0 - o.a);
 	vec3 r = (o.rgb + c * (1.0 - o.a)) * frame.scale.xyz / max(ao, 1e-4);
-#ifdef STEAMVR_2_19
+#if defined(STEAMVR_2_19) && !defined(NO_KEY)
 	// keyed: o.rgb = overlays + (1 - o.a) room; the overlays, then the picture (premultiplied), then the room. Exact
 	// where the overlays are opaque or absent; at their soft edges the room is taken as o.rgb.
 	if (keyed) {
