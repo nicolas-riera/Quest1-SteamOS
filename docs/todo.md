@@ -23,12 +23,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
   more: maybe a coincidence (that restart pair froze it before), but not to retry blindly. Next: a smaller step
   (`min_free_kbytes` 49152 -> 65536, or extra_free 16 MB) with the freeze capture running, and stream starts that
   allocate less at once.
-- 3.5 mm jacks, both plugged (user, 2026-12-03): left channel in the left jack, right channel in the right jack
-  (Meta's two earbuds); one jack alone keeps stereo. Switching on a plug works (quest1-jack, docs/audio.md). First
-  measure the wiring: a left-only then right-only tone at low volume, stereo headphones in one jack, then both
-  earbuds (ask the user before playing). If the jacks are not already wired L/R, the machine driver needs per-jack
-  reports (two more snd_soc_jacks from `msm_cm710x_jack_status_check`, kernel patch) for quest1-jack to switch the
-  channel map.
 - Microphone latency in Steam Link VR (~500 ms felt, user 2026-11-17, still there at the end of the night): the headset's capture holds ~20-40 ms; measure
   vrlink's path (its audio jitter buffer is 50 ms on the headset; the PC's side unknown).
   2026-11-30, in a stream: the graph runs at 960 (20 ms) from the microphone through the echo canceller to vrlink

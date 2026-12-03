@@ -475,7 +475,9 @@ current state at its start (EVIOCGSW) and runs `holo-audio output headphones|spe
 in the right jack at 01:23:49 gave `Headphone Switch` on, `Speaker Switch` off, and the user heard the sound in it.
 Stream audio goes through the same `quest1-output`, so it follows.
 
-Left open: the kernel only reports both jacks together (`msm_cm710x_jack_status_check` returns left | right), and
-the TLMM debugfs line shows the pin's function, not its level, so which jack is plugged is not known from user space.
-The user wants, with both jacks plugged (Meta's two earbuds), the left channel in the left jack and the right one in
-the right jack; how the two jacks are wired to the codec's L/R outputs is to be measured first (docs/todo.md).
+Both jacks carry the same stereo pair: measured the same night with headphones in the right jack and the left jack
+into a PC's line input, a left-only 440 Hz tone at -20 dBFS came at -29 dB on the line input's left channel and below
+-90 dB on its right, a right-only 880 Hz tone the other way round. The jacks are wired in parallel to the codec's one
+headphone output (DAC2 L/R), so the two cannot get different signals; Meta's two earbuds (one per jack) take their
+own channel from that stereo pair by their wiring (Android's audio HAL has no two-jack logic either). Nothing to
+switch per jack: the kernel reporting both jacks as one (`msm_cm710x_jack_status_check`) is all that is needed.
