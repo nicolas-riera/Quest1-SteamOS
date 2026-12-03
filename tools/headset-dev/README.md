@@ -21,7 +21,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
-  stream to the last PC until vrlink runs), for tests after a restart without the user.
+  stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
+- `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
+  thumbnail), to find what makes vrcompositor crash (docs/todo.md); build line in the file.
 - `dprobe.cpp`: prints every second whether the dashboard is shown and whether the desktop overlay is active in it
   (build on the headset against the OpenVR headers, run as steamos with LD_LIBRARY_PATH to libopenvr_api.so).
 
