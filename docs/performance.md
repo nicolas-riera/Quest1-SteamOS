@@ -52,6 +52,23 @@ median 129 ms, p90 152, 104-169 with the committed shim; 126 / 144, 99-165 with 
 first minute after Steam starts gives a median of 370-416 ms. The probe works only when Steam is restarted after
 the layer is installed (it runs in the browser process).
 
+**The GPU time of Steam's own frame** (same day, afternoon; Steam's VR page with a box animated):
+- No MSAA to drop there: every render pass of Steam's GPU process has one sample (shim trace;
+  `--gpu-rasterization-msaa-sample-count=0` already set).
+- Measure: with the panels on, Steam's batches are preempted by vrcompositor, so batch lengths and "busy" shares
+  include the other contexts' work (a CSS A/B gave 41-52 ms "per drawn frame" for the same page). With the panels off
+  (vrcompositor at 9 fps), Steam's batches run nearly alone: **one page frame is a 14-16 ms batch** (median of three
+  2 s kgsl traces, three rounds), and the page then draws ~36 fps (30 drawn by the display a second).
+- CSS that changes no pixel, injected over CDP: the full-page element with an identity backdrop filter
+  (`blur(0px) brightness(1) saturate(1)`, opacity 0, only while no inline style is set) and the library tiles'
+  hover pills (blur(100px) backdrops at opacity 0, only while the tile is not hovered or focused): 15.3 (16.1 / 15.7
+  / 14.2) -> 14.4 (14.4 / 14.5 / 14.4) ms. Not shipped: ~0.9 ms (6 %), within the spread of the base, on hashed class
+  names that change with Steam updates. For scale, the top bar's blur(100px) backdrop (visible, not a candidate)
+  costs 2.1 ms (13.2 ms without).
+- The separate 1920x1080 RGBA8 pass of each frame: one draw sampling a 960x512 image, in a submission of its own
+  right after the previous frame's readback; nothing in the next three frames' GPU work reads its image (no
+  barrier, copy or readback of it in the shim trace). Its consumer is still unknown, so it is not skipped.
+
 Also measured: the 144-index mesh vrcompositor draws after the dashboard's overlays (0.8 ms a frame) changes 64 % of
 the pixels when skipped, the one before them (0.14 ms) 57 %: both visible, no free cut.
 

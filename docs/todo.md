@@ -435,8 +435,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   the overlay (docs/performance.md, 2026-12-03 morning: a Chromium trace over CDP): each frame waits for the GPU
   process's readback, then for the browser's OnPaint (44-46 ms since its swizzle is gone); a page change reaches
   vrclient's upload ~125 ms later (median). Leads, measured there: vrclient's writes into its lazy upload
-  ring in the browser (~21 % of OnPaint in kgsl-lazy faults: IOMMU remap and zap per 64 KiB); the RGBA copy of
-  each page frame in the GPU process (~10 % of its pixels, reader unknown); the top bar's blur(100px) backdrop.
+  ring in the browser (~21 % of OnPaint in kgsl-lazy faults: IOMMU remap and zap per 64 KiB); the 1920x1080 RGBA8
+  pass of each page frame in the GPU process (~10 % of its pixels, its image read by nothing in the next frames'
+  GPU work: find its consumer); the top bar's blur(100px) backdrop (2.1 of the 14-16 ms a page frame takes alone on
+  the GPU; no MSAA there to drop).
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
   and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
 
