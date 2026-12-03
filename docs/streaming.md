@@ -1091,6 +1091,19 @@ does with `vrlink_roomview_request` and how the Frame's vrlink makes the toggled
 submit flags through the shim, the `/vrlink/steamvr/remote_roomview_*` paths). Also: with no overlay in the pass
 vrcompositor draws the stream with the plain achromatic shader, which is not keyed.
 
+2026-12-03: property 2119 is the PC side's. vrcompositor reads it as "Chroma key (virtual) room view support" (the PC's
+vrcompositor logs "yes" for the vrlink HMD). With it, the room view setter (0x126ab8) stops turning the room view on
+and sends `vrlink_roomview_request` to the scene app's mailbox: on the PC, vrlink's driver takes it ("SVLServer mailbox
+vrlink_roomview_request", "Asking client to turn room view %s"); on the headset vrlink's `svl/client` mailbox has no
+handler for it, so with 2119 set in driver_quest1 the passthrough button did nothing (worn, 2026-12-03). Removed.
+How the key reaches the headset's compositor (vrlink, disassembled on the headset): vrlink tells the host its room view
+state ("Room view %s, telling host", from the chaperone client's shared byte); the host then marks its frames (bits
+11-13 of a 16-bit word in the frame header), and vrlink submits with bit 19 (0x80000, alpha blend: the room view goes
+under the stream) when those bits are set. Measured without 2119, the room view turned on through the system layer's
+mailbox (`set_camera_roomview_enabled`, what the button does; `_forsceneapps` does not turn it on), the PC's dashboard
+open: submit flags 0x98018; snapshots compared on the headset (counts only): the PC's dashboard region unchanged for
+21 s, 8 % of the rest of the PC's picture kept (the room view in its place).
+
 Plan:
 0. ~~Capture vrlink's own output~~ done (above).
 1. ~~`/dev/video-dec0` and a decode test~~ done (`vrdevice_path`, items 5 and 6).
