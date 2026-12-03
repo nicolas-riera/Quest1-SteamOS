@@ -15,7 +15,8 @@
 // arenas. Elsewhere (steam, the browser, games launched by Steam) pthread_create is passed through untouched.
 //
 // It also keeps steamwebhelper's browser process from freeing a VR overlay's texture holder twice
-// (quest1_overlayholder.c, included below: one translation unit).
+// (quest1_overlayholder.c), and makes its uploads of the VR pages plain copies (quest1_overlayupload.c); both are
+// included below: one translation unit.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <malloc.h>
@@ -26,6 +27,7 @@
 #include <unistd.h>
 
 #include "quest1_overlayholder.c"
+#include "quest1_overlayupload.c"
 
 #define TRIM_PERIOD_S 15
 #define TRIM_FREE_MB 32
@@ -120,12 +122,16 @@ __attribute__((constructor)) static void init(void)
 		return;
 	const size_t len = fread(cmd, 1, sizeof(cmd) - 1, f);
 	fclose(f);
+	int browser = 1; // no --type=: the browser process
+	cmd[len] = 0;
 	for (size_t i = 0; i < len; i += strlen(cmd + i) + 1) {
-		cmd[len] = 0;
+		if (strncmp(cmd + i, "--type=", 7) == 0)
+			browser = 0;
 		if (strcmp(cmd + i, "--type=zygote") == 0) {
 			zygote = 1;
 			ctor_pid = getpid();
 			return;
 		}
 	}
+	overlayupload_on = browser;
 }

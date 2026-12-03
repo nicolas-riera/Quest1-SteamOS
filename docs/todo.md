@@ -413,9 +413,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - User's goal (2026-12-02): Steam's UI twice as fast and as instant as possible, no visual concession (MSAA may go),
   everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 7.35 ms a frame, Monado 2.6
   ms a vsync, ~28 % left for Steam's pages (docs/performance.md, 2026-12-03: what each draw costs; not storing the
-  eyes' depth gained nothing, and 2.19 does not draw more than 2.17 did). Leads: the RGBA copy of each Steam page
-  frame in the GPU process (~10 % of its pixels, reader unknown); the top bar's blur(100px) backdrop (a 3072x1024
-  pass a frame).
+  eyes' depth gained nothing, and 2.19 does not draw more than 2.17 did). Only 12-15 page frames a second reach
+  the overlay (docs/performance.md, 2026-12-03 morning: a Chromium trace over CDP): each frame waits for the GPU
+  process's readback, then for the browser's OnPaint (44-46 ms since its swizzle is gone). Leads, measured there:
+  the Adreno blob stages every readback of a UBWC image through a new 8.4 MB buffer (zeroed and flushed by the
+  kernel, ~15 % of the GPU process's main thread; gone without `NO_MUTABLE`); vrclient's writes into its lazy upload
+  ring in the browser (~21 % of OnPaint in kgsl-lazy faults: IOMMU remap and zap per 64 KiB); the RGBA copy of
+  each page frame in the GPU process (~10 % of its pixels, reader unknown); the top bar's blur(100px) backdrop.
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
   and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
 

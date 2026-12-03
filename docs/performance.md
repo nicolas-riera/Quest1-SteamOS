@@ -3,6 +3,46 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-03 (morning): Steam's VR page: the browser's upload swizzled every pixel
+
+Panels on, nobody wearing the headset, dashboard shown, a box animated on Steam's VR page (`pagebench`), stack
+otherwise as on main. New tool: a Chromium trace of all of Steam's CEF processes through CDP's browser target
+(`Tracing.start`, 4 s; the trace holds page URLs, so it stays on the headset), plus `perf` per thread.
+
+**Fewer page frames reach the overlay than the page draws.** The page's requestAnimationFrame says 17-22 fps, but the
+GPU process copies out (`CopyOutput`) and the browser paints (`CefRenderWidgetHostViewOSR::OnPaint`) only 12-13 frames
+a second: Chromium drops the rest. A frame's path: the display compositor draws, the capture's readback waits for the
+GPU (Steam's context is below vrcompositor's: ~45 ms from the capture's start to its result), then the browser's
+OnPaint takes **52-55 ms** on its main thread (busy 70-76 %).
+
+**The upload into the overlay texture went through Mesa's per-byte swizzle.** `perf` of the browser's main thread:
+35-40 % of its samples in one byte loop of libgallium (Mesa's generic 4-byte swizzle), called from steamwebhelper's
+`glTexSubImage2D(GL_BGRA)` of the whole 1920x1080 frame into a texture it makes with
+`glTexImage2D(GL_RGBA, ..., GL_RGBA, GL_UNSIGNED_BYTE, NULL)`: Mesa (llvmpipe) chooses the storage of an unsized
+format from the format given there, so R8G8B8A8, and every BGRA upload is converted byte by byte.
+`src/memtrim/quest1_overlayupload.c` (in the library Steam already preloads) wraps `SDL_GL_GetProcAddress`, which
+steamwebhelper takes its OpenGL functions from, and gives such textures `GL_BGRA` as the format of their absent data:
+same texture for OpenGL, B8G8R8A8 storage, plain copies. vrclient's `glGetTexImage(GL_RGBA)` of it now converts with
+Mesa's NEON path. A/B, same boot (three runs each, Steam restarted between): OnPaint 52.0 / 54.3 ms (65 in the run
+right after Steam's start) -> 45.6 / 45.8 / 44.0 ms; browser process 51-53 -> 44-45 % of a core; frames painted
+12.0-12.5 -> 12.4-14.8 a second; vrcompositor 71.5-71.8 fps in all. Colours: a red, then blue box on the page counted
+in vrcompositor snapshots, the same counts with and without (no red/blue swap).
+
+What OnPaint still spends (browser main thread, after the fix): steamwebhelper's copy into the texture 22 % plus
+11 % of page faults on Chromium's shared memory of the frame; vrclient's `glGetTexImage` 15 %; vrclient's
+bottom-up row copy into its upload ring 19 % plus 21 % in the kernel's kgsl-lazy faults of that ring
+(`kgsl_lazy_populate` / `take_behind`: IOMMU unmap and map, page table zap, 64 KiB at a time).
+
+**The GPU process's main thread** (busy 73-86 %): ~13 `FinishPaintRenderPass` a frame at 2.6 ms each, `CopyOutput`
+~10 ms, and 15 % of its CPU samples in the kernel zeroing and flushing an 8,355,840-byte (1920x1088x4) allocation
+the Adreno blob makes every frame (kgsl usage `vk_cmdbuffer`, from inside the driver, not through
+`vkAllocateMemory`: 112.8 MB/s). Without `QUEST1_VKSHIM_NO_MUTABLE` it is gone (6.3 MB/s of allocations): the blob
+stages each readback of a UBWC-compressed image through a new buffer. Not changed yet (the flag halves the page's
+GPU time).
+
+Also measured: the 144-index mesh vrcompositor draws after the dashboard's overlays (0.8 ms a frame) changes 64 % of
+the pixels when skipped, the one before them (0.14 ms) 57 %: both visible, no free cut.
+
 ## 2026-12-03 (night): where the GPU goes with the dashboard and Steam's page (measured, nothing changed)
 
 Panels on, nobody wearing the headset, dashboard shown on Steam's library home, no stream; kgsl trace (`vrgpu.sh`,
