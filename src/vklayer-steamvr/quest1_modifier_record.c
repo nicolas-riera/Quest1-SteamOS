@@ -51,7 +51,8 @@ static bool qcp_hold(VkImage nv12)
 	float dark = n >= 0 ? qnv_dark(n, mask, luma) : -1;
 	// samples black now that were not in the last picture: with the PC's dashboard open its black frames keep the
 	// dashboard (drawn last), so less of them is black than without it. What is not black is then the dashboard as it
-	// was; a game's scene going dark (lights off) keeps moving things lit, so it is not taken for one.
+	// was; a change of picture (a scene going dark, the PC's key green ending as the room view goes off) changes the
+	// rest too, so it is not taken for one.
 	unsigned fresh = 0, lit = 0, same = 0;
 	if (dark >= 0 && qhold.picture)
 		for (unsigned i = 0; i < 512; i++) {
@@ -63,14 +64,38 @@ static bool qcp_hold(VkImage nv12)
 			}
 		}
 	uint64_t now = now_ns();
-	bool held = false,
-	     black = dark >= 0.8f || (fresh >= QCP_FRESH_DARK && same * 4 >= lit * 3); // 3/4 of the rest unchanged
+	bool partly = fresh >= QCP_FRESH_DARK && dark < 0.8f, rest_same = same * 4 >= lit * 3; // 3/4 of the rest
+	if (partly && !rest_same && qhold.run == 0) {
+		qhold.partly_moved++; // logged: if flashes are still seen, these are the next suspects
+		if (now - qhold.moved_log_ns > 2000000000ull) {
+			time_t t = time(NULL);
+			struct tm tm;
+			localtime_r(&t, &tm);
+			LOG("stream: %02d:%02d:%02d a frame %.0f%% black (%u samples newly), the rest changed: shown (%u so far)\n",
+			    tm.tm_hour, tm.tm_min, tm.tm_sec, dark * 100, fresh, qhold.partly_moved);
+			qhold.moved_log_ns = now;
+		}
+	}
+	bool held = false, black = dark >= 0.8f || (partly && rest_same);
 	if (black) {
-		held = qhold.run < QCP_HOLD_MAX && qhold.picture && now - qhold.picture < 500000000ull;
+		held = qhold.run < QCP_HOLD_MAX && qhold.picture && now - qhold.picture < QCP_PICTURE_AGE_NS;
 		qhold.run++;
 		qhold.held += held;
 		qhold.held_partly += held && dark < 0.8f;
+		qhold.shown += !held;
 	} else {
+		if (qhold.run) {
+			qhold.runs++;
+			qhold.runs_long += qhold.run > 16;
+			if (qhold.run > 16) {
+				// the time of day of each long run, to match against a flash seen worn
+				time_t t = time(NULL);
+				struct tm tm;
+				localtime_r(&t, &tm);
+				LOG("stream: %02d:%02d:%02d a run of %d black frames from the PC%s\n", tm.tm_hour, tm.tm_min,
+				    tm.tm_sec, qhold.run, qhold.run > QCP_HOLD_MAX ? " (its end was shown)" : ", held");
+			}
+		}
 		qhold.run = 0;
 		if (dark >= 0 && dark < 0.5f) {
 			qhold.picture = now;
@@ -81,8 +106,9 @@ static bool qcp_hold(VkImage nv12)
 	qhold.last = nv12;
 	qhold.last_held = held;
 	if (qhold.held != qhold.logged && now - qhold.log_ns > 10000000000ull) {
-		LOG("stream: %u black frames from the PC left out so far, %u of them partly black (the last picture stays)\n",
-		    qhold.held, qhold.held_partly);
+		LOG("stream: %u black frames from the PC left out so far (%u partly black), in %u runs (%u over 16 frames); "
+		    "%u black frames shown\n",
+		    qhold.held, qhold.held_partly, qhold.runs, qhold.runs_long, qhold.shown);
 		qhold.logged = qhold.held;
 		qhold.log_ns = now;
 	}

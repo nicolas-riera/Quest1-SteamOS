@@ -8,10 +8,12 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## Steam Link VR and streaming (first)
 
-- Steam Link VR black flashes, 2026-12-03: fewer with the 16-frame hold (user, worn: "still some, but fewer"),
-  "mostly with the dashboard open". The PC draws its dashboard after the black, so those frames were under the layer's
-  80 % black threshold: the layer now also holds a frame where 40 % of its samples turned black since the last
-  picture (its log counts them, "partly black"; no frame held on the table in 3 minutes of stream). To check worn.
+- Steam Link VR black flashes, 2026-12-03 afternoon: still seen worn, and the user reproduces them on the headset
+  alone: the headset's dashboard open on the Steam page over the stream, the cursor moved over the games. In that
+  test no black frame came from the PC (the layer logs each run with the time of day; none), but vrcompositor fed
+  Monado 52-65 frames a second instead of 72 while the panels were on (Monado's "frames received"). So the flashes
+  are the headset's GPU running out with the Steam page repainting; goal (user): a constant 72 fps while streaming.
+  The PC's own black runs are held up to 1 s now (runs over 16 frames showed their end before).
 - Steam Link VR: still black flashes (fewer), and sometimes a flash brings a trembling that goes away once the
   headset's load drops (seen with desktop mode and Dolphin open). Not reproduced on the table (2026-11-17, panels on,
   stream running, desktop mode plus 500 MB taken, load 19, MemAvailable down to 126 MB): no black picture from the PC,
