@@ -51,6 +51,11 @@ These are hard rules. Do not break them to "try something quickly".
 - **One change to the headset at a time.** If two things change in the same minutes and the headset freezes, the
   cause can't be found. With several workers (people or agents) on one headset, restarts go through the shared lock
   (section 5).
+- **Every bench has a hard time limit** (`timeout N` on the ssh command and inside the script), and a script that
+  starts a logger in the background waits for its own children by PID, never with a bare `wait` (that waits for the
+  logger too, forever). On 2026-12-03 such a bench hung for 5 hours with the stream and the panels on: the battery went
+  from 45 % to 15 % before a guard stopped everything. A watcher that stops the stack at low battery is worth
+  starting before a long unattended session.
 - Recovery after a freeze: hold the power button, the headset reboots into Meta's system; then
   `adb reboot bootloader` and `fastboot boot` the SteamOS boot image again. To repair the system image when
   SteamOS can't boot: boot Android with Magisk (`fastboot boot`), `losetup` + `mount -t ext4` the image
