@@ -180,8 +180,14 @@ unusable as it is), then the tracking, then the stability; the rest after.
     docs/streaming.md item 11). Left of the 9.9: the distortion pass 4.4 ms (its sRGB pow() 0.8, the insets 0.65),
     the layer's copy 0.9, the eye passes ~4.6 (the dashboard still; the controllers add ~2 ms when awake), and
     Monado's warp ~2.5 ms a vsync on top. Not worth it, measured: drawing the stream into the eye passes first (the
-    overlays' read is 0.25 ms), skipping the sRGB conversions where nothing covers the picture (slower). Next: the
-    controllers' cost worn, the sRGB conversions by the hardware (sRGB views: the copy and Monado's buffer).
+    overlays' read is 0.25 ms), skipping the sRGB conversions where nothing covers the picture (slower), the
+    distortion pass without its clear of Monado's buffer (its draw covers it all: the same, A/B live in one session),
+    vrcompositor's ~230 buffer barriers a frame around its uniform updates batched into ~4 (the same: they do not
+    drain the GPU here). With every draw and the layer's copy skipped, ~4.4 ms of vrcompositor's frame are left
+    (passes, clears, updates): not found yet. Careful when comparing builds: a session's level can move by ~2 ms
+    (after a Steam restart, or with Steam's web helper faulting on the GPU); compare live in one session (the
+    skip tool) or interleave restarts. Next: the controllers' cost worn, the sRGB conversions by the hardware (sRGB
+    views: the copy and Monado's buffer).
   - Start of a session: vrcompositor at 22-45 fps for 2-4 s (Monado's re-projection holds the head steady: 0 late),
     ~250 MB swapped (2026-11-16): vrcompositor +232 MB (ION +174, KGSL +58), vrlink's frame buffers, the decoder's
     references, and vrlink's first decoder always reset (two rounds of 16 imports). Freeing memory as vrlink starts did
