@@ -44,12 +44,17 @@ ManageForeignNextHops=no
 ManageForeignRoutes=no
 ManageForeignRoutingPolicyRules=no
 E
-# journal in RAM, also on the kernel log (readable from the serial console and pstore)
+# journal in RAM; notices and worse also on the kernel log (readable from the serial console and pstore). Not info:
+# with every info line forwarded (Monado's stats, Meta's tracking, the layer: ~600 lines a minute) the kernel's
+# 128 KB ring wrapped in minutes and journald itself missed 22,441 kernel messages in one hour (2026-12-03), among
+# them the Wi-Fi driver's around a stream stall. Audit off: with no audit daemon the kernel printed ~6 lines per ssh
+# session or service start into the same ring (nothing here reads them).
 mkdir -p /etc/systemd/journald.conf.d
 cat > /etc/systemd/journald.conf.d/kmsg.conf <<'E'
 [Journal]
 ForwardToKMsg=yes
-MaxLevelKMsg=info
+MaxLevelKMsg=notice
+Audit=no
 Storage=volatile
 RuntimeMaxUse=64M
 E
