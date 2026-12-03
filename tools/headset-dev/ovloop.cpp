@@ -2,7 +2,10 @@
 // vrcompositor 2.19.3 crash (docs/todo.md, "vrcompositor crashes after a few apps opened and closed through q1apps").
 // Each cycle: CreateDashboardOverlay + overlay_setup + ShowDashboard, a Vulkan texture uploaded at ~30 Hz,
 // optionally a thumbnail with SetOverlayRaw after 2 s (as q1apps' icon), then DestroyOverlay after LIFE seconds.
-// Usage (as steamos, SteamVR running): ovloop CYCLES LIFE_S [thumb] [notex]
+// Usage (as steamos, SteamVR running): ovloop CYCLES LIFE_S [thumb] [notex] [keepimg] [oneimg] [clear]
+//   keepimg: the cycle's image is never destroyed (a new one each cycle); oneimg: one image for every cycle;
+//   clear: ClearOverlayTexture, then 1 s, before DestroyOverlay; nodestroy: overlays left alive; noshow: no ShowDashboard;
+//   sizes: each overlay's texture 8 px wider than the last
 // Build on the headset: g++ -std=c++17 -O2 -I<openvr headers> -I../../src/q1desktop -o ovloop ovloop.cpp
 //   /opt/steamvr/bin/linuxarm64/libopenvr_api.so -ldl -lX11 -lXtst
 #include "q1overlay.h"
@@ -16,10 +19,16 @@ int main(int argc, char **argv)
 	}
 	int cycles = atoi(argv[1]);
 	double life = atof(argv[2]);
-	bool thumb = false, tex = true;
+	bool thumb = false, tex = true, keepimg = false, oneimg = false, clear = false, nodestroy = false, noshow = false, sizes = false;
 	for (int i = 3; i < argc; i++) {
 		thumb = thumb || !strcmp(argv[i], "thumb");
 		tex = tex && strcmp(argv[i], "notex");
+		keepimg = keepimg || !strcmp(argv[i], "keepimg");
+		oneimg = oneimg || !strcmp(argv[i], "oneimg");
+		clear = clear || !strcmp(argv[i], "clear");
+		nodestroy = nodestroy || !strcmp(argv[i], "nodestroy");
+		noshow = noshow || !strcmp(argv[i], "noshow");
+		sizes = sizes || !strcmp(argv[i], "sizes");
 	}
 	EVRInitError e = VRInitError_None;
 	VR_Init(&e, VRApplication_Overlay);
@@ -27,13 +36,18 @@ int main(int argc, char **argv)
 		fprintf(stderr, "ovloop: VR_Init: %d\n", (int)e);
 		return 1;
 	}
-	const uint32_t W = 1280, H = 720;
+	const uint32_t W0 = 1280, H = 720;
+	uint32_t W = W0;
 	Gfx gfx;
-	gfx_init(gfx, (VkDeviceSize)W * H * 4);
-	std::vector<uint8_t> px((size_t)W * H * 4);
+	gfx_init(gfx, (VkDeviceSize)(W0 + 64) * H * 4);
+	std::vector<uint8_t> px((size_t)(W0 + 64) * H * 4);
 	std::vector<uint8_t> icon(64 * 64 * 4);
 	for (size_t i = 0; i < icon.size(); i += 4)
 		icon[i] = 200, icon[i + 1] = 80, icon[i + 2] = 40, icon[i + 3] = 255;
+	std::vector<Surface> kept;
+	Surface one;
+	if (oneimg)
+		surface_init(gfx, one, W, H, true);
 	for (int c = 0; c < cycles; c++) {
 		char key[64];
 		snprintf(key, sizeof(key), "quest1.ovloop.%d.%d", (int)getpid(), c);
@@ -43,10 +57,16 @@ int main(int argc, char **argv)
 			fprintf(stderr, "ovloop: cycle %d: CreateDashboardOverlay: %d\n", c, (int)oe);
 			break;
 		}
+		W = sizes ? W0 + 8 * (uint32_t)(c % 8) : W0; // sizes: each overlay's texture a little wider
 		overlay_setup(ov, 2.0f, W, H);
-		Surface s;
-		surface_init(gfx, s, W, H, true);
-		VROverlay()->ShowDashboard(key);
+		Surface fresh;
+		if (!oneimg)
+			surface_init(gfx, fresh, W, H, true);
+		Surface &s = oneimg ? one : fresh;
+		fprintf(stderr, "ovloop: cycle %d: overlay %llx, image %llx\n", c, (unsigned long long)ov,
+		        (unsigned long long)(uint64_t)s.image);
+		if (!noshow)
+			VROverlay()->ShowDashboard(key);
 		double t0 = now_s(), last = 0;
 		bool thumbed = false;
 		int frame = 0;
@@ -76,10 +96,18 @@ int main(int argc, char **argv)
 			}
 			usleep(5000);
 		}
-		VROverlay()->DestroyOverlay(ov);
-		surface_destroy(gfx, s);
+		if (clear) {
+			VROverlay()->ClearOverlayTexture(ov);
+			usleep(1000000);
+		}
+		if (!nodestroy)
+			VROverlay()->DestroyOverlay(ov);
+		if (keepimg || nodestroy)
+			kept.push_back(fresh);
+		else if (!oneimg)
+			surface_destroy(gfx, fresh);
 		fprintf(stderr, "ovloop: cycle %d done (%d uploads)\n", c, frame);
-		usleep(2000000);
+		usleep(getenv("OVGAP") ? (useconds_t)(atof(getenv("OVGAP")) * 1e6) : 2000000); // between overlays
 	}
 	VR_Shutdown();
 	return 0;

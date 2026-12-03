@@ -235,6 +235,21 @@ unusable as it is), then the tracking, then the stability; the rest after.
   destroys a dashboard overlay with `SetOverlayRaw` thumbnails, to see whether any client does it. The thumbnail
   cannot be destroyed on its own (error 21). The user's "whole stack crashed, blue screen" of 2026-12-01 came as
   Chromium was opened during a stream.
+  2026-12-03, reproduced without q1apps: `tools/headset-dev/ovloop.cpp` makes a dashboard overlay, shows the dashboard on
+  it (`ShowDashboard`), uploads a 1280x720 Vulkan texture at 30 Hz, destroys it, and again. vrcompositor dies during
+  the 3rd overlay, every time (15 runs of 15; SIGBUS/SIGSEGV in the deferred-release path of the 2026-12-03 abort,
+  0x2cce48 <- 0x2ccf6c <- 0x2d9928 ... 0x2e18a0, so the same bug as the 2D stream abort). Its log just before:
+  "Failed to import cross-process image memory" / "ImportTextureFromSharedHandle - Failed to import shared image", and
+  the layer's "vkAllocateMemory 4921676 bytes, memory type 0: -3" (the blob refusing an OPAQUE_FD import of an
+  overlay image's memory). What changes nothing: a thumbnail (`SetOverlayRaw`) or not, the client's image kept,
+  shared by all overlays or new each time, `ClearOverlayTexture` 1 s before `DestroyOverlay`, 15 s between
+  overlays, a different texture size per overlay, a new client process per overlay (the 3rd process's overlay
+  crashes it: vrcompositor's own state). What avoids it: overlays never destroyed (4 of 4 alive, no crash), no
+  `ShowDashboard` (probably never drawn, so never imported), no texture at all. A memory trace (test-only layer
+  build): vrcompositor makes three exportable 4921676-byte images for the first overlay and the client imports them;
+  the next overlays make none (vrclient reuses them), and the third makes a 3.4 MB one just before the crash.
+  Next: find what vrcompositor imports at that moment (the fd it gets from 0x2cd2d0 and why the blob refuses it), or
+  have q1apps keep a closed app's overlay for the next app instead of destroying it.
 
 - Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
   restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's
