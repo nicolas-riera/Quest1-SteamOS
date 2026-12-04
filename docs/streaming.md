@@ -573,6 +573,16 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
       into the eye passes' own target first (no layer image written then read) is not worth reordering vrcompositor's
       commands. vrcompositor 10.8 -> 9.9-10.0 ms of GPU a frame (the distortion pass 5.25 -> 4.4), 11.9-12.1 before
       the day's two changes.
+    - 2026-12-04, with the PC's stream (dashboard shown, panels on, GPU at 710 MHz, `gpuexcl.py`: each context's own
+      GPU time, without the time Monado's warp preempts it): vrcompositor 8.4 ms a frame, Monado 2.6, the GPU busy
+      78 %; moving the pointer over the dashboard adds Steam's web helper (up to 1.6 ms) and the GPU reaches 96-97 %.
+      Skipped live one at a time: the distortion pass 4.1 ms (and Monado's warp 0.8 ms less: it reads a cleared
+      buffer then), the layer's copy 1.05, the dimming sphere behind the dashboard (`distort_panorama_solid_color`,
+      two blended draws an eye) 1.15, the dashboard's meshes 0.2, its quads 0.15; 1.45 left with all of them skipped.
+      The distortion shader's colours in half precision (`mediump`): the pass 4.9 -> 4.0 ms (with Monado's share), the
+      GPU 79 -> 71 % busy, the picture the same (snapshot; every 8-bit value comes back exactly, 1/255 at most under
+      overlays). Tried and dropped: the blob's tiled rendering for vrcompositor again (RenderMode=Direct off) now that
+      the layer merges its passes: 9.5-9.9 ms instead of 8.4-8.9.
     - The copies (and outputs) of one size share one memory: each frame copies only the frame vrcompositor then reads.
       vrlink shares 16 frame buffers, and 16 copies of 16 MB each were made as the session started: the headset swapped
       ~700 MB within seconds and stalled (Monado's re-projection too). ~150-250 MB now; vrcompositor's GPU memory went

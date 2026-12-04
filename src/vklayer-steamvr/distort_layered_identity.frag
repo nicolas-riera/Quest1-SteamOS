@@ -9,6 +9,12 @@
 // Built twice (build_nv12_shaders.sh): as is for SteamVR 2.17 (the Frame's 0.3.0), and with STEAMVR_2_19 for 2.19
 // (the Frame's 0.5.9), whose shader has one more vec4 before the scales and takes the eye's bounds' centre from
 // row 1 (the middle of its min and max) instead of row 2.
+// The colours are mediump (2026-12-04): the blob runs them in half precision, twice the rate and half the registers
+// of float (more pixels in flight). The pass cost ~0.9 ms of GPU a frame less over the two eyes with Steam Link VR's
+// stream and the dashboard (4.9 -> 4.0 ms, each measured by skipping its draw live, GPU at 710 MHz). The output is
+// 8 bits: decoded from sRGB and encoded again in half precision, every 8-bit value comes back exactly as in float;
+// blended under an overlay, ~10 % of pixels move by 1/255 (rounding, numpy model). The coordinates stay float (the
+// inset's place and tile need more than half precision's 11 bits over a 1024-texel view).
 struct EyeParams
 {
 	mat4 m0;
@@ -86,7 +92,7 @@ layout(location = 0) noperspective in vec4 red;
 layout(location = 1) noperspective in vec4 green; // xy: the app's eye, zw: the overlays
 layout(location = 2) noperspective in vec4 blue;
 layout(location = 3) flat in uint index;
-layout(location = 0) out vec4 color;
+layout(location = 0) out mediump vec4 color;
 
 // Steam Link VR's sharp insets (2026-12-03). vrlink's frame is an atlas of four 1024x1024 views stacked, per eye the
 // sharp inset over the wide view it sits in (quest1_views.h); vrcompositor reads the wide views only. Each inset is
@@ -113,19 +119,19 @@ layout(push_constant) uniform Insets
 // argument, nor picked per read: the blob then read all three). The layer pushes places only while the stream shows
 // (its picture is then the only app texture); a pixel outside the inset's place leaves at once.
 #define INSET(NAME, T)                                                                                                 \
-	vec3 NAME(vec2 uv)                                                                                                 \
+	mediump vec3 NAME(vec2 uv)                                                                                         \
 	{                                                                                                                  \
-		vec3 c = texture(sampler2D(T, smp), uv).rgb;                                                                   \
+		mediump vec3 c = texture(sampler2D(T, smp), uv).rgb;                                                           \
 		int h = uv.y < 0.5 ? 0 : 1;                                                                                    \
 		vec4 place = insets.place[h];                                                                                  \
 		if (uv.x <= place.x || uv.x >= place.z || uv.y <= place.y || uv.y >= place.w)                                  \
 			return c;                                                                                                  \
 		vec2 f = (uv - place.xy) / (place.zw - place.xy);                                                              \
 		vec2 e = abs(f * 2.0 - 1.0);                                                                                   \
-		float w = 1.0 - clamp((max(e.x, e.y) - 0.8) * 5.2631578, 0.0, 1.0);                                            \
+		mediump float w = 1.0 - clamp((max(e.x, e.y) - 0.8) * 5.2631578, 0.0, 1.0);                                    \
 		if (w <= 0.0)                                                                                                  \
 			return c;                                                                                                  \
-		vec3 t = texture(sampler2D(T, smp), mix(insets.tile[h].xy, insets.tile[h].zw, f)).rgb;                         \
+		mediump vec3 t = texture(sampler2D(T, smp), mix(insets.tile[h].xy, insets.tile[h].zw, f)).rgb;                 \
 		return mix(c, t, w);                                                                                           \
 	}
 // layer N's bounds for this eye (2.17: column 2 = centre and half size; 2.19: column 1 = min and max, column 2 zw =
@@ -149,7 +155,7 @@ void main()
 	// compiler does not know to be the same in every pixel) they were loaded in every pixel (2026-12-03: 0.1 ms of GPU
 	// a frame over the two eyes, tools/headset-dev/streamsim.cpp at 710 MHz).
 	vec2 uv = green.xy;
-	vec3 c;
+	mediump vec3 c;
 	vec4 bounds; // the eye's bounds: centre, half size
 	uint key = 0u;
 	switch (index) {
@@ -173,7 +179,7 @@ void main()
 	c *= inside.x * inside.y;
 	if (frame.app_srgb != 0.0)
 		c = mix(pow(c * 0.947867334 + 0.0521327, vec3(2.4)), c * 0.0773993805, lessThanEqual(c, vec3(0.04045)));
-	float a = 1.0;
+	mediump float a = 1.0;
 	// NO_KEY: the same shader without the chroma key, which the layer binds while the stream's pictures are not keyed
 	// (quest1_compat_pipelines.c, qd_plain_pipeline): the key's code alone, never run without a key, cost ~0.85 ms of
 	// GPU a frame over the two eyes (2026-12-03, tools/headset-dev/streamsim.cpp at 710 MHz: fewer pixels in flight).
@@ -203,9 +209,9 @@ void main()
 		c = clamp(c - (1.0 - a) * k3, vec3(0.0), vec3(a));
 	}
 #endif
-	vec4 o = texture(sampler2D(overlays, smp), green.zw);
-	float ao = o.a + a * (1.0 - o.a);
-	vec3 r = (o.rgb + c * (1.0 - o.a)) * frame.scale.xyz / max(ao, 1e-4);
+	mediump vec4 o = texture(sampler2D(overlays, smp), green.zw);
+	mediump float ao = o.a + a * (1.0 - o.a);
+	mediump vec3 r =(o.rgb + c * (1.0 - o.a)) * frame.scale.xyz / max(ao, 1e-4);
 #if defined(STEAMVR_2_19) && !defined(NO_KEY)
 	// keyed: o.rgb = overlays + (1 - o.a) room; the overlays, then the picture (premultiplied), then the room. Exact
 	// where the overlays are opaque or absent; at their soft edges the room is taken as o.rgb.

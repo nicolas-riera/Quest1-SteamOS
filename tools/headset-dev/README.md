@@ -12,7 +12,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   Node types of step 7: playspace-center, -dots, -circle-perimeter-interaction, -floorheight-adjust,
   -floordetection-geo, -draw-interaction, -area-drawing, -outline.
 - `gputrace.sh [SECONDS]` + `vrgpu.sh`: GPU time per context from the kgsl tracepoints (vrcompositor shows as
-  "q1compat submi"), the SteamVR and Monado rates.
+  "q1compat submi"), the SteamVR and Monado rates. Its times are spans: they include the time a higher-priority
+  context (Monado's warp) preempts the batch.
+- `gpuexcl.py [TRACE]`: from `gputrace.sh`'s trace, each context's own GPU time in ms per 72 Hz vsync (the time other
+  contexts' batches preempt it taken out) and the GPU's busy share.
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
