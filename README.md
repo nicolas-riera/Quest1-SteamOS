@@ -143,6 +143,7 @@ the headset they are used from its own partitions, mounted read-only.
 | [Display path](docs/direct-scanout.md) | From SteamVR's frames to the panels, and the 72 Hz re-projection |
 | [Steam Frame mode](docs/frame-mode.md) | Booting into Steam's VR shell like the Steam Frame |
 | [Audio](docs/audio.md) | Speakers, microphone and volume buttons without Android |
+| [Power LED](docs/power-led.md) | The power LED and its effects (q1-led): battery colours by default, RGB-tool effects for later |
 | [6DoF](docs/tracking-6dof.md) | Running Meta's tracking service natively |
 | [Tracking IPC](docs/tracking-ipc.md) | Talking to Meta's tracking service |
 | [Passthrough](docs/passthrough.md) | The Steam Frame's room view from the Quest's tracking cameras |

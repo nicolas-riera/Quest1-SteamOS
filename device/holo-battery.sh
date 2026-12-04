@@ -1,5 +1,6 @@
 #!/bin/sh
-# Battery state for Steam (every 5 s) and the power LED (every second): q1-battery.
+# Battery state for Steam (every 5 s): q1-battery. The power LED: q1-led (src/q1led), its effects chosen in
+# /etc/quest1/led.conf (`q1-led set effect=... color=...`, `q1-led list`); by default the battery's colours below.
 #
 # Steam: on the Steam Frame (-steamframe), Steam reads the battery from /run/vpower/ (steamclient's
 # battery manager, query mode 3) before the Deck's /sys/class/power_supply/BAT* and SDL: without it
@@ -10,7 +11,8 @@
 # (it did, 2026-11-03), so it is never under 60 s except on an empty battery without charger; when
 # UPower has no time to empty (charging) it is estimated from the charge and the current.
 #
-# LED (the PMI8998 RGB LED, /sys/class/leds/{red,green,blue}), as on the stock Quest 1:
+# LED (the PMI8998 RGB LED, /sys/class/leds/{red,green,blue}), q1-led's default effect, as on the stock Quest 1
+# (q1-battery drew it until 2026-12-04):
 #  - under 10 % (config_lowBatteryWarningLevel): red, steady (Meta's
 #    config_notificationsBatteryLowAnimation is empty);
 #  - charging: orange, green when full or from 98 % (config_oculusFullBatteryLevel), asleep too;
@@ -27,25 +29,16 @@ set -e
 
 cat > /usr/local/sbin/q1-battery <<'EOF'
 #!/bin/sh
-# q1-battery: /run/vpower for Steam and the power LED (device/holo-battery.sh).
-L=/sys/class/leds
+# q1-battery: /run/vpower for Steam (device/holo-battery.sh); the power LED is q1-led's.
 P=/sys/class/power_supply
 V=/run/vpower
 U="org.freedesktop.UPower /org/freedesktop/UPower/devices/battery_battery org.freedesktop.UPower.Device"
-cur=
-rgb() {
-	[ "$1 $2 $3" = "$cur" ] && return
-	echo "$1" >$L/red/brightness
-	echo "$2" >$L/green/brightness
-	echo "$3" >$L/blue/brightness
-	cur="$1 $2 $3"
-}
 put() { # file value: written only when it changes, atomically
 	[ "$(cat $V/$1 2>/dev/null)" = "$2" ] && return
 	echo "$2" >$V/.$1 && mv $V/.$1 $V/$1
 }
 upower_secs() { busctl get-property $U "$1" 2>/dev/null | awk '{print $2 + 0}'; }
-trap 'rgb 0 0 0; exit 0' TERM INT
+trap 'exit 0' TERM INT
 mkdir -p $V
 n=0
 while :; do
@@ -57,18 +50,6 @@ while :; do
 	Charging | Full) st=$status ;;
 	*) st=Discharging; [ $ac = Connected ] && st=Charging ;; # plugged but not charging: Steam's charge limit
 	esac
-
-	if [ -e /run/quest1-standby ] && [ "$status" != Charging ] && [ "$status" != Full ]; then
-		rgb 0 0 0
-	elif [ "$level" -lt 10 ]; then
-		rgb 70 0 0
-	elif [ "$status" = Full ] || { [ "$status" = Charging ] && [ "$level" -ge 98 ]; }; then
-		rgb 0 70 0
-	elif [ "$status" = Charging ]; then
-		rgb 70 19 0
-	else
-		rgb 70 70 70
-	fi
 
 	if [ $((n % 5)) -eq 0 ]; then
 		put battery_percent "$level"
@@ -95,7 +76,7 @@ chmod 755 /usr/local/sbin/q1-battery
 
 cat > /etc/systemd/system/quest1-battery.service <<'EOF'
 [Unit]
-Description=Quest 1 battery state for Steam (/run/vpower) and the power LED
+Description=Quest 1 battery state for Steam (/run/vpower)
 After=upower.service
 Wants=upower.service
 
@@ -106,6 +87,18 @@ Nice=10
 [Install]
 WantedBy=multi-user.target
 EOF
+# the power LED (src/q1led, built into /usr/local/sbin by tools/build-native.sh)
+cat > /etc/systemd/system/quest1-led.service <<'EOF'
+[Unit]
+Description=Quest 1 power LED and its effects (q1-led, /etc/quest1/led.conf)
+
+[Service]
+ExecStart=/usr/local/sbin/q1-led daemon
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
 systemctl daemon-reload
-systemctl enable quest1-battery.service
+systemctl enable quest1-battery.service quest1-led.service
 systemctl restart quest1-battery.service

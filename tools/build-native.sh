@@ -15,7 +15,7 @@
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
 #                      libquest1_v4l2.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      libquest1_memtrim.so (src/memtrim), qt6/plugins/ksystemstats (src/ksysgpu)
-#   /usr/local/sbin/q1-memguard (src/memguard)
+#   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/libq1camtap.so   bionic tools (src/q1track, src/camtap)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
@@ -105,6 +105,8 @@ cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/loca
 # Ends the biggest app when memory runs out, before the headset freezes (device/holo-perf.sh)
 mkdir -p $D/usr/local/sbin
 cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-memguard memguard/q1_memguard.c
+# The power LED and its effects (device/holo-battery.sh installs its unit)
+cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-led q1led/q1led.c -lm
 # Remote Play's capture: the ScreenCast portal backend for Steam's X screen (device/holo-steam-session.sh installs
 # its portal and D-Bus files)
 gcc -std=gnu11 -O3 -Wall -Wextra -o $D/usr/local/bin/q1screencast q1screencast/q1screencast.c \
