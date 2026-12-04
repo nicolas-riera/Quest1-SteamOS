@@ -73,7 +73,8 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   echo canceller (`perf`). The canceller runs whenever anything plays, recorded or not: in monitor mode the module
   runs it as soon as its capture and reference streams both get data, and their passive links still run whenever
   the output plays for someone else (PipeWire 1.4.9's module-echo-cancel.c; unlinking the microphone did not stop it).
-  The same holds for a game's sound during a stream. Open (docs/todo.md).
+  The same holds for a game's sound during a stream. Since then the canceller runs only while something records the
+  microphone (`quest1-aecgate`, docs/audio.md): 769 -> 113 ms of PipeWire's data thread for a click.
 - **Who takes the CPU from the main thread:** vrcompositor's real-time render thread (~80 % of a core during a click),
   Monado's vsync thread, PipeWire, Steam's own GPU process and browser (0.4-0.9 s each a click, for the frames of the
   transition), all on CPUs 4-6 that Valve's `taskset 0x7c` leaves Steam. **Steam's webhelpers now get CPU 7 too**

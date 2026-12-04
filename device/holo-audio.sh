@@ -557,6 +557,109 @@ EOF
 	fi
 }
 
+install_aecgate() {
+	# The echo canceller only while something records (2026-12-05, docs/audio.md): in monitor mode PipeWire's
+	# echo-cancel module runs WebRTC whenever its capture (the microphone) and its reference (quest1-output's monitor)
+	# both bring data, and their passive links still run whenever the output plays for someone else: every Steam click
+	# sound, a game's sound during a stream. PipeWire's data thread then spent 0.5-0.8 s of a big core per click, 68-70 %
+	# of it in WebRTC, with nothing recording. Unlinked reference: 0.12 s. This daemon links the reference only while
+	# quest1-mic-aec has a consumer, and links it back when it stops (a dead gate must not leave the microphone mute:
+	# without the reference the module outputs nothing). WirePlumber links the reference once, when the module starts,
+	# and does not relink it after.
+	cat > /usr/local/bin/quest1-aecgate <<'EOF'
+#!/usr/bin/python3
+# Quest 1: link the echo canceller's reference only while something records quest1-mic-aec (docs/audio.md).
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+
+SOURCE = "quest1-mic-aec:"  # the processed microphone's output ports
+SINK = "echo-cancel-sink:"  # the module's reference input ports
+REF = [("quest1-output:monitor_FL", "echo-cancel-sink:input_FL"), ("quest1-output:monitor_FR", "echo-cancel-sink:input_FR")]
+
+
+def links():
+    out = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, timeout=10).stdout
+    res, port = [], None
+    for line in out.splitlines():
+        if not line.startswith(" "):
+            port = line.strip()
+        elif "|->" in line and port:
+            res.append((port, line.split("|->", 1)[1].strip()))
+    return res
+
+
+def apply(log=True):
+    ls = links()
+    want = any(o.startswith(SOURCE) for o, _ in ls)
+    have = [(o, i) for o, i in ls if i.startswith(SINK)]
+    if want and not have:
+        for o, i in REF:
+            subprocess.run(["pw-link", o, i], capture_output=True, timeout=10)
+        log and print("quest1-aecgate: recording: reference linked", flush=True)
+    elif not want and have:
+        for o, i in have:
+            subprocess.run(["pw-link", "-d", o, i], capture_output=True, timeout=10)
+        log and print("quest1-aecgate: nothing records: reference unlinked", flush=True)
+
+
+def relink(*_):
+    try:
+        if not any(i.startswith(SINK) for _, i in links()):
+            for o, i in REF:
+                subprocess.run(["pw-link", o, i], capture_output=True, timeout=10)
+    finally:
+        sys.exit(0)
+
+
+def main():
+    signal.signal(signal.SIGTERM, relink)
+    while True:
+        try:
+            # one line per link or port change: the state is read again whole at each (they are rare)
+            mon = subprocess.Popen(["pw-link", "-l", "-m"], stdout=subprocess.PIPE)
+            fd = mon.stdout.fileno()
+            while True:
+                if not os.read(fd, 65536):
+                    break  # PipeWire went away
+                while select.select([fd], [], [], 0.05)[0]:  # a burst (its first listing, a stream's ports) at once
+                    if not os.read(fd, 65536):
+                        break
+                apply()
+            mon.wait()
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"quest1-aecgate: {e}", flush=True)
+        time.sleep(2)  # PipeWire restarted, or not up yet
+
+
+if __name__ == "__main__":
+    main()
+EOF
+	chmod 755 /usr/local/bin/quest1-aecgate
+	cat > /etc/systemd/system/quest1-aecgate.service <<'EOF'
+[Unit]
+Description=Quest 1 echo canceller only while the microphone is recorded (quest1-aecgate)
+Wants=user@1000.service
+After=user@1000.service
+
+[Service]
+User=steamos
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/local/bin/quest1-aecgate
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	systemctl enable quest1-aecgate.service
+	systemctl restart quest1-aecgate.service
+}
+
 enable_boot() {
 	systemctl enable holo-audio.service
 	echo "holo-audio: the ADSP now boots at every boot (holo-audio.service)"
@@ -591,6 +694,7 @@ EOF
 	usermod -aG audio,input steamos 2>/dev/null || true
 	install_volkeys
 	install_jack
+	install_aecgate
 	echo "holo-audio: installed; next: holo-audio start (boots the ADSP), then holo-audio enable"
 }
 
@@ -602,5 +706,6 @@ install) do_install ;;
 ucm) install_ucm; install_pipewire_nodes; install_pcm_access ;;
 volkeys) install_volkeys ;;
 jack) install_jack ;;
-*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys | jack"; exit 1 ;;
+aecgate) install_aecgate ;;
+*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys | jack | aecgate"; exit 1 ;;
 esac

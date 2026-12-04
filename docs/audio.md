@@ -481,3 +481,25 @@ into a PC's line input, a left-only 440 Hz tone at -20 dBFS came at -29 dB on th
 headphone output (DAC2 L/R), so the two cannot get different signals; Meta's two earbuds (one per jack) take their
 own channel from that stereo pair by their wiring (Android's audio HAL has no two-jack logic either). Nothing to
 switch per jack: the kernel reporting both jacks as one (`msm_cm710x_jack_status_check`) is all that is needed.
+
+## 2026-12-05: the echo canceller runs only while the microphone is recorded
+
+Measuring what a click in Steam's VR UI costs (docs/performance.md, 2026-12-05), PipeWire's data thread took 0.5-0.8 s
+of a big core per click, 68-70 % of it in WebRTC (`perf`: `MatchedFilterCore_NEON`, `SincResampler`, ...), with
+nothing recording the microphone. `node.passive` on the module's capture and reference does not stop it: a passive
+link does not start its peer, but it runs whenever that peer runs for someone else, and `quest1-output` runs whenever
+anything plays. In monitor mode the module runs the canceller as soon as both streams bring data, and has no switch to
+wait for a consumer (PipeWire 1.4.9, `module-echo-cancel.c`). So every Steam click sound, and a game's sound for a
+whole Steam Link VR stream while the PC records nothing, paid for it. Unlinking the microphone did not stop it;
+unlinking the reference did: 769 -> 117 ms of the data thread for the same click.
+
+`quest1-aecgate` (`holo-audio aecgate`, also run by `holo-audio install`) watches the links (`pw-link -l -m`) and
+keeps the reference (`quest1-output:monitor_*` -> `echo-cancel-sink:input_*`) linked only while something records
+`quest1-mic-aec`. Without its reference the module outputs nothing, so the gate links it back when it stops
+(SIGTERM). WirePlumber links the reference once, when the module starts, and did not relink it afterwards. Checked:
+a click 113 ms of the data thread (was 769); `pw-record` of `quest1-mic-aec` linked the reference within the same
+second, got the room (fan) at the same levels as with the reference always linked (rms 60-330 per 0.25 s in both),
+and the reference went away when it stopped; stopping the gate relinked it. The first 0.25 s of each recording holds
+a 28k peak with and without the gate (seen before it, not looked into). The canceller now starts from scratch at each
+recording (it used to as well when nothing had played): the user to check by ear that Steam voice or a Steam Link VR
+mic does not echo for its first second while the speakers play.
