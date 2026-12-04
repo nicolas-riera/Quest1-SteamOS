@@ -203,7 +203,10 @@ struct direct_buf
 //! the identity) and the warp does the lens distortion, the chromatic aberration and the re-projection in one
 //! pass, like Meta's TimeWarp: no inverse lens model, so nothing to mismatch. Read at start.
 #define WARP_LENS_FILE "/etc/quest1-warp-lens"
-#define WARP_OUT_SETS 4
+//! Output buffer sets (one buffer a half, 9.8 MB each). 2026-12-04 (a test build counting them): when the warp asked
+//! for one, at most two were held by commits (on the panels, latched next), with and without a stream and with the GPU
+//! saturated; a fourth set, never used, was 19.6 MB of memory.
+#define WARP_OUT_SETS 3
 //! A stale frame is not warped again while its delta moved less than this since the last warp (0.4 px)
 #define WARP_SKIP_DEG 0.03f
 //! Larger render-to-display rotations are not head motion (see direct_tick): such frames are shown unwarped
