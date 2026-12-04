@@ -233,6 +233,9 @@ struct direct_vk
 	//! empty frame, 3 its inner cells (warp_split_inner)], one set per half (the frame, the picture, the head-locked
 	//! overlays: written for each warp, which waits for the GPU)
 	VkPipeline comp_pipe[2][4];
+	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), without and
+	//! with head-locked overlays (no chroma key)
+	VkPipeline comp_inner[2];
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
@@ -246,7 +249,7 @@ struct direct_vk
 	//! ncull[h] indices at nidx * (1 + h))
 	uint16_t *iptr;
 	uint32_t ncull[2];
-	uint32_t ninner[2]; //!< an empty frame: the first of those, the cells that need the picture's taps only
+	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
@@ -2229,15 +2232,15 @@ warp_cull(const struct mdp_direct *D, const uint16_t *frame, const uint16_t *hud
 	return n;
 }
 
-//! Per vertex of an empty frame, for warp_split_inner: bit 0 when every channel's place is 3 texels inside the frame's
-//! buffer (frame: warp_vertex_masks) and inside the picture's view; bits 1-4 when all three lie left of, right of,
-//! above, below the inset.
+//! Per vertex, for warp_split_inner: bit 0 when every channel's place is inside the picture's view and, in an empty
+//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_masks; NULL: a frame with something drawn, whose
+//! buffer is read anyway); bits 1-4 when all three lie left of, right of, above, below the inset.
 static void
 warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
 {
 	for (int i = 0; i < WARP_NV; i++) {
 		const float *v = pic + WARP_VTX_FLOATS * i + 2;
-		uint8_t m = (frame[i] >> 12) & 1 ? 0x1f : 0x1e;
+		uint8_t m = frame == NULL || ((frame[i] >> 12) & 1) ? 0x1f : 0x1e;
 		for (int k = 0; k < 3; k++) {
 			const float u = v[2 * k], w = v[2 * k + 1];
 			if (fabsf(u - sh->inside[0]) >= sh->inside[2] || fabsf(w - sh->inside[1]) >= sh->inside[3]) {
@@ -2359,6 +2362,21 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 4][k % 4]) !=
 		    VK_SUCCESS) {
 			V->comp_pipe[k / 4][k % 4] = VK_NULL_HANDLE;
+		}
+	}
+	for (int k = 0; k < 2; k++) {
+		VkBool32 sv[4] = {VK_FALSE, (VkBool32)k, VK_FALSE, VK_TRUE};
+		VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+		VkPipelineShaderStageCreateInfo st[2] = {
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
+		};
+		VkGraphicsPipelineCreateInfo gpci = *base;
+		gpci.pStages = st;
+		gpci.pVertexInputState = &vi;
+		gpci.layout = V->comp_pl;
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_inner[k]) != VK_SUCCESS) {
+			V->comp_inner[k] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -2705,6 +2723,9 @@ warp_free(struct mdp_target *t)
 	for (int k = 0; k < 8; k++) {
 		if (V->comp_pipe[k / 4][k % 4] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 4][k % 4], NULL);
 	}
+	for (int k = 0; k < 2; k++) {
+		if (V->comp_inner[k] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_inner[k], NULL);
+	}
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
 	if (V->comp_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->comp_sampler, NULL);
@@ -2919,9 +2940,9 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask : NULL, list);
 		V->ninner[h] = 0;
-		if (pic != NULL && st->empty && !keyed && V->comp_pipe[0][3] != VK_NULL_HANDLE) {
+		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_on]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
-			warp_inner_masks(pcpu, sh, fmask, imask);
+			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
 			                                V->ncull[h]);
 		}
@@ -2929,7 +2950,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	}
 	static int inner_logged;
 	if (V->ninner[0] > 0 && !inner_logged++) {
-		U_LOG_W("mdp: warp: an empty frame: %u of %u cells drawn need the picture's taps alone", V->ninner[0] / 6,
+		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,
 		        V->ncull[0] / 6);
 	}
 	static int cull_logged;
@@ -3017,8 +3038,9 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
 			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
-			if (V->ninner[h] > 0) { // an empty frame's inner cells first: the picture's taps alone
-				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_pipe[0][3]);
+			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                      st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_h]);
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}

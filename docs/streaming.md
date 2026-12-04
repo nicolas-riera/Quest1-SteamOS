@@ -1246,6 +1246,8 @@ in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the ne
 Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.py`), composited / not:
 - dashboard open: Monado 4.9 / 2.6 ms, vrcompositor 6.9-7.0 / 10.0-10.4 ms a frame; the GPU is saturated either
   way and the dashboard's web view gets the time freed (1.85-2.0 / 1.2 ms of GPU a vsync);
+  its inner cells too (no inset, inside the picture's view: ~60 %) drawn without those per-pixel tests: Monado 4.85 ->
+  4.55-4.7 (snapshots, dashboard shown: composited / not within two snapshots' noise);
 - dashboard closed (the empty frames): GPU 54 -> 30 % busy (7.5 -> 4.2 ms a vsync): vrcompositor 4.87 -> 1.24 ms a
   frame (the layer's copy alone), Monado 2.70 -> 3.0 (the picture's three taps 2.35, the inset 0.6, the border's
   branches the rest, test variants on 2026-12-04: 3.67; then the cells that need the taps alone, ~60 %, drawn with the
