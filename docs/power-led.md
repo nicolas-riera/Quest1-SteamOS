@@ -44,3 +44,24 @@ low-battery override on the device (read in the code only), the looks of each ef
 
 **Change it.** `q1-led set effect=breathing color=00a0ff speed=0.5`, back to default `q1-led set effect=battery`.
 No UI yet. Lasting settings: edit `/etc/quest1/led.conf` (lost at image build unless scripted in `device/`).
+
+## 2026-12-04 (later): `override`, and the tab in the quick menu
+
+- New key `override` (0/1, 1 when absent, so an old config behaves as before). `override=0`: the battery effect shows,
+  at the stock brightness, whatever `effect`, `colors`, `speed`... hold: the user's choice is kept for the next time.
+  `q1-led get` prints it. Built on the headset (`cc -std=gnu11 -O2 -Wall -Wextra ... -lm`), installed atomically (the
+  old binary is `/usr/local/sbin/q1-led.old-pre-override`), `quest1-led` restarted through `q1restart.sh`.
+  Sampled from `/sys/class/leds/*/brightness` every 250 ms: no key: 70,19,0 (orange, charging); `override=0 effect=static
+  color=0000ff`: 70,19,0; `override=1`: 0,0,70 (blue); `effect=breathing color=00ff00 speed=2`: green 0..67 fading
+  with a ~2 s period; `override=0`: 70,19,0 again. The LED was left with `override=0`, `effect=battery`.
+- The tab "Oculus Quest" of the quick menu in VR (docs/steam-quick-menu.md) has "Override Power LED" (a toggle), then, when
+  on, the effect and the settings that effect has (colours as presets, speed, dimmest level, brightness, load source).
+  Which settings an effect shows comes from `q1-led list` (its "(color)" / "(colors)" / "source=" hints) and a short
+  table in `src/q1qam/q1qamd` (speed: all but battery, off, static and the sensor effects; dimmest level: breathing,
+  breathing_spectrum, blink, heartbeat; colour counts of the multi-colour effects).
+- Write access: q1qamd runs as `steamos`; `q1-led set` needs root. Proposed (waiting for the user's go, since it grants
+  steamos a root command; not in `device/holo-qam.sh` yet): `/etc/sudoers.d/q1qam`, checked with `visudo -cf`,
+  `steamos ALL=(root) NOPASSWD: /usr/local/sbin/q1-led set *` and nothing else. q1qamd already parses every value first
+  (key whitelist, effect names from `q1-led list`, numbers clamped and re-formatted, `RRGGBB` colours, `gpu|cpu`) and
+  runs `sudo -n q1-led set k=v ...` as an argument list, no shell (tested by posting `{"effect":"x;rm"}`: refused).
+  Until then the tab's LED changes are refused (the request path was tested with q1qamd run as root).

@@ -50,6 +50,8 @@ struct rgb
 struct conf
 {
 	char effect[32];
+	bool override;    // 0: the battery effect shows whatever `effect` holds (the choice is kept); default 1
+	char shown[32];   // the effect drawn: effect, or battery while override is off
 	struct rgb colors[MAX_COLORS];
 	int ncolors;
 	float speed;      // effect speed multiplier
@@ -64,6 +66,7 @@ static void conf_defaults(struct conf *c)
 {
 	memset(c, 0, sizeof(*c));
 	strcpy(c->effect, "battery");
+	c->override = true;
 	c->colors[0] = (struct rgb){1, 1, 1};
 	c->ncolors = 0; // none given: each effect's own
 	c->speed = 1;
@@ -121,6 +124,8 @@ static void conf_line(struct conf *c, char *line)
 		*--e = 0;
 	if (!strcmp(k, "effect"))
 		snprintf(c->effect, sizeof(c->effect), "%s", v);
+	else if (!strcmp(k, "override"))
+		c->override = strcmp(v, "0") && strcasecmp(v, "off") && strcasecmp(v, "false");
 	else if (!strcmp(k, "color") || !strcmp(k, "colors")) {
 		c->ncolors = 0;
 		for (char *t = strtok(v, ", "); t && c->ncolors < MAX_COLORS; t = strtok(NULL, ", "))
@@ -144,12 +149,13 @@ static void conf_load(struct conf *c, const char *path)
 {
 	conf_defaults(c);
 	FILE *f = fopen(path, "r");
-	if (!f)
-		return;
-	char line[512];
-	while (fgets(line, sizeof(line), f))
-		conf_line(c, line);
-	fclose(f);
+	if (f) {
+		char line[512];
+		while (fgets(line, sizeof(line), f))
+			conf_line(c, line);
+		fclose(f);
+	}
+	snprintf(c->shown, sizeof(c->shown), "%s", c->override ? c->effect : "battery");
 }
 
 // --- the headset's state --------------------------------------------------------------------------------------------
@@ -429,7 +435,7 @@ static bool animated(const char *e)
 
 static struct rgb render(const struct conf *c, const struct sys *s, struct fx_state *st, float t, float dt)
 {
-	const char *e = c->effect;
+	const char *e = c->shown;
 	float sp = c->speed, fl = c->floor_;
 	if (!strcmp(e, "off"))
 		return (struct rgb){0, 0, 0};
@@ -601,7 +607,7 @@ static int daemon_main(void)
 	struct fx_state fx = {0};
 	double t0 = now_s(), last = t0, last_conf = t0, last_bat = t0, last_sys = 0;
 	char effect_was[32] = "";
-	fprintf(stderr, "q1-led: effect %s\n", c.effect);
+	fprintf(stderr, "q1-led: effect %s\n", c.shown);
 	while (!quit) {
 		double now = now_s();
 		float dt = (float)(now - last);
@@ -614,21 +620,21 @@ static int daemon_main(void)
 			if (m.tv_sec != mt.tv_sec || m.tv_nsec != mt.tv_nsec) {
 				mt = m;
 				conf_load(&c, CONF);
-				fprintf(stderr, "q1-led: effect %s\n", c.effect);
+				fprintf(stderr, "q1-led: effect %s\n", c.shown);
 			}
 		}
-		if (strcmp(effect_was, c.effect)) { // an effect starts from its beginning
-			snprintf(effect_was, sizeof(effect_was), "%s", c.effect);
+		if (strcmp(effect_was, c.shown)) { // an effect starts from its beginning
+			snprintf(effect_was, sizeof(effect_was), "%s", c.shown);
 			memset(&fx, 0, sizeof(fx));
 			t0 = now;
-			if (strcmp(c.effect, "audio"))
+			if (strcmp(c.shown, "audio"))
 				audio_stop();
 		}
 		if (now - last_bat >= 1) {
 			last_bat = now;
 			read_battery(&s);
 		}
-		bool want_load = !strcmp(c.effect, "load"), want_temp = !strcmp(c.effect, "temperature");
+		bool want_load = !strcmp(c.shown, "load"), want_temp = !strcmp(c.shown, "temperature");
 		if ((want_load || want_temp) && now - last_sys >= 0.25) {
 			float l = 0;
 			if (want_load)
@@ -639,14 +645,14 @@ static int daemon_main(void)
 				s.temp = read_temp();
 			last_sys = now;
 		}
-		if (!strcmp(c.effect, "audio")) {
+		if (!strcmp(c.shown, "audio")) {
 			audio_start();
 			s.audio = audio_level(dt);
 		}
 
 		// what shows: standby, the low-battery warning, else the effect
 		struct rgb out;
-		bool moving = animated(c.effect);
+		bool moving = animated(c.shown);
 		if (s.standby && strcmp(c.standby, "effect")) {
 			out = !strcmp(c.standby, "battery") && s.charging ? battery_color(&s) : (struct rgb){0, 0, 0};
 			moving = false;
@@ -655,7 +661,8 @@ static int daemon_main(void)
 			moving = false;
 		} else
 			out = render(&c, &s, &fx, (float)(now - t0), dt);
-		led_set(to255(out.r, c.brightness), to255(out.g, c.brightness), to255(out.b, c.brightness));
+		float br = c.override ? c.brightness : STOCK_BRIGHTNESS; // the stock look when the override is off
+		led_set(to255(out.r, br), to255(out.g, br), to255(out.b, br));
 
 		struct timespec sl = {0, moving ? 20000000 : 250000000};
 		nanosleep(&sl, NULL);
@@ -700,7 +707,7 @@ static int usage(void)
 	        "       q1-led set key=value...    change " CONF " (the daemon follows)\n"
 	        "       q1-led get                 print it\n"
 	        "       q1-led list                the effects\n"
-	        "keys: effect, color(s) (RRGGBB or a name, comma-separated), speed (1), brightness (0..1, %.4f as stock),\n"
+	        "keys: override (0: battery colours, the effect below is kept), effect, color(s) (RRGGBB or a name, comma-separated), speed (1), brightness (0..1, %.4f as stock),\n"
 	        "      floor (0..1), alerts (1: red under 10 %% on battery), standby (battery | off | effect), source (gpu | cpu)\n",
 	        STOCK_BRIGHTNESS);
 	return 2;
@@ -769,7 +776,7 @@ int main(int argc, char **argv)
 	if (argc == 2 && !strcmp(argv[1], "get")) {
 		struct conf c;
 		conf_load(&c, CONF);
-		printf("effect=%s\nspeed=%g\nbrightness=%g\nfloor=%g\nalerts=%d\nstandby=%s\nsource=%s\ncolors=", c.effect,
+		printf("override=%d\neffect=%s\nspeed=%g\nbrightness=%g\nfloor=%g\nalerts=%d\nstandby=%s\nsource=%s\ncolors=", c.override, c.effect,
 		       c.speed, c.brightness, c.floor_, c.alerts, c.standby, c.source);
 		for (int i = 0; i < c.ncolors; i++)
 			printf("%s%02x%02x%02x", i ? "," : "", (int)lrintf(c.colors[i].r * 255), (int)lrintf(c.colors[i].g * 255),
