@@ -102,14 +102,27 @@ def led_effects():
     return _effects
 
 
+LED_GAIN = (1.0, 2.5, 1.0)  # the PMI8998 LED's green is far more efficient than its red: relative light per drive step
+
+
+def led_display(v):
+    """The colour one sees for the LED's drive levels (0-255 per channel, sysfs): per-channel gain for the efficiency of
+    each emitter, the brightest channel normalised to full, then gamma 1/2.2 for the screen. The charging orange, drive
+    (70, 19, 0), shows as a yellowish orange (255, 214, 0) as the real LED looks (worn check 2026-12-04)."""
+    lin = [x * g for x, g in zip(v, LED_GAIN)]
+    m = max(lin)
+    if m <= 0:
+        return "000000"
+    return "%02x%02x%02x" % tuple(int(round(255 * (x / m) ** (1 / 2.2))) for x in lin)
+
+
 def led_color():
-    """The LED's colour now (sysfs, 3 small reads), scaled so its brightest channel is full: the hue, for the panel's dot."""
+    """The LED's colour now (3 small reads of sysfs), as it looks, for the panel's dot."""
     try:
         v = [int(open("/sys/class/leds/%s/brightness" % c).read()) for c in ("red", "green", "blue")]
     except (OSError, ValueError):
         return "000000"
-    m = max(v)
-    return "000000" if m == 0 else "%02x%02x%02x" % tuple(min(255, x * 255 // m) for x in v)
+    return led_display(v)
 
 
 def led_state():
