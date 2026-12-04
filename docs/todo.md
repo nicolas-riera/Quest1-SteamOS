@@ -23,8 +23,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   the dashboard open, the `nocompose` switch removed.
 - Hidden area mesh (2026-12-04, user: "it renders the whole picture, including the part you can't see"): the driver
   declares none. Worn test first: rings at lens radii 0.7-1.0 shown on the panels, which is the last seen whole, looking
-  ahead and to the sides; then a mesh for what lies beyond (vrcompositor's eye passes, Monado's warp) and whether vrlink
-  passes it to the PC (its log says `HiddenArea(0.00%)` for the headset). docs/performance.md, 2026-12-04 (evening).
+  ahead and to the sides; then a mesh for what lies beyond (vrcompositor's eye passes, Monado's warp). vrlink does not
+  pass it to the PC (tested, below): the PC's games keep rendering the whole rectangle. docs/performance.md, 2026-12-04
+  (evening).
 - Steam Link VR with passthrough on (2026-12-04, worn): vrcompositor at 48-60 fps (the room view, the keyed
   distortion and Monado's warp over the frame's budget; docs/passthrough.md "The GPU cost under a keyed stream"), the
   PC's overlays trembling; and now and then a picture that reaches the compositor without the PC's overlays (a frame

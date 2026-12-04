@@ -1252,7 +1252,8 @@ Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.
   shader's `INNER` variant, warp_split_inner, and the cells beyond the frame not at all: 3.0); 71.6-71.9 fps, every
   frame fresh, no frame without a picture. Monado's warp thread: its mesh 0.65 -> 1.85 ms of CPU a vsync (the
   picture's mesh, the cells' classes; per cell and corner instead of per vertex, and read back from the index
-  buffer's uncached mapping, it took 6 ms and Monado missed 2-5 fresh frames a second).
+  buffer's uncached mapping, it took 6 ms and Monado missed 2-5 fresh frames a second). With a real stream from the
+  PC (same evening, dashboard closed, A/B): GPU 76-77 -> 54 % busy, Monado 2.72 -> 3.05 ms, every frame fresh.
 - Snapshots of Monado's output (`QUEST1_WARP_USAGE=0`), composited against not, dashboard open and closed: every
   region the same within the stream's own frame-to-frame noise (two snapshots of each, a 4x4 grid of regions per eye,
   `snapcmp.py` in `tools/headset-dev`). The empty frames' edge (the black outside the frame, in each eye's corners):

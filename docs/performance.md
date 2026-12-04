@@ -20,7 +20,10 @@ At 90 Hz a frame has 11.1 ms instead of 13.9, so every fixed cost counts 1.25 ti
   the PC's for the vrlink headset) would let vrcompositor, and maybe the PC's games through vrlink, skip what can't be
   seen through the lens. With the lens model, the eye's render lies wholly within r = 1.0 (tangent units, before the
   lens' scale: the end of its distortion table); only a visible field smaller than that would leave anything to skip
-  (r = 0.8: 27 % of the render). How far the eye sees is for a worn test (docs/todo.md).
+  (r = 0.8: 27 % of the render). How far the eye sees is for a worn test (docs/todo.md, `q1rings`). A test driver that
+  declared four corner triangles (4.5 %): the headset's vrcompositor took them (`HiddenArea(4.50%)`), the PC's SteamVR
+  still said `HiddenArea(0.00%)` for the vrlink headset in a real stream: vrlink does not pass it on, so only the
+  headset's own passes could gain from one.
 
 ## 2026-12-04: a profile without a stream, and two of our own services
 
