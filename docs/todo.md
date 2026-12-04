@@ -437,6 +437,16 @@ unusable as it is), then the tracking, then the stability; the rest after.
   the Vulkan shim took a page animation from 11.5 to 20 fps (docs/steam-gpu.md), but both are off again (corrupted
   UI worn): find which images ANGLE needs mutable and keep the rest compressed. Not
   RenderMode=Direct for Steam: it froze the headset (2026-11-08). Must leave room for streaming later (user).
+- Steam's VR page, the CPU side of each frame (2026-12-04, measured with the page animated: the browser's main thread
+  41 % in memcpy, 35 % in the kernel, 15 % in Mesa llvmpipe; the page 22-24 fps). Two leads:
+  - kernel/kgsl-lazy.patch gives vrclient's upload ring its pages 16 at a time (64 KiB), with an IOMMU remap and a
+    zap each time: ~128 faults per 8 MB page frame, ~21 % of OnPaint (2026-12-03). Runs of 256 pages (1 MB) would make
+    it 8 for the same resident memory; a kernel change, so to try on USB (fastboot boot).
+  - Skip the copy of each frame into the llvmpipe texture (22 % of OnPaint) by answering vrclient's readback of it
+    straight from Chromium's frame, if that readback comes within the same OnPaint. Steam's glTexSubImage2D is
+    reachable (SDL_GL_GetProcAddress, src/memtrim); vrclient's read is not: a test build of memtrim that wrapped
+    glXGetProcAddress and exported glGetTexImage saw no call from it (vrclient.so imports glXGetProcAddress and
+    names glGetTexImage). Find how it binds them first.
 - Steam's VR overlay copy runs on llvmpipe (user, 2026-11-10: the CPU at ~100 % when the pointer moves over a Steam
   page): the pages render on the Adreno (webhelper GPU process, ANGLE Vulkan), but Steam's browser process copies
   each frame for the VR overlay with GLX on Mesa llvmpipe (`webhelper_vr.txt` "Loaded GL 4.5", docs/steam-gpu.md
