@@ -59,6 +59,13 @@ from QBUF to bitstream, HEVC 9 ms; both decode cleanly in ffmpeg with the right 
 frame instead of x264's 55. It still lags (user): its "Slow framerate" lines blame the capture, ~20 ms a frame,
 with Steam at ~250 % CPU (its GL capture of Xvfb and NV12 conversion run on llvmpipe).
 
+2026-12-04, the spectator in Frame mode (docs/desktop.md): Steam's "Slow framerate" lines blamed the encoder, 17 ms a
+frame. The shim now opens each encoder session as a live stream, as the decoder's low latency does: realtime
+priority, an operating rate of 90 and the turbo perf level (`set_out_fmt`). `venctest` on the same boot (HEVC
+1280x720, 15 Mbit/s, SteamVR running), three runs each, interleaved: 10.4 -> 9.0 ms from QBUF to bitstream on average
+(10.97/9.84/10.38 against 8.76/9.35/8.79). The same session also stopped Steam's own OpenGL draws on the VR view (220 ->
+41 % CPU for Steam, docs/desktop.md "Remote Play spectator").
+
 ### The capture: Steam's PipeWire path, fed by q1screencast (2026-11-10)
 
 Steam's desktop capture (`CDesktopCaptureComposite` in steamui.so) holds three captures and tries them in this

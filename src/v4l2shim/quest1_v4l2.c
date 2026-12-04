@@ -71,6 +71,9 @@
 #define CID_HEVC_PROFILE VIDC_CID(65)    // 0 main, 1 main10, 2 main still picture
 #define CID_HEVC_TIER_LEVEL VIDC_CID(66) // main tier level n: 2 * (mainline's HEVC level index), up to 5.2
 #define CID_H264_PIC_ORDER_CNT VIDC_CID(86)
+#define CID_PRIORITY VIDC_CID(83)       // 0 realtime, 1 not
+#define CID_OPERATING_RATE VIDC_CID(84) // frames per second, Q16
+#define CID_PERF_LEVEL VIDC_CID(26)     // 0 nominal, 2 turbo (the core's top clock for this session)
 #define HEADER_MODE_JOINED_WITH_I_FRAME 2 // msm_vidc's: the sequence headers in front of every intra frame
 #define QCOM_BUF_FLAG_CODECCONFIG 0x00020000
 #define BUF_FLAGS_KEPT                                                                                          \
@@ -340,6 +343,12 @@ static bool layout(struct enc *e, uint32_t pix, uint32_t w, uint32_t h)
 	return false;
 }
 
+static int set_ctrl(struct enc *e, uint32_t id, int32_t v)
+{
+	struct v4l2_control c = {.id = id, .value = v};
+	return sys_ioctl(e->fd, VIDIOC_S_CTRL, &c);
+}
+
 static void fill_out_fmt(struct enc *e, struct v4l2_format *f)
 {
 	struct v4l2_pix_format_mplane *p = &f->fmt.pix_mp;
@@ -363,14 +372,18 @@ static int set_out_fmt(struct enc *e, struct v4l2_format *f)
 	}
 	if (d.fmt.pix_mp.plane_fmt[0].sizeimage > e->frame)
 		e->frame = AL(d.fmt.pix_mp.plane_fmt[0].sizeimage, PAGE);
+	// a live stream's session (open now, after the OUTPUT format): realtime priority and the core's top clock, as the
+	// decoder's low latency does (quest1_vdec.c). Remote Play's spectator stalled on the encoder: Steam's "Slow
+	// framerate ... (encode)" at 17 ms a frame, 2026-12-04.
+	static const struct {
+		uint32_t id;
+		int32_t v;
+	} lat[] = {{CID_PRIORITY, 0}, {CID_OPERATING_RATE, 90 << 16}, {CID_PERF_LEVEL, 2}};
+	for (size_t i = 0; i < sizeof(lat) / sizeof(lat[0]); i++)
+		if (set_ctrl(e, lat[i].id, lat[i].v) < 0)
+			logf_("control 0x%x = %d (live stream): %s", lat[i].id, lat[i].v, strerror(errno));
 	fill_out_fmt(e, f);
 	return 0;
-}
-
-static int set_ctrl(struct enc *e, uint32_t id, int32_t v)
-{
-	struct v4l2_control c = {.id = id, .value = v};
-	return sys_ioctl(e->fd, VIDIOC_S_CTRL, &c);
 }
 
 static int s_fmt(struct enc *e, struct v4l2_format *f)

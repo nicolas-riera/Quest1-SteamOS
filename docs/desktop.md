@@ -189,6 +189,14 @@ docs/streaming.md "The capture"):
   NV12 BT.709 full range converted to RGBA and uploaded into a texture of Steam's context; dark blue `#1b2838`
   after 0.5 s without a new frame. Steam then encodes it with the hardware encoder as before (V4L2 HEVC through
   `quest1_v4l2`). Vulkan/D3D11 views pass through. User-checked 2026-11-17: the PC shows the VR view.
+- 2026-12-04: the PC loaded forever and Steam crashed at each session's end. memtrim's `SDL_GL_GetProcAddress`
+  wrapper (preloaded into the whole client for the browser's uploads) found no SDL in the client, where libSDL3 is
+  steamui.so's dlopened dependency outside the global scope, and returned NULL for every GL function: Steam's VR
+  capture had no OpenGL at all (the proxy's texture 0, no encoder ever made). Fixed with a `RTLD_NOLOAD` lookup.
+  Working again, it lagged: Steam drew the constant texture and converted it to NV12 on llvmpipe at every frame (220 %
+  CPU, perf), for a picture the shim replaces. That wrapper now hands Steam's GL functions to rpspectator, whose draws,
+  blits and dispatches do nothing from `CVRStreamThread` while the spectator view is served: Steam at 41 %. User: "the
+  perf is better".
 
 
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
