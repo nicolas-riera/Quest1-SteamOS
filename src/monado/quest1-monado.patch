@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..107fee3
+index 0000000..b5c61b8
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4348 @@
+@@ -0,0 +1,4365 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -542,6 +542,8 @@ index 0000000..107fee3
 +//! presented"). driver_quest1 reports it to SteamVR as the HMD's /proximity: without it SteamVR judged presence by
 +//! the head's motion and stopped the passthrough after ~10 s of a still head (user, 2026-12-01).
 +#define MDP_UNWORN "/tmp/quest1-unworn"
++//! How long the proximity sensor must stay uncovered before the headset counts as taken off (update_worn_locked)
++#define MDP_PROX_OFF_HOLD_NS (1500 * U_TIME_1MS_IN_NS)
 +//! Exists while the headset sleeps (quest1-standby): panels off as if the headset was removed.
 +#define MDP_STANDBY "/run/quest1-standby"
 +//! Exists while the boot animation (src/q1splash) keeps its last frame on the panels: we take them over when
@@ -872,7 +874,9 @@ index 0000000..107fee3
 +	bool has_init_vulkan;
 +	bool unblanked; //!< Protected by vsync_thread's mutex.
 +	bool worn;      //!< Proximity sensor covered and not in standby. Protected by vsync_thread's mutex.
-+	bool prox_worn; //!< Proximity sensor covered. Protected by vsync_thread's mutex.
++	bool prox_worn; //!< Proximity sensor covered (removals held for MDP_PROX_OFF_HOLD_NS). Protected by vsync_thread's mutex.
++	bool prox_covered;   //!< What the sensor said last. Protected by vsync_thread's mutex.
++	int64_t prox_off_ns; //!< When it said uncovered. Protected by vsync_thread's mutex.
 +	bool standby;   //!< MDP_STANDBY exists. Protected by vsync_thread's mutex.
 +	bool splash_done; //!< MDP_SPLASH_HOLD is gone or was taken. Protected by vsync_thread's mutex.
 +
@@ -1392,17 +1396,18 @@ index 0000000..107fee3
 +			    (m.data != SYNCBOSS_PROX_EVENT_PROX_ON && m.data != SYNCBOSS_PROX_EVENT_PROX_OFF)) {
 +				continue;
 +			}
-+			bool worn = m.data == SYNCBOSS_PROX_EVENT_PROX_ON;
-+			if (worn != t->prox_worn) {
-+				U_LOG_W("mdp: headset %s", worn ? "worn" : "removed");
++			bool covered = m.data == SYNCBOSS_PROX_EVENT_PROX_ON;
++			if (covered && !t->prox_covered && t->prox_worn) {
++				U_LOG_W("mdp: proximity uncovered for %.0f ms while worn: ignored",
++				        (double)(os_monotonic_get_ns() - t->prox_off_ns) / 1e6);
 +			}
-+			t->prox_worn = worn;
-+			if (!worn) {
-+				int flag = open(MDP_UNWORN, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
-+				if (flag >= 0) {
-+					close(flag);
-+				}
-+			} else {
++			if (!covered && t->prox_covered) {
++				t->prox_off_ns = os_monotonic_get_ns();
++			}
++			t->prox_covered = covered;
++			if (covered && !t->prox_worn) { // put on: at once
++				U_LOG_W("mdp: headset worn");
++				t->prox_worn = true;
 +				unlink(MDP_UNWORN);
 +			}
 +		}
@@ -1421,6 +1426,17 @@ index 0000000..107fee3
 +	if (standby != t->standby) {
 +		U_LOG_W("mdp: standby %s", standby ? "on" : "off");
 +		t->standby = standby;
++	}
++	// Taken off: only once the sensor has stayed uncovered MDP_PROX_OFF_HOLD_NS (2026-12-04). Worn, it reported the
++	// headset removed for 0.3 s at a time, and each time the panels went off: a black flash, then a few frames shown
++	// late as they came back (Monado's late commits). Put on: at once (read_prox_locked).
++	if (t->prox_worn && !t->prox_covered && os_monotonic_get_ns() - t->prox_off_ns >= MDP_PROX_OFF_HOLD_NS) {
++		U_LOG_W("mdp: headset removed");
++		t->prox_worn = false;
++		int flag = open(MDP_UNWORN, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++		if (flag >= 0) {
++			close(flag);
++		}
 +	}
 +	t->worn = t->prox_worn && !standby;
 +	// While the boot animation holds the panels (SteamVR has not shown anything yet), q1splash powers them down
@@ -4695,6 +4711,7 @@ index 0000000..107fee3
 +	// Shown until the sensor says otherwise: its first state comes right after opening.
 +	t->worn = true;
 +	t->prox_worn = true;
++	t->prox_covered = true;
 +	unlink(MDP_UNWORN); // worn until the sensor says otherwise
 +	t->prox_fd = -1;
 +	const char *ignore = getenv("QUEST1_IGNORE_PROX");

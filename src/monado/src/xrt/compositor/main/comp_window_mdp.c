@@ -128,6 +128,12 @@ android_dlsym(void *handle, const char *symbol);
 #define MDP_DIRECT_RT_PRIO 53
 //! Exists while the panels are (going) off: an external scanout must not commit then.
 #define MDP_PANELS_OFF "/tmp/quest1-panels-off"
+//! Exists while the proximity sensor says nobody wears the headset (the sensor alone: not standby, not "nothing
+//! presented"). driver_quest1 reports it to SteamVR as the HMD's /proximity: without it SteamVR judged presence by
+//! the head's motion and stopped the passthrough after ~10 s of a still head (user, 2026-12-01).
+#define MDP_UNWORN "/tmp/quest1-unworn"
+//! How long the proximity sensor must stay uncovered before the headset counts as taken off (update_worn_locked)
+#define MDP_PROX_OFF_HOLD_NS (1500 * U_TIME_1MS_IN_NS)
 //! Exists while the headset sleeps (quest1-standby): panels off as if the headset was removed.
 #define MDP_STANDBY "/run/quest1-standby"
 //! Exists while the boot animation (src/q1splash) keeps its last frame on the panels: we take them over when
@@ -142,6 +148,12 @@ android_dlsym(void *handle, const char *symbol);
 #define PRIV_FLAGS_UBWC_ALIGNED 0x08000000
 //! Frame period while the headset is not worn: apps keep running, slowly.
 #define MDP_IDLE_PERIOD_NS (MDP_PERIOD_NS * 8)
+//! Refreshed every second by the compat layer in vrcompositor while Steam Link VR streams (quest1_scanout.c,
+//! qs_stream_flag). With the panels off (nobody wearing the headset) the vsync thread then wakes every period instead
+//! of every 100 ms, so vrcompositors frames are still acknowledged at 72 a second: at ~9 fps the PCs pacing, rate
+//! control and prediction followed that rate and had to catch up when the headset was put on (a strong tremble for
+//! a moment, user 2026-11-17). Not in standby (MDP_STANDBY): the headset is asleep then.
+#define MDP_STREAMING "/tmp/quest1-streaming"
 
 // SyncBoss powerstate messages (drivers/staging/oculus uapi syncboss.h)
 #define SYNCBOSS_DRIVER_MESSAGE_POWERSTATE_MSG 2
@@ -327,6 +339,8 @@ struct mdp_direct
 	} latest_frame;
 	bool fresh;        //!< `latest` was not on the panels yet
 	bool need_refresh; //!< the panels came back on: show the latest frame again
+	bool lost_now;     //!< the head is not tracked at this tick: commits show MDP_LOST_COLOR (head_lost)
+	bool lost_shown;   //!< ... and the panels show it
 
 	//! A frame not on the panels yet when a newer one came (`latest` was still fresh): the next tick shows it, the one
 	//! after shows the newer one. vrcompositor needs ~13.2 ms of a 13.9 ms period for a frame: when its frames come
@@ -450,12 +464,15 @@ struct mdp_target
 	bool has_init_vulkan;
 	bool unblanked; //!< Protected by vsync_thread's mutex.
 	bool worn;      //!< Proximity sensor covered and not in standby. Protected by vsync_thread's mutex.
-	bool prox_worn; //!< Proximity sensor covered. Protected by vsync_thread's mutex.
+	bool prox_worn; //!< Proximity sensor covered (removals held for MDP_PROX_OFF_HOLD_NS). Protected by vsync_thread's mutex.
+	bool prox_covered;   //!< What the sensor said last. Protected by vsync_thread's mutex.
+	int64_t prox_off_ns; //!< When it said uncovered. Protected by vsync_thread's mutex.
 	bool standby;   //!< MDP_STANDBY exists. Protected by vsync_thread's mutex.
 	bool splash_done; //!< MDP_SPLASH_HOLD is gone or was taken. Protected by vsync_thread's mutex.
 
 	bool external;               //!< Another process scans out (external_scanout_active).
 	int64_t external_checked_ns; //!< When MDP_EXTERNAL_SCANOUT was last read.
+	int64_t external_since_ns;   //!< When external last changed.
 };
 
 static inline struct mdp_target *
@@ -900,6 +917,15 @@ set_panels_locked(struct mdp_target *t, bool on)
 		take_splash_locked(t, false);
 	}
 	if (on == t->unblanked) {
+		// Off already, never lit by us: q1splash blanks the panels itself when SteamVR shows nothing in time (a boot
+		// with nobody wearing the headset). MDP_PANELS_OFF was then never made, and vrcompositor's layer rendered 72
+		// frames a second for nobody until the first put-on (2026-11-30).
+		if (!on && access(MDP_PANELS_OFF, F_OK) != 0) {
+			int flag = open(MDP_PANELS_OFF, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+			if (flag >= 0) {
+				close(flag);
+			}
+		}
 		return;
 	}
 	int gov = open("/sys/class/kgsl/kgsl-3d0/devfreq/governor", O_WRONLY | O_CLOEXEC);
@@ -960,11 +986,20 @@ read_prox_locked(struct mdp_target *t)
 			    (m.data != SYNCBOSS_PROX_EVENT_PROX_ON && m.data != SYNCBOSS_PROX_EVENT_PROX_OFF)) {
 				continue;
 			}
-			bool worn = m.data == SYNCBOSS_PROX_EVENT_PROX_ON;
-			if (worn != t->prox_worn) {
-				U_LOG_W("mdp: headset %s", worn ? "worn" : "removed");
+			bool covered = m.data == SYNCBOSS_PROX_EVENT_PROX_ON;
+			if (covered && !t->prox_covered && t->prox_worn) {
+				U_LOG_W("mdp: proximity uncovered for %.0f ms while worn: ignored",
+				        (double)(os_monotonic_get_ns() - t->prox_off_ns) / 1e6);
 			}
-			t->prox_worn = worn;
+			if (!covered && t->prox_covered) {
+				t->prox_off_ns = os_monotonic_get_ns();
+			}
+			t->prox_covered = covered;
+			if (covered && !t->prox_worn) { // put on: at once
+				U_LOG_W("mdp: headset worn");
+				t->prox_worn = true;
+				unlink(MDP_UNWORN);
+			}
 		}
 	}
 	update_worn_locked(t);
@@ -981,6 +1016,17 @@ update_worn_locked(struct mdp_target *t)
 	if (standby != t->standby) {
 		U_LOG_W("mdp: standby %s", standby ? "on" : "off");
 		t->standby = standby;
+	}
+	// Taken off: only once the sensor has stayed uncovered MDP_PROX_OFF_HOLD_NS (2026-12-04). Worn, it reported the
+	// headset removed for 0.3 s at a time, and each time the panels went off: a black flash, then a few frames shown
+	// late as they came back (Monado's late commits). Put on: at once (read_prox_locked).
+	if (t->prox_worn && !t->prox_covered && os_monotonic_get_ns() - t->prox_off_ns >= MDP_PROX_OFF_HOLD_NS) {
+		U_LOG_W("mdp: headset removed");
+		t->prox_worn = false;
+		int flag = open(MDP_UNWORN, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+		if (flag >= 0) {
+			close(flag);
+		}
 	}
 	t->worn = t->prox_worn && !standby;
 	// While the boot animation holds the panels (SteamVR has not shown anything yet), q1splash powers them down
@@ -1282,6 +1328,43 @@ direct_destroy(struct mdp_target *t)
 	}
 }
 
+/*
+ * Tracking lost. When Meta's tracking stops (trackingservice frozen or gone), drivers/quest1 holds the head pose
+ * still and no longer marks it tracked (meta_thread: no new head sample for Q1_META_STALE_MS). Before, libossdk kept
+ * predicting its last sample to the time asked, with its velocity, and the view spun round and round (user,
+ * 2026-11-20). The panels show a plain dark blue then, as Meta's system does, instead of a world that cannot follow
+ * the head: the display controller fills both pipes with a colour (no buffer, no GPU work). Steam's dark blue, as the
+ * spectator view shows while the headset is off (q1apps SPECT_IDLE_RGB; 0x0a1a40 until 2026-11-30: "not the same blue") */
+#define MDP_LOST_COLOR 0xff1b2838u // ARGB
+
+static bool
+head_lost(struct mdp_target *t)
+{
+	struct xrt_device *xdev = t->base.c->xdev;
+	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
+	return xdev != NULL &&
+	       xrt_device_get_tracked_pose(xdev, XRT_INPUT_GENERIC_HEAD_POSE, os_monotonic_get_ns(), &rel) == XRT_SUCCESS &&
+	       !(rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT);
+}
+
+//! The layers of a commit, turned into MDP_LOST_COLOR over the same rectangles of the panels.
+static void
+layers_lost_fill(struct mdp_input_layer *layers, int n)
+{
+	for (int h = 0; h < n; h++) {
+		struct mdp_input_layer *l = &layers[h];
+		l->flags = MDP_LAYER_SOLID_FILL;
+		l->bg_color = MDP_LOST_COLOR;
+		l->src_rect = (struct mdp_rect){0, 0, l->dst_rect.w, l->dst_rect.h}; // (no scaling on a solid fill)
+		l->buffer.width = l->dst_rect.w;
+		l->buffer.height = l->dst_rect.h;
+		l->buffer.format = MDP_RGBA_8888;
+		l->buffer.planes[0].fd = -1;
+		l->buffer.planes[0].stride = 0;
+		l->buffer.plane_count = 0;
+	}
+}
+
 //! Call with D->lock held: show the two half buffers b (image `idx` of the layer, or output set `out`) on the
 //! panels, true when committed. `frame`: the layer's frame to report as displayed, 0 none.
 static bool
@@ -1310,6 +1393,9 @@ direct_commit(struct mdp_target *t, const struct direct_buf *b2, int idx, int ou
 		l->buffer.planes[0].stride = b->stride_px * 4;
 		l->buffer.plane_count = 1;
 		l->buffer.fence = -1;
+	}
+	if (D->lost_now) {
+		layers_lost_fill(layers, 2);
 	}
 	struct mdp_layer_commit c;
 	memset(&c, 0, sizeof(c));
@@ -3234,9 +3320,14 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		memset(D->tick_st, 0, sizeof(D->tick_st));
 		D->tick_gpu_ms = 0;
 		warp_lens_setup(t);
+		// tracking lost or back: the panels change at once, whether a new frame came or not (head_lost)
+		D->lost_now = head_lost(t);
+		if (D->lost_now != D->lost_shown) {
+			D->need_refresh = true;
+		}
 		bool commit_raw = D->fresh || D->need_refresh;
 		bool warped = false;
-		bool want_warp = (D->lens || !D->knobs.off) && D->buf[D->latest][1].ahb != NULL;
+		bool want_warp = !D->lost_now && (D->lens || !D->knobs.off) && D->buf[D->latest][1].ahb != NULL;
 		if (D->fresh && D->latest_frame.pose_valid) {
 			// how late each new frame reaches the panels against the time its pose was predicted for (the same
 			// display time as the warp's below): what the warp has to make up for
@@ -3406,7 +3497,19 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			}
 		}
 		bool committed = warped;
-		if (warped) {
+		if (D->lost_now && commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
+			committed = true;
+			if (!D->lost_shown) {
+				U_LOG_W("mdp: direct: the head is not tracked: the panels show dark blue");
+			}
+			D->lost_shown = true;
+			D->held_frame = 0; // (shown again, warped, once the head is tracked)
+			direct_ack_early(D);
+			D->fresh = false;
+			D->need_refresh = false;
+		} else if (D->lost_now) {
+			// (a failed commit is tried again at the next tick)
+		} else if (warped) {
 			direct_ack_early(D);
 			D->fresh = false;
 			D->need_refresh = false;
@@ -3421,6 +3524,10 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			direct_ack_early(D);
 			D->fresh = false;
 			D->need_refresh = false;
+		}
+		if (committed && !D->lost_now && D->lost_shown) {
+			D->lost_shown = false;
+			U_LOG_W("mdp: direct: the head is tracked again");
 		}
 		int64_t done = os_monotonic_get_ns() - vsync;
 		if (committed && done > MDP_PERIOD_NS) {
@@ -3553,6 +3660,24 @@ vsync_publish(struct vsync_pub *v, int64_t ts)
 	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 }
 
+//! Steam Link VR streams and the headset is not asleep (MDP_STREAMING), checked twice a second.
+static bool
+streaming_unworn(void)
+{
+	static int64_t checked;
+	static bool on;
+	int64_t now = os_monotonic_get_ns();
+	if (now - checked < U_TIME_1S_IN_NS / 2) {
+		return on;
+	}
+	checked = now;
+	struct stat st;
+	struct timespec rt;
+	clock_gettime(CLOCK_REALTIME, &rt);
+	on = stat(MDP_STREAMING, &st) == 0 && rt.tv_sec - st.st_mtime <= 3 && access(MDP_STANDBY, F_OK) != 0;
+	return on;
+}
+
 static void *
 vsync_thread_func(void *ptr)
 {
@@ -3586,7 +3711,7 @@ vsync_thread_func(void *ptr)
 		struct pollfd p[2 + 2 * DIRECT_COMMITS] = {{t->vsync_fd, POLLPRI | POLLERR, 0}, {t->prox_fd, POLLIN, 0}};
 		int nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
 		int64_t ts = 0;
-		if (poll(p, 2 + nfences, 100) > 0 && p[0].revents != 0) {
+		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? 14 : 100) > 0 && p[0].revents != 0) {
 			lseek(t->vsync_fd, 0, SEEK_SET);
 			ssize_t n = read(t->vsync_fd, buf, sizeof(buf) - 1);
 			buf[n > 0 ? n : 0] = '\0';
@@ -3865,6 +3990,7 @@ external_scanout_active(struct mdp_target *t)
 	active = active || t->direct.client_fd >= 0 || now - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
 	if (active != t->external) {
 		U_LOG_W("mdp: external scanout %s", active ? "started: compositing paused" : "stopped");
+		t->external_since_ns = now;
 	}
 	t->external = active;
 	return active;
@@ -3891,6 +4017,23 @@ static bool
 target_has_images(struct comp_target *ct)
 {
 	return mdpt(ct)->base.images != NULL;
+}
+
+/*!
+ * While SteamVR's frames are on the panels (external scanout) the compositor renders nothing, so its 3 images
+ * (2880x1600, 17.6 MB of ION each) go back until it renders again (comp_renderer_free_idle_images). Only after a
+ * second of that: before, the panels may still scan out our last commit.
+ */
+static bool
+target_free_images(struct comp_target *ct)
+{
+	struct mdp_target *t = mdpt(ct);
+	if (t->base.images == NULL || !external_scanout_active(t) ||
+	    os_monotonic_get_ns() - t->external_since_ns < U_TIME_1S_IN_NS) {
+		return false;
+	}
+	free_images(t);
+	return true;
 }
 
 static VkResult
@@ -3984,6 +4127,9 @@ target_present(struct comp_target *ct,
 		l->buffer.planes[0].stride = t->stride_px[index] * 4;
 		l->buffer.plane_count = 1;
 		l->buffer.fence = -1;
+	}
+	if (head_lost(t)) {
+		layers_lost_fill(layers, 2); // (only Monado's own frames: no app yet)
 	}
 	struct mdp_layer_commit c;
 	memset(&c, 0, sizeof(c));
@@ -4155,6 +4301,8 @@ factory_create_target(const struct comp_target_factory *ctf, struct comp_composi
 	// Shown until the sensor says otherwise: its first state comes right after opening.
 	t->worn = true;
 	t->prox_worn = true;
+	t->prox_covered = true;
+	unlink(MDP_UNWORN); // worn until the sensor says otherwise
 	t->prox_fd = -1;
 	const char *ignore = getenv("QUEST1_IGNORE_PROX");
 	if (ignore == NULL || strcmp(ignore, "1") != 0) {
@@ -4178,6 +4326,7 @@ factory_create_target(const struct comp_target_factory *ctf, struct comp_composi
 	t->base.check_ready = target_check_ready;
 	t->base.create_images = target_create_images;
 	t->base.has_images = target_has_images;
+	t->base.free_images = target_free_images;
 	t->base.acquire = target_acquire;
 	t->base.present = target_present;
 	t->base.wait_for_present = target_wait_for_present;
