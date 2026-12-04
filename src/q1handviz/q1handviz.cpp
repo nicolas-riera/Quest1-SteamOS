@@ -709,6 +709,11 @@ int main()
 	}
 	q1handviz_shm *m = nullptr;
 	bool idle = true;
+	// The hands are drawn when SteamVR draws controllers (its dashboard, its own home scene: IsSteamVRDrawingControllers),
+	// as Meta's OS draws them only where a controller would be; in an application only the floating button shows,
+	// while the palm faces the user (user, 2026-12-04: the hands showed all the time)
+	bool drawingCtrls = true;
+	double ctrlsAsked = 0;
 	double lastLog = 0, cpuMs = 0;
 	int draws = 0;
 	for (;;) {
@@ -733,6 +738,14 @@ int main()
 				continue;
 		}
 		const double now = Now();
+		if (now - ctrlsAsked > 0.2) {
+			ctrlsAsked = now;
+			const bool d = VRSystem()->IsSteamVRDrawingControllers();
+			if (d != drawingCtrls)
+				fprintf(stderr, "q1handviz: SteamVR %s controllers: hands %s\n", d ? "draws" : "does not draw",
+				        d ? "shown" : "hidden (the button only)");
+			drawingCtrls = d;
+		}
 		const bool fresh = now - m->updateNs * 1e-9 < 0.5 && m->magic == Q1HANDVIZ_MAGIC;
 		idle = !fresh || (!m->hand[0].tracked && !m->hand[1].tracked);
 		TrackedDevicePose_t poses[k_unMaxTrackedDeviceCount];
@@ -764,7 +777,7 @@ int main()
 				__atomic_thread_fence(__ATOMIC_ACQUIRE);
 				copied = !(seq & 1) && seq == m->seq;
 			}
-			bool on = fresh && copied && c.tracked;
+			bool on = fresh && copied && c.tracked && (drawingCtrls || c.palmFacing);
 			if (on && (now - o.devAsked > 1.0 || o.dev == k_unTrackedDeviceIndexInvalid)) {
 				o.devAsked = now;
 				o.dev = VRSystem()->GetTrackedDeviceIndexForControllerRole(h ? TrackedControllerRole_RightHand
@@ -813,7 +826,8 @@ int main()
 			// Each picture costs mostly SteamVR's side (vrclient's copy and messages to vrcompositor, ~1 ms of CPU):
 			// a hand that holds still is not drawn again. Under 1.5 mm for the joints and 4 mm for the eyes
 			// (relative to the hand: what the picture's parallax depends on), the difference is under a pixel.
-			const uint32_t flags = (c.palmFacing ? 1 : 0) | (c.buttonDown ? 2 : 0) | (c.pinch ? 4 : 0);
+			const uint32_t flags =
+			    (c.palmFacing ? 1 : 0) | (c.buttonDown ? 2 : 0) | (c.pinch ? 4 : 0) | (drawingCtrls ? 8 : 0);
 			V3 de0 = eye[0] - o.drawnEye[0], de1 = eye[1] - o.drawnEye[1];
 			if (o.drawnValid && flags == o.drawnFlags && moved < 0.0015f * 0.0015f &&
 			    std::max(Dot(de0, de0), Dot(de1, de1)) < 0.004f * 0.004f)
@@ -855,7 +869,8 @@ int main()
 			};
 			for (int e = 0; e < 2; e++) {
 				for (const V3 &j : joint)
-					fit(eye[e], j, kFlesh);
+					if (drawingCtrls)
+						fit(eye[e], j, kFlesh);
 				if (btnR > 0)
 					fit(eye[e], btn, btnR);
 			}
@@ -901,6 +916,7 @@ int main()
 			U.params[0] = c.pinch ? 1.0f : 0.0f;
 			U.params[1] = kNear;
 			U.params[2] = kFar;
+			U.params[3] = drawingCtrls ? 1.0f : 0.0f;
 			Set4(U.button, btn, btnR);
 			U.buttonFlags[0] = h == 1 ? 1.0f : 0.0f;
 			U.buttonFlags[1] = c.buttonDown ? 1.0f : 0.0f;

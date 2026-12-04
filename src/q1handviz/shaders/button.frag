@@ -1,8 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// The floating button as on Meta's OS: a light disc with a dark mark, its accent blue with a white mark while
-// pressed. Marks: Menu = three bars (left hand); Oculus = Oculus's logo (right hand), a wide rounded ring with a
-// thick stroke. Distances in the disc's units, edges smoothed over one pixel.
+// The floating button as on Meta's OS: a dark translucent disc with a white mark, blue while pressed (user,
+// 2026-12-04: the light opaque disc read as a white button). Marks: Menu = three bars (left hand); Oculus = Oculus's
+// logo (right hand), a wide rounded ring with a thick stroke. Distances in the disc's units, edges smoothed over one
+// pixel.
 #include "common.glsl"
 
 layout(location = 0) in vec2 vUv;
@@ -30,7 +31,7 @@ void main()
 	}
 	float mark = 1.0 - smoothstep(-px, px, d);
 	float down = u.buttonFlags.y;
-	vec3 discC = mix(vec3(0.92, 0.92, 0.94), vec3(0.10, 0.46, 0.95), down);
-	vec3 markC = mix(vec3(0.16, 0.16, 0.19), vec3(1.0), down);
-	outColor = vec4(Linear(mix(discC, markC, mark)), 0.95 * disc);
+	vec3 discC = mix(vec3(0.08, 0.08, 0.09), vec3(0.10, 0.46, 0.95), down);
+	float discA = mix(0.45, 0.75, down);
+	outColor = vec4(Linear(mix(discC, vec3(1.0), mark)), mix(discA, 0.95, mark) * disc);
 }

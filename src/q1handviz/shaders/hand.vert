@@ -28,4 +28,6 @@ void main()
 	vNrm = vec3(dot(r0.xyz, inNrm), dot(r1.xyz, inNrm), dot(r2.xyz, inNrm));
 	vExtra = inExtra;
 	gl_Position = Project(vPos);
+	if (u.params.w < 0.5) // the hand not shown (only the button): every triangle off the picture
+		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }

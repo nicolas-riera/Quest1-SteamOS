@@ -1,7 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// Meta's look: translucent grey, bright at the silhouette (fresnel), faded toward the wrist; the thumb and index
-// tips glow blue while pinched. Only the nearest surface is drawn (depth test): a translucent shell.
+// Meta's look: dark and translucent, a lighter grey at the silhouette (fresnel), faded toward the wrist (user,
+// 2026-12-04: the light grey hands read white; Meta's OS draws them dark); the thumb and index tips glow blue while
+// pinched. Only the nearest surface is drawn (depth test): a translucent shell.
 #include "common.glsl"
 
 layout(location = 0) in vec3 vPos;
@@ -15,7 +16,7 @@ void main()
 	float ndv = abs(dot(normalize(vNrm), toEye));
 	float rim = pow(1.0 - ndv, 2.2);
 	float glow = u.params.x * vExtra.y * 0.5;
-	vec3 c = vec3(0.30, 0.31, 0.34) + 0.62 * rim + vec3(0.4, 0.6, 1.0) * glow;
-	float a = (0.42 + 0.5 * rim + 0.3 * glow) * vExtra.x;
+	vec3 c = vec3(0.05, 0.05, 0.06) + 0.45 * rim + vec3(0.4, 0.6, 1.0) * glow;
+	float a = (0.55 + 0.35 * rim + 0.3 * glow) * vExtra.x;
 	outColor = vec4(Linear(min(c, vec3(1.0))), clamp(a, 0.0, 1.0));
 }

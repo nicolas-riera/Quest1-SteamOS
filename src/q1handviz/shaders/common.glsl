@@ -7,7 +7,7 @@ layout(std140, set = 0, binding = 0) uniform Uniforms
 	vec4 eyePos[2];  // xyz
 	vec4 ax, ay, nz; // the quad's axes, xyz
 	vec4 proj[2];    // per eye: dot(E - C, nz), dot(C - E, ax), dot(C - E, ay), half
-	vec4 params;     // x: pinched (tips glow), y: near, z: far
+	vec4 params;     // x: pinched (tips glow), y: near, z: far, w: the hand is drawn (else only the button)
 	vec4 button;     // xyz: centre, w: radius (0: not shown)
 	vec4 buttonFlags; // x: Oculus mark (else Menu), y: pressed
 } u;
