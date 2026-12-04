@@ -1,6 +1,8 @@
 // quest1_display_present: acquire and present on the display swapchains.
 // Part of quest1_display.c (included by it, in this order: one translation unit).
 
+static void qmc_reserved(int idx); // quest1_compose.c
+
 static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphore semaphore, VkFence fence,
                            uint32_t *index)
 {
@@ -21,6 +23,7 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 		if (!sc->app_owned[r] && !sc->driver_owned[r])
 			found = (int)r;
 	}
+	const bool reserved = found >= 0;
 	for (; found < 0;) {
 		for (uint32_t k = 0; k < sc->count && found < 0; k++) {
 			uint32_t i = (sc->next + k) % sc->count;
@@ -40,6 +43,14 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
 	}
 	sc->app_owned[found] = true;
 	sc->frame_tick[found] = atomic_load(&qd_frame_tick);
+	if (!reserved) {
+		// A frame no eye pass rendered into (qs_reserve resets these there): no head-locked overlays drawn apart, no
+		// picture for Monado to composite. Kept from the image's last frame, Monado drew them again: 2026-12-04, with
+		// the stream and the dashboard closed (vrcompositor then has no eye pass), it composited a stale picture
+		// under each frame, unseen but 1.6 ms of its GPU a frame (quest1_compose.c).
+		sc->hud_of[found] = 0;
+		qmc_reserved((int)found);
+	}
 	sc->next = (found + 1) % sc->count;
 	qd_stats.acquire += now_ns() - t0;
 	pthread_mutex_unlock(&sc->mutex);

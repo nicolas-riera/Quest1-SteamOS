@@ -63,4 +63,38 @@ struct q1d_msg
 	//! Q1D_FRAME, with `hud`: per half, the part of its buffer the head-locked overlays may cover (u0, v0, u1, v1, in
 	//! 0..1 of the buffer, row 0 first): Monado blends them only there
 	float hud_rect[2][4];
+	//! Q1D_FRAME: Steam Link VR's picture, for Monado to put under the frame (struct q1d_stream)
+	struct q1d_stream
+	{
+		//! the stream buffer holding the picture (Q1D_BUFFER, half Q1D_STREAM_HALF); -1: none, the frame is all there is
+		int32_t buf;
+		uint32_t key;                   //!< the PC's chroma key colour (1 red ... 6 yellow), 0 none
+		float key_lo, key_hi, key_min;  //!< transparent up to lo, opaque from hi; opacity floor
+		float scale[3], post[3], floor_; //!< scale in linear light, after the sRGB encoding, the encoded floor
+		uint32_t srgb;                  //!< the picture holds sRGB values (else linear)
+		uint32_t trivial;               //!< scale and post 1, floor 0: no colour work where only one layer shows
+		//! per half of the display image
+		struct q1d_stream_half
+		{
+			//! the frame buffer's (x, y) in NDC (row 0 at y = +1), as the row (x, y, 1) times h (row-major 3x3), gives
+			//! the picture's view's (x, y, w) clip coordinates (vrcompositor's re-projection of the picture)
+			float h[9];
+			float uv[4];     //!< the view in the stream buffer: u0, v0, u1, v1 (clip -1..1 -> u0..u1, +1..-1 -> v0..v1)
+			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
+			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
+			float tile[4];   //!< the inset, made smaller, in the buffer
+			//! where the frame's buffer may hold something, with Q1D_STREAM_MARGIN: u0, v0, u1, v1 (u1 < u0: it is
+			//! transparent all over); elsewhere the warp does not read it
+			float sys[4];
+		} half[2];
+	} stream;
 };
+
+//! Q1D_BUFFER's half for a stream buffer (index < Q1D_STREAM_BUFS): width x height, R8G8B8A8 holding the copy of a
+//! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
+//! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
+#define Q1D_STREAM_HALF 4
+#define Q1D_STREAM_BUFS 4
+//! The margin around the rectangles of q1d_stream_half's sys and Monado's head-locked overlays, in 0..1 of the buffer
+//! (3 texels of 1664): a bilinear tap reaches half a texel around what was drawn.
+#define Q1D_STREAM_MARGIN 0.002f

@@ -130,6 +130,11 @@ static bool qcp_hold(VkImage nv12)
 }
 
 static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh); // quest1_modifier_pose.c
+// quest1_compose.c: the picture composited by Monado
+static bool qmc_composes(VkCommandBuffer cb);
+static int qmc_take(VkFramebuffer *fb);
+static void qmc_copied(int s);
+static int qmc_latest(void);
 
 //! Record the copy of NV12 image k's frame into its RGBA image (outside a render pass).
 static void qcp_record(VkCommandBuffer cb, int k)
@@ -173,16 +178,24 @@ static void qcp_record(VkCommandBuffer cb, int k)
 	// decoder, which has only 9: a copy made again later read the newer picture the decoder had written there since,
 	// under the old frame's pose, ~65 ms of head motion off in 20 % of the frames (2026-11-13: the whole stream and the
 	// HUD jumped whenever the head moved). The output keeps the first copy.
+	// A frame composited by Monado (quest1_compose.c) has its picture copied into a buffer of its own that Monado
+	// reads, not into vrcompositor's: the copy is kept only where the frame reads it.
 	static _Atomic uint64_t copied;
-	if ((uint64_t)c.nv12 == atomic_load(&copied)) {
+	static _Atomic int copied_to = -1; //!< where: -1 vrcompositor's output, else the stream buffer
+	const bool comp = qmc_composes(cb);
+	const int was = atomic_load(&copied_to);
+	if ((uint64_t)c.nv12 == atomic_load(&copied) && (comp ? was >= 0 && was == qmc_latest() : was < 0)) {
 		atomic_store(&qs_stream_ns, now_ns());
 		qsp_picture(cb, c.nv12, false);
 		return;
 	}
+	VkFramebuffer target = c.fb ? c.fb : c.out_fb;
+	const int sbuf = comp && !c.fb ? qmc_take(&target) : -1;
 	atomic_store(&copied, (uint64_t)c.nv12);
+	atomic_store(&copied_to, sbuf);
 	qsp_picture(cb, c.nv12, true); // vrlink's last submit before now (quest1_modifier_pose.c)
 	VkRect2D area = {{0, 0}, {c.w, c.h}};
-	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qcs.rp, c.fb ? c.fb : c.out_fb, area, 0, NULL};
+	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qcs.rp, target, area, 0, NULL};
 	begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
 	bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qcs.pipe);
 	VkViewport v = {0, 0, (float)c.w, (float)c.h, 0, 1};
@@ -225,6 +238,8 @@ static void qcp_record(VkCommandBuffer cb, int k)
 		}
 	}
 	end(cb);
+	if (sbuf >= 0)
+		qmc_copied(sbuf);
 	if (!c.fb) {
 		atomic_store(&qcp_frame_w, c.w); // (the insets' push constants: qd_push_insets)
 		atomic_store(&qcp_frame_h, c.h);

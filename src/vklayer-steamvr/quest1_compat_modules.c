@@ -240,6 +240,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 		ci = &identity;
 		LOG("shader module: distort_ps_layered (SteamVR %s) with one read per texture (the distortion is an identity)\n",
 		    distort_layered[v].version);
+		if (strcmp(distort_layered[v].version, "2.19") == 0)
+			atomic_store(&qmc_219, 1); // its uniforms are known (quest1_compose.c)
 	}
 	// the room view's shader for gray frames (room_view_gray.frag: our provider's cameras are gray)
 	VkShaderModuleCreateInfo gray;

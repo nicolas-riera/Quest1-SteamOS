@@ -109,6 +109,8 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 		memcpy(m.pose, sc->pose[frame % 64].q, sizeof(m.pose));
 		m.time_ns = sc->pose[frame % 64].time_ns;
 	}
+	// Steam Link VR's picture composited by Monado (quest1_compose.c): its buffers go first, once
+	qmc_frame_locked(sc, idx, &m.stream);
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once
 	if (sc->hud_of[idx] && qh_send_locked(sc, sc->mon_sock)) {
 		m.hud = sc->hud_of[idx];

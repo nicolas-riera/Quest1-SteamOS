@@ -330,6 +330,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 		if (u32_bufs[i].buf == (uint64_t)src)
 			smem = u32_bufs[i].mem;
 	pthread_mutex_unlock(&u32_lock);
+	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
 	if (smem) // the stream's pose (quest1_modifier.c)
 		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, r[0].size);
 	device_of(cb)->CmdCopyBuffer(cb, src, dst, n, r);
@@ -426,6 +427,7 @@ static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice device, VkDeviceMemory m, 
 {
 	u32_map(m, NULL, 0);
 	qsp_free_memory(m); // (quest1_modifier.c)
+	qmc_free_memory(m); // (quest1_compose.c)
 	device_of(device)->FreeMemory(device, m, alloc);
 	qnv_free_memory(m); // exported NV12 memory: our gralloc buffer
 }

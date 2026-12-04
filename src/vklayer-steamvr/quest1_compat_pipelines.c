@@ -597,6 +597,17 @@ static struct
 	VkPipelineLayout layout;
 } qd_inset_pipes[QD_INSET_PIPES];
 
+//! Whether p is one of the distortion pass's pipelines (quest1_compose.c).
+static bool qd_is_distortion(VkPipeline p)
+{
+	bool r = false;
+	pthread_mutex_lock(&g_lock);
+	for (unsigned i = 0; i < QD_INSET_PIPES && !r && p; i++)
+		r = qd_inset_pipes[i].pipe == p;
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
 //! Whether the layer gives vrcompositor's pipeline layouts the insets' push constants.
 static bool qd_insets_pushed(void)
 {

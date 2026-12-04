@@ -38,6 +38,7 @@
 #include "quest1_lens_decenter.h"
 #include "quest1_spect_spv.h"
 #include "quest1_warp_spv.h"
+#include "quest1_compose_spv.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -188,6 +189,7 @@ struct direct_buf
 	VkFramebuffer fb;      //!< outputs
 	VkDescriptorSet set;   //!< sources
 	bool transfer_src;     //!< sources: can be blitted from (spect_tick)
+	uint32_t w, h;         //!< stream buffers: their size (the others: the layer's eye size)
 	bool hud;              //!< a buffer of head-locked overlays (sampled with a transparent border)
 	VkDescriptorSet combo; //!< head-locked overlays: theirs and the frame's (warp_render)
 };
@@ -224,6 +226,13 @@ struct direct_vk
 	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
 	float *hud_cpu;
+	//! Steam Link VR's picture under the frame (warp_render): pipelines by [chroma key][head-locked overlays], one set
+	//! per half (the frame, the picture, the head-locked overlays: written for each warp, which waits for the GPU)
+	VkPipeline comp_pipe[2][2];
+	VkDescriptorSetLayout comp_dsl;
+	VkPipelineLayout comp_pl;
+	VkDescriptorSet comp_set[2];
+	VkSampler comp_sampler; //!< the picture's: clamped to its edge (the shader blacks out what lies outside its view)
 	VkDescriptorPool dpool;
 	VkBuffer vbuf, ibuf;
 	VkDeviceMemory vmem, imem;
@@ -287,6 +296,7 @@ struct mdp_direct_stats
 	double wake_ms_max; //!< vsync event -> this thread running
 	uint32_t received;   //!< frames of the layer received
 	uint32_t hud;        //!< of them, with head-locked overlays apart (Q1D_FRAME's hud)
+	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 	//! when the frames came, in 2 ms steps after the last tick (MDP_PERIOD_NS / 2 ms = 7 buckets): a frame that comes
@@ -319,6 +329,8 @@ struct mdp_direct
 	//! In the frame, the re-projection turned them with the world by the frame's prediction error, and they trembled
 	//! while the head moved (user, 2026-11-13: "exactly like the stream"); apart, they get the lens only.
 	struct direct_buf hud[Q1D_HUD_SETS][2];
+	//! The layer's copies of Steam Link VR's pictures (Q1D_FRAME's `stream`): put under the frame by the warp
+	struct direct_buf stream[Q1D_STREAM_BUFS];
 	uint32_t count, height;
 	//! the layer's buffers: the panel's size, or (scene mode, /etc/quest1-warp-lens "2") vrcompositor's undistorted eye
 	//! renders, of its render size, which only the warp (lens mode) can show
@@ -336,6 +348,7 @@ struct mdp_direct
 		int hud;             //!< the set of `hud` holding its head-locked overlays, -1 when they are in the frame
 		uint32_t hud_halves; //!< bit h: half h has some
 		float hud_rect[2][4]; //!< where in each half's buffer (u0, v0, u1, v1)
+		struct q1d_stream stream; //!< Steam Link VR's picture under the frame (buf -1: none)
 	} latest_frame;
 	bool fresh;        //!< `latest` was not on the panels yet
 	bool need_refresh; //!< the panels came back on: show the latest frame again
@@ -1113,6 +1126,8 @@ direct_flush_commits(struct mdp_direct *D)
 
 static void
 warp_free(struct mdp_target *t);
+static void
+warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b);
 
 static void
 spect_stop(struct mdp_target *t);
@@ -1141,6 +1156,14 @@ direct_reset(struct mdp_target *t)
 			D->hud[k][h] = (struct direct_buf){0};
 		}
 	}
+	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
+		if (D->stream[k].ahb != NULL) {
+			AHardwareBuffer_release(D->stream[k].ahb);
+		}
+		D->stream[k] = (struct direct_buf){0};
+	}
+	D->latest_frame.stream.buf = -1;
+	D->pend_frame.stream.buf = -1;
 	D->count = 0;
 	D->latest = -1;
 	D->pend = -1;
@@ -1214,6 +1237,27 @@ direct_thread_func(void *ptr)
 			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc, .hud = true};
 			pthread_mutex_unlock(&D->lock);
 			U_LOG_W("mdp: head-locked overlays' buffer %u/%u from the layer", m.index, m.half - 2);
+		} else if (m.type == Q1D_BUFFER && m.half == Q1D_STREAM_HALF && m.index < Q1D_STREAM_BUFS) {
+			// a buffer for Steam Link VR's pictures (made by the layer as a stream starts, or again at another size)
+			AHardwareBuffer *ahb = NULL;
+			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
+				U_LOG_E("mdp: cannot receive a buffer from the layer");
+				direct_disconnect(t);
+				continue;
+			}
+			const mdp_native_handle *nh = t->get_native_handle(ahb);
+			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
+			struct direct_buf *b = &D->stream[m.index];
+			if (t->has_init_vulkan) {
+				warp_free_buf_vk(&t->base.c->base.vk, b);
+			}
+			if (b->ahb != NULL) {
+				AHardwareBuffer_release(b->ahb);
+			}
+			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc,
+			                         .w = m.width, .h = m.height};
+			pthread_mutex_unlock(&D->lock);
+			U_LOG_W("mdp: stream buffer %u (%ux%u) from the layer", m.index, m.width, m.height);
 		} else if (m.type == Q1D_BUFFER && m.index < Q1D_MAX_IMAGES && m.half < 2) {
 			AHardwareBuffer *ahb = NULL;
 			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
@@ -1263,6 +1307,11 @@ direct_thread_func(void *ptr)
 			D->latest_frame.hud = hs > 0 && hs <= Q1D_HUD_SETS && (m.hud & 0x300) != 0 ? (int)hs - 1 : -1;
 			D->latest_frame.hud_halves = (m.hud >> 8) & 3;
 			memcpy(D->latest_frame.hud_rect, m.hud_rect, sizeof(m.hud_rect));
+			D->latest_frame.stream = m.stream;
+			if (m.stream.buf >= Q1D_STREAM_BUFS) {
+				D->latest_frame.stream.buf = -1;
+			}
+			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
 			D->stats.hud += D->latest_frame.hud >= 0;
 			D->fresh = true;
 			direct_release_unused(D);
@@ -1280,6 +1329,8 @@ direct_init(struct mdp_target *t, void *nw)
 	D->listen_fd = -1;
 	D->latest = -1;
 	D->pend = -1;
+	D->latest_frame.stream.buf = -1;
+	D->pend_frame.stream.buf = -1;
 	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
 	pthread_mutexattr_t ma;
 	pthread_mutexattr_init(&ma);
@@ -1967,7 +2018,7 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 	    .pNext = &ext,
 	    .imageType = VK_IMAGE_TYPE_2D,
 	    .format = VK_FORMAT_R8G8B8A8_UNORM,
-	    .extent = {output ? MDP_HALF : D->in_w, output ? D->height : D->in_h, 1},
+	    .extent = {output ? MDP_HALF : (b->w ? b->w : D->in_w), output ? D->height : (b->w ? b->h : D->in_h), 1},
 	    .mipLevels = 1,
 	    .arrayLayers = 1,
 	    .samples = VK_SAMPLE_COUNT_1_BIT,
@@ -2056,6 +2107,137 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 static void
 warp_lens_setup(struct mdp_target *t);
 
+//! quest1_compose_spv.h's push constants (std430: six vec4, then a float)
+struct warp_compose_push
+{
+	float inside[4], place[4], tile[4];
+	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
+	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
+	float post[4];  //!< after the encoding; w: the floor
+	float sys[4];   //!< where the frame's buffer may hold something (q1d_stream_half's sys)
+	float hudr[4];  //!< where the head-locked overlays are in theirs, with Q1D_STREAM_MARGIN
+};
+
+//! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
+//! plain memory): each channel's place in the frame's buffer taken through vrcompositor's re-projection of the picture
+//! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
+//! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
+//! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
+static void
+warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
+{
+	const float *m = sh->h;
+	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
+		const float *f = frame + WARP_VTX_FLOATS * i;
+		float *o = out + WARP_VTX_FLOATS * i;
+		o[0] = f[0];
+		o[1] = f[1];
+		for (int k = 0; k < 3; k++) {
+			float u = f[2 + 2 * k], v = f[3 + 2 * k], su = -10.0f, sv = -10.0f; // -10: black (behind the eye)
+			if (u > -5.0f) {
+				float x = 2.0f * u - 1.0f, y = 1.0f - 2.0f * v;
+				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
+				if (cw > 1e-6f) {
+					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
+					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
+					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
+				}
+			}
+			o[2 + 2 * k] = su;
+			o[3 + 2 * k] = sv;
+		}
+	}
+}
+
+//! Call with D->lock held, from warp_init (lens mode): the pipelines that put Steam Link VR's picture under the frame
+//! (quest1_compose_spv.h), made like the warp's (`base`). Without them the layer's frames are shown as they come.
+static void
+warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base)
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &D->vk;
+	VkDescriptorSetLayoutBinding b[3] = {
+	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	    {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
+	};
+	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+	                                         .bindingCount = 3, .pBindings = b};
+	VkPushConstantRange pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct warp_compose_push)};
+	VkSamplerCreateInfo sci = {
+	    .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+	    .magFilter = VK_FILTER_LINEAR,
+	    .minFilter = VK_FILTER_LINEAR,
+	    .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+	    .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+	    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+	    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+	};
+	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_compose_vert_spv), .pCode = q1_compose_vert_spv};
+	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_compose_frag_spv), .pCode = q1_compose_frag_spv};
+	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+	if (vk->vkCreateDescriptorSetLayout(vk->device, &dslci, NULL, &V->comp_dsl) != VK_SUCCESS ||
+	    vk->vkCreateSampler(vk->device, &sci, NULL, &V->comp_sampler) != VK_SUCCESS) {
+		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (descriptors)");
+		return;
+	}
+	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+	                                   .pSetLayouts = &V->comp_dsl, .pushConstantRangeCount = 1,
+	                                   .pPushConstantRanges = &pcr};
+	VkDescriptorSetLayout dsls[2] = {V->comp_dsl, V->comp_dsl};
+	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+	                                   .descriptorPool = V->dpool, .descriptorSetCount = 2, .pSetLayouts = dsls};
+	if (vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->comp_pl) != VK_SUCCESS ||
+	    vk->vkAllocateDescriptorSets(vk->device, &dai, V->comp_set) != VK_SUCCESS ||
+	    vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs) != VK_SUCCESS ||
+	    vk->vkCreateShaderModule(vk->device, &fsci, NULL, &fs) != VK_SUCCESS) {
+		if (vs != VK_NULL_HANDLE) {
+			vk->vkDestroyShaderModule(vk->device, vs, NULL);
+		}
+		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (layout, shaders)");
+		return;
+	}
+	// the frame's mesh (binding 0, as the warp's), the picture's (1) and the head-locked overlays' (2): their three
+	// texture coordinates
+	VkVertexInputBindingDescription vb[3] = {{0, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
+	                                         {1, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
+	                                         {2, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX}};
+	VkVertexInputAttributeDescription va[10];
+	va[0] = (VkVertexInputAttributeDescription){0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
+	for (uint32_t k = 0; k < 9; k++) {
+		va[1 + k] = (VkVertexInputAttributeDescription){1 + k, k / 3, VK_FORMAT_R32G32_SFLOAT,
+		                                                (uint32_t)((2 + 2 * (k % 3)) * sizeof(float))};
+	}
+	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
+	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
+	VkSpecializationMapEntry me[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
+	for (int k = 0; k < 4; k++) {
+		VkBool32 sv[2] = {(VkBool32)(k / 2), (VkBool32)(k % 2)};
+		VkSpecializationInfo si = {2, me, sizeof(sv), sv};
+		VkPipelineShaderStageCreateInfo st[2] = {
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
+		};
+		VkGraphicsPipelineCreateInfo gpci = *base;
+		gpci.pStages = st;
+		gpci.pVertexInputState = &vi;
+		gpci.layout = V->comp_pl;
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 2][k % 2]) !=
+		    VK_SUCCESS) {
+			V->comp_pipe[k / 2][k % 2] = VK_NULL_HANDLE;
+		}
+	}
+	vk->vkDestroyShaderModule(vk->device, vs, NULL);
+	vk->vkDestroyShaderModule(vk->device, fs, NULL);
+	if (V->comp_pipe[0][0] == VK_NULL_HANDLE) {
+		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (pipelines)");
+	}
+}
+
 static bool
 warp_init(struct mdp_target *t)
 {
@@ -2098,10 +2280,13 @@ warp_init(struct mdp_target *t)
 	VkDescriptorSetLayoutBinding bind = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 	                                         .bindingCount = 1, .pBindings = &bind};
-	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render)
-	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS)};
+	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render); a set per
+	// stream buffer, and the two of the stream's composition (three images each)
+	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2 * 3};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS), .poolSizeCount = 1,
+	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2,
+	                                   .poolSizeCount = 1,
 	                                   .pPoolSizes = &psz};
 	VkSamplerCreateInfo hsci = sci;
 	hsci.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
@@ -2225,6 +2410,7 @@ warp_init(struct mdp_target *t)
 		if (V->hud_pipe == VK_NULL_HANDLE) {
 			U_LOG_E("mdp: warp: no pipeline for the head-locked overlays: they stay in the frame");
 		}
+		warp_compose_init(t, &gpci);
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
 	if (r != VK_SUCCESS) {
@@ -2233,8 +2419,9 @@ warp_init(struct mdp_target *t)
 	}
 
 	// vertices (host visible): the two halves' meshes, rewritten for every warp, then the two of the head-locked
-	// overlays (made once); indices
-	const uint32_t nverts = 4 * (WARP_GRID + 1) * (WARP_GRID + 1);
+	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it);
+	// indices
+	const uint32_t nverts = 6 * (WARP_GRID + 1) * (WARP_GRID + 1);
 	V->nidx = WARP_GRID * WARP_GRID * 6;
 	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
@@ -2353,6 +2540,9 @@ warp_free(struct mdp_target *t)
 			warp_free_buf_vk(vk, &D->hud[k][h]);
 		}
 	}
+	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
+		warp_free_buf_vk(vk, &D->stream[k]);
+	}
 	for (int k = 0; k < WARP_OUT_SETS; k++) {
 		for (int h = 0; h < 2; h++) {
 			struct direct_buf *b = &D->out[k][h];
@@ -2381,6 +2571,12 @@ warp_free(struct mdp_target *t)
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
+	for (int k = 0; k < 4; k++) {
+		if (V->comp_pipe[k / 2][k % 2] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 2][k % 2], NULL);
+	}
+	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
+	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
+	if (V->comp_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->comp_sampler, NULL);
 	if (V->pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->pl, NULL);
 	if (V->dpool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(vk->device, V->dpool, NULL);
 	if (V->dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->dsl, NULL);
@@ -2538,6 +2734,21 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		                          .pImageInfo = ii};
 		vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
 	}
+	// Steam Link VR's picture, put under the frame (Q1D_FRAME's stream): one pass with the warp's, which vrcompositor's
+	// distortion pass did before (2026-12-04)
+	const struct q1d_stream *st = &D->latest_frame.stream;
+	struct direct_buf *pic = NULL;
+	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && V->comp_pipe[0][0] != VK_NULL_HANDLE) {
+		pic = &D->stream[st->buf];
+		if (pic->ahb == NULL || (pic->image == VK_NULL_HANDLE && !warp_import(t, pic, false))) {
+			static int logged;
+			if (logged++ < 4) {
+				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", st->buf);
+			}
+			pic = NULL;
+		}
+	}
+	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 	if (hud != NULL && !V->hud_mesh) {
 		static const float identity[4] = {0, 0, 0, 1};
@@ -2556,7 +2767,14 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	}
 	int64_t tm0 = os_monotonic_get_ns();
 	for (int h = 0; h < 2; h++) {
-		warp_build_mesh(D, h, delta_top, delta_bot, V->vptr + h * mesh_floats);
+		if (pic != NULL) { // built in plain memory, read again for the picture's (the vertex buffer is write-combined)
+			static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+			warp_build_mesh(D, h, delta_top, delta_bot, cpu);
+			memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
+			warp_build_stream_mesh(&st->half[h], cpu, V->vptr + (4 + h) * mesh_floats);
+		} else {
+			warp_build_mesh(D, h, delta_top, delta_bot, V->vptr + h * mesh_floats);
+		}
 	}
 	D->tick_mesh_ns = os_monotonic_get_ns() - tm0;
 	D->stats.mesh_ms_sum += (double)D->tick_mesh_ns / 1e6;
@@ -2587,6 +2805,11 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 			                         0, NULL, 0, NULL, 1, &ib);
 		}
+		if (pic != NULL && h == 0) {
+			ib.image = pic->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
 		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
 		                              .renderPass = V->rp,
 		                              .framebuffer = D->out[o][h].fb,
@@ -2596,11 +2819,51 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		VkRect2D sc = {{0, 0}, {MDP_HALF, D->height}};
 		vk->vkCmdSetViewport(cmd, 0, 1, &vp);
 		vk->vkCmdSetScissor(cmd, 0, 1, &sc);
+		VkDeviceSize off = (VkDeviceSize)h * WARP_VTX_FLOATS * sizeof(float) * (WARP_GRID + 1) * (WARP_GRID + 1);
+		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
+		const bool hud_h = hud != NULL && (hud_halves & (1u << h));
+		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][hud_h] : VK_NULL_HANDLE;
+		if (cpipe != VK_NULL_HANDLE) {
+			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
+			VkDescriptorImageInfo ci[3] = {
+			    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->comp_sampler, pic->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+			VkWriteDescriptorSet cw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->comp_set[h],
+			                           .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			                           .pImageInfo = ci};
+			vk->vkUpdateDescriptorSets(vk->device, 1, &cw, 0, NULL);
+			const struct q1d_stream_half *sh = &st->half[h];
+			struct warp_compose_push pc = {
+			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
+			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
+			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
+			    .hudr = {2, 2, -1, -1},
+			};
+			memcpy(pc.sys, sh->sys, sizeof(pc.sys));
+			if (hud_h) {
+				const float *hr = D->latest_frame.hud_rect[h];
+				for (int k = 0; k < 4; k++) {
+					pc.hudr[k] = hr[k] + (k < 2 ? -Q1D_STREAM_MARGIN : Q1D_STREAM_MARGIN);
+				}
+			}
+			memcpy(pc.inside, sh->inside, sizeof(pc.inside));
+			memcpy(pc.place, sh->place, sizeof(pc.place));
+			memcpy(pc.tile, sh->tile, sizeof(pc.tile));
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_pl, 0, 1, &V->comp_set[h], 0, NULL);
+			vk->vkCmdPushConstants(cmd, V->comp_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+			VkDeviceSize coff[3] = {off, (VkDeviceSize)(4 + h) * mesh_floats * sizeof(float),
+			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
+			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
+			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
+			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
+			vk->vkCmdEndRenderPass(cmd);
+			continue;
+		}
 		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pipe);
 		vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pl, 0, 1, &src[h].set, 0, NULL);
-		VkDeviceSize off = (VkDeviceSize)h * WARP_VTX_FLOATS * sizeof(float) * (WARP_GRID + 1) * (WARP_GRID + 1);
 		vk->vkCmdBindVertexBuffers(cmd, 0, 1, &V->vbuf, &off);
-		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 		vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 		VkRect2D hsc;
 		if (hud != NULL && (hud_halves & (1u << h)) &&
@@ -3579,9 +3842,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
 		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
 		        D->knobs.display_delay_ms);
-		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart), shown a period late (queued) %u, "
+		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
 		        "never shown %u; came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
-		        s->received / el, s->hud, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
+		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
 		        s->phase[5], s->phase[6]);
 		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
 		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],

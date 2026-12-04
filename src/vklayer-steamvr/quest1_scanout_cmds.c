@@ -43,13 +43,17 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		bool streaming = start && e->runs == 0 && qs_streaming();
 		if (start && e->runs == 0)
 			idx = qs_reserve(&sc);
+		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
+		// scene mode, and no distortion pass
+		bool compose = streaming && idx >= 0 && qmc_want(sc);
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
 			e->eye = e->runs == 0 ? qs_first_eye : 1 - qs_first_eye;
 			if (e->runs++ == 0) {
 				e->idx = idx;
-				e->stream = streaming;
+				e->stream = streaming && !compose;
+				e->compose = compose;
 			}
 			// streaming: into vrcompositor's images, for its distortion pass (which then runs into the frame's buffers)
 			e->redirect = e->idx >= 0 && !e->stream;
@@ -83,6 +87,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			sb = *bi;
 			sb.framebuffer = stw;
 			bi = &sb;
+			// (a clear to anything but transparent counts as a draw over the whole eye: quest1_compose.c)
+			const VkClearColorValue *cc = bi->clearValueCount ? &bi->pClearValues[0].color : NULL;
+			if (cc && (cc->uint32[0] | cc->uint32[1] | cc->uint32[2] | cc->uint32[3]))
+				qmc_drawn(cb, NULL);
 		} else if (e && e->redirect) { // (cannot happen once the first pass of the eye had its twin)
 			pthread_mutex_lock(&qs_cbst_lock);
 			e->redirect = false;
@@ -95,8 +103,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		bool rendered = e && e->in_run && e->redirect, run = e && e->in_run;
 		int eye = e ? e->eye : -1, idx = e ? e->idx : -1;
 		unsigned runs = e ? e->runs : 0;
-		if (e)
+		if (e) {
 			e->in_run = false;
+			e->dist_half = h; // (a composited frame's uniforms, at its draws: qmc_capture)
+		}
 		pthread_mutex_unlock(&qs_cbst_lock);
 		if (rendered) {
 			struct qd_swapchain *sc = qs_direct_scs[0];
@@ -261,6 +271,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	QS_TRACE_NEXT(PFN_vkCmdDraw, "vkCmdDraw")
 	if (qs_skipping(cb))
 		return;
+	qmc_drawn(cb, NULL);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
@@ -272,9 +283,14 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
                                                    uint32_t fin)
 {
 	QS_TRACE_NEXT(PFN_vkCmdDrawIndexed, "vkCmdDrawIndexed")
-	if (qs_skipping(cb))
+	if (qs_skipping(cb)) {
+		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
-	bool hud = qh_before_draw(cb, n);
+	}
+	float drawn[4];
+	bool hud = qh_before_draw(cb, n, drawn);
+	if (!hud)
+		qmc_drawn(cb, drawn); // (where the eye pass drew, quest1_compose.c)
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u\n", (void *)cb, n, ic, fi);
@@ -296,6 +312,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 		LOG("trace: cb %p BindPipeline %s %p\n", (void *)cb, bp == VK_PIPELINE_BIND_POINT_COMPUTE ? "compute" : "graphics",
 		    (void *)p);
 	const VkPipeline bound = p;
+	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && qs_scene_w) {
+		pthread_mutex_lock(&qs_cbst_lock);
+		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+		if (e)
+			e->pipe = (uint64_t)p;
+		pthread_mutex_unlock(&qs_cbst_lock);
+	}
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
 		p = qd_room_pipeline(p);  // the room view under a keyed stream (quest1_compat_pipelines.c)
 		p = qd_plain_pipeline(p); // the distortion pass without the chroma key while the stream is not keyed
@@ -417,8 +440,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdClearAttachments(VkCommandBuffer cb, uin
                                                         uint32_t nr, const VkClearRect *r)
 {
 	QS_TRACE_NEXT(PFN_vkCmdClearAttachments, "vkCmdClearAttachments")
-	if (!qs_skipping(cb))
-		next(cb, n, a, nr, r);
+	if (qs_skipping(cb))
+		return;
+	qmc_drawn(cb, NULL);
+	next(cb, n, a, nr, r);
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdNextSubpass(VkCommandBuffer cb, VkSubpassContents c)
