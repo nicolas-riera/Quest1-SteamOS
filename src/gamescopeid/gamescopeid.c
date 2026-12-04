@@ -10,10 +10,16 @@
  *                                     default: steamui.so:1009604 (client build of 2026-11; the offset moves with each
  *                                     client update: GAMESCOPEID_LOG shows the callers, docs/frame-features.md)
  * GAMESCOPEID_LOG=<file>             log each distinct caller (module:offset, process, answer) once
+ *
+ * Whether a call site is listed is worked out once and kept by return address: Steam's browser process calls this
+ * often enough on its main thread that the dladdr, snprintf and getenv of each call were 3 % of that thread's samples
+ * (perf, 2026-12-04). Unlisted call sites still get libtier0's answer at each call.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +29,27 @@
 
 static void *seen[256];
 static int nseen;
+
+//! call sites already looked at (open addressing by return address): the address, with bit 0 set when it is listed
+//! (aarch64 return addresses are 4-byte aligned)
+#define SITES 512
+static _Atomic uintptr_t sites[SITES];
+
+static int log_on(void)
+{
+	static int on = -1;
+	if (on < 0)
+		on = getenv("GAMESCOPEID_LOG") != NULL;
+	return on;
+}
+
+static unsigned char real_answer(void)
+{
+	static unsigned char (*real)(void);
+	if (!real)
+		real = (unsigned char (*)(void))dlsym(RTLD_NEXT, "Plat_IsGamescope");
+	return real ? real() : 0;
+}
 
 static unsigned char impl(void *ret) __attribute__((noinline));
 static unsigned char impl(void *ret)
@@ -45,11 +72,15 @@ static unsigned char impl(void *ret)
 			answer = 1;
 		p += tl + (e ? 1 : 0);
 	}
-	if (!answer) {
-		static unsigned char (*real)(void);
-		if (!real)
-			real = (unsigned char (*)(void))dlsym(RTLD_NEXT, "Plat_IsGamescope");
-		answer = real ? real() : 0;
+	const int listed = answer;
+	if (!answer)
+		answer = real_answer();
+	unsigned h = (unsigned)(((uintptr_t)ret >> 2) % SITES);
+	for (unsigned k = 0; k < 8; k++) {
+		uintptr_t expected = 0;
+		if (atomic_compare_exchange_strong(&sites[(h + k) % SITES], &expected, (uintptr_t)ret | (listed ? 1 : 0)) ||
+		    (expected & ~(uintptr_t)3) == (uintptr_t)ret)
+			break;
 	}
 	const char *log = getenv("GAMESCOPEID_LOG");
 	if (log) {
@@ -76,5 +107,15 @@ static unsigned char impl(void *ret)
 
 unsigned char Plat_IsGamescope(void)
 {
-	return impl(__builtin_return_address(0));
+	void *ret = __builtin_return_address(0);
+	unsigned h = (unsigned)(((uintptr_t)ret >> 2) % SITES);
+	if (!log_on())
+		for (unsigned k = 0; k < 8; k++) {
+			uintptr_t v = atomic_load(&sites[(h + k) % SITES]);
+			if ((v & ~(uintptr_t)3) == (uintptr_t)ret)
+				return (v & 1) ? 1 : real_answer();
+			if (!v)
+				break;
+		}
+	return impl(ret);
 }
