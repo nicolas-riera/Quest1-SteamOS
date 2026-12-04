@@ -83,6 +83,20 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
+## 2026-12-05: Monado's warp mesh, one rotation a vertex
+
+Monado's vsync thread (warp + commit, real time) took ~15 % of a big core with the panels on and the dashboard shown;
+`perf`: `warp_build_mesh` 22.7 % of its samples, `warp_vertex_masks` 11 %. The mesh is the re-projection, rebuilt
+every vsync before the warp is submitted, so its time delays the commit: 0.35 ms a vsync with the big cores' clock
+high, 0.9-1.0 ms with it low (Monado's own `mesh` figure; the commit's time doubles at the same moments). Per vertex
+and colour channel it rotated the view direction with a quaternion and divided three times. Now: the row's rotation
+as a matrix, and since the three channels' directions only scale x and y (the lens' chromatic scales), one rotation a
+vertex and three multiply-adds and a division a channel; the head-locked overlays' masks (their mesh never moves)
+are made with that mesh instead of every vsync. Same cells drawn (1415 of 1600 a half); the matrix and the
+quaternion rotation agree to 1e-15 (10,000 random cases). `warp_build_mesh` 22.7 -> 14.3 % of the thread's samples,
+`mesh` 0.92-0.98 -> 0.68-0.80 ms in the low-clock periods (0.35 -> 0.30-0.38 in the high ones), the thread
+~15 -> 13-14.6 % of a core.
+
 ## 2026-12-05: the render pass merge's validity bits, a byte at a time
 
 The render pass merge (`quest1_rpmerge.c`) keeps a bit per byte of each buffer it shadows, and set and checked them

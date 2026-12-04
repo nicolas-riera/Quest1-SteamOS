@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..ce91c24
+index 0000000..1bcfad5
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4818 @@
+@@ -0,0 +1,4821 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -2029,15 +2029,6 @@ index 0000000..ce91c24
 +	}
 +}
 +
-+static void
-+quat_rotate(const float *q, const float *v, float *o)
-+{
-+	float t[3] = {2 * (q[1] * v[2] - q[2] * v[1]), 2 * (q[2] * v[0] - q[0] * v[2]), 2 * (q[0] * v[1] - q[1] * v[0])};
-+	o[0] = v[0] + q[3] * t[0] + (q[1] * t[2] - q[2] * t[1]);
-+	o[1] = v[1] + q[3] * t[1] + (q[2] * t[0] - q[0] * t[2]);
-+	o[2] = v[2] + q[3] * t[2] + (q[0] * t[1] - q[1] * t[0]);
-+}
-+
 +static float
 +quat_angle_deg(const float *q)
 +{
@@ -2313,8 +2304,9 @@ index 0000000..ce91c24
 +	q1_decenter_shift_m(view, shift);
 +	const float lens_x = sx * Q1_LENS_TO_SCREEN_X - shift[0];
 +	const float lens_y = Q1_LENS_TO_SCREEN_Y - shift[1];
-+	// each vertex's view direction through the lens does not change: computed once per half
-+	static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][3][2];
++	// each vertex's view direction through the lens does not change: computed once per half. The three channels'
++	// directions differ only by a scale of their x and y (q1_chroma): kept as green's and the scales.
++	static float dirs[2][(WARP_GRID + 1) * (WARP_GRID + 1)][2], chroma[2][(WARP_GRID + 1) * (WARP_GRID + 1)][3];
 +	static bool have_dirs[2];
 +	lens_inverse_init();
 +	if (!have_dirs[h]) {
@@ -2323,41 +2315,52 @@ index 0000000..ce91c24
 +				float u = 1.0f - (float)i / WARP_GRID, v = 1.0f - (float)j / WARP_GRID;
 +				float x = ((u - 0.5f) * Q1_PANEL_W_M + lens_x) / Q1_METERS_PER_TAN_ANGLE;
 +				float y = ((0.5f - v) * Q1_PANEL_H_M + lens_y) / Q1_METERS_PER_TAN_ANGLE;
-+				float rsq = x * x + y * y, s = q1_catmull_rom10(rsq), c[3];
-+				q1_chroma(rsq, c);
-+				for (int k = 0; k < 3; k++) {
-+					dirs[h][j * (WARP_GRID + 1) + i][k][0] = x * s * c[k];
-+					dirs[h][j * (WARP_GRID + 1) + i][k][1] = y * s * c[k];
-+				}
++				float rsq = x * x + y * y, s = q1_catmull_rom10(rsq);
++				const int n = j * (WARP_GRID + 1) + i;
++				dirs[h][n][0] = x * s;
++				dirs[h][n][1] = y * s;
++				q1_chroma(rsq, chroma[h][n]);
 +			}
 +		}
 +		have_dirs[h] = true;
 +	}
 +	const float tl = D->tan_l[h], tr = D->tan_r[h], tu = D->tan_u[h], td = D->tan_d[h];
++	const float sx_tan = 1.0f / (tr - tl), sy_tan = 1.0f / (tu - td);
++	// Per vertex and channel a rotation and a projection: this took ~1 ms of the vsync thread's CPU a vsync, on its
++	// way to the commit, with a quaternion rotation and three divisions each (2026-12-05). The row's rotation as a
++	// matrix; a channel's direction is (c x, c y, -1), so its rotation is c times that of (x, y, 0) plus the
++	// rotation of (0, 0, -1): one rotation a vertex, then three multiply-adds and one division a channel.
 +	for (int j = 0; j <= WARP_GRID; j++) {
 +		// this row's rotation: rows are lit one after the other (MDP_SCAN_MS), the buffer's row 0 (NDC y -1) first
 +		float delta[4];
 +		quat_nlerp(delta_top, delta_bot, (float)j / WARP_GRID, delta);
++		const float qx = delta[0], qy = delta[1], qz = delta[2], qw = delta[3];
++		const float m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qz * qw), m02 = 2 * (qx * qz + qy * qw);
++		const float m10 = 2 * (qx * qy + qz * qw), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qx * qw);
++		const float m20 = 2 * (qx * qz - qy * qw), m21 = 2 * (qy * qz + qx * qw), m22 = 1 - 2 * (qx * qx + qy * qy);
 +		for (int i = 0; i <= WARP_GRID; i++) {
 +			float fx = (float)i / WARP_GRID, fy = (float)j / WARP_GRID;
-+			float *vtx = out + WARP_VTX_FLOATS * (j * (WARP_GRID + 1) + i);
++			const int n = j * (WARP_GRID + 1) + i;
++			float *vtx = out + WARP_VTX_FLOATS * n;
 +			vtx[0] = 2.0f * fx - 1.0f;
 +			vtx[1] = 2.0f * fy - 1.0f;
++			const float *dv = dirs[h][n];
++			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
 +			for (int k = 0; k < 3; k++) {
 +				if (!D->lens && k != 1) {
 +					continue;
 +				}
-+				const float *dv = dirs[h][j * (WARP_GRID + 1) + i][k];
-+				float d[3] = {dv[0], dv[1], -1.0f}, r[3];
-+				quat_rotate(delta, d, r);
++				const float c = chroma[h][n][k];
++				const float r[3] = {c * a[0] - m02, c * a[1] - m12, c * a[2] - m22};
 +				float tu_out = -10.0f, tv_out = -10.0f; // behind the eye: black
 +				if (r[2] < -0.05f) {
-+					float tx = r[0] / -r[2], ty = r[1] / -r[2];
++					const float iz = -1.0f / r[2];
++					float tx = r[0] * iz, ty = r[1] * iz;
 +					if (D->lens) {
 +						// the undistorted image as vrcompositor leaves it in the half: upright, x along
 +						// the buffer's x, the top of the view (tu) in the first row
-+						tu_out = (tx - tl) / (tr - tl);
-+						tv_out = (tu - ty) / (tu - td);
++						tu_out = (tx - tl) * sx_tan;
++						tv_out = (tu - ty) * sy_tan;
 +					} else {
 +						float x2, y2;
 +						lens_inverse(tx, ty, &x2, &y2);
@@ -3312,6 +3315,8 @@ index 0000000..ce91c24
 +	}
 +	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
 +	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
++	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
++	static uint16_t hmask[2][WARP_NV];
 +	if (hud != NULL && !V->hud_mesh) {
 +		static const float identity[4] = {0, 0, 0, 1};
 +		if (V->hud_cpu == NULL) {
@@ -3322,6 +3327,7 @@ index 0000000..ce91c24
 +		} else {
 +			for (int h = 0; h < 2; h++) {
 +				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats);
++				warp_vertex_masks(V->hud_cpu + h * mesh_floats, hmask[h]);
 +			}
 +			memcpy(V->vptr + 2 * mesh_floats, V->hud_cpu, 2 * mesh_floats * sizeof(float));
 +			V->hud_mesh = true;
@@ -3342,13 +3348,10 @@ index 0000000..ce91c24
 +		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
 +		// the split took 6 ms of CPU a warp, 2026-12-04)
 +		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
-+		static uint16_t list[WARP_GRID * WARP_GRID * 6], fmask[WARP_NV], hmask[WARP_NV];
++		static uint16_t list[WARP_GRID * WARP_GRID * 6], fmask[WARP_NV];
 +		static uint8_t imask[WARP_NV];
 +		warp_vertex_masks(cpu, fmask);
-+		if (hud_on) {
-+			warp_vertex_masks(V->hud_cpu + h * mesh_floats, hmask);
-+		}
-+		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask : NULL, list);
++		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 +		V->ninner[h] = 0;
 +		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_on]) != VK_NULL_HANDLE) {
 +			const struct q1d_stream_half *sh = &st->half[h];
