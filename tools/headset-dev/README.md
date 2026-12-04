@@ -59,6 +59,11 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
 - `fake-motion.patch`: test-only patch for driver_quest1 (`git apply`, never commit it applied): `/tmp/q1-fake-yaw`
   "DEG HZ [M]" (as steamos) adds a yaw sine (and a sideways x sine) to every head pose, local and the one vrlink
   sends, so a headset lying still sees a known, smooth head motion.
+- `q1rings.cpp`: how far the eye sees through the lens (for a hidden area mesh): a head-locked overlay 10 m ahead with
+  rings at lens radii 0.70 (red), 0.75 (orange), 0.80 (yellow), 0.85 (green), 0.90 (cyan), 0.95 (blue), 1.00 (magenta)
+  and a cross on the view's axis; the wearer says, one eye at a time, the last ring seen whole ahead and at each edge.
+  Built and run as q1marker (below). In Monado's output (2026-12-04): red whole in each eye, orange to green cut by the
+  panel's edges, the image's barrel-shaped corners reaching past green.
 - `q1marker.cpp [DOWN_M] [head]`: a world-locked overlay with a random pattern, 1.5 m ahead and DOWN_M (0.45) below the
   head: a local reference in the same snapshot as the stream's picture. Cross-build in WSL:
   `aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers q1marker.cpp -L/root/openvr-sdk/lib/linuxarm64
