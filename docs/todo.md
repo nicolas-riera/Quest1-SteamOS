@@ -16,6 +16,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   The PC's own black runs are held up to 1 s now (runs over 16 frames showed their end before).
   2026-12-04: the proximity sensor bouncing worn turned the panels off for a moment (a black flash each time):
   Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
+- Steam Link VR with passthrough on (2026-12-04, worn): vrcompositor at 48-60 fps (the room view, the keyed
+  distortion and Monado's warp over the frame's budget; docs/passthrough.md "The GPU cost under a keyed stream"), the
+  PC's overlays trembling; and now and then a picture that reaches the compositor without the PC's overlays (a frame
+  of the room alone; docs/streaming.md item 16): find whether the decoder or the stream gives it.
 - Steam Link VR: still black flashes (fewer), and sometimes a flash brings a trembling that goes away once the
   headset's load drops (seen with desktop mode and Dolphin open). Not reproduced on the table (2026-11-17, panels on,
   stream running, desktop mode plus 500 MB taken, load 19, MemAvailable down to 126 MB): no black picture from the PC,

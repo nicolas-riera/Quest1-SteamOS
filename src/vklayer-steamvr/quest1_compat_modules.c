@@ -108,6 +108,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderM
 // Steam Link VR streams (quest1_scanout.c). Known versions: SteamVR 2.17.10 (the Frame's 0.3.0) and 2.19.3 (0.5.9,
 // another uniform layout: the .frag's STEAMVR_2_19); any other version of SteamVR's shader is left as it is.
 #include "quest1_distort_spv.h"
+#include "quest1_room_spv.h"
 static const struct {
 	size_t size;
 	uint64_t fnv;
@@ -239,6 +240,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 		ci = &identity;
 		LOG("shader module: distort_ps_layered (SteamVR %s) with one read per texture (the distortion is an identity)\n",
 		    distort_layered[v].version);
+	}
+	// the room view's shader for gray frames (room_view_gray.frag: our provider's cameras are gray)
+	VkShaderModuleCreateInfo gray;
+	if (room && !strcmp(room, "tracked_camera_reprojection_simplified_rgb_nv12_ps.spv")) {
+		gray = *ci;
+		gray.pCode = room_view_gray_frag;
+		gray.codeSize = sizeof(room_view_gray_frag);
+		ci = &gray;
+		LOG("shader module: %s replaced by room_view_gray.frag\n", room);
 	}
 	if (ci->codeSize >= 20 && ci->pCode[0] == 0x07230203 && !getenv("QUEST1_COMPAT_NO_SPIRV_REWRITE") &&
 	    (code = rewrite_layer_builtins(ci->pCode, ci->codeSize / 4, &words))) {

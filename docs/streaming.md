@@ -873,7 +873,12 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
       tracking service logged frames arriving late). vrcompositor created 20+ distortion pipelines in a burst and the
       layer logged "more than 32 distortion pipelines": its tables for the twins without the chroma key and for the
       insets held 32, so the newer pipelines ran without the insets and with the key's code. The tables now hold 128
-      (the room view's 48 too). Checked: no warning since, stream and dashboard up; Steam's pages opened worn: pending.
+      (the room view's table too, from 48). Checked: no warning since, stream and dashboard up; Steam's pages opened worn: pending.
+    - Same day, worn with passthrough on: the PC's overlays vanished for a frame now and then. A probe in the layer
+      (512 luma samples of each decoded picture, test build) caught one at 13:35:56.8: a keyed picture with 3 samples
+      off the key colour after one with 173, so the picture came to the headset's compositor without the overlays
+      already decoded that way; the room view's pipelines and vrlink's submit flags stayed steady through it. Open:
+      whether the decoder or the stream gives such pictures (docs/todo.md).
 
 ### Decoding: every frame "DecodeSlow" for the PC (2026-11-20)
 

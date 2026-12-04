@@ -618,6 +618,27 @@ stopped presenting) and driver_quest1 reports it as the HMD's `/proximity` boole
 on the desk, panels forced on (sensor ignored = worn): 100 s still, no disconnection, the room view's "shown" mark at
 most 0.3 s old (before: dropped every 10-30 s). With the sensor back and nobody wearing it, SteamVR gets "not worn".
 
+## The GPU cost under a keyed stream (2026-12-04)
+
+User, worn: with passthrough on during a Steam Link VR stream, the PC's overlays trembled and black flashes came back;
+vrcompositor ran at 48-60 fps (52-66 in an earlier session), against 71-72 with passthrough off. Measured on the table
+with the stream simulator (`tools/headset-dev/streamsim.cpp`, keyed submit flags), the room view turned on through the
+system layer's mailbox (`set_camera_roomview_enabled`), the GPU at 710 MHz, each draw skipped live in a test build
+(alternating with unskipped windows): vrcompositor ~12-12.5 ms of GPU a frame, of which the keyed distortion pass
+~5 ms, the room view draw (`tracked_camera_reprojection_simplified_rgb_nv12_ps`, a 27648-index mesh over each
+1500x1664 system layer, `i27648`) ~2 ms, the headset's overlays drawn as geometry in the system layer
+(`distort_geom_ps` and `distort_geom_reflect_ps`, 144 and 6 indices) ~1 ms each; SteamVR's bounds lines with the room
+view (45 draws of 60-72 indices an eye, one render pass each, merged by the layer) cost nothing measurable. Worn,
+Monado's warp adds ~2.8 ms a frame. Not levers: the distortion pipelines' blending (their output alpha is always 1
+now; an A/B over four SteamVR sessions showed no difference).
+
+The layer now replaces the room view's shader with `room_view_gray.frag` (`quest1_compat_modules.c`): the cameras are
+gray (q1-ptprovider writes neutral chroma), so a pixel decodes its luma from sRGB once, in half precision. Same
+inputs, uniforms and output as SteamVR's 2.19.3 shader; another version of SteamVR's file no longer matches by its
+hash and is left as it is. A/B over four SteamVR sessions: the room view draw 2.15 -> 1.9 ms; snapshots of the two
+alike (8x8 cell means within 0.4-0.7, as two snapshots of the same shader). The rest of the draw's cost is not
+arithmetic: the frame is a linear image written by the CPU, and the layer 2 x 2.5 MP.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
