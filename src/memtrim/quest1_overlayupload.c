@@ -42,6 +42,20 @@ __attribute__((visibility("default"))) void *SDL_GL_GetProcAddress(const char *n
 		real = (getprocaddress_fn)dlvsym(RTLD_NEXT, "SDL_GL_GetProcAddress", "SDL3_0.0.0");
 		if (!real)
 			real = (getprocaddress_fn)dlsym(RTLD_NEXT, "SDL_GL_GetProcAddress");
+		// The Steam client itself gets libSDL3 through steamui.so, which it dlopens: SDL is then in steamui's local
+		// scope, not in the global one RTLD_NEXT searches, while steamui's calls still bind to this preloaded
+		// definition. Returning NULL there left Steam with no OpenGL functions at all, and Remote Play's spectator
+		// (Steam's VR capture, CVRStreamThread) never made a frame nor an encoder, then crashed at the session's end
+		// calling one (user, 2026-12-04: "infinite loading on the PC").
+		if (!real) {
+			void *h = dlopen("libSDL3.so.0", RTLD_LAZY | RTLD_NOLOAD);
+			if (h) {
+				real = (getprocaddress_fn)dlvsym(h, "SDL_GL_GetProcAddress", "SDL3_0.0.0");
+				if (!real)
+					real = (getprocaddress_fn)dlsym(h, "SDL_GL_GetProcAddress");
+				dlclose(h);
+			}
+		}
 		if (!real)
 			return NULL;
 	}

@@ -260,6 +260,13 @@ static int gl_view(uint64_t overlay, void *view, uint32_t size)
 		tex.overlay = overlay;
 		gl_upload(&tex, px, VIEW_W, VIEW_H);
 		free(px);
+		if (!tex.tex) {
+			// no current context or no working GL: refused, not refilled at every call (2026-12-04: a broken GL
+			// loader made this loop take half a core for the whole session)
+			tex.w = tex.h = 0;
+			why = "glGenTextures gave no texture (no OpenGL context?)";
+			goto out;
+		}
 	}
 	VROverlayView_t o = {overlay, {(void *)(uintptr_t)tex.tex, TextureType_OpenGL, 0}, {0, 0, 1, 1}};
 	if (served++ % 1800 == 0)
