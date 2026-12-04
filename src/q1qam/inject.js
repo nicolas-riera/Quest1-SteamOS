@@ -70,6 +70,18 @@
       Toggle = mT ? comp(mT, 1, 2) : null;
       Slider = inModule('#QuickAccess_Tab_Perf_LimitFrameRate"', /\(0,[\w$]+\.jsx\)\(([\w$]+)\.([\w$]+),\{className:[\w$]+,label:\(0,[\w$]+\.we\)\("#QuickAccess_Tab_Perf_LimitFrameRate"/);
     } catch (e) { note('led components:', e.message); }
+    // Steam's DialogButton (secondary): the export whose render adds the "DialogButton" and "Secondary" classes
+    let DialogButton = null;
+    try {
+      for (const id of Object.keys(req.m)) {
+        let s2;
+        try { s2 = req.m[id].toString(); } catch (e) { continue; }
+        if (!s2.includes('"DialogButton"') || !s2.includes('"_DialogLayout"') || !s2.includes('"Secondary"')) continue;
+        const ex2 = req(id);
+        DialogButton = Object.values(ex2).find((v) => v && v.render && /DialogButton[^]*Secondary/.test(v.render.toString()));
+        if (DialogButton) break;
+      }
+    } catch (e) { note('button:', e.message); }
     const haveLed = !!(Toggle && Slider);
 
     // ---- 3. the local service ----
@@ -85,36 +97,35 @@
       componentDidCatch(e) { note('error in our UI' + (this.props.name ? ' (' + this.props.name + ')' : '') + ':', e && e.message); }
       render() { return this.state.bad ? null : this.props.children; }
     }
+    // Hands and controllers: one Steam button, only when hand tracking is on and the automatic switch is off.
     const Panel = () => {
       const [st, setSt] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
-      const refresh = React.useCallback(() => api('GET', '/state').then((r) => setSt(r.ok ? r.j : { err: true })).catch(() => setSt({ err: true })), []);
+      const last = React.useRef('');
+      // a state is set only when it changed: no repaint of the menu while nothing happens
+      const refresh = React.useCallback(() => api('GET', '/state').then((r) => {
+        const j = r.ok ? r.j : null;
+        const k = JSON.stringify(j);
+        if (k !== last.current) { last.current = k; setSt(j); }
+      }).catch(() => {}), []);
       React.useEffect(() => {
-        let dead = false;
-        const tick = () => { if (!dead) refresh(); }; // 1 Hz, and only while the panel is mounted (the popup's contents exist while it is open)
-        tick();
-        const t = setInterval(tick, 1000);
-        return () => { dead = true; clearInterval(t); };
+        refresh();
+        const t = setInterval(refresh, 2000); // the popup's contents exist only while the menu is open
+        return () => clearInterval(t);
       }, [refresh]);
-      const ready = !!st && !st.err;
-      const enabled = ready && st.handTracking && !st.handAutoSwitch;
-      const hands = ready && st.mode === 'hands';
+      if (!st || !st.handTracking || st.handAutoSwitch) return null;
+      const hands = st.mode === 'hands';
       const toggle = () => {
-        if (!enabled || busy) return;
+        if (busy) return;
         setBusy(true);
         api('POST', '/hands', { mode: hands ? 'controllers' : 'hands' }).then(() => setTimeout(() => { refresh(); setBusy(false); }, 700))
           .catch(() => setBusy(false));
       };
-      const label = hands ? 'Controllers' : 'Hand tracking';
-      const modeText = !ready ? 'Waiting for the headset service...' :
-        'Now: ' + (st.mode === 'hands' ? 'hands' : st.mode === 'controllers' ? 'controllers' : 'hand tracking is off');
-      const why = !ready ? '' : !st.handTracking ? 'Turn on Hand tracking in the SteamVR settings (Oculus Quest).' :
-        st.handAutoSwitch ? 'Hands and controllers switch automatically (SteamVR settings, Oculus Quest).' : '';
-      const text = (t, k) => jsx(Row, { children: jsx('div', { style: { fontSize: '14px', opacity: 0.85, padding: '4px 0' }, children: t }) }, k);
-      const btn = Button
-        ? jsx(Button, { onActivate: toggle, disabled: !enabled, bottomSeparator: 'none', childrenContainerWidth: 'max', children: label })
-        : jsx(Focusable, { focusable: enabled, onActivate: toggle, style: { padding: '8px 12px', opacity: enabled ? 1 : 0.4 }, children: label });
-      return jsxs(Section, { children: [jsx(Row, { children: btn }, 'b'), text(modeText, 'm'), why ? text(why, 'w') : null] });
+      const label = hands ? 'Switch to Controllers' : 'Switch to Hand Tracking';
+      const btn = DialogButton
+        ? jsx(DialogButton, { onClick: toggle, disabled: busy, children: label })
+        : jsx(Focusable, { focusable: true, onActivate: toggle, style: { padding: '8px 12px' }, children: label });
+      return jsx(Section, { children: jsx(Row, { children: btn }) });
     };
     // The power LED (docs/power-led.md): the toggle, and the effect with the settings it has, from what q1qamd lists.
     const PRESETS = [['Red', 'ff0000'], ['Orange', 'ff4600'], ['Yellow', 'ffc800'], ['Green', '00ff00'], ['Cyan', '00ffff'],
@@ -137,11 +148,23 @@
         const go = () => { const p = pend.current; pend.current = {}; api('POST', '/led', p).catch(() => {}); };
         if (now) go(); else tm.current = setTimeout(go, 300);
       };
+      // the LED's colour now, 4 times a second while this section is shown; the dot is repainted only when it changes
+      const [dot, setDot] = React.useState('000000');
+      const lastDot = React.useRef('');
+      React.useEffect(() => {
+        const t = setInterval(() => api('GET', '/led/color').then((r) => {
+          if (r.ok && r.j.color !== lastDot.current) { lastDot.current = r.j.color; setDot(r.j.color); }
+        }).catch(() => {}), 250);
+        return () => clearInterval(t);
+      }, []);
       if (!led) return null;
       const fx = led.effects.find((e) => e.name === led.effect) || {};
       const rows = [jsx(Row, { children: jsx(Boundary, { name: 'toggle', children: jsx(Toggle, { label: 'Override Power LED', checked: led.override,
         description: 'Off: the LED shows the battery. On: the effect below.', bottomSeparator: 'none',
         onChange: (v) => send({ override: v ? 1 : 0 }, true) }) }) }, 'ov')];
+      rows.splice(1, 0, jsx(Row, { children: jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' }, children: [
+        jsx('div', { style: { width: '14px', height: '14px', borderRadius: '7px', background: '#' + dot, border: '1px solid #8a8a8a' } }),
+        jsx('div', { style: { fontSize: '13px', opacity: 0.8 }, children: 'Power LED now' })] }) }, 'dot'));
       // choices are Steam's slider with the option names as its value text (its dropdown needs a context of its own)
       const pick = (key, label, opts, cur, onPick) => {
         const i = Math.max(0, opts.findIndex((o) => o.data === cur));
@@ -204,7 +227,11 @@
       let added = false;
       try {
         const tabs = findTabs(ret, 0);
-        if (tabs && !tabs.some((t) => t && t.key === KEY)) { tabs.push(entry); S.arrays.add(tabs); added = true; }
+        if (tabs && !tabs.some((t) => t && t.key === KEY)) {
+          // the title as Steam's own tabs have it (their title component, a localised header): reuse their element's type
+          const own = tabs.find((t) => t && t.key !== KEY && t.title && t.title.props && t.title.props.locId);
+          if (own && !entry.titled) { entry.title = jsx(own.title.type, { locId: 'Oculus Quest' }); entry.titled = true; }
+          tabs.push(entry); S.arrays.add(tabs); added = true; }
         if (!tabs) note('no tab list in the menu');
       } catch (e) { note('tab list:', e.message); }
       // the active tab is read before the list is patched: if ours is the saved one, draw again with it in the list
@@ -283,7 +310,7 @@
       for (const a of S.arrays) { const i = a.findIndex((t) => t && t.key === KEY); if (i >= 0) a.splice(i, 1); }
     };
     const fibers = S.rescan();
-    return 'found QAM: yes, memos ' + memos.length + ', button ' + !!Button + ', led ui ' + haveLed + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
+    return 'found QAM: yes, memos ' + memos.length + ', button ' + !!Button + ', led ui ' + haveLed + ', dialog button ' + !!DialogButton + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
   } catch (e) {
     try { S.deinit && S.deinit(); } catch (e2) { /* nothing */ }
     return 'failed: ' + (e && e.message);

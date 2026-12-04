@@ -102,6 +102,16 @@ def led_effects():
     return _effects
 
 
+def led_color():
+    """The LED's colour now (sysfs, 3 small reads), scaled so its brightest channel is full: the hue, for the panel's dot."""
+    try:
+        v = [int(open("/sys/class/leds/%s/brightness" % c).read()) for c in ("red", "green", "blue")]
+    except (OSError, ValueError):
+        return "000000"
+    m = max(v)
+    return "000000" if m == 0 else "%02x%02x%02x" % tuple(min(255, x * 255 // m) for x in v)
+
+
 def led_state():
     try:
         out = subprocess.run([Q1LED, "get"], capture_output=True, text=True, timeout=5).stdout
@@ -164,6 +174,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self._authed():
             if self.path == "/state":
                 self._send(200, json.dumps(state()).encode())
+            elif self.path == "/led/color":
+                self._send(200, json.dumps({"color": led_color()}).encode())
             elif self.path == "/led":
                 self._send(200, json.dumps(led_state()).encode())
             else:

@@ -250,3 +250,16 @@ quick menu popup, the panel renders, the button writes `/tmp/quest1-hands-reques
   `/usr/local/share/q1qam/icon.png` is missing; mkicon trims the empty margins; the placeholder is an SVG ring in the
   same 30x24 box. Geometry checked in the DOM against the neighbouring tabs: the 24 px band starts at the same y
   (987.3) for tabs 4, 5 and 100 and the box is centred horizontally in the 50 px button.
+
+## 7. Worn feedback, 2026-12-04 (tab now: header, one hands button, LED preview)
+
+- Header: Steam's tabs have a localised title component (`ve({locId})`, the class of "Quick Settings", "Performance"...). Our
+  entry now reuses the type of another tab's `title` element with `locId: "Oculus Quest"` (the text shows as is), so it
+  gets the same wrapper class (`_34nl5...` in this build) as the others (checked in the popup's DOM).
+- Hands: the whole section is gone. The only control is Steam's `DialogButton` (secondary; found as the export of the
+  module whose source has `"DialogButton"`, `"_DialogLayout"`, `"Secondary"`), "Switch to Hand Tracking" /
+  "Switch to Controllers" from `/tmp/quest1-hands-mode`, drawn only when hand tracking is on and `handAutoSwitch` is off.
+- LED: a 14 px dot with the power LED's colour (q1qamd `GET /led/color`: the 3 sysfs brightnesses scaled so the
+  brightest channel is full). Polled at 4 Hz only while the LED section is mounted, state set only when the colour
+  changes, no transition or shadow. The hands state is polled every 2 s while mounted and set only on change.
+- Icon centring, measured with the logo present: tab 100's icon box y=987.34, h=23.996; tab 4's y=987.34, h=23.99.
