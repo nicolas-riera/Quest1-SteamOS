@@ -577,8 +577,8 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
       GPU time, without the time Monado's warp preempts it): vrcompositor 8.4 ms a frame, Monado 2.6, the GPU busy
       78 %; moving the pointer over the dashboard adds Steam's web helper (up to 1.6 ms) and the GPU reaches 96-97 %.
       Skipped live one at a time: the distortion pass 4.1 ms (and Monado's warp 0.8 ms less: it reads a cleared
-      buffer then), the layer's copy 1.05, the dimming sphere behind the dashboard (`distort_panorama_solid_color`,
-      two blended draws an eye) 1.15, the dashboard's meshes 0.2, its quads 0.15; 1.45 left with all of them skipped.
+      buffer then), the layer's copy 1.05, the dashboard's curved panels (144 indices,
+      two blended draws an eye; a snapshot with them skipped shows the panels gone, not a dimming sphere) 1.15, the dashboard's meshes 0.2, its quads 0.15; 1.45 left with all of them skipped.
       The distortion shader's colours in half precision (`mediump`): the pass 4.9 -> 4.0 ms (with Monado's share), the
       GPU 79 -> 71 % busy, the picture the same (snapshot; every 8-bit value comes back exactly, 1/255 at most under
       overlays). Tried and dropped: the blob's tiled rendering for vrcompositor again (RenderMode=Direct off) now that
@@ -863,6 +863,17 @@ vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side
     - Multilink: with the headset on the PC's USB cable (usb0, the development link) vrlink receives the whole stream on
       both links, 141 Mbit/s over USB and 145 over Wi-Fi, ~0.5 core of receive threads and USB interrupt work. Kept:
       the user wants Valve's multilink as it is.
+    - 2026-12-04, worn: Monado's log had the proximity sensor bouncing while the headset sat on the user's head
+      ("headset removed", then "headset worn" 0.3 s later, a few times a minute with the dashboard open), and Monado
+      turned the panels off at once on each: a black flash each time, and late commits as the panels came back. Fix
+      (Monado, `comp_window_mdp.c`): a removal is acted on only once the sensor has stayed uncovered for 1.5 s; a
+      covered reading turns the panels back on at once as before. The shorter ones are logged ("proximity uncovered
+      for N ms while worn: ignored").
+    - Same session: opening Steam's pages in the headset's dashboard froze the whole headset for a moment (the
+      tracking service logged frames arriving late). vrcompositor created 20+ distortion pipelines in a burst and the
+      layer logged "more than 32 distortion pipelines": its tables for the twins without the chroma key and for the
+      insets held 32, so the newer pipelines ran without the insets and with the key's code. The tables now hold 128
+      (the room view's 48 too). Checked: no warning since, stream and dashboard up; Steam's pages opened worn: pending.
 
 ### Decoding: every frame "DecodeSlow" for the PC (2026-11-20)
 

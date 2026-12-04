@@ -374,7 +374,7 @@ static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache
                                          const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc,
                                          VkPipeline *out);
 
-#define QD_ROOM_PIPES 48
+#define QD_ROOM_PIPES 128
 static struct
 {
 	VkPipeline pipe, under;
@@ -580,14 +580,17 @@ struct qd_insets
 	float tile[2][4];  //!< the inset made smaller, in the copy (its uv: u0 v0 u1 v1; qcp_tiles)
 };
 
-//! the distortion pass's pipelines and their twins without the chroma key (qd_plain_note)
-#define QD_PLAIN_PIPES 32
+//! the distortion pass's pipelines and their twins without the chroma key (qd_plain_note). 128: vrcompositor keeps
+//! more than 32 distortion pipelines alive once Steam's VR pages have been opened in the dashboard (2026-12-04, worn:
+//! "more than 32 distortion pipelines" logged as the pages came up, the newer ones then without the insets and
+//! without their twin, the key's code back in the pass)
+#define QD_PLAIN_PIPES 128
 static struct
 {
 	VkPipeline pipe, plain;
 } qd_plain_pipes[QD_PLAIN_PIPES];
 
-#define QD_INSET_PIPES 32
+#define QD_INSET_PIPES 128
 static struct
 {
 	VkPipeline pipe;

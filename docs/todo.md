@@ -14,6 +14,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   Monado 52-65 frames a second instead of 72 while the panels were on (Monado's "frames received"). So the flashes
   are the headset's GPU running out with the Steam page repainting; goal (user): a constant 72 fps while streaming.
   The PC's own black runs are held up to 1 s now (runs over 16 frames showed their end before).
+  2026-12-04: the proximity sensor bouncing worn turned the panels off for a moment (a black flash each time):
+  Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
 - Steam Link VR: still black flashes (fewer), and sometimes a flash brings a trembling that goes away once the
   headset's load drops (seen with desktop mode and Dolphin open). Not reproduced on the table (2026-11-17, panels on,
   stream running, desktop mode plus 500 MB taken, load 19, MemAvailable down to 126 MB): no black picture from the PC,
@@ -189,8 +191,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
     ~2 ms (after a Steam restart, or with Steam's web helper faulting on the GPU); compare live in one session (the
     skip tool) or interleave restarts. 2026-12-04 with the PC's stream: the distortion shader in half precision
     (79 -> 71 % GPU busy, docs/streaming.md item 11); the GPU still reaches ~90 % with the pointer moving over the
-    dashboard (Steam's web helper), and worn the controllers add ~2 ms. Next: the dimming sphere behind the dashboard
-    (1.15 ms: two blended full-screen draws an eye), the controllers' cost worn, the sRGB conversions by the hardware
+    dashboard (Steam's web helper), and worn the controllers add ~2 ms. Next: the dashboard's curved panels
+    (1.15 ms: two blended draws an eye), the controllers' cost worn, the sRGB conversions by the hardware
     (sRGB views: the copy and Monado's buffer).
   - Start of a session: vrcompositor at 22-45 fps for 2-4 s (Monado's re-projection holds the head steady: 0 late),
     ~250 MB swapped (2026-11-16): vrcompositor +232 MB (ION +174, KGSL +58), vrlink's frame buffers, the decoder's
