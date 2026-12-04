@@ -1,0 +1,368 @@
+#!/usr/bin/python3
+# q1qamd: puts our "Oculus Quest" tab in Steam's quick menu (docs/steam-quick-menu.md).
+#  - the injector: follows Steam's CEF debug port (127.0.0.1:8080, Steam's own, on while Steam's
+#    .cef-enable-remote-debugging file exists), finds the Steam UI's JS context (SharedJSContext) and runs inject.js in
+#    it, again after a UI reload or a Steam restart. It never creates or closes a target.
+#  - a small HTTP service on 127.0.0.1 only, that the injected panel talks to: GET /state, POST /hands, GET/POST /led (the power LED). Every request
+#    needs the token, random at each start, which only the injected script (and root/steamos on the headset, in
+#    $RUNTIME_DIRECTORY/token) gets.
+# Runs as user steamos (the request file in /tmp must be owned by steamos: /tmp has protected_regular).
+# Interface with the SteamVR driver (docs/hand-tracking.md): the button writes /tmp/quest1-hands-request ("hands" or
+# "controllers", written under a temporary name then renamed); the driver writes the mode it is in to
+# /tmp/quest1-hands-mode ("off", "controllers" or "hands").
+# Stdlib only. The WebSocket client is written here (the headset has no websocket package); the same idea as
+# tools/headset-dev/cdp2.py.
+import base64, http.server, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CDP = ("127.0.0.1", 8080)
+PORT = int(os.environ.get("Q1QAM_PORT", "8765"))
+ORIGIN = "https://steamloopback.host"
+REQ_FILE, MODE_FILE = "/tmp/quest1-hands-request", "/tmp/quest1-hands-mode"
+SETTINGS = [os.path.expanduser("~/.local/share/Steam/config/steamvr.vrsettings"),
+            "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"]
+RUNDIR = os.environ.get("RUNTIME_DIRECTORY", "/run/q1qam")
+ICON = os.environ.get("Q1QAM_ICON", "/usr/local/share/q1qam/icon.png")
+TOKEN = secrets.token_hex(16)
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+# ---- state the panel shows ----
+_cache = {"mtime": None, "path": None, "data": {}}
+
+
+def settings():
+    for p in SETTINGS:
+        try:
+            m = os.stat(p).st_mtime
+        except OSError:
+            continue
+        if _cache["path"] != p or _cache["mtime"] != m:
+            try:
+                _cache.update(path=p, mtime=m, data=json.load(open(p)).get("driver_quest1", {}))
+            except (OSError, ValueError):
+                _cache.update(path=p, mtime=m, data={})
+        return _cache["data"]
+    return {}
+
+
+def state():
+    s = settings()
+    try:
+        mode = open(MODE_FILE).read().strip()
+    except OSError:
+        mode = "off"
+    if mode not in ("off", "controllers", "hands"):
+        mode = "off"
+    return {"mode": mode, "handTracking": bool(s.get("handTracking", False)) or os.path.exists("/etc/quest1-hands"),
+            "handAutoSwitch": bool(s.get("handAutoSwitch", True))}
+
+
+def request_mode(mode):
+    st = state()
+    if mode not in ("hands", "controllers") or not st["handTracking"] or st["handAutoSwitch"]:
+        return False
+    tmp = "%s.%d.tmp" % (REQ_FILE, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(mode)
+    os.replace(tmp, REQ_FILE)
+    return True
+
+
+# ---- the power LED (src/q1led, docs/power-led.md) ----
+# q1-led get/list need no privilege; changes go through `sudo -n q1-led set` (a sudoers line made by device/holo-qam.sh
+# allows steamos that one command, and nothing else): every value is parsed and re-formatted here first, so only
+# whitelisted keys with plain numbers, names and RRGGBB reach it, as separate arguments (no shell).
+Q1LED = "/usr/local/sbin/q1-led"
+HEX = re.compile(r"^[0-9a-fA-F]{6}$")
+# effects whose speed or floor settings do something (docs/power-led.md); the rest comes from `q1-led list`
+SPEED_NOT = {"battery", "off", "static", "battery_gauge", "load", "temperature"}
+FLOOR_OF = {"breathing", "breathing_spectrum", "blink", "heartbeat"}
+NCOLORS = {"twinkle": 2, "police": 2, "gradient": 3, "jump": 3, "swap": 3, "breathing": 3}
+_effects = []
+
+
+def led_effects():
+    if not _effects:
+        try:
+            out = subprocess.run([Q1LED, "list"], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return _effects
+        for line in out.splitlines():
+            parts = line.split(None, 1)
+            if not parts:
+                continue
+            name, desc = parts[0], parts[1] if len(parts) > 1 else ""
+            n = NCOLORS.get(name, 1 if "(color" in desc else 0)
+            _effects.append({"name": name, "desc": desc, "colors": n, "speed": name not in SPEED_NOT, "floor": name in FLOOR_OF,
+                             "source": "source=" in desc})
+    return _effects
+
+
+def led_state():
+    try:
+        out = subprocess.run([Q1LED, "get"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {"err": True}
+    kv = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+    return {"override": kv.get("override") == "1", "effect": kv.get("effect", "battery"), "speed": float(kv.get("speed", 1)),
+            "brightness": float(kv.get("brightness", 0.2745)), "floor": float(kv.get("floor", 0)), "source": kv.get("source", "gpu"),
+            "colors": [c for c in kv.get("colors", "").split(",") if c], "effects": led_effects()}
+
+
+def led_set(req):
+    args = []
+    for k, v in req.items():
+        if k == "override" and v in (0, 1, True, False):
+            args.append("override=%d" % int(v))
+        elif k == "effect" and isinstance(v, str) and v in [e["name"] for e in led_effects()]:
+            args.append("effect=" + v)
+        elif k in ("speed", "brightness", "floor") and isinstance(v, (int, float)) and not isinstance(v, bool):
+            lo, hi = (0.05, 20) if k == "speed" else (0, 1)
+            args.append("%s=%.4g" % (k, min(max(float(v), lo), hi)))
+        elif k == "source" and v in ("gpu", "cpu"):
+            args.append("source=" + v)
+        elif k == "colors" and isinstance(v, list) and 1 <= len(v) <= 8 and all(isinstance(c, str) and HEX.match(c) for c in v):
+            args.append("colors=" + ",".join(c.lower() for c in v))
+        else:
+            return False
+    if not args:
+        return False
+    try:
+        return subprocess.run(["sudo", "-n", Q1LED, "set"] + args, capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body=b"", ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Access-Control-Allow-Origin", ORIGIN)
+        self.send_header("Access-Control-Allow-Headers", "X-Q1QAM-Auth, Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self._send(204)
+
+    def _authed(self):
+        if self.headers.get("X-Q1QAM-Auth") == TOKEN and self.headers.get("Origin", ORIGIN) == ORIGIN:
+            return True
+        self._send(403, b'{"error":"auth"}')
+        return False
+
+    def do_GET(self):
+        if self._authed():
+            if self.path == "/state":
+                self._send(200, json.dumps(state()).encode())
+            elif self.path == "/led":
+                self._send(200, json.dumps(led_state()).encode())
+            else:
+                self._send(404, b"{}")
+
+    def do_POST(self):
+        if not self._authed():
+            return
+        if self.path not in ("/hands", "/led"):
+            return self._send(404, b"{}")
+        try:
+            n = min(int(self.headers.get("Content-Length", "0")), 1024)
+            body = json.loads(self.rfile.read(n))
+            if self.path == "/led":
+                return self._send(200, json.dumps({"ok": led_set(body) if isinstance(body, dict) else False}).encode())
+            mode = body.get("mode")
+        except (ValueError, AttributeError):
+            return self._send(400, b"{}")
+        ok = request_mode(mode)
+        self._send(200 if ok else 409, json.dumps({"ok": ok}).encode())
+
+
+def serve():
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log("http on 127.0.0.1:%d" % PORT)
+
+
+# ---- the injector ----
+class WS:
+    def __init__(self, url):
+        self.s = socket.create_connection(CDP, timeout=5)
+        key = base64.b64encode(os.urandom(16)).decode()
+        path = url.split(":%d" % CDP[1], 1)[1]
+        self.s.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, CDP[1], key)).encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            c = self.s.recv(4096)
+            if not c:
+                raise EOFError
+            self.buf += c
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise OSError("websocket refused")
+        self.id = 0
+
+    def _n(self, n):
+        while len(self.buf) < n:
+            c = self.s.recv(1 << 20)
+            if not c:
+                raise EOFError
+            self.buf += c
+        r, self.buf = self.buf[:n], self.buf[n:]
+        return r
+
+    def _frame(self, op, d):
+        m = os.urandom(4)
+        n = len(d)
+        h = bytes([0x80 | op])
+        h += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 \
+            else bytes([0x80 | 127]) + struct.pack(">Q", n)
+        self.s.sendall(h + m + bytes(b ^ m[i % 4] for i, b in enumerate(d)))
+
+    def recv(self):
+        """The next JSON message (None on a timeout)."""
+        data = b""
+        while True:
+            try:
+                b0, b1 = self._n(2)
+            except socket.timeout:
+                if data:
+                    continue
+                return None
+            n = b1 & 0x7f
+            if n == 126:
+                n = struct.unpack(">H", self._n(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._n(8))[0]
+            p = self._n(n)
+            op = b0 & 15
+            if op == 8:
+                raise EOFError
+            if op == 9:
+                self._frame(10, p)
+                continue
+            if op == 10:
+                continue
+            data += p
+            if b0 & 0x80:
+                return json.loads(data)
+
+    def call(self, method, params=None, wait=15):
+        self.id += 1
+        self._frame(1, json.dumps({"id": self.id, "method": method, "params": params or {}}).encode())
+        end = time.time() + wait
+        while time.time() < end:
+            r = self.recv()
+            if r and r.get("id") == self.id:
+                return r
+            if r and "method" in r:
+                self.events.append(r)
+        raise TimeoutError(method)
+
+    events = []
+
+
+def icon_uri():
+    """The tab's icon as a data URI. The file is made by mkicon.py at install; if it is not there (or the install
+    came without it), make it now into the runtime directory, so the tab never shows a placeholder."""
+    for path in (ICON, os.path.join(RUNDIR, "icon.png")):
+        try:
+            return "data:image/png;base64," + base64.b64encode(open(path, "rb").read()).decode()
+        except OSError:
+            pass
+    try:
+        subprocess.run([sys.executable, os.path.join(HERE, "mkicon.py"), "/opt/steamvr", os.path.join(RUNDIR, "icon.png"),
+                        os.path.join(HERE, "mkrendermodel.py")], capture_output=True, timeout=60)
+        return "data:image/png;base64," + base64.b64encode(open(os.path.join(RUNDIR, "icon.png"), "rb").read()).decode()
+    except (OSError, subprocess.SubprocessError):
+        log("no icon")
+        return ""
+
+
+def script():
+    cfg = json.dumps({"port": PORT, "token": TOKEN, "icon": icon_uri()})
+    return "window.__q1qamConfig=%s;\n%s" % (cfg, open(os.path.join(HERE, "inject.js")).read())
+
+
+def evaluate(ws, expr):
+    r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True, "userGesture": True})
+    res = r.get("result", {})
+    if "exceptionDetails" in res:
+        raise RuntimeError(json.dumps(res["exceptionDetails"])[:300])
+    return res.get("result", {}).get("value")
+
+
+def target():
+    pages = json.load(urllib.request.urlopen("http://%s:%d/json" % CDP, timeout=5))
+    for p in pages:
+        if p.get("title") in ("SharedJSContext", "Steam Shared Context presented by Valve(TM)", "Steam", "SP") \
+                and "https://steamloopback.host/" in p.get("url", ""):
+            return p
+    return None
+
+
+def inject_loop():
+    last = None
+    while True:
+        try:
+            t = target()
+            if not t:
+                time.sleep(5)
+                continue
+            ws = WS(t["webSocketDebuggerUrl"])
+            ws.s.settimeout(5)
+            ws.call("Page.enable")
+            log("connected to", t["title"])
+            checked = 0
+            while True:
+                # a UI reload loses window.__q1qam: check on each domContentEventFired and every 10 s (when it is there, rescan() swaps
+                # the quick menu button's component again if SteamVR restarted and mounted a new one)
+                reload = any(e["method"] in ("Page.domContentEventFired", "Page.frameNavigated") for e in ws.events)
+                ws.events = []
+                if reload or time.time() - checked > 10:
+                    checked = time.time()
+                    # (the token is also checked: a restarted q1qamd has a new one)
+                    if not evaluate(ws, "window.__q1qam&&window.__q1qam.rescan&&window.__q1qamConfig&&window.__q1qamConfig.token==='%s'"
+                                        "?(window.__q1qam.rescan(),1):0" % TOKEN):
+                        out = evaluate(ws, script())
+                        if not str(out).startswith("found QAM: yes"):
+                            checked = time.time() + 50  # a Steam update moved something: do not scan 16 MB every 10 s
+                        if out != last:
+                            log("injected:", out)
+                            last = out
+                    time.sleep(1 if reload else 0)
+                r = ws.recv()
+                if r and "method" in r:
+                    ws.events.append(r)
+        except (OSError, EOFError, TimeoutError, ValueError, RuntimeError) as e:
+            log("injector:", type(e).__name__, str(e)[:200])
+            time.sleep(5)
+
+
+def main():
+    try:
+        os.makedirs(RUNDIR, exist_ok=True)
+        with open(os.path.join(RUNDIR, "token"), "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(TOKEN)
+    except OSError as e:
+        log("no token file:", e)
+    serve()
+    inject_loop()
+
+
+if __name__ == "__main__":
+    if "--print-script" in sys.argv:
+        print(script())
+    else:
+        main()

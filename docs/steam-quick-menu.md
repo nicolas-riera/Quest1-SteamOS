@@ -212,3 +212,41 @@ keep the panel small, no animation, no polling faster than 1 Hz and only while o
 
 If step 1 shows the QAM is not reachable in VR (for example, the VR menu is built from a different bundle), the fallback is
 our own SteamVR overlay with a UI of ours (the `q1perfhud` / `q1marker` pattern), without Steam's look.
+
+## 5. First tab built, 2026-12-04 (src/q1qam, device/holo-qam.sh)
+
+An "Oculus Quest" tab (Oculus logo icon; panel: one button "Hand tracking" / "Controllers" and a "Now: ..." line) is
+injected by `q1qamd` (Python, user steamos, unit `q1-qam.service`) running `inject.js` in SharedJSContext. Tested on the
+headset by hand (daemon started by hand, unit not enabled): the tab `quickaccess_tab_100` is in the DOM of the VR
+quick menu popup, the panel renders, the button writes `/tmp/quest1-hands-request`, the "Now:" line follows
+`/tmp/quest1-hands-mode`. What the probe found, which differs from section 3:
+- [H] In VR the menu is not rendered by the two memos (`QuickAccessMenuBrowserView/Embedded`). It is
+  `jsx(<module>.DT, {vr:true, active:true, visible:true, showHeaderAndFooter:false})`, the `popupContents` of the
+  dashboard bar's quick menu button (a function local to the bar's module, strings `VRDashboard_QuickAccessMenu` and
+  `popupContents`); `DT` is `Ye`, exported by a read-only webpack getter, so it cannot be replaced there. The popup's
+  contents (and so `Ye`) exist only while the popup is open (it lives in the `barpopup` overlay's document).
+  `MenuStore.OpenQuickAccessMenu` does nothing in VR (`OpenSideMenu` returns at once when `IsAnyVRWindow()`).
+- Route used: swap `fiber.type` of the button (found by those two strings, on the React root of SharedJSContext,
+  both alternates) for a wrapper that retypes the `Ye` element it returns to our `Q1QAMMenu`, which calls `Ye` and
+  pushes the tab (key 100, `vrLocation:"quick-access-menu"`) into the `tabs` prop of the tree it returns. Works with
+  no debugger scope. A re-scan every 10 s (q1qamd) catches a button mounted later (SteamVR restarted); a restarted
+  q1qamd has a new token, which the check notices and re-injects.
+- Steam's own components are found by how the built-in tabs use them (regexes on the module's source: Focusable
+  `id:"QuickAccess-Menu"`, section/row `title:..,children:[..]`, button row `bottomSeparator` of "SIDELOADED STEAM"),
+  module ids read from the `var X=t(id)` of that source.
+- Icon: tab icons are 24 px boxes with 12 px vertical margins in a 48 px button; ours had no margin and sat at the top
+  (user-reported). Fixed with `height:24px; margin:12px 10px`, checked by `getBoundingClientRect` (same y as the others).
+- Worn check still needed: laser-pointer click on the tab and the button, the look of the panel.
+
+## 6. Power LED section, tab icon fix (2026-12-04)
+
+- The tab has a second section, "Override Power LED" (docs/power-led.md): a Steam toggle, and when on the effect, colours,
+  speed, dimmest level, brightness, load source. Steam's dropdown (`rgOptions`/`onValueSelected`, module of the downloads
+  page) throws `Cannot read properties of null (reading 'styles')` outside its own page, so the choices are Steam's
+  slider (the Perf tab's frame-rate one, found by that string) with `renderValue` showing the option name. The toggle
+  is found like the Settings tab's airplane-mode one. Each control sits in its own error boundary.
+- Icon: a worn test showed the text "Q1" (the placeholder used when the daemon has no icon) and it was not centred.
+  Now q1qamd makes the icon itself into its runtime directory (mkicon.py, from the user's SteamVR files) when
+  `/usr/local/share/q1qam/icon.png` is missing; mkicon trims the empty margins; the placeholder is an SVG ring in the
+  same 30x24 box. Geometry checked in the DOM against the neighbouring tabs: the 24 px band starts at the same y
+  (987.3) for tabs 4, 5 and 100 and the box is centred horizontally in the 50 px button.
