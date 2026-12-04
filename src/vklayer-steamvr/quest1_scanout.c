@@ -262,7 +262,6 @@ static typeof(qs_cbst[0]) *qs_cbst_get(VkCommandBuffer cb, bool add)
 static bool qmc_want(struct qd_swapchain *sc);
 static void qmc_cb_begin(VkCommandBuffer cb);
 static void qmc_capture(VkCommandBuffer cb);
-static void qmc_drawn(VkCommandBuffer cb, const float *rect);
 static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_stream *out);
 
 //! vkBeginCommandBuffer (quest1_compat.c): a new recording.

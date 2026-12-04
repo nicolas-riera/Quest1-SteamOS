@@ -87,10 +87,6 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			sb = *bi;
 			sb.framebuffer = stw;
 			bi = &sb;
-			// (a clear to anything but transparent counts as a draw over the whole eye: quest1_compose.c)
-			const VkClearColorValue *cc = bi->clearValueCount ? &bi->pClearValues[0].color : NULL;
-			if (cc && (cc->uint32[0] | cc->uint32[1] | cc->uint32[2] | cc->uint32[3]))
-				qmc_drawn(cb, NULL);
 		} else if (e && e->redirect) { // (cannot happen once the first pass of the eye had its twin)
 			pthread_mutex_lock(&qs_cbst_lock);
 			e->redirect = false;
@@ -271,7 +267,6 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	QS_TRACE_NEXT(PFN_vkCmdDraw, "vkCmdDraw")
 	if (qs_skipping(cb))
 		return;
-	qmc_drawn(cb, NULL);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
@@ -287,10 +282,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
-	float drawn[4];
-	bool hud = qh_before_draw(cb, n, drawn);
-	if (!hud)
-		qmc_drawn(cb, drawn); // (where the eye pass drew, quest1_compose.c)
+	bool hud = qh_before_draw(cb, n);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u\n", (void *)cb, n, ic, fi);
@@ -440,10 +432,8 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdClearAttachments(VkCommandBuffer cb, uin
                                                         uint32_t nr, const VkClearRect *r)
 {
 	QS_TRACE_NEXT(PFN_vkCmdClearAttachments, "vkCmdClearAttachments")
-	if (qs_skipping(cb))
-		return;
-	qmc_drawn(cb, NULL);
-	next(cb, n, a, nr, r);
+	if (!qs_skipping(cb))
+		next(cb, n, a, nr, r);
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdNextSubpass(VkCommandBuffer cb, VkSubpassContents c)

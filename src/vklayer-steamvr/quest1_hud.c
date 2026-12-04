@@ -110,13 +110,11 @@ static bool qh_same(const float *a, const float *b)
 	return true;
 }
 
-//! Whether the quad about to be drawn by cb in `eye` is head-locked (consumes the noted uniforms). `rect` gets the part
-//! of the eye's buffer it covers (u0, v0, u1, v1; the quad's corners at +-0.5 of its model, as SteamVR's overlays are
-//! drawn), for Monado to blend only there, and the whole buffer when the draw is no overlay's quad.
+//! Whether the quad about to be drawn by cb in `eye` is head-locked (consumes the noted uniforms). If so, `rect` gets
+//! the part of the eye's buffer it covers (u0, v0, u1, v1; the quad's corners at +-0.5 of its model, as SteamVR's
+//! overlays are drawn), for Monado to blend only there.
 static bool qh_classify(VkCommandBuffer cb, int eye, float rect[4])
 {
-	rect[0] = rect[1] = 0;
-	rect[2] = rect[3] = 1;
 	float u[48];
 	bool have = false;
 	pthread_mutex_lock(&qh_lock);
@@ -151,6 +149,8 @@ static bool qh_classify(VkCommandBuffer cb, int eye, float rect[4])
 	if (qh_eyes[eye].ncur < QH_QUADS)
 		qh_eyes[eye].cur[qh_eyes[eye].ncur++] = q;
 	pthread_mutex_unlock(&qh_lock);
+	if (!q.head)
+		return false;
 	// the corners in the eye's buffer: projection * eye; the viewport is flipped (row 0 at the top of the view)
 	const float *P = u + 32;
 	rect[0] = rect[1] = 1e9f;
@@ -165,7 +165,7 @@ static bool qh_classify(VkCommandBuffer cb, int eye, float rect[4])
 		if (clip[3] < 1e-3f) { // a corner behind the eye: the whole buffer
 			rect[0] = rect[1] = 0;
 			rect[2] = rect[3] = 1;
-			return q.head;
+			return true;
 		}
 		float x = 0.5f + 0.5f * clip[0] / clip[3], y = 0.5f - 0.5f * clip[1] / clip[3];
 		rect[0] = fminf(rect[0], x);
@@ -173,7 +173,7 @@ static bool qh_classify(VkCommandBuffer cb, int eye, float rect[4])
 		rect[2] = fmaxf(rect[2], x);
 		rect[3] = fmaxf(rect[3], y);
 	}
-	return q.head;
+	return true;
 }
 
 //! The buffers, made once (any thread: Vulkan objects of the device). False if they cannot be.
@@ -253,11 +253,8 @@ static VkRenderPass qh_load_rp(VkRenderPass rp)
 
 //! Before a draw (indexed, n indices): when it is a head-locked quad of an eye rendered into Monado's buffers, the
 //! eye's render pass is ended and one into the eye's buffer of head-locked overlays begun (qh_after_draw goes back).
-//! Otherwise `drawn` gets the part of the eye's buffer the draw may cover (quest1_compose.c), the whole if unknown.
-static bool qh_before_draw(VkCommandBuffer cb, uint32_t n, float drawn[4])
+static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 {
-	drawn[0] = drawn[1] = 0;
-	drawn[2] = drawn[3] = 1;
 	if (!qs_scene_w || n != 6 || qh_off())
 		return false;
 	pthread_mutex_lock(&qs_cbst_lock);
@@ -270,11 +267,7 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n, float drawn[4])
 	bool cleared = run && e->hud_cleared;
 	pthread_mutex_unlock(&qs_cbst_lock);
 	float rect[4];
-	if (!run || eye < 0 || eye > 1)
-		return false;
-	bool head = qh_classify(cb, eye, rect);
-	memcpy(drawn, rect, sizeof(rect));
-	if (!head)
+	if (!run || eye < 0 || eye > 1 || !qh_classify(cb, eye, rect))
 		return false;
 	pthread_mutex_lock(&qs_twin_lock);
 	struct qd_swapchain *sc = qs_direct_scs[0];

@@ -2114,8 +2114,6 @@ struct warp_compose_push
 	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
 	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
 	float post[4];  //!< after the encoding; w: the floor
-	float sys[4];   //!< where the frame's buffer may hold something (q1d_stream_half's sys)
-	float hudr[4];  //!< where the head-locked overlays are in theirs, with Q1D_STREAM_MARGIN
 };
 
 //! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
@@ -2838,15 +2836,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
 			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
 			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
-			    .hudr = {2, 2, -1, -1},
 			};
-			memcpy(pc.sys, sh->sys, sizeof(pc.sys));
-			if (hud_h) {
-				const float *hr = D->latest_frame.hud_rect[h];
-				for (int k = 0; k < 4; k++) {
-					pc.hudr[k] = hr[k] + (k < 2 ? -Q1D_STREAM_MARGIN : Q1D_STREAM_MARGIN);
-				}
-			}
 			memcpy(pc.inside, sh->inside, sizeof(pc.inside));
 			memcpy(pc.place, sh->place, sizeof(pc.place));
 			memcpy(pc.tile, sh->tile, sizeof(pc.tile));

@@ -83,9 +83,6 @@ struct q1d_msg
 			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
 			float tile[4];   //!< the inset, made smaller, in the buffer
-			//! where the frame's buffer may hold something, with Q1D_STREAM_MARGIN: u0, v0, u1, v1 (u1 < u0: it is
-			//! transparent all over); elsewhere the warp does not read it
-			float sys[4];
 		} half[2];
 	} stream;
 };
@@ -95,6 +92,3 @@ struct q1d_msg
 //! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 #define Q1D_STREAM_HALF 4
 #define Q1D_STREAM_BUFS 4
-//! The margin around the rectangles of q1d_stream_half's sys and Monado's head-locked overlays, in 0..1 of the buffer
-//! (3 texels of 1664): a bilinear tap reaches half a texel around what was drawn.
-#define Q1D_STREAM_MARGIN 0.002f

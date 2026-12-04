@@ -82,7 +82,6 @@ static struct
 		uint64_t mem;
 		const uint8_t *p;
 	} map[8];
-	float drawn[QD_MAX_IMAGES][2][4]; //!< per image and eye, where its eye passes drew (u0 v0 u1 v1; u1 < u0: nowhere)
 	float last_frame[2][76]; //!< the last frame uniforms seen, for a draw whose copy is not known
 	bool have_last[2];
 	unsigned frames, nopic, made_log;
@@ -197,33 +196,6 @@ static void qmc_reserved(int idx)
 	pthread_mutex_lock(&qmc.lock);
 	qmc.img_buf[idx] = -1;
 	qmc.params[idx].buf = -1;
-	for (int e = 0; e < 2; e++) {
-		qmc.drawn[idx][e][0] = qmc.drawn[idx][e][1] = 2;
-		qmc.drawn[idx][e][2] = qmc.drawn[idx][e][3] = -1;
-	}
-	pthread_mutex_unlock(&qmc.lock);
-}
-
-//! A draw (or a clear) in an eye's pass: in a composited frame, where it may land in the eye's buffer is added to the
-//! frame's (rect: u0 v0 u1 v1, NULL: anywhere). Monado reads the buffer only near there: elsewhere it is transparent.
-static void qmc_drawn(VkCommandBuffer cb, const float *rect)
-{
-	pthread_mutex_lock(&qs_cbst_lock);
-	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	bool in = e && e->compose && e->in_run && e->redirect;
-	int idx = in ? e->idx : -1, eye = in ? e->eye : -1;
-	pthread_mutex_unlock(&qs_cbst_lock);
-	if (idx < 0 || idx >= QD_MAX_IMAGES || eye < 0 || eye > 1)
-		return;
-	static const float all[4] = {0, 0, 1, 1};
-	if (!rect)
-		rect = all;
-	pthread_mutex_lock(&qmc.lock);
-	float *d = qmc.drawn[idx][eye];
-	d[0] = fminf(d[0], rect[0]);
-	d[1] = fminf(d[1], rect[1]);
-	d[2] = fmaxf(d[2], rect[2]);
-	d[3] = fmaxf(d[3], rect[3]);
 	pthread_mutex_unlock(&qmc.lock);
 }
 
@@ -596,19 +568,8 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 			qmc.sent += ok;
 		}
 		qmc.sent_sock = sc->mon_sock + 1;
-		if (ok) {
+		if (ok)
 			*out = qmc.params[idx];
-			// with a margin: bilinear taps reach half a texel around what was drawn
-			for (int e = 0; e < 2; e++) {
-				const float *d = qmc.drawn[idx][e];
-				float *o = out->half[e].sys;
-				bool any = d[2] >= d[0];
-				o[0] = any ? d[0] - Q1D_STREAM_MARGIN : 2;
-				o[1] = any ? d[1] - Q1D_STREAM_MARGIN : 2;
-				o[2] = any ? d[2] + Q1D_STREAM_MARGIN : -1;
-				o[3] = any ? d[3] + Q1D_STREAM_MARGIN : -1;
-			}
-		}
 	}
 	pthread_mutex_unlock(&qmc.lock);
 }
