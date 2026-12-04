@@ -219,6 +219,52 @@ enum Comp
 	C_COUNT
 };
 
+// The poses a Touch controller's render model defines relative to /pose/raw (SteamVR's oculus_quest_controller_left
+// .json; the right model mirrors x), given by the driver as pose components (IVRDriverInput_004) so that while a
+// tracked hand is the device the pointer can leave the controller's frame (2026-12-04, docs/hand-tracking.md 13).
+enum PoseComp
+{
+	PC_TIP,       //!< the dashboard's laser (quest1_touch_vrcompositor_bindings.json)
+	PC_AIM,       //!< OpenXR's aim pose
+	PC_XGRIP,     //!< OpenXR's grip pose
+	PC_HANDGRIP,
+	PC_COUNT
+};
+const char *const kPoseCompPath[PC_COUNT] = {"/pose/tip", "/pose/openxr_aim", "/pose/openxr_grip", "/pose/handgrip"};
+
+//! the render model's pose of component c, left controller (the right one mirrors x)
+Xform ModelPose(int c, bool left)
+{
+	static const struct
+	{
+		double rotX;
+		Vec t;
+	} k[PC_COUNT] = {{-39.4, {0.00629, -0.02522, 0.03469}},
+	                 {-39.4, {0.007, -0.03894766, 0.00949694}},
+	                 {20.6, {0.007, -0.00182941, 0.1019482}},
+	                 {5.037, {0.0, 0.003, 0.097}}};
+	return {RotX(k[c].rotX), {left ? k[c].t.x : -k[c].t.x, k[c].t.y, k[c].t.z}};
+}
+
+HmdMatrix34_t ToMatrix(const Xform &x)
+{
+	const Quat &q = x.r;
+	HmdMatrix34_t m;
+	m.m[0][0] = (float)(1 - 2 * (q.y * q.y + q.z * q.z));
+	m.m[0][1] = (float)(2 * (q.x * q.y - q.z * q.w));
+	m.m[0][2] = (float)(2 * (q.x * q.z + q.y * q.w));
+	m.m[1][0] = (float)(2 * (q.x * q.y + q.z * q.w));
+	m.m[1][1] = (float)(1 - 2 * (q.x * q.x + q.z * q.z));
+	m.m[1][2] = (float)(2 * (q.y * q.z - q.x * q.w));
+	m.m[2][0] = (float)(2 * (q.x * q.z - q.y * q.w));
+	m.m[2][1] = (float)(2 * (q.y * q.z + q.x * q.w));
+	m.m[2][2] = (float)(1 - 2 * (q.x * q.x + q.y * q.y));
+	m.m[0][3] = (float)x.t.x;
+	m.m[1][3] = (float)x.t.y;
+	m.m[2][3] = (float)x.t.z;
+	return m;
+}
+
 // --- the SteamVR device ---------------------------------------------------------------------------------
 
 class TouchController : public ITrackedDeviceServerDriver
@@ -314,9 +360,17 @@ public:
 				CLog("quest1: %s hand skeleton resources not found, no skeleton\n", left ? "left" : "right");
 			}
 		}
+		for (int c = 0; c < PC_COUNT; c++) {
+			EVRInputError e = in->CreatePoseComponent(container, kPoseCompPath[c], &poseComp[c]);
+			if (e != VRInputError_None) {
+				CLog("quest1: %s pose component %s failed (%d)\n", left ? "left" : "right", kPoseCompPath[c], (int)e);
+				poseComp[c] = k_ulInvalidInputComponentHandle;
+			}
+		}
 		for (float &v : last)
 			v = NAN; // send everything once
 		activated = true;
+		ControllerPointer();
 		Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, container); // battery.cpp, via Monado
 		CLog("quest1: %s Touch controller activated (device %u)\n", left ? "left" : "right", id);
 		return VRInitError_None;
@@ -363,6 +417,30 @@ public:
 		VRDriverInput()->UpdateSkeletonComponent(skel, VRSkeletalMotionRange_WithController, bones, q1hands::kBones);
 		VRDriverInput()->UpdateSkeletonComponent(skel, VRSkeletalMotionRange_WithoutController, bones, q1hands::kBones);
 	}
+	//! Update thread: the pointer (tip and OpenXR's aim) at `inRaw`, relative to /pose/raw, while a tracked hand is
+	//! the device. The grip poses stay the render model's: the raw pose is then a controller held by the hand.
+	void HandPointer(const Xform &inRaw)
+	{
+		if (!activated)
+			return;
+		HmdMatrix34_t m = ToMatrix(inRaw);
+		for (int c : {PC_TIP, PC_AIM})
+			if (poseComp[c] != k_ulInvalidInputComponentHandle)
+				VRDriverInput()->UpdatePoseComponent(poseComp[c], &m, 0);
+		pointerOnHand = true;
+	}
+	//! Update thread: every pose component back to the controller's own (its render model's)
+	void ControllerPointer()
+	{
+		if (!activated)
+			return;
+		for (int c = 0; c < PC_COUNT; c++)
+			if (poseComp[c] != k_ulInvalidInputComponentHandle) {
+				HmdMatrix34_t m = ToMatrix(ModelPose(c, left));
+				VRDriverInput()->UpdatePoseComponent(poseComp[c], &m, 0);
+			}
+		pointerOnHand = false;
+	}
 	//! The render model: the controller's, or none while the tracked hand is the device (the hand has none)
 	void SetHandModel(bool handOnly)
 	{
@@ -390,6 +468,9 @@ public:
 	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 	VRInputComponentHandle_t skel = k_ulInvalidInputComponentHandle;
+	VRInputComponentHandle_t poseComp[PC_COUNT] = {k_ulInvalidInputComponentHandle, k_ulInvalidInputComponentHandle,
+	                                               k_ulInvalidInputComponentHandle, k_ulInvalidInputComponentHandle};
+	bool pointerOnHand = false; //!< update thread: tip and aim follow the tracked hand's pointer
 	std::string modelName;
 	bool handModel = false;
 
@@ -469,6 +550,9 @@ struct Hand
 	double lastHandT = 0;
 	Vec handVel;
 	bool haveHandVel = false;
+	Quat lastHandRot;  //!< the wrist's rotation at lastHandT (world)
+	Vec handAngVel;    //!< world, rad/s
+	Xform handDfh;     //!< the raw pose (a controller held by the hand) in the wrist's frame, per hand sample
 	int64_t lastSampleNs = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};
@@ -906,17 +990,69 @@ static void PublishWant(bool hands)
 }
 
 //! driver_quest1/handTracking (VR settings, "Oculus Quest"): the hands / controllers switch is on
-static bool HandsSetting(double now)
+static bool HandsSetting(double now, bool *autoSwitch = nullptr)
 {
 	static double readAt = -10;
-	static bool on = false;
+	static bool on = false, autoOn = true;
 	if (now - readAt > 1.0) {
 		readAt = now;
 		EVRSettingsError err = VRSettingsError_None;
 		bool v = VRSettings() ? VRSettings()->GetBool("driver_quest1", "handTracking", &err) : false;
 		on = err == VRSettingsError_None && v;
+		// driver_quest1/handAutoSwitch (2026-12-04, user): off, only the quick menu's button switches to the hands
+		err = VRSettingsError_None;
+		v = VRSettings() ? VRSettings()->GetBool("driver_quest1", "handAutoSwitch", &err) : true;
+		autoOn = err != VRSettingsError_None || v;
 	}
+	if (autoSwitch)
+		*autoSwitch = autoOn;
 	return on;
+}
+
+//! The quick menu's "Hand tracking" / "Controllers" button (src/q1qam, as steamos): /tmp/quest1-hands-request holds
+//! "hands" or "controllers"; a new write (mtime) is a new request. 0 none, 1 hands, 2 controllers.
+static int HandsRequest(double now)
+{
+	static double readAt = -10;
+	static bool init = false;
+	static struct timespec seen;
+	if (now - readAt < 0.2)
+		return 0;
+	readAt = now;
+	struct stat st;
+	if (stat("/tmp/quest1-hands-request", &st) != 0)
+		return 0;
+	bool fresh = st.st_mtim.tv_sec != seen.tv_sec || st.st_mtim.tv_nsec != seen.tv_nsec;
+	seen = st.st_mtim;
+	if (!init) { // a request older than this SteamVR is not one
+		init = true;
+		return 0;
+	}
+	if (!fresh)
+		return 0;
+	char w[16] = {0};
+	FILE *f = fopen("/tmp/quest1-hands-request", "r");
+	if (!f)
+		return 0;
+	if (!fgets(w, sizeof(w), f))
+		w[0] = 0;
+	fclose(f);
+	return !strncmp(w, "hands", 5) ? 1 : !strncmp(w, "controllers", 11) ? 2 : 0;
+}
+
+//! /tmp/quest1-hands-mode for the quick menu: "off", "controllers" or "hands", written when it changes
+static void PublishMode(const char *mode)
+{
+	static const char *last = nullptr;
+	if (last == mode)
+		return;
+	last = mode;
+	FILE *f = fopen("/tmp/quest1-hands-mode.tmp", "w");
+	if (!f)
+		return;
+	fprintf(f, "%s\n", mode);
+	fclose(f);
+	rename("/tmp/quest1-hands-mode.tmp", "/tmp/quest1-hands-mode");
 }
 
 /*
@@ -943,12 +1079,62 @@ constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s)
 
 void State::UpdateMode(double now)
 {
-	if (!HandsSetting(now)) {
+	bool autoSwitch = true;
+	if (!HandsSetting(now, &autoSwitch)) {
 		if (wantHands) {
 			wantHands = false;
 			CLog("quest1: hands: setting off, controllers\n");
 		}
 		PublishWant(false);
+		PublishMode("off");
+		return;
+	}
+	const int request = HandsRequest(now);
+	auto toHands = [&](const char *why) {
+		wantHands = true;
+		wantChangedAt = now;
+		for (Hand &c : hands) {
+			c.restPos = c.lastCtrlPos;
+			c.haveRest = c.haveCtrlPos;
+			c.everActive = false;
+			c.moveTicks = 0;
+			c.eventsBaseSet = false;
+		}
+		CLog("quest1: hands: %s (left %s, right %s): hands\n", why, hands[0].ctrlAwake ? "awake" : "asleep",
+		     hands[1].ctrlAwake ? "awake" : "asleep");
+	};
+	auto toControllers = [&](int h, const char *why) {
+		wantHands = false;
+		wantChangedAt = now;
+		CLog("quest1: hands: %s%s: controllers\n", h < 0 ? "" : h ? "right controller " : "left controller ", why);
+		// a try in which no hand became a device: none again before a controller moves (user, 2026-12-02: a
+		// controller held still went back and forth every second)
+		if (autoSwitch && !hands[0].everActive && !hands[1].everActive) {
+			handsArmed = false;
+			CLog("quest1: hands: no hand was taken: waiting for a controller to move before trying again\n");
+		}
+		for (Hand &x : hands) {
+			x.handActive = false;
+			x.quietSince = 0;
+			x.seenTracked = false; // shown once the cameras track it again
+		}
+	};
+	if (!autoSwitch) {
+		// manual (2026-12-04, user): the quick menu's button switches either way; a press or a touch on a controller
+		// also brings the controllers back (motion does not: a controller knocked on the table must not)
+		if (!wantHands && request == 1) {
+			toHands("asked from the quick menu");
+		} else if (wantHands && request == 2) {
+			toControllers(-1, "asked from the quick menu");
+		} else if (wantHands) {
+			for (int h = 0; h < 2; h++)
+				if (hands[h].touched) {
+					toControllers(h, hands[h].touchedWhat);
+					break;
+				}
+		}
+		PublishWant(wantHands);
+		PublishMode(wantHands ? "hands" : "controllers");
 		return;
 	}
 	if (!wantHands) {
@@ -978,44 +1164,20 @@ void State::UpdateMode(double now)
 			     hands[0].touchedWhat, hands[1].ctrlAwake ? "awake" : "asleep", hands[1].angSpeed,
 			     hands[1].touched ? ", touched: " : "", hands[1].touchedWhat);
 		}
-		if (quiet && now - wantChangedAt > 1.0) {
-			wantHands = true;
-			wantChangedAt = now;
-			for (Hand &c : hands) {
-				c.restPos = c.lastCtrlPos;
-				c.haveRest = c.haveCtrlPos;
-				c.everActive = false;
-				c.moveTicks = 0;
-				c.eventsBaseSet = false;
-			}
-			CLog("quest1: hands: controllers put down (left %s, right %s): hands\n",
-			     hands[0].ctrlAwake ? "still" : "asleep", hands[1].ctrlAwake ? "still" : "asleep");
-		}
+		if (quiet && now - wantChangedAt > 1.0)
+			toHands("controllers put down");
 	} else {
 		for (int h = 0; h < 2; h++) {
 			Hand &c = hands[h];
 			c.moveTicks = c.ctrlAwake && c.angSpeed > kPickupAngular ? c.moveTicks + 1 : 0;
 			if (c.touched || c.moveTicks >= 2) {
-				wantHands = false;
-				wantChangedAt = now;
-				CLog("quest1: hands: %s controller %s: controllers\n", h ? "right" : "left",
-				     c.touched ? c.touchedWhat : "picked up");
-				// a try in which no hand became a device: none again before a controller moves (user, 2026-12-02:
-				// a controller held still went back and forth every second)
-				if (!hands[0].everActive && !hands[1].everActive) {
-					handsArmed = false;
-					CLog("quest1: hands: no hand was taken: waiting for a controller to move before trying again\n");
-				}
-				for (Hand &x : hands) {
-					x.handActive = false;
-					x.quietSince = 0;
-					x.seenTracked = false; // shown once the cameras track it again
-				}
+				toControllers(h, c.touched ? c.touchedWhat : "picked up");
 				break;
 			}
 		}
 	}
 	PublishWant(wantHands);
+	PublishMode(wantHands ? "hands" : "controllers");
 }
 
 void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headValid, bool headTracked)
@@ -1154,6 +1316,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (hd.handActive && (!handsMode || now - hd.handSeenAt > 0.3)) {
 		hd.handActive = false;
 		hd.haveHandVel = false;
+		hd.handVel = hd.handAngVel = Vec{};
 		hd.lastHandT = 0;
 		hd.pinchDown = false;
 		hd.pinchKind = PK_NONE;
@@ -1230,20 +1393,25 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	d->Set(C_STICK_TOUCH, tStick);
 	d->Set(C_THUMBREST_TOUCH, tThumbrest);
 
-	// the tracked hand: the device is the hand's skeleton frame (the wrist), the raw pose is the pointer, and the
-	// skeleton's root is the transform between the two
+	// The tracked hand. The device (the raw pose) is a Touch controller held by the hand: its openxr_grip on the
+	// hand's grip pose, so games that draw or hold things at the controller's poses put them in the hand. The driver
+	// pose is the wrist and the raw pose's offset from it is fixed per sample; the skeleton's root is the wrist in the
+	// raw frame. The pointer (the dashboard's laser, OpenXR's aim) is its own pose component. 2026-12-04: the raw pose
+	// was the pointer itself (on the ray from the shoulder, rolled level), and SteamVR still placed the Touch render
+	// model's components on it, so the virtual controller sat at the knuckles along the ray (docs/hand-tracking.md 13).
+	// Everything but the pose itself is done once per hand sample (~30 a second; the loop runs at 90 Hz).
 	if (useHand) {
 		d->SetHandModel(true);
 		Quat qs = Mul(qx, Quat{hf.rot[0], hf.rot[1], hf.rot[2], hf.rot[3]});
 		Vec pw = Rotate(qx, {hf.pos[0], hf.pos[1], hf.pos[2]});
 		pw = {pw.x + tx.x, pw.y + tx.y, pw.z + tx.z};
-		// The pointer: a ray from the shoulder through a point between the index knuckle and the thumb's base, which
-		// stay put while the fingers pinch (it went through the fingertips' midpoint: every pinch moved it, user
-		// 2026-12-01). Origin and direction are one-euro filtered per hand sample, nearly frozen from a pinch's
-		// first sign to 0.25 s after it changed, so a click lands where the ray pointed.
 		if (hf.sampleNs != hd.lastSampleNs) {
 			double dts = hd.lastSampleNs ? (hf.sampleNs - hd.lastSampleNs) * 1e-9 : 0;
 			hd.lastSampleNs = hf.sampleNs;
+			// The pointer: a ray from the shoulder through a point between the index knuckle and the thumb's base,
+			// which stay put while the fingers pinch (it went through the fingertips' midpoint: every pinch moved it,
+			// user 2026-12-01). Origin and direction are one-euro filtered per hand sample, nearly frozen from a
+			// pinch's first sign to 0.25 s after it changed, so a click lands where the ray pointed.
 			Vec pp = Rotate(qx, {hf.pointerPoint[0], hf.pointerPoint[1], hf.pointerPoint[2]});
 			pp = {pp.x + tx.x, pp.y + tx.y, pp.z + tx.z};
 			Quat qhead{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y,
@@ -1257,32 +1425,67 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			bool steady = hd.pinchFlipAt > 0 || now - hd.pinchChangedAt < 0.25;
 			hd.ptrPosF = hd.ptrPos.Step(pp, dts, steady ? 0.3 : 1.5, steady ? 0.5 : 4.0);
 			hd.ptrDirF = Normalize(hd.ptrDir.Step(dir, dts, steady ? 0.15 : 0.8, steady ? 0.2 : 1.5));
+
+			// the held controller: raw = grip * inverse(openxr_grip in raw)
+			Xform grip{Mul(qx, Quat{hf.gripRot[0], hf.gripRot[1], hf.gripRot[2], hf.gripRot[3]}),
+			           Rotate(qx, {hf.gripPos[0], hf.gripPos[1], hf.gripPos[2]})};
+			grip.t = {grip.t.x + tx.x, grip.t.y + tx.y, grip.t.z + tx.z};
+			const Xform wrist{qs, pw};
+			const Xform raw = Compose(grip, Inverse(ModelPose(PC_XGRIP, d->left)));
+			hd.handDfh = Compose(Inverse(wrist), raw);
+
+			// the pointer's frame (-Z along the ray, rolled level) in the raw frame
+			const Vec dirF = hd.ptrDirF;
+			Vec zr{-dirF.x, -dirF.y, -dirF.z};
+			Vec xr_ = Cross({0, 1, 0}, zr);
+			if (Dot(xr_, xr_) < 1e-6)
+				xr_ = {1, 0, 0};
+			xr_ = Normalize(xr_);
+			Vec yr = Cross(zr, xr_);
+			d->HandPointer(Compose(Inverse(raw), Xform{FromBasis(xr_, yr, zr), hd.ptrPosF}));
+
+			// the skeleton's root (the wrist) in the raw frame
+			const Xform root = Inverse(hd.handDfh);
+			vr::VRBoneTransform_t bones[q1hands::kBones];
+			memcpy(bones, hf.bones, sizeof(bones));
+			bones[0].position.v[0] = (float)root.t.x;
+			bones[0].position.v[1] = (float)root.t.y;
+			bones[0].position.v[2] = (float)root.t.z;
+			bones[0].position.v[3] = 1.0f;
+			bones[0].orientation.w = (float)root.r.w;
+			bones[0].orientation.x = (float)root.r.x;
+			bones[0].orientation.y = (float)root.r.y;
+			bones[0].orientation.z = (float)root.r.z;
+			d->UpdateSkeleton(bones);
+			PublishViz(h, &hf, &hd, root.r, root.t);
+
+			// velocities from the samples' own times (a sample is tens of ms old: SteamVR predicts it to the
+			// display time with them); the wrist's turn too since the state is read raw (q1handsd.c, get_hands)
+			double ts = hf.sampleNs * 1e-9;
+			if (hd.lastHandT > 0 && ts > hd.lastHandT + 1e-4) {
+				double dtm = ts - hd.lastHandT;
+				Vec v{(pw.x - hd.lastHandPos.x) / dtm, (pw.y - hd.lastHandPos.y) / dtm, (pw.z - hd.lastHandPos.z) / dtm};
+				Quat dr = Mul(qs, Conj(hd.lastHandRot)); // world-frame turn since the last sample
+				if (dr.w < 0)
+					dr = {-dr.w, -dr.x, -dr.y, -dr.z};
+				double sn = sqrt(dr.x * dr.x + dr.y * dr.y + dr.z * dr.z), ang = 2 * atan2(sn, dr.w);
+				Vec wv = sn > 1e-9 ? Vec{dr.x / sn * ang / dtm, dr.y / sn * ang / dtm, dr.z / sn * ang / dtm} : Vec{};
+				if (Dot(wv, wv) > 15.0 * 15.0) // a tracking jump, not a turn
+					wv = {};
+				double a = hd.haveHandVel ? 0.35 : 1.0;
+				hd.handVel = {hd.handVel.x + a * (v.x - hd.handVel.x), hd.handVel.y + a * (v.y - hd.handVel.y),
+				              hd.handVel.z + a * (v.z - hd.handVel.z)};
+				hd.handAngVel = {hd.handAngVel.x + a * (wv.x - hd.handAngVel.x),
+				                 hd.handAngVel.y + a * (wv.y - hd.handAngVel.y),
+				                 hd.handAngVel.z + a * (wv.z - hd.handAngVel.z)};
+				hd.haveHandVel = true;
+			}
+			if (ts > hd.lastHandT + 1e-4) {
+				hd.lastHandPos = pw;
+				hd.lastHandRot = qs;
+				hd.lastHandT = ts;
+			}
 		}
-		const Vec pp = hd.ptrPosF, dir = hd.ptrDirF;
-		Vec zr{-dir.x, -dir.y, -dir.z};
-		Vec xr_ = Cross({0, 1, 0}, zr);
-		if (Dot(xr_, xr_) < 1e-6)
-			xr_ = {1, 0, 0};
-		xr_ = Normalize(xr_);
-		Vec yr = Cross(zr, xr_);
-		Quat qa = FromBasis(xr_, yr, zr);
-		Quat dq = Mul(Conj(qs), qa);
-		Vec dt = Rotate(Conj(qs), {pp.x - pw.x, pp.y - pw.y, pp.z - pw.z});
-		// the skeleton's root, in the raw (pointer) frame: the inverse of raw-from-driver
-		Quat rq = Conj(dq);
-		Vec rt = Rotate(rq, {-dt.x, -dt.y, -dt.z});
-		vr::VRBoneTransform_t bones[q1hands::kBones];
-		memcpy(bones, hf.bones, sizeof(bones));
-		bones[0].position.v[0] = (float)rt.x;
-		bones[0].position.v[1] = (float)rt.y;
-		bones[0].position.v[2] = (float)rt.z;
-		bones[0].position.v[3] = 1.0f;
-		bones[0].orientation.w = (float)rq.w;
-		bones[0].orientation.x = (float)rq.x;
-		bones[0].orientation.y = (float)rq.y;
-		bones[0].orientation.z = (float)rq.z;
-		d->UpdateSkeleton(bones);
-		PublishViz(h, &hf, &hd, rq, rt);
 
 		DriverPose_t p{};
 		p.qWorldFromDriverRotation.w = 1;
@@ -1291,29 +1494,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		p.vecPosition[0] = pw.x;
 		p.vecPosition[1] = pw.y;
 		p.vecPosition[2] = pw.z;
-		p.qDriverFromHeadRotation = {dq.w, dq.x, dq.y, dq.z};
-		p.vecDriverFromHeadTranslation[0] = dt.x;
-		p.vecDriverFromHeadTranslation[1] = dt.y;
-		p.vecDriverFromHeadTranslation[2] = dt.z;
-		// velocity from the samples' own times (a hand sample is ~30 ms old: SteamVR predicts it forward)
-		double ts = hf.sampleNs * 1e-9;
-		if (hd.lastHandT > 0 && ts > hd.lastHandT + 1e-4) {
-			double dtm = ts - hd.lastHandT;
-			Vec v{(pw.x - hd.lastHandPos.x) / dtm, (pw.y - hd.lastHandPos.y) / dtm, (pw.z - hd.lastHandPos.z) / dtm};
-			double a = hd.haveHandVel ? 0.35 : 1.0;
-			hd.handVel = {hd.handVel.x + a * (v.x - hd.handVel.x), hd.handVel.y + a * (v.y - hd.handVel.y),
-			              hd.handVel.z + a * (v.z - hd.handVel.z)};
-			hd.haveHandVel = true;
-		}
-		if (ts > hd.lastHandT + 1e-4) {
-			hd.lastHandPos = pw;
-			hd.lastHandT = ts;
-		}
+		const Xform &dfh = hd.handDfh;
+		p.qDriverFromHeadRotation = {dfh.r.w, dfh.r.x, dfh.r.y, dfh.r.z};
+		p.vecDriverFromHeadTranslation[0] = dfh.t.x;
+		p.vecDriverFromHeadTranslation[1] = dfh.t.y;
+		p.vecDriverFromHeadTranslation[2] = dfh.t.z;
 		const float vsc = velocities;
 		p.vecVelocity[0] = hd.handVel.x * vsc;
 		p.vecVelocity[1] = hd.handVel.y * vsc;
 		p.vecVelocity[2] = hd.handVel.z * vsc;
-		p.poseTimeOffset = -std::min(0.1, std::max(0.0, now - ts));
+		p.vecAngularVelocity[0] = hd.handAngVel.x * vsc;
+		p.vecAngularVelocity[1] = hd.handAngVel.y * vsc;
+		p.vecAngularVelocity[2] = hd.handAngVel.z * vsc;
+		p.poseTimeOffset = -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
 		p.willDriftInYaw = false;
@@ -1325,6 +1518,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	}
 	if (hd.handActive)
 		return; // lost for a moment (under 0.3 s): SteamVR keeps the last pose
+	if (d->pointerOnHand)
+		d->ControllerPointer();
 	PublishViz(h, nullptr, nullptr, Quat{}, Vec{});
 	if (handsMode) {
 		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down

@@ -16,6 +16,12 @@
 			"text": "Tracks your hands with the headset's cameras when no controller is in use, and your controllers again as soon as you pick one up (Meta's own Quest 1 hand tracking; the cameras cannot do both at once). Off by default."
 		},
 		{
+			"name": "/settings/driver_quest1/handAutoSwitch",
+			"control": "toggle",
+			"label": "Switch between hands and controllers automatically",
+			"text": "On: your hands take over when both controllers are put down, and the controllers when you pick one up. Off: only the Hand tracking button of the Oculus Quest tab in the quick menu switches to hands, and pressing a controller button brings the controllers back. Needs Hand tracking."
+		},
+		{
 			"name": "/settings/driver_quest1/chargeSound",
 			"control": "toggle",
 			"label": "Play a sound when the charger is plugged in",

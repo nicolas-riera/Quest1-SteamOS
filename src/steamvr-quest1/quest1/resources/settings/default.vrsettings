@@ -4,6 +4,7 @@
 		"clearSpatialAnchors": false,
 		"ignoreSystemWhileMoving": true,
 		"handTracking": false,
+		"handAutoSwitch": true,
 		"chargeSound": true,
 		"passthroughDepth": true
 	}

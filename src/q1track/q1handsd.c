@@ -18,6 +18,7 @@
  * "hands" (hands only).
  */
 #include <dlfcn.h>
+#include <math.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
@@ -143,8 +144,16 @@ static void parse_hand(const uint8_t *h, struct q1hands_hand *o)
 }
 
 /* libossdk's Optional flag after the state is not reliable (reads 1 with hands off, then the data is stack
- * garbage): the state is read only while getHandTrackingEnabled() says the system tracks hands */
-static void get_hands(int64_t t, struct q1hands_shm *m)
+ * garbage): the state is read only while getHandTrackingEnabled() says the system tracks hands.
+ *
+ * The state is read raw, with a time of 0, as Meta's own runtime does (libvrruntimeservice.so,
+ * OSHandDataQuerier::ProcessNewHandTrackingPoseData passes 0; read in its code, 2026-12-04). With a time > 0
+ * libossdk runs each hand through libposeprediction.so's HandPosePrediction to that time, and that predictor keeps only
+ * 19 of the 22 joint angles (it zeroes 19-21) and rebuilds the bones from them: the little finger came out exactly
+ * at rest whatever the hand did (worn, 2026-12-02: "the pinky never bends"). The raw sample is the camera frame's,
+ * with its own time (sample_ns): driver_quest1 hands SteamVR its age and velocities, which predicts it to the
+ * display time. The predictor also cost CPU at each call (sin/cos/atan2 per joint, two hands, 90 times a second). */
+static void get_hands(struct q1hands_shm *m)
 {
 	void **vt = *(void ***)hands;
 	m->hands_enabled = (uint32_t)(((u64_fn)vt[3])(hands) & 1);
@@ -161,8 +170,9 @@ static void get_hands(int64_t t, struct q1hands_shm *m)
 	}
 	m->hand_scale = scale;
 	static struct hands_state s;
+	const int64_t raw_time = 0; /* the raw state: see above */
 	memset(&s, 0, sizeof(s));
-	s = ((hands_get_state_fn)vt[0])(hands, &t);
+	s = ((hands_get_state_fn)vt[0])(hands, &raw_time);
 	memcpy(m->raw, s.b, sizeof(m->raw));
 	parse_hand(s.b, &m->hand[0]);
 	parse_hand(s.b + HAND_STRIDE, &m->hand[1]);
@@ -457,7 +467,7 @@ static int do_dump(double seconds)
 	int64_t t0 = now_ns();
 	while (!stop && now_ns() - t0 < (int64_t)(seconds * 1e9)) {
 		int64_t t = now_ns();
-		get_hands(t, &m);
+		get_hands(&m);
 		printf("%.2f enabled %u scale %.3f\n", (t - t0) / 1e9, m.hands_enabled, m.hand_scale);
 		for (int h = 0; h < 2; h++) {
 			struct q1hands_hand *o = &m.hand[h];
@@ -512,6 +522,8 @@ static int do_serve(double hz)
 	int64_t next = now_ns(), last_policy = 0, last_switch = 0, last_log = 0;
 	int policy = 0, use_ctl = 0;
 	uint32_t last_status[2] = {~0u, ~0u}, last_tracked[2] = {2, 2};
+	int64_t last_sample[2] = {0, 0};
+	int new_samples[2] = {0, 0};
 	static struct q1hands_shm w; /* built here, copied under the seqlock */
 	memcpy(&w, m, sizeof(w));
 	while (!stop) {
@@ -524,7 +536,7 @@ static int do_serve(double hz)
 			last_policy = t;
 		}
 		get_head(t, &w);
-		get_hands(t, &w);
+		get_hands(&w);
 		w.mode = w.hands_enabled ? Q1HANDS_MODE_HANDS : Q1HANDS_MODE_CONTROLLERS;
 		int use[2];
 		get_controllers(&w, t, use);
@@ -574,14 +586,38 @@ static int do_serve(double hz)
 		/* 2026-12-01: the worn test of 2026-11-17 showed no hand and nothing said where the chain broke: while the system
 		 * tracks hands, every 2 s (30 s otherwise) the verdict inputs, each hand's sample age (ms against our own
 		 * CLOCK_MONOTONIC: it must be small, driver_quest1 drops a sample older than 250 ms) and the head's validity */
+		/* the hands' sample rate: new samples (a new sample_ns) of tracked hands */
+		for (int h = 0; h < 2; h++)
+			if (w.hand[h].tracked && w.hand[h].sample_ns != last_sample[h]) {
+				last_sample[h] = w.hand[h].sample_ns;
+				new_samples[h]++;
+			}
 		if (t - last_log > (w.hands_enabled ? 2000000000LL : 30000000000LL)) {
+			const double secs = last_log ? (t - last_log) / 1e9 : 1;
 			fprintf(stderr,
 				"q1handsd: mode %u enabled %u head_valid %u ctl in use %d connected %u %u in hand %u %u"
-				" | L tracked %u status %u age %.0f ms | R tracked %u status %u age %.0f ms\n",
+				" | L tracked %u status %u age %.0f ms %.1f/s | R tracked %u status %u age %.0f ms %.1f/s\n",
 				w.mode, w.hands_enabled, w.head_valid, use_ctl, w.controller_connected[0],
 				w.controller_connected[1], w.controller_in_hand[0], w.controller_in_hand[1], w.hand[0].tracked,
-				w.hand[0].status, (t - w.hand[0].sample_ns) / 1e6, w.hand[1].tracked, w.hand[1].status,
-				(t - w.hand[1].sample_ns) / 1e6);
+				w.hand[0].status, (t - w.hand[0].sample_ns) / 1e6, new_samples[0] / secs, w.hand[1].tracked,
+				w.hand[1].status, (t - w.hand[1].sample_ns) / 1e6, new_samples[1] / secs);
+			new_samples[0] = new_samples[1] = 0;
+			if (w.hands_enabled)
+				for (int h = 0; h < 2; h++) {
+					/* each finger's bend: its three joints' mean turn away from the bind pose, degrees (the little
+					 * finger read 0 in every sample when libossdk predicted the state: get_hands) */
+					float bend[5] = {0};
+					static const int first[5] = {3, 6, 9, 12, 16};
+					for (int f = 0; f < 5 && w.skeleton_valid && w.hand[h].tracked; f++)
+						for (int j = first[f]; j < first[f] + 3; j++) {
+							const float *q = w.hand[h].bone_rot[j], *b = w.bind_rot[h][j];
+							float d = q[0] * b[0] + q[1] * b[1] + q[2] * b[2] + q[3] * b[3];
+							d = d < 0 ? -d : d;
+							bend[f] += 2 * acosf(d > 1 ? 1 : d) * 57.29578f / 3;
+						}
+					fprintf(stderr, "q1handsd: %c bends (deg, thumb index middle ring pinky) %.0f %.0f %.0f %.0f %.0f\n",
+						h ? 'R' : 'L', bend[0], bend[1], bend[2], bend[3], bend[4]);
+				}
 			if (w.hands_enabled)
 				for (int h = 0; h < 2; h++) {
 					const uint8_t *r = w.raw + h * HAND_STRIDE;
@@ -604,7 +640,11 @@ static int do_serve(double hz)
 		memcpy((char *)m + OFF, (char *)&w + OFF, sizeof(w) - OFF);
 		__atomic_thread_fence(__ATOMIC_RELEASE);
 		m->seq++;
-		next += (int64_t)(1e9 / hz);
+		/* the rate: hz while the system tracks hands; 30 Hz while the controllers are tracked and the hands mode may be
+		 * asked for (the request is seen within 33 ms; the cameras take 1-2 s); 2 Hz while the setting is off (nothing
+		 * reads the file then). 2026-12-04: 90 Hz all the time was ~0.8 % of a core with the setting off. */
+		const double rate = w.hands_enabled ? hz : policy ? 30 : 2;
+		next += (int64_t)(1e9 / rate);
 		if (next < t)
 			next = t;
 		sleep_until(next);

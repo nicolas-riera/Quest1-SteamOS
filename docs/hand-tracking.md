@@ -70,9 +70,10 @@ setting that does exist already gives the nearest thing, hands when the controll
   (`/opt/steamvr/resources/skeletons/vr_glove_*_skeleton.glb`, read at run time): the frame change is derived from the
   two bind poses (wrist, index/middle/pinky knuckles), so no hard-coded axes. Index/middle/ring metacarpals follow the
   wrist, aux bones sit at the tips. The profile `quest1_touch_profile.json` lists the skeleton sources.
-* The tracked hand is the device: pose = wrist, raw (pointer) frame = on the ray from the shoulder through a point
-  between the index knuckle and the thumb's base, filtered (section 10), so the laser works in the dashboard. No
-  render model while the hand is the device: q1handviz draws Meta's hand mesh (section 7).
+* The tracked hand is the device: pose = wrist, raw frame = a Touch controller held by the hand (its openxr_grip on
+  the hand's grip pose, section 13); the laser (`/pose/tip`, `/pose/openxr_aim`, pose components) follows the ray
+  from the shoulder through a point between the index and thumb knuckles, filtered (sections 10, 13). No render
+  model while the hand is the device: q1handviz draws Meta's hand mesh (section 7).
 * Gestures (debounced, section 10): pinch (thumb-index tip < 21 mm, release 34 mm) with the palm facing the head =
   the floating button (system: Oculus/Menu), otherwise trigger, only while the dashboard is open
   (`VREvent_DashboardActivated`).
@@ -280,3 +281,61 @@ Now:
 Checked on the headset, not worn: with the controllers on the desk the switch to hands came after 2 s and stayed
 (before, it went back at once and on again every 1.5 s). The way back on a press and the held-still case are for the
 worn test.
+
+## 13. 2026-12-04: the little finger, the held controller, the pointer, cost
+
+User (the hands work resumed): much less cost and latency; the invisible controller the hands drive sat in the wrong
+place, for both hands; the little finger never bends although Meta's OS shows it bending; the finger data must reach
+SteamVR as Skeletal Input; a manual switch in an "Oculus Quest" tab of the quick menu.
+
+**The little finger: libossdk's prediction dropped it** (read in the binaries). `IHands v6::getState(t)` reads the
+hand state from trackingservice's shared memory (two buffers of 0xCE0 bytes and a sequence word). When `t > 0` it
+then runs each hand through `libposeprediction.so`'s `HandPosePrediction` to the time `t`: its "add sample" copies
+only 19 of the 22 joint angles at 0x34 (the last three are zeroed) and its "predict" writes back a hand rebuilt from
+those angles (sin/cos/atan2 per joint), with angles 19-21 at zero. q1handsd asked for `t = now`, so it got that rebuilt
+hand, and the little finger stayed at rest whatever it did. With `t <= 0` getState copies the raw state. Meta's own
+runtime does exactly that: `OVRInput::OSHandDataQuerier::ProcessNewHandTrackingPoseData` (VrDriver.apk,
+`libvrruntimeservice.so`) calls getState with 0 and copies all 22 angles and 19 bones (`UpdateInternalDataFromOSSDKData`).
+q1handsd now reads the raw state too, the ring-finger stopgap and the `bends` line are gone from the driver, and
+q1handsd's 2 s log has a `bends` line per hand (each finger's mean turn from the bind pose) for the worn check.
+Not seen with a real hand yet (nobody wore the headset). Other things found on the way: the state also holds, per
+hand, six 0x80-byte "future" poses at 0x650 + hand x 0x308 (Meta's `GetFutureHandPoses`), and `libtrackingengines.so`
+has two hand tracking versions ("Hand version v{} is not available, fallback to v{}", GK `oculus_nimble_gk_hand_
+version2_*`) that a client picks with `IHandTrackingService::setHandTrackingVersion`; we do not call it.
+
+**The held controller.** The device was the pointer itself: its raw pose sat on the ray from the shoulder at the
+knuckles, rolled level, and the render model was removed while the hand was the device. Everything a game or
+SteamVR derives from a Touch controller's raw pose (its grip, aim, tip, the controller it draws) was then placed
+from that ray, not from the hand. Now the raw pose is a Touch controller held by the hand: OpenXR's grip pose of
+the hand (origin in the palm, 60 % from the wrist to the index/ring knuckles' middle, 3 cm out of the palm; -Z from
+the ring knuckle to the index knuckle; +X into the palm for the right hand, out of it for the left; rigid with the
+wrist, so the fingers never move it), with the render model's `openxr_grip` put on it:
+`raw = grip * inverse(openxr_grip in raw)`. The dashboard's laser (`/pose/tip`) and OpenXR's aim (`/pose/openxr_aim`)
+are now pose components of the driver (`IVRDriverInput_004::CreatePoseComponent`), with `openxr_grip` and `handgrip`:
+the render model's values while the controller is used, and the shoulder ray (unchanged, one-euro filtered) while a
+hand is the device. The skeleton's root is the wrist in the new raw frame; q1handviz follows the device as before.
+
+**Latency.** With the raw state, the sample's time is the camera frame's; the driver already gave SteamVR the
+sample's age and the wrist's velocity, and now its angular velocity too (from successive wrist rotations, filtered
+like the velocity, a jump over 15 rad/s ignored), so SteamVR predicts the wrist's turn as well as its motion.
+
+**Cost.** q1handsd: no prediction (two hands rebuilt 90 times a second before); 90 Hz only while the system tracks
+hands, 30 Hz while the controllers are tracked and the setting is on (the driver's request is seen within 33 ms; the
+cameras take 1-2 s), 2 Hz with the setting off; its log gives each hand's samples a second. The driver: the
+skeleton, the hand overlay's data, the pointer and the held controller are computed once per hand sample, not on each
+of the 90 updates a second (the skeleton went to SteamVR 360 times a second for two hands and two motion ranges).
+
+**Manual switch** (user): SteamVR setting "Switch between hands and controllers automatically"
+(`driver_quest1/handAutoSwitch`, on by default, below "Hand tracking"). Off: the hands come only from the "Hand
+tracking" button of the "Oculus Quest" tab in Steam's quick menu (src/q1qam, docs/steam-quick-menu.md 5), which
+writes `/tmp/quest1-hands-request` (`hands` or `controllers`, as steamos); the driver follows a new write (its
+mtime), goes back to the controllers on the button or on a press or touch of a controller (not on motion), and
+writes the mode to `/tmp/quest1-hands-mode` (`off`, `controllers`, `hands`) for the tab.
+
+**Skeletal Input**, read in the code: `/input/skeleton/left|right` on `/skeleton/hand/left|right`, base pose
+`/pose/raw`, 31 bones in OpenVR's order, parent-space transforms, both motion ranges updated, a curled grip-limit
+pose at creation; SteamVR computes the curl/splay summary from the bones. An OpenVR client to read them back
+(`tools/headset-dev/skelcheck.cpp`: poses of tip/openxr_grip/openxr_aim/handgrip relative to raw, bone names, model-
+space wrist and tips in both ranges, the summaries) got no active action at all on the headset while vrlink.client
+was the scene application (overlay, background and utility application types; overlay global priority; a dummy
+overlay; a binding for the headset too; the dashboard shown): to run again with no scene application.

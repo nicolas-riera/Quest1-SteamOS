@@ -28,6 +28,11 @@ struct Frame
 	//! where the pointer's ray goes through, tracking space: between the index knuckle and the thumb's base, which
 	//! stay put while the fingers pinch (the tips' midpoint moved the ray with every pinch: user, 2026-12-01)
 	double pointerPoint[3] = {};
+	//! OpenXR's grip pose of this hand, tracking space: where a held Touch controller's openxr_grip would be (in the
+	//! closed fist, +X into the palm for the right hand and out of it for the left, -Z from the little finger toward
+	//! the thumb). Rigid with the wrist, so the fingers moving never move it.
+	double gripRot[4] = {1, 0, 0, 0}; //!< w, x, y, z
+	double gripPos[3] = {};
 	//! Meta's hand mesh skinning: bone j's transform from the bind pose (model space) to the skeleton frame, scale
 	//! included, row-major 3x4 (q1handviz draws the mesh with it)
 	float skin[24][12] = {};
