@@ -80,7 +80,7 @@ from Valve's servers and from Meta's last Quest 1 update image.
   overshoots (2026-11-17). What is left:
   - black flashes and stutters while the headset is loaded (now logged with the time, to be matched worn). With
     the dashboard open over the stream the headset's GPU is saturated; composited by Monado's warp, the stream
-    frees ~1 ms of it a frame for Steam's pages, and in a game (dashboard closed) the GPU goes from 55 to 35 % busy
+    frees ~1 ms of it a frame for Steam's pages, and in a game (dashboard closed) the GPU goes from 54 to 30 % busy
     (2026-12-04, being checked);
   - a latency still a bit high (~91 ms, of which ~34 ms waiting on the headset for its display time);
   - VRChat's loading sky drawn by the PC in the sharp centre only.

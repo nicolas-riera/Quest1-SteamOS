@@ -1246,9 +1246,13 @@ in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the ne
 Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.py`), composited / not:
 - dashboard open: Monado 4.9 / 2.6 ms, vrcompositor 6.9-7.0 / 10.0-10.4 ms a frame; the GPU is saturated either
   way and the dashboard's web view gets the time freed (1.85-2.0 / 1.2 ms of GPU a vsync);
-- dashboard closed (the empty frames): GPU 55 -> 35 % busy (7.55 -> 4.92 ms a vsync): vrcompositor 4.87 -> 1.24 ms a
-  frame (the layer's copy alone), Monado 2.70 -> 3.67 (the picture's three taps 2.35, the inset 0.6, the border's
-  branches the rest; test variants on 2026-12-04); 71.5-71.9 fps, no frame without a picture.
+- dashboard closed (the empty frames): GPU 54 -> 30 % busy (7.5 -> 4.2 ms a vsync): vrcompositor 4.87 -> 1.24 ms a
+  frame (the layer's copy alone), Monado 2.70 -> 3.0 (the picture's three taps 2.35, the inset 0.6, the border's
+  branches the rest, test variants on 2026-12-04: 3.67; then the cells that need the taps alone, ~60 %, drawn with the
+  shader's `INNER` variant, warp_split_inner, and the cells beyond the frame not at all: 3.0); 71.6-71.9 fps, every
+  frame fresh, no frame without a picture. Monado's warp thread: its mesh 0.65 -> 1.85 ms of CPU a vsync (the
+  picture's mesh, the cells' classes; per cell and corner instead of per vertex, and read back from the index
+  buffer's uncached mapping, it took 6 ms and Monado missed 2-5 fresh frames a second).
 - Snapshots of Monado's output (`QUEST1_WARP_USAGE=0`), composited against not, dashboard open and closed: every
   region the same within the stream's own frame-to-frame noise (two snapshots of each, a 4x4 grid of regions per eye,
   `snapcmp.py` in `tools/headset-dev`). The empty frames' edge (the black outside the frame, in each eye's corners):

@@ -7,9 +7,9 @@ docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
 At 90 Hz a frame has 11.1 ms instead of 13.9, so every fixed cost counts 1.25 times more.
 
-- **Steam Link VR in a game (dashboard closed): GPU 55 -> 35 % busy.** The frames with no eye pass are composited by
+- **Steam Link VR in a game (dashboard closed): GPU 54 -> 30 % busy.** The frames with no eye pass are composited by
   Monado too (docs/streaming.md, "The picture composited by Monado"): vrcompositor 4.87 -> 1.24 ms a frame, Monado's
-  warp 2.70 -> 3.67 (3.43 with the cells below).
+  warp 2.70 -> 3.0 (3.67 at first; the cells below, then its inner cells drawn with the picture's taps alone).
 - **Monado's warp skips the cells that show nothing.** ~16 % of each panel lies beyond the eye's render (the corners,
   past the lens' field): the warp read only its sampler's black border there, at full cost. The cells whose corners
   all lie beyond one edge of the frame's buffer for every channel (and of the head-locked overlays' when they show) are

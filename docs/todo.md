@@ -18,7 +18,7 @@ unusable as it is), then the tracking, then the stability; the rest after.
   Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
 - Steam Link VR's picture composited by Monado (2026-12-04, branch `perf-stream-compose`, docs/streaming.md "The
   picture composited by Monado"): with the dashboard open, vrcompositor 10.2 -> 7.0 ms a frame and Monado 2.6 -> 4.9;
-  dashboard closed, GPU 55 -> 35 % busy (vrcompositor 4.9 -> 1.2, Monado 2.7 -> 3.7). Before it goes to main: a worn
+  dashboard closed, GPU 54 -> 30 % busy (vrcompositor 4.9 -> 1.2, Monado 2.7 -> 3.0). Before it goes to main: a worn
   look in a game (dashboard closed) and with the dashboard open, the keyed path (PC chroma key with the room view on) checked, a worn look at the picture with
   the dashboard open, the `nocompose` switch removed.
 - Hidden area mesh (2026-12-04, user: "it renders the whole picture, including the part you can't see"): the driver

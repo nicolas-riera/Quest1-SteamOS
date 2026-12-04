@@ -230,9 +230,9 @@ struct direct_vk
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
 	float *hud_cpu;
 	//! Steam Link VR's picture under the frame (warp_render): pipelines by [chroma key][0, 1 head-locked overlays, 2 an
-	//! empty frame], one set per half (the frame, the picture, the head-locked overlays: written for each warp, which
-	//! waits for the GPU)
-	VkPipeline comp_pipe[2][3];
+	//! empty frame, 3 its inner cells (warp_split_inner)], one set per half (the frame, the picture, the head-locked
+	//! overlays: written for each warp, which waits for the GPU)
+	VkPipeline comp_pipe[2][4];
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
@@ -246,6 +246,7 @@ struct direct_vk
 	//! ncull[h] indices at nidx * (1 + h))
 	uint16_t *iptr;
 	uint32_t ncull[2];
+	uint32_t ninner[2]; //!< an empty frame: the first of those, the cells that need the picture's taps only
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
@@ -2171,43 +2172,53 @@ warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, flo
 	}
 }
 
-//! Whether a cell of a mesh (its corners' vertices) shows nothing of the buffer it reads: for each colour channel, all
-//! four corners beyond one same edge (a convex cell then lies wholly outside), with a margin for the bilinear taps
-//! that still reach in from there. A place behind the eye (-10) is beyond the left edge.
-static bool
-warp_cell_outside(const float *mesh, const uint16_t v[4])
+#define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
+
+//! Per vertex of a mesh, where each colour channel's place lies in the buffer it reads: bit 4k + e set when channel k
+//! is beyond edge e (0 left, 1 right, 2 top, 3 bottom) with a margin for the bilinear taps that still reach in from
+//! there (a place behind the eye, -10, is beyond the left edge); bit 12 when all three are 3 texels or more inside it.
+//! Computed once per vertex, combined per cell: per cell and corner, the same tests took ~2 ms of the warp thread's CPU
+//! a vsync (2026-12-04).
+static void
+warp_vertex_masks(const float *mesh, uint16_t *mask)
 {
-	const float m = 0.004f; // ~6 texels of the eye's render
-	for (int k = 0; k < 3; k++) {
-		bool l = true, r = true, t = true, b = true;
-		for (int q = 0; q < 4; q++) {
-			const float u = mesh[WARP_VTX_FLOATS * v[q] + 2 + 2 * k], w = mesh[WARP_VTX_FLOATS * v[q] + 3 + 2 * k];
-			l = l && u < -m;
-			r = r && u > 1.0f + m;
-			t = t && w < -m;
-			b = b && w > 1.0f + m;
+	const float out = 0.004f, in = 0.002f; // ~6 and 3 texels of the eye's render
+	for (int i = 0; i < WARP_NV; i++) {
+		const float *v = mesh + WARP_VTX_FLOATS * i + 2;
+		uint16_t m = 1u << 12;
+		for (int k = 0; k < 3; k++) {
+			const float u = v[2 * k], w = v[2 * k + 1];
+			m |= (uint16_t)(((u < -out) | (u > 1.0f + out) << 1 | (w < -out) << 2 | (w > 1.0f + out) << 3) << (4 * k));
+			if (u < in || u > 1.0f - in || w < in || w > 1.0f - in) {
+				m &= (uint16_t)~(1u << 12);
+			}
 		}
-		if (!(l || r || t || b)) {
-			return false;
-		}
+		mask[i] = m;
 	}
-	return true;
+}
+
+//! Whether a cell whose corners' masks (warp_vertex_masks) AND to a shows nothing: for every channel, its four corners
+//! beyond one same edge (a convex cell then lies wholly outside).
+static inline bool
+warp_cell_outside(uint16_t a)
+{
+	return (a & 0xf) && (a & 0xf0) && (a & 0xf00);
 }
 
 //! The cells of a half's mesh that show anything, as indices into out (returns how many): the others read only the
 //! frame's border (opaque black: the corners of the panel that lie beyond the eye's render, ~16 % of its pixels with
 //! the Quest 1's lens) and stay as the pass clears them, black. The picture composited under the frame shows only
-//! where the frame's buffer does; the head-locked overlays (hud, their own mesh) keep the cells they reach. Not in the
-//! mode without the lens (its places are the panel's).
+//! where the frame's buffer does; the head-locked overlays (hud: their mesh's masks) keep the cells they reach. Not in
+//! the mode without the lens (its places are the panel's).
 static uint32_t
-warp_cull(const struct mdp_direct *D, const float *mesh, const float *hud, uint16_t *out)
+warp_cull(const struct mdp_direct *D, const uint16_t *frame, const uint16_t *hud, uint16_t *out)
 {
 	uint32_t n = 0;
 	for (int j = 0; j < WARP_GRID; j++) {
 		for (int i = 0; i < WARP_GRID; i++) {
 			uint16_t a = (uint16_t)(j * (WARP_GRID + 1) + i), b = a + 1, c = a + WARP_GRID + 1, d = c + 1;
-			const uint16_t v[4] = {a, b, c, d};
-			if (D->lens && warp_cell_outside(mesh, v) && (hud == NULL || warp_cell_outside(hud, v))) {
+			if (D->lens && warp_cell_outside(frame[a] & frame[b] & frame[c] & frame[d]) &&
+			    (hud == NULL || warp_cell_outside(hud[a] & hud[b] & hud[c] & hud[d]))) {
 				continue;
 			}
 			uint16_t *q = out + n;
@@ -2216,6 +2227,53 @@ warp_cull(const struct mdp_direct *D, const float *mesh, const float *hud, uint1
 		}
 	}
 	return n;
+}
+
+//! Per vertex of an empty frame, for warp_split_inner: bit 0 when every channel's place is 3 texels inside the frame's
+//! buffer (frame: warp_vertex_masks) and inside the picture's view; bits 1-4 when all three lie left of, right of,
+//! above, below the inset.
+static void
+warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
+{
+	for (int i = 0; i < WARP_NV; i++) {
+		const float *v = pic + WARP_VTX_FLOATS * i + 2;
+		uint8_t m = (frame[i] >> 12) & 1 ? 0x1f : 0x1e;
+		for (int k = 0; k < 3; k++) {
+			const float u = v[2 * k], w = v[2 * k + 1];
+			if (fabsf(u - sh->inside[0]) >= sh->inside[2] || fabsf(w - sh->inside[1]) >= sh->inside[3]) {
+				m &= (uint8_t)~1u;
+			}
+			m &= (uint8_t)(1u | (u <= sh->place[0]) << 1 | (u >= sh->place[2]) << 2 | (w <= sh->place[1]) << 3 |
+			               (w >= sh->place[3]) << 4);
+		}
+		mask[i] = m;
+	}
+}
+
+//! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
+//! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
+//! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
+//! corners decide (masks: warp_inner_masks). Returns how many indices the first run has. Tested per pixel, the border,
+//! the view and the inset cost ~0.45 ms of the 3.4 a vsync (2026-12-04).
+static uint32_t
+warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
+{
+	uint32_t lo = 0, hi = n;
+	while (lo < hi) {
+		uint16_t *q = idx + lo;
+		const uint8_t a = mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]];
+		if ((a & 1) && (!inset || (a & 0x1e))) {
+			lo += 6;
+			continue;
+		}
+		hi -= 6;
+		for (int k = 0; k < 6; k++) {
+			uint16_t t = q[k];
+			q[k] = idx[hi + k];
+			idx[hi + k] = t;
+		}
+	}
+	return lo;
 }
 
 //! Call with D->lock held, from warp_init (lens mode): the pipelines that put Steam Link VR's picture under the frame
@@ -2283,12 +2341,13 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[3] = {{0, 0, sizeof(VkBool32)},
+	VkSpecializationMapEntry me[4] = {{0, 0, sizeof(VkBool32)},
 	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
-	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)}};
-	for (int k = 0; k < 6; k++) {
-		VkBool32 sv[3] = {(VkBool32)(k / 3), (VkBool32)(k % 3 == 1), (VkBool32)(k % 3 == 2)};
-		VkSpecializationInfo si = {3, me, sizeof(sv), sv};
+	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {3, 3 * sizeof(VkBool32), sizeof(VkBool32)}};
+	for (int k = 0; k < 8; k++) {
+		VkBool32 sv[4] = {(VkBool32)(k / 4), (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3)};
+		VkSpecializationInfo si = {4, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -2297,9 +2356,9 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		gpci.pStages = st;
 		gpci.pVertexInputState = &vi;
 		gpci.layout = V->comp_pl;
-		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 3][k % 3]) !=
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 4][k % 4]) !=
 		    VK_SUCCESS) {
-			V->comp_pipe[k / 3][k % 3] = VK_NULL_HANDLE;
+			V->comp_pipe[k / 4][k % 4] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -2643,8 +2702,8 @@ warp_free(struct mdp_target *t)
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
-	for (int k = 0; k < 6; k++) {
-		if (V->comp_pipe[k / 3][k % 3] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 3][k % 3], NULL);
+	for (int k = 0; k < 8; k++) {
+		if (V->comp_pipe[k / 4][k % 4] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 4][k % 4], NULL);
 	}
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
@@ -2844,11 +2903,34 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 		warp_build_mesh(D, h, delta_top, delta_bot, cpu);
 		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
+		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 		if (pic != NULL) {
-			warp_build_stream_mesh(&st->half[h], cpu, V->vptr + (4 + h) * mesh_floats);
+			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
+			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
 		}
+		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
+		// the split took 6 ms of CPU a warp, 2026-12-04)
 		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
-		V->ncull[h] = warp_cull(D, cpu, hud_on ? V->hud_cpu + h * mesh_floats : NULL, V->iptr + V->nidx * (1 + h));
+		static uint16_t list[WARP_GRID * WARP_GRID * 6], fmask[WARP_NV], hmask[WARP_NV];
+		static uint8_t imask[WARP_NV];
+		warp_vertex_masks(cpu, fmask);
+		if (hud_on) {
+			warp_vertex_masks(V->hud_cpu + h * mesh_floats, hmask);
+		}
+		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask : NULL, list);
+		V->ninner[h] = 0;
+		if (pic != NULL && st->empty && !keyed && V->comp_pipe[0][3] != VK_NULL_HANDLE) {
+			const struct q1d_stream_half *sh = &st->half[h];
+			warp_inner_masks(pcpu, sh, fmask, imask);
+			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
+			                                V->ncull[h]);
+		}
+		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
+	}
+	static int inner_logged;
+	if (V->ninner[0] > 0 && !inner_logged++) {
+		U_LOG_W("mdp: warp: an empty frame: %u of %u cells drawn need the picture's taps alone", V->ninner[0] / 6,
+		        V->ncull[0] / 6);
 	}
 	static int cull_logged;
 	if (!cull_logged++) {
@@ -2935,7 +3017,14 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
 			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
-			vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
+			if (V->ninner[h] > 0) { // an empty frame's inner cells first: the picture's taps alone
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_pipe[0][3]);
+				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			}
+			if (V->ncull[h] > V->ninner[h]) {
+				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+			}
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
