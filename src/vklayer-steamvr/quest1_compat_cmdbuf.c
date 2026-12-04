@@ -11,26 +11,60 @@
 #define U32_IBS 256
 static struct { uint64_t buf, off; } u32_ibs[U32_IBS];
 static pthread_mutex_t u32_lock = PTHREAD_MUTEX_INITIALIZER;
-// where buffers are bound and memory is mapped, to read a copy's source
+static _Atomic unsigned u32_nibs; //!< entries in u32_ibs: none almost always (only the room setup's meshes)
+// where buffers are bound and memory is mapped, to read a copy's source: hash tables (open addressing, U32_PROBE
+// slots from the key's own; when they are all taken that one is replaced: a cache, as the round-robin arrays were).
+// 2026-12-04: as arrays scanned whole, vkCmdCopyBuffer, vkCmdUpdateBuffer and the maps took ~4 % of vrcompositor's
+// render thread (perf), whose CPU time is frame time.
 #define U32_BUFS 4096
 static struct { uint64_t buf, mem, off; } u32_bufs[U32_BUFS];
-static unsigned u32_buf_next;
 #define U32_MAPS 1024
 static struct { uint64_t mem; char *ptr; uint64_t off; } u32_maps[U32_MAPS];
+#define U32_PROBE 16
+
+static unsigned u32_home(uint64_t key, unsigned n) { return (unsigned)(((key >> 4) * 2654435761u) % n); }
+
+//! Under u32_lock: buffer b's slot in u32_bufs, -1 if not there (add: a free one, or its home slot).
+static int u32_buf_slot(uint64_t b, bool add)
+{
+	unsigned h = u32_home(b, U32_BUFS);
+	int free_at = -1;
+	for (unsigned k = 0; k < U32_PROBE; k++) {
+		unsigned i = (h + k) % U32_BUFS;
+		if (u32_bufs[i].buf == b)
+			return (int)i;
+		if (!u32_bufs[i].buf && free_at < 0)
+			free_at = (int)i;
+	}
+	return add ? (free_at >= 0 ? free_at : (int)h) : -1;
+}
+
+//! Under u32_lock: memory m's slot in u32_maps, -1 if not there (add: a free one, or its home slot).
+static int u32_map_slot(uint64_t m, bool add)
+{
+	unsigned h = u32_home(m, U32_MAPS);
+	int free_at = -1;
+	for (unsigned k = 0; k < U32_PROBE; k++) {
+		unsigned i = (h + k) % U32_MAPS;
+		if (u32_maps[i].mem == m)
+			return (int)i;
+		if (!u32_maps[i].mem && free_at < 0)
+			free_at = (int)i;
+	}
+	return add ? (free_at >= 0 ? free_at : (int)h) : -1;
+}
 
 //! The memory buffer b is bound to and where in it (quest1_rpmerge.c: qsp_bind), false if not known.
 static bool u32_buf_mem(VkBuffer b, uint64_t *mem, uint64_t *off)
 {
-	bool found = false;
 	pthread_mutex_lock(&u32_lock);
-	for (unsigned i = 0; i < U32_BUFS && !found; i++)
-		if (u32_bufs[i].buf == (uint64_t)b) {
-			*mem = u32_bufs[i].mem;
-			*off = u32_bufs[i].off;
-			found = true;
-		}
+	int i = u32_buf_slot((uint64_t)b, false);
+	if (i >= 0) {
+		*mem = u32_bufs[i].mem;
+		*off = u32_bufs[i].off;
+	}
 	pthread_mutex_unlock(&u32_lock);
-	return found;
+	return i >= 0;
 }
 
 static bool u32_shaped(const uint16_t *w, size_t n)
@@ -49,6 +83,8 @@ static bool u32_shaped(const uint16_t *w, size_t n)
 //! Under u32_lock: records whether (b, off) now holds 32-bit shaped indices.
 static void u32_note(uint64_t b, uint64_t off, bool u32)
 {
+	if (!u32 && !u32_nibs)
+		return;
 	int at = -1, free_at = -1;
 	for (int i = 0; i < U32_IBS; i++) {
 		if (u32_ibs[i].buf == b && u32_ibs[i].off == off)
@@ -59,8 +95,10 @@ static void u32_note(uint64_t b, uint64_t off, bool u32)
 	if (u32 && at < 0 && free_at >= 0) {
 		u32_ibs[free_at].buf = b;
 		u32_ibs[free_at].off = off;
+		u32_nibs++;
 	} else if (!u32 && at >= 0) {
 		u32_ibs[at].buf = 0;
+		u32_nibs--;
 	}
 }
 
@@ -315,20 +353,14 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 		rm_buf_unknown(dst, r[i].dstOffset, r[i].size);
 	pthread_mutex_lock(&u32_lock);
 	const char *sp = NULL;
-	for (unsigned i = 0; i < U32_BUFS && !sp; i++)
-		if (u32_bufs[i].buf == (uint64_t)src)
-			for (unsigned k = 0; k < U32_MAPS; k++)
-				if (u32_maps[k].mem == u32_bufs[i].mem && u32_maps[k].ptr) {
-					sp = u32_maps[k].ptr + u32_bufs[i].off - u32_maps[k].off;
-					break;
-				}
+	const int bi = u32_buf_slot((uint64_t)src, false);
+	const int mi = bi >= 0 ? u32_map_slot(u32_bufs[bi].mem, false) : -1;
+	if (mi >= 0 && u32_bufs[bi].mem && u32_maps[mi].ptr)
+		sp = u32_maps[mi].ptr + u32_bufs[bi].off - u32_maps[mi].off;
 	for (uint32_t k = 0; k < n; k++)
 		u32_note((uint64_t)dst, r[k].dstOffset,
 		         sp && r[k].size % 4 == 0 && u32_shaped((const uint16_t *)(sp + r[k].srcOffset), r[k].size / 2));
-	uint64_t smem = 0;
-	for (unsigned i = 0; i < U32_BUFS && n == 1 && r[0].size == QSP_BYTES && !smem; i++)
-		if (u32_bufs[i].buf == (uint64_t)src)
-			smem = u32_bufs[i].mem;
+	const uint64_t smem = bi >= 0 && n == 1 && r[0].size == QSP_BYTES ? u32_bufs[bi].mem : 0;
 	pthread_mutex_unlock(&u32_lock);
 	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
 	if (smem) // the stream's pose (quest1_modifier.c)
@@ -338,7 +370,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 
 static VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize off, VkIndexType t)
 {
-	if (t == VK_INDEX_TYPE_UINT16) {
+	if (t == VK_INDEX_TYPE_UINT16 && u32_nibs) {
 		static unsigned logs;
 		pthread_mutex_lock(&u32_lock);
 		for (int i = 0; i < U32_IBS; i++)
@@ -359,12 +391,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffe
 static void u32_bind(VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
 {
 	pthread_mutex_lock(&u32_lock);
-	int at = -1;
-	for (unsigned i = 0; i < U32_BUFS && at < 0; i++)
-		if (u32_bufs[i].buf == (uint64_t)b)
-			at = (int)i;
-	if (at < 0)
-		at = (int)(u32_buf_next++ % U32_BUFS);
+	int at = u32_buf_slot((uint64_t)b, true);
 	u32_bufs[at].buf = (uint64_t)b;
 	u32_bufs[at].mem = (uint64_t)m;
 	u32_bufs[at].off = off;
@@ -391,15 +418,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device, uint32_
 static void u32_map(VkDeviceMemory m, void *ptr, VkDeviceSize off)
 {
 	pthread_mutex_lock(&u32_lock);
-	int at = -1, free_at = -1;
-	for (int i = 0; i < U32_MAPS; i++) {
-		if (u32_maps[i].mem == (uint64_t)m)
-			at = i;
-		else if (!u32_maps[i].mem && free_at < 0)
-			free_at = i;
-	}
-	if (at < 0)
-		at = free_at;
+	int at = u32_map_slot((uint64_t)m, ptr != NULL); // (an unmap or a free: only where it was)
 	if (at >= 0) {
 		u32_maps[at].mem = ptr ? (uint64_t)m : 0;
 		u32_maps[at].ptr = ptr;
