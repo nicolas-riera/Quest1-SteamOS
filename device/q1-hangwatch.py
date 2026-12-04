@@ -20,6 +20,11 @@ INTERVAL = 5.0
 HZ = os.sysconf("SC_CLK_TCK")
 
 libc = ctypes.CDLL(None, use_errno=True)
+# Locked memory stays in RAM for good, so keep it small (2026-12-04: 48 MB locked, measured in /proc/<pid>/smaps): the
+# stack readers' threads had glibc's 8 MB stacks (all locked by MCL_FUTURE, and glibc keeps a finished thread's stack
+# for the next), and each thread its own malloc arena. One arena, and stacks of 256 KiB (a reader only reads a file).
+libc.mallopt(-8, 1)  # M_ARENA_MAX
+threading.stack_size(256 * 1024)
 libc.mlockall(3)  # MCL_CURRENT | MCL_FUTURE
 try:
     os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(1))
