@@ -386,6 +386,11 @@ drifted to 21-27 degrees from the head. A moment past 40 degrees ended "facing",
 needs only the palm within 60 degrees; the button stays pressed through a short loss of the hand (under 0.3 s) instead
 of letting go and pressing again; a pinch with the palm under 60 degrees (or within 1 s of a button release) that is
 not taken as the button is logged with why.
+Worn, 15:32 (double click "often only one click"): every pinch was a press now (the log above), so the driver was not
+it. The double click is SteamVR's: our vrcompositor bindings make the system button a `complex_button` (single: the
+dashboard, double: the camera view), whose second press must come within `double_press_delay` of the first, 0.25 s by
+default (read in the binding UI's defaults). The user's pinched pairs were 0.20-0.27 s press to press, right on it.
+The bindings now give 0.4 s.
 
 **Manual switch.** On the quick menu's request the controllers are hidden at once (no frozen controllers while no
 hand is seen), and for 3 s nothing on the controllers brings them back (their uses counted by q1handsd are re-based
