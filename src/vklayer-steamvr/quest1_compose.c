@@ -86,6 +86,7 @@ static struct
 	bool have_last[2];
 	unsigned frames, nopic, made_log;
 	uint64_t log_ns;
+	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
 
 static bool qmc_knob_off(void)
@@ -161,6 +162,50 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 	return true;
 }
 
+//! No frame composited for QMC_IDLE_NS: the buffers go, here and in Monado (Q1D_BUFFER of width 0), made again when a
+//! frame is (2026-12-04: 3 of 16 MB a stream; composited only while the headset draws something over the stream, the
+//! dashboard for one: in a game the frames go the old way and the buffers stayed unused). Call with sc->mutex and
+//! qmc.lock held, from qs_mon_present: no frame being recorded holds one then (qmc_want comes first in a frame, on the
+//! same thread), and the last copy into them is long done.
+#define QMC_IDLE_NS 10000000000ull
+static void qmc_release_locked(struct qd_swapchain *sc)
+{
+	struct device *d = sc->d;
+	VkDevice device = sc->device;
+	for (unsigned s = 0; s < qmc.n; s++) {
+		struct qmc_buf *b = &qmc.b[s];
+		if (qmc.sent_sock == sc->mon_sock + 1 && s < qmc.sent) {
+			struct q1d_msg m;
+			memset(&m, 0, sizeof(m));
+			m.type = Q1D_BUFFER;
+			m.index = s;
+			m.half = Q1D_STREAM_HALF;
+			m.stream.buf = -1;
+			send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL);
+		}
+		if (b->fb)
+			((PFN_vkDestroyFramebuffer)d->gdpa(device, "vkDestroyFramebuffer"))(device, b->fb, NULL);
+		if (b->view)
+			((PFN_vkDestroyImageView)d->gdpa(device, "vkDestroyImageView"))(device, b->view, NULL);
+		if (b->img)
+			((PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage"))(device, b->img, NULL);
+		if (b->mem)
+			((PFN_vkFreeMemory)d->gdpa(device, "vkFreeMemory"))(device, b->mem, NULL);
+		if (b->ahb)
+			qs_ahb.release(b->ahb);
+		memset(b, 0, sizeof(*b));
+		b->fd = -1;
+	}
+	LOG("stream: composited by Monado: nothing composited for %llu s: its %u buffers freed\n",
+	    QMC_IDLE_NS / 1000000000ull, qmc.n);
+	qmc.n = 0;
+	qmc.sent = 0;
+	qmc.latest = -1;
+	qmc.failed = false; // (another size can be made then)
+	for (unsigned i = 0; i < QD_MAX_IMAGES; i++)
+		qmc.img_buf[i] = -1;
+}
+
 //! At an eye's first pass with a stream running (render thread): whether this frame is composited by Monado. A buffer
 //! for its copy must be free now (made if needed): the copy comes later in the frame, when the eyes' passes can no
 //! longer go back to vrcompositor's images.
@@ -178,6 +223,8 @@ static bool qmc_want(struct qd_swapchain *sc)
 	bool ok = !qmc.failed && (!qmc.n || (qmc.w == w && qmc.h == h));
 	if (ok && qmc_free_locked() < 0)
 		ok = qmc_make_locked(sc, w, h);
+	if (ok)
+		qmc.want_ns = now_ns();
 	pthread_mutex_unlock(&qmc.lock);
 	if (!ok && qmc.n && (qmc.w != w || qmc.h != h)) {
 		static int logged;
@@ -548,6 +595,8 @@ static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_s
 	memset(out, 0, sizeof(*out));
 	out->buf = -1;
 	pthread_mutex_lock(&qmc.lock);
+	if (qmc.n && now_ns() - qmc.want_ns > QMC_IDLE_NS)
+		qmc_release_locked(sc);
 	if (idx < QD_MAX_IMAGES && qmc.params[idx].buf >= 0 && (unsigned)qmc.params[idx].buf < qmc.n) {
 		if (qmc.sent_sock != sc->mon_sock + 1)
 			qmc.sent = 0;

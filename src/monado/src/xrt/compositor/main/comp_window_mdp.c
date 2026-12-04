@@ -1238,8 +1238,23 @@ direct_thread_func(void *ptr)
 			pthread_mutex_unlock(&D->lock);
 			U_LOG_W("mdp: head-locked overlays' buffer %u/%u from the layer", m.index, m.half - 2);
 		} else if (m.type == Q1D_BUFFER && m.half == Q1D_STREAM_HALF && m.index < Q1D_STREAM_BUFS) {
-			// a buffer for Steam Link VR's pictures (made by the layer as a stream starts, or again at another size)
+			// a buffer for Steam Link VR's pictures (made by the layer as a stream starts, or again at another size);
+			// width 0: none any more (the layer freed it: nothing composited for a while), no handle follows
 			AHardwareBuffer *ahb = NULL;
+			if (m.width == 0) {
+				pthread_mutex_lock(&D->lock);
+				struct direct_buf *b = &D->stream[m.index];
+				if (t->has_init_vulkan) {
+					warp_free_buf_vk(&t->base.c->base.vk, b);
+				}
+				if (b->ahb != NULL) {
+					AHardwareBuffer_release(b->ahb);
+				}
+				*b = (struct direct_buf){0};
+				pthread_mutex_unlock(&D->lock);
+				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
+				continue;
+			}
 			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
 				U_LOG_E("mdp: cannot receive a buffer from the layer");
 				direct_disconnect(t);
