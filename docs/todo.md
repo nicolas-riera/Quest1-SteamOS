@@ -16,6 +16,10 @@ unusable as it is), then the tracking, then the stability; the rest after.
   The PC's own black runs are held up to 1 s now (runs over 16 frames showed their end before).
   2026-12-04: the proximity sensor bouncing worn turned the panels off for a moment (a black flash each time):
   Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
+- Steam Link VR's picture composited by Monado (2026-12-04, branch `perf-stream-compose`, docs/streaming.md "The
+  picture composited by Monado"): with the dashboard open, vrcompositor 10.2 -> 7.0 ms a frame and Monado 2.6 -> 4.9.
+  Before it goes to main: the keyed path (PC chroma key with the room view on) checked, a worn look at the picture with
+  the dashboard open, the `nocompose` switch removed.
 - Steam Link VR with passthrough on (2026-12-04, worn): vrcompositor at 48-60 fps (the room view, the keyed
   distortion and Monado's warp over the frame's budget; docs/passthrough.md "The GPU cost under a keyed stream"), the
   PC's overlays trembling; and now and then a picture that reaches the compositor without the PC's overlays (a frame
@@ -547,8 +551,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
 - Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): Steam's browser process keeps
   ~120 MB of vrclient's 256 MB upload ring resident (kernel/kgsl-lazy.patch takes pages back 3/8 of the ring behind
   the writer: 1/4 would save ~40 MB, 1/8 ~70, to check with a page animating in the dashboard, snapshots, no KGSL
-  fault); the warp's 8 output buffers (9.8 MB each, used at 72 Hz; 4 sets might be 3). Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB
-  back): not garbage.
+  fault). Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB back): not garbage.
+  (The warp's output sets went from 4 to 3 on 2026-12-04, docs/performance.md.)
 - Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
   headset, only by this project when the user asks (a manual update of ours). The app's own update system must never
   delete the user's data on the headset. SteamOS and SteamVR updates must keep working without undoing our changes.

@@ -78,7 +78,9 @@ from Valve's servers and from Meta's last Quest 1 update image.
 - **Sleep.** Suspend to RAM loses Meta's tracking and the sound on resume.
 - **Streaming** from a PC. Steam Link VR no longer trembles (fixed 2026-11-16) and the PC's prediction no longer
   overshoots (2026-11-17). What is left:
-  - black flashes and stutters while the headset is loaded (now logged with the time, to be matched worn);
+  - black flashes and stutters while the headset is loaded (now logged with the time, to be matched worn). With
+    the dashboard open over the stream the headset's GPU is saturated; composited by Monado's warp, the stream
+    frees ~1 ms of it a frame for Steam's pages (2026-12-04, being checked);
   - a latency still a bit high (~91 ms, of which ~34 ms waiting on the headset for its display time);
   - VRChat's loading sky drawn by the PC in the sharp centre only.
 

@@ -1217,6 +1217,49 @@ Plan:
 4. Alternative: ALVR or WiVRn (PC-side driver + headset client with V4L2 or software HEVC decode). 1-2 weeks, avoids Valve's stack but loses Steam integration.
 Not worth pursuing: patching vrlink (internal interfaces `IVRMailbox`, `IVRBlockQueue`).
 
+### The picture composited by Monado (2026-12-04)
+
+While vrlink streams, vrcompositor's eye passes rendered its system layer (the dashboard, the pointer, the room view)
+into its own images, then its distortion pass laid them over the layer's copy of the picture into Monado's buffers
+(5 Mpx written with a heavy shader), and Monado's warp read that again for the lens. Now, when the frame has eye
+passes, they render straight into Monado's buffers as in scene mode, the distortion pass is dropped, the picture is
+copied into stream buffers of its own (`Q1D_BUFFER`, half `Q1D_STREAM_HALF`: 1024x4096 UBWC, 16 MB each, 3-4 made),
+and each `Q1D_FRAME` carries what the distortion pass would have done with it (`q1d_stream`): vrcompositor's
+re-projection of the picture as a 3x3 map of the frame's NDC, read on the CPU from the pass's uniforms (binding 4 the
+frame's, 2 the layers' from the stream pose's snapshot, 3 the eye's from the host memory vrcompositor copies it from;
+`src/vklayer-steamvr/quest1_compose.c` has the layouts), the view's place in the atlas, the insets, the PC's chroma
+key, the colour scales. Monado's warp puts the picture under the frame per colour channel in the pass it runs anyway
+(`quest1_compose_spv.h`, from the GLSL in its comments): the picture is resampled once instead of twice.
+
+When it applies: only frames with eye passes. With the dashboard closed and nothing else drawn over the stream,
+vrcompositor runs no eye pass and its distortion pass draws the picture alone into Monado's buffers as before; those
+frames are not composited. Not composited either: Remote Play's spectator (Monado copies the frame's buffer for it),
+SteamVR other than 2.19.3, the simplified shaders. After 10 s without a composited frame the stream buffers are freed
+in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
+
+Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.py`), composited / not:
+- dashboard open: Monado 4.9 / 2.6 ms, vrcompositor 6.9-7.0 / 10.0-10.4 ms a frame; the GPU is saturated either
+  way and the dashboard's web view gets the time freed (1.85-2.0 / 1.2 ms of GPU a vsync);
+- dashboard closed: the same (nothing composited): Monado 2.7, vrcompositor 4.9, GPU 55 % busy.
+- Snapshots of Monado's output (`QUEST1_WARP_USAGE=0`), composited against not, dashboard open and closed: every
+  region the same within the stream's own frame-to-frame noise (two snapshots of each, a 4x4 grid of regions per eye,
+  `snapcmp.py` in `tools/headset-dev`).
+
+What the composition shader costs (Monado's warp, dashboard open, ms): a pass writing a constant 0.98; reading its
+texture coordinates (18 floats) 1.85; the picture's three taps 2.26; the frame's three 2.53; both 4.82; the shader
+4.85. The picture is not read where opaque overlays cover it (1.1 ms less with the dashboard open). Tried and dropped:
+reading the frame's buffer only in a rectangle around what the eye passes drew (and its edges, where the sampler's
+opaque border shows), tested per pixel: 6.3 ms, the test cost what the taps it saved did; without the frame's taps at
+all, 3.94. Flattened branches (the first version): 7.2 ms.
+
+Found on the way: an image acquired without `qs_reserve` (no eye pass rendered into it) kept the head-locked overlays
+and the picture of the image's previous frame: Monado drew them again under and over such frames. Unseen (the frame
+covered them) but 1.6 ms of its GPU a frame with the dashboard closed; such an image now starts with neither.
+
+Open: the keyed path (the PC's chroma key with the room view on) is composited by the same shader's `KEYED` variant and
+was not checked (the simulator's stream has no key); a worn check of the picture with the dashboard open; the A/B
+switch (`nocompose` in `/tmp/quest1-layer`) goes before this leaves its branch.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

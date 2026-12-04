@@ -21,6 +21,18 @@ steamwebhelpers 405 + 303 + 135 MB (PSS), vrcompositor 171, SteamVR's vrwebhelpe
   reach the journal up to 0.2 s later; the queue, `net.unix.max_dgram_qlen` 512 on this kernel, holds far more). The
   map events' regular expression (24 us a line) now runs only on lines that hold one of its words.
 
+## 2026-12-04: the layer's lookups on vrcompositor's render thread; Monado's output sets
+
+- **The layer's share of vrcompositor's render thread** (`perf record -t`, 8 s, no stream, dashboard shown): 13 % of
+  its samples (~1 ms of its ~7.9 ms a frame; the rest vrcompositor 21 %, the Adreno driver 21 %, libc 21 % (its
+  `memcmp` called by vrcompositor), vrclient 11 %, the kernel 9 %). vkCmdCopyBuffer looked up its source in a
+  4096-entry array of bound buffers, twice, and its memory in a 1024-entry array of maps, all scanned whole; every copy
+  and update scanned the 256-entry table of 32-bit index ranges (empty but for the room setup's meshes). Hash tables
+  now, and the empty table skipped: 8.3 % of the samples, ~0.4 ms a frame less on the thread whose CPU time is frame
+  time.
+- **Monado's warp output sets: 3 instead of 4** (19.6 MB). A test build counted how many sets commits held whenever
+  the warp asked for one (4 x 10 s, with and without the stream simulator, the GPU saturated): never more than two.
+
 ## 2026-12-03 (morning): Steam's VR page: the browser's upload swizzled every pixel
 
 Panels on, nobody wearing the headset, dashboard shown, a box animated on Steam's VR page (`pagebench`), stack
