@@ -8,7 +8,16 @@ ev = [(int(c), int(s), int(r)) for c, s, r in R.findall(txt)]
 names = {}
 for l in txt.splitlines():
     m = re.search(r'^\s*(.*)-(\d+)\s+\[.*adreno_cmdbatch_queued: ctx=(\d+)', l)
-    if m: names[int(m.group(3))] = m.group(1).strip()
+    if m:
+        n = m.group(1).strip()
+        if n.startswith('<'):  # the trace's comm cache missed it: the process's name now (its thread's, then its own)
+            for f in ('/proc/%s/comm' % m.group(2), '/proc/%s/task/%s/comm' % (m.group(2), m.group(2))):
+                try:
+                    n = open(f).read().strip() + '(' + m.group(2) + ')'
+                    break
+                except OSError:
+                    pass
+        names[int(m.group(3))] = n
 F = 19.2e3
 t0 = min(s for _, s, _ in ev); t1 = max(r for _, _, r in ev)
 span = (t1 - t0) / F

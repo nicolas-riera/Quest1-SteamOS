@@ -13,7 +13,7 @@
 //   layer -> driver  QD_PRESENT:   index of a finished image (in TRANSFER_SRC_OPTIMAL)
 //   driver -> layer  QD_RELEASE:   the driver is done reading that image
 //
-// Env: QUEST1_DISPLAY_SIZE (default 2448x1360), QUEST1_DISPLAY_HZ (default 72),
+// Env: QUEST1_DISPLAY_SIZE (default 2448x1360), QUEST1_DISPLAY_HZ (default: the panels' measured rate, else 72),
 //      QUEST1_DISPLAY_SOCKET (default $XDG_RUNTIME_DIR/quest1-display.sock)
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -105,13 +105,24 @@ static void qd_trace(const char *what)
 }
 static pthread_once_t qd_once = PTHREAD_ONCE_INIT;
 
+static uint32_t qd_measured_mhz(void); // quest1_display_vblank.c
+
 static void qd_init(void)
 {
 	const char *s = getenv("QUEST1_DISPLAY_SIZE");
 	if (s)
 		sscanf(s, "%ux%u", &qd_width, &qd_height);
+	// The display mode's rate is the panels' measured one (71.82 Hz), not their nominal 72 (2026-12-04). vrcompositor
+	// takes its rate from this mode: Steam Link VR's PC asked vrlink every second for the 71.82 Hz driver_quest1
+	// announces, vrcompositor tried to switch to it ("Request to change refresh to 71.819168Hz (hmdsupport:0
+	// graphicsdevicesupport:1)") and stayed at this mode's 72.00, so vrlink answered "still at 72.00 Hz" and the
+	// PC's frames slid across the panels' vsync (a whole period every ~5.5 s).
+	uint32_t m = qd_measured_mhz();
+	if (m)
+		qd_mhz = m;
 	if ((s = getenv("QUEST1_DISPLAY_HZ")))
 		qd_mhz = (uint32_t)(atof(s) * 1000);
+	LOG("display: mode %ux%u @ %.3f Hz (%s)\n", qd_width, qd_height, qd_mhz / 1000.0, m ? "the panels' measured rate" : "nominal");
 }
 
 // The rest, in this order (one translation unit with quest1_compat.c):

@@ -287,6 +287,21 @@ static bool qd_real_vsync(int64_t *vsync, int64_t *period)
 	return false;
 }
 
+//! The panels' measured rate in mHz from Monado's page, also while they are off (the last period it published), 0
+//! when there is none.
+static uint32_t qd_measured_mhz(void)
+{
+	int64_t v, p;
+	if (!qd_vsync_page)
+		(void)qd_real_vsync(&v, &p); // maps the page
+	if (!qd_vsync_page)
+		return 0;
+	p = __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED);
+	if (p < 12000000 || p > 16000000)
+		return 0;
+	return (uint32_t)((1000000000000ull + (uint64_t)p / 2) / (uint64_t)p);
+}
+
 //! The calling thread made realtime if it is not already (SteamVR runs with CAP_SYS_NICE, as on desktop Linux).
 //! vrcompositor's VulkanVblankThread (it calls vkGetSwapchainCounterEXT) polls its vblank fence then sleeps until
 //! the next one with SCHED_OTHER: with the CPUs loaded (load ~11 on 8 cores: Steam, Meta's tracking) it woke up to
