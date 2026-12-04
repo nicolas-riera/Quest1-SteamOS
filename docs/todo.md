@@ -478,6 +478,17 @@ unusable as it is), then the tracking, then the stability; the rest after.
   pass of each page frame in the GPU process (~10 % of its pixels, its image read by nothing in the next frames'
   GPU work: find its consumer); the top bar's blur(100px) backdrop (2.1 of the 14-16 ms a page frame takes alone on
   the GPU; no MSAA there to drop).
+- Clicks in Steam's VR UI (user, 2026-12-04: changing tabs or opening the quick menu is too slow; docs/performance.md,
+  2026-12-05): the renderer's main thread spends 1.5-2.3 s of CPU a navigation, mostly Valve's JS. Leads left:
+  - Valve's 70 `:root:has(...)` accent rules cost ~30 % of the style time of a click. Rewriting them in the page works
+    but copies sp.css's 21.5k rules per window (+5-9 MB each). Rewrite sp.css once where Steam's browser reads it
+    (the preload Steam already loads, src/memtrim), and keep the `data-q1hN` attributes from SharedJSContext, which
+    opens every Steam window (set them before a new window first paints, or its accent colours show wrong).
+  - The echo canceller runs whenever the speakers play (Steam's clicks, a game in a stream), recorded or not: ~0.5 s
+    of a big core per click sound, 68 % of PipeWire's data thread. Run it only while something records
+    `quest1-mic-aec` (the module has no such switch: link or unlink its reference side from a watcher, or load it on
+    demand), and check that vrlink and Steam voice still get the cancelled microphone.
+  - Steam's own "Low Performance Mode" and "Reduce motion" settings cut work but change the look: the user's call.
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
   and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
 

@@ -47,6 +47,41 @@ steamwebhelpers 405 + 303 + 135 MB (PSS), vrcompositor 171, SteamVR's vrwebhelpe
   reach the journal up to 0.2 s later; the queue, `net.unix.max_dgram_qlen` 512 on this kernel, holds far more). The
   map events' regular expression (24 us a line) now runs only on lines that hold one of its words.
 
+## 2026-12-05: a click in Steam's VR window, where the time goes; Steam's webhelpers on CPU 7 too
+
+The user: changing tabs in Steam or opening the quick menu is "just too slow". Measured on Steam's VR window, a click
+from its home to the library ("View more in your Library") and back, sent over CDP; per click, the renderer's main
+thread (it runs the JS and the layout of every Steam window), its CPU and run-queue wait from `schedstat`, the most
+stable measure found (the time to the first new frame swings 0.7-1.9 s from one click to the next):
+
+- **Panels on, the main thread runs 1.5-2.3 s and waits 0.5-1 s a click** (panels off: 1.3-1.8 s and 0.2-0.3 s: the
+  test without the panels on underestimates both). Big cores at 2.0-2.3 GHz on average over the click.
+- Where its time goes (Chromium trace, 1.5 s after a click): JS ~0.8 s of self time (Valve's React; V8's compiler only
+  ~28 ms, so not bytecode flushing), style 0.27-0.38 s, layout and paint ~0.1 s, GC ~60 ms, script source
+  decompression (`ParkableStringImpl::Decompress`) ~80 ms. Only the VR window restyles; the bar, footer and menus
+  stay idle.
+- In the JS (V8 sampling profile): the library's hook that collects every scroll ancestor of an element and reads
+  `getComputedStyle` twice for each (library.js) 140-280 ms, the collection filter (`MatchesImpl`) 50-70 ms,
+  `getBoundingClientRect` forcing layout in React's commit ~100 ms. Valve's code: nothing to change from outside.
+- **Valve's 70 `:root:has(...)` rules** (the accent colours of sp.css: `:root:has(.<theme box> > div[data-accent-color=
+  ...])`) make every style recalc, even of 7-70 elements, cost 15-75 ms: rewritten in place as `:root[data-q1hN]`
+  with the attribute kept by script, those recalcs take 4-8 ms and a click's style time drops ~30 %. **Not shipped:**
+  sp.css (21.5k rules) is shared by every Steam window, and editing its rules in one window makes Blink copy them for
+  that window: +5-9 MB of Blink heap per window (memory-infra dumps), ~10 windows. To do it without the copies, sp.css
+  would have to be rewritten once where it is loaded (docs/todo.md).
+- **The click sound costs the audio path ~0.5-0.65 s of a big core**: PipeWire's data thread, 68 % of it in WebRTC's
+  echo canceller (`perf`). The canceller runs whenever anything plays, recorded or not: in monitor mode the module
+  runs it as soon as its capture and reference streams both get data, and their passive links still run whenever
+  the output plays for someone else (PipeWire 1.4.9's module-echo-cancel.c; unlinking the microphone did not stop it).
+  The same holds for a game's sound during a stream. Open (docs/todo.md).
+- **Who takes the CPU from the main thread:** vrcompositor's real-time render thread (~80 % of a core during a click),
+  Monado's vsync thread, PipeWire, Steam's own GPU process and browser (0.4-0.9 s each a click, for the frames of the
+  transition), all on CPUs 4-6 that Valve's `taskset 0x7c` leaves Steam. **Steam's webhelpers now get CPU 7 too**
+  (`device/holo-cpuset.sh`): A/B interleaved, 8 clicks each, the main thread 2.09 s run + 0.67 s wait -> 1.96 + 0.50
+  a click (-0.3 s, -11 %), Steam's GPU process waiting less too; ksoftirqd/7 (the Wi-Fi's receive work) at nice -10
+  so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
+  is real-time threads, which nice does not touch).
+
 ## 2026-12-05: the render pass merge's validity bits, a byte at a time
 
 The render pass merge (`quest1_rpmerge.c`) keeps a bit per byte of each buffer it shadows, and set and checked them
