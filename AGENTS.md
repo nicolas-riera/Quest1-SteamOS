@@ -242,8 +242,8 @@ measurement, and say what you checked and what you didn't.
   reference; new work targets 2.19.
 - Streaming (Steam Link VR, `vrlink`): read [docs/streaming.md](docs/streaming.md) item by item. The stream's
   trembling has a long history there (picture/pose pairing in vrcompositor's host memory, Monado late commits, PC
-  prediction); its tests are in section 6. With the dashboard (or any overlay) over the stream, the picture is
-  composited by Monado's warp, not by vrcompositor's distortion pass (`src/vklayer-steamvr/quest1_compose.c`,
+  prediction); its tests are in section 6. The picture is composited by Monado's warp (over the frame's overlays,
+  or alone when vrcompositor draws none), not by vrcompositor's distortion pass (`src/vklayer-steamvr/quest1_compose.c`,
   docs/streaming.md "The picture composited by Monado"): a change to the stream's copy, the insets or the colour must
   hold in both paths, and the stream simulator (`tools/headset-dev/streamsim.cpp`) is how both are measured without a
   PC.

@@ -23,6 +23,13 @@
 // 0.5 - 0.5 y / w) between the view's corners in the atlas is where the picture is read. With z0 fixed, that is a 3x3
 // projective map of the frame's NDC, which Monado applies per vertex of its own mesh.
 //
+// Frames with no eye pass (the dashboard closed and no overlay: a game) are composited too: their distortion pass drew
+// the picture alone into Monado's buffer, ~4 ms of vrcompositor's GPU a frame for a copy that Monado's warp then read
+// again. vrcompositor's barrier before it reads the picture decides (qmc_noeye: no eye pass came before it in the
+// command buffer), the copy goes into a stream buffer, the distortion pass is dropped, and the frame is sent `empty`:
+// Monado's warp reads the picture alone, the frame's buffer not at all (the sampler's opaque black border at its edge
+// computed instead, as a bilinear tap of an empty buffer would give it).
+//
 // Not composited (the distortion pass runs as before): Remote Play's spectator (Monado copies the frame's buffer for
 // it, which would miss the picture), "nocompose" in /tmp/quest1-layer (A/B), SteamVR's other versions, the copies'
 // other paths (enableSimplifiedShaders), no Monado.
@@ -68,6 +75,7 @@ static struct
 	{
 		VkCommandBuffer cb;
 		int idx, buf;
+		bool empty; //!< no eye pass: nothing in the frame's buffer
 		struct qmc_half_cap half[2];
 	} cap[16];
 	struct
@@ -235,6 +243,34 @@ static bool qmc_want(struct qd_swapchain *sc)
 	return ok;
 }
 
+//! vkCmdPipelineBarrier before vrcompositor reads the picture (render thread): in a frame with no eye pass so far, the
+//! frame is composited by Monado over an empty buffer when it can be. Eye passes come before this barrier in a frame
+//! (rptrace, 2026-12-04: with the dashboard, its passes, then the barrier, then the distortion pass; without, the
+//! barrier, then the distortion pass, in the same command buffer).
+static void qmc_noeye(VkCommandBuffer cb)
+{
+	if (!qs_scene_w)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const bool fresh = !e || (e->runs == 0 && !e->compose);
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!fresh)
+		return;
+	pthread_mutex_lock(&qs_twin_lock);
+	struct qd_swapchain *sc = qs_direct_scs[0];
+	pthread_mutex_unlock(&qs_twin_lock);
+	if (!qmc_want(sc))
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	e = qs_cbst_get(cb, true);
+	if (e->runs == 0) {
+		e->compose = true;
+		e->noeye = true;
+	}
+	pthread_mutex_unlock(&qs_cbst_lock);
+}
+
 //! qs_reserve: swapchain image idx gets a new frame (its last one is no longer shown nor read).
 static void qmc_reserved(int idx)
 {
@@ -353,7 +389,7 @@ static void qmc_capture(VkCommandBuffer cb)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
 	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	bool comp = e && e->compose;
+	bool comp = e && e->compose, empty = e && e->noeye;
 	int half = e ? e->dist_half : -1, idx = e ? e->idx : -1;
 	VkPipeline pipe = e ? (VkPipeline)e->pipe : VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qs_cbst_lock);
@@ -423,6 +459,7 @@ static void qmc_capture(VkCommandBuffer cb)
 	}
 	qmc.cap[i].idx = idx;
 	qmc.cap[i].buf = qmc.latest;
+	qmc.cap[i].empty = empty;
 	qmc.cap[i].half[half] = h;
 	qmc.img_buf[idx] = qmc.latest;
 	pthread_mutex_unlock(&qmc.lock);
@@ -540,6 +577,7 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 			struct q1d_stream st;
 			memset(&st, 0, sizeof(st));
 			st.buf = cap.buf;
+			st.empty = cap.empty;
 			struct rm_cb *c = rm_get(cb);
 			struct q1_views views;
 			int32_t tile[2][4];

@@ -17,8 +17,9 @@ unusable as it is), then the tracking, then the stability; the rest after.
   2026-12-04: the proximity sensor bouncing worn turned the panels off for a moment (a black flash each time):
   Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
 - Steam Link VR's picture composited by Monado (2026-12-04, branch `perf-stream-compose`, docs/streaming.md "The
-  picture composited by Monado"): with the dashboard open, vrcompositor 10.2 -> 7.0 ms a frame and Monado 2.6 -> 4.9.
-  Before it goes to main: the keyed path (PC chroma key with the room view on) checked, a worn look at the picture with
+  picture composited by Monado"): with the dashboard open, vrcompositor 10.2 -> 7.0 ms a frame and Monado 2.6 -> 4.9;
+  dashboard closed, GPU 55 -> 35 % busy (vrcompositor 4.9 -> 1.2, Monado 2.7 -> 3.7). Before it goes to main: a worn
+  look in a game (dashboard closed) and with the dashboard open, the keyed path (PC chroma key with the room view on) checked, a worn look at the picture with
   the dashboard open, the `nocompose` switch removed.
 - Steam Link VR with passthrough on (2026-12-04, worn): vrcompositor at 48-60 fps (the room view, the keyed
   distortion and Monado's warp over the frame's budget; docs/passthrough.md "The GPU cost under a keyed stream"), the

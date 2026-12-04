@@ -229,9 +229,10 @@ struct direct_vk
 	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
 	float *hud_cpu;
-	//! Steam Link VR's picture under the frame (warp_render): pipelines by [chroma key][head-locked overlays], one set
-	//! per half (the frame, the picture, the head-locked overlays: written for each warp, which waits for the GPU)
-	VkPipeline comp_pipe[2][2];
+	//! Steam Link VR's picture under the frame (warp_render): pipelines by [chroma key][0, 1 head-locked overlays, 2 an
+	//! empty frame], one set per half (the frame, the picture, the head-locked overlays: written for each warp, which
+	//! waits for the GPU)
+	VkPipeline comp_pipe[2][3];
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
@@ -2125,13 +2126,14 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 static void
 warp_lens_setup(struct mdp_target *t);
 
-//! quest1_compose_spv.h's push constants (std430: six vec4, then a float)
+//! quest1_compose_spv.h's push constants (std430: seven vec4)
 struct warp_compose_push
 {
 	float inside[4], place[4], tile[4];
 	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
 	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
 	float post[4];  //!< after the encoding; w: the floor
+	float fsize[4]; //!< the frame's buffer: width, height (an empty frame: where its sampler's border shows)
 };
 
 //! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
@@ -2230,10 +2232,12 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[2] = {{0, 0, sizeof(VkBool32)}, {1, sizeof(VkBool32), sizeof(VkBool32)}};
-	for (int k = 0; k < 4; k++) {
-		VkBool32 sv[2] = {(VkBool32)(k / 2), (VkBool32)(k % 2)};
-		VkSpecializationInfo si = {2, me, sizeof(sv), sv};
+	VkSpecializationMapEntry me[3] = {{0, 0, sizeof(VkBool32)},
+	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)}};
+	for (int k = 0; k < 6; k++) {
+		VkBool32 sv[3] = {(VkBool32)(k / 3), (VkBool32)(k % 3 == 1), (VkBool32)(k % 3 == 2)};
+		VkSpecializationInfo si = {3, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -2242,9 +2246,9 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		gpci.pStages = st;
 		gpci.pVertexInputState = &vi;
 		gpci.layout = V->comp_pl;
-		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 2][k % 2]) !=
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 3][k % 3]) !=
 		    VK_SUCCESS) {
-			V->comp_pipe[k / 2][k % 2] = VK_NULL_HANDLE;
+			V->comp_pipe[k / 3][k % 3] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -2587,8 +2591,8 @@ warp_free(struct mdp_target *t)
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
-	for (int k = 0; k < 4; k++) {
-		if (V->comp_pipe[k / 2][k % 2] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 2][k % 2], NULL);
+	for (int k = 0; k < 6; k++) {
+		if (V->comp_pipe[k / 3][k % 3] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 3][k % 3], NULL);
 	}
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
@@ -2838,7 +2842,9 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		VkDeviceSize off = (VkDeviceSize)h * WARP_VTX_FLOATS * sizeof(float) * (WARP_GRID + 1) * (WARP_GRID + 1);
 		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 		const bool hud_h = hud != NULL && (hud_halves & (1u << h));
-		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][hud_h] : VK_NULL_HANDLE;
+		// an empty frame (no eye pass: nothing over the picture): its buffer is not read
+		const int cvar = st->empty ? 2 : hud_h ? 1 : 0;
+		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
 			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
 			VkDescriptorImageInfo ci[3] = {
@@ -2854,6 +2860,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
 			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
 			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
+			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), 0.0f, 0.0f},
 			};
 			memcpy(pc.inside, sh->inside, sizeof(pc.inside));
 			memcpy(pc.place, sh->place, sizeof(pc.place));

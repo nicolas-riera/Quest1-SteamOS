@@ -97,6 +97,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		pthread_mutex_lock(&qs_cbst_lock);
 		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
 		bool rendered = e && e->in_run && e->redirect, run = e && e->in_run;
+		const bool noeye = e && e->noeye && e->runs == 0;
 		int eye = e ? e->eye : -1, idx = e ? e->idx : -1;
 		unsigned runs = e ? e->runs : 0;
 		if (e) {
@@ -119,6 +120,38 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			qs_cbst_get(cb, true)->skipping = true;
 			pthread_mutex_unlock(&qs_cbst_lock);
 			return; // dropped: Monado's warp does the lens from the eye's render
+		}
+		if (noeye && half_img) {
+			// a frame with no eye pass, composited by Monado (quest1_compose.c, qmc_noeye): the picture went into a
+			// stream buffer and Monado reads it alone, this pass is dropped. Its swapchain index is its buffer's.
+			int found = -1;
+			pthread_mutex_lock(&qs_twin_lock);
+			struct qd_swapchain *sc = qs_direct_scs[0];
+			for (uint32_t i = 0; sc && i < sc->count && i < QD_MAX_IMAGES && found < 0; i++)
+				if (sc->half_image[h][i] == half_img)
+					found = (int)i;
+			pthread_mutex_unlock(&qs_twin_lock);
+			// (no picture copied into a stream buffer yet: the last copy is still in vrcompositor's, the pass runs)
+			const bool drop = found >= 0 && qmc_latest() >= 0;
+			pthread_mutex_lock(&qs_cbst_lock);
+			e = qs_cbst_get(cb, false);
+			if (e) {
+				e->idx = drop ? found : e->idx;
+				e->compose = drop;
+				e->noeye = drop;
+				e->skipping = drop;
+			}
+			pthread_mutex_unlock(&qs_cbst_lock);
+			if (drop) {
+				rm_flush(cb);
+				static int logged;
+				if (!logged++)
+					LOG("stream: composited by Monado with no eye pass: the distortion pass dropped (image %d)\n", found);
+				return;
+			}
+			static int logged;
+			if (logged++ < 4)
+				LOG("stream: a frame with no eye pass not composited (image %d, picture %d)\n", found, qmc_latest());
 		}
 		if (half_img && stream_fb && qs_streaming()) { // vrlink's frame: the pass runs, stretched over the buffer
 			rm_flush(cb);

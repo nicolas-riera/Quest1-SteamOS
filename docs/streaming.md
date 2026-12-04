@@ -1231,19 +1231,29 @@ frame's, 2 the layers' from the stream pose's snapshot, 3 the eye's from the hos
 key, the colour scales. Monado's warp puts the picture under the frame per colour channel in the pass it runs anyway
 (`quest1_compose_spv.h`, from the GLSL in its comments): the picture is resampled once instead of twice.
 
-When it applies: only frames with eye passes. With the dashboard closed and nothing else drawn over the stream,
-vrcompositor runs no eye pass and its distortion pass draws the picture alone into Monado's buffers as before; those
-frames are not composited. Not composited either: Remote Play's spectator (Monado copies the frame's buffer for it),
+When it applies: every frame while the stream shows. With the dashboard closed and nothing else drawn over the
+stream (a game), vrcompositor runs no eye pass and its distortion pass drew the picture alone into Monado's buffers;
+such a frame is now composited too, as an `empty` one: vrcompositor's barrier before it reads the picture decides
+(no eye pass came before it in the command buffer: rptrace, 2026-12-04), the copy goes into a stream buffer, the
+distortion pass is dropped, and Monado's warp reads the picture alone with a variant of the shader (`EMPTY`) that does
+not read the frame's buffer: its sampler's opaque black border at the buffer's edge is computed instead, as a bilinear
+tap of an empty buffer gives it, in a band where blue's place (the nearest to the edge: the chromatic aberration
+scales it out from the lens centre) is within 8 texels of it. Computed in every pixel the border took 1.2 ms of the
+4. Not composited: Remote Play's spectator (Monado copies the frame's buffer for it),
 SteamVR other than 2.19.3, the simplified shaders. After 10 s without a composited frame the stream buffers are freed
 in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
 
 Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.py`), composited / not:
 - dashboard open: Monado 4.9 / 2.6 ms, vrcompositor 6.9-7.0 / 10.0-10.4 ms a frame; the GPU is saturated either
   way and the dashboard's web view gets the time freed (1.85-2.0 / 1.2 ms of GPU a vsync);
-- dashboard closed: the same (nothing composited): Monado 2.7, vrcompositor 4.9, GPU 55 % busy.
+- dashboard closed (the empty frames): GPU 55 -> 35 % busy (7.55 -> 4.92 ms a vsync): vrcompositor 4.87 -> 1.24 ms a
+  frame (the layer's copy alone), Monado 2.70 -> 3.67 (the picture's three taps 2.35, the inset 0.6, the border's
+  branches the rest; test variants on 2026-12-04); 71.5-71.9 fps, no frame without a picture.
 - Snapshots of Monado's output (`QUEST1_WARP_USAGE=0`), composited against not, dashboard open and closed: every
   region the same within the stream's own frame-to-frame noise (two snapshots of each, a 4x4 grid of regions per eye,
-  `snapcmp.py` in `tools/headset-dev`).
+  `snapcmp.py` in `tools/headset-dev`). The empty frames' edge (the black outside the frame, in each eye's corners):
+  pixels black in one snapshot only and the mean difference there as between two snapshots of one path (75 / 94 px of
+  361200, 0.06-0.07 a channel).
 
 What the composition shader costs (Monado's warp, dashboard open, ms): a pass writing a constant 0.98; reading its
 texture coordinates (18 floats) 1.85; the picture's three taps 2.26; the frame's three 2.53; both 4.82; the shader

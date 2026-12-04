@@ -73,6 +73,9 @@ struct q1d_msg
 		float scale[3], post[3], floor_; //!< scale in linear light, after the sRGB encoding, the encoded floor
 		uint32_t srgb;                  //!< the picture holds sRGB values (else linear)
 		uint32_t trivial;               //!< scale and post 1, floor 0: no colour work where only one layer shows
+		//! nothing was drawn into the frame's buffer (vrcompositor ran no eye pass: the dashboard closed and no
+		//! overlay): the picture alone, the buffer left unread
+		uint32_t empty;
 		//! per half of the display image
 		struct q1d_stream_half
 		{
