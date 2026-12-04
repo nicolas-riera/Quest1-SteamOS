@@ -16,6 +16,10 @@ At 90 Hz a frame has 11.1 ms instead of 13.9, so every fixed cost counts 1.25 ti
   left out of the draw (185 of 1600 a half), and the pass clears to black: no stream 2.55 -> 2.50 ms a vsync, stream
   with the dashboard closed 3.67 -> 3.43, open 4.95 -> 4.83. Snapshots: the corners black as before (347.9k of 361.2k
   px in each, the rest the picture's own dark pixels), nothing left from earlier frames there.
+- **The stream buffers packed: 64 -> 50 MB.** Composited all the time now, the four stream buffers (1024x4096, 16 MB
+  each) stayed for the whole stream, where before they went 10 s after the dashboard closed. They hold only the rows
+  the copy writes now (1024x3200: each inset's view holds just its tile): 14 MB less, the same GPU time (30 % busy in
+  a game, the simulator) and 0 frames without a picture. Three buffers are not enough (docs/streaming.md).
 - **Hidden area (open):** SteamVR's hidden area mesh (`HiddenArea(0.00%)` in both vrcompositor logs: the headset's and
   the PC's for the vrlink headset) would let vrcompositor, and maybe the PC's games through vrlink, skip what can't be
   seen through the lens. With the lens model, the eye's render lies wholly within r = 1.0 (tangent units, before the

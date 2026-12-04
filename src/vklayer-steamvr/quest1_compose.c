@@ -66,6 +66,7 @@ static struct
 	unsigned n;
 	bool failed;
 	uint32_t w, h;              //!< the buffers' size
+	struct qmc_pack pk;         //!< the frame's rows in them (quest1_modifier_record.c)
 	int latest;                 //!< the buffer of the last picture copied for a composited frame, -1
 	int img_buf[QD_MAX_IMAGES]; //!< the buffer each swapchain image's frame shows, -1
 	unsigned sent;              //!< buffers handed to Monado on socket sent_sock - 1
@@ -171,8 +172,10 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 }
 
 //! No frame composited for QMC_IDLE_NS: the buffers go, here and in Monado (Q1D_BUFFER of width 0), made again when a
-//! frame is (2026-12-04: 3 of 16 MB a stream; composited only while the headset draws something over the stream, the
-//! dashboard for one: in a game the frames go the old way and the buffers stayed unused). Call with sc->mutex and
+//! frame is (since the frames with no eye pass are composited too, that is when the stream stops). Up to four: with
+//! the GPU late, Monado holds three frames (one shown, one pending, one queued) while the next copy goes into a fourth;
+//! a test build capped at three refused a buffer ~3 times a second even with each freed at Monado's Q1D_RELEASE
+//! (2026-12-04), and a refused frame goes the old way (~3 ms more of vrcompositor's GPU). Call with sc->mutex and
 //! qmc.lock held, from qs_mon_present: no frame being recorded holds one then (qmc_want comes first in a frame, on the
 //! same thread), and the last copy into them is long done.
 #define QMC_IDLE_NS 10000000000ull
@@ -227,18 +230,28 @@ static bool qmc_want(struct qd_swapchain *sc)
 	const uint32_t w = atomic_load(&qcp_frame_w), h = atomic_load(&qcp_frame_h);
 	if (!monado || !w || !h)
 		return false; // (until the first copy, the old way: its size is then known)
+	// the rows the copy will write (qcp_record), packed in the buffers (qmc_pack_make)
+	struct q1_views v;
+	int32_t tile[2][4];
+	float tview[2][4];
+	const bool tiles = qcs.pipe3 && qcp_views(&v) && qcp_tiles(&v, w, h, tile, tview);
 	pthread_mutex_lock(&qmc.lock);
-	bool ok = !qmc.failed && (!qmc.n || (qmc.w == w && qmc.h == h));
-	if (ok && qmc_free_locked() < 0)
-		ok = qmc_make_locked(sc, w, h);
+	const bool fits = !qmc.n || qmc_pack_fits(&qmc.pk, w, h, tiles, tile, tview);
+	bool ok = !qmc.failed && fits;
+	if (ok && qmc_free_locked() < 0) {
+		if (!qmc.n)
+			qmc_pack_make(&qmc.pk, w, h, tiles, tile, tview);
+		ok = qmc_make_locked(sc, w, qmc.pk.h);
+	}
 	if (ok)
 		qmc.want_ns = now_ns();
+	const uint32_t bh = qmc.h;
 	pthread_mutex_unlock(&qmc.lock);
-	if (!ok && qmc.n && (qmc.w != w || qmc.h != h)) {
+	if (!fits) {
 		static int logged;
 		if (logged++ < 4)
-			LOG("stream: the picture's size changed (%ux%u, buffers %ux%u): composited by vrcompositor\n", w, h, qmc.w,
-			    qmc.h);
+			LOG("stream: the picture's size or insets changed (%ux%u, buffers %ux%u): composited by vrcompositor until "
+			    "they go\n", w, h, qmc.w, bh);
 	}
 	return ok;
 }
@@ -302,6 +315,17 @@ static int qmc_take(VkFramebuffer *fb)
 		*fb = qmc.b[s].fb;
 	pthread_mutex_unlock(&qmc.lock);
 	return s;
+}
+
+//! The pack of stream buffer s (qcp_record), false if there is no such buffer.
+static bool qmc_pack_get(int s, struct qmc_pack *out)
+{
+	pthread_mutex_lock(&qmc.lock);
+	const bool ok = s >= 0 && (unsigned)s < qmc.n;
+	if (ok)
+		*out = qmc.pk;
+	pthread_mutex_unlock(&qmc.lock);
+	return ok;
 }
 
 //! The copy of the frame's picture into buffer s is recorded: frames from now on show it.
@@ -480,9 +504,9 @@ static void qmc_mul(const float *a, const float *b, float *r)
 
 //! One half's parameters from what its distortion draw would have read: F the frame's uniforms, L the layers' (2800
 //! bytes), B the eye's (100 floats). Shader names: distort_vs_reproject_layered / distort_ps_layered of 2.19.3.
-static void qmc_half_params(const float *F, const uint8_t *L, const float *B, struct q1d_stream *st,
+static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, struct q1d_stream *st,
                             struct q1d_stream_half *out, const struct q1_views *views, bool have_views,
-                            const int32_t tile[2][4], uint32_t fw, uint32_t fh)
+                            const int32_t tile[2][4], uint32_t fw, uint32_t fh, const struct qmc_pack *pk)
 {
 	const uint32_t *Fu = (const uint32_t *)(const void *)F, *Bu = (const uint32_t *)(const void *)B;
 	uint32_t count, u2;
@@ -549,6 +573,30 @@ static void qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 		out->tile[2] = (float)(tile[ah][0] + tile[ah][2]) / (float)fw;
 		out->tile[3] = (float)(tile[ah][1] + tile[ah][3]) / (float)fh;
 	}
+	// the buffer's rows are packed (qmc_pack_make): v from the frame's rows to the buffer's, the view's (and its
+	// inset's place over it) with its own rows' offset, the tile with its own
+	if (out->inside[2] <= 0.0f || out->inside[3] <= 0.0f)
+		return true; // (no view: nothing of the picture shows, wherever)
+	if (pk->fh != fh || !pk->h)
+		return false;
+	const float H = (float)pk->h, ffh = (float)fh;
+	const int32_t dv = qmc_pack_dy(pk, (int32_t)(out->inside[1] * ffh));
+	if (dv == INT32_MIN)
+		return false;
+	out->uv[1] = (out->uv[1] * ffh - (float)dv) / H;
+	out->uv[3] = (out->uv[3] * ffh - (float)dv) / H;
+	out->inside[1] = (out->inside[1] * ffh - (float)dv) / H;
+	out->inside[3] = out->inside[3] * ffh / H;
+	if (out->place[2] > out->place[0]) {
+		out->place[1] = (out->place[1] * ffh - (float)dv) / H;
+		out->place[3] = (out->place[3] * ffh - (float)dv) / H;
+		const int32_t dt = qmc_pack_dy(pk, tile[ah][1]);
+		if (dt == INT32_MIN)
+			return false;
+		out->tile[1] = (out->tile[1] * ffh - (float)dt) / H;
+		out->tile[3] = (out->tile[3] * ffh - (float)dt) / H;
+	}
+	return true;
 }
 
 //! vkQueueSubmit, after the stream pose's snapshots are settled (qsp_submit): the parameters of each composited frame
@@ -584,6 +632,10 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 			float tview[2][4];
 			const uint32_t fw = atomic_load(&qcp_frame_w), fh = atomic_load(&qcp_frame_h);
 			const bool have_views = fw && fh && qcp_views(&views) && qcp_tiles(&views, fw, fh, tile, tview);
+			struct qmc_pack pk;
+			pthread_mutex_lock(&qmc.lock);
+			pk = qmc.pk;
+			pthread_mutex_unlock(&qmc.lock);
 			for (int h = 0; h < 2 && st.buf >= 0; h++) {
 				const struct qmc_half_cap *hc = &cap.half[h];
 				if (!hc->have) {
@@ -607,7 +659,16 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 					st.buf = -1;
 					break;
 				}
-				qmc_half_params(hc->frame, L, B, &st, &st.half[h], &views, have_views, tile, fw, fh);
+				if (!qmc_half_params(hc->frame, L, B, &st, &st.half[h], &views, have_views, tile, fw, fh, &pk)) {
+					static int logged;
+					if (logged++ < 4)
+						LOG("stream: composited by Monado: the view outside its buffer's rows (half %d: v %.4f..%.4f, "
+						    "frame %u rows, buffers made for %u, %u rows in %d pieces from %d)\n",
+						    h, st.half[h].inside[1] - st.half[h].inside[3], st.half[h].inside[1] + st.half[h].inside[3], fh,
+						    pk.fh, pk.h, pk.n, pk.a0[0]);
+					st.buf = -1;
+					break;
+				}
 			}
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;

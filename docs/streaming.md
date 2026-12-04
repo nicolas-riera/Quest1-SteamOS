@@ -1223,7 +1223,7 @@ While vrlink streams, vrcompositor's eye passes rendered its system layer (the d
 into its own images, then its distortion pass laid them over the layer's copy of the picture into Monado's buffers
 (5 Mpx written with a heavy shader), and Monado's warp read that again for the lens. Now, when the frame has eye
 passes, they render straight into Monado's buffers as in scene mode, the distortion pass is dropped, the picture is
-copied into stream buffers of its own (`Q1D_BUFFER`, half `Q1D_STREAM_HALF`: 1024x4096 UBWC, 16 MB each, 3-4 made),
+copied into stream buffers of its own (`Q1D_BUFFER`, half `Q1D_STREAM_HALF`: 1024x3200 UBWC, 12.5 MB each, up to 4),
 and each `Q1D_FRAME` carries what the distortion pass would have done with it (`q1d_stream`): vrcompositor's
 re-projection of the picture as a 3x3 map of the frame's NDC, read on the CPU from the pass's uniforms (binding 4 the
 frame's, 2 the layers' from the stream pose's snapshot, 3 the eye's from the host memory vrcompositor copies it from;
@@ -1242,6 +1242,18 @@ scales it out from the lens centre) is within 8 texels of it. Computed in every 
 4. Not composited: Remote Play's spectator (Monado copies the frame's buffer for it),
 SteamVR other than 2.19.3, the simplified shaders. After 10 s without a composited frame the stream buffers are freed
 in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
+
+The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
+own view (1024 rows) holds just its tile (~530 rows), so the wide views and the tiles are packed one after the other,
+1024x3200 instead of 1024x4096 (3.5 MB less a buffer, 14 MB for four). Monado reads a stream buffer only through the
+coordinates sent with each frame, which the layer moves to the packed rows; the copy draws the frame shifted up into
+each piece. A change of the insets' places beyond the tiles' 16 spare rows makes the frames go the old way until the
+buffers are freed and made again. Up to four buffers are made: with the GPU late, Monado holds three frames (one shown,
+one pending, one queued) while the next copy goes into a fourth. A test build capped at three refused a buffer ~16
+times a second, and still ~3 times a second with each buffer freed at Monado's `Q1D_RELEASE` (kept since) rather than
+when its swapchain image takes a new frame, three frames later; a refused frame goes the old way (~3 ms more of
+vrcompositor's GPU). Frames with no app layer at all (the layers' count 0: ~1 % of the simulator's frames, in bursts
+as the dashboard opens or closes) have no view: the picture shows in neither path then.
 
 Measured (stream simulator, panels on at brightness 2, GPU at 710 MHz, `gpuexcl.py`), composited / not:
 - dashboard open: Monado 4.9 / 2.6 ms, vrcompositor 6.9-7.0 / 10.0-10.4 ms a frame; the GPU is saturated either

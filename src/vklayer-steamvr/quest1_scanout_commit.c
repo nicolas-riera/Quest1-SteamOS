@@ -142,9 +142,13 @@ static void qs_mon_read(struct qd_swapchain *sc)
 	for (;;) {
 		ssize_t n = recv(sc->mon_sock, &m, sizeof(m), MSG_DONTWAIT);
 		if (n == (ssize_t)sizeof(m)) {
-			if (m.type == Q1D_RELEASE && m.index < sc->count)
+			if (m.type == Q1D_RELEASE && m.index < sc->count) {
 				sc->driver_owned[m.index] = false;
-			else if (m.type == Q1D_DISPLAYED)
+				// its stream picture is free too, not only when the image takes a new frame: the image goes back
+				// round-robin, three frames later, and four stream buffers of 16 MB were held where three do
+				// (quest1_compose.c, 2026-12-04)
+				qmc_reserved((int)m.index);
+			} else if (m.type == Q1D_DISPLAYED)
 				qs_displayed_locked(sc, m.frame);
 			continue;
 		}
