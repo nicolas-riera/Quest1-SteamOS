@@ -371,6 +371,14 @@ the time since the last press, and on release its length and closest distance, f
 Worn, later: barely turning the hand sideways already gave the button. "Palm facing the user" was the palm normal
 within 53 degrees of the head (69 to stop): now 30 degrees to start, 40 to stop, and the button's pinch still needs
 0.2 s of facing. Each system pinch logs the palm's angle and how long it has faced the user.
+Worn, later still: the hands showed only with the dashboard up, not in Aurora (SteamVR's home, drawn by
+vrcompositor itself with no scene application), where SteamVR draws the controllers: `IsSteamVRDrawingControllers`
+is false there with the dashboard closed. The hands now show when it is true or when there is no scene application
+(`IVRCompositor::GetCurrentSceneFocusProcess() == 0`); they hide only in an application. Read on the headset with
+`skelcheck state`: no scene application, the dashboard up: "draws controllers" true; vrlink.client as the scene
+application (earlier log): false. And the button's disc and ring looked drawn behind the hand: blended over the dark
+translucent hand, the translucent disc let the fingers show through it. The button now replaces the hand's pixels
+(no blending; the world still shows through the disc; a hard edge) and sits 1.5 cm more toward the eyes.
 
 **Manual switch.** On the quick menu's request the controllers are hidden at once (no frozen controllers while no
 hand is seen), and for 3 s nothing on the controllers brings them back (their uses counted by q1handsd are re-based

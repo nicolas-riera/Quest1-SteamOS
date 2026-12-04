@@ -323,15 +323,9 @@ VkPipeline Pipeline(const Gfx &g, bool hand)
 	ds.depthCompareOp = VK_COMPARE_OP_LESS;
 	VkPipelineColorBlendAttachmentState ba{};
 	ba.colorWriteMask = 0xf;
-	if (!hand) { // over the hand, straight alpha (nearly: the disc is 95 % opaque)
-		ba.blendEnable = VK_TRUE;
-		ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-		ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-		ba.colorBlendOp = VK_BLEND_OP_ADD;
-		ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-		ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-		ba.alphaBlendOp = VK_BLEND_OP_ADD;
-	}
+	// The button replaces the hand's pixels under it, no blending: the disc is translucent (the world shows through
+	// it) but the hand does not (worn, 2026-12-04: blended over the dark hand, the translucent disc and its ring looked
+	// drawn behind the hand). Its edge is the disc's, per pixel.
 	VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
 	cb.attachmentCount = 1;
 	cb.pAttachments = &ba;
@@ -709,7 +703,7 @@ int main()
 	}
 	q1handviz_shm *m = nullptr;
 	bool idle = true;
-	// The hands are drawn when SteamVR draws controllers (its dashboard, its own home scene: IsSteamVRDrawingControllers),
+	// The hands are drawn when SteamVR draws controllers (its dashboard, its own home scene, below),
 	// as Meta's OS draws them only where a controller would be; in an application only the floating button shows,
 	// while the palm faces the user (user, 2026-12-04: the hands showed all the time)
 	bool drawingCtrls = true;
@@ -740,7 +734,12 @@ int main()
 		const double now = Now();
 		if (now - ctrlsAsked > 0.2) {
 			ctrlsAsked = now;
-			const bool d = VRSystem()->IsSteamVRDrawingControllers();
+			// SteamVR draws the controllers in its own home (Aurora: vrcompositor's environment, no scene application)
+			// and over an application while its dashboard is up; an application draws its own (user, 2026-12-04: the
+			// hands showed only with the dashboard: IsSteamVRDrawingControllers is false in Aurora with the dashboard
+			// closed)
+			const bool d =
+			    VRSystem()->IsSteamVRDrawingControllers() || VRCompositor()->GetCurrentSceneFocusProcess() == 0;
 			if (d != drawingCtrls)
 				fprintf(stderr, "q1handviz: SteamVR %s controllers: hands %s\n", d ? "draws" : "does not draw",
 				        d ? "shown" : "hidden (the button only)");
@@ -846,7 +845,11 @@ int main()
 			o.drawnFlags = flags;
 			o.drawnValid = true;
 			const float kFlesh = 0.022f;
-			const V3 btn = QRot(c.rootRot, {c.button[0], c.button[1], c.button[2]}) + root;
+			V3 btn = QRot(c.rootRot, {c.button[0], c.button[1], c.button[2]}) + root;
+			{ // 1.5 cm more toward the eyes, so that its depth is in front of the fingers around it too
+				const V3 toEyes = Norm((eye[0] + eye[1]) * 0.5f - btn);
+				btn = btn + toEyes * 0.015f;
+			}
 			const float btnR = c.palmFacing ? 0.0095f * (c.buttonDown ? 0.9f : 1.0f) : 0.0f;
 			// the quad: through the hand's middle, facing the point between the eyes, fitted to both eyes' views
 			V3 C = (lo + hi) * 0.5f;

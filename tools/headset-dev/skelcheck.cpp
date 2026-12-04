@@ -154,6 +154,21 @@ int main(int argc, char **argv)
 		VR_Shutdown();
 		return se != VRSettingsError_None;
 	}
+	if (argc > 1 && !strcmp(argv[1], "state")) { // skelcheck state: who draws the controllers now
+		for (int i = 0; i < (argc > 2 ? atoi(argv[2]) : 1); i++) {
+			uint32_t pid = VRCompositor()->GetCurrentSceneFocusProcess();
+			char key[256] = "";
+			if (pid)
+				VRApplications()->GetApplicationKeyByProcessId(pid, key, sizeof(key));
+			printf("scene pid %u (%s), SteamVR draws controllers %d, dashboard %d, input available %d\n", pid, key,
+			       VRSystem()->IsSteamVRDrawingControllers(), VROverlay()->IsDashboardVisible(),
+			       VRSystem()->IsInputAvailable());
+			fflush(stdout);
+			usleep(500000);
+		}
+		VR_Shutdown();
+		return 0;
+	}
 	if (argc > 3 && !strcmp(argv[1], "rmkey")) { // skelcheck rmkey <section> <key>
 		EVRSettingsError se = VRSettingsError_None;
 		VRSettings()->RemoveKeyInSection(argv[2], argv[3], &se);

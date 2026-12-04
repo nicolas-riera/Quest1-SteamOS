@@ -19,7 +19,7 @@ void main()
 {
 	float px = max(fwidth(vUv.x), 1e-4); // one pixel, in the disc's units
 	float disc = 1.0 - smoothstep(-px, px, length(vUv) - 1.0);
-	if (disc <= 0.0)
+	if (disc < 0.5) // the button replaces the hand's pixels (q1handviz.cpp, Pipeline): a hard edge
 		discard;
 	float d;
 	if (u.buttonFlags.x > 0.5) {
@@ -33,5 +33,5 @@ void main()
 	float down = u.buttonFlags.y;
 	vec3 discC = mix(vec3(0.08, 0.08, 0.09), vec3(0.10, 0.46, 0.95), down);
 	float discA = mix(0.45, 0.75, down);
-	outColor = vec4(Linear(mix(discC, vec3(1.0), mark)), mix(discA, 0.95, mark) * disc);
+	outColor = vec4(Linear(mix(discC, vec3(1.0), mark)), mix(discA, 0.95, mark));
 }
