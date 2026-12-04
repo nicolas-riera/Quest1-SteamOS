@@ -542,6 +542,7 @@ struct Hand
 	double handSeenAt = -10;
 	bool palmFacing = false, pinchDown = false;
 	double facingSince = 0;   //!< the palm has faced the user since then
+	double palmAngle = 180;   //!< the palm normal to the head, degrees
 	double pinchFlipAt = 0;   //!< the raw pinch has differed from pinchDown since then (debounce)
 	double pinchChangedAt = -10;
 	double systemUpAt = -10, triggerUpAt = -10; //!< the last release of each gesture
@@ -1397,7 +1398,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (useHand) {
 		Vec toHead = Normalize({headAtHand.position.x - palmC.x, headAtHand.position.y - palmC.y,
 		                        headAtHand.position.z - palmC.z});
-		bool facing = Dot(palmN, toHead) > (hd.palmFacing ? 0.35 : 0.6);
+		// The palm faces the user when its normal points at the head within 30 degrees, and stops within 40 (worn,
+		// 2026-12-04: with 53 / 69 degrees, barely turning the hand sideways gave the Menu/Oculus button); the button's
+		// pinch also needs 0.2 s of facing (below). The angle is logged with each system pinch.
+		hd.palmAngle = acos(std::max(-1.0, std::min(1.0, Dot(palmN, toHead)))) * 180 / M_PI;
+		bool facing = hd.palmAngle < (hd.palmFacing ? 40.0 : 30.0);
 		if (facing && !hd.palmFacing)
 			hd.facingSince = now;
 		hd.palmFacing = facing;
@@ -1423,8 +1428,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				else
 					hd.pinchKind = PK_NONE;
 				if (hd.pinchKind == PK_SYSTEM)
-					CLog("quest1: hands: %s system pinch (open %.0f mm for %.0f ms before, last press %.2f s ago)\n",
-					     d->left ? "left" : "right", hd.pinchWidest * 1000, since * 1000, now - hd.systemDownAt);
+					CLog("quest1: hands: %s system pinch (palm %.0f deg from the head, facing %.2f s; open %.0f mm for "
+					     "%.0f ms before, last press %.2f s ago)\n",
+					     d->left ? "left" : "right", hd.palmAngle, now - hd.facingSince, hd.pinchWidest * 1000,
+					     since * 1000, now - hd.systemDownAt);
 				if (hd.pinchKind == PK_SYSTEM)
 					hd.systemDownAt = now;
 				hd.pinchClosest = hf.pinchDist;

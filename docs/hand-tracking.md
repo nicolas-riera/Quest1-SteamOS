@@ -368,6 +368,9 @@ is fitted to the button only). Logged on each change; seen on the headset: "does
 fingers open less, so the two pinches made one. Now: pinched under 22 mm for 20 ms, released over 28 mm for 30 ms,
 50 ms at least between two presses. Each system pinch logs how wide the fingers opened before it and for how long,
 the time since the last press, and on release its length and closest distance, for tuning from a worn test.
+Worn, later: barely turning the hand sideways already gave the button. "Palm facing the user" was the palm normal
+within 53 degrees of the head (69 to stop): now 30 degrees to start, 40 to stop, and the button's pinch still needs
+0.2 s of facing. Each system pinch logs the palm's angle and how long it has faced the user.
 
 **Manual switch.** On the quick menu's request the controllers are hidden at once (no frozen controllers while no
 hand is seen), and for 3 s nothing on the controllers brings them back (their uses counted by q1handsd are re-based
