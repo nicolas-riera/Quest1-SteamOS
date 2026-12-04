@@ -545,6 +545,8 @@ struct Hand
 	double pinchFlipAt = 0;   //!< the raw pinch has differed from pinchDown since then (debounce)
 	double pinchChangedAt = -10;
 	double systemUpAt = -10, triggerUpAt = -10; //!< the last release of each gesture
+	double systemDownAt = -10;                  //!< the last system pinch
+	double pinchClosest = 1, pinchWidest = 0;   //!< during this pinch / since the last release (log)
 	int pinchKind = 0;        //!< what this pinch does: PK_NONE, PK_SYSTEM, PK_TRIGGER
 	Vec lastHandPos;
 	double lastHandT = 0;
@@ -593,6 +595,16 @@ struct State
 	//! the hands mode may be tried (UpdateMode): false after a try in which no hand became a device, until a
 	//! controller moves again (user, 2026-12-02)
 	bool handsArmed = true;
+	//! the hands mode came from the quick menu's button (manual): the controllers vanish at once, and nothing on them
+	//! brings them back before handsCooldownUntil (user, 2026-12-04: they stayed frozen until a hand was tracked, and
+	//! putting them down after the switch brought them back)
+	bool manualHands = false;
+	double handsCooldownUntil = 0;
+	//! OpenXR's local space from libossdk's tracking space (UpdateHand), smoothed, and how much it moved (log)
+	Quat linkQ;
+	Vec linkT;
+	bool haveLink = false;
+	double linkSpreadDeg = 0, linkSpreadM = 0, linkLogAt = 0;
 
 	// knobs
 	std::atomic<float> pitchDeg{40.0f}; //!< default aim = IMU frame pitched up by this much (rift_s: 40)
@@ -1093,6 +1105,7 @@ void State::UpdateMode(double now)
 	auto toHands = [&](const char *why) {
 		wantHands = true;
 		wantChangedAt = now;
+		manualHands = false;
 		for (Hand &c : hands) {
 			c.restPos = c.lastCtrlPos;
 			c.haveRest = c.haveCtrlPos;
@@ -1105,6 +1118,7 @@ void State::UpdateMode(double now)
 	};
 	auto toControllers = [&](int h, const char *why) {
 		wantHands = false;
+		manualHands = false;
 		wantChangedAt = now;
 		CLog("quest1: hands: %s%s: controllers\n", h < 0 ? "" : h ? "right controller " : "left controller ", why);
 		// a try in which no hand became a device: none again before a controller moves (user, 2026-12-02: a
@@ -1124,11 +1138,13 @@ void State::UpdateMode(double now)
 		// also brings the controllers back (motion does not: a controller knocked on the table must not)
 		if (!wantHands && request == 1) {
 			toHands("asked from the quick menu");
+			manualHands = true;
+			handsCooldownUntil = now + 3.0;
 		} else if (wantHands && request == 2) {
 			toControllers(-1, "asked from the quick menu");
 		} else if (wantHands) {
 			for (int h = 0; h < 2; h++)
-				if (hands[h].touched) {
+				if (hands[h].touched && now >= handsCooldownUntil) {
 					toControllers(h, hands[h].touchedWhat);
 					break;
 				}
@@ -1246,7 +1262,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// nothing pressed (q1trackd drops a controller without a pose): a press or a pick-up shows only in libossdk,
 	// which q1handsd reads directly (worn, 2026-12-02: nothing brought the controllers back, not even a button).
 	if (handsMode && handRead && hf.valid) {
-		if (!hd.eventsBaseSet) {
+		if (!hd.eventsBaseSet || now < handsCooldownUntil) { // the cooldown's uses do not count
 			hd.eventsBase = hf.controllerEvents;
 			hd.eventsBaseSet = true;
 		} else if (hf.controllerEvents != hd.eventsBase && !hd.touched) {
@@ -1263,15 +1279,59 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	Vec tx;
 	Vec palmC, palmN;
 	if (handSeen) {
+		// Both are world spaces, so the link between them is fixed: it comes from the two heads at one same instant,
+		// q1handsd's read of libossdk's head (update_ns) and OpenXR's head at that time. Worn, 2026-12-04: with the
+		// hand still and the head turning, the drawn hand moved and came back: since the state is read raw (q1handsd.c,
+		// get_hands) the hand sample is older than q1handsd's read of the head, and OpenXR's head was taken at the
+		// sample's time, so the link turned with the head between the two. The link is also smoothed (it only changes
+		// when a space is recentred: a jump over 3 cm or 2 degrees is taken at once).
 		XrSpaceLocation hl{XR_TYPE_SPACE_LOCATION};
+		XrPosef headLink = headPose;
+		if (XR_SUCCEEDED(cxrLocateSpace(view, xr.local, xr.now() + (hf.headNs - MonoNs()), &hl)) &&
+		    (hl.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
+			headLink = hl.pose;
 		if (XR_SUCCEEDED(cxrLocateSpace(view, xr.local, xr.now() + (hf.sampleNs - MonoNs()), &hl)) &&
 		    (hl.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
-			headAtHand = hl.pose;
-		Quat qhx{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y, headAtHand.orientation.z};
+			headAtHand = hl.pose; // where the user looked when the cameras saw the hand
+		Quat qhx{headLink.orientation.w, headLink.orientation.x, headLink.orientation.y, headLink.orientation.z};
 		Quat qho{hf.headRot[0], hf.headRot[1], hf.headRot[2], hf.headRot[3]};
-		qx = Mul(qhx, Conj(qho));
-		Vec rho = Rotate(qx, {hf.headPos[0], hf.headPos[1], hf.headPos[2]});
-		tx = {headAtHand.position.x - rho.x, headAtHand.position.y - rho.y, headAtHand.position.z - rho.z};
+		Quat lq = Mul(qhx, Conj(qho));
+		Vec rho = Rotate(lq, {hf.headPos[0], hf.headPos[1], hf.headPos[2]});
+		Vec lt{headLink.position.x - rho.x, headLink.position.y - rho.y, headLink.position.z - rho.z};
+		if (lq.w < 0)
+			lq = {-lq.w, -lq.x, -lq.y, -lq.z};
+		Quat dl = Mul(lq, Conj(linkQ));
+		if (dl.w < 0)
+			dl = {-dl.w, -dl.x, -dl.y, -dl.z};
+		const double dAng = 2 * acos(std::min(1.0, dl.w)) * 180 / M_PI;
+		const Vec dT{lt.x - linkT.x, lt.y - linkT.y, lt.z - linkT.z};
+		if (!haveLink || dAng > 2.0 || Dot(dT, dT) > 0.03 * 0.03) {
+			if (haveLink)
+				CLog("quest1: hands: link to Meta's space jumped %.1f deg, %.0f mm\n", dAng, sqrt(Dot(dT, dT)) * 1000);
+			linkQ = lq;
+			linkT = lt;
+			haveLink = true;
+		} else { // ~0.15 s at 90 updates a second
+			const double a = 0.07;
+			Quat q = linkQ;
+			if (q.w * lq.w + q.x * lq.x + q.y * lq.y + q.z * lq.z < 0)
+				lq = {-lq.w, -lq.x, -lq.y, -lq.z};
+			q = {q.w + a * (lq.w - q.w), q.x + a * (lq.x - q.x), q.y + a * (lq.y - q.y), q.z + a * (lq.z - q.z)};
+			const double n = sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+			linkQ = {q.w / n, q.x / n, q.y / n, q.z / n};
+			linkT = {linkT.x + a * dT.x, linkT.y + a * dT.y, linkT.z + a * dT.z};
+		}
+		linkSpreadDeg = std::max(linkSpreadDeg, dAng);
+		linkSpreadM = std::max(linkSpreadM, sqrt(Dot(dT, dT)));
+		if (now - linkLogAt > 5) {
+			if (linkLogAt > 0)
+				CLog("quest1: hands: link to Meta's space, raw spread over 5 s: %.2f deg, %.1f mm\n", linkSpreadDeg,
+				     linkSpreadM * 1000);
+			linkLogAt = now;
+			linkSpreadDeg = linkSpreadM = 0;
+		}
+		qx = linkQ;
+		tx = linkT;
 		palmN = Rotate(qx, {hf.palmNormal[0], hf.palmNormal[1], hf.palmNormal[2]});
 		palmC = Rotate(qx, {hf.palmCenter[0], hf.palmCenter[1], hf.palmCenter[2]});
 		palmC = {palmC.x + tx.x, palmC.y + tx.y, palmC.z + tx.z};
@@ -1325,11 +1385,14 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	const bool useHand = hd.handActive && handSeen;
 
 	// gestures, debounced (user, 2026-12-01: one pinch gave a double click): the thumb and the index finger pinched
-	// (under 21 mm, apart again over 34 mm) for 25 ms, released for 60 ms, so a pinch's jitter makes one click. With
+	// (under 22 mm, apart again over 28 mm) for 20 ms, released for 30 ms, so a pinch's jitter makes one click. With
 	// the palm facing the user for 0.2 s it presses the floating button (the system button: Meta's Menu on the left,
 	// Oculus on the right); otherwise it is a trigger click, in the dashboard only. A deliberate double pinch must
-	// stay a double click (worn, 2026-12-02: a 0.6 s pause between presses made it impossible): 0.12 s at least
-	// from a release to the next press.
+	// stay a double click: worn, 2026-12-02, a 0.6 s pause between presses made it impossible; worn, 2026-12-04, still
+	// nearly impossible with a release at 34 mm held 60 ms (two hand samples): in a quick double pinch the fingers
+	// open less than that, so the two pinches made one. The distances are between the tips' joints (bone ends, not
+	// skin: touching tips read ~15-20 mm). Each system pinch is logged (length, closest, how far the fingers opened
+	// before it, time since the last one) to tune this from a worn test.
 	float gestureSystem = 0, gestureTrigger = 0;
 	if (useHand) {
 		Vec toHead = Normalize({headAtHand.position.x - palmC.x, headAtHand.position.y - palmC.y,
@@ -1338,28 +1401,43 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (facing && !hd.palmFacing)
 			hd.facingSince = now;
 		hd.palmFacing = facing;
-		bool raw = hf.pinchDist < (hd.pinchDown ? 0.034 : 0.021);
+		if (hd.pinchDown)
+			hd.pinchClosest = std::min(hd.pinchClosest, hf.pinchDist);
+		else
+			hd.pinchWidest = std::max(hd.pinchWidest, hf.pinchDist);
+		bool raw = hf.pinchDist < (hd.pinchDown ? 0.028 : 0.022);
 		if (raw == hd.pinchDown) {
 			hd.pinchFlipAt = 0;
 		} else if (!hd.pinchFlipAt) {
 			hd.pinchFlipAt = now;
-		} else if (now - hd.pinchFlipAt >= (raw ? 0.025 : 0.06)) {
+		} else if (now - hd.pinchFlipAt >= (raw ? 0.02 : 0.03)) {
 			hd.pinchDown = raw;
 			hd.pinchFlipAt = 0;
+			const double since = now - hd.pinchChangedAt;
 			hd.pinchChangedAt = now;
 			if (raw) {
-				if (hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.12)
+				if (hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.05)
 					hd.pinchKind = PK_SYSTEM;
-				else if (!hd.palmFacing && dashboard && now - hd.triggerUpAt > 0.1)
+				else if (!hd.palmFacing && dashboard && now - hd.triggerUpAt > 0.05)
 					hd.pinchKind = PK_TRIGGER;
 				else
 					hd.pinchKind = PK_NONE;
-			} else {
 				if (hd.pinchKind == PK_SYSTEM)
+					CLog("quest1: hands: %s system pinch (open %.0f mm for %.0f ms before, last press %.2f s ago)\n",
+					     d->left ? "left" : "right", hd.pinchWidest * 1000, since * 1000, now - hd.systemDownAt);
+				if (hd.pinchKind == PK_SYSTEM)
+					hd.systemDownAt = now;
+				hd.pinchClosest = hf.pinchDist;
+			} else {
+				if (hd.pinchKind == PK_SYSTEM) {
 					hd.systemUpAt = now;
-				else if (hd.pinchKind == PK_TRIGGER)
+					CLog("quest1: hands: %s system pinch released after %.0f ms (closest %.0f mm)\n",
+					     d->left ? "left" : "right", since * 1000, hd.pinchClosest * 1000);
+				} else if (hd.pinchKind == PK_TRIGGER) {
 					hd.triggerUpAt = now;
+				}
 				hd.pinchKind = PK_NONE;
+				hd.pinchWidest = hf.pinchDist;
 			}
 		}
 		gestureSystem = hd.pinchDown && hd.pinchKind == PK_SYSTEM ? 1.f : 0.f;
@@ -1525,8 +1603,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down
 		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS
 		d->SetHandModel(false);
-		DriverPose_t p = hd.haveFrozen && !hd.everActive ? hd.frozen : DriverPose_t{};
-		if (!hd.haveFrozen || hd.everActive) {
+		const bool frozen = hd.haveFrozen && !hd.everActive && !manualHands;
+		DriverPose_t p = frozen ? hd.frozen : DriverPose_t{};
+		if (!frozen) {
 			p.qWorldFromDriverRotation.w = 1;
 			Quest1FrameApply(p);
 			p.qRotation.w = 1;

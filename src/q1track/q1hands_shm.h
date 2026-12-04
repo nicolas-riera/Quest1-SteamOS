@@ -79,7 +79,8 @@ struct q1hands_shm {
 	uint32_t controller_connected[2];
 	float hand_scale; /* 0 = unknown */
 	uint32_t skeleton_valid;
-	/* head pose at the time of the hand sample (libossdk tracking space) */
+	/* head pose at update_ns (read first in each update; libossdk tracking space): the hand sample is older since
+	 * the state is read raw (q1handsd.c, get_hands), so a client links the two spaces with its own head at update_ns */
 	float head_rot[4];
 	float head_pos[3];
 	uint32_t head_valid;

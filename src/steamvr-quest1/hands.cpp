@@ -323,6 +323,7 @@ bool Read(int h, Frame *f)
 	f->controllerEvents = c.controller_events[h];
 	f->controllerAngVel = c.controller_angvel[h];
 	f->headValid = c.head_valid != 0;
+	f->headNs = c.update_ns; // q1handsd reads the head at the start of the update it stamps
 	f->headRot[0] = c.head_rot[3];
 	for (int k = 0; k < 3; k++)
 		f->headRot[k + 1] = c.head_rot[k], f->headPos[k] = c.head_pos[k];

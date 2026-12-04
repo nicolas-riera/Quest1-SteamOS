@@ -17,8 +17,9 @@ struct Frame
 	bool handsMode = false; //!< the system is in hand tracking mode (the controller constellation is off)
 	bool tracked = false; //!< this hand has a pose
 	int64_t sampleNs = 0; //!< CLOCK_MONOTONIC time of the hand sample
+	int64_t headNs = 0;   //!< CLOCK_MONOTONIC time of headRot/headPos (q1handsd's read, newer than the sample)
 	bool headValid = false;
-	double headRot[4] = {1, 0, 0, 0}; //!< w, x, y, z; the head at the same time, in libossdk's tracking space
+	double headRot[4] = {1, 0, 0, 0}; //!< w, x, y, z; the head at headNs, in libossdk's tracking space
 	double headPos[3] = {};
 	//! the skeleton's frame (wrist; fingers' model space as in SteamVR's hand skeleton), tracking space
 	double rot[4] = {1, 0, 0, 0}; //!< w, x, y, z

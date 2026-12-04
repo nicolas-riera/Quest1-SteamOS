@@ -339,3 +339,44 @@ pose at creation; SteamVR computes the curl/splay summary from the bones. An Ope
 space wrist and tips in both ranges, the summaries) got no active action at all on the headset while vrlink.client
 was the scene application (overlay, background and utility application types; overlay global priority; a dummy
 overlay; a binding for the headset too; the dashboard shown): to run again with no scene application.
+
+## 14. 2026-12-04 (afternoon): after the worn test of section 13
+
+User, worn: the hands and their buttons were white, Meta's are dark; the hands showed all the time; a double pinch
+on Menu/Oculus was nearly impossible; the manual switch left the controllers frozen until a hand was seen, and
+putting them down switched back; the PC got no hand skeleton over Steam Link VR; with the hand still and the head
+turning, the drawn hand moved and came back.
+
+**The hand moving with the head** (caused by section 13). libossdk's space and OpenXR's local space are both world
+spaces: the driver links them with the two heads at one instant. It took OpenXR's head at the hand sample's time and
+libossdk's head from q1handsd's read; with the predicted state both times were q1handsd's read, but the raw sample is
+older, so the link turned with the head between the two. Now OpenXR's head is taken at q1handsd's read (`update_ns`,
+when it reads libossdk's head), and the link is smoothed (~0.15 s; a jump over 3 cm or 2 degrees, a recentred space,
+is taken at once). The driver logs the link's raw spread every 5 s in hands mode (it must stay near 0 with real
+hands; with hands-fake.py's fixed fake head and a moving real head it is not meaningful). Not checked worn.
+
+**Dark hands.** Hand: dark grey (0.05) and translucent (0.55), a lighter grey rim; button: a dark translucent disc
+(0.45) with a white mark, blue while pressed.
+
+**Shown as SteamVR shows controllers.** q1handviz asks `IVRSystem::IsSteamVRDrawingControllers()` (5 times a second):
+when SteamVR draws controllers (its dashboard, its home with no scene application) the hands are drawn; otherwise
+only the floating button, while the palm faces the user (the vertex shader puts the hand off the picture; the picture
+is fitted to the button only). Logged on each change; seen on the headset: "does not draw" while vrlink.client ran,
+"draws" after SteamVR's restart with no scene application.
+
+**Double pinch.** The release needed the tips 34 mm apart for 60 ms (two hand samples): in a quick double pinch the
+fingers open less, so the two pinches made one. Now: pinched under 22 mm for 20 ms, released over 28 mm for 30 ms,
+50 ms at least between two presses. Each system pinch logs how wide the fingers opened before it and for how long,
+the time since the last press, and on release its length and closest distance, for tuning from a worn test.
+
+**Manual switch.** On the quick menu's request the controllers are hidden at once (no frozen controllers while no
+hand is seen), and for 3 s nothing on the controllers brings them back (their uses counted by q1handsd are re-based
+over that time). Checked with hands-fake.py: mode file `controllers` -> `hands` on the request -> `controllers` on
+the second request -> `off` with the setting off.
+
+**Steam Link VR gets no skeleton, by construction** (read on the headset, 2.19.3): the arm64 `vrlink` client uses
+legacy input (`legacy_manifest.json`, no actions), reads the Frame controller's paths through IVRPaths and sends
+controller slots; it has no string of skeletons, bones, joints or hand tracking (only `capsense/*` for the Frame's
+finger sensors). The PC's hands (`SVLHandTrackingDriver` in driver_vrlink.dll, section 6) are fed by a message only
+Valve's Android client sends. Making the PC get hands means writing that message from our shim (src/v4l2shim,
+quest1_vrlink.c) after reversing its format on the PC side and in the Android Steam Link APK (docs/todo.md).

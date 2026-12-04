@@ -625,6 +625,12 @@ Resumed on 2026-12-04 (section 13). Open:
   sits in the hand, for both hands; the laser starts at the hand and points where the hand aims (it was placed
   through the Touch model's tip before: if it now points too high, the shoulder pivot of section 11 goes back up);
   rotation lag of the wrist; the quick menu's "Hand tracking" button with the automatic switch off.
+- **Worn checks of section 14**: the hand stays put while the head turns (and the driver's "link ... spread" lines
+  stay near 0); dark hands; hands only in SteamVR's dashboard and home, the button alone in apps; a double pinch on
+  Menu/Oculus (send the "system pinch" lines of vrserver.txt if it fails); the manual switch.
+- **Hands to the PC over Steam Link VR**: the arm64 vrlink client has no hand path (section 14); the PC's
+  `SVLHandTrackingDriver` is fed by a message of Valve's Android client: reverse it (driver_vrlink.dll, the Android
+  Steam Link APK) and send it from src/v4l2shim/quest1_vrlink.c.
 - Skeletal Input read back by an application: `tools/headset-dev/skelcheck.cpp` got no active action while
   vrlink.client was the scene app; run it with no scene app (or find what SteamVR wants from an overlay app).
 - **The switch** (section 12, checked only with the controllers on the desk): worn, no back and forth with a
