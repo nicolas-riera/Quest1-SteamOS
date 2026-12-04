@@ -3,6 +3,25 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-04 (evening): the GPU per frame, with 90 Hz in mind
+
+At 90 Hz a frame has 11.1 ms instead of 13.9, so every fixed cost counts 1.25 times more.
+
+- **Steam Link VR in a game (dashboard closed): GPU 55 -> 35 % busy.** The frames with no eye pass are composited by
+  Monado too (docs/streaming.md, "The picture composited by Monado"): vrcompositor 4.87 -> 1.24 ms a frame, Monado's
+  warp 2.70 -> 3.67 (3.43 with the cells below).
+- **Monado's warp skips the cells that show nothing.** ~16 % of each panel lies beyond the eye's render (the corners,
+  past the lens' field): the warp read only its sampler's black border there, at full cost. The cells whose corners
+  all lie beyond one edge of the frame's buffer for every channel (and of the head-locked overlays' when they show) are
+  left out of the draw (185 of 1600 a half), and the pass clears to black: no stream 2.55 -> 2.50 ms a vsync, stream
+  with the dashboard closed 3.67 -> 3.43, open 4.95 -> 4.83. Snapshots: the corners black as before (347.9k of 361.2k
+  px in each, the rest the picture's own dark pixels), nothing left from earlier frames there.
+- **Hidden area (open):** SteamVR's hidden area mesh (`HiddenArea(0.00%)` in both vrcompositor logs: the headset's and
+  the PC's for the vrlink headset) would let vrcompositor, and maybe the PC's games through vrlink, skip what can't be
+  seen through the lens. With the lens model, the eye's render lies wholly within r = 1.0 (tangent units, before the
+  lens' scale: the end of its distortion table); only a visible field smaller than that would leave anything to skip
+  (r = 0.8: 27 % of the render). How far the eye sees is for a worn test (docs/todo.md).
+
 ## 2026-12-04: a profile without a stream, and two of our own services
 
 Panels on (IGNORE_PROX drop-in, brightness 2), nobody wearing the headset, GPU at 710 MHz, the dashboard shown and

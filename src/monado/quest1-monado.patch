@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..7e91f40
+index 0000000..d527a9f
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4643 @@
+@@ -0,0 +1,4707 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -652,6 +652,10 @@ index 0000000..7e91f40
 +	VkDeviceMemory vmem, imem;
 +	float *vptr;
 +	uint32_t nidx;
++	//! the index buffer's mapping: all the cells (nidx indices), then each half's cells that show anything (warp_cull,
++	//! ncull[h] indices at nidx * (1 + h))
++	uint16_t *iptr;
++	uint32_t ncull[2];
 +	VkCommandPool cpool;
 +	VkCommandBuffer cmd;
 +	VkFence fence;
@@ -2577,6 +2581,53 @@ index 0000000..7e91f40
 +	}
 +}
 +
++//! Whether a cell of a mesh (its corners' vertices) shows nothing of the buffer it reads: for each colour channel, all
++//! four corners beyond one same edge (a convex cell then lies wholly outside), with a margin for the bilinear taps
++//! that still reach in from there. A place behind the eye (-10) is beyond the left edge.
++static bool
++warp_cell_outside(const float *mesh, const uint16_t v[4])
++{
++	const float m = 0.004f; // ~6 texels of the eye's render
++	for (int k = 0; k < 3; k++) {
++		bool l = true, r = true, t = true, b = true;
++		for (int q = 0; q < 4; q++) {
++			const float u = mesh[WARP_VTX_FLOATS * v[q] + 2 + 2 * k], w = mesh[WARP_VTX_FLOATS * v[q] + 3 + 2 * k];
++			l = l && u < -m;
++			r = r && u > 1.0f + m;
++			t = t && w < -m;
++			b = b && w > 1.0f + m;
++		}
++		if (!(l || r || t || b)) {
++			return false;
++		}
++	}
++	return true;
++}
++
++//! The cells of a half's mesh that show anything, as indices into out (returns how many): the others read only the
++//! frame's border (opaque black: the corners of the panel that lie beyond the eye's render, ~16 % of its pixels with
++//! the Quest 1's lens) and stay as the pass clears them, black. The picture composited under the frame shows only
++//! where the frame's buffer does; the head-locked overlays (hud, their own mesh) keep the cells they reach. Not in the
++//! mode without the lens (its places are the panel's).
++static uint32_t
++warp_cull(const struct mdp_direct *D, const float *mesh, const float *hud, uint16_t *out)
++{
++	uint32_t n = 0;
++	for (int j = 0; j < WARP_GRID; j++) {
++		for (int i = 0; i < WARP_GRID; i++) {
++			uint16_t a = (uint16_t)(j * (WARP_GRID + 1) + i), b = a + 1, c = a + WARP_GRID + 1, d = c + 1;
++			const uint16_t v[4] = {a, b, c, d};
++			if (D->lens && warp_cell_outside(mesh, v) && (hud == NULL || warp_cell_outside(hud, v))) {
++				continue;
++			}
++			uint16_t *q = out + n;
++			q[0] = a, q[1] = b, q[2] = c, q[3] = b, q[4] = d, q[5] = c;
++			n += 6;
++		}
++	}
++	return n;
++}
++
 +//! Call with D->lock held, from warp_init (lens mode): the pipelines that put Steam Link VR's picture under the frame
 +//! (quest1_compose_spv.h), made like the warp's (`base`). Without them the layer's frames are shown as they come.
 +static void
@@ -2685,7 +2736,7 @@ index 0000000..7e91f40
 +	VkAttachmentDescription att = {
 +	    .format = VK_FORMAT_R8G8B8A8_UNORM,
 +	    .samples = VK_SAMPLE_COUNT_1_BIT,
-+	    .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
++	    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, // black where no cell is drawn (warp_cull)
 +	    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
 +	    .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 +	    .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -2855,7 +2906,7 @@ index 0000000..7e91f40
 +	V->nidx = WARP_GRID * WARP_GRID * 6;
 +	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 +	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-+	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = V->nidx * sizeof(uint16_t),
++	VkBufferCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 3 * V->nidx * sizeof(uint16_t),
 +	                          .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
 +	VkBuffer *bufs[2] = {&V->vbuf, &V->ibuf};
 +	VkDeviceMemory *mems[2] = {&V->vmem, &V->imem};
@@ -2881,6 +2932,7 @@ index 0000000..7e91f40
 +			V->vptr = map;
 +		} else {
 +			uint16_t *idx = map;
++			V->iptr = map;
 +			for (int j = 0; j < WARP_GRID; j++) {
 +				for (int i = 0; i < WARP_GRID; i++) {
 +					uint16_t a = (uint16_t)(j * (WARP_GRID + 1) + i), b = a + 1, c = a + WARP_GRID + 1, d = c + 1;
@@ -3197,14 +3249,21 @@ index 0000000..7e91f40
 +	}
 +	int64_t tm0 = os_monotonic_get_ns();
 +	for (int h = 0; h < 2; h++) {
-+		if (pic != NULL) { // built in plain memory, read again for the picture's (the vertex buffer is write-combined)
-+			static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-+			warp_build_mesh(D, h, delta_top, delta_bot, cpu);
-+			memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
++		// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
++		// write-combined)
++		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
++		warp_build_mesh(D, h, delta_top, delta_bot, cpu);
++		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
++		if (pic != NULL) {
 +			warp_build_stream_mesh(&st->half[h], cpu, V->vptr + (4 + h) * mesh_floats);
-+		} else {
-+			warp_build_mesh(D, h, delta_top, delta_bot, V->vptr + h * mesh_floats);
 +		}
++		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
++		V->ncull[h] = warp_cull(D, cpu, hud_on ? V->hud_cpu + h * mesh_floats : NULL, V->iptr + V->nidx * (1 + h));
++	}
++	static int cull_logged;
++	if (!cull_logged++) {
++		U_LOG_W("mdp: warp: %u and %u of %u cells drawn (the others show only the frame's black border)",
++		        V->ncull[0] / 6, V->ncull[1] / 6, V->nidx / 6);
 +	}
 +	D->tick_mesh_ns = os_monotonic_get_ns() - tm0;
 +	D->stats.mesh_ms_sum += (double)D->tick_mesh_ns / 1e6;
@@ -3240,17 +3299,21 @@ index 0000000..7e91f40
 +			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 +			                         0, NULL, 0, NULL, 1, &ib);
 +		}
++		const VkClearValue black = {.color = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}}};
 +		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
 +		                              .renderPass = V->rp,
 +		                              .framebuffer = D->out[o][h].fb,
-+		                              .renderArea = {{0, 0}, {MDP_HALF, D->height}}};
++		                              .renderArea = {{0, 0}, {MDP_HALF, D->height}},
++		                              .clearValueCount = 1,
++		                              .pClearValues = &black};
 +		vk->vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
 +		VkViewport vp = {0, 0, (float)MDP_HALF, (float)D->height, 0, 1};
 +		VkRect2D sc = {{0, 0}, {MDP_HALF, D->height}};
 +		vk->vkCmdSetViewport(cmd, 0, 1, &vp);
 +		vk->vkCmdSetScissor(cmd, 0, 1, &sc);
 +		VkDeviceSize off = (VkDeviceSize)h * WARP_VTX_FLOATS * sizeof(float) * (WARP_GRID + 1) * (WARP_GRID + 1);
-+		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
++		// the cells that show anything (warp_cull); the head-locked overlays' pass draws them all, in its scissor
++		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
 +		const bool hud_h = hud != NULL && (hud_halves & (1u << h));
 +		// an empty frame (no eye pass: nothing over the picture): its buffer is not read
 +		const int cvar = st->empty ? 2 : hud_h ? 1 : 0;
@@ -3282,14 +3345,14 @@ index 0000000..7e91f40
 +			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
 +			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
 +			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
-+			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
++			vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 +			vk->vkCmdEndRenderPass(cmd);
 +			continue;
 +		}
 +		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pipe);
 +		vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pl, 0, 1, &src[h].set, 0, NULL);
 +		vk->vkCmdBindVertexBuffers(cmd, 0, 1, &V->vbuf, &off);
-+		vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
++		vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 +		VkRect2D hsc;
 +		if (hud != NULL && (hud_halves & (1u << h)) &&
 +		    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &hsc)) {
@@ -3299,6 +3362,7 @@ index 0000000..7e91f40
 +			VkDeviceSize hoff[2] = {off, (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float)};
 +			VkBuffer hbufs[2] = {V->vbuf, V->vbuf};
 +			vk->vkCmdBindVertexBuffers(cmd, 0, 2, hbufs, hoff);
++			vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
 +			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
 +		}
 +		vk->vkCmdEndRenderPass(cmd);
