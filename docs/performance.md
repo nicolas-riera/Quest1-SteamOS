@@ -3,6 +3,24 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-04: a profile without a stream, and two of our own services
+
+Panels on (IGNORE_PROX drop-in, brightness 2), nobody wearing the headset, GPU at 710 MHz, the dashboard shown and
+still, no stream. GPU 65 % busy: vrcompositor 6.4 ms a frame, Monado's warp 2.55. CPU 38 % of the 8 cores: Meta's
+trackingservice 124 % of a core (IOTcam 73 %, CtrllrCam 19 %), vrcompositor 78 % (its RenderThread 57 %: ~7.9 ms a
+frame), monado-service 25 % (its warp thread 12 %), vrserver 20 %. Memory: 878 MB available, Steam's three
+steamwebhelpers 405 + 303 + 135 MB (PSS), vrcompositor 171, SteamVR's vrwebhelpers 230 in all.
+
+- **q1-hangwatch held 48 MB of locked RAM.** It locks its memory (`mlockall`, current and future) so it still runs
+  when the disk stalls. `/proc/<pid>/smaps`: two 8 MB thread stacks and an 8.3 MB one (the readers of kernel stacks:
+  glibc's default stacks, all faulted in by MCL_FUTURE, and kept by glibc for the next thread) and a 9 MB malloc
+  arena. The readers get 256 KiB stacks and malloc one arena: 14.9 MB locked after a restart.
+- **fakelogd took 4.8 % of a core** (`/proc/<pid>/schedstat`) for ~180 log lines a second (most of them the
+  controllers' tracking errors while they are off), at ~9 us of work a line measured in a loop: woken for each line,
+  it ran cold each time. Reading the socket in batches 20 times a second: 2.3 %; 5 times a second: 1.6 % (the lines
+  reach the journal up to 0.2 s later; the queue, `net.unix.max_dgram_qlen` 512 on this kernel, holds far more). The
+  map events' regular expression (24 us a line) now runs only on lines that hold one of its words.
+
 ## 2026-12-03 (morning): Steam's VR page: the browser's upload swizzled every pixel
 
 Panels on, nobody wearing the headset, dashboard shown, a box animated on Steam's VR page (`pagebench`), stack
