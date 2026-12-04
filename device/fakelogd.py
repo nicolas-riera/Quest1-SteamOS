@@ -54,6 +54,15 @@ map_re = re.compile(r'Map Context|map context|[Mm]ap tracking|promoted|demoted|[
                     r'Skipping map building|Evicting|Submaps in Vio|[Pp]ose difference|Localization took|'
                     r'isRelocalizing|NoTracking|All submaps|Active map exists|no longer in the map|'
                     r'Cannot find .* anchor|Removing LRU|Saving current active map|Map valid|map building')
+# Each of map_re's alternatives holds one of these (lower case): a line without any cannot match, and most lines are
+# other news. map_re alone took 24 us a line on the headset (2026-12-04), these checks ~2.
+MAP_KEYS = ('map', 'anchor', 'reloc', 'promoted', 'demoted', 'evicting', 'pose difference', 'localization',
+            'notracking', 'lru')
+
+
+def map_line(msg):
+    low = msg.lower()
+    return any(k in low for k in MAP_KEYS) and map_re.search(msg) is not None
 
 
 def maplog(line):
@@ -116,11 +125,11 @@ def battery(msg):
     write_atomic(BAT, ['%s %d\n' % kv for kv in levels.items()])
 
 
-while True:
-    d = s.recv(65536)
+def handle(d):
+    global summary_at
     # header: u8 log_id, u16 tid, u32 sec, u32 nsec (11 bytes), then u8 prio, tag\0, msg\0
     body = d[11:]
-    if len(body) < 2: continue
+    if len(body) < 2: return
     pr = body[0]; rest = body[1:].split(b'\0')
     tag = rest[0].decode(errors='replace'); msg = rest[1].decode(errors='replace') if len(rest) > 1 else ''
     if tag.startswith('SyncBoss') and 'batter' in msg:
@@ -129,26 +138,26 @@ while True:
         controller(msg)
     if ctl_re.search(msg):
         print('%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip()), flush=True)
-        continue
+        return
     if summary and time.monotonic() - summary_at >= SUMMARY_EVERY:
         maplog('fakelogd: last %.0f s: %s' % (time.monotonic() - summary_at,
                                                ', '.join('%s %d' % kv for kv in sorted(summary.items()))))
         summary.clear()
         summary_at = time.monotonic()
-    if map_re.search(msg) or any(k in msg for k, _ in SUMMARY):
+    if map_line(msg) or any(k in msg for k, _ in SUMMARY):
         label = next((l for k, l in SUMMARY if k in msg), None)
         if label:
             m = throttled_re.search(msg)
             if not summary:
                 summary_at = time.monotonic()
             summary[label] = summary.get(label, 0) + 1 + (int(m.group(1)) if m else 0)  # as q1anchord counts them
-            continue
+            return
         line = '%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip())
         print(line, flush=True)
         maplog(line)
-        continue
+        return
     if pr < min_pr:
-        continue
+        return
     now = time.monotonic()
     w = window.get(tag)
     if w is None or now - w[0] >= WINDOW:
@@ -157,6 +166,23 @@ while True:
         w = window[tag] = [now, 0, 0]
     if w[1] >= BURST:
         w[2] += 1
-        continue
+        return
     w[1] += 1
     print('%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip()), flush=True)
+
+
+# Read in batches, at most 5 times a second (2026-12-04, measured with /proc/<pid>/schedstat): woken for each of the
+# ~180 lines a second (the controllers' tracking errors while they are off are most of them), the loop took 4.8 % of a
+# core for ~9 us of work a line (a cold core at a low clock each time); in batches 20 times a second 2.3 %, 5 times
+# 1.6 %. The lines reach the journal up to 0.2 s later. The socket's queue holds far more than 0.2 s of lines
+# (net.unix.max_dgram_qlen 512).
+while True:
+    batch = [s.recv(65536)]
+    try:
+        while True:
+            batch.append(s.recv(65536, socket.MSG_DONTWAIT))
+    except BlockingIOError:
+        pass
+    for d in batch:
+        handle(d)
+    time.sleep(0.2)
