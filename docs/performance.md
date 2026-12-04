@@ -47,6 +47,15 @@ steamwebhelpers 405 + 303 + 135 MB (PSS), vrcompositor 171, SteamVR's vrwebhelpe
   reach the journal up to 0.2 s later; the queue, `net.unix.max_dgram_qlen` 512 on this kernel, holds far more). The
   map events' regular expression (24 us a line) now runs only on lines that hold one of its words.
 
+## 2026-12-05: the render pass merge's validity bits, a byte at a time
+
+The render pass merge (`quest1_rpmerge.c`) keeps a bit per byte of each buffer it shadows, and set and checked them
+one bit at a time: rm_redirect, which runs them, was the layer's top symbol on vrcompositor's render thread. They now
+handle whole bytes (`memset`) and 64-bit words between the range's ends. A/B on one boot, panels on, dashboard shown,
+no stream, `perf` of the render thread 3 x 8 s each: rm_redirect 0.9-1.5 -> 0.3-0.4 % of its samples, the layer as a
+whole 8.0-8.7 -> 5.8-6.0 % (~0.3 ms of CPU a frame on the thread whose CPU time is frame time); merges the same (7.2k
+passes in 5 s, no split), 71.9 fps.
+
 ## 2026-12-04: the layer's lookups on vrcompositor's render thread; Monado's output sets
 
 - **The layer's share of vrcompositor's render thread** (`perf record -t`, 8 s, no stream, dashboard shown): 13 % of
