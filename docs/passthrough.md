@@ -639,6 +639,15 @@ hash and is left as it is. A/B over four SteamVR sessions: the room view draw 2.
 alike (8x8 cell means within 0.4-0.7, as two snapshots of the same shader). The rest of the draw's cost is not
 arithmetic: the frame is a linear image written by the CPU, and the layer 2 x 2.5 MP.
 
+Also measured that day, not levers (no image change allowed, user: the experience must not suffer):
+- The distortion shader's six sRGB `pow()` a pixel (decode of the stream, encode of the output): a test build without
+  them (wrong colours) cost the same within ~0.3 ms (A/B over four SteamVR sessions), so hardware sRGB conversions
+  (sRGB copies and targets) would not pay either.
+- Unseen pixels: Monado's lens warp reads 99.9 % of vrcompositor's 1500x1664 eye images (the panel's corners reach
+  past the eye's tangent extent, l -1.28 r 0.90 u 1.07 d -1.33), so no area of the eye passes can be left out.
+- Comparing totals: the gpuexcl "ms a vsync" figure is per 1/72 s; when the frame rate drops, a frame's own GPU time is
+  that times 72 / fps (55-65 fps at 12-12.5 ms a vsync is ~14-15 ms a frame, over the 13.9 ms budget).
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
