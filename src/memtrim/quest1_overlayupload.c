@@ -64,5 +64,13 @@ __attribute__((visibility("default"))) void *SDL_GL_GetProcAddress(const char *n
 		real_teximage2d = (teximage2d_fn)p;
 		return (void *)teximage2d;
 	}
-	return p;
+	// elsewhere (the Steam client): libquest1_rpspectator.so may take its draws while the spectator view streams
+	// (quest1_overlayview.c, "Steam's own OpenGL work on the view, skipped")
+	static void *(*spect_hook)(const char *, void *);
+	static int spect_looked;
+	if (!overlayupload_on && !spect_looked) {
+		*(void **)&spect_hook = dlsym(RTLD_DEFAULT, "quest1_rpspectator_gl_proc");
+		spect_looked = 1;
+	}
+	return spect_hook ? spect_hook(name, p) : p;
 }

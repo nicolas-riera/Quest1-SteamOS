@@ -30,6 +30,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -187,6 +188,7 @@ static struct {
 	void (*shim_spectator)(void);
 	bool shim_looked;
 } sp;
+static _Atomic uint64_t served_ns; // the last view served (CLOCK_MONOTONIC ns), read by skip_gl
 
 static double since(const struct timespec *t)
 {
@@ -234,6 +236,7 @@ static int gl_view(uint64_t overlay, void *view, uint32_t size)
 	if (sp.shim_spectator)
 		sp.shim_spectator();
 	clock_gettime(CLOCK_MONOTONIC, &sp.last);
+	atomic_store(&served_ns, (uint64_t)sp.last.tv_sec * 1000000000ull + sp.last.tv_nsec);
 	if (!sp.reaper) {
 		pthread_t t;
 		sp.reaper = pthread_create(&t, NULL, reaper, NULL) == 0;
@@ -276,6 +279,106 @@ static int gl_view(uint64_t overlay, void *view, uint32_t size)
 out:
 	pthread_mutex_unlock(&view_lock);
 	return why ? refuse(overlay, view, size, why) : VROverlayError_None;
+}
+
+// Steam's own OpenGL work on the view, skipped. Each frame its VR stream thread still drew the constant texture into
+// its capture target and converted that to NV12 with shaders on llvmpipe: 2.4 cores of the headset's CPU during a
+// spectator session (perf, 2026-12-04: 85 % of Steam's samples in llvmpipe's JIT code, four threads), all for a
+// picture libquest1_v4l2.so then replaces with Monado's in the encoder's input. While this proxy served a view in the
+// last second, draws and blits made from that thread do nothing. Steam takes its GL functions from
+// SDL_GL_GetProcAddress, which libquest1_memtrim.so wraps (preloaded first) and hands each one to
+// quest1_rpspectator_gl_proc below.
+static __thread int8_t stream_thread; // 0: not known yet, 1: Steam's VR stream thread, -1: another thread
+
+static bool skip_gl(void)
+{
+	if (!stream_thread) {
+		char name[16] = {0};
+		pthread_getname_np(pthread_self(), name, sizeof(name));
+		stream_thread = strncmp(name, "CVRStreamThread", 15) == 0 ? 1 : -1;
+	}
+	if (stream_thread < 0)
+		return false;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	uint64_t t = (uint64_t)now.tv_sec * 1000000000ull + now.tv_nsec, s = atomic_load(&served_ns);
+	return s && t - s < 1000000000ull;
+}
+
+static void (*r_DrawArrays)(GLenum, GLint, GLsizei);
+static void (*r_DrawElements)(GLenum, GLsizei, GLenum, const void *);
+static void (*r_DrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
+static void (*r_DrawElementsInstanced)(GLenum, GLsizei, GLenum, const void *, GLsizei);
+static void (*r_DrawRangeElements)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *);
+static void (*r_BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+static void (*r_DispatchCompute)(GLuint, GLuint, GLuint);
+static _Atomic unsigned long skipped;
+
+static bool skip_logged(void)
+{
+	if (!skip_gl())
+		return false;
+	unsigned long n = atomic_fetch_add(&skipped, 1);
+	if (n % 10000 == 0)
+		LOG("Steam's own OpenGL work for the VR stream skipped (%lu calls; the encoder gets Monado's frames)\n", n + 1);
+	return true;
+}
+
+static void w_DrawArrays(GLenum m, GLint f, GLsizei c)
+{
+	if (!skip_logged())
+		r_DrawArrays(m, f, c);
+}
+static void w_DrawElements(GLenum m, GLsizei c, GLenum t, const void *i)
+{
+	if (!skip_logged())
+		r_DrawElements(m, c, t, i);
+}
+static void w_DrawArraysInstanced(GLenum m, GLint f, GLsizei c, GLsizei n)
+{
+	if (!skip_logged())
+		r_DrawArraysInstanced(m, f, c, n);
+}
+static void w_DrawElementsInstanced(GLenum m, GLsizei c, GLenum t, const void *i, GLsizei n)
+{
+	if (!skip_logged())
+		r_DrawElementsInstanced(m, c, t, i, n);
+}
+static void w_DrawRangeElements(GLenum m, GLuint s, GLuint e, GLsizei c, GLenum t, const void *i)
+{
+	if (!skip_logged())
+		r_DrawRangeElements(m, s, e, c, t, i);
+}
+static void w_BlitFramebuffer(GLint a, GLint b, GLint c, GLint d, GLint e, GLint f, GLint g, GLint h, GLbitfield m,
+                              GLenum fl)
+{
+	if (!skip_logged())
+		r_BlitFramebuffer(a, b, c, d, e, f, g, h, m, fl);
+}
+static void w_DispatchCompute(GLuint x, GLuint y, GLuint z)
+{
+	if (!skip_logged())
+		r_DispatchCompute(x, y, z);
+}
+
+EXPORT void *quest1_rpspectator_gl_proc(const char *name, void *p)
+{
+	if (!name || !p)
+		return p;
+#define W(n)                                                                                                          \
+	if (strcmp(name, "gl" #n) == 0) {                                                                              \
+		*(void **)&r_##n = p;                                                                                  \
+		return (void *)w_##n;                                                                                  \
+	}
+	W(DrawArrays)
+	W(DrawElements)
+	W(DrawArraysInstanced)
+	W(DrawElementsInstanced)
+	W(DrawRangeElements)
+	W(BlitFramebuffer)
+	W(DispatchCompute)
+#undef W
+	return p;
 }
 
 static bool is_gl(const VRNativeDevice_t *dev)
