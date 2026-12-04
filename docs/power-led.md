@@ -59,9 +59,11 @@ No UI yet. Lasting settings: edit `/etc/quest1/led.conf` (lost at image build un
   Which settings an effect shows comes from `q1-led list` (its "(color)" / "(colors)" / "source=" hints) and a short
   table in `src/q1qam/q1qamd` (speed: all but battery, off, static and the sensor effects; dimmest level: breathing,
   breathing_spectrum, blink, heartbeat; colour counts of the multi-colour effects).
-- Write access: q1qamd runs as `steamos`; `q1-led set` needs root. Proposed (waiting for the user's go, since it grants
-  steamos a root command; not in `device/holo-qam.sh` yet): `/etc/sudoers.d/q1qam`, checked with `visudo -cf`,
-  `steamos ALL=(root) NOPASSWD: /usr/local/sbin/q1-led set *` and nothing else. q1qamd already parses every value first
+- Write access: q1qamd runs as `steamos`; `q1-led set` needs root. `device/holo-qam.sh` writes
+  `/etc/sudoers.d/q1qam` (approved by the user, 2026-12-04), checked with `visudo -cf`:
+  `steamos ALL=(root) NOPASSWD: /usr/local/sbin/q1-led set *` and nothing else; `q1-led set` itself takes only its
+  known keys, one line each (anything else exits 2). q1qamd already parses every value first
   (key whitelist, effect names from `q1-led list`, numbers clamped and re-formatted, `RRGGBB` colours, `gpu|cpu`) and
   runs `sudo -n q1-led set k=v ...` as an argument list, no shell (tested by posting `{"effect":"x;rm"}`: refused).
-  Until then the tab's LED changes are refused (the request path was tested with q1qamd run as root).
+  Checked on the headset: `sudo -n q1-led set override=0` as steamos works, `sudo -n id` asks for a password,
+  `q1-led set bogus=1` is refused.

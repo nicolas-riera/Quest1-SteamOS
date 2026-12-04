@@ -14,7 +14,7 @@ case "$1" in
 install) ;;
 uninstall)
 	systemctl disable --now q1-qam.service 2>/dev/null || true
-	rm -rf /etc/systemd/system/q1-qam.service $L /usr/local/share/q1qam
+	rm -rf /etc/systemd/system/q1-qam.service $L /usr/local/share/q1qam /etc/sudoers.d/q1qam
 	systemctl daemon-reload 2>/dev/null || true
 	exit 0 ;;
 *) echo "usage: $0 install|uninstall" >&2; exit 2 ;;
@@ -25,6 +25,13 @@ install -m 755 $S/q1qamd $L/q1qamd
 install -m 644 $S/inject.js $L/inject.js
 install -m 755 $S/mkicon.py $L/mkicon.py
 install -m 644 $D/../src/steamvr-quest1/mkrendermodel.py $L/mkrendermodel.py
+
+# the tab's power LED settings: q1qamd (as steamos) runs `sudo -n q1-led set k=v ...`, and nothing else as root
+# (approved by the user, 2026-12-04). q1-led set takes only its known keys, one line each (src/q1led/q1led.c).
+echo 'steamos ALL=(root) NOPASSWD: /usr/local/sbin/q1-led set *' > /etc/sudoers.d/q1qam.new
+chmod 440 /etc/sudoers.d/q1qam.new
+if visudo -cf /etc/sudoers.d/q1qam.new >/dev/null; then mv /etc/sudoers.d/q1qam.new /etc/sudoers.d/q1qam
+else rm -f /etc/sudoers.d/q1qam.new; echo "holo-qam: the sudoers line was refused by visudo" >&2; fi
 
 # Steam's own switch for its debug port (read at Steam's start; q1-steamui-patch.service makes it too)
 install -d /home/steamos/.local/share/Steam

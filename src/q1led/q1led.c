@@ -732,6 +732,17 @@ static int set_main(int argc, char **argv)
 			return 2;
 		}
 		size_t kl = (size_t)(eq - argv[a]);
+		// steamos may run `set` as root (the quick menu's tab: /etc/sudoers.d/q1qam, device/holo-qam.sh): only the
+		// known keys, one line each
+		static const char *const keys[] = {"override", "effect", "speed",  "brightness", "floor", "alerts",
+		                                   "standby",  "source", "color", "colors"};
+		bool known = false;
+		for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]) && !known; k++)
+			known = strlen(keys[k]) == kl && !strncmp(argv[a], keys[k], kl);
+		if (!known || strpbrk(argv[a], "\r\n")) {
+			fprintf(stderr, "q1-led: unknown key or a line break: %s\n", argv[a]);
+			return 2;
+		}
 		int i;
 		// "color" and "colors" are one key
 		bool col = !strncmp(argv[a], "color", 5) && (argv[a][5] == '=' || (argv[a][5] == 's' && argv[a][6] == '='));
