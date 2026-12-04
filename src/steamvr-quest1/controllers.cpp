@@ -1421,7 +1421,12 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			const double since = now - hd.pinchChangedAt;
 			hd.pinchChangedAt = now;
 			if (raw) {
-				if (hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.05)
+				// the second pinch of a double click (within 0.6 s of the first's release) needs only the palm within
+				// 60 degrees, no new dwell: worn, 2026-12-04, the pinches were all seen (pairs 0.18-0.31 s apart) but
+				// a double click still failed now and then, with the palm drifting to 21-27 degrees during the pairs:
+				// a moment past 40 degrees restarted the 0.2 s of facing and the second pinch was nothing
+				const bool second = now - hd.systemUpAt < 0.6 && hd.palmAngle < 60;
+				if ((hd.palmFacing && now - hd.facingSince > 0.2 && now - hd.systemUpAt > 0.05) || second)
 					hd.pinchKind = PK_SYSTEM;
 				else if (!hd.palmFacing && dashboard && now - hd.triggerUpAt > 0.05)
 					hd.pinchKind = PK_TRIGGER;
@@ -1432,6 +1437,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					     "%.0f ms before, last press %.2f s ago)\n",
 					     d->left ? "left" : "right", hd.palmAngle, now - hd.facingSince, hd.pinchWidest * 1000,
 					     since * 1000, now - hd.systemDownAt);
+				else if (hd.palmAngle < 60 || now - hd.systemUpAt < 1.0)
+					CLog("quest1: hands: %s pinch not taken as the button (palm %.0f deg, %s %.2f s, last button "
+					     "release %.2f s ago)\n", d->left ? "left" : "right", hd.palmAngle,
+					     hd.palmFacing ? "facing for" : "not facing", hd.palmFacing ? now - hd.facingSince : 0.0,
+					     now - hd.systemUpAt);
 				if (hd.pinchKind == PK_SYSTEM)
 					hd.systemDownAt = now;
 				hd.pinchClosest = hf.pinchDist;
@@ -1447,11 +1457,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				hd.pinchWidest = hf.pinchDist;
 			}
 		}
-		gestureSystem = hd.pinchDown && hd.pinchKind == PK_SYSTEM ? 1.f : 0.f;
-		gestureTrigger = hd.pinchDown && hd.pinchKind == PK_TRIGGER ? 1.f : 0.f;
 	} else if (!hd.handActive) {
 		hd.pinchDown = hd.palmFacing = false;
 		hd.pinchKind = PK_NONE;
+	}
+	// held through a short loss of the hand (under 0.3 s, handActive): a pinch must not let go of the button and press
+	// it again when a sample or two is missing
+	if (hd.handActive) {
+		gestureSystem = hd.pinchDown && hd.pinchKind == PK_SYSTEM ? 1.f : 0.f;
+		gestureTrigger = hd.pinchDown && hd.pinchKind == PK_TRIGGER ? 1.f : 0.f;
 	}
 	// each hand's own button (left Menu, right Oculus) is its "system": both are bound in our dashboard bindings
 	float system = std::max(bSystem, gestureSystem);

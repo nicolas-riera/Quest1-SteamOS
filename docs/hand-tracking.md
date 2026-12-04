@@ -379,6 +379,13 @@ is false there with the dashboard closed. The hands now show when it is true or 
 application (earlier log): false. And the button's disc and ring looked drawn behind the hand: blended over the dark
 translucent hand, the translucent disc let the fingers show through it. The button now replaces the hand's pixels
 (no blending; the world still shows through the disc; a hard edge) and sits 1.5 cm more toward the eyes.
+Worn, 15:24 (double click "still capricious"): the logs show every pinch of the pairs seen as a button press, 0.18 to
+0.31 s apart, closing to 4-10 mm and opening to 39-112 mm between; some attempts gave a single press, while the palm
+drifted to 21-27 degrees from the head. A moment past 40 degrees ended "facing", and the second pinch then needed
+0.2 s of facing again: it was nothing. Now the second pinch of a double click (within 0.6 s of the first's release)
+needs only the palm within 60 degrees; the button stays pressed through a short loss of the hand (under 0.3 s) instead
+of letting go and pressing again; a pinch with the palm under 60 degrees (or within 1 s of a button release) that is
+not taken as the button is logged with why.
 
 **Manual switch.** On the quick menu's request the controllers are hidden at once (no frozen controllers while no
 hand is seen), and for 3 s nothing on the controllers brings them back (their uses counted by q1handsd are re-based
