@@ -373,8 +373,19 @@ the player at 60 Hz), panels on, the dashboard showing Chromium's overlay. Same 
   Skia `GaneshVulkan`; the decoder's NV12 dma-bufs come in through our layer's modifier import, `QUEST1_VK_DMABUF`):
   GPU main thread 814 -> 283 ms a second, `FinishPaintCurrentFrame` 9.3 -> 1.95 ms, `SwapBuffers` 7.0 -> 2.5 ms,
   Viz ~24 -> ~41 frames a second. Dropped 20-27 % idle and ~35 % hover, against 28-49 % / 41-55 % with ANGLE that
-  session. The picture was right in a snapshot. **Not adopted yet**: the headset froze (ssh dead, ping alive) a few
-  minutes into the next A/B with it; the cause is not known yet.
+  session. The picture was right in a snapshot. The headset froze (ssh dead, ping alive) a few minutes into the
+  next A/B with it. **Adopted** (`device/holo-flatpak-gpu.sh`, `--use-vulkan` and the features above) once that
+  was explained:
+  - the freeze was our test tool's: `ytbench.py stop` stopped its systemd unit, but Flatpak moves the app into a
+    scope of its own, so every test Chromium kept running, and a new launch reached the old one's DevTools port.
+    It happened again at 22:13 with a memory log on `/userdata`: 44-49 `chrome` processes, six GPU processes,
+    ~300 MB available and the swap busy, load 36; the headset came back by itself once they were killed. The tool
+    now ends its Chromium for real. With one instance, Chromium in Vulkan held still over 5 minutes: its GPU
+    process at ~67 MB of GPU memory and 73 MB of ION, 314 MB available at the lowest, nothing growing;
+  - alternated A/B with the direct frames, panels on, 4 x 15 s each way: dropped idle / hover with ANGLE 41-44 /
+    55-58 %, with Vulkan 27-37 / 33-42 %. As installed: 17-44 % idle, 30-39 % hover;
+  - a snapshot during the pile-up showed the player solid green (a picture never written); 20 snapshots 3 s
+    apart with one instance, in Vulkan and then in ANGLE: none (`greenfrac`, the share of NV12-zero green).
 - Tried, no gain:
   - kgsl's dispatcher (`/sys/class/kgsl/kgsl-3d0/dispatch`: inflight 15 -> 4, context_burst_count 5 -> 2):
     alternated A B A B: 27 / 29 % idle as is, 36 / 33 % changed; hover ~42 % both. A first run that looked like
