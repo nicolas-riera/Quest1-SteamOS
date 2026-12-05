@@ -149,6 +149,32 @@ The other idle costs looked at the same night, left as they are: Meta's tracking
 CtrllrCam 21 % for controllers that are asleep, on CPUs 0-3; it stops in standby, docs/todo.md), vrcompositor's render
 thread at 9 fps (10-11 %, diffuse), fakelogd (1.6 %, already batched).
 
+## 2026-12-05: vrcompositor at 2 frames a second with the panels off
+
+With the headset put down, the layer still let vrcompositor render 9 frames a second (one every 8 periods), which no
+one sees: with the panels off the layer commits none to the display. vrcompositor alone took 196 ms of CPU a second
+(its render thread 115 ms, ~13 ms a frame at idle clocks), plus the layer's and the driver's threads that each frame
+wakes. The layer now holds it to 2 frames a second (`QD_IDLE_PERIOD_NS`, quest1_display_present.c). The held frame
+looks every 50 ms for whether Monado removed `/tmp/quest1-panels-off` (it does before it powers the panels), or for a
+stream, and then goes at once. Removing the flag by hand 8 times, vrcompositor's render thread ran again 9-53 ms
+later (`schedstat`), where a held frame waited up to 111 ms before.
+
+The driver's pose thread (`quest1 poses`) publishes a located pose 250 times a second while vrcompositor has not
+presented for 0.2 s (start-up, virtual display). At 9 frames a second that never happened; at 2 it did, most of the
+time: the thread went from 233 to 466 slices a second, and its IPC rounds took Monado's IPC thread from 31 to 57 ms of
+CPU a second. With the panels off and no stream, the gaps between frames now get a pose every 100 ms, which is about
+what SteamVR got from the 9 frames a second before.
+
+Put down, same boot, `schedstat` over 10 s:
+
+| | 9 fps | 2 fps |
+| --- | --- | --- |
+| vrcompositor | 192 ms/s | 73 ms/s |
+| vrserver (with the driver) | 146 | 147 |
+| monado-service | 84 | 78 |
+
+That is ~12.5 % of a core less. SteamVR's logs show no warning, and Monado's log shows vrcompositor at 2.0 fps.
+
 ## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
 
 - **Room view alone** (no stream, panels on, GPU at 710 MHz): GPU 52 % busy, vrcompositor 4.66 ms a vsync, Monado

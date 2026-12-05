@@ -1724,6 +1724,10 @@ public:
 			pthread_setname_np(pthread_self(), "quest1 poses");
 			// while vrcompositor presents, poses are published by PublishFramePose only; before
 			// that (start-up, virtual display) at 250 Hz. vrlink's pose: at 250 Hz while it reads it.
+			// With the panels off and no stream, the layer holds vrcompositor to 2 frames a second, and the gaps
+			// between them get ~10 poses a second, as SteamVR had at the 9 frames a second before (2026-12-05: at
+			// 250 a second, each an IPC round to Monado, this thread and Monado's IPC thread took 6 % of a core).
+			bool idle = false;
 			for (unsigned tick = 0; poseThreadRunning; tick++) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(4));
 				if (tick % 128 == 0)
@@ -1740,8 +1744,13 @@ public:
 						Log("quest1: proximity: %s\n", worn ? "worn" : "not worn");
 					}
 				}
+				if (tick % 32 == 8) {
+					struct stat st;
+					idle = access("/tmp/quest1-panels-off", F_OK) == 0 &&
+					       !(stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3);
+				}
 				WriteHmdPose();
-				if (MonotonicSeconds() - xr.lastPresent < 0.2)
+				if (MonotonicSeconds() - xr.lastPresent < 0.2 || (idle && tick % 25 != 0))
 					continue;
 				XrPosef unused;
 				DriverPose_t p;
