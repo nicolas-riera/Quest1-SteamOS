@@ -12,7 +12,10 @@
 #  - H.264 is decoded by venus through VA-API (src/vaapi/quest1_drv_video.c), its frames shown without a copy: the
 #    render node, GBM and DRI3 that Chromium needs for that on X11 come from libquest1_gbm.so (src/vaapi/quest1_gbm.c);
 #  - on YouTube, an extension of ours (src/chromium-hwvideo) hides the codecs the headset decodes in software (VP9,
-#    AV1), which YouTube would otherwise pick.
+#    AV1), which YouTube would otherwise pick;
+#  - its window's frames go to its dashboard overlay without X and without a CPU copy (QUEST1_WSI_DIRECT, the shim's
+#    X11 WSI hands its swapchain images to q1apps: src/q1desktop/q1frames.h). Dropped frames at 1080p60 with the panels
+#    on, idle / pointer over the player: 65 / 68 % -> 27-32 / 41-45 % (docs/desktop.md).
 # The sandbox sees our libraries at /run/host/usr/local (host-os, read-only): always the installed ones.
 # QUEST1_FLATPAK_GPU_APPS: the app ids to set up (default: org.chromium.Chromium); the flags file is Chromium's.
 # Run as root: sh holo-flatpak-gpu.sh install      (uninstall: flatpak override --system --reset <app id>)
@@ -35,7 +38,7 @@ for a in $APPS; do
 		--env=QUEST1_VKSHIM_LAYER=$H/libVkLayer_quest1_steamvr_compat.so \
 		--env=QUEST1_VKSHIM_WSI=1 --env=QUEST1_VKSHIM_EMULATE=1 --env=QUEST1_VK_DMABUF=1 \
 		--env=QUEST1_VKSHIM_CACHED_READBACK=1 --env=QUEST1_VKSHIM_MAX_INFLIGHT=4 --env=QUEST1_VKSHIM_NO_MUTABLE=1 \
-		--env=QUEST1_VKSHIM_MEM_CACHE=1 \
+		--env=QUEST1_VKSHIM_MEM_CACHE=1 --env=QUEST1_WSI_DIRECT=1 \
 		--env=LIBVA_DRIVER_NAME=quest1 --env=LIBVA_DRIVERS_PATH=$H/dri
 done
 
