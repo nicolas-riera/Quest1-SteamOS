@@ -89,7 +89,11 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   2.55. Nothing to win there first.
 - **Room view under a keyed stream** (simulator, dashboard closed): vrcompositor 8.6-9.1 ms, Monado 4.5, GPU
   saturated, ~70 fps (was 12-12.5 ms a frame and 48-60 fps worn before the stream was composited by Monado,
-  docs/streaming.md). Still no margin: what is left of vrcompositor's 9 ms is to measure by skipping draws.
+  docs/streaming.md). Still no margin. Each draw group skipped live (test build of the layer): the two geometry
+  overlays of the system layer (`distort_geom_ps` / `_reflect_ps`, 144 and 6 indices) cost ~3 ms (vrcompositor 8.6 ->
+  5.7 ms a vsync, 71.3 fps), but they are visible: skipped, 43 % of the eyes' pixels change, a large area in the middle
+  of each eye. The other groups (room view, bounds lines, the dashboard's quads, a downsampling chain of 10 small
+  passes) were lost in the saturation (frame rate moving 50-71 between windows): no lever found there yet.
 - **SteamVR's UI (vrwebhelper) at ~2.4 ms of GPU a vsync while a stream runs with the dashboard open**: the dashboard
   opened over a running app focuses its Resume button, whose focus ring blinks (`gamepaduibutton_Blinker`, 1.2 s x
   20 iterations): a compositor-side CSS animation, 52 overlay frames a second for 24 s (Chromium trace over the
