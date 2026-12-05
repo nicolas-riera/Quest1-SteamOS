@@ -140,6 +140,8 @@ if [ -n "$V4L2SRC" ]; then
 		"$V4L2SRC/quest1_angle_egl.c" -ldl
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_streamdrm.so \
 		"$V4L2SRC/quest1_streamdrm.c"
+	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_vlcfix.so \
+		"$V4L2SRC/quest1_vlcfix.c" -ldl
 fi
 # Steam's stream client (Steam Link) draws with ANGLE, on the GPU: these are its libEGL.so.1 and libGL.so.1, in a
 # directory only that process has in its library path (src/v4l2shim/quest1_streamclient.c). Its libdrm.so.2 there
@@ -163,7 +165,11 @@ chmod 755 /usr/local/bin/q1-hwdec
 # VLC's launcher: the hardware decoder when the file it is opened with is one venus decodes (8-bit progressive
 # H.264 or HEVC), plain VLC otherwise. VLC's --avcodec-codec names one decoder and libavcodec does not fall back
 # from one decoder to another, so the choice is made here, before VLC starts. A stream of another codec played later
-# in the same VLC is decoded in software (VLC ignores the name then).
+# in the same VLC is decoded in software (VLC ignores the name then). With the hardware decoder VLC also gets
+# libquest1_vlcfix.so: the timestamps VLC's libavcodec 58 needs for it (src/v4l2shim/quest1_vlcfix.c; without it
+# no picture was shown, 2026-12-05). The video goes out through plain X11 (xcb_x11), not VLC's default OpenGL output:
+# apps run on Steam's X display (:1, Xvfb), where OpenGL is Mesa's llvmpipe on the CPU. 2026-12-05, 1080p60 HEVC,
+# 12 s: OpenGL 250 % of a core and 507 late frames (also in software decoding), xcb_x11 57 % and none.
 cat > /usr/local/bin/q1-vlc <<'EOF'
 #!/bin/bash
 hw=
@@ -182,8 +188,10 @@ if [ -w /dev/video32 ] && [ -f /usr/local/lib/libquest1_v4l2.so ]; then
 		break
 	done
 fi
-[ -n "$hw" ] && exec /usr/local/bin/q1-hwdec /usr/bin/vlc --avcodec-codec=$hw "$@"
-exec /usr/bin/vlc "$@"
+[ -n "$hw" ] && [ -f /usr/local/lib/libquest1_vlcfix.so ] &&
+	exec env LD_PRELOAD=/usr/local/lib/libquest1_vlcfix.so${LD_PRELOAD:+:$LD_PRELOAD} \
+		/usr/local/bin/q1-hwdec /usr/bin/vlc --vout=xcb_x11 --avcodec-codec=$hw "$@"
+exec /usr/bin/vlc --vout=xcb_x11 "$@"
 EOF
 chmod 755 /usr/local/bin/q1-vlc
 if [ -f /usr/share/applications/vlc.desktop ]; then

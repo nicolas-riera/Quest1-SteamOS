@@ -38,6 +38,7 @@
 //  - Private buffer flags (QCOM_*, one of them the same bit as V4L2_BUF_FLAG_LAST) are cleared.
 // A control the driver refuses is logged once and reported as done: Steam drops the hardware encoder on any error.
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -929,11 +930,18 @@ int q1_sys_poll(struct pollfd *fds, unsigned long n, int timeout_ms)
 	return (int)syscall(SYS_ppoll, fds, n, timeout_ms < 0 ? NULL : &ts, NULL, 0);
 }
 
-// poll() on the decoder alone: the wait for a stream's first frame (q1dec_poll)
+// poll() on the decoder alone: the wait for a stream's first frame (q1dec_poll). Every other poll() is libc's own
+// (ppoll): a cancellation point, as the client expects. The raw system call (q1_sys_poll, kept for the library's
+// own waits, some under its locks) cannot be cancelled: VLC stops its D-Bus thread with pthread_cancel while it waits
+// in poll(), and with the library preloaded VLC never exited (2026-12-05: the thread stayed in poll, the main thread
+// waited for it in the plugin's unload).
 EXPORT int poll(struct pollfd *fds, nfds_t n, int timeout)
 {
 	struct q1dec *d = n == 1 && fds && fds[0].fd >= 0 ? q1dec_find(fds[0].fd) : NULL;
-	return d ? q1dec_poll(d, fds, timeout) : q1_sys_poll(fds, n, timeout);
+	if (d)
+		return q1dec_poll(d, fds, timeout);
+	struct timespec ts = {.tv_sec = timeout / 1000, .tv_nsec = (long)(timeout % 1000) * 1000000};
+	return ppoll(fds, n, timeout < 0 ? NULL : &ts, NULL);
 }
 
 // epoll on the decoder: a SOURCE_CHANGE for the client is an eventfd of ours in its set (quest1_vdec.c)
@@ -948,13 +956,17 @@ EXPORT int epoll_ctl(int epfd, int op, int fd, struct epoll_event *ev)
 
 // When every event of a wake-up was one of the decoder's that says nothing to the client, the wait goes on: 0 is a
 // timeout, and vrlink's decoder thread takes 0 from a wait with no timeout as a failure and stops (2026-11-11).
+// The wait is libc's own, a cancellation point like poll() above.
 EXPORT int epoll_pwait(int epfd, struct epoll_event *ev, int max, int timeout, const sigset_t *ss)
 {
+	static int (*real)(int, struct epoll_event *, int, int, const sigset_t *);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "epoll_pwait");
 	struct timespec t0, t;
 	if (timeout > 0)
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 	for (int left = timeout;;) {
-		int n = (int)syscall(SYS_epoll_pwait, epfd, ev, max, left, ss, _NSIG / 8);
+		int n = real ? real(epfd, ev, max, left, ss) : (int)syscall(SYS_epoll_pwait, epfd, ev, max, left, ss, _NSIG / 8);
 		if (n <= 0)
 			return n;
 		n = q1dec_epoll_events(epfd, ev, n);

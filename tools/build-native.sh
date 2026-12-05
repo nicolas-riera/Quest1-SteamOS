@@ -13,7 +13,7 @@
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
-#                      libquest1_v4l2.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
+#                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      libquest1_memtrim.so (src/memtrim), qt6/plugins/ksystemstats (src/ksysgpu)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
@@ -106,6 +106,8 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_v4l2.
 # libdrm.so.2 (device/holo-steam-session.sh links them into /usr/local/lib/quest1-streamclient)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_angle_egl.so v4l2shim/quest1_angle_egl.c -ldl
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_streamdrm.so v4l2shim/quest1_streamdrm.c
+# VLC's libavcodec 58 and the v4l2m2m decoders: the timestamps (q1-vlc preloads it)
+cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_vlcfix.so v4l2shim/quest1_vlcfix.c -ldl
 # Remote Play spectator: the PC's input, cursor and gamepads kept out of the headset, Steam's VR stream fed with
 # Monado's spectator frames (IVROverlayView proxy; preloaded by steam-q1)
 cc -O2 -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_rpspectator.so rpspectator/quest1_rpspectator.c \

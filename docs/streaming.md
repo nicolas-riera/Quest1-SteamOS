@@ -180,6 +180,27 @@ HEVC up to 4096x2304, and starts plain VLC otherwise. Checked: 8-bit H.264 (a `f
 on venus, 10-bit H.264 and VP9 in software. The choice is made once, at the start: another codec opened later in
 the same VLC plays in software (VLC ignores the name then), but a 10-bit stream of the same codec would not play.
 
+VLC again (2026-12-05, user: hardware decoding in VLC "worked very badly"). Three causes, measured on the user's
+files (Bad Apple, 480x360 H.264; a 300x270 H.264 clip; a 1920x1080 60 fps HEVC screen recording):
+- **No picture**: VLC said "buffer deadlock prevented" and showed nothing, though venus decoded every frame. VLC's
+  libavcodec is 58 (FFmpeg 4.4), whose v4l2m2m decoders carry a packet's pts through the driver converted with the
+  context's `pkt_timebase` (else `time_base`). VLC sets neither (its timestamps are microseconds), so every frame came
+  back at 0; and VLC's MP4 demuxer gives a video track without a composition offset table no pts at all, only a dts,
+  which the v4l2m2m decoders do not carry. Every picture was dropped as one before the start. `quest1_vlcfix.c`
+  (`libquest1_vlcfix.so`, preloaded by `q1-vlc` with the hardware decoder only) sets `pkt_timebase` to VLC's tick
+  and gives a packet with no pts its dts, before each `avcodec_send_packet`. Found with a probe of VLC's
+  `avcodec_send_packet` / `avcodec_receive_frame` (pts in and out).
+- **VLC never exited** with `libquest1_v4l2.so` preloaded: VLC stops its D-Bus thread with `pthread_cancel` while it
+  waits in `poll()`, and the library's `poll` (and `epoll_pwait`) went to the raw system call, which is not a
+  cancellation point. The calls it passes on now go to libc's own (`ppoll`, `epoll_pwait`); its own waits stay raw.
+- **Late frames in any decoding**: apps run on Steam's X display (Xvfb), where VLC's default OpenGL output is Mesa's
+  llvmpipe on the CPU. `q1-vlc` now asks for VLC's plain X11 output (`xcb_x11`).
+Measured, 12 s with VLC's window on `:1` (sound off): 1080p60 HEVC with the OpenGL output 250 % of a core and 507
+late frames (software decoding: 558), with xcb_x11 and venus 57 % and none; Bad Apple 20 late frames, then none
+(120 ticks of CPU in 12 s). Without a window (`--vout=dummy`), each file plays in its own length and exits: 10.7 s
+for the 10.3 s clip, 14.4 s for the 13.8 s HEVC one, no picture late or dropped, HEVC 37 % of a core against more
+than 100 % in software. The user watched Bad Apple with its sound in the headset: fine.
+
 `omxprobe.c` can run the vendor decoder the same way as it did the encoder, to compare firmware logs.
 
 ### Decoded frames to the GPU with no copy: proven (2026-11-10)
