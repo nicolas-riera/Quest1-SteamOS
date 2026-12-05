@@ -83,13 +83,21 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
-## 2026-12-05: q1apps at 10 rounds a second while nothing is open
+## 2026-12-05: idle, two of our services: q1apps and q1-ptprovider
 
 `q1apps` (the overlays of the apps Steam starts, src/q1desktop) took 2.8 % of a core with no app open: its loop ran
 every 16 ms, and each round polls SteamVR through vrclient's IPC, whose atomics the kernel emulates (2026-11-30
 section). It now waits 100 ms a round while no app is open and no Remote Play session runs (X events still wake it
 at once): 0.4 % of a core. Checked: a window opened on Steam's display (`xmessage`) was shown as its overlay at once
 and the loop went back to 60 rounds a second while it was open.
+
+`q1-ptprovider` (the room view's camera frames, src/camtap) took 4.6 % of a big core with the room view off: to keep a
+recent frame ready for when it turns on, it replaced it twice a second, each time with the whole composite (`perf`:
+`RenderComposite` + `DynRun` 88 % of its samples). Now every 1.5 s (still under the 2 s after which it disables the
+room view's data), and a round whose frame could not be written is tried again at the next frame set instead of 1.5 s
+later: 1.8 % of a core. Checked: no disable/enable in its log; the room view turned on took its frames at once (the
+provider back to a composite per frame set, 39 % of a core while shown). The ready frame is up to 1.5 s old instead of
+0.5 when the room view turns on, for the frame or two before the next one.
 
 ## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
 

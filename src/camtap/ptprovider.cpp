@@ -1218,12 +1218,15 @@ int main()
 		// The records to write this frame into. At most one record per camera is ready (1) at a time, the newest frame: the
 		// compositor takes any ready record, and with several it took old ones (up to 1.7 s old, 336 times a minute while it
 		// ran slow: the view jumped back). A record it has taken (2) is left alone; it frees older taken ones itself.
-		// While it takes nothing (roomview hidden) the ready frame is only replaced twice a second, to keep the CPU idle.
-		bool canWrite;
+		// While it takes nothing (roomview hidden) the ready frame is only replaced every 1.5 s, to keep the CPU idle: the
+		// composite took 4.6 % of a big core at twice a second (2026-12-05). Under the 2 s after which the roomview's data
+		// is disabled (below); a round whose frame could not be written (no new frame set, no capture pose) is tried
+		// again at the next frame set instead of 1.5 s later.
+		bool canWrite, idleRound = false;
 		{
 			bool reading = now - lastTake < 1000000000LL;
 			int target[2] = {-1, -1};
-			if (reading || now - lastIdle >= 500000000LL) {
+			if (reading || now - lastIdle >= 1500000000LL) {
 				for (int c = 0; c < 2; c++)
 					for (int i = 0; i < N && target[c] < 0; i++)
 						if ((slot[c] + i) % N != readyIdx[c] && __atomic_load_n(Rec(c, (slot[c] + i) % N), __ATOMIC_ACQUIRE) == 0)
@@ -1270,8 +1273,7 @@ int main()
 				stallSince = 0;
 			if (canWrite) {
 				slot[0] = target[0], slot[1] = target[1];
-				if (!reading)
-					lastIdle = now;
+				idleRound = !reading;
 			}
 		}
 		bool fresh = false;
@@ -1392,6 +1394,8 @@ int main()
 			fresh = false;
 		}
 		if (fresh) {
+			if (idleRound)
+				lastIdle = now;
 			if (!capNs) { // test patterns
 				TrackedDevicePose_t hp = {};
 				VRSystem()->GetDeviceToAbsoluteTrackingPose(TrackingUniverseRawAndUncalibrated, 0, &hp, 1);
