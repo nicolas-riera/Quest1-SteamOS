@@ -348,7 +348,7 @@ default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-fl
   - Only the Flatpak Chromium has been run this way. The VA-API driver serves any VA-API client, but none other has
     been tried.
   - The video passes through two CPU copies on its way to the overlay: the presentation into Xvfb
-    (`quest1_wsi_x11.c`), then q1apps' capture. (Gone with the direct frames below, once they are installed.)
+    (`quest1_wsi_x11.c`), then q1apps' capture. (Gone with the direct frames below.)
 
 ### With the panels on (2026-12-05 evening)
 
@@ -362,7 +362,8 @@ the player at 60 Hz), panels on, the dashboard showing Chromium's overlay. Same 
   waited for a CPU twice as long as they ran (schedstat: 264 % waiting, 127 % running).
 - **Direct frames** (`src/q1desktop/q1frames.h`): the WSI hands its swapchain images to q1apps, which gives them to
   SteamVR as the overlay's texture; no CPU copy is left (there were about nine). Dropped idle / hover 65 / 68 % ->
-  35 / 53 %, later 27-32 / 41-45 %; q1apps 56 -> 6 % of a core. Opt-in (`QUEST1_WSI_DIRECT=1`), not installed yet.
+  35 / 53 %, later 27-32 / 41-45 %; q1apps 56 -> 6 % of a core. Installed by `device/holo-flatpak-gpu.sh`
+  (`QUEST1_WSI_DIRECT=1`): as installed, idle 20-31 %, hover 31-50 % (two runs each); Steam starts with the shim.
 - **What bounds it now: Chromium's GPU-process main thread.** A Chromium trace (DevTools `Tracing`, categories viz,
   gpu, cc, media) over 5 s: Viz drew and swapped only ~24 frames a second, the GPU main thread busy 81 % of the
   time, `SkiaOutputSurfaceImplOnGpu::FinishPaintCurrentFrame` 9.3 ms and `SwapBuffers` 7.0 ms a frame. perf of that
@@ -394,8 +395,9 @@ the player at 60 Hz), panels on, the dashboard showing Chromium's overlay. Same 
   `src/v4l2shim/test_vdec_poll.c` (the VA driver's order of calls; "late" looks at the decoder only after the
   handover): installed library 7/10 and 0/10 started, fixed 10/10 and 10/10. In Chromium with the panels on, every
   decoder of a quality-switch run then started (event ~20 ms after the handover). An earlier guess (venus slow to
-  start, the 1 s wait raised to 5 s) was wrong and dropped. The video still paused after a switch or two with the
-  panels on, with every decoder running: not explained yet.
+  start, the 1 s wait raised to 5 s) was wrong and dropped. The pauses left after a switch or two, with every
+  decoder running, were YouTube's cookie dialog: the test profile is empty, and YouTube shows it again ~20 s after
+  it was refused. With it refused before each switch (`qsw.py`), 10 switches in a row played without a pause.
 - Chromium's probing of `/dev/video*` makes the kernel print "Bad caps for driver" warnings (`v4l_querycap`) for
   one of Meta's camera drivers: noise only.
 
