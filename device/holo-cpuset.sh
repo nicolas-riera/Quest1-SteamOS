@@ -42,6 +42,14 @@
 # renderers are born with 4-7).
 # ksoftirqd/7, which takes over the Wi-Fi's receive work when it runs long (interrupts above), goes to nice -10 so
 # Steam's threads (nice -1) on CPU 7 do not delay it.
+# CPU 7 also has no realtime thread of userspace (Monado's, PipeWire's data loops, vrlink's, the compositors'): each
+# pass takes CPU 7 out of their affinity (q1-cpuset keep_rt_off; the shim does the same for vrlink's threads as it
+# makes them realtime, src/v4l2shim/quest1_vrlink.c). ksoftirqd/7 is a normal thread, so a realtime thread on CPU 7
+# runs before it for as long as it wants, while the Wi-Fi's receive rings fill and the radio drops what does not fit,
+# before the kernel counts anything. Worn, a 30-minute PCVR session on Wi-Fi only (2026-12-05) froze 3-8 s nine times:
+# each time vrlink lost a frame, reset, and lost the frames it waited for after each reset again, every second
+# (docs/streaming.md); ksoftirqd/7 had waited up to 472 ms at once since the boot. Normal threads stay on 4-7 (they
+# yield to it: nice -10).
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -59,6 +67,8 @@ IRQS = {"WLAN_CE_": "7"}
 WIDEN = ("steamwebhelper", {4, 5, 6}, {4, 5, 6, 7})
 # the softirq thread of the Wi-Fi's CPU and its nice value (see holo-cpuset.sh)
 SOFTIRQ = ("ksoftirqd/7", -10)
+# the Wi-Fi's receive CPU, kept free of userspace realtime threads (see holo-cpuset.sh)
+WIFI_CPU = 7
 
 
 def mount():
@@ -176,10 +186,35 @@ def widen():
                 pass  # exited meanwhile
 
 
+def keep_rt_off():
+    """CPU 7 out of the affinity of every userspace realtime thread in `rest` that has other CPUs (see holo-cpuset.sh)."""
+    n = 0
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit() or target(pid) != "rest":
+            continue
+        try:
+            tids = os.listdir("/proc/%s/task" % pid)
+        except OSError:
+            continue
+        for t in tids:
+            try:
+                # (PipeWire's and RealtimeKit's threads have SCHED_RESET_ON_FORK in their policy)
+                if os.sched_getscheduler(int(t)) & ~os.SCHED_RESET_ON_FORK not in (os.SCHED_FIFO, os.SCHED_RR):
+                    continue
+                cpus = os.sched_getaffinity(int(t))
+                if WIFI_CPU in cpus and len(cpus) > 1:
+                    os.sched_setaffinity(int(t), cpus - {WIFI_CPU})
+                    n += 1
+            except OSError:
+                pass  # exited meanwhile
+    return n
+
+
 def run(full, passes):
     mount()
     irqs()
     widen()
+    keep_rt_off()
     total = 0
     for _ in range(passes):
         n = 0

@@ -34,3 +34,11 @@ struct q1dec_flow
 	unsigned packets, frames;
 };
 void q1dec_client_flow(struct q1dec_flow *f);
+//! The stall recorder (quest1_vrlink.c, vrlink only): the low-latency decoder's events, kept in a ring and written out
+//! when the stream's picture stops for a second. A packet into venus (its size, the NAL type of its first picture, | 0x40
+//! with parameter sets before it; its timestamp), one given back undecoded (before a stream start), a packet buffer
+//! venus gave back, a frame out of venus (its timestamp, its flags; | 0x80000000: empty, venus dropped the picture).
+void q1rec_packet(unsigned size, unsigned nal, unsigned ts);
+void q1rec_skipped(unsigned ts);
+void q1rec_packet_back(unsigned index);
+void q1rec_frame(unsigned ts, unsigned flags);

@@ -1212,6 +1212,28 @@ static bool stream_start(uint32_t codec, const uint8_t *p, size_t n)
 	return !nal;
 }
 
+// a buffer's timestamp as one number for the stall recorder (vrlink counts its frames in the seconds)
+#define REC_TS(tv) ((unsigned)((tv).tv_sec * 1000000u + (tv).tv_usec))
+
+// For the stall recorder (q1rec_packet): the NAL type of a packet's first picture (HEVC: 0-31, H.264: 1-5), | 0x40 when
+// parameter sets came before it; 0x3f if no picture was found
+static unsigned rec_nal(uint32_t codec, const uint8_t *p, size_t n)
+{
+	bool hevc = codec == V4L2_PIX_FMT_HEVC;
+	unsigned ps = 0;
+	for (size_t i = 0; i + 3 < n; i++) {
+		if (p[i] || p[i + 1] || p[i + 2] != 1)
+			continue;
+		unsigned t = hevc ? (p[i + 3] >> 1) & 0x3f : p[i + 3] & 0x1f;
+		if (hevc ? t < 32 : t >= 1 && t <= 5)
+			return t | ps;
+		if (hevc ? t >= 32 && t <= 34 : t == 7 || t == 8)
+			ps = 0x40;
+		i += 3;
+	}
+	return 0x3f | ps;
+}
+
 // --- the coded size from an HEVC sequence parameter set (seq_changed: the driver gives none for a smaller stream)
 struct bits {
 	const uint8_t *p;
@@ -1857,11 +1879,16 @@ static int qbuf(struct q1dec *e, struct v4l2_buffer *b)
 		}
 		if (e->start_seen && !waiting) {
 			r = drv_qbuf(e, OUT, b->index, b, 0);
-			if (r == 0 && e->epfd >= 0)
+			if (r == 0 && e->epfd >= 0) {
 				flow_packet(&b->timestamp, now_ns());
+				q1rec_packet((unsigned)(end - off), rec_nal(e->out_fmt.fmt.pix_mp.pixelformat, ib->map + off, end - off),
+				             REC_TS(b->timestamp));
+			}
 		} else {
 			e->skipped[e->skipped_n] = b->index;
 			e->skipped_ts[e->skipped_n++] = b->timestamp;
+			if (e->epfd >= 0)
+				q1rec_skipped(REC_TS(b->timestamp));
 			if (!waiting)
 				e->skipped_all++;
 			ev_sync(e);
@@ -1959,6 +1986,12 @@ static int dqbuf(struct q1dec *e, struct v4l2_buffer *b)
 			return fail(EINVAL);
 		}
 		e->indrv[q][d.index] = false;
+		if (e->epfd >= 0) { // (an empty frame: venus dropped its picture, flagged 0x80000000)
+			if (q == OUT)
+				q1rec_packet_back(d.index);
+			else
+				q1rec_frame(REC_TS(d.timestamp), d.flags | (p[0].bytesused ? 0 : 0x80000000u));
+		}
 		bool eos = q == CAP && (d.flags & QCOM_BUF_FLAG_EOS);
 		if ((q == OUT && d.index >= e->count[OUT]) || // the EOS carrier
 		    (q == CAP && !p[0].bytesused && !eos && drv_qbuf(e, CAP, d.index, NULL, 0) == 0)) { // nothing in it
@@ -2229,6 +2262,7 @@ static bool frame_ready(struct q1dec *e)
 		if (drv_dqbuf(e, CAP, &d, p) < 0 || d.index >= MAXBUF)
 			break;
 		e->indrv[CAP][d.index] = false;
+		q1rec_frame(REC_TS(d.timestamp), d.flags | (p[0].bytesused ? 0 : 0x80000000u)); // (epoll clients only)
 		bool eos = d.flags & QCOM_BUF_FLAG_EOS;
 		if (!p[0].bytesused && !eos) {
 			if (drv_qbuf(e, CAP, d.index, NULL, 0) < 0)

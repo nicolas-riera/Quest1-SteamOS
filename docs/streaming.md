@@ -1140,6 +1140,20 @@ receive probe writing to `/userdata`):
     from losses here; what is left is why, in the game session, the frames ~1 s after each reset were lost again and
     again. Not reproduced with the empty scene: it needs the game's content (larger frames) and the worn load (panels,
     audio), so the data must be recorded in the user's sessions.
+  - 2026-12-06, two changes for the next sessions:
+    - **CPU 7 is the Wi-Fi's receive CPU only for realtime work**: no userspace realtime thread runs there any more
+      (q1-cpuset's `keep_rt_off`, every 30 s: Monado's, PipeWire's data loops, RealtimeKit's, the compositors';
+      the shim's `rt_off_wifi_cpu` for vrlink's, as it makes them realtime). `ksoftirqd/7` is a normal thread, so
+      before this any realtime thread on CPU 7 ran ahead of the Wi-Fi's receive work for as long as it liked. Checked:
+      after a pass no userspace realtime thread has CPU 7, and a stream's seven realtime vrlink threads have 4-6.
+      Not proven to remove the stalls (they did not happen on the table): the next worn session tells.
+    - **A stall recorder in every vrlink** (src/v4l2shim/quest1_vrlink.c): a ring of the decoder's events (each
+      packet into venus with its size and NAL type, packet buffers back, frames out, empty ones when venus dropped
+      a picture, pictures submitted) and, every 50 ms, wlan0's received packets and drops, the UDP counters and
+      `ksoftirqd/7`'s run and wait time. After a second without a picture it writes the 5 s before and the stall
+      to `~steamos/.local/share/quest1/stalls/stall-<time>.txt` (the journal says where; at most one every 10 s, the
+      last 40 kept). Checked with receive cuts made on purpose: a file 0.5 s after the picture came back, with the
+      cut visible in the counters and the decoder's frames coming back.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

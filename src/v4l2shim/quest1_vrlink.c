@@ -34,6 +34,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -327,6 +328,23 @@ static bool rt_name_is(const char *comm, const char *name)
 	return name[n - 1] == '*' ? !strncmp(comm, name, n - 1) : !strcmp(comm, name);
 }
 
+// The Wi-Fi's receive work runs on CPU 7 (its interrupts, ksoftirqd/7: device/holo-cpuset.sh), a normal thread that a
+// realtime one on that CPU delays for as long as it runs; meanwhile the radio drops what its receive rings cannot hold.
+// So vrlink's realtime threads (ours above and the ones it makes itself) leave CPU 7, as q1-cpuset does for the other
+// processes every 30 s: here at once, since vrlink's threads come with each stream (2026-12-05, docs/streaming.md).
+#define WIFI_CPU 7
+
+static void rt_off_wifi_cpu(pid_t tid)
+{
+	int pol = sched_getscheduler(tid) & ~SCHED_RESET_ON_FORK;
+	cpu_set_t s;
+	if ((pol != SCHED_FIFO && pol != SCHED_RR) || sched_getaffinity(tid, sizeof(s), &s) < 0 || !CPU_ISSET(WIFI_CPU, &s) ||
+	    CPU_COUNT(&s) < 2)
+		return;
+	CPU_CLR(WIFI_CPU, &s);
+	sched_setaffinity(tid, sizeof(s), &s);
+}
+
 // The stream's sockets: vrlink asks for a receive buffer of ~33 ms of a 160 Mbit/s stream (its queue stopped at
 // 650 KB as datagrams were dropped, 2026-11-17). Any thread that runs late longer than that lost packets. Asked
 // for 8 MB here (~400 ms; net.core.rmem_max is 16 MB, device/holo-perf.sh).
@@ -399,6 +417,7 @@ static void *rt_watch(void *arg)
 				else
 					fprintf(stderr, "quest1_v4l2: vrlink: %s realtime: %s\n", comm, strerror(errno));
 			}
+			rt_off_wifi_cpu(tid);
 		}
 		if (d)
 			closedir(d);
@@ -553,6 +572,231 @@ static void flow_text(char *s, size_t n, uint64_t now, const struct q1dec_flow *
 	         f.decode_ns / 1e6, f.decode_max_ns / 1e6);
 }
 
+// --- the stall recorder (2026-12-06)
+// Worn, the stream froze for 3-8 s at a time, the sound with it (2026-12-05, docs/streaming.md): vrlink lost a frame,
+// reset, and lost the frames it waited for after each reset again, every second, until its decoder was made anew.
+// What lost them could not be made again on the table (a real stream with SteamVR's empty scene recovers in 0.3-1.6 s
+// from receive cuts made on purpose). So every vrlink keeps the last ~50 s of its decoder's events and of the Wi-Fi's
+// receive side in a ring, and when no picture came for a second, writes them out once the picture is back (or after
+// 20 s) to ~/.local/share/quest1/stalls/stall-<time>.txt, the 5 s before the stall included; the journal says where.
+// Events: P packet into venus (size, NAL type, timestamp), K packet given back undecoded, B packet buffer back from
+// venus, F frame out of venus (timestamp, flags), S picture submitted to vrcompositor (frame), E empty submit passed
+// on, N every 50 ms: wlan0's received packets and drops, UDP datagrams and socket drops, ksoftirqd/7's (the Wi-Fi's
+// receive work, device/holo-cpuset.sh) time running and waiting for a CPU, in us. At most one file every 10 s, the
+// last 40 kept. Costs: a ring of 16384 x 32 bytes, a thread reading five counters 20 times a second.
+#define REC_N 16384
+#define REC_KEEP 40
+struct rec
+{
+	uint64_t ns;
+	uint32_t v[5];
+	char t;
+};
+static struct rec rec_ring[REC_N];
+static unsigned rec_head;
+static uint64_t rec_last_pic_ns;
+
+static uint64_t mono_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void rec_add(char t, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+	if (!is_vrlink())
+		return;
+	struct rec *r = &rec_ring[__atomic_fetch_add(&rec_head, 1, __ATOMIC_RELAXED) % REC_N];
+	r->t = 0; // (a half-written entry is skipped by the writer)
+	r->ns = mono_ns();
+	r->v[0] = a, r->v[1] = b, r->v[2] = c, r->v[3] = d, r->v[4] = e;
+	__atomic_store_n(&r->t, t, __ATOMIC_RELEASE);
+}
+
+void q1rec_packet(unsigned size, unsigned nal, unsigned ts) { rec_add('P', size, nal, ts, 0, 0); }
+void q1rec_skipped(unsigned ts) { rec_add('K', ts, 0, 0, 0, 0); }
+void q1rec_packet_back(unsigned index) { rec_add('B', index, 0, 0, 0, 0); }
+void q1rec_frame(unsigned ts, unsigned flags) { rec_add('F', ts, flags, 0, 0, 0); }
+
+static unsigned long long read_ull(const char *path)
+{
+	char b[32] = "";
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	ssize_t n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	return n > 0 ? strtoull(b, NULL, 10) : 0;
+}
+
+// /proc/net/snmp's Udp: InDatagrams and RcvbufErrors
+static void udp_counters(unsigned long long *in, unsigned long long *rcvbuf)
+{
+	char b[4096];
+	*in = *rcvbuf = 0;
+	int fd = open("/proc/net/snmp", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	ssize_t n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	b[n] = 0;
+	char *h = strstr(b, "\nUdp: "), *v = h ? strstr(h + 1, "\nUdp: ") : NULL;
+	if (!v)
+		return;
+	unsigned long long x[8] = {0}; // InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors ...
+	sscanf(v + 6, "%llu %llu %llu %llu %llu", &x[0], &x[1], &x[2], &x[3], &x[4]);
+	*in = x[0], *rcvbuf = x[4];
+}
+
+static int ksoftirqd_pid(void)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *de;
+	int found = 0;
+	while (d && !found && (de = readdir(d))) {
+		char path[300], comm[32] = "";
+		snprintf(path, sizeof(path), "/proc/%s/comm", de->d_name);
+		int fd = de->d_name[0] >= '0' && de->d_name[0] <= '9' ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+		if (fd < 0)
+			continue;
+		ssize_t n = read(fd, comm, sizeof(comm) - 1);
+		close(fd);
+		if (n > 0 && !strncmp(comm, "ksoftirqd/7\n", 12))
+			found = atoi(de->d_name);
+	}
+	if (d)
+		closedir(d);
+	return found;
+}
+
+static void rec_write(uint64_t from, uint64_t gap_start, uint64_t gap_end)
+{
+	const char *home = getenv("HOME");
+	char dir[256], path[320], tmp[330];
+	snprintf(dir, sizeof(dir), "%s/.local/share/quest1/stalls", home && *home ? home : "/home/steamos");
+	char mk[300];
+	snprintf(mk, sizeof(mk), "%s/.local", home && *home ? home : "/home/steamos");
+	mkdir(mk, 0755);
+	strncat(mk, "/share", sizeof(mk) - strlen(mk) - 1);
+	mkdir(mk, 0755);
+	strncat(mk, "/quest1", sizeof(mk) - strlen(mk) - 1);
+	mkdir(mk, 0755);
+	mkdir(dir, 0755);
+	struct timespec rt;
+	clock_gettime(CLOCK_REALTIME, &rt);
+	uint64_t now = mono_ns();
+	int64_t to_rt = (int64_t)((uint64_t)rt.tv_sec * 1000000000ull + (uint64_t)rt.tv_nsec) - (int64_t)now;
+	time_t gs = (time_t)(((int64_t)gap_start + to_rt) / 1000000000ll);
+	struct tm tm;
+	localtime_r(&gs, &tm);
+	snprintf(path, sizeof(path), "%s/stall-%04d%02d%02d-%02d%02d%02d.txt", dir, tm.tm_year + 1900, tm.tm_mon + 1,
+	         tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+	snprintf(tmp, sizeof(tmp), "%s.part", path);
+	FILE *f = fopen(tmp, "w");
+	if (!f)
+		return;
+	fprintf(f, "# no picture from %02d:%02d:%02d.%03u for %.0f ms (times: ms from that last picture)\n", tm.tm_hour,
+	        tm.tm_min, tm.tm_sec, (unsigned)((((int64_t)gap_start + to_rt) / 1000000) % 1000), (gap_end - gap_start) / 1e6);
+	fprintf(f, "# P size nal ts | K ts | B index | F ts flags | S frame | E | N wlan_rx wlan_drop udp_in udp_rcvbuf_err "
+	           "ksoftirqd7_run_us ksoftirqd7_wait_us\n");
+	unsigned head = __atomic_load_n(&rec_head, __ATOMIC_ACQUIRE);
+	for (unsigned k = head > REC_N ? head - REC_N : 0; k < head; k++) {
+		struct rec r = rec_ring[k % REC_N];
+		char t = __atomic_load_n(&rec_ring[k % REC_N].t, __ATOMIC_ACQUIRE);
+		if (!t || r.ns < from)
+			continue;
+		double ms = ((double)r.ns - (double)gap_start) / 1e6;
+		switch (t) {
+		case 'P': fprintf(f, "%9.1f P %u %u %u\n", ms, r.v[0], r.v[1], r.v[2]); break;
+		case 'N': fprintf(f, "%9.1f N %u %u %u %u %u %u\n", ms, r.v[0], r.v[1], r.v[2], r.v[3], r.v[4] >> 16, r.v[4] & 0xffff); break;
+		case 'F': fprintf(f, "%9.1f F %u 0x%x\n", ms, r.v[0], r.v[1]); break;
+		case 'E': fprintf(f, "%9.1f E\n", ms); break;
+		default: fprintf(f, "%9.1f %c %u\n", ms, t, r.v[0]); break;
+		}
+	}
+	fclose(f);
+	rename(tmp, path);
+	flash_log("stall record: %s", path);
+	// the last REC_KEEP kept (their names sort by time)
+	struct dirent **list;
+	int n = scandir(dir, &list, NULL, alphasort);
+	int kept = 0;
+	for (int i = n - 1; i >= 0; i--) {
+		if (!strncmp(list[i]->d_name, "stall-", 6) && ++kept > REC_KEEP) {
+			char old[600];
+			snprintf(old, sizeof(old), "%s/%s", dir, list[i]->d_name);
+			unlink(old);
+		}
+		free(list[i]);
+	}
+	if (n >= 0)
+		free(list);
+}
+
+static void *rec_thread(void *arg)
+{
+	(void)arg;
+	int ks = ksoftirqd_pid();
+	char ks_path[64];
+	snprintf(ks_path, sizeof(ks_path), "/proc/%d/schedstat", ks);
+	unsigned long long rx0 = 0, dr0 = 0, in0 = 0, rb0 = 0, run0 = 0, wait0 = 0;
+	uint64_t gap_start = 0, gap_end = 0, back_ns = 0, last_write = 0;
+	bool in_gap = false, written = false;
+	for (;;) {
+		unsigned long long rx = read_ull("/sys/class/net/wlan0/statistics/rx_packets");
+		unsigned long long dr = read_ull("/sys/class/net/wlan0/statistics/rx_dropped");
+		unsigned long long in, rb, run = 0, wait = 0;
+		udp_counters(&in, &rb);
+		if (ks) {
+			char b[96] = "";
+			int fd = open(ks_path, O_RDONLY | O_CLOEXEC);
+			ssize_t n = fd >= 0 ? read(fd, b, sizeof(b) - 1) : -1;
+			if (fd >= 0)
+				close(fd);
+			if (n > 0)
+				sscanf(b, "%llu %llu", &run, &wait);
+		}
+		if (rx0) {
+			uint32_t ru = (uint32_t)((run - run0) / 1000), wu = (uint32_t)((wait - wait0) / 1000);
+			rec_add('N', (uint32_t)(rx - rx0), (uint32_t)(dr - dr0), (uint32_t)(in - in0), (uint32_t)(rb - rb0),
+			        (ru > 0xffff ? 0xffff : ru) << 16 | (wu > 0xffff ? 0xffff : wu));
+		}
+		rx0 = rx, dr0 = dr, in0 = in, rb0 = rb, run0 = run, wait0 = wait;
+		uint64_t now = mono_ns(), last = __atomic_load_n(&rec_last_pic_ns, __ATOMIC_ACQUIRE);
+		if (last && !in_gap && now - last > 1000000000ull) {
+			in_gap = true, written = false;
+			gap_start = last, back_ns = 0;
+		}
+		if (in_gap) {
+			if (!back_ns && last > gap_start) // the first picture after the stall
+				back_ns = now, gap_end = last;
+			// 0.5 s after the picture came back, or a stall of 20 s
+			if (!written && ((back_ns && now - back_ns > 500000000ull) || now - gap_start > 20000000000ull) &&
+			    now - last_write > 10000000000ull) {
+				rec_write(gap_start - 5000000000ull, gap_start, back_ns ? gap_end : now);
+				last_write = now;
+				written = true;
+			}
+			if (back_ns && now - back_ns > 500000000ull)
+				in_gap = false;
+		}
+		usleep(50000);
+	}
+	return NULL;
+}
+
+__attribute__((constructor)) static void rec_start(void)
+{
+	pthread_t t;
+	if (is_vrlink() && pthread_create(&t, NULL, rec_thread, NULL) == 0) {
+		pthread_setname_np(t, "q1stallrec");
+		pthread_detach(t);
+	}
+}
+
 static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t now)
 {
 	static uint64_t last_picture, gap_logged;
@@ -662,6 +906,12 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		return 0; // VRCompositorError_None
 	}
 	flash_watch(frame, picture, !picture && !eye_l && !eye_r && !count, now);
+	if (picture) {
+		rec_add('S', (uint32_t)frame, 0, 0, 0, 0);
+		__atomic_store_n(&rec_last_pic_ns, now, __ATOMIC_RELEASE);
+	} else if (!eye_l && !eye_r && !count) {
+		rec_add('E', 0, 0, 0, 0, 0);
+	}
 	if (picture)
 		publish_pose(eye_l, frame, now);
 	return real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);
