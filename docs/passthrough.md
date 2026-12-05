@@ -618,6 +618,24 @@ stopped presenting) and driver_quest1 reports it as the HMD's `/proximity` boole
 on the desk, panels forced on (sensor ignored = worn): 100 s still, no disconnection, the room view's "shown" mark at
 most 0.3 s old (before: dropped every 10-30 s). With the sensor back and nobody wearing it, SteamVR gets "not worn".
 
+## Turning on: an old frame, then black (2026-12-05)
+
+User, worn: when the passthrough turned on it showed an old picture, then black (longer since the night before), then
+the room; sometimes, while on, a sudden black and a fade back. While the room view is hidden, q1-ptprovider keeps one
+frame ready and replaces it every 1.5 s (0.5 s until that night, docs/performance.md). vrcompositor takes that frame at
+once, but the provider only noticed it was taken at its next write, up to 1.5 s later: meanwhile vrcompositor had
+nothing newer and dropped the old frame (black), and the depth, computed only once the room view is marked shown,
+started that late too. The same while on after a pause of the camera frames over 1 s (frames dropped for want of a
+capture pose while the tracking stalls): back to the idle cadence, a cut and a fade. The provider now checks the ready
+record's state at every round (30 a second) and goes to every frame set as soon as it is taken. Recorded at 20 Hz
+during an activation worn: fresh frames (under 0.1 s old) taken within 100 ms. User: "almost no black any more".
+
+The same test found a second fault: the provider wrote generation 1 in its block at every start, and vrcompositor
+imports a set's images once, starting over only when the generation changes. A provider restarted while SteamVR ran
+had its frames shown through the previous one's images: the room view froze on that one's last frame (here, a view
+of the table where the headset lay). Each start now takes the next generation. Checked: restarted with SteamVR up
+(generation 1 -> 2), the user saw a live room view.
+
 ## The GPU cost under a keyed stream (2026-12-04)
 
 User, worn: with passthrough on during a Steam Link VR stream, the PC's overlays trembled and black flashes came back;

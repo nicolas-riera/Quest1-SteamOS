@@ -1145,7 +1145,12 @@ int main()
 	}
 
 	// publish the pool (everything except the enabled byte), then frames, then enable
-	uint32_t zero = 0, nrec = (uint32_t)N, gen = 1;
+	// A new generation at each start: vrcompositor imports a set's images once and starts over only when this changes. With
+	// 1 every time (until 2026-12-05), a provider restarted while SteamVR ran had its frames shown through the previous
+	// provider's images: the room view froze on that one's last frame.
+	uint32_t zero = 0, nrec = (uint32_t)N, gen;
+	memcpy(&gen, b, 4);
+	gen = gen + 1 ? gen + 1 : 1;
 	memcpy(b + 8, &nrec, 4);
 	const uint32_t size[2] = {kW, kH}; // the image size the shader divides the projected pixel by (vrcompositor 0x15f504)
 	memcpy(b + 12, size, sizeof(size));
@@ -1186,6 +1191,16 @@ int main()
 		}
 	}
 	auto Rec = [&](int c, int k) { return (uint32_t *)(b + kRec0 + c * kCamStride + k * kRecStride); };
+	auto markShown = [&](int64_t now) { // the roomview shows: driver_quest1 computes its depth
+		if (now - lastShownMark > 250000000LL) {
+			lastShownMark = now;
+			int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+			if (sf >= 0) {
+				futimens(sf, nullptr);
+				close(sf);
+			}
+		}
+	};
 	const int64_t period = 1000000000LL / hz;
 	int64_t next = NowNs();
 	while (!g_quit) {
@@ -1223,6 +1238,16 @@ int main()
 		// is disabled (below); a round whose frame could not be written (no new frame set, no capture pose) is tried
 		// again at the next frame set instead of 1.5 s later.
 		bool canWrite, idleRound = false;
+		// The compositor took the ready frame: it reads, from now. Until 2026-12-05 this was only noticed at the next write,
+		// which in the idle cadence came up to 1.5 s later: the room view turned on showed that frame (old), then black
+		// (vrcompositor drops a frame that old) until the provider went back to every frame set, and the depth (computed
+		// only once the room view is marked shown) started that late too. The same after a pause of the camera frames
+		// over 1 s while shown (no capture pose while the tracking stalls): a cut to black, then the fade back.
+		for (int c = 0; c < 2; c++)
+			if (readyIdx[c] >= 0 && __atomic_load_n(Rec(c, readyIdx[c]), __ATOMIC_ACQUIRE) == 2) {
+				lastTake = now;
+				markShown(now);
+			}
 		{
 			bool reading = now - lastTake < 1000000000LL;
 			int target[2] = {-1, -1};
@@ -1409,14 +1434,7 @@ int main()
 				if (readyIdx[c] >= 0 && readyIdx[c] != slot[c] &&
 				    !__atomic_compare_exchange_n(Rec(c, readyIdx[c]), &ready, 0u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
 					lastTake = now; // it was taken: the compositor is reading
-					if (now - lastShownMark > 250000000LL) { // the roomview shows: driver_quest1 computes its depth
-						lastShownMark = now;
-						int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
-						if (sf >= 0) {
-							futimens(sf, nullptr);
-							close(sf);
-						}
-					}
+					markShown(now);
 				}
 				readyIdx[c] = slot[c];
 				slot[c] = (slot[c] + 1) % N;
