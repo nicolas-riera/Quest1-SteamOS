@@ -1,0 +1,64 @@
+--- a/drivers/video/fbdev/msm/mdss_mdp_layer.c
++++ b/drivers/video/fbdev/msm/mdss_mdp_layer.c
+@@ -1658,26 +1658,32 @@
+  * changing. For ex: video playback case. In order to skip validation, it
+  * compares all input layer params except buffer handle, offset, fences.
+  */
+-static struct mdss_mdp_pipe *__find_layer_in_validate_q(
++static struct mdss_mdp_pipe *__find_layer_in_validate_q_locked(
+ 	struct mdss_mdp_validate_info_t *vinfo,
+ 	struct mdss_overlay_private *mdp5_data)
+ {
+-	bool found = false;
+ 	struct mdss_mdp_pipe *pipe;
+ 	struct mdp_input_layer *layer = vinfo->layer;
+ 
+-	mutex_lock(&mdp5_data->list_lock);
+ 	list_for_each_entry(pipe, &mdp5_data->pipes_used, list) {
+ 		if ((pipe->ndx == layer->pipe_ndx) &&
+-		    (pipe->multirect.num == vinfo->multirect.num)) {
+-			if (__compare_layer_config(layer, pipe))
+-				found = true;
+-			break;
+-		}
++		    (pipe->multirect.num == vinfo->multirect.num))
++			return __compare_layer_config(layer, pipe) ? pipe : NULL;
+ 	}
++	return NULL;
++}
++
++static struct mdss_mdp_pipe *__find_layer_in_validate_q(
++	struct mdss_mdp_validate_info_t *vinfo,
++	struct mdss_overlay_private *mdp5_data)
++{
++	struct mdss_mdp_pipe *pipe;
++
++	mutex_lock(&mdp5_data->list_lock);
++	pipe = __find_layer_in_validate_q_locked(vinfo, mdp5_data);
+ 	mutex_unlock(&mdp5_data->list_lock);
+ 
+-	return found ? pipe : NULL;
++	return pipe;
+ }
+ 
+ static bool __find_pipe_in_list(struct list_head *head,
+@@ -2888,6 +2894,19 @@
+ 		}
+ 	} else {
+ 		/*
++		 * The layers match pipes validated before, maybe by another client (quest1: q1logo, then q1splash
++		 * with the same layers): they are this client's now, as __validate_layers would make them. Left with
++		 * the other client, its close released them under this one: a frame with no layers, black.
++		 */
++		mutex_lock(&mdp5_data->list_lock);
++		for (i = 0; i < layer_count; i++)
++			if (validate_info_list[i].layer) {
++				pipe = __find_layer_in_validate_q_locked(&validate_info_list[i], mdp5_data);
++				if (pipe)
++					pipe->file = file;
++			}
++		mutex_unlock(&mdp5_data->list_lock);
++		/*
+ 		 * move unassigned pipes to cleanup list since commit
+ 		 * supports validate+commit operation.
+ 		 */

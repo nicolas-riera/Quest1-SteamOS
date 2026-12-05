@@ -29,6 +29,8 @@ cat > /etc/systemd/system/quest1-bootlogo.service <<'EOF'
 [Unit]
 Description=Steam Frame logo on the panels from early in the boot, until the boot animation (q1logo)
 DefaultDependencies=no
+# the boot image's initramfs started it already, earlier (initrd/init)
+ConditionPathExists=!/run/quest1-bootlogo-early
 After=systemd-udevd.service
 [Service]
 Type=simple

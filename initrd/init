@@ -82,6 +82,14 @@ if [ "$MODE" = holo ]; then
 		umount /dev/pts
 		mount --move /dev /newroot/dev; mount --move /run /newroot/run
 		mount --move /proc /newroot/proc; mount --move /sys /newroot/sys
+		# The Steam Frame logo on the panels in place of the bootloader's, as early as the root allows (its frame
+		# is the boot animation's first, kept on the root: src/q1splash/q1logo.c). From systemd's sysinit it came
+		# 1.5 s later (2026-12-05); quest1-bootlogo.service is skipped when this one runs (the marker in /run).
+		L=/usr/local/lib/q1splash/q1logo
+		if [ -x /newroot$L ]; then
+			touch /newroot/run/quest1-bootlogo-early
+			chroot /newroot $L /var/cache/q1splash/first.rgba 450 450 &
+		fi
 		# rescue path that survives switch_root: busybox telnetd + udhcpd chrooted
 		# into Holo, running from /run/holo-init
 		H=/newroot/run/holo-init; mkdir -p $H

@@ -1,0 +1,25 @@
+--- a/lib/raid6/algos.c
++++ b/lib/raid6/algos.c
+@@ -100,7 +100,9 @@
+ };
+ 
+ #ifdef __KERNEL__
+-#define RAID6_TIME_JIFFIES_LG2	4
++/* quest1: 2 jiffies a measure, not 16: the 16 measures took 2.7 s of every boot (HZ 100) before the boot
++ * logo could show, for btrfs's raid6 code; the fastest algorithm still wins (neonx4 either way) */
++#define RAID6_TIME_JIFFIES_LG2	1
+ #else
+ /* Need more time to be stable in userspace */
+ #define RAID6_TIME_JIFFIES_LG2	9
+--- a/crypto/xor.c
++++ b/crypto/xor.c
+@@ -78,7 +78,8 @@
+ 	 * allocation to have guaranteed color L1-cache layout.
+ 	 */
+ 	max = 0;
+-	for (i = 0; i < 5; i++) {
++	/* quest1: the best of 2 jiffies, not 5 (0.1 s a template at HZ 100, at every boot) */
++	for (i = 0; i < 2; i++) {
+ 		j = jiffies;
+ 		count = 0;
+ 		while ((now = jiffies) == j)

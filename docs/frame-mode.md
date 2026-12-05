@@ -73,6 +73,19 @@ lists what is left to do).
   Steam install: nothing of Valve's is in the repository). q1logo leaves once q1splash has committed
   (`/run/quest1-splash-lit`); with no frame cached (first boot) or no animation within 90 s it blanks the panels as
   holo-panel-off did.
+  Same day, worn (user): the logo came late (7.3 s into the kernel, "when the headset showed up on the PC's USB"),
+  and a short black flicker came as the animation started. Now:
+  - q1logo starts from the initramfs right after the root is mounted (`initrd/init`, chrooted into the root, which
+    holds the binary and the frame; the systemd unit is skipped then, `/run/quest1-bootlogo-early`);
+  - the kernel's raid6 and xor speed tests (btrfs) measured for 2.7 s and 0.45 s before init; they measure for
+    2 jiffies now (`kernel/boot-bench-short.patch`; the same algorithms win: neonx4, 32regs). Init starts at 3.05 s
+    instead of 5.54, and the logo is on at 3.5 s instead of 7.3. What is left before init is mostly the charger's
+    probe (QPNP SMB2, 1.4 s);
+  - the flicker: q1splash's first commit has the same layers as q1logo's, so MDSS skips their validation, and only
+    validation gives a pipe to the committing client: the pipes stayed q1logo's, and q1logo's close released them
+    under q1splash, a commit with no layers (traced: `mdp_commit` at the minimum bandwidth right after the handover).
+    `kernel/mdss-pipe-owner.patch` gives such pipes to the client that commits them; traced again: no commit
+    without layers at the handover.
 - Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
   "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
   power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
