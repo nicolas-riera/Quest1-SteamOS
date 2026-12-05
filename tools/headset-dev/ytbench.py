@@ -5,7 +5,7 @@
 #   ytbench.py measure SECS [idle|hover|scroll|both]
 #                               dropped/total frames over SECS while the page is left alone, the pointer moves over the
 #                               player at 60 Hz (the laser does that), the page scrolls a little down and back, or both
-#   ytbench.py stop             ends the unit
+#   ytbench.py stop             ends the test Chromium (all its processes) and removes its profile
 # The test profile lives in the app's data directory (q1bench) and is removed by `stop`.
 import base64, json, os, socket, struct, subprocess, sys, time, urllib.request
 
@@ -72,7 +72,37 @@ class Cdp:
         return r.get('result', {}).get('value', r)
 
 
+def stop():
+    # Flatpak moves the app into a scope of its own: stopping the unit leaves Chromium running (2026-12-05: four
+    # instances piled up over a few launches and the headset swapped itself to a standstill). The browser process
+    # is the one with our profile on its command line; its children end with it.
+    subprocess.run(['systemctl', 'stop', 'q1-ytbench'], stderr=subprocess.DEVNULL)
+    for sig in (15, 15, 15, 15, 15, 9):
+        pids = []
+        for d in os.listdir('/proc'):
+            try:
+                if d.isdigit() and open('/proc/%s/comm' % d).read().strip() == 'chrome' and                         ('--user-data-dir=' + PROFILE) in open('/proc/%s/cmdline' % d, 'rb').read().decode('utf-8', 'replace'):
+                    pids.append(int(d))
+            except OSError:
+                pass
+        if not pids:
+            break
+        for p in pids:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        time.sleep(2)
+    subprocess.run(['rm', '-rf', PROFILE])
+
+
 def launch(url):
+    stop()
+    try:
+        urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT, timeout=1)
+        sys.exit('ytbench: another Chromium holds the DevTools port %d' % PORT)
+    except OSError:
+        pass
     env = ['HOME=/home/steamos', 'XDG_RUNTIME_DIR=/run/user/1000', 'DISPLAY=:1',
            'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus']
     cmd = ['systemd-run', '--unit=q1-ytbench', '--uid=steamos', '--gid=steamos', '--collect']
@@ -162,9 +192,7 @@ def main():
     elif a[0] == 'measure':
         measure(float(a[1]), a[2] if len(a) > 2 else 'idle')
     elif a[0] == 'stop':
-        subprocess.run(['systemctl', 'stop', 'q1-ytbench'])
-        time.sleep(2)
-        subprocess.run(['rm', '-rf', PROFILE])
+        stop()
     else:
         sys.exit('ytbench: unknown command ' + a[0])
 

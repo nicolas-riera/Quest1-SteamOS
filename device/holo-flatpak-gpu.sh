@@ -15,7 +15,10 @@
 #    AV1), which YouTube would otherwise pick;
 #  - its window's frames go to its dashboard overlay without X and without a CPU copy (QUEST1_WSI_DIRECT, the shim's
 #    X11 WSI hands its swapchain images to q1apps: src/q1desktop/q1frames.h). Dropped frames at 1080p60 with the panels
-#    on, idle / pointer over the player: 65 / 68 % -> 27-32 / 41-45 % (docs/desktop.md).
+#    on, idle / pointer over the player: 65 / 68 % -> 27-32 / 41-45 % (docs/desktop.md);
+#  - Chromium composites in Vulkan (--use-vulkan, Skia on Vulkan) rather than through ANGLE's GL: its GPU main
+#    thread, what bounded the video, is about 3 times less busy. Alternated A/B with the panels on, 1080p60
+#    dropped idle / hover: ANGLE 41-44 / 55-58 %, Vulkan 27-37 / 33-42 % (2026-12-05, docs/desktop.md).
 # The sandbox sees our libraries at /run/host/usr/local (host-os, read-only): always the installed ones.
 # QUEST1_FLATPAK_GPU_APPS: the app ids to set up (default: org.chromium.Chromium); the flags file is Chromium's.
 # Run as root: sh holo-flatpak-gpu.sh install      (uninstall: flatpak override --system --reset <app id>)
@@ -43,6 +46,7 @@ for a in $APPS; do
 done
 
 # Chromium's flags: the Flatpak's launcher (cobalt) reads them from the app's config directory, one or more per line.
+# Chromium keeps only the last --enable-features: every feature goes on the one line.
 # The ANGLE ones are steam-webhelper-gpu's (the Adreno 540's broken dynamic vertex stride and flipped blits, Skia's
 # stencil-then-cover drawing, the GPU memory budget). Our block is rewritten between its markers; the user's lines stay.
 F=/home/steamos/.var/app/org.chromium.Chromium/config/chromium-flags.conf
@@ -55,6 +59,7 @@ E='# --- end of Quest 1'
 	cat <<EOF
 $B
 --use-angle=vulkan
+--use-vulkan
 --ignore-gpu-blocklist
 --disable-angle-features=supportsExtendedDynamicState
 --enable-angle-features=disableFlippingBlitWithCommand
@@ -62,7 +67,7 @@ $B
 --force-gpu-mem-available-mb=384
 --force-gpu-mem-discardable-limit-mb=64
 --gpu-rasterization-msaa-sample-count=0
---enable-features=VaapiVideoDecoder,AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks
+--enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan,VaapiVideoDecoder,AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks
 --render-node-override=/dev/null
 --load-extension=/run/host/usr/local/share/quest1/chromium-hwvideo
 $E
