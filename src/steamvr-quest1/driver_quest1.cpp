@@ -1568,6 +1568,18 @@ void XrBackend::FrameThread()
 		pxrEndFrame(session, &fei);
 
 		double now = MonotonicSeconds();
+		// Panels off (Monado's /tmp/quest1-panels-off: not worn, or standby) and no Steam Link VR stream: one frame
+		// every 8 refresh periods, the rate the compat layer then holds vrcompositor to (quest1_display_present.c).
+		// 2026-12-05, headset put down: this loop went on at 72 Hz, ~12 IPC round trips a frame to Monado (715 context
+		// switches a second, 5.8 % of a core here and as much in Monado's IPC thread) while 0 frames came through it.
+		// While a stream runs it keeps 72 Hz, as the layer and Monado do then (vrlink and the PC follow this pace).
+		if (access("/tmp/quest1-panels-off", F_OK) == 0) {
+			struct stat st;
+			const bool streaming = stat("/tmp/quest1-streaming", &st) == 0 &&
+			                       time(nullptr) - st.st_mtime < 3; // refreshed every second by the layer
+			if (!streaming)
+				std::this_thread::sleep_for(std::chrono::microseconds(7 * 1000000 / 72));
+		}
 		if (now - statsSince > 5.0) {
 			Log("quest1: %.1f SteamVR frames/s shown, %llu without their render pose\n", shown / (now - statsSince),
 			    (unsigned long long)poseMisses);

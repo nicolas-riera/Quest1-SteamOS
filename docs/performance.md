@@ -99,7 +99,7 @@ later: 1.8 % of a core. Checked: no disable/enable in its log; the room view tur
 provider back to a composite per frame set, 39 % of a core while shown). The ready frame is up to 1.5 s old instead of
 0.5 when the room view turns on, for the frame or two before the next one.
 
-## 2026-12-05: idle, the controllers' thread at 10 Hz while the headset is not worn
+## 2026-12-05: idle, the driver's two loops slowed while the headset is not worn
 
 With the headset put down (panels off, controllers asleep), `thr.py` over 20 s: the driver's controller thread
 (`quest1 ctrl`, src/steamvr-quest1/controllers.cpp) 7.8 % of a core, and Monado's busiest thread 12.6 %: an IPC
@@ -110,6 +110,16 @@ thread's ~5 IPC calls a tick at 90 ticks a second for nobody. The thread now tic
 -> 1.1-1.2 %, Monado's IPC thread 12.6 -> 7.7-8.1 %. The flag removed by hand (as Monado does at a put-on): back to 8.3 %
 and 13 % at once, the driver logging `proximity: worn`; put back, 1.1 % again. A put-on reaches the thread within its
 0.1 s sleep, while the panels are still powering up.
+
+The driver's OpenXR frame loop (`quest1 frames`, driver_quest1.cpp) went on at 72 Hz too: `strace` of the thread, ~12
+IPC round trips to Monado a frame (wait, begin, end and their replies: 835 `sendmsg` a second), 715 context switches a
+second, 5.8 % of a core, for 0 frames through it (vrcompositor reaches Monado through the direct path, at the 9 fps the
+layer holds it to). With Monado's `/tmp/quest1-panels-off` there and no stream (the layer's `/tmp/quest1-streaming`
+older than 3 s) it now sleeps 7 refresh periods after each frame: one frame every 8, as the layer and Monado do then.
+Put down: `quest1 frames` 5.8 -> 0.9 % and Monado's IPC thread 7.7 -> 2.9 %, vrcompositor still 9.0 frames a second
+in Monado's log. With `/tmp/quest1-streaming` touched every second (as the layer does during a stream) the loop went
+back to 72 frames a second (711 slices a second against 106), and down again 3 s after the last touch. Together with
+the controller thread, 22 % of a core less with the headset put down.
 
 The other idle costs looked at the same night, left as they are: Meta's trackingservice (~1 core: IOTcam 69 %,
 CtrllrCam 21 % for controllers that are asleep, on CPUs 0-3; it stops in standby, docs/todo.md), vrcompositor's render
