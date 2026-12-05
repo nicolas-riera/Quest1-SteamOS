@@ -503,3 +503,12 @@ and the reference went away when it stopped; stopping the gate relinked it. The 
 a 28k peak with and without the gate (seen before it, not looked into). The canceller now starts from scratch at each
 recording (it used to as well when nothing had played): the user to check by ear that Steam voice or a Steam Link VR
 mic does not echo for its first second while the speakers play.
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Audio: a click at each Steam start (user, 2026-11-12: still there; the crackle is gone). The output no longer
+  closes between sounds (docs/audio.md), so find what Steam does at its start: a sound of its own, or a stream it
+  opens and closes.

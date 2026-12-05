@@ -41,58 +41,31 @@ from Valve's servers and from Meta's last Quest 1 update image.
 
 | Part | State |
 | --- | --- |
-| Boot | Linux 4.4 (Meta's kernel with backports for systemd 258), then SteamOS Holo with systemd as PID 1, behind the Steam Frame's boot animation. No Android |
+| Boot | Linux 4.4 (Meta's kernel with backports for systemd 258), then SteamOS Holo with systemd as PID 1. The Steam Frame's logo replaces Meta's about 3.5 s into the boot, then the Steam Frame's boot animation plays with its sound. No Android |
 | Steam Frame mode | Steam and SteamVR start in the Steam Frame's mode: Steam recognises the headset as a Steam Frame and its VR UI is the main panel |
-| Display | Both panels at 72 Hz with Meta's lens distortion model and chromatic correction, a zero-copy path to the display controller, and a 72 Hz rotational re-projection in [Monado](https://monado.freedesktop.org/). SteamVR's head-locked HUD (volume, IPD) is drawn apart from the re-projection, so it stays steady |
+| Display | Both panels at 72 Hz with Meta's lens distortion model and chromatic correction, a zero-copy path to the display controller, and a 72 Hz rotational re-projection in [Monado](https://monado.freedesktop.org/). SteamVR's head-locked HUD (volume, IPD) is drawn apart from the re-projection, so it stays steady. The panels light at once, with a fresh picture, when the headset is put on |
 | Brightness | SteamVR's own brightness setting (dashboard and Steam's quick menu), applied in the display controller with the panels' factory calibration so both eyes match |
 | SteamVR settings | An "Oculus Quest" page in SteamVR's settings, with a button that clears the spatial anchor map |
+| Quick menu | Steam's quick menu with the Steam Frame's Performance tab, and an "Oculus Quest" tab of our own (hand tracking, the power LED's colour and effects) |
 | Head tracking | 6DoF with Meta's own tracking service, run natively from the headset's partitions |
 | Controllers | Touch controllers with Meta's tracking (6DoF, with Meta's prediction), buttons, triggers, grips, sticks and vibration |
+| Hand tracking | Meta's hand tracking in SteamVR: Meta's hand model, the pinch as a click and a laser from the hand, a switch between hands and controllers in Steam's quick menu. Not passed to PC games over Steam Link VR. See [docs/hand-tracking.md](docs/hand-tracking.md) |
 | IPD | The physical IPD slider is read live and sets SteamVR's eye separation |
-| Audio | Speakers and microphone through PipeWire, with the volume buttons; the microphone with echo cancellation and noise suppression |
+| Audio | Speakers and microphone through PipeWire, with the volume buttons; the microphone with echo cancellation and noise suppression (running only while something records) |
 | Sensors | The proximity sensor turns the panels off when the headset is removed |
 | Heat | The CPUs scale their clock with the load, and the fan's speed follows the temperature (it never stops while the system runs) |
 | Playspace | The Steam Frame's room setup: floor height and drawing the boundary |
-| Passthrough | The Steam Frame's room view with the tracking cameras: 3D view, tint colour, double click on the Steam or Oculus button to toggle it |
+| Passthrough | The Steam Frame's room view with the tracking cameras: 3D view, tint colour, double click on the Steam or Oculus button to toggle it. During a Steam Link VR stream the room shows under the PC's picture where the PC keys it out |
 | Power | Power button to Steam (sleep, power menu), shutdown and restart from Steam, battery levels, power LED, Meta's charging sound when the charger is plugged in (can be turned off in SteamVR's Oculus Quest settings) |
 | Identity | The system reports itself as SteamOS on an Oculus Quest (os-release, host name) |
 | GPU | The Adreno 540 Vulkan driver runs natively through libhybris |
 | Access | USB network (`ssh root@192.168.77.1`), a serial console over USB, native Wi-Fi |
 | Bluetooth | The WCN3990's Bluetooth with BlueZ, like the Steam Frame: the controller comes up with the headset's own address and finds devices (pairing to test). See [docs/bluetooth.md](docs/bluetooth.md) |
-| Desktop mode | The Steam Frame's desktop (nested KDE Plasma with Dolphin, Konsole, Discover...) from Steam's "+" menu, shown as a SteamVR overlay with the laser, scroll and keyboard. See [docs/desktop.md](docs/desktop.md) |
+| Desktop mode | The Steam Frame's desktop (nested KDE Plasma with Dolphin, Konsole, Discover...) from Steam's "+" menu, shown as a SteamVR overlay with the laser, scroll and keyboard; apps in windows of their own in VR, USB drives (exFAT, NTFS, ext4, FAT), KDE's System Monitor with the GPU's load. See [docs/desktop.md](docs/desktop.md) |
 | Video decode | The headset's hardware video decoder (venus) for H.264 and HEVC, through V4L2: FFmpeg and VLC with `q1-hwdec <program>` |
 | Steam Link (2D) | A PC game streamed to the headset in Steam's 2D stream, decoded in hardware, with the decoded frames going to the GPU without a copy (about 17% of a CPU core at 1080p60). See [docs/streaming.md](docs/streaming.md) |
-| Steam Link VR | The PC's VR games streamed to the headset, decoded in hardware, with a new picture every frame, a sharp centre, a picture that stays steady as the head moves, and every controller button. See below and [docs/streaming.md](docs/streaming.md) |
+| Steam Link VR | The PC's VR games streamed to the headset, decoded in hardware, with a new picture every frame at 72 Hz, a sharp centre, a picture that stays steady as the head moves, and every controller button. The picture is composited straight into the display's re-projection, and the room view can be turned on during a stream. See [docs/streaming.md](docs/streaming.md) |
 | Spectator | Steam's "share your view" stream of the headset, encoded in hardware at about 35 fps |
-
-## Work in progress
-
-- **Performance.** On the table SteamVR now holds 72 fps with the dashboard and 68-70 while Steam's UI
-  is used (GPU bound); Monado fills the 72 Hz with re-projection.
-- **Memory.** Steam, SteamVR and its dashboard fill most of the 4 GB. Already saved: the root
-  image's double page cache (direct I/O, ~335 MB), SteamVR's 256 MB GPU upload rings allocated
-  on first use (~500 MB, ~250 MB more with the desktop), zstd swap compression. Steam's web
-  processes are next.
-- **Passthrough.** Each eye sees a composite of its bottom and top camera, but the depth is a fixed sphere,
-  so near objects (controllers, hands) are not at their true distance: a stereo depth mesh is being tuned.
-- **Sleep.** Suspend to RAM loses Meta's tracking and the sound on resume.
-- **Streaming** from a PC. Steam Link VR no longer trembles (fixed 2026-11-16) and the PC's prediction no longer
-  overshoots (2026-11-17). What is left:
-  - black flashes and stutters while the headset is loaded (now logged with the time, to be matched worn). With
-    the dashboard open over the stream the headset's GPU is saturated; composited by Monado's warp, the stream
-    frees ~1 ms of it a frame for Steam's pages, and in a game (dashboard closed) the GPU goes from 54 to 30 % busy
-    (2026-12-04, being checked);
-  - a latency still a bit high (~91 ms, of which ~34 ms waiting on the headset for its display time);
-  - VRChat's loading sky drawn by the PC in the sharp centre only.
-
-  In the 2D stream, resizing the PC's window stops the decoder, and the sound stutters. See
-  [docs/streaming.md](docs/streaming.md).
-- **Charging while off.** Once SteamOS is flashed, plugging in a headset that is off must show a charging
-  screen, as Meta's system does, instead of starting the whole system.
-- **x86 games** (FEX, Proton).
-- **The installer** (see above): downloads, the image build and the flash work end to end (first
-  full install by someone else on 2026-11-21); on that first boot the VR side did not start, fixed
-  since and not yet run again ([installer/README.md](installer/README.md)).
 
 ## How it works
 
@@ -114,19 +87,32 @@ the headset they are used from its own partitions, mounted read-only.
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, and smaller fixes), the config additions and the LSE atomics emulation |
-| `initrd/` | The initramfs: `init`, a display test, a reboot helper |
+| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, the ION pool cap, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
+| `initrd/` | The initramfs: `init` (it also starts the boot logo), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | The PC installer: sources, download step, build and flash plan |
 | `src/monado/` | The Monado patch: the Quest 1 driver and the display controller target |
 | `src/steamvr-quest1/` | The SteamVR driver: display, lens model, IPD, controllers, camera, dashboard tool |
 | `src/q1track/` | q1trackd: Meta's head and controller tracking into shared memory for Monado |
 | `src/ovrstub/` | Stand-ins for the Android system services Meta's tracking service talks to |
-| `src/camtap/` | Camera frames from Meta's tracking service, for passthrough (work in progress) |
+| `src/camtap/` | Camera frames from Meta's tracking service for the room view (passthrough): the provider, depth, the camera test |
 | `src/q1grid/` | A full-screen calibration grid for the lens distortion |
 | `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`) |
 | `src/v4l2shim/` | The video decoder (venus) for Steam's clients and Steam Link VR (vrlink's frames, poses, controls) |
 | `src/xscreen/`, `src/qcam/`, `src/sbimu/`, `src/sbinput/` | Steam screen in VR, camera capture, IMU and controller tests |
+| `src/q1splash/` | The boot logo (q1logo) and the boot animation player (q1splash), drawn straight on the panels |
+| `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each in a SteamVR overlay of its own, as on the Steam Frame |
+| `src/q1qam/` | The "Oculus Quest" tab of Steam's quick menu (injected into Steam's UI) |
+| `src/q1handviz/` | Meta's tracked hands drawn in SteamVR with Meta's hand mesh |
+| `src/q1pairing/` | The backend of Steam's "Add controllers" page |
+| `src/q1perfhud/` | Steam's performance overlay as a head-locked SteamVR overlay |
+| `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
+| `src/ksysgpu/` | The Adreno 540 in KDE's System Monitor |
+| `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app before the system freezes; Steam's UI gives freed heap back |
+| `src/q1led/`, `src/q1black/` | The power LED and its effects; a black frame on the panels while Monado is stopped |
+| `src/frameid/`, `src/gamescopeid/`, `src/bionictls/` | Shims: the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
+| `src/mdptest/`, `src/vdectest/`, `src/lsetest/` | Tests of the display path, the video decoder and the kernel's LSE emulation |
+| `src/qbridge/` | An older experiment (Monado frames handed to Meta's runtime under Android), unused natively |
 | `tools/` | Build scripts (kernel, boot image, system image), helpers on the PC side; `tools/headset-dev/` debugging helpers |
 | `release/` | Boot scripts for development (`fastboot boot` only) |
 | `docs/` | Research notes, see below |
@@ -142,9 +128,12 @@ the headset they are used from its own partitions, mounted read-only.
 | [Adreno Vulkan extensions](docs/adreno-vk-extensions.md) | The Adreno 540 driver's hidden extensions and timeline semaphores |
 | [Headset IMU](docs/syncboss-imu.md) | Reading the IMU through SyncBoss, without Android |
 | [Controllers](docs/controllers-native.md) | The Touch controllers through SyncBoss |
+| [Controller pairing](docs/controller-pairing.md) | Steam's "Add controllers" page for the Touch controllers |
+| [Hand tracking](docs/hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](docs/quest1-lens.md) | Lens distortion, field of view and geometry |
 | [Display path](docs/direct-scanout.md) | From SteamVR's frames to the panels, and the 72 Hz re-projection |
-| [Steam Frame mode](docs/frame-mode.md) | Booting into Steam's VR shell like the Steam Frame |
+| [Steam Frame mode](docs/frame-mode.md) | Booting into Steam's VR shell like the Steam Frame, the boot logo and animation |
+| [Steam Frame features](docs/frame-features.md) | The Steam Frame's Performance tab in Steam's quick menu, and how each item reaches the Quest |
 | [Audio](docs/audio.md) | Speakers, microphone and volume buttons without Android |
 | [Power LED](docs/power-led.md) | The power LED and its effects (q1-led): battery colours by default, RGB-tool effects for later |
 | [6DoF](docs/tracking-6dof.md) | Running Meta's tracking service natively |

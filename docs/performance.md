@@ -47,6 +47,20 @@ steamwebhelpers 405 + 303 + 135 MB (PSS), vrcompositor 171, SteamVR's vrwebhelpe
   reach the journal up to 0.2 s later; the queue, `net.unix.max_dgram_qlen` 512 on this kernel, holds far more). The
   map events' regular expression (24 us a line) now runs only on lines that hold one of its words.
 
+## 2026-12-05: two whole-system freezes under a heavy desktop load
+
+User, worn, twice that morning: desktop mode with Konsole, KDE's System Monitor, Steam's pages browsed, the room view
+on; the headset lifted onto the forehead and put back: the dark blue of a stopped tracking (trackingservice froze at
+11:20:26, Monado logged "Meta tracking stopped") and no recovery, ssh gone; a hold of the power button brought Meta's
+system back. After the reboots the same load (both apps, Steam, the room view, a stream) did not freeze again, but
+the headset was slow, with micro-freezes of trackingservice and now and then vrcompositor.
+
+What the memory log shows of such a load: it thrashes at ~300 MB available (MemAvailable 283-350 MB, major faults
+and direct reclaim climbing) for minutes without falling further, so q1-memguard (which ends the biggest app at
+80 MB available, or 200 MB with 2000 major faults a second) never acts. The user does not want apps killed earlier:
+the load has to hold. Not found yet: what the last seconds before the freeze looked like (the capture of that boot
+was not running; one runs on `/userdata` during tests since, docs/todo.md).
+
 ## 2026-12-05: a click in Steam's VR window, where the time goes; Steam's webhelpers on CPU 7 too
 
 The user: changing tabs in Steam or opening the quick menu is "just too slow". Measured on Steam's VR window, a click
@@ -1174,3 +1188,118 @@ posegap.py, measure.sh on|off.
   above). The user sees no effect of it (2026-11-12): not pursued.
 - Desktop mode itself no longer makes the headset lag; heavy desktop apps can, which is part of the general
   performance work (user, 2026-11-12).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Storage (development headset): the development leftovers are deleted (user's go, 2026-11-17: `.debug`, the old
+  monado-service and library copies, `tmp`, `stream-crash-*`, old audio logs, the package cache): 5.8 GB free of the
+  24 GB image, was 2.2. Left: check what grows over a day of use (`du` before/after); the full install wipes the
+  headset anyway (user).
+- A whole-system freeze (SSH too; ping fine): desktop mode open with Discover searching, headset on the forehead, then
+  put on: SteamVR froze first (Monado still ran), then everything. Same symptom at 18:43 right after a stack restart
+  and a stream start. Not reproduced since; a capture to the PC (dmesg -w and a 10 s snapshot of memory, load, top
+  and D-state tasks over the USB link) catches the next one: keep one running during tests. The capture of
+  19:13-19:25 (desktop mode, Discover, Dolphin, no freeze): available memory down to 256 MB, swap-out up to 2165
+  pages/s, load 17-20, Discover and Dolphin each in D >5 s waiting on pages: memory pressure is the first suspect.
+  Measured 2026-11-16 22:42 (stream running, nobody wearing it): the desktop alone takes ~0.75 GB (MemAvailable 0.48
+  -> 0.29 GB, +0.4 GB in zram) and the load goes 11 -> 18 while it starts; Baloo, Discover's notifier, ibus and
+  kaccess are now off (holo-desktop.sh, ~0.1 GB). Next if it freezes again: what else to trim (plasmashell 0.3 GB, the
+  Steam webhelpers 0.65 GB), or stop the desktop's apps first under pressure (no PSI on 4.4: a MemAvailable watch).
+  2026-11-17 (night, autonomous): under the user's load (stream-load.sh: desktop mode plus 500 MB) MemAvailable fell to
+  ~140 MB, vrcompositor to 56 fps for a few seconds and vrlink's pictures came with gaps of ~100 ms (the shim's flash
+  log): a stutter the user may see as a flash and a tremble. No freeze. At 02:07 the headset powered itself off
+  cleanly with nothing special running (673 MB available, 71 fps): logind "The system will power off now!", no power
+  key event (logind ignores it), after ~4.5 h of panels, stream and benches with only the PC's USB port charging. Most
+  likely the battery's critical level (UPower powers off at 2 %): check the battery's level when it comes back
+  (`/run/vpower`, Steam's battery icon), and charge it before long benches. The journal lives in RAM but goes to the
+  kernel log, which pstore keeps across a reboot: at the next boot read `/sys/fs/pstore/console-ramoops*` for what
+  asked for the power-off (UPower, Steam or other).
+
+- Performance (docs/performance.md): GPU-bound, ~12.4 of 13.9 ms a frame. Levers left, all visible, so the user
+  decides: achromatic distortion (vrcompositor's distortion pass is ~2 ms per eye), a lighter environment than Aurora
+  (~4 ms; passthrough itself is cheaper), simpler controller models (~2 ms), the 4x MSAA of the dashboard layer.
+  Also: the LSE atomics Valve's binaries trap on (~100,000 a second idle: 0.22 of a core with 2026-11-30's single
+  window and 0.08 without software PAN, docs/performance.md): what is left is the exception itself;
+  Meta's tracking threads starving when worn (Android pins syncboss to CPUs 0-3); memory (~500 MB available after
+  boot; kswapd and loop0 busy while Steam is used).
+
+- Steam's VR UI frame rate (user, 2026-11-12: SteamVR itself is very fluid, Steam is "usable" but needs more
+  performance): ~10 fps while a page animates, any damage size. The GPU is the limit now (100 % busy):
+  ~24 ms of GPU per Steam frame in the gaps vrcompositor leaves, for the full composite of the 1920x1080 page, its
+  capture and readback. Find what costs that much (backdrop-filter blurs? the capture copy? ANGLE on this blob), or
+  avoid the readback: frames from the GPU process to vrcompositor without the CPU (CEF OSR has no shared texture
+  path in Steam on Linux: only CChromePainterSharedBuffer). A lower device scale is visible (user's call). UBWC images and a memory cache in
+  the Vulkan shim took a page animation from 11.5 to 20 fps (docs/steam-gpu.md), but both are off again (corrupted
+  UI worn): find which images ANGLE needs mutable and keep the rest compressed. Not
+  RenderMode=Direct for Steam: it froze the headset (2026-11-08). Must leave room for streaming later (user).
+- Steam's VR page, the CPU side of each frame (2026-12-04, measured with the page animated: the browser's main thread
+  41 % in memcpy, 35 % in the kernel, 15 % in Mesa llvmpipe; the page 22-24 fps). The ring's faults went with runs of
+  256 pages (2026-12-05, docs/performance.md). Lead left:
+  - Skip the copy of each frame into the llvmpipe texture (22 % of OnPaint) by answering vrclient's readback of it
+    straight from Chromium's frame, if that readback comes within the same OnPaint. Steam's glTexSubImage2D is
+    reachable (SDL_GL_GetProcAddress, src/memtrim); vrclient's read is not: a test build of memtrim that wrapped
+    glXGetProcAddress and exported glGetTexImage saw no call from it (vrclient.so imports glXGetProcAddress and
+    names glGetTexImage). Find how it binds them first.
+- Steam's VR overlay copy runs on llvmpipe (user, 2026-11-10: the CPU at ~100 % when the pointer moves over a Steam
+  page): the pages render on the Adreno (webhelper GPU process, ANGLE Vulkan), but Steam's browser process copies
+  each frame for the VR overlay with GLX on Mesa llvmpipe (`webhelper_vr.txt` "Loaded GL 4.5", docs/steam-gpu.md
+  "Known issues"). Move that copy to the GPU. Tried 2026-11-16 (docs/steam-gpu.md "The browser process on ANGLE"):
+  it works and pays (browser 20 -> 8-13 % of a core, vrcompositor 72 instead of 61-66 fps while a page animates),
+  but vrcompositor hung the GPU 5 minutes in (the only GPU hang of that boot): find why before shipping it.
+  Again 2026-12-02 (`tools/headset-dev/browser-angle.patch`, docs/steam-gpu.md "The browser process on ANGLE,
+  again"): the page 18-20 -> 35-55 fps, colours right; but hover latency 30 -> 160-280 ms (the GPU has ~2 ms a frame
+  left for Steam, so every stage queues) and GPU page faults at one fixed address in several processes' contexts,
+  then vrcompositor crashes in the Adreno driver. Needs: the faults' cause, and GPU freed for Steam (below).
+- User's goal (2026-12-02): Steam's UI twice as fast and as instant as possible, no visual concession (MSAA may go),
+  everything at ~72 fps. The GPU is the limit: dashboard shown and still, vrcompositor 7.35 ms a frame, Monado 2.6
+  ms a vsync, ~28 % left for Steam's pages (docs/performance.md, 2026-12-03: what each draw costs; not storing the
+  eyes' depth gained nothing, and 2.19 does not draw more than 2.17 did). Only 12-15 page frames a second reach
+  the overlay (docs/performance.md, 2026-12-03 morning: a Chromium trace over CDP): each frame waits for the GPU
+  process's readback, then for the browser's OnPaint (44-46 ms since its swizzle is gone); a page change reaches
+  vrclient's upload ~125 ms later (median). Leads, measured there: vrclient's writes into its lazy upload
+  ring in the browser (~21 % of OnPaint in kgsl-lazy faults: IOMMU remap and zap per 64 KiB); the 1920x1080 RGBA8
+  pass of each page frame in the GPU process (~10 % of its pixels, its image read by nothing in the next frames'
+  GPU work: find its consumer); the top bar's blur(100px) backdrop (2.1 of the 14-16 ms a page frame takes alone on
+  the GPU; no MSAA there to drop).
+- Clicks in Steam's VR UI (user, 2026-12-04: changing tabs or opening the quick menu is too slow; docs/performance.md,
+  2026-12-05): the renderer's main thread spends 1.5-2.3 s of CPU a navigation, mostly Valve's JS. Leads left:
+  - Valve's 70 `:root:has(...)` accent rules cost ~30 % of the style time of a click. Rewriting them in the page works
+    but copies sp.css's 21.5k rules per window (+5-9 MB each). Rewrite sp.css once where Steam's browser reads it
+    (the preload Steam already loads, src/memtrim), and keep the `data-q1hN` attributes from SharedJSContext, which
+    opens every Steam window (set them before a new window first paints, or its accent colours show wrong).
+  - Steam's own "Low Performance Mode" and "Reduce motion" settings cut work but change the look: the user's call.
+
+- Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): vrclient's 256 MB upload ring
+  in Steam's browser process keeps ~59 MB resident since 2026-12-05 (was ~112). Steam's UI renderer holds ~100 MB of
+  live JavaScript heap (a forced GC gave 13-20 MB back): not garbage.
+- A GPU page fault in a Steam process at each SteamVR stop (`GPU PAGE FAULT: addr = 5CF978A00 ... steamwebhelper`, read
+  translation fault, 3-8 lines ~4 s after `quest1-frame stop`). It happened on both kernels of 2026-12-05. The address is
+  in no live buffer by then: a read of something freed in the teardown (vrclient's import of a vrcompositor texture?).
+  It caused no visible harm.
+  (The warp's output sets went from 4 to 3 on 2026-12-04, docs/performance.md.)
+- Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
+  headset, only by this project when the user asks (a manual update of ours). The app's own update system must never
+  delete the user's data on the headset. SteamOS and SteamVR updates must keep working without undoing our changes.
+- Code layout (user, 2026-11-17): split the long sources into small modules that are easy to read and work in.
+  Done (2026-11-17, the same binary byte for byte: `tools/same-binary.sh`, the layer being one translation unit):
+  `quest1_scanout.c` (2088 lines), `quest1_compat.c` (3272), `quest1_modifier.c` (1939) and `quest1_display.c`
+  (1803), each now a short file and parts of 50-600 lines named after it. Next: `quest1_wsi_x11.c` (1357, a unit of
+  its own), the driver (`driver_quest1.cpp`, `controllers.cpp`) and Monado's `comp_window_mdp.c`: separate units or
+  C++, so check those with a build and a run in the headset instead.
+- Slim the install: drop what this headset never uses (other controllers' render models, etc.).
+- The telemetry HAL's loop (docs/performance.md, 2026-11-11 heat): once an event cannot go to ovrstub's
+  TelemetryService it retries with no pause (a core at 100 %, ~50000 log lines/s, fakelogd at 90 %). Stopping the HAL
+  froze the tracking: make the stand-in accept the events, or find what it fails on.
+  Status 2026-11-16: not looping now (HAL at 0 % since boot); ovrstub already accepts the oneway code 1 (528 bytes) it
+  gets and frees the buffer, so the failing send is not a refusal. Suspect: ovrstub down or restarted while the HAL
+  holds its TelemetryService handle (dead object, never fetched again). Next: restart ovrstub on a test boot and
+  watch the HAL; if it loops, make the HAL unit `PartOf=android-ovrstub.service` (restart together, tracking waits).
+- Storage hang: twice on 2026-11-12 (and earlier) the headset stopped answering (ping fine, sshd's banner timing out,
+  a build or a test running); only a reboot helped, and the journal is not kept. Keep the journal (or pstore), then
+  read q1-hangwatch's D-state stacks.
+- A GPU page fault in a steamwebhelper (2026-11-12 20:28, during a stream) took vrcompositor's device with it
+  (`vkQueueSubmit` -4): SteamVR restarted by itself. Again at 21:48, same fault address: the layer's "q1 display
+  done" thread spun at 93 % in its fence wait for 5 s, then VK_ERROR_DEVICE_LOST and vrcompositor aborted.

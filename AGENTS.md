@@ -246,7 +246,7 @@ measurement, and say what you checked and what you didn't.
   or alone when vrcompositor draws none), not by vrcompositor's distortion pass (`src/vklayer-steamvr/quest1_compose.c`,
   docs/streaming.md "The picture composited by Monado"): a change to the stream's copy, the insets or the colour must
   hold in both paths, and the stream simulator (`tools/headset-dev/streamsim.cpp`) is how both are measured without a
-  PC.
+  PC (its stream holds no key colour: the PC's keyed picture, with the room view on, needs a real stream).
 - Open work is in [docs/todo.md](docs/todo.md); large areas: memory use, performance (GPU bound), passthrough depth,
   suspend, x86 games (FEX/Proton), the PC installer ([installer/README.md](installer/README.md)).
 - The Steam client and SteamVR are Valve's moving targets: after an update, check the hooks the layer and the shims

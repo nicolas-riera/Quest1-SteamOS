@@ -268,3 +268,58 @@ lists what is left to do).
   next OpenVR client to start (here q1desktop) started a new one in its own cgroup, so stopping that client
   killed the dashboard again. Fixed 2026-11-07: quest1-frame-dashboard runs a watcher that ends a vrdashboard left
   without vrwebhelper; vrserver starts a new one (tested: all vrwebhelpers killed, the dashboard back in ~35 s).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- vrcompositor crashes after a few apps opened and closed through q1apps (found 2026-12-01). Chromium (flatpak)
+  opened for 20 s and closed, 12 times in a row (`chromloop.sh`, headset only): vrcompositor died 3 times in 12, each
+  instance at its 3rd or 4th app overlay, about 1 s after q1apps made it; SteamVR restarts by itself, and Steam's
+  webhelper sometimes dies with it. The core: SIGSEGV in vrcompositor's `RenderThread`, a virtual call (vtable slot 7)
+  through a freed object, reached from a `std::map` lookup (key -> shared_ptr) in a function whose caller logs
+  "Failed to create new shared semaphore" (vrcompositor 2.19.3 +0x11ac00 -> +0x11a118, call at +0x11a140). The same
+  rate with: the 11-29 kernel (before the LSE rewrite, kpti=0, SW PAN off), the ION pools uncapped, the layer from
+  before 2026-12-01, overlay keys made unique, surfaces reused instead of destroyed, timeline semaphores destroyed 64
+  destroys later, the texture cleared and the overlay hidden before `DestroyOverlay`. With quest1-apps stopped, 0 in
+  12: it takes q1apps' dashboard overlays being made and destroyed. Next: an app's overlay reused for the next app
+  rather than destroyed (does a hidden dashboard overlay keep its tab?), or one test client that only creates and
+  destroys a dashboard overlay with `SetOverlayRaw` thumbnails, to see whether any client does it. The thumbnail
+  cannot be destroyed on its own (error 21). The user's "whole stack crashed, blue screen" of 2026-12-01 came as
+  Chromium was opened during a stream.
+  2026-12-03, reproduced without q1apps: `tools/headset-dev/ovloop.cpp` makes a dashboard overlay, shows the dashboard on
+  it (`ShowDashboard`), uploads a 1280x720 Vulkan texture at 30 Hz, destroys it, and again. vrcompositor dies during
+  the 3rd overlay, every time (15 runs of 15; SIGBUS/SIGSEGV in the deferred-release path of the 2026-12-03 abort,
+  0x2cce48 <- 0x2ccf6c <- 0x2d9928 ... 0x2e18a0, so the same bug as the 2D stream abort). Its log just before:
+  "Failed to import cross-process image memory" / "ImportTextureFromSharedHandle - Failed to import shared image", and
+  the layer's "vkAllocateMemory 4921676 bytes, memory type 0: -3" (the blob refusing an OPAQUE_FD import of an
+  overlay image's memory). What changes nothing: a thumbnail (`SetOverlayRaw`) or not, the client's image kept,
+  shared by all overlays or new each time, `ClearOverlayTexture` 1 s before `DestroyOverlay`, 15 s between
+  overlays, a different texture size per overlay, a new client process per overlay (the 3rd process's overlay
+  crashes it: vrcompositor's own state). What avoids it: overlays never destroyed (4 of 4 alive, no crash), no
+  `ShowDashboard` (probably never drawn, so never imported), no texture at all. A memory trace (test-only layer
+  build): vrcompositor makes three exportable 4921676-byte images for the first overlay and the client imports them;
+  the next overlays make none (vrclient reuses them), and the third makes a 3.4 MB one just before the crash.
+  q1apps now parks a closed app's overlay (no tab) for the next app instead of destroying it (docs/desktop.md):
+  Chromium opened and closed 12 times, vrcompositor up all along; `ovloop ... park` 10 of 10. Left: the user to
+  check worn that a closed app's tab goes and the next app's comes with its own name and icon; Steam's own 2D stream
+  overlay (same abort) is Valve's client: find what vrcompositor imports at that moment (the fd it gets from
+  0x2cd2d0 and why the blob refuses it).
+
+- vrcompositor aborts ("double free or corruption") when a 2D game streamed from the PC starts or closes: once in
+  three (2026-12-02/03). The cores agree: vrcompositor writes a shared semaphore's name into a resource state that was
+  already freed (0x2cce64/0x2ccf6c from 0x2d9928, 0x2e18a0; SteamVR 2.19.3), which restarts SteamVR. First blamed on
+  the per-app VR overlay browsers that IN_GAMESCOPE opens in Steam's web UI (Frame mode, src/gamescopeid); those are
+  now kept away (q1-steamui-patch, docs/frame-features.md) and the abort still came, at the 2nd stream start of
+  2026-12-03 00:07:27, same stack. So it is vrcompositor's overlay create/destroy path, likely the same bug as the
+  q1apps item (apps opened and closed, "Failed to create new shared semaphore"), not Frame mode. steamwebhelper's
+  own double free on close is guarded (docs/steam-gpu.md, 2026-12-02).
+  Core of 2026-12-03 00:07 read further (gdb on the headset): the abort is in vrcompositor's deferred-release queue
+  (0x2d9af0 walks a per-frame list of {type, object}, 0x2d98d0 calls the object's deleting destructor), destroying a
+  `CSharedImageLinux` (type 12; RTTI), whose own tree erase (0x2ccf6c/0x2cce64) hits the corrupted heap. That list had
+  19 entries, no object twice; the heap held one more pointer to the image, next to a `CSharedResourceBaseLinux`. So a
+  shared image is released while something still refers to it, and the next shared semaphore opened writes into it.
+  Valve's lifetime bug, triggered by clients that create and drop overlay textures (Steam's 2D stream, q1apps):
+  look for the client call sequence that leads to it (overlay texture set then destroyed within a frame?) to avoid it
+  in our clients.

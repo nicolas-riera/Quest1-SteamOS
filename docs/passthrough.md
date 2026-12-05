@@ -733,3 +733,36 @@ lists what is left to do).
 
 2026-11-12 (user): the cameras show as SteamVR's camera; double click toggles passthrough. SteamVR's camera test
 still does not work (docs/todo.md).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): much better since
+  2026-12-01 (user; object edges left, Passthrough below), and it costs CPU while the roomview shows (~25 % of a core; no longer when hidden,
+  2026-11-20); Meta's route (disparity from the Venus encoder's motion vectors) next.
+
+- The headset lags when passthrough turns on for the first time (user, 2026-12-01). The compile stall behind it is
+  gone (2026-12-01, docs/passthrough.md "First activation: the pipeline cache"): check it worn with the dashboard's
+  button, after a SteamVR start (the first start after installing the layer fills the cache).
+
+- Turning the room view on (2026-11-17, with the layer's pipeline memo: no freeze any more): a first fade, then a
+  black flash and a second fade, then fine (user). Find what restarts it (vrcompositor's roomview log, q1-ptprovider).
+- Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
+  2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
+  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
+- Depth artifacts left at object edges (user, worn, 2026-12-01, after the confirmed measurements): the grid is
+  64 x 48 (~2.2 degrees a cell) and the mesh 3.75 degrees, so an edge is a ramp a few degrees wide; a finer mesh
+  showed more noise. Edges need their own handling (snap the mesh across a depth step instead of blending it).
+- The top cameras' part of each eye's picture is still mapped at 3 m (near objects up there a few degrees off,
+  doubled in the bottom/top blend band): the nose side's lattice through the depth would fix it.
+- q1-ptprovider takes 32-33 % of a core while passthrough shows (2026-12-01, with the nose side; 20-21 % before):
+  the composite is ~2 ms an eye a camera frame plus ~1.5 ms for the nose side.
+- The camera test in SteamVR's camera settings works (the four cameras, docs/passthrough.md "The camera test") but
+  the whole dashboard panel lags while it runs (user, 2026-11-17), with no CPU saturation: the dashboard redraws the
+  panel for each test picture (ten a second); find what makes that redraw slow here.
+- Camera power-up race at some boots (trackingservice "Timeout: (power: SLEEP) => (power: STANDBY)", 3DoF
+  only), and udev helpers hanging ~3 min at the same boots (2026-11-08: `libinput-device-group` on event0 and
+  `scsi_id` on sdd/sde, killed after 2 min 59 s): q1-hangwatch starts at sysinit now and logs D-state threads with
+  their kernel stacks to the kernel log (pstore); read it at the next such boot.

@@ -33,7 +33,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   `ImportDmabuf` and submitted as vrlink submits them (texture sets, the insets' places, its submit flags; `keyed`
   for the PC's chroma key). Named `vrlink` (the layer and the shim act for that name), run as steamos outside
   Steam's tree, no real stream running. Measured 2026-12-03 (GPU at 710 MHz, panels off): vrcompositor 11.9-12.1
-  ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate.
+  ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate. Its stream holds no
+  key colour, so `keyed` does not run Monado's keyed composite: measure that with a real stream (2026-12-05).
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`

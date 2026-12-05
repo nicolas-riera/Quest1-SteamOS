@@ -1320,6 +1320,22 @@ the picture; only the key's edges and the overlays' translucent parts are blende
 downscaled snapshot (deleted): the room under the PC's picture, its menu bar over it, 8 greenish pixels of 72,000.
 Worn look pending.
 
+**Micro-freezes in a heavy game (2026-12-05).** User, worn, VRChat over Wi-Fi: small freezes of the view. The
+headset's side held: vrcompositor 71-72 fps and no late commit from 13:12 on, no memory stall in the freeze capture.
+The PC's counts for the session (`vrlink_pa_<date>.json`, 37,393 frames in ~8.6 min): Mispredicted 32,177 (as usual),
+DegateSkipped 3,052 (8 %: the PC's pacing skipped them, with AppSlow 2,639 and RenderGpuSlow 2,697: VRChat and the
+PC's GPU), NotDisplayed 1,578 (the room view's GPU cost on the headset at that time, fixed the same day: "The keyed
+picture's cost"), DisplayedLate 1,282, NotEncoded 200, NotReceived 199; DecodeSlow is attached to 10,161. The PC also
+sent black pictures (234 in the session, "black picture from the PC" in the shim's log) at the seconds its
+vrcompositor logged "WaitForAcquire timed out (FAILED); rendering the next frame before the driver took the sync
+texture": the layer shows the last picture instead (a run of 32 frames at 13:13:15, ~0.45 s), a freeze rather than
+a black flash. `vrlink_aftm` (410 frames sampled): encode 7.2 ms p50, decode 10.8 ms p50, network (Send End ->
+Receive) 2.0 ms p50 but 171 ms p99 (196 max), and one gap of 411 ms with 3 packets received. The Wi-Fi's power
+saving goes off with a stream's traffic (q1-wifipower: seen in the streams of the next boot; that session's
+journal went with the reboot), the link at -35 dBm, no scan and no driver message at the gaps (the
+`__hdd_ioctl ... cmd: 35585` lines every 2 minutes are a Chromium thread's wireless-extension read, harmless). Left:
+docs/todo.md.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
@@ -1368,3 +1384,252 @@ lists what is left to do).
   the headset's dashboard and not the PC's SteamVR one.
 - Wi-Fi power saving was turned off by hand while looking for the cause of the VR stream's problems; it was not the
   cause.
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Steam Link VR black flashes, 2026-12-03 afternoon: still seen worn, and the user reproduces them on the headset
+  alone: the headset's dashboard open on the Steam page over the stream, the cursor moved over the games. In that
+  test no black frame came from the PC (the layer logs each run with the time of day; none), but vrcompositor fed
+  Monado 52-65 frames a second instead of 72 while the panels were on (Monado's "frames received"). So the flashes
+  are the headset's GPU running out with the Steam page repainting; goal (user): a constant 72 fps while streaming.
+  The PC's own black runs are held up to 1 s now (runs over 16 frames showed their end before).
+  2026-12-04: the proximity sensor bouncing worn turned the panels off for a moment (a black flash each time):
+  Monado now waits 1.5 s before acting on a removal (docs/streaming.md item 16). Worn check pending.
+- Steam Link VR's picture composited by Monado (2026-12-04, branch `perf-stream-compose`, docs/streaming.md "The
+  picture composited by Monado"): with the dashboard open, vrcompositor 10.2 -> 7.0 ms a frame and Monado 2.6 -> 4.9;
+  dashboard closed, GPU 54 -> 30 % busy (vrcompositor 4.9 -> 1.2, Monado 2.7 -> 3.0). Before it goes to main: a worn
+  look in a game (dashboard closed) and with the dashboard open, the keyed path (PC chroma key with the room view on) checked, a worn look at the picture with
+  the dashboard open, the `nocompose` switch removed.
+- Hidden area mesh (2026-12-04, user: "it renders the whole picture, including the part you can't see"): the driver
+  declares none. Worn test first: rings at lens radii 0.7-1.0 shown on the panels, which is the last seen whole, looking
+  ahead and to the sides; then a mesh for what lies beyond (vrcompositor's eye passes, Monado's warp). vrlink does not
+  pass it to the PC (tested, below): the PC's games keep rendering the whole rectangle. docs/performance.md, 2026-12-04
+  (evening).
+- Steam Link VR with passthrough on (2026-12-04, worn): vrcompositor at 48-60 fps (the room view, the keyed
+  distortion and Monado's warp over the frame's budget; docs/passthrough.md "The GPU cost under a keyed stream"), the
+  PC's overlays trembling; and now and then a picture that reaches the compositor without the PC's overlays (a frame
+  of the room alone; docs/streaming.md item 16): find whether the decoder or the stream gives it.
+- Steam Link VR: still black flashes (fewer), and sometimes a flash brings a trembling that goes away once the
+  headset's load drops (seen with desktop mode and Dolphin open). Not reproduced on the table (2026-11-17, panels on,
+  stream running, desktop mode plus 500 MB taken, load 19, MemAvailable down to 126 MB): no black picture from the PC,
+  no gap over 100 ms after the start, no empty submit, Monado receiving 69-72 frames a second with none left unshown.
+  The shim now logs each such event with the time of day (`journalctl -b | grep "quest1_v4l2: vrlink: [0-9]"`, the
+  journal is lost at reboot): after a flash seen worn, read it before rebooting, and note the time.
+- The Wi-Fi driver runs out of receive buffers as a stream starts (2026-11-20): `wlan: NBUF alloc failed 2115B @
+  htt_rx_ring_buf_attach` and "NBUF allocation timer expired Fail count", 9,415 failures and 2,771 allocation stalls
+  in the first 45 s of one stream start (MemFree down to 65 MB; the PC saw PingSpike, HostRxLoss, ClientRxLoss then),
+  none in steady streaming. The Normal zone's watermarks are 6 MB apart (min 24.7, low 31, high 37 MB), so bursts
+  fall to direct reclaim and the driver's atomic allocations fail. Tried `vm.extra_free_kbytes=65536` (live, not kept):
+  the next Steam + SteamVR restart and stream start left the headset unreachable (ping yes, SSH no) for 15 min and
+  more: maybe a coincidence (that restart pair froze it before), but not to retry blindly. Next: a smaller step
+  (`min_free_kbytes` 49152 -> 65536, or extra_free 16 MB) with the freeze capture running, and stream starts that
+  allocate less at once.
+  2026-12-03: not seen any more. Four stream starts (vrlink ended by SIGTERM, a new session asked from Steam's UI,
+  each to its first frame), `vm.extra_free_kbytes` 0 / 16384 / 0 / 16384, meminfo every 2 s: no `NBUF alloc failed`,
+  no allocation stall or failure, MemFree never under 91 MB (110-130 MB with 16 MB extra, 91-117 MB without). The
+  setting is not kept; the item stays open only as "watch for it" (the 00:59 stall of 2026-12-03 was mid-session).
+- Microphone latency in Steam Link VR (~500 ms felt, user 2026-11-17, still there at the end of the night): the headset's capture holds ~20-40 ms; measure
+  vrlink's path (its audio jitter buffer is 50 ms on the headset; the PC's side unknown).
+  2026-11-30, in a stream: the graph runs at 960 (20 ms) from the microphone through the echo canceller to vrlink
+  (`Valve VRLink Microphone Input`, mono s16). vrlink's `CAudioJitterBuffer` is made with a 50 ms target and a 24000
+  sample (500 ms) maximum: if the PC's receiving side has the same and the headset's clock runs faster than the PC's,
+  it would fill to that maximum, the ~500 ms felt. To measure end to end (a known signal linked into vrlink's input
+  with `pw-link`, recorded from the PC's "Steam Link Microphone"), but that day the PC's Steam Streaming audio
+  endpoints were not present ("Unknown" in Windows, vrlink: "Failed to find Steam Streaming Audio Devices" twice a
+  second; on 2026-11-17 it found them): the user to check the PC's sound devices first.
+  Measured 2026-11-30 (devices back): vrlink opens the microphone only while something on the PC records "Steam Link
+  Microphone" (its `vrlink:input_FL/FR` ports appear then). Round trip PC -> headset -> PC, with the headset's
+  `vrlink:output` linked straight into `vrlink:input` (no speakers, no echo canceller) and chirps played on "Steam
+  Link Speakers" and found in the microphone by correlation (WASAPI, PortAudio's timestamps; DirectSound gives
+  ~300 ms more, its own 60 + 240 ms buffers that its timestamps leave out): 107-167 ms, so ~55-85 ms each way, plus
+  the echo canceller's 20-40 ms on the headset. A 1.5 s receive cut (UDP on wlan0 dropped) left no lasting delay
+  (115-150 ms right after). Over 10 minutes, chirps every 30 s: 117-167 ms, the last five ~20 ms above the first
+  five. Not ~500 ms in a fresh session: left to check whether it creeps up over hours (a clock drift would fill the
+  500 ms buffer slowly), with the same test in a long session.
+  2026-12-03: no clock drift on the headset's side: the echo-cancelled source read through the PulseAudio API (as
+  vrlink reads it) gives 48000.8 samples/s against CLOCK_MONOTONIC over 3 minutes (+17 ppm, least squares; the
+  hardware pointers of the card's playback and capture -27 and -11 ppm). pw-record reads ~1550 ppm short, its own
+  artefact (no node error), not the microphone's. So a buffer filling over hours would be the PC's clock, not this one.
+- Microphone crackle in Steam Link VR (user, 2026-12-02, worn, ~40 minutes of games: "the mic crackles a lot", they
+  switched to a PC headset). Not reproduced on the table that day: the speakers playing a 12 s chord sequence at 60 %
+  and 95 %, the headset recording `quest1-mic` and `quest1-mic-aec` and the PC "Steam Link Microphone" through a
+  stream: no zero run or click beyond the recordings' starts, PipeWire's error count up by one per recording start
+  only; the echo canceller took the tone from 0.11 to 0.001 rms in ~1 s, once it did not cancel it for 10 s (0.05 rms
+  reached the PC). The user, speaking into it on the table: fine. Earlier (2026-12-02) a tone linked straight into
+  vrlink's input reached the PC clean with CPUs 4-7 saturated. Left: catch it worn (record "Steam Link Microphone" on
+  the PC during a game, with PipeWire's `pw-top` errors on the headset), and A/B the echo canceller then.
+- The PC's chroma key with the passthrough button: the room view now goes under the keyed stream (docs/streaming.md
+  "The PC's chroma key", 2026-12-03 evening; snapshots right). To check worn: the passthrough button during a stream
+  with the PC's dashboard open, the headset's own dashboard over it; a thin green line at the top of each eye is left.
+- Steam Link VR (docs/streaming.md, section 2): a new picture each frame, a sharp centre (user, 2026-11-12: "it's
+  sharp"), and on SteamVR 2.19.3 "it nearly doesn't tremble any more" (user, 2026-11-17, item 13), but it flashes black
+  when the headset is loaded (the dashboard open) and its latency is still a bit high (user, 2026-11-16). On the table
+  (2026-11-16, after the CPU split, device/holo-cpuset.sh) it runs at ~71 fps with the dashboard open or not: check worn.
+  - Putting the headset on: a strong tremble for a moment before the stream settles (user, 2026-11-17): the change
+    from 9 fps (panels off) to 72, the PC's rate control and prediction catching up. 2026-11-29 (e17c0f1): while a
+    stream runs the headset keeps 72 fps with the panels off, and goes back to 9 fps ~4 s after vrlink has exited
+    (checked 2026-11-30). To judge worn: put-on during a stream.
+  - Encode sizes other than 1024 a view: a width lowered during a session broke the picture and a change made it
+    tremble (user, 2026-12-02); fixed the same day (docs/streaming.md "The stream's width changed during a session",
+    1024 -> 960 -> 832 live right in snapshots): to check worn with the slider. Larger: venus takes up to 5760x5760 (ENUM_FRAMESIZES) and
+    2,563,200 macroblocks/s; 1024x4096 takes ~13 ms from packet to frame but venus gives one every 8.5 ms when they
+    queue (2026-12-02, 10-bit at 160 Mbit/s, `vdectest` on an NVENC clip with noise). 1280x5120 on the same kind of
+    clip: 77-83 fps flat out; paced at 72, 21 ms p50 but 45 ms p90 from packet to frame (frames queue now and
+    then): at the edge, more latency for a sharper picture; to judge worn if wanted. Newer PCs choose 1280-1344 in their automatic mode; the PC caps with its own `maxStreamFormatWidth`, and
+    nothing found yet lets the headset ask for less (vrlink only gives the decoder a 1536x6144 bound).
+  - The edges look painted ("oil painting", user, 2026-11-17): it was the PC lowering the quality while the decoder
+    was slow (fixed, item 13); to judge again, then 2.19's new `sharpening` settings.
+  - The controllers' battery levels don't reach the PC through vrlink (user, 2026-11-17). 2026-11-29: vrlink reads
+    1026, 1010, 1011, 1027, 1053 and 1012 (`ProvidesBatteryStatus`, `IsWireless`, `IsCharging`, `CanPowerOff`,
+    `IgnoreMotionForStandby`, `BatteryPercentage`) for the HMD and the left and right controller roles, at the start,
+    at each role change and on a timer, and in a stream the PC's SteamVR had them (an OpenVR probe on the PC:
+    provides=1, 100 % on both controllers, 97 % and charging on the HMD). So the levels do reach it now: ask the user
+    where they looked (the PC's dashboard, its status window?). `IsWireless` is unknown on our controllers (the
+    Touch controllers are wireless): a candidate if a PC view shows batteries for wireless devices only.
+  - Picture quality (user, 2026-11-16: "a bit pixelated/blurry", the PC's desktop view unreadable): the PC alone sizes
+    the stream (docs/streaming.md "Picture quality"), and caps each view by its GPU's generation (this PC's Pascal:
+    1024; Turing 1280, Ampere and later 1344; no setting lifts it). The bitrate is now 160 (`driver_vrlink/
+    targetBandwidth`, was 110; no cost on the headset). Left for the user to judge worn: a larger sharp centre
+    (`steamvr/preferredFoveatedAngle`, see the frame rate below) and the PC's sharpening (`driver_vrlink/useSharpening`).
+  - Latency: measure it (the head's pose to the picture's pose on screen) and find where it goes: the PC's ~90 ms
+    prediction says how far ahead it must guess.
+  - The head is still over-predicted (user, 2026-11-17 end of night), although the PC's prediction no longer
+    overshoots from a delayed rate (the low-pass is gone, docs/streaming.md item 15): the black edges and the avatar's
+    head still overshoot. Measure what the PC predicts against the head's real motion (`vrlink_aftm_*.csv`, stepsnap).
+    Read 2026-11-20 from the PC's CSVs and the code (not worn): the PC predicts 83 ms ahead (97 ms on the worn night
+    of 11-17) and that matches when the frame is shown (Submit Illumination - Predicted Display: +0.7 ms mean, +-6 ms),
+    so it is not a wrong latency figure: it is a constant-velocity guess over ~90 ms (~27 deg at 300 deg/s). Of the
+    83 ms: encode 7, network 4-5, decode 13, then ~26 ms between the decoded frame and vrlink taking it (7 ms with the panels on, 2026-11-29: see the latency entry), and 29 ms from
+    vrlink's submit to the photons.
+    2026-11-21: the shim gives vrlink a braking rate while the head slows down (`brake_rate`, docs/streaming.md
+    "The head's rate brakes"): in the stream, on the user's recorded sharp turns, the frames past the head p99
+    13.5-15.1 -> 2.9 deg. To judge worn: fast turns and stops. Left: the frames still match the head ~30 ms before
+    they are shown on average (moving the pose's time earlier helped the error but brought the bounce back). Levers: shorten that hold (vrlink's own queue; the PC's
+    `driver_vrlink/maxVideoQueueLatencyUs` is the user's call), a deceleration-aware rate in the shim (`raw_pose`,
+    to simulate on a recorded head first). Controllers: driver_quest1 gives SteamVR Monado's world-frame angular rate
+    (controllers.cpp, ~line 1125) where the HMD's is device-local: check with a constant rate on a yawed controller.
+    The panel runs at 71.82 Hz and vrlink answers the PC "72.00" every second (a +-6 ms beat, small).
+  - Strong lag at random moments (user, 2026-11-17): the stream stalls hard for a moment, then recovers. Match the
+    times with the shim's log, the PC's `driver_vrlink.txt` (ProblemAttribution) and `vrlink_aftm_*.csv`, and the
+    headset's load and memory then.
+    What it looks like (user, 2026-11-17): the video is gone (the headset falls back to its own Aurora home), the
+    audio lags very strongly, then it comes back, goes again, comes back, and so on. Only lead so far: it happens
+    when the PC's frame rate varies a lot.
+    2026-11-20 (docs/streaming.md "Decoding: every frame DecodeSlow"): in those logs the delay hits a flat ~1 s
+    (a full receive queue) in episodes of ~6 s, with the decoder late on every frame; the decoder's path is now
+    ~6 ms shorter and steady (13.0 ms, p90 13.9). To judge worn: whether the lags still come.
+    2026-11-30 (docs/streaming.md "Stalls of 1-3 s worn"): caught worn in a Wi-Fi-only session: the Wi-Fi's
+    interrupts were on CPU 0, where tracking's realtime threads starve its receive work; moved to CPU 7. To judge
+    worn: a long session (Beat Saber's menu, 30+ min), stalls counted with the PC's "Bad link event: d=" over 300 ms.
+    2026-12-02 worn: stalls of 3.6-9.5 s again (dashboard and Steam in use), `ksoftirqd/7` waiting up to 360 ms
+    behind realtime threads on CPU 7. `ksoftirqd/7` FIFO 45 removed the dips on the table but the Wi-Fi's firmware
+    hung 75 s later (reverted); vrlink's realtime threads off CPU 7 and `ksoftirqd/7` at nice -20 changed nothing
+    measurable, and a dip came with `ksoftirqd/7` waiting 14 ms in it (docs/streaming.md, same section): its wait
+    is not the cause. Open: what the dips are; catch one worn with the driver's own counters.
+    Also worn that day: the PC's SteamVR aborted on its watchdog 4 times, each 15-35 s after the PC's Steam hung on
+    a library on an unreachable network drive (the user removed that library; nothing on the headset).
+    Logs of the night 2026-11-17 saved outside the repo (they hold connection IDs): `../vrlink-logs-2026-11-17/`
+    (`pc/`: driver_vrlink, vrserver, vrcompositor, vrmonitor and 10 `vrlink_aftm_*.csv`; `headset/vlk/`: shim
+    journal, vrlink, vrclient_vrlink, vrserver, vrcompositor, layer logs, meminfo; `headset/vlk2/`: Steam's
+    `*.previous.txt`, q1trackd, monado, warnings, coredump list).
+  - Stopping the stream crashed all of Steam and SteamVR on the headset (user, 2026-11-17 night; no coredump kept).
+    2026-11-21: vrlink crashed (SIGSEGV) on its way out after most sessions: a vrclient.so thread raced the
+    libraries' destructors (core dump). Fixed in the shim (vrlink ends at exit() before them, 4 of 4 sessions clean
+    after, 2 of 3 crashed before). Whether that was what took Steam and SteamVR down at the stream's stop: to see
+    worn (stop a stream from the headset).
+    Read 2026-11-30 in the logs above: two processes crashed at 23:28:49 and 23:28:51, right after the session's end,
+    and their dumps were lost (systemd-coredump never worked on this kernel; `q1-core` keeps them now, in
+    `/var/lib/q1-cores`, with a `q1-core:` line in the kernel log), then a steamwebhelper GPU page fault at 23:29:10.
+    Two stream ends from the PC on 2026-11-30 were clean. At the next crash: `dmesg | grep q1-core`, then gdb on the
+    headset.
+  - Position: vrlink submits no depth, so a position error of the PC's prediction is not corrected at all.
+  - On a system that had run for hours, the stream was 16.6 px rms off the world in Monado's output (2.5-3 px fresh).
+    Follow it over a long run (`mjit.py` every few minutes, with vrcompositor's fps, fds and memory) to find which of
+    these takes it there (vrcompositor's `sync_fence` leak is fixed: PR #4, display-event fences from a pool):
+    - The headset slowing down over time: 64-71 fps at the start, 55 fps 90 minutes later, ~380 MB available, swap
+      in use, load ~14.
+  - Black flashes (user, 2026-11-12, still on 2026-11-17): one worn was a second without a picture as the dashboard
+    opened, with datagrams dropped (now fewer: vrlink's receive threads realtime, 8 MB buffers, docs/streaming.md
+    item 16); match the next ones with the shim's log (`journalctl -b | grep "quest1_v4l2: vrlink: [0-9]"`).
+  - GPU (user, 2026-11-16: a stable 72 fps with margin, for PCs that send views above 1024): vrcompositor takes
+    8-15 ms of GPU a frame with the stream depending on the session, ~12 typically (kgsl trace: one batch a frame), so
+    there is no margin. 2026-11-29 (panels on, stream, no dashboard): vrcompositor 91 % of the GPU, 14.3 ms a frame,
+    Monado's warp 2.7 ms: 63 fps. Per pass (`/tmp/quest1-gputime`, 15.4 ms in 44 passes, Monado's preemption lands
+    ~3 ms in one of them): per eye ~2.4 ms of layers into vrcompositor's 1500x1664 images (a 9792-vertex pass 1.1 ms
+    then 0.34, two 3456-vertex ones, a 144-vertex one 0.5 ms), then the distortion pass ~2 ms, which draws the stream
+    and those layers into Monado's buffer (scene mode can't drop it while streaming: quest1_scanout.c). Drawing the
+    stream first into Monado's buffer and the layers over it would only save the layers' read back (~0.8 ms an eye). Not the layer's inset blend (off: the same), not memory fragmentation (compaction before a
+    restart: the same), not Steam's webhelper (idle then). 2026-11-30, same bench (62 fps): the per-eye scene passes
+    are the headset's own controller model (9792 vertices, 1.5-1.9 ms for the eye it lies in front of on the table)
+    and the dashboard the PC shows at each session start (InitialOverlayToAutoShow), then the distortion pass 1.9-2.0
+    ms an eye: on the table the bench measures the controller and the dashboard more than the stream; measure worn,
+    dashboard closed, before cutting anything. Sessions with the PC's inset widened
+    (`preferredFoveatedAngle` +16) ran at 55-57 fps, +8 at 62-66, 0 at 66-72: unexplained. Next: a per-pass GPU profile
+    during a stream (`/tmp/quest1-gputime` is not used while streaming: the user's call). `enableSimplifiedShaders` (off; the
+    shader choice needs it, docs/streaming.md "The distortion shader") saves 2.2 ms, but the stream's colours come out
+    washed (the simplified shaders take its texture as linear): an sRGB view of the copy fixes the colours but, made
+    mutable, costs ~9 ms (45 fps). Next: copies in an sRGB format of their own, the copy shaders writing linear.
+    2026-12-03, with the stream simulator (tools/headset-dev/streamsim.cpp: same path, no PC; GPU at 710 MHz as worn,
+    each part measured by skipping it live in a test build): vrcompositor 11.9 -> 9.9 ms a frame with the dashboard
+    shown (the insets blended in the distortion pass, that shader without the chroma key while unkeyed:
+    docs/streaming.md item 11). Left of the 9.9: the distortion pass 4.4 ms (its sRGB pow() 0.8, the insets 0.65),
+    the layer's copy 0.9, the eye passes ~4.6 (the dashboard still; the controllers add ~2 ms when awake), and
+    Monado's warp ~2.5 ms a vsync on top. Not worth it, measured: drawing the stream into the eye passes first (the
+    overlays' read is 0.25 ms), skipping the sRGB conversions where nothing covers the picture (slower), the
+    distortion pass without its clear of Monado's buffer (its draw covers it all: the same, A/B live in one session),
+    vrcompositor's ~230 buffer barriers a frame around its uniform updates batched into ~4 (the same: they do not
+    drain the GPU here). With every draw and the layer's copy skipped, ~4.4 ms of vrcompositor's frame were left:
+    mostly Monado's warp, which preempts it and which `vrgpu.sh` counts in its batches; `gpuexcl.py` (each context's
+    own time) leaves 1.45 ms (2026-12-04, PC stream). Careful when comparing builds: a session's level can move by
+    ~2 ms (after a Steam restart, or with Steam's web helper faulting on the GPU); compare live in one session (the
+    skip tool) or interleave restarts. 2026-12-04 with the PC's stream: the distortion shader in half precision
+    (79 -> 71 % GPU busy, docs/streaming.md item 11); the GPU still reaches ~90 % with the pointer moving over the
+    dashboard (Steam's web helper), and worn the controllers add ~2 ms. Next: the dashboard's curved panels
+    (1.15 ms: two blended draws an eye), the controllers' cost worn, the sRGB conversions by the hardware
+    (sRGB views: the copy and Monado's buffer).
+  - Start of a session: vrcompositor at 22-45 fps for 2-4 s (Monado's re-projection holds the head steady: 0 late),
+    ~250 MB swapped (2026-11-16): vrcompositor +232 MB (ION +174, KGSL +58), vrlink's frame buffers, the decoder's
+    references, and vrlink's first decoder always reset (two rounds of 16 imports). Freeing memory as vrlink starts did
+    not help. 2026-11-21: the first decoder's reset is avoided in 5 starts of 6 (the shim keeps the stream's size
+    across sessions, docs/streaming.md "Session start"); left: the 10-bit references made at the first sequence
+    (~127 MB, up to 1.1 s under memory pressure, then vrlink resets), and what else allocates.
+    Timeline of a start (2026-11-16, vrlink.txt): the session at 0 s, the PC's first packet 11.8 s later (the PC's
+    side), then ~3.5 s of decoder resets: one at once at the first SOURCE_CHANGE (CheckStuck's "last progress" is
+    from the decoder made 11 s before), two "Received frame outside of backtrack window" (the first frames arrive
+    later than vrlink's pose history), one more CheckStuck; stable after that. With the orphaned /dev/shm segments
+    gone (q1-shmclean), one 5 s window at 49 fps, then 70-72.
+  Also: the PC's overlays show only when the PC's SteamVR started after
+  vrlink; stopping a session from the headset: Steam's client has no call for it (`StopStreamingSession` is the
+  host's), vrlink's own exit ends it, cleanly now (docs/streaming.md "The PC's problem counts").
+  With the USB cable in, vrlink and the PC send the stream over the USB network too (each datagram on each link: about
+  a core on the headset, 2026-11-12). Hiding usb0 from vrlink (getifaddrs, and dropping what it sends there) made it
+  never connect ("Timed out getting information from the server"): the PC reached it over USB first.
+- Steam Link VR latency (docs/streaming.md item 15; PC logs `vrlink_aftm_*.csv`). Measured again 2026-11-29 with the
+  panels on (IGNORE_PROX, nobody wearing it; the PC's log pairs each "Decode Query" with the newest "Decode End"
+  before it): decode 12.3 ms, from the decoded frame to vrlink taking it 7.2 ms (1-14: the phase of a 72 Hz frame,
+  as expected), from there to the light 30.9 ms (p10-p90 28.4-31.8); the PC predicted 79 ms ahead. The ~26-34 ms
+  wait noted before came from sessions with the panels off (vrcompositor at 9 fps). The 30.9 ms is nearly all
+  fixed: ~11.5 ms for vrlink's submit and vrcompositor's frame before Monado's tick (vrcompositor at 12.7 ms of GPU
+  plus Monado's warp, see the GPU entry), then ~19.5 ms to the middle of the panel (latched at the next vsync, 13.75
+  ms of scan-out). Levers left: vrcompositor's GPU time, the PC side. The decode has none in venus's modes (2026-12-02,
+  docs/streaming.md "The decoder's time, measured again": ~13 ms is one frame's way through venus, which decodes 118
+  fps when frames queue); the 10-bit stream is the PC's default and stays (user, 2026-12-02). The PC's
+  `driver_vrlink/maxVideoQueueLatencyUs` is a PC setting: ask the user before trying it.
+- Steam Link from a PC, 2D (docs/streaming.md, section 1): it works well (user, 2026-11-12); more performance is
+  welcome: the kernel emulates atomic instructions for Steam's programs (`emulate_atomic` in the profiles), the
+  Vulkan/OpenGL semaphore is refused (glFinish fallback).
+- Steam Link from a PC, 2D: a controller (gamepad) connected to the headset itself is untested (user,
+  2026-11-18): connect one and check that it reaches the PC's game during a 2D stream.
+- Hardware video decoding for the whole system (user, 2026-11-09: "hardware video decoding system wide, Chromium
+  included"). FFmpeg's `*_v4l2m2m` decoders and VLC use venus (`q1-hwdec`, docs/streaming.md "The decoder"). Left:
+  GStreamer's v4l2 decoders (they fall back by themselves, but set CAPTURE up after SOURCE_CHANGE: the library must
+  start the firmware session itself first); Chromium decodes with VA-API only (Arch's build has no V4L2 decoder): a
+  VA-API driver on top, or another build. The user's target (2026-11-10): the stream at 72 fps next to the dashboard
+  and overlays, so everything on the hardware path and no CPU copy of the frames.
+
+- The stream layer's variant D (wide views read from the NV12 frame, only the insets copied: -0.5..1.3 ms of GPU,
+  streambench) was installed 2026-11-16 and the headset stopped answering minutes later (ping only, rebooted; no
+  pstore record): not committed. Retry with the hang watch on (journal kept) before keeping it.

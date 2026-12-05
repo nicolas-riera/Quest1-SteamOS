@@ -539,3 +539,35 @@ stopped for 3 s: both detected in 100 ms, the panels' commit to dark blue accept
 0.06 deg during the stop (it used to spin), back at once after. After trackingservice resumed, libossdk gave one wild
 pose (87 deg) for a moment while it settled, and SyncBoss logged 9 rejected SPI transactions: effects of stopping it
 by hand. Left to see worn: the colour itself (Meta's own is close to it).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
+  restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's
+  `SBEventHandler` (FIFO 51) takes 1-670 ms on an IMU packet ("Long processing time detected for streaming packet
+  type 143"), the kernel's SyncBoss FIFO fills ("miscfifo syncboss_stream0 ... is full"), IMU samples are lost, and
+  the tracker drops into a big search; two of them (456 and 672 ms) froze the head for good ("Meta tracking
+  stopped" in Monado). Every 5-15 s while worn (96 from 20:30 to 20:40), none on the table, none in the worn logs of
+  2026-11-17: new since. Not the starvation of normal threads on CPUs 0-3 (FIFO 47 spinners on all four for 3 s: no
+  overrun, the thread waited in poll). The Wi-Fi's interrupts left CPU 0 the same evening (docs/streaming.md
+  "Stalls of 1-3 s worn"): see whether these stop with it. `/root/imucatch.sh` (headset only, not kept) logs the HAL's
+  and trackingservice's threads that are not asleep at each overrun, to `/userdata/q1-longrun/imu`.
+
+- Meta's tracking in standby (user, 2026-11-29: running all the time is fine, it only has to stop in standby).
+  Steam's sleep (quest1-standby, ovrstub's SLEEP) stops the cameras: trackingservice 137 % of a core -> 46 %, back to
+  152 % and valid head samples after the wake (measured 2026-11-29, 20 s and 35 s standbys). What keeps running is
+  the controllers: CtrlTracking 31 %, IOTmotion 19 %, and they stay connected (user). On Android the Java services
+  (OVRRemoteService and co., stubbed by ovrstub) sleep them through the sensors HAL; the HAL's IControllerProvider
+  has getManagementClient() (libsyncboss's syncboss_input_sleep/_wake write controller register 0x06: not pairing,
+  not firmware). Next: find the management client's sleep call and make ovrstub or quest1-standby use it.
+- Controllers, more tests (user, 2026-11-12): one woken up late (battery out and in while Meta's stack starts) must
+  still connect (docs/tracking-6dof.md); after a real tracking loss the headset keeps its last position and the
+  controllers come back.
+- Sometimes, as the headset is put on, the floor's direction seems uncertain and is seen to adjust (user,
+  2026-11-12; not remembered from Meta's OS). To investigate: gravity/orientation at the first poses after wake,
+  and whether the room's floor comes from the relocalization above.
+- Dark blue while Meta's tracking is stopped (done 2026-11-21, docs/tracking-6dof.md): to see worn, the colour
+  against Meta's own, and whether a fade back to the scene is wanted (it comes back at once today).

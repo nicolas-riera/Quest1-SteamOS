@@ -347,3 +347,77 @@ lists what is left to do).
   (`syncboss_input_pair`): never call it without the user's explicit go.
 - Controller connection state: a powered-off controller turns disconnected within 0.3 s (tested 2026-11-03); one the
   cameras have not tracked yet (start, or after the head's tracking came back) shows as searching (2026-11-07, Tracking).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- The room after a new map (docs/boundary.md "A new map, made walking the room", 2026-12-02): in place across a
+  standby, a tracking loss, a SteamVR restart and a reboot (user). Left: a boot with the headset moved elsewhere in the
+  room; the 5.4 degrees of yaw measured across that reboot (headset untouched): does it come back, and from where.
+
+- The room comes off (rotated and moved, "quite a lot") after a tracking loss (user, 2026-11-17, docs/boundary.md
+  "The room tied to anchors, as on Meta's OS"): the room is tied to the map's world origin, which moves when the
+  engine relocalizes through another submap of the same map. Meta's OS (logcat of the same morning, same room) had
+  the same failed validations and two contexts, yet its room mapping (13 scene anchors) did not move: each anchor is
+  located from the landmarks around it. User: 100 % Meta's behaviour, tracking never worse than on Meta's OS. Do:
+  tie the playspace and floor to persisted spatial anchors located by the engine (several around the room), as
+  Guardian and Home do, through the engine's anchor API (InternalAnchorApiServer v2 / SlamAnchorServer over
+  RuntimeIPC, or TrackingEnvironment registerAnchor + its shared memory). No "verify your space" prompt (user: the
+  old Guardian had one, Meta removed it, SteamOS has none and that is better).
+  2026-11-17: written, committed as work in progress, NOT tested (src/q1track/q1room.h, q1trackd.c, q1anchord.py;
+  installed on the headset that evening, q1trackd logs `room state` every 10 s): q1anchord places and persists up to
+  8 anchors while worn; q1trackd locates them (map manager, 20 Hz) and moves the room by a blend of them, slewed
+  (2 cm/s, 2 deg/s). To test worn: walk the room ~2 min (`journalctl -u android-q1trackd | grep room`: anchors > 0),
+  restart SteamVR then Monado (the room must come back in place), cover the cameras and uncover them (no jump).
+  Unverified: the world frame (assumed the world anchor's), a second persisted anchor in the same context.
+  First worn use (user, 2026-11-17 night): after SteamVR restarted, the whole room had moved again, so the anchors
+  don't hold the room yet. q1trackd's `room state` lines of that boot are kept locally (not in the repo, see the
+  Streaming lag entry): check whether anchors were placed and located at all, then what moved the room.
+  Read 2026-11-29: in the 312 `room state` lines of that night there was never more than one room anchor (1/1 from
+  22:46): placeAnchor gives back the anchor nearby instead of a new one, and the user stayed in one area. From 22:59
+  (the engine went from 2 submaps to 1 and back to 2) it was never located again (0/1, state 2), and the room's
+  correction C stayed the identity all night: the anchors did nothing when the room moved. Next: anchors spread on
+  purpose (placeAnchor at the head's position only gives one per area: look for an API that places one at a given
+  pose, or place them while the user walks the room), and find why a persisted anchor is not found after a submap
+  change (the engine's anchor events in /var/log/quest1-map.log).
+  2026-11-30: the binder call has no pose to give. libossdk's proxy is
+  `BpTrackingEnvironment::placeAnchor(ParcelAnchorPlacementData*)`, output only, so the engine chooses where (the
+  head). A pose of our choosing needs the RuntimeIPC anchor server (`SlamAnchorServer`, InternalAnchorApiServer v2,
+  as Guardian uses it). Otherwise: place them while the user walks the room.
+  2026-12-01 (docs/boundary.md "The room across sessions and frame jumps"): the room correction was in the wrong
+  frame (fixed), and the room is now carried through the engine's temporary contexts while tracking stays continuous.
+  On the table, relocalization after a standby is repeatable (9-15 mm, under 0.7 degrees). Left: the saved map never
+  grows (60 key rigs since 2026-11-17: the engine tracks two contexts after each relocalization and skips map
+  building), so outside its views no relocalization happens. To do with the user: a worn session, then read
+  `/var/log/quest1-map.log` (q1trackd's `room:` lines say what moved the room, the engine's lines whether the
+  validation ever completes and map building runs). If it never does, renew the map: clear it and persist a new one
+  from a worn walk around the room, carrying the room over with the head-pose jump at the clear (the same mechanism).
+- Worn test of the map state (2026-11-16, docs/boundary.md "Map state and the room"): the chaperone must hide during
+  relocalizing/lost/bad and come back in place; check that vrcompositor's chaperone follows the collisionBounds alpha
+  setting live (not verified without the headset worn), the Meta-like UX (black/passthrough while relocalizing) if
+  hiding the walls is not enough, and tune BAD_WINDOW/BAD_COUNT (q1anchord) and kBadHideS (driver).
+- The playspace is not where it was drawn (user, 2026-11-12: a new boundary, the headset off and on, no longer in
+  place, "the space anchors work really badly"; again on 2026-11-13 after a reboot), and the engine opens new
+  submaps instead of finding the saved ones (user). The boundary shifts mostly after a reset of the tracking, e.g.
+  when the tracking service is restarted (user, 2026-11-13): test the playspace across stack restarts first. Found
+  2026-11-12 (docs/boundary.md "Tracking starved of CPU"):
+  - Meta's tracking is pinned to CPUs 0-3 as on Android (~3 cores' worth: IOTcam ~1.2, controllers ~0.85), but
+    here vrserver, the vrwebhelpers, Steam and q1apps run there too: the four little cores at 100 %, the engine
+    logging "Map tracking did not run" up to once a second, "Bad map tracking" 30-50 times a minute, falling to 3DoF,
+    and while it tracks two contexts it skips map building. With everything else moved to CPUs 4-7 (a live
+    `taskset`, lost at each restart): 0-1 "Bad map tracking" a minute worn, no new context at a put-on, and the
+    boundary was in place after that put-on. Made permanent 2026-11-16 (device/holo-cpuset.sh: a cpuset v1
+    `tracking` 0-3 for the `android-*` units, `rest` 4-7 for all else, Steam's 2-6 pinning is cut to 4-6; q1trackd and
+    q1anchord stay in `rest`); still to do: validate after a reboot and worn ("Bad map tracking" a minute), then test the
+    playspace over several sessions and reboots.
+  - The playspace drawn at 21:40 was drawn while the tracking was failing (the frame may have slid under it).
+
+- `ComputeInverseDistortion` returns identity while direct scanout distorts.
+- Pairing Quest controllers from Steam's UI (`syncboss_input_pair`: never without the user's explicit go).
+  docs/controller-pairing.md; user, 2026-11-17, with q1-pairing and the driver installed: the page still shows the
+  Steam Frame's controllers and no Touch controller (nothing to identify or forget), though it sees two connected;
+  and it stops searching once two are connected (the user wants more than two later). Real pairing call not wired.
+- SteamVR's playspace setup (user, 2026-11-12): the controllers' models are wrong there (seen before elsewhere too: a
+  dark disc where the ring should be), and it runs poorly.
