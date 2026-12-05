@@ -41,11 +41,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   1 % of the frames 170-200 ms late on the network (`vrlink_aftm` Send End -> Receive p99), one gap of 411 ms.
   Next: the network gaps (catch one with the Wi-Fi driver's counters), the decoder (the PC's 8-bit setting saves
   ~1.5-2 ms: the user's call).
-  What the user saw worn: at those moments the whole picture "jumped" a little, it was not re-projected right. A
-  held picture keeps the pose it was rendered for (`qsp_picture` reuses the last fresh picture's pose), so it is
-  re-projected for rotation; not for the head's position, and its content stays still. To find out: hold the stream
-  on purpose (the simulator's frames paused for 100-400 ms) with a known head motion (`fake-motion*.patch`), measure
-  where the picture lands during the hold and when the next frame comes (`stepsnap.py`, `marker-jitter.py`).
+  The "jump" the user saw at those freezes (2026-12-05): measured, a held picture stays in place for the head's
+  rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
+  back. A 300 ms network cut gives up to 1 s with no new picture (vrlink's recovery): the network gaps are the lever.
 - Stalls of 1-10 s worn (2026-11-30, 2026-12-02: the received datagrams fall to a sixth with no socket drop, then
   vrlink's reset loop). The Wi-Fi's interrupts are on CPU 7 since 2026-11-30; what makes the dips is not found.
   Count them in a long Wi-Fi-only session (30+ min, the PC's "Bad link event: d=" over 300 ms).

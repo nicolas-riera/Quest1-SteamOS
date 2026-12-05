@@ -116,6 +116,10 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
 - `shift.c`: `shift A.ppm B.ppm X Y W H R`, the (dx, dy) that best moves a region of A onto B (build on the headset:
   `gcc -O2 -o shift shift.c -lm`). With `R` 2 and A = B it prints the region's contrast (sd): pick regions with
   some, and check they stay put without motion (Steam Link's animated skies do not).
+- `posewatch.c SECONDS` (as root during a stream, build line in the file): vrlink's submits as the shim publishes them,
+  one line each (time, gap, frame buffer, yaw, pitch, position; a buffer submitted again is marked AGAIN), its start
+  on CLOCK_MONOTONIC to match timed snapshots. Read-only. With network cuts (iptables on the PC's UDP) it shows what
+  vrlink does while no picture comes (docs/streaming.md, end of "Micro-freezes", 2026-12-05).
 - `marker-jitter.py AMP HZ N POS X,Y...`: N timed snapshots during the fake motion, the shift of each region
   (marker first, a stream region second) against a still reference.
 - `marker-fit.py HZ FILE...` (on the PC, `python -P`): the stream region against the marker, and each frame's error

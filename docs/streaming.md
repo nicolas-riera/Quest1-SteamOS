@@ -1336,6 +1336,24 @@ journal went with the reboot), the link at -35 dBm, no scan and no driver messag
 `__hdd_ioctl ... cmd: 35585` lines every 2 minutes are a Chromium thread's wireless-extension read, harmless). Left:
 docs/todo.md.
 
+The same afternoon the user, having worn it: at those freezes "the whole picture jumped a little, it was not
+re-projected right". Measured on the table with a real stream (PC's SteamVR dashboard in the picture), Monado's
+output under a fake 4°, 2 Hz yaw (`fake-motion-monado.patch`, `mjit.py` with each snapshot's time), the PC's UDP
+dropped on the headset for 300 ms four times (iptables, both links), and vrlink's submits logged
+(`tools/headset-dev/posewatch.c`, read-only, on the shim's `/dev/shm/quest1-vrlink-poses`):
+- During a cut vrlink submits its last frame buffer again at every frame, with that picture's own pose (the same
+  pose to the last digit), then often nothing at all while it recovers: a 250-300 ms cut became 290 ms to 1.02 s
+  without a new picture (the shim's "no new picture for 763 ms ... 4 packets in": the packets stop coming, the
+  decoder is idle; it is vrlink waiting for the PC, not the decoder).
+- Held pictures stay in place: in 5 snapshots taken 345-886 ms into a hold, the stream's regions were 1-4 px from the
+  world-locked marker (q1marker) while the head swung ±60 px; fresh pictures in the same run, 0-3 px. The first
+  picture after a 1 s hold, 26 ms old: 1 px.
+So the re-projection of a frozen picture is right for the head's rotation. What still moves at a freeze is what the
+re-projection cannot know: the picture's content stops (the player's own motion with the stick, others moving) and
+jumps ahead when the next picture comes, and the head's position is not re-projected (rotation only). Hiding that
+needs pictures made in between (the PC's motion smoothing, or motion vectors and depth the stream does not carry);
+the lever on the headset is fewer and shorter freezes (the network gaps, docs/todo.md).
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
