@@ -140,6 +140,25 @@ dashboard like on the Frame.
   dashboard overlay shown after others were destroyed, every time (docs/todo.md, `tools/headset-dev/ovloop.cpp`);
   overlays never destroyed never set it off. Measured: Chromium opened and closed 12 times through Steam's display,
   vrcompositor up all along (before: dead at the 3rd or 4th app of each instance).
+- A window made floating stayed in the room after its app closed, as an empty frame (user, 2026-12-05, twice). SteamVR's
+  dashboard (`dashboard/chunk~8012d0c89.js`, 2.19.3) makes a frame, the window around a dashboard overlay with its
+  buttons, resize handle and dock state, for each dashboard overlay that has `VROverlayFlags_VisibleInDashboard`, and
+  ends it when that flag goes, as when the overlay is destroyed. A parked overlay kept it. q1apps now clears it when
+  it parks an overlay and sets it again when it gives the overlay to the next app; the dashboard makes the new frame a
+  moment later, so q1apps asks `ShowDashboard` again (every 0.5 s, 3 s at most) until the overlay is the active one (a
+  request sent before found no frame: "Resolve ... -> undefined" in `vrwebhelper_systemui.txt`). Checked on the
+  headset with the panels on: VLC through q1apps, floated with `vrcmd --dock-overlay world <key>` (SteamVR's own tool),
+  the dashboard closed, VLC closed: an empty black frame stayed before, nothing after; the next VLC opened in the
+  dashboard on the reused overlay; 4 cycles of open, float and close, vrcompositor the same process all along.
+- The crash that parking avoids, followed further the same day (test-only tracing: a preloaded `close`/`recvmsg`/
+  `sendmsg` tracer and fd checks in the layer, with `ovloop`). It is not an import the driver refuses on its own:
+  vrcompositor imports, as an overlay image's memory, an fd that is one of the layer's emulated timeline semaphores
+  (`/memfd:quest1-timeline`), and dies in that import's error path. vrcompositor gets image fds across processes by
+  sending a kept fd through a socket pair and importing the copy it receives; the kept number was the driver's own fd
+  of an exported image memory, which the driver closes at `vkFreeMemory` (checked: still its own file then), after
+  which the number is free and the layer's next `memfd_create` takes it. Why vrcompositor keeps that number is not
+  found (`vkGetMemoryFdKHR` returns a new fd each time, never one already open). Also seen: the driver closes the fd
+  of an import that fails, which the caller then closes again (EBADF).
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow; SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 - Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,

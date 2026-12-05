@@ -96,16 +96,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   `collisionBounds` alpha live, BAD_WINDOW/BAD_COUNT and kBadHideS tuned.
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
-- vrcompositor's overlay bug (Valve's: a shared image released while still referenced, 2.19.3): q1apps parks closed
-  apps' overlays instead (docs/desktop.md); Steam's own 2D stream overlay can still abort vrcompositor at a start or
-  close. Find what vrcompositor imports then (the fd from 0x2cd2d0) and why the blob refuses it.
-- A closed app's window: SteamVR's floating frame (its buttons and resize handle) stays after the app closes (user,
-  2026-12-05, again the same afternoon with VLC; a transparent texture did not hide it). The frame is the dashboard's
-  (SteamVR's `dashboard/chunk~8012d0c89.js`: frames with a state, `desktopWindowFrames`, undocked frames,
-  `onFrameDockLocationRequest`; Steam's `valve.steam.gamepadui.frame.menu.*` overlays are its controls) and lives as
-  long as its overlay: q1apps parks a closed app's overlay instead of destroying it (vrcompositor's crash, docs/desktop.md).
-  Next: on parking, dock the frame back (the request the dashboard's own dock button sends) or find what ends a frame
-  whose overlay is hidden.
+- vrcompositor dies when dashboard overlays are destroyed and made again: it imports a stale fd number (the driver's
+  own fd of a freed exported memory, then one of the layer's timeline memfds) as an image (docs/desktop.md, "The crash
+  that parking avoids", 2026-12-05). q1apps parks closed apps' overlays instead; Steam's own 2D stream overlay can
+  still abort vrcompositor at a start or close. Next: where vrcompositor gets that number (what it keeps per shared
+  image after `vkGetMemoryFdKHR`), then make it hold.
 - After `quest1-apps` restarts, SteamVR's dashboard bar is missing until SteamVR restarts (its unit's cgroup holds
   vrdashboard's processes).
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):

@@ -78,6 +78,7 @@ struct App {
 	Rect dirty;
 	bool icon = false;
 	double gone_since = 0, close_at = 0, last_upload = 0, last_check = 0;
+	double show_until = 0, show_next = 0; //!< a parked overlay given to this app: ShowDashboard again until it is shown
 };
 
 static Display *dpy;
@@ -390,6 +391,11 @@ static void app_create(XID client, Window w)
 		static const uint8_t clear_px[4] = {0, 0, 0, 0}; // the last app's icon goes until this one's comes
 		VROverlay()->SetOverlayRaw(a.thumb, (void *)clear_px, 1, 1, 4);
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, false);
+		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_VisibleInDashboard, true); // its frame again (app_destroy)
+		// The dashboard makes the frame once it sees the flag: a ShowDashboard sent before finds no frame ("Resolve ...
+		// -> undefined" in vrwebhelper_systemui.txt) and the dashboard stays where it was. Asked again until shown.
+		a.show_until = now_s() + 3;
+		a.show_next = now_s() + 0.3;
 	} else {
 		char key[64];
 		snprintf(key, sizeof(key), "quest1.app.%lx", client);
@@ -415,9 +421,14 @@ static void app_destroy(XID client)
 	App &a = apps[client];
 	fprintf(stderr, "q1apps: \"%s\" gone\n", a.name.c_str());
 	if (a.ov != k_ulOverlayHandleInvalid) {
-		// parked for the next app (above): no tab, nothing shown
+		// parked for the next app (above): no tab, nothing shown, and no frame. SteamVR's dashboard makes a frame (the
+		// window around a dashboard overlay, with its buttons, resize handle and float/dock state) for each dashboard
+		// overlay that has VisibleInDashboard (dashboard/chunk~8012d0c89.js, 2.19.3), and ends it when the flag goes:
+		// with only the tab and the overlay hidden, a window the user had made floating stayed in the room after its
+		// app closed, as an empty frame (2026-12-05, user). Cleared, the frame goes as it does for a destroyed overlay.
 		if (VROverlay()->IsOverlayVisible(a.ov))
 			VROverlay()->HideOverlay(a.ov);
+		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_VisibleInDashboard, false);
 		VROverlay()->SetOverlayFlag(a.ov, VROverlayFlags_NoDashboardTab, true);
 		VROverlay()->SetOverlayName(a.ov, "");
 		parked.push_back({a.ov, a.thumb, a.key, a.surf});
@@ -760,6 +771,14 @@ int main()
 				if (ev.eventType == VREvent_OverlayClosed) {
 					DBG("\"%s\" closed from the control bar\n", a.name.c_str());
 					close_app(client, a);
+				}
+			}
+			if (a.show_until && t >= a.show_next) { // a reused overlay: until the dashboard shows it (app_create)
+				if (VROverlay()->IsActiveDashboardOverlay(a.ov) || t > a.show_until)
+					a.show_until = 0;
+				else {
+					VROverlay()->ShowDashboard(a.key.c_str());
+					a.show_next = t + 0.5;
 				}
 			}
 			if (a.close_at && t > a.close_at && !a.gone_since) {
