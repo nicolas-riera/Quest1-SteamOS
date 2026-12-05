@@ -57,21 +57,23 @@ done
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/sh
 # Plays the Steam Frame's startup movie on the panels (q1splash), its sound on PipeWire when the user
-# session is up. Picture and sound are two pipelines: in one, a sound sink that is not ready (the ADSP's card
-# comes up late on some boots) held the whole pipeline before its first frame, and the boot showed nothing
-# (2026-11-09: "0 frames shown", no sound, the unit timed out).
+# session is up. One pipeline, so one clock and one latency for picture and sound (2026-12-05, user: the sound came
+# late, its first click and its end after the picture's; it was a second pipeline then, started on its own clock and
+# played its sink's latency late). A sound sink that is not ready must not hold the picture (2026-11-09: the ADSP's
+# card came up late, the pipeline waited before its first frame, "0 frames shown", the unit timed out): the sink does
+# not take part in the start (async=false), the clock is the system's (provide-clock=false: it runs without the
+# sink), and its queue drops rather than blocks the demuxer (leaky).
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
 M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
 [ -f "$M" ] || { echo "q1splash-play: no $M (Steam not installed yet)"; systemd-notify --ready; exit 0; }
 P=/run/user/1000/pulse/native
 for i in $(seq 1 20); do [ -S $P ] && break; sleep 0.25; done
-if [ -S $P ]; then
-	timeout 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux ! opusdec ! audioconvert ! audioresample ! \
-		pulsesink server=unix:$P &
-fi
-gst-launch-1.0 -q filesrc location="$M" ! matroskademux ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! \
-	fdsink fd=1 sync=true |
+SOUND=
+[ -S $P ] && SOUND="d. ! queue leaky=downstream max-size-time=2000000000 ! opusdec ! audioconvert ! audioresample !
+	pulsesink server=unix:$P async=false provide-clock=false"
+gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d d. ! queue ! vp9dec ! videoconvert ! \
+	video/x-raw,format=RGBA ! fdsink fd=1 sync=true $SOUND |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready # nothing shown: Monado must not wait for the timeout
 EOF
