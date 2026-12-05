@@ -260,6 +260,11 @@ static void surface_init(Gfx &g, Surface &s, uint32_t w, uint32_t h, bool bgr)
 	s.first = true;
 	s.format = bgr ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
 	VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+	// Mutable format: the blob does not compress (UBWC) such an image. vrclient copies the image into its own
+	// texture at every SetOverlayTexture (vkCmdCopyImage), and a copy out of a compressed image made the blob
+	// allocate, zero and cache-flush a staging buffer the size of the image each time (quest1_vkshim.c, "Readbacks
+	// of compressed images"): 2026-12-05, q1apps showing a 1280x720 video, ~30 % of its CPU in kgsl's allocation.
+	ii.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 	ii.imageType = VK_IMAGE_TYPE_2D;
 	ii.format = s.format;
 	ii.extent = {w, h, 1};

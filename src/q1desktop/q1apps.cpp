@@ -21,7 +21,7 @@
 //    headset shows (comp_window_mdp.c spect_tick, src/q1screencast). The cover turns dark blue for the session: that
 //    is what the stream shows when no VR frame comes (headset taken off and asleep), as the Frame's stream does. Its
 //    cursor is empty, and it takes the pointer 1 s after the last laser input, so no app's cursor is streamed either.
-// Usage (as steamos, SteamVR running): DISPLAY=:1 q1apps. Env: Q1A_HZ (max uploads per second per app, 60),
+// Usage (as steamos, SteamVR running): DISPLAY=:1 q1apps. Env: Q1A_HZ (max uploads per second per app, 72),
 // Q1A_WIDTH (overlay width in m, 2.67), Q1A_DEBUG=1. Exits when SteamVR quits (systemd starts it again).
 #include "q1overlay.h"
 
@@ -93,7 +93,8 @@ static XID front; // the app raised under the cover, with the keyboard focus
 static Gfx gfx;
 static bool gfx_ready;
 static float width_m = 2.67f;
-static double min_dt = 1.0 / 60;
+static double min_dt = 1.0 / 72; // the panels refresh at 72 Hz: a 60 fps app whose frames come a little unevenly
+                                 // lost some under a 60 cap (2026-12-05)
 static Atom a_pid, a_net_name, a_utf8, a_icon, a_protocols, a_delete;
 
 struct Shm {
@@ -559,27 +560,43 @@ static void win_configured(const XConfigureEvent &c)
 		raise_cover(); // something went above it
 }
 
-// the app's windows inside r, bottom to top, on black
+// the app's windows inside r, bottom to top, on black (not cleared under a bottom window that covers r: a main
+// window fills the screen, and clearing it cost a 3.7 MB memset a frame for a 1280x720 video, 2026-12-05)
 static void composite(XID client, App &a, const Rect &r)
 {
-	for (int y = r.y0; y < r.y1; y++)
-		memset(a.canvas.data() + ((size_t)y * W + r.x0) * 4, 0, (size_t)(r.x1 - r.x0) * 4);
-	for (Window w : app_windows(client)) {
+	auto clear = [&]() {
+		for (int y = r.y0; y < r.y1; y++)
+			memset(a.canvas.data() + ((size_t)y * W + r.x0) * 4, 0, (size_t)(r.x1 - r.x0) * 4);
+	};
+	std::vector<Window> ws = app_windows(client);
+	if (ws.empty())
+		clear();
+	for (size_t i = 0; i < ws.size(); i++) {
+		Window w = ws[i];
 		Win &v = wins[w];
 		Rect c = r.cut(v.rect());
+		bool base = i == 0 && !c.empty() && c.x0 == r.x0 && c.y0 == r.y0 && c.x1 == r.x1 && c.y1 == r.y1;
+		if (i == 0 && !base)
+			clear();
 		if (c.empty())
 			continue;
 		Shm &s = v.depth == 32 ? shm32 : shm24;
-		if (!s.img)
+		if (!s.img) {
+			if (base)
+				clear();
 			continue;
+		}
 		if (v.pixmap == None)
 			v.pixmap = XCompositeNameWindowPixmap(dpy, w);
 		int cw = c.x1 - c.x0, ch = c.y1 - c.y0;
 		s.img->width = cw;
 		s.img->height = ch;
 		s.img->bytes_per_line = cw * 4;
-		if (!XShmGetImage(dpy, v.pixmap, s.img, c.x0 - v.x, c.y0 - v.y, AllPlanes))
+		if (!XShmGetImage(dpy, v.pixmap, s.img, c.x0 - v.x, c.y0 - v.y, AllPlanes)) {
+			if (base)
+				clear();
 			continue;
+		}
 		for (int y = 0; y < ch; y++)
 			memcpy(a.canvas.data() + ((size_t)(c.y0 + y) * W + c.x0) * 4, s.img->data + (size_t)y * cw * 4,
 			       (size_t)cw * 4);
@@ -750,6 +767,7 @@ int main()
 		}
 
 		double t = now_s();
+		double due = 0; // when an app's changes held back by Q1A_HZ may go up
 		std::vector<XID> done;
 		for (auto &it : apps) {
 			XID client = it.first;
@@ -803,7 +821,14 @@ int main()
 						a.icon = set_icon(a, m);
 				}
 			}
-			if (!a.dirty.empty() && visible && t - a.last_upload >= min_dt) {
+			// Changes that come sooner than min_dt after the last upload wait for exactly that time (the loop's
+			// timeout below), not for the next X event: a 60 fps video's frames, each a little under 1/60 s after
+			// the last upload, otherwise waited for the next frame, so only 43 of Chromium's 58 frames a second
+			// reached the overlay (2026-12-05, YouTube 1080p60, ftrace of both processes).
+			if (!a.dirty.empty() && visible && t - a.last_upload < min_dt) {
+				if (!due || a.last_upload + min_dt < due)
+					due = a.last_upload + min_dt;
+			} else if (!a.dirty.empty() && visible) {
 				Rect r = a.dirty;
 				a.dirty = Rect();
 				composite(client, a, r);
@@ -838,6 +863,10 @@ int main()
 		// a round only drains SteamVR's events (a quit, the parked overlays') and looks for a Remote Play session once
 		// a second; X events, which open apps, still wake the loop at once.
 		pollfd p = {xfd, POLLIN, 0};
-		poll(&p, 1, apps.empty() && !spect.on ? 500 : 16);
+		double wait = apps.empty() && !spect.on ? 0.5 : 0.016;
+		if (due)
+			wait = std::max(0.0, std::min(wait, due - now_s()));
+		timespec ts = {(time_t)wait, (long)((wait - (time_t)wait) * 1e9)};
+		ppoll(&p, 1, &ts, nullptr);
 	}
 }
