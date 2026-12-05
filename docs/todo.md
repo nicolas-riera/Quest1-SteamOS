@@ -100,7 +100,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   apps' overlays instead (docs/desktop.md); Steam's own 2D stream overlay can still abort vrcompositor at a start or
   close. Find what vrcompositor imports then (the fd from 0x2cd2d0) and why the blob refuses it.
 - A closed app's window: SteamVR's floating frame (its buttons and resize handle) stays after the app closes (user,
-  2026-12-05; a transparent texture did not hide it).
+  2026-12-05, again the same afternoon with VLC; a transparent texture did not hide it). The frame is the dashboard's
+  (SteamVR's `dashboard/chunk~8012d0c89.js`: frames with a state, `desktopWindowFrames`, undocked frames,
+  `onFrameDockLocationRequest`; Steam's `valve.steam.gamepadui.frame.menu.*` overlays are its controls) and lives as
+  long as its overlay: q1apps parks a closed app's overlay instead of destroying it (vrcompositor's crash, docs/desktop.md).
+  Next: on parking, dock the frame back (the request the dashboard's own dock button sends) or find what ends a frame
+  whose overlay is hidden.
 - After `quest1-apps` restarts, SteamVR's dashboard bar is missing until SteamVR restarts (its unit's cgroup holds
   vrdashboard's processes).
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):
