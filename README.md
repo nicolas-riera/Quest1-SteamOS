@@ -171,8 +171,43 @@ are verified there.
 
 ## Related project
 
-[quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos) runs SteamOS on the Quest 2. Its
-author allowed this project to reuse its code; where it does, the code says so.
+#### Quest 2:
+- [URFAVF3MBOY/quest2-steamos](https://github.com/URFAVF3MBOY/quest2-steamos). Its author allowed this project to reuse its code; where it does, the code says so.
+
+-----
+
+#### Boarder projects:
+- [overpressure](https://github.com/overpressure/): Linux and a SteamOS-compatible userspace for standalone VR headsets, on Valve's Steam Frame kernel.
+- [continuumxr/frameshift](https://github.com/continuumxr/frameshift) runs Valve's SteamOS for the Steam Frame, unmodified, on Meta Quest headsets that are already unlocked.
+- [Producdevity/reframed-vr](https://github.com/Producdevity/reframed-vr) is an independent operating system project to bring a SteamOS experience to standalone VR headsets.
+
+------
+
+#### kexec:
+- [YusufOzmen01/quest-kexec](https://github.com/YusufOzmen01/quest-kexec) allows you to load a custom kernel without unlocking the bootloader of the headset. Not useful for this project (Quest 1 has its bootloader unlocked), but it is for some of the others projects.
+
+Quest 2:
+- [machachu56/quest-kexec-q2](https://github.com/machachu56/quest-kexec-q2) is a fork of YusufOzmen01/quest-kexec adapted for Quest 2.
+- [coolquestkexec/quest2-kexec-port](https://github.com/coolquestkexec/quest2-kexec-port).
+- [MandiHQ/Q2Kexec](https://github.com/MandiHQ/Q2Kexec).
+
+Quest 3S:
+- [coolquestkexec/quest3s-kexec-port/](https://github.com/coolquestkexec/quest3s-kexec-port/) is a port of YusufOzmen01/quest-kexec adapted for Quest 3S.
+
+-----
+
+#### ARM-based SteamOS ports:
+- [armada-os/armada](https://github.com/armada-os/armada) brings Steam, FEX, Proton, and a full Linux desktop to supported ARM64 gaming handhelds.
+- [MaSieS4Fun/SteamOS-ARM-SM8550](https://github.com/MaSieS4Fun/SteamOS-ARM-SM8550) is adapted for Qualcomm SM8550 / Adreno 740 handhelds.
+- [hashtagbasit/Zaviya](https://github.com/hashtagbasit/Zaviya), formerly known as Unofficial SteamOS ARM Port.
+
+-----
+
+#### App-based:
+- [amichyrpi/stearlight](https://github.com/amichyrpi/stearlight) is a full Steam Frame OS port with Proton, FEX, streaming, and standalone capability all in one app.
+- [Droid-Deck/DroidDeck](https://github.com/Droid-Deck/DroidDeck) brings the SteamOS experience to Android: Steam Gaming Mode, full Linux desktop, integration with GOG, Epic Games, Xbox, and other storefronts, Steam VR, and more.
+
+*Feel free to make an issue/pull request if you want your project added/edited/removed.*
 
 ## Safety
 
