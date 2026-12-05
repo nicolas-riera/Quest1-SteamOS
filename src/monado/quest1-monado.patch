@@ -11202,10 +11202,10 @@ index 0000000..899204b
 +}
 diff --git a/src/xrt/drivers/quest1/quest1_hmd.c b/src/xrt/drivers/quest1/quest1_hmd.c
 new file mode 100644
-index 0000000..89000cf
+index 0000000..74171a7
 --- /dev/null
 +++ b/src/xrt/drivers/quest1/quest1_hmd.c
-@@ -0,0 +1,1215 @@
+@@ -0,0 +1,1275 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -11445,6 +11445,12 @@ index 0000000..89000cf
 +		int64_t last_change_ns;        //!< Last time q1trackd's update counter moved
 +		int64_t ctl_last_ts[2];        //!< Last controller pose timestamps pushed
 +		uint64_t updates;              //!< Last update count read
++		int64_t update_ns;             //!< q1trackd's time of that update, 0 none yet
++		int64_t period_ns;             //!< Time between its updates, 0 unknown (meta_period)
++		int64_t period_new_ns;         //!< A longer period seen once, taken when seen again
++		int64_t margin_ns;             //!< How long after an update's due time it is read (meta_wait)
++		bool slept_to_due;             //!< The last wait slept to the next update's due time
++		uint64_t due_updates;          //!< The update count then
 +		int64_t last_ts;               //!< Last timestamp pushed to the history
 +		uint64_t pushed, tracked;      //!< Statistics since the last log
 +		int64_t last_log_ns;
@@ -11775,6 +11781,9 @@ index 0000000..89000cf
 +	h->mt.wshm = m;
 +	h->mt.last_change_ns = os_monotonic_get_ns();
 +	h->mt.updates = 0;
++	h->mt.update_ns = h->mt.period_ns = h->mt.period_new_ns = 0;
++	h->mt.margin_ns = 300 * U_TIME_1US_IN_NS;
++	h->mt.slept_to_due = false;
 +	Q1_INFO(h, "Meta tracking: reading q1trackd (pid %u)", shm->writer_pid);
 +}
 +
@@ -11807,6 +11816,55 @@ index 0000000..89000cf
 +		return true;
 +	}
 +	return false;
++}
++
++//! q1trackd's update period, from an update read k updates after the last one read. It publishes on a fixed schedule,
++//! every 2 ms, or 20 ms while the headset is not worn (q1trackd.c), with up to ~0.5 ms of jitter (2026-12-05: 1.79-2.53
++//! ms between updates): rounded to a millisecond. A shorter one (put on) is taken at once, a longer one once seen twice.
++static void
++meta_period(struct quest1_hmd *h, int64_t update_ns, uint64_t k)
++{
++	if (h->mt.update_ns != 0 && k >= 1 && k <= 100 && update_ns > h->mt.update_ns) {
++		int64_t p = (update_ns - h->mt.update_ns) / (int64_t)k;
++		p = (p + U_TIME_1MS_IN_NS / 2) / U_TIME_1MS_IN_NS * U_TIME_1MS_IN_NS;
++		p = CLAMP(p, U_TIME_1MS_IN_NS, 25 * U_TIME_1MS_IN_NS);
++		if (h->mt.period_ns == 0 || p <= h->mt.period_ns || p == h->mt.period_new_ns) {
++			h->mt.period_ns = p;
++			h->mt.period_new_ns = 0;
++		} else {
++			h->mt.period_new_ns = p;
++		}
++	}
++	h->mt.update_ns = update_ns;
++}
++
++//! Until q1trackd's next update should be there: its due time (the last one's time and the period) and a margin for
++//! q1trackd's own work, then every 0.25 ms. The margin follows how late updates come: it grows when the next update was
++//! not there yet at its due time, and shrinks when it was. A poll every 1 ms woke this real-time thread ~920 times a
++//! second for 37-39 ms of CPU, nearly all of it the wake-ups (2026-12-05: 34 ms/s with q1trackd at 50 updates a
++//! second), and read each pose 0.5 ms after it came on average. (A futex woken by q1trackd cost q1trackd more.)
++static void
++meta_wait(struct quest1_hmd *h)
++{
++	if (h->mt.slept_to_due) {
++		h->mt.slept_to_due = false;
++		if (h->mt.updates != h->mt.due_updates) {
++			h->mt.margin_ns = MAX(h->mt.margin_ns - 10 * U_TIME_1US_IN_NS, 100 * U_TIME_1US_IN_NS);
++		} else {
++			h->mt.margin_ns = MIN(h->mt.margin_ns + 50 * U_TIME_1US_IN_NS, U_TIME_1MS_IN_NS);
++		}
++	}
++	int64_t now = os_monotonic_get_ns();
++	int64_t due = h->mt.update_ns + h->mt.period_ns + h->mt.margin_ns;
++	if (h->mt.shm == NULL || h->mt.period_ns == 0 || now - due > 5 * U_TIME_1MS_IN_NS) {
++		os_nanosleep(U_TIME_1MS_IN_NS); // not mapped, no period yet, or q1trackd late: every 1 ms
++	} else if (due > now) {
++		h->mt.slept_to_due = true;
++		h->mt.due_updates = h->mt.updates;
++		os_nanosleep(due - now);
++	} else {
++		os_nanosleep(250 * U_TIME_1US_IN_NS);
++	}
 +}
 +
 +//! Test knob: "vel=0" in /tmp/quest1-reproj (read twice a second) stops extrapolating Meta's head poses with the
@@ -11993,7 +12051,9 @@ index 0000000..89000cf
 +			struct q1track_pose p;
 +			struct q1track_controller ctl[2];
 +			int64_t update_ns;
++			uint64_t prev_updates = h->mt.updates;
 +			if (meta_read(h, &p, ctl, &update_ns)) {
++				meta_period(h, update_ns, h->mt.updates - prev_updates);
 +				if (p.valid && p.sample_ns > h->mt.sample_ns) {
 +					h->mt.gap_ns = h->mt.fresh_ns != 0 ? now - h->mt.fresh_ns : 0;
 +					h->mt.sample_ns = p.sample_ns;
@@ -12031,7 +12091,7 @@ index 0000000..89000cf
 +			h->mt.pushed = h->mt.tracked = 0;
 +			h->mt.last_log_ns = now;
 +		}
-+		os_nanosleep(U_TIME_1MS_IN_NS);
++		meta_wait(h);
 +
 +		os_thread_helper_lock(&h->mt.oth);
 +	}

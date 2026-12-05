@@ -193,6 +193,16 @@ sleeps on it (3 ms at most). The reader went to 501 wake-ups a second but only 3
 `_raw_spin_unlock_irqrestore`). That is ~18 ms/s more in all, so both were put back. With q1trackd at 50 a second the
 reader still costs 34 ms/s, so the cost is in its wake-ups, not in the poses.
 
+The reader now sleeps until the next update is due instead (quest1_hmd.c, `meta_wait`). q1trackd runs on a fixed
+schedule: 1.79-2.53 ms between updates at 500 a second, 19.75-20.31 ms at 50 (8 s each). So the reader takes the
+period from the updates it reads, rounded to a millisecond: a shorter one is taken at once (put on), a longer one once
+it is seen twice. It sleeps until the last update's time plus the period plus a margin, then looks every 0.25 ms. The
+margin grows by 50 us when the update was not there yet at its due time, and shrinks by 10 us when it was. With the
+headset put down the reader went from 34 to 3.7 ms/s (58 wake-ups a second). With the flag removed (500 a second) it
+went from 37-39 to 25-27 ms/s (533 wake-ups a second), and Monado logged 5000 poses in 10 s. `strace` of the thread
+showed one sleep of ~1.8 ms per update. Each pose is also read sooner after it is published, where the 1 ms poll read
+it 0.5 ms late on average.
+
 ## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
 
 - **Room view alone** (no stream, panels on, GPU at 710 MHz): GPU 52 % busy, vrcompositor 4.66 ms a vsync, Monado
