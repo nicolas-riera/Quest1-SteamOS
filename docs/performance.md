@@ -83,7 +83,7 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
-## 2026-12-05: idle, two of our services: q1apps and q1-ptprovider
+## 2026-12-05: idle, our services: q1apps, q1-ptprovider, q1-pairing, q1-hangwatch
 
 `q1apps` (the overlays of the apps Steam starts, src/q1desktop) took 2.8 % of a core with no app open: its loop ran
 every 16 ms, and each round polls SteamVR through vrclient's IPC, whose atomics the kernel emulates (2026-11-30
@@ -103,6 +103,16 @@ room view's data), and a round whose frame could not be written is tried again a
 later: 1.8 % of a core. Checked: no disable/enable in its log; the room view turned on took its frames at once (the
 provider back to a composite per frame set, 39 % of a core while shown). The ready frame is up to 1.5 s old instead of
 0.5 when the room view turns on, for the frame or two before the next one.
+
+`q1-pairing` (Steam's Add controllers page, src/q1pairing) read its SteamVR mailbox 20 times a second, ~0.27 ms of CPU
+a round (SteamVR's IPC): 6.0 ms a second. Now 10 times: 3.3 ms; a request sent with `vrmailbox` was answered as before.
+It also resent its unchanged state every 5 s and logged it each time (12 journal lines a minute): only changes and
+failed sends are logged now.
+
+`q1-hangwatch` scans the stat file of every thread (~1070) every 5 s at SCHED_FIFO 1, so the whole scan is time taken
+from every normal thread at once. It now keeps the files as bytes and parses only the threads its checks use (D and
+real-time threads): 15.3 -> 11.7 ms of CPU a second (schedstat, 60 s each, same boot), a scan ~76 -> ~58 ms with the
+cores at idle clocks.
 
 ## 2026-12-05: the driver's two loops slowed: its controller thread while not worn, its frame loop always
 

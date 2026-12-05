@@ -288,10 +288,13 @@ struct Pairing
 		std::string s = StateJson();
 		if (!force && s == lastState && Now() - lastSend < 5.0)
 			return;
+		const bool changed = force || s != lastState;
 		lastState = s;
 		lastSend = Now();
 		int r = mb->SendMessage(handle, k_stateMailbox, s.c_str());
-		Log("state -> %s (send %d)", s.c_str(), r);
+		// the same state sent again every 5 s is not logged (it filled the journal with 12 lines a minute)
+		if (changed || r != 0)
+			Log("state -> %s (send %d)", s.c_str(), r);
 	}
 
 	void Handle(const std::string &msg)
@@ -382,7 +385,9 @@ struct Pairing
 					return;
 				}
 			}
-			usleep(50000);
+			// 10 rounds a second: a round reads the mailbox through SteamVR's IPC (~0.27 ms of CPU, 2026-12-05);
+			// at 20 it took 6 ms of CPU a second for requests that come a few times a session
+			usleep(100000);
 		}
 	}
 };
