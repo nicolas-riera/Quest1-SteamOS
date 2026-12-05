@@ -51,13 +51,13 @@ stays installed and untouched. Rebooting the headset brings it back.
 | IPD | The physical slider |
 | Audio | Speakers, microphone, volume buttons ([audio](docs/audio.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
-| Playspace | Floor height and boundary ([boundary](docs/boundary.md)) |
+| Playspace | Floor height, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
 | Power | Sleep, shutdown, restart, battery, power LED |
 | Quick menu | Performance tab and an Oculus Quest tab ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Heat | CPU scaling and fan curve |
 | Wi-Fi | Yes |
-| Bluetooth | Finds devices; pairing not tested yet ([bluetooth](docs/bluetooth.md)) |
+| Bluetooth | Works; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
 | Desktop mode | KDE Plasma in VR, apps in their own windows, USB drives ([desktop](docs/desktop.md)) |
 | Video decode | Hardware H.264 and HEVC (FFmpeg, VLC) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
