@@ -1,0 +1,190 @@
+"""Read-only ext4, enough to copy files out of an Android partition image on any OS (prepare.py runs on Windows too,
+standard library only): the Quest 2 firmware's `system` and `system_ext`, whose hand tracking files the installer
+takes (sources.json "hands_v72"). Extents and the old block maps, linear and hashed directories (read linearly: the
+hash blocks look like empty entries), regular files, directories and symbolic links (kept as links). No journal
+replay (the images are made read-only), no inline data, no encryption: an image that uses them is refused.
+
+    python3 ext4read.py IMAGE PATH DEST     copies PATH (a file or a tree) to DEST
+"""
+import os, stat, struct, sys
+
+SB_OFF = 1024
+EXT4_MAGIC = 0xEF53
+INCOMPAT_64BIT, INCOMPAT_INLINE, INCOMPAT_ENCRYPT = 0x80, 0x8000, 0x10000
+FL_EXTENTS, FL_INLINE = 0x80000, 0x10000000
+EXTENT_MAGIC = 0xF30A
+
+
+class Error(Exception):
+    pass
+
+
+class Ext4:
+    def __init__(self, path):
+        self.f = open(path, "rb")
+        sb = self.read_at(SB_OFF, 1024)
+        if struct.unpack_from("<H", sb, 56)[0] != EXT4_MAGIC:
+            raise Error("%s: not an ext2/3/4 file system" % path)
+        self.bs = 1024 << struct.unpack_from("<I", sb, 24)[0]
+        self.first_data_block = struct.unpack_from("<I", sb, 20)[0]
+        self.inodes_per_group = struct.unpack_from("<I", sb, 40)[0]
+        rev = struct.unpack_from("<I", sb, 76)[0]
+        self.inode_size = struct.unpack_from("<H", sb, 88)[0] if rev else 128
+        incompat = struct.unpack_from("<I", sb, 96)[0]
+        if incompat & (INCOMPAT_INLINE | INCOMPAT_ENCRYPT):
+            raise Error("%s: inline data or encryption, not supported" % path)
+        self.desc_size = struct.unpack_from("<H", sb, 254)[0] if incompat & INCOMPAT_64BIT else 32
+        if self.desc_size < 32:
+            self.desc_size = 32
+        self.gdt = (self.first_data_block + 1) * self.bs
+
+    def read_at(self, off, n):
+        self.f.seek(off)
+        d = self.f.read(n)
+        if len(d) != n:
+            raise Error("short read at %d" % off)
+        return d
+
+    def block(self, b):
+        return self.read_at(b * self.bs, self.bs)
+
+    def inode(self, ino):
+        g, i = divmod(ino - 1, self.inodes_per_group)
+        d = self.read_at(self.gdt + g * self.desc_size, self.desc_size)
+        table = struct.unpack_from("<I", d, 8)[0] | ((struct.unpack_from("<I", d, 0x28)[0] << 32) if self.desc_size >= 64 else 0)
+        raw = self.read_at(table * self.bs + i * self.inode_size, self.inode_size)
+        mode, = struct.unpack_from("<H", raw, 0)
+        size = struct.unpack_from("<I", raw, 4)[0] | (struct.unpack_from("<I", raw, 108)[0] << 32)
+        flags, = struct.unpack_from("<I", raw, 32)
+        mtime, = struct.unpack_from("<I", raw, 16)
+        return {"mode": mode, "size": size, "flags": flags, "iblock": raw[40:100], "mtime": mtime}
+
+    # the file's blocks: [(logical block, physical block or None for a hole/unwritten run, count)]
+    def runs(self, ino):
+        if ino["flags"] & FL_INLINE:
+            raise Error("inline data, not supported")
+        if ino["flags"] & FL_EXTENTS:
+            out = []
+            self._extents(ino["iblock"], out)
+            return out
+        return self._blockmap(ino)
+
+    def _extents(self, node, out):
+        magic, entries, _, depth = struct.unpack_from("<HHHH", node, 0)
+        if magic != EXTENT_MAGIC:
+            raise Error("bad extent header")
+        for k in range(entries):
+            e = 12 + 12 * k
+            if depth == 0:
+                lblk, ln, hi, lo = struct.unpack_from("<IHHI", node, e)
+                unwritten = ln > 32768
+                out.append((lblk, None if unwritten else (hi << 32) | lo, ln - 32768 if unwritten else ln))
+            else:
+                _, lo, hi = struct.unpack_from("<IIH", node, e)
+                self._extents(self.block((hi << 32) | lo), out)
+
+    def _blockmap(self, ino):
+        n = (ino["size"] + self.bs - 1) // self.bs
+        ptrs = struct.unpack("<15I", ino["iblock"])
+        per = self.bs // 4
+        out, lblk = [], 0
+
+        def walk(b, level):
+            nonlocal lblk
+            if lblk >= n:
+                return
+            if level == 0:
+                out.append((lblk, b or None, 1))
+                lblk += 1
+                return
+            if not b:
+                lblk += per ** level
+                return
+            for p in struct.unpack("<%dI" % per, self.block(b)):
+                walk(p, level - 1)
+                if lblk >= n:
+                    return
+
+        for b in ptrs[:12]:
+            walk(b, 0)
+        for level, b in ((1, ptrs[12]), (2, ptrs[13]), (3, ptrs[14])):
+            walk(b, level)
+        return out
+
+    def data(self, ino):
+        """The file's contents (holes and unwritten runs read as zeros)."""
+        size = ino["size"]
+        if stat.S_ISLNK(ino["mode"]) and size < 60 and not ino["flags"] & FL_EXTENTS:
+            return ino["iblock"][:size]  # a fast symlink: the target is in the inode
+        buf = bytearray(size)
+        for lblk, pblk, cnt in self.runs(ino):
+            off = lblk * self.bs
+            if off >= size or pblk is None:
+                continue
+            n = min(cnt * self.bs, size - off)
+            buf[off:off + n] = self.read_at(pblk * self.bs, n)
+        return bytes(buf)
+
+    def entries(self, ino):
+        """A directory's entries: [(name, inode number)], without . and .."""
+        d, out, i = self.data(ino), [], 0
+        while i + 8 <= len(d):
+            num, rec, nlen = struct.unpack_from("<IHB", d, i)
+            if rec < 8:
+                break
+            name = d[i + 8:i + 8 + nlen].decode("utf-8", "surrogateescape")
+            if num and name not in (".", ".."):
+                out.append((name, num))
+            i += rec
+        return out
+
+    def lookup(self, path):
+        num = 2  # the root
+        for part in [p for p in path.split("/") if p]:
+            ino = self.inode(num)
+            if not stat.S_ISDIR(ino["mode"]):
+                raise Error("%s: not a directory on the way" % path)
+            hit = [n for name, n in self.entries(ino) if name == part]
+            if not hit:
+                raise FileNotFoundError(path)
+            num = hit[0]
+        return num
+
+    def copy(self, path, dest):
+        """PATH (a file or a tree) to DEST; returns [(relative path, size)] of the files copied."""
+        done = []
+        self._copy(self.lookup(path), dest, "", done)
+        return done
+
+    def _copy(self, num, dest, rel, done):
+        ino = self.inode(num)
+        m = ino["mode"]
+        if stat.S_ISDIR(m):
+            os.makedirs(dest, exist_ok=True)
+            for name, n in sorted(self.entries(ino)):
+                self._copy(n, os.path.join(dest, name), rel + "/" + name if rel else name, done)
+        elif stat.S_ISREG(m):
+            os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+            with open(dest + ".part", "wb") as o:
+                o.write(self.data(ino))
+            os.replace(dest + ".part", dest)
+            os.chmod(dest, stat.S_IMODE(m) | 0o200)
+            os.utime(dest, (ino["mtime"], ino["mtime"]))
+            done.append((rel or os.path.basename(dest), ino["size"]))
+        elif stat.S_ISLNK(m):
+            target = self.data(ino).decode("utf-8", "surrogateescape")
+            if os.path.lexists(dest):
+                os.remove(dest)
+            try:
+                os.symlink(target, dest)
+            except OSError:  # (Windows without the right): written as a text file holding the target
+                with open(dest, "w") as o:
+                    o.write(target)
+        # devices, fifos, sockets: not in the trees we take
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    for rel, size in Ext4(sys.argv[1]).copy(sys.argv[2], sys.argv[3]):
+        print("%10d %s" % (size, rel))
