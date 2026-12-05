@@ -9,8 +9,9 @@
 #  - /usr/local/sbin/q1splash-play, quest1-bootsplash.service (enabled), monado.service waits for the movie's
 #    end; its last frame stays lit until SteamVR shows its first one (Monado takes the panels over). Meanwhile
 #    the panels go off while the headset is not worn and come back with the logo (/run/quest1-splash-off)
-#  - holo-panel-off.service (enabled): panels blanked at sysinit, so the bootloader's last frame does not
-#    stay lit (burn-in) until the splash or a compositor takes over
+#  - quest1-bootlogo.service (enabled, /usr/local/lib/q1splash/q1logo): at sysinit, the animation's first frame (the
+#    Steam Frame logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
+#    until q1splash takes over (holo-panel-off.service blanked the panels there until 2026-12-05)
 # Before Steam has been installed (first boot) there is no movie and nothing is shown.
 set -e
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
@@ -18,22 +19,28 @@ set -e
 P="gst-plugins-base gst-plugins-good libvpx"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --noconfirm --needed $P
 
-cat > /etc/systemd/system/holo-panel-off.service <<'EOF'
+# The bootloader's frame (Meta's logo) is replaced at sysinit by the animation's first frame, the Steam Frame logo,
+# where the animation starts, until q1splash plays the rest (src/q1splash/q1logo.c; 2026-12-05). Until then
+# holo-panel-off.service blanked the panels there (no burn-in of the bootloader's frame): black until the animation.
+# q1logo still blanks them when no frame is cached yet (the first boot) or no animation comes in 90 s.
+systemctl disable holo-panel-off.service 2>/dev/null || true
+rm -f /etc/systemd/system/holo-panel-off.service
+cat > /etc/systemd/system/quest1-bootlogo.service <<'EOF'
 [Unit]
-Description=Turn the Quest panels off at boot (no splash burn-in until a compositor takes over)
+Description=Steam Frame logo on the panels from early in the boot, until the boot animation (q1logo)
 DefaultDependencies=no
 After=systemd-udevd.service
 [Service]
-Type=oneshot
-ExecStart=/bin/sh -c "echo 0 > /sys/class/graphics/fb0/blank; dd if=/dev/zero of=/dev/fb0 bs=1M count=35 2>/dev/null; echo 4 > /sys/class/graphics/fb0/blank"
+Type=simple
+ExecStart=/usr/local/lib/q1splash/q1logo /var/cache/q1splash/first.rgba 450 450
 [Install]
 WantedBy=sysinit.target
 EOF
-systemctl enable holo-panel-off.service
+systemctl enable quest1-bootlogo.service
 
 mkdir -p /usr/local/lib/q1splash
 [ -n "$2" ] && cd "$2" && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1splash q1splash.c -Iinc -I/opt/hybris/include -L/opt/hybris/lib \
-	-Wl,-rpath,/opt/hybris/lib -lhybris-common
+	-Wl,-rpath,/opt/hybris/lib -lhybris-common && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1logo q1logo.c -Iinc
 
 # GStreamer here only sees the plugins the movie needs, with a registry of its own: scanning all of them opened the
 # video nodes (video4linux2 plugin), and the venus decoder's open waits for its firmware, which comes ~60 s into the

@@ -125,6 +125,7 @@ gcc -std=gnu11 -O3 -Wall -Wextra -o $D/usr/local/bin/q1screencast q1screencast/q
 cc -Wextra -o $D/usr/local/bin/ovrstub ovrstub/ovrstub.c
 gcc -O2 -Wall -o $D/usr/local/bin/q1black q1black/q1black.c $HY
 gcc -O2 -Wall -o $D/usr/local/lib/q1splash/q1splash q1splash/q1splash.c $HY
+gcc -O2 -Wall -o $D/usr/local/lib/q1splash/q1logo q1splash/q1logo.c -I$INC # (no libhybris: before gralloc)
 gcc -O2 -o $D/usr/local/bin/xscreen xscreen/xscreen.c xscreen/gamepad.c -lopenxr_loader -lvulkan -lm
 
 # bionic tools: linked against stubs of bionic's libc.so/libdl.so (the symbols they import; data objects are

@@ -61,6 +61,18 @@ lists what is left to do).
   GStreamer only sees the plugins the movie needs, with a registry of its own (device/holo-bootsplash.sh):
   scanning all of them opened the venus decoder, whose open waits ~60 s for its firmware, so the 30 s unit was
   killed before the registry was written and no boot showed anything (2026-11-11).
+- The boot logo (2026-12-05, user: the Meta logo stayed until the panels went black, then the animation came; wanted:
+  the Steam Frame logo "exactly where and at the distance the boot animation starts", and no black in between). The
+  first ~2 s of Meta's logo are XBL's, signed, and stay: XBL and ABL are never touched. Then the bootloader's frame
+  stayed on the panels until a hand-made `holo-panel-off.service` blanked them at sysinit (against burn-in), and
+  the panels were black until q1splash, which needs gralloc and PipeWire and starts late. Now
+  `quest1-bootlogo.service` (`src/q1splash/q1logo.c`, no libhybris: an ION buffer) commits the animation's first frame
+  (the Steam Frame logo) at sysinit, drawn exactly as q1splash draws its frames (centred on each lens axis, same
+  pipes), and q1splash starts with that same frame, so the boot goes logo to logo to the animation. The frame is the
+  movie's own, kept by q1splash in `/var/cache/q1splash/first.rgba` (raw RGBA, made on the headset from the user's
+  Steam install: nothing of Valve's is in the repository). q1logo leaves once q1splash has committed
+  (`/run/quest1-splash-lit`); with no frame cached (first boot) or no animation within 90 s it blanks the panels as
+  holo-panel-off did.
 - Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
   "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
   power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
