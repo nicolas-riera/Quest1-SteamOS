@@ -97,6 +97,11 @@ Everything above is the same, except gamescope:
   RAM as total since it is shared). It lives in `/usr/local/lib/qt6/plugins` and ksystemstats gets that path first
   (`QT_PLUGIN_PATH`: a drop-in of `plasma-ksystemstats.service`, and steamos-nested-desktop for the desktop's own
   bus); KDE loads the first plugin of an id, so KDE's files stay as they are.
+  2026-12-05: the usage showed 0 % all the time with the headset worn. kgsl's `gpu_busy_percentage` is only
+  refreshed by devfreq's polling, and the `performance` governor that Monado sets while the panels are on never
+  polls (the file is also zeroed when read while the GPU sleeps). The usage is now the busy time from
+  `gpu_clock_stats` (reading it reads the GPU's busy counters, whatever the governor) over the wall time between two
+  updates. Checked on the headset with kstatsviewer: 4-6 % with the panels off, under either governor.
 - Apps from Steam's "+" menu start on Steam's own X display (`:1`, Xvfb), which nobody sees: Steam launches them
   as they are, and on the Frame gamescope shows each one as an overlay. That display is also what Remote Play
   streams from the headset; on the Frame it shows the VR view. Steam also had no session bus

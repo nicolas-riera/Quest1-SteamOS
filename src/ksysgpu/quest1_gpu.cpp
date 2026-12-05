@@ -7,9 +7,14 @@
 // QT_PLUGIN_PATH=/usr/local/lib/qt6/plugins (a drop-in of plasma-ksystemstats.service, device/holo-desktop.sh):
 // KDE loads the first plugin of an id it finds, so this one replaces the stock plugin without touching KDE's files.
 //
-// From /sys/class/kgsl: kgsl-3d0/gpu_busy_percentage ("82 %"), clock_mhz, temp (tenths of a degree),
-// gpu_model; kgsl/page_alloc (bytes of GPU memory allocated, in system RAM: the memory is shared, so the total
-// is the RAM's).
+// From /sys/class/kgsl: kgsl-3d0/gpu_clock_stats (busy time per clock level), clock_mhz, temp (tenths of a
+// degree), gpu_model; kgsl/page_alloc (bytes of GPU memory allocated, in system RAM: the memory is shared, so the
+// total is the RAM's).
+//
+// Usage is the GPU's busy time over the wall time between two updates, from gpu_clock_stats: reading it reads the
+// GPU's busy counters, whatever the clock governor. gpu_busy_percentage, read until 2026-12-05, is only refreshed by
+// devfreq's polling, which the "performance" governor Monado sets while the panels are on never does: System
+// Monitor showed 0 % all the time with the headset worn (the file is also zeroed when read while the GPU sleeps).
 #include <KPluginFactory>
 #include <QFile>
 #include <QRegularExpression>
@@ -18,6 +23,7 @@
 #include <systemstats/SensorObject.h>
 #include <systemstats/SensorPlugin.h>
 #include <systemstats/SensorProperty.h>
+#include <time.h>
 #include <unistd.h>
 
 using namespace KSysGuard;
@@ -79,7 +85,7 @@ public:
 	void update()
 	{
 		if (m_usage->isSubscribed())
-			m_usage->setValue(double(read_num("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage")));
+			m_usage->setValue(busy_percent());
 		if (m_freq->isSubscribed())
 			m_freq->setValue(double(read_num("/sys/class/kgsl/kgsl-3d0/clock_mhz")));
 		if (m_temp->isSubscribed())
@@ -89,7 +95,25 @@ public:
 	}
 
 private:
+	// busy microseconds since boot (the sum of gpu_clock_stats' levels) over the time since the last call
+	double busy_percent()
+	{
+		qint64 busy = 0;
+		for (const QByteArray &f : read_sysfs("/sys/class/kgsl/kgsl-3d0/gpu_clock_stats").split(' '))
+			busy += f.toLongLong();
+		timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		qint64 now = qint64(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000;
+		double pct = 0;
+		if (m_last_us > 0 && now > m_last_us && busy >= m_last_busy)
+			pct = qBound(0.0, double(busy - m_last_busy) * 100.0 / double(now - m_last_us), 100.0);
+		m_last_busy = busy;
+		m_last_us = now;
+		return pct;
+	}
+
 	SensorProperty *m_name, *m_usage, *m_total, *m_used, *m_freq, *m_temp;
+	qint64 m_last_busy = 0, m_last_us = 0;
 };
 
 // "All GPUs", as the stock plugin has it (System Monitor's overview reads gpu/all/usage)
@@ -126,7 +150,7 @@ public:
 		: SensorPlugin(parent, args)
 	{
 		auto container = new SensorContainer(QStringLiteral("gpu"), QStringLiteral("GPU"), this);
-		if (!QFile::exists(QStringLiteral("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage")))
+		if (!QFile::exists(QStringLiteral("/sys/class/kgsl/kgsl-3d0/gpu_clock_stats")))
 			return;
 		m_gpu = new Gpu(container);
 		new AllGpus(container);
