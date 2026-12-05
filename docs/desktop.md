@@ -102,6 +102,16 @@ Everything above is the same, except gamescope:
   polls (the file is also zeroed when read while the GPU sleeps). The usage is now the busy time from
   `gpu_clock_stats` (reading it reads the GPU's busy counters, whatever the governor) over the wall time between two
   updates. Checked on the headset with kstatsviewer: 4-6 % with the panels off, under either governor.
+- USB drives (2026-12-05, user: an exFAT key "cannot be mounted"). Two causes. Linux 4.4 has no exFAT driver (5.7)
+  nor NTFS (ntfs3, 5.15): tools/build-native.sh builds the FUSE ones from their release tarballs (hash-checked),
+  fuse-exfat 1.4.0 (against fuse3, which flatpak brings) and ntfs-3g 2022.10.3 (its own FUSE, one static binary),
+  and device/holo-desktop.sh links them as `mount.exfat`, `mount.ntfs` and `mount.ntfs-3g`, the helpers
+  `mount -t <type>` runs, which is how udisks mounts. And udisks refused every drive whatever its file system:
+  the desktop and Steam run without a logind seat session, so polkit never sees steamos as an active local user. A
+  polkit rule (`50-quest1-removable.rules`) lets steamos mount, unmount, eject and power off removable drives, not
+  the headset's own storage (`filesystem-mount-system`: its partitions are HintSystem). Checked on the headset: the
+  user's exFAT key mounted from Dolphin, files owned by steamos; an NTFS image (mkntfs, on a loop device) mounted by
+  udisks, a file written and read back, unmounted.
 - Apps from Steam's "+" menu start on Steam's own X display (`:1`, Xvfb), which nobody sees: Steam launches them
   as they are, and on the Frame gamescope shows each one as an overlay. That display is also what Remote Play
   streams from the headset; on the Frame it shows the VR view. Steam also had no session bus

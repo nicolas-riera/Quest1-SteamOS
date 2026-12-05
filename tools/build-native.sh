@@ -16,6 +16,7 @@
 #                      libquest1_v4l2.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      libquest1_memtrim.so (src/memtrim), qt6/plugins/ksystemstats (src/ksysgpu)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
+#   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/libq1camtap.so   bionic tools (src/q1track, src/camtap)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
@@ -32,11 +33,21 @@ MONADO=https://gitlab.freedesktop.org/monado/monado.git; MONADO_COMMIT=cfa6078b8
 OPENVR=https://github.com/ValveSoftware/openvr;          OPENVR_TAG=v2.15.6
 VNCSERVER=https://github.com/LibVNC/libvncserver;        VNCSERVER_TAG=LibVNCServer-0.9.15
 X11VNC=https://github.com/LibVNC/x11vnc;                 X11VNC_TAG=0.9.17
+# exFAT and NTFS drives through FUSE (Linux 4.4 has neither driver): release tarballs, checked
+EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_VER/fuse-exfat-$EXFAT_VER.tar.gz
+EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
+NTFS3G_VER=2022.10.3; NTFS3G=https://download.tuxera.com/opensource/ntfs-3g_ntfsprogs-$NTFS3G_VER.tgz
+NTFS3G_SHA256=f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c
 
 step() { echo "@step {\"step\": \"$1\"}"; echo "== $1"; }
 fetch() { # url ref dir: a shallow checkout of one commit or tag
 	[ -d "$3/.git" ] || { git init -q "$3"; git -C "$3" remote add origin "$1"; }
 	git -C "$3" fetch -q --depth 1 origin "$2" && git -C "$3" checkout -q -f FETCH_HEAD && git -C "$3" clean -qfdx
+}
+fetch_tar() { # url sha256 dir: a release tarball (it has its configure script), checked against its hash
+	curl -fsSL -o "$3.tar.gz" "$1"
+	echo "$2  $3.tar.gz" | sha256sum -c --quiet
+	rm -rf "$3"; mkdir -p "$3"; tar -xzf "$3.tar.gz" -C "$3" --strip-components=1
 }
 
 step deps
@@ -209,6 +220,21 @@ PKG_CONFIG_PATH=/usr/local/lib/pkgconfig ./configure --prefix=/usr/local >/dev/n
 make -j$J >/dev/null
 install -m755 src/x11vnc $D/usr/local/bin/x11vnc
 
+step drives
+# USB drives in exFAT and NTFS (device/holo-desktop.sh links them as mount.exfat / mount.ntfs for udisks)
+fetch_tar $EXFAT $EXFAT_SHA256 $S/fuse-exfat
+cd $S/fuse-exfat
+./configure --prefix=/usr/local >/dev/null # fuse3
+make -j$J >/dev/null
+install -Dm755 fuse/mount.exfat-fuse $D/usr/local/sbin/mount.exfat-fuse
+fetch_tar $NTFS3G $NTFS3G_SHA256 $S/ntfs-3g
+cd $S/ntfs-3g
+# its own FUSE (fuse-lite) and libntfs-3g linked in: one binary, only libc
+./configure --prefix=/usr/local --disable-ntfsprogs --disable-ldconfig --disable-shared --with-fuse=internal \
+	--disable-mtab >/dev/null
+make -j$J >/dev/null
+install -Dm755 src/ntfs-3g $D/usr/local/bin/ntfs-3g
+
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
@@ -218,7 +244,8 @@ mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
- "openvr": "$OPENVR_TAG", "libvncserver": "$VNCSERVER_TAG", "x11vnc": "$X11VNC_TAG"}
+ "openvr": "$OPENVR_TAG", "libvncserver": "$VNCSERVER_TAG", "x11vnc": "$X11VNC_TAG",
+ "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER"}
 EOF
 mkdir -p "$(dirname "$OUT")"
 tar -C $D --numeric-owner --owner=0 --group=0 -cf - . | zstd -19 -T0 -q -f -o "$OUT"

@@ -72,6 +72,34 @@ install -d /etc/systemd/user/plasma-ksystemstats.service.d
 printf '[Service]\nEnvironment=QT_PLUGIN_PATH=/usr/local/lib/qt6/plugins\n' \
 	> /etc/systemd/user/plasma-ksystemstats.service.d/quest1-gpu.conf
 
+# USB drives (2026-12-05: an exFAT key was seen but "could not be mounted"). Linux 4.4 has no exFAT (5.7) nor NTFS (ntfs3,
+# 5.15) driver: FUSE ones, fuse-exfat and ntfs-3g (built by tools/build-native.sh), as the helpers mount -t exfat/ntfs
+# runs, which is how udisks (Dolphin, Steam) mounts them. fuse3 comes with flatpak.
+for h in exfat:/usr/local/sbin/mount.exfat-fuse ntfs:/usr/local/bin/ntfs-3g ntfs-3g:/usr/local/bin/ntfs-3g; do
+	[ -x "${h#*:}" ] && ln -sfn "${h#*:}" /usr/bin/mount.${h%%:*} ||
+		echo "holo-desktop: ${h#*:} missing (tools/build-native.sh)" >&2
+done
+# The desktop and Steam run without a logind seat session (the desktop is nested under SteamVR), so polkit never sees
+# steamos as an active local user and udisks refused every drive ("Not authorized"), whatever its file system.
+# steamos mounts, unmounts, ejects and powers off removable drives without a password, as the Deck's user does. Not
+# filesystem-mount-system: the headset's own storage (Meta's partitions, HintSystem) stays out of reach.
+install -d /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-quest1-removable.rules <<'EOF'
+// Quest 1 (device/holo-desktop.sh): removable drives for steamos, which has no active seat session
+polkit.addRule(function (action, subject) {
+	if (subject.user == "steamos" && [
+		"org.freedesktop.udisks2.filesystem-mount",
+		"org.freedesktop.udisks2.filesystem-mount-other-seat",
+		"org.freedesktop.udisks2.filesystem-unmount-others",
+		"org.freedesktop.udisks2.eject-media",
+		"org.freedesktop.udisks2.eject-media-other-seat",
+		"org.freedesktop.udisks2.power-off-drive",
+		"org.freedesktop.udisks2.power-off-drive-other-seat"
+	].indexOf(action.id) >= 0)
+		return polkit.Result.YES;
+});
+EOF
+
 # Apps Steam starts from its "+" menu run on Steam's X display (:1), which Remote Play streams: q1apps (built by
 # tools/build-native.sh) covers it and shows each app in its own dashboard overlay, gamescope's part on the Frame
 [ -x /usr/local/bin/q1apps ] || echo "holo-desktop: /usr/local/bin/q1apps missing (tools/build-native.sh)" >&2
