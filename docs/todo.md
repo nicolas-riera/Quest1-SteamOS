@@ -12,10 +12,9 @@ then the stability; the rest after.
 Changes made and checked on the table, waiting for someone to wear the headset:
 
 - The stream composited by Monado (docs/streaming.md "The picture composited by Monado"): a game with the dashboard
-  closed, the dashboard open over a stream, and the PC's keyed picture over the room view (2026-12-05: 69-72 fps).
+  closed and the dashboard open over a stream. The PC's keyed picture over the room view (69-72 fps): checked worn,
+  no lag (user, 2026-12-05).
 - The proximity sensor's 1.5 s debounce: no black flash from a bouncing sensor while worn (docs/streaming.md item 16).
-- The boot: the Steam Frame logo where the animation starts, no flicker, and the animation's sound in time with its
-  picture (one pipeline since 2026-12-05, docs/frame-mode.md).
 - The VR keyboard in Steam's own pages (issue #6, docs/frame-features.md): the library's search field and another
   text field; then answer the issue.
 - SteamVR's render resolution (docs/frame-mode.md): no custom resolution offered, games as sharp as before.
@@ -42,6 +41,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   1 % of the frames 170-200 ms late on the network (`vrlink_aftm` Send End -> Receive p99), one gap of 411 ms.
   Next: the network gaps (catch one with the Wi-Fi driver's counters), the decoder (the PC's 8-bit setting saves
   ~1.5-2 ms: the user's call).
+  What the user saw worn: at those moments the whole picture "jumped" a little, it was not re-projected right. A
+  held picture keeps the pose it was rendered for (`qsp_picture` reuses the last fresh picture's pose), so it is
+  re-projected for rotation; not for the head's position, and its content stays still. To find out: hold the stream
+  on purpose (the simulator's frames paused for 100-400 ms) with a known head motion (`fake-motion*.patch`), measure
+  where the picture lands during the hold and when the next frame comes (`stepsnap.py`, `marker-jitter.py`).
 - Stalls of 1-10 s worn (2026-11-30, 2026-12-02: the received datagrams fall to a sixth with no socket drop, then
   vrlink's reset loop). The Wi-Fi's interrupts are on CPU 7 since 2026-11-30; what makes the dips is not found.
   Count them in a long Wi-Fi-only session (30+ min, the PC's "Bad link event: d=" over 300 ms).

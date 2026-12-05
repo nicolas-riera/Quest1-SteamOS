@@ -86,6 +86,10 @@ lists what is left to do).
     under q1splash, a commit with no layers (traced: `mdp_commit` at the minimum bandwidth right after the handover).
     `kernel/mdss-pipe-owner.patch` gives such pipes to the client that commits them; traced again: no commit
     without layers at the handover.
+  - the animation's sound came late, its first click and its end after the picture's (user, worn): it was a second
+    GStreamer pipeline, on its own clock, played its sink's latency late. Picture and sound are now one pipeline
+    (`q1splash-play` in `device/holo-bootsplash.sh`).
+  Checked worn after these changes (user, 2026-12-05): "the boot animation is perfect".
 - Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
   "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
   power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
