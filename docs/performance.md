@@ -175,6 +175,30 @@ Put down, same boot, `schedstat` over 10 s:
 
 That is ~12.5 % of a core less. SteamVR's logs show no warning, and Monado's log shows vrcompositor at 2.0 fps.
 
+## 2026-12-05: vrclient's upload ring in 1 MiB runs, taken back 1/8 behind (kernel)
+
+kernel/kgsl-lazy.patch backs vrclient's 256 MB upload ring in Steam's browser process on first CPU touch. Two changes,
+tried with `fastboot boot` and measured A/B on the old and the new kernel. The bench was a CSS animation (a 600x400 box
+moving and changing colour) put on Steam's VR page over CDP, which keeps the browser's OnPaint running:
+
+- **Runs of 256 pages instead of 16.** Each run that gets memory costs a GPU unmap with a TLB invalidation, a map per
+  page and a CPU zap of the run taken back: with 64 KiB runs that was ~128 faults per 8 MB page frame. The run's
+  arrays (2 KiB each) are static under the patch's mutex instead of on the fault path's stack.
+- **Pages taken back 1/8 of the ring behind the writer, not 3/8** (32 MB behind: four 8 MB page frames).
+
+| browser process, page animated | old kernel | new kernel |
+| --- | --- | --- |
+| main thread samples under `kgsl_lazy_*` (`perf -g`, 10 s, two runs) | 15.2-15.6 % | 0.0 % |
+| the ring's resident memory (`smaps` Rss of the `/dev/kgsl-3d0` mapping) | 112 MB | 59 MB |
+| process RSS after the bench | 420 MB | 354 MB |
+
+The main thread is saturated during the animation (~100 % of a core), so the time it no longer spends faulting goes to
+painting. On the click bench (`freqclick.sh`, 8 clicks) the browser's CPU a click did not change (670 / 672 ms): clicks
+paint few frames. Three snapshots of the animated page in the dashboard showed it whole: the box moving and changing
+colour, no black band (a run taken back while the GPU still read it would show one). dmesg had no KGSL fault in the ring.
+One GPU page fault does show at each SteamVR stop, but it came on the old kernel too (8 lines against 3) and at an
+address outside the ring (docs/todo.md).
+
 ## 2026-12-05: the stream's vrlink process, where its CPU goes (simulator)
 
 `perf -g` of the simulator's vrlink (tools/headset-dev/streamsim.cpp, 12 s), with kernel frames resolved from

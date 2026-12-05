@@ -134,7 +134,7 @@ index fcf3b188..d26e70b3 100644
  		struct kgsl_memdesc *memdesc, uint64_t addr, uint64_t offset,
  		uint64_t size);
 diff --git a/drivers/gpu/msm/kgsl_sharedmem.c b/drivers/gpu/msm/kgsl_sharedmem.c
-index cfdec19d..82aaf40c 100644
+index cfdec19d..b56d2ed4 100644
 --- a/drivers/gpu/msm/kgsl_sharedmem.c
 +++ b/drivers/gpu/msm/kgsl_sharedmem.c
 @@ -439,6 +439,9 @@ static int kgsl_allocate_secure(struct kgsl_device *device,
@@ -156,7 +156,7 @@ index cfdec19d..82aaf40c 100644
  	else if (flags & KGSL_MEMFLAGS_SECURE)
  		ret = kgsl_allocate_secure(device, memdesc, size);
  	else
-@@ -458,6 +463,172 @@ int kgsl_allocate_user(struct kgsl_device *device,
+@@ -458,6 +463,183 @@ int kgsl_allocate_user(struct kgsl_device *device,
  	return ret;
  }
  
@@ -201,10 +201,18 @@ index cfdec19d..82aaf40c 100644
 +}
 +
 +/*
-+ * Pages get their memory 16 at a time (64 KiB: the CPU writes these rings in
++ * Pages get their memory 256 at a time (1 MiB: the CPU writes these rings in
 + * order), so that the GPU pagetable is updated once per run, not once per page.
++ * 16 at a time (64 KiB) took ~128 faults per 8 MB frame of Steam's VR pages,
++ * each with a GPU unmap and TLB invalidation: ~21 % of the browser's OnPaint
++ * (2026-12-03). The run's arrays are static, under kgsl_lazy_mutex (2 KiB each:
++ * too much for the fault path's stack).
 + */
-+#define KGSL_LAZY_CHUNK 16
++#define KGSL_LAZY_CHUNK 256
++static struct page *kgsl_lazy_run[KGSL_LAZY_CHUNK];
++static struct page *kgsl_lazy_spare[KGSL_LAZY_CHUNK];
++static struct page *kgsl_lazy_scratch_run[KGSL_LAZY_CHUNK];
++static DECLARE_BITMAP(kgsl_lazy_moved, KGSL_LAZY_CHUNK);
 +
 +static int kgsl_lazy_gpu_remap(struct kgsl_memdesc *memdesc,
 +		unsigned int first, struct page **pages, unsigned int n)
@@ -219,11 +227,12 @@ index cfdec19d..82aaf40c 100644
 + * Upload rings that the CPU goes all the way round (vrclient's transfer ring
 + * in Steam's webhelper: every frame of its VR pages goes through it) would end
 + * up backed in full: 256 MB pinned for a few 8 MB frames in flight. When a run
-+ * of pages needs memory, the run 3/8 of the ring behind it (96 MB of 256: more
-+ * than ten frames, long consumed by the GPU) gives its pages up (GPU pointed at
-+ * the scratch page again, CPU mapping zapped) and they move to the new run:
-+ * the same process's own pages, so no allocation, no zeroing, no cache flush.
-+ * Only for rings of 128 MB and more, mapped once.
++ * of pages needs memory, the run 1/8 of the ring behind it (32 MB of 256: four
++ * 8 MB frames, consumed by the GPU within a frame or two) gives its pages up
++ * (GPU pointed at the scratch page again, CPU mapping zapped) and they move to
++ * the new run: the same process's own pages, so no allocation, no zeroing, no
++ * cache flush. Only for rings of 128 MB and more, mapped once. (3/8 until
++ * 2026-12-05: ~120 MB of the ring stayed resident.)
 + */
 +#define KGSL_LAZY_TRIM_MIN_PAGES ((128 * SZ_1M) >> PAGE_SHIFT)
 +
@@ -233,7 +242,7 @@ index cfdec19d..82aaf40c 100644
 +{
 +	struct kgsl_mem_entry *entry =
 +		container_of(memdesc, struct kgsl_mem_entry, memdesc);
-+	struct page *scratch[KGSL_LAZY_CHUNK];
++	struct page **scratch = kgsl_lazy_scratch_run;
 +	unsigned int count = memdesc->page_count, t, n, i, got = 0;
 +
 +	if (count < KGSL_LAZY_TRIM_MIN_PAGES ||
@@ -241,7 +250,7 @@ index cfdec19d..82aaf40c 100644
 +			vma->vm_end - vma->vm_start < memdesc->size)
 +		return 0;
 +
-+	t = (first + count - count / 8 * 3) % count;
++	t = (first + count - count / 8) % count;
 +	t &= ~(KGSL_LAZY_CHUNK - 1);
 +	n = min_t(unsigned int, KGSL_LAZY_CHUNK, count - t);
 +	for (i = 0; i < n; i++) {
@@ -265,9 +274,10 @@ index cfdec19d..82aaf40c 100644
 +static struct page *kgsl_lazy_populate(struct kgsl_memdesc *memdesc,
 +		struct vm_area_struct *vma, unsigned int pgoff)
 +{
-+	struct page *run[KGSL_LAZY_CHUNK], *spare[KGSL_LAZY_CHUNK];
++	struct page **run = kgsl_lazy_run, **spare = kgsl_lazy_spare;
++	unsigned long *moved = kgsl_lazy_moved;
 +	unsigned int first = pgoff & ~(KGSL_LAZY_CHUNK - 1), n, i, added = 0;
-+	unsigned int got, moved = 0;
++	unsigned int got;
 +	struct page *page;
 +	void *addr;
 +
@@ -275,6 +285,7 @@ index cfdec19d..82aaf40c 100644
 +	page = memdesc->pages[pgoff];
 +	if (page != kgsl_lazy_scratch)
 +		goto out;
++	bitmap_zero(moved, KGSL_LAZY_CHUNK);
 +
 +	got = kgsl_lazy_take_behind(memdesc, vma, first, spare);
 +	n = min_t(unsigned int, KGSL_LAZY_CHUNK, memdesc->page_count - first);
@@ -284,7 +295,7 @@ index cfdec19d..82aaf40c 100644
 +			continue;
 +		if (got) {
 +			run[i] = spare[--got];
-+			moved |= 1u << i;
++			__set_bit(i, moved);
 +			continue;
 +		}
 +		page = alloc_page(GFP_KERNEL | __GFP_ZERO);
@@ -309,7 +320,7 @@ index cfdec19d..82aaf40c 100644
 +			if (run[i] == memdesc->pages[first + i])
 +				continue;
 +			put_page(run[i]);
-+			if (moved & (1u << i)) /* counted when first backed */
++			if (test_bit(i, moved)) /* counted when first backed */
 +				atomic_long_sub(PAGE_SIZE,
 +					&kgsl_driver.stats.page_alloc);
 +		}
@@ -329,7 +340,7 @@ index cfdec19d..82aaf40c 100644
  static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  				struct vm_area_struct *vma,
  				struct vm_fault *vmf)
-@@ -475,6 +646,13 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
+@@ -475,6 +657,13 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  	if (pgoff < memdesc->page_count) {
  		struct page *page = memdesc->pages[pgoff];
  
@@ -343,7 +354,7 @@ index cfdec19d..82aaf40c 100644
  		get_page(page);
  		vmf->page = page;
  
-@@ -531,7 +709,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+@@ -531,7 +720,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  		}
  
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.secure);
@@ -352,7 +363,7 @@ index cfdec19d..82aaf40c 100644
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.page_alloc);
  	}
  
-@@ -544,6 +722,20 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+@@ -544,6 +733,20 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  
  	}
  
@@ -373,7 +384,7 @@ index cfdec19d..82aaf40c 100644
  	/* Free pages using the pages array for non secure paged memory */
  	if (memdesc->pages != NULL)
  		kgsl_pool_free_pages(memdesc->pages, memdesc->page_count);
-@@ -746,6 +938,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
+@@ -746,6 +949,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
  	if (offset + size > memdesc->size)
  		return -ERANGE;
  

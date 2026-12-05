@@ -448,10 +448,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
   UI worn): find which images ANGLE needs mutable and keep the rest compressed. Not
   RenderMode=Direct for Steam: it froze the headset (2026-11-08). Must leave room for streaming later (user).
 - Steam's VR page, the CPU side of each frame (2026-12-04, measured with the page animated: the browser's main thread
-  41 % in memcpy, 35 % in the kernel, 15 % in Mesa llvmpipe; the page 22-24 fps). Two leads:
-  - kernel/kgsl-lazy.patch gives vrclient's upload ring its pages 16 at a time (64 KiB), with an IOMMU remap and a
-    zap each time: ~128 faults per 8 MB page frame, ~21 % of OnPaint (2026-12-03). Runs of 256 pages (1 MB) would make
-    it 8 for the same resident memory; a kernel change, so to try on USB (fastboot boot).
+  41 % in memcpy, 35 % in the kernel, 15 % in Mesa llvmpipe; the page 22-24 fps). The ring's faults went with runs of
+  256 pages (2026-12-05, docs/performance.md). Lead left:
   - Skip the copy of each frame into the llvmpipe texture (22 % of OnPaint) by answering vrclient's readback of it
     straight from Chromium's frame, if that readback comes within the same OnPaint. Steam's glTexSubImage2D is
     reachable (SDL_GL_GetProcAddress, src/memtrim); vrclient's read is not: a test build of memtrim that wrapped
@@ -565,10 +563,13 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## System
 
-- Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): Steam's browser process keeps
-  ~120 MB of vrclient's 256 MB upload ring resident (kernel/kgsl-lazy.patch takes pages back 3/8 of the ring behind
-  the writer: 1/4 would save ~40 MB, 1/8 ~70, to check with a page animating in the dashboard, snapshots, no KGSL
-  fault). Steam's UI renderer holds ~100 MB of live JavaScript heap (a forced GC gave 13-20 MB back): not garbage.
+- Memory, what is left after 2026-12-01 (docs/performance.md, the 2026-12-01 sections): vrclient's 256 MB upload ring
+  in Steam's browser process keeps ~59 MB resident since 2026-12-05 (was ~112). Steam's UI renderer holds ~100 MB of
+  live JavaScript heap (a forced GC gave 13-20 MB back): not garbage.
+- A GPU page fault in a Steam process at each SteamVR stop (`GPU PAGE FAULT: addr = 5CF978A00 ... steamwebhelper`, read
+  translation fault, 3-8 lines ~4 s after `quest1-frame stop`). It happened on both kernels of 2026-12-05. The address is
+  in no live buffer by then: a read of something freed in the teardown (vrclient's import of a vrcompositor texture?).
+  It caused no visible harm.
   (The warp's output sets went from 4 to 3 on 2026-12-04, docs/performance.md.)
 - Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
   headset, only by this project when the user asks (a manual update of ours). The app's own update system must never
