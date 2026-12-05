@@ -88,7 +88,7 @@ INC=$W/inc; mkdir -p $INC/linux; cp monado/src/xrt/compositor/main/msm/linux/msm
 HY="-I$INC -I/opt/hybris/include -L/opt/hybris/lib -Wl,-rpath,/opt/hybris/lib -lhybris-common"
 install -d $D/opt/hybris/lib $D/usr/local/bin $D/usr/local/lib/q1splash $D/usr/local/lib/q1track \
 	$D/usr/local/lib/quest1-vk $D/usr/local/lib/quest1-vk-steam $D/data/local/tmp
-cc -shared -fPIC -o $D/opt/hybris/lib/libbionictls.so bionictls/bionictls.c -ldl -lpthread
+cc -shared -fPIC -o $D/opt/hybris/lib/libbionictls.so bionictls/bionictls.c bionictls/bionicprops.c -ldl -lpthread
 cc -fPIC -shared -fvisibility=hidden -Wextra -Wno-missing-field-initializers -Wno-format-truncation \
 	-Imonado/src/xrt/compositor/main/msm -Imonado/src/xrt/compositor/main \
 	-o $D/usr/local/lib/libVkLayer_quest1_steamvr_compat.so vklayer-steamvr/quest1_compat.c -lpthread

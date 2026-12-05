@@ -317,10 +317,14 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 	    (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)d->gdpa(device, "vkGetAndroidHardwareBufferPropertiesANDROID");
 	AHardwareBuffer *b = NULL;
 	off_t size = lseek(fd, 0, SEEK_END);
-	// vrcompositor's own fds of the buffer (not the one it gives the import, which the import owns)
+	// vrcompositor's own fds of the buffer (not the one it gives the import, which the import owns). vrcompositor's
+	// only: in another program that imports dma-bufs (the Flatpak Chromium, QUEST1_VK_DMABUF) the buffer's other fds
+	// are that program's live ones (its decoder's, its pixmaps'), which must not become /dev/null when an import goes.
 	const VkImportMemoryFdInfoKHR *given = find_struct(ai->pNext, VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR);
 	int foreign[QNV_FOREIGN];
-	const int nforeign = qnv_fds_of(fd, given ? given->fd : -1, foreign, QNV_FOREIGN);
+	const int nforeign = strcmp(program_invocation_short_name, "vrcompositor")
+	                         ? 0
+	                         : qnv_fds_of(fd, given ? given->fd : -1, foreign, QNV_FOREIGN);
 	// gralloc takes the buffer only when its size is exactly the one it gives that frame: with the video usage it is
 	// venus's own (room for the decoder's metadata after the planes), without it just the two planes
 	static const uint64_t usages[] = {QNV_AHB_USAGE, QNV_AHB_USAGE & ~(1ull << 16)};
@@ -364,8 +368,11 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 		*r = d->AllocateMemory(device, &mi, alloc, out);
 		if (*r == VK_SUCCESS) {
 			qnv_imported(*out, fd, foreign, nforeign);
-			qsp_image_imported(ded->image, fd); // which of vrlink's buffers it is (quest1_modifier_pose.c)
-			// the frame's luma for qcp_hold
+		}
+		// the stream's frames in vrcompositor: which of vrlink's buffers it is, and its luma (qcp_hold). Not in another
+		// program: the pose code keeps a dup of each import's fd (64 of them), which would keep that many frames alive
+		if (*r == VK_SUCCESS && !strcmp(program_invocation_short_name, "vrcompositor")) {
+			qsp_image_imported(ded->image, fd); // (quest1_modifier_pose.c)
 			void *m = mmap(NULL, (size_t)size, PROT_READ, MAP_SHARED, fd, 0);
 			if (m != MAP_FAILED) {
 				pthread_mutex_lock(&qdb_lock);

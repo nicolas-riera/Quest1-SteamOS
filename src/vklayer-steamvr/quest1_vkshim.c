@@ -17,6 +17,7 @@
 //      QUEST1_VKSHIM_CACHED_READBACK=1 really cached memory for CPU readback (see "readback memory" below)
 //      QUEST1_VKSHIM_NO_MUTABLE=1 render targets without MUTABLE_FORMAT so that the blob compresses them (see below)
 //      QUEST1_VKSHIM_MEM_CACHE=1 freed device memory of 1 MB and more kept for the next allocation (see below)
+//      QUEST1_VKSHIM_EMULATE=1 device extensions today's ANGLE requires and the blob lacks (see below)
 #define _GNU_SOURCE // program_invocation_short_name
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
@@ -54,6 +55,11 @@ static void load(void)
 		lp = "/usr/local/lib/libVkLayer_quest1_steamvr_compat.so";
 	// by absolute path, so it does not resolve to ourselves through the shared soname; DEEPBIND
 	// because the hybris wrapper looks its own vk* symbols up, which would otherwise find ours
+	// Android's properties in a Flatpak sandbox (src/bionictls/bionicprops.c), before hybris loads any Android
+	// library: libbionictls.so is preloaded wherever hybris runs
+	void (*props)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "quest1_bionicprops_register");
+	if (props)
+		props();
 	void *next = dlopen(np, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
 	if (!next) {
 		fprintf(stderr, "quest1_vkshim: %s\n", dlerror());
@@ -840,10 +846,253 @@ static PFN_vkVoidFunction mem_cache_proc(const char *name, PFN_vkVoidFunction ne
 	return NULL;
 }
 
+// --- device extensions ANGLE requires and the Adreno 540 blob lacks -------------------------------------------------------
+// Chromium 157's ANGLE (2026-12-05: the Flatpak Chromium's GPU process on the Adreno) gives no OpenGL ES context at
+// all without VK_KHR_image_format_list ("does not meet ANGLE's minimum requirements"), and OpenGL ES 2.0 only, which
+// Chromium no longer takes, without VK_EXT_provoking_vertex (getMaxSupportedESVersion; older ANGLEs, Steam's CEF
+// among them, rewrote the draws instead). Both are reported here and never enabled on the driver:
+//  - VK_KHR_image_format_list only lists the formats an image's views will have, a hint a driver may use or not;
+//  - VK_EXT_provoking_vertex is reported with provokingVertexLast and drawn with Vulkan's first-vertex convention:
+//    only `flat` varyings that differ within one primitive come out otherwise (from its first vertex instead of its
+//    last). Chromium's compositor and Skia give such varyings the same value on every vertex; a WebGL page that
+//    relies on the last vertex's value shows that primitive in another colour.
+// Their structures are unlinked from what goes down (the caller's chain, put back after the call) and filled in
+// what comes back. Only with QUEST1_VKSHIM_EMULATE=1 (Flatpak apps, device/holo-flatpak-gpu.sh): Steam's CEF has its
+// own ways around them and keeps the driver's list.
+enum { EMU_FORMAT_LIST, EMU_PROVOKING_VERTEX, EMU_COUNT };
+static const struct { const char *name; uint32_t spec; } emu_ext[EMU_COUNT] = {
+    {VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, VK_KHR_IMAGE_FORMAT_LIST_SPEC_VERSION},
+    {VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, VK_EXT_PROVOKING_VERTEX_SPEC_VERSION},
+};
+static int emu_driver_has[EMU_COUNT] = {-1, -1}; // -1: not asked yet
+static pthread_mutex_t emu_lock = PTHREAD_MUTEX_INITIALIZER;
+static PFN_vkEnumerateDeviceExtensionProperties emu_real_enum;
+
+static void emu_query(VkPhysicalDevice pd)
+{
+	pthread_mutex_lock(&emu_lock);
+	if (emu_driver_has[0] < 0) {
+		PFN_vkEnumerateDeviceExtensionProperties e = emu_real_enum;
+		if (!e)
+			e = (PFN_vkEnumerateDeviceExtensionProperties)down_gipa(last_instance, "vkEnumerateDeviceExtensionProperties");
+		uint32_t n = 0;
+		VkExtensionProperties p[256];
+		if (e && e(pd, NULL, &n, NULL) == VK_SUCCESS && n <= 256 && e(pd, NULL, &n, p) >= 0) {
+			for (int k = 0; k < EMU_COUNT; k++) {
+				emu_driver_has[k] = 0;
+				for (uint32_t i = 0; i < n; i++)
+					emu_driver_has[k] |= !strcmp(p[i].extensionName, emu_ext[k].name);
+			}
+		}
+	}
+	pthread_mutex_unlock(&emu_lock);
+}
+
+static bool emu_enabled(void)
+{
+	static int v = -1;
+	if (v < 0) {
+		const char *e = getenv("QUEST1_VKSHIM_EMULATE");
+		v = e && *e && strcmp(e, "0") != 0;
+	}
+	return v;
+}
+
+//! The extension is ours to report (the driver lacks it). Known once a physical device was asked.
+static bool emu_on(int k) { return emu_driver_has[k] == 0 && emu_enabled(); }
+
+static VKAPI_ATTR VkResult VKAPI_CALL EmuEnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char *layer,
+                                                                            uint32_t *count, VkExtensionProperties *props)
+{
+	if (layer)
+		return emu_real_enum(pd, layer, count, props);
+	emu_query(pd);
+	uint32_t n = 0;
+	VkResult r = emu_real_enum(pd, NULL, &n, NULL);
+	if (r != VK_SUCCESS)
+		return r;
+	VkExtensionProperties *all = calloc(n + EMU_COUNT, sizeof(*all));
+	if (!all)
+		return VK_ERROR_OUT_OF_HOST_MEMORY;
+	r = emu_real_enum(pd, NULL, &n, all);
+	if (r < 0) {
+		free(all);
+		return r;
+	}
+	for (int k = 0; k < EMU_COUNT; k++)
+		if (emu_on(k)) {
+			snprintf(all[n].extensionName, sizeof(all[n].extensionName), "%s", emu_ext[k].name);
+			all[n++].specVersion = emu_ext[k].spec;
+		}
+	if (!props) {
+		*count = n;
+		r = VK_SUCCESS;
+	} else {
+		uint32_t m = *count < n ? *count : n;
+		memcpy(props, all, m * sizeof(*props));
+		*count = m;
+		r = m < n ? VK_INCOMPLETE : VK_SUCCESS;
+	}
+	free(all);
+	return r;
+}
+
+// A structure taken out of a chain for the call below, then put back: the caller's chain is the caller's.
+struct emu_cut {
+	VkBaseOutStructure *prev, *node;
+};
+
+static struct emu_cut emu_unlink(const void *owner, VkStructureType type)
+{
+	struct emu_cut c = {NULL, NULL};
+	for (VkBaseOutStructure *prev = (VkBaseOutStructure *)owner; prev && prev->pNext; prev = prev->pNext)
+		if (prev->pNext->sType == type) {
+			c.prev = prev;
+			c.node = prev->pNext;
+			prev->pNext = c.node->pNext;
+			break;
+		}
+	return c;
+}
+
+static void emu_relink(struct emu_cut c)
+{
+	if (c.prev)
+		c.prev->pNext = c.node;
+}
+
+static PFN_vkCreateImage emu_real_create_image;
+
+static VKAPI_ATTR VkResult VKAPI_CALL EmuCreateImage(VkDevice d, const VkImageCreateInfo *ci,
+                                                     const VkAllocationCallbacks *alloc, VkImage *out)
+{
+	if (!emu_on(EMU_FORMAT_LIST))
+		return emu_real_create_image(d, ci, alloc, out);
+	struct emu_cut c = emu_unlink(ci, VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO);
+	VkResult r = emu_real_create_image(d, ci, alloc, out);
+	emu_relink(c);
+	return r;
+}
+
+static PFN_vkGetPhysicalDeviceImageFormatProperties2 emu_real_ifp2;
+
+static VKAPI_ATTR VkResult VKAPI_CALL EmuGetPhysicalDeviceImageFormatProperties2(
+    VkPhysicalDevice pd, const VkPhysicalDeviceImageFormatInfo2 *info, VkImageFormatProperties2 *props)
+{
+	if (!emu_on(EMU_FORMAT_LIST))
+		return emu_real_ifp2(pd, info, props);
+	struct emu_cut c = emu_unlink(info, VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO);
+	VkResult r = emu_real_ifp2(pd, info, props);
+	emu_relink(c);
+	return r;
+}
+
+static PFN_vkGetPhysicalDeviceFeatures2 emu_real_features2;
+
+static VKAPI_ATTR void VKAPI_CALL EmuGetPhysicalDeviceFeatures2(VkPhysicalDevice pd, VkPhysicalDeviceFeatures2 *f)
+{
+	emu_query(pd);
+	if (!emu_on(EMU_PROVOKING_VERTEX)) {
+		emu_real_features2(pd, f);
+		return;
+	}
+	struct emu_cut c = emu_unlink(f, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
+	emu_real_features2(pd, f);
+	emu_relink(c);
+	if (c.node) {
+		VkPhysicalDeviceProvokingVertexFeaturesEXT *pv = (VkPhysicalDeviceProvokingVertexFeaturesEXT *)c.node;
+		pv->provokingVertexLast = VK_TRUE;
+		pv->transformFeedbackPreservesProvokingVertex = VK_FALSE;
+	}
+}
+
+static PFN_vkGetPhysicalDeviceProperties2 emu_real_properties2;
+
+static VKAPI_ATTR void VKAPI_CALL EmuGetPhysicalDeviceProperties2(VkPhysicalDevice pd, VkPhysicalDeviceProperties2 *p)
+{
+	emu_query(pd);
+	if (!emu_on(EMU_PROVOKING_VERTEX)) {
+		emu_real_properties2(pd, p);
+		return;
+	}
+	struct emu_cut c = emu_unlink(p, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_PROPERTIES_EXT);
+	emu_real_properties2(pd, p);
+	emu_relink(c);
+	if (c.node) {
+		VkPhysicalDeviceProvokingVertexPropertiesEXT *pv = (VkPhysicalDeviceProvokingVertexPropertiesEXT *)c.node;
+		pv->provokingVertexModePerPipeline = VK_FALSE;
+		pv->transformFeedbackPreservesTriangleFanProvokingVertex = VK_FALSE;
+	}
+}
+
+static PFN_vkCreateGraphicsPipelines emu_real_create_pipelines;
+
+static VKAPI_ATTR VkResult VKAPI_CALL EmuCreateGraphicsPipelines(VkDevice d, VkPipelineCache cache, uint32_t n,
+                                                                 const VkGraphicsPipelineCreateInfo *ci,
+                                                                 const VkAllocationCallbacks *alloc, VkPipeline *out)
+{
+	if (!emu_on(EMU_PROVOKING_VERTEX) || n > 64)
+		return emu_real_create_pipelines(d, cache, n, ci, alloc, out);
+	struct emu_cut c[64];
+	for (uint32_t i = 0; i < n; i++)
+		c[i] = emu_unlink(ci[i].pRasterizationState,
+		                  VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
+	VkResult r = emu_real_create_pipelines(d, cache, n, ci, alloc, out);
+	for (uint32_t i = 0; i < n; i++)
+		emu_relink(c[i]);
+	return r;
+}
+
+//! The emulated extensions' entry points in place of `next`, or `next`.
+static PFN_vkVoidFunction emu_proc(const char *name, PFN_vkVoidFunction next)
+{
+	if (!next || !emu_enabled() || (emu_driver_has[0] == 1 && emu_driver_has[1] == 1))
+		return next;
+#define E(n, real, fn)                                                                                                 \
+	if (!strcmp(name, n)) {                                                                                        \
+		real = (__typeof__(real))next;                                                                          \
+		return (PFN_vkVoidFunction)fn;                                                                         \
+	}
+	E("vkEnumerateDeviceExtensionProperties", emu_real_enum, EmuEnumerateDeviceExtensionProperties)
+	E("vkCreateImage", emu_real_create_image, EmuCreateImage)
+	E("vkGetPhysicalDeviceImageFormatProperties2", emu_real_ifp2, EmuGetPhysicalDeviceImageFormatProperties2)
+	E("vkGetPhysicalDeviceImageFormatProperties2KHR", emu_real_ifp2, EmuGetPhysicalDeviceImageFormatProperties2)
+	E("vkGetPhysicalDeviceFeatures2", emu_real_features2, EmuGetPhysicalDeviceFeatures2)
+	E("vkGetPhysicalDeviceFeatures2KHR", emu_real_features2, EmuGetPhysicalDeviceFeatures2)
+	E("vkGetPhysicalDeviceProperties2", emu_real_properties2, EmuGetPhysicalDeviceProperties2)
+	E("vkGetPhysicalDeviceProperties2KHR", emu_real_properties2, EmuGetPhysicalDeviceProperties2)
+	E("vkCreateGraphicsPipelines", emu_real_create_pipelines, EmuCreateGraphicsPipelines)
+#undef E
+	return next;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDeviceTrampoline(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                              const VkAllocationCallbacks *alloc, VkDevice *out)
 {
-	return CreateDevice(pd, ci, alloc, out, last_instance);
+	// the emulated extensions are not the driver's to enable, nor their feature structure
+	if (emu_enabled())
+		emu_query(pd);
+	VkDeviceCreateInfo c;
+	const char *names[128];
+	if ((emu_on(EMU_FORMAT_LIST) || emu_on(EMU_PROVOKING_VERTEX)) && ci->enabledExtensionCount <= 128) {
+		c = *ci;
+		c.enabledExtensionCount = 0;
+		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+			bool ours = false;
+			for (int k = 0; k < EMU_COUNT; k++)
+				ours |= emu_on(k) && !strcmp(ci->ppEnabledExtensionNames[i], emu_ext[k].name);
+			if (!ours)
+				names[c.enabledExtensionCount++] = ci->ppEnabledExtensionNames[i];
+		}
+		c.ppEnabledExtensionNames = names;
+		ci = &c;
+	}
+	struct emu_cut pv = {NULL, NULL};
+	if (emu_on(EMU_PROVOKING_VERTEX))
+		pv = emu_unlink(ci, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
+	VkResult r = CreateDevice(pd, ci, alloc, out, last_instance);
+	emu_relink(pv);
+	return r;
 }
 
 
@@ -857,7 +1106,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice dev
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
 		return w;
-	PFN_vkVoidFunction next = down_gdpa(device, name);
+	PFN_vkVoidFunction next = emu_proc(name, down_gdpa(device, name));
 	PFN_vkVoidFunction nm = no_mutable_proc(name, next);
 	if (nm)
 		return nm;
@@ -954,7 +1203,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 	PFN_vkVoidFunction w = wsi_proc(name);
 	if (w)
 		return w;
-	PFN_vkVoidFunction next = down_gipa(instance, name);
+	PFN_vkVoidFunction next = emu_proc(name, down_gipa(instance, name));
 	PFN_vkVoidFunction nm = no_mutable_proc(name, next);
 	if (nm)
 		return nm;

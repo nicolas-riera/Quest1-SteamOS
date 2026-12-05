@@ -140,7 +140,9 @@ static void qnv_prewarm_once(void)
 static void qnv_prewarm(void)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
-	if (qdb_vrlink())
+	// vrlink itself only: a program that takes dma-bufs with QUEST1_VK_DMABUF=1 (the Flatpak Chromium's GPU process,
+	// device/holo-flatpak-gpu.sh) has no use for ~100 MB of stream-sized frames
+	if (!strcmp(program_invocation_short_name, "vrlink"))
 		pthread_once(&once, qnv_prewarm_once);
 }
 
