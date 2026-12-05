@@ -524,6 +524,8 @@ unusable as it is), then the tracking, then the stability; the rest after.
 
 ## Steam settings and Steam
 
+- VR keyboard in Steam's own pages (issue #6, fixed 2026-12-05 in q1-steamui-patch, docs/frame-features.md):
+  to check worn: type in the library's search field and in another Steam text field; then answer the issue.
 - Steam's first-run setup of the Frame (installer/README.md, third run): runs on the development headset with the
   factory-image file; to see on a fresh install: Steam's own update during the setup, the reboot (a flashed install
   restarts into SteamOS), then the login. (The Wi-Fi password: in Steam's Internet settings, Connect on a protected

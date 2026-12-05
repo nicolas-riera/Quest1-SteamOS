@@ -8,7 +8,8 @@
 #    needs gamescope: absent here) drawn as a head-locked SteamVR overlay. src/q1perfhud, built by tools/build-native.sh
 #    (/usr/local/bin/q1-perfhud). Steam writes that file only when told mangoapp is there: steam.service's drop-in.
 #  - The Performance tab itself: src/gamescopeid preloaded into Steam (IN_GAMESCOPE), and q1-steamui-patch.service,
-#    which keeps the web UI off the per-game VR overlay browsers IN_GAMESCOPE also turns on (device/q1-steamui-patch.py).
+#    which keeps the web UI off the per-game VR overlay browsers IN_GAMESCOPE also turns on, and sends the VR
+#    keyboard's keys in Steam's own pages through SteamVR rather than XTest (device/q1-steamui-patch.py).
 set -e
 case "$1" in
 install) ;;
@@ -98,7 +99,7 @@ EOF
 install -m 755 "$(dirname "$0")/q1-steamui-patch.py" /usr/local/sbin/q1-steamui-patch
 cat > /etc/systemd/system/q1-steamui-patch.service <<'EOF'
 [Unit]
-Description=Keep Steam's web UI off its per-game VR overlay browsers (CDP, q1-steamui-patch)
+Description=Undo IN_GAMESCOPE's side effects in Steam's web UI: per-game VR overlay browsers, VR keyboard (CDP)
 # with Steam: started before it (the remote debugging flag file is read at Steam's start), stopped with it
 Before=steam.service
 PartOf=steam.service
