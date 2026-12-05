@@ -5,6 +5,7 @@
 [![SteamVR 2.19.3](https://img.shields.io/badge/SteamVR-2.19.3-1a9fff?logo=steam&logoColor=white)](docs/steamvr-port.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/nicolas-riera/Quest1-SteamOS)](https://github.com/nicolas-riera/Quest1-SteamOS/commits/main)
+[![Commits](https://img.shields.io/github/commit-activity/t/nicolas-riera/Quest1-SteamOS?label=commits)](https://github.com/nicolas-riera/Quest1-SteamOS/commits/main)
 [![Watchers](https://img.shields.io/github/watchers/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/watchers)
 [![Forks](https://img.shields.io/github/forks/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/forks)
 [![Stars](https://img.shields.io/github/stars/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/stargazers)
