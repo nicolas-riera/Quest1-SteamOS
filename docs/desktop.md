@@ -269,6 +269,13 @@ the tracking and the dashboard running.
 | Same, after the q1apps fixes below, memory not short | 0.8 % over 8 s |
 | Same, with swap active (230 MB available, swap-in up to 84 MB/s) | 8 % |
 
+**These figures were taken with the panels off** (nobody wearing the headset): Monado then stops presenting and
+vrcompositor's GPU work mostly goes away. The user looked at it worn the same evening: "maybe fine when you do
+nothing, but the second you interact with the page it falls apart, and even the video isn't very smooth". With the
+panels on (`QUEST1_IGNORE_PROX` drop-in, brightness at the minimum), dashboard showing Chromium's overlay, the same
+setup dropped **65 % idle, 68 % with the pointer moving over the player**. The section "With the panels on" below
+has what was found and changed since.
+
 `device/holo-flatpak-gpu.sh` sets it all up (a `flatpak override --system` per app id, `QUEST1_FLATPAK_GPU_APPS`,
 default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-flags.conf`). The pieces:
 
@@ -341,7 +348,56 @@ default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-fl
   - Only the Flatpak Chromium has been run this way. The VA-API driver serves any VA-API client, but none other has
     been tried.
   - The video passes through two CPU copies on its way to the overlay: the presentation into Xvfb
-    (`quest1_wsi_x11.c`), then q1apps' capture.
+    (`quest1_wsi_x11.c`), then q1apps' capture. (Gone with the direct frames below, once they are installed.)
+
+### With the panels on (2026-12-05 evening)
+
+Measured with `tools/headset-dev/ytbench.py` (DevTools: dropped/total over 12-20 s, idle or with the pointer sweeping
+the player at 60 Hz), panels on, the dashboard showing Chromium's overlay. Same video. Run-to-run noise is large
+(the same setup gave 27 % and 49 % idle a few minutes apart), so only A/Bs alternated in one session count.
+
+- **Where the headset is**: the GPU is 80 % busy from the dashboard alone (vrcompositor ~8 ms a vsync, Monado's
+  warp 2.4-2.6), 90 % with the video (Chromium ~1.1 ms a vsync). The big cores (4-7, everything but the tracking,
+  device/holo-cpuset.sh) are at ~85 %; the little ones at ~50 % with nobody wearing the headset. Chromium's threads
+  waited for a CPU twice as long as they ran (schedstat: 264 % waiting, 127 % running).
+- **Direct frames** (`src/q1desktop/q1frames.h`): the WSI hands its swapchain images to q1apps, which gives them to
+  SteamVR as the overlay's texture; no CPU copy is left (there were about nine). Dropped idle / hover 65 / 68 % ->
+  35 / 53 %, later 27-32 / 41-45 %; q1apps 56 -> 6 % of a core. Opt-in (`QUEST1_WSI_DIRECT=1`), not installed yet.
+- **What bounds it now: Chromium's GPU-process main thread.** A Chromium trace (DevTools `Tracing`, categories viz,
+  gpu, cc, media) over 5 s: Viz drew and swapped only ~24 frames a second, the GPU main thread busy 81 % of the
+  time, `SkiaOutputSurfaceImplOnGpu::FinishPaintCurrentFrame` 9.3 ms and `SwapBuffers` 7.0 ms a frame. perf of that
+  thread: 55 % in Chromium itself (ANGLE turning GL into Vulkan, Skia), 17 % in the blob, 4 % in our layer; stack
+  samples: mostly running, 1 in 6 in `vkWaitForFences`.
+- **Chromium compositing in Vulkan** (`--use-vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan`,
+  Skia `GaneshVulkan`; the decoder's NV12 dma-bufs come in through our layer's modifier import, `QUEST1_VK_DMABUF`):
+  GPU main thread 814 -> 283 ms a second, `FinishPaintCurrentFrame` 9.3 -> 1.95 ms, `SwapBuffers` 7.0 -> 2.5 ms,
+  Viz ~24 -> ~41 frames a second. Dropped 20-27 % idle and ~35 % hover, against 28-49 % / 41-55 % with ANGLE that
+  session. The picture was right in a snapshot. **Not adopted yet**: the headset froze (ssh dead, ping alive) a few
+  minutes into the next A/B with it; the cause is not known yet.
+- Tried, no gain:
+  - kgsl's dispatcher (`/sys/class/kgsl/kgsl-3d0/dispatch`: inflight 15 -> 4, context_burst_count 5 -> 2):
+    alternated A B A B: 27 / 29 % idle as is, 36 / 33 % changed; hover ~42 % both. A first run that looked like
+    30 -> 8 % had been taken while the safety timer had turned the panels off.
+  - Steam's webhelper at nice 19: no change. Stopping it (SIGSTOP, test only) for the measure: ~30 -> 19-24 %;
+    with SteamVR's vrwebhelper also stopped: 15-18 %. Not a fix, but Steam's hidden UI costs ~10 points.
+  - Two more swapchain images when direct (q1apps holds two): no better in the one clean run (42 / 43-50 %).
+  - Chromium cannot get a higher GPU priority than vrcompositor: the blob gives HIGH only to root (see
+    quest1_compat_device.c).
+- **YouTube's quality changes lost the decoder's start** (about 4 in 10 with the panels on, 3 in 10 without load in
+  the test below), and the video then stayed paused. Each change opens a new decoder; the VA driver queues the
+  first packets (IDR with SPS/PPS) and waits with `poll()` for SOURCE_CHANGE. libquest1_v4l2.so's own thread takes
+  the driver's events as they come (it learns the stream's size and sets CAPTURE up), so the device's POLLPRI was
+  often gone before the VA driver's `poll()` looked: the size known to the library ("the stream is 1280x720: CAPTURE
+  is the client's now"), the client asleep until its 1 s timeout ("no packet buffer free"). Fix in
+  `q1dec_poll` (src/v4l2shim/quest1_vdec.c): a client that waits for POLLPRI also waits on the library's eventfd,
+  readable while a SOURCE_CHANGE waits for it (as epoll clients such as vrlink already did). Test:
+  `src/v4l2shim/test_vdec_poll.c` (the VA driver's order of calls; "late" looks at the decoder only after the
+  handover): installed library 7/10 and 0/10 started, fixed 10/10 and 10/10. In Chromium with the panels on, every
+  decoder of a quality-switch run then started (event ~20 ms after the handover). An earlier guess (venus slow to
+  start, the 1 s wait raised to 5 s) was wrong and dropped. The video still paused after a switch or two with the
+  panels on, with every decoder running: not explained yet.
+- Chromium's probing of `/dev/video*` makes the kernel print "Bad caps for driver" warnings (`v4l_querycap`) for
+  one of Meta's camera drivers: noise only.
 
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 
