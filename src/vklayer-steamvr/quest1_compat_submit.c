@@ -318,6 +318,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 	d->inflight++;
 	pthread_cond_broadcast(&d->cond);
 	pthread_mutex_unlock(&d->mutex);
+	qrw_submitted(queue, n, submits); // vrcompositor's transfer ring taken round (quest1_ringwrap.c)
 	return VK_SUCCESS;
 }
 

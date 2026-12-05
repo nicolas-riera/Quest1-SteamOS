@@ -254,8 +254,10 @@ static VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device, VkCommandP
 {
 	struct device *d = device_of(device);
 	for (uint32_t i = 0; i < n; i++)
-		if (cbs[i])
+		if (cbs[i]) {
 			ub_drop(d, pool, cbs[i]);
+			qrw_forget(cbs[i]);
+		}
 	d->FreeCommandBuffers(device, pool, n, cbs);
 }
 
@@ -278,6 +280,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb, con
 	}
 	rm_cb_begin(device_of(cb), cb);
 	qs_scene_cb_begin(cb);
+	qrw_forget(cb); // (quest1_ringwrap.c)
 	return device_of(cb)->BeginCommandBuffer(cb, bi);
 }
 
@@ -365,6 +368,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
 	if (smem) // the stream's pose (quest1_modifier.c)
 		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, r[0].size);
+	qrw_copy(cb, src, n, r); // an upload from vrcompositor's transfer ring (quest1_ringwrap.c)
 	device_of(cb)->CmdCopyBuffer(cb, src, dst, n, r);
 }
 
@@ -401,8 +405,10 @@ static void u32_bind(VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
 static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice device, VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
 {
 	VkResult r = device_of(device)->BindBufferMemory(device, b, m, off);
-	if (r == VK_SUCCESS)
+	if (r == VK_SUCCESS) {
 		u32_bind(b, m, off);
+		qrw_bind(b, m);
+	}
 	return r;
 }
 
@@ -410,8 +416,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device, uint32_
 {
 	VkResult r = device_of(device)->BindBufferMemory2(device, n, bi);
 	if (r == VK_SUCCESS)
-		for (uint32_t i = 0; i < n; i++)
+		for (uint32_t i = 0; i < n; i++) {
 			u32_bind(bi[i].buffer, bi[i].memory, bi[i].memoryOffset);
+			qrw_bind(bi[i].buffer, bi[i].memory);
+		}
 	return r;
 }
 
@@ -431,8 +439,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device, VkDeviceMemory 
                                                 VkMemoryMapFlags f, void **pp)
 {
 	VkResult r = device_of(device)->MapMemory(device, m, off, size, f, pp);
-	if (r == VK_SUCCESS)
+	if (r == VK_SUCCESS) {
 		u32_map(m, *pp, off);
+		qrw_map(m, *pp);
+	}
 	return r;
 }
 

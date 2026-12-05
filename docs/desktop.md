@@ -142,6 +142,20 @@ dashboard like on the Frame.
   vrcompositor up all along (before: dead at the 3rd or 4th app of each instance).
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow; SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
+- Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,
+  three times in a row and then SteamVR for good). vrcompositor aborted on "ASSERT: Vulkan transfer ring buffer
+  overflow; transfer size 2315040!": the same assert, same size, as in Valve's tracker for SteamVR 2.18.3 on a Linux
+  desktop (still open): Valve's bug. Read in vrcompositor 2.19.3: its renderer uploads through one 256 MB ring; the
+  texture upload goes round it (queue idle, offset 0, "Ring Buffer Wrapped!"), the buffer upload over 64 KB only adds
+  to the offset and asserts past 256 MB, and while a window moves in theater mode a 2.3 MB vertex buffer is uploaded
+  every frame (~110 frames). The layer does for buffer uploads what the texture path does
+  (`src/vklayer-steamvr/quest1_ringwrap.c`): past 192 MB, at the next submission after which no recorded command buffer
+  still copies from the ring, it waits for the queue and sets the renderer's offset back to 0. The renderer object is
+  found once by the ring's mapped pointer, VkBuffer and VkDeviceMemory side by side, checked before each write, and
+  only for the vrcompositor build listed in that file (by build id): a SteamVR with Valve's fix, or another layout,
+  leaves it off and the layer's log says so; retiring it is removing that file and its `qrw_*` calls. Checked: the
+  renderer found at the first upload; worn, Redout 2 streamed in theater mode, the window moved, the ring taken round
+  5 times, no abort (user: "the theater mode patch works").
 
 ### Remote Play spectator (the VR view in the stream)
 
