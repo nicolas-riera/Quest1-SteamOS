@@ -1431,7 +1431,7 @@ void XrBackend::FrameThread()
 	proj.views = pv;
 	bool haveLayer = false;
 	uint64_t shown = 0, poseMisses = 0, totalMissLogs = 0;
-	double statsSince = MonotonicSeconds();
+	double statsSince = MonotonicSeconds(), lastThrough = statsSince;
 
 	while (running) {
 		XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
@@ -1493,6 +1493,8 @@ void XrBackend::FrameThread()
 		}
 		if (importDisplay)
 			ImportDisplay();
+		if (handle || displayIndex >= 0)
+			lastThrough = wake;
 
 		Backbuffer *bb = nullptr;
 		uint32_t srcW = eyeWidth * 2, srcH = eyeHeight;
@@ -1568,12 +1570,17 @@ void XrBackend::FrameThread()
 		pxrEndFrame(session, &fei);
 
 		double now = MonotonicSeconds();
-		// Panels off (Monado's /tmp/quest1-panels-off: not worn, or standby) and no Steam Link VR stream: one frame
-		// every 8 refresh periods, the rate the compat layer then holds vrcompositor to (quest1_display_present.c).
-		// 2026-12-05, headset put down: this loop went on at 72 Hz, ~12 IPC round trips a frame to Monado (715 context
-		// switches a second, 5.8 % of a core here and as much in Monado's IPC thread) while 0 frames came through it.
-		// While a stream runs it keeps 72 Hz, as the layer and Monado do then (vrlink and the PC follow this pace).
-		if (access("/tmp/quest1-panels-off", F_OK) == 0) {
+		// With direct scanout (the default) vrcompositor's frames go to Monado through the compat layer, not through
+		// this loop: it only keeps the OpenXR session going. After a second without a frame through it, one frame
+		// every 8 refresh periods; the first frame that comes (no direct path) brings it back to every period.
+		// 2026-12-05: at 72 Hz, ~12 IPC round trips a frame to Monado (715 context switches a second, 5.8 % of a core
+		// here and as much in Monado's IPC thread) for 0 frames through it.
+		if (now - lastThrough > 1.0) {
+			std::this_thread::sleep_for(std::chrono::microseconds(7 * 1000000 / 72));
+		} else if (access("/tmp/quest1-panels-off", F_OK) == 0) {
+			// Panels off (Monado's /tmp/quest1-panels-off: not worn, or standby) and no Steam Link VR stream: the
+			// rate the compat layer then holds vrcompositor to (quest1_display_present.c). While a stream runs it
+			// keeps 72 Hz, as the layer and Monado do then (vrlink and the PC follow that pace).
 			struct stat st;
 			const bool streaming = stat("/tmp/quest1-streaming", &st) == 0 &&
 			                       time(nullptr) - st.st_mtime < 3; // refreshed every second by the layer

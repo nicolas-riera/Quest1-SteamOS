@@ -99,7 +99,7 @@ later: 1.8 % of a core. Checked: no disable/enable in its log; the room view tur
 provider back to a composite per frame set, 39 % of a core while shown). The ready frame is up to 1.5 s old instead of
 0.5 when the room view turns on, for the frame or two before the next one.
 
-## 2026-12-05: idle, the driver's two loops slowed while the headset is not worn
+## 2026-12-05: the driver's two loops slowed: its controller thread while not worn, its frame loop always
 
 With the headset put down (panels off, controllers asleep), `thr.py` over 20 s: the driver's controller thread
 (`quest1 ctrl`, src/steamvr-quest1/controllers.cpp) 7.8 % of a core, and Monado's busiest thread 12.6 %: an IPC
@@ -120,6 +120,15 @@ Put down: `quest1 frames` 5.8 -> 0.9 % and Monado's IPC thread 7.7 -> 2.9 %, vrc
 in Monado's log. With `/tmp/quest1-streaming` touched every second (as the layer does during a stream) the loop went
 back to 72 frames a second (711 slices a second against 106), and down again 3 s after the last touch. Together with
 the controller thread, 22 % of a core less with the headset put down.
+
+Worn it is the same loop for nothing: with direct scanout (the default) vrcompositor's frames reach Monado through the
+compat layer, and the driver logs `0.0 SteamVR frames/s shown` with the panels on and vrcompositor at 71.8 fps. So
+the loop now also takes one frame in 8 after a second without a frame through it; a frame that comes (no direct path)
+brings it back to every period at once. Panels on (IGNORE_PROX, brightness 2), dashboard shown, same boot: the loop
+739 -> 107 slices a second, Monado's IPC thread 7.4 -> 5.4 % of a core, `quest1 frames` 3.7 % -> out of the top list;
+vrcompositor 71.8 fps and Monado 71.8 warped in both, no late commit, the controllers' input focused (xrSyncActions
+0) after the start as before. Stream simulator (45 s, dashboard shown, three runs new and one old): 71.4-71.9 fps in
+all; frames shown a period late 35 / 18 / 105 against 128, packet stalls 145 / 78 / 7 against 82: run-to-run noise.
 
 The other idle costs looked at the same night, left as they are: Meta's trackingservice (~1 core: IOTcam 69 %,
 CtrllrCam 21 % for controllers that are asleep, on CPUs 0-3; it stops in standby, docs/todo.md), vrcompositor's render
