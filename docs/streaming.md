@@ -1285,9 +1285,16 @@ Found on the way: an image acquired without `qs_reserve` (no eye pass rendered i
 and the picture of the image's previous frame: Monado drew them again under and over such frames. Unseen (the frame
 covered them) but 1.6 ms of its GPU a frame with the dashboard closed; such an image now starts with neither.
 
-Open: the keyed path (the PC's chroma key with the room view on) is composited by the same shader's `KEYED` variant and
-was not checked (the simulator's stream has no key); a worn check of the picture with the dashboard open; the A/B
-switch (`nocompose` in `/tmp/quest1-layer`) goes before this leaves its branch.
+The keyed path (the PC's chroma key with the room view on) is composited by the same shader's `KEYED` variant. Run
+2026-12-05 with the simulator's keyed submit flags (its stream holds no key colour, so the picture covers the room;
+what the key leaves out is not checked), the dashboard closed, the room view on, GPU at 710 MHz: 0 frames without a
+picture, vrcompositor 69.4-70.8 fps, its GPU 8.6-9.1 ms a vsync and Monado's 4.5 (GPU 100 % busy). The same case
+before the composite (docs/passthrough.md, 2026-12-04): vrcompositor 12-12.5 ms a frame, 48-60 fps worn. With the
+room view off and keyed flags (which the PC sends only with the room view on), vrcompositor still draws its eye
+passes (7.8-8.2 ms) and drops to 48-65 fps. Open: a worn check of the picture with the dashboard open and of the
+keyed picture over the room; the A/B switch (`nocompose` in `/tmp/quest1-layer`) goes before this leaves its branch.
+Test pitfall: `vrdash hide` no longer closes the dashboard (it reports visible: 1 after); a system button press from
+`/tmp/quest1-ctrl-press` does, but setting the simulated controllers back to disconnected opens it again.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

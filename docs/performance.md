@@ -83,6 +83,18 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
+## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
+
+- **Room view alone** (no stream, panels on, GPU at 710 MHz): GPU 52 % busy, vrcompositor 4.66 ms a vsync, Monado
+  2.55. Nothing to win there first.
+- **Room view under a keyed stream** (simulator, dashboard closed): vrcompositor 8.6-9.1 ms, Monado 4.5, GPU
+  saturated, ~70 fps (was 12-12.5 ms a frame and 48-60 fps worn before the stream was composited by Monado,
+  docs/streaming.md). Still no margin: what is left of vrcompositor's 9 ms is to measure by skipping draws.
+- **SteamVR's UI (vrwebhelper) at ~2.4 ms of GPU a vsync while a stream runs with the dashboard open**: the dashboard
+  opened over a running app focuses its Resume button, whose focus ring blinks (`gamepaduibutton_Blinker`, 1.2 s x
+  20 iterations): a compositor-side CSS animation, 52 overlay frames a second for 24 s (Chromium trace over the
+  debugging port: 168 OnPaint in 3.2 s for 10 main-thread paints). Valve's look and it ends by itself: not a lever.
+
 ## 2026-12-05: Monado's warp mesh, one rotation a vertex
 
 Monado's vsync thread (warp + commit, real time) took ~15 % of a big core with the panels on and the dashboard shown;
