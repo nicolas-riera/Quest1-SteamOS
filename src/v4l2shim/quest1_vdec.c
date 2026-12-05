@@ -730,6 +730,7 @@ static void leave_reconfig(struct q1dec *e);
 static int reqbufs(struct q1dec *e, struct v4l2_requestbuffers *rb);
 static int adopt_dmabuf(struct q1dec *e, uint32_t i, int fd);
 static int stream(struct q1dec *e, unsigned long req, int q);
+static void ev_sync(struct q1dec *e);
 
 static uint64_t now_ns(void)
 {
@@ -782,13 +783,30 @@ static void *ev_loop(void *arg)
 // poll() of the client on the decoder alone. Steam's stream client gives the first frame 30 ms and starts the
 // decoder all over when it has not come; the firmware's reconfiguration at the first packet takes longer than
 // that. So the wait for the first frame goes on, up to a second after the first packet.
+// The driver's events are taken by ev_loop as they come, so the device's POLLPRI can be gone before the client's
+// poll() looks: a client that waits for POLLPRI also waits on our eventfd, readable while a SOURCE_CHANGE waits for
+// it (as an epoll client does), and gets it as POLLPRI. Without it, YouTube's quality changes in Chromium (the VA
+// driver waits with poll) lost the stream's start about 4 times in 10 with SteamVR's load (2026-12-05): the size known
+// here, the client asleep until its timeout, the video stopped.
 int q1dec_poll(struct q1dec *e, struct pollfd *fd, int timeout_ms)
 {
-	int r = q1_sys_poll(fd, 1, timeout_ms);
+	struct pollfd p[2] = {*fd, {.fd = -1, .events = POLLIN}};
+	if (fd->events & POLLPRI) {
+		pthread_mutex_lock(&e->mu);
+		if (e->evfd < 0)
+			e->evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+		ev_sync(e);
+		p[1].fd = e->evfd;
+		pthread_mutex_unlock(&e->mu);
+	}
+	int r = q1_sys_poll(p, 2, timeout_ms);
 	while (r == 0 && timeout_ms >= 0 && (fd->events & POLLIN) && !e->frames && !e->dead && !e->closing &&
 	       e->first_packet_ns && now_ns() - e->first_packet_ns < 1000000000ull)
-		r = q1_sys_poll(fd, 1, 10);
-	return r;
+		r = q1_sys_poll(p, 2, 10);
+	if (r < 0)
+		return r;
+	fd->revents = p[0].revents | (p[1].revents & POLLIN ? POLLPRI : 0);
+	return fd->revents != 0;
 }
 
 void q1dec_closing(struct q1dec *e)
