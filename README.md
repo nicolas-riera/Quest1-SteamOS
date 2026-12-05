@@ -59,7 +59,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Wi-Fi | Yes |
 | Bluetooth | Works; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
 | Desktop mode | KDE Plasma in VR, apps in their own windows, USB drives ([desktop](docs/desktop.md)) |
-| Video decode | Hardware H.264 and HEVC (FFmpeg, VLC) |
+| Video decode | Hardware H.264 and HEVC (FFmpeg, VLC); H.264 in Chromium (YouTube up to 1080p60) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | Spectator | Steam's "share your view" |
 | Access | SSH over USB or Wi-Fi, serial console over USB |
@@ -96,6 +96,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1grid/` | A full-screen calibration grid for the lens distortion |
 | `src/vklayer-steamvr/` | Vulkan layer and shim that make SteamVR run on the Adreno 540 driver (`quest1_compat.c` is one translation unit: it includes its parts, `quest1_<name>_<part>.c`) |
 | `src/v4l2shim/` | The video decoder (venus) for Steam's clients and Steam Link VR (vrlink's frames, poses, controls) |
+| `src/vaapi/`, `src/chromium-hwvideo/` | VA-API on the video decoder, with the GBM and DRI3 that Chromium needs for it on X11; YouTube kept on H.264 |
 | `src/xscreen/`, `src/qcam/`, `src/sbimu/`, `src/sbinput/` | Steam screen in VR, camera capture, IMU and controller tests |
 | `src/q1splash/` | The boot logo (q1logo) and the boot animation player (q1splash), drawn straight on the panels |
 | `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each in a SteamVR overlay of its own, as on the Steam Frame |

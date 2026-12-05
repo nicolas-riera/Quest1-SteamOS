@@ -12,6 +12,8 @@ then the stability; the rest after.
 Changes made and checked on the table, waiting for someone to wear the headset:
 
 - The stream's width slider (fixed 2026-12-02).
+- YouTube 1080p60 in Chromium (2026-12-05; pick 1080p60 in the quality menu): smooth in the dashboard, also while
+  doing something else on the headset.
 
 ## Steam Link VR and streaming (first)
 
@@ -56,8 +58,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   it over a long run (`mjit.py`, vrcompositor's fps, fds and memory).
 - Picture quality, the user's calls: a larger sharp centre (`steamvr/preferredFoveatedAngle`), the PC's sharpening.
 - Steam Link 2D: a gamepad connected to the headset itself, untested.
-- Hardware video decoding system-wide: GStreamer's v4l2 decoders (CAPTURE set up after SOURCE_CHANGE) and Chromium
-  (VA-API only in Arch's build).
+- Hardware video decoding system-wide: GStreamer's v4l2 decoders (CAPTURE set up after SOURCE_CHANGE). Chromium
+  (Flatpak) decodes H.264 on venus since 2026-12-05 (docs/desktop.md, "Chromium: the GPU and hardware video"); left
+  there: VP9 in the VA driver (hidden frames) for YouTube's 4K, and other VA-API clients untried.
 
 ## Tracking and stability
 

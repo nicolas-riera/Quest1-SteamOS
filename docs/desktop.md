@@ -67,7 +67,8 @@ Everything above is the same, except gamescope:
   until SteamVR restarts (the unit's cgroup holds vrdashboard's processes). Left as is (user, 2026-12-05).
 - Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
   desktop and the dashboard then stall (see the Performance section of docs/todo.md).
-- Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris).
+- Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
+  Chromium, which draws through Vulkan ("Chromium: the GPU and hardware video" below).
 - The keyboard types through the X keymap: characters missing from kwin's layout can't be typed.
 - Discover installs Flatpaks system-wide, through flatpak's system helper and polkit. SteamOS's rule allows it to wheel
   members in an active local session; here steamos has no seat session and is not in wheel, so our polkit rule
@@ -134,7 +135,9 @@ dashboard like on the Frame.
   name) are never touched.
 - XDamage marks what changed; the app's windows are composed into a screen-sized canvas (XShm) and uploaded to the
   overlay texture (Vulkan, shared code with q1desktop in src/q1desktop/q1overlay.h), only while the overlay is
-  shown and at most at `Q1A_HZ` (default 60). Main windows fill the screen, dialogs are centred.
+  shown and at most at `Q1A_HZ` (default 72, the panels' rate). Main windows fill the screen, dialogs are centred.
+  Changes that come too soon after an upload wait exactly the time left, not for the next X event (2026-12-05,
+  "Chromium: the GPU and hardware video" below).
 - Laser input goes through XTest: pointing at an overlay raises its app (then the cover again) and gives it the
   focus. Closing the tab sends `WM_DELETE_WINDOW`, then kills the client 5 s later.
 - A closed app's overlay is not destroyed: it is parked (`VROverlayFlags_NoDashboardTab`, empty name, hidden) and
@@ -161,7 +164,7 @@ dashboard like on the Frame.
   which the number is free and the layer's next `memfd_create` takes it. Why vrcompositor keeps that number is not
   found (`vkGetMemoryFdKHR` returns a new fd each time, never one already open). Also seen: the driver closes the fd
   of an import that fails, which the caller then closes again (EBADF).
-- The apps themselves draw with llvmpipe (no GPU in X), so they are slow; SteamVR keeps its frame rate (q1apps runs
+- The apps themselves draw with llvmpipe (no GPU in X), so they are slow (the Flatpak Chromium excepted, below); SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 - Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,
   three times in a row and then SteamVR for good). vrcompositor aborted on "ASSERT: Vulkan transfer ring buffer
@@ -248,6 +251,97 @@ docs/streaming.md "The capture"):
   blits and dispatches do nothing from `CVRStreamThread` while the spectator view is served: Steam at 41 %. User: "the
   perf is better".
 
+
+## Chromium: the GPU and hardware video
+
+2026-12-05. The goal (user): YouTube at 1080p60, smooth, in the Chromium that Steam's "Install Chromium" installs
+(Flathub's `org.chromium.Chromium`, 157), shown in the dashboard through q1apps. People will try it first. Test
+videos: a 1080p60 one (H.264 `avc1.64002A`), and a 4K60 one for later. Holo's own `chromium` package (142) has
+no hardware decoder at all. The Flatpak's Chromium has only VA-API. Drops were read from the page
+(`getVideoPlaybackQuality()`, `requestVideoFrameCallback`) through Chromium's DevTools port, with Steam, SteamVR,
+the tracking and the dashboard running.
+
+| Setup | 1080p60 dropped |
+| --- | --- |
+| As installed: llvmpipe, software decode | 65-69 % |
+| The Adreno for drawing, software decode (VP9/AV1 picked by YouTube) | 34 %; AV1 54 % |
+| The Adreno, H.264 on venus through VA-API, YouTube kept on H.264 | 3-9 %, 3 min soak ~3 % |
+| Same, after the q1apps fixes below, memory not short | 0.8 % over 8 s |
+| Same, with swap active (230 MB available, swap-in up to 84 MB/s) | 8 % |
+
+`device/holo-flatpak-gpu.sh` sets it all up (a `flatpak override --system` per app id, `QUEST1_FLATPAK_GPU_APPS`,
+default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-flags.conf`). The pieces:
+
+- **The Adreno in the sandbox.** The setup is the one `steam-webhelper-gpu` uses for Steam's webhelper
+  (docs/steam-gpu.md): ANGLE on Vulkan, our Vulkan shim in place of the app's `libvulkan.so.1` (vkredirect), and
+  the same ANGLE features and GPU memory flags. The sandbox sees `/opt/hybris`, `/system`, `/vendor` and `/apex`
+  read-only (libhybris loads Android's linker namespaces from them; without `/apex`: "library libc.so not found").
+  It also gets `host-os`, so our libraries are at `/run/host/usr/local`, always the installed ones.
+  `--gpu-launcher` does nothing under zypak, so `LD_PRELOAD` is set for the app. Three things stopped it:
+  - **The property area.** In the app's user namespace `/dev/__properties__` belongs to uid 65534, and bionic
+    refuses a property area that root does not own. Android's Vulkan loader then waited forever for
+    `hwservicemanager.ready` (the GPU process at 100 %, no frame). `src/bionictls/bionicprops.c` serves the
+    `__system_property_*` functions from its own reader of the area, through libhybris's hook callback. It is set
+    up before the shim loads the Vulkan wrapper, which resolves its symbols at `dlopen`. It does nothing where
+    root owns the file.
+  - **The two device extensions ANGLE requires.** Chromium 157's ANGLE refuses a device without
+    `VK_KHR_image_format_list`. Without `VK_EXT_provoking_vertex` it caps itself at ES 2.0, and Chromium wants
+    ES 3.0. The Adreno 540 driver has neither. The shim emulates both (`QUEST1_VKSHIM_EMULATE=1`,
+    `src/vklayer-steamvr/quest1_vkshim.c`): it lists them, takes their structures out of the chains before the driver
+    sees them, and reports `provokingVertexLast`. Pipelines then keep the driver's own provoking vertex, which
+    matters only for flat-shaded values; pages drew right in the checks, nothing finer was tested.
+  - **Our layer's VR paths in a browser.** Two of the layer's vrcompositor and vrlink helpers ran in every process.
+    The NV12 export pool's prewarm allocated ~100 MB in Chromium. The foreign-fd guard `dup3`ed `/dev/null` over
+    fds that Chromium owned, which broke its IPC. Both now run only in their own process
+    (`quest1_modifier_export.c`, `quest1_modifier_extfmt.c`).
+- **H.264 on venus: a VA-API driver** (`src/vaapi/quest1_drv_video.c`, libva's driver `quest1`). VA-API hands the
+  driver parsed parameters (SPS/PPS fields, slice headers). venus is a stateful V4L2 decoder that wants a byte
+  stream. So the driver writes the SPS and PPS back from VA's picture parameters: the PPS id comes from the slice
+  header, scaling lists go from raster to zigzag order, and a VUI with `bitstream_restriction` is added so venus
+  outputs in decode order (`DISPLAY_DELAY_ENABLE`). It prepends them when they change and queues the slices as
+  given, through `libquest1_v4l2.so` like Steam's clients. Decoded frames are matched to surfaces by timestamp and
+  copied once into ION surfaces. Chromium imports those as dma-bufs (`ExportSurfaceHandle`, linear NV12) and draws
+  them without another copy. Checked against FFmpeg's software decoder, frame by frame: Bad Apple (300 frames)
+  and a 1080p60 High-profile clip with B-frames (180 frames) bit-identical. On a third clip the last 2 frames of
+  307 differ, not followed further. Profiles: Constrained Baseline, Main and High; POC type 1 is refused.
+- **What Chromium wants before it uses VA-API on X11** (`src/vaapi/quest1_gbm.c`, `libquest1_gbm.so`, preloaded):
+  - **A render node.** It gets `/dev/null` (`--render-node-override=/dev/null`) and answers `DRM_IOCTL_VERSION` on
+    it. Chromium links libdrm statically, so the `ioctl` is answered rather than `drmGetVersion`.
+  - **DRI3 from the X server**, which Xvfb doesn't have. Only in the GPU process, the preload answers Chromium's
+    `QueryExtension("DRI3")`, `Open` and the modifier queries itself. The GPU process is recognised by its command
+    line, read again in each forked process, because Chromium rewrites it.
+  - **A GBM device.** It allocates linear buffers on ION.
+  - Feature flags: `VaapiVideoDecoder`, `AcceleratedVideoDecoder`, `AcceleratedVideoDecodeLinuxGL`,
+    `AcceleratedVideoDecodeLinuxZeroCopyGL` and `VaapiIgnoreDriverChecks`.
+- **YouTube's codec choice** (`src/chromium-hwvideo`, an extension loaded with `--load-extension`). YouTube takes AV1
+  or VP9 whenever the browser calls them smooth, which Chromium does for its software decoders. On YouTube's pages
+  the extension reports a codec the browser decodes in software as unsupported, so YouTube serves H.264. "In
+  software" means not `powerEfficient` in the browser's own Media Capabilities answer, so a codec that gets a
+  hardware decoder later is offered again. 1080p60 still has to be picked in YouTube's quality menu, since "Auto"
+  chose 720p60 at the dashboard's window size.
+- **q1apps lost a quarter of the frames** (ftrace of both processes). Chromium presented 58-59 frames a second to
+  `:1`, but only 43 reached the overlay. Three causes in q1apps:
+  - Uploads were spaced by at least 1/60 s, and changes that came sooner waited for the next X event. A video frame
+    that came a little under 1/60 s after the last upload therefore waited for the next frame. It now waits exactly
+    the time left (`ppoll`).
+  - Each upload cost ~14 ms: vrclient copies the overlay's image into its own texture at every `SetOverlayTexture`
+    (`vkCmdCopyImage`). Our image was compressed (UBWC), so the blob allocated, zeroed and cache-flushed a 3.7 MB
+    staging buffer each time, ~30 % of q1apps' CPU, the same blob behaviour as the readbacks in
+    `quest1_vkshim.c`. The overlay image is now made `MUTABLE_FORMAT`, which the blob does not compress
+    (`src/q1desktop/q1overlay.h`, for every overlay of ours).
+  - The canvas was cleared under a main window that covers it (a 3.7 MB `memset` a frame).
+
+  With the cap raised to the panels' 72 Hz: 58.45 uploads a second for 58.8 presented, q1apps 56 % -> 34 % of a core.
+  The overlay's picture was checked in a snapshot of the panels.
+- Limits:
+  - **4K60** isn't reachable: YouTube serves 4K only in VP9 and AV1. venus has a VP9 decoder that the VA driver
+    doesn't drive yet (hidden frames), and no AV1 decoder.
+  - **Memory**: with Steam, SteamVR, the dashboard and Chromium (~400 MB) the headset is short of memory, and once
+    it swaps YouTube's page stalls (the 8 % row above). This is the open memory item of docs/todo.md.
+  - Only the Flatpak Chromium has been run this way. The VA-API driver serves any VA-API client, but none other has
+    been tried.
+  - The video passes through two CPU copies on its way to the overlay: the presentation into Xvfb
+    (`quest1_wsi_x11.c`), then q1apps' capture.
 
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 
