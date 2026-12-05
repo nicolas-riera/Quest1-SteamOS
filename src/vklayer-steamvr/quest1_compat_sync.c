@@ -134,7 +134,17 @@ static void *qr_thread(void *arg)
 		}
 		struct qr_slot q = *s;
 		pthread_mutex_unlock(&qr_lock);
-		VkResult r = qr_real(q.device, q.pool, q.first, q.count, q.size, buf, q.stride, q.flags);
+		// Not with the wait bit: the blob then polls with usleep, ~20 times a frame (1539 wake-ups a second of this
+		// real-time thread on vrcompositor's cores, 2026-12-05). The results are wanted at the next frame's read,
+		// ~14 ms later, and the GPU has done the frame 6-12 ms after its submit: a first look after 8 ms, then
+		// every 2 ms, for 200 ms at most.
+		VkResult r = VK_NOT_READY;
+		usleep(8000);
+		for (int i = 0; i < 100 && r == VK_NOT_READY; i++) {
+			if (i)
+				usleep(2000);
+			r = qr_real(q.device, q.pool, q.first, q.count, q.size, buf, q.stride, q.flags & ~VK_QUERY_RESULT_WAIT_BIT);
+		}
 		pthread_mutex_lock(&qr_lock);
 		s->pending = false;
 		if (r == VK_SUCCESS && s->pool == q.pool && s->first == q.first && s->size == q.size) {
