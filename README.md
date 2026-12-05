@@ -34,9 +34,6 @@ stays installed and untouched. Rebooting the headset brings it back.
 > servers and Meta's own Quest 1 update, builds the system image on your PC and flashes the
 > headset. Until then this repository is a development log, not a product.
 
-SteamOS, SteamVR, Steam and Meta's tracking software belong to Valve and Meta. None of them
-are in this repository or in its releases: the installer downloads them on your own machine,
-from Valve's servers and from Meta's last Quest 1 update image.
 
 <img src="/docs/q1boot.webp" width="215" loading="lazy" alt="Quest 1 booting SteamOS">
 
@@ -195,7 +192,8 @@ Quest and Horizon are trademarks of Meta Platforms. Steam, SteamVR, SteamOS and 
 are trademarks of Valve Corporation.
 
 No firmware, library or software from Meta or Valve is included in this repository or in
-its releases.
+its releases: the installer downloads them on your own machine,
+from Valve's servers and from Meta's last Quest 1 update image.
 
 ## Contributors
 
