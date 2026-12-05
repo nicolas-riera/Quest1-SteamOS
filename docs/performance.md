@@ -89,7 +89,12 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
 every 16 ms, and each round polls SteamVR through vrclient's IPC, whose atomics the kernel emulates (2026-11-30
 section). It now waits 100 ms a round while no app is open and no Remote Play session runs (X events still wake it
 at once): 0.4 % of a core. Checked: a window opened on Steam's display (`xmessage`) was shown as its overlay at once
-and the loop went back to 60 rounds a second while it was open.
+and the loop went back to 60 rounds a second while it was open. Later the same night, measured with `schedstat`
+(exact, where the first figures were scheduler ticks): 10 rounds a second still cost 12 ms of CPU a second, 1.1 ms a
+round, nearly all of it in SteamVR's IPC (a `PollNextEvent` round traps ~600 atomics). With no app a round only drains
+SteamVR's events (a quit, the parked overlays') and looks for a Remote Play session once a second, so it now waits
+500 ms: 2.0 ms a second. Checked again: an `xmessage` on Steam's display shown as its overlay 13 ms after it mapped,
+~74 rounds a second while open, ~3 after it closed.
 
 `q1-ptprovider` (the room view's camera frames, src/camtap) took 4.6 % of a big core with the room view off: to keep a
 recent frame ready for when it turns on, it replaced it twice a second, each time with the whole composite (`perf`:
