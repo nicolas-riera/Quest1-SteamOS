@@ -190,3 +190,23 @@ The language list showed boxes for Chinese, Japanese and Korean: `noto-fonts-cjk
 [`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its install
 sequence is the one [`remote_build.py`](remote_build.py) runs (the Python reference, used for the tests in
 WSL), plus the checks and the flash.
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- The installer app (app/, installer/); later a Linux version that builds the image on the PC.
+  - 2026-11-21, first full install by someone else, following AGENTS.md section 5: every build step and the flash
+    went through, SteamOS booted, but `holo-android-blobs` failed (no `/system` mount point), so Monado and SteamVR
+    never started. Fixed with the other things only the development headset had (`/vendor`, Meta's tracking by
+    default, `libxcomposite` in the build deps). A second run got Monado, SteamVR and Steam up; then q1trackd
+    (libm), q1handsd (VrDriver.apk) and Steam offline (`-skipinitialbootstrap`) were fixed: installer/README.md,
+    "To check on the headset". To see on a fresh install: tracking, controllers, the Frame setup connecting the
+    Wi-Fi with no network at first (the factory-image file, 2026-11-29), Steam's login, quest1-vrsession's "HMD not found". (`-skipinitialbootstrap` on the development headset,
+    2026-11-29: Steam starts as before and its background loop still checks Valve's CDN for client updates.)
+  - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json): built and committed
+    locally on 2026-11-29 (tools/publish-prebuilt.sh), to be pushed by the user (`git push --force <remote>
+    prebuilt`); until then the installer's default path fails. Then: a whole install from the defaults.
+- While the headset's install system (the small Linux that builds the image on the headset) is building, the
+  power LED blinks white <-> purple.

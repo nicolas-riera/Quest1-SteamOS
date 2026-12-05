@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""q1-steamui-patch: keeps Steam's web UI off its per-game VR overlay browsers (docs/frame-features.md).
+"""q1-steamui-patch: undoes two side effects of IN_GAMESCOPE in Steam's web UI (docs/frame-features.md).
 
 The Performance tab of the quick menu, in VR, needs the web UI's IN_GAMESCOPE (src/gamescopeid). IN_GAMESCOPE also
 turns on the OverlayStore's "VR on SteamOS" path (sp.js, `get isVROnSteamOS(){return this.m_bVRMode&&IN_GAMESCOPE}`):
@@ -13,20 +13,59 @@ calls through the instance. Shadowing it on the instance with one that always pa
 (the overlay goes through SteamClient.Overlay.GetOverlayBrowserInfo, as without IN_GAMESCOPE), and IN_GAMESCOPE stays
 true for the quick menu. Injected through Steam's CEF remote debugging (127.0.0.1:8080, enabled by the
 .cef-enable-remote-debugging file this unit creates), into SharedJSContext, as Decky Loader does: checked every few
-seconds, re-applied when the context reloads. Steam's files are not changed."""
+seconds, re-applied when the context reloads. Steam's files are not changed.
+
+IN_GAMESCOPE also broke the VR keyboard in Steam's own pages (issue #6, 2026-12-05: keys did nothing in the
+library's search field; the desktop and SteamVR's other overlays were fine). Each key goes through sp.js's
+`I(key)`: when the keyboard dispatches to SteamVR it sends `SteamClient.OpenVR.Keyboard.SendText`, unless
+IN_GAMESCOPE is set and the keyboard is open for one of Steam's own windows; then it is `ControllerKeyboardSendText`,
+which types with XTest into the X window that has the focus, as gamescope gives it to Steam's window on the Frame.
+Here Steam's X display is an Xvfb with no window manager and Steam's VR pages are off-screen browsers: the focus is
+None and the keys are dropped (seen with a test window that took the focus: it got them). The second patch wraps
+`SteamClient.Input.ControllerKeyboardSendText`: while the VR keyboard is open and dispatches to SteamVR (its status
+from `SteamClient.OpenVR.Keyboard.RegisterForStatus`, the same callback Steam's VR store gets), the key goes to
+`OpenVR.Keyboard.SendText`, mapped as `I()` maps it without IN_GAMESCOPE; otherwise to the original."""
 import base64, json, os, socket, struct, sys, time, urllib.request
 
 PORT = 8080
 TARGET = 'SharedJSContext'
 PATCH = r'''(() => {
+  const state = [];
   const o = window.overlayStore;
-  if (!o || typeof o.OnVRModeChanged !== 'function') return 'wait';
-  if (o.__q1NoVROverlays) return 'ok';
-  const orig = Object.getPrototypeOf(o).OnVRModeChanged;
-  o.OnVRModeChanged = function () { return orig.call(this, false); };
-  o.__q1NoVROverlays = true;
-  o.OnVRModeChanged(false);
-  return 'patched';
+  if (!o || typeof o.OnVRModeChanged !== 'function') {
+    state.push('wait');
+  } else if (o.__q1NoVROverlays) {
+    state.push('ok');
+  } else {
+    const orig = Object.getPrototypeOf(o).OnVRModeChanged;
+    o.OnVRModeChanged = function () { return orig.call(this, false); };
+    o.__q1NoVROverlays = true;
+    o.OnVRModeChanged(false);
+    state.push('patched');
+  }
+  const input = window.SteamClient?.Input, kb = window.SteamClient?.OpenVR?.Keyboard;
+  if (!input || typeof input.ControllerKeyboardSendText !== 'function' || typeof kb?.RegisterForStatus !== 'function') {
+    state.push('wait');
+  } else if (input.__q1VRKeyboard) {
+    state.push('ok');
+  } else {
+    const st = { open: false, dispatch: false };
+    kb.RegisterForStatus((bIsOpen, flags, text, appid, bDispatchEventsToSteamVR) => {
+      st.open = !!bIsOpen;
+      st.dispatch = !!bDispatchEventsToSteamVR;
+    });
+    // sp.js: what ControllerKeyboardSendText gets for Enter, Backspace and the arrows, and what SendText gets
+    const vr = { '\x01': '\n', '\x02': '\b', '\x03': '\x1B[D', '\x04': '\x1B[C', '\x05': '\x1B[A', '\x06': '\x1B[B' };
+    const orig = input.ControllerKeyboardSendText;
+    input.ControllerKeyboardSendText = function (key) {
+      if (st.open && st.dispatch && typeof key === 'string' && key !== '')
+        return kb.SendText(vr[key] ?? key);
+      return orig.apply(this, arguments);
+    };
+    input.__q1VRKeyboard = st;
+    state.push('patched');
+  }
+  return state.join(' ');
 })()'''
 
 
@@ -93,10 +132,10 @@ def main():
                 state = evaluate(t['webSocketDebuggerUrl'], PATCH)
         except (OSError, ValueError) as e:
             state = 'no Steam UI' if isinstance(e, (ConnectionError, urllib.error.URLError)) else 'error: %s' % e
-        if state != last and state != 'ok':
+        if state != last and state != 'ok ok':
             print('q1-steamui-patch: %s' % state, flush=True)
         last = state
-        time.sleep(1 if state in ('wait', 'no Steam UI') else 5)
+        time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)
 
 
 if __name__ == '__main__':

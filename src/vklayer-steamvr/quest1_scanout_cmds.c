@@ -43,13 +43,17 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		bool streaming = start && e->runs == 0 && qs_streaming();
 		if (start && e->runs == 0)
 			idx = qs_reserve(&sc);
+		// streaming, the picture composited by Monado (quest1_compose.c): the eyes into the frame's buffers, as in
+		// scene mode, and no distortion pass
+		bool compose = streaming && idx >= 0 && qmc_want(sc);
 		pthread_mutex_lock(&qs_cbst_lock);
 		if (start) {
 			e->in_run = true;
 			e->eye = e->runs == 0 ? qs_first_eye : 1 - qs_first_eye;
 			if (e->runs++ == 0) {
 				e->idx = idx;
-				e->stream = streaming;
+				e->stream = streaming && !compose;
+				e->compose = compose;
 			}
 			// streaming: into vrcompositor's images, for its distortion pass (which then runs into the frame's buffers)
 			e->redirect = e->idx >= 0 && !e->stream;
@@ -93,10 +97,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		pthread_mutex_lock(&qs_cbst_lock);
 		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
 		bool rendered = e && e->in_run && e->redirect, run = e && e->in_run;
+		const bool noeye = e && e->noeye && e->runs == 0;
 		int eye = e ? e->eye : -1, idx = e ? e->idx : -1;
 		unsigned runs = e ? e->runs : 0;
-		if (e)
+		if (e) {
 			e->in_run = false;
+			e->dist_half = h; // (a composited frame's uniforms, at its draws: qmc_capture)
+		}
 		pthread_mutex_unlock(&qs_cbst_lock);
 		if (rendered) {
 			struct qd_swapchain *sc = qs_direct_scs[0];
@@ -113,6 +120,38 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			qs_cbst_get(cb, true)->skipping = true;
 			pthread_mutex_unlock(&qs_cbst_lock);
 			return; // dropped: Monado's warp does the lens from the eye's render
+		}
+		if (noeye && half_img) {
+			// a frame with no eye pass, composited by Monado (quest1_compose.c, qmc_noeye): the picture went into a
+			// stream buffer and Monado reads it alone, this pass is dropped. Its swapchain index is its buffer's.
+			int found = -1;
+			pthread_mutex_lock(&qs_twin_lock);
+			struct qd_swapchain *sc = qs_direct_scs[0];
+			for (uint32_t i = 0; sc && i < sc->count && i < QD_MAX_IMAGES && found < 0; i++)
+				if (sc->half_image[h][i] == half_img)
+					found = (int)i;
+			pthread_mutex_unlock(&qs_twin_lock);
+			// (no picture copied into a stream buffer yet: the last copy is still in vrcompositor's, the pass runs)
+			const bool drop = found >= 0 && qmc_latest() >= 0;
+			pthread_mutex_lock(&qs_cbst_lock);
+			e = qs_cbst_get(cb, false);
+			if (e) {
+				e->idx = drop ? found : e->idx;
+				e->compose = drop;
+				e->noeye = drop;
+				e->skipping = drop;
+			}
+			pthread_mutex_unlock(&qs_cbst_lock);
+			if (drop) {
+				rm_flush(cb);
+				static int logged;
+				if (!logged++)
+					LOG("stream: composited by Monado with no eye pass: the distortion pass dropped (image %d)\n", found);
+				return;
+			}
+			static int logged;
+			if (logged++ < 4)
+				LOG("stream: a frame with no eye pass not composited (image %d, picture %d)\n", found, qmc_latest());
 		}
 		if (half_img && stream_fb && qs_streaming()) { // vrlink's frame: the pass runs, stretched over the buffer
 			rm_flush(cb);
@@ -272,8 +311,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
                                                    uint32_t fin)
 {
 	QS_TRACE_NEXT(PFN_vkCmdDrawIndexed, "vkCmdDrawIndexed")
-	if (qs_skipping(cb))
+	if (qs_skipping(cb)) {
+		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
+	}
 	bool hud = qh_before_draw(cb, n);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
@@ -296,6 +337,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 		LOG("trace: cb %p BindPipeline %s %p\n", (void *)cb, bp == VK_PIPELINE_BIND_POINT_COMPUTE ? "compute" : "graphics",
 		    (void *)p);
 	const VkPipeline bound = p;
+	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && qs_scene_w) {
+		pthread_mutex_lock(&qs_cbst_lock);
+		typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+		if (e)
+			e->pipe = (uint64_t)p;
+		pthread_mutex_unlock(&qs_cbst_lock);
+	}
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
 		p = qd_room_pipeline(p);  // the room view under a keyed stream (quest1_compat_pipelines.c)
 		p = qd_plain_pipeline(p); // the distortion pass without the chroma key while the stream is not keyed

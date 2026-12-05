@@ -1,6 +1,8 @@
 // quest1_modifier_hooks: the entry points of the stream path: barriers, image views, modifier images, layouts.
 // Part of quest1_modifier.c (included by it, in this order: one translation unit).
 
+static void qmc_noeye(VkCommandBuffer cb); // quest1_compose.c
+
 //! vkCmdPipelineBarrier: vrcompositor's barrier on an NV12 image of vrlink's, before it reads the frame: the frame is
 //! copied into the RGBA image it reads instead. Every barrier then goes on to direct scanout's when it is on.
 static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags src, VkPipelineStageFlags dst,
@@ -29,6 +31,8 @@ static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb, VkPipel
 	else
 		((PFN_vkCmdPipelineBarrier)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdPipelineBarrier"))(
 		    cb, src, dst, dep, nm, m, nb, b, ni, im);
+	if (n)
+		qmc_noeye(cb); // (a frame with no eye pass: whether Monado composites it, before the copy goes anywhere)
 	for (int i = 0; i < n; i++)
 		qcp_record(cb, copies[i]);
 }

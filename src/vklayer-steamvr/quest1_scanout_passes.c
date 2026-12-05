@@ -81,6 +81,8 @@ static VkRenderPass qs_rp_load_variant(VkRenderPass rp)
 }
 
 //! Scene mode: the index the next acquire of the direct swapchain returns, -1 if none is free now.
+static void qmc_reserved(int idx); // quest1_compose.c
+
 static int qs_reserve(struct qd_swapchain **out)
 {
 	pthread_mutex_lock(&qs_twin_lock);
@@ -96,11 +98,14 @@ static int qs_reserve(struct qd_swapchain **out)
 		if (!sc->app_owned[i] && !sc->driver_owned[i])
 			r = (int)i;
 	}
-	if (r >= 0 && !sc->reserved1)
+	const bool fresh = r >= 0 && !sc->reserved1;
+	if (fresh)
 		sc->hud_of[r] = 0; // a new frame in it (quest1_hud.c)
 	if (r >= 0)
 		sc->reserved1 = (uint32_t)r + 1;
 	pthread_mutex_unlock(&sc->mutex);
+	if (fresh)
+		qmc_reserved(r); // (and its picture, quest1_compose.c)
 	return r;
 }
 

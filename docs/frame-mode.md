@@ -61,6 +61,40 @@ lists what is left to do).
   GStreamer only sees the plugins the movie needs, with a registry of its own (device/holo-bootsplash.sh):
   scanning all of them opened the venus decoder, whose open waits ~60 s for its firmware, so the 30 s unit was
   killed before the registry was written and no boot showed anything (2026-11-11).
+- The boot logo (2026-12-05, user: the Meta logo stayed until the panels went black, then the animation came; wanted:
+  the Steam Frame logo "exactly where and at the distance the boot animation starts", and no black in between). The
+  first ~2 s of Meta's logo are XBL's, signed, and stay: XBL and ABL are never touched. Then the bootloader's frame
+  stayed on the panels until a hand-made `holo-panel-off.service` blanked them at sysinit (against burn-in), and
+  the panels were black until q1splash, which needs gralloc and PipeWire and starts late. Now
+  `quest1-bootlogo.service` (`src/q1splash/q1logo.c`, no libhybris: an ION buffer) commits the animation's first frame
+  (the Steam Frame logo) at sysinit, drawn exactly as q1splash draws its frames (centred on each lens axis, same
+  pipes), and q1splash starts with that same frame, so the boot goes logo to logo to the animation. The frame is the
+  movie's own, kept by q1splash in `/var/cache/q1splash/first.rgba` (raw RGBA, made on the headset from the user's
+  Steam install: nothing of Valve's is in the repository). q1logo leaves once q1splash has committed
+  (`/run/quest1-splash-lit`); with no frame cached (first boot) or no animation within 90 s it blanks the panels as
+  holo-panel-off did.
+  Same day, worn (user): the logo came late (7.3 s into the kernel, "when the headset showed up on the PC's USB"),
+  and a short black flicker came as the animation started. Now:
+  - q1logo starts from the initramfs right after the root is mounted (`initrd/init`, chrooted into the root, which
+    holds the binary and the frame; the systemd unit is skipped then, `/run/quest1-bootlogo-early`);
+  - the kernel's raid6 and xor speed tests (btrfs) measured for 2.7 s and 0.45 s before init; they measure for
+    2 jiffies now (`kernel/boot-bench-short.patch`; the same algorithms win: neonx4, 32regs). Init starts at 3.05 s
+    instead of 5.54, and the logo is on at 3.5 s instead of 7.3. What is left before init is mostly the charger's
+    probe (QPNP SMB2, 1.4 s);
+  - the flicker: q1splash's first commit has the same layers as q1logo's, so MDSS skips their validation, and only
+    validation gives a pipe to the committing client: the pipes stayed q1logo's, and q1logo's close released them
+    under q1splash, a commit with no layers (traced: `mdp_commit` at the minimum bandwidth right after the handover).
+    `kernel/mdss-pipe-owner.patch` gives such pipes to the client that commits them; traced again: no commit
+    without layers at the handover.
+- Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
+  "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
+  power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
+  headset is taken off (`MDP_DARK_HOLD_NS`, a plain black fill on both pipes; black lights no pixel of these OLED
+  panels) and powers them down after that, or at once in standby; put back on within those 5 minutes, they light
+  with the next commit. The old picture was the newest frame Monado had, made while not worn (vrcompositor at 2
+  frames a second): now, at put-on, Monado removes `/tmp/quest1-panels-off` at once (the layer goes back to every
+  frame within 50 ms) and lights the panels with the first frame made after the put-on, or after 250 ms
+  (`MDP_PUTON_WAIT_NS`). Checked: the black fill accepted ("panels dark" in Monado's log); user, worn: both fixed.
 - Restart from Steam: retest. If it works, drop the sshd `pam_systemd` workaround in
   `device/holo-perf.sh`.
 
@@ -100,3 +134,57 @@ the default must be the current resolution, not changeable. Custom came from our
 
 Measured after a SteamVR restart: the settings file holds those values, and vrcompositor's scene is still 1500x1664
 (the size it had with Custom 100 %).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
+  and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.
+
+- VR keyboard in Steam's own pages (issue #6, fixed 2026-12-05 in q1-steamui-patch, docs/frame-features.md):
+  to check worn: type in the library's search field and in another Steam text field; then answer the issue.
+- Steam's first-run setup of the Frame (installer/README.md, third run): runs on the development headset with the
+  factory-image file; to see on a fresh install: Steam's own update during the setup, the reboot (a flashed install
+  restarts into SteamOS), then the login. (The Wi-Fi password: in Steam's Internet settings, Connect on a protected
+  network opens "Enter password for ..." with the field focused and SteamVR's keyboard shown, 2026-11-29.)
+- Frame mode (docs/frame-mode.md, 2026-11-16: device type 5001): the user to check that the library shows the Frame's
+  compatibility ratings and that nothing else in Steam broke (its settings' System and update pages, the startup
+  movie).
+
+## Power
+
+- The sleep animation shows inside the dashboard panel instead of full screen.
+- Real sleep (suspend to RAM, `/etc/quest1-sleep` deep, opt-in): on resume Meta's tracking is lost, no sound,
+  the proximity sensor wakes the headset while worn, the fan and power LED stay on.
+- Restart from Steam: with the OS started by `fastboot boot` it restarts into Android; test it once the OS is
+  flashed (user), then drop the sshd `pam_systemd` workaround in `device/holo-perf.sh` if it works.
+- Shut down from Steam (user, 2026-11-21): the headset "crashed" instead of powering off (the user then held power,
+  it came back in Android). The memory log on `/userdata` stops in the middle of the shutdown with nothing wrong in
+  it. To check: whether the kernel's power-off takes the modem down (Linux cannot stop it, and a stop hangs the SoC,
+  docs: `device/holo-android-modem.sh`), which would leave a hang then the watchdog's reboot into Android.
+  2026-11-29: the reboot path is clean. Captured to the PC to its very end (a /dev/kmsg reader spared by
+  systemd-shutdown through an argv[0] starting with "@", writing each line to the USB serial console, COM6 on the PC):
+  logind Reboot as Steam calls it, units stopped, SIGTERM/SIGKILL, unmounts, loops, then the restart; Android was up
+  29 s after the call. A power-off differs only in the kernel's last call. Most likely explanation: the headset was
+  on USB, and a Qualcomm device powered off with a charger starts again in charger mode (`androidboot.mode=charger`);
+  booted with `fastboot boot`, that is Android's boot image, screen off: it looks like a crash, and holding power
+  starts Android. To check with the user there (it stays off or in charger mode): Steam's shut down unplugged (should
+  power off), then plugged (charger mode); see "Charging while off".
+- Charging while off (user, 2026-11-16): plugged in while off, the headset boots into a charging-only mode (the
+  bootloader starts the boot image in charger mode: `androidboot.mode=charger` on the command line, Meta's OS then
+  shows its battery screen and charges). Once SteamOS is flashed, that boot would start the whole of SteamOS. The
+  initramfs has to see charger mode and do what Meta's OS does instead, ideally with Meta's own charger from the
+  stock image (its charger binary / healthd, screen off or the battery animation, power button to boot), rather than
+  our own.
+
+## Steam Frame features
+
+- Steam's quick menu (docs/frame-features.md): the Performance tab and the time zone setting show (user, 2026-11-17).
+  Left: check worn the manual GPU clock and the performance overlay's levels (`q1-perfhud`); a frame rate limiter
+  (needs gamescope's atoms outside VR; in VR the Playtime profile, not set).
+- Our own tab in Steam's quick menu for headset-specific settings (docs/steam-quick-menu.md, researched 2026-12-02,
+  not prototyped): probe the QAM component through CDP on SharedJSContext (this Steam builds the tab list inside a plain
+  function, not in the memo Decky patches), then a throwaway tab, then the injector service `q1qamd` + local HTTP
+  service, and a `device/` script that creates `.cef-enable-remote-debugging` (today only a test leftover).

@@ -501,7 +501,8 @@ static int do_serve(double hz)
 			room.have_world = 1;
 		}
 	}
-	int room_state = 0, tracking = 0, last_target = -1;
+	int room_state = 0, tracking = 0, last_target = -1, unworn = 0;
+	int64_t last_worn = 0;
 	fprintf(stderr, "q1trackd: room: %d reference anchors\n", room.nref);
 	float ipd = 0;
 	while (!stop) {
@@ -604,7 +605,17 @@ static int do_serve(double hz)
 			valid = n = 0;
 		}
 		send_haptics(m, t);
-		next += (int64_t)(1e9 / hz);
+		/* Not worn (Monado keeps /tmp/quest1-unworn while the proximity sensor is uncovered; never with
+		 * QUEST1_IGNORE_PROX): 50 updates a second. Nobody sees a frame then, and each update cost ~90 us of this
+		 * thread and ~70 us of Monado's reader (2026-12-05: 4.4 % and 3.7 % of a core at 500 a second). The flag is
+		 * looked at every 20 ms, so a put-on is back at the full rate within one slow period. room_track's jump
+		 * test still holds 20 ms apart: 5 cm or 4 degrees off the motion's own course in 20 ms would take ~250 m/s2
+		 * or ~350 rad/s2. */
+		if (t - last_worn >= 20000000LL) {
+			last_worn = t;
+			unworn = access("/tmp/quest1-unworn", F_OK) == 0;
+		}
+		next += (int64_t)(1e9 / (unworn ? 50 : hz));
 		if (next < t)
 			next = t;
 		sleep_until(next);

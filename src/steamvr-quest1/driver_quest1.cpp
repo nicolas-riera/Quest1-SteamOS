@@ -1431,7 +1431,7 @@ void XrBackend::FrameThread()
 	proj.views = pv;
 	bool haveLayer = false;
 	uint64_t shown = 0, poseMisses = 0, totalMissLogs = 0;
-	double statsSince = MonotonicSeconds();
+	double statsSince = MonotonicSeconds(), lastThrough = statsSince;
 
 	while (running) {
 		XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
@@ -1493,6 +1493,8 @@ void XrBackend::FrameThread()
 		}
 		if (importDisplay)
 			ImportDisplay();
+		if (handle || displayIndex >= 0)
+			lastThrough = wake;
 
 		Backbuffer *bb = nullptr;
 		uint32_t srcW = eyeWidth * 2, srcH = eyeHeight;
@@ -1568,6 +1570,23 @@ void XrBackend::FrameThread()
 		pxrEndFrame(session, &fei);
 
 		double now = MonotonicSeconds();
+		// With direct scanout (the default) vrcompositor's frames go to Monado through the compat layer, not through
+		// this loop: it only keeps the OpenXR session going. After a second without a frame through it, one frame
+		// every 8 refresh periods; the first frame that comes (no direct path) brings it back to every period.
+		// 2026-12-05: at 72 Hz, ~12 IPC round trips a frame to Monado (715 context switches a second, 5.8 % of a core
+		// here and as much in Monado's IPC thread) for 0 frames through it.
+		if (now - lastThrough > 1.0) {
+			std::this_thread::sleep_for(std::chrono::microseconds(7 * 1000000 / 72));
+		} else if (access("/tmp/quest1-panels-off", F_OK) == 0) {
+			// Panels off (Monado's /tmp/quest1-panels-off: not worn, or standby) and no Steam Link VR stream: the
+			// rate the compat layer then holds vrcompositor to (quest1_display_present.c). While a stream runs it
+			// keeps 72 Hz, as the layer and Monado do then (vrlink and the PC follow that pace).
+			struct stat st;
+			const bool streaming = stat("/tmp/quest1-streaming", &st) == 0 &&
+			                       time(nullptr) - st.st_mtime < 3; // refreshed every second by the layer
+			if (!streaming)
+				std::this_thread::sleep_for(std::chrono::microseconds(7 * 1000000 / 72));
+		}
 		if (now - statsSince > 5.0) {
 			Log("quest1: %.1f SteamVR frames/s shown, %llu without their render pose\n", shown / (now - statsSince),
 			    (unsigned long long)poseMisses);
@@ -1705,6 +1724,10 @@ public:
 			pthread_setname_np(pthread_self(), "quest1 poses");
 			// while vrcompositor presents, poses are published by PublishFramePose only; before
 			// that (start-up, virtual display) at 250 Hz. vrlink's pose: at 250 Hz while it reads it.
+			// With the panels off and no stream, the layer holds vrcompositor to 2 frames a second, and the gaps
+			// between them get ~10 poses a second, as SteamVR had at the 9 frames a second before (2026-12-05: at
+			// 250 a second, each an IPC round to Monado, this thread and Monado's IPC thread took 6 % of a core).
+			bool idle = false;
 			for (unsigned tick = 0; poseThreadRunning; tick++) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(4));
 				if (tick % 128 == 0)
@@ -1721,8 +1744,13 @@ public:
 						Log("quest1: proximity: %s\n", worn ? "worn" : "not worn");
 					}
 				}
+				if (tick % 32 == 8) {
+					struct stat st;
+					idle = access("/tmp/quest1-panels-off", F_OK) == 0 &&
+					       !(stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3);
+				}
 				WriteHmdPose();
-				if (MonotonicSeconds() - xr.lastPresent < 0.2)
+				if (MonotonicSeconds() - xr.lastPresent < 0.2 || (idle && tick % 25 != 0))
 					continue;
 				XrPosef unused;
 				DriverPose_t p;

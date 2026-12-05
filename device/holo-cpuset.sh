@@ -31,6 +31,17 @@
 # from ~8,300 to 1,500-4,800 packets per 0.5 s, and ksoftirqd/0 waited +780 ms (2026-11-30). With the Wi-Fi's
 # interrupts on CPU 7: the same spinner, 7,900-8,700, no missing picture. IRQS: name prefix -> CPU, applied at each
 # pass (the Wi-Fi's are registered only when the modem's firmware is up, after `setup`).
+#
+# Steam's webhelpers on CPU 7 too: Valve's steamwebhelper.sh runs them under `taskset 0x7c` (CPUs 2-6), which `rest`
+# cuts to 4-6, so Steam's UI got three big cores, shared with vrcompositor's real-time render thread, while CPU 7 had
+# room. A navigation in Steam's VR window (home -> library and back) costs its renderer's main thread 1.5-2.2 s of CPU;
+# panels on, it also waited 0.5-1 s for a CPU (schedstat, 2026-12-05). All of Steam's webhelper threads on 4-7, A/B
+# interleaved, 8 clicks each, panels on: the renderer's main thread ran 1.96 s instead of 2.09 and waited 0.50 s
+# instead of 0.67 a click (-0.3 s, -11 %), Steam's GPU process waited less too (nice -10 on top of 4-7 gave little
+# more: not kept). Each pass widens the webhelpers' threads that still have exactly 4-6 (their zygotes too, so new
+# renderers are born with 4-7).
+# ksoftirqd/7, which takes over the Wi-Fi's receive work when it runs long (interrupts above), goes to nice -10 so
+# Steam's threads (nice -1) on CPU 7 do not delay it.
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -44,6 +55,10 @@ SETS = {"tracking": "0-3", "rest": "4-7"}
 REST_UNITS = ("android-q1trackd.service", "android-q1anchord.service", "android-q1anchord-restore.service")
 # interrupts kept off the tracking CPUs (see holo-cpuset.sh): name prefix in /proc/interrupts -> CPU
 IRQS = {"WLAN_CE_": "7"}
+# Steam's webhelpers: the CPUs Valve's taskset leaves them in `rest` -> the CPUs they get (see holo-cpuset.sh)
+WIDEN = ("steamwebhelper", {4, 5, 6}, {4, 5, 6, 7})
+# the softirq thread of the Wi-Fi's CPU and its nice value (see holo-cpuset.sh)
+SOFTIRQ = ("ksoftirqd/7", -10)
 
 
 def mount():
@@ -128,9 +143,43 @@ def irqs():
             pass
 
 
+def comm(pid):
+    try:
+        return open("/proc/%s/comm" % pid).read().strip()
+    except OSError:
+        return None
+
+
+def widen():
+    name, old, new = WIDEN
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        c = comm(pid)
+        if c == SOFTIRQ[0]:
+            try:
+                if os.getpriority(os.PRIO_PROCESS, int(pid)) != SOFTIRQ[1]:
+                    os.setpriority(os.PRIO_PROCESS, int(pid), SOFTIRQ[1])
+            except OSError:
+                pass
+        if c != name:
+            continue
+        try:
+            tids = os.listdir("/proc/%s/task" % pid)
+        except OSError:
+            continue
+        for t in tids:
+            try:
+                if os.sched_getaffinity(int(t)) == old:
+                    os.sched_setaffinity(int(t), new)
+            except OSError:
+                pass  # exited meanwhile
+
+
 def run(full, passes):
     mount()
     irqs()
+    widen()
     total = 0
     for _ in range(passes):
         n = 0

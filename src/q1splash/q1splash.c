@@ -12,6 +12,9 @@
 // Monado creates /run/quest1-splash-off and q1splash powers the panels down; when the file goes, it lights them
 // again with the last frame. If nobody has taken them after Q1SPLASH_HOLD_S seconds (60), or on SIGTERM,
 // q1splash blanks and powers the panels down itself.
+// Before the decoder's first frame it shows the movie's first frame kept from the last boot (/var/cache/q1splash/
+// first.rgba, written here), which q1logo (q1logo.c) has shown since early in the boot: no black in between. Its
+// first commit creates /run/quest1-splash-lit, and q1logo lets go of the panels (2026-12-05).
 // Build (in Holo; msm_mdp_ext.h from the kernel uapi, as for src/q1black):
 //   gcc -O2 -Wall -o q1splash q1splash.c -Iinc -I/opt/hybris/include -L/opt/hybris/lib
 //       -Wl,-rpath,/opt/hybris/lib -lhybris-common
@@ -238,6 +241,44 @@ static size_t read_full(int fd, uint8_t *p, size_t n)
 	return got;
 }
 
+// The movie's first frame (raw RGBA), for q1logo (src/q1splash/q1logo.c) early in the next boot and for this before
+// the decoder's first frame. Made from the movie on the headset: nothing of Valve's is shipped.
+#define CACHE_FILE "/var/cache/q1splash/first.rgba"
+//! Made once q1splash has committed on the panels (q1logo then lets go of them).
+#define LIT_FILE "/run/quest1-splash-lit"
+
+static bool read_cache(uint8_t *buf, size_t size)
+{
+	int fd = open(CACHE_FILE, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	bool ok = read_full(fd, buf, size) == size;
+	char extra;
+	ok = ok && read(fd, &extra, 1) == 0; // exactly one frame of this size
+	close(fd);
+	return ok;
+}
+
+static void write_cache(const uint8_t *buf, size_t size)
+{
+	int fd = open(CACHE_FILE ".tmp", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return;
+	bool ok = write(fd, buf, size) == (ssize_t)size && fsync(fd) == 0;
+	close(fd);
+	if (ok && rename(CACHE_FILE ".tmp", CACHE_FILE) == 0)
+		printf("q1splash: first frame kept for the next boot's logo\n");
+	else
+		unlink(CACHE_FILE ".tmp");
+}
+
+static void mark_lit(void)
+{
+	int fd = open(LIT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+}
+
 int main(int argc, char **argv)
 {
 	int w = argc > 1 ? atoi(argv[1]) : 450, h = argc > 2 ? atoi(argv[2]) : 450;
@@ -280,11 +321,20 @@ int main(int argc, char **argv)
 	if (ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK) < 0)
 		perror("q1splash: FBIOBLANK unblank");
 	int frames = 0, fails = 0, cur = 0;
-	if (commit(fb, &bufs[1]) < 0) // black, while the decoder starts
-		fails++;
 	const size_t size = (size_t)w * h * 4;
-	uint8_t *frame = malloc(size);
+	uint8_t *frame = malloc(size), *cached = malloc(size);
+	// While the decoder starts: the movie's first frame kept from the last boot (CACHE_FILE), which q1logo has shown
+	// since early in the boot: logo to logo, no black between (2026-12-05). Black when there is none yet.
+	bool have_cache = cached && read_cache(cached, size);
+	if (have_cache)
+		draw(&bufs[1], cached, w, h);
+	if (commit(fb, &bufs[1]) < 0)
+		fails++;
+	else
+		mark_lit(); // the pipes are ours now: q1logo may go
 	while (frame && !stop && fails < 5 && read_full(0, frame, size) == size) {
+		if (frames == 0 && (!have_cache || memcmp(frame, cached, size) != 0))
+			write_cache(frame, size); // for q1logo and this, at the next boot
 		if (draw(&bufs[cur], frame, w, h) < 0 || commit(fb, &bufs[cur]) < 0) {
 			fails++;
 			continue;
@@ -292,6 +342,7 @@ int main(int argc, char **argv)
 		frames++;
 		cur ^= 1;
 	}
+	free(cached);
 	printf("q1splash: %d frames shown, %d failed commits\n", frames, fails);
 	int lock_fd = -1;
 	bool lit = true;

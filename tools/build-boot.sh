@@ -4,7 +4,8 @@
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch
-#     + kernel/ion-pool-cap.patch, config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch
+#     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
@@ -68,6 +69,11 @@ kernel() {
 	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
 	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
 	git -C kernel apply "$P/kernel/ion-pool-cap.patch"
+	# MDSS: a commit that skips validation (layers as validated before) takes its pipes over from the client that
+	# validated them, so that client's close no longer leaves a frame with no layers (black)
+	git -C kernel apply "$P/kernel/mdss-pipe-owner.patch"
+	# raid6 and xor speed tests at boot (for btrfs): shorter, 3 s less before the boot logo
+	git -C kernel apply "$P/kernel/boot-bench-short.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile

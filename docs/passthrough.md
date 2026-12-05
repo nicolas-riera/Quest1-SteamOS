@@ -618,6 +618,24 @@ stopped presenting) and driver_quest1 reports it as the HMD's `/proximity` boole
 on the desk, panels forced on (sensor ignored = worn): 100 s still, no disconnection, the room view's "shown" mark at
 most 0.3 s old (before: dropped every 10-30 s). With the sensor back and nobody wearing it, SteamVR gets "not worn".
 
+## Turning on: an old frame, then black (2026-12-05)
+
+User, worn: when the passthrough turned on it showed an old picture, then black (longer since the night before), then
+the room; sometimes, while on, a sudden black and a fade back. While the room view is hidden, q1-ptprovider keeps one
+frame ready and replaces it every 1.5 s (0.5 s until that night, docs/performance.md). vrcompositor takes that frame at
+once, but the provider only noticed it was taken at its next write, up to 1.5 s later: meanwhile vrcompositor had
+nothing newer and dropped the old frame (black), and the depth, computed only once the room view is marked shown,
+started that late too. The same while on after a pause of the camera frames over 1 s (frames dropped for want of a
+capture pose while the tracking stalls): back to the idle cadence, a cut and a fade. The provider now checks the ready
+record's state at every round (30 a second) and goes to every frame set as soon as it is taken. Recorded at 20 Hz
+during an activation worn: fresh frames (under 0.1 s old) taken within 100 ms. User: "almost no black any more".
+
+The same test found a second fault: the provider wrote generation 1 in its block at every start, and vrcompositor
+imports a set's images once, starting over only when the generation changes. A provider restarted while SteamVR ran
+had its frames shown through the previous one's images: the room view froze on that one's last frame (here, a view
+of the table where the headset lay). Each start now takes the next generation. Checked: restarted with SteamVR up
+(generation 1 -> 2), the user saw a live room view.
+
 ## The GPU cost under a keyed stream (2026-12-04)
 
 User, worn: with passthrough on during a Steam Link VR stream, the PC's overlays trembled and black flashes came back;
@@ -647,6 +665,10 @@ Also measured that day, not levers (no image change allowed, user: the experienc
   past the eye's tangent extent, l -1.28 r 0.90 u 1.07 d -1.33), so no area of the eye passes can be left out.
 - Comparing totals: the gpuexcl "ms a vsync" figure is per 1/72 s; when the frame rate drops, a frame's own GPU time is
   that times 72 / fps (55-65 fps at 12-12.5 ms a vsync is ~14-15 ms a frame, over the 13.9 ms budget).
+
+2026-12-05: with a real stream (the PC's key in its picture) the room view cost Monado's warp 7 ms a frame, not
+vrcompositor's passes: its `KEYED` composite took the key per colour channel. Fixed in the shader (docs/streaming.md,
+"The keyed picture's cost, with a real stream"): vrcompositor 46-52 -> 69-72 fps with the room view on during a stream.
 
 ## The camera test (2026-11-17)
 
@@ -711,3 +733,36 @@ lists what is left to do).
 
 2026-11-12 (user): the cameras show as SteamVR's camera; double click toggles passthrough. SteamVR's camera test
 still does not work (docs/todo.md).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): much better since
+  2026-12-01 (user; object edges left, Passthrough below), and it costs CPU while the roomview shows (~25 % of a core; no longer when hidden,
+  2026-11-20); Meta's route (disparity from the Venus encoder's motion vectors) next.
+
+- The headset lags when passthrough turns on for the first time (user, 2026-12-01). The compile stall behind it is
+  gone (2026-12-01, docs/passthrough.md "First activation: the pipeline cache"): check it worn with the dashboard's
+  button, after a SteamVR start (the first start after installing the layer fills the cache).
+
+- Turning the room view on (2026-11-17, with the layer's pipeline memo: no freeze any more): a first fade, then a
+  black flash and a second fade, then fine (user). Find what restarts it (vrcompositor's roomview log, q1-ptprovider).
+- Passthrough sometimes goes black and comes back with its fade-in, as if turned off and on at once (user,
+  2026-11-10, with desktop mode and a stream open: the CPU was saturated). q1-ptprovider logged no disable and
+  vrcompositor no roomview restart then: catch it with `PT_DUMP=1` (record states once a second) while it happens.
+- Depth artifacts left at object edges (user, worn, 2026-12-01, after the confirmed measurements): the grid is
+  64 x 48 (~2.2 degrees a cell) and the mesh 3.75 degrees, so an edge is a ramp a few degrees wide; a finer mesh
+  showed more noise. Edges need their own handling (snap the mesh across a depth step instead of blending it).
+- The top cameras' part of each eye's picture is still mapped at 3 m (near objects up there a few degrees off,
+  doubled in the bottom/top blend band): the nose side's lattice through the depth would fix it.
+- q1-ptprovider takes 32-33 % of a core while passthrough shows (2026-12-01, with the nose side; 20-21 % before):
+  the composite is ~2 ms an eye a camera frame plus ~1.5 ms for the nose side.
+- The camera test in SteamVR's camera settings works (the four cameras, docs/passthrough.md "The camera test") but
+  the whole dashboard panel lags while it runs (user, 2026-11-17), with no CPU saturation: the dashboard redraws the
+  panel for each test picture (ten a second); find what makes that redraw slow here.
+- Camera power-up race at some boots (trackingservice "Timeout: (power: SLEEP) => (power: STANDBY)", 3DoF
+  only), and udev helpers hanging ~3 min at the same boots (2026-11-08: `libinput-device-group` on event0 and
+  `scsi_id` on sdd/sde, killed after 2 min 59 s): q1-hangwatch starts at sysinit now and logs D-state threads with
+  their kernel stacks to the kernel log (pstore); read it at the next such boot.

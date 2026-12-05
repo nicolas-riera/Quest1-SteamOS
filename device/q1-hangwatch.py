@@ -10,7 +10,7 @@ why. Every 5 s this reads /proc and writes to /dev/kmsg only when something is w
   - a real-time thread that used more than 80 % of a CPU over the last interval (a spinning RT thread starves the
     per-CPU kworkers of its CPU, and anything waiting for them hangs);
   - a heartbeat once a minute: load, available memory, swap in/out pages a second.
-It runs SCHED_FIFO 1 (above every normal thread, below the display, tracking and audio threads: a scan takes ~50 ms)
+It runs SCHED_FIFO 1 (above every normal thread, below the display, tracking and audio threads: a scan takes 30-60 ms)
 with its memory locked, so it still runs when normal threads starve it or the disk stalls; it costs
 ~1 % of a CPU.
 """
@@ -71,26 +71,41 @@ def read_stack(path):
 
 
 def threads():
+    """The threads the checks look at: user threads in D, and real-time threads. A scan reads ~1070 stat files; kept
+    as bytes, and only those threads parsed further (2026-12-05): 15.3 -> 11.7 ms of CPU a second with the headset idle
+    (schedstat, 60 s each, same boot; 50 -> 28-31 ms a scan in a loop on a busy big core), time this
+    real-time thread takes from everything else at once every INTERVAL."""
     out = {}
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
+        base = "/proc/" + pid + "/task/"
         try:
-            tids = os.listdir("/proc/%s/task" % pid)
+            tids = os.listdir(base)
         except OSError:
             continue
         for tid in tids:
-            s = read("/proc/%s/task/%s/stat" % (pid, tid))
-            r = s.rfind(")")
+            try:
+                fd = os.open(base + tid + "/stat", os.O_RDONLY)
+                try:
+                    s = os.read(fd, 1024)
+                finally:
+                    os.close(fd)
+            except OSError:
+                continue
+            r = s.rfind(b")")
             if r < 0:
                 continue
-            comm = s[s.find("(") + 1:r]
             f = s[r + 2:].split()
             # f[0] = state (field 3); flags 9, utime 14, stime 15, processor 39, rt_priority 40, policy 41.
             # Kernel threads (PF_KTHREAD) are left out of the D check: many idle in uninterruptible sleep.
-            kthread = bool(int(f[6]) & 0x00200000)
-            out[int(tid)] = (comm, "S" if kthread and f[0] == "D" else f[0], int(f[11]) + int(f[12]), int(f[36]),
-                             int(f[37]), int(f[38]), int(pid))
+            state, rt = f[0], f[38] in (b"1", b"2")
+            if state == b"D" and int(f[6]) & 0x00200000:
+                state = b"S"
+            if state != b"D" and not rt:
+                continue
+            out[int(tid)] = (s[s.find(b"(") + 1:r].decode(errors="replace"), state.decode(), int(f[11]) + int(f[12]),
+                             int(f[36]), int(f[37]), int(f[38]), int(pid))
     return out
 
 

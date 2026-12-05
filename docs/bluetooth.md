@@ -100,3 +100,19 @@ lists what is left to do).
   cuts the chip's power (bt_power rfkill) under the attached hci0: check what Plasma's toggle does; a faster
   patch download (~11 s).
 - USB OTG (low priority): keyboards, storage and other USB devices on the headset's port.
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+## Hardware
+
+- Heat after hours of use: read the thermal zones after a long session (stream, games) and check whether the
+  kernel's thermal mitigation throttles the CPU/GPU meanwhile (the fan and the CPU clocks follow the temperature now,
+  docs/performance.md).
+- Bluetooth works (user, 2026-11-12): more tests and polish: keyboard/mouse, audio (A2DP), Steam's and Plasma's
+  Bluetooth settings, what Plasma's toggle does to the chip's power, a faster patch download (~11 s), the UART's
+  power cost (in-band sleep).
+- Power LED colour controlled by the user (low priority).
+- USB OTG: keyboards, storage and other devices on the headset's port (low priority).

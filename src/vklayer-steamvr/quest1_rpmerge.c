@@ -127,20 +127,44 @@ static void rm_note_buffer(VkBuffer b, const VkBufferCreateInfo *ci)
 	pthread_mutex_unlock(&rm_lock);
 }
 
+// A bit per byte of the buffer (valid: the layer's shadow holds what the buffer holds), handled a whole byte (8 bytes
+// of the buffer) at a time between the range's ends: bit by bit, these two loops were the hottest code of the layer
+// on vrcompositor's render thread (2026-12-04 night, perf: rm_redirect 3.4 % of its samples, dashboard shown). A/B
+// 2026-12-05 (panels on, dashboard shown, 3 x 8 s each): rm_redirect 0.9-1.5 -> 0.3-0.4 %, the layer 8.0-8.7 ->
+// 5.8-6.0 % of the thread's samples; the same merges (7.2k passes in 5 s, no split).
 static void rm_buf_mark(struct rm_buf *r, VkDeviceSize off, VkDeviceSize size, bool valid)
 {
-	for (VkDeviceSize i = off; i < off + size && i < r->size; i++)
-		if (valid)
-			r->valid[i / 8] |= (uint8_t)(1u << (i % 8));
-		else
-			r->valid[i / 8] &= (uint8_t)~(1u << (i % 8));
+	VkDeviceSize i = off, end = off + size < r->size ? off + size : r->size;
+	for (; i < end && (i % 8); i++)
+		r->valid[i / 8] = valid ? (uint8_t)(r->valid[i / 8] | 1u << (i % 8)) : (uint8_t)(r->valid[i / 8] & ~(1u << (i % 8)));
+	if (end - i >= 8 && i < end) {
+		const VkDeviceSize n = (end - i) / 8;
+		memset(r->valid + i / 8, valid ? 0xff : 0, (size_t)n);
+		i += n * 8;
+	}
+	for (; i < end; i++)
+		r->valid[i / 8] = valid ? (uint8_t)(r->valid[i / 8] | 1u << (i % 8)) : (uint8_t)(r->valid[i / 8] & ~(1u << (i % 8)));
 }
 
 static bool rm_buf_valid(const struct rm_buf *r, VkDeviceSize off, VkDeviceSize size)
 {
 	if (off + size > r->size)
 		return false;
-	for (VkDeviceSize i = off; i < off + size; i++)
+	VkDeviceSize i = off;
+	const VkDeviceSize end = off + size;
+	for (; i < end && (i % 8); i++)
+		if (!(r->valid[i / 8] & (1u << (i % 8))))
+			return false;
+	for (; end - i >= 64; i += 64) { // 8 bytes of bits at a time
+		uint64_t w;
+		memcpy(&w, r->valid + i / 8, 8);
+		if (w != ~0ull)
+			return false;
+	}
+	for (; end - i >= 8; i += 8)
+		if (r->valid[i / 8] != 0xff)
+			return false;
+	for (; i < end; i++)
 		if (!(r->valid[i / 8] & (1u << (i % 8))))
 			return false;
 	return true;

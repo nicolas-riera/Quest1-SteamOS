@@ -109,6 +109,8 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 		memcpy(m.pose, sc->pose[frame % 64].q, sizeof(m.pose));
 		m.time_ns = sc->pose[frame % 64].time_ns;
 	}
+	// Steam Link VR's picture composited by Monado (quest1_compose.c): its buffers go first, once
+	qmc_frame_locked(sc, idx, &m.stream);
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once
 	if (sc->hud_of[idx] && qh_send_locked(sc, sc->mon_sock)) {
 		m.hud = sc->hud_of[idx];
@@ -140,9 +142,13 @@ static void qs_mon_read(struct qd_swapchain *sc)
 	for (;;) {
 		ssize_t n = recv(sc->mon_sock, &m, sizeof(m), MSG_DONTWAIT);
 		if (n == (ssize_t)sizeof(m)) {
-			if (m.type == Q1D_RELEASE && m.index < sc->count)
+			if (m.type == Q1D_RELEASE && m.index < sc->count) {
 				sc->driver_owned[m.index] = false;
-			else if (m.type == Q1D_DISPLAYED)
+				// its stream picture is free too, not only when the image takes a new frame: the image goes back
+				// round-robin, three frames later, and four stream buffers of 16 MB were held where three do
+				// (quest1_compose.c, 2026-12-04)
+				qmc_reserved((int)m.index);
+			} else if (m.type == Q1D_DISPLAYED)
 				qs_displayed_locked(sc, m.frame);
 			continue;
 		}

@@ -236,6 +236,10 @@ static struct
 	uint64_t cur_rp, cur_fb, app_fb; //!< the app's render pass, the twin framebuffer, the app's framebuffer
 	VkRect2D area;
 	bool hud_cleared; //!< the eye's buffer of head-locked overlays was cleared in this run
+	bool compose;     //!< streaming, Monado puts the picture under the eyes' renders (quest1_compose.c)
+	bool noeye;       //!< composited with no eye pass in the frame: its buffer left empty (quest1_compose.c)
+	int dist_half;    //!< the half of the dropped distortion pass being recorded
+	uint64_t pipe;    //!< the graphics pipeline bound last
 } qs_cbst[16];
 static pthread_mutex_t qs_cbst_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -255,6 +259,13 @@ static typeof(qs_cbst[0]) *qs_cbst_get(VkCommandBuffer cb, bool add)
 	return e;
 }
 
+// quest1_compose.c: Steam Link VR's picture composited by Monado
+static bool qmc_want(struct qd_swapchain *sc);
+static void qmc_cb_begin(VkCommandBuffer cb);
+static void qmc_capture(VkCommandBuffer cb);
+static int qmc_latest(void);
+static void qmc_frame_locked(struct qd_swapchain *sc, uint32_t idx, struct q1d_stream *out);
+
 //! vkBeginCommandBuffer (quest1_compat.c): a new recording.
 static void qs_scene_cb_begin(VkCommandBuffer cb)
 {
@@ -268,6 +279,7 @@ static void qs_scene_cb_begin(VkCommandBuffer cb)
 		e->idx = -1;
 	}
 	pthread_mutex_unlock(&qs_cbst_lock);
+	qmc_cb_begin(cb);
 }
 
 static bool qs_skipping(VkCommandBuffer cb)

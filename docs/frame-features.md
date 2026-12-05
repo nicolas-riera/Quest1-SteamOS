@@ -54,6 +54,22 @@ is in the **Advanced view**, in three groups:
   always passes false, in the SharedJSContext, re-applied whenever the context reloads. Checked: `IN_GAMESCOPE` true
   (the tab shows), `isVROnSteamOS` false, no per-app overlay browser created when a game starts. vrcompositor's own
   abort on stream start/close still comes (docs/todo.md): it is not this path.
+- 2026-12-05 (issue #6: the VR keyboard typed nothing in Steam's own fields, e.g. the library's search; the desktop
+  and the other overlays were fine): also `IN_GAMESCOPE`. sp.js sends each key with `I(key)`: when the keyboard
+  dispatches to SteamVR, `SteamClient.OpenVR.Keyboard.SendText`, except when `IN_GAMESCOPE` is set and the keyboard
+  is open for one of Steam's own windows (`D()`: `bDispatchEventsToSteamVR && !(IN_GAMESCOPE && <a Steam popup's
+  overlay key>)`); then `SteamClient.Input.ControllerKeyboardSendText`, which steamui.so types with XTest into the X
+  window that has the focus (gamescope gives it to Steam's window on the Frame). Steam's display here is an Xvfb with
+  no window manager, its VR pages are off-screen browsers and the X focus is None: the keys went nowhere (a test
+  window that took the focus got them; giving it to any of Steam's own X windows did not reach the page).
+  `q1-steamui-patch` now also wraps `ControllerKeyboardSendText` in the SharedJSContext: while the VR keyboard is
+  open and dispatches to SteamVR (status from `OpenVR.Keyboard.RegisterForStatus`, which takes several listeners),
+  the key goes to `OpenVR.Keyboard.SendText`, with Enter, Backspace and the arrows mapped as `I()` maps them without
+  `IN_GAMESCOPE`; otherwise to the original (XTest). Checked over CDP after a Steam restart: search field focused,
+  keyboard opened by Steam's own `Keyboard.Show()`, a click on the keyboard page's `t` key typed `t`, Backspace
+  erased it, the keyboard closed and opened again; with it closed the call still goes to XTest. Desktop mode and
+  apps' overlays never take that path (their overlay key is not a Steam popup's). To check worn: typing in the
+  search field and in a Steam text field (e.g. a Wi-Fi password).
 
 ## Performance overlay
 

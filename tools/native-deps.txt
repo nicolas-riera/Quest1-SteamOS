@@ -4,3 +4,4 @@ eigen glslang shaderc vulkan-headers vulkan-icd-loader openxr hidapi libdrm wayl
 libx11 libxcb libxext libxtst libxdamage libxrandr libxfixes libxinerama libxcomposite libjpeg-turbo libpng openssl zlib
 libpipewire libpulse sdl2-compat zstd
 qt6-base kcoreaddons libksysguard
+fuse3

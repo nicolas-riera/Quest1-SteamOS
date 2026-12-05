@@ -9,8 +9,9 @@
 #  - /usr/local/sbin/q1splash-play, quest1-bootsplash.service (enabled), monado.service waits for the movie's
 #    end; its last frame stays lit until SteamVR shows its first one (Monado takes the panels over). Meanwhile
 #    the panels go off while the headset is not worn and come back with the logo (/run/quest1-splash-off)
-#  - holo-panel-off.service (enabled): panels blanked at sysinit, so the bootloader's last frame does not
-#    stay lit (burn-in) until the splash or a compositor takes over
+#  - quest1-bootlogo.service (enabled, /usr/local/lib/q1splash/q1logo): at sysinit, the animation's first frame (the
+#    Steam Frame logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
+#    until q1splash takes over (holo-panel-off.service blanked the panels there until 2026-12-05)
 # Before Steam has been installed (first boot) there is no movie and nothing is shown.
 set -e
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
@@ -18,22 +19,30 @@ set -e
 P="gst-plugins-base gst-plugins-good libvpx"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --noconfirm --needed $P
 
-cat > /etc/systemd/system/holo-panel-off.service <<'EOF'
+# The bootloader's frame (Meta's logo) is replaced at sysinit by the animation's first frame, the Steam Frame logo,
+# where the animation starts, until q1splash plays the rest (src/q1splash/q1logo.c; 2026-12-05). Until then
+# holo-panel-off.service blanked the panels there (no burn-in of the bootloader's frame): black until the animation.
+# q1logo still blanks them when no frame is cached yet (the first boot) or no animation comes in 90 s.
+systemctl disable holo-panel-off.service 2>/dev/null || true
+rm -f /etc/systemd/system/holo-panel-off.service
+cat > /etc/systemd/system/quest1-bootlogo.service <<'EOF'
 [Unit]
-Description=Turn the Quest panels off at boot (no splash burn-in until a compositor takes over)
+Description=Steam Frame logo on the panels from early in the boot, until the boot animation (q1logo)
 DefaultDependencies=no
+# the boot image's initramfs started it already, earlier (initrd/init)
+ConditionPathExists=!/run/quest1-bootlogo-early
 After=systemd-udevd.service
 [Service]
-Type=oneshot
-ExecStart=/bin/sh -c "echo 0 > /sys/class/graphics/fb0/blank; dd if=/dev/zero of=/dev/fb0 bs=1M count=35 2>/dev/null; echo 4 > /sys/class/graphics/fb0/blank"
+Type=simple
+ExecStart=/usr/local/lib/q1splash/q1logo /var/cache/q1splash/first.rgba 450 450
 [Install]
 WantedBy=sysinit.target
 EOF
-systemctl enable holo-panel-off.service
+systemctl enable quest1-bootlogo.service
 
 mkdir -p /usr/local/lib/q1splash
 [ -n "$2" ] && cd "$2" && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1splash q1splash.c -Iinc -I/opt/hybris/include -L/opt/hybris/lib \
-	-Wl,-rpath,/opt/hybris/lib -lhybris-common
+	-Wl,-rpath,/opt/hybris/lib -lhybris-common && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1logo q1logo.c -Iinc
 
 # GStreamer here only sees the plugins the movie needs, with a registry of its own: scanning all of them opened the
 # video nodes (video4linux2 plugin), and the venus decoder's open waits for its firmware, which comes ~60 s into the
@@ -48,21 +57,23 @@ done
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/sh
 # Plays the Steam Frame's startup movie on the panels (q1splash), its sound on PipeWire when the user
-# session is up. Picture and sound are two pipelines: in one, a sound sink that is not ready (the ADSP's card
-# comes up late on some boots) held the whole pipeline before its first frame, and the boot showed nothing
-# (2026-11-09: "0 frames shown", no sound, the unit timed out).
+# session is up. One pipeline, so one clock and one latency for picture and sound (2026-12-05, user: the sound came
+# late, its first click and its end after the picture's; it was a second pipeline then, started on its own clock and
+# played its sink's latency late). A sound sink that is not ready must not hold the picture (2026-11-09: the ADSP's
+# card came up late, the pipeline waited before its first frame, "0 frames shown", the unit timed out): the sink does
+# not take part in the start (async=false), the clock is the system's (provide-clock=false: it runs without the
+# sink), and its queue drops rather than blocks the demuxer (leaky).
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
 M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
 [ -f "$M" ] || { echo "q1splash-play: no $M (Steam not installed yet)"; systemd-notify --ready; exit 0; }
 P=/run/user/1000/pulse/native
 for i in $(seq 1 20); do [ -S $P ] && break; sleep 0.25; done
-if [ -S $P ]; then
-	timeout 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux ! opusdec ! audioconvert ! audioresample ! \
-		pulsesink server=unix:$P &
-fi
-gst-launch-1.0 -q filesrc location="$M" ! matroskademux ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! \
-	fdsink fd=1 sync=true |
+SOUND=
+[ -S $P ] && SOUND="d. ! queue leaky=downstream max-size-time=2000000000 ! opusdec ! audioconvert ! audioresample !
+	pulsesink server=unix:$P async=false provide-clock=false"
+gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d d. ! queue ! vp9dec ! videoconvert ! \
+	video/x-raw,format=RGBA ! fdsink fd=1 sync=true $SOUND |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready # nothing shown: Monado must not wait for the timeout
 EOF

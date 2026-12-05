@@ -223,3 +223,29 @@ One out-of-tree module, `updates/v4l2loopback.ko`, is present.
 - `steamxr_linuxarm64.json` (SteamVR as OpenXR runtime → `vrclient.so`) and `helloxr`, `hellovr_sdl`, `tools/hellovr_vulkan_linux` (OpenVR sample + source) and `overlay_viewer` are useful test clients.
 - `openvrpaths.vrpath`, `steamvr_first_init.sh`, the `steamvr` CLI and the `select_*.sh`/`RUNSTEAM.sh` scripts can be reused almost verbatim; replace `/home/steamos` with our user.
 - The gamescope args in `/usr/lib/steamos/gamescope-session` show the exact VR overlay configuration, if SteamVR ever runs on the Quest 1.
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+## Later
+
+- Light overclocks within what other MSM8998 devices run stable (GPU, CPU), watching temperatures.
+- x86 games (FEX, Proton): very low priority. Ruby / RPG Maker games (mkxp, OneShot) close at once on ARM64 Proton
+  (the Steam Frame too): github.com/URFAVF3MBOY/quest2-steamos (code reuse allowed, credit it) puts the 17 bytes of
+  x86 `_isatty` code Ruby looks for back into Proton's `ucrtbase.dll` on a game's first start (its docs/PROTON.md).
+- Other controllers: Windows Mixed Reality, Quest 2 (github.com/Juspertinry/q2ctrl-module).
+- Quest 3 controllers (Touch Plus): github.com/Noculus-VR/TouchPlus-on-Quest-1 (user, 2026-11-13) pairs them with the
+  Quest 1 by patching `libsyncboss.so` (no MCU or firmware change). Not finished: wait until it is, then see what our
+  stack (q1trackd, libossdk) needs.
+
+- Dual boot with a boot selector in the headset (very low priority).
+- Valve's Steam Frame kernel (7.2) instead of Meta's 4.4, once the port is stable (user, 2026-11-18). Context:
+  github.com/nicolas-riera/Quest1-SteamOS/issues/5, the overpressure organization (SteamOS on the PICO 4,
+  github.com/overpressure) invites the Quest 1 as `overpressure/monterey` once it is stable. Their kernel tree
+  (overpressure/linux, one branch per layer and headset) is the base; the first and biggest piece is Qualcomm's KGSL
+  (GPL, in Meta's Quest kernel source, newer versions still carry the 5xx code) as a module, so the Quest's own
+  Vulkan driver keeps running through libhybris (Turnip has no 5xx support). Needs GPU clock and bandwidth voting,
+  buffer sharing with the display and preemption right. Their repositories (phoenix, packages, headset-template) may
+  be reused for Steam Frame mode, room view, Steam Link, FEX/Proton/Lepton.

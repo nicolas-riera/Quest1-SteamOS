@@ -76,6 +76,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 	}
 	if (keep >= 0)
 		close(keep);
+	if (r == VK_SUCCESS && !dmabuf)
+		qrw_alloc(*out, ai->allocationSize); // vrcompositor's transfer ring (quest1_ringwrap.c)
 	if (r != VK_SUCCESS && fail_logs < 40) {
 		fail_logs++;
 		LOG("vkAllocateMemory %llu bytes, memory type %u: %d\n", (unsigned long long)ai->allocationSize, ai->memoryTypeIndex, r);

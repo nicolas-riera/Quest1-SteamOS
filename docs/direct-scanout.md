@@ -344,3 +344,20 @@ lists what is left to do).
   Quest render model, user 2026-11-03). Fixed 2026-11-07: src/steamvr-quest1/mkrendermodel.py copies the model
   into driver_quest1's resources with the Quest 2 controller's logo on that button (holo-steamvr.sh runs it).
   Checked through IVRRenderModels; to look at in the headset (user).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+- SteamVR's own trembling or over-prediction (user, 2026-11-17): in the spectator view the black edges tremble a lot,
+  which is suspect. Measure the head pose vrcompositor renders with against the pose at display (Monado's), without
+  a stream, and whether the re-projection then corrects it on the panels only.
+- 90 Hz mode, selectable from the refresh rate setting (low priority). Base: github.com/TheCez/quest1-90hz-orangefox,
+  and a Reddit write-up (r/OculusQuest "I got a Quest 1 running at a real 90 Hz", Juspertinry's boot image and module):
+  only the device tree changes on Meta's kernel (`qcom,mdss-dsi-panel-framerate`, `max-refresh-rate` and the timing
+  bytes scaled ~1.67x); the check that it really runs at 90 is the panel clock against the DSI bit clock
+  (`pclk0_clk_src` rate = `dynamic_bitclk` / 6, 133.0056 MHz at 90), after a short blank to resync it. **Not every
+  panel takes it**: Samsung's (`qcom,mdss_dsi_sdc_lightman_video` in `mdss_mdp.panel` on the command line, the dev
+  headset's) does, AUO's stays at 72. So the setting shows 90 only on a panel known to work, and only once the kernel
+  reports the rate, with a fall back to 72 if not.

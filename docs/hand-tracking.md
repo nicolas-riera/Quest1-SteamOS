@@ -1,8 +1,10 @@
 # Hand tracking (Meta's, in SteamVR)
 
-Status 2026-11-17: the pipeline is written and the parts that can be tested without wearing the headset are verified.
-Nothing was tested with a real hand in view yet (the headset was not worn). **[V]** = verified on the headset or in
-the binaries, **[I]** = inferred.
+Status 2026-12-05: worn, the hands work in SteamVR (its dashboard, home and apps that use controllers' poses): Meta's
+hand mesh, the pinch, the laser from the hand, and the quick menu's switch (it took two presses until d44d210). Steam
+Link VR passes no hands to the PC (section 6: the arm64 vrlink client has no hand path), so PC games get no fingers.
+Open items: docs/todo.md. The sections below are the dated log from the first design (2026-11-17, nothing worn yet)
+on. **[V]** = verified on the headset or in the binaries, **[I]** = inferred.
 
 ## 1. How Meta's OS v50 does hands
 
@@ -331,6 +333,11 @@ tracking" button of the "Oculus Quest" tab in Steam's quick menu (src/q1qam, doc
 writes `/tmp/quest1-hands-request` (`hands` or `controllers`, as steamos); the driver follows a new write (its
 mtime), goes back to the controllers on the button or on a press or touch of a controller (not on motion), and
 writes the mode to `/tmp/quest1-hands-mode` (`off`, `controllers`, `hands`) for the tab.
+2026-12-05 (user: "the switch to hand tracking has to be pressed twice"): the driver takes a request file older
+than its own start for a stale one, and when there was no file at all at its start (every boot: `/tmp` is empty) it
+took the first request, the file it created, for that stale one too and dropped it. No file at the start now counts
+as "nothing stale". The button also stays busy until `/tmp/quest1-hands-mode` shows the new mode (up to 4 s): it
+looked once, 700 ms after the press, and a slower switch still showed the old label. User, worn: one press now.
 
 **Skeletal Input**, read in the code: `/input/skeleton/left|right` on `/skeleton/hand/left|right`, base pose
 `/pose/raw`, 31 bones in OpenVR's order, parent-space transforms, both motion ranges updated, a curled grip-limit
@@ -403,3 +410,41 @@ controller slots; it has no string of skeletons, bones, joints or hand tracking 
 finger sensors). The PC's hands (`SVLHandTrackingDriver` in driver_vrlink.dll, section 6) are fed by a message only
 Valve's Android client sends. Making the PC get hands means writing that message from our shim (src/v4l2shim,
 quest1_vrlink.c) after reversing its format on the PC side and in the Android Steam Link APK (docs/todo.md).
+
+## Notes moved from the to-do list (2026-12-05)
+
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
+itself now keeps only what is left ("Worn checks" and the area's section there).
+
+## Hand tracking (docs/hand-tracking.md)
+Resumed on 2026-12-04 (section 13). Open:
+- **Worn checks of section 13** (nobody wore it): the little finger bends (q1handsd's `bends` lines in
+  `journalctl -u android-q1handsd`: the pinky number must move with the finger); a game's controller or held object
+  sits in the hand, for both hands; the laser starts at the hand and points where the hand aims (it was placed
+  through the Touch model's tip before: if it now points too high, the shoulder pivot of section 11 goes back up);
+  rotation lag of the wrist; the quick menu's "Hand tracking" button with the automatic switch off.
+- **Worn checks of section 14**: the hand stays put while the head turns (and the driver's "link ... spread" lines
+  stay near 0); dark hands; hands only in SteamVR's dashboard and home, the button alone in apps; a double pinch on
+  Menu/Oculus (send the "system pinch" lines of vrserver.txt if it fails); the manual switch.
+- **Hands to the PC over Steam Link VR**: the arm64 vrlink client has no hand path (section 14); the PC's
+  `SVLHandTrackingDriver` is fed by a message of Valve's Android client: reverse it (driver_vrlink.dll, the Android
+  Steam Link APK) and send it from src/v4l2shim/quest1_vrlink.c.
+- Skeletal Input read back by an application: `tools/headset-dev/skelcheck.cpp` got no active action while
+  vrlink.client was the scene app; run it with no scene app (or find what SteamVR wants from an overlay app).
+- **The switch** (section 12, checked only with the controllers on the desk): worn, no back and forth with a
+  controller held still; back to the controllers on a press, a touch or a pick-up (q1handsd logs a sleeping
+  controller's bits and motion in hands mode: do presses and motion show at all?); the hands taken once both
+  controllers are down; no retry after a failed try until a controller moves.
+- **To check worn** (section 11, never seen by the user since): the hands' frame rate with the GPU drawing, the
+  floating button's height, the Oculus mark's shape, a double pinch on Menu/Oculus, no vibration.
+- q1-handviz's remaining cost is per picture, on SteamVR's side (vrclient's copy and messages to vrcompositor, the
+  layer's timeline threads): ~2 ms of CPU a picture (2026-12-02). Real hands give ~30 samples a second each; a still
+  hand is not redrawn.
+- Lower latency still: trackingservice's "future" hand poses (section 13) or a higher hand tracking frequency
+  (`com.oculus.handtracking.frequency`, "sethandtrackingfrequency" in Meta's runtime): layout and control unknown.
+- Test Controller (SteamVR settings) with hands: opening the controller drop-down crashed vrcompositor (2026-12-01,
+  "Fatal: VkResult UNKNOWN_ERROR", vulkanrenderer.cpp:3719, right after CHmdWindowVulkanWSI::CreateHMDWindow with
+  eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does
+  with that second window.
+- Optional (user): "multimodal" toggle (Quest 1's cameras cannot track both: docs/hand-tracking.md section 2), the
+  Quest 2's hand tracking model; the vrlink hand path (controller inputs only today).

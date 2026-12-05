@@ -1145,7 +1145,12 @@ int main()
 	}
 
 	// publish the pool (everything except the enabled byte), then frames, then enable
-	uint32_t zero = 0, nrec = (uint32_t)N, gen = 1;
+	// A new generation at each start: vrcompositor imports a set's images once and starts over only when this changes. With
+	// 1 every time (until 2026-12-05), a provider restarted while SteamVR ran had its frames shown through the previous
+	// provider's images: the room view froze on that one's last frame.
+	uint32_t zero = 0, nrec = (uint32_t)N, gen;
+	memcpy(&gen, b, 4);
+	gen = gen + 1 ? gen + 1 : 1;
 	memcpy(b + 8, &nrec, 4);
 	const uint32_t size[2] = {kW, kH}; // the image size the shader divides the projected pixel by (vrcompositor 0x15f504)
 	memcpy(b + 12, size, sizeof(size));
@@ -1186,6 +1191,16 @@ int main()
 		}
 	}
 	auto Rec = [&](int c, int k) { return (uint32_t *)(b + kRec0 + c * kCamStride + k * kRecStride); };
+	auto markShown = [&](int64_t now) { // the roomview shows: driver_quest1 computes its depth
+		if (now - lastShownMark > 250000000LL) {
+			lastShownMark = now;
+			int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+			if (sf >= 0) {
+				futimens(sf, nullptr);
+				close(sf);
+			}
+		}
+	};
 	const int64_t period = 1000000000LL / hz;
 	int64_t next = NowNs();
 	while (!g_quit) {
@@ -1218,12 +1233,25 @@ int main()
 		// The records to write this frame into. At most one record per camera is ready (1) at a time, the newest frame: the
 		// compositor takes any ready record, and with several it took old ones (up to 1.7 s old, 336 times a minute while it
 		// ran slow: the view jumped back). A record it has taken (2) is left alone; it frees older taken ones itself.
-		// While it takes nothing (roomview hidden) the ready frame is only replaced twice a second, to keep the CPU idle.
-		bool canWrite;
+		// While it takes nothing (roomview hidden) the ready frame is only replaced every 1.5 s, to keep the CPU idle: the
+		// composite took 4.6 % of a big core at twice a second (2026-12-05). Under the 2 s after which the roomview's data
+		// is disabled (below); a round whose frame could not be written (no new frame set, no capture pose) is tried
+		// again at the next frame set instead of 1.5 s later.
+		bool canWrite, idleRound = false;
+		// The compositor took the ready frame: it reads, from now. Until 2026-12-05 this was only noticed at the next write,
+		// which in the idle cadence came up to 1.5 s later: the room view turned on showed that frame (old), then black
+		// (vrcompositor drops a frame that old) until the provider went back to every frame set, and the depth (computed
+		// only once the room view is marked shown) started that late too. The same after a pause of the camera frames
+		// over 1 s while shown (no capture pose while the tracking stalls): a cut to black, then the fade back.
+		for (int c = 0; c < 2; c++)
+			if (readyIdx[c] >= 0 && __atomic_load_n(Rec(c, readyIdx[c]), __ATOMIC_ACQUIRE) == 2) {
+				lastTake = now;
+				markShown(now);
+			}
 		{
 			bool reading = now - lastTake < 1000000000LL;
 			int target[2] = {-1, -1};
-			if (reading || now - lastIdle >= 500000000LL) {
+			if (reading || now - lastIdle >= 1500000000LL) {
 				for (int c = 0; c < 2; c++)
 					for (int i = 0; i < N && target[c] < 0; i++)
 						if ((slot[c] + i) % N != readyIdx[c] && __atomic_load_n(Rec(c, (slot[c] + i) % N), __ATOMIC_ACQUIRE) == 0)
@@ -1270,8 +1298,7 @@ int main()
 				stallSince = 0;
 			if (canWrite) {
 				slot[0] = target[0], slot[1] = target[1];
-				if (!reading)
-					lastIdle = now;
+				idleRound = !reading;
 			}
 		}
 		bool fresh = false;
@@ -1392,6 +1419,8 @@ int main()
 			fresh = false;
 		}
 		if (fresh) {
+			if (idleRound)
+				lastIdle = now;
 			if (!capNs) { // test patterns
 				TrackedDevicePose_t hp = {};
 				VRSystem()->GetDeviceToAbsoluteTrackingPose(TrackingUniverseRawAndUncalibrated, 0, &hp, 1);
@@ -1405,14 +1434,7 @@ int main()
 				if (readyIdx[c] >= 0 && readyIdx[c] != slot[c] &&
 				    !__atomic_compare_exchange_n(Rec(c, readyIdx[c]), &ready, 0u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
 					lastTake = now; // it was taken: the compositor is reading
-					if (now - lastShownMark > 250000000LL) { // the roomview shows: driver_quest1 computes its depth
-						lastShownMark = now;
-						int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
-						if (sf >= 0) {
-							futimens(sf, nullptr);
-							close(sf);
-						}
-					}
+					markShown(now);
 				}
 				readyIdx[c] = slot[c];
 				slot[c] = (slot[c] + 1) % N;
