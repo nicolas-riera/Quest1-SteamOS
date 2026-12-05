@@ -175,6 +175,24 @@ Put down, same boot, `schedstat` over 10 s:
 
 That is ~12.5 % of a core less. SteamVR's logs show no warning, and Monado's log shows vrcompositor at 2.0 fps.
 
+## 2026-12-05: q1trackd at 50 updates a second while not worn; a futex to Monado, not kept
+
+q1trackd's publishing thread (src/q1track, real-time) took 45 ms of CPU a second with the headset put down: 500 updates
+a second, ~90 us each at idle clocks (`perf`: spread over libossdk's head and controller state, the room code and
+locks). Nobody sees a frame while the proximity sensor is uncovered, so while Monado's `/tmp/quest1-unworn` exists
+(looked at every 20 ms) it now publishes 50 a second: 47.7 -> 12.0 ms/s, and Monado still logs every update ("500 poses
+in 10 s"). Removing the flag by hand (5 runs; Monado only makes it when the headset is taken off, so the test made it
+again after each run), q1trackd was back at 2 ms between updates 7-37 ms later. room_track's jump test (5 cm or 4
+degrees off the head's own motion, written for 2 ms) still holds 20 ms apart: going that far off course in 20 ms would
+take ~250 m/s2 or ~350 rad/s2.
+
+Monado's reader of that memory (`Quest1 Meta trk`) polls it every 1 ms: ~920 wake-ups a second, 37-39 ms of CPU a
+second. The obvious fix was tried first: q1trackd wakes a futex on its seqlock word after each update, and the reader
+sleeps on it (3 ms at most). The reader went to 501 wake-ups a second but only 37 -> 35 ms/s, and q1trackd went from
+45.5 to 66 ms/s (the wake of a real-time thread on another core: 40 % of q1trackd's samples were in
+`_raw_spin_unlock_irqrestore`). That is ~18 ms/s more in all, so both were put back. With q1trackd at 50 a second the
+reader still costs 34 ms/s, so the cost is in its wake-ups, not in the poses.
+
 ## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
 
 - **Room view alone** (no stream, panels on, GPU at 710 MHz): GPU 52 % busy, vrcompositor 4.66 ms a vsync, Monado
