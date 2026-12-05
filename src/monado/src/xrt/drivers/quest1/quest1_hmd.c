@@ -63,6 +63,7 @@ DEBUG_GET_ONCE_BOOL_OPTION(quest1_meta_velocity, "QUEST1_META_VELOCITY", true)
 #define Q1_TRACE(h, ...) U_LOG_XDEV_IFL_T(&h->base, h->log_level, __VA_ARGS__)
 #define Q1_DEBUG(h, ...) U_LOG_XDEV_IFL_D(&h->base, h->log_level, __VA_ARGS__)
 #define Q1_INFO(h, ...) U_LOG_XDEV_IFL_I(&h->base, h->log_level, __VA_ARGS__)
+#define Q1_WARN(h, ...) U_LOG_XDEV_IFL_W(&h->base, h->log_level, __VA_ARGS__)
 #define Q1_ERROR(h, ...) U_LOG_XDEV_IFL_E(&h->base, h->log_level, __VA_ARGS__)
 
 #define Q1_PANEL_W 1440
@@ -70,6 +71,13 @@ DEBUG_GET_ONCE_BOOL_OPTION(quest1_meta_velocity, "QUEST1_META_VELOCITY", true)
 #define Q1_REFRESH_HZ 72
 //! SCHED_FIFO priority of the thread that takes q1trackd's poses (see meta_thread)
 #define QUEST1_META_RT_PRIO 52
+
+//! Meta's tracking stopped when its newest head sample is this old (normal: 4 ms, at most 6, 2026-11-20). q1trackd
+//! asks libossdk for the head at the present time: with trackingservice frozen or gone, libossdk kept predicting its
+//! last sample that far ahead with its velocity, and the view spun round and round (user, 2026-11-20). Such poses
+//! are dropped; the head pose then holds still, not marked tracked, and the compositor shows dark blue
+//! (comp_window_mdp.c, head_lost) until samples come again.
+#define Q1_META_STALE_MS 100
 
 
 /*
@@ -229,10 +237,20 @@ struct quest1_hmd
 		int64_t last_change_ns;        //!< Last time q1trackd's update counter moved
 		int64_t ctl_last_ts[2];        //!< Last controller pose timestamps pushed
 		uint64_t updates;              //!< Last update count read
+		int64_t update_ns;             //!< q1trackd's time of that update, 0 none yet
+		int64_t period_ns;             //!< Time between its updates, 0 unknown (meta_period)
+		int64_t period_new_ns;         //!< A longer period seen once, taken when seen again
+		int64_t margin_ns;             //!< How long after an update's due time it is read (meta_wait)
+		bool slept_to_due;             //!< The last wait slept to the next update's due time
+		uint64_t due_updates;          //!< The update count then
 		int64_t last_ts;               //!< Last timestamp pushed to the history
 		uint64_t pushed, tracked;      //!< Statistics since the last log
 		int64_t last_log_ns;
 		bool use_velocity;
+		int64_t sample_ns; //!< Newest head sample time seen (CLOCK_MONOTONIC)
+		int64_t fresh_ns;  //!< When it came, 0 never
+		int64_t gap_ns;    //!< Time without a new head sample before the newest one came
+		bool frozen;       //!< (atomic) no new head sample for Q1_META_STALE_MS: the pose holds, not tracked
 	} mt;
 
 	//! Touch controllers: [0] left, [1] right. NULL when disabled.
@@ -555,6 +573,9 @@ meta_map(struct quest1_hmd *h)
 	h->mt.wshm = m;
 	h->mt.last_change_ns = os_monotonic_get_ns();
 	h->mt.updates = 0;
+	h->mt.update_ns = h->mt.period_ns = h->mt.period_new_ns = 0;
+	h->mt.margin_ns = 300 * U_TIME_1US_IN_NS;
+	h->mt.slept_to_due = false;
 	Q1_INFO(h, "Meta tracking: reading q1trackd (pid %u)", shm->writer_pid);
 }
 
@@ -589,6 +610,55 @@ meta_read(struct quest1_hmd *h, struct q1track_pose *out, struct q1track_control
 	return false;
 }
 
+//! q1trackd's update period, from an update read k updates after the last one read. It publishes on a fixed schedule,
+//! every 2 ms, or 20 ms while the headset is not worn (q1trackd.c), with up to ~0.5 ms of jitter (2026-12-05: 1.79-2.53
+//! ms between updates): rounded to a millisecond. A shorter one (put on) is taken at once, a longer one once seen twice.
+static void
+meta_period(struct quest1_hmd *h, int64_t update_ns, uint64_t k)
+{
+	if (h->mt.update_ns != 0 && k >= 1 && k <= 100 && update_ns > h->mt.update_ns) {
+		int64_t p = (update_ns - h->mt.update_ns) / (int64_t)k;
+		p = (p + U_TIME_1MS_IN_NS / 2) / U_TIME_1MS_IN_NS * U_TIME_1MS_IN_NS;
+		p = CLAMP(p, U_TIME_1MS_IN_NS, 25 * U_TIME_1MS_IN_NS);
+		if (h->mt.period_ns == 0 || p <= h->mt.period_ns || p == h->mt.period_new_ns) {
+			h->mt.period_ns = p;
+			h->mt.period_new_ns = 0;
+		} else {
+			h->mt.period_new_ns = p;
+		}
+	}
+	h->mt.update_ns = update_ns;
+}
+
+//! Until q1trackd's next update should be there: its due time (the last one's time and the period) and a margin for
+//! q1trackd's own work, then every 0.25 ms. The margin follows how late updates come: it grows when the next update was
+//! not there yet at its due time, and shrinks when it was. A poll every 1 ms woke this real-time thread ~920 times a
+//! second for 37-39 ms of CPU, nearly all of it the wake-ups (2026-12-05: 34 ms/s with q1trackd at 50 updates a
+//! second), and read each pose 0.5 ms after it came on average. (A futex woken by q1trackd cost q1trackd more.)
+static void
+meta_wait(struct quest1_hmd *h)
+{
+	if (h->mt.slept_to_due) {
+		h->mt.slept_to_due = false;
+		if (h->mt.updates != h->mt.due_updates) {
+			h->mt.margin_ns = MAX(h->mt.margin_ns - 10 * U_TIME_1US_IN_NS, 100 * U_TIME_1US_IN_NS);
+		} else {
+			h->mt.margin_ns = MIN(h->mt.margin_ns + 50 * U_TIME_1US_IN_NS, U_TIME_1MS_IN_NS);
+		}
+	}
+	int64_t now = os_monotonic_get_ns();
+	int64_t due = h->mt.update_ns + h->mt.period_ns + h->mt.margin_ns;
+	if (h->mt.shm == NULL || h->mt.period_ns == 0 || now - due > 5 * U_TIME_1MS_IN_NS) {
+		os_nanosleep(U_TIME_1MS_IN_NS); // not mapped, no period yet, or q1trackd late: every 1 ms
+	} else if (due > now) {
+		h->mt.slept_to_due = true;
+		h->mt.due_updates = h->mt.updates;
+		os_nanosleep(due - now);
+	} else {
+		os_nanosleep(250 * U_TIME_1US_IN_NS);
+	}
+}
+
 //! Test knob: "vel=0" in /tmp/quest1-reproj (read twice a second) stops extrapolating Meta's head poses with the
 //! angular/linear velocities of q1trackd.
 static bool
@@ -618,6 +688,9 @@ meta_push(struct quest1_hmd *h, const struct q1track_pose *p)
 	int64_t ts = p->predicted_ns != 0 ? p->predicted_ns : p->sample_ns;
 	if (!p->valid || ts <= h->mt.last_ts) {
 		return;
+	}
+	if (p->sample_ns > 0 && ts - p->sample_ns > Q1_META_STALE_MS * (int64_t)U_TIME_1MS_IN_NS) {
+		return; // a stale sample predicted forward (Q1_META_STALE_MS)
 	}
 	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
 	rel.pose.orientation = (struct xrt_quat){p->orientation[0], p->orientation[1], p->orientation[2],
@@ -770,7 +843,14 @@ meta_thread(void *ptr)
 			struct q1track_pose p;
 			struct q1track_controller ctl[2];
 			int64_t update_ns;
+			uint64_t prev_updates = h->mt.updates;
 			if (meta_read(h, &p, ctl, &update_ns)) {
+				meta_period(h, update_ns, h->mt.updates - prev_updates);
+				if (p.valid && p.sample_ns > h->mt.sample_ns) {
+					h->mt.gap_ns = h->mt.fresh_ns != 0 ? now - h->mt.fresh_ns : 0;
+					h->mt.sample_ns = p.sample_ns;
+					h->mt.fresh_ns = now;
+				}
 				meta_push(h, &p);
 				meta_push_controller(h, 0, &ctl[0]);
 				meta_push_controller(h, 1, &ctl[1]);
@@ -783,6 +863,19 @@ meta_thread(void *ptr)
 				next_map = now;
 			}
 		}
+		// (also when q1trackd stops publishing, or is not running)
+		bool frozen = h->mt.fresh_ns == 0 || now - h->mt.fresh_ns > Q1_META_STALE_MS * (int64_t)U_TIME_1MS_IN_NS;
+		if (frozen != __atomic_load_n(&h->mt.frozen, __ATOMIC_RELAXED)) {
+			__atomic_store_n(&h->mt.frozen, frozen, __ATOMIC_RELEASE);
+			if (h->mt.fresh_ns != 0 && frozen) {
+				Q1_WARN(h, "Meta tracking stopped: no new head sample for %d ms (trackingservice frozen or gone): "
+				           "the head pose holds, not tracked",
+				        (int)((now - h->mt.fresh_ns) / U_TIME_1MS_IN_NS));
+			} else if (h->mt.fresh_ns != 0) {
+				Q1_WARN(h, "Meta tracking is back after %d ms without a head sample",
+				        (int)(h->mt.gap_ns / U_TIME_1MS_IN_NS));
+			}
+		}
 		if (now - h->mt.last_log_ns > 10 * (int64_t)U_TIME_1S_IN_NS) {
 			Q1_INFO(h, "Meta tracking: %llu poses in 10 s, %llu with position tracked%s",
 			        (unsigned long long)h->mt.pushed, (unsigned long long)h->mt.tracked,
@@ -790,7 +883,7 @@ meta_thread(void *ptr)
 			h->mt.pushed = h->mt.tracked = 0;
 			h->mt.last_log_ns = now;
 		}
-		os_nanosleep(U_TIME_1MS_IN_NS);
+		meta_wait(h);
 
 		os_thread_helper_lock(&h->mt.oth);
 	}
@@ -873,7 +966,15 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 		return XRT_ERROR_INPUT_UNSUPPORTED;
 	}
 	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
-	if (m_relation_history_get(h->history, at_timestamp_ns, &rel) == M_RELATION_HISTORY_RESULT_INVALID) {
+	int64_t latest_ns;
+	if (h->meta && __atomic_load_n(&h->mt.frozen, __ATOMIC_ACQUIRE) &&
+	    m_relation_history_get_latest(h->history, &latest_ns, &rel)) {
+		// Meta's tracking stopped (Q1_META_STALE_MS): the last pose, still, not tracked (the compositor shows dark blue)
+		rel.angular_velocity = (struct xrt_vec3){0, 0, 0};
+		rel.linear_velocity = (struct xrt_vec3){0, 0, 0};
+		rel.relation_flags = (enum xrt_space_relation_flags)(
+		    rel.relation_flags & (XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_POSITION_VALID_BIT));
+	} else if (m_relation_history_get(h->history, at_timestamp_ns, &rel) == M_RELATION_HISTORY_RESULT_INVALID) {
 		rel.pose.orientation.w = 1.0f;
 		rel.relation_flags = (enum xrt_space_relation_flags)(XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
 		                                                     XRT_SPACE_RELATION_POSITION_VALID_BIT);
