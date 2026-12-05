@@ -1,5 +1,5 @@
 diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
-index aadae6dd..c3cd3916 100644
+index aadae6d..c3cd391 100644
 --- a/drivers/gpu/msm/kgsl.c
 +++ b/drivers/gpu/msm/kgsl.c
 @@ -3330,6 +3330,18 @@ static uint64_t kgsl_filter_cachemode(uint64_t flags)
@@ -34,7 +34,7 @@ index aadae6dd..c3cd3916 100644
  	ret = kgsl_allocate_user(dev_priv->device, &entry->memdesc,
  		size, flags);
 diff --git a/drivers/gpu/msm/kgsl.h b/drivers/gpu/msm/kgsl.h
-index 05d9e3aa..f0760a13 100644
+index 05d9e3a..35ebd86 100644
 --- a/drivers/gpu/msm/kgsl.h
 +++ b/drivers/gpu/msm/kgsl.h
 @@ -194,6 +194,8 @@ struct kgsl_memdesc_ops {
@@ -46,7 +46,16 @@ index 05d9e3aa..f0760a13 100644
  
  /**
   * struct kgsl_memdesc - GPU memory object descriptor
-@@ -454,6 +456,8 @@ long kgsl_ioctl_gpu_sparse_command(struct kgsl_device_private *dev_priv,
+@@ -228,6 +230,8 @@ struct kgsl_memdesc {
+ 	struct dma_attrs attrs;
+ 	struct page **pages;
+ 	unsigned int page_count;
++	/* lazy rings: jiffies each 1 MiB run got its memory, 0 not backed (Quest 1) */
++	unsigned long *lazy_runs;
+ 	unsigned int cur_bindings;
+ 	/*
+ 	 * @lock: Spinlock to protect the gpuaddr from being accessed by
+@@ -454,6 +458,8 @@ long kgsl_ioctl_gpu_sparse_command(struct kgsl_device_private *dev_priv,
  long kgsl_ioctl_allow_uid_high_priority(
  					struct kgsl_device_private *dev_priv,
  					unsigned int cmd, void *data);
@@ -56,7 +65,7 @@ index 05d9e3aa..f0760a13 100644
  					struct kgsl_device_private *dev_priv,
  					unsigned int cmd, void *data);
 diff --git a/drivers/gpu/msm/kgsl_device.h b/drivers/gpu/msm/kgsl_device.h
-index 13605285..176ed1aa 100644
+index 1360528..176ed1a 100644
 --- a/drivers/gpu/msm/kgsl_device.h
 +++ b/drivers/gpu/msm/kgsl_device.h
 @@ -469,6 +469,7 @@ struct kgsl_process_private {
@@ -68,7 +77,7 @@ index 13605285..176ed1aa 100644
  
  struct kgsl_thread_private {
 diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
-index 9e42b2d4..2cd90c59 100644
+index 9e42b2d..2cd90c5 100644
 --- a/drivers/gpu/msm/kgsl_ioctl.c
 +++ b/drivers/gpu/msm/kgsl_ioctl.c
 @@ -106,6 +106,8 @@ static const struct kgsl_ioctl kgsl_ioctl_funcs[] = {
@@ -81,7 +90,7 @@ index 9e42b2d4..2cd90c59 100644
  
  long kgsl_ioctl_copy_in(unsigned int kernel_cmd, unsigned int user_cmd,
 diff --git a/drivers/gpu/msm/kgsl_iommu.c b/drivers/gpu/msm/kgsl_iommu.c
-index d40f1cba..7c41825f 100644
+index d40f1cb..7c41825 100644
 --- a/drivers/gpu/msm/kgsl_iommu.c
 +++ b/drivers/gpu/msm/kgsl_iommu.c
 @@ -1838,6 +1838,34 @@ done:
@@ -120,7 +129,7 @@ index d40f1cba..7c41825f 100644
  		struct kgsl_memdesc *memdesc, uint64_t offset, uint64_t size)
  {
 diff --git a/drivers/gpu/msm/kgsl_mmu.h b/drivers/gpu/msm/kgsl_mmu.h
-index fcf3b188..d26e70b3 100644
+index fcf3b18..d26e70b 100644
 --- a/drivers/gpu/msm/kgsl_mmu.h
 +++ b/drivers/gpu/msm/kgsl_mmu.h
 @@ -229,6 +229,9 @@ int kgsl_mmu_map_offset(struct kgsl_pagetable *pagetable,
@@ -134,7 +143,7 @@ index fcf3b188..d26e70b3 100644
  		struct kgsl_memdesc *memdesc, uint64_t addr, uint64_t offset,
  		uint64_t size);
 diff --git a/drivers/gpu/msm/kgsl_sharedmem.c b/drivers/gpu/msm/kgsl_sharedmem.c
-index cfdec19d..b56d2ed4 100644
+index cfdec19..4fb22f4 100644
 --- a/drivers/gpu/msm/kgsl_sharedmem.c
 +++ b/drivers/gpu/msm/kgsl_sharedmem.c
 @@ -439,6 +439,9 @@ static int kgsl_allocate_secure(struct kgsl_device *device,
@@ -156,7 +165,7 @@ index cfdec19d..b56d2ed4 100644
  	else if (flags & KGSL_MEMFLAGS_SECURE)
  		ret = kgsl_allocate_secure(device, memdesc, size);
  	else
-@@ -458,6 +463,183 @@ int kgsl_allocate_user(struct kgsl_device *device,
+@@ -458,6 +463,202 @@ int kgsl_allocate_user(struct kgsl_device *device,
  	return ret;
  }
  
@@ -227,12 +236,17 @@ index cfdec19d..b56d2ed4 100644
 + * Upload rings that the CPU goes all the way round (vrclient's transfer ring
 + * in Steam's webhelper: every frame of its VR pages goes through it) would end
 + * up backed in full: 256 MB pinned for a few 8 MB frames in flight. When a run
-+ * of pages needs memory, the run 1/8 of the ring behind it (32 MB of 256: four
-+ * 8 MB frames, consumed by the GPU within a frame or two) gives its pages up
-+ * (GPU pointed at the scratch page again, CPU mapping zapped) and they move to
-+ * the new run: the same process's own pages, so no allocation, no zeroing, no
-+ * cache flush. Only for rings of 128 MB and more, mapped once. (3/8 until
-+ * 2026-12-05: ~120 MB of the ring stayed resident.)
++ * of pages needs memory, a run behind the writer that got its memory over a
++ * second ago (long consumed by the GPU) gives its pages up (GPU pointed at the
++ * scratch page again, CPU mapping zapped) and they move to the new run: the
++ * same process's own pages, so no allocation, no zeroing, no cache flush. The
++ * run 1/8 of the ring behind is tried first, then 2/8, ... 7/8; none old
++ * enough: the new run gets new pages. Only for rings of 128 MB and more,
++ * mapped once. Until 2026-12-05 the run 1/8 behind was taken whatever its age
++ * (3/8 before that): vrcompositor writes more than 32 MB into its ring in a
++ * burst at SteamVR's start (the skyboxes, the controllers' 16 MB textures)
++ * and the GPU had not copied all of it yet: it copied the scratch page's
++ * zeros, and half of the left controller was invisible.
 + */
 +#define KGSL_LAZY_TRIM_MIN_PAGES ((128 * SZ_1M) >> PAGE_SHIFT)
 +
@@ -243,15 +257,22 @@ index cfdec19d..b56d2ed4 100644
 +	struct kgsl_mem_entry *entry =
 +		container_of(memdesc, struct kgsl_mem_entry, memdesc);
 +	struct page **scratch = kgsl_lazy_scratch_run;
-+	unsigned int count = memdesc->page_count, t, n, i, got = 0;
++	unsigned long *runs = memdesc->lazy_runs;
++	unsigned int count = memdesc->page_count, t = 0, n, i, k, got = 0;
 +
-+	if (count < KGSL_LAZY_TRIM_MIN_PAGES ||
-+			atomic_read(&entry->map_count) != 1 ||
++	if (runs == NULL || atomic_read(&entry->map_count) != 1 ||
 +			vma->vm_end - vma->vm_start < memdesc->size)
 +		return 0;
 +
-+	t = (first + count - count / 8) % count;
-+	t &= ~(KGSL_LAZY_CHUNK - 1);
++	for (k = 1; k < 8; k++) {
++		t = (first + count - (count / 8) * k) % count;
++		t &= ~(KGSL_LAZY_CHUNK - 1);
++		if (runs[t / KGSL_LAZY_CHUNK] &&
++				time_after(jiffies, runs[t / KGSL_LAZY_CHUNK] + HZ))
++			break;
++	}
++	if (k == 8)
++		return 0;
 +	n = min_t(unsigned int, KGSL_LAZY_CHUNK, count - t);
 +	for (i = 0; i < n; i++) {
 +		scratch[i] = kgsl_lazy_scratch;
@@ -261,6 +282,7 @@ index cfdec19d..b56d2ed4 100644
 +		return 0;
 +	zap_page_range(vma, vma->vm_start + ((unsigned long) t << PAGE_SHIFT),
 +			(unsigned long) n << PAGE_SHIFT, NULL);
++	runs[t / KGSL_LAZY_CHUNK] = 0;
 +	got = 0;
 +	for (i = 0; i < n; i++) {
 +		if (memdesc->pages[t + i] == kgsl_lazy_scratch)
@@ -286,6 +308,10 @@ index cfdec19d..b56d2ed4 100644
 +	if (page != kgsl_lazy_scratch)
 +		goto out;
 +	bitmap_zero(moved, KGSL_LAZY_CHUNK);
++	if (memdesc->lazy_runs == NULL &&
++			memdesc->page_count >= KGSL_LAZY_TRIM_MIN_PAGES)
++		memdesc->lazy_runs = kcalloc(DIV_ROUND_UP(memdesc->page_count,
++				KGSL_LAZY_CHUNK), sizeof(unsigned long), GFP_KERNEL);
 +
 +	got = kgsl_lazy_take_behind(memdesc, vma, first, spare);
 +	n = min_t(unsigned int, KGSL_LAZY_CHUNK, memdesc->page_count - first);
@@ -329,6 +355,8 @@ index cfdec19d..b56d2ed4 100644
 +	}
 +	for (i = 0; i < n; i++)
 +		memdesc->pages[first + i] = run[i];
++	if (memdesc->lazy_runs)
++		memdesc->lazy_runs[first / KGSL_LAZY_CHUNK] = jiffies | 1;
 +	KGSL_STATS_ADD((uint64_t) added << PAGE_SHIFT,
 +		&kgsl_driver.stats.page_alloc,
 +		&kgsl_driver.stats.page_alloc_max);
@@ -340,7 +368,7 @@ index cfdec19d..b56d2ed4 100644
  static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  				struct vm_area_struct *vma,
  				struct vm_fault *vmf)
-@@ -475,6 +657,13 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
+@@ -475,6 +676,13 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  	if (pgoff < memdesc->page_count) {
  		struct page *page = memdesc->pages[pgoff];
  
@@ -354,7 +382,7 @@ index cfdec19d..b56d2ed4 100644
  		get_page(page);
  		vmf->page = page;
  
-@@ -531,7 +720,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+@@ -531,7 +739,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  		}
  
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.secure);
@@ -363,7 +391,7 @@ index cfdec19d..b56d2ed4 100644
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.page_alloc);
  	}
  
-@@ -544,6 +733,20 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+@@ -544,6 +752,22 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  
  	}
  
@@ -378,13 +406,15 @@ index cfdec19d..b56d2ed4 100644
 +			atomic_long_sub(PAGE_SIZE,
 +				&kgsl_driver.stats.page_alloc);
 +		}
++		kfree(memdesc->lazy_runs);
++		memdesc->lazy_runs = NULL;
 +		return;
 +	}
 +
  	/* Free pages using the pages array for non secure paged memory */
  	if (memdesc->pages != NULL)
  		kgsl_pool_free_pages(memdesc->pages, memdesc->page_count);
-@@ -746,6 +949,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
+@@ -746,6 +970,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
  	if (offset + size > memdesc->size)
  		return -ERANGE;
  
@@ -409,7 +439,7 @@ index cfdec19d..b56d2ed4 100644
  		addr = memdesc->hostptr;
  		/* Make sure the offset + size do not overflow the address */
 diff --git a/include/uapi/linux/msm_kgsl.h b/include/uapi/linux/msm_kgsl.h
-index 4a88598f..5bd0c84c 100644
+index 4a88598..5bd0c84 100644
 --- a/include/uapi/linux/msm_kgsl.h
 +++ b/include/uapi/linux/msm_kgsl.h
 @@ -1655,6 +1655,23 @@ struct kgsl_allow_tid_maximum_priority {

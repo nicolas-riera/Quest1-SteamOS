@@ -199,6 +199,16 @@ colour, no black band (a run taken back while the GPU still read it would show o
 One GPU page fault does show at each SteamVR stop, but it came on the old kernel too (8 lines against 3) and at an
 address outside the ring (docs/todo.md).
 
+Later the same day, user, worn: "half of the left controller is invisible". vrcompositor's ring is a lazy one too, and
+at SteamVR's start it takes a burst of uploads (skyboxes, the controllers' 2048x2048 textures, 16 MB each): more than
+32 MB went in before the GPU had copied the left controller's texture, its run was taken back, and the GPU copied
+the scratch page's zeros. Checked by a test build of the layer with vrcompositor's ring not lazy: the controller whole.
+The distance alone is not what makes a run safe to take: its age is. Each 1 MiB run now keeps the time it got its
+memory, and a run is taken only if that was over a second ago, trying 1/8 of the ring behind the writer, then 2/8, ...
+7/8; none old enough: the new run gets new pages. A burst is never taken from, and Steam's webhelper ring stays near
+what a second of its uploads fills. Checked: booted on it, the left controller whole with vrcompositor's ring lazy
+(user, worn).
+
 ## 2026-12-05: the stream's vrlink process, where its CPU goes (simulator)
 
 `perf -g` of the simulator's vrlink (tools/headset-dev/streamsim.cpp, 12 s), with kernel frames resolved from
