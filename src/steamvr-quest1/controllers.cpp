@@ -1033,8 +1033,12 @@ static int HandsRequest(double now)
 		return 0;
 	readAt = now;
 	struct stat st;
-	if (stat("/tmp/quest1-hands-request", &st) != 0)
+	if (stat("/tmp/quest1-hands-request", &st) != 0) {
+		// no request at all yet: the first one to come is new. Without this the first request after a boot (/tmp
+		// empty) was taken for an old one and dropped: the button had to be pressed twice (user, 2026-12-05)
+		init = true;
 		return 0;
+	}
 	bool fresh = st.st_mtim.tv_sec != seen.tv_sec || st.st_mtim.tv_nsec != seen.tv_nsec;
 	seen = st.st_mtim;
 	if (!init) { // a request older than this SteamVR is not one

@@ -331,6 +331,11 @@ tracking" button of the "Oculus Quest" tab in Steam's quick menu (src/q1qam, doc
 writes `/tmp/quest1-hands-request` (`hands` or `controllers`, as steamos); the driver follows a new write (its
 mtime), goes back to the controllers on the button or on a press or touch of a controller (not on motion), and
 writes the mode to `/tmp/quest1-hands-mode` (`off`, `controllers`, `hands`) for the tab.
+2026-12-05 (user: "the switch to hand tracking has to be pressed twice"): the driver takes a request file older
+than its own start for a stale one, and when there was no file at all at its start (every boot: `/tmp` is empty) it
+took the first request, the file it created, for that stale one too and dropped it. No file at the start now counts
+as "nothing stale". The button also stays busy until `/tmp/quest1-hands-mode` shows the new mode (up to 4 s): it
+looked once, 700 ms after the press, and a slower switch still showed the old label. User, worn: one press now.
 
 **Skeletal Input**, read in the code: `/input/skeleton/left|right` on `/skeleton/hand/left|right`, base pose
 `/pose/raw`, 31 bones in OpenVR's order, parent-space transforms, both motion ranges updated, a curled grip-limit

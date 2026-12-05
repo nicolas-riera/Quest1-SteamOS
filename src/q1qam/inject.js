@@ -115,11 +115,18 @@
       }, [refresh]);
       if (!st || !st.handTracking || st.handAutoSwitch) return null;
       const hands = st.mode === 'hands';
+      // busy until the driver reports the new mode (or 4 s): with one look 700 ms later, a switch that took longer
+      // still showed the old label and asked for a second press
       const toggle = () => {
         if (busy) return;
         setBusy(true);
-        api('POST', '/hands', { mode: hands ? 'controllers' : 'hands' }).then(() => setTimeout(() => { refresh(); setBusy(false); }, 700))
-          .catch(() => setBusy(false));
+        const want = hands ? 'controllers' : 'hands';
+        const t0 = Date.now();
+        const wait = () => api('GET', '/state').then((r) => {
+          if ((r.ok && r.j.mode === want) || Date.now() - t0 > 4000) { refresh(); setBusy(false); }
+          else setTimeout(wait, 250);
+        }).catch(() => setBusy(false));
+        api('POST', '/hands', { mode: want }).then(() => setTimeout(wait, 250)).catch(() => setBusy(false));
       };
       const label = hands ? 'Switch to Controllers' : 'Switch to Hand Tracking';
       const btn = DialogButton

@@ -149,6 +149,14 @@ android_dlsym(void *handle, const char *symbol);
 #define PRIV_FLAGS_UBWC_ALIGNED 0x08000000
 //! Frame period while the headset is not worn: apps keep running, slowly.
 #define MDP_IDLE_PERIOD_NS (MDP_PERIOD_NS * 8)
+//! Panels taken off stay powered, showing black, this long before they are powered down (set_panels_locked). Powering
+//! them up takes mdss ~290-320 ms (FBIOBLANK unblank, the panels' power-on sequence; measured 2026-12-05 on every
+//! put-on), which the user saw as a delay; black on these OLED panels lights no pixel. In standby: powered down at once.
+#define MDP_DARK_HOLD_NS (300LL * U_TIME_1S_IN_NS)
+//! Put on: the panels wait for a frame vrcompositor made after that, at most this long (direct_tick). The newest frame
+//! it had was from the 2 frames a second it makes while the headset is not worn: up to 0.5 s old, shown for a frame or
+//! two before the fresh ones (user, 2026-12-05: "an old picture for one frame").
+#define MDP_PUTON_WAIT_NS (250LL * U_TIME_1MS_IN_NS)
 //! Refreshed every second by the compat layer in vrcompositor while Steam Link VR streams (quest1_scanout.c,
 //! qs_stream_flag). With the panels off (nobody wearing the headset) the vsync thread then wakes every period instead
 //! of every 100 ms, so vrcompositors frames are still acknowledged at 72 a second: at ~9 fps the PCs pacing, rate
@@ -488,7 +496,10 @@ struct mdp_target
 	} stats;
 	bool has_init_vulkan;
 	bool unblanked; //!< Protected by vsync_thread's mutex.
+	bool dark;      //!< Panels powered, showing black (MDP_DARK_HOLD_NS). Protected by vsync_thread's mutex.
+	int64_t dark_since_ns; //!< When they went dark. Protected by vsync_thread's mutex.
 	bool worn;      //!< Proximity sensor covered and not in standby. Protected by vsync_thread's mutex.
+	int64_t worn_ns; //!< When worn last turned true. Protected by vsync_thread's mutex.
 	bool prox_worn; //!< Proximity sensor covered (removals held for MDP_PROX_OFF_HOLD_NS). Protected by vsync_thread's mutex.
 	bool prox_covered;   //!< What the sensor said last. Protected by vsync_thread's mutex.
 	int64_t prox_off_ns; //!< When it said uncovered. Protected by vsync_thread's mutex.
@@ -891,6 +902,9 @@ boost_display_kthread(void)
 static void
 set_panels_locked(struct mdp_target *t, bool on);
 
+static bool
+commit_black_locked(struct mdp_target *t);
+
 /*!
  * Take the panels over from the boot animation's held frame (MDP_SPLASH_HOLD), if it still holds them: they stay
  * lit for our first frame, or are blanked here (@p blank: the headset is not worn).
@@ -971,23 +985,45 @@ set_panels_locked(struct mdp_target *t, bool on)
 		}
 		os_nanosleep(60 * U_TIME_1MS_IN_NS);
 	}
-	// Off with HSYNC_SUSPEND: mdss powers the panels off as for POWERDOWN, but the fan driver
-	// (drivers/platform/oculus/vs1-board.c) only stops the fan on POWERDOWN or VSYNC_SUSPEND,
-	// so it keeps cooling the SoC, which may still be busy, while the headset is off the head.
-	if (ioctl(t->fb_fd, FBIOBLANK, on ? FB_BLANK_UNBLANK : FB_BLANK_HSYNC_SUSPEND) < 0) {
-		U_LOG_E("mdp: FBIOBLANK %s: %s", on ? "unblank" : "powerdown", strerror(errno));
+	// Off: dark first (black on powered panels, MDP_DARK_HOLD_NS), powered down later by the vsync thread
+	// (panels_power_down_locked), at once in standby. Back on from dark is a commit away; from powered down it is mdss's
+	// ~300 ms power-on sequence.
+	bool was_dark = t->dark;
+	if (!on && !t->standby && commit_black_locked(t)) {
+		unsigned int vsync_off = 0; // (no vsync events while nothing is shown)
+		ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &vsync_off);
+		t->dark = true;
+		t->dark_since_ns = os_monotonic_get_ns();
+	} else if (!(on && was_dark)) {
+		// Off with HSYNC_SUSPEND: mdss powers the panels off as for POWERDOWN, but the fan driver
+		// (drivers/platform/oculus/vs1-board.c) only stops the fan on POWERDOWN or VSYNC_SUSPEND,
+		// so it keeps cooling the SoC, which may still be busy, while the headset is off the head.
+		if (ioctl(t->fb_fd, FBIOBLANK, on ? FB_BLANK_UNBLANK : FB_BLANK_HSYNC_SUSPEND) < 0) {
+			U_LOG_E("mdp: FBIOBLANK %s: %s", on ? "unblank" : "powerdown", strerror(errno));
+		}
+		t->dark = false;
 	}
 	if (on) {
+		t->dark = false;
 		unlink(MDP_PANELS_OFF);
-	}
-	if (on) {
 		unsigned int vsync_on = 1;
 		ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &vsync_on);
 		set_brightness(t);
 		boost_display_kthread();
 	}
 	t->unblanked = on;
-	U_LOG_W("mdp: panels %s", on ? "on" : "off");
+	U_LOG_W("mdp: panels %s", on ? (was_dark ? "on (were dark)" : "on") : t->dark ? "dark" : "off");
+}
+
+//! The panels went dark MDP_DARK_HOLD_NS ago, or the headset sleeps: powered down. Call with vsync_thread's mutex held.
+static void
+panels_power_down_locked(struct mdp_target *t)
+{
+	if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_HSYNC_SUSPEND) < 0) {
+		U_LOG_E("mdp: FBIOBLANK powerdown: %s", strerror(errno));
+	}
+	U_LOG_W("mdp: panels off (dark for %.0f s)", (double)(os_monotonic_get_ns() - t->dark_since_ns) / 1e9);
+	t->dark = false;
 }
 
 static void
@@ -1053,7 +1089,17 @@ update_worn_locked(struct mdp_target *t)
 			close(flag);
 		}
 	}
+	bool was_worn = t->worn;
 	t->worn = t->prox_worn && !standby;
+	if (t->worn && !was_worn) {
+		t->worn_ns = os_monotonic_get_ns();
+		// vrcompositor's layer goes back to every frame as soon as MDP_PANELS_OFF is gone (it looks every 50 ms): its
+		// first fresh frame is the first the panels show (direct_tick, MDP_PUTON_WAIT_NS). Only with the layer's direct
+		// connection (Monado commits its frames; an external scanout must not commit to panels powered down).
+		if (!t->unblanked && t->direct.client_fd >= 0) {
+			unlink(MDP_PANELS_OFF);
+		}
+	}
 	// While the boot animation holds the panels (SteamVR has not shown anything yet), q1splash powers them down
 	// and up itself, so the Steam logo comes back when the headset is put on again: taken over here, they would
 	// light up black until SteamVR's first frame (2026-11-11).
@@ -1425,14 +1471,14 @@ head_lost(struct mdp_target *t)
 	       !(rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT);
 }
 
-//! The layers of a commit, turned into MDP_LOST_COLOR over the same rectangles of the panels.
+//! The layers of a commit, turned into a plain colour (MDP_LOST_COLOR, black) over the same rectangles of the panels.
 static void
-layers_lost_fill(struct mdp_input_layer *layers, int n)
+layers_fill(struct mdp_input_layer *layers, int n, uint32_t argb)
 {
 	for (int h = 0; h < n; h++) {
 		struct mdp_input_layer *l = &layers[h];
 		l->flags = MDP_LAYER_SOLID_FILL;
-		l->bg_color = MDP_LOST_COLOR;
+		l->bg_color = argb;
 		l->src_rect = (struct mdp_rect){0, 0, l->dst_rect.w, l->dst_rect.h}; // (no scaling on a solid fill)
 		l->buffer.width = l->dst_rect.w;
 		l->buffer.height = l->dst_rect.h;
@@ -1441,6 +1487,40 @@ layers_lost_fill(struct mdp_input_layer *layers, int n)
 		l->buffer.planes[0].stride = 0;
 		l->buffer.plane_count = 0;
 	}
+}
+
+//! Black on both panels (a plain fill, no buffer), for the panels kept powered while not worn (MDP_DARK_HOLD_NS).
+//! Call with vsync_thread's mutex held (serialized with the frames' commits and the panels' power changes).
+static bool
+commit_black_locked(struct mdp_target *t)
+{
+	struct mdp_input_layer layers[2];
+	memset(layers, 0, sizeof(layers));
+	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1: one per panel, as the frames
+	for (int h = 0; h < 2; h++) {
+		layers[h].pipe_ndx = pipes[h];
+		layers[h].alpha = 0xff;
+		layers[h].blend_op = BLEND_OP_OPAQUE;
+		layers[h].color_space = MDP_CSC_ITU_R_709;
+		layers[h].dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
+		layers[h].buffer.fence = -1;
+	}
+	layers_fill(layers, 2, 0xff000000u);
+	struct mdp_layer_commit c;
+	memset(&c, 0, sizeof(c));
+	c.version = MDP_COMMIT_VERSION_1_0;
+	c.commit_v1.input_layers = layers;
+	c.commit_v1.input_layer_cnt = 2;
+	c.commit_v1.release_fence = -1;
+	c.commit_v1.retire_fence = -1;
+	if (ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c) != 0) {
+		U_LOG_W("mdp: black commit: %s (layer errors %d %d): panels powered down instead", strerror(errno),
+		        layers[0].error_code, layers[1].error_code);
+		return false;
+	}
+	close_fd(&c.commit_v1.release_fence);
+	close_fd(&c.commit_v1.retire_fence);
+	return true;
 }
 
 //! Call with D->lock held: show the two half buffers b (image `idx` of the layer, or output set `out`) on the
@@ -1473,7 +1553,7 @@ direct_commit(struct mdp_target *t, const struct direct_buf *b2, int idx, int ou
 		l->buffer.fence = -1;
 	}
 	if (D->lost_now) {
-		layers_lost_fill(layers, 2);
+		layers_fill(layers, 2, MDP_LOST_COLOR);
 	}
 	struct mdp_layer_commit c;
 	memset(&c, 0, sizeof(c));
@@ -3720,7 +3800,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 	int64_t now = os_monotonic_get_ns();
 	os_thread_helper_lock(&t->vsync_thread);
 	bool worn = t->worn;
-	if (worn && D->latest >= 0) {
+	// just put on: a frame made since, or none for MDP_PUTON_WAIT_NS (the newest one may be from the idle 2 a second)
+	bool fresh = t->unblanked || D->latest_frame.time_ns >= t->worn_ns || now - t->worn_ns > MDP_PUTON_WAIT_NS;
+	if (worn && D->latest >= 0 && fresh) {
 		t->last_present_ns = now; // keeps the panels on (see the vsync thread)
 		if (!t->unblanked) {
 			set_panels_locked(t, true);
@@ -4193,6 +4275,10 @@ vsync_thread_func(void *ptr)
 		if (t->unblanked && os_monotonic_get_ns() - t->last_present_ns > U_TIME_1S_IN_NS) {
 			set_panels_locked(t, false);
 		}
+		if (t->dark && !t->unblanked &&
+		    (t->standby || os_monotonic_get_ns() - t->dark_since_ns > MDP_DARK_HOLD_NS)) {
+			panels_power_down_locked(t);
+		}
 		poll_brightness_locked(t);
 		os_thread_helper_unlock(&t->vsync_thread);
 		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
@@ -4585,7 +4671,7 @@ target_present(struct comp_target *ct,
 		l->buffer.fence = -1;
 	}
 	if (head_lost(t)) {
-		layers_lost_fill(layers, 2); // (only Monado's own frames: no app yet)
+		layers_fill(layers, 2, MDP_LOST_COLOR); // (only Monado's own frames: no app yet)
 	}
 	struct mdp_layer_commit c;
 	memset(&c, 0, sizeof(c));
@@ -4705,6 +4791,9 @@ target_destroy(struct comp_target *ct)
 		take_splash_locked(t, false); // q1splash must not commit on the panels blanked here
 		t->unblanked = true; // force: also blank what an earlier process left on
 		set_panels_locked(t, false);
+		if (t->dark) {
+			panels_power_down_locked(t); // not left powered by a Monado that is gone
+		}
 	}
 	close_fd(&t->prox_fd);
 	close_fd(&t->vsync_fd);

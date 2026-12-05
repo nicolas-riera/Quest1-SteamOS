@@ -61,6 +61,15 @@ lists what is left to do).
   GStreamer only sees the plugins the movie needs, with a registry of its own (device/holo-bootsplash.sh):
   scanning all of them opened the venus decoder, whose open waits ~60 s for its firmware, so the 30 s unit was
   killed before the registry was written and no boot showed anything (2026-11-11).
+- Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
+  "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
+  power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
+  headset is taken off (`MDP_DARK_HOLD_NS`, a plain black fill on both pipes; black lights no pixel of these OLED
+  panels) and powers them down after that, or at once in standby; put back on within those 5 minutes, they light
+  with the next commit. The old picture was the newest frame Monado had, made while not worn (vrcompositor at 2
+  frames a second): now, at put-on, Monado removes `/tmp/quest1-panels-off` at once (the layer goes back to every
+  frame within 50 ms) and lights the panels with the first frame made after the put-on, or after 250 ms
+  (`MDP_PUTON_WAIT_NS`). Checked: the black fill accepted ("panels dark" in Monado's log); user, worn: both fixed.
 - Restart from Steam: retest. If it works, drop the sshd `pam_systemd` workaround in
   `device/holo-perf.sh`.
 
