@@ -35,6 +35,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   Steam's tree, no real stream running. Measured 2026-12-03 (GPU at 710 MHz, panels off): vrcompositor 11.9-12.1
   ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate. Its stream holds no
   key colour, so `keyed` does not run Monado's keyed composite: measure that with a real stream (2026-12-05).
+- `udpburst.py`: the headset's Wi-Fi receive path under a stream's bursts without Steam: `send HOST` on the PC sends
+  frames at 72 Hz as bursts with a keyframe each second (`UB_KEY` datagrams of 1400 bytes), `recv` on the headset
+  (`chrt -f 40`, as vrlink) counts each frame's datagrams and the kernel's UDP counters over the run.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""udpburst.py: the headset's Wi-Fi receive path under a stream's bursts, without Steam (test tool).
+
+    on the headset:  udpburst.py recv [SECS] [PORT]        counts what arrives, per frame
+    on the PC:       udpburst.py send HOST [SECS] [PORT]   frames at 72 Hz, each sent as one burst
+
+Steam Link VR's picture comes as one burst of datagrams per frame, a keyframe of ~500 of them (~700 KB) when vrlink
+asks for one; on 2026-12-05 whole keyframes went missing before the headset's socket, and vrlink's resets asked for
+more keyframes, which went missing too, for 3-8 s. This sends the same shape: 72 frames a second of FRAME_PKTS
+datagrams, a keyframe of KEY_PKTS every second (UB_FRAME, UB_KEY: other sizes; the same on both sides). The receiver counts each frame's datagrams, and per second the frames
+that lost some or all of theirs; at the end it prints the totals and the kernel's UDP counters over the run
+(InDatagrams, RcvbufErrors: a loss the kernel counted is the socket's; one it did not is before the kernel, in the
+driver or the radio). Run it as vrlink runs (chrt -f 40) to be in the same place in the scheduler.
+"""
+import os, socket, struct, sys, time
+
+PORT = 47999
+SIZE = 1400                 # datagram payload
+FPS = 72
+FRAME_PKTS = int(os.environ.get("UB_FRAME", 100))  # ~140 KB a frame: ~80 Mbit/s
+KEY_PKTS = int(os.environ.get("UB_KEY", 500))       # ~700 KB: the keyframe vrlink lost (UB_KEY on both sides)
+HDR = struct.Struct("<IHHd")  # frame, index, count, send time
+
+
+def snmp():
+    lines = [l.split() for l in open("/proc/net/snmp") if l.startswith("Udp:")]
+    return dict(zip(lines[0][1:], map(int, lines[1][1:])))
+
+
+def recv(secs, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+    s.bind(("0.0.0.0", port))
+    s.settimeout(0.5)
+    frames = {}  # frame -> [count expected, received]
+    k0, t0, end = snmp(), None, None
+    last_report, done_frames = time.time(), 0
+    tot = {"frames": 0, "partial": 0, "whole": 0, "keys": 0, "keys_hit": 0, "pkts": 0, "lost": 0}
+    seen_max = -1
+
+    def close_upto(limit):
+        nonlocal done_frames
+        sec = {"partial": 0, "whole": 0}
+        for f in sorted(k for k in frames if k <= limit):
+            cnt, got = frames.pop(f)
+            tot["frames"] += 1
+            tot["pkts"] += cnt
+            tot["lost"] += cnt - got
+            if cnt == KEY_PKTS:
+                tot["keys"] += 1
+            if got < cnt:
+                tot["partial"] += 1
+                sec["partial"] += 1
+                if cnt == KEY_PKTS:
+                    tot["keys_hit"] += 1
+        return sec
+
+    while True:
+        now = time.time()
+        if end and now > end:
+            break
+        try:
+            d = s.recv(65536)
+        except socket.timeout:
+            if t0 and time.time() - t0 > 2 and not frames:
+                pass
+            if seen_max >= 0 and end is None:
+                continue
+            continue
+        if len(d) < HDR.size:
+            continue
+        f, i, cnt, ts = HDR.unpack_from(d)
+        if t0 is None:
+            t0, end = time.time(), time.time() + secs
+        if f < seen_max - 8:  # a new run of the sender
+            continue
+        seen_max = max(seen_max, f)
+        e = frames.setdefault(f, [cnt, 0])
+        e[1] += 1
+        if now - last_report >= 1.0:
+            # frames older than 8 frames back are complete or lost
+            missing = [(fr, c - g) for fr, (c, g) in sorted(frames.items()) if fr <= seen_max - 8 and g < c]
+            sec = close_upto(seen_max - 8)
+            if sec["partial"]:
+                print("%s %d frames short: %s" % (time.strftime("%H:%M:%S"), sec["partial"],
+                                                   " ".join("%d-%d" % m for m in missing[:8])), flush=True)
+            last_report = now
+    close_upto(1 << 62)
+    k1 = snmp()
+    print("frames %d (keyframes %d), short %d (keyframes %d), datagrams %d, lost %d (%.3f %%)" % (
+        tot["frames"], tot["keys"], tot["partial"], tot["keys_hit"], tot["pkts"], tot["lost"],
+        100.0 * tot["lost"] / max(tot["pkts"], 1)))
+    print("kernel UDP over the run: InDatagrams +%d, RcvbufErrors +%d, InErrors +%d" % (
+        k1["InDatagrams"] - k0["InDatagrams"], k1["RcvbufErrors"] - k0["RcvbufErrors"], k1["InErrors"] - k0["InErrors"]))
+
+
+def send(host, secs, port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8 << 20)
+    pad = bytes(SIZE - HDR.size)
+    t0 = time.perf_counter()
+    f = sent = 0
+    while True:
+        due = t0 + f / FPS
+        now = time.perf_counter()
+        if now - t0 > secs:
+            break
+        if due > now:
+            time.sleep(max(0.0, due - now - 0.0005))
+            while time.perf_counter() < due:
+                pass
+        cnt = KEY_PKTS if f % FPS == 0 else FRAME_PKTS
+        ts = time.time()
+        for i in range(cnt):
+            while True:
+                try:
+                    s.sendto(HDR.pack(f, i, cnt, ts) + pad, (host, port))
+                    break
+                except (BlockingIOError, OSError):
+                    time.sleep(0.0001)
+        sent += cnt
+        f += 1
+    # a few empty frames so the receiver closes the last ones
+    for _ in range(12):
+        s.sendto(HDR.pack(f, 0, 1, time.time()) + pad, (host, port))
+        f += 1
+        time.sleep(1 / FPS)
+    print("sent %d frames, %d datagrams in %.1f s" % (f, sent, time.perf_counter() - t0))
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if not a:
+        sys.exit(__doc__)
+    if a[0] == "recv":
+        recv(float(a[1]) if len(a) > 1 else 30, int(a[2]) if len(a) > 2 else PORT)
+    elif a[0] == "send":
+        send(a[1], float(a[2]) if len(a) > 2 else 30, int(a[3]) if len(a) > 3 else PORT)
+    else:
+        sys.exit(__doc__)

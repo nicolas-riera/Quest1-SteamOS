@@ -1120,6 +1120,26 @@ receive probe writing to `/userdata`):
   available memory stayed at 280-460 MB. Same open question as 2026-12-02/03: what loses the packets before the
   socket (the driver's receive ring, the radio). Next session: per-second wlan0 packets, `iw` station rx rate and
   MCS, the driver's own receive counters, sampled at 0.5 s through a dip.
+  - vrlink's own log of that session (`logs/vrlink.txt`) shows each stall's mechanism: a frame partly lost (once a
+    699 KB one, 295 datagrams to retry), "too many packets were missing even to retransmit. Aborting stream.", then
+    every second, for 3-8 s, two consecutive frames "entirely dropped" (no datagram of theirs seen) and "Received frame
+    outside of backtrack window. Resetting.". The pair lost each second is what vrlink waits for ~1 s after a reset
+    (in the tests below the picture comes back ~1 s after a reset). Meanwhile the decoder got packets and gave few
+    frames (44 in, 1 out). Each loop ended once vrlink found no free packet buffer ("Could not find a free OUTPUT
+    buffer"), its CheckStuck asked for a new IFrame, and the picture came back 0.3-0.5 s later. Over the session: 42
+    aborts, 81 resets, 21 "no free OUTPUT buffer", 7 hard resets; the audio jitter buffer underflowed 312 times.
+  - Tests the same night, the stream from the headset, SteamVR's empty scene, panels off (the user did not want to
+    play again before a fix): `tools/headset-dev/udpburst.py` (frames at 72 Hz, a keyframe burst each second, sent from
+    the PC) lost no burst of 0.7, 1.4, 2.7 or 4.1 MB at rest, nor of 0.7 MB under the stream simulator, except the
+    first one of each run, sent while power saving was still on (q1-wifipower turns it off within 2 s); kernel and
+    socket drops 0. `ksoftirqd/7` (the Wi-Fi's receive work) waited at most 14.5 ms in 60 s of a real stream (58 ms at
+    rest in 20 s; 472 ms since the boot, which included the Chromium benches). Receive cuts made on purpose with an
+    iptables rule on wlan0 (UDP only): 100 ms -> one reset, the picture back after ~1 s; 1.5 s -> one reset, back
+    ~1.2 s after the cut; five cuts of 150 ms a second apart -> 1.6 s without a picture after the first (CheckStuck
+    asked for an IFrame), 0.3 s after each next one, normal right after the last. So vrlink and the decoder recover
+    from losses here; what is left is why, in the game session, the frames ~1 s after each reset were lost again and
+    again. Not reproduced with the empty scene: it needs the game's content (larger frames) and the worn load (panels,
+    audio), so the data must be recorded in the user's sessions.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
