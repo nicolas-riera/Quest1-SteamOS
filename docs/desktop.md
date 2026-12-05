@@ -63,6 +63,8 @@ Everything above is the same, except gamescope:
 
 ## Known limits
 
+- After `quest1-apps` restarts on its own (a crash: users never restart it), SteamVR's dashboard bar is missing
+  until SteamVR restarts (the unit's cgroup holds vrdashboard's processes). Left as is (user, 2026-12-05).
 - Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
   desktop and the dashboard then stall (see the Performance section of docs/todo.md).
 - Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris).
