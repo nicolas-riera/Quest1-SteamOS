@@ -411,6 +411,32 @@ finger sensors). The PC's hands (`SVLHandTrackingDriver` in driver_vrlink.dll, s
 Valve's Android client sends. Making the PC get hands means writing that message from our shim (src/v4l2shim,
 quest1_vrlink.c) after reversing its format on the PC side and in the Android Steam Link APK (docs/todo.md).
 
+## 15. 2026-12-05: the v72 engine and models, taken by the installer
+
+The next step for the hands (user, 2026-12-05) is Meta's v72 hand tracking, the Quest 2's: a community port runs it on
+the Quest 1 (its own stand-in `libtrackingengines.so` sends the hands to the Quest 2's engine and keeps the head and
+the controllers on the Quest 1's, and a `libhexagon.so` stand-in moves the hand thread to the big cores; no source for
+either). Its pieces, compared with Meta's Quest 2 OTA of v72 (build 51272100125100150, 72.0.0.957):
+
+- the engine (`libtrackingengines.so`, 39 MB, in that OTA's `system_ext/lib64`): the port runs it **unchanged**
+  (same sha256);
+- the hand models (`system/etc/handtracking/runtime`, 33 files): the hollywood weights and `emm.ptl` are Meta's as
+  they are; `DETV62.bin/.json`, `DPEV23-26MG.ptl` and `MGV23-26MG.ptl` were changed by the porter (converted weights,
+  not small edits: a binary delta of `DETV62.bin` is 1.16 MB of its 1.5 MB), and `nimble_release_config_input.json`
+  is the porter's own.
+
+None of it can be in this repository (AGENTS.md section 3). The installer now takes Meta's part from Meta's file, as
+it does for the Quest 1's system (installer/README.md): `prepare.py`'s `hands` step downloads the Quest 2 OTA
+(1.07 GB, sha256 pinned in `sources.json` `hands_v72`), cuts its `system_ext` and `system` partitions out of the
+payload for a while, and copies the engine and `etc/handtracking` out of them with `installer/ext4read.py` (ext4 read
+in Python: `prepare.py` also runs on Windows); the build's `hands` step puts them in `/usr/lib/quest1/hands-v72`,
+each file checked against the step's manifest. Checked on the PC: the 34 files are identical to the same files read
+with `debugfs`, the engine to the port's.
+
+Open (docs/todo.md): something that loads the v72 engine for the hands next to the Quest 1's for the rest (our own,
+in place of the port's stand-ins), and the models converted for the Quest 1 (the porter's, by their public link if
+the user agrees, or a conversion of our own).
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list

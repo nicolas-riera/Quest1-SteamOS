@@ -41,6 +41,17 @@
       "boot"
     ]
   },
+  "hands_v72": {
+    "comment": "Hand tracking v72: Meta's last Quest 2 build of the tracking engine and its hand models (the Quest 2's own OTA, full A/B payload, same server as meta_ota). Only these files are taken (installer/ext4read.py), into /usr/lib/quest1/hands-v72. The engine is the one the community's Quest 1 port of v72 runs, unchanged (same sha256).",
+    "url": "https://files.cocaine.trade/firmware/meta/Quest%202/q2_51272100125100150.zip",
+    "sha256": "21263539989f1e5df19b38d8ad9c8378fe4b55a73f07284d61db26d6bdd5a1f7",
+    "post_build": "oculus/hollywood/hollywood:12/SQ3A.220605.009.A1/51272100125100150:user/release-keys",
+    "files": [
+      {"partition": "system_ext", "path": "/lib64/libtrackingengines.so", "to": "lib64/libtrackingengines.so",
+       "sha256": "1050c80f8f94a011c33dff10cbd11f3b224416d040e7b91f70251dd928e5e676"},
+      {"partition": "system", "path": "/system/etc/handtracking", "to": "etc/handtracking"}
+    ]
+  },
   "holo_packages": {
     "comment": "Holo's pacman repositories (Valve's public package server, the snapshot the rootfs comes from): the packages of device/packages.txt with all their dependencies, installed offline by build_image.py. Each file is checked against the repository database's sha256.",
     "server": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118/{repo}/os/aarch64/",

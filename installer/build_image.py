@@ -18,13 +18,15 @@ Steps:
     steam   the Steam client into ~steamos/.local/share/Steam
     meta    Meta's files in /usr/lib/quest1/meta: the system tree without what native Holo never uses
             (installer/meta-exclude.txt) and the modem image, mounted by device/holo-android-blobs.sh
+    hands   hand tracking v72 (the Quest 2's engine and hand models, prepare.py's stage/hands) in
+            /usr/lib/quest1/hands-v72, each file checked against stage/hands/manifest.json; skipped without it
     native  our prebuilt binaries (stage/prebuilt/native-arm64.tar.zst, tools/build-native.sh), then every
             install script in the chroot (device/install-image.sh)
     ours    this repository (/usr/lib/quest1/repo) and the version file
     finish  unmount, e2fsck
     sparse  Android sparse image
 """
-import argparse, bz2, json, os, re, shutil, signal, stat, struct, subprocess, sys, tempfile, time, zipfile
+import argparse, bz2, hashlib, json, os, re, shutil, signal, stat, struct, subprocess, sys, tempfile, time, zipfile
 
 import btrfsread  # noqa: E402 (next to this file)
 import frame_ota  # noqa: E402
@@ -95,6 +97,14 @@ def copytree(src, dst, prog, uid=None):
         run("chown", "-R", "%d:%d" % (uid, uid), dst)
 
 
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
 def unzip(path, dst, strip=0):
     """Extract a zip keeping the Unix modes and symlinks it stores. Entries made on Windows (Valve's client
     packages: everything 666) get 755 when they are ELF files or scripts, 644 otherwise, as the client does.
@@ -146,7 +156,7 @@ class Build:
         return self._repo
 
     CONSUMES = {"holo": ["holo"], "pkgs": ["pkgs"], "frame": ["frame"], "steam": ["steam"], "meta": ["meta"],
-                "native": ["prebuilt/native-arm64.tar.zst"]}
+                "hands": ["hands"], "native": ["prebuilt/native-arm64.tar.zst"]}
 
     def consume(self, step):
         for rel in self.CONSUMES.get(step, []):
@@ -457,6 +467,28 @@ class Build:
         shutil.copyfile(modem, os.path.join(d, "modem.img"))
         prog.add(os.path.getsize(modem))
 
+    def hands(self, prog):
+        """The Quest 2's tracking engine and hand models (v72), for the hand tracking port (docs/hand-tracking.md)."""
+        src = os.path.join(self.stage, "hands")
+        man = os.path.join(src, "manifest.json")
+        if not os.path.isfile(man):
+            log("hands: nothing staged (prepare.py --only hands), skipped")
+            return
+        files = json.load(open(man))["files"]
+        prog.total = sum(os.path.getsize(os.path.join(src, *rel.split("/"))) for rel in files)
+        dst = os.path.join(self.mnt, "usr", "lib", "quest1", "hands-v72")
+        shutil.rmtree(dst, ignore_errors=True)
+        for rel, want in sorted(files.items()):
+            s, d = os.path.join(src, *rel.split("/")), os.path.join(dst, *rel.split("/"))
+            if sha256_file(s) != want:
+                sys.exit("hands: %s does not match its manifest" % rel)
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            shutil.copyfile(s, d)
+            os.chmod(d, 0o644)
+            prog.add(os.path.getsize(s))
+        shutil.copyfile(man, os.path.join(dst, "manifest.json"))
+        log("hands: %d files in /usr/lib/quest1/hands-v72" % len(files))
+
     def native(self, prog):
         """Our binaries, then every install script inside the image (device/install-image.sh)."""
         tz = os.path.join(self.stage, "prebuilt", "native-arm64.tar.zst")
@@ -681,7 +713,7 @@ def write_sparse(raw, out, prog):
     log("sparse image: %s, %.2f GB of data in %d chunks" % (out, data / GB, len(chunks)))
 
 
-STEPS = ["format", "holo", "setup", "pkgs", "frame", "steam", "meta", "native", "ours", "finish", "sparse"]
+STEPS = ["format", "holo", "setup", "pkgs", "frame", "steam", "meta", "hands", "native", "ours", "finish", "sparse"]
 
 
 def main():

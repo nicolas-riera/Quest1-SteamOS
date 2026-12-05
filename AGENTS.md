@@ -167,7 +167,7 @@ this is the command sequence.
    - **In WSL 2 / Linux, as root.** This needs `chroot` with qemu-user binfmt for aarch64, GNU tar, zstd and libzstd,
      and e2fsprogs: `python3 installer/build_image.py --stage W/stage --out userdata.simg --scratch DIR`.
 
-   The steps are `format holo setup pkgs frame steam meta native ours finish sparse`. `--only` resumes from a step.
+   The steps are `format holo setup pkgs frame steam meta hands native ours finish sparse`. `--only` resumes from a step.
 5. **Install.** Back to the bootloader, then exactly what the app does (`app/install.go`):
    ```sh
    fastboot flash boot_a out/boot-native-holo.img && fastboot flash boot_b out/boot-native-holo.img

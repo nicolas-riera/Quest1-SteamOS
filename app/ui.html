@@ -93,9 +93,10 @@ const CHECKS = [["adb","Headset connected"],["model","Oculus Quest 1"],["build",
 const GROUPS = [
   ["Preparing", [["files","Installer files"],["boot","Starting the installer on the headset"],["scratch","Preparing the headset's storage"]]],
   ["Downloading (on the headset)", [["dl:repo","Project files"],["dl:prebuilt","Project programs"],["dl:holo","SteamOS base"],
-    ["dl:pkgs","SteamOS packages"],["dl:steam","Steam"],["dl:frame","SteamVR (Steam Frame image)"],["dl:meta","Meta tracking software"]]],
+    ["dl:pkgs","SteamOS packages"],["dl:steam","Steam"],["dl:frame","SteamVR (Steam Frame image)"],["dl:meta","Meta tracking software"],
+    ["dl:hands","Hand tracking (Quest 2 v72)"]]],
   ["Building the system", [["build:format","File system"],["build:holo","SteamOS base"],["build:setup","Base setup"],
-    ["build:pkgs","Packages"],["build:frame","SteamVR"],["build:steam","Steam"],["build:meta","Tracking software"],
+    ["build:pkgs","Packages"],["build:frame","SteamVR"],["build:steam","Steam"],["build:meta","Tracking software"],["build:hands","Hand tracking"],
     ["build:native","Quest 1 support"],["build:ours","Project files"],["build:finish","Checking"],["build:sparse","Packing"]]],
   ["Installing", [["download","Copying the system to this PC"],["charge","Battery at 50 % or more"],["flash","Writing the system to the headset"],["cleanup","Cleaning up"]]]];
 const $ = id => document.getElementById(id);

@@ -56,6 +56,7 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
    | Steam client arm64 | Valve's client CDN, channel `steam_client_linuxarm64` (public): 35 zips, ~1 GB, staged as they are (the build unpacks them) | works |
    | SteamVR arm64, GTK 2 | **the Steam Frame's recovery image** (alternative source, SteamVR 2.17.10), public: `steamframe-oobe-repair-20260922.5153644-0.3.0.img.bz2` on Valve's image server (linked from store.steampowered.com/steamos/download/?ver=steamframe), 4.07 GB. It ships `/opt/steamvr` (where the development headset's SteamVR comes from) and the GTK 2 libraries `steamui.so` needs (gone from Holo and Arch ARM). SteamVR has no other public arm64 download (app 250820's public depots are x86) | works: a GPT disk (512-byte sectors: esp, efi-A, rootfs-A, var-A, home); the build cuts `rootfs-A` (btrfs) out of the bz2 stream and copies from it. **Default source, `"frame_source": "ota"` in `sources.json` (the default now; `prepare.py --frame-source recovery` or `"frame_source": "recovery"` selects the 0.3.0 recovery image, SteamVR 2.17.10)**: Valve's public Steam Frame *update server* (`steamdeck-images.steamos.cloud/vr/<buildid>/`), newer than the recovery image (build 20261113.6134720 = version 0.5.9, SteamVR 2.19.3) and smaller to download (~3.65 GiB instead of ~7 GB). It has no full image, only a RAUC bundle (`.raucb`, a squashfs with the casync index `rootfs.img.caibx` and `manifest.raucm`) and a casync chunk store (`chunks.castr/<4 hex>/<id>.cacnk`, zstd, id = SHA-512/256 of the uncompressed chunk). `prepare.py` (standard library only, it cannot decompress zstd) downloads the bundle (pinned sha256) and every chunk of the build's `.chunks_details.json` (16 threads, retried, resumable, kept in `dl/frame-ota/`) into `stage/frame/`; the build ([`frame_ota.py`](frame_ota.py): squashfs and casync index read in Python, zstd through libzstd) rebuilds the 10 GiB rootfs as a sparse file, checking every chunk's hash, then the whole image against `manifest.raucm` and the `rootfs_sha256` pinned in `sources.json`, and reads it with `btrfsread.py` like the cut `rootfs-A` |
    | Meta's tracking stack, GPU driver, firmware | Meta's last Quest 1 OTA (`q1_49845030443200410.zip`, files.cocaine.trade): `system`, `modem` (+ `boot` to restore stock) from its `payload.bin` | works: all three are **bit-identical** to a dump of a headset on that build |
+   | Hand tracking v72 | Meta's Quest 2 OTA of v72 (`q2_51272100125100150.zip`, same server, 1.07 GB, `sources.json` `hands_v72`): `system_ext` and `system` out of its `payload.bin` for a while, then only the tracking engine (`/lib64/libtrackingengines.so`, 39 MB, its sha256 pinned) and the hand models (`/system/etc/handtracking`, 33 files, 33 MB) out of them with [`ext4read.py`](ext4read.py) (ext4 in Python: `prepare.py` runs on Windows too) into `stage/hands/` with a `manifest.json` of their hashes | works (2026-12-05, on the PC: 34 files, identical to the same files read by `debugfs`); the engine is bit-identical to the one the community's Quest 1 port of v72 runs |
 
    Meta: native Holo runs no Android framework, no Java, no app and no 32-bit process, so the build leaves
    them out of the `system` tree ([`meta-exclude.txt`](meta-exclude.txt)): 577 MB kept of 1.9 GB (the
@@ -82,6 +83,7 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
    | `frame` | `/opt/steamvr` and GTK 2 from the Frame's rootfs (`rootfs-A` cut out of the recovery image's bz2 stream, or rebuilt from the update server's chunks, whichever is in `stage/frame`), then `device/holo-steamvr.sh install` from outside (`ROOT=`: no python3 in Holo core) |
    | `steam` | Valve's client zips unpacked into `~steamos/.local/share/Steam` |
    | `meta` | Meta's trimmed `system` tree and the `modem` image in `/usr/lib/quest1/meta` (`device/holo-android-blobs.sh` mounts them) |
+   | `hands` | the v72 engine and hand models in `/usr/lib/quest1/hands-v72` (`lib64/`, `etc/handtracking/`), each checked against the manifest; skipped when nothing was staged. Nothing uses them yet: the port is open work (docs/hand-tracking.md) |
    | `native` | our binaries (`native-arm64.tar.zst`), then [`device/install-image.sh`](../device/install-image.sh) in the chroot: the `steamos` user, the units set up by hand on the development headset, every `device/holo-*.sh install`, the SteamVR driver's registration |
    | `ours`, `finish`, `sparse` | this repository in `/usr/lib/quest1/repo` and the version file, `e2fsck`, the Android sparse image (only the used blocks) |
 
@@ -106,8 +108,8 @@ wiped; the headset boots Meta's OS and can update itself.
 
 - `@space {"need": bytes, "free": bytes}`: the free-space check (prepare.py stops when it fails)
 - `@step {"step": name, "status": "start"|"done"}`: one per step (download: `repo prebuilt holo pkgs steam
-  frame meta`; on the headset: `upload`, then the build's `format holo setup pkgs frame steam meta native
-  ours finish sparse`, then `download`)
+  frame meta hands`; on the headset: `upload`, then the build's `format holo setup pkgs frame steam meta hands
+  native ours finish sparse`, then `download`)
 - `@progress {"step": name, "done": n, "total": n}`: bytes of the step (downloaded, read, written), at most
   twice a second, so each step gets its own bar.
 

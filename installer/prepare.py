@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installer step 1 (PC): fetch and verify everything the SteamOS image is built from, into a work folder.
 
-    prepare.py [--workdir DIR] [--only repo,holo,steam,frame,meta] [--cleanup]
+    prepare.py [--workdir DIR] [--only repo,holo,steam,frame,meta,hands] [--cleanup]
 
 Work folder (default %TEMP%/quest1-steamos): dl/ holds the downloads (kept between runs, re-used when their hash
 still matches), stage/ what the image build (build_image.py, on the headset) takes:
@@ -14,6 +14,7 @@ still matches), stage/ what the image build (build_image.py, on the headset) tak
     stage/prebuilt/   our binaries (prebuilt branch): native-arm64.tar.zst, boot-native-holo.img, installer.img
     stage/pkgs/       Holo packages (device/packages.txt + dependencies) and the repository databases
     stage/meta/       system.img and modem.img from Meta's OTA (tracking stack, GPU driver, firmware), boot.img (restore)
+    stage/hands/      hand tracking v72 from the Quest 2's OTA: lib64/libtrackingengines.so and etc/handtracking/
     stage/report.json versions and hashes of all of the above
 Progress for the app: lines "@step {json}" (a step starts/ends) and "@progress {json}" (bytes done/total of the
 step), at most twice a second; other lines are a human log. Before anything, the free space of the work folder's
@@ -389,6 +390,60 @@ def step_meta(src, dl, stage, rep, prog):
                    "images": {p: sha256(os.path.join(out, p + ".img")) for p in src["partitions"]}}
 
 
+def load_tool(stage, name):
+    """A module of this repository: the staged tree's when there is one, else the one next to this file."""
+    for d in (os.path.join(stage, "repo", "installer"), os.path.join(stage, "repo", "tools"), HERE,
+              os.path.join(HERE, "..", "tools")):
+        p = os.path.join(d, name + ".py")
+        if os.path.exists(p):
+            spec = importlib.util.spec_from_file_location(name, p)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+    sys.exit("%s.py not found" % name)
+
+
+def step_hands(src, dl, stage, rep, prog):
+    """The Quest 2's tracking engine and hand models (v72): their partitions out of the OTA's payload, the files out of
+    those (ext4, read in Python), the partition images deleted again."""
+    z = os.path.join(dl, os.path.basename(src["url"]))
+    fetch(src["url"], z, src["sha256"], prog)
+    with zipfile.ZipFile(z) as f:
+        meta = f.read("META-INF/com/android/metadata").decode()
+    post = dict(l.split("=", 1) for l in meta.splitlines() if "=" in l).get("post-build")
+    if post != src["post_build"]:
+        sys.exit("Quest 2 OTA: build %s, expected %s" % (post, src["post_build"]))
+    out = os.path.join(stage, "hands")
+    tmp = os.path.join(stage, "hands-partitions")
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    pe, e4 = load_tool(stage, "payload_extract"), load_tool(stage, "ext4read")
+    parts = sorted({f["partition"] for f in src["files"]})
+    argv = sys.argv
+    try:
+        sys.argv = ["payload_extract.py", z, tmp] + parts
+        pe.main()
+    finally:
+        sys.argv = argv
+    files = {}
+    try:
+        for f in src["files"]:
+            dest = os.path.join(out, *f["to"].split("/"))
+            for rel, size in e4.Ext4(os.path.join(tmp, f["partition"] + ".img")).copy(f["path"], dest):
+                p = dest if os.path.isfile(dest) else os.path.join(dest, *rel.split("/"))
+                files[os.path.relpath(p, out).replace(os.sep, "/")] = sha256(p)
+            if f.get("sha256") and files.get(f["to"]) != f["sha256"]:
+                sys.exit("Quest 2 OTA: %s is %s, expected %s" % (f["to"], files.get(f["to"]), f["sha256"]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if MOVE:
+        os.remove(z)
+    with open(os.path.join(out, "manifest.json"), "w", newline="\n") as m:
+        json.dump({"build": post, "files": files}, m, indent=1, sort_keys=True)
+    log("hands: %d files from %s" % (len(files), post))
+    rep["hands"] = {"build": post, "sha256": src["sha256"], "files": len(files)}
+
+
 # name, function, sources.json key, download size estimate (bytes) or None (HEAD), staged bytes beyond the download
 STEPS = [("repo", step_repo, "repo", 8 << 20, 16 << 20),
          ("prebuilt", step_prebuilt, "prebuilt", 80 << 20, 0),
@@ -396,7 +451,8 @@ STEPS = [("repo", step_repo, "repo", 8 << 20, 16 << 20),
          ("pkgs", step_pkgs, "holo_packages", None, 0),
          ("steam", step_steam, "steam_client", None, 0),
          ("frame", step_frame, None, None, 0),
-         ("meta", step_meta, "meta_ota", None, int(2.8 * GB))]
+         ("meta", step_meta, "meta_ota", None, int(2.8 * GB)),
+         ("hands", step_hands, "hands_v72", None, int(2.4 * GB))]  # (its two partitions, for a while)
 
 
 def check_space(src, workdir, steps, dl):
