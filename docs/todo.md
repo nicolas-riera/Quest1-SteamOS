@@ -476,10 +476,6 @@ unusable as it is), then the tracking, then the stability; the rest after.
   pass of each page frame in the GPU process (~10 % of its pixels, its image read by nothing in the next frames'
   GPU work: find its consumer); the top bar's blur(100px) backdrop (2.1 of the 14-16 ms a page frame takes alone on
   the GPU; no MSAA there to drop).
-- After a real Steam Link VR stream: count `No GPU timing Vulkan device` in
-  `~/.local/share/Steam/logs/vrclient_vrlink.txt` (count only: that log holds the connection ID). The simulator makes
-  3 errors per submit there, ~20 % of its vrlink's CPU (docs/performance.md, "the stream's vrlink process"). If the
-  real vrlink does too, find what vrclient wants for its GPU timing.
 - Clicks in Steam's VR UI (user, 2026-12-04: changing tabs or opening the quick menu is too slow; docs/performance.md,
   2026-12-05): the renderer's main thread spends 1.5-2.3 s of CPU a navigation, mostly Valve's JS. Leads left:
   - Valve's 70 `:root:has(...)` accent rules cost ~30 % of the style time of a click. Rewriting them in the page works

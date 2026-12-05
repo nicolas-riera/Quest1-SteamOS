@@ -8,7 +8,8 @@ js() { $C "[[\"Runtime.evaluate\", {\"expression\": \"$1\", \"returnByValue\": t
 running() { pgrep -x vrlinkrunthread >/dev/null; }
 case "$1" in
 start)
-	id=$(grep -a -o "starting appid 250820 on [0-9]*" $L | tail -1 | awk '{print $NF}')
+	# Steam rotates the log at its start: the last stream can be in the previous one
+	id=$(grep -a -h -o "starting appid 250820 on [0-9]*" "${L%.txt}.previous.txt" $L 2>/dev/null | tail -1 | awk '{print $NF}')
 	[ -n "$id" ] || { echo "vrstream: no PC in Steam's log (stream once from the PC's side)"; exit 1; }
 	i=0; until js "typeof SteamClient.Apps.StreamGame" | grep -q function; do
 		i=$((i + 1)); [ $i -gt 300 ] && { echo "vrstream: Steam's UI not ready"; exit 1; }; sleep 2

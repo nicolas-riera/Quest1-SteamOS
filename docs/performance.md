@@ -217,6 +217,28 @@ diagnostics (`q1dec_client_frame_sample`) 19 %; reads of `/proc/self/status` 13 
   read of `/proc/self/status`, ~20 % of the process's CPU. The real vrlink makes a Vulkan device of its own, so the
   errors may come from the simulator alone; both log files on the headset are from simulator runs. To check after a
   real stream (docs/todo.md): in a one-hour stream that rate would be ~80 MB of log.
+  Checked with a real stream from the PC (2026-12-05): none (the count stayed 0 over 20 s of stream). The simulator's
+  vrlink only.
+
+## 2026-12-05: a real stream, with the headset on USB
+
+A real Steam Link VR stream (PC SteamVR, the headset put down, the dashboard open, 72 fps), `schedstat` over 20 s:
+the system 4.3 cores busy, of which trackingservice 0.93, vrlink 0.53, vrcompositor 0.50 (its RenderThread 0.39),
+the USB controller's bottom half (`dwc_bh_worker`) 0.39, Steam's renderer 0.25.
+
+- **On USB, the stream comes in twice.** vrlink's multi-link sends every packet on each link: `usb0` and `wlan0` each
+  received 109 Mbit/s, 12,800 packets a second, the same counts to the packet. vrlink's USB receive thread took
+  214 ms/s (7,400 wake-ups a second, `perf`: mostly the network stack's softirq run in its context and the copies),
+  its Wi-Fi one 120 ms/s (1,000 wake-ups: the Wi-Fi driver hands ~13 packets at a time), and the USB gadget's
+  bottom half 389 ms/s. Without the cable (the user's case) only the Wi-Fi copy is there: measurements of a stream
+  with the headset on USB overstate the receive side by ~0.6 of a core. The USB link stays allowed (multi-link wants
+  it, docs/streaming.md).
+- **The dashboard's pointer costs Steam a frame per compositor frame.** With the dashboard open, SteamVR sends Steam's
+  VR page a mouse move at each frame vrcompositor composes, also when the pointer does not move (the headset on the
+  table: the same point, 642,118): ~117 a second during the stream, 4 a second at the 2 frames a second of the idle
+  path. Each costs Steam's renderer ~1.8 ms of input handling (Valve's React hover code) and a 3.2 ms main frame
+  (Chromium trace: `OnHandleInputEvent`, `BeginMainFrame`), ~0.28 of a core for nothing visible. SteamVR's and
+  Steam's behaviour; the events reach Steam inside SteamVR's client library, where we have no hook of our own.
 
 ## 2026-12-05: q1trackd at 50 updates a second while not worn; a futex to Monado, not kept
 
