@@ -14,7 +14,9 @@
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
+#                      dri/quest1_drv_video.so and libquest1_gbm.so (src/vaapi),
 #                      libquest1_memtrim.so (src/memtrim), qt6/plugins/ksystemstats (src/ksysgpu)
+#   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
@@ -106,6 +108,14 @@ cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_v4l2.
 # libdrm.so.2 (device/holo-steam-session.sh links them into /usr/local/lib/quest1-streamclient)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_angle_egl.so v4l2shim/quest1_angle_egl.c -ldl
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_streamdrm.so v4l2shim/quest1_streamdrm.c
+# VA-API on the venus decoder (quest1_drv_video.so, libva's driver "quest1"), and the GBM device and render node
+# that Chromium wants for it on X11 (libquest1_gbm.so): the Flatpak Chromium's hardware video (device/holo-flatpak-gpu.sh)
+install -d $D/usr/local/lib/dri $D/usr/local/share/quest1
+cc -O2 -fPIC -shared -fvisibility=hidden -Wextra -Wno-unused-parameter -o $D/usr/local/lib/dri/quest1_drv_video.so \
+	vaapi/quest1_drv_video.c -ldl -lpthread
+cc -O2 -fPIC -shared -fvisibility=hidden -Wextra -Wno-unused-parameter -o $D/usr/local/lib/libquest1_gbm.so vaapi/quest1_gbm.c \
+	-ldl -lpthread
+cp -r chromium-hwvideo $D/usr/local/share/quest1/chromium-hwvideo
 # VLC's libavcodec 58 and the v4l2m2m decoders: the timestamps (q1-vlc preloads it)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_vlcfix.so v4l2shim/quest1_vlcfix.c -ldl
 # Remote Play spectator: the PC's input, cursor and gamepads kept out of the headset, Steam's VR stream fed with

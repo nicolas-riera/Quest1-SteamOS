@@ -125,6 +125,7 @@ sh holo-hands.sh install
 sh holo-qam.sh install
 sh holo-bluetooth.sh install
 sh holo-desktop.sh install
+sh holo-flatpak-gpu.sh install
 sh holo-bootsplash.sh install
 
 # --- the SteamVR driver: registered for steamos like `vrpathreg adddriver` does ------------------------------
