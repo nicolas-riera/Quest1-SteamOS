@@ -1857,16 +1857,28 @@ void State::Loop()
 	if (const char *e = getenv("QUEST1_CTRL_HZ"))
 		hz = atoi(e) > 0 ? atoi(e) : hz;
 	const auto period = std::chrono::microseconds(1000000 / hz);
-	const unsigned perSec = (unsigned)hz;
-	for (unsigned tick = 0; running; tick++) {
-		std::this_thread::sleep_for(period);
+	// Not worn (Monado keeps /tmp/quest1-unworn while the proximity sensor is uncovered): 10 ticks a second.
+	// 2026-12-05, headset put down with the controllers off: at 90 Hz this thread took 7.8 % of a core, and its IPC
+	// calls most of Monado's busiest thread (an IPC client thread, 12.5 %, nearly all socket syscalls). Put on, Monado
+	// removes the file at once and the next tick, at most 0.1 s later, is back at full rate.
+	const auto unwornPeriod = std::max(period, std::chrono::microseconds(100000));
+	double knobsAt = 0, calibAt = 0, pressAt = 0, profileAt = 0;
+	for (bool unworn = false; running;) {
+		std::this_thread::sleep_for(unworn ? unwornPeriod : period);
+		unworn = access("/tmp/quest1-unworn", F_OK) == 0;
 		double now = MonoSeconds();
-		if (tick % perSec == 0) // ~1 s
+		if (now >= knobsAt) {
+			knobsAt = now + 1.0;
 			ReadKnobs();
-		if (tick % (perSec / 4 + 1) == 0)
+		}
+		if (now >= calibAt) {
+			calibAt = now + 0.25;
 			PollCalibration();
-		if (tick % (perSec / 16 + 1) == 0)
+		}
+		if (now >= pressAt) {
+			pressAt = now + 1.0 / 16;
 			PollPress();
+		}
 
 		XrActiveActionSet active{set, XR_NULL_PATH};
 		XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1878,7 +1890,8 @@ void State::Loop()
 			CLog("quest1: controllers: input %s (xrSyncActions %d)\n", focused ? "focused" : "not focused", (int)r);
 		wasFocused = focused;
 
-		if (tick % 256 == 0) {
+		if (now >= profileAt) {
+			profileAt = now + 3.0;
 			// log the interaction profile Monado picked for each hand
 			for (int h = 0; h < 2; h++) {
 				XrInteractionProfileState ps{XR_TYPE_INTERACTION_PROFILE_STATE};

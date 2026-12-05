@@ -99,6 +99,22 @@ later: 1.8 % of a core. Checked: no disable/enable in its log; the room view tur
 provider back to a composite per frame set, 39 % of a core while shown). The ready frame is up to 1.5 s old instead of
 0.5 when the room view turns on, for the frame or two before the next one.
 
+## 2026-12-05: idle, the controllers' thread at 10 Hz while the headset is not worn
+
+With the headset put down (panels off, controllers asleep), `thr.py` over 20 s: the driver's controller thread
+(`quest1 ctrl`, src/steamvr-quest1/controllers.cpp) 7.8 % of a core, and Monado's busiest thread 12.6 %: an IPC
+client thread (`perf`: `ipc_server_client_thread`, nearly all socket syscalls and epoll), serving the controller
+thread's ~5 IPC calls a tick at 90 ticks a second for nobody. The thread now ticks 10 times a second while Monado's
+`/tmp/quest1-unworn` exists (the proximity sensor uncovered; never with `QUEST1_IGNORE_PROX`), and its periodic jobs
+(knobs, calibration, simulated presses, the profile log) go by time instead of tick counts. Put down: `quest1 ctrl` 7.8
+-> 1.1-1.2 %, Monado's IPC thread 12.6 -> 7.7-8.1 %. The flag removed by hand (as Monado does at a put-on): back to 8.3 %
+and 13 % at once, the driver logging `proximity: worn`; put back, 1.1 % again. A put-on reaches the thread within its
+0.1 s sleep, while the panels are still powering up.
+
+The other idle costs looked at the same night, left as they are: Meta's trackingservice (~1 core: IOTcam 69 %,
+CtrllrCam 21 % for controllers that are asleep, on CPUs 0-3; it stops in standby, docs/todo.md), vrcompositor's render
+thread at 9 fps (10-11 %, diffuse), fakelogd (1.6 %, already batched).
+
 ## 2026-12-05: the room view, with and without a stream; SteamVR's UI during a stream
 
 - **Room view alone** (no stream, panels on, GPU at 710 MHz): GPU 52 % busy, vrcompositor 4.66 ms a vsync, Monado
