@@ -666,6 +666,10 @@ Also measured that day, not levers (no image change allowed, user: the experienc
 - Comparing totals: the gpuexcl "ms a vsync" figure is per 1/72 s; when the frame rate drops, a frame's own GPU time is
   that times 72 / fps (55-65 fps at 12-12.5 ms a vsync is ~14-15 ms a frame, over the 13.9 ms budget).
 
+2026-12-05: with a real stream (the PC's key in its picture) the room view cost Monado's warp 7 ms a frame, not
+vrcompositor's passes: its `KEYED` composite took the key per colour channel. Fixed in the shader (docs/streaming.md,
+"The keyed picture's cost, with a real stream"): vrcompositor 46-52 -> 69-72 fps with the room view on during a stream.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:

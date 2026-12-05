@@ -1291,10 +1291,34 @@ what the key leaves out is not checked), the dashboard closed, the room view on,
 picture, vrcompositor 69.4-70.8 fps, its GPU 8.6-9.1 ms a vsync and Monado's 4.5 (GPU 100 % busy). The same case
 before the composite (docs/passthrough.md, 2026-12-04): vrcompositor 12-12.5 ms a frame, 48-60 fps worn. With the
 room view off and keyed flags (which the PC sends only with the room view on), vrcompositor still draws its eye
-passes (7.8-8.2 ms) and drops to 48-65 fps. Open: a worn check of the picture with the dashboard open and of the
-keyed picture over the room; the A/B switch (`nocompose` in `/tmp/quest1-layer`) goes before this leaves its branch.
-Test pitfall: `vrdash hide` no longer closes the dashboard (it reports visible: 1 after); a system button press from
-`/tmp/quest1-ctrl-press` does, but setting the simulated controllers back to disconnected opens it again.
+passes (7.8-8.2 ms) and drops to 48-65 fps. The A/B switch of this work (`nocompose` in `/tmp/quest1-layer`) was
+removed before the branch was merged (2026-12-05).
+Test pitfalls: `vrdash hide` no longer closes the dashboard (it reports visible: 1 after); a system button press from
+`/tmp/quest1-ctrl-press` does, but setting the simulated controllers back to disconnected opens it again (write
+`right connected <s>` before the press). And the simulator's keyed runs never ran the `KEYED` variant: its stream
+holds no key colour, so the layer saw no key and Monado composited it plainly; the 4.5 ms above is the plain path.
+
+**The keyed picture's cost, with a real stream (2026-12-05).** User, worn in VRChat: with the room view on during a
+stream the headset lagged hard, dashboard open or not. Real stream from the PC (SteamVR's home), panels on at 2 %, the
+dashboard really closed (system press) then open, the room view through the system layer's mailbox, three 13 s
+windows each:
+
+| | vrcompositor | Monado's warp (GPU) |
+| --- | --- | --- |
+| room view off | 71.6-71.9 fps | 3.2-3.4 ms |
+| room view on (the PC keys its picture), before | 46-52 fps | 10.4-10.5 ms |
+| the key taken once a pixel | 67.6-71.6 fps | 7.2-7.3 ms |
+| and one layer shown as stored | 69-71.9 fps (mostly 71.5) | 6.0-6.3 ms |
+
+The `KEYED` variant took the key per colour channel: three RGB taps of the picture and three of its inset, each
+decoded from sRGB, and the overlays decoded three times, in every pixel. Now the key is taken once, at green's place,
+from the tap that gives green (all three channels of it), each channel's colour still at its own place (the lens'
+chromatic aberration); the alpha of the key's edge is green's for all three channels, a fraction of a texel from
+where red's and blue's were. And as in the plain path, where one layer alone shows it is the output as stored: the
+picture where it is opaque and no overlay covers it, the overlays (the room view) where the key leaves nothing of
+the picture; only the key's edges and the overlays' translucent parts are blended in linear light. Checked in a
+downscaled snapshot (deleted): the room under the PC's picture, its menu bar over it, 8 greenish pixels of 72,000.
+Worn look pending.
 
 ## 3. PC overlays (desktop and windows in the headset)
 
