@@ -41,31 +41,28 @@ from Valve's servers and from Meta's last Quest 1 update image.
 
 | Part | State |
 | --- | --- |
-| Boot | Linux 4.4 (Meta's kernel with backports for systemd 258), then SteamOS Holo with systemd as PID 1. The Steam Frame's logo replaces Meta's about 3.5 s into the boot, then the Steam Frame's boot animation plays with its sound. No Android |
-| Steam Frame mode | Steam and SteamVR start in the Steam Frame's mode: Steam recognises the headset as a Steam Frame and its VR UI is the main panel |
-| Display | Both panels at 72 Hz with Meta's lens distortion model and chromatic correction, a zero-copy path to the display controller, and a 72 Hz rotational re-projection in [Monado](https://monado.freedesktop.org/). SteamVR's head-locked HUD (volume, IPD) is drawn apart from the re-projection, so it stays steady. The panels light at once, with a fresh picture, when the headset is put on |
-| Brightness | SteamVR's own brightness setting (dashboard and Steam's quick menu), applied in the display controller with the panels' factory calibration so both eyes match |
-| SteamVR settings | An "Oculus Quest" page in SteamVR's settings, with a button that clears the spatial anchor map |
-| Quick menu | Steam's quick menu with the Steam Frame's Performance tab, and an "Oculus Quest" tab of our own (hand tracking, the power LED's colour and effects) |
-| Head tracking | 6DoF with Meta's own tracking service, run natively from the headset's partitions |
-| Controllers | Touch controllers with Meta's tracking (6DoF, with Meta's prediction), buttons, triggers, grips, sticks and vibration |
-| Hand tracking | Meta's hand tracking in SteamVR: Meta's hand model, the pinch as a click and a laser from the hand, a switch between hands and controllers in Steam's quick menu. Not passed to PC games over Steam Link VR. See [docs/hand-tracking.md](docs/hand-tracking.md) |
-| IPD | The physical IPD slider is read live and sets SteamVR's eye separation |
-| Audio | Speakers and microphone through PipeWire, with the volume buttons; the microphone with echo cancellation and noise suppression (running only while something records) |
-| Sensors | The proximity sensor turns the panels off when the headset is removed |
-| Heat | The CPUs scale their clock with the load, and the fan's speed follows the temperature (it never stops while the system runs) |
-| Playspace | The Steam Frame's room setup: floor height and drawing the boundary |
-| Passthrough | The Steam Frame's room view with the tracking cameras: 3D view, tint colour, double click on the Steam or Oculus button to toggle it. During a Steam Link VR stream the room shows under the PC's picture where the PC keys it out |
-| Power | Power button to Steam (sleep, power menu), shutdown and restart from Steam, battery levels, power LED, Meta's charging sound when the charger is plugged in (can be turned off in SteamVR's Oculus Quest settings) |
-| Identity | The system reports itself as SteamOS on an Oculus Quest (os-release, host name) |
-| GPU | The Adreno 540 Vulkan driver runs natively through libhybris |
-| Access | USB network (`ssh root@192.168.77.1`), a serial console over USB, native Wi-Fi |
-| Bluetooth | The WCN3990's Bluetooth with BlueZ, like the Steam Frame: the controller comes up with the headset's own address and finds devices (pairing to test). See [docs/bluetooth.md](docs/bluetooth.md) |
-| Desktop mode | The Steam Frame's desktop (nested KDE Plasma with Dolphin, Konsole, Discover...) from Steam's "+" menu, shown as a SteamVR overlay with the laser, scroll and keyboard; apps in windows of their own in VR, USB drives (exFAT, NTFS, ext4, FAT), KDE's System Monitor with the GPU's load. See [docs/desktop.md](docs/desktop.md) |
-| Video decode | The headset's hardware video decoder (venus) for H.264 and HEVC, through V4L2: FFmpeg and VLC with `q1-hwdec <program>` |
-| Steam Link (2D) | A PC game streamed to the headset in Steam's 2D stream, decoded in hardware, with the decoded frames going to the GPU without a copy (about 17% of a CPU core at 1080p60). See [docs/streaming.md](docs/streaming.md) |
-| Steam Link VR | The PC's VR games streamed to the headset, decoded in hardware, with a new picture every frame at 72 Hz, a sharp centre, a picture that stays steady as the head moves, and every controller button. The picture is composited straight into the display's re-projection, and the room view can be turned on during a stream. See [docs/streaming.md](docs/streaming.md) |
-| Spectator | Steam's "share your view" stream of the headset, encoded in hardware at about 35 fps |
+| Boot | SteamOS with systemd, no Android underneath; the Steam Frame's logo and boot animation ([frame-mode](docs/frame-mode.md)) |
+| Steam Frame mode | Steam sees the headset as a Steam Frame; its VR UI is the main panel ([frame-mode](docs/frame-mode.md)) |
+| Display | Both panels at 72 Hz with lens correction and re-projection ([direct-scanout](docs/direct-scanout.md)) |
+| Brightness | SteamVR's brightness setting, both eyes matched |
+| Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
+| Controllers | Touch controllers: 6DoF, buttons, sticks, vibration |
+| Hand tracking | Hands, pinch to click, laser ([hand-tracking](docs/hand-tracking.md)) |
+| IPD | The physical slider |
+| Audio | Speakers, microphone, volume buttons ([audio](docs/audio.md)) |
+| Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
+| Playspace | Floor height and boundary ([boundary](docs/boundary.md)) |
+| Proximity sensor | Panels off when the headset is taken off |
+| Power | Sleep, shutdown, restart, battery, power LED |
+| Quick menu | Performance tab and an Oculus Quest tab ([steam-quick-menu](docs/steam-quick-menu.md)) |
+| Heat | CPU scaling and fan curve |
+| Wi-Fi | Yes |
+| Bluetooth | Finds devices; pairing not tested yet ([bluetooth](docs/bluetooth.md)) |
+| Desktop mode | KDE Plasma in VR, apps in their own windows, USB drives ([desktop](docs/desktop.md)) |
+| Video decode | Hardware H.264 and HEVC (FFmpeg, VLC) |
+| Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
+| Spectator | Steam's "share your view" |
+| Access | SSH over USB or Wi-Fi, serial console over USB |
 
 ## How it works
 
