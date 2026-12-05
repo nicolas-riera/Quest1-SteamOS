@@ -813,10 +813,12 @@ int main()
 				return 1;
 			}
 
-		// 60 rounds a second while an app or a Remote Play session needs its input and uploads; else 10: each round
+		// 60 rounds a second while an app or a Remote Play session needs its input and uploads; else 2: each round
 		// polls SteamVR through vrclient's IPC, whose atomics the kernel emulates (docs/performance.md, 2026-11-30),
-		// and with nothing open that took 2.8 % of a core (2026-12-05). X events still wake the loop at once.
+		// ~1.1 ms of CPU a round with nothing open (2026-12-05: 2.8 % of a core at 60 rounds, 1.2 % at 10). With no app
+		// a round only drains SteamVR's events (a quit, the parked overlays') and looks for a Remote Play session once
+		// a second; X events, which open apps, still wake the loop at once.
 		pollfd p = {xfd, POLLIN, 0};
-		poll(&p, 1, apps.empty() && !spect.on ? 100 : 16);
+		poll(&p, 1, apps.empty() && !spect.on ? 500 : 16);
 	}
 }
