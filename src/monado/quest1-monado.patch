@@ -404,7 +404,7 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..1bcfad5
+index 0000000..5bc79a0
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
 @@ -0,0 +1,4821 @@
@@ -2288,13 +2288,36 @@ index 0000000..1bcfad5
 +	out[2] = 1.006f + 0.020f * rsq;
 +}
 +
++//! Of one vertex of a mesh (v: its WARP_VTX_FLOATS), where each colour channel's place lies in the buffer it reads:
++//! bit 4k + e set when channel k is beyond edge e (0 left, 1 right, 2 top, 3 bottom) with a margin for the bilinear
++//! taps that still reach in from there (a place behind the eye, -10, is beyond the left edge); bit 12 when all three
++//! are 3 texels or more inside it. Computed once per vertex, combined per cell: per cell and corner, the same tests
++//! took ~2 ms of the warp thread's CPU a vsync (2026-12-04). Made by warp_build_mesh as it writes the vertex: a pass of
++//! its own over the mesh, read back from memory, was ~14 % of the vsync thread's CPU (2026-12-05).
++static inline uint16_t
++warp_vertex_mask(const float *v)
++{
++	const float out = 0.004f, in = 0.002f; // ~6 and 3 texels of the eye's render
++	uint16_t m = 1u << 12;
++	for (int k = 0; k < 3; k++) {
++		const float u = v[2 + 2 * k], w = v[3 + 2 * k];
++		m |= (uint16_t)(((u < -out) | (u > 1.0f + out) << 1 | (w < -out) << 2 | (w > 1.0f + out) << 3) << (4 * k));
++		if (u < in || u > 1.0f - in || w < in || w > 1.0f - in) {
++			m &= (uint16_t)~(1u << 12);
++		}
++	}
++	return m;
++}
++
 +//! The mesh of one half buffer (h) of the output: WARP_VTX_FLOATS per vertex, x y (NDC) then u v (texture
 +//! coordinates) for red, green and blue.
 +//! D->lens: each vertex's view direction per channel through the lens model, turned by `delta`, projected into
 +//! the undistorted eye image (its tangent extent). Else the layer's image is already lens-corrected: the
 +//! direction goes back through the inverse lens model (green only, the same coordinates for the 3 channels).
++//! mask (WARP_NV entries): each vertex's warp_vertex_mask.
 +static void
-+warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, float *out)
++warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const float *delta_bot, float *out,
++                uint16_t *mask)
 +{
 +	const int view = 1 - h; // half 0 (x = 0) is the right eye, view 1
 +	const float sx = view == 0 ? -1.0f : 1.0f;
@@ -2377,6 +2400,7 @@ index 0000000..1bcfad5
 +				vtx[2] = vtx[6] = vtx[4];
 +				vtx[3] = vtx[7] = vtx[5];
 +			}
++			mask[n] = warp_vertex_mask(vtx);
 +		}
 +	}
 +}
@@ -2590,30 +2614,7 @@ index 0000000..1bcfad5
 +
 +#define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
 +
-+//! Per vertex of a mesh, where each colour channel's place lies in the buffer it reads: bit 4k + e set when channel k
-+//! is beyond edge e (0 left, 1 right, 2 top, 3 bottom) with a margin for the bilinear taps that still reach in from
-+//! there (a place behind the eye, -10, is beyond the left edge); bit 12 when all three are 3 texels or more inside it.
-+//! Computed once per vertex, combined per cell: per cell and corner, the same tests took ~2 ms of the warp thread's CPU
-+//! a vsync (2026-12-04).
-+static void
-+warp_vertex_masks(const float *mesh, uint16_t *mask)
-+{
-+	const float out = 0.004f, in = 0.002f; // ~6 and 3 texels of the eye's render
-+	for (int i = 0; i < WARP_NV; i++) {
-+		const float *v = mesh + WARP_VTX_FLOATS * i + 2;
-+		uint16_t m = 1u << 12;
-+		for (int k = 0; k < 3; k++) {
-+			const float u = v[2 * k], w = v[2 * k + 1];
-+			m |= (uint16_t)(((u < -out) | (u > 1.0f + out) << 1 | (w < -out) << 2 | (w > 1.0f + out) << 3) << (4 * k));
-+			if (u < in || u > 1.0f - in || w < in || w > 1.0f - in) {
-+				m &= (uint16_t)~(1u << 12);
-+			}
-+		}
-+		mask[i] = m;
-+	}
-+}
-+
-+//! Whether a cell whose corners' masks (warp_vertex_masks) AND to a shows nothing: for every channel, its four corners
++//! Whether a cell whose corners' masks (warp_vertex_mask) AND to a shows nothing: for every channel, its four corners
 +//! beyond one same edge (a convex cell then lies wholly outside).
 +static inline bool
 +warp_cell_outside(uint16_t a)
@@ -2646,7 +2647,7 @@ index 0000000..1bcfad5
 +}
 +
 +//! Per vertex, for warp_split_inner: bit 0 when every channel's place is inside the picture's view and, in an empty
-+//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_masks; NULL: a frame with something drawn, whose
++//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_mask; NULL: a frame with something drawn, whose
 +//! buffer is read anyway); bits 1-4 when all three lie left of, right of, above, below the inset.
 +static void
 +warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
@@ -3326,8 +3327,7 @@ index 0000000..1bcfad5
 +			hud = NULL;
 +		} else {
 +			for (int h = 0; h < 2; h++) {
-+				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats);
-+				warp_vertex_masks(V->hud_cpu + h * mesh_floats, hmask[h]);
++				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats, hmask[h]);
 +			}
 +			memcpy(V->vptr + 2 * mesh_floats, V->hud_cpu, 2 * mesh_floats * sizeof(float));
 +			V->hud_mesh = true;
@@ -3338,7 +3338,8 @@ index 0000000..1bcfad5
 +		// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
 +		// write-combined)
 +		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
-+		warp_build_mesh(D, h, delta_top, delta_bot, cpu);
++		static uint16_t fmask[WARP_NV];
++		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
 +		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
 +		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
 +		if (pic != NULL) {
@@ -3348,9 +3349,8 @@ index 0000000..1bcfad5
 +		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
 +		// the split took 6 ms of CPU a warp, 2026-12-04)
 +		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
-+		static uint16_t list[WARP_GRID * WARP_GRID * 6], fmask[WARP_NV];
++		static uint16_t list[WARP_GRID * WARP_GRID * 6];
 +		static uint8_t imask[WARP_NV];
-+		warp_vertex_masks(cpu, fmask);
 +		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 +		V->ninner[h] = 0;
 +		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_on]) != VK_NULL_HANDLE) {
