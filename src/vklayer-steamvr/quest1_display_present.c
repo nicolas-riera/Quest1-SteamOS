@@ -111,8 +111,13 @@ static void qd_record_present_id(struct qd_swapchain *sc, uint64_t frame, uint64
 	sc->present_ids[frame % 64].id = id;
 }
 
-//! Frame period of vrcompositor while the headset is not worn: 8 refresh periods, as Monado's MDP_IDLE_PERIOD_NS.
-#define QD_IDLE_PERIOD_NS (8ull * 1000000000ull / 72)
+//! Frame period of vrcompositor while the headset is not worn. 8 refresh periods (9 frames a second, as Monado's
+//! MDP_IDLE_PERIOD_NS) still cost ~19 % of a core in vrcompositor and the driver's display threads (2026-12-05, with
+//! the panels off and the dashboard up), for frames nobody sees (with the panels off the layer commits none).
+#define QD_IDLE_PERIOD_NS 500000000ull
+//! How often a held frame looks whether the headset was put on: Monado removes /tmp/quest1-panels-off before it powers
+//! the panels, and the frame then goes at once, so the first picture is as fresh as with 9 frames a second.
+#define QD_IDLE_CHECK_NS 50000000ull
 
 static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pi)
 {
@@ -136,15 +141,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const Vk
 		} else {
 			uint32_t idx = pi->pImageIndices[s];
 			// The headset is not worn (Monado made /tmp/quest1-panels-off: the panels are off, no frame is shown):
-			// vrcompositor is held here to about 9 frames a second, the rate Monado gives OpenXR apps then, instead
-			// of rendering 72 a second for nobody (half a core and the GPU's work, measured 2026-11-10).
+			// vrcompositor is held here to 2 frames a second instead of rendering 72 a second for nobody (half a
+			// core and the GPU's work, measured 2026-11-10; 9 a second until 2026-12-05, QD_IDLE_PERIOD_NS).
 			// Not while Steam Link VR streams (2026-11-29): vrlink and the PC then followed ~9 fps and had to catch up
 			// when the headset was put on; Monado acknowledges 72 frames a second then too (qs_stream_flag).
 			static uint64_t idle_last; // one presenting thread
 			if (access("/tmp/quest1-panels-off", F_OK) == 0 && !qs_streaming()) {
-				uint64_t n = now_ns();
-				if (n - idle_last < QD_IDLE_PERIOD_NS)
-					usleep((useconds_t)((QD_IDLE_PERIOD_NS - (n - idle_last)) / 1000));
+				for (uint64_t n = now_ns(); n - idle_last < QD_IDLE_PERIOD_NS; n = now_ns()) {
+					uint64_t left = QD_IDLE_PERIOD_NS - (n - idle_last);
+					usleep((useconds_t)((left < QD_IDLE_CHECK_NS ? left : QD_IDLE_CHECK_NS) / 1000));
+					if (access("/tmp/quest1-panels-off", F_OK) != 0 || qs_streaming())
+						break;
+				}
 				idle_last = now_ns();
 			}
 			uint64_t t_entry = now_ns(), t_gpu;
