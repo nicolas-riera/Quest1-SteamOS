@@ -7,7 +7,8 @@
 //  - every top-level window of an app is redirected (Composite, automatic): its pixels stay in its own pixmap
 //    even under that cover. Steam's own windows are left alone: its VR UI reads them through Composite itself,
 //    and their pixmaps changing when q1apps came and went left Steam reading stale ones (no dashboard bar).
-//    The apps' pixels are read with MIT-SHM where XDamage says they changed;
+//    The apps' pixels are read with MIT-SHM where XDamage says they changed, except the windows of Vulkan apps whose
+//    frames our X11 WSI hands over directly (q1frames.h): those are copied into the overlay on the GPU;
 //  - windows are grouped by X client (an app's main window, its dialogs and its menus come from one
 //    connection): each app gets a dashboard overlay showing its windows on a black screen-sized canvas, its
 //    name and icon from its main window. Main windows fill the screen (as gamescope's), dialogs are centered;
@@ -23,6 +24,7 @@
 //    cursor is empty, and it takes the pointer 1 s after the last laser input, so no app's cursor is streamed either.
 // Usage (as steamos, SteamVR running): DISPLAY=:1 q1apps. Env: Q1A_HZ (max uploads per second per app, 72),
 // Q1A_WIDTH (overlay width in m, 2.67), Q1A_DEBUG=1. Exits when SteamVR quits (systemd starts it again).
+#include "q1frames.h"
 #include "q1overlay.h"
 
 #include <X11/Xatom.h>
@@ -38,6 +40,11 @@
 #include <poll.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+#include <cerrno>
+#include <cstddef>
 
 #include <map>
 #include <set>
@@ -75,7 +82,9 @@ struct App {
 	std::string key, name;
 	Surface surf;
 	std::vector<uint8_t> canvas; // the app's windows on black, screen-sized, B,G,R,X
-	Rect dirty;
+	Rect dirty;  // X damage
+	Rect ddirty; // direct frames (q1frames.h)
+	bool passed = false; // the overlay shows a direct window's own image (direct_upload)
 	bool icon = false;
 	double gone_since = 0, close_at = 0, last_upload = 0, last_check = 0;
 	double show_until = 0, show_next = 0; //!< a parked overlay given to this app: ShowDashboard again until it is shown
@@ -365,6 +374,266 @@ static void mark(XID client, const Rect &r)
 		it->second.dirty.add(r.cut({0, 0, W, H}));
 }
 
+static bool is_steam_window(Window w);
+
+// --- direct frames (q1frames.h) ------------------------------------------------------------------------------
+// A Vulkan app's frames straight from our X11 WSI's readback buffers, copied into the overlay on the GPU: through X
+// each frame cost five CPU copies of the window, and with the panels on Chromium got 20 of a video's 60 frames a
+// second to the overlay (2026-12-05). One connection per swapchain; its window is not drawn in X meanwhile.
+struct Direct {
+	Window win = None, top = None; // the swapchain's window, and its ancestor among the root's children
+	uint32_t w = 0, h = 0, n = 0;
+	VkFormat format = VK_FORMAT_B8G8R8A8_UNORM;
+	VkImage img[Q1F_MAX_BUFFERS]{};
+	VkDeviceMemory mem[Q1F_MAX_BUFFERS]{};
+	// cur: in the overlay, kept (windows above it are copied over it again, so it is copied again too);
+	// pending: the newest frame, not copied yet
+	int cur = -1, pending = -1;
+	int x = 0, y = 0;
+	double placed_at = -1;
+	bool has() const { return cur >= 0 || pending >= 0; }
+	Rect rect() const { return {x, y, x + (int)w, y + (int)h}; }
+};
+static int lsock = -1;
+static std::map<int, Direct> directs; // by socket
+
+static void direct_send(int sock, uint32_t type, uint32_t index)
+{
+	q1f_msg m{type, index};
+	send(sock, &m, sizeof(m), MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+static Window top_of(Window w)
+{
+	for (;;) {
+		Window r, parent, *kids = nullptr;
+		unsigned nk;
+		if (!XQueryTree(dpy, w, &r, &parent, &kids, &nk))
+			return None;
+		if (kids)
+			XFree(kids);
+		if (parent == root || parent == None)
+			return w;
+		w = parent;
+	}
+}
+
+static void direct_place(Direct &d, double t)
+{
+	if (t - d.placed_at < 0.5)
+		return;
+	d.placed_at = t;
+	Window child;
+	int x, y;
+	if (XTranslateCoordinates(dpy, d.win, root, 0, 0, &x, &y, &child))
+		d.x = x, d.y = y;
+}
+
+static void direct_listen()
+{
+	lsock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	sockaddr_un a{};
+	a.sun_family = AF_UNIX;
+	memcpy(a.sun_path + 1, Q1F_SOCKET, sizeof(Q1F_SOCKET) - 1);
+	if (lsock < 0 || bind(lsock, (sockaddr *)&a, offsetof(sockaddr_un, sun_path) + sizeof(Q1F_SOCKET)) < 0 ||
+	    listen(lsock, 8) < 0) {
+		perror("q1apps: direct frames socket");
+		if (lsock >= 0)
+			close(lsock);
+		lsock = -1;
+	}
+}
+
+static void direct_accept()
+{
+	int s = accept4(lsock, nullptr, nullptr, SOCK_CLOEXEC);
+	if (s < 0)
+		return;
+	q1f_hello h{};
+	int fds[Q1F_MAX_BUFFERS], nfd = 0;
+	char cbuf[CMSG_SPACE(sizeof(int) * Q1F_MAX_BUFFERS)];
+	iovec iov{&h, sizeof(h)};
+	msghdr mh{};
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = cbuf;
+	mh.msg_controllen = sizeof(cbuf);
+	pollfd p{s, POLLIN, 0};
+	ssize_t got = poll(&p, 1, 200) == 1 ? recvmsg(s, &mh, MSG_CMSG_CLOEXEC) : -1;
+	for (cmsghdr *c = got > 0 ? CMSG_FIRSTHDR(&mh) : nullptr; c; c = CMSG_NXTHDR(&mh, c))
+		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+			for (size_t i = 0; i < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); i++) {
+				int fd;
+				memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
+				if (nfd < Q1F_MAX_BUFFERS)
+					fds[nfd++] = fd;
+				else
+					close(fd);
+			}
+	ucred cr{};
+	socklen_t crl = sizeof(cr);
+	bool ok = got == (ssize_t)sizeof(h) && h.type == Q1F_HELLO && h.version == Q1F_VERSION && (int)h.count == nfd &&
+		  !getsockopt(s, SOL_SOCKET, SO_PEERCRED, &cr, &crl) && cr.uid == getuid();
+	if (!ok || !gfx_ready) { // not now (no overlay device yet): the WSI tries again later
+		for (int i = 0; i < nfd; i++)
+			close(fds[i]);
+		close(s);
+		return;
+	}
+	Direct d;
+	d.win = h.window;
+	d.w = h.width, d.h = h.height, d.n = h.count;
+	d.format = (VkFormat)h.format;
+	d.top = top_of(d.win);
+	// at least 3: q1apps keeps one (cur) and the newest (pending), the app needs one to draw into
+	ok = d.top != None && !is_steam_window(d.top) && h.count >= 3 && h.width && h.height && h.width <= 8192 &&
+	     h.height <= 8192 && (h.format == VK_FORMAT_B8G8R8A8_UNORM || h.format == VK_FORMAT_B8G8R8A8_SRGB) &&
+	     h.size >= (uint64_t)h.width * h.height * 4;
+	int ni = 0;
+	for (; ok && ni < nfd; ni++)
+		if (!import_image(gfx, fds[ni], h.size, h.memory_type, h.width, h.height, d.format, h.usage, h.flags,
+				  d.img[ni], d.mem[ni])) { // takes the fd
+			ok = false;
+			ni++;
+			break;
+		}
+	if (!ok) {
+		for (int i = 0; i < nfd; i++)
+			if (i >= ni)
+				close(fds[i]);
+			else if (d.mem[i]) {
+				vkFreeMemory(gfx.device, d.mem[i], nullptr);
+				vkDestroyImage(gfx.device, d.img[i], nullptr);
+			}
+		fprintf(stderr, "q1apps: window 0x%lx: direct frames refused\n", d.win);
+		direct_send(s, Q1F_ACCEPT, 0);
+		close(s);
+		return;
+	}
+	fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
+	direct_send(s, Q1F_ACCEPT, 1);
+	directs[s] = d;
+	fprintf(stderr, "q1apps: window 0x%lx: frames directly from its app (%ux%u, %u buffers)\n", d.win, d.w, d.h, d.n);
+}
+
+static void direct_remove(int s)
+{
+	Direct &d = directs[s];
+	direct_wait(gfx); // a copy may still read its buffers
+	if (d.has())
+		mark(client_of(d.top), d.rect()); // through X again from its next frame
+	for (uint32_t i = 0; i < d.n; i++)
+		if (d.mem[i]) {
+			vkDestroyImage(gfx.device, d.img[i], nullptr);
+			vkFreeMemory(gfx.device, d.mem[i], nullptr);
+		}
+	close(s);
+	directs.erase(s);
+}
+
+static void direct_read(int s, double t)
+{
+	for (;;) {
+		q1f_msg m;
+		ssize_t n = recv(s, &m, sizeof(m), MSG_DONTWAIT);
+		if (n < 0 && (errno == EAGAIN || errno == EINTR))
+			return;
+		if (n <= 0) {
+			direct_remove(s);
+			return;
+		}
+		Direct &d = directs[s];
+		if (n != (ssize_t)sizeof(m) || m.type != Q1F_FRAME || m.index >= d.n)
+			continue;
+		if (d.pending >= 0 && d.pending != (int)m.index)
+			direct_send(s, Q1F_DONE, d.pending); // never copied: a newer frame came first
+		d.pending = m.index;
+		direct_place(d, t);
+		auto it = apps.find(client_of(d.top));
+		if (it != apps.end())
+			it->second.ddirty.add(d.rect().cut({0, 0, W, H}));
+	}
+}
+
+//! Whether direct_upload gives the app's only window's own image to SteamVR (nothing of ours to draw).
+static bool direct_passes(XID client)
+{
+	std::vector<Window> ws = app_windows(client);
+	int n = 0;
+	bool full = false;
+	for (auto &it : directs)
+		if (ws.size() == 1 && it.second.top == ws[0] && it.second.has()) {
+			n++;
+			full = it.second.x == 0 && it.second.y == 0 && (int)it.second.w == W && (int)it.second.h == H;
+		}
+	return n == 1 && full;
+}
+
+//! Whether window w (a root child) shows a direct frame: composite() leaves it out.
+static bool direct_shown(Window w)
+{
+	for (auto &it : directs)
+		if (it.second.top == w && it.second.has())
+			return true;
+	return false;
+}
+
+// The direct frames inside r of the app's windows, bottom to top. An app whose only window is one direct window filling
+// the overlay (a browser's main window) has its image given to SteamVR as the overlay's texture as it is: SteamVR
+// copies it, and q1apps copies nothing (*passed). Otherwise they are copied over the overlay's own image on the GPU.
+static bool direct_upload(XID client, App &a, const Rect &r, bool *passed)
+{
+	*passed = false;
+	std::vector<Window> ws = app_windows(client);
+	std::vector<std::pair<int, Direct *>> ds;
+	for (Window w : ws)
+		for (auto &it : directs)
+			if (it.second.top == w && it.second.has())
+				ds.push_back({it.first, &it.second});
+	bool waited = false;
+	auto take = [&](int sock, Direct &d) { // the newest frame becomes the shown one; the one shown before goes back
+		if (d.pending < 0)
+			return;
+		if (d.cur >= 0 && d.cur != d.pending) {
+			if (!waited) // the last copy (ours or SteamVR's) may still read it
+				direct_wait(gfx), waited = true;
+			direct_send(sock, Q1F_DONE, d.cur);
+		}
+		d.cur = d.pending;
+		d.pending = -1;
+	};
+	if (ws.size() == 1 && ds.size() == 1 && ds[0].second->x == 0 && ds[0].second->y == 0 &&
+	    (int)ds[0].second->w == W && (int)ds[0].second->h == H) {
+		Direct &d = *ds[0].second;
+		take(ds[0].first, d);
+		VRVulkanTextureData_t vk{};
+		vk.m_nImage = (uint64_t)d.img[d.cur];
+		vk.m_pDevice = gfx.device;
+		vk.m_pPhysicalDevice = gfx.phys;
+		vk.m_pInstance = gfx.instance;
+		vk.m_pQueue = gfx.queue;
+		vk.m_nQueueFamilyIndex = gfx.family;
+		vk.m_nWidth = d.w;
+		vk.m_nHeight = d.h;
+		vk.m_nFormat = d.format;
+		vk.m_nSampleCount = 1;
+		Texture_t tex = {&vk, TextureType_Vulkan, ColorSpace_Auto};
+		VROverlay()->SetOverlayTexture(a.ov, &tex); // SteamVR's copy goes on our queue
+		direct_fence(gfx); // done when that copy is: the frame can go back then
+		*passed = true;
+		return true;
+	}
+	std::vector<DirectCopy> v;
+	for (auto &p : ds) {
+		Direct &d = *p.second;
+		if (d.rect().cut(r).empty())
+			continue;
+		take(p.first, d);
+		v.push_back({d.img[d.cur], d.w, d.h, d.x, d.y});
+	}
+	return !v.empty() && upload_direct(gfx, a.surf, v);
+}
+
 // A closed app's overlay is parked (no dashboard tab) and given to the next app instead of being destroyed.
 // 2026-12-03 (docs/todo.md, tools/headset-dev/ovloop.cpp): vrcompositor 2.19.3 dies during the 3rd textured dashboard
 // overlay made after others were destroyed, every time, whatever the client does around DestroyOverlay; overlays that
@@ -434,6 +703,7 @@ static void app_destroy(XID client)
 		VROverlay()->SetOverlayName(a.ov, "");
 		parked.push_back({a.ov, a.thumb, a.key, a.surf});
 	} else if (gfx_ready) {
+		direct_wait(gfx); // a direct copy may still write it
 		surface_destroy(gfx, a.surf);
 	}
 	apps.erase(client);
@@ -574,7 +844,7 @@ static void composite(XID client, App &a, const Rect &r)
 	for (size_t i = 0; i < ws.size(); i++) {
 		Window w = ws[i];
 		Win &v = wins[w];
-		Rect c = r.cut(v.rect());
+		Rect c = direct_shown(w) ? Rect() : r.cut(v.rect()); // drawn by direct_upload, not in X
 		bool base = i == 0 && !c.empty() && c.x0 == r.x0 && c.y0 == r.y0 && c.x1 == r.x1 && c.y1 == r.y1;
 		if (i == 0 && !base)
 			clear();
@@ -723,6 +993,7 @@ int main()
 	XFlush(dpy);
 	fprintf(stderr, "q1apps: %dx%d, %zu app(s) at start\n", W, H, apps.size());
 
+	direct_listen();
 	XInput xi;
 	xi.dpy = dpy;
 	x_find_scratch(xi);
@@ -825,14 +1096,26 @@ int main()
 			// timeout below), not for the next X event: a 60 fps video's frames, each a little under 1/60 s after
 			// the last upload, otherwise waited for the next frame, so only 43 of Chromium's 58 frames a second
 			// reached the overlay (2026-12-05, YouTube 1080p60, ftrace of both processes).
-			if (!a.dirty.empty() && visible && t - a.last_upload < min_dt) {
+			bool want = (!a.dirty.empty() || !a.ddirty.empty()) && visible;
+			if (want && t - a.last_upload < min_dt) {
 				if (!due || a.last_upload + min_dt < due)
 					due = a.last_upload + min_dt;
-			} else if (!a.dirty.empty() && visible) {
-				Rect r = a.dirty;
-				a.dirty = Rect();
-				composite(client, a, r);
-				if (upload(gfx, a.surf, a.canvas.data(), W * 4, r.y0, r.y1)) {
+			} else if (want) {
+				Rect r = a.dirty, all = a.dirty;
+				all.add(a.ddirty);
+				a.dirty = a.ddirty = Rect();
+				bool changed = false, passed = false, passes = direct_passes(client);
+				if (a.passed && !passes) // the overlay showed a window's own image: ours is stale, all of it
+					r = all = {0, 0, W, H};
+				if (!r.empty() && !passes) {
+					composite(client, a, r);
+					changed = upload(gfx, a.surf, a.canvas.data(), W * 4, r.y0, r.y1);
+				}
+				// after the X windows' rows, which hold black where they are
+				if (direct_upload(client, a, all, &passed) && !passed)
+					changed = true;
+				a.passed = passed;
+				if (changed) {
 					VRVulkanTextureData_t vk;
 					Texture_t tex = surface_texture(gfx, a.surf, vk);
 					VROverlay()->SetOverlayTexture(a.ov, &tex);
@@ -862,11 +1145,23 @@ int main()
 		// ~1.1 ms of CPU a round with nothing open (2026-12-05: 2.8 % of a core at 60 rounds, 1.2 % at 10). With no app
 		// a round only drains SteamVR's events (a quit, the parked overlays') and looks for a Remote Play session once
 		// a second; X events, which open apps, still wake the loop at once.
-		pollfd p = {xfd, POLLIN, 0};
+		std::vector<pollfd> p;
+		p.push_back({xfd, POLLIN, 0});
+		if (lsock >= 0)
+			p.push_back({lsock, POLLIN, 0});
+		for (auto &it : directs)
+			p.push_back({it.first, POLLIN, 0});
 		double wait = apps.empty() && !spect.on ? 0.5 : 0.016;
 		if (due)
 			wait = std::max(0.0, std::min(wait, due - now_s()));
 		timespec ts = {(time_t)wait, (long)((wait - (time_t)wait) * 1e9)};
-		ppoll(&p, 1, &ts, nullptr);
+		if (ppoll(p.data(), p.size(), &ts, nullptr) > 0) {
+			double tp = now_s();
+			for (size_t i = 1; i < p.size(); i++)
+				if (p[i].revents && p[i].fd == lsock)
+					direct_accept();
+				else if (p[i].revents && directs.count(p[i].fd))
+					direct_read(p[i].fd, tp);
+		}
 	}
 }

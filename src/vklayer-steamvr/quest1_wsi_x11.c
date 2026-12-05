@@ -24,6 +24,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,11 @@
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <time.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "../q1desktop/q1frames.h"
 
 #define LOG(...) fprintf(stderr, "quest1_wsi: " __VA_ARGS__)
 
@@ -99,6 +105,7 @@ struct dev {
 	DEVFN(WaitForFences);
 	DEVFN(ResetFences);
 	DEVFN(QueueWaitIdle);
+	DEVFN(GetMemoryFdKHR); // only with VK_KHR_external_memory_fd enabled (direct frames)
 #undef DEVFN
 	// submission throttle (QUEST1_VKSHIM_MAX_INFLIGHT): fences of the markers still in flight, oldest first
 	pthread_mutex_t tlock;
@@ -154,6 +161,9 @@ void wsi_device_created(VkInstance instance, VkPhysicalDevice pd, const VkDevice
 	L(ResetFences);
 	L(QueueWaitIdle);
 #undef L
+	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
+		if (strcmp(ci->ppEnabledExtensionNames[i], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) == 0)
+			d->GetMemoryFdKHR = (PFN_vkGetMemoryFdKHR)gdpa(device, "vkGetMemoryFdKHR");
 	pthread_mutex_init(&d->tlock, NULL);
 	d->qfam = ci->queueCreateInfoCount ? ci->pQueueCreateInfos[0].queueFamilyIndex : 0;
 	// ANGLE creates its queue with VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT when the device supports
@@ -587,7 +597,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_GetDeviceGroupSurfacePresentModesKHR(
 
 #define SC_MAGIC 0x51315343u
 #define MAX_IMAGES 8
-enum { IMG_FREE, IMG_ACQUIRED, IMG_QUEUED };
+enum { IMG_FREE, IMG_ACQUIRED, IMG_QUEUED, IMG_HELD /* by q1apps (direct frames) */ };
 
 struct img {
 	VkImage image;
@@ -598,6 +608,10 @@ struct img {
 	VkCommandBuffer cmd;
 	VkFence fence;
 	int state;
+	// direct frames: the image's layout changes for q1apps (to TRANSFER_SRC) and back (to PRESENT_SRC, at acquire);
+	// whether its last present went to q1apps, whether it is still in TRANSFER_SRC
+	VkCommandBuffer xcmd, bcmd;
+	int wrote_x, in_xfer;
 };
 
 struct swapchain {
@@ -625,6 +639,13 @@ struct swapchain {
 	int quit, thread_started;
 	int suboptimal, out_of_date;
 	uint64_t frames;
+	// direct frames to q1apps (q1frames.h): buffers exportable, the socket, whether q1apps takes the frames now
+	int exportable, dsock, direct, reader_started;
+	uint32_t memtype, usage, cflags;
+	VkDeviceSize memsize;
+	VkFormat format;
+	pthread_t reader;
+	struct timespec next_try;
 	struct swapchain *nextsc;
 };
 static struct swapchain *swapchains;
@@ -677,6 +698,134 @@ static void put_frame(struct swapchain *sc, struct img *im)
 		sc->suboptimal = 1;
 }
 
+// --- direct frames to q1apps (QUEST1_WSI_DIRECT=1, src/q1desktop/q1frames.h) ---------------------------------------
+// Through X a frame cost the CPU five copies of the window (into the shared memory, Xvfb's into the window, Xvfb's out
+// of it for q1apps, q1apps' canvas and staging) plus a cache invalidation of the readback: with the panels on and the
+// big cores full, Chromium got 20 frames a second of a 60 fps video (2026-12-05). Directly, q1apps gets the swapchain
+// images themselves and gives them to SteamVR (or copies them on the GPU) and the CPU copies nothing. Off by default: Steam's webhelper draws windows that
+// Steam reads back through X (its VR UI), so only the apps q1apps shows set it (device/holo-flatpak-gpu.sh).
+static int direct_wanted(void)
+{
+	static int v = -1;
+	if (v < 0) {
+		const char *e = getenv("QUEST1_WSI_DIRECT");
+		v = e && atoi(e) > 0;
+	}
+	return v;
+}
+
+//! Back to X: every buffer q1apps held is free again (sc->m held).
+static void direct_off_locked(struct swapchain *sc)
+{
+	sc->direct = 0;
+	for (uint32_t i = 0; i < sc->n; i++)
+		if (sc->img[i].state == IMG_HELD)
+			sc->img[i].state = IMG_FREE;
+	pthread_cond_broadcast(&sc->cv);
+}
+
+// q1apps' DONE messages: its copy of that buffer is finished, the image can be acquired again
+static void *direct_reader(void *arg)
+{
+	struct swapchain *sc = arg;
+	for (;;) {
+		struct q1f_msg m;
+		ssize_t n = recv(sc->dsock, &m, sizeof(m), 0);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n != (ssize_t)sizeof(m))
+			break;
+		if (m.type != Q1F_DONE || m.index >= sc->n)
+			continue;
+		pthread_mutex_lock(&sc->m);
+		if (sc->img[m.index].state == IMG_HELD) {
+			sc->img[m.index].state = IMG_FREE;
+			pthread_cond_broadcast(&sc->cv);
+		}
+		pthread_mutex_unlock(&sc->m);
+	}
+	pthread_mutex_lock(&sc->m);
+	if (sc->direct && !sc->quit) // (not when the swapchain itself goes)
+		LOG("window 0x%x: q1apps gone, back to X\n", sc->s->win);
+	direct_off_locked(sc);
+	pthread_mutex_unlock(&sc->m);
+	return NULL;
+}
+
+//! Offer the buffers to q1apps (present thread, at most every 2 s while it is not listening).
+static void direct_try(struct swapchain *sc)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (now.tv_sec < sc->next_try.tv_sec || (now.tv_sec == sc->next_try.tv_sec && now.tv_nsec < sc->next_try.tv_nsec))
+		return;
+	sc->next_try = now;
+	sc->next_try.tv_sec += 2;
+	if (sc->reader_started) { // the last connection's reader has ended (direct is off)
+		pthread_join(sc->reader, NULL);
+		sc->reader_started = 0;
+	}
+	if (sc->dsock >= 0) {
+		close(sc->dsock);
+		sc->dsock = -1;
+	}
+	int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return;
+	struct sockaddr_un a = {.sun_family = AF_UNIX};
+	memcpy(a.sun_path + 1, Q1F_SOCKET, sizeof(Q1F_SOCKET) - 1);
+	if (connect(fd, (struct sockaddr *)&a, offsetof(struct sockaddr_un, sun_path) + 1 + sizeof(Q1F_SOCKET) - 1) < 0) {
+		close(fd);
+		return;
+	}
+	int fds[Q1F_MAX_BUFFERS], nfd = 0;
+	struct dev *d = sc->d;
+	for (uint32_t i = 0; i < sc->n && i < Q1F_MAX_BUFFERS; i++) {
+		VkMemoryGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, sc->img[i].mem,
+		                           VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+		if (d->GetMemoryFdKHR(d->device, &gi, &fds[nfd]) != VK_SUCCESS)
+			break;
+		nfd++;
+	}
+	struct q1f_hello h = {Q1F_HELLO,   Q1F_VERSION,       sc->s->win,  sc->extent.width, sc->extent.height,
+	                      (uint32_t)sc->format, (uint32_t)nfd, sc->memtype, sc->usage, sc->cflags, sc->memsize};
+	char cbuf[CMSG_SPACE(sizeof(int) * Q1F_MAX_BUFFERS)];
+	struct iovec iov = {&h, sizeof(h)};
+	struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = cbuf, .msg_controllen = CMSG_SPACE(sizeof(int) * nfd)};
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(sizeof(int) * nfd);
+	memcpy(CMSG_DATA(cm), fds, sizeof(int) * nfd);
+	ssize_t sent = nfd == (int)sc->n ? sendmsg(fd, &mh, MSG_NOSIGNAL) : -1;
+	for (int i = 0; i < nfd; i++)
+		close(fds[i]);
+	struct q1f_msg m = {0, 0};
+	struct timeval tv = {0, 500000}; // q1apps answers from its main loop
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	if (sent != (ssize_t)sizeof(h) || recv(fd, &m, sizeof(m), 0) != (ssize_t)sizeof(m) || m.type != Q1F_ACCEPT ||
+	    !m.index) {
+		if (m.type == Q1F_ACCEPT && !m.index)
+			sc->next_try.tv_sec += 1 << 20; // refused: this window is not one of q1apps' apps
+		close(fd);
+		return;
+	}
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	sc->dsock = fd;
+	pthread_mutex_lock(&sc->m);
+	sc->direct = 1;
+	pthread_mutex_unlock(&sc->m);
+	if (pthread_create(&sc->reader, NULL, direct_reader, sc) == 0)
+		sc->reader_started = 1;
+	else {
+		pthread_mutex_lock(&sc->m);
+		direct_off_locked(sc);
+		pthread_mutex_unlock(&sc->m);
+	}
+	LOG("window 0x%x: frames go to q1apps directly (%u buffers)\n", sc->s->win, sc->n);
+}
+
 static void *present_thread(void *arg)
 {
 	struct swapchain *sc = arg;
@@ -693,11 +842,33 @@ static void *present_thread(void *arg)
 
 		struct img *im = &sc->img[i];
 		d->WaitForFences(d->device, 1, &im->fence, VK_TRUE, UINT64_MAX);
+		if (sc->exportable && !sc->direct && !sc->out_of_date)
+			direct_try(sc);
+		if (sc->direct && !sc->out_of_date && im->wrote_x) {
+			// q1apps takes it from the buffer; the window is not drawn in X (its size is still checked)
+			struct q1f_msg m = {Q1F_FRAME, i};
+			if (send(sc->dsock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m)) {
+				uint32_t ww, wh;
+				if (!geometry(sc->s, &ww, &wh, NULL))
+					sc->out_of_date = 1;
+				else if (ww != sc->extent.width || wh != sc->extent.height)
+					sc->suboptimal = 1;
+				pthread_mutex_lock(&sc->m);
+				if (sc->direct)
+					im->state = IMG_HELD; // until q1apps' DONE
+				else
+					im->state = IMG_FREE;
+				sc->frames++;
+				pthread_cond_broadcast(&sc->cv);
+				continue; // with sc->m held, as the loop expects
+			}
+			shutdown(sc->dsock, SHUT_RDWR); // the reader ends and turns direct off
+		}
 		if (!sc->coherent) {
 			VkMappedMemoryRange r = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, im->bufmem, 0, VK_WHOLE_SIZE};
 			d->InvalidateMappedMemoryRanges(d->device, 1, &r);
 		}
-		if (!sc->out_of_date)
+		if (!sc->out_of_date && !im->wrote_x) // (a frame for q1apps that came back: X misses that one)
 			put_frame(sc, im);
 
 		if (getenv("QUEST1_VKSHIM_DEBUG") && (sc->frames < 10 || sc->frames % 300 == 0)) {
@@ -729,6 +900,12 @@ static void destroy_sc(struct swapchain *sc)
 		pthread_mutex_unlock(&sc->m);
 		pthread_join(sc->thread, NULL);
 	}
+	if (sc->dsock >= 0)
+		shutdown(sc->dsock, SHUT_RDWR); // q1apps gives up the buffers; the reader ends
+	if (sc->reader_started)
+		pthread_join(sc->reader, NULL);
+	if (sc->dsock >= 0)
+		close(sc->dsock);
 	for (uint32_t i = 0; i < sc->n; i++) {
 		struct img *im = &sc->img[i];
 		if (im->fence) {
@@ -787,6 +964,26 @@ static void setup_shm(struct swapchain *sc)
 	sc->shmaddr = addr;
 }
 
+//! A command buffer that moves image between two layouts (direct frames: for q1apps and back).
+static void record_layout(struct dev *d, VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to)
+{
+	VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	d->BeginCommandBuffer(cmd, &bi);
+	VkImageMemoryBarrier ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+	                           NULL,
+	                           VK_ACCESS_MEMORY_WRITE_BIT,
+	                           VK_ACCESS_MEMORY_READ_BIT,
+	                           from,
+	                           to,
+	                           VK_QUEUE_FAMILY_IGNORED,
+	                           VK_QUEUE_FAMILY_IGNORED,
+	                           image,
+	                           {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+	d->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0,
+	                      NULL, 1, &ib);
+	d->EndCommandBuffer(cmd);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *ci,
                                                              const VkAllocationCallbacks *alloc, VkSwapchainKHR *out)
 {
@@ -808,6 +1005,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	if (!sc)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	sc->magic = SC_MAGIC;
+	sc->dsock = -1;
 	sc->d = d;
 	sc->s = s;
 	sc->extent = ci->imageExtent;
@@ -823,6 +1021,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 		destroy_sc(sc);
 		return VK_ERROR_SURFACE_LOST_KHR;
 	}
+	sc->exportable = direct_wanted() && d->GetMemoryFdKHR &&
+	                 (ci->imageFormat == VK_FORMAT_B8G8R8A8_UNORM || ci->imageFormat == VK_FORMAT_B8G8R8A8_SRGB);
 	sc->n = ci->minImageCount < 2 ? 2 : ci->minImageCount;
 	if (sc->n > MAX_IMAGES)
 		sc->n = MAX_IMAGES;
@@ -831,14 +1031,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, d->qfam};
 	if (d->CreateCommandPool(device, &pci, NULL, &sc->pool) != VK_SUCCESS)
 		goto fail;
-	VkCommandBuffer cmds[MAX_IMAGES];
+	VkCommandBuffer cmds[3 * MAX_IMAGES];
 	VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, sc->pool,
-	                                   VK_COMMAND_BUFFER_LEVEL_PRIMARY, sc->n};
+	                                   VK_COMMAND_BUFFER_LEVEL_PRIMARY, sc->exportable ? 3 * sc->n : sc->n};
 	if (d->AllocateCommandBuffers(device, &cai, cmds) != VK_SUCCESS)
 		goto fail;
 
 	sc->bufsize = (VkDeviceSize)sc->extent.width * sc->extent.height * 4;
 	sc->coherent = 1;
+	sc->format = ci->imageFormat;
 	for (uint32_t i = 0; i < sc->n; i++) {
 		struct img *im = &sc->img[i];
 		im->cmd = cmds[i];
@@ -867,6 +1068,18 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 			fl.pNext = NULL;
 			ici.pNext = &fl;
 		}
+		// Direct frames: the image itself goes to q1apps (exportable, in a dedicated allocation, which the blob wants
+		// for external objects), mutable-format without a format list (q1apps makes the same image) so that the blob
+		// does not compress it: SteamVR's vrclient copies it at each SetOverlayTexture, and a copy out of a compressed
+		// image costs a staging buffer each time (src/q1desktop/q1overlay.h).
+		VkExternalMemoryImageCreateInfo xii = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, NULL,
+		                                       VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+		if (sc->exportable) {
+			ici.pNext = &xii;
+			ici.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+			sc->usage = ici.usage;
+			sc->cflags = ici.flags;
+		}
 		if ((r = d->CreateImage(device, &ici, NULL, &im->image)) != VK_SUCCESS)
 			goto fail;
 		VkMemoryRequirements mr;
@@ -874,9 +1087,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 		int t = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, NULL);
 		if (t < 0)
 			t = mem_type(d, mr.memoryTypeBits, 0, NULL);
-		VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, mr.size, (uint32_t)t};
-		if ((r = d->AllocateMemory(device, &mai, NULL, &im->mem)) != VK_SUCCESS)
+		VkMemoryDedicatedAllocateInfo idai = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, NULL, im->image,
+		                                      VK_NULL_HANDLE};
+		VkExportMemoryAllocateInfo ixai = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &idai,
+		                                   VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+		VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, sc->exportable ? &ixai : NULL, mr.size,
+		                            (uint32_t)t};
+		if ((r = d->AllocateMemory(device, &mai, NULL, &im->mem)) != VK_SUCCESS) {
+			LOG("swapchain image memory refused (%d%s)\n", r, sc->exportable ? ", exportable" : "");
 			goto fail;
+		}
+		sc->memtype = (uint32_t)t;
+		sc->memsize = mr.size;
+		mai.pNext = NULL;
 		if ((r = d->BindImageMemory(device, im->image, im->mem, 0)) != VK_SUCCESS)
 			goto fail;
 
@@ -944,6 +1167,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 		                      &ib);
 		if ((r = d->EndCommandBuffer(im->cmd)) != VK_SUCCESS)
 			goto fail;
+		if (sc->exportable) {
+			im->xcmd = cmds[sc->n + i];
+			im->bcmd = cmds[2 * sc->n + i];
+			record_layout(d, im->xcmd, im->image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+			record_layout(d, im->bcmd, im->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+		}
 		im->state = IMG_FREE;
 	}
 
@@ -1059,11 +1288,17 @@ static VkResult acquire(struct swapchain *sc, uint64_t timeout, VkSemaphore sem,
 	sc->next_acquire = (uint32_t)found + 1;
 	pthread_mutex_unlock(&sc->m);
 
-	// the image is idle (its copy finished before it became free): just signal
-	if (sem || fence) {
+	// the image is idle (its copy finished before it became free): just signal, after giving it back the layout the
+	// app left it in if q1apps had it
+	struct img *im = &sc->img[found];
+	int back = im->in_xfer;
+	im->in_xfer = 0;
+	if (sem || fence || back) {
 		VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
 		si.signalSemaphoreCount = sem ? 1 : 0;
 		si.pSignalSemaphores = &sem;
+		si.commandBufferCount = back ? 1 : 0;
+		si.pCommandBuffers = &im->bcmd;
 		pthread_mutex_lock(&q_lock);
 		VkResult r = sc->d->QueueSubmit(sc->d->queue, 1, &si, fence);
 		pthread_mutex_unlock(&q_lock);
@@ -1136,13 +1371,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				waited = 1;
 			}
 			si.commandBufferCount = 1;
-			si.pCommandBuffers = &im->cmd;
+			im->wrote_x = sc->direct && sc->exportable; // the image to q1apps as is, or copied for X
+			si.pCommandBuffers = im->wrote_x ? &im->xcmd : &im->cmd;
 			d->ResetFences(d->device, 1, &im->fence);
 			pthread_mutex_lock(&q_lock);
 			r = d->QueueSubmit(d->queue, 1, &si, im->fence);
 			pthread_mutex_unlock(&q_lock);
 			pthread_mutex_lock(&sc->m);
 			if (r == VK_SUCCESS) {
+				im->in_xfer = im->wrote_x;
 				im->state = IMG_QUEUED;
 				sc->fifo[sc->tail % MAX_IMAGES] = idx;
 				sc->tail++;

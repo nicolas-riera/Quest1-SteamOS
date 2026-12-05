@@ -88,12 +88,12 @@ static inline Xwd xwd_open(const char *path)
 
 #define VK_GLOBAL_FNS(X) X(vkCreateInstance)
 #define VK_INSTANCE_FNS(X) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceQueueFamilyProperties) \
-	X(vkGetPhysicalDeviceMemoryProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
+	X(vkGetPhysicalDeviceMemoryProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) X(vkEnumerateDeviceExtensionProperties)
 #define VK_DEVICE_FNS(X) X(vkGetDeviceQueue) X(vkCreateImage) X(vkGetImageMemoryRequirements) X(vkAllocateMemory) \
 	X(vkBindImageMemory) X(vkCreateBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkMapMemory) \
 	X(vkCreateCommandPool) X(vkAllocateCommandBuffers) X(vkCreateFence) X(vkBeginCommandBuffer) \
 	X(vkCmdPipelineBarrier) X(vkCmdCopyBufferToImage) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkWaitForFences) \
-	X(vkResetFences) X(vkDestroyImage) X(vkFreeMemory)
+	X(vkResetFences) X(vkDestroyImage) X(vkFreeMemory) X(vkCmdClearColorImage) X(vkCmdCopyImage)
 #define VK_DECLARE(f) static PFN_##f f;
 VK_GLOBAL_FNS(VK_DECLARE)
 VK_INSTANCE_FNS(VK_DECLARE)
@@ -134,6 +134,10 @@ struct Gfx {
 	VkCommandPool pool = VK_NULL_HANDLE;
 	VkCommandBuffer cmd = VK_NULL_HANDLE;
 	VkFence fence = VK_NULL_HANDLE;
+	bool external_fd = false; //!< VK_KHR_external_memory_fd on: buffers of other processes (upload_direct)
+	VkCommandBuffer dcmd = VK_NULL_HANDLE; //!< upload_direct's, not waited for at once
+	VkFence dfence = VK_NULL_HANDLE;
+	bool dbusy = false;
 };
 
 //! One overlay's image: what was uploaded last (shadow), to copy only the rows that changed.
@@ -207,6 +211,21 @@ static void gfx_init(Gfx &g, VkDeviceSize staging_bytes)
 
 	VRCompositor()->GetVulkanDeviceExtensionsRequired(g.phys, buf, sizeof(buf));
 	std::vector<std::string> dext = split(buf);
+	// other processes' buffers (q1apps' direct frames, q1frames.h): external memory by fd, when the driver has it
+	uint32_t ne = 0;
+	vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &ne, nullptr);
+	std::vector<VkExtensionProperties> have(ne);
+	vkEnumerateDeviceExtensionProperties(g.phys, nullptr, &ne, have.data());
+	auto supported = [&](const char *n) {
+		for (auto &e : have)
+			if (!strcmp(e.extensionName, n))
+				return true;
+		return false;
+	};
+	g.external_fd = supported(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME) && supported(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+	for (const char *n : {VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME})
+		if (g.external_fd && std::find(dext.begin(), dext.end(), n) == dext.end())
+			dext.push_back(n);
 	std::vector<const char *> dp;
 	for (auto &e : dext)
 		dp.push_back(e.c_str());
@@ -248,8 +267,10 @@ static void gfx_init(Gfx &g, VkDeviceSize staging_bytes)
 	cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 	cai.commandBufferCount = 1;
 	VKCHECK(vkAllocateCommandBuffers(g.device, &cai, &g.cmd));
+	VKCHECK(vkAllocateCommandBuffers(g.device, &cai, &g.dcmd));
 	VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
 	VKCHECK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+	VKCHECK(vkCreateFence(g.device, &fci, nullptr, &g.dfence));
 }
 
 // in the pixels' own byte order: no swizzle on the CPU
@@ -382,6 +403,151 @@ static bool upload(Gfx &g, Surface &s, const uint8_t *pixels, uint32_t stride, u
 	VKCHECK(vkQueueSubmit(g.queue, 1, &si, g.fence));
 	VKCHECK(vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, 1000000000ull));
 	VKCHECK(vkResetFences(g.device, 1, &g.fence));
+	s.first = false;
+	return true;
+}
+
+//! An image of another process (OPAQUE_FD, taken over), made as it made it; false if the driver refuses it.
+static bool import_image(Gfx &g, int fd, VkDeviceSize size, uint32_t memory_type, uint32_t w, uint32_t h,
+			 VkFormat format, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImage &img,
+			 VkDeviceMemory &mem)
+{
+	VkExternalMemoryImageCreateInfo xii{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+	xii.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+	VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+	ii.pNext = &xii;
+	ii.flags = flags;
+	ii.imageType = VK_IMAGE_TYPE_2D;
+	ii.format = format;
+	ii.extent = {w, h, 1};
+	ii.mipLevels = 1;
+	ii.arrayLayers = 1;
+	ii.samples = VK_SAMPLE_COUNT_1_BIT;
+	ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+	ii.usage = usage;
+	ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+	if (!g.external_fd || vkCreateImage(g.device, &ii, nullptr, &img) != VK_SUCCESS) {
+		close(fd);
+		return false;
+	}
+	VkMemoryDedicatedAllocateInfo dai{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+	dai.image = img; // as the exporter's: the blob binds external objects to dedicated allocations only
+	VkImportMemoryFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
+	imp.pNext = &dai;
+	imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+	imp.fd = fd; // the driver owns it once the import succeeds
+	VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+	mai.pNext = &imp;
+	mai.allocationSize = size;
+	mai.memoryTypeIndex = memory_type;
+	if (vkAllocateMemory(g.device, &mai, nullptr, &mem) != VK_SUCCESS) {
+		close(fd);
+		vkDestroyImage(g.device, img, nullptr);
+		return false;
+	}
+	if (vkBindImageMemory(g.device, img, mem, 0) != VK_SUCCESS) {
+		vkFreeMemory(g.device, mem, nullptr);
+		vkDestroyImage(g.device, img, nullptr);
+		return false;
+	}
+	return true;
+}
+
+//! Wait for the last upload_direct; true if one was pending (its source buffers are free again).
+static bool direct_wait(Gfx &g)
+{
+	if (!g.dbusy)
+		return false;
+	VKCHECK(vkWaitForFences(g.device, 1, &g.dfence, VK_TRUE, 1000000000ull));
+	VKCHECK(vkResetFences(g.device, 1, &g.dfence));
+	g.dbusy = false;
+	return true;
+}
+
+//! A fence after what is queued now (SteamVR's copy of an image given to SetOverlayTexture): direct_wait waits for it.
+static void direct_fence(Gfx &g)
+{
+	direct_wait(g);
+	VKCHECK(vkQueueSubmit(g.queue, 0, nullptr, g.dfence));
+	g.dbusy = true;
+}
+
+//! A w x h image (TRANSFER_SRC_OPTIMAL) to place at (x, y) of a surface, clipped to it.
+struct DirectCopy {
+	VkImage img;
+	uint32_t w, h;
+	int x, y;
+};
+
+// The copies, in order (bottom to top), on the GPU only: submitted, not waited for (direct_wait says when the
+// buffers are read). The image is left in TRANSFER_SRC_OPTIMAL as upload() leaves it; on a surface never uploaded the
+// rest of it is cleared to black first.
+static bool upload_direct(Gfx &g, Surface &s, const std::vector<DirectCopy> &v)
+{
+	std::vector<VkImageCopy> regs;
+	std::vector<std::pair<VkImage, size_t>> runs;
+	for (const DirectCopy &c : v) {
+		int x0 = std::max(0, c.x), y0 = std::max(0, c.y);
+		int x1 = std::min((int)s.width, c.x + (int)c.w), y1 = std::min((int)s.height, c.y + (int)c.h);
+		if (x1 <= x0 || y1 <= y0)
+			continue;
+		VkImageCopy r{};
+		r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+		r.srcOffset = {x0 - c.x, y0 - c.y, 0};
+		r.dstOffset = {x0, y0, 0};
+		r.extent = {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0), 1};
+		regs.push_back(r);
+		runs.push_back({c.img, regs.size() - 1});
+	}
+	if (regs.empty())
+		return false;
+	direct_wait(g);
+	VkCommandBufferBeginInfo cbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	VKCHECK(vkBeginCommandBuffer(g.dcmd, &cbi));
+	VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+	b.srcAccessMask = s.first ? 0 : VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.oldLayout = s.first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	b.image = s.image;
+	b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+	vkCmdPipelineBarrier(g.dcmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+			     nullptr, 1, &b);
+	if (s.first) {
+		VkClearColorValue black{};
+		black.float32[3] = 1.0f;
+		vkCmdClearColorImage(g.dcmd, s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &b.subresourceRange);
+		VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+		mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		vkCmdPipelineBarrier(g.dcmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
+				     nullptr, 0, nullptr);
+		s.shadow.assign((size_t)s.width * 4 * s.height, 0); // what upload() compares against: black
+	}
+	for (size_t i = 0; i < runs.size(); i++) { // in order, a barrier between: later windows land over earlier ones
+		if (i) {
+			VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+			mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			vkCmdPipelineBarrier(g.dcmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb,
+					     0, nullptr, 0, nullptr);
+		}
+		vkCmdCopyImage(g.dcmd, runs[i].first, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.image,
+			       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &regs[runs[i].second]);
+	}
+	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+	b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+	b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	vkCmdPipelineBarrier(g.dcmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+			     VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+			     nullptr, 1, &b);
+	VKCHECK(vkEndCommandBuffer(g.dcmd));
+	VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+	si.commandBufferCount = 1;
+	si.pCommandBuffers = &g.dcmd;
+	VKCHECK(vkQueueSubmit(g.queue, 1, &si, g.dfence));
+	g.dbusy = true;
 	s.first = false;
 	return true;
 }
