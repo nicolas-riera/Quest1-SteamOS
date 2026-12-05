@@ -1108,6 +1108,18 @@ receive probe writing to `/userdata`):
 - The same session, unplugging the USB cable (00:40:32): Steam's connection to the PC (TCP 27036) goes through usb0
   when the cable is in (Steam's discovery runs on every interface; vrlink's multi-link uses that link), and vrlink
   rebuilt its session when it went away (~5 s felt worn). Kept as it is: the USB link is wanted (user).
+- 2026-12-05, worn PCVR session, Wi-Fi only from the start (USB unplugged at 23:05:19, stream from 23:06:43 to
+  ~23:36), with the long-run logger (5 s lines on `/userdata`) and the services' journal. The user felt big lags at
+  23:10, 23:11, 23:13, 23:16, 23:21, 23:24, 23:28, 23:32 (twice): every one is a receive dip of the same signature.
+  The headset's UDP datagrams fell from 85-110k to 12-35k per 5 s for 5-20 s, with 0 receive errors and softnet 0
+  drops; the shim logged "no stream picture for 3 s" with 1-10 packets in and 0 frames out, then 30-70 packets in for
+  1-9 frames out until a new start (stalls of 3-8.5 s: 23:10:38, 23:11:29, 23:13:18 and 23:13:39, 23:16:06 to
+  23:16:42, 23:21:01-16, 23:24:37-55, 23:28:53, 23:32:57-23:33:17). vrcompositor's rate fell (52-66 fps) only after
+  the dip had started, and Monado's late commits came with the stream's restart, so here the dips come first.
+  Power saving was off for the whole stream (q1-wifipower: off 23:06:49, on 23:36:43), no scan or roam was logged,
+  available memory stayed at 280-460 MB. Same open question as 2026-12-02/03: what loses the packets before the
+  socket (the driver's receive ring, the radio). Next session: per-second wlan0 packets, `iw` station rx rate and
+  MCS, the driver's own receive counters, sampled at 0.5 s through a dip.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
