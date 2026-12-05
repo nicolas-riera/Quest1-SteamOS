@@ -175,6 +175,25 @@ Put down, same boot, `schedstat` over 10 s:
 
 That is ~12.5 % of a core less. SteamVR's logs show no warning, and Monado's log shows vrcompositor at 2.0 fps.
 
+## 2026-12-05: the stream's vrlink process, where its CPU goes (simulator)
+
+`perf -g` of the simulator's vrlink (tools/headset-dev/streamsim.cpp, 12 s), with kernel frames resolved from
+kallsyms and grouped by system call: the decoder's V4L2 ioctls 23 %; the shim's picture sample for the flash
+diagnostics (`q1dec_client_frame_sample`) 19 %; reads of `/proc/self/status` 13 %; writes to SteamVR's log file 4 %.
+
+- **The picture sample** reads 640 points of each new picture with a `writev` into a pipe, so that a buffer unmapped
+  meanwhile gives an error instead of a crash. The kernel's cost is per piece, not per byte: each one is checked by
+  hardened usercopy (`pfn_valid`, a memblock search, 11 % of all the process's samples on its own). It now reads 160
+  runs of 8 bytes: more of the picture for a quarter of the pieces. The `writev` went from ~335 to ~106 samples of the
+  ~1790 (1477 after), ~19 ms of CPU a second less while a stream runs. No black or green picture was reported on the
+  test stream, as before.
+- **SteamVR's client in vrlink logs three errors for each submit** in the simulator (`No GPU timing Vulkan device in
+  CVRCompositorSharedTextures::BeginGPUTimingCommandBuffer`, `Invalid command buffer in ...FinishOpenCommandBuffer`,
+  `No Vulkan command buffer open in CGpuTiming::MarkEvent`): ~190 lines a second to `vrclient_vrlink.txt`, each with a
+  read of `/proc/self/status`, ~20 % of the process's CPU. The real vrlink makes a Vulkan device of its own, so the
+  errors may come from the simulator alone; both log files on the headset are from simulator runs. To check after a
+  real stream (docs/todo.md): in a one-hour stream that rate would be ~80 MB of log.
+
 ## 2026-12-05: q1trackd at 50 updates a second while not worn; a futex to Monado, not kept
 
 q1trackd's publishing thread (src/q1track, real-time) took 45 ms of CPU a second with the headset put down: 500 updates

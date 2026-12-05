@@ -400,13 +400,16 @@ struct q1dec *q1dec_find(int fd)
 // Read by a writev of the samples into a pipe, not through the pointer: the decoder's thread may unmap a buffer at a
 // reconfiguration, and the kernel's copy then gives an error instead of a crash (which would take Steam down with
 // vrlink; process_vm_readv cannot read these mappings at all: EFAULT). The decoder itself stays allocated while
-// `lock` is held (q1dec_forget takes it first).
+// `lock` is held (q1dec_forget takes it first). The kernel's cost is per piece, not per byte (each one is checked:
+// hardened usercopy's pfn_valid, a memblock search): 640 pieces of 1-2 bytes, one picture each, were ~19 % of the
+// stream simulator's vrlink CPU (2026-12-05). So 160 pieces of 8 bytes in a row (a run of 8 luma pixels, or of 4
+// chroma pairs): more of the picture read, for a quarter of the pieces.
 bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak, unsigned chroma[2])
 {
-	enum { ROWS = 8, COLS = 16, UVROWS = 4, UVCOLS = 8 };
+	enum { ROWS = 4, COLS = 8, UVROWS = 2, UVCOLS = 4, RUN = 8 };
 	static struct {
-		uint8_t y[4][ROWS][COLS];
-		uint8_t uv[4][UVROWS][UVCOLS][2]; // NV12: U then V, at half the size, after stride x scan bytes of Y
+		uint8_t y[4][ROWS][COLS][RUN];
+		uint8_t uv[4][UVROWS][UVCOLS][RUN / 2][2]; // NV12: U then V, at half the size, after stride x scan bytes of Y
 	} px;
 	static int pipefd[2] = {-1, -1};
 	struct iovec remote[4 * ROWS * COLS + 4 * UVROWS * UVCOLS];
@@ -420,7 +423,7 @@ bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak,
 	for (int d = 0; d < MAXDEV && !ok; d++) {
 		struct q1dec *e = decs[d];
 		if (!e || !e->cap_dmabuf || index >= e->count[CAP] || index >= MAXBUF || !e->b[CAP][index].map ||
-		    !e->stride || e->ch < 4 * ROWS)
+		    !e->stride || e->ch < 4 * ROWS || e->cw < 16 * RUN)
 			continue;
 		const struct ionbuf *b = &e->b[CAP][index];
 		size_t n = 0;
@@ -429,10 +432,10 @@ bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak,
 				for (unsigned c = 0; c < COLS; c++) {
 					size_t row = q * (e->ch / 4) + (2 * r + 1) * (e->ch / 4) / (2 * ROWS);
 					size_t off = row * e->stride + (2 * c + 1) * e->cw / (2 * COLS);
-					if (off >= b->size)
+					if (off + RUN > b->size)
 						off = 0;
 					remote[n].iov_base = b->map + off;
-					remote[n++].iov_len = 1;
+					remote[n++].iov_len = RUN;
 				}
 		for (unsigned q = 0; q < 4; q++)
 			for (unsigned r = 0; r < UVROWS; r++)
@@ -440,10 +443,10 @@ bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak,
 					size_t row = (q * (e->ch / 4) + (2 * r + 1) * (e->ch / 4) / (2 * UVROWS)) / 2;
 					size_t off = (size_t)e->stride * e->scan + row * e->stride +
 					             (((2 * c + 1) * e->cw / (2 * UVCOLS)) & ~1u);
-					if (off + 2 > b->size)
+					if (off + RUN > b->size)
 						off = 0;
 					remote[n].iov_base = b->map + off;
-					remote[n++].iov_len = 2;
+					remote[n++].iov_len = RUN;
 				}
 		struct dma_buf_sync sy = {DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
 		syscall(SYS_ioctl, b->fd, DMA_BUF_IOCTL_SYNC, &sy);
@@ -464,23 +467,22 @@ bool q1dec_client_frame_sample(unsigned index, unsigned mean[4], unsigned *peak,
 	*peak = 0;
 	for (unsigned q = 0; q < 4; q++) {
 		unsigned sum = 0;
-		for (unsigned r = 0; r < ROWS; r++)
-			for (unsigned c = 0; c < COLS; c++) {
-				sum += px.y[q][r][c];
-				if (px.y[q][r][c] > *peak)
-					*peak = px.y[q][r][c];
-			}
-		mean[q] = sum / (ROWS * COLS);
+		const uint8_t *y = &px.y[q][0][0][0];
+		for (unsigned k = 0; k < ROWS * COLS * RUN; k++) {
+			sum += y[k];
+			if (y[k] > *peak)
+				*peak = y[k];
+		}
+		mean[q] = sum / (ROWS * COLS * RUN);
 	}
 	unsigned su = 0, sv = 0;
-	for (unsigned q = 0; q < 4; q++)
-		for (unsigned r = 0; r < UVROWS; r++)
-			for (unsigned c = 0; c < UVCOLS; c++) {
-				su += px.uv[q][r][c][0];
-				sv += px.uv[q][r][c][1];
-			}
-	chroma[0] = su / (4 * UVROWS * UVCOLS);
-	chroma[1] = sv / (4 * UVROWS * UVCOLS);
+	const uint8_t(*uv)[2] = &px.uv[0][0][0][0];
+	for (unsigned k = 0; k < 4 * UVROWS * UVCOLS * RUN / 2; k++) {
+		su += uv[k][0];
+		sv += uv[k][1];
+	}
+	chroma[0] = su / (4 * UVROWS * UVCOLS * RUN / 2);
+	chroma[1] = sv / (4 * UVROWS * UVCOLS * RUN / 2);
 	return true;
 }
 
