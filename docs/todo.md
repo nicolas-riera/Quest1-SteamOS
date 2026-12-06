@@ -37,6 +37,14 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   ms decoder checks, in its log, now copied into each stall record) and what on the headset can let it wait.
 - The microphone's latency in Steam Link VR (user, 2026-12-05: "still a bit of mic latency, but better"; the sound's
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
+- The microphone while the speakers play (user, 2026-12-06: "if there is sound in the speakers, other people talking
+  included, I become completely inaudible"; one microphone only, so it will be hard). The likely cause is the echo
+  canceller (PipeWire's echo-cancel with WebRTC, `device/holo-audio.sh`, the output's monitor as reference): its
+  echo suppression mutes the voice whenever the reference plays (double talk). To measure first: a recording of
+  `quest1-mic` and `quest1-mic-aec` together while speech plays and someone talks; then the levers: WebRTC's settings
+  in `aec.args` (suppression level, extended filter, delay estimation, high-pass filter), the reference's alignment
+  (the speakers' real delay), the speakers' level, and noise suppression without echo suppression when nothing loud
+  plays.
 - Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"). The arm64 vrlink client has no
   hand path (docs/hand-tracking.md section 6). Cheaper first step: Meta's finger curls sent as the Frame
   controller's `capsense/grip|trigger|ring|pinky` inputs, so the PC's controller skeleton curls the fingers; the
