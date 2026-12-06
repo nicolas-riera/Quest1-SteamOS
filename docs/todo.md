@@ -35,6 +35,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   ~0.3-0.9 s (ping unchanged), and the headset's vrlink throws the late frames away and resets again and again, each
   keyframe held the same way. Next: why this client gives up on late frames (FEC frame skip, backtrack window, 300/800
   ms decoder checks, in its log, now copied into each stall record) and what on the headset can let it wait.
+- The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
+  was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
+  it, "a state bug"). The headset's vrlink logged "Room view enabled/disabled, telling host" several times a second;
+  the driver forces the room view outside the boundary (Prop 2500 ForceRoomViewOutsideChaperone, camera.cpp,
+  `QUEST1_CAMERA_FORCE`). Find which state goes out of step while the stream is frozen and fix it in the code.
 - The microphone's latency in Steam Link VR (user, 2026-12-05: "still a bit of mic latency, but better"; the sound's
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
 - The microphone while the speakers play (user, 2026-12-06: "if there is sound in the speakers, other people talking
