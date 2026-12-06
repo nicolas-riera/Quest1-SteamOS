@@ -1,0 +1,47 @@
+diff --git a/src/steamvr-quest1/controllers.cpp b/src/steamvr-quest1/controllers.cpp
+index 640ebeb..f2963ef 100644
+--- a/src/steamvr-quest1/controllers.cpp
++++ b/src/steamvr-quest1/controllers.cpp
+@@ -1246,8 +1246,40 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
+ 	XrSpaceVelocity vel{XR_TYPE_SPACE_VELOCITY};
+ 	XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+ 	loc.next = &vel;
+-	const bool valid = XR_SUCCEEDED(cxrLocateSpace(grip[h], xr.local, xr.now(), &loc)) &&
+-	                   (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
++	bool valid = XR_SUCCEEDED(cxrLocateSpace(grip[h], xr.local, xr.now(), &loc)) &&
++	             (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
++	if (d && !d->left) { // TEST (tools/headset-dev/fake-ctrl-spin.patch): /tmp/q1-ctrl-spin "<deg/s>": the right
++		// controller, pitched 45 deg, held in front of the head, spins about the axis (0.6, 0, 0.8) of its own frame,
++		// with the matching OpenXR rate (in the base space); for tools/headset-dev/ctrlpred.cpp
++		static double spinT0, spinRead, spinRate;
++		if (now - spinRead > 0.5) {
++			spinRead = now;
++			spinRate = 0;
++			if (FILE *sf = fopen("/tmp/q1-ctrl-spin", "r")) {
++				if (fscanf(sf, "%lf", &spinRate) != 1)
++					spinRate = 0;
++				fclose(sf);
++			}
++		}
++		if (spinRate != 0) {
++			if (spinT0 == 0)
++				spinT0 = now;
++			const double r = spinRate * M_PI / 180, a = (now - spinT0) * r;
++			const Vec ax{0.6, 0, 0.8};
++			Quat q = Mul(Quat{0.9238795, 0.3826834, 0, 0},
++			             Quat{cos(a / 2), ax.x * sin(a / 2), ax.y * sin(a / 2), ax.z * sin(a / 2)});
++			Vec wb = Rotate(q, {ax.x * r, ax.y * r, ax.z * r});
++			loc.pose.orientation = {(float)q.x, (float)q.y, (float)q.z, (float)q.w};
++			loc.pose.position = {0.25f, 1.0f, -0.4f};
++			loc.locationFlags |= XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
++			                     XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
++			vel.velocityFlags = XR_SPACE_VELOCITY_ANGULAR_VALID_BIT;
++			vel.angularVelocity = {(float)wb.x, (float)wb.y, (float)wb.z};
++			valid = true;
++		} else {
++			spinT0 = 0;
++		}
++	}
+ 	hd.ctrlAwake = valid;
+ 	hd.angSpeed = 0;
+ 	if (valid && (vel.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)) {

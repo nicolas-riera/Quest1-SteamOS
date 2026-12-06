@@ -303,6 +303,34 @@ recenter included). The setting `driver_quest1/ignoreSystemWhileMoving` (default
 Menu buttons while moving" in the VR settings' Oculus Quest category. Checked worn by the user (2026-11-18): it
 works with these thresholds.
 
+### The controllers' turn rate, and its scale while streaming (2026-12-06)
+
+User, worn in Steam Link VR: during a fast move a controller's angle was wrong, up to ~46 degrees, right again once
+still. Two causes, both in the rate the driver gives with each pose (`vecAngularVelocity`, which SteamVR predicts the
+pose with; in a stream the PC does, over its own 30-97 ms):
+
+- The rate was in the base space, as OpenXR gives it. SteamVR takes it in the device's frame, the frame of
+  `qRotation` (the head's had been moved there for vrlink on 2026-11-12, docs/streaming.md item 12; camera.cpp's pose
+  conversion reads it that way too), so a turn was predicted about another axis as soon as the controller was not
+  upright. The hands' rate (hand tracking) had the same mistake.
+- The rate was halved (`velocities` 0.5: Meta's full rates over SteamVR's own prediction overshot when the hand
+  stopped, user 2026-11-03): fine for the headset's own SteamVR, but a stream's PC then predicted half the turn.
+  While vrlink streams (it reads the head's pose, `quest1_hmd_pose.h`'s `reader_ns` within the last second) the
+  scale is now `streamVelocities` 1.0; the journal says when it switches.
+
+Measured with a fake steady 300 deg/s turn of the right controller about a tilted axis
+(`tools/headset-dev/fake-ctrl-spin.patch`, `/tmp/q1-ctrl-spin`) and `tools/headset-dev/ctrlpred.cpp` (SteamVR's pose
+predicted 50 ms ahead against its pose 50 ms later), on the headset's own SteamVR:
+
+| rate given | scale 0.5 | scale 1.0 |
+| --- | --- | --- |
+| base space (before) | 10.8 deg mean, p95 24.0 | 9.2, p95 19.9 |
+| `qRotation`'s frame (now) | 9.5, p95 22.5 | 4.2, p95 14.1 |
+| `qRotation * qDriverFromHead`'s frame | | 8.3, p95 18.6 |
+
+At 20 ms ahead: 4.0 deg (before) against 1.1 (now). What is left at 50 ms comes from the poses' irregular update times,
+not the frame. Not yet checked worn in a stream.
+
 ### Calibrating the IMU mounting (two static poses, both hands at once)
 
 ```
@@ -314,7 +342,7 @@ Hold each pose still for 2 s before the command. World up is aim +Y in the first
 in the second, which fixes `imuToAim`. The result is logged (`calibrated: imu->aim ...`, with the
 angle between the poses, 90° expected) and saved to `~steamos/.config/quest1-controllers.txt`
 (loaded at every start). `echo reset > /tmp/quest1-ctrl-cal` returns to the default. Knobs:
-`/tmp/quest1-ctrl` = `<default pitch deg> <velocities 0|1> <debug 0|1>` (debug logs the IMU up
+`/tmp/quest1-ctrl` = `<default pitch deg> <velocity scale> <debug 0|1> <stream velocity scale>` (debug logs the IMU up
 vector, aim heading/pitch and positions once a second). Debug: `echo "left system" >
 /tmp/quest1-ctrl-press` holds a control for 150 ms; the full form is `<left|right> <control> [value] [hold s]
 [delay s]`, controls `system`, `a`/`x`, `b`/`y`, `trigger`, `grip`, `stick` (its click), `stick-x`, `stick-y` (value -1..1),

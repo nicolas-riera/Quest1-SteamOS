@@ -21,14 +21,16 @@
 // Position: Monado's when it is tracked (6DoF), otherwise our own arm model hung below the head
 // (Monado's 3DoF controllers sit in a different tracking origin than its HMD).
 //
-// Live knobs (read every ~0.5 s) in /tmp/quest1-ctrl: "<default pitch deg> <velocity scale> <debug 0|1>"
-// (the scale of the velocities SteamVR predicts the poses to the display time with; 0 = no prediction).
+// Live knobs (read every ~0.5 s) in /tmp/quest1-ctrl: "<default pitch deg> <velocity scale> <debug 0|1> <stream
+// velocity scale>" (the scale of the velocities SteamVR predicts the poses to the display time with, 0 = no
+// prediction; the second one while Steam Link VR streams, when the PC predicts them over its own 30-97 ms).
 
 #include "controllers.h"
 #include "battery.h"
 #include "chaperone_frame.h"
 #include "hands.h"
 #include "handviz_shm.h"
+#include "quest1_hmd_pose.h"
 
 #include <pthread.h>
 #include <fcntl.h>
@@ -612,6 +614,11 @@ struct State
 	//! scale of the velocities SteamVR predicts with: Meta's full velocities over SteamVR's whole prediction
 	//! time overshoot when the hand stops (user, 2026-11-03: 0.5 is right)
 	std::atomic<float> velocities{0.5f};
+	//! the same while Steam Link VR streams: the PC predicts the controllers from these rates over its own horizon
+	//! (30-97 ms); at half the rate a fast turn lagged behind the hand, ~20 deg at 500 deg/s (user, 2026-12-06: up
+	//! to ~46 deg off during fast moves, with the rate also in the wrong frame then)
+	std::atomic<float> streamVelocities{1.0f};
+	float VelocityScale(); //!< velocities or streamVelocities
 	std::atomic<bool> debug{false};
 	time_t calMtime = 0;
 	// debug: simulated presses from /tmp/quest1-ctrl-press, one per line: "<left|right> <control> [value] [hold s]
@@ -889,18 +896,44 @@ void State::ReadKnobs()
 	FILE *f = fopen("/tmp/quest1-ctrl", "r");
 	if (!f)
 		return;
-	float pitch = pitchDeg, vel = velocities;
+	float pitch = pitchDeg, vel = velocities, svel = streamVelocities;
 	int dbg = debug;
-	int n = fscanf(f, "%f %f %d", &pitch, &vel, &dbg);
+	int n = fscanf(f, "%f %f %d %f", &pitch, &vel, &dbg, &svel);
 	fclose(f);
 	if (n < 1)
 		return;
-	if (pitch != pitchDeg || vel != velocities || (dbg != 0) != debug)
-		CLog("quest1: controllers: default pitch %.1f deg, velocity scale %.2f, debug %s\n", pitch, vel,
-		     dbg ? "on" : "off");
+	if (pitch != pitchDeg || vel != velocities || (dbg != 0) != debug || svel != streamVelocities)
+		CLog("quest1: controllers: default pitch %.1f deg, velocity scale %.2f (streaming %.2f), debug %s\n", pitch,
+		     vel, svel, dbg ? "on" : "off");
 	pitchDeg = pitch;
 	velocities = vel;
+	streamVelocities = svel;
 	debug = dbg != 0;
+}
+
+//! Whether Steam Link VR streams: vrlink read the head's pose (quest1_hmd_pose.h, reader_ns) within the last second.
+//! Looked at every 0.5 s.
+float State::VelocityScale()
+{
+	static int fd = -1;
+	static double checked;
+	static bool streaming;
+	timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	const int64_t now = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+	if (now * 1e-9 - checked > 0.5) {
+		checked = now * 1e-9;
+		if (fd < 0)
+			fd = open(Q1_HMD_POSE_PATH, O_RDONLY | O_CLOEXEC);
+		q1_hmd_pose p{};
+		const bool was = streaming;
+		streaming = fd >= 0 && pread(fd, &p, sizeof(p), 0) == (ssize_t)sizeof(p) && p.reader_ns &&
+		            now - p.reader_ns < 1000000000ll;
+		if (streaming != was)
+			CLog("quest1: controllers: velocity scale %.2f (%s)\n", streaming ? (float)streamVelocities : (float)velocities,
+			     streaming ? "Steam Link VR streams: the PC predicts" : "SteamVR here predicts");
+	}
+	return streaming ? streamVelocities : velocities;
 }
 
 //! Hold the system button (menu / Oculus) this long to point the controller where the head looks.
@@ -1602,13 +1635,14 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		p.vecDriverFromHeadTranslation[0] = dfh.t.x;
 		p.vecDriverFromHeadTranslation[1] = dfh.t.y;
 		p.vecDriverFromHeadTranslation[2] = dfh.t.z;
-		const float vsc = velocities;
+		const float vsc = VelocityScale();
 		p.vecVelocity[0] = hd.handVel.x * vsc;
 		p.vecVelocity[1] = hd.handVel.y * vsc;
 		p.vecVelocity[2] = hd.handVel.z * vsc;
-		p.vecAngularVelocity[0] = hd.handAngVel.x * vsc;
-		p.vecAngularVelocity[1] = hd.handAngVel.y * vsc;
-		p.vecAngularVelocity[2] = hd.handAngVel.z * vsc;
+		const Vec wl = Rotate(Conj(qs), hd.handAngVel); // in the device's frame, as the controllers' below
+		p.vecAngularVelocity[0] = wl.x * vsc;
+		p.vecAngularVelocity[1] = wl.y * vsc;
+		p.vecAngularVelocity[2] = wl.z * vsc;
 		p.poseTimeOffset = -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
@@ -1766,9 +1800,16 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			if (fast)
 				hd.movingUntil = now + kMovingHoldS;
 		}
-		const float vs = velocities;
+		const float vs = VelocityScale();
 		if (vs > 0 && (vel.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)) {
+			// OpenXR gives the rate in the base space; SteamVR (vrserver's prediction, vrlink's) takes it in the
+			// device's frame, the frame of qRotation (camera.cpp, docs/streaming.md item 12). Given in the base
+			// space, a turn was predicted about another axis as soon as the controller was not upright, facing -Z:
+			// with a steady 300 deg/s turn (tools/headset-dev/fake-ctrl-spin.patch, ctrlpred.cpp), SteamVR's pose
+			// 50 ms ahead was 9.2 deg off on average (p95 19.9) that way, 4.2 (p95 14.1) in qRotation's frame and
+			// 8.3 in the frame of qRotation * qDriverFromHead (2026-12-06).
 			Vec w = Rotate(hd.yaw, {vel.angularVelocity.x, vel.angularVelocity.y, vel.angularVelocity.z});
+			w = Rotate(Conj(ctrl), w);
 			p.vecAngularVelocity[0] = w.x * vs;
 			p.vecAngularVelocity[1] = w.y * vs;
 			p.vecAngularVelocity[2] = w.z * vs;

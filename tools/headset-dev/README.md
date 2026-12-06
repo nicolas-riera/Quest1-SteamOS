@@ -39,6 +39,11 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   frames at 72 Hz (`UB_FPS`) as bursts with a keyframe each second (`UB_FRAME`, `UB_KEY` datagrams of 1400 bytes),
   `recv` on the headset (`chrt -f 40`, as vrlink) counts each frame's datagrams, reports receive gaps over 300 ms and
   the kernel's UDP counters over the run.
+- `ctrlpred.cpp` + `fake-ctrl-spin.patch` (not shipped, `git apply` to the driver for the test): the right controller
+  turns at a steady rate about a tilted axis (`echo 300 > /tmp/q1-ctrl-spin`, deg/s; `rm` to stop) and `ctrlpred
+  [SECS] [AHEAD]` compares SteamVR's pose predicted AHEAD seconds with its pose when that time comes: how right the
+  driver's turn rate is (docs/controllers-native.md, "The controllers' turn rate"). Build as `posecheck.cpp`, with
+  the headers in `/opt/steamvr/tools/hellovr_vulkan_linux/src/openvr/headers`; run as steamos.
 - `wlcmd.py CMD [ARGS]`: an Android "DRIVER" command to the Wi-Fi driver (qcacld's `hdd_drv_cmds`: GETROAMTRIGGER,
   GETROAMSCANCHANNELS, SETROAMTRIGGER...), as wpa_supplicant sends them; the set ones last until the next connection.
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
