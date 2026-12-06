@@ -400,8 +400,8 @@ public:
 	//! Update thread: a component value; only changes reach vrserver.
 	void Set(Comp c, float v)
 	{
-		if (c == forced)
-			v = forcedValue;
+		if (forced[c])
+			v = forcedValue[c];
 		if (!activated || last[c] == v)
 			return;
 		last[c] = v;
@@ -464,8 +464,8 @@ public:
 
 	const bool left;
 	std::atomic<bool> activated{false};
-	int forced = -1; //!< debug: a Comp held at forcedValue (simulated press), update thread only
-	float forcedValue = 1;
+	bool forced[C_COUNT] = {}; //!< debug: Comps held at forcedValue (simulated presses), update thread only
+	float forcedValue[C_COUNT] = {};
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
 	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
@@ -626,12 +626,21 @@ struct State
 	// file's write to the press's end (or for the given time), so a sleeping controller can be tested (Steam Link VR's
 	// buttons: tools/headset-dev/vrlink-buttons.py)
 	struct timespec pressMtime = {};
-	int pressHand = -1;
-	Comp pressComp = C_SYSTEM_CLICK;
-	float pressValue = 1;
-	double pressFrom = 0, pressUntil = 0;
+	//! simulated presses, one per hand and control, so that several hold at once (a stick held while a button is
+	//! pressed again and again)
+	struct SimPress
+	{
+		float value = 0;
+		double from = 0, until = 0;
+	} press[2][C_COUNT];
 	double connectedUntil[2] = {0, 0};
-	bool Simulated(int h, double now) const { return (pressHand == h && now < pressUntil) || now < connectedUntil[h]; }
+	bool Simulated(int h, double now) const
+	{
+		for (const SimPress &p : press[h])
+			if (now < p.until)
+				return true;
+		return now < connectedUntil[h];
+	}
 	void PollPress();
 
 	void Loop();
@@ -880,11 +889,10 @@ void State::PollPress()
 			CLog("quest1: simulated press: unknown control \"%s\"\n", what);
 			continue;
 		}
-		pressHand = h;
-		pressComp = (Comp)c;
-		pressValue = value;
-		pressFrom = now + std::max(0.f, delay);
-		pressUntil = pressFrom + std::max(0.f, hold);
+		SimPress &p = press[h][c];
+		p.value = value;
+		p.from = now + std::max(0.f, delay);
+		p.until = p.from + std::max(0.f, hold);
 		CLog("quest1: simulated press: %s %s = %.2f for %.2f s in %.2f s\n", h ? "right" : "left", what, value, hold,
 		     delay);
 	}
@@ -1250,8 +1258,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};
 		return XR_SUCCEEDED(cxrGetActionStateFloat(xr.session, &gi, &s)) && s.isActive ? s.currentState : 0.f;
 	};
-	d->forced = pressHand == h && now >= pressFrom && now < pressUntil ? (int)pressComp : -1;
-	d->forcedValue = pressValue;
+	for (int c = 0; c < C_COUNT; c++) {
+		d->forced[c] = now >= press[h][c].from && now < press[h][c].until;
+		d->forcedValue[c] = press[h][c].value;
+	}
 
 	// the controller's own inputs, read once
 	const float bSystem = boolean(ACT_SYSTEM), bPrimary = boolean(ACT_PRIMARY), tPrimary = boolean(ACT_PRIMARY_TOUCH),
