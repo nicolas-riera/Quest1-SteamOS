@@ -583,7 +583,8 @@ static void flow_text(char *s, size_t n, uint64_t now, const struct q1dec_flow *
 // venus, F frame out of venus (timestamp, flags), S picture submitted to vrcompositor (frame), E empty submit passed
 // on, N every 50 ms: wlan0's received packets and drops, UDP datagrams and socket drops, ksoftirqd/7's (the Wi-Fi's
 // receive work, device/holo-cpuset.sh) time running and waiting for a CPU, in us. At most one file every 10 s, the
-// last 40 kept. Costs: a ring of 16384 x 32 bytes, a thread reading five counters 20 times a second.
+// last 40 kept; vrlink's own log lines about its decoder and resets follow (rec_vrlink_log). Costs: a ring of
+// 16384 x 32 bytes, a thread reading five counters 20 times a second.
 #define REC_N 16384
 #define REC_KEEP 40
 struct rec
@@ -672,6 +673,71 @@ static int ksoftirqd_pid(void)
 	return found;
 }
 
+// vrlink's own log lines about its decoder and its resets, from the stall's window: vrlink writes them to
+// ~/.local/share/Steam/logs/vrlink.txt, a file that a restart of Steam or SteamVR can delete while vrlink still writes
+// to it, so it is read through vrlink's open descriptor (this runs inside vrlink). 2026-12-06: in the stalls with a
+// lagging game vrlink asks for a keyframe after 300 ms without a decoded frame and makes its decoder anew after 800 ms
+// ("SVLCodecV4L2::CheckStuck"), again and again; which of its paths runs is what this shows. Only lines about the
+// codec and the stream's resets are copied (the log also holds the connection's details).
+static void rec_vrlink_log(FILE *f, time_t from_rt)
+{
+	DIR *d = opendir("/proc/self/fd");
+	if (!d)
+		return;
+	int fd = -1;
+	struct dirent *e;
+	while ((e = readdir(d)) && fd < 0) {
+		char l[300], target[512];
+		snprintf(l, sizeof(l), "/proc/self/fd/%s", e->d_name);
+		ssize_t n = readlink(l, target, sizeof(target) - 1);
+		if (n <= 0)
+			continue;
+		target[n] = 0;
+		// vrlink's descriptor is write-only: opened again through /proc for reading (works on a deleted file too)
+		if (strstr(target, "/logs/vrlink.txt"))
+			fd = open(l, O_RDONLY | O_CLOEXEC);
+	}
+	closedir(d);
+	struct stat st;
+	if (fd < 0)
+		return;
+	if (fstat(fd, &st) != 0) {
+		close(fd);
+		return;
+	}
+	const off_t want = 512 * 1024;
+	off_t off = st.st_size > want ? st.st_size - want : 0;
+	size_t len = (size_t)(st.st_size - off);
+	char *buf = malloc(len + 1);
+	ssize_t got = buf ? pread(fd, buf, len, off) : -1;
+	close(fd);
+	if (got <= 0) {
+		free(buf);
+		return;
+	}
+	buf[got] = 0;
+	struct tm tm;
+	localtime_r(&from_rt, &tm);
+	char from[16];
+	snprintf(from, sizeof(from), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
+	static const char *const keep[] = {"SVLCodec", "eset", "IFrame", "etransmit", "acktrack", "bort", "ropped"};
+	fprintf(f, "# vrlink.txt from %s, lines about its decoder and resets\n", from);
+	for (char *line = buf, *next; line && *line; line = next) {
+		next = strchr(line, '\n');
+		if (next)
+			*next++ = 0;
+		// "Sun Dec 06 2026 03:28:16.398123 [Info] - ...": the time of day at 16
+		if (strlen(line) < 28 || strncmp(line + 16, from, 8) < 0)
+			continue;
+		for (size_t k = 0; k < sizeof(keep) / sizeof(keep[0]); k++)
+			if (strstr(line, keep[k])) {
+				fprintf(f, "# %s\n", line + 16);
+				break;
+			}
+	}
+	free(buf);
+}
+
 static void rec_write(uint64_t from, uint64_t gap_start, uint64_t gap_end)
 {
 	const char *home = getenv("HOME");
@@ -717,6 +783,7 @@ static void rec_write(uint64_t from, uint64_t gap_start, uint64_t gap_end)
 		default: fprintf(f, "%9.1f %c %u\n", ms, t, r.v[0]); break;
 		}
 	}
+	rec_vrlink_log(f, (time_t)(((int64_t)from + to_rt) / 1000000000ll));
 	fclose(f);
 	rename(tmp, path);
 	flash_log("stall record: %s", path);
