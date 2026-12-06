@@ -31,10 +31,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   back. A 300 ms network cut gives up to 1 s with no new picture (vrlink's recovery): the network gaps are the lever.
 - Stalls of 1-11 s with a lagging game over Wi-Fi (user, VRChat; 2026-11-30 to 2026-12-06). Reproduced on the table
   and explained 2026-12-06 (docs/streaming.md, "Stalls with a lagging game: vrlink's bad-link loop", with the test):
-  big frames of the slow game take over ~20 ms on the Wi-Fi, vrlink calls it a bad link, holds frames back, the
-  headset asks for stream resets again and again, each keyframe (~2 MB, ~38 ms) another bad link. Next: why the
-  headset's vrlink keeps asking for resets after the first one (decoder: packets in, no frame out for seconds), and
-  what shortens a big frame's way to the headset.
+  an encoding spike on the PC (the game's GPU load) is a "bad link" for vrlink, its sender then holds the frames for
+  ~0.3-0.9 s (ping unchanged), and the headset's vrlink throws the late frames away and resets again and again, each
+  keyframe held the same way. Next: why this client gives up on late frames (FEC frame skip, backtrack window, 300/800
+  ms decoder checks, in its log, now copied into each stall record) and what on the headset can let it wait.
 - The microphone's latency in Steam Link VR (user, 2026-12-05: "still a bit of mic latency, but better"; the sound's
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
 - Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"). The arm64 vrlink client has no

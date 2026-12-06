@@ -1250,10 +1250,28 @@ The test, to check any fix (`tools/headset-dev`, the PC's SteamVR free to use, p
   before any fix: 17 stalls of 1-11 s in ~25 min, 12 of them in the 6 min with the automatic presses (03:22-03:28),
   none in an hour of the same bench without the game.
 
-Open (docs/todo.md): why the headset's vrlink keeps asking for resets after the first one (its decoder's flow lines
-show packets in and no frame out for seconds), and what on the headset shortens a big frame's way over the Wi-Fi.
-The bitrate (160 Mbit/s, the PC's `driver_vrlink/targetBandwidth`) sets the frames' size, but it is the user's PC
-setting: not a lever for us.
+Second run the same night (04:03-04:06, the stall recorder now ending each record with vrlink's own lines, commit
+24978d9), 6 stalls of 1.9-6 s in 2.5 min. The order of events, frame by frame (the PC's `vrlink_aftm` CSV and log,
+the headset's records):
+- before: encode 15-20 ms, from the game's frame release to the encoded frame 25-45 ms, the network (vrlink's send
+  end to the headset's receive) 4-15 ms, ping 2.7 ms;
+- 04:03:58.15: two frames take 57 and 39 ms to encode (the GPU busy: here the load bursts, worn the game), the
+  network still 7-13 ms; the PC logs `Bad link event: d=54.1 ms ... holdoff 1`, so its `d` counts the encoding too;
+- right after, the PC's sender holds its own datagrams: `THROTTLE EVENT: 319400`, 329386, 310299... (~310 ms each, nine
+  in a row; read as microseconds), frames take 339, 792, 905 ms from send end to receive while the ping stays at
+  2.6 ms, and the PC's adapter sends a burst every ~500 ms. The network is not what holds them;
+- on the headset, vrlink finds frames missing: `SVLFEC: frame 9733 was entirely dropped`, then `too many packets were
+  missing even to retransmit. Aborting stream.` every 500 ms, or `Received frame outside of backtrack window.
+  Resetting.`; each of its resets is a keyframe asked for, made at once by the PC but held by the same throttle, so it
+  comes after vrlink has given up and reset again (9 decoder resets and 3 keyframes decoded in the 6 s stall). The
+  shim gave back one packet per record (`K`): it drops no keyframe.
+The same PC and game over a Quest 3 do not stall like this (user): the difference is how this client recovers from
+frames that come late, not lost.
+
+Open (docs/todo.md): why the headset's vrlink throws late frames away and resets again instead of waiting for them
+(its FEC frame skip, backtrack window and 300/800 ms decoder checks, all in its log), and whether anything on the
+headset's side can let it wait. The bitrate (160 Mbit/s, the PC's `driver_vrlink/targetBandwidth`) sets the frames'
+size, but it is the user's PC setting: not a lever for us.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
