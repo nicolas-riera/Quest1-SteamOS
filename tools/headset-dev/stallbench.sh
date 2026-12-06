@@ -35,7 +35,8 @@ systemctl daemon-reload
 	sh -c 'systemctl restart monado; sleep 3; quest1-frame restart'
   echo "== $(date +%T) bench stopped (a test driver stays installed: put the usual one back)" ) &
 echo $! > /run/stallbench.limit
-sh /root/q1restart.sh stallbench "stall bench: panels on" sh -c 'systemctl restart monado; sleep 3; quest1-frame restart'
+sh /root/q1restart.sh stallbench "stall bench: panels on" \
+	sh -c 'systemctl restart monado; sleep 3; quest1-frame restart'
 sleep 30
 sh /root/q1restart.sh stallbench "stall bench: Steam for Steam Link VR" systemctl restart steam
 sleep 25

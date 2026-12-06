@@ -11,7 +11,8 @@ public static class Gsp {
 }
 "@
 $ffargs = '-hide_banner -loglevel error -init_hw_device opencl=gpu:0.0 -filter_hw_device gpu -f lavfi ' +
-        '-i color=gray:s=1920x1080:r=1000 -vf format=yuv420p,hwupload,nlmeans_opencl=s=10:p=7:r=21,hwdownload,format=yuv420p -f null -'
+        '-i color=gray:s=1920x1080:r=1000 ' +
+        '-vf format=yuv420p,hwupload,nlmeans_opencl=s=10:p=7:r=21,hwdownload,format=yuv420p -f null -'
 $p = Start-Process ffmpeg -ArgumentList $ffargs -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 300
 [void][Gsp]::NtSuspendProcess($p.Handle)
