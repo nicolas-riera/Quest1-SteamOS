@@ -1208,34 +1208,52 @@ receive probe writing to `/userdata`):
         the host: CE 1's interrupts went on during the stalls on CPU 7, and each one runs the pending receive work, so
         delivered packets would have been processed. (On this SoC the WLAN firmware runs on the modem's Hexagon, not in
         the WCN3990.)
-    - Reproduced on the table (03:10-03:28): VRChat on the PC in a heavy world (the user's), its quick menu opened
-      and closed again and again (by hand, then by the driver's simulated presses, `right b` ~9 times a second with
-      `right stick-x -1` held), GPU load bursts on the PC beside it (an OpenCL filter in ffmpeg resumed 100-400 ms
-      every 2-3 s: the game misses frames as a lagging one does; suspending `VRChat.exe` itself is refused by its
-      anti-cheat), the head pose swinging. 18 stalls of 1-11 s in ~20 min, against none in an hour of the same bench
-      without the game. The game ran at ~35 fps with frames of 300-560 KB (vrlink keeps 160 Mbit/s whatever the
-      frame rate, so a slower game gives bigger frames).
-      - Their shape is the session's: nothing for ~500 ms, then 1,200-1,900 datagrams, every 502 ms (22 periods in
-        11 s; not 5 beacons, 512 ms). But the firmware answered its station queries in 5-50 ms all through them
-        (`qlat.sh`, every 0.5 s): the "stuck firmware" of the session was not there, and the latency level was left
-        alone.
-      - The PC's adapter (its byte counter every 20 ms, read only) sent the same: 1-2.3 MB every ~500 ms during a
-        stall, nothing between, ~130 Mbit/s steady otherwise. The 500 ms rhythm leaves the PC as such: the headset's
-        Wi-Fi delivers what it is given.
-      - The PC's `driver_vrlink.txt` tells why: `Bad link event: d=21.7 ms ... holdoff 1` (its delay measure for a
-        frame), then `holdoff` frames not encoded, stream resets asked by the headset every 100-500 ms, each one an
-        encoder restart and a keyframe, and `retransmit request for unknown message` (the headset asking again for
-        a message from before the reset). `d` grows (21.7, 172.9, then 2,513 ms with the ping at 976 ms) and the
-        holdoff with it (1 to 7). Its `vrlink_aftm_*.csv` (one per episode): frames encoded and sent, never received,
-        while the ping stayed at 2.5 ms for the first seconds.
-      - `udpburst.py` (now with each whole frame's first-to-last datagram time), Wi-Fi only, stream stopped, 36 fps
-        of 630 KB and a 1.96 MB keyframe a second: frames in 11.7 ms p50 (431 Mbit/s), 19.2 p90, 35.6 max;
-        keyframes in 37.7 ms. So a frame of the lagging game can take past the ~20 ms of the first bad link event,
-        and each keyframe sent to recover takes ~38 ms: the recovery itself looks like a bad link to vrlink.
-      - The latency level change (q1-wifipower) was dropped: nothing showed the firmware asleep or stuck here.
-      - Open: why the headset's vrlink keeps asking for resets once one happened (the decoder's flow lines show
-        packets in and no frame out for seconds), and what on the headset can shorten a big frame's way (the
-        radio's rate for one burst, the receive path).
+    - Reproduced on the table the same night with a lagging game: the next section, which also ends the "stuck
+      firmware" reading.
+
+### Stalls with a lagging game: vrlink's bad-link loop (2026-12-06)
+
+The stalls of 1-11 s the user gets in heavy games over Wi-Fi (VRChat above all; far fewer over USB; fewer with the
+headset's dashboard open) were reproduced on the table on 2026-12-06 night, and their mechanism read in the PC's
+vrlink logs. What sets them off is not the radio stopping but vrlink's own reaction to a slow frame, which then feeds
+itself.
+
+The loop, step by step (PC's `driver_vrlink.txt`, `vrlink_aftm_*.csv`, the PC adapter's byte counter, the headset's
+stall recorder):
+1. The game slows down (~35 fps in a heavy VRChat world, with its hitches). vrlink keeps its 160 Mbit/s, so each
+   frame gets bigger: 300-560 KB instead of ~250 KB at 72 fps.
+2. Over this Wi-Fi a 630 KB frame takes 11.7 ms p50 from its first to its last datagram, 19.2 ms p90, 35.6 ms max
+   (`udpburst.py`, 431 Mbit/s at p50). When one passes ~20 ms the PC logs `Bad link event: d=21.7 ms ... holdoff 1`.
+3. It then holds frames back (`holdoff`, frames "NotEncoded"), and the headset's vrlink asks for stream resets, again
+   every 100-500 ms (`Reset video stream because we had a stream reset request`), each one an NVENC restart and a
+   keyframe of ~2 MB, which takes ~38 ms over the Wi-Fi: another bad link. The headset also asks again and again for
+   a message from before the reset (`retransmit request for unknown message`).
+4. Meanwhile the PC's adapter sends one burst of 1-2.3 MB every ~500 ms and nothing between (the headset sees the
+   same: nothing for ~500 ms, then 1,200-1,900 datagrams), `d` grows (172.9 ms, then 2,513 ms with the ping at
+   976 ms) and the holdoff with it (up to 7). The picture comes back after 1-11 s.
+
+Over USB a frame takes less time, so step 2 comes rarely. What the dashboard changes is not measured.
+
+What it is not (measured that night): the Wi-Fi firmware answered its station queries in 5-50 ms through the stalls
+(the 0.5-2.5 s of the worn session were not there), no socket or driver drop (`RcvbufErrors` and the driver's drop
+counter 0), power saving off, signal -25 to -43 dBm. The firmware's latency level (ultra low) was tried and dropped.
+
+The test, to check any fix (`tools/headset-dev`, the PC's SteamVR free to use, panels on, Wi-Fi only):
+- the stream bench (driver with `fake-stream-yaw.patch`, `echo "40 3" > /tmp/q1-fake-yaw`, usb0 down);
+- VRChat started in VR by the user, in a heavy world (the "Launch in VR" of Steam: starting it from a script was not
+  allowed), its quick menu opened and closed: `right connected`, `right stick-x -1 600` then `right b 1 0.04` every
+  0.1 s into `/tmp/quest1-ctrl-press` as `steamos`, from one loop only (two loops overlap their presses: VRChat sees
+  the button held and its menu sticks);
+- GPU load bursts on the PC beside it: an OpenCL `nlmeans` in ffmpeg, suspended, resumed 100-400 ms every 2-3 s
+  (suspending `VRChat.exe` is refused by its anti-cheat);
+- count the stall recorder's files (`~/.local/share/quest1/stalls`) and the PC's `Bad link event` lines. Result
+  before any fix: 17 stalls of 1-11 s in ~25 min, 12 of them in the 6 min with the automatic presses (03:22-03:28),
+  none in an hour of the same bench without the game.
+
+Open (docs/todo.md): why the headset's vrlink keeps asking for resets after the first one (its decoder's flow lines
+show packets in and no frame out for seconds), and what on the headset shortens a big frame's way over the Wi-Fi.
+The bitrate (160 Mbit/s, the PC's `driver_vrlink/targetBandwidth`) sets the frames' size, but it is the user's PC
+setting: not a lever for us.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

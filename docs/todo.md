@@ -29,9 +29,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   The "jump" the user saw at those freezes (2026-12-05): measured, a held picture stays in place for the head's
   rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
   back. A 300 ms network cut gives up to 1 s with no new picture (vrlink's recovery): the network gaps are the lever.
-- Stalls of 1-10 s worn (2026-11-30, 2026-12-02: the received datagrams fall to a sixth with no socket drop, then
-  vrlink's reset loop). The Wi-Fi's interrupts are on CPU 7 since 2026-11-30; what makes the dips is not found.
-  Count them in a long Wi-Fi-only session (30+ min, the PC's "Bad link event: d=" over 300 ms).
+- Stalls of 1-11 s with a lagging game over Wi-Fi (user, VRChat; 2026-11-30 to 2026-12-06). Reproduced on the table
+  and explained 2026-12-06 (docs/streaming.md, "Stalls with a lagging game: vrlink's bad-link loop", with the test):
+  big frames of the slow game take over ~20 ms on the Wi-Fi, vrlink calls it a bad link, holds frames back, the
+  headset asks for stream resets again and again, each keyframe (~2 MB, ~38 ms) another bad link. Next: why the
+  headset's vrlink keeps asking for resets after the first one (decoder: packets in, no frame out for seconds), and
+  what shortens a big frame's way to the headset.
 - The microphone's latency in Steam Link VR (user, 2026-12-05: "still a bit of mic latency, but better"; the sound's
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
 - Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"). The arm64 vrlink client has no
