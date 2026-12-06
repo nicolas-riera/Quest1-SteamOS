@@ -6,17 +6,20 @@
 
 Steam Link VR's picture comes as one burst of datagrams per frame, a keyframe of ~500 of them (~700 KB) when vrlink
 asks for one; on 2026-12-05 whole keyframes went missing before the headset's socket, and vrlink's resets asked for
-more keyframes, which went missing too, for 3-8 s. This sends the same shape: 72 frames a second of FRAME_PKTS
-datagrams, a keyframe of KEY_PKTS every second (UB_FRAME, UB_KEY: other sizes; the same on both sides). The receiver counts each frame's datagrams, and per second the frames
-that lost some or all of theirs; at the end it prints the totals and the kernel's UDP counters over the run
-(InDatagrams, RcvbufErrors: a loss the kernel counted is the socket's; one it did not is before the kernel, in the
-driver or the radio). Run it as vrlink runs (chrt -f 40) to be in the same place in the scheduler.
+more keyframes, which went missing too, for 3-8 s. This sends the same shape: FPS frames a second of FRAME_PKTS
+datagrams, a keyframe of KEY_PKTS every second (UB_FPS, UB_FRAME, UB_KEY: other rates and sizes, the same on both
+sides). On 2026-12-06 worn, the stalls came while the PC's game ran at ~36 fps with frames of 380-640 KB
+(UB_FPS=36 UB_FRAME=450). The receiver counts each frame's datagrams, and per second the frames that lost some or all
+of theirs; it reports every receive gap over 300 ms (the Wi-Fi delivering nothing, as in those stalls); at the end it
+prints the totals and the kernel's UDP counters over the run (InDatagrams, RcvbufErrors: a loss the kernel counted is
+the socket's; one it did not is before the kernel, in the driver or the radio). Run it as vrlink runs (chrt -f 40) to
+be in the same place in the scheduler.
 """
 import os, socket, struct, sys, time
 
 PORT = 47999
 SIZE = 1400                 # datagram payload
-FPS = 72
+FPS = int(os.environ.get("UB_FPS", 72))            # 36: a PC game at half rate, each frame twice as big
 FRAME_PKTS = int(os.environ.get("UB_FRAME", 100))  # ~140 KB a frame: ~80 Mbit/s
 KEY_PKTS = int(os.environ.get("UB_KEY", 500))       # ~700 KB: the keyframe vrlink lost (UB_KEY on both sides)
 HDR = struct.Struct("<IHHd")  # frame, index, count, send time
@@ -37,6 +40,7 @@ def recv(secs, port):
     last_report, done_frames = time.time(), 0
     tot = {"frames": 0, "partial": 0, "whole": 0, "keys": 0, "keys_hit": 0, "pkts": 0, "lost": 0}
     seen_max = -1
+    last_rx, gaps = None, []
 
     def close_upto(limit):
         nonlocal done_frames
@@ -69,6 +73,11 @@ def recv(secs, port):
             continue
         if len(d) < HDR.size:
             continue
+        t_rx = time.time()
+        if last_rx and t_rx - last_rx > 0.3 and end:
+            gaps.append(t_rx - last_rx)
+            print("%s nothing received for %.0f ms" % (time.strftime("%H:%M:%S"), 1000 * (t_rx - last_rx)), flush=True)
+        last_rx = t_rx
         f, i, cnt, ts = HDR.unpack_from(d)
         if t0 is None:
             t0, end = time.time(), time.time() + secs
@@ -90,6 +99,8 @@ def recv(secs, port):
     print("frames %d (keyframes %d), short %d (keyframes %d), datagrams %d, lost %d (%.3f %%)" % (
         tot["frames"], tot["keys"], tot["partial"], tot["keys_hit"], tot["pkts"], tot["lost"],
         100.0 * tot["lost"] / max(tot["pkts"], 1)))
+    longest = (", longest %.0f ms" % (1000 * max(gaps))) if gaps else ""
+    print("receive gaps over 300 ms: %d%s" % (len(gaps), longest))
     print("kernel UDP over the run: InDatagrams +%d, RcvbufErrors +%d, InErrors +%d" % (
         k1["InDatagrams"] - k0["InDatagrams"], k1["RcvbufErrors"] - k0["RcvbufErrors"], k1["InErrors"] - k0["InErrors"]))
 

@@ -1154,6 +1154,36 @@ receive probe writing to `/userdata`):
       to `~steamos/.local/share/quest1/stalls/stall-<time>.txt` (the journal says where; at most one every 10 s, the
       last 40 kept). Checked with receive cuts made on purpose: a file 0.5 s after the picture came back, with the
       cut visible in the counters and the decoder's frames coming back.
+  - 2026-12-06 00:16-01:03, worn PCVR session on Wi-Fi with both changes: 32 stall files (1.1-20 s), the times the
+    user noted among them, so CPU 7 kept free of realtime threads did not remove the stalls. What the recorder and
+    three samplers taken during the session (`/proc/interrupts`, wlan0 and softnet counters every 50-100 ms) show:
+    - In a stall wlan0 receives **nothing** (0 packets per 50 ms where 900-1100 came before) and the Wi-Fi's rx data
+      pipe interrupt (`WLAN_CE_10`) does not fire, while CE 1 and the headset's sending (35-300 packets per 100 ms,
+      no drop) go on. Every ~450-500 ms a burst of 1200-1900 packets comes (the driver's receive ring holds 2048
+      buffers, `htt_rx.c`), then nothing again, for the whole stall. So the chip delivers nothing: not the host's
+      receive work (softnet idle, `ksoftirqd/7` not waiting), not power saving (off since the stream started), not
+      the CPU's idle states (CPU 7 never left C0's WFI).
+    - Before almost every stall the PC's game ran at 36-40 fps with frames of 350-640 KB (130 KB at 72 fps with the
+      same ~110 Mbit/s), the last one often the largest. With the dashboard open there were fewer stalls (user).
+    - The kernel log had `wlan: NBUF alloc failed 2115B @ htt_rx_ring_buf_attach` (rate-limited) and "NBUF
+      allocation timer expired Fail count" up to ~160 failures a second at the end of the session, when the whole
+      headset lagged (USB too; GPU memory: Steam's webhelpers 377 + 226 MB, the dashboard's 292 MB, vrcompositor
+      398 MB). The driver's receive buffers are atomic allocations without `__GFP_KSWAPD_RECLAIM` (`qdf_nbuf.c`), its
+      fallback pool has 64 buffers, the skb pre-allocation is not built in. But these failures are **not** the stalls:
+      some stalls had none, and on the table (below) thousands of failures came with no receive gap.
+    - Table tests afterwards, the PC sending with `udpburst.py` at 36 fps x 450 datagrams (630 KB frames, ~180
+      Mbit/s), Steam and SteamVR up on the headset: no receive gap over 300 ms and no loss beyond the first frame
+      (power saving) in 60-70 s runs at rest; under 700 MB and 1.1 GB rewritten in a loop (2,368 allocation stalls and
+      1.1 GB swapped out in a run, ~13,000 NBUF failures in another); with ten busy loops added (load 11-14); with the
+      headset sending 1000 datagrams a second meanwhile; with the roam trigger raised above the signal (`wlcmd.py
+      SETROAMTRIGGER -30`, signal -31 dBm, no scan seen). The driver's roam settings: trigger -76 dBm, scan channel
+      list 157 only, scan home time 200 ms; the signal was -34 to -39 dBm. So neither the frames' shape, memory
+      pressure, CPU load nor the uplink makes a stall here: what is left is what only the real stream has (vrlink, the
+      decoder and the compositor's load, its exact traffic) or what only a worn headset has (head motion: the dashboard
+      open, fewer stalls). Next: a real stream on the table with a replayed head motion (bigger frames), Wi-Fi only,
+      the samplers running; and the firmware's latency level (`QCA_WLAN_VENDOR_ATTR_CONFIG_LATENCY_LEVEL`, nl80211
+      vendor command 74 attribute 55, accepted by this driver: ultralow = no host scans, no roaming, no firmware
+      sleep) to try against it.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
