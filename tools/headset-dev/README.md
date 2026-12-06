@@ -40,6 +40,13 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   with frame-rate hiccups if asked (`UB_HITCH="S:MS"`), `recv` on the headset (`chrt -f 40`, as vrlink) counts each
   frame's datagrams, reports receive gaps over 300 ms, how long whole frames and keyframes took from their first to
   their last datagram (p50, p90, max), and the kernel's UDP counters over the run.
+- The stream stall test (docs/streaming.md, "Stalls with a lagging game"), a heavy game started in VR on the PC by
+  hand: `stallbench.sh LIMIT [driver.so]` on the headset (a real stream, Wi-Fi only, panels at minimum brightness,
+  all undone after LIMIT s), `menu-spam.sh SECONDS` (the right stick held left and B pressed ~8 times a second through
+  `/tmp/quest1-ctrl-press`: one at a time), `gpuspikes.ps1 -Seconds N` on the PC (GPU load bursts from an OpenCL
+  filter in ffmpeg, so the game misses frames), `nicrate.ps1` on the PC (what its adapter sends every 20 ms, read
+  only) and `qlat.sh` on the headset (the Wi-Fi firmware's answer time). Count the stall recorder's files in
+  `~/.local/share/quest1/stalls`; each one ends with vrlink's own lines about its decoder and resets.
 - `fake-stream-yaw.patch` (not shipped, `git apply` to the driver for the test): `echo "40 3" > /tmp/q1-fake-yaw`
   swings the head pose vrlink sends (here +-40 deg over 3 s), so the PC renders a turning view with the headset on the
   table: a stream's frames as large as a moving head's.

@@ -1239,13 +1239,14 @@ What it is not (measured that night): the Wi-Fi firmware answered its station qu
 counter 0), power saving off, signal -25 to -43 dBm. The firmware's latency level (ultra low) was tried and dropped.
 
 The test, to check any fix (`tools/headset-dev`, the PC's SteamVR free to use, panels on, Wi-Fi only):
-- the stream bench (driver with `fake-stream-yaw.patch`, `echo "40 3" > /tmp/q1-fake-yaw`, usb0 down);
+- the stream bench: `stallbench.sh 1500 <driver built with fake-stream-yaw.patch>` (usb0 down, panels on at minimum
+  brightness, the head pose swinging, everything undone after the limit);
 - VRChat started in VR by the user, in a heavy world (the "Launch in VR" of Steam: starting it from a script was not
-  allowed), its quick menu opened and closed: `right connected`, `right stick-x -1 600` then `right b 1 0.04` every
-  0.1 s into `/tmp/quest1-ctrl-press` as `steamos`, from one loop only (two loops overlap their presses: VRChat sees
-  the button held and its menu sticks);
-- GPU load bursts on the PC beside it: an OpenCL `nlmeans` in ffmpeg, suspended, resumed 100-400 ms every 2-3 s
-  (suspending `VRChat.exe` is refused by its anti-cheat);
+  allowed), its quick menu opened and closed: `menu-spam.sh 600` (`right stick-x -1` held, `right b 1 0.04` every
+  0.1 s into `/tmp/quest1-ctrl-press`), one at a time (two overlap their presses: VRChat sees the button held and its
+  menu sticks);
+- GPU load bursts on the PC beside it: `gpuspikes.ps1 -Seconds 600` (an OpenCL `nlmeans` in ffmpeg, suspended,
+  resumed 100-400 ms every 2-3 s; suspending `VRChat.exe` is refused by its anti-cheat);
 - count the stall recorder's files (`~/.local/share/quest1/stalls`) and the PC's `Bad link event` lines. Result
   before any fix: 17 stalls of 1-11 s in ~25 min, 12 of them in the 6 min with the automatic presses (03:22-03:28),
   none in an hour of the same bench without the game.
