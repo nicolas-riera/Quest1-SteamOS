@@ -8,12 +8,13 @@ Steam Link VR's picture comes as one burst of datagrams per frame, a keyframe of
 asks for one; on 2026-12-05 whole keyframes went missing before the headset's socket, and vrlink's resets asked for
 more keyframes, which went missing too, for 3-8 s. This sends the same shape: FPS frames a second of FRAME_PKTS
 datagrams, a keyframe of KEY_PKTS every second (UB_FPS, UB_FRAME, UB_KEY: other rates and sizes, the same on both
-sides). On 2026-12-06 worn, the stalls came while the PC's game ran at ~36 fps with frames of 380-640 KB
-(UB_FPS=36 UB_FRAME=450). The receiver counts each frame's datagrams, and per second the frames that lost some or all
-of theirs; it reports every receive gap over 300 ms (the Wi-Fi delivering nothing, as in those stalls); at the end it
-prints the totals and the kernel's UDP counters over the run (InDatagrams, RcvbufErrors: a loss the kernel counted is
-the socket's; one it did not is before the kernel, in the driver or the radio). Run it as vrlink runs (chrt -f 40) to
-be in the same place in the scheduler.
+sides; UB_HITCH="S:MS": a pause of MS ms every S seconds on the sender, then the frames due meanwhile at once, as a
+PC game's frame-rate hiccup). On 2026-12-06 worn, the stalls came with small hiccups of the PC's game, often while it
+ran at ~36 fps with frames of 380-640 KB (UB_FPS=36 UB_FRAME=450). The receiver counts each frame's datagrams, and
+per second the frames that lost some or all of theirs; it reports every receive gap over 300 ms (the Wi-Fi delivering
+nothing, as in those stalls); at the end it prints the totals and the kernel's UDP counters over the run
+(InDatagrams, RcvbufErrors: a loss the kernel counted is the socket's; one it did not is before the kernel, in the
+driver or the radio). Run it as vrlink runs (chrt -f 40) to be in the same place in the scheduler.
 """
 import os, socket, struct, sys, time
 
@@ -23,6 +24,8 @@ FPS = int(os.environ.get("UB_FPS", 72))            # 36: a PC game at half rate,
 FRAME_PKTS = int(os.environ.get("UB_FRAME", 100))  # ~140 KB a frame: ~80 Mbit/s
 KEY_PKTS = int(os.environ.get("UB_KEY", 500))       # ~700 KB: the keyframe vrlink lost (UB_KEY on both sides)
 HDR = struct.Struct("<IHHd")  # frame, index, count, send time
+# UB_HITCH="S:MS": every S seconds the sender stops for MS ms (a frame-rate hiccup of the PC's game), then catches up
+HITCH_S, HITCH_MS = (float(x) for x in os.environ.get("UB_HITCH", "0:0").split(":"))
 
 
 def snmp():
@@ -116,6 +119,11 @@ def send(host, secs, port):
         now = time.perf_counter()
         if now - t0 > secs:
             break
+        # a hitch (the PC's game missing frames): nothing for HITCH_MS every HITCH_S seconds, then the frames due
+        # meanwhile back to back
+        if HITCH_S > 0 and (now - t0) % HITCH_S < HITCH_MS / 1000.0:
+            time.sleep(HITCH_MS / 1000.0 - (now - t0) % HITCH_S)
+            now = time.perf_counter()
         if due > now:
             time.sleep(max(0.0, due - now - 0.0005))
             while time.perf_counter() < due:

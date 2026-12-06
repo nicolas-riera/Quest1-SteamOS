@@ -1,0 +1,43 @@
+diff --git a/src/steamvr-quest1/driver_quest1.cpp b/src/steamvr-quest1/driver_quest1.cpp
+index 2b462c0..ae1fe7f 100644
+--- a/src/steamvr-quest1/driver_quest1.cpp
++++ b/src/steamvr-quest1/driver_quest1.cpp
+@@ -1861,6 +1861,38 @@ public:
+ 			return; // vrlink does not run
+ 		q1_hmd_pose p{};
+ 		bool ok = xr.LocateNow(p);
++		{ // TEST (tools/headset-dev/fake-stream-yaw.patch): /tmp/q1-fake-yaw "<amplitude deg> <period s>": the head
++		  // pose vrlink sends swings in yaw, so the PC renders a turning view (frames as large as a worn head's)
++			static double amp, period, readAt;
++			const double t = now * 1e-9;
++			if (t - readAt > 0.5) {
++				readAt = t;
++				amp = period = 0;
++				if (FILE *f = fopen("/tmp/q1-fake-yaw", "r")) {
++					if (fscanf(f, "%lf %lf", &amp, &period) != 2)
++						amp = period = 0;
++					fclose(f);
++				}
++			}
++			if (ok && amp != 0 && period > 0) {
++				const double w0 = 2 * M_PI / period, a = amp * M_PI / 180 * sin(w0 * t);
++				const double rate = amp * M_PI / 180 * w0 * cos(w0 * t); // rad/s about world +Y
++				const double c = cos(a / 2), s = sin(a / 2);             // Ry(a) * q
++				const double w = p.q[0], x = p.q[1], y = p.q[2], z = p.q[3];
++				p.q[0] = c * w - s * y;
++				p.q[1] = c * x + s * z;
++				p.q[2] = c * y + s * w;
++				p.q[3] = c * z - s * x;
++				// the rate in the head's frame: conj(q) * (0, rate, 0) * q
++				const double qw = p.q[0], qx = -p.q[1], qy = -p.q[2], qz = -p.q[3];
++				const double vx = 0, vy = rate, vz = 0;
++				const double cx = qy * vz - qz * vy, cy = qz * vx - qx * vz, cz = qx * vy - qy * vx;
++				const double ccx = qy * cz - qz * cy, ccy = qz * cx - qx * cz, ccz = qx * cy - qy * cx;
++				p.ang[0] += vx + 2 * (qw * cx + ccx);
++				p.ang[1] += vy + 2 * (qw * cy + ccy);
++				p.ang[2] += vz + 2 * (qw * cz + ccz);
++			}
++		}
+ 		uint32_t seq = __atomic_load_n(&hmdPose->seq, __ATOMIC_RELAXED);
+ 		__atomic_store_n(&hmdPose->seq, seq | 1, __ATOMIC_RELAXED);
+ 		__atomic_thread_fence(__ATOMIC_RELEASE);

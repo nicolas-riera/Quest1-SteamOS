@@ -37,8 +37,11 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   key colour, so `keyed` does not run Monado's keyed composite: measure that with a real stream (2026-12-05).
 - `udpburst.py`: the headset's Wi-Fi receive path under a stream's bursts without Steam: `send HOST` on the PC sends
   frames at 72 Hz (`UB_FPS`) as bursts with a keyframe each second (`UB_FRAME`, `UB_KEY` datagrams of 1400 bytes),
-  `recv` on the headset (`chrt -f 40`, as vrlink) counts each frame's datagrams, reports receive gaps over 300 ms and
-  the kernel's UDP counters over the run.
+  with frame-rate hiccups if asked (`UB_HITCH="S:MS"`), `recv` on the headset (`chrt -f 40`, as vrlink) counts each
+  frame's datagrams, reports receive gaps over 300 ms and the kernel's UDP counters over the run.
+- `fake-stream-yaw.patch` (not shipped, `git apply` to the driver for the test): `echo "40 3" > /tmp/q1-fake-yaw`
+  swings the head pose vrlink sends (here +-40 deg over 3 s), so the PC renders a turning view with the headset on the
+  table: a stream's frames as large as a moving head's.
 - `ctrlpred.cpp` + `fake-ctrl-spin.patch` (not shipped, `git apply` to the driver for the test): the right controller
   turns at a steady rate about a tilted axis (`echo 300 > /tmp/q1-ctrl-spin`, deg/s; `rm` to stop) and `ctrlpred
   [SECS] [AHEAD]` compares SteamVR's pose predicted AHEAD seconds with its pose when that time comes: how right the
