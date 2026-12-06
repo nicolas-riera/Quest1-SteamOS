@@ -38,7 +38,8 @@ def recv(secs, port):
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
     s.bind(("0.0.0.0", port))
     s.settimeout(0.5)
-    frames = {}  # frame -> [count expected, received]
+    frames = {}  # frame -> [count expected, received, first arrival, last arrival]
+    spreads = []  # whole frames: first to last datagram, s
     k0, t0, end = snmp(), None, None
     last_report, done_frames = time.time(), 0
     tot = {"frames": 0, "partial": 0, "whole": 0, "keys": 0, "keys_hit": 0, "pkts": 0, "lost": 0}
@@ -49,7 +50,9 @@ def recv(secs, port):
         nonlocal done_frames
         sec = {"partial": 0, "whole": 0}
         for f in sorted(k for k in frames if k <= limit):
-            cnt, got = frames.pop(f)
+            cnt, got, first, last = frames.pop(f)
+            if got == cnt and cnt > 1:
+                spreads.append((cnt, last - first))
             tot["frames"] += 1
             tot["pkts"] += cnt
             tot["lost"] += cnt - got
@@ -87,11 +90,12 @@ def recv(secs, port):
         if f < seen_max - 8:  # a new run of the sender
             continue
         seen_max = max(seen_max, f)
-        e = frames.setdefault(f, [cnt, 0])
+        e = frames.setdefault(f, [cnt, 0, t_rx, t_rx])
         e[1] += 1
+        e[3] = t_rx
         if now - last_report >= 1.0:
             # frames older than 8 frames back are complete or lost
-            missing = [(fr, c - g) for fr, (c, g) in sorted(frames.items()) if fr <= seen_max - 8 and g < c]
+            missing = [(fr, e[0] - e[1]) for fr, e in sorted(frames.items()) if fr <= seen_max - 8 and e[1] < e[0]]
             sec = close_upto(seen_max - 8)
             if sec["partial"]:
                 print("%s %d frames short: %s" % (time.strftime("%H:%M:%S"), sec["partial"],
@@ -102,6 +106,15 @@ def recv(secs, port):
     print("frames %d (keyframes %d), short %d (keyframes %d), datagrams %d, lost %d (%.3f %%)" % (
         tot["frames"], tot["keys"], tot["partial"], tot["keys_hit"], tot["pkts"], tot["lost"],
         100.0 * tot["lost"] / max(tot["pkts"], 1)))
+    # how long a whole frame took to come in, first to last datagram: the radio's (and the receive path's) rate for
+    # one burst, what vrlink's "bad link" delay measure sees grow with the frame's size
+    for kind, sel in (("frames", lambda c: c != KEY_PKTS), ("keyframes", lambda c: c == KEY_PKTS)):
+        v = sorted(t for c, t in spreads if sel(c))
+        if v:
+            c = next(c for c, t in spreads if sel(c))
+            p = lambda q: 1000 * v[min(len(v) - 1, int(q * len(v)))]
+            print("whole %s of %d datagrams: in %.1f ms p50, %.1f p90, %.1f max (%.0f Mbit/s at p50)" % (
+                kind, c, p(0.5), p(0.9), 1000 * v[-1], c * SIZE * 8 / max(v[len(v) // 2], 1e-6) / 1e6))
     longest = (", longest %.0f ms" % (1000 * max(gaps))) if gaps else ""
     print("receive gaps over 300 ms: %d%s" % (len(gaps), longest))
     print("kernel UDP over the run: InDatagrams +%d, RcvbufErrors +%d, InErrors +%d" % (

@@ -1184,6 +1184,58 @@ receive probe writing to `/userdata`):
       the samplers running; and the firmware's latency level (`QCA_WLAN_VENDOR_ATTR_CONFIG_LATENCY_LEVEL`, nl80211
       vendor command 74 attribute 55, accepted by this driver: ultralow = no host scans, no roaming, no firmware
       sleep) to try against it.
+    - The same night, real streams on the table, Wi-Fi only (usb0 down: with the cable in, vrlink sends the stream
+      over both links), panels on at minimum brightness, the head pose vrlink sends swinging +-40 deg over 3 s
+      (`tools/headset-dev/fake-stream-yaw.patch`: 18.8 MB/s, 18,000 datagrams a second, as worn):
+      - 25 min: one stall, 10 s after the stream started, with the session's signature (nothing for ~450 ms, then a
+        burst of 800-2000 datagrams, no NBUF failure). The frames in the bursts follow each other (420-425, then
+        426-432 500 ms later): the datagrams were held in order and delivered late, until the queue overflowed (432 ->
+        504), not lost one by one. Power saving had gone off 5 s before it began.
+      - Eight stream starts (four at latency level 1, four at 4): one 2.7 s stall at level 1, none at 4, too few to
+        tell; and that one was not the silent kind (the radio delivered 150-3300 datagrams per 50 ms, `ksoftirqd/7`
+        waited up to 8 ms while the stream started).
+      - The PC's SteamVR paused 40-150 ms every 2-3 s (`vrcompositor.exe`, then `vrserver.exe`, suspended from a script:
+        a game's frame-rate hiccup, which the user says the stalls come with; an idle scene has none): 20 + 15 pauses,
+        no stall, no vrlink reset, no frame lost.
+      - `udpburst.py` with hiccups (`UB_HITCH`): power saving off, pauses of 80 and 250 ms lost at most a frame's
+        few datagrams; power saving forced on, the frame after each 80 ms pause lost 147 of its 180 datagrams (the
+        kind of loss vrlink aborts its stream on), but no silent gap. The DSCP of a real stream's datagrams is 0
+        (`tos.py`), as udpburst's. A scan asked by the system (`iw scan trigger`) cut the receive rate for 3.7 s but
+        never to nothing: not the stalls' shape.
+      - The firmware answers a station query (`iw station dump`) in 5-28 ms while streaming. In the session's stalls
+        those queries took 0.5-2.5 s (the 1 s sampler's turns took 1.5-3.5 s), and 2.1 s in the table's start stall:
+        the Wi-Fi firmware itself looked stuck while nothing came (not seen when the stalls were reproduced, below). Not
+        the host: CE 1's interrupts went on during the stalls on CPU 7, and each one runs the pending receive work, so
+        delivered packets would have been processed. (On this SoC the WLAN firmware runs on the modem's Hexagon, not in
+        the WCN3990.)
+    - Reproduced on the table (03:10-03:28): VRChat on the PC in a heavy world (the user's), its quick menu opened
+      and closed again and again (by hand, then by the driver's simulated presses, `right b` ~9 times a second with
+      `right stick-x -1` held), GPU load bursts on the PC beside it (an OpenCL filter in ffmpeg resumed 100-400 ms
+      every 2-3 s: the game misses frames as a lagging one does; suspending `VRChat.exe` itself is refused by its
+      anti-cheat), the head pose swinging. 18 stalls of 1-11 s in ~20 min, against none in an hour of the same bench
+      without the game. The game ran at ~35 fps with frames of 300-560 KB (vrlink keeps 160 Mbit/s whatever the
+      frame rate, so a slower game gives bigger frames).
+      - Their shape is the session's: nothing for ~500 ms, then 1,200-1,900 datagrams, every 502 ms (22 periods in
+        11 s; not 5 beacons, 512 ms). But the firmware answered its station queries in 5-50 ms all through them
+        (`qlat.sh`, every 0.5 s): the "stuck firmware" of the session was not there, and the latency level was left
+        alone.
+      - The PC's adapter (its byte counter every 20 ms, read only) sent the same: 1-2.3 MB every ~500 ms during a
+        stall, nothing between, ~130 Mbit/s steady otherwise. The 500 ms rhythm leaves the PC as such: the headset's
+        Wi-Fi delivers what it is given.
+      - The PC's `driver_vrlink.txt` tells why: `Bad link event: d=21.7 ms ... holdoff 1` (its delay measure for a
+        frame), then `holdoff` frames not encoded, stream resets asked by the headset every 100-500 ms, each one an
+        encoder restart and a keyframe, and `retransmit request for unknown message` (the headset asking again for
+        a message from before the reset). `d` grows (21.7, 172.9, then 2,513 ms with the ping at 976 ms) and the
+        holdoff with it (1 to 7). Its `vrlink_aftm_*.csv` (one per episode): frames encoded and sent, never received,
+        while the ping stayed at 2.5 ms for the first seconds.
+      - `udpburst.py` (now with each whole frame's first-to-last datagram time), Wi-Fi only, stream stopped, 36 fps
+        of 630 KB and a 1.96 MB keyframe a second: frames in 11.7 ms p50 (431 Mbit/s), 19.2 p90, 35.6 max;
+        keyframes in 37.7 ms. So a frame of the lagging game can take past the ~20 ms of the first bad link event,
+        and each keyframe sent to recover takes ~38 ms: the recovery itself looks like a bad link to vrlink.
+      - The latency level change (q1-wifipower) was dropped: nothing showed the firmware asleep or stuck here.
+      - Open: why the headset's vrlink keeps asking for resets once one happened (the decoder's flow lines show
+        packets in and no frame out for seconds), and what on the headset can shorten a big frame's way (the
+        radio's rate for one burst, the receive path).
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
