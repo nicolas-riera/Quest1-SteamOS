@@ -1344,14 +1344,43 @@ above, `udpcap.c` with headers on wlan0, the shim and driver as committed apart 
   asks for a reset, and the next reset makes the next gap. That loop, not the network, keeps the picture away for 1-11
   s. Only the first frames of a stall were sent (late and partial: 530 ms for two frames, under the throttle).
 - So the first event is the PC's throttle on a slowly encoded frame (above); the length comes from the reset loop.
-  The fix to try: close the PC's gaps in the shim before vrlink sees them (number the video messages after a reset
-  without the gap, and the message numbers the headset sends back the other way), which needs every outgoing field
-  that holds a message number (the 36-byte acknowledgement, type 0x0f04, built at 0x45390; the retransmit request,
-  type 0x0504 at 0x57a0c). Not written yet.
+  The fix: close the PC's gaps in the shim before vrlink sees them (below, "Closing the gaps at the PC's
+  keyframes").
 - Ruled out that evening: the Steam Frame profile (with the model "Oculus Quest" the PC took its generic profile and
   still throttled ~310 ms in a row, 18:34; the profile only changes the default render size, hand and eye tracking
   and a timing graph, `driver_vrlink` 0x1809f169a-0x1809f17a3); dropping the retransmit requests (0x0504) in the
   shim: they also come ~100 a second in normal streaming, and without them vrlink faulted every second.
+
+Closing the gaps at the PC's keyframes (2026-12-07 night, the table test with `lagvr`, no one wearing the headset):
+- The test: `tools/headset-dev/lagvr.cpp`, a SteamVR game made to lag (GPU time 25 ms a frame, GPU spikes of 60-200
+  ms, CPU hitches of 100-600 ms, bursts of slow frames, 1-3 s freezes), started on the PC once `stallbench.sh` has
+  the stream up. Before any fix, 12 min: 127 picture gaps of 1 s or more (the shim's "no new picture for" lines),
+  397 s without a picture out of 690; the PC logged 103 throttles (76 over 250 ms), 247 stream resets and 11,917
+  "retransmit request for unknown message". VRChat gave far fewer (17 stalls in 25 min): this is the harder test.
+- vrlink's datagrams, read whole both ways (`udpcap.c`, SENT and RECEIVED): a u16 sequence number, 2 zero bytes, a
+  32-bit check, then messages one after the other (u16 type, u16 number, u16 length, u16, then length bytes), several
+  in a datagram at times. The acknowledgement (04 0f) is never first: it follows the headset's statistics (03 07) in
+  the same datagram, ~290 a second. The check is a constant of the session XOR each little-endian 32-bit word of the
+  datagram but itself, the last one padded with zeros: true for all 30,725 datagrams sent in 30 s and all 10,249
+  received in 4 s (one constant both ways). The first gapless try (renumbering without making the check again, and
+  looking for the acknowledgement at the start of the datagram only) failed for that: the picture stopped at the first
+  datagram changed, as vrlink threw away every one after it.
+- The acknowledgement raised to the frames received whole (+6) when the decoder is behind (+2), the check made
+  again: the PC took it (at each stream reset it logs its last acknowledged frame: -1 at all 255 resets of the run
+  before, real frames after), but the stalls stayed the same (129 gaps of 1 s or more, 443 s without a picture, 563
+  throttles, 1,095 resets): the reset loop, not the acknowledgement, keeps them going. Not kept.
+- Renumbering every frame after a gap, check made again: the headset stopped answering ssh 3 min into the test (ping
+  still answered; it had not come back 30 min later). The likely cause, read in a capture afterwards: after a gap the
+  PC sends 1-3 frames encoded before its reset (HEVC P slices, NAL type 1, whose reference frames it dropped), then
+  the keyframe of the reset (VPS, NAL type 32), in 6 gaps of 6. Numbered without the gap, vrlink handed those P frames
+  to venus without their references.
+- What the shim does now (`src/v4l2shim/quest1_vrlink.c`): after a gap each new frame waits for its first data packet
+  (05 03, packet 0: the frame's first NAL unit; its block header, 05 02, comes just before it and waits with it, at
+  most 16 datagrams a socket, 100 ms). A P frame is dropped; the keyframe is numbered right after the last frame
+  vrlink had, and so are the frames after it; the numbers vrlink sends back (04 05 +2; 04 0f +2, +6, +16, +24) are
+  turned back into the PC's. A gap with no keyframe within 300 ms is left for vrlink to see. Replayed on the
+  captured datagrams of a stall (4 s, 6 gaps): vrlink would see no gap, the 5 gaps closed each at a keyframe, no P
+  frame from a gap handed on, every video datagram's check right.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
