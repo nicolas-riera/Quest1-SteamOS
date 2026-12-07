@@ -33,8 +33,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   and explained 2026-12-06 (docs/streaming.md, "Stalls with a lagging game: vrlink's bad-link loop", with the test):
   an encoding spike on the PC (the game's GPU load) is a "bad link" for vrlink, its sender then holds the frames for
   ~0.3-0.9 s (ping unchanged), and the headset's vrlink throws the late frames away and resets again and again, each
-  keyframe held the same way. Next: why this client gives up on late frames (FEC frame skip, backtrack window, 300/800
-  ms decoder checks, in its log, now copied into each stall record) and what on the headset can let it wait.
+  keyframe held the same way. 2026-12-07, read in both sides' code: the PC throttles while more than 5 frames are
+  unacknowledged, and the headset acknowledges a frame only once it is decoded (venus: ~10 ms longer than a Quest 3).
+  Next: measure what pushes the first throttle past tens of ms on this headset, and find a headset-side lever that
+  does not write into vrlink's memory.
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
   it, "a state bug"). The headset's vrlink logged "Room view enabled/disabled, telling host" several times a second;

@@ -1274,6 +1274,36 @@ Open (docs/todo.md): why the headset's vrlink throws late frames away and resets
 headset's side can let it wait. The bitrate (160 Mbit/s, the PC's `driver_vrlink/targetBandwidth`) sets the frames'
 size, but it is the user's PC setting: not a lever for us.
 
+What holds the frames back, read in the code (2026-12-07; the PC's driver_vrlink of SteamVR 2.19.6 and the headset's
+vrlink of 2.19.3, disassembled, read only):
+- The PC's sender (`SVLFECTX`, the function at 0x180a26090) counts `dTXQ`: frames handed to the sender, minus the last
+  frame the headset acknowledged (`m_iLastAcknowledgeFrameNumber`), plus the frames still queued to send. Above 5 it
+  throttles, until `dTXQ` is 5 or less or 300 ms have passed, then logs `THROTTLE EVENT: <microseconds held>` and
+  multiplies its sending rate by 50 ms / (held + 50 ms): x0.6 after 30 ms, x0.14 after 310 ms (floor 0.004). The rate
+  climbs back by steps while `dTXQ` stays under 4. The `holdoff N` of the next `Bad link event` is the number of
+  throttles in a row. The other way in (`TRR: %d` in the log) never appears in a Quest 1 session's log. So the runs
+  of ~310 ms throttles feed themselves: a throttle slows the sending, the frames wait in the PC's queue (where they
+  count in `dTXQ`) and are acknowledged later, `dTXQ` stays above 5 for the whole 300 ms, and the rate falls again.
+- The headset's vrlink acknowledges a frame once it is **decoded**, not once it is received: `SVLCodecV4L2::
+  MediaThread`, right after it dequeues a picture, calls `SVLRendererVulkan`'s `DecodeDoneHandler`, which queues the
+  frame number; `SVLClient::SendPoses` sends it in a 36-byte message (type 0x0f, built at 0x45390), one queue entry
+  per call. So a frame counts in the PC's `dTXQ` for the network, the FEC reassembly and the decode. vrlink's
+  backtrack window is the same size: a frame completed more than 5 frames after the last one given to the decoder
+  resets the stream (0x58440).
+- Quest 1 against Quest 3, same PC and game (the `vrlink_aftm` CSVs): decode 15 ms p50, 54-60 p99, against 6 and 8;
+  send end to decode end 19-21 ms p50 against 10.5. Venus alone (the stall records' packet-in to frame-out, 6,068 frames
+  outside stalls): 12.8 ms p50 under 200 KB, 14.4 at 200-400 KB, 17.7 at 400-700 KB, 20.5 above. The Quest 3's
+  throttles in its session (2026-12-06, 12:55-13:03): 5-66 ms, plus one of 310 ms at a stream start. The Quest 1's in
+  the VRChat runs: ~310 ms, up to nine in a row. Each Quest 1 frame stays unacknowledged ~10 ms longer. How much that
+  alone moves the first throttle from tens of ms to 300 ms is not measured.
+- Ruled out, the user's idea that the stream jumps from the game's rate to 72 fps when a SteamVR element shows or
+  the game freezes, and that the jump surprises the headset: in the 46 stalls of the two VRChat runs, the game gave
+  18-43 new frames a second (mostly 28-40) in each of the 3 s before, as over the whole run (38.6 and 38.9). No run
+  of 72 fps came before a stall.
+- Not a way to measure it: a test build of the shim that interposed `pthread_mutex_lock` (to read the
+  acknowledgement queue under its lock) broke vrlink's connection twice ("Timed out getting information from the
+  server", the PC received nothing). The cause was not found, and the headset froze during the first try.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
