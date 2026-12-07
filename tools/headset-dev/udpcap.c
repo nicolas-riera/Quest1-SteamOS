@@ -1,13 +1,15 @@
-// udpcap.c IFACE PORT SECONDS OUT [HEADERS [SENT]]: the stream's UDP traffic on one interface, both ways, for the
-// stall test (docs/streaming.md, "Stalls with a lagging game"). Each datagram sent from or to PORT the headset SENDS is
-// a line "O <us> <udp payload bytes>"; datagrams RECEIVED are counted per 5 ms: "I <us of the bin> <datagrams>
-// <bytes>".
+// udpcap.c IFACE PORT SECONDS OUT [HEADERS [SENT [RECEIVED]]]: the stream's UDP traffic on one interface, both ways,
+// for the stall test (docs/streaming.md, "Stalls with a lagging game"). Each datagram sent from or to PORT the headset
+// SENDS is a line "O <us> <udp payload bytes>"; datagrams RECEIVED are counted per 5 ms: "I <us of the bin>
+// <datagrams> <bytes>".
 // Times are CLOCK_REALTIME in microseconds, as the stall records and the PC's logs can be matched by the time of day.
 // HEADERS: also every received datagram, binary, 26 bytes each: its time (u64 us), its UDP payload length (u16) and the
 // payload's first 16 bytes (vrlink's are clear: a u16 sequence number, then after the nonce the message type, the
 // frame number and the packet's place in the frame).
-// SENT: every datagram the headset sends, binary, 58 bytes each: its time (u64 us), its length (u16) and its first 48
-// bytes (vrlink's acknowledgements, type 04 0f, and retransmit requests, 04 05, with the numbers they send back).
+// SENT: every datagram the headset sends, binary: its time (u64 us), its UDP payload length (u16), then the payload
+// itself, whole up to 1,400 bytes (vrlink puts several messages in one datagram: its acknowledgements, type 04 0f,
+// can follow others; its retransmit requests are type 04 05).
+// RECEIVED: the same for every datagram received (~20 MB/s at 160 Mbit/s: a few seconds at a time).
 // Read only (an AF_PACKET socket sees copies); stops after SECONDS. Build on the headset: gcc -O2 -o udpcap udpcap.c
 // Run as root. Test tool.
 #include <arpa/inet.h>
@@ -43,7 +45,8 @@ int main(int argc, char **argv)
 	FILE *out = fopen(argv[4], "w");
 	if (!out)
 		return 1;
-	FILE *hdr = argc > 5 ? fopen(argv[5], "w") : NULL, *sent = argc > 6 ? fopen(argv[6], "w") : NULL;
+	FILE *hdr = argc > 5 ? fopen(argv[5], "w") : NULL, *sent = argc > 6 ? fopen(argv[6], "w") : NULL,
+	     *rcvd = argc > 7 ? fopen(argv[7], "w") : NULL;
 	// ETH_P_ALL: a socket bound to one protocol gets the received packets only, not the sent ones (dev_queue_xmit_nit
 	// feeds ptype_all); SOCK_DGRAM: the IP header first, the link header stripped
 	int s = socket(AF_PACKET, SOCK_DGRAM, htons(ETH_P_ALL));
@@ -61,7 +64,7 @@ int main(int argc, char **argv)
 	setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &big, sizeof big);
 	struct timeval tv = {0, 100000};
 	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-	unsigned char buf[128];
+	unsigned char buf[1500];
 	uint64_t bin = 0, bin_n = 0, bin_bytes = 0;
 	for (;;) {
 		struct sockaddr_ll from;
@@ -84,13 +87,21 @@ int main(int argc, char **argv)
 		if (from.sll_pkttype == PACKET_OUTGOING) {
 			fprintf(out, "O %llu %u\n", (unsigned long long)t, len);
 			if (sent) {
-				unsigned char rec[58] = {0};
-				memcpy(rec, &t, 8);
-				memcpy(rec + 8, &l16, 2);
-				memcpy(rec + 10, buf + at, have < 48 ? have : 48);
-				fwrite(rec, 1, sizeof rec, sent);
+				// the length written is what follows, so a reader can walk the records
+				size_t keep = have < 1400 ? have : 1400;
+				uint16_t k16 = (uint16_t)keep;
+				fwrite(&t, 8, 1, sent);
+				fwrite(&k16, 2, 1, sent);
+				fwrite(buf + at, 1, keep, sent);
 			}
 		} else {
+			if (rcvd) {
+				size_t keep = have < 1400 ? have : 1400;
+				uint16_t k16 = (uint16_t)keep;
+				fwrite(&t, 8, 1, rcvd);
+				fwrite(&k16, 2, 1, rcvd);
+				fwrite(buf + at, 1, keep, rcvd);
+			}
 			if (hdr) {
 				unsigned char rec[26] = {0};
 				memcpy(rec, &t, 8);
@@ -114,5 +125,7 @@ int main(int argc, char **argv)
 		fclose(hdr);
 	if (sent)
 		fclose(sent);
+	if (rcvd)
+		fclose(rcvd);
 	return 0;
 }

@@ -40,18 +40,23 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   with frame-rate hiccups if asked (`UB_HITCH="S:MS"`), `recv` on the headset (`chrt -f 40`, as vrlink) counts each
   frame's datagrams, reports receive gaps over 300 ms, how long whole frames and keyframes took from their first to
   their last datagram (p50, p90, max), and the kernel's UDP counters over the run.
-- The stream stall test (docs/streaming.md, "Stalls with a lagging game"), a heavy game started in VR on the PC by
-  hand: `stallbench.sh LIMIT [driver.so]` on the headset (a real stream, Wi-Fi only, panels at minimum brightness,
-  all undone after LIMIT s), `menu-spam.sh SECONDS` (the right stick held left and B pressed ~8 times a second through
-  `/tmp/quest1-ctrl-press`: one at a time), `gpuspikes.ps1 -Seconds N` on the PC (GPU load bursts from an OpenCL
-  filter in ffmpeg, so the game misses frames), `nicrate.ps1` on the PC (what its adapter sends every 20 ms, read
-  only) and `qlat.sh` on the headset (the Wi-Fi firmware's answer time). Count the stall recorder's files in
-  `~/.local/share/quest1/stalls`; each one ends with vrlink's own lines about its decoder and resets.
-  `udpcap.c` (`udpcap wlan0 10400 SECONDS OUT [HEADERS [SENT]]`, root) logs the stream's datagrams both ways on the
-  headset, with HEADERS vrlink's clear header of each received one, with SENT the first 48 bytes of each sent one (the
-  acknowledgements and retransmit requests, with the message numbers they give back); `udpq.c`
-  (`udpq 10400 SECONDS OUT`) logs how much vrlink's socket holds unread every 2 ms. Both read only, built with
-  `gcc -O2` on the headset.
+- The stream stall test (docs/streaming.md, "Stalls with a lagging game"): `stallbench.sh LIMIT [driver.so]` on the
+  headset (a real stream, Wi-Fi only, panels at minimum brightness, all undone after LIMIT s), then a lagging game in
+  SteamVR on the PC. `lagvr.cpp` is one, made for this (`cl /O2 /EHsc lagvr.cpp d3d11.lib dxgi.lib d3dcompiler.lib`
+  in a Visual Studio x64 prompt; `lagvr SECONDS [BASE_MS [SEED]]` once the stream is up): a detailed moving picture
+  drawn for BASE_MS of GPU time a frame, GPU spikes, CPU hitches, bursts of slow frames and 1-3 s freezes, each logged
+  with the time of day; the same SEED gives the same events, so two runs compare. It stalls the stream more than
+  VRChat did (2026-12-07: 127 picture gaps of 1 s or more in 11.5 min). With a real game instead, started in VR by
+  hand: `menu-spam.sh SECONDS` (the right stick held left and B pressed ~8 times a second through
+  `/tmp/quest1-ctrl-press`: one at a time) and `gpuspikes.ps1 -Seconds N` on the PC (GPU load bursts from an OpenCL
+  filter in ffmpeg, so the game misses frames). Beside it `nicrate.ps1` on the PC (what its adapter sends every 20 ms,
+  read only) and `qlat.sh` on the headset (the Wi-Fi firmware's answer time). The shim's journal lines ("no new
+  picture for N ms") give each picture gap; the stall recorder's files in `~/.local/share/quest1/stalls` (the last 40)
+  end with vrlink's own lines about its decoder and resets.
+  `udpcap.c` (`udpcap wlan0 10400 SECONDS OUT [HEADERS [SENT [RECEIVED]]]`, root) logs the stream's datagrams both ways
+  on the headset, with HEADERS vrlink's clear header of each received one, with SENT and RECEIVED each datagram whole
+  (RECEIVED is ~20 MB/s: seconds only); `udpq.c` (`udpq 10400 SECONDS OUT`) logs how much vrlink's socket holds unread
+  every 2 ms. Both read only, built with `gcc -O2` on the headset.
 - `fake-stream-yaw.patch` (not shipped, `git apply` to the driver for the test): `echo "40 3" > /tmp/q1-fake-yaw`
   swings the head pose vrlink sends (here +-40 deg over 3 s), so the PC renders a turning view with the headset on the
   table: a stream's frames as large as a moving head's.
