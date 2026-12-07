@@ -131,8 +131,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   (snap the mesh across a depth step); the top cameras' part mapped at 3 m; Meta's route to depth (the Venus
   encoder's motion vectors).
 - The camera test in SteamVR's settings: the dashboard panel lags while it runs.
-- Code layout: `quest1_wsi_x11.c`, the driver's `driver_quest1.cpp` and `controllers.cpp`, Monado's
-  `comp_window_mdp.c` still long single files.
+- Code layout: the driver's `driver_quest1.cpp` and `controllers.cpp`, Monado's `comp_window_mdp.c` still long
+  single files.
 - Slim the install: drop what this headset never uses (other controllers' render models).
 
 ## Display
