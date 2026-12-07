@@ -1330,6 +1330,29 @@ ms; `nicrate.ps1`, the PC adapter's bytes; the headset's clock was 261 ms ahead 
 - Apart from the stalls: at each stream start vrlink does not read its socket for ~15 s; the queue fills to its 16.8
   MB limit and 93,274 datagrams were dropped (the socket's drop counter) at 17:23:40-17:24:10.
 
+Why a stall lasts seconds, measured the same evening (2026-12-07, 18:57-19:05: VRChat in a heavy world, the protocol
+above, `udpcap.c` with headers on wlan0, the shim and driver as committed apart from the bench's yaw driver; 5 stalls,
+40 of vrlink's 46 "frame N was entirely dropped" lines checked against the capture):
+- vrlink hands frames to the decoder in order only. A frame completed more than 5 frames after the last one handed on
+  ends the stream ("Received frame outside of backtrack window. Resetting.", 0x58434-0x58554): it sets its fault
+  flag, asks the PC for a stream reset and waits for a keyframe.
+- Inside a stall, every ~1.0 s, vrlink logs two frames "entirely dropped" and resets 1-5 ms later. **The PC never sent
+  those frames**: no datagram of those message numbers (header bytes 10-11), nor of the two before them, reached the
+  headset's Wi-Fi, while the next numbers came in full. The PC skips message numbers when it resets its stream (it
+  drops what it had queued, `SVLFEC::ReportStreamReset()`), and the headset's vrlink 2.19.3 takes the gap for a loss:
+  it asks for the missing messages (the PC: "retransmit request for unknown message"), resets on the backtrack window,
+  asks for a reset, and the next reset makes the next gap. That loop, not the network, keeps the picture away for 1-11
+  s. Only the first frames of a stall were sent (late and partial: 530 ms for two frames, under the throttle).
+- So the first event is the PC's throttle on a slowly encoded frame (above); the length comes from the reset loop.
+  The fix to try: close the PC's gaps in the shim before vrlink sees them (number the video messages after a reset
+  without the gap, and the message numbers the headset sends back the other way), which needs every outgoing field
+  that holds a message number (the 36-byte acknowledgement, type 0x0f04, built at 0x45390; the retransmit request,
+  type 0x0504 at 0x57a0c). Not written yet.
+- Ruled out that evening: the Steam Frame profile (with the model "Oculus Quest" the PC took its generic profile and
+  still throttled ~310 ms in a row, 18:34; the profile only changes the default render size, hand and eye tracking
+  and a timing graph, `driver_vrlink` 0x1809f169a-0x1809f17a3); dropping the retransmit requests (0x0504) in the
+  shim: they also come ~100 a second in normal streaming, and without them vrlink faulted every second.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
