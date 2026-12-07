@@ -1,6 +1,7 @@
-// udpcap.c IFACE PORT SECONDS OUT [HEADERS [SENT]]: the stream's UDP traffic on one interface, both ways, for the stall test
-// (docs/streaming.md, "Stalls with a lagging game"). Each datagram sent from or to PORT the headset SENDS is a line
-// "O <us> <udp payload bytes>"; datagrams RECEIVED are counted per 5 ms: "I <us of the bin> <datagrams> <bytes>".
+// udpcap.c IFACE PORT SECONDS OUT [HEADERS [SENT]]: the stream's UDP traffic on one interface, both ways, for the
+// stall test (docs/streaming.md, "Stalls with a lagging game"). Each datagram sent from or to PORT the headset SENDS is
+// a line "O <us> <udp payload bytes>"; datagrams RECEIVED are counted per 5 ms: "I <us of the bin> <datagrams>
+// <bytes>".
 // Times are CLOCK_REALTIME in microseconds, as the stall records and the PC's logs can be matched by the time of day.
 // HEADERS: also every received datagram, binary, 26 bytes each: its time (u64 us), its UDP payload length (u16) and the
 // payload's first 16 bytes (vrlink's are clear: a u16 sequence number, then after the nonce the message type, the

@@ -49,8 +49,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   `~/.local/share/quest1/stalls`; each one ends with vrlink's own lines about its decoder and resets.
   `udpcap.c` (`udpcap wlan0 10400 SECONDS OUT [HEADERS [SENT]]`, root) logs the stream's datagrams both ways on the
   headset, with HEADERS vrlink's clear header of each received one, with SENT the first 48 bytes of each sent one (the
-  acknowledgements and retransmit requests, with the message numbers they give back); `udpq.c` (`udpq 10400 SECONDS OUT`) logs how much
-  vrlink's socket holds unread every 2 ms. Both read only, built with `gcc -O2` on the headset.
+  acknowledgements and retransmit requests, with the message numbers they give back); `udpq.c`
+  (`udpq 10400 SECONDS OUT`) logs how much vrlink's socket holds unread every 2 ms. Both read only, built with
+  `gcc -O2` on the headset.
 - `fake-stream-yaw.patch` (not shipped, `git apply` to the driver for the test): `echo "40 3" > /tmp/q1-fake-yaw`
   swings the head pose vrlink sends (here +-40 deg over 3 s), so the PC renders a turning view with the headset on the
   table: a stream's frames as large as a moving head's.
