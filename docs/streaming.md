@@ -1344,8 +1344,8 @@ above, `udpcap.c` with headers on wlan0, the shim and driver as committed apart 
   asks for a reset, and the next reset makes the next gap. That loop, not the network, keeps the picture away for 1-11
   s. Only the first frames of a stall were sent (late and partial: 530 ms for two frames, under the throttle).
 - So the first event is the PC's throttle on a slowly encoded frame (above); the length comes from the reset loop.
-  The fix: close the PC's gaps in the shim before vrlink sees them (below, "Closing the gaps at the PC's
-  keyframes").
+  The fix: hand vrlink whole frames only, numbered without gaps (below, "A gate for whole frames"); the tries
+  before it are in "Closing the gaps at the PC's keyframes".
 - Ruled out that evening: the Steam Frame profile (with the model "Oculus Quest" the PC took its generic profile and
   still throttled ~310 ms in a row, 18:34; the profile only changes the default render size, hand and eye tracking
   and a timing graph, `driver_vrlink` 0x1809f169a-0x1809f17a3); dropping the retransmit requests (0x0504) in the
@@ -1374,13 +1374,41 @@ Closing the gaps at the PC's keyframes (2026-12-07 night, the table test with `l
   PC sends 1-3 frames encoded before its reset (HEVC P slices, NAL type 1, whose reference frames it dropped), then
   the keyframe of the reset (VPS, NAL type 32), in 6 gaps of 6. Numbered without the gap, vrlink handed those P frames
   to venus without their references.
-- What the shim does now (`src/v4l2shim/quest1_vrlink.c`): after a gap each new frame waits for its first data packet
-  (05 03, packet 0: the frame's first NAL unit; its block header, 05 02, comes just before it and waits with it, at
-  most 16 datagrams a socket, 100 ms). A P frame is dropped; the keyframe is numbered right after the last frame
-  vrlink had, and so are the frames after it; the numbers vrlink sends back (04 05 +2; 04 0f +2, +6, +16, +24) are
-  turned back into the PC's. A gap with no keyframe within 300 ms is left for vrlink to see. Replayed on the
-  captured datagrams of a stall (4 s, 6 gaps): vrlink would see no gap, the 5 gaps closed each at a keyframe, no P
-  frame from a gap handed on, every video datagram's check right.
+- Holding every gap until a keyframe (P frames dropped, the keyframe numbered right after the last frame vrlink had):
+  the picture stopped 15 s into the test and the PC closed the session ("Connection inactive"). The PC sends a
+  keyframe only when asked: after its reset, which vrlink asks for (the counter at +32 of the headset's 03 01
+  message; the PC reads it at 0x180a07100 and logs it as "wgpReset:N"), and vrlink no longer asked, as it saw no gap.
+  Not every gap is a reset's either.
+- Closing only the gaps that follow vrlink's own reset requests (the counter read on the way out): each such gap closed
+  at the PC's keyframe, 0.5-1 s after the request (the PC first sends the P frames it had queued), but the loop went
+  on: 26 gaps of 1 s or more in 4 min (125 s without a picture), 300 resets, 16,133 "unknown message". vrlink's log
+  (in the stall records) told why: "too many packets were missing even to retransmit. Aborting stream." on frames
+  whose header (with the frame's size) had come but whose data the PC had cut short (0x578b0: past 512 missing 1 KB
+  packets it ends the stream, and again for the same frame every ~0.5 s), and "frame N was entirely dropped" on gaps
+  no reset explained. The PC's own history is 16 messages deep (`driver_vrlink` 0x180a7fb1a: slot = number & 15;
+  "unknown message 4222 (frame number=4286)" is the slot holding a later message), so any request for a frame more
+  than 16 numbers old fails.
+
+A gate for whole frames (2026-12-08, the same table test):
+- A frame's datagrams, read in the captures: its header first (05 02, packet 0, whose data holds the frame's size at
+  +8), its data (05 03, packets 0..N-1 of 1 KB, N = size / 1 KB rounded up, 8-interleaved in blocks of 64), after
+  each block its parity (05 03 from 0x800, 2 per 8 data packets) and a header (05 02, packet 1, 2...). The last
+  header, packet ceil(N / 64), comes after all of the frame: 65,402 whole frames of 65,420 in three captures (two of
+  VRChat), the others having lost that last header.
+- What the shim does (`src/v4l2shim/quest1_vrlink.c`): it holds each frame until all its data came (or its last
+  header: then all of it was sent, and vrlink recovers what the air lost with the parity or asks for it while the PC
+  still has it), then hands it to vrlink numbered right after the last frame handed on. A frame cut short (the next
+  one starts while its data is missing and its last header never came, or nothing more for 400 ms) or a gap in the
+  numbers drops the frames after it until a keyframe (decided on the frame's first data packet), which is numbered
+  right after the last frame handed on; unless vrlink just asked for a reset, the shim asks the PC for one by adding 1
+  to the counter of vrlink's next 03 01 message (the PC never sends the counter back), again every 250 ms while none
+  comes. The numbers vrlink sends back (04 05 +2; 04 0f +2, +6, +16, +24) are turned back into the PC's. So vrlink
+  never sees a gap, a part of a frame or a P frame without its references, and never asks for a packet the PC has
+  not made yet. Replayed on the 4 s stall capture: vrlink got 15 whole frames, no gap, a keyframe after each wait.
+- Measured, `lagvr 240 25 1796673006` (the same seed as the runs above), stall bench on Wi-Fi: no picture gap of 1 s
+  or more (26 with the reset-gap try), and the PC logged 0 stream resets (300), 0 "unknown message" (16,133), 8
+  throttles (93). The gate dropped no frame in that run: holding the frames still arriving was enough to stop the
+  loop from starting.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
