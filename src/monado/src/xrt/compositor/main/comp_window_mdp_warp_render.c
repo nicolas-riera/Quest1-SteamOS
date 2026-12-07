@@ -1,0 +1,350 @@
+// Copyright 2026, Quest1-SteamOS contributors
+// SPDX-License-Identifier: BSL-1.0
+// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
+// the re-projection's rendering and snapshots.
+
+//! The part of the output the head-locked overlays' mesh (`mesh`, no rotation) maps from `rect` of their buffer: the
+//! cells whose texture coordinates (any channel) reach into it. Blending them over the whole panel cost ~2 ms of GPU
+//! a vsync; SteamVR's HUD covers a small part of it. False when no cell does.
+static bool
+warp_hud_scissor(const struct mdp_direct *D, const float *mesh, const float *rect, VkRect2D *out)
+{
+	const float m = 0.01f; // texture coordinates: a margin for the quads' antialiased edges
+	const float r0 = rect[0] - m, r1 = rect[1] - m, r2 = rect[2] + m, r3 = rect[3] + m;
+	float x0 = 2, y0 = 2, x1 = -2, y1 = -2;
+	for (int j = 0; j < WARP_GRID; j++) {
+		for (int i = 0; i < WARP_GRID; i++) {
+			float u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f;
+			for (int c = 0; c < 4; c++) {
+				const float *vtx = mesh + WARP_VTX_FLOATS * ((j + (c >> 1)) * (WARP_GRID + 1) + i + (c & 1));
+				for (int k = 0; k < 3; k++) {
+					u0 = fminf(u0, vtx[2 + 2 * k]);
+					u1 = fmaxf(u1, vtx[2 + 2 * k]);
+					v0 = fminf(v0, vtx[3 + 2 * k]);
+					v1 = fmaxf(v1, vtx[3 + 2 * k]);
+				}
+			}
+			if (u1 < r0 || u0 > r2 || v1 < r1 || v0 > r3) {
+				continue;
+			}
+			const float *a = mesh + WARP_VTX_FLOATS * (j * (WARP_GRID + 1) + i);
+			const float *b = mesh + WARP_VTX_FLOATS * ((j + 1) * (WARP_GRID + 1) + i + 1);
+			x0 = fminf(x0, fminf(a[0], b[0]));
+			x1 = fmaxf(x1, fmaxf(a[0], b[0]));
+			y0 = fminf(y0, fminf(a[1], b[1]));
+			y1 = fmaxf(y1, fmaxf(a[1], b[1]));
+		}
+	}
+	if (x1 < x0 || y1 < y0) {
+		return false;
+	}
+	int px0 = (int)floorf((x0 + 1) * 0.5f * MDP_HALF), px1 = (int)ceilf((x1 + 1) * 0.5f * MDP_HALF);
+	int py0 = (int)floorf((y0 + 1) * 0.5f * D->height), py1 = (int)ceilf((y1 + 1) * 0.5f * D->height);
+	px0 = px0 < 0 ? 0 : px0;
+	py0 = py0 < 0 ? 0 : py0;
+	px1 = px1 > MDP_HALF ? MDP_HALF : px1;
+	py1 = py1 > (int)D->height ? (int)D->height : py1;
+	if (px1 <= px0 || py1 <= py0) {
+		return false;
+	}
+	*out = (VkRect2D){{px0, py0}, {(uint32_t)(px1 - px0), (uint32_t)(py1 - py0)}};
+	return true;
+}
+
+//! Call with D->lock held: draw the latest frame warped by `delta` into output set `o`. GPU time in ms.
+static bool
+warp_render(struct mdp_target *t, int o, const float *delta_top, const float *delta_bot, double *gpu_ms)
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &D->vk;
+	struct direct_buf *src = D->buf[D->latest];
+	for (int h = 0; h < 2; h++) {
+		if (src[h].image == VK_NULL_HANDLE && !warp_import(t, &src[h], false)) {
+			U_LOG_E("mdp: warp: cannot import the layer's buffer");
+			return false;
+		}
+	}
+	// the frame's head-locked overlays, if the layer drew them apart
+	struct direct_buf *hud = D->latest_frame.hud >= 0 && V->hud_pipe != VK_NULL_HANDLE ? D->hud[D->latest_frame.hud] : NULL;
+	uint32_t hud_halves = D->latest_frame.hud_halves;
+	for (int h = 0; hud != NULL && h < 2; h++) {
+		if (!(hud_halves & (1u << h))) {
+			continue;
+		}
+		if (hud[h].ahb == NULL || (hud[h].image == VK_NULL_HANDLE && !warp_import(t, &hud[h], false))) {
+			static int logged;
+			if (logged++ < 4) {
+				U_LOG_E("mdp: warp: no head-locked overlays' buffer %d/%d", D->latest_frame.hud, h);
+			}
+			hud = NULL;
+			break;
+		}
+		// their set with the frame's buffer of this half (the last pass that read it has finished: warp_render waits)
+		if (hud[h].combo == VK_NULL_HANDLE) {
+			VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+			                                   .descriptorPool = V->dpool, .descriptorSetCount = 1, .pSetLayouts = &V->hud_dsl};
+			if (vk->vkAllocateDescriptorSets(vk->device, &dai, &hud[h].combo) != VK_SUCCESS) {
+				hud[h].combo = VK_NULL_HANDLE;
+				hud = NULL;
+				break;
+			}
+		}
+		VkDescriptorImageInfo ii[2] = {{V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+		                               {V->hud_sampler, hud[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+		VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = hud[h].combo,
+		                          .descriptorCount = 2, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		                          .pImageInfo = ii};
+		vk->vkUpdateDescriptorSets(vk->device, 1, &w, 0, NULL);
+	}
+	// Steam Link VR's picture, put under the frame (Q1D_FRAME's stream): one pass with the warp's, which vrcompositor's
+	// distortion pass did before (2026-12-04)
+	const struct q1d_stream *st = &D->latest_frame.stream;
+	struct direct_buf *pic = NULL;
+	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && V->comp_pipe[0][0] != VK_NULL_HANDLE) {
+		pic = &D->stream[st->buf];
+		if (pic->ahb == NULL || (pic->image == VK_NULL_HANDLE && !warp_import(t, pic, false))) {
+			static int logged;
+			if (logged++ < 4) {
+				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", st->buf);
+			}
+			pic = NULL;
+		}
+	}
+	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
+	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
+	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
+	static uint16_t hmask[2][WARP_NV];
+	if (hud != NULL && !V->hud_mesh) {
+		static const float identity[4] = {0, 0, 0, 1};
+		if (V->hud_cpu == NULL) {
+			V->hud_cpu = malloc(2 * mesh_floats * sizeof(float));
+		}
+		if (V->hud_cpu == NULL) {
+			hud = NULL;
+		} else {
+			for (int h = 0; h < 2; h++) {
+				warp_build_mesh(D, h, identity, identity, V->hud_cpu + h * mesh_floats, hmask[h]);
+			}
+			memcpy(V->vptr + 2 * mesh_floats, V->hud_cpu, 2 * mesh_floats * sizeof(float));
+			V->hud_mesh = true;
+		}
+	}
+	int64_t tm0 = os_monotonic_get_ns();
+	for (int h = 0; h < 2; h++) {
+		// built in plain memory, read again for the picture's and for the cells drawn (the vertex buffer is
+		// write-combined)
+		static float cpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+		static uint16_t fmask[WARP_NV];
+		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
+		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
+		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
+		if (pic != NULL) {
+			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
+			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
+		}
+		// the cells' list made in plain memory too, then copied (the index buffer's mapping is not cached: read there,
+		// the split took 6 ms of CPU a warp, 2026-12-04)
+		const bool hud_on = hud != NULL && (hud_halves & (1u << h));
+		static uint16_t list[WARP_GRID * WARP_GRID * 6];
+		static uint8_t imask[WARP_NV];
+		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
+		V->ninner[h] = 0;
+		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_on]) != VK_NULL_HANDLE) {
+			const struct q1d_stream_half *sh = &st->half[h];
+			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
+			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
+			                                V->ncull[h]);
+		}
+		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
+	}
+	static int inner_logged;
+	if (V->ninner[0] > 0 && !inner_logged++) {
+		U_LOG_W("mdp: warp: Steam Link VR's picture: %u of %u cells drawn without the per-pixel tests", V->ninner[0] / 6,
+		        V->ncull[0] / 6);
+	}
+	static int cull_logged;
+	if (!cull_logged++) {
+		U_LOG_W("mdp: warp: %u and %u of %u cells drawn (the others show only the frame's black border)",
+		        V->ncull[0] / 6, V->ncull[1] / 6, V->nidx / 6);
+	}
+	D->tick_mesh_ns = os_monotonic_get_ns() - tm0;
+	D->stats.mesh_ms_sum += (double)D->tick_mesh_ns / 1e6;
+
+	vk->vkResetCommandPool(vk->device, V->cpool, 0);
+	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+	                               .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+	VkCommandBuffer cmd = V->cmd;
+	vk->vkBeginCommandBuffer(cmd, &bi);
+	vk->vkCmdResetQueryPool(cmd, V->qp, 0, 2);
+	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, V->qp, 0);
+	for (int h = 0; h < 2; h++) {
+		VkImageMemoryBarrier ib = {
+		    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		    .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+		    .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+		    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, // the layer rendered it in another process
+		    .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		    .image = src[h].image,
+		    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+		};
+		vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+		                         NULL, 0, NULL, 1, &ib);
+		if (hud != NULL && (hud_halves & (1u << h))) {
+			ib.image = hud[h].image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
+		if (pic != NULL && h == 0) {
+			ib.image = pic->image;
+			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+			                         0, NULL, 0, NULL, 1, &ib);
+		}
+		const VkClearValue black = {.color = {.float32 = {0.0f, 0.0f, 0.0f, 1.0f}}};
+		VkRenderPassBeginInfo rpbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+		                              .renderPass = V->rp,
+		                              .framebuffer = D->out[o][h].fb,
+		                              .renderArea = {{0, 0}, {MDP_HALF, D->height}},
+		                              .clearValueCount = 1,
+		                              .pClearValues = &black};
+		vk->vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+		VkViewport vp = {0, 0, (float)MDP_HALF, (float)D->height, 0, 1};
+		VkRect2D sc = {{0, 0}, {MDP_HALF, D->height}};
+		vk->vkCmdSetViewport(cmd, 0, 1, &vp);
+		vk->vkCmdSetScissor(cmd, 0, 1, &sc);
+		VkDeviceSize off = (VkDeviceSize)h * WARP_VTX_FLOATS * sizeof(float) * (WARP_GRID + 1) * (WARP_GRID + 1);
+		// the cells that show anything (warp_cull); the head-locked overlays' pass draws them all, in its scissor
+		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
+		const bool hud_h = hud != NULL && (hud_halves & (1u << h));
+		// an empty frame (no eye pass: nothing over the picture): its buffer is not read
+		const int cvar = st->empty ? 2 : hud_h ? 1 : 0;
+		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][cvar] : VK_NULL_HANDLE;
+		if (cpipe != VK_NULL_HANDLE) {
+			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
+			VkDescriptorImageInfo ci[3] = {
+			    {V->sampler, src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->comp_sampler, pic->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+			    {V->hud_sampler, hud_h ? hud[h].view : src[h].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+			VkWriteDescriptorSet cw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = V->comp_set[h],
+			                           .descriptorCount = 3, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			                           .pImageInfo = ci};
+			vk->vkUpdateDescriptorSets(vk->device, 1, &cw, 0, NULL);
+			const struct q1d_stream_half *sh = &st->half[h];
+			struct warp_compose_push pc = {
+			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
+			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
+			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
+			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), 0.0f, 0.0f},
+			};
+			memcpy(pc.inside, sh->inside, sizeof(pc.inside));
+			memcpy(pc.place, sh->place, sizeof(pc.place));
+			memcpy(pc.tile, sh->tile, sizeof(pc.tile));
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_pl, 0, 1, &V->comp_set[h], 0, NULL);
+			vk->vkCmdPushConstants(cmd, V->comp_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);
+			VkDeviceSize coff[3] = {off, (VkDeviceSize)(4 + h) * mesh_floats * sizeof(float),
+			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
+			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
+			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
+			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+				                      st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_h]);
+				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
+				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
+			}
+			if (V->ncull[h] > V->ninner[h]) {
+				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+			}
+			vk->vkCmdEndRenderPass(cmd);
+			continue;
+		}
+		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pipe);
+		vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pl, 0, 1, &src[h].set, 0, NULL);
+		vk->vkCmdBindVertexBuffers(cmd, 0, 1, &V->vbuf, &off);
+		vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
+		VkRect2D hsc;
+		if (hud != NULL && (hud_halves & (1u << h)) &&
+		    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &hsc)) {
+			vk->vkCmdSetScissor(cmd, 0, 1, &hsc);
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pipe);
+			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pl, 0, 1, &hud[h].combo, 0, NULL);
+			VkDeviceSize hoff[2] = {off, (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float)};
+			VkBuffer hbufs[2] = {V->vbuf, V->vbuf};
+			vk->vkCmdBindVertexBuffers(cmd, 0, 2, hbufs, hoff);
+			vk->vkCmdBindIndexBuffer(cmd, V->ibuf, 0, VK_INDEX_TYPE_UINT16);
+			vk->vkCmdDrawIndexed(cmd, V->nidx, 1, 0, 0, 0);
+		}
+		vk->vkCmdEndRenderPass(cmd);
+	}
+	vk->vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, V->qp, 1);
+	vk->vkEndCommandBuffer(cmd);
+
+	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
+	int64_t tw0 = os_monotonic_get_ns();
+	vk_queue_lock(vk->main_queue);
+	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, V->fence);
+	vk_queue_unlock(vk->main_queue);
+	if (r != VK_SUCCESS) {
+		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
+		return false;
+	}
+	r = vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, 50 * U_TIME_1MS_IN_NS);
+	vk->vkResetFences(vk->device, 1, &V->fence);
+	D->tick_wait_ns = os_monotonic_get_ns() - tw0;
+	D->stats.wait_ms_sum += (double)D->tick_wait_ns / 1e6;
+	if (r != VK_SUCCESS) {
+		U_LOG_E("mdp: warp: the GPU did not finish in 50 ms (%d)", r);
+		return false;
+	}
+	uint64_t ts[2];
+	if (vk->vkGetQueryPoolResults(vk->device, V->qp, 0, 2, sizeof(ts), ts, sizeof(uint64_t),
+	                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+		*gpu_ms = (double)(ts[1] - ts[0]) * vk->features.timestamp_period * 1e-6;
+		D->tick_gpu_ms = *gpu_ms;
+	}
+	return true;
+}
+
+//! debug: `touch /tmp/quest1-snap-monado` writes what the next warped commit shows to /tmp/quest1-snap-monado.ppm
+static void
+warp_snapshot(struct mdp_direct *D, int o)
+{
+	if (!__atomic_load_n(&mdp_files.snap, __ATOMIC_RELAXED) || unlink(MDP_SNAP_TRIGGER) != 0) {
+		return;
+	}
+	__atomic_store_n(&mdp_files.snap, 0, __ATOMIC_RELAXED);
+	if (D->out[o][0].ubwc || D->out[o][1].ubwc) {
+		U_LOG_W("mdp: snapshot of a UBWC buffer not supported");
+		return;
+	}
+	uint32_t w = MDP_W, h = D->height;
+	uint8_t *p[2];
+	size_t size[2];
+	for (int k = 0; k < 2; k++) {
+		size[k] = (size_t)D->out[o][k].stride_px * 4 * h;
+		p[k] = mmap(NULL, size[k], PROT_READ, MAP_SHARED, D->out[o][k].fd, 0);
+	}
+	FILE *f = p[0] != MAP_FAILED && p[1] != MAP_FAILED ? fopen("/tmp/quest1-snap-monado.ppm.tmp", "wb") : NULL;
+	if (f) {
+		fprintf(f, "P6\n%u %u\n255\n", w, h);
+		uint8_t *row = malloc(w * 3);
+		for (uint32_t y = 0; y < h; y++) {
+			for (uint32_t x = 0; x < w; x++) {
+				int k = x >= MDP_HALF;
+				memcpy(row + x * 3, p[k] + (size_t)y * D->out[o][k].stride_px * 4 + (x - k * MDP_HALF) * 4, 3);
+			}
+			fwrite(row, 1, w * 3, f);
+		}
+		free(row);
+		fclose(f);
+		rename("/tmp/quest1-snap-monado.ppm.tmp", "/tmp/quest1-snap-monado.ppm");
+		U_LOG_W("mdp: snapshot written");
+	}
+	for (int k = 0; k < 2; k++) {
+		if (p[k] != MAP_FAILED) {
+			munmap(p[k], size[k]);
+		}
+	}
+}

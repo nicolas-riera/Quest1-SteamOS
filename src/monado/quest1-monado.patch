@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..a5d4410
+index 0000000..f2d557f
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,4910 @@
+@@ -0,0 +1,1315 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -937,11 +937,1359 @@ index 0000000..a5d4410
 +}
 +
 +
++#include "comp_window_mdp_panels.c"
++#include "comp_window_mdp_direct.c"
++#include "comp_window_mdp_warp.c"
++#include "comp_window_mdp_warp_render.c"
++#include "comp_window_mdp_spect.c"
++#include "comp_window_mdp_tick.c"
++
 +/*
 + *
 + * Vsync.
 + *
 + */
++
++//! The vsync thread's publication of the panels' real vsync (struct q1d_vsync, read by the layer of vrcompositor and by
++//! driver_quest1).
++struct vsync_pub
++{
++	struct q1d_vsync *page; //!< NULL until mapped
++	bool failed;            //!< mapping it failed (logged once)
++	uint32_t seq;
++	int64_t prev;   //!< the previous vsync
++	double period;  //!< ns, averaged over ~64 periods
++	uint64_t count; //!< vsyncs so far (q1d_vsync::count)
++};
++
++static void
++vsync_publish(struct vsync_pub *v, int64_t ts)
++{
++	if (v->page == NULL) {
++		if (v->failed) {
++			return;
++		}
++		// not unlinked when Monado stops: a layer that mapped it keeps reading the same page after a restart
++		int fd = open(Q1D_VSYNC_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
++		void *p = MAP_FAILED;
++		if (fd >= 0) {
++			fchmod(fd, 0644); // vrcompositor runs as another user
++			if (ftruncate(fd, 4096) == 0) {
++				p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++			}
++			close(fd);
++		}
++		if (p == MAP_FAILED) {
++			U_LOG_E("mdp: cannot map %s: %s; vrcompositor's vblanks will not follow the panels", Q1D_VSYNC_FILE,
++			        strerror(errno));
++			v->failed = true;
++			return;
++		}
++		v->page = p;
++		v->seq = __atomic_load_n(&v->page->seq, __ATOMIC_RELAXED) & ~1u;
++		v->count = __atomic_load_n(&v->page->count, __ATOMIC_RELAXED); // goes on from the last run's
++		// the last run's estimate when there is one: driver_quest1 reads it at once for SteamVR's display frequency
++		int64_t last = __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED);
++		v->period = last > MDP_PERIOD_NS * 49 / 50 && last < MDP_PERIOD_NS * 51 / 50 ? (double)last : (double)MDP_PERIOD_NS;
++	}
++	if (v->prev > 0 && ts > v->prev) {
++		// one period, or a few when this thread missed some (a vsync event only keeps the last timestamp)
++		double d = (double)(ts - v->prev);
++		double k = round(d / v->period);
++		if (k >= 1.0 && k <= 4.0 && fabs(d / k - v->period) < v->period * 0.02) {
++			v->period += (d / k - v->period) / 64.0;
++		}
++		v->count += k >= 1.0 ? (uint64_t)k : 1;
++	} else if (v->prev == 0) {
++		v->count++;
++	}
++	v->prev = ts;
++	__atomic_store_n(&v->page->seq, v->seq + 1, __ATOMIC_RELAXED);
++	__atomic_thread_fence(__ATOMIC_RELEASE);
++	__atomic_store_n(&v->page->vsync_ns, ts, __ATOMIC_RELAXED);
++	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->period), __ATOMIC_RELAXED);
++	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
++	v->seq += 2;
++	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
++}
++
++//! Steam Link VR streams and the headset is not asleep (MDP_STREAMING), checked twice a second.
++static bool
++streaming_unworn(void)
++{
++	static int64_t checked;
++	static bool on;
++	int64_t now = os_monotonic_get_ns();
++	if (now - checked < U_TIME_1S_IN_NS / 2) {
++		return on;
++	}
++	checked = now;
++	struct stat st;
++	struct timespec rt;
++	clock_gettime(CLOCK_REALTIME, &rt);
++	on = stat(MDP_STREAMING, &st) == 0 && rt.tv_sec - st.st_mtime <= 3 && access(MDP_STANDBY, F_OK) != 0;
++	return on;
++}
++
++static void *
++vsync_thread_func(void *ptr)
++{
++	struct mdp_target *t = ptr;
++	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
++	struct vsync_pub pub = {0};
++
++	// Each vsync this thread warps and commits the next image within one 13.9 ms period. As a normal
++	// thread under SteamVR's load (load average 10+) it was sometimes scheduled too late, and the panels
++	// showed the previous image again for a vsync: a one-frame jump while the head turns. Real-time,
++	// on the big cores, above every other real-time thread of the VR stack (MDP_VSYNC_RT_PRIO): at 40 it
++	// woke up to 6 ms late behind vrcompositor's render thread (SCHED_RR 99 then, on cores 4-6) and Meta's
++	// ELEVATED tracking threads (FIFO 48, big cores) while Steam worked (worn, 2026-11-08).
++	struct sched_param sp = {.sched_priority = MDP_VSYNC_RT_PRIO};
++	int se = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
++	cpu_set_t big;
++	CPU_ZERO(&big);
++	for (int c = 4; c < 8; c++) {
++		CPU_SET(c, &big);
++	}
++	int ae = pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
++	if (se != 0 || ae != 0) {
++		U_LOG_W("mdp: vsync thread: SCHED_FIFO %s, big cores %s", se ? strerror(se) : "ok", ae ? strerror(ae) : "ok");
++	}
++
++	char buf[64];
++	os_thread_helper_lock(&t->vsync_thread);
++	while (os_thread_helper_is_running_locked(&t->vsync_thread)) {
++		os_thread_helper_unlock(&t->vsync_thread);
++
++		struct pollfd p[2 + 2 * DIRECT_COMMITS] = {{t->vsync_fd, POLLPRI | POLLERR, 0}, {t->prox_fd, POLLIN, 0}};
++		int nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
++		int64_t ts = 0;
++		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? 14 : 100) > 0 && p[0].revents != 0) {
++			lseek(t->vsync_fd, 0, SEEK_SET);
++			ssize_t n = read(t->vsync_fd, buf, sizeof(buf) - 1);
++			buf[n > 0 ? n : 0] = '\0';
++			long long v = 0;
++			if (sscanf(buf, "VSYNC=%lld", &v) == 1) {
++				ts = v; // CLOCK_MONOTONIC ns
++			}
++		}
++
++		direct_handle_fences(t, p + 2, nfences);
++		if (ts > 0) {
++			vsync_publish(&pub, ts);
++		}
++		os_thread_helper_lock(&t->vsync_thread);
++		if (ts > 0) {
++			t->last_vsync_ns = ts;
++		}
++		if (t->prox_fd >= 0 && (p[1].revents & POLLIN)) {
++			read_prox_locked(t);
++		} else {
++			update_worn_locked(t);
++		}
++		if (t->unblanked && os_monotonic_get_ns() - t->last_present_ns > U_TIME_1S_IN_NS) {
++			set_panels_locked(t, false);
++		}
++		if (t->dark && !t->unblanked &&
++		    (t->standby || os_monotonic_get_ns() - t->dark_since_ns > MDP_DARK_HOLD_NS)) {
++			panels_power_down_locked(t);
++		}
++		poll_brightness_locked(t);
++		os_thread_helper_unlock(&t->vsync_thread);
++		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
++		t->direct.tick_offset_ns = 0;
++		if (ts > 0 && t->direct.client_fd >= 0 && t->unblanked) {
++			float lead = t->direct.knobs.lead_ms;
++			if (lead > 0.0f && lead < 13.0f) {
++				int64_t wake = ts + MDP_PERIOD_NS - (int64_t)(lead * 1e6);
++				if (wake > os_monotonic_get_ns()) {
++					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
++					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
++					}
++				}
++				t->direct.tick_offset_ns = wake - ts;
++			}
++		}
++		direct_tick(t, ts);
++		os_thread_helper_lock(&t->vsync_thread);
++	}
++	os_thread_helper_unlock(&t->vsync_thread);
++	return NULL;
++}
++
++static int64_t
++get_last_vsync(struct mdp_target *t, bool *out_worn)
++{
++	os_thread_helper_lock(&t->vsync_thread);
++	int64_t v = t->last_vsync_ns;
++	*out_worn = t->worn;
++	os_thread_helper_unlock(&t->vsync_thread);
++	return v;
++}
++
++
++/*
++ *
++ * Images.
++ *
++ */
++
++static void
++free_images(struct mdp_target *t)
++{
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
++		if (t->images[i].view != VK_NULL_HANDLE) {
++			vk->vkDestroyImageView(vk->device, t->images[i].view, NULL);
++		}
++		if (t->images[i].handle != VK_NULL_HANDLE) {
++			vk->vkDestroyImage(vk->device, t->images[i].handle, NULL);
++		}
++		if (t->memory[i] != VK_NULL_HANDLE) {
++			vk->vkFreeMemory(vk->device, t->memory[i], NULL);
++		}
++		if (t->ahb[i] != NULL) {
++			AHardwareBuffer_release(t->ahb[i]);
++		}
++		close_fd(&t->release_fence[i]);
++		t->images[i] = (struct comp_target_image){0};
++		t->memory[i] = VK_NULL_HANDLE;
++		t->ahb[i] = NULL;
++		t->buffer_fd[i] = -1;
++	}
++	t->base.images = NULL;
++	t->base.image_count = 0;
++}
++
++static bool
++create_image(struct mdp_target *t, uint32_t i, VkImageUsageFlags usage, VkFormat view_format)
++{
++	struct comp_target *ct = &t->base;
++	struct vk_bundle *vk = &ct->c->base.vk;
++	PFN_vkGetAndroidHardwareBufferPropertiesANDROID get_props =
++	    (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)vk->vkGetDeviceProcAddr(
++	        vk->device, "vkGetAndroidHardwareBufferPropertiesANDROID");
++	if (get_props == NULL) {
++		COMP_ERROR(ct->c, "mdp: VK_ANDROID_external_memory_android_hardware_buffer not enabled");
++		return false;
++	}
++
++	AHardwareBuffer_Desc desc = {
++	    .width = MDP_W,
++	    .height = MDP_H,
++	    .layers = 1,
++	    .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
++	    .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++	             AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
++	};
++	int r = AHardwareBuffer_allocate(&desc, &t->ahb[i]);
++	if (r != 0) {
++		COMP_ERROR(ct->c, "mdp: AHardwareBuffer_allocate: %d (is the graphics allocator HAL running?)", r);
++		return false;
++	}
++	AHardwareBuffer_describe(t->ahb[i], &desc);
++	const mdp_native_handle *nh = t->get_native_handle(t->ahb[i]);
++	// gralloc private_handle_t: fd, fd_metadata, magic, flags, ...
++	t->buffer_fd[i] = nh->data[0];
++	t->ubwc[i] = ((uint32_t)nh->data[3] & PRIV_FLAGS_UBWC_ALIGNED) != 0;
++	t->stride_px[i] = desc.stride;
++
++	VkAndroidHardwareBufferFormatPropertiesANDROID fmt = {
++	    .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
++	VkAndroidHardwareBufferPropertiesANDROID props = {
++	    .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID, .pNext = &fmt};
++	VkResult ret = get_props(vk->device, t->ahb[i], &props);
++	if (ret != VK_SUCCESS) {
++		COMP_ERROR(ct->c, "mdp: vkGetAndroidHardwareBufferPropertiesANDROID: %d", ret);
++		return false;
++	}
++
++	VkFormat formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
++	VkImageFormatListCreateInfo list = {
++	    .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = 2, .pViewFormats = formats};
++	VkExternalMemoryImageCreateInfo ext = {
++	    .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++	    .pNext = &list,
++	    .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
++	};
++	VkImageCreateInfo ici = {
++	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++	    .pNext = &ext,
++	    .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
++	    .imageType = VK_IMAGE_TYPE_2D,
++	    .format = VK_FORMAT_R8G8B8A8_UNORM,
++	    .extent = {MDP_W, MDP_H, 1},
++	    .mipLevels = 1,
++	    .arrayLayers = 1,
++	    .samples = VK_SAMPLE_COUNT_1_BIT,
++	    .tiling = VK_IMAGE_TILING_OPTIMAL,
++	    .usage = usage,
++	    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++	};
++	ret = vk->vkCreateImage(vk->device, &ici, NULL, &t->images[i].handle);
++	if (ret != VK_SUCCESS) {
++		COMP_ERROR(ct->c, "mdp: vkCreateImage (usage %#x): %d", usage, ret);
++		return false;
++	}
++
++	VkImportAndroidHardwareBufferInfoANDROID imp = {
++	    .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, .buffer = t->ahb[i]};
++	VkMemoryDedicatedAllocateInfo ded = {
++	    .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = t->images[i].handle};
++	VkMemoryAllocateInfo mai = {
++	    .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++	    .pNext = &ded,
++	    .allocationSize = props.allocationSize,
++	    .memoryTypeIndex = (uint32_t)__builtin_ctz(props.memoryTypeBits),
++	};
++	ret = vk->vkAllocateMemory(vk->device, &mai, NULL, &t->memory[i]);
++	if (ret == VK_SUCCESS) {
++		ret = vk->vkBindImageMemory(vk->device, t->images[i].handle, t->memory[i], 0);
++	}
++	if (ret != VK_SUCCESS) {
++		COMP_ERROR(ct->c, "mdp: AHB import: %d", ret);
++		return false;
++	}
++
++	VkImageViewCreateInfo vci = {
++	    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
++	    .image = t->images[i].handle,
++	    .viewType = VK_IMAGE_VIEW_TYPE_2D,
++	    .format = view_format,
++	    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
++	};
++	ret = vk->vkCreateImageView(vk->device, &vci, NULL, &t->images[i].view);
++	return ret == VK_SUCCESS;
++}
++
++static void
++target_create_images(struct comp_target *ct,
++                     const struct comp_target_create_images_info *create_info,
++                     struct vk_bundle_queue *present_queue)
++{
++	struct mdp_target *t = mdpt(ct);
++
++	// The buffers are R8G8B8A8_UNORM; render through an sRGB view if asked.
++	bool srgb = false;
++	for (uint32_t i = 0; i < create_info->format_count; i++) {
++		VkFormat f = create_info->formats[i];
++		if (f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_B8G8R8A8_SRGB) {
++			srgb = true;
++			break;
++		}
++		if (f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM) {
++			break;
++		}
++	}
++	VkFormat view_format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
++
++	free_images(t);
++	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
++		if (!create_image(t, i, create_info->image_usage, view_format)) {
++			free_images(t);
++			return;
++		}
++	}
++	t->next_image = 0;
++	t->base.image_count = MDP_IMAGES;
++	t->base.images = t->images;
++	t->base.width = MDP_W;
++	t->base.height = MDP_H;
++	t->base.format = view_format;
++	t->base.final_layout = VK_IMAGE_LAYOUT_GENERAL;
++	COMP_INFO(ct->c, "mdp: %d gralloc buffers %ux%u (stride %u px, %s, %s view)", MDP_IMAGES, MDP_W, MDP_H,
++	          t->stride_px[0], t->ubwc[0] ? "UBWC" : "linear", srgb ? "sRGB" : "UNORM");
++}
++
++
++/*
++ *
++ * Target members.
++ *
++ */
++
++static bool
++target_init_pre_vulkan(struct comp_target *ct)
++{
++	return true;
++}
++
++static bool
++target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
++{
++	mdpt(ct)->has_init_vulkan = true;
++	return true;
++}
++
++/*!
++ * SteamVR's vrcompositor scans its own, already distorted frames out on the panels (the Quest 1
++ * Vulkan layer, QUEST1_DIRECT_SCANOUT) while this file names a live process. The compositor then
++ * renders and commits nothing; it only keeps the panels on while the headset is worn.
++ */
++#define MDP_EXTERNAL_SCANOUT "/tmp/quest1-scanout"
++
++static bool
++external_scanout_active(struct mdp_target *t)
++{
++	int64_t now = os_monotonic_get_ns();
++	if (now - t->external_checked_ns < 100 * U_TIME_1MS_IN_NS) {
++		return t->external;
++	}
++	t->external_checked_ns = now;
++	bool active = false;
++	FILE *f = fopen(MDP_EXTERNAL_SCANOUT, "r");
++	if (f != NULL) {
++		int pid = 0;
++		active = fscanf(f, "%d", &pid) == 1 && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
++		fclose(f);
++	}
++	// the layer's last commit must be on the panels before ours: a short grace after it went away
++	active = active || t->direct.client_fd >= 0 || now - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
++	if (active != t->external) {
++		U_LOG_W("mdp: external scanout %s", active ? "started: compositing paused" : "stopped");
++		t->external_since_ns = now;
++	}
++	t->external = active;
++	return active;
++}
++
++static bool
++target_check_ready(struct comp_target *ct)
++{
++	struct mdp_target *t = mdpt(ct);
++	if (!external_scanout_active(t)) {
++		return true;
++	}
++	// No frame of ours: keep the panels and the GPU clock as if we were presenting.
++	os_thread_helper_lock(&t->vsync_thread);
++	if (t->worn) {
++		t->last_present_ns = os_monotonic_get_ns();
++		set_panels_locked(t, true);
++	}
++	os_thread_helper_unlock(&t->vsync_thread);
++	return false;
++}
++
++static bool
++target_has_images(struct comp_target *ct)
++{
++	return mdpt(ct)->base.images != NULL;
++}
++
++/*!
++ * While SteamVR's frames are on the panels (external scanout) the compositor renders nothing, so its 3 images
++ * (2880x1600, 17.6 MB of ION each) go back until it renders again (comp_renderer_free_idle_images). Only after a
++ * second of that: before, the panels may still scan out our last commit.
++ */
++static bool
++target_free_images(struct comp_target *ct)
++{
++	struct mdp_target *t = mdpt(ct);
++	if (t->base.images == NULL || !external_scanout_active(t) ||
++	    os_monotonic_get_ns() - t->external_since_ns < U_TIME_1S_IN_NS) {
++		return false;
++	}
++	free_images(t);
++	return true;
++}
++
++static VkResult
++target_acquire(struct comp_target *ct, uint32_t *out_index)
++{
++	struct mdp_target *t = mdpt(ct);
++	uint32_t i = t->next_image;
++	t->next_image = (i + 1) % MDP_IMAGES;
++
++	// Wait until the display engine no longer reads this buffer.
++	int64_t t0 = os_monotonic_get_ns();
++	if (t->release_fence[i] >= 0) {
++		struct pollfd p = {t->release_fence[i], POLLIN, 0};
++		if (poll(&p, 1, 100) == 0) {
++			COMP_WARN(ct->c, "mdp: release fence of image %u timed out", i);
++		}
++		close_fd(&t->release_fence[i]);
++	}
++	t->stats.fence_wait_ns += os_monotonic_get_ns() - t0;
++	*out_index = i;
++	return VK_SUCCESS;
++}
++
++static VkResult
++target_present(struct comp_target *ct,
++               struct vk_bundle_queue *present_queue,
++               uint32_t index,
++               uint64_t timeline_semaphore_value,
++               int64_t desired_present_time_ns,
++               int64_t present_slop_ns)
++{
++	struct mdp_target *t = mdpt(ct);
++	struct vk_bundle *vk = &t->base.c->base.vk;
++
++	//! @todo Pass an acquire fence (sync fd) instead of waiting for the GPU here.
++	int64_t t0 = os_monotonic_get_ns();
++	vk_queue_lock(present_queue);
++	vk->vkQueueWaitIdle(present_queue->queue);
++	vk_queue_unlock(present_queue);
++	int64_t t1 = os_monotonic_get_ns();
++	int64_t gpu_wait = t1 - t0;
++	t->stats.gpu_wait_ns += gpu_wait;
++	if (gpu_wait > t->stats.max_gpu_wait_ns) {
++		t->stats.max_gpu_wait_ns = gpu_wait;
++	}
++	if (t1 > desired_present_time_ns) {
++		t->stats.late++;
++		t->stats.late_ns += t1 - desired_present_time_ns;
++	}
++	t->stats.presents++;
++	if (t->stats.since_ns == 0) {
++		t->stats.since_ns = t1;
++	} else if (t1 - t->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
++		double n = t->stats.presents, el = (double)(t1 - t->stats.since_ns) / 1e9;
++		COMP_INFO(ct->c, "mdp: %.1f fps, fence wait %.2f ms, gpu wait %.2f ms (max %.2f), late %u (%.2f ms avg)",
++		          n / el, t->stats.fence_wait_ns / n / 1e6,
++		          t->stats.gpu_wait_ns / n / 1e6, t->stats.max_gpu_wait_ns / 1e6, t->stats.late,
++		          t->stats.late ? t->stats.late_ns / (double)t->stats.late / 1e6 : 0.0);
++		t->stats = (typeof(t->stats)){.since_ns = t1};
++	}
++
++	os_thread_helper_lock(&t->vsync_thread);
++	// our own frames (black, at start, before any app) don't replace the boot animation's held frame: only
++	// SteamVR's (direct_tick, target_check_ready) take the panels over
++	bool worn = t->worn && !splash_held_locked(t);
++	if (worn) {
++		t->last_present_ns = t1;
++		set_panels_locked(t, true);
++	}
++	os_thread_helper_unlock(&t->vsync_thread);
++	if (!worn) {
++		return VK_SUCCESS; // panels off (or held by the boot animation): nothing to scan out
++	}
++
++	// One DMA pipe per panel; each pipe fetches its half of the buffer.
++	struct mdp_input_layer layers[2];
++	memset(layers, 0, sizeof(layers));
++	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1
++	for (int h = 0; h < 2; h++) {
++		struct mdp_input_layer *l = &layers[h];
++		l->pipe_ndx = pipes[h];
++		l->alpha = 0xff;
++		l->blend_op = BLEND_OP_OPAQUE;
++		l->color_space = MDP_CSC_ITU_R_709;
++		l->src_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
++		l->dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
++		l->buffer.width = t->stride_px[index];
++		l->buffer.height = MDP_H;
++		l->buffer.format = t->ubwc[index] ? MDP_RGBA_8888_UBWC : MDP_RGBA_8888;
++		l->buffer.planes[0].fd = t->buffer_fd[index];
++		l->buffer.planes[0].stride = t->stride_px[index] * 4;
++		l->buffer.plane_count = 1;
++		l->buffer.fence = -1;
++	}
++	if (head_lost(t)) {
++		layers_fill(layers, 2, MDP_LOST_COLOR); // (only Monado's own frames: no app yet)
++	}
++	struct mdp_layer_commit c;
++	memset(&c, 0, sizeof(c));
++	c.version = MDP_COMMIT_VERSION_1_0;
++	c.commit_v1.input_layers = layers;
++	c.commit_v1.input_layer_cnt = 2;
++	c.commit_v1.release_fence = -1;
++	c.commit_v1.retire_fence = -1;
++	// Only one committer at a time, and never ours while the layer's frames are on the panels (the pipes'
++	// geometry changes between the two, mdss refuses a commit that races with the other's)
++	os_thread_helper_lock(&t->vsync_thread);
++	bool layer_owns = t->direct.client_fd >= 0 || os_monotonic_get_ns() - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
++	int ret = layer_owns ? 0 : ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c);
++	int err = errno;
++	os_thread_helper_unlock(&t->vsync_thread);
++	if (layer_owns) {
++		return VK_SUCCESS;
++	}
++	if (ret < 0) {
++		COMP_ERROR(ct->c, "mdp: MSMFB_ATOMIC_COMMIT: %s (layer errors %d %d)", strerror(err), layers[0].error_code,
++		           layers[1].error_code);
++		return VK_ERROR_SURFACE_LOST_KHR;
++	}
++	close_fd(&c.commit_v1.retire_fence);
++	close_fd(&t->release_fence[index]);
++	t->release_fence[index] = c.commit_v1.release_fence;
++	return VK_SUCCESS;
++}
++
++static VkResult
++target_wait_for_present(struct comp_target *ct, time_duration_ns timeout_ns)
++{
++	return VK_ERROR_EXTENSION_NOT_PRESENT;
++}
++
++static void
++target_flush(struct comp_target *ct)
++{}
++
++static void
++target_calc_frame_pacing(struct comp_target *ct,
++                         int64_t *out_frame_id,
++                         int64_t *out_wake_up_time_ns,
++                         int64_t *out_desired_present_time_ns,
++                         int64_t *out_present_slop_ns,
++                         int64_t *out_predicted_display_time_ns)
++{
++	struct mdp_target *t = mdpt(ct);
++	int64_t now = os_monotonic_get_ns();
++	bool worn;
++	int64_t vsync = get_last_vsync(t, &worn);
++	if (vsync <= 0) {
++		vsync = now;
++	}
++	// The panels stop sending vsyncs once off: the last one is extrapolated.
++	int64_t period = worn ? MDP_PERIOD_NS : MDP_IDLE_PERIOD_NS;
++
++	// First vsync that leaves the compositor its render budget, and never the
++	// same one twice.
++	int64_t target = vsync + MDP_PERIOD_NS;
++	while (target < now + MDP_RENDER_BUDGET_NS || target <= t->last_display_ns) {
++		target += period;
++	}
++	t->last_display_ns = target;
++
++	*out_frame_id = ++t->frame_id;
++	*out_wake_up_time_ns = target - MDP_RENDER_BUDGET_NS;
++	*out_desired_present_time_ns = target;
++	*out_present_slop_ns = U_TIME_HALF_MS_IN_NS;
++	// The commit is latched at that vsync and scanned out during the next period.
++	*out_predicted_display_time_ns = target + MDP_PERIOD_NS / 2;
++}
++
++static void
++target_mark_timing_point(struct comp_target *ct, enum comp_target_timing_point point, int64_t frame_id, int64_t when_ns)
++{}
++
++static VkResult
++target_update_timings(struct comp_target *ct)
++{
++	return VK_SUCCESS;
++}
++
++static void
++target_info_gpu(struct comp_target *ct, int64_t frame_id, int64_t gpu_start_ns, int64_t gpu_end_ns, int64_t when_ns)
++{}
++
++static VkResult
++target_queue_supports_present(struct comp_target *ct, struct vk_bundle_queue *queue, VkBool32 *out_supported)
++{
++	*out_supported = VK_TRUE;
++	return VK_SUCCESS;
++}
++
++static void
++target_set_title(struct comp_target *ct, const char *title)
++{}
++
++static bool
++target_is_shared_presentable_image(struct comp_target *ct)
++{
++	return false;
++}
++
++static void
++target_destroy(struct comp_target *ct)
++{
++	struct mdp_target *t = mdpt(ct);
++	direct_destroy(t);
++	os_thread_helper_destroy(&t->vsync_thread);
++	if (t->has_init_vulkan) {
++		free_images(t);
++	}
++	if (t->fb_fd >= 0) {
++		unsigned int off = 0;
++		ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &off);
++		take_splash_locked(t, false); // q1splash must not commit on the panels blanked here
++		t->unblanked = true; // force: also blank what an earlier process left on
++		set_panels_locked(t, false);
++		if (t->dark) {
++			panels_power_down_locked(t); // not left powered by a Monado that is gone
++		}
++	}
++	close_fd(&t->prox_fd);
++	close_fd(&t->vsync_fd);
++	close_fd(&t->fb_fd);
++	free(t);
++}
++
++
++/*
++ *
++ * Factory.
++ *
++ */
++
++static bool
++factory_detect(const struct comp_target_factory *ctf, struct comp_compositor *c)
++{
++	return access("/dev/syncboss0", F_OK) == 0 && access("/sys/class/graphics/fb0/vsync_event", R_OK) == 0;
++}
++
++static bool
++factory_create_target(const struct comp_target_factory *ctf, struct comp_compositor *c, struct comp_target **out_ct)
++{
++	void *nw = android_dlopen("libnativewindow.so", RTLD_NOW);
++	void *get_handle = nw != NULL ? android_dlsym(nw, "AHardwareBuffer_getNativeHandle") : NULL;
++	if (get_handle == NULL) {
++		COMP_ERROR(c, "mdp: no AHardwareBuffer_getNativeHandle in libnativewindow.so");
++		return false;
++	}
++
++	load_panel_calibration();
++	mdp_files_start();
++	struct mdp_target *t = U_TYPED_CALLOC(struct mdp_target);
++	t->fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++	t->vsync_fd = open("/sys/class/graphics/fb0/vsync_event", O_RDONLY | O_CLOEXEC);
++	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
++		t->buffer_fd[i] = -1;
++		t->release_fence[i] = -1;
++	}
++	if (t->fb_fd < 0 || t->vsync_fd < 0) {
++		COMP_ERROR(c, "mdp: cannot open /dev/fb0 or its vsync_event: %s", strerror(errno));
++		close_fd(&t->fb_fd);
++		close_fd(&t->vsync_fd);
++		free(t);
++		return false;
++	}
++	*(void **)&t->get_native_handle = get_handle;
++	direct_init(t, nw);
++
++	// Shown until the sensor says otherwise: its first state comes right after opening.
++	t->worn = true;
++	t->prox_worn = true;
++	t->prox_covered = true;
++	unlink(MDP_UNWORN); // worn until the sensor says otherwise
++	t->prox_fd = -1;
++	const char *ignore = getenv("QUEST1_IGNORE_PROX");
++	if (ignore == NULL || strcmp(ignore, "1") != 0) {
++		t->prox_fd = open("/dev/syncboss_powerstate0", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
++		if (t->prox_fd < 0) {
++			COMP_WARN(c, "mdp: no proximity sensor (%s), panels always on", strerror(errno));
++		}
++	}
++
++	unsigned int on = 1;
++	if (ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &on) < 0) {
++		COMP_WARN(c, "mdp: MSMFB_OVERLAY_VSYNC_CTRL: %s", strerror(errno));
++	}
++	os_thread_helper_init(&t->vsync_thread);
++	os_thread_helper_start(&t->vsync_thread, vsync_thread_func, t);
++
++	t->base.name = "mdp";
++	t->base.c = c;
++	t->base.init_pre_vulkan = target_init_pre_vulkan;
++	t->base.init_post_vulkan = target_init_post_vulkan;
++	t->base.check_ready = target_check_ready;
++	t->base.create_images = target_create_images;
++	t->base.has_images = target_has_images;
++	t->base.free_images = target_free_images;
++	t->base.acquire = target_acquire;
++	t->base.present = target_present;
++	t->base.wait_for_present = target_wait_for_present;
++	t->base.flush = target_flush;
++	t->base.calc_frame_pacing = target_calc_frame_pacing;
++	t->base.mark_timing_point = target_mark_timing_point;
++	t->base.update_timings = target_update_timings;
++	t->base.info_gpu = target_info_gpu;
++	t->base.set_title = target_set_title;
++	t->base.queue_supports_present = target_queue_supports_present;
++	t->base.is_shared_presentable_image = target_is_shared_presentable_image;
++	t->base.destroy = target_destroy;
++	t->base.wait_for_present_supported = false;
++	*out_ct = &t->base;
++	COMP_INFO(c, "mdp: compositor target created");
++	return true;
++}
++
++static const char *mdp_device_extensions[] = {
++    VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
++    VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
++};
++
++const struct comp_target_factory comp_target_factory_mdp = {
++    .name = "Quest 1 panels (MSM MDSS atomic commit)",
++    .identifier = "mdp",
++    .requires_vulkan_for_create = false,
++    .is_deferred = false,
++    .required_instance_version = 0,
++    .required_instance_extensions = NULL,
++    .required_instance_extension_count = 0,
++    .optional_device_extensions = mdp_device_extensions,
++    .optional_device_extension_count = ARRAY_SIZE(mdp_device_extensions),
++    .detect = factory_detect,
++    .create_target = factory_create_target,
++};
+diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
+new file mode 100644
+index 0000000..4cbc335
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
+@@ -0,0 +1,551 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
++// the frames from vrcompositor's layer: protocol, thread and commits.
++
++/*
++ *
++ * Frames from vrcompositor's layer (see struct mdp_direct).
++ *
++ */
++
++//! Call with D->lock held.
++static void
++direct_send(struct mdp_direct *D, const struct q1d_msg *m)
++{
++	if (D->client_fd >= 0) {
++		(void)send(D->client_fd, m, sizeof(*m), MSG_NOSIGNAL | MSG_DONTWAIT);
++	}
++}
++
++//! Call with D->lock held.
++static void
++direct_displayed(struct mdp_direct *D, uint64_t frame)
++{
++	if (frame == 0) {
++		return;
++	}
++	struct q1d_msg m = {.type = Q1D_DISPLAYED, .frame = frame, .time_ns = os_monotonic_get_ns()};
++	direct_send(D, &m);
++}
++
++//! Call with D->lock held: images the layer gave us that nothing shows or will show any more.
++static void
++direct_release_unused(struct mdp_direct *D)
++{
++	for (uint32_t i = 0; i < D->count; i++) {
++		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend) {
++			continue;
++		}
++		bool used = false;
++		for (int c = 0; c < DIRECT_COMMITS; c++) {
++			used |= D->commits[c].release_fence >= 0 && D->commits[c].image == (int)i;
++		}
++		if (!used) {
++			D->held[i] = false;
++			struct q1d_msg m = {.type = Q1D_RELEASE, .index = i};
++			direct_send(D, &m);
++		}
++	}
++}
++
++//! Call with D->lock held. The panels no longer show (or are about to stop showing) what these commits did.
++static void
++direct_flush_commits(struct mdp_direct *D)
++{
++	for (int c = 0; c < DIRECT_COMMITS; c++) {
++		if (D->commits[c].retire_fence >= 0) {
++			direct_displayed(D, D->commits[c].frame);
++		}
++		close_fd(&D->commits[c].release_fence);
++		close_fd(&D->commits[c].retire_fence);
++		D->commits[c].image = -1;
++		D->commits[c].out = -1;
++		D->commits[c].frame = 0;
++	}
++}
++
++static void
++warp_free(struct mdp_target *t);
++static void
++warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b);
++
++static void
++spect_stop(struct mdp_target *t);
++
++//! Call with D->lock held.
++static void
++direct_reset(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	direct_flush_commits(D);
++	warp_free(t);
++	for (uint32_t i = 0; i < Q1D_MAX_IMAGES; i++) {
++		for (int h = 0; h < 2; h++) {
++			if (D->buf[i][h].ahb != NULL) {
++				AHardwareBuffer_release(D->buf[i][h].ahb);
++			}
++			D->buf[i][h] = (struct direct_buf){0};
++		}
++		D->held[i] = false;
++	}
++	for (int k = 0; k < Q1D_HUD_SETS; k++) {
++		for (int h = 0; h < 2; h++) {
++			if (D->hud[k][h].ahb != NULL) {
++				AHardwareBuffer_release(D->hud[k][h].ahb);
++			}
++			D->hud[k][h] = (struct direct_buf){0};
++		}
++	}
++	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
++		if (D->stream[k].ahb != NULL) {
++			AHardwareBuffer_release(D->stream[k].ahb);
++		}
++		D->stream[k] = (struct direct_buf){0};
++	}
++	D->latest_frame.stream.buf = -1;
++	D->pend_frame.stream.buf = -1;
++	D->count = 0;
++	D->latest = -1;
++	D->pend = -1;
++	D->fresh = false;
++	D->o_valid = false;
++}
++
++static void
++direct_disconnect(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	pthread_mutex_lock(&D->lock);
++	close_fd(&D->client_fd);
++	direct_reset(t);
++	D->left_ns = os_monotonic_get_ns();
++	pthread_mutex_unlock(&D->lock);
++	U_LOG_W("mdp: the layer of vrcompositor disconnected");
++}
++
++//! Receiver thread: accepts the layer, imports its buffers, queues its frames.
++static void *
++direct_thread_func(void *ptr)
++{
++	struct mdp_target *t = ptr;
++	struct mdp_direct *D = &t->direct;
++	pthread_setname_np(pthread_self(), "Quest1 direct");
++	struct sched_param sp = {.sched_priority = MDP_DIRECT_RT_PRIO};
++	int se = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
++	U_LOG_W("mdp: frame receiver thread: SCHED_FIFO %d %s", MDP_DIRECT_RT_PRIO, se ? strerror(se) : "ok");
++	while (D->running) {
++		struct pollfd p[2] = {{D->listen_fd, POLLIN, 0}, {D->client_fd, POLLIN, 0}};
++		if (poll(p, 2, 200) <= 0) {
++			continue;
++		}
++		if (p[0].revents & POLLIN) {
++			int fd = accept4(D->listen_fd, NULL, NULL, SOCK_CLOEXEC);
++			if (fd >= 0) {
++				if (D->client_fd >= 0) {
++					direct_disconnect(t);
++				}
++				pthread_mutex_lock(&D->lock);
++				D->client_fd = fd;
++				pthread_mutex_unlock(&D->lock);
++				U_LOG_W("mdp: the layer of vrcompositor connected");
++			}
++			continue;
++		}
++		if (D->client_fd < 0 || p[1].revents == 0) {
++			continue;
++		}
++		struct q1d_msg m;
++		ssize_t n = recv(D->client_fd, &m, sizeof(m), 0);
++		if (n != (ssize_t)sizeof(m)) {
++			direct_disconnect(t);
++			continue;
++		}
++		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
++			// the head-locked overlays' buffers, after the frames' ones (same size)
++			AHardwareBuffer *ahb = NULL;
++			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
++				U_LOG_E("mdp: cannot receive a buffer from the layer");
++				direct_disconnect(t);
++				continue;
++			}
++			const mdp_native_handle *nh = t->get_native_handle(ahb);
++			pthread_mutex_lock(&D->lock);
++			struct direct_buf *b = &D->hud[m.index][m.half - 2];
++			if (b->ahb != NULL) { // (only after a reconnect, which freed its import)
++				AHardwareBuffer_release(b->ahb);
++			}
++			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc, .hud = true};
++			pthread_mutex_unlock(&D->lock);
++			U_LOG_W("mdp: head-locked overlays' buffer %u/%u from the layer", m.index, m.half - 2);
++		} else if (m.type == Q1D_BUFFER && m.half == Q1D_STREAM_HALF && m.index < Q1D_STREAM_BUFS) {
++			// a buffer for Steam Link VR's pictures (made by the layer as a stream starts, or again at another size);
++			// width 0: none any more (the layer freed it: nothing composited for a while), no handle follows
++			AHardwareBuffer *ahb = NULL;
++			if (m.width == 0) {
++				pthread_mutex_lock(&D->lock);
++				struct direct_buf *b = &D->stream[m.index];
++				if (t->has_init_vulkan) {
++					warp_free_buf_vk(&t->base.c->base.vk, b);
++				}
++				if (b->ahb != NULL) {
++					AHardwareBuffer_release(b->ahb);
++				}
++				*b = (struct direct_buf){0};
++				pthread_mutex_unlock(&D->lock);
++				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
++				continue;
++			}
++			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
++				U_LOG_E("mdp: cannot receive a buffer from the layer");
++				direct_disconnect(t);
++				continue;
++			}
++			const mdp_native_handle *nh = t->get_native_handle(ahb);
++			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
++			struct direct_buf *b = &D->stream[m.index];
++			if (t->has_init_vulkan) {
++				warp_free_buf_vk(&t->base.c->base.vk, b);
++			}
++			if (b->ahb != NULL) {
++				AHardwareBuffer_release(b->ahb);
++			}
++			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc,
++			                         .w = m.width, .h = m.height};
++			pthread_mutex_unlock(&D->lock);
++			U_LOG_W("mdp: stream buffer %u (%ux%u) from the layer", m.index, m.width, m.height);
++		} else if (m.type == Q1D_BUFFER && m.index < Q1D_MAX_IMAGES && m.half < 2) {
++			AHardwareBuffer *ahb = NULL;
++			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
++				U_LOG_E("mdp: cannot receive a buffer from the layer");
++				direct_disconnect(t);
++				continue;
++			}
++			const mdp_native_handle *nh = t->get_native_handle(ahb);
++			pthread_mutex_lock(&D->lock);
++			struct direct_buf *b = &D->buf[m.index][m.half];
++			if (b->ahb != NULL) {
++				AHardwareBuffer_release(b->ahb);
++			}
++			b->ahb = ahb;
++			b->fd = nh->data[0]; // gralloc private_handle_t: fd, fd_metadata, magic, flags, ...
++			b->stride_px = m.stride_px;
++			b->ubwc = m.ubwc;
++			D->count = m.count < Q1D_MAX_IMAGES ? m.count : Q1D_MAX_IMAGES;
++			D->in_w = m.width ? m.width : MDP_HALF;
++			D->in_h = m.height;
++			D->height = D->in_w == MDP_HALF ? m.height : MDP_H; // the warp's output: the panels
++			D->bgra = m.bgra;
++			pthread_mutex_unlock(&D->lock);
++		} else if (m.type == Q1D_FRAME && m.index < D->count) {
++			pthread_mutex_lock(&D->lock);
++			D->held[m.index] = true;
++			D->stats.received++;
++			if (D->fresh && D->latest >= 0) {
++				// not on the panels yet: shown at the next tick, before this one (see pend)
++				if (D->pend >= 0 && D->last_tick_ns > 0) {
++					D->stats.superseded++; // three in one period: the oldest is skipped (not counted panels off)
++				}
++				D->pend = D->latest;
++				D->pend_frame = D->latest_frame;
++			}
++			if (D->last_tick_ns > 0) {
++				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
++				int b = ph < 0 ? 0 : (int)(ph / (2 * (int64_t)U_TIME_1MS_IN_NS));
++				D->stats.phase[b < 7 ? b : 6]++;
++			}
++			D->latest = (int)m.index;
++			D->latest_frame.frame = m.frame;
++			D->latest_frame.time_ns = m.time_ns;
++			D->latest_frame.pose_valid = m.pose_valid != 0;
++			memcpy(D->latest_frame.q, m.pose, sizeof(m.pose));
++			uint32_t hs = m.hud & 0xff;
++			D->latest_frame.hud = hs > 0 && hs <= Q1D_HUD_SETS && (m.hud & 0x300) != 0 ? (int)hs - 1 : -1;
++			D->latest_frame.hud_halves = (m.hud >> 8) & 3;
++			memcpy(D->latest_frame.hud_rect, m.hud_rect, sizeof(m.hud_rect));
++			D->latest_frame.stream = m.stream;
++			if (m.stream.buf >= Q1D_STREAM_BUFS) {
++				D->latest_frame.stream.buf = -1;
++			}
++			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
++			D->stats.hud += D->latest_frame.hud >= 0;
++			D->fresh = true;
++			direct_release_unused(D);
++			pthread_mutex_unlock(&D->lock);
++		}
++	}
++	return NULL;
++}
++
++static void
++direct_init(struct mdp_target *t, void *nw)
++{
++	struct mdp_direct *D = &t->direct;
++	D->client_fd = -1;
++	D->listen_fd = -1;
++	D->latest = -1;
++	D->pend = -1;
++	D->latest_frame.stream.buf = -1;
++	D->pend_frame.stream.buf = -1;
++	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
++	pthread_mutexattr_t ma;
++	pthread_mutexattr_init(&ma);
++	pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
++	pthread_mutex_init(&D->lock, &ma);
++	pthread_mutexattr_destroy(&ma);
++	for (int c = 0; c < DIRECT_COMMITS; c++) {
++		D->commits[c].release_fence = D->commits[c].retire_fence = -1;
++		D->commits[c].image = -1;
++		D->commits[c].out = -1;
++	}
++	*(void **)&D->recv_handle = android_dlsym(nw, "AHardwareBuffer_recvHandleFromUnixSocket");
++	if (D->recv_handle == NULL) {
++		U_LOG_W("mdp: no AHardwareBuffer_recvHandleFromUnixSocket: no frames from the layer of vrcompositor");
++		return;
++	}
++	D->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
++	struct sockaddr_un a = {AF_UNIX, Q1D_SOCKET};
++	unlink(Q1D_SOCKET);
++	if (D->listen_fd < 0 || bind(D->listen_fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(D->listen_fd, 1) != 0) {
++		U_LOG_W("mdp: cannot listen on %s: %s", Q1D_SOCKET, strerror(errno));
++		close_fd(&D->listen_fd);
++		return;
++	}
++	chmod(Q1D_SOCKET, 0777); // vrcompositor runs as another user
++	D->running = true;
++	D->thread_running = pthread_create(&D->thread, NULL, direct_thread_func, t) == 0;
++	U_LOG_W("mdp: listening for the frames of vrcompositor on %s", Q1D_SOCKET);
++}
++
++static void
++direct_destroy(struct mdp_target *t)
++{
++	struct mdp_direct *D = &t->direct;
++	D->running = false;
++	if (D->thread_running) {
++		pthread_join(D->thread, NULL);
++	}
++	pthread_mutex_lock(&D->lock);
++	close_fd(&D->client_fd);
++	direct_reset(t);
++	pthread_mutex_unlock(&D->lock);
++	if (D->listen_fd >= 0) {
++		close_fd(&D->listen_fd);
++		unlink(Q1D_SOCKET);
++	}
++}
++
++/*
++ * Tracking lost. When Meta's tracking stops (trackingservice frozen or gone), drivers/quest1 holds the head pose
++ * still and no longer marks it tracked (meta_thread: no new head sample for Q1_META_STALE_MS). Before, libossdk kept
++ * predicting its last sample to the time asked, with its velocity, and the view spun round and round (user,
++ * 2026-11-20). The panels show a plain dark blue then, as Meta's system does, instead of a world that cannot follow
++ * the head: the display controller fills both pipes with a colour (no buffer, no GPU work). Steam's dark blue, as the
++ * spectator view shows while the headset is off (q1apps SPECT_IDLE_RGB; 0x0a1a40 until 2026-11-30: "not the same blue") */
++#define MDP_LOST_COLOR 0xff1b2838u // ARGB
++
++static bool
++head_lost(struct mdp_target *t)
++{
++	struct xrt_device *xdev = t->base.c->xdev;
++	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
++	return xdev != NULL &&
++	       xrt_device_get_tracked_pose(xdev, XRT_INPUT_GENERIC_HEAD_POSE, os_monotonic_get_ns(), &rel) == XRT_SUCCESS &&
++	       !(rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT);
++}
++
++//! The layers of a commit, turned into a plain colour (MDP_LOST_COLOR, black) over the same rectangles of the panels.
++static void
++layers_fill(struct mdp_input_layer *layers, int n, uint32_t argb)
++{
++	for (int h = 0; h < n; h++) {
++		struct mdp_input_layer *l = &layers[h];
++		l->flags = MDP_LAYER_SOLID_FILL;
++		l->bg_color = argb;
++		l->src_rect = (struct mdp_rect){0, 0, l->dst_rect.w, l->dst_rect.h}; // (no scaling on a solid fill)
++		l->buffer.width = l->dst_rect.w;
++		l->buffer.height = l->dst_rect.h;
++		l->buffer.format = MDP_RGBA_8888;
++		l->buffer.planes[0].fd = -1;
++		l->buffer.planes[0].stride = 0;
++		l->buffer.plane_count = 0;
++	}
++}
++
++//! Black on both panels (a plain fill, no buffer), for the panels kept powered while not worn (MDP_DARK_HOLD_NS).
++//! Call with vsync_thread's mutex held (serialized with the frames' commits and the panels' power changes).
++static bool
++commit_black_locked(struct mdp_target *t)
++{
++	struct mdp_input_layer layers[2];
++	memset(layers, 0, sizeof(layers));
++	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1: one per panel, as the frames
++	for (int h = 0; h < 2; h++) {
++		layers[h].pipe_ndx = pipes[h];
++		layers[h].alpha = 0xff;
++		layers[h].blend_op = BLEND_OP_OPAQUE;
++		layers[h].color_space = MDP_CSC_ITU_R_709;
++		layers[h].dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
++		layers[h].buffer.fence = -1;
++	}
++	layers_fill(layers, 2, 0xff000000u);
++	struct mdp_layer_commit c;
++	memset(&c, 0, sizeof(c));
++	c.version = MDP_COMMIT_VERSION_1_0;
++	c.commit_v1.input_layers = layers;
++	c.commit_v1.input_layer_cnt = 2;
++	c.commit_v1.release_fence = -1;
++	c.commit_v1.retire_fence = -1;
++	if (ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c) != 0) {
++		U_LOG_W("mdp: black commit: %s (layer errors %d %d): panels powered down instead", strerror(errno),
++		        layers[0].error_code, layers[1].error_code);
++		return false;
++	}
++	close_fd(&c.commit_v1.release_fence);
++	close_fd(&c.commit_v1.retire_fence);
++	return true;
++}
++
++//! Call with D->lock held: show the two half buffers b (image `idx` of the layer, or output set `out`) on the
++//! panels, true when committed. `frame`: the layer's frame to report as displayed, 0 none.
++static bool
++direct_commit(struct mdp_target *t, const struct direct_buf *b2, int idx, int out, uint64_t frame)
++{
++	struct mdp_direct *D = &t->direct;
++	if (b2[0].ahb == NULL || b2[1].ahb == NULL) {
++		return false;
++	}
++	struct mdp_input_layer layers[2];
++	memset(layers, 0, sizeof(layers));
++	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1: one per panel
++	for (int h = 0; h < 2; h++) {
++		const struct direct_buf *b = &b2[h];
++		struct mdp_input_layer *l = &layers[h];
++		l->pipe_ndx = pipes[h];
++		l->alpha = 0xff;
++		l->blend_op = BLEND_OP_OPAQUE;
++		l->color_space = MDP_CSC_ITU_R_709;
++		l->src_rect = (struct mdp_rect){0, 0, MDP_HALF, D->height};
++		l->dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, D->height};
++		l->buffer.width = b->stride_px;
++		l->buffer.height = D->height;
++		l->buffer.format = b->ubwc ? MDP_RGBA_8888_UBWC : (D->bgra ? MDP_BGRA_8888 : MDP_RGBA_8888);
++		l->buffer.planes[0].fd = b->fd;
++		l->buffer.planes[0].stride = b->stride_px * 4;
++		l->buffer.plane_count = 1;
++		l->buffer.fence = -1;
++	}
++	if (D->lost_now) {
++		layers_fill(layers, 2, MDP_LOST_COLOR);
++	}
++	struct mdp_layer_commit c;
++	memset(&c, 0, sizeof(c));
++	c.version = MDP_COMMIT_VERSION_1_0;
++	c.commit_v1.input_layers = layers;
++	c.commit_v1.input_layer_cnt = 2;
++	c.commit_v1.release_fence = -1;
++	c.commit_v1.retire_fence = -1;
++
++	// serialized with the panel power changes (they hold the vsync thread's mutex)
++	os_thread_helper_lock(&t->vsync_thread);
++	int64_t t0 = os_monotonic_get_ns();
++	bool ok = t->unblanked && t->worn && ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c) == 0;
++	int err = errno;
++	D->commit_ioctl_ns = os_monotonic_get_ns() - t0;
++	bool unblanked = t->unblanked;
++	os_thread_helper_unlock(&t->vsync_thread);
++	if (!ok) {
++		static unsigned errors;
++		if (unblanked && errors++ < 5) {
++			U_LOG_E("mdp: MSMFB_ATOMIC_COMMIT: %s (layer errors %d %d)", strerror(err), layers[0].error_code,
++			        layers[1].error_code);
++		}
++		return false;
++	}
++	// a free slot, else the oldest commit's fences are long due: drop them
++	int slot = -1;
++	for (int k = 0; k < DIRECT_COMMITS && slot < 0; k++) {
++		if (D->commits[k].release_fence < 0 && D->commits[k].retire_fence < 0) {
++			slot = k;
++		}
++	}
++	if (slot < 0) {
++		slot = 0;
++		for (int j = 1; j < DIRECT_COMMITS; j++) {
++			if (D->commits[j].serial < D->commits[slot].serial) {
++				slot = j;
++			}
++		}
++		direct_displayed(D, D->commits[slot].frame);
++		close_fd(&D->commits[slot].release_fence);
++		close_fd(&D->commits[slot].retire_fence);
++	}
++	D->commits[slot].release_fence = c.commit_v1.release_fence;
++	D->commits[slot].retire_fence = c.commit_v1.retire_fence;
++	D->commits[slot].image = idx;
++	D->commits[slot].out = out;
++	D->commits[slot].frame = frame;
++	D->commits[slot].serial = ++D->serial;
++	return true;
++}
++
++/*
++ *
++ * Re-projection: the latest frame of the layer, warped to the head pose of the display time.
++ *
++ * Per eye a grid over the output panel: each vertex's panel point goes through the lens model to a
++ * direction in the head frame of the display time, is rotated into the head frame the frame was
++ * rendered in (q_delta = conj(q_render) * q_display), and back through the inverse lens model to a
++ * point of the frame the layer's buffer holds (already lens-corrected by vrcompositor). The fragment
++ * shader takes one bilinear sample. The lens model is the one of drivers/quest1/quest1_hmd.c
++ * (hmd_compute_distortion, green channel), in the orientation Monado renders in: the panels show
++ * the framebuffer turned by 180 degrees, and the left eye (view 0) is the framebuffer's right half.
++ *
++ */
++
++#define Q1_PANEL_W_M 0.0594f
++#define Q1_PANEL_H_M 0.0660f
++#define Q1_METERS_PER_TAN_ANGLE 0.0389f
++#define Q1_LENS_TO_SCREEN_X 0.002986f
++// Meta's value: the lens centre 2.72 mm above the panel centre. It was mirrored here once, after driver_quest1's
++// QUEST1_DIRECT_FLIP bit 16; but the driver's tangents run downwards, so its bit 16 is Meta's geometry. The mirrored
++// lens centre (132 px off) made every re-projection shear (2026-11-03, measured against the driver's output).
++#define Q1_LENS_TO_SCREEN_Y -0.00272f
++
++static const float q1_k[11] = {1.0f,    1.0374f, 1.0810f, 1.1330f, 1.1970f, 1.2754f,
++                               1.3771f, 1.5133f, 1.7018f, 1.9732f, 2.3000f};
++
++//! Scale from screen radius^2 to tan-angle (Meta's CatmullRom10, as quest1_hmd.c).
++static float
++q1_catmull_rom10(float rsq)
++{
++	const float *K = q1_k;
++	float f = 10.0f * rsq;
++	int k = (int)floorf(f);
++	k = k < 0 ? 0 : (k > 10 ? 10 : k);
++	float t = f - (float)k;
++	float p0, m0, p1, m1;
++	if (k == 0) {
++		p0 = 1.0f;
++		m0 = K[1] - K[0];
++		p1 = K[1];
++		m1 = 0.5f * (K[2] - K[0]);
++	} else if (k < 9) {
++		p0 = K[k];
++		m0 = 0.5f * (K[k + 1] - K[k - 1]);
++		p1 = K[k + 1];
++		m1 = 0.5f * (K[k + 2] - K[k]);
++	} else if (k == 9) {
++		p0 = K[9];
++		m0 = 0.5f * (K[10] - K[8]);
++		p1 = K[10];
++		m1 = K[10] - K[9];
++	} else {
++		p0 = K[10];
++		m0 = K[10] - K[9];
++		p1 = p0 + m0;
++		m1 = m0;
++	}
++	float omt = 1.0f - t;
++	return (p0 * (1.0f + 2.0f * t) + m0 * t) * omt * omt + (p1 * (1.0f + 2.0f * omt) - m1 * omt) * t * t;
++}
+diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
+new file mode 100644
+index 0000000..0c579b4
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
+@@ -0,0 +1,591 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
++// brightness, the panels' factory calibration, the panels' power and the proximity sensor.
 +
 +/*
 + * Brightness and the panels' factory calibration.
@@ -1529,553 +2877,949 @@ index 0000000..a5d4410
 +		set_panels_locked(t, false);
 +	}
 +}
+diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
+new file mode 100644
+index 0000000..b7d4c66
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
+@@ -0,0 +1,484 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_spect.c: part of comp_window_mdp.c (included there, not built alone):
++// the Remote Play spectator's picture.
 +
 +/*
-+ *
-+ * Frames from vrcompositor's layer (see struct mdp_direct).
-+ *
++ * Remote Play spectator (docs/streaming.md). Remote Play streams Steam's X display :1 from the headset; on the Steam
++ * Frame that screen shows what the headset shows. While SPECT_TRIGGER exists (q1apps makes it during a Remote Play
++ * session), the left eye's render, cropped to 16:10 around the view's axis and scaled to SPECT_W x SPECT_H, goes to
++ * SPECT_FILE every second vsync (36 a second), as NV12 (BT.709 full range) for q1screencast, which hands it to
++ * Steam's PipeWire capture as is. Lens mode only (the layer's buffers are the undistorted eye renders). One compute
++ * pass (quest1_spect_spv.h) samples the eye render (crop and bilinear scale, as a blit would) and writes NV12, which
++ * a buffer copy moves into cached host memory (the blob allows no cached memory for storage buffers): no
++ * intermediate image, no conversion on the CPU, 1.4 MB read back instead of 3.7. It is a
++ * submission of its own after the warp's, never waited for on the vsync thread: a later tick sees its fence and hands
++ * the buffer to the "Quest1 spectator" thread, which copies it into the file. The file holds two frames after a
++ * header that says which one is complete. Nothing of this exists while nobody asks: the objects and the file go 5 s
++ * after the last request.
 + */
++#define SPECT_FILE "/dev/shm/quest1-spectator"
++#define SPECT_W 1280
++#define SPECT_H 720
++// every second vsync at 72 Hz (36 a second): checked once a vsync, 1/30 s took three of them (24 a second)
++#define SPECT_PERIOD_NS (U_TIME_1S_IN_NS / 45)
++#define SPECT_IDLE_NS (5 * (int64_t)U_TIME_1S_IN_NS)
++#define SPECT_MAGIC 0x32535051u // "QPS2" (NV12; "QPS1" was B,G,R,X)
++#define SPECT_HEADER 4096
++#define SPECT_FRAME_BYTES (SPECT_W * SPECT_H * 3 / 2)
 +
-+//! Call with D->lock held.
-+static void
-+direct_send(struct mdp_direct *D, const struct q1d_msg *m)
++//! SPECT_FILE's header; frame i (NV12: Y rows of `stride` bytes, then the U,V rows) at SPECT_HEADER + i * frame_bytes
++struct spect_header
 +{
-+	if (D->client_fd >= 0) {
-+		(void)send(D->client_fd, m, sizeof(*m), MSG_NOSIGNAL | MSG_DONTWAIT);
-+	}
-+}
++	uint32_t magic, width, height, stride, frame_bytes;
++	uint32_t index; //!< the complete frame
++	uint32_t seq;   //!< bumped (release) after each frame
++};
 +
-+//! Call with D->lock held.
-+static void
-+direct_displayed(struct mdp_direct *D, uint64_t frame)
++//! quest1_spect_spv.h's push constants: the crop's origin and the size of an output pixel, in source texture
++//! coordinates; the output's size; red and blue swapped in what the source's view returns
++struct spect_push
 +{
-+	if (frame == 0) {
-+		return;
-+	}
-+	struct q1d_msg m = {.type = Q1D_DISPLAYED, .frame = frame, .time_ns = os_monotonic_get_ns()};
-+	direct_send(D, &m);
-+}
++	float origin[2], scale[2];
++	uint32_t w, h, swap_rb;
++	uint32_t has_hud; //!< blend the head-locked overlays (binding 2)
++	float tan[4];     //!< the eye render's tangents: left, right, up, down
++	float rot[3][4];  //!< rows: the warp's rotation, from the head of the display time into the head of the render
++};
 +
-+//! Call with D->lock held: images the layer gave us that nothing shows or will show any more.
-+static void
-+direct_release_unused(struct mdp_direct *D)
-+{
-+	for (uint32_t i = 0; i < D->count; i++) {
-+		if (!D->held[i] || (int)i == D->latest || (int)i == D->pend) {
-+			continue;
-+		}
-+		bool used = false;
-+		for (int c = 0; c < DIRECT_COMMITS; c++) {
-+			used |= D->commits[c].release_fence >= 0 && D->commits[c].image == (int)i;
-+		}
-+		if (!used) {
-+			D->held[i] = false;
-+			struct q1d_msg m = {.type = Q1D_RELEASE, .index = i};
-+			direct_send(D, &m);
-+		}
-+	}
-+}
-+
-+//! Call with D->lock held. The panels no longer show (or are about to stop showing) what these commits did.
-+static void
-+direct_flush_commits(struct mdp_direct *D)
-+{
-+	for (int c = 0; c < DIRECT_COMMITS; c++) {
-+		if (D->commits[c].retire_fence >= 0) {
-+			direct_displayed(D, D->commits[c].frame);
-+		}
-+		close_fd(&D->commits[c].release_fence);
-+		close_fd(&D->commits[c].retire_fence);
-+		D->commits[c].image = -1;
-+		D->commits[c].out = -1;
-+		D->commits[c].frame = 0;
-+	}
-+}
-+
-+static void
-+warp_free(struct mdp_target *t);
-+static void
-+warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b);
-+
-+static void
-+spect_stop(struct mdp_target *t);
-+
-+//! Call with D->lock held.
-+static void
-+direct_reset(struct mdp_target *t)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	direct_flush_commits(D);
-+	warp_free(t);
-+	for (uint32_t i = 0; i < Q1D_MAX_IMAGES; i++) {
-+		for (int h = 0; h < 2; h++) {
-+			if (D->buf[i][h].ahb != NULL) {
-+				AHardwareBuffer_release(D->buf[i][h].ahb);
-+			}
-+			D->buf[i][h] = (struct direct_buf){0};
-+		}
-+		D->held[i] = false;
-+	}
-+	for (int k = 0; k < Q1D_HUD_SETS; k++) {
-+		for (int h = 0; h < 2; h++) {
-+			if (D->hud[k][h].ahb != NULL) {
-+				AHardwareBuffer_release(D->hud[k][h].ahb);
-+			}
-+			D->hud[k][h] = (struct direct_buf){0};
-+		}
-+	}
-+	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
-+		if (D->stream[k].ahb != NULL) {
-+			AHardwareBuffer_release(D->stream[k].ahb);
-+		}
-+		D->stream[k] = (struct direct_buf){0};
-+	}
-+	D->latest_frame.stream.buf = -1;
-+	D->pend_frame.stream.buf = -1;
-+	D->count = 0;
-+	D->latest = -1;
-+	D->pend = -1;
-+	D->fresh = false;
-+	D->o_valid = false;
-+}
-+
-+static void
-+direct_disconnect(struct mdp_target *t)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	pthread_mutex_lock(&D->lock);
-+	close_fd(&D->client_fd);
-+	direct_reset(t);
-+	D->left_ns = os_monotonic_get_ns();
-+	pthread_mutex_unlock(&D->lock);
-+	U_LOG_W("mdp: the layer of vrcompositor disconnected");
-+}
-+
-+//! Receiver thread: accepts the layer, imports its buffers, queues its frames.
 +static void *
-+direct_thread_func(void *ptr)
++spect_thread(void *arg)
 +{
-+	struct mdp_target *t = ptr;
-+	struct mdp_direct *D = &t->direct;
-+	pthread_setname_np(pthread_self(), "Quest1 direct");
-+	struct sched_param sp = {.sched_priority = MDP_DIRECT_RT_PRIO};
-+	int se = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-+	U_LOG_W("mdp: frame receiver thread: SCHED_FIFO %d %s", MDP_DIRECT_RT_PRIO, se ? strerror(se) : "ok");
-+	while (D->running) {
-+		struct pollfd p[2] = {{D->listen_fd, POLLIN, 0}, {D->client_fd, POLLIN, 0}};
-+		if (poll(p, 2, 200) <= 0) {
-+			continue;
++	struct direct_spect *S = arg;
++	struct sched_param sp = {0};
++	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
++	pthread_setname_np(pthread_self(), "Quest1 spectator");
++	for (;;) {
++		pthread_mutex_lock(&S->mtx);
++		while (!S->go) {
++			pthread_cond_wait(&S->cond, &S->mtx);
 +		}
-+		if (p[0].revents & POLLIN) {
-+			int fd = accept4(D->listen_fd, NULL, NULL, SOCK_CLOEXEC);
-+			if (fd >= 0) {
-+				if (D->client_fd >= 0) {
-+					direct_disconnect(t);
-+				}
-+				pthread_mutex_lock(&D->lock);
-+				D->client_fd = fd;
-+				pthread_mutex_unlock(&D->lock);
-+				U_LOG_W("mdp: the layer of vrcompositor connected");
-+			}
-+			continue;
++		S->go = false;
++		pthread_mutex_unlock(&S->mtx);
++		struct spect_header *hd = (struct spect_header *)S->shm;
++		uint32_t i = hd->seq == 0 ? 0 : hd->index ^ 1;
++		int64_t t0 = os_monotonic_get_ns();
++		if (S->noncoherent) {
++			VkMappedMemoryRange r = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
++			                         .memory = S->buf_mem,
++			                         .size = VK_WHOLE_SIZE};
++			S->invalidate(S->device, 1, &r);
 +		}
-+		if (D->client_fd < 0 || p[1].revents == 0) {
-+			continue;
++		memcpy(S->shm + SPECT_HEADER + (size_t)i * hd->frame_bytes, S->map, hd->frame_bytes);
++		static int64_t since, sum;
++		static uint32_t n;
++		int64_t t1 = os_monotonic_get_ns();
++		sum += t1 - t0;
++		n++;
++		if (t1 - since > 10 * (int64_t)U_TIME_1S_IN_NS) {
++			if (since != 0) {
++				U_LOG_W("mdp: spectator: %.1f frames/s, copy %.2f ms each", n * 1e9 / (double)(t1 - since),
++				        (double)sum / n / 1e6);
++			}
++			since = t1;
++			sum = 0;
++			n = 0;
 +		}
-+		struct q1d_msg m;
-+		ssize_t n = recv(D->client_fd, &m, sizeof(m), 0);
-+		if (n != (ssize_t)sizeof(m)) {
-+			direct_disconnect(t);
-+			continue;
-+		}
-+		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
-+			// the head-locked overlays' buffers, after the frames' ones (same size)
-+			AHardwareBuffer *ahb = NULL;
-+			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
-+				U_LOG_E("mdp: cannot receive a buffer from the layer");
-+				direct_disconnect(t);
-+				continue;
-+			}
-+			const mdp_native_handle *nh = t->get_native_handle(ahb);
-+			pthread_mutex_lock(&D->lock);
-+			struct direct_buf *b = &D->hud[m.index][m.half - 2];
-+			if (b->ahb != NULL) { // (only after a reconnect, which freed its import)
-+				AHardwareBuffer_release(b->ahb);
-+			}
-+			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc, .hud = true};
-+			pthread_mutex_unlock(&D->lock);
-+			U_LOG_W("mdp: head-locked overlays' buffer %u/%u from the layer", m.index, m.half - 2);
-+		} else if (m.type == Q1D_BUFFER && m.half == Q1D_STREAM_HALF && m.index < Q1D_STREAM_BUFS) {
-+			// a buffer for Steam Link VR's pictures (made by the layer as a stream starts, or again at another size);
-+			// width 0: none any more (the layer freed it: nothing composited for a while), no handle follows
-+			AHardwareBuffer *ahb = NULL;
-+			if (m.width == 0) {
-+				pthread_mutex_lock(&D->lock);
-+				struct direct_buf *b = &D->stream[m.index];
-+				if (t->has_init_vulkan) {
-+					warp_free_buf_vk(&t->base.c->base.vk, b);
-+				}
-+				if (b->ahb != NULL) {
-+					AHardwareBuffer_release(b->ahb);
-+				}
-+				*b = (struct direct_buf){0};
-+				pthread_mutex_unlock(&D->lock);
-+				U_LOG_W("mdp: stream buffer %u released by the layer", m.index);
-+				continue;
-+			}
-+			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
-+				U_LOG_E("mdp: cannot receive a buffer from the layer");
-+				direct_disconnect(t);
-+				continue;
-+			}
-+			const mdp_native_handle *nh = t->get_native_handle(ahb);
-+			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
-+			struct direct_buf *b = &D->stream[m.index];
-+			if (t->has_init_vulkan) {
-+				warp_free_buf_vk(&t->base.c->base.vk, b);
-+			}
-+			if (b->ahb != NULL) {
-+				AHardwareBuffer_release(b->ahb);
-+			}
-+			*b = (struct direct_buf){.ahb = ahb, .fd = nh->data[0], .stride_px = m.stride_px, .ubwc = m.ubwc,
-+			                         .w = m.width, .h = m.height};
-+			pthread_mutex_unlock(&D->lock);
-+			U_LOG_W("mdp: stream buffer %u (%ux%u) from the layer", m.index, m.width, m.height);
-+		} else if (m.type == Q1D_BUFFER && m.index < Q1D_MAX_IMAGES && m.half < 2) {
-+			AHardwareBuffer *ahb = NULL;
-+			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
-+				U_LOG_E("mdp: cannot receive a buffer from the layer");
-+				direct_disconnect(t);
-+				continue;
-+			}
-+			const mdp_native_handle *nh = t->get_native_handle(ahb);
-+			pthread_mutex_lock(&D->lock);
-+			struct direct_buf *b = &D->buf[m.index][m.half];
-+			if (b->ahb != NULL) {
-+				AHardwareBuffer_release(b->ahb);
-+			}
-+			b->ahb = ahb;
-+			b->fd = nh->data[0]; // gralloc private_handle_t: fd, fd_metadata, magic, flags, ...
-+			b->stride_px = m.stride_px;
-+			b->ubwc = m.ubwc;
-+			D->count = m.count < Q1D_MAX_IMAGES ? m.count : Q1D_MAX_IMAGES;
-+			D->in_w = m.width ? m.width : MDP_HALF;
-+			D->in_h = m.height;
-+			D->height = D->in_w == MDP_HALF ? m.height : MDP_H; // the warp's output: the panels
-+			D->bgra = m.bgra;
-+			pthread_mutex_unlock(&D->lock);
-+		} else if (m.type == Q1D_FRAME && m.index < D->count) {
-+			pthread_mutex_lock(&D->lock);
-+			D->held[m.index] = true;
-+			D->stats.received++;
-+			if (D->fresh && D->latest >= 0) {
-+				// not on the panels yet: shown at the next tick, before this one (see pend)
-+				if (D->pend >= 0 && D->last_tick_ns > 0) {
-+					D->stats.superseded++; // three in one period: the oldest is skipped (not counted panels off)
-+				}
-+				D->pend = D->latest;
-+				D->pend_frame = D->latest_frame;
-+			}
-+			if (D->last_tick_ns > 0) {
-+				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
-+				int b = ph < 0 ? 0 : (int)(ph / (2 * (int64_t)U_TIME_1MS_IN_NS));
-+				D->stats.phase[b < 7 ? b : 6]++;
-+			}
-+			D->latest = (int)m.index;
-+			D->latest_frame.frame = m.frame;
-+			D->latest_frame.time_ns = m.time_ns;
-+			D->latest_frame.pose_valid = m.pose_valid != 0;
-+			memcpy(D->latest_frame.q, m.pose, sizeof(m.pose));
-+			uint32_t hs = m.hud & 0xff;
-+			D->latest_frame.hud = hs > 0 && hs <= Q1D_HUD_SETS && (m.hud & 0x300) != 0 ? (int)hs - 1 : -1;
-+			D->latest_frame.hud_halves = (m.hud >> 8) & 3;
-+			memcpy(D->latest_frame.hud_rect, m.hud_rect, sizeof(m.hud_rect));
-+			D->latest_frame.stream = m.stream;
-+			if (m.stream.buf >= Q1D_STREAM_BUFS) {
-+				D->latest_frame.stream.buf = -1;
-+			}
-+			D->stats.composed += m.stream.buf >= 0 && m.stream.buf < Q1D_STREAM_BUFS;
-+			D->stats.hud += D->latest_frame.hud >= 0;
-+			D->fresh = true;
-+			direct_release_unused(D);
-+			pthread_mutex_unlock(&D->lock);
-+		}
++		__atomic_store_n(&hd->index, i, __ATOMIC_RELAXED);
++		__atomic_add_fetch(&hd->seq, 1, __ATOMIC_RELEASE);
++		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE);
 +	}
 +	return NULL;
 +}
 +
++//! Call with D->lock held, no copy in flight (!submitted, !busy).
 +static void
-+direct_init(struct mdp_target *t, void *nw)
++spect_free(struct mdp_target *t)
++{
++	struct direct_spect *S = &t->direct.spect;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	if (S->map != NULL) {
++		vk->vkUnmapMemory(vk->device, S->buf_mem);
++	}
++	if (S->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, S->fence, NULL);
++	if (S->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, S->cpool, NULL);
++	if (S->buf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->buf, NULL);
++	if (S->gbuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->gbuf, NULL);
++	if (S->gbuf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->gbuf_mem, NULL);
++	if (S->buf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->buf_mem, NULL);
++	if (S->pipeline != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, S->pipeline, NULL);
++	if (S->playout != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, S->playout, NULL);
++	if (S->dpool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(vk->device, S->dpool, NULL);
++	if (S->dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, S->dsl, NULL);
++	if (S->sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, S->sampler, NULL);
++	if (S->shm != NULL) {
++		munmap(S->shm, S->shm_size);
++		unlink(SPECT_FILE);
++	}
++	if (S->fd >= 0 && S->ready) {
++		close(S->fd);
++	}
++	S->ready = false;
++	S->pipeline = VK_NULL_HANDLE;
++	S->playout = VK_NULL_HANDLE;
++	S->dpool = VK_NULL_HANDLE;
++	S->set = VK_NULL_HANDLE;
++	S->dsl = VK_NULL_HANDLE;
++	S->sampler = VK_NULL_HANDLE;
++	S->buf_mem = VK_NULL_HANDLE;
++	S->buf = S->gbuf = VK_NULL_HANDLE;
++	S->gbuf_mem = VK_NULL_HANDLE;
++	S->map = S->shm = NULL;
++	S->cpool = VK_NULL_HANDLE;
++	S->cmd = VK_NULL_HANDLE;
++	S->fence = VK_NULL_HANDLE;
++	S->fd = -1;
++	U_LOG_W("mdp: spectator: stopped");
++}
++
++//! Call with D->lock held: the copy's objects, the shared file and the thread. False (once) on failure.
++static bool
++spect_init(struct mdp_target *t, const struct direct_buf *src)
 +{
 +	struct mdp_direct *D = &t->direct;
-+	D->client_fd = -1;
-+	D->listen_fd = -1;
-+	D->latest = -1;
-+	D->pend = -1;
-+	D->latest_frame.stream.buf = -1;
-+	D->pend_frame.stream.buf = -1;
-+	// priority inheritance: the real-time vsync thread must not wait behind a preempted normal thread
-+	pthread_mutexattr_t ma;
-+	pthread_mutexattr_init(&ma);
-+	pthread_mutexattr_setprotocol(&ma, PTHREAD_PRIO_INHERIT);
-+	pthread_mutex_init(&D->lock, &ma);
-+	pthread_mutexattr_destroy(&ma);
-+	for (int c = 0; c < DIRECT_COMMITS; c++) {
-+		D->commits[c].release_fence = D->commits[c].retire_fence = -1;
-+		D->commits[c].image = -1;
-+		D->commits[c].out = -1;
++	struct direct_spect *S = &D->spect;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	if (S->ready) {
++		return true;
 +	}
-+	*(void **)&D->recv_handle = android_dlsym(nw, "AHardwareBuffer_recvHandleFromUnixSocket");
-+	if (D->recv_handle == NULL) {
-+		U_LOG_W("mdp: no AHardwareBuffer_recvHandleFromUnixSocket: no frames from the layer of vrcompositor");
-+		return;
-+	}
-+	D->listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-+	struct sockaddr_un a = {AF_UNIX, Q1D_SOCKET};
-+	unlink(Q1D_SOCKET);
-+	if (D->listen_fd < 0 || bind(D->listen_fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(D->listen_fd, 1) != 0) {
-+		U_LOG_W("mdp: cannot listen on %s: %s", Q1D_SOCKET, strerror(errno));
-+		close_fd(&D->listen_fd);
-+		return;
-+	}
-+	chmod(Q1D_SOCKET, 0777); // vrcompositor runs as another user
-+	D->running = true;
-+	D->thread_running = pthread_create(&D->thread, NULL, direct_thread_func, t) == 0;
-+	U_LOG_W("mdp: listening for the frames of vrcompositor on %s", Q1D_SOCKET);
-+}
-+
-+static void
-+direct_destroy(struct mdp_target *t)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	D->running = false;
-+	if (D->thread_running) {
-+		pthread_join(D->thread, NULL);
-+	}
-+	pthread_mutex_lock(&D->lock);
-+	close_fd(&D->client_fd);
-+	direct_reset(t);
-+	pthread_mutex_unlock(&D->lock);
-+	if (D->listen_fd >= 0) {
-+		close_fd(&D->listen_fd);
-+		unlink(Q1D_SOCKET);
-+	}
-+}
-+
-+/*
-+ * Tracking lost. When Meta's tracking stops (trackingservice frozen or gone), drivers/quest1 holds the head pose
-+ * still and no longer marks it tracked (meta_thread: no new head sample for Q1_META_STALE_MS). Before, libossdk kept
-+ * predicting its last sample to the time asked, with its velocity, and the view spun round and round (user,
-+ * 2026-11-20). The panels show a plain dark blue then, as Meta's system does, instead of a world that cannot follow
-+ * the head: the display controller fills both pipes with a colour (no buffer, no GPU work). Steam's dark blue, as the
-+ * spectator view shows while the headset is off (q1apps SPECT_IDLE_RGB; 0x0a1a40 until 2026-11-30: "not the same blue") */
-+#define MDP_LOST_COLOR 0xff1b2838u // ARGB
-+
-+static bool
-+head_lost(struct mdp_target *t)
-+{
-+	struct xrt_device *xdev = t->base.c->xdev;
-+	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
-+	return xdev != NULL &&
-+	       xrt_device_get_tracked_pose(xdev, XRT_INPUT_GENERIC_HEAD_POSE, os_monotonic_get_ns(), &rel) == XRT_SUCCESS &&
-+	       !(rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT);
-+}
-+
-+//! The layers of a commit, turned into a plain colour (MDP_LOST_COLOR, black) over the same rectangles of the panels.
-+static void
-+layers_fill(struct mdp_input_layer *layers, int n, uint32_t argb)
-+{
-+	for (int h = 0; h < n; h++) {
-+		struct mdp_input_layer *l = &layers[h];
-+		l->flags = MDP_LAYER_SOLID_FILL;
-+		l->bg_color = argb;
-+		l->src_rect = (struct mdp_rect){0, 0, l->dst_rect.w, l->dst_rect.h}; // (no scaling on a solid fill)
-+		l->buffer.width = l->dst_rect.w;
-+		l->buffer.height = l->dst_rect.h;
-+		l->buffer.format = MDP_RGBA_8888;
-+		l->buffer.planes[0].fd = -1;
-+		l->buffer.planes[0].stride = 0;
-+		l->buffer.plane_count = 0;
-+	}
-+}
-+
-+//! Black on both panels (a plain fill, no buffer), for the panels kept powered while not worn (MDP_DARK_HOLD_NS).
-+//! Call with vsync_thread's mutex held (serialized with the frames' commits and the panels' power changes).
-+static bool
-+commit_black_locked(struct mdp_target *t)
-+{
-+	struct mdp_input_layer layers[2];
-+	memset(layers, 0, sizeof(layers));
-+	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1: one per panel, as the frames
-+	for (int h = 0; h < 2; h++) {
-+		layers[h].pipe_ndx = pipes[h];
-+		layers[h].alpha = 0xff;
-+		layers[h].blend_op = BLEND_OP_OPAQUE;
-+		layers[h].color_space = MDP_CSC_ITU_R_709;
-+		layers[h].dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
-+		layers[h].buffer.fence = -1;
-+	}
-+	layers_fill(layers, 2, 0xff000000u);
-+	struct mdp_layer_commit c;
-+	memset(&c, 0, sizeof(c));
-+	c.version = MDP_COMMIT_VERSION_1_0;
-+	c.commit_v1.input_layers = layers;
-+	c.commit_v1.input_layer_cnt = 2;
-+	c.commit_v1.release_fence = -1;
-+	c.commit_v1.retire_fence = -1;
-+	if (ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c) != 0) {
-+		U_LOG_W("mdp: black commit: %s (layer errors %d %d): panels powered down instead", strerror(errno),
-+		        layers[0].error_code, layers[1].error_code);
++	if (S->failed) {
 +		return false;
 +	}
-+	close_fd(&c.commit_v1.release_fence);
-+	close_fd(&c.commit_v1.retire_fence);
++	S->failed = true;
++	S->fd = -1;
++	(void)src;
++	// the compute pass: the eye render (sampled, linear filter) in, the NV12 buffer out
++	VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
++	                           .magFilter = VK_FILTER_LINEAR,
++	                           .minFilter = VK_FILTER_LINEAR,
++	                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
++	                           .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++	                           .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++	                           .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
++	VkDescriptorSetLayoutBinding dslb[3] = {
++	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
++	    {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
++	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
++	};
++	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
++	                                         .bindingCount = 3,
++	                                         .pBindings = dslb};
++	VkDescriptorPoolSize dps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
++	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
++	                                   .maxSets = 1,
++	                                   .poolSizeCount = 2,
++	                                   .pPoolSizes = dps};
++	VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(struct spect_push)};
++	if (vk->vkCreateSampler(vk->device, &sci, NULL, &S->sampler) != VK_SUCCESS ||
++	    vk->vkCreateDescriptorSetLayout(vk->device, &dslci, NULL, &S->dsl) != VK_SUCCESS ||
++	    vk->vkCreateDescriptorPool(vk->device, &dpci, NULL, &S->dpool) != VK_SUCCESS) {
++		goto fail;
++	}
++	VkDescriptorSetAllocateInfo dsai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
++	                                    .descriptorPool = S->dpool,
++	                                    .descriptorSetCount = 1,
++	                                    .pSetLayouts = &S->dsl};
++	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
++	                                   .setLayoutCount = 1,
++	                                   .pSetLayouts = &S->dsl,
++	                                   .pushConstantRangeCount = 1,
++	                                   .pPushConstantRanges = &pcr};
++	VkShaderModuleCreateInfo smci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
++	                                 .codeSize = sizeof(q1_spect_nv12_comp_spv),
++	                                 .pCode = q1_spect_nv12_comp_spv};
++	VkShaderModule sm = VK_NULL_HANDLE;
++	if (vk->vkAllocateDescriptorSets(vk->device, &dsai, &S->set) != VK_SUCCESS ||
++	    vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &S->playout) != VK_SUCCESS ||
++	    vk->vkCreateShaderModule(vk->device, &smci, NULL, &sm) != VK_SUCCESS) {
++		goto fail;
++	}
++	VkComputePipelineCreateInfo cppci = {
++	    .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
++	    .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++	              .stage = VK_SHADER_STAGE_COMPUTE_BIT,
++	              .module = sm,
++	              .pName = "main"},
++	    .layout = S->playout,
++	};
++	VkResult pr = vk->vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cppci, NULL, &S->pipeline);
++	vk->vkDestroyShaderModule(vk->device, sm, NULL);
++	if (pr != VK_SUCCESS) {
++		goto fail;
++	}
++	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++	                          .size = SPECT_FRAME_BYTES,
++	                          .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
++	                          .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
++	VkMemoryRequirements mr;
++	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->gbuf) != VK_SUCCESS) {
++		goto fail;
++	}
++	vk->vkGetBufferMemoryRequirements(vk->device, S->gbuf, &mr);
++	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++	                            .allocationSize = mr.size,
++	                            .memoryTypeIndex =
++	                                warp_memory_type(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
++	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->gbuf_mem) != VK_SUCCESS ||
++	    vk->vkBindBufferMemory(vk->device, S->gbuf, S->gbuf_mem, 0) != VK_SUCCESS) {
++		goto fail;
++	}
++	bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
++	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->buf) != VK_SUCCESS) {
++		goto fail;
++	}
++	vk->vkGetBufferMemoryRequirements(vk->device, S->buf, &mr);
++	// the thread reads it: cached memory if there is (uncached reads are several times slower). The Adreno 540
++	// blob's HOST_CACHED|HOST_COHERENT type is write-combined in fact (CPU reads ~220 MB/s, 28 ms a frame here); its
++	// cached non-coherent one reads at ~4 GB/s (docs/performance.md), so that one first, invalidated before each read.
++	mai.allocationSize = mr.size;
++	mai.memoryTypeIndex = UINT32_MAX;
++	S->device = vk->device;
++	S->invalidate = (PFN_vkInvalidateMappedMemoryRanges)vk->vkGetDeviceProcAddr(vk->device,
++	                                                                           "vkInvalidateMappedMemoryRanges");
++	for (uint32_t i = 0; S->invalidate != NULL && i < vk->device_memory_props.memoryTypeCount; i++) {
++		VkMemoryPropertyFlags f = vk->device_memory_props.memoryTypes[i].propertyFlags;
++		if ((mr.memoryTypeBits & (1u << i)) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
++		    (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
++			mai.memoryTypeIndex = i;
++			S->noncoherent = true;
++			break;
++		}
++	}
++	if (mai.memoryTypeIndex == UINT32_MAX) {
++		S->noncoherent = false;
++		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
++		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++		                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++		                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
++	}
++	if (mai.memoryTypeIndex == UINT32_MAX) {
++		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
++		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
++	}
++	void *map = NULL;
++	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->buf_mem) != VK_SUCCESS ||
++	    vk->vkBindBufferMemory(vk->device, S->buf, S->buf_mem, 0) != VK_SUCCESS ||
++	    vk->vkMapMemory(vk->device, S->buf_mem, 0, VK_WHOLE_SIZE, 0, &map) != VK_SUCCESS) {
++		goto fail;
++	}
++	S->map = map;
++	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
++	                                .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
++	                                .queueFamilyIndex = vk->main_queue->family_index};
++	VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
++	if (vk->vkCreateCommandPool(vk->device, &cpci, NULL, &S->cpool) != VK_SUCCESS ||
++	    vk->vkCreateFence(vk->device, &fci, NULL, &S->fence) != VK_SUCCESS) {
++		goto fail;
++	}
++	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
++	                                    .commandPool = S->cpool,
++	                                    .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
++	                                    .commandBufferCount = 1};
++	if (vk->vkAllocateCommandBuffers(vk->device, &cbai, &S->cmd) != VK_SUCCESS) {
++		goto fail;
++	}
++	uint32_t frame_bytes = SPECT_FRAME_BYTES;
++	S->shm_size = SPECT_HEADER + 2 * (size_t)frame_bytes;
++	S->fd = open(SPECT_FILE, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++	if (S->fd < 0 || fchmod(S->fd, 0644) != 0 || ftruncate(S->fd, (off_t)S->shm_size) != 0) {
++		goto fail;
++	}
++	S->shm = mmap(NULL, S->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, S->fd, 0);
++	if (S->shm == MAP_FAILED) {
++		S->shm = NULL;
++		goto fail;
++	}
++	struct spect_header *hd = (struct spect_header *)S->shm;
++	*hd = (struct spect_header){SPECT_MAGIC, SPECT_W, SPECT_H, SPECT_W, frame_bytes, 0, 0};
++	if (!S->thread_running) {
++		pthread_mutex_init(&S->mtx, NULL);
++		pthread_cond_init(&S->cond, NULL);
++		pthread_t th;
++		if (pthread_create(&th, NULL, spect_thread, S) != 0) {
++			goto fail;
++		}
++		pthread_detach(th);
++		S->thread_running = true;
++	}
++	S->failed = false;
++	S->ready = true;
++	U_LOG_W("mdp: spectator: %ux%u NV12 frames of the left eye to %s (%s host memory)", SPECT_W, SPECT_H, SPECT_FILE,
++	        S->noncoherent ? "cached" : "coherent");
 +	return true;
++fail:
++	U_LOG_E("mdp: spectator: setup failed");
++	S->ready = true; // spect_free frees what was made
++	spect_free(t);
++	S->failed = true;
++	return false;
 +}
 +
-+//! Call with D->lock held: show the two half buffers b (image `idx` of the layer, or output set `out`) on the
-+//! panels, true when committed. `frame`: the layer's frame to report as displayed, 0 none.
-+static bool
-+direct_commit(struct mdp_target *t, const struct direct_buf *b2, int idx, int out, uint64_t frame)
++/*!
++ * Vsync thread, D->lock held, after a warp's commit: the spectator's copy (see above). Its cost on this thread: a
++ * fence status, and every 33 ms the recording and submission of one command buffer.
++ */
++static void
++spect_tick(struct mdp_target *t)
 +{
 +	struct mdp_direct *D = &t->direct;
-+	if (b2[0].ahb == NULL || b2[1].ahb == NULL) {
-+		return false;
++	struct direct_spect *S = &D->spect;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	int64_t now = os_monotonic_get_ns();
++	if (S->submitted && vk->vkGetFenceStatus(vk->device, S->fence) == VK_SUCCESS) {
++		vk->vkResetFences(vk->device, 1, &S->fence);
++		S->submitted = false;
++		pthread_mutex_lock(&S->mtx);
++		S->go = true;
++		pthread_cond_signal(&S->cond);
++		pthread_mutex_unlock(&S->mtx);
 +	}
-+	struct mdp_input_layer layers[2];
-+	memset(layers, 0, sizeof(layers));
-+	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1: one per panel
-+	for (int h = 0; h < 2; h++) {
-+		const struct direct_buf *b = &b2[h];
-+		struct mdp_input_layer *l = &layers[h];
-+		l->pipe_ndx = pipes[h];
-+		l->alpha = 0xff;
-+		l->blend_op = BLEND_OP_OPAQUE;
-+		l->color_space = MDP_CSC_ITU_R_709;
-+		l->src_rect = (struct mdp_rect){0, 0, MDP_HALF, D->height};
-+		l->dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, D->height};
-+		l->buffer.width = b->stride_px;
-+		l->buffer.height = D->height;
-+		l->buffer.format = b->ubwc ? MDP_RGBA_8888_UBWC : (D->bgra ? MDP_BGRA_8888 : MDP_RGBA_8888);
-+		l->buffer.planes[0].fd = b->fd;
-+		l->buffer.planes[0].stride = b->stride_px * 4;
-+		l->buffer.plane_count = 1;
-+		l->buffer.fence = -1;
++	bool want = __atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && D->lens && D->latest >= 0;
++	bool busy = __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE);
++	if (!want) {
++		if (S->ready && !S->submitted && !busy && now - S->want_ns > SPECT_IDLE_NS) {
++			spect_free(t);
++		}
++		return;
 +	}
-+	if (D->lost_now) {
-+		layers_fill(layers, 2, MDP_LOST_COLOR);
++	S->want_ns = now;
++	if (S->submitted || busy || now - S->last_ns < SPECT_PERIOD_NS) {
++		return;
 +	}
-+	struct mdp_layer_commit c;
-+	memset(&c, 0, sizeof(c));
-+	c.version = MDP_COMMIT_VERSION_1_0;
-+	c.commit_v1.input_layers = layers;
-+	c.commit_v1.input_layer_cnt = 2;
-+	c.commit_v1.release_fence = -1;
-+	c.commit_v1.retire_fence = -1;
++	const struct direct_buf *src = &D->buf[D->latest][1]; // half 1: the left eye's view
++	if (src->image == VK_NULL_HANDLE || src->view == VK_NULL_HANDLE || !spect_init(t, src)) {
++		return;
++	}
++	S->last_ns = now;
 +
-+	// serialized with the panel power changes (they hold the vsync thread's mutex)
-+	os_thread_helper_lock(&t->vsync_thread);
-+	int64_t t0 = os_monotonic_get_ns();
-+	bool ok = t->unblanked && t->worn && ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c) == 0;
-+	int err = errno;
-+	D->commit_ioctl_ns = os_monotonic_get_ns() - t0;
-+	bool unblanked = t->unblanked;
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	if (!ok) {
-+		static unsigned errors;
-+		if (unblanked && errors++ < 5) {
-+			U_LOG_E("mdp: MSMFB_ATOMIC_COMMIT: %s (layer errors %d %d)", strerror(err), layers[0].error_code,
-+			        layers[1].error_code);
-+		}
-+		return false;
++	// a 16:10 crop around the view's axis (its tangents: half 1 is view 0), as wide as the render allows
++	float ax = -D->tan_l[1] / (D->tan_r[1] - D->tan_l[1]);
++	float ay = D->tan_u[1] / (D->tan_u[1] - D->tan_d[1]);
++	int32_t cw = (int32_t)D->in_w, ch = (int32_t)((int64_t)D->in_w * SPECT_H / SPECT_W);
++	if (ch > (int32_t)D->in_h) {
++		ch = (int32_t)D->in_h;
++		cw = (int32_t)((int64_t)ch * SPECT_W / SPECT_H);
 +	}
-+	// a free slot, else the oldest commit's fences are long due: drop them
-+	int slot = -1;
-+	for (int k = 0; k < DIRECT_COMMITS && slot < 0; k++) {
-+		if (D->commits[k].release_fence < 0 && D->commits[k].retire_fence < 0) {
-+			slot = k;
++	int32_t cx = (int32_t)(ax * (float)D->in_w) - cw / 2, cy = (int32_t)(ay * (float)D->in_h) - ch / 2;
++	cx = cx < 0 ? 0 : cx + cw > (int32_t)D->in_w ? (int32_t)D->in_w - cw : cx;
++	cy = cy < 0 ? 0 : cy + ch > (int32_t)D->in_h ? (int32_t)D->in_h - ch : cy;
++
++	vk->vkResetCommandPool(vk->device, S->cpool, 0);
++	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++	                               .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
++	VkCommandBuffer cmd = S->cmd;
++	// the source as the warp left it (SHADER_READ_ONLY_OPTIMAL, read by shaders): sampled the same way, no barrier.
++	// The set is free: the last pass using it has finished (!submitted).
++	VkDescriptorImageInfo dii = {S->sampler, src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
++	VkDescriptorBufferInfo dbi = {S->gbuf, 0, VK_WHOLE_SIZE};
++	// the frame's head-locked overlays, if the warp drew some for this half (its buffer is imported and readable)
++	const struct direct_buf *hud = D->latest_frame.hud >= 0 && (D->latest_frame.hud_halves & 2) ? &D->hud[D->latest_frame.hud][1] : NULL;
++	if (hud != NULL && hud->view == VK_NULL_HANDLE) {
++		hud = NULL;
++	}
++	VkDescriptorImageInfo hii = {S->sampler, hud != NULL ? hud->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
++	VkWriteDescriptorSet wds[3] = {
++	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
++	     .dstSet = S->set,
++	     .dstBinding = 0,
++	     .descriptorCount = 1,
++	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
++	     .pImageInfo = &dii},
++	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
++	     .dstSet = S->set,
++	     .dstBinding = 1,
++	     .descriptorCount = 1,
++	     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
++	     .pBufferInfo = &dbi},
++	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
++	     .dstSet = S->set,
++	     .dstBinding = 2,
++	     .descriptorCount = 1,
++	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
++	     .pImageInfo = &hii},
++	};
++	vk->vkUpdateDescriptorSets(vk->device, 3, wds, 0, NULL);
++	// The view returns red and blue swapped for linear BGRA inputs unless it swizzles them back (warp_import_usage:
++	// only when the outputs are UBWC); UBWC inputs are RGBA (bgra 0).
++	struct spect_push pc = {
++	    .origin = {(float)cx / (float)D->in_w, (float)cy / (float)D->in_h},
++	    .scale = {(float)cw / (float)D->in_w / SPECT_W, (float)ch / (float)D->in_h / SPECT_H},
++	    .w = SPECT_W,
++	    .h = SPECT_H,
++	    .swap_rb = D->bgra && !D->out[0][0].ubwc,
++	    .has_hud = hud != NULL,
++	    .tan = {D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]},
++	};
++	// the warp's rotation as a matrix (quat_rotate's): the spectator sees the frame where the panels show it, not with
++	// its prediction error
++	const float *q = D->spect_delta;
++	float x = q[0], y = q[1], z = q[2], w = q[3];
++	const float rot[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
++	                         {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
++	                         {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
++	for (int i = 0; i < 3; i++) {
++		for (int j = 0; j < 3; j++) {
++			pc.rot[i][j] = rot[i][j];
 +		}
 +	}
-+	if (slot < 0) {
-+		slot = 0;
-+		for (int j = 1; j < DIRECT_COMMITS; j++) {
-+			if (D->commits[j].serial < D->commits[slot].serial) {
-+				slot = j;
++	vk->vkBeginCommandBuffer(cmd, &bi);
++	vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S->pipeline);
++	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S->playout, 0, 1, &S->set, 0, NULL);
++	vk->vkCmdPushConstants(cmd, S->playout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
++	// 8x8 invocations of 4x2 pixels each
++	vk->vkCmdDispatch(cmd, (SPECT_W / 4 + 7) / 8, (SPECT_H / 2 + 7) / 8, 1);
++	// then to the cached host buffer, for the thread
++	VkBufferMemoryBarrier bb = {
++	    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
++	    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
++	    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++	    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++	    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++	    .buffer = S->gbuf,
++	    .size = VK_WHOLE_SIZE,
++	};
++	vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1,
++	                         &bb, 0, NULL);
++	VkBufferCopy bc = {0, 0, SPECT_FRAME_BYTES};
++	vk->vkCmdCopyBuffer(cmd, S->gbuf, S->buf, 1, &bc);
++	bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++	bb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
++	bb.buffer = S->buf;
++	vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &bb, 0,
++	                         NULL);
++	vk->vkEndCommandBuffer(cmd);
++	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
++	vk_queue_lock(vk->main_queue);
++	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, S->fence);
++	vk_queue_unlock(vk->main_queue);
++	if (r != VK_SUCCESS) {
++		U_LOG_E("mdp: spectator: vkQueueSubmit: %d", r);
++		return;
++	}
++	S->submitted = true;
++	__atomic_store_n(&S->busy, 1, __ATOMIC_RELEASE);
++}
++
++//! Call with D->lock held, before the warp's objects go: the spectator's, once no copy is in flight.
++static void
++spect_stop(struct mdp_target *t)
++{
++	struct direct_spect *S = &t->direct.spect;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	if (!S->ready) {
++		return;
++	}
++	if (S->submitted) {
++		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, 100 * U_TIME_1MS_IN_NS);
++		S->submitted = false;
++		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE); // never handed to the thread
++	}
++	for (int i = 0; i < 100 && __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE); i++) {
++		os_nanosleep(U_TIME_1MS_IN_NS); // the thread is copying it out
++	}
++	spect_free(t);
++}
+diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
+new file mode 100644
+index 0000000..a061b35
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
+@@ -0,0 +1,437 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
++// the vsync thread's fences and its per-vsync work for direct frames.
++
++/*!
++ * Vsync thread, before it waits: file descriptors of the commits to watch: the retire fence signals
++ * when the commit is on the panels (frame displayed), the release fence when it was replaced
++ * (image free). Returns how many were put in p.
++ */
++static int
++direct_collect_fences(struct mdp_target *t, struct pollfd *p, int max)
++{
++	struct mdp_direct *D = &t->direct;
++	int n = 0;
++	pthread_mutex_lock(&D->lock);
++	for (int c = 0; c < DIRECT_COMMITS && n + 2 <= max; c++) {
++		if (D->commits[c].retire_fence >= 0) {
++			p[n++] = (struct pollfd){D->commits[c].retire_fence, POLLIN, 0};
++		}
++		if (D->commits[c].release_fence >= 0) {
++			p[n++] = (struct pollfd){D->commits[c].release_fence, POLLIN, 0};
++		}
++	}
++	pthread_mutex_unlock(&D->lock);
++	return n;
++}
++
++//! After the wait: handle the signaled fences of direct_collect_fences.
++static void
++direct_handle_fences(struct mdp_target *t, const struct pollfd *p, int n)
++{
++	struct mdp_direct *D = &t->direct;
++	pthread_mutex_lock(&D->lock);
++	for (int k = 0; k < n; k++) {
++		if (p[k].revents == 0) {
++			continue;
++		}
++		for (int c = 0; c < DIRECT_COMMITS; c++) {
++			if (D->commits[c].retire_fence == p[k].fd) {
++				direct_displayed(D, D->commits[c].frame);
++				close_fd(&D->commits[c].retire_fence);
++			} else if (D->commits[c].release_fence == p[k].fd) {
++				close_fd(&D->commits[c].release_fence);
++				D->commits[c].image = -1;
++				D->commits[c].out = -1;
 +			}
 +		}
-+		direct_displayed(D, D->commits[slot].frame);
-+		close_fd(&D->commits[slot].release_fence);
-+		close_fd(&D->commits[slot].retire_fence);
 +	}
-+	D->commits[slot].release_fence = c.commit_v1.release_fence;
-+	D->commits[slot].retire_fence = c.commit_v1.retire_fence;
-+	D->commits[slot].image = idx;
-+	D->commits[slot].out = out;
-+	D->commits[slot].frame = frame;
-+	D->commits[slot].serial = ++D->serial;
-+	return true;
++	direct_release_unused(D);
++	pthread_mutex_unlock(&D->lock);
 +}
 +
-+/*
-+ *
-+ * Re-projection: the latest frame of the layer, warped to the head pose of the display time.
-+ *
-+ * Per eye a grid over the output panel: each vertex's panel point goes through the lens model to a
-+ * direction in the head frame of the display time, is rotated into the head frame the frame was
-+ * rendered in (q_delta = conj(q_render) * q_display), and back through the inverse lens model to a
-+ * point of the frame the layer's buffer holds (already lens-corrected by vrcompositor). The fragment
-+ * shader takes one bilinear sample. The lens model is the one of drivers/quest1/quest1_hmd.c
-+ * (hmd_compute_distortion, green channel), in the orientation Monado renders in: the panels show
-+ * the framebuffer turned by 180 degrees, and the left eye (view 0) is the framebuffer's right half.
-+ *
-+ */
-+
-+#define Q1_PANEL_W_M 0.0594f
-+#define Q1_PANEL_H_M 0.0660f
-+#define Q1_METERS_PER_TAN_ANGLE 0.0389f
-+#define Q1_LENS_TO_SCREEN_X 0.002986f
-+// Meta's value: the lens centre 2.72 mm above the panel centre. It was mirrored here once, after driver_quest1's
-+// QUEST1_DIRECT_FLIP bit 16; but the driver's tangents run downwards, so its bit 16 is Meta's geometry. The mirrored
-+// lens centre (132 px off) made every re-projection shear (2026-11-03, measured against the driver's output).
-+#define Q1_LENS_TO_SCREEN_Y -0.00272f
-+
-+static const float q1_k[11] = {1.0f,    1.0374f, 1.0810f, 1.1330f, 1.1970f, 1.2754f,
-+                               1.3771f, 1.5133f, 1.7018f, 1.9732f, 2.3000f};
-+
-+//! Scale from screen radius^2 to tan-angle (Meta's CatmullRom10, as quest1_hmd.c).
-+static float
-+q1_catmull_rom10(float rsq)
++//! The frame a commit reports as displayed when it retires (0 none). Only the "retire" ack mode uses the retire
++//! fence; the others report the frame themselves (`direct_ack_early`: at the commit, or at the next vsync, which
++//! is when the commit is latched). Reusing a buffer never depends on this ack: the layer gets a buffer back
++//! with Q1D_RELEASE, sent when the commit's release fence has signaled (direct_release_unused).
++static uint64_t
++direct_ack_frame(struct mdp_direct *D)
 +{
-+	const float *K = q1_k;
-+	float f = 10.0f * rsq;
-+	int k = (int)floorf(f);
-+	k = k < 0 ? 0 : (k > 10 ? 10 : k);
-+	float t = f - (float)k;
-+	float p0, m0, p1, m1;
-+	if (k == 0) {
-+		p0 = 1.0f;
-+		m0 = K[1] - K[0];
-+		p1 = K[1];
-+		m1 = 0.5f * (K[2] - K[0]);
-+	} else if (k < 9) {
-+		p0 = K[k];
-+		m0 = 0.5f * (K[k + 1] - K[k - 1]);
-+		p1 = K[k + 1];
-+		m1 = 0.5f * (K[k + 2] - K[k]);
-+	} else if (k == 9) {
-+		p0 = K[9];
-+		m0 = 0.5f * (K[10] - K[8]);
-+		p1 = K[10];
-+		m1 = K[10] - K[9];
-+	} else {
-+		p0 = K[10];
-+		m0 = K[10] - K[9];
-+		p1 = p0 + m0;
-+		m1 = m0;
-+	}
-+	float omt = 1.0f - t;
-+	return (p0 * (1.0f + 2.0f * t) + m0 * t) * omt * omt + (p1 * (1.0f + 2.0f * omt) - m1 * omt) * t * t;
++	return D->fresh && D->knobs.ack_mode == 0 ? D->latest_frame.frame : 0;
 +}
++
++static void
++direct_ack_early(struct mdp_direct *D)
++{
++	if (!D->fresh || D->knobs.ack_mode == 0) {
++		return;
++	}
++	if (D->knobs.ack_mode == 1) {
++		direct_displayed(D, D->latest_frame.frame);
++	} else {
++		if (D->ack_pending != 0) {
++			direct_displayed(D, D->ack_pending); // a newer frame replaced it before its vsync
++		}
++		D->ack_pending = D->latest_frame.frame;
++	}
++}
++
++/*!
++ * Vsync thread, every wake-up (`vsync` when a vsync event came, else 0): puts the frames on the panels.
++ * Called without the vsync thread's mutex.
++ *
++ * At a vsync, the next one shows what is committed now: a fresh frame of the layer whose render pose
++ * is close to the head pose of that time is committed as it is (no copy, no GPU); otherwise the latest
++ * frame is warped to that pose (every vsync, so a frame that stays is re-projected again and again).
++ */
++static void
++direct_tick(struct mdp_target *t, int64_t vsync)
++{
++	struct mdp_direct *D = &t->direct;
++	if (D->client_fd < 0) {
++		return;
++	}
++	int64_t entered = os_monotonic_get_ns();
++	pthread_mutex_lock(&D->lock);
++	if (D->client_fd < 0) {
++		pthread_mutex_unlock(&D->lock);
++		return;
++	}
++	int64_t now = os_monotonic_get_ns();
++	os_thread_helper_lock(&t->vsync_thread);
++	bool worn = t->worn;
++	// just put on: a frame made since, or none for MDP_PUTON_WAIT_NS (the newest one may be from the idle 2 a second)
++	bool fresh = t->unblanked || D->latest_frame.time_ns >= t->worn_ns || now - t->worn_ns > MDP_PUTON_WAIT_NS;
++	if (worn && D->latest >= 0 && fresh) {
++		t->last_present_ns = now; // keeps the panels on (see the vsync thread)
++		if (!t->unblanked) {
++			set_panels_locked(t, true);
++			D->need_refresh = true;
++		}
++	}
++	bool on = t->unblanked && worn;
++	os_thread_helper_unlock(&t->vsync_thread);
++	warp_read_knobs(D, now);
++	if (vsync > 0 && on) {
++		if (D->prev_vsync > 0 && vsync - D->prev_vsync > MDP_PERIOD_NS * 3 / 2) {
++			D->stats.gaps += (uint32_t)((vsync - D->prev_vsync + MDP_PERIOD_NS / 2) / MDP_PERIOD_NS) - 1;
++		}
++		double wake = (double)(now - vsync - D->tick_offset_ns) / 1e6;
++		D->stats.wake_ms_max = wake > D->stats.wake_ms_max ? wake : D->stats.wake_ms_max;
++	}
++	if (vsync > 0) {
++		D->prev_vsync = on ? vsync : 0;
++		D->last_tick_ns = on ? now : 0;
++	}
++	if (D->ack_pending != 0 && (vsync > 0 || !on)) {
++		direct_displayed(D, D->ack_pending);
++		D->ack_pending = 0;
++	}
++
++	if (!on) {
++		// panels off: nothing is displayed, nothing to wait for
++		direct_flush_commits(D);
++		if (D->fresh) {
++			direct_displayed(D, D->latest_frame.frame);
++			D->fresh = false;
++		}
++		D->pend = -1;
++		D->need_refresh = true;
++		D->commit_late = false;
++	} else if (vsync > 0 && D->latest >= 0 && D->commit_late) {
++		D->commit_late = false; // see commit_late: the last commit is latched at the coming vsync
++		D->stats.late_skips++;
++	} else if (vsync > 0 && D->latest >= 0) {
++		direct_check_predictions(t, now);
++		// the older of two frames not shown yet goes first (see pend); `latest` gets the newer back below
++		int newest = -1;
++		struct direct_frame newest_frame;
++		if (D->pend >= 0) {
++			newest = D->latest;
++			newest_frame = D->latest_frame;
++			D->latest = D->pend;
++			D->latest_frame = D->pend_frame;
++			D->pend = -1;
++			D->stats.queued++;
++		}
++		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
++		memset(D->tick_st, 0, sizeof(D->tick_st));
++		D->tick_gpu_ms = 0;
++		warp_lens_setup(t);
++		// tracking lost or back: the panels change at once, whether a new frame came or not (head_lost)
++		D->lost_now = head_lost(t);
++		if (D->lost_now != D->lost_shown) {
++			D->need_refresh = true;
++		}
++		bool commit_raw = D->fresh || D->need_refresh;
++		bool warped = false;
++		bool want_warp = !D->lost_now && (D->lens || !D->knobs.off) && D->buf[D->latest][1].ahb != NULL;
++		if (D->fresh && D->latest_frame.pose_valid) {
++			// how late each new frame reaches the panels against the time its pose was predicted for (the same
++			// display time as the warp's below): what the warp has to make up for
++			double age = (double)(vsync + (int64_t)(D->knobs.display_delay_ms * 1e6) - D->latest_frame.time_ns) / 1e6;
++			struct mdp_direct_stats *st = &D->stats;
++			st->age_ms_min = st->age_n == 0 || age < st->age_ms_min ? age : st->age_ms_min;
++			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
++			st->age_ms_sum += age;
++			st->age_n++;
++		}
++		if (want_warp && D->lens && (D->knobs.off || !D->latest_frame.pose_valid)) {
++			// undistorted images are never shown as they are: warp by the identity
++			static const float identity[4] = {0, 0, 0, 1};
++			commit_raw = false;
++			if ((D->fresh || D->need_refresh) && warp_init(t)) {
++				int o = warp_free_set(D);
++				double gpu_ms = 0;
++				if (o >= 0 && warp_render(t, o, identity, identity, &gpu_ms) &&
++				    direct_commit(t, D->out[o], -1, o, direct_ack_frame(D))) {
++					warped = true;
++					D->held_frame = D->latest_frame.frame;
++					memcpy(D->held_delta, identity, sizeof(identity));
++					D->stats.warp_commits++;
++				}
++			}
++		} else if (want_warp) {
++			// the pose the frame is shown for: the commit is latched at the next vsync, scanned out from then on
++			int64_t display_ns = vsync + (int64_t)(D->knobs.display_delay_ms * 1e6);
++			float qd[4], qr[4];
++			memcpy(qr, D->latest_frame.q, sizeof(qr));
++			float qt[4];
++			if (head_orientation(t, display_ns, qd) && head_orientation(t, D->latest_frame.time_ns, qt)) {
++				// kept to be checked once display_ns has passed (direct_check_predictions)
++				uint32_t pi = D->pred_n++ % 16;
++				D->pred[pi].at_ns = display_ns;
++				memcpy(D->pred[pi].q, qd, sizeof(qd));
++
++				// the head's speed before the frame's pose time, over the two 50 ms before it (the fastest): o is only
++				// learnt while the head is still. One 50 ms span at 15 deg/s let through the turn-arounds of a head
++				// tilted back and forth (no net motion over the span, but the largest prediction error): o took
++				// estimates 0.7 deg off and the image trembled with the tilt (user, 2026-11-07).
++				float speed = 0.0f;
++				float qa[4];
++				memcpy(qa, qt, sizeof(qa));
++				for (int s = 1; s <= 2; s++) {
++					float qp[4], cp[4], dq[4];
++					if (!head_orientation(t, D->latest_frame.time_ns - s * 50 * (int64_t)U_TIME_1MS_IN_NS, qp)) {
++						speed = 1e9f;
++						break;
++					}
++					quat_conj(qp, cp);
++					quat_mul(cp, qa, dq);
++					float ang = quat_angle_deg(dq);
++					ang = ang > 180.0f ? 360.0f - ang : ang;
++					speed = fmaxf(speed, ang / 0.05f);
++					memcpy(qa, qp, sizeof(qa));
++				}
++				bool still = speed < 5.0f;
++				if (D->latest_frame.frame != D->calibrated_frame && (still || !D->o_valid)) {
++					// o: Monado's device space = o * LOCAL (a constant). Each frame gives an estimate off by its
++					// pose's prediction error, small while the head is still but large and in the same direction
++					// for a whole head turn: averaging those dragged o along and the warp put the image off,
++					// seen as distortion while turning (user, 2026-11-07). So only frames rendered while the head
++					// is still (see above) are used: a plain mean for the first ones, then a slow average;
++					// estimates far from it on several such frames in a row mean LOCAL moved: seed again (a stale
++					// o made the warped frames sit off and swing slowly into place, 2026-11-03).
++					float cr[4], oe[4];
++					quat_conj(qr, cr);
++					quat_mul(qt, cr, oe);
++					float a = 0.0f;
++					if (D->o_valid) {
++						float co2[4], rl[4];
++						quat_conj(D->o, co2);
++						quat_mul(co2, oe, rl);
++						a = quat_angle_deg(rl);
++						a = a > 180.0f ? 360.0f - a : a;
++						D->stats.oe_sum += a;
++						D->stats.oe_max = a > D->stats.oe_max ? a : D->stats.oe_max;
++						D->stats.oe_n++;
++						D->o_far = a > 4.0f ? D->o_far + 1 : 0;
++					}
++					if (!D->o_valid || D->o_far >= 8) {
++						if (D->o_valid) {
++							U_LOG_W("mdp: direct: LOCAL moved %.1f deg from the device space, o seeded again", a);
++						}
++						memcpy(D->o, oe, sizeof(oe));
++						D->o_valid = true;
++						D->o_n = 1;
++						D->o_far = 0;
++					} else {
++						float dot = D->o[0] * oe[0] + D->o[1] * oe[1] + D->o[2] * oe[2] + D->o[3] * oe[3];
++						float k = D->o_n < 20 ? 1.0f / (float)(D->o_n + 1) : 0.05f;
++						D->o_n++;
++						for (int i = 0; i < 4; i++) {
++							D->o[i] += k * ((dot < 0 ? -oe[i] : oe[i]) - D->o[i]);
++						}
++						quat_normalize(D->o);
++					}
++					D->calibrated_frame = D->latest_frame.frame;
++				}
++				float delta[4], delta_top[4], delta_bot[4];
++				warp_delta(D, qr, qd, delta);
++				memcpy(D->spect_delta, delta, sizeof(delta));
++				memcpy(delta_top, delta, sizeof(delta));
++				memcpy(delta_bot, delta, sizeof(delta));
++				if (D->knobs.scan_ms > 0) {
++					// the first and the last row's lighting times (MDP_SCAN_MS)
++					float qa[4], qb[4];
++					int64_t half = (int64_t)(D->knobs.scan_ms * 0.5e6);
++					if (head_orientation(t, display_ns - half, qa) && head_orientation(t, display_ns + half, qb)) {
++						warp_delta(D, qr, qa, delta_top);
++						warp_delta(D, qr, qb, delta_bot);
++					}
++				}
++				D->stats.ax_sum += fabsf(delta[0]) * 2 * (180.0f / (float)M_PI);
++				D->stats.ay_sum += fabsf(delta[1]) * 2 * (180.0f / (float)M_PI);
++				D->stats.az_sum += fabsf(delta[2]) * 2 * (180.0f / (float)M_PI);
++				float angle = quat_angle_deg(delta);
++				D->stats.angle_sum += angle;
++				D->stats.angle_max = angle > D->stats.angle_max ? angle : D->stats.angle_max;
++				D->stats.angle_n++;
++				float rel[4], hc[4];
++				quat_conj(D->held_delta, hc);
++				quat_mul(hc, delta, rel);
++				if (!D->fresh && !D->need_refresh && D->held_frame == D->latest_frame.frame &&
++				    quat_angle_deg(rel) < WARP_SKIP_DEG) {
++					// the panels show this frame warped to a pose within a fraction of a pixel of this one
++					D->stats.skipped++;
++					commit_raw = false;
++				} else if (!D->lens && D->fresh && angle < D->knobs.thr_deg && D->knobs.yaw_deg == 0) {
++					commit_raw = true; // close enough: no GPU work
++				} else if (!D->lens && angle > WARP_MAX_DEG) {
++					// not a head motion between render and display (a frame lasts tens of ms): the frame's pose is
++					// from another LOCAL or the tracking jumped (seen worn: 112 and 142 deg while Meta's tracking had
++					// lost the position, 2026-11-07). Warped that far the panels show mostly black: show it as is
++					D->stats.wild++;
++				} else if (warp_init(t)) {
++					int o = warp_free_set(D);
++					double gpu_ms = 0;
++					int64_t t0 = os_monotonic_get_ns();
++					D->tick_st[0] = t0;
++					if (o >= 0 && warp_render(t, o, delta_top, delta_bot, &gpu_ms)) {
++						D->tick_st[1] = os_monotonic_get_ns();
++						warp_snapshot(D, o);
++						int64_t tc0 = os_monotonic_get_ns();
++						D->tick_st[2] = tc0;
++						bool committed = direct_commit(t, D->out[o], -1, o, direct_ack_frame(D));
++						D->tick_st[3] = os_monotonic_get_ns();
++						spect_tick(t);
++						D->stats.commit_ms_sum += (double)(os_monotonic_get_ns() - tc0) / 1e6;
++						if (committed) {
++							warped = true;
++							D->held_frame = D->latest_frame.frame;
++							memcpy(D->held_delta, delta, sizeof(delta[0]) * 4);
++							D->stats.warp_commits++;
++							D->stats.gpu_ms_sum += gpu_ms;
++							D->stats.gpu_ms_max = gpu_ms > D->stats.gpu_ms_max ? gpu_ms : D->stats.gpu_ms_max;
++							D->stats.cpu_ms_sum += (double)(os_monotonic_get_ns() - t0) / 1e6;
++							if (D->fresh) {
++								D->stats.fresh_warped++;
++							}
++						}
++					} else if (o < 0) {
++						D->stats.no_set++;
++					}
++				}
++			}
++		}
++		bool committed = warped;
++		if (D->lost_now && commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
++			committed = true;
++			if (!D->lost_shown) {
++				U_LOG_W("mdp: direct: the head is not tracked: the panels show dark blue");
++			}
++			D->lost_shown = true;
++			D->held_frame = 0; // (shown again, warped, once the head is tracked)
++			direct_ack_early(D);
++			D->fresh = false;
++			D->need_refresh = false;
++		} else if (D->lost_now) {
++			// (a failed commit is tried again at the next tick)
++		} else if (warped) {
++			direct_ack_early(D);
++			D->fresh = false;
++			D->need_refresh = false;
++		} else if (commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
++			committed = true;
++			D->stats.raw_commits++;
++			// the panels show this frame as rendered, i.e. warped by the identity: a head that stays still
++			// (delta < WARP_SKIP_DEG) needs no warp pass for it (it used to re-warp every raw frame once)
++			D->held_frame = D->latest_frame.frame;
++			D->held_delta[0] = D->held_delta[1] = D->held_delta[2] = 0;
++			D->held_delta[3] = 1;
++			direct_ack_early(D);
++			D->fresh = false;
++			D->need_refresh = false;
++		}
++		if (committed && !D->lost_now && D->lost_shown) {
++			D->lost_shown = false;
++			U_LOG_W("mdp: direct: the head is tracked again");
++		}
++		int64_t done = os_monotonic_get_ns() - vsync;
++		if (committed && done > MDP_PERIOD_NS) {
++			D->stats.late++;
++			// each one is a frame shown a vsync late (a jump while the head moves): where its time went
++			static int64_t log_since;
++			static unsigned logged;
++			if (now - log_since > 10 * (int64_t)U_TIME_1S_IN_NS) {
++				log_since = now;
++				logged = 0;
++			}
++			if (logged++ < 10) {
++				U_LOG_W("mdp: direct: late commit, done at vsync + %.2f ms: tick woke %.2f ms late, lock %.2f, mesh %.2f, "
++				        "gpu wait %.2f (gpu %.2f), commit ioctl %.2f; at vsync + %.2f warp, %.2f warped, %.2f commit, %.2f committed",
++				        (double)done / 1e6, (double)(entered - vsync - D->tick_offset_ns) / 1e6,
++				        (double)(now - entered) / 1e6, (double)D->tick_mesh_ns / 1e6, (double)D->tick_wait_ns / 1e6,
++				        D->tick_gpu_ms, (double)D->commit_ioctl_ns / 1e6, (double)(D->tick_st[0] - vsync) / 1e6,
++				        (double)(D->tick_st[1] - vsync) / 1e6, (double)(D->tick_st[2] - vsync) / 1e6,
++				        (double)(D->tick_st[3] - vsync) / 1e6);
++			}
++		}
++		D->commit_late = committed && D->commit_ioctl_ns > U_TIME_1MS_IN_NS && done > MDP_PERIOD_NS - U_TIME_1MS_IN_NS / 2;
++		if (newest >= 0) {
++			D->latest = newest;
++			D->latest_frame = newest_frame;
++			D->fresh = true;
++		}
++	}
++	direct_release_unused(D);
++	if (D->stats.since_ns == 0) {
++		D->stats.since_ns = now;
++	} else if (now - D->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
++		double el = (double)(now - D->stats.since_ns) / 1e9;
++		struct mdp_direct_stats *s = &D->stats;
++		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
++		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
++		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
++		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; not warped (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
++		        "vsync, display at vsync + %.1f ms",
++		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
++		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
++		        s->warp_commits ? s->cpu_ms_sum / s->warp_commits : 0.0,
++		        s->warp_commits ? s->mesh_ms_sum / s->warp_commits : 0.0,
++		        s->warp_commits ? s->wait_ms_sum / s->warp_commits : 0.0,
++		        s->warp_commits ? s->commit_ms_sum / s->warp_commits : 0.0, s->angle_n ? s->angle_sum / s->angle_n : 0.0,
++		        s->angle_max,
++		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
++		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
++		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
++		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
++		        D->knobs.display_delay_ms);
++		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
++		        "never shown %u; came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
++		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
++		        s->phase[5], s->phase[6]);
++		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
++		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
++		        s->perr_over[2], s->perr_n);
++
++		if (s->age_n > 0) {
++			// for driver_quest1's pose prediction, written by the files thread
++			mdp_files.age_ms = s->age_ms_sum / s->age_n;
++			__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
++		}
++		*s = (struct mdp_direct_stats){.since_ns = now};
++	}
++	pthread_mutex_unlock(&D->lock);
++}
+diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
+new file mode 100644
+index 0000000..9334127
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
+@@ -0,0 +1,1213 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
++// the re-projection's maths, the lens inverse and the Vulkan setup.
 +
 +static void
 +quat_mul(const float *a, const float *b, float *o)
@@ -3285,6 +5029,16 @@ index 0000000..a5d4410
 +	U_LOG_W("mdp: warp: lens distortion here (%s): view 0 tangents l %.3f r %.3f u %.3f d %.3f", WARP_LENS_FILE,
 +	        D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]);
 +}
+diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
+new file mode 100644
+index 0000000..965076d
+--- /dev/null
++++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
+@@ -0,0 +1,350 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
++// the re-projection's rendering and snapshots.
 +
 +//! The part of the output the head-locked overlays' mesh (`mesh`, no rotation) maps from `rect` of their buffer: the
 +//! cells whose texture coordinates (any channel) reach into it. Blending them over the whole panel cost ~2 ms of GPU
@@ -3631,1693 +5385,6 @@ index 0000000..a5d4410
 +		}
 +	}
 +}
-+
-+/*
-+ * Remote Play spectator (docs/streaming.md). Remote Play streams Steam's X display :1 from the headset; on the Steam
-+ * Frame that screen shows what the headset shows. While SPECT_TRIGGER exists (q1apps makes it during a Remote Play
-+ * session), the left eye's render, cropped to 16:10 around the view's axis and scaled to SPECT_W x SPECT_H, goes to
-+ * SPECT_FILE every second vsync (36 a second), as NV12 (BT.709 full range) for q1screencast, which hands it to
-+ * Steam's PipeWire capture as is. Lens mode only (the layer's buffers are the undistorted eye renders). One compute
-+ * pass (quest1_spect_spv.h) samples the eye render (crop and bilinear scale, as a blit would) and writes NV12, which
-+ * a buffer copy moves into cached host memory (the blob allows no cached memory for storage buffers): no
-+ * intermediate image, no conversion on the CPU, 1.4 MB read back instead of 3.7. It is a
-+ * submission of its own after the warp's, never waited for on the vsync thread: a later tick sees its fence and hands
-+ * the buffer to the "Quest1 spectator" thread, which copies it into the file. The file holds two frames after a
-+ * header that says which one is complete. Nothing of this exists while nobody asks: the objects and the file go 5 s
-+ * after the last request.
-+ */
-+#define SPECT_FILE "/dev/shm/quest1-spectator"
-+#define SPECT_W 1280
-+#define SPECT_H 720
-+// every second vsync at 72 Hz (36 a second): checked once a vsync, 1/30 s took three of them (24 a second)
-+#define SPECT_PERIOD_NS (U_TIME_1S_IN_NS / 45)
-+#define SPECT_IDLE_NS (5 * (int64_t)U_TIME_1S_IN_NS)
-+#define SPECT_MAGIC 0x32535051u // "QPS2" (NV12; "QPS1" was B,G,R,X)
-+#define SPECT_HEADER 4096
-+#define SPECT_FRAME_BYTES (SPECT_W * SPECT_H * 3 / 2)
-+
-+//! SPECT_FILE's header; frame i (NV12: Y rows of `stride` bytes, then the U,V rows) at SPECT_HEADER + i * frame_bytes
-+struct spect_header
-+{
-+	uint32_t magic, width, height, stride, frame_bytes;
-+	uint32_t index; //!< the complete frame
-+	uint32_t seq;   //!< bumped (release) after each frame
-+};
-+
-+//! quest1_spect_spv.h's push constants: the crop's origin and the size of an output pixel, in source texture
-+//! coordinates; the output's size; red and blue swapped in what the source's view returns
-+struct spect_push
-+{
-+	float origin[2], scale[2];
-+	uint32_t w, h, swap_rb;
-+	uint32_t has_hud; //!< blend the head-locked overlays (binding 2)
-+	float tan[4];     //!< the eye render's tangents: left, right, up, down
-+	float rot[3][4];  //!< rows: the warp's rotation, from the head of the display time into the head of the render
-+};
-+
-+static void *
-+spect_thread(void *arg)
-+{
-+	struct direct_spect *S = arg;
-+	struct sched_param sp = {0};
-+	pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-+	pthread_setname_np(pthread_self(), "Quest1 spectator");
-+	for (;;) {
-+		pthread_mutex_lock(&S->mtx);
-+		while (!S->go) {
-+			pthread_cond_wait(&S->cond, &S->mtx);
-+		}
-+		S->go = false;
-+		pthread_mutex_unlock(&S->mtx);
-+		struct spect_header *hd = (struct spect_header *)S->shm;
-+		uint32_t i = hd->seq == 0 ? 0 : hd->index ^ 1;
-+		int64_t t0 = os_monotonic_get_ns();
-+		if (S->noncoherent) {
-+			VkMappedMemoryRange r = {.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
-+			                         .memory = S->buf_mem,
-+			                         .size = VK_WHOLE_SIZE};
-+			S->invalidate(S->device, 1, &r);
-+		}
-+		memcpy(S->shm + SPECT_HEADER + (size_t)i * hd->frame_bytes, S->map, hd->frame_bytes);
-+		static int64_t since, sum;
-+		static uint32_t n;
-+		int64_t t1 = os_monotonic_get_ns();
-+		sum += t1 - t0;
-+		n++;
-+		if (t1 - since > 10 * (int64_t)U_TIME_1S_IN_NS) {
-+			if (since != 0) {
-+				U_LOG_W("mdp: spectator: %.1f frames/s, copy %.2f ms each", n * 1e9 / (double)(t1 - since),
-+				        (double)sum / n / 1e6);
-+			}
-+			since = t1;
-+			sum = 0;
-+			n = 0;
-+		}
-+		__atomic_store_n(&hd->index, i, __ATOMIC_RELAXED);
-+		__atomic_add_fetch(&hd->seq, 1, __ATOMIC_RELEASE);
-+		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE);
-+	}
-+	return NULL;
-+}
-+
-+//! Call with D->lock held, no copy in flight (!submitted, !busy).
-+static void
-+spect_free(struct mdp_target *t)
-+{
-+	struct direct_spect *S = &t->direct.spect;
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+	if (S->map != NULL) {
-+		vk->vkUnmapMemory(vk->device, S->buf_mem);
-+	}
-+	if (S->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, S->fence, NULL);
-+	if (S->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, S->cpool, NULL);
-+	if (S->buf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->buf, NULL);
-+	if (S->gbuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->gbuf, NULL);
-+	if (S->gbuf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->gbuf_mem, NULL);
-+	if (S->buf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->buf_mem, NULL);
-+	if (S->pipeline != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, S->pipeline, NULL);
-+	if (S->playout != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, S->playout, NULL);
-+	if (S->dpool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(vk->device, S->dpool, NULL);
-+	if (S->dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, S->dsl, NULL);
-+	if (S->sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, S->sampler, NULL);
-+	if (S->shm != NULL) {
-+		munmap(S->shm, S->shm_size);
-+		unlink(SPECT_FILE);
-+	}
-+	if (S->fd >= 0 && S->ready) {
-+		close(S->fd);
-+	}
-+	S->ready = false;
-+	S->pipeline = VK_NULL_HANDLE;
-+	S->playout = VK_NULL_HANDLE;
-+	S->dpool = VK_NULL_HANDLE;
-+	S->set = VK_NULL_HANDLE;
-+	S->dsl = VK_NULL_HANDLE;
-+	S->sampler = VK_NULL_HANDLE;
-+	S->buf_mem = VK_NULL_HANDLE;
-+	S->buf = S->gbuf = VK_NULL_HANDLE;
-+	S->gbuf_mem = VK_NULL_HANDLE;
-+	S->map = S->shm = NULL;
-+	S->cpool = VK_NULL_HANDLE;
-+	S->cmd = VK_NULL_HANDLE;
-+	S->fence = VK_NULL_HANDLE;
-+	S->fd = -1;
-+	U_LOG_W("mdp: spectator: stopped");
-+}
-+
-+//! Call with D->lock held: the copy's objects, the shared file and the thread. False (once) on failure.
-+static bool
-+spect_init(struct mdp_target *t, const struct direct_buf *src)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	struct direct_spect *S = &D->spect;
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+	if (S->ready) {
-+		return true;
-+	}
-+	if (S->failed) {
-+		return false;
-+	}
-+	S->failed = true;
-+	S->fd = -1;
-+	(void)src;
-+	// the compute pass: the eye render (sampled, linear filter) in, the NV12 buffer out
-+	VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-+	                           .magFilter = VK_FILTER_LINEAR,
-+	                           .minFilter = VK_FILTER_LINEAR,
-+	                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-+	                           .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-+	                           .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-+	                           .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-+	VkDescriptorSetLayoutBinding dslb[3] = {
-+	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
-+	    {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
-+	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
-+	};
-+	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-+	                                         .bindingCount = 3,
-+	                                         .pBindings = dslb};
-+	VkDescriptorPoolSize dps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
-+	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-+	                                   .maxSets = 1,
-+	                                   .poolSizeCount = 2,
-+	                                   .pPoolSizes = dps};
-+	VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(struct spect_push)};
-+	if (vk->vkCreateSampler(vk->device, &sci, NULL, &S->sampler) != VK_SUCCESS ||
-+	    vk->vkCreateDescriptorSetLayout(vk->device, &dslci, NULL, &S->dsl) != VK_SUCCESS ||
-+	    vk->vkCreateDescriptorPool(vk->device, &dpci, NULL, &S->dpool) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	VkDescriptorSetAllocateInfo dsai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-+	                                    .descriptorPool = S->dpool,
-+	                                    .descriptorSetCount = 1,
-+	                                    .pSetLayouts = &S->dsl};
-+	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-+	                                   .setLayoutCount = 1,
-+	                                   .pSetLayouts = &S->dsl,
-+	                                   .pushConstantRangeCount = 1,
-+	                                   .pPushConstantRanges = &pcr};
-+	VkShaderModuleCreateInfo smci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-+	                                 .codeSize = sizeof(q1_spect_nv12_comp_spv),
-+	                                 .pCode = q1_spect_nv12_comp_spv};
-+	VkShaderModule sm = VK_NULL_HANDLE;
-+	if (vk->vkAllocateDescriptorSets(vk->device, &dsai, &S->set) != VK_SUCCESS ||
-+	    vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &S->playout) != VK_SUCCESS ||
-+	    vk->vkCreateShaderModule(vk->device, &smci, NULL, &sm) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	VkComputePipelineCreateInfo cppci = {
-+	    .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-+	    .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-+	              .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-+	              .module = sm,
-+	              .pName = "main"},
-+	    .layout = S->playout,
-+	};
-+	VkResult pr = vk->vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cppci, NULL, &S->pipeline);
-+	vk->vkDestroyShaderModule(vk->device, sm, NULL);
-+	if (pr != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-+	                          .size = SPECT_FRAME_BYTES,
-+	                          .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-+	                          .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
-+	VkMemoryRequirements mr;
-+	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->gbuf) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	vk->vkGetBufferMemoryRequirements(vk->device, S->gbuf, &mr);
-+	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-+	                            .allocationSize = mr.size,
-+	                            .memoryTypeIndex =
-+	                                warp_memory_type(vk, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
-+	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->gbuf_mem) != VK_SUCCESS ||
-+	    vk->vkBindBufferMemory(vk->device, S->gbuf, S->gbuf_mem, 0) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-+	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->buf) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	vk->vkGetBufferMemoryRequirements(vk->device, S->buf, &mr);
-+	// the thread reads it: cached memory if there is (uncached reads are several times slower). The Adreno 540
-+	// blob's HOST_CACHED|HOST_COHERENT type is write-combined in fact (CPU reads ~220 MB/s, 28 ms a frame here); its
-+	// cached non-coherent one reads at ~4 GB/s (docs/performance.md), so that one first, invalidated before each read.
-+	mai.allocationSize = mr.size;
-+	mai.memoryTypeIndex = UINT32_MAX;
-+	S->device = vk->device;
-+	S->invalidate = (PFN_vkInvalidateMappedMemoryRanges)vk->vkGetDeviceProcAddr(vk->device,
-+	                                                                           "vkInvalidateMappedMemoryRanges");
-+	for (uint32_t i = 0; S->invalidate != NULL && i < vk->device_memory_props.memoryTypeCount; i++) {
-+		VkMemoryPropertyFlags f = vk->device_memory_props.memoryTypes[i].propertyFlags;
-+		if ((mr.memoryTypeBits & (1u << i)) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
-+		    (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-+			mai.memoryTypeIndex = i;
-+			S->noncoherent = true;
-+			break;
-+		}
-+	}
-+	if (mai.memoryTypeIndex == UINT32_MAX) {
-+		S->noncoherent = false;
-+		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
-+		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-+		                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-+		                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-+	}
-+	if (mai.memoryTypeIndex == UINT32_MAX) {
-+		mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
-+		                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-+	}
-+	void *map = NULL;
-+	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->buf_mem) != VK_SUCCESS ||
-+	    vk->vkBindBufferMemory(vk->device, S->buf, S->buf_mem, 0) != VK_SUCCESS ||
-+	    vk->vkMapMemory(vk->device, S->buf_mem, 0, VK_WHOLE_SIZE, 0, &map) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	S->map = map;
-+	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-+	                                .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-+	                                .queueFamilyIndex = vk->main_queue->family_index};
-+	VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-+	if (vk->vkCreateCommandPool(vk->device, &cpci, NULL, &S->cpool) != VK_SUCCESS ||
-+	    vk->vkCreateFence(vk->device, &fci, NULL, &S->fence) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	VkCommandBufferAllocateInfo cbai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-+	                                    .commandPool = S->cpool,
-+	                                    .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-+	                                    .commandBufferCount = 1};
-+	if (vk->vkAllocateCommandBuffers(vk->device, &cbai, &S->cmd) != VK_SUCCESS) {
-+		goto fail;
-+	}
-+	uint32_t frame_bytes = SPECT_FRAME_BYTES;
-+	S->shm_size = SPECT_HEADER + 2 * (size_t)frame_bytes;
-+	S->fd = open(SPECT_FILE, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-+	if (S->fd < 0 || fchmod(S->fd, 0644) != 0 || ftruncate(S->fd, (off_t)S->shm_size) != 0) {
-+		goto fail;
-+	}
-+	S->shm = mmap(NULL, S->shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, S->fd, 0);
-+	if (S->shm == MAP_FAILED) {
-+		S->shm = NULL;
-+		goto fail;
-+	}
-+	struct spect_header *hd = (struct spect_header *)S->shm;
-+	*hd = (struct spect_header){SPECT_MAGIC, SPECT_W, SPECT_H, SPECT_W, frame_bytes, 0, 0};
-+	if (!S->thread_running) {
-+		pthread_mutex_init(&S->mtx, NULL);
-+		pthread_cond_init(&S->cond, NULL);
-+		pthread_t th;
-+		if (pthread_create(&th, NULL, spect_thread, S) != 0) {
-+			goto fail;
-+		}
-+		pthread_detach(th);
-+		S->thread_running = true;
-+	}
-+	S->failed = false;
-+	S->ready = true;
-+	U_LOG_W("mdp: spectator: %ux%u NV12 frames of the left eye to %s (%s host memory)", SPECT_W, SPECT_H, SPECT_FILE,
-+	        S->noncoherent ? "cached" : "coherent");
-+	return true;
-+fail:
-+	U_LOG_E("mdp: spectator: setup failed");
-+	S->ready = true; // spect_free frees what was made
-+	spect_free(t);
-+	S->failed = true;
-+	return false;
-+}
-+
-+/*!
-+ * Vsync thread, D->lock held, after a warp's commit: the spectator's copy (see above). Its cost on this thread: a
-+ * fence status, and every 33 ms the recording and submission of one command buffer.
-+ */
-+static void
-+spect_tick(struct mdp_target *t)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	struct direct_spect *S = &D->spect;
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+	int64_t now = os_monotonic_get_ns();
-+	if (S->submitted && vk->vkGetFenceStatus(vk->device, S->fence) == VK_SUCCESS) {
-+		vk->vkResetFences(vk->device, 1, &S->fence);
-+		S->submitted = false;
-+		pthread_mutex_lock(&S->mtx);
-+		S->go = true;
-+		pthread_cond_signal(&S->cond);
-+		pthread_mutex_unlock(&S->mtx);
-+	}
-+	bool want = __atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED) && D->lens && D->latest >= 0;
-+	bool busy = __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE);
-+	if (!want) {
-+		if (S->ready && !S->submitted && !busy && now - S->want_ns > SPECT_IDLE_NS) {
-+			spect_free(t);
-+		}
-+		return;
-+	}
-+	S->want_ns = now;
-+	if (S->submitted || busy || now - S->last_ns < SPECT_PERIOD_NS) {
-+		return;
-+	}
-+	const struct direct_buf *src = &D->buf[D->latest][1]; // half 1: the left eye's view
-+	if (src->image == VK_NULL_HANDLE || src->view == VK_NULL_HANDLE || !spect_init(t, src)) {
-+		return;
-+	}
-+	S->last_ns = now;
-+
-+	// a 16:10 crop around the view's axis (its tangents: half 1 is view 0), as wide as the render allows
-+	float ax = -D->tan_l[1] / (D->tan_r[1] - D->tan_l[1]);
-+	float ay = D->tan_u[1] / (D->tan_u[1] - D->tan_d[1]);
-+	int32_t cw = (int32_t)D->in_w, ch = (int32_t)((int64_t)D->in_w * SPECT_H / SPECT_W);
-+	if (ch > (int32_t)D->in_h) {
-+		ch = (int32_t)D->in_h;
-+		cw = (int32_t)((int64_t)ch * SPECT_W / SPECT_H);
-+	}
-+	int32_t cx = (int32_t)(ax * (float)D->in_w) - cw / 2, cy = (int32_t)(ay * (float)D->in_h) - ch / 2;
-+	cx = cx < 0 ? 0 : cx + cw > (int32_t)D->in_w ? (int32_t)D->in_w - cw : cx;
-+	cy = cy < 0 ? 0 : cy + ch > (int32_t)D->in_h ? (int32_t)D->in_h - ch : cy;
-+
-+	vk->vkResetCommandPool(vk->device, S->cpool, 0);
-+	VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-+	                               .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-+	VkCommandBuffer cmd = S->cmd;
-+	// the source as the warp left it (SHADER_READ_ONLY_OPTIMAL, read by shaders): sampled the same way, no barrier.
-+	// The set is free: the last pass using it has finished (!submitted).
-+	VkDescriptorImageInfo dii = {S->sampler, src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-+	VkDescriptorBufferInfo dbi = {S->gbuf, 0, VK_WHOLE_SIZE};
-+	// the frame's head-locked overlays, if the warp drew some for this half (its buffer is imported and readable)
-+	const struct direct_buf *hud = D->latest_frame.hud >= 0 && (D->latest_frame.hud_halves & 2) ? &D->hud[D->latest_frame.hud][1] : NULL;
-+	if (hud != NULL && hud->view == VK_NULL_HANDLE) {
-+		hud = NULL;
-+	}
-+	VkDescriptorImageInfo hii = {S->sampler, hud != NULL ? hud->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-+	VkWriteDescriptorSet wds[3] = {
-+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-+	     .dstSet = S->set,
-+	     .dstBinding = 0,
-+	     .descriptorCount = 1,
-+	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-+	     .pImageInfo = &dii},
-+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-+	     .dstSet = S->set,
-+	     .dstBinding = 1,
-+	     .descriptorCount = 1,
-+	     .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-+	     .pBufferInfo = &dbi},
-+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-+	     .dstSet = S->set,
-+	     .dstBinding = 2,
-+	     .descriptorCount = 1,
-+	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-+	     .pImageInfo = &hii},
-+	};
-+	vk->vkUpdateDescriptorSets(vk->device, 3, wds, 0, NULL);
-+	// The view returns red and blue swapped for linear BGRA inputs unless it swizzles them back (warp_import_usage:
-+	// only when the outputs are UBWC); UBWC inputs are RGBA (bgra 0).
-+	struct spect_push pc = {
-+	    .origin = {(float)cx / (float)D->in_w, (float)cy / (float)D->in_h},
-+	    .scale = {(float)cw / (float)D->in_w / SPECT_W, (float)ch / (float)D->in_h / SPECT_H},
-+	    .w = SPECT_W,
-+	    .h = SPECT_H,
-+	    .swap_rb = D->bgra && !D->out[0][0].ubwc,
-+	    .has_hud = hud != NULL,
-+	    .tan = {D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]},
-+	};
-+	// the warp's rotation as a matrix (quat_rotate's): the spectator sees the frame where the panels show it, not with
-+	// its prediction error
-+	const float *q = D->spect_delta;
-+	float x = q[0], y = q[1], z = q[2], w = q[3];
-+	const float rot[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-+	                         {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-+	                         {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)}};
-+	for (int i = 0; i < 3; i++) {
-+		for (int j = 0; j < 3; j++) {
-+			pc.rot[i][j] = rot[i][j];
-+		}
-+	}
-+	vk->vkBeginCommandBuffer(cmd, &bi);
-+	vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S->pipeline);
-+	vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S->playout, 0, 1, &S->set, 0, NULL);
-+	vk->vkCmdPushConstants(cmd, S->playout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-+	// 8x8 invocations of 4x2 pixels each
-+	vk->vkCmdDispatch(cmd, (SPECT_W / 4 + 7) / 8, (SPECT_H / 2 + 7) / 8, 1);
-+	// then to the cached host buffer, for the thread
-+	VkBufferMemoryBarrier bb = {
-+	    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-+	    .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-+	    .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-+	    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-+	    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-+	    .buffer = S->gbuf,
-+	    .size = VK_WHOLE_SIZE,
-+	};
-+	vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1,
-+	                         &bb, 0, NULL);
-+	VkBufferCopy bc = {0, 0, SPECT_FRAME_BYTES};
-+	vk->vkCmdCopyBuffer(cmd, S->gbuf, S->buf, 1, &bc);
-+	bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-+	bb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-+	bb.buffer = S->buf;
-+	vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, NULL, 1, &bb, 0,
-+	                         NULL);
-+	vk->vkEndCommandBuffer(cmd);
-+	VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
-+	vk_queue_lock(vk->main_queue);
-+	VkResult r = vk->vkQueueSubmit(vk->main_queue->queue, 1, &si, S->fence);
-+	vk_queue_unlock(vk->main_queue);
-+	if (r != VK_SUCCESS) {
-+		U_LOG_E("mdp: spectator: vkQueueSubmit: %d", r);
-+		return;
-+	}
-+	S->submitted = true;
-+	__atomic_store_n(&S->busy, 1, __ATOMIC_RELEASE);
-+}
-+
-+//! Call with D->lock held, before the warp's objects go: the spectator's, once no copy is in flight.
-+static void
-+spect_stop(struct mdp_target *t)
-+{
-+	struct direct_spect *S = &t->direct.spect;
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+	if (!S->ready) {
-+		return;
-+	}
-+	if (S->submitted) {
-+		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, 100 * U_TIME_1MS_IN_NS);
-+		S->submitted = false;
-+		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE); // never handed to the thread
-+	}
-+	for (int i = 0; i < 100 && __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE); i++) {
-+		os_nanosleep(U_TIME_1MS_IN_NS); // the thread is copying it out
-+	}
-+	spect_free(t);
-+}
-+
-+/*!
-+ * Vsync thread, before it waits: file descriptors of the commits to watch: the retire fence signals
-+ * when the commit is on the panels (frame displayed), the release fence when it was replaced
-+ * (image free). Returns how many were put in p.
-+ */
-+static int
-+direct_collect_fences(struct mdp_target *t, struct pollfd *p, int max)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	int n = 0;
-+	pthread_mutex_lock(&D->lock);
-+	for (int c = 0; c < DIRECT_COMMITS && n + 2 <= max; c++) {
-+		if (D->commits[c].retire_fence >= 0) {
-+			p[n++] = (struct pollfd){D->commits[c].retire_fence, POLLIN, 0};
-+		}
-+		if (D->commits[c].release_fence >= 0) {
-+			p[n++] = (struct pollfd){D->commits[c].release_fence, POLLIN, 0};
-+		}
-+	}
-+	pthread_mutex_unlock(&D->lock);
-+	return n;
-+}
-+
-+//! After the wait: handle the signaled fences of direct_collect_fences.
-+static void
-+direct_handle_fences(struct mdp_target *t, const struct pollfd *p, int n)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	pthread_mutex_lock(&D->lock);
-+	for (int k = 0; k < n; k++) {
-+		if (p[k].revents == 0) {
-+			continue;
-+		}
-+		for (int c = 0; c < DIRECT_COMMITS; c++) {
-+			if (D->commits[c].retire_fence == p[k].fd) {
-+				direct_displayed(D, D->commits[c].frame);
-+				close_fd(&D->commits[c].retire_fence);
-+			} else if (D->commits[c].release_fence == p[k].fd) {
-+				close_fd(&D->commits[c].release_fence);
-+				D->commits[c].image = -1;
-+				D->commits[c].out = -1;
-+			}
-+		}
-+	}
-+	direct_release_unused(D);
-+	pthread_mutex_unlock(&D->lock);
-+}
-+
-+//! The frame a commit reports as displayed when it retires (0 none). Only the "retire" ack mode uses the retire
-+//! fence; the others report the frame themselves (`direct_ack_early`: at the commit, or at the next vsync, which
-+//! is when the commit is latched). Reusing a buffer never depends on this ack: the layer gets a buffer back
-+//! with Q1D_RELEASE, sent when the commit's release fence has signaled (direct_release_unused).
-+static uint64_t
-+direct_ack_frame(struct mdp_direct *D)
-+{
-+	return D->fresh && D->knobs.ack_mode == 0 ? D->latest_frame.frame : 0;
-+}
-+
-+static void
-+direct_ack_early(struct mdp_direct *D)
-+{
-+	if (!D->fresh || D->knobs.ack_mode == 0) {
-+		return;
-+	}
-+	if (D->knobs.ack_mode == 1) {
-+		direct_displayed(D, D->latest_frame.frame);
-+	} else {
-+		if (D->ack_pending != 0) {
-+			direct_displayed(D, D->ack_pending); // a newer frame replaced it before its vsync
-+		}
-+		D->ack_pending = D->latest_frame.frame;
-+	}
-+}
-+
-+/*!
-+ * Vsync thread, every wake-up (`vsync` when a vsync event came, else 0): puts the frames on the panels.
-+ * Called without the vsync thread's mutex.
-+ *
-+ * At a vsync, the next one shows what is committed now: a fresh frame of the layer whose render pose
-+ * is close to the head pose of that time is committed as it is (no copy, no GPU); otherwise the latest
-+ * frame is warped to that pose (every vsync, so a frame that stays is re-projected again and again).
-+ */
-+static void
-+direct_tick(struct mdp_target *t, int64_t vsync)
-+{
-+	struct mdp_direct *D = &t->direct;
-+	if (D->client_fd < 0) {
-+		return;
-+	}
-+	int64_t entered = os_monotonic_get_ns();
-+	pthread_mutex_lock(&D->lock);
-+	if (D->client_fd < 0) {
-+		pthread_mutex_unlock(&D->lock);
-+		return;
-+	}
-+	int64_t now = os_monotonic_get_ns();
-+	os_thread_helper_lock(&t->vsync_thread);
-+	bool worn = t->worn;
-+	// just put on: a frame made since, or none for MDP_PUTON_WAIT_NS (the newest one may be from the idle 2 a second)
-+	bool fresh = t->unblanked || D->latest_frame.time_ns >= t->worn_ns || now - t->worn_ns > MDP_PUTON_WAIT_NS;
-+	if (worn && D->latest >= 0 && fresh) {
-+		t->last_present_ns = now; // keeps the panels on (see the vsync thread)
-+		if (!t->unblanked) {
-+			set_panels_locked(t, true);
-+			D->need_refresh = true;
-+		}
-+	}
-+	bool on = t->unblanked && worn;
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	warp_read_knobs(D, now);
-+	if (vsync > 0 && on) {
-+		if (D->prev_vsync > 0 && vsync - D->prev_vsync > MDP_PERIOD_NS * 3 / 2) {
-+			D->stats.gaps += (uint32_t)((vsync - D->prev_vsync + MDP_PERIOD_NS / 2) / MDP_PERIOD_NS) - 1;
-+		}
-+		double wake = (double)(now - vsync - D->tick_offset_ns) / 1e6;
-+		D->stats.wake_ms_max = wake > D->stats.wake_ms_max ? wake : D->stats.wake_ms_max;
-+	}
-+	if (vsync > 0) {
-+		D->prev_vsync = on ? vsync : 0;
-+		D->last_tick_ns = on ? now : 0;
-+	}
-+	if (D->ack_pending != 0 && (vsync > 0 || !on)) {
-+		direct_displayed(D, D->ack_pending);
-+		D->ack_pending = 0;
-+	}
-+
-+	if (!on) {
-+		// panels off: nothing is displayed, nothing to wait for
-+		direct_flush_commits(D);
-+		if (D->fresh) {
-+			direct_displayed(D, D->latest_frame.frame);
-+			D->fresh = false;
-+		}
-+		D->pend = -1;
-+		D->need_refresh = true;
-+		D->commit_late = false;
-+	} else if (vsync > 0 && D->latest >= 0 && D->commit_late) {
-+		D->commit_late = false; // see commit_late: the last commit is latched at the coming vsync
-+		D->stats.late_skips++;
-+	} else if (vsync > 0 && D->latest >= 0) {
-+		direct_check_predictions(t, now);
-+		// the older of two frames not shown yet goes first (see pend); `latest` gets the newer back below
-+		int newest = -1;
-+		struct direct_frame newest_frame;
-+		if (D->pend >= 0) {
-+			newest = D->latest;
-+			newest_frame = D->latest_frame;
-+			D->latest = D->pend;
-+			D->latest_frame = D->pend_frame;
-+			D->pend = -1;
-+			D->stats.queued++;
-+		}
-+		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
-+		memset(D->tick_st, 0, sizeof(D->tick_st));
-+		D->tick_gpu_ms = 0;
-+		warp_lens_setup(t);
-+		// tracking lost or back: the panels change at once, whether a new frame came or not (head_lost)
-+		D->lost_now = head_lost(t);
-+		if (D->lost_now != D->lost_shown) {
-+			D->need_refresh = true;
-+		}
-+		bool commit_raw = D->fresh || D->need_refresh;
-+		bool warped = false;
-+		bool want_warp = !D->lost_now && (D->lens || !D->knobs.off) && D->buf[D->latest][1].ahb != NULL;
-+		if (D->fresh && D->latest_frame.pose_valid) {
-+			// how late each new frame reaches the panels against the time its pose was predicted for (the same
-+			// display time as the warp's below): what the warp has to make up for
-+			double age = (double)(vsync + (int64_t)(D->knobs.display_delay_ms * 1e6) - D->latest_frame.time_ns) / 1e6;
-+			struct mdp_direct_stats *st = &D->stats;
-+			st->age_ms_min = st->age_n == 0 || age < st->age_ms_min ? age : st->age_ms_min;
-+			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
-+			st->age_ms_sum += age;
-+			st->age_n++;
-+		}
-+		if (want_warp && D->lens && (D->knobs.off || !D->latest_frame.pose_valid)) {
-+			// undistorted images are never shown as they are: warp by the identity
-+			static const float identity[4] = {0, 0, 0, 1};
-+			commit_raw = false;
-+			if ((D->fresh || D->need_refresh) && warp_init(t)) {
-+				int o = warp_free_set(D);
-+				double gpu_ms = 0;
-+				if (o >= 0 && warp_render(t, o, identity, identity, &gpu_ms) &&
-+				    direct_commit(t, D->out[o], -1, o, direct_ack_frame(D))) {
-+					warped = true;
-+					D->held_frame = D->latest_frame.frame;
-+					memcpy(D->held_delta, identity, sizeof(identity));
-+					D->stats.warp_commits++;
-+				}
-+			}
-+		} else if (want_warp) {
-+			// the pose the frame is shown for: the commit is latched at the next vsync, scanned out from then on
-+			int64_t display_ns = vsync + (int64_t)(D->knobs.display_delay_ms * 1e6);
-+			float qd[4], qr[4];
-+			memcpy(qr, D->latest_frame.q, sizeof(qr));
-+			float qt[4];
-+			if (head_orientation(t, display_ns, qd) && head_orientation(t, D->latest_frame.time_ns, qt)) {
-+				// kept to be checked once display_ns has passed (direct_check_predictions)
-+				uint32_t pi = D->pred_n++ % 16;
-+				D->pred[pi].at_ns = display_ns;
-+				memcpy(D->pred[pi].q, qd, sizeof(qd));
-+
-+				// the head's speed before the frame's pose time, over the two 50 ms before it (the fastest): o is only
-+				// learnt while the head is still. One 50 ms span at 15 deg/s let through the turn-arounds of a head
-+				// tilted back and forth (no net motion over the span, but the largest prediction error): o took
-+				// estimates 0.7 deg off and the image trembled with the tilt (user, 2026-11-07).
-+				float speed = 0.0f;
-+				float qa[4];
-+				memcpy(qa, qt, sizeof(qa));
-+				for (int s = 1; s <= 2; s++) {
-+					float qp[4], cp[4], dq[4];
-+					if (!head_orientation(t, D->latest_frame.time_ns - s * 50 * (int64_t)U_TIME_1MS_IN_NS, qp)) {
-+						speed = 1e9f;
-+						break;
-+					}
-+					quat_conj(qp, cp);
-+					quat_mul(cp, qa, dq);
-+					float ang = quat_angle_deg(dq);
-+					ang = ang > 180.0f ? 360.0f - ang : ang;
-+					speed = fmaxf(speed, ang / 0.05f);
-+					memcpy(qa, qp, sizeof(qa));
-+				}
-+				bool still = speed < 5.0f;
-+				if (D->latest_frame.frame != D->calibrated_frame && (still || !D->o_valid)) {
-+					// o: Monado's device space = o * LOCAL (a constant). Each frame gives an estimate off by its
-+					// pose's prediction error, small while the head is still but large and in the same direction
-+					// for a whole head turn: averaging those dragged o along and the warp put the image off,
-+					// seen as distortion while turning (user, 2026-11-07). So only frames rendered while the head
-+					// is still (see above) are used: a plain mean for the first ones, then a slow average;
-+					// estimates far from it on several such frames in a row mean LOCAL moved: seed again (a stale
-+					// o made the warped frames sit off and swing slowly into place, 2026-11-03).
-+					float cr[4], oe[4];
-+					quat_conj(qr, cr);
-+					quat_mul(qt, cr, oe);
-+					float a = 0.0f;
-+					if (D->o_valid) {
-+						float co2[4], rl[4];
-+						quat_conj(D->o, co2);
-+						quat_mul(co2, oe, rl);
-+						a = quat_angle_deg(rl);
-+						a = a > 180.0f ? 360.0f - a : a;
-+						D->stats.oe_sum += a;
-+						D->stats.oe_max = a > D->stats.oe_max ? a : D->stats.oe_max;
-+						D->stats.oe_n++;
-+						D->o_far = a > 4.0f ? D->o_far + 1 : 0;
-+					}
-+					if (!D->o_valid || D->o_far >= 8) {
-+						if (D->o_valid) {
-+							U_LOG_W("mdp: direct: LOCAL moved %.1f deg from the device space, o seeded again", a);
-+						}
-+						memcpy(D->o, oe, sizeof(oe));
-+						D->o_valid = true;
-+						D->o_n = 1;
-+						D->o_far = 0;
-+					} else {
-+						float dot = D->o[0] * oe[0] + D->o[1] * oe[1] + D->o[2] * oe[2] + D->o[3] * oe[3];
-+						float k = D->o_n < 20 ? 1.0f / (float)(D->o_n + 1) : 0.05f;
-+						D->o_n++;
-+						for (int i = 0; i < 4; i++) {
-+							D->o[i] += k * ((dot < 0 ? -oe[i] : oe[i]) - D->o[i]);
-+						}
-+						quat_normalize(D->o);
-+					}
-+					D->calibrated_frame = D->latest_frame.frame;
-+				}
-+				float delta[4], delta_top[4], delta_bot[4];
-+				warp_delta(D, qr, qd, delta);
-+				memcpy(D->spect_delta, delta, sizeof(delta));
-+				memcpy(delta_top, delta, sizeof(delta));
-+				memcpy(delta_bot, delta, sizeof(delta));
-+				if (D->knobs.scan_ms > 0) {
-+					// the first and the last row's lighting times (MDP_SCAN_MS)
-+					float qa[4], qb[4];
-+					int64_t half = (int64_t)(D->knobs.scan_ms * 0.5e6);
-+					if (head_orientation(t, display_ns - half, qa) && head_orientation(t, display_ns + half, qb)) {
-+						warp_delta(D, qr, qa, delta_top);
-+						warp_delta(D, qr, qb, delta_bot);
-+					}
-+				}
-+				D->stats.ax_sum += fabsf(delta[0]) * 2 * (180.0f / (float)M_PI);
-+				D->stats.ay_sum += fabsf(delta[1]) * 2 * (180.0f / (float)M_PI);
-+				D->stats.az_sum += fabsf(delta[2]) * 2 * (180.0f / (float)M_PI);
-+				float angle = quat_angle_deg(delta);
-+				D->stats.angle_sum += angle;
-+				D->stats.angle_max = angle > D->stats.angle_max ? angle : D->stats.angle_max;
-+				D->stats.angle_n++;
-+				float rel[4], hc[4];
-+				quat_conj(D->held_delta, hc);
-+				quat_mul(hc, delta, rel);
-+				if (!D->fresh && !D->need_refresh && D->held_frame == D->latest_frame.frame &&
-+				    quat_angle_deg(rel) < WARP_SKIP_DEG) {
-+					// the panels show this frame warped to a pose within a fraction of a pixel of this one
-+					D->stats.skipped++;
-+					commit_raw = false;
-+				} else if (!D->lens && D->fresh && angle < D->knobs.thr_deg && D->knobs.yaw_deg == 0) {
-+					commit_raw = true; // close enough: no GPU work
-+				} else if (!D->lens && angle > WARP_MAX_DEG) {
-+					// not a head motion between render and display (a frame lasts tens of ms): the frame's pose is
-+					// from another LOCAL or the tracking jumped (seen worn: 112 and 142 deg while Meta's tracking had
-+					// lost the position, 2026-11-07). Warped that far the panels show mostly black: show it as is
-+					D->stats.wild++;
-+				} else if (warp_init(t)) {
-+					int o = warp_free_set(D);
-+					double gpu_ms = 0;
-+					int64_t t0 = os_monotonic_get_ns();
-+					D->tick_st[0] = t0;
-+					if (o >= 0 && warp_render(t, o, delta_top, delta_bot, &gpu_ms)) {
-+						D->tick_st[1] = os_monotonic_get_ns();
-+						warp_snapshot(D, o);
-+						int64_t tc0 = os_monotonic_get_ns();
-+						D->tick_st[2] = tc0;
-+						bool committed = direct_commit(t, D->out[o], -1, o, direct_ack_frame(D));
-+						D->tick_st[3] = os_monotonic_get_ns();
-+						spect_tick(t);
-+						D->stats.commit_ms_sum += (double)(os_monotonic_get_ns() - tc0) / 1e6;
-+						if (committed) {
-+							warped = true;
-+							D->held_frame = D->latest_frame.frame;
-+							memcpy(D->held_delta, delta, sizeof(delta[0]) * 4);
-+							D->stats.warp_commits++;
-+							D->stats.gpu_ms_sum += gpu_ms;
-+							D->stats.gpu_ms_max = gpu_ms > D->stats.gpu_ms_max ? gpu_ms : D->stats.gpu_ms_max;
-+							D->stats.cpu_ms_sum += (double)(os_monotonic_get_ns() - t0) / 1e6;
-+							if (D->fresh) {
-+								D->stats.fresh_warped++;
-+							}
-+						}
-+					} else if (o < 0) {
-+						D->stats.no_set++;
-+					}
-+				}
-+			}
-+		}
-+		bool committed = warped;
-+		if (D->lost_now && commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
-+			committed = true;
-+			if (!D->lost_shown) {
-+				U_LOG_W("mdp: direct: the head is not tracked: the panels show dark blue");
-+			}
-+			D->lost_shown = true;
-+			D->held_frame = 0; // (shown again, warped, once the head is tracked)
-+			direct_ack_early(D);
-+			D->fresh = false;
-+			D->need_refresh = false;
-+		} else if (D->lost_now) {
-+			// (a failed commit is tried again at the next tick)
-+		} else if (warped) {
-+			direct_ack_early(D);
-+			D->fresh = false;
-+			D->need_refresh = false;
-+		} else if (commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
-+			committed = true;
-+			D->stats.raw_commits++;
-+			// the panels show this frame as rendered, i.e. warped by the identity: a head that stays still
-+			// (delta < WARP_SKIP_DEG) needs no warp pass for it (it used to re-warp every raw frame once)
-+			D->held_frame = D->latest_frame.frame;
-+			D->held_delta[0] = D->held_delta[1] = D->held_delta[2] = 0;
-+			D->held_delta[3] = 1;
-+			direct_ack_early(D);
-+			D->fresh = false;
-+			D->need_refresh = false;
-+		}
-+		if (committed && !D->lost_now && D->lost_shown) {
-+			D->lost_shown = false;
-+			U_LOG_W("mdp: direct: the head is tracked again");
-+		}
-+		int64_t done = os_monotonic_get_ns() - vsync;
-+		if (committed && done > MDP_PERIOD_NS) {
-+			D->stats.late++;
-+			// each one is a frame shown a vsync late (a jump while the head moves): where its time went
-+			static int64_t log_since;
-+			static unsigned logged;
-+			if (now - log_since > 10 * (int64_t)U_TIME_1S_IN_NS) {
-+				log_since = now;
-+				logged = 0;
-+			}
-+			if (logged++ < 10) {
-+				U_LOG_W("mdp: direct: late commit, done at vsync + %.2f ms: tick woke %.2f ms late, lock %.2f, mesh %.2f, "
-+				        "gpu wait %.2f (gpu %.2f), commit ioctl %.2f; at vsync + %.2f warp, %.2f warped, %.2f commit, %.2f committed",
-+				        (double)done / 1e6, (double)(entered - vsync - D->tick_offset_ns) / 1e6,
-+				        (double)(now - entered) / 1e6, (double)D->tick_mesh_ns / 1e6, (double)D->tick_wait_ns / 1e6,
-+				        D->tick_gpu_ms, (double)D->commit_ioctl_ns / 1e6, (double)(D->tick_st[0] - vsync) / 1e6,
-+				        (double)(D->tick_st[1] - vsync) / 1e6, (double)(D->tick_st[2] - vsync) / 1e6,
-+				        (double)(D->tick_st[3] - vsync) / 1e6);
-+			}
-+		}
-+		D->commit_late = committed && D->commit_ioctl_ns > U_TIME_1MS_IN_NS && done > MDP_PERIOD_NS - U_TIME_1MS_IN_NS / 2;
-+		if (newest >= 0) {
-+			D->latest = newest;
-+			D->latest_frame = newest_frame;
-+			D->fresh = true;
-+		}
-+	}
-+	direct_release_unused(D);
-+	if (D->stats.since_ns == 0) {
-+		D->stats.since_ns = now;
-+	} else if (now - D->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
-+		double el = (double)(now - D->stats.since_ns) / 1e9;
-+		struct mdp_direct_stats *s = &D->stats;
-+		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
-+		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
-+		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
-+		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; not warped (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
-+		        "vsync, display at vsync + %.1f ms",
-+		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
-+		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
-+		        s->warp_commits ? s->cpu_ms_sum / s->warp_commits : 0.0,
-+		        s->warp_commits ? s->mesh_ms_sum / s->warp_commits : 0.0,
-+		        s->warp_commits ? s->wait_ms_sum / s->warp_commits : 0.0,
-+		        s->warp_commits ? s->commit_ms_sum / s->warp_commits : 0.0, s->angle_n ? s->angle_sum / s->angle_n : 0.0,
-+		        s->angle_max,
-+		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
-+		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
-+		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
-+		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
-+		        D->knobs.display_delay_ms);
-+		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
-+		        "never shown %u; came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
-+		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
-+		        s->phase[5], s->phase[6]);
-+		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
-+		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
-+		        s->perr_over[2], s->perr_n);
-+
-+		if (s->age_n > 0) {
-+			// for driver_quest1's pose prediction, written by the files thread
-+			mdp_files.age_ms = s->age_ms_sum / s->age_n;
-+			__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
-+		}
-+		*s = (struct mdp_direct_stats){.since_ns = now};
-+	}
-+	pthread_mutex_unlock(&D->lock);
-+}
-+
-+//! The vsync thread's publication of the panels' real vsync (struct q1d_vsync, read by the layer of vrcompositor and by
-+//! driver_quest1).
-+struct vsync_pub
-+{
-+	struct q1d_vsync *page; //!< NULL until mapped
-+	bool failed;            //!< mapping it failed (logged once)
-+	uint32_t seq;
-+	int64_t prev;   //!< the previous vsync
-+	double period;  //!< ns, averaged over ~64 periods
-+	uint64_t count; //!< vsyncs so far (q1d_vsync::count)
-+};
-+
-+static void
-+vsync_publish(struct vsync_pub *v, int64_t ts)
-+{
-+	if (v->page == NULL) {
-+		if (v->failed) {
-+			return;
-+		}
-+		// not unlinked when Monado stops: a layer that mapped it keeps reading the same page after a restart
-+		int fd = open(Q1D_VSYNC_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-+		void *p = MAP_FAILED;
-+		if (fd >= 0) {
-+			fchmod(fd, 0644); // vrcompositor runs as another user
-+			if (ftruncate(fd, 4096) == 0) {
-+				p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-+			}
-+			close(fd);
-+		}
-+		if (p == MAP_FAILED) {
-+			U_LOG_E("mdp: cannot map %s: %s; vrcompositor's vblanks will not follow the panels", Q1D_VSYNC_FILE,
-+			        strerror(errno));
-+			v->failed = true;
-+			return;
-+		}
-+		v->page = p;
-+		v->seq = __atomic_load_n(&v->page->seq, __ATOMIC_RELAXED) & ~1u;
-+		v->count = __atomic_load_n(&v->page->count, __ATOMIC_RELAXED); // goes on from the last run's
-+		// the last run's estimate when there is one: driver_quest1 reads it at once for SteamVR's display frequency
-+		int64_t last = __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED);
-+		v->period = last > MDP_PERIOD_NS * 49 / 50 && last < MDP_PERIOD_NS * 51 / 50 ? (double)last : (double)MDP_PERIOD_NS;
-+	}
-+	if (v->prev > 0 && ts > v->prev) {
-+		// one period, or a few when this thread missed some (a vsync event only keeps the last timestamp)
-+		double d = (double)(ts - v->prev);
-+		double k = round(d / v->period);
-+		if (k >= 1.0 && k <= 4.0 && fabs(d / k - v->period) < v->period * 0.02) {
-+			v->period += (d / k - v->period) / 64.0;
-+		}
-+		v->count += k >= 1.0 ? (uint64_t)k : 1;
-+	} else if (v->prev == 0) {
-+		v->count++;
-+	}
-+	v->prev = ts;
-+	__atomic_store_n(&v->page->seq, v->seq + 1, __ATOMIC_RELAXED);
-+	__atomic_thread_fence(__ATOMIC_RELEASE);
-+	__atomic_store_n(&v->page->vsync_ns, ts, __ATOMIC_RELAXED);
-+	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->period), __ATOMIC_RELAXED);
-+	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
-+	v->seq += 2;
-+	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
-+}
-+
-+//! Steam Link VR streams and the headset is not asleep (MDP_STREAMING), checked twice a second.
-+static bool
-+streaming_unworn(void)
-+{
-+	static int64_t checked;
-+	static bool on;
-+	int64_t now = os_monotonic_get_ns();
-+	if (now - checked < U_TIME_1S_IN_NS / 2) {
-+		return on;
-+	}
-+	checked = now;
-+	struct stat st;
-+	struct timespec rt;
-+	clock_gettime(CLOCK_REALTIME, &rt);
-+	on = stat(MDP_STREAMING, &st) == 0 && rt.tv_sec - st.st_mtime <= 3 && access(MDP_STANDBY, F_OK) != 0;
-+	return on;
-+}
-+
-+static void *
-+vsync_thread_func(void *ptr)
-+{
-+	struct mdp_target *t = ptr;
-+	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
-+	struct vsync_pub pub = {0};
-+
-+	// Each vsync this thread warps and commits the next image within one 13.9 ms period. As a normal
-+	// thread under SteamVR's load (load average 10+) it was sometimes scheduled too late, and the panels
-+	// showed the previous image again for a vsync: a one-frame jump while the head turns. Real-time,
-+	// on the big cores, above every other real-time thread of the VR stack (MDP_VSYNC_RT_PRIO): at 40 it
-+	// woke up to 6 ms late behind vrcompositor's render thread (SCHED_RR 99 then, on cores 4-6) and Meta's
-+	// ELEVATED tracking threads (FIFO 48, big cores) while Steam worked (worn, 2026-11-08).
-+	struct sched_param sp = {.sched_priority = MDP_VSYNC_RT_PRIO};
-+	int se = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-+	cpu_set_t big;
-+	CPU_ZERO(&big);
-+	for (int c = 4; c < 8; c++) {
-+		CPU_SET(c, &big);
-+	}
-+	int ae = pthread_setaffinity_np(pthread_self(), sizeof(big), &big);
-+	if (se != 0 || ae != 0) {
-+		U_LOG_W("mdp: vsync thread: SCHED_FIFO %s, big cores %s", se ? strerror(se) : "ok", ae ? strerror(ae) : "ok");
-+	}
-+
-+	char buf[64];
-+	os_thread_helper_lock(&t->vsync_thread);
-+	while (os_thread_helper_is_running_locked(&t->vsync_thread)) {
-+		os_thread_helper_unlock(&t->vsync_thread);
-+
-+		struct pollfd p[2 + 2 * DIRECT_COMMITS] = {{t->vsync_fd, POLLPRI | POLLERR, 0}, {t->prox_fd, POLLIN, 0}};
-+		int nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
-+		int64_t ts = 0;
-+		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? 14 : 100) > 0 && p[0].revents != 0) {
-+			lseek(t->vsync_fd, 0, SEEK_SET);
-+			ssize_t n = read(t->vsync_fd, buf, sizeof(buf) - 1);
-+			buf[n > 0 ? n : 0] = '\0';
-+			long long v = 0;
-+			if (sscanf(buf, "VSYNC=%lld", &v) == 1) {
-+				ts = v; // CLOCK_MONOTONIC ns
-+			}
-+		}
-+
-+		direct_handle_fences(t, p + 2, nfences);
-+		if (ts > 0) {
-+			vsync_publish(&pub, ts);
-+		}
-+		os_thread_helper_lock(&t->vsync_thread);
-+		if (ts > 0) {
-+			t->last_vsync_ns = ts;
-+		}
-+		if (t->prox_fd >= 0 && (p[1].revents & POLLIN)) {
-+			read_prox_locked(t);
-+		} else {
-+			update_worn_locked(t);
-+		}
-+		if (t->unblanked && os_monotonic_get_ns() - t->last_present_ns > U_TIME_1S_IN_NS) {
-+			set_panels_locked(t, false);
-+		}
-+		if (t->dark && !t->unblanked &&
-+		    (t->standby || os_monotonic_get_ns() - t->dark_since_ns > MDP_DARK_HOLD_NS)) {
-+			panels_power_down_locked(t);
-+		}
-+		poll_brightness_locked(t);
-+		os_thread_helper_unlock(&t->vsync_thread);
-+		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
-+		t->direct.tick_offset_ns = 0;
-+		if (ts > 0 && t->direct.client_fd >= 0 && t->unblanked) {
-+			float lead = t->direct.knobs.lead_ms;
-+			if (lead > 0.0f && lead < 13.0f) {
-+				int64_t wake = ts + MDP_PERIOD_NS - (int64_t)(lead * 1e6);
-+				if (wake > os_monotonic_get_ns()) {
-+					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
-+					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
-+					}
-+				}
-+				t->direct.tick_offset_ns = wake - ts;
-+			}
-+		}
-+		direct_tick(t, ts);
-+		os_thread_helper_lock(&t->vsync_thread);
-+	}
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	return NULL;
-+}
-+
-+static int64_t
-+get_last_vsync(struct mdp_target *t, bool *out_worn)
-+{
-+	os_thread_helper_lock(&t->vsync_thread);
-+	int64_t v = t->last_vsync_ns;
-+	*out_worn = t->worn;
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	return v;
-+}
-+
-+
-+/*
-+ *
-+ * Images.
-+ *
-+ */
-+
-+static void
-+free_images(struct mdp_target *t)
-+{
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
-+		if (t->images[i].view != VK_NULL_HANDLE) {
-+			vk->vkDestroyImageView(vk->device, t->images[i].view, NULL);
-+		}
-+		if (t->images[i].handle != VK_NULL_HANDLE) {
-+			vk->vkDestroyImage(vk->device, t->images[i].handle, NULL);
-+		}
-+		if (t->memory[i] != VK_NULL_HANDLE) {
-+			vk->vkFreeMemory(vk->device, t->memory[i], NULL);
-+		}
-+		if (t->ahb[i] != NULL) {
-+			AHardwareBuffer_release(t->ahb[i]);
-+		}
-+		close_fd(&t->release_fence[i]);
-+		t->images[i] = (struct comp_target_image){0};
-+		t->memory[i] = VK_NULL_HANDLE;
-+		t->ahb[i] = NULL;
-+		t->buffer_fd[i] = -1;
-+	}
-+	t->base.images = NULL;
-+	t->base.image_count = 0;
-+}
-+
-+static bool
-+create_image(struct mdp_target *t, uint32_t i, VkImageUsageFlags usage, VkFormat view_format)
-+{
-+	struct comp_target *ct = &t->base;
-+	struct vk_bundle *vk = &ct->c->base.vk;
-+	PFN_vkGetAndroidHardwareBufferPropertiesANDROID get_props =
-+	    (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)vk->vkGetDeviceProcAddr(
-+	        vk->device, "vkGetAndroidHardwareBufferPropertiesANDROID");
-+	if (get_props == NULL) {
-+		COMP_ERROR(ct->c, "mdp: VK_ANDROID_external_memory_android_hardware_buffer not enabled");
-+		return false;
-+	}
-+
-+	AHardwareBuffer_Desc desc = {
-+	    .width = MDP_W,
-+	    .height = MDP_H,
-+	    .layers = 1,
-+	    .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
-+	    .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
-+	             AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
-+	};
-+	int r = AHardwareBuffer_allocate(&desc, &t->ahb[i]);
-+	if (r != 0) {
-+		COMP_ERROR(ct->c, "mdp: AHardwareBuffer_allocate: %d (is the graphics allocator HAL running?)", r);
-+		return false;
-+	}
-+	AHardwareBuffer_describe(t->ahb[i], &desc);
-+	const mdp_native_handle *nh = t->get_native_handle(t->ahb[i]);
-+	// gralloc private_handle_t: fd, fd_metadata, magic, flags, ...
-+	t->buffer_fd[i] = nh->data[0];
-+	t->ubwc[i] = ((uint32_t)nh->data[3] & PRIV_FLAGS_UBWC_ALIGNED) != 0;
-+	t->stride_px[i] = desc.stride;
-+
-+	VkAndroidHardwareBufferFormatPropertiesANDROID fmt = {
-+	    .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
-+	VkAndroidHardwareBufferPropertiesANDROID props = {
-+	    .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID, .pNext = &fmt};
-+	VkResult ret = get_props(vk->device, t->ahb[i], &props);
-+	if (ret != VK_SUCCESS) {
-+		COMP_ERROR(ct->c, "mdp: vkGetAndroidHardwareBufferPropertiesANDROID: %d", ret);
-+		return false;
-+	}
-+
-+	VkFormat formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
-+	VkImageFormatListCreateInfo list = {
-+	    .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = 2, .pViewFormats = formats};
-+	VkExternalMemoryImageCreateInfo ext = {
-+	    .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-+	    .pNext = &list,
-+	    .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
-+	};
-+	VkImageCreateInfo ici = {
-+	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-+	    .pNext = &ext,
-+	    .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
-+	    .imageType = VK_IMAGE_TYPE_2D,
-+	    .format = VK_FORMAT_R8G8B8A8_UNORM,
-+	    .extent = {MDP_W, MDP_H, 1},
-+	    .mipLevels = 1,
-+	    .arrayLayers = 1,
-+	    .samples = VK_SAMPLE_COUNT_1_BIT,
-+	    .tiling = VK_IMAGE_TILING_OPTIMAL,
-+	    .usage = usage,
-+	    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-+	};
-+	ret = vk->vkCreateImage(vk->device, &ici, NULL, &t->images[i].handle);
-+	if (ret != VK_SUCCESS) {
-+		COMP_ERROR(ct->c, "mdp: vkCreateImage (usage %#x): %d", usage, ret);
-+		return false;
-+	}
-+
-+	VkImportAndroidHardwareBufferInfoANDROID imp = {
-+	    .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, .buffer = t->ahb[i]};
-+	VkMemoryDedicatedAllocateInfo ded = {
-+	    .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = t->images[i].handle};
-+	VkMemoryAllocateInfo mai = {
-+	    .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-+	    .pNext = &ded,
-+	    .allocationSize = props.allocationSize,
-+	    .memoryTypeIndex = (uint32_t)__builtin_ctz(props.memoryTypeBits),
-+	};
-+	ret = vk->vkAllocateMemory(vk->device, &mai, NULL, &t->memory[i]);
-+	if (ret == VK_SUCCESS) {
-+		ret = vk->vkBindImageMemory(vk->device, t->images[i].handle, t->memory[i], 0);
-+	}
-+	if (ret != VK_SUCCESS) {
-+		COMP_ERROR(ct->c, "mdp: AHB import: %d", ret);
-+		return false;
-+	}
-+
-+	VkImageViewCreateInfo vci = {
-+	    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-+	    .image = t->images[i].handle,
-+	    .viewType = VK_IMAGE_VIEW_TYPE_2D,
-+	    .format = view_format,
-+	    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
-+	};
-+	ret = vk->vkCreateImageView(vk->device, &vci, NULL, &t->images[i].view);
-+	return ret == VK_SUCCESS;
-+}
-+
-+static void
-+target_create_images(struct comp_target *ct,
-+                     const struct comp_target_create_images_info *create_info,
-+                     struct vk_bundle_queue *present_queue)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+
-+	// The buffers are R8G8B8A8_UNORM; render through an sRGB view if asked.
-+	bool srgb = false;
-+	for (uint32_t i = 0; i < create_info->format_count; i++) {
-+		VkFormat f = create_info->formats[i];
-+		if (f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_B8G8R8A8_SRGB) {
-+			srgb = true;
-+			break;
-+		}
-+		if (f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM) {
-+			break;
-+		}
-+	}
-+	VkFormat view_format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-+
-+	free_images(t);
-+	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
-+		if (!create_image(t, i, create_info->image_usage, view_format)) {
-+			free_images(t);
-+			return;
-+		}
-+	}
-+	t->next_image = 0;
-+	t->base.image_count = MDP_IMAGES;
-+	t->base.images = t->images;
-+	t->base.width = MDP_W;
-+	t->base.height = MDP_H;
-+	t->base.format = view_format;
-+	t->base.final_layout = VK_IMAGE_LAYOUT_GENERAL;
-+	COMP_INFO(ct->c, "mdp: %d gralloc buffers %ux%u (stride %u px, %s, %s view)", MDP_IMAGES, MDP_W, MDP_H,
-+	          t->stride_px[0], t->ubwc[0] ? "UBWC" : "linear", srgb ? "sRGB" : "UNORM");
-+}
-+
-+
-+/*
-+ *
-+ * Target members.
-+ *
-+ */
-+
-+static bool
-+target_init_pre_vulkan(struct comp_target *ct)
-+{
-+	return true;
-+}
-+
-+static bool
-+target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
-+{
-+	mdpt(ct)->has_init_vulkan = true;
-+	return true;
-+}
-+
-+/*!
-+ * SteamVR's vrcompositor scans its own, already distorted frames out on the panels (the Quest 1
-+ * Vulkan layer, QUEST1_DIRECT_SCANOUT) while this file names a live process. The compositor then
-+ * renders and commits nothing; it only keeps the panels on while the headset is worn.
-+ */
-+#define MDP_EXTERNAL_SCANOUT "/tmp/quest1-scanout"
-+
-+static bool
-+external_scanout_active(struct mdp_target *t)
-+{
-+	int64_t now = os_monotonic_get_ns();
-+	if (now - t->external_checked_ns < 100 * U_TIME_1MS_IN_NS) {
-+		return t->external;
-+	}
-+	t->external_checked_ns = now;
-+	bool active = false;
-+	FILE *f = fopen(MDP_EXTERNAL_SCANOUT, "r");
-+	if (f != NULL) {
-+		int pid = 0;
-+		active = fscanf(f, "%d", &pid) == 1 && pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
-+		fclose(f);
-+	}
-+	// the layer's last commit must be on the panels before ours: a short grace after it went away
-+	active = active || t->direct.client_fd >= 0 || now - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
-+	if (active != t->external) {
-+		U_LOG_W("mdp: external scanout %s", active ? "started: compositing paused" : "stopped");
-+		t->external_since_ns = now;
-+	}
-+	t->external = active;
-+	return active;
-+}
-+
-+static bool
-+target_check_ready(struct comp_target *ct)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	if (!external_scanout_active(t)) {
-+		return true;
-+	}
-+	// No frame of ours: keep the panels and the GPU clock as if we were presenting.
-+	os_thread_helper_lock(&t->vsync_thread);
-+	if (t->worn) {
-+		t->last_present_ns = os_monotonic_get_ns();
-+		set_panels_locked(t, true);
-+	}
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	return false;
-+}
-+
-+static bool
-+target_has_images(struct comp_target *ct)
-+{
-+	return mdpt(ct)->base.images != NULL;
-+}
-+
-+/*!
-+ * While SteamVR's frames are on the panels (external scanout) the compositor renders nothing, so its 3 images
-+ * (2880x1600, 17.6 MB of ION each) go back until it renders again (comp_renderer_free_idle_images). Only after a
-+ * second of that: before, the panels may still scan out our last commit.
-+ */
-+static bool
-+target_free_images(struct comp_target *ct)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	if (t->base.images == NULL || !external_scanout_active(t) ||
-+	    os_monotonic_get_ns() - t->external_since_ns < U_TIME_1S_IN_NS) {
-+		return false;
-+	}
-+	free_images(t);
-+	return true;
-+}
-+
-+static VkResult
-+target_acquire(struct comp_target *ct, uint32_t *out_index)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	uint32_t i = t->next_image;
-+	t->next_image = (i + 1) % MDP_IMAGES;
-+
-+	// Wait until the display engine no longer reads this buffer.
-+	int64_t t0 = os_monotonic_get_ns();
-+	if (t->release_fence[i] >= 0) {
-+		struct pollfd p = {t->release_fence[i], POLLIN, 0};
-+		if (poll(&p, 1, 100) == 0) {
-+			COMP_WARN(ct->c, "mdp: release fence of image %u timed out", i);
-+		}
-+		close_fd(&t->release_fence[i]);
-+	}
-+	t->stats.fence_wait_ns += os_monotonic_get_ns() - t0;
-+	*out_index = i;
-+	return VK_SUCCESS;
-+}
-+
-+static VkResult
-+target_present(struct comp_target *ct,
-+               struct vk_bundle_queue *present_queue,
-+               uint32_t index,
-+               uint64_t timeline_semaphore_value,
-+               int64_t desired_present_time_ns,
-+               int64_t present_slop_ns)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	struct vk_bundle *vk = &t->base.c->base.vk;
-+
-+	//! @todo Pass an acquire fence (sync fd) instead of waiting for the GPU here.
-+	int64_t t0 = os_monotonic_get_ns();
-+	vk_queue_lock(present_queue);
-+	vk->vkQueueWaitIdle(present_queue->queue);
-+	vk_queue_unlock(present_queue);
-+	int64_t t1 = os_monotonic_get_ns();
-+	int64_t gpu_wait = t1 - t0;
-+	t->stats.gpu_wait_ns += gpu_wait;
-+	if (gpu_wait > t->stats.max_gpu_wait_ns) {
-+		t->stats.max_gpu_wait_ns = gpu_wait;
-+	}
-+	if (t1 > desired_present_time_ns) {
-+		t->stats.late++;
-+		t->stats.late_ns += t1 - desired_present_time_ns;
-+	}
-+	t->stats.presents++;
-+	if (t->stats.since_ns == 0) {
-+		t->stats.since_ns = t1;
-+	} else if (t1 - t->stats.since_ns > 2 * U_TIME_1S_IN_NS) {
-+		double n = t->stats.presents, el = (double)(t1 - t->stats.since_ns) / 1e9;
-+		COMP_INFO(ct->c, "mdp: %.1f fps, fence wait %.2f ms, gpu wait %.2f ms (max %.2f), late %u (%.2f ms avg)",
-+		          n / el, t->stats.fence_wait_ns / n / 1e6,
-+		          t->stats.gpu_wait_ns / n / 1e6, t->stats.max_gpu_wait_ns / 1e6, t->stats.late,
-+		          t->stats.late ? t->stats.late_ns / (double)t->stats.late / 1e6 : 0.0);
-+		t->stats = (typeof(t->stats)){.since_ns = t1};
-+	}
-+
-+	os_thread_helper_lock(&t->vsync_thread);
-+	// our own frames (black, at start, before any app) don't replace the boot animation's held frame: only
-+	// SteamVR's (direct_tick, target_check_ready) take the panels over
-+	bool worn = t->worn && !splash_held_locked(t);
-+	if (worn) {
-+		t->last_present_ns = t1;
-+		set_panels_locked(t, true);
-+	}
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	if (!worn) {
-+		return VK_SUCCESS; // panels off (or held by the boot animation): nothing to scan out
-+	}
-+
-+	// One DMA pipe per panel; each pipe fetches its half of the buffer.
-+	struct mdp_input_layer layers[2];
-+	memset(layers, 0, sizeof(layers));
-+	const uint32_t pipes[2] = {64, 128}; // DMA0, DMA1
-+	for (int h = 0; h < 2; h++) {
-+		struct mdp_input_layer *l = &layers[h];
-+		l->pipe_ndx = pipes[h];
-+		l->alpha = 0xff;
-+		l->blend_op = BLEND_OP_OPAQUE;
-+		l->color_space = MDP_CSC_ITU_R_709;
-+		l->src_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
-+		l->dst_rect = (struct mdp_rect){h * MDP_HALF, 0, MDP_HALF, MDP_H};
-+		l->buffer.width = t->stride_px[index];
-+		l->buffer.height = MDP_H;
-+		l->buffer.format = t->ubwc[index] ? MDP_RGBA_8888_UBWC : MDP_RGBA_8888;
-+		l->buffer.planes[0].fd = t->buffer_fd[index];
-+		l->buffer.planes[0].stride = t->stride_px[index] * 4;
-+		l->buffer.plane_count = 1;
-+		l->buffer.fence = -1;
-+	}
-+	if (head_lost(t)) {
-+		layers_fill(layers, 2, MDP_LOST_COLOR); // (only Monado's own frames: no app yet)
-+	}
-+	struct mdp_layer_commit c;
-+	memset(&c, 0, sizeof(c));
-+	c.version = MDP_COMMIT_VERSION_1_0;
-+	c.commit_v1.input_layers = layers;
-+	c.commit_v1.input_layer_cnt = 2;
-+	c.commit_v1.release_fence = -1;
-+	c.commit_v1.retire_fence = -1;
-+	// Only one committer at a time, and never ours while the layer's frames are on the panels (the pipes'
-+	// geometry changes between the two, mdss refuses a commit that races with the other's)
-+	os_thread_helper_lock(&t->vsync_thread);
-+	bool layer_owns = t->direct.client_fd >= 0 || os_monotonic_get_ns() - t->direct.left_ns < 300 * U_TIME_1MS_IN_NS;
-+	int ret = layer_owns ? 0 : ioctl(t->fb_fd, MSMFB_ATOMIC_COMMIT, &c);
-+	int err = errno;
-+	os_thread_helper_unlock(&t->vsync_thread);
-+	if (layer_owns) {
-+		return VK_SUCCESS;
-+	}
-+	if (ret < 0) {
-+		COMP_ERROR(ct->c, "mdp: MSMFB_ATOMIC_COMMIT: %s (layer errors %d %d)", strerror(err), layers[0].error_code,
-+		           layers[1].error_code);
-+		return VK_ERROR_SURFACE_LOST_KHR;
-+	}
-+	close_fd(&c.commit_v1.retire_fence);
-+	close_fd(&t->release_fence[index]);
-+	t->release_fence[index] = c.commit_v1.release_fence;
-+	return VK_SUCCESS;
-+}
-+
-+static VkResult
-+target_wait_for_present(struct comp_target *ct, time_duration_ns timeout_ns)
-+{
-+	return VK_ERROR_EXTENSION_NOT_PRESENT;
-+}
-+
-+static void
-+target_flush(struct comp_target *ct)
-+{}
-+
-+static void
-+target_calc_frame_pacing(struct comp_target *ct,
-+                         int64_t *out_frame_id,
-+                         int64_t *out_wake_up_time_ns,
-+                         int64_t *out_desired_present_time_ns,
-+                         int64_t *out_present_slop_ns,
-+                         int64_t *out_predicted_display_time_ns)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	int64_t now = os_monotonic_get_ns();
-+	bool worn;
-+	int64_t vsync = get_last_vsync(t, &worn);
-+	if (vsync <= 0) {
-+		vsync = now;
-+	}
-+	// The panels stop sending vsyncs once off: the last one is extrapolated.
-+	int64_t period = worn ? MDP_PERIOD_NS : MDP_IDLE_PERIOD_NS;
-+
-+	// First vsync that leaves the compositor its render budget, and never the
-+	// same one twice.
-+	int64_t target = vsync + MDP_PERIOD_NS;
-+	while (target < now + MDP_RENDER_BUDGET_NS || target <= t->last_display_ns) {
-+		target += period;
-+	}
-+	t->last_display_ns = target;
-+
-+	*out_frame_id = ++t->frame_id;
-+	*out_wake_up_time_ns = target - MDP_RENDER_BUDGET_NS;
-+	*out_desired_present_time_ns = target;
-+	*out_present_slop_ns = U_TIME_HALF_MS_IN_NS;
-+	// The commit is latched at that vsync and scanned out during the next period.
-+	*out_predicted_display_time_ns = target + MDP_PERIOD_NS / 2;
-+}
-+
-+static void
-+target_mark_timing_point(struct comp_target *ct, enum comp_target_timing_point point, int64_t frame_id, int64_t when_ns)
-+{}
-+
-+static VkResult
-+target_update_timings(struct comp_target *ct)
-+{
-+	return VK_SUCCESS;
-+}
-+
-+static void
-+target_info_gpu(struct comp_target *ct, int64_t frame_id, int64_t gpu_start_ns, int64_t gpu_end_ns, int64_t when_ns)
-+{}
-+
-+static VkResult
-+target_queue_supports_present(struct comp_target *ct, struct vk_bundle_queue *queue, VkBool32 *out_supported)
-+{
-+	*out_supported = VK_TRUE;
-+	return VK_SUCCESS;
-+}
-+
-+static void
-+target_set_title(struct comp_target *ct, const char *title)
-+{}
-+
-+static bool
-+target_is_shared_presentable_image(struct comp_target *ct)
-+{
-+	return false;
-+}
-+
-+static void
-+target_destroy(struct comp_target *ct)
-+{
-+	struct mdp_target *t = mdpt(ct);
-+	direct_destroy(t);
-+	os_thread_helper_destroy(&t->vsync_thread);
-+	if (t->has_init_vulkan) {
-+		free_images(t);
-+	}
-+	if (t->fb_fd >= 0) {
-+		unsigned int off = 0;
-+		ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &off);
-+		take_splash_locked(t, false); // q1splash must not commit on the panels blanked here
-+		t->unblanked = true; // force: also blank what an earlier process left on
-+		set_panels_locked(t, false);
-+		if (t->dark) {
-+			panels_power_down_locked(t); // not left powered by a Monado that is gone
-+		}
-+	}
-+	close_fd(&t->prox_fd);
-+	close_fd(&t->vsync_fd);
-+	close_fd(&t->fb_fd);
-+	free(t);
-+}
-+
-+
-+/*
-+ *
-+ * Factory.
-+ *
-+ */
-+
-+static bool
-+factory_detect(const struct comp_target_factory *ctf, struct comp_compositor *c)
-+{
-+	return access("/dev/syncboss0", F_OK) == 0 && access("/sys/class/graphics/fb0/vsync_event", R_OK) == 0;
-+}
-+
-+static bool
-+factory_create_target(const struct comp_target_factory *ctf, struct comp_compositor *c, struct comp_target **out_ct)
-+{
-+	void *nw = android_dlopen("libnativewindow.so", RTLD_NOW);
-+	void *get_handle = nw != NULL ? android_dlsym(nw, "AHardwareBuffer_getNativeHandle") : NULL;
-+	if (get_handle == NULL) {
-+		COMP_ERROR(c, "mdp: no AHardwareBuffer_getNativeHandle in libnativewindow.so");
-+		return false;
-+	}
-+
-+	load_panel_calibration();
-+	mdp_files_start();
-+	struct mdp_target *t = U_TYPED_CALLOC(struct mdp_target);
-+	t->fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-+	t->vsync_fd = open("/sys/class/graphics/fb0/vsync_event", O_RDONLY | O_CLOEXEC);
-+	for (uint32_t i = 0; i < MDP_IMAGES; i++) {
-+		t->buffer_fd[i] = -1;
-+		t->release_fence[i] = -1;
-+	}
-+	if (t->fb_fd < 0 || t->vsync_fd < 0) {
-+		COMP_ERROR(c, "mdp: cannot open /dev/fb0 or its vsync_event: %s", strerror(errno));
-+		close_fd(&t->fb_fd);
-+		close_fd(&t->vsync_fd);
-+		free(t);
-+		return false;
-+	}
-+	*(void **)&t->get_native_handle = get_handle;
-+	direct_init(t, nw);
-+
-+	// Shown until the sensor says otherwise: its first state comes right after opening.
-+	t->worn = true;
-+	t->prox_worn = true;
-+	t->prox_covered = true;
-+	unlink(MDP_UNWORN); // worn until the sensor says otherwise
-+	t->prox_fd = -1;
-+	const char *ignore = getenv("QUEST1_IGNORE_PROX");
-+	if (ignore == NULL || strcmp(ignore, "1") != 0) {
-+		t->prox_fd = open("/dev/syncboss_powerstate0", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-+		if (t->prox_fd < 0) {
-+			COMP_WARN(c, "mdp: no proximity sensor (%s), panels always on", strerror(errno));
-+		}
-+	}
-+
-+	unsigned int on = 1;
-+	if (ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &on) < 0) {
-+		COMP_WARN(c, "mdp: MSMFB_OVERLAY_VSYNC_CTRL: %s", strerror(errno));
-+	}
-+	os_thread_helper_init(&t->vsync_thread);
-+	os_thread_helper_start(&t->vsync_thread, vsync_thread_func, t);
-+
-+	t->base.name = "mdp";
-+	t->base.c = c;
-+	t->base.init_pre_vulkan = target_init_pre_vulkan;
-+	t->base.init_post_vulkan = target_init_post_vulkan;
-+	t->base.check_ready = target_check_ready;
-+	t->base.create_images = target_create_images;
-+	t->base.has_images = target_has_images;
-+	t->base.free_images = target_free_images;
-+	t->base.acquire = target_acquire;
-+	t->base.present = target_present;
-+	t->base.wait_for_present = target_wait_for_present;
-+	t->base.flush = target_flush;
-+	t->base.calc_frame_pacing = target_calc_frame_pacing;
-+	t->base.mark_timing_point = target_mark_timing_point;
-+	t->base.update_timings = target_update_timings;
-+	t->base.info_gpu = target_info_gpu;
-+	t->base.set_title = target_set_title;
-+	t->base.queue_supports_present = target_queue_supports_present;
-+	t->base.is_shared_presentable_image = target_is_shared_presentable_image;
-+	t->base.destroy = target_destroy;
-+	t->base.wait_for_present_supported = false;
-+	*out_ct = &t->base;
-+	COMP_INFO(c, "mdp: compositor target created");
-+	return true;
-+}
-+
-+static const char *mdp_device_extensions[] = {
-+    VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
-+    VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
-+};
-+
-+const struct comp_target_factory comp_target_factory_mdp = {
-+    .name = "Quest 1 panels (MSM MDSS atomic commit)",
-+    .identifier = "mdp",
-+    .requires_vulkan_for_create = false,
-+    .is_deferred = false,
-+    .required_instance_version = 0,
-+    .required_instance_extensions = NULL,
-+    .required_instance_extension_count = 0,
-+    .optional_device_extensions = mdp_device_extensions,
-+    .optional_device_extension_count = ARRAY_SIZE(mdp_device_extensions),
-+    .detect = factory_detect,
-+    .create_target = factory_create_target,
-+};
 diff --git a/src/xrt/compositor/main/comp_window_qbridge.c b/src/xrt/compositor/main/comp_window_qbridge.c
 new file mode 100644
 index 0000000..d4f38bc
