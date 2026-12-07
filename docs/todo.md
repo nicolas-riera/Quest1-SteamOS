@@ -35,8 +35,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   ~0.3-0.9 s (ping unchanged), and the headset's vrlink throws the late frames away and resets again and again, each
   keyframe held the same way. 2026-12-07, read in both sides' code: the PC throttles while more than 5 frames are
   unacknowledged, and the headset acknowledges a frame only once it is decoded (venus: ~10 ms longer than a Quest 3).
-  Next: measure what pushes the first throttle past tens of ms on this headset, and find a headset-side lever that
-  does not write into vrlink's memory.
+  Measured the same day (docs/streaming.md, "How each stall starts"): nothing is lost on the way; each stall starts
+  when a slowly encoded frame is still arriving and the headset already asks for its "missing" packets (following a
+  count the PC announces), then the PC stops sending and throttles. Next: identify the message carrying that count and
+  why the PC announces packets before sending them; check the same capture with a Quest 3 if the user can; find a
+  headset-side lever that does not write into vrlink's memory. Also: vrlink drops ~93k datagrams at each stream start
+  (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
   it, "a state bug"). The headset's vrlink logged "Room view enabled/disabled, telling host" several times a second;

@@ -1304,6 +1304,32 @@ vrlink of 2.19.3, disassembled, read only):
   acknowledgement queue under its lock) broke vrlink's connection twice ("Timed out getting information from the
   server", the PC received nothing). The cause was not found, and the headset froze during the first try.
 
+How each stall starts, measured on the table the same day (three VRChat runs of 4-10 min, the protocol above; tools:
+`udpcap.c` on the headset's wlan0, both ways, with vrlink's clear headers; `udpq.c`, vrlink's socket queue every 2
+ms; `nicrate.ps1`, the PC adapter's bytes; the headset's clock was 261 ms ahead of the PC's, measured over ssh):
+- Nothing is lost on the way: over 5 min the headset received what the PC's adapter sent (2.52 GB, ratio 0.9999 with
+  42 bytes of headers per datagram). The PC's USB adapter was down (no multi-link traffic). The headset's sending
+  never stops, before or during a stall.
+- vrlink's datagrams carry a clear header: a 16-bit sequence number (bytes 0-1), a nonce, the message type (bytes
+  8-9; 05 03 video, 05 02 a frame's header, 0c 10 audio), the frame number (10-11) and the packet's place (14-15:
+  data below 0x800, parity from 0x800, sent 8-interleaved). Of 22,349 frames received, 1 had a hole in its data.
+- Each stall starts the same way (7 of 7 looked at): one frame comes in spread over 14-55 ms instead of 1-4 ms (the
+  PC encoding it slowly, its GPU loaded, and sending it as it goes); 10-20 ms after its first datagram, while it is
+  still arriving, the headset sends its first 56-byte datagrams (never seen in normal streaming, then ~200 a second
+  through the stall: retransmit requests), and that frame then gets 38-40 parity packets instead of ~28. 50-100 ms
+  later the PC's adapter sends nothing at all, audio included, then its throttles start (the first logged one ends
+  ~60-120 ms after the adapter went quiet) and the loop above follows. The PC logs "retransmit request for unknown
+  message" for packets it had not made yet.
+- vrlink reads its socket in time: at the first requests its queue held 0-400 KB (mostly under 200). So the
+  requests are not for datagrams waiting unread.
+- Where the headset decides to ask (vrlink 0x57cf0, the frame's receive object, read only): on a packet that carries
+  a count (u16 at +6 of the message), if the count is above the highest already handled it requests every packet of
+  the frame it has not seen below that count (0x578b0, at most 20 at a time, "too many packets were missing" past
+  512). So the request follows what the PC announces, not a timer on the headset: if the PC announces packets it has
+  not sent yet, the headset asks for them. Which message carries that count is not identified yet.
+- Apart from the stalls: at each stream start vrlink does not read its socket for ~15 s; the queue fills to its 16.8
+  MB limit and 93,274 datagrams were dropped (the socket's drop counter) at 17:23:40-17:24:10.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
