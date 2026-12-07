@@ -1,7 +1,8 @@
 // udpq.c PORT SECONDS OUT: how much a UDP socket holds unread, for the stall test (docs/streaming.md, "Stalls with a
 // lagging game"). Reads /proc/net/udp every ~2 ms and writes, per 10 ms, the largest receive queue (bytes, the
 // kernel's truesize) and drop count of the sockets with PORT as their local or remote port:
-// "<CLOCK_REALTIME us of the bin> <max rx_queue> <drops>", only for bins where the queue was not empty. If vrlink reads its socket late, the datagrams wait here while its retransmit timers run.
+// "<CLOCK_REALTIME us of the bin> <max rx_queue> <drops>", only for bins where the queue was not empty.
+// If vrlink reads its socket late, the datagrams wait here unread.
 // Read only; stops after SECONDS. Build on the headset: gcc -O2 -o udpq udpq.c. Test tool.
 #include <stdint.h>
 #include <stdio.h>
