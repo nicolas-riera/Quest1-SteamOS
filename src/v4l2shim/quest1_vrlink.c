@@ -450,6 +450,9 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 #define GATE_MAXPKT 2048 // data packets of a frame at most (0x800: parity from there)
 // a frame with nothing more for this long is cut short (the PC's throttle holds its sending up to 300 ms)
 #define GATE_STUCK_NS 400000000ull
+// once the next frame started, a frame with nothing more for this long is cut short (with the USB link up the PC sends
+// over both links, so a frame's last datagrams can come after the next one's first)
+#define GATE_GRACE_NS 30000000ull
 #define GATE_ASK_NS 250000000ull // while a keyframe is awaited, one is asked for again this often
 // a gap this long after vrlink's own reset request is that reset's (one came ~400 ms on, the PC sending nothing)
 #define VNUM_ARMED_NS 1000000000ull
@@ -461,7 +464,8 @@ static uint32_t vnum_key_in, vnum_key_out, vnum_session;
 static bool vnum_started, vnum_need_key, vnum_armed, vnum_reset_seen, vnum_bump_want;
 static uint64_t vnum_armed_at, vnum_ask_at, vnum_need_since;
 // vnum_floor: the frames up to it are dropped (the ones before the keyframe that ended the last wait)
-static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump;
+// vnum_key_from: while a keyframe is awaited, the first frame that waits for it (the ones before go their way)
+static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump, vnum_key_from;
 static unsigned vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow;
 static struct
 {
@@ -579,23 +583,28 @@ static void gate_decide(struct gframe *f, uint64_t now)
 		        (uint16_t)(f->pc - vnum_offset), (unsigned long long)(now - vnum_need_since) / 1000000);
 }
 
-// The frames after this wait for a keyframe: the frame before was cut short, or numbers are missing.
-static void vnum_wait_key(uint64_t now)
+// The frames from from_pc on wait for a keyframe: the frame before was cut short, or numbers are missing.
+static void vnum_wait_key(uint64_t now, uint16_t from_pc)
 {
-	if (vnum_need_key)
-		return;
-	vnum_need_key = true;
-	vnum_need_since = now;
-	if (vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS)
-		vnum_ask_at = now; // vrlink asked for a reset already
-	else
-		vnum_ask_keyframe(now);
-	vnum_armed = false;
+	if (vnum_need_key) {
+		if ((int16_t)(from_pc - vnum_key_from) >= 0)
+			return;
+		vnum_key_from = from_pc; // an older frame cut short: the ones after it wait too
+	} else {
+		vnum_need_key = true;
+		vnum_key_from = from_pc;
+		vnum_need_since = now;
+		if (vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS)
+			vnum_ask_at = now; // vrlink asked for a reset already
+		else
+			vnum_ask_keyframe(now);
+		vnum_armed = false;
+	}
 	// the frames already waiting whose first data packet came, oldest first
 	for (uint16_t d = GATE_FRAMES - 1; d >= 1 && vnum_need_key; d--) {
 		uint16_t pc = (uint16_t)(vnum_newest - d + 1);
 		struct gframe *f = &gate_frames[pc % GATE_FRAMES];
-		if (f->pc == pc && f->state == VN_WAIT && f->decided)
+		if (f->pc == pc && f->state == VN_WAIT && f->decided && (int16_t)(pc - vnum_key_from) >= 0)
 			gate_decide(f, now);
 	}
 }
@@ -634,26 +643,32 @@ static void gate_release(struct gframe *f)
 	f->head = f->tail = -1;
 }
 
-// A frame that waits: handed on if whole (or all sent), dropped if cut short.
-static void gate_check(struct gframe *f, uint64_t now, bool next_started)
+// A frame that waits: handed on if whole (or all sent), dropped if cut short. True if it still waits.
+static bool gate_check(struct gframe *f, uint64_t now, bool next_started)
 {
 	if (f->state != VN_WAIT)
-		return;
+		return false;
 	bool all_sent = f->h0 && f->header_max >= (f->n + 63) / 64 && f->header_max > 0;
-	if (vnum_need_key) {
+	bool over = (next_started && now - f->last_ns > GATE_GRACE_NS) || now - f->last_ns > GATE_STUCK_NS;
+	if (vnum_need_key && (int16_t)(f->pc - vnum_key_from) >= 0) {
 		// waiting for a keyframe: this frame is not one (or its first data packet never came)
-		if (next_started || now - f->last_ns > GATE_STUCK_NS)
+		if (over)
 			gate_drop(f);
 	} else if ((f->h0 && f->have >= f->n) || all_sent) {
 		gate_release(f);
-	} else if (next_started || now - f->last_ns > GATE_STUCK_NS) {
-		if (vnum_cut++ < 50)
+	} else if (over) {
+		if (!f->have && !f->h0 && !f->parity && !f->header_max) {
+			if (vnum_gaps++ < 50)
+				fprintf(stderr, "quest1_v4l2: vrlink: video message %u never came\n", f->pc);
+		} else if (vnum_cut++ < 50) {
 			fprintf(stderr, "quest1_v4l2: vrlink: video message %u cut short (%u of %u data packets, header %s), "
 			                "dropped\n",
 			        f->pc, f->have, f->n, f->h0 ? "in" : "missing");
+		}
 		gate_drop(f);
-		vnum_wait_key(now);
+		vnum_wait_key(now, (uint16_t)(f->pc + 1));
 	}
+	return f->state == VN_WAIT;
 }
 
 static void gate_drop_older(uint16_t pc)
@@ -663,13 +678,14 @@ static void gate_drop_older(uint16_t pc)
 			gate_drop(&gate_frames[i]);
 }
 
-static void gate_check_all(uint64_t now, uint16_t started)
+// The frames that wait, oldest first: handed on in order, a frame still waiting holding the ones after it.
+static void gate_check_all(uint64_t now)
 {
-	for (uint16_t d = GATE_FRAMES - 1; d >= 1; d--) { // oldest first, so they are handed on in order
+	for (uint16_t d = GATE_FRAMES - 1; d >= 1; d--) {
 		uint16_t pc = (uint16_t)(vnum_newest - d + 1);
 		struct gframe *f = &gate_frames[pc % GATE_FRAMES];
-		if (f->pc == pc && f->state == VN_WAIT)
-			gate_check(f, now, (int16_t)(started - pc) > 0);
+		if (f->pc == pc && f->state == VN_WAIT && gate_check(f, now, pc != vnum_newest))
+			return;
 	}
 }
 
@@ -692,12 +708,23 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 				fprintf(stderr, "quest1_v4l2: vrlink: video message %u came after %u, dropped\n", pc, vnum_newest);
 			return NULL;
 		}
-		gate_check_all(now, pc); // the frames before it are all sent: whole, or cut short
-		if (pc != (uint16_t)(vnum_newest + 1)) {
+		if ((int16_t)(pc - vnum_newest) > GATE_FRAMES / 2) {
 			if (vnum_gaps++ < 50)
 				fprintf(stderr, "quest1_v4l2: vrlink: video messages %u-%u never came\n",
 				        (uint16_t)(vnum_newest + 1), (uint16_t)(pc - 1));
-			vnum_wait_key(now);
+			vnum_wait_key(now, pc);
+		} else {
+			// the numbers skipped wait like frames with nothing yet: one may come late (from the other link), or be
+			// cut short with nothing
+			for (uint16_t m = (uint16_t)(vnum_newest + 1); m != pc; m++) {
+				struct gframe *g = &gate_frames[m % GATE_FRAMES];
+				gate_free_list(g->head);
+				memset(g, 0, sizeof(*g));
+				g->pc = m;
+				g->state = VN_WAIT;
+				g->head = g->tail = -1;
+				g->first_ns = g->last_ns = now;
+			}
 		}
 		gate_free_list(f->head);
 		memset(f, 0, sizeof(*f));
@@ -726,7 +753,7 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		if (idx == 0 && !f->decided) {
 			f->decided = true;
 			f->key = starts_keyframe(m + 8, room);
-			if (vnum_need_key)
+			if (vnum_need_key && (int16_t)(pc - vnum_key_from) >= 0)
 				gate_decide(f, now);
 		}
 	} else {
@@ -834,7 +861,7 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 			if (vnum_overflow++ < 10)
 				fprintf(stderr, "quest1_v4l2: vrlink: video message %u: no room to hold it, dropped\n", f->pc);
 			gate_drop(f);
-			vnum_wait_key(now);
+			vnum_wait_key(now, (uint16_t)(f->pc + 1));
 		} else {
 			int i = gate_free;
 			struct gheld *h = &gate_held[i];
@@ -853,7 +880,6 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 				f->head = i;
 			f->tail = i;
 			st = VN_HELD;
-			gate_check(f, now, false);
 		}
 	}
 	if (st == VN_HELD && gate_out_head >= 0 && !f) {
@@ -875,7 +901,7 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 			st = VN_DROP;
 		}
 	}
-	gate_check_all(now, vnum_newest); // timeouts only
+	gate_check_all(now);
 	pthread_mutex_unlock(&vnum_lock);
 	return st;
 }
