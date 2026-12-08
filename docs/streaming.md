@@ -1422,6 +1422,12 @@ A gate for whole frames (2026-12-08, the same table test):
   the PC was pushed varied from run to run (0-85 throttles); every A run with throttles stalled, the B run with 85
   throttles did not. With the USB link up too (the PC then sends ~4 MB/s on each link): one run each, no gap. The RX
   thread's CPU: 8.0 % of a core without the gate, 10.4 % with it.
+- 2026-12-08, worn: the stream ended by itself ("Timed out getting information from the server" in vrlink's log)
+  7 min 23 s after the last keyframe the gate had waited for. The gate's floor (the frames up to it are dropped: the
+  ones before that keyframe, or before the stream's first frame) stayed where it was, and the 16-bit comparison took
+  every frame 32768 numbers later for an older one: all video dropped ("video message N came after N-1, dropped").
+  A stream with no cut at all ends the same way. The floor now follows the newest frame at 1024 behind; checked: the
+  stream ran on past 8 min 38 s after the last keyframe wait, pictures coming.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
