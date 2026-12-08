@@ -75,6 +75,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   Steam and the passthrough; trackingservice froze at 11:20:26; not reproduced since). The user wants such a load
   to hold without apps being killed. Keep a capture to `/userdata` running during tests (meminfo, D-state stacks,
   kmsg: AGENTS.md section 2) and read it first after a freeze.
+  Again 2026-12-08 ~20:24 (user: "100 % a memory problem"): Open Brush (1634870) was launched and closed at once,
+  then System Monitor was opened and the headset went down (back in Android). Steam's own logs: the launch made Steam
+  install the compatibility tool 3029110 ("lepton", 1.1 GB staged) and download ~300 MB for the game (20:18-20:20,
+  the game's update suspended for "Shader Priority"); Steam's last line 20:23:49. Also running: Steam, SteamVR, the
+  v72 hands (trackingservice), and a compile of q1engines on the headset. Nothing else survived (the journal is
+  volatile, no core, no kmsg): no capture was running.
 - Tracking freezes worn (2026-11-30): the sensors HAL's `SBEventHandler` takes up to 670 ms on an IMU packet, the
   SyncBoss FIFO overflows and the tracker stops. See whether they still come since the Wi-Fi's interrupts left CPU 0.
 - Meta's tracking in standby: the cameras stop, the controllers' tracking does not (CtrlTracking 31 %, IOTmotion
