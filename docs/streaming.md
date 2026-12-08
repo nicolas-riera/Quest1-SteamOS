@@ -1397,9 +1397,11 @@ A gate for whole frames (2026-12-08, the same table test):
   VRChat), the others having lost that last header.
 - What the shim does (`src/v4l2shim/quest1_vrlink.c`): it holds each frame until all its data came (or its last
   header: then all of it was sent, and vrlink recovers what the air lost with the parity or asks for it while the PC
-  still has it), then hands it to vrlink numbered right after the last frame handed on. A frame cut short (the next
-  one starts while its data is missing and its last header never came, or nothing more for 400 ms) or a gap in the
-  numbers drops the frames after it until a keyframe (decided on the frame's first data packet), which is numbered
+  still has it), then hands it to vrlink numbered right after the last frame handed on, frames strictly in order. A
+  frame cut short (nothing more of it for 30 ms once the next one started while its data is missing and its last
+  header never came, or nothing more for 400 ms; numbers skipped wait the same way, as with the USB link up the PC
+  sends over both links and a frame can come after the next one's first datagram) drops the frames from it on until
+  a keyframe (decided on the frame's first data packet), which is numbered
   right after the last frame handed on; unless vrlink just asked for a reset, the shim asks the PC for one by adding 1
   to the counter of vrlink's next 03 01 message (the PC never sends the counter back), again every 250 ms while none
   comes. The numbers vrlink sends back (04 05 +2; 04 0f +2, +6, +16, +24) are turned back into the PC's. So vrlink
