@@ -17,3 +17,11 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-Wl,-soname,libtrackingengines.so -Wl,-z,global -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o q1engines.so q1engines.c $B/libc.so $B/libdl.so
 ls -la q1engines.so
+# q1hexagon: libhexagon.so for trackingservice (q1hexagon.c), install as /usr/local/lib/q1track/q1hexagon.so; it needs
+# what Meta's needs (liblog, libadsprpc_system): boltlib looks FastRPC functions up through libhexagon.so's handle
+S=/android/system/lib64
+gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
+	-fPIC -shared -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
+	-Wl,-soname,libhexagon.so -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined -Wl,--no-as-needed \
+	-o q1hexagon.so q1hexagon.c $S/liblog.so $S/libadsprpc_system.so $B/libc.so $B/libdl.so
+ls -la q1hexagon.so

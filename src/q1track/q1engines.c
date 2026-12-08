@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -83,8 +84,249 @@ static int engine_open(struct engine *e, const char *path, int v2)
 	return 1;
 }
 
+/* --- The v72 hands as the v8 HandTrackingCapability trackingservice knows (2026-12-08) ---
+ *
+ * Both engines wrap their hand tracker in a class named HandTrackingCapabilityTranslation. The Quest 1's is the v8
+ * capability plus a v3 FrameSetConsumer (at +8, the cameras' frames go in there); the v72 one is a v4 FrameSetConsumer
+ * plus HandTrackingState v4, HandTrackingApi v4 and v5 and HandTrackingSensors v3 (whose only method returns the v4
+ * consumer). This object is the Quest 1's shape over the v72 one's interfaces. Slots, as trackingservice's
+ * HandTrackingGlue calls them and as the two engines implement them (read in the binaries):
+ *   v8 +0 getState, +8 setup, +16 start, +24 resume, +32 suspend, +40 stop, +48 tearDown: State v4 +24..+72, the
+ *     same states (0 created, 1 set up, 2 started, 3 running); the v72 engine aborts on a call out of order.
+ *   v8 +88 the v3 frame consumer (this + 8); +96 / +104 / +120 the pose / profile / prototype callbacks: Api v4 +24,
+ *     +32, +40, the same function types but for the pose's extra data, HandTrackingExtraPoseDataV8 (2,488 bytes)
+ *     where trackingservice reads a V6 (2,352): the default constructors of both set the same fields at the same
+ *     offsets, the V8 adds a tail. Api v5 would convert to bigger structures, and registers the same slot: not used.
+ *   v8 +112 setHandTrackingVersion: the v72 engine takes its version from its configuration: nothing to do.
+ *   v8 +136..+184 and the consumer's +0..+48: setNumStreams, begin, end, setStreamConfig(i, cfg), two unused,
+ *     consume(frames, n): the v4 consumer's +0, +24, +32, +40, +48, +56, +64, with the configuration (344 bytes) and
+ *     the frames (112 -> 136 bytes) converted field for field as the v72 engine's own v4-to-v3 adapter does
+ *     (visiontypes::FrameSetConsumerAdapter, 0x22b07c0 and 0x22b1070 in the v72 engine).
+ */
+typedef void (*pose_cb)(void *ctx, const void *pose, const void *extra);
+
+struct hands {
+	const void *const *vt;      /* the v8 capability */
+	const void *const *vt_cons; /* the v3 frame consumer (this + 8) */
+	void *st, *api, *cons4;     /* the v72 engine's State v4, Api v4, v4 frame consumer */
+	pose_cb pose_fn;
+	void *pose_ctx;
+	unsigned long poses;
+};
+
+#define VCALL(obj, off, type) ((type)(*(void **)((*(char **)(obj)) + (off))))
+
+static int h_state(struct hands *h) { return VCALL(h->st, 24, int (*)(void *))(h->st); }
+static void h_step(struct hands *h, int off, const char *what)
+{
+	say("v72 hands: %s (state %d)", what, h_state(h));
+	VCALL(h->st, off, void (*)(void *))(h->st);
+}
+static void h_setup(struct hands *h) { h_step(h, 32, "set up"); }
+static void h_start(struct hands *h) { h_step(h, 40, "start"); }
+static void h_resume(struct hands *h) { h_step(h, 48, "resume"); }
+static void h_suspend(struct hands *h) { h_step(h, 56, "suspend"); }
+static void h_stop(struct hands *h) { h_step(h, 64, "stop"); }
+static void h_teardown(struct hands *h)
+{
+	if (h_state(h) == 3)
+		h_suspend(h);
+	if (h_state(h) == 2)
+		h_stop(h);
+	if (h_state(h) == 1)
+		h_step(h, 72, "tear down");
+}
+static long h_zero(void) { return 0; }
+static void h_nothing(void) {}
+static void *h_consumer(struct hands *h) { return &h->vt_cons; }
+
+/* The pose callback, through here to log what the first hands look like: the Quest 1's engine scales three floats of
+ * each hand record (+20, +24, +28 of the 544 bytes at +8 and +552) by 0.001 before its callback; whether the v72 one
+ * gives the same units is checked on these lines. */
+static void h_pose(void *self, const void *pose, const void *extra)
+{
+	struct hands *h = self;
+	unsigned long n = ++h->poses; /* the engine's one hand worker calls it */
+	if (n <= 3 || n % 3000 == 0) {
+		const unsigned char *p = pose;
+		const float *a = (const float *)(p + 8 + 20), *b = (const float *)(p + 552 + 20);
+		fprintf(stderr, "q1engines: v72 hands: pose %lu: status %u %u, %.4f %.4f %.4f / %.4f %.4f %.4f, extra[56] %d\n", n,
+		        *(const unsigned *)(p + 8), *(const unsigned *)(p + 552), a[0], a[1], a[2], b[0], b[1], b[2],
+		        *(const int *)((const char *)extra + 56));
+	}
+	pose_cb fn = h->pose_fn;
+	if (fn)
+		fn(h->pose_ctx, pose, extra);
+}
+static void h_set_pose(struct hands *h, pose_cb fn, void *ctx)
+{
+	h->pose_fn = fn;
+	h->pose_ctx = ctx;
+	VCALL(h->api, 24, void (*)(void *, pose_cb, void *))(h->api, fn ? h_pose : NULL, fn ? h : NULL);
+}
+static void h_set_profile(struct hands *h, void *fn, void *ctx)
+{
+	VCALL(h->api, 32, void (*)(void *, void *, void *))(h->api, fn, ctx);
+}
+static void h_set_proto(struct hands *h, void *fn, void *ctx)
+{
+	VCALL(h->api, 40, void (*)(void *, void *, void *))(h->api, fn, ctx);
+}
+static void h_set_version(struct hands *h, unsigned v) { say("v72 hands: version %s%d asked, the engine's own kept", "", (int)v); }
+
+/* the frame consumer, on the object (v8 +136..) */
+static void c_num(struct hands *h, unsigned n) { VCALL(h->cons4, 0, void (*)(void *, unsigned))(h->cons4, n); }
+static void c_begin(struct hands *h) { VCALL(h->cons4, 24, void (*)(void *))(h->cons4); }
+static void c_end(struct hands *h) { VCALL(h->cons4, 32, void (*)(void *))(h->cons4); }
+static void c_unused1(struct hands *h, void *a, void *b) { VCALL(h->cons4, 48, void (*)(void *, void *, void *))(h->cons4, a, b); }
+static void c_unused2(struct hands *h, void *a, void *b) { VCALL(h->cons4, 56, void (*)(void *, void *, void *))(h->cons4, a, b); }
+
+#define CP(dst, doff, src, soff, n) memcpy((char *)(dst) + (doff), (const char *)(src) + (soff), (n))
+
+static void blob_keep(unsigned char *data, size_t size, void *ctx) {}
+
+/* OSSDK::Sensors::v3::ImageSensorConfiguration -> v4 (344 bytes each). The blobs ({data, size, ctx, deleter}) are
+ * copied as they are: the engine copies the configuration it is given (its own malloc), and this one is never
+ * destroyed, so the deleters stay the caller's to run. */
+static void c_config(struct hands *h, unsigned i, const void *c3)
+{
+	unsigned char c4[344];
+	memset(c4, 0, sizeof(c4));
+	CP(c4, 0, c3, 0, 96);    /* blobs @0, @32, @64 */
+	CP(c4, 96, c3, 96, 4);   /* i32 */
+	CP(c4, 104, c3, 104, 64); /* blobs @104, @136 */
+	CP(c4, 168, c3, 248, 32); /* blob moved */
+	CP(c4, 200, c3, 280, 32); /* blob moved */
+	CP(c4, 232, c3, 168, 8);
+	CP(c4, 240, c3, 188, 2);
+	CP(c4, 242, c3, 176, 2);
+	CP(c4, 244, c3, 180, 2);
+	CP(c4, 246, c3, 184, 2);
+	CP(c4, 248, c3, 186, 2);
+	CP(c4, 250, c3, 178, 2);
+	CP(c4, 252, c3, 182, 2);
+	CP(c4, 256, c3, 192, 8);
+	CP(c4, 264, c3, 200, 32);
+	CP(c4, 296, c3, 232, 8);
+	CP(c4, 304, c3, 240, 1);
+	CP(c4, 312, c3, 312, 32); /* blob */
+	/* The device name (blob @0, "Monterey"): the v72 engine picks its camera configuration type from the first
+	 * stream's, lowercased, in a table without the Quest 1 (hollywood, seacliff, eureka, panther, eltanin1, oatmeal,
+	 * segundo; 0x17bdb10 aborts on "Could not find a matching camera config type", seen 2026-12-08). The Quest 2's,
+	 * hollywood, has the same four 640x480 mono cameras; the cameras' calibration stays the Quest 1's (the JSON
+	 * blobs @168 and @200). */
+	static const char dev[] = "Hollywood";
+	void *name[4] = {(void *)dev, (void *)(sizeof(dev) - 1), NULL, (void *)blob_keep};
+	memcpy(c4, name, sizeof(name));
+	{ /* what the engine is given, for the log: the 16-bit fields and the start of each blob */
+		const unsigned short *u = (const unsigned short *)(c4 + 240);
+		fprintf(stderr, "q1engines: v72 hands: stream %u: %u %u %u %u %u %u %u, i32 %d", i, u[0], u[1], u[2], u[3], u[4],
+		        u[5], u[6], *(const int *)(c4 + 96));
+		static const int blob[] = {0, 32, 64, 104, 136, 168, 200, 312};
+		for (int k = 0; k < 8; k++) {
+			const unsigned char *d = *(unsigned char *const *)(c4 + blob[k]);
+			size_t n = *(const size_t *)(c4 + blob[k] + 8);
+			fprintf(stderr, " | @%d %zu", blob[k], n);
+			for (size_t j = 0; d && j < n && j < 24; j++)
+				fprintf(stderr, (d[j] >= 32 && d[j] < 127) ? "%c" : "\\x%02x", d[j]);
+		}
+		fputc('\n', stderr);
+	}
+	VCALL(h->cons4, 40, void (*)(void *, unsigned, const void *))(h->cons4, i, c4);
+}
+
+/* OSSDK::Sensors::v3::ImageData (112 bytes) -> v4 (136 bytes); the pixels stay where they are (trackingservice's). */
+static void c_frame(unsigned char *d, const unsigned char *s)
+{
+	memset(d, 0, 136);
+	CP(d, 0, s, 92, 2);
+	CP(d, 2, s, 80, 2);
+	CP(d, 4, s, 84, 2);
+	CP(d, 6, s, 88, 2);
+	CP(d, 8, s, 90, 2);
+	CP(d, 10, s, 82, 2);
+	CP(d, 12, s, 86, 2);
+	CP(d, 16, s, 96, 4);
+	CP(d, 24, s, 104, 8);
+	memset(d + 40, 0xff, 4);
+	CP(d, 48, s, 0, 8);
+	CP(d, 56, s, 8, 8);
+	CP(d, 64, s, 16, 16);
+	CP(d, 80, s, 32, 8);
+	CP(d, 88, s, 40, 16);
+	CP(d, 104, s, 56, 16);
+	CP(d, 120, s, 72, 8);
+	const double minus1 = -1.0;
+	memcpy(d + 128, &minus1, 8);
+}
+
+static void c_consume(struct hands *h, const unsigned char *items, size_t n)
+{
+	unsigned char local[8][136], *v4 = n <= 8 ? &local[0][0] : malloc(n * 136);
+	if (!n || !v4)
+		return;
+	for (size_t i = 0; i < n; i++)
+		c_frame(v4 + 136 * i, items + 112 * i);
+	VCALL(h->cons4, 64, void (*)(void *, const void *, size_t))(h->cons4, v4, n);
+	if (v4 != &local[0][0])
+		free(v4);
+}
+
+/* the same, called on the consumer (this + 8) */
+#define CONS(p) ((struct hands *)((char *)(p) - 8))
+static void k_num(void *p, unsigned n) { c_num(CONS(p), n); }
+static void k_begin(void *p) { c_begin(CONS(p)); }
+static void k_end(void *p) { c_end(CONS(p)); }
+static void k_config(void *p, unsigned i, const void *c3) { c_config(CONS(p), i, c3); }
+static void k_unused1(void *p, void *a, void *b) { c_unused1(CONS(p), a, b); }
+static void k_unused2(void *p, void *a, void *b) { c_unused2(CONS(p), a, b); }
+static void k_consume(void *p, const unsigned char *items, size_t n) { c_consume(CONS(p), items, n); }
+
+/* Itanium C++ vtables: offset-to-top and type info before the slots (no RTTI given; trackingservice does not cast) */
+static const void *const hands_vt[] = {
+	(void *)0, NULL,
+	(void *)h_state, (void *)h_setup, (void *)h_start, (void *)h_resume, (void *)h_suspend, (void *)h_stop,
+	(void *)h_teardown, (void *)h_zero, (void *)h_zero, (void *)h_nothing, (void *)h_nothing, (void *)h_consumer,
+	(void *)h_set_pose, (void *)h_set_profile, (void *)h_set_version, (void *)h_set_proto, (void *)h_zero,
+	(void *)c_num, (void *)c_begin, (void *)c_end, (void *)c_config, (void *)c_unused1, (void *)c_unused2,
+	(void *)c_consume};
+static const void *const cons_vt[] = {
+	(void *)-8L, NULL,
+	(void *)k_num, (void *)k_begin, (void *)k_end, (void *)k_config, (void *)k_unused1, (void *)k_unused2,
+	(void *)k_consume, (void *)h_nothing, (void *)h_nothing};
+
+static struct hands hands_obj;
+
+/* The v72 hands for trackingservice, made once from the v72 registry; NULL if any piece is missing. */
+static void *v72_hands(struct registry *r)
+{
+	if (hands_obj.vt)
+		return &hands_obj;
+	if (!r->v72)
+		return NULL;
+	getcap_fn get2 = *(getcap_fn *)((*(char **)r->v72) + 16);
+	void *st = get2(r->v72, "HandTrackingState", 4), *api = get2(r->v72, "HandTrackingApi", 4),
+	     *sens = get2(r->v72, "HandTrackingSensors", 3);
+	void *cons4 = sens ? VCALL(sens, 24, void *(*)(void *))(sens) : NULL;
+	if (!st || !api || !cons4) {
+		say("v72 hands: the engine lacks %s, the Quest 1's hands kept", !st ? "HandTrackingState 4" : !api ?
+		    "HandTrackingApi 4" : "HandTrackingSensors 3", 0);
+		return NULL;
+	}
+	hands_obj.st = st, hands_obj.api = api, hands_obj.cons4 = cons4;
+	hands_obj.vt = hands_vt + 2;
+	hands_obj.vt_cons = cons_vt + 2;
+	say("v72 hands: %s%d, given to trackingservice as HandTracking 8", "state ", h_state(&hands_obj));
+	return &hands_obj;
+}
+
 static void *getcap(struct registry *r, const char *name, int version)
 {
+	if (version == 8 && !strcmp(name, "HandTracking")) {
+		void *h = v72_hands(r);
+		if (h)
+			return h;
+	}
 	void *q1 = r->q1;
 	return (*(getcap_fn *)((*(char **)q1) + 8))(q1, name, version);
 }
@@ -97,6 +339,10 @@ static void names(struct registry *r, const char ***out, int *count)
 
 static void teardown(struct registry *r)
 {
+	if (hands_obj.vt) {
+		h_teardown(&hands_obj);
+		memset(&hands_obj, 0, sizeof(hands_obj));
+	}
 	if (r->v72)
 		v72e.destroy2(r->v72);
 	if (r->q1)
@@ -132,7 +378,22 @@ EXPORT void *capabilityRegistryCreate(int abi, void *host, const char *config)
 		return NULL;
 	}
 	if (v72e.lib || engine_open(&v72e, V72_ENGINE, 1)) {
-		r->v72 = v72e.create2(abi, host, config);
+		/* the host's three device strings (words 4-6), with the Quest 1's name made the Quest 2's: the v72 engine
+		 * throws on "monterey" when it sets the hands up ("Invalid string given", 2026-12-08), as it rejects it in
+		 * the cameras' configuration (c_config) */
+		static void *host72[10];
+		static char dev72[3][64];
+		memcpy(host72, host, sizeof(host72));
+		for (int k = 4; k <= 6; k++) {
+			const char *s = host72[k];
+			say("host string: %s (word %d)", s ? s : "(null)", k);
+			if (s && !strcasecmp(s, "monterey")) {
+				snprintf(dev72[k - 4], sizeof(dev72[0]), "%s", s[0] == 'M' ? "Hollywood" : s[1] == 'O' ?
+				         "HOLLYWOOD" : "hollywood");
+				host72[k] = dev72[k - 4];
+			}
+		}
+		r->v72 = v72e.create2(abi, host72, config);
 		say("v72 engine: second registry %s", r->v72 ? "made" : "NOT made", 0);
 	}
 	return r;
