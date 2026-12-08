@@ -569,3 +569,16 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
 - Audio: a click at each Steam start (user, 2026-11-12: still there; the crackle is gone). The output no longer
   closes between sounds (docs/audio.md), so find what Steam does at its start: a sound of its own, or a stream it
   opens and closes.
+
+**Worn test (2026-12-09).** 30 s of the test speech on the speakers, the user talking with pauses; the raw mic, the
+module's output and the output's monitor recorded together (deleted after the analysis):
+
+- The echo canceller: in the user's pauses while the test speaks, the raw mic reads -26..-28 dBFS (the echo) and the
+  module's output -49..-50 (the room's level). While the user talks the output keeps the voice's level.
+- The voice: -10..-16 dBFS RMS on loud words, and the raw mic piles up at 0.85-0.87 of full scale (750 samples in
+  that 1 % band against ~300 per band below it, a few overshoots above): a soft ceiling, not a hard clip. The module's
+  output then went over full scale on those words (228 samples at 0.99 or more in 30 s).
+- **Changed:** `MIC Volume` 23 -> 17 (0 -> -4.5 dB, `device/holo-audio.sh`; it is a digital volume, the codec has no
+  analog gain control exposed). A second loud-voice recording at 17 (no playback) peaked at 0.43 with no pile-up at
+  0.51, where the ceiling would sit if it came before this volume; the voice in it was quieter, so this is not yet
+  proof. To judge by ear in a call.

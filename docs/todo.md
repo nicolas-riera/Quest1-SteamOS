@@ -41,8 +41,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
 - The microphone while the speakers play (user, 2026-12-06: "I become completely inaudible"). Noise and transient
   suppression are off since 2026-12-08 (docs/audio.md: they cut 21-28 % of the voice): the user to judge by ear in
-  a voice call with sound playing. Open: the voice clips at 0.86 of full scale (try `MIC Volume` lower with a voice),
-  and a canceller of our own if the echo or the fan bother others (AEC3's near-end tuning, a gate on the fan).
+  a voice call with sound playing. The voice's gain was lowered 4.5 dB on 2026-12-09 (it hit a ceiling at 0.86 of
+  full scale). Open: a canceller of our own if the echo or the fan bother others (AEC3's near-end tuning, a gate on
+  the fan).
 - Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"). The arm64 vrlink client has no
   hand path (docs/hand-tracking.md section 6). Cheaper first step: Meta's finger curls sent as the Frame
   controller's `capsense/grip|trigger|ring|pinky` inputs, so the PC's controller skeleton curls the fingers; the
