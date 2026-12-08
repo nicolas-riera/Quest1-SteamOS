@@ -22,6 +22,9 @@ constexpr double kQuietAngular = 0.03; // rad/s, every update of the window
 constexpr double kQuietS = 2.0;        // awake
 constexpr double kQuietAsleepS = 1.5;
 constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s)
+// No controller listed by libossdk for that long (with the head tracked): the hands, auto switch or not. libossdk
+// lists a controller while it is powered and paired; one with dead batteries leaves the list.
+constexpr double kUnlistedS = 5.0;
 
 void State::UpdateMode(double now)
 {
@@ -67,6 +70,21 @@ void State::UpdateMode(double now)
 			x.seenTracked = false; // shown once the cameras track it again
 		}
 	};
+	// no controller at all (both unlisted for kUnlistedS): the hands, so the headset can still be used; once per loss
+	const bool listed = (hands[0].listedKnown && !hands[0].unlistedSince) ||
+	                    (hands[1].listedKnown && !hands[1].unlistedSince);
+	if (listed && !noControllerArmed) {
+		noControllerArmed = true;
+		CLog("quest1: hands: a controller is listed again\n");
+	}
+	bool unlisted = true;
+	for (const Hand &c : hands)
+		unlisted = unlisted && c.unlistedSince > 0 && now - c.unlistedSince > kUnlistedS;
+	if (unlisted && noControllerArmed && !wantHands && now - wantChangedAt > 1.0) {
+		noControllerArmed = false;
+		toHands("no controller connected");
+		handsArmed = true;
+	}
 	if (!autoSwitch) {
 		// manual (2026-12-04, user): the quick menu's button switches either way; a press or a touch on a controller
 		// also brings the controllers back (motion does not: a controller knocked on the table must not)
@@ -192,6 +210,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	const bool handRead = q1hands::Read(h, &hf);
 	if (handRead && hf.valid)
 		systemHands = hf.handsMode;
+	hd.listedKnown = handRead && hf.valid && hf.headValid;
+	if (!hd.listedKnown || hf.controllerConnected)
+		hd.unlistedSince = 0;
+	else if (!hd.unlistedSince)
+		hd.unlistedSince = now;
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
 	// In hands mode trackingservice puts the controllers to sleep, and OpenXR then reports them disconnected with

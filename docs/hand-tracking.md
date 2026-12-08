@@ -569,6 +569,32 @@ To check worn: hands seen at all, their place against the real hands (the head p
 engine's "headset" frame may differ from it by a fixed offset), the units of the wrist positions (the logged pose
 lines: metres expected), the fingers, and the frame rate and CPU with hands in view.
 
+## 18. 2026-12-08 (evening): the first worn test of the v72 hands
+
+User, worn (trackingservice on the v72 hands for the test): "the hands work", but they are too big (as with Meta's
+engine), they move when the head moves, and they feel laggy, "10-15 fps".
+
+**Rate and age** (q1handsd's 2 s lines over the test): a hand held in view gives 25-30 new samples a second, the
+cameras' rate in hands mode (30 frame sets a second); the samples are 40-80 ms old when q1handsd reads them (some
+120-160 ms). Tracking dropped often (status 1 -> 4 and back within seconds, 8-20 samples a second over many 2 s
+windows), which shows as a hand that stutters. The v72 engine gave 650-1,000 results per 1,000 frame sets.
+
+**Moving with the head.** The driver's link between libossdk's space and OpenXR's held (raw spread 0.01-0.22 degrees,
+0.1-2.9 mm per 5 s over the test), and libossdk's raw state is the engine's output copied (section 13), so the hand's
+own world pose moved with the head. The v72 hand tracker builds it from the head pose it is given
+(`q1engines_head.c`): libossdk's head, carried back from q1trackd's last update (~10 ms old) to the exposure with its
+velocities, and an identity "static transform". If the engine expects the headset in another frame than libossdk's
+head (the frame its camera extrinsics are given in), the error turns with the head. Being checked: how the Quest 1's
+own hand engine gets the headset at an exposure, to give the v72 one the same.
+
+**No controller: the hands** (user: dead batteries must not leave the headset without a pointer, the automatic switch
+off or not). When libossdk lists neither controller for 5 s (counted only while q1handsd sees the head tracked: right
+after trackingservice starts the list is empty), the driver asks for the hands mode, once per loss: a controller
+listed again re-arms it, so "Controllers" asked from the quick menu with none listed is kept. A press on a controller
+brings the controllers back as before. Seen in the driver's log: in hands mode trackingservice puts the controllers to
+sleep and after a while they leave the list too; at SteamVR's restart in that state the driver took the hands ("no
+controller connected"). With controllers lying unused in controllers mode, not seen yet whether they leave the list.
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list

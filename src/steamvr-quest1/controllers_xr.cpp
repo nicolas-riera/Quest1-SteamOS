@@ -83,6 +83,10 @@ struct Hand
 	bool touched = false;     //!< a button, the trigger, the grip or the stick is pressed, pushed or touched
 	const char *touchedWhat = "";
 	bool ctrlAwake = false;   //!< it reports a pose
+	//! libossdk has not listed this controller since then, with the head tracked (0: listed, or not known: right
+	//! after trackingservice starts, the list is empty while the head is not tracked yet)
+	double unlistedSince = 0;
+	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
 	double angSpeed = 0;      //!< rad/s
 	double quietSince = 0;
 	int moveTicks = 0;
@@ -121,6 +125,10 @@ struct State
 	//! putting them down after the switch brought them back)
 	bool manualHands = false;
 	double handsCooldownUntil = 0;
+	//! with no controller listed by libossdk the hands mode is taken whatever the auto switch says (user,
+	//! 2026-12-08: dead batteries must not leave the headset without a pointer); once per loss: re-armed when a
+	//! controller is listed again, so a "controllers" asked from the quick menu is kept
+	bool noControllerArmed = true;
 	//! OpenXR's local space from libossdk's tracking space (UpdateHand), smoothed, and how much it moved (log)
 	Quat linkQ;
 	Vec linkT;
