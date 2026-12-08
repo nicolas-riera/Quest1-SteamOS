@@ -501,7 +501,22 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				xr_ = {1, 0, 0};
 			xr_ = Normalize(xr_);
 			Vec yr = Cross(zr, xr_);
-			d->HandPointer(Compose(Inverse(raw), Xform{FromBasis(xr_, yr, zr), hd.ptrPosF}));
+			const Xform tipInRaw = Compose(Inverse(raw), Xform{FromBasis(xr_, yr, zr), hd.ptrPosF});
+			d->HandPointer(tipInRaw);
+
+			// Steam Link VR's hand message: the thumb's tip on the middle, ring or little finger's (Meta's joints 19 and
+			// 21-23), pinched under 22 mm and apart again over 28 mm as the index pinch above; the system pinch
+			for (int f = 0; f < 3; f++) {
+				double dd = 0;
+				for (int k = 0; k < 3; k++)
+					dd += (hf.joints[21 + f][k] - hf.joints[19][k]) * (hf.joints[21 + f][k] - hf.joints[19][k]);
+				const uint32_t bit = 1u << (1 + f);
+				if (sqrt(dd) < ((hd.linkPinch & bit) ? 0.028 : 0.022))
+					hd.linkPinch |= bit;
+				else
+					hd.linkPinch &= ~bit;
+			}
+			hd.linkTip = tipInRaw;
 
 			// the skeleton and the mesh: drawn below, between two samples as the wrist; the first sample as it is
 			if (hd.nhist < 1) {
@@ -511,6 +526,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				SetRootBone(bones[0], root);
 				d->UpdateSkeleton(bones);
 				PublishViz(h, &hf, &hd, root.r, root.t);
+				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd),
+				            (uint32_t)(hf.sampleNs / 1000));
 			}
 
 			// velocities from the samples' own times (a sample is tens of ms old: SteamVR predicts it to the
@@ -623,6 +640,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				}
 				SetRootBone(bones[0], root);
 				d->UpdateSkeleton(bones);
+				// Steam Link VR's hand message: the same bones as SteamVR's skeleton (the PC draws them on the pose
+				// of this device it gets with them)
+				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd), (uint32_t)(tr * 1e6));
 				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
 				q1hands::Frame &fi = vf[h];
 				for (int j = 0; j < 24; j++)
@@ -678,6 +698,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (d->pointerOnHand)
 		d->ControllerPointer();
 	PublishViz(h, nullptr, nullptr, Quat{}, Vec{});
+	PublishLink(h, nullptr, Xform{}, Xform{}, 0, 0);
 	if (handsMode) {
 		// hands mode, this hand not the device: until a hand has been, the controller shows where it was put down
 		// (its pose is only predicted from its IMU now); after, nothing, as Meta's OS

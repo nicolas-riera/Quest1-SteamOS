@@ -30,6 +30,18 @@ struct q1handviz_shm {
 	uint32_t wantHands;
 	uint32_t pad;
 	int64_t wantNs;
+	// What the vrlink shim (src/v4l2shim/quest1_vrlink.c) sends to the PC for each hand, in Steam Link VR's hand
+	// message (03 17, docs/hand-tracking.md 16): appended here (2026-12-08) so the readers of the fields above keep
+	// their offsets. Written once per hand sample, under `seq` like the rest.
+	struct q1handviz_link {
+		uint32_t active;     // the hand is the device: its raw pose is the held controller vrlink sends
+		uint32_t bits;       // 03 17's byte 0x101: 1 << 1 middle, 2 ring, 3 little finger pinch, 4 system, 5 index point
+		uint32_t sample;     // changes with each hand sample
+		uint32_t pad;
+		float bones[31][8];  // OpenVR's hand skeleton, parent space, bone 0 the root in the raw frame: x y z 1, w x y z
+		float tip[7];        // /pose/tip in the raw frame: x y z, w x y z
+		float grip[7];       // /pose/grip (OpenXR's grip) in the raw frame
+	} link[2];
 };
 #ifdef __cplusplus
 static_assert(sizeof(q1handviz_shm) <= Q1HANDVIZ_FILE_SIZE, "handviz file too small");

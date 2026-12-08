@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include "quest1_v4l2.h"
+#include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
 
@@ -964,6 +965,8 @@ static int gate_hand_blank(int fd, unsigned char *b, size_t len, const struct so
 }
 
 // A datagram vrlink just received: VN_PASS (renumbered in place, to hand on), VN_DROP, or VN_HELD (kept for later).
+static void hands_in(unsigned char *b, size_t len);
+
 static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
 {
 	if (!dgram_ok(b, len, &vnum_key_in))
@@ -972,8 +975,10 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 	bool video = false;
 	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4))
 		video |= is_video(b + at);
-	if (!video)
+	if (!video) {
+		hands_in(b, len);
 		return VN_PASS;
+	}
 	pthread_mutex_lock(&vnum_lock);
 	gate_init();
 	if (vnum_session != k) {
@@ -1062,11 +1067,358 @@ static uint16_t vnum_to_pc(uint16_t ours)
 	return vnum_by_ours[o].set && vnum_by_ours[o].ours == ours ? vnum_by_ours[o].pc : (uint16_t)(ours + vnum_offset);
 }
 
-// A datagram vrlink sends: returns buf, or copy with its video numbers the PC's.
-static const void *dgram_out(const void *buf, size_t len, unsigned char *copy, size_t cap)
+// The tracked hands to the PC (2026-12-08, docs/hand-tracking.md 16). vrlink 2.19.3 for arm64 has no hand path:
+// with Meta's hand tracking on, the PC only gets the Touch controller driver_quest1 makes of each hand (its pose and
+// the pinch as the trigger). The PC's driver_vrlink.dll has a hand device per side (SVLControllerHand) fed by a
+// message of Valve's other clients, 03 17: 31 bones of OpenVR's hand skeleton, the pinches as bits, the tip and grip
+// poses. driver_quest1 writes them per hand sample into the handviz file (handviz_shm.h, q1handviz_link); here they
+// go out after vrlink's tracking message (03 01), whose entry for that hand then says "hand" (kind 1).
+#define HAND_MSG_LEN 0x13b   // 8 + 0x133
+#define HAND_DGRAM_MAX 1200  // the datagram with the hands stays under the link's MTU
+
+static const struct q1handviz_shm *hands_shm;
+static bool hands_on[2]; // the PC's hand device of that side took our static properties
+
+static const struct q1handviz_shm *hands_map(void)
+{
+	static uint64_t tried;
+	uint64_t now = vnum_ns();
+	if (hands_shm || now - tried < 2000000000ull)
+		return hands_shm;
+	tried = now;
+	int fd = open(Q1HANDVIZ_PATH, O_RDONLY | O_CLOEXEC);
+	struct stat st;
+	if (fd < 0)
+		return NULL;
+	if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(struct q1handviz_shm)) {
+		void *p = mmap(NULL, sizeof(struct q1handviz_shm), PROT_READ, MAP_SHARED, fd, 0);
+		if (p != MAP_FAILED)
+			hands_shm = p;
+	}
+	close(fd);
+	return hands_shm;
+}
+
+// A copy of hand h's link record, false if none (no driver, a torn read, or the hand not the device).
+static bool hands_read(int h, struct q1handviz_link *out)
+{
+	const struct q1handviz_shm *m = hands_map();
+	if (!m || m->magic != Q1HANDVIZ_MAGIC)
+		return false;
+	for (int tries = 0; tries < 4; tries++) {
+		uint32_t s = __atomic_load_n(&m->seq, __ATOMIC_ACQUIRE);
+		if (s & 1)
+			continue;
+		memcpy(out, (const void *)&m->link[h], sizeof(*out));
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&m->seq, __ATOMIC_RELAXED) == s)
+			return out->active != 0;
+	}
+	return false;
+}
+
+// One bone: word 0 three 10-bit positions (x lowest), v * 0.35 / 1023 - 0.175 m; word 1 the quaternion's three
+// smallest components, 10 bits each (bit 9 the sign, magnitude * (sqrt(2) / 2) / 511), the dropped largest one's
+// index in w,x,y,z order in bits 30-31 and the others from the highest index down in the lowest field up
+// (driver_vrlink.dll's decoder, 0x180a86fb0).
+static void hand_bone(unsigned char *o, const float *b)
+{
+	uint32_t w0 = 0, w1 = 0;
+	for (int k = 0; k < 3; k++) {
+		long f = lroundf((b[k] + 0.175f) * (1023.0f / 0.35f));
+		w0 |= (uint32_t)(f < 0 ? 0 : f > 1023 ? 1023 : f) << (10 * k);
+	}
+	float q[4] = {b[4], b[5], b[6], b[7]}; // w x y z
+	float n = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+	int big = 0;
+	for (int k = 1; k < 4; k++)
+		if (fabsf(q[k]) > fabsf(q[big]))
+			big = k;
+	float sg = (q[big] < 0 ? -1.0f : 1.0f) / (n > 1e-6f ? n : 1.0f);
+	int field = 0;
+	for (int k = 3; k >= 0; k--) {
+		if (k == big)
+			continue;
+		float c = q[k] * sg;
+		long mag = lroundf(fabsf(c) * (511.0f / 0.70710678f));
+		uint32_t f = (uint32_t)(mag > 511 ? 511 : mag) | (c < 0 ? 0x200u : 0);
+		w1 |= f << (10 * field++);
+	}
+	w1 |= (uint32_t)big << 30;
+	put32(o, w0);
+	put32(o + 4, w1);
+}
+
+static void put_floats(unsigned char *o, const float *v, int n)
+{
+	for (int k = 0; k < n; k++)
+		memcpy(o + 4 * k, &v[k], 4); // little-endian both ends
+}
+
+// Hand h's 03 17 message at o (HAND_MSG_LEN bytes).
+static void hand_msg(unsigned char *o, int h, const struct q1handviz_link *l)
+{
+	memset(o, 0, HAND_MSG_LEN);
+	o[0] = 0x03, o[1] = 0x17;
+	put16(o + 4, HAND_MSG_LEN - 8);
+	for (int b = 0; b < 31; b++)
+		hand_bone(o + 8 + 8 * b, l->bones[b]);
+	o[0x100] = (unsigned char)(h | 2); // bit 0 the hand (0 left), bit 1 tracked
+	o[0x101] = (unsigned char)l->bits;
+	put_floats(o + 0x103, l->tip, 7);
+	put_floats(o + 0x11f, l->grip, 7);
+}
+
+// The PC's hand device takes the controller's static properties (VTE ids 0x0e left, 0x0f right: 0x488 bytes of
+// device strings vrlink reads from SteamVR, then one byte), but only with that last byte 1: the same id with 0 is the
+// controller's, and the PC keeps one value per id, so the controller device of that hand works again only once a 0 is
+// sent back (driver_vrlink.dll 0x180a1b8e0). vrlink always sends 0, at the session's start and when a role changes
+// (vrlink 0x29008). Its sender: each new value of an id gets the next 7-bit sequence number once the last one is
+// acknowledged, chunks are sent again until acknowledged, and an acknowledgement it does not expect is ignored; the PC
+// acknowledges every chunk and drops a value whose number is the one it completed last (vrlink 0x640b0, the PC's
+// 0x180a8a910). So the shim sends its own values with numbers vrlink never uses toward the PC: its own numbers go out
+// shifted by one more for each value of ours (and the PC's acknowledgements come back shifted back), and ours get the
+// free number between. Only when vrlink has been quiet on that id for a second, so nothing of its is in flight.
+#define VTE_PROPS_LEN 0x489
+#define VTE_CHUNK 128
+#define VTE_NCHUNK ((VTE_PROPS_LEN + VTE_CHUNK - 1) / VTE_CHUNK)
+#define VTE_RESEND_NS 30000000ull
+
+static struct vte_side {
+	unsigned char item[VTE_PROPS_LEN], part[VTE_PROPS_LEN]; // vrlink's last whole value; the one coming
+	bool have_item;
+	int part_seq;      // vrlink's number of `part`, -1 none
+	int item_seq;      // vrlink's number of `item`
+	uint32_t part_got; // its chunks seen
+	int vr_seq;        // vrlink's number of its last value, -1 none
+	uint64_t vr_seen;  // when vrlink last sent a chunk of this id
+	int off;           // added to vrlink's numbers toward the PC
+	int pc_flag;       // what the PC holds: 0 vrlink's controller, 1 our hand
+	int inj_flag;      // the value of ours in flight, -1 none
+	int inj_seq;
+	uint32_t inj_acked;
+	uint64_t inj_sent;
+	uint64_t active_at; // the hand was last the device then
+} vte[2];
+static pthread_mutex_t hands_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t hands_key; // the session the state above is of
+
+static void vte_reset(void)
+{
+	memset(vte, 0, sizeof(vte));
+	for (int h = 0; h < 2; h++)
+		vte[h].part_seq = vte[h].vr_seq = vte[h].inj_flag = -1;
+	hands_on[0] = hands_on[1] = false;
+}
+
+// Walks the VTE records of a 03 0d message's data (8-bit ids): f(rec, len, ctx) on each; false if malformed.
+static size_t vte_rec_len(const unsigned char *r, size_t room)
+{
+	if (!(r[0] & 0x80))
+		return room >= 4 ? 4 : 0; // an acknowledgement: b0 = sequence, id, u16 chunk
+	if (room < 8)
+		return 0;
+	uint16_t idx = get16(r + 2);
+	uint32_t total = get32(r + 4);
+	if ((uint64_t)idx * VTE_CHUNK >= total)
+		return 0;
+	size_t n = total - (size_t)idx * VTE_CHUNK;
+	n = 8 + (n < VTE_CHUNK ? n : VTE_CHUNK);
+	return n <= room ? n : 0;
+}
+
+// vrlink's own chunks going out (with hands_lock): kept whole for our copies, numbered past ours.
+static void vte_out_msg(unsigned char *m, size_t mlen, uint64_t now)
+{
+	for (size_t at = 0; at < mlen;) {
+		unsigned char *r = m + at;
+		size_t n = vte_rec_len(r, mlen - at);
+		if (!n)
+			return;
+		at += n;
+		if (!(r[0] & 0x80) || (r[1] != 0x0e && r[1] != 0x0f) || get32(r + 4) != VTE_PROPS_LEN)
+			continue;
+		struct vte_side *v = &vte[r[1] - 0x0e];
+		int seq = r[0] & 0x7f;
+		uint16_t idx = get16(r + 2);
+		if (seq != v->part_seq)
+			v->part_seq = seq, v->part_got = 0;
+		memcpy(v->part + (size_t)idx * VTE_CHUNK, r + 8, n - 8);
+		v->part_got |= 1u << idx;
+		if (v->part_got == (1u << VTE_NCHUNK) - 1) {
+			memcpy(v->item, v->part, VTE_PROPS_LEN);
+			if (!v->have_item || seq != v->item_seq) { // a new value of vrlink's replaces ours on the PC
+				v->pc_flag = v->item[VTE_PROPS_LEN - 1];
+				hands_on[r[1] - 0x0e] = v->pc_flag == 1;
+			}
+			v->item_seq = seq;
+			v->have_item = true;
+		}
+		v->vr_seq = seq;
+		v->vr_seen = now;
+		r[0] = (unsigned char)(0x80 | ((seq + v->off) & 0x7f));
+	}
+}
+
+// The PC's acknowledgements coming in (with hands_lock): ours counted, vrlink's shifted back to its numbers.
+static bool vte_in_msg(unsigned char *m, size_t mlen)
+{
+	bool changed = false;
+	for (size_t at = 0; at < mlen;) {
+		unsigned char *r = m + at;
+		size_t n = vte_rec_len(r, mlen - at);
+		if (!n)
+			break;
+		at += n;
+		if ((r[0] & 0x80) || (r[1] != 0x0e && r[1] != 0x0f))
+			continue;
+		int h = r[1] - 0x0e;
+		struct vte_side *v = &vte[h];
+		int seq = r[0] & 0x7f;
+		uint16_t idx = get16(r + 2);
+		if (v->inj_flag >= 0 && seq == v->inj_seq && idx < VTE_NCHUNK) {
+			v->inj_acked |= 1u << idx;
+			if (v->inj_acked == (1u << VTE_NCHUNK) - 1) {
+				v->pc_flag = v->inj_flag;
+				v->inj_flag = -1;
+				hands_on[h] = v->pc_flag == 1;
+				fprintf(stderr, "quest1_v4l2: vrlink: hands: the PC took the %s %s\n", h ? "right" : "left",
+				        v->pc_flag ? "hand" : "controller back");
+			}
+		}
+		if (v->off) {
+			r[0] = (unsigned char)((seq - v->off) & 0x7f); // an acknowledgement of ours lands on a value vrlink is done with
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+// Our value for hand h starts when the hand's state and the PC's differ (with hands_lock).
+static void vte_decide(int h, uint64_t now)
+{
+	struct vte_side *v = &vte[h];
+	int want = now - v->active_at < 1000000000ull && v->active_at ? 1 : 0;
+	if (v->inj_flag >= 0 || want == v->pc_flag || !v->have_item || v->vr_seq < 0 || now - v->vr_seen < 1000000000ull)
+		return;
+	v->off++;
+	v->inj_flag = want;
+	v->inj_seq = (v->vr_seq + v->off) & 0x7f;
+	v->inj_acked = 0;
+	v->inj_sent = 0;
+	if (!want)
+		hands_on[h] = false; // back to the controller's entry at once; the PC gets its properties next
+}
+
+// Appends a 03 0d message with our unacknowledged chunks to datagram d (with hands_lock); returns the new length.
+static size_t vte_add(unsigned char *d, size_t len, size_t cap, uint64_t now)
+{
+	for (int h = 0; h < 2; h++) {
+		struct vte_side *v = &vte[h];
+		if (v->inj_flag < 0 || now - v->inj_sent < VTE_RESEND_NS)
+			continue;
+		size_t room = (cap < HAND_DGRAM_MAX ? cap : HAND_DGRAM_MAX);
+		if (len + 8 + 8 + VTE_CHUNK > room)
+			continue;
+		unsigned char *m = d + len, *p = m + 8;
+		unsigned char item[VTE_PROPS_LEN];
+		memcpy(item, v->item, sizeof(item));
+		item[VTE_PROPS_LEN - 1] = (unsigned char)v->inj_flag;
+		for (int c = 0; c < VTE_NCHUNK; c++) {
+			if (v->inj_acked & (1u << c))
+				continue;
+			size_t n = VTE_PROPS_LEN - (size_t)c * VTE_CHUNK;
+			n = n < VTE_CHUNK ? n : VTE_CHUNK;
+			if ((size_t)(p - d) + 8 + n > room || (size_t)(p - m) + 8 + n > 0x400 + 8)
+				break;
+			p[0] = (unsigned char)(0x80 | v->inj_seq);
+			p[1] = (unsigned char)(0x0e + h);
+			put16(p + 2, (uint16_t)c);
+			put32(p + 4, VTE_PROPS_LEN);
+			memcpy(p + 8, item + (size_t)c * VTE_CHUNK, n);
+			p += 8 + n;
+		}
+		if (p == m + 8)
+			continue;
+		memset(m, 0, 8);
+		m[0] = 0x03, m[1] = 0x0d;
+		put16(m + 4, (uint16_t)(p - m - 8));
+		len = (size_t)(p - d);
+		v->inj_sent = now;
+	}
+	return len;
+}
+
+// A datagram the PC sent (b, len: one of vrlink's session, checked): the acknowledgements of the hands' properties.
+static void hands_in(unsigned char *b, size_t len)
+{
+	pthread_mutex_lock(&hands_lock);
+	uint32_t k = __atomic_load_n(&vnum_key_in, __ATOMIC_RELAXED);
+	bool changed = false;
+	if (k == hands_key) {
+		uint32_t x = dgram_xor(b, len);
+		for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4))
+			if (b[at] == 0x03 && b[at + 1] == 0x0d && at + 8 + get16(b + at + 4) <= len)
+				changed |= vte_in_msg(b + at + 8, get16(b + at + 4));
+		if (changed)
+			dgram_recheck(b, len, x);
+	}
+	pthread_mutex_unlock(&hands_lock);
+}
+
+// In a datagram copy of len bytes holding a 03 01 message: the hands the PC took are marked as hands in it and the
+// ones that are the device get their 03 17 message appended. Returns the new length.
+static size_t hands_add(unsigned char *d, size_t len, size_t cap)
+{
+	uint64_t now = vnum_ns();
+	pthread_mutex_lock(&hands_lock);
+	uint32_t k = __atomic_load_n(&vnum_key_out, __ATOMIC_RELAXED);
+	if (k != hands_key) { // a new session: vrlink sends its values again, numbered from the start
+		hands_key = k;
+		vte_reset();
+	}
+	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(d + at + 4))
+		if (d[at] == 0x03 && d[at + 1] == 0x0d)
+			vte_out_msg(d + at + 8, get16(d + at + 4), now);
+	struct q1handviz_link l[2];
+	bool act[2];
+	for (int h = 0; h < 2; h++) {
+		act[h] = hands_read(h, &l[h]);
+		if (act[h])
+			vte[h].active_at = now;
+		vte_decide(h, now);
+	}
+	len = vte_add(d, len, cap, now);
+	bool on[2] = {hands_on[0], hands_on[1]};
+	pthread_mutex_unlock(&hands_lock);
+	if (!on[0] && !on[1])
+		return len;
+	size_t at, track = 0;
+	for (at = 8; at + 8 <= len; at += 8 + (size_t)get16(d + at + 4))
+		if (d[at] == 0x03 && d[at + 1] == 0x01 && get16(d + at + 4) >= 0x168)
+			track = at;
+	if (!track)
+		return len;
+	for (int h = 0; h < 2; h++) {
+		if (!on[h])
+			continue;
+		// kind: hand, as long as the PC holds the hand's properties (the hand lost for a moment: no 03 17, and the
+		// pose is vrlink's, the controller driver_quest1 shows where it was)
+		d[track + 0x40 + 0x1c * h] = 1;
+		if (!act[h] || len + HAND_MSG_LEN > cap || len + HAND_MSG_LEN > HAND_DGRAM_MAX)
+			continue;
+		hand_msg(d + len, h, &l[h]);
+		len += HAND_MSG_LEN;
+	}
+	return len;
+}
+
+// A datagram vrlink sends: returns buf, or copy with its video numbers the PC's and the hands (*lenp: its length).
+static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy, size_t cap)
 {
 	static const unsigned req[] = {2}, ack[] = {2, 6, 16, 24};
 	const unsigned char *b = buf;
+	const size_t len = *lenp;
 	if (len > cap || !dgram_ok(b, len, &vnum_key_out))
 		return buf;
 	// The frames that wait are looked at again with each datagram vrlink sends (its poses, many a second), not only
@@ -1083,10 +1435,7 @@ static const void *dgram_out(const void *buf, size_t len, unsigned char *copy, s
 	}
 	pthread_mutex_unlock(&vnum_lock);
 	size_t at;
-	bool any = false;
 	for (at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
-		any |= b[at] == 0x04 && (b[at + 1] == 0x05 || b[at + 1] == 0x0f);
-		any |= b[at] == 0x03 && b[at + 1] == 0x01 && get16(b + at + 4) >= 26;
 		if (b[at] == 0x03 && b[at + 1] == 0x01 && get16(b + at + 4) >= 26) {
 			// vrlink's reset counter (+32; it matched the PC's "wgpReset:N" at each of its resets in a capture)
 			uint16_t n = get16(b + at + 32);
@@ -1103,8 +1452,7 @@ static const void *dgram_out(const void *buf, size_t len, unsigned char *copy, s
 			pthread_mutex_unlock(&vnum_lock);
 		}
 	}
-	if (!any)
-		return buf;
+	// every datagram is copied: the hands' messages go out with any of them (hands_add)
 	memcpy(copy, b, len);
 	pthread_mutex_lock(&vnum_lock);
 	for (at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
@@ -1125,9 +1473,11 @@ static const void *dgram_out(const void *buf, size_t len, unsigned char *copy, s
 				put16(m + f[i], vnum_to_pc(get16(m + f[i])));
 	}
 	pthread_mutex_unlock(&vnum_lock);
-	if (!memcmp(copy, b, len))
+	size_t n = hands_add(copy, len, cap);
+	if (n == len && !memcmp(copy, b, len))
 		return buf;
-	dgram_recheck(copy, len, dgram_xor(b, len));
+	dgram_recheck(copy, n, dgram_xor(b, len));
+	*lenp = n;
 	return copy;
 }
 
@@ -1171,7 +1521,12 @@ EXPORT ssize_t sendto(int fd, const void *buf, size_t len, int flags, const stru
 	if (!real)
 		*(void **)&real = dlsym(RTLD_NEXT, "sendto");
 	unsigned char copy[2048];
-	return real(fd, is_vrlink() ? dgram_out(buf, len, copy, sizeof(copy)) : buf, len, flags, to, tl);
+	size_t n = len;
+	if (!is_vrlink())
+		return real(fd, buf, len, flags, to, tl);
+	const void *out = dgram_out(buf, &n, copy, sizeof(copy));
+	ssize_t r = real(fd, out, n, flags, to, tl);
+	return r == (ssize_t)n ? (ssize_t)len : r; // vrlink sees its own datagram sent
 }
 
 EXPORT ssize_t send(int fd, const void *buf, size_t len, int flags)
@@ -1180,7 +1535,12 @@ EXPORT ssize_t send(int fd, const void *buf, size_t len, int flags)
 	if (!real)
 		*(void **)&real = dlsym(RTLD_NEXT, "send");
 	unsigned char copy[2048];
-	return real(fd, is_vrlink() ? dgram_out(buf, len, copy, sizeof(copy)) : buf, len, flags);
+	size_t n = len;
+	if (!is_vrlink())
+		return real(fd, buf, len, flags);
+	const void *out = dgram_out(buf, &n, copy, sizeof(copy));
+	ssize_t r = real(fd, out, n, flags);
+	return r == (ssize_t)n ? (ssize_t)len : r;
 }
 
 // The views shared with vrcompositor's layer (quest1_views.h), made as vrlink starts.

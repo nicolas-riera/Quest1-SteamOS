@@ -112,6 +112,8 @@ struct Hand
 	double systemDownAt = -10;                  //!< the last system pinch
 	double pinchClosest = 1, pinchWidest = 0;   //!< during this pinch / since the last release (log)
 	int pinchKind = 0;        //!< what this pinch does: PK_NONE, PK_SYSTEM, PK_TRIGGER
+	uint32_t linkPinch = 0;   //!< the middle, ring and little finger pinches sent to the PC (bits of 03 17)
+	Xform linkTip;            //!< the pointer (the hand message's tip pose), raw frame, per sample
 	Vec lastHandPos;
 	double lastHandT = 0;
 	Vec handVel;
@@ -629,6 +631,43 @@ static void PublishViz(int h, const q1hands::Frame *f, const Hand *hd, const Qua
 			o.button[k] = (float)(0.5 * (f->joints[19][k] + f->joints[20][k]) + 0.025 * f->palmDev[k]);
 	}
 	m->updateNs = MonoNs();
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	m->seq++;
+}
+
+//! Tells the vrlink shim what to send the PC for hand h (docs/hand-tracking.md 16); bones == nullptr: not the device
+//! The pinch bits of the hand message: middle, ring, little finger, and the system pinch (bit 4)
+static uint32_t LinkBits(const Hand &hd)
+{
+	return hd.linkPinch | (hd.pinchDown && hd.pinchKind == PK_SYSTEM ? 1u << 4 : 0);
+}
+
+static void PublishLink(int h, const vr::VRBoneTransform_t *bones, const Xform &tip, const Xform &grip, uint32_t bits,
+                        uint32_t sample)
+{
+	q1handviz_shm *m = VizShm();
+	if (!m)
+		return;
+	q1handviz_shm::q1handviz_link &o = m->link[h];
+	m->seq++;
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	o.active = bones != nullptr;
+	if (bones) {
+		o.bits = bits;
+		o.sample = sample;
+		for (int b = 0; b < 31; b++) {
+			for (int k = 0; k < 4; k++)
+				o.bones[b][k] = bones[b].position.v[k];
+			o.bones[b][4] = bones[b].orientation.w, o.bones[b][5] = bones[b].orientation.x;
+			o.bones[b][6] = bones[b].orientation.y, o.bones[b][7] = bones[b].orientation.z;
+		}
+		for (int s = 0; s < 2; s++) {
+			const Xform &x = s ? grip : tip;
+			float *d = s ? o.grip : o.tip;
+			d[0] = (float)x.t.x, d[1] = (float)x.t.y, d[2] = (float)x.t.z;
+			d[3] = (float)x.r.w, d[4] = (float)x.r.x, d[5] = (float)x.r.y, d[6] = (float)x.r.z;
+		}
+	}
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	m->seq++;
 }

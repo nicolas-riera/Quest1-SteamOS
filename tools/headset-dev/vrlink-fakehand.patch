@@ -1,0 +1,20 @@
+--- a/src/v4l2shim/quest1_vrlink.c	2026-12-08 16:16:23.099653600 +0100
++++ b/src/v4l2shim/quest1_vrlink.c	2026-12-08 16:16:23.786421600 +0100
+@@ -1102,6 +1102,17 @@
+ // A copy of hand h's link record, false if none (no driver, a torn read, or the hand not the device).
+ static bool hands_read(int h, struct q1handviz_link *out)
+ {
++	if (access("/tmp/q1-fakehand", F_OK) == 0) { // TEST ONLY (vrlink-fakehand.patch): a still open hand, both sides
++		memset(out, 0, sizeof(*out));
++		out->active = 1;
++		out->sample = (uint32_t)(vnum_ns() / 1000000);
++		for (int b = 0; b < 31; b++) {
++			out->bones[b][3] = 1, out->bones[b][4] = 1;
++			out->bones[b][2] = b ? -0.03f : 0; // each bone 3 cm on along -Z
++		}
++		out->tip[3] = out->grip[3] = 1;
++		return true;
++	}
+ 	const struct q1handviz_shm *m = hands_map();
+ 	if (!m || m->magic != Q1HANDVIZ_MAGIC)
+ 		return false;
