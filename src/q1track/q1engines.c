@@ -136,7 +136,10 @@ struct hands {
 	void *st, *api, *cons4;     /* the v72 engine's State v4, Api v4, v4 frame consumer */
 	pose_cb pose_fn;
 	void *pose_ctx;
-	unsigned long poses, framesets;
+	unsigned long poses, framesets, skipped;
+	int64_t age_min[2];   /* the freshest frame set's age at its arrival, this window and the last (ns) */
+	unsigned window, behind; /* frame sets in this window; frame sets skipped in a row */
+	double age_sum;       /* ages of the frame sets given to the engine since the last log (ms) */
 };
 
 #define VCALL(obj, off, type) ((type)(*(void **)((*(char **)(obj)) + (off))))
@@ -289,11 +292,49 @@ static void c_frame(unsigned char *d, const unsigned char *s)
 	memcpy(d + 128, &minus1, 8);
 }
 
+/* Worn, 2026-12-08 (hands in view): the v72 engine takes ~30 ms per frame set in this call (up to 55-60 ms), on the
+ * tracking CPUs, the cameras bring one every 33 ms: the frame sets queued in front of it, reached it 65-80 ms after
+ * their exposure (37 ms without a queue) and its hands came out 105-160 ms old, 17-21 a second ("not fluid", user).
+ * A frame set that arrives more than 25 ms older than the freshest ones of the last ~2 s is waiting behind the engine:
+ * it is skipped (at most 3 in a row), so the engine works on the newest frames instead of catching up on old ones. */
+#define STALE_NS 25000000LL
+static int c_stale(struct hands *h, const unsigned char *items, size_t n)
+{
+	int64_t mo = 0;
+	for (size_t i = 0; i < n && !mo; i++)
+		mo = *(const int64_t *)(items + 112 * i + 48);
+	if (mo <= 0)
+		return 0;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	int64_t age = ts.tv_sec * 1000000000LL + ts.tv_nsec - mo;
+	if (h->window == 0 || age < h->age_min[0])
+		h->age_min[0] = age;
+	if (++h->window >= 60) { /* ~2 s */
+		h->age_min[1] = h->age_min[0];
+		h->window = 0;
+	}
+	int64_t fresh = h->age_min[1] && h->age_min[1] < h->age_min[0] ? h->age_min[1] : h->age_min[0];
+	if (age > fresh + STALE_NS && h->behind < 3) {
+		h->behind++;
+		h->skipped++;
+		return 1;
+	}
+	h->behind = 0;
+	h->age_sum += age * 1e-6;
+	return 0;
+}
+
 static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 {
 	unsigned char local[8][136], *v4 = n <= 8 ? &local[0][0] : malloc(n * 136);
 	if (!n || !v4)
 		return;
+	if (c_stale(h, items, n)) {
+		if (v4 != &local[0][0])
+			free(v4);
+		return;
+	}
 	for (size_t i = 0; i < n; i++)
 		c_frame(v4 + 136 * i, items + 112 * i);
 	VCALL(h->cons4, 64, void (*)(void *, const void *, size_t))(h->cons4, v4, n);
@@ -315,9 +356,12 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 			fprintf(stderr, "q1engines: v72 hands: frame v3+%d = %lld (monotonic now %lld)\n", o,
 			        (long long)*(const int64_t *)(items + o), (long long)mono.tv_sec * 1000000000LL + mono.tv_nsec);
 	}
-	if (k == 1 || k % 1000 == 0)
-		fprintf(stderr, "q1engines: v72 hands: %lu frame sets of %zu frames in, %lu pose callbacks out\n", k, n,
-		        h->poses);
+	if (k == 1 || k % 1000 == 0) {
+		fprintf(stderr, "q1engines: v72 hands: %lu frame sets of %zu frames in, %lu pose callbacks out, %lu stale ones "
+		        "skipped; given at %.1f ms from their exposure on average\n", k, n, h->poses, h->skipped,
+		        k > 1 ? h->age_sum / 1000 : h->age_sum);
+		h->age_sum = 0;
+	}
 }
 
 /* the same, called on the consumer (this + 8) */
