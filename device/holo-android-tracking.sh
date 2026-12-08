@@ -39,6 +39,16 @@ set -e
 R=/run/q1track
 E="ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime"
 
+# The hands from the Quest 2's v72 engine (docs/hand-tracking.md 15-17): the installer puts that engine and its models
+# in $V72; trackingservice then runs on our engine library (src/q1track/q1engines.c: Meta's Quest 1 engine for the
+# rest, the v72 one for the hands). /etc/quest1-hands-engine "meta" keeps Meta's Quest 1 hands (install again after a
+# change).
+V72=/usr/lib/quest1/hands-v72
+v72_on() {
+	[ -e $V72/lib64/libtrackingengines.so ] && [ -e /usr/local/lib/q1track/q1engines.so ] &&
+		[ "$(cat /etc/quest1-hands-engine 2>/dev/null)" != meta ]
+}
+
 setup() {
 	mkdir -p $R
 	# /persist for the tracking stack: the units bind it read-only and put a tmpfs copy of
@@ -78,7 +88,7 @@ setup() {
 		-s ro.hardware=monterey -s ro.boot.hardware=monterey -s ro.board.platform=msm8998 \
 		-s hwservicemanager.ready=true -s service.sf.present_timestamp=0 \
 		-s ro.boot.slot_suffix=_a -s sys.boot_completed=1 \
-		-s persist.ovr.skipctrlfwupdate=1 		-s vendor.syncbosshal.fw_update_complete=true \
+		-s persist.ovr.skipctrlfwupdate=1 $(v72_on && echo -s persist.oculus.nrcversion=INPUT) 		-s vendor.syncbosshal.fw_update_complete=true \
 		/android/system/build.prop /android/system/vendor/build.prop \
 		/android/system/vendor/default.prop /android/system/product/build.prop \
 		/android/system/etc/prop.default /android/default.prop
@@ -293,6 +303,29 @@ ExecStart=/usr/local/sbin/holo-android-tracking boot
 [Install]
 WantedBy=multi-user.target
 EOF
+	# the v72 hands: trackingservice's engine library is ours (Meta's Quest 1 engine and the v72 one under /data, a path
+	# trackingservice's linker namespace permits), the v72 engine's own libhexagon.so (src/q1track/q1hexagon.c), the
+	# v72 models over /system/etc/handtracking with the Quest 1's own JLP networks in runtime/hollywood (as the
+	# community port places them), persist.oculus.nrcversion=INPUT in the property area (setup)
+	D=$U/android-trackingservice.service.d/hands-v72.conf
+	if v72_on; then
+		Q=/android/system/etc/handtracking/runtime/quest H=/system/etc/handtracking/runtime/hollywood
+		mkdir -p $U/android-trackingservice.service.d /data/quest1/engines /data/quest1/hexagon72
+		{
+			echo "[Service]"
+			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so"
+			echo "BindReadOnlyPaths=/android/system/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_q1.so"
+			echo "BindReadOnlyPaths=$V72/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_v72.so"
+			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1hexagon.so:/data/quest1/hexagon72/libhexagon.so"
+			echo "BindReadOnlyPaths=$V72/etc/handtracking:/system/etc/handtracking"
+			for n in release/release_jlp/release_jlp release_candidate/release_candidate_jlp/release_candidate_jlp \
+				stable/fallback_jlp/fallback_jlp; do
+				for x in bin json; do echo "BindReadOnlyPaths=$Q/$n.$x:$H/$n.$x"; done
+			done
+		} > $D
+	else
+		rm -f $D
+	fi
 	systemctl daemon-reload
 	systemctl enable android-tracking-boot.service
 	echo "units written; only android-tracking-boot is enabled (Meta's stack at boot in meta mode)." \
