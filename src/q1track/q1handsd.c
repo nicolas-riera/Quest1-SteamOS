@@ -148,9 +148,47 @@ static void parse_hand(const uint8_t *h, struct q1hands_hand *o)
  * reference hand than the Quest 1 engine's, whose scale goes with Meta's bind skeleton (q1handsd skeleton). Worn,
  * 2026-12-08, the same hands: 0.974 with the Quest 1 engine ("the right size", user), 1.14-1.27 with the v72 one
  * ("too big"; the v72 estimate moves between sessions, it held within each). Tuned worn on one session (v72 1.144):
- * x0.8 and x0.85 too small, x0.95 slightly too big, x0.91 (1.04) right. Whether trackingservice runs the v72
- * engine is read in its own mappings, every 5 s. */
-#define V72_SCALE 0.91f
+ * x0.8 and x0.85 too small, x0.95 slightly too big, x0.91 (1.04) right; the next sessions (v72 1.279, then 1.272:
+ * 1.16) were "slightly too big" again. No factor holds while the v72 estimate moves by 12 % between sessions, so
+ * the Quest 1 engine's own estimate, once settled, is kept in HAND_SCALE_FILE and the v72 hands use it x1.07: the
+ * same scale does not draw the same size with the v72 skeleton (worn: the kept 0.974 as it is "too small", the
+ * 1.04 of the first session right). Without one (the Quest 1 engine never ran), the v72 estimate x0.86, which puts
+ * the sessions seen (1.14-1.28) at 0.98-1.10. Whether trackingservice runs the v72 engine is read in its own
+ * mappings, every 5 s. */
+#define V72_SCALE 0.86f
+#define V72_FROM_Q1 1.07f
+#define HAND_SCALE_FILE "/var/lib/q1track/hand-scale"
+static float kept_scale = -1; /* < 0: not read yet; 0: none */
+static float read_kept_scale(void)
+{
+	if (kept_scale < 0) {
+		kept_scale = 0;
+		FILE *f = fopen(HAND_SCALE_FILE, "r");
+		char line[32];
+		if (f) { /* fgets + strtof: glibc's headers turn fscanf into __isoc99_fscanf, which bionic lacks */
+			if (fgets(line, sizeof(line), f))
+				kept_scale = strtof(line, NULL);
+			if (!(kept_scale > 0.5f && kept_scale < 2.0f))
+				kept_scale = 0;
+			fclose(f);
+		}
+		if (kept_scale > 0)
+			fprintf(stderr, "q1handsd: the Quest 1 engine's hand scale kept: %.4f\n", kept_scale);
+	}
+	return kept_scale;
+}
+static void keep_scale(float s)
+{
+	mkdir("/var/lib/q1track", 0755);
+	FILE *f = fopen(HAND_SCALE_FILE ".new", "w");
+	if (!f)
+		return;
+	fprintf(f, "%.4f\n", s);
+	if (fclose(f) == 0 && rename(HAND_SCALE_FILE ".new", HAND_SCALE_FILE) == 0) {
+		kept_scale = s;
+		fprintf(stderr, "q1handsd: the Quest 1 engine's hand scale %.4f kept for the v72 engine\n", s);
+	}
+}
 static int v72_engine(void)
 {
 	static int64_t checked;
@@ -187,7 +225,7 @@ static int v72_engine(void)
 		closedir(d);
 	static int logged = -1;
 	if (on != logged) {
-		fprintf(stderr, "q1handsd: trackingservice's hand engine: %s\n", on ? "v72 (its hand scale x0.91)" : "the Quest 1's");
+		fprintf(stderr, "q1handsd: trackingservice's hand engine: %s\n", on ? "v72" : "the Quest 1's");
 		logged = on;
 	}
 	return on;
@@ -219,12 +257,19 @@ static void get_hands(struct q1hands_shm *m)
 		memcpy(&scale, &bits, 4);
 	}
 	static float logged_scale;
+	static int64_t logged_at;
 	if (scale > 0 && fabsf(scale - logged_scale) > 0.005f * scale) { /* the engine's estimate, as it settles */
 		fprintf(stderr, "q1handsd: hand scale %.4f from the engine\n", scale);
 		logged_scale = scale;
+		logged_at = now_ns();
 	}
-	if (scale > 0 && v72_engine())
-		scale *= V72_SCALE;
+	if (scale > 0 && v72_engine()) {
+		scale = read_kept_scale() > 0 ? kept_scale * V72_FROM_Q1 : scale * V72_SCALE;
+	} else if (scale > 0 && scale != 1.0f && now_ns() - logged_at > 10000000000LL &&
+		   fabsf(scale - read_kept_scale()) > 0.005f * scale) {
+		/* the Quest 1 engine's, held 10 s (1.0 exactly is its start value, before it saw a hand) */
+		keep_scale(scale);
+	}
 	m->hand_scale = scale;
 	static struct hands_state s;
 	const int64_t raw_time = 0; /* the raw state: see above */
