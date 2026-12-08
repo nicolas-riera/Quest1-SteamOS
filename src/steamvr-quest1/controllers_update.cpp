@@ -503,20 +503,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			Vec yr = Cross(zr, xr_);
 			d->HandPointer(Compose(Inverse(raw), Xform{FromBasis(xr_, yr, zr), hd.ptrPosF}));
 
-			// the skeleton's root (the wrist) in the raw frame
-			const Xform root = Inverse(hd.handDfh);
-			vr::VRBoneTransform_t bones[q1hands::kBones];
-			memcpy(bones, hf.bones, sizeof(bones));
-			bones[0].position.v[0] = (float)root.t.x;
-			bones[0].position.v[1] = (float)root.t.y;
-			bones[0].position.v[2] = (float)root.t.z;
-			bones[0].position.v[3] = 1.0f;
-			bones[0].orientation.w = (float)root.r.w;
-			bones[0].orientation.x = (float)root.r.x;
-			bones[0].orientation.y = (float)root.r.y;
-			bones[0].orientation.z = (float)root.r.z;
-			d->UpdateSkeleton(bones);
-			PublishViz(h, &hf, &hd, root.r, root.t);
+			// the skeleton and the mesh: drawn below, between two samples as the wrist; the first sample as it is
+			if (hd.nhist < 1) {
+				const Xform root = Inverse(hd.handDfh);
+				vr::VRBoneTransform_t bones[q1hands::kBones];
+				memcpy(bones, hf.bones, sizeof(bones));
+				SetRootBone(bones[0], root);
+				d->UpdateSkeleton(bones);
+				PublishViz(h, &hf, &hd, root.r, root.t);
+			}
 
 			// velocities from the samples' own times (a sample is tens of ms old: SteamVR predicts it to the
 			// display time with them); the wrist's turn too since the state is read raw (q1handsd.c, get_hands)
@@ -547,7 +542,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					memmove(hd.hist, hd.hist + 1, sizeof(hd.hist[0]) * 7);
 					hd.nhist = 7;
 				}
-				hd.hist[hd.nhist++] = {ts, now, pw, qs};
+				Hand::HandSample &ns = hd.hist[hd.nhist++];
+				ns.t = ts, ns.seen = now, ns.p = pw, ns.q = qs, ns.dfh = hd.handDfh;
+				memcpy(ns.bones, hf.bones, sizeof(ns.bones));
+				for (int j = 0; j < 24; j++)
+					for (int c = 0; c < 3; c++)
+						ns.joints[j][c] = (float)hf.joints[j][c];
+				memcpy(ns.skin, hf.skin, sizeof(ns.skin));
+				for (int c = 0; c < 3; c++)
+					ns.palmDev[c] = (float)hf.palmDev[c];
 			}
 		}
 
@@ -561,6 +564,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		// the last segment's motion carries it at most 50 ms.
 		Vec po = pw, vo = hd.handVel, wo = hd.handAngVel;
 		Quat qo = qs;
+		Xform dfhI = hd.handDfh;
 		if (hd.nhist >= 2) {
 			double age = 0;
 			for (int k = 0; k < hd.nhist; k++)
@@ -586,6 +590,39 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			const double hf2 = 0.5 * ang * f;
 			qo = Mul(Quat{cos(hf2), ax.x * sin(hf2), ax.y * sin(hf2), ax.z * sin(hf2)}, a.q);
 			wo = ang / span < 15 ? Vec{ax.x * ang / span, ax.y * ang / span, ax.z * ang / span} : Vec{};
+			// The fingers between the same two samples, at every update (2026-12-08): changed only with each sample,
+			// 20-30 a second, they moved in steps while the wrist moved smoothly (worn: "the hand moves are fluid, not
+			// the fingers"), and the mesh was drawn with the newest fingers on a wrist ~100 ms older. Not carried past
+			// the newest sample. Bone rotations nlerped (a sample's step is a few degrees), the mesh's skinning lerped.
+			{
+				const float g = (float)std::min(f, 1.0), g0 = 1.0f - g;
+				dfhI = {NLerp(a.dfh.r, b.dfh.r, g), Lerp(a.dfh.t, b.dfh.t, g)};
+				const Xform root = Inverse(dfhI);
+				vr::VRBoneTransform_t bones[q1hands::kBones];
+				for (int j = 0; j < q1hands::kBones; j++) {
+					const vr::VRBoneTransform_t &x = a.bones[j], &y = b.bones[j];
+					for (int c = 0; c < 4; c++)
+						bones[j].position.v[c] = g0 * x.position.v[c] + g * y.position.v[c];
+					const Quat qa{x.orientation.w, x.orientation.x, x.orientation.y, x.orientation.z},
+					    qb{y.orientation.w, y.orientation.x, y.orientation.y, y.orientation.z};
+					const Quat qi = NLerp(qa, qb, g);
+					bones[j].orientation = {(float)qi.w, (float)qi.x, (float)qi.y, (float)qi.z};
+				}
+				SetRootBone(bones[0], root);
+				d->UpdateSkeleton(bones);
+				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
+				q1hands::Frame &fi = vf[h];
+				for (int j = 0; j < 24; j++)
+					for (int c = 0; c < 3; c++)
+						fi.joints[j][c] = g0 * a.joints[j][c] + g * b.joints[j][c];
+				for (int j = 0; j < 24; j++)
+					for (int c = 0; c < 12; c++)
+						fi.skin[j][c] = g0 * a.skin[j][c] + g * b.skin[j][c];
+				for (int c = 0; c < 3; c++)
+					fi.palmDev[c] = g0 * a.palmDev[c] + g * b.palmDev[c];
+				fi.sampleNs = (int64_t)(tr * 1e9); // a new picture for q1handviz at each update
+				PublishViz(h, &fi, &hd, root.r, root.t);
+			}
 			if (now - hd.interpLogAt > 10) {
 				hd.interpLogAt = now;
 				CLog("quest1: hands: %s drawn %.0f ms behind (samples %.0f ms old when first seen, at most)\n",
@@ -599,7 +636,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		p.vecPosition[0] = po.x;
 		p.vecPosition[1] = po.y;
 		p.vecPosition[2] = po.z;
-		const Xform &dfh = hd.handDfh;
+		const Xform &dfh = dfhI; // the skeleton's root above is its inverse: the same sample pair
 		p.qDriverFromHeadRotation = {dfh.r.w, dfh.r.x, dfh.r.y, dfh.r.z};
 		p.vecDriverFromHeadTranslation[0] = dfh.t.x;
 		p.vecDriverFromHeadTranslation[1] = dfh.t.y;

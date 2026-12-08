@@ -84,6 +84,10 @@ struct Hand
 		double t, seen; //!< the sample's time, when the driver first saw it (s, monotonic)
 		Vec p;
 		Quat q;
+		//! the fingers, drawn between the same two samples: the skeleton (root in the raw frame) and the mesh
+		Xform dfh; //!< handDfh of this sample (the skeleton's root is its inverse)
+		vr::VRBoneTransform_t bones[q1hands::kBones];
+		float joints[24][3], skin[24][12], palmDev[3];
 	};
 	HandSample hist[8];
 	int nhist = 0;
@@ -539,6 +543,16 @@ static int64_t MonoNs()
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+//! The skeleton's root bone: the wrist in the raw frame
+static void SetRootBone(vr::VRBoneTransform_t &b, const Xform &root)
+{
+	b.position.v[0] = (float)root.t.x;
+	b.position.v[1] = (float)root.t.y;
+	b.position.v[2] = (float)root.t.z;
+	b.position.v[3] = 1.0f;
+	b.orientation = {(float)root.r.w, (float)root.r.x, (float)root.r.y, (float)root.r.z};
 }
 
 //! Tells q1handviz (the hand overlay) what the tracked hand looks like; in place, tmpfs

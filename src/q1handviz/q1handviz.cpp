@@ -795,8 +795,14 @@ int main()
 				o.drawnValid = false;
 				continue;
 			}
-			// a picture when a new hand sample or the eyes' positions (checked every 50 ms) change it; the device's
-			// pose (SteamVR's, predicted) carries the overlay in between
+			// a picture when the hand or the eyes' positions (checked every 50 ms) change it; the device's pose
+			// (SteamVR's, predicted) carries the overlay in between. Since 2026-12-08 the driver draws the hand between
+			// two samples and publishes it at each of its updates (`sample` changes each time): at most one picture per
+			// display frame, the tests below skip a hand that holds still. With a picture per sample (20-30 a second)
+			// the fingers moved in steps, and each new sample's grip offset reached the device's pose a frame or two
+			// before the picture made with it (worn: "the fingers are not fluid", "the hands shake").
+			if (now - o.lastDraw < 1.0 / 80)
+				continue;
 			if (c.sample == o.lastSample && now - o.lastDraw < 0.05)
 				continue;
 			o.lastSample = c.sample;

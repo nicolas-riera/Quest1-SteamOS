@@ -112,6 +112,16 @@ Xform Inverse(const Xform &a)
 	Vec t = Rotate(c, a.t);
 	return {c, {-t.x, -t.y, -t.z}};
 }
+Vec Lerp(const Vec &a, const Vec &b, double f) { return {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z)}; }
+//! normalized linear interpolation, the shorter way: close to a slerp for the few degrees between two hand samples
+Quat NLerp(const Quat &a, Quat b, double f)
+{
+	if (a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z < 0)
+		b = {-b.w, -b.x, -b.y, -b.z};
+	Quat q{a.w + f * (b.w - a.w), a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z)};
+	const double n = sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+	return n > 1e-9 ? Quat{q.w / n, q.x / n, q.y / n, q.z / n} : a;
+}
 
 double MonoSeconds()
 {

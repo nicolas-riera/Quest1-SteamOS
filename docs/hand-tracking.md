@@ -613,6 +613,36 @@ brings the controllers back as before. Seen in the driver's log: in hands mode t
 sleep and after a while they leave the list too; at SteamVR's restart in that state the driver took the hands ("no
 controller connected"). With controllers lying unused in controllers mode, not seen yet whether they leave the list.
 
+## 19. 2026-12-08 (night): fluid hands, the fingers, the size
+
+**Drawn between two samples** (3007692): the wrist is drawn between the two samples around now minus the samples'
+age (~90-115 ms), not carried forward from the newest. Worn: "much more fluid", but "the fingers are not fluid", "the
+hands shake", "a lot when they don't move".
+
+**What shakes** (`handlog2.py`, q1handsd's shared memory with the 19 bones, worn, 50 s, three phases):
+
+| Phase | Wrist step per sample | Wrist turn per sample | Fingers per sample |
+| --- | --- | --- | --- |
+| hands and head still | 0.5 mm | 0.2 deg | 0.13 deg |
+| head turning (55-63 deg/s), hands still | 1-1.5 mm | 0.5-0.6 deg | 0.3-0.4 deg |
+| wrists still, fingers opening and closing | 2-3 mm | 1.5-2 deg | 6-7 deg |
+
+The v72 engine gave 20 samples a second this time (25-30 before). The link between libossdk's space and OpenXR's
+stayed within 0.03 deg, 0.1 mm per 5 s. So a still hand is still in the samples: its shaking came from the drawing.
+q1handviz drew a picture per sample (or every 50 ms), with that sample's fingers and skeleton root; the driver put each
+sample's grip offset (the device's raw pose in the wrist's frame, from the palm's normal: it moves with the fingers)
+into the device's pose at once, a frame or two before the picture made with it reached the compositor; and the
+fingers moved in steps of a sample. Now the driver keeps each sample's bones, joints, mesh skinning and grip offset and
+draws all of them between the same two samples as the wrist, at each update (bones and grip rotations nlerped, the
+rest lerped; never past the newest sample), for SteamVR's skeleton and for q1handviz, which draws a picture at each
+update where the hand or the eyes moved (at most 80 a second; still under 1.5 mm, none). The engine moving the wrist
+2-3 mm and 2 deg while the fingers move is left as it is (a filter on it is the next lever if it still shows).
+
+**Size.** The v72 engine's own scale moves between sessions (1.14-1.28 for the same hands), so q1handsd keeps the
+Quest 1 engine's settled estimate (`/var/lib/q1track/hand-scale`, written when that engine has held one for 10 s) and
+the v72 hands use it x1.07: the kept 0.974 as it is was "too small" with the v72 skeleton, 1.04 right. Without a kept
+one, the v72 estimate x0.86.
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
