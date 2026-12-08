@@ -126,6 +126,8 @@ static int engine_open(struct engine *e, const char *path, int v2)
  *     the frames (112 -> 136 bytes) converted field for field as the v72 engine's own v4-to-v3 adapter does
  *     (visiontypes::FrameSetConsumerAdapter, 0x22b07c0 and 0x22b1070 in the v72 engine).
  */
+#include "q1engines_head.c" /* the head pose the v72 hand tracker asks for */
+
 typedef void (*pose_cb)(void *ctx, const void *pose, const void *extra);
 
 struct hands {
@@ -146,7 +148,11 @@ static void h_step(struct hands *h, int off, const char *what)
 	VCALL(h->st, off, void (*)(void *))(h->st);
 }
 static void h_setup(struct hands *h) { h_step(h, 32, "set up"); }
-static void h_start(struct hands *h) { h_step(h, 40, "start"); }
+static void h_start(struct hands *h)
+{
+	head_hook(h->st); /* before the hand tracker takes its head data object (at its start) */
+	h_step(h, 40, "start");
+}
 static void h_resume(struct hands *h) { h_step(h, 48, "resume"); }
 static void h_suspend(struct hands *h) { h_step(h, 56, "suspend"); }
 static void h_stop(struct hands *h) { h_step(h, 64, "stop"); }
@@ -295,6 +301,20 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 		free(v4);
 	/* how many frame sets went in and how many hand results came out, every 30 s or so (hands mode: ~30 a second) */
 	unsigned long k = ++h->framesets;
+	for (size_t i = 0; i < n; i++) { /* the head pose's clock (q1engines_head.c) */
+		int64_t tr = *(const int64_t *)(items + 112 * i + 40), mo = *(const int64_t *)(items + 112 * i + 48);
+		if (tr > 0 && mo > 0) {
+			__atomic_store_n(&head_clock_offset, mo - tr, __ATOMIC_RELAXED);
+			break;
+		}
+	}
+	if (k == 1) { /* the frame times, for the head pose's clock */
+		struct timespec mono;
+		clock_gettime(CLOCK_MONOTONIC, &mono);
+		for (int o = 32; o <= 72; o += 8)
+			fprintf(stderr, "q1engines: v72 hands: frame v3+%d = %lld (monotonic now %lld)\n", o,
+			        (long long)*(const int64_t *)(items + o), (long long)mono.tv_sec * 1000000000LL + mono.tv_nsec);
+	}
 	if (k == 1 || k % 1000 == 0)
 		fprintf(stderr, "q1engines: v72 hands: %lu frame sets of %zu frames in, %lu pose callbacks out\n", k, n,
 		        h->poses);

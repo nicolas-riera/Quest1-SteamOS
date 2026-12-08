@@ -15,7 +15,7 @@ ls -la q1trackd
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-fPIC -shared -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-Wl,-soname,libtrackingengines.so -Wl,-z,global -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
-	-o q1engines.so q1engines.c $B/libc.so $B/libdl.so
+	-o q1engines.so q1engines.c $B/libc.so $B/libdl.so $B/libm.so
 ls -la q1engines.so
 # q1hexagon: the v72 engine's libhexagon.so (q1hexagon.c), install as /usr/local/lib/q1track/q1hexagon.so (bound as
 # libhexagon.so in the directory q1engines gives the v72 engine). It depends on Meta's libhexagon.so (the functions that
