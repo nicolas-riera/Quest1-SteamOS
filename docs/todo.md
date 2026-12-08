@@ -40,8 +40,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   count the PC announces), then the PC stops sending and throttles. What makes it last seconds (same evening,
   "Why a stall lasts seconds"): each PC stream reset skips message numbers, and the headset's vrlink takes the gap
   for a loss, resets on its 5-frame backtrack window and asks for the next reset, once a second. 2026-12-08 ("A gate
-  for whole frames"): the shim hands vrlink whole frames only, numbered without gaps; on the table with `lagvr`, no
-  stall of 1 s or more in 4 min (26 before) and no PC reset. Left: a long run, then worn in VRChat.
+  for whole frames"): the shim hands vrlink whole frames only, numbered without gaps; on the table with `lagvr`, A/B
+  over 12 runs: 10 stalls of 1 s or more without it, 1 with it, no "unknown message" left. Installed on the
+  development headset 2026-12-08. Left: worn in VRChat; the one stall left (a keyframe vrlink did not hand on after a
+  frame cut short); the `prebuilt` branch still has the shim without it.
   Also: vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped

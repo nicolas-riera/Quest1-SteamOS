@@ -1411,6 +1411,17 @@ A gate for whole frames (2026-12-08, the same table test):
   or more (26 with the reset-gap try), and the PC logged 0 stream resets (300), 0 "unknown message" (16,133), 8
   throttles (93). The gate dropped no frame in that run: holding the frames still arriving was enough to stop the
   loop from starting.
+- That run was not typical: lagvr's picture of fine noise made frames of 650-800 KB, more than the link carries at 72
+  fps, so the PC cut frames short all the time (and its SteamVR once crashed under the load); a 12 min run of the
+  first gate then stalled about as often as without it, and a bug showed (a frame's late datagrams renumbered with the
+  offset of the moment: fixed). lagvr now draws a game-like picture (frames of 22 KB median, 218 KB at the 90th
+  percentile, keyframes up to ~700 KB; VRChat's were 100-250 KB).
+- A/B on the same night, alternating the original shim (A) and the gate (B), `lagvr 240-480 20-25 1796673006`, Wi-Fi
+  only: A, 6 runs: 10 picture gaps of 1 s or more (31 s), the PC's "unknown message" 2,025 times; B, 6 runs: 1 gap
+  (1.8 s, a keyframe vrlink did not hand on after a frame cut short: not explained yet), "unknown message" 0. How hard
+  the PC was pushed varied from run to run (0-85 throttles); every A run with throttles stalled, the B run with 85
+  throttles did not. With the USB link up too (the PC then sends ~4 MB/s on each link): one run each, no gap. The RX
+  thread's CPU: 8.0 % of a core without the gate, 10.4 % with it.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
