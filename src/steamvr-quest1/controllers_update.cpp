@@ -542,8 +542,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					memmove(hd.hist, hd.hist + 1, sizeof(hd.hist[0]) * 7);
 					hd.nhist = 7;
 				}
+				// The wrist filtered per sample, before it is drawn between two of them (2026-12-09). Worn, with the
+				// hands still, the samples step 0.4-0.8 mm and 0.2-0.3 degrees, and moving the fingers turns the
+				// wrist 2-2.5 degrees per sample (Meta's engine): drawn between raw samples the hand shook at ~10 Hz,
+				// and SteamVR's prediction with each segment's velocity added 30-40 % to it (user: "the hands still
+				// shake, held still and when I move the fingers"). Replayed from that recording (a point 12 cm off the
+				// wrist, frame to frame): still 0.93 -> 0.26 mm, fingers moving 3.1 -> 1.9 mm; on fast moves
+				// (yesterday's recording) the drawn wrist trails the unfiltered one by 8 mm rms. One-euro, per
+				// sample: 1 Hz when still, the cutoff rising with the speed (40 per m/s, 3 per rad/s).
+				const double fdt = hd.nhist > 0 ? ts - hd.hist[hd.nhist - 1].t : 0;
+				const Vec pf = hd.histPos.Step(pw, fdt, 1.0, 40.0);
+				const Quat qf = hd.histRot.Step(qs, fdt, 1.0, 3.0);
 				Hand::HandSample &ns = hd.hist[hd.nhist++];
-				ns.t = ts, ns.seen = now, ns.p = pw, ns.q = qs, ns.dfh = hd.handDfh;
+				ns.t = ts, ns.seen = now, ns.p = pf, ns.q = qf, ns.dfh = hd.handDfh;
 				memcpy(ns.bones, hf.bones, sizeof(ns.bones));
 				for (int j = 0; j < 24; j++)
 					for (int c = 0; c < 3; c++)

@@ -30,6 +30,30 @@ struct OneEuro
 	}
 };
 
+//! The same for a rotation: the cutoff follows the filtered angular speed (rad/s).
+struct OneEuroRot
+{
+	bool init = false;
+	Quat q;
+	double w = 0;
+	Quat Step(Quat v, double dt, double minCutoff, double beta)
+	{
+		if (!init || dt <= 0) {
+			init = true;
+			q = v;
+			w = 0;
+			return q;
+		}
+		if (q.w * v.w + q.x * v.x + q.y * v.y + q.z * v.z < 0)
+			v = {-v.w, -v.x, -v.y, -v.z};
+		const Quat d = Mul(v, Conj(q));
+		const double ang = 2 * atan2(sqrt(d.x * d.x + d.y * d.y + d.z * d.z), fabs(d.w));
+		w += OneEuro::Alpha(dt, 1.0) * (ang / dt - w);
+		q = NLerp(q, v, OneEuro::Alpha(dt, minCutoff + beta * w));
+		return q;
+	}
+};
+
 enum { PK_NONE, PK_SYSTEM, PK_TRIGGER };
 
 struct Hand
@@ -91,6 +115,8 @@ struct Hand
 	};
 	HandSample hist[8];
 	int nhist = 0;
+	OneEuro histPos;    //!< the wrist's samples filtered before they go into hist (2026-12-09)
+	OneEuroRot histRot;
 	double interpDelay = 0.08, interpLogAt = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};
