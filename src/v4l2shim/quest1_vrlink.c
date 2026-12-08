@@ -471,7 +471,7 @@ static struct
 
 static struct gframe
 {
-	uint16_t pc;
+	uint16_t pc, ours; // ours: the number vrlink got it as, once handed on
 	uint8_t state; // VN_FREE, VN_WAIT (held), VN_PASS, VN_DROP
 	bool h0, decided, key;
 	uint16_t n, have, parity, header_max;
@@ -611,13 +611,14 @@ static void vnum_restart(void)
 	vnum_started = vnum_need_key = vnum_armed = false;
 }
 
-static void gate_apply(unsigned char *b, size_t len);
+static bool gate_apply(unsigned char *b, size_t len);
 
 // Hands a frame on: numbered right after the last one, its held datagrams queued for vrlink.
 static void gate_release(struct gframe *f)
 {
 	uint16_t ours = (uint16_t)(f->pc - vnum_offset);
 	f->state = VN_PASS;
+	f->ours = ours;
 	vnum_last_ours = ours;
 	unsigned o = ours % VNUM_MAP;
 	vnum_by_ours[o].ours = ours, vnum_by_ours[o].pc = f->pc, vnum_by_ours[o].set = true;
@@ -734,20 +735,26 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 	return f;
 }
 
-// Renumbers a datagram of frames handed on.
-static void gate_apply(unsigned char *b, size_t len)
+// Renumbers a datagram of frames handed on, each with the number vrlink got it as (its late parity, its last headers,
+// what the PC sends again when vrlink asks: the offset may have changed since). False if one of its frames is not
+// known any more.
+static bool gate_apply(unsigned char *b, size_t len)
 {
+	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
+		uint16_t pc = get16(b + at + 2);
+		if (is_video(b + at) && (gate_frames[pc % GATE_FRAMES].pc != pc || gate_frames[pc % GATE_FRAMES].state != VN_PASS))
+			return false;
+	}
 	uint32_t x = dgram_xor(b, len);
 	bool changed = false;
 	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
-		if (!is_video(b + at))
-			continue;
-		uint16_t pc = get16(b + at + 2), ours = (uint16_t)(pc - vnum_offset);
-		if (ours != pc)
+		uint16_t pc = get16(b + at + 2), ours = gate_frames[pc % GATE_FRAMES].ours;
+		if (is_video(b + at) && ours != pc)
 			put16(b + at + 2, ours), changed = true;
 	}
 	if (changed)
 		dgram_recheck(b, len, x);
+	return true;
 }
 
 // The oldest datagram handed on for fd, into buf: its length, or 0.
@@ -813,8 +820,9 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 			f = g; // the messages of a datagram are of one frame (14 of 10,249 datagrams held two, both of one)
 	}
 	int st = VN_DROP;
+	if (f && f->state == VN_PASS && !gate_apply(b, len))
+		f = NULL; // with a frame not known any more: dropped
 	if (f && f->state == VN_PASS) {
-		gate_apply(b, len);
 		st = VN_PASS;
 		if (gate_out_head >= 0) { // frames handed on before it go first
 			st = VN_HELD;
