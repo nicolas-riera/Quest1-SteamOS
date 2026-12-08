@@ -505,24 +505,34 @@ static uint64_t vnum_ns(void)
 
 static bool is_video(const unsigned char *m) { return m[0] == 0x05 && (m[1] == 0x02 || m[1] == 0x03); }
 
-// The first NAL unit of a frame's data starts a keyframe: HEVC VPS/SPS/PPS or IRAP slice (vrlink's stream, layer 0),
-// else H.264 SPS/PPS/IDR.
+// A keyframe: the first picture slice in the frame's first data packet is an IRAP one (HEVC 16-21; H.264 IDR, 5).
+// Parameter sets do not make one: the PC sends them before P frames too (2026-12-08: after each cut, 15-22 KB frames
+// that began with VPS/SPS/PPS and went on with a P slice were taken for keyframes, and vrlink's decoder showed nothing
+// until the PC's next IRAP, ~0.5 s later). If no slice starts in the packet, the parameter sets decide.
 static bool starts_keyframe(const unsigned char *p, size_t n)
 {
-	size_t i;
-	if (n >= 6 && !p[0] && !p[1] && !p[2] && p[3] == 1)
-		i = 4;
-	else if (n >= 5 && !p[0] && !p[1] && p[2] == 1)
-		i = 3;
-	else
-		return false;
-	unsigned b = p[i], t;
-	if (!(b & 0x81) && p[i + 1] == 1) {
-		t = (b >> 1) & 0x3f;
-		return (t >= 16 && t <= 21) || (t >= 32 && t <= 34);
+	bool hevc = false, first = true, sets = false;
+	for (size_t i = 0; i + 4 < n; i++) {
+		if (p[i] || p[i + 1] || p[i + 2] != 1)
+			continue;
+		unsigned b = p[i + 3], t;
+		if (first) // the first NAL unit tells the codec: HEVC's two-byte header, layer 0
+			hevc = !(b & 0x81) && p[i + 4] == 1;
+		first = false;
+		if (hevc) {
+			t = (b >> 1) & 0x3f;
+			if (t < 32)
+				return t >= 16 && t <= 21;
+			sets |= t >= 32 && t <= 34;
+		} else {
+			t = b & 0x1f;
+			if (t >= 1 && t <= 5)
+				return t == 5;
+			sets |= t == 7 || t == 8;
+		}
+		i += 3;
 	}
-	t = b & 0x1f;
-	return t == 5 || t == 7 || t == 8;
+	return sets;
 }
 
 // Called with vnum_lock held, as are all the gate's functions below.
@@ -548,11 +558,54 @@ static void gate_free_list(int i)
 	}
 }
 
+// A datagram the gate does not hand on is never taken away from vrlink: its link layer puts the datagrams back in the
+// order of their sequence numbers (bytes 0-1; 0x5da70, 0x5d6c8), and takes a missing one for a loss on the air. It then
+// holds every later datagram back, waiting for it, and the frames behind went to its decoder only ~0.5 s later, after
+// its frame skip and backtrack reset (2026-12-08: the PC's cuts made on the table, 7 of 8 keyframes after a cut never
+// submitted, 400-640 ms without a picture, no retransmit asked for; the night's last stall and the user's in VRChat
+// were the same). So its video messages are made into a copy of a data packet vrlink already has (the frame handed on
+// last, its first data packet: it counts it as a duplicate, 0x57fec) and it goes on with its sequence number.
+static bool vnum_handed; // a frame was handed on in this session
+static uint16_t vnum_blank_idx; // a data packet of the frame handed on last (vnum_last_ours)
+
+static bool gate_blank(unsigned char *b, size_t len)
+{
+	if (!vnum_handed)
+		return false;
+	uint32_t x = dgram_xor(b, len);
+	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
+		if (!is_video(b + at))
+			continue;
+		b[at + 1] = 0x03;
+		put16(b + at + 2, vnum_last_ours);
+		put16(b + at + 6, vnum_blank_idx);
+	}
+	dgram_recheck(b, len, x);
+	return true;
+}
+
+// A frame dropped: its held datagrams go to vrlink as copies (gate_blank), behind those queued.
 static void gate_drop(struct gframe *f)
 {
-	gate_free_list(f->head);
+	int i = f->head;
 	f->head = f->tail = -1;
 	f->state = VN_DROP;
+	if (i < 0)
+		return;
+	if (!vnum_handed) {
+		gate_free_list(i);
+		return;
+	}
+	if (gate_out_tail >= 0)
+		gate_held[gate_out_tail].next = i;
+	else
+		gate_out_head = i;
+	for (;; i = gate_held[i].next) {
+		gate_blank(gate_held[i].data, gate_held[i].len);
+		if (gate_held[i].next < 0)
+			break;
+	}
+	gate_out_tail = i;
 }
 
 // A keyframe asked of the PC with vrlink's next 03 01 message.
@@ -617,7 +670,7 @@ static void vnum_restart(void)
 		gate_frames[i].head = gate_frames[i].tail = -1;
 	}
 	memset(vnum_by_ours, 0, sizeof(vnum_by_ours));
-	vnum_started = vnum_need_key = vnum_armed = false;
+	vnum_started = vnum_need_key = vnum_armed = vnum_handed = false;
 }
 
 static bool gate_apply(unsigned char *b, size_t len);
@@ -629,6 +682,13 @@ static void gate_release(struct gframe *f)
 	f->state = VN_PASS;
 	f->ours = ours;
 	vnum_last_ours = ours;
+	vnum_handed = true;
+	vnum_blank_idx = 0;
+	for (unsigned w = 0; w < GATE_MAXPKT / 32; w++)
+		if (f->bits[w]) {
+			vnum_blank_idx = (uint16_t)(w * 32 + __builtin_ctz(f->bits[w]));
+			break;
+		}
 	unsigned o = ours % VNUM_MAP;
 	vnum_by_ours[o].ours = ours, vnum_by_ours[o].pc = f->pc, vnum_by_ours[o].set = true;
 	for (int i = f->head; i >= 0; i = gate_held[i].next)
@@ -825,6 +885,31 @@ static ssize_t hold_take(int fd, void *buf, size_t len, struct sockaddr *from, s
 	return got;
 }
 
+// A datagram whose frame is not handed on: handed on as a copy (gate_blank), behind the datagrams queued. Returns
+// VN_PASS (b changed in place), VN_HELD or VN_DROP.
+static int gate_hand_blank(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
+{
+	if (!gate_blank(b, len))
+		return VN_DROP;
+	if (gate_out_head < 0)
+		return VN_PASS;
+	int i = len <= sizeof(gate_held[0].data) ? gate_free : -1;
+	if (i < 0)
+		return VN_DROP;
+	struct gheld *h = &gate_held[i];
+	gate_free = h->next;
+	h->next = -1;
+	h->fd = fd;
+	h->len = (uint16_t)len;
+	memcpy(h->data, b, h->len);
+	h->fl = from && fl <= sizeof(h->from) ? fl : 0;
+	if (h->fl)
+		memcpy(&h->from, from, h->fl);
+	gate_held[gate_out_tail].next = i;
+	gate_out_tail = i;
+	return VN_HELD;
+}
+
 // A datagram vrlink just received: VN_PASS (renumbered in place, to hand on), VN_DROP, or VN_HELD (kept for later).
 static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
 {
@@ -863,9 +948,10 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 		}
 	}
 	if (f && f->state == VN_WAIT) {
-		if (gate_free < 0) {
+		if (gate_free < 0 || len > sizeof(gate_held[0].data)) { // (the PC's datagrams are under 1500 bytes)
 			if (vnum_overflow++ < 10)
-				fprintf(stderr, "quest1_v4l2: vrlink: video message %u: no room to hold it, dropped\n", f->pc);
+				fprintf(stderr, "quest1_v4l2: vrlink: video message %u: no room to hold it (%zu bytes), dropped\n",
+				        f->pc, len);
 			gate_drop(f);
 			vnum_wait_key(now, (uint16_t)(f->pc + 1));
 		} else {
@@ -874,7 +960,7 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 			gate_free = h->next;
 			h->next = -1;
 			h->fd = fd;
-			h->len = (uint16_t)(len < sizeof(h->data) ? len : sizeof(h->data));
+			h->len = (uint16_t)len;
 			h->pc = f->pc;
 			memcpy(h->data, b, h->len);
 			h->fl = from && fl <= sizeof(h->from) ? fl : 0;
@@ -890,13 +976,13 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 	}
 	if (st == VN_HELD && gate_out_head >= 0 && !f) {
 		// a datagram of a frame handed on, after others still queued: queued behind them
-		int i = gate_free;
+		int i = len <= sizeof(gate_held[0].data) ? gate_free : -1;
 		if (i >= 0) {
 			struct gheld *h = &gate_held[i];
 			gate_free = h->next;
 			h->next = -1;
 			h->fd = fd;
-			h->len = (uint16_t)(len < sizeof(h->data) ? len : sizeof(h->data));
+			h->len = (uint16_t)len;
 			memcpy(h->data, b, h->len);
 			h->fl = from && fl <= sizeof(h->from) ? fl : 0;
 			if (h->fl)
@@ -907,6 +993,8 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 			st = VN_DROP;
 		}
 	}
+	if (st == VN_DROP)
+		st = gate_hand_blank(fd, b, len, from, fl);
 	gate_check_all(now);
 	pthread_mutex_unlock(&vnum_lock);
 	return st;
@@ -1621,6 +1709,41 @@ static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t
 
 #define EMPTY_PASS_NS 3000000000ull // empty submits go to vrcompositor after this long without a picture (below)
 
+// A picture shown again keeps the pose it was first shown with. vrlink takes each picture's pose from the frame's
+// header, kept in its receive slot (16 of them, 0x58298); after its own reset it shows its last picture again while
+// that slot already holds a frame 16 or more later, finds no header ("iRXFrameID N != pRXFrame->m_iFrameNumber M" in
+// its log) and submits the picture with another pose for a few frames: the picture jumped for a frame (user, worn,
+// 2026-12-08: "my menu in the middle of my view jumped to the top for one frame", 30 such lines in 3 minutes of cuts).
+// A picture is a frame buffer and the count of decoded frames taken out of it (q1dec_client_frame_gen).
+static void keep_picture_pose(int32_t frame, const void *eye_l, const void *eye_r)
+{
+	static struct
+	{
+		unsigned gen;
+		bool set;
+		unsigned char pose[2][48];
+	} shown[SET_MAX];
+	static unsigned kept;
+	if (frame < 0 || frame >= SET_MAX || !eye_l || !eye_r)
+		return;
+	unsigned g = q1dec_client_frame_gen((unsigned)frame);
+	unsigned char *p[2] = {(unsigned char *)eye_l + EYE_POSE, (unsigned char *)eye_r + EYE_POSE};
+	if (!shown[frame].set || shown[frame].gen != g) {
+		shown[frame].set = true;
+		shown[frame].gen = g;
+		memcpy(shown[frame].pose[0], p[0], 48);
+		memcpy(shown[frame].pose[1], p[1], 48);
+		return;
+	}
+	if (!memcmp(shown[frame].pose[0], p[0], 48) && !memcmp(shown[frame].pose[1], p[1], 48))
+		return;
+	memcpy(p[0], shown[frame].pose[0], 48); // vrlink's own submit structures, made again at each submit
+	memcpy(p[1], shown[frame].pose[1], 48);
+	if (kept++ < 50)
+		fprintf(stderr, "quest1_v4l2: vrlink: frame buffer %d shown again with another pose: its own pose kept\n",
+		        frame);
+}
+
 static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint64_t *handles, const void *eye_l,
                            const void *eye_r, const void *bounds_l, const void *bounds_r, uint32_t flags,
                            double seconds)
@@ -1677,6 +1800,8 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 	} else if (!eye_l && !eye_r && !count) {
 		rec_add('E', 0, 0, 0, 0, 0);
 	}
+	if (picture)
+		keep_picture_pose(frame, eye_l, eye_r);
 	if (picture)
 		publish_pose(eye_l, frame, now, have_views ? &vw : NULL);
 	return real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);

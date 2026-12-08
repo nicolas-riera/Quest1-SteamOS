@@ -129,6 +129,8 @@ struct ion_fd_data {
 #define AL(x, a) (((x) + (a)-1) / (a) * (a))
 #define PAGE 4096u
 #define MAXBUF 32
+// frames the client took out of each CAPTURE buffer (q1dec_client_frame_gen)
+static unsigned cap_gen[MAXBUF];
 #define MAXDEV 4
 #define COOKIE(q, i) (0x40000000u | (uint32_t)(q) << 24 | (uint32_t)(i) << 16)
 
@@ -2135,8 +2137,13 @@ int q1dec_ioctl(struct q1dec *e, unsigned long req, void *arg)
 		return querybuf(e, arg);
 	case VIDIOC_QBUF:
 		return qbuf(e, arg);
-	case VIDIOC_DQBUF:
-		return dqbuf(e, arg);
+	case VIDIOC_DQBUF: {
+		r = dqbuf(e, arg);
+		struct v4l2_buffer *b = arg;
+		if (!r && qof(b->type) == CAP && b->index < MAXBUF)
+			__atomic_add_fetch(&cap_gen[b->index], 1, __ATOMIC_RELEASE);
+		return r;
+	}
 	case VIDIOC_STREAMON:
 	case VIDIOC_STREAMOFF: {
 		int q = qof(*(uint32_t *)arg);
@@ -2337,6 +2344,11 @@ int q1dec_epoll_events(int epfd, struct epoll_event *ev, int n)
 // The client's own fd of CAPTURE buffer i (the dma-buf it queued, V4L2_MEMORY_DMABUF) of its low-latency decoder (Steam
 // Link VR's): vrlink's frame buffers, which it shares with vrcompositor, so that vrcompositor's layer can tell which of
 // them an image it imported is (quest1_vrlink.c publish_pose, quest1_modifier_pose.c).
+unsigned q1dec_client_frame_gen(unsigned i)
+{
+	return i < MAXBUF ? __atomic_load_n(&cap_gen[i], __ATOMIC_ACQUIRE) : 0;
+}
+
 int q1dec_client_fd(unsigned i)
 {
 	for (int d = 0; d < MAXDEV; d++) {
