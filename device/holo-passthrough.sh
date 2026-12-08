@@ -10,9 +10,14 @@
 set -e
 [ "$1" = install ] || { echo "usage: $0 install" >&2; exit 2; }
 mkdir -p /etc/systemd/system/android-trackingservice.service.d
+# The preload is given to trackingservice alone, not as the unit's Environment=: that one also reached the unit's
+# ExecStartPost (q1-cpuset, Python), which then failed to start at every start of trackingservice (a bionic library
+# in a glibc process, 2026-12-08), leaving trackingservice's move to the tracking CPUs to q1-cpuset-quick.timer.
 cat > /etc/systemd/system/android-trackingservice.service.d/camtap.conf <<EOT
 [Service]
-Environment=LD_PRELOAD=/data/local/tmp/libq1camtap.so
+ExecStart=
+ExecStart=/usr/bin/env LD_PRELOAD=/data/local/tmp/libq1camtap.so /system/bin/trackingservice
+SyslogIdentifier=trackingservice
 EOT
 cat > /etc/systemd/system/q1-camoverlay.service <<EOT
 [Unit]
