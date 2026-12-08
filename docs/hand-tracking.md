@@ -446,6 +446,56 @@ at run time. Checked on the PC: 35 files staged, the 11 from the zip with their 
 Open (docs/todo.md): something that loads the v72 engine for the hands next to the Quest 1's for the rest (our own,
 in place of the port's stand-ins).
 
+## 16. 2026-12-08: the engine interface, our own engine library, the PC's hand message
+
+**How trackingservice uses its engine** (read in the binaries; trackingservice's symbol names come from its
+`.gnu_debugdata`). `libtrackingengines.so` is a DT_NEEDED of trackingservice, which imports three functions from it:
+`capabilityRegistryGetAbiVersion` (36 in both the Quest 1's engine and the v72 one), `capabilityRegistryCreate(36,
+host, config)` and `capabilityRegistryDestroy`. `host` is ten words (a thread priority callback, `"/vision/"`, a
+telemetry sink, three device strings, a clock, the gatekeeper query, a context); `config` is ignored. The registry is
+a C++ object: slot +8 `getCapability(name, version)` returns an interface pointer or NULL, +16 `getNames` the
+gatekeeper names trackingservice registers (84 for the Quest 1's), +32 its deleting destructor. trackingservice asks
+for `HandTracking` 8, `InsideOutTracking` 6, `ConstellationTracking` 5 and a few others; `HandTracking` 8 goes to its
+`HandTrackingGlue`, which feeds the camera frames in and gets the hands back through callbacks.
+
+**The v72 engine does not speak that version.** Its first registry holds almost nothing (`BoltMemoryAllocation` 2,
+...); the tracking is in its second one (`capabilityRegistryCreateV2`, same arguments; slot +16 of that object is
+its `getCapability`), as Meta's newer split interfaces. Dumped on the headset (`getCapability` asked for every
+version 1-12): `HandTrackingState` 4, `HandTrackingApi` 4 and 5, `HandTrackingSensors` 3 (four bases of one
+object), and the same split for the head, the controllers and objects. So the v72 hands need an adapter that is the
+`HandTracking` 8 interface trackingservice knows, made of calls to those four: what the port's closed
+`libtrackingengines.so` stand-in (31 KB) does. Its mapping is being read (next).
+The v72 engine also needs one function the Quest 1's bionic (Android 10) lacks, `pthread_cond_clockwait`
+(LIBC_R, Android 11); everything else it imports that bionic lacks is a weak reference.
+
+**Our engine library** (`src/q1track/q1engines.c`, built by `build.sh`): exports the three functions and
+`pthread_cond_clockwait`, opens Meta's Quest 1 engine and the v72 one (bound into trackingservice's mount namespace
+under `/data/quest1/engines`, a path its linker namespace permits; it is itself bound over
+`/system/lib64/libtrackingengines.so`), creates both registries, and for now answers every capability from the
+Quest 1's. It is linked with `-z global`: an executable's DT_NEEDED libraries are not in bionic's global group, so
+without DF_1_GLOBAL the v72 engine, opened RTLD_LOCAL, did not find `pthread_cond_clockwait`. Checked in
+trackingservice with the panels on (a volatile drop-in, `QUEST1_IGNORE_PROX`): the head tracked through it (4,155 of
+4,997 samples valid in 10 s), "v72 engine: second registry made", trackingservice at 93 MB resident, 41 threads, no
+thread of the v72 engine running. Not installed: no `device/` script binds it yet.
+After a restart of Meta's stack with the panels off, trackingservice runs no camera at all until the panels show
+again (the IMU's time comes from the panels' TE, docs/tracking-6dof.md): engine tests need the panels on.
+
+**The PC's hand message** (read in driver_vrlink.dll of SteamVR 2.19; the arm64 client has none of it):
+- `03 17`, headset to PC, 0x133 bytes of data: 31 bones of 8 bytes at +0x08 (OpenVR's hand skeleton order, parent
+  space; word 0 three 10-bit position fields, `v * 0.35 / 1023 - 0.175` m; word 1 a smallest-three quaternion, the
+  dropped component's index in bits 30-31 in w,x,y,z order, the others 10 bits each, sign bit 9, magnitude
+  `(f & 0x1ff) * (sqrt(2)/2) / 511`), then +0x100 bit 0 the hand, bit 1 valid (dropped without it), +0x101 the
+  pinches as bits (bit 1 middle, 2 ring, 3 pinky, 4 system, hand 0 only, 5 index point), +0x103/+0x10f the tip pose
+  (3 floats m, quaternion w,x,y,z), +0x11f/+0x12b the grip pose. The PC's handler is SVLControllerHand
+  (0x180a1d000); the bones go to `UpdateSkeletonComponent` as they are.
+- In the tracking message `03 01` (version byte 0x0a), each hand's input entry (+0x30 + 0x1c * i) has a `kind` byte
+  at +0x10 of the entry: 0 controller, 1 hand; analog byte 0 is `index_pinch/value`.
+- The PC's hand device activates when the client sends its static properties (VTE ids 0x0e/0x0f, 0x489 bytes: the
+  0x488 of VTE_StaticProps_t plus 1 for a hand), in the VTE chunks of `03 0d`/`03 19`; `enableHandTracking`
+  (default true) is sent back as VTE 0x2e. Not resolved: where the hand device's own pose comes from (likely the
+  controller pose record of `03 01`), most of VTE_StaticProps_t, and the acknowledgements the PC will send for
+  chunks vrlink did not send itself (the shim must take them out).
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
