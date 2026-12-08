@@ -11,7 +11,6 @@ then the stability; the rest after.
 
 Changes made and checked on the table, waiting for someone to wear the headset:
 
-- The stream's width slider (fixed 2026-12-02).
 - YouTube 1080p60 in Chromium (2026-12-05; pick 1080p60 in the quality menu): smooth in the dashboard, also while
   doing something else on the headset.
 
@@ -28,27 +27,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   ~1.5-2 ms: the user's call).
   The "jump" the user saw at those freezes (2026-12-05): measured, a held picture stays in place for the head's
   rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
-  back. A 300 ms network cut gives up to 1 s with no new picture (vrlink's recovery): the network gaps are the lever.
-  2026-12-08: the one-frame jump of the whole stream as the PC's grid fades out after a game freeze is likely the
-  insets' pairing fixed that day for the dashboard (docs/streaming.md, "Each picture drawn with its own insets"):
-  check it worn.
-- Stalls of 1-11 s with a lagging game over Wi-Fi (user, VRChat; 2026-11-30 to 2026-12-06). Reproduced on the table
-  and explained 2026-12-06 (docs/streaming.md, "Stalls with a lagging game: vrlink's bad-link loop", with the test):
-  an encoding spike on the PC (the game's GPU load) is a "bad link" for vrlink, its sender then holds the frames for
-  ~0.3-0.9 s (ping unchanged), and the headset's vrlink throws the late frames away and resets again and again, each
-  keyframe held the same way. 2026-12-07, read in both sides' code: the PC throttles while more than 5 frames are
-  unacknowledged, and the headset acknowledges a frame only once it is decoded (venus: ~10 ms longer than a Quest 3).
-  Measured the same day (docs/streaming.md, "How each stall starts"): nothing is lost on the way; each stall starts
-  when a slowly encoded frame is still arriving and the headset already asks for its "missing" packets (following a
-  count the PC announces), then the PC stops sending and throttles. What makes it last seconds (same evening,
-  "Why a stall lasts seconds"): each PC stream reset skips message numbers, and the headset's vrlink takes the gap
-  for a loss, resets on its 5-frame backtrack window and asks for the next reset, once a second. 2026-12-08 ("A gate
-  for whole frames"): the shim hands vrlink whole frames only, numbered without gaps; on the table with `lagvr`, A/B
-  over 12 runs: 10 stalls of 1 s or more without it, 1 with it, no "unknown message" left. Installed on the
-  development headset 2026-12-08. The freeze of 1-1.5 s left after each cut: fixed the same day ("After a cut: the
-  keyframe held by vrlink's link layer"), better worn. Left: the `prebuilt` branch still has the shim without the
-  gate.
-  Also: vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
+  back. A network cut still freezes the picture for itself plus the PC's throttle (~0.3 s; vrlink's own recovery
+  after it was fixed 2026-12-08): the network gaps are the lever. 2026-12-08: the one-frame jump of the whole stream
+  as the PC's grid fades out after a game freeze is likely the insets' pairing fixed that day for the dashboard
+  (docs/streaming.md, "Each picture drawn with its own insets"): check it worn.
+- vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
   it, "a state bug"). The headset's vrlink logged "Room view enabled/disabled, telling host" several times a second;
@@ -69,14 +52,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   controller's `capsense/grip|trigger|ring|pinky` inputs, so the PC's controller skeleton curls the fingers; the
   full path is the hand message of Valve's Android client (driver_vrlink.dll's `SVLHandTrackingDriver`), to reverse
   and send from src/v4l2shim/quest1_vrlink.c.
-- The PC's keyboard closes at once in VRChat over Steam Link VR (user, 2026-12-05: most likely SteamVR's own bug, a
-  quick look only): see whether the headset's dashboard or vrlink closes it.
 - Hidden area mesh (2026-12-04): the driver declares none. Worn test first (`tools/headset-dev/q1rings.cpp`: the
   last ring seen whole), then a mesh for vrcompositor's eye passes and Monado's warp. vrlink does not pass it to the PC.
 - Latency (docs/streaming.md item 15): decode 12.3 ms, decoded frame to vrlink 7.2, then 30.9 ms to the light
   (2026-11-29). Levers left: vrcompositor's GPU time, the PC side (`driver_vrlink/maxVideoQueueLatencyUs`: ask the
   user). The head's prediction brakes since 2026-11-21: fast turns and stops to judge worn; a deceleration-aware rate
-  and the controllers' world-frame angular rate (controllers.cpp) are left.
+  is left (the controllers' rate is in their own frame since 2026-12-06, docs/controllers-native.md).
 - Start of a session: vrcompositor at 22-45 fps for 2-4 s; left the 10-bit references made at the first sequence
   (~127 MB, up to 1.1 s under memory pressure).
 - A picture that reaches the compositor without the PC's overlays now and then with the room view on (2026-12-04):
@@ -179,7 +160,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 - A whole install from the defaults, then on a fresh install: tracking, controllers, the Frame setup's Wi-Fi with no
   network at first, Steam's login, quest1-vrsession's "HMD not found".
-- The `prebuilt` branch (installer/sources.json): built locally 2026-11-29, to be pushed by the user.
+- The `prebuilt` branch (installer/sources.json): built locally 2026-11-29, to be pushed by the user; rebuild it
+  first: its shim predates the frame gate and the cut fix of 2026-12-08.
 - Updates (user, 2026-11-17): Steam's client updates itself; SteamOS and SteamVR only through this project, never
   deleting the user's data, and keeping our changes.
 - The install system's power LED: blink white <-> purple while it builds.

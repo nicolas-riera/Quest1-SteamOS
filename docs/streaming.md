@@ -1028,7 +1028,7 @@ then it trembled, and the next moves broke the picture. Reproduced on the table 
   their pose made up, 0.90 degrees away, against ~30 at 0.05 normally). The shim now counts the table's changes
   (`fd_gen`) and the layer keeps its fd of each image and learns it again when the count moves (and closes it when
   vrcompositor frees the import's memory). After 1024 -> 960 -> 832 live: no picture unknown, every picture found by
-  its buffer, poses made up 0.06 degrees away (the head still).
+  its buffer, poses made up 0.06 degrees away (the head still). Checked worn by the user (2026-12-08).
 
 ### The PC's problem counts, and the stream's end (2026-11-30)
 
@@ -2050,3 +2050,5 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
 - The stream layer's variant D (wide views read from the NV12 frame, only the insets copied: -0.5..1.3 ms of GPU,
   streambench) was installed 2026-11-16 and the headset stopped answering minutes later (ping only, rebooted; no
   pstore record): not committed. Retry with the hang watch on (journal kept) before keeping it.
+- The PC's keyboard closing at once in VRChat over Steam Link VR (user, 2026-12-05): SteamVR's own problem on the
+  PC (user, 2026-12-08), left out of the list.
