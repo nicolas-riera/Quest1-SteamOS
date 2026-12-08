@@ -12,9 +12,10 @@
  *   +40 the headset at a time (ns), +16 the latest headset state: both a 0x78-byte record (u32 kind, i64 time, then
  *       the pose twice: x y z w and x y z in metres at +16/+32 and +64/+80; time -1 = none);
  *   +88 a fixed transform, 7 doubles (rotation x y z w, translation): identity.
- * The pose is the Quest 1's own head, from q1trackd's shared memory (q1track_shm.h; the stack's own client of Meta's
- * tracking), taken back to the raw tracking space (q1trackd applies its room correction to what it publishes, the
- * hands must be in the space the rest of Meta's stack uses) and carried to the asked time with its velocities.
+ * The pose is the one the Quest 1's own hand tracker gets, from the Quest 1 engine's head tracker (below), at the very
+ * time asked. Without it (another Quest 1 engine than the one read), libossdk's head from q1trackd's shared memory
+ * (q1track_shm.h), taken back to the raw tracking space (q1trackd applies its room correction to what it publishes)
+ * and carried to the asked time with its velocities.
  */
 #include <fcntl.h>
 #include <math.h>
@@ -154,13 +155,156 @@ static int64_t head_clock_offset; /* monotonic - tracking, ns; 0 = not known yet
 
 static unsigned long head_asked, head_given;
 
+/* --- The Quest 1 engine's own headset poses (2026-12-08) ---
+ * Worn, the v72 hands moved with the head. The pose above is libossdk's head, carried to the exposure from q1trackd's
+ * last read, with an identity "static transform"; the Quest 1's hand engine instead asks its head tracker's data object
+ * (coretech::InsideOutTrackingEngine::InternalDataAccessImpl, [IOT+608]) for the headset at the exposure and applies a
+ * fixed transform from the cameras' calibration ([IOT+368..424)), in function 0xa4f334 of the Quest 1 engine
+ * (read 2026-12-08: (provider, double seconds) -> float quaternion x y z w at +0, position in mm at +16, a valid byte
+ * at +32; the time is the frames' own, v3 ImageData +40, the clock the v72 engine asks in). That function is called
+ * here, so the v72 hand tracker gets the very pose the Quest 1's would, and the identity transform. Everything is
+ * checked against the Quest 1 engine of the system image (vtables, the function's first instructions) before use.
+ * Bench, 2026-12-08: 1,000 of 1,000 asked times given; the result equals libossdk's head at the same time (so the
+ * frames are the same, the fixed transform is the identity on this headset); what changes is the time: the pose
+ * comes from the head tracker's history at the exposure, not carried there from q1trackd's last read. */
+#define Q1_FN_HEADPOSE 0xa4f334
+#define Q1_VT_IOT 0x182db18       /* coretech::InsideOutDefaultTracking, address point */
+#define Q1_VT_IOTDATA 0x182eb00   /* InsideOutTrackingEngine::InternalDataAccessImpl (slot +16 latest, +24 at, +40 T) */
+#define Q1_IOT_DATA 608
+
+struct q1headres {
+	float q[4];
+	float p[3]; /* mm */
+	float pad;
+	uint8_t valid;
+	uint8_t tail[95]; /* room for anything more the function writes */
+};
+struct q1rec {
+	uint32_t kind, status;
+	int64_t t_ns; /* < 0: none */
+	double q[4], p[3];
+	uint8_t tail[200];
+};
+typedef struct q1headres (*q1headpose_fn)(void *provider, double seconds);
+typedef struct q1rec (*q1latest_fn)(void *provider);
+
+static uintptr_t q1_base;
+static void *q1_prov;
+static q1headpose_fn q1_headpose;
+static void *q1_caps[32];
+static int q1_ncaps;
+
+static void q1head_note_cap(void *cap) /* every capability the Quest 1 engine gives trackingservice */
+{
+	if (cap && q1_ncaps < 32)
+		q1_caps[q1_ncaps++] = cap;
+}
+
+/* reads 8 bytes at p if they are mapped (a write from them into a pipe fails with EFAULT otherwise) */
+static int safe_read(const void *p, uintptr_t *out)
+{
+	static int fd[2] = {-1, -1};
+	if (fd[0] < 0 && pipe(fd) != 0)
+		return 0;
+	if (((uintptr_t)p & 7) || (uintptr_t)p < 0x10000 || write(fd[1], p, 8) != 8)
+		return 0;
+	return read(fd[0], out, 8) == 8;
+}
+
+/* The Quest 1 engine's InsideOutDefaultTracking: in a capability object it gave out, or one pointer further. */
+static void *q1_find_iot(void)
+{
+	const uintptr_t want = q1_base + Q1_VT_IOT;
+	for (int c = 0; c < q1_ncaps; c++) {
+		const uintptr_t *o = q1_caps[c];
+		for (int i = 0; i < 64; i++) {
+			uintptr_t p, v;
+			if (!safe_read(o + i, &p))
+				break;
+			if (!safe_read((void *)p, &v))
+				continue;
+			if (v == want)
+				return (void *)p;
+			for (int j = 0; j < 64; j++) {
+				uintptr_t pp, vv;
+				if (!safe_read((const uintptr_t *)p + j, &pp))
+					break;
+				if (safe_read((void *)pp, &vv) && vv == want)
+					return (void *)pp;
+			}
+		}
+	}
+	return NULL;
+}
+
+static int q1_source_init(void)
+{
+	if (q1_prov)
+		return 1;
+	Dl_info di;
+	void *sym = q1e.lib ? dlsym(q1e.lib, "capabilityRegistryCreate") : NULL;
+	if (!sym || !dladdr(sym, &di))
+		return 0;
+	q1_base = (uintptr_t)di.dli_fbase;
+	const uint32_t *fn = (const uint32_t *)(q1_base + Q1_FN_HEADPOSE);
+	const uintptr_t *vt = (const uintptr_t *)(q1_base + Q1_VT_IOTDATA);
+	if (fn[0] != 0xd10503ffu || fn[1] != 0xf90083fdu || fn[6] != 0xaa0803f3u || vt[2] != q1_base + 0x5c5d28 ||
+	    vt[3] != q1_base + 0x5c5fdc || vt[5] != q1_base + 0x5c6724) {
+		fprintf(stderr, "q1engines: v72 hands: head pose: the Quest 1 engine is not the one read\n");
+		return 0;
+	}
+	static int fails;
+	char *iot = q1_find_iot();
+	uintptr_t prov = 0, pv = 0, back = 0;
+	if (!iot || !safe_read(iot + Q1_IOT_DATA, &prov) || !safe_read((void *)prov, &pv) ||
+	    !safe_read((char *)prov + 8, &back) || pv != q1_base + Q1_VT_IOTDATA || back != (uintptr_t)iot) {
+		if (fails++ == 0)
+			fprintf(stderr, "q1engines: v72 hands: head pose: the Quest 1's head data not found (head tracker %p, %d "
+			        "capabilities seen)\n", (void *)iot, q1_ncaps);
+		return 0;
+	}
+	q1_headpose = (q1headpose_fn)(void *)fn;
+	__atomic_store_n(&q1_prov, (void *)prov, __ATOMIC_RELEASE);
+	fprintf(stderr, "q1engines: v72 hands: head pose: the Quest 1 engine's own headset poses\n");
+	return 1;
+}
+
+/* the Quest 1 hand tracker's headset at t (its frames' clock, ns), as a v72 record */
+static struct headrec q1_record(int64_t t_ns)
+{
+	struct headrec r;
+	memset(&r, 0, sizeof(r));
+	r.t_ns = -1;
+	r.q[3] = r.q2[3] = 1;
+	struct q1headres o;
+	memset(&o, 0, sizeof(o));
+	o = q1_headpose(q1_prov, t_ns * 1e-9);
+	if (o.valid) {
+		r.kind = 1;
+		r.t_ns = t_ns;
+		memcpy(r.q, o.q, sizeof(r.q));
+		for (int k = 0; k < 3; k++)
+			r.p[k] = o.p[k] * 0.001f;
+		memcpy(r.q2, r.q, sizeof(r.q));
+		memcpy(r.p2, r.p, sizeof(r.p));
+	}
+	return r;
+}
+
 /* +40: the headset at t_ns */
 static struct headrec iotdata_at(void *self, int64_t t_ns)
 {
 	int64_t off = __atomic_load_n(&head_clock_offset, __ATOMIC_RELAXED);
-	struct headrec r = head_record(off ? t_ns + off : -1);
-	if (r.t_ns >= 0)
-		r.t_ns = t_ns; /* in the asker's clock */
+	struct headrec r;
+	if (!q1_prov && head_asked % 300 == 0) /* the head tracker's capability may come after the hands' start */
+		q1_source_init();
+	if (__atomic_load_n(&q1_prov, __ATOMIC_ACQUIRE)) {
+		r = q1_record(t_ns);
+	} else {
+		r = head_record(off ? t_ns + off : -1);
+		if (r.t_ns >= 0)
+			r.t_ns = t_ns; /* in the asker's clock */
+	}
 	unsigned long n = ++head_asked;
 	head_given += r.t_ns >= 0;
 	if (n == 1 || n % 1000 == 0) {
@@ -169,6 +313,12 @@ static struct headrec iotdata_at(void *self, int64_t t_ns)
 		fprintf(stderr, "q1engines: v72 hands: head pose asked %lu times, given %lu; frame time %.3f s, monotonic now "
 		        "%.3f s, head %.3f %.3f %.3f\n", n, head_given, t_ns * 1e-9, mono.tv_sec + mono.tv_nsec * 1e-9, r.p[0],
 		        r.p[1], r.p[2]);
+		if (q1_prov && off) { /* against libossdk's head at the same time: the two frames' offset */
+			struct headrec o = head_record(t_ns + off);
+			fprintf(stderr, "q1engines: v72 hands: Quest 1 engine's headset q %.3f %.3f %.3f %.3f p %.3f %.3f %.3f, "
+			        "libossdk's head q %.3f %.3f %.3f %.3f p %.3f %.3f %.3f\n", r.q[0], r.q[1], r.q[2], r.q[3], r.p[0],
+			        r.p[1], r.p[2], o.q[0], o.q[1], o.q[2], o.q[3], o.p[0], o.p[1], o.p[2]);
+		}
 	}
 	return r;
 }
@@ -179,6 +329,20 @@ static struct headrec iotdata_latest(void *self)
 	struct timespec mono;
 	clock_gettime(CLOCK_MONOTONIC, &mono);
 	int64_t off = __atomic_load_n(&head_clock_offset, __ATOMIC_RELAXED), now = mono.tv_sec * 1000000000LL + mono.tv_nsec;
+	void *prov = __atomic_load_n(&q1_prov, __ATOMIC_ACQUIRE);
+	if (prov) { /* the Quest 1 head tracker's latest, at its own time */
+		struct q1rec l;
+		memset(&l, 0, sizeof(l));
+		l = (*(q1latest_fn *)(*(char **)prov + 16))(prov);
+		if (l.t_ns < 0) {
+			struct headrec r;
+			memset(&r, 0, sizeof(r));
+			r.t_ns = -1;
+			r.q[3] = r.q2[3] = 1;
+			return r;
+		}
+		return q1_record(l.t_ns);
+	}
 	struct headrec r = head_record(off ? now : -1);
 	if (r.t_ns >= 0)
 		r.t_ns = now - off;
@@ -234,6 +398,7 @@ static int head_hook(void *state4)
 	iotdata_vt[2 + 40 / 8] = (void *)iotdata_at;
 	iotdata_vt[2 + 88 / 8] = (void *)iotdata_static;
 	__atomic_store_n((void ***)data, &iotdata_vt[2], __ATOMIC_RELEASE);
-	say("v72 hands: head pose: given from q1trackd%s%d", "", 0);
+	if (!q1_source_init())
+		fprintf(stderr, "q1engines: v72 hands: head pose: given from q1trackd (libossdk's head)\n");
 	return 1;
 }

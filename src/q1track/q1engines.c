@@ -376,7 +376,9 @@ static void *getcap(struct registry *r, const char *name, int version)
 			return h;
 	}
 	void *q1 = r->q1;
-	return (*(getcap_fn *)((*(char **)q1) + 8))(q1, name, version);
+	void *cap = (*(getcap_fn *)((*(char **)q1) + 8))(q1, name, version);
+	q1head_note_cap(cap); /* where the v72 hands find the Quest 1's head tracker (q1engines_head.c) */
+	return cap;
 }
 
 static void names(struct registry *r, const char ***out, int *count)

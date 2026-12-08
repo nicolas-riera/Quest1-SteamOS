@@ -584,8 +584,26 @@ windows), which shows as a hand that stutters. The v72 engine gave 650-1,000 res
 own world pose moved with the head. The v72 hand tracker builds it from the head pose it is given
 (`q1engines_head.c`): libossdk's head, carried back from q1trackd's last update (~10 ms old) to the exposure with its
 velocities, and an identity "static transform". If the engine expects the headset in another frame than libossdk's
-head (the frame its camera extrinsics are given in), the error turns with the head. Being checked: how the Quest 1's
-own hand engine gets the headset at an exposure, to give the v72 one the same.
+head (the frame its camera extrinsics are given in), the error turns with the head; a wrong time does too.
+
+The Quest 1's own hand engine (read in its binary): its per-frame worker calls a function (0xa4f334) with its head
+tracker's data object (`InsideOutTrackingEngine::InternalDataAccessImpl`, `[IOT+608]`) and the frame's time in
+seconds (v3 ImageData +40, the clock the v72 engine asks in); that function takes the headset at that time from the
+head tracker's history (or the latest, if not newer than the frame), applies a fixed transform read from the cameras'
+calibration (`[IOT+368..424)`), and returns a float quaternion and a position in mm. `q1engines_head.c` now finds that
+object (the head tracker, `InsideOutDefaultTracking`, in a capability the Quest 1 engine gave trackingservice; every
+vtable and the function's first instructions checked against the system's engine) and answers the v72 engine's
+questions with that function (and an identity transform). Bench (panels on, headset still): 1,000 of 1,000 asked
+times given, 994 results; the pose equals libossdk's head at the same time to the printed digits, so the frames were
+already the same (the fixed transform is the identity here) and what changes is the time: the head tracker's own
+history at the exposure instead of a pose carried there from q1trackd's last read. Whether that was the cause is for
+the next worn test, with `handlog.py` (q1handsd's shared memory at 100 Hz: a hand held still while the head turns
+says whether the drawn hand's error follows the head's angle, a frame, or its speed, a time).
+
+Found on the way: after a restart of the tracking stack with nobody wearing the headset (panels off), the head is
+not tracked at all, with Meta's engine as with ours: every camera frame is rejected ("Frame marked invalid by frame
+time stamper", "stale frame sync"). With the panels on (the measure drop-in) the head is tracked within seconds: the
+cameras' frame sync seems to follow the display.
 
 **No controller: the hands** (user: dead batteries must not leave the headset without a pointer, the automatic switch
 off or not). When libossdk lists neither controller for 5 s (counted only while q1handsd sees the head tracked: right
