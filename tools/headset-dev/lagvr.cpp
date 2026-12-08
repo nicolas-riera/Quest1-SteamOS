@@ -4,8 +4,8 @@
 //
 // What it does, after what VRChat did in the runs of 2026-12-06/07 (28-40 new frames a second, hitches, the GPU
 // loaded so that NVENC's frames took 39-57 ms instead of 15-20):
-// - every frame a full-screen procedural picture, detailed and moving (so the encoder's frames are big), drawn as
-//   many passes as needed for BASE_MS of GPU time (25 by default: ~35 fps once SteamVR reprojects), measured with
+// - every frame a full-screen procedural picture, game-like (smooth shapes, a few moving edges: frames of a game's
+//   size), drawn as many passes as needed for BASE_MS of GPU time (25 by default: ~35 fps once SteamVR reprojects), measured with
 //   D3D11 timestamp queries and held by a controller;
 // - every 1.5-4 s one hitch, drawn at random: a GPU spike (one frame of 60-200 ms of GPU work, in ~5 ms draws, as a
 //   heavy scene would), a CPU hitch (100-600 ms without a frame, a garbage collection), or a burst (10-40 frames at
@@ -96,17 +96,21 @@ float n(float2 p) {
 	return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + 1), f.x), f.y);
 }
 float4 ps(float4 pos : SV_Position) : SV_Target {
-	// world-locked-ish: the picture scrolls with the head, so turning it changes the whole frame
-	float2 p = pos.xy / 64 + float2(yaw * 40, pitch * 40);
+	// a game-like picture: smooth large shapes and a few sharp moving edges, world-locked-ish (it scrolls with the
+	// head), so the encoder's frames are the size of a game's (a picture of fine noise made frames of 650-800 KB,
+	// beyond what the link carries at 72 fps; VRChat's were 100-250 KB)
+	float2 p = pos.xy / 256 + float2(yaw * 10, pitch * 10);
 	float3 c = 0;
-	float a = 0.5;
+	float a = 0.5, sum = 0;
 	[loop] for (int i = 0; i < (int)loops; i++) {
-		float2 q = p * (1 + i * 0.37) + time * float2(0.7 + i * 0.13, 0.4);
+		float2 q = p * (1 + i * 0.37) + time * float2(0.15 + i * 0.03, 0.08);
 		c += a * float3(n(q), n(q + 17.3), n(q * 1.9 + 5.1));
-		a *= 0.83;
+		sum += a;
+		a *= 0.6;
 	}
-	float stripes = step(0.5, frac(pos.x / 7 + pos.y / 11 + time * 3));
-	return float4(frac(c * 1.7) * 0.85 + stripes * 0.15, 1);
+	c /= sum;
+	float bars = step(0.5, frac(pos.x / 240 + yaw * 20 + time * 0.25)) * step(0.7, frac(pos.y / 300 + pitch * 20));
+	return float4(c * 0.8 + bars * 0.15, 1);
 }
 )";
 
