@@ -152,6 +152,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   one line each (time, gap, frame buffer, yaw, pitch, position; a buffer submitted again is marked AGAIN), its start
   on CLOCK_MONOTONIC to match timed snapshots. Read-only. With network cuts (iptables on the PC's UDP) it shows what
   vrlink does while no picture comes (docs/streaming.md, end of "Micro-freezes", 2026-12-05).
+- `viewwatch.c SECONDS` (during a stream, build line in the file): the insets' places as the shim publishes them,
+  a line each time they change (the PC moves them as the headset's dashboard opens or closes: docs/streaming.md,
+  "Each picture drawn with its own insets"). Read-only.
 - `marker-jitter.py AMP HZ N POS X,Y...`: N timed snapshots during the fake motion, the shift of each region
   (marker first, a stream region second) against a still reference.
 - `marker-fit.py HZ FILE...` (on the PC, `python -P`): the stream region against the marker, and each frame's error

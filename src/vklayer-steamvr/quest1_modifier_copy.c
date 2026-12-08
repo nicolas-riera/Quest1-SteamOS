@@ -239,8 +239,55 @@ static bool qcp_tiles(const struct q1_views *v, uint32_t w, uint32_t h, int32_t 
 	return true;
 }
 
-//! vrlink's views (quest1_views.h) in vrcompositor, or false when it published none.
+// The views of the picture copied last (qsp_picture, from its own submit's entry in q1_poses), for everything that
+// draws it after the copy: the copy's inset tiles, the distortion pass's insets, Monado's composition. 2026-12-08: the
+// PC changes the insets' places as the headset's dashboard opens or closes (vrlink's submits say so ~0.8 s after the
+// press), and the views were read where vrlink had last published them, at the copy, at the distortion pass's bind and
+// at the submit: the one frame whose picture was drawn with the other picture's insets made the whole stream (and the
+// PC's overlays in it) jump, at each open and each close (user, worn: "it spawns and despawns, the jump comes with
+// it"); the same when the PC's compositor went back to the game after a freeze.
+static pthread_mutex_t qcp_pic_views_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct q1_views qcp_pic_views;
+static bool qcp_pic_views_set;
+
+//! qsp_picture: the views of the picture just copied (eyes 2 when it has insets), or none known (v NULL: the last
+//! published ones are used).
+static void qcp_set_picture_views(const struct q1_views *v)
+{
+	static unsigned changes;
+	pthread_mutex_lock(&qcp_pic_views_lock);
+	const bool changed = v && qcp_pic_views_set &&
+	                     (v->eyes != qcp_pic_views.eyes || memcmp(v->wide, qcp_pic_views.wide, sizeof(v->wide)) ||
+	                      memcmp(v->inset, qcp_pic_views.inset, sizeof(v->inset)));
+	qcp_pic_views_set = v != NULL;
+	if (v)
+		qcp_pic_views = *v;
+	pthread_mutex_unlock(&qcp_pic_views_lock);
+	if (changed && changes++ < 200) {
+		time_t t = time(NULL);
+		struct tm tm;
+		localtime_r(&t, &tm);
+		LOG("stream: %02d:%02d:%02d the pictures' insets moved (left eye's now %.3f %.3f %.3f %.3f)\n", tm.tm_hour,
+		    tm.tm_min, tm.tm_sec, v->inset[0][0], v->inset[0][1], v->inset[0][2], v->inset[0][3]);
+	}
+}
+
+static bool qcp_views_live(struct q1_views *out);
+
+//! The views of the picture copied last (quest1_views.h), or false when it has none.
 static bool qcp_views(struct q1_views *out)
+{
+	pthread_mutex_lock(&qcp_pic_views_lock);
+	const bool set = qcp_pic_views_set;
+	if (set)
+		*out = qcp_pic_views;
+	pthread_mutex_unlock(&qcp_pic_views_lock);
+	return set ? out->eyes == 2 : qcp_views_live(out);
+}
+
+//! vrlink's views as it published them last (the newest submit's), or false when it published none: what the next
+//! copy will most likely have (quest1_compose.c, qmc_want, before the copy).
+static bool qcp_views_live(struct q1_views *out)
 {
 	const struct q1_views *v = qcp_views_map();
 	if (!v)

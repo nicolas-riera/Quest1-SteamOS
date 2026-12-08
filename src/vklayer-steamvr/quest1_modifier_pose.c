@@ -209,6 +209,53 @@ static bool qsp_pose_entry(const struct q1_poses *p, uint32_t n, uint32_t k, uin
 	return __atomic_load_n(&e->seq, __ATOMIC_RELAXED) == want;
 }
 
+//! The shim's views of each picture (quest1_views.h q1_picture_views), NULL until it gives them (tried again once a
+//! second: a shim older than them never does).
+static const struct q1_picture_views *qsp_picture_views(void)
+{
+	static _Atomic(const struct q1_picture_views *) p;
+	static _Atomic uint64_t tried_ns;
+	const struct q1_picture_views *m = atomic_load(&p);
+	uint64_t t = now_ns();
+	if (m || t - atomic_load(&tried_ns) < 1000000000ull)
+		return m;
+	atomic_store(&tried_ns, t);
+	int fd = open(Q1_PICTURE_VIEWS_PATH, O_RDONLY | O_CLOEXEC);
+	struct stat st;
+	void *v = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(*m)
+	              ? mmap(NULL, sizeof(*m), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+	if (fd >= 0)
+		close(fd);
+	if (v == MAP_FAILED)
+		return NULL;
+	const struct q1_picture_views *expected = NULL;
+	if (!atomic_compare_exchange_strong(&p, &expected, (const struct q1_picture_views *)v)) {
+		munmap(v, sizeof(*m));
+		return expected;
+	}
+	LOG("stream: each picture's views from %s\n", Q1_PICTURE_VIEWS_PATH);
+	return v;
+}
+
+//! The views of the k-th newest of the n submits (as qsp_pose_entry), false if the shim gives none or the entry is
+//! another submit's (rewritten meanwhile).
+static bool qsp_views_entry(uint32_t n, uint32_t k, struct q1_views *out)
+{
+	const struct q1_picture_views *pv = qsp_picture_views();
+	if (!pv || k >= Q1_POSES - 1 || k >= n)
+		return false;
+	uint32_t want = n - k;
+	const __typeof__(pv->v[0]) *v = &pv->v[(want - 1) % Q1_POSES];
+	if (__atomic_load_n(&v->seq, __ATOMIC_ACQUIRE) != want)
+		return false;
+	memset(out, 0, sizeof(*out));
+	out->eyes = v->eyes;
+	memcpy(out->wide, v->wide, sizeof(out->wide));
+	memcpy(out->inset, v->inset, sizeof(out->inset));
+	__atomic_thread_fence(__ATOMIC_ACQUIRE);
+	return __atomic_load_n(&v->seq, __ATOMIC_RELAXED) == want;
+}
+
 // Which of vrlink's frame buffers each NV12 image of vrcompositor's is. vrlink submits the same 16 buffers in the same
 // order each time, with the index of the one to show; vrcompositor imports each once, so an image is always the same
 // index. It is learnt from the copies: the buffer of vrlink's last submit before the copy, which it is for ~90 % of
@@ -419,12 +466,13 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 		struct
 		{
 			int32_t frame;
+			uint32_t k;
 			float pose[12];
 		} e[Q1_POSES];
 		unsigned ne = 0;
 		for (uint32_t k = 0; k < Q1_POSES - 1; k++) // newest first, up to now
 			if (qsp_pose_entry(p, n, k, &et, &e[ne].frame, e[ne].pose) && et <= t)
-				ne++;
+				e[ne++].k = k;
 		if (ne) {
 			int known = qsp_image_known(image, t);
 			unsigned pick = 0;
@@ -444,6 +492,9 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 			}
 			memcpy(last, e[pick].pose, sizeof(last));
 			have = true;
+			// its views too, from the same submit (quest1_modifier_copy.c, qcp_set_picture_views)
+			struct q1_views v;
+			qcp_set_picture_views(qsp_views_entry(n, e[pick].k, &v) ? &v : NULL);
 		}
 	}
 	bool ok = have;

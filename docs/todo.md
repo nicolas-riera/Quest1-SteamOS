@@ -29,6 +29,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   The "jump" the user saw at those freezes (2026-12-05): measured, a held picture stays in place for the head's
   rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
   back. A 300 ms network cut gives up to 1 s with no new picture (vrlink's recovery): the network gaps are the lever.
+  2026-12-08: the one-frame jump of the whole stream as the PC's grid fades out after a game freeze is likely the
+  insets' pairing fixed that day for the dashboard (docs/streaming.md, "Each picture drawn with its own insets"):
+  check it worn.
 - Stalls of 1-11 s with a lagging game over Wi-Fi (user, VRChat; 2026-11-30 to 2026-12-06). Reproduced on the table
   and explained 2026-12-06 (docs/streaming.md, "Stalls with a lagging game: vrlink's bad-link loop", with the test):
   an encoding spike on the PC (the game's GPU load) is a "bad link" for vrlink, its sender then holds the frames for

@@ -52,3 +52,20 @@ struct q1_poses
 	//! After fd[] so that the other side of an older build reads the rest as before.
 	uint32_t fd_gen;
 };
+
+// Each submit's views (struct q1_views' eyes, wide and inset), at the index of its entry in q1_poses: the layer draws
+// the picture it copied with the views it was sent with, not the last ones published (2026-12-08: the PC changes the
+// insets as the headset's dashboard opens or closes, and the one frame drawn with the other picture's insets made the
+// stream jump). A file of its own, as q1_poses: a file that grew would be cut short under the layer by an older shim.
+#define Q1_PICTURE_VIEWS_PATH "/dev/shm/quest1-vrlink-picture-views"
+
+struct q1_picture_views
+{
+	struct
+	{
+		uint32_t seq;  //!< the seq of the q1_poses entry at the same index it belongs to, 0 while being written
+		uint32_t eyes; //!< 2: the views below are valid
+		float wide[2][4];
+		float inset[2][4];
+	} v[Q1_POSES];
+};

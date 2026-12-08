@@ -1125,21 +1125,30 @@ static void *client_vtable_copy[2 + NSLOTS];
 // After an eye's VRTextureWithPoseAndDepth_t (144 bytes): two floats, the inset's place in the atlas, the view count
 enum { EYE_INSET = 152, EYE_VIEWS = 168, SUBMIT_TEXTURE_WITH_DEPTH = 0x10 };
 
-//! The insets' places, for vrcompositor's layer (quest1_views.h): written when they change.
-static void publish_views(const void *const eye[2], const void *const bounds[2], uint32_t flags)
+//! A submit's views (its insets' places): false if it has none (no picture, or not vrlink's kind of submit).
+static bool views_of(const void *const eye[2], const void *const bounds[2], uint32_t flags, struct q1_views *n)
 {
-	struct q1_views n = {0, 2, {{0}}, {{0}}, 0};
+	memset(n, 0, sizeof(*n));
+	n->eyes = 2;
 	for (int e = 0; e < 2; e++) {
 		uint32_t views;
 		if (!(flags & SUBMIT_TEXTURE_WITH_DEPTH) || !eye[e] || !bounds[e])
-			return;
+			return false;
 		memcpy(&views, (const char *)eye[e] + EYE_VIEWS, sizeof(views));
-		memcpy(n.wide[e], bounds[e], sizeof(n.wide[e]));
-		memcpy(n.inset[e], (const char *)eye[e] + EYE_INSET, sizeof(n.inset[e]));
-		const float *w = n.wide[e], *r = n.inset[e];
+		memcpy(n->wide[e], bounds[e], sizeof(n->wide[e]));
+		memcpy(n->inset[e], (const char *)eye[e] + EYE_INSET, sizeof(n->inset[e]));
+		const float *w = n->wide[e], *r = n->inset[e];
 		if (views != 2 || !(r[0] >= w[0] && r[0] < r[2] && r[2] <= w[2] && r[1] >= w[1] && r[1] < r[3] && r[3] <= w[3]))
-			n.eyes = 0;
+			n->eyes = 0;
 	}
+	return true;
+}
+
+//! The insets' places, for vrcompositor's layer (quest1_views.h): written when they change. (Each picture's own go
+//! with its pose: publish_pose.)
+static void publish_views(const struct q1_views *nv)
+{
+	const struct q1_views n = *nv;
 	struct q1_views *v = views_open();
 	if (!v || (v->eyes == n.eyes && !memcmp(v->wide, n.wide, sizeof(n.wide)) && !memcmp(v->inset, n.inset, sizeof(n.inset))))
 		return;
@@ -1156,10 +1165,11 @@ static void publish_views(const void *const eye[2], const void *const bounds[2],
 enum { EYE_POSE = 16 };
 
 //! Each picture's head pose, for vrcompositor's layer (quest1_views.h q1_poses, quest1_modifier_pose.c): published
-//! before the submit reaches vrcompositor, with the time.
-static void publish_pose(const void *eye, int32_t frame, uint64_t now)
+//! before the submit reaches vrcompositor, with the time and the picture's views (vw: none if NULL).
+static void publish_pose(const void *eye, int32_t frame, uint64_t now, const struct q1_views *vw)
 {
 	static struct q1_poses *p;
+	static struct q1_picture_views *pv;
 	static bool tried;
 	if (!p && !tried) {
 		tried = true;
@@ -1171,6 +1181,14 @@ static void publish_pose(const void *eye, int32_t frame, uint64_t now)
 		p = m == MAP_FAILED ? NULL : m;
 		fprintf(stderr, "quest1_v4l2: vrlink: each picture's pose for vrcompositor in %s: %s\n", Q1_POSES_PATH,
 		        p ? "ok" : strerror(errno));
+		fd = open(Q1_PICTURE_VIEWS_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		m = fd >= 0 && ftruncate(fd, sizeof(*pv)) == 0
+		        ? mmap(NULL, sizeof(*pv), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+		if (fd >= 0)
+			close(fd);
+		pv = m == MAP_FAILED ? NULL : m;
+		fprintf(stderr, "quest1_v4l2: vrlink: and its views in %s: %s\n", Q1_PICTURE_VIEWS_PATH,
+		        pv ? "ok" : strerror(errno));
 	}
 	if (!p || !eye)
 		return;
@@ -1183,6 +1201,17 @@ static void publish_pose(const void *eye, int32_t frame, uint64_t now)
 	e->t_ns = now;
 	e->frame = frame;
 	memcpy(e->pose, m, sizeof(e->pose));
+	if (pv) { // the picture's views, under the same number (quest1_views.h q1_picture_views)
+		__typeof__(pv->v[0]) *ev = &pv->v[(n - 1) % Q1_POSES];
+		__atomic_store_n(&ev->seq, 0, __ATOMIC_RELAXED);
+		__atomic_thread_fence(__ATOMIC_RELEASE);
+		ev->eyes = vw ? vw->eyes : 0;
+		if (vw) {
+			memcpy(ev->wide, vw->wide, sizeof(ev->wide));
+			memcpy(ev->inset, vw->inset, sizeof(ev->inset));
+		}
+		__atomic_store_n(&ev->seq, n, __ATOMIC_RELEASE);
+	}
 	// which of vrlink's frame buffers is which dma-buf, for the layer's kcmp (quest1_views.h)
 	__atomic_store_n(&p->pid, (uint32_t)getpid(), __ATOMIC_RELAXED);
 	bool changed = false;
@@ -1600,7 +1629,11 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		handles = set;
 		index = 0;
 	}
-	publish_views((const void *const[2]){eye_l, eye_r}, (const void *const[2]){bounds_l, bounds_r}, flags);
+	struct q1_views vw;
+	const bool have_views = views_of((const void *const[2]){eye_l, eye_r}, (const void *const[2]){bounds_l, bounds_r},
+	                                 flags, &vw);
+	if (have_views)
+		publish_views(&vw);
 	// The submit flags, logged when they change: vrcompositor reads its own bits from them (2026-12-02: bit 19, the
 	// app's alpha blend, puts the room view under the scene; spatial encoding), so a stream drawn wrong shows here.
 	static uint32_t logged_flags = ~0u;
@@ -1639,7 +1672,7 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		rec_add('E', 0, 0, 0, 0, 0);
 	}
 	if (picture)
-		publish_pose(eye_l, frame, now);
+		publish_pose(eye_l, frame, now, have_views ? &vw : NULL);
 	return real_submit_set(self, index, count, handles, eye_l, eye_r, bounds_l, bounds_r, flags, seconds);
 }
 

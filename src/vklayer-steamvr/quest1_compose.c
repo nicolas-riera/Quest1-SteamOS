@@ -225,11 +225,12 @@ static bool qmc_want(struct qd_swapchain *sc)
 	const uint32_t w = atomic_load(&qcp_frame_w), h = atomic_load(&qcp_frame_h);
 	if (!monado || !w || !h)
 		return false; // (until the first copy, the old way: its size is then known)
-	// the rows the copy will write (qcp_record), packed in the buffers (qmc_pack_make)
+	// the rows the copy will write (qcp_record), packed in the buffers (qmc_pack_make): with the views of vrlink's
+	// newest submit, the picture this frame will most likely copy (its own views are known only at the copy)
 	struct q1_views v;
 	int32_t tile[2][4];
 	float tview[2][4];
-	const bool tiles = qcs.pipe3 && qcp_views(&v) && qcp_tiles(&v, w, h, tile, tview);
+	const bool tiles = qcs.pipe3 && qcp_views_live(&v) && qcp_tiles(&v, w, h, tile, tview);
 	pthread_mutex_lock(&qmc.lock);
 	const bool fits = !qmc.n || qmc_pack_fits(&qmc.pk, w, h, tiles, tile, tview);
 	bool ok = !qmc.failed && fits;

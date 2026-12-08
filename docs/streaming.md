@@ -1689,6 +1689,30 @@ jumps ahead when the next picture comes, and the head's position is not re-proje
 needs pictures made in between (the PC's motion smoothing, or motion vectors and depth the stream does not carry);
 the lever on the headset is fewer and shorter freezes (the network gaps, docs/todo.md).
 
+### Each picture drawn with its own insets (2026-12-08)
+
+Worn, in VRChat: the whole stream (the game, its menu, a PC overlay in it) jumped for one frame each time the
+headset's dashboard opened and each time it closed, never what the headset draws itself; the same "older frame" right
+after a game freeze, as the PC's SteamVR grid faded out. Measured with the dashboard opened and closed through the
+driver's simulated presses (`/tmp/quest1-ctrl-press`, `left system`):
+- The pictures' poses were not it: vrlink's submits (`posewatch`) were as smooth across the toggles as elsewhere.
+- The PC changes the insets' places about 0.8 s after the dashboard opens or closes (`tools/headset-dev/viewwatch.c` on
+  `/dev/shm/quest1-vrlink-views`: once per toggle, the left inset 0.398-0.781 wide with the dashboard closed,
+  0.272-0.908 open). With them the frames switch path (the packed stream buffers no longer fit: "the picture's size
+  or insets changed ... composited by vrcompositor until they go"; a per-frame trace of the composition, test build).
+- The layer read the views where the shim had last published them, at three moments of a frame (the copy's inset
+  tiles, the distortion pass's insets, Monado's composition at the submit), not the views of the picture it drew: at
+  the change, one frame drew a picture with the other picture's insets, so the sharp centre of each eye (where a menu
+  sits) showed another part of the atlas.
+
+Now the shim publishes each submit's views with its pose (`/dev/shm/quest1-vrlink-picture-views`, a file of its own,
+`quest1_views.h` `q1_picture_views`, under the pose's number), the layer takes the views of the submit whose pose it
+picks for the copy (`qsp_picture`) and draws that picture with them everywhere (`qcp_views`); only the choice of path
+before the copy (`qmc_want`) still reads the newest views, those of the picture it will most likely copy. The layer
+logs each change of the pictures' insets with the time of day ("the pictures' insets moved"). Checked: worn, the
+dashboard opened and closed several times with the head moving: no jump any more (user). The game-freeze case was not
+tried again.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
