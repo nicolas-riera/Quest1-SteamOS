@@ -40,6 +40,29 @@ EXPORT int pthread_cond_clockwait(pthread_cond_t *c, pthread_mutex_t *m, clockid
 	return clock == CLOCK_MONOTONIC ? pthread_cond_timedwait_monotonic_np(c, m, t) : pthread_cond_timedwait(c, m, t);
 }
 
+/* The v72 engine's DSP layer (boltlib) loads libhexagon.so from the directory in BOLT_HEXAGON_LIBRARY_PATH when it is
+ * set; the Quest 1's engine reads the same variable. The v72 engine needs its own libhexagon.so (q1hexagon.c: the
+ * Quest 2's DSP interface is version 98, the Quest 1's 97), the Quest 1's engine Meta's: the variable is given to calls
+ * from the v72 engine only. This getenv is the process's (this library is in the global group, see above); every other
+ * name, and every other caller, gets libc's answer. */
+#define V72_HEXAGON_DIR "/data/quest1/hexagon72"
+EXPORT char *getenv(const char *name)
+{
+	static char *(*real)(const char *);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "getenv");
+	if (name[0] == 'B' && !strcmp(name, "BOLT_HEXAGON_LIBRARY_PATH")) {
+		Dl_info di;
+		if (dladdr(__builtin_return_address(0), &di) && di.dli_fname && strstr(di.dli_fname, "_v72.so")) {
+			static int said;
+			if (!said && (said = 1))
+				fprintf(stderr, "q1engines: v72 engine: its libhexagon.so from %s\n", V72_HEXAGON_DIR);
+			return (char *)V72_HEXAGON_DIR;
+		}
+	}
+	return real ? real(name) : NULL;
+}
+
 typedef void *(*create_fn)(int abi, void *host, const char *config);
 typedef void (*destroy_fn)(void *reg);
 typedef void *(*getcap_fn)(void *reg, const char *name, int version);
@@ -111,7 +134,7 @@ struct hands {
 	void *st, *api, *cons4;     /* the v72 engine's State v4, Api v4, v4 frame consumer */
 	pose_cb pose_fn;
 	void *pose_ctx;
-	unsigned long poses;
+	unsigned long poses, framesets;
 };
 
 #define VCALL(obj, off, type) ((type)(*(void **)((*(char **)(obj)) + (off))))
@@ -270,6 +293,11 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 	VCALL(h->cons4, 64, void (*)(void *, const void *, size_t))(h->cons4, v4, n);
 	if (v4 != &local[0][0])
 		free(v4);
+	/* how many frame sets went in and how many hand results came out, every 30 s or so (hands mode: ~30 a second) */
+	unsigned long k = ++h->framesets;
+	if (k == 1 || k % 1000 == 0)
+		fprintf(stderr, "q1engines: v72 hands: %lu frame sets of %zu frames in, %lu pose callbacks out\n", k, n,
+		        h->poses);
 }
 
 /* the same, called on the consumer (this + 8) */

@@ -17,11 +17,12 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-Wl,-soname,libtrackingengines.so -Wl,-z,global -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o q1engines.so q1engines.c $B/libc.so $B/libdl.so
 ls -la q1engines.so
-# q1hexagon: libhexagon.so for trackingservice (q1hexagon.c), install as /usr/local/lib/q1track/q1hexagon.so; it needs
-# what Meta's needs (liblog, libadsprpc_system): boltlib looks FastRPC functions up through libhexagon.so's handle
+# q1hexagon: the v72 engine's libhexagon.so (q1hexagon.c), install as /usr/local/lib/q1track/q1hexagon.so (bound as
+# libhexagon.so in the directory q1engines gives the v72 engine). It depends on Meta's libhexagon.so (the functions that
+# are the same in both versions are found there through this library's handle) and on what Meta's depends on.
 S=/android/system/lib64
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-fPIC -shared -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
-	-Wl,-soname,libhexagon.so -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined -Wl,--no-as-needed \
-	-o q1hexagon.so q1hexagon.c $S/liblog.so $S/libadsprpc_system.so $B/libc.so $B/libdl.so
+	-Wl,-soname,libq1hexagon72.so -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined -Wl,--no-as-needed \
+	-o q1hexagon.so q1hexagon.c $S/libhexagon.so $S/liblog.so $S/libadsprpc_system.so $B/libc.so $B/libdl.so
 ls -la q1hexagon.so
