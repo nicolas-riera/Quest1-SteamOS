@@ -88,8 +88,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   `collisionBounds` alpha live, BAD_WINDOW/BAD_COUNT and kBadHideS tuned.
 - Hand tracking v72 (user, 2026-12-05: after Chromium): the installer takes Meta's Quest 2 v72 engine and hand models
   into `/usr/lib/quest1/hands-v72`, with the port's models converted for the Quest 1 (docs/hand-tracking.md section
-  15). Open: loading that engine for the hands next to the Quest 1's for the head and controllers, the hands' cost
-  (72 fps held, nothing around slowed), then hands through Steam Link VR.
+  15). The v72 hands run inside trackingservice next to the Quest 1's engine (section 17: our engine library, the
+  v72 engine's own libhexagon.so, the head pose), wired into the device script and the native build; checked on a
+  bench without hands in view. Open: the worn test (hands seen, their place, fingers, cost with hands in view: 72
+  fps held, nothing around slowed), then installing it on the development headset; hands through Steam Link VR
+  (branch `vrlink-hands`: 03 17 and the hand device's properties, not yet run against a PC).
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
 - vrcompositor dies when dashboard overlays are destroyed and made again: it imports a stale fd number (the driver's

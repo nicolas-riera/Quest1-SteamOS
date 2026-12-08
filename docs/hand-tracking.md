@@ -538,6 +538,37 @@ the calls that differ.
 Found on the way: camtap's `LD_PRELOAD` (holo-passthrough.sh) reached trackingservice's `ExecStartPost`, q1-cpuset,
 which then never started (a bionic library in Python); fixed, `0b51968`.
 
+**The DSP, done the same evening.** The two `libhexagon.so` compared stub by stub: the method numbers shift (the
+Quest 2's inserted methods), the arguments mostly do not. `q1hexagon.c` is now the v72 engine's alone: boltlib takes
+`libhexagon.so` from the directory in `BOLT_HEXAGON_LIBRARY_PATH`, which q1engines answers (its `getenv`, the
+process's, since q1engines is in the global group) to calls from the v72 engine only; the Quest 1's engine keeps
+Meta's library untouched. q1hexagon depends on Meta's, so every function that is the same is found there. Meta's
+`hexagon_init` closes the open session and opens another, which would drop what the head's engine has on the DSP: the
+v72 engine uses the open session and never closes it. 98 is reported for 97; model creation is translated; the CVP
+and EVA blocks, HTA and the image kernels whose structures changed fail with -1, except what boltlib needs at its
+start. Then the hands start and run: ~30 frame sets of 4 cameras a second, trackingservice at the same CPU as with
+Meta's engine in hands mode (127 % / 131 %, no hand in view).
+
+**The head pose.** Every frame was still skipped ("NIMBLE:HTEngine: Invalid headset transform received", in
+fakelogd's journal): the hand tracker asks its own head tracker's data access object
+(`coretech::iot::InternalDataAccessImpl`) where the headset was at the exposure, and that object answers "no pose"
+unless the v72 head tracker runs. `q1engines_head.c` gives that object a copy of its vtable with the three methods
+the hand tracker calls replaced (the headset at a time, the latest, a fixed transform: identity); nothing is touched
+unless the objects' vtables are the ones read. The pose is the Quest 1's head from q1trackd's shared memory, taken
+back to the raw tracking space (q1trackd publishes it with its room correction) and carried to the asked time with
+its velocities. The frames' times are in the tracking clock (v3 ImageData +40, seconds since the cameras started);
+the same exposure's `CLOCK_MONOTONIC` time is at +48, so the offset is read from every frame set. Result (bench,
+hands mode, no hand in view): the head pose given for 1,000 of 1,000 frame sets, 994 hand results out (status 4, no
+hand, as Meta's engine gives), q1handsd sees fresh hand states every 52 ms, the head tracked, 131 % CPU.
+
+**Installed by** `device/holo-android-tracking.sh` when `/usr/lib/quest1/hands-v72` is there and
+`/etc/quest1-hands-engine` is not `meta` (a trackingservice drop-in with the binds of the bench, and the property);
+`tools/build-native.sh` builds both libraries. Not yet installed on the development headset.
+
+To check worn: hands seen at all, their place against the real hands (the head pose is libossdk's head, the v72
+engine's "headset" frame may differ from it by a fixed offset), the units of the wrist positions (the logged pose
+lines: metres expected), the fingers, and the frame rate and CPU with hands in view.
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
