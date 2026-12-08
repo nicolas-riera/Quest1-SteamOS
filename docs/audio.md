@@ -504,6 +504,45 @@ a 28k peak with and without the gate (seen before it, not looked into). The canc
 recording (it used to as well when nothing had played): the user to check by ear that Steam voice or a Steam Link VR
 mic does not echo for its first second while the speakers play.
 
+## 2026-12-08: the voice cut while the speakers play: noise and transient suppression off
+
+User (2026-12-06): "if there is sound in the speakers, other people talking included, I become completely inaudible".
+Measured with a worn recording (the headset on the user's head, speakers at 100 %): 60 s of a test file (3 s silence,
+30 s of speech, 8 s silence, 15 s of speech over pink noise, 4 s silence) played while the user talked the whole time,
+`quest1-mic` (raw) and `quest1-output`'s monitor (the reference) recorded together; then run offline through WebRTC's
+audio processing (the library PipeWire's module uses, a test tool in C++ on the headset, `MIC REF OUT key=value`),
+configuration by configuration. Kept on the headset and the PC only for the analysis, then deleted.
+
+- **Levels.** The voice ~-10 dBFS RMS; the echo of the speakers at the mic ~-40 dBFS while the test plays (the
+  quietest 20 ms frames between words: -47 dBFS with nothing playing, -40 with the speakers playing), the fan
+  ~-42 dBFS. The echo is ~30 dB under the voice: too weak to be found coherent with the reference under the voice.
+- **What cuts the voice** (share of the 20 ms frames where the user talks with the output more than 6 dB under the
+  input; over the speech played / with nothing playing):
+
+  | configuration | over the speech | alone | left in the pauses while it plays |
+  | --- | --- | --- | --- |
+  | nothing (raw) | 0 % | 0 % | -39.5 dBFS |
+  | the module's defaults until now (AEC3, noise suppression high) | 21 % | 12 % | -54 |
+  | the same with transient suppression (the plugin's switch; its default not read) | 28 % | 20 % | -49 |
+  | AEC3 alone (no noise, no transient suppression) | 8 % | 0.3 % | -41 |
+  | AEC3 with noise suppression low | 17 % | 9 % | -47 |
+
+  On a simulation with the measured levels (voice -12, echo -40, fan -42 dBFS; the voice silent part of the time)
+  AEC3 alone leaves the echo mixed with the fan's noise at the noise's level: at these levels the noise, not the
+  echo, is what the suppression removed.
+- **Changed:** `webrtc.noise_suppression = false` and `webrtc.transient_suppression = false` in
+  `51-quest1-mic-aec.conf` (`device/holo-audio.sh`); the echo canceller stays. The user's priority: the voice
+  perfectly clear, a very faint echo acceptable. The fan's noise is now heard in the pauses, ~30 dB under the voice.
+  Installed on the development headset (PipeWire and Steam restarted, Steam's and SteamVR's audio clients back).
+  Not yet judged by ear.
+- **The voice clips.** The raw microphone flat-tops at 0.86 of full scale: 68,000 samples (1.4 s of 62 s) at the
+  same value, the codec's `MIC Volume` at 0 dB (23 of 31; it is the codec's STO2 ADC digital volume). Where it
+  clips (the ADC or a later stage) decides whether lowering `MIC Volume` helps; to try with a voice, a few steps
+  lower, in the next worn test.
+- **Still possible** (a canceller of our own, a SPA plugin, since this one has no tuning knob): AEC3's suppressor
+  made more transparent for double talk (its near-end tuning and dominant near-end detection: 8 % -> 5 % here), and a
+  gentle gate on the fan's noise between words instead of WebRTC's noise suppression.
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list

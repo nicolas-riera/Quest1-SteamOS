@@ -486,10 +486,14 @@ EOF
 	# (monitor.mode: no echo-cancel sink, so game audio goes straight to quest1-output, no added latency) and
 	# offers quest1-mic-aec, which WirePlumber prefers as default source (priority above quest1-mic's 2100)
 	# so Steam voice, SteamVR and apps use it. It only processes while something records from it
-	# (node.passive). WebRTC's noise suppression is on by default; AGC (gain_control) is off: it pumps the
-	# fan's noise up between words (the codec's gain is raised instead, holo-audio start).
+	# (node.passive). AGC (gain_control) is off: it pumps the fan's noise up between words (the codec's gain is
+	# raised instead, holo-audio start). Noise and transient suppression are off (2026-12-08, worn recording, the
+	# user talking over a voice played at full volume: the echo reached the mic ~30 dB under the voice, near the
+	# fan's noise; WebRTC's noise suppression cut 21 % of the voice's 20 ms frames by over 6 dB while the speakers
+	# played, the transient suppressor 20 % even with nothing playing; with the canceller alone, 8 % and 0.3 %;
+	# docs/audio.md). The user wants the voice clear first, a faint echo or fan left in the pauses is acceptable.
 	cat > /etc/pipewire/pipewire.conf.d/51-quest1-mic-aec.conf <<'EOF'
-# Quest 1 (holo-audio.sh): echo cancellation and noise suppression for quest1-mic
+# Quest 1 (holo-audio.sh): echo cancellation for quest1-mic
 context.modules = [
   { name = libpipewire-module-echo-cancel
     flags = [ nofail ]
@@ -518,6 +522,8 @@ context.modules = [
       }
       aec.args = {
         webrtc.gain_control = false
+        webrtc.noise_suppression = false
+        webrtc.transient_suppression = false
       }
     }
   }
