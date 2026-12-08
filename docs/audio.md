@@ -552,12 +552,14 @@ desk, speakers at 100 %; deleted after the analysis):
   recorders (the output and the microphone are separate drivers in PipeWire, `quest1-output` and `quest1-mic`).
   Within each 2 s window a 64 ms filter removes 17-21 dB of it: the path is linear, the speakers do not distort it.
 - Offline, AEC3 (no noise or transient suppression, as installed) takes it to -52 dBFS while the test speaks, the
-  room's level, through the jump too. So WebRTC cancels this echo when the reference and the mic are aligned as in the
-  recordings, and what was heard live (the echo at full level) is in the module's own alignment of the two, not in
-  the canceller. Open: record the module's output (`quest1-mic-aec`) together with the raw mic and the monitor during
-  the same playback (the reference is linked by `quest1-aecgate` only while something records the module: it was
-  linked during the user's test), and find the delay the module hands AEC3; if it is past AEC3's search range or
-  jumps at each link, set `buffer.play_delay` or align the two in our own plugin (`src/q1aec`, not installed).
+  room's level, through the jump too.
+- Live, the module's own output (`quest1-mic-aec`, recorded with the raw mic and the monitor during a second
+  playback; `quest1-aecgate` linked the reference as soon as it was recorded) is the same: -50 to -63 dBFS while the
+  test speaks against -25 to -30 at the raw mic, within a second of the start. So the echo alone is cancelled live.
+- What the user heard was a different case: talking the whole time from the first second over the playback. AEC3's
+  linear filter learns the echo path while the far end plays alone; under continuous double talk from the start it
+  had nothing to learn from, and its suppressor lets the near end through when the voice dominates, echo included.
+  To judge by ear: the speakers playing a few seconds first, then talking with pauses, as in a game or a call.
 
 ## Notes moved from the to-do list (2026-12-05)
 
