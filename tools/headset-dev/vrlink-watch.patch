@@ -1,0 +1,251 @@
+--- a/src/v4l2shim/quest1_vrlink.c
++++ b/src/v4l2shim/quest1_vrlink.c
+@@ -458,6 +458,7 @@
+ #define VNUM_ARMED_NS 1000000000ull
+ 
+ enum { VN_FREE, VN_PASS, VN_DROP, VN_WAIT, VN_HELD };
++static void rec_add(char t, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e); // vrlink-watch
+ 
+ static pthread_mutex_t vnum_lock = PTHREAD_MUTEX_INITIALIZER;
+ static uint32_t vnum_key_in, vnum_key_out, vnum_session;
+@@ -746,6 +747,7 @@
+ 	if (m[1] == 0x02) {
+ 		if (idx == 0 && room >= 12 && !f->h0) {
+ 			uint32_t size = get32(m + 16);
++			rec_add('H', pc, get32(m + 8), 0, 0, 0); // vrlink-watch: the PC's time of the header (us)
+ 			f->h0 = true;
+ 			f->n = (uint16_t)(size + 1023 > (uint32_t)GATE_MAXPKT * 1024 ? GATE_MAXPKT : (size + 1023) >> 10);
+ 		} else if (idx > f->header_max) {
+@@ -836,6 +838,47 @@
+ 		video |= is_video(b + at);
+ 	if (!video)
+ 		return VN_PASS;
++	{ // vrlink-watch, test only: /tmp/q1-cutinject "PERIOD_S OUTAGE_MS": every PERIOD_S, the video datagrams that come
++	  // in the next OUTAGE_MS are dropped (as lost on the air); 'I' 1 / 0 in the stall record
++		static uint64_t chk, next, until;
++		static double per, out;
++		static pthread_mutex_t il = PTHREAD_MUTEX_INITIALIZER;
++		uint64_t t = vnum_ns();
++		bool drop = false;
++		pthread_mutex_lock(&il);
++		if (t - chk > 1000000000ull) {
++			chk = t;
++			FILE *kf = fopen("/tmp/q1-cutinject", "r");
++			per = out = 0;
++			if (kf) {
++				if (fscanf(kf, "%lf %lf", &per, &out) < 2)
++					per = out = 0;
++				fclose(kf);
++			}
++			if (per <= 0)
++				next = until = 0;
++		}
++		if (per > 0) {
++			if (!next)
++				next = t + (uint64_t)(per * 1e9);
++			if (!until && t >= next) {
++				until = t + (uint64_t)(out * 1e6);
++				rec_add('I', 1, (uint32_t)out, 0, 0, 0);
++			}
++			if (until) {
++				if (t < until) {
++					drop = true;
++				} else {
++					until = 0;
++					next = t + (uint64_t)(per * 1e9);
++					rec_add('I', 0, 0, 0, 0, 0);
++				}
++			}
++		}
++		pthread_mutex_unlock(&il);
++		if (drop)
++			return VN_DROP;
++	}
+ 	pthread_mutex_lock(&vnum_lock);
+ 	gate_init();
+ 	if (vnum_session != k) {
+@@ -1474,6 +1517,8 @@
+ 		case 'N': fprintf(f, "%9.1f N %u %u %u %u %u %u\n", ms, r.v[0], r.v[1], r.v[2], r.v[3], r.v[4] >> 16, r.v[4] & 0xffff); break;
+ 		case 'F': fprintf(f, "%9.1f F %u 0x%x\n", ms, r.v[0], r.v[1]); break;
+ 		case 'E': fprintf(f, "%9.1f E\n", ms); break;
++		case 'W': fprintf(f, "%9.1f W %u %d %u %u %u\n", ms, r.v[0], (int)r.v[1], r.v[2], r.v[3], r.v[4]); break; // vrlink-watch
++		case 'H': fprintf(f, "%9.1f H %u %u\n", ms, r.v[0], r.v[1]); break; // vrlink-watch
+ 		default: fprintf(f, "%9.1f %c %u\n", ms, t, r.v[0]); break;
+ 		}
+ 	}
+@@ -1527,7 +1572,7 @@
+ 		}
+ 		rx0 = rx, dr0 = dr, in0 = in, rb0 = rb, run0 = run, wait0 = wait;
+ 		uint64_t now = mono_ns(), last = __atomic_load_n(&rec_last_pic_ns, __ATOMIC_ACQUIRE);
+-		if (last && !in_gap && now - last > 1000000000ull) {
++		if (last && !in_gap && now - last > 300000000ull) { // vrlink-watch: short freezes too
+ 			in_gap = true, written = false;
+ 			gap_start = last, back_ns = 0;
+ 		}
+@@ -1558,6 +1603,166 @@
+ 	}
+ }
+ 
++// --- test only: vrlink's own state, watched (tools/headset-dev/vrlink-watch.patch, 2026-12-08)
++// After a keyframe wait the gate hands vrlink a whole keyframe, numbered right after the last frame, yet vrlink never
++// submits it ("last sub" stays on the frame before) and resets ~0.5 s later. Which of its stages holds it is read here
++// from vrlink's own objects, found in its memory by their vtables (vrlink 2.19.3; read only, through
++// process_vm_readv so that a freed object reads as an error, not a crash), every 2 ms, into the stall recorder:
++//   W 1 state        SVLCodecV4L2 +0x154 (0 running; 1-2 a reset under way: the FEC drops every video packet, 0x588c0)
++//   W 2 lastsub      SVLFECRAID6RX +136 (the last frame given to the decoder)
++//   W 3 fault        SVLFECRAID6RX +2984
++//   W 4 next ref flag   the datagram window ("UberWindow", 0x5da70): +104 next sequence number, +108 the last
++//                    accepted frame header's PC time (us), +112; logged every 10 ms or on a change of ref/flag
++//   W 5 slot frame size buf  an RX frame object (16, frame & 15) taking a new frame number
++//   W 6 slot frame count meta  its data packets (+26) and metadata (+12), every 2 ms while it lacks packets
++//   H pc time        each frame header packet 0 the gate saw: the PC's number and its time (data +0, us)
++#include <link.h>
++#include <sys/uio.h>
++
++#define VW_FEC_VT 0x25ce10ull   // SVLFECRAID6RX
++#define VW_CODEC_VT 0x25b7d8ull // SVLCodecV4L2
++
++static uint64_t vw_base;
++static uint64_t vw_fec, vw_codec, vw_uw;
++
++static int vw_phdr(struct dl_phdr_info *info, size_t size, void *data)
++{
++	if (!vw_base)
++		vw_base = info->dlpi_addr; // the first one is the program
++	return 1;
++}
++
++static bool vw_read(uint64_t addr, void *out, size_t n)
++{
++	struct iovec l = {out, n}, r = {(void *)addr, n};
++	return syscall(SYS_process_vm_readv, getpid(), &l, 1, &r, 1, 0) == (ssize_t)n;
++}
++
++// The program's writable anonymous mappings, scanned for the objects.
++static void vw_scan(void)
++{
++	FILE *m = fopen("/proc/self/maps", "r");
++	if (!m)
++		return;
++	char line[512];
++	static uint64_t buf[1 << 17]; // 1 MB
++	uint64_t fec = 0, codec = 0, uw = 0;
++	while (fgets(line, sizeof(line), m)) {
++		unsigned long long a, b;
++		char perm[8], path[256] = "";
++		if (sscanf(line, "%llx-%llx %7s %*s %*s %*s %255s", &a, &b, perm, path) < 3)
++			continue;
++		if (perm[0] != 'r' || perm[1] != 'w' || (path[0] && strcmp(path, "[heap]")) || b - a > (1ull << 30))
++			continue;
++		for (uint64_t p = a; p < b; p += sizeof(buf)) {
++			size_t n = b - p < sizeof(buf) ? b - p : sizeof(buf);
++			if (!vw_read(p, buf, n))
++				continue;
++			for (size_t i = 0; i < n / 8; i++) {
++				uint64_t v = buf[i], at = p + i * 8;
++				if (v == vw_base + VW_FEC_VT)
++					fec = at;
++				else if (v == vw_base + VW_CODEC_VT)
++					codec = at;
++				// the window: +64 its wait for a missing datagram (10000 us), +72/+80 its 3184 entries of 0xc0
++				if (i >= 8 && i + 3 < n / 8 && buf[i] == 10000 && buf[i + 2] - buf[i + 1] == 3184ull * 0xc0)
++					uw = at - 64;
++			}
++		}
++	}
++	fclose(m);
++	if (fec != vw_fec || codec != vw_codec || uw != vw_uw)
++		fprintf(stderr, "quest1_v4l2: vrlink-watch: FEC %s, codec %s, window %s\n", fec ? "found" : "missing",
++		        codec ? "found" : "missing", uw ? "found" : "missing");
++	vw_fec = fec, vw_codec = codec, vw_uw = uw;
++}
++
++static void *vw_thread(void *arg)
++{
++	dl_iterate_phdr(vw_phdr, NULL);
++	struct timespec tick = {0, 2000000};
++	uint64_t last_scan = 0, last_uw = 0;
++	uint32_t state = ~0u, fault = ~0u, ref = 0, flag = ~0u;
++	int32_t lastsub = -2;
++	int32_t frame[16];
++	uint16_t count[16];
++	uint8_t meta[16];
++	memset(frame, 0xff, sizeof(frame));
++	for (;;) {
++		nanosleep(&tick, NULL);
++		uint64_t now = mono_ns();
++		uint64_t vt;
++		bool ok = vw_fec && vw_codec && vw_read(vw_fec, &vt, 8) && vt == vw_base + VW_FEC_VT &&
++		          vw_read(vw_codec, &vt, 8) && vt == vw_base + VW_CODEC_VT;
++		if (!ok) {
++			// once the stream shows pictures (the objects exist), every 5 s at most (a scan reads all the heap)
++			if (__atomic_load_n(&rec_last_pic_ns, __ATOMIC_ACQUIRE) && now - last_scan > 5000000000ull) {
++				last_scan = now;
++				vw_scan();
++			}
++			continue;
++		}
++		uint32_t s = 0;
++		int32_t ls = 0;
++		uint8_t f = 0;
++		vw_read(vw_codec + 0x154, &s, 4);
++		vw_read(vw_fec + 136, &ls, 4);
++		vw_read(vw_fec + 2984, &f, 1);
++		if (s != state)
++			rec_add('W', 1, s, 0, 0, 0), state = s;
++		if (ls != lastsub)
++			rec_add('W', 2, (uint32_t)ls, 0, 0, 0), lastsub = ls;
++		if (f != fault)
++			rec_add('W', 3, f, 0, 0, 0), fault = f;
++		if (vw_uw) {
++			struct
++			{
++				uint16_t next, pad;
++				uint32_t ref;
++				uint8_t flag;
++			} __attribute__((packed)) u;
++			if (vw_read(vw_uw + 104, &u, sizeof(u)) &&
++			    (u.ref != ref || u.flag != flag || now - last_uw > 10000000ull)) {
++				rec_add('W', 4, u.next, u.ref, u.flag, 0);
++				ref = u.ref, flag = u.flag, last_uw = now;
++			}
++		}
++		uint64_t objs[16];
++		if (!vw_read(vw_fec + 8, objs, sizeof(objs)))
++			continue;
++		for (int k = 0; k < 16; k++) {
++			struct
++			{
++				int32_t frame;
++				uint8_t meta, retry, pad[2];
++				uint32_t size, x20;
++				uint16_t hdr, count;
++				uint8_t pad2[12];
++				uint64_t buf;
++			} o;
++			_Static_assert(sizeof(o) == 40, "layout");
++			if (!objs[k] || !vw_read(objs[k] + 8, &o, sizeof(o)))
++				continue;
++			if (o.frame != frame[k]) {
++				rec_add('W', 5, (uint32_t)k, (uint32_t)o.frame, o.size, o.buf != 0);
++				frame[k] = o.frame, count[k] = 0xffff, meta[k] = 0xff;
++			}
++			uint32_t need = o.size ? (o.size + 1023) >> 10 : 0;
++			if ((o.count != count[k] || o.meta != meta[k]) && (!need || o.count < need || o.meta != meta[k]))
++				rec_add('W', 6, (uint32_t)k, (uint32_t)o.frame, o.count, o.meta);
++			count[k] = o.count, meta[k] = o.meta;
++		}
++	}
++	return NULL;
++}
++
++__attribute__((constructor)) static void vw_start(void)
++{
++	pthread_t t;
++	if (is_vrlink() && pthread_create(&t, NULL, vw_thread, NULL) == 0)
++		pthread_detach(t);
++}
++
+ static void flash_watch(int32_t index, bool picture, bool passed_empty, uint64_t now)
+ {
+ 	static uint64_t last_picture, gap_logged;

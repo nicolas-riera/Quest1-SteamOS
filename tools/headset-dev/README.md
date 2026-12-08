@@ -142,6 +142,15 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   wears the headset, Monado is untouched, and runs compare the same motion. Compare settings within one stream session
   only (the PC's horizon changes between sessions, 30-97 ms). A head to replay is recorded worn from q1trackd's shared
   memory (500 poses a second, "t_ns qx qy qz qw wx wy wz"); it is the user's: keep it local, delete it after.
+- `vrlink-watch.patch` (test only, `git apply` to the shim, never commit it applied): why vrlink holds a keyframe the
+  gate handed it after a cut (docs/streaming.md, "A gate for whole frames"). It finds vrlink 2.19.3's own objects in
+  its memory by their vtables (the FEC receiver, the V4L2 codec, the datagram window; read only, through
+  process_vm_readv) and records their state every 2 ms into the stall records, which it writes for freezes from 300
+  ms: `W 1` the codec's reset state (+0x154; set, the FEC drops all video), `W 2` the last frame given to the decoder,
+  `W 3` the FEC's fault flag, `W 4` the window's next sequence number and the PC time of the last frame header it
+  accepted (it drops datagrams more than 0.5 s from it, 0x5db58), `W 5`/`W 6` the 16 frame objects (frame, size,
+  buffer; packets received, metadata), `H` each frame header's PC time (us). `/tmp/q1-cutinject` "PERIOD_S
+  OUTAGE_MS" (as steamos) drops the video datagrams of OUTAGE_MS every PERIOD_S ('I' in the record).
 - `vrc-trace-layer.patch` (test only, to the layer, never commit it applied): traces of vrcompositor's descriptors,
   buffer bindings, uniform updates and buffer copies (with the copied data), and a lock-in on its mapped memory, to
   find where it keeps the stream frame's pose (its header has the trigger files).
