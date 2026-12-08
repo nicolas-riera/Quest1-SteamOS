@@ -45,9 +45,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   for a loss, resets on its 5-frame backtrack window and asks for the next reset, once a second. 2026-12-08 ("A gate
   for whole frames"): the shim hands vrlink whole frames only, numbered without gaps; on the table with `lagvr`, A/B
   over 12 runs: 10 stalls of 1 s or more without it, 1 with it, no "unknown message" left. Installed on the
-  development headset 2026-12-08. The freeze of 1-1.5 s left after each cut (the keyframe held by vrlink's link
-  layer, then its reset): fixed the same day, 0.24-0.55 s on the table ("After a cut: the keyframe held by vrlink's
-  link layer"). Left: worn in VRChat; the `prebuilt` branch still has the shim without the gate.
+  development headset 2026-12-08. The freeze of 1-1.5 s left after each cut: fixed the same day ("After a cut: the
+  keyframe held by vrlink's link layer"), better worn. Left: the `prebuilt` branch still has the shim without the
+  gate.
   Also: vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped

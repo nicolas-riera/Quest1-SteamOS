@@ -1461,7 +1461,7 @@ the keyframe on ~30 ms after asking for it, and vrlink submitted it only after i
 - Measured, cuts of 150 ms every 20 s (the PC's own silence after them makes them 150-470 ms), the time from the last
   decoded frame before the cut to the first after it: before, 1,284-2,559 ms (10 cuts, a vrlink reset each); with the
   time fix, 297-853 ms (16 cuts, no reset); with the earlier decision too, 237-552 ms (9 cuts, no reset, ~80 ms after
-  the stream came back). No time without pictures submitted in either.
+  the stream came back). No time without pictures submitted in either. Worn the same day (user): better.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

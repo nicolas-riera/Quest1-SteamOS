@@ -344,7 +344,7 @@ few deg/s of noise, 60 s of each motion):
 
 The lag at a swing's start is the same at any scale (nothing predicts a start). The head's braking (`brake_rate` in
 the shim) did not help on swings that short. The scale stays a live knob (`/tmp/quest1-ctrl`, 4th value) for the user
-to dose worn.
+to dose worn. Worn at 0.5 the same day (user): better.
 
 ### Calibrating the IMU mounting (two static poses, both hands at once)
 
