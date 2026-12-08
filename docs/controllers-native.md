@@ -331,6 +331,21 @@ predicted 50 ms ahead against its pose 50 ms later), on the headset's own SteamV
 At 20 ms ahead: 4.0 deg (before) against 1.1 (now). What is left at 50 ms comes from the poses' irregular update times,
 not the frame. Not yet checked worn in a stream.
 
+2026-12-08, worn (VRChat, Beat Saber): the controllers overshot far too much at 1.0 ("some overshoot is normal, but
+this is far too much", user). The PC predicts them at a constant rate over its whole horizon (~90 ms), so each fast
+move ends past the hand. `streamVelocities` is now 0.5 again. Offline (a constant rate 90 ms ahead, the rate with a
+few deg/s of noise, 60 s of each motion):
+
+| scale | swings of 100-140 deg in 120-200 ms: past the hand p99 | lag p99 | gestures 0.3-2 Hz: past p99 | lag p99 |
+| --- | --- | --- | --- | --- |
+| 1.0 | 102 deg | 93 | 10.9 | 11.4 |
+| 0.7 | 60 | 95 | 5.8 | 14.0 |
+| 0.5 | 34 | 99 | 3.6 | 18.3 |
+
+The lag at a swing's start is the same at any scale (nothing predicts a start). The head's braking (`brake_rate` in
+the shim) did not help on swings that short. The scale stays a live knob (`/tmp/quest1-ctrl`, 4th value) for the user
+to dose worn.
+
 ### Calibrating the IMU mounting (two static poses, both hands at once)
 
 ```

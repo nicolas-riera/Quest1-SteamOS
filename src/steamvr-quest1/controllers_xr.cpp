@@ -133,9 +133,13 @@ struct State
 	//! time overshoot when the hand stops (user, 2026-11-03: 0.5 is right)
 	std::atomic<float> velocities{0.5f};
 	//! the same while Steam Link VR streams: the PC predicts the controllers from these rates over its own horizon
-	//! (30-97 ms); at half the rate a fast turn lagged behind the hand, ~20 deg at 500 deg/s (user, 2026-12-06: up
-	//! to ~46 deg off during fast moves, with the rate also in the wrong frame then)
-	std::atomic<float> streamVelocities{1.0f};
+	//! (30-97 ms). 1.0 from 2026-12-06 (the user saw up to ~46 deg off during fast moves, mostly the rate's wrong
+	//! frame then) to 2026-12-08: worn in VRChat and Beat Saber the controllers then overshot far too much (user).
+	//! Offline, a constant-rate guess 90 ms ahead on min-jerk swings of 100-140 deg in 120-200 ms: past the hand p99
+	//! 102 deg at 1.0, 59 at 0.7, 34 at 0.5, while the lag at a swing's start stays ~92-98 (nothing predicts a start);
+	//! on slow gestures (0.3-2 Hz) 0.5 doubles the lag p99 (11 -> 18 deg) and cuts the overshoot by 3. The braking
+	//! the head's rate gets in the shim (brake_rate) did not help on swings that short. Live knob: /tmp/quest1-ctrl.
+	std::atomic<float> streamVelocities{0.5f};
 	float VelocityScale(); //!< velocities or streamVelocities
 	std::atomic<bool> debug{false};
 	time_t calMtime = 0;
