@@ -438,6 +438,31 @@ def step_hands(src, dl, stage, rep, prog):
         shutil.rmtree(tmp, ignore_errors=True)
     if MOVE:
         os.remove(z)
+    # the hand models converted for the Quest 1, over the OTA's
+    mod = src.get("q1_models")
+    if mod:
+        mz = os.path.join(dl, os.path.basename(mod["url"]))
+        fetch(mod["url"], mz, mod["sha256"], prog)
+        n = 0
+        with zipfile.ZipFile(mz) as f:
+            for i in f.infolist():
+                if i.is_dir() or not i.filename.startswith(mod["from"]):
+                    continue
+                rel = i.filename[len(mod["from"]):]
+                if not any(rel == t or (t.endswith("/") and rel.startswith(t)) for t in mod["take"]):
+                    continue
+                to = mod["to"] + rel
+                if ".." in to.split("/"):
+                    sys.exit("hand models: bad path %s" % i.filename)
+                p = os.path.join(out, *to.split("/"))
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with f.open(i) as s, open(p, "wb") as d:
+                    shutil.copyfileobj(s, d)
+                files[to] = sha256(p)
+                n += 1
+        if MOVE:
+            os.remove(mz)
+        log("hands: %d models for the Quest 1 from %s" % (n, mod["url"]))
     with open(os.path.join(out, "manifest.json"), "w", newline="\n") as m:
         json.dump({"build": post, "files": files}, m, indent=1, sort_keys=True)
     log("hands: %d files from %s" % (len(files), post))

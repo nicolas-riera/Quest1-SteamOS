@@ -433,9 +433,18 @@ in Python: `prepare.py` also runs on Windows); the build's `hands` step puts the
 each file checked against the step's manifest. Checked on the PC: the 34 files are identical to the same files read
 with `debugfs`, the engine to the port's.
 
+2026-12-08: the models converted for the Quest 1 come from the port's own module (`q1_ht72_models` v7, author
+q1-hands), hosted by this project's author (`sources.json` `hands_v72.q1_models`, sha256 pinned): `prepare.py`'s
+`hands` step takes from it only what the port changed or added, over the OTA's files: `detection/DETV62.bin/.json`,
+`dpe/DPEV23-26MG.ptl`, `microgesture/MGV23-26MG.ptl` (all different from the OTA's) and
+`nimble_release_config_input.json` (new; the engine reads it when `persist.oculus.nrcversion` is `INPUT`). The
+zip's hollywood weights and `emm.ptl` are the OTA's, byte for byte. The port also copies the Quest 1's own JLP
+networks (`/system/etc/handtracking/runtime/quest/{release/release_jlp,release_candidate/release_candidate_jlp,
+stable/fallback_jlp}`) into `runtime/hollywood/` at the same subpaths: they are on the headset already, to be bound
+at run time. Checked on the PC: 35 files staged, the 11 from the zip with their own hashes.
+
 Open (docs/todo.md): something that loads the v72 engine for the hands next to the Quest 1's for the rest (our own,
-in place of the port's stand-ins), and the models converted for the Quest 1 (the porter's, by their public link if
-the user agrees, or a conversion of our own).
+in place of the port's stand-ins).
 
 ## Notes moved from the to-do list (2026-12-05)
 

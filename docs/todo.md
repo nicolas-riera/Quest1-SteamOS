@@ -87,9 +87,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   elsewhere; the 5.4 degrees of yaw across a reboot. Map state worn: the chaperone hidden while relocalizing,
   `collisionBounds` alpha live, BAD_WINDOW/BAD_COUNT and kBadHideS tuned.
 - Hand tracking v72 (user, 2026-12-05: after Chromium): the installer takes Meta's Quest 2 v72 engine and hand models
-  into `/usr/lib/quest1/hands-v72` (docs/hand-tracking.md section 15). Open: loading that engine for the hands next
-  to the Quest 1's for the head and controllers, the models converted for the Quest 1 (the port's or our own), the
-  hands' cost on the big cores, then hands through Steam Link VR.
+  into `/usr/lib/quest1/hands-v72`, with the port's models converted for the Quest 1 (docs/hand-tracking.md section
+  15). Open: loading that engine for the hands next to the Quest 1's for the head and controllers, the hands' cost
+  (72 fps held, nothing around slowed), then hands through Steam Link VR.
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
 - vrcompositor dies when dashboard overlays are destroyed and made again: it imports a stale fd number (the driver's

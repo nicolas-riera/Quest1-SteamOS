@@ -50,7 +50,15 @@
       {"partition": "system_ext", "path": "/lib64/libtrackingengines.so", "to": "lib64/libtrackingengines.so",
        "sha256": "1050c80f8f94a011c33dff10cbd11f3b224416d040e7b91f70251dd928e5e676"},
       {"partition": "system", "path": "/system/etc/handtracking", "to": "etc/handtracking"}
-    ]
+    ],
+    "q1_models": {
+      "comment": "The v72 hand models converted for the Quest 1's DSP by the community port (module q1_ht72_models v7, author q1-hands), hosted by this project's author. Only the files the port changed or added are taken, over the OTA's (the zip's other models are the same as the OTA's).",
+      "url": "https://nicalay2.fr/depot/Outils/q1_ht72_models.zip",
+      "sha256": "56409a3d7153ff83efdf0d06a0c60b49ca9417b4ef1e1702d611c0655581769f",
+      "from": "system/etc/handtracking/",
+      "to": "etc/handtracking/",
+      "take": ["runtime/detection/", "runtime/dpe/", "runtime/microgesture/", "runtime/nimble_release_config_input.json"]
+    }
   },
   "holo_packages": {
     "comment": "Holo's pacman repositories (Valve's public package server, the snapshot the rootfs comes from): the packages of device/packages.txt with all their dependencies, installed offline by build_image.py. Each file is checked against the repository database's sha256.",
