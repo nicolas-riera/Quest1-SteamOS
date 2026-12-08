@@ -1429,6 +1429,40 @@ A gate for whole frames (2026-12-08, the same table test):
   A stream with no cut at all ends the same way. The floor now follows the newest frame at 1024 behind; checked: the
   stream ran on past 8 min 38 s after the last keyframe wait, pictures coming.
 
+### After a cut: the keyframe held by vrlink's link layer (2026-12-08)
+
+With the gate, each network cut still froze the picture for 1-1.5 s in VRChat (user, worn, 12:00): the gate handed
+the keyframe on ~30 ms after asking for it, and vrlink submitted it only after its own reset. Found with
+`tools/headset-dev/vrlink-watch.patch` (vrlink's objects read in its memory every 2 ms, a cut of 150 ms injected every
+20 s, `lagvr` on the PC with its hitches off), on the table:
+- The keyframe never reached vrlink's receive slots: no slot took a new frame for 510-515 ms after the gate handed
+  it on. Then two partial frames appeared, "entirely dropped", "Received frame outside of backtrack window.
+  Resetting.", and the codec's reset thread dropped all video for its fixed 500 ms (0x35350). 1.3-2.6 s without a
+  decoded frame per cut, a reset at each of the 10.
+- What held it is vrlink's link layer (0x5da70, the datagrams put back in order: 2048 entries, a 10 ms wait for a
+  missing one). With each datagram it reads the PC's time in the frame header (05 02 data +0, us; 0x4a9a8) and keeps
+  the last one seen on each link; a datagram whose link's time is more than 0.5 s from the last header it accepted is
+  thrown away, and a new reference is taken only after 0.5 s with nothing accepted. After a cut the keyframe's time
+  was 0.6-0.9 s past the last frame handed on (the frames lost, the PC's throttle, the frames the gate dropped). The
+  audio, accepted all along, kept the layer from taking a new reference; from the keyframe's header on, everything on
+  the link, audio too, was thrown away for 0.5 s; it then started again in the middle of a frame.
+- The same time feeds vrlink's link delay (0x4ac84: the PC's time made local by 0x5efd0, minus the receive time). A
+  first fix that kept an offset on every later frame's time (the jump taken out once and for all) made the frames
+  look 0.6 s late: vrlink decoded them and showed none for 13-17 s at a time.
+- Fix (`quest1_vrlink.c`, the gate): a step of more than 400 ms in the PC's time between two frames handed on becomes
+  20 ms, and the offset goes back to 0 over the next frames (each step at most 350 ms), so only a few frames carry a
+  time that is not the PC's. A game's own freeze makes no jump (SteamVR on the PC goes on sending frames): `lagvr`
+  with its hitches on (freezes of 1.2-1.7 s, CPU hitches of 0.1-0.6 s) for 4 min gave no jump, no reset, no stall.
+- Then what was left after the stream came back was the PC: its sender throttles for up to 300 ms while more than 5
+  frames wait for their acknowledgement (above), the gate held the frame after the cut while it waited for the
+  missing numbers and only decided when the next frame came, after a second throttle; the PC's reset at the keyframe
+  request ends its throttle (57 ms after it in the PC's log). The gate now also looks at its waiting frames with each
+  datagram vrlink sends (its poses, many a second).
+- Measured, cuts of 150 ms every 20 s (the PC's own silence after them makes them 150-470 ms), the time from the last
+  decoded frame before the cut to the first after it: before, 1,284-2,559 ms (10 cuts, a vrlink reset each); with the
+  time fix, 297-853 ms (16 cuts, no reset); with the earlier decision too, 237-552 ms (9 cuts, no reset, ~80 ms after
+  the stream came back). No time without pictures submitted in either.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`

@@ -376,6 +376,11 @@ EXPORT int setsockopt(int fd, int level, int name, const void *val, socklen_t le
 static uint16_t get16(const unsigned char *b) { return (uint16_t)(b[0] | b[1] << 8); }
 static void put16(unsigned char *b, uint16_t v) { b[0] = (unsigned char)v, b[1] = (unsigned char)(v >> 8); }
 static uint32_t get32(const unsigned char *b) { return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24; }
+static void put32(unsigned char *b, uint32_t v)
+{
+	b[0] = (unsigned char)v, b[1] = (unsigned char)(v >> 8), b[2] = (unsigned char)(v >> 16),
+	b[3] = (unsigned char)(v >> 24);
+}
 
 static uint32_t dgram_xor(const unsigned char *b, size_t len)
 {
@@ -443,6 +448,24 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 // found by matching every field of the headset's messages against the numbers received). The numbering starts again
 // with each session (a new check constant). The PC's frame number in the header's data (+32) is left as it is
 // (vrlink's order checks use the message number, 0x58434).
+// The PC's time in the header (05 02 data +0, us, driver_vrlink 0x180a7e300) never jumps by more than VNUM_TJUMP from
+// one frame handed on to the next: vrlink's link layer (0x5da70, the time read by 0x4a9a8) throws away every datagram
+// of a link whose last header time is more than 0.5 s from the last header it accepted, and takes a new reference only
+// after 0.5 s with nothing accepted. After a cut the keyframe's time was 0.6-0.9 s past the last frame handed on (the
+// frames between dropped here, the PC's own pause), the audio kept the link layer from taking a new reference, and
+// everything after the keyframe's header, audio too, was thrown away for 0.5 s; it then started again in the middle of
+// a frame, which vrlink took for a frame lost ("entirely dropped"), reset its decoder and dropped all video for 0.5 s
+// more (2026-12-08, tools/headset-dev/vrlink-watch.patch: 1.3-1.7 s without a picture after cuts of 150-480 ms, the
+// keyframe in vrlink's receive slots only 510-515 ms after it was handed on). (A game's own freeze makes no such jump:
+// SteamVR on the PC goes on sending frames; lagvr's freezes of 1.2-1.7 s gave none.) So a jump is taken out of the
+// time of the frame after it (an offset, the same for
+// all the frame's headers), and the offset goes back to 0 over the next frames, each frame's time at most VNUM_TBACK
+// past the last one's. The offset must not stay: vrlink also takes the time for its link's delay (0x4ac84, the PC's
+// time made local by 0x5efd0), and with every frame 0.6 s older than it was vrlink decoded the frames and showed none
+// for 13-17 s at a time (same day, same test).
+#define VNUM_TJUMP 400000 // (us) a step in the times larger than this is taken out
+#define VNUM_TSTEP 20000 // what it becomes
+#define VNUM_TBACK 350000 // the largest step while the offset goes back to 0
 #define VNUM_MAP 256 // frames remembered both ways for the acknowledgements, ~3.5 s at 72 fps
 #define VNUM_LATE 1024 // further behind the newest number than this: a stream numbered anew
 #define GATE_FRAMES 64 // frames followed at once
@@ -466,7 +489,10 @@ static uint64_t vnum_armed_at, vnum_ask_at, vnum_need_since;
 // vnum_floor: the frames up to it are dropped (the ones before the keyframe that ended the last wait)
 // vnum_key_from: while a keyframe is awaited, the first frame that waits for it (the ones before go their way)
 static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump, vnum_key_from;
-static unsigned vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow;
+static unsigned vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow, vnum_tjumps;
+// the offset added to the header times, the last time handed on (with it), the PC's own
+static uint32_t vnum_toff, vnum_last_t, vnum_last_pc_t;
+static bool vnum_have_t;
 static struct
 {
 	uint16_t ours, pc;
@@ -477,8 +503,9 @@ static struct gframe
 {
 	uint16_t pc, ours; // ours: the number vrlink got it as, once handed on
 	uint8_t state; // VN_FREE, VN_WAIT (held), VN_PASS, VN_DROP
-	bool h0, decided, key;
+	bool h0, decided, key, have_t;
 	uint16_t n, have, parity, header_max;
+	uint32_t t, toff; // the PC's time in its header, the offset added to it once handed on
 	uint64_t first_ns, last_ns;
 	int head, tail; // its held datagrams, oldest first (gate_held indices, -1: none)
 	uint32_t bits[GATE_MAXPKT / 32];
@@ -670,7 +697,8 @@ static void vnum_restart(void)
 		gate_frames[i].head = gate_frames[i].tail = -1;
 	}
 	memset(vnum_by_ours, 0, sizeof(vnum_by_ours));
-	vnum_started = vnum_need_key = vnum_armed = vnum_handed = false;
+	vnum_started = vnum_need_key = vnum_armed = vnum_handed = vnum_have_t = false;
+	vnum_toff = 0;
 }
 
 static bool gate_apply(unsigned char *b, size_t len);
@@ -689,6 +717,25 @@ static void gate_release(struct gframe *f)
 			vnum_blank_idx = (uint16_t)(w * 32 + __builtin_ctz(f->bits[w]));
 			break;
 		}
+	if (f->have_t) {
+		int32_t off = (int32_t)vnum_toff, d = (int32_t)(f->t - vnum_last_pc_t); // d: the step in the PC's times
+		if (vnum_have_t && (d > VNUM_TJUMP || d < -VNUM_TJUMP)) {
+			off = (int32_t)(vnum_last_t + VNUM_TSTEP - f->t);
+			if (vnum_tjumps++ < 50)
+				fprintf(stderr, "quest1_v4l2: vrlink: header time of video message %u (as %u) %d ms after the last one, "
+				                "taken out\n",
+				        f->pc, ours, d / 1000);
+		} else if (off) {
+			int32_t room = VNUM_TBACK - d; // back to 0 by this much at most
+			if (room > 0)
+				off = off < 0 ? (off + room > 0 ? 0 : off + room) : (off - room < 0 ? 0 : off - room);
+		}
+		vnum_toff = (uint32_t)off;
+		vnum_last_t = f->t + vnum_toff;
+		vnum_last_pc_t = f->t;
+		vnum_have_t = true;
+	}
+	f->toff = vnum_toff;
 	unsigned o = ours % VNUM_MAP;
 	vnum_by_ours[o].ours = ours, vnum_by_ours[o].pc = f->pc, vnum_by_ours[o].set = true;
 	for (int i = f->head; i >= 0; i = gate_held[i].next)
@@ -804,6 +851,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		return f;
 	f->last_ns = now;
 	if (m[1] == 0x02) {
+		if (room >= 4 && !f->have_t)
+			f->t = get32(m + 8), f->have_t = true;
 		if (idx == 0 && room >= 12 && !f->h0) {
 			uint32_t size = get32(m + 16);
 			f->h0 = true;
@@ -841,9 +890,13 @@ static bool gate_apply(unsigned char *b, size_t len)
 	uint32_t x = dgram_xor(b, len);
 	bool changed = false;
 	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
-		uint16_t pc = get16(b + at + 2), ours = gate_frames[pc % GATE_FRAMES].ours;
-		if (is_video(b + at) && ours != pc)
-			put16(b + at + 2, ours), changed = true;
+		if (!is_video(b + at))
+			continue;
+		struct gframe *f = &gate_frames[get16(b + at + 2) % GATE_FRAMES];
+		if (f->ours != f->pc)
+			put16(b + at + 2, f->ours), changed = true;
+		if (b[at + 1] == 0x02 && f->toff && get16(b + at + 4) >= 4 && at + 12 <= len)
+			put32(b + at + 8, get32(b + at + 8) + f->toff), changed = true;
 	}
 	if (changed)
 		dgram_recheck(b, len, x);
@@ -1016,6 +1069,19 @@ static const void *dgram_out(const void *buf, size_t len, unsigned char *copy, s
 	const unsigned char *b = buf;
 	if (len > cap || !dgram_ok(b, len, &vnum_key_out))
 		return buf;
+	// The frames that wait are looked at again with each datagram vrlink sends (its poses, many a second), not only
+	// when a video datagram comes: after a cut the PC's sender throttles (300 ms at most, while more than 5 frames
+	// wait for their acknowledgement, docs/streaming.md), and the gate only found a frame missing, and asked for a
+	// keyframe, when the next frame came after the throttle. The PC's reset at that request ends its throttle (57 ms
+	// after it in the PC's log, 2026-12-08): asked as soon as the gap is known, the keyframe comes ~300 ms sooner.
+	pthread_mutex_lock(&vnum_lock);
+	if (gate_ready && vnum_started) {
+		uint64_t now = vnum_ns();
+		gate_check_all(now);
+		if (vnum_need_key && now - vnum_ask_at > GATE_ASK_NS)
+			vnum_ask_keyframe(now);
+	}
+	pthread_mutex_unlock(&vnum_lock);
 	size_t at;
 	bool any = false;
 	for (at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {

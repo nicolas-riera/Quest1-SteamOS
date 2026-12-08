@@ -1,22 +1,23 @@
 --- a/src/v4l2shim/quest1_vrlink.c
 +++ b/src/v4l2shim/quest1_vrlink.c
-@@ -458,6 +458,7 @@
+@@ -480,6 +480,8 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
  #define VNUM_ARMED_NS 1000000000ull
  
  enum { VN_FREE, VN_PASS, VN_DROP, VN_WAIT, VN_HELD };
 +static void rec_add(char t, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e); // vrlink-watch
++static uint64_t vw_force_ns; // vrlink-watch: a record written then (1.5 s after each injected cut)
  
  static pthread_mutex_t vnum_lock = PTHREAD_MUTEX_INITIALIZER;
  static uint32_t vnum_key_in, vnum_key_out, vnum_session;
-@@ -746,6 +747,7 @@
- 	if (m[1] == 0x02) {
+@@ -854,6 +856,7 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
+ 			f->t = get32(m + 8), f->have_t = true;
  		if (idx == 0 && room >= 12 && !f->h0) {
  			uint32_t size = get32(m + 16);
 +			rec_add('H', pc, get32(m + 8), 0, 0, 0); // vrlink-watch: the PC's time of the header (us)
  			f->h0 = true;
  			f->n = (uint16_t)(size + 1023 > (uint32_t)GATE_MAXPKT * 1024 ? GATE_MAXPKT : (size + 1023) >> 10);
  		} else if (idx > f->header_max) {
-@@ -836,6 +838,47 @@
+@@ -973,6 +976,48 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
  		video |= is_video(b + at);
  	if (!video)
  		return VN_PASS;
@@ -54,6 +55,7 @@
 +					until = 0;
 +					next = t + (uint64_t)(per * 1e9);
 +					rec_add('I', 0, 0, 0, 0, 0);
++					__atomic_store_n(&vw_force_ns, t + 1500000000ull, __ATOMIC_RELEASE);
 +				}
 +			}
 +		}
@@ -64,7 +66,7 @@
  	pthread_mutex_lock(&vnum_lock);
  	gate_init();
  	if (vnum_session != k) {
-@@ -1474,6 +1517,8 @@
+@@ -1627,6 +1672,8 @@ static void rec_write(uint64_t from, uint64_t gap_start, uint64_t gap_end)
  		case 'N': fprintf(f, "%9.1f N %u %u %u %u %u %u\n", ms, r.v[0], r.v[1], r.v[2], r.v[3], r.v[4] >> 16, r.v[4] & 0xffff); break;
  		case 'F': fprintf(f, "%9.1f F %u 0x%x\n", ms, r.v[0], r.v[1]); break;
  		case 'E': fprintf(f, "%9.1f E\n", ms); break;
@@ -73,16 +75,22 @@
  		default: fprintf(f, "%9.1f %c %u\n", ms, t, r.v[0]); break;
  		}
  	}
-@@ -1527,7 +1572,7 @@
+@@ -1680,7 +1727,13 @@ static void *rec_thread(void *arg)
  		}
  		rx0 = rx, dr0 = dr, in0 = in, rb0 = rb, run0 = run, wait0 = wait;
  		uint64_t now = mono_ns(), last = __atomic_load_n(&rec_last_pic_ns, __ATOMIC_ACQUIRE);
 -		if (last && !in_gap && now - last > 1000000000ull) {
++		uint64_t force = __atomic_load_n(&vw_force_ns, __ATOMIC_ACQUIRE);
++		if (force && now > force && !in_gap) { // vrlink-watch: each injected cut, whatever it did
++			__atomic_store_n(&vw_force_ns, 0, __ATOMIC_RELEASE);
++			rec_write(force - 3500000000ull, force - 1500000000ull, now);
++			last_write = now;
++		}
 +		if (last && !in_gap && now - last > 300000000ull) { // vrlink-watch: short freezes too
  			in_gap = true, written = false;
  			gap_start = last, back_ns = 0;
  		}
-@@ -1558,6 +1603,166 @@
+@@ -1711,6 +1764,166 @@ __attribute__((constructor)) static void rec_start(void)
  	}
  }
  
@@ -147,8 +155,8 @@
 +					fec = at;
 +				else if (v == vw_base + VW_CODEC_VT)
 +					codec = at;
-+				// the window: +64 its wait for a missing datagram (10000 us), +72/+80 its 3184 entries of 0xc0
-+				if (i >= 8 && i + 3 < n / 8 && buf[i] == 10000 && buf[i + 2] - buf[i + 1] == 3184ull * 0xc0)
++				// the window: +64 its wait for a missing datagram (10000 us), +72/+80 its 2048 entries of 0xc0 (5dc08: 0x60000 bytes)
++				if (i >= 8 && i + 3 < n / 8 && buf[i] == 10000 && buf[i + 2] - buf[i + 1] == 2048ull * 0xc0)
 +					uw = at - 64;
 +			}
 +		}
