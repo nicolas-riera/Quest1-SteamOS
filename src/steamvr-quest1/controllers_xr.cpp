@@ -77,6 +77,17 @@ struct Hand
 	Vec handAngVel;    //!< world, rad/s
 	Xform handDfh;     //!< the raw pose (a controller held by the hand) in the wrist's frame, per hand sample
 	int64_t lastSampleNs = 0;
+	//! the last hand samples (world), for drawing the hand between two of them, interpDelay behind now
+	//! (State::UpdateHand, 2026-12-08)
+	struct HandSample
+	{
+		double t, seen; //!< the sample's time, when the driver first saw it (s, monotonic)
+		Vec p;
+		Quat q;
+	};
+	HandSample hist[8];
+	int nhist = 0;
+	double interpDelay = 0.08, interpLogAt = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};
 	// the controller itself, for the hands / controllers switch (State::UpdateMode)

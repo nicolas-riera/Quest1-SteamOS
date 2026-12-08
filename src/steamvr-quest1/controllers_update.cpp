@@ -327,6 +327,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.ptrPos = OneEuro();
 			hd.ptrDir = OneEuro();
 			hd.lastSampleNs = 0;
+			hd.nhist = 0;
 			CLog("quest1: %s hand tracked: the hand is the device\n", d->left ? "left" : "right");
 		}
 	}
@@ -337,6 +338,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.haveHandVel = false;
 		hd.handVel = hd.handAngVel = Vec{};
 		hd.lastHandT = 0;
+		hd.nhist = 0;
 		hd.pinchDown = false;
 		hd.pinchKind = PK_NONE;
 		CLog("quest1: %s hand lost\n", d->left ? "left" : "right");
@@ -541,30 +543,77 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				hd.lastHandPos = pw;
 				hd.lastHandRot = qs;
 				hd.lastHandT = ts;
+				if (hd.nhist == 8) {
+					memmove(hd.hist, hd.hist + 1, sizeof(hd.hist[0]) * 7);
+					hd.nhist = 7;
+				}
+				hd.hist[hd.nhist++] = {ts, now, pw, qs};
 			}
 		}
 
+		// Drawn between two samples (2026-12-08). The samples come 20-30 a second, 60-90 ms old when first seen with
+		// the v72 engine (40-55 with the Quest 1's), at irregular times (33 or 67 ms apart): carried to the display
+		// time with velocities from them, the hand jumped at each sample ("not fluid, it has to be 72 fps", user).
+		// Replayed from a worn recording (44 s, slow and fast moves): drawn interpolated 110 ms behind, the error
+		// against the samples' own smoothed path was the same as carried forward (106 vs 103 mm rms, fast moves) and
+		// the frame-to-frame change of velocity 4 times smaller (1.0 vs 3.9 m/s rms). The delay follows the samples'
+		// age when first seen (the largest of the last 8, +15 ms, 30-140 ms), changing slowly; past the newest sample
+		// the last segment's motion carries it at most 50 ms.
+		Vec po = pw, vo = hd.handVel, wo = hd.handAngVel;
+		Quat qo = qs;
+		if (hd.nhist >= 2) {
+			double age = 0;
+			for (int k = 0; k < hd.nhist; k++)
+				age = std::max(age, hd.hist[k].seen - hd.hist[k].t);
+			const double want = std::min(0.14, std::max(0.03, age + 0.015));
+			hd.interpDelay += std::max(-0.0005, std::min(0.002, want - hd.interpDelay));
+			const double tr = now - hd.interpDelay;
+			int k = 1;
+			while (k < hd.nhist - 1 && hd.hist[k].t < tr)
+				k++;
+			const Hand::HandSample &a = hd.hist[k - 1], &b = hd.hist[k];
+			const double span = std::max(1e-3, b.t - a.t);
+			double f = (tr - a.t) / span;
+			f = std::max(0.0, std::min(f, 1.0 + 0.05 / span));
+			po = {a.p.x + f * (b.p.x - a.p.x), a.p.y + f * (b.p.y - a.p.y), a.p.z + f * (b.p.z - a.p.z)};
+			vo = {(b.p.x - a.p.x) / span, (b.p.y - a.p.y) / span, (b.p.z - a.p.z) / span};
+			Quat bq = b.q;
+			if (a.q.w * bq.w + a.q.x * bq.x + a.q.y * bq.y + a.q.z * bq.z < 0)
+				bq = {-bq.w, -bq.x, -bq.y, -bq.z};
+			const Quat dr = Mul(bq, Conj(a.q)); // the world-frame turn from a to b
+			const double sn = sqrt(dr.x * dr.x + dr.y * dr.y + dr.z * dr.z), ang = 2 * atan2(sn, dr.w);
+			const Vec ax = sn > 1e-9 ? Vec{dr.x / sn, dr.y / sn, dr.z / sn} : Vec{1, 0, 0};
+			const double hf2 = 0.5 * ang * f;
+			qo = Mul(Quat{cos(hf2), ax.x * sin(hf2), ax.y * sin(hf2), ax.z * sin(hf2)}, a.q);
+			wo = ang / span < 15 ? Vec{ax.x * ang / span, ax.y * ang / span, ax.z * ang / span} : Vec{};
+			if (now - hd.interpLogAt > 10) {
+				hd.interpLogAt = now;
+				CLog("quest1: hands: %s drawn %.0f ms behind (samples %.0f ms old when first seen, at most)\n",
+				     d->left ? "left" : "right", hd.interpDelay * 1e3, age * 1e3);
+			}
+		}
 		DriverPose_t p{};
 		p.qWorldFromDriverRotation.w = 1;
 		Quest1FrameApply(p);
-		p.qRotation = {qs.w, qs.x, qs.y, qs.z};
-		p.vecPosition[0] = pw.x;
-		p.vecPosition[1] = pw.y;
-		p.vecPosition[2] = pw.z;
+		p.qRotation = {qo.w, qo.x, qo.y, qo.z};
+		p.vecPosition[0] = po.x;
+		p.vecPosition[1] = po.y;
+		p.vecPosition[2] = po.z;
 		const Xform &dfh = hd.handDfh;
 		p.qDriverFromHeadRotation = {dfh.r.w, dfh.r.x, dfh.r.y, dfh.r.z};
 		p.vecDriverFromHeadTranslation[0] = dfh.t.x;
 		p.vecDriverFromHeadTranslation[1] = dfh.t.y;
 		p.vecDriverFromHeadTranslation[2] = dfh.t.z;
 		const float vsc = VelocityScale();
-		p.vecVelocity[0] = hd.handVel.x * vsc;
-		p.vecVelocity[1] = hd.handVel.y * vsc;
-		p.vecVelocity[2] = hd.handVel.z * vsc;
-		const Vec wl = Rotate(Conj(qs), hd.handAngVel); // in the device's frame, as the controllers' below
+		p.vecVelocity[0] = vo.x * vsc;
+		p.vecVelocity[1] = vo.y * vsc;
+		p.vecVelocity[2] = vo.z * vsc;
+		const Vec wl = Rotate(Conj(qo), wo); // in the device's frame, as the controllers' below
 		p.vecAngularVelocity[0] = wl.x * vsc;
 		p.vecAngularVelocity[1] = wl.y * vsc;
 		p.vecAngularVelocity[2] = wl.z * vsc;
-		p.poseTimeOffset = -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
+		// interpolated: the pose is now's; else the sample's own time
+		p.poseTimeOffset = hd.nhist >= 2 ? 0.0 : -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
 		p.willDriftInYaw = false;
