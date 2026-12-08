@@ -496,6 +496,48 @@ again (the IMU's time comes from the panels' TE, docs/tracking-6dof.md): engine 
   controller pose record of `03 01`), most of VTE_StaticProps_t, and the acknowledgements the PC will send for
   chunks vrlink did not send itself (the shim must take them out).
 
+## 17. 2026-12-08 (evening): the v72 hands inside trackingservice, as far as the DSP
+
+**The adapter** (`src/q1track/q1engines.c`). Both engines wrap their hand tracker in a class named
+`HandTrackingCapabilityTranslation`: the Quest 1's is the v8 `HandTrackingCapability` trackingservice knows plus a v3
+`FrameSetConsumer` (at +8, the cameras' frames go in there); the v72 one is a v4 `FrameSetConsumer` plus
+`HandTrackingState` 4, `HandTrackingApi` 4 and 5 and `HandTrackingSensors` 3. q1engines answers
+`getCapability("HandTracking", 8)` with an object of the first shape over the second's interfaces:
+- v8 +0..+48 (getState, setup, start, resume, suspend, stop, tearDown) are State 4 +24..+72, the same states;
+- v8 +88 is the frame consumer, +96/+104/+120 the pose/profile/prototype callbacks, given to Api 4 +24/+32/+40 (same
+  function types, but the pose's extra data is `HandTrackingExtraPoseDataV8`, 2,488 bytes, where trackingservice
+  reads a V6, 2,352: both default constructors set the same fields at the same offsets);
+- v8 +112 (`setHandTrackingVersion`) has no v72 counterpart (its version comes from its configuration);
+- the configurations (344 bytes) and frames (112 to 136 bytes) are converted field for field as the v72 engine's
+  own v4-to-v3 consumer adapter does (`visiontypes::FrameSetConsumerAdapter`).
+
+**"monterey" is unknown to the v72 engine**: it aborts on the cameras' configuration ("Could not find a matching
+camera config type", the device name of the first stream looked up in a table of hollywood, seacliff, eureka,
+panther, eltanin1, oatmeal, segundo) and again on the host's device strings when the hands are set up ("Invalid
+string given"). Both are given the Quest 2's name, hollywood (the same four 640x480 mono cameras); the cameras'
+calibration stays the Quest 1's (the JSON blobs of the configuration).
+
+**The test** (panels on at minimum brightness, nobody wearing it; trackingservice on q1engines with the v72
+models bound over `/system/etc/handtracking`, the Quest 1's JLP in `runtime/hollywood`,
+`persist.oculus.nrcversion=INPUT`, hands mode asked through the quick menu's request file): the v72 hands are set up
+(models loaded, state 1). Starting them fails in the v72 engine's DSP layer, boltlib, which opens `libhexagon.so`
+(the ARM side of Meta's DSP code) and looks up its functions by name:
+1. `dfs_init`, `boltCvp_*`, `boltEva_*` and ~200 more are missing from the Quest 1's library;
+2. with those stubbed: "Mismatching ABI version detected: 98 vs hexagon:97": the Quest 2's DSP interface is version
+   98, the Quest 1's 97, and the Quest 1's DSP library (`libhexagon_skel.so`, Hexagon v62) cannot be replaced.
+
+The port's models say what it did: the detnet is a "HEXAGON-0.1" hexagon_nn graph and the DPE models are executorch
+programs with `delegate_dsp_from_hta` delegates (the Quest 2's HTA accelerator taken to the DSP), so the hand
+networks run on the Quest 1's DSP, through a `libhexagon.so` that takes the v72 engine's ABI-98 calls to the Quest
+1's ABI-97 library. Ours is `src/q1track/q1hexagon.c`: the Quest 1's functions forwarded by a jump (the Quest 1's
+engine, the head, shares the library: it opens it by the same name), the v72-only names as logging stubs; it must
+depend on `libadsprpc_system.so` as Meta's does (boltlib looks `remote_register_buf_attr` up through its handle).
+The two libraries' FastRPC stubs are being compared function by function (method index, arguments) to translate
+the calls that differ.
+
+Found on the way: camtap's `LD_PRELOAD` (holo-passthrough.sh) reached trackingservice's `ExecStartPost`, q1-cpuset,
+which then never started (a bionic library in Python); fixed, `0b51968`.
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
