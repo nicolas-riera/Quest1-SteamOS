@@ -150,7 +150,12 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   `W 3` the FEC's fault flag, `W 4` the window's next sequence number and the PC time of the last frame header it
   accepted (it drops datagrams more than 0.5 s from it, 0x5db58), `W 5`/`W 6` the 16 frame objects (frame, size,
   buffer; packets received, metadata), `H` each frame header's PC time (us). `/tmp/q1-cutinject` "PERIOD_S
-  OUTAGE_MS" (as steamos) drops the video datagrams of OUTAGE_MS every PERIOD_S ('I' in the record).
+  OUTAGE_MS" (as steamos) drops the video datagrams of OUTAGE_MS every PERIOD_S ('I' in the record), and a record is
+  written 1.5 s after each such cut whatever it did (the shim's stall detector only sees vrlink stop submitting: while
+  a picture is frozen vrlink submits it again). The stall record's `F` lines are the decoded frames: the gap in them
+  around a cut is how long the picture stayed frozen.
+- `lagvr.cpp`'s control file (`lagvr.ctl` in its folder, read again each time it is written): "hitches 0" for a steady
+  game, "base MS", "detail X", and one-shot "spike MS", "hitch MS", "freeze MS", "burst FRAMES FACTOR", "quit".
 - `vrc-trace-layer.patch` (test only, to the layer, never commit it applied): traces of vrcompositor's descriptors,
   buffer bindings, uniform updates and buffer copies (with the copied data), and a lock-in on its mapped memory, to
   find where it keeps the stream frame's pose (its header has the trigger files).

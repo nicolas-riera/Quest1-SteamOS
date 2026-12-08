@@ -1,4 +1,4 @@
-// lagvr.cpp [SECONDS [BASE_MS [SEED]]]: a badly behaved SteamVR game for the stream stall test (docs/streaming.md,
+// lagvr.cpp [SECONDS [BASE_MS [SEED [DETAIL [CTL]]]]]: a badly behaved SteamVR game for the stream stall test (docs/streaming.md,
 // "Stalls with a lagging game"), so the stalls the user gets in a heavy VRChat world can be made on the table without
 // anyone wearing the headset. Runs on the PC as a scene application while a Steam Link VR session runs.
 //
@@ -10,7 +10,14 @@
 // - every 1.5-4 s one hitch, drawn at random: a GPU spike (one frame of 60-200 ms of GPU work, in ~5 ms draws, as a
 //   heavy scene would), a CPU hitch (100-600 ms without a frame, a garbage collection), or a burst (10-40 frames at
 //   2-3 x BASE_MS);
-// - every 25-50 s a freeze of 1-3 s (a world loading).
+// - every 25-50 s a freeze of 1-3 s (a world loading);
+// - DETAIL (0 by default, 0..1): that share of the picture's width covered with fixed fine noise (screen-locked), so
+//   keyframes are as big as a heavy world's (VRChat's reached 790 KB on 2026-12-08) while the frames after them stay
+//   small (the noise does not change);
+// - CTL (lagvr.ctl in the current folder by default): a control file read again each time it is written, so a bench can
+//   change the load while it runs and make the events it needs when it needs them. Tokens, in any order:
+//   "hitches 0|1" (the random hitches and freezes off or on), "base MS", "detail X", and events done once per write:
+//   "spike MS" (one frame of MS of GPU work), "hitch MS" (no frame for MS), "freeze MS", "burst FRAMES FACTOR", "quit".
 // Logs one line per event to stdout, with the time of day, so the headset's stall records and the PC's vrlink logs
 // can be matched to it.
 //
@@ -84,7 +91,7 @@ static void stamp(const char *fmt, ...)
 }
 
 static const char *SHADER = R"(
-cbuffer K : register(b0) { float time; float yaw; float pitch; float loops; };
+cbuffer K : register(b0) { float time; float yaw; float pitch; float loops; float detail; float3 pad; };
 float4 vs(uint id : SV_VertexID) : SV_Position {
 	float2 p = float2((id << 1) & 2, id & 2);
 	return float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1); // clockwise: the front face
@@ -110,6 +117,8 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 	}
 	c /= sum;
 	float bars = step(0.5, frac(pos.x / 240 + yaw * 20 + time * 0.25)) * step(0.7, frac(pos.y / 300 + pitch * 20));
+	if (frac(pos.x / 2048) < detail) // bands of noise, screen-locked: the same in every frame
+		c = float3(h(pos.xy), h(pos.xy + 31.7), h(pos.xy + 77.1));
 	return float4(c * 0.8 + bars * 0.15, 1);
 }
 )";
@@ -119,6 +128,8 @@ int main(int argc, char **argv)
 	double seconds = argc > 1 ? atof(argv[1]) : 600;
 	double base_ms = argc > 2 ? atof(argv[2]) : 25;
 	unsigned seed = argc > 3 ? (unsigned)atoi(argv[3]) : (unsigned)time(NULL);
+	float detail = argc > 4 ? (float)atof(argv[4]) : 0;
+	const char *ctl = argc > 5 ? argv[5] : "lagvr.ctl";
 	srand(seed);
 	setvbuf(stdout, NULL, _IOLBF, 4096);
 
@@ -143,7 +154,7 @@ int main(int argc, char **argv)
 	SubmitFn submit = (SubmitFn)comp[6];
 	uint32_t w = 0, h = 0;
 	recsize(&w, &h);
-	stamp("lagvr: %u x %u per eye, base %.0f ms, seed %u, %.0f s", w, h, base_ms, seed, seconds);
+	stamp("lagvr: %u x %u per eye, base %.0f ms, seed %u, %.0f s, detail %.2f", w, h, base_ms, seed, seconds, detail);
 
 	// the adapter with the most video memory (the one that renders for SteamVR on a desktop)
 	IDXGIFactory1 *fac = NULL;
@@ -193,7 +204,7 @@ int main(int argc, char **argv)
 	ID3D11PixelShader *ps = NULL;
 	dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), NULL, &vs);
 	dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), NULL, &ps);
-	D3D11_BUFFER_DESC bd = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+	D3D11_BUFFER_DESC bd = {32, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
 	ID3D11Buffer *cb = NULL;
 	dev->CreateBuffer(&bd, NULL, &cb);
 
@@ -226,6 +237,9 @@ int main(int argc, char **argv)
 	double lastrep = 0, gpu_sum = 0;
 	int gpu_n = 0;
 	Pose poses[16];
+	bool hitches = true;
+	FILETIME ctl_time = {0, 0};
+	double ctl_check = 0;
 
 	while (now() < seconds) {
 		double t = now();
@@ -234,7 +248,52 @@ int main(int argc, char **argv)
 			continue;
 		}
 		double target = base_ms;
-		if (t >= next_freeze) {
+		// the control file, when it was written since the last look (4 looks a second)
+		if (t - ctl_check >= 0.25) {
+			ctl_check = t;
+			WIN32_FILE_ATTRIBUTE_DATA fa;
+			FILE *f;
+			if (GetFileAttributesExA(ctl, GetFileExInfoStandard, &fa) &&
+			    CompareFileTime(&fa.ftLastWriteTime, &ctl_time) != 0 && (f = fopen(ctl, "r"))) {
+				ctl_time = fa.ftLastWriteTime;
+				char key[32];
+				double v;
+				while (fscanf(f, "%31s", key) == 1) {
+					if (!strcmp(key, "quit")) {
+						stamp("ctl: quit");
+						seconds = 0;
+					} else if (fscanf(f, "%lf", &v) != 1)
+						break;
+					else if (!strcmp(key, "hitches")) {
+						hitches = v != 0;
+						next_hitch = now() + rnd(1.5, 4);
+						next_freeze = now() + rnd(25, 50);
+						stamp("ctl: hitches %d", (int)hitches);
+					} else if (!strcmp(key, "base")) {
+						base_ms = v;
+						stamp("ctl: base %.0f ms", v);
+					} else if (!strcmp(key, "detail")) {
+						detail = (float)v;
+						stamp("ctl: detail %.2f", v);
+					} else if (!strcmp(key, "spike")) {
+						target = v;
+						stamp("ctl: gpu spike %.0f ms", v);
+					} else if (!strcmp(key, "hitch") || !strcmp(key, "freeze")) {
+						stamp("ctl: %s %.0f ms", key, v);
+						Sleep((DWORD)v);
+					} else if (!strcmp(key, "burst")) {
+						double x = 2;
+						fscanf(f, "%lf", &x);
+						burst_left = (int)v;
+						burst_x = x;
+						stamp("ctl: burst %d frames x %.1f", burst_left, burst_x);
+					}
+				}
+				fclose(f);
+			}
+		}
+		if (!hitches) {
+		} else if (t >= next_freeze) {
 			int ms = (int)rnd(1000, 3000);
 			stamp("freeze %d ms", ms);
 			Sleep(ms);
@@ -283,7 +342,7 @@ int main(int argc, char **argv)
 			passes = 4000;
 
 		M34 &m = poses[0].m;
-		float k[4] = {(float)t, atan2f(m.m[0][2], m.m[2][2]), asinf(fmaxf(-1, fminf(1, m.m[1][2]))), LOOPS};
+		float k[8] = {(float)t, atan2f(m.m[0][2], m.m[2][2]), asinf(fmaxf(-1, fminf(1, m.m[1][2]))), LOOPS, detail};
 		ctx->UpdateSubresource(cb, 0, NULL, k, 0, 0);
 		ctx->Begin(qd[slot]);
 		ctx->End(q0[slot]);
