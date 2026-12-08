@@ -17,6 +17,7 @@
  * the controllers lie put down),
  * "hands" (hands only).
  */
+#include <dirent.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <fcntl.h>
@@ -143,6 +144,55 @@ static void parse_hand(const uint8_t *h, struct q1hands_hand *o)
 	o->tracked = any && n > 0.9f && n < 1.1f;
 }
 
+/* The v72 hands (q1engines in trackingservice, docs/hand-tracking.md 17-18) report a hand scale against another
+ * reference hand than the Quest 1 engine's, whose scale goes with Meta's bind skeleton (q1handsd skeleton). Worn,
+ * 2026-12-08, the same hands: 0.974 with the Quest 1 engine ("the right size", user), 1.14-1.27 with the v72 one
+ * ("too big"; the v72 estimate moves between sessions, it held within each). Tuned worn on one session (v72 1.144):
+ * x0.8 and x0.85 too small, x0.95 slightly too big, x0.91 (1.04) right. Whether trackingservice runs the v72
+ * engine is read in its own mappings, every 5 s. */
+#define V72_SCALE 0.91f
+static int v72_engine(void)
+{
+	static int64_t checked;
+	static int on;
+	int64_t t = now_ns();
+	if (checked && t - checked < 5000000000LL)
+		return on;
+	checked = t;
+	on = 0;
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	while (d && (e = readdir(d)) && !on) {
+		if (e->d_name[0] < '1' || e->d_name[0] > '9')
+			continue;
+		char path[300], comm[32] = {0};
+		snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
+		FILE *f = fopen(path, "r");
+		if (!f)
+			continue;
+		int ok = fgets(comm, sizeof(comm), f) && !strcmp(comm, "trackingservice\n");
+		fclose(f);
+		if (!ok)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%s/maps", e->d_name);
+		if (!(f = fopen(path, "r")))
+			continue;
+		char line[512];
+		while (!on && fgets(line, sizeof(line), f))
+			on = strstr(line, "libtrackingengines_v72.so") != NULL;
+		fclose(f);
+		break;
+	}
+	if (d)
+		closedir(d);
+	static int logged = -1;
+	if (on != logged) {
+		fprintf(stderr, "q1handsd: trackingservice's hand engine: %s\n", on ? "v72 (its hand scale x0.91)" : "the Quest 1's");
+		logged = on;
+	}
+	return on;
+}
+
 /* libossdk's Optional flag after the state is not reliable (reads 1 with hands off, then the data is stack
  * garbage): the state is read only while getHandTrackingEnabled() says the system tracks hands.
  *
@@ -168,6 +218,8 @@ static void get_hands(struct q1hands_shm *m)
 		uint32_t bits = (uint32_t)sc;
 		memcpy(&scale, &bits, 4);
 	}
+	if (scale > 0 && v72_engine())
+		scale *= V72_SCALE;
 	m->hand_scale = scale;
 	static struct hands_state s;
 	const int64_t raw_time = 0; /* the raw state: see above */
