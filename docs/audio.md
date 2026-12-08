@@ -543,6 +543,22 @@ configuration by configuration. Kept on the headset and the PC only for the anal
   made more transparent for double talk (its near-end tuning and dominant near-end detection: 8 % -> 5 % here), and a
   gentle gate on the fan's noise between words instead of WebRTC's noise suppression.
 
+**Heard (2026-12-08, evening):** "either the echo at full level, or the noise reduction / echo cancellation destroys
+my voice and I become inaudible". Then an echo-only recording (the same test file, nobody talking, headset on the
+desk, speakers at 100 %; deleted after the analysis):
+
+- The echo reaches the mic ~-27 dBFS RMS while the test speaks at -20 (the room -49 dBFS). Its delay from the
+  output's monitor to the mic: 115 ms, then 135 ms from 25 s on: a jump of exactly one 20 ms quantum between the two
+  recorders (the output and the microphone are separate drivers in PipeWire, `quest1-output` and `quest1-mic`).
+  Within each 2 s window a 64 ms filter removes 17-21 dB of it: the path is linear, the speakers do not distort it.
+- Offline, AEC3 (no noise or transient suppression, as installed) takes it to -52 dBFS while the test speaks, the
+  room's level, through the jump too. So WebRTC cancels this echo when the reference and the mic are aligned as in the
+  recordings, and what was heard live (the echo at full level) is in the module's own alignment of the two, not in
+  the canceller. Open: record the module's output (`quest1-mic-aec`) together with the raw mic and the monitor during
+  the same playback (the reference is linked by `quest1-aecgate` only while something records the module: it was
+  linked during the user's test), and find the delay the module hands AEC3; if it is past AEC3's search range or
+  jumps at each link, set `buffer.play_delay` or align the two in our own plugin (`src/q1aec`, not installed).
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
