@@ -218,6 +218,11 @@ static void get_hands(struct q1hands_shm *m)
 		uint32_t bits = (uint32_t)sc;
 		memcpy(&scale, &bits, 4);
 	}
+	static float logged_scale;
+	if (scale > 0 && fabsf(scale - logged_scale) > 0.005f * scale) { /* the engine's estimate, as it settles */
+		fprintf(stderr, "q1handsd: hand scale %.4f from the engine\n", scale);
+		logged_scale = scale;
+	}
 	if (scale > 0 && v72_engine())
 		scale *= V72_SCALE;
 	m->hand_scale = scale;

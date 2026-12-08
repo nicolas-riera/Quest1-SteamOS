@@ -523,7 +523,7 @@ configuration by configuration. Kept on the headset and the PC only for the anal
   | --- | --- | --- | --- |
   | nothing (raw) | 0 % | 0 % | -39.5 dBFS |
   | the module's defaults until now (AEC3, noise suppression high) | 21 % | 12 % | -54 |
-  | the same with transient suppression (the plugin's switch; its default not read) | 28 % | 20 % | -49 |
+  | the same with transient suppression (on by default in the plugin: its source, PipeWire 1.4.9; so the setting until now) | 28 % | 20 % | -49 |
   | AEC3 alone (no noise, no transient suppression) | 8 % | 0.3 % | -41 |
   | AEC3 with noise suppression low | 17 % | 9 % | -47 |
 
