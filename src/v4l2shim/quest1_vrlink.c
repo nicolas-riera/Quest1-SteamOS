@@ -733,6 +733,12 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		f->head = f->tail = -1;
 		f->first_ns = now;
 		vnum_newest = pc;
+		// The floor only matters for the frames just before a keyframe: it follows the newest number at VNUM_LATE.
+		// Left where it was, the 16-bit comparison above took every new frame for an older one 32768 frames later
+		// (2026-12-08: the stream died 7 min 23 s after the last keyframe awaited, vrlink "Timed out getting
+		// information from the server"; a stream with no cut at all dies the same way, its floor set at its start).
+		if ((uint16_t)(vnum_newest - vnum_floor) > VNUM_LATE)
+			vnum_floor = (uint16_t)(vnum_newest - VNUM_LATE);
 	}
 	if (f->state != VN_WAIT)
 		return f;
