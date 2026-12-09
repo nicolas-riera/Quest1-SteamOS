@@ -44,11 +44,6 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   a voice call with sound playing. The voice's gain was lowered 4.5 dB on 2026-12-09 (it hit a ceiling at 0.86 of
   full scale). Open: a canceller of our own if the echo or the fan bother others (AEC3's near-end tuning, a gate on
   the fan).
-- Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"; 2026-12-09: "the 31 bones as the
-  Android client, with the hands mode, not negotiable"). Branch `vrlink-hands` (docs/hand-tracking.md section 21):
-  the hand message 03 17, the hand devices' properties with the Android client's identity, checked against that
-  client's code; installed on the development headset, not yet run against a PC. Test with the PC's SteamVR free:
-  a session in hands mode (fake hand patch first), a hand device per side on the PC, the skeleton in a game.
 - Hidden area mesh (2026-12-04): the driver declares none. Worn test first (`tools/headset-dev/q1rings.cpp`: the
   last ring seen whole), then a mesh for vrcompositor's eye passes and Monado's warp. vrlink does not pass it to the PC.
 - Latency (docs/streaming.md item 15): decode 12.3 ms, decoded frame to vrlink 7.2, then 30.9 ms to the light

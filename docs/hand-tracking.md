@@ -693,7 +693,7 @@ The PC's SteamVR ships the Android client (`drivers/vrlink/resources/android-ste
   0x59e58), leaves the last byte 0, and sends the three at the session's start and on
   `VREvent_TrackedDeviceRoleChanged` (vrlink 0x29008 and its callers).
 
-**Implemented on branch `vrlink-hands`** (2026-12-08, rebased and completed 2026-12-09; not yet run against a PC):
+**Implemented on branch `vrlink-hands`** (2026-12-08, rebased and completed 2026-12-09; run against a PC in section 22):
 driver_quest1 writes per update the hand message's content into the handviz file (`q1handviz_link`: the same 31
 interpolated bones as SteamVR's skeleton, the pointer as the tip pose, the OpenXR grip, the middle/ring/little and
 system pinches); the shim (`quest1_vrlink.c`) appends 03 17 to vrlink's datagrams (its bone packing checked against
@@ -701,6 +701,41 @@ the Android client's `SVLCompressSkeleton`), marks the hand's 03 01 input entry 
 0x0e/0x0f values with the last byte 1 and the Android client's hand identity, numbered around vrlink's own. Test:
 a Steam Link VR session in hands mode with `tools/headset-dev/vrlink-fakehand.patch` first (a still fake hand on
 both sides), then the real hands; on the PC, a hand device per side in SteamVR and the skeleton in a game.
+
+## 22. 2026-12-09: Steam Link VR's hands run against the PC
+
+First run against the PC (user worn, VRChat): nothing at first, then the hands placed wrong, then the fingers wrong.
+What was found and fixed, in order (all checked in packet captures on the headset and the PC's vrserver.txt):
+
+- **The PC's acknowledgements are in its video frame headers.** The shim looked for them in 03 0d messages only. The
+  PC sends none: its VTE records (its acknowledgements and its own values) go in each frame header, 05 02, in a block
+  at +0x110 of the data (driver_vrlink.dll 0x180a05a20): version byte 3 at +0xc, the counts of its 32-byte and 8-byte
+  entries at +0xd and +0xe, the records' length at +0xf, the records after the entries. Seen there: `04 0e 08 00`,
+  the acknowledgement of chunk 8 of our value numbered 4 for id 0x0e. Without them the shim never learnt that the PC
+  held the hand, so it never marked the hand in 03 01 nor sent 03 17. Since then: properties to "the PC took the
+  right hand" in 5-95 ms, and vrserver.txt says "Switched active controller driver to: 1".
+- **The value went out whole.** The 0x489-byte value is 10 chunks and a datagram has room for about six: from chunk 0
+  each time, chunks 6-9 never left. The shim now sends them round robin from where the last datagram stopped.
+- **Both links get the same datagram.** vrlink sends each datagram twice, on USB and on Wi-Fi, and the PC keeps the
+  first copy to arrive. The shim's additions are made once per datagram and copied onto the second copy.
+- **The devices follow the mode, not the samples.** Following each hand sample, the PC went back to the controller 2 s
+  after a hand left the cameras' view. The shim now keeps the hands while driver_quest1 asks for the hands mode
+  (handviz_shm.h's request), as the Android client keeps its hand interaction profile.
+- **The root, as the Android client sends it.** Its `ConvertJointsToSkeleton` starts from a constant root (the
+  identity) and a constant wrist, and puts every other bone under the wrist joint. driver_quest1's root held the hand's
+  place (turned ~117 degrees, 14 cm out) and its wrist was the identity; the PC drew the hands ~30 cm away, the offset
+  turning with the hand (user). The shim sends the root as the identity and folds it into the wrist and the five aux
+  bones. Decoded the way the PC decodes them, the sent bones match the driver's to 0.001.
+- **The fingers pointed at their joints** (src/steamvr-quest1/hands.cpp). The bones' rotations were Meta's away from
+  Meta's bind pose, put on Valve's bind pose; the two bind poses do not bend the fingers alike, so on the PC an open
+  hand stayed half closed, the thumb and index tips did not meet and VRChat's gestures failed. The hand seen in the
+  headset is Meta's mesh on the joints themselves, which is why it looked right there. Each finger bone now takes first
+  the swing from its bind direction (its child's bind translation) to the measured one, and the tip bone takes its
+  parent's. User, worn: "the hand tracking works without a problem now".
+- **Cost.** Reading every datagram under the lock (with the check's words summed) took vrlink's two receiving threads
+  (real time, one per link) to 40-46 % of a core each, and the stream trembled once. Now a datagram is only looked at
+  without the lock unless it holds a record for ids 0x0e/0x0f: 35 % each. The user saw no trembling after switching to
+  the controllers and back to the hands.
 
 ## Notes moved from the to-do list (2026-12-05)
 
