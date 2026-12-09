@@ -13,8 +13,7 @@ struct OneEuro
 		double tau = 1.0 / (2 * M_PI * cutoff);
 		return 1.0 / (1.0 + tau / dt);
 	}
-	//! dead: a speed (per s) under which the cutoff stays at minCutoff (a hand held still, 2026-12-09)
-	Vec Step(const Vec &v, double dt, double minCutoff, double beta, double dead = 0)
+	Vec Step(const Vec &v, double dt, double minCutoff, double beta)
 	{
 		if (!init || dt <= 0) {
 			init = true;
@@ -25,40 +24,55 @@ struct OneEuro
 		Vec d{(v.x - x.x) / dt, (v.y - x.y) / dt, (v.z - x.z) / dt};
 		double ad = Alpha(dt, 1.0);
 		dx = {dx.x + ad * (d.x - dx.x), dx.y + ad * (d.y - dx.y), dx.z + ad * (d.z - dx.z)};
-		double a = Alpha(dt, minCutoff + beta * std::max(0.0, Speed() - dead));
+		double a = Alpha(dt, minCutoff + beta * sqrt(dx.x * dx.x + dx.y * dx.y + dx.z * dx.z));
 		x = {x.x + a * (v.x - x.x), x.y + a * (v.y - x.y), x.z + a * (v.z - x.z)};
 		return x;
 	}
-	double Speed() const { return sqrt(dx.x * dx.x + dx.y * dx.y + dx.z * dx.z); }
 };
 
-//! The same for a rotation. The angular velocity is filtered as a vector, so that a turn back and forth (the engine's
-//! noise) reads slow and a turn one way reads fast; `extra` raises the cutoff from outside (the hand moving).
-struct OneEuroRot
+//! The wrist's pose held while the hand is still, let go at once when it moves (2026-12-09, State::UpdateHand). The
+//! hand's speed is the larger of its position's and its rotation's (12 cm off the wrist), each from the raw samples
+//! (smoothed at 8 Hz: the engine's noise back and forth cancels) or from how far the new sample is from the held pose
+//! (in 30 ms). Under 0.08 m/s the pose follows at 0.5 Hz; above, 100 Hz more per m/s.
+struct HandStill
 {
 	bool init = false;
-	Quat q;
+	Vec p, v, lastP;
+	Quat q, lastQ;
 	Vec w;
-	Quat Step(Quat v, double dt, double minCutoff, double beta, double dead, double extra)
+	static Vec TurnRate(const Quat &from, Quat to, double dt) // the world-frame rotation vector / dt
+	{
+		if (from.w * to.w + from.x * to.x + from.y * to.y + from.z * to.z < 0)
+			to = {-to.w, -to.x, -to.y, -to.z};
+		const Quat d = Mul(to, Conj(from));
+		const double sn = sqrt(d.x * d.x + d.y * d.y + d.z * d.z), ang = 2 * atan2(sn, d.w);
+		return sn > 1e-9 ? Vec{d.x / sn * ang / dt, d.y / sn * ang / dt, d.z / sn * ang / dt} : Vec{0, 0, 0};
+	}
+	static double Len(const Vec &a) { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
+	void Step(const Vec &np, const Quat &nq, double dt, Vec &op, Quat &oq)
 	{
 		if (!init || dt <= 0) {
 			init = true;
-			q = v;
-			w = {0, 0, 0};
-			return q;
+			p = lastP = np, q = lastQ = nq;
+			v = w = {0, 0, 0};
+			op = p, oq = q;
+			return;
 		}
-		if (q.w * v.w + q.x * v.x + q.y * v.y + q.z * v.z < 0)
-			v = {-v.w, -v.x, -v.y, -v.z};
-		const Quat d = Mul(v, Conj(q)); // d.w >= 0
-		const double sn = sqrt(d.x * d.x + d.y * d.y + d.z * d.z), ang = 2 * atan2(sn, d.w);
-		const Vec r = sn > 1e-9 ? Vec{d.x / sn * ang / dt, d.y / sn * ang / dt, d.z / sn * ang / dt} : Vec{0, 0, 0};
-		const double ad = OneEuro::Alpha(dt, 1.0);
-		w = {w.x + ad * (r.x - w.x), w.y + ad * (r.y - w.y), w.z + ad * (r.z - w.z)};
-		const double speed = sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
-		q = NLerp(q, v, OneEuro::Alpha(dt, minCutoff + beta * std::max(0.0, speed - dead) + extra));
-		return q;
+		const double ad = OneEuro::Alpha(dt, 8.0), kLever = 0.12, kGap = 0.03;
+		const Vec rv{(np.x - lastP.x) / dt, (np.y - lastP.y) / dt, (np.z - lastP.z) / dt};
+		const Vec rw = TurnRate(lastQ, nq, dt);
+		v = {v.x + ad * (rv.x - v.x), v.y + ad * (rv.y - v.y), v.z + ad * (rv.z - v.z)};
+		w = {w.x + ad * (rw.x - w.x), w.y + ad * (rw.y - w.y), w.z + ad * (rw.z - w.z)};
+		const Vec off{np.x - p.x, np.y - p.y, np.z - p.z};
+		const double speed = std::max({Len(v), Len(w) * kLever, Len(off) / kGap, Len(TurnRate(q, nq, kGap)) * kLever});
+		const double a = OneEuro::Alpha(dt, 0.5 + 100.0 * std::max(0.0, speed - 0.08));
+		p = {p.x + a * off.x, p.y + a * off.y, p.z + a * off.z};
+		q = NLerp(q, nq, a);
+		lastP = np, lastQ = nq;
+		op = p, oq = q;
 	}
 };
+
 enum { PK_NONE, PK_SYSTEM, PK_TRIGGER };
 
 struct Hand
@@ -120,8 +134,7 @@ struct Hand
 	};
 	HandSample hist[8];
 	int nhist = 0;
-	OneEuro histPos;    //!< the wrist's samples filtered before they go into hist (2026-12-09)
-	OneEuroRot histRot;
+	HandStill histStill; //!< the wrist's samples held while still, before they go into hist (2026-12-09)
 	double interpDelay = 0.08, interpLogAt = 0;
 	OneEuro ptrPos, ptrDir; //!< the pointer's origin and direction, filtered per hand sample
 	Vec ptrPosF, ptrDirF{0, 0, -1};

@@ -542,20 +542,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					memmove(hd.hist, hd.hist + 1, sizeof(hd.hist[0]) * 7);
 					hd.nhist = 7;
 				}
-				// The wrist filtered per sample, before it is drawn between two of them (2026-12-09). Worn, with the
-				// hands still, the samples step 0.4-0.8 mm and 0.2-0.3 degrees, and moving the fingers turns the
-				// wrist 2-2.5 degrees per sample (Meta's engine): drawn between raw samples the hand shook at ~10 Hz,
-				// and SteamVR's prediction with each segment's velocity added 30-40 % to it (user: "the hands still
-				// shake, held still and when I move the fingers"). Filtered only while the hand holds still (user: "on
-				// when the hands don't move, off as soon as they move fast"): under 0.1 m/s and 1 rad/s (the speeds
-				// filtered as vectors, so that noise back and forth reads slow) the cutoff is 0.3 Hz, above it rises
-				// 60 per m/s and 6 per rad/s. Replayed from that recording (a point 12 cm off the wrist, frame to
-				// frame): still 0.93 -> 0.08 mm; fingers moving 3.1 -> 1.8 mm (there the wrist really drifts, 8-20
-				// degrees, steps one way: not noise); on the fast moves of the 2026-12-08 recording the drawn wrist
-				// trails the unfiltered one by 8 mm rms (p95 14-17 mm).
+				// The wrist held while the hand is still (HandStill), before it is drawn between two samples
+				// (2026-12-09). Worn, with the hands still, the samples step 0.4-0.8 mm and 0.2-0.3 degrees: drawn
+				// between raw samples (~22 a second) the hand shook at ~10 Hz, and SteamVR's prediction with each
+				// segment's velocity added 30-40 % to it (user: "the hands still shake"). The user's rule: "on when
+				// the hands don't move, off as soon as they move, to keep it responsive". Replayed from the worn
+				// recordings: a point 12 cm off the wrist moves 0.25 mm frame to frame with the hands still instead
+				// of 0.93; at the start of a move the drawn wrist is at most 2.3 mm (median; p90 3.2) behind the
+				// unfiltered one, during moves 1.3 mm rms. (A first one-euro, its speed smoothed at 1 Hz, held the
+				// hand 20 mm behind at the start of moves: "the release is too slow, a lot of latency".)
 				const double fdt = hd.nhist > 0 ? ts - hd.hist[hd.nhist - 1].t : 0;
-				const Vec pf = hd.histPos.Step(pw, fdt, 0.3, 60.0, 0.1);
-				const Quat qf = hd.histRot.Step(qs, fdt, 0.3, 6.0, 1.0, 60.0 * 0.12 * std::max(0.0, hd.histPos.Speed() - 0.1));
+				Vec pf;
+				Quat qf;
+				hd.histStill.Step(pw, qs, fdt, pf, qf);
 				Hand::HandSample &ns = hd.hist[hd.nhist++];
 				ns.t = ts, ns.seen = now, ns.p = pf, ns.q = qf, ns.dfh = hd.handDfh;
 				memcpy(ns.bones, hf.bones, sizeof(ns.bones));
