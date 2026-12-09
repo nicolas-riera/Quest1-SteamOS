@@ -44,11 +44,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   a voice call with sound playing. The voice's gain was lowered 4.5 dB on 2026-12-09 (it hit a ceiling at 0.86 of
   full scale). Open: a canceller of our own if the echo or the fan bother others (AEC3's near-end tuning, a gate on
   the fan).
-- Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"). The arm64 vrlink client has no
-  hand path (docs/hand-tracking.md section 6). Cheaper first step: Meta's finger curls sent as the Frame
-  controller's `capsense/grip|trigger|ring|pinky` inputs, so the PC's controller skeleton curls the fingers; the
-  full path is the hand message of Valve's Android client (driver_vrlink.dll's `SVLHandTrackingDriver`), to reverse
-  and send from src/v4l2shim/quest1_vrlink.c.
+- Fingers in PC games (user, 2026-12-05: "still no finger tracking in streaming"; 2026-12-09: "the 31 bones as the
+  Android client, with the hands mode, not negotiable"). Branch `vrlink-hands` (docs/hand-tracking.md section 21):
+  the hand message 03 17, the hand devices' properties with the Android client's identity, checked against that
+  client's code; installed on the development headset, not yet run against a PC. Test with the PC's SteamVR free:
+  a session in hands mode (fake hand patch first), a hand device per side on the PC, the skeleton in a game.
 - Hidden area mesh (2026-12-04): the driver declares none. Worn test first (`tools/headset-dev/q1rings.cpp`: the
   last ring seen whole), then a mesh for vrcompositor's eye passes and Monado's warp. vrlink does not pass it to the PC.
 - Latency (docs/streaming.md item 15): decode 12.3 ms, decoded frame to vrlink 7.2, then 30.9 ms to the light
@@ -89,13 +89,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - The room after a new map (docs/boundary.md "A new map, made walking the room"): a boot with the headset moved
   elsewhere; the 5.4 degrees of yaw across a reboot. Map state worn: the chaperone hidden while relocalizing,
   `collisionBounds` alpha live, BAD_WINDOW/BAD_COUNT and kBadHideS tuned.
-- Hand tracking v72 (user, 2026-12-05: after Chromium): the installer takes Meta's Quest 2 v72 engine and hand models
-  into `/usr/lib/quest1/hands-v72`, with the port's models converted for the Quest 1 (docs/hand-tracking.md section
-  15). The v72 hands run inside trackingservice next to the Quest 1's engine (section 17: our engine library, the
-  v72 engine's own libhexagon.so, the head pose), wired into the device script and the native build; checked on a
-  bench without hands in view. Open: the worn test (hands seen, their place, fingers, cost with hands in view: 72
-  fps held, nothing around slowed), then installing it on the development headset; hands through Steam Link VR
-  (branch `vrlink-hands`: 03 17 and the hand device's properties, not yet run against a PC).
+- Hand tracking v72: installed on the development headset by `device/holo-android-tracking.sh install`
+  (2026-12-09); worn: fluid, the size right, steadier when still, less latency (docs/hand-tracking.md sections 18-20).
+  Open: the wrist still drifts with the engine while only the fingers move; the samples are 56 ms old at best (the
+  engine's own time).
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
 - vrcompositor dies when dashboard overlays are destroyed and made again: it imports a stale fd number (the driver's
