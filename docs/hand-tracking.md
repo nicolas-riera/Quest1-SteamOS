@@ -688,9 +688,19 @@ The PC's SteamVR ships the Android client (`drivers/vrlink/resources/android-ste
   `ubDriverType` 1 (the byte after VTE_StaticProps_t's 0x488, section 16; 0 for controllers). The client sends the
   props of the active interaction profile (`QSVLXRInput::GetStaticProps`), so the PC's device becomes a hand when the
   hands are in use and a controller again with the controllers.
-- **Open:** how our Linux vrlink (stripped) sends the static props (VTE 0x0e/0x0f) and their size, so that the shim
-  gives the hand ones in hands mode; the 03 01 input entries' `kind` byte (1 for a hand, section 16); the 31 bones
-  from driver_quest1 to the shim (they are what the driver gives SteamVR's skeleton, `UpdateSkeleton`).
+- **Our vrlink** (2.19.3, stripped) builds the same 0x489-byte block for VTE 0x0d/0x0e/0x0f from the devices'
+  OpenVR properties in the same field order (1000, 1002, 1005, 1001, 1003, 1035, 1037, 11001, 7000, 1036; vrlink
+  0x59e58), leaves the last byte 0, and sends the three at the session's start and on
+  `VREvent_TrackedDeviceRoleChanged` (vrlink 0x29008 and its callers).
+
+**Implemented on branch `vrlink-hands`** (2026-12-08, rebased and completed 2026-12-09; not yet run against a PC):
+driver_quest1 writes per update the hand message's content into the handviz file (`q1handviz_link`: the same 31
+interpolated bones as SteamVR's skeleton, the pointer as the tip pose, the OpenXR grip, the middle/ring/little and
+system pinches); the shim (`quest1_vrlink.c`) appends 03 17 to vrlink's datagrams (its bone packing checked against
+the Android client's `SVLCompressSkeleton`), marks the hand's 03 01 input entry as a hand, and sends its own VTE
+0x0e/0x0f values with the last byte 1 and the Android client's hand identity, numbered around vrlink's own. Test:
+a Steam Link VR session in hands mode with `tools/headset-dev/vrlink-fakehand.patch` first (a still fake hand on
+both sides), then the real hands; on the PC, a hand device per side in SteamVR and the skeleton in a game.
 
 ## Notes moved from the to-do list (2026-12-05)
 
