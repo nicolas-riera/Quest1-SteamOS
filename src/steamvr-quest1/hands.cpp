@@ -404,6 +404,35 @@ bool Read(int h, Frame *f)
 			MulV(Dv[0], d, Pv[b]);
 		}
 	}
+	// Each finger bone pointed at its next joint (2026-12-09). The rotations above are Meta's away from Meta's bind
+	// pose, put on Valve's bind pose; the two bind poses do not bend the fingers alike, so a flat hand came out half
+	// curled and the thumb and index tips did not meet, on the PC (Steam Link VR's hands, VRChat's gestures) and in
+	// any game reading the skeleton (the hand seen in the headset is Meta's mesh on the joints themselves: right).
+	// The positions are Meta's joints: the swing that takes the bone's direction in Valve's bind pose (its child's
+	// bind translation) onto the measured one is put first; the tip bone takes its parent's.
+	for (int fi = 0; fi < 5; fi++) {
+		int first = fi ? 1 + 5 * fi : 2, last = 5 + 5 * fi;
+		M3 S = Identity();
+		for (int b = first; b <= last; b++) {
+			if (b < last) {
+				int c = b + 1;
+				double want[3] = {Pv[c][0] - Pv[b][0], Pv[c][1] - Pv[b][1], Pv[c][2] - Pv[b][2]}, loc[3], have[3], ax[3];
+				for (int k = 0; k < 3; k++)
+					loc[k] = v.Lt[c][k];
+				MulV(Rv[b], loc, have);
+				Norm(want), Norm(have);
+				Cross(have, want, ax);
+				double s = sqrt(Dot(ax, ax)), co = Dot(have, want);
+				S = Identity();
+				if (s > 1e-9 && Dot(loc, loc) > 1e-12) {
+					for (int k = 0; k < 3; k++)
+						ax[k] /= s;
+					S = Axis(ax, atan2(s, co));
+				}
+			}
+			Rv[b] = Mul(S, Rv[b]);
+		}
+	}
 	// the wrist is the skeleton's origin
 	for (int k = 0; k < 3; k++)
 		Pv[B_ROOT][k] = Pv[B_WRIST][k] = 0;
