@@ -1310,6 +1310,37 @@ static void vte_decide(int h, uint64_t now)
 		hands_on[h] = false; // back to the controller's entry at once; the PC gets its properties next
 }
 
+// The hand devices' own identity, as Valve's Android client sends it for OpenXR's hand interaction profile (its
+// assets/config/controller_config.json, staticProps of /interaction_profiles/ext/hand_interaction_ext; read
+// 2026-12-09, docs/hand-tracking.md 21), at VTE_StaticProps_t's offsets (its PackVTEProps): 128-byte strings at
+// +0x04 tracking system, +0x84 serial, +0x104 manufacturer, +0x184 model, +0x204 render model, +0x284 resource root,
+// +0x304 input profile, the float at +0x384, +0x388 controller type, +0x408 device type; the byte at +0x488 is 1.
+static void vte_hand_identity(unsigned char *item, int h)
+{
+	static const struct
+	{
+		unsigned off;
+		const char *v[2];
+	} f[] = {
+	    {0x004, {"vrlink", "vrlink"}},
+	    {0x084, {"VRLINKQ_Hand_Left", "VRLINKQ_Hand_Right"}},
+	    {0x104, {"VRLink", "VRLink"}},
+	    {0x184, {"VRLink Hand Tracker (Left Hand)", "VRLink Hand Tracker (Right Hand)"}},
+	    {0x204, {"shuttlecock", "shuttlecock"}},
+	    {0x284, {"vrlink", "vrlink"}},
+	    {0x304,
+	     {"{vrlink}/input/svl_hand_interaction_augmented_input_profile.json",
+	      "{vrlink}/input/svl_hand_interaction_augmented_input_profile.json"}},
+	    {0x388, {"svl_hand_interaction_augmented", "svl_hand_interaction_augmented"}},
+	    {0x408, {"vrlink/VRLINKQ_HandTracker_Left", "vrlink/VRLINKQ_HandTracker_Right"}},
+	};
+	for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
+		memset(item + f[i].off, 0, 128);
+		memcpy(item + f[i].off, f[i].v[h], strlen(f[i].v[h]));
+	}
+	memset(item + 0x384, 0, 4); // flLaserMouseHmdAngleDegrees 0
+}
+
 // Appends a 03 0d message with our unacknowledged chunks to datagram d (with hands_lock); returns the new length.
 static size_t vte_add(unsigned char *d, size_t len, size_t cap, uint64_t now)
 {
@@ -1324,6 +1355,8 @@ static size_t vte_add(unsigned char *d, size_t len, size_t cap, uint64_t now)
 		unsigned char item[VTE_PROPS_LEN];
 		memcpy(item, v->item, sizeof(item));
 		item[VTE_PROPS_LEN - 1] = (unsigned char)v->inj_flag;
+		if (v->inj_flag == 1)
+			vte_hand_identity(item, h);
 		for (int c = 0; c < VTE_NCHUNK; c++) {
 			if (v->inj_acked & (1u << c))
 				continue;
