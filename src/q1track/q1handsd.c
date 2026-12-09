@@ -189,6 +189,56 @@ static void keep_scale(float s)
 		fprintf(stderr, "q1handsd: the Quest 1 engine's hand scale %.4f kept for the v72 engine\n", s);
 	}
 }
+/* The little cores' clock floor while the system tracks hands (2026-12-09). Meta's tracking runs on CPUs 0-3
+ * (device/holo-cpuset.sh), where the interactive governor aims at 80 % load on average and so kept them at 0.75-1.25
+ * GHz: the hands, computed in bursts per camera frame, came out late. Worn, hands in view, A/B 20 s each: the v72
+ * hands' samples were 75 ms old (median; p90 87) when q1handsd first saw them, 56 ms (p90 75) with the floor at 1.9
+ * GHz; the user: "a lot of visible latency". Never above the cluster's current cap (Steam's performance profiles,
+ * q1-steamos-manager), and put back when the hands mode ends or q1handsd stops. */
+#define LITTLE_CPUFREQ "/sys/devices/system/cpu/cpu0/cpufreq/"
+#define LITTLE_FLOOR_KHZ 1900800L
+
+static long read_khz(const char *path)
+{
+	char b[32];
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return -1;
+	long v = fgets(b, sizeof(b), f) ? strtol(b, NULL, 10) : -1;
+	fclose(f);
+	return v;
+}
+
+static void write_khz(const char *path, long v)
+{
+	FILE *f = fopen(path, "w");
+	if (f) {
+		fprintf(f, "%ld\n", v);
+		fclose(f);
+	}
+}
+
+static void little_floor(int on)
+{
+	static long saved = -1, set = 0;
+	if (on) {
+		long cap = read_khz(LITTLE_CPUFREQ "scaling_max_freq");
+		long want = cap > 0 && cap < LITTLE_FLOOR_KHZ ? cap : LITTLE_FLOOR_KHZ;
+		if (saved < 0)
+			saved = read_khz(LITTLE_CPUFREQ "scaling_min_freq");
+		if (saved < 0 || want == set)
+			return;
+		write_khz(LITTLE_CPUFREQ "scaling_min_freq", want);
+		fprintf(stderr, "q1handsd: hands tracked: the little cores' floor %ld MHz\n", want / 1000);
+		set = want;
+	} else if (set) {
+		write_khz(LITTLE_CPUFREQ "scaling_min_freq", saved);
+		fprintf(stderr, "q1handsd: the little cores' floor back to %ld MHz\n", saved / 1000);
+		set = 0;
+		saved = -1;
+	}
+}
+
 static int v72_engine(void)
 {
 	static int64_t checked;
@@ -639,6 +689,8 @@ static int do_serve(double hz)
 		}
 		get_head(t, &w);
 		get_hands(&w);
+		if (t == last_policy) /* once a second: the cap may have changed */
+			little_floor(w.hands_enabled != 0);
 		w.mode = w.hands_enabled ? Q1HANDS_MODE_HANDS : Q1HANDS_MODE_CONTROLLERS;
 		int use[2];
 		get_controllers(&w, t, use);
@@ -753,6 +805,7 @@ static int do_serve(double hz)
 	}
 	if (we_set && pref_hands == 1)
 		set_hands_pref(0);
+	little_floor(0);
 	unlink(Q1HANDS_SHM_PATH);
 	return 0;
 }
