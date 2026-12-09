@@ -546,13 +546,16 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				// hands still, the samples step 0.4-0.8 mm and 0.2-0.3 degrees, and moving the fingers turns the
 				// wrist 2-2.5 degrees per sample (Meta's engine): drawn between raw samples the hand shook at ~10 Hz,
 				// and SteamVR's prediction with each segment's velocity added 30-40 % to it (user: "the hands still
-				// shake, held still and when I move the fingers"). Replayed from that recording (a point 12 cm off the
-				// wrist, frame to frame): still 0.93 -> 0.26 mm, fingers moving 3.1 -> 1.9 mm; on fast moves
-				// (yesterday's recording) the drawn wrist trails the unfiltered one by 8 mm rms. One-euro, per
-				// sample: 1 Hz when still, the cutoff rising with the speed (40 per m/s, 3 per rad/s).
+				// shake, held still and when I move the fingers"). Filtered only while the hand holds still (user: "on
+				// when the hands don't move, off as soon as they move fast"): under 0.1 m/s and 1 rad/s (the speeds
+				// filtered as vectors, so that noise back and forth reads slow) the cutoff is 0.3 Hz, above it rises
+				// 60 per m/s and 6 per rad/s. Replayed from that recording (a point 12 cm off the wrist, frame to
+				// frame): still 0.93 -> 0.08 mm; fingers moving 3.1 -> 1.8 mm (there the wrist really drifts, 8-20
+				// degrees, steps one way: not noise); on the fast moves of the 2026-12-08 recording the drawn wrist
+				// trails the unfiltered one by 8 mm rms (p95 14-17 mm).
 				const double fdt = hd.nhist > 0 ? ts - hd.hist[hd.nhist - 1].t : 0;
-				const Vec pf = hd.histPos.Step(pw, fdt, 1.0, 40.0);
-				const Quat qf = hd.histRot.Step(qs, fdt, 1.0, 3.0);
+				const Vec pf = hd.histPos.Step(pw, fdt, 0.3, 60.0, 0.1);
+				const Quat qf = hd.histRot.Step(qs, fdt, 0.3, 6.0, 1.0, 60.0 * 0.12 * std::max(0.0, hd.histPos.Speed() - 0.1));
 				Hand::HandSample &ns = hd.hist[hd.nhist++];
 				ns.t = ts, ns.seen = now, ns.p = pf, ns.q = qf, ns.dfh = hd.handDfh;
 				memcpy(ns.bones, hf.bones, sizeof(ns.bones));

@@ -13,7 +13,8 @@ struct OneEuro
 		double tau = 1.0 / (2 * M_PI * cutoff);
 		return 1.0 / (1.0 + tau / dt);
 	}
-	Vec Step(const Vec &v, double dt, double minCutoff, double beta)
+	//! dead: a speed (per s) under which the cutoff stays at minCutoff (a hand held still, 2026-12-09)
+	Vec Step(const Vec &v, double dt, double minCutoff, double beta, double dead = 0)
 	{
 		if (!init || dt <= 0) {
 			init = true;
@@ -24,36 +25,40 @@ struct OneEuro
 		Vec d{(v.x - x.x) / dt, (v.y - x.y) / dt, (v.z - x.z) / dt};
 		double ad = Alpha(dt, 1.0);
 		dx = {dx.x + ad * (d.x - dx.x), dx.y + ad * (d.y - dx.y), dx.z + ad * (d.z - dx.z)};
-		double a = Alpha(dt, minCutoff + beta * sqrt(dx.x * dx.x + dx.y * dx.y + dx.z * dx.z));
+		double a = Alpha(dt, minCutoff + beta * std::max(0.0, Speed() - dead));
 		x = {x.x + a * (v.x - x.x), x.y + a * (v.y - x.y), x.z + a * (v.z - x.z)};
 		return x;
 	}
+	double Speed() const { return sqrt(dx.x * dx.x + dx.y * dx.y + dx.z * dx.z); }
 };
 
-//! The same for a rotation: the cutoff follows the filtered angular speed (rad/s).
+//! The same for a rotation. The angular velocity is filtered as a vector, so that a turn back and forth (the engine's
+//! noise) reads slow and a turn one way reads fast; `extra` raises the cutoff from outside (the hand moving).
 struct OneEuroRot
 {
 	bool init = false;
 	Quat q;
-	double w = 0;
-	Quat Step(Quat v, double dt, double minCutoff, double beta)
+	Vec w;
+	Quat Step(Quat v, double dt, double minCutoff, double beta, double dead, double extra)
 	{
 		if (!init || dt <= 0) {
 			init = true;
 			q = v;
-			w = 0;
+			w = {0, 0, 0};
 			return q;
 		}
 		if (q.w * v.w + q.x * v.x + q.y * v.y + q.z * v.z < 0)
 			v = {-v.w, -v.x, -v.y, -v.z};
-		const Quat d = Mul(v, Conj(q));
-		const double ang = 2 * atan2(sqrt(d.x * d.x + d.y * d.y + d.z * d.z), fabs(d.w));
-		w += OneEuro::Alpha(dt, 1.0) * (ang / dt - w);
-		q = NLerp(q, v, OneEuro::Alpha(dt, minCutoff + beta * w));
+		const Quat d = Mul(v, Conj(q)); // d.w >= 0
+		const double sn = sqrt(d.x * d.x + d.y * d.y + d.z * d.z), ang = 2 * atan2(sn, d.w);
+		const Vec r = sn > 1e-9 ? Vec{d.x / sn * ang / dt, d.y / sn * ang / dt, d.z / sn * ang / dt} : Vec{0, 0, 0};
+		const double ad = OneEuro::Alpha(dt, 1.0);
+		w = {w.x + ad * (r.x - w.x), w.y + ad * (r.y - w.y), w.z + ad * (r.z - w.z)};
+		const double speed = sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
+		q = NLerp(q, v, OneEuro::Alpha(dt, minCutoff + beta * std::max(0.0, speed - dead) + extra));
 		return q;
 	}
 };
-
 enum { PK_NONE, PK_SYSTEM, PK_TRIGGER };
 
 struct Hand
