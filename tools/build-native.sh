@@ -58,6 +58,12 @@ grep -q '^DisableSandbox' /etc/pacman.conf || sed -i 's/^\[options\]/[options]\n
 pacman -Sy --needed --noconfirm --disable-download-timeout $(sed 's/#.*//' "$R/tools/native-deps.txt")
 rm -rf "$D"; mkdir -p "$D" "$S"
 export PKG_CONFIG_PATH=$D/opt/hybris/lib/pkgconfig
+# The builds below need libhybris at its final path, /opt/hybris, so this one replaces the root's for the build. On a
+# headset that runs SteamOS that is the live one: it is put back at the end, whatever happens (2026-12-09: a build on
+# the development headset left this one, without libbionictls.so, and Monado crashed at each start until the archive's
+# /opt/hybris was put in place).
+if [ -e /opt/hybris ] && [ ! -e $W/hybris-live ]; then mv /opt/hybris $W/hybris-live; fi
+trap '[ -e $W/hybris-live ] && { rm -rf /opt/hybris; mv $W/hybris-live /opt/hybris; }' EXIT
 
 step libhybris
 fetch $AHEADERS $AHEADERS_COMMIT $S/android-headers

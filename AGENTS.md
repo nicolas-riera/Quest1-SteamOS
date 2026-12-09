@@ -148,7 +148,10 @@ this is the command sequence.
    ovrstub...): `tools/build-native.sh <repo> out/native-arm64.tar.zst`, as root inside a Holo aarch64 root with
    network. Run it on a headset that already runs SteamOS (fastest), or in WSL 2 in a chroot of Holo's
    `system.rootfs.zst` through qemu-user binfmt (slow). The installer otherwise takes these three files from the
-   `prebuilt` branch.
+   `prebuilt` branch. On a headset, stop Steam and SteamVR first (memory), keep `W=` on `/userdata` (the root has
+   ~3 GB free), and know that it touches the live system: it swaps its own libhybris into `/opt/hybris` for the
+   build (put back at the end since 2026-12-09; before, it stayed and Monado crashed at every start), installs
+   libvncserver into `/usr/local` and pacman build dependencies.
 3. **Download and check everything else** into a work folder (any OS with Python 3):
    ```sh
    python3 installer/prepare.py --workdir W --prebuilt out
