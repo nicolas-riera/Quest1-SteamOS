@@ -643,6 +643,55 @@ Quest 1 engine's settled estimate (`/var/lib/q1track/hand-scale`, written when t
 the v72 hands use it x1.07: the kept 0.974 as it is was "too small" with the v72 skeleton, 1.04 right. Without a kept
 one, the v72 estimate x0.86.
 
+## 20. 2026-12-09: the shaking, the latency
+
+Worn after section 19: the fingers "fluid", the size right, but "the hands still shake, held still and when I move
+the fingers", then "a lot of visible latency". A 32 s worn recording of q1handsd's samples (hands still, fingers
+moving, still) and replays of the driver's drawing (scratch scripts, not kept):
+
+- **Still hands.** The samples step 0.4-0.8 mm and 0.2-0.3 deg; drawn between raw samples (~22 a second) that is a
+  ~10 Hz shake of a point 12 cm off the wrist of 0.93 mm frame to frame, 30-40 % of it from SteamVR's prediction with
+  each segment's velocity. The driver now holds a still wrist (`HandStill`, controllers_xr.cpp; the user's rule: "on
+  when the hands don't move, off as soon as they move"): one speed for the hand (position, and rotation 12 cm off the
+  wrist), from the raw samples smoothed at 8 Hz or from how far the new sample is from the held pose; under 0.08 m/s
+  it follows at 0.5 Hz, above it 100 Hz more per m/s. Replayed: 0.17-0.22 mm still; at the start of a move at most
+  2.3 mm (median) behind the raw path. A first one-euro with its speed smoothed at 1 Hz was 20 mm behind at the start
+  of moves ("the release is too slow").
+- **Fingers moving.** The engine moves the wrist 8-20 deg over the phase, in steps one way (not noise, no correlation
+  with the curl): a filter cannot tell it from a move without lag; 3.0 -> 2.4 mm.
+- **Latency.** The v72 samples were 60-100 ms old when first seen (the Quest 1 engine's 40-55), so the hand was drawn
+  105-117 ms behind. Meta's tracking runs on the little cores (holo-cpuset.sh), which the interactive governor kept at
+  0.75-1.25 GHz (it aims at 80 % load on average; the hands are computed in bursts per camera frame). A/B worn, 20 s
+  each: 75 ms (median; p90 87) -> 56 ms (p90 75) with the cluster's floor at 1.9 GHz. q1handsd sets that floor while
+  the hands mode is on (never above the cluster's current cap) and puts it back after. User: "the hand tracking is
+  better, yes". Pushing the drawn hand ahead with its velocity was replayed: no gain on fast moves, more jerk.
+
+## 21. 2026-12-09: Steam Link VR's hands, read in Valve's Android client
+
+The PC's SteamVR ships the Android client (`drivers/vrlink/resources/android-steamlinkvr-release.apk`); its VR part,
+`lib/arm64-v8a/libvrlink_scene.so`, has its symbols. Read there (nothing taken into the repository):
+
+- **The message.** `QSVLClientXR::HandleHandTracking` fills an `SVLHandTrackingPacket_t` of two 0x13b-byte messages
+  (one per hand) through `QSVLXRInput::GetHandTracking`, and hands each one whose byte +0x100 of its data has bit 1
+  (valid) to `SVLDataLink::SubmitMessage(msg, false, false)`. The 8-byte header is `03 17 00 00 33 01 00 00`: type
+  03 17, number 0, length 0x133. `SVLDataLinkUDP::XMITData` copies a message as it is into the datagram being filled
+  (the number stays 0: hands are not numbered, not acknowledged) and sends the datagram when it is full or when asked.
+  So the shim can append this message to one of vrlink's own datagrams and fix the datagram's check
+  (src/v4l2shim/quest1_vrlink.c, `dgram_recheck`), without calling into vrlink. The data is section 16's format;
+  `SVLCompressSkeleton` packs OpenVR's 31 bones (`ConvertJointsToSkeleton` makes them from OpenXR's 26 joints).
+- **The hand devices.** `assets/config/controller_config.json`, `staticProps` of
+  `/interaction_profiles/ext/hand_interaction_ext`: `sTrackingSystem` vrlink, `sSerialNumber` VRLINKQ_Hand_Left /
+  _Right, `sManufacturerName` VRLink, `sModelNumber` "VRLink Hand Tracker (Left Hand)" / "(Right Hand)",
+  `sRenderModelName` shuttlecock, `sResourceRoot` vrlink, `sInputProfilePath`
+  `{vrlink}/input/svl_hand_interaction_augmented_input_profile.json`, `flLaserMouseHmdAngleDegrees` 0,
+  `sControllerType` svl_hand_interaction_augmented, `sDeviceType` vrlink/VRLINKQ_HandTracker_Left / _Right,
+  `ubDriverType` 1 (the byte after VTE_StaticProps_t's 0x488, section 16; 0 for controllers). The client sends the
+  props of the active interaction profile (`QSVLXRInput::GetStaticProps`), so the PC's device becomes a hand when the
+  hands are in use and a controller again with the controllers.
+- **Open:** how our Linux vrlink (stripped) sends the static props (VTE 0x0e/0x0f) and their size, so that the shim
+  gives the hand ones in hands mode; the 03 01 input entries' `kind` byte (1 for a hand, section 16); the 31 bones
+  from driver_quest1 to the shim (they are what the driver gives SteamVR's skeleton, `UpdateSkeleton`).
+
 ## Notes moved from the to-do list (2026-12-05)
 
 The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
