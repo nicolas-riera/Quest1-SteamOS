@@ -49,13 +49,14 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Controllers | Touch controllers: 6DoF, buttons, sticks, vibration |
 | Hand tracking | Hands, pinch to click, laser ([hand-tracking](docs/hand-tracking.md)) |
 | IPD | The physical slider |
-| Audio | Speakers, microphone, volume buttons ([audio](docs/audio.md)) |
+| Audio | Speakers, microphone with echo cancellation and the fan's noise filtered out, volume buttons ([audio](docs/audio.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
 | Power | Sleep, shutdown, restart, battery, power LED |
 | Quick menu | Performance tab and an Oculus Quest tab ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Heat | CPU scaling and fan curve |
+| Memory | Steam, SteamVR and a stream in 4 GB: idle GPU upload memory given back to the system, zram, a guard that ends the biggest app (or reloads Steam's UI) before the headset can freeze ([performance](docs/performance.md)) |
 | Wi-Fi | Yes |
 | Bluetooth | Works; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
 | Desktop mode | KDE Plasma in VR, apps in their own windows, USB drives ([desktop](docs/desktop.md)) |
@@ -84,7 +85,7 @@ the headset they are used from its own partitions, mounted read-only.
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, the ION pool cap, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
+| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the ION pool cap, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
 | `initrd/` | The initramfs: `init` (it also starts the boot logo), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | The PC installer: sources, download step, build and flash plan |
@@ -106,7 +107,8 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1perfhud/` | Steam's performance overlay as a head-locked SteamVR overlay |
 | `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
 | `src/ksysgpu/` | The Adreno 540 in KDE's System Monitor |
-| `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app before the system freezes; Steam's UI gives freed heap back |
+| `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app (Steam's UI renderer as the last resort) before the system freezes; Steam's UI gives freed heap back |
+| `src/q1denoise/` | The fan's noise filtered out of the microphone (a LADSPA plugin for PipeWire) |
 | `src/q1led/`, `src/q1black/` | The power LED and its effects; a black frame on the panels while Monado is stopped |
 | `src/frameid/`, `src/gamescopeid/`, `src/bionictls/` | Shims: the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
 | `src/mdptest/`, `src/vdectest/`, `src/lsetest/` | Tests of the display path, the video decoder and the kernel's LSE emulation |
