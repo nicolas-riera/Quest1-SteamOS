@@ -416,3 +416,11 @@ again a second later at the earliest; a failed gralloc buffer or query likewise 
 final). Checked with a test build whose first setup failed: the stream simulator played with the views of its frames
 falling back, and its next run set the copy up (`... copied as RGBA ...: -2`, then `: 0`), vrcompositor untouched;
 then the normal build: set up at the first try, 71.5-71.8 fps.
+
+Another one: `vkImportSemaphoreFdKHR` on an emulated timeline semaphore unmapped the semaphore's old counter at once,
+while a wait in flight (`vkWaitSemaphores`, a submission's thread) still read it through the pointer it had taken.
+`test_semimport.c` (a wait on B, 2 ms at a time, while B gets A's counter imported) reproduced it: the installed layer
+died with SIGSEGV within the run, the fixed one passed 1000 imports (2118 waits). The old counters now live on until
+the semaphore's last reference goes, which the waits hold; the pointer is `_Atomic`, and a failed `calloc` in
+`vkCreateSemaphore` is checked. Installed with the NV12 fix above: the stream simulator at 71.6-71.9 fps, then Steam
+restarted (vrcompositor kept running).

@@ -9,12 +9,19 @@ struct shared_counter
 	_Atomic uint32_t seq; // futex word, bumped on every signal
 };
 
+struct old_counter
+{
+	struct shared_counter *sh;
+	struct old_counter *next;
+};
+
 struct tsem
 {
 	VkSemaphore handle; // a real binary semaphore, never used by the GPU: just a unique handle
-	struct shared_counter *sh;
+	struct shared_counter *_Atomic sh;
 	int fd; // memfd backing sh (exported as the "OPAQUE_FD")
 	_Atomic int refs;
+	struct old_counter *old; // counters replaced by an import, unmapped with the tsem (see ImportSemaphoreFdKHR)
 	struct tsem *next;
 };
 
@@ -36,8 +43,14 @@ static struct tsem *tsem_get(VkSemaphore s)
 static void tsem_put(struct tsem *t)
 {
 	if (atomic_fetch_sub(&t->refs, 1) == 1) {
-		munmap(t->sh, sizeof(*t->sh));
+		munmap(t->sh, sizeof(struct shared_counter));
 		close(t->fd);
+		while (t->old) {
+			struct old_counter *o = t->old;
+			t->old = o->next;
+			munmap(o->sh, sizeof(struct shared_counter));
+			free(o);
+		}
 		free(t);
 	}
 }
@@ -121,18 +134,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateSemaphore(VkDevice device, const VkS
 		return r;
 
 	struct tsem *t = calloc(1, sizeof(*t));
-	t->handle = *out;
-	t->refs = 1;
-	t->fd = memfd_create("quest1-timeline", MFD_CLOEXEC);
-	if (t->fd < 0 || ftruncate(t->fd, 4096) != 0 || !counter_map(t->fd, &t->sh)) {
+	struct shared_counter *sh = NULL;
+	if (!t || (t->fd = memfd_create("quest1-timeline", MFD_CLOEXEC)) < 0 || ftruncate(t->fd, 4096) != 0 ||
+	    !counter_map(t->fd, &sh)) {
 		LOG("cannot create a shared counter: %s\n", strerror(errno));
-		if (t->fd >= 0)
+		if (t && t->fd >= 0)
 			close(t->fd);
 		free(t);
 		d->DestroySemaphore(device, *out, alloc);
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	}
-	atomic_store(&t->sh->value, type->initialValue);
+	t->handle = *out;
+	t->refs = 1;
+	t->sh = sh;
+	atomic_store(&sh->value, type->initialValue);
 	pthread_mutex_lock(&g_sem_lock);
 	t->next = g_sems;
 	g_sems = t;
@@ -247,20 +262,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL ImportSemaphoreFdKHR(VkDevice device, cons
 		return VK_ERROR_INVALID_EXTERNAL_HANDLE;
 	}
 	struct shared_counter *sh;
-	if (!counter_map(info->fd, &sh)) {
+	struct old_counter *o = malloc(sizeof(*o));
+	if (!o || !counter_map(info->fd, &sh)) {
+		free(o);
 		tsem_put(t);
 		return VK_ERROR_INVALID_EXTERNAL_HANDLE;
 	}
-	// The semaphore now shares the exporter's counter. Submissions in flight keep the old
-	// mapping alive through their own references only for the tsem, so swap under the lock.
+	// The semaphore now shares the exporter's counter. A wait in flight (a submission's thread, WaitSemaphores) still
+	// reads the old one through the pointer it took, possibly for long: the old mapping lives on until the tsem's last
+	// reference goes (tsem_put), which those waits hold. Unmapping it here could fault them (2026-12-12 review).
 	pthread_mutex_lock(&g_sem_lock);
-	struct shared_counter *old = t->sh;
+	o->sh = t->sh;
+	o->next = t->old;
+	t->old = o;
 	int old_fd = t->fd;
 	t->sh = sh;
 	t->fd = info->fd; // ownership transfers to the implementation on success
 	pthread_mutex_unlock(&g_sem_lock);
-	munmap(old, sizeof(*old));
-	close(old_fd);
+	close(old_fd); // (the mapping does not need it)
 	tsem_put(t);
 	return VK_SUCCESS;
 }
