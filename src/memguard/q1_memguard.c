@@ -18,9 +18,10 @@
 // headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
 // SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
 //
-// While memory is short (under THRASH_MB, or under twice that with storage faults at THRASH_FAULTS / 2 a second),
-// one line every PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore. A
-// Steam restart alone gives 500-700 faults/s with 1.5 GB available: not worth a line.
+// While memory is short (under 3/4 of THRASH_MB, or under twice that with storage faults at THRASH_FAULTS / 2 a
+// second), one line every PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in
+// pstore. A Steam restart alone gives 500-700 faults/s with 1.5 GB available, and since vm.extra_free_kbytes (which
+// MemAvailable subtracts, ~96 MB) an everyday stream with the dashboard dips to 156-161 MB: neither is worth a line.
 // THRASH_FAULTS (2026-12-12): before the freeze of that day (old kernel) the same scenario peaked at 2288 major faults
 // a second (zram's included) with 186 MB available; with the lazy ring trim, three stress cycles (Steam restart,
 // stream, dashboard animated and clicked) never went past 996/s and never under 259 MB; five rounds of Chromium on
@@ -258,7 +259,7 @@ int main(void)
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && t - low_since >= LOW_S;
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
-		if ((avail_mb < THRASH_MB || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
+		if ((avail_mb < THRASH_MB * 3 / 4 || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {
 			say("pressure: %ld MB available, swap %ld MB used, %.0f storage faults/s (%d s average)\n", avail_mb,
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);

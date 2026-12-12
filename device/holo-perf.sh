@@ -58,6 +58,13 @@ cat > /etc/sysctl.d/90-quest1-vm.conf <<'EOF'
 vm.swappiness=100
 vm.page-cluster=0
 vm.min_free_kbytes=49152
+# 2026-12-12: kswapd starts ~96 MB earlier and keeps ~160 MB free. With Chromium's five YouTube tabs, a stream and
+# Steam's dashboard, free memory sat at the low watermark (63-90 MB) for minutes, then a burst of GPU allocations (not
+# swappable) sent everything, SteamVR's real-time threads included, into direct reclaim within 2 s: the moment the
+# headset froze (the freeze itself was the loop device's worker reclaiming into holo.img's own journal, fixed in the
+# kernel: kernel/loop-worker-noio.patch). Reclaim done ahead by kswapd keeps real-time threads out of it. MemAvailable
+# reads ~96 MB lower for it (the watermarks are subtracted), which q1-memguard's thresholds were checked against.
+vm.extra_free_kbytes=98304
 # Android's values on this headset (init rc): write dirty pages back early and in small amounts, so that a burst of
 # writes (Steam's caches, the journal) never queues hundreds of MB in front of the page reads everything waits for
 vm.dirty_background_ratio=5
@@ -148,6 +155,13 @@ for u in quest1-steamvr:700M quest1-frame-dashboard:400M monado:150M android-tra
 	mkdir -p /etc/systemd/system/${u%%:*}.service.d
 	printf '[Service]\nMemoryLow=%s\n' "${u#*:}" >/etc/systemd/system/${u%%:*}.service.d/quest1-memory.conf
 done
+
+# The apps (Flatpak apps such as Chromium, in the user's app.slice) share a budget: over MemoryHigh their own pages
+# are reclaimed first (to zram), over MemoryMax the kernel ends one of their processes (Chromium's renderers have the
+# highest oom_score_adj: a tab), so one app can't take the memory the headset itself runs on (2026-12-12). A YouTube
+# video in Chromium charges ~520 MB.
+mkdir -p /etc/systemd/user/app.slice.d
+printf '[Slice]\nMemoryHigh=768M\nMemoryMax=1G\n' >/etc/systemd/user/app.slice.d/50-quest1-memory.conf
 
 mkdir -p /etc/systemd/system/sshd.service.d
 cat > /etc/systemd/system/sshd.service.d/quest1-priority.conf <<'EOF'
