@@ -79,8 +79,7 @@ void XrBackend::DisplayThread()
 					continue; // the pose was published at its QD_POSE
 				// the pose of the next frame, published before vrcompositor resumes (it waits for this)
 				lastPresent = MonotonicSeconds();
-				if (onPresent)
-					onPresent(m.frame);
+				CallOnPresent(m.frame);
 				qd_msg ack{};
 				ack.type = QD_POSED;
 				ack.frame = m.frame;
@@ -90,8 +89,7 @@ void XrBackend::DisplayThread()
 				// frame m.frame is submitted (still rendering): publish the next frame's pose now
 				lock.unlock();
 				lastPresent = MonotonicSeconds();
-				if (onPresent)
-					onPresent(m.frame);
+				CallOnPresent(m.frame);
 				qd_msg ack{};
 				ack.type = QD_POSED;
 				ack.frame = m.frame;
@@ -285,8 +283,19 @@ void XrBackend::FrameThread()
 		}
 
 		XrFrameState fs{XR_TYPE_FRAME_STATE};
-		if (XR_FAILED(pxrWaitFrame(session, nullptr, &fs)))
-			break;
+		XrResult wr = pxrWaitFrame(session, nullptr, &fs);
+		if (XR_FAILED(wr)) {
+			// Only a lost instance or session ends the thread; otherwise (the session's state changing between the
+			// event poll and this call) the events are polled again (2026-12-12 review: any failure ended the thread
+			// for good, the frames stopped until SteamVR restarted).
+			if (wr == XR_ERROR_INSTANCE_LOST || wr == XR_ERROR_SESSION_LOST)
+				break;
+			static int waitFrameFails;
+			if (waitFrameFails++ < 5)
+				Log("quest1: xrWaitFrame failed: %d\n", (int)wr);
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			continue;
+		}
 		double wake = MonotonicSeconds();
 		{
 			std::lock_guard<std::mutex> lock(frameMutex);
@@ -337,51 +346,69 @@ void XrBackend::FrameThread()
 		} else if (handle) {
 			bb = Import(handle);
 		}
+		bool skipLayer = false;
 		if (bb && fs.shouldRender && EnsureSwapchains()) {
-			uint32_t idx[2];
+			// Each result checked, and the wait in 100 ms steps with `running` checked (2026-12-12 review: an
+			// unchecked failed acquire left the index uninitialised for BlitHalves; an infinite wait on an image
+			// Monado never released kept Shutdown's join waiting for ever)
+			uint32_t idx[2] = {0, 0};
+			bool got[2] = {false, false}, ok = true;
 			XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-			wi.timeout = XR_INFINITE_DURATION;
+			wi.timeout = 100000000; // ns
 			for (int eye = 0; eye < 2; eye++) {
-				pxrAcquireSwapchainImage(swapchain[eye], nullptr, &idx[eye]);
-				pxrWaitSwapchainImage(swapchain[eye], &wi);
+				got[eye] = XR_SUCCEEDED(pxrAcquireSwapchainImage(swapchain[eye], nullptr, &idx[eye]));
+				XrResult r = got[eye] ? XR_TIMEOUT_EXPIRED : XR_ERROR_RUNTIME_FAILURE;
+				while (got[eye] && r == XR_TIMEOUT_EXPIRED && running)
+					r = pxrWaitSwapchainImage(swapchain[eye], &wi);
+				ok = ok && r == XR_SUCCESS;
 			}
-			BlitHalves(*bb, srcW, srcH, srcLayout, idx);
-			if (snapped)
-				WriteSnapshot((VkFormat)displayDesc.format);
-			if (probed) {
-				// brightest row of each probed column
-				uint32_t bestRow[4] = {};
-				for (int i = 0; i < 4; i++) {
-					uint32_t best = 0;
-					for (uint32_t y = 0; y < probeWidth; y++) {
-						const uint8_t *px = probeMap + ((size_t)i * probeWidth + y) * 4;
-						uint32_t v = px[0] + px[1] + px[2];
-						if (v > best)
-							best = v, bestRow[i] = y;
+			if (!ok) {
+				for (int eye = 0; eye < 2; eye++)
+					if (got[eye])
+						pxrReleaseSwapchainImage(swapchain[eye], nullptr);
+				static int acquireFails;
+				if (acquireFails++ < 5)
+					Log("quest1: a swapchain image could not be acquired: frame skipped\n");
+				skipLayer = true; // an image released unwritten: no layer this frame
+			} else {
+				BlitHalves(*bb, srcW, srcH, srcLayout, idx);
+				if (snapped)
+					WriteSnapshot((VkFormat)displayDesc.format);
+				if (probed) {
+					// brightest row of each probed column
+					uint32_t bestRow[4] = {};
+					for (int i = 0; i < 4; i++) {
+						uint32_t best = 0;
+						for (uint32_t y = 0; y < probeWidth; y++) {
+							const uint8_t *px = probeMap + ((size_t)i * probeWidth + y) * 4;
+							uint32_t v = px[0] + px[1] + px[2];
+							if (v > best)
+								best = v, bestRow[i] = y;
+						}
 					}
+					Log("quest1: probe frame %llu pitch %+.0f: rows L %u %u R %u %u\n", (unsigned long long)displayFrame,
+					    PoseTagPitch(displayFrame) * 57.2958f, bestRow[0], bestRow[1], bestRow[2], bestRow[3]);
 				}
-				Log("quest1: probe frame %llu pitch %+.0f: rows L %u %u R %u %u\n", (unsigned long long)displayFrame,
-				    PoseTagPitch(displayFrame) * 57.2958f, bestRow[0], bestRow[1], bestRow[2], bestRow[3]);
-			}
-			for (int eye = 0; eye < 2; eye++)
-				pxrReleaseSwapchainImage(swapchain[eye], nullptr);
+				for (int eye = 0; eye < 2; eye++)
+					pxrReleaseSwapchainImage(swapchain[eye], nullptr);
 
-			// the pose SteamVR rendered this frame with (published when the previous one was
-			// presented); otherwise (virtual display, first frame) this frame's own
-			XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
-			if (displayIndex < 0 || submitMode == 1 || !PoseForFrame(displayFrame, &head.pose)) {
-				pxrLocateSpace(view, local, fs.predictedDisplayTime, &head);
-				if (displayIndex >= 0 && submitMode != 1 && poseMisses++ < 3 && totalMissLogs++ < 6)
-					Log("quest1: no recorded pose for display frame %llu\n", (unsigned long long)displayFrame);
+				// the pose SteamVR rendered this frame with (published when the previous one was
+				// presented); otherwise (virtual display, first frame) this frame's own
+				XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+				if (displayIndex < 0 || submitMode == 1 || !PoseForFrame(displayFrame, &head.pose)) {
+					pxrLocateSpace(view, local, fs.predictedDisplayTime, &head);
+					if (displayIndex >= 0 && submitMode != 1 && poseMisses++ < 3 && totalMissLogs++ < 6)
+						Log("quest1: no recorded pose for display frame %llu\n", (unsigned long long)displayFrame);
+				}
+				for (int eye = 0; eye < 2; eye++) {
+					pv[eye].pose = EyeFromHead(head.pose, eye == 0 ? -ipd / 2 : ipd / 2);
+					pv[eye].fov = fov[eye];
+					pv[eye].subImage.swapchain = swapchain[eye];
+					pv[eye].subImage.imageRect = {{0, 0}, {(int32_t)eyeWidth, (int32_t)eyeHeight}};
+				}
+				haveLayer = true;
+				shown++;
 			}
-			for (int eye = 0; eye < 2; eye++) {
-				pv[eye].pose = EyeFromHead(head.pose, eye == 0 ? -ipd / 2 : ipd / 2);
-				pv[eye].fov = fov[eye];
-				pv[eye].subImage.swapchain = swapchain[eye];
-				pv[eye].subImage.imageRect = {{0, 0}, {(int32_t)eyeWidth, (int32_t)eyeHeight}};
-			}
-			haveLayer = true;
-			shown++;
 		}
 		ReleaseDisplayImage(displayIndex); // the blit waited for its fence
 		{
@@ -395,7 +422,7 @@ void XrBackend::FrameThread()
 		XrFrameEndInfo fei{XR_TYPE_FRAME_END_INFO};
 		fei.displayTime = fs.predictedDisplayTime;
 		fei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-		fei.layerCount = haveLayer && fs.shouldRender ? 1 : 0;
+		fei.layerCount = haveLayer && fs.shouldRender && !skipLayer ? 1 : 0;
 		fei.layers = layers;
 		pxrEndFrame(session, &fei);
 

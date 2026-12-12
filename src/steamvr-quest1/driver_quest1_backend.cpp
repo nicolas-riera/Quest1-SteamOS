@@ -574,12 +574,15 @@ bool XrBackend::BlitHalves(const Backbuffer &bb, uint32_t srcWidth, uint32_t src
 	si.commandBufferCount = 1;
 	si.pCommandBuffers = &cmd;
 	VK_CHECK(pvkQueueSubmit(queue, 1, &si, fence));
-	// the Adreno blob returns VK_TIMEOUT at once for UINT64_MAX (overflow): wait in finite steps
+	// the Adreno blob returns VK_TIMEOUT at once for UINT64_MAX (overflow): wait in finite steps, while the driver runs
+	// (2026-12-12 review: a GPU that never finished kept Shutdown's join of this thread waiting for ever)
 	VkResult r;
-	while ((r = pvkWaitForFences(device, 1, &fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT)
+	while ((r = pvkWaitForFences(device, 1, &fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT && running)
 		;
+	if (r != VK_SUCCESS)
+		return false; // (the fence stays as it is: still in flight)
 	pvkResetFences(device, 1, &fence);
-	return r == VK_SUCCESS;
+	return true;
 }
 
 bool XrBackend::CreateHostBuffer(VkDeviceSize size, VkBuffer *buf, VkDeviceMemory *mem, uint8_t **map)

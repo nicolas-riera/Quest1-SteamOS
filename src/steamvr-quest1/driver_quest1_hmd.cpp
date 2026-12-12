@@ -122,7 +122,7 @@ public:
 				Publish(p);
 			}
 		});
-		xr.onPresent = [this](uint64_t presentedFrame) { PublishFramePose(presentedFrame + 1); };
+		xr.SetOnPresent([this](uint64_t presentedFrame) { PublishFramePose(presentedFrame + 1); });
 		return VRInitError_None;
 	}
 
@@ -260,7 +260,7 @@ public:
 	{
 		Quest1BatteryAttach(Quest1Battery_Head, k_ulInvalidPropertyContainer);
 		Quest1CameraDetach();
-		xr.onPresent = nullptr;
+		xr.SetOnPresent(nullptr);
 		poseThreadRunning = false;
 		if (poseThread.joinable())
 			poseThread.join();
