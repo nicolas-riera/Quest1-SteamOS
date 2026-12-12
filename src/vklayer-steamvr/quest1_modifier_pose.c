@@ -405,7 +405,7 @@ static void qsp_image_forget(VkImage image)
 		close(own);
 }
 
-//! The memory of an NV12 import was freed (dma-buf fd `fd`, quest1_modifier_export.c qnv_free_memory): the images'
+//! The memory of an NV12 import was freed (dma-buf fd `fd`, quest1_modifier_export.c qnv_free_release): the images'
 //! own fds of that buffer go too, so that nothing here keeps vrlink's buffer alive (2026-12-01); what was learnt stays.
 static void qsp_release_file(int fd)
 {

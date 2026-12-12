@@ -457,6 +457,8 @@ static VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice device, VkDeviceMemory m, 
 	u32_map(m, NULL, 0);
 	qsp_free_memory(m); // (quest1_modifier.c)
 	qmc_free_memory(m); // (quest1_compose.c)
+	struct qnv_freed f;
+	qnv_free_take(m, &f); // NV12 imports and exports (quest1_modifier_export.c)
 	device_of(device)->FreeMemory(device, m, alloc);
-	qnv_free_memory(m); // exported NV12 memory: our gralloc buffer
+	qnv_free_release(&f);
 }

@@ -424,3 +424,10 @@ died with SIGSEGV within the run, the fixed one passed 1000 imports (2118 waits)
 the semaphore's last reference goes, which the waits hold; the pointer is `_Atomic`, and a failed `calloc` in
 `vkCreateSemaphore` is checked. Installed with the NV12 fix above: the stream simulator at 71.6-71.9 fps, then Steam
 restarted (vrcompositor kept running).
+
+And a third: the NV12 entry of a freed memory (`qnv_free_memory`) was looked up after the driver's `vkFreeMemory`, so
+a new import or export on another thread that got the same handle in between lost its entry (its fds closed, its
+gralloc buffer back in the pool while in use). The entry is now taken out before the driver's call
+(`qnv_free_take`) and what it held let go after it (`qnv_free_release`). Checked with the stream simulator, three
+runs in a row on one vrcompositor: same fds, dma-bufs and GPU memory as the previous build (358, 411, 486, 504 fds;
+the growth over the first runs is vrcompositor's, as before), 71.7-71.8 fps, then Steam restarted.

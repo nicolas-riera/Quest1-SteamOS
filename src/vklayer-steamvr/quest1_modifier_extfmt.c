@@ -223,7 +223,7 @@ static AHardwareBuffer *qnv_model(unsigned w, unsigned h, uint64_t usage, qdb_de
 // never closes the fds it receives with vrlink's frame buffers, also after it freed their memory when vrlink went
 // away, so every stream session left vrlink's 16 frame buffers alive in it: 96 MB more of ION after each session,
 // until SteamVR restarted (2026-12-01: 32 buffers of 6 MB orphaned after two sessions, each held only by two fds of
-// vrcompositor's that were there before the import). See qnv_free_memory (quest1_modifier_export.c).
+// vrcompositor's that were there before the import). See qnv_free_take and qnv_free_release (quest1_modifier_export.c).
 #define QNV_FOREIGN 16
 static struct
 {

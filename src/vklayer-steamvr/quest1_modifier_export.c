@@ -243,56 +243,71 @@ static void qnv_release_foreign(int own, const int *foreign, int n)
 		LOG("stream: frame buffer freed: %d of the %d fds vrcompositor kept of it now point at /dev/null\n", done, n);
 }
 
-//! After vkFreeMemory: our gralloc buffer of exported memory goes too.
-static void qnv_free_memory(VkDeviceMemory m)
+//! What a freed memory leaves for qnv_free_release: an NV12 import's fds, or our gralloc buffer of an export.
+struct qnv_freed
 {
+	int fd, nforeign, foreign[QNV_FOREIGN];
+	AHardwareBuffer *b;
+	unsigned w, h;
+};
+
+//! Before the driver's vkFreeMemory: the memory's entry taken out of the tables. After it the driver may hand the same
+//! handle to a new import or export on another thread, whose entry this would have taken out instead (2026-12-12
+//! review: it ran after the driver's call). What the entry held is let go by qnv_free_release, after that call.
+static void qnv_free_take(VkDeviceMemory m, struct qnv_freed *f)
+{
+	*f = (struct qnv_freed){.fd = -1};
 	if (m && atomic_load(&qnv_nimp)) {
-		int fd = -1, nforeign = 0, foreign[QNV_FOREIGN];
 		pthread_mutex_lock(&qdb_lock);
-		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && fd < 0; k++)
+		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && f->fd < 0; k++)
 			if (qnv_imp[k].mem == m) {
-				fd = qnv_imp[k].fd;
-				nforeign = qnv_imp[k].nforeign;
-				memcpy(foreign, qnv_imp[k].foreign, sizeof(foreign));
+				f->fd = qnv_imp[k].fd;
+				f->nforeign = qnv_imp[k].nforeign;
+				memcpy(f->foreign, qnv_imp[k].foreign, sizeof(f->foreign));
 				qnv_imp[k].mem = VK_NULL_HANDLE;
 				atomic_fetch_sub(&qnv_nimp, 1);
 			}
 		// another import of the same buffer still alive: the fds stay as they are, and go with that one
-		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && fd >= 0 && nforeign; k++)
-			if (qnv_imp[k].mem && qnv_same_file(fd, qnv_imp[k].fd)) {
-				for (int i = 0; i < nforeign; i++) {
+		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && f->fd >= 0 && f->nforeign; k++)
+			if (qnv_imp[k].mem && qnv_same_file(f->fd, qnv_imp[k].fd)) {
+				for (int i = 0; i < f->nforeign; i++) {
 					int j = 0;
-					while (j < qnv_imp[k].nforeign && qnv_imp[k].foreign[j] != foreign[i])
+					while (j < qnv_imp[k].nforeign && qnv_imp[k].foreign[j] != f->foreign[i])
 						j++;
 					if (j == qnv_imp[k].nforeign && j < QNV_FOREIGN)
-						qnv_imp[k].foreign[qnv_imp[k].nforeign++] = foreign[i];
+						qnv_imp[k].foreign[qnv_imp[k].nforeign++] = f->foreign[i];
 				}
-				nforeign = 0;
+				f->nforeign = 0;
 			}
 		pthread_mutex_unlock(&qdb_lock);
-		if (fd >= 0) {
-			qnv_release_foreign(fd, foreign, nforeign);
-			qsp_release_file(fd); // (quest1_modifier_pose.c)
-			close(fd);
+		if (f->fd >= 0)
 			return;
-		}
 	}
 	if (!m || !atomic_load(&qnv_nexp))
 		return;
-	AHardwareBuffer *b = NULL;
-	unsigned w = 0, h = 0;
 	pthread_mutex_lock(&qdb_lock);
-	for (unsigned k = 0; k < sizeof(qnv_exp) / sizeof(qnv_exp[0]) && !b; k++)
+	for (unsigned k = 0; k < sizeof(qnv_exp) / sizeof(qnv_exp[0]) && !f->b; k++)
 		if (qnv_exp[k].mem == m) {
-			b = qnv_exp[k].b;
-			w = qnv_exp[k].w;
-			h = qnv_exp[k].h;
+			f->b = qnv_exp[k].b;
+			f->w = qnv_exp[k].w;
+			f->h = qnv_exp[k].h;
 			qnv_exp[k].mem = VK_NULL_HANDLE;
 			atomic_fetch_sub(&qnv_nexp, 1);
 		}
 	pthread_mutex_unlock(&qdb_lock);
-	if (b)
-		qnv_pool_put(b, w, h); // for vrlink's next set
+}
+
+//! After the driver's vkFreeMemory: an import's fds go (vrcompositor's copies of them point at /dev/null), an export's
+//! gralloc buffer goes back to the pool.
+static void qnv_free_release(const struct qnv_freed *f)
+{
+	if (f->fd >= 0) {
+		qnv_release_foreign(f->fd, f->foreign, f->nforeign);
+		qsp_release_file(f->fd); // (quest1_modifier_pose.c)
+		close(f->fd);
+	}
+	if (f->b)
+		qnv_pool_put(f->b, f->w, f->h); // for vrlink's next set
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL GetMemoryFd(VkDevice device, const VkMemoryGetFdInfoKHR *gi, int *fd)
