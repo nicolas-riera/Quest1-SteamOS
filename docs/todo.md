@@ -96,6 +96,19 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   with a simulated system button over the stream, a virtual call on an object whose vtable pointer is 0 (freed:
   `vrcompositor+0x2d5718`, called from `+0x2df0bc` in a resource import function that logs "Failed to create vulkan
   semaphore"). The same family: an object of the compositor's shared resources used after it went.
+  On 2026-12-12 at 18:07:35, as a 2D stream session ended, vrcompositor did not crash but hung (the picture froze, its
+  render loop stopped, new clients timed out on its pipe after 8 s: "openvr not available"). The journal has glibc's
+  "corrupted size vs. prev_size in fastbins": a `free()` in vrcompositor's own code (an `fclose` in the function that
+  reads `/proc/self/status` and `/etc/os-release`, under its ipcposix.cpp robust-mutex code) found the heap already
+  corrupted. glibc aborts with that arena's lock held; Steam's crash handler (`crashhandler.so`) catches the signal
+  and calls `localtime()`, which with `TZ` unset does a `free` + `strdup` on every call (glibc's tzset), so the thread
+  waits on the arena lock it holds itself, while holding `tzset_lock`. Every thread that then stamps a log line (the
+  main thread, Valve's ThreadWatchdog) waits on `tzset_lock`, and the main thread holds the lock the render thread
+  needs. Read without attaching: the futex address in `/proc/PID/task/TID/syscall`, the lock words and the stack
+  scanned for return addresses through `/proc/PID/mem`. Who corrupted the heap is not known (the process had run
+  since 17:46, and one 2D stream from 17:58). A lever on the hang, not on the corruption: `TZ` set in the
+  environment of Steam's and SteamVR's processes, so that `localtime()` stops allocating and a crash handler that
+  calls it gets to the end and the process dies (SteamVR then restarts) instead of hanging. Not tried yet.
 - Steam's client crashes now and then ~40 s after boot (`threaded-ml`, 2026-12-09 and 2026-12-12, 14:29:56, as
   SteamVR's apps came up): Valve's `libaudio.so`, `PulseSinkInputCallback` (audiosink_pulse.cpp) files a new
   sink-input, then walks its map of sinks and reads a node index of 0x4c400000, most likely the map changed by another
