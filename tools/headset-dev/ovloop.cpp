@@ -6,7 +6,10 @@
 //   keepimg: the cycle's image is never destroyed (a new one each cycle); oneimg: one image for every cycle;
 //   clear: ClearOverlayTexture, then 1 s, before DestroyOverlay; nodestroy: overlays left alive; noshow: no ShowDashboard;
 //   sizes: each overlay's texture 8 px wider than the last; park: one overlay, its tab hidden (NoDashboardTab) between
-//   cycles instead of destroyed
+//   cycles instead of destroyed; unshow: taken out of the dashboard (flags, hidden) 1 s before DestroyOverlay;
+//   hide: HideOverlay (refused for a dashboard overlay: PermissionDenied) instead of DestroyOverlay, the overlay left to
+//   the process exit (what src/v4l2shim/quest1_streamovr.c does in Steam's stream client); noshutdown: exit without
+//   VR_Shutdown (as SDL's OpenVR driver)
 // Build on the headset: g++ -std=c++17 -O2 -I<openvr headers> -I../../src/q1desktop -o ovloop ovloop.cpp
 //   /opt/steamvr/bin/linuxarm64/libopenvr_api.so -ldl -lX11 -lXtst
 #include "q1overlay.h"
@@ -20,7 +23,7 @@ int main(int argc, char **argv)
 	}
 	int cycles = atoi(argv[1]);
 	double life = atof(argv[2]);
-	bool thumb = false, tex = true, keepimg = false, oneimg = false, clear = false, nodestroy = false, noshow = false, sizes = false, park = false;
+	bool thumb = false, tex = true, keepimg = false, oneimg = false, clear = false, nodestroy = false, noshow = false, sizes = false, park = false, unshow = false, hide = false, noshutdown = false;
 	for (int i = 3; i < argc; i++) {
 		thumb = thumb || !strcmp(argv[i], "thumb");
 		tex = tex && strcmp(argv[i], "notex");
@@ -31,6 +34,9 @@ int main(int argc, char **argv)
 		noshow = noshow || !strcmp(argv[i], "noshow");
 		sizes = sizes || !strcmp(argv[i], "sizes");
 		park = park || !strcmp(argv[i], "park");
+		unshow = unshow || !strcmp(argv[i], "unshow");
+		hide = hide || !strcmp(argv[i], "hide");
+		noshutdown = noshutdown || !strcmp(argv[i], "noshutdown");
 	}
 	EVRInitError e = VRInitError_None;
 	VR_Init(&e, VRApplication_Overlay);
@@ -109,20 +115,31 @@ int main(int argc, char **argv)
 			VROverlay()->ClearOverlayTexture(ov);
 			usleep(1000000);
 		}
+		if (unshow) {
+			// unshow: out of the dashboard (no tab, not visible in it, hidden), then 1 s, before DestroyOverlay
+			VROverlay()->SetOverlayFlag(ov, VROverlayFlags_NoDashboardTab, true);
+			VROverlay()->SetOverlayFlag(ov, VROverlayFlags_VisibleInDashboard, false);
+			VROverlay()->HideOverlay(ov);
+			usleep(1000000);
+		}
 		if (park) {
 			// park: no tab, kept for the next cycle instead of destroyed
 			VROverlay()->SetOverlayFlag(ov, VROverlayFlags_NoDashboardTab, true);
+		} else if (hide) {
+			VROverlay()->HideOverlay(ov);
 		} else if (!nodestroy) {
 			VROverlay()->DestroyOverlay(ov);
 			ov = k_ulOverlayHandleInvalid;
 		}
-		if (keepimg || nodestroy || park)
+		if (keepimg || nodestroy || park || hide)
 			kept.push_back(fresh);
 		else if (!oneimg)
 			surface_destroy(gfx, fresh);
 		fprintf(stderr, "ovloop: cycle %d done (%d uploads)\n", c, frame);
 		usleep(getenv("OVGAP") ? (useconds_t)(atof(getenv("OVGAP")) * 1e6) : 2000000); // between overlays
 	}
+	if (noshutdown)
+		_exit(0);
 	VR_Shutdown();
 	return 0;
 }
