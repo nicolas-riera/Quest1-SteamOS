@@ -8,7 +8,7 @@
 //
 // Every half second this reads /proc/meminfo and /proc/vmstat. When MemAvailable stays under LOW_MB for LOW_S
 // seconds, or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
-// average over the last THRASH_S seconds (major faults), it kills the biggest app (resident memory, at least
+// average over the last THRASH_S seconds (major faults, less those served by zram: see storage_faults), it kills the biggest app (resident memory, at least
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
 // from Steam's library (their exe under a steamapps/ folder). An app's child processes go first (a Chromium tab is a
 // process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
@@ -18,13 +18,15 @@
 // headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
 // SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
 //
-// While memory is short (under THRASH_MB, or under twice that with major faults at THRASH_FAULTS / 2 a second), one
-// line every PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore. A Steam
-// restart alone gives 500-700 faults/s with 1.5 GB available: not worth a line.
+// While memory is short (under THRASH_MB, or under twice that with storage faults at THRASH_FAULTS / 2 a second),
+// one line every PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore. A
+// Steam restart alone gives 500-700 faults/s with 1.5 GB available: not worth a line.
 // THRASH_FAULTS (2026-12-12): before the freeze of that day (old kernel) the same scenario peaked at 2288 major faults
-// a second with 186 MB available; with the lazy ring trim, three stress cycles (Steam restart, stream, dashboard
-// animated and clicked) never went past 996/s and never under 259 MB. 1000/s held for 3 s under 200 MB is therefore
-// thrash, not a burst, and is acted on before the headset stops answering.
+// a second (zram's included) with 186 MB available; with the lazy ring trim, three stress cycles (Steam restart,
+// stream, dashboard animated and clicked) never went past 996/s and never under 259 MB; five rounds of Chromium on
+// YouTube over a stream and the dashboard went down to 191 MB, with storage faults never over ~450/s (2 s average)
+// and the frame rate held. 700 storage faults/s held for 3 s under 200 MB is past anything a heavy but healthy load
+// gave, and is acted on before the headset stops answering.
 // Measured on the headset (2026-11-30/12-01): during a stream MemAvailable stays at 350-380 MB with 0-15 major
 // faults a second, and dips to 110-163 MB for a moment as a stream starts or stops.
 //
@@ -54,7 +56,7 @@
 #define THRASH_MB 200
 #endif
 #ifndef THRASH_FAULTS
-#define THRASH_FAULTS 1000
+#define THRASH_FAULTS 700
 #endif
 #ifndef THRASH_S
 #define THRASH_S 3
@@ -91,6 +93,26 @@ static long field(const char *text, const char *key)
 {
 	const char *p = strstr(text, key);
 	return p ? strtol(p + strlen(key), NULL, 10) : -1;
+}
+
+static long read_into(const char *path, char *buf, size_t size);
+
+//! Major faults that went to storage: all of them less zram's reads. 2026-12-12: Chromium on YouTube over a stream
+//! and Steam's dashboard took swap to 1 GB (zram) with up to 7300 major faults in 2 s, 90-99 % of them zram's
+//! (decompressed in memory, microseconds); the frame rate held, the files read from storage stayed under 450 a
+//! second. The freezes were storage (threads in the block layer's tag wait): that is what is counted. With
+//! vm.page-cluster 0 (holo-perf.sh) a swap fault is one zram read, so the subtraction is exact; a swap-in from the
+//! swap file on userdata stays counted, it is storage.
+static long storage_faults(long majfault)
+{
+	char path[32], buf[256];
+	long zr = 0;
+	for (int i = 0; i < 4; i++) {
+		snprintf(path, sizeof(path), "/sys/block/zram%d/stat", i);
+		if (read_into(path, buf, sizeof(buf)) > 0)
+			zr += strtol(buf, NULL, 10);
+	}
+	return majfault - zr;
 }
 
 static long read_into(const char *path, char *buf, size_t size)
@@ -210,7 +232,7 @@ int main(void)
 	struct sched_param sp = {.sched_priority = 1};
 	sched_setscheduler(0, SCHED_FIFO, &sp);
 
-	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d major faults/s for %d s\n", LOW_MB, LOW_S,
+	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d storage faults/s for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S);
 	double low_since = 0, thrash_since = 0, quiet_until = 0, logged_at = 0;
 	double win_t[WINDOW] = {0};
@@ -224,8 +246,8 @@ int main(void)
 			continue;
 		const double t = now_s();
 		const long avail_mb = field(meminfo, "MemAvailable:") >> 10;
-		const long faults = field(vmstat, "\npgmajfault ");
-		// major faults a second over the last THRASH_S seconds (a thrash comes in bursts: 0.5 s samples dip)
+		const long faults = storage_faults(field(vmstat, "\npgmajfault "));
+		// storage faults a second over the last THRASH_S seconds (a thrash comes in bursts: 0.5 s samples dip)
 		const unsigned int old = n >= WINDOW ? n % WINDOW : 0;
 		const double rate = n && t > win_t[old] ? (faults - win_f[old]) / (t - win_t[old]) : 0;
 		win_t[n % WINDOW] = t;
@@ -238,7 +260,7 @@ int main(void)
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
 		if ((avail_mb < THRASH_MB || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
 		    t - logged_at >= PRESSURE_LOG_S) {
-			say("pressure: %ld MB available, swap %ld MB used, %.0f major faults/s (%d s average)\n", avail_mb,
+			say("pressure: %ld MB available, swap %ld MB used, %.0f storage faults/s (%d s average)\n", avail_mb,
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;
 		}
@@ -254,14 +276,14 @@ int main(void)
 			pid = biggest_renderer(&mb, comm, sizeof(comm));
 		if (pid < 0) {
 			if (!nothing_logged++)
-				say("%ld MB available, %.0f major faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
+				say("%ld MB available, %.0f storage faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
 				    VICTIM_MIN_MB);
 			quiet_until = t + COOLDOWN_S;
 			continue;
 		}
 		nothing_logged = 0;
 		if (kill(pid, SIGKILL) == 0)
-			say("%ld MB available, %.0f major faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
+			say("%ld MB available, %.0f storage faults/s: ended %s (pid %d, %ld MB resident)\n", avail_mb, rate, comm,
 			    pid, mb);
 		low_since = thrash_since = 0;
 		quiet_until = t + COOLDOWN_S;

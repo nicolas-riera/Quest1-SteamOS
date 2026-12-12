@@ -68,6 +68,22 @@ and under 200 MB): the freeze's own peak was 2288 with 186 MB left, a normal loa
 or more. Its pressure line now needs under 200 MB, or under 400 MB with 500 faults a second: a Steam restart alone
 gives 500-700 a second with 1.5 GB free, which is not worth a line.
 
+**With apps: Chromium on YouTube** (asked by the user: "launch apps on the headset, like Chromium going to
+youtube.com, to really test the RAM"). Five rounds with the stream on: the Flatpak Chromium started on a YouTube
+video (13 processes, 420-690 MB resident), Steam's VR window shown, animated and clicked over it, every other round
+YouTube's home page loaded and scrolled, Chromium closed at the end of each round. No freeze, the stream up and
+vrcompositor the same process through all five, no core dump, Chromium's processes all gone after each round,
+71.8 fps at the end. MemAvailable down to 227 / 209 / 191 / 219 / 230 MB, swap (zram) up to 1.17 GB, and the major
+faults up to 14,350 a second. The memory logger (`swpin` next to `majflt`) showed that 90-99 % of those faults were
+zram's: at the worst 2 s, 7372 faults of which 7270 from zram, 102 from storage; storage never over ~870 in 2 s.
+zram decompresses in memory: that is swap doing its job, not the freeze of this morning (threads waiting on
+storage). So q1-memguard now counts **storage faults**: major faults less the reads of `/sys/block/zram*/stat`
+(exact with `vm.page-cluster` 0, a swap fault is one zram read; a swap-in from the swap file stays counted). Its
+thrash rate is 700 a second (3 s average, under 200 MB): past the ~450 a second the heaviest healthy load gave.
+Checked: idle 0-2 a second; a Chromium start on YouTube 333 a second at its peak, out of 10,164 major faults in all.
+The two dips of the display to 25-27 fps in that hour came with the stream's buffers being imported again (a stream
+reconfiguration), not with the memory peaks.
+
 ## 2026-12-12: a click in Steam's VR window: CPU 7 for the renderers' main threads
 
 Goal (user): Steam twice as responsive, nothing visible changed, nothing that a Steam update breaks. Measured panels on
