@@ -49,6 +49,10 @@ done
 # Chromium keeps only the last --enable-features: every feature goes on the one line.
 # The ANGLE ones are steam-webhelper-gpu's (the Adreno 540's broken dynamic vertex stride and flipped blits, Skia's
 # stencil-then-cover drawing, the GPU memory budget). Our block is rewritten between its markers; the user's lines stay.
+# --mse-video-buffer-size-limit-mb: what a page's media source may buffer ahead (Chromium's default, 150 MB, is for
+# desktops). YouTube fills it: with five 1080p tabs over Steam and SteamVR, Chromium held 1330 MB (anonymous plus
+# swap), its biggest tab 368 MB and growing; capped at 40 MB (still 50 s and more of 1080p60 ahead), 870 MB and
+# 236 MB, MemAvailable 405-497 MB instead of 206-264 (2026-12-12). Compressed video gains nothing in zram either.
 F=/home/steamos/.var/app/org.chromium.Chromium/config/chromium-flags.conf
 install -d -o 1000 -g 1000 /home/steamos/.var /home/steamos/.var/app /home/steamos/.var/app/org.chromium.Chromium \
 	/home/steamos/.var/app/org.chromium.Chromium/config
@@ -67,6 +71,7 @@ $B
 --force-gpu-mem-available-mb=384
 --force-gpu-mem-discardable-limit-mb=64
 --gpu-rasterization-msaa-sample-count=0
+--mse-video-buffer-size-limit-mb=40
 --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan,VaapiVideoDecoder,AcceleratedVideoDecoder,AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks
 --render-node-override=/dev/null
 --load-extension=/run/host/usr/local/share/quest1/chromium-hwvideo
@@ -75,3 +80,13 @@ EOF
 } > "$F.new"
 chown 1000:1000 "$F.new"
 mv -f "$F.new" "$F"
+
+# Chromium's Memory Saver on, at its "maximum" savings: tabs left alone for a while are discarded (they load again
+# when shown) rather than kept in memory, the headset's 4 GB being shared with Steam and SteamVR. A recommended
+# policy, so the user can still change it in Chromium's settings. The Flatpak reads policies from its
+# org.chromium.Chromium.Policy extension point; an unmanaged extension in /var/lib/flatpak/extension is merged in
+# (checked in chrome://settings: high_efficiency_mode state 2, aggressiveness 2, "recommended" by policy).
+P=/var/lib/flatpak/extension/org.chromium.Chromium.Policy.quest1/aarch64/1/policies/recommended
+install -d "$P"
+printf '{\n  "HighEfficiencyModeEnabled": true,\n  "MemorySaverModeSavings": 2\n}\n' > "$P/quest1-memory.json.new"
+mv -f "$P/quest1-memory.json.new" "$P/quest1-memory.json"

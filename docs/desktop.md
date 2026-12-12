@@ -412,6 +412,25 @@ the player at 60 Hz), panels on, the dashboard showing Chromium's overlay. Same 
 - Chromium's probing of `/dev/video*` makes the kernel print "Bad caps for driver" warnings (`v4l_querycap`) for
   one of Meta's camera drivers: noise only.
 
+### Memory (2026-12-12)
+
+Test (`tabsmem.sh`, not kept): Chromium with five YouTube watch tabs at 1080p, muted, over Steam and SteamVR at rest,
+the panels off; anonymous memory plus swap of every Chromium process from smaps, 20 s apart.
+
+- **Media buffers**: YouTube fills what a media source may hold ahead, 150 MB a tab by Chromium's default. Before:
+  Chromium 1330 MB (660 resident + 670 swapped), the biggest tab 368 MB and growing, MemAvailable 206-264 MB.
+  With `--mse-video-buffer-size-limit-mb=40` (device/holo-flatpak-gpu.sh): 870 MB, the biggest tab 236 MB,
+  MemAvailable 405-497 MB. 40 MB is still 50 s and more of 1080p60 (YouTube serves H.264 at 4-6 Mbit/s here); the
+  buffer measured 28 s ahead 30 s into a video. Compressed video does not compress in zram either.
+- **Memory Saver** at "maximum" savings, as a recommended policy (the Flatpak's `org.chromium.Chromium.Policy`
+  extension point, written by the same script): tabs left alone are discarded and load again when shown. It works
+  on time, not on memory: in a 4-minute run no tab was discarded. It is for long sessions with many tabs.
+- **What is left**: five tabs still need more than the headset has. Opening them keeps MemAvailable at 100-200 MB
+  for about two minutes with 300-1000 program pages a second read back from storage; q1-memguard ends one tab
+  (2 kills a run with its 3 s window; with a 15 s window as a test, 1 kill after two minutes of this). Four tabs
+  then run at ~440 MB available. The memory cgroup of the apps (`app.slice`, MemoryHigh 768M, cgroup v2 on this
+  kernel) was hit 85,000 times over the day's tests: it pushes Chromium's own pages out first, as intended.
+
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
