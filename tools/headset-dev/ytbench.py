@@ -5,6 +5,7 @@
 #   ytbench.py measure SECS [idle|hover|scroll|both]
 #                               dropped/total frames over SECS while the page is left alone, the pointer moves over the
 #                               player at 60 Hz (the laser does that), the page scrolls a little down and back, or both
+#   ytbench.py consent          every tab: cookie dialog refused, "Still watching?" answered, a paused video played
 #   ytbench.py stop             ends the test Chromium (all its processes) and removes its profile
 # The test profile lives in the app's data directory (q1bench) and is removed by `stop`.
 import base64, json, os, socket, struct, subprocess, sys, time, urllib.request
@@ -14,12 +15,16 @@ APP = 'org.chromium.Chromium'
 PROFILE = '/home/steamos/.var/app/%s/q1bench' % APP
 
 
+def pages():
+    return [p for p in json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT)) if p.get('type') == 'page']
+
+
 class Cdp:
-    def __init__(self, title='YouTube'):
-        pages = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT))
-        pg = [p for p in pages if p.get('type') == 'page' and title in p.get('title', '')] or \
-             [p for p in pages if p.get('type') == 'page']
-        path = pg[0]['webSocketDebuggerUrl'].split(str(PORT), 1)[1]
+    def __init__(self, title='YouTube', page=None):
+        if page is None:
+            pg = pages()
+            page = ([p for p in pg if title in p.get('title', '')] or pg)[0]
+        path = page['webSocketDebuggerUrl'].split(str(PORT), 1)[1]
         self.s = socket.create_connection(('127.0.0.1', PORT), timeout=30)
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall(('GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
@@ -152,6 +157,34 @@ CONSENT = r'''(async () => {
   return b.length;
 })()'''
 
+# Every tab, for tests that open several (2026-12-12: the dialogs paused the videos of the tabs opened after the
+# first, and the person in the room had to click them): the cookie dialog, YouTube's "Still watching?" pause dialog,
+# then play a watch page's video that is paused.
+CONSENT_ALL = r'''(async () => {
+  const b = [...document.querySelectorAll('button, tp-yt-paper-button, yt-button-renderer')].filter((b) =>
+    /^\s*(reject all|tout refuser|yes|oui)\s*$/i.test(b.textContent) && b.offsetParent);
+  b.forEach((x) => x.click());
+  if (b.length) await new Promise((r) => setTimeout(r, 1500));
+  const p = document.querySelector('#movie_player'), v = document.querySelector('video');
+  let played = 0;
+  if (location.pathname === '/watch' && v && v.paused && p && p.playVideo) { p.mute && p.mute(); p.playVideo(); played = 1; }
+  return b.length + played;
+})()'''
+
+
+def consent_all():
+    n = 0
+    for pg in pages():
+        try:
+            c = Cdp(page=pg)
+            r = c.js(CONSENT_ALL)
+            c.s.close()
+            n += r if isinstance(r, int) else 0
+        except (OSError, EOFError, ValueError):
+            pass
+    print(n)
+
+
 QUALITY = r'''(() => { const v = document.querySelector('video'); const q = v.getVideoPlaybackQuality();
   return JSON.stringify({d: q.droppedVideoFrames, t: q.totalVideoFrames, h: v.videoHeight, paused: v.paused,
     y: window.scrollY}); })()'''
@@ -191,6 +224,8 @@ def main():
         print(Cdp().js(SETUP))
     elif a[0] == 'measure':
         measure(float(a[1]), a[2] if len(a) > 2 else 'idle')
+    elif a[0] == 'consent':
+        consent_all()
     elif a[0] == 'stop':
         stop()
     else:
