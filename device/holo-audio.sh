@@ -537,6 +537,7 @@ EOF
 	for f in /home/steamos/.local/state/wireplumber/default-nodes; do
 		[ -f "$f" ] && sed -i 's/^default.configured.audio.source=quest1-mic$/default.configured.audio.source=quest1-mic-aec/' "$f"
 	done
+	install_denoise
 	# no rtkit on Holo: let the user's PipeWire raise its own data threads to real time
 	# (module-rt), or vrcompositor's CPU load makes it underrun. Applies from the next login.
 	mkdir -p /etc/systemd/system/user@.service.d
@@ -546,6 +547,61 @@ LimitRTPRIO=95
 LimitNICE=-11
 EOF
 	systemctl daemon-reload
+}
+
+# The fan's noise out of the microphone (2026-12-12, docs/audio.md): the fan reaches the microphone at ~-45 dBFS,
+# and games and voice chats that open the microphone on sound kept it open. quest1_denoise (src/q1denoise, a LADSPA
+# plugin built by tools/build-native.sh; DNSRC=<a copy of src/q1denoise> builds it here) runs in a filter-chain after
+# the echo canceller; its output, quest1-mic-clean, is the default microphone (priority above quest1-mic-aec's 2200).
+# Its capture is passive: nothing runs while nothing records it (quest1-aecgate counts its consumers as
+# quest1-mic-aec's).
+install_denoise() {
+	DN=/usr/local/lib/ladspa/quest1_denoise.so
+	if [ -n "$DNSRC" ]; then
+		mkdir -p /usr/local/lib/ladspa
+		gcc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $DN.new "$DNSRC/quest1_denoise.c" -lm &&
+			mv $DN.new $DN
+	fi
+	if [ ! -f $DN ]; then
+		echo "holo-audio: $DN missing (tools/build-native.sh, or DNSRC=): no noise reduction" >&2
+		rm -f /etc/pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf
+		return 0
+	fi
+	cat > /etc/pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf <<'EOF'
+# Quest 1 (holo-audio.sh): the fan's noise out of the echo-cancelled microphone (src/q1denoise)
+context.modules = [
+  { name = libpipewire-module-filter-chain
+    flags = [ nofail ]
+    args = {
+      node.description = "Microphone"
+      media.name = "Microphone"
+      filter.graph = {
+        nodes = [
+          { type = ladspa name = denoise plugin = /usr/local/lib/ladspa/quest1_denoise.so label = quest1_denoise
+            control = { "reduction" = 18 } }
+        ]
+      }
+      audio.rate = 48000
+      audio.channels = 1
+      audio.position = [ MONO ]
+      capture.props = {
+        node.name = "quest1-mic-dn-capture"
+        target.object = "quest1-mic-aec"
+        node.passive = true
+      }
+      playback.props = {
+        node.name = "quest1-mic-clean"
+        node.description = "Microphone"
+        media.class = Audio/Source
+        priority.session = 2300
+      }
+    }
+  }
+]
+EOF
+	for f in /home/steamos/.local/state/wireplumber/default-nodes; do
+		[ -f "$f" ] && sed -i 's/^default.configured.audio.source=quest1-mic\(-aec\)\?$/default.configured.audio.source=quest1-mic-clean/' "$f"
+	done
 }
 
 # Only PipeWire's PCM (hw:0,0, MultiMedia1) stays open to users. The card has ~40 other PCMs (MultiMedia2..25,
@@ -585,6 +641,8 @@ import sys
 import time
 
 SOURCE = "quest1-mic-aec:"  # the processed microphone's output ports
+CLEAN = "quest1-mic-clean:"  # the noise filter's output ports (its own capture of SOURCE does not count)
+CLEAN_IN = "quest1-mic-dn-capture:"
 SINK = "echo-cancel-sink:"  # the module's reference input ports
 REF = [("quest1-output:monitor_FL", "echo-cancel-sink:input_FL"), ("quest1-output:monitor_FR", "echo-cancel-sink:input_FR")]
 
@@ -602,7 +660,7 @@ def links():
 
 def apply(log=True):
     ls = links()
-    want = any(o.startswith(SOURCE) for o, _ in ls)
+    want = any(o.startswith(CLEAN) or (o.startswith(SOURCE) and not i.startswith(CLEAN_IN)) for o, i in ls)
     have = [(o, i) for o, i in ls if i.startswith(SINK)]
     if want and not have:
         for o, i in REF:
@@ -715,5 +773,6 @@ ucm) install_ucm; install_pipewire_nodes; install_pcm_access ;;
 volkeys) install_volkeys ;;
 jack) install_jack ;;
 aecgate) install_aecgate ;;
-*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys | jack | aecgate"; exit 1 ;;
+denoise) install_denoise ;;
+*) echo "usage: $0 install | start | enable | status | output speaker|headphones | ucm | volkeys | jack | aecgate | denoise"; exit 1 ;;
 esac

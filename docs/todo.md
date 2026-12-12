@@ -42,8 +42,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - The microphone while the speakers play (user, 2026-12-06: "I become completely inaudible"). Noise and transient
   suppression are off since 2026-12-08 (docs/audio.md: they cut 21-28 % of the voice): the user to judge by ear in
   a voice call with sound playing. The voice's gain was lowered 4.5 dB on 2026-12-09 (it hit a ceiling at 0.86 of
-  full scale). Open: a canceller of our own if the echo or the fan bother others (AEC3's near-end tuning, a gate on
-  the fan).
+  full scale). The fan's noise is filtered out since 2026-12-12 (src/q1denoise, docs/audio.md: pauses -45 -> -63
+  dBFS): the user to judge the voice by ear in a call or a game. Open: AEC3's near-end tuning if the echo bothers
+  others.
 - Hidden area mesh (2026-12-04): the driver declares none. Worn test first (`tools/headset-dev/q1rings.cpp`: the
   last ring seen whole), then a mesh for vrcompositor's eye passes and Monado's warp. vrlink does not pass it to the PC.
 - Latency (docs/streaming.md item 15): decode 12.3 ms, decoded frame to vrlink 7.2, then 30.9 ms to the light
