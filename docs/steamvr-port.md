@@ -443,3 +443,11 @@ the system call, so an open of venus on another thread that got the number in be
 `find()`'s check cannot tell) had its calls go to the closing entry. The entry is now marked stale before the close
 (`q1dec_closing` does it for a decoder). Checked with the stream simulator, installed and test library alternated
 twice (the same frames and pictures), then installed and Steam restarted.
+
+And two in the driver: the controller's update thread read `activated`, then `id`, while `Deactivate` (another
+thread) set `id` invalid after clearing `activated`: a pose could go to device 0xffffffff. `id` is now atomic and
+read once. A failed `TrackedDeviceAdded` in `Init` returned with the frame and display threads `xr.Init` had started
+still running (vrserver may unload a driver whose Init failed); they are stopped now, and `XrBackend::Shutdown` can
+run twice (it closed the listening socket's number again). Checked: the installed driver was byte for byte a HEAD
+build; the new one installed, SteamVR and Steam restarted, both controllers activated, the stream simulator at
+71.3 fps.

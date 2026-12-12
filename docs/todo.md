@@ -120,8 +120,7 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   - layer: the display swapchain's consumers read only `qs_direct_scs[0]` (an overlapping recreation leaves it empty);
   - shim (v4l2): a stale decoder or encoder entry is overwritten in its slot (its thread and buffers kept);
     the gate's output queue keeps the datagrams of a link that went away;
-  - driver: `TouchController::Deactivate` against the update thread's `id`; a failed import leaks its memory
-    (virtual display only); a failed Init leaves the frame and display threads running.
+  - driver: a failed import leaks its memory (virtual display only).
 
 ## Performance
 

@@ -384,7 +384,7 @@ public:
 		activated = true;
 		ControllerPointer();
 		Quest1BatteryAttach(left ? Quest1Battery_Left : Quest1Battery_Right, container); // battery.cpp, via Monado
-		CLog("quest1: %s Touch controller activated (device %u)\n", left ? "left" : "right", id);
+		CLog("quest1: %s Touch controller activated (device %u)\n", left ? "left" : "right", id.load());
 		return VRInitError_None;
 	}
 
@@ -468,15 +468,17 @@ public:
 			std::lock_guard<std::mutex> lock(poseMutex);
 			lastPose = p;
 		}
-		if (activated)
-			VRServerDriverHost()->TrackedDevicePoseUpdated(id, p, sizeof(p));
+		// id read once: Deactivate (another thread) sets it invalid after clearing `activated` (2026-12-12 review)
+		const uint32_t dev = id.load();
+		if (activated && dev != k_unTrackedDeviceIndexInvalid)
+			VRServerDriverHost()->TrackedDevicePoseUpdated(dev, p, sizeof(p));
 	}
 
 	const bool left;
 	std::atomic<bool> activated{false};
 	bool forced[C_COUNT] = {}; //!< debug: Comps held at forcedValue (simulated presses), update thread only
 	float forcedValue[C_COUNT] = {};
-	uint32_t id = k_unTrackedDeviceIndexInvalid;
+	std::atomic<uint32_t> id{k_unTrackedDeviceIndexInvalid};
 	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 	VRInputComponentHandle_t skel = k_ulInvalidInputComponentHandle;

@@ -512,8 +512,15 @@ public:
 		}
 		SelectDashboardBindings();
 		hmd = new Quest1Hmd(xr);
-		if (!VRServerDriverHost()->TrackedDeviceAdded("QUEST1-SteamOS", TrackedDeviceClass_HMD, hmd))
+		if (!VRServerDriverHost()->TrackedDeviceAdded("QUEST1-SteamOS", TrackedDeviceClass_HMD, hmd)) {
+			// the frame and display threads xr.Init started go first: vrserver may unload the driver after a failed
+			// Init, and they would run on in unmapped code (2026-12-12 review)
+			Log("quest1: the headset could not be added\n");
+			xr.Shutdown();
+			delete hmd;
+			hmd = nullptr;
 			return VRInitError_Driver_Failed;
+		}
 		controllers.Init(xr.ControllerContext());
 		return VRInitError_None;
 	}

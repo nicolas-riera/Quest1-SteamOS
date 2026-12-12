@@ -464,6 +464,7 @@ void XrBackend::Shutdown()
 	if (listenFd >= 0) {
 		shutdown(listenFd, SHUT_RDWR);
 		close(listenFd);
+		listenFd = -1; // Shutdown may run twice (a failed Init, then Cleanup): never close a reused number
 	}
 	{
 		std::lock_guard<std::mutex> lock(frameMutex);
