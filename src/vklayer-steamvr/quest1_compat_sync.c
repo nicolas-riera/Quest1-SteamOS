@@ -96,6 +96,13 @@ static pthread_mutex_t qr_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t qr_cond = PTHREAD_COND_INITIALIZER;
 static PFN_vkGetQueryPoolResults qr_real;
 static bool qr_thread_started;
+// What the helper thread reads now, outside qr_lock (null when idle), and whether that read must stop: a query pool or
+// a device being destroyed waits for it (qr_forget), else the helper polled freed objects (2026-12-12 review: at
+// vrcompositor's exit, the device went while a read of up to 200 ms was under way).
+static VkDevice qr_busy_device;
+static VkQueryPool qr_busy_pool;
+static _Atomic bool qr_abort;
+static pthread_cond_t qr_idle = PTHREAD_COND_INITIALIZER;
 static _Atomic uint64_t qr_stat_cached, qr_stat_ready, qr_stat_waited;
 
 static bool qr_plain_wait(void)
@@ -133,6 +140,9 @@ static void *qr_thread(void *arg)
 			continue;
 		}
 		struct qr_slot q = *s;
+		qr_busy_device = q.device;
+		qr_busy_pool = q.pool;
+		atomic_store(&qr_abort, false);
 		pthread_mutex_unlock(&qr_lock);
 		// Not with the wait bit: the blob then polls with usleep, ~20 times a frame (1539 wake-ups a second of this
 		// real-time thread on vrcompositor's cores, 2026-12-05). The results are wanted at the next frame's read,
@@ -140,19 +150,49 @@ static void *qr_thread(void *arg)
 		// every 2 ms, for 200 ms at most.
 		VkResult r = VK_NOT_READY;
 		usleep(8000);
-		for (int i = 0; i < 100 && r == VK_NOT_READY; i++) {
+		for (int i = 0; i < 100 && r == VK_NOT_READY && !atomic_load(&qr_abort); i++) {
 			if (i)
 				usleep(2000);
 			r = qr_real(q.device, q.pool, q.first, q.count, q.size, buf, q.stride, q.flags & ~VK_QUERY_RESULT_WAIT_BIT);
 		}
 		pthread_mutex_lock(&qr_lock);
+		qr_busy_device = VK_NULL_HANDLE;
+		qr_busy_pool = VK_NULL_HANDLE;
+		pthread_cond_broadcast(&qr_idle);
 		s->pending = false;
-		if (r == VK_SUCCESS && s->pool == q.pool && s->first == q.first && s->size == q.size) {
+		if (r == VK_SUCCESS && s->device == q.device && s->pool == q.pool && s->first == q.first &&
+		    s->size == q.size) {
 			memcpy(s->data, buf, q.size);
 			s->valid = true;
 		}
 	}
 	return NULL;
+}
+
+//! Before a query pool (or, with VK_NULL_HANDLE, every pool of a device) is destroyed: its slots are forgotten, and a
+//! read of the helper thread on it is stopped and waited for.
+static void qr_forget(VkDevice device, VkQueryPool pool)
+{
+	pthread_mutex_lock(&qr_lock);
+	for (unsigned i = 0; i < QR_SLOTS; i++)
+		if (qr_slots[i].device == device && (!pool || qr_slots[i].pool == pool)) {
+			qr_slots[i].valid = false;
+			qr_slots[i].pending = false;
+			qr_slots[i].device = VK_NULL_HANDLE;
+			qr_slots[i].pool = VK_NULL_HANDLE;
+		}
+	while (qr_busy_device == device && (!pool || qr_busy_pool == pool)) {
+		atomic_store(&qr_abort, true);
+		pthread_cond_wait(&qr_idle, &qr_lock);
+	}
+	pthread_mutex_unlock(&qr_lock);
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyQueryPool(VkDevice device, VkQueryPool pool, const VkAllocationCallbacks *alloc)
+{
+	if (pool)
+		qr_forget(device, pool);
+	device_of(device)->DestroyQueryPool(device, pool, alloc);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL GetQueryPoolResults(VkDevice device, VkQueryPool pool, uint32_t first,

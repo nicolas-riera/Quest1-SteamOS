@@ -139,6 +139,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	GET(CreateComputePipelines);
 	GET(DeviceWaitIdle);
 	GET(GetQueryPoolResults);
+	GET(DestroyQueryPool);
 	GET(CreateFence);
 	GET(DestroyFence);
 	GET(WaitForFences);
@@ -198,6 +199,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCallbacks *alloc)
 {
 	struct device *d = device_of(device);
+	qr_forget(device, VK_NULL_HANDLE); // (quest1_compat_sync.c)
 	drain(d);
 	pc_close(d);
 	fx_destroy(d);
@@ -283,6 +285,7 @@ static PFN_vkVoidFunction device_intercept(const char *name)
 	I("vkCreateComputePipelines", CreateComputePipelines)
 	I("vkDeviceWaitIdle", DeviceWaitIdle)
 	I("vkGetQueryPoolResults", GetQueryPoolResults)
+	I("vkDestroyQueryPool", DestroyQueryPool)
 	I("vkCmdUpdateBuffer", CmdUpdateBuffer)
 	I("vkCmdBindIndexBuffer", CmdBindIndexBuffer)
 	I("vkCmdCopyBuffer", CmdCopyBuffer)

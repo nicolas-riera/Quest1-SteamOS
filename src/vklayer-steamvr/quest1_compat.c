@@ -239,6 +239,7 @@ struct device
 	PFN_vkCreateComputePipelines CreateComputePipelines;
 	PFN_vkDeviceWaitIdle DeviceWaitIdle;
 	PFN_vkGetQueryPoolResults GetQueryPoolResults;
+	PFN_vkDestroyQueryPool DestroyQueryPool;
 	PFN_vkCreateFence CreateFence;
 	PFN_vkDestroyFence DestroyFence;
 	PFN_vkWaitForFences WaitForFences;
