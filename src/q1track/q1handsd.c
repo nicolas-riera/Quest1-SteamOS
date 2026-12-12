@@ -224,8 +224,13 @@ static void little_floor(int on)
 	if (on) {
 		long cap = read_khz(LITTLE_CPUFREQ "scaling_max_freq");
 		long want = cap > 0 && cap < LITTLE_FLOOR_KHZ ? cap : LITTLE_FLOOR_KHZ;
-		if (saved < 0)
+		if (saved < 0) {
 			saved = read_khz(LITTLE_CPUFREQ "scaling_min_freq");
+			// already at our floor: left by a q1handsd that crashed or was killed while it held it (2026-12-12
+			// review: that floor was then taken for the original and put back for good): the cluster's own minimum
+			if (saved >= want)
+				saved = read_khz(LITTLE_CPUFREQ "cpuinfo_min_freq");
+		}
 		if (saved < 0 || want == set)
 			return;
 		write_khz(LITTLE_CPUFREQ "scaling_min_freq", want);

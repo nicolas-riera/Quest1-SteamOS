@@ -47,24 +47,33 @@ struct statictf {
 };
 
 static const struct q1track_shm *head_shm;
+static ino_t head_ino;
 
+/* q1trackd makes its file anew at each start (a new inode): checked every 2 s and mapped again when it changed
+ * (2026-12-12 review: mapped once, a q1trackd restarted alone left the hands on its last head pose for good). The old
+ * mapping is left in place, a reader may still be in it (one page per restart). */
 static const struct q1track_shm *head_map(void)
 {
 	static int64_t tried;
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	int64_t now = ts.tv_sec * 1000000000LL + ts.tv_nsec;
-	if (head_shm || now - tried < 2000000000LL)
+	if (now - tried < 2000000000LL)
 		return head_shm;
 	tried = now;
+	struct stat ps;
+	if (head_shm && stat(Q1TRACK_SHM_PATH, &ps) == 0 && ps.st_ino == head_ino)
+		return head_shm;
 	int fd = open(Q1TRACK_SHM_PATH, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
-		return NULL;
+		return head_shm;
 	struct stat st;
 	if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(struct q1track_shm)) {
 		void *m = mmap(NULL, sizeof(struct q1track_shm), PROT_READ, MAP_SHARED, fd, 0);
-		if (m != MAP_FAILED)
+		if (m != MAP_FAILED) {
 			head_shm = m;
+			head_ino = st.st_ino;
+		}
 	}
 	close(fd);
 	return head_shm;
