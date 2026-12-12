@@ -3,6 +3,48 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-12: a click in Steam's VR window: CPU 7 for the renderers' main threads
+
+Goal (user): Steam twice as responsive, nothing visible changed, nothing that a Steam update breaks. Measured panels on
+(brightness minimum), nobody wearing the headset, with a click timed from inside the page (`clicklat.js`: the click,
+the first animation frame after it, the last DOM change before 800 ms of quiet, long tasks) plus the renderer main
+thread's run and wait (`schedstat`). Home -> library ("View more in your Library") settles in 1.6-2.0 s, back to the
+home in 2.0-2.9 s; the main thread runs 1.5-2.4 s of it.
+
+Where it goes (Chromium trace and V8 CPU profile of SharedJSContext, whose renderer main thread hosts every Steam
+window): React's work loop 1.5-1.9 s inclusive (Valve's components, `libraries~*.js` / `sp.js`), style recalcs ~0.5 s
+on a back click (17-26 recalcs of a ~1,000-element page), V8 GC ~0.15 s, layout ~0.1 s, `getBoundingClientRect`
+forcing layout 0.14-0.2 s. The DOM calls themselves (setAttribute, append/remove, listeners), wrapped and timed:
+~0.25 s. Not levers, measured:
+
+- **CPU clock**: the big cores pinned at their top (2.30 GHz) through two rounds: the same times. They already run
+  there during a click.
+- **V8 flags** (`--js-flags`, added to the browser process's command line by a test preload; renderers inherit it):
+  `--jitless` made clicks ~40 % slower (so the flags arrive); `--always-sparkplug` and with
+  `--no-lazy-feedback-allocation` 0-5 % faster, within the run-to-run spread. Not shipped.
+- **Valve's `:root:has()` accent rules** rewritten in the VR window (docs 2026-12-05): no change of the settle time.
+- **Accessibility** (Steam passes `--valve-enable-accessibility`): 1 ms a click in the trace.
+- **LSE traps**: 3 of ~2,900 samples of Steam's main thread; the big cores 51-69 % busy over two clicks (not saturated).
+- **Major page faults**: 0-3 a click once Steam has settled.
+
+**What helped: the wait.** The main thread waited 350-820 ms a click for a CPU, behind Steam's own GPU process,
+browser, compositor and raster threads (all on 4-7) and vrcompositor's real-time render thread (4-6). Interleaved A/B,
+two rounds of two clicks per placement:
+
+| renderer main thread / other webhelper threads | main thread wait a click | library | back |
+| --- | --- | --- | --- |
+| 4-7 / 4-7 (before) | 345-817 ms | 1.91-2.02 s | 2.21-2.89 s |
+| 4-7 / 4-6 | 216-368 ms | 1.80-1.94 s | 2.03-2.18 s |
+| 7 / 4-6 (kept) | 145-289 ms | 1.80-1.85 s | 1.89-2.07 s |
+
+An animated box on Steam's VR page: 22.1-24.4 fps in both placements, vrcompositor 71.7-71.8 fps in both.
+`q1-cpuset` (device/holo-cpuset.sh) now gives CPU 7 to each Chromium renderer's main thread and 4-6 to every other
+webhelper thread; a renderer is recognised by its `Compositor` thread, and with none found (a later Chromium) all go
+back to 4-7. Installed and checked again: wait 178-263 ms, library 1.79-2.01 s, back 1.89-2.06 s.
+
+What is left is Valve's React on one A73 core at 2.3 GHz: halving it needs less work in Valve's code (not ours to
+change) or a faster core.
+
 ## 2026-12-04 (evening): the GPU per frame, with 90 Hz in mind
 
 At 90 Hz a frame has 11.1 ms instead of 13.9, so every fixed cost counts 1.25 times more.
