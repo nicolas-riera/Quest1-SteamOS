@@ -383,18 +383,49 @@ static void put32(unsigned char *b, uint32_t v)
 	b[3] = (unsigned char)(v >> 24);
 }
 
+// Eight bytes at a time (2026-12-12): byte by byte, this and gate_apply's two passes took 34 % of each of vrlink's
+// receive threads (perf, a real stream on USB and Wi-Fi: each thread 60-70 % of a big core). Little-endian only, as the
+// words are (aarch64).
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "dgram_xor reads the datagram's little-endian words natively"
+#endif
 static uint32_t dgram_xor(const unsigned char *b, size_t len)
 {
-	uint32_t x = 0;
-	for (size_t i = 0; i < len; i += 4) {
-		if (i == 4)
-			continue; // the check itself
-		uint32_t w = 0;
-		for (size_t j = 0; j < 4 && i + j < len; j++)
-			w |= (uint32_t)b[i + j] << (8 * j);
+	if (len < 8) {
+		uint32_t x = 0;
+		for (size_t i = 0; i < len; i++)
+			if (i < 4)
+				x ^= (uint32_t)b[i] << (8 * i);
+		return x;
+	}
+	uint64_t x = get32(b), w; // the first word; the second is the check itself
+	size_t i = 8;
+	for (; i + 8 <= len; i += 8) {
+		memcpy(&w, b + i, 8);
 		x ^= w;
 	}
-	return x;
+	if (i < len) { // the last words, padded with zeros
+		w = 0;
+		memcpy(&w, b + i, len - i);
+		x ^= w;
+	}
+	return (uint32_t)x ^ (uint32_t)(x >> 32);
+}
+
+// Writes n bytes at b + at (never in the check, bytes 4-7) and folds what they changed into *d, the change of the
+// datagram's XOR: its check then takes *d (dgram_patch_done) without the whole datagram read again.
+static void dgram_patch(unsigned char *b, size_t at, const unsigned char *v, size_t n, uint32_t *d)
+{
+	for (size_t k = 0; k < n; k++) {
+		*d ^= (uint32_t)(b[at + k] ^ v[k]) << (8 * ((at + k) & 3));
+		b[at + k] = v[k];
+	}
+}
+
+static void dgram_patch_done(unsigned char *b, uint32_t d)
+{
+	if (d)
+		put32(b + 4, get32(b + 4) ^ d);
 }
 
 // True when b is one of vrlink's datagrams and its session's constant held for the one before (*key: that constant).
@@ -888,19 +919,22 @@ static bool gate_apply(unsigned char *b, size_t len)
 		if (is_video(b + at) && (gate_frames[pc % GATE_FRAMES].pc != pc || gate_frames[pc % GATE_FRAMES].state != VN_PASS))
 			return false;
 	}
-	uint32_t x = dgram_xor(b, len);
-	bool changed = false;
+	uint32_t d = 0;
 	for (size_t at = 8; at + 8 <= len; at += 8 + (size_t)get16(b + at + 4)) {
 		if (!is_video(b + at))
 			continue;
 		struct gframe *f = &gate_frames[get16(b + at + 2) % GATE_FRAMES];
-		if (f->ours != f->pc)
-			put16(b + at + 2, f->ours), changed = true;
-		if (b[at + 1] == 0x02 && f->toff && get16(b + at + 4) >= 4 && at + 12 <= len)
-			put32(b + at + 8, get32(b + at + 8) + f->toff), changed = true;
+		unsigned char v[4];
+		if (f->ours != f->pc) {
+			put16(v, f->ours);
+			dgram_patch(b, at + 2, v, 2, &d);
+		}
+		if (b[at + 1] == 0x02 && f->toff && get16(b + at + 4) >= 4 && at + 12 <= len) {
+			put32(v, get32(b + at + 8) + f->toff);
+			dgram_patch(b, at + 8, v, 4, &d);
+		}
 	}
-	if (changed)
-		dgram_recheck(b, len, x);
+	dgram_patch_done(b, d);
 	return true;
 }
 

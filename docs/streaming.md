@@ -1753,6 +1753,25 @@ logs each change of the pictures' insets with the time of day ("the pictures' in
 dashboard opened and closed several times with the head moving: no jump any more (user). The game-freeze case was not
 tried again.
 
+### Steam's UI during a stream: the shim's checksum pass, 3 reads of every datagram (2026-12-12)
+
+The user: with a stream running, using Steam on the headset's dashboard lags. Measured with a real stream (headset on
+USB and Wi-Fi, panels on, nobody wearing it; `realsteam.sh`: dashboard hidden, shown, a box animated on Steam's VR
+page, home -> library -> back clicks): vrcompositor kept 71.0-71.9 fps and Monado showed every frame in every phase,
+but Steam's UI starved: the animated page drew 5.0-8.2 fps (22-25 without a stream), a click settled in 4-10 s (2 s
+without), its renderer main thread waiting 1.6-7.5 s a click for a CPU. The big cores were 87 % busy; vrlink's two
+receive threads (`RXT<address>`, one a link, real-time) took 60-70 % of a core each, and `perf` put 39 % of one in
+the shim: `gate_apply` 18 % and `dgram_ok` 16 %. Both read the whole datagram byte by byte to compute its check (the
+XOR of its words, see above): `dgram_ok` for every datagram, `gate_apply` twice (before and after renumbering) for
+every video datagram handed on.
+
+Now the XOR reads eight bytes at a time, and `gate_apply` folds the bytes it changes into the check (`dgram_patch`)
+instead of reading the datagram twice more. Checked against the old code on 2 million random datagrams and patches
+(on the headset, aarch64): 0 differences. Real stream after (one session; the PC idle in SteamVR's home): each receive
+thread 19-24 % of a core instead of 60-70, the shim 12 % of it; Steam's animated page 17.6 fps instead of 5-8; clicks
+3.0-3.4 s; vrcompositor 71.3-71.9 fps, Monado every frame shown, no stream event (no picture gap, no frame cut short).
+With the headset on Wi-Fi only there is one receive thread, so half of this.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
