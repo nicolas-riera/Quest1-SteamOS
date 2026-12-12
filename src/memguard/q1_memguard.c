@@ -7,12 +7,19 @@
 // headset stopped answering. Android has lmkd for that; Holo has nothing.
 //
 // Every half second this reads /proc/meminfo and /proc/vmstat. When MemAvailable stays under LOW_MB for LOW_S
-// seconds, or under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more (major
-// faults) for THRASH_S seconds, it kills the biggest app (resident memory, at least VICTIM_MIN_MB). Apps are
-// processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games from Steam's library
-// (their exe under a steamapps/ folder). Steam, SteamVR, Monado, Meta's tracking, the desktop and the system are
-// never ended: they are the headset. An app's child processes go first (a Chromium tab is a process of its own:
-// one tab goes, not the browser), the app's own process only when no child is big enough.
+// seconds, or stays under THRASH_MB while pages are read back from storage at THRASH_FAULTS a second or more on
+// average over the last THRASH_S seconds (major faults), it kills the biggest app (resident memory, at least
+// VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
+// from Steam's library (their exe under a steamapps/ folder). An app's child processes go first (a Chromium tab is a
+// process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
+// With no app to end, the last resort is the biggest of Steam's UI renderers (2026-12-12): a steamwebhelper process
+// that Chromium itself marks as the one to end first (oom_score_adj 300 and more). Steam loads it again by itself:
+// its VR windows came back within 2 s, a Steam Link VR stream went on, and ~470 MB came back meanwhile. That day the
+// headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
+// SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
+//
+// While memory is short (under THRASH_MB, or major faults at THRASH_FAULTS / 4 a second), one line every
+// PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore.
 // Measured on the headset (2026-11-30/12-01): during a stream MemAvailable stays at 350-380 MB with 0-15 major
 // faults a second, and dips to 110-163 MB for a moment as a stream starts or stops.
 //
@@ -50,7 +57,12 @@
 #ifndef VICTIM_MIN_MB
 #define VICTIM_MIN_MB 100
 #endif
+#ifndef RENDERER_MIN_ADJ
+#define RENDERER_MIN_ADJ 300 // Chromium: renderers 300 and up; its browser 0, GPU and utility processes 200
+#endif
+#define PRESSURE_LOG_S 10
 #define POLL_MS 500
+#define WINDOW (THRASH_S * 1000 / POLL_MS) // samples in the major fault average
 #define COOLDOWN_S 10 // after a kill: the victim's memory takes a moment to come back
 
 static int kmsg = -1;
@@ -141,6 +153,42 @@ static int biggest_app(int children, long *mb, char *comm, size_t comm_size)
 	return best;
 }
 
+static int oom_adj(int pid)
+{
+	char path[64], buf[32];
+	snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
+	return read_into(path, buf, sizeof(buf)) > 0 ? atoi(buf) : 0;
+}
+
+//! The last resort: the biggest of Steam's UI renderers (Chromium's oom_score_adj RENDERER_MIN_ADJ and up), -1 if none.
+static int biggest_renderer(long *mb, char *comm, size_t comm_size)
+{
+	static char status[4096];
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int best = -1;
+	long best_kb = (long)VICTIM_MIN_MB << 10;
+	while (d && (e = readdir(d))) {
+		if (!isdigit((unsigned char)e->d_name[0]))
+			continue;
+		int pid = atoi(e->d_name);
+		char path[64];
+		snprintf(path, sizeof(path), "/proc/%d/status", pid);
+		if (read_into(path, status, sizeof(status)) <= 0 || strncmp(status, "Name:\tsteamwebhelper\n", 21))
+			continue;
+		long kb = field(status, "VmRSS:");
+		if (kb <= best_kb || oom_adj(pid) < RENDERER_MIN_ADJ)
+			continue;
+		best = pid;
+		best_kb = kb;
+	}
+	if (d)
+		closedir(d);
+	snprintf(comm, comm_size, "steamwebhelper (Steam's UI renderer)");
+	*mb = best_kb >> 10;
+	return best;
+}
+
 static double now_s(void)
 {
 	struct timespec t;
@@ -159,8 +207,10 @@ int main(void)
 
 	say("watching: MemAvailable under %d MB for %d s, or under %d MB with %d major faults/s for %d s\n", LOW_MB, LOW_S,
 	    THRASH_MB, THRASH_FAULTS, THRASH_S);
-	double low_since = 0, thrash_since = 0, quiet_until = 0, last_t = now_s();
-	long last_faults = -1;
+	double low_since = 0, thrash_since = 0, quiet_until = 0, logged_at = 0;
+	double win_t[WINDOW] = {0};
+	long win_f[WINDOW] = {0};
+	unsigned int n = 0;
 	int nothing_logged = 0;
 	for (;;) {
 		usleep(POLL_MS * 1000);
@@ -170,14 +220,22 @@ int main(void)
 		const double t = now_s();
 		const long avail_mb = field(meminfo, "MemAvailable:") >> 10;
 		const long faults = field(vmstat, "\npgmajfault ");
-		const double rate = last_faults >= 0 && t > last_t ? (faults - last_faults) / (t - last_t) : 0;
-		last_faults = faults;
-		last_t = t;
+		// major faults a second over the last THRASH_S seconds (a thrash comes in bursts: 0.5 s samples dip)
+		const unsigned int old = n >= WINDOW ? n % WINDOW : 0;
+		const double rate = n && t > win_t[old] ? (faults - win_f[old]) / (t - win_t[old]) : 0;
+		win_t[n % WINDOW] = t;
+		win_f[n % WINDOW] = faults;
+		n++;
 
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
-		thrash_since = avail_mb < THRASH_MB && rate >= THRASH_FAULTS ? (thrash_since ? thrash_since : t) : 0;
+		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && t - low_since >= LOW_S;
-		const int thrash = thrash_since && t - thrash_since >= THRASH_S;
+		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
+		if ((avail_mb < THRASH_MB || rate >= THRASH_FAULTS / 4) && t - logged_at >= PRESSURE_LOG_S) {
+			say("pressure: %ld MB available, swap %ld MB used, %.0f major faults/s (%d s average)\n", avail_mb,
+			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
+			logged_at = t;
+		}
 		if ((!low && !thrash) || t < quiet_until)
 			continue;
 
@@ -186,9 +244,11 @@ int main(void)
 		int pid = biggest_app(1, &mb, comm, sizeof(comm));
 		if (pid < 0)
 			pid = biggest_app(0, &mb, comm, sizeof(comm));
+		if (pid < 0)
+			pid = biggest_renderer(&mb, comm, sizeof(comm));
 		if (pid < 0) {
 			if (!nothing_logged++)
-				say("%ld MB available, %.0f major faults/s: no app of %d MB or more to end\n", avail_mb, rate,
+				say("%ld MB available, %.0f major faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
 				    VICTIM_MIN_MB);
 			quiet_until = t + COOLDOWN_S;
 			continue;

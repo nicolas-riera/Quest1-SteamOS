@@ -3,6 +3,61 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-12: the headset froze with Steam, SteamVR and a stream only: memory given back, a last resort
+
+The user used the headset's Steam during a Steam Link VR stream, a few minutes after Steam had restarted, while a
+bench clicked in Steam's VR window; the headset stopped answering (ping fine, SSH's banner timing out) and only the
+power button helped. No app was open: q1-memguard had nothing it was allowed to end. User: memory freezes must be fixed
+before any release, and not only with a guard. Nothing of that boot's logs survived (the journal is in RAM; Android's
+boot overwrote pstore before anyone read it).
+
+**Margin test** (`margin.sh`, 0.5 s samples of MemAvailable, swap, major faults, KGSL): with SteamVR running, Steam
+restarted, then the stream started, then the dashboard shown with Steam's page animated (CDP) and 6 library/back
+clicks. Before: MemAvailable down to 186 MB as the stream started, major faults up to 2288 a second, 7 samples over
+1000, swap up to 425 MB, KGSL up to 888 MB.
+
+**What was pinned for nothing.** Fresh boot, Steam and SteamVR idle: KGSL held 670-700 MB, of which vrclient's
+256 MB upload rings (see 2026-12-05 below) were 221 MB resident in Steam's browser process, 51 MB in vrcompositor,
+27 MB in the dashboard's vrwebhelper. A lazy ring kept whatever its biggest burst had touched (Steam's start paints
+every window through it) until its process ended: the take from behind only moves pages to where the writer goes
+next. GPU memory is never swapped.
+
+**IOCTL_KGSL_LAZY_TRIM** (kernel/kgsl-lazy.patch) gives the idle part back. In the calling process's lazy rings, a
+1 MiB run the CPU has not touched for `age_ms` loses its CPU mapping (its pages stay); a CPU touch maps the same pages
+back through the lazy fault path, which marks the run in use; a run still unmapped `age_ms` later goes back to the
+scratch page for the GPU and its pages are freed. Its last CPU write is then over twice `age_ms` old (the layer asks
+2 s: 4 s), long consumed by the GPU (the take from behind relies on 1 s). Every lazy fault now takes
+`kgsl_lazy_mutex` and the page's reference under it, also for a page that is already backed, so no fault can map a
+page the trim frees (before, a backed page was read without the lock, which raced with the take from behind too). The
+layer (quest1_compat_memory.c) starts one thread, `q1-lazytrim`, in each process where it marked a ring lazy; it calls
+the ioctl once a second (SCHED_OTHER, not the real-time policy of the thread that allocated the ring) and stops if the
+kernel does not know the ioctl.
+
+| fresh boot, Steam and SteamVR idle | before | trim |
+| --- | --- | --- |
+| KGSL total | 702 MB | 439 MB |
+| MemAvailable | 603 MB | 886 MB |
+| ring resident, Steam's browser process | 219 MB | 8 MB (0 after 20 s on Steam's page) |
+| ring resident, vrcompositor | 52 MB | 5 MB |
+
+The margin test on the trim kernel: MemAvailable down to 264-327 MB (186 before), major faults at most 478 a second
+(2288), no sample over 1000 (7), swap up to 139 MB (425). The KGSL peak (828 MB) is the burst of Steam's start itself,
+given back within seconds. Checked panels on (snapshots, cropped, deleted): Steam's VR page whole after 20 s idle with
+its ring at 0 MB, and whole while animated (the ring back to 158 MB); the skybox and a controller whole. vrcompositor
+71.6-71.7 fps during the test. The GPU page faults in steamwebhelper at the address 0x5CF978A00 came only as SteamVR or
+Steam restarted, outside any ring: the ones seen before this change.
+
+**The last resort: Steam's UI renderer** (src/memguard). Killing the biggest steamwebhelper renderer by hand during a
+stream: Steam loaded it again by itself, its VR windows were back in 2 s, the clicks worked, the stream went on, and
+~470 MB came back until the renderer grew again (357 MB 20 s later). q1-memguard now ends, when no app is left to end,
+the biggest steamwebhelper process that Chromium marks as the one to end first (`oom_score_adj` 300 and up: its
+renderers; the browser is 0, its GPU and utility processes 200). Its thrash test also changed: the major faults are
+averaged over the last 3 s instead of every 0.5 s sample having to reach 2000 a second, since a thrash comes in bursts
+and one quieter sample reset the timer. And while memory is short (under 200 MB available, or 500 major faults a
+second) it writes one line every 10 s to the kernel log, so that a freeze leaves its history in pstore. Checked with a
+test build that always found memory low: it ended the renderer (349 MB), Steam's UI answered CDP again, MemAvailable
+went from 420 to 1365 MB.
+
 ## 2026-12-12: a click in Steam's VR window: CPU 7 for the renderers' main threads
 
 Goal (user): Steam twice as responsive, nothing visible changed, nothing that a Steam update breaks. Measured panels on
