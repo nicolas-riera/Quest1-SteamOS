@@ -272,6 +272,16 @@ OnUnitActiveSec=15min
 WantedBy=timers.target
 EOF
 
+# TZ set for every service. With TZ unset, glibc's localtime() frees and strdup()s its copy of the zone name and stats
+# /etc/localtime at every call (tzset_internal); with TZ set and unchanged it returns at once. That malloc is what
+# turned a vrcompositor crash into a hang (2026-12-12, 18:07): glibc found the heap corrupted and aborted with an arena
+# lock held, Steam's crash handler (crashhandler.so) called localtime() in the signal handler and waited on that lock
+# forever, and every thread that stamps a log line then waited on tzset_lock, the render loop with them. Without the
+# malloc, the handler gets to the end, the process dies and SteamVR starts again. The cost: a time zone changed while
+# running applies to a service after its restart.
+install -d /etc/systemd/system.conf.d
+printf '[Manager]\nDefaultEnvironment=TZ=:/etc/localtime\n' > /etc/systemd/system.conf.d/quest1-tz.conf
+
 systemctl daemon-reload
 systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
 systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer

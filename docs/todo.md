@@ -106,9 +106,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   main thread, Valve's ThreadWatchdog) waits on `tzset_lock`, and the main thread holds the lock the render thread
   needs. Read without attaching: the futex address in `/proc/PID/task/TID/syscall`, the lock words and the stack
   scanned for return addresses through `/proc/PID/mem`. Who corrupted the heap is not known (the process had run
-  since 17:46, and one 2D stream from 17:58). A lever on the hang, not on the corruption: `TZ` set in the
-  environment of Steam's and SteamVR's processes, so that `localtime()` stops allocating and a crash handler that
-  calls it gets to the end and the process dies (SteamVR then restarts) instead of hanging. Not tried yet.
+  since 17:46, and one 2D stream from 17:58). The hang has a fix since, the corruption has not: `TZ` is set for
+  every service (device/holo-perf.sh), so `localtime()` no longer allocates (1000 calls: 1000 stats of
+  /etc/localtime before, none after) and the crash handler should get to the end and let the process die and restart.
+  Not yet seen on a real corruption.
 - Steam's client crashes now and then ~40 s after boot (`threaded-ml`, 2026-12-09 and 2026-12-12, 14:29:56, as
   SteamVR's apps came up): Valve's `libaudio.so`, `PulseSinkInputCallback` (audiosink_pulse.cpp) files a new
   sink-input, then walks its map of sinks and reads a node index of 0x4c400000, most likely the map changed by another
