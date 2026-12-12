@@ -79,22 +79,25 @@ static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, c
 		qdb_mod_forget(image);
 }
 
-//! The external format of venus NV12 gralloc buffers (and its features), from a small one; 0 if there is none.
+//! The external format of venus NV12 gralloc buffers (and its features), from a small one; 0 if there is none. Without
+//! the extension or gralloc that is final; a buffer or a query that failed (memory short) is tried again a second
+//! later at the earliest (before 2026-12-12, once was all: NV12 frames were refused until the process ended).
 static uint64_t qnv_external_format(struct device *d, VkDevice device, VkFormatFeatureFlags *features)
 {
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-	static uint64_t fmt;
+	static uint64_t fmt, retry_ns;
 	static VkFormatFeatureFlags feat;
-	static bool tried;
+	static bool final;
+	static int failures;
 	pthread_mutex_lock(&lock);
-	if (!tried) {
-		tried = true;
+	if (!final && now_ns() >= retry_ns) {
 		pthread_once(&qdb.once, qdb_load);
 		PFN_vkGetAndroidHardwareBufferPropertiesANDROID props_of = (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)d->gdpa(
 		    device, "vkGetAndroidHardwareBufferPropertiesANDROID");
 		qdb_desc md = {64, 64, 1, QNV_AHB_FORMAT, QNV_AHB_USAGE, 0, 0, 0};
 		AHardwareBuffer *b = NULL;
-		if (props_of && qdb.allocate && qdb.allocate(&md, &b) == 0) {
+		final = !props_of || !qdb.allocate;
+		if (!final && qdb.allocate(&md, &b) == 0) {
 			VkAndroidHardwareBufferFormatPropertiesANDROID fp = {
 			    VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
 			VkAndroidHardwareBufferPropertiesANDROID bp = {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
@@ -102,10 +105,14 @@ static uint64_t qnv_external_format(struct device *d, VkDevice device, VkFormatF
 			if (props_of(device, b, &bp) == VK_SUCCESS) {
 				fmt = fp.externalFormat;
 				feat = fp.formatFeatures;
+				final = true;
 			}
 			qdb.release(b);
 		}
-		LOG("dma-buf: venus NV12 is external format 0x%llx (features 0x%x)\n", (unsigned long long)fmt, feat);
+		retry_ns = now_ns() + 1000000000ull;
+		if (final || !failures++)
+			LOG("dma-buf: venus NV12 is external format 0x%llx (features 0x%x)%s\n", (unsigned long long)fmt, feat,
+			    final ? "" : ": not now, will try again");
 	}
 	pthread_mutex_unlock(&lock);
 	if (features)

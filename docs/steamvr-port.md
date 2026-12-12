@@ -408,3 +408,11 @@ Checked on the headset: built, installed atomically with backups, SteamVR and St
 71.4-71.8 fps, Monado 0 late, 0 never shown, no crash; then a Steam Link VR stream and the margin test of
 docs/performance.md (2026-12-12). Compiled only, not installed yet: `q1engines_head.c` (the head mapping is opened
 again when its file is replaced) and `q1handsd.c` (the little cores' floor when the saved minimum is already higher).
+
+Later the same day, one of the findings left open: the NV12 copy's setup (`qcs_init`) and the external format's
+query (`qnv_external_format`) were tried once per process, so one failure (memory short as a stream starts) left
+every later stream of that vrcompositor on the plain NV12 view. A failed setup is now undone (`qcs_undo`) and tried
+again a second later at the earliest; a failed gralloc buffer or query likewise (a missing extension or gralloc stays
+final). Checked with a test build whose first setup failed: the stream simulator played with the views of its frames
+falling back, and its next run set the copy up (`... copied as RGBA ...: -2`, then `: 0`), vrcompositor untouched;
+then the normal build: set up at the first try, 71.5-71.8 fps.

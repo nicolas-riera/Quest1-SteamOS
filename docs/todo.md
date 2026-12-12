@@ -117,9 +117,7 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   `PartOf=android-ovrstub.service`.
 - Audio: a click at each Steam start (docs/audio.md).
 - Code review of 2026-12-12 (docs/steamvr-port.md section 10), findings left open, each on a rare path:
-  - layer: the NV12 copy's and the external format's one-time setup (`qcs_init`, `qnv_external_format`) stays
-    failed for the process after one failure (memory short at a stream start) and keeps what it had made;
-    `qnv_free_memory` runs after the driver's vkFreeMemory (a handle reused in between loses an import's entry);
+  - layer: `qnv_free_memory` runs after the driver's vkFreeMemory (a handle reused in between loses an import's entry);
     the display swapchain's consumers read only `qs_direct_scs[0]` (an overlapping recreation leaves it empty);
     `vkImportSemaphoreFdKHR` unmaps the old counter while jobs may still hold it; the query-result helper thread
     can poll a destroyed device at vrcompositor's exit;
