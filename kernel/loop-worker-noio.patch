@@ -1,0 +1,31 @@
+diff --git a/drivers/block/loop.c b/drivers/block/loop.c
+--- a/drivers/block/loop.c
++++ b/drivers/block/loop.c
+@@ -891,10 +891,26 @@
+ 	kthread_stop(lo->worker_task);
+ }
+ 
++/*
++ * The worker does the loop device's I/O on the backing file. An allocation
++ * there that reclaims with __GFP_IO/__GFP_FS can wait on I/O of a file system
++ * that sits on this same loop device (an inode eviction that starts a journal
++ * handle, a journal commit, page writeback): that I/O can only be done by this
++ * worker, so the device and everything on it stop. Upstream: "loop: set
++ * PF_MEMALLOC_NOIO for the worker thread" (Linux 4.18) and "loop: Add
++ * PF_LESS_THROTTLE to block/loop device thread" (4.14): the worker is not
++ * throttled on dirty pages it is the one to clean either.
++ */
++static int loop_kthread_worker_fn(void *worker_ptr)
++{
++	current->flags |= PF_LESS_THROTTLE | PF_MEMALLOC_NOIO;
++	return kthread_worker_fn(worker_ptr);
++}
++
+ static int loop_prepare_queue(struct loop_device *lo)
+ {
+ 	init_kthread_worker(&lo->worker);
+-	lo->worker_task = kthread_run(kthread_worker_fn,
++	lo->worker_task = kthread_run(loop_kthread_worker_fn,
+ 			&lo->worker, "loop%d", lo->lo_number);
+ 	if (IS_ERR(lo->worker_task))
+ 		return -ENOMEM;

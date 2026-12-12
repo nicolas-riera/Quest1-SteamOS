@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the native boot image (kernel + initramfs) from public sources only:
 #   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
-#     + kernel/loop-no-discard-on-ext4.patch + kernel/cgroup-events-frozen.patch
+#     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch
 #     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch
@@ -51,6 +51,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/quest1-kernel.patch"
 	# holo.img sits on ext4, where Meta disabled punch hole: no failing discards on loop0
 	git -C kernel apply "$P/kernel/loop-no-discard-on-ext4.patch"
+	# the loop worker reclaims without I/O: under memory pressure it waited on holo.img's own journal (freezes)
+	git -C kernel apply "$P/kernel/loop-worker-noio.patch"
 	# systemd needs a "frozen" key in cgroup.events to notice that a cgroup became empty
 	git -C kernel apply "$P/kernel/cgroup-events-frozen.patch"
 	# Bluetooth: the WCN3990 on hci_uart's QCA protocol (firmware download, 3 Mbit/s, the address in the NVM)

@@ -3,6 +3,52 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-12 (afternoon): the freezes were holo.img's loop device waiting on itself
+
+Worst cases with apps, over a stream: Chromium with five YouTube tabs (`tabs.sh`), the same with Steam's dashboard
+shown first and clicked (`tabs2.sh dashfirst`), or with Steam restarted over the tabs and the stream started again
+(`tabs2.sh steam`). On the lazy-trim kernel two of about five runs froze the headset (12:57, 13:37): ping answered,
+SSH and the serial shell did not, and only the power button helped.
+
+**What the freeze looked like.** A small daemon (mlocked, SCHED_FIFO) copied the kernel log and one line of
+counters a second to the USB serial console, read by the PC, so the record survives the freeze. At 13:37 the memory
+had already come back (q1-memguard had ended a Chrome process: 180-290 MB free, 226 MB available, no direct reclaim
+any more), yet from 13:37:04 not one read from storage completed and the blocked tasks went from 14 to 92. The
+tasks waited for a request tag (`bt_get`, readahead into ext4), for a page (`wait_on_page_bit_killable`) and for
+the ext4 journal (`do_get_write_access` from `file_update_time` and `fdatasync`): the signature of the 2026-12-01
+freeze too. Memory was the trigger, not the state the headset stayed in: the block path stopped.
+
+**The cause.** On the development headset the root is `holo.img`, a file on `/userdata`'s ext4 seen through
+`/dev/loop0`. All of loop0's I/O is done by one kernel thread, `loop0`, which reads and writes the backing file
+(direct I/O). Its allocations there are `GFP_KERNEL`; under memory pressure one goes into direct reclaim, and with
+`__GFP_FS` reclaim may shrink the inode cache of the file system *on loop0*: evicting an inode can start a journal
+handle on holo.img's ext4, which waits for a journal commit, which needs loop0's I/O, which only this thread does.
+The thread waits on itself; everything that reads the root waits on it; the tags run out. Linux fixed this upstream
+("loop: set PF_MEMALLOC_NOIO for the worker thread", 4.18, and "loop: Add PF_LESS_THROTTLE to block/loop device
+thread", 4.14); Meta's 4.4 has neither. `kernel/loop-worker-noio.patch` sets both flags on the worker:
+`memalloc_noio_flags()` then clears `__GFP_IO`/`__GFP_FS` for all its allocations, direct reclaim included
+(`try_to_free_pages`), so it never waits on a file system's I/O. A flashed install boots `userdata` as the root
+without a loop device and does not have this cycle; the development layout does, and the image build runs there.
+
+**Checked** (kernel `boot-noio`, `/proc/<loop0>/stat` flags 0x388040: both set): the three worst cases, five runs
+in a row with the stream up (`tabs2.sh steam` twice more, `tabs.sh 5`, `tabs2.sh dashfirst`), plus one run before
+them. No freeze. Blocked tasks at most 14 (92 at the freeze), loop0's and sda's in-flight requests moving every
+second, MemAvailable down to 59-89 MB, swap up to 1.8 GB, major faults up to 76,000 a second (zram's). q1-memguard
+ended 2 Chrome processes in most runs (130-243 MB each); Chromium's tab pages stayed open, Steam was active, the
+stream and vrcompositor (the same process all along) ran on, 71.7 fps at the end, no new core dump in the tests.
+
+**Also kept, for the memory side.** `vm.extra_free_kbytes=98304` (device/holo-perf.sh): kswapd starts ~96 MB
+earlier and keeps ~160 MB free, so the GPU bursts of Steam's dashboard over the tabs find free pages instead of
+sending SteamVR's real-time threads into direct reclaim (before it, free memory sat at the low watermark for
+minutes before the 12:57 freeze). MemAvailable reads ~96 MB lower for it; an everyday stream with the dashboard then
+dips to 156-161 MB, so q1-memguard's pressure line needs under 150 MB (or under 400 MB with 350 storage faults a
+second). And the user's `app.slice` (Flatpak apps) has `MemoryHigh=768M`, `MemoryMax=1G`: it never triggered in
+these tests (swapped pages leave the cgroup's charge, Chromium stayed under 700 MB resident), a bound for an app
+that keeps its memory resident.
+
+The serial logger now also asks the kernel for the blocked tasks' stacks (sysrq `w`, at most three times) when 30
+tasks are blocked, so a freeze of another kind would leave its stacks on the PC.
+
 ## 2026-12-12: the headset froze with Steam, SteamVR and a stream only: memory given back, a last resort
 
 The user used the headset's Steam during a Steam Link VR stream, a few minutes after Steam had restarted, while a
