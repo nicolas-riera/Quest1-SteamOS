@@ -13,6 +13,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 - YouTube 1080p60 in Chromium (2026-12-05; pick 1080p60 in the quality menu): smooth in the dashboard, also while
   doing something else on the headset.
+- The microphone with the fan's noise filtered out (2026-12-12, src/q1denoise, docs/audio.md: pauses -45 -> -63
+  dBFS): the voice by ear in a call or a game.
 
 ## Steam Link VR and streaming (first)
 
@@ -39,12 +41,6 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   `QUEST1_CAMERA_FORCE`). Find which state goes out of step while the stream is frozen and fix it in the code.
 - The microphone's latency in Steam Link VR (user, 2026-12-05: "still a bit of mic latency, but better"; the sound's
   delay and the crackle are fixed). Measured 2026-11-30: 107-167 ms round trip, no clock drift on the headset.
-- The microphone while the speakers play (user, 2026-12-06: "I become completely inaudible"). Noise and transient
-  suppression are off since 2026-12-08 (docs/audio.md: they cut 21-28 % of the voice): the user to judge by ear in
-  a voice call with sound playing. The voice's gain was lowered 4.5 dB on 2026-12-09 (it hit a ceiling at 0.86 of
-  full scale). The fan's noise is filtered out since 2026-12-12 (src/q1denoise, docs/audio.md: pauses -45 -> -63
-  dBFS): the user to judge the voice by ear in a call or a game. Open: AEC3's near-end tuning if the echo bothers
-  others.
 - Hidden area mesh (2026-12-04): the driver declares none. Worn test first (`tools/headset-dev/q1rings.cpp`: the
   last ring seen whole), then a mesh for vrcompositor's eye passes and Monado's warp. vrlink does not pass it to the PC.
 - Latency (docs/streaming.md item 15): decode 12.3 ms, decoded frame to vrlink 7.2, then 30.9 ms to the light
@@ -127,10 +123,6 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - The room after a new map (docs/boundary.md "A new map, made walking the room"): a boot with the headset moved
   elsewhere; the 5.4 degrees of yaw across a reboot. Map state worn: the chaperone hidden while relocalizing,
   `collisionBounds` alpha live, BAD_WINDOW/BAD_COUNT and kBadHideS tuned.
-- Hand tracking v72: installed on the development headset by `device/holo-android-tracking.sh install`
-  (2026-12-09); worn: fluid, the size right, steadier when still, less latency (docs/hand-tracking.md sections 18-20).
-  Open: the wrist still drifts with the engine while only the fingers move; the samples are 56 ms old at best (the
-  engine's own time).
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
 - vrcompositor 2.19.3 frees a texture twice when a client destroys a dashboard overlay the dashboard has drawn
@@ -166,7 +158,7 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   1.5-2.3 s of CPU in Valve's JS. Steam's "Low Performance Mode" and "Reduce motion": the user's call.
 - GPU per frame during a stream (docs/performance.md, docs/streaming.md): the dashboard's curved panels (1.15 ms),
   the controllers' cost worn (~2 ms), sRGB conversions in hardware.
-- Memory: vrclient's upload ring in Steam's browser keeps ~59 MB; Steam's UI renderer holds ~100 MB of live JS heap.
+- Memory: Steam's UI renderer holds ~100 MB of live JS heap (not garbage: a forced GC gave 13-20 MB back).
 - Passthrough: q1-ptprovider takes 32-33 % of a core while the room view shows; depth artifacts at object edges
   (snap the mesh across a depth step); the top cameras' part mapped at 3 m; Meta's route to depth (the Venus
   encoder's motion vectors).
@@ -224,7 +216,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - Light overclocks within what other MSM8998 devices run stable.
 - x86 games (FEX, Proton), very low priority (Ruby games: quest2-steamos's `_isatty` fix, credit it).
 - Other controllers (Windows Mixed Reality, Quest 2), Quest 3 controllers once TouchPlus-on-Quest-1 is finished.
-- Hand tracking extras: lower latency (trackingservice's future poses, a higher frequency), Skeletal Input read back by
+- Hand tracking extras: lower latency (the samples are 56 ms old at best, the engine's own time: trackingservice's
+  future poses, a higher frequency), the wrist that drifts with the engine while only the fingers move (not
+  filterable without lag, docs/hand-tracking.md), Skeletal Input read back by
   an app, Test Controller with hands crashing vrcompositor (a second HMD window), the "multimodal" toggle.
 - Dual boot with a boot selector (very low priority).
 - Valve's Steam Frame kernel (7.2) instead of Meta's 4.4 once the port is stable (issue #5, the overpressure

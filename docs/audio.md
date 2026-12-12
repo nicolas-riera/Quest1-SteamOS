@@ -583,6 +583,9 @@ module's output and the output's monitor recorded together (deleted after the an
   0.51, where the ceiling would sit if it came before this volume; the voice in it was quieter, so this is not yet
   proof. To judge by ear in a call.
 
+User, in a voice call with sound playing (2026-12-09): "really good, only the fan's small noise" (the fan: next
+section).
+
 ## 2026-12-12: the fan's noise taken out of the microphone
 
 User: "for the microphone, just try to cancel the fan's sound: it is heard, and it keeps the headset's microphone
