@@ -112,10 +112,12 @@ cc -fPIC -shared -o $D/usr/local/lib/quest1-vk-steam/libquest1_vkredirect.so vkl
 # the decoder for FFmpeg's v4l2m2m decoders (q1-hwdec)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_v4l2.so v4l2shim/quest1_v4l2.c \
 	v4l2shim/quest1_vdec.c v4l2shim/quest1_streamclient.c v4l2shim/quest1_vrlink.c -lpthread -lm
-# Steam's stream client on ANGLE: its libEGL.so.1 and libGL.so.1, and the DRM display in name only that is its
-# libdrm.so.2 (device/holo-steam-session.sh links them into /usr/local/lib/quest1-streamclient)
+# Steam's stream client on ANGLE: its libEGL.so.1 and libGL.so.1, the DRM display in name only that is its
+# libdrm.so.2, and its libopenvr_api.so (device/holo-steam-session.sh links them into /usr/local/lib/quest1-streamclient)
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_angle_egl.so v4l2shim/quest1_angle_egl.c -ldl
 cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_streamdrm.so v4l2shim/quest1_streamdrm.c
+cc -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_streamovr.so v4l2shim/quest1_streamovr.c -ldl \
+	-lpthread
 # VA-API on the venus decoder (quest1_drv_video.so, libva's driver "quest1"), and the GBM device and render node
 # that Chromium wants for it on X11 (libquest1_gbm.so): the Flatpak Chromium's hardware video (device/holo-flatpak-gpu.sh)
 install -d $D/usr/local/lib/dri $D/usr/local/share/quest1

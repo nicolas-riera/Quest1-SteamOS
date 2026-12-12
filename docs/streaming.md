@@ -410,6 +410,39 @@ Seen so far:
   address 0xc, ANGLE's GLES and SDL3 on its stack), and vrcompositor 4 s later (a call to address 0 from
   `vrcompositor+0x2d1b94`, in its shared-resource code, as at 17:19 and 17:45). Since `TZ` is set it died and SteamVR
   restarted; before, the same kind of crash hung it (docs/todo.md).
+- The crash at a stream's end, found and avoided (2026-12-12 evening). It is vrcompositor 2.19.3's, and it comes from
+  the client's `DestroyOverlay`: SDL's OpenVR video driver, which the client draws with, makes one dashboard overlay,
+  shows the dashboard on it (`ShowDashboard`) and destroys it in `SDL_VideoQuit`, just before the client exits. Seen
+  with gdb (vrcompositor started under it by a test launcher, never attached) and `tools/headset-dev/ovloop.cpp`:
+  - the dashboard keeps, per overlay, slots (`vrcompositor+0x70400` sets one) that hold vrcompositor's own mip-mapped
+    copy of the overlay's picture twice when it has more levels than the slot's limit: a "level of detail" view
+    (renderer slot 27, `ImageViewLOD`) and the texture itself in a second field;
+  - when the overlay goes, the per-frame release list (`0x64dcc` → `0x72420`) clears its slots; `ReleaseTexture`
+    (renderer slot 31, `0x2deaa0`) nulls the field it is given only when the count reaches 0, and the overlay still
+    holds the texture then (it lets it go ~0.1-3 s later), so the second field keeps the pointer;
+  - the next clear or set of that slot (the next overlay given the same index) releases it again: a freed texture
+    and its shared image are used, and vrcompositor jumps into freed memory (the next overlay's import, `0x11a144`)
+    or glibc finds its heap corrupted ("double free or corruption", "corrupted size vs. prev_size").
+
+  A client that exits with its dashboard overlay alive is not hit: SteamVR destroys the overlay itself ("because
+  that process disconnected"), and that path does not leave the pointer. `ovloop`, one overlay per process, A/B on one
+  boot: overlay left to the exit, 6 processes out of 6 without a crash; `DestroyOverlay`, the crash at the 2nd. So the
+  client's `libopenvr_api.so` is now `src/v4l2shim/quest1_streamovr.c`: everything goes to Valve's library next to
+  the client, except `DestroyOverlay` of an overlay made by `CreateDashboardOverlay`, which is left to the exit (the
+  client quits 4 s after `SIGTERM`, the overlay goes then; `HideOverlay` can't take it away before, a dashboard
+  overlay's visibility is the dashboard's). Other overlays (SDL's cursor) are destroyed as asked. The client finds it
+  first in its library path, and SDL through `SDL_OPENVR_LIBRARY` in the environment (the client sets that hint to
+  Valve's absolute path at normal priority; the environment comes first). With another `IVROverlay` version the table
+  passes unchanged: the crash comes back, nothing else breaks (check after a SteamVR update).
+  One more thing had to change: `src/rpspectator/quest1_overlayview.c` wraps `dlsym("VR_GetGenericInterface")` in
+  Steam's processes and called one pointer for every library, so SDL's calls went to Valve's library past this one;
+  it now keeps one per library.
+  Measured on real streams (BALL x PIT, 25 s each, ended by `SIGTERM`, which SDL turns into a normal quit; panels
+  off): without the library (control), vrcompositor died at the 5th exit (after 5 exits with it in the same process);
+  with it, 10 exits of 10 in the vrcompositor that restarted, then one more after a Steam restart, each overlay
+  destroyed by SteamVR at the disconnect, the client gone 4 s after the signal, the decoder as before (1390 frames in
+  26 s, no decode timeout). A vrcompositor that already went through real destroys keeps its stale pointers: one that
+  had 4 died at the next exit anyway (a later clear of a poisoned slot), so counts start after a SteamVR restart.
 - Packet to frame, with the shim of 8441651 (trace build, 120 s at 1080p60, panels on): 9 ms median, 18 ms at the
   99th percentile, 40 ms at most, 6 frames over 30 ms, no reset. With the dashboard and the quick settings opened
   (the user's lag, reproduced with the driver's simulated system button and `OpenQuickAccessMenu()`), 40 s each:

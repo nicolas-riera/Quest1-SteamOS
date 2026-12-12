@@ -91,15 +91,16 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   constructor zeroes it and vrcompositor never makes GL objects), so it loaded the GL functions (the two ASSERTs
   `pGetUnsignedBytevEXT != nullptr`, no GL context) and called a null `glDeleteSemaphoresEXT`. The data had already
   been freed and its memory reused: a double release in vrcompositor as Steam's resources go away, a Valve bug. Our
-  layer's DestroySemaphore passes the call through. Nothing safe to do from outside so far (the freed memory may
-  hold anything); fewer Steam restarts make it rarer (below).
+  layer's DestroySemaphore passes the call through. Likely the dashboard slot bug below (a texture released twice
+  frees its shared image early); fewer Steam restarts make it rarer (below).
   Two more on 2026-12-12 during 2D streams, with no core (Steam's breakpad took them: `/tmp/dumps`, read on the
   headset with a minidump reader): 17:19, as the stream client died; 17:45, 30 s after the dashboard was opened
   with a simulated system button over the stream, a virtual call on an object whose vtable pointer is 0 (freed:
   `vrcompositor+0x2d5718`, called from `+0x2df0bc` in a resource import function that logs "Failed to create vulkan
   semaphore"). The same family: an object of the compositor's shared resources used after it went. 19:14, the same
   again as a 2D stream ended: the client crashed first as it closed (vrclient.so, address 0xc), then vrcompositor
-  (a call to address 0 from `+0x2d1b94`); it died and SteamVR restarted (`TZ` set, below).
+  (a call to address 0 from `+0x2d1b94`); it died and SteamVR restarted (`TZ` set, below). The 2D stream ones are the
+  dashboard slot bug below, avoided since in the stream client.
   On 2026-12-12 at 18:07:35, as a 2D stream session ended, vrcompositor did not crash but hung (the picture froze, its
   render loop stopped, new clients timed out on its pipe after 8 s: "openvr not available"). The journal has glibc's
   "corrupted size vs. prev_size in fastbins": a `free()` in vrcompositor's own code (an `fclose` in the function that
@@ -109,8 +110,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   waits on the arena lock it holds itself, while holding `tzset_lock`. Every thread that then stamps a log line (the
   main thread, Valve's ThreadWatchdog) waits on `tzset_lock`, and the main thread holds the lock the render thread
   needs. Read without attaching: the futex address in `/proc/PID/task/TID/syscall`, the lock words and the stack
-  scanned for return addresses through `/proc/PID/mem`. Who corrupted the heap is not known (the process had run
-  since 17:46, and one 2D stream from 17:58). The hang has a fix since, the corruption has not: `TZ` is set for
+  scanned for return addresses through `/proc/PID/mem`. The heap was corrupted by the dashboard slot bug below (the
+  process had run since 17:46, and one 2D stream from 17:58 ended at 18:07). The hang has a fix since: `TZ` is set for
   every service (device/holo-perf.sh), so `localtime()` no longer allocates (1000 calls: 1000 stats of
   /etc/localtime before, none after) and the crash handler should get to the end and let the process die and restart.
   Not yet seen on a real corruption.
@@ -132,28 +133,17 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   engine's own time).
 - Controllers: one woken up late must still connect; after a real tracking loss the headset keeps its last position.
 - The floor's direction seen adjusting at a put-on (user, 2026-11-12).
-- vrcompositor dies when dashboard overlays are destroyed and made again: it imports a stale fd number (the driver's
-  own fd of a freed exported memory, then one of the layer's timeline memfds) as an image (docs/desktop.md, "The crash
-  that parking avoids", 2026-12-05). q1apps parks closed apps' overlays instead; Steam's own 2D stream overlay can
-  still abort vrcompositor at a start or close. Next: where vrcompositor gets that number (what it keeps per shared
-  image after `vkGetMemoryFdKHR`), then make it hold.
-  2026-12-12, followed again (`ovloop 4 8`, the crash at the 3rd overlay in 3 runs of 3; tracer of close/sendmsg/recvmsg
-  preloaded and every vkAllocateMemory/vkGetMemoryFdKHR/vkFreeMemory logged by a test layer):
-  - vrcompositor exports each overlay image's memory and keeps the fd (no imports of overlay images at all in
-    `ovloop`); when the overlay goes it closes those fds at once (`vrcompositor+0x2cce14`) and frees the memory up to
-    seconds later. Once (a run with the stale use visible) it then sent a number the driver had just closed (an fd of
-    its own for an allocation) and our timeline memfd had taken, and closed it.
-  - Ruled out: the driver closing an fd it gave (`test_exportfd.c`: the fds of vkGetMemoryFdKHR, of exports and of
-    imports, stay the caller's after vkFreeMemory, straight and through the layer); an import losing its pages when the
-    export is freed (`test_importlife.c`: kept, under 64 MB + 64 MB of pressure); fd numbers reused for exports (the
-    layer giving every export a new number from 2048 up: still the 3rd overlay); fds received by socket (none renumbered
-    before the crash). Changing what vrcompositor closes (test preloads, not for keeping): its export fds kept open,
-    the 4th overlay crashed; its release site alone kept, the 3rd; no dma-buf of its own ever closed, the 4 overlays
-    went through and it died as `ovloop` disconnected (a jump into the heap in its connection code).
-  - The crash sites move (`CSharedImageLinux::ImportVulkanImage` at 0x2d0c68, 0x2cd308, 0x11a13c with a pointer short of
-    a byte), and the 18:07 hang began with glibc finding the heap corrupted: a use after free in vrcompositor's shared
-    images, which `ovloop` sets off reliably. Not found from outside yet; Steam's 2D stream sets it off at its exit
-    (19:14).
+- vrcompositor 2.19.3 frees a texture twice when a client destroys a dashboard overlay the dashboard has drawn
+  (found 2026-12-12, docs/streaming.md "The crash at a stream's end"): a dashboard slot keeps a pointer that the next
+  use of that slot releases again. Avoided where we can: Steam's stream client (its `libopenvr_api.so` leaves its
+  dashboard overlay to its exit, which SteamVR destroys cleanly) and q1apps (parks closed apps' overlays). Left:
+  - q1apps' parking keeps a hidden overlay per closed app for the next one, which SteamVR still lists; cleaner: each
+    app's dashboard overlay owned by a small process that exits with the app, so SteamVR destroys it at the
+    disconnect (the path that does not leave the pointer);
+  - other clients that destroy dashboard overlays: Steam's own at its restarts are the likely source of the crashes
+    at Steam restarts above; find which keys go by `DestroyOverlay` (vrcompositor's log names only those that go at a
+    disconnect);
+  - a vrcompositor that went through one such destroy keeps the stale pointer until it restarts.
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):
   remove it once SteamVR's own ring stops asserting (check after each SteamVR update).
 - A GPU page fault in a Steam process at each SteamVR stop (~4 s after `quest1-frame stop`, an address in no live

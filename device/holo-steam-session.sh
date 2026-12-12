@@ -140,19 +140,25 @@ if [ -n "$V4L2SRC" ]; then
 		"$V4L2SRC/quest1_angle_egl.c" -ldl
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_streamdrm.so \
 		"$V4L2SRC/quest1_streamdrm.c"
+	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_streamovr.so \
+		"$V4L2SRC/quest1_streamovr.c" -ldl -lpthread
 	gcc -std=gnu11 -O2 -Wall -fPIC -shared -fvisibility=hidden -o /usr/local/lib/libquest1_vlcfix.so \
 		"$V4L2SRC/quest1_vlcfix.c" -ldl
 fi
 # Steam's stream client (Steam Link) draws with ANGLE, on the GPU: these are its libEGL.so.1 and libGL.so.1, in a
 # directory only that process has in its library path (src/v4l2shim/quest1_streamclient.c). Its libdrm.so.2 there
 # is a display that exists in name only (src/v4l2shim/quest1_streamdrm.c): the client offers a video codec to the
-# PC only when it finds a DRM display next to the V4L2 decoder, and makes the decoder's frame buffers on it.
+# PC only when it finds a DRM display next to the V4L2 decoder, and makes the decoder's frame buffers on it. Its
+# libopenvr_api.so there passes everything to Valve's but DestroyOverlay of its dashboard overlay, left to the client's
+# exit (src/v4l2shim/quest1_streamovr.c: vrcompositor 2.19.3 frees that overlay's texture twice otherwise).
 if [ -f /usr/local/lib/libquest1_angle_egl.so ]; then
 	mkdir -p /usr/local/lib/quest1-streamclient
 	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-streamclient/libEGL.so.1
 	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-streamclient/libGL.so.1
 	[ -f /usr/local/lib/libquest1_streamdrm.so ] &&
 		ln -sfn ../libquest1_streamdrm.so /usr/local/lib/quest1-streamclient/libdrm.so.2
+	[ -f /usr/local/lib/libquest1_streamovr.so ] &&
+		ln -sfn ../libquest1_streamovr.so /usr/local/lib/quest1-streamclient/libopenvr_api.so
 fi
 # Hardware video decoding for a program that uses FFmpeg's V4L2 decoders (h264_v4l2m2m, hevc_v4l2m2m): the same
 # library turns their calls into what the venus decoder takes (src/v4l2shim/quest1_vdec.c). For example

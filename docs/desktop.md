@@ -164,6 +164,19 @@ dashboard like on the Frame.
   which the number is free and the layer's next `memfd_create` takes it. Why vrcompositor keeps that number is not
   found (`vkGetMemoryFdKHR` returns a new fd each time, never one already open). Also seen: the driver closes the fd
   of an import that fails, which the caller then closes again (EBADF).
+- The crash's cause, found on 2026-12-12 (docs/streaming.md, "The crash at a stream's end"): vrcompositor's dashboard
+  keeps a pointer to a texture it has released when a dashboard overlay it drew is destroyed, and releases it again at
+  the next use of that slot; the stale fds above were what the freed shared images left behind, not the cause. What
+  was ruled out on the way, with `ovloop` (`ovloop 4 8`, the crash at the 3rd overlay, 3 runs of 3): the driver
+  closing an fd it gave (`src/vklayer-steamvr/test_exportfd.c`: the fds of vkGetMemoryFdKHR, of exports and of imports
+  stay the caller's after vkFreeMemory, straight and through the layer); an import losing its pages when the export is
+  freed (`test_importlife.c`: kept, under 64 MB + 64 MB of pressure); fd numbers reused for exports (every export given
+  a new number from 2048 up: still the 3rd overlay); fds received by socket; Mesa's ownership of imported fds in the
+  layer; the layer's ring trim thread; dma-buf modifiers for every format; the overlay taken out of the dashboard
+  (flags, hidden) 1 s before `DestroyOverlay` (still the 3rd). What avoids it: no `ShowDashboard`, or no
+  `DestroyOverlay` (the overlay parked, or left to the client's exit: `ovloop ... hide noshutdown`, one overlay per
+  process, 6 of 6). The stream client now leaves its overlay to its exit (`src/v4l2shim/quest1_streamovr.c`); q1apps
+  still parks.
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow (the Flatpak Chromium excepted, below); SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 - Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,

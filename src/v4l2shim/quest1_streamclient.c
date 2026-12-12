@@ -10,6 +10,11 @@
 // So the client, and no other process, gets libquest1_angle_egl.so as its libEGL.so.1 and libGL.so.1: the client
 // starts itself again once with /usr/local/lib/quest1-streamclient first in its library path. Nothing of Valve's
 // is changed.
+//
+// Its libopenvr_api.so there is libquest1_streamovr.so (quest1_streamovr.c: vrcompositor 2.19.3 frees a texture twice
+// when a dashboard overlay is destroyed, and SDL destroys the stream's overlay as the client quits). The client finds
+// that name through the library path for its own calls, but hands SDL an absolute path (the SDL_OPENVR_LIBRARY hint,
+// set at normal priority): the same variable in the environment comes first (SDL 3 hints), so SDL loads it too.
 #define _GNU_SOURCE
 #include <libgen.h>
 #include <limits.h>
@@ -42,6 +47,8 @@ __attribute__((constructor)) static void quest1_streamclient_init(int argc, char
 	// the Adreno driver's dynamic vertex-binding stride draws nothing: without this every draw of the client is
 	// lost with no error (a clear still works), and the stream's window is transparent
 	setenv("ANGLE_FEATURE_OVERRIDES_DISABLED", "supportsExtendedDynamicState", 1);
+	if (access(GLDIR "/libopenvr_api.so", R_OK) == 0)
+		setenv("SDL_OPENVR_LIBRARY", GLDIR "/libopenvr_api.so", 1);
 	const char *old = getenv("LD_LIBRARY_PATH");
 	char *path;
 	if (asprintf(&path, GLDIR "%s%s", old ? ":" : "", old ? old : "") < 0)
