@@ -137,6 +137,23 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   that parking avoids", 2026-12-05). q1apps parks closed apps' overlays instead; Steam's own 2D stream overlay can
   still abort vrcompositor at a start or close. Next: where vrcompositor gets that number (what it keeps per shared
   image after `vkGetMemoryFdKHR`), then make it hold.
+  2026-12-12, followed again (`ovloop 4 8`, the crash at the 3rd overlay in 3 runs of 3; tracer of close/sendmsg/recvmsg
+  preloaded and every vkAllocateMemory/vkGetMemoryFdKHR/vkFreeMemory logged by a test layer):
+  - vrcompositor exports each overlay image's memory and keeps the fd (no imports of overlay images at all in
+    `ovloop`); when the overlay goes it closes those fds at once (`vrcompositor+0x2cce14`) and frees the memory up to
+    seconds later. Once (a run with the stale use visible) it then sent a number the driver had just closed (an fd of
+    its own for an allocation) and our timeline memfd had taken, and closed it.
+  - Ruled out: the driver closing an fd it gave (`test_exportfd.c`: the fds of vkGetMemoryFdKHR, of exports and of
+    imports, stay the caller's after vkFreeMemory, straight and through the layer); an import losing its pages when the
+    export is freed (`test_importlife.c`: kept, under 64 MB + 64 MB of pressure); fd numbers reused for exports (the
+    layer giving every export a new number from 2048 up: still the 3rd overlay); fds received by socket (none renumbered
+    before the crash). Changing what vrcompositor closes (test preloads, not for keeping): its export fds kept open,
+    the 4th overlay crashed; its release site alone kept, the 3rd; no dma-buf of its own ever closed, the 4 overlays
+    went through and it died as `ovloop` disconnected (a jump into the heap in its connection code).
+  - The crash sites move (`CSharedImageLinux::ImportVulkanImage` at 0x2d0c68, 0x2cd308, 0x11a13c with a pointer short of
+    a byte), and the 18:07 hang began with glibc finding the heap corrupted: a use after free in vrcompositor's shared
+    images, which `ovloop` sets off reliably. Not found from outside yet; Steam's 2D stream sets it off at its exit
+    (19:14).
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):
   remove it once SteamVR's own ring stops asserting (check after each SteamVR update).
 - A GPU page fault in a Steam process at each SteamVR stop (~4 s after `quest1-frame stop`, an address in no live
