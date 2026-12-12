@@ -379,10 +379,11 @@ committed). What `CV4L2Accel` does:
 - It never takes an event (no `DQEVENT`): the stream's size comes to it from the PC's control messages
   (`k_EStreamControlSetCaptureSize`, `VideoEncoderInfo`), not from `SOURCE_CHANGE`. So the shim's source-change
   handling does nothing for it, and a size change is its own CAPTURE set-up again.
-- After ~300 ms with no frame ("Timed out on decode"), it resets the decoder: `STREAMOFF` of both queues,
-  `STREAMON`, all 16 frame buffers queued again (also the ones its renderer still holds: the renderer's own `QBUF`
-  then fails, EINVAL, "Couldn't queue capture buffer"), frames marked "DroppedReset", and a keyframe asked of the PC.
-  When frames do not come within ~300 ms after a reset either, it resets again, every ~0.5 s.
+- One `poll()` of 30 ms with no frame ("Timed out on decode") and it resets the decoder: `STREAMOFF` of both
+  queues, `STREAMON`, all 16 frame buffers queued again (also the ones its renderer still holds: the renderer's own
+  `QBUF` then fails, EINVAL, "Couldn't queue capture buffer"), frames marked "DroppedReset", and a keyframe asked of
+  the PC. So a single frame that takes more than ~30-45 ms from packet to picture is a visible hitch. When frames do
+  not come after a reset either, it resets again, every ~0.5 s.
 - After enough of those, "BGetFrameDesc BAddObject failed": it turns hardware decoding off ("Unable to render hardware
   accelerated frame"), its software decoder fails at once ("Software H.264 decoding is failing, disconnecting") and the
   session ends. The stream that crashed at 17:19 (a capture-size change, below) ended the same way, and the client then
@@ -405,7 +406,26 @@ Seen so far:
   software decode). It answers a `SOURCE_CHANGE`, which this client never takes, so the fix has to follow what the
   client does at `SetCaptureSize`: to trace at the next one.
 - Leaving the stream by closing the game on the PC ends the session cleanly ("Streaming session complete", no core),
-  checked twice.
+  checked three times; but at 19:14 the same exit crashed: the client died in vrclient.so as it closed (SIGSEGV at
+  address 0xc, ANGLE's GLES and SDL3 on its stack), and vrcompositor 4 s later (a call to address 0 from
+  `vrcompositor+0x2d1b94`, in its shared-resource code, as at 17:19 and 17:45). Since `TZ` is set it died and SteamVR
+  restarted; before, the same kind of crash hung it (docs/todo.md).
+- Packet to frame, with the shim of 8441651 (trace build, 120 s at 1080p60, panels on): 9 ms median, 18 ms at the
+  99th percentile, 40 ms at most, 6 frames over 30 ms, no reset. With the dashboard and the quick settings opened
+  (the user's lag, reproduced with the driver's simulated system button and `OpenQuickAccessMenu()`), 40 s each:
+
+  | phase | frames over 30 ms | resets | vrcompositor fps |
+  | --- | --- | --- | --- |
+  | stream alone | 3 | 0 | 70-72 |
+  | dashboard + quick settings | 14 | 1 | 51-64 |
+  | dashboard still open | 3 | 1 | 56-58 |
+
+  vrcompositor took 17 ms a frame with the dashboard up (13.4 without): the lag the user sees with the dashboard is
+  mostly the compositor's frame rate, the decoder's slow frames second. The user confirmed it: no lag while the headset
+  does nothing, still some with the dashboard in use.
+- Tried: the shim's low-latency settings for this client too (as vrlink has them). Frames in decode order broke the
+  picture (the user saw it at once): Steam's H.264 has reordered frames, vrlink's HEVC has none. Realtime priority and
+  the turbo clock with the display order kept were not measured yet.
 
 Plan (hardware decode only: software decode is not an option, user decision 2026-11-07):
 1. ~~Standalone V4L2 test on venus~~ **done 2026-11-07** (`src/vdectest`, `run-tests.sh`): bit-exact, 9-11 ms per 1080p60 frame (above).

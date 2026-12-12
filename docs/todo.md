@@ -63,10 +63,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - Picture quality, the user's calls: a larger sharp centre (`steamvr/preferredFoveatedAngle`), the PC's sharpening.
 - Steam Link 2D: a gamepad connected to the headset itself, untested.
 - Steam Link 2D, decoder stalls (docs/streaming.md, "how the client decodes, and how a stall ends the stream"): the
-  client resets its decoder after ~300 ms without a frame, again and again while frames stay late, then gives up on
-  hardware decoding and the session ends. Catch what stalls the frames during the user's stream (bursts at alt-tab,
-  lag with the dashboard) with the shim's trace; and the 270x1080 capture-size change (twice on 2026-12-12, not
-  reproduced; the change tried answers `SOURCE_CHANGE`, which this client never takes).
+  client resets its decoder after one 30 ms wait without a frame, again and again while frames stay late, then gives
+  up on hardware decoding and the session ends. Left: the lag while the headset's dashboard is open (vrcompositor at
+  51-64 fps instead of 72, and more frames over 30 ms; measured, cause not found), realtime priority and the turbo
+  clock for this client's decoder (display order kept: decode order broke the picture), and the 270x1080
+  capture-size change (twice on 2026-12-12, the firmware's system error; not reproduced; the change tried answers
+  `SOURCE_CHANGE`, which this client never takes).
 - Hardware video decoding system-wide: GStreamer's v4l2 decoders (CAPTURE set up after SOURCE_CHANGE). Chromium
   (Flatpak) decodes H.264 on venus since 2026-12-05 (docs/desktop.md, "Chromium: the GPU and hardware video"); left
   there: VP9 in the VA driver (hidden frames) for YouTube's 4K, and other VA-API clients untried.
@@ -95,7 +97,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   headset with a minidump reader): 17:19, as the stream client died; 17:45, 30 s after the dashboard was opened
   with a simulated system button over the stream, a virtual call on an object whose vtable pointer is 0 (freed:
   `vrcompositor+0x2d5718`, called from `+0x2df0bc` in a resource import function that logs "Failed to create vulkan
-  semaphore"). The same family: an object of the compositor's shared resources used after it went.
+  semaphore"). The same family: an object of the compositor's shared resources used after it went. 19:14, the same
+  again as a 2D stream ended: the client crashed first as it closed (vrclient.so, address 0xc), then vrcompositor
+  (a call to address 0 from `+0x2d1b94`); it died and SteamVR restarted (`TZ` set, below).
   On 2026-12-12 at 18:07:35, as a 2D stream session ended, vrcompositor did not crash but hung (the picture froze, its
   render loop stopped, new clients timed out on its pipe after 8 s: "openvr not available"). The journal has glibc's
   "corrupted size vs. prev_size in fastbins": a `free()` in vrcompositor's own code (an `fclose` in the function that
