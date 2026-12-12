@@ -175,7 +175,6 @@ static int refuse(uint64_t overlay, void *view, uint32_t size, const char *why)
 static pthread_mutex_t view_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef void *get_generic_fn(const char *version, int *error);
-static get_generic_fn *real_get_generic;
 
 #define SPECT_TRIGGER "/tmp/quest1-spectator"
 #define VIEW_W 1280
@@ -456,6 +455,14 @@ static void *wrap(const char *version, void *iface)
 	if (!iface || !version)
 		return iface;
 	pthread_mutex_lock(&lock);
+	// already ours: a library between the caller and vrclient (Steam's stream client's libopenvr_api.so,
+	// src/v4l2shim/quest1_streamovr.c) asks through here too; a table wrapped twice would call itself
+	for (int i = 0; i < nproxies; i++)
+		if (iface == proxies[i])
+			goto out;
+	for (int i = 0; i < ntables; i++)
+		if (iface == tables[i])
+			goto out;
 	if (!strcmp(version, "IVROverlayView_003")) {
 		int i;
 		for (i = 0; i < nproxies && proxies[i]->real != iface; i++)
@@ -488,13 +495,38 @@ static void *wrap(const char *version, void *iface)
 		if (i < ntables)
 			out = tables[i];
 	}
+out:
 	pthread_mutex_unlock(&lock);
 	return out;
 }
 
-static void *get_generic(const char *version, int *error)
+// One wrapper per VR_GetGenericInterface found, each calling its own. 2026-12-12: with one pointer for all, a process
+// that looks the function up in two libraries (Steam's stream client: SDL in our libopenvr_api.so, which looks it up in
+// Valve's) had the first caller sent straight to the second library, past the first.
+static get_generic_fn *real_get_generic[4];
+#define GET_GENERIC(n) \
+	static void *get_generic##n(const char *version, int *error) \
+	{ \
+		return wrap(version, real_get_generic[n](version, error)); \
+	}
+GET_GENERIC(0)
+GET_GENERIC(1)
+GET_GENERIC(2)
+GET_GENERIC(3)
+static get_generic_fn *const get_generic[4] = {get_generic0, get_generic1, get_generic2, get_generic3};
+
+static void *get_generic_for(void *f)
 {
-	return wrap(version, real_get_generic(version, error));
+	void *out = f; // more than 4 libraries: the 5th unwrapped
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < 4; i++)
+		if (!real_get_generic[i] || real_get_generic[i] == (get_generic_fn *)f) {
+			real_get_generic[i] = (get_generic_fn *)f;
+			out = (void *)get_generic[i];
+			break;
+		}
+	pthread_mutex_unlock(&lock);
+	return out;
 }
 
 // Steam's dlsym. Anything but VR_GetGenericInterface goes straight on as a tail call, so that the real dlsym sees
@@ -508,10 +540,7 @@ EXPORT void *dlsym(void *h, const char *name)
 	// up the next one that way: endless recursion, vrlink crashed at start)
 	if (h != RTLD_NEXT && h != RTLD_DEFAULT && !strcmp(name, "VR_GetGenericInterface")) {
 		void *f = real_dlsym(h, name);
-		if (!f)
-			return NULL;
-		real_get_generic = (get_generic_fn *)f;
-		return (void *)get_generic;
+		return f ? get_generic_for(f) : NULL;
 	}
 #if defined(__has_attribute) && __has_attribute(musttail)
 	__attribute__((musttail))
