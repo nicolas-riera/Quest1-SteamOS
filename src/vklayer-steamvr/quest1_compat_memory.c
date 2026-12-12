@@ -9,9 +9,9 @@
  * which uploads its CPU-drawn pages through it, fills it. A large allocation made from vrclient.so or
  * vrcompositor (the ring is their only one of 64 MB or more) asks the kernel to back it page by page at the
  * first CPU touch (kernel/kgsl-lazy.patch, IOCTL_KGSL_LAZY_NEXT): the ring is written by the CPU before the
- * GPU reads it. Steam's webhelper goes all the way round the ring: the kernel moves the pages 3/8 of the ring
- * behind the write position (96 MB of 256, long consumed by the GPU) to where it writes next, so the ring stays
- * backed by about that much instead of filling up. Without that kernel patch the ioctl fails and nothing changes.
+ * GPU reads it. Steam's webhelper goes all the way round the ring: the kernel moves pages from behind the write
+ * position (runs written over a second ago) to where it writes next, and gives back the runs left alone (below), so
+ * the ring stays backed by what its writer uses. Without that kernel patch the ioctls fail and nothing changes.
  */
 #define LAZY_MIN_SIZE (64ull << 20)
 
@@ -31,6 +31,61 @@ static bool called_from_vrclient(void)
 	return false;
 }
 
+/*
+ * The ring's memory given back once its writer has left it (IOCTL_KGSL_LAZY_TRIM, kernel/kgsl-lazy.patch). Until
+ * 2026-12-12 a ring only ever grew to what its biggest burst had touched: 221 MB stayed in Steam's browser process
+ * after a Steam start, 51 MB in vrcompositor after SteamVR's, pinned and never swappable, while the headset froze for
+ * want of memory with Steam, SteamVR and a stream running. Once a second this thread asks the kernel for that: a 1 MiB
+ * run the CPU has not touched for 2 s loses its CPU mapping, and if nothing touches it in the next 2 s either (a touch
+ * maps it back, contents kept), its pages go back to the system and the GPU sees the scratch page there again.
+ */
+struct lazy_trim_args {
+	uint32_t age_ms;
+	uint32_t pad;
+	uint64_t freed; /* out: bytes given back */
+};
+
+static void *lazy_trim_thread(void *arg)
+{
+	int fd = (int)(intptr_t)arg;
+	uint64_t total = 0, logged = 0;
+	pthread_setname_np(pthread_self(), "q1-lazytrim");
+	for (;;) {
+		sleep(1);
+		struct lazy_trim_args t = { .age_ms = 2000 };
+		if (ioctl(fd, _IOWR(0x09, 0x59, struct lazy_trim_args), &t) != 0) {
+			LOG("lazy ring trim: not in this kernel (%s)\n", strerror(errno));
+			return NULL;
+		}
+		total += t.freed;
+		if (total - logged >= (64ull << 20)) { /* a line per 64 MB given back */
+			LOG("lazy ring trim: %llu MB given back so far\n", (unsigned long long)(total >> 20));
+			logged = total;
+		}
+	}
+	return NULL;
+}
+
+static void lazy_trim_start(int fd)
+{
+	static atomic_bool started;
+	if (atomic_exchange(&started, true))
+		return;
+	/* explicit scheduling: not the real-time policy of the thread that allocated the ring (vrcompositor's) */
+	pthread_attr_t a;
+	pthread_t th;
+	struct sched_param sp = { 0 };
+	pthread_attr_init(&a);
+	pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED);
+	pthread_attr_setschedpolicy(&a, SCHED_OTHER);
+	pthread_attr_setschedparam(&a, &sp);
+	pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+	pthread_attr_setstacksize(&a, 64 << 10);
+	if (pthread_create(&th, &a, lazy_trim_thread, (void *)(intptr_t)fd) != 0)
+		atomic_store(&started, false);
+	pthread_attr_destroy(&a);
+}
+
 static void lazy_hint(VkDeviceSize size)
 {
 	static atomic_int kgsl_fd = -2;
@@ -46,8 +101,10 @@ static void lazy_hint(VkDeviceSize size)
 			fd = expected;
 		}
 	}
-	if (fd >= 0 && ioctl(fd, _IOW(0x09, 0x58, a), &a) == 0)
+	if (fd >= 0 && ioctl(fd, _IOW(0x09, 0x58, a), &a) == 0) {
 		LOG("vrclient's %llu MB ring backed on first touch\n", (unsigned long long)(size >> 20));
+		lazy_trim_start(fd);
+	}
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMemoryAllocateInfo *ai,

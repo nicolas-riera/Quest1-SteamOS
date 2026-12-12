@@ -1,8 +1,8 @@
 diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
-index aadae6d..c3cd391 100644
+index aadae6dd..dc760611 100644
 --- a/drivers/gpu/msm/kgsl.c
 +++ b/drivers/gpu/msm/kgsl.c
-@@ -3330,6 +3330,18 @@ static uint64_t kgsl_filter_cachemode(uint64_t flags)
+@@ -3330,6 +3330,50 @@ static uint64_t kgsl_filter_cachemode(uint64_t flags)
  /* The largest allowable alignment for a GPU object is 32MB */
  #define KGSL_MAX_ALIGN (32 * SZ_1M)
  
@@ -18,10 +18,42 @@ index aadae6d..c3cd391 100644
 +	return 0;
 +}
 +
++static struct vm_operations_struct kgsl_gpumem_vm_ops;
++
++long kgsl_ioctl_lazy_trim(struct kgsl_device_private *dev_priv,
++		unsigned int cmd, void *data)
++{
++	struct kgsl_lazy_trim *param = data;
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long age;
++	uint64_t freed = 0;
++
++	if (mm == NULL || param->pad)
++		return -EINVAL;
++	age = msecs_to_jiffies(clamp_t(u32, param->age_ms, 500, 60000));
++
++	down_read(&mm->mmap_sem);
++	for (vma = mm->mmap; vma; vma = vma->vm_next) {
++		struct kgsl_mem_entry *entry = vma->vm_private_data;
++
++		if (vma->vm_ops != &kgsl_gpumem_vm_ops || entry == NULL ||
++				entry->priv != dev_priv->process_priv ||
++				!(entry->memdesc.priv & KGSL_MEMDESC_LAZY))
++			continue;
++		freed += (uint64_t) kgsl_lazy_trim(&entry->memdesc, vma, age)
++			<< PAGE_SHIFT;
++	}
++	up_read(&mm->mmap_sem);
++
++	param->freed = freed;
++	return 0;
++}
++
  static struct kgsl_mem_entry *gpumem_alloc_entry(
  		struct kgsl_device_private *dev_priv,
  		uint64_t size, uint64_t flags)
-@@ -3389,6 +3401,11 @@ static struct kgsl_mem_entry *gpumem_alloc_entry(
+@@ -3389,6 +3433,11 @@ static struct kgsl_mem_entry *gpumem_alloc_entry(
  
  	if (flags & KGSL_MEMFLAGS_SECURE)
  		entry->memdesc.priv |= KGSL_MEMDESC_SECURE;
@@ -34,7 +66,7 @@ index aadae6d..c3cd391 100644
  	ret = kgsl_allocate_user(dev_priv->device, &entry->memdesc,
  		size, flags);
 diff --git a/drivers/gpu/msm/kgsl.h b/drivers/gpu/msm/kgsl.h
-index 05d9e3a..35ebd86 100644
+index 05d9e3aa..159df7f8 100644
 --- a/drivers/gpu/msm/kgsl.h
 +++ b/drivers/gpu/msm/kgsl.h
 @@ -194,6 +194,8 @@ struct kgsl_memdesc_ops {
@@ -46,26 +78,33 @@ index 05d9e3a..35ebd86 100644
  
  /**
   * struct kgsl_memdesc - GPU memory object descriptor
-@@ -228,6 +230,8 @@ struct kgsl_memdesc {
+@@ -228,6 +230,13 @@ struct kgsl_memdesc {
  	struct dma_attrs attrs;
  	struct page **pages;
  	unsigned int page_count;
-+	/* lazy rings: jiffies each 1 MiB run got its memory, 0 not backed (Quest 1) */
++	/*
++	 * lazy rings (Quest 1), per 1 MiB run: jiffies of the CPU's last fault
++	 * in it (it got its memory, or was mapped back), 0 not backed; jiffies
++	 * its CPU mapping was taken away by IOCTL_KGSL_LAZY_TRIM, 0 mapped
++	 */
 +	unsigned long *lazy_runs;
++	unsigned long *lazy_zapped;
  	unsigned int cur_bindings;
  	/*
  	 * @lock: Spinlock to protect the gpuaddr from being accessed by
-@@ -454,6 +458,8 @@ long kgsl_ioctl_gpu_sparse_command(struct kgsl_device_private *dev_priv,
+@@ -454,6 +463,10 @@ long kgsl_ioctl_gpu_sparse_command(struct kgsl_device_private *dev_priv,
  long kgsl_ioctl_allow_uid_high_priority(
  					struct kgsl_device_private *dev_priv,
  					unsigned int cmd, void *data);
 +long kgsl_ioctl_lazy_next(struct kgsl_device_private *dev_priv,
 +				unsigned int cmd, void *data);
++long kgsl_ioctl_lazy_trim(struct kgsl_device_private *dev_priv,
++				unsigned int cmd, void *data);
  long kgsl_ioctl_allow_tid_maximum_priority(
  					struct kgsl_device_private *dev_priv,
  					unsigned int cmd, void *data);
 diff --git a/drivers/gpu/msm/kgsl_device.h b/drivers/gpu/msm/kgsl_device.h
-index 1360528..176ed1a 100644
+index 13605285..176ed1aa 100644
 --- a/drivers/gpu/msm/kgsl_device.h
 +++ b/drivers/gpu/msm/kgsl_device.h
 @@ -469,6 +469,7 @@ struct kgsl_process_private {
@@ -77,20 +116,22 @@ index 1360528..176ed1a 100644
  
  struct kgsl_thread_private {
 diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
-index 9e42b2d..2cd90c5 100644
+index 9e42b2d4..28adcc0d 100644
 --- a/drivers/gpu/msm/kgsl_ioctl.c
 +++ b/drivers/gpu/msm/kgsl_ioctl.c
-@@ -106,6 +106,8 @@ static const struct kgsl_ioctl kgsl_ioctl_funcs[] = {
+@@ -106,6 +106,10 @@ static const struct kgsl_ioctl kgsl_ioctl_funcs[] = {
  			kgsl_ioctl_allow_uid_high_priority),
  	KGSL_IOCTL_FUNC(IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY,
  			kgsl_ioctl_allow_tid_maximum_priority),
 +	KGSL_IOCTL_FUNC(IOCTL_KGSL_LAZY_NEXT,
 +			kgsl_ioctl_lazy_next),
++	KGSL_IOCTL_FUNC(IOCTL_KGSL_LAZY_TRIM,
++			kgsl_ioctl_lazy_trim),
  };
  
  long kgsl_ioctl_copy_in(unsigned int kernel_cmd, unsigned int user_cmd,
 diff --git a/drivers/gpu/msm/kgsl_iommu.c b/drivers/gpu/msm/kgsl_iommu.c
-index d40f1cb..7c41825 100644
+index d40f1cba..7c41825f 100644
 --- a/drivers/gpu/msm/kgsl_iommu.c
 +++ b/drivers/gpu/msm/kgsl_iommu.c
 @@ -1838,6 +1838,34 @@ done:
@@ -129,21 +170,23 @@ index d40f1cb..7c41825 100644
  		struct kgsl_memdesc *memdesc, uint64_t offset, uint64_t size)
  {
 diff --git a/drivers/gpu/msm/kgsl_mmu.h b/drivers/gpu/msm/kgsl_mmu.h
-index fcf3b18..d26e70b 100644
+index fcf3b188..711df7bb 100644
 --- a/drivers/gpu/msm/kgsl_mmu.h
 +++ b/drivers/gpu/msm/kgsl_mmu.h
-@@ -229,6 +229,9 @@ int kgsl_mmu_map_offset(struct kgsl_pagetable *pagetable,
+@@ -229,6 +229,11 @@ int kgsl_mmu_map_offset(struct kgsl_pagetable *pagetable,
  		uint64_t virtaddr, uint64_t virtoffset,
  		struct kgsl_memdesc *memdesc, uint64_t physoffset,
  		uint64_t size, uint64_t flags);
 +int kgsl_iommu_lazy_remap(struct kgsl_pagetable *pt,
 +		struct kgsl_memdesc *memdesc, uint64_t offset,
 +		struct page **pages, unsigned int count);
++unsigned int kgsl_lazy_trim(struct kgsl_memdesc *memdesc,
++		struct vm_area_struct *vma, unsigned long age);
  int kgsl_mmu_unmap_offset(struct kgsl_pagetable *pagetable,
  		struct kgsl_memdesc *memdesc, uint64_t addr, uint64_t offset,
  		uint64_t size);
 diff --git a/drivers/gpu/msm/kgsl_sharedmem.c b/drivers/gpu/msm/kgsl_sharedmem.c
-index cfdec19..4fb22f4 100644
+index cfdec19d..1283da92 100644
 --- a/drivers/gpu/msm/kgsl_sharedmem.c
 +++ b/drivers/gpu/msm/kgsl_sharedmem.c
 @@ -439,6 +439,9 @@ static int kgsl_allocate_secure(struct kgsl_device *device,
@@ -165,7 +208,7 @@ index cfdec19..4fb22f4 100644
  	else if (flags & KGSL_MEMFLAGS_SECURE)
  		ret = kgsl_allocate_secure(device, memdesc, size);
  	else
-@@ -458,6 +463,202 @@ int kgsl_allocate_user(struct kgsl_device *device,
+@@ -458,6 +463,297 @@ int kgsl_allocate_user(struct kgsl_device *device,
  	return ret;
  }
  
@@ -283,6 +326,7 @@ index cfdec19..4fb22f4 100644
 +	zap_page_range(vma, vma->vm_start + ((unsigned long) t << PAGE_SHIFT),
 +			(unsigned long) n << PAGE_SHIFT, NULL);
 +	runs[t / KGSL_LAZY_CHUNK] = 0;
++	memdesc->lazy_zapped[t / KGSL_LAZY_CHUNK] = 0;
 +	got = 0;
 +	for (i = 0; i < n; i++) {
 +		if (memdesc->pages[t + i] == kgsl_lazy_scratch)
@@ -305,13 +349,35 @@ index cfdec19..4fb22f4 100644
 +
 +	mutex_lock(&kgsl_lazy_mutex);
 +	page = memdesc->pages[pgoff];
-+	if (page != kgsl_lazy_scratch)
++	if (page != kgsl_lazy_scratch) {
++		/*
++		 * backed: the CPU touched a run whose mapping
++		 * IOCTL_KGSL_LAZY_TRIM took away (or raced with another
++		 * fault): the same page again, the run in use
++		 */
++		if (memdesc->lazy_runs) {
++			memdesc->lazy_runs[pgoff / KGSL_LAZY_CHUNK] =
++				jiffies | 1;
++			memdesc->lazy_zapped[pgoff / KGSL_LAZY_CHUNK] = 0;
++		}
++		get_page(page);
 +		goto out;
++	}
 +	bitmap_zero(moved, KGSL_LAZY_CHUNK);
 +	if (memdesc->lazy_runs == NULL &&
-+			memdesc->page_count >= KGSL_LAZY_TRIM_MIN_PAGES)
-+		memdesc->lazy_runs = kcalloc(DIV_ROUND_UP(memdesc->page_count,
-+				KGSL_LAZY_CHUNK), sizeof(unsigned long), GFP_KERNEL);
++			memdesc->page_count >= KGSL_LAZY_TRIM_MIN_PAGES) {
++		unsigned int nruns = DIV_ROUND_UP(memdesc->page_count,
++				KGSL_LAZY_CHUNK);
++
++		memdesc->lazy_runs = kcalloc(nruns, sizeof(unsigned long),
++				GFP_KERNEL);
++		memdesc->lazy_zapped = kcalloc(nruns, sizeof(unsigned long),
++				GFP_KERNEL);
++		if (memdesc->lazy_zapped == NULL) {
++			kfree(memdesc->lazy_runs);
++			memdesc->lazy_runs = NULL;
++		}
++	}
 +
 +	got = kgsl_lazy_take_behind(memdesc, vma, first, spare);
 +	n = min_t(unsigned int, KGSL_LAZY_CHUNK, memdesc->page_count - first);
@@ -355,8 +421,11 @@ index cfdec19..4fb22f4 100644
 +	}
 +	for (i = 0; i < n; i++)
 +		memdesc->pages[first + i] = run[i];
-+	if (memdesc->lazy_runs)
++	if (memdesc->lazy_runs) {
 +		memdesc->lazy_runs[first / KGSL_LAZY_CHUNK] = jiffies | 1;
++		memdesc->lazy_zapped[first / KGSL_LAZY_CHUNK] = 0;
++	}
++	get_page(page);
 +	KGSL_STATS_ADD((uint64_t) added << PAGE_SHIFT,
 +		&kgsl_driver.stats.page_alloc,
 +		&kgsl_driver.stats.page_alloc_max);
@@ -365,24 +434,97 @@ index cfdec19..4fb22f4 100644
 +	return page;
 +}
 +
++/*
++ * IOCTL_KGSL_LAZY_TRIM (2026-12-12): a lazy ring only grew to what its
++ * biggest burst had touched, and kept it: 221 MB in Steam's browser process
++ * after a Steam start, 51 MB in vrcompositor after SteamVR's, pinned, while
++ * the headset froze for want of memory. A run the CPU has not touched for
++ * @age loses its CPU mapping (its pages stay); a CPU touch maps them back
++ * through kgsl_lazy_populate, which marks the run in use. A run still
++ * unmapped @age later goes back to the scratch page, for the GPU too, and
++ * its pages are freed: its last CPU write is then over 2 * @age old, long
++ * consumed by the GPU (the take from behind relies on 1 s). Caller holds
++ * mmap_sem; the faults take kgsl_lazy_mutex for every lazy page, so none
++ * maps a page this frees.
++ */
++unsigned int kgsl_lazy_trim(struct kgsl_memdesc *memdesc,
++		struct vm_area_struct *vma, unsigned long age)
++{
++	struct kgsl_mem_entry *entry =
++		container_of(memdesc, struct kgsl_mem_entry, memdesc);
++	struct page **scratch = kgsl_lazy_scratch_run;
++	unsigned int nruns, r, i, n, t, freed = 0;
++	unsigned long *runs, *zapped;
++
++	mutex_lock(&kgsl_lazy_mutex);
++	runs = memdesc->lazy_runs;
++	zapped = memdesc->lazy_zapped;
++	if (runs == NULL || zapped == NULL ||
++			atomic_read(&entry->map_count) != 1 ||
++			vma->vm_end - vma->vm_start < memdesc->size)
++		goto out;
++
++	nruns = DIV_ROUND_UP(memdesc->page_count, KGSL_LAZY_CHUNK);
++	for (r = 0; r < nruns; r++) {
++		if (!runs[r] || !time_after(jiffies, runs[r] + age))
++			continue;
++		t = r * KGSL_LAZY_CHUNK;
++		n = min_t(unsigned int, KGSL_LAZY_CHUNK,
++				memdesc->page_count - t);
++		if (!zapped[r]) {
++			zap_page_range(vma, vma->vm_start +
++					((unsigned long) t << PAGE_SHIFT),
++					(unsigned long) n << PAGE_SHIFT, NULL);
++			zapped[r] = jiffies | 1;
++			continue;
++		}
++		if (!time_after(jiffies, zapped[r] + age))
++			continue;
++		for (i = 0; i < n; i++)
++			scratch[i] = kgsl_lazy_scratch;
++		if (kgsl_lazy_gpu_remap(memdesc, t, scratch, n))
++			break;
++		for (i = 0; i < n; i++) {
++			struct page *page = memdesc->pages[t + i];
++
++			if (page == kgsl_lazy_scratch)
++				continue;
++			memdesc->pages[t + i] = kgsl_lazy_scratch;
++			put_page(page);
++			atomic_long_sub(PAGE_SIZE,
++					&kgsl_driver.stats.page_alloc);
++			freed++;
++		}
++		runs[r] = 0;
++		zapped[r] = 0;
++	}
++out:
++	mutex_unlock(&kgsl_lazy_mutex);
++	return freed;
++}
++
  static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  				struct vm_area_struct *vma,
  				struct vm_fault *vmf)
-@@ -475,6 +676,13 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
+@@ -475,7 +771,16 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
  	if (pgoff < memdesc->page_count) {
  		struct page *page = memdesc->pages[pgoff];
  
-+		if ((memdesc->priv & KGSL_MEMDESC_LAZY) &&
-+				page == kgsl_lazy_scratch) {
+-		get_page(page);
++		if (memdesc->priv & KGSL_MEMDESC_LAZY) {
++			/*
++			 * under kgsl_lazy_mutex, reference taken: the trim may
++			 * give a page back the moment the mutex is released
++			 */
 +			page = kgsl_lazy_populate(memdesc, vma, pgoff);
 +			if (IS_ERR(page))
 +				return VM_FAULT_OOM;
-+		}
-+
- 		get_page(page);
++		} else
++			get_page(page);
  		vmf->page = page;
  
-@@ -531,7 +739,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+ 		return 0;
+@@ -531,7 +836,7 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  		}
  
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.secure);
@@ -391,7 +533,7 @@ index cfdec19..4fb22f4 100644
  		atomic_long_sub(memdesc->size, &kgsl_driver.stats.page_alloc);
  	}
  
-@@ -544,6 +752,22 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
+@@ -544,6 +849,24 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
  
  	}
  
@@ -408,13 +550,15 @@ index cfdec19..4fb22f4 100644
 +		}
 +		kfree(memdesc->lazy_runs);
 +		memdesc->lazy_runs = NULL;
++		kfree(memdesc->lazy_zapped);
++		memdesc->lazy_zapped = NULL;
 +		return;
 +	}
 +
  	/* Free pages using the pages array for non secure paged memory */
  	if (memdesc->pages != NULL)
  		kgsl_pool_free_pages(memdesc->pages, memdesc->page_count);
-@@ -746,6 +970,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
+@@ -746,6 +1069,23 @@ int kgsl_cache_range_op(struct kgsl_memdesc *memdesc, uint64_t offset,
  	if (offset + size > memdesc->size)
  		return -ERANGE;
  
@@ -439,10 +583,10 @@ index cfdec19..4fb22f4 100644
  		addr = memdesc->hostptr;
  		/* Make sure the offset + size do not overflow the address */
 diff --git a/include/uapi/linux/msm_kgsl.h b/include/uapi/linux/msm_kgsl.h
-index 4a88598..5bd0c84 100644
+index 4a88598f..9b6e34ec 100644
 --- a/include/uapi/linux/msm_kgsl.h
 +++ b/include/uapi/linux/msm_kgsl.h
-@@ -1655,6 +1655,23 @@ struct kgsl_allow_tid_maximum_priority {
+@@ -1655,6 +1655,44 @@ struct kgsl_allow_tid_maximum_priority {
  	pid_t tid;
  };
  
@@ -462,6 +606,27 @@ index 4a88598..5bd0c84 100644
 +
 +#define IOCTL_KGSL_LAZY_NEXT \
 +	_IOW(KGSL_IOC_TYPE, 0x58, struct kgsl_lazy_next)
++
++/**
++ * struct kgsl_lazy_trim - give back the idle memory of lazy rings (Quest 1)
++ * @age_ms: how long a 1 MiB run must go without a CPU touch (500-60000)
++ * @pad: 0
++ * @freed: out, bytes given back by this call
++ *
++ * In the calling process's lazy rings (IOCTL_KGSL_LAZY_NEXT), a run backed by
++ * memory that the CPU has not touched for @age_ms loses its CPU mapping; if
++ * the CPU touches it again, the fault maps the same pages back. A run still
++ * unmapped @age_ms after that gives its pages back: the GPU sees the scratch
++ * page there again. Called about once a second.
++ */
++struct kgsl_lazy_trim {
++	__u32 age_ms;
++	__u32 pad;
++	__u64 freed;
++};
++
++#define IOCTL_KGSL_LAZY_TRIM \
++	_IOWR(KGSL_IOC_TYPE, 0x59, struct kgsl_lazy_trim)
 +
  #define IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY \
  	_IOW(KGSL_IOC_TYPE, 0x57, struct kgsl_allow_tid_maximum_priority)
