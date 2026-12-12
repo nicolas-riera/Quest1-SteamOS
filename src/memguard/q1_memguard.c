@@ -18,8 +18,13 @@
 // headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
 // SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
 //
-// While memory is short (under THRASH_MB, or major faults at THRASH_FAULTS / 4 a second), one line every
-// PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore.
+// While memory is short (under THRASH_MB, or under twice that with major faults at THRASH_FAULTS / 2 a second), one
+// line every PRESSURE_LOG_S seconds goes to the kernel log, so that a freeze leaves its history in pstore. A Steam
+// restart alone gives 500-700 faults/s with 1.5 GB available: not worth a line.
+// THRASH_FAULTS (2026-12-12): before the freeze of that day (old kernel) the same scenario peaked at 2288 major faults
+// a second with 186 MB available; with the lazy ring trim, three stress cycles (Steam restart, stream, dashboard
+// animated and clicked) never went past 996/s and never under 259 MB. 1000/s held for 3 s under 200 MB is therefore
+// thrash, not a burst, and is acted on before the headset stops answering.
 // Measured on the headset (2026-11-30/12-01): during a stream MemAvailable stays at 350-380 MB with 0-15 major
 // faults a second, and dips to 110-163 MB for a moment as a stream starts or stops.
 //
@@ -49,7 +54,7 @@
 #define THRASH_MB 200
 #endif
 #ifndef THRASH_FAULTS
-#define THRASH_FAULTS 2000
+#define THRASH_FAULTS 1000
 #endif
 #ifndef THRASH_S
 #define THRASH_S 3
@@ -231,7 +236,8 @@ int main(void)
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;
 		const int low = low_since && t - low_since >= LOW_S;
 		const int thrash = thrash_since && t - thrash_since >= THRASH_S && n >= WINDOW && rate >= THRASH_FAULTS;
-		if ((avail_mb < THRASH_MB || rate >= THRASH_FAULTS / 4) && t - logged_at >= PRESSURE_LOG_S) {
+		if ((avail_mb < THRASH_MB || (avail_mb < 2 * THRASH_MB && rate >= THRASH_FAULTS / 2)) &&
+		    t - logged_at >= PRESSURE_LOG_S) {
 			say("pressure: %ld MB available, swap %ld MB used, %.0f major faults/s (%d s average)\n", avail_mb,
 			    (field(meminfo, "SwapTotal:") - field(meminfo, "SwapFree:")) >> 10, rate, THRASH_S);
 			logged_at = t;

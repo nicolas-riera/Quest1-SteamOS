@@ -54,9 +54,19 @@ the biggest steamwebhelper process that Chromium marks as the one to end first (
 renderers; the browser is 0, its GPU and utility processes 200). Its thrash test also changed: the major faults are
 averaged over the last 3 s instead of every 0.5 s sample having to reach 2000 a second, since a thrash comes in bursts
 and one quieter sample reset the timer. And while memory is short (under 200 MB available, or 500 major faults a
-second) it writes one line every 10 s to the kernel log, so that a freeze leaves its history in pstore. Checked with a
+second; see below) it writes one line every 10 s to the kernel log, so that a freeze leaves its history in pstore. Checked with a
 test build that always found memory low: it ended the renderer (349 MB), Steam's UI answered CDP again, MemAvailable
 went from 420 to 1365 MB.
+
+**Three stress cycles** (Steam restarted, a stream started, Steam's VR window animated and clicked for ~3 min, each
+cycle; the trim kernel and the new q1-memguard): MemAvailable never under 259 / 287 / 303 MB, major faults at most
+524 / 940 / 996 a second (the peaks come within 8 s of Steam's start), never a sample over 1000, the stream up after
+every cycle, no new core dump. Swap (zram only, the file swap stayed at 0) went 232 → 298 → 369 MB across the
+cycles: cold pages of SteamVR's vrwebhelpers (55 MB for the biggest), which live on while only Steam restarts, not
+a leak. From these numbers q1-memguard's thrash rate went from 2000 to 1000 major faults a second (still held 3 s
+and under 200 MB): the freeze's own peak was 2288 with 186 MB left, a normal load now stays under 1000 with 259 MB
+or more. Its pressure line now needs under 200 MB, or under 400 MB with 500 faults a second: a Steam restart alone
+gives 500-700 a second with 1.5 GB free, which is not worth a line.
 
 ## 2026-12-12: a click in Steam's VR window: CPU 7 for the renderers' main threads
 
