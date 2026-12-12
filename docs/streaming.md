@@ -1840,8 +1840,8 @@ Now the shim publishes each submit's views with its pose (`/dev/shm/quest1-vrlin
 picks for the copy (`qsp_picture`) and draws that picture with them everywhere (`qcp_views`); only the choice of path
 before the copy (`qmc_want`) still reads the newest views, those of the picture it will most likely copy. The layer
 logs each change of the pictures' insets with the time of day ("the pictures' insets moved"). Checked: worn, the
-dashboard opened and closed several times with the head moving: no jump any more (user). The game-freeze case was not
-tried again.
+dashboard opened and closed several times with the head moving: no jump any more (user). The jump after a game freeze,
+as the PC's grid fades out, is gone too (user, 2026-12-12: "we fixed that").
 
 ### Steam's UI during a stream: the shim's checksum pass, 3 reads of every datagram (2026-12-12)
 

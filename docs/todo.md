@@ -30,9 +30,7 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   The "jump" the user saw at those freezes (2026-12-05): measured, a held picture stays in place for the head's
   rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
   back. A network cut still freezes the picture for itself plus the PC's throttle (~0.3 s; vrlink's own recovery
-  after it was fixed 2026-12-08): the network gaps are the lever. 2026-12-08: the one-frame jump of the whole stream
-  as the PC's grid fades out after a game freeze is likely the insets' pairing fixed that day for the dashboard
-  (docs/streaming.md, "Each picture drawn with its own insets"): check it worn.
+  after it was fixed 2026-12-08): the network gaps are the lever.
 - vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
