@@ -1003,6 +1003,8 @@ EXPORT int close(int fd)
 	if (e)
 		__atomic_store_n(&e->stale, true, __ATOMIC_RELEASE);
 	int r = (int)syscall(SYS_close, fd);
+	if (!e && !d)
+		q1vr_fd_closed(fd); // (quest1_vrlink.c)
 	if (e)
 		forget(e); // after the driver let go of the buffers
 	if (d)

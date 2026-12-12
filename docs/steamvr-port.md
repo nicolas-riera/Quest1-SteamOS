@@ -458,3 +458,10 @@ old one went (an overlapping recreation) stayed in `[1]` with `[0]` left empty o
 71.6-71.9 fps, Steam restarted after. Left open from this review: a decoder or encoder entry whose fd was closed
 behind the shim (a raw system call) is left allocated with its buffers; the vrlink gate keeps the datagrams of a link
 that went away; the driver's virtual display leaks a failed import's memory.
+
+Then the vrlink gate's output queue (src/v4l2shim/quest1_vrlink.c): the datagrams it handed on for a socket stayed
+queued when that socket was closed. They held slots of `gate_held` for good (a few link changes could use them up and
+drop frames), kept every later datagram queued behind them, and would have gone to the next socket given the same
+number. The shim's `close()` now has the gate drop them (`q1vr_fd_closed`, logged when there were any). Checked with
+the stream simulator (which has no network, so not this path) and installed, Steam restarted; a real stream across
+a link change is still to watch.

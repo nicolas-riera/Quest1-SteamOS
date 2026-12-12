@@ -973,6 +973,38 @@ static ssize_t hold_take(int fd, void *buf, size_t len, struct sockaddr *from, s
 	return got;
 }
 
+// A socket closed (from the shim's close()): the datagrams handed on for it and never taken leave the queue. They held
+// slots of gate_held for good, kept every later datagram queued behind them, and would have gone to the next socket
+// given the same number (2026-12-12 review).
+void q1vr_fd_closed(int fd)
+{
+	if (__atomic_load_n(&gate_out_head, __ATOMIC_RELAXED) < 0) // (a hint: rechecked under the lock)
+		return;
+	pthread_mutex_lock(&vnum_lock);
+	int prev = -1, dropped = 0;
+	for (int i = gate_out_head; i >= 0;) {
+		int next = gate_held[i].next;
+		if (gate_held[i].fd == fd) {
+			if (prev >= 0)
+				gate_held[prev].next = next;
+			else
+				gate_out_head = next;
+			if (gate_out_tail == i)
+				gate_out_tail = prev;
+			gate_held[i].next = gate_free;
+			gate_free = i;
+			dropped++;
+		} else {
+			prev = i;
+		}
+		i = next;
+	}
+	pthread_mutex_unlock(&vnum_lock);
+	if (dropped)
+		fprintf(stderr, "quest1_v4l2: vrlink: gate: socket %d closed with %d datagrams queued for it: dropped\n", fd,
+		        dropped);
+}
+
 // A datagram whose frame is not handed on: handed on as a copy (gate_blank), behind the datagrams queued. Returns
 // VN_PASS (b changed in place), VN_HELD or VN_DROP.
 static int gate_hand_blank(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
