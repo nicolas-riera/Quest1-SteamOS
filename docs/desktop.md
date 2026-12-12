@@ -430,6 +430,11 @@ the panels off; anonymous memory plus swap of every Chromium process from smaps,
   (2 kills a run with its 3 s window; with a 15 s window as a test, 1 kill after two minutes of this). Four tabs
   then run at ~440 MB available. The memory cgroup of the apps (`app.slice`, MemoryHigh 768M, cgroup v2 on this
   kernel) was hit 85,000 times over the day's tests: it pushes Chromium's own pages out first, as intended.
+- **Steam's minidumps**: Steam writes one for each of its asserts the first time it is hit (at every Steam start:
+  CEF crash reporting, the VR overlay of the main menu, `Plat_IsGamescope()`...) and one per crash, into
+  `/tmp/dumps`, in memory, and never sends them (the upload fails). 68 asserts and 4 crashes, 57 MB, after 3.5 hours
+  of tests with many Steam restarts. `q1-dumps-trim.timer` (device/holo-perf.sh) drops the asserts after 30 minutes
+  and the crashes after a day, every 15 minutes: 57 MB to 6.4 MB at its first run, the crashes kept.
 
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 

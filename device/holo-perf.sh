@@ -247,9 +247,34 @@ EOF
 chmod 755 /usr/local/sbin/q1-core
 echo 'kernel.core_pattern=|/usr/local/sbin/q1-core %P %s %t %e' > /etc/sysctl.d/90-quest1-core.conf
 
+# Steam's own minidumps (breakpad): one for each of its asserts the first time it is hit, at every Steam start, and
+# one per crash of Steam, SteamVR or their helpers, in /tmp/dumps. /tmp is in memory and they are never sent (the
+# upload fails here): 68 asserts and 4 crashes, 57 MB, after 3.5 hours with Steam restarted often (2026-12-12). The
+# asserts go after 30 minutes; a crash's dump stays a day (vrcompositor's are sometimes the only record of a crash:
+# Steam's handler takes the signal before the kernel's core). Read them on the headset only.
+cat > /etc/systemd/system/q1-dumps-trim.service <<'EOF'
+[Unit]
+Description=Drop Steam's old minidumps from /tmp (memory)
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/find /tmp/dumps -maxdepth 1 -type f ( -name assert_*.dmp -mmin +30 -o -name crash_*.dmp -mmin +1440 ) -delete
+EOF
+cat > /etc/systemd/system/q1-dumps-trim.timer <<'EOF'
+[Unit]
+Description=Drop Steam's old minidumps from /tmp every 15 minutes
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
-systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
-systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service
+systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
+systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
 [ -x /usr/local/sbin/q1-memguard ] && systemctl restart q1-memguard.service
 sysctl -q --system || true
 echo "holo-perf: zram swap on, sshd protected (restart sshd to apply: systemctl restart sshd)"
