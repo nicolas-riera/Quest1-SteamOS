@@ -607,10 +607,14 @@ static void qcp_destroy(struct device *d, VkDevice device, const struct qnv_copy
 	PFN_vkDestroyFramebuffer df = (PFN_vkDestroyFramebuffer)d->gdpa(device, "vkDestroyFramebuffer");
 	PFN_vkDestroyImageView dv = (PFN_vkDestroyImageView)d->gdpa(device, "vkDestroyImageView");
 	PFN_vkDestroyImage di = (PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage");
+	// under the lock qcp_get allocates from the pool with: a pool needs its calls one at a time (2026-12-12 review: a
+	// decoder reset destroys the old images while vrcompositor makes views of the new ones)
+	pthread_mutex_lock(&qcs.lock);
 	if (c->set)
 		fs(device, qcs.pool, 1, &c->set);
 	if (c->out_set)
 		fs(device, qcs.pool, 1, &c->out_set);
+	pthread_mutex_unlock(&qcs.lock);
 	df(device, c->fb, NULL);
 	dv(device, c->dst, NULL);
 	dv(device, c->src, NULL);
@@ -651,6 +655,13 @@ static int qcp_get(struct device *d, VkDevice device, int n)
 	if (k >= 0)
 		return k;
 	pthread_mutex_lock(&qcs.lock);
+	// again under the lock: two first views of one image on two threads made two copies, and only one was ever
+	// forgotten (2026-12-12 review)
+	for (unsigned j = 0; j < sizeof(qcp) / sizeof(qcp[0]); j++)
+		if (qcp[j].nv12 == qnv[n].image) {
+			pthread_mutex_unlock(&qcs.lock);
+			return (int)j;
+		}
 	unsigned i = 0;
 	while (i < sizeof(qcp) / sizeof(qcp[0]) && qcp[i].nv12)
 		i++;

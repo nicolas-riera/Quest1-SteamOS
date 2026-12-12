@@ -846,6 +846,45 @@ static PFN_vkVoidFunction mem_cache_proc(const char *name, PFN_vkVoidFunction ne
 	return NULL;
 }
 
+// What the shim keeps for a device goes with it (called by the WSI's vkDestroyDevice, before the driver's). Until
+// 2026-12-12 (review) the memory cache kept the device's freed memory and freed it on the dead device up to 3 s later,
+// and the readback staging images and the image table stayed: a new device with the same handle could be handed them.
+void shim_device_destroyed(VkDevice device)
+{
+	pthread_mutex_lock(&mc_lock);
+	for (uint32_t i = 0; i < MC_SLOTS; i++) {
+		struct mc_entry *e = &mc_tab[i];
+		if (e->m != VK_NULL_HANDLE && e->dev == device) {
+			if (e->cached) {
+				mc_real_free(device, e->m, NULL);
+				mc_cached_bytes -= e->size;
+			}
+			mc_erase(e);
+			i = (uint32_t)-1; // entries moved: start again
+		}
+	}
+	pthread_mutex_unlock(&mc_lock);
+	pthread_mutex_lock(&nm_lock);
+	PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)down_gdpa(device, "vkFreeMemory");
+	for (int k = 0; k < rb_n;) {
+		if (rb_tab[k].dev != device) {
+			k++;
+			continue;
+		}
+		if (real_destroy_image)
+			real_destroy_image(device, rb_tab[k].img, NULL);
+		if (free_mem)
+			free_mem(device, rb_tab[k].mem, NULL);
+		rb_tab[k] = rb_tab[--rb_n];
+	}
+	for (uint32_t s = 0; s < NM_SLOTS; s++)
+		if (nm_tab[s].img != VK_NULL_HANDLE && nm_tab[s].dev == device) {
+			nm_erase((int)s);
+			s = (uint32_t)-1; // entries moved: start again
+		}
+	pthread_mutex_unlock(&nm_lock);
+}
+
 // --- device extensions ANGLE requires and the Adreno 540 blob lacks -------------------------------------------------------
 // Chromium 157's ANGLE (2026-12-05: the Flatpak Chromium's GPU process on the Adreno) gives no OpenGL ES context at
 // all without VK_KHR_image_format_list ("does not meet ANGLE's minimum requirements"), and OpenGL ES 2.0 only, which

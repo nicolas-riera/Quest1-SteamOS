@@ -31,6 +31,7 @@ struct submit_job
 	uint32_t nbatches;
 	VkFence app_fence;
 	VkFence fence; // internal, when there are timeline signals or binary semaphores to recycle
+	bool fence_lost; // its submission failed: the fence never signals (the completer must not wait for it)
 	bool has_signals;
 };
 
@@ -206,6 +207,7 @@ static void *worker_main(void *arg)
 
 		pthread_mutex_lock(&d->queue_mutex);
 		VkResult r = d->QueueSubmit(j->queue, n, infos, fenced ? j->fence : j->app_fence);
+		j->fence_lost = r != VK_SUCCESS;
 		if (r == VK_SUCCESS && fenced && j->app_fence != VK_NULL_HANDLE)
 			r = d->QueueSubmit(j->queue, 0, NULL, j->app_fence);
 		pthread_mutex_unlock(&d->queue_mutex);
@@ -260,11 +262,23 @@ static void *completer_main(void *arg)
 		pthread_mutex_unlock(&d->mutex);
 
 		if (j->fence != VK_NULL_HANDLE) {
-			wait_fence(d, d->handle, j->fence);
+			// A failed submission's fence never signals: waiting for it hung this thread, and with it every timeline
+			// wait of the process and the drains of QueueWaitIdle, DeviceWaitIdle and DestroyDevice (2026-12-12
+			// review). Its signals are given anyway: the waiters go on (the work is lost either way).
+			if (!j->fence_lost)
+				wait_fence(d, d->handle, j->fence);
 			for (uint32_t b = 0; b < j->nbatches; b++)
 				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
 					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
 			fence_give(d, j->fence);
+		} else if (j->has_signals) {
+			// no internal fence (it could not be made): the queue drained instead, or its waiters would wait for ever
+			pthread_mutex_lock(&d->queue_mutex);
+			d->QueueWaitIdle(j->queue);
+			pthread_mutex_unlock(&d->queue_mutex);
+			for (uint32_t b = 0; b < j->nbatches; b++)
+				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
+					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
 		}
 		// Binary semaphores: one this job signaled that nobody waits on is idle now; one a later
 		// job consumed is destroyed by that job; the ones this job waited on are done.

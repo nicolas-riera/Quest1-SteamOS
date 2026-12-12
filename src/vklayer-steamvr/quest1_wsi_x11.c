@@ -203,6 +203,7 @@ static struct dev *find_dev(VkDevice device)
 
 static VKAPI_ATTR void VKAPI_CALL hook_DestroyDevice(VkDevice device, const VkAllocationCallbacks *alloc)
 {
+	shim_device_destroyed(device);
 	pthread_mutex_lock(&g_lock);
 	struct dev **pp = &devices, *d = NULL;
 	while (*pp && (*pp)->device != device)
@@ -252,6 +253,20 @@ static struct dev *dev_of_queue(VkQueue q)
 		d = d->next;
 	pthread_mutex_unlock(&g_lock);
 	return d;
+}
+
+//! A fence waited for until it signals (or the device is lost): the blob returns VK_TIMEOUT at once for UINT64_MAX.
+//! (2026-12-12 review: the present thread and destroy_sc passed UINT64_MAX, so they read the buffer, freed the image
+//! for the next acquire, or destroyed it, without the GPU copy being done.)
+//! steps: how many 100 ms waits at most (0: no limit).
+static VkResult wait_fence_steps(struct dev *d, VkFence f, unsigned steps)
+{
+	VkResult r;
+	unsigned n = 0;
+	do
+		r = d->WaitForFences(d->device, 1, &f, VK_TRUE, 100000000ull);
+	while (r == VK_TIMEOUT && (!steps || ++n < steps));
+	return r;
 }
 
 //! Wait (outside the queue lock) until fewer than max markers are in flight; returns a reset fence for the next one.

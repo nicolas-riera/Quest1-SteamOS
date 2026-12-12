@@ -372,3 +372,39 @@ Layer notes:
   by a *later* submission of the same process would deadlock; SteamVR's waits are on other processes' signals.
 - Requires that `/opt/hybris/lib/libvulkan.so.1` is a Khronos loader (its 1.2.183 version suggests so): to confirm on
   the device, otherwise the layer has to be preloaded differently.
+
+## 10. Stability review (2026-12-12)
+
+The user asked for a review for memory leaks and bugs before any release. Four reviewers read the layer (two halves),
+the shims and the driver; each finding was checked against the code before being fixed. Fixed (the rest, rare paths
+only, is in docs/todo.md):
+
+- **Layer, X11 swapchains** (quest1_wsi_x11_swapchains.c, used by Steam's webhelpers through quest1_vkshim): a direct
+  frame's image is marked held under the swapchain's mutex before `send()`, so the reader owns it from then on; a
+  failed send shuts the socket down and puts a held image back to free (that frame is lost). Fence waits go in 100 ms
+  steps (`wait_fence_steps`, quest1_wsi_x11.c): the Adreno blob returns `VK_TIMEOUT` at once for a `UINT64_MAX` wait;
+  `DestroySwapchain` gives up after 5 s. A failed present submission replaces the fence it had reset by a new
+  signalled one; a failed acquire submission gives the image back and wakes the waiters.
+- **Layer, device teardown** (quest1_vkshim.c): `vkDestroyDevice` first drops what the shim keeps for that device
+  (cached freed memory, readback staging images, the name table), which outlived the device before.
+- **Layer, emulated timeline submissions** (quest1_compat_submit.c): a job whose `vkQueueSubmit` failed no longer
+  waits for its fence (it never signals) but still signals its counters; a job with signals and no fence waits for
+  its queue to go idle first.
+- **Layer, Monado's picture of the stream** (quest1_compose.c, quest1_scanout_commit.c): a half-made buffer is freed
+  on failure and the failure is retried after an idle period instead of never; on Monado's reconnection the "already
+  sent" state of the picture and the HUD is reset (it was kept, so nothing was sent again).
+- **Layer, the NV12 copy** (quest1_modifier_copy.c): its descriptor sets are freed under the lock that allocates
+  them; a second copy of the same frame is looked up again under the lock (two threads made two).
+- **Shims** (src/v4l2shim): a decoder forgotten while another thread still had it is freed later, through a 4-slot
+  list (`q1dec_forget`); `dqevent` on a closing decoder returns `EBADF`; failed `calloc`s are checked; ANGLE's
+  `eglQueryString` keeps one string per display for the process's life (it freed one that callers still held).
+- **Driver** (src/steamvr-quest1): the present callback is set and called under a mutex, called on a copy outside
+  it; a failed `xrWaitFrame` ends the frame loop only when the instance or session is lost (it ended on any error);
+  the acquire and wait results are checked, a frame whose images could not be had is ended with no layer instead of
+  drawing into them; the blit's fence wait loops while `VK_TIMEOUT`, and an error no longer resets the fence.
+- **memtrim**: the trim thread is claimed with a compare-and-swap (two first threads could start two).
+
+Checked on the headset: built, installed atomically with backups, SteamVR and Steam restarted: vrcompositor
+71.4-71.8 fps, Monado 0 late, 0 never shown, no crash; then a Steam Link VR stream and the margin test of
+docs/performance.md (2026-12-12). Compiled only, not installed yet: `q1engines_head.c` (the head mapping is opened
+again when its file is replaced) and `q1handsd.c` (the little cores' floor when the saved minimum is already higher).

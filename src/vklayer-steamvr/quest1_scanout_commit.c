@@ -34,6 +34,8 @@ static uint32_t qs_mdp_format(const struct qd_swapchain *sc, uint32_t idx, int h
 // of the display time), tells when the frame is displayed and when it no longer reads an image. Without
 // Monado (or when it goes away) the layer commits the frames itself.
 
+static void qmc_mon_connected(void); // quest1_compose.c
+
 //! Connect to Monado and hand it the buffers. Returns true when sc->mon_sock is set.
 static bool qs_mon_connect(struct qd_swapchain *sc)
 {
@@ -70,8 +72,13 @@ static bool qs_mon_connect(struct qd_swapchain *sc)
 		close(fd);
 		return false;
 	}
+	// The head-locked overlay's and the stream's buffers go again on this connection: they were remembered by the
+	// socket's number, which a new socket mostly gets again (2026-12-12 review: after Monado restarted, frames named
+	// buffers the new Monado never got).
 	pthread_mutex_lock(&sc->mutex);
 	sc->mon_sock = fd;
+	sc->hud_sent_sock = 0;
+	qmc_mon_connected();
 	pthread_mutex_unlock(&sc->mutex);
 	qs_wake(sc);
 	LOG("direct scanout: Monado commits and re-projects the frames (%s)\n", Q1D_SOCKET);

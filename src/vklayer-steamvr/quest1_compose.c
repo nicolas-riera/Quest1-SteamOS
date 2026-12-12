@@ -65,6 +65,7 @@ static struct
 	struct qmc_buf b[Q1D_STREAM_BUFS];
 	unsigned n;
 	bool failed;
+	uint64_t failed_ns; //!< when it failed: tried again QMC_IDLE_NS later
 	uint32_t w, h;              //!< the buffers' size
 	struct qmc_pack pk;         //!< the frame's rows in them (quest1_modifier_record.c)
 	int latest;                 //!< the buffer of the last picture copied for a composited frame, -1
@@ -125,6 +126,32 @@ static int qmc_free_locked(void)
 	return -1;
 }
 
+//! A new connection to Monado (sc->mutex held, as qs_mon_present takes them): the buffers go to it again.
+static void qmc_mon_connected(void)
+{
+	pthread_mutex_lock(&qmc.lock);
+	qmc.sent_sock = 0;
+	qmc.sent = 0;
+	pthread_mutex_unlock(&qmc.lock);
+}
+
+//! A buffer's objects destroyed, whichever were made.
+static void qmc_buf_free(struct device *d, VkDevice device, struct qmc_buf *b)
+{
+	if (b->fb)
+		((PFN_vkDestroyFramebuffer)d->gdpa(device, "vkDestroyFramebuffer"))(device, b->fb, NULL);
+	if (b->view)
+		((PFN_vkDestroyImageView)d->gdpa(device, "vkDestroyImageView"))(device, b->view, NULL);
+	if (b->img)
+		((PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage"))(device, b->img, NULL);
+	if (b->mem)
+		((PFN_vkFreeMemory)d->gdpa(device, "vkFreeMemory"))(device, b->mem, NULL);
+	if (b->ahb)
+		qs_ahb.release(b->ahb);
+	memset(b, 0, sizeof(*b));
+	b->fd = -1;
+}
+
 //! One more buffer of w x h (render thread). Call with qmc.lock held.
 static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 {
@@ -156,8 +183,12 @@ static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 		r = ((PFN_vkCreateFramebuffer)d->gdpa(device, "vkCreateFramebuffer"))(device, &fc, NULL, &b->fb);
 	LOG("stream: composited by Monado: buffer %u for its pictures, %ux%u (%s): %d\n", qmc.n, w, h,
 	    b->ubwc ? "UBWC" : "linear", r);
-	if (r != VK_SUCCESS) { // (left as made: freed with nothing else, the next start makes them again)
+	if (r != VK_SUCCESS) {
+		// what was made goes now (until 2026-12-12 it stayed: a 16 MB gralloc buffer and its image lost at each such
+		// failure); no buffer is made again for QMC_IDLE_NS (the frames go the old way meanwhile)
+		qmc_buf_free(d, device, b);
 		qmc.failed = true;
+		qmc.failed_ns = now_ns();
 		return false;
 	}
 	qmc.w = w;
@@ -189,18 +220,7 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 			m.stream.buf = -1;
 			send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL);
 		}
-		if (b->fb)
-			((PFN_vkDestroyFramebuffer)d->gdpa(device, "vkDestroyFramebuffer"))(device, b->fb, NULL);
-		if (b->view)
-			((PFN_vkDestroyImageView)d->gdpa(device, "vkDestroyImageView"))(device, b->view, NULL);
-		if (b->img)
-			((PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage"))(device, b->img, NULL);
-		if (b->mem)
-			((PFN_vkFreeMemory)d->gdpa(device, "vkFreeMemory"))(device, b->mem, NULL);
-		if (b->ahb)
-			qs_ahb.release(b->ahb);
-		memset(b, 0, sizeof(*b));
-		b->fd = -1;
+		qmc_buf_free(d, device, b);
 	}
 	LOG("stream: composited by Monado: nothing composited for %llu s: its %u buffers freed\n",
 	    QMC_IDLE_NS / 1000000000ull, qmc.n);
@@ -233,6 +253,8 @@ static bool qmc_want(struct qd_swapchain *sc)
 	const bool tiles = qcs.pipe3 && qcp_views_live(&v) && qcp_tiles(&v, w, h, tile, tview);
 	pthread_mutex_lock(&qmc.lock);
 	const bool fits = !qmc.n || qmc_pack_fits(&qmc.pk, w, h, tiles, tile, tview);
+	if (qmc.failed && !qmc.n && now_ns() - qmc.failed_ns > QMC_IDLE_NS)
+		qmc.failed = false; // (with buffers made, qmc_release_locked clears it once they go)
 	bool ok = !qmc.failed && fits;
 	if (ok && qmc_free_locked() < 0) {
 		if (!qmc.n)

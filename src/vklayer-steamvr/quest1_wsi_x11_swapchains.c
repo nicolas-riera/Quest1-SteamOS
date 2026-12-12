@@ -16,28 +16,38 @@ static void *present_thread(void *arg)
 		pthread_mutex_unlock(&sc->m);
 
 		struct img *im = &sc->img[i];
-		d->WaitForFences(d->device, 1, &im->fence, VK_TRUE, UINT64_MAX);
+		wait_fence_steps(d, im->fence, 0);
 		if (sc->exportable && !sc->direct && !sc->out_of_date)
 			direct_try(sc);
 		if (sc->direct && !sc->out_of_date && im->wrote_x) {
-			// q1apps takes it from the buffer; the window is not drawn in X (its size is still checked)
+			// q1apps takes it from the buffer; the window is not drawn in X (its size is still checked). Held before it
+			// is sent: q1apps' DONE can come back before send() returns. (Until 2026-12-12 it was marked held after the
+			// size check's X round trip: a DONE in between was ignored and the image stayed held for good; a few of
+			// those and acquire waited for ever.) From the send on, the image is the reader's (DONE or direct off).
+			pthread_mutex_lock(&sc->m);
+			int held = sc->direct;
+			if (held)
+				im->state = IMG_HELD;
+			pthread_mutex_unlock(&sc->m);
 			struct q1f_msg m = {Q1F_FRAME, i};
-			if (send(sc->dsock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m)) {
-				uint32_t ww, wh;
-				if (!geometry(sc->s, &ww, &wh, NULL))
-					sc->out_of_date = 1;
-				else if (ww != sc->extent.width || wh != sc->extent.height)
-					sc->suboptimal = 1;
+			int sent = held && send(sc->dsock, &m, sizeof(m), MSG_NOSIGNAL) == (ssize_t)sizeof(m);
+			if (held) {
+				if (sent) {
+					uint32_t ww, wh;
+					if (!geometry(sc->s, &ww, &wh, NULL))
+						sc->out_of_date = 1;
+					else if (ww != sc->extent.width || wh != sc->extent.height)
+						sc->suboptimal = 1;
+				} else {
+					shutdown(sc->dsock, SHUT_RDWR); // the reader ends and turns direct off
+				}
 				pthread_mutex_lock(&sc->m);
-				if (sc->direct)
-					im->state = IMG_HELD; // until q1apps' DONE
-				else
-					im->state = IMG_FREE;
+				if (!sent && im->state == IMG_HELD)
+					im->state = IMG_FREE; // that frame is lost; the next ones go through X
 				sc->frames++;
 				pthread_cond_broadcast(&sc->cv);
 				continue; // with sc->m held, as the loop expects
 			}
-			shutdown(sc->dsock, SHUT_RDWR); // the reader ends and turns direct off
 		}
 		if (!sc->coherent) {
 			VkMappedMemoryRange r = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, im->bufmem, 0, VK_WHOLE_SIZE};
@@ -84,7 +94,7 @@ static void destroy_sc(struct swapchain *sc)
 	for (uint32_t i = 0; i < sc->n; i++) {
 		struct img *im = &sc->img[i];
 		if (im->fence) {
-			d->WaitForFences(d->device, 1, &im->fence, VK_TRUE, UINT64_MAX);
+			wait_fence_steps(d, im->fence, 50); // 5 s at most: a swapchain going away never hangs its app
 			d->DestroyFence(d->device, im->fence, NULL);
 		}
 		if (im->image)
@@ -477,8 +487,16 @@ static VkResult acquire(struct swapchain *sc, uint64_t timeout, VkSemaphore sem,
 		pthread_mutex_lock(&q_lock);
 		VkResult r = sc->d->QueueSubmit(sc->d->queue, 1, &si, fence);
 		pthread_mutex_unlock(&q_lock);
-		if (r != VK_SUCCESS)
+		if (r != VK_SUCCESS) {
+			// given back: the app never got it (2026-12-12 review: it stayed acquired for the swapchain's life, and a
+			// few of those left acquire waiting for ever)
+			pthread_mutex_lock(&sc->m);
+			im->in_xfer = back;
+			im->state = IMG_FREE;
+			pthread_cond_broadcast(&sc->cv);
+			pthread_mutex_unlock(&sc->m);
 			return r;
+		}
 	}
 	*index = (uint32_t)found;
 	return VK_SUCCESS;
@@ -564,6 +582,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				im->state = IMG_FREE;
 			}
 			pthread_mutex_unlock(&sc->m);
+			if (r != VK_SUCCESS) {
+				// reset above and never submitted: a fence that would never signal, which the present thread and
+				// destroy_sc wait for until it does; replaced by a signalled one
+				VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
+				VkFence nf;
+				if (d->CreateFence(d->device, &fci, NULL, &nf) == VK_SUCCESS) {
+					d->DestroyFence(d->device, im->fence, NULL);
+					im->fence = nf;
+				}
+			}
 		}
 		if (pi->pResults)
 			pi->pResults[i] = r;

@@ -15,3 +15,5 @@ extern const char *const wsi_instance_exts[];
 extern const unsigned wsi_instance_ext_count;
 // our entry point for an instance- or device-level command, or NULL
 PFN_vkVoidFunction wsi_proc(const char *name);
+// defined by the shim (quest1_vkshim.c): its caches of a device are dropped before the device goes
+void shim_device_destroyed(VkDevice device);
