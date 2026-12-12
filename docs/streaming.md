@@ -370,6 +370,43 @@ that, at 60 decoded frames a second (`perf stat -e v4l2:v4l2_dqbuf`: 300 frames 
 core in all (decoder thread 6 %, network 4.6 %, main thread 2.4 %, mostly waiting on fences: vrclient's glFinish).
 The CPU copy the client falls back to for odd sizes reads uncached memory now, slower.
 
+### 2026-12-12: how the client decodes, and how a stall ends the stream
+
+Traced through the shim (every decoder call of the client, BALL x PIT streamed at 1080p60; the trace build is not
+committed). What `CV4L2Accel` does:
+- It decodes one packet at a time: OUTPUT buffer 0 queued, the frame waited for with `poll()` (30 ms at a time), then
+  buffer 0 taken back and the next packet queued. A second thread (the renderer) gives the frame buffers back.
+- It never takes an event (no `DQEVENT`): the stream's size comes to it from the PC's control messages
+  (`k_EStreamControlSetCaptureSize`, `VideoEncoderInfo`), not from `SOURCE_CHANGE`. So the shim's source-change
+  handling does nothing for it, and a size change is its own CAPTURE set-up again.
+- After ~300 ms with no frame ("Timed out on decode"), it resets the decoder: `STREAMOFF` of both queues,
+  `STREAMON`, all 16 frame buffers queued again (also the ones its renderer still holds: the renderer's own `QBUF`
+  then fails, EINVAL, "Couldn't queue capture buffer"), frames marked "DroppedReset", and a keyframe asked of the PC.
+  When frames do not come within ~300 ms after a reset either, it resets again, every ~0.5 s.
+- After enough of those, "BGetFrameDesc BAddObject failed": it turns hardware decoding off ("Unable to render hardware
+  accelerated frame"), its software decoder fails at once ("Software H.264 decoding is failing, disconnecting") and the
+  session ends. The stream that crashed at 17:19 (a capture-size change, below) ended the same way, and the client then
+  died (SIGSEGV in vrclient.so), vrcompositor with it.
+
+Seen so far:
+- A second decoder session on venus (a test decoding as fast as it can, 2026-12-12 17:52) stalls the stream's
+  frames by 370 ms: the resets went on for the whole 50 s of the test and the session ended as above. Never run a
+  venus test during a stream.
+- During the user's own stream (17:41, the game window left for VS Code with alt-tab), bursts of resets and
+  msm_vidc "Failed to qbuf, -22" with nothing else running; the start of the burst was lost (journald dropped the
+  kernel's lines). The user also sees the stream lag while using the headset's dashboard (quick settings). Not
+  explained yet: the next one is to be caught with the trace (a ring of the last calls, written out at a reset).
+- The capture-size change: twice in one session (17:14 and 17:19) the PC changed the stream to 270x1080
+  (`k_EStreamControlSetCaptureSize`); the shim set the driver's CAPTURE to 272x1088, smaller than OUTPUT, the
+  client's `STREAMON` failed (EINVAL) and the firmware stopped with a system error. Minimising the game's window
+  (`ShowWindow`) or alt-tab later did not bring it back, so it is not reproduced. A shim change was tried and not committed:
+  the driver's frames kept at OUTPUT's size, and the client told the layout in which the firmware writes the
+  smaller picture at the start of each buffer (stride `AL(w, 128)`, `AL(h, 32)` lines; checked identical to a
+  software decode). It answers a `SOURCE_CHANGE`, which this client never takes, so the fix has to follow what the
+  client does at `SetCaptureSize`: to trace at the next one.
+- Leaving the stream by closing the game on the PC ends the session cleanly ("Streaming session complete", no core),
+  checked twice.
+
 Plan (hardware decode only: software decode is not an option, user decision 2026-11-07):
 1. ~~Standalone V4L2 test on venus~~ **done 2026-11-07** (`src/vdectest`, `run-tests.sh`): bit-exact, 9-11 ms per 1080p60 frame (above).
 2. **`/dev/video-dec0` for Steam** (1-3 days): the Frame's own node name (`steam-video-codec-setup.service` makes it), then see how

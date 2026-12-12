@@ -62,6 +62,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   it over a long run (`mjit.py`, vrcompositor's fps, fds and memory).
 - Picture quality, the user's calls: a larger sharp centre (`steamvr/preferredFoveatedAngle`), the PC's sharpening.
 - Steam Link 2D: a gamepad connected to the headset itself, untested.
+- Steam Link 2D, decoder stalls (docs/streaming.md, "how the client decodes, and how a stall ends the stream"): the
+  client resets its decoder after ~300 ms without a frame, again and again while frames stay late, then gives up on
+  hardware decoding and the session ends. Catch what stalls the frames during the user's stream (bursts at alt-tab,
+  lag with the dashboard) with the shim's trace; and the 270x1080 capture-size change (twice on 2026-12-12, not
+  reproduced; the change tried answers `SOURCE_CHANGE`, which this client never takes).
 - Hardware video decoding system-wide: GStreamer's v4l2 decoders (CAPTURE set up after SOURCE_CHANGE). Chromium
   (Flatpak) decodes H.264 on venus since 2026-12-05 (docs/desktop.md, "Chromium: the GPU and hardware video"); left
   there: VP9 in the VA driver (hidden frames) for YouTube's 4K, and other VA-API clients untried.
@@ -86,6 +91,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   been freed and its memory reused: a double release in vrcompositor as Steam's resources go away, a Valve bug. Our
   layer's DestroySemaphore passes the call through. Nothing safe to do from outside so far (the freed memory may
   hold anything); fewer Steam restarts make it rarer (below).
+  Two more on 2026-12-12 during 2D streams, with no core (Steam's breakpad took them: `/tmp/dumps`, read on the
+  headset with a minidump reader): 17:19, as the stream client died; 17:45, 30 s after the dashboard was opened
+  with a simulated system button over the stream, a virtual call on an object whose vtable pointer is 0 (freed:
+  `vrcompositor+0x2d5718`, called from `+0x2df0bc` in a resource import function that logs "Failed to create vulkan
+  semaphore"). The same family: an object of the compositor's shared resources used after it went.
 - Steam's client crashes now and then ~40 s after boot (`threaded-ml`, 2026-12-09 and 2026-12-12, 14:29:56, as
   SteamVR's apps came up): Valve's `libaudio.so`, `PulseSinkInputCallback` (audiosink_pulse.cpp) files a new
   sink-input, then walks its map of sinks and reads a node index of 0x4c400000, most likely the map changed by another
