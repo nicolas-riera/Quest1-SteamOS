@@ -89,6 +89,7 @@ struct App {
 	bool icon = false;
 	double gone_since = 0, close_at = 0, last_upload = 0, last_check = 0;
 	double show_until = 0, show_next = 0; //!< a parked overlay given to this app: ShowDashboard again until it is shown
+	bool was_visible = false;
 };
 
 static Display *dpy;
@@ -1077,9 +1078,16 @@ int main()
 					XKillClient(dpy, m);
 				a.close_at = 0;
 			}
+			// The app the dashboard has just shown takes the front; after that only pointing or typing at an app does.
+			// Raised for as long as it was visible, two visible overlays (one floating, or left shown under the
+			// keyboard) took the focus from each other every loop: Chromium's text fields kept losing it, 27 changes
+			// a second while typing (2026-12-12, user; X focus polled on :1).
 			bool visible = VROverlay()->IsOverlayVisible(a.ov);
-			if (visible)
+			if (visible && !a.was_visible)
 				bring_front(client);
+			if (visible != a.was_visible)
+				DBG("\"%s\": %s\n", a.name.c_str(), visible ? "visible" : "hidden");
+			a.was_visible = visible;
 			if (t - a.last_check > 2) { // the main window's title and icon come and change after it maps
 				a.last_check = t;
 				Window m = main_window(client);

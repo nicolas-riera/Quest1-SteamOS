@@ -107,7 +107,7 @@ cat > /etc/systemd/system/quest1-apps.service <<'EOF'
 [Unit]
 Description=Apps started by Steam, each in its own SteamVR dashboard overlay (q1apps)
 Requires=quest1-steamvr.service
-After=quest1-steamvr.service xvfb.service
+After=quest1-steamvr.service xvfb.service quest1-frame-dashboard.service
 PartOf=quest1-steamvr.service
 
 [Service]
@@ -119,6 +119,10 @@ Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
 Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 Nice=5
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 2; done; exit 1'
+# An overlay client that connects while no vrdashboard runs starts one itself, in its own cgroup (docs/passthrough.md):
+# q1apps then held SteamVR's dashboard, and the dashboard bar was gone each time q1apps exited after its last app
+# (2026-12-12). Wait for quest1-frame-dashboard's vrdashboard first (60 s at most, then start anyway).
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do pgrep -u steamos -x vrdashboard >/dev/null && exit 0; sleep 2; done; exit 0'
 ExecStart=/usr/local/bin/q1apps
 # also when q1apps exits on purpose: 5 s after the last app closed, so that SteamVR destroys its parked overlays
 Restart=always

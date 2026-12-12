@@ -63,8 +63,9 @@ Everything above is the same, except gamescope:
 
 ## Known limits
 
-- After `quest1-apps` restarts on its own (a crash: users never restart it), SteamVR's dashboard bar is missing
-  until SteamVR restarts (the unit's cgroup holds vrdashboard's processes). Left as is (user, 2026-12-05).
+- q1apps waits for vrdashboard before it connects (2026-12-12), at most 60 s. If the dashboard is still missing
+  then, q1apps starts it inside its own cgroup, and the next exit of q1apps takes the dashboard bar down until
+  SteamVR restarts. Not seen since the wait.
 - Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
   desktop and the dashboard then stall (see the Performance section of docs/todo.md).
 - Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
@@ -140,6 +141,10 @@ dashboard like on the Frame.
   "Chromium: the GPU and hardware video" below).
 - Laser input goes through XTest: pointing at an overlay raises its app (then the cover again) and gives it the
   focus. Closing the tab sends `WM_DELETE_WINDOW`, then kills the client 5 s later.
+  2026-12-12: an app whose overlay is visible took the focus at every loop, so two visible overlays (Chromium and
+  System Monitor) took it from each other: Chromium's fields kept losing it, worst while typing (user). The X focus,
+  polled on :1, changed ~27 times a second. Now an overlay that becomes visible takes the focus once; after that only
+  pointing or typing at an app does. Measured again: 5 changes in 120 s, and the user found Chromium fixed.
 - A closed app's overlay is not destroyed: it is parked (`VROverlayFlags_NoDashboardTab`, empty name, hidden) and
   the next app gets it, with its own name and icon (2026-12-03). vrcompositor 2.19.3 dies during the 3rd textured
   dashboard overlay shown after others were destroyed, every time (docs/todo.md, `tools/headset-dev/ovloop.cpp`);
@@ -152,6 +157,12 @@ dashboard like on the Frame.
   `glxgears` on :1: 4 apps one at a time (q1apps gone 5 s after each close, back by systemd), then two at once (the
   first close parked, no exit; the second, exit with 2 parked): vrcompositor the same process all along, its 6
   overlays destroyed by SteamVR.
+  That evening, after closing their last app, the user found SteamVR's dashboard bar gone: an overlay client that
+  connects while no vrdashboard runs starts one itself, inside its own cgroup (docs/passthrough.md). After a SteamVR
+  restart q1apps came up before quest1-frame-dashboard's vrdashboard, so it held the dashboard and took it down at each
+  exit. The unit now waits for vrdashboard first (device/holo-desktop.sh). Checked: after a SteamVR restart vrdashboard
+  is in quest1-frame-dashboard's cgroup, and when the user closed their last two apps, q1apps exited and came back
+  while vrdashboard, its vrwebhelper and vrcompositor stayed the same processes, with no core.
 - A window made floating stayed in the room after its app closed, as an empty frame (user, 2026-12-05, twice). SteamVR's
   dashboard (`dashboard/chunk~8012d0c89.js`, 2.19.3) makes a frame, the window around a dashboard overlay with its
   buttons, resize handle and dock state, for each dashboard overlay that has `VROverlayFlags_VisibleInDashboard`, and
