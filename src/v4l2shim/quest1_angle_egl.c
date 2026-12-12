@@ -321,23 +321,29 @@ EXPORT const char *eglQueryString(void *dpy, int name)
 {
 	static const char *(*p)(void *, int);
 	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-	static const char *from;
-	static char *with;
+	// one string per display's own (it stays the same for a display); never freed: a caller keeps the pointer (until
+	// 2026-12-12 one cached string, freed when another display asked: a use after free with two displays)
+	static struct {
+		const char *from;
+		char *with;
+	} made[8];
 	if (!p && !(*(void **)&p = real("eglQueryString")))
 		return NULL;
 	const char *r = p(dpy, name);
 	if (name != EGL_EXTENSIONS || !dpy || !r || strstr(r, dmabuf_ext))
 		return r;
+	const char *out = r;
 	pthread_mutex_lock(&lock);
-	if (from != r) { // the string a display gives stays the same: made once
+	unsigned i = 0;
+	while (i < 8 && made[i].from && made[i].from != r)
+		i++;
+	if (i < 8 && !made[i].from) {
 		char *s;
-		if (asprintf(&s, "%s %s", r, dmabuf_ext) >= 0) {
-			free(with);
-			with = s;
-			from = r;
-		}
+		if (asprintf(&s, "%s %s", r, dmabuf_ext) >= 0)
+			made[i].from = r, made[i].with = s;
 	}
-	const char *out = from == r ? with : r;
+	if (i < 8 && made[i].from == r)
+		out = made[i].with;
 	pthread_mutex_unlock(&lock);
 	return out;
 }

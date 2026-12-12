@@ -92,14 +92,18 @@ __attribute__((visibility("default"))) int pthread_create(pthread_t *thread, con
 	const int r = real(thread, attr, fn, arg);
 	if (zygote && r == 0) {
 		const pid_t me = getpid();
-		if (me != ctor_pid && running != me) {
+		// claimed atomically: two threads of a new renderer making threads at once each started a trimmer
+		// (2026-12-12 review)
+		pid_t was = __atomic_load_n(&running, __ATOMIC_ACQUIRE);
+		if (me != ctor_pid && was != me && __atomic_compare_exchange_n(&running, &was, me, 0, __ATOMIC_ACQ_REL,
+		                                                               __ATOMIC_ACQUIRE)) {
 			pthread_t t;
 			pthread_attr_t a;
 			pthread_attr_init(&a);
 			pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
 			pthread_attr_setstacksize(&a, 64 << 10);
-			if (real(&t, &a, trimmer, NULL) == 0)
-				running = me;
+			if (real(&t, &a, trimmer, NULL) != 0)
+				__atomic_store_n(&running, was, __ATOMIC_RELEASE);
 			pthread_attr_destroy(&a);
 		}
 	}

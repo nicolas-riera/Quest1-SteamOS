@@ -231,6 +231,8 @@ static struct enc *adopt(int fd)
 	if (fstat(fd, &st) < 0 || !is_venc(fd, &st))
 		return NULL;
 	struct enc *e = calloc(1, sizeof(*e));
+	if (!e)
+		return NULL; // the call goes to the driver as is
 	e->fd = fd;
 	e->rdev = st.st_rdev;
 	e->ino = st.st_ino;

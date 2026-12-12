@@ -515,6 +515,8 @@ struct q1dec *q1dec_adopt(int fd)
 	if (st.st_rdev != vdec_dev)
 		return NULL;
 	struct q1dec *e = calloc(1, sizeof(*e));
+	if (!e)
+		return NULL; // the call goes to the driver as is
 	e->fd = fd;
 	e->rdev = st.st_rdev;
 	e->ino = st.st_ino;
@@ -614,6 +616,7 @@ static void free_bufs(struct q1dec *e, int q)
 	e->count[q] = 0;
 }
 
+#define QDEC_GRAVE 4
 void q1dec_forget(struct q1dec *e)
 {
 	pthread_mutex_lock(&lock);
@@ -631,8 +634,19 @@ void q1dec_forget(struct q1dec *e)
 		syscall(SYS_close, e->ion);
 	if (e->evfd >= 0)
 		syscall(SYS_close, e->evfd); // which takes it out of the client's epoll set
-	pthread_mutex_destroy(&e->mu);
-	free(e);
+	// The struct itself goes QDEC_GRAVE closes later: q1dec_client_fd (16 times a submitted frame), q1dec_epoll_events
+	// and a blocking dqevent read it without a lock, after taking it from decs[] (2026-12-12 review: freed here at once,
+	// a decoder reset could free it under them, a crash or hang of vrlink). Its buffers and fds are gone already.
+	static struct q1dec *grave[QDEC_GRAVE];
+	static unsigned grave_n;
+	pthread_mutex_lock(&lock);
+	struct q1dec *old = grave[grave_n % QDEC_GRAVE];
+	grave[grave_n++ % QDEC_GRAVE] = e;
+	pthread_mutex_unlock(&lock);
+	if (old) {
+		pthread_mutex_destroy(&old->mu);
+		free(old);
+	}
 }
 
 // --- formats
@@ -1622,8 +1636,10 @@ static int dqevent(struct q1dec *e, struct v4l2_event *ev)
 		e->quiet_change = false;
 		if (e->pending_src)
 			break;
-		bool is_dead = e->dead;
+		bool is_dead = e->dead, closing = e->closing;
 		pthread_mutex_unlock(&e->mu);
+		if (closing)
+			return fail(EBADF); // closed meanwhile: the struct goes soon (q1dec_forget)
 		if (!wait || is_dead)
 			return fail(is_dead ? EIO : ENOENT);
 		struct pollfd pf = {.fd = e->fd, .events = POLLPRI};
