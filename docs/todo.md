@@ -225,3 +225,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - Dual boot with a boot selector (very low priority).
 - Valve's Steam Frame kernel (7.2) instead of Meta's 4.4 once the port is stable (issue #5, the overpressure
   organization): KGSL as a module first.
+
+## Other
+
+- Anti black smearing (user, 2026-12-12): the OLED panels smear dark areas when the head moves (the pixels are slow
+  to turn on from full black). Lift the black level just enough to hide it (the panel colour correction, PCC, or
+  Monado's warp), measured against the loss of contrast.
