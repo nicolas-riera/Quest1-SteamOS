@@ -136,10 +136,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - vrcompositor 2.19.3 frees a texture twice when a client destroys a dashboard overlay the dashboard has drawn
   (found 2026-12-12, docs/streaming.md "The crash at a stream's end"): a dashboard slot keeps a pointer that the next
   use of that slot releases again. Avoided where we can: Steam's stream client (its `libopenvr_api.so` leaves its
-  dashboard overlay to its exit, which SteamVR destroys cleanly) and q1apps (parks closed apps' overlays). Left:
-  - q1apps' parking keeps a hidden overlay per closed app for the next one, which SteamVR still lists; cleaner: each
-    app's dashboard overlay owned by a small process that exits with the app, so SteamVR destroys it at the
-    disconnect (the path that does not leave the pointer);
+  dashboard overlay to its exit, which SteamVR destroys cleanly) and q1apps (parks closed apps' overlays while
+  others are open, exits once none is left). Left:
   - other clients that destroy dashboard overlays: Steam's own at its restarts are the likely source of the crashes
     at Steam restarts above; find which keys go by `DestroyOverlay` (vrcompositor's log names only those that go at a
     disconnect);

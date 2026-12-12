@@ -16,7 +16,8 @@
 //    the dashboard showing it) raises that app's windows under the cover and gives it the keyboard focus;
 //  - closing the overlay from its control bar asks the app's windows to close (WM_DELETE_WINDOW), then kills
 //    the client if it is still there 5 s later; a closed app's overlay is parked without a tab and given to the next
-//    app, never destroyed (vrcompositor 2.19.3 dies after a few destroyed ones);
+//    app, never destroyed (vrcompositor 2.19.3 frees a texture twice when a dashboard overlay it drew is destroyed);
+//    once no app is left, q1apps exits (systemd starts it again), and SteamVR destroys the parked overlays itself;
 //  - during a Remote Play session (Steam's stream threads exist) it makes SPECT_TRIGGER: Monado then writes the VR
 //    view (NV12) to /dev/shm/quest1-spectator and q1screencast streams it from there, as the Frame streams what the
 //    headset shows (comp_window_mdp.c spect_tick, src/q1screencast). The cover turns dark blue for the session: that
@@ -1131,6 +1132,23 @@ int main()
 			}
 		}
 		spect_poll(t);
+
+		// Parked overlays only while other apps are open: 5 s after the last app went (a quick reopen keeps the
+		// process), q1apps exits and systemd starts it again (Restart=always). SteamVR then destroys its overlays itself
+		// ("because that process disconnected"), the one way that does not leave vrcompositor 2.19.3 a pointer to a
+		// freed texture (docs/streaming.md, "The crash at a stream's end", 2026-12-12); SteamVR lists nothing left
+		// open. The new process takes the windows already mapped (above), so an app opened meanwhile is not lost.
+		static double idle_since;
+		if (parked.empty() || !apps.empty() || !directs.empty() || spect.on)
+			idle_since = 0;
+		else if (!idle_since)
+			idle_since = t;
+		else if (t - idle_since > 5) {
+			fprintf(stderr, "q1apps: no app left, %zu parked overlays: exiting so that SteamVR destroys them\n",
+			        parked.size());
+			VR_Shutdown();
+			return 0;
+		}
 
 		VREvent_t ev;
 		while (VRSystem()->PollNextEvent(&ev, sizeof(ev)))

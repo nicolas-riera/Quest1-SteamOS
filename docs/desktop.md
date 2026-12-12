@@ -145,6 +145,13 @@ dashboard like on the Frame.
   dashboard overlay shown after others were destroyed, every time (docs/todo.md, `tools/headset-dev/ovloop.cpp`);
   overlays never destroyed never set it off. Measured: Chromium opened and closed 12 times through Steam's display,
   vrcompositor up all along (before: dead at the 3rd or 4th app of each instance).
+  2026-12-12: parked overlays stay only while other apps are open. 5 s after the last app closed (a quick reopen keeps
+  the process), q1apps exits and systemd starts it again (`Restart=always`); SteamVR destroys its overlays itself at the
+  disconnect, the path that does not set off vrcompositor's double free (docs/streaming.md, "The crash at a stream's
+  end"), and nothing is left listed. The new process takes the windows already mapped. Checked on the headset with
+  `glxgears` on :1: 4 apps one at a time (q1apps gone 5 s after each close, back by systemd), then two at once (the
+  first close parked, no exit; the second, exit with 2 parked): vrcompositor the same process all along, its 6
+  overlays destroyed by SteamVR.
 - A window made floating stayed in the room after its app closed, as an empty frame (user, 2026-12-05, twice). SteamVR's
   dashboard (`dashboard/chunk~8012d0c89.js`, 2.19.3) makes a frame, the window around a dashboard overlay with its
   buttons, resize handle and dock state, for each dashboard overlay that has `VROverlayFlags_VisibleInDashboard`, and
@@ -176,7 +183,7 @@ dashboard like on the Frame.
   (flags, hidden) 1 s before `DestroyOverlay` (still the 3rd). What avoids it: no `ShowDashboard`, or no
   `DestroyOverlay` (the overlay parked, or left to the client's exit: `ovloop ... hide noshutdown`, one overlay per
   process, 6 of 6). The stream client now leaves its overlay to its exit (`src/v4l2shim/quest1_streamovr.c`); q1apps
-  still parks.
+  parks while other apps are open and exits once none is left (above).
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow (the Flatpak Chromium excepted, below); SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 - Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,

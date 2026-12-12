@@ -120,6 +120,7 @@ Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST
 Nice=5
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 2; done; exit 1'
 ExecStart=/usr/local/bin/q1apps
+# also when q1apps exits on purpose: 5 s after the last app closed, so that SteamVR destroys its parked overlays
 Restart=always
 RestartSec=5
 
