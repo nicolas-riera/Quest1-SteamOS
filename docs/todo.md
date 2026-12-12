@@ -141,7 +141,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   - other clients that destroy dashboard overlays: Steam's own at its restarts are the likely source of the crashes
     at Steam restarts above; find which keys go by `DestroyOverlay` (vrcompositor's log names only those that go at a
     disconnect);
-  - a vrcompositor that went through one such destroy keeps the stale pointer until it restarts.
+  - a vrcompositor that went through one such destroy keeps the stale pointer until it restarts;
+  - q1apps still parks a closed app's overlay while other apps are open, so SteamVR keeps it (hidden). The cleaner way
+    (user, 2026-12-12): a helper process per app that owns its overlay and exits with the app, so SteamVR destroys
+    the overlay at the disconnect.
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):
   remove it once SteamVR's own ring stops asserting (check after each SteamVR update).
 - A GPU page fault in a Steam process at each SteamVR stop (~4 s after `quest1-frame stop`, an address in no live
@@ -209,8 +212,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 - A whole install from the defaults, then on a fresh install: tracking, controllers, the Frame setup's Wi-Fi with no
   network at first, Steam's login, quest1-vrsession's "HMD not found".
-- The `prebuilt` branch (installer/sources.json): built locally 2026-11-29, to be pushed by the user; rebuild it
-  first: its shim predates the frame gate and the cut fix of 2026-12-08.
+- The `prebuilt` branch (installer/sources.json): last built from cfb7ece (2026-12-09), pushed by the user. Rebuild
+  it (`tools/publish-prebuilt.sh`): its boot image lacks the kernel's lazy rings' trim and the loop worker fix (the
+  freezes), and 16 commits of the layer, driver and shim came since (the stream client's own `libopenvr_api.so`).
 - Updates (user, 2026-11-17): Steam's client updates itself; SteamOS and SteamVR only through this project, never
   deleting the user's data, and keeping our changes.
 - The install system's power LED: blink white <-> purple while it builds.
