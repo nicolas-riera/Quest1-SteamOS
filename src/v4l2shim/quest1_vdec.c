@@ -835,6 +835,8 @@ void q1dec_closing(struct q1dec *e)
 		pthread_join(e->ev_thread, NULL);
 		e->ev_started = false;
 	}
+	// skipped by q1dec_find from now: once closed, the number can be another open of venus (see close())
+	__atomic_store_n(&e->stale, true, __ATOMIC_RELEASE);
 }
 
 static bool codec_listed(struct q1dec *e, uint32_t pix)

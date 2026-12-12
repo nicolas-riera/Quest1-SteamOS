@@ -437,3 +437,9 @@ quest1_compat_sync.c) polls for up to 200 ms outside its lock, on a query pool a
 destroy meanwhile (at its exit). `vkDestroyQueryPool` is now intercepted, and it and `vkDestroyDevice` forget the
 slots of that pool or device, stop the helper's read on it and wait for it (`qr_forget`). Checked: the cache still
 serves 629-649 reads in 10 s from the frame before; SteamVR stopped and started again with no core, then Steam.
+
+A fifth, in the v4l2 shim: `close()` left the encoder's or decoder's entry findable under its fd number until after
+the system call, so an open of venus on another thread that got the number in between (the same device and inode:
+`find()`'s check cannot tell) had its calls go to the closing entry. The entry is now marked stale before the close
+(`q1dec_closing` does it for a decoder). Checked with the stream simulator, installed and test library alternated
+twice (the same frames and pictures), then installed and Steam restarted.

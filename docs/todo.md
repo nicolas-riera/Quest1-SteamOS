@@ -119,7 +119,7 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - Code review of 2026-12-12 (docs/steamvr-port.md section 10), findings left open, each on a rare path:
   - layer: the display swapchain's consumers read only `qs_direct_scs[0]` (an overlapping recreation leaves it empty);
   - shim (v4l2): a stale decoder or encoder entry is overwritten in its slot (its thread and buffers kept);
-    `close()` closes the fd before the entry leaves the table; the gate's output queue keeps the datagrams of a link
+    the gate's output queue keeps the datagrams of a link
     that went away;
   - driver: `TouchController::Deactivate` against the update thread's `id`; a failed import leaks its memory
     (virtual display only); a failed Init leaves the frame and display threads running.
