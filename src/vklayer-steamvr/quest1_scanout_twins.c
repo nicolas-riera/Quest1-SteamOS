@@ -32,12 +32,18 @@ static void qs_twins_register(struct qd_swapchain *sc)
 	pthread_mutex_unlock(&qs_twin_lock);
 }
 
+//! The others move down: the display's consumers read qs_direct_scs[0] alone, so a swapchain made before the old one
+//! went (an overlapping recreation, registered in [1]) must take [0] when the old one goes; it stayed in [1] and [0]
+//! was left empty (2026-12-12 review).
 static void qs_twins_forget(struct qd_swapchain *sc)
 {
 	pthread_mutex_lock(&qs_twin_lock);
+	unsigned n = 0;
 	for (unsigned i = 0; i < 4; i++)
-		if (qs_direct_scs[i] == sc)
-			qs_direct_scs[i] = NULL;
+		if (qs_direct_scs[i] && qs_direct_scs[i] != sc)
+			qs_direct_scs[n++] = qs_direct_scs[i];
+	while (n < 4)
+		qs_direct_scs[n++] = NULL;
 	pthread_mutex_unlock(&qs_twin_lock);
 }
 

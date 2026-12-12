@@ -451,3 +451,10 @@ still running (vrserver may unload a driver whose Init failed); they are stopped
 run twice (it closed the listening socket's number again). Checked: the installed driver was byte for byte a HEAD
 build; the new one installed, SteamVR and Steam restarted, both controllers activated, the stream simulator at
 71.3 fps.
+
+The last one of the layer: the display's consumers read only `qs_direct_scs[0]`, and a swapchain made before the
+old one went (an overlapping recreation) stayed in `[1]` with `[0]` left empty once the old one was destroyed.
+`qs_twins_forget` now moves the others down. Checked: direct scanout set up as before, the stream simulator at
+71.6-71.9 fps, Steam restarted after. Left open from this review: a decoder or encoder entry whose fd was closed
+behind the shim (a raw system call) is left allocated with its buffers; the vrlink gate keeps the datagrams of a link
+that went away; the driver's virtual display leaks a failed import's memory.
