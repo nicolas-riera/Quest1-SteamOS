@@ -75,6 +75,14 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   second, blocked tasks' stacks) during heavy tests, and close this item after a few weeks of use without a freeze.
   The user wants such loads to hold without apps being killed: with five YouTube tabs, q1-memguard still ends one or
   two of Chromium's processes.
+- vrcompositor crashed once in seven Steam restarts (2026-12-12 15:13, Steam restarted over Chromium's five tabs
+  and a stream, heavy swapping): two ASSERTs `s_OpenGLFunctions.pGetUnsignedBytevEXT != nullptr`
+  (`sharedresource_linux.cpp:208-209`) in vrcompositor itself, then SIGSEGV calling a null GL function at
+  vrcompositor+0x2d1b90: the release of a shared resource of the OpenGL kind (glDeleteTextures, then a
+  `glDelete*EXT(1, &id)` through the GL function table, which vrcompositor never loads). SteamVR's unit restarted it
+  in 15 s and the stream came back. Find which client's GL resource vrcompositor releases as Steam goes away (the
+  steamwebhelper's overlays, Steam's VR capture, the streaming client) and keep it from being a GL one. The
+  minidumps are kept on the headset in `/userdata/chromtest/dumps` (process memory: read them there only).
 - Steam's client crashes now and then ~40 s after boot, in Valve's `libaudio.so` inside a PulseAudio callback
   (`threaded-ml`, 2026-12-09 and 2026-12-12; plenty of memory free). It restarts itself; find which audio event.
 - Tracking freezes worn (2026-11-30): the sensors HAL's `SBEventHandler` takes up to 670 ms on an IMU packet, the
