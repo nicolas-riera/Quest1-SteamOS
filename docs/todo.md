@@ -75,16 +75,22 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   second, blocked tasks' stacks) during heavy tests, and close this item after a few weeks of use without a freeze.
   The user wants such loads to hold without apps being killed: with five YouTube tabs, q1-memguard still ends one or
   two of Chromium's processes.
-- vrcompositor crashed once in seven Steam restarts (2026-12-12 15:13, Steam restarted over Chromium's five tabs
-  and a stream, heavy swapping): two ASSERTs `s_OpenGLFunctions.pGetUnsignedBytevEXT != nullptr`
-  (`sharedresource_linux.cpp:208-209`) in vrcompositor itself, then SIGSEGV calling a null GL function at
-  vrcompositor+0x2d1b90: the release of a shared resource of the OpenGL kind (glDeleteTextures, then a
-  `glDelete*EXT(1, &id)` through the GL function table, which vrcompositor never loads). SteamVR's unit restarted it
-  in 15 s and the stream came back. Find which client's GL resource vrcompositor releases as Steam goes away (the
-  steamwebhelper's overlays, Steam's VR capture, the streaming client) and keep it from being a GL one. The
-  minidumps are kept on the headset in `/userdata/chromtest/dumps` (process memory: read them there only).
-- Steam's client crashes now and then ~40 s after boot, in Valve's `libaudio.so` inside a PulseAudio callback
-  (`threaded-ml`, 2026-12-09 and 2026-12-12; plenty of memory free). It restarts itself; find which audio event.
+- vrcompositor crashed at 2 of ~12 Steam restarts on 2026-12-12 (12:03 and 15:13; SteamVR's unit restarted it in
+  15 s and the stream came back). Both cores (`/var/lib/q1-cores`, read there) are in the same place: a frame's
+  fence has signalled and vrcompositor runs the deletions it had deferred to it (vulkanrenderer.cpp, near
+  "vkGetFenceStatus"), here a `CSharedResourceBaseLinux` whose `CSharedResourceData` (a semaphore-only resource
+  that vrcompositor itself made, key pid 2894) is disposed: vkDestroyImage/Buffer/Semaphore, vkFreeMemory, then the
+  GL names. At 12:03 the driver crashed destroying the semaphore; at 15:13 the GL semaphore field held -1 (Valve's
+  constructor zeroes it and vrcompositor never makes GL objects), so it loaded the GL functions (the two ASSERTs
+  `pGetUnsignedBytevEXT != nullptr`, no GL context) and called a null `glDeleteSemaphoresEXT`. The data had already
+  been freed and its memory reused: a double release in vrcompositor as Steam's resources go away, a Valve bug. Our
+  layer's DestroySemaphore passes the call through. Nothing safe to do from outside so far (the freed memory may
+  hold anything); fewer Steam restarts make it rarer (below).
+- Steam's client crashes now and then ~40 s after boot (`threaded-ml`, 2026-12-09 and 2026-12-12, 14:29:56, as
+  SteamVR's apps came up): Valve's `libaudio.so`, `PulseSinkInputCallback` (audiosink_pulse.cpp) files a new
+  sink-input, then walks its map of sinks and reads a node index of 0x4c400000, most likely the map changed by another
+  thread at the same moment. A Valve race on audio streams appearing while Steam starts. It restarts itself, and
+  each Steam restart risks the vrcompositor crash above.
 - Tracking freezes worn (2026-11-30): the sensors HAL's `SBEventHandler` takes up to 670 ms on an IMU packet, the
   SyncBoss FIFO overflows and the tracker stops. See whether they still come since the Wi-Fi's interrupts left CPU 0.
 - Meta's tracking in standby: the cameras stop, the controllers' tracking does not (CtrlTracking 31 %, IOTmotion
