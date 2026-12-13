@@ -636,6 +636,30 @@ had its frames shown through the previous one's images: the room view froze on t
 of the table where the headset lay). Each start now takes the next generation. Checked: restarted with SteamVR up
 (generation 1 -> 2), the user saw a live room view.
 
+## The first passthrough after a restart (2026-12-13)
+
+User: turning the passthrough on shows black for about a second (what the room view replaces is gone, the
+dashboard stays), then the room fades in; off and on again at once is instant. Reproduced on the table only for
+the first activation after a Monado + SteamVR restart (`tools/headset-dev/ptwake.sh`: snapshots from the switch,
+the luma of the sky of SteamVR's home). Warm, after 3, 5, 60 or 90 s off, the room showed 0.4-0.65 s after the
+mailbox call, in the stream simulator's scene too. First after a restart: black (luma 0.0) from ~0.4 s to ~1.6 s,
+twice. vrcompositor logged "Late initialization successful" 1.5 s after the switch (0.5 s on 2026-12-01, when the
+provider's idle frame came every 0.5 s instead of 1.5).
+
+The record states logged every 20 ms (`recstate.py`) showed why. At its room view's start, vrcompositor freed the
+provider's ready record (1 -> 0) without taking it. The provider watched only for "taken" (2), so it saw nothing
+read and wrote its next frame at the idle round, 1.5 s after the previous one. vrcompositor took that frame 20 ms
+later and the room showed. The provider sets its own ready record to 0 only within one round, when it reclaims it,
+so a 0 there at the start of a round is the compositor's: the provider now takes it as "reading" (frames at every
+camera frame set, the room view marked shown so that the depth starts) and logs it ("the compositor freed the ready
+frame: reading"). That log came only at first activations.
+
+Checked: the first activation after a restart, twice, the room rising at 0.36 s and steady at 0.65 s, with no black
+snapshot, as a warm activation. Warm activations were unchanged. The provider's CPU with the room view off was 9.8 and
+11.0 ms a second for the old build, 10.3 and 9.4 for the new (schedstat over 60 s, alternated, ~1 % of a core): the
+check is one load of a record the loop already read. Not checked worn: a pause of ~1 min without a restart, which the
+user also saw once, did not show black on the table.
+
 ## The GPU cost under a keyed stream (2026-12-04)
 
 User, worn: with passthrough on during a Steam Link VR stream, the PC's overlays trembled and black flashes came back;

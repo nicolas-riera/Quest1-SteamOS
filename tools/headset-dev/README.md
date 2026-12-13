@@ -71,6 +71,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
   thumbnail), to find what makes vrcompositor crash (docs/todo.md); build line in the file.
+- `ptwake.sh`, `recstate.py`: the passthrough's wake. `ptwake.sh` switches the room view on after a pause and gives
+  the luma of snapshots from the switch (black, then the room); `recstate.py STATEFILE SECONDS` logs the room view's
+  record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.
+  Used on 2026-12-13 (docs/passthrough.md, "The first passthrough after a restart").
 - `ovowner.cpp`: one dashboard overlay per short-lived holder process, driven (set up, shown, textured, polled) by
   one long-lived process, as a q1apps with one helper per app would (docs/desktop.md); `OVRPID=1` gives the driver
   the textures (`SetOverlayRenderingPid`), `OVRAW=1` has the holder swap in a 1x1 raw picture before it exits.

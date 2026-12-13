@@ -1243,11 +1243,29 @@ int main()
 		// (vrcompositor drops a frame that old) until the provider went back to every frame set, and the depth (computed
 		// only once the room view is marked shown) started that late too. The same after a pause of the camera frames
 		// over 1 s while shown (no capture pose while the tracking stalls): a cut to black, then the fade back.
+		// The compositor also frees the ready frame (1 -> 0) without taking it when its room view starts after a SteamVR
+		// start (2026-12-13: the record states logged every 20 ms; this provider only ever sets its ready record to 0
+		// within one round, when it reclaims it). Seen as nothing taken, the next frame came at the idle round, up to
+		// 1.5 s later: the first passthrough after a restart showed black for 1.2-1.4 s (the SteamVR scene gone, the
+		// room not yet), and its "Late initialization" waited for that frame. It reads from now too.
+		bool cleared = false;
+		const bool wasReading = now - lastTake < 1000000000LL;
 		for (int c = 0; c < 2; c++)
-			if (readyIdx[c] >= 0 && __atomic_load_n(Rec(c, readyIdx[c]), __ATOMIC_ACQUIRE) == 2) {
-				lastTake = now;
-				markShown(now);
+			if (readyIdx[c] >= 0) {
+				const uint32_t s = __atomic_load_n(Rec(c, readyIdx[c]), __ATOMIC_ACQUIRE);
+				if (s == 2 || s == 0) {
+					lastTake = now;
+					markShown(now);
+				}
+				if (s == 0) {
+					readyIdx[c] = -1;
+					cleared = true;
+				}
 			}
+		if (cleared && !wasReading) {
+			printf("ptprovider: the compositor freed the ready frame: reading\n");
+			fflush(stdout);
+		}
 		{
 			bool reading = now - lastTake < 1000000000LL;
 			int target[2] = {-1, -1};

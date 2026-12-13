@@ -173,11 +173,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 ## Passthrough
 
-- Turning it on takes about a second of black before the room shows (user, 2026-12-05). User, 2026-12-13: only
-  when it was off for a while (the first time, or turned on again ~1 min later); off then on at once is instant. So
-  something goes to sleep while it is off: keep the sleep (power), make the wake faster. First find which stage takes
-  the second after a long pause (the provider's idle cadence and the depth start, vrcompositor's tracked camera and
-  its fade, the clocks), on the table with the panels on, toggling after 5 s and after 60 s off.
+- The black second when the passthrough turns on (fixed on 2026-12-13 for the first activation after a restart,
+  docs/passthrough.md): check worn, and after ~1 min off without a restart (not reproduced on the table; if it comes
+  back, log the record states with `tools/headset-dev/recstate.py`).
 - The depth is not good enough yet (user, 2026-12-05): improve it (artifacts at edges, the top cameras' part at 3 m,
   see Performance; Meta's route to depth).
 - Passthrough sometimes went black and came back with its fade-in (2026-11-10, CPU saturated; not seen since): if it
