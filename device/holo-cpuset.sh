@@ -31,6 +31,9 @@
 # from ~8,300 to 1,500-4,800 packets per 0.5 s, and ksoftirqd/0 waited +780 ms (2026-11-30). With the Wi-Fi's
 # interrupts on CPU 7: the same spinner, 7,900-8,700, no missing picture. IRQS: name prefix -> CPU, applied at each
 # pass (the Wi-Fi's are registered only when the modem's firmware is up, after `setup`).
+# The USB controller's interrupt (dwc3) too, since 2026-12-13: with the cable in, Steam Link VR's multi-link can send
+# the stream over the USB network as well, and the USB's receive work ran on CPU 0 (8.6 million dwc3 interrupts there
+# in a 5-hour development boot, from ssh and benches).
 #
 # Steam's webhelpers on CPU 7 too: Valve's steamwebhelper.sh runs them under `taskset 0x7c` (CPUs 2-6), which `rest`
 # cuts to 4-6, so Steam's UI got three big cores, shared with vrcompositor's real-time render thread, while CPU 7 had
@@ -72,7 +75,7 @@ SETS = {"tracking": "0-3", "rest": "4-7"}
 # android-* units that belong in `rest` (see holo-cpuset.sh)
 REST_UNITS = ("android-q1trackd.service", "android-q1anchord.service", "android-q1anchord-restore.service")
 # interrupts kept off the tracking CPUs (see holo-cpuset.sh): name prefix in /proc/interrupts -> CPU
-IRQS = {"WLAN_CE_": "7"}
+IRQS = {"WLAN_CE_": "7", "dwc3": "7"}
 # Steam's webhelpers (see holo-cpuset.sh): the renderers' main threads on CPU 7, every other thread on 4-6; 4-7 for all
 # when no renderer is recognised. Only threads whose affinity is one of these sets are changed.
 WEBHELPER = "steamwebhelper"
