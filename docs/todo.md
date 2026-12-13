@@ -86,7 +86,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   `pGetUnsignedBytevEXT != nullptr`, no GL context) and called a null `glDeleteSemaphoresEXT`. The data had already
   been freed and its memory reused: a double release in vrcompositor as Steam's resources go away, a Valve bug. Our
   layer's DestroySemaphore passes the call through. Likely the dashboard slot bug below (a texture released twice
-  frees its shared image early); fewer Steam restarts make it rarer (below).
+  frees its shared image early), set off earlier that day: 2026-12-13, Steam makes and destroys no dashboard overlay
+  of its own at a start or a clean stop (overlay lists every 2 s against vrcompositor's disconnect log: all its
+  `valve.steam.gamepadui.*` overlays go at the disconnect), and a vrcompositor with no destroy behind it went through
+  8 Steam restarts of 8 and ~30 steamwebhelper crashes without a crash. If one comes back, look for a destroy before it
+  in that vrcompositor's life.
   Two more on 2026-12-12 during 2D streams, with no core (Steam's breakpad took them: `/tmp/dumps`, read on the
   headset with a minidump reader): 17:19, as the stream client died; 17:45, 30 s after the dashboard was opened
   with a simulated system button over the stream, a virtual call on an object whose vtable pointer is 0 (freed:
@@ -128,13 +132,12 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   use of that slot releases again. Avoided where we can: Steam's stream client (its `libopenvr_api.so` leaves its
   dashboard overlay to its exit, which SteamVR destroys cleanly) and q1apps (parks closed apps' overlays while
   others are open, exits once none is left). Left:
-  - other clients that destroy dashboard overlays: Steam's own at its restarts are the likely source of the crashes
-    at Steam restarts above; find which keys go by `DestroyOverlay` (vrcompositor's log names only those that go at a
-    disconnect);
   - a vrcompositor that went through one such destroy keeps the stale pointer until it restarts;
-  - q1apps still parks a closed app's overlay while other apps are open, so SteamVR keeps it (hidden). The cleaner way
-    (user, 2026-12-12): a helper process per app that owns its overlay and exits with the app, so SteamVR destroys
-    the overlay at the disconnect.
+  - q1apps still parks a closed app's overlay while other apps are open, so SteamVR keeps it (hidden). The user's
+    cleaner way, a helper process per app that owns its overlay and exits with the app, works only if the helper also
+    gives the textures (2026-12-13, docs/desktop.md: a disconnect crashes vrcompositor as a destroy does when another
+    living process gave the overlay's texture): a Vulkan device per app, ~27 MB resident and ~12 MB of GPU memory
+    each. The user's call; or a texture path without Vulkan in the helper (OpenVR's dma-buf textures, untried here).
 - Theater mode: vrcompositor's transfer ring is taken round by the layer (`quest1_ringwrap.c`, docs/desktop.md):
   remove it once SteamVR's own ring stops asserting (check after each SteamVR update).
 - A GPU page fault in a Steam process at each SteamVR stop (~4 s after `quest1-frame stop`, an address in no live
@@ -142,10 +145,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - The telemetry HAL's busy loop (2026-11-11): restart ovrstub on a test boot; if the HAL loops, make its unit
   `PartOf=android-ovrstub.service`.
 - Audio: a click at each Steam start (docs/audio.md).
-- Code review of 2026-12-12 (docs/steamvr-port.md section 10), findings left open, each on a rare path:
-  - shim (v4l2): a decoder or encoder entry whose fd was closed behind the shim (a raw system call) is left
-    allocated with its thread and buffers;
-  - driver: a failed import leaks its memory (virtual display only).
+- Code review of 2026-12-12 (docs/steamvr-port.md section 10), left open on a rare path: in the v4l2 shim, a decoder
+  or encoder entry whose fd was closed behind the shim (a raw system call) is left allocated with its thread and
+  buffers (on purpose: another thread may be in its close, and freeing it once froze the headset; a fix needs a
+  reference count on the entries).
 
 ## Performance
 

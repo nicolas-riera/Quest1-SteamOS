@@ -195,6 +195,23 @@ dashboard like on the Frame.
   `DestroyOverlay` (the overlay parked, or left to the client's exit: `ovloop ... hide noshutdown`, one overlay per
   process, 6 of 6). The stream client now leaves its overlay to its exit (`src/v4l2shim/quest1_streamovr.c`); q1apps
   parks while other apps are open and exits once none is left (above).
+- One helper process per app, owning its overlay and leaving with the app (the user's idea, 2026-12-12, so that
+  SteamVR does not keep closed apps' overlays): tried on 2026-12-13 with `tools/headset-dev/ovowner.cpp` (a holder
+  process makes the dashboard overlay and exits without `DestroyOverlay`; one long-lived process finds it by key, sets
+  it up, shows the dashboard on it, uploads a texture at 30 Hz and polls its events; 6 s per cycle). Another process
+  may set the overlay's flags, name, width, mouse scale and `ShowDashboard`, and polls events on it; its textures
+  (`SetOverlayTexture`, and `SetOverlayRaw` on the thumbnail) are refused (`PermissionDenied`) unless the holder makes
+  it the overlay's rendering process (`SetOverlayRenderingPid`). The crash does not care who destroys the overlay but
+  whose texture it held:
+  - textures refused (nothing drawn): 6 cycles of 6, vrcompositor the same process;
+  - the driver's textures (rendering pid): vrcompositor crashed at the 3rd holder's exit, a disconnect as clean as the
+    stream client's (vrcompositor's log: "because that process disconnected");
+  - the same, with the holder replacing the picture by a 1x1 raw one 1.5 s before it exits: crashed at the 2nd.
+
+  So the disconnect is safe only for a process that leaves with its own textures: a helper would have to import each
+  app's image and call `SetOverlayTexture` itself, i.e. a Vulkan device per app. A minimal OpenVR + Vulkan process
+  here is ~27 MB resident and ~12 MB of GPU memory (`ovowner` itself, with a 1280x720 staging buffer), against the
+  memory the headset lacks; q1apps keeps parking for now (docs/todo.md).
 - The apps themselves draw with llvmpipe (no GPU in X), so they are slow (the Flatpak Chromium excepted, below); SteamVR keeps its frame rate (q1apps runs
   at Nice 5 and only uploads changed rows).
 - Theater mode (2026-12-05, user: moving any window into theater mode, Steam's own included, killed vrcompositor,
