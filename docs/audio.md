@@ -626,3 +626,26 @@ Checked on the development headset (PipeWire then Steam restarted; Steam's and S
   something records.
 
 Not yet checked: the voice live, by ear (the user, in a call or a game).
+
+## 2026-12-13: the echo at full volume is mostly not linear
+
+User, worn in VRChat over Steam Link VR: "the spawn sound of my avatar was heard entirely in the microphone"; they
+use the speakers at 100 %, so the echo canceller must work there. Measured on the table (a 3 s music-like test
+signal, `aectest.py gen`, played 0.2 s after the microphone was opened; levels per 250 ms; recordings deleted after):
+
+- 60 %: the echo at the raw microphone -27..-34 dBFS; after the canceller mostly -55..-66, with bursts of -28 and -32
+  (cold start). With the canceller kept running 60 s before (a hold tried that day, reverted): no better (bursts of
+  -23..-36), since it only learns while something plays.
+- 100 %: the echo at the raw microphone -14..-22 dBFS (a voice's level); the canceller's output -18..-29, the default
+  microphone (after the fan filter) -17..-48: 5-10 dB removed.
+- The coherence between the speakers' signal (the sink's monitor, recorded with `pw-record -P '{ stream.capture.sink
+  = true }' --target quest1-output`; `--target quest1-output.monitor` records the default microphone instead) and the
+  raw microphone at 100 %: even a perfect linear canceller would remove ~9 dB (100-1200 Hz 9-15 dB, above 1.2 kHz
+  under 1 dB). So most of the echo at that volume is not a linear copy of what was sent: the speakers' distortion,
+  or the CM7104's own processing (Meta's tuning: EQ, maybe a limiter), after the point the reference is taken.
+- Meta Horizon OS (read in `/vendor/etc`): its software effects "aec" and "ns" are stubs (`libstubvoiceprocessing.so`),
+  `ro.vendor.audio.sdk.fluencetype=none`; the echo is handled in the ADSP, with the speaker path routed back as the
+  echo reference (`AUDIO_REF_EC_UL1 MUX` = `SLIM_RX`, mixer path "echo-reference") and Meta's ACDB calibration, which
+  we do not load (above).
+
+Open (docs/todo.md): a residual echo suppressor that handles this (our filter, or the ADSP's as on Horizon OS).

@@ -18,6 +18,10 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 ## Steam Link VR and streaming (first)
 
+- The stream dying in VRChat when joining a world (worn 2026-12-13, twice, docs/streaming.md "The gate's own asks"):
+  the gate waited for a keyframe while it saw no frame data (headers only, the audio fine, the PC's last acknowledged
+  frame -1 at each reset). Now bounded (the gate lets go after 3 s, e21b0e9); worn check pending, and read the gate's
+  "waiting N ms for a keyframe" lines of the next freeze to find why no data came.
 - Micro-freezes of the picture in a heavy game (user, VRChat, 2026-12-05). The headset's frame rate held 71-72 fps;
   the PC's counts for the session (`vrlink_pa_*.json`, 37,393 frames): 8 % skipped by the PC's pacing
   (DegateSkipped, with AppSlow and RenderGpuSlow), 4 % not displayed (the room view's GPU cost then, fixed since),
@@ -145,6 +149,9 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 - The telemetry HAL's busy loop (2026-11-11): restart ovrstub on a test boot; if the HAL loops, make its unit
   `PartOf=android-ovrstub.service`.
 - Audio: a click at each Steam start (docs/audio.md).
+- Microphone echo at 100 % speaker volume (docs/audio.md, 2026-12-13): WebRTC removes 5-10 dB of an echo as loud as
+  the voice, mostly not linear. A residual echo suppressor fed with the speakers' signal (our filter), or the ADSP's
+  echo cancelling with Meta's calibration as on Horizon OS. The voice must stay clear (docs/audio.md 2026-12-08).
 - Code review of 2026-12-12 (docs/steamvr-port.md section 10), left open on a rare path: in the v4l2 shim, a decoder
   or encoder entry whose fd was closed behind the shim (a raw system call) is left allocated with its thread and
   buffers (on purpose: another thread may be in its close, and freeing it once froze the headset; a fix needs a
