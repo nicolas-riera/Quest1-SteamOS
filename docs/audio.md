@@ -626,3 +626,18 @@ Checked on the development headset (PipeWire then Steam restarted; Steam's and S
   something records.
 
 Not yet checked: the voice live, by ear (the user, in a call or a game).
+
+## 2026-12-13: the echo canceller kept running 60 s after the microphone closes
+
+User, worn in VRChat over Steam Link VR: "the spawn sound of my avatar was heard entirely in the microphone". VRChat
+opened and closed its microphone three times in 70 s (vrlink's "Opening/Closing Input Stream": at the stream's start,
+in the home world, then on joining a world after closing it while the world loaded). `quest1-aecgate` linked the
+reference at each opening, so the canceller started from scratch each time (2026-12-05 above, left to check by ear),
+and the spawn sound plays exactly when the microphone opens again on arrival.
+
+Change (`device/holo-audio.sh`, `quest1-aecgate`): once the last consumer goes, the gate keeps the canceller running
+60 s more with a capture of its own (`pw-record` of `quest1-mic-aec` to /dev/null, node `quest1-aecgate-hold`, not
+counted as a consumer), then unlinks the reference as before. Checked on the headset, nothing played: a 5 s recording
+of `quest1-mic-clean` linked the reference, the hold took over when it stopped (reference still linked 30 s later),
+and both were gone 63 s after. Cost: the canceller's (~10 % of a core) for up to 60 s after each use of the
+microphone. Not yet checked: by ear, the spawn sound on joining a world.
