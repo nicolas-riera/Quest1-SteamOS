@@ -1590,7 +1590,25 @@ Measured on the table (lagvr 240 s, seed 1796673006, Wi-Fi only, panels on at mi
   each cut; ask again only after 1 s, 12-52 ms but once 1,169 ms (the keyframe of the ask made during the cut was
   lost in it); the fix as kept, 16-144 ms over 10 cuts, no 1 s wait. The PC's throttles were the same in all three
   (28-36 per 4 min).
-Not yet checked: worn, VRChat, joining a world.
+Worn the same day (VRChat, USB cable in): "a big freeze, then vrlink crashed". From 13:11:33 the gate waited 14 s:
+the PC reset its encoder at each ask (one a second), the audio came without a gap (vrlink logged no underflow), and
+the gate saw neither a keyframe nor 12 other frames start; vrlink, handed no frame for 15 s, quit as in the morning
+(its "information from the server" is the video: both sessions died 15 s after the last frame handed on). The PC
+logged its last acknowledged frame as -1 at every reset of the wait, so the acknowledgements above did not reach it
+there. Why the gate saw no data is not known.
+
+So the gate now lets go after 3 s without a keyframe (`GATE_GIVEUP_NS`): it starts again (`vnum_restart`) and
+hands the frames on as they come, numbered as the PC numbers them; vrlink sees one jump, resets its stream itself
+and waits for its keyframe, as before the gate. That bounds a wait to what vrlink alone did (stalls of seconds, never
+the end of the session). And while it waits past 1 s it logs each second, per socket, what comes: video datagrams,
+those the check refuses, frame headers, data packets, first data packets, parity, new frames, messages of frames it
+is done with.
+
+Checked on the table with the USB link up (as worn): a test build that drops only the video data packets for 5 s
+every 30 s (headers, parity and audio pass: the worn case as far as it is known): the diagnostics show headers and
+parity on both sockets and no data, nothing refused by the check; the gate let go at 3 s, vrlink reset ("Received
+frame outside of backtrack window") and the picture came back 1-2 s after each cut, vrlink alive through all four.
+Cuts of everything for 4 s: keyframe 66-127 ms after each. A natural run after a Steam start: one gap of 0.2 s.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

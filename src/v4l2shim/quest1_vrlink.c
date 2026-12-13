@@ -520,6 +520,13 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 // unacknowledged frames plus a few on their way).
 #define GATE_ASK_NS 1000000000ull
 #define GATE_ASK_FRAMES 12
+// A keyframe awaited this long: the gate lets go (vnum_restart) and hands the frames on as they come, numbered as the
+// PC numbers them; vrlink sees one jump, resets its stream itself and waits for the keyframe, as it did before the
+// gate. 2026-12-13, worn in VRChat with the USB cable in: the gate waited 14 s with the PC making a keyframe every
+// second and the audio coming without a gap, saw neither a keyframe nor 12 other frames start, and vrlink, handed no
+// frame for 15 s, quit ("Timed out getting information from the server"). Why the gate saw nothing is not known yet
+// (the diagnostics below are for it); this bounds what it costs to a few seconds.
+#define GATE_GIVEUP_NS 3000000000ull
 // a gap this long after vrlink's own reset request is that reset's (one came ~400 ms on, the PC sending nothing)
 #define VNUM_ARMED_NS 1000000000ull
 
@@ -530,6 +537,44 @@ static uint32_t vnum_key_in, vnum_key_out, vnum_session;
 static bool vnum_started, vnum_need_key, vnum_armed, vnum_reset_seen, vnum_bump_want;
 static uint64_t vnum_armed_at, vnum_ask_at, vnum_need_since;
 static unsigned vnum_since_ask; // frames that started to come since the last ask, none a keyframe
+static unsigned vnum_giveups;
+// What comes while a keyframe is awaited, per receiving socket, logged each second of a wait past 1 s (2026-12-13):
+// video datagrams, those whose check or layout vrlink's own rules refuse (handed on untouched, as they always were),
+// and of the video messages the gate read: frame headers, data packets, first data packets, parity, new frames, and
+// messages of a frame the gate was done with.
+enum { VD_DG, VD_BAD, VD_HDR, VD_DATA, VD_DATA0, VD_PAR, VD_NEWF, VD_DONE, VD_N };
+static unsigned vdiag[2][VD_N];
+static int vdiag_fd[2] = {-1, -1}, vdiag_cur;
+static uint64_t vdiag_at;
+static unsigned vdiag_lines;
+
+static int vdiag_slot(int fd)
+{
+	for (int i = 0; i < 2; i++)
+		if (vdiag_fd[i] == fd)
+			return i;
+	for (int i = 0; i < 2; i++)
+		if (vdiag_fd[i] < 0)
+			return vdiag_fd[i] = fd, i;
+	return 1;
+}
+
+static void vdiag_tick(uint64_t now)
+{
+	if (!vnum_need_key || now - vnum_need_since < 1000000000ull || now - vdiag_at < 1000000000ull)
+		return;
+	vdiag_at = now;
+	if (vdiag_lines++ < 40)
+		for (int i = 0; i < 2; i++)
+			if (vdiag_fd[i] >= 0)
+				fprintf(stderr,
+				        "quest1_v4l2: vrlink: waiting %llu ms for a keyframe, socket %d: %u video datagrams (%u refused by "
+				        "the check), headers %u, data %u (first ones %u), parity %u, new frames %u, of frames done %u\n",
+				        (unsigned long long)(now - vnum_need_since) / 1000000, vdiag_fd[i], vdiag[i][VD_DG],
+				        vdiag[i][VD_BAD], vdiag[i][VD_HDR], vdiag[i][VD_DATA], vdiag[i][VD_DATA0], vdiag[i][VD_PAR],
+				        vdiag[i][VD_NEWF], vdiag[i][VD_DONE]);
+	memset(vdiag, 0, sizeof(vdiag));
+}
 // The newest frame the gate is done with (handed on or dropped), and the last one acknowledged for vrlink while a
 // keyframe is awaited (dgram_out)
 static uint16_t vnum_done_pc, vnum_acked_pc;
@@ -696,8 +741,18 @@ static void vnum_ask_keyframe(uint64_t now);
 
 // While a keyframe is awaited: asked for again once GATE_ASK_NS passed since the last ask, or GATE_ASK_FRAMES frames
 // came after it without a keyframe.
+static void vnum_restart(void);
+
 static void vnum_ask_again(uint64_t now)
 {
+	vdiag_tick(now);
+	if (vnum_need_key && now - vnum_need_since > GATE_GIVEUP_NS) {
+		if (vnum_giveups++ < 20)
+			fprintf(stderr, "quest1_v4l2: vrlink: no keyframe for %llu ms: the gate lets go, frames handed on as they "
+			                "come\n", (unsigned long long)(now - vnum_need_since) / 1000000);
+		vnum_restart();
+		return;
+	}
 	if (vnum_need_key && (now - vnum_ask_at > GATE_ASK_NS || vnum_since_ask >= GATE_ASK_FRAMES))
 		vnum_ask_keyframe(now);
 }
@@ -745,6 +800,8 @@ static void vnum_wait_key(uint64_t now, uint16_t from_pc)
 		vnum_need_key = true;
 		vnum_key_from = from_pc;
 		vnum_need_since = now;
+		memset(vdiag, 0, sizeof(vdiag));
+		vdiag_at = now;
 		const bool armed = vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS;
 		vnum_armed = false;
 		if (armed)
@@ -913,6 +970,7 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		f->head = f->tail = -1;
 		f->first_ns = now;
 		vnum_newest = pc;
+		vdiag[vdiag_cur][VD_NEWF]++;
 		// The floor only matters for the frames just before a keyframe: it follows the newest number at VNUM_LATE.
 		// Left where it was, the 16-bit comparison above took every new frame for an older one 32768 frames later
 		// (2026-12-08: the stream died 7 min 23 s after the last keyframe awaited, vrlink "Timed out getting
@@ -920,9 +978,12 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		if ((uint16_t)(vnum_newest - vnum_floor) > VNUM_LATE)
 			vnum_floor = (uint16_t)(vnum_newest - VNUM_LATE);
 	}
-	if (f->state != VN_WAIT)
+	if (f->state != VN_WAIT) {
+		vdiag[vdiag_cur][VD_DONE]++;
 		return f;
+	}
 	f->last_ns = now;
+	vdiag[vdiag_cur][m[1] == 0x02 ? VD_HDR : idx < GATE_MAXPKT ? (idx ? VD_DATA : VD_DATA0) : VD_PAR]++;
 	if (m[1] == 0x02) {
 		if (room >= 4 && !f->have_t)
 			f->t = get32(m + 8), f->have_t = true;
@@ -1075,7 +1136,16 @@ static void hands_in(unsigned char *b, size_t len);
 
 static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
 {
-	if (!dgram_ok(b, len, &vnum_key_in))
+	const bool ok = dgram_ok(b, len, &vnum_key_in);
+	if (len >= 16 && b[8] == 0x05 && (b[9] == 0x02 || b[9] == 0x03)) {
+		pthread_mutex_lock(&vnum_lock);
+		int sl = vdiag_slot(fd);
+		vdiag[sl][VD_DG]++;
+		vdiag[sl][VD_BAD] += !ok;
+		vdiag_cur = sl;
+		pthread_mutex_unlock(&vnum_lock);
+	}
+	if (!ok)
 		return VN_PASS;
 	uint32_t k = __atomic_load_n(&vnum_key_in, __ATOMIC_RELAXED);
 	// the PC's acknowledgements of the hands' properties come in its video datagrams too (2026-12-09: the shim
@@ -1088,6 +1158,7 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 		return VN_PASS;
 	pthread_mutex_lock(&vnum_lock);
 	gate_init();
+	vdiag_cur = vdiag_slot(fd);
 	if (vnum_session != k) {
 		vnum_session = k; // a new constant held over two datagrams: a new session, numbered from its own start
 		vnum_restart();
