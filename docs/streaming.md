@@ -1559,6 +1559,39 @@ the keyframe on ~30 ms after asking for it, and vrlink submitted it only after i
   time fix, 297-853 ms (16 cuts, no reset); with the earlier decision too, 237-552 ms (9 cuts, no reset, ~80 ms after
   the stream came back). No time without pictures submitted in either. Worn the same day (user): better.
 
+### The gate's own asks kept the reset loop going (2026-12-13)
+
+User, worn, VRChat over Wi-Fi, joining friends' world ~1 min after the stream started: "unusable, big lags all the
+time", then vrlink quit ("Timed out getting information from the server", nothing received for 15 s). From 11:47:03
+the PC logged "Reset video stream because we had a stream reset request" every ~250 ms for a minute (57 per 15 s,
+its last acknowledged frame -1 at almost every one), the headset received one burst every ~500 ms and nothing
+between (audio too, no kernel drop), and the gate waited up to 10 s for a keyframe. Not the Wi-Fi's power saving (off
+from the stream's start), not the passthrough provider.
+
+The cause was the gate (above, "A gate for whole frames"): while it waited for a keyframe it asked for one again every
+250 ms. An ask cannot be lost (it is a counter carried by every 03 01 message, many a second), and each one the PC
+sees is a reset that drops the frames it queued, the keyframe of the ask before included, and cuts short the frame it
+is sending. With the PC's sender throttled, the keyframe came ~575 ms after the first ask; the resets of the two asks
+after it then cut a frame short ~0.4 s later, which started a new wait and new asks (read in a table run: keyframe
+3640 after 575 ms, frame 3648 cut short, keyframe 3652 "92 ms after the wait began", that is the answer to a stale
+ask, and so on).
+
+Fix (`quest1_vrlink.c`): one ask, then none for 1 s; a gap or cut within 1 s of an ask is that ask's reset (as for
+vrlink's own reset requests); sooner only when 12 frames came after the ask and none was a keyframe (it was lost).
+While a keyframe is awaited the frames the gate is done with (handed on or dropped) are also acknowledged to the PC,
+as vrlink would once it decoded them, so that they do not count in the PC's frames not acknowledged (no effect
+measured either way, kept: the PC logged real acknowledged frames at its resets instead of -1).
+
+Measured on the table (lagvr 240 s, seed 1796673006, Wi-Fi only, panels on at minimum brightness):
+- natural runs: the loop came in 1 of 3 runs of the old gate, the one started ~2 min after a Steam start (19 picture
+  gaps of 0.8 s or more, up to 7 s; 169 PC resets in 4 min); 0 in the others and in 4 runs of the new one (none of
+  which had a cut, so too few to compare: the trigger is rare outside worn sessions);
+- a cut of 600 ms every 20 s (a test-only drop of the video datagrams in the shim): old gate, keyframe 56-130 ms after
+  each cut; ask again only after 1 s, 12-52 ms but once 1,169 ms (the keyframe of the ask made during the cut was
+  lost in it); the fix as kept, 16-144 ms over 10 cuts, no 1 s wait. The PC's throttles were the same in all three
+  (28-36 per 4 min).
+Not yet checked: worn, VRChat, joining a world.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`

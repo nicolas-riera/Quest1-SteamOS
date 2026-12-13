@@ -508,7 +508,18 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 // once the next frame started, a frame with nothing more for this long is cut short (with the USB link up the PC sends
 // over both links, so a frame's last datagrams can come after the next one's first)
 #define GATE_GRACE_NS 30000000ull
-#define GATE_ASK_NS 250000000ull // while a keyframe is awaited, one is asked for again this often
+// While a keyframe is awaited, one is asked for again only this long after the last ask. An ask cannot be lost (the
+// counter goes with every 03 01 message, many a second), and every one the PC sees is a reset: it drops the frames it
+// queued, the keyframe of the ask before included, and the frame it is sending is cut short. Asked again every 250 ms
+// (until 2026-12-13), the keyframe came after 575 ms (the PC throttled), the resets of the two asks after it cut a frame
+// short ~0.4 s on, which made a new wait and new asks: worn in VRChat, 57 resets in 15 s and no picture for 10 s at a
+// time until vrlink gave up ("Timed out getting information from the server"); on the table (lagvr just after a Steam
+// start), 169 resets in 4 min and gaps of up to 7 s.
+// Sooner than that only when the keyframe was lost: GATE_ASK_FRAMES frames came after the ask, none a keyframe (the
+// first frame the PC makes after its reset is one; the frames it sent before the reset are fewer than its throttle's 5
+// unacknowledged frames plus a few on their way).
+#define GATE_ASK_NS 1000000000ull
+#define GATE_ASK_FRAMES 12
 // a gap this long after vrlink's own reset request is that reset's (one came ~400 ms on, the PC sending nothing)
 #define VNUM_ARMED_NS 1000000000ull
 
@@ -518,6 +529,11 @@ static pthread_mutex_t vnum_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t vnum_key_in, vnum_key_out, vnum_session;
 static bool vnum_started, vnum_need_key, vnum_armed, vnum_reset_seen, vnum_bump_want;
 static uint64_t vnum_armed_at, vnum_ask_at, vnum_need_since;
+static unsigned vnum_since_ask; // frames that started to come since the last ask, none a keyframe
+// The newest frame the gate is done with (handed on or dropped), and the last one acknowledged for vrlink while a
+// keyframe is awaited (dgram_out)
+static uint16_t vnum_done_pc, vnum_acked_pc;
+static bool vnum_done_set;
 // vnum_floor: the frames up to it are dropped (the ones before the keyframe that ended the last wait)
 // vnum_key_from: while a keyframe is awaited, the first frame that waits for it (the ones before go their way)
 static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump, vnum_key_from;
@@ -644,8 +660,16 @@ static bool gate_blank(unsigned char *b, size_t len)
 }
 
 // A frame dropped: its held datagrams go to vrlink as copies (gate_blank), behind those queued.
+// The gate is done with frame pc (handed on or dropped).
+static void vnum_done(uint16_t pc)
+{
+	if (!vnum_done_set || (int16_t)(pc - vnum_done_pc) > 0)
+		vnum_done_pc = pc, vnum_done_set = true;
+}
+
 static void gate_drop(struct gframe *f)
 {
+	vnum_done(f->pc);
 	int i = f->head;
 	f->head = f->tail = -1;
 	f->state = VN_DROP;
@@ -668,10 +692,24 @@ static void gate_drop(struct gframe *f)
 }
 
 // A keyframe asked of the PC with vrlink's next 03 01 message.
+static void vnum_ask_keyframe(uint64_t now);
+
+// While a keyframe is awaited: asked for again once GATE_ASK_NS passed since the last ask, or GATE_ASK_FRAMES frames
+// came after it without a keyframe.
+static void vnum_ask_again(uint64_t now)
+{
+	if (vnum_need_key && (now - vnum_ask_at > GATE_ASK_NS || vnum_since_ask >= GATE_ASK_FRAMES))
+		vnum_ask_keyframe(now);
+}
+
 static void vnum_ask_keyframe(uint64_t now)
 {
 	vnum_bump_want = true;
 	vnum_ask_at = now;
+	vnum_since_ask = 0;
+	// the reset it makes cuts the PC's sending short: the gap or cut that follows is that reset's, as for vrlink's own
+	vnum_armed = true;
+	vnum_armed_at = now;
 	if (vnum_asked++ < 50)
 		fprintf(stderr, "quest1_v4l2: vrlink: a keyframe asked of the PC after video message %u\n", vnum_newest);
 }
@@ -683,6 +721,7 @@ static void gate_drop_older(uint16_t pc);
 static void gate_decide(struct gframe *f, uint64_t now)
 {
 	if (!f->key) {
+		vnum_since_ask++;
 		gate_drop(f); // a P frame whose references vrlink will not have
 		return;
 	}
@@ -706,11 +745,12 @@ static void vnum_wait_key(uint64_t now, uint16_t from_pc)
 		vnum_need_key = true;
 		vnum_key_from = from_pc;
 		vnum_need_since = now;
-		if (vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS)
-			vnum_ask_at = now; // vrlink asked for a reset already
+		const bool armed = vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS;
+		vnum_armed = false;
+		if (armed)
+			vnum_ask_at = now, vnum_since_ask = 0; // a reset was asked for already (by vrlink, or here): its keyframe comes
 		else
 			vnum_ask_keyframe(now);
-		vnum_armed = false;
 	}
 	// the frames already waiting whose first data packet came, oldest first
 	for (uint16_t d = GATE_FRAMES - 1; d >= 1 && vnum_need_key; d--) {
@@ -729,7 +769,7 @@ static void vnum_restart(void)
 		gate_frames[i].head = gate_frames[i].tail = -1;
 	}
 	memset(vnum_by_ours, 0, sizeof(vnum_by_ours));
-	vnum_started = vnum_need_key = vnum_armed = vnum_handed = vnum_have_t = false;
+	vnum_started = vnum_need_key = vnum_armed = vnum_handed = vnum_have_t = vnum_done_set = false;
 	vnum_toff = 0;
 }
 
@@ -739,6 +779,7 @@ static bool gate_apply(unsigned char *b, size_t len);
 static void gate_release(struct gframe *f)
 {
 	uint16_t ours = (uint16_t)(f->pc - vnum_offset);
+	vnum_done(f->pc);
 	f->state = VN_PASS;
 	f->ours = ours;
 	vnum_last_ours = ours;
@@ -943,8 +984,7 @@ static ssize_t hold_take(int fd, void *buf, size_t len, struct sockaddr *from, s
 {
 	ssize_t got = 0;
 	pthread_mutex_lock(&vnum_lock);
-	if (vnum_need_key && vnum_ns() - vnum_ask_at > GATE_ASK_NS)
-		vnum_ask_keyframe(vnum_ns());
+	vnum_ask_again(vnum_ns());
 	int prev = -1;
 	for (int i = gate_out_head; i >= 0; prev = i, i = gate_held[i].next) {
 		struct gheld *h = &gate_held[i];
@@ -1663,8 +1703,7 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 	if (gate_ready && vnum_started) {
 		uint64_t now = vnum_ns();
 		gate_check_all(now);
-		if (vnum_need_key && now - vnum_ask_at > GATE_ASK_NS)
-			vnum_ask_keyframe(now);
+		vnum_ask_again(now);
 	}
 	pthread_mutex_unlock(&vnum_lock);
 	size_t at;
@@ -1704,6 +1743,22 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 		for (unsigned i = 0; i < nf; i++)
 			if (f[i] + 2 <= 8 + mlen)
 				put16(m + f[i], vnum_to_pc(get16(m + f[i])));
+		// While a keyframe is awaited vrlink decodes nothing, so it acknowledges nothing, and the frames the gate drops
+		// stay in the PC's count of frames sent and not acknowledged (dTXQ, docs/streaming.md): above 5 its sender
+		// throttles up to 300 ms and cuts its rate each time (x0.14 after 310 ms, floor x0.004), and the rate climbs
+		// back only while that count stays under 4. 2026-12-13, worn in VRChat: one burst every ~500 ms and nothing
+		// between, audio too, for a minute, the PC logging its last acknowledged frame -1 at each reset; the keyframe
+		// asked for needed 10 s to come. So the frames the gate is done with (dropped or handed on) are acknowledged as
+		// decoded and received whole, each newest one once, as vrlink acknowledges a frame once.
+		if (m[1] == 0x0f && vnum_need_key && vnum_done_set && vnum_done_pc != vnum_acked_pc) {
+			for (unsigned i = 0; i < 2; i++) // +2 the last decoded, +6 the last received whole
+				if (ack[i] + 2 <= 8 + mlen) {
+					uint16_t v = get16(m + ack[i]);
+					if (!v || (int16_t)(vnum_done_pc - v) > 0)
+						put16(m + ack[i], vnum_done_pc);
+				}
+			vnum_acked_pc = vnum_done_pc;
+		}
 	}
 	pthread_mutex_unlock(&vnum_lock);
 	size_t n = hands_add(copy, len, cap);
