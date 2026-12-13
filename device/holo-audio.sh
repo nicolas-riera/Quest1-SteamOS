@@ -630,15 +630,9 @@ install_aecgate() {
 	# quest1-mic-aec has a consumer, and links it back when it stops (a dead gate must not leave the microphone mute:
 	# without the reference the module outputs nothing). WirePlumber links the reference once, when the module starts,
 	# and does not relink it after.
-	# The canceller starts from scratch each time the reference is linked, and learns the echo in the first second of
-	# sound. 2026-12-13, worn in VRChat: the game closed its microphone while it loaded a world and opened it again on
-	# arrival, and the avatar's spawn sound, played at that moment, went whole into the microphone. So once the last
-	# consumer goes, the gate keeps the canceller running for HOLD s more with a capture of its own (a pw-record to
-	# /dev/null), and a microphone opened again within that time finds it with the echo learnt.
 	cat > /usr/local/bin/quest1-aecgate <<'EOF'
 #!/usr/bin/python3
-# Quest 1: link the echo canceller's reference only while something records quest1-mic-aec, and HOLD s after
-# (docs/audio.md).
+# Quest 1: link the echo canceller's reference only while something records quest1-mic-aec (docs/audio.md).
 import os
 import select
 import signal
@@ -651,38 +645,6 @@ CLEAN = "quest1-mic-clean:"  # the noise filter's output ports (its own capture 
 CLEAN_IN = "quest1-mic-dn-capture:"
 SINK = "echo-cancel-sink:"  # the module's reference input ports
 REF = [("quest1-output:monitor_FL", "echo-cancel-sink:input_FL"), ("quest1-output:monitor_FR", "echo-cancel-sink:input_FR")]
-HOLD = 60.0  # s the canceller keeps running after the last consumer went
-HOLD_NODE = "quest1-aecgate-hold"  # the gate's own capture during that time (does not count as a consumer)
-hold = None  # its pw-record
-last_rec = None  # monotonic time a consumer was last seen
-
-
-def hold_start():
-    global hold
-    if hold is None or hold.poll() is not None:
-        hold = subprocess.Popen(["pw-record", "--target", "quest1-mic-aec", "-P",
-                                 "{ node.name = %s node.dont-reconnect = true }" % HOLD_NODE, "/dev/null"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def hold_stop():
-    global hold
-    if hold is not None:
-        hold.terminate()
-        try:
-            hold.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            hold.kill()
-            hold.wait()
-        hold = None
-
-
-def hold_left():
-    """Seconds of the hold left, or None when no hold is due."""
-    if last_rec is None:
-        return None
-    left = HOLD - (time.monotonic() - last_rec)
-    return left if left > 0 else None
 
 
 def links():
@@ -697,18 +659,8 @@ def links():
 
 
 def apply(log=True):
-    global last_rec
     ls = links()
-    rec = any(not i.startswith(HOLD_NODE + ":") and
-              (o.startswith(CLEAN) or (o.startswith(SOURCE) and not i.startswith(CLEAN_IN))) for o, i in ls)
-    if rec:
-        last_rec = time.monotonic()
-        hold_stop()
-    elif hold_left() is not None:
-        hold_start()
-    else:
-        hold_stop()
-    want = rec or hold is not None
+    want = any(o.startswith(CLEAN) or (o.startswith(SOURCE) and not i.startswith(CLEAN_IN)) for o, i in ls)
     have = [(o, i) for o, i in ls if i.startswith(SINK)]
     if want and not have:
         for o, i in REF:
@@ -722,7 +674,6 @@ def apply(log=True):
 
 def relink(*_):
     try:
-        hold_stop()
         if not any(i.startswith(SINK) for _, i in links()):
             for o, i in REF:
                 subprocess.run(["pw-link", o, i], capture_output=True, timeout=10)
@@ -738,10 +689,6 @@ def main():
             mon = subprocess.Popen(["pw-link", "-l", "-m"], stdout=subprocess.PIPE)
             fd = mon.stdout.fileno()
             while True:
-                left = hold_left()
-                if not select.select([fd], [], [], left + 0.1 if left is not None and hold is not None else None)[0]:
-                    apply()  # the hold is over
-                    continue
                 if not os.read(fd, 65536):
                     break  # PipeWire went away
                 while select.select([fd], [], [], 0.05)[0]:  # a burst (its first listing, a stream's ports) at once
@@ -751,7 +698,6 @@ def main():
             mon.wait()
         except (OSError, subprocess.SubprocessError) as e:
             print(f"quest1-aecgate: {e}", flush=True)
-        hold_stop()
         time.sleep(2)  # PipeWire restarted, or not up yet
 
 
