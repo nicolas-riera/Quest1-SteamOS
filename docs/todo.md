@@ -31,7 +31,6 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   rotation (1-4 px, docs/streaming.md, end of "Micro-freezes"); what jumps is the picture's content when it comes
   back. A network cut still freezes the picture for itself plus the PC's throttle (~0.3 s; vrlink's own recovery
   after it was fixed 2026-12-08): the network gaps are the lever.
-- vrlink drops ~93k datagrams at each stream start (it does not read its socket for ~15 s).
 - The room view switching itself on and off at each head turn (user, 2026-12-06, worn: it began after the room view
   was toggled during a stream freeze, just as the picture came back; toggling it off during a later freeze stopped
   it, "a state bug"). The headset's vrlink logged "Room view enabled/disabled, telling host" several times a second;
@@ -45,7 +44,8 @@ Changes made and checked on the table, waiting for someone to wear the headset:
   (2026-11-29). Levers left: vrcompositor's GPU time, the PC side (`driver_vrlink/maxVideoQueueLatencyUs`: ask the
   user). The head's prediction brakes since 2026-11-21: fast turns and stops to judge worn; a deceleration-aware rate
   is left (the controllers' rate is in their own frame since 2026-12-06, docs/controllers-native.md).
-- Start of a session: vrcompositor at 22-45 fps for 2-4 s; left the 10-bit references made at the first sequence
+- Start of a session: vrcompositor at 22-45 fps for 2-4 s (not seen in two starts on 2026-12-13, panels on, 71.3-71.9
+  fps from the first picture: check it worn in a heavy game); left the 10-bit references made at the first sequence
   (~127 MB, up to 1.1 s under memory pressure).
 - A picture that reaches the compositor without the PC's overlays now and then with the room view on (2026-12-04):
   find whether the decoder or the stream gives it.

@@ -1419,6 +1419,12 @@ ms; `nicrate.ps1`, the PC adapter's bytes; the headset's clock was 261 ms ahead 
   not sent yet, the headset asks for them. Which message carries that count is not identified yet.
 - Apart from the stalls: at each stream start vrlink does not read its socket for ~15 s; the queue fills to its 16.8
   MB limit and 93,274 datagrams were dropped (the socket's drop counter) at 17:23:40-17:24:10.
+  Gone on 2026-12-13: two stream starts (SteamVR Home on the PC, panels on, both links up), vrlink's two sockets
+  sampled every 0.25 s from its start (`/proc/net/udp`): the queues at most 167-195 KB, 0 drops on either socket, 0
+  `RcvbufErrors`; its receive threads polled from the first second. The first picture came 5.7 s and 3.6 s after vrlink
+  started (the decoder's first frame 690 and 123 ms after its first packet), and vrcompositor stayed at 71.3-71.9 fps
+  in every 5 s window from the first picture on (the 22-45 fps for 2-4 s at a session's start, docs/todo.md, not seen;
+  one window of 64.9 in the first run, not placed in time).
 
 Why a stall lasts seconds, measured the same evening (2026-12-07, 18:57-19:05: VRChat in a heavy world, the protocol
 above, `udpcap.c` with headers on wlan0, the shim and driver as committed apart from the bench's yaw driver; 5 stalls,
