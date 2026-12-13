@@ -465,3 +465,8 @@ drop frames), kept every later datagram queued behind them, and would have gone 
 number. The shim's `close()` now has the gate drop them (`q1vr_fd_closed`, logged when there were any). Checked with
 the stream simulator (which has no network, so not this path) and installed, Steam restarted; a real stream across
 a link change is still to watch.
+
+2026-12-13: the driver's virtual display freed the image but not the memory of a backbuffer whose import succeeded and
+whose bind failed (`driver_quest1_backend.cpp`, the imported memory owns the fd); it frees both now. A path never seen
+to fail on this headset: checked only that the new driver loads, SteamVR and Steam restarted, both controllers' profiles
+bound, vrcompositor at its panels-off 2 fps.

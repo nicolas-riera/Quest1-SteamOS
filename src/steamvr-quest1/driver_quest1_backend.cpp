@@ -461,6 +461,8 @@ Backbuffer *XrBackend::Import(SharedTextureHandle_t handle)
 		    (unsigned long long)mr.size);
 		if (r != VK_SUCCESS)
 			close(fd);
+		else
+			pvkFreeMemory(device, bb.memory, nullptr); // imported (it owns the fd), but the bind failed
 		pvkDestroyImage(device, bb.image, nullptr);
 		return nullptr;
 	}
