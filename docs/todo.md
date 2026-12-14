@@ -13,8 +13,6 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 - YouTube 1080p60 in Chromium (2026-12-05; pick 1080p60 in the quality menu): smooth in the dashboard, also while
   doing something else on the headset.
-- The microphone with the fan's noise filtered out (2026-12-12, src/q1denoise, docs/audio.md: pauses -45 -> -63
-  dBFS): the voice by ear in a call or a game.
 
 ## Steam Link VR and streaming (first)
 

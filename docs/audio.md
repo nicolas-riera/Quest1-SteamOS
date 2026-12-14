@@ -671,4 +671,4 @@ together, 2-3 min each, analysed on the PC and deleted):
 - The recordings' relative delay moved by whole quanta (960 samples) a few times in 3 minutes: one of the recorders
   or the chain skipped a quantum. Not followed further yet.
 
-To judge by ear (the user, in a call or a game): the voice clear, not distorted, loud enough for the others.
+User, worn in VRChat at -9 dB with the fan filter (2026-12-14): "the microphone is good enough now, it is correct".
