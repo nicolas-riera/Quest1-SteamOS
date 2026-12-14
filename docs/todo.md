@@ -18,10 +18,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 ## Steam Link VR and streaming (first)
 
-- The stream dying in VRChat when joining a world (worn 2026-12-13, twice, docs/streaming.md "The gate's own asks"):
-  the gate waited for a keyframe while it saw no frame data (headers only, the audio fine, the PC's last acknowledged
-  frame -1 at each reset). Now bounded (the gate lets go after 3 s, e21b0e9); worn check pending, and read the gate's
-  "waiting N ms for a keyframe" lines of the next freeze to find why no data came.
+- The stream freezing when the game's frame rate is unstable (worn in VRChat, 2026-12-13): the PC's link pauses and
+  the gate's cuts and asks that kept them going were found and fixed on the table on 2026-12-14 (docs/streaming.md,
+  "The PC's link pauses"). Worn check pending, in VRChat over Wi-Fi; the audio still cuts ~0.5 s at each pause.
+  The stream dying when joining a world (2026-12-13, the gate waiting with headers only) may be the same pauses:
+  check at the same time (the gate's "waiting N ms for a keyframe" lines).
 - Micro-freezes of the picture in a heavy game (user, VRChat, 2026-12-05). The headset's frame rate held 71-72 fps;
   the PC's counts for the session (`vrlink_pa_*.json`, 37,393 frames): 8 % skipped by the PC's pacing
   (DegateSkipped, with AppSlow and RenderGpuSlow), 4 % not displayed (the room view's GPU cost then, fixed since),

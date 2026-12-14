@@ -1610,6 +1610,65 @@ parity on both sockets and no data, nothing refused by the check; the gate let g
 frame outside of backtrack window") and the picture came back 1-2 s after each cut, vrlink alive through all four.
 Cuts of everything for 4 s: keyframe 66-127 ms after each. A natural run after a Steam start: one gap of 0.2 s.
 
+### The PC's link pauses, and the gate that turned them into stalls (2026-12-14)
+
+The stream froze for seconds when the game's frame rate was unstable (user: "the PC's fps not stable", worn in VRChat
+over Wi-Fi). The same headset with Meta's system and the unofficial Steam Link port, and other headsets, do not (user): the
+cause is on this headset's side, in how it reacts to something the PC does.
+
+The trigger, reproduced on the table: not a slow game but abrupt swings. In the user's session of 2026-12-13 (13:50,
+the PC's `vrlink_aftm` CSV) the game gave 72 fps, then by 250 ms steps 52, 20, 8, 20, 72, 72, 12, 4, 4, 4, 56...
+`lagvr` steadily slow gave no stall in 5 min (0 throttles); with `fluct.sh` (tools/headset-dev: 72 fps, then 4-25 fps
+for 0.25-1.5 s, or stops, or 72 <-> 12 swings) and frames as heavy as the user's (lagvr's `live 0.8`), it froze within
+the first minute (user, listening to the headset and watching it: "that reproduces it").
+
+What happens, measured in the capture (`udpcap.c` both ways, the shim's stall record with the kernel's wlan0
+counters) and read in the PC's `driver_vrlink.dll` (SteamVR 2.19.7):
+- After a low frame rate the PC hands several big frames to its sender at once (encodes of 150-460 ms, then 4 frames
+  of ~700 KB within 250 ms).
+- The PC queues each link's datagrams in a ring that its link thread sends with a non-blocking `sendto`
+  (0x180a63e70). On `WSAEWOULDBLOCK` it waits for `FD_WRITE`; on any other error it keeps the datagram, counts the
+  error and stops. The thread then flushes again only on `FD_WRITE` or a "kick" (0x180a63720, flag +0x2e8): queuing a
+  datagram (0x180a65260) wakes the thread but does not kick it. The only kick is the link manager's tick, every 500 ms
+  (0x180a6b927-0x180a6b99a), which also sends the link probes (12, 1376, 2212 or 3152 bytes) and throws away the queued
+  datagrams older than 1 s. The error is most likely `WSAENOBUFS`: a Python sender on the same path (PC, Ethernet,
+  access point, headset) got it 383 times in bursts of 800 KB-2 MB frames (it retried at once, so it never paused).
+- So the PC goes quiet, audio included, until the next tick: the headset's kernel counted 0 datagrams between bursts
+  of 1,100-1,400 every 505 ms, each burst following one probe by 30-70 ms, while the headset sent its poses, statistics
+  and acknowledgements as usual. In the first stall the frame being sent stopped at 15:21:47.127 and went on at
+  47.602, from where it stopped.
+- The gate (above) cut a frame after 400 ms with nothing more of it (`GATE_STUCK_NS`): it dropped that frame at 47.530,
+  72 ms before the rest came, and asked for a keyframe. Each ask is a reset on the PC, and a reset sets its count of
+  frames not acknowledged to 0 (0x180a797b0 gives 0 while its last acknowledged frame is -1 or -2), which is what makes
+  it throttle and lower its bitrate. Asked every second, the PC never throttled (0 throttles in the run), kept sending
+  big frames 72 times a second into a link that moved ~1.3 MB per 500 ms, the keyframes themselves were cut by the next
+  pause, and the pauses went on for up to 27 s (59 resets, 1,573 "unknown message", 12 picture gaps of 1-4.4 s in 5
+  min). Before the gate, vrlink's own resets did the same (the ~500 ms bursts of 2026-12-06 above).
+
+The fix (`quest1_vrlink.c`): a frame is cut only after 1.2 s with nothing more of it (above one pause, under the 1.5 s
+after which the PC has thrown its datagrams away); after an ask the gate asks again only after 2 s (the keyframe comes
+behind what the PC queued, up to ~1.5 s later), no longer after 12 frames without a keyframe (in a pause they are
+frames the PC queued before its reset), and lets go after 4.5 s (3 s before).
+
+Measured on the table (Wi-Fi only, panels at minimum brightness, `lagvr 300 25` with `live 0.8`, the gate's version
+swapped between runs, same steps with the same seed):
+
+| run | picture gaps of 0.5 s or more | of 1 s or more | longest | PC resets | "unknown message" |
+| --- | --- | --- | --- | --- | --- |
+| swings, old gate (15:21, unseeded) | 19 | 12 (27.8 s) | 4.4 s | 59 | 1,573 |
+| swings seed 1234, old gate | 3 | 0 | 0.96 s | 6 | 0 |
+| swings seed 1234, fix | 1 | 0 | 0.72 s | 5 | 0 |
+| drops, old gate | 5 | 4 (6.2 s) | 1.9 s | 16 | 245 |
+| drops, fix | 0 | 0 | 0.24 s | 2 | 0 |
+| drops, fix, 12 min | 2 | 0 | 0.72 s | 7 | 0 |
+
+The PC's pauses still come with the fix (8 episodes in both 5 min "drops" runs; in the 12 min run 28 episodes, 22
+silences of 400-508 ms, each of which the old gate would have taken for a cut), but they end sooner (longest episode
+1.5 s against 2.9 s in the 5 min runs) and the picture no longer freezes through them. The audio still
+cuts for each pause (~0.5 s): that part is the PC's sending, which the headset cannot change. In the old gate's
+"drops" run each of its 4 long gaps began with a frame cut while it was still coming (20-132 of its packets
+missing), and in 2 of them the keyframe asked for was cut by the next pause too.
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`

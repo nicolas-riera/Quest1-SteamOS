@@ -503,8 +503,18 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 #define GATE_FRAMES 64 // frames followed at once
 #define GATE_HELD 1536 // datagrams held at most (a 1.5 MB keyframe)
 #define GATE_MAXPKT 2048 // data packets of a frame at most (0x800: parity from there)
-// a frame with nothing more for this long is cut short (the PC's throttle holds its sending up to 300 ms)
-#define GATE_STUCK_NS 400000000ull
+// The PC's link pauses (2026-12-14, read in driver_vrlink of SteamVR 2.19.7 and measured on the table with lagvr made
+// to swing between 72 and 4-25 fps, the user's case): the PC queues its datagrams in a ring per link that a thread
+// sends with a non-blocking sendto (0x180a63e70). On WSAEWOULDBLOCK it waits for FD_WRITE; on any other error (the
+// burst of big frames after a low frame rate fills Windows' send queue) it keeps the datagram and waits for a "kick"
+// (0x180a63720), which only the link manager's tick gives, every 500 ms (0x180a6b927, with the link probes, and the
+// entries older than 1 s thrown away). Until then nothing goes out, audio included: the headset got one probe, then
+// 30-70 ms later a burst of 1,100-1,400 datagrams, every 505 ms (its kernel's counters), for up to 27 s.
+// A frame caught in such a pause comes whole once the tick sends it: a frame with nothing more for this long is cut
+// short (above one pause, under the 1.5 s after which the PC has thrown its datagrams away). It was 400 ms (the PC's
+// throttle holds its sending up to 300 ms): the pauses of ~475 ms made the gate drop a frame 72 ms before the rest of
+// it came, and ask for a keyframe.
+#define GATE_STUCK_NS 1200000000ull
 // once the next frame started, a frame with nothing more for this long is cut short (with the USB link up the PC sends
 // over both links, so a frame's last datagrams can come after the next one's first)
 #define GATE_GRACE_NS 30000000ull
@@ -515,18 +525,21 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 // short ~0.4 s on, which made a new wait and new asks: worn in VRChat, 57 resets in 15 s and no picture for 10 s at a
 // time until vrlink gave up ("Timed out getting information from the server"); on the table (lagvr just after a Steam
 // start), 169 resets in 4 min and gaps of up to 7 s.
-// Sooner than that only when the keyframe was lost: GATE_ASK_FRAMES frames came after the ask, none a keyframe (the
-// first frame the PC makes after its reset is one; the frames it sent before the reset are fewer than its throttle's 5
-// unacknowledged frames plus a few on their way).
-#define GATE_ASK_NS 1000000000ull
-#define GATE_ASK_FRAMES 12
+// 2 s since 2026-12-14 (1 s before): after a link pause the keyframe comes behind what the PC queued before its reset,
+// up to ~1.5 s later, and every ask resets the PC's count of frames not acknowledged (driver_vrlink 0x180a797b0 gives
+// 0 while the last acknowledged frame is -1 or -2), which is what makes it throttle and lower its bitrate: asked every
+// second, the PC never throttled (0 throttles in the 5 min table run with the link pauses above, 60 resets) and kept
+// sending 72 big frames a second into a link that moved ~1.3 MB per 500 ms. For the same reason the gate no longer asks
+// again when 12 frames came after an ask with no keyframe: in a link pause they are frames the PC queued before it.
+#define GATE_ASK_NS 2000000000ull
 // A keyframe awaited this long: the gate lets go (vnum_restart) and hands the frames on as they come, numbered as the
 // PC numbers them; vrlink sees one jump, resets its stream itself and waits for the keyframe, as it did before the
 // gate. 2026-12-13, worn in VRChat with the USB cable in: the gate waited 14 s with the PC making a keyframe every
 // second and the audio coming without a gap, saw neither a keyframe nor 12 other frames start, and vrlink, handed no
 // frame for 15 s, quit ("Timed out getting information from the server"). Why the gate saw nothing is not known yet
-// (the diagnostics below are for it); this bounds what it costs to a few seconds.
-#define GATE_GIVEUP_NS 3000000000ull
+// (the diagnostics below are for it); this bounds what it costs to a few seconds. 4.5 s since 2026-12-14 (3 s before):
+// after the ask again at 2 s, its keyframe may come ~1.5 s later (above).
+#define GATE_GIVEUP_NS 4500000000ull
 // a gap this long after vrlink's own reset request is that reset's (one came ~400 ms on, the PC sending nothing)
 #define VNUM_ARMED_NS 1000000000ull
 
@@ -536,7 +549,6 @@ static pthread_mutex_t vnum_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t vnum_key_in, vnum_key_out, vnum_session;
 static bool vnum_started, vnum_need_key, vnum_armed, vnum_reset_seen, vnum_bump_want;
 static uint64_t vnum_armed_at, vnum_ask_at, vnum_need_since;
-static unsigned vnum_since_ask; // frames that started to come since the last ask, none a keyframe
 static unsigned vnum_giveups;
 // What comes while a keyframe is awaited, per receiving socket, logged each second of a wait past 1 s (2026-12-13):
 // video datagrams, those whose check or layout vrlink's own rules refuse (handed on untouched, as they always were),
@@ -739,8 +751,7 @@ static void gate_drop(struct gframe *f)
 // A keyframe asked of the PC with vrlink's next 03 01 message.
 static void vnum_ask_keyframe(uint64_t now);
 
-// While a keyframe is awaited: asked for again once GATE_ASK_NS passed since the last ask, or GATE_ASK_FRAMES frames
-// came after it without a keyframe.
+// While a keyframe is awaited: asked for again once GATE_ASK_NS passed since the last ask.
 static void vnum_restart(void);
 
 static void vnum_ask_again(uint64_t now)
@@ -753,7 +764,7 @@ static void vnum_ask_again(uint64_t now)
 		vnum_restart();
 		return;
 	}
-	if (vnum_need_key && (now - vnum_ask_at > GATE_ASK_NS || vnum_since_ask >= GATE_ASK_FRAMES))
+	if (vnum_need_key && now - vnum_ask_at > GATE_ASK_NS)
 		vnum_ask_keyframe(now);
 }
 
@@ -761,7 +772,6 @@ static void vnum_ask_keyframe(uint64_t now)
 {
 	vnum_bump_want = true;
 	vnum_ask_at = now;
-	vnum_since_ask = 0;
 	// the reset it makes cuts the PC's sending short: the gap or cut that follows is that reset's, as for vrlink's own
 	vnum_armed = true;
 	vnum_armed_at = now;
@@ -776,7 +786,6 @@ static void gate_drop_older(uint16_t pc);
 static void gate_decide(struct gframe *f, uint64_t now)
 {
 	if (!f->key) {
-		vnum_since_ask++;
 		gate_drop(f); // a P frame whose references vrlink will not have
 		return;
 	}
@@ -805,7 +814,7 @@ static void vnum_wait_key(uint64_t now, uint16_t from_pc)
 		const bool armed = vnum_armed && now - vnum_armed_at < VNUM_ARMED_NS;
 		vnum_armed = false;
 		if (armed)
-			vnum_ask_at = now, vnum_since_ask = 0; // a reset was asked for already (by vrlink, or here): its keyframe comes
+			vnum_ask_at = now; // a reset was asked for already (by vrlink, or here): its keyframe comes
 		else
 			vnum_ask_keyframe(now);
 	}
