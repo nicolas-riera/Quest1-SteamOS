@@ -21,6 +21,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
+#include <link.h> // dl_iterate_phdr
 #include <errno.h> // program_invocation_short_name
 #include <math.h>
 #include <pthread.h>
@@ -1933,6 +1934,76 @@ static struct q1_views *views_open(void)
 	return views_shm;
 }
 
+// The PC's sending paced (2026-12-14). The PC's link layer (driver_vrlink of SteamVR 2.19.7) queues each datagram
+// into a ring per link that a thread sends with a non-blocking sendto; when a burst of big frames (the game's frame
+// rate jumping back up) fills Windows' send queue, sendto fails, and that link sends nothing more until the link
+// manager's next tick, up to 500 ms later (docs/streaming.md, "The PC's link pauses"); its throttle (300 ms holds)
+// follows. Worn in VRChat over Wi-Fi the same day, these pauses were all that was left of the freezes: 0.2-0.7 s, in
+// runs. The PC has a pacer for this, a token bucket in its multi-link send (0x180a69c6a: it sleeps the sending thread
+// while the bytes sent run ahead of the rate) set by the shared value "gLimitMBPS" (Mbit/s, 0: none), which both
+// sides read; vrlink's own debug pane sets it from the headset ("Change bandwidth limit.", 0x53878) with the setter
+// 0x619d0 on the session's value store. That pane's pointer to the store exists only while the pane does, so the store
+// is taken from the setter itself: it locks the store's mutex (store + 0x180) at 0x61a10, which vrlink calls for its
+// own values all along (pthread_mutex_lock below sees it by its return address). Set to a rate above the stream's (the
+// PC's target bandwidth, 160 Mbit/s) and under what the Wi-Fi carries (431 Mbit/s for a frame, p50,
+// docs/streaming.md), so that a burst is spread instead of failing. Only for the vrlink build these offsets come from:
+// its code is checked first.
+#define PACE_MBPS 350.0
+static bool pace_checked, pace_ok;
+static uintptr_t pace_base, pace_lock_ret; // vrlink's load address; the setter's return address from its lock
+static void *pace_seen, *pace_store; // the store the setter locked last; the one paced
+
+static int pace_phdr(struct dl_phdr_info *info, size_t size, void *data)
+{
+	(void)size, (void)data;
+	pace_base = (uintptr_t)info->dlpi_addr; // the first object: the program itself
+	return 1;
+}
+
+EXPORT int pthread_mutex_lock(pthread_mutex_t *m)
+{
+	static int (*real)(pthread_mutex_t *);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "pthread_mutex_lock");
+	if (pace_lock_ret && (uintptr_t)__builtin_return_address(0) == pace_lock_ret)
+		__atomic_store_n(&pace_seen, (void *)((char *)m - 0x180), __ATOMIC_RELAXED);
+	return real(m);
+}
+
+static void pace_set(void)
+{
+	if (!pace_checked) {
+		pace_checked = true;
+		dl_iterate_phdr(pace_phdr, NULL);
+		// the setter's first instructions, its lock call, and the key the debug pane uses, as in vrlink 2.19.3
+		// (SteamOS 0.5.9)
+		static const uint32_t setter[] = {0xa9b77bfd, 0x910003fd, 0xa9025bf5, 0xf0000ff5};
+		static const uint32_t lock[] = {0xaa1703e0, 0x97feeac4}; // mov x0, x23 (store + 0x180); bl pthread_mutex_lock
+		pace_ok = pace_base && !memcmp((void *)(pace_base + 0x619d0), setter, sizeof(setter)) &&
+		          !memcmp((void *)(pace_base + 0x61a0c), lock, sizeof(lock)) &&
+		          !memcmp((void *)(pace_base + 0x1c5348), "gLimitMBPS", 11);
+		if (pace_ok)
+			__atomic_store_n(&pace_lock_ret, pace_base + 0x61a14, __ATOMIC_RELAXED);
+		fprintf(stderr, "quest1_v4l2: vrlink: the PC's pacing: %s\n",
+		        pace_ok ? "vrlink's setter found" : "not this vrlink build, left alone");
+	}
+	void *store = __atomic_load_n(&pace_seen, __ATOMIC_RELAXED);
+	if (!pace_ok || !store || store == pace_store)
+		return;
+	// a libstdc++ std::string (pointer, length, local buffer)
+	struct {
+		char *p;
+		size_t len;
+		char buf[16];
+	} key;
+	memcpy(key.buf, "gLimitMBPS", 11);
+	key.p = key.buf;
+	key.len = 10;
+	((void (*)(void *, void *, double))(pace_base + 0x619d0))(store, &key, PACE_MBPS);
+	pace_store = store;
+	fprintf(stderr, "quest1_v4l2: vrlink: the PC's sending paced at %.0f Mbit/s (gLimitMBPS)\n", PACE_MBPS);
+}
+
 static void *rt_watch(void *arg)
 {
 	(void)arg;
@@ -1968,6 +2039,7 @@ static void *rt_watch(void *arg)
 		}
 		if (d)
 			closedir(d);
+		pace_set();
 		sleep(1);
 	}
 	return NULL;

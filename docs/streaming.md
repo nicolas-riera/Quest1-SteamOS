@@ -1669,6 +1669,51 @@ cuts for each pause (~0.5 s): that part is the PC's sending, which the headset c
 "drops" run each of its 4 long gaps began with a frame cut while it was still coming (20-132 of its packets
 missing), and in 2 of them the keyframe asked for was cut by the next pause too.
 
+### The PC's sending paced from the headset (2026-12-14, evening)
+
+Worn after the fix above (VRChat, Wi-Fi only), the user: "still big lags, but not really big any more", then "shorter
+than yesterday, but still too present". The gate's lines and a capture of one run of freezes (16:55:30-48) showed what
+was left: the PC's throttle holding its sending ~300 ms at a time, back to back (`THROTTLE EVENT` lines are in the
+PC's `logs/driver_vrlink.txt`, not vrserver.txt), and its link pauses; its bitrate stays at 160 Mbit/s through them
+("Bad link event ... 160.0 mbit/s -> 160.0 mbit/s, auto 0": the user's fixed bitrate). The headset's acknowledgements
+were not the cause: the newest frame received minus the one acknowledged was 0-1 throughout. In each hold the PC left
+the end of a frame unsent (5-381 data packets) and usually all of the next frame.
+
+Tried and dropped the same evening, worn (the user playing, the shim swapped between stream starts):
+- Handing a frame cut short to vrlink so that it asks for the rest: the PC sent it within 31-49 ms twice, but vrlink
+  gave up on other frames missing only 4-28 packets ("too many packets were missing even to retransmit. Aborting
+  stream.") and reset.
+- The gate asking the PC for the missing packets itself (vrlink's retransmit request, 04 05: the PC's frame number, a
+  length, 0, then up to 20 packet numbers; added to a datagram vrlink sends): the PC answered within 8-13 ms every
+  time, but the next frame was lost whole, so a keyframe was needed all the same, and the picture had already been
+  missing for the ~450 ms of the pause before anything could be asked. No better; the user also heard the microphone
+  crackle with that build (it went with the build). Both removed.
+
+So the pauses themselves had to go. The PC has a pacer for them: its multi-link send (driver_vrlink 0x180a69ba0, the
+token bucket at 0x180a69c6a) sleeps the sending thread while the bytes sent run ahead of a rate, before they are
+queued into each link's ring, when the shared value `gLimitMBPS` (Mbit/s; 0 or unset: no pacing) is set. Both sides
+read that value; vrlink's debug pane sets it from the headset ("Change bandwidth limit.", 0x53878, through the setter
+0x619d0 of the session's value store). The shim now sets it to 350 Mbit/s at each session: above the stream's 160 and
+under what this Wi-Fi carries for a frame (431 Mbit/s p50), so a burst after a low frame rate is spread over a few
+milliseconds instead of failing in Windows' send queue. The store is found through the setter's own lock: the shim's
+`pthread_mutex_lock` notes the mutex (store + 0x180) when called from the setter's return address, which vrlink does
+for its own values all along. The offsets are those of vrlink 2.19.3 and are checked (the setter's first instructions,
+its lock call, the key) before anything is done.
+
+Checked on the table (Wi-Fi only, panels at minimum brightness, `lagvr` with `live 0.8`, a test build reading the rate
+from a file): unpaced the headset received 66-160 Mbit/s; at 40 it fell to 33-38 at once, at 350 back to 124-160.
+Then `fluct.sh` "drops" (5 min, same seed), paced and unpaced alternated:
+
+| run | picture gaps of 0.5 s or more | of 1 s or more | longest | frames cut / PC resets | PC throttles |
+| --- | --- | --- | --- | --- | --- |
+| paced 350 (18:17) | 4 | 3 (4.9 s) | 2.0 s | 0 / 0 | 17 |
+| unpaced (18:26) | 7 | 5 (8.0 s) | 1.7 s | 3 / 3 | 29 |
+| paced 350 (18:34) | 0 | 0 | - | 0 / 0 | 15 |
+| unpaced (18:41) | 4 | 4 (7.2 s) | 2.2 s | 0 / 0 | 16 |
+
+Open: the worn check in VRChat over Wi-Fi; whether another rate does better (350 is a first choice from the Wi-Fi's
+measured rate, not a sweep).
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
