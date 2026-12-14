@@ -1711,8 +1711,44 @@ Then `fluct.sh` "drops" (5 min, same seed), paced and unpaced alternated:
 | paced 350 (18:34) | 0 | 0 | - | 0 / 0 | 15 |
 | unpaced (18:41) | 4 | 4 (7.2 s) | 2.2 s | 0 / 0 | 16 |
 
-Open: the worn check in VRChat over Wi-Fi; whether another rate does better (350 is a first choice from the Wi-Fi's
-measured rate, not a sweep).
+More runs the same evening (same test unless said; each gap read in the headset's stall record:
+what arrived per 50 ms while no frame came):
+
+| run | gaps of 1 s or more | longest | frames cut / PC resets | PC throttles | kind of the gaps |
+| --- | --- | --- | --- | --- | --- |
+| paced 350 (19:04) | 0 | - | 0 / 0 | 22 | |
+| paced 350, 12 min (19:12) | 0 | - | 0 / 0 | 18 | |
+| paced 350, `fluct.sh` swings (19:27) | 0 | - | 0 / 0 | 10 | |
+| unpaced (19:35) | 0 | - | 0 / 0 | 13 | |
+| unpaced (19:42) | 1 | 1.5 s | - / 1 | 18 | link pause (477 ms of silence) |
+| paced 350 (19:50) | 0 | 0.23 s | 0 / 0 | 12 | |
+| unpaced (19:57) | 0 | 0.61 s | 1 / 1 | 51 | link pause (299 ms of silence) |
+| paced 350 (20:06) | 2 | 4.1 s | - / 1 | 20 | encoder starved (1.8 s); no video (4.1 s) |
+| paced 250 (20:15) | 4 (7.7 s) | 2.5 s | 1 / 1 | 15 | no video (all four) |
+| paced 250 (20:23) | 0 | 0.93 s | 0 / 0 | 14 | |
+| paced 350, steady 72 fps, 10 min (20:36) | 0 | 0.10 s | 0 / 0 | 2 | |
+| paced 350 (20:49) | 0 | 0.19 s | 0 / 0 | 2 | |
+| paced 350 (20:57) | 0 | - | 0 / 0 | 22 | |
+| paced 350 (21:05) | 0 | 0.95 s | 1 / 1 | 16 | encoder starved |
+
+The gaps left are of three kinds:
+- **Link pauses**: nothing at all arrives for 250-500 ms, then a burst (the mechanism above). Seen in every unpaced run
+  that had gaps (and in all of the afternoon's), in none of the runs paced at 350.
+- **Encoder starved**: the PC logs "[Perf warning] 190-530 ms - Encode Time" in `lagvr`'s heavy phases (180-250 ms
+  of GPU time per frame on the same GPU as NVENC), so a frame comes every 200-500 ms. This is the test tool's load;
+  in the 21:05 run three throttles (300 ms each) and a frame cut short with a keyframe asked followed it. The headset
+  went on sending its acknowledgements and poses at the usual rate all through (capture: 30 acknowledgements per
+  100 ms).
+- **No video**: 2.2-2.7 s (once 4.9 s) with no frame at all, while the link is up (15 datagrams per 50 ms, the PC's
+  other messages, no silence). The frame after it is numbered right after the one before, so the PC encoded nothing in
+  between, and it logged nothing. Seen in runs of both builds: the unpaced runs at 18:26 and 18:41 and the paced run
+  at 18:17 were all of this kind (so the first table above does not measure the pacing), then 20:08 and 20:16-20:17,
+  and not once in the 25 minutes after 20:36 (four runs). Not explained yet; the next one is to be caught with the
+  two-way capture running (what each side sent per 100 ms around the gap).
+
+250 Mbit/s did no better than 350 (one run with four gaps of the no-video kind, one with none), so 350 stays.
+
+Open: the worn check in VRChat over Wi-Fi; the cause of the no-video gaps.
 
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 

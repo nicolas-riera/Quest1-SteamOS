@@ -18,9 +18,11 @@ Changes made and checked on the table, waiting for someone to wear the headset:
 
 - The stream freezing when the game's frame rate is unstable (worn in VRChat, 2026-12-13/14): the gate's cuts and asks
   fixed on 2026-12-14 (user: shorter, still too present), then the PC's sending paced from the headset (gLimitMBPS
-  350, docs/streaming.md "The PC's sending paced from the headset": on the table 3 gaps of 1 s or more in 10 min
-  against 9). Worn check pending, in VRChat over Wi-Fi; the audio still cuts at each pause that is left. The stream
-  dying when joining a world (2026-12-13) may be the same pauses: check at the same time.
+  350, docs/streaming.md "The PC's sending paced from the headset": no link pause left in 11 paced runs on the table,
+  0 gaps in a steady 10 min run). Worn check pending, in VRChat over Wi-Fi. Left on the table: gaps of 2.2-2.7 s
+  where the PC encodes no frame while the link is up, in runs of both builds, cause unknown (catch one with a
+  two-way capture of the headset's Wi-Fi). The stream dying when joining a world (2026-12-13) may be the same
+  pauses: check at the same time.
 - Micro-freezes of the picture in a heavy game (user, VRChat, 2026-12-05). The headset's frame rate held 71-72 fps;
   the PC's counts for the session (`vrlink_pa_*.json`, 37,393 frames): 8 % skipped by the PC's pacing
   (DegateSkipped, with AppSlow and RenderGpuSlow), 4 % not displayed (the room view's GPU cost then, fixed since),
