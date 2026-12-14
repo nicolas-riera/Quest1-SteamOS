@@ -162,7 +162,12 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   a picture is frozen vrlink submits it again). The stall record's `F` lines are the decoded frames: the gap in them
   around a cut is how long the picture stayed frozen.
 - `lagvr.cpp`'s control file (`lagvr.ctl` in its folder, read again each time it is written): "hitches 0" for a steady
-  game, "base MS", "detail X", and one-shot "spike MS", "hitch MS", "freeze MS", "burst FRAMES FACTOR", "quit".
+  game, "base MS", "detail X", "live X" (that share of the width in fine noise that changes every frame: big P frames,
+  as a heavy world's at a low frame rate), and one-shot "spike MS", "hitch MS", "freeze MS", "burst FRAMES FACTOR",
+  "quit". `fluct.sh CTL SECONDS [LIVE [SEED [MODE]]]` (bash, on the PC) writes it to swing the frame rate abruptly
+  between 72 and 4-25 fps, the user's case of 2026-12-13 ("drops": 4-5 fps for 1-2 s then 72 fps for 4-7 s); with
+  `live 0.8` it reproduces the PC's link pauses and the stalls they set off (docs/streaming.md, "The PC's link
+  pauses").
 - `vrc-trace-layer.patch` (test only, to the layer, never commit it applied): traces of vrcompositor's descriptors,
   buffer bindings, uniform updates and buffer copies (with the copied data), and a lock-in on its mapped memory, to
   find where it keeps the stream frame's pose (its header has the trigger files).

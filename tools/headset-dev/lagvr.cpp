@@ -16,7 +16,10 @@
 //   small (the noise does not change);
 // - CTL (lagvr.ctl in the current folder by default): a control file read again each time it is written, so a bench can
 //   change the load while it runs and make the events it needs when it needs them. Tokens, in any order:
-//   "hitches 0|1" (the random hitches and freezes off or on), "base MS", "detail X", and events done once per write:
+//   "hitches 0|1" (the random hitches and freezes off or on), "base MS", "detail X", "live X" (that share of the
+//   width covered with fine noise that changes every frame, so the frames after a keyframe are big too: a heavy world
+//   at a low frame rate, where the PC's encoder fills its bitrate with 500-850 KB P frames at ~25 fps, 2026-12-13),
+//   and events done once per write:
 //   "spike MS" (one frame of MS of GPU work), "hitch MS" (no frame for MS), "freeze MS", "burst FRAMES FACTOR", "quit".
 // Logs one line per event to stdout, with the time of day, so the headset's stall records and the PC's vrlink logs
 // can be matched to it.
@@ -91,7 +94,7 @@ static void stamp(const char *fmt, ...)
 }
 
 static const char *SHADER = R"(
-cbuffer K : register(b0) { float time; float yaw; float pitch; float loops; float detail; float3 pad; };
+cbuffer K : register(b0) { float time; float yaw; float pitch; float loops; float detail; float live; float2 pad; };
 float4 vs(uint id : SV_VertexID) : SV_Position {
 	float2 p = float2((id << 1) & 2, id & 2);
 	return float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1); // clockwise: the front face
@@ -119,6 +122,10 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 	float bars = step(0.5, frac(pos.x / 240 + yaw * 20 + time * 0.25)) * step(0.7, frac(pos.y / 300 + pitch * 20));
 	if (frac(pos.x / 2048) < detail) // bands of noise, screen-locked: the same in every frame
 		c = float3(h(pos.xy), h(pos.xy + 31.7), h(pos.xy + 77.1));
+	else if (frac(pos.x / 2048 + 0.5) < live) { // bands of noise that change every frame
+		float2 q = pos.xy + frac(time * 7.31) * 911.3;
+		c = float3(h(q), h(q + 31.7), h(q + 77.1));
+	}
 	return float4(c * 0.8 + bars * 0.15, 1);
 }
 )";
@@ -128,7 +135,7 @@ int main(int argc, char **argv)
 	double seconds = argc > 1 ? atof(argv[1]) : 600;
 	double base_ms = argc > 2 ? atof(argv[2]) : 25;
 	unsigned seed = argc > 3 ? (unsigned)atoi(argv[3]) : (unsigned)time(NULL);
-	float detail = argc > 4 ? (float)atof(argv[4]) : 0;
+	float detail = argc > 4 ? (float)atof(argv[4]) : 0, live = 0;
 	const char *ctl = argc > 5 ? argv[5] : "lagvr.ctl";
 	srand(seed);
 	setvbuf(stdout, NULL, _IOLBF, 4096);
@@ -272,6 +279,9 @@ int main(int argc, char **argv)
 					} else if (!strcmp(key, "base")) {
 						base_ms = v;
 						stamp("ctl: base %.0f ms", v);
+					} else if (!strcmp(key, "live")) {
+						live = (float)v;
+						stamp("ctl: live %.2f", v);
 					} else if (!strcmp(key, "detail")) {
 						detail = (float)v;
 						stamp("ctl: detail %.2f", v);
@@ -342,7 +352,7 @@ int main(int argc, char **argv)
 			passes = 4000;
 
 		M34 &m = poses[0].m;
-		float k[8] = {(float)t, atan2f(m.m[0][2], m.m[2][2]), asinf(fmaxf(-1, fminf(1, m.m[1][2]))), LOOPS, detail};
+		float k[8] = {(float)t, atan2f(m.m[0][2], m.m[2][2]), asinf(fmaxf(-1, fminf(1, m.m[1][2]))), LOOPS, detail, live};
 		ctx->UpdateSubresource(cb, 0, NULL, k, 0, 0);
 		ctx->Begin(qd[slot]);
 		ctx->End(q0[slot]);
