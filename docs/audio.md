@@ -649,3 +649,26 @@ signal, `aectest.py gen`, played 0.2 s after the microphone was opened; levels p
   we do not load (above).
 
 Open (docs/todo.md): a residual echo suppressor that handles this (our filter, or the ADSP's as on Horizon OS).
+
+## 2026-12-14: the voice clipped in the echo canceller's output; the microphone's gain at -9 dB
+
+User, worn in VRChat over Steam Link VR, talking: "make a few recordings to isolate my voice better". Recorded on the
+headset while they played (the raw microphone, the speakers' signal, the echo canceller's output and `quest1-mic-clean`
+together, 2-3 min each, analysed on the PC and deleted):
+
+- `MIC Volume` was at 23 (0 dB), not 17: the copy of the script installed in `/usr/local/sbin/holo-audio` predated
+  the 2026-12-09 change, which had only been applied by hand and went at the next boot. The full script is installed
+  again.
+- At 0 dB the voice read -14 dBFS RMS (median of the voiced 20 ms frames) and flattened at 0.86 of full scale on loud
+  words; the echo canceller's output overshoots those flattened peaks by up to x1.16 and went over full scale: 243
+  clipped samples a second (0.99 of full scale or more), heard by the others as a distorted voice.
+- At 17 (-4.5 dB): 54 a second. At 11 (-9 dB): 1.7 a second, the voice at -20.5 dBFS RMS, the raw microphone's peak
+  0.90. **Changed:** `MIC Volume` 11 (`device/holo-audio.sh`).
+- The voice through the chain at 11, frames aligned between the recordings, the speakers quiet: 4.7 % of the voice's
+  frames lowered by more than 6 dB in `quest1-mic-clean` (12.2 % at 0 dB, where clipping counted), median 0.4 dB.
+  The echo (speakers playing, the user quiet) went from -40 dBFS at the raw microphone to -72 (median) in
+  `quest1-mic-clean`, with a p90 of -35: the loud, non-linear echo of 2026-12-13 is still what is left.
+- The recordings' relative delay moved by whole quanta (960 samples) a few times in 3 minutes: one of the recorders
+  or the chain skipped a quantum. Not followed further yet.
+
+To judge by ear (the user, in a call or a game): the voice clear, not distorted, loud enough for the others.

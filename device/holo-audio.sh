@@ -75,11 +75,12 @@ start() {
 	a 'PRIM_MI2S_RX Channels' Two
 	a 'PRIM_MI2S_TX Channels' Two
 	a 'EQ Pre Gain' 10
-	# The microphone's codec gain at -4.5 dB (17 of 0..31, -17.25..+6 dB in 0.75 dB steps): the codec's default, 2
-	# (-15.75 dB), made the voice far too quiet (user, 2026-11-17). At 0 dB (23) a loud voice worn hit the capture's
-	# ceiling, 0.86 of full scale, on every stressed word, and the echo canceller's output went over full scale from
-	# there (2026-12-09: 30 s worn, 228 clipped samples); speech then read -10..-16 dBFS RMS
-	a 'MIC Volume' 17,17
+	# The microphone's codec gain at -9 dB (11 of 0..31, -17.25..+6 dB in 0.75 dB steps): the codec's default, 2
+	# (-15.75 dB), made the voice far too quiet (user, 2026-11-17). Louder, a voice worn hits a ceiling after this
+	# volume, 0.86 of full scale, and the echo canceller's output goes over full scale from there (its filters
+	# overshoot the flattened peaks by up to x1.16). Worn in VRChat, 2026-12-14 (docs/audio.md): at 0 dB (23) 243
+	# clipped samples a second, the voice -14 dBFS RMS; at -4.5 dB (17) 54; at -9 dB 1.7, the voice -20.5 dBFS.
+	a 'MIC Volume' 11,11
 	b=1
 	for g in 25 25 25 24 22 21 18 17 13 14 20 24 24 22 25 26 27 28 28; do
 		a "EQ Band $b" $g; b=$((b + 1))
