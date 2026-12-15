@@ -426,11 +426,50 @@ public:
 		float omt = 1.0f - t;
 		return (p0 * (1.0f + 2.0f * t) + m0 * t) * omt * omt + (p1 * (1.0f + 2.0f * omt) - m1 * omt) * t * t;
 	}
-	bool ComputeInverseDistortion(HmdVector2_t *result, EVREye, uint32_t, float u, float v) override
+	//! The viewport point whose channel lands on (u, v) of the eye texture: ComputeDistortion inverted. It was the
+	//! identity, wrong whenever vrcompositor does the lens distortion (direct scanout without Monado's lens):
+	//! vrcompositor's distort_geom_* shaders place geometry with the inverse, and apps that ask for it got points
+	//! off by up to the lens's whole radial scale (2.3x at the edge). The lens model has no closed-form inverse, so
+	//! Newton's method on ComputeDistortion itself (finite-difference Jacobian), from (u, v): it then follows every
+	//! QUEST1_DIRECT_FLIP orientation and the calibration's decentring with no second copy of the model. Off the
+	//! headset (2026-12-15, the model with a decentring, flips 19 and 3, both eyes, each channel, a 41x41 grid of the
+	//! viewport): every forward image inside the texture comes back within 3e-5 of its viewport point; 157 of 20,172
+	//! corners whose image lies far outside the texture (1.4-1.9) find none and return false, as OpenVR allows.
+	bool ComputeInverseDistortion(HmdVector2_t *result, EVREye eye, uint32_t channel, float u, float v) override
 	{
-		result->v[0] = u;
-		result->v[1] = v;
-		return true;
+		if (channel > 2)
+			return false;
+		auto at = [&](float x, float y, float out[2]) {
+			const DistortionCoordinates_t d = ComputeDistortion(eye, x, y);
+			const float *c = channel == 0 ? d.rfRed : channel == 1 ? d.rfGreen : d.rfBlue;
+			out[0] = c[0];
+			out[1] = c[1];
+		};
+		// from (u, v) kept in the viewport: texture points far outside it (corners beyond the lens) start nearer
+		float x = std::min(std::max(u, 0.0f), 1.0f), y = std::min(std::max(v, 0.0f), 1.0f);
+		for (int i = 0; i < 30; i++) {
+			float f[2], fx[2], fy[2];
+			at(x, y, f);
+			const float ex = f[0] - u, ey = f[1] - v;
+			if (fabsf(ex) < 2e-5f && fabsf(ey) < 2e-5f) {
+				result->v[0] = x;
+				result->v[1] = y;
+				return true;
+			}
+			const float h = 1e-3f;
+			at(x + h, y, fx);
+			at(x, y + h, fy);
+			const float j00 = (fx[0] - f[0]) / h, j01 = (fy[0] - f[0]) / h;
+			const float j10 = (fx[1] - f[1]) / h, j11 = (fy[1] - f[1]) / h;
+			const float det = j00 * j11 - j01 * j10;
+			if (!(fabsf(det) > 1e-9f))
+				break;
+			x -= (j11 * ex - j01 * ey) / det;
+			y -= (j00 * ey - j10 * ex) / det;
+			if (!std::isfinite(x) || !std::isfinite(y) || fabsf(x) > 4.0f || fabsf(y) > 4.0f)
+				break;
+		}
+		return false;
 	}
 
 	// IVRVirtualDisplay

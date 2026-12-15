@@ -361,3 +361,19 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
   panel takes it**: Samsung's (`qcom,mdss_dsi_sdc_lightman_video` in `mdss_mdp.panel` on the command line, the dev
   headset's) does, AUO's stays at 72. So the setting shows 90 only on a panel known to work, and only once the kernel
   reports the rate, with a fall back to 72 if not.
+
+## 2026-12-15: ComputeInverseDistortion inverts ComputeDistortion (#28)
+
+`ComputeInverseDistortion` returned the identity, while with direct scanout (and Monado's lens off,
+`/etc/quest1-warp-lens`) `ComputeDistortion` applies the whole lens model: vrcompositor's `distort_geom_*` shaders and
+any app that asks for the inverse got points off by up to the lens's radial scale (2.3 at the edge). There is no
+closed-form inverse of the CatmullRom10 model, so the driver now inverts `ComputeDistortion` itself with Newton's
+method (finite-difference Jacobian, from the point clamped to the viewport, at most 30 steps, 2e-5 in texture
+coordinates): every `QUEST1_DIRECT_FLIP` orientation and the decentring are followed with no second copy of the model.
+When vrcompositor does no distortion (Monado's lens, or no direct scanout) both functions stay the identity.
+
+Checked off the headset: the two functions built in a test program with the driver's code, a made-up decentring,
+flips 19 and 3, both eyes, each channel, a 41x41 grid of viewport points: every forward image inside the texture
+inverted back within 3e-5 (in 3-4 steps); 157 of 20,172 viewport corners whose image is far outside the texture (1.4 to
+1.9) return false, which OpenVR allows. The driver builds (native g++ against the public SDK headers). Not checked on
+the headset: the distort_geom placement it changes, with direct scanout and Monado's lens off.
