@@ -124,6 +124,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 	if (keep < 0 && qnv_export(d, device, ai, alloc, out, &r)) // an NV12 frame to export (quest1_modifier.c)
 		return r;
 	r = dmabuf ? VK_ERROR_INVALID_EXTERNAL_HANDLE : d->AllocateMemory(device, ai, alloc, out);
+	bool blob_import = r == VK_SUCCESS && keep >= 0; // an fd import the driver took as it is
 	if (r == VK_ERROR_INVALID_EXTERNAL_HANDLE && keep >= 0) {
 		// an NV12 frame as a gralloc NV12 buffer, anything else as plain memory
 		if (!dmabuf || !qnv_import(d, device, ai, keep, alloc, out, &r))
@@ -133,6 +134,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device, const VkMe
 	}
 	if (keep >= 0)
 		close(keep);
+	// An image imported from another process must have the layout of the exporter's image, which shows in its size:
+	// the Adreno driver turns its compression (UBWC) off for some usages and flags, and an image made with other ones
+	// than the exporter's is smaller. 2026-12-15: ANGLE (Steam's browser and stream client) imported vrcompositor's
+	// 1920x1080 overlay images as 11066892 bytes instead of 11318092 (STORAGE usage, MUTABLE_FORMAT with no format
+	// list), wrote plain pixels where vrcompositor read compressed blocks, and Steam's GPU contexts hung
+	// (src/v4l2shim/quest1_angle_egl.c). Logged, the first 20.
+	if (blob_import && imp->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT && ded &&
+	    ded->image != VK_NULL_HANDLE && d->GetImageMemoryRequirements) {
+		static unsigned mismatch_logs;
+		VkMemoryRequirements mr = {0};
+		d->GetImageMemoryRequirements(device, ded->image, &mr);
+		if (mr.size != ai->allocationSize && mismatch_logs < 20) {
+			mismatch_logs++;
+			LOG("imported memory of %llu bytes for an image of %llu: likely not the exporter's layout (usage or "
+			    "flags differ)\n",
+			    (unsigned long long)ai->allocationSize, (unsigned long long)mr.size);
+		}
+	}
 	if (r == VK_SUCCESS && !dmabuf)
 		qrw_alloc(*out, ai->allocationSize); // vrcompositor's transfer ring (quest1_ringwrap.c)
 	if (r != VK_SUCCESS && fail_logs < 40) {

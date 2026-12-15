@@ -7,6 +7,26 @@ static VKAPI_ATTR void VKAPI_CALL noop_cmd(void) {}
 
 static PFN_vkVoidFunction device_intercept(const char *name);
 
+//! Steam's browser process: steamwebhelper without a --type= argument (its children all have one).
+static bool steam_browser_process(void)
+{
+	static int is = -1;
+	if (is < 0) {
+		char cl[8192];
+		size_t n = 0;
+		FILE *f = fopen("/proc/self/cmdline", "r");
+		if (f) {
+			n = fread(cl, 1, sizeof(cl), f);
+			fclose(f);
+		}
+		bool typed = false;
+		for (size_t i = 0; i + 7 <= n && !typed; i++)
+			typed = (i == 0 || cl[i - 1] == 0) && !memcmp(cl + i, "--type=", 7);
+		is = !strcmp(program_invocation_short_name, "steamwebhelper") && n > 0 && !typed;
+	}
+	return is;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci,
                                                    const VkAllocationCallbacks *alloc, VkDevice *out)
 {
@@ -72,9 +92,24 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	// At the default priority (kgsl MED) they share vrcompositor's ring buffer, and vrcompositor waits behind
 	// them and misses its frame. With LOW they go on the ring below, which vrcompositor's ring preempts
 	// (Monado, root, is on the ring above both).
+	//
+	// Not Steam's browser process (2026-12-15). On ANGLE (src/v4l2shim/quest1_streamclient.c) its GPU work is small:
+	// the upload of each page frame and vrclient's copy into the texture it shares with vrcompositor (3.6 ms a batch
+	// in the median, 7 at most, ~12 a second). On the low ring, between the batches of Steam's GPU process (which
+	// stays there, quest1_vkshim.c), the GPU process's batches grew from at most 17 ms of that ring's time to
+	// hundreds of ms (643 ms in a 20 s kgsl trace), up to seconds now and then and once over 30 s: a context detached
+	// meanwhile waited that long, kgsl took it for a hang and reset the GPU, and Monado lost its device (3 times in
+	// two 45-minute soaks). Why the two processes slow each other down only on that ring, and only while vrcompositor
+	// runs, was not found (not page faults, not the blob's tiled rendering; neither alone, with vrcompositor idle,
+	// nor with the browser on llvmpipe). With the browser at the default priority, same trace: the GPU process's
+	// batches at most 17 ms of ring time again, vrcompositor 71.6 fps.
 	VkDeviceQueueGlobalPriorityCreateInfoKHR low[8];
 	const char *prog = program_invocation_short_name;
-	if (!keep && ci->queueCreateInfoCount <= 8 && (!strcmp(prog, "steamwebhelper") || !strcmp(prog, "vrwebhelper"))) {
+	bool browser = steam_browser_process();
+	if (browser && !keep)
+		LOG("GPU priority kept: Steam's browser process (its pages' uploads, next to vrcompositor)\n");
+	if (!keep && !browser && ci->queueCreateInfoCount <= 8 &&
+	    (!strcmp(prog, "steamwebhelper") || !strcmp(prog, "vrwebhelper"))) {
 		PFN_vkEnumerateDeviceExtensionProperties enum_exts =
 		    (PFN_vkEnumerateDeviceExtensionProperties)gipa(in->handle, "vkEnumerateDeviceExtensionProperties");
 		uint32_t n = 0;
