@@ -1,7 +1,8 @@
 # Checks of every pull request (and of pushes to main), informative: main does not require them to pass.
 #  - rules: tools/ci/pr_checks.py on what the change adds (personal data, binaries, CRLF, shell and Python syntax;
 #    shellcheck and pyflakes as warnings), its messages as annotations on the PR's files;
-#  - unit tests that run without a headset (installer/test_agent_led.py, src/steamvr-quest1/test_lens_model.cpp).
+#  - unit tests and compile checks that run without a headset (python3 -m pytest, tests/README.md): on Linux with the
+#    public SDK headers, and on macOS and Windows.
 # The builds of the binaries and boot images run in prebuilt.yml, which also runs on pull requests that touch them
 # (without publishing). All of this is free on a public repository's GitHub-hosted runners.
 name: pr-checks
@@ -49,13 +50,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Installer agent, power LED (installer/test_agent_led.py)
-        run: python3 installer/test_agent_led.py
-
-      - name: Lens model and its inverse (src/steamvr-quest1/test_lens_model.cpp)
-        working-directory: src/steamvr-quest1
+      - name: Public SDK headers for the compile checks (OpenVR, OpenXR, Vulkan; cloned, never committed)
         run: |
-          for opt in "-O0" "-O2" "-O3 -ffast-math"; do
-            c++ -std=c++11 $opt -Wall -o test_lens_model test_lens_model.cpp
-            ./test_lens_model
-          done
+          mkdir -p "$RUNNER_TEMP/sdk"
+          git clone -q --depth 1 --branch v2.15.6 https://github.com/ValveSoftware/openvr "$RUNNER_TEMP/sdk/openvr"
+          git clone -q --depth 1 https://github.com/KhronosGroup/OpenXR-SDK "$RUNNER_TEMP/sdk/OpenXR-SDK"
+          git clone -q --depth 1 https://github.com/KhronosGroup/Vulkan-Headers "$RUNNER_TEMP/sdk/Vulkan-Headers"
+          echo "Q1_SDK_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+
+      - name: "Every unit test and compile check (python3 -m pytest: tests/, installer/test_*.py, native tests)"
+        run: |
+          python3 -m pip install --quiet --user --break-system-packages pytest
+          python3 -m pytest
+
+  unit-tests-portable:
+    name: unit tests on macOS and Windows, Python 3.9
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - run: python -m pip install pytest
+      - run: python -m pytest

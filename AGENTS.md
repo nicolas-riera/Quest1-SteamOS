@@ -212,7 +212,8 @@ install anything, a new path whose change must trigger a build). `tools/publish-
 publish job then), next to `.github/workflows/pr-checks.yml`: `tools/ci/pr_checks.py` (section 3's rules on what a
 change adds: personal data, binaries, CRLF, shell and Python syntax) and the unit tests that need no headset. All are
 informative (main only refuses force pushes and deletion). Run `python3 tools/ci/pr_checks.py origin/main` before
-committing; a new host-runnable unit test goes into pr-checks.yml's `unit-tests` job.
+committing; a new host-runnable unit test goes into `tests/` (or next to its code as `test_*.py`; a native one is a line in
+`tests/test_native.py`), which pr-checks.yml's `unit-tests` job runs with `python3 -m pytest`.
 `tools/ci/local-ci.sh WORKFLOW [JOB...]` runs a workflow on the PC in a throwaway Ubuntu 24.04 (WSL), deleted after the run
 (tools/ci/README.md); pr-checks and prebuilt's boot job passed there before their first run on GitHub. Read the first
 GitHub run's logs before relying on them.
@@ -243,6 +244,10 @@ measurement, and say what you checked and what you didn't.
   `shift.c`. All described in [tools/headset-dev/README.md](tools/headset-dev/README.md). Pitfalls: a region that
   lands on an overlay (the dashboard, a PC overlay) gives 0 px and fakes a fix; animated skies move by themselves;
   compare regions close to each other under pitch and roll.
+- **Unit tests** (`tests/`, `python3 -m pytest`, [tests/README.md](tests/README.md)): every new feature or fix adds one
+  that fails without it. They run off the headset (GitHub Actions too) and check logic only: the measurement on the
+  headset is still what makes a change done. A new component (a folder in `src/`, a new tool) gets an entry in
+  `tests/components.py`, which says how it compiles and what tests it.
 - **Test-only patches** live in `tools/headset-dev/*.patch`. Apply them to a build tree for the test; never commit
   them applied, and leave no test knobs (flag files, env switches, debug dumps) in committed code.
 - What only a person wearing the headset can judge (comfort, trembling, image quality, sound) is checked by them

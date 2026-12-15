@@ -43,6 +43,8 @@ images or vrlink connection IDs into them (AGENTS.md, section 3).
   checked on the headset (see `git log`). A commit that fixes an issue closes it with `Fixes #N` in its body.
 - Line endings are LF, except `.bat`/`.cmd` (CRLF). Don't commit build outputs.
 - Test-only patches and knobs (flag files, environment switches, debug dumps) stay out of committed code.
+- **Add a unit test** for each new feature or fix (`tests/`, `python3 -m pytest`; see [tests/README.md](tests/README.md)).
+  It checks the logic off the headset and comes in addition to the measurement on the headset, not instead of it.
 
 Pull requests are welcome. Keep each one to one subject and describe how it was tested on the headset.
 
