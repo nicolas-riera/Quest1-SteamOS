@@ -70,7 +70,9 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
    [`agent.py`](agent.py) on `http://192.168.77.1:8077`. Its scratch space (`POST /scratch`) is the PC's
    disk (NBD export `scratch`, kept between attempts so a retry resumes); nothing is written to the headset.
 3. **Build on the headset:** the app uploads the staged files (resumable: files already there with the same
-   sha256 are skipped), starts the build and shows its progress, then downloads the sparse image
+   sha256 are skipped), starts the build and shows its progress (on the headset, whose panels stay off, the power
+   LED blinks white and purple while the image builds, then stays green when it worked or red when it failed),
+   then downloads the sparse image
    ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
    creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
    image file and fills it:

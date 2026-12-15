@@ -67,3 +67,14 @@ No UI yet. Lasting settings: edit `/etc/quest1/led.conf` (lost at image build un
   runs `sudo -n q1-led set k=v ...` as an argument list, no shell (tested by posting `{"effect":"x;rm"}`: refused).
   Checked on the headset: `sudo -n q1-led set override=0` as steamos works, `sudo -n id` asks for a password,
   `q1-led set bogus=1` is refused.
+
+## 2026-12-15: the LED during an install
+
+The installer's micro Linux has no q1-led and its panels are off for the whole install (`installer/micro-init`), so
+nothing on the headset showed that the image was being built. `installer/agent.py` now drives the LED itself while
+its `build` job runs: the charging triggers set to `none`, then white and purple in turn every 0.5 s, at the same top
+(70/255) as q1-led's default; at the job's end it stays green if the build worked, red if it failed. Only the build
+job does this (not the downloads of `prepare`), and an agent without the LED's sysfs files (development on a PC)
+skips the writes. Checked off the headset only: the agent's job run against fake sysfs files (blinks seen during a
+1.3 s job, green after exit 0, red after exit 3, triggers set to `none`, `prepare` left the LED alone). Not checked:
+the LED's driver in the installer's kernel and the colours on the headset.
