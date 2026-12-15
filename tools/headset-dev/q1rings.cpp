@@ -1,4 +1,4 @@
-// q1rings: how far the eye sees through the Quest 1's lens (test tool for a hidden area mesh, docs/todo.md). A
+// q1rings: how far the eye sees through the Quest 1's lens (test tool for a hidden area mesh, issue #44). A
 // head-locked overlay 10 m ahead with rings around the view's axis at lens radii 0.70 to 1.00 (Meta's lens model:
 // a panel point r from the lens centre, in tangent units before the lens' scale, is seen at the angle whose tangent is
 // r * CatmullRom10(r^2), as driver_quest1's ComputeDistortion): red 0.70, orange 0.75, yellow 0.80, green 0.85,

@@ -70,7 +70,7 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrstream.sh start|stop`: starts the Steam Link VR stream from the headset (waits for Steam's web UI, asks for the
   stream to the last PC until vrlink runs), for tests after a restart without the user; `stop` ends vrlink (SIGTERM).
 - `ovloop.cpp`: makes and destroys dashboard overlays the way q1apps does (Vulkan texture, optional `SetOverlayRaw`
-  thumbnail), to find what makes vrcompositor crash (docs/todo.md); build line in the file.
+  thumbnail), to find what makes vrcompositor crash (issue #12); build line in the file.
 - `ptwake.sh`, `recstate.py`: the passthrough's wake. `ptwake.sh` switches the room view on after a pause and gives
   the luma of snapshots from the switch (black, then the room); `recstate.py STATEFILE SECONDS` logs the room view's
   record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.

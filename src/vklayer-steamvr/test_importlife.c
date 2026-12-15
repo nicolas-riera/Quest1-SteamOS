@@ -1,5 +1,5 @@
 // test_importlife: does an import keep an exported memory's pages after the exporter frees it?
-// Written 2026-12-12 for vrcompositor's heap corruptions around shared overlay images (docs/todo.md): vrcompositor
+// Written 2026-12-12 for vrcompositor's heap corruptions around shared overlay images (issue #12): vrcompositor
 // exports an overlay image's memory, a client imports it and keeps drawing into it, and vrcompositor frees its own
 // allocation when the overlay goes. If the driver gave the pages back then, the client's writes would land in memory
 // the system has given to someone else.

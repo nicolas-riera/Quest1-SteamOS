@@ -637,7 +637,7 @@ static bool direct_upload(XID client, App &a, const Rect &r, bool *passed)
 }
 
 // A closed app's overlay is parked (no dashboard tab) and given to the next app instead of being destroyed.
-// 2026-12-03 (docs/todo.md, tools/headset-dev/ovloop.cpp): vrcompositor 2.19.3 dies during the 3rd textured dashboard
+// 2026-12-03 (issue #12, tools/headset-dev/ovloop.cpp): vrcompositor 2.19.3 dies during the 3rd textured dashboard
 // overlay made after others were destroyed, every time, whatever the client does around DestroyOverlay; overlays that
 // are never destroyed never set it off.
 struct Parked {

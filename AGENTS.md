@@ -15,7 +15,9 @@ through libhybris.
 - [docs/](docs/): one page per area, written as a dated engineering log (what was tried, measured, kept). Read the
   page of the area you touch **before** touching it: most "obvious" fixes were already tried and the page says why
   they failed.
-- [docs/todo.md](docs/todo.md): open items only. Done work moves to the area's page.
+- [GitHub issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues): the open work, one issue per item. Done
+  work is described in the area's page and its issue is closed by the commit. Until 2026-12-15 this was
+  `docs/todo.md`; older pages still cite it, and its last version is in the git history (commit dda4302).
 
 The display path, in one line: SteamVR's vrcompositor → our Vulkan layer (`src/vklayer-steamvr`) → our SteamVR
 driver (`src/steamvr-quest1`) → OpenXR → Monado with our patch (`src/monado`) → the display controller (MDSS),
@@ -234,7 +236,10 @@ measurement, and say what you checked and what you didn't.
 - **Comments say why**, with what was measured and when ("2026-11-16: ..."), so the next person doesn't redo it.
   Remove code made useless by a new version (e.g. SteamVR 2.17-only paths once 2.19 is the target).
 - **Docs move with the code**: update the area's page in `docs/` (dated section: what, why, measured how), and keep
-  `docs/todo.md` to what is still open.
+  the issues current: something left open is a new issue, a fix closes its issue (`Fixes #N` in the commit body).
+- **Issues** (`gh issue create`): title `type: what` (`fix`, `feat`, `perf`, `test`, `chore`, `refactor`), then a
+  body with `**Area:** ... · **Type:** ... · **Priority:** P1-P3` and the sections `### What`, `### Done when` and
+  `### Source` (the doc page with the measurements). Issues are public: the rules of section 3 apply.
 - **Commits**: small and frequent. Subject line `area: what changed`, then a body that explains the cause, the fix
   and what was checked on the headset (see `git log`). Don't commit build outputs (`.gitignore` lists them).
 - The repository is public: everything you commit is published. Re-read section 3 before each commit.
@@ -250,7 +255,8 @@ measurement, and say what you checked and what you didn't.
   docs/streaming.md "The picture composited by Monado"): a change to the stream's copy, the insets or the colour must
   hold in both paths, and the stream simulator (`tools/headset-dev/streamsim.cpp`) is how both are measured without a
   PC (its stream holds no key colour: the PC's keyed picture, with the room view on, needs a real stream).
-- Open work is in [docs/todo.md](docs/todo.md); large areas: memory use, performance (GPU bound), passthrough depth,
-  suspend, x86 games (FEX/Proton), the PC installer ([installer/README.md](installer/README.md)).
+- Open work is in the [GitHub issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues); large areas: memory use,
+  performance (GPU bound), passthrough depth, suspend, x86 games (FEX/Proton), the PC installer
+  ([installer/README.md](installer/README.md)).
 - The Steam client and SteamVR are Valve's moving targets: after an update, check the hooks the layer and the shims
   rely on (interface versions, vtable slots, memory layouts) before anything else.

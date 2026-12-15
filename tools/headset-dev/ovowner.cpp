@@ -1,4 +1,4 @@
-// ovowner (test tool): can a dashboard overlay be owned by one process and driven by another (docs/todo.md, q1apps'
+// ovowner (test tool): can a dashboard overlay be owned by one process and driven by another (issue #12, q1apps'
 // parking: "a helper process per app that owns its overlay and exits with the app")? Each cycle, this process (the
 // driver, long-lived as q1apps) starts a holder (`ovowner hold KEY`: CreateDashboardOverlay, then waits for its stdin
 // to close and exits without DestroyOverlay, so SteamVR destroys the overlay at the disconnect), finds the overlay by

@@ -1,5 +1,5 @@
 // ovloop (test tool): makes and destroys dashboard overlays the way q1apps does, to find which call sequence makes
-// vrcompositor 2.19.3 crash (docs/todo.md, "vrcompositor crashes after a few apps opened and closed through q1apps").
+// vrcompositor 2.19.3 crash (issue #12, "vrcompositor crashes after a few apps opened and closed through q1apps").
 // Each cycle: CreateDashboardOverlay + overlay_setup + ShowDashboard, a Vulkan texture uploaded at ~30 Hz,
 // optionally a thumbnail with SetOverlayRaw after 2 s (as q1apps' icon), then DestroyOverlay after LIFE seconds.
 // Usage (as steamos, SteamVR running): ovloop CYCLES LIFE_S [thumb] [notex] [keepimg] [oneimg] [clear]
