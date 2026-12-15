@@ -89,10 +89,17 @@ def test_compiles(name, entry, flags):
     assert r.returncode == 0, r.stderr[-3000:]
 
 
-def test_app_builds():
+def test_app_builds(tmp_path):
+    """The Windows app (app/) vets and builds for Windows on any PC with Go. build.sh fetches Google's platform-tools
+    into app/platform-tools (never committed) and the app embeds them: a copy of app/ gets an empty stand-in."""
     go = shutil.which("go")
     if not go:
         pytest.skip("no Go")
-    r = subprocess.run([go, "vet", "./..."], cwd=os.path.join(ROOT, "app"), capture_output=True, text=True,
-                       timeout=600, env=dict(os.environ, GOOS="windows"))
-    assert r.returncode == 0, r.stderr[-3000:]
+    app = tmp_path / "app"
+    shutil.copytree(os.path.join(ROOT, "app"), str(app), ignore=shutil.ignore_patterns("platform-tools", "*.exe"))
+    (app / "platform-tools").mkdir()
+    (app / "platform-tools" / "NOTICE.txt").write_text("stand-in for the test\n", encoding="utf-8")
+    env = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0")
+    for cmd in (["vet", "./..."], ["build", "-o", str(tmp_path / "app.exe"), "."]):
+        r = subprocess.run([go, *cmd], cwd=str(app), capture_output=True, text=True, timeout=900, env=env)
+        assert r.returncode == 0, r.stderr[-3000:]
