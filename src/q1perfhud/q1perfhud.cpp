@@ -186,6 +186,31 @@ static double Now()
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+// The GPU's busy share since the last call, in %.
+// gpu_busy_percentage, read until 2026-12-15, is only refreshed by devfreq's polling: under the performance governor
+// Monado sets while the panels are on it read 0 %, and with the panels off a random 0 or ~50 % (measured over 90 s at
+// the panels' 56 %). The sum of gpu_clock_stats' levels reads the GPU's busy counters (busy microseconds since boot),
+// as src/ksysgpu does.
+static double GpuLoad()
+{
+	static double busy0 = -1, t0;
+	std::string s = ReadFile("/sys/class/kgsl/kgsl-3d0/gpu_clock_stats");
+	double busy = 0;
+	for (const char *p = s.c_str();;) {
+		char *e;
+		double v = strtod(p, &e);
+		if (e == p)
+			break;
+		busy += v;
+		p = e;
+	}
+	double t = Now(), pct = 0;
+	if (busy0 >= 0 && t > t0 && busy >= busy0)
+		pct = std::min(100.0, (busy - busy0) / ((t - t0) * 1e4));
+	busy0 = busy, t0 = t;
+	return pct;
+}
+
 static std::string Fmt(const char *f, ...) __attribute__((format(printf, 1, 2)));
 static std::string Fmt(const char *f, ...)
 {
@@ -329,7 +354,7 @@ int main()
 			double socTemp = 0;
 			for (const std::string &z : socZones)
 				socTemp = std::max(socTemp, ReadNum(z, 0) / 10.0);
-			L.push_back(Fmt("GPU %.0f%% %.0fMHZ %.0fC", ReadNum("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", 0),
+			L.push_back(Fmt("GPU %.0f%% %.0fMHZ %.0fC", GpuLoad(),
 					ReadNum("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", 0) / 1e6, gpuTemp));
 			L.push_back(Fmt("CPU %.0f%% %.1f/%.1fGHZ %.0fC", load,
 					ReadNum("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", 0) / 1e6,

@@ -80,6 +80,11 @@ is in the **Advanced view**, in three groups:
 - Here: gamescope cannot run (needs Vulkan 1.3). `src/q1perfhud` (`q1-perfhud.service`) reads the same file and
   draws a head-locked SteamVR overlay: 1 = FPS, 2 = + frame times and reprojection, 3 = + GPU/CPU load, clocks and
   temperatures, 4 = + RAM, battery, dropped frames. `steam.service.d/q1-perfhud.conf` sets the environment.
+  2026-12-15: its GPU load (and q1-led's `load` effect) read `gpu_busy_percentage`, which is 0 % whenever the panels
+  are on (devfreq's polling stops under the performance governor Monado sets) and a random 0 or ~50 % when they are
+  off. Both now take the busy time from `gpu_clock_stats` over the wall time, as src/ksysgpu does (docs/desktop.md).
+  Sampled every 2 s over a 90 s panels-on window: 54-58 % from `gpu_clock_stats`, 0 % from `gpu_busy_percentage`;
+  `gpubusy_accum` stayed frozen for the whole window and took the 90 s in at the panels' end.
 - [H] "Show Perf Overlay in VR" is SteamVR's own graph (`perfcheck/perfGraphInHMD`, `DrawPerfGraph` in
   vrcompositor); nothing to add.
 

@@ -589,6 +589,36 @@ static double now_s(void)
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+//! The GPU's busy share since the last call (0..1).
+// gpu_busy_percentage, read until 2026-12-15, is only refreshed by devfreq's polling: under the performance governor
+// Monado sets while the panels are on it read 0 %, and with the panels off a random 0 or ~50 % (measured over 90 s at
+// the panels' 56 %). The sum of gpu_clock_stats' levels reads the GPU's busy counters (busy microseconds since boot),
+// as src/ksysgpu does.
+static float read_gpu_load(void)
+{
+	static double pbusy = -1, pt;
+	char b[256];
+	int fd = open("/sys/class/kgsl/kgsl-3d0/gpu_clock_stats", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	ssize_t n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	b[n] = 0;
+	double busy = 0;
+	for (char *p = b, *e;; p = e) {
+		double v = strtod(p, &e);
+		if (e == p)
+			break;
+		busy += v;
+	}
+	double t = now_s();
+	float l = pbusy >= 0 && t > pt && busy >= pbusy ? (float)((busy - pbusy) / ((t - pt) * 1e6)) : 0;
+	pbusy = busy, pt = t;
+	return clampf(l, 0, 1);
+}
+
 static int daemon_main(void)
 {
 	signal(SIGTERM, on_signal);
@@ -639,7 +669,7 @@ static int daemon_main(void)
 			float l = 0;
 			if (want_load)
 				l = !strcmp(c.source, "cpu") ? read_cpu_load()
-				                             : read_int("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", 0) / 100.0f;
+				                             : read_gpu_load();
 			s.load += (l - s.load) * 0.4f;
 			if (want_temp)
 				s.temp = read_temp();
