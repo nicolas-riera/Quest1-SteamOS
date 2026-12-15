@@ -22,10 +22,11 @@ Open work is in the [GitHub issues](https://github.com/nicolas-riera/Quest1-Stea
 Each issue links to the doc page that holds its measurements. If you start on one, say so in a comment, so work is
 not done twice.
 
-To report a problem or propose something new, open an issue:
+To report a problem or propose something new, open an issue and pick a template (Bug, Feature, or Test or task, in
+`.github/ISSUE_TEMPLATE/`). Each one gives the format:
 
 - title `type: what`, where the type is `fix`, `feat`, `perf`, `test`, `chore` or `refactor`;
-- a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P3`, then the sections `### What`, `### Done when`
+- a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4`, then the sections `### What`, `### Done when`
   and `### Source` (logs, measurements, or the doc page).
 
 Issues are public. Never paste device serial numbers, Steam IDs, account names, Wi-Fi names, host names, camera
