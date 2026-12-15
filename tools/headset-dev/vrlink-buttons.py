@@ -4,7 +4,7 @@ checks what the PC's SteamVR shows of it, through the PC's render model of that 
 or turns touched / pressed): the controller a game gets.
 
   python -P vrlink-buttons.py [CONTROL ...]     e.g. "right trigger" "left x"; all of them by default
-  QHOST=root@192.168.137.249 to reach the headset over Wi-Fi (default: USB, root@192.168.77.1)
+  QHOST=root@<the headset's Wi-Fi address> to reach the headset over Wi-Fi (default: USB, root@192.168.77.1)
 
 Exits 1 if a control does not show on the PC's controller as expected (docs/streaming.md item 14)."""
 import ctypes as C
