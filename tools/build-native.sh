@@ -278,8 +278,10 @@ install -Dm755 src/ntfs-3g $D/usr/local/bin/ntfs-3g
 step package
 rm -rf $D/usr/local/include $D/usr/local/lib/pkgconfig $D/usr/local/lib/cmake $D/opt/monado/include
 find $D -name '*.a' -delete; find $D -name '*.la' -delete
-# no debug info in the image (Monado alone: 475 MB with it)
-find $D -type f -exec sh -c 'for f; do head -c4 "$f" | grep -q ELF && strip --strip-debug "$f"; done' sh {} +
+# no debug info in the image (Monado alone: 475 MB with it). An "if", not "&&": with "&&" a batch whose last file is
+# not an ELF ends with status 1, find returns it and set -e stopped the build here without a message (2026-12-15, the
+# first CI build: it depends on the order find lists the files in)
+find $D -type f -exec sh -c 'for f; do if head -c4 "$f" | grep -q ELF; then strip --strip-debug "$f"; fi; done' sh {} +
 mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
