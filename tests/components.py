@@ -1,0 +1,167 @@
+"""The component manifest: every part of the repository, and how far a PC can check it without the headset.
+
+Each component says which files it owns and, at each level, how it is checked:
+  build   how it compiles on a PC: "host" (the C library and Linux headers only, checked by tests/test_components.py
+          with the host's compiler), "sdk" (also the public OpenVR / OpenXR / Vulkan headers, checked when
+          Q1_SDK_DIR points at them; CI clones them), "holo" (needs a Holo or Android root: libhybris, bionic, Qt,
+          PipeWire, ...; checked by prebuilt.yml only), None (nothing to build: scripts, data).
+  entries the files compiled (with build "host"/"sdk"), each with the flags build-native.sh or the build.sh gives it.
+  tests   the unit tests that check it (paths relative to the root; a native test is also listed in
+          tests/test_native.py). Empty: no unit test yet, the gap `python3 tests/components.py` reports.
+  headset what only the headset can check, in one line (shown in the gap report; the measurement of AGENTS.md
+          section 6 is still required for every change).
+
+A new component is one entry here: tests/test_components.py fails while a file of src/, installer/, device/ or
+app/ belongs to no component. Plain Python (no TOML): Python 3.9 has no tomllib.
+"""
+
+import os
+
+C = "c"
+CXX = "c++"
+
+COMPONENTS = {
+    # --- installer and app: Python and Go on the PC, fully testable off the headset ---------------------------
+    "installer-agent": dict(owns=["installer/agent.py", "installer/micro-init", "installer/test_agent_led.py"], build=None,
+                            tests=["installer/test_agent_led.py"],
+                            headset="the micro Linux's kernel drivers (LED, NBD) and the build on the device"),
+    "installer-image": dict(owns=["installer/build_image.py", "installer/ext4read.py", "installer/btrfsread.py",
+                                  "installer/meta-exclude.txt"], build=None,
+                            tests=["tests/test_build_image.py"], headset="a flashed image that boots"),
+    "installer-prepare": dict(owns=["installer/prepare.py", "installer/frame_ota.py", "installer/sources.json"],
+                              build=None, tests=["tests/test_prepare.py"], headset=None),
+    "installer-remote": dict(owns=["installer/remote_build.py"], build=None, tests=[],
+                             headset="the build over the USB network"),
+    "app": dict(owns=["app/"], build="go", tests=[], headset="the flash, on a real Quest 1"),
+    # --- native code: the driver, the layer, Monado ------------------------------------------------------------
+    "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
+                           entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"])],
+                           tests=["src/steamvr-quest1/test_lens_model.cpp"],
+                           headset="tracking, display timing, the lens placement"),
+    "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,
+                         entries=[("src/vklayer-steamvr/quest1_compat.c",
+                                   ["-std=gnu11", "-Isrc/monado/src/xrt/compositor/main"]),
+                                  ("src/vklayer-steamvr/quest1_vkredirect.c", ["-std=gnu11"])],
+                         tests=[], headset="vrcompositor's frames, fps, picture placement"),
+    "monado": dict(owns=["src/monado/"], build="holo", tests=[],
+                   headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
+    "q1track": dict(owns=["src/q1track/"], build="holo", tests=["src/q1track/q1room_test.c"],
+                    headset="Meta's tracking service (bionic-linked)"),
+    "v4l2shim": dict(owns=["src/v4l2shim/"], build="host", lang=C,
+                     entries=[("src/v4l2shim/quest1_v4l2.c", ["-std=gnu11"]),
+                              ("src/v4l2shim/quest1_streamdrm.c", ["-std=gnu11"]),
+                              ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
+                     tests=[], headset="venus decoding, a Steam Link stream"),
+    "camtap": dict(owns=["src/camtap/"], build="sdk", tests=[], headset="the passthrough cameras"),
+    "qbridge": dict(owns=["src/qbridge/"], build="holo", tests=[], headset="Android's OpenXR runtime"),
+    "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=[], headset="hardware video decode"),
+    "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),
+    "q1handviz": dict(owns=["src/q1handviz/"], build="sdk", tests=[], headset="hand tracking"),
+    "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=[], headset="controllers (never pair from a test)"),
+    "q1perfhud": dict(owns=["src/q1perfhud/"], build="sdk", tests=[], headset="the HUD in VR"),
+    "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=[], headset="the desktop in VR"),
+    "q1screencast": dict(owns=["src/q1screencast/"], build="holo", tests=[], headset="screen capture"),
+    "ksysgpu": dict(owns=["src/ksysgpu/"], build="holo", tests=[], headset="KDE's system monitor"),
+    "rpspectator": dict(owns=["src/rpspectator/"], build="holo", tests=[], headset="the spectator window"),
+    "vdectest": dict(owns=["src/vdectest/"], build="holo", tests=[], headset="it is itself a device test"),
+    # small host-buildable tools and preloads
+    "bionictls": dict(owns=["src/bionictls/"], build="host", lang=C,
+                      entries=[("src/bionictls/bionictls.c", []), ("src/bionictls/bionicprops.c", [])],
+                      tests=[], headset="libhybris"),
+    "memtrim": dict(owns=["src/memtrim/"], build="host", lang=C,
+                    entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])], tests=[],
+                    headset="Steam's memory use"),
+    "memguard": dict(owns=["src/memguard/"], build="host", lang=C,
+                     entries=[("src/memguard/q1_memguard.c", ["-std=gnu11"])], tests=[], headset="memory pressure"),
+    "q1denoise": dict(owns=["src/q1denoise/"], build="host", lang=C,
+                      entries=[("src/q1denoise/quest1_denoise.c", ["-std=gnu11"])], tests=[],
+                      headset="the microphone (ask before any sound)"),
+    "q1led": dict(owns=["src/q1led/"], build="host", lang=C, entries=[("src/q1led/q1led.c", ["-std=gnu11"])],
+                  tests=[], headset="the LED's colours"),
+    "q1black": dict(owns=["src/q1black/"], build="host", lang=C,
+                    entries=[("src/q1black/q1black.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])],
+                    tests=[], headset="the panels (burn-in rules)"),
+    "q1splash": dict(owns=["src/q1splash/"], build="host", lang=C,
+                     entries=[("src/q1splash/q1splash.c", ["-Isrc/monado/src/xrt/compositor/main/msm"]),
+                              ("src/q1splash/q1logo.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])],
+                     tests=[], headset="the boot splash"),
+    "q1grid": dict(owns=["src/q1grid/"], build="host", lang=C,
+                   entries=[("src/q1grid/q1grid.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])], tests=[],
+                   headset="the lens grid on the panels"),
+    "frameid": dict(owns=["src/frameid/"], build="host", lang=C, entries=[("src/frameid/frameid.c", [])],
+                    tests=[], headset=None),
+    "gamescopeid": dict(owns=["src/gamescopeid/"], build="host", lang=C,
+                        entries=[("src/gamescopeid/gamescopeid.c", [])], tests=[], headset=None),
+    "ovrstub": dict(owns=["src/ovrstub/"], build="host", lang=C, entries=[("src/ovrstub/ovrstub.c", ["-std=gnu11"])],
+                    tests=[], headset="binder"),
+    "qcam": dict(owns=["src/qcam/"], build="host", lang=C, entries=[("src/qcam/qcam.c", ["-std=gnu11"])], tests=[],
+                 headset="the cameras"),
+    "sbimu": dict(owns=["src/sbimu/"], build="host", lang=C, entries=[("src/sbimu/sbimu.c", [])], tests=[],
+                  headset="SyncBoss (never pair or update)"),
+    "sbinput": dict(owns=["src/sbinput/"], build="host", lang=C, entries=[("src/sbinput/sbinput.c", [])], tests=[],
+                    headset="SyncBoss input"),
+    "device-tests": dict(owns=["src/lsetest/", "src/mdptest/"], build="host", lang=C,
+                         entries=[("src/lsetest/lsetest.c", [])], tests=[],
+                         headset="they are device tests themselves"),
+    "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=[], headset="Steam's UI"),
+    # --- system setup and tools --------------------------------------------------------------------------------
+    "device": dict(owns=["device/"], build=None, tests=[], headset="every script runs on the headset only"),
+    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=[],
+                 headset="booting it (fastboot boot)"),
+    "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py"], headset=None),
+}
+
+# Files at the root and folders that are not code (docs, the tests themselves, CI), never a component's.
+NOT_CODE = ("docs/", "tests/", ".github/", "release/", "prebuilt/", "LICENSE", "README.md", "AGENTS.md", "CLAUDE.md",
+            "GEMINI.md", "CONTRIBUTING.md", ".gitignore", ".gitattributes", "pytest.ini")
+CHECKED = ("src/", "installer/", "device/", "app/", "tools/", "initrd/", "kernel/", "recon/")
+
+
+def owner(path):
+    """The component that owns a repository path (longest match), or None."""
+    best = None
+    for name, c in COMPONENTS.items():
+        for o in c["owns"]:
+            if (path == o or (o.endswith("/") and path.startswith(o))) and (best is None or len(o) > best[1]):
+                best = (name, len(o))
+    return best[0] if best else None
+
+
+def gap_report():
+    rows, levels = [], {"host": 0, "sdk": 0, "holo": 0, "go": 0, None: 0}
+    for name, c in sorted(COMPONENTS.items()):
+        levels[c["build"]] += 1
+        rows.append((name, c["build"] or "-", len(c["tests"]), c.get("headset") or ""))
+    w = max(len(r[0]) for r in rows)
+    out = ["%-*s  build  tests  headset only" % (w, "component")]
+    out += ["%-*s  %-5s  %5d  %s" % (w, *r) for r in rows]
+    tested = sum(1 for c in COMPONENTS.values() if c["tests"])
+    out.append("")
+    out.append("%d components: %d with a unit test, %d without" % (len(COMPONENTS), tested, len(COMPONENTS) - tested))
+    out.append("compile check on a PC: %d host, %d with the public SDKs, %d Go; %d only in prebuilt.yml (Holo root);"
+               " %d nothing to build" % (levels["host"], levels["sdk"], levels["go"], levels["holo"], levels[None]))
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    print(gap_report())
+
+
+def untested_changes(paths):
+    """The components a change touches without touching any test (one of theirs, or any file in tests/): what
+    tools/ci/pr_checks.py warns about. A warning, not an error: much of this project can only be checked on the
+    headset, and the pull request says so."""
+    if any(p.startswith("tests/") for p in paths):
+        return []
+    touched = {}
+    for p in paths:
+        n = owner(p)
+        if n:
+            touched.setdefault(n, set()).add(p)
+    changed = set(paths)
+
+    def tested(name, ps):
+        # one of its listed tests changed, or the change adds a test_* file in the component itself
+        return changed & set(COMPONENTS[name]["tests"]) or any(os.path.basename(p).startswith("test_") for p in ps)
+
+    return sorted(n for n, ps in touched.items() if not tested(n, ps))

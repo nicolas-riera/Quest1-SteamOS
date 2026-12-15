@@ -246,7 +246,8 @@ measurement, and say what you checked and what you didn't.
   compare regions close to each other under pitch and roll.
 - **Unit tests** (`tests/`, `python3 -m pytest`, [tests/README.md](tests/README.md)): every new feature or fix adds one
   that fails without it. They run off the headset (GitHub Actions too) and check logic only: the measurement on the
-  headset is still what makes a change done.
+  headset is still what makes a change done. A new component (a folder in `src/`, a new tool) gets an entry in
+  `tests/components.py`, which says how it compiles and what tests it.
 - **Test-only patches** live in `tools/headset-dev/*.patch`. Apply them to a build tree for the test; never commit
   them applied, and leave no test knobs (flag files, env switches, debug dumps) in committed code.
 - What only a person wearing the headset can judge (comfort, trembling, image quality, sound) is checked by them

@@ -14,7 +14,7 @@ Errors (exit 1):
   - CRLF line endings outside .bat/.cmd (they break the scripts on the headset);
   - shell scripts that do not parse (sh -n / bash -n), Python files that do not compile.
 Warnings: private network addresses other than the USB network's (192.168.77.x), other binary files, shellcheck's
-errors, pyflakes.
+errors, pyflakes, a component (tests/components.py) changed without a unit test.
 """
 import os
 import re
@@ -132,6 +132,22 @@ def check_file(path, data, tmp):
                         report("warning", path, int(m.group(1)), "pyflakes: " + m.group(2))
 
 
+def check_tests(names):
+    """A warning for each component (tests/components.py) the change touches without touching any test: every
+    feature or fix comes with a unit test, unless only the headset can check it (say so in the pull request)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                    "tests"))
+    try:
+        from components import COMPONENTS, owner, untested_changes
+    except ImportError:
+        return
+    for name in untested_changes(names):
+        path = next(n for n in names if owner(n) == name)
+        tests = ", ".join(COMPONENTS[name]["tests"]) or "none yet"
+        report("warning", path, 0, "%s changed without a unit test (its tests: %s). Add one that fails without the "
+               "change (tests/README.md), or say in the pull request why only the headset can check it" % (name, tests))
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
@@ -152,6 +168,7 @@ def main():
             check_file(n, data, tmp)
             os.unlink(tmp)
     scan_added_lines(base, head)
+    check_tests(names)
     print("%d error(s)" % ERRORS)
     return 1 if ERRORS else 0
 

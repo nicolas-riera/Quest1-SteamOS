@@ -1,6 +1,6 @@
 """Shared helpers for the unit tests (python3 -m pytest, from the repository root).
 
-The tests run on any Linux PC, without the headset: Python code is imported from its folder, native code (C, C++)
+The tests run on any PC (Linux, macOS, Windows), without the headset: Python code is imported from its folder, native code (C, C++)
 is built from Python with the host's compiler and run there. A test that needs a tool the PC lacks (gcc, g++) is
 skipped, not failed. Nothing here touches a headset, adb or fastboot.
 """
