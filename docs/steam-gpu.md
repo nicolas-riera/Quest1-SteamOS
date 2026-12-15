@@ -311,10 +311,10 @@ tiles over CDP; Event Timing, input to next paint):
 The 35-39 frames a second the page drew on ANGLE with the browser on ring 3 were the queue filling up, not a frame
 rate the ring could keep: the page's frame costs ~1.15 % of the GPU (GPU process and browser, vrcompositor idle), and
 ring 3 gets ~28 %. The hover latency of 2026-12-02 (30 ms on llvmpipe) was not seen again on either: every event took
-16 ms or more. Left open: that latency, and the frame cost itself (docs/performance.md). Also open: the browser's
-environment reaches its children, so Steam's GPU process runs with the browser's ANGLE feature overrides too
-(`supportsExtendedDynamicState` off, which it does not have with the browser on llvmpipe); every measurement above was
-made that way, its effect alone was not.
+16 ms or more. Left open: that latency, and the frame cost itself (docs/performance.md). The browser's environment
+reaches its children, so Steam's GPU process also gets `ANGLE_FEATURE_OVERRIDES_DISABLED=supportsExtendedDynamicState`;
+this changes nothing (checked 2026-12-15): `steam-webhelper-gpu` already passes
+`--disable-angle-features=supportsExtendedDynamicState` (the diagram at the top), with or without the browser on ANGLE.
 
 Soak of the shipped configuration (30 minutes, panels on, `bangsoak.sh`: the quick settings and streaming popups opened
 and closed, the dashboard hidden and shown every third round, the page animated; `kgslwatch.py` alongside): 34 rounds,
