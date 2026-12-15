@@ -6,130 +6,100 @@
 	"driver_name": "quest1",
 	"legacy_binding": "{quest1}/input/quest1_touch_legacy_bindings.json",
 	"input_bindingui_mode": "controller_handed",
-	"input_bindingui_left": {
-		"image": "{quest1}/icons/oculus_touch_left.svg"
-	},
-	"input_bindingui_right": {
-		"image": "{quest1}/icons/oculus_touch_right.svg"
-	},
 	"should_show_binding_errors": false,
 	"input_source": {
 		"/input/system": {
 			"type": "button",
 			"click": true,
 			"touch": false,
-			"order": 0,
-			"binding_image_point": [72, 39]
+			"order": 0
 		},
 		"/input/trigger": {
 			"type": "trigger",
 			"value": true,
 			"touch": true,
-			"order": 1,
-			"binding_image_point": [22, 85]
+			"order": 1
 		},
 		"/input/joystick": {
 			"type": "joystick",
 			"click": true,
 			"touch": true,
-			"order": 2,
-			"binding_image_point": [54, 31]
+			"order": 2
 		},
 		"/input/grip": {
 			"type": "trigger",
 			"value": true,
 			"touch": true,
-			"order": 3,
-			"binding_image_point": [100, 86]
+			"order": 3
 		},
 		"/input/a": {
 			"type": "button",
 			"side": "right",
 			"click": true,
 			"touch": true,
-			"order": 4,
-			"binding_image_point": [70, 49]
+			"order": 4
 		},
 		"/input/b": {
 			"type": "button",
 			"side": "right",
 			"click": true,
 			"touch": true,
-			"order": 5,
-			"binding_image_point": [54, 55]
+			"order": 5
 		},
 		"/input/x": {
 			"type": "button",
 			"side": "left",
 			"click": true,
 			"touch": true,
-			"order": 4,
-			"binding_image_point": [70, 49]
+			"order": 4
 		},
 		"/input/y": {
 			"type": "button",
 			"side": "left",
 			"click": true,
 			"touch": true,
-			"order": 5,
-			"binding_image_point": [54, 55]
+			"order": 5
 		},
 		"/input/thumbrest": {
 			"type": "button",
 			"click": false,
-			"touch": true,
-			"binding_image_point": [70, 65]
+			"touch": true
 		},
 		"/input/skeleton/left": {
 			"type": "skeleton",
 			"side": "left",
-			"skeleton": "/skeleton/hand/left",
-			"binding_image_point": [11, 150]
+			"skeleton": "/skeleton/hand/left"
 		},
 		"/input/skeleton/right": {
 			"type": "skeleton",
 			"side": "right",
-			"skeleton": "/skeleton/hand/right",
-			"binding_image_point": [11, 150]
+			"skeleton": "/skeleton/hand/right"
 		},
 		"/output/haptic": {
-			"type": "vibration",
-			"binding_image_point": [72, 39]
+			"type": "vibration"
 		},
 		"/pose/raw": {
-			"type": "pose",
-			"binding_image_point": [14, 16]
+			"type": "pose"
 		},
 		"/pose/base": {
-			"type": "pose",
-			"binding_image_point": [11, 150]
+			"type": "pose"
 		},
 		"/pose/handgrip": {
-			"type": "pose",
-			"binding_image_point": [24, 86]
+			"type": "pose"
 		},
 		"/pose/tip": {
-			"type": "pose",
-			"binding_image_point": [14, 16]
+			"type": "pose"
 		},
 		"/pose/openxr_aim": {
-			"type": "pose",
-			"binding_image_point": [14, 16]
+			"type": "pose"
 		},
 		"/pose/openxr_grip": {
-			"type": "pose",
-			"binding_image_point": [24, 86]
+			"type": "pose"
 		}
 	},
 	"mirror_mappings": [
-		[
-			"/user/hand/left/input/x",
-			"/user/hand/right/input/a"
-		],
-		[
-			"/user/hand/left/input/y",
-			"/user/hand/right/input/b"
-		]
+		["/user/hand/left/input/x", "/user/hand/right/input/a"],
+		["/user/hand/left/input/y", "/user/hand/right/input/b"]
 	],
 	"default_bindings": [
 		{

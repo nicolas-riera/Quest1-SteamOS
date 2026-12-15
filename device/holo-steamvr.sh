@@ -12,6 +12,8 @@
 #    and /etc/quest1-warp-lens defaults
 #  - the right controller's render model with the Oculus logo on its Oculus button (src/steamvr-quest1/mkrendermodel.py,
 #    into driver_quest1's resources)
+#  - drivers/oculus/resources/icons/oculus_touch_{left,right}.svg, missing from the Frame's SteamVR: the pictures of
+#    the binding and Test Controller pages (the one exception to "nothing of Valve's", AGENTS.md section 3)
 # Usage (root): holo-steamvr.sh install [steamvr dir, default $ROOT/opt/steamvr]
 # ROOT=<dir> works on a system image from outside (the installer's build): only python3 is needed on the host.
 set -e
@@ -240,3 +242,16 @@ chmod 755 "$ROOT/usr/local/bin/quest1-chaperone-default"
 M=$(dirname "$0")/../src/steamvr-quest1/mkrendermodel.py
 [ -f "$M" ] || M=/usr/local/lib/holo/mkrendermodel.py
 if [ -f "$M" ]; then python3 "$M" "$R" "$ROOT/opt/quest1-steamvr/quest1"; else echo "no mkrendermodel.py: Oculus button glyph left as is" >&2; fi
+# The binding and Test Controller pages draw a controller from its type's profile. Ours are "oculus_touch", so
+# SteamVR takes the type's pictures from its own oculus driver's profile: {oculus}/icons/oculus_touch_*.svg. The
+# Frame's SteamVR has no such directory: the pages showed a broken image and every button's line at (0, 0)
+# (2026-12-15, vrwebhelper_controllerbinding.txt: "/oculus/icons/oculus_touch_right.svg -> 404"). The two SVGs from
+# the PC's SteamVR are kept in our driver's resources and copied there (approved by the user, AGENTS.md section 3).
+I=$(dirname "$0")/../src/steamvr-quest1/quest1/resources/icons
+[ -f "$I/oculus_touch_right.svg" ] || I=$ROOT/opt/quest1-steamvr/quest1/resources/icons
+if [ -f "$I/oculus_touch_right.svg" ]; then
+	install -d "$R/drivers/oculus/resources/icons"
+	install -m 644 "$I/oculus_touch_left.svg" "$I/oculus_touch_right.svg" "$R/drivers/oculus/resources/icons/"
+else
+	echo "no Touch pictures: the binding pages will show none" >&2
+fi
