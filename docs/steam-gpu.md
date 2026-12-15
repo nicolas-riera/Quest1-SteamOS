@@ -323,6 +323,29 @@ average (1 of 450 samples under 70), the browser 28 % of a core, six snapshots o
 drawn right. A 20-minute soak before it, the browser at the default priority without the memory cache: the same, no
 pause, vrcompositor 71.64 fps.
 
+#### The latency left, measured end to end (2026-12-15, night)
+
+- **The real latency is ~100 ms, the same on both renderers.** `e2elat.py` (with `e2elat-probe.patch`: Steam's browser
+  logs when its upload of a page frame carries a colour change made over CDP), panels on, same boot, two runs of 30
+  changes each way: ANGLE median 101-105 ms (p90 115-126), llvmpipe 99-100 ms (p90 127-129); 72-81 ms at best. The
+  3 December's llvmpipe figure was 126-129 ms. Event Timing's "input to next paint" (`hoverlat`, ~210 ms) counts about
+  twice as much: in Steam's off-screen views its paint time is not when the frame reaches the overlay. The 30 ms of
+  2026-12-02 was not a comparable measure.
+- **Not the GPU process's queue.** `QUEST1_VKSHIM_MAX_INFLIGHT` 2, 8 and 4 (in that order, one boot, Steam restarted
+  for each, the value checked in the process's environment): page 22.7-23.0 / 21.9-24.6 / 21.2-24.2 fps, hover 213 /
+  220 / 210 ms, popups drawn in 0.7-1.7 s alike, vrcompositor 71.4-71.7 fps. 4 stays.
+- **Where it goes**: a page frame is ~15 ms of GPU alone, ~45-50 ms of wall time on Steam's ring (it gets about a
+  quarter of the GPU next to vrcompositor), then the readback and the browser's upload. A change waits for the frame in
+  flight, then is drawn in the next one.
+- **The page's resolution is not ours to change.** Steam's VR views are 1280x720 CSS pixels at a device scale of 1.5
+  (1920x1080 frames), probably more than the panel resolves at the dashboard's size, and the frame's GPU cost follows
+  its pixels. The scale is not Steam's Display Scaling setting (`flCurrentDisplayScaleFactor`, 0.95 here for the
+  1280x720 X screen) nor CEF's forced scale (Valve's CEF exports `cef_set_force_device_scale_factor`; Steam does not
+  call it): Steam's render handler returns it (`get_screen_info`). Valve's CEF 126 ("6478v") is not the public one
+  (its `cef_client_t` is 208 bytes, the public 126 headers say 192), so reaching that handler would mean guessing
+  Valve's layout, which a Steam update can change. A CDP override (`Emulation.setDeviceMetricsOverride`, scale 1)
+  changes the page's `devicePixelRatio` but not the frames (still 1920x1080) nor their cost: no test of the gain.
+
 ## Steam VR page frame cost: UBWC and the readback allocation (2026-11-17)
 
 Measured with the kgsl trace (uncontended = vrcompositor stopped for 2 s, so the batch times are the GPU's own) and a

@@ -39,6 +39,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `upload-probe-memtrim.patch`: a test build of src/memtrim that logs each upload of Steam's browser process into an
   overlay texture (time, size) to /tmp/q1upl.log while /tmp/q1-upl exists (both made as steamos). Restart Steam after
   installing it, and put the committed build back after.
+- `e2elat.py [N]` with `e2elat-probe.patch` (a test build of src/memtrim, same rules as above): the time from a change
+  of Steam's VR page over CDP to the browser's upload of a frame that shows it (a band alternating magenta and cyan;
+  the probe logs the colour of the uploaded frame's centre pixel). The real latency, where Event Timing's "input to
+  next paint" (`hoverlat`) counted about twice as much. docs/steam-gpu.md, 2026-12-15 night.
 - `jsprof.py X [SECONDS] [TOP]`: V8 CPU profile of Steam's UI renderer around one click on the bar (functions by self
   and total time).
 - `cpu7.sh CPU SECONDS [CMD...]`: who ran on one CPU while CMD runs (sched_switch on that CPU only; the trace buffer's
