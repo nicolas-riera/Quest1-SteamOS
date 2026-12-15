@@ -1,0 +1,32 @@
+"""Native unit tests (C/C++ programs that exit 0 when every check passes), built with the host's compiler and run from
+Python, so that `python3 -m pytest` is the one command for all of them. A new native test is one line in NATIVE.
+
+Skipped when the PC has no compiler, or when the source is not in this checkout (a test that comes with a pending
+change). Each program must use only the standard library of its language: no SDK, no headset."""
+import os
+import subprocess
+
+import pytest
+
+from conftest import ROOT, find_compiler
+
+# (source relative to the repository root, language, extra compiler flags)
+NATIVE = [
+    ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11"]),
+]
+
+
+@pytest.mark.parametrize("source,lang,flags", NATIVE, ids=[n[0] for n in NATIVE])
+def test_native(source, lang, flags, tmp_path):
+    path = os.path.join(ROOT, *source.split("/"))
+    if not os.path.exists(path):
+        pytest.skip("%s is not in this checkout" % source)
+    cc = find_compiler(lang)
+    if not cc:
+        pytest.skip("no %s compiler on this PC" % lang.upper())
+    exe = tmp_path / ("t.exe" if os.name == "nt" else "t")
+    b = subprocess.run([cc, "-O2", *flags, "-I", os.path.dirname(path), "-o", str(exe), path],
+                       capture_output=True, text=True)
+    assert b.returncode == 0, b.stderr
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr

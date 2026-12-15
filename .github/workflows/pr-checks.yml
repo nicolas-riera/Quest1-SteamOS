@@ -59,3 +59,24 @@ jobs:
             c++ -std=c++11 $opt -Wall -o test_lens_model test_lens_model.cpp
             ./test_lens_model
           done
+
+      - name: "Every unit test (python3 -m pytest: tests/, installer/test_*.py, the native tests)"
+        run: |
+          python3 -m pip install --quiet --user --break-system-packages pytest
+          python3 -m pytest
+
+  unit-tests-portable:
+    name: unit tests on macOS and Windows, Python 3.9
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - run: python -m pip install pytest
+      - run: python -m pytest
