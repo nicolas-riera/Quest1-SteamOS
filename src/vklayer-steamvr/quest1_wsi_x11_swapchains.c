@@ -56,7 +56,7 @@ static void *present_thread(void *arg)
 		if (!sc->out_of_date && !im->wrote_x) // (a frame for q1apps that came back: X misses that one)
 			put_frame(sc, im);
 
-		if (getenv("QUEST1_VKSHIM_DEBUG") && (sc->frames < 10 || sc->frames % 300 == 0)) {
+		if (im->map && getenv("QUEST1_VKSHIM_DEBUG") && (sc->frames < 10 || sc->frames % 300 == 0)) {
 			const uint32_t *px = im->map;
 			uint32_t nz = 0, ns = 0;
 			for (uint32_t y = 0; y < sc->extent.height; y += 16)
@@ -167,6 +167,95 @@ static void record_layout(struct dev *d, VkCommandBuffer cmd, VkImage image, VkI
 	d->CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0,
 	                      NULL, 1, &ib);
 	d->EndCommandBuffer(cmd);
+}
+
+/*
+ * The host buffer an image is copied into for X, and the recorded copy, made at the image's first present instead of
+ * with the swapchain. 2026-12-15: Steam's browser process on ANGLE makes a window surface for each of its SDL windows,
+ * most of which never present in VR (hidden), and each of their 3 images held its 4 MB buffer plus a 4 MB buffer the
+ * Adreno blob allocates when the copy out of the compressed (UBWC) image is recorded: 45 images of 1280x800,
+ * 352 MB of KGSL memory that nothing used.
+ */
+static VkResult img_ready(struct swapchain *sc, struct img *im)
+{
+	struct dev *d = sc->d;
+	VkResult r;
+	VkMemoryRequirements mr;
+	int t;
+	VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+	VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, sc->bufsize,
+	                          VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
+	if ((r = d->CreateBuffer(d->device, &bci, NULL, &im->buf)) != VK_SUCCESS)
+		goto fail;
+	d->GetBufferMemoryRequirements(d->device, im->buf, &mr);
+	VkMemoryPropertyFlags got = 0;
+	t = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+	             &got);
+	if (t < 0)
+		t = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, &got);
+	r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	if (t < 0)
+		goto fail;
+	if (!(got & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+		sc->coherent = 0;
+	mai.allocationSize = mr.size;
+	mai.memoryTypeIndex = (uint32_t)t;
+	if ((r = d->AllocateMemory(d->device, &mai, NULL, &im->bufmem)) != VK_SUCCESS)
+		goto fail;
+	if ((r = d->BindBufferMemory(d->device, im->buf, im->bufmem, 0)) != VK_SUCCESS)
+		goto fail;
+	if ((r = d->MapMemory(d->device, im->bufmem, 0, VK_WHOLE_SIZE, 0, &im->map)) != VK_SUCCESS)
+		goto fail;
+
+	// copy the presented image into the buffer, give it back in PRESENT_SRC layout
+	VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+	d->BeginCommandBuffer(im->cmd, &bi);
+	VkImageMemoryBarrier ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+	                           NULL,
+	                           VK_ACCESS_MEMORY_WRITE_BIT,
+	                           VK_ACCESS_TRANSFER_READ_BIT,
+	                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+	                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+	                           VK_QUEUE_FAMILY_IGNORED,
+	                           VK_QUEUE_FAMILY_IGNORED,
+	                           im->image,
+	                           {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+	d->CmdPipelineBarrier(im->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+	                      NULL, 0, NULL, 1, &ib);
+	VkBufferImageCopy reg = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
+	                         {sc->extent.width, sc->extent.height, 1}};
+	d->CmdCopyImageToBuffer(im->cmd, im->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im->buf, 1, &reg);
+	ib.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	ib.dstAccessMask = 0;
+	ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	ib.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	VkBufferMemoryBarrier bb = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+	                            NULL,
+	                            VK_ACCESS_TRANSFER_WRITE_BIT,
+	                            VK_ACCESS_HOST_READ_BIT,
+	                            VK_QUEUE_FAMILY_IGNORED,
+	                            VK_QUEUE_FAMILY_IGNORED,
+	                            im->buf,
+	                            0,
+	                            VK_WHOLE_SIZE};
+	d->CmdPipelineBarrier(im->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+	                      VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 1, &bb, 1,
+	                      &ib);
+	if ((r = d->EndCommandBuffer(im->cmd)) != VK_SUCCESS)
+		goto fail;
+	im->ready = 1;
+	return VK_SUCCESS;
+fail:
+	// tried again at the next present
+	LOG("swapchain %ux%u: the image's copy buffer failed (%d)\n", sc->extent.width, sc->extent.height, r);
+	if (im->bufmem)
+		d->FreeMemory(d->device, im->bufmem, NULL); // unmaps it
+	if (im->buf)
+		d->DestroyBuffer(d->device, im->buf, NULL);
+	im->bufmem = VK_NULL_HANDLE;
+	im->buf = VK_NULL_HANDLE;
+	im->map = NULL;
+	return r;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *ci,
@@ -284,73 +373,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 		}
 		sc->memtype = (uint32_t)t;
 		sc->memsize = mr.size;
-		mai.pNext = NULL;
 		if ((r = d->BindImageMemory(device, im->image, im->mem, 0)) != VK_SUCCESS)
 			goto fail;
 
-		VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, sc->bufsize,
-		                          VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
-		if ((r = d->CreateBuffer(device, &bci, NULL, &im->buf)) != VK_SUCCESS)
-			goto fail;
-		d->GetBufferMemoryRequirements(device, im->buf, &mr);
-		VkMemoryPropertyFlags got = 0;
-		t = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-		             &got);
-		if (t < 0)
-			t = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, &got);
-		if (t < 0) {
-			r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-			goto fail;
-		}
-		if (!(got & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
-			sc->coherent = 0;
-		mai.allocationSize = mr.size;
-		mai.memoryTypeIndex = (uint32_t)t;
-		if ((r = d->AllocateMemory(device, &mai, NULL, &im->bufmem)) != VK_SUCCESS)
-			goto fail;
-		if ((r = d->BindBufferMemory(device, im->buf, im->bufmem, 0)) != VK_SUCCESS)
-			goto fail;
-		if ((r = d->MapMemory(device, im->bufmem, 0, VK_WHOLE_SIZE, 0, &im->map)) != VK_SUCCESS)
-			goto fail;
 		VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
 		if ((r = d->CreateFence(device, &fci, NULL, &im->fence)) != VK_SUCCESS)
-			goto fail;
-
-		// copy the presented image into the buffer, give it back in PRESENT_SRC layout
-		VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-		d->BeginCommandBuffer(im->cmd, &bi);
-		VkImageMemoryBarrier ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-		                           NULL,
-		                           VK_ACCESS_MEMORY_WRITE_BIT,
-		                           VK_ACCESS_TRANSFER_READ_BIT,
-		                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-		                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-		                           VK_QUEUE_FAMILY_IGNORED,
-		                           VK_QUEUE_FAMILY_IGNORED,
-		                           im->image,
-		                           {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-		d->CmdPipelineBarrier(im->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-		                      NULL, 0, NULL, 1, &ib);
-		VkBufferImageCopy reg = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
-		                         {sc->extent.width, sc->extent.height, 1}};
-		d->CmdCopyImageToBuffer(im->cmd, im->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im->buf, 1, &reg);
-		ib.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-		ib.dstAccessMask = 0;
-		ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-		ib.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-		VkBufferMemoryBarrier bb = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-		                            NULL,
-		                            VK_ACCESS_TRANSFER_WRITE_BIT,
-		                            VK_ACCESS_HOST_READ_BIT,
-		                            VK_QUEUE_FAMILY_IGNORED,
-		                            VK_QUEUE_FAMILY_IGNORED,
-		                            im->buf,
-		                            0,
-		                            VK_WHOLE_SIZE};
-		d->CmdPipelineBarrier(im->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-		                      VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 1, &bb, 1,
-		                      &ib);
-		if ((r = d->EndCommandBuffer(im->cmd)) != VK_SUCCESS)
 			goto fail;
 		if (sc->exportable) {
 			im->xcmd = cmds[sc->n + i];
@@ -561,17 +588,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				si.waitSemaphoreCount = nwait;
 				si.pWaitSemaphores = pi->pWaitSemaphores;
 				si.pWaitDstStageMask = stages;
-				waited = 1;
 			}
 			si.commandBufferCount = 1;
 			im->wrote_x = sc->direct && sc->exportable; // the image to q1apps as is, or copied for X
 			si.pCommandBuffers = im->wrote_x ? &im->xcmd : &im->cmd;
 			d->ResetFences(d->device, 1, &im->fence);
-			pthread_mutex_lock(&q_lock);
-			r = d->QueueSubmit(d->queue, 1, &si, im->fence);
-			pthread_mutex_unlock(&q_lock);
-			pthread_mutex_lock(&sc->m);
+			r = im->wrote_x || im->ready ? VK_SUCCESS : img_ready(sc, im);
 			if (r == VK_SUCCESS) {
+				pthread_mutex_lock(&q_lock);
+				r = d->QueueSubmit(d->queue, 1, &si, im->fence);
+				pthread_mutex_unlock(&q_lock);
+			}
+			int submitted = r == VK_SUCCESS;
+			if (submitted)
+				waited = 1; // the app's semaphores are waited for by this submission
+			pthread_mutex_lock(&sc->m);
+			if (submitted) {
 				im->in_xfer = im->wrote_x;
 				im->state = IMG_QUEUED;
 				sc->fifo[sc->tail % MAX_IMAGES] = idx;
@@ -582,9 +614,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				im->state = IMG_FREE;
 			}
 			pthread_mutex_unlock(&sc->m);
-			if (r != VK_SUCCESS) {
+			if (!submitted) {
 				// reset above and never submitted: a fence that would never signal, which the present thread and
-				// destroy_sc wait for until it does; replaced by a signalled one
+				// destroy_sc wait for until it does; replaced by a signalled one. (Until 2026-12-15 this tested r, which
+				// is VK_SUBOPTIMAL_KHR after a good submission when the window's size differs from the swapchain's: the
+				// fence of a copy still running was destroyed, and the present thread read the buffer without waiting.)
 				VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
 				VkFence nf;
 				if (d->CreateFence(d->device, &fci, NULL, &nf) == VK_SUCCESS) {

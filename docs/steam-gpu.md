@@ -344,6 +344,28 @@ llvmpipe in the same test), and Steam's VR UI reloaded until SteamVR was back. T
 Checked: three SteamVR restarts in a row, no crash, the same browser process throughout, Steam's 9 VR pages there
 after each; vrclient's log without the semaphore fallback line.
 
+#### Window surfaces left at each SteamVR restart (2026-12-15, night)
+
+Steam's browser process held 862 MB of KGSL memory after an evening of SteamVR restarts, more than vrcompositor (378).
+Its allocations (`/sys/kernel/debug/kgsl/proc/<pid>/mem`) were 45 sets of three: a 1280x800 image (4,124,672 bytes,
+UBWC), a 4,096,000-byte host buffer, and a 4,096,000-byte `vk_cmdbuffer`, in runs of three sets: the swapchains of
+our X11 WSI (`quest1_wsi_x11_swapchains.c`), whose images each had a host buffer for the copy to X and a recorded
+copy, for which the Adreno blob allocates a staging buffer as large as the image (a copy out of a UBWC image). With the
+browser on ANGLE, each of Steam's SDL windows gets an EGL window surface, so a swapchain.
+
+- **Each SteamVR restart leaves three of them.** A Steam restart starts with none (the browser at 297 MB, the system's
+  KGSL `page_alloc` 951 -> 415 MB); one SteamVR restart later the browser has 9 images of 1280x800 more (+112 MB),
+  while no X window of that size exists any more (Xvfb's tree: 21 windows, none 1280x800). Steam makes desktop windows
+  while SteamVR is away and keeps their surfaces; not ours to change.
+- **None of them ever presents.** The WSI now makes an image's host buffer and records its copy at the image's first
+  present (`img_ready`), not with the swapchain. Same test with it: after a SteamVR restart, 9 images and 0 buffers;
+  the browser 342 MB instead of 413, `page_alloc` 396 instead of 492 MB. A restart costs 36 MB instead of ~108.
+- Checked: vkcube through the shim (`QUEST1_VKSHIM_DEBUG=1`): frames presented, their sampled pixels non-zero and
+  changing, a swapchain recreated after out-of-date; no core.
+- Found on the way: after a good submission, present tested `r != VK_SUCCESS` to replace the image's fence, and `r` was
+  `VK_SUBOPTIMAL_KHR` whenever the window's size differed from the swapchain's: the fence of a copy still running was
+  destroyed, and the present thread could read the buffer before the copy ended. It now tests whether it submitted.
+
 #### The latency left, measured end to end (2026-12-15, night)
 
 - **The real latency is ~100 ms, the same on both renderers.** `e2elat.py` (with `e2elat-probe.patch`: Steam's browser

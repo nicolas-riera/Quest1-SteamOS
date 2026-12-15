@@ -13,9 +13,10 @@ struct img {
 	VkBuffer buf;
 	VkDeviceMemory bufmem;
 	void *map;
-	VkCommandBuffer cmd;
+	VkCommandBuffer cmd; // the copy into buf, recorded with buf at the first present for X (img_ready)
 	VkFence fence;
 	int state;
+	int ready; // buf, bufmem, map and cmd made
 	// direct frames: the image's layout changes for q1apps (to TRANSFER_SRC) and back (to PRESENT_SRC, at acquire);
 	// whether its last present went to q1apps, whether it is still in TRANSFER_SRC
 	VkCommandBuffer xcmd, bcmd;
