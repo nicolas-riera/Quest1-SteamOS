@@ -2,8 +2,8 @@
 
 Status 2026-12-05: worn, the hands work in SteamVR (its dashboard, home and apps that use controllers' poses): Meta's
 hand mesh, the pinch, the laser from the hand, and the quick menu's switch (it took two presses until d44d210). Steam
-Link VR passes no hands to the PC (section 6: the arm64 vrlink client has no hand path), so PC games get no fingers.
-Open items: docs/todo.md. The sections below are the dated log from the first design (2026-11-17, nothing worn yet)
+Link VR passes the hands to the PC since 2026-12-09 (sections 21-22). Open items: the GitHub issues (area Hand
+tracking). The sections below are the dated log from the first design (2026-11-17, nothing worn yet)
 on. **[V]** = verified on the headset or in the binaries, **[I]** = inferred.
 
 ## 1. How Meta's OS v50 does hands
@@ -739,8 +739,8 @@ What was found and fixed, in order (all checked in packet captures on the headse
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 ## Hand tracking (docs/hand-tracking.md)
 Resumed on 2026-12-04 (section 13). Open:

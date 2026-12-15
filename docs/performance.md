@@ -1314,8 +1314,8 @@ controller models ~2 ms, the dashboard overlays (4x MSAA system layer) the rest.
 
 ## Notes moved from the to-do list (2026-11-08): Performance
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - Target (user, 2026-11-05): 72 fps with a usable Steam (the dashboard is very slow), with headroom left
   for streaming and desktop mode. Fewer translation/emulation layers is an avenue to weigh.
@@ -1439,8 +1439,8 @@ posegap.py, measure.sh on|off.
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - Storage (development headset): the development leftovers are deleted (user's go, 2026-11-17: `.debug`, the old
   monado-service and library copies, `tmp`, `stream-crash-*`, old audio logs, the package cache): 5.8 GB free of the

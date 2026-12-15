@@ -499,8 +499,8 @@ Do not commit these files: they contain the device serial number.
 
 ## Notes moved from the to-do list (2026-11-08): Tracking
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - When the headset loses tracking it jumped to the floor (user, 2026-11-05). Since 2026-11-07 driver_quest1 keeps the
   last tracked position while Monado reports none (rotation from the IMU, neck model), checked with a simulated loss;
@@ -542,8 +542,8 @@ by hand. Left to see worn: the colour itself (Meta's own is close to it).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - Tracking freezes worn (user, 2026-11-30, in Beat Saber over Steam Link VR: "the tracking service died and
   restarted", with the dark blue): trackingservice did not exit (no restart, no core). The sensors HAL's

@@ -226,8 +226,8 @@ One out-of-tree module, `updates/v4l2loopback.ko`, is present.
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 ## Later
 

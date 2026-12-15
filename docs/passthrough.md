@@ -722,8 +722,8 @@ lags while the test runs (docs/todo.md).
 
 ## Notes moved from the to-do list (2026-11-08): Passthrough
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - 2026-11-07 (user: view frozen, camera LEDs off): Meta's tracking stopped at 09:58:39, ~3 min after boot
   (q1trackd 0 valid samples, status 85 -> 0), right after "ProcessMaybeDead vrguardianservice/vrruntimeservice" and
@@ -768,8 +768,8 @@ still does not work (docs/todo.md).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - Passthrough depth (on by default since 2026-11-17, docs/passthrough.md "Dense stereo depth"): much better since
   2026-12-01 (user; object edges left, Passthrough below), and it costs CPU while the roomview shows (~25 % of a core; no longer when hidden,

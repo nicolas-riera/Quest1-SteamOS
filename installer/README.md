@@ -72,8 +72,8 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
 3. **Build on the headset:** the app uploads the staged files (resumable: files already there with the same
    sha256 are skipped), starts the build and shows its progress (on the headset, whose panels stay off, the power
    LED blinks white and purple while the image builds, then stays green when it worked or red when it failed),
-   then downloads the sparse image (the LED's unit test, `python3 installer/test_agent_led.py`, runs on any OS with
-   fake sysfs files)
+   then downloads the sparse image (the LED's unit test, `installer/test_agent_led.py`, runs on any OS with fake
+   sysfs files, in `python3 -m pytest`)
    ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
    creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
    image file and fills it:
@@ -136,7 +136,9 @@ The user must not reinstall for each improvement. The system is split so that ea
 - The boot and installer images and our binaries are on the `prebuilt` branch (one commit, replaced by each
   build, so the history does not grow with binaries), which the app downloads. Since 2026-12-15 the workflow
   `.github/workflows/prebuilt.yml` builds and pushes them (on each push to `main` touching their sources, or by hand
-  from the Actions tab; not run yet when written). By hand, as before: `tools/build-boot.sh` (kernel, image, installer),
+  from the Actions tab). Its first green run, 2026-12-15 (cb9409c), compared with the manual build of 2026-12-09:
+  the same kernel config, command line and initramfs file list, the arm64 archive with the same files plus the six
+  added since; not booted yet. By hand, still possible: `tools/build-boot.sh` (kernel, image, installer),
   `tools/build-native.sh` in a Holo aarch64 root (WSL: a chroot of `system.rootfs.zst` through qemu-user, ~1 h on 16
   cores), then `tools/publish-prebuilt.sh <dir with the three files>` makes the branch's single commit with its
   `manifest.json`, and `git push --force <remote> prebuilt` publishes it. First made 2026-11-29 (native 5.8 MB,
@@ -199,8 +201,8 @@ WSL), plus the checks and the flash.
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - The installer app (app/, installer/); later a Linux version that builds the image on the PC.
   - 2026-11-21, first full install by someone else, following AGENTS.md section 5: every build step and the flash
@@ -213,6 +215,7 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
     2026-11-29: Steam starts as before and its background loop still checks Valve's CDN for client updates.)
   - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json): built and committed
     locally on 2026-11-29 (tools/publish-prebuilt.sh), to be pushed by the user (`git push --force <remote>
-    prebuilt`; now the job of the workflow); until then the installer's default path fails. Then: a whole install from the defaults.
+    prebuilt`; now the job of the workflow); the installer's default path failed until it was pushed (the
+    workflow publishes it since 2026-12-15). Then: a whole install from the defaults.
 - While the headset's install system (the small Linux that builds the image on the headset) is building, the
   power LED blinks white <-> purple.

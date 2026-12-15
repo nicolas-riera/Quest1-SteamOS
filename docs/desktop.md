@@ -545,8 +545,8 @@ more. No freeze of the system.
 
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - The "+" menu's Desktop entry took several clicks (user, 2026-11-06). Found: a click during the first seconds of a
   launch signalled `q1desktop` before it had its SIGUSR1 handler and ended the desktop; a click while the last desktop
@@ -586,8 +586,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - vrcompositor crashes after a few apps opened and closed through q1apps (found 2026-12-01). Chromium (flatpak)
   opened for 20 s and closed, 12 times in a row (`chromloop.sh`, headset only): vrcompositor died 3 times in 12, each

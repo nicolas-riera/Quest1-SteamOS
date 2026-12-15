@@ -30,8 +30,8 @@ Revert: put the old args back (`/etc/systemd/system/steam.service.d/vr.conf.bak-
 
 ## Notes moved from the to-do list (2026-11-08): Power
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - Power button and sleep work (2026-11-02: short press = Steam's sleep, panels off and Meta's
   tracking asleep with its cameras; 1 s press = Steam's power menu). Left (user, 2026-11-03):
@@ -105,8 +105,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-11-08): Steam settings
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - The timezone dropdown (Settings, next to the 24-hour clock) is hidden: Steam shows it only when
   `IN_GAMESCOPE && IS_STEAMOS` (steamui library.js, export XM). Our Steam runs under Xvfb, not gamescope. The user
@@ -141,8 +141,8 @@ Measured after a SteamVR restart: the settings file holds those values, and vrco
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - SteamVR's render resolution, done 2026-12-03 (docs/frame-mode.md): the user to check that SteamVR's video settings
   and Steam's Performance tab no longer offer a custom resolution, and that games look as sharp as before.

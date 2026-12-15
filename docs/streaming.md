@@ -2092,8 +2092,8 @@ So it is solved by plans 1-3 of section 1 (hardware decode, then the frames to t
 
 ## Notes moved from the to-do list (2026-11-08): Streaming
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - Steam Link streaming from a PC fails (2026-11-01): VR streaming leaves the PC's SteamVR waiting
   for the connection and the stream app on the headset closes; a 2D game started in cinema mode,
@@ -2121,8 +2121,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - Steam Link VR black flashes, 2026-12-03 afternoon: still seen worn, and the user reproduces them on the headset
   alone: the headset's dashboard open on the Steam page over the stream, the cursor moved over the games. In that

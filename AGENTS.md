@@ -215,8 +215,8 @@ informative (main only refuses force pushes and deletion). Run `python3 tools/ci
 committing; a new host-runnable unit test goes into `tests/` (or next to its code as `test_*.py`; a native one is a line in
 `tests/test_native.py`), which pr-checks.yml's `unit-tests` job runs with `python3 -m pytest`.
 `tools/ci/local-ci.sh WORKFLOW [JOB...]` runs a workflow on the PC in a throwaway Ubuntu 24.04 (WSL), deleted after the run
-(tools/ci/README.md); pr-checks and prebuilt's boot job passed there before their first run on GitHub. Read the first
-GitHub run's logs before relying on them.
+(tools/ci/README.md). It runs Linux jobs only: prebuilt's arm64 job and the publish job are checked on GitHub alone. The
+first fully green prebuilt run (both builds and the publish) was on 2026-12-15 (cb9409c).
 
 ## 6. Verifying a change
 

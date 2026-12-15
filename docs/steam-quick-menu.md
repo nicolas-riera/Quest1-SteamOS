@@ -207,7 +207,7 @@ keep the panel small, no animation, no polling faster than 1 Hz and only while o
    installs script, unit and the debug-port file; test a Steam restart during the loop.
 4. Panel components from Steam's own library (find by source text: `ToggleField`, `SliderField`, `ButtonItem`, `PanelSection`,
    `Focusable`), written once as a tiny local library (`src/q1qam/ui.js`) with the finders' failures reported.
-5. Then the first real settings (candidates in docs/todo.md: brightness/panel tint, the stream's options, tracking and
+5. Then the first real settings (candidates, then in docs/todo.md: brightness/panel tint, the stream's options, tracking and
    boundary toggles, memory and GPU clock shortcuts).
 
 If step 1 shows the QAM is not reachable in VR (for example, the VR menu is built from a different bundle), the fallback is

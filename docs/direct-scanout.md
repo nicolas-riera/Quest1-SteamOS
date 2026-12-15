@@ -333,8 +333,8 @@ dashboard's slider (CEF remote debugging): 47 % on the slider -> gain 0.196 -> P
 
 ## Notes moved from the to-do list (2026-11-08): Display
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - Apply the per-panel calibration from `/persist/calibration/display` (decenter, roll, mura).
 - 90 Hz mode, selectable from the headset refresh rate setting (the Frame's quick menu / SteamVR's
@@ -347,8 +347,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - SteamVR's own trembling or over-prediction (user, 2026-11-17): in the spectator view the black edges tremble a lot,
   which is suspect. Measure the head pose vrcompositor renders with against the pose at display (Monado's), without

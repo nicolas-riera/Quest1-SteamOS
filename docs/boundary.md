@@ -185,7 +185,7 @@ relocalization) and while map tracking was bad. Now:
 Not yet verified: relocalization after a real reboot with the headset worn and moved around the room; whether the
 persisted map keeps growing (mapdb rewritten) while used.
 
-## The room after a boot (2026-11-09/10, open in docs/todo.md)
+## The room after a boot (2026-11-09/10, left open then)
 
 - The room (playspace) came back a bit off at the first put-on after a boot, then right (user, 2026-11-09). The engine
   relocalized in the saved map 20 s after boot with the headset on the table, then logged "All submaps have bad map
@@ -200,7 +200,7 @@ persisted map keeps growing (mapdb rewritten) while used.
   both controllers "Lost position tracking, waiting for 6DoF reset".
 
 
-## Tracking starved of CPU (2026-11-12/13, open in docs/todo.md)
+## Tracking starved of CPU (2026-11-12/13, left open then)
 
 The user set a new playspace, took the headset off and on: the boundary was elsewhere, and the engine kept opening
 new submaps instead of finding the saved ones. `/var/log/quest1-map.log` around that put-on: the engine relocalized in
@@ -222,7 +222,7 @@ tracks two contexts it skips map building. Before it, while the playspace was be
 - The user, 2026-11-13: the boundary shifts mostly after a reset of the tracking, e.g. when its service is
   restarted. A restart starts a new context that has to relocalize in the saved map, the step that failed above.
 
-## The room tied to anchors, as on Meta's OS (2026-11-17, open in docs/todo.md)
+## The room tied to anchors, as on Meta's OS (2026-11-17, left open then)
 
 The user put the headset on after a boot on the table: the room was rotated and moved, "quite a lot", from the
 start. `/var/log/quest1-map.log` of that boot: the engine relocalized in the saved map 4 s after it started (through
@@ -333,8 +333,8 @@ headset moved to another part of the room, and whether that 5 degrees comes back
 
 ## Notes moved from the to-do list (2026-11-08): Boundary
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - The Steam Frame's room setup works (user, 2026-11-05; the Adreno fixes are in docs/boundary.md). Left:
   - Leaving the setup, Steam showed a "something went wrong" popup (Refresh cleared it); maybe memory.
@@ -350,8 +350,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 - The room after a new map (docs/boundary.md "A new map, made walking the room", 2026-12-02): in place across a
   standby, a tracking loss, a SteamVR restart and a reboot (user). Left: a boot with the headset moved elsewhere in the

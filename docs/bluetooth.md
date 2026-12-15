@@ -85,8 +85,8 @@ stale D-Bus proxies (its Bluetooth page then finds nothing): restart Steam after
 
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
-History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only
-lists what is left to do).
+History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
+2026-12-15; the open work is in the GitHub issues since).
 
 - Power LED: Meta's battery colours since 2026-11-03 (`device/holo-battery.sh`). Later (low
   priority): let the user control it, e.g. from the quick menu.
@@ -103,8 +103,8 @@ lists what is left to do).
 
 ## Notes moved from the to-do list (2026-12-05)
 
-The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; the list
-itself now keeps only what is left ("Worn checks" and the area's section there).
+The entries of docs/todo.md for this area as they stood on 2026-12-05, kept here for their history; what was
+left moved to the GitHub issues on 2026-12-15.
 
 ## Hardware
 
