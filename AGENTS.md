@@ -213,7 +213,9 @@ publish job then), next to `.github/workflows/pr-checks.yml`: `tools/ci/pr_check
 change adds: personal data, binaries, CRLF, shell and Python syntax) and the unit tests that need no headset. All are
 informative (main only refuses force pushes and deletion). Run `python3 tools/ci/pr_checks.py origin/main` before
 committing; a new host-runnable unit test goes into pr-checks.yml's `unit-tests` job.
-Written without a first run: read the first run's logs before relying on it.
+`tools/ci/local-ci.sh WORKFLOW [JOB...]` runs a workflow on the PC in a throwaway Ubuntu 24.04 (WSL), deleted after the run
+(tools/ci/README.md); pr-checks and prebuilt's boot job passed there before their first run on GitHub. Read the first
+GitHub run's logs before relying on them.
 
 ## 6. Verifying a change
 
