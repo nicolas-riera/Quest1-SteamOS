@@ -1,7 +1,7 @@
-// libquest1_angle_egl.so: libEGL.so.1 and libGL.so.1 for Steam's stream client, and for it only: they are found
-// under those names in /usr/local/lib/quest1-streamclient, a directory quest1_streamclient.c puts first in that
-// process's library path. Everything goes to Steam's ANGLE (QUEST1_ANGLE_EGL, its libEGL.so: OpenGL ES on the
-// Adreno's Vulkan).
+// libquest1_angle_egl.so: libEGL.so.1 and libGL.so.1 for Steam's stream client and Steam's browser process (its VR
+// overlay textures), and for them only: they are found under those names in /usr/local/lib/quest1-streamclient and
+// /usr/local/lib/quest1-steambrowser, directories quest1_streamclient.c puts first in that process's library path.
+// Everything goes to Steam's ANGLE (QUEST1_ANGLE_EGL, its libEGL.so: OpenGL ES on the Adreno's Vulkan).
 //
 // Who calls what in the client:
 //  - SDL's OpenVR video driver calls EGL directly (libEGL.so.1 is linked into libSDL3) and asks for a desktop
@@ -66,6 +66,7 @@ typedef long (*fn10)(long, long, long, long, long, long, long, long, long, long)
 			fprintf(stderr, "quest1_angle_egl: %s(%#lx, %#lx, %#lx, %#lx) = %#lx\n", #name, a, b, c, d, r); \
 		return r; \
 	}
+static void *tex_image_lookup(const char *name);
 #define EGL(name) FWD(name, real, #name)
 #define GL(name) FWD(name, gl, #name)
 
@@ -82,7 +83,8 @@ EGL(eglBindTexImage) EGL(eglReleaseTexImage) EGL(eglCopyBuffers)
 
 GL(glBindRenderbuffer) GL(glBindTexture) GL(glCheckFramebufferStatus) GL(glDeleteTextures) GL(glFinish) GL(glFlush)
 GL(glGenTextures) GL(glGetError) GL(glGetIntegerv) GL(glGetRenderbufferParameteriv) GL(glGetStringi)
-GL(glGetTexLevelParameteriv) GL(glPixelStorei) GL(glTexImage2D) GL(glTexParameteri)
+GL(glGetTexLevelParameteriv) GL(glPixelStorei) GL(glTexParameteri)
+FWD(glTexImage2D, tex_image_lookup, "glTexImage2D") // linked or looked up: the same (Steam's browser, below)
 FWD(glGetTexImage, gl, "glGetTexImageANGLE")
 
 // no list of devices in this ANGLE; SDL then takes the default display
@@ -479,8 +481,101 @@ EXPORT unsigned int eglDestroyImageKHR(void *dpy, void *img)
 	return r;
 }
 
+// Steam's browser process (QUEST1_ANGLE_BGRA_TEX, quest1_streamclient.c) makes each VR overlay texture RGBA
+// (glTexImage2D with no pixels) and fills it with CEF's BGRA pixels (glTexSubImage2D): desktop OpenGL converts them,
+// OpenGL ES refuses them (GL_INVALID_OPERATION, nothing uploaded). Such a texture is made BGRA
+// (GL_EXT_texture_format_BGRA8888) instead: the same bytes, read as RGBA by whoever samples or blits it (vrclient).
+// libquest1_memtrim.so (src/memtrim/quest1_overlayupload.c, for Mesa's llvmpipe) already turns the format of that
+// glTexImage2D into GL_BGRA: still RGBA storage, which OpenGL ES refuses too, so both formats are taken.
+#define GL_RGBA 0x1908
+#define GL_RGBA8 0x8058
+#define GL_BGRA_EXT 0x80E1
+#define GL_UNSIGNED_BYTE 0x1401
+static void q1_glTexImage2D_bgra(unsigned int target, int level, int ifmt, int w, int h, int border, unsigned int fmt,
+                                 unsigned int type, const void *px)
+{
+	static void (*p)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void *);
+	if (!p && !(*(void **)&p = gl("glTexImage2D")))
+		return;
+	if (target == GL_TEXTURE_2D && !px && (ifmt == GL_RGBA || ifmt == GL_RGBA8) &&
+	    (fmt == GL_RGBA || fmt == GL_BGRA_EXT) && type == GL_UNSIGNED_BYTE)
+		ifmt = GL_BGRA_EXT, fmt = GL_BGRA_EXT;
+	p(target, level, ifmt, w, h, border, fmt, type, px);
+}
+
+// vrclient imports the texture it shares with vrcompositor (vrcompositor allocates it and exports its memory as an
+// OPAQUE_FD) with glTexStorageMem2DEXT. Two things are changed there.
+//
+// The layout. An importer must make its image with the parameters of the exporter's, or the two disagree on where the
+// pixels are. vrcompositor makes R8G8B8A8_SRGB images with usage TRANSFER_SRC|TRANSFER_DST|SAMPLED|COLOR_ATTACHMENT
+// and no flag, which the Adreno driver compresses (UBWC: 11318092 bytes for 1920x1080 with its mips, aligned to
+// 4096). From glTexStorageMem2DEXT ANGLE makes its image with every usage the format allows, STORAGE included, and
+// MUTABLE_FORMAT with no list of the formats it will view it as (this driver has no VK_KHR_image_format_list for
+// ANGLE): either one turns the compression off (11066892 bytes, aligned to 64; measured 2026-12-15 by the driver's
+// memory requirements of each combination). ANGLE then wrote plain pixels where vrcompositor reads compressed
+// blocks and their metadata: Steam's GPU contexts hung on the low-priority ring 5-15 minutes into each run of the
+// browser on ANGLE (2026-11-16, 2026-12-15, "Wait for global ctx ... error=-110"), and the fault recovery took
+// Monado's context down once (docs/steam-gpu.md). So the import goes through glTexStorageMemFlags2DANGLE
+// (GL_ANGLE_memory_object_flags): every usage but STORAGE, and MUTABLE_FORMAT with the list of the two formats ANGLE
+// views such an image as (its UNORM and sRGB forms): the driver's layout is then the exporter's.
+//
+// The colour, in Steam's browser. vrclient makes that texture sRGB (GL_SRGB8_ALPHA8) and copies the app's texture
+// into it with glBlitFramebuffer. Desktop OpenGL copies the bytes as they are (GL_FRAMEBUFFER_SRGB off); OpenGL ES
+// always encodes into an sRGB target, so the app's pixels, already sRGB, were encoded twice: Steam's VR pages came out
+// washed out (2026-12-02, browser on ANGLE). In the browser (QUEST1_ANGLE_SRGB_RAW, quest1_streamclient.c) the shared
+// texture is taken as RGBA8 instead: the same bytes, copied as they are, and vrcompositor still reads them as sRGB
+// (the same layout: the format does not change it, measured as above).
+#define GL_SRGB8_ALPHA8 0x8C43
+#define VK_FORMAT_R8G8B8A8_UNORM 37
+#define VK_FORMAT_R8G8B8A8_SRGB 43
+#define VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT 0x8
+// TRANSFER_SRC | TRANSFER_DST | SAMPLED | COLOR_ATTACHMENT | INPUT_ATTACHMENT: no STORAGE
+#define Q1_IMPORT_USAGE 0x97u
+struct q1_format_list { // VkImageFormatListCreateInfo, without the Vulkan headers
+	int sType;          // VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO
+	const void *pNext;
+	uint32_t viewFormatCount;
+	const int *pViewFormats;
+};
+static void q1_glTexStorageMem2DEXT(unsigned int target, int levels, unsigned int ifmt, int w, int h, unsigned int mem,
+                                    uint64_t offset)
+{
+	static void (*p)(unsigned int, int, unsigned int, int, int, unsigned int, uint64_t);
+	static void (*pf)(unsigned int, int, unsigned int, int, int, unsigned int, uint64_t, unsigned int, unsigned int,
+	                  const void *);
+	static int srgb_raw = -1;
+	if (srgb_raw < 0) {
+		srgb_raw = getenv("QUEST1_ANGLE_SRGB_RAW") != NULL;
+		*(void **)&p = gl("glTexStorageMem2DEXT");
+		*(void **)&pf = gl("glTexStorageMemFlags2DANGLE");
+		if (!pf)
+			fprintf(stderr, "quest1_angle_egl: no glTexStorageMemFlags2DANGLE: shared textures imported as ANGLE "
+			                "likes, maybe in another layout than their exporter's\n");
+	}
+	if (ifmt == GL_SRGB8_ALPHA8 && srgb_raw)
+		ifmt = GL_RGBA8;
+	if (pf && (ifmt == GL_RGBA8 || ifmt == GL_SRGB8_ALPHA8)) {
+		static const int unorm_first[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
+		static const int srgb_first[2] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM};
+		struct q1_format_list list = {1000147000, NULL, 2, ifmt == GL_RGBA8 ? unorm_first : srgb_first};
+		pf(target, levels, ifmt, w, h, mem, offset, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, Q1_IMPORT_USAGE, &list);
+		return;
+	}
+	if (p)
+		p(target, levels, ifmt, w, h, mem, offset);
+}
+
+static void *tex_image_lookup(const char *name)
+{
+	return getenv("QUEST1_ANGLE_BGRA_TEX") ? (void *)q1_glTexImage2D_bgra : gl(name);
+}
+
 EXPORT void *eglGetProcAddress(const char *name)
 {
+	if (!strcmp(name, "glTexImage2D"))
+		return tex_image_lookup(name);
+	if (!strcmp(name, "glTexStorageMem2DEXT"))
+		return (void *)q1_glTexStorageMem2DEXT;
 	// vrclient asks for "pglFramebufferRenderbuffer" (its own name for the pointer): the function meant
 	if (!strcmp(name, "pglFramebufferRenderbuffer"))
 		name++;

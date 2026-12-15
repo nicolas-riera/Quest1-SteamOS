@@ -210,6 +210,119 @@ GPU budget behind it (kgsl trace, dashboard shown, nothing moving): vrcompositor
 scene mode, 52 passes), Monado 17 %: ~2 ms a frame are left for Steam, whose frames (~11 ms of GPU at LOW priority)
 then span several vsyncs. A faster Steam UI needs that GPU first (docs/todo.md).
 
+### The browser process on ANGLE, shipped (2026-12-15)
+
+**What hung the GPU: the shared texture was imported in another layout than vrcompositor's.** vrclient, in the
+browser, draws each paint into a texture that vrcompositor allocates and exports (OPAQUE_FD), and imports it into
+OpenGL with `glTexStorageMem2DEXT`. vrcompositor makes it `R8G8B8A8_SRGB` with usage TRANSFER_SRC, TRANSFER_DST,
+SAMPLED and COLOR_ATTACHMENT and no flag, and the Adreno driver compresses such an image (UBWC). ANGLE made its side
+with every usage the format allows, STORAGE included, and `MUTABLE_FORMAT` without a list of view formats (ANGLE
+does not use VK_KHR_image_format_list on this driver). The compat layer, given a test probe that logged every image
+made for external memory and the driver's memory requirements of each combination of parameters (1920x1080, 11
+mips):
+
+| image | size | alignment |
+|---|---|---|
+| vrcompositor's export (sRGB, usage 0x17, no flag) | 11318092 | 4096 |
+| vrclient's own Vulkan import (sRGB, 0x17, MUTABLE with the list sRGB/UNORM) | 11318092 | 4096 |
+| ANGLE's import (UNORM, 0x9f, MUTABLE without a list) | 11066892 | 64 |
+| ANGLE's import with STORAGE only, or MUTABLE without a list only | 11066892 | 64 |
+| ANGLE's import without STORAGE, MUTABLE with the list (UNORM or sRGB) | 11318092 | 4096 |
+
+So ANGLE wrote plain pixels where vrcompositor read compressed blocks and their metadata. The import now goes through
+`glTexStorageMemFlags2DANGLE` (GL_ANGLE_memory_object_flags, `src/v4l2shim/quest1_angle_egl.c`): every usage but
+STORAGE, and `MUTABLE_FORMAT` with the list of the image's UNORM and sRGB forms. The probe then showed ANGLE's imports
+at the exporter's size and alignment for every overlay (1920x1080, 1800x120, 450x1200), and the panel right in a
+snapshot. Steam's stream client imports through the same function and had the same mismatch (sRGB, usage 0x9f): it gets
+the same fix. The compat layer logs an import whose image is not the size of the memory it is given ("likely not the
+exporter's layout"); none since.
+
+This was taken at first for the cause of the hangs below. It was not: with it fixed, the GPU hung again 18 minutes into
+a soak. It is a real fault all the same, and the fix stays.
+
+**What hung the GPU: Steam's GPU process slowed down by the browser on the same kgsl ring.** In both runs of the
+browser on ANGLE (2026-11-16 and 2026-12-15, three times in two 45-minute soaks) Steam's ring stopped while the others
+ran: `q1hang: D for >5 s: ... adreno_ringbuffer_waittimestamp` in Steam's GPU process or the browser, Monado at 71.8
+fresh frames a second through the 30 s that followed, then `adreno_drawctxt_detach| Wait for global ctx=N ...
+error=-110`. kgsl waits up to 30 s for the ring of a context being destroyed (`adreno_drawctxt_detach`), and on that
+timeout it resets the GPU (the `gpu fault ctx 1` of Monado and the `GPU PAGE FAULT ... pid=0 CIDR=0x0` that come with
+it are the reset's, not the cause). Monado then lost its device (`warp: vkQueueSubmit: -4` at every frame until it was
+restarted). Nothing in the snapshots looked corrupted, before or during the stall: the panel only stopped changing.
+
+The rings, from the kgsl contexts: Monado 1 (priority 4), vrcompositor 2 (8), Steam's processes 3 (12, the LOW the
+compat layer and the Vulkan shim give them). kgsl traces (`tools/headset-dev/ktab.sh`, `ktab.py`, `kgslwatch.py`) of
+the same load, the VR page animated (`pagebench.sh`), panels on:
+
+| | Steam's GPU process: batches a second | its longest batch, in its ring's time | ring pauses |
+|---|---|---|---|
+| browser on llvmpipe | 23 | 16 ms | none |
+| browser on ANGLE, both on ring 3 | 8-13 | 150-640 ms (seconds now and then) | 2-4 s about every minute, once 30 s |
+| the same, vrcompositor idle (2 fps) | 52 | 23 ms | none |
+| browser on ANGLE on ring 2, GPU process on ring 3 | 24 | 17 ms | none in 20 minutes |
+
+Ring 3 got its usual share all along (~28 % of the GPU, slices of 2-4 ms between vrcompositor's and Monado's batches),
+but a batch of the GPU process took ten to thirty times its own cost of that ring's time, only with the browser's batches
+next to it on that ring and vrcompositor running. Why was not found. Ruled out: GPU page faults (`kgsl_mmu_pagefault`:
+none), the blob's tiled rendering (`RenderMode=Direct` for Steam: still 170 ms), the number of preemptions
+(`tools/headset-dev/vrcompositor-one-burst.patch`: 347 -> 252 a second, slices 2.1 -> 3.8 ms, the same), a frame rate
+cap on the page (CEF's `--off-screen-frame-rate=24`: still 150 ms).
+
+So the browser process keeps its GPU priority (`quest1_compat_device.c`, `steam_browser_process()`): its work goes on
+vrcompositor's ring, Steam's GPU process stays on the low one. Its batches are small (3.6 ms in the median, 7 at most,
+~12 a second): vrcompositor 71.6 fps. On that ring ANGLE frees the buffers of its uploads about once a frame and
+allocates them again (perf: `__dma_flush_range`, `memset`, page faults, the browser at 45 % of a core), so the browser
+also gets the Vulkan shim's memory cache (`QUEST1_VKSHIM_MEM_CACHE`, as Steam's GPU process): 27 %.
+
+What else was read again:
+
+- **The GPU page faults are Steam's GPU process's, at every Steam start, ANGLE or not.** On 2026-12-15, with the
+  browser on llvmpipe, the kernel had logged 38 since boot, all at the same address (`5CF978A00`), all from
+  steamwebhelper, in bursts in the minutes after each Steam restart. The 2026-12-02 soak saw them start with Steam and
+  blamed the browser.
+- **vrcompositor's crash** of 2026-12-02 (SIGSEGV in the Adreno driver) came once with the browser on llvmpipe too,
+  right after a Steam restart; vrcompositor 2.19.3 frees a dashboard overlay's texture twice when the overlay is
+  destroyed (docs/streaming.md, "The crash at a stream's end"), and a Steam restart destroys its overlays. Not proven
+  (no dump is left).
+- libquest1_memtrim.so (`src/memtrim/quest1_overlayupload.c`, 2026-12-03, for llvmpipe) turns the format of the
+  browser's `glTexImage2D` into `GL_BGRA` before ANGLE's libEGL sees it; the BGRA texture of the 2026-12-02 patch only
+  took `GL_RGBA`. Both are taken now.
+- `RenderMode=Direct` for Steam (the 2026-11-08 test froze the headset) ran twice a few minutes without trouble this
+  time, but brought nothing, so it is still not set.
+- The kernel's debugfs (`/sys/kernel/debug/kgsl/kgsl-3d0/ctx/N`) shows `priv: detached` on live contexts too.
+
+So the browser (steamwebhelper without `--type=`) draws with ANGLE: `src/v4l2shim/quest1_streamclient.c` starts it
+again with `/usr/local/lib/quest1-steambrowser` first in its library path (libEGL.so.1 and libGL.so.1 are
+libquest1_angle_egl.so, links made by device/holo-steam-session.sh), `SDL_VIDEO_FORCE_EGL`, BGRA textures, vrclient's
+sRGB texture filled as it is, ANGLE's own flipped copy and the memory cache. `QUEST1_STEAM_BROWSER_ANGLE=0` in
+steam.service's environment keeps llvmpipe. `webhelper_vr.txt` says "Loaded GL 3.1" (llvmpipe: "Loaded GL 4.5").
+
+Measured on one boot, panels on, nobody wearing it, the dashboard shown with the library (its focused tile pulsing),
+`pagebench.sh` (a box animated on the VR page, 15 s, three runs) and `hoverlat.py 3` (the pointer sweeping the page's
+tiles over CDP; Event Timing, input to next paint):
+
+| | llvmpipe | ANGLE (as shipped) |
+|---|---|---|
+| Steam's VR page, frames a second | 21.6-24.6 | 21.8-24.9 |
+| browser process CPU | 47-50 % | 26-28 % |
+| Steam's GPU process CPU | 64-70 % | 58-63 % |
+| vrcompositor | 71.4-71.7 fps | 71.6-71.8 fps |
+| hover, input to next paint | mean 223 ms, max 384 | mean 206 ms, max 384 |
+
+The 35-39 frames a second the page drew on ANGLE with the browser on ring 3 were the queue filling up, not a frame
+rate the ring could keep: the page's frame costs ~1.15 % of the GPU (GPU process and browser, vrcompositor idle), and
+ring 3 gets ~28 %. The hover latency of 2026-12-02 (30 ms on llvmpipe) was not seen again on either: every event took
+16 ms or more. Left open: that latency, and the frame cost itself (docs/performance.md). Also open: the browser's
+environment reaches its children, so Steam's GPU process runs with the browser's ANGLE feature overrides too
+(`supportsExtendedDynamicState` off, which it does not have with the browser on llvmpipe); every measurement above was
+made that way, its effect alone was not.
+
+Soak of the shipped configuration (30 minutes, panels on, `bangsoak.sh`: the quick settings and streaming popups opened
+and closed, the dashboard hidden and shown every third round, the page animated; `kgslwatch.py` alongside): 34 rounds,
+no pause of Steam's ring of 2 s or more, no GPU hang or reset, Monado's device never lost, vrcompositor 71.61 fps on
+average (1 of 450 samples under 70), the browser 28 % of a core, six snapshots of the dashboard (two with a popup open)
+drawn right. A 20-minute soak before it, the browser at the default priority without the memory cache: the same, no
+pause, vrcompositor 71.64 fps.
+
 ## Steam VR page frame cost: UBWC and the readback allocation (2026-11-17)
 
 Measured with the kgsl trace (uncontended = vrcompositor stopped for 2 s, so the batch times are the GPU's own) and a

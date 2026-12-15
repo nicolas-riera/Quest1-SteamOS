@@ -159,6 +159,11 @@ if [ -f /usr/local/lib/libquest1_angle_egl.so ]; then
 		ln -sfn ../libquest1_streamdrm.so /usr/local/lib/quest1-streamclient/libdrm.so.2
 	[ -f /usr/local/lib/libquest1_streamovr.so ] &&
 		ln -sfn ../libquest1_streamovr.so /usr/local/lib/quest1-streamclient/libopenvr_api.so
+	# Steam's browser process hands its VR pages to SteamVR through the same ANGLE (on the GPU instead of Mesa's
+	# llvmpipe, docs/steam-gpu.md): the same two names, in a directory of its own (libcef can't link with that libdrm)
+	mkdir -p /usr/local/lib/quest1-steambrowser
+	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-steambrowser/libEGL.so.1
+	ln -sfn ../libquest1_angle_egl.so /usr/local/lib/quest1-steambrowser/libGL.so.1
 fi
 # Hardware video decoding for a program that uses FFmpeg's V4L2 decoders (h264_v4l2m2m, hevc_v4l2m2m): the same
 # library turns their calls into what the venus decoder takes (src/v4l2shim/quest1_vdec.c). For example

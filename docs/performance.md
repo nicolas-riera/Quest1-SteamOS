@@ -3,6 +3,16 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-15 (evening): Steam's browser process on ANGLE, its GPU work next to vrcompositor's
+
+Steam's browser process (steamwebhelper without `--type=`, which hands each paint of the VR pages to SteamVR) draws with
+ANGLE on the Adreno instead of Mesa llvmpipe, and its GPU work runs at vrcompositor's priority while Steam's GPU process
+stays on the ring below. Same boot, panels on, page animated: the browser 47-50 -> 26-28 % of a core, the GPU process
+64-70 -> 58-63 %, the page 21.6-24.6 -> 21.8-24.9 fps, vrcompositor 71.4-71.7 -> 71.6-71.8 fps. With both Steam
+processes on the low ring, the GPU process's batches took up to seconds of that ring's time and kgsl once reset the GPU
+(Monado lost its device). The traces, what was ruled out and the shared texture's layout: docs/steam-gpu.md, "The
+browser process on ANGLE, shipped".
+
 ## 2026-12-15: Steam's bar popups, and the kernel's autogroups
 
 The user: every click in Steam's VR UI waits more than a second, even the small popups of its bar (quick settings,
