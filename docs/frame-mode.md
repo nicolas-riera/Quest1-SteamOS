@@ -192,3 +192,7 @@ left moved to the GitHub issues on 2026-12-15.
   not prototyped): probe the QAM component through CDP on SharedJSContext (this Steam builds the tab list inside a plain
   function, not in the memo Decky patches), then a throwaway tab, then the injector service `q1qamd` + local HTTP
   service, and a `device/` script that creates `.cef-enable-remote-debugging` (today only a test leftover).
+
+## 2026-12-15: real sleep
+
+See docs/sleep.md (kernel suspend: tracking stack stopped around it, sound redone, fan and battery guard).

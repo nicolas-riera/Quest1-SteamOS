@@ -1,0 +1,84 @@
+diff --git a/drivers/platform/oculus/vs1-board.c b/drivers/platform/oculus/vs1-board.c
+index a91e727..45a6aeb 100644
+--- a/drivers/platform/oculus/vs1-board.c
++++ b/drivers/platform/oculus/vs1-board.c
+@@ -56,6 +56,7 @@ struct fan_ctx {
+ 	struct pwm_device *pwm;
+ 	struct thermal_cooling_device *cdev;
+ 	bool is_screen_on;
++	bool standby; /* Quest1-SteamOS: the headset sleeps, see fan_poll_tz */
+ 	unsigned char pwm_value;
+ 	unsigned char last_reported_pwm;
+ 
+@@ -282,9 +283,42 @@ static ssize_t show_pwm(struct device *dev, struct device_attribute *attr,
+ static DEVICE_ATTR(force_failure, 0600, show_force_failure, set_force_failure);
+ static DEVICE_ATTR(pwm1, S_IRUGO | S_IWUSR, show_pwm, set_pwm);
+ 
++/*
++ * Quest1-SteamOS: standby (0/1), written by quest1-standby around a suspend to RAM. While it is 1 and every zone is
++ * below the start of the fan curve, the fan is off, and fan_resume does not power it up again: before, resume powered
++ * the fan on whatever the speed, and the poll then held level 1 with the panels off, so a sleeping headset kept its
++ * fan running (2026-11-03, docs/frame-mode.md). A zone inside the curve still runs the fan.
++ */
++static ssize_t show_standby(struct device *dev, struct device_attribute *attr,
++			char *buf)
++{
++	struct fan_ctx *ctx = dev_get_drvdata(dev);
++
++	return scnprintf(buf, PAGE_SIZE, "%d\n", ctx ? ctx->standby : 0);
++}
++
++static ssize_t set_standby(struct device *dev, struct device_attribute *attr,
++			const char *buf, size_t count)
++{
++	struct fan_ctx *ctx = dev_get_drvdata(dev);
++	unsigned long on;
++
++	if (!ctx || kstrtoul(buf, 10, &on) || on > 1)
++		return -EINVAL;
++	mutex_lock(&ctx->lock);
++	ctx->standby = on;
++	mutex_unlock(&ctx->lock);
++	/* act now, not at the next poll */
++	if (ctx->fan_critical_poll.work.func) /* set up late in probe */
++		mod_delayed_work(system_wq, &ctx->fan_critical_poll, 0);
++	return count;
++}
++
++static DEVICE_ATTR(standby, S_IRUGO | S_IWUSR, show_standby, set_standby);
++
+ static struct attribute *fan_attrs[] = {
+ 	&dev_attr_force_failure.attr,
+-	&dev_attr_pwm1.attr, NULL,
++	&dev_attr_pwm1.attr, &dev_attr_standby.attr, NULL,
+ };
+ ATTRIBUTE_GROUPS(fan);
+ 
+@@ -430,6 +464,8 @@ static void fan_poll_tz(struct work_struct *work)
+ 	mutex_lock(&ctx->lock);
+ 	if (fan_state == FAN_STATE_TRIP) {
+ 		want = hi;
++	} else if (ctx->standby && frac < 0) {
++		want = 0; /* asleep and cool: off at once, no ramp */
+ 	} else {
+ 		want = lo + (hi - lo) * (frac < 0 ? 0 : frac) / 256;
+ 		if (want < (int)ctx->pwm_value - FAN_CURVE_STEP)
+@@ -437,6 +473,8 @@ static void fan_poll_tz(struct work_struct *work)
+ 	}
+ 	if (want != ctx->pwm_value && fan_set_pwm_locked(ctx, want))
+ 		dev_err(ctx->dev, "%s: cannot set pwm %d", __func__, want);
++	/* fan_resume leaves the fan unpowered while standby is set: a hot zone gets it back here */
++	fan_power_locked(ctx, !!ctx->pwm_value);
+ 	ctx->fan_state = fan_state;
+ 	mutex_unlock(&ctx->lock);
+ 
+@@ -548,7 +586,8 @@ static int fan_resume(struct platform_device *pdev)
+ 
+ 	mutex_lock(&ctx->lock);
+ 
+-	rc = fan_power_locked(ctx, true);
++	/* Quest1-SteamOS: power the fan only when it has a speed to run at and the headset is not asleep */
++	rc = fan_power_locked(ctx, ctx->pwm_value && !ctx->standby);
+ 	if (rc)
+ 		dev_err(ctx->dev, "fan_power error");
+ 

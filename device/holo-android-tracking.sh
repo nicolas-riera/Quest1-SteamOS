@@ -18,6 +18,8 @@
 #        holo-android-tracking stop | cli <trackinginterface_cli args>
 #        holo-android-tracking restart  (Meta's stack again, e.g. for a controller it missed; only
 #                                        through /root/q1restart.sh: ~30 s without tracking)
+#        holo-android-tracking sleep | wake  (around a kernel suspend: quest1-standby stops Meta's stack and
+#                                        starts it again after; wake takes ~15 s, see docs/sleep.md)
 #
 # Meta mode ("meta-on"): the sensors HAL owns SyncBoss, trackingservice tracks, q1trackd
 # (src/q1track) publishes the poses in /run/q1track/poses and Monado's quest1 driver reads them
@@ -440,9 +442,10 @@ meta_start() { # Meta's stack, in order (the sensors HAL first: it takes SyncBos
 # right one, battery out and in) gets its radio link back but never reaches SteamVR, though ovrstub announces it
 # every 3 s. ovrstub then replays what trackingservice saw at boot, RUNNING and a second later STANDBY: given
 # STANDBY alone (ovrstub already in it), trackingservice never powered the cameras on (front LED off, rotation only).
-meta_restart() {
+meta_stop() {
 	systemctl stop android-q1anchord android-q1handsd android-q1trackd android-trackingservice android-runtimeipcbroker 		android-calibration android-cameramuxmode android-sensors-hal
-	sleep 2
+}
+meta_up() { # meta_start, then the replay ovrstub needs (see above)
 	t0=$(date +%s)
 	meta_start
 	# once the new trackingservice has registered with ovrstub's vrpowermanager (~5 s)
@@ -453,6 +456,36 @@ meta_restart() {
 	sleep 2
 	p=$(systemctl show -p MainPID --value android-ovrstub)
 	[ "${p:-0}" -gt 0 ] && { kill -USR1 "$p"; sleep 1.5; kill -HUP "$p"; }
+}
+meta_restart() {
+	meta_stop
+	sleep 2
+	meta_up
+}
+# sleep | wake: around a kernel suspend to RAM (quest1-standby, /etc/quest1-sleep deep). The SyncBoss driver stops its
+# SPI stream when the system suspends and starts it again on resume under every client that holds it open: the sensors
+# HAL and trackingservice then read a stream that restarted (2026-11-03: "head spinning" after the first deep sleep).
+# So the stack is stopped before the suspend (the last client closing puts the MCU to sleep and turns its proximity
+# wakeup off) and started again after, like at a boot. `sleep` prints "stopped" when it stopped Meta's stack, "idle"
+# when Meta's mode has nothing running, "none" in Monado's own SyncBoss IMU mode (`wake` then does nothing).
+# Meta's mode only: with /etc/quest1-tracking absent Monado reads SyncBoss itself and keeps the stream open; that
+# mode is not suspended cleanly (the kernel restarts its stream under Monado, which reads it as it always does).
+SLEEPFILE=/run/quest1-sleep-stack
+meta_sleep() {
+	if [ "$(cat /etc/quest1-tracking 2>/dev/null)" != meta ]; then
+		echo none
+	elif systemctl is-active -q android-sensors-hal; then
+		echo meta > $SLEEPFILE # before the stop: a wake must follow whatever happens to it
+		meta_stop
+		echo stopped
+	else
+		echo idle
+	fi
+}
+meta_wake() {
+	[ -e $SLEEPFILE ] || return 0
+	rm -f $SLEEPFILE
+	meta_up
 }
 # meta-on: Monado without SyncBoss + Meta's stack. Restarts Monado: through /root/q1restart.sh.
 meta_on() {
@@ -489,6 +522,8 @@ boot) [ "$(cat /etc/quest1-tracking 2>/dev/null)" = meta ] && meta_start || true
 sb-free) sb_free ;;
 stop) systemctl stop $SB $BASE ;;
 restart) meta_restart ;;
+sleep) meta_sleep ;;
+wake) meta_wake ;;
 cli) shift; cli "$@" ;;
-*) echo "usage: $0 setup|install|base|trial|monado-trial|meta-on|meta-off|boot|sb-free|stop|cli <trackinginterface_cli args>" >&2; exit 2 ;;
+*) echo "usage: $0 setup|install|base|trial|monado-trial|meta-on|meta-off|boot|sb-free|stop|sleep|wake|cli <trackinginterface_cli args>" >&2; exit 2 ;;
 esac
