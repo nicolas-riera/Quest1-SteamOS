@@ -185,6 +185,102 @@ def led_set(req):
         return False
 
 
+# ---- muting when the headset is taken off (issue #85, docs/audio.md) ----
+# Two settings on the "Oculus Quest" page of SteamVR's settings (driver_quest1's muteMicUnworn and muteSoundUnworn in
+# steamvr.vrsettings), both off by default as the stock behaviour keeps the microphone and the sound on: mute the
+# microphone (every capture source) and mute the sound (every output: the speakers, USB, Bluetooth, the jack) while
+# the headset is not worn. Monado keeps /tmp/quest1-unworn while the proximity sensor is uncovered (after 1.5 s).
+# Done here, in a service that always runs, rather than in its own process: one more Python would cost ~10 MB.
+# Only what was unmuted is muted, and only that is unmuted again when the headset is put back on (if it is still
+# there and still muted): a mute the user set stays. The list of what was muted here is kept in the home directory,
+# so a restart of q1qamd or a reboot in between still restores it (WirePlumber keeps a device's mute across reboots).
+UNWORN = "/tmp/quest1-unworn"
+MUTED_FILE = os.path.expanduser("~/.local/state/q1qam/unworn-muted.json")
+MUTE_KINDS = (("source", "mic"), ("sink", "sound"))
+PA_ENV = dict(os.environ, XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid())
+
+
+def _json_load(path, default):
+    try:
+        with open(path) as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else default
+    except (OSError, ValueError):
+        return default
+
+
+def _json_save(path, v):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(v, f)
+    os.replace(tmp, path)
+
+
+def mute_conf():
+    s = settings()
+    return {"mic": s.get("muteMicUnworn") is True, "sound": s.get("muteSoundUnworn") is True}
+
+
+def pactl(*a):
+    try:
+        r = subprocess.run(["pactl"] + list(a), capture_output=True, text=True, timeout=5, env=PA_ENV)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def pa_devices(kind):
+    """The names of every sink or capture source (monitors left out), None when PipeWire does not answer."""
+    out = pactl("list", "short", kind + "s")
+    if out is None:
+        return None
+    names = [l.split("\t")[1] for l in out.splitlines() if l.count("\t") >= 1]
+    return [n for n in names if not n.endswith(".monitor")]
+
+
+def pa_muted(kind, name):
+    out = pactl("get-%s-mute" % kind, name)
+    return out is not None and "yes" in out
+
+
+def mute_loop():
+    while True:
+        try:
+            unworn = os.path.exists(UNWORN)
+            conf = mute_conf() if unworn or os.path.exists(MUTED_FILE) else None
+            if conf is not None:
+                done = _json_load(MUTED_FILE, {})
+                changed = False
+                for kind, key in MUTE_KINDS:
+                    if unworn and conf[key] and kind not in done:
+                        names = pa_devices(kind)
+                        if names is None:
+                            continue
+                        done[kind] = [n for n in names if not pa_muted(kind, n)]
+                        for n in done[kind]:
+                            pactl("set-%s-mute" % kind, n, "1")
+                        log("taken off: muted", kind + "s", done[kind])
+                        changed = True
+                    elif not (unworn and conf[key]) and kind in done:
+                        names = pa_devices(kind)
+                        if names is None:
+                            continue
+                        back = [n for n in done.pop(kind) if n in names and pa_muted(kind, n)]
+                        for n in back:
+                            pactl("set-%s-mute" % kind, n, "0")
+                        log("unmuted", kind + "s", back)
+                        changed = True
+                if changed:
+                    if done:
+                        _json_save(MUTED_FILE, done)
+                    else:
+                        os.unlink(MUTED_FILE)
+        except OSError as e:
+            log("mute:", e)
+        time.sleep(0.5)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -408,6 +504,7 @@ def main():
     except OSError as e:
         log("no token file:", e)
     serve()
+    threading.Thread(target=mute_loop, daemon=True).start()
     inject_loop()
 
 

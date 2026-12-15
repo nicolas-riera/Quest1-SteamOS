@@ -679,3 +679,30 @@ The user judged the echo at 100 % speaker volume fixed, with the voice still cle
 
 Asked next (issue #85): two toggles, off by default, to mute the microphone and the sound when the headset is taken
 off.
+
+## 2026-12-15: muting when the headset is taken off
+
+Two settings on the "Oculus Quest" page of SteamVR's settings, both off by default (the stock behaviour keeps both on):
+"Mute the microphone when the headset is taken off" (`/settings/driver_quest1/muteMicUnworn`) and "Mute the sound when
+the headset is taken off" (`muteSoundUnworn`). They are not in the quick menu tab: that tab is for actions, settings
+belong to the settings page (user).
+
+- **When**: Monado keeps `/tmp/quest1-unworn` while the proximity sensor is uncovered (after 1.5 s). The driver already
+  reports it to SteamVR as the headset's proximity.
+- **What**: every capture source (the monitors left out: `quest1-mic`, `quest1-mic-aec`, `quest1-mic-clean`, and any
+  USB or Bluetooth microphone) and every output (`quest1-output`, USB, Bluetooth, the jack), muted with `pactl`.
+- **Back as it was**: only what was unmuted is muted, and only that is unmuted when the headset is put back on (if it is
+  still there and still muted). A device the user had muted stays muted. Volumes are never touched. The list of what
+  was muted is kept in `~/.local/state/q1qam/unworn-muted.json`, so a restart or a reboot in between still restores it:
+  WirePlumber keeps a device's mute across reboots.
+- **Where**: a thread of q1qamd (src/q1qam), which always runs, reads the settings from `steamvr.vrsettings`. In steady
+  state it only checks the flag's existence every 0.5 s. Its own process would have cost ~10 MB more.
+
+Checked on the headset (taken off, flag present). The settings were set with SteamVR stopped (`vrset.py`), then:
+- with both on, the four devices were muted within 0.5 s;
+- with the flag removed, as Monado does when the headset is put on, all four were unmuted;
+- with `quest1-mic-clean` muted by hand first, taken off then put on: the other three came back and it stayed muted;
+- with both set back off, nothing was left muted and no list remained.
+
+After a SteamVR restart, the merged schema has the two entries. Not checked worn: the settings page itself, and the
+1.5 s delay as it feels.

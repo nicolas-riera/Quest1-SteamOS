@@ -6,6 +6,8 @@
 		"handTracking": false,
 		"handAutoSwitch": true,
 		"chargeSound": true,
+		"muteMicUnworn": false,
+		"muteSoundUnworn": false,
 		"passthroughDepth": true
 	}
 }

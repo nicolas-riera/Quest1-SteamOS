@@ -28,6 +28,18 @@
 			"text": "Meta's original charging sound, played from the headset's own system partition (on by default)."
 		},
 		{
+			"name": "/settings/driver_quest1/muteMicUnworn",
+			"control": "toggle",
+			"label": "Mute the microphone when the headset is taken off",
+			"text": "While nobody wears the headset, every microphone is muted; when it is put back on, each one is back as it was (one that was already muted stays muted). Off by default."
+		},
+		{
+			"name": "/settings/driver_quest1/muteSoundUnworn",
+			"control": "toggle",
+			"label": "Mute the sound when the headset is taken off",
+			"text": "While nobody wears the headset, every output is muted: the speakers, USB, Bluetooth and the jack. When it is put back on, each one is back as it was (one that was already muted stays muted). Off by default."
+		},
+		{
 			"name": "/settings/driver_quest1/passthroughDepth",
 			"control": "toggle",
 			"label": "Passthrough depth",
