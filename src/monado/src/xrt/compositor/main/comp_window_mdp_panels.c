@@ -496,6 +496,14 @@ panels_power_down_locked(struct mdp_target *t)
 	t->dark = false;
 }
 
+//! QUEST1_IGNORE_PROX=1: no proximity sensor (benches), also not after a standby.
+static bool
+prox_ignored(void)
+{
+	const char *ignore = getenv("QUEST1_IGNORE_PROX");
+	return ignore != NULL && strcmp(ignore, "1") == 0;
+}
+
 static void
 update_worn_locked(struct mdp_target *t);
 
@@ -547,6 +555,14 @@ update_worn_locked(struct mdp_target *t)
 	if (standby != t->standby) {
 		U_LOG_W("mdp: standby %s", standby ? "on" : "off");
 		t->standby = standby;
+		// 2026-12-15 (not run on the headset): an open powerstate handle keeps the SyncBoss MCU's proximity wake on, which
+		// wakes a suspended headset and keeps the MCU from sleeping (docs/sleep.md). Closed while the headset sleeps, opened
+		// again at the wake: the driver reports its last proximity state to a new handle.
+		if (standby) {
+			close_fd(&t->prox_fd);
+		} else if (t->prox_fd < 0 && !prox_ignored()) {
+			t->prox_fd = open("/dev/syncboss_powerstate0", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+		}
 	}
 	// Taken off: only once the sensor has stayed uncovered MDP_PROX_OFF_HOLD_NS (2026-12-04). Worn, it reported the
 	// headset removed for 0.3 s at a time, and each time the panels went off: a black flash, then a few frames shown
