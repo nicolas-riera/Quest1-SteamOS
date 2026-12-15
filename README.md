@@ -233,6 +233,16 @@ from Valve's servers and from Meta's last Quest 1 update image.
   <img src="https://contrib.rocks/image?repo=nicolas-riera/Quest1-SteamOS" alt="Contributors" />
 </a>
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=nicolas-riera%2FQuest1-SteamOS&type=date&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=nicolas-riera/Quest1-SteamOS&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=nicolas-riera/Quest1-SteamOS&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=nicolas-riera/Quest1-SteamOS&type=date&legend=bottom-right" />
+ </picture>
+</a>
+
 ## License
 
 MIT ([LICENSE](LICENSE)), except the kernel changes (`kernel/`), GPL-2.0-only like Linux, and
