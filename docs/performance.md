@@ -3,6 +3,60 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-15: Steam's bar popups, and the kernel's autogroups
+
+The user: every click in Steam's VR UI waits more than a second, even the small popups of its bar (quick settings,
+streaming), and it gets much worse with an app open or a stream. Those popups are windows of SharedJSContext (CDP:
+`valve.steam.gamepadui.barpopup.*`), drawn by the same renderer main thread as the library.
+
+**The test** (`tools/headset-dev/popuplat.py X`, panels on at brightness 2, nobody wearing the headset, dashboard
+shown): a click on Steam's VR bar at CSS x=X over CDP (796: quick settings, 693: streaming, 580: playspace, 372:
+launch an app), then per click the DOM changes of every Steam VR window, "popup drawn" (two animation frames after
+the popup's last change), the schedstat run and run-queue wait of the renderer's main thread and of its compositor
+thread, and, with the overlay upload probe (`tools/headset-dev/upload-probe-memtrim.patch`, a test build of
+src/memtrim that logs each `glTexSubImage2D` of Steam's browser process into an overlay texture while `/tmp/q1-upl`
+exists), when the popup's frames reached its overlay texture: the first of them is when it shows in the headset.
+Load: 3 busy loops in a unit of their own (an app), or the stream simulator (`streamsim.cpp`).
+
+Opening quick settings without load: the renderer's main thread runs 0.6-0.9 s (the click handler alone ~300 ms of
+Valve's React, then style, layout and paint of the windows), and **waits 0.25-0.9 s for a CPU**, although CPU 7 is
+its own (2026-12-12). Its compositor thread waits 0.3-1 s more on 4-6. With the load: 0.7-1.8 s of wait.
+`sched_switch` on CPU 7 during clicks (`tools/headset-dev/cpu7.sh`): vrwebhelper, vrserver, our driver's controller
+thread, the Steam client, vrcompositor's normal threads... ran there too. The renderer main thread at nice -10
+instead of -1 changed nothing (A/B, 12 clicks).
+
+**The cause: autogroups.** The kernel runs with `sched_autogroup_enabled=1`: every session, so every systemd service
+(and every app), is a scheduling group of its own, and the groups share a CPU equally whatever the nice values of
+their threads (nice only orders threads inside their group). The renderer's main thread competed on CPU 7 as part of
+one group against each other service's group. Setting the autogroup of Steam's webhelpers to nice -10
+(`/proc/PID/autogroup`) brought its wait down (A/B with the load: 0.7-1.3 s -> 0.1-0.2 s a click), but it would raise
+all of Steam's threads above the driver's on 4-6. Kept instead: **the threads of the click's path in cpu cgroups of
+their own** (cgroup v1 `cpu` controller on /run/q1cpu, `q1-cpuset`, device/holo-cpuset.sh; a task in a cpu cgroup
+leaves its autogroup), `cpu.shares` 4096 each (four ordinary sessions; ksoftirqd/7 at nice -10 still goes first):
+`steamui-main` with the renderers' main threads, `steamui` with their compositor threads, the GPU process's main and
+viz compositor threads and the browser's main thread (its upload into the overlay). Two groups, because a group's
+weight is split between CPUs by its load there: with all in one, the main thread on CPU 7 kept about a third of it
+and still waited 0.4-0.8 s under load.
+
+A/B on one boot, `q1-cpuset`'s groups emptied (off) or filled (on), clicks interleaved, medians (ms after the click):
+
+| quick settings | n | popup drawn | in the overlay (first frame) | last frame | main thread wait |
+| --- | --- | --- | --- | --- | --- |
+| no load, off | 8 | 1068 | 1336 | 1549 | 484 |
+| no load, on | 8 | 838 | 1064 | 1304 | 122 |
+| app load, off | 12 | 1454 | 1788 | 1984 | 1099 |
+| app load, on | 12 | 987 | 1505 | 1714 | 170 |
+| stream simulator, off | 8 | 712 | 1058 | 1480 | 160 |
+| stream simulator, on | 8 | 547 | 864 | 1228 | 42 |
+
+vrcompositor stayed at 71.6-71.9 fps in the first four; with the stream simulator, 71.0-71.8 off and 70.0-71.9 on
+(two readings of 70.0 and 70.2 right after clicks: the frame path's threads take their CPU sooner, a small cost to
+watch worn). On average the popup shows 0.2-0.3 s sooner: -16 to -20 %. What is left: the main thread's own 0.6-0.8 s (Valve's JS and Blink,
+measured by V8's profiler: React's work loop, `getBoundingClientRect`, an `AudioContext` made per click for the click
+sound), and ~0.3-0.5 s between the renderer's frame and its upload into the overlay (the GPU process, its readback,
+the browser's OnPaint).
+No iowait nor major fault on the main thread during clicks: memory is not part of it.
+
 ## 2026-12-12 (afternoon): the freezes were holo.img's loop device waiting on itself
 
 Worst cases with apps, over a stream: Chromium with five YouTube tabs (`tabs.sh`), the same with Steam's dashboard

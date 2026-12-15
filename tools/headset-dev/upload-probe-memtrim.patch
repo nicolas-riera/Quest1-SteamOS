@@ -1,0 +1,39 @@
+--- a/src/memtrim/quest1_overlayupload.c
++++ b/src/memtrim/quest1_overlayupload.c
+@@ -25,6 +25,25 @@
+ typedef void *(*getprocaddress_fn)(const char *name);
+ 
+ static int overlayupload_on;       // steamwebhelper's browser process
++// TEST PROBE (tools/headset-dev/upload-probe-memtrim.patch, never committed applied): while /tmp/q1-upl exists, log
++// the wall-clock time and size of each overlay upload to /tmp/q1upl.log
++typedef void (*texsubimage2d_fn)(unsigned target, int level, int x, int y, int width, int height, unsigned format,
++                                 unsigned type, const void *pixels);
++static texsubimage2d_fn real_texsubimage2d;
++static void texsubimage2d(unsigned target, int level, int x, int y, int width, int height, unsigned format,
++                          unsigned type, const void *pixels)
++{
++	real_texsubimage2d(target, level, x, y, width, height, format, type, pixels);
++	if (access("/tmp/q1-upl", F_OK) == 0) {
++		struct timespec ts;
++		clock_gettime(CLOCK_REALTIME, &ts);
++		FILE *f = fopen("/tmp/q1upl.log", "a");
++		if (f) {
++			fprintf(f, "%.1f %d %d %d %d\n", ts.tv_sec * 1e3 + ts.tv_nsec / 1e6, x, y, width, height);
++			fclose(f);
++		}
++	}
++}
+ static teximage2d_fn real_teximage2d; // Mesa's, as SDL returned it
+ 
+ static void teximage2d(unsigned target, int level, int internal, int width, int height, int border, unsigned format,
+@@ -64,6 +83,10 @@
+ 		real_teximage2d = (teximage2d_fn)p;
+ 		return (void *)teximage2d;
+ 	}
++	if (overlayupload_on && p && name && strcmp(name, "glTexSubImage2D") == 0) {
++		real_texsubimage2d = (texsubimage2d_fn)p;
++		return (void *)texsubimage2d;
++	}
+ 	// elsewhere (the Steam client): libquest1_rpspectator.so may take its draws while the spectator view streams
+ 	// (quest1_overlayview.c, "Steam's own OpenGL work on the view, skipped")
+ 	static void *(*spect_hook)(const char *, void *);

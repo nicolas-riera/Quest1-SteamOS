@@ -23,6 +23,17 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `snapcrop.py OUT.png`: the dashboard panel only, cut from /tmp/quest1-snap.ppm (no room image around it).
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
+- `popuplat.py X [ROUNDS] [CLOSE_X]`: clicks Steam's VR bar at CSS x=X over CDP (796 quick settings, 693 streaming,
+  580 playspace, 372 launch an app; the popup must be closed first) and reports per click when the popup was drawn,
+  when it reached its overlay (with the upload probe below), each window's DOM changes, and the run / run-queue wait of
+  Steam's UI renderer main and compositor threads (schedstat). docs/performance.md, 2026-12-15.
+- `upload-probe-memtrim.patch`: a test build of src/memtrim that logs each upload of Steam's browser process into an
+  overlay texture (time, size) to /tmp/q1upl.log while /tmp/q1-upl exists (both made as steamos). Restart Steam after
+  installing it, and put the committed build back after.
+- `jsprof.py X [SECONDS] [TOP]`: V8 CPU profile of Steam's UI renderer around one click on the bar (functions by self
+  and total time).
+- `cpu7.sh CPU SECONDS [CMD...]`: who ran on one CPU while CMD runs (sched_switch on that CPU only; the trace buffer's
+  size is left alone).
 - `cdptrace.py SECONDS OUT` then `cdptrace.py sum OUT [T0ms T1ms]`: a Chromium trace of all of Steam's CEF processes
   over CDP's browser target (no restart), then per thread how busy it was and its heaviest events (e.g. the browser's
   `CefRenderWidgetHostViewOSR::OnPaint`, the GPU process's `CopyOutput`). The trace holds page URLs: keep it on the

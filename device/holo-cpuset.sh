@@ -63,6 +63,26 @@
 # each time vrlink lost a frame, reset, and lost the frames it waited for after each reset again, every second
 # (docs/streaming.md); ksoftirqd/7 had waited up to 472 ms at once since the boot. Normal threads stay on 4-7 (they
 # yield to it: nice -10).
+#
+# Steam's UI path in cpu cgroups of its own (2026-12-15). The kernel's autogroups are on (sched_autogroup_enabled=1):
+# every session, so every systemd service, is a scheduling group of its own, and the groups share a CPU equally
+# whatever their threads' nice values. Steam's UI renderer's main thread (nice -1, alone on CPU 7 by the pass above)
+# competed there as part of one group against vrserver's, the SteamVR dashboard's, the driver's... and any app's:
+# renicing it to -10 changed nothing (nice only orders threads inside their group). Panels on, opening Steam's quick
+# settings from its VR bar (tools/headset-dev/popuplat.py, with the overlay upload probe), the main thread waited
+# 0.25-0.9 s for a CPU per click, 0.6-1.8 s with an app's load (3 busy threads in a unit of their own), and the frame
+# path behind it (the renderer's compositor thread, the GPU process, the browser's upload) waited as much on 4-6.
+# Each pass now puts those threads, and only those, in two cpu cgroups (cgroup v1 `cpu` controller on /run/q1cpu; a
+# task in a cpu cgroup leaves its autogroup), each with cpu.shares 4096, the weight of four ordinary sessions:
+#   steamui-main  the renderers' main threads (on CPU 7)
+#   steamui       the renderers' "Compositor" threads, the GPU process's main thread and "VizCompositorTh", the browser
+#                 process's main thread (it uploads each page frame into the VR overlay): all on 4-6
+# Two groups, because a group's weight is split between CPUs by its load there: in one group the frame path's load on
+# 4-6 left the main thread on CPU 7 about a third of it (A/B: it still waited 0.4-0.8 s a click under load).
+# The rest of Steam stays in its autogroup, and ksoftirqd/7 (nice -10: weight 9548) still runs first on CPU 7. Threads
+# are recognised by Chromium's names (a renderer has a "Compositor" thread, the GPU process a "VizCompositorTh", the
+# browser has no --type= argument); any other thread found in a group (a thread one of them started inherits it) goes
+# back to the root group, so back to its autogroup.
 set -e
 
 cat > /usr/local/sbin/q1-cpuset <<'EOF'
@@ -85,6 +105,12 @@ RENDERER_MAIN, WEBHELPER_REST, WEBHELPER_ALL = {7}, {4, 5, 6}, {4, 5, 6, 7}
 SOFTIRQ = ("ksoftirqd/7", -10)
 # the Wi-Fi's receive CPU, kept free of userspace realtime threads (see holo-cpuset.sh)
 WIFI_CPU = 7
+# Steam's UI path in two cpu cgroups (see holo-cpuset.sh): where, their weights, the threads besides the main threads,
+# the thread that tells the GPU process
+CPU_M = "/run/q1cpu"
+STEAMUI = {"steamui-main": "4096", "steamui": "4096"}
+STEAMUI_THREADS = ("Compositor", "VizCompositorTh")
+GPU_THREAD = "VizCompositorTh"
 
 
 def mount():
@@ -199,8 +225,7 @@ def webhelpers():
     return out
 
 
-def widen():
-    procs = webhelpers()
+def widen(procs):
     split = any(r for r, _ in procs.values())
     for pid, (renderer, tids) in procs.items():
         for t in tids:
@@ -216,6 +241,42 @@ def widen():
                     os.sched_setaffinity(int(t), want)
             except OSError:
                 pass  # exited meanwhile
+
+
+def steamui(procs):
+    """Steam's UI path in its two cpu cgroups, nothing else (see holo-cpuset.sh)."""
+    want = {g: set() for g in STEAMUI}
+    for pid, (renderer, tids) in procs.items():
+        names = {t: comm("%s/task/%s" % (pid, t)) for t in tids}
+        try:
+            browser = b"--type=" not in open("/proc/%s/cmdline" % pid, "rb").read()
+        except OSError:
+            continue
+        if renderer:
+            want["steamui-main"].add(pid)
+        if renderer or browser or GPU_THREAD in names.values():
+            want["steamui"].update(t for t, n in names.items() if n in STEAMUI_THREADS or (t == pid and not renderer))
+    for g, shares in STEAMUI.items():
+        d = "%s/%s" % (CPU_M, g)
+        try:
+            if not os.path.isdir(d):
+                os.makedirs(CPU_M, exist_ok=True)
+                if os.system("mountpoint -q " + CPU_M) != 0 and \
+                        os.system("mount -t cgroup -o cpu none " + CPU_M) != 0:
+                    return
+                os.makedirs(d, exist_ok=True)
+            if open(d + "/cpu.shares").read().strip() != shares:
+                open(d + "/cpu.shares", "w").write(shares)
+            have = set(open(d + "/tasks").read().split())
+        except OSError:
+            return
+        for tids, where in ((want[g] - have, d), (have - want[g], CPU_M)):
+            for t in tids:
+                try:
+                    with open(where + "/tasks", "w") as f:
+                        f.write(t)
+                except OSError:
+                    pass  # exited meanwhile
 
 
 def keep_rt_off():
@@ -245,7 +306,9 @@ def keep_rt_off():
 def run(full, passes):
     mount()
     irqs()
-    widen()
+    procs = webhelpers()
+    widen(procs)
+    steamui(procs)
     keep_rt_off()
     total = 0
     for _ in range(passes):
