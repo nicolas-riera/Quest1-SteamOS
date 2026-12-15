@@ -179,6 +179,12 @@ static VkResult qnv_create_image(struct device *d, VkDevice device, const VkImag
 // The gralloc buffer whose handle an imported NV12 dma-buf takes as a model, and its description as gralloc gives it
 // (its stride, ...: the handle is checked against it). Kept: making one for each import was a 6 MB buffer each
 // time, while vrlink waits for vrcompositor to import its 16 frame buffers.
+// Called with qdb_lock held, which the caller keeps while it uses the model: a new size takes the place of the least
+// recently used model, which is released then (an import clones the model's handle with its fds: it needs nothing of
+// the model afterwards). 2026-12-15 (issue #82): the 4 places were never given back. Chromium's videos come in many
+// sizes (1920x1080, 1280x720, 720x720, 640x360, 480x600 in one worn session), each tried with two usages, so from the
+// third size on no model was made: the import failed and Chromium's GPU process lost its context, a white page.
+#define QNV_MODELS 4
 static AHardwareBuffer *qnv_model(unsigned w, unsigned h, uint64_t usage, qdb_desc *md)
 {
 	static struct
@@ -187,32 +193,39 @@ static AHardwareBuffer *qnv_model(unsigned w, unsigned h, uint64_t usage, qdb_de
 		unsigned w, h;
 		uint64_t usage;
 		qdb_desc md;
-	} models[4]; // (two usages are tried, for one size in practice)
-	AHardwareBuffer *b = NULL;
-	pthread_mutex_lock(&qdb_lock);
-	unsigned k = 0;
-	for (; k < 4 && models[k].b; k++)
+		uint64_t used;
+	} models[QNV_MODELS];
+	static uint64_t tick;
+	unsigned k, place = QNV_MODELS; // an empty place, else the least recently used
+	for (k = 0; k < QNV_MODELS; k++) {
+		if (!models[k].b) {
+			if (place == QNV_MODELS || models[place].b)
+				place = k;
+			continue;
+		}
 		if (models[k].w == w && models[k].h == h && models[k].usage == usage) {
-			b = models[k].b;
+			models[k].used = ++tick;
 			*md = models[k].md;
-			break;
+			return models[k].b;
 		}
-	if (!b && k < 4) {
-		qdb_desc d = {w, h, 1, QNV_AHB_FORMAT, usage, 0, 0, 0};
-		if (qdb.allocate(&d, &b) == 0) {
-			if (qdb.describe)
-				qdb.describe(b, &d);
-			*md = d;
-			models[k].b = b;
-			models[k].w = w;
-			models[k].h = h;
-			models[k].usage = usage;
-			models[k].md = d;
-		} else {
-			b = NULL;
-		}
+		if (place == QNV_MODELS || (models[place].b && models[k].used < models[place].used))
+			place = k;
 	}
-	pthread_mutex_unlock(&qdb_lock);
+	qdb_desc d = {w, h, 1, QNV_AHB_FORMAT, usage, 0, 0, 0};
+	AHardwareBuffer *b = NULL;
+	if (qdb.allocate(&d, &b) != 0)
+		return NULL;
+	if (qdb.describe)
+		qdb.describe(b, &d);
+	if (models[place].b)
+		qdb.release(models[place].b);
+	models[place].b = b;
+	models[place].w = w;
+	models[place].h = h;
+	models[place].usage = usage;
+	models[place].md = d;
+	models[place].used = ++tick;
+	*md = d;
 	return b;
 }
 
@@ -336,6 +349,7 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 	// venus's own (room for the decoder's metadata after the planes), without it just the two planes
 	static const uint64_t usages[] = {QNV_AHB_USAGE, QNV_AHB_USAGE & ~(1ull << 16)};
 	int sizes[2] = {-1, -1};
+	pthread_mutex_lock(&qdb_lock); // the models stay ours until the clone is made (qnv_model)
 	for (unsigned u = 0; u < 2 && !b && props_of && qdb.allocate; u++) {
 		qdb_desc md;
 		AHardwareBuffer *model = qnv_model(qnv[i].w, qnv[i].h, usages[u], &md);
@@ -360,6 +374,7 @@ static bool qnv_import(struct device *d, VkDevice device, const VkMemoryAllocate
 			free(h);
 		}
 	}
+	pthread_mutex_unlock(&qdb_lock);
 	if (!b) {
 		LOG("dma-buf: NV12 %ux%u: a dma-buf of %lld bytes, gralloc's are %d and %d\n", qnv[i].w, qnv[i].h,
 		    (long long)size, sizes[0], sizes[1]);

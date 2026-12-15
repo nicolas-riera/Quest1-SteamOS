@@ -1,0 +1,21 @@
+<!doctype html>
+<html><body style="background:#000;margin:0">
+<div id="box"></div>
+<script>
+// q1 layer test (issue #82): hardware-decoded H264 videos of five sizes, one after the other, each in a new element
+const sizes = ['1920x1080', '1280x720', '720x720', '640x360', '480x600'];
+let i = 0;
+function next() {
+  const box = document.getElementById('box');
+  box.innerHTML = '';
+  const v = document.createElement('video');
+  v.src = 'v' + sizes[i % sizes.length] + '.mp4';
+  v.muted = true; v.autoplay = true; v.loop = true; v.style.maxWidth = '100%';
+  box.appendChild(v);
+  document.title = 'q1vtest ' + sizes[i % sizes.length] + ' #' + i;
+  i++;
+}
+next();
+setInterval(next, 3000);
+</script>
+</body></html>

@@ -75,6 +75,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   the luma of snapshots from the switch (black, then the room); `recstate.py STATEFILE SECONDS` logs the room view's
   record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.
   Used on 2026-12-13 (docs/passthrough.md, "The first passthrough after a restart").
+- `vsizes/vsizes.sh [SECONDS]`: Chromium plays hardware-decoded H264 videos of five sizes in turn (made with the
+  headset's ffmpeg, served from 127.0.0.1); counts the layer's failed NV12 imports and Chromium's GPU process restarts,
+  both 0 when imports work (issue #82).
 - `xwins.c`, `xkey.c`: q1apps tests without a person (issue #83). `xwins` maps, from one X client, two main windows,
   a dialog for the first and a menu, then unmaps the second; q1apps' log shows which overlays they make. `xkey`
   types a key combination into the focused window with XTest, e.g. `DISPLAY=:1 ./xkey Shift_L Escape` for
