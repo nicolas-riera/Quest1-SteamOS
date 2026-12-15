@@ -571,3 +571,11 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
   and whether the room's floor comes from the relocalization above.
 - Dark blue while Meta's tracking is stopped (done 2026-11-21, docs/tracking-6dof.md): to see worn, the colour
   against Meta's own, and whether a fade back to the scene is wanted (it comes back at once today).
+
+## 2026-12-15: worn checks
+
+The user, worn, with a Steam Link VR stream over Wi-Fi:
+- A controller woken up minutes after SteamVR started connects. After a tracking loss the controller holds its last
+  pose instead of jumping (issue #19 closed).
+- The tracker did not stop in the session: the SyncBoss FIFO overflows of 2026-11-30 (section above) were not seen
+  again since the Wi-Fi interrupts moved off CPU 0 (issue #11 closed).

@@ -660,6 +660,14 @@ snapshot, as a warm activation. Warm activations were unchanged. The provider's 
 check is one load of a record the loop already read. Not checked worn: a pause of ~1 min without a restart, which the
 user also saw once, did not show black on the table.
 
+Worn 2026-12-15 (user): no black second, neither at the first activation nor after ~1 min off without a restart
+(issue #48 closed).
+
+Seen in the same session: with the dashboard open over a PC overlay during a Steam Link VR stream, the room view
+flickers. For one frame the VR scene shows instead of the room, mostly while the head turns, and the user thinks
+mostly while the PC shows SteamVR's grid. This may be the same as issue #23 (a picture without the PC's overlays,
+2026-12-04).
+
 ## The GPU cost under a keyed stream (2026-12-04)
 
 User, worn: with passthrough on during a Steam Link VR stream, the PC's overlays trembled and black flashes came back;

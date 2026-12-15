@@ -672,3 +672,10 @@ together, 2-3 min each, analysed on the PC and deleted):
   or the chain skipped a quantum. Not followed further yet.
 
 User, worn in VRChat at -9 dB with the fan filter (2026-12-14): "the microphone is good enough now, it is correct".
+
+## 2026-12-15: worn at full volume
+
+The user judged the echo at 100 % speaker volume fixed, with the voice still clear (issue #20 closed).
+
+Asked next (issue #85): two toggles, off by default, to mute the microphone and the sound when the headset is taken
+off.

@@ -484,6 +484,20 @@ the panels off; anonymous memory plus swap of every Chromium process from smaps,
   of tests with many Steam restarts. `q1-dumps-trim.timer` (device/holo-perf.sh) drops the asserts after 30 minutes
   and the crashes after a day, every 15 minutes: 57 MB to 6.4 MB at its first run, the crashes kept.
 
+## Worn 2026-12-15: Chromium during a stream
+
+The user opened Reddit in Chromium during a Steam Link VR stream. The stream held and the room view did not lag
+more. No freeze of the system.
+
+- **White page, three times**: each time Chromium restarted its GPU process ("Context was lost"). Two of the three
+  followed a hardware-decoded video frame that the layer could not import: NV12 480x600 and 640x360, where
+  `qnv_model` made no gralloc model buffer (sizes -1 and -1), then `vkAllocateMemory` gave
+  `VK_ERROR_INVALID_EXTERNAL_HANDLE`. The 720x720, 1280x720 and 1920x1080 frames of the same session were
+  imported. The third restart had no import error before it (issue #82).
+- **Two windows of one app**: Chromium's task manager opened in Chromium's overlay. It hid the browser window, with
+  no way back to it, and closing the overlay closed both. q1apps shows all of a client's windows on one canvas,
+  main windows full size (above) (issue #83).
+
 ## Notes moved from the to-do list (2026-11-08): Steam and desktop
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list now only

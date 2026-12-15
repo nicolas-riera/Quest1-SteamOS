@@ -771,6 +771,9 @@ Resumed on 2026-12-04 (section 13). Open:
 - Test Controller (SteamVR settings) with hands: opening the controller drop-down crashed vrcompositor (2026-12-01,
   "Fatal: VkResult UNKNOWN_ERROR", vulkanrenderer.cpp:3719, right after CHmdWindowVulkanWSI::CreateHMDWindow with
   eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does
-  with that second window.
+  with that second window. Worn 2026-12-15 (user): Test Controller with hands opens without a crash (issue #30
+  closed). With Touch controllers it shows no controller picture and every button's line goes to the top-left
+  corner (issue #87).
+- Worn 2026-12-15 (user): the fingers still follow badly; likely a lack of headroom, to measure (issue #84).
 - Optional (user): "multimodal" toggle (Quest 1's cameras cannot track both: docs/hand-tracking.md section 2), the
   Quest 2's hand tracking model; the vrlink hand path (controller inputs only today).

@@ -67,3 +67,9 @@ No UI yet. Lasting settings: edit `/etc/quest1/led.conf` (lost at image build un
   runs `sudo -n q1-led set k=v ...` as an argument list, no shell (tested by posting `{"effect":"x;rm"}`: refused).
   Checked on the headset: `sudo -n q1-led set override=0` as steamos works, `sudo -n id` asks for a password,
   `q1-led set bogus=1` is refused.
+
+## Worn 2026-12-15: the dot's colour
+
+With the LED white, the quick menu's "Power LED now" dot shows a light green (user). `led_display()` gives each
+channel its own gain (`LED_GAIN` = 1.0, 2.5, 1.0), fitted on the charging orange only. With the same drive on all
+three channels, green comes out strongest (issue #88).

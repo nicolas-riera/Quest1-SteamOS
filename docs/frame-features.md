@@ -68,8 +68,8 @@ is in the **Advanced view**, in three groups:
   `IN_GAMESCOPE`; otherwise to the original (XTest). Checked over CDP after a Steam restart: search field focused,
   keyboard opened by Steam's own `Keyboard.Show()`, a click on the keyboard page's `t` key typed `t`, Backspace
   erased it, the keyboard closed and opened again; with it closed the call still goes to XTest. Desktop mode and
-  apps' overlays never take that path (their overlay key is not a Steam popup's). To check worn: typing in the
-  search field and in a Steam text field (e.g. a Wi-Fi password).
+  apps' overlays never take that path (their overlay key is not a Steam popup's). Checked worn 2026-12-15 (user):
+  typing works in Steam's search field and in a Wi-Fi password.
 
 ## Performance overlay
 

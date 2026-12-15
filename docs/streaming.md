@@ -1750,6 +1750,17 @@ The gaps left are of three kinds:
 
 Open: the worn check in VRChat over Wi-Fi; the cause of the no-video gaps.
 
+Worn 2026-12-15, Wi-Fi only, with the paced build (user):
+- VRChat: the stream looked stable, no freeze, no lag (issue #7 closed). The one exception: while the Wi-Fi
+  settings page was open, its network scans made the stream lag.
+- No low frame rate at the start of a session (issue #52 closed).
+- SlashCo: a few short video freezes, the sound kept playing. The cause is unknown: the headset, the PC or the game
+  (issue #8).
+- Multi-link: with the cable in, vrlink used USB and Wi-Fi together and switched between them correctly.
+- The dashboard over a PC overlay made the room view flicker (docs/passthrough.md, issue #23).
+- SteamVR's keyboard for the PC game would not stay shown in VRChat. The user does not see this with other headsets
+  (issue #86).
+
 ### Picture quality (2026-11-16, read in driver_vrlink and the PC's settings)
 
 The PC alone sizes the stream: an atlas of four square views (each eye's wide view and inset), `streamFormatWidth`
