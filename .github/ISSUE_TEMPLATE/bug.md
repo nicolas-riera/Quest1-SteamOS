@@ -6,8 +6,10 @@ labels: bug
 ---
 
 <!--
-Issues are public: no serial numbers, Steam IDs, account, host or Wi-Fi names, camera images or connection IDs
-(AGENTS.md section 3). Write in English. Priority: P1 (blocks use), P2, P3, P4 (later).
+Issues are public: no serial numbers, Steam IDs, account, host or Wi-Fi names, MAC addresses, camera images, Steam
+Link VR connection IDs or core dumps (AGENTS.md section 3). Write in English. Priority: P1 (blocks use), P2, P3, P4
+(later). Area: Streaming, Passthrough, Tracking, Controllers, Hand tracking, Audio, Desktop, Chromium, Steam UI,
+Power, Stability, Installer...
 -->
 
 **Area:** ... · **Type:** Bug · **Priority:** P2
