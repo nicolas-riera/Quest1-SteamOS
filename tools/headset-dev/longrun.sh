@@ -8,15 +8,18 @@
 # /run/q1-force-worn (needs Monado built with tools/headset-dev/monado-force-worn.patch), and over its last part
 # vrcompositor's frame rate (the compat layer's "display:" lines), Monado's fresh frames, late commits and missed
 # vsyncs (its direct_tick lines), and the GPU's busy share. The OLED panels burn in: only short windows, brightness 2
-# (0 is the brightest), and the previous brightness and the flag put back on exit, whatever ends the run.
+# (0 is the brightest), and the previous brightness and the flag put back on exit, whatever ends the run. When the
+# flag already exists as a window starts (something else keeps the panels on, e.g. a run with a stream), the window
+# leaves it as it is. vrl is vrlink's process (Steam Link VR), "-" while no stream runs.
 # Ends after HOURS, or at 15 % battery. Nothing personal is logged (no window titles, no command lines).
 H=${1:-8} EVERY=${2:-15} WIN=${3:-90}
 D=/userdata/q1-longrun/$(date +%Y%m%d-%H%M); mkdir -p "$D"
 FLAG=/run/q1-force-worn BR=/tmp/quest1-brightness LAYERLOG=/tmp/quest1-compat-vrcompositor.log
 OLDBR=$(cat $BR 2>/dev/null)
 brightness() { runuser -u steamos -- sh -c "echo $1 > $BR" 2>/dev/null; }
+OWN=0 # 1 while a window holds the flag it created
 finish() {
-	rm -f $FLAG
+	[ "$OWN" = 1 ] && rm -f $FLAG
 	[ -n "$OLDBR" ] && brightness "$OLDBR"
 	echo "$(date '+%F %T') end ($1)" >> "$D/win.log"
 	exit 0
@@ -53,6 +56,7 @@ sample() {
 	proc trk "$(pid_of trackingservice)"; proc stm "$(pid_of steam)"
 	proc swb "$(pid_of steamwebhelper browser)"; proc swg "$(pid_of steamwebhelper gpu-process)"
 	proc vrw "$(pid_of vrwebhelper)"; proc xvf "$(pid_of Xvfb)"; proc pw "$(pid_of pipewire)"
+	proc vrl "$(pid_of vrlinkrunthread)"
 	echo
 }
 # "<seconds since boot> <GPU busy microseconds since boot>": the sum of gpu_clock_stats' levels, which reads the GPU's
@@ -65,14 +69,14 @@ gpubusy() {
 }
 window() {
 	brightness 2
-	touch $FLAG
+	[ -e $FLAG ] || { touch $FLAG; OWN=1; }
 	t0=$(date +%s)
 	settle=$((WIN / 4))
 	while [ $(( $(date +%s) - t0 )) -lt "$settle" ]; do brightness 2; sleep 2; done
 	ms=$(date +%s); off=$(stat -c %s $LAYERLOG 2>/dev/null || echo 0); g0=$(gpubusy)
 	while [ $(( $(date +%s) - t0 )) -lt "$WIN" ]; do brightness 2; sleep 2; done
 	g1=$(gpubusy)
-	rm -f $FLAG
+	[ "$OWN" = 1 ] && rm -f $FLAG; OWN=0
 	fps=$(tail -c +$((off + 1)) $LAYERLOG 2>/dev/null | grep -a '^display: [0-9.]* fps' | tail -n +2 |
 		awk '{s+=$2; n++; if (min==""||$2<min) min=$2} END{if (n) printf "%.1f (min %.1f, %d lines)", s/n, min, n; else print "none"}')
 	mon=$(journalctl -u monado --since "@$ms" --no-pager -o cat 2>/dev/null | grep 'warped (' |
