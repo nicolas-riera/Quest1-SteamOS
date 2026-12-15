@@ -12,11 +12,14 @@ from conftest import ROOT, find_compiler
 
 # (source relative to the repository root, language, extra compiler flags)
 NATIVE = [
-    ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11"]),
+    # at three optimisation levels, as CI ran it before: the model must hold under -ffast-math too
+    ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11", "-O0"]),
+    ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11", "-O2"]),
+    ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11", "-O3", "-ffast-math"]),
 ]
 
 
-@pytest.mark.parametrize("source,lang,flags", NATIVE, ids=[n[0] for n in NATIVE])
+@pytest.mark.parametrize("source,lang,flags", NATIVE, ids=["%s %s" % (n[0], " ".join(n[2])) for n in NATIVE])
 def test_native(source, lang, flags, tmp_path):
     path = os.path.join(ROOT, *source.split("/"))
     if not os.path.exists(path):
