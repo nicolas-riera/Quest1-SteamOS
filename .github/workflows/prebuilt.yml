@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev device-tree-compiler cpio \
-            gcc-aarch64-linux-gnu curl git python3 unzip xz-utils zstd
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip xz-utils zstd
 
       # Android's gcc 4.9 toolchains (work/tc), downloaded by build-boot.sh when missing
       - name: Cache the kernel toolchains

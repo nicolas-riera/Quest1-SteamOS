@@ -12,7 +12,7 @@
 # tools/mknative.sh holo, without the stock boot image (the header values are written here) and
 # with the kernel's built-in trusted keys left empty (that build used Meta's verity cert).
 # Runs on any x86_64 Debian/Ubuntu with
-#   bc bison flex libssl-dev device-tree-compiler cpio gcc-aarch64-linux-gnu curl git python3 unzip
+#   bc bison flex libssl-dev device-tree-compiler cpio gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip
 # usage: build-boot.sh kernel <workdir> <kernel-out dir>      (Image.gz-dtb + gen_init_cpio)
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
