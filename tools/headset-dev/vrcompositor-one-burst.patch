@@ -1,0 +1,718 @@
+vrcompositor-one-burst.patch: tried 2026-12-15, not shipped (docs/steam-gpu.md, "The browser process on ANGLE, shipped").
+The compat layer sends vrcompositor's frame to the GPU in one burst instead of three: the display swapchain's acquire
+batch is held back until the next submission, and the vblank fences (vkRegisterDisplayEventEXT) are signalled from the
+CPU (temporary import of an already signalled sync file) once the work submitted before them is done, instead of by an
+empty submission. Each burst preempts Steam's ring: 347 -> 252 preemptions a second, Steam's slices 2.1 -> 3.8 ms
+(median), vrcompositor 71.4-71.9 fps. No gain measured once Steam's browser process had left that ring (page 22.5-24.5
+fps without, 23.0-24.4 with, alternated pagebench runs). "acqnow" / "evsubmit" in /tmp/quest1-layer switch each part off.
+Apply on the repository root: git apply tools/headset-dev/vrcompositor-one-burst.patch
+
+diff --git a/src/vklayer-steamvr/quest1_compat.c b/src/vklayer-steamvr/quest1_compat.c
+index 532a679..47cd6c4 100644
+--- a/src/vklayer-steamvr/quest1_compat.c
++++ b/src/vklayer-steamvr/quest1_compat.c
+@@ -287,6 +287,23 @@ struct device
+ 	VkFence fence_pool[32];
+ 	uint32_t fence_pool_count;
+ 
++	// Display events signalled by the CPU once the work submitted before them is done (quest1_display_vblank.c):
++	// from the first event on, every job gets a fence of ours and the jobs are counted.
++	PFN_vkImportFenceFdKHR ImportFenceFdKHR; //!< NULL: VK_KHR_external_fence_fd not there, events by empty submits
++	bool track_jobs;                         //!< under queue_mutex
++	uint64_t sub_seq;                        //!< jobs handed to the driver (under queue_mutex)
++	uint64_t track_from;                     //!< the last job without a fence of ours (under queue_mutex)
++	_Atomic uint64_t done_seq;               //!< jobs the completer is done with
++
++	// display swapchain acquires held back until the next submission (quest1_compat_submit.c, acquire_defer)
++	struct
++	{
++		VkQueue queue;
++		VkCommandBuffer cb;
++		VkSemaphore sem;
++	} acq[4]; //!< under mutex
++	uint32_t nacq;
++
+ 	// timeline signals of submitted, not yet completed jobs, each with a binary semaphore the GPU
+ 	// also signals: a later wait on them from this process becomes a GPU wait (under mutex)
+ 	struct timeline_op *pending[256];
+diff --git a/src/vklayer-steamvr/quest1_compat_submit.c b/src/vklayer-steamvr/quest1_compat_submit.c
+index ae10197..acd6382 100644
+--- a/src/vklayer-steamvr/quest1_compat_submit.c
++++ b/src/vklayer-steamvr/quest1_compat_submit.c
+@@ -201,15 +201,22 @@ static void *worker_main(void *arg)
+ 		uint32_t n = j->nbatches < 64 ? j->nbatches : 64;
+ 		for (uint32_t b = 0; b < n; b++)
+ 			infos[b] = j->batches[b].info;
+-		bool fenced = j->has_signals || owns_bins;
++		// with display events signalled from the CPU, every job has a fence of ours: the completer then knows
++		// when the work submitted before an event is done (quest1_display_vblank.c)
++		bool fenced = j->has_signals || owns_bins || __atomic_load_n(&d->track_jobs, __ATOMIC_RELAXED);
+ 		if (fenced)
+ 			j->fence = fence_take(d);
++		if (j->fence == VK_NULL_HANDLE)
++			fenced = false;
+ 
+ 		pthread_mutex_lock(&d->queue_mutex);
+ 		VkResult r = d->QueueSubmit(j->queue, n, infos, fenced ? j->fence : j->app_fence);
+ 		j->fence_lost = r != VK_SUCCESS;
+ 		if (r == VK_SUCCESS && fenced && j->app_fence != VK_NULL_HANDLE)
+ 			r = d->QueueSubmit(j->queue, 0, NULL, j->app_fence);
++		uint64_t seq = ++d->sub_seq;
++		if (!fenced && d->track_jobs)
++			d->track_from = seq; // a job the completer does not wait for: events wait for a later one
+ 		pthread_mutex_unlock(&d->queue_mutex);
+ 		if (r != VK_SUCCESS)
+ 			LOG("vkQueueSubmit failed: %d\n", r);
+@@ -242,6 +249,8 @@ static void *worker_main(void *arg)
+ 	return NULL;
+ }
+ 
++static void qd_events_done(struct device *d); // quest1_display_vblank.c
++
+ static void *completer_main(void *arg)
+ {
+ 	struct device *d = arg;
+@@ -302,6 +311,8 @@ static void *completer_main(void *arg)
+ 		pthread_mutex_unlock(&d->mutex);
+ 		job_free(j);
+ 
++		atomic_fetch_add(&d->done_seq, 1);
++		qd_events_done(d); // display events waiting for this job (quest1_display_vblank.c)
+ 		pthread_mutex_lock(&d->mutex);
+ 		d->inflight--;
+ 		pthread_cond_broadcast(&d->cond);
+@@ -315,6 +326,97 @@ static void ft(const char *what, int64_t arg); // quest1_display.c (frame trace)
+ static void qsp_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_rpmerge.c (the stream's pose)
+ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_compose.c
+ 
++// --- acquires held back -------------------------------------------------------------------------------
++// A display swapchain's acquire (quest1_display_present.c) is a small GPU batch: the image's transition back to the
++// application, which also signals the acquire semaphore. vrcompositor acquires as soon as its previous frame is done
++// and submits the next one 1.5-3 ms later, so the acquire was a burst of its own on vrcompositor's ring, and every
++// burst preempts Steam's ring (quest1_compat_device.c): kgsl traces of 2026-12-15 showed Steam's share of the GPU cut
++// into two slices a frame and work redone after each preemption (a batch of Steam's GPU process could take seconds;
++// once 30 s, which kgsl takes for a hang: it reset the GPU and Monado lost its device). An acquire without a fence
++// (vrcompositor's, frame trace) is now held back and handed to the driver just before the device's next submission,
++// in the same burst; the semaphore is signalled in queue order before anything that can wait on it. Anything that
++// waits for the queue (QueueWaitIdle, DeviceWaitIdle) or another acquire sends the held ones first.
++
++//! Under d->mutex: job for a held acquire, appended to the worker's list.
++static void acquire_enqueue_locked(struct device *d, VkQueue q, VkCommandBuffer cb, VkSemaphore sem)
++{
++	VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
++	si.commandBufferCount = 1;
++	si.pCommandBuffers = &cb;
++	si.signalSemaphoreCount = sem != VK_NULL_HANDLE;
++	si.pSignalSemaphores = &sem;
++	struct submit_job *j = job_build(q, 1, &si, VK_NULL_HANDLE);
++	if (d->tail)
++		d->tail->next = j;
++	else
++		d->head = j;
++	d->tail = j;
++	d->inflight++;
++}
++
++//! Under d->mutex: every held acquire to the worker, in order.
++static void acquire_flush_locked(struct device *d)
++{
++	for (uint32_t i = 0; i < d->nacq; i++)
++		acquire_enqueue_locked(d, d->acq[i].queue, d->acq[i].cb, d->acq[i].sem);
++	if (d->nacq)
++		pthread_cond_broadcast(&d->cond);
++	d->nacq = 0;
++}
++
++//! "acqnow" in /tmp/quest1-layer (read once a second): acquires submitted at once again (the A/B).
++static bool acquire_now(void)
++{
++	static _Atomic uint64_t checked;
++	static _Atomic bool now;
++	uint64_t t = now_ns();
++	if (t - checked > 1000000000ull) {
++		checked = t;
++		char b[64] = {0};
++		FILE *f = fopen("/tmp/quest1-layer", "r");
++		if (f) {
++			b[fread(b, 1, sizeof(b) - 1, f)] = 0;
++			fclose(f);
++		}
++		bool v = strstr(b, "acqnow") != NULL;
++		if (v != now)
++			LOG("display: acquires %s\n", v ? "submitted at once (acqnow)" : "held until the next submission");
++		now = v;
++	}
++	return now;
++}
++
++//! A display swapchain's acquire batch: held until the device's next submission. false: submit it now.
++static bool acquire_defer(struct device *d, VkQueue q, VkCommandBuffer cb, VkSemaphore sem, VkFence fence)
++{
++	if (fence != VK_NULL_HANDLE || acquire_now())
++		return false;
++	pthread_mutex_lock(&d->mutex);
++	if (d->nacq == 4)
++		acquire_flush_locked(d);
++	d->acq[d->nacq].queue = q;
++	d->acq[d->nacq].cb = cb;
++	d->acq[d->nacq++].sem = sem;
++	pthread_mutex_unlock(&d->mutex);
++	return true;
++}
++
++//! A display swapchain goes: its held acquires are dropped (their command buffers go with it).
++static void acquire_forget(struct device *d, const VkCommandBuffer *cbs, uint32_t n)
++{
++	pthread_mutex_lock(&d->mutex);
++	for (uint32_t i = 0; i < d->nacq;) {
++		bool ours = false;
++		for (uint32_t k = 0; k < n && !ours; k++)
++			ours = d->acq[i].cb == cbs[k];
++		if (ours)
++			d->acq[i] = d->acq[--d->nacq];
++		else
++			i++;
++	}
++	pthread_mutex_unlock(&d->mutex);
++}
++
+ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
+ {
+ 	struct device *d = device_of(queue);
+@@ -324,6 +426,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+ 	qmc_submit(n, submits); // (after the pose's snapshots are settled)
+ 	struct submit_job *j = job_build(queue, n, submits, fence);
+ 	pthread_mutex_lock(&d->mutex);
++	acquire_flush_locked(d); // held acquires first, in the same burst
+ 	if (d->tail)
+ 		d->tail->next = j;
+ 	else
+@@ -339,6 +442,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
+ static void drain(struct device *d)
+ {
+ 	pthread_mutex_lock(&d->mutex);
++	acquire_flush_locked(d);
+ 	while (d->inflight > 0)
+ 		pthread_cond_wait(&d->cond, &d->mutex);
+ 	pthread_mutex_unlock(&d->mutex);
+diff --git a/src/vklayer-steamvr/quest1_compat_sync.c b/src/vklayer-steamvr/quest1_compat_sync.c
+index dee760d..3fe6306 100644
+--- a/src/vklayer-steamvr/quest1_compat_sync.c
++++ b/src/vklayer-steamvr/quest1_compat_sync.c
+@@ -52,6 +52,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n,
+ 		ft("waited", r);
+ 		return r;
+ 	}
++	VkResult rd;
++	if (qd_event_wait_deferred(d, n, fences, all, timeout, &rd)) { // display events (quest1_display_vblank.c)
++		ft("waited", rd);
++		return rd;
++	}
+ 	if (timeout <= step) {
+ 		VkResult r0;
+ 		if (n != 1 || !qd_event_wait_pending(d, fences[0], &r0))
+diff --git a/src/vklayer-steamvr/quest1_display_present.c b/src/vklayer-steamvr/quest1_display_present.c
+index d0d295a..d7a3bc2 100644
+--- a/src/vklayer-steamvr/quest1_display_present.c
++++ b/src/vklayer-steamvr/quest1_display_present.c
+@@ -64,7 +64,9 @@ static VkResult qd_acquire(struct qd_swapchain *sc, uint64_t timeout, VkSemaphor
+ 	si.pCommandBuffers = &sc->to_app[found];
+ 	si.signalSemaphoreCount = semaphore != VK_NULL_HANDLE;
+ 	si.pSignalSemaphores = &semaphore;
+-	VkResult r = QueueSubmit(sc->queue, 1, &si, fence);
++	VkResult r = VK_SUCCESS;
++	if (!acquire_defer(sc->d, sc->queue, sc->to_app[found], semaphore, fence)) // in the next burst (quest1_compat_submit.c)
++		r = QueueSubmit(sc->queue, 1, &si, fence);
+ 	*index = (uint32_t)found;
+ 	return r;
+ }
+diff --git a/src/vklayer-steamvr/quest1_display_swapchains.c b/src/vklayer-steamvr/quest1_display_swapchains.c
+index bb272ed..120fef8 100644
+--- a/src/vklayer-steamvr/quest1_display_swapchains.c
++++ b/src/vklayer-steamvr/quest1_display_swapchains.c
+@@ -541,6 +541,7 @@ static VKAPI_ATTR void VKAPI_CALL qd_DestroySwapchainKHR(VkDevice device, VkSwap
+ 		if (qd_swapchains[i] == sc)
+ 			qd_swapchains[i] = NULL;
+ 	pthread_mutex_unlock(&g_lock);
++	acquire_forget(sc->d, sc->to_app, sc->count); // held acquires (quest1_compat_submit.c)
+ 	sc->d->QueueWaitIdle(sc->queue);
+ 	qd_destroy(sc);
+ }
+diff --git a/src/vklayer-steamvr/quest1_display_vblank.c b/src/vklayer-steamvr/quest1_display_vblank.c
+index 663c14a..572a728 100644
+--- a/src/vklayer-steamvr/quest1_display_vblank.c
++++ b/src/vklayer-steamvr/quest1_display_vblank.c
+@@ -11,6 +11,17 @@
+ // fences from the CPU at the tick (the layer answering vkWaitForFences/vkGetFenceStatus on them) cut the
+ // present-to-rendered time from ~17 to ~14 ms but cost 1-1.5 fps (69.6 against 71.0, alternated A/B): vrcompositor's
+ // running start then leaves its render thread less slack before the next vblank.
++//
++// 2026-12-15: the empty submission is gone when the driver has VK_KHR_external_fence_fd. It was a GPU batch of its
++// own, ~3.5 ms after vrcompositor's frame, and every batch of vrcompositor preempts Steam's ring (the ring below,
++// quest1_compat_device.c): kgsl traces showed Steam's slices of GPU time cut in two each frame, and work redone
++// after each preemption (Steam's GPU process: 9 batches a second for 30 % of the GPU, against 27 for 23 % with no
++// preemption by vrcompositor; a batch could take seconds, and once 30 s, which kgsl takes for a hang: it reset the
++// GPU and Monado lost its device). Now the tick notes how many jobs the layer has handed to the driver; when the
++// completer has seen them all done, the fence is signalled by importing an already signalled sync file (fd -1), at
++// once or from the completer. Same moment as before (the tick, or the end of the work submitted before it), no GPU
++// batch. The blob answers VK_TIMEOUT at once for a fence nothing was submitted with, so a wait on such a fence is
++// answered here (qd_event_wait_deferred). test_fenceimport.c checks the import on this blob.
+ 
+ //
+ // The fences come from a small pool (2026-11-12, descriptor leak). vrcompositor's vblank thread registers two display
+@@ -56,8 +67,141 @@ static struct
+ {
+ 	uint64_t since;
+ 	unsigned registered, pooled, abandoned, destroyed, aged;
++	unsigned by_cpu, deferred, by_submit;
+ } qd_evstat; //!< under qd_event_mutex
+ 
++// Display events signalled from the CPU once the jobs handed to the driver before their tick are done.
++struct qd_deferred
++{
++	struct device *d;
++	VkFence fence;
++	uint64_t target; //!< the device's sub_seq at the tick: signalled once done_seq reaches it
++};
++#define QD_DEFER_MAX 32
++static struct qd_deferred qd_defer[QD_DEFER_MAX]; //!< under qd_event_mutex
++static uint32_t qd_defer_count;
++static _Atomic bool qd_defer_used;
++static pthread_cond_t qd_defer_cond = PTHREAD_COND_INITIALIZER; //!< a deferred event was signalled or dropped
++
++//! An event's fence signalled now, without the GPU: a temporary import of an already signalled sync file.
++static VkResult qd_signal_cpu(struct device *d, VkFence f)
++{
++	VkImportFenceFdInfoKHR ii = {VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR};
++	ii.fence = f;
++	ii.flags = VK_FENCE_IMPORT_TEMPORARY_BIT;
++	ii.handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
++	ii.fd = -1;
++	return d->ImportFenceFdKHR(d->handle, &ii);
++}
++
++//! Remove deferred event i. Under qd_event_mutex.
++static void qd_defer_drop(uint32_t i)
++{
++	qd_defer[i] = qd_defer[--qd_defer_count];
++	pthread_cond_broadcast(&qd_defer_cond);
++}
++
++//! The completer has finished a job of d: signal the events whose work is done.
++static void qd_events_done(struct device *d)
++{
++	if (!atomic_load(&qd_defer_used))
++		return;
++	pthread_mutex_lock(&qd_event_mutex);
++	uint64_t done = atomic_load(&d->done_seq);
++	for (uint32_t i = 0; i < qd_defer_count;) {
++		if (qd_defer[i].d == d && qd_defer[i].target <= done) {
++			if (qd_signal_cpu(d, qd_defer[i].fence) != VK_SUCCESS)
++				LOG("display: a vblank fence could not be signalled from the CPU\n");
++			qd_defer_drop(i);
++		} else {
++			i++;
++		}
++	}
++	pthread_mutex_unlock(&qd_event_mutex);
++}
++
++//! A fence destroyed or a device gone: its deferred events are dropped. Under qd_event_mutex.
++static void qd_defer_forget(struct device *d, VkFence fence)
++{
++	for (uint32_t i = 0; i < qd_defer_count;)
++		if (qd_defer[i].d == d && (fence == VK_NULL_HANDLE || qd_defer[i].fence == fence))
++			qd_defer_drop(i);
++		else
++			i++;
++}
++
++//! vkWaitForFences on fences that include a deferred event. The blob would answer VK_TIMEOUT at once (nothing was
++//! submitted with them): wait here until the completer has signalled them, then let the caller wait as usual for the
++//! rest. With all == false, the other fences are polled every millisecond. false: no deferred event among them.
++static bool qd_event_wait_deferred(struct device *d, uint32_t n, const VkFence *fences, VkBool32 all, uint64_t timeout,
++                                   VkResult *r)
++{
++	if (!atomic_load(&qd_defer_used))
++		return false;
++	uint64_t deadline = timeout >= UINT64_MAX - now_ns() ? UINT64_MAX : now_ns() + timeout;
++	bool waited = false;
++	pthread_mutex_lock(&qd_event_mutex);
++	for (;;) {
++		uint32_t deferred = 0;
++		bool other_done = false;
++		for (uint32_t k = 0; k < n; k++) {
++			bool def = false;
++			for (uint32_t i = 0; i < qd_defer_count && !def; i++)
++				def = qd_defer[i].d == d && qd_defer[i].fence == fences[k];
++			deferred += def;
++			if (!def && !all && !other_done)
++				other_done = d->GetFenceStatus(d->handle, fences[k]) == VK_SUCCESS;
++		}
++		if (!deferred || other_done) {
++			pthread_mutex_unlock(&qd_event_mutex);
++			if (!waited)
++				return false;
++			*r = other_done ? VK_SUCCESS : d->WaitForFences(d->handle, n, fences, all, 0);
++			if (*r == VK_TIMEOUT && all)
++				return false; // the others are still running: the caller waits for them as usual
++			return true;
++		}
++		uint64_t t = now_ns();
++		if (t >= deadline) {
++			pthread_mutex_unlock(&qd_event_mutex);
++			*r = VK_TIMEOUT;
++			return true;
++		}
++		waited = true;
++		uint64_t until = all ? deadline : (deadline - t > 1000000ull ? t + 1000000ull : deadline);
++		if (until == UINT64_MAX || until - t > 1000000000ull)
++			until = t + 1000000000ull;
++		struct timespec ts;
++		clock_gettime(CLOCK_REALTIME, &ts);
++		uint64_t abs = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + (until - t);
++		ts.tv_sec = (time_t)(abs / 1000000000ull);
++		ts.tv_nsec = (long)(abs % 1000000000ull);
++		pthread_cond_timedwait(&qd_defer_cond, &qd_event_mutex, &ts);
++	}
++}
++
++//! "evsubmit" in /tmp/quest1-layer (read once a second): display events by empty submissions again (the A/B).
++static bool qd_events_by_submit(void)
++{
++	static _Atomic uint64_t checked;
++	static _Atomic bool on;
++	uint64_t t = now_ns();
++	if (t - checked > 1000000000ull) {
++		checked = t;
++		char b[64] = {0};
++		FILE *f = fopen("/tmp/quest1-layer", "r");
++		if (f) {
++			b[fread(b, 1, sizeof(b) - 1, f)] = 0;
++			fclose(f);
++		}
++		bool v = strstr(b, "evsubmit") != NULL;
++		if (v != on)
++			LOG("display: vblank fences signalled %s\n", v ? "by empty submissions (evsubmit)" : "from the CPU");
++		on = v;
++	}
++	return on;
++}
++
+ static bool qd_evpool_on(void)
+ {
+ 	static _Atomic uint64_t checked;
+@@ -149,11 +293,14 @@ static void qd_evpool_count(bool pooled)
+ 	for (int i = 0; i < QD_EV_POOL; i++)
+ 		held += qd_evpool[i].fence != VK_NULL_HANDLE && qd_evpool[i].held;
+ 	LOG("display: event fences in %.0f s: %u registered, %u from the pool (%u slots, %u held now), %u abandoned "
+-		"after a wait that timed out, %u destroyed by the application, %u taken back after %d s\n",
++		"after a wait that timed out, %u destroyed by the application, %u taken back after %d s; signalled from "
++		"the CPU %u at the tick, %u after the work before it, %u by an empty submission\n",
+ 		(t - qd_evstat.since) / 1e9, qd_evstat.registered, qd_evstat.pooled, (unsigned)atomic_load(&qd_evpool_slots),
+-		held, qd_evstat.abandoned, qd_evstat.destroyed, qd_evstat.aged, (int)(QD_EV_AGE_NS / 1000000000ull));
++		held, qd_evstat.abandoned, qd_evstat.destroyed, qd_evstat.aged, (int)(QD_EV_AGE_NS / 1000000000ull),
++		qd_evstat.by_cpu, qd_evstat.deferred, qd_evstat.by_submit);
+ 	qd_evstat.since = t;
+ 	qd_evstat.registered = qd_evstat.pooled = qd_evstat.abandoned = qd_evstat.destroyed = qd_evstat.aged = 0;
++	qd_evstat.by_cpu = qd_evstat.deferred = qd_evstat.by_submit = 0;
+ }
+ 
+ //! vkWaitForFences with a timeout of up to 100 ms on one fence. For a pool fence the tick has not submitted yet the
+@@ -193,9 +340,15 @@ static VKAPI_ATTR void VKAPI_CALL qd_DestroyFence(VkDevice device, VkFence fence
+ {
+ 	struct device *d = device_of(device);
+ 	ft("destroyfence", (int64_t)(uint64_t)fence);
++	if (fence != VK_NULL_HANDLE && !atomic_load(&qd_evpool_slots) && atomic_load(&qd_defer_used)) {
++		pthread_mutex_lock(&qd_event_mutex);
++		qd_defer_forget(d, fence);
++		pthread_mutex_unlock(&qd_event_mutex);
++	}
+ 	if (fence != VK_NULL_HANDLE && atomic_load(&qd_evpool_slots)) {
+ 		bool ours = false;
+ 		pthread_mutex_lock(&qd_event_mutex);
++		qd_defer_forget(d, fence);
+ 		for (int i = 0; i < QD_EV_POOL && !ours; i++) {
+ 			struct qd_evslot *s = &qd_evpool[i];
+ 			if (s->fence == fence && s->d == d) {
+@@ -222,6 +375,7 @@ static void qd_events_device_gone(struct device *d)
+ 		if (qd_events[i].d != d)
+ 			qd_events[k++] = qd_events[i];
+ 	qd_event_count = k;
++	qd_defer_forget(d, VK_NULL_HANDLE);
+ 	for (int i = 0; i < QD_EV_POOL; i++) {
+ 		struct qd_evslot *s = &qd_evpool[i];
+ 		if (s->fence == VK_NULL_HANDLE || s->d != d)
+@@ -345,11 +499,39 @@ static void *qd_vblank_thread(void *arg)
+ 		ft("tick", qd_event_count);
+ 		if (qd_event_count)
+ 			atomic_store(&qd_frame_tick, (uint64_t)next);
++		bool by_submit = qd_event_count && qd_events_by_submit();
+ 		for (uint32_t i = 0; i < qd_event_count; i++) {
+ 			struct qd_event *e = &qd_events[i];
+-			pthread_mutex_lock(&e->d->queue_mutex);
+-			VkResult sr = e->d->QueueSubmit(e->queue, 0, NULL, e->fence);
+-			pthread_mutex_unlock(&e->d->queue_mutex);
++			struct device *ed = e->d;
++			VkResult sr = VK_SUCCESS;
++			bool cpu = false;
++			pthread_mutex_lock(&ed->queue_mutex);
++			if (ed->ImportFenceFdKHR && !by_submit) {
++				if (!ed->track_jobs) {
++					// from now on every job gets a fence of ours; events wait for the first of them to be done
++					__atomic_store_n(&ed->track_jobs, true, __ATOMIC_RELAXED);
++					ed->track_from = ed->sub_seq;
++					LOG("display: vblank fences signalled from the CPU once the work before them is done (no GPU "
++					    "submission)\n");
++				} else if (atomic_load(&ed->done_seq) > ed->track_from) {
++					uint64_t target = ed->sub_seq;
++					if (atomic_load(&ed->done_seq) >= target) {
++						sr = qd_signal_cpu(ed, e->fence);
++						cpu = sr == VK_SUCCESS;
++						qd_evstat.by_cpu += cpu;
++					} else if (qd_defer_count < QD_DEFER_MAX) {
++						qd_defer[qd_defer_count++] = (struct qd_deferred){ed, e->fence, target};
++						atomic_store(&qd_defer_used, true);
++						cpu = true;
++						qd_evstat.deferred++;
++					}
++				}
++			}
++			if (!cpu) {
++				sr = ed->QueueSubmit(e->queue, 0, NULL, e->fence);
++				qd_evstat.by_submit++;
++			}
++			pthread_mutex_unlock(&ed->queue_mutex);
+ 			if (e->slot) {
+ 				e->slot->pending = false;
+ 				e->slot->submitted = sr == VK_SUCCESS;
+diff --git a/src/vklayer-steamvr/quest1_compat_device.c b/src/vklayer-steamvr/quest1_compat_device.c
+index db43d10..569ba43 100644
+--- a/src/vklayer-steamvr/quest1_compat_device.c
++++ b/src/vklayer-steamvr/quest1_compat_device.c
+@@ -42,13 +42,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
+ 	PFN_vkCreateDevice next_create = (PFN_vkCreateDevice)gipa(in->handle, "vkCreateDevice");
+ 
+ 	// remove the advertised-only extensions and their feature structures
+-	const char **exts = calloc(ci->enabledExtensionCount + 4, sizeof(char *));
++	const char **exts = calloc(ci->enabledExtensionCount + 5, sizeof(char *));
+ 	uint32_t ne = 0;
+-	bool have_ahb = false, have_foreign = false;
++	bool have_ahb = false, have_foreign = false, have_fence_fd = false;
+ 	for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) {
+ 		const char *e = ci->ppEnabledExtensionNames[i];
+ 		have_ahb |= strcmp(e, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) == 0;
+ 		have_foreign |= strcmp(e, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == 0;
++		have_fence_fd |= strcmp(e, VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME) == 0;
+ 		if (is_fake(e))
+ 			LOG("emulating %s\n", e);
+ 		else
+@@ -59,6 +60,21 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
+ 		exts[ne++] = VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME;
+ 	if (!have_foreign)
+ 		exts[ne++] = VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
++	// display events signalled from the CPU (quest1_display_vblank.c): a fence import of an already signalled sync file
++	if (!have_fence_fd) {
++		PFN_vkEnumerateDeviceExtensionProperties enum_exts =
++		    (PFN_vkEnumerateDeviceExtensionProperties)gipa(in->handle, "vkEnumerateDeviceExtensionProperties");
++		uint32_t n = 0;
++		VkExtensionProperties *props = NULL;
++		if (enum_exts && enum_exts(pd, NULL, &n, NULL) == VK_SUCCESS && (props = calloc(n, sizeof(*props))) &&
++		    enum_exts(pd, NULL, &n, props) >= 0)
++			for (uint32_t i = 0; i < n && !have_fence_fd; i++)
++				if (!strcmp(props[i].extensionName, VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME)) {
++					exts[ne++] = VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME;
++					have_fence_fd = true;
++				}
++		free(props);
++	}
+ 	VkDeviceCreateInfo copy = *ci;
+ 	copy.enabledExtensionCount = ne;
+ 	copy.ppEnabledExtensionNames = exts;
+@@ -211,6 +227,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
+ 	GET(FreeCommandBuffers);
+ 	GET(DestroyCommandPool);
+ 	GET(BeginCommandBuffer);
++	if (have_fence_fd)
++		GET(ImportFenceFdKHR);
+ #undef GET
+ 	((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties"))(pd, &d->memprops);
+ 	pthread_mutex_init(&d->mutex, NULL);
+diff --git a/src/vklayer-steamvr/test_fenceimport.c b/src/vklayer-steamvr/test_fenceimport.c
+new file mode 100644
+index 0000000..bc2d884
+--- /dev/null
++++ b/src/vklayer-steamvr/test_fenceimport.c
+@@ -0,0 +1,172 @@
++// test_fenceimport: can a fence be signalled without the GPU on the Quest 1's Adreno driver, by a temporary import
++// of an already signalled sync file (fd -1, VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT)? And does vkResetFences then
++// make it unsignalled again, are descriptors left behind? Written 15 Dec 2026 for the compat layer's display events
++// (quest1_display_vblank.c). Result that day: 1000 import/reset cycles right, no descriptor left.
++// The "wake" case: the blob answers VK_TIMEOUT at once for a fence nothing was submitted with, so the waiter there
++// spins on vkWaitForFences rather than sleeping; the layer answers such waits itself (qd_event_wait_deferred).
++// Build on the headset: gcc -std=gnu11 -O1 -Wall -o test_fenceimport test_fenceimport.c -ldl -lpthread
++// Run as steamos: LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hybris/lib LD_PRELOAD=/opt/hybris/lib/libbionictls.so
++//                 QUEST1_VKSHIM_LAYER=none ./test_fenceimport
++#define _GNU_SOURCE
++#define VK_NO_PROTOTYPES
++#include <vulkan/vulkan.h>
++
++#include <dirent.h>
++#include <dlfcn.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#define CHECK(x)                                                                                                       \
++	do {                                                                                                           \
++		VkResult r_ = (x);                                                                                     \
++		if (r_ != VK_SUCCESS) {                                                                                \
++			printf("FAIL line %d: %s = %d\n", __LINE__, #x, r_);                                           \
++			exit(1);                                                                                       \
++		}                                                                                                      \
++	} while (0)
++
++static PFN_vkGetInstanceProcAddr gipa;
++static PFN_vkCreateFence CreateFence;
++static PFN_vkResetFences ResetFences;
++static PFN_vkWaitForFences WaitForFences;
++static PFN_vkGetFenceStatus GetFenceStatus;
++static PFN_vkImportFenceFdKHR ImportFenceFd;
++static VkDevice dev;
++static VkFence F;
++
++static double now_ms(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
++}
++
++static int nfds(void)
++{
++	DIR *d = opendir("/proc/self/fd");
++	int n = 0;
++	while (d && readdir(d))
++		n++;
++	if (d)
++		closedir(d);
++	return n;
++}
++
++static VkResult signal_cpu(VkFence f)
++{
++	VkImportFenceFdInfoKHR ii = {VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR};
++	ii.fence = f;
++	ii.flags = VK_FENCE_IMPORT_TEMPORARY_BIT;
++	ii.handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
++	ii.fd = -1;
++	return ImportFenceFd(dev, &ii);
++}
++
++static double woke_at;
++static void *waiter(void *arg)
++{
++	VkResult r;
++	while ((r = WaitForFences(dev, 1, &F, VK_TRUE, 100000000ull)) == VK_TIMEOUT)
++		;
++	woke_at = now_ms();
++	return (void *)(long)r;
++}
++
++int main(void)
++{
++	void *lib = dlopen("libvulkan.so.1", RTLD_NOW);
++	if (!lib) {
++		printf("FAIL dlopen: %s\n", dlerror());
++		return 1;
++	}
++	gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
++	PFN_vkCreateInstance CreateInstance = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
++	VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
++	app.apiVersion = VK_API_VERSION_1_1;
++	VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
++	ici.pApplicationInfo = &app;
++	VkInstance inst;
++	CHECK(CreateInstance(&ici, NULL, &inst));
++	PFN_vkEnumeratePhysicalDevices EnumPD = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
++	PFN_vkCreateDevice CreateDevice = (PFN_vkCreateDevice)gipa(inst, "vkCreateDevice");
++	PFN_vkGetDeviceProcAddr gdpa = (PFN_vkGetDeviceProcAddr)gipa(inst, "vkGetDeviceProcAddr");
++	PFN_vkGetPhysicalDeviceExternalFenceProperties extprops =
++	    (PFN_vkGetPhysicalDeviceExternalFenceProperties)gipa(inst, "vkGetPhysicalDeviceExternalFenceProperties");
++	uint32_t one = 1;
++	VkPhysicalDevice pd;
++	EnumPD(inst, &one, &pd);
++	if (extprops) {
++		VkPhysicalDeviceExternalFenceInfo fi = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FENCE_INFO};
++		fi.handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
++		VkExternalFenceProperties ep = {VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES};
++		extprops(pd, &fi, &ep);
++		printf("SYNC_FD fence: compatible 0x%x exportable-from 0x%x features 0x%x (1 export, 2 import)\n",
++		       ep.compatibleHandleTypes, ep.exportFromImportedHandleTypes, ep.externalFenceFeatures);
++	}
++	const char *exts[] = {"VK_KHR_external_fence", "VK_KHR_external_fence_fd"};
++	float prio = 1;
++	VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
++	q.queueCount = 1;
++	q.pQueuePriorities = &prio;
++	VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
++	dci.queueCreateInfoCount = 1;
++	dci.pQueueCreateInfos = &q;
++	dci.enabledExtensionCount = 2;
++	dci.ppEnabledExtensionNames = exts;
++	CHECK(CreateDevice(pd, &dci, NULL, &dev));
++	CreateFence = (PFN_vkCreateFence)gdpa(dev, "vkCreateFence");
++	ResetFences = (PFN_vkResetFences)gdpa(dev, "vkResetFences");
++	WaitForFences = (PFN_vkWaitForFences)gdpa(dev, "vkWaitForFences");
++	GetFenceStatus = (PFN_vkGetFenceStatus)gdpa(dev, "vkGetFenceStatus");
++	ImportFenceFd = (PFN_vkImportFenceFdKHR)gdpa(dev, "vkImportFenceFdKHR");
++	if (!ImportFenceFd) {
++		printf("FAIL no vkImportFenceFdKHR\n");
++		return 1;
++	}
++	VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
++	CHECK(CreateFence(dev, &fci, NULL, &F));
++
++	// 1. status after import, after reset, a thousand times; descriptors
++	int fd0 = nfds(), bad = 0;
++	double t0 = now_ms();
++	for (int i = 0; i < 1000; i++) {
++		if (GetFenceStatus(dev, F) != VK_NOT_READY)
++			bad++;
++		CHECK(signal_cpu(F));
++		if (GetFenceStatus(dev, F) != VK_SUCCESS)
++			bad++;
++		if (WaitForFences(dev, 1, &F, VK_TRUE, 0) != VK_SUCCESS)
++			bad++;
++		CHECK(ResetFences(dev, 1, &F));
++	}
++	printf("CASE cycle: 1000 import/reset, %d wrong states, %.1f us each, fds %+d\n", bad, now_ms() - t0, nfds() - fd0);
++
++	// 2. a thread blocked in vkWaitForFences, the fence signalled 30 ms later
++	double worst = 0, lats[40];
++	for (int i = 0; i < 40; i++) {
++		pthread_t t;
++		pthread_create(&t, NULL, waiter, NULL);
++		usleep(30000);
++		double s = now_ms();
++		CHECK(signal_cpu(F));
++		void *r;
++		pthread_join(t, &r);
++		double lat = woke_at - s;
++		lats[i] = lat;
++		if (lat > worst)
++			worst = lat;
++		if ((long)r != VK_SUCCESS)
++			printf("waiter returned %ld\n", (long)r);
++		CHECK(ResetFences(dev, 1, &F));
++	}
++	printf("CASE wake: 40 spinning waits, worst return %.2f ms after the import:", worst);
++	for (int i = 0; i < 40; i++)
++		printf(" %.2f", lats[i]);
++	printf("\n");
++	printf("DONE fds %+d\n", nfds() - fd0);
++	return 0;
++}

@@ -16,6 +16,15 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   context (Monado's warp) preempts the batch.
 - `gpuexcl.py [TRACE]`: from `gputrace.sh`'s trace, each context's own GPU time in ms per 72 Hz vsync (the time other
   contexts' batches preempt it taken out) and the GPU's busy share.
+- `ktab.sh LABEL [COMMAND...]` + `ktab.py TRACE`: a kgsl trace (batches submitted and retired, preemptions) while a
+  command runs, then on the PC, per context, batches a second, spans, GPU share and the time its ring was the active
+  one per batch, and per ring buffer the slices of GPU time it got. Rings: Monado 1, vrcompositor and Steam's browser
+  2, Steam's GPU process and vrwebhelper 3 (kgsl priority 4, 8, 12). docs/steam-gpu.md, 2026-12-15.
+- `kgslwatch.py`: logs the kgsl contexts made and gone and every pause of 2 s or more of a context with work queued
+  (/root/kgslwatch.log); at 10 s it saves the kgsl trace of the seconds before, with dmesg. kgsl resets the whole GPU
+  when a context detached waits 30 s for its ring, and Monado loses its device then.
+- `vrcompositor-one-burst.patch`: vrcompositor's frame sent to the GPU in one burst instead of three (tried
+  2026-12-15, no gain measured, the header says why).
 - `thr.py [SECONDS]`: CPU % per thread of every process over an interval (top 35, with the last CPU).
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
