@@ -49,7 +49,7 @@ static void *present_thread(void *arg)
 				continue; // with sc->m held, as the loop expects
 			}
 		}
-		if (!sc->coherent) {
+		if (!sc->coherent && im->bufmem) { // (an image that only ever went to q1apps has none)
 			VkMappedMemoryRange r = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, im->bufmem, 0, VK_WHOLE_SIZE};
 			d->InvalidateMappedMemoryRanges(d->device, 1, &r);
 		}
