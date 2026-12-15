@@ -102,18 +102,43 @@ def led_effects():
     return _effects
 
 
-LED_GAIN = (1.0, 2.5, 1.0)  # the PMI8998 LED's green is far more efficient than its red: relative light per drive step
+# What the real LED looks like, measured by eye (the user, 2026-12-15): each colour driven at Meta's level (the
+# brightest channel at 70 of 255) and named. The drive is relative to its brightest channel; the colour is the
+# user's words as RGB. No gain per channel fits these: equal red and green looks green-leaning yellow-green, so green
+# reads ~2-3x red, yet equal drive on all three still looks white (with a hint of blue). Green also counts for less
+# than that gain when it is a small share (70,10,0 is a plain orange). The green x2.5 gain used before made the white
+# dot light green (issue #88), hence a table.
+LED_SEEN = (
+    ((1, 0, 0), (255, 0, 0)),         # red
+    ((0, 1, 0), (0, 255, 0)),         # green
+    ((0, 0, 1), (0, 0, 255)),         # blue
+    ((1, 10 / 70, 0), (255, 80, 0)),  # orange
+    ((1, 18 / 70, 0), (255, 154, 0)), # a lighter, yellowish orange (the charging orange, 70,19,0, is next to it)
+    ((1, 0.5, 0), (212, 255, 0)),     # yellow-green
+    ((1, 1, 0), (156, 255, 0)),       # yellow-green, more green
+    ((0, 1, 1), (0, 200, 255)),       # light blue, almost cyan
+    ((1, 0, 1), (160, 0, 255)),       # violet
+    ((1, 1, 1), (238, 242, 255)),     # white, very slightly blue
+)
 
 
 def led_display(v):
-    """The colour one sees for the LED's drive levels (0-255 per channel, sysfs): per-channel gain for the efficiency of
-    each emitter, the brightest channel normalised to full, then gamma 1/2.2 for the screen. The charging orange, drive
-    (70, 19, 0), shows as a yellowish orange (255, 214, 0) as the real LED looks (worn check 2026-12-04)."""
-    lin = [x * g for x, g in zip(v, LED_GAIN)]
-    m = max(lin)
+    """The colour one sees for the LED's drive levels (0-255 per channel, sysfs), for the panel's dot: the drive
+    relative to its brightest channel, then the colours of LED_SEEN weighted by inverse distance (cubed) to their
+    drives, exact at each of them. The dot is always at full brightness: dimming changes no colour."""
+    m = max(v)
     if m <= 0:
         return "000000"
-    return "%02x%02x%02x" % tuple(int(round(255 * (x / m) ** (1 / 2.2))) for x in lin)
+    p = [x / m for x in v]
+    acc, wsum = [0.0, 0.0, 0.0], 0.0
+    for d, c in LED_SEEN:
+        dist = sum((a - b) ** 2 for a, b in zip(p, d)) ** 0.5
+        if dist < 1e-6:
+            return "%02x%02x%02x" % c
+        w = dist ** -3
+        wsum += w
+        acc = [s + w * k for s, k in zip(acc, c)]
+    return "%02x%02x%02x" % tuple(min(255, int(round(s / wsum))) for s in acc)
 
 
 def led_color():

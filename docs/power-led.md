@@ -70,6 +70,29 @@ No UI yet. Lasting settings: edit `/etc/quest1/led.conf` (lost at image build un
 
 ## Worn 2026-12-15: the dot's colour
 
-With the LED white, the quick menu's "Power LED now" dot shows a light green (user). `led_display()` gives each
+With the LED white, the quick menu's "Power LED now" dot showed a light green (user). `led_display()` gave each
 channel its own gain (`LED_GAIN` = 1.0, 2.5, 1.0), fitted on the charging orange only. With the same drive on all
-three channels, green comes out strongest (issue #88).
+three channels, green came out strongest (issue #88).
+
+Calibrated by eye the same day. `q1-led set override=1 effect=static brightness=0.2745` showed ten colours one at a
+time, at Meta's level (brightest channel 70 of 255), and the user named each:
+
+| Drive (R, G, B) | Seen as | Dot |
+| --- | --- | --- |
+| 70, 0, 0 / 0, 70, 0 / 0, 0, 70 | pure red / green / blue | ff0000 / 00ff00 / 0000ff |
+| 70, 10, 0 | orange | ff5000 |
+| 70, 18, 0 | a lighter, yellowish orange | ff9a00 |
+| 70, 35, 0 | yellow-green | d4ff00 |
+| 70, 70, 0 | yellow-green, more green | 9cff00 |
+| 0, 70, 70 | light blue, almost cyan | 00c8ff |
+| 70, 0, 70 | violet | a000ff |
+| 70, 70, 70 | white, very slightly blue | eef2ff |
+
+No gain per channel fits these. At equal drive, green reads 2-3 times red and blue a little more than both, yet the
+three together still look white. A small share of green also counts for less than that gain (70, 10, 0 is a plain
+orange). So `led_display()` now takes the drive relative to its brightest channel and interpolates the dot between
+these ten points: inverse distance cubed, exact at each point (`LED_SEEN` in `src/q1qam/q1qamd`). The charging
+orange (70, 19, 0) shows as ff9a00 (checked on the headset, read from sysfs) and white as eef2ff.
+
+Colours that mix all three channels (pink, warm white) were not measured and are only interpolated. The user's LED
+settings were put back as they were after the calibration.
