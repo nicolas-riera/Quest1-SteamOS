@@ -81,6 +81,14 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrlinkpaths.c`: prints vrlink's `/vrlink/steamvr/*` paths (chroma key client pid, PC scene app showing, room view)
   each time one changes, with the time of day; `chromapid.py` logs the shared word vrcompositor also checks. Both
   read-only, to find why the room view sometimes covers the stream (docs/streaming.md, "The PC's chroma key").
+- `roomview-watch.sh SECONDS OUT` (root, under its own `timeout`, e.g. `timeout 135 sh roomview-watch.sh 120
+  /userdata/rv.log`): one log, with the time of day, of every room view state source: vrlink's "Room view ..." lines,
+  the shim's submit flags and picture gaps, the driver's chaperone and camera lines, `vrlinkpaths` (built next to it)
+  and `chromapid.py`. Read-only, for #9 (the room view switching on and off at each head turn after a toggle during a
+  stream freeze): freeze the stream (`lagvr` "freeze MS", or `/tmp/q1-cutinject` with `vrlink-watch.patch`), toggle
+  the room view during the freeze and as the picture returns, turn the head for 60 s, then compare
+  `grep -c ' vrlink .*telling host' OUT` with the number of toggles. Only filtered lines are written: vrlink's log
+  holds a connection ID.
 - `dprobe.cpp`: prints every second whether the dashboard is shown and whether the desktop overlay is active in it
   (build on the headset against the OpenVR headers, run as steamos with LD_LIBRARY_PATH to libopenvr_api.so).
 
