@@ -706,3 +706,11 @@ Checked on the headset (taken off, flag present). The settings were set with Ste
 
 After a SteamVR restart, the merged schema has the two entries. Not checked worn: the settings page itself, and the
 1.5 s delay as it feels.
+
+Each setting alone, the same day (the values written to `steamvr.vrsettings`, which q1qamd reads, while SteamVR held
+both off; back to off at the end):
+- **Microphone only**: taken off, the three sources were muted and the output was not; put on, the three came back.
+  With `quest1-mic-clean` muted by hand first, it stayed muted.
+- **Sound only**: taken off, the output was muted and the sources were not; put on, it came back. With the output
+  muted by hand first, it stayed muted.
+- **Turned off while taken off**: what it had muted came back at once.
