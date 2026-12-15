@@ -72,7 +72,8 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
 3. **Build on the headset:** the app uploads the staged files (resumable: files already there with the same
    sha256 are skipped), starts the build and shows its progress (on the headset, whose panels stay off, the power
    LED blinks white and purple while the image builds, then stays green when it worked or red when it failed),
-   then downloads the sparse image
+   then downloads the sparse image (the LED's unit test, `python3 installer/test_agent_led.py`, runs on any OS with
+   fake sysfs files)
    ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
    creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
    image file and fills it:
