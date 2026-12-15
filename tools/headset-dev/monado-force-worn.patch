@@ -1,0 +1,34 @@
+monado-force-worn.patch: test only, never shipped. /run/q1-force-worn shows the panels as if the headset were worn (what
+QUEST1_IGNORE_PROX=1 does at Monado's start, and it removes /tmp/quest1-unworn the same way), without restarting Monado
+or SteamVR. For long unattended runs that measure the frame rate in short windows only (OLED panels burn in):
+tools/headset-dev/longrun.sh creates and removes the flag. Made 2026-12-15 for issue #16 (long sessions drift).
+Apply in a Monado tree with src/monado/quest1-monado.patch applied: patch -p1 < monado-force-worn.patch
+
+--- a/src/xrt/compositor/main/comp_window_mdp_panels.c
++++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
+@@ -559,8 +559,24 @@
+ 			close(flag);
+ 		}
+ 	}
++	// TEST ONLY (tools/headset-dev/monado-force-worn.patch): /run/q1-force-worn shows the panels as if worn, as
++	// QUEST1_IGNORE_PROX=1 does, without a restart, for short measuring windows in long unattended runs.
++	static bool forced;
++	bool force = access("/run/q1-force-worn", F_OK) == 0;
++	if (force != forced) {
++		forced = force;
++		U_LOG_W("mdp: forced worn %s", force ? "on" : "off");
++		if (force) {
++			unlink(MDP_UNWORN);
++		} else if (!t->prox_worn) {
++			int f = open(MDP_UNWORN, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
++			if (f >= 0) {
++				close(f);
++			}
++		}
++	}
+ 	bool was_worn = t->worn;
+-	t->worn = t->prox_worn && !standby;
++	t->worn = (t->prox_worn || force) && !standby;
+ 	if (t->worn && !was_worn) {
+ 		t->worn_ns = os_monotonic_get_ns();
+ 		// vrcompositor's layer goes back to every frame as soon as MDP_PANELS_OFF is gone (it looks every 50 ms): its

@@ -237,3 +237,11 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
 - `vrlink-buttons.py [CONTROL ...]` (on the PC, `python -P`, during a Steam Link VR session, ssh to the headset):
   presses each Touch control with driver_quest1's simulated press and checks what the PC's SteamVR draws of the
   controller (its render model components); exits 1 on a mismatch (docs/streaming.md item 14).
+- `longrun.sh [HOURS] [EVERY_MIN] [WINDOW_S]` (as root, detached: `systemd-run --unit=q1-longrun
+  --property=RuntimeMaxSec=... sh longrun.sh 8`): a long unattended run for issue #16. Every minute the memory, load,
+  battery and, per process of the stack, RSS, swap, fds, threads, KGSL memory and CPU (`res.log`); every EVERY_MIN
+  minutes a short window with the panels on at brightness 2 (vrcompositor's frame rate, Monado's fresh frames, late
+  commits and missed vsyncs, the GPU's busy share: `win.log`), in `/userdata/q1-longrun/<start>`. Its windows need
+  Monado built with `monado-force-worn.patch`; it stops at 15 % battery and puts the brightness and the flag back on exit.
+- `monado-force-worn.patch` (test only, to a Monado tree with the project's patch, `patch -p1`): `/run/q1-force-worn`
+  shows the panels as if worn (as `QUEST1_IGNORE_PROX=1`), without a restart.
