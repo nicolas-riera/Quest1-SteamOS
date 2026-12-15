@@ -9,14 +9,17 @@
 //    and their pixmaps changing when q1apps came and went left Steam reading stale ones (no dashboard bar).
 //    The apps' pixels are read with MIT-SHM where XDamage says they changed, except the windows of Vulkan apps whose
 //    frames our X11 WSI hands over directly (q1frames.h): those are copied into the overlay on the GPU;
-//  - windows are grouped by X client (an app's main window, its dialogs and its menus come from one
-//    connection): each app gets a dashboard overlay showing its windows on a black screen-sized canvas, its
-//    name and icon from its main window. Main windows fill the screen (as gamescope's), dialogs are centered;
-//  - the overlay's mouse, scroll and keyboard events become XTest input on :1: pointing at an app's overlay (or
-//    the dashboard showing it) raises that app's windows under the cover and gives it the keyboard focus;
-//  - closing the overlay from its control bar asks the app's windows to close (WM_DELETE_WINDOW), then kills
-//    the client if it is still there 5 s later; a closed app's overlay is parked without a tab and given to the next
-//    app, never destroyed (vrcompositor 2.19.3 frees a texture twice when a dashboard overlay it drew is destroyed);
+//  - windows are grouped by main window: each main window gets a dashboard overlay (its own tab), showing it with
+//    its dialogs (WM_TRANSIENT_FOR) and its app's menus and tooltips (override-redirect, given to the app's front
+//    group) on a black screen-sized canvas, its name and icon from the main window. Main windows fill the screen
+//    (as gamescope's), dialogs are centered. Until 2026-12-15 an app (X client) had one overlay for all its windows:
+//    a second main window (Chromium's task manager) covered the first with no way back to it, and closing the
+//    overlay closed both (issue #83, user);
+//  - the overlay's mouse, scroll and keyboard events become XTest input on :1: pointing at an overlay (or the
+//    dashboard showing it) raises that group's windows under the cover and gives it the keyboard focus;
+//  - closing an overlay from its control bar asks its group's windows to close (WM_DELETE_WINDOW). The app's last
+//    group ends the app: its client is killed if still there 5 s later. A closed overlay is parked without a tab and
+//    given to the next window, never destroyed (vrcompositor 2.19.3 frees a texture twice when a dashboard overlay it drew is destroyed);
 //    once no app is left, q1apps exits (systemd starts it again), and SteamVR destroys the parked overlays itself;
 //  - during a Remote Play session (Steam's stream threads exist) it makes SPECT_TRIGGER: Monado then writes the VR
 //    view (NV12) to /dev/shm/quest1-spectator and q1screencast streams it from there, as the Frame streams what the
@@ -71,6 +74,7 @@ struct Rect {
 
 struct Win {
 	XID client = 0;
+	Window group = None; // the main window it goes with (itself for a main window): its overlay
 	bool override_redirect = false;
 	int x = 0, y = 0, w = 0, h = 0, depth = 24;
 	Damage damage = None;
@@ -79,6 +83,7 @@ struct Win {
 };
 
 struct App {
+	XID client = 0;
 	VROverlayHandle_t ov = k_ulOverlayHandleInvalid, thumb = k_ulOverlayHandleInvalid;
 	std::string key, name;
 	Surface surf;
@@ -98,9 +103,9 @@ static int W, H;
 static XID client_mask, own_client;
 static int dmg_ev, dmg_err;
 static std::map<Window, Win> wins; // mapped top-level windows but the cover
-static std::map<XID, App> apps;
+static std::map<Window, App> apps; // by group (a main window)
 static std::set<XID> steam_clients; // X clients of Steam itself
-static XID front; // the app raised under the cover, with the keyboard focus
+static Window front; // the group raised under the cover, with the keyboard focus
 static Gfx gfx;
 static bool gfx_ready;
 static float width_m = 2.67f;
@@ -270,6 +275,13 @@ static std::string window_name(Window w)
 	}
 	if (data)
 		XFree(data);
+	if (name.empty()) { // older X apps set only WM_NAME
+		char *n = nullptr;
+		if (XFetchName(dpy, w, &n) && n)
+			name = n;
+		if (n)
+			XFree(n);
+	}
 	if (name.empty()) {
 		XClassHint ch{};
 		if (XGetClassHint(dpy, w, &ch)) {
@@ -325,25 +337,25 @@ static bool is_transient(Window w)
 	return XGetTransientForHint(dpy, w, &t) && t != None;
 }
 
-// the app's windows, bottom to top
-static std::vector<Window> app_windows(XID client)
+// the group's windows, bottom to top
+static std::vector<Window> app_windows(Window group)
 {
 	std::vector<Window> v;
 	Window r, p, *kids = nullptr;
 	unsigned n = 0;
 	if (XQueryTree(dpy, root, &r, &p, &kids, &n)) {
 		for (unsigned i = 0; i < n; i++)
-			if (wins.count(kids[i]) && wins[kids[i]].client == client)
+			if (wins.count(kids[i]) && wins[kids[i]].group == group)
 				v.push_back(kids[i]);
 		XFree(kids);
 	}
 	return v;
 }
 
-static Window main_window(XID client)
+static Window main_window(Window group)
 {
 	Window best = None;
-	for (Window w : app_windows(client))
+	for (Window w : app_windows(group))
 		if (!wins[w].override_redirect && !is_transient(w))
 			best = w; // the topmost
 	return best;
@@ -354,26 +366,33 @@ static void raise_cover()
 	XRaiseWindow(dpy, cover);
 }
 
-static void bring_front(XID client)
+static void bring_front(Window group)
 {
-	if (front == client)
+	if (front == group)
 		return;
-	front = client;
-	for (Window w : app_windows(client))
+	front = group;
+	for (Window w : app_windows(group))
 		XRaiseWindow(dpy, w);
 	raise_cover();
-	Window m = main_window(client);
+	Window m = main_window(group);
 	if (m)
 		XSetInputFocus(dpy, m, RevertToPointerRoot, CurrentTime);
 	XFlush(dpy);
-	DBG("front: client 0x%lx\n", client);
+	DBG("front: group 0x%lx\n", group);
 }
 
-static void mark(XID client, const Rect &r)
+static void mark(Window group, const Rect &r)
 {
-	auto it = apps.find(client);
+	auto it = apps.find(group);
 	if (it != apps.end())
 		it->second.dirty.add(r.cut({0, 0, W, H}));
+}
+
+//! The group of a root child we follow (None if not).
+static Window group_of(Window top)
+{
+	auto it = wins.find(top);
+	return it != wins.end() ? it->second.group : None;
 }
 
 static bool is_steam_window(Window w);
@@ -523,7 +542,7 @@ static void direct_remove(int s)
 	Direct &d = directs[s];
 	direct_wait(gfx); // a copy may still read its buffers
 	if (d.has())
-		mark(client_of(d.top), d.rect()); // through X again from its next frame
+		mark(group_of(d.top), d.rect()); // through X again from its next frame
 	for (uint32_t i = 0; i < d.n; i++)
 		if (d.mem[i]) {
 			vkDestroyImage(gfx.device, d.img[i], nullptr);
@@ -551,16 +570,16 @@ static void direct_read(int s, double t)
 			direct_send(s, Q1F_DONE, d.pending); // never copied: a newer frame came first
 		d.pending = m.index;
 		direct_place(d, t);
-		auto it = apps.find(client_of(d.top));
+		auto it = apps.find(group_of(d.top));
 		if (it != apps.end())
 			it->second.ddirty.add(d.rect().cut({0, 0, W, H}));
 	}
 }
 
-//! Whether direct_upload gives the app's only window's own image to SteamVR (nothing of ours to draw).
-static bool direct_passes(XID client)
+//! Whether direct_upload gives the group's only window's own image to SteamVR (nothing of ours to draw).
+static bool direct_passes(Window group)
 {
-	std::vector<Window> ws = app_windows(client);
+	std::vector<Window> ws = app_windows(group);
 	int n = 0;
 	bool full = false;
 	for (auto &it : directs)
@@ -583,10 +602,10 @@ static bool direct_shown(Window w)
 // The direct frames inside r of the app's windows, bottom to top. An app whose only window is one direct window filling
 // the overlay (a browser's main window) has its image given to SteamVR as the overlay's texture as it is: SteamVR
 // copies it, and q1apps copies nothing (*passed). Otherwise they are copied over the overlay's own image on the GPU.
-static bool direct_upload(XID client, App &a, const Rect &r, bool *passed)
+static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 {
 	*passed = false;
-	std::vector<Window> ws = app_windows(client);
+	std::vector<Window> ws = app_windows(group);
 	std::vector<std::pair<int, Direct *>> ds;
 	for (Window w : ws)
 		for (auto &it : directs)
@@ -647,9 +666,10 @@ struct Parked {
 };
 static std::vector<Parked> parked;
 
-static void app_create(XID client, Window w)
+static void app_create(Window group, XID client, Window w)
 {
-	App &a = apps[client];
+	App &a = apps[group];
+	a.client = client;
 	a.name = window_name(w);
 	if (!gfx_ready) {
 		gfx_init(gfx, (VkDeviceSize)W * H * 4);
@@ -670,7 +690,7 @@ static void app_create(XID client, Window w)
 		a.show_next = now_s() + 0.3;
 	} else {
 		char key[64];
-		snprintf(key, sizeof(key), "quest1.app.%lx", client);
+		snprintf(key, sizeof(key), "quest1.app.%lx", group);
 		a.key = key;
 		EVROverlayError oe = VROverlay()->CreateDashboardOverlay(a.key.c_str(), a.name.c_str(), &a.ov, &a.thumb);
 		if (oe != VROverlayError_None) {
@@ -684,13 +704,14 @@ static void app_create(XID client, Window w)
 	}
 	a.canvas.assign((size_t)W * H * 4, 0);
 	a.dirty = {0, 0, W, H};
-	fprintf(stderr, "q1apps: \"%s\" (client 0x%lx) shown as %s\n", a.name.c_str(), client, a.key.c_str());
+	fprintf(stderr, "q1apps: \"%s\" (client 0x%lx, window 0x%lx) shown as %s\n", a.name.c_str(), client, group,
+	        a.key.c_str());
 	VROverlay()->ShowDashboard(a.key.c_str());
 }
 
-static void app_destroy(XID client)
+static void app_destroy(Window group)
 {
-	App &a = apps[client];
+	App &a = apps[group];
 	fprintf(stderr, "q1apps: \"%s\" gone\n", a.name.c_str());
 	if (a.ov != k_ulOverlayHandleInvalid) {
 		// parked for the next app (above): no tab, nothing shown, and no frame. SteamVR's dashboard makes a frame (the
@@ -708,9 +729,9 @@ static void app_destroy(XID client)
 		direct_wait(gfx); // a direct copy may still write it
 		surface_destroy(gfx, a.surf);
 	}
-	apps.erase(client);
-	if (front == client)
-		front = 0;
+	apps.erase(group);
+	if (front == group)
+		front = None;
 }
 
 // Steam's own windows (its client and webhelper also draw on :1, e.g. Big Picture's window while it starts): not
@@ -749,7 +770,44 @@ static bool is_steam_window(Window w)
 	return steam;
 }
 
-static void app_destroy(XID client);
+// The group a newly mapped window goes with: a main window is its own; a dialog goes with the main window it is for
+// (WM_TRANSIENT_FOR, followed up a chain of dialogs); a menu or a tooltip (override-redirect), or a dialog for a window
+// we do not follow, goes with its app's front group, else its app's topmost main window, else on its own.
+static Window group_for(Window w, const Win &v)
+{
+	if (!v.override_redirect) {
+		Window t = None;
+		if (!XGetTransientForHint(dpy, w, &t) || t == None)
+			return w;
+		for (int i = 0; i < 8 && t != None; i++) {
+			Window g = group_of(t);
+			if (g == None) {
+				Window top = top_of(t);
+				g = top != None ? group_of(top) : None;
+			}
+			if (g != None)
+				return g;
+			Window next = None;
+			if (!XGetTransientForHint(dpy, t, &next))
+				break;
+			t = next;
+		}
+	}
+	auto f = apps.find(front);
+	if (f != apps.end() && f->second.client == v.client)
+		return front;
+	Window best = None, r, p, *kids = nullptr;
+	unsigned n = 0;
+	if (XQueryTree(dpy, root, &r, &p, &kids, &n)) {
+		for (unsigned i = 0; i < n; i++) {
+			auto it = wins.find(kids[i]);
+			if (it != wins.end() && kids[i] != w && it->second.client == v.client && it->second.group == kids[i])
+				best = kids[i];
+		}
+		XFree(kids);
+	}
+	return best != None ? best : w;
+}
 
 static void win_mapped(Window w)
 {
@@ -762,8 +820,12 @@ static void win_mapped(Window w)
 		steam_clients.insert(client);
 		for (auto it = wins.begin(); it != wins.end();)
 			it = it->second.client == client ? wins.erase(it) : std::next(it);
-		if (apps.count(client))
-			app_destroy(client);
+		std::vector<Window> gone;
+		for (auto &e : apps)
+			if (e.second.client == client)
+				gone.push_back(e.first);
+		for (Window g : gone)
+			app_destroy(g);
 		DBG("client 0x%lx is Steam's: ignored\n", client);
 		return;
 	}
@@ -783,14 +845,15 @@ static void win_mapped(Window w)
 		XCompositeRedirectWindow(dpy, w, CompositeRedirectAutomatic);
 		v.damage = XDamageCreate(dpy, w, XDamageReportRawRectangles);
 	}
-	if (!apps.count(v.client))
-		app_create(v.client, w);
-	App &a = apps[v.client];
+	v.group = group_for(w, v);
+	if (!apps.count(v.group))
+		app_create(v.group, v.client, w);
+	App &a = apps[v.group];
 	a.gone_since = 0;
-	mark(v.client, v.rect());
+	mark(v.group, v.rect());
 	if (!v.override_redirect) {
-		front = 0; // a new main window or dialog is on top of its app: raise it and give it the focus
-		bring_front(v.client);
+		front = None; // a new main window or dialog is on top of its group: raise it and give it the focus
+		bring_front(v.group);
 	}
 	raise_cover();
 }
@@ -806,12 +869,12 @@ static void win_gone(Window w)
 	if (v.pixmap != None)
 		XFreePixmap(dpy, v.pixmap);
 	wins.erase(it);
-	mark(v.client, v.rect());
+	mark(v.group, v.rect());
 	bool more = false;
 	for (auto &e : wins)
-		more = more || e.second.client == v.client;
-	if (!more && apps.count(v.client))
-		apps[v.client].gone_since = now_s();
+		more = more || e.second.group == v.group;
+	if (!more && apps.count(v.group))
+		apps[v.group].gone_since = now_s();
 }
 
 static void win_configured(const XConfigureEvent &c)
@@ -820,27 +883,27 @@ static void win_configured(const XConfigureEvent &c)
 	if (it == wins.end())
 		return;
 	Win &v = it->second;
-	mark(v.client, v.rect());
+	mark(v.group, v.rect());
 	if (c.width != v.w || c.height != v.h) {
 		if (v.pixmap != None)
 			XFreePixmap(dpy, v.pixmap);
 		v.pixmap = None;
 	}
 	v.x = c.x, v.y = c.y, v.w = c.width, v.h = c.height;
-	mark(v.client, v.rect());
+	mark(v.group, v.rect());
 	if (c.window != cover && c.above != None)
 		raise_cover(); // something went above it
 }
 
-// the app's windows inside r, bottom to top, on black (not cleared under a bottom window that covers r: a main
+// the group's windows inside r, bottom to top, on black (not cleared under a bottom window that covers r: a main
 // window fills the screen, and clearing it cost a 3.7 MB memset a frame for a 1280x720 video, 2026-12-05)
-static void composite(XID client, App &a, const Rect &r)
+static void composite(Window group, App &a, const Rect &r)
 {
 	auto clear = [&]() {
 		for (int y = r.y0; y < r.y1; y++)
 			memset(a.canvas.data() + ((size_t)y * W + r.x0) * 4, 0, (size_t)(r.x1 - r.x0) * 4);
 	};
-	std::vector<Window> ws = app_windows(client);
+	std::vector<Window> ws = app_windows(group);
 	if (ws.empty())
 		clear();
 	for (size_t i = 0; i < ws.size(); i++) {
@@ -875,9 +938,14 @@ static void composite(XID client, App &a, const Rect &r)
 	}
 }
 
-static void close_app(XID client, App &a)
+// Closes a group's windows. The app's last group ends the app (killed 5 s later if still there); another group's
+// window without WM_DELETE_WINDOW is destroyed alone, not with its app.
+static void close_app(Window group, App &a)
 {
-	for (Window w : app_windows(client)) {
+	bool last = true;
+	for (auto &e : apps)
+		last = last && (e.first == group || e.second.client != a.client || e.second.gone_since);
+	for (Window w : app_windows(group)) {
 		if (wins[w].override_redirect)
 			continue;
 		Atom *protos = nullptr;
@@ -897,12 +965,15 @@ static void close_app(XID client, App &a)
 			e.xclient.data.l[0] = a_delete;
 			e.xclient.data.l[1] = CurrentTime;
 			XSendEvent(dpy, w, False, NoEventMask, &e);
-		} else {
+		} else if (last) {
 			XKillClient(dpy, w);
+		} else {
+			XDestroyWindow(dpy, w);
 		}
 	}
 	XFlush(dpy);
-	a.close_at = now_s() + 5;
+	if (last)
+		a.close_at = now_s() + 5;
 }
 
 int main()
@@ -1009,7 +1080,7 @@ int main()
 				auto it = wins.find(d->drawable);
 				if (it != wins.end()) {
 					Win &v = it->second;
-					mark(v.client, {v.x + d->area.x, v.y + d->area.y, v.x + d->area.x + d->area.width,
+					mark(v.group, {v.x + d->area.x, v.y + d->area.y, v.x + d->area.x + d->area.width,
 					                v.y + d->area.y + d->area.height});
 				}
 				continue;
@@ -1041,19 +1112,19 @@ int main()
 
 		double t = now_s();
 		double due = 0; // when an app's changes held back by Q1A_HZ may go up
-		std::vector<XID> done;
+		std::vector<Window> done;
 		for (auto &it : apps) {
-			XID client = it.first;
+			Window g = it.first;
 			App &a = it.second;
 			if (a.ov == k_ulOverlayHandleInvalid || (a.gone_since && t - a.gone_since > 2)) {
-				done.push_back(client);
+				done.push_back(g);
 				continue;
 			}
 			VREvent_t ev;
 			while (VROverlay()->PollNextOverlayEvent(a.ov, &ev, sizeof(ev))) {
 				if (ev.eventType == VREvent_MouseMove || ev.eventType == VREvent_MouseButtonDown ||
 				    ev.eventType == VREvent_KeyboardCharInput)
-					bring_front(client);
+					bring_front(g);
 				if (ev.eventType == VREvent_MouseMove || ev.eventType == VREvent_MouseButtonDown ||
 				    ev.eventType == VREvent_MouseButtonUp || ev.eventType == VREvent_ScrollDiscrete)
 					spect_input(t);
@@ -1061,7 +1132,7 @@ int main()
 					continue;
 				if (ev.eventType == VREvent_OverlayClosed) {
 					DBG("\"%s\" closed from the control bar\n", a.name.c_str());
-					close_app(client, a);
+					close_app(g, a);
 				}
 			}
 			if (a.show_until && t >= a.show_next) { // a reused overlay: until the dashboard shows it (app_create)
@@ -1073,7 +1144,7 @@ int main()
 				}
 			}
 			if (a.close_at && t > a.close_at && !a.gone_since) {
-				Window m = main_window(client);
+				Window m = main_window(g);
 				if (m)
 					XKillClient(dpy, m);
 				a.close_at = 0;
@@ -1084,13 +1155,13 @@ int main()
 			// a second while typing (2026-12-12, user; X focus polled on :1).
 			bool visible = VROverlay()->IsOverlayVisible(a.ov);
 			if (visible && !a.was_visible)
-				bring_front(client);
+				bring_front(g);
 			if (visible != a.was_visible)
 				DBG("\"%s\": %s\n", a.name.c_str(), visible ? "visible" : "hidden");
 			a.was_visible = visible;
 			if (t - a.last_check > 2) { // the main window's title and icon come and change after it maps
 				a.last_check = t;
-				Window m = main_window(client);
+				Window m = main_window(g);
 				if (m) {
 					std::string n = window_name(m);
 					if (n != a.name) {
@@ -1113,15 +1184,15 @@ int main()
 				Rect r = a.dirty, all = a.dirty;
 				all.add(a.ddirty);
 				a.dirty = a.ddirty = Rect();
-				bool changed = false, passed = false, passes = direct_passes(client);
+				bool changed = false, passed = false, passes = direct_passes(g);
 				if (a.passed && !passes) // the overlay showed a window's own image: ours is stale, all of it
 					r = all = {0, 0, W, H};
 				if (!r.empty() && !passes) {
-					composite(client, a, r);
+					composite(g, a, r);
 					changed = upload(gfx, a.surf, a.canvas.data(), W * 4, r.y0, r.y1);
 				}
 				// after the X windows' rows, which hold black where they are
-				if (direct_upload(client, a, all, &passed) && !passed)
+				if (direct_upload(g, a, all, &passed) && !passed)
 					changed = true;
 				a.passed = passed;
 				if (changed) {
@@ -1132,8 +1203,8 @@ int main()
 				a.last_upload = t;
 			}
 		}
-		for (XID c : done)
-			app_destroy(c);
+		for (Window g : done)
+			app_destroy(g);
 		for (auto &p : parked) { // nobody reads a parked overlay's events
 			VREvent_t ev;
 			while (VROverlay()->PollNextOverlayEvent(p.ov, &ev, sizeof(ev))) {

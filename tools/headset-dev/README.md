@@ -75,6 +75,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   the luma of snapshots from the switch (black, then the room); `recstate.py STATEFILE SECONDS` logs the room view's
   record states (free, ready, taken) every 20 ms from the shared state file that q1-ptprovider logs at its start.
   Used on 2026-12-13 (docs/passthrough.md, "The first passthrough after a restart").
+- `xwins.c`, `xkey.c`: q1apps tests without a person (issue #83). `xwins` maps, from one X client, two main windows,
+  a dialog for the first and a menu, then unmaps the second; q1apps' log shows which overlays they make. `xkey`
+  types a key combination into the focused window with XTest, e.g. `DISPLAY=:1 ./xkey Shift_L Escape` for
+  Chromium's task manager.
 - `ovowner.cpp`: one dashboard overlay per short-lived holder process, driven (set up, shown, textured, polled) by
   one long-lived process, as a q1apps with one helper per app would (docs/desktop.md); `OVRPID=1` gives the driver
   the textures (`SetOverlayRenderingPid`), `OVRAW=1` has the holder swap in a 1x1 raw picture before it exits.

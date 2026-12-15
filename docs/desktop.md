@@ -130,7 +130,8 @@ dashboard like on the Frame.
 
 - A black, override-redirect cover window sits on top of `:1` with an empty input shape and the X cursor hidden: the
   streamed screen shows no app windows and no Linux cursor, and clicks still reach the windows under it.
-- App windows are grouped by X client (one app = one client). Each window is redirected on its own
+- Windows are grouped by main window (2026-12-15, below; before, by X client: one app = one overlay). Each window is
+  redirected on its own
   (`XCompositeRedirectWindow`); the root's subwindows are not, because that changed the pixmaps of Steam's own
   windows and Steam's VR UI lost the dashboard bar. Steam's windows (WM_CLASS steam/steamwebhelper, or the PID's
   name) are never touched.
@@ -139,8 +140,9 @@ dashboard like on the Frame.
   shown and at most at `Q1A_HZ` (default 72, the panels' rate). Main windows fill the screen, dialogs are centred.
   Changes that come too soon after an upload wait exactly the time left, not for the next X event (2026-12-05,
   "Chromium: the GPU and hardware video" below).
-- Laser input goes through XTest: pointing at an overlay raises its app (then the cover again) and gives it the
-  focus. Closing the tab sends `WM_DELETE_WINDOW`, then kills the client 5 s later.
+- Laser input goes through XTest: pointing at an overlay raises its group (then the cover again) and gives it the
+  focus. Closing the tab sends `WM_DELETE_WINDOW` to its group's windows; for the app's last group, the client is
+  killed 5 s later.
   2026-12-12: an app whose overlay is visible took the focus at every loop, so two visible overlays (Chromium and
   System Monitor) took it from each other: Chromium's fields kept losing it, worst while typing (user). The X focus,
   polled on :1, changed ~27 times a second. Now an overlay that becomes visible takes the focus once; after that only
@@ -163,6 +165,25 @@ dashboard like on the Frame.
   exit. The unit now waits for vrdashboard first (device/holo-desktop.sh). Checked: after a SteamVR restart vrdashboard
   is in quest1-frame-dashboard's cgroup, and when the user closed their last two apps, q1apps exited and came back
   while vrdashboard, its vrwebhelper and vrcompositor stayed the same processes, with no core.
+- **One overlay per main window** (2026-12-15, issue #83). Worn, Chromium's task manager opened in Chromium's
+  overlay and hid the browser, with no way back; closing the overlay closed both (user). An app had one overlay
+  for all its windows, and its main windows covered each other. Now each main window has its own overlay and tab:
+  - its dialogs (WM_TRANSIENT_FOR, followed up a chain) go with it, centred;
+  - the app's menus and tooltips (override-redirect) go with its front group;
+  - direct frames go to the group of their top-level window.
+
+  Closing a tab closes that window only (`WM_DELETE_WINDOW`, or `XDestroyWindow` for a window without it). The app's
+  last tab ends the app as before. A window without a name of its own now takes its `WM_NAME` before its class.
+
+  Checked on the headset, on the same boot:
+  - With `tools/headset-dev/xwins.c` (one client: main A, main B, a dialog for A, a menu, then B unmapped), the old
+    q1apps made one overlay. The new one made two, "xwins main A" and "xwins main B"; the dialog and the menu made
+    none, and B's overlay went with B.
+  - Chromium started on :1 with an empty page, then Shift+Escape (`tools/headset-dev/xkey.c`): "Task Manager -
+    Chromium" got its own overlay next to the browser's, each with its own direct frames. Both went when Chromium
+    ended, and vrcompositor stayed the same process.
+
+  Not checked: closing one tab from the dashboard's control bar (only a click in the headset sends that event).
 - A window made floating stayed in the room after its app closed, as an empty frame (user, 2026-12-05, twice). SteamVR's
   dashboard (`dashboard/chunk~8012d0c89.js`, 2.19.3) makes a frame, the window around a dashboard overlay with its
   buttons, resize handle and dock state, for each dashboard overlay that has `VROverlayFlags_VisibleInDashboard`, and
