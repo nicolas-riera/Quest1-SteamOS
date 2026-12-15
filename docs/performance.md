@@ -57,6 +57,21 @@ sound), and ~0.3-0.5 s between the renderer's frame and its upload into the over
 the browser's OnPaint).
 No iowait nor major fault on the main thread during clicks: memory is not part of it.
 
+**What else costs a click: the focused tile's pulse.** Turning off every CSS animation in Steam's VR windows (a
+temporary style over CDP, test only) brought quick settings into its overlay at 690 instead of 1075 ms; transitions
+alone changed nothing, and of the windows only the main one ("SteamVR") mattered. There, Valve's rule
+`.BasicUI .<tile>.Focusable:focus` runs `animation: ... 1.2s ease-in-out 0.4s 20 ...`: the focused tile's 2 px white
+outline pulses between alpha 0.6 and 0.24, twenty times, 24 s after every focus change (a hover with the laser, a
+popup closed). Each of its frames is a whole frame of the 1920x1080 page: the GPU process redraws it all (a capture
+of the root pass makes viz draw it in full), reads it back, the browser copies it into its llvmpipe texture and
+vrclient reads it back and uploads it. Measured over 6 s while it pulses, against one pulse only (a temporary
+`animation-iteration-count: 1`): ~19 page frames a second into the overlay (155 in 8 s, against 0); Steam's GPU process
+80-82 % of a core (5 %), the browser 53-54 % (10 %), the renderers 41-46 % (7 %), vrcompositor 58 % (48 %); GPU
+(`vrgpu.sh`): Steam's GPU process 49 % in 13.7 ms batches, vrcompositor 44 %, Monado 19 % (one pulse: 41 % and 17 %).
+The user keeps the animation as it is (2026-12-15) and asks for it to be smooth instead: that needs each page frame
+far cheaper on the GPU (~11 ms now; 30 fps needs < 7 ms, docs/steam-gpu.md), or a path without the whole-page copy
+(the Frame composites Steam's VR pages through gamescope instead).
+
 ## 2026-12-12 (afternoon): the freezes were holo.img's loop device waiting on itself
 
 Worst cases with apps, over a stream: Chromium with five YouTube tabs (`tabs.sh`), the same with Steam's dashboard
