@@ -55,22 +55,30 @@ sample() {
 	proc vrw "$(pid_of vrwebhelper)"; proc xvf "$(pid_of Xvfb)"; proc pw "$(pid_of pipewire)"
 	echo
 }
+# "<seconds since boot> <GPU busy microseconds since boot>": the sum of gpu_clock_stats' levels, which reads the GPU's
+# busy counters. 2026-12-15: gpubusy_accum, read before, only takes the busy time in at a GPU power transition, and
+# rendering at 72 fps the GPU never sleeps: it stayed frozen for the whole window (then +50 M of 90 M us at the panels'
+# end); gpu_busy_percentage reads 0 % under the performance governor Monado sets with the panels on.
+gpubusy() {
+	awk '{s=0; for (i=1; i<=NF; i++) s+=$i} END{printf "%s %.0f", u, s}' u="$(cut -d' ' -f1 /proc/uptime)" \
+		/sys/class/kgsl/kgsl-3d0/gpu_clock_stats 2>/dev/null
+}
 window() {
 	brightness 2
 	touch $FLAG
 	t0=$(date +%s)
 	settle=$((WIN / 4))
 	while [ $(( $(date +%s) - t0 )) -lt "$settle" ]; do brightness 2; sleep 2; done
-	ms=$(date +%s); off=$(stat -c %s $LAYERLOG 2>/dev/null || echo 0); g0=$(cat /sys/class/kgsl/kgsl-3d0/gpubusy_accum 2>/dev/null)
+	ms=$(date +%s); off=$(stat -c %s $LAYERLOG 2>/dev/null || echo 0); g0=$(gpubusy)
 	while [ $(( $(date +%s) - t0 )) -lt "$WIN" ]; do brightness 2; sleep 2; done
-	g1=$(cat /sys/class/kgsl/kgsl-3d0/gpubusy_accum 2>/dev/null)
+	g1=$(gpubusy)
 	rm -f $FLAG
 	fps=$(tail -c +$((off + 1)) $LAYERLOG 2>/dev/null | grep -a '^display: [0-9.]* fps' | tail -n +2 |
 		awk '{s+=$2; n++; if (min==""||$2<min) min=$2} END{if (n) printf "%.1f (min %.1f, %d lines)", s/n, min, n; else print "none"}')
 	mon=$(journalctl -u monado --since "@$ms" --no-pager -o cat 2>/dev/null | grep 'warped (' |
 		sed -E 's/.*: ([0-9.]+)\/s warped \(([0-9.]+)\/s of them fresh\).* late ([0-9]+) .*vsyncs missed ([0-9]+).*/\1 \2 \3 \4/' |
 		awk 'NF==4{w+=$1; f+=$2; l+=$3; v+=$4; n++} END{if (n) printf "warped %.1f/s fresh %.1f/s late %d vsyncs missed %d (%d lines)", w/n, f/n, l, v, n; else print "none"}')
-	gpu=$(echo "$g0 $g1" | awk 'NF==4 && $4>$2 {printf "%.0f %%", 100*($3-$1)/($4-$2)}')
+	gpu=$(echo "$g0 $g1" | awk 'NF==4 && $3>$1 {printf "%.0f %%", 100*($4-$2)/(($3-$1)*1e6)}')
 	echo "$(date '+%F %T') vrcompositor $fps; monado $mon; GPU busy ${gpu:-?}" >> "$D/win.log"
 }
 
