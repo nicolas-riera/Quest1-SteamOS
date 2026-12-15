@@ -207,6 +207,7 @@ g++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-in
 	stereo_depth.cpp stereo_dense.cpp -ldl -lpthread -static-libstdc++ -static-libgcc -Wl,--no-undefined
 cp quest1/driver.vrdrivermanifest $V/; cp quest1/resources/input/*.json $V/resources/input/
 cp quest1/resources/settings/*.vrsettings quest1/resources/settings/*.json $V/resources/settings/
+install -d $V/resources/icons; cp quest1/resources/icons/*.svg $V/resources/icons/
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
 g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR

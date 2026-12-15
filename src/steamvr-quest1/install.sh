@@ -11,6 +11,8 @@ scp -q bin/linuxarm64/driver_quest1.so "$H:$D/bin/linuxarm64/driver_quest1.so.ne
 scp -q driver.vrdrivermanifest "$H:$D/"
 scp -q resources/input/*.json "$H:$D/resources/input/"
 scp -q resources/settings/default.vrsettings resources/settings/quest1_settingsschema.json "$H:$D/resources/settings/"
+ssh "$H" "mkdir -p $D/resources/icons"
+scp -q resources/icons/*.svg "$H:$D/resources/icons/"
 ssh "$H" "mv $D/bin/linuxarm64/driver_quest1.so.new $D/bin/linuxarm64/driver_quest1.so && ls -la $D/bin/linuxarm64"
 # the right controller's render model (Oculus logo on the Oculus button), made from the headset's SteamVR
 scp -q ../mkrendermodel.py "$H:/usr/local/lib/holo/mkrendermodel.py"

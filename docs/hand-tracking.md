@@ -773,7 +773,11 @@ Resumed on 2026-12-04 (section 13). Open:
   eHMDWindow=1: a second HMD window; the failing call builds a pipeline). Reproduce it, then find what the layer does
   with that second window. Worn 2026-12-15 (user): Test Controller with hands opens without a crash (issue #30
   closed). With Touch controllers it shows no controller picture and every button's line goes to the top-left
-  corner (issue #87).
+  corner (issue #87). Cause: our input profile had no `input_bindingui_left/right` and no `binding_image_point`, and
+  the Frame's SteamVR has no `drivers/oculus/resources/icons/`: its own Touch profile points at SVGs that are missing.
+  Fixed the same day: SteamVR's two Touch SVGs (from the PC's SteamVR) are in `quest1/resources/icons/`, an
+  exception approved by the user (AGENTS.md section 3). The profile points at them, with the binding points of
+  SteamVR's own Touch profile, which were made for these images. The binding page uses the same fields.
 - Worn 2026-12-15 (user): the fingers still follow badly; likely a lack of headroom, to measure (issue #84).
 - Optional (user): "multimodal" toggle (Quest 1's cameras cannot track both: docs/hand-tracking.md section 2), the
   Quest 2's hand tracking model; the vrlink hand path (controller inputs only today).
