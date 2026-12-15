@@ -47,7 +47,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Brightness | SteamVR's brightness setting, both eyes matched |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
 | Controllers | Touch controllers: 6DoF, buttons, sticks, vibration |
-| Hand tracking | Hands, pinch to click, laser ([hand-tracking](docs/hand-tracking.md)) |
+| Hand tracking | Hands, pinch to click, laser, with the Quest 2's hand tracking: Meta's v72 engine and models from the Quest 2's public v72 OTA, plus a community port's models converted for the Quest 1 ([hand-tracking](docs/hand-tracking.md)) |
 | IPD | The physical slider |
 | Audio | Speakers, microphone with echo cancellation and the fan's noise filtered out, volume buttons ([audio](docs/audio.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
