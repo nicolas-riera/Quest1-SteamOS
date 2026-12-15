@@ -472,11 +472,12 @@ static void direct_fence(Gfx &g)
 	g.dbusy = true;
 }
 
-//! A w x h image (TRANSFER_SRC_OPTIMAL) to place at (x, y) of a surface, clipped to it.
+//! A w x h image (TRANSFER_SRC_OPTIMAL) to place at (x, y) of a surface, clipped to it and to [cx0, cx1) x [cy0, cy1).
 struct DirectCopy {
 	VkImage img;
 	uint32_t w, h;
 	int x, y;
+	int cx0 = 0, cy0 = 0, cx1 = 1 << 30, cy1 = 1 << 30;
 };
 
 // The copies, in order (bottom to top), on the GPU only: submitted, not waited for (direct_wait says when the
@@ -487,8 +488,8 @@ static bool upload_direct(Gfx &g, Surface &s, const std::vector<DirectCopy> &v)
 	std::vector<VkImageCopy> regs;
 	std::vector<std::pair<VkImage, size_t>> runs;
 	for (const DirectCopy &c : v) {
-		int x0 = std::max(0, c.x), y0 = std::max(0, c.y);
-		int x1 = std::min((int)s.width, c.x + (int)c.w), y1 = std::min((int)s.height, c.y + (int)c.h);
+		int x0 = std::max({0, c.x, c.cx0}), y0 = std::max({0, c.y, c.cy0});
+		int x1 = std::min({(int)s.width, c.x + (int)c.w, c.cx1}), y1 = std::min({(int)s.height, c.y + (int)c.h, c.cy1});
 		if (x1 <= x0 || y1 <= y0)
 			continue;
 		VkImageCopy r{};

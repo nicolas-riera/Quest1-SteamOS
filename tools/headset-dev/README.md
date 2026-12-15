@@ -78,6 +78,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vsizes/vsizes.sh [SECONDS]`: Chromium plays hardware-decoded H264 videos of five sizes in turn (made with the
   headset's ffmpeg, served from 127.0.0.1); counts the layer's failed NV12 imports and Chromium's GPU process restarts,
   both 0 when imports work (issue #82).
+- `q1apps-menus.sh`: Chromium's app menu and a submenu in its q1apps overlay, opened with the keyboard (`xkey`),
+  snapshotted at each step (issue #89). The snapshots are private: look, then delete.
 - `xwins.c`, `xkey.c`: q1apps tests without a person (issue #83). `xwins` maps, from one X client, two main windows,
   a dialog for the first and a menu, then unmaps the second; q1apps' log shows which overlays they make. `xkey`
   types a key combination into the focused window with XTest, e.g. `DISPLAY=:1 ./xkey Shift_L Escape` for

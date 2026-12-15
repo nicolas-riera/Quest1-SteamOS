@@ -184,6 +184,24 @@ dashboard like on the Frame.
     ended, and vrcompositor stayed the same process.
 
   Not checked: closing one tab from the dashboard's control bar (only a click in the headset sends that event).
+  The user then checked it worn: several windows, switched and closed one by one.
+- **Menus over direct frames** (2026-12-15, issue #89). Worn, Chromium's menus (the three dots) showed only
+  sometimes, flickered, or a submenu showed without its menu (user). Chromium's menus are override-redirect windows
+  with direct frames of their own. Two faults in the copies over the overlay's image:
+  - direct frames were copied whole whenever they touched the region being redrawn. Opening a submenu redrew its rows,
+    and the browser below was copied whole, over the open menu above it, which r did not reach: the menu vanished;
+  - a window drawn from X above a direct window was copied over by it. A submenu draws one frame, through X just
+    before its direct frames are accepted, and never again: the browser covered it for good.
+
+  Now the direct copies are clipped to the region being redrawn. That region covers the whole rows `upload()`
+  rewrites, which it sends full width. Each copy also leaves out the X-drawn windows above it. The region is redrawn
+  whole, bottom to top, and nothing outside it is touched.
+
+  Checked on the headset with `tools/headset-dev/q1apps-menus.sh` (Chromium's menu, then a submenu, opened with the
+  keyboard, a snapshot of the dashboard panel at each step). Before: the menu showed, then vanished with the submenu,
+  which never showed. After, two runs: the menu in every step, the menu and its submenu together, nothing left
+  after closing. A debug log of q1apps followed the windows, their groups and each copy (`Q1A_DEBUG=1` now also logs
+  windows mapped and gone).
 - A window made floating stayed in the room after its app closed, as an empty frame (user, 2026-12-05, twice). SteamVR's
   dashboard (`dashboard/chunk~8012d0c89.js`, 2.19.3) makes a frame, the window around a dashboard overlay with its
   buttons, resize handle and dock state, for each dashboard overlay that has `VROverlayFlags_VisibleInDashboard`, and

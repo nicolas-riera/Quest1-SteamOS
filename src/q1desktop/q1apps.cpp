@@ -590,6 +590,24 @@ static bool direct_passes(Window group)
 	return n == 1 && full;
 }
 
+//! q minus x, as up to 4 rectangles added to out.
+static void subtract(const Rect &q, const Rect &x, std::vector<Rect> &out)
+{
+	Rect c = q.cut(x);
+	if (c.empty()) {
+		out.push_back(q);
+		return;
+	}
+	if (q.y0 < c.y0)
+		out.push_back({q.x0, q.y0, q.x1, c.y0});
+	if (c.y1 < q.y1)
+		out.push_back({q.x0, c.y1, q.x1, q.y1});
+	if (q.x0 < c.x0)
+		out.push_back({q.x0, c.y0, c.x0, c.y1});
+	if (c.x1 < q.x1)
+		out.push_back({c.x1, c.y0, q.x1, c.y1});
+}
+
 //! Whether window w (a root child) shows a direct frame: composite() leaves it out.
 static bool direct_shown(Window w)
 {
@@ -599,9 +617,17 @@ static bool direct_shown(Window w)
 	return false;
 }
 
-// The direct frames inside r of the app's windows, bottom to top. An app whose only window is one direct window filling
-// the overlay (a browser's main window) has its image given to SteamVR as the overlay's texture as it is: SteamVR
-// copies it, and q1apps copies nothing (*passed). Otherwise they are copied over the overlay's own image on the GPU.
+// The direct frames inside r of the group's windows, bottom to top. A group whose only window is one direct window
+// filling the overlay (a browser's main window) has its image given to SteamVR as the overlay's texture as it is:
+// SteamVR copies it, and q1apps copies nothing (*passed). Otherwise they are copied over the overlay's own image on the
+// GPU, each clipped to r: r is redrawn whole, bottom to top, and nothing outside it is touched.
+// A direct copy also leaves out the windows above it that are drawn from X (no direct frame shown): those keep what
+// composite() put there.
+// 2026-12-15 (issue #89): the copies were neither clipped nor kept out of the X windows above them. A direct window
+// under r was copied whole: opening a Chromium submenu (r = the submenu's rows) copied the browser over the open menu,
+// which vanished. And a submenu whose one frame came through X, just before its direct frames were accepted, was
+// copied over by the browser, and stayed hidden. Menus showed only sometimes, flickered, or a submenu showed without
+// its menu (user, worn).
 static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 {
 	*passed = false;
@@ -645,13 +671,25 @@ static bool direct_upload(Window group, App &a, const Rect &r, bool *passed)
 		return true;
 	}
 	std::vector<DirectCopy> v;
-	for (auto &p : ds) {
-		Direct &d = *p.second;
-		if (d.rect().cut(r).empty())
-			continue;
-		take(p.first, d);
-		v.push_back({d.img[d.cur], d.w, d.h, d.x, d.y});
-	}
+	for (size_t i = 0; i < ws.size(); i++)
+		for (auto &p : ds) {
+			Direct &d = *p.second;
+			Rect dr = d.rect().cut(r);
+			if (d.top != ws[i] || dr.empty())
+				continue;
+			take(p.first, d);
+			std::vector<Rect> parts{dr}, next;
+			for (size_t j = i + 1; j < ws.size(); j++) {
+				if (direct_shown(ws[j]))
+					continue;
+				next.clear();
+				for (const Rect &q : parts)
+					subtract(q, wins[ws[j]].rect(), next);
+				parts.swap(next);
+			}
+			for (const Rect &q : parts)
+				v.push_back({d.img[d.cur], d.w, d.h, d.x, d.y, q.x0, q.y0, q.x1, q.y1});
+		}
 	return !v.empty() && upload_direct(gfx, a.surf, v);
 }
 
@@ -846,6 +884,8 @@ static void win_mapped(Window w)
 		v.damage = XDamageCreate(dpy, w, XDamageReportRawRectangles);
 	}
 	v.group = group_for(w, v);
+	DBG("mapped 0x%lx %dx%d+%d+%d%s, group 0x%lx\n", w, v.w, v.h, v.x, v.y, v.override_redirect ? " (override-redirect)" : "",
+	    v.group);
 	if (!apps.count(v.group))
 		app_create(v.group, v.client, w);
 	App &a = apps[v.group];
@@ -864,6 +904,7 @@ static void win_gone(Window w)
 	if (it == wins.end())
 		return;
 	Win v = it->second;
+	DBG("gone 0x%lx, group 0x%lx\n", w, v.group);
 	if (v.damage != None)
 		XDamageDestroy(dpy, v.damage);
 	if (v.pixmap != None)
@@ -1191,7 +1232,10 @@ int main()
 					composite(g, a, r);
 					changed = upload(gfx, a.surf, a.canvas.data(), W * 4, r.y0, r.y1);
 				}
-				// after the X windows' rows, which hold black where they are
+				// after the X windows' rows, which hold black where they are: upload() sends whole rows of r (the full
+				// width), so the direct frames are redrawn over all of those rows
+				if (!r.empty() && !passes)
+					all.add({0, r.y0, W, r.y1});
 				if (direct_upload(g, a, all, &passed) && !passed)
 					changed = true;
 				a.passed = passed;

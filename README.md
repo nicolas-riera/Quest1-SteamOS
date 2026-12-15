@@ -100,7 +100,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/vaapi/`, `src/chromium-hwvideo/` | VA-API on the video decoder, with the GBM and DRI3 that Chromium needs for it on X11; YouTube kept on H.264 |
 | `src/xscreen/`, `src/qcam/`, `src/sbimu/`, `src/sbinput/` | Steam screen in VR, camera capture, IMU and controller tests |
 | `src/q1splash/` | The boot logo (q1logo) and the boot animation player (q1splash), drawn straight on the panels |
-| `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each in a SteamVR overlay of its own, as on the Steam Frame |
+| `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each window in a SteamVR overlay of its own, as on the Steam Frame |
 | `src/q1qam/` | The "Oculus Quest" tab of Steam's quick menu (injected into Steam's UI) |
 | `src/q1handviz/` | Meta's tracked hands drawn in SteamVR with Meta's hand mesh |
 | `src/q1pairing/` | The backend of Steam's "Add controllers" page |
@@ -146,7 +146,7 @@ the headset they are used from its own partitions, mounted read-only.
 | [Installer](installer/README.md) | Download, build and flash from a PC |
 | [Steam quick menu](docs/steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](docs/performance.md) | Where the frame time goes, what was measured and tried |
-| [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`) |
+| [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](CONTRIBUTING.md) says how to work on one |
 | [SteamOS image](docs/rootfs-build.md) | What the system image holds, and the plan to build and install it reproducibly |
 | [Phase 0](docs/phase0-recon.md) | First survey of the headset |
 
