@@ -323,6 +323,27 @@ average (1 of 450 samples under 70), the browser 28 % of a core, six snapshots o
 drawn right. A 20-minute soak before it, the browser at the default priority without the memory cache: the same, no
 pause, vrcompositor 71.64 fps.
 
+#### SteamVR restarts crashed the browser process (2026-12-15, night; fixed)
+
+With the browser on ANGLE, every SteamVR restart crashed Steam's browser process 2-3 times (8 restarts that day, 0 with
+llvmpipe in the same test), and Steam's VR UI reloaded until SteamVR was back. Two causes, both in what
+`quest1_angle_egl.c` gives the browser:
+- **vrclient's GL semaphores.** vrclient (2.19.3, `CVRSharedGLTexture`) uses GL/Vulkan interop semaphores when all
+  seven `GL_EXT_semaphore(_fd)` functions are found. ANGLE has them, but vrclient's Vulkan semaphore is a binary one
+  exported as an OPAQUE_FD, which the Adreno blob cannot export (the layer emulates that for timeline semaphores only).
+  The first frame's attempt failed ("Failed to get cross-process semaphore FD -1000072003 ... falling back to
+  glFinish()"), and that failure pushed a null entry into the texture's in-flight list, which its destructor
+  dereferenced in `VR_Shutdown` (core: `CVRSharedGLTexture`'s destructor, reached from `VR_ShutdownInternal`). The shim
+  no longer gives those functions: vrclient takes the glFinish() path from the start, as every later frame already did.
+- **Steam's desktop compositor.** Without SteamVR the browser moves its pages to its GL compositor
+  (`browsercomposer_gl.cpp`, "GL Composer Thread"), which loads GLX through a glad loader and calls
+  `glXQueryVersion` and `glXQueryExtensionsString` unchecked; both were NULL (core: a call to address 0 from that
+  thread, with `glXQueryExtensionsString(dpy, 0)`'s arguments). The shim now answers GLX 1.4 with no extensions and a
+  stub that fails (returns 0) for every other GLX function; the compositor finds nothing to draw on and the browser
+  waits for SteamVR.
+Checked: three SteamVR restarts in a row, no crash, the same browser process throughout, Steam's 9 VR pages there
+after each; vrclient's log without the semaphore fallback line.
+
 #### The latency left, measured end to end (2026-12-15, night)
 
 - **The real latency is ~100 ms, the same on both renderers.** `e2elat.py` (with `e2elat-probe.patch`: Steam's browser

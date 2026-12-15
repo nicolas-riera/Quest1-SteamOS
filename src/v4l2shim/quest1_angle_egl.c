@@ -9,7 +9,8 @@
 //    uses (glCheckNamedFramebufferStatus, a depth renderbuffer of no stated size);
 //  - vrclient (SteamVR's library, loaded so that it sees its own libGL.so.1 and libEGL.so.1 first) calls a few
 //    OpenGL functions by name, looks for a GLX context then an EGL one, and shares the overlay's texture with
-//    vrcompositor through GL_EXT_memory_object_fd and GL_EXT_semaphore_fd, which ANGLE has on this Vulkan;
+//    vrcompositor through GL_EXT_memory_object_fd, which ANGLE has on this Vulkan (GL_EXT_semaphore_fd is kept
+//    from it: eglGetProcAddress, below);
 //  - the client's video frames (decoded by venus into dma-bufs) are imported with EGL_EXT_image_dma_buf_import,
 //    which this file adds (below: ANGLE has it only on a Vulkan with VK_EXT_image_drm_format_modifier).
 #define _GNU_SOURCE
@@ -108,6 +109,31 @@ EXPORT unsigned int eglQueryDevicesEXT(int max, void **devices, int *num)
 	}
 NOGLX(glXGetCurrentContext) NOGLX(glXGetCurrentDisplay) NOGLX(glXGetCurrentDrawable) NOGLX(glXMakeCurrent)
 NOGLX(glXChooseFBConfig) NOGLX(glXGetVisualFromFBConfig)
+
+// Steam's browser process, when SteamVR goes away, moves its pages to its desktop compositor ("GL Composer Thread",
+// browsercomposer_gl.cpp), which loads GLX through a glad loader (glXGetProcAddress for every GLX 1.0-1.4 name) and
+// calls glXQueryVersion and glXQueryExtensionsString without checking that they were found; the extensions string is
+// loaded only for GLX 1.1 and up, and called whatever the version. Those were NULL here: the browser crashed at every
+// SteamVR stop, then once more when Steam restarted it before SteamVR was back (2026-12-15: 2-3 crashes a restart,
+// Steam's VR UI reloaded each time; none with llvmpipe, which has Mesa's GLX). So: GLX 1.4, no extensions, and every
+// other GLX function a stub that fails (returns 0: False, None, NULL). The compositor then finds no visual and draws
+// nothing, and the browser lives on until SteamVR is back (three SteamVR restarts, no crash).
+EXPORT int glXQueryVersion(void *dpy, int *major, int *minor)
+{
+	if (major)
+		*major = 1;
+	if (minor)
+		*minor = 4;
+	return 1;
+}
+EXPORT const char *glXQueryExtensionsString(void *dpy, int screen)
+{
+	return "";
+}
+static long glx_fail(void)
+{
+	return 0;
+}
 
 EXPORT void *eglGetProcAddress(const char *name);
 EXPORT void *glXGetProcAddress(const char *name)
@@ -572,6 +598,15 @@ static void *tex_image_lookup(const char *name)
 
 EXPORT void *eglGetProcAddress(const char *name)
 {
+	if (!strncmp(name, "glX", 3)) { // (above: Steam's desktop compositor)
+		if (!strcmp(name, "glXQueryVersion"))
+			return (void *)glXQueryVersion;
+		if (!strcmp(name, "glXQueryExtensionsString"))
+			return (void *)glXQueryExtensionsString;
+		if (!strcmp(name, "glXGetProcAddress") || !strcmp(name, "glXGetProcAddressARB"))
+			return !strcmp(name, "glXGetProcAddress") ? (void *)glXGetProcAddress : (void *)glXGetProcAddressARB;
+		return (void *)glx_fail;
+	}
 	if (!strcmp(name, "glTexImage2D"))
 		return tex_image_lookup(name);
 	if (!strcmp(name, "glTexStorageMem2DEXT"))
@@ -585,6 +620,16 @@ EXPORT void *eglGetProcAddress(const char *name)
 		return (void *)eglDestroyImageKHR;
 	if (!strcmp(name, "eglQueryString"))
 		return (void *)eglQueryString;
+	// GL_EXT_semaphore(_fd): not given. vrclient (2.19.3, CVRSharedGLTexture) uses its GL/Vulkan semaphores only when
+	// all seven functions are found; its Vulkan semaphore is a binary one exported as an OPAQUE_FD, which the Adreno
+	// blob (and the compat layer, timeline semaphores only) cannot export: the first frame's attempt always failed
+	// ("Failed to get cross-process semaphore FD -1000072003 ... falling back to glFinish()"). That failure pushes a
+	// null entry into the texture's in-flight list, and the texture's destructor dereferences it: Steam's browser
+	// process crashed in VR_Shutdown at every SteamVR restart (2026-12-15, 8 times that day; not with llvmpipe, where
+	// vrclient takes its CPU readback path). Without these functions vrclient takes the glFinish() path from the start,
+	// which is what every frame after the first already did.
+	if (!strncmp(name, "gl", 2) && strstr(name, "Semaphore") && !strcmp(name + strlen(name) - 3, "EXT"))
+		return NULL;
 	void *p = !strcmp(name, "glRenderbufferStorage") ? (void *)q1_glRenderbufferStorage : gl(name);
 	if (p && trace > 0 && !strcmp(name, "glBlitFramebuffer"))
 		p = (void *)q1_trace_glBlitFramebuffer;
