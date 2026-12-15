@@ -197,7 +197,19 @@ development image had only by hand (fixed since, not yet run again: [installer/R
 "To check on the headset"). So a change that works on the development headset can still fail on a fresh image:
 anything it needs at the root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script. The
 `prebuilt` branch the installer downloads from was first built on 2026-11-29 (`tools/publish-prebuilt.sh`, see
-installer/README.md); it is pushed by hand.
+installer/README.md); since 2026-12-15 a workflow builds and pushes it (below).
+
+### The `prebuilt` branch is built by CI (2026-12-15)
+
+`.github/workflows/prebuilt.yml` builds and publishes the `prebuilt` branch: on each push to `main` that touches the
+sources of the binaries (`src/`, `kernel/`, `initrd/`, the build scripts, the installer files the installer image
+holds, see its `paths` list), and by hand from the Actions tab (`workflow_dispatch`). Three jobs: the boot and installer
+images (`tools/build-boot.sh`, ubuntu-24.04), the arm64 archive (`tools/build-native.sh` in a chroot of Holo's root, on
+the native arm64 runner, so no qemu), and a publish job that runs `tools/publish-prebuilt.sh` and force-pushes the branch.
+When a change adds a binary or a build step, put it in `build-native.sh` / `build-boot.sh` (the workflow runs them as
+they are); change the workflow only when the build environment changes (a new package the scripts need before they
+install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand.
+Written without a first run: read the first run's logs before relying on it.
 
 ## 6. Verifying a change
 

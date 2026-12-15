@@ -50,7 +50,7 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
 
    | What | From | Status |
    | --- | --- | --- |
-   | Our files | this repository's source tree (a zip of the branch, not a release): scripts, configs; our arm64 binaries, the boot and installer images from its `prebuilt` branch, built locally and pushed by hand ([`tools/build-native.sh`](../tools/build-native.sh), [`tools/build-boot.sh`](../tools/build-boot.sh); no CI) | scripts work; binaries: built locally |
+   | Our files | this repository's source tree (a zip of the branch, not a release): scripts, configs; our arm64 binaries, the boot and installer images from its `prebuilt` branch, built and pushed by [`.github/workflows/prebuilt.yml`](../.github/workflows/prebuilt.yml) ([`tools/build-native.sh`](../tools/build-native.sh), [`tools/build-boot.sh`](../tools/build-boot.sh)) | scripts work; binaries: CI, first run pending |
    | Holo packages | Holo's pacman repositories (public, the rootfs's snapshot): [`device/packages.txt`](../device/packages.txt) + dependencies, resolved like pacman does, each file checked against the repository database | works: 367 packages, 434 MB (temporary list, it will change) |
    | SteamOS Holo core aarch64 | `holo-packages.steamos.cloud` (public), `system.rootfs.zst` (tar.zst), 385 MB | works |
    | Steam client arm64 | Valve's client CDN, channel `steam_client_linuxarm64` (public): 35 zips, ~1 GB, staged as they are (the build unpacks them) | works |
@@ -131,8 +131,9 @@ The user must not reinstall for each improvement. The system is split so that ea
 - `Quest1-SteamOS.exe` is the release asset; releases are normal releases (not prereleases), starting at
   **0.0.1**.
 - The boot and installer images and our binaries are on the `prebuilt` branch (one commit, replaced by each
-  build, so the history does not grow with binaries), which the app downloads. There is no CI (removed
-  2026-11-11): they are built locally and pushed there by hand: `tools/build-boot.sh` (kernel, image, installer),
+  build, so the history does not grow with binaries), which the app downloads. Since 2026-12-15 the workflow
+  `.github/workflows/prebuilt.yml` builds and pushes them (on each push to `main` touching their sources, or by hand
+  from the Actions tab; not run yet when written). By hand, as before: `tools/build-boot.sh` (kernel, image, installer),
   `tools/build-native.sh` in a Holo aarch64 root (WSL: a chroot of `system.rootfs.zst` through qemu-user, ~1 h on 16
   cores), then `tools/publish-prebuilt.sh <dir with the three files>` makes the branch's single commit with its
   `manifest.json`, and `git push --force <remote> prebuilt` publishes it. First made 2026-11-29 (native 5.8 MB,
@@ -209,6 +210,6 @@ itself now keeps only what is left ("Worn checks" and the area's section there).
     2026-11-29: Steam starts as before and its background loop still checks Valve's CDN for client updates.)
   - The `prebuilt` branch the installer downloads our binaries from (installer/sources.json): built and committed
     locally on 2026-11-29 (tools/publish-prebuilt.sh), to be pushed by the user (`git push --force <remote>
-    prebuilt`); until then the installer's default path fails. Then: a whole install from the defaults.
+    prebuilt`; now the job of the workflow); until then the installer's default path fails. Then: a whole install from the defaults.
 - While the headset's install system (the small Linux that builds the image on the headset) is building, the
   power LED blinks white <-> purple.

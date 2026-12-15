@@ -1,0 +1,183 @@
+# Rebuilds the `prebuilt` branch the installer downloads from (installer/sources.json "prebuilt", app/install.go):
+# one orphan commit with native-arm64.tar.zst, boot-native-holo.img, installer.img and manifest.json, made by
+# tools/publish-prebuilt.sh. It replaces the manual run of the three build commands (AGENTS.md section 5).
+# Written 2026-12-15 without a first run: see the notes in AGENTS.md before trusting a green or red result.
+name: prebuilt
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'kernel/**'
+      - 'initrd/**'
+      - 'recon/kernel.config'
+      # the installer's micro Linux (tools/build-boot.sh installer) holds these
+      - 'installer/agent.py'
+      - 'installer/build_image.py'
+      - 'installer/btrfsread.py'
+      - 'installer/prepare.py'
+      - 'installer/sources.json'
+      - 'installer/micro-init'
+      # build-native.sh installs this one into the archive
+      - 'device/q1-vrapi-extract.sh'
+      - 'tools/build-boot.sh'
+      - 'tools/build-native.sh'
+      - 'tools/native-deps.txt'
+      - 'tools/publish-prebuilt.sh'
+      - '.github/workflows/prebuilt.yml'
+
+concurrency:
+  group: prebuilt
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    name: boot image and installer image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev device-tree-compiler cpio \
+            gcc-aarch64-linux-gnu curl git python3 unzip xz-utils zstd
+
+      # Android's gcc 4.9 toolchains (work/tc), downloaded by build-boot.sh when missing
+      - name: Cache the kernel toolchains
+        uses: actions/cache@v4
+        with:
+          path: work/tc
+          key: kernel-toolchains-${{ hashFiles('tools/build-boot.sh') }}
+
+      - name: Kernel
+        run: tools/build-boot.sh kernel work kernel-out
+
+      - name: Boot image
+        run: tools/build-boot.sh image work kernel-out out/boot-native-holo.img
+
+      # root: the micro Linux's root file system has device nodes (mknod)
+      - name: Installer image
+        run: |
+          sudo env "PATH=$PATH" tools/build-boot.sh installer work kernel-out out/installer.img
+          sudo chown -R "$(id -u):$(id -g)" out
+
+      - run: ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot-images
+          path: |
+            out/boot-native-holo.img
+            out/installer.img
+          if-no-files-found: error
+          retention-days: 7
+
+  native:
+    name: arm64 binaries (Holo chroot)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      ROOT: /var/tmp/holo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Holo's root, pinned in installer/sources.json
+        id: holo
+        run: |
+          echo "url=$(jq -r .holo_rootfs.url installer/sources.json)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(jq -r .holo_rootfs.sha256 installer/sources.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Holo's root
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: holo/system.rootfs.zst
+          key: holo-rootfs-${{ steps.holo.outputs.sha }}
+
+      - name: Download and check Holo's root
+        run: |
+          mkdir -p holo
+          [ -f holo/system.rootfs.zst ] || curl -fsSL --retry 3 -o holo/system.rootfs.zst '${{ steps.holo.outputs.url }}'
+          echo '${{ steps.holo.outputs.sha }}  holo/system.rootfs.zst' | sha256sum -c -
+
+      - name: Unpack it and set up the chroot
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd
+          sudo mkdir -p "$ROOT"
+          # as installer/build_image.py (step holo) unpacks it
+          zstd -dc holo/system.rootfs.zst | sudo tar -xp --xattrs --xattrs-include='*' --numeric-owner -C "$ROOT"
+          sudo mkdir -p "$ROOT/repo" "$ROOT/out" "$ROOT/proc" "$ROOT/sys" "$ROOT/dev/pts"
+          mkdir -p out
+          sudo mount --bind "$GITHUB_WORKSPACE" "$ROOT/repo"
+          sudo mount --bind "$GITHUB_WORKSPACE/out" "$ROOT/out"
+          sudo mount -t proc proc "$ROOT/proc"
+          sudo mount --rbind /sys "$ROOT/sys"
+          sudo mount --rbind /dev "$ROOT/dev"
+          # the root's resolv.conf is a link into /run, which does not exist in the chroot
+          sudo rm -f "$ROOT/etc/resolv.conf"
+          sudo cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+          # pacman in a chroot: Holo's repositories are unsigned (installer/build_image.py also uses SigLevel = Never;
+          # every file is checked against the database's sha256), so no keyring is needed; CheckSpace reads
+          # /proc/mounts for the root, which a chroot has no entry for; DisableSandbox is added by build-native.sh
+          sudo sed -i -e 's/^SigLevel.*/SigLevel = Never/' -e 's/^CheckSpace/#CheckSpace/' "$ROOT/etc/pacman.conf"
+          echo '--- pacman.conf'; grep -vE '^\s*(#|$)' "$ROOT/etc/pacman.conf"
+          echo '--- mirrorlist'; sudo sh -c "grep -h '^Server' $ROOT/etc/pacman.d/mirrorlist* || echo 'NO SERVER LINE'"
+          sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin /bin/sh -c \
+            'uname -m; pacman --version | head -2; getent hosts holo-packages.steamos.cloud || true'
+
+      - name: Build
+        run: |
+          df -h /
+          sudo chroot "$ROOT" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin HOME=/root \
+            LANG=C.UTF-8 JOBS="$(nproc)" W=/var/tmp/q1native \
+            /bin/bash /repo/tools/build-native.sh /repo /out/native-arm64.tar.zst
+          sudo chown -R "$(id -u):$(id -g)" out
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: out/native-arm64.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish the prebuilt branch
+    needs: [boot, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - run: ls -l files
+
+      - name: Make the branch and push it
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          tools/publish-prebuilt.sh files "$GITHUB_SHA"
+          git push --force origin prebuilt
