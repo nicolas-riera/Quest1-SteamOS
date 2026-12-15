@@ -7,7 +7,7 @@ throwaway machine (tools/ci/local-ci.sh makes one, runs this in it, and deletes 
 What it does: `run:` steps through `bash --noprofile --norc -eo pipefail` as the runner does, with `env:` (job and
 step), `working-directory`, `if:` (jobs and steps), `timeout-minutes`, `${{ }}` expressions for the contexts the
 workflows here use (github.event_name, github.event.*, github.sha, steps.<id>.outputs, hashFiles), GITHUB_OUTPUT,
-GITHUB_WORKSPACE and GITHUB_ACTIONS=true. actions/checkout: for pull_request the checked-out commit is a merge of
+GITHUB_ENV, GITHUB_WORKSPACE and GITHUB_ACTIONS=true. actions/checkout: for pull_request the checked-out commit is a merge of
 HEAD into BASE (as refs/pull/N/merge), shallow unless fetch-depth is 0. actions/cache: always a miss.
 actions/upload-artifact: copied to ~/artifacts. Any other `uses:` is reported and skipped. Jobs run one after the
 other, in the file's order (needs: is not followed: a job whose `if:` is false is skipped)."""
@@ -97,6 +97,24 @@ def upload(st):
     return ok or w.get("if-no-files-found") != "error"
 
 
+def read_env_file(path):
+    """GITHUB_ENV's format: NAME=value lines, or NAME<<DELIMITER, the value's lines, DELIMITER"""
+    out, lines = {}, open(path).read().splitlines()
+    while lines:
+        l = lines.pop(0)
+        if "<<" in l and ("=" not in l or l.index("<<") < l.index("=")):
+            k, delim = l.split("<<", 1)
+            val = []
+            while lines and lines[0] != delim:
+                val.append(lines.pop(0))
+            lines = lines[1:]
+            out[k] = "\n".join(val)
+        elif "=" in l:
+            k, v = l.split("=", 1)
+            out[k] = v
+    return out
+
+
 def run_job(name, job):
     ev = ({"pull_request": {"number": 1, "base": {"sha": A.base}, "head": {"sha": A.head}}}
           if A.event == "pull_request" else {"before": A.base})
@@ -109,6 +127,7 @@ def run_job(name, job):
     jenv = {k: subst(str(v), ctx) for k, v in (job.get("env") or {}).items()}
     limit = int(job.get("timeout-minutes", 360)) * 60
     t0 = time.time()
+    genv = {}  # what earlier steps wrote to GITHUB_ENV
     for i, st in enumerate(job["steps"]):
         sname = st.get("name") or st.get("uses") or st["run"].strip().splitlines()[0]
         if st.get("if") is not None and not evaluate(str(st["if"]), ctx):
@@ -131,11 +150,14 @@ def run_job(name, job):
         if uses:
             print(f"    not simulated: {uses}", flush=True)
             continue
-        outf = f"/tmp/ci_output_{i}"
+        outf, envf = f"/tmp/ci_output_{i}", f"/tmp/ci_env_{i}"
         open(outf, "w").close()
+        open(envf, "w").close()
         env = dict(os.environ, CI="true", GITHUB_ACTIONS="true", GITHUB_WORKSPACE=WS, GITHUB_SHA=gh.sha,
-                   GITHUB_EVENT_NAME=A.event, GITHUB_OUTPUT=outf, RUNNER_OS="Linux", RUNNER_TEMP="/tmp")
+                   GITHUB_EVENT_NAME=A.event, GITHUB_OUTPUT=outf, GITHUB_ENV=envf, RUNNER_OS="Linux",
+                   RUNNER_TEMP="/tmp")
         env.update(jenv)
+        env.update(genv)
         env.update({k: subst(str(v), ctx) for k, v in (st.get("env") or {}).items()})
         script = f"/tmp/ci_step_{i}.sh"
         with open(script, "w") as f:
@@ -147,6 +169,7 @@ def run_job(name, job):
         except subprocess.TimeoutExpired:
             print(f"=== job {name}: TIMED OUT (timeout-minutes: {limit // 60})", flush=True)
             return False
+        genv.update(read_env_file(envf))
         if st.get("id"):
             with open(outf) as f:
                 ctx["steps"][st["id"]] = {"outputs": dict(l.split("=", 1) for l in f.read().splitlines() if "=" in l)}
