@@ -48,6 +48,7 @@
 #include "camera.h"
 #include "chaperone_frame.h"
 #include "quest1_hmd_pose.h"
+#include "quest1_lens_model.h"
 #include "controllers.h"
 
 #include <atomic>

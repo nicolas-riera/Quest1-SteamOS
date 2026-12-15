@@ -372,8 +372,12 @@ method (finite-difference Jacobian, from the point clamped to the viewport, at m
 coordinates): every `QUEST1_DIRECT_FLIP` orientation and the decentring are followed with no second copy of the model.
 When vrcompositor does no distortion (Monado's lens, or no direct scanout) both functions stay the identity.
 
-Checked off the headset: the two functions built in a test program with the driver's code, a made-up decentring,
-flips 19 and 3, both eyes, each channel, a 41x41 grid of viewport points: every forward image inside the texture
-inverted back within 3e-5 (in 3-4 steps); 157 of 20,172 viewport corners whose image is far outside the texture (1.4 to
-1.9) return false, which OpenVR allows. The driver builds (native g++ against the public SDK headers). Not checked on
+The lens model and its inverse are plain functions in `src/steamvr-quest1/quest1_lens_model.h` (no OpenVR or OpenXR
+types), which the driver calls and `src/steamvr-quest1/test_lens_model.cpp` tests with any C++11 compiler, on any OS:
+`c++ -std=c++11 -O2 -o test_lens_model test_lens_model.cpp && ./test_lens_model` (MSVC: `cl /EHsc /O2
+test_lens_model.cpp`). It checks the CatmullRom10 knots, the flips as mirrors, the channels' order, and the inverse
+over a 41x41 viewport grid for flips 0, 3, 8, 16, 19 and 27, both eyes, each channel, with and without a decentring:
+every forward image inside the texture comes back within 2e-4 of its viewport point, and every inverse returned maps
+back to its texture point. Corners whose image is far outside the texture (1.4 to 1.9) return false, which OpenVR
+allows. It checks properties, not counts, so it holds across compilers and architectures (FMA contraction, fast-math). The driver builds (native g++ against the public SDK headers). Not checked on
 the headset: the distort_geom placement it changes, with direct scanout and Monado's lens off.
