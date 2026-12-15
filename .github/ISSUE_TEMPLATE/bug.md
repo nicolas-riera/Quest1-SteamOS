@@ -6,21 +6,26 @@ labels: bug
 ---
 
 <!--
-Issues are public. Never paste serial numbers, Steam IDs, account or host names, Wi-Fi names, MAC addresses, camera
-images, Steam Link VR connection IDs or core dumps (AGENTS.md, section 3). Write in English.
-Area: Streaming, Passthrough, Tracking, Controllers, Hand tracking, Audio, Desktop, Chromium, Steam UI, Power,
-Stability, Installer... Priority: P1 (blocks use), P2 (gets in the way), P3 (minor), P4 (later).
+Issues are public: no serial numbers, Steam IDs, account, host or Wi-Fi names, camera images or connection IDs
+(AGENTS.md section 3). Write in English. Priority: P1 (blocks use), P2, P3, P4 (later).
 -->
 
 **Area:** ... · **Type:** Bug · **Priority:** P2
 
-### What
-<!-- What happens, when, and how often. How to make it happen: the steps, worn or on the table, over USB or Wi-Fi.
-     What was seen in the logs (docs/ and AGENTS.md section 6 say where they are). -->
+**Describe the bug**
+<!-- What happens, when, and how often. -->
 
-### Done when
-<!-- How to know it is fixed: a check on the headset, with a number when there is one. -->
--
+**To reproduce**
+1.
+2.
 
-### Source
-<!-- The docs/ page of the area, a commit, or "User report, YYYY-MM-DD". -->
+**Expected behavior**
+
+**Setup**
+<!-- Image commit, SteamVR version, worn or on the table, USB or Wi-Fi. -->
+
+**Root cause** (if known)
+<!-- At which commit, file:line, and how it was found. -->
+
+**Done when**
+<!-- The check on the headset that shows it is fixed. -->

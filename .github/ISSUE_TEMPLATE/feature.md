@@ -6,18 +6,19 @@ labels: enhancement
 ---
 
 <!--
-Issues are public: no personal data (AGENTS.md, section 3). Write in English.
-Priority: P1 (needed soon), P2, P3, P4 (later).
+Issues are public: no personal data (AGENTS.md section 3). Write in English. Priority: P1 (needed soon) to P4 (later).
+A large feature can be a parent issue with a list of its parts: "- [ ] #123 part one".
 -->
 
 **Area:** ... · **Type:** Feature · **Priority:** P3
 
-### What
-<!-- What it should do, for whom, and how it should behave by default. -->
+**The problem**
+<!-- What is missing or gets in the way today. -->
 
-### Done when
-<!-- What must work, checked on the headset. -->
--
+**The solution I'd like**
+<!-- What it should do, and how it behaves by default. -->
 
-### Source
-<!-- The docs/ page of the area, or "User request, YYYY-MM-DD". -->
+**Alternatives considered**
+
+**Done when**
+<!-- What must work on the headset, and its test. -->
