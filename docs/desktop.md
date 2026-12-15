@@ -515,7 +515,13 @@ more. No freeze of the system.
   `qnv_model` made no gralloc model buffer (sizes -1 and -1), then `vkAllocateMemory` gave
   `VK_ERROR_INVALID_EXTERNAL_HANDLE`. The 720x720, 1280x720 and 1920x1080 frames of the same session were
   imported. The third restart had no import error before it (issue #82).
-- **Two windows of one app**: Chromium's task manager opened in Chromium's overlay. It hid the browser window, with
+  Cause, found the same day: the layer kept its gralloc model buffers (one per size and usage, two usages tried per
+  size) in 4 places that it never gave back, so from the third size on no model was made. The least recently used
+  model is now released for a new size, and the caller holds the lock while it uses one. Reproduced on the table with
+  `tools/headset-dev/vsizes/vsizes.sh` (five sizes in turn for 60 s, 19 decoder sessions): before, 3 failed 480x600
+  imports and 3 GPU process restarts; after, 0 and 0. vrcompositor, which imports the stream's frames the same way,
+  ran with the new layer after a SteamVR restart. The third restart's cause is still unknown.
+- **Two windows of one app** (fixed the same day: one overlay per main window, below): Chromium's task manager opened in Chromium's overlay. It hid the browser window, with
   no way back to it, and closing the overlay closed both. q1apps shows all of a client's windows on one canvas,
   main windows full size (above) (issue #83).
 
