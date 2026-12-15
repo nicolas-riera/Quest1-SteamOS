@@ -5,13 +5,17 @@
 D=/tmp/rsmon; rm -rf $D; mkdir -p $D; L=/home/steamos/.local/share/Steam/logs
 end=$(( $(date +%s) + ${1:-300} )); snaps=0; lastsnap=0
 P=$(pgrep -x vrcompositor); a=$(awk '{print $14+$15}' /proc/$P/stat)
+# "<uptime s> <GPU busy us>" from gpu_clock_stats (gpu_busy_percentage reads 0 % with the panels on: docs/frame-features.md)
+gpubusy() { awk '{s=0; for (i=1; i<=NF; i++) s+=$i} END{printf "%s %.0f", u, s}' u="$(cut -d' ' -f1 /proc/uptime)" /sys/class/kgsl/kgsl-3d0/gpu_clock_stats; }
+g0=$(gpubusy)
 while [ $(date +%s) -lt $end ]; do
 	sleep 2
 	b=$(awk '{print $14+$15}' /proc/$P/stat 2>/dev/null || echo $a)
 	step=$(python3 /root/cdp.py "ConstructStore.roomSetupStep" 2>/dev/null | grep -o '"value": [0-9]*' | grep -o '[0-9]*$')
 	mon=$(journalctl -u monado -n 1 --no-pager -o cat | sed -n 's/.*direct: \([0-9.]*\/s warped ([0-9.]*\/s of them fresh)\).*late \([0-9]*\).*/\1 late \2/p')
 	drv=$(grep -h "frames/s shown" $L/vrserver.txt | tail -1 | sed 's/.*quest1: \([0-9.]*\) SteamVR.*/\1/')
-	echo "$(date +%T) step ${step:-?} | monado $mon | steamvr ${drv}/s | gpu $(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage) | vrcompositor cpu $(( (b-a)*100/200 ))%" >> $D/log.txt
+	g1=$(gpubusy); gpu=$(echo "$g0 $g1" | awk 'NF==4 && $3>$1 {printf "%.0f %%", 100*($4-$2)/(($3-$1)*1e6)}'); g0=$g1
+	echo "$(date +%T) step ${step:-?} | monado $mon | steamvr ${drv}/s | gpu ${gpu:-?} | vrcompositor cpu $(( (b-a)*100/200 ))%" >> $D/log.txt
 	a=$b
 	now=$(date +%s)
 	if [ "$step" = 7 ] && [ $snaps -lt 3 ] && [ $((now - lastsnap)) -ge 15 ]; then
