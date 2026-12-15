@@ -124,9 +124,11 @@ def check_file(path, data, tmp):
         else:
             r = subprocess.run([sys.executable, "-m", "pyflakes", tmp], capture_output=True, text=True)
             if r.returncode and "No module named pyflakes" not in r.stderr:
+                src = data.decode("utf-8").splitlines()
                 for l in r.stdout.splitlines():
                     m = re.match(r"[^:]+:(\d+):(?:\d+:)? (.*)", l)
-                    if m:
+                    # pyflakes ignores flake8's "# noqa" marks; a line marked so is meant as it is
+                    if m and not (0 < int(m.group(1)) <= len(src) and "# noqa" in src[int(m.group(1)) - 1]):
                         report("warning", path, int(m.group(1)), "pyflakes: " + m.group(2))
 
 

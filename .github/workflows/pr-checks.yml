@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
 
       - name: pyflakes
-        run: python3 -m pip install --quiet --user pyflakes
+        run: python3 -m pip install --quiet --user --break-system-packages pyflakes
 
       - name: Checks of what the change adds
         env:
