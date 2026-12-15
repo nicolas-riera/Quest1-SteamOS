@@ -165,9 +165,59 @@ def safe_path(rel, base="stage"):
     return os.path.join(A.scratch, "work", base, *parts)
 
 
+# --- the power LED: blinks white <-> purple while the image builds, then steady -----------------------------
+# The panels are off for the whole install (micro-init, burn-in), so the LED is the only sign on the headset that
+# the build runs. The PMI8998's RGB LED (docs/power-led.md): 0..255 per channel, scaled to Meta's 70/255 like
+# q1-led's default; the kernel's charging triggers are set to none first, or they fight the writes.
+LEDS = "/sys/class/leds"
+LED_TOP = 70
+LED_WHITE, LED_PURPLE = (LED_TOP, LED_TOP, LED_TOP), (LED_TOP, 0, LED_TOP)
+LED_DONE, LED_FAILED = (0, LED_TOP, 0), (LED_TOP, 0, 0)
+LED_BLINK_S = 0.5
+
+
+def led_set(rgb):
+    for ch, v in zip(("red", "green", "blue"), rgb):
+        try:
+            with open("%s/%s/brightness" % (LEDS, ch), "w") as f:
+                f.write(str(v))
+        except OSError:  # no such LED (development on a PC): nothing to show
+            pass
+
+
+def led_take():
+    for ch in ("red", "green", "blue"):
+        try:
+            with open("%s/%s/trigger" % (LEDS, ch), "w") as f:
+                f.write("none")
+        except OSError:
+            pass
+
+
+def led_blink(done):
+    """White and purple in turn until done is set (the build's end), then steady: green if it worked, red if not."""
+    led_take()
+    led_set(LED_WHITE)
+    on = False
+    while not done.wait(LED_BLINK_S):
+        on = not on
+        led_set(LED_PURPLE if on else LED_WHITE)
+    led_set(LED_DONE if state["rc"] == 0 else LED_FAILED)
+
+
 def run_job(name, cmd, env=None):
     with lock:
         lines.append("@agent " + json.dumps({"job": name, "cmd": cmd}))
+    done = threading.Event()
+    if name == "build":
+        threading.Thread(target=led_blink, args=(done,), daemon=True).start()
+    try:
+        run_proc(cmd, env)
+    finally:
+        done.set()
+
+
+def run_proc(cmd, env):
     # stdin /dev/null: the micro Linux's init may have none, and pacman's hooks then get no targets
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          errors="replace", env=dict(os.environ, **(env or {})))

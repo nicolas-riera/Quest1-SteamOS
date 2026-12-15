@@ -96,3 +96,14 @@ orange (70, 19, 0) shows as ff9a00 (checked on the headset, read from sysfs) and
 
 Colours that mix all three channels (pink, warm white) were not measured and are only interpolated. The user's LED
 settings were put back as they were after the calibration.
+
+## 2026-12-15: the LED during an install
+
+The installer's micro Linux has no q1-led and its panels are off for the whole install (`installer/micro-init`), so
+nothing on the headset showed that the image was being built. `installer/agent.py` now drives the LED itself while
+its `build` job runs: the charging triggers set to `none`, then white and purple in turn every 0.5 s, at the same top
+(70/255) as q1-led's default; at the job's end it stays green if the build worked, red if it failed. Only the build
+job does this (not the downloads of `prepare`), and an agent without the LED's sysfs files (development on a PC)
+skips the writes. Checked off the headset only: the agent's job run against fake sysfs files (blinks seen during a
+1.3 s job, green after exit 0, red after exit 3, triggers set to `none`, `prepare` left the LED alone). Not checked:
+the LED's driver in the installer's kernel and the colours on the headset.
