@@ -208,7 +208,11 @@ images (`tools/build-boot.sh`, ubuntu-24.04), the arm64 archive (`tools/build-na
 the native arm64 runner, so no qemu), and a publish job that runs `tools/publish-prebuilt.sh` and force-pushes the branch.
 When a change adds a binary or a build step, put it in `build-native.sh` / `build-boot.sh` (the workflow runs them as
 they are); change the workflow only when the build environment changes (a new package the scripts need before they
-install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand.
+install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand. The same builds run as checks on pull requests that touch those paths (no
+publish job then), next to `.github/workflows/pr-checks.yml`: `tools/ci/pr_checks.py` (section 3's rules on what a
+change adds: personal data, binaries, CRLF, shell and Python syntax) and the unit tests that need no headset. All are
+informative (main only refuses force pushes and deletion). Run `python3 tools/ci/pr_checks.py origin/main` before
+committing; a new host-runnable unit test goes into pr-checks.yml's `unit-tests` job.
 Written without a first run: read the first run's logs before relying on it.
 
 ## 6. Verifying a change

@@ -1,0 +1,61 @@
+# Checks of every pull request (and of pushes to main), informative: main does not require them to pass.
+#  - rules: tools/ci/pr_checks.py on what the change adds (personal data, binaries, CRLF, shell and Python syntax;
+#    shellcheck and pyflakes as warnings), its messages as annotations on the PR's files;
+#  - unit tests that run without a headset (installer/test_agent_led.py, src/steamvr-quest1/test_lens_model.cpp).
+# The builds of the binaries and boot images run in prebuilt.yml, which also runs on pull requests that touch them
+# (without publishing). All of this is free on a public repository's GitHub-hosted runners.
+name: pr-checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: repository rules (personal data, binaries, line endings, syntax)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: pyflakes
+        run: python3 -m pip install --quiet --user pyflakes
+
+      - name: Checks of what the change adds
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # a push that creates the branch, or a manual run: compare with the commit before
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE^{commit}"; then
+            BASE=HEAD~1
+          fi
+          python3 tools/ci/pr_checks.py "$BASE" HEAD
+
+  unit-tests:
+    name: unit tests (no headset)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer agent, power LED (installer/test_agent_led.py)
+        run: python3 installer/test_agent_led.py
+
+      - name: Lens model and its inverse (src/steamvr-quest1/test_lens_model.cpp)
+        working-directory: src/steamvr-quest1
+        run: |
+          for opt in "-O0" "-O2" "-O3 -ffast-math"; do
+            c++ -std=c++11 $opt -Wall -o test_lens_model test_lens_model.cpp
+            ./test_lens_model
+          done

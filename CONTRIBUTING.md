@@ -46,6 +46,11 @@ images or vrlink connection IDs into them (AGENTS.md, section 3).
 
 Pull requests are welcome. Keep each one to one subject and describe how it was tested on the headset.
 
+Each pull request gets automatic checks (`.github/workflows/pr-checks.yml`, informative): personal data, binaries, line
+endings and shell/Python syntax in what it adds, the unit tests that need no headset, and, when it touches the sources
+of the binaries, the full builds of `prebuilt.yml` (nothing is published from a pull request). Run the rules yourself
+before pushing: `python3 tools/ci/pr_checks.py origin/main`.
+
 ## License
 
 By contributing, you agree that your contribution is published under the project's licenses: MIT

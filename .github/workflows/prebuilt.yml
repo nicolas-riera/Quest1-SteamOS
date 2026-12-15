@@ -2,6 +2,7 @@
 # one orphan commit with native-arm64.tar.zst, boot-native-holo.img, installer.img and manifest.json, made by
 # tools/publish-prebuilt.sh. It replaces the manual run of the three build commands (AGENTS.md section 5).
 # Written 2026-12-15 without a first run: see the notes in AGENTS.md before trusting a green or red result.
+# On a pull request that touches the same paths it builds everything as a check and publishes nothing.
 name: prebuilt
 
 on:
@@ -27,9 +28,31 @@ on:
       - 'tools/native-deps.txt'
       - 'tools/publish-prebuilt.sh'
       - '.github/workflows/prebuilt.yml'
+  # the same builds check a pull request that touches them (nothing is published from a pull request)
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'kernel/**'
+      - 'initrd/**'
+      - 'recon/kernel.config'
+      # the installer's micro Linux (tools/build-boot.sh installer) holds these
+      - 'installer/agent.py'
+      - 'installer/build_image.py'
+      - 'installer/btrfsread.py'
+      - 'installer/prepare.py'
+      - 'installer/sources.json'
+      - 'installer/micro-init'
+      # build-native.sh installs this one into the archive
+      - 'device/q1-vrapi-extract.sh'
+      - 'tools/build-boot.sh'
+      - 'tools/build-native.sh'
+      - 'tools/native-deps.txt'
+      - 'tools/publish-prebuilt.sh'
+      - '.github/workflows/prebuilt.yml'
 
 concurrency:
-  group: prebuilt
+  # one run per pull request, and one for main: a pull request's build never cancels main's
+  group: prebuilt-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -161,6 +184,7 @@ jobs:
   publish:
     name: publish the prebuilt branch
     needs: [boot, native]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
