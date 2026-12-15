@@ -269,6 +269,10 @@ measurement, and say what you checked and what you didn't.
   section 3 apply. Keep each issue's status current as the work moves (Backlog, In progress, In review, Done).
 - **Commits**: small and frequent. Subject line `area: what changed`, then a body that explains the cause, the fix
   and what was checked on the headset (see `git log`). Don't commit build outputs (`.gitignore` lists them).
+- **Pull requests and issues follow the templates**, also when opened with `gh` or the API, which skip them: a pull
+  request's description has the sections of `.github/pull_request_template.md` (What changed, Why, Required, When it
+  applies, Verification), and an issue those of its template in `.github/ISSUE_TEMPLATE/`. Tick a Required box only
+  once it is done, and say how on the same line; leave it unticked, with what is left, when it is pending.
 - The repository is public: everything you commit is published. Re-read section 3 before each commit.
 
 ## 8. Where things stand

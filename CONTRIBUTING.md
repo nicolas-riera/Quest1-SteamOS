@@ -26,8 +26,10 @@ To report a problem or propose something new, open an issue and pick a template 
 `.github/ISSUE_TEMPLATE/`). Each one gives the format:
 
 - title `type: what`, where the type is `fix`, `feat`, `perf`, `test`, `chore` or `refactor`;
-- a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4`, then the sections `### What`, `### Done when`
-  and `### Source` (logs, measurements, or the doc page).
+- a body with `**Area:** ... · **Type:** ... · **Priority:** P1-P4`, then the template's sections.
+
+A pull request fills in `.github/pull_request_template.md`: what changed, why, the required checks (branch, issue,
+headset, tests, rules, docs), those that apply, and how it was verified.
 
 Issues are public. Never paste device serial numbers, Steam IDs, account names, Wi-Fi names, host names, camera
 images or vrlink connection IDs into them (AGENTS.md, section 3).
