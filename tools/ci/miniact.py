@@ -62,7 +62,8 @@ def checkout(st, gh):
     subprocess.run(["sudo", "rm", "-rf", WS_ROOT])
     os.makedirs(WS)
     git("init", "-q")
-    git("fetch", "-q", A.bundle, "+refs/*:refs/bundle/*")
+    # HEAD too: from a detached HEAD (a worktree) or a BASE given as a SHA, the bundle has no ref under refs/
+    git("fetch", "-q", A.bundle, "+refs/*:refs/bundle/*", "+HEAD:refs/bundle/HEAD")
     if A.event == "pull_request":
         git("checkout", "-q", "--detach", A.base)
         git("-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", "merge", "-q", "--no-ff", "-m",
