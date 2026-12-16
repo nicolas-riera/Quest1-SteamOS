@@ -2177,13 +2177,23 @@ Three causes, three changes:
    (`src/vklayer-steamvr/quest1_keep_view.h`, `test_keep_view.c`) and counts them ("N without a view: the last one
    kept"): 122 in the 30 min. Longer gaps still show none.
 
-Left: vrcompositor is up to 0.7 fps lower with a session than without one, in its dips as the dashboard opens and
-closes (71.7 with the dashboard left open). Not looked at worn yet.
+With the head moving (`fake-motion-monado.patch`, a 4 deg 2 Hz yaw), the session and the dashboard as above: 70.0-70.2
+fps (min 66.3), no late commit, no black copy out of 7,131. Left: vrcompositor is 0.2-0.7 fps lower with a session than
+without one (1.4-1.6 with the head moving), in its dips as the dashboard opens and closes. Not looked at worn yet.
 
-Issue #100 (Monado missing ~4 frames a second during the night of 2026-12-16 with a game streamed): not seen with the
-normal Monado and the head still: 0-2 late commits a window over the 30 min above, none in 11 windows of 90 s without
-a session earlier the same day (3 of them with the dashboard opened and closed), and no missed vsync in either. The
-night's build had a fake 4 deg, 2 Hz head motion and the force-worn patch; a moving head is what is left to test there.
+**Issue #100** (Monado missing ~4 frames a second during the night of 2026-12-16 with a game streamed) was the second
+cause above. The night's placement test had a head-locked marker (`q1marker`) on all along. VRChat streamed, no
+session, 90 s windows:
+
+| | warp GPU | late commits | GPU busy |
+| --- | --- | --- | --- |
+| Monado before, no marker | 3.74 ms | 0 | 39 % |
+| Monado before, the night's two markers | 7.16 ms | 51 | 61 % |
+| Monado now, the two markers, the head moving | 4.82 ms | 0 | 46 % |
+
+The night's 750-890 late commits a window were more than the 51 here; its build also wrote linear outputs
+(`QUEST1_WARP_USAGE=0`, for the snapshots) and moved the head, not measured together again. Without a head-locked
+overlay the normal Monado was never late: 12 windows of 90 s that day.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

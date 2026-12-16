@@ -29,6 +29,13 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.
+- `dashcycle.py SECONDS [LOG]`: opens the dashboard, opens, scrolls and closes two popups of Steam's VR bar (CDP),
+  closes it, again and again (a cycle is ~28 s). It opens and closes with the left menu button simulated through the
+  driver (`/tmp/quest1-ctrl-press`): `vrdash hide` does not close the dashboard and `vrdash show` opened it only once
+  (2026-12-16); each step's log line says whether it was shown.
+- `spectlum.py SECONDS OUT`: the mean luma and the dark share of each spectator frame Monado makes
+  (`/dev/shm/quest1-spectator`), to find black ones; no picture is kept. Needs a spectator session, or
+  `/tmp/quest1-spectator` made by hand as `steamos`.
 - `snapcrop.py OUT.png`: the dashboard panel only, cut from /tmp/quest1-snap.ppm (no room image around it).
 - `cdp2.py "PAGE TITLE" '[[method, params], ...]'`: sends CDP commands to a Steam page (exact title first, then a
   substring); `Page.captureScreenshot` results go to /tmp/cdpshot<N>.png, ["sleep", s] waits.
