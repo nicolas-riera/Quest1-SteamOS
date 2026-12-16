@@ -1078,7 +1078,7 @@ chmod 755 /usr/local/sbin/quest1-standby
 
 mkdir -p /etc/systemd/system/systemd-suspend.service.d
 cat > /etc/systemd/system/systemd-suspend.service.d/quest1-standby.conf <<'EOF'
-# Frame mode: "Sleep" is a standby, not a kernel suspend (see /usr/local/sbin/quest1-standby)
+# Frame mode: "Sleep" runs quest1-standby (a kernel suspend, or the awake standby while a PC holds the USB port)
 [Service]
 ExecStart=
 ExecStart=/usr/local/sbin/quest1-standby
