@@ -30,6 +30,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   alone, the dashboard, the room view, both, then the dashboard toggled; vrcompositor's fps, Monado's warp, the
   spectator's and each GPU context's time. Without the controllers' models, the pointer and the hands, the bench gave
   71 fps where the worn session fell to 25-55 (2026-12-16).
+- `spectgreen.py SECONDS`: the spectator's pictures with the PC's key colour left in (a green flash), from a grid of
+  their chroma; no picture kept.
 - `stallcatch.py SECONDS [OUTDIR] [MS]`: a flight recorder for the tracking's rare stalls: keeps the last seconds of who
   blocked, the memory reclaim and the storage's requests in a ftrace instance, saved when Meta's sensor HAL reports a
   packet that took MS (15) or more.

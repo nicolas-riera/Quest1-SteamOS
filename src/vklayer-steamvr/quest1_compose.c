@@ -614,10 +614,11 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 }
 
 //! A half whose frame has no view of the picture keeps the last one seen (quest1_keep_view.h). True when it did.
-static bool qmc_keep_view(int h, struct q1d_stream_half *half)
+static bool qmc_keep_view(int h, struct q1d_stream_half *half, uint32_t *key)
 {
+	const bool keyed = qcp_stream_keyed();
 	pthread_mutex_lock(&qmc.lock);
-	const bool kept = qkv_apply(&qmc.kv, h, half, now_ns());
+	const bool kept = qkv_apply(&qmc.kv, h, half, key, keyed, now_ns());
 	pthread_mutex_unlock(&qmc.lock);
 	return kept;
 }
@@ -693,7 +694,7 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 					st.buf = -1;
 					break;
 				}
-				kept_view |= qmc_keep_view(h, &st.half[h]);
+				kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
 			}
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;

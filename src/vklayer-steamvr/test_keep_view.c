@@ -39,54 +39,84 @@ int main(void)
 	const uint64_t ms = 1000000ull;
 	struct qkv k;
 	memset(&k, 0, sizeof(k));
+	uint32_t key = 0;
 
 	// no view yet: nothing to keep, the half stays without one
 	struct q1d_stream_half a = none();
-	CHECK(!qkv_apply(&k, 0, &a, 1000 * ms));
+	CHECK(!qkv_apply(&k, 0, &a, &key, false, 1000 * ms));
 	CHECK(a.inside[2] == 0.0f);
 
 	// a frame with a view is left as it is, and remembered
 	struct q1d_stream_half v = view(0.1f), b = v;
-	CHECK(!qkv_apply(&k, 0, &b, 1000 * ms));
+	CHECK(!qkv_apply(&k, 0, &b, &key, false, 1000 * ms));
 	CHECK(memcmp(&b, &v, sizeof(v)) == 0);
 
 	// the next frame has none (the dashboard opening): it takes the last view
 	struct q1d_stream_half c = none();
-	CHECK(qkv_apply(&k, 0, &c, 1014 * ms));
+	CHECK(qkv_apply(&k, 0, &c, &key, false, 1014 * ms));
 	CHECK(memcmp(&c, &v, sizeof(v)) == 0);
 
 	// the other half has its own: none seen there yet
 	struct q1d_stream_half d = none();
-	CHECK(!qkv_apply(&k, 1, &d, 1014 * ms));
+	CHECK(!qkv_apply(&k, 1, &d, &key, false, 1014 * ms));
 	CHECK(d.inside[2] == 0.0f);
 
 	// still kept just under QKV_KEEP_NS after the last view, not at it or later (the stream gone: black)
 	struct q1d_stream_half e = none();
-	CHECK(qkv_apply(&k, 0, &e, 1499 * ms));
+	CHECK(qkv_apply(&k, 0, &e, &key, false, 1499 * ms));
 	struct q1d_stream_half f = none();
-	CHECK(!qkv_apply(&k, 0, &f, 1500 * ms));
+	CHECK(!qkv_apply(&k, 0, &f, &key, false, 1500 * ms));
 	CHECK(f.inside[2] == 0.0f);
 
 	// a newer view replaces the remembered one
 	struct q1d_stream_half w = view(0.3f), g = w, h = none();
-	CHECK(!qkv_apply(&k, 0, &g, 2000 * ms));
-	CHECK(qkv_apply(&k, 0, &h, 2010 * ms));
+	CHECK(!qkv_apply(&k, 0, &g, &key, false, 2000 * ms));
+	CHECK(qkv_apply(&k, 0, &h, &key, false, 2010 * ms));
 	CHECK(memcmp(&h, &w, sizeof(w)) == 0);
 
 	// a view with a zero height counts as none
 	struct q1d_stream_half z = view(0.7f);
 	z.inside[3] = 0.0f;
-	CHECK(qkv_apply(&k, 0, &z, 2020 * ms));
+	CHECK(qkv_apply(&k, 0, &z, &key, false, 2020 * ms));
 	CHECK(memcmp(&z, &w, sizeof(w)) == 0);
 
 	// a clock that went back (another frame's time) keeps nothing
 	struct q1d_stream_half y = none();
-	CHECK(!qkv_apply(&k, 0, &y, 1900 * ms));
+	CHECK(!qkv_apply(&k, 0, &y, &key, false, 1900 * ms));
 
 	// out of range halves are left alone
 	struct q1d_stream_half x = none();
-	CHECK(!qkv_apply(&k, 2, &x, 2030 * ms));
-	CHECK(!qkv_apply(&k, -1, &x, 2030 * ms));
+	CHECK(!qkv_apply(&k, 2, &x, &key, false, 2030 * ms));
+	CHECK(!qkv_apply(&k, -1, &x, &key, false, 2030 * ms));
+
+	// the room view on: the PC keys its picture (2, green). A frame without a view has no key either: both are kept,
+	// in either half, and a later frame's own key is its own again
+	struct qkv r;
+	memset(&r, 0, sizeof(r));
+	for (int h = 0; h < 2; h++) {
+		struct q1d_stream_half e = view(0.2f);
+		key = 2;
+		CHECK(!qkv_apply(&r, h, &e, &key, false, 5000 * ms));
+		CHECK(key == 2);
+	}
+	for (int h = 0; h < 2; h++) {
+		struct q1d_stream_half e = none();
+		key = 0;
+		CHECK(qkv_apply(&r, h, &e, &key, false, 5014 * ms));
+		CHECK(key == 2);
+	}
+	struct q1d_stream_half off = view(0.2f);
+	key = 0;
+	CHECK(!qkv_apply(&r, 0, &off, &key, false, 5028 * ms));
+	CHECK(key == 0);
+	off = none();
+	CHECK(qkv_apply(&r, 0, &off, &key, false, 5042 * ms));
+	CHECK(key == 0);
+	// the room view comes on again: vrlink's pictures are keyed before a view says so
+	off = none();
+	key = 0;
+	CHECK(qkv_apply(&r, 0, &off, &key, true, 5056 * ms));
+	CHECK(key == 2);
 
 	if (!failed)
 		printf("test_keep_view: all checks passed\n");
