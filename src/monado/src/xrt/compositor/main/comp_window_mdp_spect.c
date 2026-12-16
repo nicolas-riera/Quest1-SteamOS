@@ -9,7 +9,8 @@
  * session), the left eye's render, cropped to 16:10 around the view's axis and scaled to SPECT_W x SPECT_H, goes to
  * SPECT_FILE every second vsync (36 a second), as NV12 (BT.709 full range) for q1screencast, which hands it to
  * Steam's PipeWire capture as is. Lens mode only (the layer's buffers are the undistorted eye renders). One compute
- * pass (quest1_spect_spv.h) samples the eye render (crop and bilinear scale, as a blit would) and writes NV12, which
+ * pass (quest1_spect_spv.h) samples the eye render (crop and bilinear scale, as a blit would), with Steam Link VR's
+ * picture under it when the frame carries one (see spect_stream), and writes NV12, which
  * a buffer copy moves into cached host memory (the blob allows no cached memory for storage buffers): no
  * intermediate image, no conversion on the CPU, 1.4 MB read back instead of 3.7. It is a
  * submission of its own after the warp's, never waited for on the vsync thread: a later tick sees its fence and hands
@@ -41,9 +42,32 @@ struct spect_push
 {
 	float origin[2], scale[2];
 	uint32_t w, h, swap_rb;
-	uint32_t has_hud; //!< blend the head-locked overlays (binding 2)
-	float tan[4];     //!< the eye render's tangents: left, right, up, down
-	float rot[3][4];  //!< rows: the warp's rotation, from the head of the display time into the head of the render
+	uint32_t flags;  //!< SPECT_HUD, SPECT_PIC, SPECT_EMPTY
+	float tan[4];    //!< the eye render's tangents: left, right, up, down
+	float rot[3][4]; //!< rows: the warp's rotation, from the head of the display time into the head of the render
+};
+#define SPECT_HUD 1u   //!< blend the head-locked overlays (binding 2)
+#define SPECT_PIC 2u   //!< Steam Link VR's picture (binding 3) under the frame, with spect_stream (binding 4)
+#define SPECT_EMPTY 4u //!< the frame's buffer holds nothing (Q1D_FRAME's stream.empty): not read
+
+/*
+ * Steam Link VR's picture in the spectator's frame (2026-12-16, issue #101). Since 2026-12-04 Monado's warp composites
+ * the picture under the frame's overlays (quest1_compose_spv.h) and vrcompositor's distortion pass no longer draws it
+ * into the frame's buffer, so the spectator's copy of that buffer had no picture: the layer sent the picture back to
+ * vrcompositor while a spectator session ran (/tmp/quest1-spectator). That cost the headset its frame rate (VRChat
+ * streamed, the dashboard opened and closed: vrcompositor 71.6 -> 69.2-69.8 fps, GPU 43 -> 66 % busy) and the
+ * spectator showed black runs of up to 0.6 s as the dashboard opened or closed and its popups came and went, already
+ * black in this copy. Now the copy composites the picture as the warp does, from the frame's q1d_stream, half 1 (the
+ * left eye), and the layer keeps the picture in Monado's path whatever the spectator does.
+ */
+//! the shader's uniform buffer (std140): the half's q1d_stream_half and the frame's colour work
+struct spect_stream
+{
+	float h[3][4]; //!< rows of q1d_stream_half's h
+	float uv[4], inside[4], place[4], tile[4];
+	float key[4];   //!< key_lo, key_hi, key_min, key colour
+	float scale[4]; //!< w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (trivial)
+	float post[4];  //!< w: the floor
 };
 
 static void *
@@ -106,6 +130,9 @@ spect_free(struct mdp_target *t)
 	if (S->gbuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->gbuf, NULL);
 	if (S->gbuf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->gbuf_mem, NULL);
 	if (S->buf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->buf_mem, NULL);
+	if (S->umap != NULL) vk->vkUnmapMemory(vk->device, S->ubuf_mem);
+	if (S->ubuf != VK_NULL_HANDLE) vk->vkDestroyBuffer(vk->device, S->ubuf, NULL);
+	if (S->ubuf_mem != VK_NULL_HANDLE) vk->vkFreeMemory(vk->device, S->ubuf_mem, NULL);
 	if (S->pipeline != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, S->pipeline, NULL);
 	if (S->playout != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, S->playout, NULL);
 	if (S->dpool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(vk->device, S->dpool, NULL);
@@ -127,6 +154,9 @@ spect_free(struct mdp_target *t)
 	S->sampler = VK_NULL_HANDLE;
 	S->buf_mem = VK_NULL_HANDLE;
 	S->buf = S->gbuf = VK_NULL_HANDLE;
+	S->ubuf = VK_NULL_HANDLE;
+	S->ubuf_mem = VK_NULL_HANDLE;
+	S->umap = NULL;
 	S->gbuf_mem = VK_NULL_HANDLE;
 	S->map = S->shm = NULL;
 	S->cpool = VK_NULL_HANDLE;
@@ -160,18 +190,22 @@ spect_init(struct mdp_target *t, const struct direct_buf *src)
 	                           .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 	                           .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 	                           .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
-	VkDescriptorSetLayoutBinding dslb[3] = {
+	VkDescriptorSetLayoutBinding dslb[5] = {
 	    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
 	    {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
 	    {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+	    {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+	    {4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
 	};
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-	                                         .bindingCount = 3,
+	                                         .bindingCount = 5,
 	                                         .pBindings = dslb};
-	VkDescriptorPoolSize dps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
+	VkDescriptorPoolSize dps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3},
+	                               {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
+	                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 	                                   .maxSets = 1,
-	                                   .poolSizeCount = 2,
+	                                   .poolSizeCount = 3,
 	                                   .pPoolSizes = dps};
 	VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(struct spect_push)};
 	if (vk->vkCreateSampler(vk->device, &sci, NULL, &S->sampler) != VK_SUCCESS ||
@@ -267,6 +301,23 @@ spect_init(struct mdp_target *t, const struct direct_buf *src)
 		goto fail;
 	}
 	S->map = map;
+	// the picture's parameters, written by the vsync thread before each copy (none is in flight then)
+	bci.size = sizeof(struct spect_stream);
+	bci.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+	if (vk->vkCreateBuffer(vk->device, &bci, NULL, &S->ubuf) != VK_SUCCESS) {
+		goto fail;
+	}
+	vk->vkGetBufferMemoryRequirements(vk->device, S->ubuf, &mr);
+	mai.allocationSize = mr.size;
+	mai.memoryTypeIndex = warp_memory_type(vk, mr.memoryTypeBits,
+	                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+	void *umap = NULL;
+	if (mai.memoryTypeIndex == UINT32_MAX || vk->vkAllocateMemory(vk->device, &mai, NULL, &S->ubuf_mem) != VK_SUCCESS ||
+	    vk->vkBindBufferMemory(vk->device, S->ubuf, S->ubuf_mem, 0) != VK_SUCCESS ||
+	    vk->vkMapMemory(vk->device, S->ubuf_mem, 0, VK_WHOLE_SIZE, 0, &umap) != VK_SUCCESS) {
+		goto fail;
+	}
+	S->umap = umap;
 	VkCommandPoolCreateInfo cpci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 	                                .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
 	                                .queueFamilyIndex = vk->main_queue->family_index};
@@ -381,7 +432,30 @@ spect_tick(struct mdp_target *t)
 		hud = NULL;
 	}
 	VkDescriptorImageInfo hii = {S->sampler, hud != NULL ? hud->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-	VkWriteDescriptorSet wds[3] = {
+	// Steam Link VR's picture under the frame (see spect_stream): the stream buffer the warp just read for this frame
+	// (lens mode: every commit is a warp, which imported it and left it SHADER_READ_ONLY_OPTIMAL)
+	const struct q1d_stream *st = &D->latest_frame.stream;
+	const struct direct_buf *pic = st->buf >= 0 && st->buf < Q1D_STREAM_BUFS ? &D->stream[st->buf] : NULL;
+	if (pic != NULL && pic->view == VK_NULL_HANDLE) {
+		pic = NULL;
+	}
+	if (pic != NULL) {
+		const struct q1d_stream_half *sh = &st->half[1];
+		struct spect_stream u = {
+		    .h = {{sh->h[0], sh->h[1], sh->h[2], 0}, {sh->h[3], sh->h[4], sh->h[5], 0}, {sh->h[6], sh->h[7], sh->h[8], 0}},
+		    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
+		    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
+		    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
+		};
+		memcpy(u.uv, sh->uv, sizeof(u.uv));
+		memcpy(u.inside, sh->inside, sizeof(u.inside));
+		memcpy(u.place, sh->place, sizeof(u.place));
+		memcpy(u.tile, sh->tile, sizeof(u.tile));
+		memcpy(S->umap, &u, sizeof(u));
+	}
+	VkDescriptorImageInfo pii = {S->sampler, pic != NULL ? pic->view : src->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+	VkDescriptorBufferInfo ubi = {S->ubuf, 0, VK_WHOLE_SIZE};
+	VkWriteDescriptorSet wds[5] = {
 	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
 	     .dstSet = S->set,
 	     .dstBinding = 0,
@@ -400,8 +474,20 @@ spect_tick(struct mdp_target *t)
 	     .descriptorCount = 1,
 	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
 	     .pImageInfo = &hii},
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+	     .dstSet = S->set,
+	     .dstBinding = 3,
+	     .descriptorCount = 1,
+	     .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+	     .pImageInfo = &pii},
+	    {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+	     .dstSet = S->set,
+	     .dstBinding = 4,
+	     .descriptorCount = 1,
+	     .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+	     .pBufferInfo = &ubi},
 	};
-	vk->vkUpdateDescriptorSets(vk->device, 3, wds, 0, NULL);
+	vk->vkUpdateDescriptorSets(vk->device, 5, wds, 0, NULL);
 	// The view returns red and blue swapped for linear BGRA inputs unless it swizzles them back (warp_import_usage:
 	// only when the outputs are UBWC); UBWC inputs are RGBA (bgra 0).
 	struct spect_push pc = {
@@ -410,7 +496,7 @@ spect_tick(struct mdp_target *t)
 	    .w = SPECT_W,
 	    .h = SPECT_H,
 	    .swap_rb = D->bgra && !D->out[0][0].ubwc,
-	    .has_hud = hud != NULL,
+	    .flags = (hud != NULL ? SPECT_HUD : 0) | (pic != NULL ? SPECT_PIC | (st->empty ? SPECT_EMPTY : 0) : 0),
 	    .tan = {D->tan_l[1], D->tan_r[1], D->tan_u[1], D->tan_d[1]},
 	};
 	// the warp's rotation as a matrix (quat_rotate's): the spectator sees the frame where the panels show it, not with

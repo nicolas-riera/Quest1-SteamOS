@@ -279,6 +279,9 @@ struct direct_spect
 	VkBuffer buf; //!< gbuf copied here for the CPU: cached memory is not allowed for storage buffers on this blob
 	VkDeviceMemory buf_mem;
 	uint8_t *map;
+	VkBuffer ubuf; //!< struct spect_stream, the shader's uniform buffer (host visible, coherent)
+	VkDeviceMemory ubuf_mem;
+	void *umap;
 	VkDevice device;                               //!< for the thread's invalidate
 	PFN_vkInvalidateMappedMemoryRanges invalidate; //!< not in vk_bundle
 	bool noncoherent; //!< buf_mem needs an invalidate before the thread reads it

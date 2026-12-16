@@ -30,9 +30,10 @@
 // Monado's warp reads the picture alone, the frame's buffer not at all (the sampler's opaque black border at its edge
 // computed instead, as a bilinear tap of an empty buffer would give it).
 //
-// Not composited (the distortion pass runs as before): Remote Play's spectator (Monado copies the frame's buffer for
-// it, which would miss the picture), SteamVR's other versions, the copies' other paths (enableSimplifiedShaders), no
-// Monado. (The A/B switch of the work, "nocompose" in /tmp/quest1-layer, went before the branch was merged.)
+// Not composited (the distortion pass runs as before): SteamVR's other versions, the copies' other paths
+// (enableSimplifiedShaders), no Monado. Remote Play's spectator is composited too since 2026-12-16: Monado's copy of
+// the frame for it puts the picture under the frame the same way (comp_window_mdp_spect.c). (The A/B switch of the
+// work, "nocompose" in /tmp/quest1-layer, went before the branch was merged.)
 
 static _Atomic int qmc_219; //!< vrcompositor's distortion shader is 2.19.3's (quest1_compat_modules.c)
 static bool qd_is_distortion(VkPipeline p); // quest1_compat_pipelines.c
@@ -98,20 +99,6 @@ static struct
 	uint64_t log_ns;
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
-
-//! Remote Play's spectator is on: Monado copies the frame's buffer for it (comp_window_mdp.c, spect_tick), so the
-//! picture must be in it.
-static bool qmc_spectator_on(void)
-{
-	static _Atomic uint64_t checked;
-	static _Atomic bool off;
-	uint64_t t = now_ns();
-	if (t - checked > 500000000ull) {
-		checked = t;
-		off = access("/tmp/quest1-spectator", F_OK) == 0;
-	}
-	return off;
-}
 
 //! Call with qmc.lock held: a buffer that no frame shows and no new copy goes into, -1 if none.
 static int qmc_free_locked(void)
@@ -237,7 +224,10 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 //! longer go back to vrcompositor's images.
 static bool qmc_want(struct qd_swapchain *sc)
 {
-	if (!sc || !atomic_load(&qmc_219) || !qcp_inset_in_distortion() || qcp_srgb_out() || qmc_spectator_on())
+	// Remote Play's spectator no longer turns it off (2026-12-16, issue #101): Monado's copy for it composites the
+	// picture too (comp_window_mdp_spect.c), where vrcompositor's distortion pass cost the headset ~2 fps and showed
+	// the spectator black frames as the dashboard opened or closed.
+	if (!sc || !atomic_load(&qmc_219) || !qcp_inset_in_distortion() || qcp_srgb_out())
 		return false;
 	pthread_mutex_lock(&sc->mutex);
 	bool monado = sc->mon_sock >= 0;

@@ -284,7 +284,9 @@ docs/streaming.md "The capture"):
   Monado frees all of it 5 s after the file goes away. The copy time is logged every 10 s ("spectator: ...
   frames/s, copy ... ms each").
 - The frame is re-projected with the warp's rotation of that vsync, as the panels show it, and the head-locked
-  overlays (docs/direct-scanout.md, 2026-11-13) are blended over it. The eye render as it was trembled with each
+  overlays (docs/direct-scanout.md, 2026-11-13) are blended over it. During a Steam Link VR stream the same pass puts
+  the stream's picture under the frame, as Monado's warp does (2026-12-16, docs/streaming.md "The spectator view
+  composited by Monado"): before, the layer sent the picture back to vrcompositor for the whole session. The eye render as it was trembled with each
   frame's prediction error while the headset's view was steady (user, 2026-11-13). Checked with a fixed 3 deg warp
   rotation (`yaw=3` in `/tmp/quest1-reproj`): the spectator moves 32 px with it.
 - q1screencast streams those frames. q1apps only turns its cover dark blue (#1b2838) for the session: q1screencast

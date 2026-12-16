@@ -150,7 +150,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static uint8_t imask[WARP_NV];
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 		V->ninner[h] = 0;
-		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_on]) != VK_NULL_HANDLE) {
+		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[0]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
 			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
@@ -218,8 +218,12 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		// the cells that show anything (warp_cull); the head-locked overlays' pass draws them all, in its scissor
 		vk->vkCmdBindIndexBuffer(cmd, V->ibuf, (VkDeviceSize)V->nidx * (1 + h) * sizeof(uint16_t), VK_INDEX_TYPE_UINT16);
 		const bool hud_h = hud != NULL && (hud_halves & (1u << h));
-		// an empty frame (no eye pass: nothing over the picture): its buffer is not read
-		const int cvar = st->empty ? 2 : hud_h ? 1 : 0;
+		// an empty frame (no eye pass: nothing over the picture): its buffer is not read. The head-locked overlays' variant
+		// runs only in their scissor, drawn again there after the whole panel without them (below): over the whole
+		// panel it read them in every pixel, and Remote Play's watching icon (a head-locked overlay shown for the whole
+		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
+		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
+		const int cvar = st->empty ? 2 : 0;
 		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
 			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
@@ -250,12 +254,29 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
 			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				                      st->empty ? V->comp_pipe[0][3] : V->comp_inner[hud_h]);
+				                      st->empty ? V->comp_pipe[0][3] : V->comp_inner[0]);
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
 			if (V->ncull[h] > V->ninner[h]) {
 				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+			}
+			VkRect2D csc;
+			VkPipeline hpipe = V->comp_pipe[keyed][1];
+			if (hud_h && !st->empty && hpipe != VK_NULL_HANDLE &&
+			    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &csc)) {
+				vk->vkCmdSetScissor(cmd, 0, 1, &csc);
+				if (V->ninner[h] > 0 && V->comp_inner[1] != VK_NULL_HANDLE) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_inner[1]);
+					vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hpipe);
+					if (V->ncull[h] > V->ninner[h]) {
+						vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
+					}
+				} else {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hpipe);
+					vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
+				}
 			}
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
