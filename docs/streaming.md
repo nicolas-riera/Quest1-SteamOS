@@ -2070,6 +2070,38 @@ thread 19-24 % of a core instead of 60-70, the shim 12 % of it; Steam's animated
 3.0-3.4 s; vrcompositor 71.3-71.9 fps, Monado every frame shown, no stream event (no picture gap, no frame cut short).
 With the headset on Wi-Fi only there is one receive thread, so half of this.
 
+### A night-long run: no drift on the current system (2026-12-16, issue #16)
+
+Issue #16 came from 2026-11-13 (above): on a system that had run for hours with many sessions, the stream was 16.6 px
+rms off the world in Monado's output (2.5-3 px after a reboot), and vrcompositor went from 64-71 to 55 fps in 90
+minutes. Measured again over one night, nobody wearing the headset, headset on Wi-Fi only, panels at the minimum
+brightness and on only in short windows (`tools/headset-dev/longrun.sh`; Monado built with the force-worn and
+`fake-motion-monado.patch` test patches, `QUEST1_WARP_USAGE=0` for the snapshots, all removed after the run).
+
+- **8 h without a stream** (SteamVR's home, Steam running; a 90 s window every 15 min): 32 windows, vrcompositor
+  71.7-71.8 fps, Monado every frame warped fresh, 0 late commits, 0 missed vsyncs. The resources sampled every
+  minute (memory, swap, zram, kgsl, and per process: RSS, swap, fds, threads, GPU memory) were flat, except two steps
+  that came with two Monado builds run on the headset during the run (vrcompositor's fds 422 -> 463 -> 573, swap
+  343 -> 636 MB); after the second, more than 4 h flat (fds 573 ± 1, 520-565 MB available).
+- **2.5 h of Steam Link VR** (one session, no cut; the PC in VRChat's home world for the last 1.6 h; a 90 s window
+  every 10 min): flat as well over the 1.6 h (vrcompositor's fds 709 -> 711, vrlink 37 MB and 197 fds throughout,
+  swap 559 -> 574 MB, steamwebhelper's GPU memory going down). vrcompositor 70.2-70.5 fps in every window, no slowing
+  down. But Monado warped only 67.6-68.3 fresh frames a second, with 750-890 late commits and 3-14 missed vsyncs per
+  window, GPU busy 75 %; the window just after the stream stopped was back to 71.8 fps and 0 late. Whether this comes
+  from the stream with a real game or from the test build is a separate item (issue #100).
+- **Placement** (`mjit.py`, 20 snapshots under a 4° 2 Hz fake yaw, every 10 min, 9 series): the head-locked marker
+  0 px in all 180 snapshots; the stream's regions (3 in the left eye, 1 in the right) against the world-locked marker:
+  2.2-3.3 px rms per series (max 5 px), both eyes alike, and no growth over the 1.5 h. One series was 6.7 px: there
+  the world-locked marker (0.85 m away) moved up to 21 px vertically while the stream's far content moved 1-2 px, a
+  jump of the tracked position seen as parallax (vrlink submits no depth, see above), not a stream error.
+- The remaining error follows the head's displacement, not its velocity: the stream moves 4.8 % more than the world
+  (fit over the 180 snapshots; 1.7-2.2 px left per series around it). That points at a scale between the PC's
+  projection and the display rather than a delay. Not looked into yet.
+
+So the 16.6 px and the slowing down did not come back in 10.5 h on the current system (vrcompositor's fence leak was
+fixed by PR #4, and the memory work since). Not covered: many stream sessions in a row on one boot, which is what the
+2026-11-13 system had been through.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
@@ -2281,7 +2313,7 @@ left moved to the GitHub issues on 2026-12-15.
     headset.
   - Position: vrlink submits no depth, so a position error of the PC's prediction is not corrected at all.
   - On a system that had run for hours, the stream was 16.6 px rms off the world in Monado's output (2.5-3 px fresh).
-    Follow it over a long run (`mjit.py` every few minutes, with vrcompositor's fps, fds and memory) to find which of
+    2026-12-16: not reproduced over a 10.5 h run, see "A night-long run" above. Follow it over a long run (`mjit.py` every few minutes, with vrcompositor's fps, fds and memory) to find which of
     these takes it there (vrcompositor's `sync_fence` leak is fixed: PR #4, display-event fences from a pool):
     - The headset slowing down over time: 64-71 fps at the start, 55 fps 90 minutes later, ~380 MB available, swap
       in use, load ~14.
