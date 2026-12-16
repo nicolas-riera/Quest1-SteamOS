@@ -858,7 +858,9 @@ def nudge(card, names):
     # first, then the old one back. Also the controls holo-audio start does not set (the volumes).
     for n in names:
         r = subprocess.run(["amixer", "-c", card, "cget", f"name={n}"], capture_output=True, text=True, timeout=10)
-        m = re.search(r"values=([0-9,]+)", r.stdout)
+        # the "  : values=" line; the "; type=INTEGER,...,values=2,min=..." line before it gives the channel count,
+        # which was taken for the value: "Speaker Volume" went from 23,23 (0 dB) to 2,0 at each wake (2026-12-16)
+        m = re.search(r"^\s*: values=([0-9,]+)$", r.stdout, re.M)
         if not m:
             continue
         vals = m.group(1)

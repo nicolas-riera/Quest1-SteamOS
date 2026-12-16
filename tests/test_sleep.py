@@ -341,6 +341,21 @@ def test_panels_before_the_radios(tmp_path):
     assert seen and not any(seen.values()), seen
 
 
+def test_nudge_writes_the_values_back():
+    """The nudge after a wake writes another value, then the control's own values back (amixer cget's "  : values="
+    line, not the channel count of the line before: "Speaker Volume" was left at 2,0, the sound quiet, 2026-12-16)."""
+    ns = load()
+    out = ("numid=2718,iface=MIXER,name='Speaker Volume'\n"
+           "  ; type=INTEGER,access=rw---R--,values=2,min=0,max=31,step=0\n"
+           "  : values=23,23\n"
+           "  | dBscale-min=-17.25dB,step=0.75dB,mute=0\n")
+    writes = []
+    ns["amixer"] = lambda card, *a: writes.append(a[-1])
+    with patch.object(subprocess, "run", return_value=Mock(stdout=out)):
+        ns["nudge"]("0", ["Speaker Volume"])
+    assert writes == ["0,0", "23,23"], writes
+
+
 def test_read_binary_file(tmp_path):
     """--report reads debugfs stats files whole: one holds bytes that are not UTF-8 (2026-12-16, a crash)."""
     ns = load()
