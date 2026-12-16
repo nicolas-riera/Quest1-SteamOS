@@ -293,3 +293,11 @@ def test_wake_worker(tmp_path):
     ns["audio_back"] = broken
     assert ns["wake_worker"](True, True) == 0
     assert order == ["wake"], order
+
+
+def test_read_binary_file(tmp_path):
+    """--report reads debugfs stats files whole: one holds bytes that are not UTF-8 (2026-12-16, a crash)."""
+    ns = load()
+    p = tmp_path / "stats"
+    p.write_bytes(b"RPM Mode:vmin\n\x81\x8d\xef\x01 count:0\n")
+    assert ns["read"](str(p)).startswith("RPM Mode:vmin")

@@ -411,7 +411,8 @@ def record(msg):
 
 def read(path, default=""):
     try:
-        with open(path) as f:
+        # errors="replace": a few debugfs stats files hold binary bytes, and --report read them whole (2026-12-16)
+        with open(path, errors="replace") as f:
             return f.read().strip()
     except OSError:
         return default
