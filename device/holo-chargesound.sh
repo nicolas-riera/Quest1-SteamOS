@@ -11,8 +11,11 @@
 # with the state it last saw (/run/q1-charge-online, written at boot by quest1-chargesound.service, so already
 # plugged at boot is silent). It plays at once (the charger's first event comes ~0.1 s after the plug, the sound
 # starts ~0.3 s later); sounds are at least 3 s apart (a connector bouncing as it goes in; 15 s was too long for
-# the user). No sound in standby (/run/quest1-standby). Played through the user's PipeWire session (pw-play as
-# steamos, default sink, so the system volume applies), with or without SteamVR running.
+# the user). Played through the user's PipeWire session (pw-play as steamos, default sink, so the system volume
+# applies), with or without SteamVR running. Also while the headset sleeps, as Horizon OS does (2026-12-16, asked by
+# the user): the plug wakes the kernel, quest1-standby leaves the sound server unfrozen, and a kernel wake lock holds
+# the suspend off until the sound is over (the codec's firmware is reloaded after the resume first: the sound starts
+# ~1 s later than awake).
 # Setting: "Play a sound when the charger is plugged in" on the Oculus Quest page of SteamVR's settings,
 # /settings/driver_quest1/chargeSound in steamvr.vrsettings (on when absent).
 #
@@ -37,7 +40,6 @@ t=$(cut -d. -f1 /proc/uptime)
 last=$(cat /run/q1-charge-sound 2>/dev/null || echo -99)
 [ $((t - last)) -ge 3 ] || exit 0
 echo $t > /run/q1-charge-sound
-[ -e /run/quest1-standby ] && exit 0
 [ -e /run/user/1000/pipewire-0 ] || exit 0
 # the setting: off only when explicitly false
 python3 -c 'import json, sys
@@ -48,8 +50,12 @@ except (OSError, ValueError):
 sys.exit(0 if on else 1)' /home/steamos/.local/share/Steam/config/steamvr.vrsettings || exit 0
 for f in /system/product/media/audio/ui/ChargingStarted.ogg /android/system/product/media/audio/ui/ChargingStarted.ogg; do
 	[ -f $f ] || continue
-	exec setpriv --reuid=1000 --regid=1000 --groups=995 -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 \
+	# no suspend while it plays (asleep, quest1-standby sees it among the wakeup sources); it expires by itself
+	echo "q1-chargesound 20000000000" > /sys/power/wake_lock 2>/dev/null || true
+	setpriv --reuid=1000 --regid=1000 --groups=995 -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 \
 		timeout 15 pw-play $f
+	echo q1-chargesound > /sys/power/wake_unlock 2>/dev/null || true
+	exit 0
 done
 logger -t q1-chargesound "no ChargingStarted.ogg on the Meta system partition"
 EOF

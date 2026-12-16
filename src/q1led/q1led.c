@@ -3,10 +3,10 @@
 // A daemon owns the LED (`q1-led daemon`, quest1-led.service, device/holo-led.sh) and draws one effect, chosen in
 // /etc/quest1/led.conf (key=value lines; `q1-led set key=value...` edits it, the daemon follows within 0.25 s). The
 // default effect is the headset's battery state as on the stock Quest 1 (what q1-battery did until 2026-12-04):
-// red under 10 %, orange charging, green full, white on battery, off in standby. The other effects are the usual
-// ones of RGB tools (OpenRGB's effects, keyboard and case lighting) that make sense for a single LED: static,
-// breathing, spectrum cycle, strobe, blink, heartbeat, gradient, jump, random, candle, fire, twinkle, police,
-// lightning, sunrise, swap, battery gauge, CPU/GPU load, temperature, audio (the sound's level).
+// red under 10 % (charging too), orange charging, green full, white on battery, off in standby unless charging. The
+// other effects are the usual ones of RGB tools (OpenRGB's effects, keyboard and case lighting) that make sense for a
+// single LED: static, breathing, spectrum cycle, strobe, blink, heartbeat, gradient, jump, random, candle, fire,
+// twinkle, police, lightning, sunrise, swap, battery gauge, CPU/GPU load, temperature, audio (the sound's level).
 // Above the effect, unless turned off: the low-battery warning (red under 10 % on battery) and standby (`standby`).
 //
 // Cost: the LED is written only when a channel changes, 50 times a second at most while an effect moves; a static
@@ -415,10 +415,11 @@ struct fx_state
 	float t0;
 };
 
-//! The battery state as on the stock Quest 1 (Meta's light HAL colours, scaled by the brightness)
+//! The battery state as on the stock Quest 1 (Meta's light HAL colours, scaled by the brightness). Charging, three
+//! stages: red under 10 %, orange, green once full (user, 2026-12-16, also what shows while the headset sleeps)
 static struct rgb battery_color(const struct sys *s)
 {
-	if (s->level < 10 && !s->charging)
+	if (s->level < 10 && !(s->full || (s->charging && s->level >= 98)))
 		return (struct rgb){1, 0, 0};
 	if (s->full || (s->charging && s->level >= 98))
 		return (struct rgb){0, 1, 0};

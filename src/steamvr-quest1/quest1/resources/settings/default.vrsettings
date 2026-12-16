@@ -8,6 +8,7 @@
 		"chargeSound": true,
 		"muteMicUnworn": false,
 		"muteSoundUnworn": false,
-		"passthroughDepth": true
+		"passthroughDepth": true,
+		"wakeOnPutOn": true
 	}
 }

@@ -46,6 +46,12 @@
 			"text": "The passthrough view takes its depth from the headset's own cameras (stereo matching), so near objects, hands and walls sit where they really are. Off: the view is drawn on a fixed sphere around you (on by default; applies within a second)."
 		},
 		{
+			"name": "/settings/driver_quest1/wakeOnPutOn",
+			"control": "toggle",
+			"label": "Wake up when the headset is put on",
+			"text": "While the headset sleeps, putting it on wakes it, as the power button does (the proximity sensor between the lenses). Off: only the power button wakes it. On by default."
+		},
+		{
 			"name": "/settings/driver_quest1/clearSpatialAnchors",
 			"control": "button",
 			"value": true,

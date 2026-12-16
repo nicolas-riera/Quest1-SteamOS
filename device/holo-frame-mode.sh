@@ -7,8 +7,8 @@
 #   quest1-frame-dashboard.service  vrdashboard (SteamVR's dashboard process: power menu, systemui),
 #                              then opens the dashboard (Steam's VR UI is the main panel)
 #   power: logind lets steamos power off / reboot / "suspend" (polkit); suspend is replaced by
-#   quest1-standby (no kernel suspend: SteamVR gets PrepareForSleep, /run/quest1-standby is set,
-#   a power button press wakes); quest1-powerbutton.service hands the power button to Steam like
+#   quest1-standby (SteamVR gets PrepareForSleep, /run/quest1-standby is set, a power button press
+#   wakes; a kernel suspend to RAM with `quest1-standby --enable`, docs/sleep.md); quest1-powerbutton.service hands the power button to Steam like
 #   SteamOS does (short press = Sleep, 1 s press = Steam's power menu); logind ignores it.
 # Steam itself (steam.service, steam-q1 -gamepadui) already serves its VR UI as SteamVR overlays
 # (valve.steam.gamepadui.main/.bar/.frame.menu), the same non-gamescope path as the Frame's
@@ -320,25 +320,114 @@ cat > /usr/local/sbin/quest1-standby <<'EOF'
 # Steam's "Sleep" on the Quest 1 (replaces systemd-suspend.service's ExecStart). While this runs:
 #  - logind has sent PrepareForSleep(true) (SteamVR's vrserver and NetworkManager listen for it) and
 #    will send PrepareForSleep(false) when we exit; logind ignores other power actions meanwhile
-#  - /run/quest1-standby exists (Monado turns the panels off until wake)
+#  - /run/quest1-standby exists (Monado turns the panels off until wake, q1-led turns the LED off)
 #  - Meta's tracking sleeps (cameras and their LED off): ovrstub's vrpowermanager tells
 #    trackingservice SLEEP, then RUNNING on wake
-# Then the kernel suspends to RAM (everything frozen, the SoC in its lowest power state) until the
-# power button (qpnp_pon KEY_POWER) wakes it. Other wakeups (Wi-Fi, alarms) suspend again. While a
-# wakeup source is held (the USB link to a PC holds a800000.ssusb) or the suspend fails, the
-# headset stays in this standby awake and retries. Only with /etc/quest1-sleep "deep": on resume
-# (2026-11-03) Meta's tracking was lost, the sound gone, the proximity sensor woke the headset while
-# worn, and the fan and power LED stayed on. Without it: standby awake.
-# QUEST1_STANDBY_MAX (seconds) bounds it.
-import os, select, struct, subprocess, sys, time
+# Then the kernel suspends to RAM (everything frozen, the SoC in its lowest power state) until the power button
+# (qpnp_pon KEY_POWER) or the headset put on (proximity, a setting) wakes it. While a PC holds the USB port awake (a
+# wakeup source the kernel refuses to suspend with), the awake standby instead, and the suspend once it is unplugged.
+# In both: Meta's stack stopped (controllers off), Bluetooth off, the Wi-Fi connected in power save for 10 min then
+# off, the user's apps frozen, the power LED off unless charging (q1-led: red, orange, green), the fan off while cool.
+#
+# /etc/quest1-sleep (optional): words and key=value pairs, e.g.
+#     check=1800 lowbat=5 stack=stop wifi=600
+#   awake       never the kernel suspend (`quest1-standby --disable`; `deep`, which older versions wrote, is the default)
+#   check=S     wake by the RTC every S seconds (default 1800, 0: never) to read the battery (more often near the
+#               power-off level, and every 5 min while charging for the LED's colour)
+#   lowbat=P    powering off at P % or less on that check, when not charging (default 5, 0: never). A suspended
+#               headset that runs flat dies in the middle of a write to the loop-mounted root. Put to sleep at P % or
+#               less: at 2 %, or after 10 min asleep.
+#   wifi=S      the Wi-Fi stays connected (power save) for S seconds asleep, then its radio is off (default 600; 0: it
+#               stays connected)
+#   stack=stop  stop Meta's tracking stack before the suspend and start it again after (default); stack=keep leaves
+#               it running. 2026-12-15: the kernel's SyncBoss driver stops its SPI stream on suspend and starts it
+#               again on resume under the clients that still hold it; that is the "head spinning" of the first
+#               attempt (2026-11-03). With the sensors HAL stopped, the MCU sleeps with the stream closed, the
+#               proximity wake is off, and nothing is left to confuse. Not yet run on the headset.
+#
+# What a suspend needs, and what is done about it (docs/sleep.md):
+#  - tracking: stopped before, `holo-android-tracking wake` after (detached: it takes ~15 s, the panels do not wait)
+#  - sound: the CM7104 codec loses its regulators and firmware in suspend (the kernel reloads the firmware after
+#    resume, but not the mixer): `holo-audio start` again after, detached
+#  - fan: /sys/class/hwmon/*/standby (kernel/fan-standby.patch) keeps it off while the SoC is cool
+#  - spurious wakeups (the MCU, the charger, the modem, the RTC): suspend again at once; only the power button ends it
+# Every session appends one line to the sleep log (/userdata/quest1-sleep.log, else /var/log): length, how long the
+# CPUs were awake, wakeups by kind, battery before and after. `quest1-standby --report` prints it with the kernel's
+# own counters. QUEST1_STANDBY_MAX (seconds) bounds the whole session.
+import fcntl, glob, os, re, select, struct, subprocess, sys, threading, time
 
 KEY_POWER, EV_KEY = 116, 1
 EVENT = struct.Struct("llHHi")
 FLAG = "/run/quest1-standby"
 SETTING = "/etc/quest1-sleep"
+LOCK = "/run/quest1-sleep.lock"
 WAKEUP_SOURCES = "/sys/kernel/debug/wakeup_sources"
+SUSPEND_STATS = "/sys/kernel/debug/suspend_stats"
+PSY = "/sys/class/power_supply"
+RTC = "/sys/class/rtc/rtc0"
 SETTLE = 3.0 # panels off and tracking asleep before the first suspend
-RETRY = 10.0 # light standby between suspend attempts
+RETRY = 10.0 # light standby between suspend attempts when something holds the system awake
+SOON = 1.0 # ... when the kernel refused for a wakeup that was pending: it is gone in a moment
+PRESS_WAIT = 1.0 # the press that woke the kernel is delivered this long after resume at the latest
+PRESS_QUICK = 0.3 # ... after a wakeup whose name says it was something else (a wrong guess costs one more press)
+STORM = (20, 60.0) # this many non-button wakeups within this many seconds: wait RETRY before the next suspend
+CHARGING_CHECK = 300.0 # while charging: a battery check (and the LED's colour, painted by q1-led) every 5 min
+CHARGING_SHOW = 1.0 # ... awake this long for q1-led to paint it
+LOW_CHECK = 120.0 # near the power-off level
+LOW_START_FLOOR, LOW_START_GRACE = 2, 600.0 # put to sleep at the power-off level: off at 2 %, or after 10 min
+FREEZER = "/run/q1freeze" # a cgroup v1 freezer hierarchy (freeze_apps)
+FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.service", "quest1-frame-dashboard.service",
+                "quest1-apps.service") # with the user's session: the apps frozen while asleep
+# The user's sound server stays awake: q1-chargesound plays the charging sound while the headset sleeps (Horizon OS
+# does). Idle, with its clients frozen, it does nothing. WirePlumber links the sound's stream, over the session bus.
+KEEP_USER_UNITS = ("pipewire.service", "pipewire-pulse.service", "wireplumber.service", "dbus-broker.service")
+VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
+POWERSTATE = "/dev/syncboss_powerstate0"
+SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state
+SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
+SB_POWERSTATE, SB_SYSTEM_UP, SB_PROX_ON, SB_PROX_OFF = 2, 0, 2, 3
+PROX_ASK = 1.5 # seconds the MCU gets to tell the proximity state once streaming
+PROX_HANDOVER = 1.5 # seconds Monado gets to open its proximity handle again at the wake
+# wakeups that are not the power button (matched on /proc/interrupts' name of the wakeup irq, never seen on the
+# headset yet: the sleep log names every irq that woke it, so adjust from there). A press is still looked for, briefly.
+NOT_BUTTON = re.compile(r"syncboss|spi\d|wlan|wcnss|cnss|icnss|rtc|alarm|glink|smp2p|modem|adsp", re.I)
+
+def log_path():
+    return "/userdata/quest1-sleep.log" if os.path.isdir("/userdata") else "/var/log/quest1-sleep.log"
+
+def say(msg):
+    print(f"quest1-standby: {msg}", flush=True)
+
+def record(msg):
+    # one line in the sleep log (kept to ~64 kB: the oldest half goes), best effort
+    path = log_path()
+    try:
+        if os.path.getsize(path) > 65536:
+            with open(path) as f:
+                keep = f.read().splitlines()[-200:]
+            with open(path, "w") as f:
+                f.write("\n".join(keep) + "\n")
+    except OSError:
+        pass
+    try:
+        with open(path, "a") as f:
+            f.write(time.strftime("%F %T ") + msg + "\n")
+    except OSError:
+        pass
+
+def read(path, default=""):
+    try:
+        # errors="replace": a few debugfs stats files hold binary bytes, and --report read them whole (2026-12-16)
+        with open(path, errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+def read_int(path, default=0):
+    try:
+        return int(read(path), 0)
+    except ValueError:
+        return default
 
 def devices():
     out = []
@@ -359,12 +448,22 @@ def tracking(sig):
 def boottime():
     return time.clock_gettime(time.CLOCK_BOOTTIME)
 
-def deep_sleep():
-    try:
-        with open(SETTING) as f:
-            return f.read().strip() == "deep"
-    except OSError:
-        return False
+def settings():
+    words = read(SETTING).split()
+    cfg = {"deep": True, "check": 1800, "lowbat": 5, "stack": "stop", "wifi": 600}
+    for w in words:
+        if w in ("deep", "awake"):
+            cfg["deep"] = w == "deep"
+        elif "=" in w:
+            k, _, v = w.partition("=")
+            if k in ("check", "lowbat", "wifi"):
+                try:
+                    cfg[k] = max(0, int(v))
+                except ValueError:
+                    pass
+            elif k == "stack" and v in ("stop", "keep"):
+                cfg[k] = v
+    return cfg
 
 def held_wakeup_sources():
     # sources active right now (active_since != 0)
@@ -375,22 +474,42 @@ def held_wakeup_sources():
     except OSError:
         return []
 
+def battery():
+    online = any(read_int(f"{PSY}/{n}/online") for n in ("usb", "dc"))
+    status = read(f"{PSY}/battery/status")
+    return {"cap": read_int(f"{PSY}/battery/capacity", -1), "uah": read_int(f"{PSY}/battery/charge_counter", -1),
+            "charging": online or status in ("Charging", "Full")}
+
+def irq_name(irq):
+    try:
+        with open("/proc/interrupts") as f:
+            for line in f:
+                head, _, rest = line.partition(":")
+                if head.strip() == str(irq):
+                    return " ".join(rest.split()[-2:])
+    except OSError:
+        pass
+    return "?"
+
+def suspend_stats():
+    out = {}
+    for name in ("success", "fail", "last_failed_dev", "last_failed_errno"):
+        out[name] = read(f"{SUSPEND_STATS}/{name}", "?")
+    return out
+
 def suspend():
-    # True once the kernel has suspended and resumed, False if it refused (wakeup pending, a driver
-    # failed to suspend, tasks failed to freeze)
+    # (result, irq): result is True once the kernel has suspended and resumed, False if it refused (wakeup pending,
+    # a driver failed to suspend, tasks failed to freeze)
     try:
         with open("/sys/power/state", "w") as f:
             f.write("mem")
     except OSError as e:
-        print(f"quest1-standby: suspend refused: {e.strerror}", flush=True)
-        return False
-    try:
-        with open("/sys/power/pm_wakeup_irq") as f:
-            irq = f.read().strip()
-    except OSError:
-        irq = "?"
-    print(f"quest1-standby: resumed (wakeup irq {irq})", flush=True)
-    return True
+        s = suspend_stats()
+        say(f"suspend refused: {e.strerror} (last failed: {s['last_failed_dev']} {s['last_failed_errno']})")
+        return False, None
+    irq = read("/sys/power/pm_wakeup_irq", "?")
+    say(f"resumed (wakeup irq {irq}: {irq_name(irq)})")
+    return True, irq
 
 def power_pressed(fds, t0, timeout):
     # waits up to timeout seconds (None: forever) for a power button press
@@ -401,6 +520,8 @@ def power_pressed(fds, t0, timeout):
             data = os.read(fd, EVENT.size * 64)
         except BlockingIOError:
             continue
+        if not data:
+            return True  # input disappeared: leave standby instead of spinning
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, t, code, value = EVENT.unpack_from(data, off)
             # ignore the press that put us to sleep: only presses 1 s after start count
@@ -408,68 +529,649 @@ def power_pressed(fds, t0, timeout):
                 pressed = True
     return pressed
 
-def main():
-    t0 = boottime()
-    limit = float(os.environ.get("QUEST1_STANDBY_MAX", "0") or 0)
-    with open(FLAG, "w") as f:
-        f.write(f"{int(time.time())}\n")
-    tracking("SIGUSR2")
-    print("quest1-standby: sleeping until the power button is pressed", flush=True)
-    fds = [os.open(p, os.O_RDONLY | os.O_NONBLOCK) for p in devices()]
-    next_try = t0 + SETTLE
-    held_logged = None
-    try:
-        while True:
-            now = boottime()
-            if limit > 0 and now - t0 >= limit:
-                print("quest1-standby: time limit", flush=True)
-                break
-            wait = None
-            if deep_sleep():
-                wait = max(0.0, next_try - now)
-            if limit > 0:
-                left = limit - (now - t0)
-                wait = left if wait is None else min(wait, left)
-            if power_pressed(fds, t0, wait):
-                break
-            if not deep_sleep() or boottime() < next_try:
-                continue
-            held = held_wakeup_sources()
-            if held:
-                if held != held_logged:
-                    print(f"quest1-standby: not suspending, wakeup sources held: {' '.join(held)}", flush=True)
-                    held_logged = held
-                next_try = boottime() + RETRY
-                continue
-            held_logged = None
-            if not suspend():
-                next_try = boottime() + RETRY
-                continue
-            # the press that woke the kernel is delivered after resume
-            if power_pressed(fds, t0, 1.0):
-                break
-            next_try = boottime() + 1.0
-        print("quest1-standby: power button, waking up", flush=True)
-    finally:
-        tracking("SIGUSR1")
+def fan_standby(on):
+    # kernel/fan-standby.patch; a kernel without it has no such file and the fan keeps its curve
+    for p in glob.glob("/sys/class/hwmon/hwmon*/standby"):
         try:
-            os.unlink(FLAG)
+            with open(p, "w") as f:
+                f.write("1" if on else "0")
         except OSError:
             pass
+
+def set_alarm(seconds):
+    # the RTC's wake alarm, `seconds` from now; returns the epoch it will fire at, None when there is none
+    path = f"{RTC}/wakealarm"
+    now = read_int(f"{RTC}/since_epoch", 0)
+    if not os.path.exists(path) or not now:
+        return None
+    try:
+        with open(path, "w") as f:
+            f.write("0")
+        with open(path, "w") as f:
+            f.write(str(now + seconds))
+    except OSError as e:
+        say(f"no RTC alarm: {e.strerror}")
+        return None
+    return now + seconds
+
+def clear_alarm():
+    try:
+        with open(f"{RTC}/wakealarm", "w") as f:
+            f.write("0")
+    except OSError:
+        pass
+
+def battery_low(cfg, low_start=False, asleep=0.0):
+    # the RTC check: powers off (and returns True) at lowbat % or less when not charging. Put to sleep already at that
+    # level (low_start): at LOW_START_FLOOR % or less, or once LOW_START_GRACE seconds asleep (user, 2026-12-16)
+    b = battery()
+    say(f"battery check: {b['cap']} %{' charging' if b['charging'] else ''}")
+    if cfg["lowbat"] <= 0 or b["charging"] or b["cap"] < 0:
+        return False
+    floor = cfg["lowbat"]
+    if low_start and asleep < LOW_START_GRACE:
+        floor = min(floor, LOW_START_FLOOR)
+    if b["cap"] > floor:
+        return False
+    say(f"battery at {b['cap']} %, powering off instead of running flat")
+    # to PID 1 directly: logind refuses a power-off while this suspend is still running
+    subprocess.run(["systemctl", "--no-block", "--job-mode=replace-irreversibly", "start", "poweroff.target"])
+    return True
+
+def write(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(value)
+        return True
+    except OSError:
+        return False
+
+def bt_block():
+    # Bluetooth off while asleep (user, 2026-12-16): the adapter's rfkill (hci0), not bt_power's, which cuts the
+    # supplies it shares with the Wi-Fi under the attached UART (docs/bluetooth.md). Returns what it turned off.
+    off = []
+    for d in sorted(glob.glob("/sys/class/rfkill/rfkill*")):
+        name = read(f"{d}/name")
+        if read(f"{d}/type") == "bluetooth" and name.startswith("hci") and read(f"{d}/soft") == "0":
+            if write(f"{d}/soft", "1"):
+                off.append(name)
+    return off
+
+def bt_restore(names):
+    # by name: the index can change if the adapter comes back
+    for d in sorted(glob.glob("/sys/class/rfkill/rfkill*")):
+        if read(f"{d}/name") in names:
+            write(f"{d}/soft", "0")
+
+def wifi_phy():
+    phys = sorted(os.listdir("/sys/class/ieee80211")) if os.path.isdir("/sys/class/ieee80211") else []
+    return phys[0] if phys else None
+
+def wowlan(on):
+    # the Wi-Fi chip keeps its association through the suspend (it renews the keys itself) and wakes the system only
+    # when it loses it; off, the kernel disconnects before suspending
+    phy = wifi_phy()
+    if phy:
+        cmd = ["iw", "phy", phy, "wowlan"] + (["enable", "disconnect"] if on else ["disable"])
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
+def nmcli(*args):
+    try:
+        return subprocess.run(["nmcli"] + list(args), capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+def wifi_connected_standby():
+    # The Wi-Fi's first stage (user, 2026-12-16): connected, in power save, for cfg["wifi"] seconds, then off.
+    # NetworkManager disconnects as logind announces the sleep (PrepareForSleep; measured 2026-12-16, back ~4 s after
+    # the wake): asked to wake, it connects again, and the chip keeps the link through the suspends (wowlan).
+    # Returns whether the Wi-Fi's radio is on (False: off before the sleep, left alone).
+    if nmcli("radio", "wifi") != "enabled":
+        return False
+    subprocess.run(["busctl", "call", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+                    "org.freedesktop.NetworkManager", "Sleep", "b", "false"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    wowlan(True)
+    return True
+
+def wifi_off():
+    wowlan(False)
+    nmcli("radio", "wifi", "off")
+
+def wifi_on():
+    nmcli("radio", "wifi", "on")
+
+def app_process(pid):
+    # Steam, SteamVR and its dashboard, the desktop in VR, the user's session (PipeWire, portals, Flatpak apps): by
+    # systemd cgroup, not by uid. uid 1000 is also Android's "system": Meta's services run as it under libhybris
+    # (trackingservice, settingsserver, the modem's helpers...), and so does quest1-powerbutton (2026-12-16: a first
+    # version froze them all; nothing broke in a 60 s test, but a frozen modem helper must never happen).
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            path = next((l[3:].strip() for l in f if l.startswith("0::")), "")
+    except OSError:
+        return False
+    if path.rsplit("/", 1)[-1] in KEEP_USER_UNITS:
+        return False
+    return path.startswith("/user.slice/") or any(path == f"/system.slice/{u}" for u in FREEZE_UNITS)
+
+def freeze_apps():
+    # The apps are frozen while asleep, as the kernel's suspend freezes them, the awake standby too (on a PC's USB).
+    # The kernel (4.4) has no cgroup v2 freeze: a cgroup v1 freezer hierarchy of its own, which leaves the systemd (v2)
+    # cgroups as they are. Returns how many processes.
+    g = f"{FREEZER}/standby"
+    try:
+        os.makedirs(FREEZER, exist_ok=True)
+        if not os.path.exists(f"{FREEZER}/cgroup.procs"):
+            subprocess.run(["mount", "-t", "cgroup", "-o", "freezer", "q1freeze", FREEZER], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        os.makedirs(g, exist_ok=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        say(f"apps not frozen: {e}")
+        return 0
+    n = 0
+    for pid in os.listdir("/proc"):
+        if pid.isdigit() and app_process(pid) and write(f"{g}/cgroup.procs", pid):
+            n += 1
+    return n if write(f"{g}/freezer.state", "FROZEN") else 0
+
+def thaw_user():
+    g = f"{FREEZER}/standby"
+    write(f"{g}/freezer.state", "THAWED")
+    for pid in read(f"{g}/cgroup.procs").split():
+        write(f"{FREEZER}/cgroup.procs", pid)
+
+def wake_on_put_on():
+    # the "Wake up when the headset is put on" toggle of the Oculus Quest settings page (on when absent)
+    import json
+    try:
+        with open(VRSETTINGS) as f:
+            return bool(json.load(f).get("driver_quest1", {}).get("wakeOnPutOn", True))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+class Prox:
+    # The proximity sensor, read like Monado reads it (syncboss_driver_message on /dev/syncboss_powerstate0). An open
+    # handle keeps the MCU's proximity wakeup armed (docs/sleep.md); Monado lets go of its own while the headset
+    # sleeps. A new handle is told the sensor's state: only a put-on after that wakes (one worn while it was put to
+    # sleep wakes once taken off and put back on; the driver holds PROX_ON back until a PROX_OFF in suspend anyway).
+    #
+    # A put-on while the MCU sleeps (no stream: Meta's stack is stopped) is not told as PROX_ON: the MCU raises its
+    # wakeup line and the driver sends SYSTEM_UP alone (the Quest 1 has no wake reasons, "has-wake-reasons: false").
+    # Android's stack then streams and gets the state. Here too: on SYSTEM_UP, a stream handle for a moment makes the
+    # MCU tell the state (2026-12-16: the first put-on test woke the SoC by syncboss0 and then nothing happened).
+    def __init__(self, fd):
+        self.fd = fd
+        self.stream = None # kept open after a put-on, until Monado has its handle (close())
+        self.covered = None
+        time.sleep(0.3)
+        self.read(ask=False)
+        if self.covered is None: # no state told: worn, it would have been
+            self.covered = False
+
+    def ask(self):
+        # stream for a moment: True when the MCU then tells a put-on
+        try:
+            stream = os.open(SB_STREAM, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            say(f"proximity: cannot ask the MCU: {e.strerror}")
+            return False
+        try:
+            end = boottime() + PROX_ASK
+            before = self.covered
+            while boottime() < end:
+                ready, _, _ = select.select([self.fd], [], [], max(0.0, end - boottime()))
+                if ready and self.read(ask=False):
+                    self.stream, stream = stream, None # streaming, the driver's last state stays PROX_ON
+                    return True
+                if self.told:
+                    break
+            state = "covered" if self.told and self.covered else "uncovered" if self.told else "not told"
+            say(f"proximity: the MCU woke the system, the sensor is {state}"
+                + (" (worn since it was put to sleep)" if before and self.covered else ""))
+            return False
+        finally:
+            if stream is not None:
+                os.close(stream)
+
+    def read(self, ask=True):
+        # True when the sensor went from uncovered (or unknown) to covered
+        put_on = False
+        woke = False
+        self.told = False
+        while True:
+            try:
+                data = os.read(self.fd, 256)
+            except OSError:
+                break
+            if not data:
+                break
+            off = 0
+            while off + SB_MSG.size <= len(data):
+                _, length, _, kind, value = SB_MSG.unpack_from(data, off)
+                off += length or SB_MSG.size
+                if kind == SB_POWERSTATE and value == SB_SYSTEM_UP:
+                    woke = True
+                if kind != SB_POWERSTATE or value not in (SB_PROX_ON, SB_PROX_OFF):
+                    continue
+                covered = value == SB_PROX_ON
+                self.told = True
+                if covered and self.covered is False:
+                    put_on = True
+                self.covered = covered
+        if woke and ask and not put_on:
+            put_on = self.ask()
+        return put_on
+
+    def close(self):
+        # A new powerstate handle is told the driver's last event. Closed before Monado opened its own (it does when the
+        # flag goes), the MCU was reset and went to sleep, and Monado was told SYSTEM_DOWN: it lit the panels only once
+        # Meta's stack streamed again, 1.7 s after the put-on (2026-12-16). So both handles stay open until it has its own.
+        if self.stream is not None:
+            end = boottime() + PROX_HANDOVER
+            while boottime() < end and not monado_has_prox():
+                time.sleep(0.05)
+            os.close(self.stream)
+            self.stream = None
+        os.close(self.fd)
+
+def monado_has_prox():
+    for pid in pids_named("monado-service"):
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == POWERSTATE:
+                    return True
+        except OSError:
+            pass
+    return False
+
+def pids_named(name):
+    out = []
+    for pid in os.listdir("/proc"):
+        if pid.isdigit() and read(f"/proc/{pid}/comm") == name:
+            out.append(pid)
+    return out
+
+def prox_open():
+    try:
+        return Prox(os.open(POWERSTATE, os.O_RDONLY | os.O_NONBLOCK))
+    except OSError as e:
+        say(f"no proximity wake: {e.strerror}")
+        return None
+
+def wait_wake(fds, t0, prox, timeout):
+    # up to timeout seconds (None: forever) for the power button or the headset put on: "button", "prox" or None
+    end = None if timeout is None else boottime() + timeout
+    while True:
+        left = None if end is None else max(0.0, end - boottime())
+        ready, _, _ = select.select(fds + ([prox.fd] if prox else []), [], [], left)
+        if prox and prox.fd in ready and prox.read():
+            return "prox"
+        if any(f in ready for f in fds) and power_pressed([f for f in fds if f in ready], t0, 0):
+            return "button"
+        if not ready or (end is not None and boottime() >= end):
+            return None
+
+def alarm_due(alarm):
+    return alarm is not None and read_int(f"{RTC}/since_epoch", 0) >= alarm - 1
+
+def run_stack(verb):
+    # holo-android-tracking sleep|wake; "sleep" prints "stopped" (it stopped Meta's stack), "idle" (Meta mode, nothing
+    # was running) or "none" (Monado reads SyncBoss itself)
+    try:
+        r = subprocess.run(["/usr/local/sbin/holo-android-tracking", verb], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as e:
+        say(f"tracking {verb}: {e}")
+        return None
+    if r.returncode != 0:
+        return None
+    words = r.stdout.split()
+    return (words[-1] if words else "none") if verb == "sleep" else "ok"
+
+def lock_wait(fds, t0, limit=60.0):
+    # the wake worker of the previous sleep may still be starting the stack: wait for it, power button in hand.
+    # Returns (lock file, pressed)
+    f = open(LOCK, "w")
+    end = boottime() + limit
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f, False
+        except OSError:
+            pass
+        if power_pressed(fds, t0, 0.5):
+            f.close()
+            return None, True
+        if boottime() > end:
+            say("wake worker still running after 60 s, going on")
+            return f, False
+
+def amixer(card, *args):
+    return subprocess.run(["amixer", "-q", "-c", card] + list(args), capture_output=True, text=True, timeout=10)
+
+def codec_back(card):
+    # the codec's mixer answers once its firmware is reloaded (the driver makes a control wait up to 1 s for it)
+    for _ in range(15):
+        if amixer(card, "cget", "name=EQ Pre Gain").returncode == 0:
+            return True
+        time.sleep(1.0)
+    return False
+
+def nudge(card, names):
+    # The codec's register cache (REGCACHE_RBTREE, cm710x.c) is not marked dirty by its suspend: it still holds the
+    # values from before, and a write of an equal value never reaches the chip, which was reset. Write another value
+    # first, then the old one back. Also the controls holo-audio start does not set (the volumes).
+    for n in names:
+        r = subprocess.run(["amixer", "-c", card, "cget", f"name={n}"], capture_output=True, text=True, timeout=10)
+        # the "  : values=" line; the "; type=INTEGER,...,values=2,min=..." line before it gives the channel count,
+        # which was taken for the value: "Speaker Volume" went from 23,23 (0 dB) to 2,0 at each wake (2026-12-16)
+        m = re.search(r"^\s*: values=([0-9,]+)$", r.stdout, re.M)
+        if not m:
+            continue
+        vals = m.group(1)
+        other = ",".join("0" if v != "0" else "1" for v in vals.split(","))
+        amixer(card, "cset", f"name={n}", other)
+        amixer(card, "cset", f"name={n}", vals)
+
+def audio_back():
+    cards = read("/proc/asound/cards")
+    m = re.search(r"^\s*(\d+) \[.*\]: msm8998-cm710x", cards, re.M)
+    if not m:
+        say("audio: no sound card")
+        return
+    card = m.group(1)
+    if not codec_back(card):
+        say("audio: the codec's mixer does not answer after 15 s")
+    names = ["EQ Switch", "Speaker Switch", "Headphone Switch", "Mic Switch", "Headphone Volume", "Speaker Volume",
+             "MIC Volume", "EQ Pre Gain"] + [f"EQ Band {i}" for i in range(1, 20)]
+    nudge(card, names)
+    r = subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, text=True, timeout=60)
+    say(f"audio: holo-audio start {'ok' if r.returncode == 0 else 'failed: ' + (r.stdout + r.stderr).strip()[-200:]}")
+
+def audio_worker():
+    try:
+        audio_back()
+    except (OSError, subprocess.SubprocessError) as e:
+        say(f"audio: {e}")
+
+def wake_worker(audio, stack):
+    # after resume, detached (systemd-run) so that the panels do not wait for it. Each step on its own: sound failing
+    # must never leave Meta's stack stopped (the next sleep would then find nothing to stop and never start it). The
+    # sound in a thread beside the stack: one after the other, the tracking came back ~3 s later (2026-12-16).
+    with open(LOCK, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        sound = threading.Thread(target=audio_worker) if audio else None
+        if sound:
+            sound.start()
+        if stack:
+            say(f"tracking: wake {'ok' if run_stack('wake') else 'failed'}")
+        if sound:
+            sound.join()
+    return 0
+
+def spawn_wake(audio, stack):
+    cmd = [sys.argv[0] if sys.argv and sys.argv[0] else "/usr/local/sbin/quest1-standby", "--wake"]
+    cmd += ["audio" if audio else "-", "stack" if stack else "-"]
+    r = subprocess.run(["systemd-run", "--no-block", "--collect", f"--unit=quest1-sleep-wake-{int(time.time())}"] + cmd,
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        say(f"cannot start the wake worker: {r.stderr.strip()}")
+
+def report():
+    print(f"== {log_path()} (last 20)")
+    print("\n".join(read(log_path()).splitlines()[-20:]))
+    print("== suspend_stats", suspend_stats())
+    print("== wakeup sources that woke the system (wakeup_count > 0)")
+    try:
+        with open(WAKEUP_SOURCES) as f:
+            lines = f.readlines()
+        print(lines[0].rstrip())
+        for l in lines[1:]:
+            c = l.split()
+            if len(c) > 3 and c[3] != "0":
+                print(l.rstrip())
+    except OSError as e:
+        print(f"(no {WAKEUP_SOURCES}: {e.strerror}; mount -t debugfs none /sys/kernel/debug)")
+    print("== SoC low-power counters the kernel exposes (xo shutdown / vdd min: they must grow over a sleep)")
+    found = False
+    for pat in ("/sys/kernel/debug/rpm_stats", "/sys/kernel/debug/rpm_master_stats", "/sys/power/rpmh_stats/*",
+                "/sys/power/system_sleep/*", "/sys/kernel/debug/qcom_stats/*", "/sys/kernel/debug/*stats*"):
+        for p in glob.glob(pat):
+            if os.path.isfile(p):
+                found = True
+                print(f"-- {p}\n{read(p)[:800]}")
+    if not found:
+        print("(none found)")
+    print("== battery", battery())
+    return 0
+
+def check_interval(cfg, b, low_start):
+    # seconds to the next battery check: often while charging (q1-led shows the charge's colour, repainted at each
+    # check), and near the power-off level; None: no check
+    if b["charging"]:
+        return CHARGING_CHECK
+    if cfg["lowbat"] > 0 and (low_start or 0 <= b["cap"] <= cfg["lowbat"] + 3):
+        return LOW_CHECK
+    if cfg["lowbat"] > 0 and 0 <= b["cap"] <= 15:
+        return min(600, cfg["check"] or 600)
+    return cfg["check"] or None
+
+def main():
+    import signal
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1)) # finally: below must run, the flag must go
+    t0 = boottime()
+    m0 = time.monotonic()
+    limit = float(os.environ.get("QUEST1_STANDBY_MAX", "0") or 0)
+    # Never put tracking to sleep without an open power key to wake it.
+    fds = [os.open(p, os.O_RDONLY | os.O_NONBLOCK) for p in devices()]
+    if not fds:
+        say("no wake button")
+        return 1
+    cfg = settings()
+    b0 = battery()
+    # put to sleep at or under the power-off level: not powered off at once (1-2 % or a few minutes later)
+    low_start = cfg["lowbat"] > 0 and not b0["charging"] and 0 <= b0["cap"] <= cfg["lowbat"]
+    with open(FLAG, "w") as f:
+        f.write(f"{int(time.time())}\n")
+    say("sleeping until the power button is pressed" + (" (kernel suspend)" if cfg["deep"] else " (awake standby)"))
+    elapsed = lambda: boottime() - t0 # the sleep's length, time suspended included
+    stack_stopped = suspended = low_battery = frozen = False
+    can_suspend = False
+    by = None
+    resumes = {"button": 0, "prox": 0, "rtc": 0, "other": 0}
+    other_irqs = {}
+    recent = [] # boottimes of the non-button wakeups, for the storm guard
+    alarm = None
+    lock = None
+    bt_was = []
+    wifi = None # None: untouched, "connected": associated in power save, "off": radio off
+    wifi_was_on = False
+    prox = None
+    next_try = 0.0
+    next_check = None
+    held_logged = None
+    try:
+        tracking("SIGUSR2")
+        # the panels go off and SteamVR settles in its standby first; a press meanwhile wakes at once
+        if wait_wake(fds, t0, None, SETTLE):
+            by = "button"
+        else:
+            lock, pressed = lock_wait(fds, t0)
+            if pressed:
+                by = "button"
+        if by is None:
+            cfg = settings()
+            fan_standby(True)
+            how = "kept"
+            if cfg["stack"] == "stop":
+                # every sleep, the awake standby too: the cameras, the controllers and their tracking stop (#25).
+                # SLEEPFILE is written before the stop (holo-android-tracking), so a wake always follows.
+                how = run_stack("sleep")
+                stack_stopped = how == "stopped"
+                say(f"tracking stack: {how}")
+            can_suspend = cfg["deep"] and how in ("stopped", "idle")
+            if cfg["deep"] and not can_suspend:
+                # Monado reading SyncBoss itself, or the stop failed: the kernel would restart the SPI stream under
+                # it (the head spinning of 2026-11-03). Stay in the awake standby.
+                say("not suspending: a SyncBoss client is still open (stack=keep overrides)")
+            bt_was = bt_block()
+            wifi_was_on = wifi_connected_standby()
+            wifi = "connected" if wifi_was_on else None
+            if wake_on_put_on():
+                prox = prox_open()
+            frozen = freeze_apps()
+            leds = {c: read_int(f"/sys/class/leds/{c}/brightness", -1) for c in ("red", "green", "blue")}
+            say(f"bluetooth off {len(bt_was)}, wifi {wifi or 'off before'}, proximity wake "
+                f"{'on' if prox else 'off'}, {frozen} processes frozen, LED {leds}, battery {b0['cap']} %"
+                + (" charging" if b0["charging"] else "") + (" (put to sleep at the power-off level)" if low_start else ""))
+            iv = check_interval(cfg, b0, low_start)
+            next_check = elapsed() + iv if iv else None
+            subprocess.run(["sync"])
+        while by is None:
+            now = elapsed()
+            if limit > 0 and now >= limit:
+                say("time limit")
+                break
+            # the timers, on the sleep's whole length: the Wi-Fi's connected stage, the battery check
+            if wifi == "connected" and cfg["wifi"] > 0 and now >= cfg["wifi"]:
+                wifi_off()
+                wifi = "off"
+                say(f"wifi off after {int(now)} s asleep")
+            if next_check is not None and now >= next_check:
+                if battery_low(cfg, low_start, now):
+                    low_battery = True
+                    break
+                b = battery()
+                if b["charging"]:
+                    time.sleep(CHARGING_SHOW) # q1-led paints the charge's colour (it reads every 0.25 s)
+                iv = check_interval(cfg, b, low_start)
+                next_check = elapsed() + iv if iv else None
+            now = elapsed()
+            deadlines = [d for d in (cfg["wifi"] if wifi == "connected" and cfg["wifi"] > 0 else None, next_check,
+                                     limit if limit > 0 else None) if d is not None]
+            to_timer = max(0.0, min(deadlines) - now) if deadlines else None
+            if can_suspend and now >= next_try:
+                held = held_wakeup_sources()
+                # recent storm of wakeups that were not the button: stay out of the suspend loop for a while
+                recent = [t for t in recent if boottime() - t < STORM[1]]
+                if held:
+                    # a PC on the USB port: the awake standby, until it is unplugged (tried again every RETRY s)
+                    if held != held_logged:
+                        say(f"awake standby, wakeup sources held: {' '.join(held)}")
+                        held_logged = held
+                    next_try = now + RETRY
+                elif len(recent) >= STORM[0]:
+                    say(f"{len(recent)} wakeups in {int(STORM[1])} s, waiting {int(RETRY)} s: {other_irqs}")
+                    recent = []
+                    next_try = now + RETRY
+                else:
+                    if held_logged:
+                        say("wakeup sources released: suspending")
+                    held_logged = None
+                    w = wait_wake(fds, t0, prox, 0)
+                    if w: # pressed or put on while the stack was being stopped
+                        by = w
+                        break
+                    alarm = set_alarm(max(1, int(to_timer + 0.999))) if to_timer is not None else None
+                    if alarm is None:
+                        clear_alarm()
+                    ok, irq = suspend()
+                    if not ok:
+                        recent.append(boottime())
+                        next_try = elapsed() + (SOON if len(recent) < 3 else RETRY)
+                        continue
+                    suspended = True
+                    if alarm_due(alarm):
+                        resumes["rtc"] += 1
+                        continue # the timers above
+                    name = irq_name(irq) if irq not in (None, "?", "") else "?"
+                    # the press that woke the kernel (or the proximity's event) is delivered after resume
+                    w = wait_wake(fds, t0, prox, PRESS_QUICK if NOT_BUTTON.search(name) else PRESS_WAIT)
+                    if w:
+                        resumes[w] += 1
+                        by = w
+                        break
+                    resumes["other"] += 1
+                    other_irqs[name] = other_irqs.get(name, 0) + 1
+                    recent.append(boottime())
+                    continue
+            # awake: the button, the proximity sensor, the next timer, the next try at suspending
+            waits = [w for w in (to_timer, max(0.0, next_try - elapsed()) if can_suspend else None) if w is not None]
+            w = wait_wake(fds, t0, prox, min(waits) if waits else None)
+            if w:
+                by = w
+        if by:
+            say("power button, waking up" if by == "button" else "headset put on, waking up")
+    finally:
+        wall = elapsed()
+        awake = time.monotonic() - m0
+        b1 = battery()
+        # The apps and the panels first: Monado lights the panels as the flag goes, and opens its own proximity handle
+        # again (so closing ours after does not reset the MCU). Before, the radios, the fan and the wake worker came
+        # first, and the panels lit 0.6 s after the put-on was seen (2026-12-16).
+        try:
+            if frozen:
+                thaw_user()
+        finally:
+            # the press that woke the kernel must not count as a press for Steam: written before the flag goes
+            try:
+                with open(FLAG + "-wake", "w") as f:
+                    f.write(str(time.monotonic()))
+            finally:
+                os.unlink(FLAG)
+        if not low_battery:
+            if suspended or stack_stopped:
+                spawn_wake(suspended, stack_stopped)
+            if not stack_stopped:
+                tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
+        if prox:
+            prox.close()
+        fan_standby(False)
+        clear_alarm()
+        if not low_battery:
+            bt_restore(bt_was)
+            if wifi == "off" and wifi_was_on:
+                wifi_on()
+            if wifi:
+                wowlan(False)
+        if lock:
+            lock.close()
+        d = b1["uah"] - b0["uah"] if b0["uah"] >= 0 and b1["uah"] >= 0 else None
+        record(f"slept {int(wall)} s, CPUs awake {int(awake)} s ({awake * 100 / max(wall, 0.001):.1f} %), "
+               f"resumes button {resumes['button']} prox {resumes['prox']} rtc {resumes['rtc']} other "
+               f"{resumes['other']} {other_irqs or ''}, battery {b0['cap']} -> {b1['cap']} %"
+               + (f", charge {d / 1000:+.1f} mAh = {d / 1000 / (wall / 3600):+.1f} mA mean" if d is not None and wall > 60
+                  else "")
+               + (", charging" if b1["charging"] else "") + (", stack stopped" if stack_stopped else "")
+               + (f", wifi {wifi}" if wifi else "") + (", POWER OFF (battery)" if low_battery else "")
+               + f", deep={cfg['deep']}")
     return 0
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--report":
+        sys.exit(report())
+    if len(sys.argv) > 1 and sys.argv[1] in ("--enable", "--disable"):
+        # the kernel suspend (the default) or the awake standby only; the next sleep reads it
+        with open(SETTING, "w") as f:
+            f.write("" if sys.argv[1] == "--enable" else "awake\n")
+        sys.exit(0)
+    if len(sys.argv) > 3 and sys.argv[1] == "--wake":
+        sys.exit(wake_worker(sys.argv[2] == "audio", sys.argv[3] == "stack"))
     sys.exit(main())
 EOF
 chmod 755 /usr/local/sbin/quest1-standby
 
 mkdir -p /etc/systemd/system/systemd-suspend.service.d
 cat > /etc/systemd/system/systemd-suspend.service.d/quest1-standby.conf <<'EOF'
-# Frame mode: "Sleep" is a standby, not a kernel suspend (see /usr/local/sbin/quest1-standby)
+# Frame mode: "Sleep" runs quest1-standby (a kernel suspend, or the awake standby while a PC holds the USB port)
 [Service]
 ExecStart=
 ExecStart=/usr/local/sbin/quest1-standby
 TimeoutStartSec=infinity
+# a killed standby must not leave the flag behind: every power press would then count as the wake press
+ExecStopPost=/bin/rm -f /run/quest1-standby
+# ... nor leave the user's apps frozen (quest1-standby's freezer)
+ExecStopPost=-/bin/sh -c 'echo THAWED > /run/q1freeze/standby/freezer.state'
 EOF
 
 # a stuck shutdown (seen once natively: loop-mounted root) ends in a forced reboot/power off
@@ -510,6 +1212,15 @@ def devices():
             pass
     return out
 
+def woke_at():
+    # quest1-standby writes its monotonic time there as it lets go of the press that woke the kernel (the flag may be
+    # gone before this loop sees that press)
+    try:
+        with open(STANDBY + "-wake") as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return -1e9
+
 def steam(url):
     print(f"quest1-powerbutton: {url}", flush=True)
     subprocess.Popen(["/usr/bin/steam", "-ifrunning", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -542,7 +1253,7 @@ def main():
                 now = time.monotonic()
                 if value == 1:
                     down = now
-                    skip = os.path.exists(STANDBY) or now - standby_seen < 1.0
+                    skip = os.path.exists(STANDBY) or now - standby_seen < 1.0 or now - woke_at() < 1.0
                 elif value == 0 and down is not None:
                     if not skip and now - down < LONG:
                         steam("steam://shortpowerpress")

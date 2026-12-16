@@ -3,8 +3,8 @@
 #   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
-#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch
-#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch
+#     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
+#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -68,12 +68,16 @@ kernel() {
 	git -C kernel apply "$P/kernel/cpuinfo-blank-line.patch"
 	# the fan follows the temperature (Meta's driver: slow up to 85 C, then full)
 	git -C kernel apply "$P/kernel/fan-curve.patch"
+	# the fan stays off while the headset sleeps and the SoC is cool (/sys/class/hwmon/hwmon*/standby)
+	git -C kernel apply "$P/kernel/fan-standby.patch"
 	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
 	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
 	git -C kernel apply "$P/kernel/ion-pool-cap.patch"
 	# MDSS: a commit that skips validation (layers as validated before) takes its pipes over from the client that
 	# validated them, so that client's close no longer leaves a frame with no layers (black)
 	git -C kernel apply "$P/kernel/mdss-pipe-owner.patch"
+	# the audio codec's register cache is written back after a suspend to RAM reset the chip (speakers quiet after)
+	git -C kernel apply "$P/kernel/codec-resume-sync.patch"
 	# raid6 and xor speed tests at boot (for btrfs): shorter, 3 s less before the boot logo
 	git -C kernel apply "$P/kernel/boot-bench-short.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
