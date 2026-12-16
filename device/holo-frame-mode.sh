@@ -1208,12 +1208,16 @@ cat > /usr/local/sbin/quest1-powerbutton <<'EOF'
 # The power button for Steam, like SteamOS's power button daemon: a short press sends
 # steam://shortpowerpress (Steam goes to sleep), holding it for 1 s sends steam://longpowerpress
 # (Steam's power menu). The press that wakes the headset from quest1-standby is not forwarded.
-import os, select, struct, subprocess, sys, time
+# Also Steam's own "sleep when idle" setting, counted from when the headset was taken off (AutoSleep below).
+import os, re, select, struct, subprocess, sys, time
 
 KEY_POWER, EV_KEY = 116, 1
 EVENT = struct.Struct("llHHi")
 STANDBY = "/run/quest1-standby"
 LONG = 1.0
+UNWORN = "/tmp/quest1-unworn" # Monado keeps it while nobody wears the headset (1.5 s after the sensor is uncovered)
+STEAM_CONFIG = "/home/steamos/.local/share/Steam/config/config.vdf"
+PSY = "/sys/class/power_supply"
 
 def devices():
     out = []
@@ -1239,6 +1243,62 @@ def steam(url):
     print(f"quest1-powerbutton: {url}", flush=True)
     subprocess.Popen(["/usr/bin/steam", "-ifrunning", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+def idle_settings():
+    # Steam's "sleep after" setting, on battery and on the charger (config.vdf, "system" section; seconds, 0 = never;
+    # absent: never)
+    try:
+        with open(STEAM_CONFIG, errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return 0, 0
+    def get(key):
+        m = re.search(r'"%s"\s+"(\d+)"' % key, text)
+        return int(m.group(1)) if m else 0
+    return get("IdleSuspendBatterySeconds"), get("IdleSuspendACSeconds")
+
+def on_charger():
+    for n in ("usb", "dc"):
+        try:
+            with open(f"{PSY}/{n}/online") as f:
+                if f.read().strip() == "1":
+                    return True
+        except OSError:
+            pass
+    return False
+
+class AutoSleep:
+    """Steam's automatic sleep: once the headset has been off the head for Steam's "sleep after" time (on battery or
+    on the charger), the same steam://shortpowerpress as the button. Steam's own timer never fires here: it counts
+    the idle time of its logind session, and Steam runs as a system service, in none (2026-12-16; it never slept). The
+    time counts from the latest of the removal and the last wake, so a headset woken by the button and left off goes
+    back to sleep after the full time again; one request per removal and wake."""
+
+    def __init__(self):
+        self.since = None # monotonic time the headset was found off the head
+        self.sent = False
+        self.sent_at = 0.0
+
+    def tick(self, now, unworn_age, limit, asleep, woke):
+        # unworn_age: seconds since Monado made UNWORN (None: worn); limit: Steam's setting (0: never)
+        if unworn_age is None:
+            self.since, self.sent = None, False
+            return False
+        if self.since is None:
+            self.since = now - max(0.0, unworn_age)
+        start = max(self.since, woke)
+        if self.sent and woke > self.sent_at:
+            self.sent = False
+        if asleep or self.sent or limit <= 0 or now - start < limit:
+            return False
+        self.sent, self.sent_at = True, now
+        return True
+
+def unworn_age():
+    try:
+        return max(0.0, time.time() - os.stat(UNWORN).st_mtime)
+    except OSError:
+        return None
+
 def main():
     fds = [os.open(p, os.O_RDONLY | os.O_NONBLOCK) for p in devices()]
     if not fds:
@@ -1247,10 +1307,19 @@ def main():
     down = None        # monotonic time of the current press, None when released
     skip = False       # the current press woke the headset, or already sent its long press
     standby_seen = 0.0 # last time the standby flag was seen
+    auto = AutoSleep()
+    next_auto = 0.0
     while True:
         now = time.monotonic()
         if os.path.exists(STANDBY):
             standby_seen = now
+        if now >= next_auto:
+            next_auto = now + 2.0
+            battery, charger = idle_settings()
+            if auto.tick(now, unworn_age(), charger if on_charger() else battery, now - standby_seen < 2.5,
+                         max(woke_at(), standby_seen)):
+                print("quest1-powerbutton: off the head for Steam's sleep time", flush=True)
+                steam("steam://shortpowerpress")
         if down is not None and not skip and now - down >= LONG:
             steam("steam://longpowerpress")
             skip = True

@@ -386,6 +386,44 @@ def test_bt_uart_suspends_while_asleep(tmp_path):
     assert order == [("rfkill0/soft", "1"), ("power/control", "auto"), ("power/control", "on"), ("rfkill0/soft", "0")]
 
 
+def powerbutton():
+    ns = {"__name__": "test"}
+    exec(helper("frame-mode", "quest1-powerbutton"), ns)
+    return ns
+
+
+def test_autosleep_after_steams_time_off_the_head():
+    """Steam's "sleep after" setting, counted from when the headset was taken off: Steam's own timer counts its
+    logind session's idle time, and Steam runs in none here, so it never fired (2026-12-16)."""
+    a = powerbutton()["AutoSleep"]()
+    t = 100.0
+    assert not a.tick(t, None, 60, False, 0)            # worn
+    assert not a.tick(t + 1, 1.0, 60, False, 0)         # taken off 1 s ago
+    assert not a.tick(t + 59, 59.0, 60, False, 0)
+    assert a.tick(t + 61, 61.0, 60, False, 0)           # 60 s off the head: sleep
+    assert not a.tick(t + 63, 63.0, 60, False, 0)       # once
+    assert not a.tick(t + 70, 70.0, 60, True, 0)        # asleep
+    woke = t + 200                                      # woken by the button, still off the head
+    assert not a.tick(woke + 30, 230.0, 60, False, woke)
+    assert a.tick(woke + 61, 261.0, 60, False, woke)    # the full time again after the wake
+    assert not a.tick(woke + 70, None, 60, False, woke) # put on
+    assert not a.tick(woke + 80, 5.0, 60, False, woke)  # off again: counts from this removal
+    assert a.tick(woke + 136, 61.0, 60, False, woke)
+    b = powerbutton()["AutoSleep"]()
+    assert not b.tick(t + 1000, 900.0, 0, False, 0)     # 0: never
+
+
+def test_autosleep_reads_steams_setting(tmp_path):
+    ns = powerbutton()
+    cfg = tmp_path / "config.vdf"
+    cfg.write_text('"InstallConfigStore"\n{\n\t"system"\n\t{\n\t\t"IdleSuspendACSeconds"\t\t"0"\n'
+                   '\t\t"IdleSuspendBatterySeconds"\t\t"60"\n\t}\n}\n')
+    ns["STEAM_CONFIG"] = str(cfg)
+    assert ns["idle_settings"]() == (60, 0)
+    ns["STEAM_CONFIG"] = str(tmp_path / "none")
+    assert ns["idle_settings"]() == (0, 0)
+
+
 def test_read_binary_file(tmp_path):
     """--report reads debugfs stats files whole: one holds bytes that are not UTF-8 (2026-12-16, a crash)."""
     ns = load()
