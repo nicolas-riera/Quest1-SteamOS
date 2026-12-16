@@ -359,6 +359,33 @@ def test_nudge_writes_the_values_back():
     assert writes == ["0,0", "23,23"], writes
 
 
+def test_bt_uart_suspends_while_asleep(tmp_path):
+    """While Bluetooth is blocked the UART's runtime PM is back to auto, so its port lets the first suspend attempt
+    through; "on" again before the adapter is unblocked (2026-12-16: every sleep's first try was refused)."""
+    ns = load()
+    rf = tmp_path / "rfkill0"
+    rf.mkdir()
+    for k, v in (("name", "hci0"), ("type", "bluetooth"), ("soft", "0")):
+        (rf / k).write_text(v)
+    uart = tmp_path / "uart"
+    (uart / "power").mkdir(parents=True)
+    (uart / "power" / "control").write_text("on")
+    ns["BT_UART"] = str(uart)
+    order = []
+    real_write = ns["write"]
+
+    def write(path, value):
+        order.append((os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path), value))
+        return real_write(path, value)
+    ns["write"] = write
+    with patch.object(ns["glob"], "glob", return_value=[str(rf)]):
+        off = ns["bt_block"]()
+        assert (uart / "power" / "control").read_text() == "auto" and (rf / "soft").read_text() == "1"
+        ns["bt_restore"](off)
+    assert (uart / "power" / "control").read_text() == "on" and (rf / "soft").read_text() == "0"
+    assert order == [("rfkill0/soft", "1"), ("power/control", "auto"), ("power/control", "on"), ("rfkill0/soft", "0")]
+
+
 def test_read_binary_file(tmp_path):
     """--report reads debugfs stats files whole: one holds bytes that are not UTF-8 (2026-12-16, a crash)."""
     ns = load()

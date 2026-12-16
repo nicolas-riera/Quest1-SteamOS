@@ -386,6 +386,8 @@ KEEP_USER_UNITS = ("pipewire.service", "pipewire-pulse.service", "wireplumber.se
                    "xdg-desktop-portal.service")
 VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
+BT_UART = "/sys/class/tty/ttyHS0/device" # the Bluetooth chip's UART (msm_serial_hs), held by btattach
+BT_UART_AUTO = "uart" # in bt_block()'s list: its runtime PM was put back to auto
 SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state
 SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
 SB_POWERSTATE, SB_SYSTEM_UP, SB_PROX_ON, SB_PROX_OFF = 2, 0, 2, 3
@@ -598,9 +600,18 @@ def bt_block():
         if read(f"{d}/type") == "bluetooth" and name.startswith("hci") and read(f"{d}/soft") == "0":
             if write(f"{d}/soft", "1"):
                 off.append(name)
+    # The UART's runtime PM back on while nothing talks on it: quest1-bt keeps its clock on ("on", docs/bluetooth.md),
+    # and msm_serial_hs refuses the first suspend attempt of a port left active (noirq: -EBUSY, it forces only the
+    # second). Each sleep's first try failed, and the codec's firmware reload in between made the next one 4 s long
+    # (2026-12-16: 17 failed for 22 suspends). Suspended 100 ms after its last transfer, the port lets the first through.
+    if off and read(f"{BT_UART}/power/control") == "on" and write(f"{BT_UART}/power/control", "auto"):
+        off.append(BT_UART_AUTO)
     return off
 
 def bt_restore(names):
+    # the UART's clock on before the adapter talks again
+    if BT_UART_AUTO in names:
+        write(f"{BT_UART}/power/control", "on")
     # by name: the index can change if the adapter comes back
     for d in sorted(glob.glob("/sys/class/rfkill/rfkill*")):
         if read(f"{d}/name") in names:
@@ -1024,7 +1035,7 @@ def main():
                 prox = prox_open()
             frozen = freeze_apps()
             leds = {c: read_int(f"/sys/class/leds/{c}/brightness", -1) for c in ("red", "green", "blue")}
-            say(f"bluetooth off {len(bt_was)}, wifi {wifi or 'off before'}, proximity wake "
+            say(f"bluetooth off {len([n for n in bt_was if n != BT_UART_AUTO])}, wifi {wifi or 'off before'}, proximity wake "
                 f"{'on' if prox else 'off'}, {frozen} processes frozen, LED {leds}, battery {b0['cap']} %"
                 + (" charging" if b0["charging"] else "") + (" (put to sleep at the power-off level)" if low_start else ""))
             iv = check_interval(cfg, b0, low_start)
