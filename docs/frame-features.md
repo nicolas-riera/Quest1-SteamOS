@@ -41,9 +41,11 @@ is in the **Advanced view**, in three groups:
   `getenv("GAMESCOPE_WAYLAND_DISPLAY")` not empty). Setting that variable for the whole client sends its other ~17
   callers down gamescope paths (Remote Play's capture, Wayland, X atoms).
 - `src/gamescopeid` (`libquest1_gamescopeid.so`, preloaded into Steam by `steam.service.d/q1-perfhud.conf`) answers
-  yes to that one call site only (`steamui.so:1009604` by default, `GAMESCOPEID_TRUE` overrides, `GAMESCOPEID_LOG`
-  lists every caller with its answer) and forwards every other call. The offset moves with Steam client updates:
-  when the tab disappears after an update, read the callers from the log. Checked (2026-11-17): only that site
+  yes to that one call site only (`GAMESCOPEID_TRUE` overrides, `GAMESCOPEID_LOG` lists every caller with its answer)
+  and forwards every other call. It was an offset (`steamui.so:1009604`) that the client of 2026-12-16 moved to 10656d4,
+  and the tab was gone: since 2026-12-17 the site is found by the question asked just before it
+  (`config_site.h`: `Plat_ShouldUseSteamDeckClientBranch`, unique among the 57 callers in both clients). If
+  the tab disappears after an update all the same, read the callers from the log. Checked (2026-11-17): only that site
   answers 1; the tab shows, and so does the time zone setting (another `IN_GAMESCOPE` item).
 - 2026-12-03: `IN_GAMESCOPE` also turns on the OverlayStore's "VR on SteamOS" path in the web UI (sp.js,
   `get isVROnSteamOS(){return this.m_bVRMode && IN_GAMESCOPE}`): one OpenVR dashboard overlay browser per running app

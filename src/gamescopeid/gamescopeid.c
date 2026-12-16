@@ -6,9 +6,8 @@
  * capture reads gamescope's PipeWire node instead of the ScreenCast portal, wayland init, X atoms...). So only the
  * call sites listed here answer yes, every other caller gets libtier0's real answer.
  *
- * GAMESCOPEID_TRUE=mod:hexoff[,...]  call sites (module basename : return address offset in module) that get 1
- *                                     default: steamui.so:1009604 (client build of 2026-11; the offset moves with each
- *                                     client update: GAMESCOPEID_LOG shows the callers, docs/frame-features.md)
+ * That call site is found by the calls around it (config_site.h), so that a client update does not lose it.
+ * GAMESCOPEID_TRUE=mod:hexoff[,...]  these call sites (module basename : return address offset in module) get 1 instead
  * GAMESCOPEID_LOG=<file>             log each distinct caller (module:offset, process, answer) once
  *
  * Whether a call site is listed is worked out once and kept by return address: Steam's browser process calls this
@@ -25,7 +24,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define DEFAULT_TRUE "steamui.so:1009604"
+#include "config_site.h"
 
 static void *seen[256];
 static int nseen;
@@ -51,21 +50,46 @@ static unsigned char real_answer(void)
 	return real ? real() : 0;
 }
 
+//! Whether ret is the call that gives the web UI its IN_GAMESCOPE (config_site.h); steamui.so's GOT is bound at its load
+static int in_gamescope_site(void *ret, const Dl_info *di)
+{
+#ifdef __aarch64__
+	const char *s = strrchr(di->dli_fname, '/');
+	if (strcmp(s ? s + 1 : di->dli_fname, "steamui.so"))
+		return 0;
+	const uint32_t *end = (const uint32_t *)ret - 1;
+	for (const uint32_t *p = end - 1; p >= end - CONFIG_SITE_BACK && (const void *)p > di->dli_fbase; p--) {
+		const uintptr_t stub = insn_bl_target(*p, (uintptr_t)p);
+		Dl_info in;
+		if (!stub || !dladdr((void *)stub, &in) || in.dli_fbase != di->dli_fbase)
+			continue;
+		const uintptr_t slot = insn_plt_slot((const uint32_t *)stub, stub);
+		if (!slot || !dladdr((void *)slot, &in) || in.dli_fbase != di->dli_fbase)
+			continue;
+		// by name: libtier0_s.so is not in the global scope, where dlsym would look for it
+		if (dladdr(*(void *const *)slot, &in) && in.dli_sname && !strcmp(in.dli_sname, "Plat_ShouldUseSteamDeckClientBranch"))
+			return 1;
+	}
+#else
+	(void)ret, (void)di;
+#endif
+	return 0;
+}
+
 static unsigned char impl(void *ret) __attribute__((noinline));
 static unsigned char impl(void *ret)
 {
 	Dl_info di;
 	char key[256] = "?";
+	int answer = 0;
+	const char *list = getenv("GAMESCOPEID_TRUE");
 	if (dladdr(ret, &di) && di.dli_fname) {
+		answer = !list && in_gamescope_site(ret, &di);
 		const char *s = strrchr(di.dli_fname, '/');
 		snprintf(key, sizeof key, "%s:%lx", s ? s + 1 : di.dli_fname, (unsigned long)((char *)ret - (char *)di.dli_fbase));
 	}
-	const char *list = getenv("GAMESCOPEID_TRUE");
-	if (!list)
-		list = DEFAULT_TRUE;
-	int answer = 0;
 	size_t kl = strlen(key);
-	for (const char *p = list; *p;) {
+	for (const char *p = list ? list : ""; *p;) {
 		const char *e = strchr(p, ',');
 		size_t tl = e ? (size_t)(e - p) : strlen(p);
 		if (tl == kl && !strncmp(p, key, tl))

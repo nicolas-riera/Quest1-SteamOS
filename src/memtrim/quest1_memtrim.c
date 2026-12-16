@@ -120,7 +120,6 @@ __attribute__((constructor)) static void init(void)
 	const char *base = strrchr(exe, '/');
 	if (strcmp(base ? base + 1 : exe, "steamwebhelper") != 0)
 		return;
-	overlayholder_init();
 	FILE *f = fopen("/proc/self/cmdline", "r");
 	if (!f)
 		return;
@@ -138,4 +137,6 @@ __attribute__((constructor)) static void init(void)
 		}
 	}
 	overlayupload_on = browser;
+	if (browser)
+		overlayholder_init();
 }

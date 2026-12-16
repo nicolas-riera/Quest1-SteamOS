@@ -175,7 +175,8 @@ service all started. Left, fixed since (not run again yet):
 - Steam, with no network yet, stopped at "Steam needs to be online to update" and restarted every ~7 s. The
   Frame starts its client with `-skipinitialbootstrap` (its preinstalled client has no install record either:
   `package/` holds only `beta`); `steam.service` now does too, so the first-boot setup (Wi-Fi, login) runs
-  offline.
+  offline. The flag also kept Steam from installing the client updates it downloads: since 2026-12-17 `steam-q1` leaves
+  it out when one is ready (`device/q1-steam-update.sh`, docs/frame-mode.md);
 - `quest1-vrsession` failed once with "HMD not found" (OpenVR 108: `vrcmd --waitforquit` started 8 s after SteamVR,
   before the driver had a headset, most likely because of the tracking above) and, with `Restart=no`, never came
   back. It now restarts on failure every 10 s (`vrcmd` exits non-zero when its init fails, 253 checked).

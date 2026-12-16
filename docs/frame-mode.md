@@ -16,6 +16,29 @@ How the arm64 Steam client decides it runs on a Steam Frame (found by static ana
 `steam-q1 -gamepadui -steamos3 -steamdeck -steamframe -skipinitialbootstrap` (also the default ExecStart in device/holo-steam-session.sh).
 Revert: put the old args back (`/etc/systemd/system/steam.service.d/vr.conf.bak-frameid` is the pre-change copy), `systemctl daemon-reload`, restart steam.
 
+## Steam client updates (2026-12-17, issue #108)
+
+Steam downloads a client update while it runs and installs it at its next start, except with `-skipinitialbootstrap`,
+which skips that step along with the rest of the start-up check. The flag came on 2026-11-21 for a fresh install's first
+boot with no network, and from then on updates were downloaded and never installed: Steam kept asking for a restart
+(`bootstrap_log.txt`: "uninstalled manifest found", no "Found pending update" after it).
+
+`steam-q1` now leaves the flag out for a start when an update is ready: `device/q1-steam-update.sh` compares the two
+manifests of `package/` and checks that every package of the new one is there with its size. With one missing and no
+network Steam would stop at "Steam needs to be online to update". One try for each version and boot, so that an
+installation that fails does not keep Steam from starting. Tests: `tests/test_steam_update.py`.
+
+Checked with the update that was waiting (1794536281 -> 1797451042): installed in 25 s at the next start, then Steam's own
+restart, with the flag again. 700 MB of `/` were needed during the installation, and 1.6 GB more were free after it.
+
+What such an update broke of ours, both tied to an address in Valve's files and now found by the code around it:
+- the quick menu's Performance tab (`src/gamescopeid/config_site.h`);
+- the guard against steamwebhelper's double free when a streamed game closes (`src/memtrim/holder_code.h`), which had
+  switched itself off.
+
+After it: the dashboard, the bar's popups, the quick menu's five tabs and Steam's audio client were there. Not checked
+yet with this client: a stream, Remote Play's spectator view, sound heard, a fresh install's first boot.
+
 ## Caveats found
 
 - With the flag, Steam's desktop (Xvfb) window stays black (the Frame has none) and, in our test, the SteamVR dashboard showed no Steam

@@ -74,13 +74,24 @@ fi
 	export LD_PRELOAD=/usr/local/lib/libquest1_memtrim.so${LD_PRELOAD:+:$LD_PRELOAD}
 # exit status 42 = "restart me" (after a self-update), as steam.sh handles it
 while :; do
-	$S/steamrtarm64/steam "$@"
+	args=("$@")
+	# a downloaded client update is installed only without -skipinitialbootstrap (q1-steam-update). One try for each
+	# version and boot: an installation that fails must not keep Steam from starting.
+	tried=${XDG_RUNTIME_DIR:-/tmp}/q1-steam-update
+	if v=$(/usr/local/bin/q1-steam-update) && [ "$(cat "$tried" 2>/dev/null)" != "$v" ]; then
+		echo "$v" > "$tried"
+		echo "steam-q1: installing the client update $v"
+		args=()
+		for a in "$@"; do [ "$a" = -skipinitialbootstrap ] || args+=("$a"); done
+	fi
+	$S/steamrtarm64/steam "${args[@]}"
 	rc=$?
 	[ $rc -eq 42 ] || exit $rc
 	echo "steam-q1: client asked for a restart"
 done
 EOF
 chmod 755 /usr/local/bin/steam-q1
+install -m 755 "$(dirname "$0")/q1-steam-update.sh" /usr/local/bin/q1-steam-update
 
 # --- webhelper GPU process on the Adreno ----------------------------------------------------------
 cat > /usr/local/bin/steam-webhelper-gpu <<'EOF'
@@ -462,6 +473,7 @@ Environment="MESA_EXTENSION_OVERRIDE=-GL_EXT_memory_object -GL_EXT_memory_object
 # install with no network yet stopped at "Steam needs to be online to update" and restarted every ~7 s (first
 # outside install, 2026-11-21). The Frame's own preinstalled client has no install record either (package/ holds
 # only "beta"): this flag is what lets it start.
+# It also keeps Steam from installing the updates it downloads: steam-q1 leaves it out when one is ready.
 ExecStart=/usr/local/bin/steam-q1 -gamepadui -steamos3 -steamdeck -steamframe -pipewire -skipinitialbootstrap
 # Chromium makes its audio threads SCHED_RR 8 itself when RLIMIT_RTPRIO allows it (desktops grant it through rtkit).
 # At 0 Steam's "Realtime AudioW" stayed a normal thread that waited longer for a CPU than it ran (0.99 s against

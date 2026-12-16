@@ -17,40 +17,41 @@
 // Valve's binary is not changed. free() is wrapped here: a free whose return address is the one in the holder's free
 // function (right after its operator delete, which branches straight to free) is not done, and the holder's texture
 // id is zeroed, so that the second pass deletes texture 0 (ignored by OpenGL) and frees nothing. A holder is freed
-// when its overlay closes or changes size: 12 bytes kept each time. The instructions around that return address are
-// checked once at the start; any other build of steamwebhelper leaves free() untouched.
+// when its overlay closes or changes size: 12 bytes kept each time. That return address is looked for once at the start
+// by the instructions before it (holder_code.h), so that a client update does not take the guard away; a build without
+// them leaves free() untouched.
+#include <elf.h>
 #include <link.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "holder_code.h"
+
 void __libc_free(void *p);
 
-static uintptr_t holder_free_ra; // the return address of the holder's operator delete, 0: not this build
+static uintptr_t holder_free_ra; // the return address of the holder's operator delete, 0: not found
 
-// steamwebhelper 0x246ac4: mov x1, #12; mov x0, x19; bl <operator delete(void*, size_t)>; mov x0, x20
-#define HOLDER_FREE_AT 0x246ac4
-static const uint32_t holder_free_code[] = {0xd2800181, 0xaa1303e0, 0x9411bcb9, 0xaa1403e0};
-
-static int main_base(struct dl_phdr_info *info, size_t size, void *out)
+static int find_in_main(struct dl_phdr_info *info, size_t size, void *out)
 {
 	(void)size;
-	*(uintptr_t *)out = info->dlpi_addr; // the first object is the program itself
+	for (int i = 0; i < info->dlpi_phnum; i++) { // the first object is the program itself
+		const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+		if (p->p_type == PT_LOAD && (p->p_flags & PF_X))
+			*(const uint32_t **)out = holder_code_find((const uint32_t *)(info->dlpi_addr + p->p_vaddr), p->p_filesz / 4);
+	}
 	return 1;
 }
 
-//! Called by the library's constructor in steamwebhelper processes.
+//! Called by the library's constructor in steamwebhelper's browser process, the only one with overlays (the search reads
+//! the whole 12 MB of code once).
 static void overlayholder_init(void)
 {
-	uintptr_t base = 0;
-	dl_iterate_phdr(main_base, &base);
-	if (!base)
-		return;
-	if (memcmp((const void *)(base + HOLDER_FREE_AT), holder_free_code, sizeof(holder_free_code)) != 0) {
+	const uint32_t *at = NULL;
+	dl_iterate_phdr(find_in_main, &at);
+	holder_free_ra = (uintptr_t)at;
+	if (!at)
 		fprintf(stderr, "q1-memtrim: steamwebhelper is another build: overlay holder guard off\n");
-		return;
-	}
-	holder_free_ra = base + HOLDER_FREE_AT + 12;
 }
 
 __attribute__((visibility("default"))) void free(void *p)
