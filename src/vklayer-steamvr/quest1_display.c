@@ -128,6 +128,7 @@ static void qd_init(void)
 // The rest, in this order (one translation unit with quest1_compat.c):
 #include "quest1_display_queries.c"
 #include "quest1_display_surfaces.c"
+#include "quest1_hud_rect.h"
 #include "quest1_display_swapchains.c"
 #include "quest1_display_present.c"
 #include "quest1_display_frametrace.c"

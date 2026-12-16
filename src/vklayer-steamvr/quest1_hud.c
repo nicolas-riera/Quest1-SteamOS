@@ -252,7 +252,9 @@ static VkRenderPass qh_load_rp(VkRenderPass rp)
 }
 
 //! Before a draw (indexed, n indices): when it is a head-locked quad of an eye rendered into Monado's buffers, the
-//! eye's render pass is ended and one into the eye's buffer of head-locked overlays begun (qh_after_draw goes back).
+//! eye's render pass is ended and one into the eye's buffer of head-locked overlays begun, over the quad only
+//! (quest1_hud_rect.h). It stays open: the next draw of the eye's own goes back (qh_leave), and without one the eye's
+//! pass is not loaded and stored again for nothing (the quad is mostly the eye's last).
 static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 {
 	if (!qs_scene_w || n != 6 || qh_off())
@@ -310,25 +312,48 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 	struct rm_cb *c = rm_get(cb);
 	if (c && c->cand)
 		rm_settle(c); // the uniform updates it absorbed go to their buffers: the draw reads them there
+	bool clears;
+	struct qhr pass = qhr_pass(&sc->hud_dirty[set][eye], &sc->hud_known[set][eye],
+	                           qhr_quad(rect, (int)qs_scene_w, (int)qs_scene_h), !cleared, (int)qs_scene_w,
+	                           (int)qs_scene_h, &clears);
+	if (qhr_none(pass)) // off the buffer: nothing to draw, but a render pass needs an area
+		pass = (struct qhr){0, 0, 1, 1};
+	area = (VkRect2D){{pass.x0, pass.y0}, {(uint32_t)(pass.x1 - pass.x0), (uint32_t)(pass.y1 - pass.y0)}};
 	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qh_load_rp(rp), fb, area, 0, NULL};
 	begin(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
-	if (!cleared) {
+	pthread_mutex_lock(&qs_cbst_lock);
+	e = qs_cbst_get(cb, false);
+	if (e)
+		e->hud_open = e->hud_cleared = true;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (clears) {
 		VkClearAttachment ca = {VK_IMAGE_ASPECT_COLOR_BIT, 0, {.color = {.float32 = {0, 0, 0, 0}}}};
 		VkClearRect cr = {area, 0, 1};
 		clear(cb, 1, &ca, 1, &cr);
-		pthread_mutex_lock(&qs_cbst_lock);
-		e = qs_cbst_get(cb, false);
-		if (e)
-			e->hud_cleared = true;
-		pthread_mutex_unlock(&qs_cbst_lock);
 	}
 	qh_stat_draws++;
 	return true;
 }
 
-//! After a draw qh_before_draw redirected: back into the eye's own render pass.
-static void qh_after_draw(VkCommandBuffer cb)
+//! Before a draw (or a clear) of the eye's own: out of the pass into the head-locked overlays' buffer, if that one is
+//! open, back into the eye's. Notes that the eye's buffer holds something (qmc_capture's empty frames).
+static void qh_leave(VkCommandBuffer cb)
 {
+	if (!qs_scene_w)
+		return;
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const bool open = e && e->hud_open;
+	if (e && e->in_run)
+		e->drawn = true;
+	if (open)
+		e->hud_open = false;
+	VkRenderPass rp = e ? (VkRenderPass)e->cur_rp : VK_NULL_HANDLE;
+	VkFramebuffer fb = e ? (VkFramebuffer)e->cur_fb : VK_NULL_HANDLE;
+	VkRect2D area = e ? e->area : (VkRect2D){{0, 0}, {0, 0}};
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (!open)
+		return;
 	struct device *d = device_of(cb);
 	static PFN_vkCmdEndRenderPass end;
 	static PFN_vkCmdBeginRenderPass begin;
@@ -336,12 +361,6 @@ static void qh_after_draw(VkCommandBuffer cb)
 		end = (PFN_vkCmdEndRenderPass)d->gdpa(d->handle, "vkCmdEndRenderPass");
 		begin = (PFN_vkCmdBeginRenderPass)d->gdpa(d->handle, "vkCmdBeginRenderPass");
 	}
-	pthread_mutex_lock(&qs_cbst_lock);
-	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	VkRenderPass rp = e ? (VkRenderPass)e->cur_rp : VK_NULL_HANDLE;
-	VkFramebuffer fb = e ? (VkFramebuffer)e->cur_fb : VK_NULL_HANDLE;
-	VkRect2D area = e ? e->area : (VkRect2D){{0, 0}, {0, 0}};
-	pthread_mutex_unlock(&qs_cbst_lock);
 	end(cb);
 	VkRenderPass load = qh_load_rp(rp);
 	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, load, fb, area, 0, NULL};

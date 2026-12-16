@@ -58,6 +58,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			// streaming: into vrcompositor's images, for its distortion pass (which then runs into the frame's buffers)
 			e->redirect = e->idx >= 0 && !e->stream;
 			e->hud_cleared = false;
+			e->hud_open = false;
+			if (e->runs == 1)
+				e->drawn = false;
 		}
 		int started_eye = start ? e->eye : -1;
 		VkImage target = VK_NULL_HANDLE;
@@ -300,6 +303,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	QS_TRACE_NEXT(PFN_vkCmdDraw, "vkCmdDraw")
 	if (qs_skipping(cb))
 		return;
+	qh_leave(cb);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
@@ -315,14 +319,13 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
-	bool hud = qh_before_draw(cb, n);
+	if (!qh_before_draw(cb, n)) // a head-locked quad: into its own buffer
+		qh_leave(cb);
 	rm_draw(cb);
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u\n", (void *)cb, n, ic, fi);
 	qs_ts_draw(cb, n * ic);
 	next(cb, n, ic, fi, vo, fin);
-	if (hud)
-		qh_after_draw(cb);
 }
 
 static void qd_push_insets(VkCommandBuffer cb, VkPipeline p); // quest1_compat_pipelines.c
@@ -369,6 +372,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdEndRenderPass(VkCommandBuffer cb)
 		return;
 	}
 	next(cb);
+	qs_hud_closed(cb);
 	qs_set_shifted(cb, false);
 	qs_set_scaled(cb, -1);
 	qs_ts_end_pass(cb);
@@ -465,8 +469,10 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdClearAttachments(VkCommandBuffer cb, uin
                                                         uint32_t nr, const VkClearRect *r)
 {
 	QS_TRACE_NEXT(PFN_vkCmdClearAttachments, "vkCmdClearAttachments")
-	if (!qs_skipping(cb))
-		next(cb, n, a, nr, r);
+	if (qs_skipping(cb))
+		return;
+	qh_leave(cb);
+	next(cb, n, a, nr, r);
 }
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdNextSubpass(VkCommandBuffer cb, VkSubpassContents c)

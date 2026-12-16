@@ -424,7 +424,10 @@ static void qmc_capture(VkCommandBuffer cb)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
 	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	bool comp = e && e->compose, empty = e && e->noeye;
+	// empty: no eye pass, or both cleared their buffer and drew nothing into it. The head-locked overlays are apart:
+	// Remote Play's watching icon alone does not count (2026-12-16: it made every frame of a spectator session a full
+	// one, 1.5 ms more of Monado's warp with the dashboard closed).
+	bool comp = e && e->compose, empty = e && (e->noeye || (e->runs >= 2 && !e->drawn));
 	int half = e ? e->dist_half : -1, idx = e ? e->idx : -1;
 	VkPipeline pipe = e ? (VkPipeline)e->pipe : VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qs_cbst_lock);

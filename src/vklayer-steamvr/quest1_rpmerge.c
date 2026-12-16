@@ -38,6 +38,8 @@
 static bool ub_alloc(struct device *d, VkCommandBuffer cb, VkDeviceSize size, VkBuffer *buf, VkDeviceSize *off,
                      void **ptr); // quest1_compat.c
 
+static void qh_leave(VkCommandBuffer cb); // quest1_hud.c
+
 static bool rm_active(void) { return qs_enabled(); }
 
 static bool rm_off(void)
@@ -589,6 +591,7 @@ static void rm_close(struct rm_cb *c)
 	c->deferred = false;
 	c->cand = false;
 	CmdEndRenderPass(c->cb);
+	qs_hud_closed(c->cb);
 	rm_settle(c);
 }
 
@@ -610,6 +613,7 @@ static void rm_split(struct rm_cb *c)
 	}
 	VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, load, c->fb, c->area, 0, NULL};
 	CmdBeginRenderPass(c->cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+	qs_hud_closed(c->cb);
 	c->rp = load;
 }
 
@@ -1100,6 +1104,7 @@ static VKAPI_ATTR void VKAPI_CALL rm_CmdDrawIndirect(VkCommandBuffer cb, VkBuffe
 		next = (PFN_vkCmdDrawIndirect)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdDrawIndirect");
 	if (qs_skipping(cb))
 		return;
+	qh_leave(cb);
 	rm_draw(cb);
 	next(cb, b, o, n, st);
 }
@@ -1112,6 +1117,7 @@ static VKAPI_ATTR void VKAPI_CALL rm_CmdDrawIndexedIndirect(VkCommandBuffer cb, 
 		next = (PFN_vkCmdDrawIndexedIndirect)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdDrawIndexedIndirect");
 	if (qs_skipping(cb))
 		return;
+	qh_leave(cb);
 	rm_draw(cb);
 	next(cb, b, o, n, st);
 }

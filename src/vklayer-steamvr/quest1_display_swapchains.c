@@ -74,6 +74,8 @@ struct qd_swapchain
 	uint32_t hud_stride_px[Q1D_HUD_SETS][2];
 	bool hud_ubwc[Q1D_HUD_SETS][2];
 	bool hud_made, hud_failed;
+	struct qhr hud_dirty[Q1D_HUD_SETS][2]; //!< where each buffer holds anything (quest1_hud_rect.h)
+	bool hud_known[Q1D_HUD_SETS][2];
 	int hud_sent_sock;              //!< 1 + the Monado socket the buffers went to, 0 none
 	uint32_t hud_of[QD_MAX_IMAGES]; //!< Q1D_FRAME's hud for the image's frame (1 + set, eyes << 8), 0 none
 	float hud_rect[QD_MAX_IMAGES][2][4]; //!< Q1D_FRAME's hud_rect for the image's frame
