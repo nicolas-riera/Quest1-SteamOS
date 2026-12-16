@@ -118,11 +118,18 @@ static void qs_ts_frame(void)
 	pthread_mutex_unlock(&qs_ts_lock);
 }
 
+static void rm_flush(VkCommandBuffer cb); // quest1_rpmerge.c
+
 static void qs_ts_begin_pass(VkCommandBuffer cb, const VkRect2D *area, uint64_t rp)
 {
 	if (qs_ts.state != 1)
 		return;
 	pthread_mutex_lock(&qs_ts_lock);
+	// Armed in the middle of a recording, the pass before may be held open for this one (quest1_rpmerge.c): the new
+	// entry's vkCmdResetQueryPool is not allowed in it, and the driver crashed at the next vkCmdEndRenderPass
+	// (2026-12-16, a vrcompositor core: its open render pass forgotten).
+	if (qs_ts_entry(cb, false) < 0)
+		rm_flush(cb);
 	int e = qs_ts_entry(cb, true);
 	if (e >= 0) {
 		if (qs_ts.cbs[e].count == 0)
