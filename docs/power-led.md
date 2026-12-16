@@ -12,8 +12,9 @@ LED (q1-battery now only writes `/run/vpower` for Steam). Config: `/etc/quest1/l
 daemon follows a change within 0.25 s.
 
 - `q1-led set key=value...` edits the file (atomic rewrite); `q1-led get` prints it; `q1-led list` lists the effects.
-- Default (`effect=battery`): the stock Quest 1: red under 10 % on battery, orange charging, green full (or 98 %),
-  white on battery, off in standby unless charging.
+- Default (`effect=battery`): the stock Quest 1: red under 10 % (charging too since 2026-12-16: three stages while
+  charging, red, orange, green), orange charging, green full (or 98 %), white on battery, off in standby unless
+  charging.
 - Always above the effect (unless `alerts=0` / `standby=effect`): the low-battery red, and standby (`/run/quest1-standby`).
 
 **Keys.** `effect`; `color` / `colors` (one key: names or `RRGGBB`, comma-separated, up to 8); `speed` (multiplier,

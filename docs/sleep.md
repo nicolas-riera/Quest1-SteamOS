@@ -3,7 +3,8 @@
 Goal (user, 2026-12-15): put the headset to sleep, leave it for hours, lose little battery, and wake it with the power
 button with everything working. Steam's Sleep (power button short press, the dashboard's power menu) already ran
 `quest1-standby`, an *awake* standby: panels off, Meta's tracking asleep, the kernel running. The kernel suspend
-(`/etc/quest1-sleep` = `deep`) was opt-in because of four faults found 2026-11-03.
+(`/etc/quest1-sleep` = `deep`) was opt-in because of four faults found 2026-11-03. Since 2026-12-16 it is the default
+("The session now").
 
 ## 2026-12-15: why the first attempt failed, read from Meta's kernel sources
 
@@ -19,27 +20,54 @@ Sources: facebookincubator/oculus-linux-kernel at the commit `tools/build-boot.s
 | Fan stays on | `fan_resume()` powers the fan up unconditionally, and since `kernel/fan-curve.patch` the poll keeps level 1 with the panels off (it used to switch off with the screen). | `kernel/fan-standby.patch`: a `standby` attribute (`/sys/class/hwmon/hwmon*/standby`); while set and every thermal zone is below the start of the curve the fan is off and `fan_resume` leaves it off. `quest1-standby` sets it once it is about to suspend and clears it on the way out. Needs the new kernel (boot image); without it the file is missing and nothing changes. |
 | Power LED stays on | The 2026-11-03 observation predates `q1-led` (2026-12-04), which turns the LED off in standby unless charging (`/run/quest1-standby`, polled every 0.25 s; the first suspend is 3 s after the flag). | Nothing new. The script logs the LED's channels before the first suspend; if they are not 0 on battery the log shows it. Do not write the LED sysfs from the script: q1-led writes only on change and would not repaint after the wake. |
 
-## The session now
+## The session now (2026-12-16: the sleep by default)
 
-1. Short press / power menu → Steam → logind `Suspend` → `systemd-suspend.service` → `/usr/local/sbin/quest1-standby`.
-2. Flag `/run/quest1-standby` (panels off, LED off), ovrstub `SIGUSR2` (tracking SLEEP, cameras off). 3 s settle.
-3. Once (when `deep`): wait for a previous wake worker (flock), fan standby on, stop Meta's tracking stack, arm the RTC
-   alarm (`check=` seconds), `sync`.
-4. Loop: refuse to suspend while a wakeup source is held (a PC on the USB port holds `a800000.ssusb`: sleep on a wall
-   charger or unplugged), write `mem` to `/sys/power/state`. On return read `/sys/power/pm_wakeup_irq`:
-   - the RTC alarm → read the battery; **at or under `lowbat=` % and not charging, power off** (a suspended headset
-     that runs flat dies mid-write on its loop-mounted root); otherwise re-arm and suspend again;
-   - the power button (a press event within 1 s of the resume, 0.3 s when the irq's name says it was something else)
-     → leave;
-   - anything else (the MCU, the charger, the modem...) → counted, suspend again at once. 20 of them in a minute →
-     10 s pause (storm guard); a refused suspend retries after 1 s, then 10 s.
-5. Exit: fan standby off, RTC alarm off, a detached `quest1-sleep-wake-*` unit (`quest1-standby --wake`) redoes the audio
-   and restarts Meta's stack, the flag goes (panels light at once, tracking is back ~15 s later), one line in the log.
+The behaviour the user asked for (2026-12-16), after reading what a stock Quest 1 and a Steam Frame do (below):
 
-`/etc/quest1-sleep`: `deep` (the old single word still works) plus `check=S` (default 1800, 0 = no RTC wake),
-`lowbat=P` (default 5, 0 = never power off), `stack=stop|keep` (keep = leave the tracking stack running: the old
-behaviour, expected to break tracking). `quest1-standby --enable` writes `deep check=1800 lowbat=5 stack=stop`,
-`--disable` empties it. It stays **opt-in** until it has been run on the headset.
+1. Steam's Sleep (the power button's short press, the power menu, Steam's own sleep when the headset is taken off) →
+   logind `Suspend` → `systemd-suspend.service` → `/usr/local/sbin/quest1-standby`, as on the Frame (steamclient's
+   `SuspendSystem` calls logind; logind's `PrepareForSleep` puts SteamVR in its standby first).
+2. Flag `/run/quest1-standby` (panels off, LED off unless charging), ovrstub `SIGUSR2`. 3 s settle (a press wakes).
+3. Then, the awake standby too: wait for a previous wake worker (flock), fan standby on, **Meta's stack stopped**
+   (cameras, controllers and their tracking off: issue #25), **Bluetooth off** (the adapter's rfkill, `hci0`), the
+   **Wi-Fi connected in power save** (NetworkManager woken again: it disconnects on `PrepareForSleep`; WoWLAN
+   `disconnect` so that the chip keeps the link through the suspends), the proximity sensor's handle opened when
+   "Wake up when the headset is put on" is on (the Oculus Quest settings page, on by default), **the user's
+   processes frozen** (a cgroup v1 freezer: the kernel has no v2 freeze; Steam, SteamVR, games, the user session).
+4. Loop: the kernel suspend (`mem`) by default. While a wakeup source is held (a PC on the USB port holds
+   `a800000.ssusb`), the awake standby, tried again every 10 s: unplugged during the sleep, it suspends; plugged in,
+   the next wakeup leaves it awake. The RTC alarm is set to the next timer:
+   - the Wi-Fi's connected stage ends after `wifi=` seconds (600): its radio off;
+   - the battery check: every `check=` seconds (1800), every 10 min under 15 %, every 2 min near the power-off level,
+     every 5 min while charging (awake 1 s so that q1-led paints the charge's colour: red under 10 %, orange, green);
+     **power off at `lowbat=` % (5) or less when not charging**. Put to sleep at 5 % or less: at 2 %, or after 10 min.
+   On return from a suspend: the RTC → the timers, suspend again; the power button or the headset put on (a press or
+   a PROX_ON after the resume) → leave; anything else → counted, suspend again (the storm guard as before).
+5. Exit: the apps thawed, Bluetooth and the Wi-Fi's radio back as they were, fan standby off, the RTC alarm off, the
+   wake worker (audio, Meta's stack), the flag goes; one line in the log (resumes by button, prox, RTC, other).
+
+`/etc/quest1-sleep` (optional): `awake` (never the kernel suspend; `quest1-standby --disable` writes it, `--enable`
+empties the file), `check=S`, `lowbat=P`, `stack=stop|keep`, `wifi=S` (0: connected all along). `deep`, which older
+versions wrote, is the default.
+
+### What a stock Quest 1 and a Steam Frame do (2026-12-16, read on their images, read-only)
+
+- Quest 1 (Meta's Android 10 build): `VrPowerManagerService` (oculus-system-services.jar) drives RUNNING / STANDBY /
+  SLEEP; the SLEEP state is a kernel suspend (the Android suspend HAL), woken by the power key, the SyncBoss MCU's
+  wake GPIO (proximity), the RTC and the charger. The controllers are put to sleep explicitly: OVRRemoteService's
+  `runningToStandby` / `standbyToSleep` → the sensors HAL's `sleepController` → libsyncboss `syncboss_input_sleep`
+  (our standby never did that: issue #25; stopping the stack does it now). The Wi-Fi stays associated in firmware
+  power save (`WCNSS_qcom_cfg.ini`: `gEnableImps`, `gEnableBmps`, `gEnablePowerSaveOffload=2`). An idle timer powers
+  it off after long sleeps (the user wants a power-off at low battery only). Not found: the timers' values, Bluetooth,
+  the fan and the LED in sleep.
+- Steam Frame (SteamOS 0.5.9's rootfs, rebuilt from Valve's public OTA): logind ignores the power key;
+  `steamos-powerbuttond` sends `steam://shortpowerpress`; steamclient calls logind `Suspend`; the stock
+  `systemd-suspend` (deep suspend: a sleep hook re-spreads the Wi-Fi interrupts after CPUs 1-7 were unplugged);
+  vrserver holds a logind delay inhibitor and puts its drivers in standby on `PrepareForSleep`; the tracking FPGA's
+  unit `Conflicts=suspend.target` and is started again after; NetworkManager `wifi.powersave=2`, no WoWLAN (the
+  Wi-Fi does not wake it); Bluetooth's scan slowed in suspend; wakeups: the power key and Valve's USB devices; the
+  LED by its own daemon. The apps are frozen by the kernel's suspend, nothing more.
+- The Wi-Fi's interrupts: q1-cpuset puts them on CPU 7 at each of its passes, so a resume that moved them is mended.
 
 ## Review (2026-12-15, read-only, Opus 5.5) and what changed after it
 
@@ -94,18 +122,23 @@ for "Asserting MCU reset" (the last close puts the MCU in reset; the wake gpio i
 
 ## Not tested (needs the headset)
 
-Everything above. In particular, in the order to run it:
-1. `quest1-standby --enable`, sleep 3 times on a wall charger (no PC on USB): does it suspend (`dmesg`, the log: not
-   "wakeup sources held" / "suspend refused: ... last failed ...")? Does the power button wake it? Is the irq name of
-   the button what `NOT_BUTTON` assumes (it must not match)?
-2. After each wake: tracking back in ~15 s (head position not spinning; `journalctl -u android-trackingservice`), sound
-   (ask before playing anything), fan stopped while asleep and running again after, LED, the dashboard.
-3. A 1 h and an overnight sleep unplugged, then `--report`: the mean current, CPUs awake share, `other` resumes.
-4. Sleep while worn, then take it off and put it on the desk: does the prox wake it (log `other` with the MCU's irq)?
-5. Whether `/sys/class/rtc/rtc0/wakealarm` really wakes it (`check=60` for a test), and that a charged headset keeps
-   sleeping.
-6. The low-battery power-off (set `lowbat=100` unplugged to see the headset power off at the first check; set it back).
+Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
+of the proximity handle and takes it back), Meta's stack's sleep/wake (tracking back in 7 s, the controllers back).
+The rest, in the order to run it (the first runs with the headset on USB and someone at hand to press the button):
+1. Sleep 3 times on a wall charger or unplugged (no PC on USB): does it suspend (`dmesg`, the log: not "wakeup
+   sources held" / "suspend refused: ... last failed ...")? Does the power button wake it? Is the irq name of the
+   button what `NOT_BUTTON` assumes (it must not match)?
+2. After each wake: tracking back (head position not spinning; `journalctl -u android-trackingservice`), the
+   controllers, sound (ask before playing anything), Bluetooth and the Wi-Fi back, the apps thawed (Steam, SteamVR),
+   fan stopped while asleep and running again after, the dashboard.
+3. The Wi-Fi's stages: connected (ping the headset during the first 10 min: answers from a suspended headset mean the
+   chip kept the link; `iw phy phy0 wowlan show`), then off; WoWLAN's disconnect wakeups in the log.
+4. The USB: plugged in during the sleep (stays awake), unplugged (suspends within ~10 s).
+5. Sleep while worn, then take it off and put it back on: the prox wakes it; with the setting off, it does not.
+   Steam's own "sleep when the headset is taken off" setting, if this Steam has one for the Frame.
+6. While charging: the LED's colour (red, orange, green) changes during a sleep; a charged headset keeps sleeping.
+7. A 1 h and an overnight sleep unplugged, then `--report`: the mean current, CPUs awake share, `other` resumes.
+8. The low-battery power-off (`lowbat=100` unplugged: the headset powers off at the first check; set it back).
    It goes through the same kernel power-off as "Shut down" from Steam, which crashed the headset on 2026-11-21
    (docs/frame-mode.md, Power): the headset may come back in Android instead of powering off.
-7. Open: Wi-Fi/Bluetooth chips powered in suspend, a sleep animation, an
-   automatic sleep after N minutes unworn (Meta does it), waking by the left/right controller's button.
+9. Open: a sleep animation, waking by a controller's button.
