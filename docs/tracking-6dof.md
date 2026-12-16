@@ -579,3 +579,11 @@ The user, worn, with a Steam Link VR stream over Wi-Fi:
   pose instead of jumping (issue #19 closed).
 - The tracker did not stop in the session: the SyncBoss FIFO overflows of 2026-11-30 (section above) were not seen
   again since the Wi-Fi interrupts moved off CPU 0 (issue #11 closed).
+
+## 2026-12-16: one 0.2 s freeze of the tracking (issue #106)
+
+User, worn, a stream with the room view and a spectator session: the tracking froze once as the dashboard opened. Meta's
+sensor HAL logged one packet that took 212.9 ms to process, the only one over 15 ms since boot; 207 IMU samples and 7 to
+8 camera frames were lost. Cause not known. The load is suspected (user); the layer's pipeline cache was written 0.1 ms
+before, but 40 such writes on a quiet headset gave no gap over 30 ms. Not seen again in 45 minutes of the same states
+on the table. `tools/headset-dev/stallcatch.py` records who was blocked when it happens again.

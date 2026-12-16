@@ -2195,6 +2195,77 @@ The night's 750-890 late commits a window were more than the 51 here; its build 
 (`QUEST1_WARP_USAGE=0`, for the snapshots) and moved the head, not measured together again. Without a head-locked
 overlay the normal Monado was never late: 12 windows of 90 s that day.
 
+### Worn again: the room view, the dashboard and two controllers at once (2026-12-16 evening, issue #101)
+
+The user, worn, with the three changes above: much better, but small lags, black flashes, green ones in the spectator's
+picture, and the room view itself lagging with the dashboard open, worse with the spectator. That session's logs: 24-28
+fps with the room view, the dashboard and the spectator, 48-56 without the room view.
+
+**Why the bench had not shown it.** It had no controllers, and the room view was off. With the dashboard open and
+controllers awake, vrcompositor also draws their models, the pointer and Meta's hands; near the edge of the play area, or
+with the headset lying outside it, the bounds. `tools/headset-dev/spectbench.sh` now simulates two controllers. Two more
+traps, met the same evening: the simulated controllers were placed along the room's axes (out of sight in one session,
+filling the view in the next; now 55 cm in front of the head), and the real controllers, awake on the desk, are drawn
+whatever the bench asks for (`71 fps without controllers` was then `61` with nothing else changed).
+
+What cost the most, each measured on its own (GPU time, SteamVR 2.19.3, an eye's render of 1500x1664):
+
+| | before | after | how |
+| --- | --- | --- | --- |
+| a head-locked overlay (Remote Play's watching icon) | 2.7 ms a frame | ~0 | its pass covers its own rectangle, and the eye's pass is not stored and loaded again for it (`quest1_hud_rect.h`) |
+| Monado's warp, keyed picture | 6.5 ms | 4.8-5.6 | the second picture is read only where the key shows it |
+| the spectator's picture | 4.0 ms each | 1.4-2.0 | two render passes and copies instead of a compute pass; its shaders are compiled on a thread of their own (the panels had held 87 ms as a session began) |
+| the play area's bounds | 2.0 ms a frame | 0.3 | each line's quad, 4 cm wide, drawn as the band of pixels its shader keeps (`quest1_bounds.c`) |
+| the controllers' bodies | 2.2 ms a frame | 0.9 | their 2048x2048 texture was read with a mip bias of -3.2 and a 16x anisotropic filter; now at the detail shown (`geom_model.frag`) |
+
+The bounds, switched live between the three ways, three rounds in one session: SteamVR's quads 52.8 fps, the bands 58.7,
+no bounds 59.2. A cheaper fragment shader had been tried first and changed nothing (the area is the cost); its commit
+claimed a gain that came from the bounds not being shown in the second run.
+
+vrcompositor's fps at the end, VRChat streamed, a spectator session and two controllers in every case, two rounds of
+20 s each:
+
+| | worn, before | bench, after |
+| --- | --- | --- |
+| the stream | - | 71.2-71.9 |
+| the dashboard | 48-56 | 71.5-71.9 |
+| the room view | - | 70.9-71.4 |
+| the room view and the dashboard | 24-28 | **59.5-61.3** |
+
+**Green flashes in the spectator's picture.** They came from change 3 above: the kept view of the picture had lost its
+chroma key, so the PC's key colour showed for a frame. The key is now kept with the view
+(`test_keep_view.c`; `tools/headset-dev/spectgreen.py` counts such pictures).
+
+**When SteamVR does not run, the spectator sees black**, without a cursor, instead of Big Picture's flat window
+(docs/desktop.md).
+
+**Twenty minutes of it** (21:33-21:54, VRChat streamed, a spectator session, two simulated controllers, the room view on
+for half of the time, the dashboard opened, two of its popups used and closed, 21 times): vrcompositor 70.7 fps on
+average, 44 of 252 windows of 5 s under 70, 9 under 65, 7 under 60, the least 56.1. 0 of 41,745 spectator pictures green,
+0 of 41,654 black, no stall of the stream, no gap in the tracking's data (`stallcatch.py`).
+
+All the windows under 60 were in the first two minutes, in the same state as later ones at 68-71. What differed: the
+play area's bounds, which SteamVR shows or hides by itself with where the headset and the controllers are. They are seen
+in the number of render passes merged a frame:
+
+| room view + dashboard + spectator + controllers | render passes a frame | fps, mean (least), 5 s windows |
+| --- | --- | --- |
+| bounds shown | 108 | 62.2 (56.1), 10 |
+| bounds hidden | 25 | 69.5 (67.6), 29 |
+
+(The number of passes is the evidence; the draws themselves were not logged in this run.) In the other states the bounds
+change nothing that shows: 71.1-71.7 fps with and without. So the bench's 59.5-61.3 above is the case with the bounds.
+
+**Left: the last case, with the bounds shown (issue #105).** There the GPU is busy 86-89 % of the time and
+vrcompositor's render thread takes 11.3 ms of CPU a frame (6.3 for the stream alone, 7.6 with the room view, 9.1 with the
+dashboard), partly one after the other, so a frame takes ~16.4 ms. No single draw stands out any more: the room view
+~2.2 ms of GPU an eye with the eye's clear, Monado's warp 5.6 ms, the spectator's picture 1.9 ms about 28 times a second.
+On the CPU the Vulkan driver has 31 % of the thread, vrcompositor 28 %, vrclient 21 %, our layer 19 %. Without a spectator
+session the same case held 71.5 fps (one session of that evening, the real controllers' state not noted). The
+bounds' GPU time is mostly gone (table above), so what they still cost is thought to be the CPU's: ~85 more render passes
+and as many descriptor set copies a frame, each through vrcompositor, our layer and the driver. Drawing them in one pass
+with one set is the next thing to try.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

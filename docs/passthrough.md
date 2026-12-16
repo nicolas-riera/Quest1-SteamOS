@@ -678,7 +678,8 @@ system layer's mailbox (`set_camera_roomview_enabled`), the GPU at 710 MHz, each
 ~5 ms, the room view draw (`tracked_camera_reprojection_simplified_rgb_nv12_ps`, a 27648-index mesh over each
 1500x1664 system layer, `i27648`) ~2 ms, the headset's overlays drawn as geometry in the system layer
 (`distort_geom_ps` and `distort_geom_reflect_ps`, 144 and 6 indices) ~1 ms each; SteamVR's bounds lines with the room
-view (45 draws of 60-72 indices an eye, one render pass each, merged by the layer) cost nothing measurable. Worn,
+view (45 draws of 60-72 indices an eye, one render pass each, merged by the layer) cost nothing measurable (2026-12-16: near or outside the play area's edge they
+did, 2 ms a frame; docs/streaming.md, "Worn again: the room view, the dashboard and two controllers at once"). Worn,
 Monado's warp adds ~2.8 ms a frame. Not levers: the distortion pipelines' blending (their output alpha is always 1
 now; an A/B over four SteamVR sessions showed no difference).
 
