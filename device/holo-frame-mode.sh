@@ -380,7 +380,10 @@ FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.ser
                 "quest1-apps.service") # with the user's session: the apps frozen while asleep
 # The user's sound server stays awake: q1-chargesound plays the charging sound while the headset sleeps (Horizon OS
 # does). Idle, with its clients frozen, it does nothing. WirePlumber links the sound's stream, over the session bus.
-KEEP_USER_UNITS = ("pipewire.service", "pipewire-pulse.service", "wireplumber.service", "dbus-broker.service")
+# xdg-desktop-portal too: a PipeWire client's module-rt asks it for realtime (its Realtime portal), and with the portal
+# frozen pw-play played its sound, then hung for good on its exit, holding the wake lock (2026-12-16, on a PC's USB).
+KEEP_USER_UNITS = ("pipewire.service", "pipewire-pulse.service", "wireplumber.service", "dbus-broker.service",
+                   "xdg-desktop-portal.service")
 VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
 SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state

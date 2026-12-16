@@ -53,7 +53,7 @@ for f in /system/product/media/audio/ui/ChargingStarted.ogg /android/system/prod
 	# no suspend while it plays (asleep, quest1-standby sees it among the wakeup sources); it expires by itself
 	echo "q1-chargesound 20000000000" > /sys/power/wake_lock 2>/dev/null || true
 	setpriv --reuid=1000 --regid=1000 --groups=995 -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 \
-		timeout 15 pw-play $f
+		timeout -k 2 15 pw-play $f # -k: pw-play takes SIGTERM and may still not exit
 	echo q1-chargesound > /sys/power/wake_unlock 2>/dev/null || true
 	exit 0
 done

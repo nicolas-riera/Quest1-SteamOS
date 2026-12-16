@@ -296,7 +296,8 @@ def test_frozen_apps_only(tmp_path):
           "3": "/system.slice/android-modem.service", "4": "/system.slice/android-trackingservice.service",
           "5": "/system.slice/quest1-powerbutton.service", "6": "/system.slice/quest1-steamvr.service",
           "7": "/system.slice/quest1-frame-dashboard.service",
-          "8": "/user.slice/user-1000.slice/user@1000.service/app.slice/q1screencast.service"}
+          "8": "/user.slice/user-1000.slice/user@1000.service/app.slice/q1screencast.service",
+          "9": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-desktop-portal.service"}
     real_open = open
 
     def fake_open(path, *a, **k):
