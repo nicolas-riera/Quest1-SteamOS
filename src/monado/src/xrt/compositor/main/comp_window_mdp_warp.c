@@ -784,8 +784,8 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 			V->comp_pipe[k / 4][k % 4] = VK_NULL_HANDLE;
 		}
 	}
-	for (int k = 0; k < 2; k++) {
-		VkBool32 sv[4] = {VK_FALSE, (VkBool32)k, VK_FALSE, VK_TRUE};
+	for (int k = 0; k < 4; k++) {
+		VkBool32 sv[4] = {(VkBool32)(k / 2), (VkBool32)(k % 2), VK_FALSE, VK_TRUE};
 		VkSpecializationInfo si = {4, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
@@ -795,8 +795,9 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		gpci.pStages = st;
 		gpci.pVertexInputState = &vi;
 		gpci.layout = V->comp_pl;
-		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_inner[k]) != VK_SUCCESS) {
-			V->comp_inner[k] = VK_NULL_HANDLE;
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_inner[k / 2][k % 2]) !=
+		    VK_SUCCESS) {
+			V->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -1143,8 +1144,8 @@ warp_free(struct mdp_target *t)
 	for (int k = 0; k < 8; k++) {
 		if (V->comp_pipe[k / 4][k % 4] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 4][k % 4], NULL);
 	}
-	for (int k = 0; k < 2; k++) {
-		if (V->comp_inner[k] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_inner[k], NULL);
+	for (int k = 0; k < 4; k++) {
+		if (V->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_inner[k / 2][k % 2], NULL);
 	}
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);

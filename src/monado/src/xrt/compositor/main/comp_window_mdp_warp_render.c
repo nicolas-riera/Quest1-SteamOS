@@ -150,7 +150,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static uint8_t imask[WARP_NV];
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 		V->ninner[h] = 0;
-		if (pic != NULL && !keyed && (st->empty ? V->comp_pipe[0][3] : V->comp_inner[0]) != VK_NULL_HANDLE) {
+		if (pic != NULL && (st->empty ? V->comp_pipe[keyed][3] : V->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
 			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
@@ -254,7 +254,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
 			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				                      st->empty ? V->comp_pipe[0][3] : V->comp_inner[0]);
+				                      st->empty ? V->comp_pipe[keyed][3] : V->comp_inner[keyed][0]);
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
@@ -263,11 +263,12 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			}
 			VkRect2D csc;
 			VkPipeline hpipe = V->comp_pipe[keyed][1];
-			if (hud_h && !st->empty && hpipe != VK_NULL_HANDLE &&
+			if (hud_h && hpipe != VK_NULL_HANDLE &&
 			    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &csc)) {
 				vk->vkCmdSetScissor(cmd, 0, 1, &csc);
-				if (V->ninner[h] > 0 && V->comp_inner[1] != VK_NULL_HANDLE) {
-					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_inner[1]);
+				// (an empty frame with head-locked overlays: its buffer holds what the eye's pass cleared it to)
+				if (V->ninner[h] > 0 && V->comp_inner[keyed][1] != VK_NULL_HANDLE) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_inner[keyed][1]);
 					vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hpipe);
 					if (V->ncull[h] > V->ninner[h]) {

@@ -241,9 +241,9 @@ struct direct_vk
 	//! empty frame, 3 its inner cells (warp_split_inner)], one set per half (the frame, the picture, the head-locked
 	//! overlays: written for each warp, which waits for the GPU)
 	VkPipeline comp_pipe[2][4];
-	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), without and
-	//! with head-locked overlays (no chroma key)
-	VkPipeline comp_inner[2];
+	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
+	//! key][head-locked overlays]
+	VkPipeline comp_inner[2][2];
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
@@ -273,13 +273,21 @@ struct direct_spect
 	VkDescriptorPool dpool;
 	VkDescriptorSet set;
 	VkPipelineLayout playout;
-	VkPipeline pipeline; //!< quest1_spect_spv.h: crop, scale and NV12 in one compute pass
-	VkBuffer gbuf;       //!< the NV12 frame, written by the shader (device memory)
-	VkDeviceMemory gbuf_mem;
-	VkBuffer buf; //!< gbuf copied here for the CPU: cached memory is not allowed for storage buffers on this blob
+	//! quest1_spect_spv.h: crop, scale and NV12, by [luma, chroma][with the head-locked overlays][SPECT_PIPE]
+	VkPipeline pipeline[2][2][5];
+	VkImage plane[2]; //!< the NV12 planes, drawn (device memory)
+	VkDeviceMemory plane_mem[2];
+	VkImageView plane_view[2];
+	VkRenderPass rp[2];
+	VkFramebuffer fb[2];
+	VkQueryPool qp;         //!< the pass's GPU time, for the log
+	PFN_vkGetQueryPoolResults get_query;
+	float ts_period;
+	int initing; //!< atomic: spect_init_thread makes the objects
+	VkBuffer buf; //!< the planes copied here for the CPU (cached memory)
 	VkDeviceMemory buf_mem;
 	uint8_t *map;
-	VkBuffer ubuf; //!< struct spect_stream, the shader's uniform buffer (host visible, coherent)
+	VkBuffer ubuf; //!< struct spect_params, the shader's uniform buffer (host visible, coherent)
 	VkDeviceMemory ubuf_mem;
 	void *umap;
 	VkDevice device;                               //!< for the thread's invalidate
