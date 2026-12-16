@@ -301,7 +301,8 @@ docs/streaming.md "The capture"):
   (steam-q1) and, while `/tmp/quest1-spectator` exists:
   - drops Steam's injection of the PC's mouse and keyboard (`XTestFake{Key,Button,Motion,RelativeMotion}Event`,
     imported by steamui.so and steamclient.so); releases still pass, so nothing stays held;
-  - returns the cursor image (`XFixesGetCursorImage`) fully transparent;
+  - returns the cursor image (`XFixesGetCursorImage`) fully transparent, session or not (since 2026-12-16: the one Steam
+    read at the start, before the trigger existed, stayed over the PC's view);
   - keeps the PC's gamepads (the stream forwards them, "Remote Device Found" in logs/controller.txt) from getting a
     virtual gamepad on the headset, and only them (user: gamepads plugged into the headset must keep working).
     Steam Input makes one uinput device per controller it drives; a gamepad of the headset's is an input device

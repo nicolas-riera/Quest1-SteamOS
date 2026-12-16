@@ -6,8 +6,10 @@
 //  - Steam's injection of the PC's mouse and keyboard (XTestFake* from steamui.so and steamclient.so) is dropped,
 //    so they do not reach the apps under the laser or Steam's own UI. Releases still go through: a key or button
 //    pressed before the session never stays stuck.
-//  - The cursor image Steam draws into the stream (XFixesGetCursorImage) comes back fully transparent, so the
-//    app's cursor under the laser does not show on the PC.
+//  - The cursor image Steam sends with the stream (XFixesGetCursorImage) comes back fully transparent, so the app's
+//    cursor under the laser does not show on the PC. Always, not only during a session: Steam reads it for a stream
+//    alone, at the start before the trigger exists, then only when it changes. The one read then stayed on the PC's
+//    view for as long as the cursor did not change (a black hand over the VR view, user, 2026-12-16).
 //  - The PC's gamepads, which the stream forwards to the headset, get no virtual gamepad there (Steam Input makes
 //    one uinput device, "Steam Virtual Gamepad" 28de:11ff, per controller it drives). A gamepad plugged into the
 //    headset is an input device here before Steam wraps it; the PC's are not. So during a session Steam may open
@@ -125,7 +127,7 @@ EXPORT XFixesCursorImage *XFixesGetCursorImage(Display *d)
 {
 	REAL_IN("libXfixes.so.3", XFixesGetCursorImage);
 	XFixesCursorImage *c = real_XFixesGetCursorImage ? real_XFixesGetCursorImage(d) : NULL;
-	if (c && c->pixels && spectating())
+	if (c && c->pixels)
 		for (unsigned i = 0; i < (unsigned)c->width * c->height; i++)
 			c->pixels[i] = 0; // ARGB, alpha 0
 	return c;
