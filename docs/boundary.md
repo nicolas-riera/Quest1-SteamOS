@@ -178,6 +178,12 @@ relocalization) and while map tracking was bad. Now:
   synthetic engine lines (q1anchord: bad, lost, relocalizing, tracking in turn), vrserver.txt "chaperone hidden/shown", and the
   alpha in steamvr.vrsettings (0 while hidden, back after). Not tested: that the compositor really stops drawing the walls
   live, and the real relocalization after a tracking restart (worn test, docs/todo.md).
+- 2026-12-16 (issue #107): `bad` alone no longer hides the chaperone. Worn while streaming, it was hidden 12 times in 8
+  minutes, half of the time, and the user found it gone; in those minutes q1trackd's anchors had kept the room within 8 mm,
+  with 0 frame jumps absorbed. While map-state is `bad` the driver now asks q1trackd's shared memory: anchors located and the
+  correction within 5 cm and 2 degrees of them keep the chaperone; it is hidden once nothing has confirmed the room for 4 s.
+  `unknown`, `relocalizing` and `lost` hide it at once as before. Rule and test: `src/steamvr-quest1/chaperone_show.h`,
+  `test_chaperone_show.cpp`. Not checked on the headset yet.
 - Persist policy: a map is persisted only when none is saved, and then only when map-state has been `tracking` for 20 s
   with no bad map tracking in that time, either 45 s worn or after a playspace save (waits up to 5 min for a good
   moment). Before: 45 s worn regardless, or at once at a playspace save, however tracking was doing.

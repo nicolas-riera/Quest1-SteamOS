@@ -1,7 +1,11 @@
 // See chaperone_frame.h.
 #include "chaperone_frame.h"
+#include "chaperone_show.h"
+#include "../q1track/q1track_shm.h"
 
+#include <fcntl.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -25,10 +29,9 @@ bool useStatic = false;  //!< /run/q1track/frame-state says "static" or "unknown
 double stateCheckS = 0;
 bool roomShown = true;   //!< the chaperone is visible (collisionBounds alpha as the user has it)
 bool restoredAlpha = false;
-double badSinceS = 0;    //!< since when map-state has said "bad" (0 = not)
+chaperone::Show showRule;
 
 constexpr double kReanchorOffS = 20.0;
-constexpr double kBadHideS = 4.0;     //!< "bad" map tracking hides the room only after this long (it comes in short bursts)
 constexpr double kStateStaleS = 15.0; //!< q1anchord rewrites map-state every 3 s: older = q1anchord is not running
 
 // SteamVR draws the chaperone (the boundary walls) from collisionBounds settings. To hide it while Meta's frame can't
@@ -78,7 +81,29 @@ void ShowRoom(bool show)
 	Log(show ? "quest1: chaperone shown (map tracking good)\n" : "quest1: chaperone hidden (map not tracking)\n");
 }
 
-//! "tracking" (or no q1anchord at all, or a stale file: nothing known, keep the old behaviour) shows the room.
+//! Whether q1trackd's anchors hold the room in place right now (q1room.h), from its shared memory
+bool RoomHeldByAnchors(double now)
+{
+	int fd = open(Q1TRACK_SHM_PATH, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	bool held = false;
+	for (int i = 0; i < 5; i++) { // a seqlock: a copy made during an update is dropped
+		q1track_shm m;
+		uint32_t seq = 1;
+		if (pread(fd, &m, sizeof(m), 0) != (ssize_t)sizeof(m) || m.magic != Q1TRACK_MAGIC || m.version != Q1TRACK_VERSION)
+			break;
+		if ((m.seq & 1) || pread(fd, &seq, sizeof(seq), offsetof(q1track_shm, seq)) != (ssize_t)sizeof(seq) || seq != m.seq)
+			continue;
+		held = fabs(now - m.update_ns * 1e-9) < 1.0 &&
+		       chaperone::RoomConfirmed(m.room_state, m.room_anchors, m.room_err_m, m.room_err_deg);
+		break;
+	}
+	close(fd);
+	return held;
+}
+
+//! q1anchord's state and q1trackd's anchors decide (chaperone_show.h); no q1anchord or a stale file shows the room.
 bool MapTrusted(double now)
 {
 	char buf[16] = {};
@@ -89,19 +114,9 @@ bool MapTrusted(double now)
 		(void)n;
 		fclose(f);
 	}
-	if (!buf[0] || stat("/run/q1track/map-state", &st) != 0 || time(nullptr) - st.st_mtime > kStateStaleS)
-		return true;
-	if (strncmp(buf, "tracking", 8) == 0) {
-		badSinceS = 0;
-		return true;
-	}
-	if (strncmp(buf, "bad", 3) == 0) {
-		if (badSinceS == 0)
-			badSinceS = now;
-		return now - badSinceS < kBadHideS;
-	}
-	badSinceS = 0;
-	return false; // unknown, relocalizing, lost
+	if (stat("/run/q1track/map-state", &st) != 0 || time(nullptr) - st.st_mtime > kStateStaleS)
+		buf[0] = 0;
+	return showRule.Update(buf, strncmp(buf, "bad", 3) == 0 && RoomHeldByAnchors(now), now);
 }
 
 double Now()

@@ -36,7 +36,8 @@ COMPONENTS = {
     # --- native code: the driver, the layer, Monado ------------------------------------------------------------
     "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
                            entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"])],
-                           tests=["src/steamvr-quest1/test_lens_model.cpp"],
+                           tests=["src/steamvr-quest1/test_lens_model.cpp",
+                                  "src/steamvr-quest1/test_chaperone_show.cpp"],
                            headset="tracking, display timing, the lens placement"),
     "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,
                          entries=[("src/vklayer-steamvr/quest1_compat.c",
