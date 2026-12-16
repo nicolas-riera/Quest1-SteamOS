@@ -354,7 +354,7 @@ cat > /usr/local/sbin/quest1-standby <<'EOF'
 # Every session appends one line to the sleep log (/userdata/quest1-sleep.log, else /var/log): length, how long the
 # CPUs were awake, wakeups by kind, battery before and after. `quest1-standby --report` prints it with the kernel's
 # own counters. QUEST1_STANDBY_MAX (seconds) bounds the whole session.
-import fcntl, glob, os, re, select, struct, subprocess, sys, time
+import fcntl, glob, os, re, select, struct, subprocess, sys, threading, time
 
 KEY_POWER, EV_KEY = 116, 1
 EVENT = struct.Struct("llHHi")
@@ -851,18 +851,25 @@ def audio_back():
     r = subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, text=True, timeout=60)
     say(f"audio: holo-audio start {'ok' if r.returncode == 0 else 'failed: ' + (r.stdout + r.stderr).strip()[-200:]}")
 
+def audio_worker():
+    try:
+        audio_back()
+    except (OSError, subprocess.SubprocessError) as e:
+        say(f"audio: {e}")
+
 def wake_worker(audio, stack):
     # after resume, detached (systemd-run) so that the panels do not wait for it. Each step on its own: sound failing
-    # must never leave Meta's stack stopped (the next sleep would then find nothing to stop and never start it)
+    # must never leave Meta's stack stopped (the next sleep would then find nothing to stop and never start it). The
+    # sound in a thread beside the stack: one after the other, the tracking came back ~3 s later (2026-12-16).
     with open(LOCK, "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        if audio:
-            try:
-                audio_back()
-            except (OSError, subprocess.SubprocessError) as e:
-                say(f"audio: {e}")
+        sound = threading.Thread(target=audio_worker) if audio else None
+        if sound:
+            sound.start()
         if stack:
             say(f"tracking: wake {'ok' if run_stack('wake') else 'failed'}")
+        if sound:
+            sound.join()
     return 0
 
 def spawn_wake(audio, stack):
@@ -1062,10 +1069,26 @@ def main():
         wall = elapsed()
         awake = time.monotonic() - m0
         b1 = battery()
-        if frozen:
-            thaw_user()
+        # The apps and the panels first: Monado lights the panels as the flag goes, and opens its own proximity handle
+        # again (so closing ours after does not reset the MCU). Before, the radios, the fan and the wake worker came
+        # first, and the panels lit 0.6 s after the put-on was seen (2026-12-16).
+        try:
+            if frozen:
+                thaw_user()
+        finally:
+            # the press that woke the kernel must not count as a press for Steam: written before the flag goes
+            try:
+                with open(FLAG + "-wake", "w") as f:
+                    f.write(str(time.monotonic()))
+            finally:
+                os.unlink(FLAG)
         if prox:
             prox.close()
+        if not low_battery:
+            if suspended or stack_stopped:
+                spawn_wake(suspended, stack_stopped)
+            if not stack_stopped:
+                tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
         fan_standby(False)
         clear_alarm()
         if not low_battery:
@@ -1074,19 +1097,6 @@ def main():
                 wifi_on()
             if wifi:
                 wowlan(False)
-        # the press that woke the kernel must not count as a press for Steam: written before the flag goes
-        try:
-            if not low_battery:
-                if suspended or stack_stopped:
-                    spawn_wake(suspended, stack_stopped)
-                if not stack_stopped:
-                    tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
-        finally:
-            try:
-                with open(FLAG + "-wake", "w") as f:
-                    f.write(str(time.monotonic()))
-            finally:
-                os.unlink(FLAG)
         if lock:
             lock.close()
         d = b1["uah"] - b0["uah"] if b0["uah"] >= 0 and b1["uah"] >= 0 else None

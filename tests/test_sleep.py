@@ -6,6 +6,7 @@ replaced. What only the headset can check is listed in docs/sleep.md ("Not teste
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -300,10 +301,12 @@ def test_wake_worker(tmp_path):
     ns = load()
     ns["LOCK"] = str(tmp_path / "lock")
     order = []
-    ns["audio_back"] = lambda: order.append("audio")
-    ns["run_stack"] = lambda verb: order.append(verb) or "ok"
+    # the sound beside the stack, not before it (the tracking came back ~3 s late, 2026-12-16)
+    stack_started = threading.Event()
+    ns["audio_back"] = lambda: order.append("audio with the stack" if stack_started.wait(5) else "audio alone")
+    ns["run_stack"] = lambda verb: stack_started.set() or order.append(verb) or "ok"
     assert ns["wake_worker"](True, True) == 0
-    assert order == ["audio", "wake"], order
+    assert sorted(order) == ["audio with the stack", "wake"], order
     # a failing audio step must not keep the stack from starting
     order.clear()
 
@@ -312,6 +315,20 @@ def test_wake_worker(tmp_path):
     ns["audio_back"] = broken
     assert ns["wake_worker"](True, True) == 0
     assert order == ["wake"], order
+
+
+def test_panels_before_the_radios(tmp_path):
+    """The flag goes (Monado lights the panels) as soon as the apps are thawed: the radios, the fan and the wake
+    worker after (the panels lit 0.6 s after the put-on, 2026-12-16)."""
+    w = World([(50, "prox")])
+    flag = tmp_path / "flag"
+    seen = {}
+    for name in ("bt_restore", "spawn_wake", "fan_standby", "wowlan", "clear_alarm"):
+        w.m[name].side_effect = lambda *a, n=name: seen.__setitem__(n, flag.exists())  # the last call: the wake
+    w.m["thaw_user"].side_effect = lambda: seen.__setitem__("thaw_user", flag.exists())
+    w.run(tmp_path)
+    assert seen.pop("thaw_user") is True  # thawed while still asleep
+    assert seen and not any(seen.values()), seen
 
 
 def test_read_binary_file(tmp_path):
