@@ -109,6 +109,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderM
 // another uniform layout: the .frag's STEAMVR_2_19); any other version of SteamVR's shader is left as it is.
 #include "quest1_distort_spv.h"
 #include "quest1_room_spv.h"
+#include "quest1_bounds_spv.h"
 static const struct {
 	size_t size;
 	uint64_t fnv;
@@ -157,6 +158,8 @@ static int distort_layered_version(const VkShaderModuleCreateInfo *ci)
 // (quest1_compat_pipelines.c, qd_room_pipeline).
 #include <glob.h>
 #define ROOM_FILES 48
+#define BOUNDS_LINES "distort_geom_hard_bounds_aa_lines_ps.spv" // the play area's bounds, lines (bounds_lines.frag)
+#define BOUNDS_LINES_FNV 0x0aeaf7891671867full // the file of SteamVR 2.19.3: another version's is left as it is
 static struct
 {
 	size_t size;
@@ -179,6 +182,7 @@ static void room_files_load(void)
 	glob_t g;
 	if (glob("/opt/steamvr/resources/shaders/vulkan/tracked_camera*_ps.spv", 0, NULL, &g) != 0)
 		return;
+	glob("/opt/steamvr/resources/shaders/vulkan/" BOUNDS_LINES, GLOB_APPEND, NULL, &g);
 	for (size_t i = 0; i < g.gl_pathc && room_nfiles < ROOM_FILES; i++) {
 		FILE *f = fopen(g.gl_pathv[i], "rb");
 		if (!f)
@@ -199,7 +203,7 @@ static void room_files_load(void)
 	globfree(&g);
 }
 
-//! The file name of SteamVR's room view shader that ci is, or NULL
+//! The file name of SteamVR's room view shader (or of its bounds' lines') that ci is, or NULL
 static const char *room_file_of(const VkShaderModuleCreateInfo *ci)
 {
 	if (strcmp(program_invocation_short_name, "vrcompositor") != 0)
@@ -251,6 +255,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 		gray.codeSize = sizeof(room_view_gray_frag);
 		ci = &gray;
 		LOG("shader module: %s replaced by room_view_gray.frag\n", room);
+	}
+	// the bounds' lines, the pixels off the line discarded first (bounds_lines.frag)
+	if (room && !strcmp(room, BOUNDS_LINES)) {
+		room = NULL; // not a room view shader
+		if (fnv1a(ci->pCode, ci->codeSize) == BOUNDS_LINES_FNV) {
+			gray = *ci;
+			gray.pCode = bounds_lines_frag;
+			gray.codeSize = sizeof(bounds_lines_frag);
+			ci = &gray;
+			LOG("shader module: " BOUNDS_LINES " replaced by bounds_lines.frag\n");
+		}
 	}
 	if (ci->codeSize >= 20 && ci->pCode[0] == 0x07230203 && !getenv("QUEST1_COMPAT_NO_SPIRV_REWRITE") &&
 	    (code = rewrite_layer_builtins(ci->pCode, ci->codeSize / 4, &words))) {
