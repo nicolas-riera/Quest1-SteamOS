@@ -2093,7 +2093,10 @@ brightness and on only in short windows (`tools/headset-dev/longrun.sh`; Monado 
   0 px in all 180 snapshots; the stream's regions (3 in the left eye, 1 in the right) against the world-locked marker:
   2.2-3.3 px rms per series (max 5 px), both eyes alike, and no growth over the 1.5 h. One series was 6.7 px: there
   the world-locked marker (0.85 m away) moved up to 21 px vertically while the stream's far content moved 1-2 px, a
-  jump of the tracked position seen as parallax (vrlink submits no depth, see above), not a stream error.
+  jump of the tracked position seen as parallax (vrlink submits no depth, see above), not a stream error. It came
+  with the dawn (the user's reading, and the logs agree): Meta's tracking logged "All submaps have bad map tracking"
+  3 times from 06:00 to 07:00, 290 times from 07:00 to 08:00, started a new submap around 07:45, and q1trackd
+  absorbed position jumps at 07:03, 07:05 and 07:24, while the room went from dark to daylight.
 - The remaining error follows the head's displacement, not its velocity: the stream moves 4.8 % more than the world
   (fit over the 180 snapshots; 1.7-2.2 px left per series around it). That points at a scale between the PC's
   projection and the display rather than a delay. Not looked into yet.
