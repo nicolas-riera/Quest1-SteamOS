@@ -44,7 +44,7 @@ COMPONENTS = {
                                     "-Isrc/monado/src/xrt/compositor/main/msm"]),
                                   ("src/vklayer-steamvr/quest1_vkredirect.c", ["-std=gnu11"])],
                          tests=["src/vklayer-steamvr/test_keep_view.c",
-                                "src/vklayer-steamvr/test_hud_rect.c"],
+                                "src/vklayer-steamvr/test_hud_rect.c", "src/vklayer-steamvr/test_bounds_strip.c"],
                          headset="vrcompositor's frames, fps, picture placement"),
     "monado": dict(owns=["src/monado/"], build="holo",
                    tests=["src/monado/src/xrt/compositor/main/test_spect_map.c"],
