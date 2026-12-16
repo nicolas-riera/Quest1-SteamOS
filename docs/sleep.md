@@ -158,6 +158,28 @@ Wi-Fi is on, an ssh session wakes it about once a second: measure the drain with
 `qpnp_kpdpwr_status`, a put-on with `syncboss0`, both as the script expects. The charging sound plays while asleep
 (PipeWire is no longer frozen, a kernel wake lock while it plays).
 
+## Why the SoC never reaches vlow/vmin (2026-12-16, compared with Horizon OS)
+
+During a suspend the application CPUs go into XO shutdown (APSS in `rpm_master_stats`), the modem and the ADSP too,
+but the whole SoC never reaches its lowest modes (`rpm_stats` vlow and vmin, count 0): the RPM needs every master to
+vote the XO off, and two never do.
+- SLPI (the sensors DSP): Meta's device tree disables its loader (`vs1.dtsi`: `qcom,ssc@5c00000 { status =
+  "disabled"; }`), so the Quest 1 never boots it, under Horizon OS either: its sensors go through the SyncBoss MCU.
+  `slpi_v1.*` is on the firmware partition all the same. Its RPM master stays "active" (`active_cores 0x1`, no
+  shutdown).
+- SPSS (the secure processor): `OFFLINING` (never loaded) on both systems; Horizon OS has no `spdaemon` and no init
+  script that loads it (`spss2p.*` / `spss2h.*` are on the firmware partition).
+
+Horizon OS, booted with Magisk (`fastboot boot tools/magisk/magisk_patched.img`), the same 5 min asleep unplugged:
+the same two masters never shut down, vlow and vmin 0, and the system did not even suspend (`suspend_stats` success
+0, fail 14, one failed freeze; APSS never in XO shutdown). So Meta's own sleep keeps the application CPUs awake;
+ours puts them in XO shutdown. Going below would mean booting the SLPI (a device tree change in our kernel) and the
+SPSS ourselves: untried, open in its own issue.
+
+The first suspend attempt of each sleep was refused by `c171000.uart` (Bluetooth's UART, -EBUSY: msm_serial_hs fails
+the noirq suspend of a port it holds active and forces only the second attempt; quest1-bt keeps its runtime PM off).
+quest1-standby now puts it back to `auto` while Bluetooth is blocked: the next sleep suspended at the first attempt.
+
 ## Not tested (needs the headset)
 
 Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
