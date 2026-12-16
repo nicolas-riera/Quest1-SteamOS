@@ -35,7 +35,9 @@ adsp_subsys() {
 
 start() {
 	mkdir -p $L
+	fresh=
 	if [ -z "$(card_index)" ]; then
+		fresh=1
 		s=$(adsp_subsys)
 		[ -n "$s" ] || { echo "holo-audio: no adsp subsystem"; exit 1; }
 		for f in adsp.mdt adsp.b00 adsp.b11 CM710X.bin; do
@@ -93,9 +95,15 @@ start() {
 	# Monado. Just below PipeWire's data loop (88); it works < 1 ms at a time.
 	for p in $(pgrep -x lpass_smem_glin); do chrt -f -p 87 "$p" || true; done
 	echo "holo-audio: card $c ready"
-	# the user's PipeWire may have started before the card existed: restart it to pick it up
-	systemctl --user -M steamos@ try-restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null ||
+	# The user's PipeWire may have started before the card existed: restart it to pick it up. Only when this call made
+	# the card: quest1-standby runs `start` again at each wake (the mixer is reset by the suspend), and a PipeWire
+	# restart there left Steam silent, as its web helper's audio never reconnects (2026-12-16, the first kernel suspend).
+	if [ -n "$fresh" ]; then
+		systemctl --user -M steamos@ try-restart pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null ||
+			systemctl --user -M steamos@ start pipewire.socket pipewire-pulse.socket 2>/dev/null || true
+	else
 		systemctl --user -M steamos@ start pipewire.socket pipewire-pulse.socket 2>/dev/null || true
+	fi
 }
 
 # output speaker|headphones: route MultiMedia1 to the speakers or the 3.5 mm jack (mic always on)
