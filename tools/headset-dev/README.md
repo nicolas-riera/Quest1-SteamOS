@@ -232,8 +232,11 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   region: the head marker stays at 0 and the stream moves as the world marker (stream minus world: the error). The
   snapshots stay on the headset and are deleted. `MOTION="DEG HZ [M]"` sets the fake motion, `REPLAY=S` replays the
   recorded head instead (seconds since its start last on each line). Compare regions close to each other: under pitch
-  and roll, distant ones move apart even when right. Snapshots show where frames land, not when: a frame shown a
-  vsync late is right in them; check Monado's `late commit` count for that.
+  and roll, distant ones move apart even when right, and under yaw too, since the snapshots are taken after the lens
+  distortion: a region 470 px nearer the eye's centre than the marker moved 7.5 % more for the same turn (2026-12-16,
+  docs/streaming.md "A night-long run"; to tell a real error from that, swap the marker and the region). Snapshots
+  show where frames land, not when: a frame shown a vsync late is right in them; check Monado's `late commit` count
+  for that.
 - `vrlink-buttons.py [CONTROL ...]` (on the PC, `python -P`, during a Steam Link VR session, ssh to the headset):
   presses each Touch control with driver_quest1's simulated press and checks what the PC's SteamVR draws of the
   controller (its render model components); exits 1 on a mismatch (docs/streaming.md item 14).

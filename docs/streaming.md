@@ -2097,13 +2097,26 @@ brightness and on only in short windows (`tools/headset-dev/longrun.sh`; Monado 
   with the dawn (the user's reading, and the logs agree): Meta's tracking logged "All submaps have bad map tracking"
   3 times from 06:00 to 07:00, 290 times from 07:00 to 08:00, started a new submap around 07:45, and q1trackd
   absorbed position jumps at 07:03, 07:05 and 07:24, while the room went from dark to daylight.
-- The remaining error follows the head's displacement, not its velocity: the stream moves 4.8 % more than the world
-  (fit over the 180 snapshots; 1.7-2.2 px left per series around it). That points at a scale between the PC's
-  projection and the display rather than a delay. Not looked into yet.
+- The remaining error followed the head's displacement, not its velocity: the stream moved 4.8 % more than the world
+  (fit over the 180 snapshots; 1.7-2.2 px left per series around it). It is the measurement, not the stream (checked
+  the same day, VRChat, test build as above):
+  - Not the composition by Monado: with `/tmp/quest1-spectator` (the layer hands the picture back to vrcompositor's
+    distortion pass; Monado's log then shows no frame "over Steam Link VR's picture"), 3 series each, alternated:
+    +3.9 % composited by Monado, +3.8 % by vrcompositor.
+  - Not the PC's projection: the shim logs the projection each picture was rendered with (its
+    `VRTextureWithPoseAndDepth_t` depth projection, "the PC's projection" line): the PC's tangents are the HMD's own
+    (`GetProjectionRaw`) to 1e-4 in both eyes.
+  - The lens: the snapshots are of Monado's output after the lens distortion, where the pixels per degree change across
+    the eye, and the world marker (680,330, low in the eye) was measured at another place than the stream's regions
+    (nearer the centre: +4 to +8 % by region). With the two swapped (the marker at the bottom and the stream measured
+    at the centre, then the marker at the centre and the stream at the bottom, same x), the two ratios give the
+    stream's own gain, 0.991-0.996 (0.3 px for 60 px of motion), and the lens's, 1.075 between those two places.
+    So `mjit.py` compares regions only against a marker at the same place in the eye (AGENTS.md's "compare regions
+    close to each other" holds for yaw too).
 
 So the 16.6 px and the slowing down did not come back in 10.5 h on the current system (vrcompositor's fence leak was
-fixed by PR #4, and the memory work since). Not covered: many stream sessions in a row on one boot, which is what the
-2026-11-13 system had been through.
+fixed by PR #4, and the memory work since), and the stream is placed right to 0.5 %. Not covered: many stream sessions
+in a row on one boot, which is what the 2026-11-13 system had been through.
 
 ## 3. PC overlays (desktop and windows in the headset)
 
