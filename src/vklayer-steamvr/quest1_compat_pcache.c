@@ -25,6 +25,7 @@ struct pcache {
 	pthread_t thread;
 	bool stop, dirty;
 	uint64_t last_ns;
+	uint64_t disk_hash; //!< what the file holds (pc_hash), 0 when there is none: the same data is not written again
 };
 
 static uint64_t pc_now(void)
@@ -79,20 +80,21 @@ static void *pc_read(const char *path, size_t *size)
 	return data;
 }
 
-static void pc_write(const char *path, const void *data, size_t size)
+static bool pc_write(const char *path, const void *data, size_t size)
 {
 	char tmp[280];
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	FILE *f = fopen(tmp, "wb");
 	if (!f)
-		return;
+		return false;
 	uint64_t hdr[3] = {PC_MAGIC, size, pc_hash(data, size)};
 	bool ok = fwrite(hdr, sizeof(hdr), 1, f) == 1 && fwrite(data, 1, size, f) == size;
 	ok &= fclose(f) == 0;
 	if (ok)
-		rename(tmp, path);
+		ok = rename(tmp, path) == 0;
 	else
 		unlink(tmp);
+	return ok;
 }
 
 static void pc_save(struct pcache *p)
@@ -102,8 +104,13 @@ static void pc_save(struct pcache *p)
 		return;
 	void *data = malloc(size);
 	if (data && p->GetPipelineCacheData(p->device, p->cache, &size, data) == VK_SUCCESS) {
-		pc_write(p->path, data, size);
-		LOG("pipeline cache: %zu KB written\n", size >> 10);
+		// vrcompositor builds pipelines the cache already holds all along a session (the room view's at each change,
+		// Steam's overlays'): 16 writes of the same 408 KB in three minutes worn (2026-12-16)
+		uint64_t hash = pc_hash(data, size);
+		if (hash != p->disk_hash && pc_write(p->path, data, size)) {
+			p->disk_hash = hash;
+			LOG("pipeline cache: %zu KB written\n", size >> 10);
+		}
 	}
 	free(data);
 }
@@ -183,6 +190,8 @@ static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa)
 	if (r != VK_SUCCESS && data) { // data the driver does not take: start empty
 		ci.initialDataSize = 0, ci.pInitialData = NULL;
 		r = create(d->handle, &ci, NULL, &p->cache);
+	} else if (data) {
+		p->disk_hash = pc_hash(data, size);
 	}
 	free(data);
 	if (r != VK_SUCCESS || !p->GetPipelineCacheData || !p->DestroyPipelineCache) {
