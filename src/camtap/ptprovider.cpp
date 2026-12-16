@@ -48,10 +48,12 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../steamvr-quest1/q1json.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
+#include "roomview_steamvr.h"
 
 using namespace vr;
 
@@ -1009,6 +1011,25 @@ static void SetShow(uint8_t *state, bool on)
 	state[4] = on;
 }
 
+//! Keep the room view's two states together while a game or a stream freezes (roomview_sync.h, issue #9). 20 times a
+//! second with an app, so that a room view left on in the grid does not have the time to fade in with it.
+static void FollowRoomView()
+{
+	roomview::SteamVr vrc;
+	roomview::Sync sync;
+	if (!vrc.Init()) {
+		fprintf(stderr, "ptprovider: room view: SteamVR's interfaces not found, its two states stay apart\n");
+		return;
+	}
+	while (!g_quit) {
+		const roomview::State s = vrc.Get();
+		const roomview::Order o = sync.Update(s, NowNs() * 1e-9);
+		if (o.what != roomview::Order::None)
+			vrc.Send(o);
+		usleep(s.app ? 50000 : 250000);
+	}
+}
+
 struct Img
 {
 	SharedTextureHandle_t h = 0;
@@ -1201,6 +1222,7 @@ int main()
 			}
 		}
 	};
+	std::thread follow(FollowRoomView);
 	const int64_t period = 1000000000LL / hz;
 	int64_t next = NowNs();
 	while (!g_quit) {
@@ -1504,6 +1526,7 @@ int main()
 		else
 			next = NowNs();
 	}
+	follow.join();
 	b[4] = 0; // never leave the roomview enabled without a provider
 	SetShow(st, false);
 	b[0x40] = 0;

@@ -703,6 +703,30 @@ Also measured that day, not levers (no image change allowed, user: the experienc
 vrcompositor's passes: its `KEYED` composite took the key per colour channel. Fixed in the shader (docs/streaming.md,
 "The keyed picture's cost, with a real stream"): vrcompositor 46-52 -> 69-72 fps with the room view on during a stream.
 
+## The room view that came back at each freeze (2026-12-17, issue #9)
+
+Worn on 2026-12-16: the room view turned on before connecting to the PC came back by itself each time the PC's game
+froze. An earlier report: toggled during a freeze, it was undone by the next ones.
+
+Cause (vrcompositor 2.19.3, read-only disassembly, then reproduced): the button drives two states. With a scene app
+shown it is a byte of the system layer (setter 0x1267a0, events RoomViewShown / RoomViewHidden, off at each app's start).
+With a grid shown it is `camera.enableConstructRoomView` (setter 0x1269f8), and a grid means the headset's **or the
+PC's**: on a stream with the chroma key, `/vrlink/steamvr/remote_scene_app_showing` false counts as a grid (0x125e78).
+A PC game that freezes gives that at once; a local app frozen for 6 s does not (its last picture stays).
+
+Fix, with nothing of Valve's changed: `q1-ptprovider` follows both states and sends vrcompositor's own mailbox messages
+(it reads the setting only at its start, so writing the setting does nothing). The rule is in
+`src/camtap/roomview_sync.h`, tested by `test_roomview_sync.cpp`: a grid that comes back over an app shows what the app
+showed; a toggle made in it goes with the app when it returns, unless the grid has been there for 30 s (a game left, not a
+freeze); the grid gets its own setting back when the app ends. If SteamVR stops in the middle of a stream that setting
+stays as the stream had it.
+
+Checked with `tools/headset-dev/roomview-freeze.sh` (the stream simulator, and `fakeremote` for what vrlink says of the
+PC), panels on. Before: visible at all 4 freezes, and the button in the app changed nothing for the next one. After:
+hidden, except where the button turned it on during the freeze, and then it stayed on once the app was back; the grid had
+it on again at the end. At the first freeze vrcompositor took the cameras' frames for about one poll (20 ms) before the
+order arrived. Cost: 0.8 % of a core while an app runs (20 polls a second). Not checked yet: a real stream, worn.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:

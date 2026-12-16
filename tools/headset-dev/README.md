@@ -130,6 +130,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `vrlinkpaths.c`: prints vrlink's `/vrlink/steamvr/*` paths (chroma key client pid, PC scene app showing, room view)
   each time one changes, with the time of day; `chromapid.py` logs the shared word vrcompositor also checks. Both
   read-only, to find why the room view sometimes covers the stream (docs/streaming.md, "The PC's chroma key").
+- `roomview-freeze.sh [DIR]` (root): the room view through a PC game's freezes, without a PC: the stream simulator,
+  `fakeremote.cpp` (what vrlink says of the PC's SteamVR) and `roomview-states.cpp` (the room view's two states and whether
+  it shows). Issue #9, docs/passthrough.md "The room view that came back at each freeze".
 - `roomview-watch.sh SECONDS OUT` (root, under its own `timeout`, e.g. `timeout 135 sh roomview-watch.sh 120
   /userdata/rv.log`): one log, with the time of day, of every room view state source: vrlink's "Room view ..." lines,
   the shim's submit flags and picture gaps, the driver's chaperone and camera lines, `vrlinkpaths` (built next to it)
