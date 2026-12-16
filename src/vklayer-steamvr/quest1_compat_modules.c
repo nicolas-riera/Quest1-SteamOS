@@ -114,6 +114,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderM
 // another uniform layout: the .frag's STEAMVR_2_19); any other version of SteamVR's shader is left as it is.
 #include "quest1_distort_spv.h"
 #include "quest1_room_spv.h"
+#include "quest1_model_spv.h"
 static const struct {
 	size_t size;
 	uint64_t fnv;
@@ -257,6 +258,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 		gray.codeSize = sizeof(room_view_gray_frag);
 		ci = &gray;
 		LOG("shader module: %s replaced by room_view_gray.frag\n", room);
+	}
+	// the controllers' models: their texture read at the detail shown (geom_model.frag), SteamVR 2.19.3's file only
+	if (ci->codeSize == 5020 && strcmp(program_invocation_short_name, "vrcompositor") == 0 &&
+	    fnv1a(ci->pCode, ci->codeSize) == 0xf1706904854378eeull) { // distort_geom_ps.spv
+		gray = *ci;
+		gray.pCode = geom_model_frag;
+		gray.codeSize = sizeof(geom_model_frag);
+		ci = &gray;
+		LOG("shader module: distort_geom_ps (SteamVR 2.19.3) replaced by geom_model.frag\n");
 	}
 	if (ci->codeSize >= 20 && ci->pCode[0] == 0x07230203 && !getenv("QUEST1_COMPAT_NO_SPIRV_REWRITE") &&
 	    (code = rewrite_layer_builtins(ci->pCode, ci->codeSize / 4, &words))) {
