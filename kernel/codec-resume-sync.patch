@@ -1,0 +1,26 @@
+--- a/sound/soc/codecs/cm710x.c
++++ b/sound/soc/codecs/cm710x.c
+@@ -1059,6 +1059,14 @@
+ 		gain = (12 - EQ[20]) & 0xFF;
+ 		cm710x_eq_set_idx(cm710x_codec, 20, gain);
+ 
++		/*
++		 * Quest1-SteamOS: the suspend reset the codec (CM710X_RESET), and the register cache still held what was
++		 * set before; writes of an equal value never reached the chip, so after a suspend to RAM the speakers
++		 * played much quieter (2026-12-16). Write the cache back once the firmware runs again.
++		 */
++		if (regcache_sync(cm710x_codec->virt_regmap))
++			pr_err("%s: register cache sync failed\n", __func__);
++
+ 		complete_all(&cm710x_codec->fw_download_complete);
+ 	}
+ }
+@@ -1728,6 +1736,8 @@
+ 
+ 	regmap_write(cm710x_codec->virt_regmap, CM710X_RESET, 0x10ec);
+ 	cm710x_codec->bDspMode = false;
++	/* Quest1-SteamOS: the chip is reset, the cache is written back after the firmware reload */
++	regcache_mark_dirty(cm710x_codec->virt_regmap);
+ 
+ 	if (!IS_ERR_OR_NULL(cm710x_codec->pin_suspend)) {
+ 		ret = pinctrl_select_state(cm710x_codec->pinctrl,

@@ -4,7 +4,7 @@
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
-#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch
+#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -76,6 +76,8 @@ kernel() {
 	# MDSS: a commit that skips validation (layers as validated before) takes its pipes over from the client that
 	# validated them, so that client's close no longer leaves a frame with no layers (black)
 	git -C kernel apply "$P/kernel/mdss-pipe-owner.patch"
+	# the audio codec's register cache is written back after a suspend to RAM reset the chip (speakers quiet after)
+	git -C kernel apply "$P/kernel/codec-resume-sync.patch"
 	# raid6 and xor speed tests at boot (for btrfs): shorter, 3 s less before the boot logo
 	git -C kernel apply "$P/kernel/boot-bench-short.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
