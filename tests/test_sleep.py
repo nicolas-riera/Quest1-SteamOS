@@ -259,6 +259,25 @@ def test_prox_reads_put_on():
         assert p.read()
 
 
+def test_prox_asks_the_mcu_after_its_wakeup():
+    """A put-on while the MCU sleeps comes as SYSTEM_UP alone (the Quest 1 has no wake reasons): a stream handle for a
+    moment makes the MCU tell the state, and only a covered sensor wakes (2026-12-16, the first put-on test)."""
+    ns = load()
+    msg = lambda v: ns["SB_MSG"].pack(1, ns["SB_MSG"].size, 1, ns["SB_POWERSTATE"], v)
+    for told, woke in ((ns["SB_PROX_ON"], True), (ns["SB_PROX_OFF"], False), (None, False)):
+        reads = [b"", msg(ns["SB_SYSTEM_UP"]), b""] + ([msg(told), b""] if told is not None else [])
+        clock = iter(range(1000))
+        with patch.object(os, "read", side_effect=lambda fd, n: reads.pop(0) if reads else b""), \
+                patch.object(time, "sleep"), patch.object(os, "open", return_value=42) as op, \
+                patch.object(os, "close") as close, linux_calls():
+            ns["boottime"] = lambda: next(clock) * 0.1
+            ns["select"] = Mock(select=lambda r, w, x, t: (r, [], []))
+            p = ns["Prox"](7)
+            assert p.read() is woke, told
+            assert op.call_args.args[0] == ns["SB_STREAM"]
+            close.assert_called_once_with(42)  # the stream stops again
+
+
 def test_frozen_apps_only(tmp_path):
     """The apps by their systemd cgroup: never Meta's services that share uid 1000, nor the power button's daemon."""
     ns = load()

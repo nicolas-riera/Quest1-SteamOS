@@ -380,8 +380,10 @@ FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.ser
                 "quest1-apps.service") # with the user's session: the apps frozen while asleep
 VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
+SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state
 SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
-SB_POWERSTATE, SB_PROX_ON, SB_PROX_OFF = 2, 2, 3
+SB_POWERSTATE, SB_SYSTEM_UP, SB_PROX_ON, SB_PROX_OFF = 2, 0, 2, 3
+PROX_ASK = 1.5 # seconds the MCU gets to tell the proximity state once streaming
 # wakeups that are not the power button (matched on /proc/interrupts' name of the wakeup irq, never seen on the
 # headset yet: the sleep log names every irq that woke it, so adjust from there). A press is still looked for, briefly.
 NOT_BUTTON = re.compile(r"syncboss|spi\d|wlan|wcnss|cnss|icnss|rtc|alarm|glink|smp2p|modem|adsp", re.I)
@@ -687,17 +689,47 @@ class Prox:
     # handle keeps the MCU's proximity wakeup armed (docs/sleep.md); Monado lets go of its own while the headset
     # sleeps. A new handle is told the sensor's state: only a put-on after that wakes (one worn while it was put to
     # sleep wakes once taken off and put back on; the driver holds PROX_ON back until a PROX_OFF in suspend anyway).
+    #
+    # A put-on while the MCU sleeps (no stream: Meta's stack is stopped) is not told as PROX_ON: the MCU raises its
+    # wakeup line and the driver sends SYSTEM_UP alone (the Quest 1 has no wake reasons, "has-wake-reasons: false").
+    # Android's stack then streams and gets the state. Here too: on SYSTEM_UP, a stream handle for a moment makes the
+    # MCU tell the state (2026-12-16: the first put-on test woke the SoC by syncboss0 and then nothing happened).
     def __init__(self, fd):
         self.fd = fd
         self.covered = None
         time.sleep(0.3)
-        self.read()
+        self.read(ask=False)
         if self.covered is None: # no state told: worn, it would have been
             self.covered = False
 
-    def read(self):
+    def ask(self):
+        # stream for a moment: True when the MCU then tells a put-on
+        try:
+            stream = os.open(SB_STREAM, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            say(f"proximity: cannot ask the MCU: {e.strerror}")
+            return False
+        try:
+            end = boottime() + PROX_ASK
+            before = self.covered
+            while boottime() < end:
+                ready, _, _ = select.select([self.fd], [], [], max(0.0, end - boottime()))
+                if ready and self.read(ask=False):
+                    return True
+                if self.told:
+                    break
+            state = "covered" if self.told and self.covered else "uncovered" if self.told else "not told"
+            say(f"proximity: the MCU woke the system, the sensor is {state}"
+                + (" (worn since it was put to sleep)" if before and self.covered else ""))
+            return False
+        finally:
+            os.close(stream)
+
+    def read(self, ask=True):
         # True when the sensor went from uncovered (or unknown) to covered
         put_on = False
+        woke = False
+        self.told = False
         while True:
             try:
                 data = os.read(self.fd, 256)
@@ -709,12 +741,17 @@ class Prox:
             while off + SB_MSG.size <= len(data):
                 _, length, _, kind, value = SB_MSG.unpack_from(data, off)
                 off += length or SB_MSG.size
+                if kind == SB_POWERSTATE and value == SB_SYSTEM_UP:
+                    woke = True
                 if kind != SB_POWERSTATE or value not in (SB_PROX_ON, SB_PROX_OFF):
                     continue
                 covered = value == SB_PROX_ON
+                self.told = True
                 if covered and self.covered is False:
                     put_on = True
                 self.covered = covered
+        if woke and ask and not put_on:
+            put_on = self.ask()
         return put_on
 
     def close(self):
