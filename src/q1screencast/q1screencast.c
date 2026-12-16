@@ -13,7 +13,10 @@
 //   - while the headset's VR view is streamed (q1apps made /tmp/quest1-spectator): straight from Monado's double
 //     buffer /dev/shm/quest1-spectator, each new frame once it is complete (its header's seq). Monado makes them
 //     NV12 on the GPU, so they are only copied (1.4 MB). The X server is skipped, and nothing tears. After 0.5 s
-//     without one, the X screen again: q1apps' cover there is dark blue.
+//     without one, black or the X screen, as below.
+//   - black, without the cursor, in Frame mode (quest1-steamvr.service enabled: the headset shows SteamVR): Steam
+//     streams the VR view itself there (src/rpspectator), and takes this capture only while SteamVR does not run. The X
+//     screen then showed Big Picture's flat window, its errors and the X cursor to the PC watching (user, 2026-12-16).
 //   - otherwise XShmGetImage of the root window (the X server answers between two drawings: no tearing), when the
 //     screen changed (XDamage) or the pointer moved. Steam asks for the cursor "hidden" and draws it itself; in
 //     the other modes the X cursor is drawn in. Reading Xvfb's framebuffer file (-fbdir) directly saved its 3.7 ms
@@ -49,6 +52,7 @@
 #define MAX_FPS 60
 #define IDLE_FRAME_S 1.0
 #define SPECT_STALE_S 0.5 // as q1apps' SPECT_IDLE_S
+#define FRAME_MODE "/etc/systemd/system/multi-user.target.wants/quest1-steamvr.service" // holo-frame-mode.sh
 
 static double now_s(void)
 {
@@ -88,6 +92,7 @@ struct session {
 	uint32_t sp_seen;  // the last seq seen, at sp_changed
 	double sp_changed;
 	bool sp_live; // VR frames keep coming: they are the source
+	bool frame_mode, blank; // Frame mode; black frames (no SteamVR to show, Frame mode)
 	int damage_event;
 	Damage damage;
 	bool dirty;
@@ -322,6 +327,17 @@ static void on_process(void *data)
 		d->chunk->size = size;
 		frame_done(s, buf, b, t0, now_s());
 		return;
+	} else if (d->data && s->blank) {
+		const size_t y = (size_t)s->width * s->height;
+		const bool nv12 = s->format == SPA_VIDEO_FORMAT_NV12;
+		memset(d->data, 0, nv12 ? y : 4 * y);
+		if (nv12)
+			memset((uint8_t *)d->data + y, 128, y / 2);
+		d->chunk->offset = 0;
+		d->chunk->stride = nv12 ? s->width : 4 * s->width;
+		d->chunk->size = (uint32_t)(nv12 ? y * 3 / 2 : 4 * y);
+		frame_done(s, buf, b, t0, now_s());
+		return;
 	} else if (d->data && XShmGetImage(s->dpy, s->root, s->img, 0, 0, AllPlanes)) {
 		draw_cursor(s);
 		src = (const uint8_t *)s->img->data;
@@ -385,14 +401,20 @@ static void on_timer(void *data, uint64_t expirations)
 		s->sp_seen = seq;
 		s->sp_changed = t;
 	}
-	// no VR frame for a while (the headset off and asleep): the X screen, where q1apps' cover turns dark blue
+	// no VR frame for a while (the headset off and asleep, or no SteamVR): black, or the X screen outside Frame mode
 	s->sp_live = seq && t - s->sp_changed < SPECT_STALE_S;
+	const bool blank = !s->sp_live && s->frame_mode;
+	const bool turned = blank != s->blank;
+	s->blank = blank;
 	if (s->sp_live) { // only a new complete VR frame (q1apps' cover damages the screen with the same frames)
 		s->dirty = seq != s->sp_seq;
+	} else if (blank) {
+		s->dirty = turned; // what changes on the X screen is not shown
 	} else {
 		Window rr, cr;
 		int rx, ry, wx, wy;
 		unsigned mask;
+		s->dirty |= turned;
 		if (s->cursor_mode != 1 && XQueryPointer(s->dpy, s->root, &rr, &cr, &rx, &ry, &wx, &wy, &mask) &&
 		    (rx != s->ptr_x || ry != s->ptr_y)) {
 			s->ptr_x = rx;
@@ -421,6 +443,8 @@ static void on_state_changed(void *data, enum pw_stream_state old, enum pw_strea
 	bool on = state == PW_STREAM_STATE_STREAMING;
 	if (on != s->streaming) {
 		s->streaming = on;
+		s->blank = false;
+		s->frame_mode = access(FRAME_MODE, F_OK) == 0; // (a link whose target exists)
 		s->dirty = true;
 		struct timespec period = {0, on ? 1000000000L / MAX_FPS : 0};
 		pw_loop_update_timer(pw_thread_loop_get_loop(s->loop), s->timer, &period, on ? &period : NULL, false);

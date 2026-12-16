@@ -291,7 +291,9 @@ docs/streaming.md "The capture"):
   rotation (`yaw=3` in `/tmp/quest1-reproj`): the spectator moves 32 px with it.
 - q1screencast streams those frames. q1apps only turns its cover dark blue (#1b2838) for the session: q1screencast
   shows the X screen again after 0.5 s without a VR frame (the headset taken off and asleep: Monado renders
-  nothing), as the Frame's stream turns dark blue. (Until 2026-11-10 q1apps painted every VR frame on the cover with
+  nothing), as the Frame's stream turns dark blue. Since 2026-12-16 it sends black instead of the X screen in Frame
+  mode, without the cursor: Steam streams the VR view itself there (below) and comes to q1screencast only while SteamVR
+  does not run, and the PC then saw Big Picture's flat window or its error page (user). (Until 2026-11-10 q1apps painted every VR frame on the cover with
   MIT-SHM and the stream captured X.)
 - The cover's cursor and the root's are an empty pixmap cursor: Remote Play draws the X cursor into the stream
   (XFixes' cursor image, hidden or not). The cover takes the pointer 1 s after the last laser input on an app.
