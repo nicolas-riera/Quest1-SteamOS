@@ -180,6 +180,19 @@ The first suspend attempt of each sleep was refused by `c171000.uart` (Bluetooth
 the noirq suspend of a port it holds active and forces only the second attempt; quest1-bt keeps its runtime PM off).
 quest1-standby now puts it back to `auto` while Bluetooth is blocked: the next sleep suspended at the first attempt.
 
+## Steam's automatic sleep (2026-12-16)
+
+Steam's "sleep after" setting (`config.vdf`, `system`: `IdleSuspendBatterySeconds`, `IdleSuspendACSeconds`; 0 =
+never) never fired: the user set 1 min on battery and put the headset down, it stayed awake. Steam's
+CSleepController counts the idle time of its logind session (steamclient: `GetSessionByPID`, `IdleHint`,
+`IdleSinceHintMonotonic`), and Steam runs as a system service, in no session. Giving it one (`PAMName=login`, tried
+with a volatile drop-in) moved Steam out of `steam.service` into a session scope (stopping the unit no longer stopped
+Steam), and logind refuses idle hints on a background session. SteamVR itself reported the HMD idle (activity level
+0). So `quest1-powerbutton` applies Steam's setting: once the headset has been off the head that long (Monado's
+`/tmp/quest1-unworn`), counted from the latest of the removal and the last wake, it sends the same
+`steam://shortpowerpress` as a short press. Checked: with 1 min set and the headset off for longer, it went to sleep
+2 s after the daemon started.
+
 ## Not tested (needs the headset)
 
 Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
