@@ -151,6 +151,13 @@ What it found, each fixed in its own commit:
   sound now comes back beside Meta's stack, not before it (the tracking was ~3 s later).
 - `--report` crashed on a debugfs stats file holding bytes that are not UTF-8.
 
+Then a 19 min sleep unplugged, nobody connected: the Wi-Fi off after 604 s ("wifi off after 604 s asleep"), 3 wakes by
+Wi-Fi traffic (`WLAN_CE_2`) and 1 by the PMIC's battery temperature (`batt-temp-delta`) before it, none after; CPUs
+awake 56 s of 1162 (mostly the 10 s settle before the suspend and the wake), -17.8 mA mean, 94 -> 94 %. While the
+Wi-Fi is on, an ssh session wakes it about once a second: measure the drain without one. The button wakes with
+`qpnp_kpdpwr_status`, a put-on with `syncboss0`, both as the script expects. The charging sound plays while asleep
+(PipeWire is no longer frozen, a kernel wake lock while it plays).
+
 ## Not tested (needs the headset)
 
 Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
