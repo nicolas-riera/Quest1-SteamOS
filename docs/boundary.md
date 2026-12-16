@@ -183,7 +183,10 @@ relocalization) and while map tracking was bad. Now:
   with 0 frame jumps absorbed. While map-state is `bad` the driver now asks q1trackd's shared memory: anchors located and the
   correction within 5 cm and 2 degrees of them keep the chaperone; it is hidden once nothing has confirmed the room for 4 s.
   `unknown`, `relocalizing` and `lost` hide it at once as before. Rule and test: `src/steamvr-quest1/chaperone_show.h`,
-  `test_chaperone_show.cpp`. Not checked on the headset yet.
+  `test_chaperone_show.cpp`.
+  Checked on the headset lying still (2026-12-17): the old driver had hidden the chaperone 88 times in 2 h 10, 29 % of the
+  time; over the next 12 minutes the old rule would have hidden it 6 times, 177 s, and the new driver did not once.
+  Not checked worn yet.
 - Persist policy: a map is persisted only when none is saved, and then only when map-state has been `tracking` for 20 s
   with no bad map tracking in that time, either 45 s worn or after a playspace save (waits up to 5 min for a good
   moment). Before: 45 s worn regardless, or at once at a playspace save, however tracking was doing.
