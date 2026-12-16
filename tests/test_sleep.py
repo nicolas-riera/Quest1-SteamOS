@@ -295,7 +295,8 @@ def test_frozen_apps_only(tmp_path):
     cg = {"1": "/system.slice/steam.service", "2": "/user.slice/user-1000.slice/user@1000.service/session.slice/pipewire.service",
           "3": "/system.slice/android-modem.service", "4": "/system.slice/android-trackingservice.service",
           "5": "/system.slice/quest1-powerbutton.service", "6": "/system.slice/quest1-steamvr.service",
-          "7": "/system.slice/quest1-frame-dashboard.service"}
+          "7": "/system.slice/quest1-frame-dashboard.service",
+          "8": "/user.slice/user-1000.slice/user@1000.service/app.slice/q1screencast.service"}
     real_open = open
 
     def fake_open(path, *a, **k):
@@ -304,7 +305,8 @@ def test_frozen_apps_only(tmp_path):
             return StringIO("1:freezer:/\n0::%s\n" % cg[str(path).split("/")[2]])
         return real_open(path, *a, **k)
     with patch("builtins.open", fake_open):
-        assert [p for p in sorted(cg) if ns["app_process"](p)] == ["1", "2", "6", "7"]
+        # the sound server stays awake: the charging sound plays while asleep (2026-12-16)
+        assert [p for p in sorted(cg) if ns["app_process"](p)] == ["1", "6", "7", "8"]
 
 
 def test_wake_worker(tmp_path):

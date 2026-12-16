@@ -434,7 +434,9 @@ stays running for it; `quest1-chargesound.service` only records the state at boo
 (`power_supply/usb` or `dc`, `online`) goes from 0 to 1 it plays Meta's own `ChargingStarted.ogg` with `pw-play` as
 `steamos` (default sink, so the system volume applies; works with or without SteamVR). Plugged at boot is silent, it
 plays as soon as the charger's first event arrives (~0.1 s after the plug), sounds are at least 3 s apart (a bouncing
-connector; 15 s was too long for the user), and nothing plays in standby.
+connector; 15 s was too long for the user). Since 2026-12-16 it also plays while the headset sleeps, as Horizon OS
+does (docs/sleep.md): the plug wakes the kernel, quest1-standby keeps PipeWire, WirePlumber and the session bus
+unfrozen, and `q1-chargesound` holds a kernel wake lock (`/sys/power/wake_lock`) while the sound plays.
 
 - The file is never in the repository or its output: it is read in place from Meta's system partition
   (`/system/product/media/audio/ui/ChargingStarted.ogg`, mounted read-only by `holo-android-blobs`). The installer drops

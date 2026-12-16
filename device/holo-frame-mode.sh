@@ -378,6 +378,9 @@ LOW_START_FLOOR, LOW_START_GRACE = 2, 600.0 # put to sleep at the power-off leve
 FREEZER = "/run/q1freeze" # a cgroup v1 freezer hierarchy (freeze_apps)
 FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.service", "quest1-frame-dashboard.service",
                 "quest1-apps.service") # with the user's session: the apps frozen while asleep
+# The user's sound server stays awake: q1-chargesound plays the charging sound while the headset sleeps (Horizon OS
+# does). Idle, with its clients frozen, it does nothing. WirePlumber links the sound's stream, over the session bus.
+KEEP_USER_UNITS = ("pipewire.service", "pipewire-pulse.service", "wireplumber.service", "dbus-broker.service")
 VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
 SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state
@@ -647,6 +650,8 @@ def app_process(pid):
         with open(f"/proc/{pid}/cgroup") as f:
             path = next((l[3:].strip() for l in f if l.startswith("0::")), "")
     except OSError:
+        return False
+    if path.rsplit("/", 1)[-1] in KEEP_USER_UNITS:
         return False
     return path.startswith("/user.slice/") or any(path == f"/system.slice/{u}" for u in FREEZE_UNITS)
 
