@@ -384,6 +384,7 @@ SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the
 SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
 SB_POWERSTATE, SB_SYSTEM_UP, SB_PROX_ON, SB_PROX_OFF = 2, 0, 2, 3
 PROX_ASK = 1.5 # seconds the MCU gets to tell the proximity state once streaming
+PROX_HANDOVER = 1.5 # seconds Monado gets to open its proximity handle again at the wake
 # wakeups that are not the power button (matched on /proc/interrupts' name of the wakeup irq, never seen on the
 # headset yet: the sleep log names every irq that woke it, so adjust from there). A press is still looked for, briefly.
 NOT_BUTTON = re.compile(r"syncboss|spi\d|wlan|wcnss|cnss|icnss|rtc|alarm|glink|smp2p|modem|adsp", re.I)
@@ -696,6 +697,7 @@ class Prox:
     # MCU tell the state (2026-12-16: the first put-on test woke the SoC by syncboss0 and then nothing happened).
     def __init__(self, fd):
         self.fd = fd
+        self.stream = None # kept open after a put-on, until Monado has its handle (close())
         self.covered = None
         time.sleep(0.3)
         self.read(ask=False)
@@ -715,6 +717,7 @@ class Prox:
             while boottime() < end:
                 ready, _, _ = select.select([self.fd], [], [], max(0.0, end - boottime()))
                 if ready and self.read(ask=False):
+                    self.stream, stream = stream, None # streaming, the driver's last state stays PROX_ON
                     return True
                 if self.told:
                     break
@@ -723,7 +726,8 @@ class Prox:
                 + (" (worn since it was put to sleep)" if before and self.covered else ""))
             return False
         finally:
-            os.close(stream)
+            if stream is not None:
+                os.close(stream)
 
     def read(self, ask=True):
         # True when the sensor went from uncovered (or unknown) to covered
@@ -755,7 +759,33 @@ class Prox:
         return put_on
 
     def close(self):
+        # A new powerstate handle is told the driver's last event. Closed before Monado opened its own (it does when the
+        # flag goes), the MCU was reset and went to sleep, and Monado was told SYSTEM_DOWN: it lit the panels only once
+        # Meta's stack streamed again, 1.7 s after the put-on (2026-12-16). So both handles stay open until it has its own.
+        if self.stream is not None:
+            end = boottime() + PROX_HANDOVER
+            while boottime() < end and not monado_has_prox():
+                time.sleep(0.05)
+            os.close(self.stream)
+            self.stream = None
         os.close(self.fd)
+
+def monado_has_prox():
+    for pid in pids_named("monado-service"):
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") == POWERSTATE:
+                    return True
+        except OSError:
+            pass
+    return False
+
+def pids_named(name):
+    out = []
+    for pid in os.listdir("/proc"):
+        if pid.isdigit() and read(f"/proc/{pid}/comm") == name:
+            out.append(pid)
+    return out
 
 def prox_open():
     try:
@@ -1082,13 +1112,13 @@ def main():
                     f.write(str(time.monotonic()))
             finally:
                 os.unlink(FLAG)
-        if prox:
-            prox.close()
         if not low_battery:
             if suspended or stack_stopped:
                 spawn_wake(suspended, stack_stopped)
             if not stack_stopped:
                 tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
+        if prox:
+            prox.close()
         fan_standby(False)
         clear_alarm()
         if not low_battery:

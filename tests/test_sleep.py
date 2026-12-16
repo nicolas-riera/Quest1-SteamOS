@@ -276,7 +276,17 @@ def test_prox_asks_the_mcu_after_its_wakeup():
             p = ns["Prox"](7)
             assert p.read() is woke, told
             assert op.call_args.args[0] == ns["SB_STREAM"]
-            close.assert_called_once_with(42)  # the stream stops again
+            if not woke:
+                close.assert_called_once_with(42)  # the stream stops again
+                continue
+            # put on: streaming until Monado has its own handle, so that it is told PROX_ON, not SYSTEM_DOWN (the
+            # panels lit 1.7 s after the put-on, 2026-12-16)
+            close.assert_not_called()
+            has = iter([False, False, True])
+            ns["monado_has_prox"] = lambda: next(has)
+            p.close()
+            assert [c.args[0] for c in close.call_args_list] == [42, 7]
+            assert next(has, "done") == "done"  # it waited for Monado
 
 
 def test_frozen_apps_only(tmp_path):
