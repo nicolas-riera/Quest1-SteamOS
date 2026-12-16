@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # dashcycle.py SECONDS [LOG]: test only. Opens the headset's dashboard, interacts with it, closes it, again and again:
-# vrdash show; the VR bar's quick settings (x=796) and streaming (x=693) popups opened, scrolled and closed over CDP;
+# vrdash show; the VR bar's quick settings and streaming popups opened, scrolled and closed over CDP;
 # vrdash hide; a pause. Each step is logged with its time. Run on the headset as root.
 import base64, json, os, socket, struct, subprocess, sys, time, urllib.request
 
@@ -78,7 +78,13 @@ def main():
             ps = pages()
             bar = WS(next(p for p in ps if 'gamepadui.bar (' in p['title'])['webSocketDebuggerUrl'])
             pop = WS(next(p for p in ps if 'gamepadui.barpopup' in p['title'])['webSocketDebuggerUrl'])
-            for x in (796, 693):
+            # the bar's two popup buttons, left of the clock: the first two that are not an app's (80 px wide). Found each
+            # time: an icon of the bar that goes shifts them (2026-12-16: 18 min of a soak clicked beside them)
+            rects = json.loads(bar.call('Runtime.evaluate', {'returnByValue': True, 'expression':
+                "JSON.stringify([...document.querySelectorAll('button,[role=button],.Focusable,[class*=Button]')]"
+                ".map(b=>b.getBoundingClientRect()).map(r=>[r.left,r.right]).filter(r=>r[1]-r[0]>20))"})['result']['result']['value'])
+            found = sorted({round((a + b) / 2) for a, b in rects if abs(b - a - 80) > 1})[:2]
+            for x in reversed(found):
                 for t in ('mouseMoved', 'mousePressed', 'mouseReleased'):
                     bar.call('Input.dispatchMouseEvent', {'type': t, 'x': x, 'y': 40, 'button': 'left', 'clickCount': 1})
                 time.sleep(1.5)

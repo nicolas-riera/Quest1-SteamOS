@@ -890,10 +890,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			}
 		}
 	} else if (Simulated(h, now)) {
-		// a simulated press on a sleeping controller: held still below and in front of the head
-		p.vecPosition[0] = headPose.position.x + (h ? 0.2 : -0.2);
-		p.vecPosition[1] = headPose.position.y - 0.3;
-		p.vecPosition[2] = headPose.position.z - 0.4;
+		// a simulated press on a sleeping controller: held still below and in front of the head, whichever way it faces
+		// (along the room's axes until 2026-12-16: from one session to the next its model was out of sight or filled
+		// the view, 3 ms of GPU a frame, and the benches did not compare)
+		const Quat face{headPose.orientation.w, headPose.orientation.x, headPose.orientation.y, headPose.orientation.z};
+		const Vec at = Rotate(face, {h ? 0.2 : -0.2, -0.25, -0.45});
+		p.vecPosition[0] = headPose.position.x + at.x;
+		p.vecPosition[1] = headPose.position.y + at.y;
+		p.vecPosition[2] = headPose.position.z + at.z;
+		p.qRotation = {face.w, face.x, face.y, face.z};
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
 	} else {
