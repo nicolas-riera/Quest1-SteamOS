@@ -4,19 +4,19 @@ Goal (user, 2026-12-15): put the headset to sleep, leave it for hours, lose litt
 button with everything working. Steam's Sleep (power button short press, the dashboard's power menu) already ran
 `quest1-standby`, an *awake* standby: panels off, Meta's tracking asleep, the kernel running. The kernel suspend
 (`/etc/quest1-sleep` = `deep`) was opt-in because of four faults found 2026-11-03. Since 2026-12-16 it is the default
-("The session now").
+("The session now"), checked on the headset ("Checked on the headset, and what is left").
 
 ## 2026-12-15: why the first attempt failed, read from Meta's kernel sources
 
 Sources: facebookincubator/oculus-linux-kernel at the commit `tools/build-boot.sh` builds
 (`drivers/staging/oculus/mcu/syncboss/syncboss_spi.c`, `sound/soc/codecs/cm710x.c`, `drivers/platform/oculus/vs1-board.c`).
-**None of this was run on the headset: it was off the USB at the time (see "Not tested").**
+Written before any run on the headset; what the runs found after is in the dated sections below.
 
 | Fault seen 2026-11-03 | Cause in the sources | What is done |
 | --- | --- | --- |
 | Tracking lost, head spinning | `syncboss_suspend()` stops the SPI stream when `streaming_client_count > 0` and `syncboss_resume()` starts it again under the same clients (`do_syncboss_resume_work`). The sensors HAL and trackingservice keep their file descriptors and read a stream that restarted (new MCU boot, sequence and timestamps reset). Android's power manager closes those clients before it suspends. | `quest1-standby` stops Meta's stack (`holo-android-tracking sleep`) before the first suspend and starts it again after the wake (`holo-android-tracking wake`, the same sequence as `restart`: ~15 s). With no client the driver does nothing at suspend and the MCU is already asleep (the last close sends it its shutdown message and waits for it). |
-| Proximity wakes the headset while worn | The MCU's wakeup GPIO is a wake irq (`irq_set_irq_wake`, line ~2284) and the prox wake is enabled whenever a `/dev/syncboss_powerstate0` handle is open (`powerstate_client_count`, `push_prox_cal_and_enable_wake`). The old session suspended with the HAL (and Monado) holding it, and `eat_prox_on_events` only hides PROX_ON from clients, it does not stop the wake. | The HAL is closed (above). **Monado still holds the powerstate handle** (`prox_fd`, `comp_window_mdp.c`): the MCU's prox wake can still fire. Handled as a spurious wakeup: classified by its irq, suspended again at once, counted in the log. Closing Monado's handle while `/run/quest1-standby` exists would remove the cause (open point). |
-| No sound | The CM7104 codec's suspend powers its regulators off and resets its DSP (`cm710x_codec_suspend`); the kernel reloads `CM710X.bin` in a work at `PM_POST_SUSPEND`, but the mixer (EQ, formats, routes, volume) is back at its power-on values and PipeWire holds a dead stream. | `quest1-standby --wake` (detached unit) runs `holo-audio start` after resume: idempotent, it re-sets the mixer, the UCM route and restarts PipeWire. Mixer writes block until the firmware is back (the driver's completion). |
+| Proximity wakes the headset while worn | The MCU's wakeup GPIO is a wake irq (`irq_set_irq_wake`, line ~2284) and the prox wake is enabled whenever a `/dev/syncboss_powerstate0` handle is open (`powerstate_client_count`, `push_prox_cal_and_enable_wake`). The old session suspended with the HAL (and Monado) holding it, and `eat_prox_on_events` only hides PROX_ON from clients, it does not stop the wake. | The HAL is closed (above). **Monado still holds the powerstate handle** (`prox_fd`, `comp_window_mdp.c`): the MCU's prox wake can still fire. Handled as a spurious wakeup: classified by its irq, suspended again at once, counted in the log. Since PR #99 Monado closes its handle while `/run/quest1-standby` exists, and quest1-standby holds one only for the put-on wake (its setting). |
+| No sound | The CM7104 codec's suspend powers its regulators off and resets its DSP (`cm710x_codec_suspend`); the kernel reloads `CM710X.bin` in a work at `PM_POST_SUSPEND`, but the mixer (EQ, formats, routes, volume) is back at its power-on values and PipeWire holds a dead stream. | `quest1-standby --wake` (detached unit) runs `holo-audio start` after resume: idempotent, it re-sets the mixer and the UCM route (PipeWire is restarted only at boot since 2026-12-16: Steam never reconnects to a restarted one). Mixer writes block until the firmware is back (the driver's completion). Since 2026-12-16 also `kernel/codec-resume-sync.patch` (the codec's register cache written back). |
 | Fan stays on | `fan_resume()` powers the fan up unconditionally, and since `kernel/fan-curve.patch` the poll keeps level 1 with the panels off (it used to switch off with the screen). | `kernel/fan-standby.patch`: a `standby` attribute (`/sys/class/hwmon/hwmon*/standby`); while set and every thermal zone is below the start of the curve the fan is off and `fan_resume` leaves it off. `quest1-standby` sets it once it is about to suspend and clears it on the way out. Needs the new kernel (boot image); without it the file is missing and nothing changes. |
 | Power LED stays on | The 2026-11-03 observation predates `q1-led` (2026-12-04), which turns the LED off in standby unless charging (`/run/quest1-standby`, polled every 0.25 s; the first suspend is 3 s after the flag). | Nothing new. The script logs the LED's channels before the first suspend; if they are not 0 on battery the log shows it. Do not write the LED sysfs from the script: q1-led writes only on change and would not repaint after the wake. |
 
@@ -24,7 +24,8 @@ Sources: facebookincubator/oculus-linux-kernel at the commit `tools/build-boot.s
 
 The behaviour the user asked for (2026-12-16), after reading what a stock Quest 1 and a Steam Frame do (below):
 
-1. Steam's Sleep (the power button's short press, the power menu, Steam's own sleep when the headset is taken off) →
+1. Steam's Sleep (the power button's short press, the power menu, Steam's "sleep after" setting once the headset is
+   off the head, which `quest1-powerbutton` applies: "Steam's automatic sleep" below) →
    logind `Suspend` → `systemd-suspend.service` → `/usr/local/sbin/quest1-standby`, as on the Frame (steamclient's
    `SuspendSystem` calls logind; logind's `PrepareForSleep` puts SteamVR in its standby first).
 2. Flag `/run/quest1-standby` (panels off, LED off unless charging), ovrstub `SIGUSR2`. 3 s settle (a press wakes).
@@ -45,8 +46,10 @@ The behaviour the user asked for (2026-12-16), after reading what a stock Quest 
      **power off at `lowbat=` % (5) or less when not charging**. Put to sleep at 5 % or less: at 2 %, or after 10 min.
    On return from a suspend: the RTC → the timers, suspend again; the power button or the headset put on (a press or
    a PROX_ON after the resume) → leave; anything else → counted, suspend again (the storm guard as before).
-5. Exit: the apps thawed, Bluetooth and the Wi-Fi's radio back as they were, fan standby off, the RTC alarm off, the
-   wake worker (audio, Meta's stack), the flag goes; one line in the log (resumes by button, prox, RTC, other).
+5. Exit: the apps thawed and the flag gone first (Monado lights the panels), then the wake worker (audio beside
+   Meta's stack), the proximity handles closed once Monado holds its own, fan standby off, the RTC alarm off,
+   Bluetooth (its UART's runtime PM back to `on` first) and the Wi-Fi's radio back as they were; one line in the log
+   (resumes by button, prox, RTC, other).
 
 `/etc/quest1-sleep` (optional): `awake` (never the kernel suspend; `quest1-standby --disable` writes it, `--enable`
 empties the file), `check=S`, `lowbat=P`, `stack=stop|keep`, `wifi=S` (0: connected all along). `deep`, which older
@@ -193,31 +196,20 @@ Steam), and logind refuses idle hints on a background session. SteamVR itself re
 `steam://shortpowerpress` as a short press. Checked: with 1 min set and the headset off for longer, it went to sleep
 2 s after the daemon started.
 
-## Not tested (needs the headset)
+## Checked on the headset, and what is left (2026-12-16)
 
-Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
-of the proximity handle and takes it back), Meta's stack's sleep/wake (tracking back in 7 s, the controllers back).
-Then the new session in its awake standby (`awake wifi=0`, 60 s): Bluetooth's adapter blocked and back, 63 processes
-frozen and thawed (that first version chose them by uid; now by cgroup), Meta's stack stopped, the proximity handle
-held by quest1-standby alone (the HAL's last close put the MCU in reset, the handle woke it again, prox calibration
-pushed), the wake worker started the stack. Tracking then gave no pose until the panels lit (put on: 2514 tracked poses
-in the next 10 s, the room found again at once): the sensors HAL drops the IMU's samples while it cannot follow the
-display's vsync ("failure to update clock drift from vsync"), which is fine for a wake, the panels light with it.
-The rest, in the order to run it (the first runs with the headset on USB and someone at hand to press the button):
-1. Sleep 3 times on a wall charger or unplugged (no PC on USB): does it suspend (`dmesg`, the log: not "wakeup
-   sources held" / "suspend refused: ... last failed ...")? Does the power button wake it? Is the irq name of the
-   button what `NOT_BUTTON` assumes (it must not match)?
-2. After each wake: tracking back (head position not spinning; `journalctl -u android-trackingservice`), the
-   controllers, sound (ask before playing anything), Bluetooth and the Wi-Fi back, the apps thawed (Steam, SteamVR),
-   fan stopped while asleep and running again after, the dashboard.
-3. The Wi-Fi's stages: connected (ping the headset during the first 10 min: answers from a suspended headset mean the
-   chip kept the link; `iw phy phy0 wowlan show`), then off; WoWLAN's disconnect wakeups in the log.
-4. The USB: plugged in during the sleep (stays awake), unplugged (suspends within ~10 s).
-5. Sleep while worn, then take it off and put it back on: the prox wakes it; with the setting off, it does not.
-   Steam's own "sleep when the headset is taken off" setting, if this Steam has one for the Frame.
-6. While charging: the LED's colour (red, orange, green) changes during a sleep; a charged headset keeps sleeping.
-7. A 1 h and an overnight sleep unplugged, then `--report`: the mean current, CPUs awake share, `other` resumes.
-8. The low-battery power-off (`lowbat=100` unplugged: the headset powers off at the first check; set it back).
-   It goes through the same kernel power-off as "Shut down" from Steam, which crashed the headset on 2026-11-21
-   (docs/frame-mode.md, Power): the headset may come back in Android instead of powering off.
-9. Open: a sleep animation, waking by a controller's button.
+Checked with the user, on the boot image with `kernel/fan-standby.patch` and `kernel/codec-resume-sync.patch`:
+the kernel suspend unplugged and on a wall charger, the awake standby on a PC's USB and the switch both ways when it is
+plugged or unplugged during the sleep, the wakes by the power button (`qpnp_kpdpwr_status`) and by putting the headset
+on (`syncboss0`, the setting on and off), the sleep from the power button, the power menu and Steam's automatic sleep,
+after each wake the tracking (Meta's stack, ~7 s), the controllers, the sound at its volume, Bluetooth, the Wi-Fi and
+the apps, the Wi-Fi's connected stage then off after 10 min, the fan off while asleep, the LED off on battery and its
+charge colours on a charger, the charging sound while asleep, the Wi-Fi's interrupts back on CPU 7 after ~20 wakes.
+
+Left (the user chose not to run them for now):
+1. An overnight sleep unplugged, then `--report`: the mean current, the CPUs' awake share, the `other` resumes. The
+   19 min run above gave -17.8 mA with its awake parts; the target is under ~10 mA.
+2. The low-battery power-off (`lowbat=100` unplugged: the headset powers off at the first check; set it back), and a
+   sleep started at 5 % or less. It goes through the same kernel power-off as "Shut down" from Steam, which crashed
+   the headset on 2026-11-21 (docs/frame-mode.md, Power): the headset may come back in Android instead.
+3. Open: a sleep animation, waking by a controller's button, the SoC's lowest modes (#102). Items 1 and 2: #103.

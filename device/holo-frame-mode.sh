@@ -8,7 +8,7 @@
 #                              then opens the dashboard (Steam's VR UI is the main panel)
 #   power: logind lets steamos power off / reboot / "suspend" (polkit); suspend is replaced by
 #   quest1-standby (SteamVR gets PrepareForSleep, /run/quest1-standby is set, a power button press
-#   wakes; a kernel suspend to RAM with `quest1-standby --enable`, docs/sleep.md); quest1-powerbutton.service hands the power button to Steam like
+#   wakes; a kernel suspend to RAM by default, docs/sleep.md); quest1-powerbutton.service hands the power button to Steam like
 #   SteamOS does (short press = Sleep, 1 s press = Steam's power menu); logind ignores it.
 # Steam itself (steam.service, steam-q1 -gamepadui) already serves its VR UI as SteamVR overlays
 # (valve.steam.gamepadui.main/.bar/.frame.menu), the same non-gamescope path as the Frame's

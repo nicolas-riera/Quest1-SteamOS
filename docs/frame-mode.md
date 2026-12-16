@@ -37,7 +37,7 @@ History of measurements, fixes and open points as they were written in docs/todo
   tracking asleep with its cameras; 1 s press = Steam's power menu). Left (user, 2026-11-03):
   - the sleep animation shows inside the dashboard panel instead of full screen, and it is
     SteamOS's (deck-suspend-animation), the Frame's one if it has its own;
-  - real sleep: suspend to RAM works (`/etc/quest1-sleep` deep, opt-in) but on resume Meta's
+  - real sleep (since 2026-12-16 the default and checked, docs/sleep.md): suspend to RAM worked (opt-in) but on resume Meta's
     tracking was lost (head spinning), the sound gone, the proximity sensor kept waking the headset
     while worn (SyncBoss "wakeup received", irq 271), and the fan and power LED stayed on.
     syncboss_spi.c (Meta's kernel) eats PROX_ON until a PROX_OFF when suspended while worn.
@@ -162,9 +162,8 @@ left moved to the GitHub issues on 2026-12-15.
 ## Power
 
 - The sleep animation shows inside the dashboard panel instead of full screen.
-- Real sleep (suspend to RAM, `/etc/quest1-sleep` deep, opt-in): on resume Meta's tracking is lost, no sound,
-  the proximity sensor wakes the headset while worn, the fan and power LED stay on. 2026-12-16: fixes for each in
-  docs/sleep.md, to be run on the headset ("Not tested" there).
+- Real sleep (suspend to RAM): the default since 2026-12-16, checked on the headset (docs/sleep.md); left there: an
+  overnight drain and the low-battery power-off.
 - Restart from Steam: with the OS started by `fastboot boot` it restarts into Android; test it once the OS is
   flashed (user), then drop the sshd `pam_systemd` workaround in `device/holo-perf.sh` if it works.
 - Shut down from Steam (user, 2026-11-21): the headset "crashed" instead of powering off (the user then held power,
