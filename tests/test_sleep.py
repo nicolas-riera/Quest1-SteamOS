@@ -5,6 +5,7 @@ only the headset can check is listed in docs/sleep.md ("Not tested").
 """
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -19,15 +20,28 @@ def helper(area, name):
     return source.split(f"cat > /usr/local/sbin/{name} <<", 1)[1].split("\n", 1)[1].split("\nEOF", 1)[0]
 
 
+def load():
+    """The script's namespace. It imports fcntl, which Windows lacks: a stub there (the tests replace its lock)."""
+    ns = {"__name__": "test"}
+    stub = {} if sys.platform != "win32" else {"fcntl": Mock()}
+    with patch.dict(sys.modules, stub):
+        exec(helper("frame-mode", "quest1-standby"), ns)
+    return ns
+
+
+def linux_calls():
+    """CLOCK_BOOTTIME and O_NONBLOCK are Linux's: macOS and Windows lack one or both."""
+    return patch.object(os, "O_NONBLOCK", 0, create=True)
+
+
 def test_standby(tmp_path):
     root = tmp_path
-    ns = {"__name__": "test"}
-    exec(helper("frame-mode", "quest1-standby"), ns)
-    ns.update(FLAG=str(root / "flag"), devices=lambda: [], tracking=Mock())
+    ns = load()
+    ns.update(FLAG=str(root / "flag"), devices=lambda: [], tracking=Mock(), boottime=lambda: 0.0)
     assert ns["main"]() == 1
     ns["tracking"].assert_not_called()
     ns.update(devices=lambda: ["button"], power_pressed=lambda *args: True, deep_sleep=lambda: False)
-    with patch.object(os, "open", return_value=1):
+    with patch.object(os, "open", return_value=1), linux_calls():
         assert ns["main"]() == 0
     assert [c.args[0] for c in ns["tracking"].call_args_list] == ["SIGUSR2", "SIGUSR1"]
     assert not (root / "flag").exists()
@@ -36,19 +50,19 @@ def test_standby(tmp_path):
 def test_sleep(tmp_path):
     root = tmp_path
     """quest1-standby with the kernel suspend: stack stopped, spurious wakeups, battery check, wake by the button."""
-    def session(setting, irqs, caps, expect_poweroff, stack_word="stopped"):
-        ns = {"__name__": "test"}
-        exec(helper("frame-mode", "quest1-standby"), ns)
+    def session(setting, irqs, caps, expect_poweroff, stack_word="stopped", due=None):
+        ns = load()
         (root / "setting").write_text(setting)
         clock = iter(range(0, 100000, 5))
         names = dict(irqs)
         resumes = iter([(True, i) for i, _ in irqs])
         batt = iter(caps)
         mocks = {n: Mock() for n in ("fan_standby", "record", "spawn_wake", "tracking")}
+        alarms = {"due": False} # an RTC wakeup makes the alarm due until it is set again
         ns.update(FLAG=str(root / "flag"), SETTING=str(root / "setting"), devices=lambda: ["button"],
                   held_wakeup_sources=lambda: [], boottime=lambda: next(clock), irq_name=lambda i: names[i],
-                  suspend=lambda: next(resumes), set_alarm=lambda s: 10**9, clear_alarm=lambda: None,
-                  alarm_due=lambda a: names.get(ns["_last"], "") == "rtc", run_stack=lambda v: stack_word if v == "sleep" else "ok",
+                  suspend=lambda: next(resumes), set_alarm=lambda s: alarms.update(due=False) or 10**9,
+                  clear_alarm=lambda: None, alarm_due=lambda a: alarms["due"], run_stack=lambda v: stack_word if v == "sleep" else "ok",
                   lock_wait=lambda *a: (Mock(), False), **mocks)
         wakes = [i for i, _ in irqs]
         calls = {"suspends": 0}
@@ -57,6 +71,7 @@ def test_sleep(tmp_path):
         def suspend():
             calls["suspends"] += 1
             ns["_last"] = wakes[calls["suspends"] - 1]
+            alarms["due"] = alarms["due"] or names[ns["_last"]] == "rtc"
             return real_suspend()
 
         def quick(fds, t0, timeout):
@@ -64,10 +79,13 @@ def test_sleep(tmp_path):
             return calls["suspends"] > 0 and names[ns["_last"]] == "pm8998_pon" and timeout is not None
 
         ns.update(suspend=suspend, power_pressed=quick, battery=lambda: {"cap": next(batt), "uah": -1, "charging": False})
+        if due is not None:
+            answers = iter(due)
+            ns["alarm_due"] = lambda a: next(answers, False)
         ns["_last"] = None
         env = {"QUEST1_STANDBY_MAX": "200"} if stack_word == "none" else {}
         with patch.object(os, "open", return_value=1), patch.object(subprocess, "run") as run, \
-                patch.dict(os.environ, env):
+                patch.dict(os.environ, env), linux_calls():
             assert ns["main"]() == 0
         poweroff = [c for c in run.call_args_list if c.args[0][:1] == ["systemctl"] and "poweroff.target" in c.args[0]]
         assert bool(poweroff) == expect_poweroff, run.call_args_list
@@ -87,11 +105,17 @@ def test_sleep(tmp_path):
     ns, m, calls = session("deep check=60 lowbat=5\n", [(11, "rtc")], [80, 4, 4], True)
     m["spawn_wake"].assert_not_called()
     assert "POWER OFF" in m["record"].call_args.args[0]
+    # the alarm comes due while the system is awake between two suspends (a held wakeup source, the storm guard's
+    # pause): the battery is read there too, not only after an RTC wakeup (it was skipped: a storm ran it flat)
+    ns, m, calls = session("deep check=60 lowbat=5\n", [(10, "syncboss-wakeup"), (12, "pm8998_pon")], [80, 4, 4],
+                           True, due=[False, False, True])
+    assert calls["suspends"] == 1
+    m["spawn_wake"].assert_not_called()
+    assert "POWER OFF" in m["record"].call_args.args[0]
     # lowbat=0 never powers off
     session("deep check=60 lowbat=0\n", [(11, "rtc"), (12, "pm8998_pon")], [80, 1, 1, 1], False)
     # settings: the old one-word file and the new keys
-    ns = {"__name__": "test"}
-    exec(helper("frame-mode", "quest1-standby"), ns)
+    ns = load()
     ns["SETTING"] = str(root / "s2")
     (root / "s2").write_text("deep\n")
     assert ns["settings"]() == {"deep": True, "check": 1800, "lowbat": 5, "stack": "stop"}

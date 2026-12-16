@@ -539,6 +539,17 @@ def clear_alarm():
     except OSError:
         pass
 
+def battery_low(cfg):
+    # the RTC check: powers off (and returns True) at lowbat % or less when not charging
+    b = battery()
+    say(f"battery check: {b['cap']} %{' charging' if b['charging'] else ''}")
+    if cfg["lowbat"] > 0 and not b["charging"] and 0 <= b["cap"] <= cfg["lowbat"]:
+        say(f"battery at {b['cap']} %, powering off instead of running flat")
+        # to PID 1 directly: logind refuses a power-off while this suspend is still running
+        subprocess.run(["systemctl", "--no-block", "--job-mode=replace-irreversibly", "start", "poweroff.target"])
+        return True
+    return False
+
 def alarm_due(alarm):
     return alarm is not None and read_int(f"{RTC}/since_epoch", 0) >= alarm - 1
 
@@ -751,7 +762,11 @@ def main():
                 next_try = boottime() + RETRY
                 continue
             if cfg["check"] > 0 and (alarm is None or alarm_due(alarm)):
-                # an alarm that fired while awake (held sources, a pause) must not end the battery checks
+                # an alarm that fired while awake (held sources, the storm guard's pause) must not end the battery
+                # checks, nor skip one: in a storm of wakeups the system is awake more, so it is checked here too
+                if alarm is not None and battery_low(cfg):
+                    low_battery = True
+                    break
                 alarm = set_alarm(cfg["check"])
             if power_pressed(fds, t0, 0):
                 by_button = True # pressed while the stack was being stopped
@@ -774,14 +789,8 @@ def main():
                     break
             if kind == "rtc":
                 resumes["rtc"] += 1
-                b = battery()
-                say(f"battery check: {b['cap']} %{' charging' if b['charging'] else ''}")
-                if cfg["lowbat"] > 0 and not b["charging"] and 0 <= b["cap"] <= cfg["lowbat"]:
-                    say(f"battery at {b['cap']} %, powering off instead of running flat")
+                if battery_low(cfg):
                     low_battery = True
-                    # to PID 1 directly: logind refuses a power-off while this suspend is still running
-                    subprocess.run(["systemctl", "--no-block", "--job-mode=replace-irreversibly", "start",
-                                    "poweroff.target"])
                     break
                 alarm = set_alarm(cfg["check"])
             else:
@@ -884,6 +893,15 @@ def devices():
             pass
     return out
 
+def woke_at():
+    # quest1-standby writes its monotonic time there as it lets go of the press that woke the kernel (the flag may be
+    # gone before this loop sees that press)
+    try:
+        with open(STANDBY + "-wake") as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return -1e9
+
 def steam(url):
     print(f"quest1-powerbutton: {url}", flush=True)
     subprocess.Popen(["/usr/bin/steam", "-ifrunning", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -916,7 +934,7 @@ def main():
                 now = time.monotonic()
                 if value == 1:
                     down = now
-                    skip = os.path.exists(STANDBY) or now - standby_seen < 1.0
+                    skip = os.path.exists(STANDBY) or now - standby_seen < 1.0 or now - woke_at() < 1.0
                 elif value == 0 and down is not None:
                     if not skip and now - down < LONG:
                         steam("steam://shortpowerpress")

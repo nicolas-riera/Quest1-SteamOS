@@ -474,7 +474,8 @@ SLEEPFILE=/run/quest1-sleep-stack
 meta_sleep() {
 	if [ "$(cat /etc/quest1-tracking 2>/dev/null)" != meta ]; then
 		echo none
-	elif systemctl is-active -q android-sensors-hal; then
+	elif systemctl is-active -q android-sensors-hal || [ -e $SLEEPFILE ]; then
+		# also when the last wake did not bring the stack up (SLEEPFILE kept): stop what it left, wake again after
 		echo meta > $SLEEPFILE # before the stop: a wake must follow whatever happens to it
 		meta_stop
 		echo stopped
@@ -484,8 +485,11 @@ meta_sleep() {
 }
 meta_wake() {
 	[ -e $SLEEPFILE ] || return 0
-	rm -f $SLEEPFILE
 	meta_up
+	# kept until the stack runs: a wake that failed is tried again by the next sleep's wake
+	# (is-active with several units succeeds when any one is active: one at a time)
+	systemctl is-active -q android-sensors-hal && systemctl is-active -q android-trackingservice || return 1
+	rm -f $SLEEPFILE
 }
 # meta-on: Monado without SyncBoss + Meta's stack. Restarts Monado: through /root/q1restart.sh.
 meta_on() {

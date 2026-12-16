@@ -41,6 +41,8 @@ History of measurements, fixes and open points as they were written in docs/todo
     tracking was lost (head spinning), the sound gone, the proximity sensor kept waking the headset
     while worn (SyncBoss "wakeup received", irq 271), and the fan and power LED stayed on.
     syncboss_spi.c (Meta's kernel) eats PROX_ON until a PROX_OFF when suspended while worn.
+    2026-12-15/16: each of these has a fix in docs/sleep.md (Meta's stack stopped around the suspend, sound redone,
+    Monado's proximity handle closed, fan patch), not yet run on the headset.
 - Steam's hardware type is the Frame's since 2026-11-16 (user: "frame mode"): `eGamingDeviceType` 5001 in
   `SteamClient.System.GetSystemInfo()`, so the library shows the Frame's compatibility ratings
   (`steam_frame_compat_category`). steamclient.so (0x1799e80) reads /proc/device-tree/compatible and model and
@@ -161,7 +163,8 @@ left moved to the GitHub issues on 2026-12-15.
 
 - The sleep animation shows inside the dashboard panel instead of full screen.
 - Real sleep (suspend to RAM, `/etc/quest1-sleep` deep, opt-in): on resume Meta's tracking is lost, no sound,
-  the proximity sensor wakes the headset while worn, the fan and power LED stay on.
+  the proximity sensor wakes the headset while worn, the fan and power LED stay on. 2026-12-16: fixes for each in
+  docs/sleep.md, to be run on the headset ("Not tested" there).
 - Restart from Steam: with the OS started by `fastboot boot` it restarts into Android; test it once the OS is
   flashed (user), then drop the sshd `pam_systemd` workaround in `device/holo-perf.sh` if it works.
 - Shut down from Steam (user, 2026-11-21): the headset "crashed" instead of powering off (the user then held power,

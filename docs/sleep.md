@@ -62,6 +62,23 @@ state to a new handle; `QUEST1_IGNORE_PROX=1` is respected). The edit is in the 
 the headset (AGENTS.md section 5). After the build check that the panels still follow the proximity sensor, and in dmesg
 for "Asserting MCU reset" (the last close puts the MCU in reset; the wake gpio is armed permanently).
 
+### Second review (2026-12-16, before the merge)
+
+- The battery check could still be skipped: an alarm that came due while the system was awake (a held wakeup source,
+  the storm guard's 10 s pause) was re-armed before the next suspend without reading the battery, and after the resume
+  it was not due any more. In a storm of wakeups, the case the check is for, the headset could run flat. The check
+  (`battery_low`) now runs there too; `tests/test_sleep.py` has the case (it fails on the earlier script).
+- `holo-android-tracking wake` removed `SLEEPFILE` before starting the stack: if the start failed, the next sleep found
+  the HAL inactive, said "idle" and suspended with a half-started stack, and nothing started it again. `SLEEPFILE` now
+  stays until the sensors HAL and trackingservice are both active (the wake reports a failure otherwise), and a sleep
+  with `SLEEPFILE` still there stops whatever is left, so the next wake tries again.
+- `/run/quest1-standby-wake` (the time the standby let go of the wake press) was written but read by nothing:
+  `quest1-powerbutton` now skips a press that comes within 1 s of it, on top of the flag it already watched.
+- The tests ran only on Linux (`CLOCK_BOOTTIME`, `O_NONBLOCK`, `fcntl`): they replace those now and pass on macOS and
+  Windows too.
+- The wake worker starts Meta's stack without the shared restart lock (`/root/q1restart.sh`): kept, the lock is for
+  people and agents working on a development headset and is not part of an installed image.
+
 ## Measuring the drain
 
 - `quest1-standby --report`: the last log lines, the kernel's `suspend_stats`, the wakeup sources that woke it, the SoC
@@ -88,5 +105,7 @@ Everything above. In particular, in the order to run it:
 5. Whether `/sys/class/rtc/rtc0/wakealarm` really wakes it (`check=60` for a test), and that a charged headset keeps
    sleeping.
 6. The low-battery power-off (set `lowbat=100` unplugged to see the headset power off at the first check; set it back).
+   It goes through the same kernel power-off as "Shut down" from Steam, which crashed the headset on 2026-11-21
+   (docs/frame-mode.md, Power): the headset may come back in Android instead of powering off.
 7. Open: Wi-Fi/Bluetooth chips powered in suspend, a sleep animation, an
    automatic sleep after N minutes unworn (Meta does it), waking by the left/right controller's button.
