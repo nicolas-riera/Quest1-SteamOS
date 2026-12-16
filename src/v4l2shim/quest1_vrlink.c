@@ -2610,6 +2610,37 @@ static void keep_picture_pose(int32_t frame, const void *eye_l, const void *eye_
 		        frame);
 }
 
+// An eye's VRTextureWithPoseAndDepth_t: the depth info's projection (HmdMatrix44_t, row-major) at byte 72, the one the
+// PC rendered the picture with.
+enum { EYE_PROJECTION = 72 };
+
+//! The PC's projection of each eye as raw tangents (left right top bottom, OpenVR's GetProjectionRaw), logged when it
+//! changes: to compare with the HMD's own (driver_quest1's "fov" line).
+static void log_projection(const void *eye_l, const void *eye_r)
+{
+	static float logged[2][4];
+	float t[2][4];
+	bool changed = false;
+	for (int e = 0; e < 2; e++) {
+		float m[16];
+		memcpy(m, (const char *)(e ? eye_r : eye_l) + EYE_PROJECTION, sizeof(m));
+		if (!(m[0] > 0) || !(m[5] != 0))
+			return;
+		t[e][0] = (m[2] - 1) / m[0];
+		t[e][1] = (m[2] + 1) / m[0];
+		t[e][2] = (m[6] - 1) / m[5];
+		t[e][3] = (m[6] + 1) / m[5];
+		for (int i = 0; i < 4; i++)
+			changed |= fabsf(t[e][i] - logged[e][i]) > 1e-4f;
+	}
+	if (!changed)
+		return;
+	memcpy(logged, t, sizeof(logged));
+	fprintf(stderr,
+	        "quest1_v4l2: vrlink: the PC's projection, tangents left %.4f %.4f %.4f %.4f, right %.4f %.4f %.4f %.4f\n",
+	        t[0][0], t[0][1], t[0][2], t[0][3], t[1][0], t[1][1], t[1][2], t[1][3]);
+}
+
 static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint64_t *handles, const void *eye_l,
                            const void *eye_r, const void *bounds_l, const void *bounds_r, uint32_t flags,
                            double seconds)
@@ -2636,6 +2667,8 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 		fprintf(stderr, "quest1_v4l2: vrlink: submit flags 0x%x\n", flags);
 		logged_flags = flags;
 	}
+	if (eye_l && eye_r && count && (flags & SUBMIT_TEXTURE_WITH_DEPTH))
+		log_projection(eye_l, eye_r);
 	// An empty submit (no eyes, no textures) shows nothing: vrcompositor draws black for that frame. vrlink sends one
 	// when it has no picture ready in time, which happens when the headset is loaded (a stream's start: a dozen in the
 	// first 20 s, 2026-11-12), and the user saw the stream flash black. Between pictures it is left out, so that
