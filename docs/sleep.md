@@ -122,6 +122,35 @@ for "Asserting MCU reset" (the last close puts the MCU in reset; the wake gpio i
   Wi-Fi (NetworkManager disconnects at PrepareForSleep; if the chip stays powered it dominates), Bluetooth (the UART
   clock is held awake while the system runs, `docs/bluetooth.md`; its chip stays powered), the modem (never stop it).
 
+## The first kernel suspends (2026-12-16, with the user, boot image with fan-standby.patch)
+
+What was checked: on USB the session stays in the awake standby ("wakeup sources held: a800000.ssusb"), the fan at
+0 RPM, the LED green while charging, 47 processes frozen, Bluetooth blocked, the Wi-Fi in power save. Unplugged, it
+suspends within 10 s ("wakeup sources released: suspending"). The first try is usually refused: `c171000.uart`
+(Bluetooth's UART, blocked but still clocked) fails its noirq suspend with -EBUSY, and the codec's firmware download,
+cancelled by the suspend, makes the next try last 4 s; the third goes through. The first sleep lasted 2 min 19 s; the
+application CPUs were in XO shutdown 138 s of it (`rpm_master_stats` APSS). The whole SoC never reached vlow/vmin
+(`rpm_stats` counts 0): SLPI and SPSS never voted the XO off. To compare with Android before the overnight drain.
+After the wakes: tracking (Meta's stack, ~7 s), Wi-Fi, Bluetooth, the apps, the fan back.
+
+What it found, each fixed in its own commit:
+- Steam stayed silent after a wake: `holo-audio start`, run again for the codec's mixer, restarted PipeWire, and
+  Steam's web helper never reconnects its audio. It restarts PipeWire only when it made the card (at boot).
+- The whole system played much quieter after a wake: the codec's "Speaker Volume" was 2,0 (about -16 dB) instead of
+  23,23. The nudge read the channel count ("; type=INTEGER,...,values=2,...") as the control's value and wrote it
+  back. Also `kernel/codec-resume-sync.patch`: the codec driver resets the chip in its suspend and never marked its
+  register cache dirty; the cache is now written back once the firmware is reloaded. With it, the codec's registers
+  read from the chip (the regmap's `cache_bypass`) were the same before and after a suspend, except that volume and the
+  output's power bits.
+- Putting the headset on woke the SoC (wakeup irq "syncboss0") and nothing more: the MCU does not stream while Meta's
+  stack is stopped, so the driver sends SYSTEM_UP alone (no wake reasons on the Quest 1). quest1-standby opens
+  `/dev/syncboss0` for up to 1.5 s on SYSTEM_UP; the MCU then tells the proximity state (~0.4 s).
+- The panels lit 1.9 s after the put-on was seen: quest1-standby removed its flag last, and closed its handles before
+  Monado opened its own, so Monado was told SYSTEM_DOWN and waited for the sensors HAL. The flag now goes right after
+  the thaw and the handles stay open until Monado holds its own: 0.55 s (mostly mdss powering the panels on). The
+  sound now comes back beside Meta's stack, not before it (the tracking was ~3 s later).
+- `--report` crashed on a debugfs stats file holding bytes that are not UTF-8.
+
 ## Not tested (needs the headset)
 
 Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
