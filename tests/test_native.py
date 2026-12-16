@@ -17,6 +17,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11", "-O2"]),
     ("src/steamvr-quest1/test_lens_model.cpp", "c++", ["-std=c++11", "-O3", "-ffast-math"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
 ]
 
 

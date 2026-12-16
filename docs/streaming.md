@@ -1912,8 +1912,8 @@ distortion pass is dropped, and Monado's warp reads the picture alone with a var
 not read the frame's buffer: its sampler's opaque black border at the buffer's edge is computed instead, as a bilinear
 tap of an empty buffer gives it, in a band where blue's place (the nearest to the edge: the chromatic aberration
 scales it out from the lens centre) is within 8 texels of it. Computed in every pixel the border took 1.2 ms of the
-4. Not composited: Remote Play's spectator (Monado copies the frame's buffer for it),
-SteamVR other than 2.19.3, the simplified shaders. After 10 s without a composited frame the stream buffers are freed
+4 ms. Not composited: SteamVR other than 2.19.3, the simplified shaders (Remote Play's spectator too until 2026-12-16:
+"The spectator view composited by Monado" below). After 10 s without a composited frame the stream buffers are freed
 in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
 
 The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
@@ -2138,6 +2138,52 @@ same way after: 0.0066 deg rms yaw, 0.0078 pitch from one picture to the next (m
 modes showed the rest is the angular velocity's noise through the PC's prediction (0.0018 with the rate at 0, exactly 0
 with the pose frozen: the path to the PC adds nothing). User, worn, VRChat: good on the PC, in the headset and in the
 spectator view; the headset's frame rate drops while the spectator view runs (issue #101).
+
+### The spectator view composited by Monado (2026-12-16, issues #100, #101)
+
+The user, worn: with a Remote Play session showing the headset's VR view on the PC (Steam's settings, Remote Play,
+the headset's "Connect"; docs/desktop.md "Remote Play spectator") during a Steam Link VR stream, the headset's frame
+rate dropped, and the PC's picture flashed black. Measured with nobody wearing the headset (`QUEST1_IGNORE_PROX=1`
+drop-in, brightness 2, the normal Monado), the PC in VRChat's home world, 90 s windows: vrcompositor's fps (the
+layer's `display:` lines), Monado's fresh frames, late commits and missed vsyncs, the GPU's busy share, and the mean
+luma of the spectator's frames, read both on the headset (Monado's `/dev/shm/quest1-spectator`) and on the PC (the
+Remote Play window). With the dashboard opened, scrolled, closed every ~14 s (the left menu button simulated through
+the driver, the bar's popups opened over CDP):
+
+| | vrcompositor | late commits / 90 s | GPU busy | black spectator frames |
+| --- | --- | --- | --- | --- |
+| stream, no spectator | 71.5-71.6 fps | 0 | 43 % | - |
+| spectator, before | 69.2-69.8 (min 66.1) | 0-2 | 65-66 % | 56 of 3,621 copies: 18 runs, up to 0.6 s |
+| spectator, the picture kept in Monado (1 below) | 66.1-67.0 (min 58.8) | 41-80 | 54 % | 26 of 9,159: one or two at a time |
+| spectator, the three changes, 30 min | 70.9-71.3 (min 69.0) | 0-2 | 51-53 % | 0 of 64,438 |
+
+Three causes, three changes:
+
+1. **The picture went back to vrcompositor for the whole session.** Since 2026-12-04 Monado's warp composites the
+   stream's picture ("The picture composited by Monado" above), but the spectator's copy is of vrcompositor's frame
+   buffer, which has no picture then: the layer sent it back to vrcompositor's distortion pass while a session ran.
+   Now Monado's copy (one compute pass, `comp_window_mdp_spect.c`) composites the picture under the frame as the warp
+   does, from the same Q1D_FRAME parameters (the 3x3 map, the view, the inset, the PC's key, the colour scales; a
+   uniform buffer, the push constants being full), and the layer keeps the picture in Monado's path whatever the
+   spectator does. This also ended the long black runs: those came from vrcompositor's path.
+2. **Remote Play's watching icon, a head-locked overlay, read over the whole panel.** Steam shows the wearer a small
+   icon for the whole of a session. Head-locked overlays are drawn apart (docs/direct-scanout.md), and the composited
+   warp read them, per colour channel, in every pixel of the panel: 4.35 ms of warp GPU a vsync without the icon
+   (`nohud` test), 7.3 with it, and Monado late. Now the warp draws the panel without them, then again only in their
+   rectangle (the scissor the frames without a stream already use): 4.45 ms with the icon.
+3. **Frames without a view of the picture.** vrcompositor's frames with no app layer (one or two at a time, as the
+   dashboard opens or closes and as its popups come and go) have no view of the picture: composited by Monado they
+   showed black in the headset and in the spectator. The layer now keeps the last view for up to 0.5 s
+   (`src/vklayer-steamvr/quest1_keep_view.h`, `test_keep_view.c`) and counts them ("N without a view: the last one
+   kept"): 122 in the 30 min. Longer gaps still show none.
+
+Left: vrcompositor is up to 0.7 fps lower with a session than without one, in its dips as the dashboard opens and
+closes (71.7 with the dashboard left open). Not looked at worn yet.
+
+Issue #100 (Monado missing ~4 frames a second during the night of 2026-12-16 with a game streamed): not seen with the
+normal Monado and the head still: 0-2 late commits a window over the 30 min above, none in 11 windows of 90 s without
+a session earlier the same day (3 of them with the dashboard opened and closed), and no missed vsync in either. The
+night's build had a fake 4 deg, 2 Hz head motion and the force-worn patch; a moving head is what is left to test there.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

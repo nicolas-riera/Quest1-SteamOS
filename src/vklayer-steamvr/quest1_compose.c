@@ -35,6 +35,8 @@
 // the frame for it puts the picture under the frame the same way (comp_window_mdp_spect.c). (The A/B switch of the
 // work, "nocompose" in /tmp/quest1-layer, went before the branch was merged.)
 
+#include "quest1_keep_view.h"
+
 static _Atomic int qmc_219; //!< vrcompositor's distortion shader is 2.19.3's (quest1_compat_modules.c)
 static bool qd_is_distortion(VkPipeline p); // quest1_compat_pipelines.c
 
@@ -95,7 +97,8 @@ static struct
 	} map[8];
 	float last_frame[2][76]; //!< the last frame uniforms seen, for a draw whose copy is not known
 	bool have_last[2];
-	unsigned frames, nopic, made_log;
+	unsigned frames, nopic, noview, made_log;
+	struct qkv kv; //!< the last view of each half, for the frames that have none (qmc_keep_view)
 	uint64_t log_ns;
 	uint64_t want_ns; //!< when a frame was last composited (qmc_want), for qmc_release_locked
 } qmc = {PTHREAD_MUTEX_INITIALIZER, .latest = -1, .img_buf = {-1, -1, -1, -1}};
@@ -607,6 +610,15 @@ static bool qmc_half_params(const float *F, const uint8_t *L, const float *B, st
 	return true;
 }
 
+//! A half whose frame has no view of the picture keeps the last one seen (quest1_keep_view.h). True when it did.
+static bool qmc_keep_view(int h, struct q1d_stream_half *half)
+{
+	pthread_mutex_lock(&qmc.lock);
+	const bool kept = qkv_apply(&qmc.kv, h, half, now_ns());
+	pthread_mutex_unlock(&qmc.lock);
+	return kept;
+}
+
 //! vkQueueSubmit, after the stream pose's snapshots are settled (qsp_submit): the parameters of each composited frame
 //! in these command buffers, for its Q1D_FRAME.
 static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
@@ -644,6 +656,7 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 			pthread_mutex_lock(&qmc.lock);
 			pk = qmc.pk;
 			pthread_mutex_unlock(&qmc.lock);
+			bool kept_view = false;
 			for (int h = 0; h < 2 && st.buf >= 0; h++) {
 				const struct qmc_half_cap *hc = &cap.half[h];
 				if (!hc->have) {
@@ -677,6 +690,7 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 					st.buf = -1;
 					break;
 				}
+				kept_view |= qmc_keep_view(h, &st.half[h]);
 			}
 			st.trivial = st.srgb && st.scale[0] == 1.0f && st.scale[1] == 1.0f && st.scale[2] == 1.0f &&
 			             st.post[0] == 1.0f && st.post[1] == 1.0f && st.post[2] == 1.0f && st.floor_ == 0.0f;
@@ -684,12 +698,14 @@ static void qmc_submit(uint32_t n, const VkSubmitInfo *submits)
 			qmc.params[cap.idx] = st;
 			qmc.frames++;
 			qmc.nopic += st.buf < 0;
+			qmc.noview += kept_view && st.buf >= 0;
 			uint64_t t = now_ns();
 			if (t - qmc.log_ns > 60000000000ull) {
 				if (qmc.log_ns)
-					LOG("stream: composited by Monado: %u frames in 60 s (%u without a picture), %u buffers\n",
-					    qmc.frames, qmc.nopic, qmc.n);
-				qmc.frames = qmc.nopic = 0;
+					LOG("stream: composited by Monado: %u frames in 60 s (%u without a picture, %u without a view: the "
+					    "last one kept), %u buffers\n",
+					    qmc.frames, qmc.nopic, qmc.noview, qmc.n);
+				qmc.frames = qmc.nopic = qmc.noview = 0;
 				qmc.log_ns = t;
 			}
 			pthread_mutex_unlock(&qmc.lock);
