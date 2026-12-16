@@ -54,7 +54,7 @@ class World:
                                       "wifi_on", "wowlan", "thaw_user", "clear_alarm")}
         self.m["bt_block"] = Mock(return_value=["hci0"])
         self.m["wifi_connected_standby"] = Mock(return_value=True)
-        self.m["freeze_user"] = Mock(return_value=5)
+        self.m["freeze_apps"] = Mock(return_value=5)
         self.m["prox_open"] = Mock(return_value=Mock(fd=99) if prox else None)
         ns.update(devices=lambda: ["button"],
                   boottime=lambda: self.t, held_wakeup_sources=lambda: ["a800000.ssusb"] if self.t < held_until else [],
@@ -216,7 +216,7 @@ def test_awake_setting(tmp_path):
     w = World([(100, "button")])
     w.run(tmp_path, "awake\n")
     assert w.suspends == 0
-    w.m["freeze_user"].assert_called_once()
+    w.m["freeze_apps"].assert_called_once()
 
 
 def test_battery_low():
@@ -257,6 +257,24 @@ def test_prox_reads_put_on():
         p = ns["Prox"](7)
         assert p.covered is False # nothing told: not worn
         assert p.read()
+
+
+def test_frozen_apps_only(tmp_path):
+    """The apps by their systemd cgroup: never Meta's services that share uid 1000, nor the power button's daemon."""
+    ns = load()
+    cg = {"1": "/system.slice/steam.service", "2": "/user.slice/user-1000.slice/user@1000.service/session.slice/pipewire.service",
+          "3": "/system.slice/android-modem.service", "4": "/system.slice/android-trackingservice.service",
+          "5": "/system.slice/quest1-powerbutton.service", "6": "/system.slice/quest1-steamvr.service",
+          "7": "/system.slice/quest1-frame-dashboard.service"}
+    real_open = open
+
+    def fake_open(path, *a, **k):
+        if str(path).startswith("/proc/") and str(path).endswith("/cgroup"):
+            from io import StringIO
+            return StringIO("1:freezer:/\n0::%s\n" % cg[str(path).split("/")[2]])
+        return real_open(path, *a, **k)
+    with patch("builtins.open", fake_open):
+        assert [p for p in sorted(cg) if ns["app_process"](p)] == ["1", "2", "6", "7"]
 
 
 def test_wake_worker(tmp_path):

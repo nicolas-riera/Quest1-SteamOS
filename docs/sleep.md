@@ -32,8 +32,10 @@ The behaviour the user asked for (2026-12-16), after reading what a stock Quest 
    (cameras, controllers and their tracking off: issue #25), **Bluetooth off** (the adapter's rfkill, `hci0`), the
    **Wi-Fi connected in power save** (NetworkManager woken again: it disconnects on `PrepareForSleep`; WoWLAN
    `disconnect` so that the chip keeps the link through the suspends), the proximity sensor's handle opened when
-   "Wake up when the headset is put on" is on (the Oculus Quest settings page, on by default), **the user's
-   processes frozen** (a cgroup v1 freezer: the kernel has no v2 freeze; Steam, SteamVR, games, the user session).
+   "Wake up when the headset is put on" is on (the Oculus Quest settings page, on by default), **the apps frozen**
+   (Steam, SteamVR and its dashboard, the desktop in VR, the user's session, chosen by systemd cgroup: uid 1000 is
+   also Android's "system", which Meta's services and the modem's helpers run as; a cgroup v1 freezer, the kernel has
+   no v2 freeze).
 4. Loop: the kernel suspend (`mem`) by default. While a wakeup source is held (a PC on the USB port holds
    `a800000.ssusb`), the awake standby, tried again every 10 s: unplugged during the sleep, it suspends; plugged in,
    the next wakeup leaves it awake. The RTC alarm is set to the next timer:
@@ -124,6 +126,12 @@ for "Asserting MCU reset" (the last close puts the MCU in reset; the wake gpio i
 
 Checked on the headset (2026-12-16, PR #99's scripts and Monado change installed): the awake standby (Monado lets go
 of the proximity handle and takes it back), Meta's stack's sleep/wake (tracking back in 7 s, the controllers back).
+Then the new session in its awake standby (`awake wifi=0`, 60 s): Bluetooth's adapter blocked and back, 63 processes
+frozen and thawed (that first version chose them by uid; now by cgroup), Meta's stack stopped, the proximity handle
+held by quest1-standby alone (the HAL's last close put the MCU in reset, the handle woke it again, prox calibration
+pushed), the wake worker started the stack. Tracking then gave no pose until the panels lit (put on: 2514 tracked poses
+in the next 10 s, the room found again at once): the sensors HAL drops the IMU's samples while it cannot follow the
+display's vsync ("failure to update clock drift from vsync"), which is fine for a wake, the panels light with it.
 The rest, in the order to run it (the first runs with the headset on USB and someone at hand to press the button):
 1. Sleep 3 times on a wall charger or unplugged (no PC on USB): does it suspend (`dmesg`, the log: not "wakeup
    sources held" / "suspend refused: ... last failed ...")? Does the power button wake it? Is the irq name of the

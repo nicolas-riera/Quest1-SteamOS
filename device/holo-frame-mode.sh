@@ -375,7 +375,9 @@ CHARGING_CHECK = 300.0 # while charging: a battery check (and the LED's colour, 
 CHARGING_SHOW = 1.0 # ... awake this long for q1-led to paint it
 LOW_CHECK = 120.0 # near the power-off level
 LOW_START_FLOOR, LOW_START_GRACE = 2, 600.0 # put to sleep at the power-off level: off at 2 %, or after 10 min
-FREEZER = "/run/q1freeze" # a cgroup v1 freezer hierarchy (freeze_user)
+FREEZER = "/run/q1freeze" # a cgroup v1 freezer hierarchy (freeze_apps)
+FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.service", "quest1-frame-dashboard.service",
+                "quest1-apps.service") # with the user's session: the apps frozen while asleep
 VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
 SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
@@ -632,14 +634,26 @@ def wifi_off():
 def wifi_on():
     nmcli("radio", "wifi", "on")
 
-def freeze_user(uid=1000):
-    # The apps are frozen while asleep, as the kernel's suspend freezes them, the awake standby too (on a PC's USB):
-    # Steam, SteamVR, the games and the user's session. The kernel (4.4) has no cgroup v2 freeze: a cgroup v1 freezer
-    # hierarchy of its own, which leaves the systemd (v2) cgroups as they are. Returns how many processes.
+def app_process(pid):
+    # Steam, SteamVR and its dashboard, the desktop in VR, the user's session (PipeWire, portals, Flatpak apps): by
+    # systemd cgroup, not by uid. uid 1000 is also Android's "system": Meta's services run as it under libhybris
+    # (trackingservice, settingsserver, the modem's helpers...), and so does quest1-powerbutton (2026-12-16: a first
+    # version froze them all; nothing broke in a 60 s test, but a frozen modem helper must never happen).
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            path = next((l[3:].strip() for l in f if l.startswith("0::")), "")
+    except OSError:
+        return False
+    return path.startswith("/user.slice/") or any(path == f"/system.slice/{u}" for u in FREEZE_UNITS)
+
+def freeze_apps():
+    # The apps are frozen while asleep, as the kernel's suspend freezes them, the awake standby too (on a PC's USB).
+    # The kernel (4.4) has no cgroup v2 freeze: a cgroup v1 freezer hierarchy of its own, which leaves the systemd (v2)
+    # cgroups as they are. Returns how many processes.
     g = f"{FREEZER}/standby"
     try:
         os.makedirs(FREEZER, exist_ok=True)
-        if not os.path.exists(f"{FREEZER}/freezer.state") and not os.path.exists(f"{FREEZER}/cgroup.procs"):
+        if not os.path.exists(f"{FREEZER}/cgroup.procs"):
             subprocess.run(["mount", "-t", "cgroup", "-o", "freezer", "q1freeze", FREEZER], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
         os.makedirs(g, exist_ok=True)
@@ -648,11 +662,8 @@ def freeze_user(uid=1000):
         return 0
     n = 0
     for pid in os.listdir("/proc"):
-        try:
-            if pid.isdigit() and os.stat(f"/proc/{pid}").st_uid == uid and write(f"{g}/cgroup.procs", pid):
-                n += 1
-        except OSError:
-            pass
+        if pid.isdigit() and app_process(pid) and write(f"{g}/cgroup.procs", pid):
+            n += 1
     return n if write(f"{g}/freezer.state", "FROZEN") else 0
 
 def thaw_user():
@@ -926,7 +937,7 @@ def main():
             wifi = "connected" if wifi_was_on else None
             if wake_on_put_on():
                 prox = prox_open()
-            frozen = freeze_user()
+            frozen = freeze_apps()
             leds = {c: read_int(f"/sys/class/leds/{c}/brightness", -1) for c in ("red", "green", "blue")}
             say(f"bluetooth off {len(bt_was)}, wifi {wifi or 'off before'}, proximity wake "
                 f"{'on' if prox else 'off'}, {frozen} processes frozen, LED {leds}, battery {b0['cap']} %"
