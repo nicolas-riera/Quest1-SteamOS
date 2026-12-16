@@ -2118,6 +2118,27 @@ So the 16.6 px and the slowing down did not come back in 10.5 h on the current s
 fixed by PR #4, and the memory work since), and the stream is placed right to 0.5 %. Not covered: many stream sessions
 in a row on one boot, which is what the 2026-11-13 system had been through.
 
+### The PC's view shook again: vrserver's lead on the head pose is now 1 s (2026-12-16)
+
+The user: the headset still on the table, the PC's view of the stream (its VR view, the spectator) shook a little,
+and in general far more than the headset's view. Measured with the headset still (`posewatch`, the poses each picture
+was rendered with, 20 s): 0.029-0.037 deg rms from one picture to the next (up to 0.18), when the pose the driver
+writes for vrlink (`/dev/shm/quest1-hmd-pose`, 193 a second) moved 0.004 deg rms and changed 0.010 per 1/72 s.
+
+The shim no longer gave vrlink that pose at all (a test shim, not kept: the rate set to 0, the orientation frozen, the
+pose turned 5 deg: the PC's poses did not change). Its log of why: every read left out with "no lead". vrserver's time
+on the raw pose (see item 12) was 1.005 s after driver_quest1 gave it, panels on or off, where it was 35-39 ms on
+2026-11-12, and the shim took only leads under 100 ms. So vrlink sent the PC vrserver's own pose again, which moves in
+steps at the headset's frames and has no velocity: the 2026-11-12 shaking, and the rate braking of 2026-11-21 was not
+applied either. When vrserver's lead changed is not known (2.19.3 since 2026-11-17; the braking was measured working on
+2026-11-21).
+
+Now the lead is taken whatever its size, up to 5 s (`src/v4l2shim/quest1_pose_lead.h`, `test_pose_lead.c`). Measured the
+same way after: 0.0066 deg rms yaw, 0.0078 pitch from one picture to the next (max 0.036), five times less; the test
+modes showed the rest is the angular velocity's noise through the PC's prediction (0.0018 with the rate at 0, exactly 0
+with the pose frozen: the path to the PC adds nothing). User, worn, VRChat: good on the PC, in the headset and in the
+spectator view; the headset's frame rate drops while the spectator view runs (issue #101).
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

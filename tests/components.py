@@ -52,7 +52,7 @@ COMPONENTS = {
                      entries=[("src/v4l2shim/quest1_v4l2.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_streamdrm.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
-                     tests=[], headset="venus decoding, a Steam Link stream"),
+                     tests=["src/v4l2shim/test_pose_lead.c"], headset="venus decoding, a Steam Link stream"),
     "camtap": dict(owns=["src/camtap/"], build="sdk", tests=[], headset="the passthrough cameras"),
     "qbridge": dict(owns=["src/qbridge/"], build="holo", tests=[], headset="Android's OpenXR runtime"),
     "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=[], headset="hardware video decode"),

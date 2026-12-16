@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include "quest1_v4l2.h"
+#include "quest1_pose_lead.h"
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
@@ -2710,8 +2711,9 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 // IVRClientInternal_XXX slot 12 (vrclient copies it from vrserver's shared memory; vrlink.bin 0x56044, from its
 // EventsThread), predicts it itself and sends it to the PC. The copy is a CLOCK_MONOTONIC time in ns then
 // DriverPose_t (offsets checked against what driver_quest1 published, 2026-11-12). The time is vrserver's: when the
-// pose came, plus a lead of its own (35 ms; ~39 from the driver's call), which is measured (raw_pose_lead) and kept, so
-// that vrlink reads driver_quest1's pose of the head now as it would read a pose SteamVR had just been given.
+// pose came, plus a lead of its own (~39 ms from the driver's call on 2.17, ~1.005 s on 2.19.3), which is measured
+// (raw_pose_lead) and kept, so that vrlink reads driver_quest1's pose of the head now as it would read a pose SteamVR
+// had just been given.
 enum {
 	SLOT_RAW_POSE = 12,
 	RAW_TIME = 0, RAW_TIME_OFFSET = 8, RAW_POSITION = 0x80, RAW_VELOCITY = 0x98, RAW_ROTATION = 0xc8,
@@ -2737,27 +2739,11 @@ static struct q1_hmd_pose *hmd_pose_open(uint64_t now)
 	return p;
 }
 
-//! vrserver's lead: its time of the pose it gave last minus when driver_quest1 gave it. A pose given a moment ago
-//! that vrserver has not taken yet reads a frame short: such readings are left out.
+//! vrserver's lead on driver_quest1's poses (quest1_pose_lead.h: whatever its size, 35 ms to 1 s so far).
 static bool raw_pose_lead(int64_t sample, int64_t *lead)
 {
-	static int64_t est;
-	static unsigned off;
-	if (sample <= 0 || sample > 100000000) {
-		*lead = est;
-		return est != 0;
-	}
-	if (!est || off > 50) {
-		est = sample;
-		off = 0;
-	} else if (sample > est - 2000000 && sample < est + 2000000) {
-		est += (sample - est) / 16;
-		off = 0;
-	} else {
-		off++;
-	}
-	*lead = est;
-	return true;
+	static struct q1_pose_lead state;
+	return q1_pose_lead(&state, sample, lead);
 }
 
 // The head's angular velocity for the PC's prediction, which turns the head on at that constant rate for ~30-97 ms
