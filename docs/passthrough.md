@@ -928,6 +928,49 @@ version before (beside the compositor; alone, the first version took 16 ms again
 Left: in `stretch` a hand in front of a striped curtain is still damaged at times, and faint short lines remain on a bare white
 desk. Not yet checked worn.
 
+## One soft surface (2026-12-17, issues #49 and #42)
+
+Worn verdict on the version above: still too messy, too many artifacts, the fingers still wrong. The simulator said a finger was
+100 % there, so it did not show what the user sees, and tuning it any further was pointless.
+
+**A recording of the real cameras.** With the user's consent, 52 s of the four cameras with the head pose of each frame set (hands
+spread and moving, arms over the desk, controllers held up, typing, looking at the desk's edge) were written to the headset's
+`/userdata`, 1485 frame sets at 28 a second. A replay program runs them through the repository's depth and drawing code on the
+headset and writes each eye's picture: every version sees the same pictures and the same head motion. The pictures stay on the
+headset (crops viewed once on the PC, then deleted) and the recording is deleted when this work ends. It showed at once what the
+simulator never had: controllers drawn in slices, holes in fingers, pieces of hands on the desk and in the air.
+
+**The cause.** The depth is 2 degrees a vertex and often a vertex or two off at the edge of things, and fingers are thinner than
+that. Every way of cutting a camera's picture along such a depth (by vertex, by the picture's lines, by the other cameras'
+pictures) turns each of its errors into a hole or a stray piece.
+
+**Nothing is cut now** (`src/camtap/camera_surface.h`). Each camera's mesh is one surface:
+
+1. Wrong matches thinner than 3 vertices are dropped (an opening).
+2. Near things are widened by 5 vertices (a dilation), then the surface is averaged over 4 each way. A hand then lies whole on its
+   own distance, and around it the surface goes over to the room behind within about 10 vertices. A camera 8 cm from the eye sees
+   a hand 30 cm away 9 degrees off the wall behind it, and a steeper surface folds over itself.
+3. The distance follows the depth at 0.7 of a change a picture when something comes nearer and 0.25 when it goes. A moving hand
+   keeps its own distance, and the depth's noise is not seen.
+
+A wrong depth now bends the room a little beside a hand instead of breaking the hand: as far as one can tell from outside, Meta's own
+passthrough behaves the same way. Each camera's picture also fades over 20 pixels, from 8 pixels inside its edge, instead of 40.
+In the wider band a hand at the side was see-through, being placed a bit apart by two cameras.
+
+Gone: the cut into two surfaces (`camera_layers.h`), the two GPU passes that chose a surface pixel by pixel (`roomview_side*`,
+`roomview_lens.glsl`), and the rule that a later camera draws only what the first two could not see.
+
+| On the recording, eye pictures | The cut surfaces | One soft surface |
+| --- | --- | --- |
+| Hands, fingers, controllers | holes, slices, pieces on the desk | whole |
+| A vertex's move from a picture to the next, worst 1 % (prototype) | 5.4 degrees | 1.5 |
+
+On the headset, lying on the desk, room view and dashboard: 71.8 fps; q1-ptprovider 8 % of a core (17-21 % before); the GPU test 10.1
+to 10.4 ms a frame with a plate, against 15.6 to 15.9; no new GPU page fault. Tests: `test_camera_surface.cpp`, which fails without
+the widening and without the opening, and the finger of `test_roomview_gpu.cpp`, 100 % there.
+
+The lesson: for picture quality, the real cameras through the real code, replayed, before any simulation. Not yet checked worn.
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
