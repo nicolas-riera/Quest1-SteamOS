@@ -628,3 +628,12 @@ start (meta_up's replay), so the way back goes through RUNNING.
 
 **Not checked yet.** The controllers at 25 frames a second (they slept on the table), the head tracking worn, and the
 select control on the settings page.
+
+## 2026-12-18: the telemetry HAL spun after an ovrstub restart (issue #26)
+
+After ovrstub restarted under it, Meta's telemetry HAL (`vendor.oculus.hardware.telemetry@1.0-service`) kept its
+`TelemetrySubCtx` thread running at 91 % of a core for good; every other unit of the stack stayed at 0 %. Seen
+2026-11-11, and again on 2026-12-18 after two ovrstub updates. Its unit is now `PartOf=android-ovrstub.service`, as on
+Android, where the HALs restart with system_server. Checked on the headset: ovrstub stopped and the stack started
+again (`holo-android-tracking restart`): the HAL got a new process at 0 %, with the head tracked and the cameras
+running.

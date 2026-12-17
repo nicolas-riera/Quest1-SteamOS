@@ -202,9 +202,12 @@ Before=android-trackingservice.service"
 	# FastRPC listener of the ADSP root PD (Android: vendor.adsprpcd). trackingservice's Bolt library
 	# calls the Hexagon skel on the ADSP; without this daemon the first fastrpc invoke never returns.
 	unit adsprpcd "FastRPC listener for the ADSP (adsprpcd)" root 'Environment="ADSP_LIBRARY_PATH=/system/lib/rfsa/adsp;/vendor/lib/rfsa/adsp;/vendor/dsp;/dsp"' /system/vendor/bin/adsprpcd ""
-	# IDeviceTelemetry is in the framework VINTF manifest: trackingservice waits for it forever
+	# IDeviceTelemetry is in the framework VINTF manifest: trackingservice waits for it forever. It goes with ovrstub:
+	# when ovrstub restarts under it, its TelemetrySubCtx thread spins at 91 % of a core for good (issue #26, seen again
+	# 2026-12-18), as on Android, where the HALs restart with system_server
 	unit telemetry-hal "device telemetry HAL (local, no network)" 1000 "Group=1000" \
-		/system/bin/hw/vendor.oculus.hardware.telemetry@1.0-service "$W"
+		/system/bin/hw/vendor.oculus.hardware.telemetry@1.0-service "$W
+PartOf=android-ovrstub.service"
 	# IPower is in the vendor VINTF manifest (libtrackingutils waits for it). libperfmgr resets
 	# every node of /vendor/etc/powerhint.json at start (seen live: GPU devfreq min_freq went
 	# 257 -> 180 MHz) and applies VR/launch hints later. It reads a generated powerhint.json whose
