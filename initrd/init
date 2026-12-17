@@ -19,6 +19,64 @@ exec >/dev/kmsg 2>&1
 log() { echo "holo-init: $*"; }
 log "mode=$MODE"
 
+# --- charger mode ---------------------------------------------------------------
+# The bootloader starts this image with androidboot.mode=charger when the headset is off and a charger gets
+# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: Meta's own charger from its
+# read-only system tree draws the battery screen (phase 2); if it cannot run, q1charger (phase 1: panels off, LED
+# colour, power key reboots, 10 s after an unplug it powers off). Never switch_root, userdata only read-only,
+# /persist never touched. The debug path (gadget, telnet, serial) is already up when this runs.
+charger_mode() {
+	log "charger mode"
+	# Meta's charger runs on one CPU too (its init.monterey.rc): less heat and current while it just waits
+	for n in 1 2 3 4 5 6 7; do echo 0 > /sys/devices/system/cpu/cpu$n/online; done 2>/dev/null
+	if charger_meta_env; then
+		export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime
+		tries=0
+		while [ $tries -lt 3 ]; do
+			tries=$((tries + 1))
+			# the HIDL registry (charger talks hwbinder, libhwbinder aborts without /dev/hwbinder)
+			[ -n "$HWSM" ] && kill -0 $HWSM 2>/dev/null || { /system/bin/hwservicemanager & HWSM=$!; sleep 0.5; }
+			log "charger: Meta's, attempt $tries"
+			/system/bin/charger
+			log "charger: Meta's exited with $?"
+			sleep 1
+		done
+		log "charger: Meta's failed 3 times, using q1charger"
+		kill $HWSM 2>/dev/null
+	fi
+	# phase 1, and what is left when phase 2 cannot run: restarted if it ever dies, so the headset never idles
+	# without a way to reboot
+	while :; do /bin/q1charger; log "q1charger exited with $?"; sleep 1; done
+}
+
+# Meta's system tree, read-only, with what its charger needs (bionic runtime, property area, /res, fb0)
+charger_meta_env() {
+	mkdir -p /android /system /apex /dev/graphics
+	M=/data/usr/lib/quest1/meta/system
+	UD=$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
+	if [ -n "$UD" ] && mount -t ext4 -o ro,noload /dev/$UD /data 2>/dev/null && [ -d $M/system ]; then
+		# full install: the system tree the installer copied into userdata
+		mount --bind $M /android || return 1
+	else
+		# dual boot (or userdata unreadable): Meta's own system_a partition
+		umount /data 2>/dev/null
+		SA=$(grep -l PARTNAME=system_a /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
+		[ -n "$SA" ] && mount -t ext4 -o ro,noload /dev/$SA /android || { log "charger: no Meta system tree"; return 1; }
+	fi
+	[ -x /android/system/bin/charger ] && [ -d /android/res ] || { log "charger: Meta's charger or /res missing"; return 1; }
+	mount --bind /android/system /system || return 1
+	mount -t tmpfs -o mode=755 tmpfs /apex
+	for a in /android/system/apex/com.android.runtime*; do
+		mkdir -p /apex/com.android.runtime; mount --bind $a /apex/com.android.runtime; break
+	done
+	[ -e /apex/com.android.runtime/bin/linker64 ] || { log "charger: no bionic runtime"; return 1; }
+	ln -s /android/res /res
+	ln -s /dev/fb0 /dev/graphics/fb0
+	# property area made at image build time (tools/mkproparea.py): only the few ro.* values the charger reads
+	cp /etc/charger-properties /dev/__properties__ && chmod 644 /dev/__properties__ || return 1
+	return 0
+}
+
 # --- USB gadget ------------------------------------------------------------
 G=/sys/kernel/config/usb_gadget/g1
 mkdir -p $G && cd $G
@@ -54,6 +112,13 @@ telnetd -l /bin/sh -b 192.168.77.1
 
 # serial shell, respawned
 ( while :; do [ -e /dev/ttyGS0 ] && setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done ) &
+
+# --- charger mode (MODE=holo only: the shell image stays a shell for development)
+if [ "$MODE" = holo ]; then
+	case " $(cat /proc/cmdline) " in
+	*" androidboot.mode=charger "*) charger_mode ;; # never returns
+	esac
+fi
 
 # --- display smoke test (shell mode only) -------------------------------------
 [ "$MODE" = shell ] && [ -x /bin/fbtest ] && ( fbtest > /run/fbtest.log 2>&1 & )
