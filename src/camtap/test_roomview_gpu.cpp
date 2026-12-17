@@ -185,7 +185,7 @@ int main(int argc, char **argv)
 			bad++, printf("FAILED\n");
 	}
 	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each fading
-	// over 20 pixels, 8 from its picture's edge and its lens's, then the other side's, then whatever is left. (On the Adreno only the last
+	// over 40 pixels, from 4 inside its picture's edge and its lens's, then the other side's, then whatever is left. (On the Adreno only the last
 	// camera was there, see roomview_warp_depth.frag, and the pictures above did not show it: there all the cameras say the same.)
 	const double level[4] = {0.15, 0.35, 0.6, 0.85};
 	for (int c = 0; c < 4; c++) {
@@ -219,7 +219,7 @@ int main(int argc, char **argv)
 						const double px = 320 + q[0] / side * t * kF, py = 240 - yc / side * t * kF, rim = std::min(std::min(std::min(px, 640 - px), std::min(py, 480 - py)), 320 - t * kF);
 						if (rim <= 0 || t > 1.5)
 							continue;
-						const double w = left * (round ? 1 : std::max(0.0, std::min(1.0, (rim - 8) / 20)));
+						const double w = left * (round ? 1 : std::max(0.0, std::min(1.0, (rim - 4) / 40)));
 						want += w * level[c], left -= w, share[c] += w;
 					}
 				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);

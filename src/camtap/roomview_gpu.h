@@ -1,7 +1,7 @@
 // The room view's picture of each eye, drawn by the GPU (q1-ptprovider; docs/passthrough.md, "Each eye's own picture").
 //
 // Each of the four cameras' pictures is a mesh (a vertex every kStep raw pixels) whose vertices have a distance, from
-// driver_quest1's stereo depth, as one surface without cuts (camera_surface.h); seen from the eye, the mesh puts every pixel of the camera where the eye sees that point.
+// driver_quest1's stereo depth, made into one surface around the head without cuts (camera_surface.h); seen from the eye, the mesh puts every pixel of the camera where the eye sees that point.
 // The four are drawn over each other, the eye's own two cameras first; each gives way where it sees badly
 // (roomview_warp.frag). A mesh per camera, and not one depth map in front of the eye: what is cut out is then the camera's
 // own picture of an object, whole, and a point that the camera does not see can't be taken from what hides it.
@@ -134,15 +134,17 @@ public:
 	const uint8_t *Pixels(int target) const { return targets_[target].map; }
 
 	//! Draws both eyes' pictures (target -1: not this one) and waits for them. img: the four raw pictures (null = this camera is
-	//! left out); vertex: for each camera kVerts inverse distances, as q1cam_depth_views has them (null = as last time).
-	//! Where no camera sees, the picture is black.
-	bool Draw(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2])
+	//! left out); vertex: for each camera kVerts inverse distances, as q1cam_depth_views has them (all null = as last time).
+	//! turn: row-major 3 x 3, the head frame of these pictures -> that of the last ones (null: the same); from: that of the pictures
+	//! the depth was made from -> these ones' (null: the same; camera_surface.h). Where no camera sees, the picture is black.
+	bool Draw(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2], const float *turn = nullptr,
+	          const float *from = nullptr)
 	{
 		VkBufferImageCopy cp[4];
 		uint32_t copies = 0;
+		if (vertex[0] || vertex[1] || vertex[2] || vertex[3])
+			Surface(vertex, turn, from);
 		for (int c = 0; c < 4; c++) {
-			if (vertex[c])
-				Surface(c, vertex[c]);
 			if (!img[c])
 				continue;
 			memcpy(staging_.map + (size_t)c * kW * kH, img[c], (size_t)kW * kH);
@@ -254,13 +256,16 @@ private:
 		vkCmdEndRenderPass(cmd_);
 	}
 
-	// a camera's depth -> its vertices' distances
-	void Surface(int c, const uint16_t *vertex)
+	// the cameras' depth -> their vertices' distances
+	void Surface(const uint16_t *const vertex[4], const float *turn, const float *from = nullptr)
 	{
-		const uint16_t *inv = surface_[c].Build(vertex);
-		uint32_t *o = (uint32_t *)(depths_.map + (size_t)c * kDepthBytes);
-		for (int i = 0; i < kVerts; i++)
-			o[i] = inv[i];
+		surface_.Build(vertex, turn, from);
+		for (int c = 0; c < 4; c++) {
+			const uint16_t *inv = surface_.Vertices(c);
+			uint32_t *o = (uint32_t *)(depths_.map + (size_t)c * kDepthBytes);
+			for (int i = 0; i < kVerts; i++)
+				o[i] = inv[i];
+		}
 	}
 
 	bool Bad(VkResult r, const char *what)
@@ -381,6 +386,8 @@ private:
 				const double px = i % kCols * kStep, py = i / kCols * kStep;
 				double d[3] = {0, 0, -1};
 				ok[i] = ray(c, px, py, d);
+				for (int k = 0; k < 3; k++)
+					dirs_[c][i][k] = ok[i] ? (float)d[k] : 0.0f;
 				v[i] = {{(float)d[0], (float)d[1], (float)d[2]}, {(float)(px / kW), (float)(py / kH)}, kLens - (float)hypot(px - centre[c][0], py - centre[c][1])};
 			}
 			uint16_t *const first = (uint16_t *)indices_.map + (size_t)c * kMaxIndices, *o = first;
@@ -392,10 +399,13 @@ private:
 							*o++ = (uint16_t)i;
 				}
 			count_[c] = (uint32_t)(o - first);
-			const std::vector<uint16_t> room(kVerts, (uint16_t)(Q1CAM_VIEW_SCALE / 3)); // until there is a depth
-			Surface(c, room.data());
-			surface_[c].Reset();
 		}
+		const float(*const dirs[4])[3] = {dirs_[0], dirs_[1], dirs_[2], dirs_[3]};
+		surface_.Configure(dirs, camPos_);
+		const std::vector<uint16_t> room(kVerts, (uint16_t)(Q1CAM_VIEW_SCALE / 3)); // until there is a depth
+		const uint16_t *const all[4] = {room.data(), room.data(), room.data(), room.data()};
+		Surface(all, nullptr);
+		surface_.Reset();
 		return true;
 	}
 
@@ -570,7 +580,8 @@ private:
 	VkCommandBuffer cmd_ = VK_NULL_HANDLE;
 	VkFence fence_ = VK_NULL_HANDLE;
 	Buffer staging_, vertices_, depths_, indices_;
-	CameraSurface surface_[4];
+	HeadSurface surface_;
+	float dirs_[4][kVerts][3];
 	uint32_t count_[4] = {}; //!< indices of each camera's mesh
 	VkImage cams_ = VK_NULL_HANDLE, depth_ = VK_NULL_HANDLE;
 	VkDeviceMemory camsMem_ = VK_NULL_HANDLE, depthMem_ = VK_NULL_HANDLE;

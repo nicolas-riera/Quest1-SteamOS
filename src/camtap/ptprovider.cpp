@@ -376,7 +376,7 @@ static void FillDesc(uint8_t *desc, double captureS, const Calib &cal, const Hmd
 
 //! The head pose (raw tracking space) at a frame set's capture, from driver_quest1 (quest1_camera_ring.h, q1cam_poses). It
 //! wakes on the same frame set as we do: wait up to 15 ms for it.
-static bool CapturePose(int64_t capNs, HmdMatrix34_t &out)
+static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int tries = 30)
 {
 	static const q1cam_poses *poses = nullptr;
 	if (!poses) {
@@ -391,7 +391,7 @@ static bool CapturePose(int64_t capNs, HmdMatrix34_t &out)
 	}
 	if (!capNs || poses->magic != Q1CAM_POSES_MAGIC)
 		return false;
-	for (int tries = 0; tries < 30; tries++) {
+	for (; tries > 0; tries--) {
 		for (const q1cam_pose_entry &e : poses->entry) {
 			uint32_t seq = __atomic_load_n(&e.seq, __ATOMIC_ACQUIRE);
 			if ((seq & 1) || e.capture_mono_ns != capNs)
@@ -617,6 +617,8 @@ int main()
 	int64_t stallSince = 0, lastStallLog = 0;
 	int64_t lastShownMark = 0; // when kShownPath was last touched
 	HmdMatrix34_t head = {};   // the head pose at the frame set's capture
+	HmdMatrix34_t lastHead = {}; // and at the last one drawn
+	bool haveLastHead = false;
 	bool haveHead = false;
 	int64_t headFor = 0; // the capture it is for
 	DepthViews depth;
@@ -847,7 +849,21 @@ int main()
 							eye[c].gain[2 - c * 2] = (float)other, eye[c].gain[3 - c * 2] = (float)(other * topOf[1 - c].gain);
 						}
 						const int target[2] = {img[0][slot[0]].target, img[1][slot[1]].target};
-						if (!(drawn = gpu.Draw(cam, vertex, eye, target))) {
+						// the head's turn since the last pictures (the surface is kept around the head, camera_surface.h): last^T now
+						float turn[9];
+						for (int i = 0; i < 3; i++)
+							for (int j = 0; j < 3; j++)
+								turn[i * 3 + j] = lastHead.m[0][i] * head.m[0][j] + lastHead.m[1][i] * head.m[1][j] + lastHead.m[2][i] * head.m[2][j];
+						const bool turned = haveLastHead;
+						lastHead = head, haveLastHead = true;
+						// a depth made from earlier pictures (the driver is late), turned into these ones' head frame: now^T then
+						HmdMatrix34_t then;
+						float from[9];
+						const bool late = known && depth.v.capture_mono_ns != cap0 && CapturePose(depth.v.capture_mono_ns, then, 1); // (it is there, or long gone)
+						for (int i = 0; i < 3 && late; i++)
+							for (int j = 0; j < 3; j++)
+								from[i * 3 + j] = head.m[0][i] * then.m[0][j] + head.m[1][i] * then.m[1][j] + head.m[2][i] * then.m[2][j];
+						if (!(drawn = gpu.Draw(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr))) {
 							fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
 							break;
 						}

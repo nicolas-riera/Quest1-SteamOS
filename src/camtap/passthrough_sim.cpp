@@ -344,6 +344,8 @@ struct Gpu
 {
 	RoomviewGpu g;
 	int target[2] = {-1, -1};
+	Pose last; // the head at the last pictures
+	bool drawn = false;
 	bool Init(const Cameras &cams)
 	{
 		float pos[4][3], centre[4][2];
@@ -367,7 +369,13 @@ struct Gpu
 		RoomviewGpu::Eye eye[2];
 		for (int e = 0; e < 2; e++)
 			eye[e].pos[0] = (float)(e ? ipd / 2 : -ipd / 2), EyeOrder(e, eye[e].order);
-		if (!g.Draw(im, inv, eye, target))
+		float turn[9]; // the head's turn since the last pictures: last^T now
+		for (int i = 0; i < 3; i++)
+			for (int j = 0; j < 3; j++)
+				turn[i * 3 + j] = (float)(last.R[i] * head.R[j] + last.R[3 + i] * head.R[3 + j] + last.R[6 + i] * head.R[6 + j]);
+		const bool turned = drawn;
+		last = head, drawn = true;
+		if (!g.Draw(im, inv, eye, target, turned ? turn : nullptr))
 			return;
 		for (int e = 0; e < 2; e++) {
 			auto px = std::make_shared<std::vector<float>>(640 * 480);
