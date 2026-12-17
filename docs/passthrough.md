@@ -840,7 +840,7 @@ Worn: much cleaner, but a mess in places, the edges of a desk above all, and an 
 ## The edges of things, and bare walls (2026-12-17, issues #49 and #42)
 
 User, worn, on the version above: "much cleaner in many cases, but in others far messier, above all when I look at the edge of my
-desk; the same for edges, my arm's: still too messy". His picture had the far edge of a white desk torn into teeth, 2 degrees each.
+desk; the same for edges, my arm's: still too messy". Their picture had the far edge of a white desk torn into teeth, 2 degrees each.
 Two causes, one in the drawing and one in the depth.
 
 **The edges are cut by the cameras' pictures** (`src/camtap/camera_layers.h`, `roomview_warp_side.glsl`). A vertex is 8 raw pixels,
@@ -888,6 +888,45 @@ Tests: `test_camera_layers.cpp`, `test_membrane.cpp`, the outline in `test_roomv
 
 Open: where three surfaces meet (a hand over a desk's edge with the wall behind) the desk's edge still breaks within a few degrees of
 the hand; a worn check.
+
+## Near things in one piece (2026-12-17, issues #49 and #42)
+
+Worn verdict on the edges above: better, but things a bit near were still a mess, and the background mixed with them. With an
+arm stretched over the desk the fingers were doubled, the sleeve had holes that showed the desk, and pieces of sleeve lay on
+the desk. The simulator's scene `stretch` shows the same. The causes, and what was done for each:
+
+- **A finger is thinner than the depth's grid** (2 degrees against a vertex every 8 pixels), so each camera drew it on the
+  background, at another place. Two small GPU passes (320x240 a camera, `roomview_side_match.frag` and
+  `roomview_side_vote.frag`) now decide pixel by pixel, in the cells with two surfaces: the other three cameras' pictures are
+  looked up where the near and the far surface would put the pixel, and what fits best votes beside the depth.
+- **The same thing drawn by several cameras.** A later camera now draws only what the eye's first two could not see (it
+  compares its point with their depth, `Seen()`).
+- **Ghost outlines**: the lens mixes both sides at an edge, so the far surface stops 2.5 pixels before the near one's outline.
+- **A forearm was too near to be measured**: the matching goes to 12 cm (48 disparities) instead of 25-32 cm. A piece that is
+  nearer than 22 cm as a whole is dropped (`aloneM`): an arm goes on to the hand, a false match at a white desk's edge does not.
+- **A hand got the curtain's distance**, because a gap in a row was filled from its two ends. It is now filled only if the
+  picture inside looks like its ends.
+
+**The vote harms beyond reach.** The simulator did not show it, the real cameras did: the first version, seen by the user while
+it was being measured, had artifacts everywhere. Comparing versions one after the other misled twice (someone moved, the
+exposure changed). Feeding the same 40 recorded pictures to each version (kept in the headset's RAM, then deleted) settled it:
+the vote put pieces of a lamp, of the wall and of a laptop on another thing's distance, and without it the picture was the
+cleanest of all. It now counts only for a near surface within reach (full at 0.57 m, none from 0.73 m) and when one surface fits
+well and the other clearly does not. On those pictures it is as clean as without.
+
+| Simulation (runs of about a second), gray levels off within 6 degrees of the arm | before | now |
+| --- | --- | --- |
+| `stretch` (arm over the desk) | 17.5 | 12.2 |
+| `sleeve` | 8.8 | 7.1 |
+| `high` | 4.7 | 4.7 |
+
+`test_roomview_gpu.cpp`: a finger that the depth does not know is 100 % where it is (22-32 % before), and a meter away the depth
+alone decides. On the headset, lying on the desk with the room view and the dashboard: 71.8-71.9 fps, provider 17-21 % of a core,
+depth thread 11.5-14.5 ms of CPU an update, no new GPU page fault. The GPU test takes 30.6 ms with a plate against 31.1 for the
+version before (beside the compositor; alone, the first version took 16 ms against 17).
+
+Left: in `stretch` a hand in front of a striped curtain is still damaged at times, and faint short lines remain on a bare white
+desk. Not yet checked worn.
 
 ## The camera test (2026-11-17)
 
