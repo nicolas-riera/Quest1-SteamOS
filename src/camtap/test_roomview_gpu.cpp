@@ -28,14 +28,13 @@ static bool Ray(int c, double px, double py, double d[3])
 //! The room: a ball of 2 m around the head, and (near) a plate 45 cm in front of it, 24 x 24 cm, brighter. The distance along
 //! a ray, and its brightness there (0..1).
 static bool finger = false; //!< and above the plate a finger, 1.6 cm wide
-static double times = 1; //!< the plate as many times farther, and larger (it looks the same); the finger as wide as ever
 static double Cast(const double o[3], const double d[3], bool plate, double &light)
 {
 	if (plate && d[2] < 0) {
-		const double s = (-0.45 * times - o[2]) / d[2], x = (o[0] + s * d[0]) / times, y = (o[1] + s * d[1]) / times;
+		const double s = (-0.45 - o[2]) / d[2], x = o[0] + s * d[0], y = o[1] + s * d[1];
 		if (s > 0 && fabs(x) < 0.12 && fabs(y) < 0.12)
 			return light = 0.85 + 0.1 * sin(x * 80) * sin(y * 80), s;
-		if (finger && s > 0 && fabs(x) < 0.008 / times && y >= 0.12 && y < 0.18)
+		if (finger && s > 0 && fabs(x) < 0.008 && y >= 0.12 && y < 0.18)
 			return light = 0.85, s;
 	}
 	const double b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2], c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 4, s = -b + sqrt(b * b - c);
@@ -80,12 +79,14 @@ int main(int argc, char **argv)
 					inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, plate, light));
 			im[c] = img[c].data(), in[c] = inv[c].data();
 		}
-		if (!gpu.Draw(im, in, eye, target)) {
-			printf("FAILED: %s\n", gpu.Why());
-			return 1;
-		}
+		for (int i = 0; i < 12; i++) // the surface follows the depth in a few pictures (camera_surface.h)
+			if (!gpu.Draw(im, in, eye, target)) {
+				printf("FAILED: %s\n", gpu.Why());
+				return 1;
+			}
 		for (int e = 0; e < 2; e++) {
-			// against what the eye sees: the whole view, and within the plate (its rim, a vertex's step wide, left out)
+			// against what the eye sees: the whole view, and within the plate (its rim left out, and the 20 degrees around it where the
+			// surface goes over from its distance to the room's)
 			const double o[3] = {eye[e].pos[0], 0, 0};
 			double all = 0, on = 0;
 			int nAll = 0, nOn = 0, black = 0;
@@ -105,7 +106,7 @@ int main(int argc, char **argv)
 					const double px = -0.45 * d[0] / d[2] + o[0], py = -0.45 * d[1] / d[2];
 					if (plate && fabs(px) < 0.10 && fabs(py) < 0.10)
 						on += fabs(got - light), nOn++;
-					else if (!plate || fabs(px) > 0.19 || fabs(py) > 0.19)
+					else if (!plate || fabs(px) > 0.34 || fabs(py) > 0.34)
 						all += fabs(got - light), nAll++;
 				}
 			printf("%s, eye %d: the room %.1f gray levels off, the plate %.1f, %d pixels black\n", plate ? "with a plate" : "a bare room", e,
@@ -115,7 +116,7 @@ int main(int argc, char **argv)
 		}
 	}
 	// The plate's outline, with a depth that only knows it to a vertex or so (every other vertex along it on the wrong side): it must
-	// come from the cameras' pictures. A mesh in one piece had teeth there, a vertex wide (user, worn, 2026-12-17).
+	// come from the cameras' pictures. A mesh that took the depth as it is had teeth there, a vertex wide (user, worn, 2026-12-17).
 	for (int c = 0; c < 4; c++) {
 		const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
 		for (int i = 0; i < RoomviewGpu::kVerts; i++) {
@@ -126,8 +127,9 @@ int main(int argc, char **argv)
 				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, true, light));
 		}
 	}
-	if (!gpu.Draw(im, in, eye, target))
-		bad++, printf("FAILED: %s\n", gpu.Why());
+	for (int i = 0; i < 12; i++)
+		if (!gpu.Draw(im, in, eye, target))
+			bad++, printf("FAILED: %s\n", gpu.Why());
 	for (int e = 0; e < 2; e++) {
 		const double o[3] = {eye[e].pos[0], 0, 0};
 		int n = 0, wrong = 0;
@@ -148,47 +150,42 @@ int main(int argc, char **argv)
 	}
 	// A finger that the depth does not know, narrower than its steps: the cameras' pictures do. It was drawn on the wall, 5 degrees
 	// beside where it is, by each camera at another place (user, worn, 2026-12-17).
-	// And the same out of reach, a meter away: there the depth alone decides. The pictures had put pieces of a lamp, of the wall and of
-	// a laptop on another thing's distance (the real cameras, 2026-12-17).
-	for (int out = 0; out < 2; out++) {
-		times = out ? 1.0 / 0.45 : 1;
-		for (int c = 0; c < 4; c++) {
-			const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
-			double d[3], light;
-			for (int i = 0; i < RoomviewGpu::kVerts; i++)
-				if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
-					inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, true, light));
-			finger = true;
-			for (int i = 0; i < 640 * 480; i++)
-				if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
-					Cast(o, d, true, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
-			finger = false;
-		}
+	for (int c = 0; c < 4; c++) {
+		const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+		double d[3], light;
+		for (int i = 0; i < RoomviewGpu::kVerts; i++)
+			if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
+				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, true, light));
+		finger = true;
+		for (int i = 0; i < 640 * 480; i++)
+			if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
+				Cast(o, d, true, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
+		finger = false;
+	}
+	for (int i = 0; i < 12; i++) // the surface follows the depth in a few pictures (camera_surface.h)
 		if (!gpu.Draw(im, in, eye, target))
 			bad++, printf("FAILED: %s\n", gpu.Why());
-		for (int e = 0; e < 2; e++) {
-			const double o[3] = {eye[e].pos[0], 0, 0};
-			int on = 0, there = 0, off = 0, again = 0;
-			for (int y = 0; y < 480; y++)
-				for (int x = 0; x < 640; x++) {
-					const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
-					if (th > 1)
-						continue;
-					const double d[3] = {u * s, v * s, -cos(th)}, px = fabs(-0.45 * d[0] / d[2] + o[0] / times), py = -0.45 * d[1] / d[2];
-					const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
-					if (px < 0.005 / times && py > 0.125 && py < 0.175)
-						on++, there += got > 0.65;
-					else if (px > 0.012 && px < 0.1 && py > 0.125 && py < 0.23)
-						off++, again += got > 0.65;
-				}
-			printf("a finger%s, eye %d: %.1f %% of it there, %.2f %% of what is around it looks like one\n", out ? " out of reach" : "", e, 100.0 * there / on, 100.0 * again / off);
-			if (out ? there > 0.3 * on : there < 0.9 * on || again > 0.01 * off)
-				bad++, printf("FAILED\n");
-		}
+	for (int e = 0; e < 2; e++) {
+		const double o[3] = {eye[e].pos[0], 0, 0};
+		int on = 0, there = 0, off = 0, again = 0;
+		for (int y = 0; y < 480; y++)
+			for (int x = 0; x < 640; x++) {
+				const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+				if (th > 1)
+					continue;
+				const double d[3] = {u * s, v * s, -cos(th)}, px = fabs(-0.45 * d[0] / d[2] + o[0]), py = -0.45 * d[1] / d[2];
+				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+				if (px < 0.005 && py > 0.125 && py < 0.175)
+					on++, there += got > 0.65;
+				else if (px > 0.012 && px < 0.1 && py > 0.125 && py < 0.23)
+					off++, again += got > 0.65;
+			}
+		printf("a finger, eye %d: %.1f %% of it there, %.2f %% of what is around it looks like one\n", e, 100.0 * there / on, 100.0 * again / off);
+		if (there < 0.9 * on || again > 0.01 * off)
+			bad++, printf("FAILED\n");
 	}
-	times = 1;
-	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each as
-	// far as 40 pixels from its picture's edge and its lens's, then the other side's, then whatever is left. (On the Adreno only the last
+	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each fading
+	// over 20 pixels, 8 from its picture's edge and its lens's, then the other side's, then whatever is left. (On the Adreno only the last
 	// camera was there, see roomview_warp_depth.frag, and the pictures above did not show it: there all the cameras say the same.)
 	const double level[4] = {0.15, 0.35, 0.6, 0.85};
 	for (int c = 0; c < 4; c++) {
@@ -199,8 +196,9 @@ int main(int argc, char **argv)
 			if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
 				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, false, light));
 	}
-	if (!gpu.Draw(im, in, eye, target))
-		bad++, printf("FAILED: %s\n", gpu.Why());
+	for (int i = 0; i < 12; i++)
+		if (!gpu.Draw(im, in, eye, target))
+			bad++, printf("FAILED: %s\n", gpu.Why());
 	for (int e = 0; e < 2; e++) {
 		const double o[3] = {eye[e].pos[0], 0, 0};
 		double off = 0;
@@ -221,7 +219,7 @@ int main(int argc, char **argv)
 						const double px = 320 + q[0] / side * t * kF, py = 240 - yc / side * t * kF, rim = std::min(std::min(std::min(px, 640 - px), std::min(py, 480 - py)), 320 - t * kF);
 						if (rim <= 0 || t > 1.5)
 							continue;
-						const double w = left * (round ? 1 : std::min(1.0, rim / 40));
+						const double w = left * (round ? 1 : std::max(0.0, std::min(1.0, (rim - 8) / 20)));
 						want += w * level[c], left -= w, share[c] += w;
 					}
 				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);

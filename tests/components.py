@@ -62,7 +62,7 @@ COMPONENTS = {
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
                      tests=["src/v4l2shim/test_pose_lead.c"], headset="venus decoding, a Steam Link stream"),
     "camtap": dict(owns=["src/camtap/"], build="sdk", tests=["src/camtap/test_roomview_sync.cpp", "src/camtap/test_roomview_gpu.cpp",
-                                                                     "src/camtap/test_camera_layers.cpp"], headset="the passthrough cameras"),
+                                                                     "src/camtap/test_camera_surface.cpp"], headset="the passthrough cameras"),
     "qbridge": dict(owns=["src/qbridge/"], build="holo", tests=[], headset="Android's OpenXR runtime"),
     "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=[], headset="hardware video decode"),
     "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),

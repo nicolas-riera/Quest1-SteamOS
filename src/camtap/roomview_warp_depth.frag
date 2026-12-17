@@ -6,10 +6,10 @@
 // It needs a fragment shader anyway: a pipeline of a vertex shader alone with push constants reads outside any memory ("GPU PAGE
 // FAULT" in dmesg).
 #extension GL_GOOGLE_include_directive : require
-#include "roomview_warp_side.glsl"
+#include "roomview_warp_share.glsl"
 
 void main()
 {
-	if (Share(p.look.z > 0.5 ? Near() : 0.0) < 0.999)
+	if (Share() < 0.999)
 		discard;
 }
