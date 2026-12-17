@@ -120,7 +120,7 @@ COMPONENTS = {
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=[], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py"], headset="every script runs on the headset only"),
-    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=[],
+    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py"], headset=None),
 }
