@@ -497,7 +497,8 @@ left-right, epipolar and filter checks, refine passes, and a temporal fusion in 
 separate foreground and background histories; the mesh is tuned by favor_foreground, neighbour and solver keys. Almost
 no CPU or GPU: the encoder does the matching.
 
-(2026-12-17: the matcher, the rates and the mesh below were replaced, see "Semi-global matching".)
+(2026-12-17: the matcher, the rates and the mesh below were replaced, see "Semi-global matching"; the composite and the nose side, see
+"Each eye's own picture": `composite_bench`, `ptfill_test` and `/dev/shm/quest1-depth-grid` below are gone.)
 
 Ours (`src/steamvr-quest1/stereo_dense.{h,cpp}`, `QUEST1_CAMERA_DEPTH=2`; 1 is the older plane sweep, 0 the fixed
 sphere, the default): rectified census block matching on the bottom pair (0/2) and the top pair (1/3), near and far
@@ -784,7 +785,58 @@ two 640 x 480 pictures, 30 times a second, gathered pixel by pixel from memory; 
 pixels off, against 1 % for the census matching. The kernel offers the encoder's own block data
 (`MSM_VIDC_EXTRADATA_METADATA_MBI`), in a format nobody documents.
 
-Open: the top cameras' own part of each eye's picture is still placed at 3 m; a worn check.
+(Since then: "Each eye's own picture" below replaced the mesh's easing, the provider's CPU composite and the published grid.)
+
+## Each eye's own picture (2026-12-17, issues #49 and #42)
+
+User, worn, on the version above: much faster, a bit better, "but still too messy, above all when I move my arm".
+
+**What was wrong.** `src/camtap/passthrough_sim.cpp` plays the whole chain on a rendered room and compares what an eye gets with
+what it should see. Even with a perfect depth grid and no delay, a third of the pixels within 6 degrees of a raised hand showed
+the wrong surface: each eye's picture was made as seen from its bottom camera, 8 cm from the eye, so beside the hand, where the
+eye sees the wall, the camera still saw the hand, and it was drawn twice.
+
+**Now** the picture is made as seen from the eye. Each camera's picture is a mesh, a vertex every 8 raw pixels with a distance and
+a trust (`camera_views.h`, in the driver), and the GPU draws the four from the eye, its own two first (`roomview_gpu.h`, in
+q1-ptprovider), from the same frame set as the depth.
+
+- The distance is the smooth grid's everywhere. Where the bottom pair measures, its own disparity picture (finer, in the very
+  picture the outline is cut from) is laid over it, and the difference fades out over the next vertices.
+- A measurement counts when its neighbours agree and the picture before had it too, within two vertices; it is kept three
+  pictures without one.
+- The top cameras get the near points of the bottom camera of their side, and nothing of them spreads to the room behind.
+- Beside something nearer the trust falls, and the other cameras take over little by little.
+- False matches: connected pieces of disparity are dropped when the two pictures do not fit there, by their size (`stereo_dense.cpp`,
+  DropSpeckles). 95 % of the good pixels are in pieces of 200 and more; of those in smaller ones 85 % are false.
+- 30 depths a second while something moves, 5 otherwise; the grid and the mesh 10.
+
+**The blocks, and a first version that had to be taken back.** On the headset the first one was in blocks of 8 pixels, each eye
+drawn by the other side's cameras, though the simulator and the GPU test were fine. Found by giving each camera its own gray
+(`test_roomview_gpu.cpp`, "each camera's share": 100 % of the pixels wrong on the Adreno, 0.3 % on Mesa's software driver).
+The meshes are drawn with a depth pass each, each camera in a nearer slice of the depth range; the result says that the Adreno 540
+tests against a coarse depth of the whole render pass, so the cameras drawn first were dropped as hidden. Without the
+depth test the shares were right, and so they are with a `discard` in the depth pass's fragment shader that never happens.
+It was neither the blending into a linear image nor the depth, the two first guesses.
+
+The simulator was also too kind: noise of 3.3 gray levels, where the cameras differ by 3.3 to 4.4 on average from their own mean.
+It runs at 5 now, and has a "table" scene (the headset on a desk, nearer than the disparities reach).
+
+| Simulated, weak texture, noise 5 | Before | Now |
+| --- | --- | --- |
+| A raised hand, off by (mean, degrees) | 1.5 | 0.5 |
+| Within 6 degrees of it: the wrong surface | 23 % | 8 % |
+| Within 6 degrees of it: off by | 3.8 | 3.8 |
+| The rest of the view: off by | 2.0 | 0.5 |
+
+On the headset, on a table, someone moving in the room: 71.8 fps with the room view and the dashboard; q1-ptprovider 7 % of a core
+(34 % before); the depth thread 44 % of a core at 1.1 GHz (4.9e8 cycles a second, 2.2e8 before, for twice the depths). No GPU page
+fault. Vertices that jump from one picture to the next: 3 to 6 %.
+
+Tests: `test_camera_views.cpp`, `test_roomview_gpu.cpp` (any Vulkan device; run it on the headset too), and the cases added to
+`test_stereo_dense.cpp` and `test_stereo_sgm.cpp`.
+
+Open: the outline of a very near object is toothed (a vertex is 8 raw pixels, a row of disparity 2.3 degrees); what is beside a hand
+and hidden from every camera is stretched; a worn check.
 
 ## The camera test (2026-11-17)
 
