@@ -26,6 +26,8 @@
 #include "camera.h"
 #include "q1json.h"
 #include "quest1_camera_ring.h"
+#include "roomview_mesh.h"
+#include "scene_change.h"
 #include "stereo_dense.h"
 #include "stereo_depth.h"
 
@@ -1182,25 +1184,20 @@ private:
 			CLog("quest1 camera: no IVRPaths (%d), no depth mesh\n", (int)err);
 			return;
 		}
-		// 3.75 degrees between vertices. 1.9 degrees (96 x 192) was tried for sharper object edges (2026-12-01) and looked
-		// worse worn (user): a finer mesh shows more of the depth grid's own noise. It also crashed vrcompositor after
-		// ~90 s: its 224 KB of vertices are over the 64 KB vrcompositor updates inline (vkCmdUpdateBuffer), and the
-		// rest goes through a 256 MB linear transfer area that was not reset here ("Vulkan transfer ring buffer
-		// overflow; transfer size 224652", vulkanrenderer.cpp:5777). 49 x 97 vertices are 57 KB: keep a mesh under 64 KB.
-		rings = 48, segs = 96;
-		const float radius = (float)atof(Env("QUEST1_CAMERA_MESH_RADIUS", "3")), cy = 0.0f;
-		for (int r = 0; r <= rings; r++) {
-			float th = (float)M_PI * r / rings;
-			for (int sgm = 0; sgm <= segs; sgm++) {
-				float ph = 2.f * (float)M_PI * sgm / segs;
+		// Finer in front (roomview_mesh.h). Keep a mesh under 64 KB of vertices: 96 x 192 (224 KB, 2026-12-01) crashed
+		// vrcompositor after ~90 s, as what is over the 64 KB it updates inline (vkCmdUpdateBuffer) goes through a 256 MB
+		// linear transfer area that was not reset here ("Vulkan transfer ring buffer overflow; transfer size 224652",
+		// vulkanrenderer.cpp:5777).
+		const float radius = (float)atof(Env("QUEST1_CAMERA_MESH_RADIUS", "3"));
+		for (float th : layout.theta)
+			for (float ph : layout.phi) {
 				const float d[3] = {sinf(th) * cosf(ph), cosf(th), sinf(th) * sinf(ph)};
 				dirs.insert(dirs.end(), d, d + 3);
-				verts.push_back(radius * d[0]);
-				verts.push_back(cy + radius * d[1]);
-				verts.push_back(radius * d[2]);
+				for (int i = 0; i < 3; i++)
+					verts.push_back(radius * d[i]);
 			}
-		}
-		for (int r = 0; r < rings; r++)
+		const int segs = layout.Segments();
+		for (int r = 0; r < layout.Rings(); r++)
 			for (int sgm = 0; sgm < segs; sgm++) {
 				uint32_t a = r * (segs + 1) + sgm, b = a + segs + 1;
 				uint32_t t[6] = {a, a + 1, b, a + 1, b + 1, b};
@@ -1395,9 +1392,9 @@ private:
 	 * The ease (user, 2026-12-01: "instead of a change happening all at once, a bit of ease", like Meta's depth): the
 	 * depth comes 10 times a second, and each new grid used to replace the mesh at once, so every change of depth was a
 	 * step, ten a second. Now the mesh is published with every camera frame set (30 a second) and each vertex moves a
-	 * share of the way to its target each time: 1 - exp(-dt / tau), tau = 45 ms, so a new depth is 52 % there after one
-	 * frame set, 90 % after 100 ms (one depth update), 99 % after 200 ms: a hand coming in still lands at once to the
-	 * eye, but nothing jumps. The radii are in the head frame of the newest depth: when a grid comes with the head turned,
+	 * share of the way to its target each time: 1 - exp(-dt / tau), tau = 30 ms (45 until 2026-12-17, with depths 100 ms
+	 * apart), so a new depth is 67 % there after one frame set and 89 % when the next depth comes: a hand coming in still
+	 * lands at once to the eye, but nothing jumps. The radii are in the head frame of the newest depth: when a grid comes with the head turned,
 	 * WarpEase first carries the published radii into the new head frame (each vertex takes the radius the old mesh had
 	 * in the same room direction), so the easing never drags the old depth along the view (user, 2026-12-01: "a slight
 	 * lag, mostly when turning the head": it eased from the radius the same vertex had while looking elsewhere, and
@@ -1405,7 +1402,7 @@ private:
 	 */
 	void WarpEase(const float oldPose[12], const float newPose[12])
 	{
-		if (curR.size() != dirs.size() / 3 || !rings || !segs)
+		if (curR.size() != dirs.size() / 3)
 			return;
 		float Rd[9]; // old head frame <- new head frame: Rold^T Rnew
 		for (int i = 0; i < 3; i++)
@@ -1423,14 +1420,10 @@ private:
 			const float *d = &dirs[v * 3];
 			const float o[3] = {Rd[0] * d[0] + Rd[1] * d[1] + Rd[2] * d[2], Rd[3] * d[0] + Rd[4] * d[1] + Rd[5] * d[2],
 			                    Rd[6] * d[0] + Rd[7] * d[1] + Rd[8] * d[2]};
-			// the sphere's parametrisation (BuildMesh): d = (sin th cos ph, cos th, sin th sin ph)
-			float th = acosf(std::max(-1.0f, std::min(1.0f, o[1]))), ph = atan2f(o[2], o[0]);
-			if (ph < 0)
-				ph += 2 * (float)M_PI;
-			const float fr = th / (float)M_PI * rings, fs = ph / (2 * (float)M_PI) * segs;
-			const int r0 = std::min(rings - 1, (int)fr), s0 = std::min(segs - 1, (int)fs);
-			const float ar = fr - r0, as = fs - s0;
-			const int W = segs + 1, i00 = r0 * W + s0;
+			int r0, s0;
+			float ar, as;
+			layout.Locate(o, r0, ar, s0, as);
+			const int W = layout.Segments() + 1, i00 = r0 * W + s0;
 			warpR[v] = (curR[i00] * (1 - as) + curR[i00 + 1] * as) * (1 - ar) + (curR[i00 + W] * (1 - as) + curR[i00 + W + 1] * as) * ar;
 		}
 		curR.swap(warpR);
@@ -1443,7 +1436,7 @@ private:
 		double a = 1;
 		if (curR.size() == tgtR.size() && easeNs) {
 			const double dt = std::min(0.5, std::max(0.0, (nowNs - easeNs) * 1e-9));
-			a = 1 - exp(-dt / 0.045);
+			a = 1 - exp(-dt / 0.03);
 			if (degPerS > 150)
 				a = 1;
 		} else {
@@ -1452,6 +1445,8 @@ private:
 		easeNs = nowNs;
 		for (size_t v = 0; v < tgtR.size(); v++) {
 			curR[v] += (float)a * (tgtR[v] - curR[v]);
+			if (fabsf(tgtR[v] - curR[v]) < 0.0005f * tgtR[v])
+				curR[v] = tgtR[v]; // there: a still room stops publishing meshes
 			for (int i = 0; i < 3; i++)
 				verts[v * 3 + i] = curR[v] * dirs[v * 3 + i];
 		}
@@ -1662,19 +1657,15 @@ private:
 	bool DenseCompute(const std::vector<SrcImage> &img)
 	{
 		bool ok = true;
-		// the two rigs take turns (half the CPU time per update; the fusion carries the other rig's cells over)
-		const bool both = !atoi(Env("QUEST1_CAMERA_DEPTH_ALTERNATE", "1")) || !denseBottomOk || !denseTopOk;
-		denseTurn = !denseTurn;
-		const bool doBottom = denseBottomOk && (both || denseTurn), doTop = denseTopOk && (both || !denseTurn);
-		size_t ri = 0;
+		// the top pair sees the walls and the ceiling, seldom a hand alone: every other time is as good (dense_eval live)
+		denseTop2 = !denseTop2;
+		const bool doTop = denseTopOk && (denseTop2 || !denseBottomOk);
 		if (denseBottomOk)
-			dense.SetRigFresh(ri++, doBottom);
-		if (denseTopOk)
-			dense.SetRigFresh(ri++, doTop);
-		if (doBottom)
 			ok = img[0].data && img[1].data && img[0].stride == img[1].stride && denseBottom.Compute(img[0].data, img[1].data, img[0].stride);
 		if (ok && doTop)
 			ok = img[2].data && img[3].data && img[2].stride == img[3].stride && denseTop.Compute(img[2].data, img[3].data, img[2].stride);
+		if (denseBottomOk && denseTopOk)
+			dense.SetRigFresh(1, doTop);
 		return ok;
 	}
 
@@ -1760,9 +1751,16 @@ private:
 					continue;
 				}
 				if (denseOn) {
-					// geometry at QUEST1_CAMERA_DEPTH_HZ (default 15): the grid is fused over time on the head pose, a mesh
-					// every other frame set is enough and halves the CPU time
-					if (++frameSets % std::max(1, (int)lround(30.0 / std::max(1.0, atof(Env("QUEST1_CAMERA_DEPTH_HZ", "10"))))) != 0) {
+					// geometry at QUEST1_CAMERA_DEPTH_HZ (default 15, every other frame set; 30 was hardly better on a moving
+					// hand, dense_eval live, for twice the CPU time), and 5 times a second while the pictures do not change
+					const int every = std::max(1, (int)lround(30.0 / std::max(1.0, atof(Env("QUEST1_CAMERA_DEPTH_HZ", "15")))));
+					bool due = ++frameSets >= every;
+					if (due && frameSets < 6 && lastDepthNs) {
+						const bool a = changeBottom.Update(img[0].data, img[0].w, img[0].h, img[0].stride);
+						const bool b = img.size() == 4 && img[2].data && changeTop.Update(img[2].data, img[2].w, img[2].h, img[2].stride);
+						due = a || b;
+					}
+					if (!due) {
 						ring->Done();
 						// between two grids: the vertices ease on towards the newest one (EaseStep), one mesh per frame set
 						if (lastDepthNs && MonoNs() - lastDepthNs < 1000000000LL && curR != tgtR) {
@@ -1771,6 +1769,7 @@ private:
 						}
 						continue;
 					}
+					frameSets = 0;
 					int64_t t0 = MonoNs();
 					const double cpu0 = ThreadCpuMs();
 					bool ok = img.size() == 4 && DenseCompute(img);
@@ -1790,7 +1789,7 @@ private:
 						dense.SetFloor(nullptr);
 					}
 					const int64_t tUpd0 = MonoNs();
-					dense.Update();
+					dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
 					const int64_t tUpd1 = MonoNs();
 					UpdateDepth(dense, true);
 					// the head's turn rate since the previous grid (EaseStep: a fast turn takes the new depth at once)
@@ -1863,8 +1862,9 @@ private:
 	StereoDense dense;
 	StereoDense::Params denseParams;
 	bool denseBottomOk = false, denseTopOk = false, denseOn = false;
-	int frameSets = 0;
-	bool denseTurn = false;
+	bool denseTop2 = false; //!< the top pair's turn (DenseCompute)
+	int frameSets = 0; //!< since the last depth
+	SceneChange changeBottom, changeTop;
 	std::vector<float> gridPrevDepth;
 	std::vector<uint8_t> gridPrevSrc;
 	double msCompute = 0, msUpdate = 0, msMesh = 0, cpuMs = 0;
@@ -1879,7 +1879,7 @@ private:
 	std::vector<float> grid;       //!< the latest depth grid (UpdateDepth)
 	std::vector<float> tgtR, curR; //!< per vertex: the radius from the latest grid, the published one (EaseStep)
 	std::vector<float> warpR;      //!< WarpEase's scratch
-	int rings = 0, segs = 0;       //!< the sphere mesh (BuildMesh)
+	RoomviewMeshLayout layout; //!< the sphere mesh (BuildMesh)
 	int64_t easeNs = 0;            //!< the last EaseStep
 	double easeDegPerS = 0;        //!< the head's turn rate between the last two grids
 	q1cam_depth_grid *gridShm = nullptr;

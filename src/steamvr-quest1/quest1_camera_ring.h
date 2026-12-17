@@ -114,24 +114,31 @@ struct q1cam_depth_grid
 	float depth_m[Q1CAM_DEPTH_MAX_CELLS];
 };
 
-/* The depth the mesh takes at grid coordinates (gx, gy) (cell centres at integers, clamped to the grid): bilinear,
- * except across a depth edge inside the 2x2 cells, where it slides to the nearer side (blending the near and the far
- * side puts the point in mid-air and stretches the triangles over the edge: Meta's mesh.favor_foreground), smoothly,
- * because a hard switch at one ratio makes a vertex hop as a cell's depth wavers around it. Used by the mesh
- * (camera.cpp) and by the provider, so both place a point at the same depth. */
+/* The depth the mesh takes at grid coordinates (gx, gy) (cell centres at integers, clamped to the grid): bilinear in
+ * inverse depth (what a flat surface is linear in), except across a depth edge inside the 2x2 cells, where it goes to
+ * one side or the other: blending the near and the far side puts the point in mid-air and stretches the triangles over
+ * the edge. The near side wins from 30 % of the weight, since the eye sees a bent hand before a bent wall (Meta's
+ * mesh.favor_foreground). Both transitions are ramps, as a hard switch makes a vertex hop when a cell's depth wavers.
+ * Until 2026-12-17 the near side won at any weight: a cell-wide rim of the room moved with every near object
+ * (docs/passthrough.md, "Semi-global matching"). Used by the mesh (camera.cpp) and by the provider, so both place a point
+ * at the same depth. */
 static inline float q1cam_depth_at(const float *depth, int cols, int rows, float gx, float gy)
 {
 	gx = gx < 0 ? 0 : gx > cols - 1 ? (float)(cols - 1) : gx;
 	gy = gy < 0 ? 0 : gy > rows - 1 ? (float)(rows - 1) : gy;
 	int x0 = (int)gx, y0 = (int)gy, x1 = x0 + 1 < cols ? x0 + 1 : x0, y1 = y0 + 1 < rows ? y0 + 1 : y0;
 	float fx = gx - x0, fy = gy - y0;
-	float d00 = depth[y0 * cols + x0], d01 = depth[y0 * cols + x1], d10 = depth[y1 * cols + x0], d11 = depth[y1 * cols + x1];
-	float a = d00 * (1 - fx) + d01 * fx, b = d10 * (1 - fx) + d11 * fx, dd = a * (1 - fy) + b * fy;
-	float lo = d00 < d01 ? d00 : d01, hi = d00 > d01 ? d00 : d01;
-	lo = d10 < lo ? d10 : lo, lo = d11 < lo ? d11 : lo, hi = d10 > hi ? d10 : hi, hi = d11 > hi ? d11 : hi;
-	float t = (hi / lo - 1.15f) / 0.2f;
-	t = t < 0 ? 0 : t > 1 ? 1 : t;
-	return dd + (lo - dd) * t;
+	float a = 1 / depth[y0 * cols + x0], b = 1 / depth[y0 * cols + x1], c = 1 / depth[y1 * cols + x0], d = 1 / depth[y1 * cols + x1];
+	float v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+	float far_ = a < b ? a : b, near_ = a > b ? a : b;
+	far_ = c < far_ ? c : far_, far_ = d < far_ ? d : far_, near_ = c > near_ ? c : near_, near_ = d > near_ ? d : near_;
+	float edge = (near_ / far_ - 1.15f) / 0.2f; /* how much of a depth step the four cells hold */
+	if (edge > 0) {
+		float side = ((v - far_) / (near_ - far_) - 0.15f) / 0.3f; /* 0 far .. 1 near, half way at 30 % */
+		side = side < 0 ? 0 : side > 1 ? 1 : side;
+		v += (far_ + (near_ - far_) * side - v) * (edge > 1 ? 1 : edge);
+	}
+	return 1 / v;
 }
 
 static inline uint64_t q1cam_ring_file_size(uint32_t slot_bytes)
