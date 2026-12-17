@@ -37,6 +37,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "wrap_list.h"
+
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) fprintf(stderr, "quest1_overlayview: " __VA_ARGS__)
 
@@ -446,57 +448,56 @@ static int fnt_release(void *view)
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
+static void *make_proxy(const void *real, void *arg)
+{
+	(void)arg;
+	struct proxy *p = calloc(1, sizeof(*p));
+	if (p) {
+		p->vtbl = proxy_vtbl;
+		p->real = (void *)real;
+		LOG("IVROverlayView_003 wrapped (OpenGL views: the headset's VR view)\n");
+	}
+	return p;
+}
+
+static void *make_table(const void *real_table, void *arg)
+{
+	(void)arg;
+	void *const *real = real_table;
+	void **t = calloc(4, sizeof(void *));
+	if (t) {
+		memcpy(t, real, 4 * sizeof(void *));
+		// the newest table's: the older ones belonged to a vrclient that SteamVR's restart has unloaded
+		fnt_real_acquire = (fnt_acquire_fn *)real[0];
+		fnt_real_release = (fnt_release_fn *)real[1];
+		t[0] = (void *)fnt_acquire;
+		t[1] = (void *)fnt_release;
+		LOG("FnTable:IVROverlayView_003 wrapped (OpenGL views: the headset's VR view)\n");
+	}
+	return t;
+}
+
+// One wrapper per interface vrclient hands out, a new one after each SteamVR restart, with no limit (wrap_list.h:
+// with 8 at most, the 9th went out unwrapped and Steam crashed in its next spectator session). A wrapper asked through
+// here again (Steam's stream client's libopenvr_api.so, src/v4l2shim/quest1_streamovr.c, sits between the caller and
+// vrclient) is handed back as it is: wrapped twice, it would call itself.
 static void *wrap(const char *version, void *iface)
 {
-	static struct proxy *proxies[8];
-	static void *tables[8][4];
-	static int nproxies, ntables;
+	static struct wrap_entry *proxies, *tables;
 	void *out = iface;
 	if (!iface || !version)
 		return iface;
+	struct wrap_entry **list = !strcmp(version, "IVROverlayView_003")           ? &proxies
+	                           : !strcmp(version, "FnTable:IVROverlayView_003") ? &tables
+	                                                                            : NULL;
+	if (!list)
+		return iface;
 	pthread_mutex_lock(&lock);
-	// already ours: a library between the caller and vrclient (Steam's stream client's libopenvr_api.so,
-	// src/v4l2shim/quest1_streamovr.c) asks through here too; a table wrapped twice would call itself
-	for (int i = 0; i < nproxies; i++)
-		if (iface == proxies[i])
-			goto out;
-	for (int i = 0; i < ntables; i++)
-		if (iface == tables[i])
-			goto out;
-	if (!strcmp(version, "IVROverlayView_003")) {
-		int i;
-		for (i = 0; i < nproxies && proxies[i]->real != iface; i++)
-			;
-		if (i == nproxies && nproxies < 8) {
-			struct proxy *p = calloc(1, sizeof(*p));
-			if (p) {
-				p->vtbl = proxy_vtbl;
-				p->real = iface;
-				proxies[nproxies++] = p;
-				LOG("IVROverlayView_003 wrapped (OpenGL views: the headset's VR view)\n");
-			}
-		}
-		if (i < nproxies)
-			out = proxies[i];
-	} else if (!strcmp(version, "FnTable:IVROverlayView_003")) {
-		void **real = iface;
-		int i;
-		for (i = 0; i < ntables && tables[i][1] != real[1]; i++)
-			;
-		if (i == ntables && ntables < 8) {
-			memcpy(tables[ntables], real, sizeof(tables[0]));
-			fnt_real_acquire = (fnt_acquire_fn *)real[0];
-			fnt_real_release = (fnt_release_fn *)real[1];
-			tables[ntables][0] = (void *)fnt_acquire;
-			tables[ntables][1] = (void *)fnt_release;
-			ntables++;
-			LOG("FnTable:IVROverlayView_003 wrapped (OpenGL views: the headset's VR view)\n");
-		}
-		if (i < ntables)
-			out = tables[i];
-	}
-out:
+	out = wrap_list_get(list, iface, list == &proxies ? make_proxy : make_table, NULL, malloc);
 	pthread_mutex_unlock(&lock);
+	if (!out)
+		// vrclient's own OpenGL view would crash Steam: no view at all is the safe answer
+		LOG("%s not wrapped (out of memory): refused\n", version);
 	return out;
 }
 
@@ -517,7 +518,7 @@ static get_generic_fn *const get_generic[4] = {get_generic0, get_generic1, get_g
 
 static void *get_generic_for(void *f)
 {
-	void *out = f; // more than 4 libraries: the 5th unwrapped
+	void *out = f; // more than 4 libraries: the 5th unwrapped (2026-12-16's dump: one used after many SteamVR restarts)
 	pthread_mutex_lock(&lock);
 	for (int i = 0; i < 4; i++)
 		if (!real_get_generic[i] || real_get_generic[i] == (get_generic_fn *)f) {
@@ -526,6 +527,8 @@ static void *get_generic_for(void *f)
 			break;
 		}
 	pthread_mutex_unlock(&lock);
+	if (out == f)
+		LOG("a 5th VR_GetGenericInterface: not wrapped, its OpenGL views would crash Steam\n");
 	return out;
 }
 

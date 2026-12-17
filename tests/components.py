@@ -67,7 +67,8 @@ COMPONENTS = {
     "q1desktop": dict(owns=["src/q1desktop/"], build="sdk", tests=[], headset="the desktop in VR"),
     "q1screencast": dict(owns=["src/q1screencast/"], build="holo", tests=[], headset="screen capture"),
     "ksysgpu": dict(owns=["src/ksysgpu/"], build="holo", tests=[], headset="KDE's system monitor"),
-    "rpspectator": dict(owns=["src/rpspectator/"], build="holo", tests=[], headset="the spectator window"),
+    "rpspectator": dict(owns=["src/rpspectator/"], build="holo", tests=["src/rpspectator/test_wrap_list.c"],
+                        headset="the spectator window"),
     "vdectest": dict(owns=["src/vdectest/"], build="holo", tests=[], headset="it is itself a device test"),
     # small host-buildable tools and preloads
     "bionictls": dict(owns=["src/bionictls/"], build="host", lang=C,

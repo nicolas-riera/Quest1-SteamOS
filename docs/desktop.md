@@ -342,6 +342,14 @@ docs/streaming.md "The capture"):
   CPU, perf), for a picture the shim replaces. That wrapper now hands Steam's GL functions to rpspectator, whose draws,
   blits and dispatches do nothing from `CVRStreamThread` while the spectator view is served: Steam at 41 %. User: "the
   perf is better".
+- 2026-12-17: Steam crashed again in the same place (SIGSEGV at 0, `CVRStreamThread`, dump of 2026-12-16 20:53, after
+  many SteamVR restarts for the spectator work). The return address was in vrclient's GL import (the null slot is
+  `glCreateMemoryObjectsEXT`, filled only when `GL_EXT_memory_object` is listed), called from slot 0 of a 4-method
+  vtable (`IVROverlayView::AcquireOverlayView`), with no frame of the proxy on the stack. In the dump, the proxy's
+  counter was at 8, its limit: Steam asks for `IVROverlayView_003` again after each SteamVR restart and gets a new
+  object, and the 9th went out unwrapped. Proxies and C tables are now in lists with no limit
+  (`src/rpspectator/wrap_list.h`, `test_wrap_list.c`: 100 interfaces, each wrapped). Issue #37; to check: spectator
+  sessions across more than 8 SteamVR restarts.
 
 
 ## Chromium: the GPU and hardware video
