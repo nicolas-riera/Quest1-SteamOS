@@ -33,8 +33,8 @@ public:
 		float contrast = 0.05f; //!< and only near where the picture changes too, by this much over two vertices (root of the gray level,
 		                        //!< 0..1): on a bare wall a stretched picture does not show, and the holes of a wrong cut do
 		int reach = 5;      //!< vertices that the far surface goes on for, under the near one: at 45 cm, a hand hides 4 of them from a camera
-		int over = 5;       //!< and the near one over the far one: as far as the depth may be off. (As far as the other: beside a hand
-		                    //!< the edge of the desk under it was lost over 13 degrees, its vertices on the far side of one edge and the near side of the other)
+		int over = 5;       //!< and the near one over the far one: a hand's fingers, which the depth does not know. (2 vertices while only the
+		                    //!< depth told the two apart: with more, the edge of a desk was lost beside a hand)
 		float mixed = 0.05f; //!< a vertex this much farther (relative) than the near surface beside it is on its way to the far one
 	};
 

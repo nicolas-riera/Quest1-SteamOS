@@ -31,7 +31,10 @@ void main()
 			sum += vec4(m.rgb, 1.0) * w;
 		}
 	const vec3 fit = sum.rgb / max(sum.a, 1e-3);
-	const float seen = fit.x - min(fit.y, fit.z);
+	// only where one of the two really fits and the other does not. (On real cameras, the lesser of two misfits alone put pieces of a
+	// lamp and of the wall in front of a screen, 2026-12-17: what the pictures show there had another distance than both)
+	const float near = min(fit.y, fit.z);
+	const float seen = max(0.0, fit.x - near - 0.1) * clamp(1.5 - 5.0 * near, 0.0, 1.0) - max(0.0, near - fit.x - 0.1) * clamp(1.5 - 5.0 * fit.x, 0.0, 1.0);
 
 	const vec2 cell = tex.xy * vec2(640.0, 480.0) / 8.0;
 	const ivec2 base = ivec2(floor(cell)), last = textureSize(verts, 0).xy - 1;

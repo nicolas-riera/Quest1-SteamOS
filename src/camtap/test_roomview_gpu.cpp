@@ -27,12 +27,15 @@ static bool Ray(int c, double px, double py, double d[3])
 
 //! The room: a ball of 2 m around the head, and (near) a plate 45 cm in front of it, 24 x 24 cm, brighter. The distance along
 //! a ray, and its brightness there (0..1).
+static bool finger = false; //!< and above the plate a finger, 1.6 cm wide
 static double Cast(const double o[3], const double d[3], bool plate, double &light)
 {
 	if (plate && d[2] < 0) {
 		const double s = (-0.45 - o[2]) / d[2], x = o[0] + s * d[0], y = o[1] + s * d[1];
 		if (s > 0 && fabs(x) < 0.12 && fabs(y) < 0.12)
 			return light = 0.85 + 0.1 * sin(x * 80) * sin(y * 80), s;
+		if (finger && s > 0 && fabs(x) < 0.008 && y >= 0.12 && y < 0.18)
+			return light = 0.85, s;
 	}
 	const double b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2], c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 4, s = -b + sqrt(b * b - c);
 	const double x = o[0] + s * d[0], y = o[1] + s * d[1], z = o[2] + s * d[2];
@@ -140,6 +143,41 @@ int main(int argc, char **argv)
 			}
 		printf("the plate's outline, eye %d: %.1f %% of the pixels within 2.5 degrees of it on the wrong side\n", e, 100.0 * wrong / n);
 		if (100.0 * wrong / n > 4)
+			bad++, printf("FAILED\n");
+	}
+	// A finger that the depth does not know, narrower than its steps: the cameras' pictures do. It was drawn on the wall, 5 degrees
+	// beside where it is, by each camera at another place (user, worn, 2026-12-17).
+	for (int c = 0; c < 4; c++) {
+		const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+		double d[3], light;
+		for (int i = 0; i < RoomviewGpu::kVerts; i++)
+			if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
+				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, true, light));
+		finger = true;
+		for (int i = 0; i < 640 * 480; i++)
+			if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
+				Cast(o, d, true, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
+		finger = false;
+	}
+	if (!gpu.Draw(im, in, eye, target))
+		bad++, printf("FAILED: %s\n", gpu.Why());
+	for (int e = 0; e < 2; e++) {
+		const double o[3] = {eye[e].pos[0], 0, 0};
+		int on = 0, there = 0, off = 0, again = 0;
+		for (int y = 0; y < 480; y++)
+			for (int x = 0; x < 640; x++) {
+				const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+				if (th > 1)
+					continue;
+				const double d[3] = {u * s, v * s, -cos(th)}, px = fabs(-0.45 * d[0] / d[2] + o[0]), py = -0.45 * d[1] / d[2];
+				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+				if (px < 0.005 && py > 0.125 && py < 0.175)
+					on++, there += got > 0.65;
+				else if (px > 0.012 && px < 0.1 && py > 0.125 && py < 0.23)
+					off++, again += got > 0.65;
+			}
+		printf("a finger, eye %d: %.1f %% of it there, %.2f %% of what is around it looks like one\n", e, 100.0 * there / on, 100.0 * again / off);
+		if (there < 0.9 * on || again > 0.01 * off)
 			bad++, printf("FAILED\n");
 	}
 	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each as

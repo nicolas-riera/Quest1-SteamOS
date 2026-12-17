@@ -41,6 +41,7 @@ public:
 		double nearM = 0.12;              //!< closest depth (sets the disparity range), metres along the rectified axis: a forearm held out from below
 		                                  //!< is 15 cm from there, and with 25 here its lower half had no distance (2026-12-17)
 		double nearestM = 0.13, farthestM = 12; //!< measured nearer or farther than this: not believed
+		double aloneM = 0.22;             //!< nor is a piece nearer than this as a whole: a forearm goes on to a wrist, a wrong match does not
 		int maxDisparities = 48;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
 		int speckleMin = 12;              //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
 		float fitSmall = 10, fitLarge = 14.6f; //!< and those whose mean misfit (SgmMatcher::Run, own) is over this: a tiny piece, one of 200 pixels up
@@ -120,7 +121,7 @@ private:
 	std::vector<float> cov_, var_;
 	struct Run
 	{
-		int y, from, to, parent, size, own;
+		int y, from, to, parent, size, own, least; //!< least: the lowest disparity
 		float cov, var;
 	};
 	std::vector<Run> runs_;

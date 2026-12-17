@@ -59,6 +59,17 @@ int main()
 			meet = meet && (v[i].inv == v[i].hi || v[i].inv == v[i].lo);
 	CHECK("no gap where the cut ends", meet);
 
+	Scene(true, 200);
+	for (int i = 0; i < N; i++)
+		if (i % C == 29 || i % C == 51) // on the way from one to the other
+			inv[i] = (uint16_t)(Q1CAM_VIEW_SCALE * 1.6f);
+	l.Build(inv.data(), img.data());
+	bool clean = true;
+	for (int y = 10; y < R - 10; y++)
+		for (int x : {28, 29, 30})
+			clean = clean && fabsf(Inv(v[y * C + x].hi) - 2) < 0.05f && fabsf(Inv(v[y * C + x].lo) - 0.5f) < 0.05f;
+	CHECK("right at the edge, the distances beside it", clean);
+
 	Scene(true, 60);
 	l.Build(inv.data(), img.data());
 	CHECK("no cut where the picture has no edge", l.Split().empty());

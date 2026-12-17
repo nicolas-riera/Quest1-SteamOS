@@ -244,7 +244,7 @@ void StereoDenseRig::Alike()
 // row in runs of pixels, joined to the runs above them (union-find): a pixel is looked at twice, not five times.
 void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 {
-	const int W = W_, H = H_;
+	const int W = W_, H = H_, alone = (int)(params_.focal * B_ * 16 / params_.aloneM);
 	runs_.clear();
 	auto root = [&](int i) {
 		while (runs_[i].parent != i)
@@ -264,13 +264,13 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 			while (x < W && d[x] && abs((int)d[x] - (int)d[x - 1]) <= 16)
 				x++;
 			const int me = (int)runs_.size();
-			int own = 0;
+			int own = 0, low = 65535;
 			float cov = 0, var = 0;
 			for (int i = from; i < x; i++) {
 				const size_t at = (size_t)y * W + i;
-				own += own_[at], cov += cov_[at], var += var_[at];
+				own += own_[at], cov += cov_[at], var += var_[at], low = std::min(low, (int)d[i]);
 			}
-			runs_.push_back({y, from, x, me, x - from, own, cov, var});
+			runs_.push_back({y, from, x, me, x - from, own, low, cov, var});
 			while (above < aboveEnd && runs_[above].to <= from)
 				above++;
 			for (size_t k = above; k < aboveEnd && runs_[k].from < x; k++) {
@@ -279,7 +279,7 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 					if (abs((int)d[i] - (int)u[i]) <= 16) {
 						const int p = root((int)k), q = root(me);
 						if (p != q)
-							runs_[q].parent = p, runs_[p].size += runs_[q].size, runs_[p].own += runs_[q].own, runs_[p].cov += runs_[q].cov, runs_[p].var += runs_[q].var;
+							runs_[q].parent = p, runs_[p].size += runs_[q].size, runs_[p].own += runs_[q].own, runs_[p].least = std::min(runs_[p].least, runs_[q].least), runs_[p].cov += runs_[q].cov, runs_[p].var += runs_[q].var;
 						break;
 					}
 			}
@@ -288,7 +288,7 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 	}
 	for (int i = 0; i < (int)runs_.size(); i++)
 		if (const Run &all = runs_[root(i)]; all.size < least || all.own > (params_.fitSmall + (params_.fitLarge - params_.fitSmall) * std::min(1.0f, all.size / 200.0f)) * all.size ||
-		    all.cov < params_.alike * all.var) {
+		    all.cov < params_.alike * all.var || all.least > alone) {
 			const size_t at = (size_t)runs_[i].y * W;
 			std::fill(&disp[at + runs_[i].from], &disp[at + runs_[i].to], 0);
 		}

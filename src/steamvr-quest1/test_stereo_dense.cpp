@@ -4,6 +4,7 @@
 #include "stereo_dense.cpp"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 static int failed;
 #define CHECK(what, cond) \
@@ -111,21 +112,56 @@ int main()
 		CHECK("two pictures of different things give no depth", st.matched < st.pixels / 50);
 	}
 	{ // past the ends of the range: whatever looks a bit alike was taken there, 20 cm in front of a wall or at 90 m (2026-12-17)
-		auto plane = [&](double z) {
+		auto plane = [&](double top, double bottom) { // as far as that at the picture's top and bottom
 			std::vector<uint8_t> img[2];
 			for (int k = 0; k < 2; k++) {
 				img[k].resize(640 * 480);
-				for (int i = 0; i < 640 * 480; i++)
+				for (int i = 0; i < 640 * 480; i++) {
+					const double z = top + (bottom - top) * (i / 640) / 479;
 					img[k][i] = (uint8_t)(60 + 150 * Texture(((k ? 0.055 : -0.055) * kF / z + i % 640) * 0.1 + 500, i / 640 * 0.1));
+				}
 			}
 			room.rig.Compute(img[0].data(), img[1].data(), 640);
-			printf("  a wall at %.2f m: %d of %d pixels\n", z, room.rig.LastStats().matched, room.rig.LastStats().pixels);
+			printf("  a wall at %.2f to %.2f m: %d of %d pixels\n", top, bottom, room.rig.LastStats().matched, room.rig.LastStats().pixels);
 			return (double)room.rig.LastStats().matched / room.rig.LastStats().pixels;
 		};
-		CHECK("a wall at 30 cm is measured", plane(0.3) > 0.5);
-		CHECK("one at 19 cm too: a forearm is that near", plane(0.19) > 0.5);
-		CHECK("one at 12 cm, where the range ends, is not believed", plane(0.12) < 0.02);
-		CHECK("nor one at 40 m", plane(40) < 0.02);
+		CHECK("a wall at 30 cm is measured", plane(0.3, 0.3) > 0.5);
+		CHECK("one at 19 cm by itself is not believed", plane(0.19, 0.19) < 0.02);
+		CHECK("nor one at 40 m", plane(40, 40) < 0.02);
+		CHECK("what comes from 40 cm to 15, as a forearm does, is measured", plane(0.4, 0.15) > 0.5);
+		int low = 0;
+		for (int x = 0; x < room.rig.Width(); x++) // a row where it is 20 cm away
+			low += room.rig.Disparity()[(int)(room.rig.Height() * 0.72) * room.rig.Width() + x] > 0;
+		printf("  its row at 20 cm: %d of %d pixels\n", low, room.rig.Width());
+		CHECK("down to there", low > room.rig.Width() / 4);
+	}
+	{ // a hand that does not match, in front of a wall that does on both its sides: not the wall's distance (2026-12-17); a bare part of
+	  // the wall itself is
+		auto hints = [&](int light) {
+			std::vector<uint8_t> img[2];
+			for (int k = 0; k < 2; k++) {
+				img[k].resize(640 * 480);
+				srand(7 + k);
+				for (int i = 0; i < 640 * 480; i++) {
+					const int x = i % 640;
+					img[k][i] = (uint8_t)(60 + 60 * Texture(((k ? 0.055 : -0.055) * kF / 2 + x) * 0.1 + 500, i / 640 * 0.1));
+					if (x > 300 && x < 350) // in each picture its own
+						img[k][i] = (uint8_t)(light + rand() % 9);
+				}
+			}
+			room.rig.Compute(img[0].data(), img[1].data(), 640);
+			const int W = room.rig.Width(), H = room.rig.Height();
+			int n = 0, all = 0;
+			for (int y = H / 4; y < H * 3 / 4; y++)
+				for (int x = 0; x < W; x++)
+					if (abs(room.rig.RectifiedLeft()[y * W + x] - light - 4) < 8 && abs(x - W / 2) < 8)
+						all++, n += room.rig.HintLeft()[y * W + x] > 0 || room.rig.Disparity()[y * W + x] > 0;
+			printf("  something of gray %d between two pieces of wall: %d of %d pixels have the wall's distance\n", light, n, all);
+			return all ? (double)n / all : -1;
+		};
+		CHECK("what looks like the wall gets its distance", hints(90) > 0.6);
+		const double hand = hints(200);
+		CHECK("a hand does not", hand >= 0 && hand < 0.2);
 	}
 	{ // a bare wall: nothing but each sensor's own noise, which is the same from one picture to the next for a part
 		int most = 0;
