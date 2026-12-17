@@ -1,0 +1,102 @@
+// The depth grid (stereo_dense.h) on a small rendered scene: two plain cameras 11 cm apart, a textured wall at 3 m, a card
+// at 50 cm in front of it. What the user saw wrong (2026-12-17): a moving hand's depth came late, and the room bent
+// around it.
+#include "stereo_dense.cpp"
+
+#include <stdio.h>
+
+static int failed;
+#define CHECK(what, cond) \
+	do { \
+		bool ok = (cond); \
+		printf("%s: %s\n", ok ? "ok" : "FAILED", what); \
+		failed += !ok; \
+	} while (0)
+
+static const double kF = 200, kCard = 0.5, kWall = 3, kHalf = 0.06; // pixels, metres
+static uint32_t Hash(int x, int y) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
+static double Texture(double x, double y) // value noise
+{
+	const int ix = (int)floor(x), iy = (int)floor(y);
+	const double fx = x - ix, fy = y - iy;
+	auto v = [&](int a, int b) { return (Hash(ix + a, iy + b) & 255) / 255.0; };
+	return (v(0, 0) * (1 - fx) + v(1, 0) * fx) * (1 - fy) + (v(0, 1) * (1 - fx) + v(1, 1) * fx) * fy;
+}
+
+// the card's centre is at cardX (off the picture: no card); a camera at (camX, 0, 0) looking along -z
+static void Render(double camX, double cardX, std::vector<uint8_t> &img)
+{
+	img.assign(640 * 480, 0);
+	for (int y = 0; y < 480; y++)
+		for (int x = 0; x < 640; x++) {
+			const double u = (x - 319.5) / kF, v = -(y - 239.5) / kF;
+			double X = camX + u * kCard, Y = v * kCard, g;
+			if (fabs(X - cardX) < kHalf && fabs(Y) < kHalf)
+				g = 120 + 120 * Texture(X * 120, Y * 120 + 500);
+			else
+				X = camX + u * kWall, Y = v * kWall, g = 40 + 90 * Texture(X * 22, Y * 22);
+			img[y * 640 + x] = (uint8_t)g;
+		}
+}
+
+struct Room
+{
+	StereoDenseRig rig;
+	StereoDense grid;
+	Room()
+	{
+		auto cam = [](double cx) {
+			return [cx](const double p[3], double &px, double &py) {
+				if (p[2] > -0.01)
+					return false;
+				px = 319.5 + kF * (p[0] - cx) / -p[2], py = 239.5 - kF * p[1] / -p[2];
+				return px >= 0 && py >= 0 && px < 640 && py < 480;
+			};
+		};
+		const double l[3] = {-0.055, 0, 0}, r[3] = {0.055, 0, 0}, view[3] = {0, 0, -1};
+		CHECK("the rig is usable", rig.Configure(StereoDenseRig::Params(), cam(l[0]), cam(r[0]), l, r, view, 640, 480));
+		grid.Configure(StereoDense::Params());
+		grid.AddRig(&rig);
+	}
+	void Frame(double cardX)
+	{
+		static const double pose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+		std::vector<uint8_t> a, b;
+		Render(-0.055, cardX, a), Render(0.055, cardX, b);
+		rig.Compute(a.data(), b.data(), 640);
+		grid.SetPose(pose);
+		grid.Update(1 / 15.0);
+	}
+	// share of the cells in an azimuth range (degrees, elevation within +-4) whose depth is within 12 % of the truth
+	double Right(double azFrom, double azTo, double plane)
+	{
+		int n = 0, ok = 0;
+		for (int i = 0; i < grid.Cols() * grid.Rows(); i++) {
+			const double *d = grid.Direction(i), az = atan2(d[0], -d[2]) * 180 / M_PI, el = asin(d[1]) * 180 / M_PI;
+			if (az < azFrom || az > azTo || fabs(el) > 4)
+				continue;
+			const double truth = plane / -d[2];
+			n++, ok += fabs(grid.Depth(i) - truth) < 0.12 * truth;
+		}
+		printf("  azimuth %.0f to %.0f at %.1f m: %d of %d cells right\n", azFrom, azTo, plane, ok, n);
+		return n ? (double)ok / n : 0;
+	}
+};
+
+int main()
+{
+	Room room;
+	for (int i = 0; i < 6; i++)
+		room.Frame(9);
+	CHECK("the wall", room.Right(-40, 40, kWall) > 0.95);
+	room.Frame(0); // the card spans -6.8 to 6.8 degrees
+	CHECK("a hand comes in: its depth is right in the first update", room.Right(-5, 5, kCard) > 0.85);
+	CHECK("the room beside it keeps its place, what one camera cannot see included",
+	      room.Right(9, 30, kWall) > 0.9 && room.Right(-30, -9, kWall) > 0.9);
+	room.Frame(0.2); // 21.8 degrees to the right: 0.2 m in one update
+	CHECK("it moves: right at the new place at once", room.Right(17, 26, kCard) > 0.85);
+	CHECK("and the wall is back where it was", room.Right(-30, 5, kWall) > 0.9);
+	room.Frame(9), room.Frame(9);
+	CHECK("it leaves: no ghost", room.Right(-40, 40, kWall) > 0.95);
+	return failed ? 1 : 0;
+}

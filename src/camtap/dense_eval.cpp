@@ -2,6 +2,7 @@
 //
 //   synth [scene=0] [noise=2] [contrast=1]  rendered scenes through the factory calibration, exact ground truth
 //   seq                                     moving head, temporal fusion on/off
+//   live [noise contrast every alternate turn]  the driver's loop with a moving hand: misplacement in degrees
 //   real <ring file> [slot=0]               frames from a copy of the camera ring (kept in build/, never committed)
 //   bench [n=200]                           timing of the rigs on synthetic frames
 //
@@ -143,6 +144,8 @@ struct Hit
 struct Scene
 {
 	double contrast = 1;
+	bool hand = false; //!< a hand (a ball of 9 cm) at handPos with the arm behind it (RunLive)
+	V3 handPos;
 	// returns the nearest hit of the ray o + t d (d unit), t > 1e-3
 	Hit Cast(V3 o, V3 d) const
 	{
@@ -195,6 +198,11 @@ struct Scene
 		box(8, {-1.9, -1.5, -3.2}, {-1.3, 0.1, -2.5});     // cabinet
 		sphere(9, {0.65, -0.45, -1.5}, 0.3);               // ball
 		box(10, {1.2, -1.5, -2.2}, {1.7, -0.6, -1.7});     // box on the floor
+		if (hand) {
+			sphere(11, handPos, 0.09);
+			for (int i = 1; i <= 6; i++) // the arm: smaller balls back and down towards the body
+				sphere(11, handPos + V3{0.02 * i, -0.05 * i, 0.045 * i}, 0.06);
+		}
 		return h;
 	}
 	double Shade(const Hit &h) const
@@ -213,6 +221,7 @@ struct Scene
 		case 8: v = Tex(p, 18, contrast, 7) * 0.5 + 0.2; break;
 		case 9: v = Tex(p, 35, contrast, 8) * 0.7 + 0.2; break;
 		case 10: v = Tex(p, 20, contrast, 9) * 0.6 + 0.25; break;
+		case 11: v = Tex((p - handPos), 45, contrast * 0.6, 10) * 0.4 + 0.45; break; // skin: weak texture, brighter than the room
 		default: v = 0.3;
 		}
 		// a poster on the far wall: strong texture
@@ -328,15 +337,11 @@ struct Rigs
 				return false;
 			}
 		StereoDenseRig::Params bp;
-		if (getenv("DENSE_NEARCONF"))
-			bp.nearMinConf = atoi(getenv("DENSE_NEARCONF"));
-		if (getenv("DENSE_FARMAX"))
-			bp.farDispMax = atoi(getenv("DENSE_FARMAX"));
 		if (!ConfigureRig(bottom, 0, 2, bp))
 			return false;
 		if (useTop) {
 			StereoDenseRig::Params tp;
-			tp.rectW = 192, tp.focal = 100;
+			tp.rectW = 96;
 			haveTop = ConfigureRig(top, 1, 3, tp);
 		}
 		StereoDense::Params gp;
@@ -409,8 +414,8 @@ static void WriteDisp(const char *dir, const char *name, const StereoDenseRig &r
 static void DiscardPrintRig(const char *tag, const StereoDenseRig &r)
 {
 	const StereoDenseRig::Stats &s = r.LastStats();
-	printf("  %s: inside %d, matched %d (%.0f%% of inside), ms: rectify %.2f census %.2f match %.2f filter %.2f\n", tag, s.pixels, s.matched,
-	       s.pixels ? 100.0 * s.matched / s.pixels : 0.0, s.msRectify, s.msFarMatch, s.msNearMatch, s.msFilter);
+	printf("  %s: inside %d, matched %d (%.0f%% of inside), ms: rectify %.2f match %.2f filter %.2f\n", tag, s.pixels, s.matched,
+	       s.pixels ? 100.0 * s.matched / s.pixels : 0.0, s.msRectify, s.msMatch, s.msFilter);
 }
 
 static int RunSynth(int sceneId, double noise, double contrast)
@@ -586,6 +591,104 @@ static int RunSeq(double noise, double contrast)
 	return 0;
 }
 
+// What a wearer sees of a depth error: the picture of a point is drawn for an eye ~6 cm from the camera that took it, so a
+// wrong depth puts it 0.06 |1/d - 1/truth| rad away from its place.
+static double ParallaxDeg(double d, double truth) { return 0.06 * fabs(1 / d - 1 / truth) * 180 / M_PI; }
+
+// The driver's loop: camera frames at 30 Hz, a new grid every `every` of them (the rigs taking turns if `alternate`), a
+// hand that sweeps in front of the head, stops, and leaves. Scored at every camera frame with the grid shown then: the
+// misplacement of every cell, of the cells at an edge of depth, and of those the hand has just entered or left (0.5 s).
+static int RunLive(double noise, double contrast, int every, bool alternate, double turnDegPerS)
+{
+	Rigs R;
+	if (!R.Init(true))
+		return 1;
+	Scene sc;
+	sc.contrast = contrast;
+	sc.hand = true;
+	Rng rng;
+	StereoDense g;
+	StereoDense::Params gp;
+	g.Configure(gp);
+	g.AddRig(&R.bottom), g.AddRig(&R.top);
+	const int cells = g.Cols() * g.Rows(), C = g.Cols();
+	std::vector<uint8_t> img[4];
+	std::vector<double> errAll, errEdge, errNew, errHand;
+	std::vector<int> wasHand(cells, 0), changed(cells, -1000);
+	std::vector<double> gt(cells);
+	double ms = 0;
+	int updates = 0, turn = 0;
+	for (int f = 0; f < 105; f++) {
+		const double t = f / 30.0;
+		// 0-1 s in from the right at 0.9 m/s, 1-1.7 s still, then out again
+		const double x = t < 1 ? 0.85 - 0.9 * t : t < 1.7 ? -0.05 : -0.05 + 0.9 * (t - 1.7);
+		const Pose pose = YawPose(turnDegPerS * t - turnDegPerS * 1.5, {0, 0, 0});
+		sc.handPos = {x, -0.12, -0.45};
+		if (f % every == 0) {
+			for (int i = 0; i < 4; i++)
+				RenderCam(sc, R.cams[i], pose, noise, i == 2 || i == 3 ? 0.92 : 1.0, img[i], rng);
+			const double t0 = NowMs();
+			const bool b = !alternate || turn % 2 == 0, u = !alternate || turn % 2 == 1;
+			turn++;
+			if (b)
+				R.bottom.Compute(img[0].data(), img[2].data(), 640);
+			if (u)
+				R.top.Compute(img[1].data(), img[3].data(), 640);
+			g.SetRigFresh(0, b), g.SetRigFresh(1, u);
+			double m[12];
+			pose.M34(m);
+			g.SetPose(m);
+			g.Update(every / 30.0);
+			ms += NowMs() - t0, updates++;
+		}
+		std::vector<uint8_t> isHand(cells, 0);
+		for (int i = 0; i < cells; i++) {
+			const double *d = g.Direction(i);
+			const Hit h = sc.Cast(pose.t, pose.Rot({d[0], d[1], d[2]}));
+			gt[i] = h.t, isHand[i] = h.obj == 11;
+			if (isHand[i] != wasHand[i])
+				changed[i] = f;
+			wasHand[i] = isHand[i];
+		}
+		if (f < 12)
+			continue;
+		for (int i = 0; i < cells; i++) {
+			if (gt[i] < 0.25 || gt[i] > 8)
+				continue;
+			const double e = ParallaxDeg(g.Depth(i), gt[i]);
+			errAll.push_back(e);
+			if (isHand[i])
+				errHand.push_back(e);
+			if (f - changed[i] < 15 && turnDegPerS == 0)
+				errNew.push_back(e);
+			const int c = i % C, r = i / C;
+			bool edge = false;
+			for (int k = 0; k < 4 && !edge; k++) {
+				const int cc = c + (k == 0) - (k == 1), rr = r + (k == 2) - (k == 3);
+				if (cc >= 0 && cc < C && rr >= 0 && rr < g.Rows())
+					edge = fabs(1 / gt[rr * C + cc] - 1 / gt[i]) > 0.15;
+			}
+			if (edge)
+				errEdge.push_back(e);
+		}
+	}
+	auto line = [](const char *name, std::vector<double> &v) {
+		std::sort(v.begin(), v.end());
+		double s = 0;
+		size_t over = 0;
+		for (double e : v)
+			s += e, over += e > 0.5;
+		printf("  %-34s mean %.3f deg  p90 %.2f  p99 %.2f  over 0.5 deg: %.1f %%\n", name, v.empty() ? 0 : s / v.size(),
+		       v.empty() ? 0 : v[v.size() * 9 / 10], v.empty() ? 0 : v[v.size() * 99 / 100], v.empty() ? 0 : 100.0 * over / v.size());
+	};
+	printf("live: noise %.1f contrast %.2f, a grid every %d frames%s, head turning %.0f deg/s: %.2f ms a grid\n", noise, contrast, every,
+	       alternate ? " (rigs in turn)" : "", turnDegPerS, ms / updates);
+	line("all cells", errAll), line("at depth edges", errEdge), line("the hand", errHand);
+	if (!errNew.empty())
+		line("just entered/left by the hand", errNew);
+	return 0;
+}
+
 static int RunReal(const char *ringFile, int slotIdx)
 {
 	Rigs R;
@@ -695,7 +798,7 @@ static int RunBench(int n)
 	Pose pose;
 	for (int i = 0; i < 4; i++)
 		RenderCam(sc, R.cams[i], pose, 2.0, 1.0, img[i], rng);
-	double tb = 0, tt = 0, tg = 0, to = 0, st[4] = {0, 0, 0, 0};
+	double tb = 0, tt = 0, tg = 0, to = 0, st[3] = {0, 0, 0};
 	for (int i = 0; i < n + 5; i++) {
 		double a = NowMs();
 		R.bottom.Compute(img[0].data(), img[2].data(), 640);
@@ -709,12 +812,12 @@ static int RunBench(int n)
 		if (i >= 5) {
 			tb += b - a, tt += c - b, tg += d - c, to += e - d;
 			const StereoDenseRig::Stats &s = R.bottom.LastStats();
-			st[0] += s.msRectify, st[1] += s.msFarMatch, st[2] += s.msNearMatch, st[3] += s.msFilter;
+			st[0] += s.msRectify, st[1] += s.msMatch, st[2] += s.msFilter;
 		}
 	}
-	printf("bench over %d frames (this machine, not the headset): bottom rig %.2f ms (rectify %.2f far %.2f near %.2f filter %.2f), top rig %.2f ms, "
+	printf("bench over %d frames (this machine, not the headset): bottom rig %.2f ms (rectify %.2f match %.2f filter %.2f), top rig %.2f ms, "
 	       "grid update %.2f ms, old plane sweep %.2f ms\n",
-	       n, tb / n, st[0] / n, st[1] / n, st[2] / n, st[3] / n, tt / n, tg / n, to / n);
+	       n, tb / n, st[0] / n, st[1] / n, st[2] / n, tt / n, tg / n, to / n);
 	return 0;
 }
 
@@ -727,12 +830,15 @@ int main(int argc, char **argv)
 		return RunStill(argc > 2 ? atof(argv[2]) : 2.0, argc > 3 ? atof(argv[3]) : 1.0, argc > 4 ? atoi(argv[4]) : 40);
 	if (mode == "seq")
 		return RunSeq(argc > 2 ? atof(argv[2]) : 2.0, argc > 3 ? atof(argv[3]) : 1.0);
+	if (mode == "live")
+		return RunLive(argc > 2 ? atof(argv[2]) : 2.0, argc > 3 ? atof(argv[3]) : 1.0, argc > 4 ? atoi(argv[4]) : 3, argc > 5 ? atoi(argv[5]) != 0 : true,
+		               argc > 6 ? atof(argv[6]) : 0);
 	if (mode == "real" && argc > 2)
 		return RunReal(argv[2], argc > 3 ? atoi(argv[3]) : 0);
 	if (mode == "count" && argc > 3)
 		return RunCount(argv[2], atoi(argv[3]), argc > 4 ? argv[4][0] : 'b');
 	if (mode == "bench")
 		return RunBench(argc > 2 ? atoi(argv[2]) : 200);
-	fprintf(stderr, "usage: dense_eval synth [scene noise contrast] | seq | real <ring> [slot] | bench [n]\n");
+	fprintf(stderr, "usage: dense_eval synth [scene noise contrast] | seq | live [noise contrast every alternate turn] | real <ring> [slot] | bench [n]\n");
 	return 1;
 }

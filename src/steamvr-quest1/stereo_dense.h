@@ -2,17 +2,14 @@
 // output as stereo_depth.h, which it is meant to replace). See docs/passthrough.md, "Dense stereo depth".
 //
 // Per camera pair (a "rig": the bottom pair 0/2, optionally the top pair 1/3):
-//   1. 2x2 box downsample of both 640x480 frames, then rectification into a common virtual pinhole pair (320x240 by
+//   1. 2x2 box downsample of both 640x480 frames, then rectification into a common virtual pinhole pair (160x120 by
 //      default, one rotation for both so the epipolar lines are image rows), through maps built once from the factory
 //      calibration (the caller supplies the projections);
-//   2. 5x5 census transform (24 bits), Hamming cost for every disparity, 5x5 box aggregation, winner-takes-all in both
-//      directions, parabola sub-pixel, uniqueness test, left-right check, speckle removal;
+//   2. semi-global matching (stereo_sgm.h), parabola sub-pixel, uniqueness test, left-right check, speckle removal;
 //   3. every valid pixel becomes a 3D point; the points go into a grid of view directions (device frame), each cell
 //      keeps a foreground-favouring quantile of its ranges and a confidence.
 // Over time (given the head pose) the cells are fused in inverse depth, and unmeasured cells take the floor plane
 // when one is supplied, else a membrane between the measured ones.
-// The inner loops are plain contiguous loops over x so the compiler's vectoriser (NEON on the headset) gets them; no
-// intrinsics, same result on any machine.
 #pragma once
 
 #include <stdint.h>
@@ -21,7 +18,7 @@
 #include <memory>
 #include <vector>
 
-class DenseMatcher;
+class SgmMatcher;
 
 class StereoDenseRig
 {
@@ -36,18 +33,13 @@ public:
 
 	struct Params
 	{
-		int rectW = 320, rectH = 240;     //!< rectified image size (half of the 640x480 raw frames)
-		double focal = 100;               //!< rectified pinhole focal length in rectified pixels
+		int rectW = 160, rectH = 60;      //!< rectified image size
+		double focal = 50;                //!< rectified pinhole focal length in rectified pixels (along the rows)
+		int rowPixels = 2;                //!< a row averages this many pixels: rows are that much taller than columns are wide
 		double nearM = 0.25;              //!< closest depth (sets the disparity range), metres along the rectified axis
-		double farM = 10;                 //!< depths beyond are not reported
-		int minContrast = 3;              //!< gray levels of local range below which a pixel is not matched (flat, noise only)
-		float maxCost = 0.30f;            //!< fraction of the 24 census bits x 25 window that may differ at the winner
-		float uniqueness = 0.12f;         //!< (second best - best) / best must exceed this, the second one outside +-1 step
-		int lrTolerance = 1;              //!< left-right consistency, in disparity steps
-		int speckleMin = 20;              //!< connected pieces (disparity jumps < 1 px) smaller than this are dropped
-		int nearMinConf = 60;             //!< 0..255: the near (half size) matcher's results need at least this confidence
-		int farDispMax = 16;              //!< disparities below this (depths beyond focal*baseline/this) are matched at the rectified
-		                                  //!< size, the closer ones at half size (a quarter of the work, they are blurry anyway)
+		int maxDisparities = 32;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
+		int speckleMin = 5;               //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
+		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is taken as hidden behind its nearer end
 	};
 
 	//! tl/tr: camera centres in the device frame (left = the one with the smaller x); viewDir: where the rectified
@@ -72,6 +64,15 @@ public:
 	void Unproject(double x, double y, double disparity, double p_dev[3]) const;
 	//! device-frame direction of a rectified pixel (unit vector)
 	void Direction(double x, double y, double d_dev[3]) const;
+	//! per pixel, the device-frame point at rectified depth Z is Origin() + Z * ray; one set of rays per raw row a pixel averages.
+	//! Row by row: the row's x components, then its y, then its z
+	const float *Rays(int tap) const { return rays_.data() + (size_t)tap * W_ * H_ * 3; }
+	int RowPixels() const { return params_.rowPixels; }
+	const float *Origin() const { return origin_; }
+	const float *OriginRight() const { return originR_; } //!< the same rays from the right camera
+	//! disparity guesses for the gaps of the left and the right picture (FillRows), same format as Disparity()
+	const uint16_t *HintLeft() const { return hintL_.data(); }
+	const uint16_t *HintRight() const { return hintR_.data(); }
 	double Baseline() const { return B_; }
 	double Focal() const { return params_.focal; }
 
@@ -79,31 +80,39 @@ public:
 	{
 		int pixels = 0;        //!< pixels inside both rectified views
 		int matched = 0;       //!< valid disparities after all tests
-		double msRectify = 0, msFarMatch = 0, msNearMatch = 0, msFilter = 0;
+		double msRectify = 0, msMatch = 0, msFilter = 0;
 	};
 	const Stats &LastStats() const { return stats_; }
 
 private:
 	Params params_;
 	int W_ = 0, H_ = 0, D_ = 0, rawW_ = 0, rawH_ = 0;
-	double B_ = 0, cx_ = 0, cy_ = 0;
-	double ex_[3] = {1, 0, 0}, ey_[3] = {0, 1, 0}, ez_[3] = {0, 0, 1}, tl_[3] = {0, 0, 0};
+	double B_ = 0, cx_ = 0, cy_ = 0, fx_ = 0, fy_ = 0;
+	double ex_[3] = {1, 0, 0}, ey_[3] = {0, 1, 0}, ez_[3] = {0, 0, 1}, tl_[3] = {0, 0, 0}, tr_[3] = {0, 0, 0};
 	struct Map
 	{
 		std::vector<int32_t> idx; //!< top-left tap in the half-size raw image, -1 = outside
 		std::vector<uint8_t> wx, wy;
 	} mapL_, mapR_;
+	std::vector<float> rays_;
+	float origin_[3] = {0, 0, 0}, originR_[3] = {0, 0, 0};
 	std::vector<uint8_t> hl_, hr_;                      // half-size raw
 	std::vector<uint8_t> rl_, rr_;                      // rectified
-	std::vector<uint8_t> inside_, contrast_, valid_;    // both views see the pixel / enough texture / both
-	std::unique_ptr<DenseMatcher> far_, near_;
-	int farMax_ = 0;
-	std::vector<uint8_t> nl_, nr_, nvalid_, nconf_;     // half-size images for the near matcher
-	std::vector<uint16_t> ndisp_;
-	std::vector<uint16_t> disp_;
+	std::vector<int32_t> line_;
+	std::vector<uint8_t> inL_, inR_;                    // the left / right camera sees the pixel
+	int pixels_ = 0;
+	std::unique_ptr<SgmMatcher> matcher_;
+	std::vector<uint16_t> disp_, hintL_, hintR_;
 	std::vector<uint8_t> conf_;
-	std::vector<int32_t> label_, stack_, members_;
+	struct Run
+	{
+		int y, from, to, parent, size;
+	};
+	std::vector<Run> runs_;
 	Stats stats_;
+
+	void DropSpeckles();
+	void FillRows();
 };
 
 //! Direction grid fed by one or more rigs, with temporal fusion and a floor prior.
@@ -121,15 +130,19 @@ public:
 		double defaultDepthM = 4.0;           //!< where nothing is known and there is no floor
 		double fuseGate = 0.18;               //!< relative inverse-depth change still taken as the same surface
 		double fuseNoise = 0.04;              //!< relative inverse-depth noise of one measurement
-		double processNoise = 0.02;           //!< relative inverse-depth change allowed per frame (variance growth)
-		int maxAge = 4;                       //!< updates a cell is kept without a new measurement while moving (4x still)
+		double processNoise = 0.02;           //!< relative inverse-depth change allowed in 100 ms (variance growth)
+		int solidNeighbours = 3;              //!< this many of the 8 neighbours measuring the same surface: a change is taken at once
+		double confirmAge = 0.3;              //!< else a second measurement must agree within this time (seconds)
+		double maxAge = 0.4;                  //!< seconds a cell is kept without a new measurement while moving (4x still)
+		double ghostAge = 0.1;                //!< and this long when the rigs see something farther around it
 		double edgeBiasMin = 0.06, edgeBiasRamp = 0.10; //!< the low quantile counts only where it is this far (relative) below the median
 		double deadband = 2.0;                //!< innovations below this many sigmas are mostly ignored (a still scene stays still)
-		double fillBlend = 0.3;               //!< weight of a new membrane value against the carried one (unmeasured cells)
+		int fillPasses = 6;                   //!< relaxation passes per level of the membrane
+		double fillTauStill = 0.28, fillTauMoving = 0.1; //!< time constants of the filled cells, seconds
 		double smoothRel = 0.06;              //!< output smoothing: neighbours within this relative inverse depth are averaged (0 = off)
 		int smoothPasses = 2;                 //!< passes of that 3x3 average
-		double settleRel = 0.08;              //!< still head: an output change from this (relative) up goes through at once
-		double settleMin = 0.25;              //!< still head: the share of a small change (under half settleRel) taken per update
+		double settleRel = 0.08;              //!< an output change from this (relative) up goes through at once
+		double settleTau = 0.35;              //!< a small one (under half settleRel) with this time constant, seconds
 	};
 
 	void Configure(const Params &p);
@@ -143,8 +156,8 @@ public:
 	//! Floor plane in the device frame: n . p + d = 0 with n pointing up (to the head); null = no floor prior.
 	void SetFloor(const double plane_n_d[4]);
 
-	//! Builds the grid from the rigs' current disparities (call after each rig's Compute).
-	void Update();
+	//! Builds the grid from the rigs' current disparities (call after each rig's Compute). dt: seconds since the last Update.
+	void Update(double dt = 0.1);
 
 	int Cols() const { return params_.cols; }
 	int Rows() const { return params_.rows; }
@@ -163,16 +176,32 @@ private:
 	std::vector<StereoDenseRig *> rigs_;
 	std::vector<uint8_t> rigFresh_;
 	std::vector<double> dirs_;
-	std::vector<float> depth_, conf_, inv_, var_, prevInv_, prevVar_, tmp_, prevFill_, out_, prevOut_;
-	std::vector<uint8_t> src_, age_, prevAge_, has_;
-	std::vector<float> pend_;      //!< a disagreeing measurement waiting for a second one (inverse depth; 0 = none)
-	std::vector<uint8_t> pendAge_; //!< updates since it (255 = none)
-	std::vector<float> sampleR_;
-	std::vector<int32_t> sampleCell_, cellStart_, cellCount_;
+	static constexpr float kOld = 1e9f; //!< an age: never measured
+	float azMin_ = 0, azScale_ = 0, elMax_ = 0, elScale_ = 0;
+	std::vector<float> depth_, conf_, inv_, var_, age_, out_;
+	std::vector<float> prevInv_, prevVar_, prevAge_, prevFill_, prevOut_; //!< the previous update's
+	std::vector<float> predInv_, predVar_, predAge_, predFill_, predOut_; //!< the same seen from the new pose
+	std::vector<float> pend_, pendAge_, predPend_, predPendAge_;          //!< a disagreeing measurement waiting for a second one, its age
+	std::vector<float> hint_; //!< per cell, the farthest guess of the rigs for their hidden strips (inverse range, 0 = none)
+	std::vector<float> measZ_, measV_, measQ_;
+	std::vector<uint8_t> src_, has_, solid_;
+	std::vector<float> sampleR_, sorted_, pad_, sumW_, sumV_;
+	std::vector<float> rowR_, rowD_, rowX_;
+	std::vector<int32_t> rowCell_, rowAt_, sampleCell_, cellStart_, fill_;
+	float motion_ = 1; //!< 0 = the head has not moved since the previous update, 1 = it moves
+	bool predicting_ = false;
 	double pose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, prevPose_[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 	bool havePose_ = false, havePrevPose_ = false, haveFloor_ = false, haveHistory_ = false, haveOut_ = false;
 	double floor_[4] = {0, 1, 0, 0};
 	Stats stats_;
 
-	int CellOf(const double dir[3]) const;
+	int CellOf(float x, float y, float z) const;
+	void RowCells(const int32_t *at, const float *disp, int n, const float *ray, int W, const float *origin, float fb);
+	void Collect();
+	void Measure();
+	void Predict(float dt);
+	void Fuse();
+	void ApplyFloor();
+	void Fill(float dt);
+	void Output(float dt);
 };

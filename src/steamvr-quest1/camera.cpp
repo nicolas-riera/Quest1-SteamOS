@@ -1307,7 +1307,7 @@ private:
 			return ok;
 		};
 		StereoDenseRig::Params bottom, top;
-		top.rectW = 192; // the top pair's views overlap only around the middle
+		top.rectW = 96; // the top pair's views overlap only around the middle
 		denseBottomOk = rig(denseBottom, 0, 2, bottom);
 		denseTopOk = rig(denseTop, 1, 3, top);
 		if (!denseBottomOk && !denseTopOk)

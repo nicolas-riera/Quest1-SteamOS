@@ -27,6 +27,7 @@ __pycache__/
 src/ovrstub/ovrstub
 
 # Built test tools
+src/camtap/ptfill_test
 src/camtap/ptprovider
 src/camtap/ptres_test
 src/camtap/trackedcam_test
