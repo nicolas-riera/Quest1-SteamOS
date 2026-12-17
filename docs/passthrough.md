@@ -1007,6 +1007,11 @@ though, that changed the wobble little.
 The surface takes 1.75 ms a picture on a big core, and q1-ptprovider 15-16 % of a core, panels on, 71.8 fps. The same pictures as
 before the optimization on the recording.
 
+The depth's own part (driver_quest1, `camera_views.h`): the grid's distance is found exactly every other vertex each way and
+interpolated between, and a top camera into which nothing near is carried skips its membrane (it would give the grid back). On the
+recording, 18.4 ms of CPU a frame set instead of 20.4 on a big core (the same pictures for both). Live the depth thread took 12.8-15.2 ms
+an update; how many updates a second depends on how much of the picture changes (18 to 30 a second on the same desk).
+
 Measuring tools (not in the repository): the recording, a replay program built on `passthrough_sim.cpp`'s driver part and
 `roomview_gpu.h`, a camera-share map (each camera filled with its own gray), and the turned-back difference map. User, worn, after the
 wider seams and the shared surface: "much better".

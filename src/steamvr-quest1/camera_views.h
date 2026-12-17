@@ -199,9 +199,7 @@ public:
 		for (int s = 0; s < 4; s++) {
 			View &w = view_[s];
 			if (gridMoved)
-				for (int i = 0; i < kVerts; i++)
-					if (w.at[i] != -2)
-						FromGrid(grid, known, gridFromHead, w, i), w.base[i] = 1 / w.range[i];
+				Base(grid, known, gridFromHead, w);
 			w.value.assign(kVerts, 0); // 0: nothing measured there
 			if (s < 2) {
 				Measured(rig, s ? rig.DisparityRight() : rig.Disparity(), s ? rig.HintRight() : rig.HintLeft(), w);
@@ -209,10 +207,12 @@ public:
 					if (w.at[i] >= 0)
 						w.value[i] = w.disp[w.at[i]] * w.scale[i];
 				Confirm(w, moving);
-			} else {
-				Carry(view_[s - 2], w);
+				Lay(w, img[s]);
+			} else if (Carry(view_[s - 2], w)) {
+				Lay(w, img[s]);
+			} else { // nothing near carried into it: the membrane would give the grid's distance back (2026-12-17: a fifth of the work)
+				w.sum = w.base;
 			}
-			Lay(w, img[s]);
 			const float keep = moving ? 0 : params_.keep, most = params_.keepMax;
 			for (int i = 0; i < kVerts; i++) {
 				const float now = std::max(params_.farthest, std::min(7.99f, w.sum[i])), was = w.inv[i];
@@ -372,8 +372,33 @@ private:
 			row_[l.first] = row_[l.second];
 	}
 
-	// w.value: the near points of a bottom camera, where the top camera of its side sees them
-	void Carry(const View &from, View &w)
+	// w.base: the grid's distance at each vertex. Exactly every other vertex each way, between them the mean of the inverse distances
+	// around: the grid's cells are 2.2 degrees, the vertices 2.4 (this was a sixth of the work, 2026-12-17)
+	void Base(const float *grid, const uint8_t *known, const float *m, View &w)
+	{
+		for (int y = 0; y < kRows; y += 2)
+			for (int x = 0; x < kCols; x += 2)
+				if (w.at[y * kCols + x] != -2)
+					FromGrid(grid, known, m, w, y * kCols + x), w.base[y * kCols + x] = 1 / w.range[y * kCols + x];
+		for (int y = 0; y < kRows; y++)
+			for (int x = (y & 1) ? 0 : 1; x < kCols; x += (y & 1) ? 1 : 2) {
+				const int i = y * kCols + x, x0 = x & ~1, y0 = y & ~1, x1 = std::min(kCols - 1, x0 + 2), y1 = std::min(kRows - 1, y0 + 2);
+				if (w.at[i] == -2)
+					continue;
+				const int k[4] = {y0 * kCols + x0, y0 * kCols + x1, y1 * kCols + x0, y1 * kCols + x1};
+				if (w.at[k[0]] == -2 || w.at[k[1]] == -2 || w.at[k[2]] == -2 || w.at[k[3]] == -2) {
+					FromGrid(grid, known, m, w, i), w.base[i] = 1 / w.range[i];
+					continue;
+				}
+				const float fx = (x - x0) * 0.5f, fy = (y - y0) * 0.5f;
+				w.base[i] = (w.base[k[0]] * (1 - fx) + w.base[k[1]] * fx) * (1 - fy) + (w.base[k[2]] * (1 - fx) + w.base[k[3]] * fx) * fy;
+				w.range[i] = 1 / w.base[i];
+				w.known[i] = w.known[k[(fy > 0.5f ? 2 : 0) + (fx > 0.5f ? 1 : 0)]];
+			}
+	}
+
+	// w.value: the near points of a bottom camera, where the top camera of its side sees them; false: none
+	bool Carry(const View &from, View &w)
 	{
 		bool any = false;
 		splat_.assign(kVerts, 0);
@@ -398,7 +423,7 @@ private:
 			any = true;
 		}
 		if (!any)
-			return;
+			return false;
 		// and the holes between them
 		for (int y = 1; y + 1 < kRows; y++)
 			for (int x = 1; x + 1 < kCols; x++) {
@@ -409,6 +434,7 @@ private:
 					sum += v[k], n += v[k] > 0;
 				w.value[y * kCols + x] = v[0] > 0 ? v[0] : n >= 5 ? sum / n : 0;
 			}
+		return true;
 	}
 
 	// the distance along a vertex's ray to the grid's surface, from the last one on
