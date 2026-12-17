@@ -1655,7 +1655,11 @@ private:
 			memcpy(viewsPose, pose, sizeof(viewsPose)), gridNew = false;
 		if (grid.empty())
 			grid.assign((size_t)denseParams.cols * denseParams.rows, (float)denseParams.defaultDepthM);
-		views.Update(denseBottom, grid.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
+		const int ids[4] = {0, 2, 1, 3};
+		const uint8_t *byId[4] = {};
+		for (size_t i = 0; i < 4 && i < img.size(); i++)
+			byId[ids[i]] = img[i].stride == 640 ? img[i].data : nullptr;
+		views.Update(denseBottom, byId, grid.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
 		PublishViews(true, cap);
 		gridTurn++;
 		const bool gridDue = !lastDepthCapNs || gridTurn % 3 == 0;
@@ -1677,6 +1681,9 @@ private:
 		} else {
 			dense.SetFloor(nullptr);
 		}
+		std::vector<float> grays((size_t)denseParams.cols * denseParams.rows);
+		views.CellGrays(byId, grid.data(), grays.data());
+		dense.SetGrays(grays.data());
 		dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
 		UpdateDepth(dense, true);
 		PlaceVertices();

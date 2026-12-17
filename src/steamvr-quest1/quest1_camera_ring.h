@@ -118,9 +118,9 @@ static inline float q1cam_depth_at(const float *depth, int cols, int rows, float
 
 /* The passthrough's depth as each camera sees it (driver_quest1's camera_views.h), for the provider's picture of each eye
  * (src/camtap/roomview_gpu.h): for every Q1CAM_VIEW_STEP-th raw pixel of the four cameras, the inverse distance from the
- * camera in 1 / Q1CAM_VIEW_SCALE per metre, and how much to trust that camera there (65535 = wholly). From the pictures of capture_mono_ns themselves: the provider waits for it. */
+ * camera in 1 / Q1CAM_VIEW_SCALE per metre. From the pictures of capture_mono_ns themselves: the provider waits for it. */
 #define Q1CAM_VIEWS_PATH "/dev/shm/quest1-depth-views"
-#define Q1CAM_VIEWS_MAGIC 0x56433151u /* "Q1CV" */
+#define Q1CAM_VIEWS_MAGIC 0x32433151u /* "Q1C2" */
 #define Q1CAM_VIEW_STEP 8
 #define Q1CAM_VIEW_COLS (640 / Q1CAM_VIEW_STEP + 1)
 #define Q1CAM_VIEW_ROWS (480 / Q1CAM_VIEW_STEP + 1)
@@ -133,7 +133,7 @@ struct q1cam_depth_views
 	uint32_t valid;        /* 0: no depth (switched off): everything at the room view's fixed distance */
 	uint32_t _pad;
 	int64_t capture_mono_ns;
-	uint16_t vertex[Q1CAM_MAX_CAMS][Q1CAM_VIEW_COLS * Q1CAM_VIEW_ROWS][2]; /* by camera id: inverse distance, trust */
+	uint16_t vertex[Q1CAM_MAX_CAMS][Q1CAM_VIEW_COLS * Q1CAM_VIEW_ROWS]; /* by camera id: inverse distance */
 };
 
 static inline uint64_t q1cam_ring_file_size(uint32_t slot_bytes)

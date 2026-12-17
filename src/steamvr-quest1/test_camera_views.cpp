@@ -78,7 +78,10 @@ struct Setup
 		std::vector<uint8_t> a, b;
 		Render(0, cardX, a), Render(2, cardX, b);
 		rig.Compute(a.data(), b.data(), 640);
-		views.Update(rig, grid.data(), nullptr, true, false);
+		std::vector<uint8_t> c, d;
+		Render(1, cardX, c), Render(3, cardX, d);
+		const uint8_t *img[4] = {a.data(), c.data(), b.data(), d.data()};
+		views.Update(rig, img, grid.data(), nullptr, true, false);
 	}
 	// the share of a camera's vertices on the card (or well off it) that are at the right distance (12 %)
 	double Right(int cam, double cardX, bool card)
@@ -89,7 +92,7 @@ struct Setup
 			if (fabs(u) > 0.9 || fabs(v) > 0.7 || (card ? !OnCard(cam, px, py, cardX, 0.02) : OnCard(cam, px, py, cardX, -0.08)))
 				continue;
 			const double inv = 1 / ((card ? kCard : kWall) * sqrt(1 + u * u + v * v));
-			n++, ok += fabs(views.Vertices(cam)[i * 2] / Q1CAM_VIEW_SCALE - inv) < 0.12 * inv;
+			n++, ok += fabs(views.Vertices(cam)[i] / Q1CAM_VIEW_SCALE - inv) < 0.12 * inv;
 		}
 		printf("  camera %d, %s: %d of %d vertices right\n", cam, card ? "the card" : "the wall", ok, n);
 		return n ? (double)ok / n : 0;
@@ -112,16 +115,6 @@ int main()
 	CHECK("a moving one is believed as it goes", s.Right(0, 0.12, true) > 0.85);
 	for (int i = 0; i < 5; i++)
 		s.Frame(0.12);
-	double lowest = 1, step = 0;
-	const uint16_t *v = s.views.Vertices(0);
-	for (int y = 4; y < CameraViews::kRows - 4; y++)
-		for (int x = 4; x < CameraViews::kCols - 4; x++) {
-			const double t = v[(y * CameraViews::kCols + x) * 2 + 1] / 65535.0, r = v[(y * CameraViews::kCols + x + 1) * 2 + 1] / 65535.0;
-			lowest = std::min(lowest, t), step = std::max(step, fabs(t - r));
-		}
-	printf("  trust: lowest %.2f, the largest step between neighbours %.2f\n", lowest, step);
-	CHECK("a camera gives way beside the card", lowest < 0.1);
-	CHECK("over more than a triangle", step < 0.75);
 	for (int i = 0; i < 6; i++)
 		s.Frame(9);
 	CHECK("the card leaves: no ghost", s.Right(0, 9, false) > 0.97 && s.Right(1, 9, false) > 0.97);

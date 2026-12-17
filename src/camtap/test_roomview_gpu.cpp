@@ -12,6 +12,7 @@ int main() { return printf("no Vulkan headers here: skipped\n"), 0; }
 
 static const double kF = 191;
 static const float kPos[4][3] = {{-0.06f, -0.04f, -0.07f}, {-0.07f, 0.03f, -0.07f}, {0.06f, -0.04f, -0.07f}, {0.07f, 0.03f, -0.07f}};
+static const float kCentre[4][2] = {{320, 240}, {320, 240}, {320, 240}, {320, 240}};
 static const double kDown[4] = {-0.6, 0.3, -0.6, 0.3}; // pitch of each camera, radians
 
 static bool Ray(int c, double px, double py, double d[3])
@@ -42,7 +43,7 @@ static double Cast(const double o[3], const double d[3], bool plate, double &lig
 int main(int argc, char **argv)
 {
 	RoomviewGpu gpu;
-	if (!gpu.Init(Ray, kPos, (float)kF)) {
+	if (!gpu.Init(Ray, kPos, kCentre, (float)kF)) {
 		printf("no Vulkan device (%s): skipped\n", gpu.Why());
 		return 0;
 	}
@@ -65,14 +66,14 @@ int main(int argc, char **argv)
 	for (int plate = 0; plate < 2; plate++) {
 		for (int c = 0; c < 4; c++) {
 			const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
-			img[c].assign(640 * 480, 0), inv[c].assign(RoomviewGpu::kVerts * 2, 65535);
+			img[c].assign(640 * 480, 0), inv[c].assign(RoomviewGpu::kVerts, 0);
 			double d[3], light;
 			for (int i = 0; i < 640 * 480; i++)
 				if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
 					Cast(o, d, plate, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
 			for (int i = 0; i < RoomviewGpu::kVerts; i++)
 				if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
-					inv[c][i * 2] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, plate, light));
+					inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, plate, light));
 			im[c] = img[c].data(), in[c] = inv[c].data();
 		}
 		if (!gpu.Draw(im, in, eye, target)) {
@@ -109,8 +110,40 @@ int main(int argc, char **argv)
 				bad++, printf("FAILED\n");
 		}
 	}
+	// The plate's outline, with a depth that only knows it to a vertex or so (every other vertex along it on the wrong side): it must
+	// come from the cameras' pictures. A mesh in one piece had teeth there, a vertex wide (user, worn, 2026-12-17).
+	for (int c = 0; c < 4; c++) {
+		const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+		for (int i = 0; i < RoomviewGpu::kVerts; i++) {
+			const int x = i % RoomviewGpu::kCols, y = i / RoomviewGpu::kCols;
+			const int push = (int)((x * 7919u + y * 104729u) % 3) - 1; // as the next vertex has it, or the one before
+			double d[3], light;
+			if (Ray(c, std::max(0, std::min(RoomviewGpu::kCols - 1, x + push)) * 8, y * 8, d))
+				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, true, light));
+		}
+	}
+	if (!gpu.Draw(im, in, eye, target))
+		bad++, printf("FAILED: %s\n", gpu.Why());
+	for (int e = 0; e < 2; e++) {
+		const double o[3] = {eye[e].pos[0], 0, 0};
+		int n = 0, wrong = 0;
+		for (int y = 0; y < 480; y++)
+			for (int x = 0; x < 640; x++) {
+				const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+				if (th > 1)
+					continue;
+				const double d[3] = {u * s, v * s, -cos(th)}, px = fabs(-0.45 * d[0] / d[2] + o[0]), py = fabs(-0.45 * d[1] / d[2]);
+				if (std::max(px, py) < 0.10 || std::max(px, py) > 0.14 || fabs(std::max(px, py) - 0.12) < 0.003)
+					continue;
+				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+				n++, wrong += (got > 0.65) != (std::max(px, py) < 0.12);
+			}
+		printf("the plate's outline, eye %d: %.1f %% of the pixels within 2.5 degrees of it on the wrong side\n", e, 100.0 * wrong / n);
+		if (100.0 * wrong / n > 4)
+			bad++, printf("FAILED\n");
+	}
 	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each as
-	// far as 40 pixels from its picture's edge, then the other side's, then whatever is left. (On the Adreno only the last
+	// far as 40 pixels from its picture's edge and its lens's, then the other side's, then whatever is left. (On the Adreno only the last
 	// camera was there, see roomview_warp_depth.frag, and the pictures above did not show it: there all the cameras say the same.)
 	const double level[4] = {0.15, 0.35, 0.6, 0.85};
 	for (int c = 0; c < 4; c++) {
@@ -119,7 +152,7 @@ int main(int argc, char **argv)
 		double d[3], light;
 		for (int i = 0; i < RoomviewGpu::kVerts; i++)
 			if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
-				inv[c][i * 2] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, false, light)), inv[c][i * 2 + 1] = c == 0 ? 32768 : 65535;
+				inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, false, light));
 	}
 	if (!gpu.Draw(im, in, eye, target))
 		bad++, printf("FAILED: %s\n", gpu.Why());
@@ -140,10 +173,10 @@ int main(int argc, char **argv)
 						const int c = eye[e].order[k];
 						const double q[3] = {o[0] + r * d[0] - kPos[c][0], o[1] + r * d[1] - kPos[c][1], o[2] + r * d[2] - kPos[c][2]}, a = -kDown[c];
 						const double yc = q[1] * cos(a) - q[2] * sin(a), zc = q[1] * sin(a) + q[2] * cos(a), side = sqrt(q[0] * q[0] + yc * yc), t = atan2(side, -zc);
-						const double px = 320 + q[0] / side * t * kF, py = 240 - yc / side * t * kF, rim = std::min(std::min(px, 640 - px), std::min(py, 480 - py));
+						const double px = 320 + q[0] / side * t * kF, py = 240 - yc / side * t * kF, rim = std::min(std::min(std::min(px, 640 - px), std::min(py, 480 - py)), 320 - t * kF);
 						if (rim <= 0 || t > 1.5)
 							continue;
-						const double w = left * (round ? 1 : std::min(1.0, rim / 40) * (c == 0 ? 0.5 : 1));
+						const double w = left * (round ? 1 : std::min(1.0, rim / 40));
 						want += w * level[c], left -= w, share[c] += w;
 					}
 				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);

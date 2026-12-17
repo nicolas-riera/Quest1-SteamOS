@@ -14,6 +14,8 @@
 
 #include <stdint.h>
 
+#include "membrane.h"
+
 #include <functional>
 #include <memory>
 #include <vector>
@@ -37,9 +39,11 @@ public:
 		double focal = 50;                //!< rectified pinhole focal length in rectified pixels (along the rows)
 		int rowPixels = 2;                //!< a row averages this many pixels: rows are that much taller than columns are wide
 		double nearM = 0.25;              //!< closest depth (sets the disparity range), metres along the rectified axis
+		double nearestM = 0.2, farthestM = 12; //!< measured nearer or farther than this: not believed
 		int maxDisparities = 32;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
 		int speckleMin = 12;              //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
 		float fitSmall = 10, fitLarge = 14.6f; //!< and those whose mean misfit (SgmMatcher::Run, own) is over this: a tiny piece, one of 200 pixels up
+		float alike = 0.6f;               //!< and those where the two pictures' correlation is under this (Alike)
 		int guessMin = 24;                //!< and the pieces that the matcher's guesses make with them, smaller than this
 		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is filled in (FillRows)
 	};
@@ -111,15 +115,18 @@ private:
 	std::unique_ptr<SgmMatcher> matcher_;
 	std::vector<uint16_t> disp_, dispR_, hintL_, hintR_, all_, allR_;
 	std::vector<uint8_t> conf_, own_;
+	std::vector<float> cov_, var_;
 	struct Run
 	{
 		int y, from, to, parent, size, own;
+		float cov, var;
 	};
 	std::vector<Run> runs_;
 	Stats stats_;
 
 	void DropSpeckles(std::vector<uint16_t> &disp, int least);
 	void FillRows();
+	void Alike();
 };
 
 //! Where the bottom pair's rectified pictures look (Configure's viewDir): 14 degrees below straight ahead. The cameras look 40
@@ -155,6 +162,9 @@ public:
 		double deadband = 2.0;                //!< innovations below this many sigmas are mostly ignored (a still scene stays still)
 		int fillPasses = 6;                   //!< relaxation passes per level of the membrane
 		double fillTauStill = 0.28, fillTauMoving = 0.1; //!< time constants of the filled cells, seconds
+		float line = 0.03f, leak = 0.03f;    //!< the fill (membrane.h): a change of the gray level that tears it, what passes there
+		float soft = 0.3f;                   //!< how much a measurement beside such a line counts
+		float prior = 0.04f, priorM = 2.5f;   //!< and how much a cell that nothing near tells anything about is taken to be that far
 		double smoothRel = 0.06;              //!< output smoothing: neighbours within this relative inverse depth are averaged (0 = off)
 		int smoothPasses = 2;                 //!< passes of that 3x3 average
 		double settleRel = 0.08;              //!< an output change from this (relative) up goes through at once
@@ -171,6 +181,10 @@ public:
 	void SetPose(const double *world_from_device_3x4);
 	//! Floor plane in the device frame: n . p + d = 0 with n pointing up (to the head); null = no floor prior.
 	void SetFloor(const double plane_n_d[4]);
+
+	//! The gray level where each cell is seen (its root, 0..1; CameraViews::CellGrays): what is not measured is filled as the parts that
+	//! look the same, for the next Update. Without it, from all around.
+	void SetGrays(const float *perCell) { grays_.assign(perCell, perCell + params_.cols * params_.rows); }
 
 	//! Builds the grid from the rigs' current disparities (call after each rig's Compute). dt: seconds since the last Update.
 	void Update(double dt = 0.1);
@@ -200,6 +214,8 @@ private:
 	std::vector<float> pend_, pendAge_, predPend_, predPendAge_;          //!< a disagreeing measurement waiting for a second one, its age
 	std::vector<float> hint_; //!< per cell, the farthest guess of the rigs for their hidden strips (inverse range, 0 = none)
 	std::vector<float> measZ_, measV_, measQ_;
+	std::vector<float> grays_, inside_, shown_;
+	Membrane membrane_;
 	std::vector<uint8_t> src_, has_, solid_;
 	std::vector<float> sampleR_, sorted_, pad_, sumW_, sumV_;
 	std::vector<float> rowR_, rowD_, rowX_;

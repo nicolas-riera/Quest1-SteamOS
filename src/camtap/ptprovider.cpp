@@ -524,11 +524,13 @@ int main()
 	uint8_t *b = st + kBlock[blk];
 
 	RoomviewGpu gpu;
-	float camPos[4][3];
-	for (int i = 0; i < 4; i++)
+	float camPos[4][3], centre[4][2];
+	for (int i = 0; i < 4; i++) {
 		for (int k = 0; k < 3; k++)
 			camPos[i][k] = (float)cal[i].m[k * 4 + 3];
-	if (!gpu.Init([&](int i, double px, double py, double d[3]) { return PixelRay(cal[i], px, py, d); }, camPos, (float)calib[0].f)) {
+		centre[i][0] = (float)cal[i].cx, centre[i][1] = (float)cal[i].cy;
+	}
+	if (!gpu.Init([&](int i, double px, double py, double d[3]) { return PixelRay(cal[i], px, py, d); }, camPos, centre, (float)calib[0].f)) {
 		fprintf(stderr, "ptprovider: no GPU: %s\n", gpu.Why());
 		return 1;
 	}
@@ -618,9 +620,9 @@ int main()
 	bool haveHead = false;
 	int64_t headFor = 0; // the capture it is for
 	DepthViews depth;
-	std::vector<uint16_t> fixed(RoomviewGpu::kVerts * 2, 65535); // no depth: the mesh's sphere
+	std::vector<uint16_t> fixed(RoomviewGpu::kVerts); // no depth: the mesh's sphere
 	for (int i = 0; i < RoomviewGpu::kVerts; i++)
-		fixed[i * 2] = (uint16_t)(Q1CAM_VIEW_SCALE / kSphereM);
+		fixed[i] = (uint16_t)(Q1CAM_VIEW_SCALE / kSphereM);
 	int64_t eyesAt = 0;
 	{ // made at once, dated 1970: "not shown" (no file at all means a provider that does not say, depth computed always)
 		int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
@@ -834,7 +836,7 @@ int main()
 						const bool known = depth.Read(cap0);
 						const uint16_t *vertex[4];
 						for (int i = 0; i < 4; i++)
-							vertex[i] = known ? depth.v.vertex[i][0] : fixed.data();
+							vertex[i] = known ? depth.v.vertex[i] : fixed.data();
 						across.Follow(cam[0], cam[2]);
 						for (int c = 0; c < 2; c++)
 							if (cam[c * 2 + 1])

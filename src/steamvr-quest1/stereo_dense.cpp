@@ -192,6 +192,13 @@ bool StereoDenseRig::Compute(const uint8_t *left, const uint8_t *right, int stri
 	for (size_t i = 0, n = (size_t)W_ * H_; i < n; i++)
 		if (!conf_[i])
 			disp_[i] = 0;
+	// at the ends of the range is also what is past them, on whatever looks a bit alike
+	const double one = params_.focal * B_ * 16;
+	const uint16_t most = (uint16_t)std::min(65535.0, one / params_.nearestM), least = (uint16_t)(one / params_.farthestM);
+	for (size_t i = 0, n = (size_t)W_ * H_; i < n; i++)
+		if (all_[i] > most || all_[i] < least)
+			all_[i] = disp_[i] = 0;
+	Alike();
 	DropSpeckles(disp_, params_.speckleMin);
 	DropSpeckles(all_, params_.guessMin);
 	for (size_t i = 0, n = (size_t)W_ * H_; i < n; i++)
@@ -203,6 +210,34 @@ bool StereoDenseRig::Compute(const uint8_t *left, const uint8_t *right, int stri
 		stats_.matched += disp_[i] != 0;
 	stats_.msRectify = t1 - t0, stats_.msMatch = t2 - t1, stats_.msFilter = t3 - t2;
 	return true;
+}
+
+// Per measured pixel, how much the two pictures vary together over the 7 x 3 pixels around (cov_), and how much they vary at all
+// (var_): over a whole piece their ratio is its correlation. A bare wall or a blown-out desk has nothing but the sensors'
+// own noise there, and the matcher finds a disparity where the noises happen to fit: on the headset such pieces stayed for seconds,
+// 20 cm in front of the wall, with a correlation of 0.4 to 0.5 where real ones have 0.67 to 0.97 (2026-12-17).
+void StereoDenseRig::Alike()
+{
+	const int W = W_, H = H_;
+	cov_.assign((size_t)W * H, 0), var_.assign((size_t)W * H, 0);
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			const size_t i = (size_t)y * W + x;
+			if (!all_[i])
+				continue;
+			const int d = (all_[i] + 8) >> 4, x0 = std::max(d, x - 3), n1 = std::min(W, x + 4) - x0;
+			if (x0 - d < 0 || n1 < 4)
+				continue;
+			int n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+			for (int v = std::max(0, y - 1); v <= std::min(H - 1, y + 1); v++) {
+				const uint8_t *l = &rl_[(size_t)v * W + x0], *r = &rr_[(size_t)v * W + x0 - d];
+				for (int k = 0; k < n1; k++)
+					a += l[k], b += r[k], aa += l[k] * l[k], bb += r[k] * r[k], ab += l[k] * r[k];
+				n += n1;
+			}
+			const float per = 1.0f / n, va = aa - a * per * a, vb = bb - b * per * b;
+			cov_[i] = ab - a * per * b, var_[i] = sqrtf(std::max(0.0f, va) * std::max(0.0f, vb));
+		}
 }
 
 // Connected pieces of similar disparity (neighbours <= 1 px apart) with fewer than `least` pixels are dropped. Row by
@@ -230,9 +265,12 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 				x++;
 			const int me = (int)runs_.size();
 			int own = 0;
-			for (int i = from; i < x; i++)
-				own += own_[(size_t)y * W + i];
-			runs_.push_back({y, from, x, me, x - from, own});
+			float cov = 0, var = 0;
+			for (int i = from; i < x; i++) {
+				const size_t at = (size_t)y * W + i;
+				own += own_[at], cov += cov_[at], var += var_[at];
+			}
+			runs_.push_back({y, from, x, me, x - from, own, cov, var});
 			while (above < aboveEnd && runs_[above].to <= from)
 				above++;
 			for (size_t k = above; k < aboveEnd && runs_[k].from < x; k++) {
@@ -241,7 +279,7 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 					if (abs((int)d[i] - (int)u[i]) <= 16) {
 						const int p = root((int)k), q = root(me);
 						if (p != q)
-							runs_[q].parent = p, runs_[p].size += runs_[q].size, runs_[p].own += runs_[q].own;
+							runs_[q].parent = p, runs_[p].size += runs_[q].size, runs_[p].own += runs_[q].own, runs_[p].cov += runs_[q].cov, runs_[p].var += runs_[q].var;
 						break;
 					}
 			}
@@ -249,7 +287,8 @@ void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 		above = first, aboveEnd = runs_.size();
 	}
 	for (int i = 0; i < (int)runs_.size(); i++)
-		if (const Run &all = runs_[root(i)]; all.size < least || all.own > (params_.fitSmall + (params_.fitLarge - params_.fitSmall) * std::min(1.0f, all.size / 200.0f)) * all.size) {
+		if (const Run &all = runs_[root(i)]; all.size < least || all.own > (params_.fitSmall + (params_.fitLarge - params_.fitSmall) * std::min(1.0f, all.size / 200.0f)) * all.size ||
+		    all.cov < params_.alike * all.var) {
 			const size_t at = (size_t)runs_[i].y * W;
 			std::fill(&disp[at + runs_[i].from], &disp[at + runs_[i].to], 0);
 		}
@@ -604,72 +643,33 @@ void StereoDense::ApplyFloor()
 }
 
 // 6. Whatever is still unknown: what the rigs know of hidden strips (FillRows), else a membrane in inverse depth between the
-// known cells. Solved from coarse to fine (each
-// level's unknown cells start from the half-size level's solution, then a few relaxation passes), so a wide hole gets
-// the membrane's shape in 4 x 6 cheap passes instead of 80 full ones.
+// known cells, torn where the cameras' pictures change (membrane.h).
 void StereoDense::Fill(float dt)
 {
-	struct Level
-	{
-		int c, r;
-		std::vector<float> v, w;
-	};
-	static thread_local std::vector<Level> lv;
 	const Params &p = params_;
 	const int cells = p.cols * p.rows;
-	int known = 0;
-	for (int j = 0; j < cells; j++)
-		known += has_[j];
-	if (known == cells)
-		return;
-	if (lv.empty() || lv[0].c != p.cols || lv[0].r != p.rows) {
-		lv.clear();
-		for (int c = p.cols, r = p.rows;; c = (c + 1) / 2, r = (r + 1) / 2) {
-			lv.push_back({c, r, std::vector<float>((size_t)c * r), std::vector<float>((size_t)c * r)});
-			if (c <= 4 || r <= 4)
-				break;
-		}
+	if (!membrane_.Configured())
+		membrane_.Configure(p.cols, p.rows);
+	if (grays_.empty())
+		grays_.assign(cells, 0);
+	float *value = membrane_.Value(), *weight = membrane_.Weight();
+	membrane_.Links(grays_.data(), p.line, p.leak);
+	inside_.resize(cells), shown_.resize(cells);
+	for (int j = 0; j < cells; j++) {
+		const float in = inside_[j] = membrane_.Inside(j), hard = has_[j] ? 100 : hint_[j] > 0 ? 10 : 0;
+		weight[j] = hard > 0 ? p.soft + hard * in * in * in * in : p.prior;
+		value[j] = weight[j] * (has_[j] ? inv_[j] : hint_[j] > 0 ? hint_[j] : 1 / p.priorM);
 	}
-	for (int j = 0; j < cells; j++)
-		lv[0].v[j] = has_[j] ? inv_[j] : hint_[j], lv[0].w[j] = has_[j] || hint_[j] > 0;
-	double sum = 0, wsum = 0;
-	for (size_t l = 1; l < lv.size(); l++) {
-		const Level &a = lv[l - 1];
-		Level &b = lv[l];
-		for (int r = 0; r < b.r; r++)
-			for (int c = 0; c < b.c; c++) {
-				float s = 0, w = 0;
-				for (int y = 2 * r; y < std::min(a.r, 2 * r + 2); y++)
-					for (int x = 2 * c; x < std::min(a.c, 2 * c + 2); x++)
-						s += a.v[y * a.c + x] * a.w[y * a.c + x], w += a.w[y * a.c + x];
-				b.v[r * b.c + c] = w > 0 ? s / w : 0, b.w[r * b.c + c] = w > 0;
-				if (l + 1 == lv.size() && w > 0)
-					sum += s / w, wsum++;
-			}
-	}
-	const float start = wsum > 0 ? (float)(sum / wsum) : 1.0f / (float)p.defaultDepthM;
-	for (size_t l = lv.size(); l-- > 0;) {
-		Level &a = lv[l];
-		const int C = a.c, R = a.r;
-		for (int r = 0; r < R; r++)
-			for (int c = 0; c < C; c++)
-				if (!(a.w[r * C + c] > 0))
-					a.v[r * C + c] = l + 1 == lv.size() ? start : lv[l + 1].v[r / 2 * lv[l + 1].c + c / 2];
-		for (int pass = 0; pass < p.fillPasses; pass++)
-			for (int r = 0; r < R; r++) {
-				// the picture's border repeats the cell itself (no slope across it)
-				float *v = &a.v[r * C];
-				const float *up = r ? v - C : v, *dn = r + 1 < R ? v + C : v, *w = &a.w[r * C];
-				for (int c = 0; c < C; c++)
-					if (!(w[c] > 0))
-						v[c] = 0.25f * (up[c] + dn[c] + v[c ? c - 1 : 0] + v[c + 1 < C ? c + 1 : c]);
-			}
-	}
+	const float *filled = membrane_.Solve(p.fillPasses);
 	const float still = 1 - motion_, k = 1 - expf(-dt / (still > 0.5f ? (float)p.fillTauStill : (float)p.fillTauMoving));
 	for (int j = 0; j < cells; j++) {
-		if (has_[j])
+		shown_[j] = 0;
+		if (has_[j]) { // what it measures stays; beside a line of the picture the membrane is shown, which knows the side it is on
+			if (inside_[j] < 0.5f)
+				shown_[j] = filled[j];
 			continue;
-		float v = lv[0].v[j];
+		}
+		float v = filled[j];
 		// the membrane re-solves a little differently every frame: blend it into last frame's, unless it jumped
 		// (still, whatever the jump: a cell that loses its measurement slides to the membrane instead of popping)
 		if (predFill_[j] > 0 && (still > 0.5f || fabsf(v - predFill_[j]) < 0.35f * std::max(v, predFill_[j])))
@@ -688,6 +688,9 @@ void StereoDense::Output(float dt)
 	// space: smoothPasses passes of an edge-stopping 3x3 average in inverse depth: a neighbour weighs 1 / (1 + (difference /
 	// smoothRel)^4), so within smoothRel it counts fully, twice as far apart a seventeenth: edges stay sharp
 	out_ = inv_;
+	for (int j = 0; j < cells; j++)
+		if (shown_[j] > 0)
+			out_[j] = shown_[j];
 	for (int pass = 0; p.smoothRel > 0 && pass < p.smoothPasses; pass++) {
 		pad_.assign((size_t)(C + 2) * (R + 2), 0); // a border of 0: infinitely far, weighs nothing
 		for (int r = 0; r < R; r++)

@@ -20,6 +20,8 @@ NATIVE = [
     ("src/steamvr-quest1/test_stereo_sgm.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_stereo_dense.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_camera_views.cpp", "c++", ["-std=gnu++17", "-O2"]),
+    ("src/steamvr-quest1/test_membrane.cpp", "c++", ["-std=gnu++17", "-O2"]),
+    ("src/camtap/test_camera_layers.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_roomview_mesh.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/camtap/test_roomview_gpu.cpp", "c++", ["-std=gnu++17", "-O2", "-ldl"] if os.name != "nt" else ["-std=gnu++17"]),
     ("src/camtap/test_roomview_sync.cpp", "c++", ["-std=c++17", "-O2"]),

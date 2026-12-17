@@ -110,5 +110,36 @@ int main()
 		printf("  unrelated pictures: %d of %d pixels\n", st.matched, st.pixels);
 		CHECK("two pictures of different things give no depth", st.matched < st.pixels / 50);
 	}
+	{ // past the ends of the range: whatever looks a bit alike was taken there, 20 cm in front of a wall or at 90 m (2026-12-17)
+		auto plane = [&](double z) {
+			std::vector<uint8_t> img[2];
+			for (int k = 0; k < 2; k++) {
+				img[k].resize(640 * 480);
+				for (int i = 0; i < 640 * 480; i++)
+					img[k][i] = (uint8_t)(60 + 150 * Texture(((k ? 0.055 : -0.055) * kF / z + i % 640) * 0.1 + 500, i / 640 * 0.1));
+			}
+			room.rig.Compute(img[0].data(), img[1].data(), 640);
+			printf("  a wall at %.2f m: %d of %d pixels\n", z, room.rig.LastStats().matched, room.rig.LastStats().pixels);
+			return (double)room.rig.LastStats().matched / room.rig.LastStats().pixels;
+		};
+		CHECK("a wall at 30 cm is measured", plane(0.3) > 0.5);
+		CHECK("one at 19 cm is not believed", plane(0.19) < 0.02);
+		CHECK("nor one at 40 m", plane(40) < 0.02);
+	}
+	{ // a bare wall: nothing but each sensor's own noise, which is the same from one picture to the next for a part
+		int most = 0;
+		for (int seed = 0; seed < 8; seed++) {
+			std::vector<uint8_t> img[2];
+			for (int k = 0; k < 2; k++) {
+				img[k].resize(640 * 480);
+				for (int i = 0; i < 640 * 480; i++)
+					img[k][i] = (uint8_t)(100 + 6 * Texture((i % 640 + k * 777 + seed * 5000) * 0.35, i / 640 * 0.35 + k * 333));
+			}
+			room.rig.Compute(img[0].data(), img[1].data(), 640);
+			most = std::max(most, room.rig.LastStats().matched);
+		}
+		printf("  a bare wall: at most %d of %d pixels\n", most, room.rig.LastStats().pixels);
+		CHECK("noise is no measurement", most == 0);
+	}
 	return failed ? 1 : 0;
 }
