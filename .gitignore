@@ -28,6 +28,7 @@ src/ovrstub/ovrstub
 
 # Built test tools
 src/camtap/ptfill_test
+src/camtap/passthrough_sim
 src/camtap/ptprovider
 src/camtap/ptres_test
 src/camtap/trackedcam_test

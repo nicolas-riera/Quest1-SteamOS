@@ -1,0 +1,295 @@
+// A rendered room for the passthrough's offline tools (dense_eval, passthrough_sim): planes, boxes and balls with noise
+// textures, a hand with its arm, and the headset's cameras looking at it through the factory calibration's model. No camera
+// picture is ever involved.
+#pragma once
+
+#include <math.h>
+#include <stdint.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "camcalib.h"
+
+struct V3
+{
+	double x = 0, y = 0, z = 0;
+};
+static V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static V3 operator*(V3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+static double Dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// ---- camera helpers -------------------------------------------------------------------------------------------------
+
+// raw pixel -> raw camera direction (inverse of CamModel::Project)
+static V3 Unproject(const CamModel &c, double px, double py)
+{
+	double ut = (px - c.cx) / c.f, vt = (py - c.cy) / c.f, u = ut, v = vt;
+	for (int it = 0; it < 12; it++) {
+		double r2 = u * u + v * v;
+		u = ut - (2 * c.p[0] * u * v + c.p[1] * (r2 + 2 * u * u));
+		v = vt - (c.p[1] * 2 * u * v + c.p[0] * (r2 + 2 * v * v));
+		// (the second line uses the freshly updated u: fine for these tiny tangential terms)
+	}
+	double thd = sqrt(u * u + v * v), th = thd;
+	for (int it = 0; it < 20; it++) {
+		double t2 = th * th, poly = 1, dpoly = 1, tp = 1;
+		for (int i = 0; i < 6; i++) {
+			tp *= t2;
+			poly += c.k[i] * tp;
+			dpoly += c.k[i] * (2 * i + 3) * tp;
+		}
+		th -= (th * poly - thd) / dpoly;
+	}
+	double s = sin(th), co = cos(th);
+	return thd > 1e-12 ? V3{s * u / thd, s * v / thd, co} : V3{0, 0, 1};
+}
+
+static V3 DevDir(const CamModel &c, V3 d) // raw camera direction -> device frame
+{
+	return {c.R[0][0] * d.x + c.R[0][1] * d.y + c.R[0][2] * d.z, c.R[1][0] * d.x + c.R[1][1] * d.y + c.R[1][2] * d.z,
+	        c.R[2][0] * d.x + c.R[2][1] * d.y + c.R[2][2] * d.z};
+}
+
+// ---- synthetic world -----------------------------------------------------------------------------------------------
+
+struct Pose // device -> world
+{
+	double R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+	V3 t;
+	V3 Rot(V3 v) const { return {R[0] * v.x + R[1] * v.y + R[2] * v.z, R[3] * v.x + R[4] * v.y + R[5] * v.z, R[6] * v.x + R[7] * v.y + R[8] * v.z}; }
+	V3 Apply(V3 p) const { return Rot(p) + t; }
+	void M34(double m[12]) const
+	{
+		for (int r = 0; r < 3; r++) {
+			for (int c = 0; c < 3; c++)
+				m[r * 4 + c] = R[r * 3 + c];
+			m[r * 4 + 3] = r == 0 ? t.x : r == 1 ? t.y : t.z;
+		}
+	}
+};
+
+static Pose YawPose(double yawDeg, V3 t)
+{
+	Pose p;
+	double a = yawDeg * M_PI / 180, c = cos(a), s = sin(a);
+	p.R[0] = c, p.R[2] = s, p.R[6] = -s, p.R[8] = c;
+	p.t = t;
+	return p;
+}
+
+static uint32_t Hash3(int x, int y, int z, int seed)
+{
+	uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)z * 2147483647u + (uint32_t)seed * 1274126177u;
+	h = (h ^ (h >> 13)) * 1274126177u;
+	return h ^ (h >> 16);
+}
+static double VNoise(V3 p, int seed) // value noise in [0,1]
+{
+	int ix = (int)floor(p.x), iy = (int)floor(p.y), iz = (int)floor(p.z);
+	double fx = p.x - ix, fy = p.y - iy, fz = p.z - iz;
+	fx = fx * fx * (3 - 2 * fx), fy = fy * fy * (3 - 2 * fy), fz = fz * fz * (3 - 2 * fz);
+	double v = 0;
+	for (int k = 0; k < 8; k++) {
+		int dx = k & 1, dy = (k >> 1) & 1, dz = (k >> 2) & 1;
+		double w = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+		v += w * (Hash3(ix + dx, iy + dy, iz + dz, seed) & 0xFFFF) / 65535.0;
+	}
+	return v;
+}
+static double Tex(V3 p, double s0, double contrast, int seed)
+{
+	double v = 0.5 * VNoise(p * s0, seed) + 0.3 * VNoise(p * (s0 * 3.1), seed + 1) + 0.2 * VNoise(p * (s0 * 9.7), seed + 2);
+	return 0.5 + (v - 0.5) * contrast;
+}
+
+struct Hit
+{
+	double t = 1e30;
+	int obj = -1;
+	V3 p;
+};
+
+struct Scene
+{
+	double contrast = 1;
+	bool desk = false; //!< the headset lies on a desk: too near for any pair to match
+	bool hand = false; //!< a hand (a ball of 9 cm) at handPos with the arm behind it (dense_eval's RunLive)
+	V3 handPos;
+	struct Capsule
+	{
+		V3 a, b;
+		double r;
+	};
+	std::vector<Capsule> arm; //!< a hand with fingers and its forearm (OpenHand), relative to handPos; empty = none
+
+	//! An open right hand, its palm's centre at handPos, seen from its back, the fingers up, the forearm down towards the body
+	void OpenHand()
+	{
+		arm = {{{-0.028, -0.035, 0}, {-0.025, 0.035, 0}, 0.018}, {{0, -0.04, 0}, {0, 0.04, 0}, 0.018}, {{0.028, -0.035, 0}, {0.025, 0.035, 0}, 0.018},
+		       {{0.03, 0.04, 0}, {0.045, 0.10, -0.01}, 0.008},   {{0.01, 0.045, 0}, {0.015, 0.125, -0.01}, 0.009},
+		       {{-0.01, 0.045, 0}, {-0.015, 0.125, -0.01}, 0.009}, {{-0.028, 0.04, 0}, {-0.04, 0.11, -0.01}, 0.009},
+		       {{-0.035, -0.02, 0}, {-0.085, 0.04, -0.005}, 0.011}, {{0, -0.05, 0.01}, {0.04, -0.30, 0.17}, 0.034}};
+	}
+	// returns the nearest hit of the ray o + t d (d unit), t > 1e-3
+	Hit Cast(V3 o, V3 d) const
+	{
+		Hit h;
+		auto plane = [&](int id, V3 n, double off) { // n . p = off
+			double dn = Dot(n, d);
+			if (fabs(dn) < 1e-9)
+				return;
+			double t = (off - Dot(n, o)) / dn;
+			if (t > 1e-3 && t < h.t)
+				h.t = t, h.obj = id, h.p = o + d * t;
+		};
+		auto box = [&](int id, V3 lo, V3 hi) {
+			double t0 = 1e-3, t1 = h.t;
+			const double od[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z}, l[3] = {lo.x, lo.y, lo.z}, u[3] = {hi.x, hi.y, hi.z};
+			for (int a = 0; a < 3; a++) {
+				if (fabs(dd[a]) < 1e-12) {
+					if (od[a] < l[a] || od[a] > u[a])
+						return;
+					continue;
+				}
+				double ta = (l[a] - od[a]) / dd[a], tb = (u[a] - od[a]) / dd[a];
+				if (ta > tb)
+					std::swap(ta, tb);
+				t0 = std::max(t0, ta), t1 = std::min(t1, tb);
+				if (t0 > t1)
+					return;
+			}
+			if (t0 < h.t)
+				h.t = t0, h.obj = id, h.p = o + d * t0;
+		};
+		auto sphere = [&](int id, V3 c, double r) {
+			V3 oc = o - c;
+			double b = Dot(oc, d), cc = Dot(oc, oc) - r * r, disc = b * b - cc;
+			if (disc < 0)
+				return;
+			double t = -b - sqrt(disc);
+			if (t > 1e-3 && t < h.t)
+				h.t = t, h.obj = id, h.p = o + d * t;
+		};
+		// world: x right, y up, -z forward; the head starts at the origin, 1.5 m above the floor
+		plane(0, {0, 1, 0}, -1.5);               // floor
+		plane(1, {0, 0, 1}, -3.5);               // far wall
+		plane(2, {1, 0, 0}, -2.2);               // left wall
+		plane(3, {1, 0, 0}, 2.6);                // right wall
+		plane(4, {0, 0, 1}, 2.5);                // wall behind
+		plane(5, {0, 1, 0}, 1.4);                // ceiling
+		box(6, {-0.5, -0.80, -1.3}, {0.5, -0.74, -0.5});   // table top
+		box(7, {-0.45, -1.5, -1.25}, {-0.39, -0.80, -1.19}); // table leg
+		box(8, {-1.9, -1.5, -3.2}, {-1.3, 0.1, -2.5});     // cabinet
+		sphere(9, {0.65, -0.45, -1.5}, 0.3);               // ball
+		box(10, {1.2, -1.5, -2.2}, {1.7, -0.6, -1.7});     // box on the floor
+		if (desk)
+			box(6, {-0.8, -0.2, -0.7}, {0.8, -0.09, 0.4});
+		if (hand) {
+			sphere(11, handPos, 0.09);
+			for (int i = 1; i <= 6; i++) // the arm: smaller balls back and down towards the body
+				sphere(11, handPos + V3{0.02 * i, -0.05 * i, 0.045 * i}, 0.06);
+		}
+		if (!arm.empty()) {
+			// the ball around it all first (the arm is ~25 cm around (0.02, -0.1, 0.08))
+			const V3 oc = o - (handPos + V3{0.0, -0.1, 0.07});
+			const double b = Dot(oc, d);
+			if (b * b - Dot(oc, oc) + 0.29 * 0.29 > 0)
+				for (const Capsule &c : arm) {
+					const double t = CastCapsule(o - handPos, d, c);
+					if (t > 1e-3 && t < h.t)
+						h.t = t, h.obj = 11, h.p = o + d * t;
+				}
+		}
+		return h;
+	}
+	static double CastCapsule(V3 o, V3 d, const Capsule &c)
+	{
+		const V3 ba = c.b - c.a, oa = o - c.a;
+		const double baba = Dot(ba, ba), bard = Dot(ba, d), baoa = Dot(ba, oa), rdoa = Dot(d, oa), oaoa = Dot(oa, oa);
+		const double A = baba - bard * bard, C = baba * oaoa - baoa * baoa - c.r * c.r * baba;
+		double B = baba * rdoa - baoa * bard;
+		double h = B * B - A * C;
+		if (h < 0)
+			return -1;
+		const double t = (-B - sqrt(h)) / std::max(1e-12, A), y = baoa + t * bard;
+		if (y > 0 && y < baba)
+			return t;
+		const V3 oc = y <= 0 ? oa : o - c.b;
+		B = Dot(d, oc), h = B * B - (Dot(oc, oc) - c.r * c.r);
+		return h > 0 ? -B - sqrt(h) : -1;
+	}
+	double Shade(const Hit &h) const
+	{
+		V3 p = h.p;
+		double v;
+		switch (h.obj) {
+		case 0: v = Tex({p.x, 0, p.z}, 25, contrast, 1) * 0.55 + 0.15; break; // carpet
+		case 1: v = Tex({p.x, p.y, 0}, 6, contrast * 0.5, 2) * 0.5 + 0.35; break; // painted wall
+		case 2:
+		case 3:
+		case 4: v = Tex({p.z, p.y, p.x}, 5, contrast * 0.5, 3) * 0.5 + 0.3; break;
+		case 5: v = 0.8 - 0.1 * Tex({p.x, 0, p.z}, 4, contrast, 4); break;
+		case 6: v = Tex({p.x, 0, p.z}, 40, contrast, 5) * 0.6 + 0.25; break;
+		case 7: v = 0.2 + 0.1 * Tex(p, 30, contrast, 6); break;
+		case 8: v = Tex(p, 18, contrast, 7) * 0.5 + 0.2; break;
+		case 9: v = Tex(p, 35, contrast, 8) * 0.7 + 0.2; break;
+		case 10: v = Tex(p, 20, contrast, 9) * 0.6 + 0.25; break;
+		case 11: v = Tex((p - handPos), 45, contrast * 0.6, 10) * 0.4 + 0.45; break; // skin: weak texture, brighter than the room
+		default: v = 0.3;
+		}
+		// a poster on the far wall: strong texture
+		if (h.obj == 1 && p.x > -0.8 && p.x < 0.4 && p.y > -0.2 && p.y < 0.8)
+			v = Tex(p, 50, contrast * 1.6, 11) * 0.8 + 0.1;
+		return std::max(0.0, std::min(1.0, v));
+	}
+};
+
+struct Rng
+{
+	uint64_t s = 88172645463325252ull;
+	double U()
+	{
+		s ^= s << 13, s ^= s >> 7, s ^= s << 17;
+		return (s >> 11) * (1.0 / 9007199254740992.0);
+	}
+	double G() { return sqrt(-2 * log(U() + 1e-12)) * cos(6.2831853 * U()); }
+};
+
+static void RenderCam(const Scene &sc, const CamModel &c, const Pose &pose, double noise, double gain, std::vector<uint8_t> &img, Rng &rng)
+{
+	img.assign((size_t)c.w * c.h, 0);
+	std::vector<float> lin((size_t)c.w * c.h, 0);
+	V3 o = pose.Apply({c.t[0], c.t[1], c.t[2]});
+	for (int y = 0; y < c.h; y++)
+		for (int x = 0; x < c.w; x++) {
+			double px = x, py = y; // centres at integers
+			V3 dr = Unproject(c, px, py);
+			double th = acos(std::max(-1.0, std::min(1.0, dr.z)));
+			if (th > 1.35) { // lens edge: dark
+				lin[(size_t)y * c.w + x] = 0.02f;
+				continue;
+			}
+			V3 d = pose.Rot(DevDir(c, dr));
+			Hit h = sc.Cast(o, d);
+			float v = h.obj < 0 ? 0.3f : (float)sc.Shade(h);
+			v *= (float)(1.0 - 0.45 * pow(th / 1.35, 2)); // vignetting
+			lin[(size_t)y * c.w + x] = v * 230.0f * (float)gain;
+		}
+	// lens softness: [1 2 1] x [1 2 1], then sensor noise
+	for (int y = 0; y < c.h; y++)
+		for (int x = 0; x < c.w; x++) {
+			float s = 0, w = 0;
+			for (int dy = -1; dy <= 1; dy++)
+				for (int dx = -1; dx <= 1; dx++) {
+					int xx = x + dx, yy = y + dy;
+					if (xx < 0 || yy < 0 || xx >= c.w || yy >= c.h)
+						continue;
+					float k = (dx ? 1 : 2) * (dy ? 1 : 2);
+					s += k * lin[(size_t)yy * c.w + xx], w += k;
+				}
+			double v = s / w + noise * rng.G();
+			img[(size_t)y * c.w + x] = (uint8_t)std::max(0.0, std::min(255.0, v + 0.5));
+		}
+}
