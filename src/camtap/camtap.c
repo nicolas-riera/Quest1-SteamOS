@@ -193,6 +193,7 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 	if (!probe && !dump_dir && !wr)
 		return;
 	struct q1cam_ring_slot *slot = NULL;
+	uint32_t write_seq = 1;
 	uint8_t *slot_px = NULL;
 	unsigned ncam = 0;
 	/* several engines' callbacks get the same frameset (and CONTROLLER ones): write each HEADSET
@@ -216,7 +217,12 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		uint32_t k = ring->write_count % ring->slot_count;
 		slot = &ring->slot[k];
 		slot_px = (uint8_t *)ring + ring->header_size + (size_t)k * ring->slot_bytes;
-		slot->seq++; /* odd: being written */
+		/* odd: being written. Set, not incremented: a trackingservice stopped in the middle of a write (Meta's stack
+		 * stopped for a sleep or a restart) left this slot odd, and each write after flipped it the wrong way, stable
+		 * read as "being written": every reader dropped one frame set in four, up to 109 ms without a new picture in
+		 * the passthrough (2026-12-18). */
+		write_seq = slot->seq | 1;
+		slot->seq = write_seq;
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
 		slot->frame_type = 0;
 		memset(slot->cam, 0, sizeof(slot->cam));
@@ -258,7 +264,7 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		slot->arrival_mono_ns = now_ns(CLOCK_MONOTONIC);
 		slot->ncams = ncam;
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		slot->seq++; /* even: stable */
+		slot->seq = write_seq + 1; /* even: stable */
 		if (ncam) {
 			__atomic_add_fetch(&ring->write_count, 1, __ATOMIC_RELEASE);
 			syscall(SYS_futex, &ring->write_count, 1 /* FUTEX_WAKE */, 0x7fffffff, NULL, NULL, 0);
