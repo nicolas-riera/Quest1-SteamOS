@@ -123,7 +123,8 @@ int main()
 			return (double)room.rig.LastStats().matched / room.rig.LastStats().pixels;
 		};
 		CHECK("a wall at 30 cm is measured", plane(0.3) > 0.5);
-		CHECK("one at 19 cm is not believed", plane(0.19) < 0.02);
+		CHECK("one at 19 cm too: a forearm is that near", plane(0.19) > 0.5);
+		CHECK("one at 12 cm, where the range ends, is not believed", plane(0.12) < 0.02);
 		CHECK("nor one at 40 m", plane(40) < 0.02);
 	}
 	{ // a bare wall: nothing but each sensor's own noise, which is the same from one picture to the next for a part

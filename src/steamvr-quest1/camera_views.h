@@ -73,6 +73,7 @@ public:
 		float line = 0.03f;      //!< a change of the picture (root of the gray level, 0..1) between two vertices that tears the membrane
 		float leak = 0.03f;     //!< what still passes there
 		float pull = 0.2f;       //!< how much the grid's distance counts where nothing is measured
+		float pullKnown = 1.5f;  //!< and where the grid has it from a measurement, now or a moment ago
 		float hard = 4;          //!< and a measurement,
 		float soft = 0.3f;      //!< or one beside a line of the picture
 		int passes = 3;
@@ -95,7 +96,7 @@ public:
 			w.id = ids[s];
 			for (int i = 0; i < 3; i++)
 				w.pos[i] = (float)c.pos[i];
-			w.dir.assign(kVerts * 3, 0), w.range.assign(kVerts, 3), w.at.assign(kVerts, -2), w.scale.assign(kVerts, 0);
+			w.dir.assign(kVerts * 3, 0), w.range.assign(kVerts, 3), w.at.assign(kVerts, -2), w.known.assign(kVerts, 0), w.scale.assign(kVerts, 0);
 			w.base.assign(kVerts, 1 / 3.0f), w.inv.assign(kVerts, 1 / 3.0f), w.out.assign(kVerts, (uint16_t)(Q1CAM_VIEW_SCALE / 3));
 			w.project = c.project;
 			for (int i = 0; i < kVerts; i++) {
@@ -189,8 +190,8 @@ public:
 	//! the grid's, null = the same) -> Vertices(). gridMoved: the grid is new, or the head turned since the last time this was
 	//! said; else what was read from it still holds. moving: the head turned since the last update (over ~half a degree): what a
 	//! vertex had before is then another place's.
-	//! img: the raw pictures, by camera id (null = not there)
-	void Update(const StereoDenseRig &rig, const uint8_t *const byId[4], const float *grid, const float *gridFromHead, bool gridMoved, bool moving)
+	//! img: the raw pictures, by camera id (null = not there). known: per cell of the grid, whether it is measured (not filled)
+	void Update(const StereoDenseRig &rig, const uint8_t *const byId[4], const float *grid, const uint8_t *known, const float *gridFromHead, bool gridMoved, bool moving)
 	{
 		const uint8_t *img[4];
 		for (int s = 0; s < 4; s++)
@@ -200,7 +201,7 @@ public:
 			if (gridMoved)
 				for (int i = 0; i < kVerts; i++)
 					if (w.at[i] != -2)
-						FromGrid(grid, gridFromHead, w, i), w.base[i] = 1 / w.range[i];
+						FromGrid(grid, known, gridFromHead, w, i), w.base[i] = 1 / w.range[i];
 			w.value.assign(kVerts, 0); // 0: nothing measured there
 			if (s < 2) {
 				Measured(rig, s ? rig.DisparityRight() : rig.Disparity(), s ? rig.HintRight() : rig.HintLeft(), w);
@@ -249,6 +250,7 @@ private:
 		std::vector<float> dir;   //!< per vertex, unit, device frame
 		std::vector<float> range; //!< per vertex, the grid's distance along it
 		std::vector<float> base;  //!< and its inverse
+		std::vector<uint8_t> known; //!< and whether that is measured
 		std::vector<int32_t> at;  //!< the vertex's pixel of the rectified picture; -1: outside it, -2: not needed
 		std::vector<float> scale; //!< disparity (1/16 pixel) -> inverse distance, there
 		std::vector<uint16_t> disp; //!< the camera's disparity picture
@@ -350,7 +352,7 @@ private:
 		membrane_.Links(row_.data(), params_.line, params_.leak);
 		for (int i = 0; i < kVerts; i++) {
 			const float in = membrane_.Inside(i);
-			n[i] = w.value[i] > 0 ? params_.soft + (params_.hard - params_.soft) * in * in : params_.pull;
+			n[i] = w.value[i] > 0 ? params_.soft + (params_.hard - params_.soft) * in * in : w.known[i] ? params_.pullKnown : params_.pull;
 			v[i] = n[i] * (w.value[i] > 0 ? w.value[i] : w.base[i]);
 		}
 		const float *x = membrane_.Solve(params_.passes);
@@ -410,7 +412,7 @@ private:
 	}
 
 	// the distance along a vertex's ray to the grid's surface, from the last one on
-	void FromGrid(const float *grid, const float *m, View &w, int i)
+	void FromGrid(const float *grid, const uint8_t *known, const float *m, View &w, int i)
 	{
 		const float *d = &w.dir[i * 3];
 		for (int step = 0; step < 2; step++) {
@@ -428,6 +430,8 @@ private:
 			const float gy = (float)((gp_.elMaxDeg - el) / (gp_.elMaxDeg - gp_.elMinDeg) * gp_.rows - 0.5);
 			const float to = q1cam_depth_at(grid, gp_.cols, gp_.rows, gx, gy);
 			w.range[i] = std::max(0.15f, std::min(30.0f, r + to - len));
+			const int c = (int)lroundf(gx), q = (int)lroundf(gy);
+			w.known[i] = known && c >= 0 && q >= 0 && c < gp_.cols && q < gp_.rows && known[q * gp_.cols + c];
 			if (fabsf(to - len) < 0.03f * len)
 				break;
 		}

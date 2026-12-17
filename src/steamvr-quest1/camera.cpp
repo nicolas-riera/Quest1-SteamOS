@@ -1659,7 +1659,7 @@ private:
 		const uint8_t *byId[4] = {};
 		for (size_t i = 0; i < 4 && i < img.size(); i++)
 			byId[ids[i]] = img[i].stride == 640 ? img[i].data : nullptr;
-		views.Update(denseBottom, byId, grid.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
+		views.Update(denseBottom, byId, grid.data(), gridKnown.empty() ? nullptr : gridKnown.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
 		PublishViews(true, cap);
 		gridTurn++;
 		const bool gridDue = !lastDepthCapNs || gridTurn % 3 == 0;
@@ -1685,6 +1685,9 @@ private:
 		views.CellGrays(byId, grid.data(), grays.data());
 		dense.SetGrays(grays.data());
 		dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
+		gridKnown.resize(grays.size());
+		for (size_t i = 0; i < grays.size(); i++)
+			gridKnown[i] = dense.CellSource((int)i) == StereoDense::kMeasured || dense.CellSource((int)i) == StereoDense::kFused;
 		UpdateDepth(dense, true);
 		PlaceVertices();
 		LogGridStats();
@@ -1844,6 +1847,7 @@ private:
 	StereoDenseRig denseBottom, denseTop;
 	StereoDense dense;
 	StereoDense::Params denseParams;
+	std::vector<uint8_t> gridKnown; //!< per cell of the grid: measured, not filled
 	bool denseBottomOk = false, denseTopOk = false, denseOn = false;
 	CameraViews views;
 	uint32_t gridTurn = 0; //!< the depths so far: the grid's and the top pair's turn (DenseStep)

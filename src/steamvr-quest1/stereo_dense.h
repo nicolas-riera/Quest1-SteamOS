@@ -38,14 +38,16 @@ public:
 		int rectW = 160, rectH = 60;      //!< rectified image size
 		double focal = 50;                //!< rectified pinhole focal length in rectified pixels (along the rows)
 		int rowPixels = 2;                //!< a row averages this many pixels: rows are that much taller than columns are wide
-		double nearM = 0.25;              //!< closest depth (sets the disparity range), metres along the rectified axis
-		double nearestM = 0.2, farthestM = 12; //!< measured nearer or farther than this: not believed
-		int maxDisparities = 32;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
+		double nearM = 0.12;              //!< closest depth (sets the disparity range), metres along the rectified axis: a forearm held out from below
+		                                  //!< is 15 cm from there, and with 25 here its lower half had no distance (2026-12-17)
+		double nearestM = 0.13, farthestM = 12; //!< measured nearer or farther than this: not believed
+		int maxDisparities = 48;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
 		int speckleMin = 12;              //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
 		float fitSmall = 10, fitLarge = 14.6f; //!< and those whose mean misfit (SgmMatcher::Run, own) is over this: a tiny piece, one of 200 pixels up
 		float alike = 0.6f;               //!< and those where the two pictures' correlation is under this (Alike)
 		int guessMin = 24;                //!< and the pieces that the matcher's guesses make with them, smaller than this
-		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is filled in (FillRows)
+		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is filled in (FillRows),
+		int other = 16;                   //!< unless something this many gray levels brighter or darker than its ends is in it
 	};
 
 	//! tl/tr: camera centres in the device frame (left = the one with the smaller x); viewDir: where the rectified

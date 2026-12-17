@@ -33,8 +33,9 @@ public:
 		float contrast = 0.05f; //!< and only near where the picture changes too, by this much over two vertices (root of the gray level,
 		                        //!< 0..1): on a bare wall a stretched picture does not show, and the holes of a wrong cut do
 		int reach = 5;      //!< vertices that the far surface goes on for, under the near one: at 45 cm, a hand hides 4 of them from a camera
-		int over = 2;       //!< and the near one over the far one: as far as the depth may be off. (As far as the other: beside a hand
+		int over = 5;       //!< and the near one over the far one: as far as the depth may be off. (As far as the other: beside a hand
 		                    //!< the edge of the desk under it was lost over 13 degrees, its vertices on the far side of one edge and the near side of the other)
+		float mixed = 0.05f; //!< a vertex this much farther (relative) than the near surface beside it is on its way to the far one
 	};
 
 	//! ok: the vertices that the lens reaches; lit: those where it lights the picture
@@ -107,6 +108,11 @@ public:
 			const float c = (z_[i] - l) / (h - l);
 			state_[i] = c > 0.65f ? kHi : c < 0.35f || Surface(i) ? kLo : 0;
 			state_[i] |= kEdge;
+			// right at the edge the mesh is on its way from one surface to the other: each surface is as it is beside that
+			if (close && state_[i] & kHi && h - z_[i] > p_.mixed * h)
+				hi_[i] = h;
+			if (close && state_[i] & kLo && !Surface(i))
+				lo_[i] = l;
 		}
 		// outwards from there: the others are on the side they look like, and each surface goes on where it is not seen
 		for (int pass = 0; pass <= p_.reach && !list_.empty(); pass++) {
@@ -150,12 +156,24 @@ public:
 		for (int i = 0; edges && i < n; i++)
 			if ((state_[i] & (kHi | kLo)) != (kHi | kLo))
 				zone_[i] = 0, hi_[i] = lo_[i] = z_[i];
+		// the cells with two surfaces; where they meet those with one, the surface that is seen there must be the mesh's own
+		if (edges) {
+			memset(around_, 0, sizeof(around_));
+			for (const int a : cell_)
+				if (!(two_[a] = Two(a)))
+					around_[a] = around_[a + 1] = around_[a + kCols] = around_[a + kCols + 1] = 1;
+			for (int i = 0; i < n; i++)
+				if (around_[i])
+					(hi_[i] - z_[i] < z_[i] - lo_[i] ? hi_[i] : lo_[i]) = z_[i];
+		}
 		for (int i = 0; i < n; i++) {
 			out_[i].hi = Pack(hi_[i]), out_[i].lo = Pack(lo_[i]);
 			out_[i].inv = Pack(z_[i]), out_[i].fill = (uint16_t)(int)(fill_[i] * 257);
 		}
 		for (int i = 0; i < n; i++) {
 			const uint32_t inv = Pack(z_[i]), gray = (uint32_t)(int)(root_[i] * 255 + 0.5f);
+			const uint32_t h = out_[i].hi, l = out_[i].lo;
+			dist_[i] = h >> 8 | (h & 255) << 8 | (l >> 8) << 16 | (l & 255) << 24;
 			texel_[i] = inv >> 8 | (inv & 255) << 8 | gray << 16 | 0xFF000000u;
 		}
 		if (!edges) {
@@ -165,10 +183,7 @@ public:
 		whole_.resize(all_.size()), split_.resize(all_.size());
 		uint16_t *one = whole_.data(), *twice = split_.data();
 		for (const int a : cell_) {
-			const int b = a + kCols;
-			const bool two = zone_[a] && zone_[a + 1] && zone_[b] && zone_[b + 1] &&
-			                 std::max(std::max(hi_[a] - lo_[a], hi_[a + 1] - lo_[a + 1]), std::max(hi_[b] - lo_[b], hi_[b + 1] - lo_[b + 1])) > 0.5f * p_.step;
-			uint16_t *&o = two ? twice : one;
+			uint16_t *&o = two_[a] ? twice : one;
 			Cell(o, a), o += 6;
 		}
 		whole_.resize(one - whole_.data()), split_.resize(twice - split_.data());
@@ -176,6 +191,8 @@ public:
 	const Vertex *Vertices() const { return out_; }
 	//! RGBA8: the inverse distance (high byte, low byte) and the root of the gray level at each vertex, for the shader's vote
 	const uint32_t *Texels() const { return texel_; }
+	//! RGBA8: the two surfaces' inverse distances there (near: high, low byte; far: high, low byte)
+	const uint32_t *Distances() const { return dist_; }
 	//! triangles of the cells with one surface, and with two
 	const std::vector<uint16_t> &Whole() const { return whole_; }
 	const std::vector<uint16_t> &Split() const { return split_; }
@@ -188,12 +205,19 @@ private:
 	// (plain arrays, or the compiler does one vertex at a time: 0.75 ms a camera on a big core instead of 0.5)
 	float z_[kVerts], gray_[kVerts] = {}, root_[kVerts] = {}, hi_[kVerts], lo_[kVerts], fill_[kVerts];
 	float lo3_[kVerts], hi3_[kVerts], lo5_[kVerts], hi5_[kVerts], a_[kVerts], b_[kVerts];
-	uint8_t line_[kVerts], zone_[kVerts], state_[kVerts], now_[kVerts], around_[kVerts], wide_[kVerts];
-	uint32_t texel_[kVerts];
+	uint8_t line_[kVerts], zone_[kVerts], state_[kVerts], now_[kVerts], around_[kVerts], wide_[kVerts], two_[kVerts];
+	uint32_t texel_[kVerts], dist_[kVerts];
 	Vertex out_[kVerts];
 	std::vector<int> list_, cell_;
 	std::vector<std::pair<int, int>> dark_;
 	std::vector<uint16_t> whole_, split_, all_;
+
+	bool Two(int a) const
+	{
+		const int b = a + kCols;
+		return zone_[a] && zone_[a + 1] && zone_[b] && zone_[b + 1] &&
+		       Max(Max(hi_[a] - lo_[a], hi_[a + 1] - lo_[a + 1]), Max(hi_[b] - lo_[b], hi_[b + 1] - lo_[b + 1])) > 0.5f * p_.step;
+	}
 
 	// between the two: a surface of its own (a desk between a hand and the wall) or the mesh on its way from one to the other
 	bool Surface(int i) const

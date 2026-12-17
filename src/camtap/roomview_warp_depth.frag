@@ -10,6 +10,6 @@
 
 void main()
 {
-	if (p.look.y > 0.5 && Rim() < 0.999 || p.look.z > 0.5 && Share(Near()) < 0.999)
+	if (Share(p.look.z > 0.5 ? Near() : 0.0) < 0.999)
 		discard;
 }

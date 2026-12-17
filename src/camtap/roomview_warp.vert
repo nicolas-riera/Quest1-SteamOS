@@ -12,6 +12,7 @@ layout(location = 1) in vec3 at;       // in the raw picture, 0..1; pixels to th
 layout(location = 2) in vec4 depth;    // 1 / distance from the camera, 1 = 8 per metre: near surface, far, the only one; the far one's gray
 layout(location = 0) out vec3 tex;     // at
 layout(location = 1) out vec3 two;     // both surfaces' inverse distances, the far one's gray
+layout(location = 2) out vec4 ray;     // dir; the inverse distance
 invariant gl_Position;
 
 void main()
@@ -25,4 +26,5 @@ void main()
 	gl_Position = vec4(e.x * p.view.x, -e.y * p.view.y, th > 1.75 ? 2.0 : p.from.w + (1.0 - near) * p.view.z, 1.0);
 	tex = at;
 	two = depth.xyw;
+	ray = vec4(dir, inv);
 }

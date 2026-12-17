@@ -74,7 +74,7 @@ public:
 	{
 		memcpy(centre_, centre, sizeof(centre_));
 		memcpy(camPos_, camPos, sizeof(camPos_)), focal_ = focal;
-		return Device() && Buffers(ray) && Images() && Pipelines();
+		return Device() && Buffers(ray) && Lenses(ray) && Images() && Pipelines();
 	}
 	const char *Why() const { return why_; }
 	const char *DeviceName() const { return name_; }
@@ -139,7 +139,7 @@ public:
 	//! Where no camera sees, the picture is black.
 	bool Draw(const uint8_t *const img[4], const uint16_t *const vertex[4], const Eye eye[2], const int target[2])
 	{
-		VkBufferImageCopy cp[4], vc[4];
+		VkBufferImageCopy cp[4], vc[8];
 		uint32_t copies = 0;
 		for (int c = 0; c < 4; c++) {
 			if (vertex[c])
@@ -152,7 +152,7 @@ public:
 			r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)c, 1}, r.imageExtent = {(uint32_t)kW, (uint32_t)kH, 1};
 			cp[copies++] = r;
 		}
-		for (int c = 0; c < 4; c++) {
+		for (int c = 0; c < 8; c++) { // the vote's texels, and from layer 4 on the two surfaces
 			vc[c] = {};
 			vc[c].bufferOffset = (VkDeviceSize)4 * kW * kH + (VkDeviceSize)c * kVerts * 4;
 			vc[c].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)c, 1}, vc[c].imageExtent = {(uint32_t)kCols, (uint32_t)kRows, 1};
@@ -163,20 +163,26 @@ public:
 		VkImageMemoryBarrier b[2] = {{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}, {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}};
 		for (int i = 0; i < 2; i++) {
 			b[i].srcQueueFamilyIndex = b[i].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			b[i].image = i ? verts_ : cams_, b[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 4};
+			b[i].image = i ? verts_ : cams_, b[i].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, i ? 8u : 4u};
 			b[i].oldLayout = camsReady_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
 			b[i].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b[i].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 		}
 		vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
 		if (copies)
 			vkCmdCopyBufferToImage(cmd_, staging_.buffer, cams_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copies, cp);
-		vkCmdCopyBufferToImage(cmd_, staging_.buffer, verts_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 4, vc);
+		vkCmdCopyBufferToImage(cmd_, staging_.buffer, verts_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 8, vc);
 		for (int i = 0; i < 2; i++) {
 			b[i].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b[i].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 			b[i].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b[i].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 		}
 		vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 2, b);
 		camsReady_ = true;
+		for (int c = 0; c < 4; c++)
+			((Lens *)lenses_.map)[c].right[3] = eye[0].gain[c];
+		for (int pass = 0; pass < 2; pass++)
+			for (int c = 0; c < 4; c++)
+				Sides(pass, c, img[c] && count_[c][1]);
+		sidesReady_ = true;
 		for (int e = 0; e < 2; e++)
 			if (target[e] >= 0)
 				DrawEye(eye[e], targets_[target[e]], img);
@@ -200,6 +206,12 @@ private:
 	{
 		float dir[3], at[2], inside; //!< inside: pixels to the edge of what the lens lights
 	};
+	//! A camera as roomview_side_match.frag has it: its axes and centre in the device frame, and its raw pixels x and y as polynomials
+	//! of the direction s = (right, down) / (1 + ahead): 1, sx, sy, sx sy; sx2, sy2, s r, s r2; s r3, s r4 (r = |s|2; s: its own axis)
+	struct Lens
+	{
+		float right[4], down[4], ahead[4], pos[4], raw[2][12]; // right[3]: its gain; down[3]: the farthest r that was seen
+	};
 	struct Push
 	{
 		float from[4], view[4], look[4];
@@ -219,6 +231,32 @@ private:
 		uint8_t *map = nullptr;
 		size_t pitch = 0;
 	};
+
+	// Which surface each pixel of a camera's picture belongs to, beside its edges: a pass for how the other cameras' pictures fit, one
+	// for the vote.
+	void Sides(int pass, int c, bool any)
+	{
+		if (!any && sidesReady_)
+			return; // nothing looks at it then
+		VkClearValue clear{};
+		VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+		rb.renderPass = sidePass_, rb.framebuffer = sideFb_[pass][c], rb.renderArea.extent = {(uint32_t)kW / 2, (uint32_t)kH / 2};
+		rb.clearValueCount = 1, rb.pClearValues = &clear;
+		vkCmdBeginRenderPass(cmd_, &rb, VK_SUBPASS_CONTENTS_INLINE);
+		if (any) {
+			vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
+			const VkBuffer vb[2] = {vertices_.buffer, depths_.buffer};
+			const VkDeviceSize off[2] = {(VkDeviceSize)c * kVerts * sizeof(Vertex), (VkDeviceSize)c * kDepthBytes};
+			vkCmdBindVertexBuffers(cmd_, 0, 2, vb, off);
+			vkCmdBindIndexBuffer(cmd_, indices_.buffer, (VkDeviceSize)c * kMaxIndices * 4, VK_INDEX_TYPE_UINT16);
+			vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, side_[pass]);
+			Push p{};
+			p.look[0] = (float)c;
+			vkCmdPushConstants(cmd_, layout_, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(p), &p);
+			vkCmdDrawIndexed(cmd_, count_[c][1], 1, count_[c][0], 0, 0);
+		}
+		vkCmdEndRenderPass(cmd_);
+	}
 
 	// One eye, in one render pass. A camera's mesh can cover itself (a hand in front of a wall): it goes into the depth buffer
 	// first, then only its nearest surface is blended. Each draw has its own slice of the depth range, farther than the slices
@@ -250,6 +288,8 @@ private:
 					p.from[i] = camPos_[c][i] - eye.pos[i];
 				p.from[3] = (float)slice / slices;
 				p.view[0] = focal_ / (kW / 2), p.view[1] = focal_ / (kH / 2), p.view[2] = 0.999f / slices, p.view[3] = eye.gain[c];
+				for (int k = std::min(n, 2) - 1; k >= 0 && round == 0; k--) // the two before it that see the most: the eye's own
+					p.look[3] = p.look[3] * 8 + (img[eye.order[k]] ? eye.order[k] + 1 : 0);
 				p.look[0] = (float)c, p.look[1] = round ? 0.0f : 1.0f; // (the last round, what is still empty: the meshes as they are, in one piece)
 				const VkBuffer vb[2] = {vertices_.buffer, depths_.buffer};
 				const VkDeviceSize off[2] = {(VkDeviceSize)c * kVerts * sizeof(Vertex), (VkDeviceSize)c * kDepthBytes};
@@ -282,6 +322,7 @@ private:
 		l.Build(vertex, img);
 		memcpy(depths_.map + (size_t)c * kDepthBytes, l.Vertices(), kDepthBytes);
 		memcpy(staging_.map + (size_t)4 * kW * kH + (size_t)c * kVerts * 4, l.Texels(), kVerts * 4);
+		memcpy(staging_.map + (size_t)4 * kW * kH + (size_t)(c + 4) * kVerts * 4, l.Distances(), kVerts * 4);
 		uint16_t *o = (uint16_t *)indices_.map + (size_t)c * kMaxIndices * 2; // those of each surface, then all of them
 		memcpy(o, l.Whole().data(), l.Whole().size() * 2), memcpy(o + l.Whole().size(), l.Split().data(), l.Split().size() * 2);
 		memcpy(o + kMaxIndices, l.All().data(), l.All().size() * 2);
@@ -394,7 +435,7 @@ private:
 
 	bool Buffers(const RayFn &ray)
 	{
-		if (!Make(staging_, (VkDeviceSize)4 * (kW * kH + kVerts * 4), VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
+		if (!Make(staging_, (VkDeviceSize)4 * (kW * kH + kVerts * 8), VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
 		    !Make(vertices_, (VkDeviceSize)4 * kVerts * sizeof(Vertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
 		    !Make(depths_, (VkDeviceSize)4 * kDepthBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
 		    !Make(indices_, (VkDeviceSize)4 * kMaxIndices * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT))
@@ -418,6 +459,61 @@ private:
 		return true;
 	}
 
+	//! The lenses' polynomials, from the rays of the raw pixels (least squares)
+	bool Lenses(const RayFn &ray)
+	{
+		if (!Make(lenses_, 4 * sizeof(Lens), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))
+			return false;
+		for (int c = 0; c < 4; c++) {
+			Lens &l = ((Lens *)lenses_.map)[c];
+			double f[3], r[3], d[3], n = 0, dot = 0;
+			if (!ray(c, centre_[c][0], centre_[c][1], f) || !ray(c, centre_[c][0] + 50, centre_[c][1], r)) {
+				snprintf(why_, sizeof(why_), "camera %d's lens", c);
+				return false;
+			}
+			for (int i = 0; i < 3; i++)
+				dot += f[i] * r[i];
+			for (int i = 0; i < 3; i++)
+				r[i] -= dot * f[i], n += r[i] * r[i];
+			for (double &v : r)
+				v /= sqrt(n);
+			d[0] = f[1] * r[2] - f[2] * r[1], d[1] = f[2] * r[0] - f[0] * r[2], d[2] = f[0] * r[1] - f[1] * r[0];
+			for (int i = 0; i < 3; i++)
+				l.right[i] = (float)r[i], l.down[i] = (float)d[i], l.ahead[i] = (float)f[i], l.pos[i] = camPos_[c][i];
+			for (int axis = 0; axis < 2; axis++) {
+				const int N = 10;
+				double m[N][N + 1] = {};
+				for (int y = 0; y <= kH; y += 8)
+					for (int x = 0; x <= kW; x += 8) {
+						double q[3];
+						if (hypot(x - centre_[c][0], y - centre_[c][1]) > kLens || !ray(c, x, y, q))
+							continue;
+						const double a = 1 + q[0] * f[0] + q[1] * f[1] + q[2] * f[2];
+						const double s[2] = {(q[0] * r[0] + q[1] * r[1] + q[2] * r[2]) / a, (q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / a};
+						const double k = s[0] * s[0] + s[1] * s[1], o = s[axis];
+						l.down[3] = std::max(l.down[3], (float)k);
+						const double b[N + 1] = {1, s[0], s[1], s[0] * s[1], s[0] * s[0], s[1] * s[1], o * k, o * k * k, o * k * k * k, o * k * k * k * k, (double)(axis ? y : x)};
+						for (int i = 0; i < N; i++)
+							for (int j = 0; j <= N; j++)
+								m[i][j] += b[i] * b[j];
+					}
+				for (int i = 0; i < N; i++) { // Gauss-Jordan; the matrix is positive definite
+					int best = i;
+					for (int j = i + 1; j < N; j++)
+						best = fabs(m[j][i]) > fabs(m[best][i]) ? j : best;
+					std::swap(m[i], m[best]);
+					for (int j = 0; j < N; j++)
+						if (const double k = j == i ? 0 : m[j][i] / m[i][i])
+							for (int t = i; t <= N; t++)
+								m[j][t] -= k * m[i][t];
+				}
+				for (int i = 0; i < N; i++)
+					l.raw[axis][i] = (float)(m[i][N] / m[i][i]);
+			}
+		}
+		return true;
+	}
+
 	VkImageCreateInfo ImageInfo(VkFormat f, VkImageTiling tiling, VkImageUsageFlags usage, uint32_t layers) const
 	{
 		VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -436,11 +532,11 @@ private:
 		return !Bad(vkAllocateMemory(dev_, &ai, nullptr, &memory), "an image's memory") &&
 		       !Bad(vkBindImageMemory(dev_, image, memory, 0), "binding an image");
 	}
-	bool View(VkImage image, VkFormat f, VkImageAspectFlags aspect, VkImageViewType type, uint32_t layers, VkImageView &view)
+	bool View(VkImage image, VkFormat f, VkImageAspectFlags aspect, VkImageViewType type, uint32_t layers, VkImageView &view, uint32_t first = 0)
 	{
 		VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
 		vi.image = image, vi.viewType = type, vi.format = f;
-		vi.subresourceRange = {aspect, 0, 1, 0, layers};
+		vi.subresourceRange = {aspect, 0, 1, first, layers};
 		return !Bad(vkCreateImageView(dev_, &vi, nullptr, &view), "an image view");
 	}
 
@@ -450,10 +546,19 @@ private:
 		              camsMem_) ||
 		    !View(cams_, VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 4, camsView_))
 			return false;
-		VkImageCreateInfo vi = ImageInfo(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 4);
+		VkImageCreateInfo vi = ImageInfo(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 8);
 		vi.extent = {(uint32_t)kCols, (uint32_t)kRows, 1};
-		if (!OwnImage(vi, verts_, vertsMem_) || !View(verts_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 4, vertsView_))
+		if (!OwnImage(vi, verts_, vertsMem_) || !View(verts_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 8, vertsView_))
 			return false;
+		for (int i = 0; i < 2; i++) { // how the other cameras fit, the vote: half the raw pictures' size
+			VkImageCreateInfo si = ImageInfo(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 4);
+			si.extent = {(uint32_t)kW / 2, (uint32_t)kH / 2, 1};
+			if (!OwnImage(si, sides_[i], sidesMem_[i]) || !View(sides_[i], VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 4, sidesView_[i]))
+				return false;
+			for (uint32_t c = 0; c < 4; c++)
+				if (!View(sides_[i], VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_VIEW_TYPE_2D, 1, sideView_[i][c], c))
+					return false;
+		}
 		for (VkFormat f : {VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT}) {
 			VkFormatProperties fp;
 			vkGetPhysicalDeviceFormatProperties(phys_, f, &fp);
@@ -495,17 +600,35 @@ private:
 		if (Bad(vkCreateRenderPass(dev_, &ri, nullptr, &pass_), "a render pass"))
 			return false;
 
+		// the sides' passes: drawn, then looked at by the next one
+		at[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		VkSubpassDescription one = sp;
+		one.pDepthStencilAttachment = nullptr;
+		dep[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, dep[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+		dep[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT, dep[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		dep[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+		ri.attachmentCount = 1, ri.pSubpasses = &one;
+		if (Bad(vkCreateRenderPass(dev_, &ri, nullptr, &sidePass_), "the sides' render pass"))
+			return false;
+		for (int i = 0; i < 8; i++) {
+			VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+			fi.renderPass = sidePass_, fi.attachmentCount = 1, fi.pAttachments = &sideView_[i / 4][i % 4], fi.width = kW / 2, fi.height = kH / 2, fi.layers = 1;
+			if (Bad(vkCreateFramebuffer(dev_, &fi, nullptr, &sideFb_[i / 4][i % 4]), "a side's framebuffer"))
+				return false;
+		}
+
 		VkSamplerCreateInfo sa{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
 		sa.magFilter = sa.minFilter = VK_FILTER_LINEAR;
 		sa.addressModeU = sa.addressModeV = sa.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-		const VkDescriptorSetLayoutBinding lb[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-		                                            {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+		VkDescriptorSetLayoutBinding lb[5];
+		for (uint32_t i = 0; i < 5; i++)
+			lb[i] = {i, i == 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 		VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-		li.bindingCount = 2, li.pBindings = lb;
+		li.bindingCount = 5, li.pBindings = lb;
 		const VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push)};
-		const VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+		const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}};
 		VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-		di.maxSets = 1, di.poolSizeCount = 1, di.pPoolSizes = &ps;
+		di.maxSets = 1, di.poolSizeCount = 2, di.pPoolSizes = ps;
 		if (Bad(vkCreateSampler(dev_, &sa, nullptr, &sampler_), "a sampler") ||
 		    Bad(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &setLayout_), "a set layout") ||
 		    Bad(vkCreateDescriptorPool(dev_, &di, nullptr, &setPool_), "a descriptor pool"))
@@ -514,27 +637,40 @@ private:
 		da.descriptorPool = setPool_, da.descriptorSetCount = 1, da.pSetLayouts = &setLayout_;
 		if (Bad(vkAllocateDescriptorSets(dev_, &da, &set_), "a descriptor set"))
 			return false;
-		const VkDescriptorImageInfo im[2] = {{sampler_, camsView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}, {sampler_, vertsView_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-		VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
-		for (uint32_t i = 0; i < 2; i++)
-			wr[i].dstSet = set_, wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, wr[i].pImageInfo = &im[i];
-		vkUpdateDescriptorSets(dev_, 2, wr, 0, nullptr);
+		const VkImageView look[5] = {camsView_, vertsView_, VK_NULL_HANDLE, sidesView_[0], sidesView_[1]};
+		const VkDescriptorBufferInfo lens{lenses_.buffer, 0, VK_WHOLE_SIZE};
+		VkDescriptorImageInfo im[5];
+		VkWriteDescriptorSet wr[5];
+		for (uint32_t i = 0; i < 5; i++) {
+			im[i] = {sampler_, look[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+			wr[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+			wr[i].dstSet = set_, wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].descriptorType = lb[i].descriptorType;
+			wr[i].pImageInfo = i == 2 ? nullptr : &im[i], wr[i].pBufferInfo = i == 2 ? &lens : nullptr;
+		}
+		vkUpdateDescriptorSets(dev_, 5, wr, 0, nullptr);
 		VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 		pl.setLayoutCount = 1, pl.pSetLayouts = &setLayout_, pl.pushConstantRangeCount = 1, pl.pPushConstantRanges = &pr;
 		if (Bad(vkCreatePipelineLayout(dev_, &pl, nullptr, &layout_), "a pipeline layout"))
 			return false;
 
-		VkShaderModule mod[3] = {};
-		VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-		mi.codeSize = sizeof(roomview_warp_vert), mi.pCode = roomview_warp_vert;
-		if (Bad(vkCreateShaderModule(dev_, &mi, nullptr, &mod[0]), "the vertex shader"))
-			return false;
-		mi.codeSize = sizeof(roomview_warp_frag), mi.pCode = roomview_warp_frag;
-		if (Bad(vkCreateShaderModule(dev_, &mi, nullptr, &mod[1]), "the fragment shader"))
-			return false;
-		mi.codeSize = sizeof(roomview_warp_depth_frag), mi.pCode = roomview_warp_depth_frag; // (the Adreno needs one: see there)
-		if (Bad(vkCreateShaderModule(dev_, &mi, nullptr, &mod[2]), "the depth pass's shader"))
-			return false;
+		const struct
+		{
+			const uint32_t *code;
+			size_t size;
+			const char *what;
+		} shader[6] = {{roomview_warp_vert, sizeof(roomview_warp_vert), "the vertex shader"},
+		               {roomview_warp_frag, sizeof(roomview_warp_frag), "the fragment shader"},
+		               {roomview_warp_depth_frag, sizeof(roomview_warp_depth_frag), "the depth pass's shader"}, // (the Adreno needs one: see there)
+		               {roomview_side_vert, sizeof(roomview_side_vert), "the sides' vertex shader"},
+		               {roomview_side_match_frag, sizeof(roomview_side_match_frag), "the sides' first shader"},
+		               {roomview_side_vote_frag, sizeof(roomview_side_vote_frag), "the sides' second shader"}};
+		VkShaderModule mod[6] = {};
+		for (int i = 0; i < 6; i++) {
+			VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+			mi.codeSize = shader[i].size, mi.pCode = shader[i].code;
+			if (Bad(vkCreateShaderModule(dev_, &mi, nullptr, &mod[i]), shader[i].what))
+				return false;
+		}
 		VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
 		st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = mod[0], st[0].pName = "main";
 		st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = mod[2], st[1].pName = "main";
@@ -574,6 +710,16 @@ private:
 		ba.dstColorBlendFactor = ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE, ba.colorBlendOp = ba.alphaBlendOp = VK_BLEND_OP_ADD;
 		if (Bad(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &blend_), "the blend pipeline"))
 			return false;
+		const VkViewport half{0, 0, (float)(kW / 2), (float)(kH / 2), 0, 1};
+		const VkRect2D whole{{0, 0}, {(uint32_t)kW / 2, (uint32_t)kH / 2}};
+		vw.pViewports = &half, vw.pScissors = &whole;
+		st[0].module = mod[3], rs.cullMode = VK_CULL_MODE_NONE, ba.blendEnable = VK_FALSE, ba.colorWriteMask = 15;
+		gi.pDepthStencilState = nullptr, gi.pDynamicState = nullptr, gi.renderPass = sidePass_;
+		for (int i = 0; i < 2; i++) {
+			st[1].module = mod[4 + i];
+			if (Bad(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &side_[i]), "a side's pipeline"))
+				return false;
+		}
 		for (VkShaderModule m : mod)
 			vkDestroyShaderModule(dev_, m, nullptr);
 		return true;
@@ -590,7 +736,7 @@ private:
 	VkCommandPool cmdPool_ = VK_NULL_HANDLE;
 	VkCommandBuffer cmd_ = VK_NULL_HANDLE;
 	VkFence fence_ = VK_NULL_HANDLE;
-	Buffer staging_, vertices_, depths_, indices_;
+	Buffer staging_, vertices_, depths_, indices_, lenses_;
 	std::vector<CameraLayers> layers_ = std::vector<CameraLayers>(4);
 	std::vector<uint16_t> last_[4]; //!< the depth they were made from, and how many pictures ago
 	int same_[4] = {};
@@ -599,7 +745,13 @@ private:
 	VkDeviceMemory camsMem_ = VK_NULL_HANDLE, vertsMem_ = VK_NULL_HANDLE, depthMem_ = VK_NULL_HANDLE;
 	VkImageView camsView_ = VK_NULL_HANDLE, vertsView_ = VK_NULL_HANDLE, depthView_ = VK_NULL_HANDLE;
 	VkFormat depthFormat_ = VK_FORMAT_D16_UNORM; //!< the one every device has
-	bool camsReady_ = false;
+	bool camsReady_ = false, sidesReady_ = false;
+	VkImage sides_[2] = {}; //!< of each camera, beside its edges: how the other cameras' pictures fit; which surface a pixel belongs to
+	VkDeviceMemory sidesMem_[2] = {};
+	VkImageView sidesView_[2] = {}, sideView_[2][4] = {};
+	VkFramebuffer sideFb_[2][4] = {};
+	VkRenderPass sidePass_ = VK_NULL_HANDLE;
+	VkPipeline side_[2] = {};
 	VkRenderPass pass_ = VK_NULL_HANDLE;
 	VkSampler sampler_ = VK_NULL_HANDLE;
 	VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;

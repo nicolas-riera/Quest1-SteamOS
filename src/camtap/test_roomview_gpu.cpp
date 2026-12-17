@@ -187,14 +187,25 @@ int main(int argc, char **argv)
 			bad++, printf("FAILED\n");
 	}
 	const int frames = argc > 1 ? atoi(argv[1]) : 0;
-	timespec a, b, ca, cb;
-	clock_gettime(CLOCK_MONOTONIC, &a), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ca);
-	for (int i = 0; i < frames; i++)
-		gpu.Draw(im, in, eye, target);
-	clock_gettime(CLOCK_MONOTONIC, &b), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cb);
-	if (frames)
-		printf("%s: %.2f ms a frame, %.2f of CPU\n", gpu.DeviceName(), ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / frames,
-		       ((cb.tv_sec - ca.tv_sec) * 1e3 + (cb.tv_nsec - ca.tv_nsec) / 1e6) / frames);
+	for (int plate = 0; plate < 2 && frames; plate++) {
+		for (int c = 0; c < 4; c++) {
+			const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+			double d[3], light;
+			for (int i = 0; i < 640 * 480; i++)
+				if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
+					Cast(o, d, plate, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
+			for (int i = 0; i < RoomviewGpu::kVerts; i++)
+				if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
+					inv[c][i] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, plate, light));
+		}
+		timespec a, b, ca, cb;
+		clock_gettime(CLOCK_MONOTONIC, &a), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ca);
+		for (int i = 0; i < frames; i++)
+			gpu.Draw(im, in, eye, target);
+		clock_gettime(CLOCK_MONOTONIC, &b), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cb);
+		printf("%s, %s: %.2f ms a frame, %.2f of CPU\n", gpu.DeviceName(), plate ? "with a plate" : "a bare room",
+		       ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / frames, ((cb.tv_sec - ca.tv_sec) * 1e3 + (cb.tv_nsec - ca.tv_nsec) / 1e6) / frames);
+	}
 	printf(bad ? "%d problems\n" : "ok\n", bad);
 	return bad != 0;
 }

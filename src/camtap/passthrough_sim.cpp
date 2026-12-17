@@ -4,9 +4,12 @@
 // would see it at the picture's capture. Numbers for each scene, and with SIM_OUT=<dir> the pictures side by side
 // (the truth, what is drawn).
 //
+// With SIM_TRUE_VIEWS the cameras' views of the depth are the truth.
+//
 //   passthrough_sim [scene=all] [model=3]   scenes: wave (an arm waved low in front), high (at eye level), reach (towards
 //                                           the face and back), head (a still arm, the head moves), room (no arm, the head moves)
-//                                           desk (sitting at a white one, looking about), sleeve (the same, an arm over it)
+//                                           desk (sitting at a white one, looking about), sleeve (the same, an arm over it),
+//                                           stretch (the same, the arm stretched out, in a light sleeve)
 //                                           models: 1 the provider until 2026-12-17 (camtap's CPU composite), 3 each eye's own
 //                                           picture, by the provider's GPU code (roomview_gpu.h; Mesa's software Vulkan does):
 //                                           gray levels only
@@ -171,7 +174,8 @@ struct Driver
 	Pose meshPose, last;
 	Grid grid;
 	double lastT = -1, easeT = 0;
-	bool turn = false;
+	int turn = 0;
+	std::vector<uint8_t> known; //!< the grid's cells that are measured
 	bool Init(const Cameras &cams)
 	{
 		auto rig = [&](StereoDenseRig &r, int l, int q, int w) {
@@ -214,33 +218,41 @@ struct Driver
 	}
 	void Depth(const std::vector<uint8_t> img[4], const Pose &head, double T, bool both)
 	{
-		turn = !turn;
-		bottom.Compute(img[0].data(), img[2].data(), 640);
-		if (turn || both)
-			top.Compute(img[1].data(), img[3].data(), 640);
-		dense.SetRigFresh(1, turn || both);
-		double m[12];
-		head.M34(m);
-		dense.SetPose(m);
+		// as camera.cpp's DenseStep: the cameras' views of every frame set, with the grid of one before; then every third time the
+		// grid, with the top pair every sixth
 		const uint8_t *im[4] = {img[0].data(), img[1].data(), img[2].data(), img[3].data()};
-		if (grid.ok) {
+		bottom.Compute(im[0], im[2], 640);
+		if (!grid.ok)
+			grid.ok = true, grid.pose = head, grid.depth.assign(p.cols * p.rows, (float)p.defaultDepthM);
+		const double cosStep = (head.R[0] * last.R[0] + head.R[1] * last.R[1] + head.R[2] * last.R[2] + head.R[3] * last.R[3] + head.R[4] * last.R[4] +
+		                        head.R[5] * last.R[5] + head.R[6] * last.R[6] + head.R[7] * last.R[7] + head.R[8] * last.R[8] - 1) / 2;
+		float from[12]; // this head's frame -> the grid's
+		for (int c = 0; c < 4; c++) {
+			const V3 v = InvRot(grid.pose, c < 3 ? head.Rot({c == 0 ? 1. : 0., c == 1 ? 1. : 0., c == 2 ? 1. : 0.}) : head.t - grid.pose.t);
+			from[c] = (float)v.x, from[4 + c] = (float)v.y, from[8 + c] = (float)v.z;
+		}
+		views.Update(bottom, im, grid.depth.data(), known.empty() ? nullptr : known.data(), from, true, cosStep < cos(0.5 / kDeg) || Len(head.t - last.t) > 0.02);
+		last = head;
+		if (turn++ % 3 == 0 || both) {
+			const bool doTop = turn % 6 == 1 || both;
+			if (doTop)
+				top.Compute(im[1], im[3], 640);
+			dense.SetRigFresh(1, doTop);
+			double m[12];
+			head.M34(m);
+			dense.SetPose(m);
 			std::vector<float> g(p.cols * p.rows);
 			views.CellGrays(im, grid.depth.data(), g.data());
 			dense.SetGrays(g.data());
+			dense.Update(lastT >= 0 ? T - lastT : 0.1);
+			lastT = T;
+			grid.pose = head, known.resize(g.size());
+			for (int i = 0; i < p.cols * p.rows; i++)
+				grid.depth[i] = dense.Depth(i), known[i] = dense.CellSource(i) == StereoDense::kMeasured || dense.CellSource(i) == StereoDense::kFused;
 		}
-		dense.Update(lastT >= 0 ? T - lastT : 0.1);
-		lastT = T;
-		grid.ok = true, grid.pose = head, grid.depth.resize(p.cols * p.rows);
-		for (int i = 0; i < p.cols * p.rows; i++)
-			grid.depth[i] = dense.Depth(i);
-		const double cosStep = (head.R[0] * last.R[0] + head.R[1] * last.R[1] + head.R[2] * last.R[2] + head.R[3] * last.R[3] + head.R[4] * last.R[4] +
-		                        head.R[5] * last.R[5] + head.R[6] * last.R[6] + head.R[7] * last.R[7] + head.R[8] * last.R[8] - 1) / 2;
-		views.Update(bottom, im, grid.depth.data(), nullptr, true, cosStep < cos(0.5 / kDeg) || Len(head.t - last.t) > 0.02);
-		last = head;
 		tgt.resize(dirs.size());
 		for (size_t i = 0; i < dirs.size(); i++)
 			tgt[i] = grid.At(dirs[i]);
-		// (WarpEase is left out: a head that turns here turns slowly)
 	}
 	void Ease(double now, bool ease)
 	{
@@ -493,6 +505,11 @@ static World At(const std::string &scene, double t)
 		w.sc.handPos = {0.10 + 0.12 * s, -0.17 + 0.03 * c, -0.42};
 		w.head = Yawed(2 + 6 * s, -32 + 3 * c, {0.03 * s, 0.01 * c, 0.02 * c});
 	}
+	if (scene == "stretch") { // an arm in a light sleeve stretched out over the desk
+		w.sc.office = w.sc.light = true, w.sc.StretchedArm();
+		w.sc.handPos = {0.04 + 0.06 * s, -0.10 + 0.03 * c, -0.50};
+		w.head = Yawed(2 + 4 * s, -14 + 3 * c, {0.03 * s, 0.01 * c, 0.02 * c});
+	}
 	if (scene == "head" || scene == "room")
 		w.head = YawPose(12 * s, {0.10 * s, 0.02 * c, 0.04 * c});
 	return w;
@@ -524,7 +541,7 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 	std::vector<uint8_t> img[4];
 	Tally hand, around, rest;
 	int shots = 0;
-	double depthOff[2] = {}, depthBad[2] = {}, depthN[2] = {}; // bottom, top cameras
+	double depthOff[4] = {}, depthBad[4] = {}, depthN[4] = {}; // bottom, top cameras; on the arm alone
 	const int frames = (int)(seconds * 30);
 	double nextShow = 0.45;
 	// the depth for frame k is computed at its arrival (its result kept back until it is due)
@@ -648,6 +665,13 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 			drv.Ease(arr, true);
 			publish();
 		}
+		if (getenv("SIM_TRUE_VIEWS")) // what is left is the drawing's
+			for (int c = 0; c < 4; c++)
+				for (int i = 0; i < CameraViews::kVerts; i++) {
+					double d[3];
+					if (cams.Ray(c, i % CameraViews::kCols * 8, i / CameraViews::kCols * 8, d))
+						const_cast<uint16_t *>(drv.views.Vertices(c))[i] = (uint16_t)(Q1CAM_VIEW_SCALE / std::max(0.14, w.sc.Cast(w.head.Apply(cams.Pos(c)), w.head.Rot({d[0], d[1], d[2]})).t));
+				}
 		for (int c = 0; c < 4 && k > 9; c++) // each camera's depth against the truth, in the degrees that 8 cm make of the difference
 			for (int i = 0; i < CameraViews::kVerts; i++) {
 				const int x = i % CameraViews::kCols * 8, y = i / CameraViews::kCols * 8;
@@ -660,6 +684,8 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 				const Hit h = w.sc.Cast(w.head.Apply(cams.Pos(c)), w.head.Rot(D));
 				const double off = fabs(1 / h.t - drv.views.Vertices(c)[i] / Q1CAM_VIEW_SCALE) * 0.08 * kDeg;
 				depthOff[c % 2] += off, depthBad[c % 2] += off > 1, depthN[c % 2]++;
+				if (h.obj == 11)
+					depthOff[2 + c % 2] += off, depthBad[2 + c % 2] += off > 1, depthN[2 + c % 2]++;
 			}
 		if (outDir && k % 5 == 4) { // each camera's depth: the truth above, what the driver has below (white = 25 cm)
 			const int C = CameraViews::kCols, R = CameraViews::kRows;
@@ -692,8 +718,10 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 		}
 	}
 	printf("%s, model %d, contrast %.2f%s:\n", scene.c_str(), model, At(scene, 0).sc.contrast, perfect ? ", perfect depth" : "");
-	for (int t = 0; t < 2; t++)
-		printf("    %-22s off by %.2f deg at 8 cm, over 1 deg %4.1f %%\n", t ? "the top cameras' depth" : "the bottom cameras' depth", depthOff[t] / depthN[t], 100 * depthBad[t] / depthN[t]);
+	for (int t = 0; t < 4; t++)
+		if (depthN[t])
+			printf("    the %s cameras' depth%s off by %.2f deg at 8 cm, over 1 deg %4.1f %%\n", t % 2 ? "top" : "bottom", t / 2 ? ", on the arm" : "", depthOff[t] / depthN[t],
+			       100 * depthBad[t] / depthN[t]);
 	hand.Print("the hand"), around.Print("within 6 deg of it"), rest.Print("the rest");
 	fflush(stdout);
 }
@@ -711,7 +739,7 @@ int main(int argc, char **argv)
 	Gpu gpu;
 	if (model == 3 && !gpu.Init(cams))
 		return 1;
-	for (const char *s : {"wave", "high", "reach", "head", "room", "table", "desk", "sleeve"})
+	for (const char *s : {"wave", "high", "reach", "head", "room", "table", "desk", "sleeve", "stretch"})
 		if (which == "all" || which.find(s) != std::string::npos)
 			Play(cams, s, model, &gpu);
 	return 0;

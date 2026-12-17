@@ -116,6 +116,7 @@ struct Scene
 	double contrast = 1;
 	bool desk = false; //!< the headset lies on a desk: too near for any pair to match
 	bool office = false; //!< sitting at a white desk, blown out in the cameras: its edges against the wall and the floor
+	bool light = false; //!< and the arm in it has a light sleeve with folds, nearly blown out, a watch, and curtains behind it
 	bool hand = false; //!< a hand (a ball of 9 cm) at handPos with the arm behind it (dense_eval's RunLive)
 	V3 handPos;
 	struct Capsule
@@ -133,6 +134,15 @@ struct Scene
 		       {{-0.01, 0.045, 0}, {-0.015, 0.125, -0.01}, 0.009}, {{-0.028, 0.04, 0}, {-0.04, 0.11, -0.01}, 0.009},
 		       {{-0.035, -0.02, 0}, {-0.085, 0.04, -0.005}, 0.011}, {{0, -0.05, 0.01}, {0.04, -0.30, 0.17}, 0.034}};
 	}
+	//! The same hand at the end of an arm stretched out over the desk, in a wide sleeve
+	void StretchedArm()
+	{
+		OpenHand();
+		for (Capsule &c : arm) // the fingers forward and up
+			c.a = Tilt(c.a), c.b = Tilt(c.b);
+		arm.back() = {{0, -0.03, 0.05}, {-0.10, -0.17, 0.36}, 0.045};
+	}
+	static V3 Tilt(V3 p) { return {p.x, p.y * 0.77 + p.z * 0.64, p.z * 0.77 - p.y * 0.64}; }
 	// returns the nearest hit of the ray o + t d (d unit), t > 1e-3
 	Hit Cast(V3 o, V3 d) const
 	{
@@ -205,8 +215,8 @@ struct Scene
 		if (!arm.empty()) {
 			// the ball around it all first (the arm is ~25 cm around (0.02, -0.1, 0.08))
 			const V3 oc = o - (handPos + V3{0.0, -0.1, 0.07});
-			const double b = Dot(oc, d);
-			if (b * b - Dot(oc, oc) + 0.29 * 0.29 > 0)
+			const double b = Dot(oc, d), far = light ? 0.45 : 0.29;
+			if (b * b - Dot(oc, oc) + far * far > 0)
 				for (const Capsule &c : arm) {
 					const double t = CastCapsule(o - handPos, d, c);
 					if (t > 1e-3 && t < h.t)
@@ -250,17 +260,30 @@ struct Scene
 		case 10: v = Tex(p, 20, contrast, 9) * 0.6 + 0.25; break;
 		case 11:
 			v = Tex((p - handPos), 45, contrast * 0.6, 10) * 0.4 + 0.45; // skin: weak texture, brighter than the room
-			if (office && p.y < handPos.y - 0.04)
+			if (light) {
+				const V3 q = p - handPos;
+				const double along = Dot(q - V3{0, -0.03, 0.05}, V3{-0.28, -0.40, 0.87});
+				if (along > 0.045) // the sleeve: no texture but its folds
+					v = 0.86 + 0.06 * (Tex(q, 60, contrast, 16) - 0.5) - 0.8 * std::max(0.0, VNoise({along * 22 + q.x * 9, q.y * 14, 0}, 17) - 0.68);
+				else if (along > 0.015)
+					v = 0.1 + 0.1 * Tex(q, 80, contrast, 18);
+				else
+					v = std::min(1.0, v * 1.15);
+			} else if (office && p.y < handPos.y - 0.04)
 				v *= 0.3; // a dark sleeve
 			else if (office)
 				v *= 0.65;
 			break;
-		case 12: return 1.25 + 0.04 * (Tex({p.x, 0, p.z}, 30, contrast, 12) - 0.5);
+		case 12: return (light ? 0.62 : 1.25) + 0.04 * (Tex({p.x, 0, p.z}, 30, contrast, 12) - 0.5);
 		case 13: v = 0.75 + 0.1 * (Tex(p, 20, contrast, 13) - 0.5); break;
 		case 14: v = 0.2 + 0.5 * (Tex(p, 60, 1, 14) > 0.55); break;
 		case 15: v = 0.08 + 0.1 * Tex(p, 60, contrast, 15); break;
 		default: v = 0.3;
 		}
+		if (light && h.obj == 1 && p.x > -0.2 && p.x < 0.9) // curtains: their folds
+			v = 0.42 + 0.16 * sin(p.x * 38 + 1.5 * sin(p.x * 11));
+		else if (light && h.obj == 1 && p.x <= -0.2) // and something dark
+			v = 0.12 + 0.25 * Tex(p, 9, contrast, 19);
 		// a poster on the far wall: strong texture
 		if (h.obj == 1 && !office && p.x > -0.8 && p.x < 0.4 && p.y > -0.2 && p.y < 0.8)
 			v = Tex(p, 50, contrast * 1.6, 11) * 0.8 + 0.1;

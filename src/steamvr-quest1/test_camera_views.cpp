@@ -81,7 +81,7 @@ struct Setup
 		std::vector<uint8_t> c, d;
 		Render(1, cardX, c), Render(3, cardX, d);
 		const uint8_t *img[4] = {a.data(), c.data(), b.data(), d.data()};
-		views.Update(rig, img, grid.data(), nullptr, true, false);
+		views.Update(rig, img, grid.data(), nullptr, nullptr, true, false);
 	}
 	// the share of a camera's vertices on the card (or well off it) that are at the right distance (12 %)
 	double Right(int cam, double cardX, bool card)

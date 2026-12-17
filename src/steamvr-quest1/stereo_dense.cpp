@@ -313,7 +313,8 @@ void StereoDenseRig::FillRows()
 				r[to] = std::max(r[to], l[x]);
 		}
 	};
-	auto gaps = [&](const uint16_t *d, const uint16_t *all, const uint8_t *in, uint16_t *out) {
+	const int other = params_.other;
+	auto gaps = [&](const uint16_t *d, const uint16_t *all, const uint8_t *in, const uint8_t *img, uint16_t *out) {
 		for (int x = 0, last = -1; x < W; x++) {
 			const int b = d[x] ? d[x] : all[x];
 			if (!b)
@@ -323,7 +324,12 @@ void StereoDenseRig::FillRows()
 			const int gap = x - last - 1;
 			if (last >= 0 && gap > 0 && gap <= params_.maxGap) {
 				const int a = d[last] ? d[last] : all[last], step = abs(a - b);
+				int lo = std::min(img[last], img[x]), hi = std::max(img[last], img[x]);
 				if (step <= 24) {
+					bool same = true; // something else in between: not the surface going on (a hand in front of a curtain)
+					for (int k = last + 1; k < x && gap > 3; k++)
+						same = same && img[k] >= lo - other && img[k] <= hi + other;
+					if (same)
 					for (int k = last + 1; k < x; k++)
 						if (in[k])
 							out[k] = (uint16_t)(a + (b - a) * (k - last) / (x - last));
@@ -339,8 +345,8 @@ void StereoDenseRig::FillRows()
 	for (int y = 0; y < H; y++) {
 		const size_t at = (size_t)y * W;
 		toRight(&disp_[at], &dispR_[at]), toRight(&all_[at], &allR_[at]);
-		gaps(&disp_[at], &all_[at], &inL_[at], &hintL_[at]);
-		gaps(&dispR_[at], &allR_[at], &inR_[at], &hintR_[at]);
+		gaps(&disp_[at], &all_[at], &inL_[at], &rl_[at], &hintL_[at]);
+		gaps(&dispR_[at], &allR_[at], &inR_[at], &rr_[at], &hintR_[at]);
 	}
 }
 
