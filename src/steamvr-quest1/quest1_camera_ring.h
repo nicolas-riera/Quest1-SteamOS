@@ -90,38 +90,13 @@ struct q1cam_poses
 	struct q1cam_pose_entry entry[Q1CAM_POSES_COUNT];
 };
 
-/* The passthrough's depth as driver_quest1 meshes it (camera.cpp, the dense stereo grid), for the passthrough provider:
- * each eye's image is filled from the other side's cameras where its own cameras do not see (the nose side, beyond ~47
- * degrees), and those are ~11 cm away, so their pixels must be found through the same depth the roomview mesh has.
- * depth_m[row * cols + col] is metres along the cell's direction from the head (device frame: x right, y up, -z
- * forward; azimuth atan2(x, -z) from az_min to az_max over the columns, elevation asin(y) from el_max down to el_min
- * over the rows), in the head frame at capture_mono_ns, whose raw pose is raw_from_head. valid 0: no depth (the fixed
- * sphere of default_m). */
-#define Q1CAM_DEPTH_PATH "/dev/shm/quest1-depth-grid"
-#define Q1CAM_DEPTH_MAGIC 0x44433151u /* "Q1CD" */
-#define Q1CAM_DEPTH_MAX_CELLS 4096
-
-struct q1cam_depth_grid
-{
-	uint32_t magic;
-	volatile uint32_t seq; /* odd while the writer fills it */
-	uint32_t cols, rows, valid, _pad;
-	float az_min_deg, az_max_deg, el_min_deg, el_max_deg;
-	float default_m;
-	float fade_deg;          /* the mesh fades from the grid to default_m over this many degrees inside the grid's edge */
-	int64_t capture_mono_ns;
-	float raw_from_head[12]; /* row-major 3x4 */
-	float depth_m[Q1CAM_DEPTH_MAX_CELLS];
-};
-
 /* The depth the mesh takes at grid coordinates (gx, gy) (cell centres at integers, clamped to the grid): bilinear in
  * inverse depth (what a flat surface is linear in), except across a depth edge inside the 2x2 cells, where it goes to
  * one side or the other: blending the near and the far side puts the point in mid-air and stretches the triangles over
  * the edge. The near side wins from 30 % of the weight, since the eye sees a bent hand before a bent wall (Meta's
  * mesh.favor_foreground). Both transitions are ramps, as a hard switch makes a vertex hop when a cell's depth wavers.
  * Until 2026-12-17 the near side won at any weight: a cell-wide rim of the room moved with every near object
- * (docs/passthrough.md, "Semi-global matching"). Used by the mesh (camera.cpp) and by the provider, so both place a point
- * at the same depth. */
+ * (docs/passthrough.md, "Semi-global matching"). */
 static inline float q1cam_depth_at(const float *depth, int cols, int rows, float gx, float gy)
 {
 	gx = gx < 0 ? 0 : gx > cols - 1 ? (float)(cols - 1) : gx;
@@ -140,6 +115,26 @@ static inline float q1cam_depth_at(const float *depth, int cols, int rows, float
 	}
 	return 1 / v;
 }
+
+/* The passthrough's depth as each camera sees it (driver_quest1's camera_views.h), for the provider's picture of each eye
+ * (src/camtap/roomview_gpu.h): for every Q1CAM_VIEW_STEP-th raw pixel of the four cameras, the inverse distance from the
+ * camera in 1 / Q1CAM_VIEW_SCALE per metre, and how much to trust that camera there (65535 = wholly). From the pictures of capture_mono_ns themselves: the provider waits for it. */
+#define Q1CAM_VIEWS_PATH "/dev/shm/quest1-depth-views"
+#define Q1CAM_VIEWS_MAGIC 0x56433151u /* "Q1CV" */
+#define Q1CAM_VIEW_STEP 8
+#define Q1CAM_VIEW_COLS (640 / Q1CAM_VIEW_STEP + 1)
+#define Q1CAM_VIEW_ROWS (480 / Q1CAM_VIEW_STEP + 1)
+#define Q1CAM_VIEW_SCALE 8191.875f /* 65535 is 8 per metre */
+
+struct q1cam_depth_views
+{
+	uint32_t magic;
+	volatile uint32_t seq; /* odd while the writer fills it; a futex word, woken when done */
+	uint32_t valid;        /* 0: no depth (switched off): everything at the room view's fixed distance */
+	uint32_t _pad;
+	int64_t capture_mono_ns;
+	uint16_t vertex[Q1CAM_MAX_CAMS][Q1CAM_VIEW_COLS * Q1CAM_VIEW_ROWS][2]; /* by camera id: inverse distance, trust */
+};
 
 static inline uint64_t q1cam_ring_file_size(uint32_t slot_bytes)
 {

@@ -24,6 +24,7 @@
 // SLAM exposure), delivered as RGBX32 (default), RGB24, NV12 or YUYV16.
 
 #include "camera.h"
+#include "camera_views.h"
 #include "q1json.h"
 #include "quest1_camera_ring.h"
 #include "roomview_mesh.h"
@@ -1299,6 +1300,8 @@ private:
 			double v[3];
 			for (int i = 0; i < 3; i++)
 				v[i] = a.R[i][2] + b.R[i][2]; // mean optical axis, device frame
+			if (&r == &denseBottom)
+				BottomPairView(v);
 			bool ok = r.Configure(p, proj(a), proj(b), a.t, b.t, v, a.w, a.h);
 			CLog("quest1 camera: dense stereo rig %d/%d: %s (baseline %.3f m)\n", l, rr, ok ? "ok" : "unusable", ok ? r.Baseline() : 0.0);
 			return ok;
@@ -1307,13 +1310,29 @@ private:
 		top.rectW = 96; // the top pair's views overlap only around the middle
 		denseBottomOk = rig(denseBottom, 0, 2, bottom);
 		denseTopOk = rig(denseTop, 1, 3, top);
-		if (!denseBottomOk && !denseTopOk)
+		if (!denseBottomOk)
 			return;
 		dense.Configure(denseParams);
-		if (denseBottomOk)
-			dense.AddRig(&denseBottom);
+		dense.AddRig(&denseBottom);
 		if (denseTopOk)
 			dense.AddRig(&denseTop);
+		CameraViews::Camera vc[4];
+		for (int i = 0; i < 4; i++) {
+			const CamModel c = cams[i];
+			memcpy(vc[i].pos, c.t, sizeof(vc[i].pos));
+			vc[i].project = proj(c);
+			vc[i].ray = [c](double px, double py, double d[3]) {
+				double r[3];
+				// (the model's pixel centres are at integers)
+				if (!FisheyeRay([&](const double q[3], double &x, double &y) { return c.Project(q, x, y); }, c.f, c.cx, c.cy, px - 0.5, py - 0.5, r))
+					return false;
+				for (int k = 0; k < 3; k++)
+					d[k] = c.R[k][0] * r[0] + c.R[k][1] * r[1] + c.R[k][2] * r[2];
+				return true;
+			};
+		}
+		const bool swapped = cams[0].t[0] > cams[2].t[0];
+		views.Configure(vc, denseBottom, swapped ? 2 : 0, swapped ? 0 : 2, swapped ? 3 : 1, swapped ? 1 : 3, denseParams);
 		denseOn = true;
 		BuildGridMap(denseParams.cols, denseParams.rows, denseParams.azMinDeg, denseParams.azMaxDeg, denseParams.elMinDeg, denseParams.elMaxDeg);
 		CLog("quest1 camera: dense stereo depth, %dx%d cells\n", denseParams.cols, denseParams.rows);
@@ -1356,13 +1375,12 @@ private:
 			for (int i = 0; i < 3; i++)
 				verts[v * 3 + i] = defaultRadius * dirs[v * 3 + i];
 		prevR.clear();
-		tgtR.clear(), curR.clear(), easeNs = 0;
-		PublishGrid(false, 0, 0, 0, nullptr);
+		tgtR.clear();
+		PublishViews(false, 0);
 	}
 
 	//! The radii the sphere's vertices move to (tgtR) from the latest depth grid (bilinear; with favorForeground, the nearer
-	//! side across a depth edge: q1cam_depth_at, which the provider uses too), fading to the default radius over the grid's
-	//! last 10 degrees. EaseStep moves the published vertices there.
+	//! side across a depth edge: q1cam_depth_at), fading to the default radius over the grid's last 10 degrees
 	template <class Grid>
 	void UpdateDepth(const Grid &depth, bool favorForeground = false)
 	{
@@ -1388,104 +1406,44 @@ private:
 		}
 	}
 
-	/*
-	 * The ease (user, 2026-12-01: "instead of a change happening all at once, a bit of ease", like Meta's depth): the
-	 * depth comes 10 times a second, and each new grid used to replace the mesh at once, so every change of depth was a
-	 * step, ten a second. Now the mesh is published with every camera frame set (30 a second) and each vertex moves a
-	 * share of the way to its target each time: 1 - exp(-dt / tau), tau = 30 ms (45 until 2026-12-17, with depths 100 ms
-	 * apart), so a new depth is 67 % there after one frame set and 89 % when the next depth comes: a hand coming in still
-	 * lands at once to the eye, but nothing jumps. The radii are in the head frame of the newest depth: when a grid comes with the head turned,
-	 * WarpEase first carries the published radii into the new head frame (each vertex takes the radius the old mesh had
-	 * in the same room direction), so the easing never drags the old depth along the view (user, 2026-12-01: "a slight
-	 * lag, mostly when turning the head": it eased from the radius the same vertex had while looking elsewhere, and
-	 * from 20 degrees a second gave up easing altogether). Only above 150 degrees a second do the vertices jump.
-	 */
-	void WarpEase(const float oldPose[12], const float newPose[12])
+	//! The vertices go where the grid has them (tgtR). Until 2026-12-17 they eased there over 30 ms, and the mesh was published 30
+	//! times a second: the provider's pictures were then taken 8 cm from the eyes and the mesh made up for it. They are taken at
+	//! the eyes now (../camtap/roomview_gpu.h), and the mesh only for how far the head went since the capture, a centimetre or two.
+	void PlaceVertices()
 	{
-		if (curR.size() != dirs.size() / 3)
-			return;
-		float Rd[9]; // old head frame <- new head frame: Rold^T Rnew
-		for (int i = 0; i < 3; i++)
-			for (int j = 0; j < 3; j++)
-				Rd[i * 3 + j] = oldPose[0 * 4 + i] * newPose[0 * 4 + j] + oldPose[1 * 4 + i] * newPose[1 * 4 + j] +
-				                oldPose[2 * 4 + i] * newPose[2 * 4 + j];
-		if (Rd[0] + Rd[4] + Rd[8] > 2.99995f) // under ~0.6 degrees: nothing to carry
-			return;
-		warpR.resize(curR.size());
-		for (size_t v = 0; v < curR.size(); v++) {
-			if (gridW[v] <= 0) {
-				warpR[v] = curR[v];
-				continue;
-			}
-			const float *d = &dirs[v * 3];
-			const float o[3] = {Rd[0] * d[0] + Rd[1] * d[1] + Rd[2] * d[2], Rd[3] * d[0] + Rd[4] * d[1] + Rd[5] * d[2],
-			                    Rd[6] * d[0] + Rd[7] * d[1] + Rd[8] * d[2]};
-			int r0, s0;
-			float ar, as;
-			layout.Locate(o, r0, ar, s0, as);
-			const int W = layout.Segments() + 1, i00 = r0 * W + s0;
-			warpR[v] = (curR[i00] * (1 - as) + curR[i00 + 1] * as) * (1 - ar) + (curR[i00 + W] * (1 - as) + curR[i00 + W + 1] * as) * ar;
-		}
-		curR.swap(warpR);
-	}
-
-	void EaseStep(int64_t nowNs, double degPerS)
-	{
-		if (tgtR.size() != gridW.size())
-			return;
-		double a = 1;
-		if (curR.size() == tgtR.size() && easeNs) {
-			const double dt = std::min(0.5, std::max(0.0, (nowNs - easeNs) * 1e-9));
-			a = 1 - exp(-dt / 0.03);
-			if (degPerS > 150)
-				a = 1;
-		} else {
-			curR = tgtR;
-		}
-		easeNs = nowNs;
-		for (size_t v = 0; v < tgtR.size(); v++) {
-			curR[v] += (float)a * (tgtR[v] - curR[v]);
-			if (fabsf(tgtR[v] - curR[v]) < 0.0005f * tgtR[v])
-				curR[v] = tgtR[v]; // there: a still room stops publishing meshes
+		for (size_t v = 0; v < tgtR.size(); v++)
 			for (int i = 0; i < 3; i++)
-				verts[v * 3 + i] = curR[v] * dirs[v * 3 + i];
-		}
+				verts[v * 3 + i] = tgtR[v] * dirs[v * 3 + i];
 	}
 
-	//! The grid the mesh was made from, for the provider (quest1_camera_ring.h, q1cam_depth_grid); valid = false: none.
-	void PublishGrid(bool valid, int cols, int rows, int64_t capNs, const float pose[12])
+	//! The depth as each camera sees it, of the frame set of capNs (quest1_camera_ring.h, q1cam_depth_views); not valid: none.
+	//! same: what is there still holds, for this frame set too (nothing moved).
+	void PublishViews(bool valid, int64_t capNs, bool same = false)
 	{
-		if (!gridShm) {
-			int fd = open(Q1CAM_DEPTH_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		if (!viewsShm) {
+			int fd = open(Q1CAM_VIEWS_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 			if (fd < 0)
 				return;
-			if (ftruncate(fd, sizeof(q1cam_depth_grid))) {
-				close(fd);
-				return;
-			}
-			void *m = mmap(nullptr, sizeof(q1cam_depth_grid), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+			void *m = ftruncate(fd, sizeof(q1cam_depth_views)) ? MAP_FAILED
+			                                                  : mmap(nullptr, sizeof(q1cam_depth_views), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 			close(fd);
 			if (m == MAP_FAILED)
 				return;
-			gridShm = (q1cam_depth_grid *)m;
-			gridShm->magic = Q1CAM_DEPTH_MAGIC;
+			viewsShm = (q1cam_depth_views *)m;
+			if (viewsShm->seq & 1) // a writer that died in the middle
+				viewsShm->seq = viewsShm->seq + 1;
+			viewsShm->magic = Q1CAM_VIEWS_MAGIC;
 		}
-		q1cam_depth_grid *g = gridShm;
+		q1cam_depth_views *g = viewsShm;
 		__atomic_store_n(&g->seq, g->seq + 1, __ATOMIC_RELEASE);
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
-		g->valid = valid && cols * rows <= Q1CAM_DEPTH_MAX_CELLS && grid.size() == (size_t)cols * rows;
-		if (g->valid) {
-			g->cols = cols, g->rows = rows;
-			g->az_min_deg = (float)denseParams.azMinDeg, g->az_max_deg = (float)denseParams.azMaxDeg;
-			g->el_min_deg = (float)denseParams.elMinDeg, g->el_max_deg = (float)denseParams.elMaxDeg;
-			g->fade_deg = 10;
-			g->capture_mono_ns = capNs;
-			memcpy(g->raw_from_head, pose, sizeof(g->raw_from_head));
-			memcpy(g->depth_m, grid.data(), grid.size() * sizeof(float));
-		}
-		g->default_m = defaultRadius;
+		g->valid = valid;
+		g->capture_mono_ns = capNs;
+		for (int c = 0; c < Q1CAM_MAX_CAMS && valid && !same; c++)
+			memcpy(g->vertex[c], views.Vertices(c), sizeof(g->vertex[c]));
 		__atomic_thread_fence(__ATOMIC_SEQ_CST);
 		__atomic_store_n(&g->seq, g->seq + 1, __ATOMIC_RELEASE);
+		syscall(SYS_futex, (void *)&g->seq, FUTEX_WAKE, 8, nullptr, nullptr, 0);
 	}
 
 	//! Debug (QUEST1_CAMERA_DEPTH_STATS=<file>): one line per published mesh, with how much the depth part of the mesh moved since
@@ -1653,20 +1611,80 @@ private:
 		return true;
 	}
 
-	//! img: cameras 0, 2, 1, 3 (bottom left/right, top left/right)
-	bool DenseCompute(const std::vector<SrcImage> &img)
+	//! The head pose at `cap`, and how far it is from another: degrees turned, metres moved
+	static void PoseStep(const float a[12], const float b[12], double &deg, double &metres)
 	{
-		bool ok = true;
-		// the top pair sees the walls and the ceiling, seldom a hand alone: every other time is as good (dense_eval live)
-		denseTop2 = !denseTop2;
-		const bool doTop = denseTopOk && (denseTop2 || !denseBottomOk);
-		if (denseBottomOk)
-			ok = img[0].data && img[1].data && img[0].stride == img[1].stride && denseBottom.Compute(img[0].data, img[1].data, img[0].stride);
-		if (ok && doTop)
-			ok = img[2].data && img[3].data && img[2].stride == img[3].stride && denseTop.Compute(img[2].data, img[3].data, img[2].stride);
-		if (denseBottomOk && denseTopOk)
+		double tr = 0, d2 = 0;
+		for (int r = 0; r < 3; r++) {
+			for (int c = 0; c < 3; c++)
+				tr += a[r * 4 + c] * b[r * 4 + c];
+			d2 += (a[r * 4 + 3] - b[r * 4 + 3]) * (a[r * 4 + 3] - b[r * 4 + 3]);
+		}
+		deg = acos(std::max(-1.0, std::min(1.0, (tr - 1) / 2))) * 57.2958, metres = sqrt(d2);
+	}
+
+	/*
+	 * A frame set's depth, 2026-12-17. The provider draws the eyes' pictures of this very frame set with it and waits for it, so
+	 * what it needs comes first: the bottom pair's disparities, 30 times a second (a hand moves 4 degrees between two
+	 * pictures), then each camera's view of them. Then, for what they do not see and for the mesh: the grid, every third time,
+	 * with the top pair (walls, ceiling) every sixth. img: cameras 0, 2, 1, 3 (bottom left/right, top left/right).
+	 */
+	bool DenseStep(const std::vector<SrcImage> &img, int64_t cap, const float pose[12], bool havePose)
+	{
+		if (!denseBottom.Compute(img[0].data, img[1].data, img[0].stride))
+			return false;
+		// the grid is in the head frame of its own frame set
+		float m[12];
+		bool turned = gridNew;
+		const bool known = lastDepthCapNs && havePose;
+		if (known) {
+			for (int r = 0; r < 3; r++) {
+				for (int c = 0; c < 3; c++)
+					m[r * 4 + c] = lastDepthPose[r] * pose[c] + lastDepthPose[4 + r] * pose[4 + c] + lastDepthPose[8 + r] * pose[8 + c];
+				m[r * 4 + 3] = lastDepthPose[r] * (pose[3] - lastDepthPose[3]) + lastDepthPose[4 + r] * (pose[7] - lastDepthPose[7]) +
+				               lastDepthPose[8 + r] * (pose[11] - lastDepthPose[11]);
+			}
+			double deg, metres;
+			PoseStep(viewsPose, pose, deg, metres);
+			turned = turned || deg > 1 || metres > 0.03;
+		}
+		double stepDeg = 0, stepMetres = 0;
+		if (havePose)
+			PoseStep(stepPose, pose, stepDeg, stepMetres), memcpy(stepPose, pose, sizeof(stepPose));
+		if (turned && havePose)
+			memcpy(viewsPose, pose, sizeof(viewsPose)), gridNew = false;
+		if (grid.empty())
+			grid.assign((size_t)denseParams.cols * denseParams.rows, (float)denseParams.defaultDepthM);
+		views.Update(denseBottom, grid.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
+		PublishViews(true, cap);
+		gridTurn++;
+		const bool gridDue = !lastDepthCapNs || gridTurn % 3 == 0;
+		if (!gridDue || !havePose)
+			return true;
+		const bool doTop = denseTopOk && img[2].data && img[3].data && img[2].stride == img[3].stride && (gridTurn % 6 == 0 || !lastDepthCapNs);
+		if (doTop)
+			denseTop.Compute(img[2].data, img[3].data, img[2].stride);
+		if (denseTopOk)
 			dense.SetRigFresh(1, doTop);
-		return ok;
+		double p[12];
+		for (int i = 0; i < 12; i++)
+			p[i] = pose[i];
+		dense.SetPose(p);
+		if (atoi(Env("QUEST1_CAMERA_FLOOR", "0"))) {
+			// raw tracking space: floor at y = 0, up = +y; in the device frame n = R^T (0,1,0), d = t_y
+			double plane[4] = {p[4], p[5], p[6], p[7]};
+			dense.SetFloor(plane);
+		} else {
+			dense.SetFloor(nullptr);
+		}
+		dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
+		UpdateDepth(dense, true);
+		PlaceVertices();
+		LogGridStats();
+		gridNew = true;
+		memcpy(lastDepthPose, pose, sizeof(lastDepthPose));
+		lastDepthNs = MonoNs(), lastDepthCapNs = cap;
+		return true;
 	}
 
 	//! maps the 25088-byte VR_CameraPassthroughState file and keeps its "camera enabled" byte set
@@ -1720,10 +1738,10 @@ private:
 				int64_t cap = 0;
 				const bool want = DepthWanted();
 				if (ring && !want && depthActive) { // switched off in the settings: the fixed sphere again
-					depthActive = false, lastDepthNs = 0;
+					depthActive = false, lastDepthNs = lastDepthCapNs = 0;
 					ResetSphere();
 					if (denseOn)
-						dense.ResetHistory();
+						dense.ResetHistory(), views.Reset();
 					CLog("quest1 camera: passthrough depth off\n");
 				} else if (want && !depthActive) {
 					depthActive = true;
@@ -1751,69 +1769,29 @@ private:
 					continue;
 				}
 				if (denseOn) {
-					// geometry at QUEST1_CAMERA_DEPTH_HZ (default 15, every other frame set; 30 was hardly better on a moving
-					// hand, dense_eval live, for twice the CPU time), and 5 times a second while the pictures do not change
-					const int every = std::max(1, (int)lround(30.0 / std::max(1.0, atof(Env("QUEST1_CAMERA_DEPTH_HZ", "15")))));
-					bool due = ++frameSets >= every;
-					if (due && frameSets < 6 && lastDepthNs) {
+					// 5 times a second while the pictures do not change: then what is there holds
+					bool due = img.size() == 4 && (++frameSets >= 6 || !lastDepthCapNs);
+					if (!due && img.size() == 4) {
 						const bool a = changeBottom.Update(img[0].data, img[0].w, img[0].h, img[0].stride);
-						const bool b = img.size() == 4 && img[2].data && changeTop.Update(img[2].data, img[2].w, img[2].h, img[2].stride);
+						const bool b = img[2].data && changeTop.Update(img[2].data, img[2].w, img[2].h, img[2].stride);
 						due = a || b;
 					}
 					if (!due) {
 						ring->Done();
-						// between two grids: the vertices ease on towards the newest one (EaseStep), one mesh per frame set
-						if (lastDepthNs && MonoNs() - lastDepthNs < 1000000000LL && curR != tgtR) {
-							EaseStep(MonoNs(), easeDegPerS);
-							PublishMesh(++meshId, false, lastDepthPose);
-						}
+						PublishViews(true, cap, true);
 						continue;
 					}
 					frameSets = 0;
-					int64_t t0 = MonoNs();
+					const int64_t t0 = MonoNs(), depthBefore = lastDepthCapNs;
 					const double cpu0 = ThreadCpuMs();
-					bool ok = img.size() == 4 && DenseCompute(img);
-					const int64_t tCompute = MonoNs();
+					const bool havePose = MeshPose(cap, true, meshPose), ok = DenseStep(img, cap, meshPose, havePose);
 					if (!ring->Done() || !ok)
 						continue; // torn frame set
-					bool havePose = MeshPose(cap, true, meshPose);
-					double pose[12];
-					for (int i = 0; i < 12; i++)
-						pose[i] = meshPose[i];
-					dense.SetPose(havePose ? pose : nullptr);
-					if (havePose && atoi(Env("QUEST1_CAMERA_FLOOR", "0"))) {
-						// raw tracking space: floor at y = 0, up = +y; in the device frame n = R^T (0,1,0), d = t_y
-						double plane[4] = {pose[4], pose[5], pose[6], pose[7]};
-						dense.SetFloor(plane);
-					} else {
-						dense.SetFloor(nullptr);
-					}
-					const int64_t tUpd0 = MonoNs();
-					dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
-					const int64_t tUpd1 = MonoNs();
-					UpdateDepth(dense, true);
-					// the head's turn rate since the previous grid (EaseStep: a fast turn takes the new depth at once)
-					easeDegPerS = 1e9;
-					if (havePose && lastDepthNs && cap > lastDepthCapNs && cap - lastDepthCapNs < 500000000LL) {
-						float tr = 0;
-						for (int r = 0; r < 3; r++)
-							for (int c = 0; c < 3; c++)
-								tr += meshPose[r * 4 + c] * lastDepthPose[r * 4 + c];
-						easeDegPerS = acos(std::max(-1.0f, std::min(1.0f, (tr - 1) / 2))) * 57.2958 / ((cap - lastDepthCapNs) * 1e-9);
-					}
-					if (havePose && lastDepthNs)
-						WarpEase(lastDepthPose, meshPose);
-					EaseStep(MonoNs(), easeDegPerS);
-					LogGridStats();
-					msCompute += (tCompute - t0) / 1e6, msUpdate += (tUpd1 - tUpd0) / 1e6, msMesh += (MonoNs() - tUpd1) / 1e6;
-					cpuMs += ThreadCpuMs() - cpu0;
-					if (havePose) {
+					if (lastDepthCapNs != depthBefore) {
 						PublishMesh(++meshId, false, meshPose);
-						PublishGrid(true, dense.Cols(), dense.Rows(), cap, meshPose);
-						memcpy(lastDepthPose, meshPose, sizeof(lastDepthPose));
-						lastDepthNs = MonoNs(), lastDepthCapNs = cap;
 						LogMeshStats("D", meshId, cap, true, meshPose);
 					}
+					cpuMs += ThreadCpuMs() - cpu0;
 					computeNs += MonoNs() - t0, computed++;
 					continue;
 				}
@@ -1822,7 +1800,7 @@ private:
 				if (!ring->Done() || !ok)
 					continue; // torn frame set
 				UpdateDepth(depth);
-				EaseStep(MonoNs(), 1e9);
+				PlaceVertices();
 				if (MeshPose(cap, true, meshPose))
 					PublishMesh(++meshId, false, meshPose);
 				computeNs += MonoNs() - t0, computed++;
@@ -1838,10 +1816,8 @@ private:
 					     computed * 1e9 / (MonoNs() - lastReport), computeNs / 1e6 / computed, st.textured, st.visible);
 				}
 				if (denseOn)
-				CLog("quest1 camera: dense depth per update: match %.1f ms, grid %.1f ms, mesh %.1f ms wall; thread cpu %.1f ms, on cpu %d\n", msCompute / computed,
-				     msUpdate / computed, msMesh / computed, cpuMs / computed, sched_getcpu());
-			msCompute = msUpdate = msMesh = cpuMs = 0;
-			computed = computeNs = 0, lastReport = MonoNs();
+					CLog("quest1 camera: dense depth: thread cpu %.1f ms an update, on cpu %d\n", cpuMs / computed, sched_getcpu());
+				cpuMs = 0, computed = computeNs = 0, lastReport = MonoNs();
 			}
 		}
 		if (state)
@@ -1862,12 +1838,16 @@ private:
 	StereoDense dense;
 	StereoDense::Params denseParams;
 	bool denseBottomOk = false, denseTopOk = false, denseOn = false;
-	bool denseTop2 = false; //!< the top pair's turn (DenseCompute)
+	CameraViews views;
+	uint32_t gridTurn = 0; //!< the depths so far: the grid's and the top pair's turn (DenseStep)
+	bool gridNew = true;   //!< a grid the views have not read yet
+	float viewsPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; //!< the head's when the views last read the grid
+	float stepPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  //!< and at the last depth
 	int frameSets = 0; //!< since the last depth
 	SceneChange changeBottom, changeTop;
 	std::vector<float> gridPrevDepth;
 	std::vector<uint8_t> gridPrevSrc;
-	double msCompute = 0, msUpdate = 0, msMesh = 0, cpuMs = 0;
+	double cpuMs = 0;
 	static double ThreadCpuMs()
 	{
 		timespec ts;
@@ -1877,12 +1857,9 @@ private:
 	float lastDepthPose[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; //!< the pose the latest depth mesh was published with
 	int64_t lastDepthNs = 0, lastDepthCapNs = 0;
 	std::vector<float> grid;       //!< the latest depth grid (UpdateDepth)
-	std::vector<float> tgtR, curR; //!< per vertex: the radius from the latest grid, the published one (EaseStep)
-	std::vector<float> warpR;      //!< WarpEase's scratch
+	std::vector<float> tgtR;       //!< per vertex: the radius from the latest grid
 	RoomviewMeshLayout layout; //!< the sphere mesh (BuildMesh)
-	int64_t easeNs = 0;            //!< the last EaseStep
-	double easeDegPerS = 0;        //!< the head's turn rate between the last two grids
-	q1cam_depth_grid *gridShm = nullptr;
+	q1cam_depth_views *viewsShm = nullptr;
 	int64_t hiddenPublishNs = 0; //!< the last head-following publish while the roomview is hidden
 	int64_t depthSettingAt = -10000000000LL;
 	bool depthSetting = true, depthActive = true;

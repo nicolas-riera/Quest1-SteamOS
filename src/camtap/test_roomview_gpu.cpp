@@ -1,0 +1,168 @@
+// roomview_gpu.h on made-up cameras (four equidistant lenses, no calibration file): each eye's picture must show every point
+// where that eye sees it. Runs on any Vulkan device (Mesa's software one will do); without one it says so and passes.
+//   test_roomview_gpu [frames]   with a number: so many frames more, timed (on the headset)
+#include <stdio.h>
+#if !defined(__linux__) || !__has_include(<vulkan/vulkan.h>)
+int main() { return printf("no Vulkan headers here: skipped\n"), 0; }
+#else
+#include "roomview_gpu.h"
+
+#include <stdlib.h>
+#include <time.h>
+
+static const double kF = 191;
+static const float kPos[4][3] = {{-0.06f, -0.04f, -0.07f}, {-0.07f, 0.03f, -0.07f}, {0.06f, -0.04f, -0.07f}, {0.07f, 0.03f, -0.07f}};
+static const double kDown[4] = {-0.6, 0.3, -0.6, 0.3}; // pitch of each camera, radians
+
+static bool Ray(int c, double px, double py, double d[3])
+{
+	const double u = (px - 320) / kF, v = (240 - py) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+	if (th > 1.5)
+		return false;
+	const double x = u * s, y = v * s, z = -cos(th), a = kDown[c];
+	d[0] = x, d[1] = y * cos(a) - z * sin(a), d[2] = y * sin(a) + z * cos(a);
+	return true;
+}
+
+//! The room: a ball of 2 m around the head, and (near) a plate 45 cm in front of it, 24 x 24 cm, brighter. The distance along
+//! a ray, and its brightness there (0..1).
+static double Cast(const double o[3], const double d[3], bool plate, double &light)
+{
+	if (plate && d[2] < 0) {
+		const double s = (-0.45 - o[2]) / d[2], x = o[0] + s * d[0], y = o[1] + s * d[1];
+		if (s > 0 && fabs(x) < 0.12 && fabs(y) < 0.12)
+			return light = 0.85 + 0.1 * sin(x * 80) * sin(y * 80), s;
+	}
+	const double b = o[0] * d[0] + o[1] * d[1] + o[2] * d[2], c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 4, s = -b + sqrt(b * b - c);
+	const double x = o[0] + s * d[0], y = o[1] + s * d[1], z = o[2] + s * d[2];
+	light = 0.35 + 0.1 * sin(atan2(x, -z) * 20) + 0.1 * sin(y * 12);
+	return s;
+}
+
+int main(int argc, char **argv)
+{
+	RoomviewGpu gpu;
+	if (!gpu.Init(Ray, kPos, (float)kF)) {
+		printf("no Vulkan device (%s): skipped\n", gpu.Why());
+		return 0;
+	}
+	const int target[2] = {gpu.AddTarget(-1, 0), gpu.AddTarget(-1, 0)};
+	if (target[0] < 0 || target[1] < 0) {
+		printf("FAILED: no target: %s\n", gpu.Why());
+		return 1;
+	}
+	RoomviewGpu::Eye eye[2];
+	for (int e = 0; e < 2; e++) {
+		eye[e].pos[0] = e ? 0.032f : -0.032f;
+		for (int i = 0; i < 4; i++)
+			eye[e].order[i] = (e * 2 + i) % 4;
+	}
+	int bad = 0;
+	std::vector<uint8_t> img[4];
+	std::vector<uint16_t> inv[4];
+	const uint8_t *im[4];
+	const uint16_t *in[4];
+	for (int plate = 0; plate < 2; plate++) {
+		for (int c = 0; c < 4; c++) {
+			const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+			img[c].assign(640 * 480, 0), inv[c].assign(RoomviewGpu::kVerts * 2, 65535);
+			double d[3], light;
+			for (int i = 0; i < 640 * 480; i++)
+				if (Ray(c, i % 640 + 0.5, i / 640 + 0.5, d))
+					Cast(o, d, plate, light), img[c][i] = (uint8_t)(light * 255 + 0.5);
+			for (int i = 0; i < RoomviewGpu::kVerts; i++)
+				if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
+					inv[c][i * 2] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, plate, light));
+			im[c] = img[c].data(), in[c] = inv[c].data();
+		}
+		if (!gpu.Draw(im, in, eye, target)) {
+			printf("FAILED: %s\n", gpu.Why());
+			return 1;
+		}
+		for (int e = 0; e < 2; e++) {
+			// against what the eye sees: the whole view, and within the plate (its rim, a vertex's step wide, left out)
+			const double o[3] = {eye[e].pos[0], 0, 0};
+			double all = 0, on = 0;
+			int nAll = 0, nOn = 0, black = 0;
+			for (int y = 0; y < 480; y += 3)
+				for (int x = 0; x < 640; x += 3) {
+					const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+					if (fabs(u) > 0.9 || fabs(v) > 0.9)
+						continue;
+					const double d[3] = {u * s, v * s, -cos(th)};
+					double light;
+					Cast(o, d, plate, light);
+					const uint8_t *q = gpu.Pixels(target[e]) + y * gpu.Pitch(target[e]) + x * 4;
+					const double g = q[1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+					if (q[0] != 128 || q[2] != 128)
+						bad++;
+					black += q[1] == 0;
+					const double px = -0.45 * d[0] / d[2] + o[0], py = -0.45 * d[1] / d[2];
+					if (plate && fabs(px) < 0.10 && fabs(py) < 0.10)
+						on += fabs(got - light), nOn++;
+					else if (!plate || fabs(px) > 0.19 || fabs(py) > 0.19)
+						all += fabs(got - light), nAll++;
+				}
+			printf("%s, eye %d: the room %.1f gray levels off, the plate %.1f, %d pixels black\n", plate ? "with a plate" : "a bare room", e,
+			       255 * all / nAll, nOn ? 255 * on / nOn : 0, black);
+			if (255 * all / nAll > 3 || (nOn && 255 * on / nOn > 4) || black)
+				bad++, printf("FAILED\n");
+		}
+	}
+	// who is drawn: each camera its own gray, so that the picture says how much each one gave. Its own two cameras first, each as
+	// far as 40 pixels from its picture's edge, then the other side's, then whatever is left. (On the Adreno only the last
+	// camera was there, see roomview_warp_depth.frag, and the pictures above did not show it: there all the cameras say the same.)
+	const double level[4] = {0.15, 0.35, 0.6, 0.85};
+	for (int c = 0; c < 4; c++) {
+		std::fill(img[c].begin(), img[c].end(), (uint8_t)(level[c] * 255 + 0.5));
+		const double o[3] = {kPos[c][0], kPos[c][1], kPos[c][2]};
+		double d[3], light;
+		for (int i = 0; i < RoomviewGpu::kVerts; i++)
+			if (Ray(c, i % RoomviewGpu::kCols * 8, i / RoomviewGpu::kCols * 8, d))
+				inv[c][i * 2] = (uint16_t)(Q1CAM_VIEW_SCALE / Cast(o, d, false, light)), inv[c][i * 2 + 1] = c == 0 ? 32768 : 65535;
+	}
+	if (!gpu.Draw(im, in, eye, target))
+		bad++, printf("FAILED: %s\n", gpu.Why());
+	for (int e = 0; e < 2; e++) {
+		const double o[3] = {eye[e].pos[0], 0, 0};
+		double off = 0;
+		int n = 0, wrong = 0;
+		for (int y = 0; y < 480; y += 3)
+			for (int x = 0; x < 640; x += 3) {
+				const double u = (x + 0.5 - 320) / kF, v = (240 - y - 0.5) / kF, th = sqrt(u * u + v * v), s = th > 1e-9 ? sin(th) / th : 1;
+				if (fabs(u) > 0.9 || fabs(v) > 0.9)
+					continue;
+				const double d[3] = {u * s, v * s, -cos(th)};
+				double light, left = 1, want = 0, share[4] = {};
+				const double r = Cast(o, d, false, light);
+				for (int round = 0; round < 2; round++)
+					for (int k = 0; k < 4; k++) {
+						const int c = eye[e].order[k];
+						const double q[3] = {o[0] + r * d[0] - kPos[c][0], o[1] + r * d[1] - kPos[c][1], o[2] + r * d[2] - kPos[c][2]}, a = -kDown[c];
+						const double yc = q[1] * cos(a) - q[2] * sin(a), zc = q[1] * sin(a) + q[2] * cos(a), side = sqrt(q[0] * q[0] + yc * yc), t = atan2(side, -zc);
+						const double px = 320 + q[0] / side * t * kF, py = 240 - yc / side * t * kF, rim = std::min(std::min(px, 640 - px), std::min(py, 480 - py));
+						if (rim <= 0 || t > 1.5)
+							continue;
+						const double w = left * (round ? 1 : std::min(1.0, rim / 40) * (c == 0 ? 0.5 : 1));
+						want += w * level[c], left -= w, share[c] += w;
+					}
+				const double g = gpu.Pixels(target[e])[y * gpu.Pitch(target[e]) + x * 4 + 1] / 255.0, got = g <= 0.04045 ? g / 12.92 : pow((g + 0.055) / 1.055, 2.4);
+				off += fabs(got - want), n++, wrong += fabs(got - want) > 0.06;
+			}
+		printf("each camera's share, eye %d: %.1f gray levels off, %.1f %% of the pixels wrong\n", e, 255 * off / n, 100.0 * wrong / n);
+		if (100.0 * wrong / n > 2)
+			bad++, printf("FAILED\n");
+	}
+	const int frames = argc > 1 ? atoi(argv[1]) : 0;
+	timespec a, b, ca, cb;
+	clock_gettime(CLOCK_MONOTONIC, &a), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ca);
+	for (int i = 0; i < frames; i++)
+		gpu.Draw(im, in, eye, target);
+	clock_gettime(CLOCK_MONOTONIC, &b), clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cb);
+	if (frames)
+		printf("%s: %.2f ms a frame, %.2f of CPU\n", gpu.DeviceName(), ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / frames,
+		       ((cb.tv_sec - ca.tv_sec) * 1e3 + (cb.tv_nsec - ca.tv_nsec) / 1e6) / frames);
+	printf(bad ? "%d problems\n" : "ok\n", bad);
+	return bad != 0;
+}
+#endif

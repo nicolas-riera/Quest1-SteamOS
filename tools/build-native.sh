@@ -202,7 +202,7 @@ OVR="-I$S/openvr/headers -L$S/openvr/bin/linuxarm64 -l:libopenvr_api.so -Wl,-rpa
 V=$D/opt/quest1-steamvr/quest1
 install -d $V/bin/linuxarm64 $V/resources/input $V/resources/settings
 cd "$R/src/steamvr-quest1"
-g++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-initializers -I$S/openvr/headers \
+g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-initializers -I$S/openvr/headers \
 	-o $V/bin/linuxarm64/driver_quest1.so driver_quest1.cpp chaperone_frame.cpp controllers.cpp hands.cpp battery.cpp camera.cpp \
 	stereo_depth.cpp stereo_dense.cpp -ldl -lpthread -static-libstdc++ -static-libgcc -Wl,--no-undefined
 cp quest1/driver.vrdrivermanifest $V/; cp quest1/resources/input/*.json $V/resources/input/
@@ -211,7 +211,7 @@ install -d $V/resources/icons; cp quest1/resources/icons/*.svg $V/resources/icon
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
 g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR
-g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-ptprovider ptprovider.cpp $OVR
+g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-ptprovider ptprovider.cpp $OVR -ldl
 # the dashboard's camera test, preloaded into vrwebhelper (device/holo-steamvr.sh)
 # (headers only: it takes the real VR_GetGenericInterface with dlsym(RTLD_NEXT), it must not link libopenvr_api)
 g++ -std=c++17 -O2 -fPIC -shared -o $D/usr/local/lib/libq1trackedcam.so q1_trackedcam_shim.cpp -I$S/openvr/headers -ldl

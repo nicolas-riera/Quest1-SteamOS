@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p quest1/bin/linuxarm64
-aarch64-linux-gnu-g++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-initializers \
+# -O3 and no errno / traps from the maths: the stereo depth's loops vectorise then (as tools/build-native.sh)
+aarch64-linux-gnu-g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-initializers \
 	-I/root/openvr-sdk/headers -I/root/OpenXR-SDK/include -I/root/Vulkan-Headers/include \
 	-o quest1/bin/linuxarm64/driver_quest1.so driver_quest1.cpp chaperone_frame.cpp controllers.cpp hands.cpp battery.cpp camera.cpp stereo_depth.cpp stereo_dense.cpp -ldl -lpthread \
 	-static-libstdc++ -static-libgcc -Wl,--no-undefined

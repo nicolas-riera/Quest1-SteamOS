@@ -56,6 +56,9 @@ BindsTo=quest1-steamvr.service
 [Service]
 User=steamos
 Environment=XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/steamos
+# Vulkan on the Adreno through libhybris, as q1desktop (holo-desktop.sh): it draws the eyes' pictures (roomview_gpu.h)
+Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
+Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 ExecStart=/usr/local/bin/q1-ptprovider
 Restart=always
 RestartSec=5

@@ -23,7 +23,7 @@ public:
 			for (int c = 0; c < kCols; c++) {
 				uint32_t s = 0;
 				int n = 0;
-				for (int y = r * bh; y < (r + 1) * bh; y += 3) { // every third row is enough for a mean
+				for (int y = r * bh; y < (r + 1) * bh; y += 8) { // four rows are enough for a mean (128 pixels)
 					const uint8_t *p = img + (size_t)y * stride + c * bw;
 					for (int x = 0; x < bw; x++)
 						s += p[x];
