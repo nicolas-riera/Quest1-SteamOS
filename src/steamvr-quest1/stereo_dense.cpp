@@ -9,6 +9,7 @@
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("O3", "no-math-errno", "no-trapping-math") // vectorised sqrtf and ?:
 #endif
+#include "fast_atan2.h"
 #include "stereo_sgm.h"
 
 namespace
@@ -32,17 +33,6 @@ inline bool Normalize(double v[3])
 		return false;
 	v[0] /= n, v[1] /= n, v[2] /= n;
 	return true;
-}
-
-// atan2 to about 1e-5 rad, no libm call and no branch (RowCells runs it eight times per valid pixel, four at a time)
-inline float FastAtan2(float y, float x)
-{
-	const float ax = fabsf(x), ay = fabsf(y);
-	const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
-	const float z = mn / (mx + 1e-30f), z2 = z * z;
-	const float a = z * (0.9998660f + z2 * (-0.3302995f + z2 * (0.1801410f + z2 * (-0.0851330f + 0.0208351f * z2))));
-	const float b = 1.57079633f - a, c = ay > ax ? b : a, d = 3.14159265f - c, e = x < 0 ? d : c, f = -e;
-	return y < 0 ? f : e;
 }
 } // namespace
 

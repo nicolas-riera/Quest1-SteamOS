@@ -52,6 +52,7 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include <vector>
 
 #include "../steamvr-quest1/q1json.h"
+#include "../steamvr-quest1/fast_atan2.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
 #include "roomview_steamvr.h"
 
@@ -240,6 +241,9 @@ static const double kSphereM = 3.0;
 //! The rendered part of the virtual image: within these angles of straight ahead (the panels show ~50 degrees each way;
 //! the rest is margin for the head's turn between capture and display). The other pixels stay black.
 static const double kMaxAzDeg = 70, kMaxElDeg = 62;
+//! Within these the panels show the pixel even with a still head (nose side, temple side, up and down; the nose side is
+//! 42 degrees, the others ~48-50). Beyond, 40 % of the rendered pixels, they are made at half resolution (2026-12-17).
+static const double kSeenNoseDeg = 46, kSeenSideDeg = 54, kSeenElDeg = 52;
 
 static Calib VirtualCamera(const Calib &bottom)
 {
@@ -274,14 +278,41 @@ struct Taps
 		off.push_back(o), w[0].push_back(ww[0]), w[1].push_back(ww[1]), w[2].push_back(ww[2]);
 	}
 };
+//! The same, packed: 4 bytes a pixel where Taps has 7, for the big tables (the loop waits on DRAM, and reading them was half
+//! of its traffic, 2026-12-17). A 16-bit offset from its block's base (16 pixels of one run: a few raw rows apart), and the
+//! fractions along x and y. Every run starts on a block, so a block's pixels are neighbours.
+struct PackedTaps
+{
+	std::vector<uint32_t> base; // per 16 pixels
+	std::vector<uint16_t> off;
+	std::vector<uint8_t> fx, fy; // 0..255 of 256
+	size_t size() const { return off.size(); }
+	static size_t Aligned(size_t n) { return (n + 15) & ~(size_t)15; }
+	//! Appends n taps of t, from index k on, as one run
+	void PushRun(const Taps &t, size_t k, size_t n)
+	{
+		for (size_t i = 0; i < n; i += 16) {
+			const size_t m = std::min<size_t>(16, n - i);
+			const uint32_t lo = *std::min_element(t.off.begin() + k + i, t.off.begin() + k + i + m);
+			base.push_back(lo);
+			for (size_t j = 0; j < 16; j++) { // the padding repeats the last pixel
+				const size_t q = k + i + std::min(j, m - 1);
+				const int w1 = t.w[0][q], w2 = t.w[1][q], w3 = t.w[2][q]; // fx (1 - fy), (1 - fx) fy, fx fy
+				off.push_back((uint16_t)(t.off[q] - lo));
+				fx.push_back((uint8_t)std::min(255, w1 + w3)), fy.push_back((uint8_t)std::min(255, w2 + w3));
+			}
+		}
+	}
+};
 //! One eye's composite as runs of the raster (no per-pixel branch, no output index in the tables): the pixels of a run
 //! come from the bottom camera only, the top only, both, or none (black), and their taps are consumed in order from
 //! the tables of that kind.
 struct Run
 {
-	enum Kind : uint32_t { None, Bottom, Top, Both, Dyn, Far };
+	enum Kind : uint32_t { None, Bottom, Top, Both, Dyn, Far, Copy };
 	uint32_t first, n;
 	Kind kind;
+	bool half = false; //!< the margin (kSeen*Deg): one sample for two pixels, and the row below is a Copy of this one
 };
 //! The nose side of an eye's image: its own cameras see it weakly (their image's edge: Run::Dyn, blended) or not at all
 //! (Run::Far), the other side's cameras do, and where they see a point depends on its depth (they are ~11 cm away), so
@@ -291,19 +322,18 @@ struct Run
 static const int kLat = 8, kLatW = kW / kLat + 1, kLatH = kH / kLat + 1;
 struct DynTables
 {
-	Taps ownB, ownT;              //!< the own cameras' samples (off kNoTap: not seen)
+	Taps ownB, ownT;              //!< the own cameras' samples
 	std::vector<uint8_t> ownShare; //!< the own top camera's share where both see (0..255)
 	std::vector<uint8_t> wOwn;     //!< the own cameras' weight against the other side's, 0..255 (0 at their image's edge)
 	size_t band = 0, far = 0;      //!< Dyn and Far pixels
 	std::vector<uint32_t> lattice; //!< the lattice points the pixels need
 	std::vector<float> dir;        //!< per lattice point (kLatW x kLatH): its ray, device frame
-	static const uint32_t kNoTap = 0xffffffffu;
 };
 struct Composite
 {
 	std::vector<Run> runs;
-	Taps bottom, top;          //!< the pixels from one camera
-	Taps bothB, bothT;         //!< the blended ones: the bottom camera's samples, the top camera's
+	PackedTaps bottom, top;    //!< the pixels from one camera
+	PackedTaps bothB, bothT;   //!< the blended ones: the bottom camera's samples, the top camera's
 	std::vector<uint8_t> wTop; //!< and the top camera's share of each, 1..255 of 256
 	size_t empty = 0;          //!< pixels in the window that no camera sees (black)
 	DynTables dyn;
@@ -338,6 +368,8 @@ static Composite BuildComposite(const Calib &v, const Calib cam[2], const Calib 
 	const double feather = 40; // px from a camera's image edge over which its weight rises
 	const double deg = 180 / M_PI;
 	std::vector<uint32_t> dynPos; // the nose side's pixels
+	Taps bottom, top, bothB, bothT; // packed at the end
+	std::vector<uint8_t> wTops;
 	// whether a camera sees the point p (device frame), and its edge weight there
 	auto sees = [&](const Calib &k, const double p[3], double *w) {
 		double q[3] = {p[0] - k.m[3], p[1] - k.m[7], p[2] - k.m[11]}, dcam[3], px, py;
@@ -352,7 +384,17 @@ static Composite BuildComposite(const Calib &v, const Calib cam[2], const Calib 
 			*w = std::min(1.0, std::min({sx, sy, kW - 1 - sx, kH - 1 - sy}) / feather);
 		return true;
 	};
-	auto pixel = [&](int x, int y) -> Run::Kind {
+	// beyond what the panels show with a still head
+	auto margin = [&](int x, int y) {
+		const double u = (x - v.cx) / v.f, w = (y - v.cy) / v.f, th = sqrt(u * u + w * w), q = th > 1e-9 ? sin(th) / th : 1;
+		const double dc[3] = {q * u, q * w, cos(th)};
+		double d[3];
+		for (int r = 0; r < 3; r++)
+			d[r] = v.m[r * 4] * dc[0] + v.m[r * 4 + 1] * dc[1] + v.m[r * 4 + 2] * dc[2];
+		const double az = atan2(d[0], -d[2]) * deg * (leftEye ? 1 : -1), el = asin(std::max(-1.0, std::min(1.0, d[1]))) * deg;
+		return az > kSeenNoseDeg || az < -kSeenSideDeg || fabs(el) > kSeenElDeg;
+	};
+	auto pixel = [&](int x, int y, bool push) -> Run::Kind {
 		double u = (x - v.cx) / v.f, w = (y - v.cy) / v.f, th = sqrt(u * u + w * w);
 		double dc[3] = {th > 1e-9 ? sin(th) * u / th : 0, th > 1e-9 ? sin(th) * w / th : 0, cos(th)};
 		double d[3], o[3] = {v.m[3], v.m[7], v.m[11]};
@@ -414,14 +456,16 @@ static Composite BuildComposite(const Calib &v, const Calib cam[2], const Calib 
 				otherSees = otherSees || sees(other[0], Q, nullptr) || sees(other[1], Q, nullptr);
 			}
 			if (otherSees) {
+				if (!push)
+					return Run::Dyn;
 				DynTables &t = out.dyn;
 				dynPos.push_back((uint32_t)(y * kW + x));
 				if (!have[0] && !have[1])
 					return t.far++, Run::Far;
 				t.band++;
 				const uint8_t z[3] = {0, 0, 0};
-				t.ownB.Push(have[0] ? tOff[0] : DynTables::kNoTap, have[0] ? tw[0] : z);
-				t.ownT.Push(have[1] ? tOff[1] : DynTables::kNoTap, have[1] ? tw[1] : z);
+				t.ownB.Push(have[0] ? tOff[0] : 0, have[0] ? tw[0] : z); // not seen: any pixel, its share is 0
+				t.ownT.Push(have[1] ? tOff[1] : 0, have[1] ? tw[1] : z);
 				int share = have[0] && have[1] ? (int)std::lround(255 * wgt[1] * (1 - wgt[0]) / std::max(1e-6, wgt[1] * (1 - wgt[0]) + wgt[0]))
 				                               : have[1] ? 255 : 0;
 				t.ownShare.push_back((uint8_t)share);
@@ -429,30 +473,64 @@ static Composite BuildComposite(const Calib &v, const Calib cam[2], const Calib 
 				return Run::Dyn;
 			}
 		}
+		if (!push)
+			return have[0] || have[1] ? Run::Both : Run::None;
 		if (have[0] && have[1]) {
 			int wTop = (int)std::lround(256 * wgt[1] * (1 - wgt[0]) / std::max(1e-6, wgt[1] * (1 - wgt[0]) + wgt[0]));
 				if (wTop <= 0)
-				return out.bottom.Push(tOff[0], tw[0]), Run::Bottom;
+				return bottom.Push(tOff[0], tw[0]), Run::Bottom;
 			if (wTop >= 256)
-				return out.top.Push(tOff[1], tw[1]), Run::Top;
-			out.bothB.Push(tOff[0], tw[0]), out.bothT.Push(tOff[1], tw[1]), out.wTop.push_back((uint8_t)wTop);
+				return top.Push(tOff[1], tw[1]), Run::Top;
+			bothB.Push(tOff[0], tw[0]), bothT.Push(tOff[1], tw[1]), wTops.push_back((uint8_t)wTop);
 			return Run::Both;
 		}
 		if (have[0])
-			return out.bottom.Push(tOff[0], tw[0]), Run::Bottom;
+			return bottom.Push(tOff[0], tw[0]), Run::Bottom;
 		if (have[1])
-			return out.top.Push(tOff[1], tw[1]), Run::Top;
+			return top.Push(tOff[1], tw[1]), Run::Top;
 		out.empty++;
 		return Run::None;
 	};
-	for (uint32_t i = 0; i < (uint32_t)kW * kH; i++) {
-		Run::Kind k = pixel(i % kW, i / kW);
-		if (out.runs.empty() || out.runs.back().kind != k)
-			out.runs.push_back({i, 0, k});
-		out.runs.back().n++;
+	for (int y = 0; y < kH; y++) {
+		Run::Kind above = Run::None; // of the last even pixel of a half-resolution part
+		for (int x = 0; x < kW; x++) {
+			const int ex = x & ~1, ey = y & ~1; // the pixel that stands for the four
+			bool half = margin(ex, ey);
+			Run::Kind k;
+			if (half) {
+				k = pixel(ex, ey, false);
+				half = k == Run::Both;
+			}
+			if (!half)
+				k = pixel(x, y, true);
+			else if (y & 1)
+				k = Run::Copy;
+			else
+				k = above = x & 1 ? above : pixel(x, y, true);
+			if (out.runs.empty() || out.runs.back().kind != k || out.runs.back().half != half || x == 0)
+				out.runs.push_back({(uint32_t)(y * kW + x), 0, k, half});
+			out.runs.back().n++;
+		}
+	}
+	size_t kb = 0, kt = 0, kw = 0;
+	for (const Run &r : out.runs) {
+		const size_t m = r.half ? r.n / 2 : r.n;
+		if (r.kind == Run::Bottom)
+			out.bottom.PushRun(bottom, kb, m), kb += m;
+		else if (r.kind == Run::Top)
+			out.top.PushRun(top, kt, m), kt += m;
+		else if (r.kind == Run::Both) {
+			out.bothB.PushRun(bothB, kw, m), out.bothT.PushRun(bothT, kw, m);
+			out.wTop.insert(out.wTop.end(), wTops.begin() + kw, wTops.begin() + kw + m);
+			out.wTop.resize(out.bothB.size(), 128), kw += m;
+		}
 	}
 	// the lattice points the Dyn pixels interpolate between, and their rays
 	DynTables &t = out.dyn;
+	for (int i = 0; i < 8; i++) { // DynRun reads eight at a time
+		const uint8_t z[3] = {0, 0, 0};
+		t.ownB.Push(0, z), t.ownT.Push(0, z), t.ownShare.push_back(0), t.wOwn.push_back(0);
+	}
 	t.dir.assign((size_t)kLatW * kLatH * 3, 0);
 	std::vector<uint8_t> need((size_t)kLatW * kLatH, 0);
 	for (uint32_t p : dynPos) {
@@ -503,6 +581,37 @@ static inline Q1_INLINE uint8x8_t Sample8(const uint8_t *img, const Taps &t, siz
 	acc = vmlaq_u16(acc, vsubl_u8(p2, p0), vmovl_u8(vld1_u8(&t.w[1][i])));
 	acc = vmlaq_u16(acc, vsubl_u8(p3, p0), vmovl_u8(vld1_u8(&t.w[2][i])));
 	return vshrn_n_u16(acc, 8);
+}
+
+//! Eight packed samples from entry i (a multiple of 8): across, rounded to a byte, then down (1 gray level at most from
+//! the exact value).
+static inline Q1_INLINE uint8x8_t Sample8(const uint8_t *img, const PackedTaps &t, size_t i)
+{
+	const uint16_t *off = t.off.data() + i;
+	const uint8_t *from = img + t.base[i >> 4];
+	__builtin_prefetch(off + 128), __builtin_prefetch(&t.fx[i] + 128), __builtin_prefetch(&t.fy[i] + 128);
+	if (i + 48 <= t.off.size()) {
+		const uint8_t *next = img + t.base[(i + 32) >> 4];
+		for (int k = 32; k < 40; k += 7)
+			__builtin_prefetch(next + off[k]), __builtin_prefetch(next + off[k] + kW);
+	}
+	uint16x4_t a0 = vdup_n_u16(0), a1 = a0, b0 = a0, b1 = a0;
+#define Q1_GATHER(A, B, L, K) \
+	{ \
+		const uint8_t *p = from + off[K]; \
+		A = vld1_lane_u16((const uint16_t *)p, A, L); \
+		B = vld1_lane_u16((const uint16_t *)(p + kW), B, L); \
+	}
+	Q1_GATHER(a0, b0, 0, 0) Q1_GATHER(a1, b1, 0, 4) Q1_GATHER(a0, b0, 1, 1) Q1_GATHER(a1, b1, 1, 5)
+	Q1_GATHER(a0, b0, 2, 2) Q1_GATHER(a1, b1, 2, 6) Q1_GATHER(a0, b0, 3, 3) Q1_GATHER(a1, b1, 3, 7)
+#undef Q1_GATHER
+	const uint16x8_t a = vcombine_u16(a0, a1), b = vcombine_u16(b0, b1);
+	const uint8x8_t x = vld1_u8(&t.fx[i]), y = vld1_u8(&t.fy[i]);
+	// p + (q - p) f / 256: p * 256 + (q - p) * f, 16 bits (the wrap-around of a negative difference cancels)
+	const uint8x8_t pa = vmovn_u16(a), qa = vshrn_n_u16(a, 8), pb = vmovn_u16(b), qb = vshrn_n_u16(b, 8);
+	const uint8x8_t up = vrshrn_n_u16(vmlsl_u8(vmlal_u8(vshll_n_u8(pa, 8), qa, x), pa, x), 8);
+	const uint8x8_t dn = vrshrn_n_u16(vmlsl_u8(vmlal_u8(vshll_n_u8(pb, 8), qb, x), pb, x), 8);
+	return vrshrn_n_u16(vmlsl_u8(vmlal_u8(vshll_n_u8(up, 8), dn, y), up, y), 8);
 }
 
 //! min(255, v * gain >> 8) for eight values (gain up to 1024).
@@ -589,8 +698,8 @@ struct DepthView
 		if (!ok || d[2] >= 0)
 			return deff;
 		// float: this runs ~2000 times a frame, and the double versions were a third of the lattice's time
-		const float deg = (float)(180 / M_PI), az = atan2f((float)d[0], (float)-d[2]) * deg,
-		            el = asinf(std::max(-1.0f, std::min(1.0f, (float)d[1]))) * deg;
+		const float deg = (float)(180 / M_PI), x = (float)d[0], y = (float)d[1], z = (float)d[2];
+		const float az = FastAtan2(x, -z) * deg, el = FastAtan2(y, sqrtf(x * x + z * z)) * deg;
 		const float edge = std::min({az - g.az_min_deg, g.az_max_deg - az, el - g.el_min_deg, g.el_max_deg - el});
 		if (edge <= 0)
 			return deff;
@@ -607,11 +716,13 @@ struct DepthView
  * centre o; the point drawn there is where that ray meets the roomview mesh, the depth grid's surface (DepthView::At)
  * placed with the grid's own head pose, which is up to ~100 ms older than this frame set's (head): a few fixed-point
  * steps along the ray (s += mesh distance - distance from the head) find it, then it is projected into both cameras.
+ * dist keeps each point's distance for the next frame set, to start from: one or two steps then, not four.
  * Without a depth grid this is the 3 m sphere the mesh is then.
  */
 static void OtherSide(const DynTables &t, const Calib &virt, const Calib other[2], const DepthView &dv, const HmdMatrix34_t &head,
-                      std::vector<float> &lat)
+                      std::vector<float> &lat, std::vector<float> &dist)
 {
+	dist.resize(t.lattice.size(), (float)kSphereM);
 	lat.assign((size_t)kLatW * kLatH * 4, -1e6f);
 	// grid head frame <- this frame set's head frame: Rg^T Rc, Rg^T (tc - tg)
 	double R[3][3], T[3];
@@ -630,9 +741,10 @@ static void OtherSide(const DynTables &t, const Calib &virt, const Calib other[2
 		}
 	}
 	const double o[3] = {virt.m[3], virt.m[7], virt.m[11]};
-	for (uint32_t L : t.lattice) {
+	for (size_t n = 0; n < t.lattice.size(); n++) {
+		const uint32_t L = t.lattice[n];
 		const float *d = &t.dir[L * 3];
-		double sd = kSphereM, X[3];
+		double sd = dist[n], X[3];
 		for (int it = 0; it < 4; it++) {
 			double xg[3];
 			for (int i = 0; i < 3; i++)
@@ -646,6 +758,7 @@ static void OtherSide(const DynTables &t, const Calib &virt, const Calib other[2
 			if (fabs(step) < 0.002)
 				break;
 		}
+		dist[n] = (float)sd;
 		for (int i = 0; i < 3; i++)
 			X[i] = o[i] + sd * d[i];
 		for (int k = 0; k < 2; k++) {
@@ -671,7 +784,7 @@ struct DynFrame
 	int n = 0;
 	//! Run::Far (the own cameras do not see it: the far nose side, on the panels only while the head turns) is made at
 	//! half resolution: every other pixel of every other row; a cell row's values are kept for the row below
-	float farVal[kW];
+	float farVal[kW + 8];
 	int farRow[kW / kLat];
 	DynFrame()
 	{
@@ -716,21 +829,27 @@ static inline Q1_INLINE void Sample4(const uint8_t *img, float32x4_t px, float32
 //! interpolated from its four lattice points, one at a time, cost 3.7 ms an eye on a big core, 2026-12-01.
 // (out of line: its own line in a profile of the provider)
 static __attribute__((noinline)) void DynRun(const DynTables &t, bool band, size_t k0, uint32_t first, size_t cnt, const uint8_t *bottom, const uint8_t *top,
-                   int topGain, DynFrame *df, const uint8_t toSrgb[256], uint32_t *o)
+                   int topGain, DynFrame *df, const SrgbTable &lut, uint32_t *o)
 {
 	const bool other = df && df->lat && df->bottom;
 	const float gTop = df ? df->topGain * (1 / 256.0f) : 1, gain = df ? df->gain * (1 / 256.0f) : 1;
 	static const float kLane[8] = {0, 1, 2, 3, 4, 5, 6, 7};
 	const float32x4_t lane0 = vld1q_f32(kLane), lane1 = vld1q_f32(kLane + 4);
+	float32x4_t sumOwn = vdupq_n_f32(0), sumOther = sumOwn;
+	uint32x4_t count = vdupq_n_u32(0);
+	// eight pixels from eight sensor values: `o` has room for more than cnt, and the next ones overwrite what is too much
+	auto store = [&](uint32_t *to, float32x4_t a, float32x4_t b) Q1_INLINE {
+		const uint16x8_t v = vcombine_u16(vqmovn_u32(vcvtaq_u32_f32(a)), vqmovn_u32(vcvtaq_u32_f32(b)));
+		Store8(to, vget_low_u8(lut(vcombine_u8(vqmovn_u16(v), vdup_n_u8(0)))));
+	};
 	for (size_t j = 0; j < cnt;) {
 		const uint32_t p = first + (uint32_t)j;
 		const int x = (int)(p % kW), y = (int)(p / kW), x0 = x & ~(kLat - 1);
 		const size_t len = std::min<size_t>(cnt - j, (size_t)(x0 + kLat - x)); // this run inside the cell row
-		alignas(16) float oth[8], any[8];
+		alignas(16) float oth[16] = {}, any[16] = {}; // lanes 8-15 stay 0: read from lane x - x0 on
 		const bool far = !band && other;
 		if (far && (y & 1) && df->farRow[x0 / kLat] == y - 1) { // the row above made these
-			for (size_t m = 0; m < len; m++)
-				o[j + m] = GrayPixel(toSrgb[std::min(255, (int)(df->farVal[x + m] + 0.5f))]);
+			store(o + j, vld1q_f32(&df->farVal[x]), vld1q_f32(&df->farVal[x + 4]));
 			j += len;
 			continue;
 		}
@@ -773,38 +892,55 @@ static __attribute__((noinline)) void DynRun(const DynTables &t, bool band, size
 				for (int m = 0; m < kLat; m++)
 					df->farVal[x0 + m] = any[m] > 0 ? std::min(255.0f, oth[m] * gain) : 0.0f;
 				df->farRow[x0 / kLat] = y;
-				for (size_t m = 0; m < len; m++)
-					o[j + m] = GrayPixel(toSrgb[std::min(255, (int)(df->farVal[x + m] + 0.5f))]);
+				store(o + j, vld1q_f32(&df->farVal[x]), vld1q_f32(&df->farVal[x + 4]));
 				j += len;
 				continue;
 			}
 		}
-		for (size_t m = 0; m < len; m++) {
-			const size_t i = k0 + j + m, ln = (size_t)(x - x0) + m;
-			float own = 0;
-			const bool hb = band && t.ownB.off[i] != DynTables::kNoTap, ht = band && top && t.ownT.off[i] != DynTables::kNoTap;
-			if (hb || ht) {
-				const float vb = hb ? Sample(bottom, t.ownB, i) : 0, vt = ht ? std::min(255, (Sample(top, t.ownT, i) * topGain) >> 8) : 0;
-				const float sh = !hb ? 1 : !ht ? 0 : t.ownShare[i] * (1 / 255.0f);
-				own = vb * (1 - sh) + vt * sh;
-			}
-			const float wo = (hb || ht) ? t.wOwn[i] * (1 / 255.0f) : 0;
-			float val = own;
-			if (other && any[ln] > 0) {
-				if (wo > 0.25f && wo < 0.9f) // both sides count here: what the other side's gain follows
-					df->sumOwn += own, df->sumOther += oth[ln], df->n++;
-				val = own * wo + std::min(255.0f, oth[ln] * gain) * (1 - wo);
-			}
-			o[j + m] = GrayPixel(toSrgb[std::min(255, (int)(val + 0.5f))]);
+		if (!band) { // the other side's cameras are missing: nobody sees these
+			store(o + j, vdupq_n_f32(0), vdupq_n_f32(0));
+			j += len;
+			continue;
 		}
+		// eight pixels from entry i (the tables have eight more at their end), of which len count
+		const size_t i = k0 + j;
+		const uint8x8_t vb = Sample8(bottom, t.ownB, i), vt = top ? Gain8(Sample8(top, t.ownT, i), topGain) : vdup_n_u8(0);
+		const uint8x8_t share = top ? vld1_u8(&t.ownShare[i]) : vdup_n_u8(0);
+		const uint16x8_t b16 = vmovl_u8(vb), t16 = vmovl_u8(vt), s16 = vmovl_u8(share), w16 = vmovl_u8(vld1_u8(&t.wOwn[i]));
+		float32x4_t val[2];
+		for (int h = 0; h < 2; h++) {
+			auto f = [&](uint16x8_t v) { return vcvtq_f32_u32(vmovl_u16(h ? vget_high_u16(v) : vget_low_u16(v))); };
+			const float32x4_t fb = f(b16), own = vmlaq_f32(fb, vsubq_f32(f(t16), fb), vmulq_n_f32(f(s16), 1 / 255.0f));
+			const float32x4_t wo = vmulq_n_f32(f(w16), 1 / 255.0f);
+			const float32x4_t oo = vld1q_f32(&oth[x - x0 + 4 * h]), an = vld1q_f32(&any[x - x0 + 4 * h]);
+			const uint32x4_t seen = vcgtq_f32(an, vdupq_n_f32(0));
+			const float32x4_t ot = vminq_f32(vmulq_n_f32(oo, gain), vdupq_n_f32(255));
+			val[h] = vbslq_f32(seen, vmlaq_f32(ot, vsubq_f32(own, ot), wo), own);
+			// both sides count here: what the other side's gain follows
+			const uint32x4_t lane = vcgtq_f32(vdupq_n_f32((float)len - 4 * h), lane0);
+			const uint32x4_t in = vandq_u32(vandq_u32(seen, lane), vandq_u32(vcgtq_f32(wo, vdupq_n_f32(0.25f)), vcltq_f32(wo, vdupq_n_f32(0.9f))));
+			sumOwn = vaddq_f32(sumOwn, vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(own), in)));
+			sumOther = vaddq_f32(sumOther, vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(oo), in)));
+			count = vsubq_u32(count, in);
+		}
+		store(o + j, val[0], val[1]);
 		j += len;
 	}
+	if (df)
+		df->sumOwn += vaddvq_f32(sumOwn), df->sumOther += vaddvq_f32(sumOther), df->n += (int)vaddvq_u32(count);
+}
+
+//! A frame image before its first use: black everywhere
+static void FillBlack(uint32_t *out, const uint8_t toSrgb[256])
+{
+	std::fill(out, out + (size_t)kW * kH, GrayPixel(toSrgb[0]));
 }
 
 //! One eye's composite image from its bottom and top camera (stride kW); topGain (8.8 fixed point) scales the top camera;
-//! toSrgb maps a sensor value to the image's Y'. Written in raster order, every pixel (black where no camera sees),
+//! toSrgb maps a sensor value to the image's Y'. Written in raster order,
 //! straight into `out`: sequential stores, which the shared image's mapping takes at full speed (the first version's
-//! scattered ones were slow there: it rendered to ordinary memory and copied that over).
+//! scattered ones were slow there: it rendered to ordinary memory and copied that over). The pixels outside the window
+//! (Run::None, half of the image) are not touched: FillBlack made them black once (600 KB an eye per frame, 2026-12-17).
 static void RenderComposite(const Composite &cp, const uint8_t *bottom, const uint8_t *top, int topGain,
                             const uint8_t toSrgb[256], uint32_t *out, double &sumB, double &sumT, int &n, DynFrame *dyn = nullptr)
 {
@@ -820,80 +956,79 @@ static void RenderComposite(const Composite &cp, const uint8_t *bottom, const ui
 		for (; i < cnt; i++)
 			o[i] = black;
 	};
-	// a run's pixels in blocks of 16 (the table lookup is the same work for 8 or 16), then 8, then one by one:
-	// value8(i) is eight pixels' sensor value from entry i on, value1(i) one's (the same arithmetic)
-	auto blocks = [&](uint32_t *o, size_t cnt, auto value8, auto value1) Q1_INLINE {
+	// a run's pixels in blocks of 16 (the table lookup is the same work for 8 or 16): value8(i) is eight pixels' sensor value
+	// from entry i on. The tables are padded to whole blocks, so a run's end is a block of which some is kept. At half
+	// resolution each value makes two pixels, kept in `row` for the Copy run below (the image's mapping is slow to read).
+	alignas(16) uint32_t row[kW + 32];
+	auto blocks = [&](const Run &r, uint32_t *o, auto value8) Q1_INLINE {
 		size_t i = 0;
+		const size_t cnt = r.n;
+		if (r.half) {
+			uint32_t *q = row + r.first % kW;
+			for (; i * 2 < cnt; i += 16) {
+				const uint8x16_t y = lut(vcombine_u8(value8(i), i * 2 + 16 < cnt ? value8(i + 8) : vdup_n_u8(0)));
+				Store16(q + i * 2, vzip1q_u8(y, y));
+				if (i * 2 + 16 < cnt)
+					Store16(q + i * 2 + 16, vzip2q_u8(y, y));
+			}
+			memcpy(o, q, cnt * 4);
+			return;
+		}
 		for (; i + 16 <= cnt; i += 16)
 			Store16(o + i, lut(vcombine_u8(value8(i), value8(i + 8))));
-		if (i + 8 <= cnt) {
-			uint8x16_t v = vcombine_u8(value8(i), vdup_n_u8(0));
-			Store8(o + i, vget_low_u8(lut(v)));
-			i += 8;
+		if (i < cnt) {
+			alignas(16) uint32_t last[16];
+			const size_t left = cnt - i;
+			Store16(last, lut(vcombine_u8(value8(i), left > 8 ? value8(i + 8) : vdup_n_u8(0))));
+			memcpy(o + i, last, left * 4);
 		}
-		for (; i < cnt; i++)
-			o[i] = GrayPixel(toSrgb[value1(i)]);
 	};
 	for (const Run &r : cp.runs) {
 		uint32_t *o = out + r.first;
-		const size_t cnt = r.n;
+		const size_t cnt = r.n, samples = r.half ? cnt / 2 : cnt;
 		switch (r.kind) {
 		case Run::None:
-			fillBlack(o, cnt);
+			break;
+		case Run::Copy:
+			memcpy(o, row + r.first % kW, cnt * 4);
 			break;
 		case Run::Dyn:
 			// through a buffer: the shared image's mapping takes wide sequential stores well, single words badly
 			// (the same work cost twice as much live as into ordinary memory, 2026-12-01)
 		case Run::Far:
 			for (size_t i = 0; i < cnt; i += 64) {
-				alignas(16) uint32_t buf[64];
+				alignas(16) uint32_t buf[64 + 8]; // DynRun writes eight at a time
 				const size_t m = std::min<size_t>(64, cnt - i);
-				DynRun(cp.dyn, r.kind == Run::Dyn, kd + i, r.first + (uint32_t)i, m, bottom, top, topGain, dyn, toSrgb, buf);
+				DynRun(cp.dyn, r.kind == Run::Dyn, kd + i, r.first + (uint32_t)i, m, bottom, top, topGain, dyn, lut, buf);
 				memcpy(o + i, buf, m * 4);
 			}
 			if (r.kind == Run::Dyn)
 				kd += cnt;
 			break;
 		case Run::Bottom:
-			blocks(o, cnt, [&](size_t i) Q1_INLINE { return Sample8(bottom, cp.bottom, kb + i); },
-			       [&](size_t i) Q1_INLINE { return Sample(bottom, cp.bottom, kb + i); });
-			kb += cnt;
+			blocks(r, o, [&](size_t i) Q1_INLINE { return Sample8(bottom, cp.bottom, kb + i); });
+			kb += PackedTaps::Aligned(samples);
 			break;
 		case Run::Top:
 			if (!top) // no top image: black where only it sees
-				fillBlack(o, cnt);
+				fillBlack(o, cnt), fillBlack(row + r.first % kW, cnt);
 			else
-				blocks(o, cnt, [&](size_t i) Q1_INLINE { return Gain8(Sample8(top, cp.top, kt + i), topGain); },
-				       [&](size_t i) Q1_INLINE { return std::min(255, (Sample(top, cp.top, kt + i) * topGain) >> 8); });
-			kt += cnt;
+				blocks(r, o, [&](size_t i) Q1_INLINE { return Gain8(Sample8(top, cp.top, kt + i), topGain); });
+			kt += PackedTaps::Aligned(samples);
 			break;
 		case Run::Both:
 			if (!top) // no top image: the bottom camera
-				blocks(o, cnt, [&](size_t i) Q1_INLINE { return Sample8(bottom, cp.bothB, kw + i); },
-				       [&](size_t i) Q1_INLINE { return Sample(bottom, cp.bothB, kw + i); });
+				blocks(r, o, [&](size_t i) Q1_INLINE { return Sample8(bottom, cp.bothB, kw + i); });
 			else
-				blocks(
-				    o, cnt,
-				    [&](size_t i) Q1_INLINE {
-					    uint8x8_t vb = Sample8(bottom, cp.bothB, kw + i), vt = Sample8(top, cp.bothT, kw + i);
-					    // the brightness match samples every 8th blended pixel (sums before the gain): one lane of eight
-					    uint8_t tb[8], tt[8];
-					    vst1_u8(tb, vb), vst1_u8(tt, vt);
-					    size_t j = (8 - ((kw + i) & 7)) & 7;
-					    sb += tb[j], st += tt[j], n++;
-					    uint8x8_t wt = vld1_u8(&cp.wTop[kw + i]);
-					    uint16x8_t m = vmull_u8(vb, vsub_u8(vdup_n_u8(0), wt)); // 256 - wTop is -wTop mod 256: 1..255
-					    m = vmlal_u8(m, Gain8(vt, topGain), wt);
-					    return vshrn_n_u16(vaddq_u16(m, vdupq_n_u16(128)), 8);
-				    },
-				    [&](size_t i) Q1_INLINE {
-					    int vb = Sample(bottom, cp.bothB, kw + i), vt = Sample(top, cp.bothT, kw + i), wt = cp.wTop[kw + i];
-					    if (((kw + i) & 7) == 0)
-						    sb += vb, st += vt, n++;
-					    vt = std::min(255, (vt * topGain) >> 8);
-					    return (vb * (256 - wt) + vt * wt + 128) >> 8;
-				    });
-			kw += cnt;
+				blocks(r, o, [&](size_t i) Q1_INLINE {
+					const uint8x8_t vb = Sample8(bottom, cp.bothB, kw + i), vt = Sample8(top, cp.bothT, kw + i);
+					sb += vget_lane_u8(vb, 0), st += vget_lane_u8(vt, 0), n++; // the brightness match: one pixel in eight, before the gain
+					const uint8x8_t wt = vld1_u8(&cp.wTop[kw + i]);
+					uint16x8_t m = vmull_u8(vb, vsub_u8(vdup_n_u8(0), wt)); // 256 - wTop is -wTop mod 256: 1..255
+					m = vmlal_u8(m, Gain8(vt, topGain), wt);
+					return vshrn_n_u16(vaddq_u16(m, vdupq_n_u16(128)), 8);
+				});
+			kw += PackedTaps::Aligned(samples);
 			break;
 		}
 	}
@@ -1155,6 +1290,8 @@ int main()
 				fprintf(stderr, "ptprovider: frame image allocation failed\n");
 				return 1;
 			}
+		for (Img &im : img[c])
+			FillBlack((uint32_t *)im.map, toSrgb);
 		if (!make(spline[c], 64, 1, 109 /* VK_FORMAT_R32G32B32A32_SFLOAT */) && !make(spline[c], 64, 1, 37)) {
 			fprintf(stderr, "ptprovider: spline image allocation failed\n");
 			return 1;
@@ -1201,7 +1338,7 @@ int main()
 	bool haveHead = false;
 	int64_t headFor = 0; // the capture it is for
 	DepthView depthView;
-	std::vector<float> lattice[2];
+	std::vector<float> lattice[2], latticeDist[2];
 	int otherGain[2] = {256, 256};
 	{ // made at once, dated 1970: "not shown" (no file at all means a provider that does not say, depth computed always)
 		int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
@@ -1413,7 +1550,7 @@ int main()
 								df.bottom = camImage(c ? 0 : 2, so), df.top = camImage(c ? 1 : 3, sto);
 								if (df.bottom && so == kW && (!df.top || sto == kW)) {
 									const Calib other[2] = {bottomCal[1 - c], topCal[1 - c]};
-									OtherSide(lut[c].dyn, calib[c], other, depthView, head, lattice[c]);
+									OtherSide(lut[c].dyn, calib[c], other, depthView, head, lattice[c], latticeDist[c]);
 									df.lat = lattice[c].data(), df.topGain = topGain[1 - c], df.gain = otherGain[c];
 								} else {
 									df.bottom = df.top = nullptr;

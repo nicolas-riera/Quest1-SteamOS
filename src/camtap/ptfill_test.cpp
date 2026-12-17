@@ -90,13 +90,15 @@ int main(int argc, char **argv)
 					dv.g.raw_from_head[r * 4 + c] = head.m[r][c];
 			for (int i = 0; i < 64 * 48; i++)
 				dv.g.depth_m[i] = (float)R;
-			std::vector<float> lat;
+			std::vector<float> lat, dist;
+			OtherSide(cp.dyn, v, other, dv, head, lat, dist); // the provider starts from the last frame set's distances
 			const double t0 = NowNs();
-			OtherSide(cp.dyn, v, other, dv, head, lat);
+			OtherSide(cp.dyn, v, other, dv, head, lat, dist);
 			const double t1 = NowNs();
 			DynFrame df;
 			df.bottom = img[ob].data(), df.top = img[ot].data(), df.lat = lat.data();
 			std::vector<uint32_t> out((size_t)kW * kH);
+			FillBlack(out.data(), lin);
 			double sb, st;
 			int n;
 			RenderComposite(cp, img[b].data(), img[t].data(), 256, lin, out.data(), sb, st, n, &df);

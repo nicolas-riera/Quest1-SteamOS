@@ -20,6 +20,7 @@ int main(int argc, char **argv)
 	for (size_t i = 0; i < bottom.size(); i++)
 		bottom[i] = (uint8_t)(i * 7 + (i >> 9)), top[i] = (uint8_t)(i * 13 + (i >> 8));
 	std::vector<uint32_t> out((size_t)kW * kH);
+	FillBlack(out.data(), toSrgb);
 	for (int c = 0; c < 2; c++) {
 		const Calib v = VirtualCamera(bottomCal[c]);
 		const Calib pair[2] = {bottomCal[c], topCal[c]};
