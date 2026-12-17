@@ -131,15 +131,6 @@ void StereoDenseRig::Direction(double x, double y, double d[3]) const
 	Normalize(d);
 }
 
-bool StereoDenseRig::Rectify(const double d[3], double &x, double &y) const
-{
-	const double z = Dot(d, ez_);
-	if (z <= 1e-3)
-		return false;
-	x = cx_ + params_.focal * Dot(d, ex_) / z, y = cy_ + fy_ * Dot(d, ey_) / z;
-	return true;
-}
-
 void StereoDenseRig::Unproject(double x, double y, double disparity, double p[3]) const
 {
 	double Z = params_.focal * B_ / disparity, X = (x - cx_) / params_.focal * Z, Y = (y - cy_) / fy_ * Z;
@@ -261,7 +252,8 @@ void StereoDenseRig::DropSpeckles()
 void StereoDenseRig::FillRows()
 {
 	const int W = W_, H = H_;
-	hintR_.assign((size_t)W * H, 0), dispR_.assign((size_t)W * H, 0);
+	hintR_.assign((size_t)W * H, 0);
+	std::vector<uint16_t> right(W);
 	auto gaps = [&](const uint16_t *d, const uint8_t *in, uint16_t *out) {
 		for (int x = 0, last = -1; x < W; x++) {
 			if (!d[x])
@@ -278,12 +270,12 @@ void StereoDenseRig::FillRows()
 	for (int y = 0; y < H; y++) {
 		const size_t at = (size_t)y * W;
 		const uint16_t *d = &disp_[at];
-		uint16_t *right = &dispR_[at];
+		std::fill(right.begin(), right.end(), 0);
 		for (int x = 0; x < W; x++)
 			if (d[x] && x >= ((d[x] + 8) >> 4))
 				right[x - ((d[x] + 8) >> 4)] = std::max(right[x - ((d[x] + 8) >> 4)], d[x]);
 		gaps(d, &inL_[at], &hintL_[at]);
-		gaps(right, &inR_[at], &hintR_[at]);
+		gaps(right.data(), &inR_[at], &hintR_[at]);
 	}
 }
 

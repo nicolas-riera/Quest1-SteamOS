@@ -13,7 +13,3 @@ aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o vrscene_idle 
 aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o depth_test depth_test.cpp ../steamvr-quest1/stereo_depth.cpp
 # dense_eval (offline evaluation of the dense stereo; runs anywhere, build natively in WSL for x86 or with the aarch64 compiler)
 aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o dense_eval dense_eval.cpp ../steamvr-quest1/stereo_dense.cpp ../steamvr-quest1/stereo_depth.cpp
-# passthrough_sim (what an eye sees of the passthrough, end to end, on a rendered room): in WSL, x86; its GPU picture needs
-# a Vulkan driver (Debian: mesa-vulkan-drivers)
-g++ -std=gnu++17 -O2 -fopenmp -I/root/openvr-sdk/headers -I/root/Vulkan-Headers/include -o passthrough_sim passthrough_sim.cpp \
-	../steamvr-quest1/stereo_dense.cpp -ldl
