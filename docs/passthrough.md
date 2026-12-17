@@ -497,6 +497,8 @@ left-right, epipolar and filter checks, refine passes, and a temporal fusion in 
 separate foreground and background histories; the mesh is tuned by favor_foreground, neighbour and solver keys. Almost
 no CPU or GPU: the encoder does the matching.
 
+(2026-12-17: the matcher, the rates and the mesh below were replaced, see "Semi-global matching".)
+
 Ours (`src/steamvr-quest1/stereo_dense.{h,cpp}`, `QUEST1_CAMERA_DEPTH=2`; 1 is the older plane sweep, 0 the fixed
 sphere, the default): rectified census block matching on the bottom pair (0/2) and the top pair (1/3), near and far
 disparity ranges, left-right, uniqueness and speckle checks, then a 64x48 grid of view directions taking
@@ -726,6 +728,63 @@ PC), panels on. Before: visible at all 4 freezes, and the button in the app chan
 hidden, except where the button turned it on during the freeze, and then it stayed on once the app was back; the grid had
 it on again at the end. At the first freeze vrcompositor took the cameras' frames for about one poll (20 ms) before the
 order arrived. Cost: 0.8 % of a core while an app runs (20 polls a second). Not checked yet: a real stream, worn.
+
+## Semi-global matching (2026-12-17, issues #49 and #42)
+
+User: the passthrough should use less CPU, and its depth should be faster ("when an object moves, the adjustment takes its
+time") and much cleaner (artifacts; Meta's is far cleaner).
+
+**What was wrong.** `dense_eval live` plays the driver's loop on rendered scenes: 30 camera frames a second, a hand (a 9 cm
+ball and an arm) that comes in at 45 cm and 0.9 m/s, stops, and leaves, with the sensors' measured noise (3.3 gray levels).
+It scores what the eye gets: a point is drawn for an eye ~6 cm from the camera that took it, so a wrong depth puts it
+0.06 |1/d - 1/truth| rad off its place. The old depth had 84-99 % of the hand's cells over half a degree off, and:
+
+- each pixel chose its disparity alone, so weakly textured surfaces matched nowhere. On the real cameras (headset on a
+  table, room lit) 9 % of the bottom pair's pixels and 27 % of the top pair's had a depth; the grid filled in the rest;
+- any change waited for a second measurement to agree, with the pairs taking turns at 10 Hz: 200-400 ms, by when a
+  moving hand had left the cell;
+- beside a near object, the strip that only one camera sees matches nothing, and the grid filled it with a ramp from the hand
+  to the wall, 7-11 degrees wide: the room bent around the hand;
+- every mesh vertex near a depth edge took the near side, another cell of rim.
+
+**Now.**
+
+- `stereo_sgm.h`: semi-global matching, five paths in one pass from top to bottom (eight paths were 1 % better for twice the
+  work and a 1.2 MB cost volume). Census 5x5 with a margin of one gray level, so flat noise gives no bits; costs summed
+  over 3x3; the price of a jump falls at picture edges. 160 x 60 pictures, 32 disparities: 320 x 240 was not better for the
+  grid once the input was right (half-size raw pictures), and rows twice as tall lose nothing against 3 degree cells.
+- The grid takes a change at once when three of the eight neighbours measure the same surface; a lone one still waits for a
+  second (the fix of 2026-12-01 for lone wrong matches).
+- Gaps along a row, in the left and in the right picture, take the farther of their two ends: what is hidden is behind.
+- The mesh: 2.25 degrees in front, coarse behind the head (`roomview_mesh.h`, 55 KB); a vertex takes the near side of an
+  edge from 30 % of its weight; 30 ms ease.
+- 15 depths a second, the top pair every other time; 30 a second gave 10-20 % less error on the hand for twice the CPU
+  time. 5 a second while no camera picture changes (`scene_change.h`).
+
+| Simulated, as drawn (degrees off, mean) | Before | Now |
+| --- | --- | --- |
+| The hand, strong / weak / very weak texture | 4.2 / 5.8 / 5.1 | 0.8 / 1.2 / 1.7 |
+| The whole view, same order | 0.36 / 0.41 / 0.73 | 0.31 / 0.43 / 0.55 |
+| At depth edges | 1.3 - 1.5 | 1.4 |
+
+The edges' mean did not move: the hand is now right, and what is left is a rim of background of about a cell. A perfect
+grid through the same mesh gives 1.0.
+
+On the headset: 1521 + 118 cells measured or carried out of 3072 (850 before), pixels with a depth 37 % on the bottom pair and 55 %
+on the top one. On a quiet big core the bottom pair went from 15.9 to 3.5 ms, the top one from 8.8 to 2.2, the grid from
+13.2 to 2.8. Live, an update costs 14 ms of CPU instead of 29 (the cores run at ~1 GHz then, so compare cycles, not the
+share of a core): 2.2e8 cycles a second while something moves, for 15 updates instead of 10. 72 fps, panels on.
+
+**The provider** (q1-ptprovider): 3.9e8 -> 3.2e8 cycles a second. The pixels beyond what the panels show with a still head (40 % of
+those it makes) are at half resolution, the tables are smaller, the black surround is written once. What is left is
+two 640 x 480 pictures, 30 times a second, gathered pixel by pixel from memory; only the GPU would do that for much less.
+
+**Meta's route, tried and dropped.** The Venus encoder's motion vectors, through our V4L2 shim: on shifted pictures they are exact
+(16 x 16 blocks, ~14 ms), but on rectified stereo pairs only 30-45 % of the blocks have one, a third of those more than 3
+pixels off, against 1 % for the census matching. The kernel offers the encoder's own block data
+(`MSM_VIDC_EXTRADATA_METADATA_MBI`), in a format nobody documents.
+
+Open: the top cameras' own part of each eye's picture is still placed at 3 m; a worn check.
 
 ## The camera test (2026-11-17)
 
