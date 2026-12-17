@@ -971,6 +971,46 @@ the widening and without the opening, and the finger of `test_roomview_gpu.cpp`,
 
 The lesson: for picture quality, the real cameras through the real code, replayed, before any simulation. Not yet checked worn.
 
+## Seams, and one surface for the four cameras (2026-12-17, issues #49 and #42)
+
+Worn verdict on the soft surfaces: much better, nearly there; but as the head turns from side to side the view is "jelly", the middle
+of it "strange", and the same at the top where the top cameras take over.
+
+**Each eye's picture is made of the four cameras**, and two of their seams cross its middle. On the recording, the left bottom camera
+ends just right of the left eye's centre, the right one takes over there, and the top cameras draw the upper part. Two cameras never
+put a thing at quite the same place (the depth is never exact), so the picture jumps where one takes over from the other.
+
+**Measured on the recording's head turns:** each eye picture was turned back by the head's own turn and compared with the one before,
+block by block, and mapped. The seams moved more than the rest of the picture with a 20-pixel blend (6.0 and 5.7 against 5.4), and as
+much as the rest with 40 pixels starting 4 inside the picture's edge (5.1 and 5.0 against 5.3). Hands at the side do not become
+see-through with it, which was why it had been narrowed. The user's own guess, a depth late as the head turns, was right in principle:
+the driver makes 18 depths a second for 28 pictures, and a late one is now turned into the new pictures' head frame. On the recording,
+though, that changed the wobble little.
+
+**One surface for the four** (`HeadSurface` in `camera_surface.h`), so that a point has one distance whichever camera draws it:
+
+1. Each camera's depth goes into one map around the head, 96 x 96 cells of 2 degrees. The bottom cameras' depth goes in first: it is
+   the pair's, pixel by pixel, where the top ones' is the coarse grid's.
+2. The map is softened as before. The widened surface is taken only where it is at least 40 % nearer than the depth, that is beside
+   near things: taken everywhere, it brought a desk seen aslant nearer by its slope.
+3. The map follows the depth in time and turns with the head between pictures.
+4. Each camera's vertices take their distance where their ray meets the map.
+
+**Cost.** First 32 % of a core for q1-ptprovider; then a third of that:
+
+- a quarter of the camera points projected exactly, the rest interpolated;
+- the top cameras' points at quarter density;
+- nothing done beyond 83 degrees;
+- separable fills;
+- an unchanged depth not put into the map again.
+
+The surface takes 1.75 ms a picture on a big core, and q1-ptprovider 15-16 % of a core, panels on, 71.8 fps. The same pictures as
+before the optimization on the recording.
+
+Measuring tools (not in the repository): the recording, a replay program built on `passthrough_sim.cpp`'s driver part and
+`roomview_gpu.h`, a camera-share map (each camera filled with its own gray), and the turned-back difference map. User, worn, after the
+wider seams and the shared surface: "much better".
+
 ## The camera test (2026-11-17)
 
 SteamVR's dashboard (Settings > Camera > camera test) calls only the public `IVRTrackedCamera_006` from vrwebhelper:
