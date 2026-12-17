@@ -6,9 +6,10 @@
 //
 //   passthrough_sim [scene=all] [model=3]   scenes: wave (an arm waved low in front), high (at eye level), reach (towards
 //                                           the face and back), head (a still arm, the head moves), room (no arm, the head moves)
-//                                           models: 1 the provider until 2026-12-17 (camtap's CPU composite), 2 each eye's own
-//                                           picture (camera_views.h, the meshes drawn here: exact places), 3 the same drawn by
-//                                           the GPU code (roomview_gpu.h; Mesa's software Vulkan does): gray levels only
+//                                           desk (sitting at a white one, looking about), sleeve (the same, an arm over it)
+//                                           models: 1 the provider until 2026-12-17 (camtap's CPU composite), 3 each eye's own
+//                                           picture, by the provider's GPU code (roomview_gpu.h; Mesa's software Vulkan does):
+//                                           gray levels only
 // Calibration: QUEST1_CAMERA_CALIB (camera_calibration_v2.json). Build (WSL): see build_test.sh.
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,7 +62,7 @@ struct Cameras
 					double px, py;
 					const double back[3] = {r.x, r.y, r.z}, th = acos(std::max(-1.0, std::min(1.0, r.z)));
 					// beyond the angle the model is meant for, its inverse does not come back to the pixel
-					const bool ok = th < 1.35 && c[i].Project(back, px, py) && fabs(px - x) + fabs(py - y) < 0.1;
+					const bool ok = th < 1.5 && c[i].Project(back, px, py) && fabs(px - x) + fabs(py - y) < 0.1;
 					dir[i][y * 640 + x] = ok ? DevDir(c[i], r) : V3{};
 					shade[i][y * 640 + x] = lens ? (float)(1 - 0.45 * pow(th / 1.35, 2)) : 1;
 				}
@@ -221,6 +222,12 @@ struct Driver
 		double m[12];
 		head.M34(m);
 		dense.SetPose(m);
+		const uint8_t *im[4] = {img[0].data(), img[1].data(), img[2].data(), img[3].data()};
+		if (grid.ok) {
+			std::vector<float> g(p.cols * p.rows);
+			views.CellGrays(im, grid.depth.data(), g.data());
+			dense.SetGrays(g.data());
+		}
 		dense.Update(lastT >= 0 ? T - lastT : 0.1);
 		lastT = T;
 		grid.ok = true, grid.pose = head, grid.depth.resize(p.cols * p.rows);
@@ -228,7 +235,7 @@ struct Driver
 			grid.depth[i] = dense.Depth(i);
 		const double cosStep = (head.R[0] * last.R[0] + head.R[1] * last.R[1] + head.R[2] * last.R[2] + head.R[3] * last.R[3] + head.R[4] * last.R[4] +
 		                        head.R[5] * last.R[5] + head.R[6] * last.R[6] + head.R[7] * last.R[7] + head.R[8] * last.R[8] - 1) / 2;
-		views.Update(bottom, grid.depth.data(), nullptr, true, cosStep < cos(0.5 / kDeg) || Len(head.t - last.t) > 0.02);
+		views.Update(bottom, im, grid.depth.data(), nullptr, true, cosStep < cos(0.5 / kDeg) || Len(head.t - last.t) > 0.02);
 		last = head;
 		tgt.resize(dirs.size());
 		for (size_t i = 0; i < dirs.size(); i++)
@@ -313,108 +320,27 @@ struct World
 	Pose head;
 };
 
-//! Each eye's own picture: the virtual camera at the eye, every camera's picture a mesh with a distance at each vertex
-//! (camera_views.h). Drawn here as roomview_gpu.h draws it, on a lattice of the eye's picture kept as positions.
 static const double kEyePictureF = 191;
-struct Warp //!< one camera's mesh seen from the eye: per lattice point, where in the camera's picture, how near, how well seen
-{
-	static const int L = 2, W = 640 / L + 1, H = 480 / L + 1;
-	std::vector<float> px, py, iz, q;
-	Warp(const Cameras &cams, int k, V3 eye, const uint16_t *vertex) : px(W * H), py(W * H), iz(W * H, 0), q(W * H)
-	{
-		const int S = CameraViews::kStep, VW = CameraViews::kCols, VH = CameraViews::kRows;
-		struct Vtx
-		{
-			double x, y, near, px, py, inv;
-			bool ok;
-		};
-		std::vector<Vtx> v(VW * VH);
-		for (int i = 0; i < VW * VH; i++) {
-			Vtx &t = v[i];
-			t.px = i % VW * S, t.py = i / VW * S, t.inv = std::max(1 / 30.0, (double)vertex[i * 2] / Q1CAM_VIEW_SCALE);
-			double d[3];
-			if (!(t.ok = cams.Ray(k, t.px, t.py, d)))
-				continue;
-			const V3 e = cams.Pos(k) + V3{d[0], d[1], d[2]} * (1 / t.inv) - eye;
-			const double side = sqrt(e.x * e.x + e.y * e.y), th = atan2(side, -e.z), s = side > 1e-9 ? th / side * kEyePictureF : 0;
-			t.x = 320 + e.x * s, t.y = 240 - e.y * s, t.near = 1 / Len(e);
-			t.ok = th < 1.75;
-		}
-		for (int j = 0; j + 1 < VH; j++)
-			for (int i = 0; i + 1 < VW; i++) {
-				const int a = j * VW + i, tri[2][3] = {{a, a + 1, a + VW}, {a + 1, a + VW + 1, a + VW}};
-				for (auto &t : tri) {
-					const Vtx &A = v[t[0]], &B = v[t[1]], &C = v[t[2]];
-					const double area = (B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y);
-					if (!A.ok || !B.ok || !C.ok || area <= 1e-6)
-						continue;
-					const int x0 = std::max(0, (int)ceil(std::min({A.x, B.x, C.x}) / L)), x1 = std::min(W - 1, (int)floor(std::max({A.x, B.x, C.x}) / L));
-					const int y0 = std::max(0, (int)ceil(std::min({A.y, B.y, C.y}) / L)), y1 = std::min(H - 1, (int)floor(std::max({A.y, B.y, C.y}) / L));
-					for (int y = y0; y <= y1; y++)
-						for (int x = x0; x <= x1; x++) {
-							const double X = x * L, Y = y * L;
-							const double l1 = ((X - A.x) * (C.y - A.y) - (C.x - A.x) * (Y - A.y)) / area;
-							const double l2 = ((B.x - A.x) * (Y - A.y) - (X - A.x) * (B.y - A.y)) / area, l0 = 1 - l1 - l2;
-							const double near = l0 * A.near + l1 * B.near + l2 * C.near;
-							const int o = y * W + x;
-							if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6 || near <= iz[o])
-								continue;
-							iz[o] = (float)near, q[o] = (float)((l0 * vertex[t[0] * 2 + 1] + l1 * vertex[t[1] * 2 + 1] + l2 * vertex[t[2] * 2 + 1]) / 65535);
-							px[o] = (float)(l0 * A.px + l1 * B.px + l2 * C.px), py[o] = (float)(l0 * A.py + l1 * B.py + l2 * C.py);
-						}
-				}
-			}
-	}
-};
-
 static void EyeOrder(int eye, int order[4]) // its bottom and top camera, the other side's
 {
 	const int o[2][4] = {{0, 1, 2, 3}, {2, 3, 0, 1}};
 	memcpy(order, o[eye], sizeof(o[eye]));
 }
 
-static Picture PictureV2(const Cameras &cams, int eye, double ipd, const CameraViews &views, const Pose &head, double T)
-{
-	Picture p;
-	p.head = head, p.T = T, p.centre = {eye ? ipd / 2 : -ipd / 2, 0, 0};
-	auto ws = std::make_shared<std::vector<Warp>>();
-	for (int k = 0; k < 4; k++)
-		ws->emplace_back(cams, k, p.centre, views.Vertices(k));
-	p.look = [=](V3 d, std::vector<Source> &out) {
-		const double side = sqrt(d.x * d.x + d.y * d.y), s = side > 1e-9 ? atan2(side, -d.z) / side * kEyePictureF : 0;
-		const int at = std::max(0, std::min(Warp::W - 1, (int)lround((320 + d.x * s) / Warp::L))) +
-		               std::max(0, std::min(Warp::H - 1, (int)lround((240 - d.y * s) / Warp::L))) * Warp::W;
-		int order[4];
-		EyeOrder(eye, order);
-		double left = 1, w[4] = {0, 0, 0, 0};
-		for (int round = 0; round < 2; round++)
-			for (int n = 0; n < 4; n++) {
-				const Warp &m = (*ws)[order[n]];
-				if (!(m.iz[at] > 0))
-					continue;
-				const double rim = std::min({m.px[at], m.py[at], 640 - m.px[at], 480 - m.py[at]});
-				const double a = left * (round ? 1 : std::max(0.0, std::min(1.0, rim / 40)) * m.q[at]);
-				w[n] += a, left -= a;
-			}
-		for (int n = 0; n < 4; n++)
-			if (w[n] > 0.004)
-				out.push_back({order[n], (*ws)[order[n]].px[at] - 0.5, (*ws)[order[n]].py[at] - 0.5, w[n]});
-	};
-	return p;
-}
-
-//! The same by the GPU code: the picture's gray levels.
+//! Each eye's own picture, by the provider's own GPU code: its gray levels.
 struct Gpu
 {
 	RoomviewGpu g;
 	int target[2] = {-1, -1};
 	bool Init(const Cameras &cams)
 	{
-		float pos[4][3];
+		float pos[4][3], centre[4][2];
+		for (int k = 0; k < 4; k++)
+			centre[k][0] = (float)cams.c[k].cx, centre[k][1] = (float)cams.c[k].cy;
 		for (int k = 0; k < 4; k++)
 			for (int i = 0; i < 3; i++)
 				pos[k][i] = (float)cams.c[k].t[i];
-		if (!g.Init([&](int k, double px, double py, double d[3]) { return cams.Ray(k, px, py, d); }, pos, (float)kEyePictureF) ||
+		if (!g.Init([&](int k, double px, double py, double d[3]) { return cams.Ray(k, px, py, d); }, pos, centre, (float)kEyePictureF) ||
 		    (target[0] = g.AddTarget(-1, 0)) < 0 || (target[1] = g.AddTarget(-1, 0)) < 0) {
 			fprintf(stderr, "no GPU picture: %s\n", g.Why());
 			return false;
@@ -535,6 +461,15 @@ static void SavePgm(const std::string &path, const std::vector<uint8_t> &g, int 
 
 // ---- a scene played ------------------------------------------------------------------------------------------------------
 
+static Pose Yawed(double yaw, double pitch, V3 t) // degrees, the pitch up
+{
+	Pose p = YawPose(yaw, t);
+	const double a = pitch / kDeg, c = cos(a), s = sin(a), R[9] = {p.R[0], p.R[1], p.R[2], p.R[3], p.R[4], p.R[5], p.R[6], p.R[7], p.R[8]};
+	for (int r = 0; r < 3; r++)
+		p.R[r * 3 + 1] = R[r * 3 + 1] * c + R[r * 3 + 2] * s, p.R[r * 3 + 2] = -R[r * 3 + 1] * s + R[r * 3 + 2] * c;
+	return p;
+}
+
 static World At(const std::string &scene, double t)
 {
 	World w;
@@ -551,6 +486,13 @@ static World At(const std::string &scene, double t)
 		w.sc.handPos = {0.06, -0.10, -0.42 + 0.13 * s};
 	if (scene == "table")
 		w.sc.desk = true, w.sc.handPos = {0.05 + 0.05 * s, 0.02, -0.42};
+	if (scene == "desk" || scene == "sleeve") { // sitting at a desk, looking about; an arm in a dark sleeve over it
+		w.sc.office = true;
+		if (scene == "desk")
+			w.sc.arm.clear();
+		w.sc.handPos = {0.10 + 0.12 * s, -0.17 + 0.03 * c, -0.42};
+		w.head = Yawed(2 + 6 * s, -32 + 3 * c, {0.03 * s, 0.01 * c, 0.02 * c});
+	}
 	if (scene == "head" || scene == "room")
 		w.head = YawPose(12 * s, {0.10 * s, 0.02 * c, 0.04 * c});
 	return w;
@@ -582,6 +524,7 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 	std::vector<uint8_t> img[4];
 	Tally hand, around, rest;
 	int shots = 0;
+	double depthOff[2] = {}, depthBad[2] = {}, depthN[2] = {}; // bottom, top cameras
 	const int frames = (int)(seconds * 30);
 	double nextShow = 0.45;
 	// the depth for frame k is computed at its arrival (its result kept back until it is due)
@@ -615,7 +558,7 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 					const Hit h = was.sc.Cast(eW, d);
 					isHand[k] = h.obj == 11;
 					const double tv = was.sc.Shade(h);
-					truth[k] = (uint8_t)(tv * 255);
+					truth[k] = (uint8_t)std::min(255.0, tv * 255);
 					const V3 P = InvRot(p.head, w.head.Apply(pos[k]) - p.head.t); // the mesh's point in the capture's head frame
 					if (p.gray) {
 						drawn[k] = (uint8_t)std::min(255.0, p.gray(Unit(P - p.centre)) * 255 * 255 / 230);
@@ -705,23 +648,52 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 			drv.Ease(arr, true);
 			publish();
 		}
-		// the provider waits for this frame set's own depth (model 2, 3), or takes the one it finds (1)
+		for (int c = 0; c < 4 && k > 9; c++) // each camera's depth against the truth, in the degrees that 8 cm make of the difference
+			for (int i = 0; i < CameraViews::kVerts; i++) {
+				const int x = i % CameraViews::kCols * 8, y = i / CameraViews::kCols * 8;
+				double d[3];
+				if (hypot(x - 320, y - 240) > 300 || !cams.Ray(c, x, y, d))
+					continue;
+				const V3 D = {d[0], d[1], d[2]};
+				if (D.z > -cos(60 / kDeg)) // what an eye looks at
+					continue;
+				const Hit h = w.sc.Cast(w.head.Apply(cams.Pos(c)), w.head.Rot(D));
+				const double off = fabs(1 / h.t - drv.views.Vertices(c)[i] / Q1CAM_VIEW_SCALE) * 0.08 * kDeg;
+				depthOff[c % 2] += off, depthBad[c % 2] += off > 1, depthN[c % 2]++;
+			}
+		if (outDir && k % 5 == 4) { // each camera's depth: the truth above, what the driver has below (white = 25 cm)
+			const int C = CameraViews::kCols, R = CameraViews::kRows;
+			std::vector<uint8_t> maps(8 * C * R);
+			for (int c = 0; c < 4; c++)
+				for (int i = 0; i < C * R; i++) {
+					double d[3], inv = 0;
+					if (cams.Ray(c, i % C * 8, i / C * 8, d))
+						inv = 1 / w.sc.Cast(w.head.Apply(cams.Pos(c)), w.head.Rot({d[0], d[1], d[2]})).t;
+					const size_t at = (size_t)(i / C) * 4 * C + c * C + i % C;
+					maps[at] = (uint8_t)std::min(255.0, inv * 64);
+					maps[at + 4 * C * R] = (uint8_t)std::min(255.0f, drv.views.Vertices(c)[i] / Q1CAM_VIEW_SCALE * 64);
+				}
+			char name[256];
+			snprintf(name, sizeof(name), "%s/%s-depth-%02d.pgm", outDir, scene.c_str(), k);
+			SavePgm(name, maps, 4 * C, 2 * R);
+		}
+		// the provider waits for this frame set's own depth (model 3), or takes the one it finds (1)
 		const double due = arr + (model == 1 ? pictureMs : depthMs + 0.004);
 		if (!drv.grid.ok)
 			continue;
 		Picture p[2];
-		if (model == 3)
+		if (model == 3 && !getenv("SIM_DEPTH_ONLY"))
 			gpu->Draw(img, drv.views, ipd, w.head, T, p);
 		for (int eye = 0; eye < 2; eye++) {
 			if (model == 1)
 				p[eye] = PictureV1(cams, eye, before, w.head, T);
-			else if (model == 2)
-				p[eye] = PictureV2(cams, eye, ipd, drv.views, w.head, T);
 			const Picture q = p[eye];
 			later.push_back({due, [&, q, eye] { pic[eye] = q; }});
 		}
 	}
 	printf("%s, model %d, contrast %.2f%s:\n", scene.c_str(), model, At(scene, 0).sc.contrast, perfect ? ", perfect depth" : "");
+	for (int t = 0; t < 2; t++)
+		printf("    %-22s off by %.2f deg at 8 cm, over 1 deg %4.1f %%\n", t ? "the top cameras' depth" : "the bottom cameras' depth", depthOff[t] / depthN[t], 100 * depthBad[t] / depthN[t]);
 	hand.Print("the hand"), around.Print("within 6 deg of it"), rest.Print("the rest");
 	fflush(stdout);
 }
@@ -739,7 +711,7 @@ int main(int argc, char **argv)
 	Gpu gpu;
 	if (model == 3 && !gpu.Init(cams))
 		return 1;
-	for (const char *s : {"wave", "high", "reach", "head", "room", "table"})
+	for (const char *s : {"wave", "high", "reach", "head", "room", "table", "desk", "sleeve"})
 		if (which == "all" || which.find(s) != std::string::npos)
 			Play(cams, s, model, &gpu);
 	return 0;

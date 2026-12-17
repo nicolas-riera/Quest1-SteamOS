@@ -115,6 +115,7 @@ struct Scene
 {
 	double contrast = 1;
 	bool desk = false; //!< the headset lies on a desk: too near for any pair to match
+	bool office = false; //!< sitting at a white desk, blown out in the cameras: its edges against the wall and the floor
 	bool hand = false; //!< a hand (a ball of 9 cm) at handPos with the arm behind it (dense_eval's RunLive)
 	V3 handPos;
 	struct Capsule
@@ -179,11 +180,21 @@ struct Scene
 		plane(3, {1, 0, 0}, 2.6);                // right wall
 		plane(4, {0, 0, 1}, 2.5);                // wall behind
 		plane(5, {0, 1, 0}, 1.4);                // ceiling
-		box(6, {-0.5, -0.80, -1.3}, {0.5, -0.74, -0.5});   // table top
-		box(7, {-0.45, -1.5, -1.25}, {-0.39, -0.80, -1.19}); // table leg
+		if (!office) {
+			box(6, {-0.5, -0.80, -1.3}, {0.5, -0.74, -0.5});     // table top
+			box(7, {-0.45, -1.5, -1.25}, {-0.39, -0.80, -1.19}); // table leg
+			sphere(9, {0.65, -0.45, -1.5}, 0.3);                 // ball
+		}
 		box(8, {-1.9, -1.5, -3.2}, {-1.3, 0.1, -2.5});     // cabinet
-		sphere(9, {0.65, -0.45, -1.5}, 0.3);               // ball
 		box(10, {1.2, -1.5, -2.2}, {1.7, -0.6, -1.7});     // box on the floor
+		if (office) {
+			box(12, {-0.25, -0.45, -0.80}, {1.3, -0.41, -0.15});  // the top
+			box(13, {-0.23, -1.5, -0.78}, {-0.20, -0.45, -0.20}); // its side
+			plane(1, {0, 0, 1}, -1.75);
+			box(14, {0.25, -0.41, -0.72}, {0.42, -0.30, -0.70});  // a screen, and a black box, standing on it
+			box(15, {0.50, -0.41, -0.65}, {0.58, -0.30, -0.57});
+			box(15, {0.05, -0.41, -0.48}, {0.12, -0.38, -0.38});  // and a flat one
+		}
 		if (desk)
 			box(6, {-0.8, -0.2, -0.7}, {0.8, -0.09, 0.4});
 		if (hand) {
@@ -223,6 +234,7 @@ struct Scene
 	double Shade(const Hit &h) const
 	{
 		V3 p = h.p;
+		const double contrast = office && h.obj <= 5 ? this->contrast * 0.3 : this->contrast; // bare walls and floor
 		double v;
 		switch (h.obj) {
 		case 0: v = Tex({p.x, 0, p.z}, 25, contrast, 1) * 0.55 + 0.15; break; // carpet
@@ -236,11 +248,21 @@ struct Scene
 		case 8: v = Tex(p, 18, contrast, 7) * 0.5 + 0.2; break;
 		case 9: v = Tex(p, 35, contrast, 8) * 0.7 + 0.2; break;
 		case 10: v = Tex(p, 20, contrast, 9) * 0.6 + 0.25; break;
-		case 11: v = Tex((p - handPos), 45, contrast * 0.6, 10) * 0.4 + 0.45; break; // skin: weak texture, brighter than the room
+		case 11:
+			v = Tex((p - handPos), 45, contrast * 0.6, 10) * 0.4 + 0.45; // skin: weak texture, brighter than the room
+			if (office && p.y < handPos.y - 0.04)
+				v *= 0.3; // a dark sleeve
+			else if (office)
+				v *= 0.65;
+			break;
+		case 12: return 1.25 + 0.04 * (Tex({p.x, 0, p.z}, 30, contrast, 12) - 0.5);
+		case 13: v = 0.75 + 0.1 * (Tex(p, 20, contrast, 13) - 0.5); break;
+		case 14: v = 0.2 + 0.5 * (Tex(p, 60, 1, 14) > 0.55); break;
+		case 15: v = 0.08 + 0.1 * Tex(p, 60, contrast, 15); break;
 		default: v = 0.3;
 		}
 		// a poster on the far wall: strong texture
-		if (h.obj == 1 && p.x > -0.8 && p.x < 0.4 && p.y > -0.2 && p.y < 0.8)
+		if (h.obj == 1 && !office && p.x > -0.8 && p.x < 0.4 && p.y > -0.2 && p.y < 0.8)
 			v = Tex(p, 50, contrast * 1.6, 11) * 0.8 + 0.1;
 		return std::max(0.0, std::min(1.0, v));
 	}
