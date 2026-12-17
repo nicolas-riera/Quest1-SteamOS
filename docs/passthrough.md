@@ -835,8 +835,59 @@ fault. Vertices that jump from one picture to the next: 3 to 6 %.
 Tests: `test_camera_views.cpp`, `test_roomview_gpu.cpp` (any Vulkan device; run it on the headset too), and the cases added to
 `test_stereo_dense.cpp` and `test_stereo_sgm.cpp`.
 
-Open: the outline of a very near object is toothed (a vertex is 8 raw pixels, a row of disparity 2.3 degrees); what is beside a hand
-and hidden from every camera is stretched; a worn check.
+Worn: much cleaner, but a mess in places, the edges of a desk above all, and an arm's. Next section.
+
+## The edges of things, and bare walls (2026-12-17, issues #49 and #42)
+
+User, worn, on the version above: "much cleaner in many cases, but in others far messier, above all when I look at the edge of my
+desk; the same for edges, my arm's: still too messy". His picture had the far edge of a white desk torn into teeth, 2 degrees each.
+Two causes, one in the drawing and one in the depth.
+
+**The edges are cut by the cameras' pictures** (`src/camtap/camera_layers.h`, `roomview_warp_side.glsl`). A vertex is 8 raw pixels,
+and one mesh that goes from the desk to the wall behind it within a cell has teeth of that size and drags the picture across the
+gap. The cells around an edge are now drawn twice, with the near surface's distance and with the far one's, each carried on past the
+edge (the far one five vertices, under what hides it; the near one two). Which pixel belongs to which is decided in the
+fragment shader: the 36 vertices around vote for the surface they are on, the more the closer they are and the more their gray is
+like the pixel's. With the depth wrong by a vertex along a whole outline, 0.1 % of the pixels within 2.5 degrees of it are on the
+wrong side (`test_roomview_gpu.cpp`).
+
+- What a near thing hides from a camera is a hole for the other cameras; if none has it, it gets the gray of the far surface.
+- Only where the camera's picture has a line too: on a bare wall a stretched picture does not show and the holes of a wrong cut do.
+- This replaces the trust per vertex.
+- Each camera fades before its lens's dark rim: it lights 310 to 330 pixels around its centre, the calibration's model goes on to
+  380, and the rim was drawn as dark smudges on the wall.
+- The cameras are drawn front to back and what one covers wholly is skipped for the rest: 8 ms a frame on the Adreno, as before,
+  instead of 12 over it.
+
+**Bare walls and white desks have nothing to match**, and what the depth did there was the other half:
+
+- The matcher found a distance where the two sensors' noises happened to fit, and as a part of the noise stays the same from picture
+  to picture, so did these pieces: spots "20 cm away" on the wall. Pieces whose two pictures do not vary together (correlation under
+  0.6; the false ones had 0.43 to 0.59, the others 0.67 to 0.97) are dropped, and what is measured nearer than 20 cm or farther than
+  12 m, the ends of the range, where whatever lies past them ends up too.
+- What is not measured was filled from all around: a raised hand pulled the wall beside and above it to its own distance. The fill
+  (`membrane.h`) is now torn where the camera's picture changes, in the grid and in each camera's view; a measurement right at a
+  line counts little, as the matcher's window reaches over it; and a wall with no measurement at all is taken to be 2.5 m away.
+- The near side of a measurement is no longer made a pixel wider: the vote does it better.
+
+| Simulated, noise 5, 2.2 s | Before | Now |
+| --- | --- | --- |
+| At a white desk, looking about: the depth, off by (bottom, top cameras; the degrees that 8 cm make of it) | 1.7, 1.7 | 1.2, 1.0 |
+| The same with an arm over it | 2.5, 3.2 | 2.0, 2.3 |
+| An arm at eye level | 1.1, 1.8 | 0.7, 1.3 |
+| Gray levels off within 6 degrees of the arm, over the desk | 9.7 | 8.7 |
+| The same at eye level | 8.7 | 7.2 |
+
+On the headset, lying on a desk: vertices that jump from a picture to the next 4.6 % before, 1 to 2 % now; 71.3 to 71.9 fps with the room
+view and the dashboard; q1-ptprovider 19 % of a core (7 % before, 34 % the day before), the depth thread 22 % at 18 depths a second;
+no GPU page fault. One of the causes was only to be seen there, with the cameras' own pictures through the same code, as the rendered
+walls had too much texture: `synth_scene.h` has a "desk" and a "sleeve" scene now, with bare walls and a blown-out desk.
+
+Tests: `test_camera_layers.cpp`, `test_membrane.cpp`, the outline in `test_roomview_gpu.cpp`, the ends of the range and the bare wall in
+`test_stereo_dense.cpp` (3105 of 9600 pixels "measured" on it before, none now).
+
+Open: where three surfaces meet (a hand over a desk's edge with the wall behind) the desk's edge still breaks within a few degrees of
+the hand; a worn check.
 
 ## The camera test (2026-11-17)
 
