@@ -577,6 +577,22 @@ private:
 				}
 			}
 		}
+		{ // the cameras' mains frequency: q1-mains (device/q1-mains.py) follows /tmp/quest1-mains ("auto", "50", "60")
+			int hz = MainsSetting();
+			if (hz != writtenMains) {
+				if (FILE *f = fopen("/tmp/quest1-mains.tmp", "w")) {
+					if (hz)
+						fprintf(f, "%d\n", hz);
+					else
+						fputs("auto\n", f);
+					fclose(f);
+					chmod("/tmp/quest1-mains.tmp", 0644);
+					rename("/tmp/quest1-mains.tmp", "/tmp/quest1-mains");
+					writtenMains = hz;
+					Log("quest1: settings: mains frequency %s\n", hz == 50 ? "50 Hz" : hz == 60 ? "60 Hz" : "auto");
+				}
+			}
+		}
 		err = VRSettingsError_None;
 		if (!VRSettings()->GetBool("driver_quest1", "clearSpatialAnchors", &err) || err != VRSettingsError_None)
 			return;
@@ -609,6 +625,21 @@ private:
 		char msg[128];
 		snprintf(msg, sizeof(msg), what, v);
 		Log("quest1: settings: %s\n", msg);
+	}
+
+	//! driver_quest1/mainsFrequency: 0 (auto, from the time zone), 50 or 60. The settings page's select may store the
+	//! option as a string: both are read. Anything else is auto.
+	static int MainsSetting()
+	{
+		EVRSettingsError err = VRSettingsError_None;
+		int hz = VRSettings()->GetInt32("driver_quest1", "mainsFrequency", &err);
+		if (err != VRSettingsError_None) {
+			char s[16] = "";
+			err = VRSettingsError_None;
+			VRSettings()->GetString("driver_quest1", "mainsFrequency", s, sizeof(s), &err);
+			hz = err == VRSettingsError_None ? atoi(s) : 0;
+		}
+		return hz == 50 || hz == 60 ? hz : 0;
 	}
 
 	//! SteamVR takes the oculus_touch controller type's dashboard bindings from its own Oculus driver, so the
@@ -655,6 +686,7 @@ private:
 	std::chrono::steady_clock::time_point nextSettingsPoll{};
 	float writtenBrightness = -1.0f;
 	int writtenHands = -1;
+	int writtenMains = -1;
 };
 
 static Quest1Provider g_provider;

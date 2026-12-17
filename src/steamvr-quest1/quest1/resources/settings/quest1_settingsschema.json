@@ -46,6 +46,17 @@
 			"text": "The passthrough view takes its depth from the headset's own cameras (stereo matching), so near objects, hands and walls sit where they really are. Off: the view is drawn on a fixed sphere around you (on by default; applies within a second)."
 		},
 		{
+			"name": "/settings/driver_quest1/mainsFrequency",
+			"control": "select",
+			"label": "Mains frequency (tracking cameras)",
+			"options": [
+				{ "value": "0", "label": "Auto (from the time zone)" },
+				{ "value": "50", "label": "50 Hz" },
+				{ "value": "60", "label": "60 Hz" }
+			],
+			"text": "The frequency of the mains where you play: Europe, Africa, most of Asia and Oceania 50 Hz, the Americas, Korea, Taiwan and the Philippines mostly 60 Hz, Japan 50 Hz in the east and 60 Hz in the west. With the wrong one, lamps make the passthrough view pulse. The cameras pause for a second when it changes."
+		},
+		{
 			"name": "/settings/driver_quest1/wakeOnPutOn",
 			"control": "toggle",
 			"label": "Wake up when the headset is put on",
