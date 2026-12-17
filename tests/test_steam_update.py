@@ -1,7 +1,7 @@
 """device/q1-steam-update.sh: when steam-q1 lets Steam install the client update it downloaded (issue #108)."""
 import os
-import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -12,8 +12,8 @@ BRANCH = "linux_arm64_beta_0123"
 NAME = "steam_client_%s_linuxarm64" % BRANCH
 TWO = [("ui_all", "ui_all.zip.aa", 30, "ui_all.zip.vz.bb_10"), ("strings_all", "strings_all.zip.cc", 7, None)]
 
-pytestmark = pytest.mark.skipif(os.name == "nt" or not all(map(shutil.which, ("sh", "awk", "stat"))),
-                                reason="needs a POSIX system with sh, awk and GNU stat")
+# the headset's tools: macOS has a stat too, but BSD's, without -c
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux (GNU stat)")
 
 
 def manifest(version, packages=TWO):
