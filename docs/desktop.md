@@ -346,10 +346,11 @@ docs/streaming.md "The capture"):
   many SteamVR restarts for the spectator work). The return address was in vrclient's GL import (the null slot is
   `glCreateMemoryObjectsEXT`, filled only when `GL_EXT_memory_object` is listed), called from slot 0 of a 4-method
   vtable (`IVROverlayView::AcquireOverlayView`), with no frame of the proxy on the stack. In the dump, the proxy's
-  counter was at 8, its limit: Steam asks for `IVROverlayView_003` again after each SteamVR restart and gets a new
-  object, and the 9th went out unwrapped. Proxies and C tables are now in lists with no limit
-  (`src/rpspectator/wrap_list.h`, `test_wrap_list.c`: 100 interfaces, each wrapped). Issue #37; to check: spectator
-  sessions across more than 8 SteamVR restarts.
+  counter was at 8, its limit: Steam asks for `IVROverlayView_003` at each spectator session, and after a SteamVR
+  restart the object is sometimes a new one, and the 9th went out unwrapped. Proxies and C tables are now in lists with no limit
+  (`src/rpspectator/wrap_list.h`, `test_wrap_list.c`: 100 interfaces, each wrapped). Issue #37. Checked the same
+  day: 10 cycles of a SteamVR restart then a spectator session from the PC, one Steam process: 11 sessions served,
+  none refused, Steam never crashed; but only 3 new objects in those 10 restarts, so the 9th was not reached live.
 
 
 ## Chromium: the GPU and hardware video

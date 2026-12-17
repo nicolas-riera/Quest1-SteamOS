@@ -477,7 +477,7 @@ static void *make_table(const void *real_table, void *arg)
 	return t;
 }
 
-// One wrapper per interface vrclient hands out, a new one after each SteamVR restart, with no limit (wrap_list.h:
+// One wrapper per interface vrclient hands out (a new one after some SteamVR restarts), with no limit (wrap_list.h:
 // with 8 at most, the 9th went out unwrapped and Steam crashed in its next spectator session). A wrapper asked through
 // here again (Steam's stream client's libopenvr_api.so, src/v4l2shim/quest1_streamovr.c, sits between the caller and
 // vrclient) is handed back as it is: wrapped twice, it would call itself.

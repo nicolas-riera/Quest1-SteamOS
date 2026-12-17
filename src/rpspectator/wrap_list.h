@@ -1,11 +1,12 @@
 // wrap_list.h: one wrapper per interface vrclient hands out, with no limit on how many.
 //
-// Steam asks vrclient for IVROverlayView_003 again after each SteamVR restart, and gets a new object each time (new
-// VR_Init, vrclient loaded again). Until 2026-12-17 the proxies were in an array of 8: the 9th interface went out
-// unwrapped, and Steam's next spectator session called vrclient's OpenGL view, which calls the missing
-// glCreateMemoryObjectsEXT: Steam died with SIGSEGV at address 0 (dump of 2026-12-16 20:53, the proxy's counter at 8,
-// the crash in IVROverlayView::AcquireOverlayView with no frame of ours on the stack). Entries are never freed: Steam
-// may still hold any wrapper it was given, and each is a few bytes.
+// Steam asks vrclient for IVROverlayView_003 at each spectator session. After a SteamVR restart the object it gets is
+// sometimes at a new address (3 new ones in 10 restarts, 2026-12-17), so a long-running Steam collects them. Until
+// 2026-12-17 the proxies were in an array of 8: the 9th interface went out unwrapped, and Steam's next spectator
+// session called vrclient's OpenGL view, which calls the missing glCreateMemoryObjectsEXT: Steam died with SIGSEGV
+// at address 0 (dump of 2026-12-16 20:53, the proxy's counter at 8, the crash in IVROverlayView::AcquireOverlayView
+// with no frame of ours on the stack). Entries are never freed: Steam may still hold any wrapper it was given, and
+// each is a few bytes.
 //
 // Standard C only, so that test_wrap_list.c runs off the headset. The caller holds its own lock around these calls.
 #ifndef QUEST1_WRAP_LIST_H
