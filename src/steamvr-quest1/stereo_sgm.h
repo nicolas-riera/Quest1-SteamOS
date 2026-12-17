@@ -57,9 +57,11 @@ public:
 	int Disparities() const { return D_; }
 
 	//! left/right: W x H; inL/inR: nonzero where the camera sees the pixel. disp: Q4 disparity, 0 = none (left and right
-	//! disagree); conf: 1..255, 0 = a guess: little texture, the paths carried it here from around
-	void Run(const uint8_t *left, const uint8_t *right, const uint8_t *inL, const uint8_t *inR, uint16_t *disp, uint8_t *conf)
+	//! disagree); conf: 1..255, 0 = a guess: little texture, the paths carried it here from around; own: how badly the two
+	//! pictures fit there by themselves, whatever the paths say (census distance over 3x3 pixels, 4 per bit and pixel / 9)
+	void Run(const uint8_t *left, const uint8_t *right, const uint8_t *inL, const uint8_t *inR, uint16_t *disp, uint8_t *conf, uint8_t *own)
 	{
+		own_ = own;
 		Census(left, census_[0].data()), Census(right, census_[1].data());
 		switch (K_) {
 		case 1: Rows<1>(left, inL, inR, disp, conf); break;
@@ -86,6 +88,7 @@ private:
 	std::vector<uint16_t> sum_;         // all paths, per pixel and disparity
 	std::vector<uint16_t> key_, rKey_;  // the winner per left / right pixel: sum * 64 + disparity (sums stay below 1024)
 	std::vector<uint16_t> sec_;         // the lowest sum outside +-1 step of the winner
+	uint8_t *own_ = nullptr;            // Run's output
 
 	uint8_t *PathCell(int i, int x) { return &path_[i][(size_t)(x + 1) * Cell() + 16]; }
 	void ClearCells(int i, int from, int to)
@@ -300,6 +303,7 @@ private:
 						pos += std::max(-0.5f, std::min(0.5f, 0.5f * (a - e) / den));
 				}
 				od[x] = (uint16_t)std::max(1.0f, pos * 16 + 0.5f);
+				own_[(size_t)y * W + x] = cost_[(size_t)x * D + d];
 				if (diff >= p_.margin && diff >= p_.uniqueness * b)
 					oc[x] = (uint8_t)std::max(1.0f, std::min(255.0f, 255.0f * diff / (0.5f * b + 16)));
 			}

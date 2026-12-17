@@ -98,5 +98,17 @@ int main()
 	CHECK("and the wall is back where it was", room.Right(-30, 5, kWall) > 0.9);
 	room.Frame(9), room.Frame(9);
 	CHECK("it leaves: no ghost", room.Right(-40, 40, kWall) > 0.95);
+	{ // each camera sees something else (a desk under the headset, nearer than the disparities reach, with the sensors' noise):
+		// nothing there is a measurement (2026-12-17: a tenth of it was, in lone pieces at any distance)
+		std::vector<uint8_t> a, b;
+		Render(0, 9, a), Render(0, 9, b);
+		for (int y = 0; y < 480; y++)
+			for (int x = 0; x < 640; x++)
+				a[y * 640 + x] = (uint8_t)(60 + 80 * Texture(x * 0.12, y * 0.12 + 900)), b[y * 640 + x] = (uint8_t)(60 + 80 * Texture(x * 0.12 + 700, y * 0.12));
+		room.rig.Compute(a.data(), b.data(), 640);
+		const StereoDenseRig::Stats &st = room.rig.LastStats();
+		printf("  unrelated pictures: %d of %d pixels\n", st.matched, st.pixels);
+		CHECK("two pictures of different things give no depth", st.matched < st.pixels / 50);
+	}
 	return failed ? 1 : 0;
 }

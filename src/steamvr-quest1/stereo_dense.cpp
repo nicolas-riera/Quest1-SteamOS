@@ -6,9 +6,6 @@
 #include <algorithm>
 #include <chrono>
 
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize("O3", "no-math-errno", "no-trapping-math") // vectorised sqrtf and ?:
-#endif
 #include "fast_atan2.h"
 #include "stereo_sgm.h"
 
@@ -107,7 +104,7 @@ bool StereoDenseRig::Configure(const Params &p, ProjectFn left, ProjectFn right,
 	hl_.assign((size_t)hw * hh, 0), hr_.assign((size_t)hw * hh, 0);
 	rl_.assign((size_t)W_ * H_, 0), rr_.assign((size_t)W_ * H_, 0);
 	line_.assign(W_, 0);
-	disp_.assign((size_t)W_ * H_, 0), conf_.assign((size_t)W_ * H_, 0);
+	disp_.assign((size_t)W_ * H_, 0), conf_.assign((size_t)W_ * H_, 0), own_.assign((size_t)W_ * H_, 0);
 	stats_ = Stats();
 	rays_.resize((size_t)W_ * H_ * p.rowPixels * 3);
 	for (int t = 0; t < p.rowPixels; t++)
@@ -129,6 +126,15 @@ void StereoDenseRig::Direction(double x, double y, double d[3]) const
 	for (int i = 0; i < 3; i++)
 		d[i] = u * ex_[i] + v * ey_[i] + ez_[i];
 	Normalize(d);
+}
+
+bool StereoDenseRig::Rectify(const double d[3], double &x, double &y) const
+{
+	const double z = Dot(d, ez_);
+	if (z <= 1e-3)
+		return false;
+	x = cx_ + params_.focal * Dot(d, ex_) / z, y = cy_ + fy_ * Dot(d, ey_) / z;
+	return true;
 }
 
 void StereoDenseRig::Unproject(double x, double y, double disparity, double p[3]) const
@@ -179,15 +185,17 @@ bool StereoDenseRig::Compute(const uint8_t *left, const uint8_t *right, int stri
 	}
 	double t1 = NowMs();
 
-	matcher_->Run(rl_.data(), rr_.data(), inL_.data(), inR_.data(), disp_.data(), conf_.data());
+	matcher_->Run(rl_.data(), rr_.data(), inL_.data(), inR_.data(), disp_.data(), conf_.data(), own_.data());
 	double t2 = NowMs();
 	// guesses (no texture of their own) are no measurements: they only help where nothing else is known (FillRows)
-	hintL_.assign((size_t)W_ * H_, 0);
+	all_ = disp_;
 	for (size_t i = 0, n = (size_t)W_ * H_; i < n; i++)
-		if (!conf_[i] && disp_[i])
-			hintL_[i] = disp_[i], disp_[i] = 0;
-
-	DropSpeckles();
+		if (!conf_[i])
+			disp_[i] = 0;
+	DropSpeckles(disp_, params_.speckleMin);
+	DropSpeckles(all_, params_.guessMin);
+	for (size_t i = 0, n = (size_t)W_ * H_; i < n; i++)
+		conf_[i] = disp_[i] ? conf_[i] : 0;
 	FillRows();
 	double t3 = NowMs();
 	stats_.pixels = pixels_;
@@ -197,9 +205,9 @@ bool StereoDenseRig::Compute(const uint8_t *left, const uint8_t *right, int stri
 	return true;
 }
 
-// Connected pieces of similar disparity (neighbours <= 1 px apart) with fewer than speckleMin pixels are dropped. Row by
+// Connected pieces of similar disparity (neighbours <= 1 px apart) with fewer than `least` pixels are dropped. Row by
 // row in runs of pixels, joined to the runs above them (union-find): a pixel is looked at twice, not five times.
-void StereoDenseRig::DropSpeckles()
+void StereoDenseRig::DropSpeckles(std::vector<uint16_t> &disp, int least)
 {
 	const int W = W_, H = H_;
 	runs_.clear();
@@ -210,7 +218,7 @@ void StereoDenseRig::DropSpeckles()
 	};
 	size_t above = 0, aboveEnd = 0; // the runs of the previous row
 	for (int y = 0; y < H; y++) {
-		const uint16_t *d = &disp_[(size_t)y * W], *u = y ? d - W : nullptr;
+		const uint16_t *d = &disp[(size_t)y * W], *u = y ? d - W : nullptr;
 		const size_t first = runs_.size();
 		for (int x = 0; x < W;) {
 			if (!d[x]) {
@@ -221,7 +229,10 @@ void StereoDenseRig::DropSpeckles()
 			while (x < W && d[x] && abs((int)d[x] - (int)d[x - 1]) <= 16)
 				x++;
 			const int me = (int)runs_.size();
-			runs_.push_back({y, from, x, me, x - from});
+			int own = 0;
+			for (int i = from; i < x; i++)
+				own += own_[(size_t)y * W + i];
+			runs_.push_back({y, from, x, me, x - from, own});
 			while (above < aboveEnd && runs_[above].to <= from)
 				above++;
 			for (size_t k = above; k < aboveEnd && runs_[k].from < x; k++) {
@@ -230,7 +241,7 @@ void StereoDenseRig::DropSpeckles()
 					if (abs((int)d[i] - (int)u[i]) <= 16) {
 						const int p = root((int)k), q = root(me);
 						if (p != q)
-							runs_[q].parent = p, runs_[p].size += runs_[q].size;
+							runs_[q].parent = p, runs_[p].size += runs_[q].size, runs_[p].own += runs_[q].own;
 						break;
 					}
 			}
@@ -238,44 +249,59 @@ void StereoDenseRig::DropSpeckles()
 		above = first, aboveEnd = runs_.size();
 	}
 	for (int i = 0; i < (int)runs_.size(); i++)
-		if (runs_[root(i)].size < params_.speckleMin) {
+		if (const Run &all = runs_[root(i)]; all.size < least || all.own > (params_.fitSmall + (params_.fitLarge - params_.fitSmall) * std::min(1.0f, all.size / 200.0f)) * all.size) {
 			const size_t at = (size_t)runs_[i].y * W;
-			std::fill(&disp_[at + runs_[i].from], &disp_[at + runs_[i].to], 0);
-			std::fill(&conf_[at + runs_[i].from], &conf_[at + runs_[i].to], 0);
+			std::fill(&disp[at + runs_[i].from], &disp[at + runs_[i].to], 0);
 		}
 }
 
-// What an object hides. The left camera does not see what is behind a hand from its side, the right one does and the head
-// may, but nothing matches there: without this the grid filled that strip (7-11 degrees beside a hand at 45 cm, dense_eval's
-// error map, 2026-12-17) with a ramp from the hand to the room, and the room's picture bent around the hand. In each
-// camera's picture a gap along a row takes the farther of its two ends: what is hidden is behind, never in front.
+// The gaps. The matcher's guesses fill some of them. Then, along the rows of each camera's picture:
+// - between two ends at about the same distance: the surface goes on;
+// - between a near end and a far one, as wide as the step between the two (that many pixels are seen by one camera only): what
+//   the object hides. The left camera does not see what is behind a hand from its side, the right one does and the head may, but
+//   nothing matches there: without this the grid filled that strip (7-11 degrees beside a hand at 45 cm, dense_eval's error
+//   map, 2026-12-17) with a ramp from the hand to the room, and the room's picture bent around the hand. It takes the
+//   farther end: what is hidden is behind, never in front;
+// - anything else is unknown. (Every gap took its farther end at first: on a real white desk the rows made streaks, each its own.)
 void StereoDenseRig::FillRows()
 {
 	const int W = W_, H = H_;
-	hintR_.assign((size_t)W * H, 0);
-	std::vector<uint16_t> right(W);
-	auto gaps = [&](const uint16_t *d, const uint8_t *in, uint16_t *out) {
+	hintL_.assign((size_t)W * H, 0), hintR_.assign((size_t)W * H, 0), dispR_.assign((size_t)W * H, 0), allR_.assign((size_t)W * H, 0);
+	auto toRight = [&](const uint16_t *l, uint16_t *r) { // the nearest wins
+		for (int x = 0; x < W; x++) {
+			const int to = x - ((l[x] + 8) >> 4);
+			if (l[x] && to >= 0)
+				r[to] = std::max(r[to], l[x]);
+		}
+	};
+	auto gaps = [&](const uint16_t *d, const uint16_t *all, const uint8_t *in, uint16_t *out) {
 		for (int x = 0, last = -1; x < W; x++) {
-			if (!d[x])
+			const int b = d[x] ? d[x] : all[x];
+			if (!b)
 				continue;
-			if (last >= 0 && x - last > 1 && x - last <= params_.maxGap) {
-				const uint16_t v = std::min(d[last], d[x]);
-				for (int k = last + 1; k < x; k++)
-					if (in[k] && !out[k])
-						out[k] = v;
+			if (!d[x])
+				out[x] = (uint16_t)b;
+			const int gap = x - last - 1;
+			if (last >= 0 && gap > 0 && gap <= params_.maxGap) {
+				const int a = d[last] ? d[last] : all[last], step = abs(a - b);
+				if (step <= 24) {
+					for (int k = last + 1; k < x; k++)
+						if (in[k])
+							out[k] = (uint16_t)(a + (b - a) * (k - last) / (x - last));
+				} else if (gap <= step / 16 + 4) {
+					for (int k = last + 1; k < x; k++)
+						if (in[k])
+							out[k] = (uint16_t)std::min(a, b);
+				}
 			}
 			last = x;
 		}
 	};
 	for (int y = 0; y < H; y++) {
 		const size_t at = (size_t)y * W;
-		const uint16_t *d = &disp_[at];
-		std::fill(right.begin(), right.end(), 0);
-		for (int x = 0; x < W; x++)
-			if (d[x] && x >= ((d[x] + 8) >> 4))
-				right[x - ((d[x] + 8) >> 4)] = std::max(right[x - ((d[x] + 8) >> 4)], d[x]);
-		gaps(d, &inL_[at], &hintL_[at]);
-		gaps(right.data(), &inR_[at], &hintR_[at]);
+		toRight(&disp_[at], &dispR_[at]), toRight(&all_[at], &allR_[at]);
+		gaps(&disp_[at], &all_[at], &inL_[at], &hintL_[at]);
+		gaps(&dispR_[at], &allR_[at], &inR_[at], &hintR_[at]);
 	}
 }
 

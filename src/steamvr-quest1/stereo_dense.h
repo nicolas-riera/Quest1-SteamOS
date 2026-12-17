@@ -38,8 +38,10 @@ public:
 		int rowPixels = 2;                //!< a row averages this many pixels: rows are that much taller than columns are wide
 		double nearM = 0.25;              //!< closest depth (sets the disparity range), metres along the rectified axis
 		int maxDisparities = 32;          //!< at most this many (multiple of 16): a rig with a longer baseline sees a bit less near
-		int speckleMin = 5;               //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
-		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is taken as hidden behind its nearer end
+		int speckleMin = 12;              //!< connected pieces (disparity jumps <= 1 px) smaller than this are dropped
+		float fitSmall = 10, fitLarge = 14.6f; //!< and those whose mean misfit (SgmMatcher::Run, own) is over this: a tiny piece, one of 200 pixels up
+		int guessMin = 24;                //!< and the pieces that the matcher's guesses make with them, smaller than this
+		int maxGap = 40;                  //!< a row's gap up to this wide (pixels) is filled in (FillRows)
 	};
 
 	//! tl/tr: camera centres in the device frame (left = the one with the smaller x); viewDir: where the rectified
@@ -70,9 +72,14 @@ public:
 	int RowPixels() const { return params_.rowPixels; }
 	const float *Origin() const { return origin_; }
 	const float *OriginRight() const { return originR_; } //!< the same rays from the right camera
-	//! disparity guesses for the gaps of the left and the right picture (FillRows), same format as Disparity()
+	//! where Disparity() / DisparityRight() has nothing: the matcher's guesses and filled gaps (FillRows), same format
 	const uint16_t *HintLeft() const { return hintL_.data(); }
 	const uint16_t *HintRight() const { return hintR_.data(); }
+	//! what the right camera measures: Disparity() carried into its picture, same format (0 = not seen)
+	const uint16_t *DisparityRight() const { return dispR_.data(); }
+	//! where a direction (device frame) falls in either camera's rectified picture (continuous, pixel centres at +0.5; no
+	//! clamping); false behind it
+	bool Rectify(const double d_dev[3], double &x, double &y) const;
 	double Baseline() const { return B_; }
 	double Focal() const { return params_.focal; }
 
@@ -102,18 +109,27 @@ private:
 	std::vector<uint8_t> inL_, inR_;                    // the left / right camera sees the pixel
 	int pixels_ = 0;
 	std::unique_ptr<SgmMatcher> matcher_;
-	std::vector<uint16_t> disp_, hintL_, hintR_;
-	std::vector<uint8_t> conf_;
+	std::vector<uint16_t> disp_, dispR_, hintL_, hintR_, all_, allR_;
+	std::vector<uint8_t> conf_, own_;
 	struct Run
 	{
-		int y, from, to, parent, size;
+		int y, from, to, parent, size, own;
 	};
 	std::vector<Run> runs_;
 	Stats stats_;
 
-	void DropSpeckles();
+	void DropSpeckles(std::vector<uint16_t> &disp, int least);
 	void FillRows();
 };
+
+//! Where the bottom pair's rectified pictures look (Configure's viewDir): 14 degrees below straight ahead. The cameras look 40
+//! down, and around that the pictures (100 degrees tall) ended 13 degrees above the horizon, through a raised hand; the
+//! cameras themselves see up to 30-40 degrees above it, and nothing is lost below: -64 degrees, the panels show -50
+//! (2026-12-17).
+inline void BottomPairView(double d[3])
+{
+	d[0] = 0, d[1] = -0.2419, d[2] = -0.9703;
+}
 
 //! Direction grid fed by one or more rigs, with temporal fusion and a floor prior.
 class StereoDense

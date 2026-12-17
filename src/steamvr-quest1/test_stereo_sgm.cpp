@@ -141,7 +141,7 @@ int main()
 		ref.W = 40 + Rand() % 60, ref.H = 20 + Rand() % 30, ref.D = 16 * (1 + c % 4);
 		if (c >= 8)
 			ref.p.censusMargin = 2, ref.p.p1 = 9, ref.p.p2 = 60, ref.p.p2min = 20, ref.p.p2slope = 3, ref.p.margin = 0;
-		Img l, r, il, ir, confA, confB((size_t)ref.W * ref.H);
+		Img l, r, il, ir, confA, confB((size_t)ref.W * ref.H), own((size_t)ref.W * ref.H);
 		std::vector<uint16_t> a, b((size_t)ref.W * ref.H);
 		SgmMatcher m;
 		m.Configure(ref.p, ref.W, ref.H, ref.D - 3);
@@ -149,7 +149,7 @@ int main()
 		for (int k = 0; k < 2; k++, runs++) { // twice: nothing of a frame may stay in the next
 			MakePair(ref.W, ref.H, ref.D, c % 3 * 2, l, r, il, ir);
 			ref.Run(l, r, il, ir, a, confA);
-			m.Run(l.data(), r.data(), il.data(), ir.data(), b.data(), confB.data());
+			m.Run(l.data(), r.data(), il.data(), ir.data(), b.data(), confB.data(), own.data());
 			same = same && a == b && confA == confB;
 		}
 	}
@@ -158,7 +158,7 @@ int main()
 
 	{ // a textured square 12 pixels nearer in front of a wall whose middle has no texture at all
 		const int W = 96, H = 64;
-		Img tex((size_t)(W + 32) * H), l((size_t)W * H), r(l), in((size_t)W * H, 255), conf((size_t)W * H);
+		Img tex((size_t)(W + 32) * H), l((size_t)W * H), r(l), in((size_t)W * H, 255), conf((size_t)W * H), own((size_t)W * H);
 		for (uint8_t &v : tex)
 			v = (uint8_t)(60 + Rand() % 60);
 		auto wall = [&](int x, int y) { return x > 24 && x < 72 && y > 8 && y < 56 ? 100 : tex[y * (W + 32) + x]; };
@@ -171,18 +171,19 @@ int main()
 		SgmMatcher m;
 		m.Configure(SgmMatcher::Params(), W, H, 32);
 		std::vector<uint16_t> d((size_t)W * H);
-		m.Run(l.data(), r.data(), in.data(), in.data(), d.data(), conf.data());
-		int square = 0, squareOk = 0, flat = 0, flatWrong = 0;
+		m.Run(l.data(), r.data(), in.data(), in.data(), d.data(), conf.data(), own.data());
+		int square = 0, squareOk = 0, flat = 0, flatWrong = 0, misfit = 0;
 		for (int y = 0; y < H; y++)
 			for (int x = 0; x < W; x++) {
 				const int q = d[y * W + x];
 				if (y >= 26 && y < 38 && x >= 48 && x < 60)
-					square++, squareOk += abs(q - 14 * 16) <= 8 && conf[y * W + x];
+					square++, squareOk += abs(q - 14 * 16) <= 8 && conf[y * W + x], misfit += own[y * W + x];
 				if (y > 12 && y < 20 && x > 30 && x < 66)
 					flat++, flatWrong += conf[y * W + x] && abs(q - 2 * 16) > 16;
 			}
 		printf("square %d of %d, wrong in the flat part %d of %d\n", squareOk, square, flatWrong, flat);
 		CHECK("the square in front has its own depth", squareOk > square * 9 / 10);
+		CHECK("the two pictures fit there: under a census bit a pixel", misfit < square * 9 / 4);
 		CHECK("where there is no texture, nothing wrong is claimed", flatWrong == 0);
 	}
 	return failed ? 1 : 0;
