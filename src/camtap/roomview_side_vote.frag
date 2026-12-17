@@ -31,10 +31,11 @@ void main()
 			sum += vec4(m.rgb, 1.0) * w;
 		}
 	const vec3 fit = sum.rgb / max(sum.a, 1e-3);
-	// only where one of the two really fits and the other does not. (On real cameras, the lesser of two misfits alone put pieces of a
-	// lamp and of the wall in front of a screen, 2026-12-17: what the pictures show there had another distance than both)
-	const float near = min(fit.y, fit.z);
-	const float seen = max(0.0, fit.x - near - 0.1) * clamp(1.5 - 5.0 * near, 0.0, 1.0) - max(0.0, near - fit.x - 0.1) * clamp(1.5 - 5.0 * fit.x, 0.0, 1.0);
+	// only where one of the two really fits and the other does not, and only for things within reach (full at 0.57 m, none from 0.73 m):
+	// hands are what is thinner than the depth's grid. (On real cameras it put pieces of a lamp, of the wall and of a laptop where
+	// they are not, 2026-12-17, the same 40 pictures with and without: what they show there had another distance than both)
+	const float near = min(fit.y, fit.z), reach = smoothstep(0.17, 0.22, two.x);
+	const float seen = reach * (max(0.0, fit.x - near - 0.3) * clamp(1.5 - 8.0 * near, 0.0, 1.0) - max(0.0, near - fit.x - 0.3) * clamp(1.5 - 8.0 * fit.x, 0.0, 1.0));
 
 	const vec2 cell = tex.xy * vec2(640.0, 480.0) / 8.0;
 	const ivec2 base = ivec2(floor(cell)), last = textureSize(verts, 0).xy - 1;
