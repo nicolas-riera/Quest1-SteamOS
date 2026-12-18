@@ -440,8 +440,9 @@ def script():
     return "window.__q1qamConfig=%s;\n%s" % (cfg, open(os.path.join(HERE, "inject.js")).read())
 
 
-def evaluate(ws, expr):
-    r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True, "userGesture": True})
+def evaluate(ws, expr, wait=15):
+    r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True, "userGesture": True},
+                wait)
     res = r.get("result", {})
     if "exceptionDetails" in res:
         raise RuntimeError(json.dumps(res["exceptionDetails"])[:300])
@@ -480,7 +481,8 @@ def inject_loop():
                     # (the token is also checked: a restarted q1qamd has a new one)
                     if not evaluate(ws, "window.__q1qam&&window.__q1qam.rescan&&window.__q1qamConfig&&window.__q1qamConfig.token==='%s'"
                                         "?(window.__q1qam.rescan(),1):0" % TOKEN):
-                        out = evaluate(ws, script())
+                        # since Steam's UI is ES modules the script reads its ~60 chunks (~30 MB) first (issue #113)
+                        out = evaluate(ws, script(), 30)
                         if not str(out).startswith("found QAM: yes"):
                             checked = time.time() + 50  # a Steam update moved something: do not scan 16 MB every 10 s
                         if out != last:

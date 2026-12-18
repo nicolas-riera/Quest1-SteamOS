@@ -5,18 +5,19 @@
 // finder fails, the menu stays as Valve made it and the reason is the script's result (q1qamd logs it).
 // window.__q1qamConfig = {port, token, icon} is put before this script by q1qamd (the icon is a data URI or "").
 // The mechanism (patch the tab list of the quick menu) is the one of Decky Loader's frontend, rewritten here.
-(() => {
+(async () => {
   'use strict';
   const CFG = window.__q1qamConfig || {};
-  const VERSION = 1;
+  const VERSION = 2;
   const KEY = 100; // not in Steam's tab enum (0..8)
   try { window.__q1qam && window.__q1qam.deinit && window.__q1qam.deinit(); } catch (e) { /* the old one is gone */ }
   const S = { v: VERSION, arrays: new Set(), memos: [], notes: [] };
   window.__q1qam = S;
   const note = (...a) => { S.notes.push(a.join(' ')); };
 
-  try {
-    // ---- 1. webpack's require, and the module that holds the quick menu (found by its strings) ----
+  // ---- 1-2 (webpack): Steam's UI up to the client of 2026-12-16 beta: one webpack bundle (sp.js) whose module
+  // registry gives the quick menu's module, its component and memos, and Steam's own components by their modules ----
+  const findWebpack = () => {
     let req;
     window.webpackChunksteamui.push([[Symbol('q1qam')], {}, (r) => { req = r; }]);
     let modId = null, src = '';
@@ -32,8 +33,6 @@
     const memos = vals.filter((v) => v && v.$$typeof && typeof v.type === 'function' &&
       /QuickAccessMenu(BrowserView|Embedded)/.test(v.type.toString()));
     if (!Ye || !memos.length) return 'found QAM: no (component ' + !!Ye + ', memos ' + memos.length + ')';
-
-    // ---- 2. Steam's own components, by how the built-in tabs use them ----
     const idOf = (v) => { const m = src.match(new RegExp('(?:^|[^\\w$])' + v.replace(/\$/g, '\\$') + '=t\\((\\d+)\\)')); return m && m[1]; };
     const comp = (m, i, j) => { const id = idOf(m[i]); if (!id) throw new Error('no module for ' + m[i]); return req(id)[m[j]]; };
     const mF = src.match(/\(0,([\w$]+)\.jsxs\)\(([\w$]+)\.([\w$]+),\{id:"QuickAccess-Menu"/);
@@ -41,16 +40,7 @@
     const mB = src.match(/\(([\w$]+)\.([\w$]+),\{onActivate:\(\)=>[\w$]+\.Settings\("System"\),bottomSeparator/);
     const mR = src.match(/([\w$]+)\.useRef\(/);
     if (!mF || !mS || !mR) return 'found QAM: yes, finders: Focusable ' + !!mF + ' Section ' + !!mS + ' React ' + !!mR;
-    const React = req(idOf(mR[1]));
     const jsxRt = req(idOf(mF[1]));
-    const jsx = jsxRt.jsx, jsxs = jsxRt.jsxs;
-    const Focusable = comp(mF, 2, 3);
-    const Section = comp(mS, 1, 2);
-    const Row = comp(mS, 1, 3);
-    const Button = mB ? comp(mB, 1, 2) : null; // Steam's clickable row (the "SIDELOADED STEAM" one)
-    if (!Focusable || !Section || !Row) return 'found QAM: yes, components missing';
-    // the power LED section needs a toggle, a slider and a dropdown, found in the modules that use them (by the strings
-    // of their uses: the Perf tab's frame-rate slider, the remote clients' dropdown); without them it is left out
     const inModule = (marker, re) => {
       for (const id of Object.keys(req.m)) {
         let s;
@@ -64,24 +54,107 @@
       }
       return null;
     };
-    let Toggle = null, Slider = null;
+    let Toggle = null, Slider = null, DialogButton = null;
     try {
       const mT = src.match(/\(([\w$]+)\.([\w$]+),\{checked:[\w$]+,onChange:/);
       Toggle = mT ? comp(mT, 1, 2) : null;
       Slider = inModule('#QuickAccess_Tab_Perf_LimitFrameRate"', /\(0,[\w$]+\.jsx\)\(([\w$]+)\.([\w$]+),\{className:[\w$]+,label:\(0,[\w$]+\.we\)\("#QuickAccess_Tab_Perf_LimitFrameRate"/);
     } catch (e) { note('led components:', e.message); }
-    // Steam's DialogButton (secondary): the export whose render adds the "DialogButton" and "Secondary" classes
-    let DialogButton = null;
     try {
       for (const id of Object.keys(req.m)) {
         let s2;
         try { s2 = req.m[id].toString(); } catch (e) { continue; }
         if (!s2.includes('"DialogButton"') || !s2.includes('"_DialogLayout"') || !s2.includes('"Secondary"')) continue;
-        const ex2 = req(id);
-        DialogButton = Object.values(ex2).find((v) => v && v.render && /DialogButton[^]*Secondary/.test(v.render.toString()));
+        DialogButton = Object.values(req(id)).find((v) => v && v.render && /DialogButton[^]*Secondary/.test(v.render.toString()));
         if (DialogButton) break;
       }
     } catch (e) { note('button:', e.message); }
+    return { how: 'webpack', React: req(idOf(mR[1])), jsx: jsxRt.jsx, jsxs: jsxRt.jsxs, Focusable: comp(mF, 2, 3),
+      Section: comp(mS, 1, 2), Row: comp(mS, 1, 3), Button: mB ? comp(mB, 1, 2) : null, Toggle, Slider, DialogButton, Ye, memos };
+  };
+
+  // ---- 1-2 (modules): since the client of 2026-12-16 (beta), Steam's UI is native ES modules (library.js and
+  // chunk~*.js files that import each other; no webpack, no sp.js; issue #113). The quick menu's module is the loaded
+  // chunk whose text has its strings. Its own components (the menu, its memos) are not exported: the menu is found
+  // when it is rendered (isYe below). Steam's components it uses are imported, so a name it uses is followed to the
+  // chunk and the export it comes from, and that chunk imported again: a module already loaded is the same instance.
+  // React and the JSX runtime are CommonJS modules bundled as functions that return their exports (X=interop(req())).
+  // Section and Row may be local to the module: Section a div with its class, Row a component a factory makes from a
+  // class (2026-12-18: `function rC(e){...className:r_t` and `iC=due(o_t)`).
+  const findModules = async () => {
+    const urls = [...new Set(performance.getEntriesByType('resource').map((e) => e.name)
+      .filter((u) => /^https:\/\/steamloopback\.host\/(chunk~[0-9a-f]+|library)\.js(\?|$)/.test(u)))];
+    const texts = await Promise.all(urls.map((u) => fetch(u).then((r) => r.text()).catch(() => '')));
+    const at = texts.findIndex((t) => t.includes('QuickAccessMenuBrowserView') && t.includes('QuickAccess-Menu'));
+    if (at < 0) return 'found QAM: no (module, ' + urls.length + ' chunks)';
+    const url = urls[at], src = texts[at];
+    const imports = new Map(); // a name the module uses -> [the chunk it comes from, its export there]
+    for (const m of src.matchAll(/import\{([^}]*)\}from"([^"]+)"/g)) {
+      const file = new URL(m[2], url).href;
+      for (const part of m[1].split(',')) {
+        const [a, b] = part.split(' as ');
+        if (a && a.trim()) imports.set((b || a).trim(), [file, a.trim()]);
+      }
+    }
+    const esc = (v) => v.replace(/\$/g, '\\$');
+    const get = async (l) => { const e = imports.get(l); return e ? (await import(e[0]))[e[1]] : undefined; };
+    const I = '[\\w$]+', Q = '[`"]';
+    const str = (v) => { const m = src.match(new RegExp('[,;\\s]' + esc(v) + '=' + Q + '([^`"]+)' + Q)); return m && m[1]; };
+    const cjs = async (v) => {
+      const m = src.match(new RegExp('(?:^|[^\\w$.])' + esc(v) + '=(?:' + I + '\\()?(' + I + ')\\(\\)'));
+      const f = m && await get(m[1]);
+      return typeof f === 'function' ? f() : undefined;
+    };
+    const mF = src.match(new RegExp('\\(0,(' + I + ')\\.jsxs\\)\\((' + I + '),\\{id:' + Q + 'QuickAccess-Menu' + Q));
+    const mS = src.match(new RegExp('\\(0,' + I + '\\.jsxs\\)\\((' + I + '),\\{title:' + I + ',children:\\[\\(0,' + I + '\\.jsx\\)\\((' + I + '),\\{children'));
+    const mR = src.match(new RegExp('[=,;\\s(](' + I + ')\\.memo\\(function\\(' + I + '\\)\\{[^]{0,300}QuickAccessMenuBrowserView'));
+    if (!mF || !mS || !mR) return 'found QAM: yes, finders: Focusable ' + !!mF + ' Section ' + !!mS + ' React ' + !!mR;
+    const React = await cjs(mR[1]), jsxRt = await cjs(mF[1]);
+    if (!React || !React.useState || !jsxRt || !jsxRt.jsx) return 'found QAM: yes, React ' + !!(React && React.useState) + ', jsx ' + !!(jsxRt && jsxRt.jsx);
+    const jsx = jsxRt.jsx;
+    let Section = await get(mS[1]);
+    if (!Section) {
+      const m = src.match(new RegExp('function ' + esc(mS[1]) + '\\(' + I + '\\)\\{[^]{0,200}?className:(' + I + ')'));
+      const c = m && str(m[1]);
+      if (c) Section = (p) => jsx('div', { className: c, children: p.children });
+    }
+    let Row = await get(mS[2]);
+    if (!Row) {
+      const m = src.match(new RegExp('(?:^|[^\\w$.])' + esc(mS[2]) + '=(' + I + ')\\((' + I + ')\\)'));
+      const make = m && await get(m[1]), c = m && str(m[2]);
+      if (typeof make === 'function' && c) Row = make(c);
+    }
+    const mB = src.match(new RegExp('\\((' + I + '),\\{onActivate:\\(\\)=>' + I + '\\.Settings\\(' + Q + 'System' + Q + '\\),bottomSeparator'));
+    let Toggle = null, Slider = null, DialogButton = null;
+    try {
+      const mT = src.match(new RegExp('\\((' + I + '),\\{checked:' + I + ',onChange:'));
+      Toggle = mT ? await get(mT[1]) : null;
+      const mSl = src.match(new RegExp('\\(0,' + I + '\\.jsx\\)\\((' + I + '),\\{className:' + I + ',label:(?:\\(0,' + I + '\\.' + I + '\\)|' + I + ')\\(' + Q + '#QuickAccess_Tab_Perf_LimitFrameRate' + Q));
+      Slider = mSl ? await get(mSl[1]) : null;
+    } catch (e) { note('led components:', e.message); }
+    // Steam's DialogButton (secondary): the export whose render adds the "DialogButton" and "Secondary" classes
+    try {
+      for (let k = 0; k < urls.length && !DialogButton; k++) {
+        if (!texts[k].includes('DialogButton') || !texts[k].includes('Secondary')) continue;
+        const ns = await import(urls[k]);
+        DialogButton = Object.values(ns).find((v) => {
+          try { return v && v.render && /DialogButton[^]*Secondary/.test(v.render.toString()); } catch (e) { return false; }
+        }) || null;
+      }
+    } catch (e) { note('button:', e.message); }
+    return { how: 'modules', React, jsx, jsxs: jsxRt.jsxs, Focusable: await get(mF[2]), Section, Row,
+      Button: mB ? await get(mB[1]) : null, Toggle, Slider, DialogButton, Ye: null, memos: [] };
+  };
+
+  try {
+    const found = window.webpackChunksteamui ? findWebpack() : await findModules();
+    if (typeof found === 'string') return found;
+    const { React, jsx, jsxs, Focusable, Section, Row, Button, Toggle, Slider, DialogButton, memos } = found;
+    let Ye = found.Ye; // the menu's component: known here (webpack), or when first seen rendered (modules)
+    if (!React || !jsx || !Focusable || !Section || !Row) {
+      return 'found QAM: yes (' + found.how + '), components missing: React ' + !!React + ', jsx ' + !!jsx + ', Focusable ' +
+        !!Focusable + ', Section ' + !!Section + ', Row ' + !!Row;
+    }
     const haveLed = !!(Toggle && Slider);
 
     // ---- 3. the local service ----
@@ -228,6 +301,22 @@
       if (n.children) return findTabs(n.children, d + 1); // a portal
       return null;
     };
+    // The menu's component: Ye when known; else the first function rendered whose source makes the menu's root element
+    // (the quick menu module's own, not exported since Steam's UI is ES modules), which becomes Ye.
+    const yeKind = new Map();
+    const isYe = (f) => {
+      if (typeof f !== 'function') return false;
+      if (Ye) return f === Ye;
+      if (f.__q1qamOrig || f.__q1qamMenu) return false;
+      let k = yeKind.get(f);
+      if (k === undefined) {
+        k = false;
+        try { k = /id:[`"]QuickAccess-Menu[`"]/.test(Function.prototype.toString.call(f)); } catch (e) { /* native */ }
+        yeKind.set(f, k);
+      }
+      if (k) Ye = f;
+      return k;
+    };
     const W = function Q1QAMMenu(props) {
       const [, bump] = React.useState(0);
       const ret = Ye(props);
@@ -245,10 +334,11 @@
       React.useEffect(() => { if (added) bump((x) => x + 1); });
       return ret;
     };
+    W.__q1qamMenu = true;
     const retype = (n, d) => {
       if (!n || typeof n !== 'object' || d > 14) return;
       if (Array.isArray(n)) { n.forEach((c) => retype(c, d + 1)); return; }
-      if (n.type === Ye) { n.type = W; return; }
+      if (isYe(n.type)) { n.type = W; return; }
       if (n.props) {
         if (n.props.popupContents) retype(n.props.popupContents, d + 1);
         retype(n.props.children, d + 1);
@@ -271,13 +361,14 @@
       let k = kinds.get(f);
       if (k === undefined) {
         k = false;
-        if (!f.__q1qamOrig && f !== Ye && f !== W) {
+        if (!f.__q1qamOrig && !f.__q1qamMenu && f !== Ye) {
           try { const s = Function.prototype.toString.call(f); k = s.includes('VRDashboard_QuickAccessMenu') && s.includes('popupContents'); } catch (e) { /* native */ }
         }
         kinds.set(f, k);
       }
       return k;
     };
+    const memoSeen = new Set(memos);
     S.swapped = [];
     S.rescan = () => {
       let n = 0;
@@ -294,16 +385,29 @@
           if (x.child) st.push(x.child);
           for (const fb of [x, x.alternate]) {
             if (!fb) continue;
+            // the quick menu's memo components, not exported since Steam's UI is ES modules: found on their fibers
+            const et = fb.elementType;
+            if (et && et.$$typeof && typeof et.type === 'function' && !memoSeen.has(et)) {
+              memoSeen.add(et);
+              let src = '';
+              try { src = Function.prototype.toString.call(et.type); } catch (e) { /* native */ }
+              if (/QuickAccessMenu(BrowserView|Embedded)/.test(src)) {
+                const orig = et.type;
+                et.type = wrapper(orig);
+                wrappers.set(orig, et.type);
+                S.memos.push([et, orig]);
+              }
+            }
             const t = fb.type;
             if (typeof t === 'function') {
               let w = wrappers.get(t);
               if (!w && isButton(t)) { w = wrapper(t); wrappers.set(t, w); }
               if (w && t !== w && !t.__q1qamOrig) { S.swapped.push([fb, t]); fb.type = w; n++; }
-              else if (t === Ye) { S.swapped.push([fb, t]); fb.type = W; fb.elementType = W; n++; }
+              else if (isYe(t)) { S.swapped.push([fb, t]); fb.type = W; fb.elementType = W; n++; }
             }
             // an element already built with the old type (the popup's contents, not mounted yet)
             for (const p of [fb.memoizedProps, fb.pendingProps]) {
-              if (p && p.popupContents && p.popupContents.type === Ye) { p.popupContents.type = W; n++; }
+              if (p && p.popupContents && isYe(p.popupContents.type)) { p.popupContents.type = W; n++; }
             }
           }
         }
@@ -317,7 +421,7 @@
       for (const a of S.arrays) { const i = a.findIndex((t) => t && t.key === KEY); if (i >= 0) a.splice(i, 1); }
     };
     const fibers = S.rescan();
-    return 'found QAM: yes, memos ' + memos.length + ', button ' + !!Button + ', led ui ' + haveLed + ', dialog button ' + !!DialogButton + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
+    return 'found QAM: yes (' + found.how + '), memos ' + S.memos.length + ', menu ' + !!Ye + ', button ' + !!Button + ', led ui ' + haveLed + ', dialog button ' + !!DialogButton + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
   } catch (e) {
     try { S.deinit && S.deinit(); } catch (e2) { /* nothing */ }
     return 'failed: ' + (e && e.message);
