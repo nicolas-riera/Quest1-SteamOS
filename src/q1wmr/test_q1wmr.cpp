@@ -283,13 +283,14 @@ static void TestShmMap()
 
 //! The LED control packet as Monado's fill_timesync_packet lays it out, the device clock and the exposure schedule
 //! The clock over two minutes of a Bluetooth link as measured (2026-12-18): the fastest report of each second 0 to 7 ms
-//! over the link's delay, the controller's clock drifting 40 us a second, and the link 5 ms slower for good after 80 s.
+//! over the link's delay, the controller's clock drifting 6 us a second (the most measured), and the link 5 ms slower
+//! for good after 80 s.
 //! The flash time must stay within half a millisecond of the truth (the 1 s minimum it replaced: up to 7 ms off).
 static void TestClockJitter()
 {
 	q1wmr::DeviceClock clock;
 	const int64_t boot = 1000000000, base = 4000000;
-	const double drift = 40e-6;
+	const double drift = 6e-6;
 	uint32_t seed = 7;
 	auto rnd = [&]() { return (seed = seed * 1103515245u + 12345u) >> 8 & 0xffff; }; // 0..65535
 	double worst = 0, worstOld = 0, worstAfterStep = 0;
@@ -308,7 +309,7 @@ static void TestClockJitter()
 		while (arrival - recent.front().first >= 1000000000)
 			recent.erase(recent.begin());
 		uint64_t us;
-		if (second < 35 || !clock.ToDeviceUs(arrival, arrival, us)) // the drift is known after 30 s
+		if (second < 25 || !clock.ToDeviceUs(arrival, arrival, us)) // the window filled
 			continue;
 		// the offset the clock uses against the link's true delay (ticks are exact here: drift in the delay only)
 		const double err = fabs((double)(arrival - (int64_t)us * 1000) - (double)(boot + linkNs)) / 1e6;
@@ -321,9 +322,9 @@ static void TestClockJitter()
 		else if (second >= 105) // the window filled again after the restart (5 s to see the step, then 20 s)
 			worstAfterStep = std::max(worstAfterStep, err);
 	}
-	printf("test_q1wmr: clock: %.2f ms off at worst (the last second's minimum: %.2f), %.2f once the link slowed, drift "
-	       "%.1f us/s\n", worst, worstOld, worstAfterStep, clock.Drift() / 1e3);
-	CHECK(worst < 0.5 && worstOld > 3 && worstAfterStep < 0.5 && fabs(clock.Drift() / 1e3 - 40) < 10);
+	printf("test_q1wmr: clock: %.2f ms off at worst (the last second's minimum: %.2f), %.2f once the link slowed\n", worst,
+	       worstOld, worstAfterStep);
+	CHECK(worst < 0.3 && worstOld > 3 && worstAfterStep < 0.3);
 }
 
 static void TestLedSync()
@@ -372,6 +373,14 @@ static void TestLedSync()
 		if (i != 17)
 			e.Add(1000000000ll + i * p);
 	CHECK(llabs(e.Period() - p) < 50000);
+	// a packet's exposure: its flash (13.6 ms before the exposure) at least 12 ms ahead, never in the past. Just after an
+	// exposure (the frame set read 20 ms after its capture): two ahead, the flash 33 ms later
+	{
+		const int64_t last = 1000000000ll + 39 * p, now = last + 20000000, off = -13600000;
+		const int64_t tgt = e.Target(now, off, 12000000);
+		CHECK(tgt + off >= now + 12000000 && tgt + off - p < now + 12000000);
+		CHECK(e.Next(now + 10000000) + off < now); // what was sent before: a flash already past
+	}
 	const int64_t last = 1000000000ll + 39 * p;
 	CHECK(e.Next(last) == last);
 	CHECK(llabs(e.Next(last + 10000000) - (last + p)) < 100000);

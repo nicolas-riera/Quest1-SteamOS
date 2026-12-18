@@ -267,6 +267,28 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
   period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.
 
+### The flash on the exposure, the same every frame set (2026-12-18, late evening)
+
+- The packets asked for flashes already past: each was for the first exposure at least 10 ms ahead, but the flash
+  comes 13.6 ms before its exposure, so up to 3.6 ms in the past. The controller then lit a later frame set than the
+  driver thought, and the dither's side read off the frame sets slipped (the phase loop ran to its limit).
+  `Exposures::Target` now takes the first exposure whose flash is at least 12 ms ahead.
+- The phase measured again with the packets in time, worn, both controllers held still at 40 cm, the driver stepping
+  it from -16 to +16 ms around -13.6 ms (`wmr-phase-sweep.patch`): three windows ~11 ms apart (the controller flashes
+  for Windows' 90 Hz cameras), lit from -14 to -11, -3 to 0 and +7 to +11 ms; the middle one the brightest (49 blobs
+  and 17,700 of brightness a frame set at -1 ms, ~2.5 ms wide at that level). `kLedPhaseNs` is -15.1 ms.
+- The phase loop is gone (`LedPhase`, its dither, its search). It moved the flash by itself: 0.3 ms later and earlier
+  on alternate frame sets, and 1 to 5 ms either side on every other frame set once a controller was lost for 1 s. The
+  user saw the LEDs change brightness in the camera test and the constellation lost when they did; the left
+  controller was found on every other frame set only, its blobs alternating 16 and 30; and half the frame sets of a
+  search after a loss were dark. It was there for the clock's error, which wandered by milliseconds with the 1 s
+  minimum; over 20 s it is 0.12-0.3 ms, inside the window. The flash is now the same on every packet, as in Monado.
+  The shared memory is version 5 (no dither); `led_phase_adj_us` is left for the phase sweep.
+- The clock's drift estimate is gone too: the capture measured 0 to 6 us a second (0.12 ms over the 20 s window),
+  while the estimate read 35-55 us a second on the headset, the minima's own jitter.
+- Not checked yet on the headset with the controllers in view: two recordings made then are worthless (the
+  controllers were lying out of view).
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

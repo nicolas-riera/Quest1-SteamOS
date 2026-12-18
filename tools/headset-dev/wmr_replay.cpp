@@ -154,9 +154,11 @@ int main(int argc, char **argv)
 			break;
 		}
 		case 'L': {
-			int h, adj, dither, pulse;
-			if (!frames.empty() && sscanf(p, "%d %d %d %d", &h, &adj, &dither, &pulse) == 4 && h >= 0 && h < 2)
-				frames.back().pulse[h] = pulse;
+			// "L hand adj pulse"; recordings before 2026-12-19 had the dither before the pulse
+			int h, adj, a, b;
+			const int n = frames.empty() ? 0 : sscanf(p, "%d %d %d %d", &h, &adj, &a, &b);
+			if ((n == 3 || n == 4) && h >= 0 && h < 2)
+				frames.back().pulse[h] = n == 4 ? b : a;
 			break;
 		}
 		case 'R': {

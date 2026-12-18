@@ -282,6 +282,6 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   the headset. Delete the recording after.
 - `wmr-pulse-sweep.patch` and `wmr-phase-sweep.patch` (test only, on top of `wmr-record.patch`): while
   `/tmp/quest1-wmr-pulsesweep` exists the LEDs' pulse steps through 30..399, one value a second; while
-  `/tmp/quest1-wmr-phasesweep` exists their phase steps from -16 to +16 ms by 1 ms every half second (pulse 399, no
-  dither), e.g. to find the phase at 50 Hz. Record meanwhile, the controllers held still in view, and read the result
+  `/tmp/quest1-wmr-phasesweep` exists their phase steps from -16 to +16 ms by 1 ms every half second (pulse 399; through
+  the shared memory's `led_phase_adj_us`, back to 0 after), e.g. to find the phase at 50 Hz. Record meanwhile, the controllers held still in view, and read the result
   with `wmr_replay` (pulse) or from the recording's `L` lines and blob counts (phase).

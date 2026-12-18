@@ -462,34 +462,12 @@ private:
 	int64_t touched = 0;
 };
 
-//! Sets the LEDs' pulse q1wmrd asks each controller for (0: none), and their phase (LedPhase)
-void SetLeds(int hand, uint32_t pulse, int adjUs = 0, int ditherUs = 0)
+//! Sets the LEDs' pulse q1wmrd asks each controller for (0: none)
+void SetLeds(int hand, uint32_t pulse)
 {
 	std::lock_guard<std::mutex> l(g_shmLock);
-	if (!g_shm)
-		return;
-	q1wmr_controller *c = &g_shm->hand[hand];
-	__atomic_store_n(&c->led_phase_adj_us, adjUs, __ATOMIC_RELEASE);
-	__atomic_store_n(&c->led_dither_us, ditherUs, __ATOMIC_RELEASE);
-	__atomic_store_n(&c->led_pulse, pulse, __ATOMIC_RELEASE);
-}
-
-//! How q1wmrd timed the LEDs for the exposure captured at cap (its led_sent ring); false when it did not
-bool LedsSentFor(int hand, int64_t cap, int &adjUs, int &ditherUs)
-{
-	std::lock_guard<std::mutex> l(g_shmLock);
-	if (!g_shm)
-		return false;
-	const q1wmr_controller *c = &g_shm->hand[hand];
-	const uint32_t n = __atomic_load_n(&c->led_sent_count, __ATOMIC_ACQUIRE);
-	for (uint32_t i = 0; i < Q1WMR_LED_RING && i < n; i++) {
-		const q1wmr_led_sent e = c->led_sent[(n - 1 - i) % Q1WMR_LED_RING];
-		if (llabs(e.exposure_ns - cap) < 3000000) {
-			adjUs = e.adj_us, ditherUs = e.dither_us;
-			return true;
-		}
-	}
-	return false;
+	if (g_shm)
+		__atomic_store_n(&g_shm->hand[hand].led_pulse, pulse, __ATOMIC_RELEASE);
 }
 
 void OpticalLoop()
@@ -501,7 +479,6 @@ void OpticalLoop()
 	double calibTried = -100;
 	CtlFrames frames;
 	q1opt::Tracker tracker;
-	q1opt::LedPhase phase[2];
 	int pulse[2] = {399, 399}, missed[2] = {};
 	bool pulsing[2] = {};
 	std::vector<q1opt::View> views;
@@ -518,7 +495,6 @@ void OpticalLoop()
 				SetLeds(h, 0);
 				pulsing[h] = false;
 				tracker.Forget(h);
-				phase[h] = q1opt::LedPhase();
 				std::lock_guard<std::mutex> l(g_fixLock);
 				g_fix[h] = q1opt::HandFix();
 			}
@@ -550,7 +526,7 @@ void OpticalLoop()
 		}
 		for (int h = 0; h < 2; h++)
 			if (conn & (1 << h)) {
-				SetLeds(h, (uint32_t)pulse[h], phase[h].Adj(), phase[h].ditherUs);
+				SetLeds(h, (uint32_t)pulse[h]);
 				pulsing[h] = true;
 			}
 		const uint8_t *px = nullptr;
@@ -634,9 +610,6 @@ void OpticalLoop()
 				const q1opt::Result &r = tracker.LastTry(h);
 				stFail++, stFailIn += r.inliers, stFailExp += r.expected, stFailRms += r.rmsPx;
 			}
-			int adj = 0, dither = 0;
-			const bool known = LedsSentFor(h, cap, adj, dither);
-			phase[h].Frame(cap, known, adj, dither, now, now ? f.brightness : 0);
 			if (now) {
 				stFound[h]++;
 				stSearched[h] += f.searched;
@@ -647,12 +620,10 @@ void OpticalLoop()
 		stFrames++, stBlobs += nb, stMs += (NowNs() - t0) * 1e-6;
 		if (Now() - stAt > 30) {
 			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch), found left %d (%d by a search), "
-			     "right %d (%d), %.1f ms each, pulse %d %d, phase %+d %+d us%s%s, %d fixes refused by the IMU; %d tracked "
+			     "right %d (%d), %.1f ms each, pulse %d %d, %d fixes refused by the IMU; %d tracked "
 			     "frame sets missed (%.1f LEDs of %.1f, %.2f px)\n",
 			     stFrames, stFrames ? (double)stBlobs / stFrames : 0.0, stAvoided, stFound[0], stSearched[0], stFound[1],
-			     stSearched[1], stFrames ? stMs / stFrames : 0.0, pulse[0], pulse[1], phase[0].Centre(), phase[1].Centre(),
-			     phase[0].Searching() ? " (left searching)" : "", phase[1].Searching() ? " (right searching)" : "",
-			     stRefused, stFail, stFail ? (double)stFailIn / stFail : 0.0, stFail ? (double)stFailExp / stFail : 0.0,
+			     stSearched[1], stFrames ? stMs / stFrames : 0.0, pulse[0], pulse[1], stRefused, stFail, stFail ? (double)stFailIn / stFail : 0.0, stFail ? (double)stFailExp / stFail : 0.0,
 			     stFail ? stFailRms / stFail : 0.0);
 			stFrames = stBlobs = stFound[0] = stFound[1] = stSearched[0] = stSearched[1] = stFail = stFailIn = stFailExp = 0;
 			stRefused = stAvoided = 0;

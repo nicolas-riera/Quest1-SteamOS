@@ -438,46 +438,6 @@ static void TestFastWithPrediction()
 	assert(wrong == 0 && found[1] >= frames * 9 / 10 && found[1] > found[0]);
 }
 
-//! The LEDs' phase followed from the images: the flash shows in a window of +-1 ms around the true phase (fading out
-//! over 0.4 ms past it); the true phase drifts 2 ms over a minute, then jumps 3 ms while the controller is out of view.
-static void TestLedPhase()
-{
-	LedPhase lp;
-	srand(51);
-	double truth = 600; // us, against q1wmrd's measured phase
-	int adjSent[2] = {0, 0}, dither = 300, foundDrift = 0, framesDrift = 0;
-	int64_t refoundAfter = -1;
-	for (int f = 0; f < 30 * 70; f++) {
-		const int64_t ns = 1000000000ll + f * 33333333ll;
-		const double t = f / 30.0;
-		if (t < 60)
-			truth = 600 + 2000 * t / 60;
-		else if (t < 62)
-			truth = 2600 + 3000; // out of view meanwhile: the phase slid
-		// q1wmrd: the adjustment the driver wrote a frame set ago, the dither alternating
-		dither = -dither;
-		const int adj = adjSent[0];
-		const double off = adj + dither - truth;
-		double b = fabs(off) < 1000 ? 1 : fabs(off) < 1400 ? (1400 - fabs(off)) / 400 : 0;
-		b *= 1 + 0.05 * Gauss();
-		const bool inView = !(t >= 60 && t < 62);
-		const bool found = inView && b > 0.2;
-		lp.Frame(ns, true, adj, dither, found, found ? 1000 * b : 0);
-		adjSent[0] = adjSent[1], adjSent[1] = lp.Adj();
-		if (t >= 5 && t < 60) {
-			framesDrift++;
-			foundDrift += found;
-		}
-		if (t >= 62 && found && refoundAfter < 0)
-			refoundAfter = f - 62 * 30;
-	}
-	printf("test_wmr_optical: LED phase: found in %d of %d frame sets while it drifted 2 ms, again %.1f s after a 3 ms jump "
-	       "(centre %d us)\n",
-	       foundDrift, framesDrift, refoundAfter / 30.0, lp.Centre());
-	assert(foundDrift >= framesDrift * 97 / 100 && refoundAfter >= 0 && refoundAfter < 4 * 30);
-	assert(fabs(lp.Centre() - 5600) < 700);
-}
-
 //! A controller at rest (HandInput::noSearch): not searched for, so found only where it rests (2026-12-18, user: a
 //! WMR controller asleep on a table is held in place, not looked for)
 static void TestRestNoSearch()
@@ -504,55 +464,6 @@ static void TestRestNoSearch()
 	assert(!foundUnsearched && foundSearched);
 }
 
-//! A controller out of view for a while, its phase unchanged, back in view at each step of the phase search: found
-//! again at a tried phase (the flash shows over a wide window), it keeps its phase (2026-12-18, first recording: it took
-//! the tried one, and each return into view moved the phase further, to the 8 ms limit)
-static void TestLedPhaseBackInView()
-{
-	int worst = 0;
-	for (int back = 0; back < 24; back++) {
-		LedPhase lp;
-		int f = 0, dither = 300;
-		auto frame = [&](bool inView) {
-			const int64_t ns = 1000000000ll + f++ * 33333333ll;
-			dither = -dither;
-			const int adj = lp.Adj(); // q1wmrd's delay left out: the same either way
-			const bool found = inView && abs(adj + dither) < 1500;
-			lp.Frame(ns, true, adj, dither, found, found ? 1000 : 0);
-		};
-		for (int i = 0; i < 60; i++)
-			frame(true);
-		for (int i = 0; i < 45 + back; i++)
-			frame(false);
-		for (int i = 0; i < 10; i++)
-			frame(true);
-		worst = std::max(worst, abs(lp.Centre()));
-	}
-	printf("test_wmr_optical: LED phase: back into view at each step of the search, moved by %d us at most\n", worst);
-	assert(worst <= 150); // the dither's own steps (half of it at most), not a tried phase's 1000 us
-}
-
-//! The phase at the edge of the flash's window: the dither's one side dark, the controller found on every other frame set
-//! (2026-12-18, the left controller on the headset). The loop must move into the window.
-static void TestLedPhaseEdge()
-{
-	LedPhase lp;
-	const double truth = 500; // the window: +-450 us around it
-	int adjSent[2] = {0, 0}, dither = 300, found = 0, frames = 0;
-	for (int f = 0; f < 30 * 20; f++) {
-		dither = -dither;
-		const int adj = adjSent[0];
-		const bool lit = fabs(adj + dither - truth) < 450;
-		lp.Frame(1000000000ll + f * 33333333ll, true, adj, dither, lit, lit ? 1000 : 0);
-		adjSent[0] = adjSent[1], adjSent[1] = lp.Adj();
-		if (f >= 30 * 10)
-			frames++, found += lit;
-	}
-	printf("test_wmr_optical: LED phase at the window's edge: found in %d of %d frame sets after 10 s (centre %d us)\n",
-	       found, frames, lp.Centre());
-	assert(found >= frames * 95 / 100 && fabs(lp.Centre() - truth) < 300);
-}
-
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -563,9 +474,6 @@ int main()
 	TestTouchKeptOut();
 	TestHeadingHint();
 	TestFastWithPrediction();
-	TestLedPhase();
-	TestLedPhaseBackInView();
-	TestLedPhaseEdge();
 	TestRestNoSearch();
 	puts("test_wmr_optical: ok");
 	return 0;

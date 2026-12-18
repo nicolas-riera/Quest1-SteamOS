@@ -9,7 +9,7 @@
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 4
+#define Q1WMR_SHM_VERSION 5
 #define Q1WMR_MAX_LEDS 32
 #define Q1WMR_IMU_RING 32 /* ~280 ms of samples at the controller's ~115 a second */
 #define Q1WMR_LED_RING 4
@@ -47,15 +47,13 @@ struct q1wmr_imu_sample
 	float gyro[3];    //!< rad/s, controller axes, bias removed
 };
 
-//! One LED control packet q1wmrd sent: for which exposure, and how its flash time was set against it (q1wmrd's
-//! measured phase, plus adj_us, plus dither_us: the dither added or taken away)
+//! One LED control packet q1wmrd sent: for which exposure, its flash time against it (q1wmrd's measured phase plus
+//! adj_us) and its pulse. For diagnostics (tools/headset-dev/wmr-record.patch).
 struct q1wmr_led_sent
 {
 	int64_t exposure_ns; //!< CLOCK_MONOTONIC
 	int32_t adj_us;
-	int32_t dither_us;
 	uint32_t pulse;
-	uint32_t _pad;
 };
 
 struct q1wmr_controller
@@ -91,10 +89,8 @@ struct q1wmr_controller
 	float led_normal[Q1WMR_MAX_LEDS][3];
 	//! q1wmrd: CLOCK_MONOTONIC time of the exposure its last LED control packet was for (0: none sent)
 	int64_t led_exposure_ns;
-	//! written by driver_quest1: added to q1wmrd's measured phase (the LEDs' timing followed from the images), and
-	//! the dither q1wmrd adds and takes away on alternate packets (how the driver sees which way the LEDs get brighter)
+	//! added to q1wmrd's measured phase (kLedPhaseNs); 0, except while tools/headset-dev/wmr-phase-sweep.patch steps it
 	int32_t led_phase_adj_us;
-	int32_t led_dither_us;
 	//! q1wmrd: the last packets sent, led_sent[(led_sent_count - 1) % Q1WMR_LED_RING] the newest
 	uint32_t led_sent_count;
 	uint32_t imu_count; //!< q1wmrd: IMU samples written to imu[], imu[(imu_count - 1) % Q1WMR_IMU_RING] the newest

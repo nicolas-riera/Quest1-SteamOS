@@ -114,14 +114,22 @@ template <class F> static void WriteSlot(int hand, F fill)
 
 // --- the CONTROLLER exposures -----------------------------------------------------------------------------------------
 
-//! The time sent is the exposure's plus this: measured 2026-12-18 with tools/headset-dev/wmr_ledsweep.cpp (reference
-//! controller, pulse 399, 0.5 ms steps over 33 ms): the LEDs showed in the CONTROLLER frames from -14.7 to -12.7 ms
-//! (1,800 bright pixels a frame set against 300-500 elsewhere), a fainter second flash 11 ms later (the second of the
-//! two controller frames of Windows' 90 Hz cameras). It includes the clock estimate's bias (the fastest report's delay
-//! taken for zero). Monado's code sends a third of a 90 Hz frame early (-3.7 ms): no LED showed there.
-static const int64_t kLedPhaseNs = -13600000;
-//! A packet is for an exposure at least this far ahead (it crosses Bluetooth first).
-static const int64_t kLedLeadNs = 10000000;
+//! The time sent is the exposure's plus this. Measured again 2026-12-18 23:34, worn, both controllers held still at
+//! 40 cm, the packets sent in time (Exposures::Target), the driver stepping the phase from -16 to +16 ms around the
+//! old value (tools/headset-dev/wmr-phase-sweep.patch, then the recording's blobs per step): three windows ~11 ms
+//! apart (the controller flashes for Windows' 90 Hz cameras), the LEDs lit from -14 to -11, -3 to 0 and +7 to +11 ms
+//! of the old -13.6 ms; the middle one the brightest (49 blobs and 17,700 of brightness a frame set at -1 ms, ~2.5 ms
+//! wide at that level), so -13.6 - 1.5 ms. The old value came from tools/headset-dev/wmr_ledsweep.cpp with packets
+//! that asked for flashes already past, and with the old clock (q1wmr_ledsync.h). The same on every packet, as
+//! Monado does: the driver followed it from the images until then (the flash 0.3 ms later and earlier on alternate
+//! packets, the brighter side moving it, and 1 to 5 ms either side on every other frame set while a controller was
+//! lost), which made the LEDs' brightness change from frame set to frame set by itself (the user saw it in the camera
+//! test; the left controller found on every other frame set only, its blobs alternating 16 and 30) and left half
+//! the frame sets of a search dark. With the clock's error at 0.12-0.3 ms the flash stays in the ~2.5 ms window.
+static const int64_t kLedPhaseNs = -15100000;
+//! A packet's flash time is at least this far ahead (Exposures::Target): it crosses Bluetooth first (reports took up
+//! to ~10 ms more than the fastest, 2026-12-18), and the next packet, a frame set later, must not come before it.
+static const int64_t kLedLeadNs = 12000000;
 
 //! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only.
 class CtlRing
@@ -341,17 +349,15 @@ struct Controller
 		CtlRing ring;
 		uint8_t cmdCounter = 0, syncCounter = 1;
 		int64_t lastKeepalive = 0, lastSentFor = 0;
-		bool late = false;
 		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
 		while (!g_stop) {
 			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
 			if (pulse && ring.Poll(exposures)) {
-				const int64_t t = NowNs(), next = exposures.Next(t + kLedLeadNs);
-				// the phase the driver follows from the images, and its dither: alternately later and earlier
+				const int64_t t = NowNs();
+				// the measured phase, the same on every packet (adj: 0 but for the phase sweep, tools/headset-dev)
 				const int32_t adj = std::max(-16000, std::min(16000, __atomic_load_n(&slot->led_phase_adj_us, __ATOMIC_ACQUIRE)));
-				const int32_t dither = std::max(0, std::min(2000, __atomic_load_n(&slot->led_dither_us, __ATOMIC_ACQUIRE)));
-				const int32_t applied = late ? dither : -dither;
-				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj + applied;
+				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj;
+				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
 				uint64_t us;
 				if (next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
@@ -359,9 +365,8 @@ struct Controller
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
 						lastSentFor = next;
-						late = !late;
 						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
-						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, applied, pulse, 0};
+						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, pulse};
 						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
 						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
 					}

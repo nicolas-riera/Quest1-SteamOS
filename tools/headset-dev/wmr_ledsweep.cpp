@@ -104,7 +104,7 @@ int main(int argc, char **argv)
 			}
 			frames++;
 		}
-		const int64_t next = exposures.Next(t + 10000000);
+		const int64_t next = exposures.Target(t, (int64_t)phase * 1000, 12000000); // the flash never in the past
 		uint64_t us;
 		if (next && clock.ToDeviceUs(next + (int64_t)phase * 1000, t, us)) {
 			uint8_t pkt[12];
