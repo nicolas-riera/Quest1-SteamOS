@@ -2,7 +2,7 @@
 
 [![Device: Oculus Quest](https://img.shields.io/badge/device-Oculus%20Quest-1c1e20)](#what-works)
 [![SteamOS Holo arm64](https://img.shields.io/badge/SteamOS-Holo%20arm64-1a9fff?logo=steam&logoColor=white)](docs/rootfs-build.md)
-[![SteamOS 20251118.3](https://img.shields.io/badge/SteamOS-20251118.3-1a9fff?logo=steam&logoColor=white)](installer/sources.json)
+[![SteamOS 0.5.9](https://img.shields.io/badge/SteamOS-0.5.9-1a9fff?logo=steam&logoColor=white)](installer/sources.json)
 [![SteamVR 2.19.3](https://img.shields.io/badge/SteamVR-2.19.3-1a9fff?logo=steam&logoColor=white)](docs/steamvr-port.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/nicolas-riera/Quest1-SteamOS)](https://github.com/nicolas-riera/Quest1-SteamOS/commits/main)
