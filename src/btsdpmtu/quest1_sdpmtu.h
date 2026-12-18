@@ -1,0 +1,36 @@
+// quest1_sdpmtu: bluetoothd's SDP client channels with a large receive MTU (docs/bluetooth.md, "SDP and the WMR
+// controllers").
+#pragma once
+
+#include <stdint.h>
+#include <string.h>
+
+#define Q1_AF_BLUETOOTH 31
+#define Q1_BTPROTO_L2CAP 0
+#define Q1_SDP_PSM 1
+#define Q1_SDP_IMTU 65535 // what BlueZ's own SDP_LARGE_MTU flag asks for (lib/sdp.c)
+
+//! True for a connect() of an L2CAP socket to the SDP PSM: family AF_BLUETOOTH and l2_psm 1 (little endian) in
+//! struct sockaddr_l2 { sa_family_t l2_family; unsigned short l2_psm; bdaddr_t l2_bdaddr; ... }.
+static inline int q1_is_sdp_connect(const void *addr, unsigned len, int protocol)
+{
+	if (!addr || len < 4 || protocol != Q1_BTPROTO_L2CAP)
+		return 0;
+	uint16_t family, psm;
+	memcpy(&family, addr, 2);
+	const uint8_t *p = (const uint8_t *)addr + 2;
+	psm = (uint16_t)(p[0] | p[1] << 8);
+	return family == Q1_AF_BLUETOOTH && psm == Q1_SDP_PSM;
+}
+
+//! struct l2cap_options { u16 omtu, imtu, flush_to; u8 mode, fcs, max_tx; u16 txwin_size }: imtu raised, never
+//! lowered; returns 1 when it changed.
+static inline int q1_raise_imtu(uint8_t opts[12], uint16_t want)
+{
+	uint16_t imtu = (uint16_t)(opts[2] | opts[3] << 8);
+	if (imtu >= want)
+		return 0;
+	opts[2] = (uint8_t)want;
+	opts[3] = (uint8_t)(want >> 8);
+	return 1;
+}

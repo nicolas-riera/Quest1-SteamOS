@@ -15,7 +15,7 @@
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      dri/quest1_drv_video.so and libquest1_gbm.so (src/vaapi),
-#                      libquest1_memtrim.so (src/memtrim), qt6/plugins/ksystemstats (src/ksysgpu),
+#                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), qt6/plugins/ksystemstats (src/ksysgpu),
 #                      ladspa/quest1_denoise.so (src/q1denoise)
 #   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
@@ -141,6 +141,9 @@ cc -O2 -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_r
 # Steam's UI renderers give the heap they freed back to the system (preloaded by steam-q1)
 cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/libquest1_memtrim.so \
 	memtrim/quest1_memtrim.c -ldl -lpthread
+# bluetoothd's SDP channels with a large MTU: the WMR controllers' records in one answer (device/holo-bluetooth.sh)
+cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/libquest1_sdpmtu.so \
+	btsdpmtu/quest1_sdpmtu.c -ldl
 # The fan's noise out of the microphone: a LADSPA plugin for PipeWire's filter-chain (device/holo-audio.sh)
 install -d $D/usr/local/lib/ladspa
 cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/ladspa/quest1_denoise.so \

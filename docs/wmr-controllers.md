@@ -47,6 +47,10 @@ written from Monado's code and are untested.
   and the headset still showed it not connected (bluetoothd: "connect ... Host is down", no HID device). Once marked
   Trusted it connected at its next start. q1wmrd marks paired WMR controllers Trusted itself (`bluetoothctl trust`,
   checked from BlueZ's store `/var/lib/bluetooth/<adapter>/<device>/info` every 5 s).
+- Right after pairing, BlueZ's read of the controller's service records (981 bytes, more than its default SDP MTU)
+  stopped half-way: the controller never sent the second part, and only worked once turned off and on. bluetoothd now
+  asks for a large SDP MTU (`src/btsdpmtu`, docs/bluetooth.md "SDP and the WMR controllers"): the records come in one
+  answer and the controller works right after pairing (2026-12-18).
 - Firmware commands (64-byte output report `06 cmd block addr32`, 78-byte answers): blocks 0 (firmware info), 2 (the
   configuration: JSON XOR-ed with a 1 KB key), 3 (serial number). **Asking for a block that does not exist makes the
   controller restart** (it dropped its connection each time, 2026-12-18): only these three are read.
