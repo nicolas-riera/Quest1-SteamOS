@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "quest1_import_twin.h"
+#include "quest1_logcap.h"
 #include "quest1_registry.h"
 #include "quest1_repeat.h"
 
@@ -49,13 +50,19 @@
 #define EXPORT __attribute__((visibility("default")))
 
 static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-// the log also goes to /tmp/quest1-compat-<program>.log: when Steam starts SteamVR, stderr is a socket
+// the log also goes to /tmp/quest1-compat-<program>.log: when Steam starts SteamVR, stderr is a socket. Nothing at all
+// with `quest1-log off`, and the file capped (quest1_logcap.h, issue #116).
 static FILE *log_file;
+static char log_path[128];
+static bool log_on;
+static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static void log_open(void)
 {
-	char path[128];
-	snprintf(path, sizeof(path), "/tmp/quest1-compat-%s.log", program_invocation_short_name);
-	log_file = fopen(path, "a");
+	log_on = q1_log_enabled(Q1_LOG_CONF);
+	if (!log_on)
+		return;
+	snprintf(log_path, sizeof(log_path), "/tmp/quest1-compat-%s.log", program_invocation_short_name);
+	log_file = fopen(log_path, "a");
 	if (log_file)
 		setvbuf(log_file, NULL, _IOLBF, 0);
 }
@@ -64,15 +71,19 @@ static void logf_(const char *fmt, ...)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
 	pthread_once(&once, log_open);
-	FILE *file = log_file;
+	if (!log_on)
+		return;
 	va_list ap;
 	va_start(ap, fmt);
-	if (file) {
+	pthread_mutex_lock(&log_lock); // the file may be swapped for a new one (q1_log_cap)
+	log_file = q1_log_cap(log_file, log_path, Q1_LOG_CAP);
+	if (log_file) {
 		va_list ap2;
 		va_copy(ap2, ap);
-		vfprintf(file, fmt, ap2);
+		vfprintf(log_file, fmt, ap2);
 		va_end(ap2);
 	}
+	pthread_mutex_unlock(&log_lock);
 	fprintf(stderr, "[quest1_compat] ");
 	vfprintf(stderr, fmt, ap);
 	va_end(ap);

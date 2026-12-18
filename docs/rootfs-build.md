@@ -65,6 +65,34 @@ link (made by `device/enter.sh` in the Android-chroot days) and `/etc/quest1-tra
 `holo-android-tracking meta-on`). The first outside install failed on the first of them; all three are now made by
 `device/` scripts (installer/README.md, "To check on the headset").
 
+## Logs (2026-12-18, issue #116)
+
+Nothing we log may fill the storage or the RAM over months of use. Measured after a boot of more than a day:
+
+| Log | Where | Cap |
+| --- | --- | --- |
+| the journal (our services' output, Meta's Android logs through fakelogd, the kernel) | RAM (`Storage=volatile`) | 64 MB (`device/native-setup.sh`) |
+| the Vulkan layer, one file per program (`/tmp/quest1-compat-<program>.log`) | RAM (`/tmp`) | **none before**: vrcompositor's reached 66 000 lines, 6.5 MB, in a day; now 1 MB, then one older copy (`quest1_logcap.h`) |
+| the map events (`/var/log/quest1-map.log`, fakelogd, q1trackd) | disk | 4 MB and one older copy |
+| the sleep log (`/userdata/quest1-sleep.log`) | disk | ~64 kB (the oldest lines go) |
+| core dumps (`/var/lib/q1-cores`) | disk | the last 4 |
+| Steam's and SteamVR's own logs (`~steamos/.local/share/Steam/logs`) | disk | Valve's: 8 MB a file and one `.previous`, 175 MB in all here |
+
+Development logs had piled up on `/userdata` (memory, stream and night logs of past benches, ~45 MB) and in `/tmp`
+(the layer's logs of test programs): deleted, and AGENTS.md section 6 now asks to delete them at the end of the work.
+
+One switch, `quest1-log on|off|status` (`device/q1-log.py`, installed by `device/holo-logs.sh`, its setting in
+`/etc/quest1/log.conf`, on by default). Off: the 15 services we start that write to the journal (fakelogd, Monado,
+SteamVR, q1handsd, Steam and the shims in its programs, q1trackd, the room view's provider and the others, listed in
+`q1-log.py` with their volume) get a `LogLevelMax=notice` drop-in, which keeps every plain output line out of the
+journal from their next start, and the layer logs nothing from the next program start. A journal-wide
+`MaxLevelStore=` was not used: `holo-android-tracking.sh` waits for a line of android-ovrstub's output, which stays on,
+like the map events (fakelogd writes them to their file, not through the journal) and the sleep log.
+Checked on the headset: off, then SteamVR and Steam restarted, 0 lines from either in the journal and the layer's
+files no longer grew (vrcompositor's, the webhelper's); on again after the same restarts, 314 and 159 lines in the
+next two minutes, and vrcompositor's 6.8 MB file moved to `.1` at its first line, a new one started.
+`tests/test_log_switch.py` and `src/vklayer-steamvr/test_logcap.c` test both sides.
+
 ## Proposed build
 
 1. **Base image in CI.** GitHub's `ubuntu-24.04-arm` runners are arm64, so the Holo rootfs
