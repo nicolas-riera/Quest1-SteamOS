@@ -24,6 +24,10 @@
 #define Q1CAM_RING_MAGIC 0x52433151u /* "Q1CR" */
 #define Q1CAM_RING_VERSION 1u
 #define Q1CAM_RING_DEFAULT_PATH "/dev/shm/quest1-cameras"
+/* The CONTROLLER frame sets (the short exposure Meta's stack takes for the Touch controllers' LEDs) in a second ring of
+ * the same layout, for the WMR controllers' LEDs (docs/wmr-controllers.md, "Optical tracking"). Written only while a
+ * consumer touches its .want file at least every 3 s, like the first ring. */
+#define Q1CAM_CTL_RING_PATH "/dev/shm/quest1-ctlcams"
 #define Q1CAM_MAX_CAMS 4
 #define Q1CAM_RING_SLOTS 4
 

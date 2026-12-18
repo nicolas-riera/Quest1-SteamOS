@@ -2,7 +2,9 @@
 /*
  * libq1camtap: LD_PRELOAD shim for Meta's trackingservice (bionic) that copies the tracking
  * cameras' HEADSET frames into the shared-memory ring of quest1_camera_ring.h while Meta's
- * stack keeps owning SyncBoss and the cameras (docs/passthrough.md).
+ * stack keeps owning SyncBoss and the cameras (docs/passthrough.md), and the CONTROLLER frames
+ * (the short LED exposure) into a second ring of the same layout (Q1CAM_CTL_RING_PATH: the WMR
+ * controllers' LEDs, docs/wmr-controllers.md).
  *
  * Hook: libsensorclientutils.so exports
  *   OVR::TrackingService::Transforms::ScopedTransformImageData::ScopedTransformImageData(
@@ -23,7 +25,7 @@
  * Knobs (environment of trackingservice): Q1CAMTAP_LOG=<path> (probe log), Q1CAMTAP_DUMP=<dir>
  * (write the first N framesets as PGM; test only), Q1CAMTAP_ALWAYS=1 (ignore the consumer
  * heartbeat). Normally frames are copied only while a consumer touches
- * /dev/shm/quest1-cameras.want at least every 3 s.
+ * /dev/shm/quest1-cameras.want (/dev/shm/quest1-ctlcams.want) at least every 3 s.
  *
  * Built like q1trackd: plain C, glibc headers, linked against the device's bionic (build.sh).
  */
@@ -42,6 +44,7 @@
 #include <unistd.h>
 
 #include "../steamvr-quest1/quest1_camera_ring.h"
+#include "camtap_pick.h"
 
 #define BIONIC_RTLD_NEXT ((void *)-1L)
 #define SYM_CTOR \
@@ -55,10 +58,19 @@
 static int log_fd = -1;
 static const char *dump_dir;
 static int always;
-static struct q1cam_ring_header *ring;
-static size_t ring_size;
-static int64_t want_checked_ns;
-static int want_on;
+/* one ring per frame type: the HEADSET frames (passthrough) and the CONTROLLER frames (WMR LEDs) */
+struct tap_ring
+{
+	const char *path;
+	uint32_t type;
+	struct q1cam_ring_header *ring;
+	int64_t want_checked_ns;
+	int want_on;
+	int64_t last_ts; /* newest frame set written */
+	int busy;
+};
+static struct tap_ring rings[2] = {{.path = Q1CAM_RING_DEFAULT_PATH, .type = Q1CAM_FRAME_HEADSET},
+				   {.path = Q1CAM_CTL_RING_PATH, .type = Q1CAM_FRAME_CONTROLLER}};
 static unsigned logged;
 
 static int64_t now_ns(clockid_t c)
@@ -103,11 +115,11 @@ __attribute__((constructor)) static void camtap_init(void)
 	lg("camtap: loaded in pid %d\n", getpid());
 }
 
-static int ring_open(uint32_t slot_bytes)
+static int ring_open(struct tap_ring *r, uint32_t slot_bytes)
 {
-	if (ring)
+	if (r->ring)
 		return 0;
-	const char *path = Q1CAM_RING_DEFAULT_PATH;
+	const char *path = r->path;
 	size_t size = (size_t)q1cam_ring_file_size(slot_bytes);
 	int fd = open(path, O_RDWR | O_CREAT, 0644);
 	if (fd < 0)
@@ -130,22 +142,23 @@ static int ring_open(uint32_t slot_bytes)
 		__atomic_store_n(&h->magic, Q1CAM_RING_MAGIC, __ATOMIC_RELEASE);
 	}
 	h->producer_pid = getpid();
-	ring = h;
-	ring_size = size;
+	r->ring = h;
 	return 0;
 }
 
-static int consumer_wants(void)
+static int consumer_wants(struct tap_ring *r)
 {
 	if (always)
 		return 1;
 	int64_t t = now_ns(CLOCK_MONOTONIC);
-	if (t - want_checked_ns < 500000000)
-		return want_on;
-	want_checked_ns = t;
+	if (t - r->want_checked_ns < 500000000)
+		return r->want_on;
+	r->want_checked_ns = t;
+	char p[64];
+	snprintf(p, sizeof(p), "%s.want", r->path);
 	struct stat st;
-	want_on = stat("/dev/shm/quest1-cameras.want", &st) == 0 && (time(NULL) - st.st_mtime) <= 3;
-	return want_on;
+	r->want_on = stat(p, &st) == 0 && (time(NULL) - st.st_mtime) <= 3;
+	return r->want_on;
 }
 
 __attribute__((visibility("default"))) void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map) __asm__(SYM_CTOR);
@@ -168,7 +181,7 @@ static void dump_pgm(unsigned idx, unsigned cam, const uint8_t *px, unsigned w, 
 	close(fd);
 }
 
-/* the original constructor, then a copy of the HEADSET pixels */
+/* the original constructor, then a copy of the HEADSET or CONTROLLER pixels */
 void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 {
 	static unsigned calls;
@@ -189,31 +202,31 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		logged++;
 		lg("ctor n=%zu count=%u fs=%p id=%llx\n", n, count, fs, (unsigned long long)*(const uint64_t *)f);
 	}
-	int wr = consumer_wants();
-	if (!probe && !dump_dir && !wr)
+	const int wr0 = consumer_wants(&rings[0]), wr1 = consumer_wants(&rings[1]);
+	if (!probe && !dump_dir && !wr0 && !wr1)
 		return;
 	struct q1cam_ring_slot *slot = NULL;
 	uint32_t write_seq = 1;
 	uint8_t *slot_px = NULL;
 	unsigned ncam = 0;
-	/* several engines' callbacks get the same frameset (and CONTROLLER ones): write each HEADSET
-	 * frameset once, newest only */
-	static int64_t last_ts;
-	static int busy;
-	int64_t ts = 0;
-	for (unsigned i = 0; i < count && wr; i++) {
-		const uint8_t *fr = f + FS_FRAMES + (size_t)FS_STRIDE * i;
-		if (*(const uint32_t *)fr == Q1CAM_FRAME_HEADSET) {
-			ts = *(const int64_t *)(fr + 72);
-			break;
-		}
-	}
+	/* several engines' callbacks get the same frameset: write each frameset once, newest only, into the ring of its
+	 * type (HEADSET first, as before the CONTROLLER ring existed) */
+	uint32_t types[16];
+	unsigned nt = count < 16 ? count : 16, first = 0;
+	for (unsigned i = 0; i < nt; i++)
+		types[i] = *(const uint32_t *)(f + FS_FRAMES + (size_t)FS_STRIDE * i);
+	const int pick = q1cam_pick_ring(types, nt, wr0, wr1, &first);
+	struct tap_ring *r = pick < 0 ? NULL : &rings[pick];
+	const int64_t ts = r ? *(const int64_t *)(f + FS_FRAMES + (size_t)FS_STRIDE * first + 72) : 0;
 	int locked = 0;
-	if (wr && ts && ts > __atomic_load_n(&last_ts, __ATOMIC_ACQUIRE) && !__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+	if (r && ts && ts > __atomic_load_n(&r->last_ts, __ATOMIC_ACQUIRE) &&
+	    !__atomic_exchange_n(&r->busy, 1, __ATOMIC_ACQUIRE)) {
 		locked = 1;
-		__atomic_store_n(&last_ts, ts, __ATOMIC_RELEASE);
+		__atomic_store_n(&r->last_ts, ts, __ATOMIC_RELEASE);
 	}
-	if (locked && ring_open(Q1CAM_MAX_CAMS * 640 * 480) == 0) {
+	struct q1cam_ring_header *ring = NULL;
+	if (locked && ring_open(r, Q1CAM_MAX_CAMS * 640 * 480) == 0) {
+		ring = r->ring;
 		uint32_t k = ring->write_count % ring->slot_count;
 		slot = &ring->slot[k];
 		slot_px = (uint8_t *)ring + ring->header_size + (size_t)k * ring->slot_bytes;
@@ -247,7 +260,7 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 			dump_pgm(dumped / 4, cam, px, w, h, stride);
 			dumped++;
 		}
-		if (slot && type == Q1CAM_FRAME_HEADSET && px && w == 640 && h == 480 && stride == 640 &&
+		if (slot && type == r->type && px && w == 640 && h == 480 && stride == 640 &&
 		    ncam < Q1CAM_MAX_CAMS) {
 			memcpy(slot_px + (size_t)ncam * 640 * 480, px, 640 * 480);
 			double ex = *(const double *)(fr + 48), gn = *(const double *)(fr + 56);
@@ -259,7 +272,7 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		}
 	}
 	if (slot) {
-		slot->frame_type = ncam ? Q1CAM_FRAME_HEADSET : 0;
+		slot->frame_type = ncam ? r->type : 0;
 		slot->frameset = *(const uint64_t *)f;
 		slot->arrival_mono_ns = now_ns(CLOCK_MONOTONIC);
 		slot->ncams = ncam;
@@ -271,5 +284,5 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		}
 	}
 	if (locked)
-		__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+		__atomic_store_n(&r->busy, 0, __ATOMIC_RELEASE);
 }

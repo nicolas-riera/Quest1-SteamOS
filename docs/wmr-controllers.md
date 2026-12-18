@@ -106,6 +106,20 @@ WMR trackpads. The G2's file names its parts differently (SELECT, GRASP, PRESSED
 ring and stays in the body. 2026-12-18: SteamVR loads the reference model and its 7 parts (vrserver log); how it
 looks and moves is the user's check.
 
+## Optical tracking (in progress)
+
+The cameras (2026-12-18, measured on the headset): in Meta's default camera mode the four cameras take HEADSET frames
+(the SLAM exposure: 14 ms at gain 15 in a dim room) and CONTROLLER frames (the Touch controllers' LED exposure: 40 us
+at gain 3), each 30 times a second, a CONTROLLER frame half-way between two HEADSET frames. The CONTROLLER frames are
+black but for the lamps of the room (one small blob per camera here): a LED that flashes during that exposure stands
+out alone. In hands mode the cameras take HAND frames instead and there are no CONTROLLER frames (docs/hand-tracking.md:
+the WMR controllers then have no optical tracking, as the Touch controllers). After a restart of Meta's stack with the
+panels off there are no frames at all until the panels light up.
+
+camtap copies them (`src/camtap/camtap.c`, `camtap_pick.h`, `test_camtap_pick.c`): the HEADSET frame sets into the
+passthrough's ring as before, the CONTROLLER ones into `/dev/shm/quest1-ctlcams` (same layout, `quest1_camera_ring.h`),
+each only while a reader touches the ring's `.want` file.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
