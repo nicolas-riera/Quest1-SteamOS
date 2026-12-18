@@ -253,7 +253,7 @@ def test_splash_order_and_handoff():
     assert "After=android-gralloc.service\n" in unit
     assert "Before=monado.service" in unit
     player = unit_block(shell, "q1splash-play")
-    assert "sleep " not in player and "identity sync=true ! queue leaky=downstream" in player
+    assert "pulsesink" in player and "leaky=" not in player and "pacat" not in player
     assert "timeout -k 2 15" in player
     src = read(Path(ROOT) / "src/q1splash/q1splash.c")
     assert src.index("flock(lock_fd, LOCK_EX) < 0) {") < src.index("notify_ready();")
@@ -261,24 +261,45 @@ def test_splash_order_and_handoff():
     assert "if (flock(lock_fd, LOCK_UN) < 0)" in src
 
 
-def test_splash_audio_skips_old_samples(monkeypatch):
+@pytest.mark.parametrize("output", ["ready", "late", "absent", "hung"])
+def test_splash_waits_for_real_output(tmp_path, output):
     import os
-    import stat
-    from types import SimpleNamespace
 
-    shell = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
-    code = shell.split("python3 -c '", 1)[1].split("'\n}", 1)[0]
+    if not shutil.which("bash") or not shutil.which("timeout") or sys.platform != "linux":
+        pytest.skip("Linux playback wrapper needs bash and timeout")
+    script = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
     assert "ExecStartPost=/usr/bin/touch /run/quest1-audio-ready" in read(AUDIO)
-    samples = iter([b"intro", b"current", b""])
-    played = []
-    ready = iter([False, True])
-    with monkeypatch.context() as m:
-        m.setattr(os.path, "exists", lambda path: next(ready))
-        m.setattr(os, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFSOCK))
-        m.setattr(os, "read", lambda fd, size: next(samples))
-        m.setattr(subprocess, "run", lambda cmd, timeout: played.append((cmd[0], next(samples))))
-        exec(code, {})
-    assert played == [("pacat", b"current")]
+    # Replace device paths and sinks only. Exercise the real bounded polling loop.
+    script = script[script.index("P=/run/user/"):]
+    script = script.replace("-S $1", "-f pulse").replace("/run/quest1-audio-ready", "card")
+    script = script.replace("timeout -k 1 8", "timeout -k 1 0.8")
+    script = script.split(" |\n\tLD_PRELOAD", 1)[0]
+    (tmp_path / "pulse").touch()
+    if output != "absent":
+        (tmp_path / "card").touch()
+    for name, body in {
+        "pactl": """
+echo query >> events
+if [ "$MODE" = hung ]; then sleep 4; fi
+if [ "$MODE" = late ] && [ ! -f waiting ]; then
+    touch waiting
+    echo auto_null
+else
+    echo quest1-output
+fi
+""",
+        "gst-launch-1.0": 'echo play >> events; echo "$@"',
+    }.items():
+        f = tmp_path / name
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, timeout=3, check=True,
+                            env=dict(os.environ, MODE=output, PATH=str(tmp_path) + ":" + os.environ["PATH"]),
+                            capture_output=True, text=True)
+    events = (tmp_path / "events").read_text().splitlines()
+    assert events == ["query"] * {"ready": 1, "late": 2, "absent": 0, "hung": 1}[output] + ["play"]
+    assert ("pulsesink" in result.stdout) == (output in ("ready", "late"))
+    assert "fdsink" in result.stdout
 
 
 def test_battery_publishes_before_upower(tmp_path):

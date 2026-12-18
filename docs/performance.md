@@ -1711,3 +1711,17 @@ tracking, registered audio and wlan0. Steam shut down once about 15 s after its 
 launch on the last two runs. Its service became active again at 30.275 s on the final
 boot. SteamVR and Monado had zero restarts. No core was logged. The cause of Steam's
 exit is unresolved. Do not infer interactive readiness from the earlier service times.
+
+### Startup movie audio wait (2026-12-18)
+
+The movie now waits a bounded 8 s for `/run/quest1-audio-ready`, the Pulse socket and a
+default sink other than `auto_null`, then plays sound and picture from one GStreamer
+pipeline through `pulsesink` with no leaky queue or discarded samples. The worn boot
+logged `holo-audio: card 0 ready` at 9.378 s and `q1splash-play: audio output ready` at
+9.771 s. The movie showed 270 frames with 0 failed commits by 14.827 s and handed the
+panels over at 20.543 s. `msm8998-cm710x` was registered and `quest1-output` was the
+default sink. Steam started at 9.589 s, Monado at 10.838 s, SteamVR at 10.842 s (active
+11.069 s) and `multi-user.target` at 11.071 s; 0 units failed. Steam still exited cleanly
+once and restarted at 32 s, the same pre-existing self-shutdown seen above; the logs from
+15:46–16:48 (before the new script was installed) show the same ~20 s exit-and-restart
+cycle, and the second start stayed up.

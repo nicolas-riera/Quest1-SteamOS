@@ -16,7 +16,7 @@
 set -e
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
 	{ echo "usage: $0 install <q1splash source dir>" >&2; exit 2; }
-P="gst-plugins-base gst-plugins-good libvpx libpulse python"
+P="gst-plugins-base gst-plugins-good libvpx libpulse"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --noconfirm --needed $P
 
 # The bootloader's frame (Meta's logo) is replaced at sysinit by the animation's first frame, the Steam Frame logo,
@@ -50,46 +50,39 @@ mkdir -p /usr/local/lib/q1splash
 # nothing (2026-11-11: "0 frames shown").
 G=/usr/local/lib/q1splash/gst-plugins
 rm -rf $G; mkdir -p $G /var/cache/q1splash
-for p in coreelements matroska vpx videoconvertscale opus audioconvert audioresample; do
+for p in coreelements matroska vpx videoconvertscale opus audioconvert audioresample pulseaudio; do
 	ln -s /usr/lib/gstreamer-1.0/libgst$p.so $G/
 done
 
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/bash
-# Audio and video run on the same movie clock. Keep draining PCM while the session
-# starts so late audio joins the current frame instead of replaying the intro.
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
 M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
 [ -f "$M" ] || { echo "q1splash-play: no $M (Steam not installed yet)"; systemd-notify --ready; exit 0; }
-sound() {
-	# Drain whole stereo samples without buffering an intro for late playback.
-	# Keep the pipe open even if PipeWire restarts or rejects the connection.
-	python3 -c '
-import os, stat, subprocess
-path = "/run/user/1000/pulse/native"
-while True:
-    try:
-        if os.path.exists("/run/quest1-audio-ready") and stat.S_ISSOCK(os.stat(path).st_mode):
-            break
-    except FileNotFoundError:
-        pass
-    if not os.read(0, 3840):
-        raise SystemExit
-try:
-    subprocess.run(["pacat", "--playback", "--server=unix:" + path,
-                    "--format=s16le", "--channels=2", "--rate=48000",
-                    "--latency-msec=30"], timeout=15)
-except (OSError, subprocess.TimeoutExpired):
-    pass
-while os.read(0, 3840):
-    pass'
-}
+# The socket may exist before the card is up or during the initial PipeWire
+# restart. Keep the cached logo visible until the real output can take audio.
+P=/run/user/1000/pulse/native
+audio=()
+if timeout -k 1 8 bash -c '
+	while :; do
+		if [[ -e /run/quest1-audio-ready && -S $1 ]]; then
+			sink=$(pactl --server="unix:$1" get-default-sink 2>/dev/null) || sink=
+			[[ -n $sink && $sink != auto_null ]] && exit 0
+		fi
+		sleep 0.1
+	done
+' wait-output "$P"; then
+	# Preroll both branches together. No samples are discarded during startup.
+	audio=(d. ! queue ! opusdec ! audioconvert ! audioresample !
+		pulsesink "server=unix:$P" provide-clock=false)
+	echo "q1splash-play: audio output ready" >&2
+else
+	echo "q1splash-play: no audio output after 8 s, playing silently" >&2
+fi
 # Bound playback even after READY, when TimeoutStartSec no longer applies.
 timeout -k 2 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d \
-	d. ! queue ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 sync=true \
-	d. ! queue ! opusdec ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,channels=2,rate=48000 ! \
-	identity sync=true ! queue leaky=downstream max-size-buffers=3 ! fdsink fd=3 sync=false async=false 3> >(sound >&2) |
+	d. ! queue ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 sync=true "${audio[@]}" |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready
 EOF
@@ -98,7 +91,7 @@ chmod 755 /usr/local/sbin/q1splash-play
 cat > /etc/systemd/system/quest1-bootsplash.service <<'EOF'
 [Unit]
 Description=Boot animation on the panels (the Steam Frame's startup movie)
-# Only the panel buffers gate the picture.
+# Start the bounded audio wait after gralloc. No unbounded session dependency.
 After=android-gralloc.service
 Wants=android-gralloc.service
 Before=monado.service
