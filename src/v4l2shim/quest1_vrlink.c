@@ -43,6 +43,7 @@
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
+#include "quest1_vrlink_tick.h"
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
@@ -2013,6 +2014,53 @@ EXPORT int pthread_mutex_lock(pthread_mutex_t *m)
 	return real(m);
 }
 
+// vrlink's retransmission timer reads the time 1 ms ahead, so that a packet the receive thread stores between the
+// timer's two reads can't end the stream (quest1_vrlink_tick.h, issue #8). Both return addresses are set once vrlink's
+// code is checked (tick_check), from its watcher thread; until then, and in every other program, nothing changes.
+static uintptr_t tick_helper_ret, tick_timer_ret;
+
+EXPORT int clock_gettime(clockid_t id, struct timespec *ts)
+{
+	static int (*real)(clockid_t, struct timespec *);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "clock_gettime");
+	int r = real(id, ts);
+	uintptr_t helper_ret = __atomic_load_n(&tick_helper_ret, __ATOMIC_ACQUIRE);
+	if (helper_ret && r == 0 && id == CLOCK_MONOTONIC_RAW &&
+	    (uintptr_t)__builtin_return_address(0) == helper_ret) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wframe-address"
+		// the helper's frame record (it saves x29 and x30 and points x29 at them before its call): x29 at entry here
+		const uintptr_t *helper_frame = __builtin_frame_address(1);
+#pragma GCC diagnostic pop
+		if (q1_tick_is_timer(helper_ret, helper_frame, helper_ret, tick_timer_ret)) {
+			q1_tick_ahead(ts, Q1_TICK_AHEAD_NS);
+			static bool said;
+			if (!said) {
+				said = true;
+				fprintf(stderr, "quest1_v4l2: vrlink: its retransmission timer reads the time 1 ms ahead\n");
+			}
+		}
+	}
+	return r;
+}
+
+// vrlink 2.19.3 (SteamOS 0.5.9): its time helper (CLOCK_MONOTONIC_RAW in microseconds) and the timer's call of it
+// with the test that follows (ldr w1, [x20, #36]; sub; cmp w1, #0xf9f; b.ls)
+static void tick_check(uintptr_t base)
+{
+	static const uint32_t helper[] = {0xa9be7bfd, 0x52800080, 0x910003fd, 0x910043e1, 0x97ff7c40};
+	static const uint32_t timer[] = {0x97ff932f, 0xb9402681, 0x4b010001, 0x713e7c3f, 0x54fffb69};
+	bool ok = base && !memcmp((void *)(base + 0x3c850), helper, sizeof(helper)) &&
+	          !memcmp((void *)(base + 0x57b94), timer, sizeof(timer));
+	if (ok) {
+		__atomic_store_n(&tick_timer_ret, base + 0x57b98, __ATOMIC_RELAXED);
+		__atomic_store_n(&tick_helper_ret, base + 0x3c864, __ATOMIC_RELEASE);
+	}
+	fprintf(stderr, "quest1_v4l2: vrlink: the retransmission timer's clock: %s\n",
+	        ok ? "vrlink's timer found" : "not this vrlink build, left alone");
+}
+
 static void pace_set(void)
 {
 	if (!pace_checked) {
@@ -2029,6 +2077,7 @@ static void pace_set(void)
 			__atomic_store_n(&pace_lock_ret, pace_base + 0x61a14, __ATOMIC_RELAXED);
 		fprintf(stderr, "quest1_v4l2: vrlink: the PC's pacing: %s\n",
 		        pace_ok ? "vrlink's setter found" : "not this vrlink build, left alone");
+		tick_check(pace_base);
 	}
 	void *store = __atomic_load_n(&pace_seen, __ATOMIC_RELAXED);
 	if (!pace_ok || !store || store == pace_store)

@@ -2350,6 +2350,32 @@ a new picture whose submit came before the last new picture's, with the time of 
 In those minutes, each freeze of ~220 ms (one every ~3 minutes) was vrlink ending its stream: "too many packets were
 missing even to retransmit", each time on the newest frame, one the gate had handed on whole.
 
+### vrlink's timer read the time before the packet it compared (2026-12-18, issue #8)
+
+Why vrlink ended its stream on frames it was still receiving well. Its retransmission timer (EventsThread, 0x57b94
+in 0x578b0) reads the time (0x3c850: CLOCK_MONOTONIC_RAW, microseconds, 32 bits), then the time of the frame's last
+packet, which the receive thread (`RXT<address>`) stores as each packet arrives (0x57f98), and acts only when
+`now - last > 3999` in unsigned 32 bits. A packet stored between those two reads is newer than "now": the difference
+wraps, the timer acts as if the frame had been silent for an hour, counts every packet not in yet as missing
+(`(now - first - 4000) / 104` us per packet, wrapped too), and a frame of more than 511 packets ends the stream. Only
+the large frames of a heavy world are over 511 packets, which is why only those worlds had the aborts.
+
+How it was found: the shim's diagnostics (since removed) read the frame's slot at the moment of the abort. Frame 39080:
+71 of its 652 data packets in, the last one less than 1 us before; at 07:46:01 "the timer's now - last packet
+-134 us"; the aborting thread was EventsThread, the receiving one RXT. A first fix raised EventsThread to the receive
+thread's realtime priority (40, from 38): 3 aborts in 23 minutes of VRChat, against 3 in 19 before, so it was
+dropped. The timer is also delayed by interrupts and by the threads above both (Monado, the tracking: 48 and up).
+
+The fix (`quest1_vrlink_tick.h`, in the shim): the shim's `clock_gettime` gives that one read, the time helper called
+from 0x57b94 (seen by the helper's return address and its frame record), the time 1 ms ahead. A packet stored in the
+1 ms after the read can no longer be newer than the timer's "now". The helper has 91 callers; the others are left
+alone, and so is every other program and vrlink build (the code words of the helper and of the timer's test are
+checked first, the shim logs "the retransmission timer's clock: vrlink's timer found"). The price: the timer asks for
+packets after 3 ms of silence instead of 4, and counts ~10 more of the frame's packets as due. `test_vrlink_tick.c`
+replays the race of 2026-12-18 (a packet 134 us after the timer's read): the timer acts without the fix, not with it.
+Installed on the headset (2026-12-18), with its unit test passing there. The measurement still has to be done: 30
+minutes in a heavy world, counting the aborts (3 in 19-23 minutes before).
+
 ### The play area's bounds are SteamVR's again (2026-12-18, issue #107)
 
 The user, worn: no bounds at all near the edges of the play area, streamed or not, for some time. On the same boot,
