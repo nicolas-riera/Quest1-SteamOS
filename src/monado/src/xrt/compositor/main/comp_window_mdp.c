@@ -36,6 +36,7 @@
 
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
+#include "quest1_warp_edge.h"
 #include "quest1_spect_spv.h"
 #include "quest1_warp_spv.h"
 #include "quest1_compose_spv.h"

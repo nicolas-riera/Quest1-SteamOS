@@ -52,7 +52,7 @@ COMPONENTS = {
                                 "src/vklayer-steamvr/test_hud_rect.c", "src/vklayer-steamvr/test_bounds_strip.c"],
                          headset="vrcompositor's frames, fps, picture placement"),
     "monado": dict(owns=["src/monado/"], build="holo",
-                   tests=["src/monado/src/xrt/compositor/main/test_spect_map.c"],
+                   tests=["src/monado/src/xrt/compositor/main/test_spect_map.c", "src/monado/src/xrt/compositor/main/test_warp_edge.c"],
                    headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
     "q1track": dict(owns=["src/q1track/"], build="holo", tests=["src/q1track/q1room_test.c"],
                     headset="Meta's tracking service (bionic-linked)"),

@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..60e9819
+index 0000000..8c07686
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1327 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -446,6 +446,7 @@ index 0000000..60e9819
 +
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
++#include "quest1_warp_edge.h"
 +#include "quest1_spect_spv.h"
 +#include "quest1_warp_spv.h"
 +#include "quest1_compose_spv.h"
@@ -4102,10 +4103,10 @@ index 0000000..a061b35
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..ab7f6cf
+index 0000000..8a7fc80
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1214 @@
+@@ -0,0 +1,1217 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4483,6 +4484,9 @@ index 0000000..ab7f6cf
 +			vtx[1] = 2.0f * fy - 1.0f;
 +			const float *dv = dirs[h][n];
 +			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
++			// shown by the panel when the head does not turn: its turned place stays within the render, whose edge then
++			// fills what a fast turn uncovers instead of the border's black (quest1_warp_edge.h)
++			const bool seen = D->lens && q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
 +			for (int k = 0; k < 3; k++) {
 +				if (!D->lens && k != 1) {
 +					continue;
@@ -4507,8 +4511,8 @@ index 0000000..ab7f6cf
 +						tv_out = 1.0f - sv;
 +					}
 +				}
-+				vtx[2 + 2 * k] = tu_out;
-+				vtx[3 + 2 * k] = tv_out;
++				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen);
++				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen);
 +			}
 +			if (!D->lens) {
 +				vtx[2] = vtx[6] = vtx[4];
@@ -10479,6 +10483,51 @@ index 0000000..e4fee49
 +	0x00000028,0x0000019e,0x000001a1,0x0003003e,0x000001a3,0x000001a2,0x0004003d,0x00000007,
 +	0x000001a4,0x000001a3,0x000200fe,0x000001a4,0x00010038,
 +};
+diff --git a/src/xrt/compositor/main/quest1_warp_edge.h b/src/xrt/compositor/main/quest1_warp_edge.h
+new file mode 100644
+index 0000000..ed4f8f6
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_warp_edge.h
+@@ -0,0 +1,39 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief The warp's fill beyond the edge of vrcompositor's render on fast head turns (comp_window_mdp_warp.c).
++ *
++ * The warp turns each frame from the head pose vrcompositor rendered it for to the newest one. On a fast turn that is
++ * several degrees (2026-12-18, worn: 6-13.5 degrees at most in a minute of quick turns, against under 1.6 in calm use),
++ * and the turned mesh then reads beyond the render's edge, which the sampler's border made opaque black: a black band
++ * at the side of the view, curved by the lens ("a black half circle each time I turn my head fast", user, with the room
++ * view on; issue #112). The user prefers a slightly stretched fill to black. So where the panel shows a part of the
++ * render when the head does not turn (the vertex's direction, unturned, is inside the render's field), the turned place
++ * is clamped to the render: its edge is stretched over what the turn uncovered. Where the panel never shows the render
++ * (its corners beyond the eye's field) it stays black, as before.
++ *
++ * No Vulkan in here: test_warp_edge.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++
++//! Whether an unturned direction (green's tangents tx, ty) lies within the render's field (tangents of its left, right,
++//! bottom and top edges)
++static inline bool
++q1_warp_edge_seen(float tx, float ty, float tl, float tr, float td, float tu)
++{
++	return tx >= tl && tx <= tr && ty >= td && ty <= tu;
++}
++
++//! A texture coordinate of the render, clamped to it when its vertex is one the panel shows unturned (seen). A place
++//! behind the eye (-10) is clamped too.
++static inline float
++q1_warp_edge_fill(float t, bool seen)
++{
++	if (!seen) {
++		return t;
++	}
++	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
++}
 diff --git a/src/xrt/compositor/main/quest1_warp_spv.h b/src/xrt/compositor/main/quest1_warp_spv.h
 new file mode 100644
 index 0000000..69e4fd5
@@ -10842,6 +10891,60 @@ index 0000000..9990768
 +	}
 +	printf("test_spect_map: largest difference %.2e of the buffer\n", worst);
 +	return worst < 1e-5f ? 0 : 1; // 1500-1664 texels: under 2 % of one
++}
+diff --git a/src/xrt/compositor/main/test_warp_edge.c b/src/xrt/compositor/main/test_warp_edge.c
+new file mode 100644
+index 0000000..0dfca78
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_edge.c
+@@ -0,0 +1,48 @@
++// Unit test of quest1_warp_edge.h: on a turn, the places of vertices the panel shows unturned stay within the render
++// (its edge stretched), and the others keep their place (the panel's corners stay black).
++// Build: gcc -std=gnu11 -O2 test_warp_edge.c -o test_warp_edge
++#include "quest1_warp_edge.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++int
++main(void)
++{
++	// a render of 52 degrees out, 42 in, 47 up, 53 down (tangents)
++	const float tl = -1.28f, tr = 0.90f, td = -1.33f, tu = 1.07f;
++
++	// a direction inside the field, a corner beyond it, an edge
++	CHECK(q1_warp_edge_seen(0.0f, 0.0f, tl, tr, td, tu));
++	CHECK(q1_warp_edge_seen(tl, tu, tl, tr, td, tu));
++	CHECK(!q1_warp_edge_seen(1.2f, 1.3f, tl, tr, td, tu));
++	CHECK(!q1_warp_edge_seen(0.0f, -1.5f, tl, tr, td, tu));
++
++	// seen unturned: the turned place is kept inside the render
++	CHECK(q1_warp_edge_fill(0.5f, true) == 0.5f);
++	CHECK(q1_warp_edge_fill(1.25f, true) == 1.0f);
++	CHECK(q1_warp_edge_fill(-0.3f, true) == 0.0f);
++	CHECK(q1_warp_edge_fill(-10.0f, true) == 0.0f); // behind the eye
++	CHECK(q1_warp_edge_fill(0.0f, true) == 0.0f);
++	CHECK(q1_warp_edge_fill(1.0f, true) == 1.0f);
++
++	// not seen unturned: the place as it is (the sampler's black border there)
++	CHECK(q1_warp_edge_fill(1.25f, false) == 1.25f);
++	CHECK(q1_warp_edge_fill(-10.0f, false) == -10.0f);
++	CHECK(q1_warp_edge_fill(0.5f, false) == 0.5f);
++
++	if (fails) {
++		fprintf(stderr, "warp edge: %d checks failed\n", fails);
++		return 1;
++	}
++	printf("warp edge: all checks passed\n");
++	return 0;
 +}
 diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt
 index 5ec9910..514459a 100644

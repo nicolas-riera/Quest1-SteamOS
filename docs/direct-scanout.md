@@ -381,3 +381,28 @@ every forward image inside the texture comes back within 2e-4 of its viewport po
 back to its texture point. Corners whose image is far outside the texture (1.4 to 1.9) return false, which OpenVR
 allows. It checks properties, not counts, so it holds across compilers and architectures (FMA contraction, fast-math). The driver builds (native g++ against the public SDK headers). Not checked on
 the headset: the distort_geom placement it changes, with direct scanout and Monado's lens off.
+
+## 2026-12-18: the render's edge stretched on fast head turns, not black (#112)
+
+User, worn, with the room view on during a stream: "a black half circle each time I turn my head fast", at the side of
+the view only. The warp turns each frame from the head pose vrcompositor rendered it for to the newest one. In the
+minute of quick turns, Monado logged that turn ("delta") at up to 6-13.5 degrees, against under 1.6 in calm use. The
+turned mesh then read beyond the render's edge, where the frame's sampler gives its opaque black border. The lens curves
+that edge into an arc, and the cells wholly beyond it were not drawn (black too). Shown at every fast turn, whatever
+vrcompositor draws; the room view is where it is easiest to see.
+
+The user prefers a slightly stretched fill to black. So in `warp_build_mesh` (lens mode), a vertex whose unturned
+direction lies within the render's field has its turned place clamped to the render (`quest1_warp_edge.h`): the
+render's edge is stretched over what the turn uncovered. Those cells are no longer beyond the edge, so they are drawn.
+Vertices the panel never shows the render at, its corners beyond the eye's field, keep their place, so those corners stay
+black as before. The stream picture's mesh is made from the frame's places, so the picture is stretched the same way.
+No shader changed. Test: `test_warp_edge.c` (the clamp and the field test). Installed 2026-12-18, Monado restarted. Not
+yet checked worn.
+
+Before this, the passthrough's eye pictures were checked as a cause and ruled out. A coverage map made with the real
+calibration and uniform camera pictures (no room) shows each eye's picture covering 96 degrees each side and 72 up and
+down. It is black only in its corners, beyond ~100 degrees from straight ahead. vrcompositor's room view folds anything
+more than 90 degrees from the picture's axis onto the 90-degree ring (its vertex shader clamps z to 0.001 before the
+fisheye's atan2), and that ring lies inside the drawn part. Only on the nose side did the provider leave the picture
+undrawn past 64 degrees, which vrcompositor stretched as black past the picture's edge. It now draws the whole picture
+(`roomview_gpu.h`).

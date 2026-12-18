@@ -2303,6 +2303,10 @@ because there nothing else is behind it. The shader is in `quest1_compose_spv.h`
 2026-12-18. The check: a worn head turn with the room view on in a slow world. The stream simulator cannot test it,
 because its stream holds no key colour.
 
+Worn after it: the stream picture's edge was fixed, but on fast turns a black half circle stayed at the side of the
+view. That is the warp reading past vrcompositor's render, for everything it draws (docs/direct-scanout.md, "the render's
+edge stretched on fast head turns").
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
