@@ -2266,6 +2266,30 @@ bounds' GPU time is mostly gone (table above), so what they still cost is though
 and as many descriptor set copies a frame, each through vrcompositor, our layer and the driver. Drawing them in one pass
 with one set is the next thing to try.
 
+### The gate ran out of room in a heavy world: freezes of ~200 ms (2026-12-18, issue #8)
+
+Worn in a heavy VRChat world, over Wi-Fi with the USB cable in (the stream then comes over both links). The user said it
+lagged a lot. Read live from the headset and the PC's `vrlink_aftm` CSVs, 01:27-01:36, one vrlink process:
+
+- The headset's own rate held. vrcompositor ran at 71.0-71.8 fps, and Monado warped 71.8 frames a second with none late.
+- The stream brought ~24 pictures a second. Many came 5-6 vsyncs (70-85 ms) apart. The headset decoded a picture in
+  15.9 ms p50 and 20.9 ms p90.
+- **The gate ran out of room 8 times** (`video message N: no room to hold it (1040 bytes), dropped`). Each time it
+  dropped the frame and asked for a keyframe, which came 170-230 ms later. That is a picture freeze, though nothing was
+  lost on the air. The gate held at most `GATE_HELD` 1536 datagrams. The PC's datagrams were ~1040 bytes, so that was
+  ~1.5 MB, and a keyframe in that world is 1-2 MB. The frames that wait behind a keyframe need room too.
+- 5 aborts by vrlink itself (`too many packets were missing even to retransmit`), 175-340 ms each without a new picture.
+  Meanwhile the headset counted 0 UDP receive buffer errors and 0 wlan0 drops. Where those packets go is not known yet.
+- `NBUF alloc failed` came only in the first two minutes of the stream, as on 2026-11-20 (below).
+
+The fix: the gate now holds up to 4096 datagrams, ~4 MB, two keyframes of a heavy world (`src/v4l2shim/quest1_gate_pool.h`,
+test `test_gate_pool.c`). Its slots are now handed out from the top when they were never used, instead of from a free
+list built over every slot at the start. That list wrote every slot, so every page of the 6.8 MB array. Now a page costs
+memory only once a burst reaches it. When the pool still runs out, the log line also says what held it: datagrams in
+frames waiting for missing ones, or datagrams queued for vrlink on each socket. That tells a slow reader from a frame
+that waits. Built and installed the same night. Not yet measured: the next worn run in the same world counts the
+keyframe asks.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
