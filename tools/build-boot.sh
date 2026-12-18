@@ -117,10 +117,6 @@ image() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o loopdio "$P/initrd/loopdio.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c"
-	# charger mode's bionic property area (initrd/init charger_mode): our own values, no Meta file content
-	python3 "$P/tools/mkproparea.py" charger-properties -s ro.hardware=monterey -s ro.boot.hardware=monterey \
-		-s ro.board.platform=msm8998 -s hwservicemanager.ready=true -s ro.minui.default_rotation=ROTATION_DOWN \
-		-s ro.minui.pixel_format=RGBX_8888
 	echo holo > holo-mode
 	tr -d '\r' < "$P/initrd/init" > init
 	cat > spec <<-EOF
@@ -141,7 +137,6 @@ image() {
 	file /bin/rb $I/rb 755 0 0
 	file /bin/loopdio $I/loopdio 755 0 0
 	file /bin/q1charger $I/q1charger 755 0 0
-	file /etc/charger-properties $I/charger-properties 644 0 0
 	file /etc/holo-mode $I/holo-mode 644 0 0
 	file /init $I/init 755 0 0
 	EOF

@@ -204,9 +204,10 @@ left moved to the GitHub issues on 2026-12-15.
 - Charging while off (user, 2026-11-16): plugged in while off, the headset boots into a charging-only mode (the
   bootloader starts the boot image in charger mode: `androidboot.mode=charger` on the command line, Meta's OS then
   shows its battery screen and charges). Once SteamOS is flashed, that boot would start the whole of SteamOS. The
-  initramfs has to see charger mode and do what Meta's OS does instead, ideally with Meta's own charger from the
-  stock image (its charger binary / healthd, screen off or the battery animation, power button to boot), rather than
-  our own.
+  initramfs has to see charger mode and run something instead. The decision changed 2026-12-18: only our own
+  `q1charger` (panels off, LED from the battery state, power key reboots), not Meta's own charger from the stock
+  image — measured on the headset, its HIDL calls failed at every poll and its battery screen never drew
+  (docs/rootfs-build.md, "Charger mode").
 
 ## Steam Frame features
 

@@ -99,26 +99,24 @@ removes it.
 With the headset off and a charger plugged in, the bootloader starts the boot image with `androidboot.mode=charger`
 on the kernel command line (Meta's OS then only shows its battery screen). The PMIC charges on its own (kernel
 drivers), so SteamOS must not start. `initrd/init` looks for ` androidboot.mode=charger ` right after the USB gadget
-and the telnet/serial shell are up (so debugging works), MODE=holo only, and runs `charger_mode`, which never
-switch_roots, mounts userdata read-only at most and never touches /persist. It switches CPUs 1-7 off like Meta's
-init does, then:
+and the telnet/serial shell are up (so debugging works), MODE=holo only, and runs `charger_mode`, which switches
+CPUs 1-7 off, mounts nothing, never touches /persist, and runs `initrd/q1charger.c` (static) in a restart loop:
+panels off, power LED from the battery state (colours as `device/holo-battery.sh`: red under 10 %, orange charging,
+green full or 98 %+), power key (qpnp_pon, KEY_POWER) held 2 s reboots normally, 10 s unplugged powers off
+(cancelled when replugged). Logs to the kernel log.
 
-1. Phase 2, Meta's own charger: the system tree is read-only, from userdata `/usr/lib/quest1/meta/system` (full
-   install) or the `system_a` partition (dual boot). In RAM: `/system`, `/apex/com.android.runtime`, `/res`,
-   `/dev/graphics/fb0`, a bionic property area built at image time by `tools/mkproparea.py` (`/etc/charger-properties`,
-   our own few `ro.*` values), `hwservicemanager`, then `/system/bin/charger` (battery screen, power key hold reboots,
-   10 s after an unplug it powers off). Started up to 3 times.
-2. Phase 1, fallback (`initrd/q1charger.c`, static): panels off, power LED from the battery state (colours as
-   `device/holo-battery.sh`: red under 10 %, orange charging, green full or 98 %+), power key (qpnp_pon, KEY_POWER)
-   held 2 s reboots normally, 10 s unplugged powers off (cancelled when replugged). Logs to the kernel log.
+2026-12-18: Meta's own charger was removed. Measured on the headset 2026-12-17 while it ran: its HIDL calls failed
+at every poll (binder transaction failed 29189/-22, ~1950 failures since boot) and its battery screen never drew;
+the user wants only our own charger. The bionic property area built for it (`/etc/charger-properties`, the
+`tools/mkproparea.py` step of the image build) went with it — the 2026-12-18 line-continuation fix to that step is
+moot with the step gone. `mkproparea.py` itself stays for the other device scripts.
 
 `CHARGER_TEST_OUT=<file> bash tools/build-boot.sh image ...` also writes a test image with the mode forced on the
 command line (the normal command line is unchanged); `fastboot boot` it with the headset on the PC.
 
-Tests: `tests/test_charger_mode.py` (off the headset: the mode's detection on the command line, the property area,
-nothing mounted writable). Still to check on the headset (issue #29): the test image's phase 1 (LED, panels off, power
-key hold, unplug timer) and phase 2 (Meta's charger starts, its animation on both panels, rotation); then, once
-SteamOS is flashed, the real trigger (powered off, charger plugged in, `androidboot.mode=charger` in /proc/cmdline)
-and the current and temperature after 10 minutes in charger mode. 2026-12-18, with the branch rebased on main: the image step's
-`mkproparea.py` line had literal `\n` where its line breaks should be; bash passed a stray `n`, which `mkproparea.py`
-skipped as a missing property file, so the area was right, but the line is now split as meant.
+Tests: `tests/test_charger_mode.py` (off the headset: the mode's detection on the command line, that charger mode
+runs only q1charger, nothing mounted). Still to check on the headset (issue #29): the test image (LED, panels off,
+power key hold, unplug timer), then once SteamOS is flashed the real trigger (powered off, charger plugged in,
+`androidboot.mode=charger` in /proc/cmdline) and the current and temperature after 10 minutes in charger mode.
+2026-12-17, first check on the headset: the mode detection works, the headset charged (~247 mA, orange LED), but
+Meta's charger ran with the failing HIDL calls above — that is what led to the removal.
