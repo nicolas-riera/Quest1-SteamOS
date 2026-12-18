@@ -124,6 +124,14 @@ server ~0.5 ms; Xvfb is at ~30 % at 60 fps.
   on this renderer; `forceDriverUniformOverSpecConst` and `--disable-gpu-driver-bug-workarounds` don't
   change it. Also seen: `glReadPixels` on the default framebuffer returns rows top-down while draws are
   bottom-up, which may be the same root cause (ANGLE default-framebuffer Y flip on this driver).
+  2026-12-18, still there with the browser on ANGLE as shipped: cefsimple on a private Xvfb with a page red above /
+  blue below and a `backdrop-filter: blur(3px)` box, read back from Xvfb's framebuffer file (pixel colours only).
+  Inside the box blue above, red below (mirrored) with the GPU launcher as installed, without
+  `disableFlippingBlitWithCommand`, with `supportsNegativeViewport` disabled, and without the shim's
+  `NO_MUTABLE`/`MEM_CACHE`/`CACHED_READBACK`; right way up with `--use-angle=swiftshader` (its own WSI, no Adreno).
+  So it comes with the Adreno driver: next suspect, Skia's or ANGLE's Adreno-5xx workarounds chosen from the
+  renderer string (`--disable-gpu-driver-bug-workarounds` only drops Chromium's), to test by reporting another
+  vendor/device from the shim in a test build.
 - **While SteamVR runs**, the webhelper's VR overlay renderer (browser process, `logs/webhelper_vr.txt`:
   "Initializing graphics device … Loaded GL 4.5") draws with GLX on llvmpipe: ~2 cores (5 llvmpipe threads
   at 40 %). Not touched here; candidates: Mesa zink on top of this shim (needs timeline semaphores - the
