@@ -221,3 +221,31 @@ left moved to the GitHub issues on 2026-12-15.
 ## 2026-12-15: real sleep
 
 See docs/sleep.md (kernel suspend: tracking stack stopped around it, sound redone, fan and battery guard).
+
+## 2026-12-18: start the picture first and overlap compositor initialization (#123, #125)
+
+Only gralloc gates the movie. GStreamer decodes the two streams with one clock. The audio
+branch synchronizes raw 48 kHz stereo samples before a leaky queue. A reader discards PCM
+until both the Pulse socket and the audio setup marker exist, then feeds the current audio
+to pacat. This avoids a second decoder and a delayed replay. If audio becomes ready after
+the movie, the whole movie is silent. The 15 s decoder deadline remains in force after
+systemd receives READY.
+
+q1splash acquires the existing hold-file lock at the first successful movie frame, then
+signals READY. Monado can initialize once tracking is ready. Its first takeover waits for
+the same lock. At end of playback the player releases the lock and keeps handling proximity
+and the last frame until Monado unlinks the file or the hold times out. No new panel writer
+or second handoff file is involved.
+
+With the earlier player alone SteamVR began starting at 11.321 s. With the new lock protocol,
+the splash signalled ready at 5.189 s and finished its 270 frames at 9.994 s with zero failed
+commits. Monado started at 10.773 s and SteamVR at 10.775 s. Tracking finished at 10.770 s,
+so this boot did not exercise an early Monado takeover. The headset was unworn and the panels
+went off. Audio was ready at 10.183 s, too late for this movie. Steam restarted once after a
+shutdown at about 25 s. No kernel core was logged. The reason for that exit was not established.
+
+A host test contends for the hold file from another descriptor, waits for the player to
+release it and unlinks it in a child process. A synthetic VP9/Opus movie produced 30 RGBA
+frames with missing audio and with a fake sink. The latter received 184,320 bytes of PCM.
+The late-attach test drops the intro and forwards the current sample. Worn visual continuity
+and perceived sound synchronization still need a human check.

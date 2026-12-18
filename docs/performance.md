@@ -1670,7 +1670,7 @@ quest1-battery starting at 9.618 s. On the repeat it ran from 6.755 to 9.613 s. 
 power-supply enumeration warnings fell between 8.159 and 8.869 s. The battery helper started
 at 9.635 s. The initial AC and battery status files under /run/vpower were in place at about
 9.7 s, before Steam started at 11.826 s. The USB PC port was online even when the separate
-USB supply said offline. Leave UPower and the shutdown-time fallback intact. The trace
+USB supply said offline. The trace
 does not attribute every millisecond inside upowerd.
 
 ### Session ordering (#124)
@@ -1682,3 +1682,32 @@ unit still wins. On the headset the generated unit retained home.mount, remote-f
 nss-user-lookup.target. The user manager was ready at 5.336 s with network.target at 7.260 s.
 On the preceding boot they were ready at 8.286 and 7.465 s respectively. SteamVR began
 starting at 12.981 s. Wi-Fi came up on both boots.
+
+### Combined boot and first battery reading (#129, revised)
+
+Earlier playback changed the order. In the early movie trial Steam became active at
+10.254 s while UPower became ready at 10.540 s and quest1-battery started at 10.543 s.
+Keep UPower enabled and start the battery publisher independently. For the first reading
+use the existing charge/current estimate and shutdown floor. Ask for averaged estimates
+on subsequent updates only when UPower is active. Reject missing gauge samples.
+
+On the final USB boot quest1-battery started at 4.488 s. The unchanged AC status file's
+mtime corresponds to about 4.7 s, before UPower at 7.435 s. All five files were populated.
+The fork's installed helper has different validation code, so this run applied the same
+first-read rule to that helper. The upstream helper was tested separately with mock sysfs.
+
+| Milestone | PR repeat | Combined boot |
+| --- | ---: | ---: |
+| SMB2 probe message | 2.890 s | 1.486 s |
+| User manager active | 11.650 s | 5.127 s |
+| Splash service starts | 11.664 s | 4.852 s |
+| Steam first active | 11.826 s | 9.921 s |
+| Monado starts | 17.214 s | 10.581 s |
+| SteamVR starts | 17.219 s | 10.594 s |
+| multi-user.target | 17.379 s | 10.742 s |
+
+The combined boot had zero failed units, 270 movie frames, zero failed commits, valid
+tracking, registered audio and wlan0. Steam shut down once about 15 s after its initial
+launch on the last two runs. Its service became active again at 30.275 s on the final
+boot. SteamVR and Monado had zero restarts. No core was logged. The cause of Steam's
+exit is unresolved. Do not infer interactive readiness from the earlier service times.

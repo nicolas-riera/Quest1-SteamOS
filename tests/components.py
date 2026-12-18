@@ -106,7 +106,7 @@ COMPONENTS = {
     "q1splash": dict(owns=["src/q1splash/"], build="host", lang=C,
                      entries=[("src/q1splash/q1splash.c", ["-Isrc/monado/src/xrt/compositor/main/msm"]),
                               ("src/q1splash/q1logo.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])],
-                     tests=[], headset="the boot splash"),
+                     tests=["tests/test_boot_units.py"], headset="the boot splash"),
     "q1grid": dict(owns=["src/q1grid/"], build="host", lang=C,
                    entries=[("src/q1grid/q1grid.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])], tests=[],
                    headset="the lens grid on the panels"),

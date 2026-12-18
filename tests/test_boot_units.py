@@ -245,3 +245,113 @@ def test_tracking_one_blocking_transaction():
         assert unit in script
     assert "After=android-sensors-hal.service" in text
     assert re.search(r"After=android-runtimeipcbroker.service .*android-adsprpcd.service", text)
+
+
+def test_splash_order_and_handoff():
+    shell = read(DEVICE / "holo-bootsplash.sh")
+    unit = unit_block(shell, "quest1-bootsplash.service")
+    assert "After=android-gralloc.service\n" in unit
+    assert "Before=monado.service" in unit
+    player = unit_block(shell, "q1splash-play")
+    assert "sleep " not in player and "identity sync=true ! queue leaky=downstream" in player
+    assert "timeout -k 2 15" in player
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    assert src.index("flock(lock_fd, LOCK_EX) < 0) {") < src.index("notify_ready();")
+    assert src.index("notify_ready();") < src.index("hold_last_frame(fb,")
+    assert "if (flock(lock_fd, LOCK_UN) < 0)" in src
+
+
+def test_splash_audio_skips_old_samples(monkeypatch):
+    import os
+    import stat
+    from types import SimpleNamespace
+
+    shell = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
+    code = shell.split("python3 -c '", 1)[1].split("'\n}", 1)[0]
+    assert "ExecStartPost=/usr/bin/touch /run/quest1-audio-ready" in read(AUDIO)
+    samples = iter([b"intro", b"current", b""])
+    played = []
+    ready = iter([False, True])
+    with monkeypatch.context() as m:
+        m.setattr(os.path, "exists", lambda path: next(ready))
+        m.setattr(os, "stat", lambda path: SimpleNamespace(st_mode=stat.S_IFSOCK))
+        m.setattr(os, "read", lambda fd, size: next(samples))
+        m.setattr(subprocess, "run", lambda cmd, timeout: played.append((cmd[0], next(samples))))
+        exec(code, {})
+    assert played == [("pacat", b"current")]
+
+
+def test_battery_publishes_before_upower(tmp_path):
+    script = read(DEVICE / "holo-battery.sh")
+    unit = unit_block(script, "quest1-battery.service")
+    assert "After=upower.service" not in unit and "Wants=upower.service" in unit
+    helper = unit_block(script, "q1-battery").replace("/sys/class/power_supply", "./power").replace("/run/vpower", "./out")
+    helper = helper.replace("sleep 1 &", "exit 0")
+    for path, value in {"battery/capacity": 50, "battery/status": "Discharging",
+                        "battery/charge_full": 3000000, "battery/current_now": 1000000,
+                        "usb/online": 0, "dc/online": 0}.items():
+        f = tmp_path / "power" / path
+        f.parent.mkdir(exist_ok=True, parents=True)
+        f.write_text(str(value) + "\n")
+    stub = "busctl() { touch queried; }\nsystemctl() { touch queried; }\n"
+    subprocess.run([sh_or_skip(), "-c", stub + helper], cwd=tmp_path, check=True, timeout=4)
+    assert not (tmp_path / "queried").exists()
+    values = {f.name: f.read_text().strip() for f in (tmp_path / "out").iterdir()}
+    assert values == dict(battery_percent="50", battery_status="Discharging", ac_status="Disconnected",
+                          secs_until_battery_full="0", secs_until_shutdown_request="5400")
+
+
+def test_splash_first_commit_waits_for_movie(tmp_path):
+    """Exercise the actual lock and unlink handshake without a framebuffer."""
+    cc = shutil.which("cc")
+    if sys.platform != "linux" or not cc:
+        pytest.skip("Linux flock test needs a host C compiler")
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    hold = src[src.index("static bool hold_last_frame"):src.index("static size_t read_full")]
+    begin = src[src.index("lock_fd = open(HOLD_FILE"):src.index("notify_ready();")]
+    harness = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <linux/fb.h>
+#define HOLD_FILE "hold"
+#define OFF_FILE "off"
+struct buffer { int unused; };
+static bool stop;
+static int commit(int fd, const struct buffer *b) { abort(); }
+""" + hold + """
+int main(void) {
+    int lock_fd = -1;
+    do {
+""" + begin + """
+    } while (0);
+    assert(lock_fd >= 0);
+    int other = open(HOLD_FILE, O_RDWR);
+    assert(other >= 0);
+    assert(flock(other, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        close(lock_fd);
+        assert(!flock(other, LOCK_EX));
+        assert(!unlink(HOLD_FILE));
+        _exit(0);
+    }
+    close(other);
+    bool lit;
+    assert(hold_last_frame(-1, NULL, lock_fd, &lit));
+    int status;
+    assert(waitpid(child, &status, 0) == child && status == 0);
+    return 0;
+}
+"""
+    subprocess.run([cc, "-x", "c", "-", "-o", "handoff"], input=harness, text=True,
+                   cwd=tmp_path, check=True, timeout=15)
+    subprocess.run(["./handoff"], cwd=tmp_path, check=True, timeout=5)

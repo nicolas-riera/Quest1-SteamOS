@@ -6,8 +6,8 @@
 // 180 degrees and its left half is the right eye; each half gets the image rotated, so it stays
 // upright. Two buffers: a buffer is written again only after the next commit,
 // which releases it. At the end of the stream the last frame (the Steam logo) stays on the panels until
-// SteamVR shows something: q1splash creates /run/quest1-splash-hold and tells systemd it is ready
-// (Type=notify; monado.service starts after quest1-bootsplash.service). Monado takes the panels over at
+// SteamVR shows something. The first movie frame publishes /run/quest1-splash-hold under an exclusive
+// lock and releases Monado to initialize. Only the end of playback releases the lock for takeover at
 // SteamVR's first frame by unlinking that file under its flock. Until then, while the headset is not worn,
 // Monado creates /run/quest1-splash-off and q1splash powers the panels down; when the file goes, it lights them
 // again with the last frame. If nobody has taken them after Q1SPLASH_HOLD_S seconds (60), or on SIGTERM,
@@ -188,25 +188,21 @@ static void notify_ready(void)
 // The last frame (in @p last) stays lit for Monado (HOLD_FILE); the panels are off while OFF_FILE exists (headset
 // not worn). True if Monado took the panels over; false if the hold ended (timeout, SIGTERM) with the panels
 // still ours: the caller blanks them, with the lock held (@p lit: they are still on).
-static bool hold_last_frame(int fb, const struct buffer *last, int *lock_fd, bool *lit_out)
+static bool hold_last_frame(int fb, const struct buffer *last, int lock_fd, bool *lit_out)
 {
 	*lit_out = true;
-	*lock_fd = open(HOLD_FILE, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-	if (*lock_fd < 0) {
-		perror("q1splash: " HOLD_FILE);
+	// Monado's take_splash_locked waits on this same inode before its first commit.
+	if (flock(lock_fd, LOCK_UN) < 0)
 		return false;
-	}
-	unlink(OFF_FILE);
-	notify_ready();
 	const char *e = getenv("Q1SPLASH_HOLD_S");
 	int left_ms = (e ? atoi(e) : 60) * 1000;
 	bool lit = true;
 	struct stat st;
-	while (!stop && left_ms > 0 && fstat(*lock_fd, &st) == 0 && st.st_nlink > 0) {
+	while (!stop && left_ms > 0 && fstat(lock_fd, &st) == 0 && st.st_nlink > 0) {
 		bool off = access(OFF_FILE, F_OK) == 0;
 		// under the lock, and only while the panels are still ours: Monado takes them over with it held
-		if (off == lit && flock(*lock_fd, LOCK_EX) == 0) {
-			if (fstat(*lock_fd, &st) == 0 && st.st_nlink > 0) {
+		if (off == lit && flock(lock_fd, LOCK_EX) == 0) {
+			if (fstat(lock_fd, &st) == 0 && st.st_nlink > 0) {
 				// off as Monado does it (HSYNC_SUSPEND keeps the fan running); on: the panels lose the frame
 				if (ioctl(fb, FBIOBLANK, off ? FB_BLANK_HSYNC_SUSPEND : FB_BLANK_UNBLANK) < 0)
 					perror("q1splash: FBIOBLANK");
@@ -215,16 +211,16 @@ static bool hold_last_frame(int fb, const struct buffer *last, int *lock_fd, boo
 				lit = *lit_out = !off;
 				printf("q1splash: headset %s, panels %s\n", off ? "removed" : "worn", off ? "off" : "on");
 			}
-			flock(*lock_fd, LOCK_UN);
+			flock(lock_fd, LOCK_UN);
 		}
 		usleep(100000);
 		left_ms -= 100;
 	}
-	while (flock(*lock_fd, LOCK_EX) < 0 && errno == EINTR)
+	while (flock(lock_fd, LOCK_EX) < 0 && errno == EINTR)
 		;
 	// still ours if it is still linked: the caller unlinks it once the panels are off, so Monado (waiting on
 	// the lock, or seeing the file) never commits while they power down
-	return fstat(*lock_fd, &st) == 0 && st.st_nlink == 0;
+	return fstat(lock_fd, &st) == 0 && st.st_nlink == 0;
 }
 
 static size_t read_full(int fd, uint8_t *p, size_t n)
@@ -320,6 +316,7 @@ int main(int argc, char **argv)
 
 	if (ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK) < 0)
 		perror("q1splash: FBIOBLANK unblank");
+	int lock_fd = -1;
 	int frames = 0, fails = 0, cur = 0;
 	const size_t size = (size_t)w * h * 4;
 	uint8_t *frame = malloc(size), *cached = malloc(size);
@@ -339,14 +336,24 @@ int main(int argc, char **argv)
 			fails++;
 			continue;
 		}
+		if (frames == 0) {
+			// systemd orders Monado after READY. It must never see an unlocked
+			// hold file before the movie is over, including on a failed decode.
+			lock_fd = open(HOLD_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+			if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0) {
+				perror("q1splash: lock " HOLD_FILE);
+				break;
+			}
+			unlink(OFF_FILE);
+			notify_ready();
+		}
 		frames++;
 		cur ^= 1;
 	}
 	free(cached);
 	printf("q1splash: %d frames shown, %d failed commits\n", frames, fails);
-	int lock_fd = -1;
 	bool lit = true;
-	if (frames > 0 && !stop && hold_last_frame(fb, &bufs[cur ^ 1], &lock_fd, &lit)) {
+	if (frames > 0 && !stop && hold_last_frame(fb, &bufs[cur ^ 1], lock_fd, &lit)) {
 		// Monado's now: no commit or blank from here (our buffers stay referenced by the display until its
 		// first commit replaces them)
 		printf("q1splash: panels handed over with the last frame\n");

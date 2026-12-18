@@ -139,7 +139,7 @@ android_dlsym(void *handle, const char *symbol);
 #define MDP_PROX_OFF_HOLD_NS (1500 * U_TIME_1MS_IN_NS)
 //! Exists while the headset sleeps (quest1-standby): panels off as if the headset was removed.
 #define MDP_STANDBY "/run/quest1-standby"
-//! Exists while the boot animation (src/q1splash) keeps its last frame on the panels: we take them over when
+//! Exists from the first movie frame through the last-frame hold. We take the panels over when
 //! SteamVR's layer connects (its first frame replaces that one); our own frames (black, before any app) leave
 //! them alone. Whoever unlinks it, under its flock, owns the panels from then on.
 #define MDP_SPLASH_HOLD "/run/quest1-splash-hold"
