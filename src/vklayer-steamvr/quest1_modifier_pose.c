@@ -452,6 +452,41 @@ static int qsp_image_known(VkImage image, uint64_t now)
 	return r;
 }
 
+// A new picture whose submit came before the last new picture's: an older picture shown after a newer one, placed
+// where the head was then. 2026-12-18, worn, VRChat: after the pairing fix above (0 pictures voted or guessed a minute)
+// the user still saw the whole stream picture jump "now and then, mostly when I turn my head". Logged with the time of
+// day and how far its pose is from the picture's before it, to match against what is seen worn.
+static uint64_t qsp_older_t, qsp_older_log_ns;
+static float qsp_older_pose[12];
+static unsigned qsp_older_n;
+
+//! Called with qsp_picture's lock held, for each new picture: its submit's time and pose, whether its buffer was known.
+static void qsp_older_check(uint64_t et, const float pose[12], bool by_buffer, uint64_t now)
+{
+	if (qsp_older_t && et < qsp_older_t) {
+		qsp_older_n++;
+		if (now - qsp_older_log_ns > 200000000ull) {
+			float d = 0; // the rotation between the two poses: |R1 - R2|^2 ~ 2 a^2 (as qsp_paired, without libm)
+			for (int r = 0; r < 3; r++)
+				for (int c = 0; c < 3; c++)
+					d += (qsp_older_pose[r * 4 + c] - pose[r * 4 + c]) * (qsp_older_pose[r * 4 + c] - pose[r * 4 + c]);
+			float x = d / 2, a = x > 1 ? x : 1;
+			for (int i = 0; i < 20; i++)
+				a = 0.5f * (a + x / a);
+			time_t tt = time(NULL);
+			struct tm tm;
+			localtime_r(&tt, &tm);
+			LOG("stream: %02d:%02d:%02d a picture older than the one before it shown (its submit %.1f ms earlier, %.2f "
+			    "deg away, %s; %u so far)\n",
+			    tm.tm_hour, tm.tm_min, tm.tm_sec, (qsp_older_t - et) / 1e6, a * 57.29578f,
+			    by_buffer ? "found by its buffer" : "voted or guessed", qsp_older_n);
+			qsp_older_log_ns = now;
+		}
+	}
+	qsp_older_t = et;
+	memcpy(qsp_older_pose, pose, sizeof(qsp_older_pose));
+}
+
 //! qcp_record: command buffer cb draws a picture of vrlink's: NV12 image `image`, copied now (fresh), or the one
 //! copied last. Its pose: the last submit before now of that image's buffer (known by kcmp, else by the votes), else
 //! the last submit before now.
@@ -471,12 +506,15 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 		{
 			int32_t frame;
 			uint32_t k;
+			uint64_t t;
 			float pose[12];
 		} e[Q1_POSES];
 		unsigned ne = 0;
 		for (uint32_t k = 0; k < Q1_POSES - 1; k++) // newest first, up to now
-			if (qsp_pose_entry(p, n, k, &et, &e[ne].frame, e[ne].pose) && et <= t)
+			if (qsp_pose_entry(p, n, k, &et, &e[ne].frame, e[ne].pose) && et <= t) {
+				e[ne].t = et;
 				e[ne++].k = k;
+			}
 		if (ne) {
 			int known = qsp_image_known(image, t);
 			unsigned pick = 0;
@@ -494,6 +532,7 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 				qsp_guess += f < 0;
 				qsp_learnt += f >= 0;
 			}
+			qsp_older_check(e[pick].t, e[pick].pose, known >= 0 && pick < ne && e[pick].frame == known, t);
 			memcpy(last, e[pick].pose, sizeof(last));
 			have = true;
 			// its views too, from the same submit (quest1_modifier_copy.c, qcp_set_picture_views)

@@ -2341,6 +2341,12 @@ Measured on the headset, VRChat over Steam Link VR, 5 full minutes after the str
 - 0 pictures a minute were paired by votes (~270 before) and 0 were guessed (0-192 before);
 - only the session's first minute still had some, while the buffers were being learnt.
 
+The user still felt the whole stream picture jump now and then, mostly while turning the head. The layer now also logs
+a new picture whose submit came before the last new picture's, with the time of day and how far apart their poses are
+("a picture older than the one before it shown", `qsp_older_check`). It logged 0 in the next 20 minutes of play.
+In those minutes, each freeze of ~220 ms (one every ~3 minutes) was vrlink ending its stream: "too many packets were
+missing even to retransmit", each time on the newest frame, one the gate had handed on whole.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
