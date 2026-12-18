@@ -132,10 +132,12 @@ poweroff still goes through firmware.
   works with an existing boot image that supplies `/run/holo-init/busybox`. No boot image update is
   required. `device/holo-battery.sh` installs the script and enables `quest1-charge-poweroff.service`
   only as a dependency of `systemd-poweroff.service`.
-- After normal unit teardown, `device/q1-charge-poweroff.sh stage` checks for external power and a power
-  key. Check all supplies because the test PC showed `pc_port/online=1` and `usb/online=0`. If the
-  checks fail, a required executable is missing, or another shutdown environment already exists, the
-  script leaves shutdown alone. It publishes the [systemd shutdown environment](https://systemd.io/INITRD_INTERFACE/)
+- After normal unit teardown, `device/q1-charge-poweroff.sh stage` checks for external power (only;
+  2026-12-18: the power-key check was removed, because without external power there is nothing to
+  charge and a missing key device must not fall back to firmware, which boots Meta's stuck charger
+  screen). Check all supplies because the test PC showed `pc_port/online=1` and `usb/online=0`. If
+  the checks fail, a required executable is missing, or another shutdown environment already exists,
+  the script leaves shutdown alone. It publishes the [systemd shutdown environment](https://systemd.io/INITRD_INTERFACE/)
   in one rename after both static binaries and the PID 1 script are ready.
 - Once systemd has stopped userspace, synced storage and switched into RAM, the script detaches
   `/oldroot`. PID 1 can still be in the CPUs 4–7 cpuset, so both clusters use the powersave governor

@@ -125,10 +125,12 @@ def test_check_power_sources_and_key(tmp_path, build_native):
         return subprocess.run([binary, "--check"], cwd=tmp_path, timeout=2).returncode
 
     assert check() == 1
+    # Plugged is enough: no input device or KEY_POWER needed (2026-12-18). A missing key must not
+    # fall back to hardware poweroff (firmware then boots Meta's stuck charger screen).
     (tmp_path / "supplies/pc_port/online").write_text("1\n")
-    assert check() == 1  # powered but no input
+    assert check() == 0
     (tmp_path / "event0").write_bytes(bytes(96))
-    assert check() == 1  # no KEY_POWER
+    assert check() == 0  # no KEY_POWER
     (tmp_path / "event1").write_bytes(bytes([255]) * 96)
     assert check() == 0
     (tmp_path / "supplies/pc_port/online").write_text("0")

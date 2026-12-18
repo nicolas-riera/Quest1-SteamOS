@@ -187,8 +187,9 @@ int main(int argc, char **argv)
 {
 	int handoff = argc == 2 && !strcmp(argv[1], "--handoff");
 	if (argc == 2 && !strcmp(argv[1], "--check")) {
-		int keys[MAXFD];
-		return !(plugged() && open_keys(keys));
+		// Only external power decides (2026-12-18): a missing power key must not send a plugged-in
+		// shutdown back to hardware poweroff, where firmware boots Meta's (stuck) charger screen.
+		return !plugged();
 	}
 	if (argc > 1 && !handoff)
 		return 2;
@@ -198,7 +199,7 @@ int main(int argc, char **argv)
 		return 1;
 	int fds[MAXFD], nfd = open_keys(fds);
 	// Power may have disappeared while systemd was detaching filesystems.
-	if (handoff && (!nfd || !plugged()))
+	if (handoff && !plugged())
 		return 1;
 	if (!nfd)
 		say("no power key device: only the unplug shutdown works");
