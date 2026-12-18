@@ -42,7 +42,7 @@ COMPONENTS = {
                                   "src/steamvr-quest1/test_stereo_dense.cpp",
                                   "src/steamvr-quest1/test_camera_views.cpp", "src/steamvr-quest1/test_membrane.cpp",
                                   "src/steamvr-quest1/test_roomview_mesh.cpp", "src/steamvr-quest1/test_wmr_mode.cpp",
-                                  "src/steamvr-quest1/test_wmr_optical.cpp",
+                                  "src/steamvr-quest1/test_wmr_optical.cpp", "src/steamvr-quest1/test_wmr_fusion.cpp",
                                   "tests/test_mkwmrmodel.py"],
                            headset="tracking, display timing, the lens placement"),
     "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,
