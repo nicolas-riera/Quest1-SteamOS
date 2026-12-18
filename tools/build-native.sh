@@ -56,7 +56,13 @@ fetch_tar() { # url sha256 dir: a release tarball (it has its configure script),
 
 step deps
 grep -q '^DisableSandbox' /etc/pacman.conf || sed -i 's/^\[options\]/[options]\nDisableSandbox/' /etc/pacman.conf
-pacman -Sy --needed --noconfirm --disable-download-timeout $(sed 's/#.*//' "$R/tools/native-deps.txt")
+# Three tries: Valve's package server sometimes cuts a download short (2026-12-18, prebuilt run on 5aba9d1:
+# "end of response with 164 bytes missing", and pacman upgraded nothing); a new try resumes the partial file.
+n=0
+until pacman -Sy --needed --noconfirm --disable-download-timeout $(sed 's/#.*//' "$R/tools/native-deps.txt"); do
+	n=$((n + 1)); [ $n -lt 3 ] || exit 1
+	echo "build-native: pacman failed, try $((n + 1)) of 3 in 20 s"; sleep 20
+done
 rm -rf "$D"; mkdir -p "$D" "$S"
 export PKG_CONFIG_PATH=$D/opt/hybris/lib/pkgconfig
 # The builds below need libhybris at its final path, /opt/hybris, so this one replaces the root's for the build. On a
