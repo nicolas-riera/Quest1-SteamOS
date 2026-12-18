@@ -47,6 +47,12 @@ concurrency:
 permissions:
   contents: read
 
+# `shell: bash` runs bash with -o pipefail; GitHub's default (bash -e) does not, and on the first run (2026-12-18)
+# build_image.py failed behind its `| grep -v @progress` while the step stayed green
+defaults:
+  run:
+    shell: bash
+
 jobs:
   image:
     name: build the image from scratch and check it
@@ -144,7 +150,7 @@ jobs:
         if: always()
         run: |
           sudo machinectl terminate q1img 2>/dev/null || true
-          findmnt -rn -o TARGET | grep "^$Q1" | sort -r | while read -r m; do sudo umount -l "$m" || true; done
+          findmnt -rn -o TARGET | { grep "^$Q1" || true; } | sort -r | while read -r m; do sudo umount -l "$m" || true; done
           sudo rm -rf "$Q1"
           if [ -e "$Q1" ]; then echo "::error::$Q1 is still there"; exit 1; fi
           echo "nothing left in $Q1"; df -h /

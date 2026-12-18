@@ -1,0 +1,479 @@
+{
+	"action_manifest_version": 0,
+	"alias_info": {},
+	"app_key": "openvr.component.vrcompositor",
+	"category": "steamvr_input",
+	"controller_type": "hpmotioncontroller",
+	"name": "Quest 1 HP G2 controllers: SteamVR dashboard",
+	"description": "As the Touch controllers' (quest1_touch_vrcompositor_bindings.json): the Windows button toggles the dashboard, a double click the camera view, held 1 s recenters; trigger clicks; stick scrolls; the menu button goes back; A/X home, B/Y back",
+	"options": {},
+	"simulated_actions": [],
+	"bindings": {
+		"/actions/system": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/system",
+					"mode": "complex_button",
+					"parameters": {
+						"double_press_delay": "0.4"
+					},
+					"inputs": {
+						"single": {
+							"output": "/actions/system/in/toggledashboard"
+						},
+						"double": {
+							"output": "/actions/system/in/toggleroomview"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/system",
+					"mode": "complex_button",
+					"parameters": {
+						"double_press_delay": "0.4"
+					},
+					"inputs": {
+						"single": {
+							"output": "/actions/system/in/toggledashboard"
+						},
+						"double": {
+							"output": "/actions/system/in/toggleroomview"
+						}
+					}
+				}
+			]
+		},
+		"/actions/quickrecenter": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/system",
+					"mode": "button",
+					"parameters": {
+						"long_press_delay": 1.0,
+						"long_press_expiry": 4.0
+					},
+					"inputs": {
+						"long": {
+							"output": "/actions/quickrecenter/in/Recenter"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/system",
+					"mode": "button",
+					"parameters": {
+						"long_press_delay": 1.0,
+						"long_press_expiry": 4.0
+					},
+					"inputs": {
+						"long": {
+							"output": "/actions/quickrecenter/in/Recenter"
+						}
+					}
+				}
+			]
+		},
+		"/actions/lasermouse": {
+			"poses": [
+				{
+					"output": "/actions/lasermouse/in/Pointer",
+					"path": "/user/hand/left/pose/tip"
+				},
+				{
+					"output": "/actions/lasermouse/in/Pointer",
+					"path": "/user/hand/right/pose/tip"
+				}
+			],
+			"haptics": [
+				{
+					"output": "/actions/lasermouse/out/haptic",
+					"path": "/user/hand/left/output/haptic"
+				},
+				{
+					"output": "/actions/lasermouse/out/haptic",
+					"path": "/user/hand/right/output/haptic"
+				}
+			],
+			"sources": [
+				{
+					"path": "/user/hand/left/input/trigger",
+					"mode": "button",
+					"parameters": {
+						"click_activate_threshold": "0.65",
+						"click_deactivate_threshold": "0.6"
+					},
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/leftclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/trigger",
+					"mode": "button",
+					"parameters": {
+						"click_activate_threshold": "0.65",
+						"click_deactivate_threshold": "0.6"
+					},
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/leftclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/lasermouse/in/trackpadvalue"
+						},
+						"touch": {
+							"output": "/actions/lasermouse/in/trackpadtouch"
+						},
+						"click": {
+							"output": "/actions/lasermouse/in/rightclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/lasermouse/in/trackpadvalue"
+						},
+						"touch": {
+							"output": "/actions/lasermouse/in/trackpadtouch"
+						},
+						"click": {
+							"output": "/actions/lasermouse/in/rightclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/x",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/home"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/y",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/back"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/a",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/home"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/b",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/back"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/grip",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/middleclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/grip",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/middleclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/trigger",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/LockMousePosition"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/trigger",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/LockMousePosition"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/application_menu",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/back"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/application_menu",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse/in/back"
+						}
+					}
+				}
+			]
+		},
+		"/actions/lasermouse_secondary": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/trigger",
+					"mode": "button",
+					"parameters": {
+						"click_activate_threshold": "0.7",
+						"click_deactivate_threshold": "0.65",
+						"haptic_amplitude": "0"
+					},
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse_secondary/in/switchlaserhand"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/trigger",
+					"mode": "button",
+					"parameters": {
+						"click_activate_threshold": "0.7",
+						"click_deactivate_threshold": "0.65",
+						"haptic_amplitude": "0"
+					},
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse_secondary/in/switchlaserhand"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/grip",
+					"mode": "trigger",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse_secondary/in/switchlaserhand"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/grip",
+					"mode": "trigger",
+					"inputs": {
+						"click": {
+							"output": "/actions/lasermouse_secondary/in/switchlaserhand"
+						}
+					}
+				}
+			]
+		},
+		"/actions/scroll_discrete": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "scroll",
+					"inputs": {
+						"scroll": {
+							"output": "/actions/scroll_discrete/in/scroll"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "scroll",
+					"inputs": {
+						"scroll": {
+							"output": "/actions/scroll_discrete/in/scroll"
+						}
+					}
+				}
+			]
+		},
+		"/actions/scroll_smooth": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "scroll",
+					"parameters": {
+						"scroll_mode": "smooth"
+					},
+					"inputs": {
+						"scroll": {
+							"output": "/actions/scroll_smooth/in/scroll"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "scroll",
+					"parameters": {
+						"scroll_mode": "smooth"
+					},
+					"inputs": {
+						"scroll": {
+							"output": "/actions/scroll_smooth/in/scroll"
+						}
+					}
+				}
+			]
+		},
+		"/actions/dualanalog": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/dualanalog/in/leftvalue"
+						},
+						"touch": {
+							"output": "/actions/dualanalog/in/lefttouch"
+						},
+						"click": {
+							"output": "/actions/dualanalog/in/leftclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/dualanalog/in/rightvalue"
+						},
+						"touch": {
+							"output": "/actions/dualanalog/in/righttouch"
+						},
+						"click": {
+							"output": "/actions/dualanalog/in/rightclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/trigger",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/dualanalog/in/leftclick"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/trigger",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/dualanalog/in/rightclick"
+						}
+					}
+				}
+			]
+		},
+		"/actions/locomotion": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/locomotion/in/movement"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/locomotion/in/rotation"
+						}
+					}
+				}
+			]
+		},
+		"/actions/roomsetup": {
+			"sources": [
+				{
+					"path": "/user/hand/left/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/roomsetup/in/FloorFineAdjust"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/joystick",
+					"mode": "joystick",
+					"inputs": {
+						"position": {
+							"output": "/actions/roomsetup/in/FloorFineAdjust"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/a",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/roomsetup/in/Accept"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/right/input/b",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/roomsetup/in/Back"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/x",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/roomsetup/in/Accept"
+						}
+					}
+				},
+				{
+					"path": "/user/hand/left/input/y",
+					"mode": "button",
+					"inputs": {
+						"click": {
+							"output": "/actions/roomsetup/in/Back"
+						}
+					}
+				}
+			]
+		}
+	}
+}

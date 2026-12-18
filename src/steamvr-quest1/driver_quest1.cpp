@@ -51,6 +51,7 @@
 #include "quest1_hmd_pose.h"
 #include "quest1_lens_model.h"
 #include "controllers.h"
+#include "wmr.h"
 
 #include <atomic>
 #include <chrono>
@@ -524,11 +525,13 @@ public:
 			return VRInitError_Driver_Failed;
 		}
 		controllers.Init(xr.ControllerContext());
+		wmr.Init(); // Windows Mixed Reality controllers, when q1wmrd has any (wmr.cpp)
 		return VRInitError_None;
 	}
 	void Cleanup() override
 	{
 		Quest1BatteryShutdown();
+		wmr.Shutdown();
 		controllers.Shutdown();
 		xr.Shutdown();
 		delete hmd;
@@ -539,8 +542,10 @@ public:
 	void RunFrame() override
 	{
 		VREvent_t e;
-		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e)))
+		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e))) {
 			controllers.OnEvent(e);
+			wmr.OnEvent(e);
+		}
 		controllers.PollRequests();
 		PollSettingsActions();
 	}
@@ -710,6 +715,7 @@ private:
 	XrBackend xr;
 	Quest1Hmd *hmd = nullptr;
 	Quest1Controllers controllers;
+	Quest1Wmr wmr;
 	std::chrono::steady_clock::time_point nextSettingsPoll{};
 	float writtenBrightness = -1.0f;
 	int writtenHands = -1;

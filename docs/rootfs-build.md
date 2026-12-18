@@ -65,6 +65,11 @@ link (made by `device/enter.sh` in the Android-chroot days) and `/etc/quest1-tra
 `holo-android-tracking meta-on`). The first outside install failed on the first of them; all three are now made by
 `device/` scripts (installer/README.md, "To check on the headset").
 
+2026-12-18 (issue #114): `systemd-networkd-wait-online.service` was masked by hand on the development headset
+(2026-10-05), and no script did it. Holo's preset enables it, and it waits for usb0, systemd-networkd's only link,
+which has no carrier on a wireless boot: a fresh image would wait out its 120 s timeout before anything ordered after
+`network-online.target`. `device/holo-wifi.sh` masks it now (`tests/test_boot_network.py`).
+
 ## Logs (2026-12-18, issue #116)
 
 Nothing we log may fill the storage or the RAM over months of use. Measured after a boot of more than a day:

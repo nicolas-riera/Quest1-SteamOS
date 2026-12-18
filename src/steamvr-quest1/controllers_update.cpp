@@ -70,9 +70,15 @@ void State::UpdateMode(double now)
 			x.seenTracked = false; // shown once the cameras track it again
 		}
 	};
-	// no controller at all (both unlisted for kUnlistedS): the hands, so the headset can still be used; once per loss
-	const bool listed = (hands[0].listedKnown && !hands[0].unlistedSince) ||
-	                    (hands[1].listedKnown && !hands[1].unlistedSince);
+	// A Windows Mixed Reality controller in use (wmr.cpp) is a controller in hand: no switch to the hands while one is
+	// connected, and back to the controllers when one connects, in both switch modes (wmr_mode.h; user, 2026-12-18:
+	// with the Touch controllers off, the hands mode came on and a tracked hand was drawn on the WMR controller).
+	const bool wmr = Quest1WmrConnected();
+	// no controller at all (both unlisted for kUnlistedS): the hands, so the headset can still be used; once per loss.
+	// A connected WMR controller counts as listed (WmrRearmsNoController).
+	const bool listed = WmrRearmsNoController((hands[0].listedKnown && !hands[0].unlistedSince) ||
+	                                              (hands[1].listedKnown && !hands[1].unlistedSince),
+	                                          wmr);
 	if (listed && !noControllerArmed) {
 		noControllerArmed = true;
 		CLog("quest1: hands: a controller is listed again\n");
@@ -80,11 +86,14 @@ void State::UpdateMode(double now)
 	bool unlisted = true;
 	for (const Hand &c : hands)
 		unlisted = unlisted && c.unlistedSince > 0 && now - c.unlistedSince > kUnlistedS;
-	if (unlisted && noControllerArmed && !wantHands && now - wantChangedAt > 1.0) {
+	if (unlisted && noControllerArmed && !wantHands && !wmr && now - wantChangedAt > 1.0) {
 		noControllerArmed = false;
 		toHands("no controller connected");
 		handsArmed = true;
 	}
+	if (WmrBringsControllersBack(wantHands, autoSwitch, wmr, wmrBefore))
+		toControllers(-1, wmrBefore ? "a WMR controller is connected" : "a WMR controller connected");
+	wmrBefore = wmr;
 	if (!autoSwitch) {
 		// manual (2026-12-04, user): the quick menu's button switches either way; a press or a touch on a controller
 		// also brings the controllers back (motion does not: a controller knocked on the table must not)
@@ -132,7 +141,7 @@ void State::UpdateMode(double now)
 			     hands[0].touchedWhat, hands[1].ctrlAwake ? "awake" : "asleep", hands[1].angSpeed,
 			     hands[1].touched ? ", touched: " : "", hands[1].touchedWhat);
 		}
-		if (quiet && now - wantChangedAt > 1.0)
+		if (quiet && !wmr && now - wantChangedAt > 1.0)
 			toHands("controllers put down");
 	} else {
 		for (int h = 0; h < 2; h++) {
@@ -812,6 +821,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) { // where it is put down, for the hands mode
 			hd.lastCtrlPos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
 			hd.haveCtrlPos = true;
+			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
+			const double tp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+			Quest1WmrTouchSeen(d->left ? 0 : 1, tp);
 		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;

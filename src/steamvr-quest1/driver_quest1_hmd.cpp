@@ -66,6 +66,7 @@ public:
 		Quest1BatteryAttach(Quest1Battery_Head, c); // battery.cpp: level and charging, polled
 		Quest1CameraAttach(c, [this] { return GetPose(); }, // camera.cpp: tracking cameras (off unless enabled)
 		                   [this](int64_t monoNs, HmdMatrix34_t &raw) { return xr.LocateRawAt(monoNs, raw); });
+		Quest1WmrSetHeadPoseAt([this](int64_t monoNs, HmdMatrix34_t &raw) { return xr.LocateRawAt(monoNs, raw); });
 
 		// The proximity sensor, as SteamVR's own HMDs report it (/proximity). Without it SteamVR guessed presence from
 		// the head's motion alone: a still head (and a still view) for ~10 s and the dashboard's "user idle" stopped the
@@ -260,6 +261,7 @@ public:
 	{
 		Quest1BatteryAttach(Quest1Battery_Head, k_ulInvalidPropertyContainer);
 		Quest1CameraDetach();
+		Quest1WmrSetHeadPoseAt(nullptr);
 		xr.SetOnPresent(nullptr);
 		poseThreadRunning = false;
 		if (poseThread.joinable())

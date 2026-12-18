@@ -267,3 +267,14 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   Monado built with `monado-force-worn.patch`; it stops at 15 % battery and puts the brightness and the flag back on exit.
 - `monado-force-worn.patch` (test only, to a Monado tree with the project's patch, `patch -p1`): `/run/q1-force-worn`
   shows the panels as if worn (as `QUEST1_IGNORE_PROX=1`), without a restart.
+- `wmr_ledsweep.cpp` (build on the headset, see its header): when a WMR controller's LEDs flash against the CONTROLLER
+  exposures. It sends the controller's LED control packets itself, the flash time swept over a 33 ms period, and counts
+  the bright pixels of the CONTROLLER frames at each phase (docs/wmr-controllers.md, "Optical tracking"). The driver must
+  not time the LEDs meanwhile; panels on, the controller in view.
+- `wmr_optrace.cpp`: the WMR optical tracker (`wmr_track.h`) on the live CONTROLLER frames, the head frame taken for the
+  world (headset still): blobs per camera, and per controller found or not, LEDs explained / expected, RMS, position.
+- `wmr-record.patch` (test only, `patch -p1` to a build tree of the driver) + `wmr_replay.cpp` (on the PC, see its
+  header): while `/tmp/quest1-wmr-record` exists (made as steamos) the driver writes what the WMR optical tracking sees
+  to `/tmp/quest1-wmr-rec.txt` (blobs, IMU samples, head poses, LED timing, the Touch controllers seen; no image, 40 MB
+  at most); `wmr_replay REC [-v]` runs the tracking again on it and counts the frame sets found and the losses by
+  length. For tuning the tracking with real motion without the headset. Delete the recording after.

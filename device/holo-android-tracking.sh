@@ -486,7 +486,11 @@ meta_up() { # meta_start, then the replay ovrstub needs (see above)
 	done
 	sleep 2
 	p=$(systemctl show -p MainPID --value android-ovrstub)
-	[ "${p:-0}" -gt 0 ] && { kill -USR1 "$p"; sleep 1.5; kill -HUP "$p"; }
+	if [ "${p:-0}" -gt 0 ]; then # an if: `[ ] && ...` as the last command returns 1 and set -e stops the caller
+		kill -USR1 "$p"
+		sleep 1.5
+		kill -HUP "$p"
+	fi
 }
 meta_restart() {
 	meta_stop

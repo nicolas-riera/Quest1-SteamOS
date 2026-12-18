@@ -54,6 +54,20 @@ branch's images of 2026-12-18 (in WSL, and through qemu-user for the ramdisks' b
 ldd, pacman, the container boot) only runs on GitHub, and its first results are to be read before they are trusted.
 It can't run in `local-ci.sh`: the job is arm64 and downloads ~10 GB.
 
+First run (2026-12-18, run 50348928842, d1b135f): the downloads (~20 min) and the build's first steps went through, the
+boot and installer images passed. Three findings:
+- `device/install-image.sh` stopped in the `native` step, without a message: holo-audio.sh's `install_denoise` ended on
+  `[ -f default-nodes ] && sed ...`; the file is not on a fresh image, the false test became the function's status and
+  `set -e` ended the script (the development headset has the file). Everything install-image.sh does after
+  holo-audio.sh, and the steps `ours`, `finish` and `sparse`, were missing from the image: the static checks failed on
+  exactly those. Fixed with an `if`; `tests/test_shell_set_e.py` now finds any function of a `set -e` script that ends
+  on a test joined by `&&` (it found a second one, in holo-android-tracking.sh's `meta_up`).
+- The build step stayed green: GitHub's default shell (`bash -e`) has no `pipefail`, and build_image.py's status was
+  lost behind its `| grep -v @progress`. The workflow now runs `shell: bash` (with `pipefail`).
+- `image_tests.py static` raised a TypeError on the `steamos` user's row before its summary (a tuple given to `%`);
+  fixed, `test_contents_on_an_empty_root` covers it.
+The container boot ran on that incomplete image: its results are to be read again from the next run.
+
 ## Running a workflow locally (`local-ci.sh`)
 
 From Git Bash on Windows with WSL 2:

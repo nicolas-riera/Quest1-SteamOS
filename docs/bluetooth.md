@@ -83,6 +83,42 @@ the link key is thrown away, BlueZ shows the pad "Paired: no / Bonded: no" and r
 stale D-Bus proxies (its Bluetooth page then finds nothing): restart Steam after it.
 
 
+## SDP and the WMR controllers (2026-12-18)
+
+The symptom: a Windows Mixed Reality controller (docs/wmr-controllers.md) paired from Steam vibrated, BlueZ showed it
+connected, and nothing came: no hidraw node, the headset said "not connected". Turned off and on, it worked. At
+other tries it connected and disconnected in a loop, or would not connect at all.
+
+The cause: after pairing, BlueZ reads the device's service records (SDP) over an L2CAP channel with its default
+receive MTU, 672. The controller's records are 981 bytes, so it answers in two parts (an SDP continuation). Right
+after pairing it never answered the request for the second part (btmon captures on the headset: the request went
+out, nothing came back until the channel timed out); in normal use it missed it now and then too. What BlueZ did
+next depended on what it had: with no record it kept no Vendor/Product and the HID connection was never made; with a
+record cut in the middle ("Could not parse HID SDP record") it looped connecting; and a controller left waiting on
+its own answer did not answer BlueZ's HID connection either (`control_connect_cb() ... Connection timed out`).
+
+How Windows does it (an HCI capture of a Windows 11 pairing of the same controller, with Microsoft's Bluetooth Test
+Platform `btvs`, kept off the repository: it holds addresses): it opens the SDP channel with a larger MTU and gets
+the 981 bytes in one answer, then opens the two HID channels (PSM 0x11, 0x13) itself within 400 ms of the pairing.
+Checked on the headset with our own SDP client: with a receive MTU of 1024 the controller answered in one part, 3
+times of 3.
+
+The fix: `libquest1_sdpmtu.so` (`src/btsdpmtu`), preloaded into bluetoothd by a drop-in
+(`bluetooth.service.d/quest1-sdpmtu.conf`, `device/holo-bluetooth.sh`). It wraps `connect()`: an L2CAP socket that
+connects to PSM 1 (SDP) gets its receive MTU raised to 65535 first (`L2CAP_OPTIONS`), which is what BlueZ's own
+`SDP_LARGE_MTU` flag does; its service browse just doesn't set it. Nothing else is touched. Measured on the headset
+(btmon): the configuration request carries MTU 65535 and the 981 bytes come in one answer; the left controller,
+paired from Steam, ran 2 s after the pairing, without being turned off and on (user, 2026-12-18).
+
+## Game controllers' permissions (2026-12-18)
+
+A DualSense paired again came up "connected" in Steam and did nothing. Its event and hidraw nodes were root 0600:
+systemd 258's rules give joysticks to the active seat session (`uaccess`), and Steam runs here without a logind
+seat session, so nobody got them. `holo-bluetooth.sh`
+writes `/etc/udev/rules.d/99-quest1-gamepads.rules`: joystick event nodes and the hidraw nodes of Sony, Nintendo,
+Valve, 8BitDo and Microsoft pads go to the `input` group (steamos is in it), 0660; the WMR controllers' hidraw nodes
+stay root's (q1wmrd reads them). Checked: the DualSense worked right after a new pairing (user).
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until

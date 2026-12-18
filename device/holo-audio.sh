@@ -543,9 +543,10 @@ EOF
 	# WirePlumber remembers the default source it was last given (default-nodes) and prefers it to
 	# the priorities: point a remembered quest1-mic at the processed source (only effective while
 	# WirePlumber is stopped, e.g. when the image is built; a running one rewrites the file)
-	for f in /home/steamos/.local/state/wireplumber/default-nodes; do
-		[ -f "$f" ] && sed -i 's/^default.configured.audio.source=quest1-mic$/default.configured.audio.source=quest1-mic-aec/' "$f"
-	done
+	f=/home/steamos/.local/state/wireplumber/default-nodes
+	if [ -f "$f" ]; then
+		sed -i 's/^default.configured.audio.source=quest1-mic$/default.configured.audio.source=quest1-mic-aec/' "$f"
+	fi
 	install_denoise
 	# no rtkit on Holo: let the user's PipeWire raise its own data threads to real time
 	# (module-rt), or vrcompositor's CPU load makes it underrun. Applies from the next login.
@@ -608,9 +609,12 @@ context.modules = [
   }
 ]
 EOF
-	for f in /home/steamos/.local/state/wireplumber/default-nodes; do
-		[ -f "$f" ] && sed -i 's/^default.configured.audio.source=quest1-mic\(-aec\)\?$/default.configured.audio.source=quest1-mic-clean/' "$f"
-	done
+	# an if, not `[ -f ] && sed`: as a function's last command, a false test returned 1 and `set -e` ended
+	# install-image.sh without a word on a fresh image, which has no such file (full-image CI, 2026-12-18)
+	f=/home/steamos/.local/state/wireplumber/default-nodes
+	if [ -f "$f" ]; then
+		sed -i 's/^default.configured.audio.source=quest1-mic\(-aec\)\?$/default.configured.audio.source=quest1-mic-clean/' "$f"
+	fi
 }
 
 # Only PipeWire's PCM (hw:0,0, MultiMedia1) stays open to users. The card has ~40 other PCMs (MultiMedia2..25,

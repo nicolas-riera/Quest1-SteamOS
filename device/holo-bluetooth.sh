@@ -77,5 +77,26 @@ EOF
 sed -i '/^#* *AlwaysPairable *=/d' /etc/bluetooth/main.conf
 sed -i 's/^\[General\]$/[General]\nAlwaysPairable = true/' /etc/bluetooth/main.conf
 
+# bluetoothd reads a device's service records over L2CAP channels that ask for a large receive MTU
+# (libquest1_sdpmtu.so, src/btsdpmtu, built by tools/build-native.sh): with BlueZ's default 672, a Windows Mixed
+# Reality controller split its 981 bytes of records in two answers and, right after pairing, never sent the
+# second one; the controller then did not work until it was turned off and on (docs/bluetooth.md, "SDP and the
+# WMR controllers", 2026-12-18)
+install -d /etc/systemd/system/bluetooth.service.d
+cat > /etc/systemd/system/bluetooth.service.d/quest1-sdpmtu.conf <<'EOT'
+[Service]
+Environment=LD_PRELOAD=/usr/local/lib/libquest1_sdpmtu.so
+EOT
+
+# Game controllers for Steam (user steamos, group input). systemd's rules give joysticks and their hidraw nodes to
+# the active seat session (uaccess) and leave them root 0600; Steam runs here without a logind seat session, so a
+# pad paired again came up "connected" and did nothing (a DualSense, 2026-12-18). The WMR controllers' hidraw
+# stays root's: q1wmrd reads it, and nothing else should drive the controller.
+cat > /etc/udev/rules.d/99-quest1-gamepads.rules <<'EOT'
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", KERNELS=="*:054C:*|*:057E:*|*:28DE:*|*:2DC8:*|*:045E:*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", KERNELS=="*:045E:065B.*|*:045E:065D.*|*:045E:066A.*", GROUP="root", MODE="0600"
+EOT
+
 systemctl daemon-reload
 systemctl enable quest1-bluetooth.service bluetooth.service

@@ -1,0 +1,215 @@
+# Windows Mixed Reality controllers (issue #76)
+
+Goal: WMR motion controllers paired to the headset's Bluetooth, shown in SteamVR with their own render models and
+animations, tracked like on a WMR headset (the LEDs seen by the Quest's cameras), next to the Touch controllers and
+cheap in CPU. Three models: Microsoft's reference design (USB id 045E:065B: Acer, Dell, HP G1, Lenovo...), Samsung
+Odyssey (065D) and HP Reverb G2 (066A). The reference one is the only one at hand (2026-12-18); the other two are
+written from Monado's code and are untested.
+
+## Pieces
+
+- `src/q1wmr/q1wmrd.cpp` (`q1-wmr.service`, `device/holo-wmr.sh`): finds the controllers in `/sys/class/hidraw`
+  (Bluetooth bus, Microsoft vendor, the three product ids, the hand from the HID name), reads each one's
+  configuration, turns its reports on, fuses its IMU and writes `/dev/shm/quest1-wmr` (`q1wmr_shm.h`). One thread per
+  controller. It also marks the paired controllers Trusted in BlueZ (below).
+- `src/q1wmr/q1wmr_proto.h`, `q1wmr_config.h`: the protocol, the calibration, the fusion; `test_q1wmr.cpp`.
+- `src/steamvr-quest1/wmr.cpp`: the controllers in SteamVR. Each one is added the first time q1wmrd shows it
+  connected (`QUEST1-WMR-Left` / `-Right`): `holographic_controller` for the reference and Odyssey models (SteamVR's
+  type for WMR controllers, which games have bindings for), `hpmotioncontroller` for the G2; input profiles
+  `quest1_wmr_profile.json` / `quest1_wmr_g2_profile.json`, render models `quest1_wmr_<kind>_<hand>`.
+  - Orientation: aim = yaw * imu * P_aim, grip (the model's origin) = aim * P_aim_grip, Monado's per-model offsets
+    (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
+    POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
+    connects and when the Windows button is held 1.2 s.
+  - Position: the cameras (optical tracking, below); without a recent fix the Touch controllers' arm model.
+  - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
+  - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
+    automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
+    controller that connects brings the controllers back. User, 2026-12-18: with the Touch controllers off, the hands
+    mode came on and a tracked hand was drawn on the WMR controller; then, with the manual switch (the setting on the
+    headset), the hands came on while the WMR controller was away a moment and stayed after it was back.
+    The switch to the hands when no controller is left (once per loss) is re-armed by a connected WMR controller too:
+    with the Touch controllers off, turning the WMR controller off did not bring the hands once that switch had been
+    used (user, 2026-12-18). Checked in the log: the WMR controller away during a q1wmrd restart, hands at 18:58:01,
+    back to the controllers 5 s later when it reconnected ("a WMR controller connected"); then twice in a row (19:29
+    and 19:30, both WMR controllers away during bluetoothd restarts): hands, controllers, hands again, controllers.
+  - The shared memory is mapped again when q1wmrd restarts (`q1wmr_shm_map.h`): q1wmrd makes a new file at each start
+    (renamed over the old one), and the driver, which kept the old mapping, lost the controllers until SteamVR restarted
+    (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
+    and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
+- `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
+
+## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
+
+- BlueZ connects a paired controller as a classic Bluetooth HID device (HID service 0x1124), exposed as hidraw through
+  uhid. Pairing: hold the button under the battery cover until the LEDs blink, then pair from Steam's Bluetooth page.
+- Paired from Steam's page, the controller was paired and bonded but not Trusted; turned on, it lit up and vibrated
+  and the headset still showed it not connected (bluetoothd: "connect ... Host is down", no HID device). Once marked
+  Trusted it connected at its next start. q1wmrd marks paired WMR controllers Trusted itself (`bluetoothctl trust`,
+  checked from BlueZ's store `/var/lib/bluetooth/<adapter>/<device>/info` every 5 s).
+- Right after pairing, BlueZ's read of the controller's service records (981 bytes, more than its default SDP MTU)
+  stopped half-way: the controller never sent the second part, and only worked once turned off and on. bluetoothd now
+  asks for a large SDP MTU (`src/btsdpmtu`, docs/bluetooth.md "SDP and the WMR controllers"): the records come in one
+  answer and the controller works right after pairing (2026-12-18).
+- Firmware commands (64-byte output report `06 cmd block addr32`, 78-byte answers): blocks 0 (firmware info), 2 (the
+  configuration: JSON XOR-ed with a 1 KB key), 3 (serial number). **Asking for a block that does not exist makes the
+  controller restart** (it dropped its connection each time, 2026-12-18): only these three are read.
+- The configuration: the IMU calibration (accelerometer and gyroscope: mixing matrix, bias, the sensor's rotation in
+  the controller) and the LEDs (32 on the reference controller: position and normal). 7124 bytes, read in 4.1 s over
+  Bluetooth; cached in `/var/lib/q1wmr` under a hash of the serial number (local only).
+- Input report 0x01 (44 bytes): buttons, 12-bit stick, trigger, trackpad (G2: analog grip and A/B), one accelerometer
+  and one gyroscope sample, a 100 ns timestamp. ~115 reports a second measured (Monado's comments say ~70).
+  - Byte 7 is the HID usage Battery Strength (page 6, usage 0x20, 0..255, in the report descriptor). It sags while the
+    controller works (189 at rest, 156 after 20 s of use): the driver smooths it over ~1 minute for SteamVR's battery.
+  - The stick rests off centre (0.04, 0.14): a round dead zone of 0.2.
+  - Trackpad x and y are 0..0x64 (0xff when not touched), y growing upwards: a finger held at the top edge read 0x64
+    (2026-12-18; the first version negated y and the 3D model's pad tilted the wrong way, found by the user).
+- Haptics: report 0x04 is a standard HID haptic controller (descriptor read 2026-12-18). Its feature report lists one
+  waveform, ordinal 3 = 0x1004 Buzz Continuous; output {0x04, 3, intensity 0..100} starts it, {0x04, 2, 0} (Stop) ends
+  it. A 0.3 s buzz at 60 % was felt by the user. driver_quest1 passes SteamVR's vibration events to q1wmrd through the
+  shared memory (amplitude, duration, a counter; 20 ms at least so short pulses are felt), q1wmrd times the stop.
+- No 3D model in the controller: neither its protocol nor Microsoft's `MotionControllerHid.dll` has a model command
+  (strings read 2026-12-18; Windows gets the models elsewhere).
+
+## The IMU frame (measured 2026-12-18)
+
+The configuration's `Rt.Rotation` (row-major) must be used transposed: calibrated = F * transpose(R) * (M * raw + bias),
+F the WMR-to-OpenXR flip (y and z negated). Held still pointing forward, up and down, gravity in the controller's
+frame came out as (0.08, 0.96, 0.26), (0.25, 0.38, -0.89) and (0.07, 0.22, 0.98): the controller's -z is where it
+points and its +y is up when held level, as OpenXR's aim pose. With R itself the frame was about 90 degrees off about x.
+
+Orientation: Mahony's filter (gyroscope integrated, tilt pulled towards gravity while the accelerometer reads about
+1 g, a gyroscope bias learnt on the tilt axes). Yaw drifts: the IMU alone does not see it (optical tracking, later).
+At rest the remaining rotation rate read 0.02 to 0.04 rad/s.
+
+## Render models
+
+The immersive-web WebXR input profiles (`@webxr-input-profiles/assets`, MIT licence) have all three controllers, left
+and right (`microsoft-mixed-reality`, `samsung-odyssey`, `hp-mixed-reality`), as glTF with the moving parts' min/max
+nodes (trigger, grip, menu, home, stick, trackpad, A/B). The user compared them with SteamVR's WMR models: close, to
+be shown matt (SteamVR's own are) and animated the same way.
+
+Colour: their base colour is near black for the plastic (mean 0 of 255 on the reference model, 33 on the G2's); the
+grey comes from physically based lighting, which SteamVR's render models do not do, so the first conversion showed
+black controllers (user, 2026-12-18). SteamVR's own WMR models use a baked texture whose plastic is 32-63 of 255 (95 %
+of it). `mkwmrmodel.py` bakes max(base colour, 52 x ambient occlusion) and draws the emissive map (the LEDs, small
+white dots) over it: 96 % of the reference texture is then in 32-63, as SteamVR's.
+
+`mkwmrmodel.py` converts them (tools/build-native.sh downloads the 9 files pinned in `wmr-models.txt`): one OBJ per
+part, the base colour texture, and SteamVR's "motion" for each moving part, from the profile's min/max nodes:
+trigger and grip "rotate" (pivot, axis, angle: 20 and 8 degrees on the reference controller, 14 and 14 on the G2),
+the Windows, menu and A/B/X/Y buttons "translate" (0.2 to 0.55 mm), the stick "joystick" and the pad "trackpad".
+SteamVR's joystick motion (read from its oculus_quest2 models) turns the stick about its frame's z for x and about its
+x for y, from +20 degrees at -1 to -20 at +1; the frame is found from the glTF's two turns (the shaft leans 35 degrees
+forward on the reference and G2 sticks, 26 on the Odyssey's). The pad tilts 7 degrees where it is pressed, as SteamVR's
+WMR trackpads. The G2's file names its parts differently (SELECT, GRASP, PRESSED.003...); its TRACKING_MESH is the
+ring and stays in the body. 2026-12-18: SteamVR loads the reference model and its 7 parts (vrserver log); how it
+looks and moves is the user's check.
+
+## Optical tracking (in progress)
+
+The cameras (2026-12-18, measured on the headset): in Meta's default camera mode the four cameras take HEADSET frames
+(the SLAM exposure: 14 ms at gain 15 in a dim room) and CONTROLLER frames (the Touch controllers' LED exposure: 40 us
+at gain 3), each 30 times a second, a CONTROLLER frame half-way between two HEADSET frames. The CONTROLLER frames are
+black but for the lamps of the room (one small blob per camera here): a LED that flashes during that exposure stands
+out alone. In hands mode the cameras take HAND frames instead and there are no CONTROLLER frames (docs/hand-tracking.md:
+the WMR controllers then have no optical tracking, as the Touch controllers). After a restart of Meta's stack with the
+panels off there are no frames at all until the panels light up.
+
+camtap copies them (`src/camtap/camtap.c`, `camtap_pick.h`, `test_camtap_pick.c`): the HEADSET frame sets into the
+passthrough's ring as before, the CONTROLLER ones into `/dev/shm/quest1-ctlcams` (same layout, `quest1_camera_ring.h`),
+each only while a reader touches the ring's `.want` file.
+
+The pose from the blobs (`src/steamvr-quest1/wmr_optical.h`, `test_wmr_optical.cpp`), in SteamVR's raw tracking space:
+the blobs' pixels are turned into rays (the Fisheye62 model inverted: the tangential part by fixed point, the angle by
+bisection; Newton strayed past ~70 degrees off axis), put in the world with the head pose at the frame's capture.
+- Acquisition, with nothing but the IMU's tilt: two blobs of one camera and two LEDs less than 6 cm apart. The LEDs'
+  offset must lie in the plane of the two rays, one equation in the heading (two solutions); the depths follow. Each
+  candidate is scored by the LEDs it explains within 3 px in every camera; the 6 best are refined.
+- Tracking, from the IMU's orientation and the last position: the shifts that put one predicted LED on a blob within
+  8 px are scored the same way, the best refined.
+- Refinement: Gauss-Newton on the angles between the LEDs' rays and the blobs' (in pixels), the IMU's tilt as a soft
+  constraint; matched again at 8, 4, then 2 px. A pose counts when it explains 5 LEDs or more, 60 % of those facing a
+  camera by more than ~60 degrees, at 1 px RMS or better. The radius matters: LEDs 1-2 cm apart are ~5 px apart at
+  50 cm, and with 6-9 px a pose one LED off explained as much as the right one (first synthetic runs: 18 wrong of 60).
+- Synthetic check (32 LEDs on an irregular ring of Monado's sizes, the Quest's four cameras roughly, 0.35 px noise, 10 %
+  of the LEDs missing, two lamps per camera, the heading unknown): 60 poses of 60 found, the worst 4 mm and 1.4 degrees
+  off, none wrong; tracked 59-60 of 60 after a 1 cm, 3 degree step. Time: acquisition up to 25 ms on the PC, 96 ms on
+  the headset (a worker's job, while a controller is lost); tracking is a few hundred projections. A regular ring would
+  be ambiguous (the same picture turned about its axis); the real constellations are irregular.
+
+The chain (2026-12-18, first worn test the same evening):
+- q1wmrd (`q1wmr_ledsync.h`) publishes each controller's LEDs in the shared memory (version 3: body frame, OpenXR
+  axes). While driver_quest1 sets the controller's `led_pulse`, it follows the CONTROLLER frame sets' capture times
+  in camtap's ring and, for each, sends the controller a LED control packet (report 0x03, Monado thaytan's format) for
+  the next exposure at least 10 ms ahead, in the controller's clock: the smallest delay between a report's sample time
+  and its arrival over the last second is taken for the Bluetooth link's. Plus Monado's keepalive (report 0x05) every
+  125 ms.
+- The phase (`kLedPhaseNs`), measured with `tools/headset-dev/wmr_ledsweep.cpp` (it sends the packets itself and counts
+  the bright pixels per 0.5 ms step over 33 ms; reference controller, pulse 399): the LEDs showed when the time sent
+  was the exposure's minus 14.7 to 12.7 ms (~1,800 bright pixels against 300-500 elsewhere: the room's lamps), and a
+  fainter second flash 11 ms later (Windows' cameras take two CONTROLLER frames 11 ms apart). Monado's value, a third
+  of a 90 Hz frame early (-3.7 ms), showed nothing. -13.6 ms is used. At a fixed phase the LEDs' brightness still
+  wandered slowly (200 to 2,600 bright pixels over minutes): the clock estimate drifts.
+- driver_quest1 (`wmr.cpp`, thread "quest1 wmropt"): while a WMR controller is connected it asks camtap for the
+  CONTROLLER frames, finds the blobs (threshold 64, 8 dark pixels at a time), puts their rays in the world with the
+  head pose at the capture (`LocateRawAt`, as the passthrough), takes each controller's IMU orientation nearest the
+  capture, and runs `wmr_track.h`: tracked hands first, one search per frame set for a lost one, alternating hands. The
+  controller's pose then uses the optical position (carried forward by its velocity, 100 ms at most) and heading
+  (taken at once when found, then followed at 10 % per update). Every 30 s a log line: frame sets, blobs, fixes,
+  acquisitions, time, and for the tracked frame sets that lost a controller the LEDs explained and expected.
+- Tracking accepts less than an acquisition (4 LEDs, 35 % of those expected, 2 px RMS), the pose staying within the
+  IMU's tilt and the last heading (150 px per radian): the hand hides LEDs. The best few shifts are each refined.
+- Lost (no fix for 0.5 s): the controller stays where it was seen last and follows only what the arm model changes
+  since (the wrist, the head); found again, the difference fades in 0.1 s. It used to jump to the arm model, which
+  looked like the controller vanishing (user, 2026-12-18).
+- The LEDs' pulse (1..399) is full while a controller is not found (user, 2026-12-18: as Windows, full brightness when
+  the headset does not see them), then lowered while its blobs saturate (mean peak over 235) and raised while they are
+  dim (under 150).
+- Synthetic sequence (`test_wmr_optical.cpp`): two controllers, the left one's LEDs mirrored, moving for 2 s, each
+  IMU with its own heading: found in 60 and 59 frame sets of 60, worst 2 mm and 1.8 degrees of heading.
+- First worn test (2026-12-18, user): the position is right while found, but it is lost very easily, and it was
+  sometimes taken for one of the Touch controllers (their LEDs flash in the same CONTROLLER frames). Not usable yet.
+- Measured on the headset: 6-9 LED blobs per camera in all four; 37 blobs a frame set, 13.7 ms per frame set (the
+  searches).
+
+Towards a WMR headset's tracking (2026-12-18, after the first worn test; checked on synthetic data, not yet on the
+headset):
+- The position filter (`wmr_fusion.h`, `test_wmr_fusion.cpp`): q1wmrd now publishes every IMU sample (shared memory
+  version 4: a ring of 32) with its own time, the controller's clock mapped with the link's smallest delay rather than
+  the report's arrival (a few ms later, and jittery), and its acceleration without gravity (the 1 g followed at rest).
+  The driver runs a Kalman filter per axis (position, velocity, accelerometer bias) on them; each optical fix is taken
+  at its capture, 20-40 ms in the past: the filter goes back to the sample before it and runs the later ones again.
+  Synthetic swings up to 18 m/s^2, 2 mm of optical noise, 2 degrees of tilt error, the IMU 4 ms late: 4.5 mm RMS off
+  (the last fix carried by its velocity, the earlier way: 43.6 mm); 200 ms without a fix in a swing: 17 mm off at the
+  end (185 mm without the IMU). The controller is shown from the filter for 300 ms after the last fix, then held. A fix
+  more than 6 standard deviations from the filter is refused, unless three in a row agree.
+- Tracking from the filter's prediction at the capture, the search radius from its spread (8 to 40 px): synthetic fast
+  swings (up to ~13 m/s^2) were found in 90 of 90 frame sets, 66 from the last fix's velocity.
+- A search after a loss uses the last fix's heading (the IMU's drifts slowly): only headings within 11 degrees of it,
+  plus 1 degree per second since, up to 34 degrees, for 20 s; 2.3 ms instead of 10 on the PC. A search's pose more
+  than 3 standard deviations plus 5 cm from where the filter still puts the controller is refused.
+- Every pose must agree with the IMU's tilt within 7 degrees (and, tracking, with the heading within 9 degrees): the
+  LEDs are on a ring, and the ring turned about its axis by a few LEDs fits nearly as well (synthetic: 94 degrees off,
+  19 of 22 LEDs at 0.97 px). A search also needs 70 % of the LEDs facing a camera (was 60 %).
+- The Touch controllers: their LEDs flash on the same CONTROLLER exposures, and a search took them for the WMR
+  controller (synthetic, same constellation and tilt: 20 times of 20; the user saw it). The driver's Touch update
+  gives wmr.cpp each Touch grip Meta's tracking sees; blobs whose ray passes within 15 cm of it are kept out of the
+  searches, and out of the tracking unless a tracked WMR controller is near it: 0 of 20.
+- The LEDs' phase from the images (`LedPhase`, as Windows' `OpticalSyncProcessor`): q1wmrd sends the flash alternately
+  0.3 ms later and earlier (its `led_sent` ring says which, for each exposure); over 16 pairs of frame sets, the
+  brighter side moves the phase by up to half the dither. A controller not found for 1 s is searched for with the
+  phase 1 to 5 ms either side of the last good one, every other frame set. Synthetic (a ±1 ms window, the phase
+  drifting 2 ms in a minute, then jumping 3 ms out of view): found in 100 % of the frame sets, again 0.1 s after the
+  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length").
+- Tools: `tools/headset-dev/wmr-record.patch` (test only) records what the tracking sees (blobs, IMU samples, head
+  poses, LED timing; no image) while `/tmp/quest1-wmr-record` exists; `wmr_replay.cpp` runs the tracking again on it
+  on the PC.
+
+## Left to do
+
+- Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
+- Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
+- Optical tracking to the quality of a WMR headset: check the above on the headset (a recording of real motion, then
+  worn), the IMU's time against the cameras' (the link's smallest delay is taken for zero), the CPU time per frame
+  set.

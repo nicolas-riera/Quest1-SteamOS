@@ -268,6 +268,20 @@ def test_users_and_vrpath():
 
 # --- container boot ------------------------------------------------------------------------------------------------
 
+def test_contents_on_an_empty_root(tmp_path):
+    """check_contents reports, never raises (the first GitHub run, 2026-12-18: a TypeError on the steamos row ended
+    the step before its summary)."""
+    root = tmp_path / "root"
+    (root / "etc").mkdir(parents=True)
+    (root / "etc" / "passwd").write_text("root:x:0:0::/root:/bin/sh\nsteamos:x:1001:1001::/home/steamos:/bin/bash\n")
+    (root / "etc" / "group").write_text("wheel:x:10:steamos\n")
+    r = it.Report("t")
+    it.check_contents(r, str(root))
+    rows = {c: (st, d) for st, c, d in r.rows}
+    assert rows["user steamos"] == ("fail", "uid/gid 1001/1001")
+    assert rows["/usr/lib/quest1/version"][0] == "fail"
+
+
 def test_unit_list_and_verdict():
     text = ("serial-getty@ttyGS0.service loaded failed failed Serial Getty on ttyGS0\n"
             "\u25cf holo-android-blobs.service loaded failed failed Meta's Android blobs\n"

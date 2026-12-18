@@ -1,0 +1,151 @@
+# TEST ONLY: driver_quest1 records what the WMR optical tracking sees while /tmp/quest1-wmr-record exists (made as
+# steamos), to /tmp/quest1-wmr-rec.txt (40 MB at most): the cameras' calibration, the LEDs, per frame set the head pose
+# and the blobs (no image), the IMU samples, the LED timing, the Touch controllers seen, and the tracker's result.
+# tools/headset-dev/wmr_replay.cpp runs the tracking again on it. Apply to a build tree (patch -p1), never commit it applied.
+--- a/src/steamvr-quest1/wmr.cpp
++++ b/src/steamvr-quest1/wmr.cpp
+@@ -301,6 +301,43 @@
+ std::mutex g_headAtLock;
+ std::function<bool(int64_t, HmdMatrix34_t &)> g_headAt; //!< the head pose in the raw space at a CLOCK_MONOTONIC time
+ 
++// TEST ONLY (tools/headset-dev/wmr-record.patch): while /tmp/quest1-wmr-record exists, what the optical tracking sees
++// goes to /tmp/quest1-wmr-rec.txt (blobs, IMU samples, head poses, LED timing; no image), for wmr_replay.cpp
++std::mutex g_recLock;
++FILE *g_rec = nullptr;
++long g_recBytes = 0;
++bool RecOn()
++{
++	static double checked = 0;
++	static bool on = false;
++	timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	const double t = ts.tv_sec + ts.tv_nsec * 1e-9;
++	if (t - checked > 1) {
++		checked = t;
++		on = access("/tmp/quest1-wmr-record", F_OK) == 0;
++		std::lock_guard<std::mutex> l(g_recLock);
++		if (on && !g_rec) {
++			g_rec = fopen("/tmp/quest1-wmr-rec.txt", "a");
++			g_recBytes = 0;
++		} else if (!on && g_rec) {
++			fclose(g_rec);
++			g_rec = nullptr;
++		}
++	}
++	return on;
++}
++void Rec(const char *fmt, ...)
++{
++	std::lock_guard<std::mutex> l(g_recLock);
++	if (!g_rec || g_recBytes > 40000000)
++		return;
++	va_list ap;
++	va_start(ap, fmt);
++	g_recBytes += vfprintf(g_rec, fmt, ap);
++	va_end(ap);
++}
++
+ //! What the update thread shares with the optical thread per controller: its LEDs and the position filter
+ //! (wmr_fusion.h), fed with every IMU sample by the update thread, corrected at each fix by the optical thread.
+ struct HandState
+@@ -312,7 +349,7 @@
+ 	uint32_t imuCount = 0; //!< q1wmrd's count of the last sample taken
+ 	bool imuStarted = false;
+ 	//! the samples q1wmrd wrote since the last call (its ring holds the last ~280 ms), the LEDs when they change
+-	void Push(const q1wmr_controller &c, double heading)
++	void Push(const q1wmr_controller &c, double heading, int hand)
+ 	{
+ 		std::lock_guard<std::mutex> l(m);
+ 		connected = true;
+@@ -322,6 +359,10 @@
+ 			k = count - Q1WMR_IMU_RING;
+ 		for (; k != count; k++) {
+ 			const q1wmr_imu_sample &smp = c.imu[k % Q1WMR_IMU_RING];
++			if (g_rec)
++				Rec("I %d %lld %.6f %.6f %.6f %.6f %.4f %.4f %.4f %.4f %.4f %.4f\n", hand, (long long)smp.time_ns,
++				    smp.q[0], smp.q[1], smp.q[2], smp.q[3], smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2], smp.gyro[0],
++				    smp.gyro[1], smp.gyro[2]);
+ 			filt.Imu(smp.time_ns, q1opt::Quat{smp.q[0], smp.q[1], smp.q[2], smp.q[3]},
+ 			         q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]), heading);
+ 		}
+@@ -366,6 +407,7 @@
+ 	int64_t at[2] = {};
+ } g_touch;
+ 
++
+ //! The IMU carries the position this long after the last fix (test_wmr_fusion.cpp: 17 mm off after 200 ms of a fast
+ //! swing); then the controller is held where it was (Update).
+ const int64_t kDeadReckonNs = 300000000;
+@@ -593,6 +635,49 @@
+ 				if (g_touch.at[h] && llabs(g_touch.at[h] - cap) < 150000000)
+ 					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
+ 		}
++		if (RecOn()) {
++			static bool calRec = false;
++			if (!calRec) {
++				calRec = true;
++				for (int c = 0; c < 4; c++)
++					if (camOk[c]) {
++						const q1opt::Camera &m = cams[c];
++						Rec("C %d %.6f %.6f %.6f %d %d %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f %.8f "
++						    "%.8f %.8f %.8f %.8f %.8f\n",
++						    c, m.f, m.cx, m.cy, m.w, m.h, m.k[0], m.k[1], m.k[2], m.k[3], m.k[4], m.k[5], m.p[0], m.p[1],
++						    m.R.m[0][0], m.R.m[0][1], m.R.m[0][2], m.R.m[1][0], m.R.m[1][1], m.R.m[1][2], m.R.m[2][0],
++						    m.R.m[2][1], m.R.m[2][2], m.t.x, m.t.y, m.t.z);
++					}
++			}
++			static size_t ledsRec[2] = {};
++			for (int h = 0; h < 2; h++)
++				if (in[h].connected && in[h].leds.size() != ledsRec[h]) {
++					ledsRec[h] = in[h].leds.size();
++					for (size_t i = 0; i < in[h].leds.size(); i++) {
++						const q1opt::Led &l = in[h].leds[i];
++						Rec("D %d %zu %.6f %.6f %.6f %.6f %.6f %.6f\n", h, i, l.pos.x, l.pos.y, l.pos.z, l.normal.x, l.normal.y,
++						    l.normal.z);
++					}
++				}
++			Rec("F %lld %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n", (long long)cap, hr.m[0][0], hr.m[0][1],
++			    hr.m[0][2], hr.m[1][0], hr.m[1][1], hr.m[1][2], hr.m[2][0], hr.m[2][1], hr.m[2][2], ht.x, ht.y, ht.z);
++			for (uint32_t c = 0; c < slot->ncams && c < Q1CAM_MAX_CAMS; c++) {
++				const q1cam_ring_cam &rc = slot->cam[c];
++				if (!rc.present || rc.cam_id > 3 || !camOk[rc.cam_id])
++					continue;
++				for (const q1opt::View &v : views)
++					if (v.cam == &cams[rc.cam_id])
++						for (const q1opt::Blob &b : v.blobs)
++							Rec("B %u %.3f %.3f %d %d %.0f\n", rc.cam_id, b.x, b.y, b.area, b.peak, b.sum);
++			}
++			for (int h = 0; h < 2; h++) {
++				int adj = 0, dither = 0;
++				if (in[h].connected && LedsSentFor(h, cap, adj, dither))
++					Rec("L %d %d %d %d\n", h, adj, dither, pulse[h]);
++			}
++			for (const q1opt::Avoid &a : avoid)
++				Rec("T %.4f %.4f %.4f\n", a.p.x, a.p.y, a.p.z);
++		}
+ 		tracker.Step(views, in, cap, avoid);
+ 		for (const q1opt::View &v : views)
+ 			for (int o : v.owner)
+@@ -627,6 +712,13 @@
+ 				g_fix[h] = f;
+ 			}
+ 		}
++		if (g_rec)
++			for (int h = 0; h < 2; h++) {
++				const q1opt::HandFix &f = tracker.Fix(h);
++				if (in[h].connected)
++					Rec("R %d %d %.4f %.4f %.4f %.4f %d %.2f %d\n", h, f.valid && f.captureNs == cap, f.pose.p.x, f.pose.p.y,
++					    f.pose.p.z, f.heading, f.inliers, f.rmsPx, f.searched);
++			}
+ 		stFrames++, stBlobs += nb, stMs += (NowNs() - t0) * 1e-6;
+ 		if (Now() - stAt > 30) {
+ 			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch), found left %d (%d by a search), "
+@@ -865,7 +957,7 @@
+ 				g_connected &= ~(1 << h);
+ 			if (live) {
+ 				any = true;
+-				g_hand[h].Push(s, d->yaw);
++				g_hand[h].Push(s, d->yaw, h);
+ 				Update(d, s, now);
+ 			} else if (d->aligned) {
+ 				g_hand[h].Disconnect();
