@@ -186,6 +186,7 @@ struct State
 	//! putting them down after the switch brought them back)
 	bool manualHands = false;
 	double handsCooldownUntil = 0;
+	bool wmrBefore = false; //!< a WMR controller was connected at the last UpdateMode (wmr_mode.h)
 	//! with no controller listed by libossdk the hands mode is taken whatever the auto switch says (user,
 	//! 2026-12-08: dead batteries must not leave the headset without a pointer); once per loss: re-armed when a
 	//! controller is listed again, so a "controllers" asked from the quick menu is kept

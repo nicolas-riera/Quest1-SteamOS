@@ -23,6 +23,16 @@ written from Monado's code and are untested.
     connects and when the Windows button is held 1.2 s.
   - Position: the Touch controllers' arm model until optical tracking.
   - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
+  - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
+    automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
+    controller that connects brings the controllers back. User, 2026-12-18: with the Touch controllers off, the hands
+    mode came on and a tracked hand was drawn on the WMR controller; then, with the manual switch (the setting on the
+    headset), the hands came on while the WMR controller was away a moment and stayed after it was back.
+    The switch to the hands when no controller is left (once per loss) is re-armed by a connected WMR controller too:
+    with the Touch controllers off, turning the WMR controller off did not bring the hands once that switch had been
+    used (user, 2026-12-18). Checked in the log: the WMR controller away during a q1wmrd restart, hands at 18:58:01,
+    back to the controllers 5 s later when it reconnected ("a WMR controller connected"); then twice in a row (19:29
+    and 19:30, both WMR controllers away during bluetoothd restarts): hands, controllers, hands again, controllers.
   - The shared memory is mapped again when q1wmrd restarts (`q1wmr_shm_map.h`): q1wmrd makes a new file at each start
     (renamed over the old one), and the driver, which kept the old mapping, lost the controllers until SteamVR restarted
     (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
@@ -102,6 +112,3 @@ looks and moves is the user's check.
   Windows also re-phases the LEDs from the images (`OpticalSyncProcessor`, "RoughSync" then "EstimatedSync").
 - LED brightness from what the cameras see, full when the controller is not seen (user, 2026-12-18; Windows does it:
   `ControllerLedBrightness`, `LedBrightnessClipDistance` in `MotionControllerSystem.dll`).
-- Next to the Touch controllers' hands mode: while a WMR controller is connected, the automatic switch to the tracked
-  hands does not happen, and a WMR controller that connects brings the controllers back (with the Touch controllers
-  off, the hands mode came on and a tracked hand was drawn on the WMR controller, user 2026-12-18).
