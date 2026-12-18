@@ -84,3 +84,65 @@ def test_reads_like_the_layer(m, text, state):
 def test_installed_by_the_image():
     install = (Path(ROOT) / "device" / "install-image.sh").read_text(encoding="utf-8")
     assert "sh holo-logs.sh install" in install
+
+
+def test_follows_the_settings_page(m, tmp_path):
+    m.FROM_PAGE = str(tmp_path / "quest1-logs")
+    m.main(["quest1-log", "on"])
+    assert m.main(["quest1-log", "follow"]) == 0 and m.read_state() == "on"  # no file yet: nothing
+    Path(m.FROM_PAGE).write_text("off\n")
+    m.main(["quest1-log", "follow"])
+    assert m.read_state() == "off" and len(dropins(m)) == len(m.UNITS)
+    Path(m.FROM_PAGE).write_text("maybe; reboot\n")  # written by user steamos: only on or off is taken
+    m.main(["quest1-log", "follow"])
+    assert m.read_state() == "off"
+    Path(m.FROM_PAGE).write_text("on")
+    m.main(["quest1-log", "follow"])
+    assert m.read_state() == "on" and dropins(m) == []
+
+
+def test_the_install_chooses(tmp_path):
+    import importlib
+    import sys
+    sys.path.insert(0, str(Path(ROOT) / "installer"))
+    try:
+        build_image = importlib.import_module("build_image")
+    finally:
+        sys.path.pop(0)
+    root = tmp_path / "root"
+    build_image.write_log_conf(str(root), "off")
+    spec = importlib.util.spec_from_file_location("q1_log_b", SOURCE)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.CONF = str(root / "etc" / "quest1" / "log.conf")
+    assert mod.read_state() == "off"  # holo-logs.sh's apply then keeps it
+    build_image.write_log_conf(str(root), "on")
+    assert mod.read_state() == "on"
+    agent = (Path(ROOT) / "installer" / "agent.py").read_text(encoding="utf-8")
+    assert '"--logs", "on" if logs == "on" else "off"' in agent  # anything but "on" from the app: off
+    app = (Path(ROOT) / "app" / "install.go").read_text(encoding="utf-8")
+    assert 'const installLogs = "off"' in app
+
+
+def _walk(node):
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from _walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v)
+
+
+def test_page_and_driver_agree():
+    import json
+    res = Path(ROOT) / "src" / "steamvr-quest1" / "quest1" / "resources" / "settings"
+    schema = json.loads((res / "quest1_settingsschema.json").read_text(encoding="utf-8"))
+    assert "/settings/driver_quest1/logs" in [n.get("name") for n in _walk(schema)]
+    defaults = json.loads((res / "default.vrsettings").read_text(encoding="utf-8"))
+    assert defaults["driver_quest1"]["logs"] is False
+    driver = (Path(ROOT) / "src" / "steamvr-quest1" / "driver_quest1.cpp").read_text(encoding="utf-8")
+    assert '"/tmp/quest1-logs"' in driver
+    assert 'FROM_PAGE = "/tmp/quest1-logs"' in SOURCE.read_text(encoding="utf-8")
+    units = (Path(ROOT) / "device" / "holo-logs.sh").read_text(encoding="utf-8")
+    assert "PathChanged=/tmp/quest1-logs" in units and "systemctl enable q1-log.path" in units

@@ -18,7 +18,8 @@ The headset only computes; the app flashes the result at the end.
                                the app connects there and answers "OK\n", then it carries the bytes
     HEAD /stage/<path>         X-Size / X-Sha256 of a file already in the stage (development: upload instead)
     PUT  /stage/<path>         upload a file of prepare.py's stage/ (header X-Sha256 required, checked)
-    POST /build                body {"only": "steps" (optional)}: run build_image.py on the stage
+    POST /build                body {"only": "steps" (optional), "logs": "on"|"off" (optional, default off)}: run
+                               build_image.py on the stage
     GET  /events?from=N        {"next": M, "lines": [...], "state"}: the running job's output from line N (the
                                @step/@progress lines of prepare.py and build_image.py drive the progress bars)
     GET  /image                the sparse userdata image (for `fastboot flash userdata`), made on the fly from
@@ -236,13 +237,14 @@ def start_job(name, cmd, env=None):
     return True
 
 
-def build_cmd(only):
+def build_cmd(only, logs=None):
     w = os.path.join(A.scratch, "work")
     # every step but "sparse": GET /image makes the sparse image on the fly; inputs deleted once used
     steps = only or ",".join(s for s in build_image.STEPS if s != "sparse")
     cmd = [sys.executable, os.path.join(HERE, "build_image.py"), "--stage", os.path.join(w, "stage"),
            "--scratch", os.path.join(A.scratch, "build"), "--out", os.path.join(A.scratch, "userdata.simg"),
-           "--size", str(size_of(A.userdata)), "--consume", "--only", steps]
+           "--size", str(size_of(A.userdata)), "--consume", "--only", steps,
+           "--logs", "on" if logs == "on" else "off"]
     os.makedirs(os.path.join(A.scratch, "build"), exist_ok=True)
     return cmd
 
@@ -449,7 +451,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "no scratch space"})
             b = self.body()
             if u.path == "/build":
-                ok = start_job("build", build_cmd(b.get("only")))
+                ok = start_job("build", build_cmd(b.get("only"), b.get("logs")))
             else:
                 px = "http://%s:%d" % PROXY if b.get("tunnel", True) else None
                 env = {"http_proxy": px, "https_proxy": px, "HTTP_PROXY": px, "HTTPS_PROXY": px} if px else {}

@@ -10,6 +10,7 @@
 		"muteSoundUnworn": false,
 		"passthroughDepth": true,
 		"mainsFrequency": 0,
-		"wakeOnPutOn": true
+		"wakeOnPutOn": true,
+		"logs": false
 	}
 }

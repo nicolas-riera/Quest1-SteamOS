@@ -76,7 +76,10 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
    sysfs files, in `python3 -m pytest`)
    ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
    creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
-   image file and fills it:
+   image file and fills it. `--logs on|off` (the agent's `/build` body `"logs"`, `remote_build.py --logs`) sets our
+   logs in the installed system: off by default and in the app's normal install (`app/install.go` `installLogs`), on
+   for a closed-testing install, whose testers send their logs (issue #116; the user changes it later with
+   `quest1-log` or SteamVR's "Oculus Quest" page):
 
    | Step | What |
    | --- | --- |

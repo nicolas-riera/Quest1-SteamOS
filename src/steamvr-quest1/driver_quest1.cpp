@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "../vklayer-steamvr/quest1_display_proto.h"
+#include "../vklayer-steamvr/quest1_logcap.h"
 #include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 #include "../monado/src/xrt/compositor/main/quest1_lens_decenter.h"
 #include "battery.h"
@@ -593,6 +594,7 @@ private:
 				}
 			}
 		}
+		PollLogsSetting();
 		err = VRSettingsError_None;
 		if (!VRSettings()->GetBool("driver_quest1", "clearSpatialAnchors", &err) || err != VRSettingsError_None)
 			return;
@@ -601,6 +603,31 @@ private:
 			fclose(f);
 		Log("quest1: settings: clearing the spatial anchor map\n");
 		VRSettings()->SetBool("driver_quest1", "clearSpatialAnchors", false, &err);
+	}
+
+	//! driver_quest1/logs, our logs on or off (issue #116). The system's setting, /etc/quest1/log.conf (set by the
+	//! install, changed by `quest1-log`), is what the page shows: read at each poll, shown again when it changed. A
+	//! change made on the page goes to /tmp/quest1-logs, which q1-log.path hands to `quest1-log follow` (root).
+	void PollLogsSetting()
+	{
+		EVRSettingsError err = VRSettingsError_None;
+		const int system = q1_log_enabled(Q1_LOG_CONF);
+		if (system != systemLogs) {
+			systemLogs = shownLogs = system;
+			VRSettings()->SetBool("driver_quest1", "logs", system, &err);
+			return;
+		}
+		const bool on = VRSettings()->GetBool("driver_quest1", "logs", &err);
+		if (err != VRSettingsError_None || (int)on == shownLogs)
+			return;
+		if (FILE *f = fopen("/tmp/quest1-logs.tmp", "w")) {
+			fputs(on ? "on\n" : "off\n", f);
+			fclose(f);
+			chmod("/tmp/quest1-logs.tmp", 0644);
+			rename("/tmp/quest1-logs.tmp", "/tmp/quest1-logs");
+			shownLogs = on;
+			Log("quest1: settings: logs %s\n", on ? "on" : "off");
+		}
 	}
 
 	//! A float setting for another process: written to `path` (atomically) when it changes.
@@ -687,6 +714,7 @@ private:
 	float writtenBrightness = -1.0f;
 	int writtenHands = -1;
 	int writtenMains = -1;
+	int systemLogs = -1, shownLogs = -1; // /etc/quest1/log.conf's state as last read; the page's as last seen
 };
 
 static Quest1Provider g_provider;

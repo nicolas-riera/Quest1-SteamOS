@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """quest1-log: one switch for our logs (issue #116, docs/rootfs-build.md "Logs").
 
-on (the default): our services write to the journal (volatile: in RAM, 64 MB at most, device/native-setup.sh), the
+on (with no setting; the normal install sets off): our services write to the journal (volatile: in RAM, 64 MB at most, device/native-setup.sh), the
 Vulkan layer to /tmp/quest1-compat-<program>.log (1 MB, then one older copy: src/vklayer-steamvr/quest1_logcap.h).
 
 off: those services' output no longer reaches the journal (a LogLevelMax=notice drop-in each: lines below notice go,
@@ -12,15 +12,21 @@ Not switched, because something reads it to work: android-ovrstub's output (holo
 "client registered"), the map events fakelogd copies to /var/log/quest1-map.log for q1anchord (written to the file,
 not through the journal; 4 MB and one older copy), the sleep log (/userdata/quest1-sleep.log, ~64 kB at most).
 
+Who sets it: the install (installer/build_image.py --logs: off for the normal install, on for closed testing), this
+command, and SteamVR's "Oculus Quest" page ("Logs"): the driver shows the setting there and writes a change to
+/tmp/quest1-logs, which q1-log.path (device/holo-logs.sh) hands to `quest1-log follow`.
+
 Usage: quest1-log on|off    set it
        quest1-log status    print it, and the services it switches
        quest1-log apply     write the drop-ins the setting asks for (the install runs it; no setting yet: on)
+       quest1-log follow    take the page's choice from /tmp/quest1-logs (q1-log.service)
 """
 import os
 import subprocess
 import sys
 
 CONF = "/etc/quest1/log.conf"
+FROM_PAGE = "/tmp/quest1-logs"  # written by the SteamVR driver (user steamos): "on" or "off"
 UNITS_DIR = "/etc/systemd/system"
 DROPIN = "zz-quest1-log.conf"
 DROPIN_TEXT = "# quest1-log off (device/q1-log.py, issue #116)\n[Service]\nLogLevelMax=notice\n"
@@ -116,6 +122,15 @@ def main(argv):
         else:
             print("quest1-log: on. The services log again from their next start (the next boot).")
         return 0
+    if cmd == "follow":
+        try:
+            with open(FROM_PAGE) as f:
+                want = f.read().strip()
+        except OSError:
+            return 0
+        if want not in ("on", "off") or want == read_state():
+            return 0
+        return main([argv[0], want])
     if cmd == "apply":
         if not os.path.exists(CONF):
             write_state("on")

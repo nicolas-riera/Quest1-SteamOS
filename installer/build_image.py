@@ -502,6 +502,7 @@ class Build:
         shutil.rmtree(tmp, ignore_errors=True)
         for sub in ("device", "tools"):
             copytree(os.path.join(self.repo, sub), os.path.join(tmp, sub), Progress("native", 1))
+        write_log_conf(self.mnt, self.a.logs)  # before holo-logs.sh, which keeps a setting already there
         self.chroot("/bin/sh", "-e", "/root/q1src/device/install-image.sh")
         shutil.rmtree(tmp)
         prog.add(prog.total // 2)
@@ -713,6 +714,15 @@ def write_sparse(raw, out, prog):
     log("sparse image: %s, %.2f GB of data in %d chunks" % (out, data / GB, len(chunks)))
 
 
+def write_log_conf(root, state):
+    """Our logs as the install chose them (issue #116, device/q1-log.py): off for the normal install, on for a
+    closed-testing one, whose testers send their logs. quest1-log, or SteamVR's "Oculus Quest" page, changes it later."""
+    conf = os.path.join(root, "etc", "quest1", "log.conf")
+    os.makedirs(os.path.dirname(conf), exist_ok=True)
+    with open(conf, "w") as f:
+        f.write("# quest1-log on|off: our logs (device/q1-log.py, issue #116); set by the install\nlog=%s\n" % state)
+
+
 STEPS = ["format", "holo", "setup", "pkgs", "frame", "steam", "meta", "hands", "native", "ours", "finish", "sparse"]
 
 
@@ -724,6 +734,8 @@ def main():
     ap.add_argument("--size", type=int, default=USERDATA_BYTES)
     ap.add_argument("--only", help="comma-separated steps: " + ",".join(STEPS))
     ap.add_argument("--consume", action="store_true", help="delete each staged input once its step used it")
+    ap.add_argument("--logs", choices=("on", "off"), default="off",
+                    help="our logs in the installed system (default off; on for closed testing)")
     a = ap.parse_args()
     if os.geteuid() != 0:
         sys.exit("run as root")

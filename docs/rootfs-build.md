@@ -93,6 +93,19 @@ files no longer grew (vrcompositor's, the webhelper's); on again after the same 
 next two minutes, and vrcompositor's 6.8 MB file moved to `.1` at its first line, a new one started.
 `tests/test_log_switch.py` and `src/vklayer-steamvr/test_logcap.c` test both sides.
 
+Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus Quest" page.
+- The install: `installer/build_image.py --logs on|off` writes `/etc/quest1/log.conf` into the image before the
+  install scripts run (`holo-logs.sh` keeps a setting already there). Off by default and in the app's normal install
+  (`installLogs` in `app/install.go`); on for a closed-testing install (issue #75), whose testers send their logs.
+  Without any setting (a headset set up by hand, like the development one) it is on.
+- The page: a "Logs" toggle. The driver shows the system's setting there, read again at each settings poll (twice a
+  second), so `quest1-log` on the command line shows on the page too; a change on the page goes to `/tmp/quest1-logs`
+  (user steamos), which `q1-log.path` hands to `quest1-log follow` (root: only "on" or "off" is taken).
+  Checked on the headset, with the driver built there: the page showed on, as the setting; `quest1-log off`: the page
+  off within the poll (SteamVR then drops the key from `steamvr.vrsettings`, off being the default); "on" written to
+  `/tmp/quest1-logs` as steamos: the setting on, its 15 drop-ins removed, the page on again. A click on the page
+  itself is still to be checked worn.
+
 ## Proposed build
 
 1. **Base image in CI.** GitHub's `ubuntu-24.04-arm` runners are arm64, so the Holo rootfs
