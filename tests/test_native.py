@@ -42,12 +42,20 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
 ]
 
+# Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
+POSIX_ONLY = {
+    # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
+    "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
+}
+
 
 @pytest.mark.parametrize("source,lang,flags", NATIVE, ids=["%s %s" % (n[0], " ".join(n[2])) for n in NATIVE])
 def test_native(source, lang, flags, tmp_path):
     path = os.path.join(ROOT, *source.split("/"))
     if not os.path.exists(path):
         pytest.skip("%s is not in this checkout" % source)
+    if os.name == "nt" and source in POSIX_ONLY:
+        pytest.skip("needs POSIX: " + POSIX_ONLY[source])
     cc = find_compiler(lang)
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())
