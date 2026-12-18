@@ -18,6 +18,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifndef M_PI // not in strict C++17 (MinGW's -std=c++17 leaves it out: the Windows unit tests)
+#define M_PI 3.14159265358979323846
+#endif
+
 #include <algorithm>
 #include <vector>
 

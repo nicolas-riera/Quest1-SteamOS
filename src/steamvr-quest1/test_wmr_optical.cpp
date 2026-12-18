@@ -7,6 +7,8 @@
 #include <string.h>
 #include <time.h>
 
+#include <chrono>
+
 #include "wmr_optical.h"
 #include "wmr_track.h"
 
@@ -190,11 +192,9 @@ static void TestAcquireAndTrack()
 		tried++;
 		// the IMU: right tilt (within half a degree), heading off by anything
 		M3 imu = RotY(Rand(-M_PI, M_PI)) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * truth.R;
-		timespec t0, t1;
-		clock_gettime(CLOCK_MONOTONIC, &t0);
+		const auto t0 = std::chrono::steady_clock::now(); // not clock_gettime: MinGW (the Windows unit tests) lacks it
 		Result r = Acquire(imu, leds, views, prm);
-		clock_gettime(CLOCK_MONOTONIC, &t1);
-		slowest = std::max(slowest, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+		slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 		if (!r.ok)
 			continue;
 		double dp = (r.pose.p - truth.p).Norm(), da = AngleBetween(r.pose.R, truth.R) * 180 / M_PI;
@@ -372,15 +372,14 @@ static void TestHeadingHint()
 		tried++;
 		const double imuHeading = Rand(-M_PI, M_PI);
 		M3 imu = RotY(-imuHeading) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * truth.R;
-		timespec t0, t1, t2;
-		clock_gettime(CLOCK_MONOTONIC, &t0);
+		const auto t0 = std::chrono::steady_clock::now();
 		Acquire(imu, leds, views, prm);
-		clock_gettime(CLOCK_MONOTONIC, &t1);
+		const auto t1 = std::chrono::steady_clock::now();
 		const double hint = imuHeading + 0.1; // ~6 degrees of drift since the last fix
 		Result r = Acquire(imu, leds, views, prm, &hint, 0.2);
-		clock_gettime(CLOCK_MONOTONIC, &t2);
-		tFree += (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
-		tHint += (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) / 1e6;
+		const auto t2 = std::chrono::steady_clock::now();
+		tFree += std::chrono::duration<double, std::milli>(t1 - t0).count();
+		tHint += std::chrono::duration<double, std::milli>(t2 - t1).count();
 		if (r.ok && (r.pose.p - truth.p).Norm() < 0.01)
 			found++;
 		// a hint 30 degrees off seeds no right candidate. This ring turned 15-40 degrees about its axis still fits 70-90 %
