@@ -210,10 +210,19 @@ install -d $V/bin/linuxarm64 $V/resources/input $V/resources/settings
 cd "$R/src/steamvr-quest1"
 g++ -std=c++17 -O3 -fno-math-errno -fno-trapping-math -fPIC -shared -fvisibility=hidden -Wall -Wno-missing-field-initializers -I$S/openvr/headers \
 	-o $V/bin/linuxarm64/driver_quest1.so driver_quest1.cpp chaperone_frame.cpp controllers.cpp hands.cpp battery.cpp camera.cpp \
-	stereo_depth.cpp stereo_dense.cpp -ldl -lpthread -static-libstdc++ -static-libgcc -Wl,--no-undefined
+	stereo_depth.cpp stereo_dense.cpp wmr.cpp -ldl -lpthread -static-libstdc++ -static-libgcc -Wl,--no-undefined
 cp quest1/driver.vrdrivermanifest $V/; cp quest1/resources/input/*.json $V/resources/input/
 cp quest1/resources/settings/*.vrsettings quest1/resources/settings/*.json $V/resources/settings/
 install -d $V/resources/icons; cp quest1/resources/icons/*.svg $V/resources/icons/
+# the WMR controllers' render models, from the immersive-web WebXR input profiles (MIT): pinned files, converted
+while read -r url sha; do
+	case "$url" in ''|'#'*) continue ;; esac
+	f=$S/wmr-models/$(basename "$(dirname "$url")")-$(basename "$url")
+	case "$url" in *profile.json) f=$S/wmr-models/$(basename "$(dirname "$url")").profile.json ;; esac
+	mkdir -p $S/wmr-models; [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$url"
+	echo "$sha  $f" | sha256sum -c --quiet
+done < wmr-models.txt
+install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels
 g++ -std=c++17 -O2 -o $D/usr/local/bin/vrdash vrdash.cpp $OVR
 cd "$R/src/camtap"
 g++ -std=c++17 -O2 -o $D/usr/local/bin/q1-camoverlay camoverlay.cpp $OVR

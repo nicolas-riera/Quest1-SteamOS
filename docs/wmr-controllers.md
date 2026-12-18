@@ -13,7 +13,17 @@ written from Monado's code and are untested.
   configuration, turns its reports on, fuses its IMU and writes `/dev/shm/quest1-wmr` (`q1wmr_shm.h`). One thread per
   controller. It also marks the paired controllers Trusted in BlueZ (below).
 - `src/q1wmr/q1wmr_proto.h`, `q1wmr_config.h`: the protocol, the calibration, the fusion; `test_q1wmr.cpp`.
-- driver_quest1: the controllers in SteamVR (next step).
+- `src/steamvr-quest1/wmr.cpp`: the controllers in SteamVR. Each one is added the first time q1wmrd shows it
+  connected (`QUEST1-WMR-Left` / `-Right`): `holographic_controller` for the reference and Odyssey models (SteamVR's
+  type for WMR controllers, which games have bindings for), `hpmotioncontroller` for the G2; input profiles
+  `quest1_wmr_profile.json` / `quest1_wmr_g2_profile.json`, render models `quest1_wmr_<kind>_<hand>`.
+  - Orientation: aim = yaw * imu * P_aim, grip (the model's origin) = aim * P_aim_grip, Monado's per-model offsets
+    (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
+    POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
+    connects and when the Windows button is held 1.2 s.
+  - Position: the Touch controllers' arm model until optical tracking.
+  - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
+- `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
 
@@ -52,14 +62,23 @@ At rest the remaining rotation rate read 0.02 to 0.04 rad/s.
 The immersive-web WebXR input profiles (`@webxr-input-profiles/assets`, MIT licence) have all three controllers, left
 and right (`microsoft-mixed-reality`, `samsung-odyssey`, `hp-mixed-reality`), as glTF with the moving parts' min/max
 nodes (trigger, grip, menu, home, stick, trackpad, A/B). The user compared them with SteamVR's WMR models: close, to
-be shown matt (SteamVR's own are; only the base colour texture is used). To do: convert them to SteamVR render models
-with the same animations as SteamVR's WMR models (rotate trigger and grip, translate the buttons, joystick and
-trackpad motions).
+be shown matt (SteamVR's own are; only the base colour texture is used) and animated the same way.
+
+`mkwmrmodel.py` converts them (tools/build-native.sh downloads the 9 files pinned in `wmr-models.txt`): one OBJ per
+part, the base colour texture, and SteamVR's "motion" for each moving part, from the profile's min/max nodes:
+trigger and grip "rotate" (pivot, axis, angle: 20 and 8 degrees on the reference controller, 14 and 14 on the G2),
+the Windows, menu and A/B/X/Y buttons "translate" (0.2 to 0.55 mm), the stick "joystick" and the pad "trackpad".
+SteamVR's joystick motion (read from its oculus_quest2 models) turns the stick about its frame's z for x and about its
+x for y, from +20 degrees at -1 to -20 at +1; the frame is found from the glTF's two turns (the shaft leans 35 degrees
+forward on the reference and G2 sticks, 26 on the Odyssey's). The pad tilts 7 degrees where it is pressed, as SteamVR's
+WMR trackpads. The G2's file names its parts differently (SELECT, GRASP, PRESSED.003...); its TRACKING_MESH is the
+ring and stays in the body. 2026-12-18: SteamVR loads the reference model and its 7 parts (vrserver log); how it
+looks and moves is the user's check.
 
 ## Left to do
 
-- driver_quest1: the devices (`holographic_controller` for the reference and Odyssey, the HP profile for the G2), input
-  profile, an arm model hung from the head until optical tracking, roles next to the Touch controllers.
+- Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
+- Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
 - Optical tracking: the LEDs flash when the host tells them (a "timesync" packet with the next exposure time and the
   pulse length, thaytan's Monado branch `dev-constellation-controller-tracking`); sync them to Meta's short-exposure
   CONTROLLER frames that camtap sees, find them in the images, fit the pose with the IMU's orientation as a guide.

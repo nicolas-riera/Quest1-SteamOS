@@ -1,0 +1,12 @@
+# The WMR controllers' 3D models: the immersive-web WebXR input profiles, @webxr-input-profiles/assets 1.0.20 (MIT
+# licence, Copyright 2019 Amazon; https://github.com/immersive-web/webxr-input-profiles). Downloaded and checked by
+# tools/build-native.sh, converted by mkwmrmodel.py. One "url sha256" per line.
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/microsoft-mixed-reality/left.glb 57a587a1d6dc3f91368f141ebf2f60d334875aaa04d899357bfcb4f55e08217c
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/microsoft-mixed-reality/right.glb e001df0d261dfe103d41d7d29e27bfd55f2d07ec4309add00a2f85c857a09b05
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/microsoft-mixed-reality/profile.json d9b2a37bbe0d92bb0bb7f787250fcd6e0a7bee81069753866fa6b35dd69dd28a
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/samsung-odyssey/left.glb 9041b7e20d1a020664f95b57983c6a11801de6f3c949aa8a9b5302ad7c853c4a
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/samsung-odyssey/right.glb 8024b8ca02ca4f5ade409706221e6f90028c6757eb7c548db2e5c3b988cca8f1
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/samsung-odyssey/profile.json 5a148b8ace40e8021957a02267b871d82267b1926b41dcdbfed0a1731ba4f1cf
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/hp-mixed-reality/left.glb 7c0c1f6576e51d977e1874b8a772657341d2a145f383f2f5407bd72bdff8112f
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/hp-mixed-reality/right.glb a3b2796735429497039f0313ed22e8c2f52f78000eff8a4e3e382cae0c68a7e0
+https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0.20/dist/profiles/hp-mixed-reality/profile.json 343f0ec5aa3577fc900349d367573a738d4af728501259060643319d4cbe4252
