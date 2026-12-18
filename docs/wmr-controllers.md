@@ -231,6 +231,16 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   found no candidate in 731 of them, and the tracking explained 4-7 of the ~40 LEDs it expected in two cameras (not
   understood yet). So brightness is not what loses it: the pulse now stays at 250 or more; the room view's changing
   LEDs were this sweep.
+- What made the LEDs flicker (the user saw it in the camera test, and found it was what lost the constellation): the
+  flash time. Held still at full pulse, a controller's blobs stepped between about 0, 17, 34 and 68 per frame set, a
+  level holding 0.5-1 s; when found at arm's length all four cameras saw it (29 of 34 LEDs), and a frame set later 0-5
+  blobs per camera. q1wmrd took the controller's clock from the smallest Bluetooth delay of the last second, and 60 s
+  of report arrivals and ticks (read from hidraw on the headset, both controllers) showed that minimum wandering 0 to
+  7 ms over the link's from second to second, while the two clocks drifted 0 to 6 us a second only: the flash moved
+  by milliseconds once a second against a 40 us exposure. `DeviceClock` now takes the smallest delay over 20 s, the
+  drift followed from a minute of 1 s minima, and starts again when the link becomes slower for good. On that capture:
+  2.2 ms RMS (up to 8.7-10.3 ms) before, 0.15-0.17 ms (up to 0.3-0.6 ms) now; `TestClockJitter` (two minutes, the
+  measured jitter, 40 us/s of drift, the link 5 ms slower after 80 s): 0.08 ms at worst, 6.75 ms with the old one.
 - At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
   12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
   period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.
