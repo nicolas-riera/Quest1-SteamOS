@@ -51,18 +51,32 @@ public:
 	//! false until a sample of the last second is known
 	bool ToDeviceUs(int64_t monoNs, int64_t nowNs, uint64_t &us) const
 	{
-		int64_t off = 0;
-		bool any = false;
-		for (int i = 0; i < kN && i < n; i++)
-			if (nowNs - at[i] < 1000000000 && (!any || delay[i] < off))
-				off = delay[i], any = true;
-		if (!any || monoNs < off)
+		int64_t off;
+		if (!Offset(nowNs, off) || monoNs < off)
 			return false;
 		us = (uint64_t)((monoNs - off) / 1000);
 		return true;
 	}
+	//! the last pushed sample's time in CLOCK_MONOTONIC: its ticks plus the link's smallest delay (the arrival is a few
+	//! ms later and jitters with the Bluetooth link's schedule)
+	bool LastSampleNs(int64_t nowNs, int64_t &monoNs) const
+	{
+		int64_t off;
+		if (!have || !Offset(nowNs, off))
+			return false;
+		monoNs = (int64_t)(ext * 100) + off;
+		return true;
+	}
 
 private:
+	bool Offset(int64_t nowNs, int64_t &off) const
+	{
+		bool any = false;
+		for (int i = 0; i < kN && i < n; i++)
+			if (nowNs - at[i] < 1000000000 && (!any || delay[i] < off))
+				off = delay[i], any = true;
+		return any;
+	}
 	static const int kN = 256; // > 1 s of reports (~115 a second)
 	int64_t at[kN] = {}, delay[kN] = {};
 	int n = 0;

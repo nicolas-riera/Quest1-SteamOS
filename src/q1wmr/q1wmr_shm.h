@@ -9,8 +9,10 @@
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 3
+#define Q1WMR_SHM_VERSION 4
 #define Q1WMR_MAX_LEDS 32
+#define Q1WMR_IMU_RING 32 /* ~280 ms of samples at the controller's ~115 a second */
+#define Q1WMR_LED_RING 4
 
 //! the controller models (USB product ids, vendor 0x045e)
 enum q1wmr_kind
@@ -34,13 +36,35 @@ enum q1wmr_button
 	Q1WMR_BTN_SECONDARY = 0x200, //!< B (right) / Y (left), G2
 };
 
+//! One IMU sample, for driver_quest1's position between camera frames (wmr_fusion.h)
+struct q1wmr_imu_sample
+{
+	//! CLOCK_MONOTONIC time of the sample: the controller's clock mapped with the Bluetooth link's smallest delay
+	//! (q1wmr_ledsync.h, DeviceClock), not the report's arrival (a few ms later, and jittery)
+	int64_t time_ns;
+	float q[4];       //!< orientation, as q1wmr_controller::q
+	float lin_acc[3]; //!< acceleration without gravity, m/s^2, in the orientation's frame (y up, yaw arbitrary)
+	float gyro[3];    //!< rad/s, controller axes, bias removed
+};
+
+//! One LED control packet q1wmrd sent: for which exposure, and how its flash time was set against it (q1wmrd's
+//! measured phase, plus adj_us, plus dither_us: the dither added or taken away)
+struct q1wmr_led_sent
+{
+	int64_t exposure_ns; //!< CLOCK_MONOTONIC
+	int32_t adj_us;
+	int32_t dither_us;
+	uint32_t pulse;
+	uint32_t _pad;
+};
+
 struct q1wmr_controller
 {
 	uint32_t seq;       //!< odd while the writer fills the slot
 	uint32_t connected; //!< 1 while the controller is connected and its calibration read
 	uint32_t kind;      //!< enum q1wmr_kind
 	uint32_t buttons;   //!< enum q1wmr_button bits
-	int64_t time_ns;    //!< CLOCK_MONOTONIC time of the last IMU sample (when its report arrived)
+	int64_t time_ns;    //!< CLOCK_MONOTONIC time of the last IMU sample (as q1wmr_imu_sample::time_ns)
 	//! orientation w, x, y, z: the controller (OpenXR axes: x right, y up, z back, origin at its IMU) in a frame whose
 	//! y is up (gravity) and whose yaw is arbitrary (the IMU alone does not see it)
 	float q[4];
@@ -67,6 +91,15 @@ struct q1wmr_controller
 	float led_normal[Q1WMR_MAX_LEDS][3];
 	//! q1wmrd: CLOCK_MONOTONIC time of the exposure its last LED control packet was for (0: none sent)
 	int64_t led_exposure_ns;
+	//! written by driver_quest1: added to q1wmrd's measured phase (the LEDs' timing followed from the images), and
+	//! the dither q1wmrd adds and takes away on alternate packets (how the driver sees which way the LEDs get brighter)
+	int32_t led_phase_adj_us;
+	int32_t led_dither_us;
+	//! q1wmrd: the last packets sent, led_sent[(led_sent_count - 1) % Q1WMR_LED_RING] the newest
+	uint32_t led_sent_count;
+	uint32_t imu_count; //!< q1wmrd: IMU samples written to imu[], imu[(imu_count - 1) % Q1WMR_IMU_RING] the newest
+	struct q1wmr_led_sent led_sent[Q1WMR_LED_RING];
+	struct q1wmr_imu_sample imu[Q1WMR_IMU_RING];
 };
 
 struct q1wmr_shm

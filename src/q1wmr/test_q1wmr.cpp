@@ -312,6 +312,10 @@ static void TestLedSync()
 	// the fastest delay seen (3 ms) is taken for the link's: device time = mono - 3 ms, within that window's spread
 	const double err = (double)dev - (now + 20000000 - boot - 3000000) / 1000.0;
 	CHECK(fabs(err) < 300);
+	// the last sample's own time: its arrival less the delay, give or take that same spread
+	int64_t sampleAt;
+	CHECK(clock.LastSampleNs(now, sampleAt));
+	CHECK(llabs(sampleAt - (boot + 429000000000ll + 299 * 8700000ll + 3000000)) < 300000);
 	CHECK(!clock.ToDeviceUs(now, now + 2000000000ll, dev)); // nothing in the last second
 
 	// the exposures: 30 a second, one frame set missed

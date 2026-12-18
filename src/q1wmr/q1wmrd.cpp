@@ -340,18 +340,31 @@ struct Controller
 		q1wmr::Exposures exposures;
 		CtlRing ring;
 		uint8_t cmdCounter = 0, syncCounter = 1;
-		int64_t lastKeepalive = 0;
+		int64_t lastKeepalive = 0, lastSentFor = 0;
+		bool late = false;
+		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
 		while (!g_stop) {
 			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
 			if (pulse && ring.Poll(exposures)) {
 				const int64_t t = NowNs(), next = exposures.Next(t + kLedLeadNs);
+				// the phase the driver follows from the images, and its dither: alternately later and earlier
+				const int32_t adj = std::max(-16000, std::min(16000, __atomic_load_n(&slot->led_phase_adj_us, __ATOMIC_ACQUIRE)));
+				const int32_t dither = std::max(0, std::min(2000, __atomic_load_n(&slot->led_dither_us, __ATOMIC_ACQUIRE)));
+				const int32_t applied = late ? dither : -dither;
+				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj + applied;
 				uint64_t us;
-				if (next && clock.ToDeviceUs(next + kLedPhaseNs, t, us)) {
+				if (next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us);
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
-					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt))
+					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
+						lastSentFor = next;
+						late = !late;
+						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
+						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, applied, pulse, 0};
+						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
 						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
+					}
 				}
 			}
 			// Monado's keepalive (report 0x05), every 125 ms while the LEDs are timed
@@ -401,11 +414,30 @@ struct Controller
 			double w[3];
 			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
 			fusion.ToWorld(g, w);
+			// the acceleration without gravity, for the driver's position between camera frames (wmr_fusion.h)
+			const double an = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+			if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 0.05 * 0.05 && fabs(an - 9.81) < 0.5)
+				gravity += (an - gravity) * 0.01;
+			double la[3];
+			fusion.ToWorld(acc, la);
+			la[1] -= gravity;
+			// the sample's own time: the controller's clock, not the report's arrival
+			int64_t sampleNs = now;
+			clock.LastSampleNs(now, sampleNs);
 			WriteSlot(hand, [&](q1wmr_controller *c) {
 				c->connected = fusion.started ? 1 : 0;
 				c->kind = kind;
 				c->buttons = in.buttons;
-				c->time_ns = now;
+				c->time_ns = sampleNs;
+				if (fusion.started) {
+					q1wmr_imu_sample &m = c->imu[c->imu_count % Q1WMR_IMU_RING];
+					m.time_ns = sampleNs;
+					for (int i = 0; i < 4; i++)
+						m.q[i] = (float)fusion.q[i];
+					for (int i = 0; i < 3; i++)
+						m.lin_acc[i] = (float)la[i], m.gyro[i] = (float)g[i];
+					c->imu_count++;
+				}
 				for (int i = 0; i < 4; i++)
 					c->q[i] = (float)fusion.q[i];
 				for (int i = 0; i < 3; i++)
