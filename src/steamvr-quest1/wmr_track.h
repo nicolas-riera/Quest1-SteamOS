@@ -219,8 +219,11 @@ private:
 
 //! The LEDs' pulse length (1..399, the controller's unit) from what the cameras see: full while the controller is not
 //! found (user, 2026-12-18: as Windows, the LEDs at full brightness when the headset does not see them), then towards
-//! blobs bright but not saturated. Not under 120: thaytan's notes call it "intensity / pulse length", and a shorter
-//! flash would leave less room for the phase's error (Monado starts at 200).
+//! blobs bright but not saturated. Not under kMinPulse: measured on the headset (2026-12-18, both controllers held
+//! still, the pulse stepped from 30 to 399, tools/headset-dev/wmr-pulse-sweep.patch): at 40 cm, tracked in 2-3 frame
+//! sets of 30 at 30, about half at 100-160 (blobs of 2.6 px, peak 135), 80-95 % at 250-399, where the blobs were still
+//! only 3.5-5 px; at arm's length the right one 60-75 % at 250-399, less below. Bright is not what loses it.
+inline const int kMinPulse = 250;
 inline int NextPulse(int pulse, bool found, double peak)
 {
 	if (!found)
@@ -229,7 +232,7 @@ inline int NextPulse(int pulse, bool found, double peak)
 		pulse -= std::max(1, pulse / 8);
 	else if (peak < 150)
 		pulse += std::max(1, pulse / 8);
-	return pulse < 120 ? 120 : pulse > 399 ? 399 : pulse;
+	return pulse < kMinPulse ? kMinPulse : pulse > 399 ? 399 : pulse;
 }
 
 //! When the LEDs flash against the exposure, followed from the images (Windows does it too: OpticalSyncProcessor). The
@@ -237,7 +240,10 @@ inline int NextPulse(int pulse, bool found, double peak)
 //! brightness wandered from 200 to 2,600 bright pixels over minutes (2026-12-18): the flash slid against the exposure.
 //! q1wmrd sends the flash alternately `dither` later and earlier; the brighter side, frame set after frame set, says
 //! which way to move. A controller not found for a second may be one whose flash slid out: the phase is then tried
-//! further and further from the last good one on every other frame set (the last good one in between).
+//! further and further from the last good one on every other frame set (the last good one in between). Found at a
+//! tried phase, the next frame set at the last good one decides: found there too, the controller had only been out of
+//! view, and the phase stays (2026-12-18, first recording: taking the phase it was found at moved the right
+//! controller's by 3 to 5 ms at each return into view, to the 8 ms limit, where it was found as often as at 0).
 class LedPhase
 {
 public:
@@ -246,7 +252,7 @@ public:
 	int maxAdjUs = 8000; //!< the adjustment stays within this of the measured phase (q1wmrd's kLedPhaseNs)
 
 	//! the adjustment q1wmrd should use for its next packets
-	int Adj() const { return searching ? std::max(-maxAdjUs, std::min(maxAdjUs, centre + sweep)) : centre; }
+	int Adj() const { return searching && !confirming ? std::max(-maxAdjUs, std::min(maxAdjUs, centre + sweep)) : centre; }
 	int Centre() const { return centre; }
 	bool Searching() const { return searching; }
 
@@ -255,12 +261,18 @@ public:
 	void Frame(int64_t captureNs, bool known, int adjUs, int dither, bool found, double brightness)
 	{
 		frames++;
+		if (searching && known && confirming && adjUs == centre) {
+			// the first frame set back at the last good phase since found at another: found here too, it was out of view
+			if (!found)
+				centre = candidate, acc = 0, n = 0;
+			searching = confirming = false;
+		} else if (found && searching && known && !confirming) {
+			if (adjUs == centre)
+				searching = false;
+			else
+				confirming = true, candidate = adjUs;
+		}
 		if (found) {
-			if (searching && known) {
-				centre = adjUs; // the phase it was found with
-				acc = 0, n = 0;
-			}
-			searching = false;
 			lastFound = captureNs;
 			if (known && prevFound && prevKnown && prevAdj == adjUs && dither != prevDither && brightness + prevB > 0) {
 				// later minus earlier, relative
@@ -274,12 +286,13 @@ public:
 					acc = 0, n = 0;
 				}
 			}
-		} else if (lastFound && captureNs - lastFound > 1000000000) {
-			if (!searching)
-				step = 0;
+		} else if (lastFound && captureNs - lastFound > 1000000000 && !searching) {
+			step = 0;
 			searching = true;
 		}
-		if (searching) {
+		if (confirming) {
+			sweep = 0;
+		} else if (searching) {
 			// every other frame set the last good phase, in between +1, -1, +2, -2 ... +5, -5 ms, again and again
 			if (frames & 1) {
 				step = (step + 1) % 10;
@@ -294,7 +307,8 @@ public:
 
 private:
 	int centre = 0, sweep = 0, step = 0;
-	bool searching = false;
+	bool searching = false, confirming = false;
+	int candidate = 0; //!< while confirming: the phase it was found at
 	int64_t lastFound = 0;
 	int64_t frames = 0;
 	double acc = 0;

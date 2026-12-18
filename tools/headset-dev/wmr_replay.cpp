@@ -1,7 +1,9 @@
 // wmr_replay: runs the WMR optical tracking (src/steamvr-quest1/wmr_track.h, wmr_fusion.h) again on a recording made
 // with wmr-record.patch (/tmp/quest1-wmr-rec.txt: no image, blobs and IMU samples only), the way driver_quest1's
 // OpticalLoop does, and says how well it followed each controller: frame sets found, by a search, the losses and how
-// long they lasted, the fixes the position filter refused. For tuning the tracking on the PC with real data.
+// long they lasted, the fixes the position filter refused; and by the LEDs' pulse (L lines; wmr-pulse-sweep.patch cycles
+// it), how many of the LEDs expected the fixes explained and how bright and large their blobs were. For tuning the
+// tracking on the PC with real data.
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
 // Run: wmr_replay REC.txt [-v]   (-v: one line per frame set and hand)
@@ -34,6 +36,13 @@ struct Frame
 	std::vector<std::pair<int, Blob>> blobs;
 	std::vector<V3> touch;
 	int live[2] = {-1, -1}; //!< the driver's own result (R lines): found or not
+	int pulse[2] = {-1, -1}; //!< the LEDs' pulse the driver had asked for (L lines)
+};
+
+struct PulseStats
+{
+	int fixes = 0, tries = 0, blobs = 0, saturated = 0;
+	double frac = 0, peak = 0, area = 0, rms = 0;
 };
 
 int main(int argc, char **argv)
@@ -128,6 +137,12 @@ int main(int argc, char **argv)
 				frames.back().touch.push_back(t);
 			break;
 		}
+		case 'L': {
+			int h, adj, dither, pulse;
+			if (!frames.empty() && sscanf(p, "%d %d %d %d", &h, &adj, &dither, &pulse) == 4 && h >= 0 && h < 2)
+				frames.back().pulse[h] = pulse;
+			break;
+		}
 		case 'R': {
 			int h, ok;
 			if (!frames.empty() && sscanf(p, "%d %d", &h, &ok) == 2 && h >= 0 && h < 2)
@@ -148,6 +163,7 @@ int main(int argc, char **argv)
 	int64_t lostSince[2] = {-1, -1};
 	std::map<int, int> lossHist[2]; // loss length in frame sets (bucketed) -> count
 	int lossFrames[2] = {};
+	std::map<int, PulseStats> byPulse[2]; // pulse (to 10) -> what the fixes saw
 	for (const Frame &fr : frames) {
 		// the IMU samples up to a few ms after the capture, as the driver would have them by the time the frame arrives
 		while (next < imu.size() && imu[next].t <= fr.cap + 20000000) {
@@ -192,10 +208,25 @@ int main(int argc, char **argv)
 			liveFound[h] += fr.live[h] == 1;
 			const HandFix &fx = tracker.Fix(h);
 			bool now = fx.valid && fx.captureNs == fr.cap;
+			bool refusedNow = false;
 			if (now) {
 				const double sigma = std::max(0.0015, fx.rmsPx * fx.distance / 191 * 2 / sqrt(std::max(1, fx.inliers - 2)));
 				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma))
-					now = false, refused[h]++;
+					now = false, refused[h]++, refusedNow = true;
+			}
+			if (fr.pulse[h] >= 0 && tracker.LastTryTracked(h)) {
+				PulseStats &ps = byPulse[h][fr.pulse[h] / 10 * 10];
+				ps.tries++;
+				if (now) {
+					const Result &r = tracker.LastTry(h);
+					ps.fixes++;
+					ps.frac += r.expected ? (double)r.inliers / r.expected : 0;
+					ps.rms += r.rmsPx;
+					for (const Match &m : r.matches) {
+						const Blob &b = views[m.view].blobs[m.blob];
+						ps.blobs++, ps.peak += b.peak, ps.area += b.area, ps.saturated += b.peak >= 255;
+					}
+				}
 			}
 			if (now) {
 				found[h]++;
@@ -211,11 +242,11 @@ int main(int argc, char **argv)
 			}
 			if (verbose) {
 				const Result &r = tracker.LastTry(h);
-				printf("%.3f %s %s %s %d/%d %.2fpx tilt %.1f yaw %.1f pred %d sigma %.1fmm p %.3f %.3f %.3f\n",
+				printf("%.3f %s %s %s %d/%d %.2fpx tilt %.1f yaw %.1f pred %d sigma %.1fmm p %.3f %.3f %.3f fit %s\n",
 				       (fr.cap - frames[0].cap) * 1e-9, h ? "R" : "L", now ? "found" : "lost ",
 				       tracker.LastTryTracked(h) ? "track " : "search", r.inliers, r.expected, r.rmsPx,
 				       r.tiltErr * 180 / M_PI, r.yawErr * 180 / M_PI, in[h].havePred, in[h].predSigma * 1e3, fx.pose.p.x,
-				       fx.pose.p.y, fx.pose.p.z);
+				       fx.pose.p.y, fx.pose.p.z, refusedNow ? "refused" : r.ok ? "ok" : "bad");
 			}
 		}
 	}
@@ -226,6 +257,15 @@ int main(int argc, char **argv)
 		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], liveFound[h]);
 		printf("  losses (frame sets): 1: %d, 2-3: %d, 4-10: %d, 11-30: %d, more: %d (%d frame sets lost in them)\n",
 		       lossHist[h][1], lossHist[h][3], lossHist[h][10], lossHist[h][30], lossHist[h][1000], lossFrames[h]);
+		for (const auto &kv : byPulse[h]) {
+			const PulseStats &ps = kv.second;
+			if (!ps.fixes)
+				continue;
+			printf("  pulse %3d: tracked %d of %d, LEDs explained %.0f%% of expected, %.2f px; matched blobs: peak %.0f, "
+			       "area %.1f px, %.0f%% saturated\n",
+			       kv.first, ps.fixes, ps.tries, 100 * ps.frac / ps.fixes, ps.rms / ps.fixes, ps.peak / std::max(1, ps.blobs),
+			       ps.area / std::max(1, ps.blobs), 100.0 * ps.saturated / std::max(1, ps.blobs));
+		}
 	}
 	return 0;
 }

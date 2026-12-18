@@ -277,4 +277,11 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   header): while `/tmp/quest1-wmr-record` exists (made as steamos) the driver writes what the WMR optical tracking sees
   to `/tmp/quest1-wmr-rec.txt` (blobs, IMU samples, head poses, LED timing, the Touch controllers seen; no image, 40 MB
   at most); `wmr_replay REC [-v]` runs the tracking again on it and counts the frame sets found and the losses by
-  length. For tuning the tracking with real motion without the headset. Delete the recording after.
+  length, and by LED pulse how many of the LEDs expected the fixes explained and their blobs' brightness and size
+  (`-v`: one line per frame set and hand, with why a fit was refused). For tuning the tracking with real motion without
+  the headset. Delete the recording after.
+- `wmr-pulse-sweep.patch` and `wmr-phase-sweep.patch` (test only, on top of `wmr-record.patch`): while
+  `/tmp/quest1-wmr-pulsesweep` exists the LEDs' pulse steps through 30..399, one value a second; while
+  `/tmp/quest1-wmr-phasesweep` exists their phase steps from -16 to +16 ms by 1 ms every half second (pulse 399, no
+  dither), e.g. to find the phase at 50 Hz. Record meanwhile, the controllers held still in view, and read the result
+  with `wmr_replay` (pulse) or from the recording's `L` lines and blob counts (phase).

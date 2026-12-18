@@ -318,8 +318,8 @@ static void TestTrackerSequence()
 	assert(wrong == 0 && found[0] >= frames * 8 / 10 && found[1] >= frames * 8 / 10 && worstYaw < 3 * M_PI / 180);
 	// the pulse: full while not found, down while the blobs saturate, up while they are dim
 	assert(NextPulse(100, false, 0) == 399);
-	assert(NextPulse(200, true, 250) < 200 && NextPulse(200, true, 100) > 200 && NextPulse(200, true, 200) == 200);
-	assert(NextPulse(130, true, 255) == 120 && NextPulse(399, true, 50) == 399);
+	assert(NextPulse(320, true, 250) < 320 && NextPulse(300, true, 100) > 300 && NextPulse(300, true, 200) == 300);
+	assert(NextPulse(260, true, 255) == kMinPulse && NextPulse(399, true, 50) == 399);
 }
 
 //! A Touch controller's LEDs where the WMR controller is not in view: with the same constellation and the same tilt
@@ -478,6 +478,34 @@ static void TestLedPhase()
 	assert(fabs(lp.Centre() - 5600) < 700);
 }
 
+//! A controller out of view for a while, its phase unchanged, back in view at each step of the phase search: found
+//! again at a tried phase (the flash shows over a wide window), it keeps its phase (2026-12-18, first recording: it took
+//! the tried one, and each return into view moved the phase further, to the 8 ms limit)
+static void TestLedPhaseBackInView()
+{
+	int worst = 0;
+	for (int back = 0; back < 24; back++) {
+		LedPhase lp;
+		int f = 0, dither = 300;
+		auto frame = [&](bool inView) {
+			const int64_t ns = 1000000000ll + f++ * 33333333ll;
+			dither = -dither;
+			const int adj = lp.Adj(); // q1wmrd's delay left out: the same either way
+			const bool found = inView && abs(adj + dither) < 1500;
+			lp.Frame(ns, true, adj, dither, found, found ? 1000 : 0);
+		};
+		for (int i = 0; i < 60; i++)
+			frame(true);
+		for (int i = 0; i < 45 + back; i++)
+			frame(false);
+		for (int i = 0; i < 10; i++)
+			frame(true);
+		worst = std::max(worst, abs(lp.Centre()));
+	}
+	printf("test_wmr_optical: LED phase: back into view at each step of the search, moved by %d us at most\n", worst);
+	assert(worst == 0);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -489,6 +517,7 @@ int main()
 	TestHeadingHint();
 	TestFastWithPrediction();
 	TestLedPhase();
+	TestLedPhaseBackInView();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

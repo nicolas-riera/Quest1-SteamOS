@@ -201,10 +201,39 @@ headset):
   brighter side moves the phase by up to half the dither. A controller not found for 1 s is searched for with the
   phase 1 to 5 ms either side of the last good one, every other frame set. Synthetic (a ±1 ms window, the phase
   drifting 2 ms in a minute, then jumping 3 ms out of view): found in 100 % of the frame sets, again 0.1 s after the
-  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length").
+  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length"); 250 since the first recording
+  (below).
 - Tools: `tools/headset-dev/wmr-record.patch` (test only) records what the tracking sees (blobs, IMU samples, head
   poses, LED timing; no image) while `/tmp/quest1-wmr-record` exists; `wmr_replay.cpp` runs the tracking again on it
   on the PC.
+
+### The first recordings (2026-12-18, evening)
+
+The user, worn, with the tracking above: "still too poor, unusable", and the LEDs seen in the room view changing
+brightness a lot, the controller caught at one brightness only. Three recordings (`wmr-record.patch`), replayed on the
+PC (`wmr_replay`, which now also gives the statistics by pulse):
+
+- Free motion, 3 min, cameras at 60 Hz: the replay found the left controller in 1387 of 6754 frame sets (the driver
+  live: 1397) and the right in 1471 (1494). Of the tracked frame sets lost, most had a fit at about 1 px that
+  explained too few of the LEDs it expected (4 of 19 typically: under the 35 % tracking needs), or no blob near the
+  prediction at all. Even the frame sets found explained under half the LEDs expected in a third of the cases. Half
+  the blobs were saturated, with areas up to 400 px when a controller came close.
+- The phase loop walked: a controller back in view after a second away was found first on a frame set of the search,
+  and the phase it was found at became the phase. The right one's went to the 8 ms limit, where it was found as
+  often as at 0 (353 of 569 frame sets near a fix, against 319 of 464): the flash shows over a wide window, and the
+  losses were not the phase. Now a find at a tried phase is checked on the next frame set at the last good one: found
+  there too, the controller had only been out of view, and the phase stays (`TestLedPhaseBackInView`: 1000 us moved
+  before, 0 now).
+- Both controllers held still, the pulse stepped from 30 to 399 every second (`wmr-pulse-sweep.patch`, test only),
+  60 Hz: at 40 cm tracked in 2-3 frame sets of 30 at pulse 30, none at 50-70, a third to two thirds at 100-160 (blobs
+  of 2.6 px, peak 135), 75-95 % at 250-399 (86-95 % of the LEDs expected explained, blobs of 3.5-5 px even at 399).
+  At arm's length, the right one 60-75 % at 250-399; the left one was found in 28 of 863 frame sets: the search
+  found no candidate in 731 of them, and the tracking explained 4-7 of the ~40 LEDs it expected in two cameras (not
+  understood yet). So brightness is not what loses it: the pulse now stays at 250 or more; the room view's changing
+  LEDs were this sweep.
+- At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
+  12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
+  period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.
 
 ## Left to do
 
