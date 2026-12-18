@@ -6,7 +6,7 @@ headset uses for its downloads and for its scratch space, a sparse file here ser
 the sparse image comes back. The reference for the app; standard library only.
 
     remote_build.py --out userdata.simg --scratch-file scratch.img [--agent http://192.168.77.1:8077]
-                    [--prepare-only STEPS] [--only STEPS]
+                    [--prepare-only STEPS] [--only STEPS] [--logs on|off]
     remote_build.py --stage DIR ...    development: upload a stage prepare.py made on the PC instead
 
 Uploaded files already on the headset with the same sha256 are not sent again (an interrupted install resumes).
@@ -346,6 +346,8 @@ def main():
     ap.add_argument("--scratch-file", required=True, help="the headset's scratch disk (sparse file, kept for a retry)")
     ap.add_argument("--prepare-only", help="prepare.py steps run on the headset (default: all)")
     ap.add_argument("--only", help="build_image.py steps (default: all)")
+    ap.add_argument("--logs", choices=("on", "off"), default="off",
+                    help="our logs in the installed system (default off, as the app's normal install; on for closed testing)")
     a = ap.parse_args()
     ag = Agent(a.agent)
     info = ag.ok("GET", "/info")
@@ -358,7 +360,7 @@ def main():
         upload(ag, a.stage, a.only)
     else:  # the app's way: the headset downloads everything itself, through the tunnels
         follow(ag, "/prepare", {"only": a.prepare_only})
-    follow(ag, "/build", {"only": a.only} if a.only else {})
+    follow(ag, "/build", dict({"only": a.only} if a.only else {}, logs=a.logs))
     download(ag, a.out)
     print("image:", a.out, os.path.getsize(a.out), "bytes", flush=True)
 

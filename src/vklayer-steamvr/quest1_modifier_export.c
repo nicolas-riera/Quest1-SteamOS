@@ -247,9 +247,22 @@ static void qnv_release_foreign(int own, const int *foreign, int n)
 struct qnv_freed
 {
 	int fd, nforeign, foreign[QNV_FOREIGN];
+	bool twin; //!< another import of the same buffer is still alive: what the layer keeps of it stays
 	AHardwareBuffer *b;
 	unsigned w, h;
 };
+
+//! qnv_imp entries for q1_import_twin: alive, and the same file.
+static bool qnv_imp_live(const void *ctx, unsigned k)
+{
+	(void)ctx;
+	return qnv_imp[k].mem != VK_NULL_HANDLE;
+}
+static bool qnv_imp_same(const void *ctx, unsigned a, unsigned b)
+{
+	(void)ctx;
+	return qnv_same_file(qnv_imp[a].fd, qnv_imp[b].fd);
+}
 
 //! Before the driver's vkFreeMemory: the memory's entry taken out of the tables. After it the driver may hand the same
 //! handle to a new import or export on another thread, whose entry this would have taken out instead (2026-12-12
@@ -259,6 +272,7 @@ static void qnv_free_take(VkDeviceMemory m, struct qnv_freed *f)
 	*f = (struct qnv_freed){.fd = -1};
 	if (m && atomic_load(&qnv_nimp)) {
 		pthread_mutex_lock(&qdb_lock);
+		unsigned gone = 0;
 		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && f->fd < 0; k++)
 			if (qnv_imp[k].mem == m) {
 				f->fd = qnv_imp[k].fd;
@@ -266,19 +280,23 @@ static void qnv_free_take(VkDeviceMemory m, struct qnv_freed *f)
 				memcpy(f->foreign, qnv_imp[k].foreign, sizeof(f->foreign));
 				qnv_imp[k].mem = VK_NULL_HANDLE;
 				atomic_fetch_sub(&qnv_nimp, 1);
+				gone = k;
 			}
-		// another import of the same buffer still alive: the fds stay as they are, and go with that one
-		for (unsigned k = 0; k < sizeof(qnv_imp) / sizeof(qnv_imp[0]) && f->fd >= 0 && f->nforeign; k++)
-			if (qnv_imp[k].mem && qnv_same_file(f->fd, qnv_imp[k].fd)) {
-				for (int i = 0; i < f->nforeign; i++) {
-					int j = 0;
-					while (j < qnv_imp[k].nforeign && qnv_imp[k].foreign[j] != f->foreign[i])
-						j++;
-					if (j == qnv_imp[k].nforeign && j < QNV_FOREIGN)
-						qnv_imp[k].foreign[qnv_imp[k].nforeign++] = f->foreign[i];
-				}
-				f->nforeign = 0;
-			}
+		// another import of the same buffer still alive: vrcompositor's fds stay as they are, and go with that one;
+		// the images' own fds stay too (quest1_import_twin.h)
+		int t = f->fd >= 0 ? q1_import_twin(sizeof(qnv_imp) / sizeof(qnv_imp[0]), gone, NULL, qnv_imp_live,
+		                                    qnv_imp_same)
+		                   : -1;
+		f->twin = t >= 0;
+		for (int i = 0; t >= 0 && i < f->nforeign; i++) {
+			int j = 0;
+			while (j < qnv_imp[t].nforeign && qnv_imp[t].foreign[j] != f->foreign[i])
+				j++;
+			if (j == qnv_imp[t].nforeign && j < QNV_FOREIGN)
+				qnv_imp[t].foreign[qnv_imp[t].nforeign++] = f->foreign[i];
+		}
+		if (t >= 0)
+			f->nforeign = 0;
 		pthread_mutex_unlock(&qdb_lock);
 		if (f->fd >= 0)
 			return;
@@ -303,7 +321,8 @@ static void qnv_free_release(const struct qnv_freed *f)
 {
 	if (f->fd >= 0) {
 		qnv_release_foreign(f->fd, f->foreign, f->nforeign);
-		qsp_release_file(f->fd); // (quest1_modifier_pose.c)
+		if (!f->twin)
+			qsp_release_file(f->fd); // (quest1_modifier_pose.c)
 		close(f->fd);
 	}
 	if (f->b)

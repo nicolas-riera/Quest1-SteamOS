@@ -24,7 +24,7 @@
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/libq1camtap.so   bionic tools (src/q1track, src/camtap)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
-#   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}
+#   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
 set -eo pipefail
@@ -56,7 +56,13 @@ fetch_tar() { # url sha256 dir: a release tarball (it has its configure script),
 
 step deps
 grep -q '^DisableSandbox' /etc/pacman.conf || sed -i 's/^\[options\]/[options]\nDisableSandbox/' /etc/pacman.conf
-pacman -Sy --needed --noconfirm --disable-download-timeout $(sed 's/#.*//' "$R/tools/native-deps.txt")
+# Three tries: Valve's package server sometimes cuts a download short (2026-12-18, prebuilt run on 5aba9d1:
+# "end of response with 164 bytes missing", and pacman upgraded nothing); a new try resumes the partial file.
+n=0
+until pacman -Sy --needed --noconfirm --disable-download-timeout $(sed 's/#.*//' "$R/tools/native-deps.txt"); do
+	n=$((n + 1)); [ $n -lt 3 ] || exit 1
+	echo "build-native: pacman failed, try $((n + 1)) of 3 in 20 s"; sleep 20
+done
 rm -rf "$D"; mkdir -p "$D" "$S"
 export PKG_CONFIG_PATH=$D/opt/hybris/lib/pkgconfig
 # The builds below need libhybris at its final path, /opt/hybris, so this one replaces the root's for the build. On a
@@ -221,6 +227,9 @@ g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
+# its pairing step: the sensors HAL's IControllerManagementClient over /dev/hwbinder (plain C, no library)
+install -d $D/usr/local/libexec
+gcc -std=gnu11 -O2 -Wall -o $D/usr/local/libexec/q1-pair-hal q1pairhal.c
 # Meta hand tracking overlays: the hand meshes and the floating system button (device/holo-hands.sh)
 cd "$R/src/q1handviz"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-handviz q1handviz.cpp $OVR -ldl

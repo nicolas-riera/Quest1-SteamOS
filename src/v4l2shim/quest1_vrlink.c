@@ -41,7 +41,9 @@
 #include <unistd.h>
 
 #include "quest1_v4l2.h"
+#include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
+#include "quest1_vrlink_tick.h"
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
@@ -503,7 +505,9 @@ static void dgram_recheck(unsigned char *b, size_t len, uint32_t old_xor)
 #define VNUM_MAP 256 // frames remembered both ways for the acknowledgements, ~3.5 s at 72 fps
 #define VNUM_LATE 1024 // further behind the newest number than this: a stream numbered anew
 #define GATE_FRAMES 64 // frames followed at once
-#define GATE_HELD 1536 // datagrams held at most (a 1.5 MB keyframe)
+// datagrams held at most: ~4 MB of the PC's ~1040-byte datagrams, two keyframes of a heavy game (1536 until
+// 2026-12-18: quest1_gate_pool.h)
+#define GATE_HELD 4096
 #define GATE_MAXPKT 2048 // data packets of a frame at most (0x800: parity from there)
 // The PC's link pauses (2026-12-14, read in driver_vrlink of SteamVR 2.19.7 and measured on the table with lagvr made
 // to swing between 72 and 4-25 fps, the user's case): the PC queues its datagrams in a ring per link that a thread
@@ -596,7 +600,7 @@ static bool vnum_done_set;
 // vnum_floor: the frames up to it are dropped (the ones before the keyframe that ended the last wait)
 // vnum_key_from: while a keyframe is awaited, the first frame that waits for it (the ones before go their way)
 static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump, vnum_key_from;
-static unsigned vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow, vnum_tjumps;
+static unsigned vnum_short, vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow, vnum_tjumps;
 // the offset added to the header times, the last time handed on (with it), the PC's own
 static uint32_t vnum_toff, vnum_last_t, vnum_last_pc_t;
 static bool vnum_have_t;
@@ -612,6 +616,13 @@ static struct gframe
 	uint8_t state; // VN_FREE, VN_WAIT (held), VN_PASS, VN_DROP
 	bool h0, decided, key, have_t;
 	uint16_t n, have, parity, header_max;
+	// Of a frame handed on before all its data came (all sent, its last header in): its data and parity by receiving
+	// socket (vdiag's slots), before and after it was handed on, logged when its slot is taken again. vrlink then aborted
+	// its stream on such frames, "too many packets were missing even to retransmit" (2026-12-18, worn, VRChat, both links),
+	// with nothing dropped by the headset's sockets or network drivers: this tells which link the missing data was on.
+	// The same for a frame cut short (dropped): whether what was missing came after all, and on which link.
+	uint16_t by_sock[2], late_sock[2];
+	bool short_rel, cut;
 	uint32_t t, toff; // the PC's time in its header, the offset added to it once handed on
 	uint64_t first_ns, last_ns;
 	int head, tail; // its held datagrams, oldest first (gate_held indices, -1: none)
@@ -627,7 +638,9 @@ static struct gheld
 	struct sockaddr_storage from;
 	unsigned char data[1500];
 } gate_held[GATE_HELD];
-static int gate_free = -1, gate_out_head = -1, gate_out_tail = -1;
+static int gate_out_head = -1, gate_out_tail = -1;
+static int gate_link[GATE_HELD];
+static struct q1_pool gate_pool;
 static bool gate_ready;
 
 static uint64_t vnum_ns(void)
@@ -677,17 +690,14 @@ static void gate_init(void)
 	gate_ready = true;
 	for (unsigned i = 0; i < GATE_FRAMES; i++)
 		gate_frames[i].head = gate_frames[i].tail = -1;
-	for (int i = 0; i < GATE_HELD; i++)
-		gate_held[i].next = i + 1 < GATE_HELD ? i + 1 : -1;
-	gate_free = 0;
+	q1_pool_init(&gate_pool, gate_link, GATE_HELD);
 }
 
 static void gate_free_list(int i)
 {
 	while (i >= 0) {
 		int next = gate_held[i].next;
-		gate_held[i].next = gate_free;
-		gate_free = i;
+		q1_pool_give(&gate_pool, i);
 		i = next;
 	}
 }
@@ -903,6 +913,7 @@ static bool gate_check(struct gframe *f, uint64_t now, bool next_started)
 		if (over)
 			gate_drop(f);
 	} else if ((f->h0 && f->have >= f->n) || all_sent) {
+		f->short_rel = !(f->h0 && f->have >= f->n);
 		gate_release(f);
 	} else if (over) {
 		if (!f->have && !f->h0 && !f->parity && !f->header_max) {
@@ -913,6 +924,7 @@ static bool gate_check(struct gframe *f, uint64_t now, bool next_started)
 			                "dropped\n",
 			        f->pc, f->have, f->n, f->h0 ? "in" : "missing");
 		}
+		f->short_rel = f->cut = true;
 		gate_drop(f);
 		vnum_wait_key(now, (uint16_t)(f->pc + 1));
 	}
@@ -974,6 +986,12 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 				g->first_ns = g->last_ns = now;
 			}
 		}
+		if (f->short_rel && vnum_short++ < 60)
+			fprintf(stderr,
+			        "quest1_v4l2: vrlink: video message %u was %s with %u of %u data packets (parity %u): by socket "
+			        "%d %u + %d %u, then came %u + %u more\n",
+			        f->pc, f->cut ? "cut short" : "handed on", f->have, f->n, f->parity, vdiag_fd[0], f->by_sock[0], vdiag_fd[1], f->by_sock[1], f->late_sock[0],
+			        f->late_sock[1]);
 		gate_free_list(f->head);
 		memset(f, 0, sizeof(*f));
 		f->pc = pc;
@@ -991,6 +1009,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 	}
 	if (f->state != VN_WAIT) {
 		vdiag[vdiag_cur][VD_DONE]++;
+		if (f->short_rel && m[1] != 0x02 && f->late_sock[vdiag_cur & 1] < 0xffff)
+			f->late_sock[vdiag_cur & 1]++;
 		return f;
 	}
 	f->last_ns = now;
@@ -1006,6 +1026,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 			f->header_max = idx; // a header after each 64 data packets and their parity
 		}
 	} else if (idx < GATE_MAXPKT) {
+		if (f->by_sock[vdiag_cur & 1] < 0xffff)
+			f->by_sock[vdiag_cur & 1]++;
 		if (!(f->bits[idx / 32] & (1u << (idx % 32)))) {
 			f->bits[idx / 32] |= 1u << (idx % 32);
 			f->have++;
@@ -1018,6 +1040,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		}
 	} else {
 		f->parity++;
+		if (f->by_sock[vdiag_cur & 1] < 0xffff)
+			f->by_sock[vdiag_cur & 1]++;
 	}
 	return f;
 }
@@ -1077,8 +1101,7 @@ static ssize_t hold_take(int fd, void *buf, size_t len, struct sockaddr *from, s
 			gate_out_head = h->next;
 		if (gate_out_tail == i)
 			gate_out_tail = prev;
-		h->next = gate_free;
-		gate_free = i;
+		q1_pool_give(&gate_pool, i);
 		break;
 	}
 	pthread_mutex_unlock(&vnum_lock);
@@ -1103,8 +1126,7 @@ void q1vr_fd_closed(int fd)
 				gate_out_head = next;
 			if (gate_out_tail == i)
 				gate_out_tail = prev;
-			gate_held[i].next = gate_free;
-			gate_free = i;
+			q1_pool_give(&gate_pool, i);
 			dropped++;
 		} else {
 			prev = i;
@@ -1117,6 +1139,31 @@ void q1vr_fd_closed(int fd)
 		        dropped);
 }
 
+// The pool ran out (with vnum_lock held): what held it, to tell a slow reader (datagrams queued for vrlink) from frames
+// waiting for their missing datagrams, and which socket.
+static void gate_census(uint16_t pc, size_t len)
+{
+	int waiting = 0, in_frames = 0, queued[2] = {0, 0}, other = 0;
+	for (unsigned i = 0; i < GATE_FRAMES; i++)
+		if (gate_frames[i].state == VN_WAIT && gate_frames[i].head >= 0) {
+			waiting++;
+			for (int j = gate_frames[i].head; j >= 0; j = gate_held[j].next)
+				in_frames++;
+		}
+	for (int j = gate_out_head; j >= 0; j = gate_held[j].next) {
+		int s = gate_held[j].fd == vdiag_fd[0] ? 0 : gate_held[j].fd == vdiag_fd[1] ? 1 : -1;
+		if (s < 0)
+			other++;
+		else
+			queued[s]++;
+	}
+	fprintf(stderr,
+	        "quest1_v4l2: vrlink: video message %u: no room to hold it (%zu bytes), dropped; %d of %d slots used: %d in "
+	        "%d frames waiting, queued for vrlink %d (socket %d) + %d (socket %d) + %d\n",
+	        pc, len, gate_pool.used, GATE_HELD, in_frames, waiting, queued[0], vdiag_fd[0], queued[1], vdiag_fd[1],
+	        other);
+}
+
 // A datagram whose frame is not handed on: handed on as a copy (gate_blank), behind the datagrams queued. Returns
 // VN_PASS (b changed in place), VN_HELD or VN_DROP.
 static int gate_hand_blank(int fd, unsigned char *b, size_t len, const struct sockaddr *from, socklen_t fl)
@@ -1125,11 +1172,10 @@ static int gate_hand_blank(int fd, unsigned char *b, size_t len, const struct so
 		return VN_DROP;
 	if (gate_out_head < 0)
 		return VN_PASS;
-	int i = len <= sizeof(gate_held[0].data) ? gate_free : -1;
+	int i = len <= sizeof(gate_held[0].data) ? q1_pool_take(&gate_pool) : -1;
 	if (i < 0)
 		return VN_DROP;
 	struct gheld *h = &gate_held[i];
-	gate_free = h->next;
 	h->next = -1;
 	h->fd = fd;
 	h->len = (uint16_t)len;
@@ -1195,16 +1241,14 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 		}
 	}
 	if (f && f->state == VN_WAIT) {
-		if (gate_free < 0 || len > sizeof(gate_held[0].data)) { // (the PC's datagrams are under 1500 bytes)
+		int i = len <= sizeof(gate_held[0].data) ? q1_pool_take(&gate_pool) : -1; // (the PC's are under 1500 bytes)
+		if (i < 0) {
 			if (vnum_overflow++ < 10)
-				fprintf(stderr, "quest1_v4l2: vrlink: video message %u: no room to hold it (%zu bytes), dropped\n",
-				        f->pc, len);
+				gate_census(f->pc, len);
 			gate_drop(f);
 			vnum_wait_key(now, (uint16_t)(f->pc + 1));
 		} else {
-			int i = gate_free;
 			struct gheld *h = &gate_held[i];
-			gate_free = h->next;
 			h->next = -1;
 			h->fd = fd;
 			h->len = (uint16_t)len;
@@ -1223,10 +1267,9 @@ static int vnum_in(int fd, unsigned char *b, size_t len, const struct sockaddr *
 	}
 	if (st == VN_HELD && gate_out_head >= 0 && !f) {
 		// a datagram of a frame handed on, after others still queued: queued behind them
-		int i = len <= sizeof(gate_held[0].data) ? gate_free : -1;
+		int i = len <= sizeof(gate_held[0].data) ? q1_pool_take(&gate_pool) : -1;
 		if (i >= 0) {
 			struct gheld *h = &gate_held[i];
-			gate_free = h->next;
 			h->next = -1;
 			h->fd = fd;
 			h->len = (uint16_t)len;
@@ -1971,6 +2014,53 @@ EXPORT int pthread_mutex_lock(pthread_mutex_t *m)
 	return real(m);
 }
 
+// vrlink's retransmission timer reads the time 1 ms ahead, so that a packet the receive thread stores between the
+// timer's two reads can't end the stream (quest1_vrlink_tick.h, issue #8). Both return addresses are set once vrlink's
+// code is checked (tick_check), from its watcher thread; until then, and in every other program, nothing changes.
+static uintptr_t tick_helper_ret, tick_timer_ret;
+
+EXPORT int clock_gettime(clockid_t id, struct timespec *ts)
+{
+	static int (*real)(clockid_t, struct timespec *);
+	if (!real)
+		*(void **)&real = dlsym(RTLD_NEXT, "clock_gettime");
+	int r = real(id, ts);
+	uintptr_t helper_ret = __atomic_load_n(&tick_helper_ret, __ATOMIC_ACQUIRE);
+	if (helper_ret && r == 0 && id == CLOCK_MONOTONIC_RAW &&
+	    (uintptr_t)__builtin_return_address(0) == helper_ret) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wframe-address"
+		// the helper's frame record (it saves x29 and x30 and points x29 at them before its call): x29 at entry here
+		const uintptr_t *helper_frame = __builtin_frame_address(1);
+#pragma GCC diagnostic pop
+		if (q1_tick_is_timer(helper_ret, helper_frame, helper_ret, tick_timer_ret)) {
+			q1_tick_ahead(ts, Q1_TICK_AHEAD_NS);
+			static bool said;
+			if (!said) {
+				said = true;
+				fprintf(stderr, "quest1_v4l2: vrlink: its retransmission timer reads the time 1 ms ahead\n");
+			}
+		}
+	}
+	return r;
+}
+
+// vrlink 2.19.3 (SteamOS 0.5.9): its time helper (CLOCK_MONOTONIC_RAW in microseconds) and the timer's call of it
+// with the test that follows (ldr w1, [x20, #36]; sub; cmp w1, #0xf9f; b.ls)
+static void tick_check(uintptr_t base)
+{
+	static const uint32_t helper[] = {0xa9be7bfd, 0x52800080, 0x910003fd, 0x910043e1, 0x97ff7c40};
+	static const uint32_t timer[] = {0x97ff932f, 0xb9402681, 0x4b010001, 0x713e7c3f, 0x54fffb69};
+	bool ok = base && !memcmp((void *)(base + 0x3c850), helper, sizeof(helper)) &&
+	          !memcmp((void *)(base + 0x57b94), timer, sizeof(timer));
+	if (ok) {
+		__atomic_store_n(&tick_timer_ret, base + 0x57b98, __ATOMIC_RELAXED);
+		__atomic_store_n(&tick_helper_ret, base + 0x3c864, __ATOMIC_RELEASE);
+	}
+	fprintf(stderr, "quest1_v4l2: vrlink: the retransmission timer's clock: %s\n",
+	        ok ? "vrlink's timer found" : "not this vrlink build, left alone");
+}
+
 static void pace_set(void)
 {
 	if (!pace_checked) {
@@ -1987,6 +2077,7 @@ static void pace_set(void)
 			__atomic_store_n(&pace_lock_ret, pace_base + 0x61a14, __ATOMIC_RELAXED);
 		fprintf(stderr, "quest1_v4l2: vrlink: the PC's pacing: %s\n",
 		        pace_ok ? "vrlink's setter found" : "not this vrlink build, left alone");
+		tick_check(pace_base);
 	}
 	void *store = __atomic_load_n(&pace_seen, __ATOMIC_RELAXED);
 	if (!pace_ok || !store || store == pace_store)

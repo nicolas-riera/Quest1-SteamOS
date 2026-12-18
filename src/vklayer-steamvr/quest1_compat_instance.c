@@ -70,24 +70,30 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 		    (PFN_vkGetPhysicalDeviceImageFormatProperties2)gipa(*out, "vkGetPhysicalDeviceImageFormatProperties2KHR");
 
 	pthread_mutex_lock(&g_lock);
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (!g_instances[i]) {
-			g_instances[i] = in;
-			break;
-		}
+	g_next_gipa = gipa;
+	int added = q1_reg_add(&g_instances, in);
+	int live = g_instances.live;
 	pthread_mutex_unlock(&g_lock);
-	LOG("active\n");
+	if (added != 0)
+		LOG("instance not recorded (out of memory): its functions go to the next layer unwrapped\n");
+	LOG("active (%d live instances)\n", live);
 	return VK_SUCCESS;
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocationCallbacks *alloc)
 {
-	struct instance *in = instance_of(instance);
+	struct instance *in = instance ? instance_of(instance) : NULL;
+	if (!in) {
+		// not one of ours (or VK_NULL_HANDLE): straight to the next layer
+		if (instance && g_next_gipa)
+			((PFN_vkDestroyInstance)g_next_gipa(instance, "vkDestroyInstance"))(instance, alloc);
+		return;
+	}
 	pthread_mutex_lock(&g_lock);
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_instances[i] == in)
-			g_instances[i] = NULL;
+	q1_reg_del(&g_instances, in);
+	int live = g_instances.live;
 	pthread_mutex_unlock(&g_lock);
+	LOG("instance destroyed (%d live)\n", live);
 	PFN_vkDestroyInstance destroy = in->DestroyInstance;
 	free(in);
 	destroy(instance, alloc);
@@ -105,8 +111,14 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance i
 		f = qd_proc(name);
 	if (f)
 		return f;
-	struct instance *in = instance ? instance_of(instance) : NULL;
-	return in ? in->gipa(instance, name) : NULL;
+	if (!instance)
+		return NULL;
+	struct instance *in = instance_of(instance);
+	if (in)
+		return in->gipa(instance, name);
+	// an instance the layer has no record of: the next layer still knows it (a NULL here is what crashed Steam's
+	// browser, quest1_registry.h)
+	return g_next_gipa ? g_next_gipa(instance, name) : NULL;
 }
 
 static PFN_vkVoidFunction instance_intercept(const char *name)

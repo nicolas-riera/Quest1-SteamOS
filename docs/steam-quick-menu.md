@@ -263,3 +263,44 @@ quick menu popup, the panel renders, the button writes `/tmp/quest1-hands-reques
   brightest channel is full). Polled at 4 Hz only while the LED section is mounted, state set only when the colour
   changes, no transition or shadow. The hands state is polled every 2 s while mounted and set only on change.
 - Icon centring, measured with the logo present: tab 100's icon box y=987.34, h=23.996; tab 4's y=987.34, h=23.99.
+
+## Steam's UI as ES modules: the finders without webpack (2026-12-18, issue #113)
+
+The tab was gone (user, 2026-12-18). The Steam client installed at the restart of 2026-12-17 00:39 (a beta; updates are
+installed at restart since #108) has a new UI build: no `sp.js` and no webpack. It is `library.js` and ~60 `chunk~*.js`
+files, native ES modules that `import` each other (Vite: `__vite__mapDeps`, `import{a as B,...}from"./chunk~...js?contenthash=..."`).
+`window.webpackChunksteamui` is undefined, so `inject.js` stopped at its first line. q1qamd kept connecting and
+injecting, but the menu stayed as Valve made it.
+
+What changed in the code, read on the headset:
+- The quick menu's code is in one chunk (`chunk~5ad53110ba.js`, 9.5 MB). Its strings are the same, but written as
+  template literals: `id:\`QuickAccess-Menu\``, `A(\`#QuickAccess_Tab_Perf_LimitFrameRate\`)`.
+- Components are local identifiers, not `module.export` pairs. Most of them are imported from other chunks: the
+  Focusable (`B`), the clickable row, the toggle, the slider, and the DialogButton (an export of another chunk).
+- React and the JSX runtime are CommonJS modules bundled as functions: `q=n(kee())`, `Y=$me()`.
+- The Section (`function rC(e){...className:r_t`) and the Row (`iC=due(o_t)`, a factory imported from elsewhere) are
+  local to the module.
+- The menu's component and its two memos are not exported: a dynamic `import()` of the chunk gives 149 exports, and
+  none of them.
+
+`inject.js` now has two finders behind one result, chosen by whether `window.webpackChunksteamui` exists. The old one
+is kept for clients still on webpack. The new one (`findModules`):
+1. Reads the loaded chunks' text (`performance` lists their URLs; they come from the cache) and takes the one with the
+   menu's strings.
+2. Parses that chunk's import statements into "local name -> chunk, export name".
+3. Gets a component by importing that chunk again. A module already loaded is the same instance, so it is Steam's own
+   component.
+4. Gets React and the JSX runtime by calling their bundled `require` function.
+5. Rebuilds the Section as a div with its class string, and the Row by calling the imported factory with its class
+   string.
+6. Finds the DialogButton among the exports of the chunks that have its class names.
+
+The menu's component is found when it is first rendered: in the VR bar button's `popupContents` element, or on a fiber.
+It is the function whose source makes `id:"QuickAccess-Menu"`. The memos are found on their fibers in the same way.
+The patch itself was already made on React's fibers, so it did not change. The script now reads ~30 MB of chunks
+before it injects, so q1qamd waits up to 30 s for it (15 before).
+
+Checked on the headset: `found QAM: yes (modules), menu true, button true, led ui true, dialog button true, swapped 3`,
+and the user saw the tab again with its controls. Test: `src/q1qam/test_inject.js` (run by
+`tests/test_q1qam_inject.py`, needs Node.js). It runs the real `inject.js` in a vm against made-up chunks of the same
+shapes, nothing of Valve's. It fails with the old script ("Cannot read properties of undefined (reading 'push')").

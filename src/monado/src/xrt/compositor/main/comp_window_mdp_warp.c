@@ -375,6 +375,9 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 			vtx[1] = 2.0f * fy - 1.0f;
 			const float *dv = dirs[h][n];
 			const float a[3] = {m00 * dv[0] + m01 * dv[1], m10 * dv[0] + m11 * dv[1], m20 * dv[0] + m21 * dv[1]};
+			// shown by the panel when the head does not turn: its turned place stays within the render, whose edge then
+			// fills what a fast turn uncovers instead of the border's black (quest1_warp_edge.h)
+			const bool seen = D->lens && q1_warp_edge_seen(dv[0], dv[1], tl, tr, td, tu);
 			for (int k = 0; k < 3; k++) {
 				if (!D->lens && k != 1) {
 					continue;
@@ -399,8 +402,8 @@ warp_build_mesh(const struct mdp_direct *D, int h, const float *delta_top, const
 						tv_out = 1.0f - sv;
 					}
 				}
-				vtx[2 + 2 * k] = tu_out;
-				vtx[3 + 2 * k] = tv_out;
+				vtx[2 + 2 * k] = q1_warp_edge_fill(tu_out, seen);
+				vtx[3 + 2 * k] = q1_warp_edge_fill(tv_out, seen);
 			}
 			if (!D->lens) {
 				vtx[2] = vtx[6] = vtx[4];

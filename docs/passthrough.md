@@ -1112,3 +1112,14 @@ left moved to the GitHub issues on 2026-12-15.
   only), and udev helpers hanging ~3 min at the same boots (2026-11-08: `libinput-device-group` on event0 and
   `scsi_id` on sdd/sde, killed after 2 min 59 s): q1-hangwatch starts at sysinit now and logs D-state threads with
   their kernel stacks to the kernel log (pstore); read it at the next such boot.
+
+## 2026-12-18: one camera frame set in four dropped after a restart of Meta's stack
+
+User, worn, after the mains frequency setting was changed a few times: "it is not 25 frames a second at all". Every
+reader of the camera ring (the driver's depth, q1-ptprovider, test tools) dropped one frame set in four: the slot it read
+was marked "being written" (odd sequence) while it was stable. A trackingservice stopped in the middle of a write (the
+stack is stopped for each sleep and for a restart) had left one slot odd, and libq1camtap's `seq++` at the start and
+the end of each write then flipped that slot the wrong way for good. Measured on the table with the room view on, at
+30 frames a second from the cameras: the compositor took 22.4 frames a second, with gaps up to 97 ms (109 ms at 25).
+camtap now sets the sequence (odd: `seq | 1`, then that plus one) instead of incrementing it. After the fix: 150 of 150
+frame sets read, the compositor took 30.0 frames a second at 60 Hz (gaps up to 57 ms) and 25.0 at 50 Hz.

@@ -124,6 +124,14 @@ server ~0.5 ms; Xvfb is at ~30 % at 60 fps.
   on this renderer; `forceDriverUniformOverSpecConst` and `--disable-gpu-driver-bug-workarounds` don't
   change it. Also seen: `glReadPixels` on the default framebuffer returns rows top-down while draws are
   bottom-up, which may be the same root cause (ANGLE default-framebuffer Y flip on this driver).
+  2026-12-18, still there with the browser on ANGLE as shipped: cefsimple on a private Xvfb with a page red above /
+  blue below and a `backdrop-filter: blur(3px)` box, read back from Xvfb's framebuffer file (pixel colours only).
+  Inside the box blue above, red below (mirrored) with the GPU launcher as installed, without
+  `disableFlippingBlitWithCommand`, with `supportsNegativeViewport` disabled, and without the shim's
+  `NO_MUTABLE`/`MEM_CACHE`/`CACHED_READBACK`; right way up with `--use-angle=swiftshader` (its own WSI, no Adreno).
+  So it comes with the Adreno driver: next suspect, Skia's or ANGLE's Adreno-5xx workarounds chosen from the
+  renderer string (`--disable-gpu-driver-bug-workarounds` only drops Chromium's), to test by reporting another
+  vendor/device from the shim in a test build.
 - **While SteamVR runs**, the webhelper's VR overlay renderer (browser process, `logs/webhelper_vr.txt`:
   "Initializing graphics device … Loaded GL 4.5") draws with GLX on llvmpipe: ~2 cores (5 llvmpipe threads
   at 40 %). Not touched here; candidates: Mesa zink on top of this shim (needs timeline semaphores - the
@@ -493,3 +501,68 @@ again 2026-11-29 (`quest1-frame restart` through the lock, Steam left running): 
 71.7 fps and a snapshot of the dashboard panel (`snapcrop.py`) showed the whole library with its bottom bar, as
 before the restart; no GPU page fault at the restart (that boot's only ones were steamwebhelper's at Steam's start,
 132 s after boot).
+
+## The GPU page fault at each SteamVR stop: Steam's GPU process, at an address it never had (2026-12-18, issue #74)
+
+Every SteamVR stop logs a few `GPU PAGE FAULT: addr = 5CF978A00 ... name=steamwebhelper` (read translation fault)
+about 3 s after SteamVR's processes exit. The guess until now was a read of a vrcompositor texture that Steam's
+browser process (which holds vrclient) had imported and freed in the teardown. A capture rules it out.
+
+**How it was caught.** `quest1-frame stop` through the lock, nobody wearing the headset. A script copied the kgsl
+tables (`/sys/kernel/debug/kgsl/proc/<pid>/mem` and `sparse_mem`) of both steamwebhelper processes that have a GPU
+context, every 70-100 ms, and followed the kernel log (`dmesg -W`) until the fault, with uptime stamps on both.
+
+- **Whose fault it is: Steam's GPU process.** The fault line's `CIDR` is the process id (0x97061 = the GPU
+  process's pid), and every CIDR in this boot's log comes with its own `TTBR0`, so the kernel names the process whose
+  page tables took the read. The 5 Steam GPU processes of the boot (one per Steam start) all faulted at this same
+  address, 3 to 29 times each.
+- **When**, from the moment SteamVR's processes had left the GPU (t = 0):
+  - +0.1 to +0.4 s: the browser process tore down its Vulkan device (275 -> 160 allocations, its 22 imported `ion`
+    buffers among them);
+  - +0.7 s: it made a new one (191 allocations), then nothing changed in it;
+  - +3.2 s: the fault, in the middle of a burst of the GPU process's own allocations (819 -> 872 in 0.3 s: Steam
+    drawing its pages again once VR is gone).
+
+  The browser process's imports were freed 2.9 s before the fault, with no fault then.
+- **What it reads: an address it never had.** No allocation of either process covered 0x5CF978A00 in any of the
+  72 copies, nor any sparse binding. The highest GPU address in use was 0x514a7e000 in the GPU process
+  (0x52402c000 in the browser process). The read is 3 GB above anything either one ever mapped. It is not a buffer
+  freed too early: the GPU reads an address that was never valid in this process. The 2026-12-02 soak saw the
+  same address in vrcompositor's and Monado's contexts too. A constant address, never allocated, in several
+  unrelated processes points at Qualcomm's Vulkan driver (`vulkan.msm8998.so`) or the code it builds, and not at
+  Steam's own memory. Nothing of ours can change it without patching Meta's binary, which this project does not do.
+- **Harm: none from the fault itself.** A translation fault on a read does not stop the GPU here
+  (`ft_pagefault_policy` 0), and no GPU hang was logged. The three crashes of Steam's browser process that night came
+  right after SteamVR restarts too, but they had another cause: the next section.
+
+Seen in the same log, not chased further: 195 lines of another address, `51C275000`, between 00:01 and 00:11 that
+night, in Monado's and q1-ptprovider's contexts only, while Meta's stack was being restarted with its cameras left
+off (the ovrstub bug fixed that night, docs/tracking-6dof.md). Neither process ever mapped that high
+(0x503b18000 and 0x50182e000), and none came after the fix.
+
+## Steam's browser crashed after a few SteamVR restarts: the layer's table of 8 instances (fixed 2026-12-18)
+
+Three crash dumps of Steam's browser process in one evening (`/var/lib/q1-cores`, read with gdb on the headset), each
+about 25 s after a SteamVR restart: SIGSEGV at address 0, called from vrclient.so (SteamVR's client library, loaded
+into Steam), the same place each time. The pointer it called was the `vkEnumeratePhysicalDevices` entry of vrclient's
+own table of Vulkan instance functions, and it was NULL. In that table, every function our layer wraps was set and
+every other one was NULL: the layer's `vkGetInstanceProcAddr` had not found the instance, so it passed nothing on.
+
+The cause: the layer kept its live instances and devices in two fixed arrays of 8, and an instance that found no
+free slot was never recorded. vrclient leaks one VkInstance each time it connects to SteamVR. The layer's log, with
+the live count it now prints: Steam starts with 3 instances (4 after the first connection); from then on, at each
+SteamVR restart vrclient destroys one and makes two. The 6th restart of a Steam session needed a 9th slot, and each of
+the three crashes came at the 6th restart of its session (22:20-23:23, 23:23-23:44, 23:44-00:16).
+
+The fix (`quest1_registry.h`, used by `quest1_compat.c`): the tables grow as needed, and an instance the layer has no
+record of is still resolved through the next layer's `vkGetInstanceProcAddr` instead of NULL. The leak itself is
+vrclient's (a VkInstance a connection, small); the layer now logs `active (N live instances)`, `instance destroyed`,
+`device created` and `device destroyed` with their counts. Test: `test_registry.c` (tests/test_native.py).
+
+Checked on the headset (2026-12-18, nobody wearing it): the new layer installed, Steam restarted, then 8 SteamVR
+restarts in a row through the lock, 45 s apart. Steam's browser stayed the same process all along, with 5 -> 12 live
+instances (one more each restart, past the old 8), no crash, and vrcompositor back after each restart.
+
+A lesson from reading the dumps: gdb on a Steam core (~1 GB once unpacked) while SteamVR ran made vrserver and
+vrcompositor abort (their ThreadWatchdog, SIGABRT) a minute later, from the memory it took. Stop SteamVR before
+opening a big dump on the headset.

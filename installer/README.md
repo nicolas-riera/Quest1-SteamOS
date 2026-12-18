@@ -76,7 +76,10 @@ flashes from the PC, and the PC keeps the finished image: re-flashing or repairi
    sysfs files, in `python3 -m pytest`)
    ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
    creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
-   image file and fills it:
+   image file and fills it. `--logs on|off` (the agent's `/build` body `"logs"`, `remote_build.py --logs`) sets our
+   logs in the installed system: off by default and in the app's normal install (`app/install.go` `installLogs`), on
+   for a closed-testing install, whose testers send their logs (issue #116; the user changes it later with
+   `quest1-log` or SteamVR's "Oculus Quest" page):
 
    | Step | What |
    | --- | --- |
@@ -193,6 +196,11 @@ language, time zone, network, update), wrote the key at its end and asked for th
 again, one click), then the login and the library (`"CompletedOOBE" "1"` written then).
 The language list showed boxes for Chinese, Japanese and Korean: `noto-fonts-cjk` is now in `device/packages.txt`
 (the Frame has it too).
+
+The logs switch (2026-12-18, issue #116, checked only on the development headset): `--logs off` (the app's install)
+should leave `/etc/quest1/log.conf` with `log=off`, the 15 `zz-quest1-log.conf` drop-ins in place and
+`q1-log.path` enabled, so the first boot already keeps those services out of the journal; `--logs on` (closed
+testing) none of the drop-ins. The Go side (`installLogs` in `app/install.go`) was read, not compiled.
 
 ## The app
 

@@ -13,7 +13,9 @@
  *                    IVrPowerManagerClient::onStateChange(int) (code 1) with the current state.
  *                    libsensorclientutils maps PowerState = 3 - state, with PowerState
  *                    {0 SLEEP, 1 STANDBY, 2 RUNNING}, so 1 = RUNNING, 2 = STANDBY, 3 = SLEEP.
- *                    SIGUSR1 -> broadcast RUNNING, SIGUSR2 -> broadcast SLEEP, SIGHUP -> STANDBY.
+ *                    SIGUSR1 -> broadcast RUNNING, SIGUSR2 -> broadcast SLEEP, SIGHUP -> STANDBY,
+ *                    SIGWINCH -> restart the cameras (SLEEP, then RUNNING 1-2 s later, then the state
+ *                    before if it was STANDBY).
  *   VrApi            (vrapiserver's IVrApiService) setThreadPolicy (code 1): trackingservice asks it
  *                    for the scheduling class of its vision threads and aborts if the call fails
  *                    ("Failed to set thread priority for thread type 'Mapper'"). Applied here as
@@ -113,6 +115,11 @@ static int then_state; /* --then N: one second after the first client registers,
 static volatile sig_atomic_t then_pending, tick;
 static int remote_model = 2; /* RemoteStatus model field, --model N */
 static int power_state = 1;             /* 1 RUNNING, 2 STANDBY, 3 SLEEP */
+/* SIGWINCH: restart the cameras (SLEEP, then the state they were in). The sensors HAL takes some settings, such as
+ * the mains frequency (device/q1-mains.py), only when the camera stream starts. A power signal meanwhile cancels the
+ * way back: a standby that began during the pause stays a standby. */
+static volatile sig_atomic_t restart_asked, restart_back, restart_ticks;
+static int restart_to, restart_phase; /* phase 1: in SLEEP, 2: in RUNNING on the way back to STANDBY */
 
 #define MAXCLIENTS 32
 static struct client {
@@ -318,6 +325,13 @@ static void notify_client(int i)
 	logf_("vrpowermanager: onStateChange(%d) -> client handle %u", power_state, clients[i].handle);
 	bc_txn(BC_TRANSACTION, clients[i].handle, 1, TF_ONE_WAY | TF_ACCEPT_FDS, &p);
 	clients[i].notified = 1;
+}
+
+static void notify_all(void)
+{
+	for (int i = 0; i < MAXCLIENTS; i++)
+		if (clients[i].used)
+			notify_client(i);
 }
 
 static void add_client(uint32_t handle)
@@ -739,10 +753,40 @@ static int loop(int want_reply, int32_t *reply_status)
 				if (sig_state && !want_reply) {
 					power_state = sig_state;
 					sig_state = 0;
+					/* a newer state wins over a camera restart's way back */
+					restart_ticks = 0;
+					restart_back = 0;
+					restart_phase = 0;
 					logf_("power state -> %d, notifying clients", power_state);
-					for (int i = 0; i < MAXCLIENTS; i++)
-						if (clients[i].used)
-							notify_client(i);
+					notify_all();
+				}
+				if (restart_asked && !want_reply) {
+					restart_asked = 0;
+					if (power_state == 3 || restart_phase) {
+						logf_("camera restart: nothing to do (asleep, or one under way)");
+					} else {
+						restart_to = power_state;
+						restart_phase = 1;
+						restart_ticks = 2; /* RUNNING 1-2 s later (0.5 s was enough, 2026-12-17) */
+						power_state = 3;
+						logf_("camera restart: power state -> 3, back to %d in a second", restart_to);
+						notify_all();
+					}
+				}
+				if (restart_back && !want_reply) {
+					restart_back = 0;
+					/* through RUNNING: from SLEEP, STANDBY alone never powers the cameras on (meta_up's replay,
+					 * device/holo-android-tracking.sh; seen again 2026-12-18) */
+					if (restart_phase == 1 && restart_to != 1) {
+						power_state = 1;
+						restart_phase = 2;
+						restart_ticks = 2;
+					} else {
+						power_state = restart_to;
+						restart_phase = 0;
+					}
+					logf_("camera restart: power state -> %d, notifying clients", power_state);
+					notify_all();
 				}
 				continue;
 			}
@@ -841,7 +885,13 @@ static void on_signal(int sig)
 			then_pending = 0;
 			sig_state = then_state;
 		}
+		if (restart_ticks && --restart_ticks == 0)
+			restart_back = 1;
 		alarm(1);
+		return;
+	}
+	if (sig == SIGWINCH) {
+		restart_asked = 1;
 		return;
 	}
 	sig_state = sig == SIGUSR1 ? 1 : sig == SIGHUP ? 2 : 3;
@@ -911,6 +961,7 @@ int main(int argc, char **argv)
 	sigaction(SIGUSR1, &sa, NULL);
 	sigaction(SIGUSR2, &sa, NULL);
 	sigaction(SIGHUP, &sa, NULL);
+	sigaction(SIGWINCH, &sa, NULL);
 	sigaction(SIGALRM, &sa, NULL);
 	alarm(1);
 

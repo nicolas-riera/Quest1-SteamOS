@@ -41,17 +41,28 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_import_twin.h"
+#include "quest1_logcap.h"
+#include "quest1_registry.h"
+#include "quest1_repeat.h"
+
 #define LAYER_NAME "VK_LAYER_QUEST1_steamvr_compat"
 #define EXPORT __attribute__((visibility("default")))
 
 static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-// the log also goes to /tmp/quest1-compat-<program>.log: when Steam starts SteamVR, stderr is a socket
+// the log also goes to /tmp/quest1-compat-<program>.log: when Steam starts SteamVR, stderr is a socket. Nothing at all
+// with `quest1-log off`, and the file capped (quest1_logcap.h, issue #116).
 static FILE *log_file;
+static char log_path[128];
+static bool log_on;
+static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static void log_open(void)
 {
-	char path[128];
-	snprintf(path, sizeof(path), "/tmp/quest1-compat-%s.log", program_invocation_short_name);
-	log_file = fopen(path, "a");
+	log_on = q1_log_enabled(Q1_LOG_CONF);
+	if (!log_on)
+		return;
+	snprintf(log_path, sizeof(log_path), "/tmp/quest1-compat-%s.log", program_invocation_short_name);
+	log_file = fopen(log_path, "a");
 	if (log_file)
 		setvbuf(log_file, NULL, _IOLBF, 0);
 }
@@ -60,15 +71,19 @@ static void logf_(const char *fmt, ...)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
 	pthread_once(&once, log_open);
-	FILE *file = log_file;
+	if (!log_on)
+		return;
 	va_list ap;
 	va_start(ap, fmt);
-	if (file) {
+	pthread_mutex_lock(&log_lock); // the file may be swapped for a new one (q1_log_cap)
+	log_file = q1_log_cap(log_file, log_path, Q1_LOG_CAP);
+	if (log_file) {
 		va_list ap2;
 		va_copy(ap2, ap);
-		vfprintf(file, fmt, ap2);
+		vfprintf(log_file, fmt, ap2);
 		va_end(ap2);
 	}
+	pthread_mutex_unlock(&log_lock);
 	fprintf(stderr, "[quest1_compat] ");
 	vfprintf(stderr, fmt, ap);
 	va_end(ap);
@@ -294,19 +309,35 @@ struct device
 	uint64_t stat_since, gpu_waits, cpu_waits, cpu_wait_ns;
 };
 
-#define MAX_OBJS 8
+// Live instances and devices, under g_lock. They grow as needed (quest1_registry.h says why: a fixed table of 8
+// crashed Steam's browser after a few SteamVR restarts).
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct instance *g_instances[MAX_OBJS];
-static struct device *g_devices[MAX_OBJS];
+static struct q1_registry g_instances, g_devices;
+// The next layer's vkGetInstanceProcAddr, the same for every instance of the process: what an instance the layer has
+// no record of is still resolved with, rather than NULL.
+static PFN_vkGetInstanceProcAddr g_next_gipa;
 
 static struct instance *instance_of(const void *dispatchable)
 {
 	void *k = key_of(dispatchable);
 	pthread_mutex_lock(&g_lock);
 	struct instance *r = NULL;
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_instances[i] && g_instances[i]->key == k)
-			r = g_instances[i];
+	for (int i = 0; i < g_instances.cap; i++) {
+		struct instance *in = q1_reg_at(&g_instances, i);
+		if (in && in->key == k)
+			r = in;
+	}
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
+/// Any live instance (the first recorded), or NULL.
+static struct instance *any_instance(void)
+{
+	pthread_mutex_lock(&g_lock);
+	struct instance *r = NULL;
+	for (int i = 0; i < g_instances.cap && !r; i++)
+		r = q1_reg_at(&g_instances, i);
 	pthread_mutex_unlock(&g_lock);
 	return r;
 }
@@ -316,9 +347,11 @@ static struct device *device_of(const void *dispatchable)
 	void *k = key_of(dispatchable);
 	pthread_mutex_lock(&g_lock);
 	struct device *r = NULL;
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_devices[i] && g_devices[i]->key == k)
-			r = g_devices[i];
+	for (int i = 0; i < g_devices.cap; i++) {
+		struct device *d = q1_reg_at(&g_devices, i);
+		if (d && d->key == k)
+			r = d;
+	}
 	pthread_mutex_unlock(&g_lock);
 	return r;
 }
@@ -342,7 +375,6 @@ static struct device *device_of(const void *dispatchable)
 #include "quest1_compat_memory.c"
 #include "quest1_compat_modules.c"
 #include "quest1_compat_pipelines.c"
-#include "quest1_bounds.c"
 #include "quest1_compat_descriptors.c"
 #include "quest1_compat_device.c"
 #include "quest1_compat_instance.c"

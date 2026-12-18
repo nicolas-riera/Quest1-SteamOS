@@ -29,11 +29,26 @@ NATIVE = [
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
-    ("src/vklayer-steamvr/test_bounds_strip.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_import_twin.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_logcap.c", "c", ["-std=gnu11"]),
+    ("src/q1pairing/test_q1hidl.c", "c", ["-std=gnu11"]),
+    ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
 ]
+
+# Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
+POSIX_ONLY = {
+    # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
+    "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
+}
 
 
 @pytest.mark.parametrize("source,lang,flags", NATIVE, ids=["%s %s" % (n[0], " ".join(n[2])) for n in NATIVE])
@@ -41,6 +56,8 @@ def test_native(source, lang, flags, tmp_path):
     path = os.path.join(ROOT, *source.split("/"))
     if not os.path.exists(path):
         pytest.skip("%s is not in this checkout" % source)
+    if os.name == "nt" and source in POSIX_ONLY:
+        pytest.skip("needs POSIX: " + POSIX_ONLY[source])
     cc = find_compiler(lang)
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())

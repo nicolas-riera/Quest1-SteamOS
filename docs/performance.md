@@ -1525,8 +1525,8 @@ left moved to the GitHub issues on 2026-12-15.
   live JavaScript heap (a forced GC gave 13-20 MB back): not garbage.
 - A GPU page fault in a Steam process at each SteamVR stop (`GPU PAGE FAULT: addr = 5CF978A00 ... steamwebhelper`, read
   translation fault, 3-8 lines ~4 s after `quest1-frame stop`). It happened on both kernels of 2026-12-05. The address is
-  in no live buffer by then: a read of something freed in the teardown (vrclient's import of a vrcompositor texture?).
-  It caused no visible harm.
+  in no live buffer by then. It caused no visible harm. 2026-12-18: it is Steam's GPU process's, at an address it never
+  allocated, not a buffer freed in the teardown (docs/steam-gpu.md, "The GPU page fault at each SteamVR stop").
   (The warp's output sets went from 4 to 3 on 2026-12-04, docs/performance.md.)
 - Updates (user, 2026-11-17): Steam's client updates itself (kept on); SteamOS and SteamVR are never updated by the
   headset, only by this project when the user asks (a manual update of ours). The app's own update system must never

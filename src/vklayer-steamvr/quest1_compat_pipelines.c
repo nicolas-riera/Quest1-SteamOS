@@ -637,10 +637,6 @@ static void qd_insets_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 		LOG("stream: more than %d distortion pipelines: the insets are left out of the newer ones\n", QD_INSET_PIPES);
 }
 
-static void qb_note(VkDevice device, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *ci,
-                    const VkAllocationCallbacks *alloc, VkPipeline p); // quest1_bounds.c
-static void qb_forget(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc);
-
 //! vkDestroyPipeline: a distortion pipeline is forgotten (its handle may come back as another pipeline's)
 static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
 {
@@ -658,7 +654,6 @@ static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p,
 	if (plain)
 		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
-	qb_forget(device, p, alloc);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 
@@ -763,7 +758,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 		qd_insets_note(&ci[i], out[i]);
 		qd_room_note(device, cache, &ci[i], alloc, out[i]);
 		qd_plain_note(device, cache, &ci[i], alloc, out[i]);
-		qb_note(device, cache, &ci[i], alloc, out[i]);
 	}
 	return r;
 }

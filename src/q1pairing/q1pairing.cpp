@@ -14,24 +14,26 @@
 //          "connected_controllers":[{"serial_number","role":"left"|"right"}],"paired_controllers":[{"serial_number"}]}
 //
 // The pairing itself is behind class Backend, the only code that can change a controller's pairing:
-//   DryRunBackend  (the default) does nothing but log what it would do. QUEST1_PAIR_SIM=1 makes it fake a controller
+//   RealBackend    (the default since 2026-12-18, issue #58) runs the program in QUEST1_PAIR_CMD (default
+//                  /usr/local/libexec/q1-pair-hal) as
+//                      q1-pair-hal watch <seconds> | unpair <hex id>
+//                  That program (q1pairhal.c) asks the sensors HAL's IControllerManagementClient over hwbinder, in
+//                  short bursts only (q1pair_trigger.h: holding that client stops the controllers' input).
+//   DryRunBackend  with QUEST1_PAIR_DRYRUN=1: it only logs what it would do. QUEST1_PAIR_SIM=1 then fakes a controller
 //                  that connects 4 s after pairing starts (in memory only), to see the whole flow in Steam's page.
-//   RealBackend    only when the file /etc/quest1/pairing-real exists and QUEST1_PAIR_DRYRUN is not 1: it runs the
-//                  program in QUEST1_PAIR_CMD (default /usr/local/libexec/q1-pair-hal) as
-//                      q1-pair-hal scan | pair <hex id> | unpair <hex id>
-//                  That program is not written yet (it must ask the sensors HAL's IControllerManagementClient, see the
-//                  doc); without it the real backend reports "failed" and changes nothing.
 // This process never loads libsyncboss and never calls syncboss_*.
 //
 // Controller list: /run/q1track/controllers (written by fakelogd from the sensors HAL log; one
 // "<16 hex id> <1 left | 2 right> <1 connected | 0 not yet>" line per paired controller), read only. Serial numbers are
 // the driver's ("QUEST1-Touch-Left/Right", src/steamvr-quest1/controllers.cpp), so Steam's Identify matches.
 //
-// Build: see build.sh. Run: q1pairing [--once-file <json>] (started by driver_quest1, or by hand).
+// Build: see build.sh (tools/build-native.sh for the image). Run: started by q1-pairing.service (device/holo-pairing.sh).
 #include <openvr.h>
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -43,6 +45,7 @@
 #include <vector>
 
 #include "../steamvr-quest1/q1json.h"
+#include "q1pair_trigger.h"
 
 using namespace vr;
 
@@ -59,7 +62,6 @@ public:
 static const char *k_requestMailbox = "frame_controller_pairing";
 static const char *k_stateMailbox = "web_steam_mailbox";
 static const char *k_controllerFile = "/run/q1track/controllers";
-static const char *k_realMarker = "/etc/quest1/pairing-real";
 static const int k_slots = 2;
 
 static volatile sig_atomic_t g_quit;
@@ -119,7 +121,10 @@ public:
 	virtual const char *Name() const = 0;
 	//! Pairing mode starts: begin looking for controllers that are in their pairing mode.
 	virtual void StartScan(int timeoutSeconds) = 0;
-	virtual void StopScan() = 0;
+	//! userLeft: Steam's page asked (the user left it); otherwise the window timed out.
+	virtual void StopScan(bool userLeft) = 0;
+	//! The HAL holds the controllers' input stopped right now (a burst): they are shown as disconnected.
+	virtual bool InputStopped() const { return false; }
 	//! Called every loop; fills `fake` with simulated controllers (dry run only).
 	virtual void Poll(std::vector<Ctl> &fake) { (void)fake; }
 	virtual void Unpair(const Ctl &c) = 0;
@@ -137,7 +142,7 @@ public:
 		scanning = true;
 		simDone = false;
 	}
-	void StopScan() override
+	void StopScan(bool) override
 	{
 		if (scanning)
 			Log("DRY RUN: would stop the scan");
@@ -167,61 +172,113 @@ private:
 class RealBackend : public Backend
 {
 public:
+	~RealBackend() override { StopScan(false); }
 	const char *Name() const override { return "real"; }
+	// Pairing mode looks for controllers in short bursts (`q1-pair-hal watch`), only when PairTrigger says one is worth
+	// it: holding the HAL's management client stops both controllers' input (q1pair_trigger.h, 2026-12-18).
 	void StartScan(int t) override
 	{
-		scanning = true;
-		scanStart = Now();
-		timeout = t;
-		Log("REAL: scanning for %d s through %s", t, Cmd());
+		windowOpen = true;
+		trig.WindowStarted();
+		Log("REAL: pairing mode for %d s: bursts when a controller drops or a slot is free", t);
 	}
-	void StopScan() override { scanning = false; }
+	void StopScan(bool userLeft) override
+	{
+		windowOpen = false;
+		if (userLeft)
+			trig.UserLeft();
+		EndBurst(true);
+	}
+	bool InputStopped() const override { return child > 0; }
 	void Poll(std::vector<Ctl> &) override
 	{
-		if (!scanning || Now() - lastScan < 2.0)
-			return;
-		lastScan = Now();
-		if (Now() - scanStart > timeout) {
-			scanning = false;
-			return;
-		}
-		// `scan` prints one 16-hex id per advertising controller; each one is paired with `pair <id>`.
-		FILE *p = popen(Run("scan").c_str(), "r");
-		if (!p) {
-			Log("REAL: cannot run %s", Cmd());
-			return;
-		}
-		char line[64];
-		std::vector<std::string> ids;
-		while (fgets(line, sizeof(line), p)) {
-			std::string s(line);
-			while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
-				s.pop_back();
-			if (s.size() == 16)
-				ids.push_back(s);
-		}
-		pclose(p);
-		for (auto &id : ids) {
-			int rc = system(Run("pair " + id).c_str());
-			Log("REAL: pair -> %d", rc);
-		}
+		ReadHelper();
+		std::vector<PairTrigger::Seen> seen;
+		for (auto &c : ReadControllers())
+			seen.push_back({c.hexId, c.connected});
+		if (trig.Update(Now(), seen, windowOpen, child > 0))
+			StartBurst();
 	}
 	void Unpair(const Ctl &c) override
 	{
-		int rc = system(Run("unpair " + c.hexId).c_str());
+		int rc = system((std::string(Cmd()) + " unpair " + c.hexId + " >/dev/null 2>&1").c_str());
 		Log("REAL: unpair the %s controller -> %d", c.left ? "left" : "right", rc);
 	}
 
 private:
+	static constexpr int k_burstSeconds = 12; //!< long enough to catch a controller whose buttons are being held
+
 	static const char *Cmd()
 	{
 		const char *e = getenv("QUEST1_PAIR_CMD");
 		return e && *e ? e : "/usr/local/libexec/q1-pair-hal";
 	}
-	static std::string Run(const std::string &args) { return std::string(Cmd()) + " " + args + " 2>/dev/null"; }
-	bool scanning = false;
-	double scanStart = 0, lastScan = 0;
-	int timeout = 30;
+	void StartBurst()
+	{
+		int fds[2];
+		if (pipe(fds) != 0)
+			return;
+		const std::string sec = std::to_string(k_burstSeconds);
+		pid_t pid = fork();
+		if (pid == 0) {
+			dup2(fds[1], 1);
+			close(fds[0]);
+			close(fds[1]);
+			execl(Cmd(), Cmd(), "watch", sec.c_str(), (char *)nullptr);
+			_exit(127);
+		}
+		close(fds[1]);
+		if (pid < 0) {
+			close(fds[0]);
+			Log("REAL: cannot start %s", Cmd());
+			trig.BurstEnded(Now());
+			return;
+		}
+		fcntl(fds[0], F_SETFL, O_NONBLOCK);
+		child = pid;
+		out = fds[0];
+		Log("REAL: looking for a controller in pairing mode (up to %d s)", k_burstSeconds);
+	}
+	void ReadHelper()
+	{
+		if (out < 0)
+			return;
+		char b[256];
+		ssize_t n;
+		while ((n = read(out, b, sizeof(b))) > 0)
+			pending.append(b, (size_t)n);
+		size_t nl;
+		while ((nl = pending.find('\n')) != std::string::npos) {
+			Log("REAL: %s", pending.substr(0, nl).c_str()); // "pair: result N": no controller id
+			pending.erase(0, nl + 1);
+		}
+		if (n == 0)
+			EndBurst(false);
+	}
+	// stop: the page closed (SIGTERM: the helper disposes of the HAL's client first); otherwise it ended by itself
+	void EndBurst(bool stop)
+	{
+		if (child > 0) {
+			if (stop)
+				kill(child, SIGTERM);
+			int st = 0;
+			waitpid(child, &st, 0);
+			Log("REAL: burst ended (%d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+			child = -1;
+			trig.BurstEnded(Now());
+		}
+		if (out >= 0) {
+			close(out);
+			out = -1;
+		}
+		pending.clear();
+	}
+
+	PairTrigger trig;
+	bool windowOpen = false;
+	pid_t child = -1;
+	int out = -1;
+	std::string pending;
 };
 
 static std::string Esc(const std::string &s)
@@ -264,6 +321,10 @@ struct Pairing
 	std::string StateJson()
 	{
 		auto v = All();
+		// during a burst the HAL has both controllers' input stopped but reports it only once the burst ends: say so
+		if (be && be->InputStopped())
+			for (auto &c : v)
+				c.connected = false;
 		std::string s = "{\"type\":\"pairing_state\",\"num_controller_slots\":" + std::to_string(k_slots) +
 				",\"is_pairing\":" + (pairing ? "true" : "false") + ",\"connected_controllers\":[";
 		bool first = true;
@@ -324,7 +385,7 @@ struct Pairing
 			be->StartScan(sec);
 			SendState(true);
 		} else if (type == "stop_pairing") {
-			StopPairing();
+			StopPairing(true);
 		} else if (type == "unpair_controller" || type == "unpair_all_controllers" ||
 			   type == "unpair_disconnected_controllers") {
 			for (auto &c : All()) {
@@ -353,12 +414,12 @@ struct Pairing
 		}
 	}
 
-	void StopPairing()
+	void StopPairing(bool userLeft)
 	{
 		if (!pairing)
 			return;
 		pairing = false;
-		be->StopScan();
+		be->StopScan(userLeft);
 		SendState(true);
 	}
 
@@ -375,7 +436,7 @@ struct Pairing
 			be->Poll(fake);
 			if (pairing && Now() > pairingUntil) {
 				Log("pairing mode timed out");
-				StopPairing();
+				StopPairing(false);
 			}
 			SendState(false);
 			if (Now() - lastAlive > 3.0) {
@@ -398,9 +459,8 @@ int main(int argc, char **argv)
 	(void)argv;
 	signal(SIGTERM, [](int) { g_quit = 1; });
 	signal(SIGINT, [](int) { g_quit = 1; });
-	struct stat st;
 	const char *dry = getenv("QUEST1_PAIR_DRYRUN");
-	const bool real = stat(k_realMarker, &st) == 0 && !(dry && !strcmp(dry, "1"));
+	const bool real = !(dry && !strcmp(dry, "1"));
 	DryRunBackend dryBackend;
 	RealBackend realBackend;
 	const char *sim = getenv("QUEST1_PAIR_SIM");

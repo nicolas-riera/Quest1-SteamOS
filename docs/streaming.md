@@ -2222,6 +2222,9 @@ The bounds, switched live between the three ways, three rounds in one session: S
 no bounds 59.2. A cheaper fragment shader had been tried first and changed nothing (the area is the cost); its commit
 claimed a gain that came from the bounds not being shown in the second run.
 
+2026-12-18: the bands did not show in the headset either, and were removed (below, "The play area's bounds are
+SteamVR's again"). Their 58.7 fps, next to 59.2 without bounds, was most likely the bands drawing nothing.
+
 vrcompositor's fps at the end, VRChat streamed, a spectator session and two controllers in every case, two rounds of
 20 s each:
 
@@ -2265,6 +2268,144 @@ session the same case held 71.5 fps (one session of that evening, the real contr
 bounds' GPU time is mostly gone (table above), so what they still cost is thought to be the CPU's: ~85 more render passes
 and as many descriptor set copies a frame, each through vrcompositor, our layer and the driver. Drawing them in one pass
 with one set is the next thing to try.
+
+### The gate ran out of room in a heavy world: freezes of ~200 ms (2026-12-18, issue #8)
+
+Worn in a heavy VRChat world, over Wi-Fi with the USB cable in (the stream then comes over both links). The user said it
+lagged a lot. Read live from the headset and the PC's `vrlink_aftm` CSVs, 01:27-01:36, one vrlink process:
+
+- The headset's own rate held. vrcompositor ran at 71.0-71.8 fps, and Monado warped 71.8 frames a second with none late.
+- The stream brought ~24 pictures a second. Many came 5-6 vsyncs (70-85 ms) apart. The headset decoded a picture in
+  15.9 ms p50 and 20.9 ms p90.
+- **The gate ran out of room 8 times** (`video message N: no room to hold it (1040 bytes), dropped`). Each time it
+  dropped the frame and asked for a keyframe, which came 170-230 ms later. That is a picture freeze, though nothing was
+  lost on the air. The gate held at most `GATE_HELD` 1536 datagrams. The PC's datagrams were ~1040 bytes, so that was
+  ~1.5 MB, and a keyframe in that world is 1-2 MB. The frames that wait behind a keyframe need room too.
+- 5 aborts by vrlink itself (`too many packets were missing even to retransmit`), 175-340 ms each without a new picture.
+  Meanwhile the headset counted 0 UDP receive buffer errors and 0 wlan0 drops. Where those packets go is not known yet.
+- `NBUF alloc failed` came only in the first two minutes of the stream, as on 2026-11-20 (below).
+
+The fix: the gate now holds up to 4096 datagrams, ~4 MB, two keyframes of a heavy world (`src/v4l2shim/quest1_gate_pool.h`,
+test `test_gate_pool.c`). Its slots are now handed out from the top when they were never used, instead of from a free
+list built over every slot at the start. That list wrote every slot, so every page of the 6.8 MB array. Now a page costs
+memory only once a burst reaches it. When the pool still runs out, the log line also says what held it: datagrams in
+frames waiting for missing ones, or datagrams queued for vrlink on each socket. That tells a slow reader from a frame
+that waits. Built and installed the same night. Not yet measured: the next worn run in the same world counts the
+keyframe asks.
+
+### Black bands at the view's edge on head turns with the room view on (2026-12-18, issue #112)
+
+Worn during the same session, with the room view on. The room itself moved smoothly with the head, but on a head turn
+black bands came in at the side of the view, until the PC's next picture. The warp places the PC's last picture where the
+head was when the PC drew it. Between two pictures, a head turn shows the space beyond that picture's view. The keyed
+path of Monado's warp made that space black, as the path without a key does (`in_view()`). Black is not the key colour,
+so the key left it opaque, and it covered the room. Now nothing of the picture shows outside its view (its alpha times
+the view test), and the room view shows there, as it does where the key is. The path without a key keeps its black,
+because there nothing else is behind it. The shader is in `quest1_compose_spv.h` (GLSL in its comments, SPIR-V from
+`glslangValidator -V`; the unchanged source regenerated the committed words exactly before the edit). Installed
+2026-12-18. The check: a worn head turn with the room view on in a slow world. The stream simulator cannot test it,
+because its stream holds no key colour.
+
+Worn after it: the stream picture's edge was fixed, but on fast turns a black half circle stayed at the side of the
+view. That is the warp reading past vrcompositor's render, for everything it draws (docs/direct-scanout.md, "the render's
+edge stretched on fast head turns").
+
+### An older picture for one frame? A detector (2026-12-18, issue #8)
+
+Worn, VRChat over Steam Link VR, after the fixes above: "it looks like it shows an old picture for one frame", now and
+then. Nothing in the logs said so. The layer counted frames with black holes, not pictures out of order. vrcompositor
+held 71-72 fps, and Monado had no frame late. The layer now keeps a signature of the luma samples it already reads from
+each new stream picture, for the last 8 pictures (`quest1_repeat.h`, test `test_repeat.c`). A picture equal to one shown
+2 or more pictures before, while the last one differed, is logged with the time of day: "an older picture shown again
+(N pictures back)". Decoded pictures match bit for bit only when they are the same picture, and flat pictures are left
+out. Where such a picture comes from (vrlink re-submitting a buffer, the decoder's output ring, the copy into the stream
+buffers) is the next step, once one is caught at a time the user felt it.
+
+### The cause: a picture placed with another picture's pose (2026-12-18, issue #8)
+
+The detector caught nothing when the user felt it again ("there are still jumps, there was one just now"), so it was
+not a decoded picture shown twice. The layer's pose pairing was the suspect. Its minute line ("pictures found by their
+buffer X, by the votes Y, as the last submit Z") counted ~270 pictures a minute paired by votes and up to 192 guessed
+as the last submit. A voted or guessed pose can belong to another picture, so that picture is placed where the head was
+one or more frames earlier: during a head turn it jumps back for one frame.
+
+Only 8 of vrlink's 9 frame buffers were known by their file (kcmp of the image's dma-buf against the shim's `fd[]`).
+A probe on the headset (kcmp of each of vrcompositor's dma-buf fds against vrlink's `fd[]`) showed vrcompositor did
+hold buffer 0. The layer had lost its own fd of the image. When a stream session starts, vrcompositor imports a
+buffer of the new set again before it frees its older import of the same file. The free closed the layer's fds for
+every image of that file (`qsp_release_file`, there so that no fd of the layer's keeps a freed buffer alive), the live
+new image included. This happened before the shim had published the buffer, so the image could never be learnt again.
+Now the layer's fds of a file stay while another import of it lives (`quest1_import_twin.h`, test
+`test_import_twin.c`): that import keeps the buffer alive anyway, and the fds go with the last one, as vrcompositor's
+own fds already did.
+
+Measured on the headset, VRChat over Steam Link VR, 5 full minutes after the stream was started again:
+- the 9 buffers were all known;
+- 0 pictures a minute were paired by votes (~270 before) and 0 were guessed (0-192 before);
+- only the session's first minute still had some, while the buffers were being learnt.
+
+The user still felt the whole stream picture jump now and then, mostly while turning the head. The layer now also logs
+a new picture whose submit came before the last new picture's, with the time of day and how far apart their poses are
+("a picture older than the one before it shown", `qsp_older_check`). It logged 0 in the next 20 minutes of play.
+In those minutes, each freeze of ~220 ms (one every ~3 minutes) was vrlink ending its stream: "too many packets were
+missing even to retransmit", each time on the newest frame, one the gate had handed on whole.
+
+### vrlink's timer read the time before the packet it compared (2026-12-18, issue #8)
+
+Why vrlink ended its stream on frames it was still receiving well. Its retransmission timer (EventsThread, 0x57b94
+in 0x578b0) reads the time (0x3c850: CLOCK_MONOTONIC_RAW, microseconds, 32 bits), then the time of the frame's last
+packet, which the receive thread (`RXT<address>`) stores as each packet arrives (0x57f98), and acts only when
+`now - last > 3999` in unsigned 32 bits. A packet stored between those two reads is newer than "now": the difference
+wraps, the timer acts as if the frame had been silent for an hour, counts every packet not in yet as missing
+(`(now - first - 4000) / 104` us per packet, wrapped too), and a frame of more than 511 packets ends the stream. Only
+the large frames of a heavy world are over 511 packets, which is why only those worlds had the aborts.
+
+How it was found: the shim's diagnostics (since removed) read the frame's slot at the moment of the abort. Frame 39080:
+71 of its 652 data packets in, the last one less than 1 us before; at 07:46:01 "the timer's now - last packet
+-134 us"; the aborting thread was EventsThread, the receiving one RXT. A first fix raised EventsThread to the receive
+thread's realtime priority (40, from 38): 3 aborts in 23 minutes of VRChat, against 3 in 19 before, so it was
+dropped. The timer is also delayed by interrupts and by the threads above both (Monado, the tracking: 48 and up).
+
+The fix (`quest1_vrlink_tick.h`, in the shim): the shim's `clock_gettime` gives that one read, the time helper called
+from 0x57b94 (seen by the helper's return address and its frame record), the time 1 ms ahead. A packet stored in the
+1 ms after the read can no longer be newer than the timer's "now". The helper has 91 callers; the others are left
+alone, and so is every other program and vrlink build (the code words of the helper and of the timer's test are
+checked first, the shim logs "the retransmission timer's clock: vrlink's timer found"). The price: the timer asks for
+packets after 3 ms of silence instead of 4, and counts ~10 more of the frame's packets as due. `test_vrlink_tick.c`
+replays the race of 2026-12-18 (a packet 134 us after the timer's read): the timer acts without the fix, not with it.
+Installed on the headset (2026-12-18), with its unit test passing there.
+
+Measured the same afternoon, A/B on one boot, on the table: a heavy VRChat world streamed over Wi-Fi only (usb0 down),
+panels on at minimum brightness, the head pose vrlink sends swinging +-40 deg over 3 s (`fake-stream-yaw.patch`) and
+the right stick held right through `/tmp/quest1-ctrl-press`, so the view turned without end (~94 Mbit/s, ~11 100
+datagrams a second). vrlink's aborts counted in its `vrlink.txt`:
+
+| Shim | Minutes | Aborts |
+| --- | --- | --- |
+| with the fix (14:54) | 30 | 1 |
+| without it, built from the commit before (15:27) | 30 | 5 |
+| with the fix, and the abort diagnostics (15:58) | 60 | 0 |
+
+So 1 in 90 minutes against 5 in 30, about fifteen times fewer. The one left came before the diagnostics were in; it
+may be the same race with the timer held up for more than 1 ms between its two reads (interrupts, threads above it),
+or a real loss. The picture still stopped 5 times in the hour of the third run (190-846 ms, "no new picture"), none
+with an abort: rare pauses of other causes, the PC's frame pacing or the Wi-Fi, which the user accepts on this
+hardware (2026-12-18: "if only a few rare micro-freezes remain, we stop there").
+
+### The play area's bounds are SteamVR's again (2026-12-18, issue #107)
+
+The user, worn: no bounds at all near the edges of the play area, streamed or not, for some time. On the same boot,
+the layer with its bands turned off: the bounds showed at once; with the bands back (their pipeline made with no face
+culling, in case the band's corners went round the other way: SteamVR's pipeline culls none anyway), none again. So
+the bands of f642f34 (`quest1_bounds.c`, `bounds_strip.vert`) drew nothing a person could see, and the bench that
+measured them (58.7 fps, against 59.2 without bounds) had never looked at the picture: its commit said the look was
+"still to be checked worn". Nothing in SteamVR's two shaders (read again from their SPIR-V: the same outputs, the same
+uniforms) explained it on paper.
+
+They are removed, with their test (`test_bounds_strip.c`), and the bounds are drawn as SteamVR draws them again: 2.0 ms
+of GPU a frame near an edge, which the room view with the dashboard open feels. `tests/test_layer_bounds.py` fails if
+the layer matches SteamVR's bounds shaders again. A new attempt has to show the bounds in a snapshot and worn, at an
+edge of the play area, before anything is measured.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

@@ -1,8 +1,8 @@
-diff --git a/src/steamvr-quest1/driver_quest1.cpp b/src/steamvr-quest1/driver_quest1.cpp
-index 2b462c0..ae1fe7f 100644
---- a/src/steamvr-quest1/driver_quest1.cpp
-+++ b/src/steamvr-quest1/driver_quest1.cpp
-@@ -1861,6 +1861,38 @@ public:
+diff --git a/src/steamvr-quest1/driver_quest1_hmd.cpp b/src/steamvr-quest1/driver_quest1_hmd.cpp
+index e1ed571..bcc595a 100644
+--- a/src/steamvr-quest1/driver_quest1_hmd.cpp
++++ b/src/steamvr-quest1/driver_quest1_hmd.cpp
+@@ -225,6 +225,38 @@ public:
  			return; // vrlink does not run
  		q1_hmd_pose p{};
  		bool ok = xr.LocateNow(p);

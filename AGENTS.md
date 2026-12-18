@@ -218,6 +218,15 @@ committing; a new host-runnable unit test goes into `tests/` (or next to its cod
 (tools/ci/README.md). It runs Linux jobs only: prebuilt's arm64 job and the publish job are checked on GitHub alone. The
 first fully green prebuilt run (both builds and the publish) was on 2026-12-15 (cb9409c).
 
+`.github/workflows/full-image.yml` (2026-12-18, issue #119) runs the whole sequence below on GitHub's arm64 runner: it
+downloads everything with `prepare.py` (~10 GB from Valve, Meta's OTA mirror and the `prebuilt` branch), builds the image
+from the checked-out commit with `build_image.py`, checks it with `tools/ci/image_tests.py` (the boot images, the file
+system, what the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the image's userspace in
+`systemd-nspawn`: there is no Quest 1 emulator), then deletes everything; nothing is uploaded or cached. It runs by hand,
+weekly, after each green `prebuilt` build of main, and on pushes to main touching `installer/` or `device/`. Until it has
+run on GitHub its results are unverified; the container's expected failures (hardware units) are an allowlist to fill
+from its first runs. Details: tools/ci/README.md.
+
 ## 6. Verifying a change
 
 A build that compiles proves nothing here. **Check every change on the headset** before you call it done, with a
@@ -227,6 +236,10 @@ measurement, and say what you checked and what you didn't.
   lines give vrcompositor's fps); `journalctl -u monado`, `-u steam`; SteamVR's own logs under the `steamos` user's
   Steam directory; `/run/q1-restarts.log`. Crashes: `dmesg | grep q1-core` and the compressed dumps in
   `/var/lib/q1-cores` (the last 4; read them with gdb on the headset, they hold private memory: never copy them out).
+  `quest1-log on|off|status` (device/q1-log.py) is the one switch for our logs, on by default: check it says on
+  before you read logs, and leave it as you found it. Every log file we write has a cap (the layer's: 1 MB and one
+  older copy); a new one gets a cap too, and a development log you leave on `/userdata` is deleted at the end of its
+  work (docs/rootfs-build.md, "Logs").
 - **Without anyone wearing it**, the proximity sensor turns the panels off and Monado stops presenting, so frame
   rates and GPU numbers are meaningless. Turn the panels on with a volatile drop-in,
   `/run/systemd/system/monado.service.d/zz-measure.conf` with `Environment=QUEST1_IGNORE_PROX=1`, restart Monado then
