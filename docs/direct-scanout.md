@@ -165,7 +165,8 @@ paper), fixed: a SteamVR setting for it existed for one day, the user wants no s
 age the driver's prediction follows uses the same value. `delay=` in `/tmp/quest1-reproj` overrides it for tests,
 `lead=` sets the tick lead.
 A frame whose render-to-display rotation exceeds 45 degrees is shown unwarped (worn, two such frames, 112 and 142
-degrees, while Meta's tracking had lost the position: a render pose from another frame of reference).
+degrees, while Meta's tracking had lost the position: a render pose from another frame of reference). In lens mode it
+is warped by the identity instead (2026-12-18, #117, below).
 
 Left: for ~10 s after each put-on every commit blocks ~10.7 ms in `MSMFB_ATOMIC_COMMIT` (until the next vsync), so
 every frame is a vsync late until it stops (seen three times worn, not with the panels forced on).
@@ -406,3 +407,25 @@ more than 90 degrees from the picture's axis onto the 90-degree ring (its vertex
 fisheye's atan2), and that ring lies inside the drawn part. Only on the nose side did the provider leave the picture
 undrawn past 64 degrees, which vrcompositor stretched as black past the picture's edge. It now draws the whole picture
 (`roomview_gpu.h`).
+
+## 2026-12-18: a jump of the tracking is not turned in lens mode (#117)
+
+The user put the headset on after an hour off the head: for about a second "the SteamVR view was to the left, and in
+front it was very stretched", then it came back. Monado's stats for those seconds: frames turned by 66 to 105 degrees on
+average (115 at most, almost all yaw), "not warped (over 45 deg) 0", then under 1 degree from 4 s on. Meta's tracking
+had given no head sample for 63 minutes (its service restarts at each wake from sleep, and it pauses off the head); put
+on, it started again and relocalized in the room map ("relocalizing", then both room anchors found), a yaw jump, while
+vrcompositor's first frames still carried poses from before it. At the two other put-ons that day the rotation stayed
+under 1 degree (tracking never stopped) or jumped on one frame (94 degrees, after 74 s without samples).
+
+The 45-degree guard above only worked outside lens mode (`!D->lens && angle > WARP_MAX_DEG`): its "show it as is" was a
+raw commit, which in lens mode would show an undistorted image, so lens mode had no guard at all. The frame was turned
+by the jump, and the edge fill of #112 stretched the render's edge over the rest of the view. Now
+`quest1_warp_jump.h` holds the rule: over 45 degrees is a jump, not head motion (fast head turns reach 13.5 degrees),
+and in lens mode such a frame is warped by the identity, i.e. shown as rendered, lens distortion included. The stats
+line counts these as "shown as rendered (over 45 deg)". `test_warp_jump.c` checks the rule on the turns and jumps seen
+worn.
+
+Checked: the test on the headset; Monado rebuilt from the headset's tree, the patch regenerated from it and applied to a
+clean `cfa6078` gives the same files; installed (backup `/root/monado-service.pre-jump`), Monado, SteamVR and Steam came
+back. Not checked yet: a put-on after a long pause, worn (it needs Meta's tracking to stop first).

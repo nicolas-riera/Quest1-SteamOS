@@ -298,12 +298,19 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 					commit_raw = false;
 				} else if (!D->lens && D->fresh && angle < D->knobs.thr_deg && D->knobs.yaw_deg == 0) {
 					commit_raw = true; // close enough: no GPU work
-				} else if (!D->lens && angle > WARP_MAX_DEG) {
-					// not a head motion between render and display (a frame lasts tens of ms): the frame's pose is
-					// from another LOCAL or the tracking jumped (seen worn: 112 and 142 deg while Meta's tracking had
-					// lost the position, 2026-11-07). Warped that far the panels show mostly black: show it as is
+				} else if (!D->lens && q1_warp_jumped(angle)) {
+					// not head motion but a jump of the tracking (quest1_warp_jump.h): the raw commit below shows the
+					// frame as it was rendered
 					D->stats.wild++;
 				} else if (warp_init(t)) {
+					if (q1_warp_jumped(angle)) {
+						// the same in lens mode, where the warp also does the lens distortion: warped by the identity.
+						// Turned by the jump, the view sat to a side with its edge stretched (2026-12-18)
+						D->stats.wild++;
+						q1_warp_turn(delta, angle, delta);
+						q1_warp_turn(delta_top, angle, delta_top);
+						q1_warp_turn(delta_bot, angle, delta_bot);
+					}
 					int o = warp_free_set(D);
 					double gpu_ms = 0;
 					int64_t t0 = os_monotonic_get_ns();
@@ -404,7 +411,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
 		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
 		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
-		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; not warped (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
+		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
 		        "vsync, display at vsync + %.1f ms",
 		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
 		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
@@ -415,7 +422,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->angle_max,
 		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
-		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
+		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
 		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
 		        D->knobs.display_delay_ms);
 		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "

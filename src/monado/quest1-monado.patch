@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..8c07686
+index 0000000..9841b46
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1327 @@
+@@ -0,0 +1,1326 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -447,6 +447,7 @@ index 0000000..8c07686
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
 +#include "quest1_warp_edge.h"
++#include "quest1_warp_jump.h"
 +#include "quest1_spect_spv.h"
 +#include "quest1_warp_spv.h"
 +#include "quest1_compose_spv.h"
@@ -628,8 +629,6 @@ index 0000000..8c07686
 +#define WARP_OUT_SETS 3
 +//! A stale frame is not warped again while its delta moved less than this since the last warp (0.4 px)
 +#define WARP_SKIP_DEG 0.03f
-+//! Larger render-to-display rotations are not head motion (see direct_tick): such frames are shown unwarped
-+#define WARP_MAX_DEG 45.0f
 +
 +//! Objects of the warp pass (see warp_init).
 +struct direct_vk
@@ -724,7 +723,7 @@ index 0000000..8c07686
 +{
 +	int64_t since_ns;
 +	uint32_t warp_commits, fresh_warped, raw_commits, no_set, angle_n, skipped;
-+	uint32_t wild; //!< frames not warped: delta above WARP_MAX_DEG
++	uint32_t wild; //!< frames shown as rendered: delta a jump of the tracking (quest1_warp_jump.h)
 +	double gpu_ms_sum, gpu_ms_max, cpu_ms_sum, angle_sum, angle_max;
 +	double mesh_ms_sum, wait_ms_sum, commit_ms_sum;
 +	double ax_sum, ay_sum, az_sum; //!< |delta| about the head's x / y / z axes (deg)
@@ -3660,10 +3659,10 @@ index 0000000..14c7ebe
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..a061b35
+index 0000000..35bbe08
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,444 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3964,12 +3963,19 @@ index 0000000..a061b35
 +					commit_raw = false;
 +				} else if (!D->lens && D->fresh && angle < D->knobs.thr_deg && D->knobs.yaw_deg == 0) {
 +					commit_raw = true; // close enough: no GPU work
-+				} else if (!D->lens && angle > WARP_MAX_DEG) {
-+					// not a head motion between render and display (a frame lasts tens of ms): the frame's pose is
-+					// from another LOCAL or the tracking jumped (seen worn: 112 and 142 deg while Meta's tracking had
-+					// lost the position, 2026-11-07). Warped that far the panels show mostly black: show it as is
++				} else if (!D->lens && q1_warp_jumped(angle)) {
++					// not head motion but a jump of the tracking (quest1_warp_jump.h): the raw commit below shows the
++					// frame as it was rendered
 +					D->stats.wild++;
 +				} else if (warp_init(t)) {
++					if (q1_warp_jumped(angle)) {
++						// the same in lens mode, where the warp also does the lens distortion: warped by the identity.
++						// Turned by the jump, the view sat to a side with its edge stretched (2026-12-18)
++						D->stats.wild++;
++						q1_warp_turn(delta, angle, delta);
++						q1_warp_turn(delta_top, angle, delta_top);
++						q1_warp_turn(delta_bot, angle, delta_bot);
++					}
 +					int o = warp_free_set(D);
 +					double gpu_ms = 0;
 +					int64_t t0 = os_monotonic_get_ns();
@@ -4070,7 +4076,7 @@ index 0000000..a061b35
 +		U_LOG_W("mdp: direct: %.1f/s warped (%.1f/s of them fresh), %.1f/s raw, %.1f/s kept; warp gpu %.2f ms avg (max %.2f), "
 +		        "cpu %.2f ms (mesh %.2f, gpu wait %.2f, commit %.2f); delta %.2f deg avg (max %.2f), "
 +		        "per axis x %.2f y %.2f z %.2f; o jitter %.2f deg avg (max %.2f); no free set %u; "
-+		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; not warped (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
++		        "late %u (ticks skipped after one %u), vsyncs missed %u, wake max %.2f ms; shown as rendered (over %.0f deg) %u; pose age %.1f ms avg (%.1f..%.1f); tick %.1f ms before the "
 +		        "vsync, display at vsync + %.1f ms",
 +		        s->warp_commits / el, s->fresh_warped / el, s->raw_commits / el, s->skipped / el,
 +		        s->warp_commits ? s->gpu_ms_sum / s->warp_commits : 0.0, s->gpu_ms_max,
@@ -4081,7 +4087,7 @@ index 0000000..a061b35
 +		        s->angle_max,
 +		        s->angle_n ? s->ax_sum / s->angle_n : 0.0, s->angle_n ? s->ay_sum / s->angle_n : 0.0,
 +		        s->angle_n ? s->az_sum / s->angle_n : 0.0, s->oe_n ? s->oe_sum / s->oe_n : 0.0, s->oe_max,
-+		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
++		        s->no_set, s->late, s->late_skips, s->gaps, s->wake_ms_max, (double)Q1_WARP_MAX_DEG, s->wild, s->age_n ? s->age_ms_sum / s->age_n : 0.0, s->age_ms_min,
 +		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
 +		        D->knobs.display_delay_ms);
 +		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
@@ -10528,6 +10534,59 @@ index 0000000..ed4f8f6
 +	}
 +	return t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
 +}
+diff --git a/src/xrt/compositor/main/quest1_warp_jump.h b/src/xrt/compositor/main/quest1_warp_jump.h
+new file mode 100644
+index 0000000..90ab40d
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_warp_jump.h
+@@ -0,0 +1,47 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief The warp's turn when the tracking jumped between a frame's render and its display (comp_window_mdp_tick.c).
++ *
++ * The warp turns each frame from the head pose vrcompositor rendered it for to the pose it is shown at. That turn is
++ * head motion over tens of milliseconds: a few degrees, 13.5 at most on fast turns (2026-12-18, worn, issue #112). A turn
++ * of more than 45 degrees is not head motion: the frame's pose is from another LOCAL, or the tracking jumped. Seen worn:
++ * 112 and 142 degrees while Meta's tracking had lost the position (2026-11-07), and 66 to 115 degrees for 4 s when the
++ * headset was put on after an hour off the head (2026-12-18). Meta's tracking had restarted on the wake and relocalized
++ * in the room map then (a yaw jump), and the frames vrcompositor had rendered before it were turned by that jump: "the
++ * SteamVR view was to the left, and in front it was very stretched" (user; the stretch is the edge fill of
++ * quest1_warp_edge.h).
++ *
++ * Such a frame is shown as it was rendered. Before lens mode that was a raw commit; in lens mode the warp also does the
++ * lens distortion, so it is warped by the identity instead. The frames rendered after the jump are turned as usual.
++ *
++ * No Vulkan in here: test_warp_jump.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <string.h>
++
++//! Larger render-to-display rotations (degrees) are not head motion
++#define Q1_WARP_MAX_DEG 45.0f
++
++//! Whether a frame's render-to-display rotation (degrees) is a jump of the tracking rather than head motion
++static inline bool
++q1_warp_jumped(float angle_deg)
++{
++	return angle_deg > Q1_WARP_MAX_DEG;
++}
++
++//! The rotation the warp turns a frame by (a quaternion x, y, z, w): its render-to-display rotation `delta`, or the
++//! identity (the frame as rendered) when that is a jump
++static inline void
++q1_warp_turn(const float delta[4], float angle_deg, float out[4])
++{
++	if (q1_warp_jumped(angle_deg)) {
++		out[0] = out[1] = out[2] = 0.0f;
++		out[3] = 1.0f;
++		return;
++	}
++	memmove(out, delta, 4 * sizeof(float));
++}
 diff --git a/src/xrt/compositor/main/quest1_warp_spv.h b/src/xrt/compositor/main/quest1_warp_spv.h
 new file mode 100644
 index 0000000..69e4fd5
@@ -10944,6 +11003,92 @@ index 0000000..0dfca78
 +		return 1;
 +	}
 +	printf("warp edge: all checks passed\n");
++	return 0;
++}
+diff --git a/src/xrt/compositor/main/test_warp_jump.c b/src/xrt/compositor/main/test_warp_jump.c
+new file mode 100644
+index 0000000..c986b76
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_jump.c
+@@ -0,0 +1,80 @@
++// Unit test of quest1_warp_jump.h: head motion between a frame's render and its display is turned by the warp, a jump of
++// the tracking (over 45 degrees) is shown as the frame was rendered.
++// Build: gcc -std=gnu11 -O2 test_warp_jump.c -o test_warp_jump
++#include "quest1_warp_jump.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++//! A yaw of `deg` degrees (about y) as a quaternion, near enough for these checks: sin and cos of half the angle from
++//! their first terms (no libm)
++static void
++yaw(float deg, float q[4])
++{
++	float h = deg * 3.14159265f / 360.0f;
++	q[0] = 0.0f;
++	q[1] = h - h * h * h / 6.0f;
++	q[2] = 0.0f;
++	q[3] = 1.0f - h * h / 2.0f;
++}
++
++static bool
++is_identity(const float q[4])
++{
++	return q[0] == 0.0f && q[1] == 0.0f && q[2] == 0.0f && q[3] == 1.0f;
++}
++
++static bool
++same(const float a[4], const float b[4])
++{
++	return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
++}
++
++int
++main(void)
++{
++	float d[4], out[4];
++
++	// head motion: calm use (under 1.6 degrees), fast turns (up to 13.5), the limit itself: turned
++	const float turns[] = {0.0f, 0.5f, 1.6f, 13.5f, 45.0f};
++	for (unsigned i = 0; i < sizeof(turns) / sizeof(turns[0]); i++) {
++		CHECK(!q1_warp_jumped(turns[i]));
++		yaw(turns[i], d);
++		q1_warp_turn(d, turns[i], out);
++		CHECK(same(out, d));
++	}
++
++	// jumps of the tracking seen worn: the wake relocalization (66 to 115 degrees, 2026-12-18), the position lost
++	// (112 and 142, 2026-11-07): shown as rendered
++	const float jumps[] = {45.1f, 66.0f, 105.0f, 114.8f, 142.0f, 180.0f};
++	for (unsigned i = 0; i < sizeof(jumps) / sizeof(jumps[0]); i++) {
++		CHECK(q1_warp_jumped(jumps[i]));
++		yaw(jumps[i], d);
++		q1_warp_turn(d, jumps[i], out);
++		CHECK(is_identity(out));
++	}
++
++	// in place (the tick passes the same array)
++	yaw(105.0f, d);
++	q1_warp_turn(d, 105.0f, d);
++	CHECK(is_identity(d));
++	yaw(10.0f, d);
++	float keep[4] = {d[0], d[1], d[2], d[3]};
++	q1_warp_turn(d, 10.0f, d);
++	CHECK(same(d, keep));
++
++	if (fails) {
++		fprintf(stderr, "warp jump: %d checks failed\n", fails);
++		return 1;
++	}
++	printf("warp jump: all checks passed\n");
 +	return 0;
 +}
 diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt

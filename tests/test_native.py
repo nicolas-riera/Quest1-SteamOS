@@ -39,6 +39,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_logcap.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
 ]
 
 

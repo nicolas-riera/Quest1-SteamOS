@@ -37,6 +37,7 @@
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
+#include "quest1_warp_jump.h"
 #include "quest1_spect_spv.h"
 #include "quest1_warp_spv.h"
 #include "quest1_compose_spv.h"
@@ -218,8 +219,6 @@ struct direct_buf
 #define WARP_OUT_SETS 3
 //! A stale frame is not warped again while its delta moved less than this since the last warp (0.4 px)
 #define WARP_SKIP_DEG 0.03f
-//! Larger render-to-display rotations are not head motion (see direct_tick): such frames are shown unwarped
-#define WARP_MAX_DEG 45.0f
 
 //! Objects of the warp pass (see warp_init).
 struct direct_vk
@@ -314,7 +313,7 @@ struct mdp_direct_stats
 {
 	int64_t since_ns;
 	uint32_t warp_commits, fresh_warped, raw_commits, no_set, angle_n, skipped;
-	uint32_t wild; //!< frames not warped: delta above WARP_MAX_DEG
+	uint32_t wild; //!< frames shown as rendered: delta a jump of the tracking (quest1_warp_jump.h)
 	double gpu_ms_sum, gpu_ms_max, cpu_ms_sum, angle_sum, angle_max;
 	double mesh_ms_sum, wait_ms_sum, commit_ms_sum;
 	double ax_sum, ay_sum, az_sum; //!< |delta| about the head's x / y / z axes (deg)
