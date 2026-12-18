@@ -11,8 +11,9 @@
 //   puts the controller's heading on the head's when it connects and whenever the Windows button is held 1.2 s (as the
 //   Touch controllers, controllers_update.cpp);
 // - the position: from the LEDs in the cameras' CONTROLLER frames (OpticalLoop below, wmr_track.h), which also gives
-//   the heading; without a recent optical fix, the Touch controllers' arm model (elbow beside and below the head,
-//   turning with its heading, forearm 30 cm along the aim).
+//   the heading, carried between frame sets and for 300 ms without any by the IMU (wmr_fusion.h); then held where it
+//   was seen last; before any optical fix, the Touch controllers' arm model (elbow beside and below the head, turning
+//   with its heading, forearm 30 cm along the aim).
 // Poses are in SteamVR's raw space (the HMD's, read with GetRawTrackedDevicePoses), so the driver-from-world
 // transforms are identity.
 // Haptics: SteamVR's vibration events go to q1wmrd through the shared memory (amplitude, duration, a counter).
@@ -25,6 +26,7 @@
 #include "../q1wmr/q1wmr_shm_map.h"
 #include "camera.h"
 #include "quest1_camera_ring.h"
+#include "wmr_fusion.h"
 #include "wmr_track.h"
 
 #include <openvr_driver.h>
@@ -299,27 +301,31 @@ std::atomic<WmrController *> g_dev[2] = {{nullptr}, {nullptr}}; //!< set once by
 std::mutex g_headAtLock;
 std::function<bool(int64_t, HmdMatrix34_t &)> g_headAt; //!< the head pose in the raw space at a CLOCK_MONOTONIC time
 
-//! What the update thread hands the optical thread: each controller's recent IMU orientations and its LEDs.
-struct ImuHistory
+//! What the update thread shares with the optical thread per controller: its LEDs and the position filter
+//! (wmr_fusion.h), fed with every IMU sample by the update thread, corrected at each fix by the optical thread.
+struct HandState
 {
-	struct Sample
-	{
-		int64_t t;
-		double q[4];
-	};
 	std::mutex m;
-	Sample s[96] = {}; // ~1 s at the update thread's 90 Hz
-	int n = 0;
 	bool connected = false;
 	std::vector<q1opt::Led> leds;
-	void Push(const q1wmr_controller &c)
+	q1opt::HandFilter filt;
+	uint32_t imuCount = 0; //!< q1wmrd's count of the last sample taken
+	bool imuStarted = false;
+	//! the samples q1wmrd wrote since the last call (its ring holds the last ~280 ms), the LEDs when they change
+	void Push(const q1wmr_controller &c, double heading)
 	{
 		std::lock_guard<std::mutex> l(m);
 		connected = true;
-		if (n && s[(n - 1) % 96].t == c.time_ns)
-			return;
-		s[n % 96] = Sample{c.time_ns, {c.q[0], c.q[1], c.q[2], c.q[3]}};
-		n++;
+		const uint32_t count = c.imu_count;
+		uint32_t k = imuStarted ? imuCount : count;
+		if (count - k > Q1WMR_IMU_RING)
+			k = count - Q1WMR_IMU_RING;
+		for (; k != count; k++) {
+			const q1wmr_imu_sample &smp = c.imu[k % Q1WMR_IMU_RING];
+			filt.Imu(smp.time_ns, q1opt::Quat{smp.q[0], smp.q[1], smp.q[2], smp.q[3]},
+			         q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]), heading);
+		}
+		imuCount = count, imuStarted = true;
 		if (leds.size() != c.led_count) {
 			leds.clear();
 			for (uint32_t i = 0; i < c.led_count && i < Q1WMR_MAX_LEDS; i++) {
@@ -330,28 +336,39 @@ struct ImuHistory
 			}
 		}
 	}
-	//! the orientation of the sample nearest to t (within 50 ms) and the LEDs
+	void Disconnect()
+	{
+		std::lock_guard<std::mutex> l(m);
+		connected = false;
+		filt.Reset();
+		imuStarted = false;
+	}
+	//! the IMU's orientation at a capture, the filter's position there, and the LEDs
 	bool At(int64_t t, q1opt::HandInput &out)
 	{
 		std::lock_guard<std::mutex> l(m);
-		out.connected = false;
-		if (!connected || !n || leds.size() < 4)
+		out = q1opt::HandInput();
+		if (!connected || leds.size() < 4 || !filt.OrientationAt(t, out.imu))
 			return false;
-		int best = -1;
-		int64_t bd = 50000000;
-		for (int i = std::max(0, n - 96); i < n; i++) {
-			const int64_t d = llabs(s[i % 96].t - t);
-			if (d < bd)
-				bd = d, best = i;
-		}
-		if (best < 0)
-			return false;
-		out.imu = q1opt::FromQuat(s[best % 96].q);
+		q1opt::V3 v;
+		out.havePred = t - filt.LastFix() < 500000000 && filt.At(t, out.predP, v, &out.predSigma);
 		out.leds = leds;
 		out.connected = true;
 		return true;
 	}
-} g_imu[2];
+} g_hand[2];
+
+//! The Touch controllers' grips where Meta's tracking sees them (their LEDs flash in the same CONTROLLER frames)
+struct TouchSeen
+{
+	std::mutex m;
+	double p[2][3] = {};
+	int64_t at[2] = {};
+} g_touch;
+
+//! The IMU carries the position this long after the last fix (test_wmr_fusion.cpp: 17 mm off after 200 ms of a fast
+//! swing); then the controller is held where it was (Update).
+const int64_t kDeadReckonNs = 300000000;
 
 std::mutex g_fixLock;
 q1opt::HandFix g_fix[2]; //!< the optical thread's last fixes, read by the update thread
@@ -430,12 +447,34 @@ private:
 	int64_t touched = 0;
 };
 
-//! Sets the LEDs' pulse q1wmrd asks each controller for (0: none)
-void SetPulse(int hand, uint32_t pulse)
+//! Sets the LEDs' pulse q1wmrd asks each controller for (0: none), and their phase (LedPhase)
+void SetLeds(int hand, uint32_t pulse, int adjUs = 0, int ditherUs = 0)
 {
 	std::lock_guard<std::mutex> l(g_shmLock);
-	if (g_shm)
-		__atomic_store_n(&g_shm->hand[hand].led_pulse, pulse, __ATOMIC_RELEASE);
+	if (!g_shm)
+		return;
+	q1wmr_controller *c = &g_shm->hand[hand];
+	__atomic_store_n(&c->led_phase_adj_us, adjUs, __ATOMIC_RELEASE);
+	__atomic_store_n(&c->led_dither_us, ditherUs, __ATOMIC_RELEASE);
+	__atomic_store_n(&c->led_pulse, pulse, __ATOMIC_RELEASE);
+}
+
+//! How q1wmrd timed the LEDs for the exposure captured at cap (its led_sent ring); false when it did not
+bool LedsSentFor(int hand, int64_t cap, int &adjUs, int &ditherUs)
+{
+	std::lock_guard<std::mutex> l(g_shmLock);
+	if (!g_shm)
+		return false;
+	const q1wmr_controller *c = &g_shm->hand[hand];
+	const uint32_t n = __atomic_load_n(&c->led_sent_count, __ATOMIC_ACQUIRE);
+	for (uint32_t i = 0; i < Q1WMR_LED_RING && i < n; i++) {
+		const q1wmr_led_sent e = c->led_sent[(n - 1 - i) % Q1WMR_LED_RING];
+		if (llabs(e.exposure_ns - cap) < 3000000) {
+			adjUs = e.adj_us, ditherUs = e.dither_us;
+			return true;
+		}
+	}
+	return false;
 }
 
 void OpticalLoop()
@@ -447,21 +486,24 @@ void OpticalLoop()
 	double calibTried = -100;
 	CtlFrames frames;
 	q1opt::Tracker tracker;
+	q1opt::LedPhase phase[2];
 	int pulse[2] = {399, 399}, missed[2] = {};
 	bool pulsing[2] = {};
 	std::vector<q1opt::View> views;
 	std::vector<q1opt::Blob> blobs;
 	// statistics, logged every 30 s while a controller is connected
-	int stFrames = 0, stBlobs = 0, stFound[2] = {}, stAcq = 0, stFail = 0, stFailIn = 0, stFailExp = 0;
+	int stFrames = 0, stBlobs = 0, stFound[2] = {}, stSearched[2] = {}, stFail = 0, stFailIn = 0, stFailExp = 0;
+	int stRefused = 0, stAvoided = 0;
 	double stFailRms = 0;
 	double stMs = 0, stAt = Now();
 	while (g_running) {
 		const int conn = g_connected.load();
 		for (int h = 0; h < 2; h++)
 			if (!(conn & (1 << h)) && pulsing[h]) {
-				SetPulse(h, 0);
+				SetLeds(h, 0);
 				pulsing[h] = false;
 				tracker.Forget(h);
+				phase[h] = q1opt::LedPhase();
 				std::lock_guard<std::mutex> l(g_fixLock);
 				g_fix[h] = q1opt::HandFix();
 			}
@@ -493,7 +535,7 @@ void OpticalLoop()
 		}
 		for (int h = 0; h < 2; h++)
 			if (conn & (1 << h)) {
-				SetPulse(h, (uint32_t)pulse[h]);
+				SetLeds(h, (uint32_t)pulse[h], phase[h].Adj(), phase[h].ditherUs);
 				pulsing[h] = true;
 			}
 		const uint8_t *px = nullptr;
@@ -542,43 +584,67 @@ void OpticalLoop()
 		q1opt::HandInput in[2];
 		for (int h = 0; h < 2; h++)
 			if (conn & (1 << h))
-				g_imu[h].At(cap, in[h]);
-		const bool wasValid[2] = {tracker.Fix(0).valid, tracker.Fix(1).valid};
-		tracker.Step(views, in, cap);
+				g_hand[h].At(cap, in[h]);
+		// the Touch controllers Meta's tracking saw around the capture: their LEDs are in these frames too
+		std::vector<q1opt::Avoid> avoid;
+		{
+			std::lock_guard<std::mutex> l(g_touch.m);
+			for (int h = 0; h < 2; h++)
+				if (g_touch.at[h] && llabs(g_touch.at[h] - cap) < 150000000)
+					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
+		}
+		tracker.Step(views, in, cap, avoid);
+		for (const q1opt::View &v : views)
+			for (int o : v.owner)
+				stAvoided += o == q1opt::Tracker::kAvoided;
 		for (int h = 0; h < 2; h++) {
+			if (!in[h].connected)
+				continue;
 			const q1opt::HandFix &f = tracker.Fix(h);
-			const bool now = f.valid && f.captureNs == cap;
+			bool now = f.valid && f.captureNs == cap;
+			if (now) {
+				// the position filter takes the fix at its capture (or refuses a jump it can't explain)
+				const double sigma = std::max(0.0015, f.rmsPx * f.distance / 191 * 2 / sqrt(std::max(1, f.inliers - 2)));
+				std::lock_guard<std::mutex> l(g_hand[h].m);
+				if (!g_hand[h].filt.Correct(cap, f.pose.p, sigma))
+					now = false, stRefused++;
+			}
 			// full brightness once it is missing for 5 frame sets (~170 ms), not at a single miss
-			if (in[h].connected)
-				pulse[h] = now ? q1opt::NextPulse(pulse[h], true, f.peak) : ++missed[h] >= 5 ? 399 : pulse[h];
+			pulse[h] = now ? q1opt::NextPulse(pulse[h], true, f.peak) : ++missed[h] >= 5 ? 399 : pulse[h];
 			if (now)
 				missed[h] = 0;
-			else if (in[h].connected && wasValid[h]) { // a tracked controller lost: why
+			else if (tracker.LastTryTracked(h)) { // a tracked controller lost: why
 				const q1opt::Result &r = tracker.LastTry(h);
 				stFail++, stFailIn += r.inliers, stFailExp += r.expected, stFailRms += r.rmsPx;
 			}
+			int adj = 0, dither = 0;
+			const bool known = LedsSentFor(h, cap, adj, dither);
+			phase[h].Frame(cap, known, adj, dither, now, now ? f.brightness : 0);
 			if (now) {
 				stFound[h]++;
-				if (!wasValid[h])
-					stAcq++;
+				stSearched[h] += f.searched;
+				std::lock_guard<std::mutex> l(g_fixLock);
+				g_fix[h] = f;
 			}
-			std::lock_guard<std::mutex> l(g_fixLock);
-			g_fix[h] = f;
 		}
 		stFrames++, stBlobs += nb, stMs += (NowNs() - t0) * 1e-6;
 		if (Now() - stAt > 30) {
-			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each, left found in %d, right in %d, %d acquisitions, "
-			     "%.1f ms each, pulse %d %d; %d tracked frame sets missed (%.1f LEDs of %.1f, %.2f px)\n",
-			     stFrames, stFrames ? (double)stBlobs / stFrames : 0.0, stFound[0], stFound[1], stAcq,
-			     stFrames ? stMs / stFrames : 0.0, pulse[0], pulse[1], stFail, stFail ? (double)stFailIn / stFail : 0.0,
-			     stFail ? (double)stFailExp / stFail : 0.0, stFail ? stFailRms / stFail : 0.0);
-			stFrames = stBlobs = stFound[0] = stFound[1] = stAcq = stFail = stFailIn = stFailExp = 0;
+			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch), found left %d (%d by a search), "
+			     "right %d (%d), %.1f ms each, pulse %d %d, phase %+d %+d us%s%s, %d fixes refused by the IMU; %d tracked "
+			     "frame sets missed (%.1f LEDs of %.1f, %.2f px)\n",
+			     stFrames, stFrames ? (double)stBlobs / stFrames : 0.0, stAvoided, stFound[0], stSearched[0], stFound[1],
+			     stSearched[1], stFrames ? stMs / stFrames : 0.0, pulse[0], pulse[1], phase[0].Centre(), phase[1].Centre(),
+			     phase[0].Searching() ? " (left searching)" : "", phase[1].Searching() ? " (right searching)" : "",
+			     stRefused, stFail, stFail ? (double)stFailIn / stFail : 0.0, stFail ? (double)stFailExp / stFail : 0.0,
+			     stFail ? stFailRms / stFail : 0.0);
+			stFrames = stBlobs = stFound[0] = stFound[1] = stSearched[0] = stSearched[1] = stFail = stFailIn = stFailExp = 0;
+			stRefused = stAvoided = 0;
 			stMs = stFailRms = 0, stAt = Now();
 		}
 	}
 	for (int h = 0; h < 2; h++)
 		if (pulsing[h])
-			SetPulse(h, 0);
+			SetLeds(h, 0);
 }
 
 //! A consistent copy of one slot (seqlock); false while the writer is in it.
@@ -669,18 +735,25 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		d->yaw = headYaw - Heading(aim0);
 		d->aligned = true;
 	}
-	// the optical fix: the heading the LEDs give, and the position carried from the frame's capture to now
+	// the optical fix: the heading the LEDs give
 	q1opt::HandFix fix;
 	{
 		std::lock_guard<std::mutex> l(g_fixLock);
 		fix = g_fix[d->hand];
 	}
 	const int64_t nowNs = (int64_t)(now * 1e9);
-	const bool optical = fix.valid && nowNs - fix.captureNs < 500000000;
-	if (optical) {
+	if (fix.valid && nowNs - fix.captureNs < 500000000) {
 		const double dy = remainder(fix.heading - d->yaw, 2 * M_PI);
 		// at once the first time, then smoothly (the IMU's heading drifts slowly, and a lost controller keeps its own)
 		d->yaw += d->everOptical ? dy * 0.1 : dy;
+	}
+	// the position: the filter's (wmr_fusion.h: the last fixes carried by the IMU), for kDeadReckonNs after a fix
+	q1opt::V3 fp, fv;
+	bool optical = false;
+	{
+		std::lock_guard<std::mutex> l(g_hand[d->hand].m);
+		const int64_t last = g_hand[d->hand].filt.LastFix();
+		optical = last && nowNs - last < kDeadReckonNs && g_hand[d->hand].filt.At(nowNs, fp, fv);
 	}
 	if (optical != d->optical)
 		WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left",
@@ -694,13 +767,10 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 	const V arm{hp.x + elbow.x + forearm.x, hp.y + elbow.y + forearm.y, hp.z + elbow.z + forearm.z};
 	V vel{}, target;
 	if (optical) {
-		// the body (IMU frame) at the fix's position, carried forward by its velocity (100 ms at most)
-		const double dt = std::min(0.1, std::max(0.0, (nowNs - fix.captureNs) * 1e-9));
-		const Pose body{Mul(yq, imu), {fix.pose.p.x + fix.velocity.x * dt, fix.pose.p.y + fix.velocity.y * dt,
-		                               fix.pose.p.z + fix.velocity.z * dt}};
+		const Pose body{Mul(yq, imu), {fp.x, fp.y, fp.z}};
 		target = Compose(body, aimOff).t;
 		d->lastOptAim = target;
-		vel = {fix.velocity.x, fix.velocity.y, fix.velocity.z};
+		vel = {fv.x, fv.y, fv.z};
 	} else if (d->everOptical) {
 		// lost (as Meta's trackingservice does with the Touch controllers): it stays where it was seen last and only
 		// follows what the arm model changes since (the wrist turning, the head), its orientation the IMU's; it used to
@@ -736,7 +806,7 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 	p.vecVelocity[2] = vel.z;
 	p.poseIsValid = true;
 	p.result = TrackingResult_Running_OK;
-	p.willDriftInYaw = !optical;
+	p.willDriftInYaw = !(fix.valid && nowNs - fix.captureNs < 500000000);
 	d->Publish(p);
 }
 
@@ -795,13 +865,10 @@ void Loop()
 				g_connected &= ~(1 << h);
 			if (live) {
 				any = true;
-				g_imu[h].Push(s);
+				g_hand[h].Push(s, d->yaw);
 				Update(d, s, now);
 			} else if (d->aligned) {
-				{
-					std::lock_guard<std::mutex> l(g_imu[h].m);
-					g_imu[h].connected = false;
-				}
+				g_hand[h].Disconnect();
 				d->aligned = false;
 				d->optical = d->everOptical = false;
 				d->lastUpdate = 0;
@@ -863,6 +930,15 @@ void Quest1Wmr::Shutdown()
 		g_optThread.join();
 	if (g_thread.joinable())
 		g_thread.join();
+}
+
+void Quest1WmrTouchSeen(int hand, const double pos[3])
+{
+	if (hand < 0 || hand > 1)
+		return;
+	std::lock_guard<std::mutex> l(g_touch.m);
+	memcpy(g_touch.p[hand], pos, sizeof(g_touch.p[hand]));
+	g_touch.at[hand] = NowNs();
 }
 
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, HmdMatrix34_t &raw)> headAt)

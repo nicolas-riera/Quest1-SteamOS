@@ -173,10 +173,43 @@ The chain (2026-12-18, first worn test the same evening):
 - Measured on the headset: 6-9 LED blobs per camera in all four; 37 blobs a frame set, 13.7 ms per frame set (the
   searches).
 
+Towards a WMR headset's tracking (2026-12-18, after the first worn test; checked on synthetic data, not yet on the
+headset):
+- The position filter (`wmr_fusion.h`, `test_wmr_fusion.cpp`): q1wmrd now publishes every IMU sample (shared memory
+  version 4: a ring of 32) with its own time, the controller's clock mapped with the link's smallest delay rather than
+  the report's arrival (a few ms later, and jittery), and its acceleration without gravity (the 1 g followed at rest).
+  The driver runs a Kalman filter per axis (position, velocity, accelerometer bias) on them; each optical fix is taken
+  at its capture, 20-40 ms in the past: the filter goes back to the sample before it and runs the later ones again.
+  Synthetic swings up to 18 m/s^2, 2 mm of optical noise, 2 degrees of tilt error, the IMU 4 ms late: 4.5 mm RMS off
+  (the last fix carried by its velocity, the earlier way: 43.6 mm); 200 ms without a fix in a swing: 17 mm off at the
+  end (185 mm without the IMU). The controller is shown from the filter for 300 ms after the last fix, then held. A fix
+  more than 6 standard deviations from the filter is refused, unless three in a row agree.
+- Tracking from the filter's prediction at the capture, the search radius from its spread (8 to 40 px): synthetic fast
+  swings (up to ~13 m/s^2) were found in 90 of 90 frame sets, 66 from the last fix's velocity.
+- A search after a loss uses the last fix's heading (the IMU's drifts slowly): only headings within 11 degrees of it,
+  plus 1 degree per second since, up to 34 degrees, for 20 s; 2.3 ms instead of 10 on the PC. A search's pose more
+  than 3 standard deviations plus 5 cm from where the filter still puts the controller is refused.
+- Every pose must agree with the IMU's tilt within 7 degrees (and, tracking, with the heading within 9 degrees): the
+  LEDs are on a ring, and the ring turned about its axis by a few LEDs fits nearly as well (synthetic: 94 degrees off,
+  19 of 22 LEDs at 0.97 px). A search also needs 70 % of the LEDs facing a camera (was 60 %).
+- The Touch controllers: their LEDs flash on the same CONTROLLER exposures, and a search took them for the WMR
+  controller (synthetic, same constellation and tilt: 20 times of 20; the user saw it). The driver's Touch update
+  gives wmr.cpp each Touch grip Meta's tracking sees; blobs whose ray passes within 15 cm of it are kept out of the
+  searches, and out of the tracking unless a tracked WMR controller is near it: 0 of 20.
+- The LEDs' phase from the images (`LedPhase`, as Windows' `OpticalSyncProcessor`): q1wmrd sends the flash alternately
+  0.3 ms later and earlier (its `led_sent` ring says which, for each exposure); over 16 pairs of frame sets, the
+  brighter side moves the phase by up to half the dither. A controller not found for 1 s is searched for with the
+  phase 1 to 5 ms either side of the last good one, every other frame set. Synthetic (a ±1 ms window, the phase
+  drifting 2 ms in a minute, then jumping 3 ms out of view): found in 100 % of the frame sets, again 0.1 s after the
+  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length").
+- Tools: `tools/headset-dev/wmr-record.patch` (test only) records what the tracking sees (blobs, IMU samples, head
+  poses, LED timing; no image) while `/tmp/quest1-wmr-record` exists; `wmr_replay.cpp` runs the tracking again on it
+  on the PC.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- Optical tracking to the quality of a WMR headset: the LEDs' phase from the images (Windows' `OpticalSyncProcessor`,
-  "RoughSync" then "EstimatedSync"), the position between frame sets from the IMU's acceleration (now: the optical
-  velocity), the Touch controllers' LEDs kept out, the searches' CPU time.
+- Optical tracking to the quality of a WMR headset: check the above on the headset (a recording of real motion, then
+  worn), the IMU's time against the cameras' (the link's smallest delay is taken for zero), the CPU time per frame
+  set.

@@ -195,6 +195,7 @@ struct Blob
 {
 	double x = 0, y = 0; //!< centroid (pixel centres at integers), weighted by the brightness above the threshold
 	int area = 0, peak = 0;
+	double sum = 0; //!< the brightness above the threshold, summed (how much of the LED's flash the exposure caught)
 };
 
 //! The bright spots of an 8-bit image: 8-connected pixels >= thr; spots larger than maxArea (a lamp, a window) are left
@@ -268,7 +269,7 @@ inline void FindBlobs(const uint8_t *img, int w, int h, int stride, int thr, int
 	}
 	for (size_t i = 0; i < acc.size(); i++)
 		if (acc[i].area && find((int)i) == (int)i && acc[i].area <= maxArea)
-			out.push_back(Blob{acc[i].sx / acc[i].sw, acc[i].sy / acc[i].sw, acc[i].area, acc[i].peak});
+			out.push_back(Blob{acc[i].sx / acc[i].sw, acc[i].sy / acc[i].sw, acc[i].area, acc[i].peak, acc[i].sw});
 }
 
 // --- The constellation ------------------------------------------------------------------------------------------------
@@ -321,7 +322,7 @@ struct Params
 	double pairMaxM = 0.06;    //!< LED pairs further apart than this are not tried at acquisition
 	double minDepth = 0.08, maxDepth = 2.0;
 	int minInliers = 5;        //!< a pose needs this many LEDs explained
-	double minSeenFrac = 0.6;  //!< and this share of the LEDs it puts in front of a camera, facing it by more than:
+	double minSeenFrac = 0.7;  //!< and this share of the LEDs it puts in front of a camera, facing it by more than:
 	double facingExpected = 0.45; //!< (a LED seen nearly edge-on may not show: it does not count as missing)
 	int candidates = 6;        //!< acquisition: the best candidates refined
 	double maxRmsPx = 1.0;
@@ -335,6 +336,11 @@ struct Params
 	double trackTiltWeight = 150, trackYawWeight = 150;
 	double tiltWeight = 40;    //!< pixels per radian of tilt away from the IMU's (soft prior)
 	double yawWeight = 0;      //!< pixels per radian of heading away from the prior (0 at acquisition)
+	//! A pose is refused this far (radians) from the IMU's tilt, or, when the heading is known (tracking, a search with
+	//! a hint), from it: the LEDs are on a ring, and the ring turned about its axis by a few LEDs fits the blobs nearly
+	//! as well (synthetic, 2026-12-18: 94 degrees off, 19 of 22 LEDs at 0.97 px), but its tilt is then far from the
+	//! IMU's (the ring's axis leans). The IMU's tilt is good to a degree or two, its heading drifts slowly.
+	double maxTilt = 0.12, maxYaw = 0.15;
 };
 
 struct Result
@@ -343,8 +349,16 @@ struct Result
 	Pose pose;
 	int inliers = 0, expected = 0;
 	double rmsPx = 0;
+	double tiltErr = 0, yawErr = 0; //!< radians from the IMU's tilt and from the heading prior (yawErr: when it counts)
 	std::vector<Match> matches;
 };
+
+//! the angle between the up directions two orientations give the body
+inline double TiltBetween(const M3 &a, const M3 &b)
+{
+	const V3 u = a.T() * V3(0, 1, 0), w = b.T() * V3(0, 1, 0);
+	return atan2(u.Cross(w).Norm(), u.Dot(w));
+}
 
 //! the LED's direction from a camera, or false when it faces away
 inline bool Facing(const Pose &P, const Led &l, const V3 &centre, double facing, V3 &x, V3 &dir)
@@ -544,10 +558,13 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	r.rmsPx = Refine(r.pose, leds, views, r.matches, prior, prm);
 	r.inliers = (int)r.matches.size();
 	r.expected = Expected(r.pose, leds, views, prm.facingExpected);
+	r.tiltErr = TiltBetween(r.pose.R, prior);
+	r.yawErr = prm.yawWeight > 0 ? fabs(YawBetween(r.pose.R, prior)) : 0;
 	if (tracking)
 		r.ok = r.inliers >= prm.trackMinInliers && r.rmsPx <= prm.trackMaxRmsPx && r.inliers >= prm.trackMinSeenFrac * r.expected;
 	else
 		r.ok = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.inliers >= prm.minSeenFrac * r.expected;
+	r.ok = r.ok && r.tiltErr <= prm.maxTilt && r.yawErr <= prm.maxYaw;
 	return r;
 }
 
@@ -577,8 +594,11 @@ inline int CountExplained(const Pose &P, const std::vector<Led> &leds, const std
 }
 
 //! The pose from nothing but the IMU's tilt: two blobs of one camera, two LEDs, the heading and the depths in closed
-//! form; the candidate explaining most LEDs is refined. imu: the IMU's orientation (heading arbitrary).
-inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::vector<View> &views, const Params &prm)
+//! form; the candidate explaining most LEDs is refined. imu: the IMU's orientation (heading arbitrary). With a
+//! heading hint (the last fix's: the IMU's heading drifts only slowly), only headings within yawTol of it are tried:
+//! fewer candidates (time), and fewer ways for other lights to pass for the controller.
+inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::vector<View> &views, const Params &prm,
+                      const double *yawHint = nullptr, double yawTol = M_PI)
 {
 	// LED pairs: close together and able to face one camera at once
 	struct Pair
@@ -621,6 +641,8 @@ inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::ve
 						continue;
 					double phi = atan2(B, A), dlt = acos(-C / rr);
 					for (double yaw : {phi + dlt, phi - dlt}) {
+						if (yawHint && fabs(remainder(yaw - *yawHint, 2 * M_PI)) > yawTol)
+							continue;
 						M3 R = RotY(yaw) * imu;
 						V3 D = R * (leds[pr.j].pos - leds[pr.i].pos);
 						// sb rb - sa ra = D (in the plane): least squares for sa, sb
@@ -668,6 +690,9 @@ inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::ve
 	Result best;
 	for (const Cand &c : top) {
 		Result r = Fit(c.pose, leds, views, imu, p2, prm.acquirePx);
+		// with a hint, the refined heading too must stay within it
+		if (r.ok && yawHint && fabs(remainder(YawBetween(r.pose.R, imu) - *yawHint, 2 * M_PI)) > yawTol + 0.05)
+			r.ok = false;
 		if (r.ok && (!best.ok || r.inliers > best.inliers || (r.inliers == best.inliers && r.rmsPx < best.rmsPx)))
 			best = r;
 	}

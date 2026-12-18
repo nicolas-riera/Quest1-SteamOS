@@ -821,6 +821,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) { // where it is put down, for the hands mode
 			hd.lastCtrlPos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
 			hd.haveCtrlPos = true;
+			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
+			const double tp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+			Quest1WmrTouchSeen(d->left ? 0 : 1, tp);
 		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;

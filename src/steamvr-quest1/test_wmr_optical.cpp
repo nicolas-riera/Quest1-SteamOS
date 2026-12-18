@@ -231,6 +231,31 @@ static void TestAcquireAndTrack()
 	assert(wrong == 0 && tried >= 20 && acquired >= tried * 9 / 10 && tracked >= acquired * 9 / 10);
 }
 
+//! one frame set with the given constellations at their poses (each LED dropped with dropFrac)
+static std::vector<View> RenderMany(const std::vector<Camera> &cams, const std::vector<const std::vector<Led> *> &models,
+                                    const std::vector<Pose> &poses, double dropFrac)
+{
+	std::vector<View> views;
+	for (const Camera &c : cams) {
+		View v;
+		v.centre = c.t, v.worldFromCam = c.R, v.cam = &c, v.f = c.f;
+		for (size_t m = 0; m < models.size(); m++)
+			for (const Led &l : *models[m]) {
+				V3 x, dir;
+				double px, py;
+				if (!Facing(poses[m], l, c.t, 0.25, x, dir) || Rand(0, 1) < dropFrac || !c.Project(c.R.T() * (x - c.t), px, py))
+					continue;
+				Blob b;
+				b.x = px + 0.35 * Gauss(), b.y = py + 0.35 * Gauss(), b.area = 4, b.peak = 200, b.sum = 400;
+				v.blobs.push_back(b);
+			}
+		for (const Blob &b : v.blobs)
+			v.rays.push_back(c.R * c.Unproject(b.x, b.y));
+		views.push_back(v);
+	}
+	return views;
+}
+
 //! two controllers (the left one's LEDs mirrored) moving for 2 s in front of the head, through the Tracker
 static void TestTrackerSequence()
 {
@@ -294,7 +319,164 @@ static void TestTrackerSequence()
 	// the pulse: full while not found, down while the blobs saturate, up while they are dim
 	assert(NextPulse(100, false, 0) == 399);
 	assert(NextPulse(200, true, 250) < 200 && NextPulse(200, true, 100) > 200 && NextPulse(200, true, 200) == 200);
-	assert(NextPulse(20, true, 255) == 20 && NextPulse(399, true, 50) == 399);
+	assert(NextPulse(130, true, 255) == 120 && NextPulse(399, true, 50) == 399);
+}
+
+//! A Touch controller's LEDs where the WMR controller is not in view: with the same constellation and the same tilt
+//! (the worst case) a search takes them for the controller; kept out, nothing is found.
+static void TestTouchKeptOut()
+{
+	const std::vector<Led> leds = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	srand(21);
+	int foundWith = 0, foundWithout = 0, tries = 0;
+	for (int k = 0; k < 20; k++) {
+		Pose touch = RandomPose();
+		std::vector<View> views = RenderMany(cams, {&leds}, {touch}, 0.1);
+		int nb = 0;
+		for (const View &v : views)
+			nb += (int)v.blobs.size();
+		if (nb < 8)
+			continue;
+		tries++;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = leds;
+		in[1].imu = RotY(0.7) * touch.R; // the WMR controller held at the Touch's tilt, somewhere out of view
+		Tracker a, b;
+		std::vector<View> v1 = views, v2 = views;
+		a.Step(v1, in, 1000000000);
+		b.Step(v2, in, 1000000000, {Avoid{touch.p + touch.R * V3(0, 0.04, -0.03), 0.15}});
+		foundWithout += a.Fix(1).valid;
+		foundWith += b.Fix(1).valid;
+	}
+	printf("test_wmr_optical: Touch controller in view, the WMR one not: taken for it %d of %d times, %d kept out\n",
+	       foundWithout, tries, foundWith);
+	assert(tries >= 10 && foundWithout >= tries / 2 && foundWith == 0);
+}
+
+//! A search with the last heading as a hint: the same poses found, faster; and nothing with a hint far from the truth.
+static void TestHeadingHint()
+{
+	const std::vector<Led> leds = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	Params prm;
+	srand(31);
+	int tried = 0, found = 0, foundFar = 0;
+	double tFree = 0, tHint = 0;
+	for (int k = 0; k < 30; k++) {
+		Pose truth = RandomPose();
+		int seen = 0;
+		std::vector<View> views = Render(cams, leds, truth, 0.35, 0.1, 2, &seen);
+		if (seen < 7)
+			continue;
+		tried++;
+		const double imuHeading = Rand(-M_PI, M_PI);
+		M3 imu = RotY(-imuHeading) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * truth.R;
+		timespec t0, t1, t2;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		Acquire(imu, leds, views, prm);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		const double hint = imuHeading + 0.1; // ~6 degrees of drift since the last fix
+		Result r = Acquire(imu, leds, views, prm, &hint, 0.2);
+		clock_gettime(CLOCK_MONOTONIC, &t2);
+		tFree += (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+		tHint += (t2.tv_sec - t1.tv_sec) * 1e3 + (t2.tv_nsec - t1.tv_nsec) / 1e6;
+		if (r.ok && (r.pose.p - truth.p).Norm() < 0.01)
+			found++;
+		// a hint 30 degrees off seeds no right candidate. This ring turned 15-40 degrees about its axis still fits 70-90 %
+		// of the LEDs within 1 px (2026-12-18: 6 of 30); the search without a hint keeps the pose explaining most, the
+		// true one. Hence a hint only while the IMU's heading can't have drifted that far (Tracker::hintMaxTol), and
+		// the tracker checks a search's pose against the position filter's.
+		const double far = imuHeading + 0.5;
+		Result rf = Acquire(imu, leds, views, prm, &far, 0.2);
+		if (rf.ok && (rf.pose.p - truth.p).Norm() > 0.01) {
+			foundFar++;
+			printf("  wrong hint %d: %.0f mm %.1f deg off, %d of %d expected, %.2f px\n", k, (rf.pose.p - truth.p).Norm() * 1e3,
+			       AngleBetween(rf.pose.R, truth.R) * 180 / M_PI, rf.inliers, rf.expected, rf.rmsPx);
+		}
+	}
+	printf("test_wmr_optical: search with the heading hint: %d of %d, %.1f ms each (%.1f without), %d wrong with a wrong hint\n",
+	       found, tried, tHint / std::max(1, tried), tFree / std::max(1, tried), foundFar);
+	assert(tried >= 15 && found >= tried * 9 / 10 && foundFar <= tried / 4 && tHint < tFree / 2);
+}
+
+//! Fast swings (up to ~13 m/s^2): tracked from the position filter's prediction (its error a few mm) rather than the
+//! last fix's velocity.
+static void TestFastWithPrediction()
+{
+	std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	int found[2] = {}, frames = 0, wrong = 0;
+	for (int mode = 0; mode < 2; mode++) {
+		srand(41);
+		Tracker tr;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		for (int f = 0; f < 90; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.18 + 0.15 * sin(2 * M_PI * 1.5 * t), -0.25 + 0.08 * sin(2 * M_PI * 1.2 * t), -0.42);
+			P.R = RotY(0.3 + 0.5 * sin(0.9 * t)) * Exp(V3(0.5, 0, 0.2));
+			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+			in[1].imu = RotY(-0.4) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * P.R;
+			in[1].havePred = mode == 1 && f > 0;
+			in[1].predP = P.p + V3(Gauss(), Gauss(), Gauss()) * 0.003;
+			in[1].predSigma = 0.004;
+			const int64_t ns = (int64_t)(t * 1e9) + 1000000000;
+			tr.Step(views, in, ns);
+			if (mode == 0)
+				frames++;
+			const HandFix &fx = tr.Fix(1);
+			if (fx.valid && fx.captureNs == ns) {
+				found[mode]++;
+				if ((fx.pose.p - P.p).Norm() > 0.02)
+					wrong++;
+			}
+		}
+	}
+	printf("test_wmr_optical: fast swings: found in %d of %d frame sets from the last velocity, %d from the prediction\n",
+	       found[0], frames, found[1]);
+	assert(wrong == 0 && found[1] >= frames * 9 / 10 && found[1] > found[0]);
+}
+
+//! The LEDs' phase followed from the images: the flash shows in a window of +-1 ms around the true phase (fading out
+//! over 0.4 ms past it); the true phase drifts 2 ms over a minute, then jumps 3 ms while the controller is out of view.
+static void TestLedPhase()
+{
+	LedPhase lp;
+	srand(51);
+	double truth = 600; // us, against q1wmrd's measured phase
+	int adjSent[2] = {0, 0}, dither = 300, foundDrift = 0, framesDrift = 0;
+	int64_t refoundAfter = -1;
+	for (int f = 0; f < 30 * 70; f++) {
+		const int64_t ns = 1000000000ll + f * 33333333ll;
+		const double t = f / 30.0;
+		if (t < 60)
+			truth = 600 + 2000 * t / 60;
+		else if (t < 62)
+			truth = 2600 + 3000; // out of view meanwhile: the phase slid
+		// q1wmrd: the adjustment the driver wrote a frame set ago, the dither alternating
+		dither = -dither;
+		const int adj = adjSent[0];
+		const double off = adj + dither - truth;
+		double b = fabs(off) < 1000 ? 1 : fabs(off) < 1400 ? (1400 - fabs(off)) / 400 : 0;
+		b *= 1 + 0.05 * Gauss();
+		const bool inView = !(t >= 60 && t < 62);
+		const bool found = inView && b > 0.2;
+		lp.Frame(ns, true, adj, dither, found, found ? 1000 * b : 0);
+		adjSent[0] = adjSent[1], adjSent[1] = lp.Adj();
+		if (t >= 5 && t < 60) {
+			framesDrift++;
+			foundDrift += found;
+		}
+		if (t >= 62 && found && refoundAfter < 0)
+			refoundAfter = f - 62 * 30;
+	}
+	printf("test_wmr_optical: LED phase: found in %d of %d frame sets while it drifted 2 ms, again %.1f s after a 3 ms jump "
+	       "(centre %d us)\n",
+	       foundDrift, framesDrift, refoundAfter / 30.0, lp.Centre());
+	assert(foundDrift >= framesDrift * 97 / 100 && refoundAfter >= 0 && refoundAfter < 4 * 30);
+	assert(fabs(lp.Centre() - 5600) < 700);
 }
 
 int main()
@@ -304,6 +486,10 @@ int main()
 	TestBlobs();
 	TestAcquireAndTrack();
 	TestTrackerSequence();
+	TestTouchKeptOut();
+	TestHeadingHint();
+	TestFastWithPrediction();
+	TestLedPhase();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

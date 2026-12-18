@@ -24,3 +24,8 @@ bool Quest1WmrConnected();
 //! From the HMD's Activate (nullptr from its Deactivate): the head pose in the raw tracking space at a CLOCK_MONOTONIC
 //! time, for placing the cameras' rays at a frame's capture (optical tracking).
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, vr::HmdMatrix34_t &raw)> headAt);
+
+//! From the Touch controllers' update: where Meta's tracking sees a Touch controller's grip now (raw tracking space).
+//! Its LEDs flash in the same CONTROLLER frames as the WMR controllers': the optical tracking keeps them out (user,
+//! 2026-12-18: a WMR controller was sometimes taken for a Touch controller).
+void Quest1WmrTouchSeen(int hand, const double pos[3]);
