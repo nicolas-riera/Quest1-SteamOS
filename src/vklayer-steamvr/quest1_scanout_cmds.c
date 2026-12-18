@@ -311,10 +311,6 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, ui
 	next(cb, vc, ic, fv, fi);
 }
 
-static bool qb_draw(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo, uint32_t fin,
-                    PFN_vkCmdDrawIndexed draw_indexed);            // quest1_bounds.c
-static VkPipeline qb_bind(VkCommandBuffer cb, VkPipeline p); // quest1_bounds.c
-
 static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t ic, uint32_t fi, int32_t vo,
                                                    uint32_t fin)
 {
@@ -329,8 +325,6 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p DrawIndexed %u x%u first %u\n", (void *)cb, n, ic, fi);
 	qs_ts_draw(cb, n * ic);
-	if (qb_draw(cb, n, ic, fi, vo, fin, next))
-		return; // the play area's bounds
 	next(cb, n, ic, fi, vo, fin);
 }
 
@@ -356,7 +350,6 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBindPipeline(VkCommandBuffer cb, VkPipel
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
 		p = qd_room_pipeline(p);  // the room view under a keyed stream (quest1_compat_pipelines.c)
 		p = qd_plain_pipeline(p); // the distortion pass without the chroma key while the stream is not keyed
-		p = qb_bind(cb, p);       // the play area's bounds' lines (quest1_bounds.c)
 	}
 	next(cb, bp, p);
 	if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS)

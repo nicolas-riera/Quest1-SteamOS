@@ -2222,6 +2222,9 @@ The bounds, switched live between the three ways, three rounds in one session: S
 no bounds 59.2. A cheaper fragment shader had been tried first and changed nothing (the area is the cost); its commit
 claimed a gain that came from the bounds not being shown in the second run.
 
+2026-12-18: the bands did not show in the headset either, and were removed (below, "The play area's bounds are
+SteamVR's again"). Their 58.7 fps, next to 59.2 without bounds, was most likely the bands drawing nothing.
+
 vrcompositor's fps at the end, VRChat streamed, a spectator session and two controllers in every case, two rounds of
 20 s each:
 
@@ -2346,6 +2349,21 @@ a new picture whose submit came before the last new picture's, with the time of 
 ("a picture older than the one before it shown", `qsp_older_check`). It logged 0 in the next 20 minutes of play.
 In those minutes, each freeze of ~220 ms (one every ~3 minutes) was vrlink ending its stream: "too many packets were
 missing even to retransmit", each time on the newest frame, one the gate had handed on whole.
+
+### The play area's bounds are SteamVR's again (2026-12-18, issue #107)
+
+The user, worn: no bounds at all near the edges of the play area, streamed or not, for some time. On the same boot,
+the layer with its bands turned off: the bounds showed at once; with the bands back (their pipeline made with no face
+culling, in case the band's corners went round the other way: SteamVR's pipeline culls none anyway), none again. So
+the bands of f642f34 (`quest1_bounds.c`, `bounds_strip.vert`) drew nothing a person could see, and the bench that
+measured them (58.7 fps, against 59.2 without bounds) had never looked at the picture: its commit said the look was
+"still to be checked worn". Nothing in SteamVR's two shaders (read again from their SPIR-V: the same outputs, the same
+uniforms) explained it on paper.
+
+They are removed, with their test (`test_bounds_strip.c`), and the bounds are drawn as SteamVR draws them again: 2.0 ms
+of GPU a frame near an edge, which the room view with the dashboard open feels. `tests/test_layer_bounds.py` fails if
+the layer matches SteamVR's bounds shaders again. A new attempt has to show the bounds in a snapshot and worn, at an
+edge of the play area, before anything is measured.
 
 ## 3. PC overlays (desktop and windows in the headset)
 

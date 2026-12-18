@@ -32,7 +32,6 @@ NATIVE = [
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
-    ("src/vklayer-steamvr/test_bounds_strip.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_import_twin.c", "c", ["-std=gnu11"]),

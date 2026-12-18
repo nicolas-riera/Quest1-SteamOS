@@ -75,9 +75,6 @@ static struct
 	const char *name;
 } room_modules[ROOM_MODULES];
 
-static void qb_note_module(const VkShaderModuleCreateInfo *ci, VkShaderModule m); // quest1_bounds.c
-static void qb_forget_module(VkShaderModule m);
-
 static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderModule m, const VkAllocationCallbacks *alloc)
 {
 	VkShaderModule plain = VK_NULL_HANDLE;
@@ -88,8 +85,6 @@ static VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device, VkShaderM
 			plain = plain_modules[i];
 			plain_modules[i] = VK_NULL_HANDLE;
 		}
-	if (m)
-		qb_forget_module(m);
 	for (unsigned i = 0; i < ROOM_MODULES; i++)
 		if (room_modules[i].m == m)
 			room_modules[i].m = VK_NULL_HANDLE;
@@ -234,7 +229,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
                                                          const VkAllocationCallbacks *alloc, VkShaderModule *out)
 {
 	const char *room = room_file_of(ci);
-	const VkShaderModuleCreateInfo *app = ci;
 	VkShaderModuleCreateInfo rewritten, identity;
 	uint32_t *code = NULL, words = 0;
 	int v = distort_layered_version(ci);
@@ -307,8 +301,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const 
 	VkResult r = device_of(device)->CreateShaderModule(device, ci, alloc, out);
 	if (r == VK_SUCCESS && ci->codeSize >= 20 && ci->pCode[0] == 0x07230203)
 		mod_code_put(*out, ci->pCode, (uint32_t)(ci->codeSize / 4));
-	if (r == VK_SUCCESS)
-		qb_note_module(app, *out);
 	if (r == VK_SUCCESS && room) {
 		pthread_mutex_lock(&g_lock);
 		for (unsigned i = 0; i < ROOM_MODULES; i++)
