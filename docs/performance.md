@@ -1627,3 +1627,58 @@ Kernel-side candidates not changed here (needs a boot image rebuild): the 1.36 s
 Smaller items still open on the userland side: `upower` (2.859 s), `android-tracking-boot`
 (4.398 s) and the `wpa_supplicant` dependency that pulls `network.target` into the chain (Steam
 starts before both).
+
+## 2026-12-18: repeat of the upstream boot changes and follow-up measurements
+
+Each trial used a RAM boot over USB. The headset runs the development fork, with its additional
+services still present. For the PR #130 repeat, the on-device modem script and video helper matched
+the PR byte for byte. Steam had the explicit audio dependency from the upstream port. This checks
+those changes on the device, without claiming a fresh upstream installation.
+
+The video helper took 137 ms. Modem prep, core and Wi-Fi took 534, 811 and 1594 ms.
+Steam activated at 11.826 s, Monado at 17.214 s and SteamVR began starting at 17.219 s.
+The splash showed 270 frames with zero failed commits. No units failed. The audio card,
+wlan0, the sensors HAL and q1trackd were present. Service start times below use systemd's
+monotonic timestamps from boot. They do not measure the first interactive frame.
+
+### Charger and kernel configuration (#122, #126)
+
+On a USB boot the charger queued a Type-C disable/enable cycle in the middle of probe and
+then needed the same mutex in its initial status handlers. Queue that cycle only at the end
+of successful probe. Keep both settling delays, the mutex, the cached boot status through
+the worker's final status read, and the existing synchronous cancellation on teardown.
+
+With the same ramdisk and device tree, the SMB2 probe message moved from 2.889734 to
+1.476110 s. Userspace began at 1.986 s. The battery reported charging and good health,
+USB was present and the PC port online. This did not exercise physical cable removal.
+
+Disabling only KALLSYMS_ALL reduced Image.gz-dtb from 19,950,979 to 19,033,636 bytes.
+MemTotal rose from 3,900,268 to 3,902,316 KiB. Userspace began at 1.986 s in both runs.
+Keep KALLSYMS for function names. KGSL trace events and text symbols were present on the
+trimmed boot. DEBUG_FS and FTRACE support the GPU tracing tools, and the power tools
+read debugfs suspend statistics. Leave DM_VERITY_FEC alone to preserve integrity recovery.
+
+Separate builds without SCHED_DEBUG or PM_DEBUG saved only 13,916 and 2,422 compressed
+bytes respectively. The former also removed SYSRQ_SCHED_DEBUG. The latter disabled
+PM_SLEEP_DEBUG and the 60 s DPM_WATCHDOG. Keep both. Those builds were compared on
+the host only, without booting kernels missing those diagnostics.
+
+### UPower (#129)
+
+The original trace had UPower starting at 6.707 s, acquiring its bus name at 9.567 s and
+quest1-battery starting at 9.618 s. On the repeat it ran from 6.755 to 9.613 s. Its five
+power-supply enumeration warnings fell between 8.159 and 8.869 s. The battery helper started
+at 9.635 s. The initial AC and battery status files under /run/vpower were in place at about
+9.7 s, before Steam started at 11.826 s. The USB PC port was online even when the separate
+USB supply said offline. Leave UPower and the shutdown-time fallback intact. The trace
+does not attribute every millisecond inside upowerd.
+
+### Session ordering (#124)
+
+The vendor systemd-user-sessions.service explicitly waited for network.target. A drop-in
+cannot subtract this dependency. A normal-priority generator now copies the installed vendor
+unit on each reload, removing only the network.target token in After=. A local administrator
+unit still wins. On the headset the generated unit retained home.mount, remote-fs.target and
+nss-user-lookup.target. The user manager was ready at 5.336 s with network.target at 7.260 s.
+On the preceding boot they were ready at 8.286 and 7.465 s respectively. SteamVR began
+starting at 12.981 s. Wi-Fi came up on both boots.

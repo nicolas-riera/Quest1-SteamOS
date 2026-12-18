@@ -193,3 +193,36 @@ def test_audio_waits_for_core_not_wifi():
     assert re.search(r"\bandroid-modem\.service\b", after), after
     assert "android-modem-wifi.service" not in after
     assert "holo-audio.service" in unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]
+
+
+def test_boot_probe_defers_only_legacy_work():
+    patch = read(Path(ROOT) / "kernel/smb2-defer-legacy.patch")
+    assert "kernel/smb2-defer-legacy.patch" in read(Path(ROOT) / "tools/build-boot.sh")
+    assert patch.index("device_init_wakeup") < patch.index("+\t\tschedule_work") < patch.index("QPNP SMB2 probed")
+    assert "chg->boot_legacy_pending = true;" in patch
+    assert patch.index("smblib_usb_typec_change(chg)") < patch.index("chg->boot_legacy_pending = false;")
+    assert not re.search(r"^-[^-].*(msleep|mutex_|cancel_work)", patch, re.M)
+
+
+def test_kernel_keeps_tracing_and_function_symbols():
+    options = {}
+    for path in ("recon/kernel.config", "kernel/steamos.config"):
+        for line in read(Path(ROOT) / path).splitlines():
+            m = re.match(r"(?:# )?CONFIG_(\w+)(?:=(\w+)| is not set)$", line)
+            if m:
+                options[m[1]] = m[2] or "n"
+    assert options["KALLSYMS_ALL"] == "n"
+    for name in ("KALLSYMS", "FTRACE", "DEBUG_FS", "DM_VERITY_FEC"):
+        assert options[name] == "y"
+
+
+def test_session_generator_keeps_unrelated_ordering(tmp_path):
+    script = unit_block(read(STEAM), "system-generators/q1-user-sessions")
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    name = "systemd-user-sessions.service"
+    source = "[Unit]\nAfter=home.mount network.target nss-user-lookup.target\nAfter=network.target remote-fs.target\nWants=network.target\n"
+    (vendor / name).write_text(source)
+    subprocess.run([sh_or_skip(), "-c", script.replace("/usr/lib/systemd/system", str(vendor)),
+                    "generator", str(tmp_path)], check=True)
+    assert (tmp_path / name).read_text() == source.replace("network.target ", "")

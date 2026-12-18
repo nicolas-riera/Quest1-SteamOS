@@ -508,6 +508,20 @@ WantedBy=multi-user.target
 EOF
 systemctl enable q1-oobe-done.service
 
+# Dependency lists cannot be shortened by a drop-in. Regenerate from the
+# current vendor file on every reload. The normal generator directory loses
+# to administrator units in /etc and retains vendor and local drop-ins.
+mkdir -p /etc/systemd/system-generators
+cat > /etc/systemd/system-generators/q1-user-sessions <<'EOF'
+#!/bin/sh
+unit=systemd-user-sessions.service
+vendor=/usr/lib/systemd/system/$unit
+[ -f "$vendor" ] || exit 0
+# Keep home.mount, remote-fs and NSS ordering. Steam can start offline.
+sed -E '/^[[:space:]]*After[[:space:]]*=/s/(=|[[:space:]])network[.]target([[:space:]]|$)/\1/' "$vendor" > "$1/$unit"
+EOF
+chmod 755 /etc/systemd/system-generators/q1-user-sessions
+
 cat > /etc/systemd/system/steam.service <<'EOF'
 [Unit]
 Description=Steam client (arm64, Big Picture)
