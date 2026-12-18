@@ -4,29 +4,9 @@
 # tools/headset-dev/wmr_replay.cpp runs the tracking again on it. Apply to a build tree (patch -p1), never commit it applied.
 --- a/src/steamvr-quest1/wmr.cpp
 +++ b/src/steamvr-quest1/wmr.cpp
-@@ -312,7 +312,7 @@
- 	uint32_t imuCount = 0; //!< q1wmrd's count of the last sample taken
- 	bool imuStarted = false;
- 	//! the samples q1wmrd wrote since the last call (its ring holds the last ~280 ms), the LEDs when they change
--	void Push(const q1wmr_controller &c, double heading)
-+	void Push(const q1wmr_controller &c, double heading, int hand)
- 	{
- 		std::lock_guard<std::mutex> l(m);
- 		connected = true;
-@@ -322,6 +322,10 @@
- 			k = count - Q1WMR_IMU_RING;
- 		for (; k != count; k++) {
- 			const q1wmr_imu_sample &smp = c.imu[k % Q1WMR_IMU_RING];
-+			if (g_rec)
-+				Rec("I %d %lld %.6f %.6f %.6f %.6f %.4f %.4f %.4f %.4f %.4f %.4f\n", hand, (long long)smp.time_ns,
-+				    smp.q[0], smp.q[1], smp.q[2], smp.q[3], smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2], smp.gyro[0],
-+				    smp.gyro[1], smp.gyro[2]);
- 			filt.Imu(smp.time_ns, q1opt::Quat{smp.q[0], smp.q[1], smp.q[2], smp.q[3]},
- 			         q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]), heading);
- 		}
-@@ -366,6 +370,43 @@
- 	int64_t at[2] = {};
- } g_touch;
+@@ -301,6 +301,43 @@
+ std::mutex g_headAtLock;
+ std::function<bool(int64_t, HmdMatrix34_t &)> g_headAt; //!< the head pose in the raw space at a CLOCK_MONOTONIC time
  
 +// TEST ONLY (tools/headset-dev/wmr-record.patch): while /tmp/quest1-wmr-record exists, what the optical tracking sees
 +// goes to /tmp/quest1-wmr-rec.txt (blobs, IMU samples, head poses, LED timing; no image), for wmr_replay.cpp
@@ -65,10 +45,38 @@
 +	va_end(ap);
 +}
 +
+ //! What the update thread shares with the optical thread per controller: its LEDs and the position filter
+ //! (wmr_fusion.h), fed with every IMU sample by the update thread, corrected at each fix by the optical thread.
+ struct HandState
+@@ -312,7 +349,7 @@
+ 	uint32_t imuCount = 0; //!< q1wmrd's count of the last sample taken
+ 	bool imuStarted = false;
+ 	//! the samples q1wmrd wrote since the last call (its ring holds the last ~280 ms), the LEDs when they change
+-	void Push(const q1wmr_controller &c, double heading)
++	void Push(const q1wmr_controller &c, double heading, int hand)
+ 	{
+ 		std::lock_guard<std::mutex> l(m);
+ 		connected = true;
+@@ -322,6 +359,10 @@
+ 			k = count - Q1WMR_IMU_RING;
+ 		for (; k != count; k++) {
+ 			const q1wmr_imu_sample &smp = c.imu[k % Q1WMR_IMU_RING];
++			if (g_rec)
++				Rec("I %d %lld %.6f %.6f %.6f %.6f %.4f %.4f %.4f %.4f %.4f %.4f\n", hand, (long long)smp.time_ns,
++				    smp.q[0], smp.q[1], smp.q[2], smp.q[3], smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2], smp.gyro[0],
++				    smp.gyro[1], smp.gyro[2]);
+ 			filt.Imu(smp.time_ns, q1opt::Quat{smp.q[0], smp.q[1], smp.q[2], smp.q[3]},
+ 			         q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]), heading);
+ 		}
+@@ -366,6 +407,7 @@
+ 	int64_t at[2] = {};
+ } g_touch;
+ 
++
  //! The IMU carries the position this long after the last fix (test_wmr_fusion.cpp: 17 mm off after 200 ms of a fast
  //! swing); then the controller is held where it was (Update).
  const int64_t kDeadReckonNs = 300000000;
-@@ -593,6 +634,49 @@
+@@ -593,6 +635,49 @@
  				if (g_touch.at[h] && llabs(g_touch.at[h] - cap) < 150000000)
  					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
  		}
@@ -118,7 +126,7 @@
  		tracker.Step(views, in, cap, avoid);
  		for (const q1opt::View &v : views)
  			for (int o : v.owner)
-@@ -627,6 +711,13 @@
+@@ -627,6 +712,13 @@
  				g_fix[h] = f;
  			}
  		}
@@ -132,7 +140,7 @@
  		stFrames++, stBlobs += nb, stMs += (NowNs() - t0) * 1e-6;
  		if (Now() - stAt > 30) {
  			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch), found left %d (%d by a search), "
-@@ -865,7 +956,7 @@
+@@ -865,7 +957,7 @@
  				g_connected &= ~(1 << h);
  			if (live) {
  				any = true;
