@@ -118,14 +118,23 @@ static void led(int r, int g, int b)
 		}
 }
 
+static int plugged(void);
+
 static void show_state(void)
 {
-	char st[32] = "", cap[16] = "";
+	static char last[96];
+	char st[32] = "", cap[16] = "", cur[32] = "", now[96];
 	read_str(PS "/battery/status", st, sizeof st);
 	read_str(PS "/battery/capacity", cap, sizeof cap);
+	read_str(PS "/battery/current_now", cur, sizeof cur);
 	int level = cap[0] ? atoi(cap) : -1;
 	int full = !strcmp(st, "Full");
 	int charging = !strcmp(st, "Charging");
+	snprintf(now, sizeof now, "state %s %s%% cur=%s plug=%d", st, cap, cur, plugged());
+	if (strcmp(now, last)) {
+		say("%s", now);
+		snprintf(last, sizeof last, "%s", now);
+	}
 	if (level >= 0 && level < 10)
 		led(70, 0, 0);
 	else if (full || (charging && level >= 98))
