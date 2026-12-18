@@ -7,6 +7,7 @@
 #include <string>
 
 #include "q1wmr_config.h"
+#include "q1wmr_ledsync.h"
 #include "q1wmr_proto.h"
 #include "q1wmr_shm_map.h"
 
@@ -278,6 +279,55 @@ static void TestShmMap()
 	CHECK(!m.Get() && !m.Replaced(path));
 }
 
+//! The LED control packet as Monado's fill_timesync_packet lays it out, the device clock and the exposure schedule
+static void TestLedSync()
+{
+	uint8_t b[12];
+	const uint64_t us = 0x123456789abcdull; // 49 bits
+	q1wmr::LedControlPacket(b, 0x42, 2, 300, us, 800, 1);
+	// decoded back field by field
+	CHECK(b[0] == 0x03 && b[1] == 0x42 && (b[2] & 3) == 2);
+	CHECK(((b[2] >> 2) | (b[3] & 7) << 6) == 300);
+	uint64_t t = (uint64_t)(b[3] >> 3);
+	for (int i = 4; i <= 9; i++)
+		t |= (uint64_t)b[i] << (5 + 8 * (i - 4));
+	t |= (uint64_t)(b[10] & 3) << 53;
+	CHECK(t == us);
+	CHECK(((b[10] >> 2) | (b[11] & 0x1f) << 6) == 800 && ((b[11] >> 5) & 3) == 1);
+	q1wmr::LedControlPacket(b, 0, 1, 1000, 0, 5000, 1); // clamped: pulse 399, u2 1023
+	CHECK(((b[2] >> 2) | (b[3] & 7) << 6) == 399 && ((b[10] >> 2) | (b[11] & 0x1f) << 6) == 1023);
+
+	// the clock: samples every 8.7 ms, Bluetooth delays of 3 to 12 ms, the ticks wrapping on the way
+	q1wmr::DeviceClock clock;
+	const int64_t boot = 5000000000; // the device's tick 0 in CLOCK_MONOTONIC
+	uint64_t dev;
+	CHECK(!clock.ToDeviceUs(boot, boot, dev));
+	int64_t now = 0;
+	for (int i = 0; i < 300; i++) {
+		const int64_t sampleNs = boot + 429000000000ll + i * 8700000ll; // past 2^32 ticks of 100 ns
+		now = sampleNs + 3000000 + (int64_t)((i * 2654435761u) % 9000000u);
+		clock.Push(now, (uint32_t)((sampleNs - boot) / 100));
+	}
+	CHECK(clock.ToDeviceUs(now + 20000000, now, dev));
+	// the fastest delay seen (3 ms) is taken for the link's: device time = mono - 3 ms, within that window's spread
+	const double err = (double)dev - (now + 20000000 - boot - 3000000) / 1000.0;
+	CHECK(fabs(err) < 300);
+	CHECK(!clock.ToDeviceUs(now, now + 2000000000ll, dev)); // nothing in the last second
+
+	// the exposures: 30 a second, one frame set missed
+	q1wmr::Exposures e;
+	CHECK(e.Next(1000) == 0);
+	const int64_t p = 33366666;
+	for (int i = 0; i < 40; i++)
+		if (i != 17)
+			e.Add(1000000000ll + i * p);
+	CHECK(llabs(e.Period() - p) < 50000);
+	const int64_t last = 1000000000ll + 39 * p;
+	CHECK(e.Next(last) == last);
+	CHECK(llabs(e.Next(last + 10000000) - (last + p)) < 100000);
+	CHECK(llabs(e.Next(last + p + 1) - (last + 2 * p)) < 200000);
+}
+
 int main()
 {
 	TestKinds();
@@ -288,6 +338,7 @@ int main()
 	TestFusion();
 	TestConfig();
 	TestShmMap();
+	TestLedSync();
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }

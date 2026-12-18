@@ -9,7 +9,8 @@
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 2
+#define Q1WMR_SHM_VERSION 3
+#define Q1WMR_MAX_LEDS 32
 
 //! the controller models (USB product ids, vendor 0x045e)
 enum q1wmr_kind
@@ -57,6 +58,15 @@ struct q1wmr_controller
 	float haptic_amplitude;
 	float haptic_seconds;
 	uint32_t _pad2;
+	//! the LEDs, from the configuration (q1wmrd): body frame (OpenXR axes, origin at the IMU), metres; normals unit
+	uint32_t led_count;
+	//! written by driver_quest1 while it looks for the LEDs: the pulse length (1..399) q1wmrd asks the controller to
+	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
+	uint32_t led_pulse;
+	float led_pos[Q1WMR_MAX_LEDS][3];
+	float led_normal[Q1WMR_MAX_LEDS][3];
+	//! q1wmrd: CLOCK_MONOTONIC time of the exposure its last LED control packet was for (0: none sent)
+	int64_t led_exposure_ns;
 };
 
 struct q1wmr_shm

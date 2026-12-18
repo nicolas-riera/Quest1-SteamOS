@@ -37,7 +37,9 @@
 #include <thread>
 #include <vector>
 
+#include "../steamvr-quest1/quest1_camera_ring.h"
 #include "q1wmr_config.h"
+#include "q1wmr_ledsync.h"
 #include "q1wmr_proto.h"
 #include "q1wmr_shm.h"
 
@@ -109,6 +111,76 @@ template <class F> static void WriteSlot(int hand, F fill)
 	__atomic_thread_fence(__ATOMIC_SEQ_CST);
 	__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_RELEASE); // even
 }
+
+// --- the CONTROLLER exposures -----------------------------------------------------------------------------------------
+
+//! The time sent is the exposure's plus this: measured 2026-12-18 with tools/headset-dev/wmr_ledsweep.cpp (reference
+//! controller, pulse 399, 0.5 ms steps over 33 ms): the LEDs showed in the CONTROLLER frames from -14.7 to -12.7 ms
+//! (1,800 bright pixels a frame set against 300-500 elsewhere), a fainter second flash 11 ms later (the second of the
+//! two controller frames of Windows' 90 Hz cameras). It includes the clock estimate's bias (the fastest report's delay
+//! taken for zero). Monado's code sends a third of a 90 Hz frame early (-3.7 ms): no LED showed there.
+static const int64_t kLedPhaseNs = -13600000;
+//! A packet is for an exposure at least this far ahead (it crosses Bluetooth first).
+static const int64_t kLedLeadNs = 10000000;
+
+//! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only.
+class CtlRing
+{
+public:
+	~CtlRing()
+	{
+		if (h)
+			munmap((void *)h, len);
+	}
+	//! true when a new CONTROLLER frame set came since the last call (its capture time added to `exp`)
+	bool Poll(q1wmr::Exposures &exp)
+	{
+		if (!h && !Open())
+			return false;
+		const uint32_t wc = __atomic_load_n(&h->write_count, __ATOMIC_ACQUIRE);
+		if (wc == last)
+			return false;
+		last = wc;
+		const q1cam_ring_slot &s = h->slot[(wc - 1) % h->slot_count];
+		const uint32_t seq = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
+		const int64_t cap = s.capture_mono_ns;
+		if ((seq & 1) || s.frame_type != Q1CAM_FRAME_CONTROLLER || !cap || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq)
+			return false;
+		exp.Add(cap);
+		return true;
+	}
+
+private:
+	bool Open()
+	{
+		const int64_t now = NowNs();
+		if (now - tried < 1000000000)
+			return false;
+		tried = now;
+		int fd = open(Q1CAM_CTL_RING_PATH, O_RDONLY | O_CLOEXEC);
+		struct stat st;
+		if (fd < 0)
+			return false;
+		if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(q1cam_ring_header)) {
+			void *m = mmap(nullptr, sizeof(q1cam_ring_header), PROT_READ, MAP_SHARED, fd, 0);
+			if (m != MAP_FAILED) {
+				h = (const q1cam_ring_header *)m, len = sizeof(q1cam_ring_header);
+				if (h->magic != Q1CAM_RING_MAGIC || !h->slot_count) {
+					munmap(m, len);
+					h = nullptr;
+				} else {
+					last = h->write_count;
+				}
+			}
+		}
+		close(fd);
+		return h != nullptr;
+	}
+	const q1cam_ring_header *h = nullptr;
+	size_t len = 0;
+	uint32_t last = 0;
+	int64_t tried = 0;
+};
 
 // --- one controller ----------------------------------------------------------------------------------------------
 
@@ -243,7 +315,19 @@ struct Controller
 			close(fd);
 			return;
 		}
-		Log("q1wmrd: %s: %s controller (kind %u) running", node.c_str(), hand ? "right" : "left", kind);
+		Log("q1wmrd: %s: %s controller (kind %u) running, %zu LEDs", node.c_str(), hand ? "right" : "left", kind,
+		    cfg.leds.size());
+		// the LEDs for the driver's optical tracking: WMR axes (x right, y down, z forward) to OpenXR's
+		WriteSlot(hand, [&](q1wmr_controller *c) {
+			c->led_count = (uint32_t)std::min<size_t>(cfg.leds.size(), Q1WMR_MAX_LEDS);
+			for (uint32_t i = 0; i < c->led_count; i++)
+				for (int k = 0; k < 3; k++) {
+					const double f = k ? -1 : 1;
+					c->led_pos[i][k] = (float)(f * cfg.leds[i].pos[k]);
+					c->led_normal[i][k] = (float)(f * cfg.leds[i].normal[k]);
+				}
+			c->led_exposure_ns = 0;
+		});
 		Fusion fusion;
 		Input in;
 		uint32_t lastTicks = 0, samples = 0;
@@ -251,7 +335,32 @@ struct Controller
 		q1wmr_controller *slot = &g_shm->hand[hand];
 		uint32_t hapticSeq = __atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE);
 		int64_t hapticEnd = 0; // when the running vibration stops (0: none)
+		// the LEDs on the CONTROLLER exposures, while the driver asks (led_pulse)
+		q1wmr::DeviceClock clock;
+		q1wmr::Exposures exposures;
+		CtlRing ring;
+		uint8_t cmdCounter = 0, syncCounter = 1;
+		int64_t lastKeepalive = 0;
 		while (!g_stop) {
+			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
+			if (pulse && ring.Poll(exposures)) {
+				const int64_t t = NowNs(), next = exposures.Next(t + kLedLeadNs);
+				uint64_t us;
+				if (next && clock.ToDeviceUs(next + kLedPhaseNs, t, us)) {
+					uint8_t pkt[12];
+					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us);
+					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
+					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt))
+						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
+				}
+			}
+			// Monado's keepalive (report 0x05), every 125 ms while the LEDs are timed
+			if (pulse && NowNs() - lastKeepalive > 125000000) {
+				const uint8_t k[2] = {0x05, cmdCounter++};
+				if (write(fd, k, sizeof(k)) < 0)
+					break;
+				lastKeepalive = NowNs();
+			}
 			// a vibration asked by the driver: start it now, stop it when its time is up
 			const uint32_t hs = __atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE);
 			if (hs != hapticSeq) {
@@ -277,6 +386,7 @@ struct Controller
 			if (n == 0 || !ParseInput(kind, buf, n, &in))
 				continue;
 			const int64_t now = NowNs();
+			clock.Push(now, in.ticks);
 			double acc[3], gyro[3];
 			Calibrate(cfg.imu.acc, in.acc, kAccScale, acc);
 			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);
