@@ -120,6 +120,24 @@ camtap copies them (`src/camtap/camtap.c`, `camtap_pick.h`, `test_camtap_pick.c`
 passthrough's ring as before, the CONTROLLER ones into `/dev/shm/quest1-ctlcams` (same layout, `quest1_camera_ring.h`),
 each only while a reader touches the ring's `.want` file.
 
+The pose from the blobs (`src/steamvr-quest1/wmr_optical.h`, `test_wmr_optical.cpp`), in SteamVR's raw tracking space:
+the blobs' pixels are turned into rays (the Fisheye62 model inverted: the tangential part by fixed point, the angle by
+bisection; Newton strayed past ~70 degrees off axis), put in the world with the head pose at the frame's capture.
+- Acquisition, with nothing but the IMU's tilt: two blobs of one camera and two LEDs less than 6 cm apart. The LEDs'
+  offset must lie in the plane of the two rays, one equation in the heading (two solutions); the depths follow. Each
+  candidate is scored by the LEDs it explains within 3 px in every camera; the 6 best are refined.
+- Tracking, from the IMU's orientation and the last position: the shifts that put one predicted LED on a blob within
+  8 px are scored the same way, the best refined.
+- Refinement: Gauss-Newton on the angles between the LEDs' rays and the blobs' (in pixels), the IMU's tilt as a soft
+  constraint; matched again at 8, 4, then 2 px. A pose counts when it explains 5 LEDs or more, 60 % of those facing a
+  camera by more than ~60 degrees, at 1 px RMS or better. The radius matters: LEDs 1-2 cm apart are ~5 px apart at
+  50 cm, and with 6-9 px a pose one LED off explained as much as the right one (first synthetic runs: 18 wrong of 60).
+- Synthetic check (32 LEDs on an irregular ring of Monado's sizes, the Quest's four cameras roughly, 0.35 px noise, 10 %
+  of the LEDs missing, two lamps per camera, the heading unknown): 60 poses of 60 found, the worst 4 mm and 1.4 degrees
+  off, none wrong; tracked 59-60 of 60 after a 1 cm, 3 degree step. Time: acquisition up to 25 ms on the PC, 96 ms on
+  the headset (a worker's job, while a controller is lost); tracking is a few hundred projections. A regular ring would
+  be ambiguous (the same picture turned about its axis); the real constellations are irregular.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

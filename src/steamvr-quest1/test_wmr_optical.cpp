@@ -1,0 +1,228 @@
+// wmr_optical.h on synthetic frames: a ring of 32 LEDs like a WMR controller's (Monado's ring sizes), four fisheye cameras
+// placed like the Quest's, blobs with pixel noise, lamps and missing LEDs; the pose found from the IMU's tilt alone
+// (acquisition) and from a prediction (tracking).
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "wmr_optical.h"
+
+using namespace q1opt;
+
+static double Rand(double a, double b) { return a + (b - a) * (rand() / (double)RAND_MAX); }
+static double Gauss()
+{
+	double u = Rand(1e-9, 1), v = Rand(0, 1);
+	return sqrt(-2 * log(u)) * cos(2 * M_PI * v);
+}
+
+//! 32 LEDs: 24 around the ring's outer cone, 8 on its top face (OpenXR body axes: the ring above and ahead of the grip)
+static std::vector<Led> RingModel()
+{
+	std::vector<Led> leds;
+	const double h = 0.0219, rTop = 0.1128 / 2, rBottom = 0.0938 / 2;
+	const V3 centre(0, 0.045, -0.035), axis = V3(0, 1, 0.5).Unit(); // the ring leans forward
+	V3 u = axis.Cross(V3(1, 0, 0)).Unit(), w = axis.Cross(u);
+	const double slope = atan2(rTop - rBottom, h);
+	// irregular, as the real ones (a regular ring looks the same turned about its axis: wrong poses that fit)
+	static const double jitter[24] = {0.9, -2.1, 3.0, -0.4, 1.7, -3.3, 2.4, 0.2, -1.5, 3.6, -2.7, 1.1,
+	                                  -0.8, 2.9, -3.8, 0.6, 1.9, -1.2, 3.3, -2.5, 0.4, -3.0, 2.2, -0.1};
+	static const double level[24] = {0.2, 0.8, 0.5, 0.9, 0.3, 0.6, 0.85, 0.15, 0.7, 0.4, 0.95, 0.25,
+	                                 0.55, 0.1, 0.75, 0.45, 0.9, 0.3, 0.65, 0.2, 0.8, 0.5, 0.35, 0.7};
+	for (int i = 0; i < 24; i++) {
+		double a = 2 * M_PI * i / 24 + jitter[i] * M_PI / 180 * 2, z = h * level[i], r = rBottom + (rTop - rBottom) * z / h;
+		V3 radial = u * cos(a) + w * sin(a);
+		Led l;
+		l.pos = centre + axis * z + radial * r;
+		l.normal = (radial * cos(slope) - axis * sin(slope)).Unit();
+		leds.push_back(l);
+	}
+	for (int i = 0; i < 8; i++) {
+		double a = 2 * M_PI * (i + 0.5) / 8 + jitter[i * 3] * M_PI / 180 * 3;
+		V3 radial = u * cos(a) + w * sin(a);
+		Led l;
+		l.pos = centre + axis * h + radial * ((rTop + rBottom) / 2 * (0.85 + 0.05 * (i % 3)));
+		l.normal = (axis + radial * 0.3).Unit();
+		leds.push_back(l);
+	}
+	return leds;
+}
+
+//! the Quest's four cameras, roughly: at the front corners, the bottom pair looking down and out, the top pair up and out
+static std::vector<Camera> Cameras()
+{
+	struct Spec
+	{
+		V3 pos, look;
+	} spec[4] = {{V3(-0.07, -0.03, -0.06), V3(-0.35, -0.55, -0.75)},
+	             {V3(0.07, -0.03, -0.06), V3(0.35, -0.55, -0.75)},
+	             {V3(-0.08, 0.03, -0.05), V3(-0.75, 0.35, -0.55)},
+	             {V3(0.08, 0.03, -0.05), V3(0.75, 0.35, -0.55)}};
+	std::vector<Camera> cams;
+	for (const Spec &s : spec) {
+		Camera c;
+		V3 z = s.look.Unit(), x = z.Cross(V3(0, 1, 0)).Unit(), y = z.Cross(x);
+		for (int r = 0; r < 3; r++) {
+			c.R.m[r][0] = r == 0 ? x.x : r == 1 ? x.y : x.z;
+			c.R.m[r][1] = r == 0 ? y.x : r == 1 ? y.y : y.z;
+			c.R.m[r][2] = r == 0 ? z.x : r == 1 ? z.y : z.z;
+		}
+		c.t = s.pos;
+		cams.push_back(c);
+	}
+	return cams;
+}
+
+//! the views of a frame: each facing LED's projection with noise, some dropped, some lamps added; head at the origin
+static std::vector<View> Render(const std::vector<Camera> &cams, const std::vector<Led> &leds, const Pose &P, double noisePx,
+                                double dropFrac, int lamps, int *seen)
+{
+	std::vector<View> views;
+	*seen = 0;
+	for (const Camera &c : cams) {
+		View v;
+		v.centre = c.t;
+		v.worldFromCam = c.R;
+		v.cam = &c;
+		v.f = c.f;
+		for (const Led &l : leds) {
+			V3 x, dir;
+			if (!Facing(P, l, c.t, 0.25, x, dir) || Rand(0, 1) < dropFrac)
+				continue;
+			double px, py;
+			if (!c.Project(c.R.T() * (x - c.t), px, py))
+				continue;
+			Blob b;
+			b.x = px + noisePx * Gauss(), b.y = py + noisePx * Gauss(), b.area = 4, b.peak = 200;
+			v.blobs.push_back(b);
+			(*seen)++;
+		}
+		for (int i = 0; i < lamps; i++) {
+			Blob b;
+			b.x = Rand(20, 620), b.y = Rand(20, 460), b.area = 6, b.peak = 255;
+			v.blobs.push_back(b);
+		}
+		for (const Blob &b : v.blobs)
+			v.rays.push_back(c.R * c.Unproject(b.x, b.y));
+		views.push_back(v);
+	}
+	return views;
+}
+
+static Pose RandomPose()
+{
+	Pose P;
+	// in front of and below the head, as held
+	P.p = V3(Rand(-0.3, 0.3), Rand(-0.45, 0.0), Rand(-0.6, -0.25));
+	P.R = RotY(Rand(-M_PI, M_PI)) * Exp(V3(Rand(-0.8, 0.8), 0, Rand(-0.8, 0.8)));
+	return P;
+}
+
+static void TestUnproject()
+{
+	Camera c;
+	c.p[0] = 0.001, c.p[1] = -0.0008;
+	for (int i = 0; i < 200; i++) {
+		V3 d = V3(Rand(-1, 1), Rand(-1, 1), Rand(0.2, 1)).Unit();
+		double px, py;
+		if (!c.Project(d, px, py))
+			continue;
+		V3 back = c.Unproject(px, py);
+		assert(RayAngle(d, back) < 1e-6);
+	}
+}
+
+static void TestBlobs()
+{
+	static uint8_t img[480][640];
+	memset(img, 0, sizeof(img));
+	struct S
+	{
+		double x, y;
+	} spots[3] = {{100.3, 50.7}, {320.5, 240.25}, {600.8, 400.1}};
+	for (const S &s : spots)
+		for (int y = (int)s.y - 4; y <= (int)s.y + 4; y++)
+			for (int x = (int)s.x - 4; x <= (int)s.x + 4; x++) {
+				double d2 = (x - s.x) * (x - s.x) + (y - s.y) * (y - s.y);
+				img[y][x] = (uint8_t)std::min(255.0, 250 * exp(-d2 / 2.0));
+			}
+	for (int y = 300; y < 340; y++) // a lamp: too big, left out
+		for (int x = 50; x < 90; x++)
+			img[y][x] = 255;
+	std::vector<Blob> b;
+	FindBlobs(&img[0][0], 640, 480, 640, 40, 400, b);
+	assert(b.size() == 3);
+	for (const S &s : spots) {
+		bool found = false;
+		for (const Blob &x : b)
+			found |= fabs(x.x - s.x) < 0.15 && fabs(x.y - s.y) < 0.15;
+		assert(found);
+	}
+}
+
+static void TestAcquireAndTrack()
+{
+	const std::vector<Led> leds = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	Params prm;
+	int tried = 0, acquired = 0, tracked = 0, wrong = 0;
+	double worstPos = 0, worstAng = 0, slowest = 0;
+	srand(7);
+	for (int k = 0; k < 60; k++) {
+		Pose truth = RandomPose();
+		int seen = 0;
+		std::vector<View> views = Render(cams, leds, truth, 0.35, 0.1, 2, &seen);
+		if (seen < 7)
+			continue; // facing away or out of view: nothing to find
+		tried++;
+		// the IMU: right tilt (within half a degree), heading off by anything
+		M3 imu = RotY(Rand(-M_PI, M_PI)) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * truth.R;
+		timespec t0, t1;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		Result r = Acquire(imu, leds, views, prm);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		slowest = std::max(slowest, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+		if (!r.ok)
+			continue;
+		double dp = (r.pose.p - truth.p).Norm(), da = AngleBetween(r.pose.R, truth.R) * 180 / M_PI;
+		if (dp > 0.01 || da > 3)
+			printf("  acquire %d: off by %.1f mm %.2f deg (%d inliers, %.2f px)\n", k, dp * 1e3, da, r.inliers, r.rmsPx);
+		if (dp > 0.03 || da > 8)
+			wrong++;
+		acquired++;
+		worstPos = std::max(worstPos, dp), worstAng = std::max(worstAng, da);
+		// tracking: the next frame, 1 cm and 3 degrees away, predicted from this one
+		Pose next = truth;
+		next.p = next.p + V3(0.006, -0.005, 0.006);
+		next.R = Exp(V3(0.03, 0.03, -0.02)) * next.R;
+		std::vector<View> v2 = Render(cams, leds, next, 0.35, 0.1, 2, &seen);
+		// the tracker's prediction: the IMU's new orientation on the heading found, the last position
+		Pose pred;
+		pred.R = Exp(V3(0.03, 0.03, -0.02)) * r.pose.R; // the IMU's rotation since, on the pose found
+		pred.p = r.pose.p;
+		Result t = Track(pred, pred.R, leds, v2, prm);
+		if (!t.ok)
+			printf("  track %d failed: seen %d, %d of %d expected, %.2f px\n", k, seen, t.inliers, t.expected, t.rmsPx);
+		if (t.ok) {
+			tracked++;
+			if ((t.pose.p - next.p).Norm() > 0.01 || AngleBetween(t.pose.R, next.R) > 3 * M_PI / 180)
+				wrong++;
+		}
+	}
+	printf("test_wmr_optical: acquired %d of %d frames with the controller in view (worst %.1f mm, %.2f deg, slowest %.1f ms), "
+	       "tracked %d, wrong %d\n", acquired, tried, worstPos * 1e3, worstAng, slowest, tracked, wrong);
+	// never a wrong pose that looks right; nearly every frame found
+	assert(wrong == 0 && tried >= 20 && acquired >= tried * 9 / 10 && tracked >= acquired * 9 / 10);
+}
+
+int main()
+{
+	setvbuf(stdout, NULL, _IONBF, 0);
+	TestUnproject();
+	TestBlobs();
+	TestAcquireAndTrack();
+	puts("test_wmr_optical: ok");
+	return 0;
+}
