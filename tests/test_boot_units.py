@@ -1,0 +1,195 @@
+"""Boot path ordering and script checks (device/*.sh), run without a headset.
+
+2026-12-18 boot trace: android-modem took 6.5 s (6 s of fixed sleeps), holo-audio 3.3 s, the splash movie
+5.4 s; the modem split lets holo-audio, tracking, NetworkManager and Steam start ~5 s earlier, and the
+Wi-Fi stage only gates NetworkManager, not audio/tracking. These tests pin those unit dependencies and
+the modem script's staged, polled bring-up. What only the headset can confirm is the real timings and that
+the daemons register before their consumers ask (docs/performance.md, 2026-12-18).
+"""
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+DEVICE = Path(ROOT) / "device"
+MODEM = DEVICE / "holo-android-modem.sh"
+WIFI = DEVICE / "holo-wifi.sh"
+STEAM = DEVICE / "holo-steam-session.sh"
+TRACKING = DEVICE / "holo-android-tracking.sh"
+AUDIO = DEVICE / "holo-audio.sh"
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def heredoc(text, marker):
+    """The body of the here-document starting after `<<'<marker>'` up to a line with <marker>."""
+    out = []
+    for block in re.findall(r"<<'" + re.escape(marker) + r"'\n(.*?)\n" + re.escape(marker) + r"\n", text, re.S):
+        out.append(block)
+    return out
+
+
+def unit_block(text, unit_name):
+    """The [Unit]/[Service] heredoc written to /etc/systemd/system/<unit_name> (marker EOF or EOF2)."""
+    m = re.search(
+        r"cat > [^\n]*" + re.escape(unit_name) + r"[^\n]*<<'([^']+)'\n(.*?)\n\1\n", text, re.S)
+    assert m, "no heredoc for %s" % unit_name
+    return m.group(2)
+
+
+def shell_func(text, name):
+    """The shell function `name() { ... }`, up to its closing brace at the start of a line."""
+    assert "\n%s() {" % name in text, "no shell function %s" % name
+    return name + "() {" + text.split("\n%s() {" % name, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+
+
+def sh_or_skip():
+    sh = shutil.which("sh")
+    if not sh or sys.platform == "win32":
+        pytest.skip("no POSIX sh on this PC")
+    return sh
+
+
+def test_scripts_parse():
+    sh = sh_or_skip()
+    for path in (MODEM, WIFI, STEAM, TRACKING, AUDIO):
+        r = subprocess.run([sh, "-n", str(path)], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, "%s: %s" % (path.name, r.stderr)
+
+
+def test_modem_split_in_three_stages():
+    text = read(MODEM)
+    for fn in ("prep", "core", "wifi", "start", "stop"):
+        assert "\n%s() {" % fn in text, "missing %s()" % fn
+    start = shell_func(text, "start")
+    assert re.search(r"prep\s*\n\s*core\s*\n\s*wifi", start), start
+
+    # No fixed multi-second waits left (the old 2+1+1+2 s). The only numeric sleeps are short registration pauses.
+    sleeps = [float(v) for v in re.findall(r"\bsleep\s+([0-9]+(?:\.[0-9]+)?)", text)]
+    assert sleeps and max(sleeps) <= 0.5, sleeps
+
+    # Wait by exact process name only (never -f: it could match the caller's ssh command line).
+    assert "pgrep -x" in text
+    assert not re.search(r"pgrep\s+-[a-zA-Z]*f", text)
+    assert not re.search(r"pkill\s+-[a-zA-Z]*f", text)
+
+    # The ADSP (holo-audio) waits for core, not for the Wi-Fi firmware stage.
+    core = shell_func(text, "core")
+    wifi = shell_func(text, "wifi")
+    launches = ("$V/qrtr-ns", "$V/pd-mapper", "/system/bin/servicemanager", "$V/vndservicemanager")
+    for daemon in launches:
+        assert daemon in core, "core() must start %s" % daemon
+        assert daemon not in wifi, "wifi() must not start %s" % daemon
+    assert "for d in rmt_storage tftp_server" in core
+    assert "rmt_storage" not in wifi and "tftp_server" not in wifi
+    assert "$V/cnss-daemon" in wifi and "boot_wlan" in wifi
+    assert "$V/cnss-daemon" not in core and "boot_wlan" not in core
+    # QRTR namespace before pd-mapper, pd-mapper before the remote file system / binder users rely on it.
+    assert core.index("$V/qrtr-ns") < core.index("$V/pd-mapper") < core.index("for d in rmt_storage")
+    # Wi-Fi requires the core marker; core requires the prep marker.
+    assert "$L/started" in wifi
+    assert "$L/prep" in shell_func(text, "prep")
+
+
+def test_modem_install_writes_three_ordered_units():
+    text = read(MODEM)
+    prep = unit_block(text, "android-modem-prep.service")
+    core = unit_block(text, "android-modem.service")
+    wifi = unit_block(text, "android-modem-wifi.service")
+    assert "ExecStart=/usr/local/sbin/holo-android-modem prep" in prep
+    assert "ExecStart=/usr/local/sbin/holo-android-modem core" in core
+    assert "ExecStart=/usr/local/sbin/holo-android-modem wifi" in wifi
+    assert "Requires=android-modem-prep.service" in core and "After=android-modem-prep.service" in core
+    assert "Requires=android-modem.service" in wifi and "After=android-modem.service" in wifi
+    assert "Requires=holo-android-blobs.service" in prep and "After=holo-android-blobs.service" in prep
+    enable = re.search(r"systemctl enable[^\n]*", text).group(0)
+    for unit in ("android-modem-prep.service", "android-modem.service", "android-modem-wifi.service"):
+        assert unit in enable, enable
+    # Never stop the modem from Linux (AGENTS.md safety rule): stop() only reports it stays up.
+    stop = shell_func(text, "stop")
+    assert "left running until reboot" in stop
+    commands = "\n".join(l for l in stop.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\b(kill|pkill|systemctl)\b", commands), commands
+    assert not re.search(r"^\s*reboot\b", commands, re.M), commands
+
+
+def test_wait_proc_polls_by_name_and_is_bounded(tmp_path):
+    sh = sh_or_skip()
+    text = read(MODEM)
+    fn = shell_func(text, "wait_proc")
+    sleeps = tmp_path / "sleeps"
+    args = tmp_path / "args"
+    (tmp_path / "sleep").write_text("#!/bin/sh\necho \"$*\" >> %s\n" % sleeps, encoding="utf-8")
+    (tmp_path / "sleep").chmod(0o755)
+
+    # pgrep fails twice, then succeeds: 2 sleeps, every call `-x <name>`.
+    (tmp_path / "pgrep").write_text(
+        "#!/bin/sh\n"
+        "n=$(cat %s/count 2>/dev/null || echo 0)\n"
+        "n=$((n + 1)); echo $n > %s/count\n"
+        "echo \"$*\" >> %s\n"
+        "[ $n -ge 3 ]\n" % (tmp_path, tmp_path, args), encoding="utf-8")
+    (tmp_path / "pgrep").chmod(0o755)
+    script = f"PATH={tmp_path}:$PATH\n{fn}\nwait_proc qrtr-ns\n"
+    r = subprocess.run([sh, "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    got = args.read_text().splitlines()
+    assert got == ["-x qrtr-ns"] * 3, got
+    assert sleeps.read_text().splitlines() == ["0.05", "0.05"]
+
+    # pgrep never succeeds -> returns 1 after 60 poll steps (no real waiting: sleep is stubbed).
+    (tmp_path / "pgrep").write_text("#!/bin/sh\necho \"$*\" >> %s\nexit 1\n" % args, encoding="utf-8")
+    (tmp_path / "pgrep").chmod(0o755)
+    sleeps.unlink()
+    script2 = f"PATH={tmp_path}:$PATH\n{fn}\nwait_proc nothing\n"
+    r = subprocess.run([sh, "-c", script2], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert len(sleeps.read_text().splitlines()) == 59
+
+
+def test_network_manager_waits_for_wifi_stage_not_core():
+    text = read(WIFI)
+    dropin = unit_block(text, "NetworkManager.service.d/quest1-after-modem.conf")
+    # NetworkManager must wait until wlan0 exists (Wi-Fi firmware), not merely for the modem core.
+    assert "After=android-modem-wifi.service" in dropin
+    assert "Wants=android-modem-wifi.service" in dropin
+    assert not re.search(r"After=android-modem\.service\b", dropin)
+
+
+def test_steam_does_not_wait_for_network_online():
+    text = read(STEAM)
+    steam = unit_block(text, "steam.service")
+    after = [l for l in steam.splitlines() if l.startswith("After=")]
+    assert after, steam
+    assert not any("network-online.target" in l for l in after), after
+    joined = "\n".join(after)
+    assert "xvfb.service" in joined and "user@1000.service" in joined
+    assert "Wants=user@1000.service" in steam
+
+
+def test_tracking_setup_uses_prep_and_tracking_boot_keeps_core_binder():
+    text = read(TRACKING)
+    setup = unit_block(text, "android-tracking-setup.service")
+    assert "android-modem-prep.service" in setup
+    assert not re.search(r"android-modem\.service\b", setup), setup
+    # The Meta stack still needs the binder managers from the core stage.
+    boot = unit_block(text, "android-tracking-boot.service")
+    after = [l for l in boot.splitlines() if l.startswith("After=")][0]
+    assert re.search(r"\bandroid-modem\.service\b", after), after
+    assert "android-modem-wifi" not in after
+
+
+def test_audio_waits_for_core_not_wifi():
+    text = read(AUDIO)
+    unit = unit_block(text, "holo-audio.service")
+    after = [l for l in unit.splitlines() if l.startswith("After=")][0]
+    assert re.search(r"\bandroid-modem\.service\b", after), after
+    assert "android-modem-wifi.service" not in after
+    assert "holo-audio.service" in unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]

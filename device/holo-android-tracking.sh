@@ -143,8 +143,8 @@ install_units() {
 	cat > $U/android-tracking-setup.service <<'EOF'
 [Unit]
 Description=Quest 1 tracking stack: /persist calibration copy, data dirs, device permissions
-Requires=holo-android-blobs.service
-After=holo-android-blobs.service android-modem.service
+Requires=holo-android-blobs.service android-modem-prep.service
+After=holo-android-blobs.service android-modem-prep.service
 
 [Service]
 Type=oneshot

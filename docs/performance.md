@@ -1551,3 +1551,79 @@ left moved to the GitHub issues on 2026-12-15.
 - A GPU page fault in a steamwebhelper (2026-11-12 20:28, during a stream) took vrcompositor's device with it
   (`vkQueueSubmit` -4): SteamVR restarted by itself. Again at 21:48, same fault address: the layer's "q1 display
   done" thread spun at 93 % in its fence wait for 5 s, then VK_ERROR_DEVICE_LOST and vrcompositor aborted.
+
+## 2026-12-18: video nodes without udev's v4l_id block (boot trace)
+
+Boot trace on the headset: kernel 3.4 s, initramfs and systemd to `Startup finished` at 15.0 s,
+splash and Monado at 20.4 s; `quest1-video-nodes` started at 5.3 s and exited at 65.3 s (its full
+60 s `timeout`); SteamVR at 65.5 s, Steam at 85.4 s. `systemd-analyze blame` had
+`quest1-video-nodes.service` at 60.06 s.
+
+Cause: `/usr/lib/udev/rules.d/60-persistent-v4l.rules` runs `IMPORT{program}="v4l_id $devnode"`
+on every video node. On `/dev/video32` and `/dev/video33` that open waits for the venus firmware,
+which is only reachable ~60 s into boot; udev logged "taking longer than 59s" at 66-67 s and killed
+the workers at 186-187 s. Our `70-quest1-video.rules` (aliases and video group) came after it in
+the same event and never ran, so `video-dec0`/`video-enc0` only existed from the old setup at
+13.0 s (before the event was processed) or were missing, and the helper polled until the 60 s
+ceiling. The 60 s itself was a safety timeout from 2026-11-11 for `udevadm trigger --settle`
+hanging on zombie `v4l_id` processes.
+
+The image now installs `/etc/udev/rules.d/60-persistent-v4l.rules` (same name, wins over
+`/usr/lib`) copying the system rule and skipping `v4l_id` for `video32|video33`. The helper no
+longer calls `udevadm trigger`: as root it waits for the two char devices (bounded loop), sets
+`root:video` and mode 0660 and creates both aliases itself, then checks access as steamos. The unit
+keeps only the 60 s `timeout` ceiling. `tools/test-video-nodes.py` covers the rules ordering and
+the helper scenarios (already ready, aliases missing, wrong alias, delayed node, missing/non-device
+timeout). Checked on the headset the same day (boot of 2026-12-18): `quest1-video-nodes` took
+0.11–0.16 s, boot finished with 0 failed units and no 60 s hang; wlan0, audio and tracking came up.
+A real Steam Link decode / Remote Play encode was not re-run for it.
+
+## 2026-12-18: modem stages, readiness polls and boot dependencies (verified on the headset)
+
+Boot trace on the headset earlier that day (after the video-node fix): kernel 3.415 s,
+`multi-user.target` at 18.743 s, critical chain `multi-user.target` ← `quest1-steamvr` 18.539 s ←
+`monado` 18.537 s ← `quest1-bootsplash` 13.124 s +5.410 s ← `holo-audio` 9.855 s +3.259 s ←
+`android-modem` 3.298 s +6.528 s. `android-tracking-boot` took 4.199 s, `android-tracking-setup`
+1.667 s, `NetworkManager` 13.251→14.838 s, `network.target` 14.895 s, `user@1000` 14.988→16.412 s,
+Steam 16.621 s; `quest1-video-nodes` 0.11–0.16 s.
+
+`device/holo-android-modem.sh` spent 2+1+1+2 = 6 s in fixed `sleep`s. It is split into three
+stages, so only what the ADSP/tracking/audio need is on the critical path:
+
+- `android-modem-prep.service`: by-name links, `/persist`, RFS dirs, `restart_level`
+  (`android-tracking-setup.service` now waits for this, not for the whole modem);
+- `android-modem.service`: `qrtr-ns` → `pd-mapper` → `rmt_storage`/`tftp_server` → subsystem reference
+  → `servicemanager`/`vndservicemanager`; each daemon is polled with `wait_proc` (`pgrep -x`, exact
+  name, up to 3 s) and only 0.2–0.3 s registration pauses remain. `holo-audio.service` and
+  `android-tracking-boot.service` still wait for this core unit;
+- `android-modem-wifi.service`: `cnss-daemon` → 0.5 s → `boot_wlan` (wlan0). `NetworkManager.service`
+  starts after this unit (it must see wlan0; 2026-12-11), not after the core stage.
+
+`steam.service` no longer has `network-online.target` in `After=`. Steam can start offline. On upstream,
+order Steam after `holo-audio.service` so the initial PipeWire restart finishes first. The timings
+below are from the development tree. The upstream port still needs a headset run.
+`tests/test_boot_units.py` checks the three units and their ordering, the absence of multi-second
+sleeps, `wait_proc` polling by exact name and its bound, and the unit dependencies of
+NetworkManager, Steam, tracking setup/boot and audio. `python3 -m pytest tests/test_boot_units.py`
+and `tools/ci/pr_checks.py origin/main` pass on the PC.
+
+Measured on the headset after installing the new units and rebooting (2026-12-18): 0 failed units,
+`android-modem-prep` 532 ms, `android-modem` 854 ms and `android-modem-wifi` 1.572 s (was 6.531 s in
+one unit); `holo-audio` started at 7.982 s and was active at 9.852 s (before: started 9.754, took
+3.166 s); `android-tracking-setup` 8.035→9.708 s; `android-tracking-boot` 4.398 s; `NetworkManager`
+9.574→10.124 s; `user@1000` 10.170→11.627 s; Steam started at 11.816 s (before 16.621 s);
+`quest1-bootsplash` 11.643→17.101 s; `monado` at 17.104 s; `quest1-steamvr` at 17.255 s;
+`multi-user.target` at 13.855 s (before 18.535 s, and 18.743 s in the early trace). Kernel 3.401 s.
+The critical chain is now `multi-user.target` ← `quest1-steamvr` ← `monado` ← `quest1-bootsplash`
+(+5.453 s, the movie) ← `user@1000` (+1.455 s) ← `network.target` ← `wpa_supplicant` (which starts
+at 12.476 s after `basic.target` at 3.173 s). `systemd-analyze time` reports 1 min 26.786 s of
+userspace only because `quest1-apps.service` waits for the headset to be worn. Wlan0 connected, the `msm8998-cm710x` sound card registered, `q1trackd` and the tracking HAL active,
+`q1splash` drew 270 frames with 0 failed commits.
+
+Kernel-side candidates not changed here (needs a boot image rebuild): the 1.36 s gap before
+`QPNP SMB2 probed` (qpnp-smb2/smb-lib probe sleeps), and config items (`KALLSYMS_ALL`, `DEBUG_FS`,
+`FTRACE`, `SCHED_DEBUG`, `PM_DEBUG`, `DM_VERITY_FEC`). The splash movie still blocks Monado
+(`quest1-bootsplash` notifies ready only at its end); moving that handoff is a separate change.
+Smaller items still open on the userland side: `upower` (2.859 s), `android-tracking-boot`
+(4.398 s) and the `wpa_supplicant` dependency that pulls `network.target` into the chain (Steam
+starts before both).
