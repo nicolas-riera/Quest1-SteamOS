@@ -61,9 +61,6 @@ static const size_t kStateSize = 0x6200;
 static const size_t kBlock[2] = {0x14, 0x20e8};
 static const size_t kRecStride = 0x104, kCamStride = 0x1040, kRec0 = 0x44, kSpline = 0x20c4;
 static const int kW = 640, kH = 480; // camera image size
-//! The part of an eye's picture that is drawn, degrees from straight ahead: the panels show 42 on the nose side and ~50 the other
-//! ways, the rest is the head's turn until the picture is shown (16 degrees at 200 degrees a second over 80 ms)
-static const double kNoseDeg = 64, kSideDeg = 70, kElDeg = 62;
 static const double kSphereM = 3.0;  // where everything is without a depth (the driver's mesh is a sphere of this radius then)
 static volatile sig_atomic_t g_quit;
 
@@ -481,9 +478,6 @@ int main()
 		for (int i = 0; i < 4; i++)
 			eye[c].order[i] = (c * 2 + i) % 4; // its own bottom and top camera, then the other side's
 		calib[c] = EyeCamera(cal[0].f, eye[c].pos);
-		const double px = cal[0].f * M_PI / 180, left = c ? kNoseDeg : kSideDeg, right = c ? kSideDeg : kNoseDeg;
-		eye[c].x0 = std::max(0, (int)(kW / 2 - left * px)), eye[c].x1 = std::min(kW, (int)(kW / 2 + right * px));
-		eye[c].y0 = std::max(0, (int)(kH / 2 - kElDeg * px)), eye[c].y1 = std::min(kH, (int)(kH / 2 + kElDeg * px));
 	}
 	Match topOf[2], across; // each side's top camera against its bottom one, the right bottom one against the left
 	for (int c = 0; c < 2; c++)

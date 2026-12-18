@@ -57,7 +57,6 @@ public:
 		float pos[3] = {0, 0, 0};    //!< device frame
 		int order[4] = {0, 1, 2, 3}; //!< the cameras, the preferred first
 		float gain[4] = {1, 1, 1, 1}; //!< by camera: its brightness factor
-		int x0 = 0, y0 = 0, x1 = kW, y1 = kH; //!< the part of the picture to draw (the rest is black)
 	};
 
 	RoomviewGpu() = default;
@@ -226,7 +225,9 @@ private:
 		rb.clearValueCount = 2, rb.pClearValues = clear;
 		vkCmdBeginRenderPass(cmd_, &rb, VK_SUBPASS_CONTENTS_INLINE);
 		vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0, nullptr);
-		const VkRect2D part{{eye.x0, eye.y0}, {(uint32_t)(eye.x1 - eye.x0), (uint32_t)(eye.y1 - eye.y0)}};
+		// The whole picture, always. Beyond it vrcompositor stretches its edge, so an edge left undrawn (black) came into view
+		// on fast head turns (until 2026-12-18 the provider drew only to 64 degrees on the nose side; issue #112).
+		const VkRect2D part{{0, 0}, {(uint32_t)kW, (uint32_t)kH}};
 		vkCmdSetScissor(cmd_, 0, 1, &part);
 		const int slices = 8;
 		int slice = -1;
