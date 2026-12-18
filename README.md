@@ -129,6 +129,7 @@ the headset they are used from its own partitions, mounted read-only.
 | [Headset IMU](docs/syncboss-imu.md) | Reading the IMU through SyncBoss, without Android |
 | [Controllers](docs/controllers-native.md) | The Touch controllers through SyncBoss |
 | [Controller pairing](docs/controller-pairing.md) | Steam's "Add controllers" page for the Touch controllers |
+| [WMR controllers](docs/wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth (in progress) |
 | [Hand tracking](docs/hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](docs/quest1-lens.md) | Lens distortion, field of view and geometry |
 | [Display path](docs/direct-scanout.md) | From SteamVR's frames to the panels, and the 72 Hz re-projection |

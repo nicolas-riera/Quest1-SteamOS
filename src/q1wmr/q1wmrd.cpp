@@ -1,0 +1,415 @@
+// q1wmrd: Windows Mixed Reality motion controllers (reference 0x065b, Samsung Odyssey 0x065d, HP G2 0x066a) on
+// the Quest 1, over the headset's Bluetooth.
+//
+// BlueZ connects a paired controller as a HID device (hidraw over uhid). This daemon finds them in /sys/class/hidraw,
+// reads each one's configuration (IMU calibration, LEDs; cached in /var/lib/q1wmr since it takes ~5 s over
+// Bluetooth), turns its reports on and fuses its IMU into an orientation, and publishes buttons, axes and
+// orientation per hand in /dev/shm/quest1-wmr (q1wmr_shm.h) for driver_quest1 (wmr.cpp). One thread per controller.
+//
+// It also marks the paired controllers Trusted in BlueZ: Steam's Bluetooth page pairs them without that, and the
+// controller's own reconnection, when it is turned on, was then not accepted (2026-12-18: paired from Steam, the
+// controller vibrated and lit up but the headset showed it not connected until it was trusted).
+//
+// Protocol: q1wmr_proto.h (from Monado's WMR driver). Build: tools/build-native.sh. Unit: device/holo-wmr.sh.
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "q1wmr_config.h"
+#include "q1wmr_proto.h"
+#include "q1wmr_shm.h"
+
+using namespace q1wmr;
+
+static const char *kCacheDir = "/var/lib/q1wmr";
+static std::atomic<bool> g_stop{false};
+static q1wmr_shm *g_shm = nullptr;
+static std::mutex g_lock;              //!< g_busy, g_handOwner
+static std::set<std::string> g_busy;   //!< hidraw nodes a thread owns
+static std::string g_handOwner[2];     //!< the node that owns each hand's slot
+
+static void Log(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+}
+
+static int64_t NowNs()
+{
+	timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+// --- the shared memory -------------------------------------------------------------------------------------------
+
+static bool OpenShm()
+{
+	int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CREAT, 0644);
+	if (fd < 0 || ftruncate(fd, sizeof(q1wmr_shm)) != 0) {
+		Log("q1wmrd: %s: %s", Q1WMR_SHM_PATH, strerror(errno));
+		return false;
+	}
+	fchmod(fd, 0644);
+	void *m = mmap(nullptr, sizeof(q1wmr_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (m == MAP_FAILED)
+		return false;
+	g_shm = (q1wmr_shm *)m;
+	memset(g_shm, 0, sizeof(*g_shm));
+	g_shm->version = Q1WMR_SHM_VERSION;
+	g_shm->pid = (uint32_t)getpid();
+	__atomic_store_n(&g_shm->magic, Q1WMR_SHM_MAGIC, __ATOMIC_RELEASE);
+	return true;
+}
+
+//! Fill one hand's slot under its sequence counter.
+template <class F> static void WriteSlot(int hand, F fill)
+{
+	q1wmr_controller *c = &g_shm->hand[hand];
+	__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_RELEASE); // odd
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	fill(c);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_RELEASE); // even
+}
+
+// --- one controller ----------------------------------------------------------------------------------------------
+
+struct Controller
+{
+	std::string node; //!< hidraw0...
+	uint32_t kind;
+	int hand; //!< 0 left, 1 right
+	int fd = -1;
+	uint8_t buf[256];
+
+	int Read(int ms)
+	{
+		pollfd p{fd, POLLIN, 0};
+		int r = poll(&p, 1, ms);
+		if (r <= 0)
+			return r < 0 && errno != EINTR ? -1 : 0;
+		if (p.revents & (POLLERR | POLLHUP | POLLNVAL))
+			return -1;
+		int n = (int)read(fd, buf, sizeof(buf));
+		return n < 0 ? (errno == EAGAIN || errno == EINTR ? 0 : -1) : n;
+	}
+
+	//! A firmware command and its answer (Monado: replies come in ~10 ms, the first can take longer).
+	bool Command(uint8_t cmd, uint8_t block, uint32_t addr, uint8_t code, FwAnswer *a)
+	{
+		uint8_t out[kCmdSize];
+		FwCommand(out, cmd, block, addr);
+		if (write(fd, out, sizeof(out)) != (ssize_t)sizeof(out))
+			return false;
+		const int64_t end = NowNs() + 500000000;
+		while (NowNs() < end) {
+			int n = Read(250);
+			if (n < 0)
+				return false;
+			if (n > 0 && ParseFwAnswer(buf, n, code, cmd, a))
+				return true;
+		}
+		return false;
+	}
+
+	//! A whole firmware block (only the known ones: 0, 2, 3; see q1wmr_proto.h).
+	bool ReadBlock(uint8_t block, std::vector<uint8_t> &out)
+	{
+		FwAnswer a;
+		if (!Command(kCmdRead, block, 0xffffffff, kCmdRead, &a))
+			return false;
+		const uint32_t size = a.remaining + a.len;
+		if (size == 0 || size > (1u << 20))
+			return false;
+		out.assign(a.data, a.data + a.len);
+		while (out.size() < size) {
+			if (!Command(kCmdRead, block, size - (uint32_t)out.size(), kCmdRead, &a))
+				return false;
+			size_t take = std::min<size_t>(a.len, size - out.size());
+			out.insert(out.end(), a.data, a.data + take);
+		}
+		return true;
+	}
+
+	bool LoadConfig(Config &cfg)
+	{
+		// the cache file is named after a hash of the serial number (never logged)
+		std::vector<uint8_t> info;
+		if (!ReadBlock(3, info) || info.size() < 0x94) {
+			Log("q1wmrd: %s: no serial block", node.c_str());
+			return false;
+		}
+		uint64_t h = 1469598103934665603ull;
+		for (int i = 0; i < 16; i++)
+			h = (h ^ info[0x84 + i]) * 1099511628211ull;
+		char path[96];
+		snprintf(path, sizeof(path), "%s/controller-%016llx.json", kCacheDir, (unsigned long long)h);
+		if (FILE *f = fopen(path, "rb")) {
+			std::string s;
+			char b[4096];
+			size_t n;
+			while ((n = fread(b, 1, sizeof(b), f)) > 0)
+				s.append(b, n);
+			fclose(f);
+			if (ParseConfig(s.data(), s.size(), cfg))
+				return true;
+			Log("q1wmrd: %s: cached configuration unreadable, reading it again", node.c_str());
+		}
+		const int64_t t0 = NowNs();
+		std::vector<uint8_t> blk;
+		if (!ReadBlock(2, blk) || blk.size() < 3) {
+			Log("q1wmrd: %s: configuration block not read", node.c_str());
+			return false;
+		}
+		Deobfuscate(blk.data() + 2, blk.size() - 2);
+		if (!ParseConfig((const char *)blk.data() + 2, blk.size() - 2, cfg)) {
+			Log("q1wmrd: %s: configuration not understood", node.c_str());
+			return false;
+		}
+		Log("q1wmrd: %s: configuration read in %.1f s (%zu LEDs)", node.c_str(), (NowNs() - t0) * 1e-9, cfg.leds.size());
+		mkdir(kCacheDir, 0700);
+		std::string tmp = std::string(path) + ".new";
+		if (FILE *f = fopen(tmp.c_str(), "wb")) {
+			size_t n = blk.size() - 2;
+			while (n && blk[2 + n - 1] == 0)
+				n--;
+			bool ok = fwrite(blk.data() + 2, 1, n, f) == n;
+			ok = fclose(f) == 0 && ok;
+			if (ok)
+				rename(tmp.c_str(), path);
+			else
+				unlink(tmp.c_str());
+		}
+		return true;
+	}
+
+	void Run()
+	{
+		std::string dev = "/dev/" + node;
+		fd = open(dev.c_str(), O_RDWR | O_CLOEXEC);
+		if (fd < 0) {
+			Log("q1wmrd: %s: %s", dev.c_str(), strerror(errno));
+			return;
+		}
+		Config cfg;
+		FwAnswer a;
+		// Monado's start: reset the controller's state, quiesce/restart its tasks, read the configuration
+		if (!Command(kCmdReset, 0, 0, 0x06, &a) || !Command(kCmdQuiesce, 0xc1, 2, 0x06, &a) || !LoadConfig(cfg)) {
+			Log("q1wmrd: %s: start failed", node.c_str());
+			close(fd);
+			return;
+		}
+		// the status reports, then the IMU in them (Monado's wmr_controller_status_enable_cmd, imu_on_cmd)
+		uint8_t on1[64] = {0x06, 0x03, 0x01, 0x00, 0x02}, on2[64] = {0x06, 0x03, 0x02, 0xe1, 0x02};
+		if (write(fd, on1, 64) != 64 || write(fd, on2, 64) != 64) {
+			close(fd);
+			return;
+		}
+		Log("q1wmrd: %s: %s controller (kind %u) running", node.c_str(), hand ? "right" : "left", kind);
+		Fusion fusion;
+		Input in;
+		uint32_t lastTicks = 0, samples = 0;
+		int64_t lastNs = 0;
+		while (!g_stop) {
+			int n = Read(500);
+			if (n < 0)
+				break;
+			if (n == 0 || !ParseInput(kind, buf, n, &in))
+				continue;
+			const int64_t now = NowNs();
+			double acc[3], gyro[3];
+			Calibrate(cfg.imu.acc, in.acc, kAccScale, acc);
+			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);
+			// the controller's own clock (100 ns ticks) for the step; the host's when it looks wrong
+			double dt = (uint32_t)(in.ticks - lastTicks) * 1e-7;
+			if (!samples || dt <= 0 || dt > 0.1)
+				dt = samples && now > lastNs ? std::min((now - lastNs) * 1e-9, 0.1) : 0.0;
+			lastTicks = in.ticks;
+			lastNs = now;
+			fusion.Update(gyro, acc, dt);
+			samples++;
+			double w[3];
+			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
+			fusion.ToWorld(g, w);
+			WriteSlot(hand, [&](q1wmr_controller *c) {
+				c->connected = fusion.started ? 1 : 0;
+				c->kind = kind;
+				c->buttons = in.buttons;
+				c->time_ns = now;
+				for (int i = 0; i < 4; i++)
+					c->q[i] = (float)fusion.q[i];
+				for (int i = 0; i < 3; i++)
+					c->ang_vel[i] = (float)w[i];
+				c->trigger = in.trigger;
+				c->squeeze = in.squeeze;
+				c->stick[0] = in.stick[0];
+				c->stick[1] = in.stick[1];
+				c->pad[0] = in.pad[0];
+				c->pad[1] = in.pad[1];
+				c->battery = in.battery;
+				c->samples = samples;
+			});
+		}
+		Log("q1wmrd: %s: %s controller gone", node.c_str(), hand ? "right" : "left");
+		close(fd);
+	}
+};
+
+static void ControllerThread(Controller c)
+{
+	c.Run();
+	WriteSlot(c.hand, [](q1wmr_controller *s) { s->connected = 0; });
+	std::lock_guard<std::mutex> l(g_lock);
+	g_busy.erase(c.node);
+	g_handOwner[c.hand].clear();
+}
+
+// --- discovery ---------------------------------------------------------------------------------------------------
+
+static std::string ReadFile(const std::string &path)
+{
+	std::string s;
+	if (FILE *f = fopen(path.c_str(), "r")) {
+		char b[1024];
+		size_t n;
+		while ((n = fread(b, 1, sizeof(b), f)) > 0)
+			s.append(b, n);
+		fclose(f);
+	}
+	return s;
+}
+
+static std::string Field(const std::string &text, const char *key)
+{
+	size_t p = text.find(key);
+	if (p == std::string::npos)
+		return "";
+	p += strlen(key);
+	return text.substr(p, text.find('\n', p) - p);
+}
+
+static void Scan()
+{
+	DIR *d = opendir("/sys/class/hidraw");
+	if (!d)
+		return;
+	while (dirent *e = readdir(d)) {
+		if (strncmp(e->d_name, "hidraw", 6) != 0)
+			continue;
+		const std::string node = e->d_name;
+		const std::string ev = ReadFile("/sys/class/hidraw/" + node + "/device/uevent");
+		unsigned bus = 0, vendor = 0, product = 0;
+		if (sscanf(Field(ev, "HID_ID=").c_str(), "%x:%x:%x", &bus, &vendor, &product) != 3 || bus != 0x05)
+			continue;
+		const uint32_t kind = KindOf((uint16_t)vendor, (uint16_t)product);
+		if (!kind)
+			continue;
+		const std::string name = Field(ev, "HID_NAME=");
+		const int hand = name.find("Left") != std::string::npos ? 0 : name.find("Right") != std::string::npos ? 1 : -1;
+		if (hand < 0)
+			continue;
+		std::lock_guard<std::mutex> l(g_lock);
+		if (g_busy.count(node) || !g_handOwner[hand].empty())
+			continue;
+		g_busy.insert(node);
+		g_handOwner[hand] = node;
+		Controller c;
+		c.node = node;
+		c.kind = kind;
+		c.hand = hand;
+		std::thread(ControllerThread, c).detach();
+	}
+	closedir(d);
+}
+
+//! Paired WMR controllers not yet Trusted in BlueZ's store (/var/lib/bluetooth/<adapter>/<device>/info) get
+//! `bluetoothctl trust`. Read from the files: no D-Bus client needed for a check every few seconds.
+static void TrustPaired()
+{
+	DIR *a = opendir("/var/lib/bluetooth");
+	if (!a)
+		return;
+	while (dirent *ad = readdir(a)) {
+		if (ad->d_name[0] == '.')
+			continue;
+		const std::string adir = std::string("/var/lib/bluetooth/") + ad->d_name;
+		DIR *dd = opendir(adir.c_str());
+		if (!dd)
+			continue;
+		while (dirent *de = readdir(dd)) {
+			if (strlen(de->d_name) != 17 || de->d_name[2] != ':')
+				continue; // device addresses only (not "cache", "settings")
+			const std::string info = ReadFile(adir + "/" + de->d_name + "/info");
+			unsigned vendor = (unsigned)atoi(Field(info, "\nVendor=").c_str());
+			unsigned product = (unsigned)atoi(Field(info, "\nProduct=").c_str());
+			if (!KindOf((uint16_t)vendor, (uint16_t)product) || Field(info, "\nTrusted=") != "false" ||
+			    info.find("[LinkKey]") == std::string::npos)
+				continue;
+			pid_t pid = fork();
+			if (pid == 0) {
+				int nul = open("/dev/null", O_WRONLY);
+				dup2(nul, 1);
+				dup2(nul, 2);
+				execlp("bluetoothctl", "bluetoothctl", "trust", de->d_name, (char *)nullptr);
+				_exit(127);
+			}
+			if (pid > 0) {
+				int st = 0;
+				waitpid(pid, &st, 0);
+				Log("q1wmrd: a paired WMR controller marked trusted (%s)",
+				    WIFEXITED(st) && WEXITSTATUS(st) == 0 ? "ok" : "failed");
+			}
+		}
+		closedir(dd);
+	}
+	closedir(a);
+}
+
+static void OnSignal(int) { g_stop = true; }
+
+int main()
+{
+	signal(SIGTERM, OnSignal);
+	signal(SIGINT, OnSignal);
+	signal(SIGPIPE, SIG_IGN);
+	if (!OpenShm())
+		return 1;
+	Log("q1wmrd: started");
+	for (int tick = 0; !g_stop; tick++) {
+		Scan();
+		if (tick % 5 == 0)
+			TrustPaired();
+		sleep(1);
+	}
+	for (int h = 0; h < 2; h++)
+		WriteSlot(h, [](q1wmr_controller *s) { s->connected = 0; });
+	usleep(600000); // the controller threads see g_stop within one read (500 ms)
+	return 0;
+}
