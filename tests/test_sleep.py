@@ -160,6 +160,31 @@ def test_power_off_at_the_floor(tmp_path):
     w.m["bt_restore"].assert_not_called() # powering off: nothing to give back
 
 
+def test_lowbat_100_unplug_after_sleep_starts(tmp_path):
+    """#103: starting on charge avoids the grace period even with lowbat=100."""
+    w = World([(700, "button")], held_until=30, battery=lambda t: (80, t < 30))
+    line = w.run(tmp_path, "lowbat=100\n")
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 300, line
+    w.m["spawn_wake"].assert_not_called()
+
+    # Unplugging before sleep instead makes the same 80 % a low start.
+    w = World([(700, "button")], battery=lambda t: (80, False))
+    line = w.run(tmp_path, "lowbat=100\n")
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 600, line
+
+
+def test_sleep_at_exactly_five_percent(tmp_path):
+    """#103: 5 % gets the full grace period unless a check sees 2 % or less."""
+    w = World([(700, "button")], battery=lambda t: (5, False))
+    line = w.run(tmp_path)
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 600, line
+
+    # First check at 3 % must continue sleeping, second at 2 % must shut down.
+    w = World([(700, "button")], battery=lambda t: (5 if t < 60 else 3 if t < 180 else 2, False))
+    line = w.run(tmp_path)
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 240, line
+
+
 def test_put_to_sleep_at_the_floor(tmp_path):
     """At 4 % (floor 5): not powered off at once, at 2 % or after 10 min asleep (user, 2026-12-16)."""
     w = World([(5000, "button")], battery=lambda t: (4, False) if t < 300 else (2, False))
