@@ -19,15 +19,14 @@
 //   RealBackend    only when the file /etc/quest1/pairing-real exists and QUEST1_PAIR_DRYRUN is not 1: it runs the
 //                  program in QUEST1_PAIR_CMD (default /usr/local/libexec/q1-pair-hal) as
 //                      q1-pair-hal scan | pair <hex id> | unpair <hex id>
-//                  That program is not written yet (it must ask the sensors HAL's IControllerManagementClient, see the
-//                  doc); without it the real backend reports "failed" and changes nothing.
+//                  That program (q1pairhal.c) asks the sensors HAL's IControllerManagementClient over hwbinder.
 // This process never loads libsyncboss and never calls syncboss_*.
 //
 // Controller list: /run/q1track/controllers (written by fakelogd from the sensors HAL log; one
 // "<16 hex id> <1 left | 2 right> <1 connected | 0 not yet>" line per paired controller), read only. Serial numbers are
 // the driver's ("QUEST1-Touch-Left/Right", src/steamvr-quest1/controllers.cpp), so Steam's Identify matches.
 //
-// Build: see build.sh. Run: q1pairing [--once-file <json>] (started by driver_quest1, or by hand).
+// Build: see build.sh (tools/build-native.sh for the image). Run: started by q1-pairing.service (device/holo-pairing.sh).
 #include <openvr.h>
 
 #include <signal.h>

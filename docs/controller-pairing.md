@@ -1,6 +1,8 @@
 # Pairing Touch controllers from Steam's "Add controllers" page
 
-Status 2026-11-17: backend written and tested with the pairing call stubbed (dry run). The real pairing call is not wired up.
+Status 2026-12-18: the real pairing step exists (`q1-pair-hal`, src/q1pairing/q1pairhal.c, issue #58): it lists, pairs and
+unpairs through the sensors HAL over hwbinder. Listing is checked on the headset; the pairing call itself waits for a test with
+the user holding a controller in pairing mode. The real backend still needs `/etc/quest1/pairing-real`.
 [V] = verified on the headset or in disassembly, [I] = inferred.
 
 ## How Steam's page works on a Steam Frame [V]
@@ -26,8 +28,7 @@ answers state requests, and keeps the pairing action behind `class Backend` (the
 New controller types: add a Backend (or extend the `scan` / `pair` / `unpair` helper protocol) and their entries to the state.
 * Default backend is dry run: it only logs "would ...". `QUEST1_PAIR_SIM=1` fakes a controller 4 s after start_pairing.
 * The real backend is used only if `/etc/quest1/pairing-real` exists (and `QUEST1_PAIR_DRYRUN` is not 1). It runs
-  `/usr/local/libexec/q1-pair-hal scan | pair <hex id> | unpair <hex id>` (QUEST1_PAIR_CMD overrides). That helper does not exist yet,
-  so the real backend currently changes nothing.
+  `/usr/local/libexec/q1-pair-hal scan | pair <hex id> | unpair <hex id>` (QUEST1_PAIR_CMD overrides), see "q1-pair-hal" below.
 * It never loads libsyncboss. Controller list comes from `/run/q1track/controllers` (read only). Serials are the driver's
   `QUEST1-Touch-Left/Right`.
 * Must run as the `steamos` user: as root, VR_Init fails with Init_Internal (124) on SteamVR 2.19.3 [V].
@@ -59,16 +60,30 @@ New controller types: add a Backend (or extend the `scan` / `pair` / `unpair` he
 ## Install (2026-11-17)
 `device/holo-pairing.sh install` (wired into device/install-image.sh; tools/build-native.sh builds `/usr/local/bin/q1-pairing`):
 `q1-pairing.service` as steamos after SteamVR (that fixes VR_Init 124), `/run/q1pairing` for Identify requests, `/usr/local/libexec/q1-pair-hal`
-(stub from `device/q1-pair-hal`, exits 3). Identify: q1-pairing writes `left`/`right` into `/run/q1pairing/identify`; `Quest1Controllers::PollRequests`
+(built by tools/build-native.sh; a stub that exited 3 until 2026-12-18). Identify: q1-pairing writes `left`/`right` into `/run/q1pairing/identify`; `Quest1Controllers::PollRequests`
 (driver, called from RunFrame) buzzes that controller 0.4 s. Compiles; not deployed (needs a driver install + SteamVR restart).
 Disconnect is logged only (needs the sensors HAL).
 
-## q1-pair-hal (real pairing): still to write
-Over hwbinder to `vendor.oculus.hardware.sensors@1.0::IControllerProvider/default`: `getManagementClient` (HIDL code to take from
-`BnHwControllerProvider::onTransact`, disassembly in libvrsensors-hidl@1.0.so), then on `IControllerManagementClient`: `enterDMM`,
-`getAdvertisingControllers`, `pairController(addr)`, `unpairController`, `exitDMM`. Hand-rolled hwbinder in C (like src/ovrstub for binder) or a
-bionic C++ client; the HAL does the input stop/start around syncboss_input_pair. Needs hwservicemanager `get` and scatter-gather parcels:
-not started, and it can only be tested with the user present (it is the pairing call).
+## q1-pair-hal: the pairing step (2026-12-18, issue #58)
+`src/q1pairing/q1pairhal.c`, plain C on glibc: it opens `/dev/hwbinder` itself (in the host's namespace, mode 666, no SELinux), so
+it needs no libhwbinder, no bionic and never opens libsyncboss. The parcels are in `q1hidl.h` (unit test `test_q1hidl.c`).
+* Calls [V, transaction codes from the `BpHw*` proxies in `/system/lib64/vendor.oculus.hardware.sensors@1.0.so`]:
+  hwservicemanager `get("vendor.oculus.hardware.sensors@1.0::IControllerProvider", "default")` (code 1), then on the provider
+  `getPairedControllers` (1) and `getManagementClient` (7), and on `IControllerManagementClient` `getAdvertisingControllers` (2),
+  `pairController(ControllerAddr)` (5) and `unpairController` (6), both returning a uint32 (0 = done). `enterDMM` (3) / `exitDMM` (4) /
+  `updateFirmware` (7) are for the controller's firmware: never called. Pairing does not need them: the HAL's own pairing path only
+  stops and restarts input around `syncboss_input_pair`.
+* Element sizes [V]: `ControllerAddr` 8 bytes (one u64), `AdvertisingControllerInfo` 48, `PairedControllerInfo` 448. The address is
+  at offset 8 in both: checked for the paired records against `/run/q1track/controllers`; for the advertising ones from the service
+  code that fills them (`syncboss_input_enumerate_advertising_devices`: +0 type, +8 address, +16 name, +40 valid-field mask), to check
+  with `scan --raw` once a controller is in pairing mode.
+* An empty vector comes back as its header alone, with no elements buffer (a scan with nothing in pairing mode) [V].
+* Checked on the headset (2026-12-18, SteamVR 2.19.3): `paired` lists the two Touch controllers with the ids q1trackd has, `scan`
+  answers an empty list in ~0.3 s, both controllers stay connected. Through Steam's flow: q1pairing in real mode with `pair`/`unpair`
+  replaced by a logging wrapper (test only) and `start_pairing` sent to its mailbox: a scan every 2 s through the real HAL, stopped at
+  the timeout; `unpair_controller` reached the wrapper with the id of the right controller.
+* Not yet checked, needs the user: `pairController` on a controller held in pairing mode (right: Oculus + B, left: Menu + Y), first by
+  hand (`scan --raw`, then `pair <id>`), then from Steam's page; then the real backend can become the default.
 
 ## Dry-run tests done (2026-11-17, SteamVR 2.19.3)
 `QUEST1_PAIR_DRYRUN=1 QUEST1_PAIR_SIM=1 q1pairing` as steamos + `vrmailbox frame_controller_pairing '{"type":...}'`: start_pairing/stop_pairing/

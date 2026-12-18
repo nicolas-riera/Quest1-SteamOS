@@ -24,7 +24,7 @@
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/libq1camtap.so   bionic tools (src/q1track, src/camtap)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
-#   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}
+#   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
 set -eo pipefail
@@ -221,6 +221,9 @@ g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-perfhud q1perfhud.cpp $OVR
 # Steam's Add controllers page for the Touch controllers (device/holo-pairing.sh)
 cd "$R/src/q1pairing"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-pairing q1pairing.cpp $OVR
+# its pairing step: the sensors HAL's IControllerManagementClient over /dev/hwbinder (plain C, no library)
+install -d $D/usr/local/libexec
+gcc -std=gnu11 -O2 -Wall -o $D/usr/local/libexec/q1-pair-hal q1pairhal.c
 # Meta hand tracking overlays: the hand meshes and the floating system button (device/holo-hands.sh)
 cd "$R/src/q1handviz"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-handviz q1handviz.cpp $OVR -ldl
