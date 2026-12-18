@@ -110,6 +110,8 @@ public:
 					Params p2 = prm;
 					const double sigma = in[hand].havePred ? in[hand].predSigma : 0.01;
 					p2.trackPx = std::max(prm.trackPx, std::min(40.0, 191 * (3 * sigma + 0.004) / std::max(0.1, dist)));
+					if (in[hand].havePred && in[hand].predSigma < prm.trackPredictedSigma)
+						p2.trackMinSeenFrac = prm.trackMinSeenFracPredicted;
 					r = Track(pred, pred.R, in[hand].leds, views, p2);
 				} else {
 					if (searched)

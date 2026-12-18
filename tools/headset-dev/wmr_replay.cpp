@@ -6,7 +6,8 @@
 // tracking on the PC with real data.
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
-// Run: wmr_replay REC.txt [-v]   (-v: one line per frame set and hand)
+// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N]   (-v: one line per frame set and hand; the others
+// override the tracking's acceptance, Params::trackMinSeenFracPredicted and trackMinInliers, for tuning)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,10 +49,19 @@ struct PulseStats
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: wmr_replay REC.txt [-v]\n");
+		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N]\n");
 		return 2;
 	}
-	const bool verbose = argc > 2 && !strcmp(argv[2], "-v");
+	bool verbose = false;
+	double frac = -1, minIn = -1;
+	for (int i = 2; i < argc; i++) {
+		if (!strcmp(argv[i], "-v"))
+			verbose = true;
+		else if (!strcmp(argv[i], "--track-frac") && i + 1 < argc) // tuning: Params::trackMinSeenFracPredicted
+			frac = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--track-min") && i + 1 < argc) // tuning: Params::trackMinInliers
+			minIn = atof(argv[++i]);
+	}
 	FILE *f = fopen(argv[1], "r");
 	if (!f) {
 		perror(argv[1]);
@@ -157,6 +167,10 @@ int main(int argc, char **argv)
 	       leds[1].size(), camOk[0], camOk[1], camOk[2], camOk[3]);
 
 	Tracker tracker;
+	if (frac >= 0)
+		tracker.prm.trackMinSeenFracPredicted = frac;
+	if (minIn >= 0)
+		tracker.prm.trackMinInliers = (int)minIn;
 	HandFilter filt[2];
 	size_t next = 0;
 	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {};
@@ -247,6 +261,17 @@ int main(int argc, char **argv)
 				       tracker.LastTryTracked(h) ? "track " : "search", r.inliers, r.expected, r.rmsPx,
 				       r.tiltErr * 180 / M_PI, r.yawErr * 180 / M_PI, in[h].havePred, in[h].predSigma * 1e3, fx.pose.p.x,
 				       fx.pose.p.y, fx.pose.p.z, refusedNow ? "refused" : r.ok ? "ok" : "bad");
+				if (r.inliers) { // per camera: LEDs explained / expected, blobs in the image
+					printf("   cams");
+					for (size_t v = 0; v < views.size(); v++) {
+						int m = 0;
+						for (const Match &mm : r.matches)
+							m += mm.view == (int)v;
+						std::vector<View> one{views[v]};
+						printf(" %d/%d(%zu)", m, Expected(r.pose, leds[h], one, tracker.prm.facingExpected), views[v].blobs.size());
+					}
+					printf("\n");
+				}
 			}
 		}
 	}

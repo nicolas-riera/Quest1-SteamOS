@@ -248,6 +248,11 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   frame sets) fell out of it. The phase loop took only pairs found on both sides, so the strongest sign, a dark side,
   never moved it. A side not found while the controller is in view (found within 0.1 s) now counts as dark
   (`TestLedPhaseEdge`: found in 150 of 300 frame sets before, 300 now).
+- Losses of a tracked controller that moved: mostly fits at about 1 px, 2.5 mm from the prediction, refused for
+  explaining under 35 % of the LEDs expected (the hand and the ring hide more than the LEDs' normals tell). From a
+  prediction sure to 1 cm, a quarter is enough now: replayed, 2858 -> 3362 fixes on the first recording, the left
+  controller 1214 -> 1769 on the last; jumps over 4 cm between frame sets about as many per fix. Not from the last
+  fix's velocity alone: there a pose a LED along fitted (TestFastWithPrediction, 2 cm off).
 - At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
   12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
   period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.

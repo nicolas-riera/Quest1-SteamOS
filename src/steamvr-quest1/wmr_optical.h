@@ -335,6 +335,12 @@ struct Params
 	//! with the acquisition's limits)
 	int trackMinInliers = 4;
 	double trackMinSeenFrac = 0.35, trackMaxRmsPx = 2.0;
+	//! From the position filter's prediction when it is sure to a centimetre: a quarter of the LEDs expected (2026-12-18,
+	//! two recordings replayed: the hand and the ring hide more than the normals tell; 0.35 -> 0.25: 2860 -> 3651
+	//! fixes, jumps over 4 cm between frame sets 46 -> 64, about as many per fix; 0.15: refused by the IMU twice as
+	//! often, fewer fixes). Not from the last fix's velocity alone: a pose a LED along fitted then (TestFastWithPrediction)
+	double trackMinSeenFracPredicted = 0.25;
+	double trackPredictedSigma = 0.01;
 	//! pixels per radian of tilt and heading away from the prediction, while tracking: the IMU's rotation over one frame
 	//! set is good to a fraction of a degree, a pose one LED off needs a few degrees
 	double trackTiltWeight = 150, trackYawWeight = 150;
