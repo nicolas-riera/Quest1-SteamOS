@@ -6,8 +6,9 @@
 // tracking on the PC with real data.
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
-// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N]   (-v: one line per frame set and hand; the others
-// override the tracking's acceptance, Params::trackMinSeenFracPredicted and trackMinInliers, for tuning)
+// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N]   (-v: one line per frame set and hand; the others
+// override the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinInliers,
+// minSeenFrac and minInliers, for tuning)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +27,7 @@ struct ImuLine
 	int hand;
 	int64_t t;
 	Quat q;
-	V3 acc;
+	V3 acc, gyro;
 };
 
 struct Frame
@@ -49,11 +50,11 @@ struct PulseStats
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N]\n");
+		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N]\n");
 		return 2;
 	}
 	bool verbose = false;
-	double frac = -1, minIn = -1;
+	double frac = -1, minIn = -1, acqFrac = -1, acqMin = -1;
 	for (int i = 2; i < argc; i++) {
 		if (!strcmp(argv[i], "-v"))
 			verbose = true;
@@ -61,6 +62,10 @@ int main(int argc, char **argv)
 			frac = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--track-min") && i + 1 < argc) // tuning: Params::trackMinInliers
 			minIn = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--acq-frac") && i + 1 < argc) // tuning: Params::minSeenFrac (a search)
+			acqFrac = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--acq-min") && i + 1 < argc) // tuning: Params::minInliers (a search)
+			acqMin = atof(argv[++i]);
 	}
 	FILE *f = fopen(argv[1], "r");
 	if (!f) {
@@ -115,6 +120,7 @@ int main(int argc, char **argv)
 			if (sscanf(p, "%d %lld %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &m.hand, &t, &m.q.w, &m.q.x, &m.q.y, &m.q.z,
 			           &m.acc.x, &m.acc.y, &m.acc.z, &g[0], &g[1], &g[2]) == 12 && m.hand >= 0 && m.hand < 2) {
 				m.t = t;
+				m.gyro = V3(g[0], g[1], g[2]);
 				imu.push_back(m);
 			}
 			break;
@@ -171,7 +177,14 @@ int main(int argc, char **argv)
 		tracker.prm.trackMinSeenFracPredicted = frac;
 	if (minIn >= 0)
 		tracker.prm.trackMinInliers = (int)minIn;
+	if (acqFrac >= 0)
+		tracker.prm.minSeenFrac = acqFrac;
+	if (acqMin >= 0)
+		tracker.prm.minInliers = (int)acqMin;
 	HandFilter filt[2];
+	StillDetector still[2];
+	V3 lastFixP[2];
+	int64_t lastFixNs[2] = {};
 	size_t next = 0;
 	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {};
 	int64_t lostSince[2] = {-1, -1};
@@ -185,6 +198,7 @@ int main(int argc, char **argv)
 			double hd = 0;
 			tracker.Heading(m.hand, hd);
 			filt[m.hand].Imu(m.t, m.q, m.acc, hd);
+			still[m.hand].Sample(m.t, m.gyro, m.acc);
 		}
 		std::vector<View> views;
 		for (int c = 0; c < 4; c++) {
@@ -210,6 +224,11 @@ int main(int argc, char **argv)
 			in[h].leds = leds[h];
 			V3 v;
 			in[h].havePred = fr.cap - filt[h].LastFix() < 500000000 && filt[h].At(fr.cap, in[h].predP, v, &in[h].predSigma);
+			if (still[h].Resting()) { // as the driver (wmr.cpp, HandState::At)
+				in[h].noSearch = true;
+				if (!in[h].havePred && lastFixNs[h] && lastFixNs[h] >= still[h].LastMotion() - 300000000)
+					in[h].havePred = true, in[h].predP = lastFixP[h], in[h].predSigma = 0.01;
+			}
 		}
 		std::vector<Avoid> avoid;
 		for (const V3 &t : fr.touch)
@@ -227,6 +246,8 @@ int main(int argc, char **argv)
 				const double sigma = std::max(0.0015, fx.rmsPx * fx.distance / 191 * 2 / sqrt(std::max(1, fx.inliers - 2)));
 				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma))
 					now = false, refused[h]++, refusedNow = true;
+				else
+					lastFixP[h] = fx.pose.p, lastFixNs[h] = fr.cap;
 			}
 			if (fr.pulse[h] >= 0 && tracker.LastTryTracked(h)) {
 				PulseStats &ps = byPulse[h][fr.pulse[h] / 10 * 10];

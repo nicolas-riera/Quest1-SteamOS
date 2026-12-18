@@ -12,8 +12,8 @@
 //   Touch controllers, controllers_update.cpp);
 // - the position: from the LEDs in the cameras' CONTROLLER frames (OpticalLoop below, wmr_track.h), which also gives
 //   the heading, carried between frame sets and for 300 ms without any by the IMU (wmr_fusion.h); then held where it
-//   was seen last; before any optical fix, the Touch controllers' arm model (elbow beside and below the head, turning
-//   with its heading, forearm 30 cm along the aim).
+//   was seen last, as Windows does (no arm model: the user, 2026-12-18, did not want a guessed position); before any
+//   optical fix, not tracked. At rest (StillDetector, wmr_fusion.h) it is only looked for where it was, not searched.
 // Poses are in SteamVR's raw space (the HMD's, read with GetRawTrackedDevicePoses), so the driver-from-world
 // transforms are identity.
 // Haptics: SteamVR's vibration events go to q1wmrd through the shared memory (amplitude, duration, a counter).
@@ -265,10 +265,11 @@ public:
 	double battery = -1;     //!< update thread: smoothed Battery Strength, 0..1
 	double batteryAt = 0;    //!< update thread: when it was last given to SteamVR
 	double batteryLast = 0;  //!< update thread: the last sample's time
-	bool optical = false;    //!< update thread: placed by the cameras (else the arm model)
+	bool optical = false;    //!< update thread: placed by the cameras (else held, or not tracked yet)
 	bool everOptical = false; //!< update thread: found by the cameras since it connected
 	V lastOptAim;            //!< update thread: the aim position the cameras gave last
-	V heldAim, armAtLoss;    //!< update thread: where it was lost, and the arm model's aim then
+	V heldAim;               //!< update thread: where it was lost
+	bool resting = false;    //!< update thread: at rest (logged when it changes)
 	V corr;                  //!< update thread: shown minus computed position, fading (no jump when found again)
 	V lastShown;
 	double lastUpdate = 0;
@@ -309,6 +310,9 @@ struct HandState
 	bool connected = false;
 	std::vector<q1opt::Led> leds;
 	q1opt::HandFilter filt;
+	q1opt::StillDetector still;
+	q1opt::V3 lastFixP;   //!< the last fix the filter took, and its capture
+	int64_t lastFixNs = 0;
 	uint32_t imuCount = 0; //!< q1wmrd's count of the last sample taken
 	bool imuStarted = false;
 	//! the samples q1wmrd wrote since the last call (its ring holds the last ~280 ms), the LEDs when they change
@@ -324,6 +328,8 @@ struct HandState
 			const q1wmr_imu_sample &smp = c.imu[k % Q1WMR_IMU_RING];
 			filt.Imu(smp.time_ns, q1opt::Quat{smp.q[0], smp.q[1], smp.q[2], smp.q[3]},
 			         q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]), heading);
+			still.Sample(smp.time_ns, q1opt::V3(smp.gyro[0], smp.gyro[1], smp.gyro[2]),
+			             q1opt::V3(smp.lin_acc[0], smp.lin_acc[1], smp.lin_acc[2]));
 		}
 		imuCount = count, imuStarted = true;
 		if (leds.size() != c.led_count) {
@@ -341,6 +347,8 @@ struct HandState
 		std::lock_guard<std::mutex> l(m);
 		connected = false;
 		filt.Reset();
+		still.Reset();
+		lastFixNs = 0;
 		imuStarted = false;
 	}
 	//! the IMU's orientation at a capture, the filter's position there, and the LEDs
@@ -352,6 +360,13 @@ struct HandState
 			return false;
 		q1opt::V3 v;
 		out.havePred = t - filt.LastFix() < 500000000 && filt.At(t, out.predP, v, &out.predSigma);
+		if (still.Resting()) {
+			// at rest: where it was seen once it stopped (a fix after its last motion, or within the dead reckoning
+			// before it), else nowhere known: then not searched for until it moves
+			out.noSearch = true;
+			if (!out.havePred && lastFixNs && lastFixNs >= still.LastMotion() - 300000000)
+				out.havePred = true, out.predP = lastFixP, out.predSigma = 0.01;
+		}
 		out.leds = leds;
 		out.connected = true;
 		return true;
@@ -608,6 +623,8 @@ void OpticalLoop()
 				std::lock_guard<std::mutex> l(g_hand[h].m);
 				if (!g_hand[h].filt.Correct(cap, f.pose.p, sigma))
 					now = false, stRefused++;
+				else
+					g_hand[h].lastFixP = f.pose.p, g_hand[h].lastFixNs = cap;
 			}
 			// full brightness once it is missing for 5 frame sets (~170 ms), not at a single miss
 			pulse[h] = now ? q1opt::NextPulse(pulse[h], true, f.peak) : ++missed[h] >= 5 ? 399 : pulse[h];
@@ -705,7 +722,7 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 	DriverPose_t p{};
 	p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = 1;
 	p.deviceIsConnected = true;
-	// the head, for the heading and the arm model
+	// the head, for the heading
 	TrackedDevicePose_t head{};
 	VRServerDriverHost()->GetRawTrackedDevicePoses(0, &head, 1);
 	if (!head.bPoseIsValid) {
@@ -714,7 +731,6 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		return;
 	}
 	const HmdMatrix34_t &m = head.mDeviceToAbsoluteTracking;
-	const V hp{m.m[0][3], m.m[1][3], m.m[2][3]};
 	const double headYaw = atan2(-(-m.m[0][2]), -(-m.m[2][2])); // the head's -z column, flattened
 	const Q imu{s.q[0], s.q[1], s.q[2], s.q[3]};
 	const Pose &aimOff = kAim[d->kind][d->hand];
@@ -749,22 +765,21 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 	}
 	// the position: the filter's (wmr_fusion.h: the last fixes carried by the IMU), for kDeadReckonNs after a fix
 	q1opt::V3 fp, fv;
-	bool optical = false;
+	bool optical = false, resting = false;
 	{
 		std::lock_guard<std::mutex> l(g_hand[d->hand].m);
 		const int64_t last = g_hand[d->hand].filt.LastFix();
 		optical = last && nowNs - last < kDeadReckonNs && g_hand[d->hand].filt.At(nowNs, fp, fv);
+		resting = g_hand[d->hand].still.Resting();
 	}
 	if (optical != d->optical)
 		WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left",
-		     optical ? "found by the cameras" : "not seen by the cameras: held");
+		     optical ? "found by the cameras" : d->everOptical ? "not seen by the cameras: held" : "not seen yet");
+	if (resting != d->resting)
+		WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", resting ? "at rest" : "moving");
+	d->resting = resting;
 	const Q yq = YawQ(d->yaw);
 	Pose aim{Mul(yq, aim0), {}};
-	// the arm model: elbow beside and below the head (turning with its heading), forearm along the aim
-	const Q headYawQ = YawQ(headYaw);
-	const V elbow = Rot(headYawQ, {d->hand ? 0.17 : -0.17, -0.45, -0.05});
-	const V forearm = Rot(aim.r, {0, 0, -0.30});
-	const V arm{hp.x + elbow.x + forearm.x, hp.y + elbow.y + forearm.y, hp.z + elbow.z + forearm.z};
 	V vel{}, target;
 	if (optical) {
 		const Pose body{Mul(yq, imu), {fp.x, fp.y, fp.z}};
@@ -772,15 +787,20 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		d->lastOptAim = target;
 		vel = {fv.x, fv.y, fv.z};
 	} else if (d->everOptical) {
-		// lost (as Meta's trackingservice does with the Touch controllers): it stays where it was seen last and only
-		// follows what the arm model changes since (the wrist turning, the head), its orientation the IMU's; it used to
-		// jump to the arm model's place, which looked like the controller vanishing (user, 2026-12-18)
+		// lost or at rest: held where it was seen last, its orientation the IMU's (as Windows does). An arm model moved
+		// it meanwhile, which the user did not want (2026-12-18)
 		if (d->optical)
-			d->heldAim = d->lastOptAim, d->armAtLoss = arm;
-		target = {d->heldAim.x + arm.x - d->armAtLoss.x, d->heldAim.y + arm.y - d->armAtLoss.y,
-		          d->heldAim.z + arm.z - d->armAtLoss.z};
+			d->heldAim = d->lastOptAim;
+		target = d->heldAim;
 	} else {
-		target = arm;
+		// not seen yet: no position to give (not an arm model's guess)
+		p.qRotation = {aim.r.w, aim.r.x, aim.r.y, aim.r.z};
+		p.poseIsValid = false;
+		p.result = TrackingResult_Running_OutOfRange;
+		d->optical = false;
+		d->lastUpdate = 0;
+		d->Publish(p);
+		return;
 	}
 	// found again (or first found): from where it was shown, the difference fading in ~0.1 s
 	if (optical && !d->optical && d->lastUpdate > 0)

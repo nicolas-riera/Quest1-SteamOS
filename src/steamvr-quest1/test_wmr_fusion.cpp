@@ -187,8 +187,34 @@ static void TestOrientation()
 	CHECK(!f.OrientationAt(1100000000, r)); // too far
 }
 
+//! A controller put down: at rest after 3 s without turning or accelerating past a hand's tremor; held in a hand (a
+//! tremor of ~0.1 rad/s, 0.2 m/s^2) it is not; moved again, at once not at rest
+static void TestStill()
+{
+	StillDetector st;
+	unsigned seed = 3;
+	int64_t t = 1000000000;
+	bool restedWhileHeld = false;
+	for (int i = 0; i < 1000; i++, t += 5000000) { // held 5 s
+		st.Sample(t, V3(Gauss(seed), Gauss(seed), Gauss(seed)) * 0.06, V3(Gauss(seed), Gauss(seed), Gauss(seed)) * 0.2);
+		restedWhileHeld |= st.Resting();
+	}
+	const int64_t down = t;
+	int64_t restAt = 0;
+	for (int i = 0; i < 1000; i++, t += 5000000) { // on the table 5 s: the IMU's noise only
+		st.Sample(t, V3(Gauss(seed), Gauss(seed), Gauss(seed)) * 0.005, V3(Gauss(seed), Gauss(seed), Gauss(seed)) * 0.05);
+		if (!restAt && st.Resting())
+			restAt = t;
+	}
+	st.Sample(t, V3(0.5, 0, 0), V3()); // picked up
+	printf("test_wmr_fusion: at rest %.1f s after it was put down, %s while held, %s once picked up\n",
+	       (restAt - down) * 1e-9, restedWhileHeld ? "at rest" : "not at rest", st.Resting() ? "still at rest" : "moving");
+	CHECK(!restedWhileHeld && restAt && restAt - down <= StillDetector::kRestNs + 10000000 && !st.Resting());
+}
+
 int main()
 {
+	TestStill();
 	TestTracking();
 	TestShortLoss();
 	TestGateAndRestart();

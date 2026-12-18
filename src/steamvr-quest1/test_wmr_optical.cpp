@@ -478,6 +478,32 @@ static void TestLedPhase()
 	assert(fabs(lp.Centre() - 5600) < 700);
 }
 
+//! A controller at rest (HandInput::noSearch): not searched for, so found only where it rests (2026-12-18, user: a
+//! WMR controller asleep on a table is held in place, not looked for)
+static void TestRestNoSearch()
+{
+	std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	Pose P;
+	P.p = V3(0.1, -0.3, -0.45);
+	P.R = RotY(0.4) * Exp(V3(0.4, 0, 0.1));
+	srand(61);
+	std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+	HandInput in[2];
+	in[1].connected = true, in[1].leds = right;
+	in[1].imu = RotY(-0.3) * P.R; // heading arbitrary
+	in[1].noSearch = true;
+	Tracker tr;
+	tr.Step(views, in, 1000000000);
+	const bool foundUnsearched = tr.Fix(1).valid;
+	in[1].noSearch = false;
+	tr.Step(views, in, 1033333333);
+	const bool foundSearched = tr.Fix(1).valid;
+	printf("test_wmr_optical: at rest, %s without a search, %s by one\n", foundUnsearched ? "found" : "not found",
+	       foundSearched ? "found" : "not found");
+	assert(!foundUnsearched && foundSearched);
+}
+
 //! A controller out of view for a while, its phase unchanged, back in view at each step of the phase search: found
 //! again at a tried phase (the flash shows over a wide window), it keeps its phase (2026-12-18, first recording: it took
 //! the tried one, and each return into view moved the phase further, to the 8 ms limit)
@@ -540,6 +566,7 @@ int main()
 	TestLedPhase();
 	TestLedPhaseBackInView();
 	TestLedPhaseEdge();
+	TestRestNoSearch();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

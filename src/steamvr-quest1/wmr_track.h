@@ -21,6 +21,8 @@ struct HandInput
 	bool havePred = false;
 	V3 predP;
 	double predSigma = 0;
+	//! at rest (StillDetector): tracked from the prediction only, never searched for
+	bool noSearch = false;
 };
 
 //! Something else that lights up in the CONTROLLER frames: a Touch controller Meta's tracking sees (its LEDs flash on
@@ -114,7 +116,7 @@ public:
 						p2.trackMinSeenFrac = prm.trackMinSeenFracPredicted;
 					r = Track(pred, pred.R, in[hand].leds, views, p2);
 				} else {
-					if (searched)
+					if (searched || in[hand].noSearch)
 						continue;
 					searched = true;
 					if (haveHeading[hand] && captureNs - headingNs[hand] < hintMaxAgeNs) {

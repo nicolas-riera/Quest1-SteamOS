@@ -21,7 +21,7 @@ written from Monado's code and are untested.
     (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
     POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
     connects and when the Windows button is held 1.2 s.
-  - Position: the cameras (optical tracking, below); without a recent fix the Touch controllers' arm model.
+  - Position: the cameras (optical tracking, below); lost, held where it was seen last; before any fix, not tracked.
   - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
   - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
     automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
@@ -160,9 +160,10 @@ The chain (2026-12-18, first worn test the same evening):
   acquisitions, time, and for the tracked frame sets that lost a controller the LEDs explained and expected.
 - Tracking accepts less than an acquisition (4 LEDs, 35 % of those expected, 2 px RMS), the pose staying within the
   IMU's tilt and the last heading (150 px per radian): the hand hides LEDs. The best few shifts are each refined.
-- Lost (no fix for 0.5 s): the controller stays where it was seen last and follows only what the arm model changes
-  since (the wrist, the head); found again, the difference fades in 0.1 s. It used to jump to the arm model, which
-  looked like the controller vanishing (user, 2026-12-18).
+- Lost (no fix for 0.5 s): the controller stays where it was seen last; found again, the difference fades in 0.1 s.
+  It used to jump to the arm model, which looked like the controller vanishing, then followed the arm model's changes;
+  the user did not want any arm model (2026-12-18), so it is held still, as Windows does, and a controller never seen
+  yet is reported not tracked.
 - The LEDs' pulse (1..399) is full while a controller is not found (user, 2026-12-18: as Windows, full brightness when
   the headset does not see them), then lowered while its blobs saturate (mean peak over 235) and raised while they are
   dim (under 150).
@@ -253,6 +254,15 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   prediction sure to 1 cm, a quarter is enough now: replayed, 2858 -> 3362 fixes on the first recording, the left
   controller 1214 -> 1769 on the last; jumps over 4 cm between frame sets about as many per fix. Not from the last
   fix's velocity alone: there a pose a LED along fitted (TestFastWithPrediction, 2 cm off).
+- At rest (user, 2026-12-18: the tracking kept searching for a controller asleep on the table; Windows keeps it where
+  it was): `StillDetector` (wmr_fusion.h) calls a controller at rest after 3 s without turning past 0.15 rad/s or
+  accelerating past 0.6 m/s^2 (a hand's tremor breaks it: `TestStill`). At rest it is never searched for
+  (`HandInput::noSearch`, `TestRestNoSearch`), only tracked where it was seen once it stopped (a fix after its last
+  motion, or within the 0.3 s before), and shown held there. Replayed: no fewer fixes on either recording.
+- First acquisition: the search finds candidates with 6 or more LEDs under 1 px, refused for explaining under 70 %
+  of the LEDs expected (the same hiding as above). 40-50 % found more on the last recording (3771 -> 4445 fixes) but
+  passed false poses on the first (refused by the IMU 84 -> 272-296, jumps doubled): to do with a second frame set
+  confirming the pose before it is taken.
 - At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
   12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
   period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.

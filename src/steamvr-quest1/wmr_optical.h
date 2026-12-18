@@ -705,6 +705,8 @@ inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::ve
 			r.ok = false;
 		if (r.ok && (!best.ok || r.inliers > best.inliers || (r.inliers == best.inliers && r.rmsPx < best.rmsPx)))
 			best = r;
+		else if (!best.ok && r.inliers > best.inliers)
+			best = r; // a failed try, for the diagnostics
 	}
 	return best;
 }
