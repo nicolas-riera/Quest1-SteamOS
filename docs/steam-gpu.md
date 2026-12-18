@@ -531,3 +531,30 @@ Seen in the same log, not chased further: 195 lines of another address, `51C2750
 night, in Monado's and q1-ptprovider's contexts only, while Meta's stack was being restarted with its cameras left
 off (the ovrstub bug fixed that night, docs/tracking-6dof.md). Neither process ever mapped that high
 (0x503b18000 and 0x50182e000), and none came after the fix.
+
+## Steam's browser crashed after a few SteamVR restarts: the layer's table of 8 instances (fixed 2026-12-18)
+
+Three crash dumps of Steam's browser process in one evening (`/var/lib/q1-cores`, read with gdb on the headset), each
+about 25 s after a SteamVR restart: SIGSEGV at address 0, called from vrclient.so (SteamVR's client library, loaded
+into Steam), the same place each time. The pointer it called was the `vkEnumeratePhysicalDevices` entry of vrclient's
+own table of Vulkan instance functions, and it was NULL. In that table, every function our layer wraps was set and
+every other one was NULL: the layer's `vkGetInstanceProcAddr` had not found the instance, so it passed nothing on.
+
+The cause: the layer kept its live instances and devices in two fixed arrays of 8, and an instance that found no
+free slot was never recorded. vrclient leaks one VkInstance each time it connects to SteamVR. The layer's log, with
+the live count it now prints: Steam starts with 3 instances (4 after the first connection); from then on, at each
+SteamVR restart vrclient destroys one and makes two. The 6th restart of a Steam session needed a 9th slot, and each of
+the three crashes came at the 6th restart of its session (22:20-23:23, 23:23-23:44, 23:44-00:16).
+
+The fix (`quest1_registry.h`, used by `quest1_compat.c`): the tables grow as needed, and an instance the layer has no
+record of is still resolved through the next layer's `vkGetInstanceProcAddr` instead of NULL. The leak itself is
+vrclient's (a VkInstance a connection, small); the layer now logs `active (N live instances)`, `instance destroyed`,
+`device created` and `device destroyed` with their counts. Test: `test_registry.c` (tests/test_native.py).
+
+Checked on the headset (2026-12-18, nobody wearing it): the new layer installed, Steam restarted, then 8 SteamVR
+restarts in a row through the lock, 45 s apart. Steam's browser stayed the same process all along, with 5 -> 12 live
+instances (one more each restart, past the old 8), no crash, and vrcompositor back after each restart.
+
+A lesson from reading the dumps: gdb on a Steam core (~1 GB once unpacked) while SteamVR ran made vrserver and
+vrcompositor abort (their ThreadWatchdog, SIGABRT) a minute later, from the memory it took. Stop SteamVR before
+opening a big dump on the headset.

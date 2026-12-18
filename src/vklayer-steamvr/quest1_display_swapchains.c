@@ -351,12 +351,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_CreateSwapchainKHR(VkDevice device, con
 	ici->initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
 	VkPhysicalDeviceMemoryProperties mp;
-	struct instance *in = NULL;
-	pthread_mutex_lock(&g_lock);
-	for (int i = 0; i < MAX_OBJS && !in; i++)
-		if (g_instances[i])
-			in = g_instances[i];
-	pthread_mutex_unlock(&g_lock);
+	struct instance *in = any_instance();
 	PFN_vkEnumeratePhysicalDevices enum_pd = (PFN_vkEnumeratePhysicalDevices)in->gipa(in->handle, "vkEnumeratePhysicalDevices");
 	PFN_vkGetPhysicalDeviceMemoryProperties memprops =
 	    (PFN_vkGetPhysicalDeviceMemoryProperties)in->gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties");

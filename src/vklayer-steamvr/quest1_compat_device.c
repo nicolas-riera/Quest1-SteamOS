@@ -221,12 +221,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	pc_open(d, gdpa);
 
 	pthread_mutex_lock(&g_lock);
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (!g_devices[i]) {
-			g_devices[i] = d;
-			break;
-		}
+	int added = q1_reg_add(&g_devices, d);
+	int live = g_devices.live;
 	pthread_mutex_unlock(&g_lock);
+	if (added != 0)
+		LOG("device not recorded (out of memory)\n");
+	LOG("device created (%d live)\n", live);
 	qnv_prewarm(); // vrlink's frame buffers, seconds before the PC streams (quest1_modifier.c)
 	return VK_SUCCESS;
 }
@@ -249,10 +249,10 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
 		d->DestroyFence(device, d->fence_pool[i], NULL);
 	qd_events_device_gone(d);
 	pthread_mutex_lock(&g_lock);
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_devices[i] == d)
-			g_devices[i] = NULL;
+	q1_reg_del(&g_devices, d);
+	int live = g_devices.live;
 	pthread_mutex_unlock(&g_lock);
+	LOG("device destroyed (%d live)\n", live);
 	PFN_vkDestroyDevice destroy = d->DestroyDevice;
 	free(d);
 	destroy(device, alloc);

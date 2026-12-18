@@ -41,6 +41,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_registry.h"
+
 #define LAYER_NAME "VK_LAYER_QUEST1_steamvr_compat"
 #define EXPORT __attribute__((visibility("default")))
 
@@ -294,19 +296,35 @@ struct device
 	uint64_t stat_since, gpu_waits, cpu_waits, cpu_wait_ns;
 };
 
-#define MAX_OBJS 8
+// Live instances and devices, under g_lock. They grow as needed (quest1_registry.h says why: a fixed table of 8
+// crashed Steam's browser after a few SteamVR restarts).
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct instance *g_instances[MAX_OBJS];
-static struct device *g_devices[MAX_OBJS];
+static struct q1_registry g_instances, g_devices;
+// The next layer's vkGetInstanceProcAddr, the same for every instance of the process: what an instance the layer has
+// no record of is still resolved with, rather than NULL.
+static PFN_vkGetInstanceProcAddr g_next_gipa;
 
 static struct instance *instance_of(const void *dispatchable)
 {
 	void *k = key_of(dispatchable);
 	pthread_mutex_lock(&g_lock);
 	struct instance *r = NULL;
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_instances[i] && g_instances[i]->key == k)
-			r = g_instances[i];
+	for (int i = 0; i < g_instances.cap; i++) {
+		struct instance *in = q1_reg_at(&g_instances, i);
+		if (in && in->key == k)
+			r = in;
+	}
+	pthread_mutex_unlock(&g_lock);
+	return r;
+}
+
+/// Any live instance (the first recorded), or NULL.
+static struct instance *any_instance(void)
+{
+	pthread_mutex_lock(&g_lock);
+	struct instance *r = NULL;
+	for (int i = 0; i < g_instances.cap && !r; i++)
+		r = q1_reg_at(&g_instances, i);
 	pthread_mutex_unlock(&g_lock);
 	return r;
 }
@@ -316,9 +334,11 @@ static struct device *device_of(const void *dispatchable)
 	void *k = key_of(dispatchable);
 	pthread_mutex_lock(&g_lock);
 	struct device *r = NULL;
-	for (int i = 0; i < MAX_OBJS; i++)
-		if (g_devices[i] && g_devices[i]->key == k)
-			r = g_devices[i];
+	for (int i = 0; i < g_devices.cap; i++) {
+		struct device *d = q1_reg_at(&g_devices, i);
+		if (d && d->key == k)
+			r = d;
+	}
 	pthread_mutex_unlock(&g_lock);
 	return r;
 }

@@ -32,6 +32,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_bounds_strip.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
 ]
 
