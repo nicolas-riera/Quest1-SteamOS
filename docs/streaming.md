@@ -2290,6 +2290,19 @@ frames waiting for missing ones, or datagrams queued for vrlink on each socket. 
 that waits. Built and installed the same night. Not yet measured: the next worn run in the same world counts the
 keyframe asks.
 
+### Black bands at the view's edge on head turns with the room view on (2026-12-18, issue #112)
+
+Worn during the same session, with the room view on. The room itself moved smoothly with the head, but on a head turn
+black bands came in at the side of the view, until the PC's next picture. The warp places the PC's last picture where the
+head was when the PC drew it. Between two pictures, a head turn shows the space beyond that picture's view. The keyed
+path of Monado's warp made that space black, as the path without a key does (`in_view()`). Black is not the key colour,
+so the key left it opaque, and it covered the room. Now nothing of the picture shows outside its view (its alpha times
+the view test), and the room view shows there, as it does where the key is. The path without a key keeps its black,
+because there nothing else is behind it. The shader is in `quest1_compose_spv.h` (GLSL in its comments, SPIR-V from
+`glslangValidator -V`; the unchanged source regenerated the committed words exactly before the edit). Installed
+2026-12-18. The check: a worn head turn with the room view on in a slow world. The stream simulator cannot test it,
+because its stream holds no key colour.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,
