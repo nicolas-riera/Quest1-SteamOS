@@ -273,3 +273,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   not time the LEDs meanwhile; panels on, the controller in view.
 - `wmr_optrace.cpp`: the WMR optical tracker (`wmr_track.h`) on the live CONTROLLER frames, the head frame taken for the
   world (headset still): blobs per camera, and per controller found or not, LEDs explained / expected, RMS, position.
+- `wmr-record.patch` (test only, `patch -p1` to a build tree of the driver) + `wmr_replay.cpp` (on the PC, see its
+  header): while `/tmp/quest1-wmr-record` exists (made as steamos) the driver writes what the WMR optical tracking sees
+  to `/tmp/quest1-wmr-rec.txt` (blobs, IMU samples, head poses, LED timing, the Touch controllers seen; no image, 40 MB
+  at most); `wmr_replay REC [-v]` runs the tracking again on it and counts the frame sets found and the losses by
+  length. For tuning the tracking with real motion without the headset. Delete the recording after.

@@ -1,0 +1,231 @@
+// wmr_replay: runs the WMR optical tracking (src/steamvr-quest1/wmr_track.h, wmr_fusion.h) again on a recording made
+// with wmr-record.patch (/tmp/quest1-wmr-rec.txt: no image, blobs and IMU samples only), the way driver_quest1's
+// OpticalLoop does, and says how well it followed each controller: frame sets found, by a search, the losses and how
+// long they lasted, the fixes the position filter refused. For tuning the tracking on the PC with real data.
+//
+// Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
+// Run: wmr_replay REC.txt [-v]   (-v: one line per frame set and hand)
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "wmr_fusion.h"
+#include "wmr_track.h"
+
+using namespace q1opt;
+
+struct ImuLine
+{
+	int hand;
+	int64_t t;
+	Quat q;
+	V3 acc;
+};
+
+struct Frame
+{
+	int64_t cap = 0;
+	M3 hr;
+	V3 ht;
+	std::vector<std::pair<int, Blob>> blobs;
+	std::vector<V3> touch;
+	int live[2] = {-1, -1}; //!< the driver's own result (R lines): found or not
+};
+
+int main(int argc, char **argv)
+{
+	if (argc < 2) {
+		fprintf(stderr, "usage: wmr_replay REC.txt [-v]\n");
+		return 2;
+	}
+	const bool verbose = argc > 2 && !strcmp(argv[2], "-v");
+	FILE *f = fopen(argv[1], "r");
+	if (!f) {
+		perror(argv[1]);
+		return 1;
+	}
+	Camera cams[4];
+	bool camOk[4] = {};
+	std::vector<Led> leds[2];
+	std::vector<ImuLine> imu;
+	std::vector<Frame> frames;
+	char line[1024];
+	while (fgets(line, sizeof(line), f)) {
+		const char *p = line + 2;
+		switch (line[0]) {
+		case 'C': {
+			int id, w, h;
+			double v[25];
+			if (sscanf(p, "%d %lf %lf %lf %d %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf",
+			           &id, &v[0], &v[1], &v[2], &w, &h, &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10], &v[11],
+			           &v[12], &v[13], &v[14], &v[15], &v[16], &v[17], &v[18], &v[19], &v[20], &v[21], &v[22]) != 26 ||
+			    id < 0 || id > 3)
+				break;
+			Camera &c = cams[id];
+			c.f = v[0], c.cx = v[1], c.cy = v[2], c.w = w, c.h = h;
+			for (int i = 0; i < 6; i++)
+				c.k[i] = v[3 + i];
+			c.p[0] = v[9], c.p[1] = v[10];
+			for (int i = 0; i < 9; i++)
+				c.R.m[i / 3][i % 3] = v[11 + i];
+			c.t = V3(v[20], v[21], v[22]);
+			camOk[id] = true;
+			break;
+		}
+		case 'D': {
+			int h;
+			size_t i;
+			double v[6];
+			if (sscanf(p, "%d %zu %lf %lf %lf %lf %lf %lf", &h, &i, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 8 && h >= 0 &&
+			    h < 2 && i < 64) {
+				if (leds[h].size() <= i)
+					leds[h].resize(i + 1);
+				leds[h][i].pos = V3(v[0], v[1], v[2]);
+				leds[h][i].normal = V3(v[3], v[4], v[5]).Unit();
+			}
+			break;
+		}
+		case 'I': {
+			ImuLine m;
+			long long t;
+			double g[3];
+			if (sscanf(p, "%d %lld %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &m.hand, &t, &m.q.w, &m.q.x, &m.q.y, &m.q.z,
+			           &m.acc.x, &m.acc.y, &m.acc.z, &g[0], &g[1], &g[2]) == 12 && m.hand >= 0 && m.hand < 2) {
+				m.t = t;
+				imu.push_back(m);
+			}
+			break;
+		}
+		case 'F': {
+			Frame fr;
+			long long t;
+			double v[12];
+			if (sscanf(p, "%lld %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &t, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
+			           &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]) == 13) {
+				fr.cap = t;
+				for (int i = 0; i < 9; i++)
+					fr.hr.m[i / 3][i % 3] = v[i];
+				fr.ht = V3(v[9], v[10], v[11]);
+				frames.push_back(fr);
+			}
+			break;
+		}
+		case 'B': {
+			unsigned cam;
+			Blob b;
+			if (!frames.empty() &&
+			    sscanf(p, "%u %lf %lf %d %d %lf", &cam, &b.x, &b.y, &b.area, &b.peak, &b.sum) == 6 && cam < 4)
+				frames.back().blobs.push_back({(int)cam, b});
+			break;
+		}
+		case 'T': {
+			V3 t;
+			if (!frames.empty() && sscanf(p, "%lf %lf %lf", &t.x, &t.y, &t.z) == 3)
+				frames.back().touch.push_back(t);
+			break;
+		}
+		case 'R': {
+			int h, ok;
+			if (!frames.empty() && sscanf(p, "%d %d", &h, &ok) == 2 && h >= 0 && h < 2)
+				frames.back().live[h] = ok;
+			break;
+		}
+		}
+	}
+	fclose(f);
+	std::sort(imu.begin(), imu.end(), [](const ImuLine &a, const ImuLine &b) { return a.t < b.t; });
+	printf("%zu frame sets, %zu IMU samples, LEDs %zu / %zu, cameras %d%d%d%d\n", frames.size(), imu.size(), leds[0].size(),
+	       leds[1].size(), camOk[0], camOk[1], camOk[2], camOk[3]);
+
+	Tracker tracker;
+	HandFilter filt[2];
+	size_t next = 0;
+	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {};
+	int64_t lostSince[2] = {-1, -1};
+	std::map<int, int> lossHist[2]; // loss length in frame sets (bucketed) -> count
+	int lossFrames[2] = {};
+	for (const Frame &fr : frames) {
+		// the IMU samples up to a few ms after the capture, as the driver would have them by the time the frame arrives
+		while (next < imu.size() && imu[next].t <= fr.cap + 20000000) {
+			const ImuLine &m = imu[next++];
+			double hd = 0;
+			tracker.Heading(m.hand, hd);
+			filt[m.hand].Imu(m.t, m.q, m.acc, hd);
+		}
+		std::vector<View> views;
+		for (int c = 0; c < 4; c++) {
+			if (!camOk[c])
+				continue;
+			View v;
+			v.centre = fr.ht + fr.hr * cams[c].t;
+			v.worldFromCam = fr.hr * cams[c].R;
+			v.cam = &cams[c];
+			v.f = cams[c].f;
+			for (const auto &b : fr.blobs)
+				if (b.first == c) {
+					v.blobs.push_back(b.second);
+					v.rays.push_back(v.worldFromCam * cams[c].Unproject(b.second.x, b.second.y));
+				}
+			views.push_back(v);
+		}
+		HandInput in[2];
+		for (int h = 0; h < 2; h++) {
+			if (leds[h].size() < 4 || !filt[h].OrientationAt(fr.cap, in[h].imu))
+				continue;
+			in[h].connected = true;
+			in[h].leds = leds[h];
+			V3 v;
+			in[h].havePred = fr.cap - filt[h].LastFix() < 500000000 && filt[h].At(fr.cap, in[h].predP, v, &in[h].predSigma);
+		}
+		std::vector<Avoid> avoid;
+		for (const V3 &t : fr.touch)
+			avoid.push_back(Avoid{t, 0.15});
+		tracker.Step(views, in, fr.cap, avoid);
+		for (int h = 0; h < 2; h++) {
+			if (!in[h].connected)
+				continue;
+			considered[h]++;
+			liveFound[h] += fr.live[h] == 1;
+			const HandFix &fx = tracker.Fix(h);
+			bool now = fx.valid && fx.captureNs == fr.cap;
+			if (now) {
+				const double sigma = std::max(0.0015, fx.rmsPx * fx.distance / 191 * 2 / sqrt(std::max(1, fx.inliers - 2)));
+				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma))
+					now = false, refused[h]++;
+			}
+			if (now) {
+				found[h]++;
+				searched[h] += fx.searched;
+				if (lostSince[h] >= 0) {
+					const int n = (int)((fr.cap - lostSince[h] + 16666666) / 33333333);
+					lossHist[h][n <= 1 ? 1 : n <= 3 ? 3 : n <= 10 ? 10 : n <= 30 ? 30 : 1000]++;
+					lossFrames[h] += n;
+				}
+				lostSince[h] = -1;
+			} else if (lostSince[h] < 0) {
+				lostSince[h] = fr.cap;
+			}
+			if (verbose) {
+				const Result &r = tracker.LastTry(h);
+				printf("%.3f %s %s %s %d/%d %.2fpx tilt %.1f yaw %.1f pred %d sigma %.1fmm p %.3f %.3f %.3f\n",
+				       (fr.cap - frames[0].cap) * 1e-9, h ? "R" : "L", now ? "found" : "lost ",
+				       tracker.LastTryTracked(h) ? "track " : "search", r.inliers, r.expected, r.rmsPx,
+				       r.tiltErr * 180 / M_PI, r.yawErr * 180 / M_PI, in[h].havePred, in[h].predSigma * 1e3, fx.pose.p.x,
+				       fx.pose.p.y, fx.pose.p.z);
+			}
+		}
+	}
+	for (int h = 0; h < 2; h++) {
+		if (!considered[h])
+			continue;
+		printf("%s: found in %d of %d frame sets (%d by a search, %d refused by the IMU); the driver live: %d\n",
+		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], liveFound[h]);
+		printf("  losses (frame sets): 1: %d, 2-3: %d, 4-10: %d, 11-30: %d, more: %d (%d frame sets lost in them)\n",
+		       lossHist[h][1], lossHist[h][3], lossHist[h][10], lossHist[h][30], lossHist[h][1000], lossFrames[h]);
+	}
+	return 0;
+}
