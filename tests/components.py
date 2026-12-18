@@ -133,6 +133,8 @@ COMPONENTS = {
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=[],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py"], headset=None),
+    "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
+                        headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }
 
 # Files at the root and folders that are not code (docs, the tests themselves, CI), never a component's.
