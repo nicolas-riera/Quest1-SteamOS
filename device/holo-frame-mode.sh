@@ -39,7 +39,7 @@ uninstall)
 		/etc/systemd/logind.conf.d/quest1-power.conf /etc/polkit-1/rules.d/50-quest1-power.rules \
 		/usr/local/sbin/quest1-frame-settings /usr/local/sbin/quest1-standby /usr/local/sbin/quest1-frame \
 		/etc/quest1/qgl_config-steamvr.txt \
-		/usr/local/sbin/quest1-powerbutton
+		/usr/local/sbin/quest1-powerbutton /usr/local/sbin/quest1-wait-steam
 	systemctl daemon-reload
 	echo "logind keeps its power key settings until restarted: systemctl restart systemd-logind"
 	exit 0 ;;
@@ -218,6 +218,63 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
+# #1 (2026-12-18): vrserver calls ISteamUtils::StartVRDashboard right after vrcmd connects and
+# vrcompositor starts (~0.3 s after vrcmd). Through 2026-12-18 that call came ~7.9 s after vrserver
+# started, while Steam was still starting its first run: Steam exited cleanly 1.5-2 s later and
+# steam.service started it again. Boots where the call came after Steam had painted its gamepad
+# window survived once. So vrcmd waits for the current Steam run's painted line (plus a margin),
+# bounded so vrserver still starts without Steam.
+cat > /usr/local/sbin/quest1-wait-steam <<'EOF'
+#!/bin/sh
+# quest1-wait-steam: hold vrcmd back until Steam's current start has painted its gamepad window.
+# 2026-12-18 (#1): vrserver calls ISteamUtils::StartVRDashboard ~0.5 s after vrcmd connects (vrcmd ->
+# vrcompositor -> StartVRDashboard). When that call arrived while Steam was still starting (at the
+# painted line, 21:35:01.525, +9889 ms), Steam exited cleanly 2 s later (21:35:03.304) and
+# steam.service started it again. Boots where StartVRDashboard came 2.5 s or more after the painted
+# line survived (painted 21:43:00, StartVRDashboard 21:43:02.573). So wait for the current Steam
+# run's painted line, then a 2 s margin; bounded, with the old 8 s minimum kept for vrserver's driver
+# and Monado (vrcmd stops with Hmd Not Found before them).
+LOG=/home/steamos/.local/share/Steam/logs/console_log.txt
+MARK='STARTUP gamepad main window painted'
+MIN_MS=8000
+MARGIN_S=2
+MAX_MS=20000
+now_ms() { date +%s%3N; }
+t0=$(now_ms)
+marker_at=
+steam_start=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value steam.service 2>/dev/null)
+steam_start=${steam_start#@}
+case "$steam_start" in ''|*[!0-9]*) steam_start= ;; esac
+ready=0
+if [ -n "$steam_start" ] && [ -r "$LOG" ]; then
+	# a painted line from the current run (e.g. vrserver restarted while Steam stayed up)
+	ts=$(grep -a "$MARK" "$LOG" 2>/dev/null | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
+	if [ -n "$ts" ]; then
+		t=$(date -d "$ts" +%s 2>/dev/null) || t=
+		if [ -n "$t" ] && [ "$t" -ge "$steam_start" ]; then ready=1; fi
+	fi
+fi
+if [ "$ready" = 0 ] && [ -n "$steam_start" ] && [ -r "$LOG" ]; then
+	off=$(stat -c %s "$LOG" 2>/dev/null) || off=0
+	deadline=$((t0 + MAX_MS))
+	while [ "$(now_ms)" -lt "$deadline" ]; do
+		if [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt "$off" ] &&
+			tail -c +$((off + 1)) "$LOG" 2>/dev/null | grep -a -q "$MARK"; then
+			marker_at=$(now_ms)
+			break
+		fi
+		sleep 0.2
+	done
+fi
+if [ -n "$marker_at" ]; then sleep "$MARGIN_S"; fi
+left=$((MIN_MS - ($(now_ms) - t0)))
+if [ "$left" -gt 0 ]; then
+	sleep "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))"
+fi
+exit 0
+EOF
+chmod 755 /usr/local/sbin/quest1-wait-steam
+
 cat > /etc/systemd/system/quest1-vrsession.service <<EOF
 [Unit]
 Description=SteamVR keep-alive client (vrcmd --waitforquit)
@@ -228,7 +285,7 @@ PartOf=quest1-steamvr.service
 [Service]
 User=steamos
 $ENV
-ExecStartPre=/bin/sleep 8
+ExecStartPre=/usr/local/sbin/quest1-wait-steam
 ExecStart=/usr/local/bin/steamvr-q1 vrcmd --waitforquit
 # vrcmd stops at once with "Hmd Not Found" (108) when the driver has no headset yet (Monado or the tracking not up:
 # the first outside install, 2026-11-21): try again; it ends with 0 when SteamVR quits, and stays stopped then

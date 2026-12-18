@@ -107,9 +107,14 @@ static void pc_save(struct pcache *p)
 		// vrcompositor builds pipelines the cache already holds all along a session (the room view's at each change,
 		// Steam's overlays'): 16 writes of the same 408 KB in three minutes worn (2026-12-16)
 		uint64_t hash = pc_hash(data, size);
-		if (hash != p->disk_hash && pc_write(p->path, data, size)) {
-			p->disk_hash = hash;
-			LOG("pipeline cache: %zu KB written\n", size >> 10);
+		if (hash != p->disk_hash) {
+			uint64_t t0 = pc_now();
+			if (pc_write(p->path, data, size)) {
+				p->disk_hash = hash;
+				LOG("pipeline cache: %zu KB written\n", size >> 10);
+				LOG("timing: pipeline cache write %zu KB in %llu us\n", size >> 10,
+				    (unsigned long long)((pc_now() - t0) / 1000));
+			}
 		}
 	}
 	free(data);
@@ -183,6 +188,7 @@ static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa)
 	snprintf(p->path, sizeof(p->path), "%s/%s.pcache", dir, program_invocation_short_name);
 	snprintf(g_refused_path, sizeof(g_refused_path), "%s/%s.refused", dir, program_invocation_short_name);
 	size_t size = 0;
+	uint64_t t0 = now_ns();
 	void *data = pc_read(p->path, &size);
 	VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = size,
 	                                .pInitialData = data};
@@ -199,6 +205,8 @@ static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa)
 		return;
 	}
 	LOG("pipeline cache: %zu KB loaded from %s\n", size >> 10, p->path);
+	LOG("timing: pipeline cache load %zu KB in %llu us\n", size >> 10,
+	    (unsigned long long)((now_ns() - t0) / 1000));
 	pc_refused_load();
 	pthread_mutex_init(&p->m, NULL);
 	pthread_cond_init(&p->c, NULL);
@@ -210,6 +218,16 @@ static void pc_open(struct device *d, PFN_vkGetDeviceProcAddr gdpa)
 static VkPipelineCache pc_cache(struct device *d, VkPipelineCache app)
 {
 	return d && d->pc ? ((struct pcache *)d->pc)->cache : app;
+}
+
+//! size of the cache in KB, for the pipeline timing lines (0 without a disk cache)
+static size_t pc_size_kb(struct device *d)
+{
+	struct pcache *p = d ? d->pc : NULL;
+	if (!p || !p->GetPipelineCacheData)
+		return 0;
+	size_t size = 0;
+	return p->GetPipelineCacheData(p->device, p->cache, &size, NULL) == VK_SUCCESS ? (size >> 10) : 0;
 }
 
 //! after a pipeline creation through pc_cache: written back once creations have been quiet a while

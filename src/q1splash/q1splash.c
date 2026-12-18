@@ -327,8 +327,13 @@ int main(int argc, char **argv)
 		draw(&bufs[1], cached, w, h);
 	if (commit(fb, &bufs[1]) < 0)
 		fails++;
-	else
+	else {
 		mark_lit(); // the pipes are ours now: q1logo may go
+		if (have_cache) {
+			printf("q1splash: cached first frame on the panels\n");
+			fflush(stdout);
+		}
+	}
 	while (frame && !stop && fails < 5 && read_full(0, frame, size) == size) {
 		if (frames == 0 && (!have_cache || memcmp(frame, cached, size) != 0))
 			write_cache(frame, size); // for q1logo and this, at the next boot
@@ -346,6 +351,10 @@ int main(int argc, char **argv)
 			}
 			unlink(OFF_FILE);
 			notify_ready();
+		}
+		if (frames == 0) {
+			printf("q1splash: first animated frame on the panels\n");
+			fflush(stdout);
 		}
 		frames++;
 		cur ^= 1;

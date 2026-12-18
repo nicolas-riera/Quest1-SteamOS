@@ -115,6 +115,13 @@ History of measurements, fixes and open points as they were written in docs/todo
     GStreamer pipeline, on its own clock, played its sink's latency late. Picture and sound are now one pipeline
     (`q1splash-play` in `device/holo-bootsplash.sh`).
   Checked worn after these changes (user, 2026-12-05): "the boot animation is perfect".
+
+  Boot timeline markers: `q1splash.c` logs `q1splash: cached first frame on the panels` and
+  `q1splash: first animated frame on the panels` (2026-12-18), next to q1logo's logo/handover/blank
+  lines and the layer's `direct scanout: on the panels`. `tools/boot-investigate.py visual` measures
+  the gap from the kernel handoff (the bootloader still shows its Meta logo before that; Linux has no
+  timestamp for it) to the initramfs logo and first animated frame, and warns on black handoffs or a
+  reached blanking timeout. The 90 s q1logo give-up and 60 s q1splash hold are unchanged.
 - Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
   "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
   power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
@@ -249,3 +256,30 @@ release it and unlinks it in a child process. A synthetic VP9/Opus movie produce
 frames with missing audio and with a fake sink. The latter received 184,320 bytes of PCM.
 The late-attach test drops the intro and forwards the current sample. Worn visual continuity
 and perceived sound synchronization still need a human check.
+
+With the 2026-12-18 timeline markers in a rebuilt boot image, q1splash and Vulkan layer (RAM
+boot, unworn, 2026-12-18): q1logo's logo was on the panels at 2.402 s (dmesg), q1splash's cached
+first frame at 10.097 s and its first animated frame at 10.654 s; 270 frames with 0 failed commits
+ended at 15.170 s, the removed headset made q1splash power the panels down at 15.441 s, and
+SteamVR's direct scanout reached the panels at 20.582 s. `tools/boot-investigate.py visual` reports
+the 10.654->15.170 s animation and 15.170->20.582 s to SteamVR on the journal; the q1logo marker is
+only in dmesg (no q1splash handover line is logged when the panels were powered off before the
+takeover).
+
+## 2026-12-18: vrcmd waits for Steam's startup (#1)
+
+On every boot the first Steam run exited cleanly ~2 s after vrserver called
+`ISteamUtils::StartVRDashboard`, and `steam.service` started it again ~10 s later (the one clean
+exit per boot in docs/performance.md). The call fires ~0.3-0.5 s after vrcmd connects and
+vrcompositor starts; vrcmd was started by `quest1-vrsession.service` with `ExecStartPre=/bin/sleep
+8`, placing `StartVRDashboard` ~7.9 s after vrserver start, often before Steam had finished its
+startup (~9-10 s after launch). Delaying vrserver by 2 s or 4 s let Steam survive, and in the
+failing boot `StartVRDashboard` (21:35:01.525) arrived 0.5 s before `System startup time`; the
+diagnostic preload saw no `_exit` from the main `steam` process and the unit recorded status 0.
+
+`quest1-vrsession.service` now uses `ExecStartPre=/usr/local/sbin/quest1-wait-steam`
+(`device/holo-frame-mode.sh`) instead of the fixed sleep: it waits (at most 20 s) for the current
+`steam.service` run's `STARTUP gamepad main window painted` line in `console_log.txt`, adds a
+2 s margin, and keeps the old 8 s minimum for vrserver's driver and Monado. Five consecutive
+boots survived with `NRestarts=0` and no Steam exit; `StartVRDashboard` followed the painted line
+by 2.1-2.5 s. Host tests are in `tests/test_vrsession_wait.py`.

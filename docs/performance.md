@@ -1725,3 +1725,137 @@ default sink. Steam started at 9.589 s, Monado at 10.838 s, SteamVR at 10.842 s 
 once and restarted at 32 s, the same pre-existing self-shutdown seen above; the logs from
 15:46–16:48 (before the new script was installed) show the same ~20 s exit-and-restart
 cycle, and the second start stayed up.
+
+### Boot investigations: the six open measurements (2026-12-18)
+
+The six items on PR #130 now have code, host tests and headset samplers. Nothing here changes boot
+behaviour yet; the only runtime changes are measurement markers with the same caps and timeout rules.
+
+- Initramfs (`initrd/init`): logs `holo-init: phase=<name> t=<uptime>` at start, gadget, network,
+  discover-start/discover, mount-start, userdata-mounted, loop-start/loop-mounted, root,
+  handoff-start and switch-root. `analysis.parse_initramfs` times each stage and compares direct
+  `userdata` against loop-backed `holo.img` installs; older logs parse as `legacy`.
+- Visual timeline (`src/q1splash/q1splash.c`): new `q1splash: cached first frame on the panels` and
+  `q1splash: first animated frame on the panels` markers join q1logo/splash/scanout markers.
+  `parse_visual` measures from the kernel handoff (the bootloader logo is already lit) to each
+  marker, flags black/blanked panels and a missed panel-blanking timeout. The timeouts stay 90 s
+  (q1logo `GIVE_UP_S`) and 60 s (q1splash `Q1SPLASH_HOLD_S`), pinned by `tests/test_boot_investigations.py`.
+- Services (`tools/headset-dev/boot-capture.py`): captures `systemctl show` properties, enabled unit
+  files, sockets, timers, D-Bus services, unit/drop-in text and `systemd-analyze critical-chain`.
+  `analysis.analyze_services` lists the critical chain and flags enabled-but-unstarted units by
+  socket/D-Bus/timer activation, offline (`network-online.target`) sensitivity, recovery role and
+  required-by/wanted-by/ordered-after dependencies before anything is disabled.
+- GPU (`src/vklayer-steamvr/quest1_compat_{instance,device,pcache,pipelines}.c`): logs
+  `timing: vkCreateInstance`, `vkCreateDevice (create, cache)`, pipeline cache load/write sizes and
+  times, and each graphics/compute pipeline creation with cache size. `parse_gpu_log`/`compare_gpu`
+  compare a cold and a warm cache run with the same driver and SteamVR.
+- Disk I/O (`tools/headset-dev/boot-io.py`): JSONL samples of per-process interval `rchar`,
+  `read_bytes`, `write_bytes`, `majflt`, `blkio_ticks`, D-state flags, disk sectors/io_ms and newly
+  seen maps/fds for active processes. `analyze_io` ranks processes and lists the files of the heavy
+  ones to find what delays the first interactive frame.
+- Memory (`tools/headset-dev/boot-mem.py`): JSONL samples of MemAvailable/Swap, per-interval vmstat
+  reclaim and swap counters, zram mm_stat and disk deltas. `analyze_memory --services` reports
+  minimum available memory, low-memory intervals, direct reclaim/swap events, zram use and the unit
+  starts inside each pressure window, to check whether overlapping launches trade a short chain for
+  reclaim stalls.
+
+Checks on this PC: `python3 -m pytest tests/test_boot_investigations.py` (12 passed), the host
+compile of q1splash and the Vulkan layer, and `tools/ci/pr_checks.py origin/main` (0 errors). On the
+headset, short time-limited runs of all three samplers worked and fed the CLI: `boot-capture.py`
+captured 299 units, 66 enabled and 189 used, with the critical chain to steam.service (31.981 s),
+monado.service (10.837 s) and quest1-steamvr.service (11.068 s); after a fix for template units and
+`-.mount` (both made `systemctl show` abort whole batches), the enabled-but-unstarted list is 7 units
+with their activation/dependency flags. `boot-io.py` and `boot-mem.py` produced JSONL that
+`analyze_io`/`analyze_memory` parsed (no pressure in the idle sample).
+
+Measured once on the headset (RAM boot of the rebuilt boot image with the new q1splash and Vulkan
+layer installed, 2026-12-18, unworn): the initramfs `phase=` markers put kernel and initramfs setup
+at 0-1.650 s, USB gadget/network/discovery at 1.650-1.670 s, userdata mount at 1.670-2.150 s, the
+handoff at 2.150-2.380 s and switch_root at 2.380-2.460 s (`boot-investigate.py initramfs`: to
+systemd 2.460 s). `systemd-analyze` reports `multi-user.target` reached after 8.702 s in userspace
+(kernel ~2.35 s, so about 11.0 s from kernel start). The visual markers: q1logo logo on the panels
+at 2.402 s (dmesg), q1splash cached first frame 10.097 s, first animated frame 10.654 s, 270 frames
+with 0 failed commits ending 15.170 s, panels off when the headset was removed 15.441 s, and
+SteamVR's direct scanout on the panels 20.582 s. `boot-investigate.py visual` measures
+10.654->15.170 s and 15.170->20.582 s; the q1logo marker is only in dmesg and the q1splash/systemd
+ones in the journal, so pass the two files separately (on the journal alone it warns of the missing
+q1logo marker, and no handover line is logged when the headset was removed and q1splash powered the
+panels off). GPU timings from the layer: vrcompositor `vkCreateInstance` 3.028 ms, `vkCreateDevice`
+4.928 ms with a 128 KB pipeline cache loaded in 3.266 ms, and 17 graphics pipelines 18.575 ms in
+total (max 3.125 ms, none >= 20 ms), no compute pipelines; Steam's webhelper had 2.7-2.8 ms
+instances, 21.6-24.9 ms devices (create 21.1-21.8 ms) and a 7 KB cache. Steam first started at
+9.919 s (UI ready 16.901 s), still exited cleanly once at 24.698 s as described above, and the
+service's second start at 30.455 s reached UI ready at 34.445 s. Still open: a cold/warm cache
+comparison, cold-start I/O and memory sampler runs (only idle samples so far), and the cause of
+Steam's one clean exit per boot.
+
+### Cold-start I/O, memory, services and GPU (2026-12-18)
+
+Headset runs of the samplers with the new markers and log lines installed (RAM boot, same boot as
+above, measurements to ~99 s uptime):
+
+- **Disk I/O** (`boot-io.py`, 4 Hz, 195 samples from 4.15 to 88.81 s): processes logged 1.30 GB
+  `rchar`, 1.62 GB `read_bytes`, 31.5 MB `write_bytes`, 5068 major faults and 11.0 s blocked on
+  storage. `sda10` read 902 MB in 25.0 s of I/O time. In the boot window to 25 s the heavy readers
+  were `steamwebhelper` 348 MB read / 1608 major faults / 1.64 s blocked, `steam` 177 MB / 993 /
+  1.22 s, `vrserver` 43 MB / 252 / 0.36 s, `vrcompositor` 20 MB / 44 / 0.20 s, `systemd` 167 MB,
+  `Xvfb` 53 MB, `trackingservice` 32 MB and `udev-worker` 18.7 MB read but 2.04 s blocked (the
+  largest blocked time, mostly D-state while udev loads libraries and `hwdb.bin`). `q1splash` read
+  219 MB through `read` syscalls with no storage reads (overlay/loop cache). Files listed for the
+  heavy processes were their binaries and shared libraries (Steam's arm64 tree, libSDL3, codecs,
+  llvmpipe/CEF pieces), not data files.
+- **Memory** (`boot-mem.py`, 370 samples from 4.15 to 98.16 s): MemAvailable fell from 3.42 GB to
+  1.50 GB, minimum 1.31 GB at 60.5 s; 5373 major faults, 0 `allocstall`, 0 direct reclaim or
+  kswapd scans, 0 swap-in/out pages, zram only its 4 KB header (never compressed anything). No
+  low-memory interval or pressure event in the boot window: the sampler sees no reclaim stalls
+  that overlapping launches could worsen before ~99 s (later Steam UI and game load are outside it).
+- **Services** (`boot-capture.py` at 63.63 s): 300 units, 67 enabled, 186 used, 7 enabled but not
+  started (`NetworkManager-dispatcher.service` D-Bus, `ostree-boot-complete.service` and
+  `ostree-remount.service`, `q1-update-verify.service`, `quest1-bootlogo.service`,
+  `quest1-charge-poweroff.service`, `quest1-swapfile.service`). The critical chains emitted by
+  `systemd-analyze` reach `multi-user.target` at 11.033 s, through `quest1-io.service` (4.459 s)
+  and `q1-perfhud.service` -> `quest1-steamvr.service` (11.030 s); `monado.service` (10.785 s)
+  comes through `android-hwservicemanager`, `android-gralloc` (5.396 s) and
+  `quest1-bootsplash.service` (6.105 s); `steam.service` shows a chain through
+  `q1-steamui-patch.service` at 31.055 s -> 31.091 s because this capture caught #1's restarted
+  Steam (second start), not the first one at ~9 s.
+- **GPU** (Vulkan layer `timing:` lines across several SteamVR starts): with the 115 KB
+  `vrcompositor.pcache` loaded, `vkCreateInstance` 2.6-3.6 ms, `vkCreateDevice` 1.4-2.2 ms
+  (cache load 0.2-1.1 ms) and 14 graphics pipelines 11-18 ms total (first 0.5-0.9 ms, max 2 ms),
+  no compute pipelines. A run starting from an empty cache (`pipeline cache load 0 KB in 7.5 ms`,
+  14 pipelines) created them in 306 ms (7 pipelines >= 20 ms, max 109 ms) and another one in
+  291 ms (6 >= 20 ms, max 107 ms), then wrote 115 KB in 3.9-4.7 ms; the earlier 128 KB cache
+  started 17 pipelines in 25 ms (none >= 20 ms). So the warm cache saves ~280 ms of pipeline
+  compilation and up to ~105 ms of single-stall time at vrcompositor startup.
+
+### Steam's one clean exit: `StartVRDashboard` before Steam's startup (#1, 2026-12-18)
+
+A failed boot (21:35) logged, in `console_log.txt`, `STARTUP gamepad main window painted at
++9889ms after launch` and `System startup time: 9.31 seconds` at 21:35:01. `vrserver.txt` logged
+vrserver start 21:34:53.354, `Steam INIT` 21:34:55.286, vrcmd connect 21:35:01.149, vrcompositor
+connect 21:35:01.386 and `[Steam] Connected to Steam, calling StartVRDashboard` 21:35:01.525,
+then `Steam SHUTDOWN` 21:35:03.304; `steam.service` restarted Steam at ~21:35:12 and that second
+start stayed up (`NRestarts=1`). A diagnostic `LD_PRELOAD` showed the main `steam` process left
+with status 0 without reaching an interposed `_exit`, and only after the `steam.client` VR
+connection (21:35:01.684): the exit is inside Steam, not our services.
+
+Delaying only `quest1-steamvr` (`ExecStartPre=/bin/sleep` drop-in) made Steam survive:
+`sleep 4` at 21:37 gave `System startup time: 9.05` at 21:37:03 and `StartVRDashboard` at
+21:37:08.108 (`NRestarts=0`); `sleep 2` survived on three straight boots (21:42-21:44), with
+`StartVRDashboard` 1.5-1.6 s after the `System startup time` line, while the failing boot's call
+arrived 0.5 s before it. The call lands ~0.3-0.5 s after vrcmd connects (vrcmd ->
+vrcompositor -> `StartVRDashboard`) and vrcmd was started 8 s after `quest1-steamvr`.
+
+The fix replaces that fixed 8 s `ExecStartPre` of `quest1-vrsession.service` with
+`/usr/local/sbin/quest1-wait-steam` (`device/holo-frame-mode.sh`): it reads
+`ActiveEnterTimestamp` of `steam.service` (`--timestamp=unix`), accepts a `STARTUP gamepad main
+window painted` line from `console_log.txt` already written since that start (vrserver restarted
+while Steam stays up), otherwise polls the log from its current size for the next painted line,
+sleeps a 2 s margin after it, and enforces the old 8 s minimum. Bounded at 20 s so SteamVR still
+starts when Steam is absent or never paints. Verified on five consecutive boots (21:55, 21:56,
+21:57, 21:58 and 21:59): Steam survived every time (`NRestarts=0`, no exit timestamp),
+`StartVRDashboard` came 2.1-2.5 s after the painted second (e.g. painted 21:55:56, +9036 ms;
+StartVRDashboard 21:55:59.290) and vrcmd started at 20.4-20.9 s. Steam's first start no longer
+loses the ~15 s detour to the second start (first UI ready was ~16.9 s, second ~34.4 s before).
+Host tests: `tests/test_vrsession_wait.py` (5 cases: current-run marker, stale marker polled,
+timeout, inactive steam, unit wiring).

@@ -142,7 +142,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	}
 
 	VkResult r;
+	uint64_t t0 = now_ns();
 	WITH_UNLINKED(&copy, r = next_create(pd, &copy, alloc, out));
+	uint64_t t1 = now_ns();
 	free(exts);
 	if (r != VK_SUCCESS)
 		return r;
@@ -218,7 +220,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	pthread_cond_init(&d->cond, NULL);
 	pthread_create(&d->worker, NULL, worker_main, d);
 	pthread_create(&d->completer, NULL, completer_main, d);
+	uint64_t t2 = now_ns();
 	pc_open(d, gdpa);
+	uint64_t t3 = now_ns();
+	LOG("timing: vkCreateDevice %llu us (create %llu us, cache %llu us)\n",
+	    (unsigned long long)((t3 - t0) / 1000), (unsigned long long)((t1 - t0) / 1000),
+	    (unsigned long long)((t3 - t2) / 1000));
 
 	pthread_mutex_lock(&g_lock);
 	int added = q1_reg_add(&g_devices, d);
