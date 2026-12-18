@@ -33,16 +33,28 @@ def rot_matrix(axis, deg, t=(0, 0, 0)):
     return [r[0][0], r[1][0], r[2][0], 0, r[0][1], r[1][1], r[2][1], 0, r[0][2], r[1][2], r[2][2], 0, t[0], t[1], t[2], 1]
 
 
-def make_glb(path, png):
+def png_bytes(m, tmp, rows):
+    """a 2x2 RGB PNG made with mkrendermodel's writer"""
+    f = os.path.join(str(tmp), "x.png")
+    m.png_write(f, 2, 2, 3, [bytearray(r) for r in rows])
+    d = open(f, "rb").read()
+    os.remove(f)
+    return d
+
+
+def make_glb(path, pngs):
+    """pngs: base colour, occlusion (red channel), emissive"""
     # one triangle, used by every mesh
     pos = struct.pack("<9f", 0, 0, 0, 0.01, 0, 0, 0, 0.01, 0)
     nrm = struct.pack("<9f", 0, 0, 1, 0, 0, 1, 0, 0, 1)
     uv = struct.pack("<6f", 0, 0, 1, 0, 0, 1)
     idx = struct.pack("<3H", 0, 1, 2) + b"\0\0"
-    blob = pos + nrm + uv + idx + png
+    blob = pos + nrm + uv + idx
     views = [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 36},
-             {"buffer": 0, "byteOffset": 72, "byteLength": 24}, {"buffer": 0, "byteOffset": 96, "byteLength": 6},
-             {"buffer": 0, "byteOffset": 104, "byteLength": len(png)}]
+             {"buffer": 0, "byteOffset": 72, "byteLength": 24}, {"buffer": 0, "byteOffset": 96, "byteLength": 6}]
+    for png in pngs:
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(png)})
+        blob += png
     acc = [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
            {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"},
@@ -70,9 +82,11 @@ def make_glb(path, png):
     ]
     js = {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "scene": 0, "nodes": nodes,
           "meshes": [{"primitives": [prim]}], "accessors": acc, "bufferViews": views,
-          "buffers": [{"byteLength": len(blob)}], "images": [{"bufferView": 4, "mimeType": "image/png"}],
-          "textures": [{"source": 0}],
-          "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 0}}}]}
+          "buffers": [{"byteLength": len(blob)}],
+          "images": [{"bufferView": 4 + i, "mimeType": "image/png"} for i in range(len(pngs))],
+          "textures": [{"source": i} for i in range(len(pngs))],
+          "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}},
+                         "occlusionTexture": {"index": 1}, "emissiveTexture": {"index": 2}}]}
     j = json.dumps(js).encode()
     j += b" " * (-len(j) % 4)
     blob += b"\0" * (-len(blob) % 4)
@@ -97,10 +111,13 @@ def profile():
 
 def test_convert(tmp_path):
     m = load()
-    png = b"\x89PNG\r\n\x1a\nnot really an image"
+    # base: black plastic, one dark grey, one light pixel; occlusion: full, half, full, full; emissive: one LED
+    base = png_bytes(m, tmp_path, [[0, 0, 0, 20, 20, 20], [100, 100, 100, 0, 0, 0]])
+    occl = png_bytes(m, tmp_path, [[255, 120, 0, 128, 120, 0], [255, 120, 0, 255, 120, 0]])
+    emis = png_bytes(m, tmp_path, [[0, 0, 0, 0, 0, 0], [0, 0, 0, 250, 250, 240]])
     src = tmp_path / "src"
     src.mkdir()
-    make_glb(str(src / "microsoft-mixed-reality-right.glb"), png)
+    make_glb(str(src / "microsoft-mixed-reality-right.glb"), [base, occl, emis])
     (src / "microsoft-mixed-reality.profile.json").write_text(json.dumps(profile()))
     out = tmp_path / "out"
     out.mkdir()
@@ -110,8 +127,11 @@ def test_convert(tmp_path):
     desc = json.loads((d / (name + ".json")).read_text())
     c = desc["components"]
     assert set(c) >= {"body", "trigger", "thumbstick", "tip", "openxr_aim", "openxr_grip"}
-    # the base colour texture, as is; the metal/roughness map is not used
-    assert (d / "texture.png").read_bytes() == png
+    # the baked texture: max(base, 52 x occlusion), the emissive LEDs over it
+    w, h, bpp, rows = m.png_read(str(d / "texture.png"))
+    assert (w, h, bpp) == (2, 2, 3)
+    assert list(rows[0]) == [52, 52, 52, 26, 26, 26]  # black plastic lifted to grey; half occluded: half the grey
+    assert list(rows[1]) == [100, 100, 100, 250, 250, 240]  # a light pixel kept; the LED drawn
     assert "map_Kd texture.png" in (d / "material.mtl").read_text()
     # trigger: 20 degrees about -x, at its pivot
     t = c["trigger"]["motion"]
