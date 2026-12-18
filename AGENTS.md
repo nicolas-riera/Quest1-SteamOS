@@ -218,6 +218,15 @@ committing; a new host-runnable unit test goes into `tests/` (or next to its cod
 (tools/ci/README.md). It runs Linux jobs only: prebuilt's arm64 job and the publish job are checked on GitHub alone. The
 first fully green prebuilt run (both builds and the publish) was on 2026-12-15 (cb9409c).
 
+`.github/workflows/full-image.yml` (2026-12-18, issue #119) runs the whole sequence below on GitHub's arm64 runner: it
+downloads everything with `prepare.py` (~10 GB from Valve, Meta's OTA mirror and the `prebuilt` branch), builds the image
+from the checked-out commit with `build_image.py`, checks it with `tools/ci/image_tests.py` (the boot images, the file
+system, what the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the image's userspace in
+`systemd-nspawn`: there is no Quest 1 emulator), then deletes everything; nothing is uploaded or cached. It runs by hand,
+weekly, after each green `prebuilt` build of main, and on pushes to main touching `installer/` or `device/`. Until it has
+run on GitHub its results are unverified; the container's expected failures (hardware units) are an allowlist to fill
+from its first runs. Details: tools/ci/README.md.
+
 ## 6. Verifying a change
 
 A build that compiles proves nothing here. **Check every change on the headset** before you call it done, with a

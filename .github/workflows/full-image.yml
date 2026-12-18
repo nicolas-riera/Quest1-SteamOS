@@ -1,0 +1,150 @@
+# Builds the whole system image from scratch, as a user's install does (AGENTS.md section 5, "Building the complete
+# system image yourself"), checks it, and keeps nothing:
+#  - installer/prepare.py downloads and hash-checks everything from its owner's servers: Holo, Holo's packages, Valve's
+#    arm64 Steam client, the Steam Frame's SteamVR, Meta's Quest 1 OTA, the v72 hand tracking files, and our binaries,
+#    boot and installer images from the prebuilt branch (~10 GB of downloads, ~45 GB of disk at the peak);
+#  - installer/build_image.py builds the userdata image with the checked-out commit's tree (not GitHub's main), on the
+#    arm64 runner, so its chroot steps run natively (no qemu);
+#  - tools/ci/image_tests.py checks the boot images, the file system and its contents, and boots the image's userspace
+#    in systemd-nspawn (there is no Quest 1 emulator: see its docstring and tools/ci/README.md).
+# Nothing from Meta or Valve leaves the runner: no artifact, no cache; the work folder (the downloads and the image) is
+# deleted in the last step, also after a failure or a cancel.
+# Written 2026-12-18 without a first run (issue #119): read its first results before trusting them.
+name: full-image
+
+on:
+  workflow_dispatch:
+  # weekly: Steam's client and Holo's packages move without a commit here
+  schedule:
+    - cron: '23 4 * * 1'
+  # after each prebuilt build of main: the binaries the installer downloads changed
+  workflow_run:
+    workflows: [prebuilt]
+    types: [completed]
+    branches: [main]
+  # what the image build runs without going through prebuilt.yml. The files prebuilt.yml also builds from are left out
+  # (the "!" lines, the installer's files of its paths list): their change runs here after that build, with its binaries
+  push:
+    branches: [main]
+    paths:
+      - 'installer/**'
+      - 'device/**'
+      - 'tools/ci/image_tests.py'
+      - '.github/workflows/full-image.yml'
+      - '!installer/agent.py'
+      - '!installer/build_image.py'
+      - '!installer/btrfsread.py'
+      - '!installer/prepare.py'
+      - '!installer/sources.json'
+      - '!installer/micro-init'
+      - '!device/q1-vrapi-extract.sh'
+
+concurrency:
+  # one at a time: a newer run replaces the one in progress (each downloads ~10 GB)
+  group: full-image
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: build the image from scratch and check it
+    # after prebuilt: only a green build of main (a pull request's build publishes nothing)
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    env:
+      Q1: /var/tmp/q1
+      W: /var/tmp/q1/w
+      SCRATCH: /var/tmp/q1/scratch
+      OUT: /var/tmp/q1/out
+      TESTS: /var/tmp/q1/tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # after prebuilt: the commit it built
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Free disk space, tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update
+          # build_image.py: GNU tar, zstd and libzstd, e2fsprogs (mkfs.ext4 that knows orphan_file); image_tests.py:
+          # readelf (binutils), systemd-nspawn and machinectl (systemd-container)
+          sudo apt-get install -y --no-install-recommends zstd libzstd1 e2fsprogs tar binutils systemd-container jq
+          mkfs.ext4 -V
+          sudo mkdir -p "$Q1" && sudo chown "$(id -u):$(id -g)" "$Q1"
+          mkdir -p "$W/stage/repo" "$SCRATCH" "$OUT" "$TESTS"
+          uname -a; nproc; free -h; df -h /
+
+      # build_image.py takes our tree from stage/repo.zip (with its Unix modes), prepare.py the package list from
+      # stage/repo: both from the checked-out commit, and the version file of the image names it
+      - name: Stage this commit's tree
+        run: |
+          git archive --format=zip --prefix=repo/ HEAD > "$W/stage/repo.zip"
+          git archive HEAD | tar -x -C "$W/stage/repo"
+          printf '{"repo": {"ref": "%s", "source": "checkout"}}\n' "$(git rev-parse HEAD)" > "$W/stage/report.json"
+          echo "### Full image of $(git rev-parse --short HEAD) ($GITHUB_EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download and check everything else (prepare.py)
+        id: prepare
+        timeout-minutes: 120
+        run: |
+          # --move: no second copy in dl/; the @progress lines (twice a second) are left out of the log
+          python3 installer/prepare.py --workdir "$W" --move --only prebuilt,holo,pkgs,steam,frame,meta,hands |
+            { grep -v '^@progress' || true; }
+          jq . "$W/stage/report.json"
+          PB=$(jq -r '.prebuilt.commit // empty' "$W/stage/report.json")
+          HEAD=$(git rev-parse HEAD)
+          if [ "$PB" != "$HEAD" ]; then
+            msg="the prebuilt branch was built from ${PB:-an unknown commit}, not from $HEAD: the image holds that commit's binaries"
+            echo "::warning::$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          du -sh "$W/stage"/*; df -h /
+
+      - name: Check the boot and installer images
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          rc=0
+          python3 tools/ci/image_tests.py bootimg "$W/stage/prebuilt/boot-native-holo.img" \
+            --expect bin/busybox --expect etc/holo-mode || rc=1
+          python3 tools/ci/image_tests.py bootimg "$W/stage/prebuilt/installer.img" \
+            --expect bin/busybox-static --expect installer/agent.py --expect installer/build_image.py || rc=1
+          exit $rc
+
+      - name: Build the image (build_image.py)
+        id: build
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 150
+        run: |
+          # --consume: each staged input is deleted once its step used it
+          sudo python3 installer/build_image.py --stage "$W/stage" --out "$OUT/userdata.simg" --scratch "$SCRATCH" \
+            --consume | { grep -v '^@progress' || true; }
+          ls -l "$OUT" "$SCRATCH"; df -h /
+
+      - name: Check the file system and its contents
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static \
+            --raw "$SCRATCH/userdata.raw" --simg "$OUT/userdata.simg" --work "$TESTS"
+
+      - name: Boot the image's userspace in a container
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
+            --raw "$SCRATCH/userdata.raw" --work "$TESTS" --timeout 900
+
+      # Meta's and Valve's files and the image never outlive the run
+      - name: Delete everything
+        if: always()
+        run: |
+          sudo machinectl terminate q1img 2>/dev/null || true
+          findmnt -rn -o TARGET | grep "^$Q1" | sort -r | while read -r m; do sudo umount -l "$m" || true; done
+          sudo rm -rf "$Q1"
+          if [ -e "$Q1" ]; then echo "::error::$Q1 is still there"; exit 1; fi
+          echo "nothing left in $Q1"; df -h /
