@@ -1,4 +1,4 @@
-// q1charger: the headset's own charger mode, used when Meta's charger cannot run (initrd/init, charger_mode).
+// q1charger: the headset's own charger mode, from initrd/init or the poweroff handoff.
 // The bootloader starts the boot image with androidboot.mode=charger when the headset is off and a charger is
 // plugged in. The PMIC charges on its own (kernel drivers, no userspace involved), so all that is left is what
 // Meta's charger screen does: panels off (they would stay lit with the bootloader's last frame), the power LED
@@ -75,14 +75,20 @@ static void write_int(const char *path, int v)
 
 // Panels off. Same sequence as fbblank.c: the MDSS driver only takes the panels over when a client opens the
 // framebuffer, unblanks it and commits a frame; then a black frame, then power down.
-static void panels_off(void)
+static int panels_off(int handoff)
 {
 	int fd = open("/dev/fb0", O_RDWR);
 	struct fb_var_screeninfo v;
 	struct fb_fix_screeninfo f;
+	// On shutdown Linux already owns the panels. Unblanking here could flash the last VR frame.
+	if (handoff && fd >= 0) {
+		int rc = ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN);
+		say("panels %s", rc ? "blank failed" : "off");
+		return rc;
+	}
 	if (fd < 0 || ioctl(fd, FBIOGET_VSCREENINFO, &v) || ioctl(fd, FBIOGET_FSCREENINFO, &f)) {
 		say("no framebuffer, panels left as they are");
-		return;
+		return -1;
 	}
 	ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
 	void *mem = mmap(NULL, f.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -96,6 +102,7 @@ static void panels_off(void)
 	int rc = ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN);
 	say("panels %s", rc ? "blank failed" : "off");
 	// the fd stays open: closing the last user could let the driver unblank
+	return rc;
 }
 
 // power LED, colours and scale of device/holo-battery.sh (Meta's: max brightness 70)
@@ -176,12 +183,23 @@ static void sys_reboot(int cmd)
 	syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, cmd, NULL);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	int handoff = argc == 2 && !strcmp(argv[1], "--handoff");
+	if (argc == 2 && !strcmp(argv[1], "--check")) {
+		int keys[MAXFD];
+		return !(plugged() && open_keys(keys));
+	}
+	if (argc > 1 && !handoff)
+		return 2;
 	kmsg = open("/dev/kmsg", O_WRONLY);
-	say("started");
-	panels_off();
+	say("started%s", handoff ? " from poweroff" : "");
+	if (panels_off(handoff) && handoff)
+		return 1;
 	int fds[MAXFD], nfd = open_keys(fds);
+	// Power may have disappeared while systemd was detaching filesystems.
+	if (handoff && (!nfd || !plugged()))
+		return 1;
 	if (!nfd)
 		say("no power key device: only the unplug shutdown works");
 

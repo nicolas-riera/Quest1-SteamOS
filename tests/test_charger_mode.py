@@ -4,11 +4,13 @@ androidboot.mode=charger, and the initramfs must run our own charger instead of 
 What runs off the headset: the detection of the mode on the kernel command line, that charger mode runs only
 q1charger (Meta's charger was removed 2026-12-18: its HIDL calls failed at every poll and its battery screen
 never drew), and the rules the charger path must keep (nothing mounted, /persist never touched). The charger
-itself is checked on the headset (docs/rootfs-build.md, "Charger mode")."""
+itself is checked on the headset (docs/rootfs-build.md, "Charger mode"). The poweroff tests use fake
+power supplies, input devices and a framebuffer, with no access to the host's reboot syscall."""
 import os
 import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -86,3 +88,148 @@ def test_charger_mode_runs_only_our_charger():
     build = read(BUILD)
     assert "charger-properties" not in build, "the property area is still built for Meta's charger"
     assert "mkproparea" not in build, "the boot image still runs mkproparea.py"
+
+
+def test_poweroff_unit_only_stages_on_poweroff():
+    setup = read(os.path.join(ROOT, "device", "holo-battery.sh"))
+    unit = setup.split("quest1-charge-poweroff.service <<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
+    assert "DefaultDependencies=no" in unit
+    assert "RefuseManualStart=yes" in unit
+    assert "After=shutdown.target umount.target final.target" in unit
+    assert "Before=systemd-poweroff.service" in unit
+    assert re.findall(r"^WantedBy=(.+)$", unit, re.M) == ["systemd-poweroff.service"]
+    assert "systemctl enable quest1-charge-poweroff.service" in setup
+    build = read(os.path.join(ROOT, "tools", "build-native.sh"))
+    assert re.search(r"^cc .* -static .*sbin/q1charger.*initrd/q1charger.c", build, re.M)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux charger uses Linux headers")
+def test_check_power_sources_and_key(tmp_path, build_native):
+    # A PC on USB can have pc_port online with both usb and dc offline.
+    source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
+    source = source.replace('"/sys/class/power_supply"', '"supplies"')
+    source = source.replace('"/dev/input/event%d"', '"event%d"')
+    source = source.replace("ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits)",
+                            "read(fd, bits, sizeof bits)")
+    # Never open a real panel, change an LED or reboot the host, even with a regression.
+    source = source.replace('"/dev/', '"fake/').replace('"/sys/', '"fake/')
+    start, end = source.index("static void sys_reboot"), source.index("int main(")
+    source = source[:start] + "static void sys_reboot(int cmd) { exit(99); }\n" + source[end:]
+    binary = build_native(source, lang="c")
+    for supply in ("usb", "dc", "pc_port", "battery"):
+        path = tmp_path / "supplies" / supply
+        path.mkdir(parents=True)
+        (path / "online").write_text("1" if supply == "battery" else "0")
+
+    def check():
+        return subprocess.run([binary, "--check"], cwd=tmp_path, timeout=2).returncode
+
+    assert check() == 1
+    (tmp_path / "supplies/pc_port/online").write_text("1\n")
+    assert check() == 1  # powered but no input
+    (tmp_path / "event0").write_bytes(bytes(96))
+    assert check() == 1  # no KEY_POWER
+    (tmp_path / "event1").write_bytes(bytes([255]) * 96)
+    assert check() == 0
+    (tmp_path / "supplies/pc_port/online").write_text("0")
+    assert check() == 1
+    (tmp_path / "supplies/usb/online").write_text("1")
+    assert check() == 0
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="uses GNU mv and symlinks")
+def test_stage_in_ram_only_when_ready(tmp_path):
+    script = read(os.path.join(ROOT, "device", "q1-charge-poweroff.sh"))
+    source = tmp_path / "stage"
+    # Keep the directories inside the staged $dir/run tree intact.
+    script = re.sub(r"(?<!\$dir)/run/", "./", script)
+    source.write_text(script.replace("/usr/local/sbin/q1charger", "./charger"), encoding="utf-8")
+    bb = tmp_path / "holo-init/busybox"
+    bb.parent.mkdir()
+    bb.write_text("busybox")
+    bb.chmod(0o755)
+    charger = tmp_path / "charger"
+    target = tmp_path / "initramfs"
+
+    def stage():
+        subprocess.run([shell("sh"), str(source), "stage"], cwd=tmp_path, check=True, timeout=3)
+
+    stage()
+    assert not target.exists()
+    charger.write_text('#!/bin/sh\n[ "$1" = --check ] && [ -f "$0.ready" ]\n')
+    charger.chmod(0o755)
+    stage()
+    assert not target.exists()
+    (tmp_path / "charger.ready").touch()
+    target.mkdir()
+    stage()
+    assert not list(target.iterdir())  # leave an existing exitrd alone
+    target.rmdir()
+    stage()
+    assert (target / "shutdown").read_bytes() == source.read_bytes()
+    assert os.access(target / "shutdown", os.X_OK)
+    for d in ("dev", "sys", "proc", "run/credentials", "run/host", "oldroot"):
+        assert (target / d).is_dir()
+    assert (target / "bin/sh").read_bytes() == bb.read_bytes()
+    assert (target / "bin/q1charger").read_bytes() == charger.read_bytes()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux framebuffer ioctls")
+def test_handoff_only_blanks_panel(build_native):
+    source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
+    panel = source[source.index("static int panels_off"):source.index("// power LED")]
+    code = r"""
+#include <linux/fb.h>
+#include <sys/mman.h>
+#include <string.h>
+#include <unistd.h>
+#include <assert.h>
+static int result, calls;
+#define say(...) ((void)0)
+#define open(path, flags) 42
+#define ioctl(fd, op, arg) fake_ioctl(fd, op, (long)(arg))
+static int fake_ioctl(int fd, int op, long arg) {
+    assert(fd == 42);
+    assert(op == FBIOBLANK && arg == FB_BLANK_POWERDOWN);
+    calls++;
+    return result;
+}
+""" + panel + """
+int main(void) {
+    assert(panels_off(1) == 0 && calls == 1);
+    result = -1;
+    assert(panels_off(1) == -1 && calls == 2);
+}
+"""
+    subprocess.run([build_native(code, lang="c")], check=True, timeout=2)
+
+
+@pytest.mark.parametrize("action,detach,expected", [
+    ("poweroff", "ok", ["sync", "umount -l /oldroot", "charger --handoff", "poweroff -f"]),
+    ("poweroff", "fail", ["sync", "umount -l /oldroot", "poweroff -f"]),
+    ("reboot", "ok", ["sync", "reboot -f"]),
+    ("halt", "ok", ["sync", "halt -f"]),
+])
+def test_exitrd_fallback(tmp_path, action, detach, expected):
+    # Simulate a charger that returns an error. PID 1 must still finish the requested
+    # action, even when the old root cannot be detached. No real BusyBox calls here.
+    script = read(os.path.join(ROOT, "device", "q1-charge-poweroff.sh"))
+    body = script.split('exec >/dev/kmsg 2>&1\n', 1)[1]
+    body = body.replace('/bin/busybox', 'fake_busybox').replace('/bin/q1charger', 'fake_charger')
+    body = body.replace('/sys/devices/system/cpu/cpufreq/', './')
+    assert "/bin/" not in body and "/sys/" not in body
+    mocks = """
+fake_busybox() {
+    echo "$*" >> calls
+    case "$1" in
+        umount) [ "$2" = -l ] && [ "$3" = /oldroot ] && [ "$DETACH" = ok ] ;;
+        poweroff|reboot|halt) exit 0 ;;
+        sync) return 0 ;;
+        *) exit 9 ;;
+    esac
+}
+fake_charger() { echo "charger $*" >> calls; return 1; }
+"""
+    subprocess.run([shell("sh"), "-c", mocks + body, "shutdown", action, "--timeout=1s"],
+                   check=True, cwd=tmp_path, env=dict(os.environ, DETACH=detach), timeout=2)
+    assert (tmp_path / "calls").read_text().splitlines() == expected

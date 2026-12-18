@@ -120,3 +120,39 @@ power key hold, unplug timer), then once SteamOS is flashed the real trigger (po
 `androidboot.mode=charger` in /proc/cmdline) and the current and temperature after 10 minutes in charger mode.
 2026-12-17, first check on the headset: the mode detection works, the headset charged (~247 mA, orange LED), but
 Meta's charger ran with the failing HIDL calls above — that is what led to the removal.
+
+### Direct handoff on plugged-in shutdown (2026-12-18)
+
+Powering off on USB used to start the hardware again just to reach charger mode. The wearer saw a
+Meta logo, the bootloader notice and the same logo again. The system now finishes shutting SteamOS
+down and runs the charger in RAM on the same kernel. A restart, a cold start or plugging in after
+poweroff still goes through firmware.
+
+- `tools/build-native.sh` builds a static copy of `initrd/q1charger.c` for the SteamOS root. This path
+  works with an existing boot image that supplies `/run/holo-init/busybox`. No boot image update is
+  required. `device/holo-battery.sh` installs the script and enables `quest1-charge-poweroff.service`
+  only as a dependency of `systemd-poweroff.service`.
+- After normal unit teardown, `device/q1-charge-poweroff.sh stage` checks for external power and a power
+  key. Check all supplies because the test PC showed `pc_port/online=1` and `usb/online=0`. If the
+  checks fail, a required executable is missing, or another shutdown environment already exists, the
+  script leaves shutdown alone. It publishes the [systemd shutdown environment](https://systemd.io/INITRD_INTERFACE/)
+  in one rename after both static binaries and the PID 1 script are ready.
+- Once systemd has stopped userspace, synced storage and switched into RAM, the script detaches
+  `/oldroot`. PID 1 can still be in the CPUs 4–7 cpuset, so both clusters use the powersave governor
+  instead of offlining all CPUs except CPU 0. The charger requests panel powerdown directly, avoiding
+  an unblank. It rechecks the power key and external supply. A failure or charger exit falls back to
+  hardware poweroff. Hold power for two seconds to restart or unplug for ten seconds to turn off.
+  This RAM environment starts no network or serial login shell.
+- To revert on SteamOS, run `systemctl disable quest1-charge-poweroff.service` as root. The next
+  plugged-in shutdown will use the original poweroff path.
+
+Measured on the full userdata installation with systemd 258.2. The unit passed `systemd-analyze verify`.
+One `systemctl poweroff` under the restart lock reached the charger in under nine seconds with no kernel
+uptime reset. A temporary serial observer confirmed the old root was gone, the charger opened the power
+key, panel power read zero and the LED values were 70/19/0. The observer lived only in RAM for that boot.
+Across 40 charger samples over 315 seconds the panels stayed off, battery temperature was 23–24 °C
+and charge rose from 40% to 41% (344 mA mean from the change in charge counter). The previous kernel
+log showed a 160 ms press and release, then a 2.004 s hold that triggered the expected restart.
+SteamOS came back with the service enabled and the temporary observer gone. That key press ended the
+planned ten-minute sample. Unplug, wall power, the loop-mounted root and a full cold boot on cable
+insertion were not exercised in this test.
