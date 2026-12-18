@@ -29,8 +29,12 @@ EOF2
 networkctl reload
 # android-modem.service is enabled by holo-android-modem.sh install, which runs after this script
 systemctl enable NetworkManager.service
-# no 30 s boot stall when no Wi-Fi network is around
+# No boot stall waiting for a network (issue #114). NetworkManager's wait: 30 s when no Wi-Fi network is around.
+# systemd-networkd's, which Holo's preset enables (90-systemd.preset): it waits for usb0, networkd's only link, which
+# has no carrier without the USB cable, and so runs to its 120 s timeout on every wireless boot of a fresh image. The
+# development headset had it masked by hand since 2026-10-05, which is why it never stalled there (2026-12-18).
 systemctl disable NetworkManager-wait-online.service
+systemctl mask systemd-networkd-wait-online.service
 
 # Wi-Fi power saving only while little goes through (user, 2026-11-12): the chip sleeps between beacons when idle
 # (battery), and stays awake while a stream or a download runs, where its wake-ups would delay packets. q1-wifipower
