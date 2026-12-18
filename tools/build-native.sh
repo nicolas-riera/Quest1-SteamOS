@@ -44,12 +44,20 @@ NTFS3G_VER=2022.10.3; NTFS3G=https://download.tuxera.com/opensource/ntfs-3g_ntfs
 NTFS3G_SHA256=f20e36ee68074b845e3629e6bced4706ad053804cbaf062fbae60738f854170c
 
 step() { echo "@step {\"step\": \"$1\"}"; echo "== $1"; }
+# Five tries for each download: a fetch from github.com failed now and then on the CI runners (2026-12-18, twice for
+# OpenVR; the same run passed when started again).
 fetch() { # url ref dir: a shallow checkout of one commit or tag
 	[ -d "$3/.git" ] || { git init -q "$3"; git -C "$3" remote add origin "$1"; }
-	git -C "$3" fetch -q --depth 1 origin "$2" && git -C "$3" checkout -q -f FETCH_HEAD && git -C "$3" clean -qfdx
+	for try in 1 2 3 4 5; do
+		git -C "$3" fetch -q --depth 1 origin "$2" && break
+		[ $try = 5 ] && return 1
+		echo "fetch of $1 failed (try $try of 5)" >&2
+		sleep $((try * 10))
+	done
+	git -C "$3" checkout -q -f FETCH_HEAD && git -C "$3" clean -qfdx
 }
 fetch_tar() { # url sha256 dir: a release tarball (it has its configure script), checked against its hash
-	curl -fsSL -o "$3.tar.gz" "$1"
+	curl -fsSL --retry 5 --retry-delay 10 -o "$3.tar.gz" "$1"
 	echo "$2  $3.tar.gz" | sha256sum -c --quiet
 	rm -rf "$3"; mkdir -p "$3"; tar -xzf "$3.tar.gz" -C "$3" --strip-components=1
 }

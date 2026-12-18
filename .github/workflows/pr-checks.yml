@@ -53,9 +53,21 @@ jobs:
       - name: Public SDK headers for the compile checks (OpenVR, OpenXR, Vulkan; cloned, never committed)
         run: |
           mkdir -p "$RUNNER_TEMP/sdk"
-          git clone -q --depth 1 --branch v2.15.6 https://github.com/ValveSoftware/openvr "$RUNNER_TEMP/sdk/openvr"
-          git clone -q --depth 1 https://github.com/KhronosGroup/OpenXR-SDK "$RUNNER_TEMP/sdk/OpenXR-SDK"
-          git clone -q --depth 1 https://github.com/KhronosGroup/Vulkan-Headers "$RUNNER_TEMP/sdk/Vulkan-Headers"
+          # five tries each: a clone from github.com failed now and then on the runners (2026-12-18, twice for OpenVR;
+          # the same run passed when started again)
+          clone() { # url dir [git clone options]
+            u=$1 d=$2; shift 2
+            for i in 1 2 3 4 5; do
+              rm -rf "$d"
+              git clone -q --depth 1 "$@" "$u" "$d" && return 0
+              echo "::warning::clone of $u failed (try $i of 5)"
+              sleep $((i * 10))
+            done
+            return 1
+          }
+          clone https://github.com/ValveSoftware/openvr "$RUNNER_TEMP/sdk/openvr" --branch v2.15.6
+          clone https://github.com/KhronosGroup/OpenXR-SDK "$RUNNER_TEMP/sdk/OpenXR-SDK"
+          clone https://github.com/KhronosGroup/Vulkan-Headers "$RUNNER_TEMP/sdk/Vulkan-Headers"
           echo "Q1_SDK_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
 
       - name: "Every unit test and compile check (python3 -m pytest: tests/, installer/test_*.py, native tests)"
