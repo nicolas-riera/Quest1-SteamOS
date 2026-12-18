@@ -500,7 +500,8 @@ def check_contents(r, root):
         users = parse_passwd(read_in_root(root, "etc/passwd"))
         groups = parse_group_members(read_in_root(root, "etc/group"))
         u = users.get("steamos")
-        (r.ok if u and u[:2] == (1000, 1000) else r.fail)("user steamos", "uid/gid %s" % (u[:2] if u else "missing"))
+        (r.ok if u and u[:2] == (1000, 1000) else r.fail)("user steamos",
+                                                              "uid/gid %s" % ("%d/%d" % u[:2] if u else "missing"))
         lack = [g for g in ("wheel", "video", "audio", "input", "render") if "steamos" not in groups.get(g, set())]
         (r.fail if lack else r.ok)("steamos's groups", "not in: " + ", ".join(lack) if lack else
                                    "wheel, video, audio, input, render")
