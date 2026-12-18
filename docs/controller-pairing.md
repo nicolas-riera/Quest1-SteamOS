@@ -1,8 +1,8 @@
 # Pairing Touch controllers from Steam's "Add controllers" page
 
-Status 2026-12-18: the real pairing step exists (`q1-pair-hal`, src/q1pairing/q1pairhal.c, issue #58): it lists, pairs and
-unpairs through the sensors HAL over hwbinder. Listing is checked on the headset; the pairing call itself waits for a test with
-the user holding a controller in pairing mode. The real backend still needs `/etc/quest1/pairing-real`.
+Status 2026-12-18 (issue #58, done): Steam's page pairs Touch controllers. `q1-pair-hal` (src/q1pairing/q1pairhal.c) pairs through
+the sensors HAL over hwbinder, and q1pairing calls it in short bursts (src/q1pairing/q1pair_trigger.h). Checked with the user:
+a controller held in pairing mode is paired from the page (below, "Bursts"). The real backend is the default.
 [V] = verified on the headset or in disassembly, [I] = inferred.
 
 ## How Steam's page works on a Steam Frame [V]
@@ -26,9 +26,10 @@ the user holding a controller in pairing mode. The real backend still needs `/et
 A small arm64 program using vrclient's `IVRMailbox_001` (same as src/camtap/vrmailbox). It registers `frame_controller_pairing`,
 answers state requests, and keeps the pairing action behind `class Backend` (the only code that can change pairing).
 New controller types: add a Backend (or extend the `scan` / `pair` / `unpair` helper protocol) and their entries to the state.
-* Default backend is dry run: it only logs "would ...". `QUEST1_PAIR_SIM=1` fakes a controller 4 s after start_pairing.
-* The real backend is used only if `/etc/quest1/pairing-real` exists (and `QUEST1_PAIR_DRYRUN` is not 1). It runs
-  `/usr/local/libexec/q1-pair-hal scan | pair <hex id> | unpair <hex id>` (QUEST1_PAIR_CMD overrides), see "q1-pair-hal" below.
+* The backend is the real one (since 2026-12-18; until then a file `/etc/quest1/pairing-real` turned it on). It runs
+  `/usr/local/libexec/q1-pair-hal watch <s>` for a burst and `unpair <hex id>` (QUEST1_PAIR_CMD overrides), see below.
+* `QUEST1_PAIR_DRYRUN=1` gives the dry run: it only logs "would ...". `QUEST1_PAIR_SIM=1` then fakes a controller 4 s after
+  start_pairing.
 * It never loads libsyncboss. Controller list comes from `/run/q1track/controllers` (read only). Serials are the driver's
   `QUEST1-Touch-Left/Right`.
 * Must run as the `steamos` user: as root, VR_Init fails with Init_Internal (124) on SteamVR 2.19.3 [V].
@@ -82,8 +83,30 @@ it needs no libhwbinder, no bionic and never opens libsyncboss. The parcels are 
   answers an empty list in ~0.3 s, both controllers stay connected. Through Steam's flow: q1pairing in real mode with `pair`/`unpair`
   replaced by a logging wrapper (test only) and `start_pairing` sent to its mailbox: a scan every 2 s through the real HAL, stopped at
   the timeout; `unpair_controller` reached the wrapper with the id of the right controller.
-* Not yet checked, needs the user: `pairController` on a controller held in pairing mode (right: Oculus + B, left: Menu + Y), first by
-  hand (`scan --raw`, then `pair <id>`), then from Steam's page; then the real backend can become the default.
+* `pairController` by hand, with the user holding the right controller's Oculus + B [V 2026-12-18]: `scan --raw` showed it (address at
+  offset 8 equal to its paired id: the advertising layout above holds), `pair <id>` answered 0, and the controller was back 2 s later.
+
+## Bursts: holding the HAL's management client stops the controllers (2026-12-18)
+While a management client is held, the HAL stops both controllers' input (its log: "MANAGEMENT_FORCE_STREAMING: Not enabled"), and
+reports it only when the client goes. Disposing of the client (`IDisposable::dispose`, code 1, with IDisposable's descriptor) gives
+input back in ~1 s; a client released without it is logged as "leak of disposable HIDL object" [V]. Measured with a test build:
+`getPairedControllers` alone changes nothing; a held client with 4 scans 2 s apart shows no state change until it goes, then a drop
+and a reconnection in ~1 s. `MANAGEMENT_FORCE_STREAMING` is one of the HAL's internal resources a client could enable to keep input
+during management; how to enable it was not found.
+What was tried with Steam's page, which stays open as long as the user likes and starts a new 30 s window each time one ends:
+1. a new helper per scan, every 2 s: both controllers vanished and came back every 2 s;
+2. one helper holding the client for the whole window: both controllers off as long as the page was open (no way to leave it);
+3. now: short bursts (`q1-pair-hal watch 12`: look every 0.5 s, pair the first controller found, dispose; at most 12 s), started
+   by `PairTrigger` (q1pair_trigger.h, unit test test_pair_trigger.cpp) when (a) the user opens the page (not Steam's own new
+   windows) while a controller is missing (a paired one disconnected, or a free slot), or (b) a paired controller drops in the last
+   60 s while the page is open (holding its pairing buttons makes it leave the headset), even if the drop came between two windows.
+   The drops a burst causes itself start nothing (none during it, nor for 5 s after). During a burst the page is told that no
+   controller is connected, which is the real state.
+Checked with the user (2026-12-18): from the page, the left controller held in pairing mode (Menu + Y) was paired 0.5 s after its
+drop in one test, and in another 9.6 s after it (when it started to advertise), both controllers back ~2.5 s later; leaving the
+page and coming back starts a burst when a controller is missing. A controller that is already disconnected when its buttons are
+held makes no drop: hold them, then open (or leave and reopen) the page. The page's "Searching..." stays on while it is open: Steam
+starts a new window as soon as one ends, so it cannot show the bursts.
 
 ## Dry-run tests done (2026-11-17, SteamVR 2.19.3)
 `QUEST1_PAIR_DRYRUN=1 QUEST1_PAIR_SIM=1 q1pairing` as steamos + `vrmailbox frame_controller_pairing '{"type":...}'`: start_pairing/stop_pairing/

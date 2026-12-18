@@ -3,7 +3,7 @@
 # Run as root: sh holo-pairing.sh install   (uninstall removes it)
 #  - q1-pairing.service: src/q1pairing (/usr/local/bin/q1-pairing, built by tools/build-native.sh) answers vrserver's
 #    "frame_controller_pairing" mailbox. As steamos (as root vrclient fails with VRInitError_Init_Internal), after SteamVR.
-#    Dry run by default: it never pairs. Pairing for real needs /etc/quest1/pairing-real.
+#    It pairs for real (QUEST1_PAIR_DRYRUN=1 in its environment makes it only log).
 #  - /usr/local/libexec/q1-pair-hal: the real pairing step, the sensors HAL over hwbinder (src/q1pairing/q1pairhal.c,
 #    built by tools/build-native.sh into the same archive).
 #  - /run/q1pairing (RuntimeDirectory): the Identify requests q1-pairing leaves for driver_quest1.

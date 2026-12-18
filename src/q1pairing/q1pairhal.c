@@ -4,9 +4,18 @@
 //   q1-pair-hal pair <hex id>  pair that controller; exit 0 when the HAL says so
 //   q1-pair-hal unpair <hex id>
 //   q1-pair-hal paired         the paired controllers, read only (with --raw: the HAL's records in hex)
+//   q1-pair-hal watch <s>      a burst for Steam's page: for at most s seconds (or until SIGTERM) look for a
+//                              controller in pairing mode every 0.5 s, pair the first one found, and stop; one line
+//                              per attempt ("pair: result N").
 //
-// src/q1pairing (q1-pairing.service, Steam's "Add controllers" page) runs it, and only when /etc/quest1/pairing-real
-// exists. It talks to the HAL already running for the tracking (vendor.oculus.hardware.sensors@1.0-service) over
+// While the HAL's management client is held, the HAL stops both controllers' input ("MANAGEMENT_FORCE_STREAMING: Not
+// enabled" in its log); disposing of the client (IDisposable::dispose) gives it back in ~1 s, and a client released
+// without dispose() is logged as a leak [V 2026-12-18]. So every command disposes of its client before it exits, and
+// q1pairing looks only in short bursts (src/q1pairing/q1pair_trigger.h): first, a new helper for each scan every 2 s
+// made the controllers vanish and come back for as long as the page was open; then one helper held for the page's
+// whole window left them off, page included.
+//
+// src/q1pairing (q1-pairing.service, Steam's "Add controllers" page) runs it. It talks to the HAL already running for the tracking (vendor.oculus.hardware.sensors@1.0-service) over
 // /dev/hwbinder, in plain C (q1hidl.h): libsyncboss is never opened a second time, and the HAL does what its own
 // pairing flow does around syncboss_input_pair (input stopped and started again).
 //
@@ -14,7 +23,8 @@
 //   hwservicemanager  android.hidl.manager@1.0::IServiceManager  1 get(fqName, instance) -> binder
 //   IControllerProvider            1 getPairedControllers() -> vec<PairedControllerInfo, 448 bytes>
 //                                  7 getManagementClient() -> IControllerManagementClient
-//   IControllerManagementClient    2 getAdvertisingControllers() -> vec<AdvertisingControllerInfo, 48 bytes>
+//   IControllerManagementClient    1 dispose() (IDisposable's, with its descriptor)
+//                                  2 getAdvertisingControllers() -> vec<AdvertisingControllerInfo, 48 bytes>
 //                                  5 pairController(ControllerAddr) -> uint32 result
 //                                  6 unpairController(ControllerAddr) -> uint32 result
 // Never called: enterDMM / exitDMM / updateFirmware (the controller's firmware), nor anything on the controllers' radio.
@@ -31,6 +41,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
+#include <signal.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -42,6 +55,7 @@ _Static_assert(Q1_BUF_HAS_PARENT == BINDER_BUFFER_FLAG_HAS_PARENT, "HAS_PARENT")
 #define SM_DESC "android.hidl.manager@1.0::IServiceManager"
 #define PROVIDER_DESC "vendor.oculus.hardware.sensors@1.0::IControllerProvider"
 #define MGMT_DESC "vendor.oculus.hardware.sensors@1.0::IControllerManagementClient"
+#define DISPOSABLE_DESC "vendor.oculus.hardware.sensors@1.0::IDisposable"
 #define ADV_SIZE 48
 #define ADV_ADDR 8
 #define PAIRED_SIZE 448
@@ -216,9 +230,13 @@ static void describe(const struct q1_reply *r, int32_t status)
 	}
 }
 
-// getAdvertisingControllers / getPairedControllers: print each element
-static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, int raw)
+// getAdvertisingControllers / getPairedControllers: print each element, or with ids, keep their addresses there
+// (at most *count; *count becomes the number kept)
+static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, int raw, uint64_t *ids, int *count)
 {
+	int max = ids ? *count : 0;
+	if (ids)
+		*count = 0;
 	struct q1_parcel p;
 	struct q1_reply r;
 	binder_uintptr_t buf;
@@ -233,7 +251,10 @@ static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, i
 		describe(&r, st);
 	for (long i = 0; i < n; i++) {
 		const uint8_t *x = e + (size_t)i * elem;
-		if (raw) {
+		if (ids) {
+			if (*count < max)
+				memcpy(&ids[(*count)++], x + ADV_ADDR, 8);
+		} else if (raw) {
 			for (size_t k = 0; k < elem; k++)
 				printf("%02x%s", x[k], (k + 1) % 32 == 0 || k + 1 == elem ? "\n" : "");
 			printf("\n");
@@ -272,9 +293,59 @@ static int pair_call(uint32_t mgmt, uint32_t code, uint64_t addr)
 	return res == 0 ? 0 : 1;
 }
 
+static double now_s(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+static volatile sig_atomic_t g_stop;
+
+// the management client back to the HAL, which then starts the controllers' input again
+static void dispose(uint32_t mgmt)
+{
+	struct q1_parcel p;
+	struct q1_reply r;
+	binder_uintptr_t buf;
+	q1p_init(&p);
+	q1p_cstr(&p, DISPOSABLE_DESC);
+	if (transact(mgmt, 1, &p, &r, &buf) < 0)
+		return;
+	if (q1r_status(&r) != 0)
+		fprintf(stderr, "q1-pair-hal: dispose: exception\n");
+	free_buffer(buf);
+}
+
+// a burst: look every 0.5 s for at most `seconds`, pair the first controller found, stop
+static int watch(uint32_t mgmt, int seconds)
+{
+	const double end = now_s() + seconds;
+	while (!g_stop && now_s() < end) {
+		if (getppid() == 1) // the caller is gone (PR_SET_PDEATHSIG covers the usual case)
+			return 0;
+		uint64_t ids[8];
+		int n = 8;
+		if (list(mgmt, MGMT_DESC, 2, ADV_SIZE, 0, ids, &n) != 0)
+			return 2;
+		if (n > 0) {
+			printf("pair: ");
+			return pair_call(mgmt, 5, ids[0]);
+		}
+		usleep(500000);
+	}
+	return 0;
+}
+
+static void on_term(int sig)
+{
+	(void)sig;
+	g_stop = 1;
+}
+
 static int usage(void)
 {
-	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw]\n");
+	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw] | watch <seconds>\n");
 	return 3;
 }
 
@@ -292,9 +363,16 @@ int main(int argc, char **argv)
 		addr = strtoull(argv[2], &end, 16);
 		if (*end || !addr)
 			return usage();
+	} else if (!strcmp(cmd, "watch")) {
+		if (argc != 3 || atoi(argv[2]) < 1 || atoi(argv[2]) > 600)
+			return usage();
+		// the burst ends with the caller: q1pairing stops it when the page closes, and its death ends it too
+		prctl(PR_SET_PDEATHSIG, SIGTERM);
+		setvbuf(stdout, NULL, _IOLBF, 0);
 	} else if (strcmp(cmd, "scan") && strcmp(cmd, "paired"))
 		return usage();
-	alarm(60); // pairController waits for the controller (the HAL times out first); never hang the caller
+	// pairController waits for the controller (the HAL times out first); never hang the caller
+	alarm(!strcmp(cmd, "watch") ? atoi(argv[2]) + 60 : 60);
 
 	bfd = open("/dev/hwbinder", O_RDWR | O_CLOEXEC);
 	int ver = 0;
@@ -310,11 +388,23 @@ int main(int argc, char **argv)
 	if (!prov)
 		return 2;
 	if (!strcmp(cmd, "paired"))
-		return list(prov, PROVIDER_DESC, 1, PAIRED_SIZE, argc > 2 && !strcmp(argv[2], "--raw"));
+		return list(prov, PROVIDER_DESC, 1, PAIRED_SIZE, argc > 2 && !strcmp(argv[2], "--raw"), NULL, NULL);
+	// SIGTERM (Steam's page closed) ends the burst through dispose(), not in the middle of a call
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_term;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
 	uint32_t mgmt = management(prov);
 	if (!mgmt)
 		return 2;
+	int rc;
 	if (!strcmp(cmd, "scan"))
-		return list(mgmt, MGMT_DESC, 2, ADV_SIZE, argc > 2 && !strcmp(argv[2], "--raw"));
-	return pair_call(mgmt, isPair ? 5 : 6, addr);
+		rc = list(mgmt, MGMT_DESC, 2, ADV_SIZE, argc > 2 && !strcmp(argv[2], "--raw"), NULL, NULL);
+	else if (!strcmp(cmd, "watch"))
+		rc = watch(mgmt, atoi(argv[2]));
+	else
+		rc = pair_call(mgmt, isPair ? 5 : 6, addr);
+	dispose(mgmt);
+	return rc;
 }
