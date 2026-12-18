@@ -599,7 +599,7 @@ static bool vnum_done_set;
 // vnum_floor: the frames up to it are dropped (the ones before the keyframe that ended the last wait)
 // vnum_key_from: while a keyframe is awaited, the first frame that waits for it (the ones before go their way)
 static uint16_t vnum_offset, vnum_floor, vnum_last_ours, vnum_newest, vnum_reset_count, vnum_bump, vnum_key_from;
-static unsigned vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow, vnum_tjumps;
+static unsigned vnum_short, vnum_cut, vnum_gaps, vnum_keys, vnum_late, vnum_asked, vnum_resets, vnum_overflow, vnum_tjumps;
 // the offset added to the header times, the last time handed on (with it), the PC's own
 static uint32_t vnum_toff, vnum_last_t, vnum_last_pc_t;
 static bool vnum_have_t;
@@ -615,6 +615,13 @@ static struct gframe
 	uint8_t state; // VN_FREE, VN_WAIT (held), VN_PASS, VN_DROP
 	bool h0, decided, key, have_t;
 	uint16_t n, have, parity, header_max;
+	// Of a frame handed on before all its data came (all sent, its last header in): its data and parity by receiving
+	// socket (vdiag's slots), before and after it was handed on, logged when its slot is taken again. vrlink then aborted
+	// its stream on such frames, "too many packets were missing even to retransmit" (2026-12-18, worn, VRChat, both links),
+	// with nothing dropped by the headset's sockets or network drivers: this tells which link the missing data was on.
+	// The same for a frame cut short (dropped): whether what was missing came after all, and on which link.
+	uint16_t by_sock[2], late_sock[2];
+	bool short_rel, cut;
 	uint32_t t, toff; // the PC's time in its header, the offset added to it once handed on
 	uint64_t first_ns, last_ns;
 	int head, tail; // its held datagrams, oldest first (gate_held indices, -1: none)
@@ -905,6 +912,7 @@ static bool gate_check(struct gframe *f, uint64_t now, bool next_started)
 		if (over)
 			gate_drop(f);
 	} else if ((f->h0 && f->have >= f->n) || all_sent) {
+		f->short_rel = !(f->h0 && f->have >= f->n);
 		gate_release(f);
 	} else if (over) {
 		if (!f->have && !f->h0 && !f->parity && !f->header_max) {
@@ -915,6 +923,7 @@ static bool gate_check(struct gframe *f, uint64_t now, bool next_started)
 			                "dropped\n",
 			        f->pc, f->have, f->n, f->h0 ? "in" : "missing");
 		}
+		f->short_rel = f->cut = true;
 		gate_drop(f);
 		vnum_wait_key(now, (uint16_t)(f->pc + 1));
 	}
@@ -976,6 +985,12 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 				g->first_ns = g->last_ns = now;
 			}
 		}
+		if (f->short_rel && vnum_short++ < 60)
+			fprintf(stderr,
+			        "quest1_v4l2: vrlink: video message %u was %s with %u of %u data packets (parity %u): by socket "
+			        "%d %u + %d %u, then came %u + %u more\n",
+			        f->pc, f->cut ? "cut short" : "handed on", f->have, f->n, f->parity, vdiag_fd[0], f->by_sock[0], vdiag_fd[1], f->by_sock[1], f->late_sock[0],
+			        f->late_sock[1]);
 		gate_free_list(f->head);
 		memset(f, 0, sizeof(*f));
 		f->pc = pc;
@@ -993,6 +1008,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 	}
 	if (f->state != VN_WAIT) {
 		vdiag[vdiag_cur][VD_DONE]++;
+		if (f->short_rel && m[1] != 0x02 && f->late_sock[vdiag_cur & 1] < 0xffff)
+			f->late_sock[vdiag_cur & 1]++;
 		return f;
 	}
 	f->last_ns = now;
@@ -1008,6 +1025,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 			f->header_max = idx; // a header after each 64 data packets and their parity
 		}
 	} else if (idx < GATE_MAXPKT) {
+		if (f->by_sock[vdiag_cur & 1] < 0xffff)
+			f->by_sock[vdiag_cur & 1]++;
 		if (!(f->bits[idx / 32] & (1u << (idx % 32)))) {
 			f->bits[idx / 32] |= 1u << (idx % 32);
 			f->have++;
@@ -1020,6 +1039,8 @@ static struct gframe *gate_msg(const unsigned char *m, size_t room, uint64_t now
 		}
 	} else {
 		f->parity++;
+		if (f->by_sock[vdiag_cur & 1] < 0xffff)
+			f->by_sock[vdiag_cur & 1]++;
 	}
 	return f;
 }
