@@ -2373,8 +2373,24 @@ alone, and so is every other program and vrlink build (the code words of the hel
 checked first, the shim logs "the retransmission timer's clock: vrlink's timer found"). The price: the timer asks for
 packets after 3 ms of silence instead of 4, and counts ~10 more of the frame's packets as due. `test_vrlink_tick.c`
 replays the race of 2026-12-18 (a packet 134 us after the timer's read): the timer acts without the fix, not with it.
-Installed on the headset (2026-12-18), with its unit test passing there. The measurement still has to be done: 30
-minutes in a heavy world, counting the aborts (3 in 19-23 minutes before).
+Installed on the headset (2026-12-18), with its unit test passing there.
+
+Measured the same afternoon, A/B on one boot, on the table: a heavy VRChat world streamed over Wi-Fi only (usb0 down),
+panels on at minimum brightness, the head pose vrlink sends swinging +-40 deg over 3 s (`fake-stream-yaw.patch`) and
+the right stick held right through `/tmp/quest1-ctrl-press`, so the view turned without end (~94 Mbit/s, ~11 100
+datagrams a second). vrlink's aborts counted in its `vrlink.txt`:
+
+| Shim | Minutes | Aborts |
+| --- | --- | --- |
+| with the fix (14:54) | 30 | 1 |
+| without it, built from the commit before (15:27) | 30 | 5 |
+| with the fix, and the abort diagnostics (15:58) | 60 | 0 |
+
+So 1 in 90 minutes against 5 in 30, about fifteen times fewer. The one left came before the diagnostics were in; it
+may be the same race with the timer held up for more than 1 ms between its two reads (interrupts, threads above it),
+or a real loss. The picture still stopped 5 times in the hour of the third run (190-846 ms, "no new picture"), none
+with an abort: rare pauses of other causes, the PC's frame pacing or the Wi-Fi, which the user accepts on this
+hardware (2026-12-18: "if only a few rare micro-freezes remain, we stop there").
 
 ### The play area's bounds are SteamVR's again (2026-12-18, issue #107)
 
