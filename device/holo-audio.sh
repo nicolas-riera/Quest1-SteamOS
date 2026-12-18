@@ -754,12 +754,17 @@ do_install() {
 [Unit]
 Description=Quest 1 audio: boot the ADSP, sound card setup (CM7104 codec)
 Requires=holo-android-blobs.service
-After=holo-android-blobs.service android-modem.service
+# ADSP needs QRTR, pd-mapper and remote files, not the binder managers.
+Requires=android-modem-rpc.service
+After=holo-android-blobs.service android-modem-rpc.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/holo-audio start
+# The Pulse socket alone may predate a required PipeWire restart.
+ExecStartPost=/usr/bin/touch /run/quest1-audio-ready
+ExecStopPost=/usr/bin/rm -f /run/quest1-audio-ready
 
 [Install]
 WantedBy=multi-user.target

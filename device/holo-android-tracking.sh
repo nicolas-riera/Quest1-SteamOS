@@ -253,7 +253,7 @@ InaccessiblePaths=-/system/vendor/firmware/lcon_archive.bin -/system/vendor/firm
 Wants=android-settingsserver.service android-vrfocus.service android-iad.service android-telemetry-hal.service android-power-hal.service android-ashmemd.service
 Wants=android-cameramuxmode.service android-calibration.service
 Wants=android-runtimeipcbroker.service android-q1anchord-restore.service
-After=android-runtimeipcbroker.service android-q1anchord-restore.service
+After=android-runtimeipcbroker.service android-q1anchord-restore.service android-adsprpcd.service
 $H"
 	# q1trackd: libossdk client (root: vrfocusserver grants uid 0 background tracking focus),
 	# started from /data/local/tmp for the linker's [unrestricted] namespace section
@@ -297,7 +297,10 @@ EOF
 	cat > $U/android-tracking-boot.service <<'EOF'
 [Unit]
 Description=Quest 1 tracking: Meta's stack at boot when /etc/quest1-tracking is "meta"
-After=holo-android-blobs.service android-hwservicemanager.service android-modem.service
+# Queue setup as soon as the RFS directories exist. The individual HALs
+# still wait for the binder managers and hwservicemanager.
+Wants=android-modem.service
+After=holo-android-blobs.service android-modem-prep.service
 Before=monado.service
 
 [Service]
@@ -459,10 +462,11 @@ monado_trial() {
 	echo "monado: $(systemctl is-active monado.service), vrserver: $(pgrep -x vrserver || echo none)"
 }
 
-meta_start() { # Meta's stack, in order (the sensors HAL first: it takes SyncBoss)
-	systemctl start $BASE
-	systemctl start android-sensors-hal
-	systemctl start android-cameramuxmode android-calibration android-trackingservice android-q1trackd android-q1handsd android-q1anchord
+meta_start() {
+	# One blocking transaction. The HAL owns SyncBoss before the camera
+	# services start ($H), while the broker can register alongside it.
+	systemctl start $BASE android-sensors-hal android-cameramuxmode android-calibration \
+		android-trackingservice android-q1trackd android-q1handsd android-q1anchord
 }
 # restart: Meta's stack from the sensors HAL up, for a controller it did not take. The sensors HAL and
 # trackingservice enumerate the controllers when they start: one asleep then and woken later (2026-11-08: the
@@ -549,7 +553,7 @@ trial) trial ;;
 monado-trial) shift; monado_trial "$@" ;;
 meta-on) meta_on ;;
 meta-off) meta_off ;;
-boot) [ "$(cat /etc/quest1-tracking 2>/dev/null)" = meta ] && meta_start || true ;;
+boot) if [ "$(cat /etc/quest1-tracking 2>/dev/null)" = meta ]; then meta_start; fi ;;
 sb-free) sb_free ;;
 stop) systemctl stop $SB $BASE ;;
 restart) meta_restart ;;

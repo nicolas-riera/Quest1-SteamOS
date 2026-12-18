@@ -637,3 +637,21 @@ After ovrstub restarted under it, Meta's telemetry HAL (`vendor.oculus.hardware.
 Android, where the HALs restart with system_server. Checked on the headset: ovrstub stopped and the stack started
 again (`holo-android-tracking restart`): the HAL got a new process at 0 %, with the head tracked and the cameras
 running.
+
+## 2026-12-18: overlap tracking services at boot (#127)
+
+The boot script waited for three batches of services. systemctl already started the names
+within each batch concurrently. The remaining barriers delayed the runtime broker until after
+the sensor HAL and held setup behind the entire modem core.
+
+Submit one blocking transaction. Keep the HAL as the sole SyncBoss owner, order its clients
+after it, and make trackingservice wait for adsprpcd. Queue setup after modem preparation.
+Each Android service still waits for the binder managers. Propagate a failed Meta start
+from the boot wrapper while continuing to skip this path outside Meta mode.
+
+In the first RAM boot with one transaction the broker and sensor HAL started at 8.671 and
+8.678 s. Setup still started at 6.222 s and tracking-boot finished at 11.090 s. With the earlier
+wrapper, setup started at 5.014 s while modem core ran from 4.932 to 7.025 s. Tracking-boot
+finished at 9.930 s. The wrapper's duration alone went from 4.917 to 4.981 s because it began
+earlier. The sensor HAL, broker, tracking service, hand and anchor bridges ran. The pose-valid
+flag was set. No motion data was recorded. This does not measure first valid pose time.

@@ -716,3 +716,16 @@ both off; back to off at the end):
 - **Sound only**: taken off, the output was muted and the sources were not; put on, it came back. With the output
   muted by hand first, it stayed muted.
 - **Turned off while taken off**: what it had muted came back at once.
+
+## 2026-12-18: boot the ADSP alongside the binder managers (#128)
+
+The ADSP already uses QRTR, pd-mapper and remote file services. Preserve those dependencies
+and the pd-mapper registration interval. Move them into android-modem-rpc.service. A missing
+process fails that stage after a bounded wait. The separate core holds the subsystem reference
+and starts the binder managers. Nothing reloads the modem.
+
+With the split, RPC finished at 7.058 s. Audio began at 7.287 s while core was starting
+(7.283–7.615 s). The card registered and audio was ready at 9.021 s. The kernel registered
+wlan0, the tracking bridge published valid poses, and no units failed. This measured
+329 ms of overlap. Total boot time varied with other services. The audio service marks
+/run/quest1-audio-ready after its initial PipeWire restart so the movie can attach safely.

@@ -64,12 +64,12 @@ def test_scripts_parse():
         assert r.returncode == 0, "%s: %s" % (path.name, r.stderr)
 
 
-def test_modem_split_in_three_stages():
+def test_modem_split_in_four_stages():
     text = read(MODEM)
-    for fn in ("prep", "core", "wifi", "start", "stop"):
+    for fn in ("prep", "rpc", "core", "wifi", "start", "stop"):
         assert "\n%s() {" % fn in text, "missing %s()" % fn
     start = shell_func(text, "start")
-    assert re.search(r"prep\s*\n\s*core\s*\n\s*wifi", start), start
+    assert re.search(r"prep\s*\n\s*rpc\s*\n\s*core\s*\n\s*wifi", start), start
 
     # No fixed multi-second waits left (the old 2+1+1+2 s). The only numeric sleeps are short registration pauses.
     sleeps = [float(v) for v in re.findall(r"\bsleep\s+([0-9]+(?:\.[0-9]+)?)", text)]
@@ -80,37 +80,41 @@ def test_modem_split_in_three_stages():
     assert not re.search(r"pgrep\s+-[a-zA-Z]*f", text)
     assert not re.search(r"pkill\s+-[a-zA-Z]*f", text)
 
-    # The ADSP (holo-audio) waits for core, not for the Wi-Fi firmware stage.
+    # The ADSP (holo-audio) waits for remote storage, not binder or Wi-Fi.
+    rpc = shell_func(text, "rpc")
     core = shell_func(text, "core")
     wifi = shell_func(text, "wifi")
     launches = ("$V/qrtr-ns", "$V/pd-mapper", "/system/bin/servicemanager", "$V/vndservicemanager")
     for daemon in launches:
-        assert daemon in core, "core() must start %s" % daemon
+        assert daemon in (rpc if daemon in launches[:2] else core)
         assert daemon not in wifi, "wifi() must not start %s" % daemon
-    assert "for d in rmt_storage tftp_server" in core
+    assert "for d in rmt_storage tftp_server" in rpc
     assert "rmt_storage" not in wifi and "tftp_server" not in wifi
     assert "$V/cnss-daemon" in wifi and "boot_wlan" in wifi
     assert "$V/cnss-daemon" not in core and "boot_wlan" not in core
     # QRTR namespace before pd-mapper, pd-mapper before the remote file system / binder users rely on it.
-    assert core.index("$V/qrtr-ns") < core.index("$V/pd-mapper") < core.index("for d in rmt_storage")
+    assert rpc.index("$V/qrtr-ns") < rpc.index("$V/pd-mapper") < rpc.index("for d in rmt_storage")
     # Wi-Fi requires the core marker; core requires the prep marker.
     assert "$L/started" in wifi
     assert "$L/prep" in shell_func(text, "prep")
 
 
-def test_modem_install_writes_three_ordered_units():
+def test_modem_install_writes_four_ordered_units():
     text = read(MODEM)
     prep = unit_block(text, "android-modem-prep.service")
+    rpc = unit_block(text, "android-modem-rpc.service")
     core = unit_block(text, "android-modem.service")
     wifi = unit_block(text, "android-modem-wifi.service")
     assert "ExecStart=/usr/local/sbin/holo-android-modem prep" in prep
     assert "ExecStart=/usr/local/sbin/holo-android-modem core" in core
     assert "ExecStart=/usr/local/sbin/holo-android-modem wifi" in wifi
-    assert "Requires=android-modem-prep.service" in core and "After=android-modem-prep.service" in core
+    assert "Requires=android-modem-prep.service" in rpc and "After=android-modem-prep.service" in rpc
+    assert "Requires=android-modem-rpc.service" in core and "After=android-modem-rpc.service" in core
+    assert "ExecStart=/usr/local/sbin/holo-android-modem rpc" in rpc
     assert "Requires=android-modem.service" in wifi and "After=android-modem.service" in wifi
     assert "Requires=holo-android-blobs.service" in prep and "After=holo-android-blobs.service" in prep
     enable = re.search(r"systemctl enable[^\n]*", text).group(0)
-    for unit in ("android-modem-prep.service", "android-modem.service", "android-modem-wifi.service"):
+    for unit in ("android-modem-prep.service", "android-modem-rpc.service", "android-modem.service", "android-modem-wifi.service"):
         assert unit in enable, enable
     # Never stop the modem from Linux (AGENTS.md safety rule): stop() only reports it stays up.
     stop = shell_func(text, "stop")
@@ -182,15 +186,19 @@ def test_tracking_setup_uses_prep_and_tracking_boot_keeps_core_binder():
     # The Meta stack still needs the binder managers from the core stage.
     boot = unit_block(text, "android-tracking-boot.service")
     after = [l for l in boot.splitlines() if l.startswith("After=")][0]
-    assert re.search(r"\bandroid-modem\.service\b", after), after
+    assert "android-modem-prep.service" in after and "android-modem.service" not in after
+    assert "Wants=android-modem.service" in boot
+    assert "After=android-tracking-setup.service android-hwservicemanager.service android-modem.service" in text
+    assert "meta_start || true" not in text
     assert "android-modem-wifi" not in after
 
 
-def test_audio_waits_for_core_not_wifi():
+def test_audio_waits_for_rpc_not_binder_or_wifi():
     text = read(AUDIO)
     unit = unit_block(text, "holo-audio.service")
     after = [l for l in unit.splitlines() if l.startswith("After=")][0]
-    assert re.search(r"\bandroid-modem\.service\b", after), after
+    assert "android-modem-rpc.service" in after
+    assert "android-modem.service" not in after
     assert "android-modem-wifi.service" not in after
     assert "holo-audio.service" in unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]
 
@@ -226,3 +234,14 @@ def test_session_generator_keeps_unrelated_ordering(tmp_path):
     subprocess.run([sh_or_skip(), "-c", script.replace("/usr/lib/systemd/system", str(vendor)),
                     "generator", str(tmp_path)], check=True)
     assert (tmp_path / name).read_text() == source.replace("network.target ", "")
+
+
+def test_tracking_one_blocking_transaction():
+    text = read(TRACKING)
+    script = shell_func(text, "meta_start")
+    assert script.count("systemctl start") == 1 and "--no-block" not in script
+    for unit in ("$BASE", "android-sensors-hal", "android-q1trackd", "android-trackingservice",
+                 "android-cameramuxmode", "android-calibration", "android-q1handsd", "android-q1anchord"):
+        assert unit in script
+    assert "After=android-sensors-hal.service" in text
+    assert re.search(r"After=android-runtimeipcbroker.service .*android-adsprpcd.service", text)
