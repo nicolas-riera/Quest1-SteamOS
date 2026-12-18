@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "quest1_registry.h"
+#include "quest1_repeat.h"
 
 #define LAYER_NAME "VK_LAYER_QUEST1_steamvr_compat"
 #define EXPORT __attribute__((visibility("default")))

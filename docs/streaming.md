@@ -2307,6 +2307,17 @@ Worn after it: the stream picture's edge was fixed, but on fast turns a black ha
 view. That is the warp reading past vrcompositor's render, for everything it draws (docs/direct-scanout.md, "the render's
 edge stretched on fast head turns").
 
+### An older picture for one frame? A detector (2026-12-18, issue #8)
+
+Worn, VRChat over Steam Link VR, after the fixes above: "it looks like it shows an old picture for one frame", now and
+then. Nothing in the logs said so. The layer counted frames with black holes, not pictures out of order. vrcompositor
+held 71-72 fps, and Monado had no frame late. The layer now keeps a signature of the luma samples it already reads from
+each new stream picture, for the last 8 pictures (`quest1_repeat.h`, test `test_repeat.c`). A picture equal to one shown
+2 or more pictures before, while the last one differed, is logged with the time of day: "an older picture shown again
+(N pictures back)". Decoded pictures match bit for bit only when they are the same picture, and flat pictures are left
+out. Where such a picture comes from (vrlink re-submitting a buffer, the decoder's output ring, the copy into the stream
+buffers) is the next step, once one is caught at a time the user felt it.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

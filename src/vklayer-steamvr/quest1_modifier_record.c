@@ -50,6 +50,11 @@ static bool qcp_flat_bright(const uint8_t luma[512])
 	return best >= (unsigned)(QCP_FLAT * 512);
 }
 
+//! Older pictures shown again (quest1_repeat.h), with qhold.lock
+static struct q1_repeat qrep;
+static unsigned qrep_count;
+static uint64_t qrep_log_ns;
+
 //! Whether the frame of NV12 image nv12 has black holes (the decoded picture), to be left out (above).
 static bool qcp_hold(VkImage nv12)
 {
@@ -76,6 +81,20 @@ static bool qcp_hold(VkImage nv12)
 			pure += d && !was && luma[i] <= 18;
 		}
 	uint64_t now = now_ns();
+	if (dark >= 0 && !q1_repeat_flat(luma, 512)) {
+		const int back = q1_repeat_push(&qrep, q1_repeat_sig(luma, 512));
+		if (back) {
+			qrep_count++;
+			if (now - qrep_log_ns > 1000000000ull) { // the time of day, to match against what is seen worn
+				time_t t = time(NULL);
+				struct tm tm;
+				localtime_r(&t, &tm);
+				LOG("stream: %02d:%02d:%02d an older picture shown again (%d pictures back; %u so far)\n", tm.tm_hour,
+				    tm.tm_min, tm.tm_sec, back, qrep_count);
+				qrep_log_ns = now;
+			}
+		}
+	}
 	bool black = fresh >= QCP_FRESH_DARK && pure >= QCP_PURE_BLACK * fresh, held = false;
 	if (fresh >= QCP_FRESH_DARK && !black && qhold.run == 0) {
 		qhold.partly_moved++; // newly dark, not the decoder's black: shown (logged, to see what is left out of the rule)
