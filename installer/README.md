@@ -197,6 +197,11 @@ again, one click), then the login and the library (`"CompletedOOBE" "1"` written
 The language list showed boxes for Chinese, Japanese and Korean: `noto-fonts-cjk` is now in `device/packages.txt`
 (the Frame has it too).
 
+The logs switch (2026-12-18, issue #116, checked only on the development headset): `--logs off` (the app's install)
+should leave `/etc/quest1/log.conf` with `log=off`, the 15 `zz-quest1-log.conf` drop-ins in place and
+`q1-log.path` enabled, so the first boot already keeps those services out of the journal; `--logs on` (closed
+testing) none of the drop-ins. The Go side (`installLogs` in `app/install.go`) was read, not compiled.
+
 ## The app
 
 [`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its install
