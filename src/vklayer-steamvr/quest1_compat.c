@@ -41,6 +41,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_import_twin.h"
 #include "quest1_registry.h"
 #include "quest1_repeat.h"
 

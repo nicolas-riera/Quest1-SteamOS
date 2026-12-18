@@ -2318,6 +2318,29 @@ each new stream picture, for the last 8 pictures (`quest1_repeat.h`, test `test_
 out. Where such a picture comes from (vrlink re-submitting a buffer, the decoder's output ring, the copy into the stream
 buffers) is the next step, once one is caught at a time the user felt it.
 
+### The cause: a picture placed with another picture's pose (2026-12-18, issue #8)
+
+The detector caught nothing when the user felt it again ("there are still jumps, there was one just now"), so it was
+not a decoded picture shown twice. The layer's pose pairing was the suspect. Its minute line ("pictures found by their
+buffer X, by the votes Y, as the last submit Z") counted ~270 pictures a minute paired by votes and up to 192 guessed
+as the last submit. A voted or guessed pose can belong to another picture, so that picture is placed where the head was
+one or more frames earlier: during a head turn it jumps back for one frame.
+
+Only 8 of vrlink's 9 frame buffers were known by their file (kcmp of the image's dma-buf against the shim's `fd[]`).
+A probe on the headset (kcmp of each of vrcompositor's dma-buf fds against vrlink's `fd[]`) showed vrcompositor did
+hold buffer 0. The layer had lost its own fd of the image. When a stream session starts, vrcompositor imports a
+buffer of the new set again before it frees its older import of the same file. The free closed the layer's fds for
+every image of that file (`qsp_release_file`, there so that no fd of the layer's keeps a freed buffer alive), the live
+new image included. This happened before the shim had published the buffer, so the image could never be learnt again.
+Now the layer's fds of a file stay while another import of it lives (`quest1_import_twin.h`, test
+`test_import_twin.c`): that import keeps the buffer alive anyway, and the fds go with the last one, as vrcompositor's
+own fds already did.
+
+Measured on the headset, VRChat over Steam Link VR, 5 full minutes after the stream was started again:
+- the 9 buffers were all known;
+- 0 pictures a minute were paired by votes (~270 before) and 0 were guessed (0-192 before);
+- only the session's first minute still had some, while the buffers were being learnt.
+
 ## 3. PC overlays (desktop and windows in the headset)
 
 How the Frame does it: [H] Steam Link's own desktop streaming (the same `streaming_client` overlay, "Desktop mode", `--windowed`) and, during a VR link session,

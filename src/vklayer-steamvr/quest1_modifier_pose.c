@@ -407,6 +407,10 @@ static void qsp_image_forget(VkImage image)
 
 //! The memory of an NV12 import was freed (dma-buf fd `fd`, quest1_modifier_export.c qnv_free_release): the images'
 //! own fds of that buffer go too, so that nothing here keeps vrlink's buffer alive (2026-12-01); what was learnt stays.
+//! Not called while another import of the buffer lives (quest1_import_twin.h): 2026-12-18, worn, vrlink's buffer 0 of a
+//! new session was imported again before its older import was freed, and this closed the new image's fd too, before
+//! the shim had published the buffer, so the image was never known and 1 picture in 9 had its pose voted or guessed
+//! (the user saw "an old picture for one frame" now and then).
 static void qsp_release_file(int fd)
 {
 	int close_fds[QSP_IMAGES], n = 0;
