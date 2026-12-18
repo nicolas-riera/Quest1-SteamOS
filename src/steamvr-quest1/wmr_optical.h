@@ -328,6 +328,9 @@ struct Params
 	int minInliers = 5;        //!< a pose needs this many LEDs explained
 	double minSeenFrac = 0.7;  //!< a search: and this share of the LEDs it puts in front of a camera, facing it by more than:
 	double facingExpected = 0.45; //!< (a LED seen nearly edge-on may not show: it does not count as missing)
+	//! a search's pose explaining this share of the LEDs likely to show (Likely) but not minSeenFrac of those facing a
+	//! camera: Result::maybe, to be confirmed by the next frame set (Tracker)
+	double searchLikelyFrac = 0.6;
 	int candidates = 6;        //!< acquisition: the best candidates refined
 	double maxRmsPx = 1.0;
 	//! Tracking from a good prediction accepts less: the hand holding the controller hides LEDs, and the head pose at the
@@ -368,6 +371,9 @@ struct Result
 	Pose pose;
 	int inliers = 0, expected = 0;
 	double likely = 0; //!< the LEDs expected, each weighted by how likely it shows at its angle (LedVisibility)
+	//! a search: not ok, but explaining Params::searchLikelyFrac of the likely LEDs: taken once the next frame set
+	//! tracks it (Tracker)
+	bool maybe = false;
 	double rmsPx = 0;
 	double tiltErr = 0, yawErr = 0; //!< radians from the IMU's tilt and from the heading prior (yawErr: when it counts)
 	std::vector<Match> matches;
@@ -618,8 +624,12 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	r.yawErr = prm.yawWeight > 0 ? fabs(YawBetween(r.pose.R, prior)) : 0;
 	if (tracking)
 		r.ok = r.inliers >= prm.trackMinInliers && r.rmsPx <= prm.trackMaxRmsPx && r.inliers >= prm.trackMinSeenFrac * r.likely;
-	else
-		r.ok = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.inliers >= prm.minSeenFrac * r.expected;
+	else {
+		const bool basic = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.tiltErr <= prm.maxTilt &&
+		                   r.yawErr <= prm.maxYaw;
+		r.ok = basic && r.inliers >= prm.minSeenFrac * r.expected;
+		r.maybe = basic && !r.ok && r.inliers >= prm.searchLikelyFrac * r.likely;
+	}
 	r.ok = r.ok && r.tiltErr <= prm.maxTilt && r.yawErr <= prm.maxYaw;
 	return r;
 }
@@ -749,10 +759,13 @@ inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::ve
 		// with a hint, the refined heading too must stay within it
 		if (r.ok && yawHint && fabs(remainder(YawBetween(r.pose.R, imu) - *yawHint, 2 * M_PI)) > yawTol + 0.05)
 			r.ok = false;
-		if (r.ok && (!best.ok || r.inliers > best.inliers || (r.inliers == best.inliers && r.rmsPx < best.rmsPx)))
-			best = r;
-		else if (!best.ok && r.inliers > best.inliers)
-			best = r; // a failed try, for the diagnostics
+		if (r.maybe && yawHint && fabs(remainder(YawBetween(r.pose.R, imu) - *yawHint, 2 * M_PI)) > yawTol + 0.05)
+			r.maybe = false;
+		// an ok pose first, then a maybe, then the most LEDs
+		auto rank = [](const Result &x) { return x.ok ? 2 : x.maybe ? 1 : 0; };
+		if (rank(r) > rank(best) || (rank(r) == rank(best) && (r.inliers > best.inliers ||
+		                                                       (r.inliers == best.inliers && r.rmsPx < best.rmsPx))))
+			best = r; // a failed try is kept for the diagnostics
 	}
 	return best;
 }

@@ -566,6 +566,96 @@ static void TestTurningLedSets()
 	assert(found >= frames * 2 / 3 && worst < 0.02);
 }
 
+//! First acquisition with a hand hiding half the LEDs (they show as measured, LedVisibility, then half of those): the
+//! search's strict share of every LED facing a camera is rarely met; a pose explaining the LEDs likely to show is
+//! taken once the next frame set tracks it (2026-12-19, user: a controller took up to 30 s to appear; the driver's log:
+//! the right one in view, 17 blobs a frame set, not found in 900 frame sets)
+static void TestAcquireHidden()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	int firstFix[2] = {-1, -1};
+	for (int lenient = 0; lenient < 2; lenient++) {
+		Tracker tr;
+		if (!lenient)
+			tr.prm.searchLikelyFrac = 99;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		srand(91);
+		for (int f = 0; f < 60 && firstFix[lenient] < 0; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.12 + 0.03 * sin(1.3 * t), -0.28, -0.42);
+			P.R = RotY(-0.9 + 0.2 * sin(0.7 * t)) * Exp(V3(0.7, 0, 0.1));
+			std::vector<View> views;
+			for (const Camera &c : cams) {
+				View v;
+				v.centre = c.t, v.worldFromCam = c.R, v.cam = &c, v.f = c.f;
+				for (const Led &l : right) {
+					V3 x, dir;
+					double px, py;
+					if (!Facing(P, l, c.t, 0, x, dir) || !c.Project(c.R.T() * (x - c.t), px, py))
+						continue;
+					const V3 to = c.t - x;
+					if (Rand(0, 1) > 0.5 * LedVisibility((P.R * l.normal).Dot(to) / to.Norm()))
+						continue;
+					Blob b;
+					b.x = px + 0.35 * Gauss(), b.y = py + 0.35 * Gauss(), b.area = 4, b.peak = 200;
+					v.blobs.push_back(b);
+				}
+				for (const Blob &b : v.blobs)
+					v.rays.push_back(c.R * c.Unproject(b.x, b.y));
+				views.push_back(v);
+			}
+			in[1].imu = RotY(0.4) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
+			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+			tr.Step(views, in, ns);
+			const HandFix &fx = tr.Fix(1);
+			if (fx.valid && fx.captureNs == ns) {
+				assert((fx.pose.p - P.p).Norm() < 0.02);
+				firstFix[lenient] = f;
+			}
+		}
+	}
+	printf("test_wmr_optical: a hand hiding half the LEDs: first found at frame set %d (%d with the strict share only)\n",
+	       firstFix[1], firstFix[0]);
+	assert(firstFix[1] >= 0 && firstFix[1] <= 5 && (firstFix[0] < 0 || firstFix[0] > firstFix[1]));
+}
+
+//! The right controller out of view, the left one in view (its ring the mirror of the right's), tracked for 1 s, then
+//! lost for half a second (its IMU wrong) while its LEDs stay in view: the right one's searches must not put it on the
+//! left one's LEDs (2026-12-19, recordings: 149 times with the lenient search)
+static void TestSearchNotOnOther()
+{
+	std::vector<Led> right = RingModel(), left = right;
+	for (Led &l : left)
+		l.pos.x = -l.pos.x, l.normal.x = -l.normal.x;
+	const std::vector<Camera> cams = Cameras();
+	Tracker tr;
+	HandInput in[2];
+	in[0].connected = in[1].connected = true;
+	in[0].leds = left, in[1].leds = right;
+	srand(101);
+	int leftFound = 0, rightFound = 0;
+	for (int f = 0; f < 45; f++) {
+		const double t = f / 30.0;
+		Pose P;
+		P.p = V3(-0.1 + 0.05 * sin(1.1 * t), -0.3, -0.4);
+		P.R = RotY(0.5 + 0.6 * sin(0.8 * t)) * Exp(V3(0.6, 0, -0.1));
+		std::vector<View> views = RenderMany(cams, {&left}, {P}, 0.1);
+		in[0].imu = RotY(1.0) * (f < 30 ? M3() : Exp(V3(0.5, 0, 0))) * P.R;
+		in[1].imu = RotY(-0.5) * P.R; // held like the left one: the worst case for telling the rings apart
+		const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+		tr.Step(views, in, ns);
+		leftFound += tr.Fix(0).valid && tr.Fix(0).captureNs == ns;
+		rightFound += tr.Fix(1).valid && tr.Fix(1).captureNs == ns;
+	}
+	printf("test_wmr_optical: the right controller out of view, the left one lost: the right one found %d times (the "
+	       "left one %d of 45)\n",
+	       rightFound, leftFound);
+	assert(rightFound == 0 && leftFound >= 28);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -579,6 +669,8 @@ int main()
 	TestRestNoSearch();
 	TestTiltTaught();
 	TestTurningLedSets();
+	TestAcquireHidden();
+	TestSearchNotOnOther();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

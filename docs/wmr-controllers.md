@@ -337,6 +337,24 @@ acquisition, which the user also finds slow. `wmr_replay --diag` (each failed tr
 on the old recordings 98 % of them had nothing to find, the frame sets the flash's old wander left dark, so these
 recordings cannot tell more about today's losses.
 
+### The first acquisition (2026-12-19)
+
+Worn with the above (user: "still crap": a controller can take 30 s to appear, and it drops whenever it moves). The
+driver's log: the right controller in view (17 blobs a frame set) and not found in 900 frame sets, so the search;
+and the tracked frame sets missed explained 3-5 LEDs of the 14-18 likely to show, so a prediction off (below).
+
+- A search's pose that explains 60 % of the LEDs likely to show (`Params::searchLikelyFrac`) but not 70 % of all
+  those facing a camera is now kept for the next frame set (`Result::maybe`), and taken if that one tracks it within
+  6 cm. `TestAcquireHidden` (a hand hiding half the LEDs): found at the 3rd frame set, never in 60 with the strict
+  share alone.
+- Lenient, the search put a controller on the other one (its ring is the mirror image): 149 times on the recordings,
+  3 before. A search's pose within 8 cm of the other controller (its fix of the last 0.5 s, or its prediction) is
+  refused, and so is a tracked pose there when the other one was found in the same frame set: 0 times, and 0 out of
+  arm's reach more than before (127 against 117 fixes over 1 m from the head). `TestSearchNotOnOther` (the left one
+  lost for 0.5 s, its LEDs in view): the right one put on them 4 times without the rule.
+- Six recordings replayed: 10522 -> 11700 fixes, searches found 145 -> 194, refused by the IMU 222 -> 360, jumps over
+  4 cm 115 -> 156 (more fixes taken back after a loss; per fix 1.1 % -> 1.3 %).
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

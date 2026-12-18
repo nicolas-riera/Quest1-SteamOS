@@ -7,10 +7,11 @@
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
 // Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-frac0 F] [--track-min N] [--acq-frac F] [--acq-min N]
+//      [--search-frac F]
 //      [--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE] [--vis FILE] [--diag FILE]
 // (-v: one line per frame set and hand, with "jumps" of 4 cm or more between frame sets counted at the end; the next
-// four override the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinSeenFrac, trackMinInliers,
-// minSeenFrac and minInliers, for tuning; --imu-shift moves the IMU samples' times by MS milliseconds (the controller's clock against the cameras');
+// six override the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinSeenFrac, trackMinInliers,
+// minSeenFrac, minInliers and searchLikelyFrac, for tuning; --imu-shift moves the IMU samples' times by MS milliseconds (the controller's clock against the cameras');
 // --rot-weight sets Params::trackTiltWeight and trackYawWeight; --tilt-rate Tracker::tiltLearnRate (0: no tilt taught
 // by the LEDs); --orient writes, per fix of 8 LEDs or more, the LEDs' own orientation against the IMU's; --vis, every LED
 // a fix (or a failed tracked try) puts in a camera's image: its angle, matched or not, the nearest blob; --diag, each
@@ -57,7 +58,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) {
 		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-frac0 F] [--track-min N] [--acq-frac F] [--acq-min N] "
-		                "[--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE] [--vis FILE] [--diag FILE]\n");
+		                "[--search-frac F] [--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE] [--vis FILE] [--diag FILE]\n");
 		return 2;
 	}
 	bool verbose = false;
@@ -65,7 +66,7 @@ int main(int argc, char **argv)
 	int orientTried = 0, orientBad = 0;
 	FILE *diag = nullptr; // --diag FILE: a tracked try that failed, searched for from scratch: what the prediction missed
 	FILE *vis = nullptr; // --vis FILE: per fix, each LED in a camera's image: facing, matched, nearest blob
-	double frac = -1, frac0 = -1, minIn = -1, acqFrac = -1, acqMin = -1, imuShiftMs = 0, rotWeight = -1, tiltRate = -1;
+	double searchFrac = -1, frac = -1, frac0 = -1, minIn = -1, acqFrac = -1, acqMin = -1, imuShiftMs = 0, rotWeight = -1, tiltRate = -1;
 	for (int i = 2; i < argc; i++) {
 		if (!strcmp(argv[i], "-v"))
 			verbose = true;
@@ -73,6 +74,8 @@ int main(int argc, char **argv)
 			frac = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--track-frac0") && i + 1 < argc) // tuning: Params::trackMinSeenFrac
 			frac0 = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--search-frac") && i + 1 < argc) // tuning: Params::searchLikelyFrac (99: none)
+			searchFrac = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--track-min") && i + 1 < argc) // tuning: Params::trackMinInliers
 			minIn = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--acq-frac") && i + 1 < argc) // tuning: Params::minSeenFrac (a search)
@@ -202,6 +205,8 @@ int main(int argc, char **argv)
 	Tracker tracker;
 	if (frac >= 0)
 		tracker.prm.trackMinSeenFracPredicted = frac;
+	if (searchFrac >= 0)
+		tracker.prm.searchLikelyFrac = searchFrac;
 	if (frac0 >= 0)
 		tracker.prm.trackMinSeenFrac = frac0;
 	if (minIn >= 0)
@@ -219,7 +224,7 @@ int main(int argc, char **argv)
 	V3 lastFixP[2];
 	int64_t lastFixNs[2] = {};
 	size_t next = 0;
-	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {}, jumps[2] = {};
+	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {}, jumps[2] = {}, far[2] = {}, same[2] = {};
 	int64_t lostSince[2] = {-1, -1};
 	std::map<int, int> lossHist[2]; // loss length in frame sets (bucketed) -> count
 	int lossFrames[2] = {};
@@ -387,6 +392,12 @@ int main(int argc, char **argv)
 					if (lastFixNs[h] && fr.cap - lastFixNs[h] < 50000000 && (fx.pose.p - lastFixP[h]).Norm() > 0.04)
 						jumps[h]++;
 					lastFixP[h] = fx.pose.p, lastFixNs[h] = fr.cap;
+					// out of an arm's reach of the head, or where the other controller is: a wrong pose
+					if ((fx.pose.p - fr.ht).Norm() > 1.0)
+						far[h]++;
+					const HandFix &o = tracker.Fix(1 - h);
+					if (o.valid && o.captureNs == fr.cap && (o.pose.p - fx.pose.p).Norm() < 0.06)
+						same[h]++;
 				}
 			}
 			if (fr.pulse[h] >= 0 && tracker.LastTryTracked(h)) {
@@ -439,9 +450,10 @@ int main(int argc, char **argv)
 	for (int h = 0; h < 2; h++) {
 		if (!considered[h])
 			continue;
-		printf("%s: found in %d of %d frame sets (%d by a search, %d refused by the IMU, %d jumps over 4 cm); the driver "
-		       "live: %d\n",
-		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], jumps[h], liveFound[h]);
+		printf("%s: found in %d of %d frame sets (%d by a search, %d refused by the IMU, %d jumps over 4 cm, %d over 1 m "
+		       "from the head, %d on the other controller); the driver live: %d\n",
+		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], jumps[h], far[h], same[h],
+		       liveFound[h]);
 		printf("  losses (frame sets): 1: %d, 2-3: %d, 4-10: %d, 11-30: %d, more: %d (%d frame sets lost in them)\n",
 		       lossHist[h][1], lossHist[h][3], lossHist[h][10], lossHist[h][30], lossHist[h][1000], lossFrames[h]);
 		for (const auto &kv : byPulse[h]) {

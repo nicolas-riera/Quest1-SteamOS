@@ -71,6 +71,13 @@ public:
 	int tiltLearnMinInliers = 8;
 	double tiltLearnRate = 0.1;
 	double tiltLearnMax = 0.15; //!< radians: a larger difference is a wrong fit, not the IMU
+	//! A search's pose that explains the LEDs likely to show (Params::searchLikelyFrac) but not the strict share of all
+	//! those facing a camera is taken only if the next frame set, within confirmNs, tracks it within 3 confirmSigma
+	int64_t confirmNs = 100000000;
+	double confirmSigma = 0.02;
+	//! a search's pose this close to the other controller (its fix of the last otherNs, or its prediction) is refused
+	double otherM = 0.08;
+	int64_t otherNs = 500000000;
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
 	//! hands found in it.
@@ -128,6 +135,21 @@ public:
 					if (in[hand].havePred && in[hand].predSigma < prm.trackPredictedSigma)
 						p2.trackMinSeenFrac = prm.trackMinSeenFracPredicted;
 					r = Track(pred, pred.R, in[hand].leds, views, p2);
+				} else if (pendingNs[hand] && captureNs - pendingNs[hand] < confirmNs) {
+					// a search's pose a frame set ago that only explained the LEDs likely to show: tracked from it now,
+					// it is taken (another light, or a ring turned, does not follow the IMU's turn and stay put)
+					Pose pred;
+					pred.R = RotY(pendingHeading[hand]) * imu[hand];
+					pred.p = pending[hand].p;
+					double dist = 10;
+					for (const View &v : views)
+						dist = std::min(dist, (pred.p - v.centre).Norm());
+					Params p2 = prm;
+					p2.trackPx = std::max(prm.trackPx, std::min(40.0, 191 * (3 * confirmSigma + 0.004) / std::max(0.1, dist)));
+					r = Track(pred, pred.R, in[hand].leds, views, p2);
+					if (r.ok && (r.pose.p - pending[hand].p).Norm() > 3 * confirmSigma)
+						r.ok = false;
+					pendingNs[hand] = 0;
 				} else {
 					if (searched || in[hand].noSearch)
 						continue;
@@ -141,10 +163,24 @@ public:
 				}
 				// a search's pose far from where the position filter still puts the controller: another pose of the ring
 				// that fits, or other lights
-				if (!tracking && r.ok && in[hand].havePred && in[hand].predSigma < 0.15 &&
+				if (!tracking && (r.ok || r.maybe) && in[hand].havePred && in[hand].predSigma < 0.15 &&
 				    (r.pose.p - in[hand].predP).Norm() > 3 * in[hand].predSigma + 0.05)
+					r.ok = r.maybe = false;
+				// nor where the other controller is: the two rings are mirror images, and a search fitted one's LEDs to the
+				// other (2026-12-19, recordings replayed: a search for the LEDs likely to show put a controller on the
+				// other 149 times, 3 without)
+				if (!tracking && (r.ok || r.maybe) && NearOther(hand, in, r.pose.p, captureNs))
+					r.ok = r.maybe = false;
+				// tracked onto the other controller found in this same frame set: one of them is wrong, the one tracked second
+				if (tracking && r.ok && fix[1 - hand].valid && fix[1 - hand].captureNs == captureNs &&
+				    (fix[1 - hand].pose.p - r.pose.p).Norm() < otherM)
 					r.ok = false;
 				tried[hand] = r;
+				if (!r.ok && r.maybe) { // to confirm on the next frame set
+					pending[hand] = r.pose;
+					pendingHeading[hand] = YawBetween(r.pose.R, imu[hand]);
+					pendingNs[hand] = captureNs;
+				}
 				if (!r.ok) {
 					if (captureNs - fix[hand].captureNs >= keepNs && !(in[hand].havePred && in[hand].predSigma < predMaxSigma))
 						fix[hand].valid = false;
@@ -173,6 +209,7 @@ public:
 		fix[hand] = HandFix();
 		haveHeading[hand] = false;
 		tiltCorr[hand] = M3();
+		pendingNs[hand] = 0;
 	}
 	//! the correction the LEDs taught the IMU's orientation (world = Ry(heading) * TiltCorrection * imu)
 	const M3 &TiltCorrection(int hand) const { return tiltCorr[hand]; }
@@ -186,6 +223,16 @@ private:
 		if (in.havePred && in.predSigma < predMaxSigma)
 			return true;
 		return fix[hand].valid && captureNs - fix[hand].captureNs < keepNs;
+	}
+	//! within otherM of the other controller: its fix of the last otherNs, or the position filter's prediction
+	bool NearOther(int hand, const HandInput in[2], const V3 &p, int64_t captureNs) const
+	{
+		const int o = 1 - hand;
+		if (!in[o].connected)
+			return false;
+		if (fix[o].valid && captureNs - fix[o].captureNs < otherNs && (fix[o].pose.p - p).Norm() < otherM)
+			return true;
+		return in[o].havePred && in[o].predSigma < 0.05 && (in[o].predP - p).Norm() < otherM;
 	}
 	V3 Predicted(int hand, const HandInput &in, int64_t captureNs) const
 	{
@@ -256,6 +303,9 @@ private:
 	int64_t headingNs[2] = {};
 	bool haveHeading[2] = {};
 	M3 tiltCorr[2];
+	Pose pending[2]; //!< a search's pose waiting for the next frame set (Result::maybe)
+	double pendingHeading[2] = {};
+	int64_t pendingNs[2] = {};
 	int searchTurn = 0;
 };
 
