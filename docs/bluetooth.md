@@ -110,6 +110,15 @@ connects to PSM 1 (SDP) gets its receive MTU raised to 65535 first (`L2CAP_OPTIO
 (btmon): the configuration request carries MTU 65535 and the 981 bytes come in one answer; the left controller,
 paired from Steam, ran 2 s after the pairing, without being turned off and on (user, 2026-12-18).
 
+## Game controllers' permissions (2026-12-18)
+
+A DualSense paired again came up "connected" in Steam and did nothing. Its event and hidraw nodes were root 0600:
+systemd 258's rules give joysticks to the active seat session (`uaccess`), and Steam runs here without a logind
+seat session, so nobody got them. `holo-bluetooth.sh`
+writes `/etc/udev/rules.d/99-quest1-gamepads.rules`: joystick event nodes and the hidraw nodes of Sony, Nintendo,
+Valve, 8BitDo and Microsoft pads go to the `input` group (steamos is in it), 0660; the WMR controllers' hidraw nodes
+stay root's (q1wmrd reads them). Checked: the DualSense worked right after a new pairing (user).
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until

@@ -88,5 +88,15 @@ cat > /etc/systemd/system/bluetooth.service.d/quest1-sdpmtu.conf <<'EOT'
 Environment=LD_PRELOAD=/usr/local/lib/libquest1_sdpmtu.so
 EOT
 
+# Game controllers for Steam (user steamos, group input). systemd's rules give joysticks and their hidraw nodes to
+# the active seat session (uaccess) and leave them root 0600; Steam runs here without a logind seat session, so a
+# pad paired again came up "connected" and did nothing (a DualSense, 2026-12-18). The WMR controllers' hidraw
+# stays root's: q1wmrd reads it, and nothing else should drive the controller.
+cat > /etc/udev/rules.d/99-quest1-gamepads.rules <<'EOT'
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="?*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", KERNELS=="*:054C:*|*:057E:*|*:28DE:*|*:2DC8:*|*:045E:*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", KERNELS=="*:045E:065B.*|*:045E:065D.*|*:045E:066A.*", GROUP="root", MODE="0600"
+EOT
+
 systemctl daemon-reload
 systemctl enable quest1-bluetooth.service bluetooth.service
