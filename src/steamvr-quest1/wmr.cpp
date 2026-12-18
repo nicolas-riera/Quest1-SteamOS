@@ -21,6 +21,7 @@
 #include "wmr.h"
 
 #include "../q1wmr/q1wmr_shm.h"
+#include "../q1wmr/q1wmr_shm_map.h"
 
 #include <openvr_driver.h>
 
@@ -394,36 +395,33 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 void Loop()
 {
 	pthread_setname_np(pthread_self(), "quest1 wmr");
-	q1wmr_shm *shm = nullptr;
+	q1wmr::ShmMap map; // q1wmr_shm_map.h: remapped when q1wmrd restarts (it recreates its file)
 	double nextOpen = 0;
 	bool any = false;
 	while (g_running) {
 		// 90 Hz while a controller is connected, 2 Hz otherwise (the file is only looked at)
 		std::this_thread::sleep_for(std::chrono::milliseconds(any ? 11 : 500));
 		const double now = Now();
-		if (!shm) {
+		if (map.Get() && !any && now >= nextOpen && map.Replaced(Q1WMR_SHM_PATH)) {
+			{
+				std::lock_guard<std::mutex> l(g_shmLock);
+				g_shm = nullptr;
+			}
+			map.Close();
+			WLog("quest1: q1wmrd restarted, mapping its new file\n");
+		}
+		if (!map.Get()) {
 			if (now < nextOpen)
 				continue;
 			nextOpen = now + 5;
-			int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CLOEXEC);
-			if (fd < 0)
+			if (!map.Open(Q1WMR_SHM_PATH))
 				continue;
-			struct stat st;
-			void *mm = fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(q1wmr_shm)
-			               ? mmap(nullptr, sizeof(q1wmr_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
-			               : MAP_FAILED;
-			close(fd);
-			if (mm == MAP_FAILED)
-				continue;
-			shm = (q1wmr_shm *)mm;
-			if (shm->magic != Q1WMR_SHM_MAGIC || shm->version != Q1WMR_SHM_VERSION) {
-				munmap((void *)shm, sizeof(q1wmr_shm));
-				shm = nullptr;
-				continue;
-			}
 			std::lock_guard<std::mutex> l(g_shmLock);
-			g_shm = shm;
+			g_shm = map.Get();
+		} else if (!any && now >= nextOpen) {
+			nextOpen = now + 2;
 		}
+		q1wmr_shm *shm = map.Get();
 		any = false;
 		for (int h = 0; h < 2; h++) {
 			q1wmr_controller s;
@@ -465,8 +463,7 @@ void Loop()
 		std::lock_guard<std::mutex> l(g_shmLock);
 		g_shm = nullptr;
 	}
-	if (shm)
-		munmap((void *)shm, sizeof(q1wmr_shm));
+	map.Close();
 }
 
 } // namespace

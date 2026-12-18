@@ -70,10 +70,16 @@ static int64_t NowNs()
 
 static bool OpenShm()
 {
-	unlink(Q1WMR_SHM_PATH); // a new file: an older layout's size or mode does not carry over
-	int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CREAT, 0666);
+	// A new file, made beside the path and renamed over it: an older layout's size or mode does not carry over, and the
+	// old file stays until the new one is complete, so it can't lend its inode to it (driver_quest1 notices the change
+	// by the inode, q1wmr_shm_map.h).
+	const std::string tmp = std::string(Q1WMR_SHM_PATH) + ".new";
+	unlink(tmp.c_str());
+	int fd = open(tmp.c_str(), O_RDWR | O_CREAT | O_EXCL, 0666);
 	if (fd < 0 || ftruncate(fd, sizeof(q1wmr_shm)) != 0) {
-		Log("q1wmrd: %s: %s", Q1WMR_SHM_PATH, strerror(errno));
+		Log("q1wmrd: %s: %s", tmp.c_str(), strerror(errno));
+		if (fd >= 0)
+			close(fd);
 		return false;
 	}
 	fchmod(fd, 0666); // driver_quest1 (vrserver, user steamos) writes the haptic requests
@@ -86,6 +92,10 @@ static bool OpenShm()
 	g_shm->version = Q1WMR_SHM_VERSION;
 	g_shm->pid = (uint32_t)getpid();
 	__atomic_store_n(&g_shm->magic, Q1WMR_SHM_MAGIC, __ATOMIC_RELEASE);
+	if (rename(tmp.c_str(), Q1WMR_SHM_PATH) != 0) {
+		Log("q1wmrd: %s: %s", Q1WMR_SHM_PATH, strerror(errno));
+		return false;
+	}
 	return true;
 }
 

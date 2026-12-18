@@ -1,4 +1,5 @@
-// Unit test of q1wmr_proto.h and q1wmr_config.h (the WMR controllers' protocol, calibration, IMU fusion).
+// Unit test of q1wmr_proto.h, q1wmr_config.h and q1wmr_shm_map.h (the WMR controllers' protocol, calibration, IMU
+// fusion, the reader's mapping of q1wmrd's shared memory).
 // g++ -std=c++17 test_q1wmr.cpp && ./a.out
 #include <cassert>
 #include <cmath>
@@ -7,6 +8,7 @@
 
 #include "q1wmr_config.h"
 #include "q1wmr_proto.h"
+#include "q1wmr_shm_map.h"
 
 using namespace q1wmr;
 
@@ -245,6 +247,37 @@ static void TestConfig()
 	CHECK(!ParseConfig("not json", 8, bad));
 }
 
+//! a q1wmrd file as q1wmrd makes it at start: unlinked, then a new one
+static void WriteShm(const char *path, uint32_t version)
+{
+	unlink(path);
+	q1wmr_shm s{};
+	s.magic = Q1WMR_SHM_MAGIC;
+	s.version = version;
+	FILE *f = fopen(path, "wb");
+	fwrite(&s, sizeof s, 1, f);
+	fclose(f);
+}
+
+static void TestShmMap()
+{
+	char path[] = "/tmp/test_q1wmr_shm_XXXXXX";
+	close(mkstemp(path));
+	ShmMap m;
+	WriteShm(path, Q1WMR_SHM_VERSION + 1);
+	CHECK(!m.Open(path) && !m.Get()); // another layout: not mapped
+	WriteShm(path, Q1WMR_SHM_VERSION);
+	CHECK(m.Open(path) && m.Get() && !m.Replaced(path));
+	// q1wmrd restarted: the reader must see that its mapping is the old file (2026-12-18: the controllers vanished)
+	WriteShm(path, Q1WMR_SHM_VERSION);
+	CHECK(m.Replaced(path));
+	CHECK(m.Open(path) && !m.Replaced(path));
+	unlink(path);
+	CHECK(m.Replaced(path)); // q1wmrd stopped and its file removed
+	m.Close();
+	CHECK(!m.Get() && !m.Replaced(path));
+}
+
 int main()
 {
 	TestKinds();
@@ -254,6 +287,7 @@ int main()
 	TestCalibration();
 	TestFusion();
 	TestConfig();
+	TestShmMap();
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }

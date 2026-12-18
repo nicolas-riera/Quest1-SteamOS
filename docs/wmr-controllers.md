@@ -23,6 +23,10 @@ written from Monado's code and are untested.
     connects and when the Windows button is held 1.2 s.
   - Position: the Touch controllers' arm model until optical tracking.
   - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
+  - The shared memory is mapped again when q1wmrd restarts (`q1wmr_shm_map.h`): q1wmrd makes a new file at each start
+    (renamed over the old one), and the driver, which kept the old mapping, lost the controllers until SteamVR restarted
+    (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
+    and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
