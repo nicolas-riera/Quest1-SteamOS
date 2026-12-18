@@ -44,6 +44,8 @@ written from Monado's code and are untested.
   - Byte 7 is the HID usage Battery Strength (page 6, usage 0x20, 0..255, in the report descriptor). It sags while the
     controller works (189 at rest, 156 after 20 s of use): the driver smooths it over ~1 minute for SteamVR's battery.
   - The stick rests off centre (0.04, 0.14): a round dead zone of 0.2.
+  - Trackpad x and y are 0..0x64 (0xff when not touched), y growing upwards: a finger held at the top edge read 0x64
+    (2026-12-18; the first version negated y and the 3D model's pad tilted the wrong way, found by the user).
 - Haptics: report 0x04 is a standard HID haptic controller (descriptor read 2026-12-18). Its feature report lists one
   waveform, ordinal 3 = 0x1004 Buzz Continuous; output {0x04, 3, intensity 0..100} starts it, {0x04, 2, 0} (Stop) ends
   it. A 0.3 s buzz at 60 % was felt by the user. driver_quest1 passes SteamVR's vibration events to q1wmrd through the

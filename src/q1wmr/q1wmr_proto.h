@@ -161,9 +161,10 @@ inline bool ParseInput(uint32_t kind, const uint8_t *b, int n, Input *in)
 	} else {
 		in->buttons |= btn & (Q1WMR_BTN_PAD_CLICK | Q1WMR_BTN_PAD_TOUCH);
 		in->squeeze = (btn & Q1WMR_BTN_SQUEEZE) ? 1.0f : 0.0f;
-		// 0..0x64 each, 0xff when not touched; y grows downwards on the pad
+		// 0..0x64 each, 0xff when not touched; y grows upwards on the pad (2026-12-18: a finger held at the
+		// top edge read 0x64 on the reference controller)
 		in->pad[0] = p[5] == 0xff ? 0.0f : (p[5] - 0x32) / 50.0f;
-		in->pad[1] = p[6] == 0xff ? 0.0f : -(p[6] - 0x32) / 50.0f;
+		in->pad[1] = p[6] == 0xff ? 0.0f : (p[6] - 0x32) / 50.0f;
 	}
 	in->battery = p[7];
 	for (int i = 0; i < 3; i++)

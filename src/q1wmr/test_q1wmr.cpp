@@ -107,8 +107,8 @@ static void TestInput()
 	CHECK(Near(in.squeeze, 0));
 	MakeReport(b, 0, 0x7ff + 82, 0x7ff + 287, 0, 0xff, 0xff, acc, gyro, 0);
 	CHECK(ParseInput(Q1WMR_KIND_REFERENCE, b, 45, &in) && in.stick[0] == 0 && in.stick[1] == 0);
-	// pad: top edge is +y
-	MakeReport(b, 0x40, 0x7ff, 0x7ff, 0, 0x32, 0x00, acc, gyro, 0);
+	// pad: top edge (0x64, measured on the reference controller) is +y
+	MakeReport(b, 0x40, 0x7ff, 0x7ff, 0, 0x32, 0x64, acc, gyro, 0);
 	CHECK(ParseInput(Q1WMR_KIND_REFERENCE, b, 45, &in) && Near(in.pad[0], 0) && Near(in.pad[1], 1));
 	// G2: byte 5 is the analog grip, byte 6 holds A (0x02) and B (0x01); no trackpad
 	MakeReport(b, 0x40 /* no pad on a G2 */, 0x7ff, 0x7ff, 0, 128, 0x03, acc, gyro, 0);
