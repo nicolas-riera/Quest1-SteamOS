@@ -503,7 +503,28 @@ static void TestLedPhaseBackInView()
 		worst = std::max(worst, abs(lp.Centre()));
 	}
 	printf("test_wmr_optical: LED phase: back into view at each step of the search, moved by %d us at most\n", worst);
-	assert(worst == 0);
+	assert(worst <= 150); // the dither's own steps (half of it at most), not a tried phase's 1000 us
+}
+
+//! The phase at the edge of the flash's window: the dither's one side dark, the controller found on every other frame set
+//! (2026-12-18, the left controller on the headset). The loop must move into the window.
+static void TestLedPhaseEdge()
+{
+	LedPhase lp;
+	const double truth = 500; // the window: +-450 us around it
+	int adjSent[2] = {0, 0}, dither = 300, found = 0, frames = 0;
+	for (int f = 0; f < 30 * 20; f++) {
+		dither = -dither;
+		const int adj = adjSent[0];
+		const bool lit = fabs(adj + dither - truth) < 450;
+		lp.Frame(1000000000ll + f * 33333333ll, true, adj, dither, lit, lit ? 1000 : 0);
+		adjSent[0] = adjSent[1], adjSent[1] = lp.Adj();
+		if (f >= 30 * 10)
+			frames++, found += lit;
+	}
+	printf("test_wmr_optical: LED phase at the window's edge: found in %d of %d frame sets after 10 s (centre %d us)\n",
+	       found, frames, lp.Centre());
+	assert(found >= frames * 95 / 100 && fabs(lp.Centre() - truth) < 300);
 }
 
 int main()
@@ -518,6 +539,7 @@ int main()
 	TestFastWithPrediction();
 	TestLedPhase();
 	TestLedPhaseBackInView();
+	TestLedPhaseEdge();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

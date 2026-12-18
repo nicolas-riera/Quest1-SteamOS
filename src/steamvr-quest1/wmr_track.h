@@ -272,20 +272,26 @@ public:
 			else
 				confirming = true, candidate = adjUs;
 		}
+		// a pair: this frame set and the one before at the same phase, the dither on either side. A side not found while
+		// the controller is in view (found a frame set ago) counts as dark: the strongest sign (2026-12-18, the left
+		// controller found on every other frame set only, its phase at the edge of the flash's window, the loop never
+		// moved because it took only pairs found on both sides)
+		const bool inView = found || (lastFound && captureNs - lastFound < 100000000);
+		if (inView && (found || prevFound) && known && prevKnown && prevAdj == adjUs && dither != prevDither &&
+		    brightness + prevB > 0) {
+			// later minus earlier, relative
+			const double e = (brightness - prevB) / (brightness + prevB) * (dither > prevDither ? 1 : -1);
+			acc += e, n++;
+			if (n >= pairs) {
+				const double m = acc / n;
+				if (fabs(m) > 0.03)
+					centre += (int)lrint(std::max(-0.5, std::min(0.5, m)) * ditherUs);
+				centre = std::max(-maxAdjUs, std::min(maxAdjUs, centre));
+				acc = 0, n = 0;
+			}
+		}
 		if (found) {
 			lastFound = captureNs;
-			if (known && prevFound && prevKnown && prevAdj == adjUs && dither != prevDither && brightness + prevB > 0) {
-				// later minus earlier, relative
-				const double e = (brightness - prevB) / (brightness + prevB) * (dither > prevDither ? 1 : -1);
-				acc += e, n++;
-				if (n >= pairs) {
-					const double m = acc / n;
-					if (fabs(m) > 0.03)
-						centre += (int)lrint(std::max(-0.5, std::min(0.5, m)) * ditherUs);
-					centre = std::max(-maxAdjUs, std::min(maxAdjUs, centre));
-					acc = 0, n = 0;
-				}
-			}
 		} else if (lastFound && captureNs - lastFound > 1000000000 && !searching) {
 			step = 0;
 			searching = true;

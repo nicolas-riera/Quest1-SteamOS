@@ -241,6 +241,13 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   drift followed from a minute of 1 s minima, and starts again when the link becomes slower for good. On that capture:
   2.2 ms RMS (up to 8.7-10.3 ms) before, 0.15-0.17 ms (up to 0.3-0.6 ms) now; `TestClockJitter` (two minutes, the
   measured jitter, 40 us/s of drift, the link 5 ms slower after 80 s): 0.08 ms at worst, 6.75 ms with the old one.
+- With that clock (worn, 23:08, a minute held still then moving; user: "better, but it still drops"): the right
+  controller found in 2503 of 2692 frame sets live (whole stretches of 100 of 100), against 290-470 of 900 per 30 s
+  before. The left one in 1154: on every other frame set only while held still, its blobs alternating 16 and 30 per
+  frame set. Its phase sat at the edge of the flash's window, and one side of the dither (+-300 us on alternate
+  frame sets) fell out of it. The phase loop took only pairs found on both sides, so the strongest sign, a dark side,
+  never moved it. A side not found while the controller is in view (found within 0.1 s) now counts as dark
+  (`TestLedPhaseEdge`: found in 150 of 300 frame sets before, 300 now).
 - At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
   12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
   period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.
