@@ -21,7 +21,7 @@ written from Monado's code and are untested.
     (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
     POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
     connects and when the Windows button is held 1.2 s.
-  - Position: the Touch controllers' arm model until optical tracking.
+  - Position: the cameras (optical tracking, below); without a recent fix the Touch controllers' arm model.
   - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
   - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
     automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
@@ -138,13 +138,45 @@ bisection; Newton strayed past ~70 degrees off axis), put in the world with the 
   the headset (a worker's job, while a controller is lost); tracking is a few hundred projections. A regular ring would
   be ambiguous (the same picture turned about its axis); the real constellations are irregular.
 
+The chain (2026-12-18, first worn test the same evening):
+- q1wmrd (`q1wmr_ledsync.h`) publishes each controller's LEDs in the shared memory (version 3: body frame, OpenXR
+  axes). While driver_quest1 sets the controller's `led_pulse`, it follows the CONTROLLER frame sets' capture times
+  in camtap's ring and, for each, sends the controller a LED control packet (report 0x03, Monado thaytan's format) for
+  the next exposure at least 10 ms ahead, in the controller's clock: the smallest delay between a report's sample time
+  and its arrival over the last second is taken for the Bluetooth link's. Plus Monado's keepalive (report 0x05) every
+  125 ms.
+- The phase (`kLedPhaseNs`), measured with `tools/headset-dev/wmr_ledsweep.cpp` (it sends the packets itself and counts
+  the bright pixels per 0.5 ms step over 33 ms; reference controller, pulse 399): the LEDs showed when the time sent
+  was the exposure's minus 14.7 to 12.7 ms (~1,800 bright pixels against 300-500 elsewhere: the room's lamps), and a
+  fainter second flash 11 ms later (Windows' cameras take two CONTROLLER frames 11 ms apart). Monado's value, a third
+  of a 90 Hz frame early (-3.7 ms), showed nothing. -13.6 ms is used. At a fixed phase the LEDs' brightness still
+  wandered slowly (200 to 2,600 bright pixels over minutes): the clock estimate drifts.
+- driver_quest1 (`wmr.cpp`, thread "quest1 wmropt"): while a WMR controller is connected it asks camtap for the
+  CONTROLLER frames, finds the blobs (threshold 64, 8 dark pixels at a time), puts their rays in the world with the
+  head pose at the capture (`LocateRawAt`, as the passthrough), takes each controller's IMU orientation nearest the
+  capture, and runs `wmr_track.h`: tracked hands first, one search per frame set for a lost one, alternating hands. The
+  controller's pose then uses the optical position (carried forward by its velocity, 100 ms at most) and heading
+  (taken at once when found, then followed at 10 % per update). Every 30 s a log line: frame sets, blobs, fixes,
+  acquisitions, time, and for the tracked frame sets that lost a controller the LEDs explained and expected.
+- Tracking accepts less than an acquisition (4 LEDs, 35 % of those expected, 2 px RMS), the pose staying within the
+  IMU's tilt and the last heading (150 px per radian): the hand hides LEDs. The best few shifts are each refined.
+- Lost (no fix for 0.5 s): the controller stays where it was seen last and follows only what the arm model changes
+  since (the wrist, the head); found again, the difference fades in 0.1 s. It used to jump to the arm model, which
+  looked like the controller vanishing (user, 2026-12-18).
+- The LEDs' pulse (1..399) is full while a controller is not found (user, 2026-12-18: as Windows, full brightness when
+  the headset does not see them), then lowered while its blobs saturate (mean peak over 235) and raised while they are
+  dim (under 150).
+- Synthetic sequence (`test_wmr_optical.cpp`): two controllers, the left one's LEDs mirrored, moving for 2 s, each
+  IMU with its own heading: found in 60 and 59 frame sets of 60, worst 2 mm and 1.8 degrees of heading.
+- First worn test (2026-12-18, user): the position is right while found, but it is lost very easily, and it was
+  sometimes taken for one of the Touch controllers (their LEDs flash in the same CONTROLLER frames). Not usable yet.
+- Measured on the headset: 6-9 LED blobs per camera in all four; 37 blobs a frame set, 13.7 ms per frame set (the
+  searches).
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- Optical tracking: the LEDs flash when the host tells them (a "timesync" packet with the next exposure time and the
-  pulse length, thaytan's Monado branch `dev-constellation-controller-tracking`); sync them to Meta's short-exposure
-  CONTROLLER frames that camtap sees, find them in the images, fit the pose with the IMU's orientation as a guide.
-  Windows also re-phases the LEDs from the images (`OpticalSyncProcessor`, "RoughSync" then "EstimatedSync").
-- LED brightness from what the cameras see, full when the controller is not seen (user, 2026-12-18; Windows does it:
-  `ControllerLedBrightness`, `LedBrightnessClipDistance` in `MotionControllerSystem.dll`).
+- Optical tracking to the quality of a WMR headset: the LEDs' phase from the images (Windows' `OpticalSyncProcessor`,
+  "RoughSync" then "EstimatedSync"), the position between frame sets from the IMU's acceleration (now: the optical
+  velocity), the Touch controllers' LEDs kept out, the searches' CPU time.

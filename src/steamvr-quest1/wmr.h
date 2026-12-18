@@ -5,6 +5,9 @@
 
 #include <openvr_driver.h>
 
+#include <cstdint>
+#include <functional>
+
 class Quest1Wmr
 {
 public:
@@ -17,3 +20,7 @@ public:
 
 //! True while a WMR controller is connected (any hand): the Touch controllers' switch to the tracked hands waits.
 bool Quest1WmrConnected();
+
+//! From the HMD's Activate (nullptr from its Deactivate): the head pose in the raw tracking space at a CLOCK_MONOTONIC
+//! time, for placing the cameras' rays at a frame's capture (optical tracking).
+void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, vr::HmdMatrix34_t &raw)> headAt);

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "wmr_optical.h"
+#include "wmr_track.h"
 
 using namespace q1opt;
 
@@ -160,6 +161,16 @@ static void TestBlobs()
 			found |= fabs(x.x - s.x) < 0.15 && fabs(x.y - s.y) < 0.15;
 		assert(found);
 	}
+	// the 8-pixel skip (threshold 64 and up) finds the same spots
+	std::vector<Blob> b64;
+	FindBlobs(&img[0][0], 640, 480, 640, 64, 400, b64);
+	assert(b64.size() == 3);
+	for (const S &s : spots) {
+		bool found = false;
+		for (const Blob &x : b64)
+			found |= fabs(x.x - s.x) < 0.2 && fabs(x.y - s.y) < 0.2;
+		assert(found);
+	}
 }
 
 static void TestAcquireAndTrack()
@@ -207,8 +218,11 @@ static void TestAcquireAndTrack()
 			printf("  track %d failed: seen %d, %d of %d expected, %.2f px\n", k, seen, t.inliers, t.expected, t.rmsPx);
 		if (t.ok) {
 			tracked++;
-			if ((t.pose.p - next.p).Norm() > 0.01 || AngleBetween(t.pose.R, next.R) > 3 * M_PI / 180)
+			if ((t.pose.p - next.p).Norm() > 0.01 || AngleBetween(t.pose.R, next.R) > 3 * M_PI / 180) {
+				printf("  track %d: off by %.1f mm %.2f deg (%d of %d, %.2f px)\n", k, (t.pose.p - next.p).Norm() * 1e3,
+				       AngleBetween(t.pose.R, next.R) * 180 / M_PI, t.inliers, t.expected, t.rmsPx);
 				wrong++;
+			}
 		}
 	}
 	printf("test_wmr_optical: acquired %d of %d frames with the controller in view (worst %.1f mm, %.2f deg, slowest %.1f ms), "
@@ -217,12 +231,79 @@ static void TestAcquireAndTrack()
 	assert(wrong == 0 && tried >= 20 && acquired >= tried * 9 / 10 && tracked >= acquired * 9 / 10);
 }
 
+//! two controllers (the left one's LEDs mirrored) moving for 2 s in front of the head, through the Tracker
+static void TestTrackerSequence()
+{
+	std::vector<Led> right = RingModel(), left = right;
+	for (Led &l : left)
+		l.pos.x = -l.pos.x, l.normal.x = -l.normal.x;
+	const std::vector<Camera> cams = Cameras();
+	Tracker tr;
+	HandInput in[2];
+	in[0].connected = in[1].connected = true;
+	in[0].leds = left, in[1].leds = right;
+	const double imuHeading[2] = {1.1, -2.3}; // each IMU's heading, unrelated to the world's
+	srand(11);
+	int found[2] = {0, 0}, frames = 0, wrong = 0;
+	double worst = 0, worstYaw = 0;
+	for (int f = 0; f < 60; f++) {
+		const double t = f / 30.0;
+		Pose P[2];
+		for (int h = 0; h < 2; h++) {
+			const double s = h ? 1 : -1;
+			P[h].p = V3(s * (0.18 + 0.06 * sin(2.1 * t)), -0.25 + 0.08 * sin(1.7 * t + h), -0.42 + 0.06 * cos(1.3 * t));
+			P[h].R = RotY(s * 0.3 + 0.5 * sin(0.9 * t)) * Exp(V3(0.5 + 0.2 * sin(1.1 * t), 0, s * 0.2));
+		}
+		// both controllers in one frame set
+		std::vector<View> views;
+		for (const Camera &c : cams) {
+			View v;
+			v.centre = c.t, v.worldFromCam = c.R, v.cam = &c, v.f = c.f;
+			for (int h = 0; h < 2; h++)
+				for (const Led &l : (h ? right : left)) {
+					V3 x, dir;
+					double px, py;
+					if (!Facing(P[h], l, c.t, 0.25, x, dir) || Rand(0, 1) < 0.1 || !c.Project(c.R.T() * (x - c.t), px, py))
+						continue;
+					Blob b;
+					b.x = px + 0.35 * Gauss(), b.y = py + 0.35 * Gauss(), b.area = 4, b.peak = 200;
+					v.blobs.push_back(b);
+				}
+			for (const Blob &b : v.blobs)
+				v.rays.push_back(c.R * c.Unproject(b.x, b.y));
+			views.push_back(v);
+		}
+		for (int h = 0; h < 2; h++)
+			in[h].imu = RotY(-imuHeading[h]) * Exp(V3(Gauss(), 0, Gauss()) * 0.004) * P[h].R;
+		tr.Step(views, in, (int64_t)(t * 1e9) + 1000000000);
+		frames++;
+		for (int h = 0; h < 2; h++) {
+			const HandFix &fx = tr.Fix(h);
+			if (!fx.valid || fx.captureNs != (int64_t)(t * 1e9) + 1000000000)
+				continue;
+			found[h]++;
+			const double d = (fx.pose.p - P[h].p).Norm(), dy = fabs(remainder(fx.heading - imuHeading[h], 2 * M_PI));
+			if (d > 0.03)
+				wrong++;
+			worst = std::max(worst, d), worstYaw = std::max(worstYaw, dy);
+		}
+	}
+	printf("test_wmr_optical: sequence: left found in %d, right in %d of %d frame sets, worst %.1f mm, heading %.2f deg\n",
+	       found[0], found[1], frames, worst * 1e3, worstYaw * 180 / M_PI);
+	assert(wrong == 0 && found[0] >= frames * 8 / 10 && found[1] >= frames * 8 / 10 && worstYaw < 3 * M_PI / 180);
+	// the pulse: full while not found, down while the blobs saturate, up while they are dim
+	assert(NextPulse(100, false, 0) == 399);
+	assert(NextPulse(200, true, 250) < 200 && NextPulse(200, true, 100) > 200 && NextPulse(200, true, 200) == 200);
+	assert(NextPulse(20, true, 255) == 20 && NextPulse(399, true, 50) == 399);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
 	TestUnproject();
 	TestBlobs();
 	TestAcquireAndTrack();
+	TestTrackerSequence();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

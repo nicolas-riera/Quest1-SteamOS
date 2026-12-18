@@ -16,6 +16,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <algorithm>
 #include <vector>
@@ -116,6 +117,14 @@ inline double Heading(const M3 &r)
 	return atan2(-f.x, -f.z);
 }
 
+//! the rotation about the world's up that takes b to a (a = Ry(yaw) b when they differ by a heading only): well defined
+//! also when the controller points up, where the heading of its forward is not
+inline double YawBetween(const M3 &a, const M3 &b)
+{
+	M3 d = a * b.T();
+	return atan2(d.m[0][2] - d.m[2][0], d.m[0][0] + d.m[2][2]);
+}
+
 // --- Cameras ------------------------------------------------------------------------------------------------------
 
 //! A tracking camera: Fisheye62 (as camera.cpp's CamModel) and its place in the head (DeviceFromCamera, OpenCV axes:
@@ -209,6 +218,16 @@ inline void FindBlobs(const uint8_t *img, int w, int h, int stride, int thr, int
 		const uint8_t *row = img + (size_t)y * stride;
 		size_t curBegin = runs.size();
 		for (int x = 0; x < w;) {
+			// 8 dark pixels at a time (thr >= 64: a pixel under 64 has its two top bits clear); the CONTROLLER frames are
+			// black but for the LEDs
+			if (thr >= 64 && !(x & 7) && x + 8 <= w) {
+				uint64_t v;
+				memcpy(&v, row + x, 8);
+				if (!(v & 0xC0C0C0C0C0C0C0C0ull)) {
+					x += 8;
+					continue;
+				}
+			}
 			if (row[x] < thr) {
 				x++;
 				continue;
@@ -306,6 +325,14 @@ struct Params
 	double facingExpected = 0.45; //!< (a LED seen nearly edge-on may not show: it does not count as missing)
 	int candidates = 6;        //!< acquisition: the best candidates refined
 	double maxRmsPx = 1.0;
+	//! Tracking from a good prediction accepts less: the hand holding the controller hides LEDs, and the head pose at the
+	//! capture and the cameras' calibration are not perfect (2026-12-18, first real controllers: lost every few seconds
+	//! with the acquisition's limits)
+	int trackMinInliers = 4;
+	double trackMinSeenFrac = 0.35, trackMaxRmsPx = 2.0;
+	//! pixels per radian of tilt and heading away from the prediction, while tracking: the IMU's rotation over one frame
+	//! set is good to a fraction of a degree, a pose one LED off needs a few degrees
+	double trackTiltWeight = 150, trackYawWeight = 150;
 	double tiltWeight = 40;    //!< pixels per radian of tilt away from the IMU's (soft prior)
 	double yawWeight = 0;      //!< pixels per radian of heading away from the prior (0 at acquisition)
 };
@@ -453,7 +480,7 @@ inline double Refine(Pose &P, const std::vector<Led> &leds, const std::vector<Vi
 		}
 		// heading prior: a small rotation w.y about the world's up turns the heading by w.y
 		if (prm.yawWeight > 0) {
-			double dy = remainder(Heading(P.R) - Heading(prior), 2 * M_PI);
+			double dy = YawBetween(P.R, prior);
 			double J[6] = {0, prm.yawWeight, 0, 0, 0, 0};
 			add(J, prm.yawWeight * dy);
 		}
@@ -498,7 +525,7 @@ inline int Expected(const Pose &P, const std::vector<Led> &leds, const std::vect
 
 //! Match, refine, match again with the refined pose, refine: the pose and how well it explains the blobs.
 inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::vector<View> &views, const M3 &prior,
-                  const Params &prm, double radiusPx)
+                  const Params &prm, double radiusPx, bool tracking = false)
 {
 	Result r;
 	r.pose = start;
@@ -517,7 +544,10 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	r.rmsPx = Refine(r.pose, leds, views, r.matches, prior, prm);
 	r.inliers = (int)r.matches.size();
 	r.expected = Expected(r.pose, leds, views, prm.facingExpected);
-	r.ok = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.inliers >= prm.minSeenFrac * r.expected;
+	if (tracking)
+		r.ok = r.inliers >= prm.trackMinInliers && r.rmsPx <= prm.trackMaxRmsPx && r.inliers >= prm.trackMinSeenFrac * r.expected;
+	else
+		r.ok = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.inliers >= prm.minSeenFrac * r.expected;
 	return r;
 }
 
@@ -646,12 +676,16 @@ inline Result Acquire(const M3 &imu, const std::vector<Led> &leds, const std::ve
 
 //! From a predicted pose (the IMU's orientation, the position carried forward): the orientation is good, the position
 //! may be a LED's spacing off, where nearest-blob matching locks a LED too far. So first the shifts that put one predicted
-//! LED on a blob near it are scored by the LEDs they explain, the best one refined.
+//! LED on a blob near it are scored by the LEDs they explain, the best few refined.
 inline Result Track(const Pose &predicted, const M3 &prior, const std::vector<Led> &leds, const std::vector<View> &views,
                     const Params &prm)
 {
-	Pose best = predicted;
-	int bestCount = CountExplained(predicted, leds, views, prm.acquirePx, prm.facing);
+	struct Cand
+	{
+		int count;
+		Pose pose;
+	};
+	std::vector<Cand> top{{CountExplained(predicted, leds, views, prm.acquirePx, prm.facing), predicted}};
 	for (const View &vw : views) {
 		const double lim = prm.trackPx / vw.f;
 		for (const Led &l : leds) {
@@ -667,13 +701,38 @@ inline Result Track(const Pose &predicted, const M3 &prior, const std::vector<Le
 					continue;
 				Pose P = predicted;
 				P.p = P.p + (vw.rays[b] - dir) * dist; // the LED onto the blob's ray, same distance
+				// the same shift comes from every LED that moved with it
+				bool dup = false;
+				for (const Cand &t : top)
+					dup |= (t.pose.p - P.p).Norm() < 0.002;
+				if (dup)
+					continue;
 				int n = CountExplained(P, leds, views, prm.acquirePx, prm.facing);
-				if (n > bestCount)
-					bestCount = n, best = P;
+				if ((int)top.size() < prm.candidates || n > top.back().count) {
+					if ((int)top.size() == prm.candidates)
+						top.pop_back();
+					top.push_back(Cand{n, P});
+					std::sort(top.begin(), top.end(), [](const Cand &x, const Cand &y) { return x.count > y.count; });
+				}
 			}
 		}
 	}
-	return Fit(best, leds, views, prior, prm, prm.acquirePx);
+	// the heading is known too while tracking (the last fix's on the IMU): a pose one LED along the ring, turned a few
+	// degrees, fitted the blobs nearly as well (synthetic: 18 mm and 5 degrees off at 1.3 px); and a shift onto a
+	// neighbouring LED's blob, the depth making up for it, explained 18 of 23 LEDs 2 cm off: the best few shifts are each
+	// refined, the one explaining more LEDs (then the smaller RMS) kept
+	Params p2 = prm;
+	p2.yawWeight = prm.trackYawWeight;
+	p2.tiltWeight = prm.trackTiltWeight;
+	Result best;
+	for (const Cand &c : top) {
+		Result r = Fit(c.pose, leds, views, prior, p2, prm.acquirePx, true);
+		if (r.ok && (!best.ok || r.inliers > best.inliers || (r.inliers == best.inliers && r.rmsPx < best.rmsPx)))
+			best = r;
+		else if (!best.ok && r.inliers > best.inliers)
+			best = r; // a failed try, for the diagnostics
+	}
+	return best;
 }
 
 } // namespace q1opt

@@ -2096,3 +2096,24 @@ void Quest1CameraDetach()
 	if (g_camera)
 		g_camera->Detach();
 }
+
+std::vector<Quest1CamCalib> Quest1CameraCalibration()
+{
+	std::vector<CamModel> cams(4);
+	for (int i = 0; i < 4; i++)
+		cams[i].id = i;
+	LoadCalibration(cams);
+	std::vector<Quest1CamCalib> out;
+	for (const CamModel &c : cams) {
+		if (!c.calibrated)
+			continue;
+		Quest1CamCalib q;
+		q.id = c.id, q.w = c.w, q.h = c.h, q.f = c.f, q.cx = c.cx, q.cy = c.cy;
+		memcpy(q.k, c.k, sizeof(q.k));
+		memcpy(q.p, c.p, sizeof(q.p));
+		memcpy(q.R, c.R, sizeof(q.R));
+		memcpy(q.t, c.t, sizeof(q.t));
+		out.push_back(q);
+	}
+	return out;
+}
