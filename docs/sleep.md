@@ -213,3 +213,21 @@ Left (the user chose not to run them for now):
    sleep started at 5 % or less. It goes through the same kernel power-off as "Shut down" from Steam, which crashed
    the headset on 2026-11-21 (docs/frame-mode.md, Power): the headset may come back in Android instead.
 3. Open: a sleep animation, waking by a controller's button, the SoC's lowest modes (#102). Items 1 and 2: #103.
+
+### The first night (2026-12-18, issue #103)
+
+The user put the headset to sleep with the power button and woke it by putting it on 5 h 17 min later. It was on
+battery, with no ssh session. The sleep log line:
+
+`slept 18996 s, CPUs awake 73 s (0.4 %), resumes button 0 prox 1 rtc 0 other 4 {'Edge batt-temp-delta': 2,
+'Edge msoc-delta': 2}, battery 80 -> 78 %, charge -245.1 mAh = -46.5 mA mean, stack stopped, wifi off, deep=True`
+
+- The CPUs slept: 0.4 % awake, and the 4 other resumes were the fuel gauge's own events (a battery temperature step,
+  a state of charge step), each suspended again at once. The Wi-Fi was off, Meta's stack stopped.
+- The two battery readings disagree. The percentage lost 2 points (~70 mAh of the 3537 mAh `charge_full`, ~13 mA
+  mean, ~9 % a day), the charge counter 245 mAh (46.5 mA, ~32 % a day). They did not agree before either: just after
+  the wake, the counter read 72.3 % of `charge_full` and the percentage 78 %. Which one is right is not known yet; a
+  run from a full charge, read at the same percentage at both ends, would settle it.
+- Either way it is above the ~10 mA target. With the CPUs asleep, what is left is the SoC never going below XO on
+  (`rpm_stats` counts 0 since the first sleeps, #102) and the chips that stay powered (Wi-Fi, Bluetooth, modem).
+- The low-battery power-off and the sleep started at 5 % are still to be checked (#103).
