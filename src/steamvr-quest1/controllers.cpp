@@ -31,6 +31,7 @@
 #include "hands.h"
 #include "handviz_shm.h"
 #include "quest1_hmd_pose.h"
+#include "wmr.h"
 
 #include <pthread.h>
 #include <fcntl.h>

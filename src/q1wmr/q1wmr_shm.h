@@ -2,13 +2,14 @@
 //
 // q1wmrd reads each controller over Bluetooth (hidraw), applies its factory IMU calibration and fuses its IMU into an
 // orientation; it writes one slot per hand here. driver_quest1 places the controllers (arm model, then optical
-// tracking) and gives them to SteamVR. Plain C: both sides include it.
+// tracking) and gives them to SteamVR, and writes the haptic requests back (the file is 0666: vrserver runs as
+// steamos, q1wmrd as root). Plain C: both sides include it.
 #pragma once
 #include <stdint.h>
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 1
+#define Q1WMR_SHM_VERSION 2
 
 //! the controller models (USB product ids, vendor 0x045e)
 enum q1wmr_kind
@@ -47,8 +48,15 @@ struct q1wmr_controller
 	float squeeze;    //!< 0..1 (G2: analog; others: the click)
 	float stick[2];   //!< -1..1, y up
 	float pad[2];     //!< -1..1, y up; 0 when not touched
-	uint32_t battery; //!< the report byte Monado calls the battery, raw: not a charge (it moves within seconds)
+	//! the battery strength, 0..255 (report 0x01's HID usage Battery Strength, page 6 usage 0x20). It sags while the
+	//! controller works: 189 at rest, 156 after 20 s of use (2026-12-18); the driver smooths it.
+	uint32_t battery;
 	uint32_t samples; //!< IMU samples since connection
+	//! written by driver_quest1: a vibration of haptic_amplitude (0..1) for haptic_seconds, each time haptic_seq changes
+	uint32_t haptic_seq;
+	float haptic_amplitude;
+	float haptic_seconds;
+	uint32_t _pad2;
 };
 
 struct q1wmr_shm

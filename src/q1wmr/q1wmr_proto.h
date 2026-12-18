@@ -10,6 +10,9 @@
 //   then cmd 0x02 with addr = bytes still to read until none is left. Known blocks: 0 (firmware info), 2 (the
 //   configuration, XOR-ed with wmr_config_key), 3 (the serial number at 0x84). Asking for a block that does not exist
 //   makes the controller restart (it drops its connection, 2026-12-18): never probe others.
+// - Haptics (HID descriptor, checked 2026-12-18): report 0x04 is a HID haptic controller. Its feature report lists
+//   one waveform, ordinal 3 = 0x1004 (Buzz Continuous), duration 0 (continuous). Output {0x04, ordinal, intensity
+//   0..100}: ordinal 3 starts the buzz, ordinal 2 (the HID haptics' Stop) ends it.
 // - Input report 0x01, 44 bytes after the id, ~70 a second over Bluetooth: buttons, stick, trigger, trackpad (G2:
 //   squeeze and A/B), battery, one accelerometer and one gyroscope sample, a 100 ns timestamp.
 #pragma once
@@ -86,13 +89,24 @@ inline void Deobfuscate(uint8_t *json, size_t n)
 		json[i] ^= kConfigKey[i % sizeof(kConfigKey)];
 }
 
+// --- haptics ------------------------------------------------------------------------------------------------------
+
+//! The output report that starts (amplitude > 0) or stops the vibration.
+inline void HapticReport(uint8_t out[3], float amplitude)
+{
+	const int i = (int)lroundf((amplitude < 0 ? 0 : amplitude > 1 ? 1 : amplitude) * 100);
+	out[0] = 0x04;
+	out[1] = i > 0 ? 3 : 2; // ordinal 3: Buzz Continuous; 2: Stop
+	out[2] = (uint8_t)(i > 0 ? i : 0);
+}
+
 // --- input report -----------------------------------------------------------------------------------------------
 
 struct Input
 {
 	uint32_t buttons = 0; //!< enum q1wmr_button
 	float trigger = 0, squeeze = 0, stick[2] = {0, 0}, pad[2] = {0, 0};
-	uint8_t battery = 0; //!< Monado calls it the battery; it fell from 189 to 156 in 20 s of use (2026-12-18): unknown
+	uint8_t battery = 0; //!< Battery Strength 0..255 (HID page 6, usage 0x20 in the descriptor); sags under load
 	int32_t acc[3] = {0, 0, 0}, gyro[3] = {0, 0, 0}; //!< raw
 	int16_t temperature = 0;
 	uint32_t ticks = 0; //!< 100 ns

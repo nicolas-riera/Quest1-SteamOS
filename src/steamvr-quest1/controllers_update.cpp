@@ -80,7 +80,11 @@ void State::UpdateMode(double now)
 	bool unlisted = true;
 	for (const Hand &c : hands)
 		unlisted = unlisted && c.unlistedSince > 0 && now - c.unlistedSince > kUnlistedS;
-	if (unlisted && noControllerArmed && !wantHands && now - wantChangedAt > 1.0) {
+	// A Windows Mixed Reality controller in use (wmr.cpp) is a controller in hand: no switch to the hands while one is
+	// connected, and back to the controllers when one connects (user, 2026-12-18: with the Touch controllers off, the
+	// hands mode came on and a tracked hand was drawn on the WMR controller).
+	const bool wmr = Quest1WmrConnected();
+	if (unlisted && noControllerArmed && !wantHands && !wmr && now - wantChangedAt > 1.0) {
 		noControllerArmed = false;
 		toHands("no controller connected");
 		handsArmed = true;
@@ -132,8 +136,10 @@ void State::UpdateMode(double now)
 			     hands[0].touchedWhat, hands[1].ctrlAwake ? "awake" : "asleep", hands[1].angSpeed,
 			     hands[1].touched ? ", touched: " : "", hands[1].touchedWhat);
 		}
-		if (quiet && now - wantChangedAt > 1.0)
+		if (quiet && !wmr && now - wantChangedAt > 1.0)
 			toHands("controllers put down");
+	} else if (wmr) {
+		toControllers(-1, "a WMR controller is connected");
 	} else {
 		for (int h = 0; h < 2; h++) {
 			Hand &c = hands[h];

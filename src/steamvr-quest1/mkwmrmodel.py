@@ -7,13 +7,22 @@
 # texture only (SteamVR's own WMR models look matt; the glTF's metal/roughness maps are left out), and the JSON with
 # SteamVR's animations ("motion"), the same ones as SteamVR's WMR models: trigger and grip rotate, the buttons move in,
 # the stick tilts (joystick), the trackpad tilts where it is pressed (trackpad).
+# The colour: the glTF's base colour is near black for the plastic (mean 0 of 255 on the reference model, 33 on the
+# G2's); its grey comes from physically based lighting, which SteamVR's render models do not have (the user saw them
+# black, 2026-12-18). SteamVR's own WMR models use a baked texture whose plastic is 32-63 of 255 (95 % of it). So the
+# texture written here is max(base colour, GREY x ambient occlusion), and the emissive map (the LEDs, small white dots)
+# is drawn over it.
 # The profile's min/max nodes give each moving part's pivot, axis and range. All in the model's frame (/pose/raw), which
 # is WebXR's grip space; the aim pose is the glTF's POINTING_POSE node (components openxr_aim and tip).
 # Pure Python (Holo has no PIL nor numpy).
 import json, math, os, shutil, struct, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mkrendermodel import png_read, png_write  # noqa: E402 (pure-Python PNG, next to this file)
+
 MODELS = {"reference": "microsoft-mixed-reality", "odyssey": "samsung-odyssey", "g2": "hp-mixed-reality"}
 TRACKPAD_TILT = 7.0  # degrees at the pad's edge when pressed there (SteamVR's WMR trackpads)
+GREY = 52  # the plastic's baked grey (SteamVR's WMR models: 32-63 of 255), times the ambient occlusion
 
 
 # --- glTF ---------------------------------------------------------------------------------------------------------
@@ -232,6 +241,45 @@ def components(mdl, profile, kind, hand):
 
 # --- writing -------------------------------------------------------------------------------------------------------
 
+def texture(js, binary, ref, tmpdir):
+    """a material's texture (glTF texture reference) decoded: (w, h, bpp, rows), or None"""
+    if not ref:
+        return None
+    img = js["images"][js["textures"][ref["index"]]["source"]]
+    assert img.get("mimeType") == "image/png", "PNG textures"
+    bv = js["bufferViews"][img["bufferView"]]
+    tmp = os.path.join(tmpdir, ".texture.tmp.png")
+    with open(tmp, "wb") as f:
+        f.write(binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]])
+    try:
+        return png_read(tmp)
+    finally:
+        os.remove(tmp)
+
+
+def bake(base, occl, emis):
+    """RGB rows: max(base, GREY * occlusion) per channel, then max with the emissive colour (the LEDs)"""
+    w, h, bpp, rows = base
+    same = lambda t: t and t[0] == w and t[1] == h
+    occl = occl if same(occl) else None
+    emis = emis if same(emis) else None
+    out = []
+    for y in range(h):
+        r = rows[y]
+        o = occl[3][y] if occl else None
+        e = emis[3][y] if emis else None
+        line = bytearray(w * 3)
+        for x in range(w):
+            g = GREY * o[x * occl[2]] // 255 if o else GREY  # occlusion: the red channel
+            for k in range(3):
+                v = max(r[x * bpp + k], g)
+                if e:
+                    v = max(v, e[x * emis[2] + k])
+                line[x * 3 + k] = v
+        out.append(line)
+    return out
+
+
 def write_obj(path, mtl_name, prims):
     """prims: [(positions, normals, uvs, indices)] already in the model's frame"""
     lines = ["# made by mkwmrmodel.py from the immersive-web WebXR input profiles (MIT)", "mtllib " + mtl_name, "usemtl mat"]
@@ -259,14 +307,12 @@ def convert(src, kind, hand, outroot):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     js, binary = mdl.js, mdl.bin
-    # the base colour texture, as is (PNG)
+    # the texture: the base colour lifted to SteamVR's grey where it is darker, the LEDs (emissive) over it
     mat = js["materials"][0]
-    tex = js["textures"][mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
-    img = js["images"][tex["source"]]
-    assert img.get("mimeType") == "image/png", "a PNG base colour texture"
-    bv = js["bufferViews"][img["bufferView"]]
-    with open(os.path.join(out, "texture.png"), "wb") as f:
-        f.write(binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]])
+    base = texture(js, binary, mat["pbrMetallicRoughness"].get("baseColorTexture"), out)
+    occl = texture(js, binary, mat.get("occlusionTexture"), out)
+    emis = texture(js, binary, mat.get("emissiveTexture"), out)
+    png_write(os.path.join(out, "texture.png"), base[0], base[1], 3, bake(base, occl, emis))
     with open(os.path.join(out, "material.mtl"), "w", newline="\n") as f:
         f.write("newmtl mat\nKa 0 0 0\nKd 1 1 1\nKs 0 0 0\nNs 1\nillum 1\nmap_Kd texture.png\n")
     comps = components(mdl, profile, kind, hand)

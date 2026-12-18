@@ -41,8 +41,13 @@ written from Monado's code and are untested.
   Bluetooth; cached in `/var/lib/q1wmr` under a hash of the serial number (local only).
 - Input report 0x01 (44 bytes): buttons, 12-bit stick, trigger, trackpad (G2: analog grip and A/B), one accelerometer
   and one gyroscope sample, a 100 ns timestamp. ~115 reports a second measured (Monado's comments say ~70).
-  - The byte Monado calls the battery fell from 189 to 156 in 20 s of use: not the charge. Not published as one.
+  - Byte 7 is the HID usage Battery Strength (page 6, usage 0x20, 0..255, in the report descriptor). It sags while the
+    controller works (189 at rest, 156 after 20 s of use): the driver smooths it over ~1 minute for SteamVR's battery.
   - The stick rests off centre (0.04, 0.14): a round dead zone of 0.2.
+- Haptics: report 0x04 is a standard HID haptic controller (descriptor read 2026-12-18). Its feature report lists one
+  waveform, ordinal 3 = 0x1004 Buzz Continuous; output {0x04, 3, intensity 0..100} starts it, {0x04, 2, 0} (Stop) ends
+  it. A 0.3 s buzz at 60 % was felt by the user. driver_quest1 passes SteamVR's vibration events to q1wmrd through the
+  shared memory (amplitude, duration, a counter; 20 ms at least so short pulses are felt), q1wmrd times the stop.
 - No 3D model in the controller: neither its protocol nor Microsoft's `MotionControllerHid.dll` has a model command
   (strings read 2026-12-18; Windows gets the models elsewhere).
 
@@ -62,7 +67,13 @@ At rest the remaining rotation rate read 0.02 to 0.04 rad/s.
 The immersive-web WebXR input profiles (`@webxr-input-profiles/assets`, MIT licence) have all three controllers, left
 and right (`microsoft-mixed-reality`, `samsung-odyssey`, `hp-mixed-reality`), as glTF with the moving parts' min/max
 nodes (trigger, grip, menu, home, stick, trackpad, A/B). The user compared them with SteamVR's WMR models: close, to
-be shown matt (SteamVR's own are; only the base colour texture is used) and animated the same way.
+be shown matt (SteamVR's own are) and animated the same way.
+
+Colour: their base colour is near black for the plastic (mean 0 of 255 on the reference model, 33 on the G2's); the
+grey comes from physically based lighting, which SteamVR's render models do not do, so the first conversion showed
+black controllers (user, 2026-12-18). SteamVR's own WMR models use a baked texture whose plastic is 32-63 of 255 (95 %
+of it). `mkwmrmodel.py` bakes max(base colour, 52 x ambient occlusion) and draws the emissive map (the LEDs, small
+white dots) over it: 96 % of the reference texture is then in 32-63, as SteamVR's.
 
 `mkwmrmodel.py` converts them (tools/build-native.sh downloads the 9 files pinned in `wmr-models.txt`): one OBJ per
 part, the base colour texture, and SteamVR's "motion" for each moving part, from the profile's min/max nodes:
@@ -85,5 +96,6 @@ looks and moves is the user's check.
   Windows also re-phases the LEDs from the images (`OpticalSyncProcessor`, "RoughSync" then "EstimatedSync").
 - LED brightness from what the cameras see, full when the controller is not seen (user, 2026-12-18; Windows does it:
   `ControllerLedBrightness`, `LedBrightnessClipDistance` in `MotionControllerSystem.dll`).
-- Haptics: not in Monado; the command is to be found (`MotionControllerHid.dll` has a "haptics ordinal").
-- The battery level: not in report 0x01 as Monado reads it.
+- Next to the Touch controllers' hands mode: while a WMR controller is connected, the automatic switch to the tracked
+  hands does not happen, and a WMR controller that connects brings the controllers back (with the Touch controllers
+  off, the hands mode came on and a tracked hand was drawn on the WMR controller, user 2026-12-18).

@@ -70,12 +70,13 @@ static int64_t NowNs()
 
 static bool OpenShm()
 {
-	int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CREAT, 0644);
+	unlink(Q1WMR_SHM_PATH); // a new file: an older layout's size or mode does not carry over
+	int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CREAT, 0666);
 	if (fd < 0 || ftruncate(fd, sizeof(q1wmr_shm)) != 0) {
 		Log("q1wmrd: %s: %s", Q1WMR_SHM_PATH, strerror(errno));
 		return false;
 	}
-	fchmod(fd, 0644);
+	fchmod(fd, 0666); // driver_quest1 (vrserver, user steamos) writes the haptic requests
 	void *m = mmap(nullptr, sizeof(q1wmr_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	close(fd);
 	if (m == MAP_FAILED)
@@ -237,8 +238,30 @@ struct Controller
 		Input in;
 		uint32_t lastTicks = 0, samples = 0;
 		int64_t lastNs = 0;
+		q1wmr_controller *slot = &g_shm->hand[hand];
+		uint32_t hapticSeq = __atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE);
+		int64_t hapticEnd = 0; // when the running vibration stops (0: none)
 		while (!g_stop) {
-			int n = Read(500);
+			// a vibration asked by the driver: start it now, stop it when its time is up
+			const uint32_t hs = __atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE);
+			if (hs != hapticSeq) {
+				hapticSeq = hs;
+				const float amp = slot->haptic_amplitude, secs = slot->haptic_seconds;
+				uint8_t rep[3];
+				HapticReport(rep, secs > 0 ? amp : 0);
+				if (write(fd, rep, sizeof(rep)) == (ssize_t)sizeof(rep) && rep[1] == 3)
+					hapticEnd = NowNs() + (int64_t)(std::min(secs, 5.0f) * 1e9);
+				else
+					hapticEnd = 0;
+			}
+			if (hapticEnd && NowNs() >= hapticEnd) {
+				uint8_t rep[3];
+				HapticReport(rep, 0);
+				if (write(fd, rep, sizeof(rep)) < 0)
+					break;
+				hapticEnd = 0;
+			}
+			int n = Read(hapticEnd ? 5 : 500);
 			if (n < 0)
 				break;
 			if (n == 0 || !ParseInput(kind, buf, n, &in))

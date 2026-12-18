@@ -122,6 +122,19 @@ static void TestInput()
 	CHECK(!ParseInput(Q1WMR_KIND_REFERENCE, b, 44, &in));
 }
 
+static void TestHaptics()
+{
+	uint8_t r[3];
+	HapticReport(r, 0.6f);
+	CHECK(r[0] == 0x04 && r[1] == 3 && r[2] == 60); // Buzz Continuous at 60 % (felt on the reference controller)
+	HapticReport(r, 1.7f);
+	CHECK(r[1] == 3 && r[2] == 100);
+	HapticReport(r, 0);
+	CHECK(r[0] == 0x04 && r[1] == 2 && r[2] == 0); // Stop
+	HapticReport(r, 0.004f); // rounds to 0: a stop, not an ordinal 3 at intensity 0
+	CHECK(r[1] == 2);
+}
+
 static void TestCalibration()
 {
 	// the reference controller's accelerometer Rt rotation (2026-12-18): a sample that the sensor reads as
@@ -237,6 +250,7 @@ int main()
 	TestKinds();
 	TestFirmware();
 	TestInput();
+	TestHaptics();
 	TestCalibration();
 	TestFusion();
 	TestConfig();

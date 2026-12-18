@@ -542,8 +542,10 @@ public:
 	void RunFrame() override
 	{
 		VREvent_t e;
-		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e)))
+		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e))) {
 			controllers.OnEvent(e);
+			wmr.OnEvent(e);
+		}
 		controllers.PollRequests();
 		PollSettingsActions();
 	}

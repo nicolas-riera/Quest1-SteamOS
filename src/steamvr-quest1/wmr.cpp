@@ -14,6 +14,9 @@
 //   with its heading, forearm 30 cm along the aim).
 // Poses are in SteamVR's raw space (the HMD's, read with GetRawTrackedDevicePoses), so the driver-from-world
 // transforms are identity.
+// Haptics: SteamVR's vibration events go to q1wmrd through the shared memory (amplitude, duration, a counter).
+// Battery: the controller's Battery Strength (0..255) sags while it works (189 at rest, 156 after 20 s of use): it is
+// smoothed over ~1 minute and given to SteamVR every 10 s.
 
 #include "wmr.h"
 
@@ -163,7 +166,6 @@ public:
 		p->SetStringProperty(c, Prop_ControllerType_String, g2 ? "hpmotioncontroller" : "holographic_controller");
 		p->SetInt32Property(c, Prop_ControllerRoleHint_Int32,
 		                    hand ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand);
-		p->SetBoolProperty(c, Prop_DeviceProvidesBatteryStatus_Bool, false);
 		p->SetBoolProperty(c, Prop_DeviceCanPowerOff_Bool, false);
 		p->SetBoolProperty(c, Prop_WillDriftInYaw_Bool, true);
 		IVRDriverInput *in = VRDriverInput();
@@ -195,6 +197,9 @@ public:
 			in->CreateBooleanComponent(c, "/input/trackpad/click", &comp[C_PAD_CLICK]);
 		}
 		in->CreateHapticComponent(c, "/output/haptic", &haptic);
+		p->SetBoolProperty(c, Prop_DeviceProvidesBatteryStatus_Bool, true);
+		p->SetBoolProperty(c, Prop_DeviceIsCharging_Bool, false);
+		container = c;
 		for (float &v : last)
 			v = NAN;
 		activated = true;
@@ -249,10 +254,14 @@ public:
 	bool aligned = false;    //!< update thread: yaw set since the controller connected
 	double homeSince = -1;   //!< update thread: when the Windows button went down
 	bool homeAligned = false;
+	double battery = -1;     //!< update thread: smoothed Battery Strength, 0..1
+	double batteryAt = 0;    //!< update thread: when it was last given to SteamVR
+	double batteryLast = 0;  //!< update thread: the last sample's time
+	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
+	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 
 private:
 	VRInputComponentHandle_t comp[C_COUNT];
-	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 	float last[C_COUNT];
 	std::mutex poseLock;
 	DriverPose_t pose{};
@@ -266,8 +275,11 @@ double Now()
 }
 
 std::atomic<bool> g_running{false};
+std::atomic<int> g_connected{0}; //!< bit per hand
+q1wmr_shm *g_shm = nullptr;        //!< mapped by the update thread; written by OnEvent (haptics) too
+std::mutex g_shmLock;
 std::thread g_thread;
-WmrController *g_dev[2] = {nullptr, nullptr};
+std::atomic<WmrController *> g_dev[2] = {{nullptr}, {nullptr}}; //!< set once by the update thread, read by OnEvent
 
 //! A consistent copy of one slot (seqlock); false while the writer is in it.
 bool ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out)
@@ -308,6 +320,20 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		d->Set(C_PAD_Y, touch ? s.pad[1] : 0);
 		d->Set(C_PAD_TOUCH, touch ? 1 : 0);
 		d->Set(C_PAD_CLICK, (b & Q1WMR_BTN_PAD_CLICK) ? 1 : 0);
+	}
+
+	// battery: an exponential average over ~60 s, given to SteamVR every 10 s
+	if (s.battery > 0) {
+		const double v = s.battery / 255.0;
+		if (d->battery < 0)
+			d->battery = v;
+		else
+			d->battery += (v - d->battery) * std::min(1.0, (now - d->batteryLast) / 60.0);
+		d->batteryLast = now;
+		if (now - d->batteryAt > 10 && d->container != k_ulInvalidPropertyContainer) {
+			d->batteryAt = now;
+			VRProperties()->SetFloatProperty(d->container, Prop_DeviceBatteryPercentage_Float, (float)d->battery);
+		}
 	}
 
 	DriverPose_t p{};
@@ -368,7 +394,7 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 void Loop()
 {
 	pthread_setname_np(pthread_self(), "quest1 wmr");
-	const q1wmr_shm *shm = nullptr;
+	q1wmr_shm *shm = nullptr;
 	double nextOpen = 0;
 	bool any = false;
 	while (g_running) {
@@ -379,22 +405,24 @@ void Loop()
 			if (now < nextOpen)
 				continue;
 			nextOpen = now + 5;
-			int fd = open(Q1WMR_SHM_PATH, O_RDONLY | O_CLOEXEC);
+			int fd = open(Q1WMR_SHM_PATH, O_RDWR | O_CLOEXEC);
 			if (fd < 0)
 				continue;
 			struct stat st;
 			void *mm = fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(q1wmr_shm)
-			               ? mmap(nullptr, sizeof(q1wmr_shm), PROT_READ, MAP_SHARED, fd, 0)
+			               ? mmap(nullptr, sizeof(q1wmr_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
 			               : MAP_FAILED;
 			close(fd);
 			if (mm == MAP_FAILED)
 				continue;
-			shm = (const q1wmr_shm *)mm;
+			shm = (q1wmr_shm *)mm;
 			if (shm->magic != Q1WMR_SHM_MAGIC || shm->version != Q1WMR_SHM_VERSION) {
 				munmap((void *)shm, sizeof(q1wmr_shm));
 				shm = nullptr;
 				continue;
 			}
+			std::lock_guard<std::mutex> l(g_shmLock);
+			g_shm = shm;
 		}
 		any = false;
 		for (int h = 0; h < 2; h++) {
@@ -415,6 +443,10 @@ void Loop()
 			}
 			if (!d)
 				continue;
+			if (live)
+				g_connected |= 1 << h;
+			else
+				g_connected &= ~(1 << h);
 			if (live) {
 				any = true;
 				Update(d, s, now);
@@ -429,11 +461,38 @@ void Loop()
 			}
 		}
 	}
+	{
+		std::lock_guard<std::mutex> l(g_shmLock);
+		g_shm = nullptr;
+	}
 	if (shm)
 		munmap((void *)shm, sizeof(q1wmr_shm));
 }
 
 } // namespace
+
+bool Quest1WmrConnected() { return g_connected.load() != 0; }
+
+void Quest1Wmr::OnEvent(const VREvent_t &e)
+{
+	if (e.eventType != VREvent_Input_HapticVibration)
+		return;
+	const VREvent_HapticVibration_t &v = e.data.hapticVibration;
+	for (int h = 0; h < 2; h++) {
+		WmrController *d = g_dev[h];
+		if (!d || !d->activated || v.componentHandle != d->haptic)
+			continue;
+		std::lock_guard<std::mutex> l(g_shmLock);
+		if (!g_shm)
+			return;
+		q1wmr_controller *s = &g_shm->hand[h];
+		// SteamVR's short pulses (legacy TriggerHapticPulse: a few ms, or 0) would not be felt: 20 ms at least
+		s->haptic_amplitude = v.fAmplitude;
+		s->haptic_seconds = v.fAmplitude > 0 ? std::max(v.fDurationSeconds, 0.02f) : 0;
+		__atomic_fetch_add(&s->haptic_seq, 1, __ATOMIC_RELEASE);
+		return;
+	}
+}
 
 void Quest1Wmr::Init()
 {
