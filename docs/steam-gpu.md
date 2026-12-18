@@ -493,3 +493,41 @@ again 2026-11-29 (`quest1-frame restart` through the lock, Steam left running): 
 71.7 fps and a snapshot of the dashboard panel (`snapcrop.py`) showed the whole library with its bottom bar, as
 before the restart; no GPU page fault at the restart (that boot's only ones were steamwebhelper's at Steam's start,
 132 s after boot).
+
+## The GPU page fault at each SteamVR stop: Steam's GPU process, at an address it never had (2026-12-18, issue #74)
+
+Every SteamVR stop logs a few `GPU PAGE FAULT: addr = 5CF978A00 ... name=steamwebhelper` (read translation fault)
+about 3 s after SteamVR's processes exit. The guess until now was a read of a vrcompositor texture that Steam's
+browser process (which holds vrclient) had imported and freed in the teardown. A capture rules it out.
+
+**How it was caught.** `quest1-frame stop` through the lock, nobody wearing the headset. A script copied the kgsl
+tables (`/sys/kernel/debug/kgsl/proc/<pid>/mem` and `sparse_mem`) of both steamwebhelper processes that have a GPU
+context, every 70-100 ms, and followed the kernel log (`dmesg -W`) until the fault, with uptime stamps on both.
+
+- **Whose fault it is: Steam's GPU process.** The fault line's `CIDR` is the process id (0x97061 = the GPU
+  process's pid), and every CIDR in this boot's log comes with its own `TTBR0`, so the kernel names the process whose
+  page tables took the read. The 5 Steam GPU processes of the boot (one per Steam start) all faulted at this same
+  address, 3 to 29 times each.
+- **When**, from the moment SteamVR's processes had left the GPU (t = 0):
+  - +0.1 to +0.4 s: the browser process tore down its Vulkan device (275 -> 160 allocations, its 22 imported `ion`
+    buffers among them);
+  - +0.7 s: it made a new one (191 allocations), then nothing changed in it;
+  - +3.2 s: the fault, in the middle of a burst of the GPU process's own allocations (819 -> 872 in 0.3 s: Steam
+    drawing its pages again once VR is gone).
+
+  The browser process's imports were freed 2.9 s before the fault, with no fault then.
+- **What it reads: an address it never had.** No allocation of either process covered 0x5CF978A00 in any of the
+  72 copies, nor any sparse binding. The highest GPU address in use was 0x514a7e000 in the GPU process
+  (0x52402c000 in the browser process). The read is 3 GB above anything either one ever mapped. It is not a buffer
+  freed too early: the GPU reads an address that was never valid in this process. The 2026-12-02 soak saw the
+  same address in vrcompositor's and Monado's contexts too. A constant address, never allocated, in several
+  unrelated processes points at Qualcomm's Vulkan driver (`vulkan.msm8998.so`) or the code it builds, and not at
+  Steam's own memory. Nothing of ours can change it without patching Meta's binary, which this project does not do.
+- **Harm: none from the fault itself.** A translation fault on a read does not stop the GPU here
+  (`ft_pagefault_policy` 0), and no GPU hang was logged. The three crashes of Steam's browser process that night came
+  right after SteamVR restarts too, but they had another cause: the next section.
+
+Seen in the same log, not chased further: 195 lines of another address, `51C275000`, between 00:01 and 00:11 that
+night, in Monado's and q1-ptprovider's contexts only, while Meta's stack was being restarted with its cameras left
+off (the ovrstub bug fixed that night, docs/tracking-6dof.md). Neither process ever mapped that high
+(0x503b18000 and 0x50182e000), and none came after the fix.
