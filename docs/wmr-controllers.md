@@ -288,6 +288,28 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   while the estimate read 35-55 us a second on the headset, the minima's own jitter.
 - Not checked yet on the headset with the controllers in view: two recordings made then are worthless (the
   controllers were lying out of view).
+- Worn after this (user, 2026-12-19): "better, the brightness is steady", but the tracking still drops. In the 30 s
+  of motion logged, each controller found in ~55 % of the frame sets; the tracked frame sets lost had fits at 0.64 px
+  explaining 4.3 of the 18 LEDs expected.
+
+### The IMU's tilt taught by the LEDs (2026-12-19)
+
+`wmr_replay --orient` fits each fix of 8 LEDs or more again without the IMU's orientation and writes the difference
+(three recordings, 7153 fixes). The LEDs' orientation is 1.8 degrees of tilt from the IMU's at rest (median, 90 %
+under 2.5), 2.7 while turning faster than 2 rad/s (90 % under 4.9), and those are only the frame sets found. The
+difference points nearly the same way in the world for both controllers and every recording (about +1 and +1.4
+degrees about x and z): the tracking space's up against the IMU's gravity, not the IMU's mounting. A few degrees put
+the LEDs 2-3 px off at 50 cm, past the 2 px a LED is matched within, and the tracking holds the IMU's tilt at 150 px
+per radian. Now a tenth of each such difference (about the horizontal axes) goes into a per-controller correction
+of the IMU's orientation (`Tracker::LearnTilt`): replayed, 0.3 degrees at rest (90 % under 1.1) and 1.3 turning fast
+(90 % under 2.8); `TestTiltTaught` (IMU 2.6 degrees off): the prior 0.06 degrees off, 2.61 without. The frame sets
+found barely changed on those recordings (rec1: left 1531 -> 2052, right 1832 -> 1725): their losses were mostly
+frame sets without a single blob, the flash's old wander.
+
+Also seen: the IMU's orientation lags the cameras' by 1.3 to 6.2 ms depending on the recording (a regression of the
+difference on the angular velocity; the clock takes the Bluetooth link's fastest delay for zero). Not corrected yet:
+the recordings with the current clock had too little motion to measure it. And a tracked controller can lock on
+other lights with 4 LEDs (the left one "found" 2.5 m away, 1 m below the head, on the first recording).
 
 ## Left to do
 

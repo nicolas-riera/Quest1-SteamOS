@@ -61,6 +61,16 @@ public:
 	//! nearly as well as the truth: only the search over every heading, keeping the pose that explains most, tells)
 	double hintTol = 0.2, hintDriftPerS = 0.02, hintMaxTol = 0.6;
 	int64_t hintMaxAgeNs = 20000000000ll;
+	//! The IMU's tilt, corrected from the LEDs: a fix explaining this many LEDs is fitted again without the IMU's
+	//! orientation, and this share of the difference (about the horizontal axes; the heading has its own) goes into the
+	//! hand's correction. Measured on three recordings (2026-12-19, tools/headset-dev/wmr_replay.cpp --orient, 7153 fixes):
+	//! the LEDs' orientation 1.8 degrees of tilt from the IMU's at rest (median; nearly the same direction for both
+	//! controllers in the world, so the tracking space's up against the IMU's gravity, not the IMU's mounting), 2.7 while
+	//! turning fast, and only on the frame sets found. A few degrees put the LEDs 2-3 px off at 50 cm, past matchPx, and
+	//! the tracking weighs the IMU's tilt at 150 px per radian: the fix explained a quarter of the LEDs and was lost.
+	int tiltLearnMinInliers = 8;
+	double tiltLearnRate = 0.1;
+	double tiltLearnMax = 0.15; //!< radians: a larger difference is a wrong fit, not the IMU
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
 	//! hands found in it.
@@ -86,6 +96,9 @@ public:
 						v.owner[b] = kAvoided;
 				}
 		}
+		M3 imu[2]; // the IMU's orientation with the tilt the LEDs taught
+		for (int h = 0; h < 2; h++)
+			imu[h] = tiltCorr[h] * in[h].imu;
 		int found = 0;
 		bool searched = false;
 		// tracked hands first (cheap, and their blobs are then out of the search)
@@ -103,7 +116,7 @@ public:
 				Result r;
 				if (tracking) {
 					Pose pred;
-					pred.R = RotY(heading[hand]) * in[hand].imu;
+					pred.R = RotY(heading[hand]) * imu[hand];
 					pred.p = Predicted(hand, in[hand], captureNs);
 					// the search radius from the prediction's spread, at the nearest camera
 					double dist = 10;
@@ -121,9 +134,9 @@ public:
 					searched = true;
 					if (haveHeading[hand] && captureNs - headingNs[hand] < hintMaxAgeNs) {
 						const double tol = hintTol + hintDriftPerS * (captureNs - headingNs[hand]) * 1e-9;
-						r = Acquire(in[hand].imu, in[hand].leds, views, prm, &heading[hand], std::min(hintMaxTol, tol));
+						r = Acquire(imu[hand], in[hand].leds, views, prm, &heading[hand], std::min(hintMaxTol, tol));
 					} else {
-						r = Acquire(in[hand].imu, in[hand].leds, views, prm);
+						r = Acquire(imu[hand], in[hand].leds, views, prm);
 					}
 				}
 				// a search's pose far from where the position filter still puts the controller: another pose of the ring
@@ -137,7 +150,8 @@ public:
 						fix[hand].valid = false;
 					continue;
 				}
-				Take(hand, r, views, in[hand].imu, captureNs, tracking);
+				LearnTilt(hand, r, in[hand].leds, views, imu[hand]);
+				Take(hand, r, views, imu[hand], captureNs, tracking);
 				found++;
 			}
 		searchTurn ^= 1; // the other hand searches first next time
@@ -158,7 +172,10 @@ public:
 	{
 		fix[hand] = HandFix();
 		haveHeading[hand] = false;
+		tiltCorr[hand] = M3();
 	}
+	//! the correction the LEDs taught the IMU's orientation (world = Ry(heading) * TiltCorrection * imu)
+	const M3 &TiltCorrection(int hand) const { return tiltCorr[hand]; }
 	static const int kAvoided = 2; //!< View::owner of a blob kept out
 
 private:
@@ -176,6 +193,26 @@ private:
 			return in.predP;
 		const HandFix &f = fix[hand];
 		return f.pose.p + f.velocity * ((captureNs - f.captureNs) * 1e-9);
+	}
+	//! A fix's orientation from its LEDs alone against the IMU's (with the tilt taught so far): part of the difference
+	//! about the IMU frame's horizontal axes goes into the correction. Before Take: the fix's blobs are still free.
+	void LearnTilt(int hand, const Result &r, const std::vector<Led> &leds, const std::vector<View> &views, const M3 &imuC)
+	{
+		if (r.inliers < tiltLearnMinInliers)
+			return;
+		Params free = prm;
+		free.tiltWeight = free.yawWeight = 0;
+		free.maxTilt = free.maxYaw = 10;
+		const Result f = Fit(r.pose, leds, views, imuC, free, prm.acquirePx, true);
+		if (f.inliers < tiltLearnMinInliers || f.rmsPx > prm.maxRmsPx)
+			return;
+		// the small rotation from the IMU's orientation to the LEDs', in the IMU's world: LEDs = Ry(h) * Exp(e) * imuC
+		const M3 h = RotY(YawBetween(r.pose.R, imuC));
+		const M3 E = h.T() * f.pose.R * imuC.T();
+		const V3 e(0.5 * (E.m[2][1] - E.m[1][2]), 0.5 * (E.m[0][2] - E.m[2][0]), 0.5 * (E.m[1][0] - E.m[0][1]));
+		if (e.Norm() > tiltLearnMax)
+			return;
+		tiltCorr[hand] = Exp(V3(e.x, 0, e.z) * tiltLearnRate) * tiltCorr[hand];
 	}
 	void Take(int hand, const Result &r, std::vector<View> &views, const M3 &imu, int64_t captureNs, bool tracking)
 	{
@@ -218,6 +255,7 @@ private:
 	double heading[2] = {};
 	int64_t headingNs[2] = {};
 	bool haveHeading[2] = {};
+	M3 tiltCorr[2];
 	int searchTurn = 0;
 };
 

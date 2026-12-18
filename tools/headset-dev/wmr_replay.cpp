@@ -6,9 +6,12 @@
 // tracking on the PC with real data.
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
-// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N]   (-v: one line per frame set and hand; the others
-// override the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinInliers,
-// minSeenFrac and minInliers, for tuning)
+// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N] [--imu-shift MS]
+//      [--rot-weight W] [--tilt-rate K] [--orient FILE]   (-v: one line per frame set and hand; the others override
+// the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinInliers, minSeenFrac and minInliers, for
+// tuning; --imu-shift moves the IMU samples' times by MS milliseconds (the controller's clock against the cameras');
+// --rot-weight sets Params::trackTiltWeight and trackYawWeight; --tilt-rate Tracker::tiltLearnRate (0: no tilt taught
+// by the LEDs); --orient writes, per fix of 8 LEDs or more, the LEDs' own orientation against the IMU's)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,11 +53,14 @@ struct PulseStats
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N]\n");
+		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N] "
+		                "[--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE]\n");
 		return 2;
 	}
 	bool verbose = false;
-	double frac = -1, minIn = -1, acqFrac = -1, acqMin = -1;
+	FILE *orient = nullptr; // --orient FILE: per fix, the optical orientation against the IMU's
+	int orientTried = 0, orientBad = 0;
+	double frac = -1, minIn = -1, acqFrac = -1, acqMin = -1, imuShiftMs = 0, rotWeight = -1, tiltRate = -1;
 	for (int i = 2; i < argc; i++) {
 		if (!strcmp(argv[i], "-v"))
 			verbose = true;
@@ -66,6 +72,14 @@ int main(int argc, char **argv)
 			acqFrac = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--acq-min") && i + 1 < argc) // tuning: Params::minInliers (a search)
 			acqMin = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--imu-shift") && i + 1 < argc)
+			imuShiftMs = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--orient") && i + 1 < argc)
+			orient = fopen(argv[++i], "w");
+		else if (!strcmp(argv[i], "--rot-weight") && i + 1 < argc)
+			rotWeight = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--tilt-rate") && i + 1 < argc)
+			tiltRate = atof(argv[++i]);
 	}
 	FILE *f = fopen(argv[1], "r");
 	if (!f) {
@@ -119,7 +133,7 @@ int main(int argc, char **argv)
 			double g[3];
 			if (sscanf(p, "%d %lld %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &m.hand, &t, &m.q.w, &m.q.x, &m.q.y, &m.q.z,
 			           &m.acc.x, &m.acc.y, &m.acc.z, &g[0], &g[1], &g[2]) == 12 && m.hand >= 0 && m.hand < 2) {
-				m.t = t;
+				m.t = t + (int64_t)(imuShiftMs * 1e6);
 				m.gyro = V3(g[0], g[1], g[2]);
 				imu.push_back(m);
 			}
@@ -183,6 +197,10 @@ int main(int argc, char **argv)
 		tracker.prm.minSeenFrac = acqFrac;
 	if (acqMin >= 0)
 		tracker.prm.minInliers = (int)acqMin;
+	if (tiltRate >= 0)
+		tracker.tiltLearnRate = tiltRate;
+	if (rotWeight >= 0)
+		tracker.prm.trackTiltWeight = tracker.prm.trackYawWeight = rotWeight;
 	HandFilter filt[2];
 	StillDetector still[2];
 	V3 lastFixP[2];
@@ -236,6 +254,45 @@ int main(int argc, char **argv)
 		for (const V3 &t : fr.touch)
 			avoid.push_back(Avoid{t, 0.15});
 		tracker.Step(views, in, fr.cap, avoid);
+		// --orient: for a fix with many LEDs, the orientation fitted from the LEDs alone (no IMU prior) against the IMU's
+		// with the fix's heading: "t hand inliers rms e.x e.y e.z w.x w.y w.z |lin_acc|" (e: the small rotation from the
+		// IMU's to the optical, world axes, radians; w: the IMU's angular velocity at the capture, world axes)
+		if (orient)
+			for (int h = 0; h < 2; h++) {
+				const HandFix &fx = tracker.Fix(h);
+				if (!in[h].connected || !fx.valid || fx.captureNs != fr.cap || fx.inliers < 8)
+					continue;
+				orientTried++;
+				Params free = tracker.prm;
+				free.tiltWeight = free.yawWeight = 0;
+				free.maxTilt = free.maxYaw = 10;
+				std::vector<View> mine = views; // the fix's own blobs back in play (Take marked them as this hand's)
+				for (View &v : mine)
+					for (int &o : v.owner)
+						o = o == h ? -1 : o;
+				const Result r = Fit(fx.pose, leds[h], mine, in[h].imu, free, free.acquirePx, true);
+				if (r.inliers < 8 || r.rmsPx > 1.0) {
+					orientBad += 1;
+					continue;
+				}
+				const M3 imuW = RotY(fx.heading) * tracker.TiltCorrection(h) * in[h].imu;
+				const M3 E = r.pose.R * imuW.T();
+				const V3 e(0.5 * (E.m[2][1] - E.m[1][2]), 0.5 * (E.m[0][2] - E.m[2][0]), 0.5 * (E.m[1][0] - E.m[0][1]));
+				const ImuLine *best = nullptr;
+				for (size_t k = next; k-- > 0;) { // the sample nearest the capture
+					if (imu[k].hand != h)
+						continue;
+					if (!best || llabs(imu[k].t - fr.cap) < llabs(best->t - fr.cap))
+						best = &imu[k];
+					if (imu[k].t < fr.cap - 30000000)
+						break;
+				}
+				if (!best)
+					continue;
+				const V3 w = imuW * best->gyro;
+				fprintf(orient, "%.4f %d %d %.2f %.5f %.5f %.5f %.4f %.4f %.4f %.3f\n", (fr.cap - frames[0].cap) * 1e-9, h,
+				        r.inliers, r.rmsPx, e.x, e.y, e.z, w.x, w.y, w.z, best->acc.Norm());
+			}
 		for (int h = 0; h < 2; h++) {
 			if (!in[h].connected)
 				continue;
@@ -314,6 +371,10 @@ int main(int argc, char **argv)
 			       kv.first, ps.fixes, ps.tries, 100 * ps.frac / ps.fixes, ps.rms / ps.fixes, ps.peak / std::max(1, ps.blobs),
 			       ps.area / std::max(1, ps.blobs), 100.0 * ps.saturated / std::max(1, ps.blobs));
 		}
+	}
+	if (orient) {
+		fclose(orient);
+		printf("orientation: %d fixes of 8 LEDs or more, %d without a good free fit\n", orientTried, orientBad);
 	}
 	return 0;
 }

@@ -464,6 +464,50 @@ static void TestRestNoSearch()
 	assert(!foundUnsearched && foundSearched);
 }
 
+//! The IMU's tilt 2.6 degrees off the tracking space's up (2026-12-19, recordings: 1.8-1.9 degrees on both
+//! controllers): the LEDs teach the correction, and the tracking's prior then matches them
+static void TestTiltTaught()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	const V3 bias(0.035, 0, -0.03);
+	double err[2] = {}, explained[2] = {};
+	int fixes[2] = {};
+	for (int learn = 0; learn < 2; learn++) {
+		Tracker tr;
+		if (!learn)
+			tr.tiltLearnRate = 0;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		srand(71);
+		for (int f = 0; f < 120; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.18 + 0.06 * sin(2.1 * t), -0.25 + 0.08 * sin(1.7 * t), -0.42 + 0.06 * cos(1.3 * t));
+			P.R = RotY(0.3 + 0.5 * sin(0.9 * t)) * Exp(V3(0.5 + 0.2 * sin(1.1 * t), 0, 0.2));
+			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+			in[1].imu = RotY(0.7) * Exp(bias + V3(Gauss(), 0, Gauss()) * 0.002) * P.R;
+			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+			tr.Step(views, in, ns);
+			const HandFix &fx = tr.Fix(1);
+			if (f >= 90 && fx.valid && fx.captureNs == ns) {
+				fixes[learn]++;
+				explained[learn] += (double)fx.inliers;
+			}
+		}
+		double hd = 0;
+		tr.Heading(1, hd);
+		// the tilt between the prior the tracking uses and the truth (the last frame set's)
+		const double t = 119 / 30.0;
+		const M3 truth = RotY(0.3 + 0.5 * sin(0.9 * t)) * Exp(V3(0.5 + 0.2 * sin(1.1 * t), 0, 0.2));
+		err[learn] = TiltBetween(RotY(hd) * tr.TiltCorrection(1) * in[1].imu, truth);
+	}
+	printf("test_wmr_optical: IMU tilted 2.6 degrees: the prior %.2f degrees off without the LEDs' correction, %.2f with; "
+	       "%.1f and %.1f LEDs per fix\n",
+	       err[0] * 180 / M_PI, err[1] * 180 / M_PI, explained[0] / std::max(1, fixes[0]), explained[1] / std::max(1, fixes[1]));
+	assert(err[0] > 0.035 && err[1] < 0.01 && fixes[1] >= fixes[0]);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -475,6 +519,7 @@ int main()
 	TestHeadingHint();
 	TestFastWithPrediction();
 	TestRestNoSearch();
+	TestTiltTaught();
 	puts("test_wmr_optical: ok");
 	return 0;
 }
