@@ -508,6 +508,64 @@ static void TestTiltTaught()
 	assert(err[0] > 0.035 && err[1] < 0.01 && fixes[1] >= fixes[0]);
 }
 
+//! A controller turned half a turn about the vertical in 2 s, its LEDs showing as measured (LedVisibility: half of
+//! those at 40-60 degrees) and, once it is tracked, a hand hiding half of them; the position filter's prediction sure to
+//! 2 cm. The set of LEDs seen changes as it turns, and it must stay tracked (2026-12-19, user: "it holds while it tracks
+//! the same LEDs, it drops as soon as it switches"). Counting every LED within 63 degrees as expected: 35 of 70.
+static void TestTurningLedSets()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	Tracker tr;
+	HandInput in[2];
+	in[1].connected = true, in[1].leds = right;
+	srand(81);
+	int found = 0, frames = 0;
+	double worst = 0;
+	for (int f = 0; f < 85; f++) {
+		const double t = f / 30.0;
+		Pose P;
+		P.p = V3(0.15, -0.25, -0.45);
+		P.R = RotY(-1.6 + 3.2 * std::min(1.0, std::max(0.0, (t - 0.5) / 2))) * Exp(V3(0.6, 0, 0));
+		const double hidden = t >= 0.5 ? 0.5 : 0;
+		std::vector<View> views;
+		for (const Camera &c : cams) {
+			View v;
+			v.centre = c.t, v.worldFromCam = c.R, v.cam = &c, v.f = c.f;
+			for (const Led &l : right) {
+				V3 x, dir;
+				double px, py;
+				if (!Facing(P, l, c.t, 0, x, dir) || !c.Project(c.R.T() * (x - c.t), px, py))
+					continue;
+				const V3 to = c.t - x;
+				if (Rand(0, 1) > (1 - hidden) * LedVisibility((P.R * l.normal).Dot(to) / to.Norm()))
+					continue;
+				Blob b;
+				b.x = px + 0.35 * Gauss(), b.y = py + 0.35 * Gauss(), b.area = 4, b.peak = 200;
+				v.blobs.push_back(b);
+			}
+			for (const Blob &b : v.blobs)
+				v.rays.push_back(c.R * c.Unproject(b.x, b.y));
+			views.push_back(v);
+		}
+		in[1].imu = RotY(0.4) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
+		in[1].havePred = f > 0, in[1].predP = P.p + V3(Gauss(), Gauss(), Gauss()) * 0.003, in[1].predSigma = 0.02;
+		const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+		tr.Step(views, in, ns);
+		const HandFix &fx = tr.Fix(1);
+		if (t >= 0.5) {
+			frames++;
+			if (fx.valid && fx.captureNs == ns) {
+				found++;
+				worst = std::max(worst, (fx.pose.p - P.p).Norm());
+			}
+		}
+	}
+	printf("test_wmr_optical: turning half a turn, half the LEDs hidden: found in %d of %d frame sets, worst %.1f mm\n",
+	       found, frames, worst * 1e3);
+	assert(found >= frames * 2 / 3 && worst < 0.02);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -520,6 +578,7 @@ int main()
 	TestFastWithPrediction();
 	TestRestNoSearch();
 	TestTiltTaught();
+	TestTurningLedSets();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

@@ -6,12 +6,15 @@
 // tracking on the PC with real data.
 //
 // Build: g++ -std=c++17 -O2 -I../../src/steamvr-quest1 -o wmr_replay wmr_replay.cpp
-// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N] [--imu-shift MS]
-//      [--rot-weight W] [--tilt-rate K] [--orient FILE]   (-v: one line per frame set and hand; the others override
-// the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinInliers, minSeenFrac and minInliers, for
-// tuning; --imu-shift moves the IMU samples' times by MS milliseconds (the controller's clock against the cameras');
+// Run: wmr_replay REC.txt [-v] [--track-frac F] [--track-frac0 F] [--track-min N] [--acq-frac F] [--acq-min N]
+//      [--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE] [--vis FILE] [--diag FILE]
+// (-v: one line per frame set and hand, with "jumps" of 4 cm or more between frame sets counted at the end; the next
+// four override the tracking's acceptance, Params::trackMinSeenFracPredicted, trackMinSeenFrac, trackMinInliers,
+// minSeenFrac and minInliers, for tuning; --imu-shift moves the IMU samples' times by MS milliseconds (the controller's clock against the cameras');
 // --rot-weight sets Params::trackTiltWeight and trackYawWeight; --tilt-rate Tracker::tiltLearnRate (0: no tilt taught
-// by the LEDs); --orient writes, per fix of 8 LEDs or more, the LEDs' own orientation against the IMU's)
+// by the LEDs); --orient writes, per fix of 8 LEDs or more, the LEDs' own orientation against the IMU's; --vis, every LED
+// a fix (or a failed tracked try) puts in a camera's image: its angle, matched or not, the nearest blob; --diag, each
+// failed tracked try searched for from scratch, against the prediction)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,19 +56,23 @@ struct PulseStats
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-min N] [--acq-frac F] [--acq-min N] "
-		                "[--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE]\n");
+		fprintf(stderr, "usage: wmr_replay REC.txt [-v] [--track-frac F] [--track-frac0 F] [--track-min N] [--acq-frac F] [--acq-min N] "
+		                "[--imu-shift MS] [--rot-weight W] [--tilt-rate K] [--orient FILE] [--vis FILE] [--diag FILE]\n");
 		return 2;
 	}
 	bool verbose = false;
 	FILE *orient = nullptr; // --orient FILE: per fix, the optical orientation against the IMU's
 	int orientTried = 0, orientBad = 0;
-	double frac = -1, minIn = -1, acqFrac = -1, acqMin = -1, imuShiftMs = 0, rotWeight = -1, tiltRate = -1;
+	FILE *diag = nullptr; // --diag FILE: a tracked try that failed, searched for from scratch: what the prediction missed
+	FILE *vis = nullptr; // --vis FILE: per fix, each LED in a camera's image: facing, matched, nearest blob
+	double frac = -1, frac0 = -1, minIn = -1, acqFrac = -1, acqMin = -1, imuShiftMs = 0, rotWeight = -1, tiltRate = -1;
 	for (int i = 2; i < argc; i++) {
 		if (!strcmp(argv[i], "-v"))
 			verbose = true;
 		else if (!strcmp(argv[i], "--track-frac") && i + 1 < argc) // tuning: Params::trackMinSeenFracPredicted
 			frac = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--track-frac0") && i + 1 < argc) // tuning: Params::trackMinSeenFrac
+			frac0 = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--track-min") && i + 1 < argc) // tuning: Params::trackMinInliers
 			minIn = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--acq-frac") && i + 1 < argc) // tuning: Params::minSeenFrac (a search)
@@ -76,6 +83,10 @@ int main(int argc, char **argv)
 			imuShiftMs = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--orient") && i + 1 < argc)
 			orient = fopen(argv[++i], "w");
+		else if (!strcmp(argv[i], "--diag") && i + 1 < argc)
+			diag = fopen(argv[++i], "w");
+		else if (!strcmp(argv[i], "--vis") && i + 1 < argc)
+			vis = fopen(argv[++i], "w");
 		else if (!strcmp(argv[i], "--rot-weight") && i + 1 < argc)
 			rotWeight = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--tilt-rate") && i + 1 < argc)
@@ -191,6 +202,8 @@ int main(int argc, char **argv)
 	Tracker tracker;
 	if (frac >= 0)
 		tracker.prm.trackMinSeenFracPredicted = frac;
+	if (frac0 >= 0)
+		tracker.prm.trackMinSeenFrac = frac0;
 	if (minIn >= 0)
 		tracker.prm.trackMinInliers = (int)minIn;
 	if (acqFrac >= 0)
@@ -206,7 +219,7 @@ int main(int argc, char **argv)
 	V3 lastFixP[2];
 	int64_t lastFixNs[2] = {};
 	size_t next = 0;
-	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {};
+	int found[2] = {}, searched[2] = {}, refused[2] = {}, liveFound[2] = {}, considered[2] = {}, jumps[2] = {};
 	int64_t lostSince[2] = {-1, -1};
 	std::map<int, int> lossHist[2]; // loss length in frame sets (bucketed) -> count
 	int lossFrames[2] = {};
@@ -254,6 +267,70 @@ int main(int argc, char **argv)
 		for (const V3 &t : fr.touch)
 			avoid.push_back(Avoid{t, 0.15});
 		tracker.Step(views, in, fr.cap, avoid);
+		// --diag: "t hand found dPos(mm) dRot(deg) dTilt dYaw inliers likely predSigma(mm) |w|": the search's pose against
+		// the prediction (the filter's position, the IMU's orientation with the heading and tilt taught)
+		if (diag)
+			for (int h = 0; h < 2; h++) {
+				const HandFix &fx = tracker.Fix(h);
+				if (!in[h].connected || (fx.valid && fx.captureNs == fr.cap) || !tracker.LastTryTracked(h) || !in[h].havePred)
+					continue;
+				std::vector<View> mine = views;
+				for (View &v : mine)
+					for (int &o : v.owner)
+						o = o == h ? -1 : o;
+				double hd = 0;
+				tracker.Heading(h, hd);
+				const M3 imuC = tracker.TiltCorrection(h) * in[h].imu;
+				const Result a = Acquire(imuC, leds[h], mine, tracker.prm);
+				const M3 pr = RotY(hd) * imuC;
+				const ImuLine *best = nullptr;
+				for (size_t k = next; k-- > 0;) {
+					if (imu[k].hand != h)
+						continue;
+					if (!best || llabs(imu[k].t - fr.cap) < llabs(best->t - fr.cap))
+						best = &imu[k];
+					if (imu[k].t < fr.cap - 30000000)
+						break;
+				}
+				fprintf(diag, "%.3f %d %d %.1f %.2f %.2f %.2f %d %.1f %.1f %.2f\n", (fr.cap - frames[0].cap) * 1e-9, h, a.ok,
+				        (a.pose.p - in[h].predP).Norm() * 1e3, AngleBetween(a.pose.R, pr) * 180 / M_PI,
+				        TiltBetween(a.pose.R, pr) * 180 / M_PI, fabs(YawBetween(a.pose.R, pr)) * 180 / M_PI, a.inliers,
+				        a.likely, in[h].predSigma * 1e3, best ? best->gyro.Norm() : -1.0);
+			}
+		// --vis: for a fix of 8 LEDs or more, every LED its pose puts in a camera's image (facing it or not): "hand view
+		// cos matched nearestPx metres" (cos: the LED's normal against the direction to the camera; nearestPx: the
+		// nearest blob not the other hand's)
+		if (vis)
+			for (int h = 0; h < 2; h++) {
+				const HandFix &fx = tracker.Fix(h);
+				const Result &r = tracker.LastTry(h);
+				// a fix of 8 LEDs or more (kind 0), or a tracked try that failed with a pose (kind 1)
+				const bool fixed = fx.valid && fx.captureNs == fr.cap && fx.inliers >= 8;
+				const bool failed = !(fx.valid && fx.captureNs == fr.cap) && tracker.LastTryTracked(h) && r.inliers >= 3;
+				if (!in[h].connected || (!fixed && !failed))
+					continue;
+				const Pose &pose = fixed ? fx.pose : r.pose;
+				for (size_t v = 0; v < views.size(); v++) {
+					const View &vw = views[v];
+					for (size_t i = 0; i < leds[h].size(); i++) {
+						V3 x, dir;
+						Facing(pose, leds[h][i], vw.centre, -2, x, dir);
+						const V3 to = vw.centre - x;
+						const double c = (pose.R * leds[h][i].normal).Dot(to) / to.Norm();
+						double px, py;
+						if (c <= 0 || !vw.cam->Project(vw.worldFromCam.T() * dir, px, py))
+							continue;
+						bool matched = false;
+						for (const Match &m : r.matches)
+							matched |= m.view == (int)v && m.led == (int)i;
+						double near = 99;
+						for (size_t b = 0; b < vw.rays.size(); b++)
+							if (vw.owner[b] < 0 || vw.owner[b] == h)
+								near = std::min(near, RayAngle(dir, vw.rays[b]) * vw.f);
+						fprintf(vis, "%d %zu %.3f %d %.2f %.3f %d\n", h, v, c, matched, near, to.Norm(), fixed ? 0 : 1);
+					}
+				}
+			}
 		// --orient: for a fix with many LEDs, the orientation fitted from the LEDs alone (no IMU prior) against the IMU's
 		// with the fix's heading: "t hand inliers rms e.x e.y e.z w.x w.y w.z |lin_acc|" (e: the small rotation from the
 		// IMU's to the optical, world axes, radians; w: the IMU's angular velocity at the capture, world axes)
@@ -305,8 +382,12 @@ int main(int argc, char **argv)
 				const double sigma = std::max(0.0015, fx.rmsPx * fx.distance / 191 * 2 / sqrt(std::max(1, fx.inliers - 2)));
 				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma))
 					now = false, refused[h]++, refusedNow = true;
-				else
+				else {
+					// a fix 4 cm or more from the one a frame set before: a wrong pose (one of them)
+					if (lastFixNs[h] && fr.cap - lastFixNs[h] < 50000000 && (fx.pose.p - lastFixP[h]).Norm() > 0.04)
+						jumps[h]++;
 					lastFixP[h] = fx.pose.p, lastFixNs[h] = fr.cap;
+				}
 			}
 			if (fr.pulse[h] >= 0 && tracker.LastTryTracked(h)) {
 				PulseStats &ps = byPulse[h][fr.pulse[h] / 10 * 10];
@@ -358,8 +439,9 @@ int main(int argc, char **argv)
 	for (int h = 0; h < 2; h++) {
 		if (!considered[h])
 			continue;
-		printf("%s: found in %d of %d frame sets (%d by a search, %d refused by the IMU); the driver live: %d\n",
-		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], liveFound[h]);
+		printf("%s: found in %d of %d frame sets (%d by a search, %d refused by the IMU, %d jumps over 4 cm); the driver "
+		       "live: %d\n",
+		       h ? "right" : "left", found[h], considered[h], searched[h], refused[h], jumps[h], liveFound[h]);
 		printf("  losses (frame sets): 1: %d, 2-3: %d, 4-10: %d, 11-30: %d, more: %d (%d frame sets lost in them)\n",
 		       lossHist[h][1], lossHist[h][3], lossHist[h][10], lossHist[h][30], lossHist[h][1000], lossFrames[h]);
 		for (const auto &kv : byPulse[h]) {
@@ -372,6 +454,10 @@ int main(int argc, char **argv)
 			       ps.area / std::max(1, ps.blobs), 100.0 * ps.saturated / std::max(1, ps.blobs));
 		}
 	}
+	if (vis)
+		fclose(vis);
+	if (diag)
+		fclose(diag);
 	if (orient) {
 		fclose(orient);
 		printf("orientation: %d fixes of 8 LEDs or more, %d without a good free fit\n", orientTried, orientBad);

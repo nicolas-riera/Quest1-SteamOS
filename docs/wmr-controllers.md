@@ -311,6 +311,32 @@ difference on the angular velocity; the clock takes the Bluetooth link's fastest
 the recordings with the current clock had too little motion to measure it. And a tracked controller can lock on
 other lights with 4 LEDs (the left one "found" 2.5 m away, 1 m below the head, on the first recording).
 
+### The LEDs that show, by their angle (2026-12-19)
+
+The user, worn: "it holds while it tracks the same LEDs, it drops as soon as it switches" (turning the controller).
+`wmr_replay --vis` lists every LED the fixes of 8 LEDs or more put in a camera's image (five recordings, 370,000): how
+often it was matched by the angle between its normal and the direction to the camera:
+
+| angle | 0-10 | 10-20 | 20-30 | 30-40 | 40-50 | 50-60 | 60-70 | 70-80 | 80-90 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matched | 95 % | 89 % | 81 % | 63 % | 50 % | 47 % | 38 % | 24 % | 2 % |
+
+The ones missing had no blob within 5 px (4.8-74 %; 2-5 px: 0.1-18 %): the LED's own cone, the ring and the hand hide
+them; the pose was right. The tracking counted every LED within 63 degrees as one expected LED and needed 35 % of them
+(25 % from a sure prediction): turning, the LEDs facing the cameras at 40-60 degrees, half of which show, took the
+share under it. Now the tracking counts each LED by how likely it shows at its angle (`LedVisibility`, `Likely`) and
+needs 40 % of that (30 % from a sure prediction). `TestTurningLedSets` (half a turn in 2 s, the LEDs showing as
+measured and a hand hiding half, the prediction sure to 2 cm): found in 52 of 70 frame sets, 35 before. Six recordings
+replayed: 10776 -> 10893 fixes, refused by the IMU 247 -> 207, jumps over 4 cm between frame sets 122 -> 136. The
+30 s log line gives the weighted count of the missed frame sets too.
+
+A search keeps its criterion (70 % of the LEDs facing a camera within 63 degrees). By the weighted count (all of it),
+the recordings gave fewer false poses (refused 83, jumps 108, 11085 fixes) but fewer searches found (132 against 160),
+and a synthetic hand hiding 40 % of the LEDs kept it from finding the controller at all: to weigh with the first
+acquisition, which the user also finds slow. `wmr_replay --diag` (each failed tracked try searched for from scratch):
+on the old recordings 98 % of them had nothing to find, the frame sets the flash's old wander left dark, so these
+recordings cannot tell more about today's losses.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

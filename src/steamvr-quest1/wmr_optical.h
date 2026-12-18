@@ -326,7 +326,7 @@ struct Params
 	double pairMaxM = 0.06;    //!< LED pairs further apart than this are not tried at acquisition
 	double minDepth = 0.08, maxDepth = 2.0;
 	int minInliers = 5;        //!< a pose needs this many LEDs explained
-	double minSeenFrac = 0.7;  //!< and this share of the LEDs it puts in front of a camera, facing it by more than:
+	double minSeenFrac = 0.7;  //!< a search: and this share of the LEDs it puts in front of a camera, facing it by more than:
 	double facingExpected = 0.45; //!< (a LED seen nearly edge-on may not show: it does not count as missing)
 	int candidates = 6;        //!< acquisition: the best candidates refined
 	double maxRmsPx = 1.0;
@@ -334,12 +334,21 @@ struct Params
 	//! capture and the cameras' calibration are not perfect (2026-12-18, first real controllers: lost every few seconds
 	//! with the acquisition's limits)
 	int trackMinInliers = 4;
-	double trackMinSeenFrac = 0.35, trackMaxRmsPx = 2.0;
+	//! Tracking: this share of the LEDs the pose puts in front of a camera, each counted by how likely it shows at its
+	//! angle (Likely, LedVisibility). Until 2026-12-19 every LED facing a camera within 63 degrees counted as one (0.35,
+	//! and 0.25 from a sure prediction): a controller turned so that its LEDs face the cameras at 40-60 degrees (half of
+	//! those show) fell under it while it turned from one set of LEDs to the next (user, worn: "it holds while it tracks
+	//! the same LEDs, it drops as soon as it switches"). TestTurningLedSets (half a turn, a hand hiding half the LEDs,
+	//! the prediction sure to 2 cm): found in 52 of 70 frame sets, 35 before. On six recordings replayed (wmr_replay):
+	//! 10776 -> 10893 fixes, refused by the IMU 247 -> 207. A search keeps the count of all the LEDs facing a camera:
+	//! by the weighted one (all of it) a hand hiding 40 % kept it from finding the controller at all; the recordings
+	//! had fewer false poses that way but fewer searches found, to weigh with the first acquisition (docs).
+	double trackMinSeenFrac = 0.4, trackMaxRmsPx = 2.0;
 	//! From the position filter's prediction when it is sure to a centimetre: a quarter of the LEDs expected (2026-12-18,
 	//! two recordings replayed: the hand and the ring hide more than the normals tell; 0.35 -> 0.25: 2860 -> 3651
 	//! fixes, jumps over 4 cm between frame sets 46 -> 64, about as many per fix; 0.15: refused by the IMU twice as
 	//! often, fewer fixes). Not from the last fix's velocity alone: a pose a LED along fitted then (TestFastWithPrediction)
-	double trackMinSeenFracPredicted = 0.25;
+	double trackMinSeenFracPredicted = 0.3; //!< (of Likely since 2026-12-19, as above)
 	double trackPredictedSigma = 0.01;
 	//! pixels per radian of tilt and heading away from the prediction, while tracking: the IMU's rotation over one frame
 	//! set is good to a fraction of a degree, a pose one LED off needs a few degrees
@@ -358,6 +367,7 @@ struct Result
 	bool ok = false;
 	Pose pose;
 	int inliers = 0, expected = 0;
+	double likely = 0; //!< the LEDs expected, each weighted by how likely it shows at its angle (LedVisibility)
 	double rmsPx = 0;
 	double tiltErr = 0, yawErr = 0; //!< radians from the IMU's tilt and from the heading prior (yawErr: when it counts)
 	std::vector<Match> matches;
@@ -547,6 +557,41 @@ inline int Expected(const Pose &P, const std::vector<Led> &leds, const std::vect
 	return n;
 }
 
+//! How likely a LED shows in a camera, from the angle between its normal and the direction to the camera (its cosine).
+//! Measured 2026-12-19 on five recordings (tools/headset-dev/wmr_replay.cpp --vis: every LED the fixes of 8 LEDs or
+//! more put in a camera's image, 370,000): matched 95 % within 10 degrees of the normal, 81 % at 20-30, 63 % at 30-40,
+//! 50 % at 40-50, 47 % at 50-60, 38 % at 60-70, 24 % at 70-80, 2 % past 80; the missing ones had no blob within 5 px
+//! (the LED's own cone, the ring and the hand hiding it), not a blob a little off.
+inline double LedVisibility(double cosAngle)
+{
+	static const double kP[10] = {0.95, 0.885, 0.81, 0.63, 0.50, 0.47, 0.38, 0.24, 0.02, 0};
+	const double a = acos(std::max(-1.0, std::min(1.0, cosAngle))) * 180 / M_PI / 10 - 0.5; // bin centres
+	if (a <= 0)
+		return kP[0];
+	const int i = (int)a;
+	if (i >= 9)
+		return 0;
+	return kP[i] + (kP[i + 1] - kP[i]) * (a - i);
+}
+
+//! The LEDs a pose puts in front of a camera and inside its image, each counted by its LedVisibility.
+inline double Likely(const Pose &P, const std::vector<Led> &leds, const std::vector<View> &views)
+{
+	double n = 0;
+	for (const View &vw : views)
+		for (const Led &l : leds) {
+			V3 x, dir;
+			if (!Facing(P, l, vw.centre, 0, x, dir))
+				continue;
+			double px, py;
+			if (vw.cam && !vw.cam->Project(vw.worldFromCam.T() * dir, px, py))
+				continue;
+			const V3 to = vw.centre - x;
+			n += LedVisibility((P.R * l.normal).Dot(to) / to.Norm());
+		}
+	return n;
+}
+
 //! Match, refine, match again with the refined pose, refine: the pose and how well it explains the blobs.
 inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::vector<View> &views, const M3 &prior,
                   const Params &prm, double radiusPx, bool tracking = false)
@@ -568,10 +613,11 @@ inline Result Fit(const Pose &start, const std::vector<Led> &leds, const std::ve
 	r.rmsPx = Refine(r.pose, leds, views, r.matches, prior, prm);
 	r.inliers = (int)r.matches.size();
 	r.expected = Expected(r.pose, leds, views, prm.facingExpected);
+	r.likely = Likely(r.pose, leds, views);
 	r.tiltErr = TiltBetween(r.pose.R, prior);
 	r.yawErr = prm.yawWeight > 0 ? fabs(YawBetween(r.pose.R, prior)) : 0;
 	if (tracking)
-		r.ok = r.inliers >= prm.trackMinInliers && r.rmsPx <= prm.trackMaxRmsPx && r.inliers >= prm.trackMinSeenFrac * r.expected;
+		r.ok = r.inliers >= prm.trackMinInliers && r.rmsPx <= prm.trackMaxRmsPx && r.inliers >= prm.trackMinSeenFrac * r.likely;
 	else
 		r.ok = r.inliers >= prm.minInliers && r.rmsPx <= prm.maxRmsPx && r.inliers >= prm.minSeenFrac * r.expected;
 	r.ok = r.ok && r.tiltErr <= prm.maxTilt && r.yawErr <= prm.maxYaw;
