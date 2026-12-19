@@ -1957,3 +1957,25 @@ These warm measurements exclude interpreter startup and actual thread moves.
 They cannot be added up to predict a boot saving. The 4.398 s issue baseline
 and this boot both predate the change. Compare repeated cold boots, first
 valid pose and interactive time before claiming a gain.
+
+## 2026-12-19 Static hand preparation (#127)
+
+The previous 775 ms estimate began at systemd's inactive exit. The individual
+ExecStartPre monotonic timestamps start 7.5 ms earlier. Extraction ran from
+7.822373 to 8.303986 s (482 ms), skeleton and mesh conversion took 269 ms,
+and cleanup took 29 ms. The main process started at 8.604983 s. Tracking
+setup finished at 6.281 s and trackingservice became active at 7.811 s.
+Static conversion can now run in that interval, subject to CPU and disk load.
+
+Five alternating pairs on the running headset used the same private mount
+namespace, APK, q1handsd and tmpfs. Medians in milliseconds follow. Each total
+is the median of complete trials, so the column medians need not sum to it.
+
+| Warm preparation | Extract | Convert | Clean | Total | Unpacked bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python, all libraries | 136.56 | 201.28 | 12.20 | 350.06 | 14,180,200 |
+| bsdtar, selected libraries | 37.84 | 212.72 | 13.13 | 264.26 | 6,855,952 |
+
+All ten skeletons and meshes matched the running system byte for byte. These
+measurements exclude systemd scheduling and mount setup. The 86 ms warm
+saving does not establish a cold-boot gain. See [hand-tracking.md](hand-tracking.md).

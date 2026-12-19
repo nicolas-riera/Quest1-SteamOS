@@ -579,3 +579,49 @@ def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
         assert "android-q1trackd" in start and "android-q1handsd" in start
     else:
         assert not calls.exists()
+
+
+def test_hand_prep_can_overlap_tracking_but_gates_hands():
+    text = read(TRACKING)
+    prep = unit_block(text, "android-q1hands-prep.service")
+    assert "Type=oneshot" in prep and "RemainAfterExit=yes" not in prep
+    assert "Requires=android-tracking-setup.service" in prep
+    assert "After=android-tracking-setup.service" in prep
+    assert "android-trackingservice.service" not in prep
+    assert "TemporaryFileSystem=/data/local/tmp" in prep
+    assert "ExecStartPre=/usr/local/sbin/q1-vrapi-extract" in prep
+    assert "q1handsd skeleton /run/q1track/handskel.bin" in prep
+    assert "ExecStopPost=-/usr/local/sbin/q1-vrapi-extract clean" in prep
+    hands = text.split("unit q1handsd ", 1)[1].split("PartOf=", 1)[0]
+    assert "Requires=android-q1hands-prep.service" in hands
+    assert "After=android-trackingservice.service android-q1hands-prep.service" in hands
+    assert "ExecStartPre" not in hands
+
+
+def test_vrapi_extract_selects_hand_dependencies(tmp_path):
+    import zipfile
+
+    if not shutil.which("bsdtar"):
+        pytest.skip("bsdtar required for APK extraction")
+    libs = ["libvrapiimpl.so", "libtrex_keyboard_tracking_asset_server_plugin.so",
+            "libtrex_haptics_server_plugin.so", "liblib_trex_loader_shared.so", "libloaderimpl.so"]
+    mesh = "hand_left.ovrhandmesh_v0"
+    script = read(DEVICE / "q1-vrapi-extract.sh").replace("/system/priv-app/VrDriver/", "./")
+    script = script.replace("/run/q1track/vrapi", "./vrapi")
+    out = tmp_path / "vrapi"
+    with zipfile.ZipFile(tmp_path / "VrDriver.apk", "w") as apk:
+        for name in libs + ["libunrelated.so"]:
+            apk.writestr("lib/arm64-v8a/" + name, name)
+        apk.writestr("lib/armeabi-v7a/libloaderimpl.so", "wrong ABI")
+        apk.writestr("res/raw/" + mesh, mesh, zipfile.ZIP_DEFLATED)
+
+    def run(*args):
+        return subprocess.run([sh_or_skip(), "-c", script, "extract", *args], cwd=tmp_path, timeout=5)
+
+    assert run().returncode == 0
+    assert {f.name: f.read_text() for f in out.iterdir()} == {n: n for n in libs + [mesh]}
+    assert run("clean").returncode == 0 and not out.exists()
+    with zipfile.ZipFile(tmp_path / "VrDriver.apk", "w") as apk:
+        apk.writestr("res/raw/" + mesh, mesh)
+    assert run().returncode != 0
+    assert not out.exists()

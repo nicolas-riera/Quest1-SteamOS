@@ -7,6 +7,8 @@
 
 # base
 ca-certificates archlinux-keyring iproute2 iw lsof openssh python upower
+# bsdtar for the static hand skeleton and mesh (q1-vrapi-extract.sh)
+libarchive
 # Wi-Fi (holo-wifi.sh)
 networkmanager wpa_supplicant
 # audio (holo-audio.sh)

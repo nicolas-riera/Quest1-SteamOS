@@ -305,16 +305,33 @@ TemporaryFileSystem=/data/local/tmp" \
 Wants=android-trackingservice.service
 After=android-trackingservice.service
 PartOf=android-sensors-hal.service"
-	# q1handsd: Meta's hand tracking (libossdk) -> /run/q1track/hands for driver_quest1, and the hand/controller mode
-	# switch (/etc/quest1-hands: off, auto, hands; docs/hand-tracking.md). The hand skeleton and mesh come from Meta's own
-	# runtime app, unpacked from the system partition's VrDriver.apk to a tmpfs at start and removed once converted
-	unit q1handsd "q1handsd (Meta hand tracking -> /run/q1track/hands for driver_quest1)" root 		"BindReadOnlyPaths=/usr/local/lib/q1track/q1handsd:/data/local/tmp/q1handsd
+	# Static hand preparation took 782 ms after trackingservice on 2026-12-19.
+	# Skeleton mode exits before loading libossdk and needs no live session.
+	# Run alongside the HALs, in the same Android linker environment as serve.
+	cat > $U/android-q1hands-prep.service <<'EOF'
+[Unit]
+Description=Quest 1 tracking: prepare static hand skeleton and mesh
+Requires=android-tracking-setup.service
+After=android-tracking-setup.service
+
+[Service]
+Type=oneshot
+Environment=ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime
+BindReadOnlyPaths=/persist /run/q1track/__properties__:/dev/__properties__
+BindReadOnlyPaths=/usr/local/lib/q1track/q1handsd:/data/local/tmp/q1handsd
 TemporaryFileSystem=/data/local/tmp
-ExecStartPre=+/usr/local/sbin/q1-vrapi-extract
-ExecStartPre=-/usr/bin/env LD_LIBRARY_PATH=/run/q1track/vrapi /data/local/tmp/q1handsd skeleton /run/q1track/handskel.bin /run/q1track/vrapi/libvrapiimpl.so
-ExecStartPre=-+/usr/local/sbin/q1-vrapi-extract clean" 		"/data/local/tmp/q1handsd serve 90" "$W
+ExecStartPre=/usr/local/sbin/q1-vrapi-extract
+ExecStart=-/usr/bin/env LD_LIBRARY_PATH=/run/q1track/vrapi /data/local/tmp/q1handsd skeleton /run/q1track/handskel.bin /run/q1track/vrapi/libvrapiimpl.so
+ExecStopPost=-/usr/local/sbin/q1-vrapi-extract clean
+EOF
+	# Only the live hand bridge needs both the converted data and trackingservice.
+	unit q1handsd "q1handsd (Meta hand tracking -> /run/q1track/hands for driver_quest1)" root \
+		"BindReadOnlyPaths=/usr/local/lib/q1track/q1handsd:/data/local/tmp/q1handsd
+TemporaryFileSystem=/data/local/tmp" \
+		"/data/local/tmp/q1handsd serve 90" "$W
+Requires=android-q1hands-prep.service
 Wants=android-trackingservice.service
-After=android-trackingservice.service
+After=android-trackingservice.service android-q1hands-prep.service
 PartOf=android-sensors-hal.service"
 	# q1anchord: persists Meta's map (spatial anchor) and tells driver_quest1 whether its frame is the persisted one (frame-state) and whether the room can be shown (map-state)
 	unit q1anchord "q1anchord (persisted tracking map, /run/q1track/frame-state)" root "" /usr/local/sbin/q1anchord "$W
