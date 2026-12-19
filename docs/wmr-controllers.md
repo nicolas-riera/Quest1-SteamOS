@@ -561,6 +561,13 @@ exposure (38 us), at which a WMR controller's LEDs don't show. Once both control
 samples (21:38:20) and nothing looked again. The HAL's stream thread, which comes by for every headset IMU sample, now
 looks every 250 ms (`ids_update`, one thread at a time).
 
+### Installed by the scripts
+
+`device/holo-wmr.sh` writes the sensors HAL's drop-in (`zz-wmrhal.conf`: `libq1wmrhal.so` bound into `/odm/lib64`, a
+directory the HAL's linker namespace loads from, and preloaded), `tools/build-native.sh` and `src/q1track/build.sh`
+build the library into `/data/local/tmp`, as camtap. Checked on the development headset: the drop-in in `/etc` gives the
+unit the same preload as the hand-made one in `/run` (removed). Not yet built by `build-native.sh` on a headset or in CI.
+
 ### Left or right
 
 A Touch controller's LEDs blink an identifying pattern; a WMR controller lights all of them on every exposure, and the two
@@ -574,8 +581,6 @@ gravity direction narrows the brute matching's hypotheses, so a correct and well
 
 - Both controllers tracked together, worn: the last fixes (brightness, reconnection) are not yet checked worn.
 - Left or right confusion while one is lost (above).
-- Make it permanent: the shim's drop-in (`zz-wmrhal`) into `device/holo-android-tracking.sh`, `q1wmrhal` into
-  `src/q1track/build.sh` and `tools/build-native.sh` (installed by hand on the development headset so far).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
 - The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).

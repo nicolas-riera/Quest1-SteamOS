@@ -26,3 +26,10 @@ gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-Wl,-soname,libq1hexagon72.so -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined -Wl,--no-as-needed \
 	-o q1hexagon.so q1hexagon.c $S/libhexagon.so $S/liblog.so $S/libadsprpc_system.so $B/libc.so $B/libdl.so
 ls -la q1hexagon.so
+# q1wmrhal: the WMR controllers for Meta's tracking (q1wmrhal.c), install as /data/local/tmp/libq1wmrhal.so
+# (device/holo-wmr.sh preloads it into the sensors HAL)
+gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
+	-shared -fPIC -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
+	-Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
+	-o libq1wmrhal.so q1wmrhal.c $B/libc.so $B/libdl.so -lgcc
+ls -la libq1wmrhal.so

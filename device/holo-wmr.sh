@@ -6,12 +6,15 @@
 #    marks them Trusted in BlueZ once paired (Steam's Bluetooth page pairs without that). As root: hidraw nodes are
 #    root's, and bluetoothctl trust.
 #  - /var/lib/q1wmr: each controller's configuration, cached (reading it over Bluetooth takes ~4 s).
+#  - android-sensors-hal.service.d/zz-wmrhal.conf: Meta's sensors HAL preloads q1wmrhal (src/q1track/q1wmrhal.c, built
+#    by tools/build-native.sh into /data/local/tmp), which gives the WMR controllers to Meta's tracking in place of the
+#    Touch controllers. Bound into /odm/lib64, a directory the HAL's linker namespace loads from.
 set -e
 case "$1" in
 install) ;;
 uninstall)
 	systemctl disable --now q1-wmr.service 2>/dev/null || true
-	rm -f /etc/systemd/system/q1-wmr.service
+	rm -f /etc/systemd/system/q1-wmr.service /etc/systemd/system/android-sensors-hal.service.d/zz-wmrhal.conf
 	systemctl daemon-reload
 	exit 0 ;;
 *) echo "usage: $0 install|uninstall" >&2; exit 2 ;;
@@ -33,6 +36,16 @@ MemoryHigh=16M
 
 [Install]
 WantedBy=multi-user.target
+UNIT
+
+mkdir -p /etc/systemd/system/android-sensors-hal.service.d
+# "-": without the library (an image built without it) the HAL starts as it is, bionic's linker only warning
+cat > /etc/systemd/system/android-sensors-hal.service.d/zz-wmrhal.conf <<'UNIT'
+[Service]
+BindReadOnlyPaths=-/data/local/tmp/libq1wmrhal.so:/odm/lib64/libq1wmrhal.so
+ExecStart=
+ExecStart=/usr/bin/env LD_PRELOAD=/odm/lib64/libq1wmrhal.so /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service
+SyslogIdentifier=sensors-hal
 UNIT
 
 systemctl daemon-reload
