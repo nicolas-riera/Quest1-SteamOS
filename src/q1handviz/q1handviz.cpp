@@ -1,6 +1,6 @@
 // q1handviz: draws Meta's tracked hands in SteamVR the way Meta's OS does (docs/hand-tracking.md, "Visualisation"):
-// Meta's own hand mesh (q1handsd converts it from the system's runtime app to /run/q1track/handmesh.bin at each
-// start), skinned with every finger's bones, translucent grey with a bright rim, faded toward the wrist; and, while
+// Meta's own hand mesh (q1handsd converts it from the system's runtime app to /run/q1track/handmesh.bin once per
+// boot), skinned with every finger's bones, translucent grey with a bright rim, faded toward the wrist; and, while
 // the palm faces the user, the floating round button by the fingertips (Menu on the left hand, Oculus on the right),
 // blue while pressed.
 //

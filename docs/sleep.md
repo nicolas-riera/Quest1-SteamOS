@@ -43,7 +43,9 @@ The behaviour the user asked for (2026-12-16), after reading what a stock Quest 
    - the Wi-Fi's connected stage ends after `wifi=` seconds (600): its radio off;
    - the battery check: every `check=` seconds (1800), every 10 min under 15 %, every 2 min near the power-off level,
      every 5 min while charging (awake 1 s so that q1-led paints the charge's colour: red under 10 %, orange, green);
-     **power off at `lowbat=` % (5) or less when not charging**. Put to sleep at 5 % or less: at 2 %, or after 10 min.
+     **power off at `lowbat=` % (5) or less when not charging**. If sleep starts on
+     battery at or below the configured threshold, only 2 % or less can trigger shutdown during the first 10 min
+     (a lower configured threshold still wins).
    On return from a suspend: the RTC → the timers, suspend again; the power button or the headset put on (a press or
    a PROX_ON after the resume) → leave; anything else → counted, suspend again (the storm guard as before).
 5. Exit: the apps thawed and the flag gone first (Monado lights the panels), then the wake worker (audio beside
@@ -209,7 +211,7 @@ charge colours on a charger, the charging sound while asleep, the Wi-Fi's interr
 Left (the user chose not to run them for now):
 1. An overnight sleep unplugged, then `--report`: the mean current, the CPUs' awake share, the `other` resumes. The
    19 min run above gave -17.8 mA with its awake parts; the target is under ~10 mA.
-2. The low-battery power-off (`lowbat=100` unplugged: the headset powers off at the first check; set it back), and a
+2. The low-battery power-off (procedure below), and a
    sleep started at 5 % or less. It goes through the same kernel power-off as "Shut down" from Steam, which crashed
    the headset on 2026-11-21 (docs/frame-mode.md, Power): the headset may come back in Android instead.
 3. Open: a sleep animation, waking by a controller's button, the SoC's lowest modes (#102). Items 1 and 2: #103.
@@ -231,3 +233,24 @@ battery, with no ssh session. The sleep log line:
 - Either way it is above the ~10 mA target. With the CPUs asleep, what is left is the SoC never going below XO on
   (`rpm_stats` counts 0 since the first sleeps, #102) and the chips that stay powered (Wi-Fi, Bluetooth, modem).
 - The low-battery power-off and the sleep started at 5 % are still to be checked (#103).
+
+### Checking low-battery shutdown (2026-12-18, issue #103)
+
+Save any work first. Record the contents of `/etc/quest1-sleep` or that it was absent. Use the normal power button
+sleep with the headset off your head. Keep a timer and a charger handy. A reboot into Android counts as a failed
+shutdown. After each run, restore the original file (remove a temporary one if originally absent) as soon as
+SteamOS is accessible, before another sleep. Check `quest1-standby --report` for the starting and ending charge,
+elapsed time and `POWER OFF`. Confirm separately that the headset stayed off.
+
+1. **First check after unplugging.** With plenty of charge, set `lowbat=100` and start sleep **while charging**.
+   Wait about 30 s for standby to settle, then unplug without waking it. The first check is scheduled 5 min after
+   setup because the initial reading was charging. Expect shutdown at that check. If still asleep after 6 min,
+   wake it and inspect the report. Starting unplugged with this setting puts every valid charge level in the
+   10 min grace period, so it cannot test normal first-check shutdown above 2 %.
+2. **Starting at 5 %.** Use the default `lowbat=5` and unplug **before** starting sleep at 5 %. Checks run every
+   2 min. At 3–5 % the headset should stay asleep until the first check at or after 10 min. A reading of 2 % or
+   less should trigger shutdown at that check even during the grace period. If still asleep after 11 min, wake
+   and recharge it. Record which condition occurred.
+
+Host simulations in `tests/test_sleep.py` cover both plug timings and both ways the 5 % sleep ends. They check
+when standby requests shutdown from systemd. Actual kernel power-off remains unverified.

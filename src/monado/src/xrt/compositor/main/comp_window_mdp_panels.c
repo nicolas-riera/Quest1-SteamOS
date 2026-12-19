@@ -392,7 +392,7 @@ take_splash_locked(struct mdp_target *t, bool blank)
 		return;
 	}
 	struct stat st;
-	// q1splash holds the lock only while it blanks the panels itself (its timeout)
+	// q1splash holds the lock during playback and while changing panel power.
 	if (flock(fd, LOCK_EX) == 0 && fstat(fd, &st) == 0 && st.st_nlink > 0) {
 		unlink(MDP_SPLASH_HOLD);
 		unlink(MDP_SPLASH_OFF);

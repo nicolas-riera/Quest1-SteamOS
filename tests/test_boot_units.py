@@ -1,0 +1,683 @@
+"""Boot path ordering and script checks (device/*.sh), run without a headset.
+
+2026-12-18 boot trace: android-modem took 6.5 s (6 s of fixed sleeps), holo-audio 3.3 s, the splash movie
+5.4 s; the modem split lets holo-audio, tracking, NetworkManager and Steam start ~5 s earlier, and the
+Wi-Fi stage only gates NetworkManager, not audio/tracking. These tests pin those unit dependencies and
+the modem script's staged, polled bring-up. What only the headset can confirm is the real timings and that
+the daemons register before their consumers ask (docs/performance.md, 2026-12-18).
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+DEVICE = Path(ROOT) / "device"
+MODEM = DEVICE / "holo-android-modem.sh"
+WIFI = DEVICE / "holo-wifi.sh"
+STEAM = DEVICE / "holo-steam-session.sh"
+TRACKING = DEVICE / "holo-android-tracking.sh"
+AUDIO = DEVICE / "holo-audio.sh"
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def heredoc(text, marker):
+    """The body of the here-document starting after `<<'<marker>'` up to a line with <marker>."""
+    out = []
+    for block in re.findall(r"<<'" + re.escape(marker) + r"'\n(.*?)\n" + re.escape(marker) + r"\n", text, re.S):
+        out.append(block)
+    return out
+
+
+def unit_block(text, unit_name):
+    """The [Unit]/[Service] heredoc written to /etc/systemd/system/<unit_name> (marker EOF or EOF2)."""
+    m = re.search(
+        r"cat > [^\n]*" + re.escape(unit_name) + r"[^\n]*<<'([^']+)'\n(.*?)\n\1\n", text, re.S)
+    assert m, "no heredoc for %s" % unit_name
+    return m.group(2)
+
+
+def shell_func(text, name):
+    """The shell function `name() { ... }`, up to its closing brace at the start of a line."""
+    assert "\n%s() {" % name in text, "no shell function %s" % name
+    return name + "() {" + text.split("\n%s() {" % name, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+
+
+def sh_or_skip():
+    sh = shutil.which("sh")
+    if not sh or sys.platform == "win32":
+        pytest.skip("no POSIX sh on this PC")
+    return sh
+
+
+def test_scripts_parse():
+    sh = sh_or_skip()
+    for path in (MODEM, WIFI, STEAM, TRACKING, AUDIO):
+        r = subprocess.run([sh, "-n", str(path)], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, "%s: %s" % (path.name, r.stderr)
+
+
+def test_modem_split_in_four_stages():
+    text = read(MODEM)
+    for fn in ("prep", "rpc", "core", "wifi", "start", "stop"):
+        assert "\n%s() {" % fn in text, "missing %s()" % fn
+    start = shell_func(text, "start")
+    assert re.search(r"prep\s*\n\s*rpc\s*\n\s*core\s*\n\s*wifi", start), start
+
+    # No fixed multi-second waits left (the old 2+1+1+2 s). The only numeric sleeps are short registration pauses.
+    sleeps = [float(v) for v in re.findall(r"\bsleep\s+([0-9]+(?:\.[0-9]+)?)", text)]
+    assert sleeps and max(sleeps) <= 0.5, sleeps
+
+    # Wait by exact process comm only (never -f: it could match the caller's ssh command line). The poll reads
+    # /proc/<pid>/comm itself: spawning pgrep per poll cost ~1.5 s of the rpc stage at boot (2026-12-18).
+    wait = shell_func(text, "wait_proc")
+    assert "/proc/[0-9]*/comm" in wait
+    assert "pgrep" not in wait
+    assert not re.search(r"pgrep\s+-[a-zA-Z]*f", text)
+    assert not re.search(r"pkill\s+-[a-zA-Z]*f", text)
+
+    # The ADSP (holo-audio) waits for remote storage, not binder or Wi-Fi.
+    rpc = shell_func(text, "rpc")
+    core = shell_func(text, "core")
+    wifi = shell_func(text, "wifi")
+    launches = ("$V/qrtr-ns", "$V/pd-mapper", "/system/bin/servicemanager", "$V/vndservicemanager")
+    for daemon in launches:
+        assert daemon in (rpc if daemon in launches[:2] else core)
+        assert daemon not in wifi, "wifi() must not start %s" % daemon
+    assert "for d in rmt_storage tftp_server" in rpc
+    assert "rmt_storage" not in wifi and "tftp_server" not in wifi
+    assert "$V/cnss-daemon" in wifi and "boot_wlan" in wifi
+    assert "$V/cnss-daemon" not in core and "boot_wlan" not in core
+    # QRTR namespace before pd-mapper, pd-mapper before the remote file system / binder users rely on it.
+    assert rpc.index("$V/qrtr-ns") < rpc.index("$V/pd-mapper") < rpc.index("for d in rmt_storage")
+    # Wi-Fi requires the core marker; core requires the prep marker.
+    assert "$L/started" in wifi
+    assert "$L/prep" in shell_func(text, "prep")
+
+
+def test_modem_install_writes_four_ordered_units():
+    text = read(MODEM)
+    prep = unit_block(text, "android-modem-prep.service")
+    rpc = unit_block(text, "android-modem-rpc.service")
+    core = unit_block(text, "android-modem.service")
+    wifi = unit_block(text, "android-modem-wifi.service")
+    assert "ExecStart=/usr/local/sbin/holo-android-modem prep" in prep
+    assert "ExecStart=/usr/local/sbin/holo-android-modem core" in core
+    assert "ExecStart=/usr/local/sbin/holo-android-modem wifi" in wifi
+    assert "Requires=android-modem-prep.service" in rpc and "After=android-modem-prep.service" in rpc
+    assert "Requires=android-modem-rpc.service" in core and "After=android-modem-rpc.service" in core
+    assert "ExecStart=/usr/local/sbin/holo-android-modem rpc" in rpc
+    assert "Requires=android-modem.service" in wifi and "After=android-modem.service" in wifi
+    assert "Requires=holo-android-blobs.service" in prep and "After=holo-android-blobs.service" in prep
+    enable = re.search(r"systemctl enable[^\n]*", text).group(0)
+    for unit in ("android-modem-prep.service", "android-modem-rpc.service", "android-modem.service", "android-modem-wifi.service"):
+        assert unit in enable, enable
+    # Never stop the modem from Linux (AGENTS.md safety rule): stop() only reports it stays up.
+    stop = shell_func(text, "stop")
+    assert "left running until reboot" in stop
+    commands = "\n".join(l for l in stop.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\b(kill|pkill|systemctl)\b", commands), commands
+    assert not re.search(r"^\s*reboot\b", commands, re.M), commands
+
+
+def test_wait_proc_polls_by_name_and_is_bounded(tmp_path):
+    sh = sh_or_skip()
+    if not Path("/proc").is_dir():
+        pytest.skip("no /proc on this host")
+    text = read(MODEM)
+    fn = shell_func(text, "wait_proc")
+    # A real process whose comm is a unique name: wait_proc must find it through /proc/<pid>/comm.
+    name = "q1wait%d" % (os.getpid() % 100000)
+    exe = tmp_path / name
+    shutil.copy("/bin/sleep", exe)
+    exe.chmod(0o755)
+    proc = subprocess.Popen([str(exe), "30"])
+    try:
+        script = f"PATH=/usr/bin:/bin\n{fn}\nwait_proc {name}\n"
+        r = subprocess.run([sh, "-c", script], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+        # An unknown name -> 60 poll steps (59 sleeps) and failure; sleep is stubbed so this takes no time.
+        sleeps = tmp_path / "sleeps"
+        (tmp_path / "sleep").write_text("#!/bin/sh\necho \"$*\" >> %s\n" % sleeps, encoding="utf-8")
+        (tmp_path / "sleep").chmod(0o755)
+        script2 = f"PATH={tmp_path}:/usr/bin:/bin\n{fn}\nwait_proc no-such-process-q1\n"
+        r = subprocess.run([sh, "-c", script2], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert sleeps.read_text().splitlines() == ["0.05"] * 59
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_tracking_v72_dropin_reloads_only_when_changed(tmp_path):
+    text = read(TRACKING)
+    # The drop-in is decided at every boot from v72_on(), before trackingservice; the install only removes an
+    # old /etc copy. A reload happens only when the file changed: unconditional daemon-reload blocked PID 1 for
+    # ~1.3 s at boot (2026-12-18) and stalled every unit that completed meanwhile.
+    assert "v72_dropin   # the binds that go with the property just written" in text
+    assert text.index("mv -f $R/__properties__.new $R/__properties__") < text.index("v72_dropin   #")
+    fn = shell_func(text, "v72_dropin")
+    assert 'cmp -s $D.new $D' in fn.split('systemctl daemon-reload', 1)[0]
+    assert '[ "$changed" = 1 ] && systemctl daemon-reload' in fn
+    assert fn.count("systemctl daemon-reload") == 1
+    install = shell_func(text, "install_units")
+    assert "hands-v72.conf" in install
+    assert "> $D" not in install and "if v72_on" not in install
+
+    sh = sh_or_skip()
+    # Run the real function with its absolute paths redirected; v72_on and systemctl are stubbed.
+    body = (fn.replace("/run/systemd/system", str(tmp_path / "run-sd"))
+              .replace("/etc/systemd/system", str(tmp_path / "etc-sd"))
+              .replace("/data/quest1", str(tmp_path / "data-quest1"))
+              .replace("/android/system/etc/handtracking/runtime/quest", str(tmp_path / "q"))
+              .replace("/system/etc/handtracking/runtime/hollywood", str(tmp_path / "h")))
+    reloads = tmp_path / "reloads"
+    prelude = f"""PATH=/usr/bin:/bin
+V72={tmp_path}/v72
+v72_on() {{ [ -e {tmp_path}/on ]; }}
+systemctl() {{ echo "$*" >> {reloads}; }}
+"""
+    run = lambda: subprocess.run([sh, "-c", prelude + body + "\nv72_dropin\n"], capture_output=True,
+                                 text=True, timeout=30)
+
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not reloads.exists()  # no v72 engine, no old copy: nothing changed
+
+    old = tmp_path / "etc-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
+    old.parent.mkdir(parents=True)
+    old.write_text("[Service]\n")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not old.exists()
+    assert reloads.read_text().splitlines() == ["daemon-reload"]
+
+    (tmp_path / "on").write_text("")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    new = tmp_path / "run-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
+    assert "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so" in new.read_text()
+    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
+
+    r = run()  # same content: no reload
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
+    assert not (new.parent / "hands-v72.conf.new").exists()
+
+
+def test_audio_static_mixer_batched_into_one_amixer():
+    start = shell_func(read(AUDIO), "start")
+    # One amixer process for all static controls (25 separate forks took ~1 s at boot, 2026-12-18).
+    assert start.count("| amixer -q -c \"$c\" -s") == 1
+    assert "amixer -q -c \"$c\" cset" not in start
+    assert "a() {" not in start
+    for cset in ("PRIM_MI2S_RX Format' S24_3LE", "PRIM_MI2S_TX Channels' Two", "EQ Pre Gain' 10",
+                 "MIC Volume' 11,11", "EQ Band $b' $g"):
+        assert cset in start
+
+
+def test_udev_v4l_rule_skips_v4l_id_but_keeps_by_path():
+    text = read(STEAM)
+    m = re.search(r"cat > /etc/udev/rules\.d/60-persistent-v4l\.rules <<'EOF'\n(.*?)\nEOF\n", text, re.S)
+    assert m, "no 60-persistent-v4l.rules heredoc"
+    rule = m.group(1)
+    assert 'KERNEL=="video32|video33", GOTO="persistent_v4l_end"' in rule
+    assert 'KERNEL=="video*", GOTO="persistent_v4l_no_id"' in rule
+    assert rule.index('KERNEL=="video*", GOTO="persistent_v4l_no_id"') < rule.index('IMPORT{program}="v4l_id $devnode"')
+    assert rule.index('IMPORT{program}="v4l_id $devnode"') < rule.index('LABEL="persistent_v4l_no_id"')
+    assert rule.index('LABEL="persistent_v4l_no_id"') < rule.index('IMPORT{builtin}="path_id"')
+    assert 'SYMLINK+="v4l/by-path/$env{ID_PATH}-video-index$attr{index}"' in rule
+    assert 'LABEL="persistent_v4l_end"' in rule
+
+
+def test_network_manager_waits_for_wifi_stage_not_core():
+    text = read(WIFI)
+    dropin = unit_block(text, "NetworkManager.service.d/quest1-after-modem.conf")
+    # NetworkManager must wait until wlan0 exists (Wi-Fi firmware), not merely for the modem core.
+    assert "After=android-modem-wifi.service" in dropin
+    assert "Wants=android-modem-wifi.service" in dropin
+    assert not re.search(r"After=android-modem\.service\b", dropin)
+
+
+def test_steam_retries_once_quickly_then_backs_off():
+    lines = unit_block(read(STEAM), "steam.service").splitlines()
+    for setting in ("Restart=always", "RestartSec=1s", "RestartSteps=1", "RestartMaxDelaySec=5s"):
+        assert setting in lines
+
+
+def test_steam_does_not_wait_for_network_online():
+    text = read(STEAM)
+    steam = unit_block(text, "steam.service")
+    after = [l for l in steam.splitlines() if l.startswith("After=")]
+    assert after, steam
+    assert not any("network-online.target" in l for l in after), after
+    joined = "\n".join(after)
+    assert "xvfb.service" in joined and "user@1000.service" in joined
+    assert "Wants=user@1000.service" in steam
+
+
+def test_tracking_setup_uses_prep_and_tracking_boot_keeps_core_binder():
+    text = read(TRACKING)
+    setup = unit_block(text, "android-tracking-setup.service")
+    assert "android-modem-prep.service" in setup
+    assert not re.search(r"android-modem\.service\b", setup), setup
+    # The Meta stack still needs the binder managers from the core stage.
+    boot = unit_block(text, "android-tracking-boot.service")
+    after = [l for l in boot.splitlines() if l.startswith("After=")][0]
+    assert "android-modem-prep.service" in after and "android-modem.service" not in after
+    assert "Wants=android-modem.service" in boot
+    assert "After=android-tracking-setup.service android-hwservicemanager.service android-modem.service" in text
+    assert "meta_start || true" not in text
+    assert "android-modem-wifi" not in after
+
+
+def test_audio_waits_for_rpc_not_binder_or_wifi():
+    text = read(AUDIO)
+    unit = unit_block(text, "holo-audio.service")
+    after = [l for l in unit.splitlines() if l.startswith("After=")][0]
+    assert "android-modem-rpc.service" in after
+    assert "android-modem.service" not in after
+    assert "android-modem-wifi.service" not in after
+    assert "holo-audio.service" in unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]
+
+
+def test_boot_probe_defers_only_legacy_work():
+    patch = read(Path(ROOT) / "kernel/smb2-defer-legacy.patch")
+    assert "kernel/smb2-defer-legacy.patch" in read(Path(ROOT) / "tools/build-boot.sh")
+    assert patch.index("device_init_wakeup") < patch.index("+\t\tschedule_work") < patch.index("QPNP SMB2 probed")
+    assert "chg->boot_legacy_pending = true;" in patch
+    assert patch.index("smblib_usb_typec_change(chg)") < patch.index("chg->boot_legacy_pending = false;")
+    assert not re.search(r"^-[^-].*(msleep|mutex_|cancel_work)", patch, re.M)
+
+
+def test_kernel_keeps_tracing_and_function_symbols():
+    options = {}
+    for path in ("recon/kernel.config", "kernel/steamos.config"):
+        for line in read(Path(ROOT) / path).splitlines():
+            m = re.match(r"(?:# )?CONFIG_(\w+)(?:=(\w+)| is not set)$", line)
+            if m:
+                options[m[1]] = m[2] or "n"
+    assert options["KALLSYMS_ALL"] == "n"
+    for name in ("KALLSYMS", "FTRACE", "DEBUG_FS", "DM_VERITY_FEC"):
+        assert options[name] == "y"
+
+
+def test_session_generator_keeps_unrelated_ordering(tmp_path):
+    script = unit_block(read(STEAM), "system-generators/q1-user-sessions")
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    name = "systemd-user-sessions.service"
+    source = "[Unit]\nAfter=home.mount network.target nss-user-lookup.target\nAfter=network.target remote-fs.target\nWants=network.target\n"
+    (vendor / name).write_text(source)
+    subprocess.run([sh_or_skip(), "-c", script.replace("/usr/lib/systemd/system", str(vendor)),
+                    "generator", str(tmp_path)], check=True)
+    assert (tmp_path / name).read_text() == source.replace("network.target ", "")
+
+
+def test_tracking_one_blocking_transaction():
+    text = read(TRACKING)
+    script = shell_func(text, "meta_start")
+    assert script.count("systemctl start") == 1 and "--no-block" not in script
+    for unit in ("$BASE", "android-sensors-hal", "android-q1trackd", "android-trackingservice",
+                 "android-cameramuxmode", "android-calibration", "android-q1handsd", "android-q1anchord"):
+        assert unit in script
+    assert "After=android-sensors-hal.service" in text
+    assert re.search(r"After=android-runtimeipcbroker.service .*android-adsprpcd.service", text)
+
+
+def test_splash_order_and_handoff():
+    shell = read(DEVICE / "holo-bootsplash.sh")
+    unit = unit_block(shell, "quest1-bootsplash.service")
+    assert "After=android-gralloc.service\n" in unit
+    assert "Before=monado.service" in unit
+    player = unit_block(shell, "q1splash-play")
+    assert "pulsesink" in player and "leaky=" not in player and "pacat" not in player
+    assert "timeout -k 2 15" in player
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    assert src.index("flock(lock_fd, LOCK_EX) < 0) {") < src.index("notify_ready();")
+    assert src.index("notify_ready();") < src.index("hold_last_frame(fb,")
+    assert "if (flock(lock_fd, LOCK_UN) < 0)" in src
+
+
+@pytest.mark.parametrize("output", ["ready", "late", "absent", "hung"])
+def test_splash_waits_for_real_output(tmp_path, output):
+    import os
+
+    if not shutil.which("bash") or not shutil.which("timeout") or sys.platform != "linux":
+        pytest.skip("Linux playback wrapper needs bash and timeout")
+    script = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
+    assert "ExecStartPost=/usr/bin/touch /run/quest1-audio-ready" in read(AUDIO)
+    # Replace device paths and sinks only. Exercise the real bounded polling loop.
+    script = script[script.index("P=/run/user/"):]
+    script = script.replace("-S $1", "-f pulse").replace("/run/quest1-audio-ready", "card")
+    script = script.replace("timeout -k 1 8", "timeout -k 1 0.8")
+    script = script.split(" |\n\tLD_PRELOAD", 1)[0]
+    (tmp_path / "pulse").touch()
+    if output != "absent":
+        (tmp_path / "card").touch()
+    for name, body in {
+        "pactl": """
+echo query >> events
+if [ "$MODE" = hung ]; then sleep 4; fi
+if [ "$MODE" = late ] && [ ! -f waiting ]; then
+    touch waiting
+    echo auto_null
+else
+    echo quest1-output
+fi
+""",
+        "gst-launch-1.0": 'echo play >> events; echo "$@"',
+    }.items():
+        f = tmp_path / name
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, timeout=3, check=True,
+                            env=dict(os.environ, MODE=output, PATH=str(tmp_path) + ":" + os.environ["PATH"]),
+                            capture_output=True, text=True)
+    events = (tmp_path / "events").read_text().splitlines()
+    assert events == ["query"] * {"ready": 1, "late": 2, "absent": 0, "hung": 1}[output] + ["play"]
+    assert ("pulsesink" in result.stdout) == (output in ("ready", "late"))
+    assert "fdsink" in result.stdout
+
+
+def test_battery_publishes_before_upower(tmp_path):
+    script = read(DEVICE / "holo-battery.sh")
+    unit = unit_block(script, "quest1-battery.service")
+    assert "After=upower.service" not in unit and "Wants=upower.service" in unit
+    helper = unit_block(script, "q1-battery").replace("/sys/class/power_supply", "./power").replace("/run/vpower", "./out")
+    helper = helper.replace("sleep 1 &", "exit 0")
+    for path, value in {"battery/capacity": 50, "battery/status": "Discharging",
+                        "battery/charge_full": 3000000, "battery/current_now": 1000000,
+                        "usb/online": 0, "dc/online": 0}.items():
+        f = tmp_path / "power" / path
+        f.parent.mkdir(exist_ok=True, parents=True)
+        f.write_text(str(value) + "\n")
+    stub = "busctl() { touch queried; }\nsystemctl() { touch queried; }\n"
+    subprocess.run([sh_or_skip(), "-c", stub + helper], cwd=tmp_path, check=True, timeout=4)
+    assert not (tmp_path / "queried").exists()
+    values = {f.name: f.read_text().strip() for f in (tmp_path / "out").iterdir()}
+    assert values == dict(battery_percent="50", battery_status="Discharging", ac_status="Disconnected",
+                          secs_until_battery_full="0", secs_until_shutdown_request="5400")
+
+
+def test_splash_first_commit_waits_for_movie(tmp_path):
+    """Exercise the actual lock and unlink handshake without a framebuffer."""
+    cc = shutil.which("cc")
+    if sys.platform != "linux" or not cc:
+        pytest.skip("Linux flock test needs a host C compiler")
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    hold = src[src.index("static bool hold_last_frame"):src.index("static size_t read_full")]
+    begin = src[src.index("static int begin_handoff"):src.index("// The last frame (in")]
+    harness = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <linux/fb.h>
+#define HOLD_FILE "hold"
+#define OFF_FILE "off"
+struct buffer { int unused; };
+static bool stop;
+static int commit(int fd, const struct buffer *b) { abort(); }
+static void notify_ready(void) {
+    int fd = open(HOLD_FILE, O_RDWR);
+    assert(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    close(fd);
+}
+""" + begin + hold + """
+int main(void) {
+    int lock_fd = begin_handoff();
+    assert(lock_fd >= 0);
+    int other = open(HOLD_FILE, O_RDWR);
+    assert(other >= 0);
+    assert(flock(other, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+        close(lock_fd);
+        assert(!flock(other, LOCK_EX));
+        assert(!unlink(HOLD_FILE));
+        _exit(0);
+    }
+    close(other);
+    bool lit;
+    assert(hold_last_frame(-1, NULL, lock_fd, &lit));
+    int status;
+    assert(waitpid(child, &status, 0) == child && status == 0);
+    return 0;
+}
+"""
+    subprocess.run([cc, "-x", "c", "-", "-o", "handoff"], input=harness, text=True,
+                   cwd=tmp_path, check=True, timeout=15)
+    subprocess.run(["./handoff"], cwd=tmp_path, check=True, timeout=5)
+
+
+def test_splash_can_commit_while_waiting_for_audio(tmp_path):
+    if sys.platform != "linux" or not shutil.which("bash"):
+        pytest.skip("Linux playback wrapper")
+    player = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
+    player = player[player.index("P=/run/user/"):].split("LD_PRELOAD=", 1)[0]
+    player = player.replace("/run/quest1-audio-ready", "card").replace("-S $1", "-f card")
+    player = player.replace("timeout -k 1 8", "timeout -k 1 1")
+    # Only the consumer can make the fake card ready. A serial audio wait times out.
+    stub = 'pactl() { echo output; }\nexport -f pactl\n'
+    player = player.replace("timeout -k 2 15 gst-launch-1.0", "echo")
+    result = subprocess.run(["bash", "-c", stub + player + "{ touch card; cat; }"],
+                            cwd=tmp_path, timeout=4, capture_output=True, text=True, check=True)
+    assert "pulsesink" in result.stdout
+
+
+def test_splash_ready_on_cached_commit_or_first_movie_frame(tmp_path):
+    """Run the real playback loop with simulated display and decoder, including decode failure."""
+    cc = shutil.which("cc")
+    if sys.platform != "linux" or not cc:
+        pytest.skip("Linux flock test needs a host C compiler")
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    begin = src[src.index("static int begin_handoff"):src.index("// The last frame (in")]
+    loop = src[src.index("int lock_fd = -1;"):]
+    harness = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#include <linux/fb.h>
+#define HOLD_FILE "hold"
+#define OFF_FILE "off"
+static int mode, reads, ready, commits, stop;
+static void notify_ready(void) {
+    assert(++ready == 1);
+    assert(reads == (mode == 1 || mode == 2));
+}
+static int read_cache(void *p, size_t n) { memset(p, 0, n); return mode != 1; }
+static int read_full(int fd, void *p, size_t n) {
+    memset(p, 0, n);
+    return reads++ || mode == 3 ? 0 : n;
+}
+static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0; }
+#define draw(...) 0
+#define write_cache(...) ((void)0)
+#define mark_lit() ((void)0)
+#define hold_last_frame(...) true
+""" + begin + """
+static int play(void) {
+    int w = 1, h = 1, fb = -1, bufs[2];
+""" + loop + """
+int main(void) {
+    for (mode = 0; mode < 4; mode++) {
+        reads = ready = commits = 0;
+        assert(play() == (mode == 3));
+        assert(ready == 1 && access(HOLD_FILE, F_OK) != 0);
+    }
+}
+"""
+    subprocess.run([cc, "-x", "c", "-", "-o", "player"], input=harness, text=True,
+                   cwd=tmp_path, check=True, timeout=15)
+    subprocess.run(["./player"], cwd=tmp_path, check=True, timeout=5)
+
+
+def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
+    helper = unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset")
+    ns = {}
+    definitions, dispatch = helper.split("\ncmd = ", 1)
+    exec(definitions, ns)
+    events = []
+    ns["run"] = lambda full, passes: events.append(("global", full, passes))
+    monkeypatch.setattr(os, "getpid", lambda: 104)
+    ns["target"] = lambda pid: {"101": "tracking", "102": "rest", "104": "tracking"}.get(pid)
+    ns["move"] = lambda pid, group: events.append((pid, group))
+    ns["M"] = str(tmp_path)
+    (tmp_path / "tracking").mkdir()
+    (tmp_path / "rest").mkdir()
+    ns["SYSTEM_SLICE"] = str(tmp_path)
+    unit = "android-sensors-hal.service"
+    (tmp_path / unit).mkdir()
+    # Another process may exit while systemd runs the post-start hook.
+    (tmp_path / unit / "cgroup.procs").write_text("101\n102\n103\n104\n")
+
+    def quick(*args):
+        events.clear()
+        monkeypatch.setattr(sys, "argv", ["q1-cpuset", "quick", *args])
+        exec("cmd = " + dispatch, ns)
+        return events.copy()
+
+    assert quick(unit) == [("101", "tracking"), ("102", "rest")]
+    for args in ((), ("android-ovrstub.service",), ("android-q1handsd.service",),
+                 ("android-missing.service",)):
+        assert quick(*args) == [("global", False, 1)]
+    (tmp_path / "tracking").rmdir()
+    assert quick(unit) == [("global", False, 1)]
+    assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
+
+
+@pytest.mark.parametrize("mode, expected", [("meta", 17), ("imu", 0)])
+def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
+    (tmp_path / "mode").write_text(mode + "\n")
+    stub = 'systemctl() { echo "$*" >> calls; return 17; }\n'
+    script = read(TRACKING).replace("/etc/quest1-tracking", "./mode")
+    result = subprocess.run([sh_or_skip(), "-c", stub + script, "tracking", "boot"],
+                            cwd=tmp_path, timeout=5)
+    assert result.returncode == expected
+    calls = tmp_path / "calls"
+    if mode == "meta":
+        [start] = calls.read_text().splitlines()
+        assert start.startswith("start ") and "--no-block" not in start
+        assert "android-q1trackd" in start and "android-q1handsd" in start
+    else:
+        assert not calls.exists()
+
+
+def test_hand_prep_can_overlap_tracking_but_gates_hands():
+    text = read(TRACKING)
+    prep = unit_block(text, "android-q1hands-prep.service")
+    assert "Type=oneshot" in prep and "RemainAfterExit=yes" not in prep
+    assert "Requires=android-tracking-setup.service" in prep
+    assert "After=android-tracking-setup.service" in prep
+    assert "android-trackingservice.service" not in prep
+    assert "TemporaryFileSystem=/data/local/tmp" in prep
+    assert "ExecStart=/usr/local/sbin/holo-android-tracking prepare-hands" in prep
+    assert "prepare-hands) prepare_hands ;;" in text
+    assert "RuntimeDirectory=q1track/vrapi" in prep
+    hands = text.split("unit q1handsd ", 1)[1].split("PartOf=", 1)[0]
+    assert "Requires=android-q1hands-prep.service" in hands
+    assert "After=android-trackingservice.service android-q1hands-prep.service" in hands
+    assert "ExecStartPre" not in hands
+
+
+def test_vrapi_extract_selects_hand_dependencies(tmp_path):
+    import zipfile
+
+    if not shutil.which("bsdtar"):
+        pytest.skip("bsdtar required for APK extraction")
+    libs = ["libvrapiimpl.so", "libtrex_keyboard_tracking_asset_server_plugin.so",
+            "libtrex_haptics_server_plugin.so", "liblib_trex_loader_shared.so", "libloaderimpl.so"]
+    mesh = "hand_left.ovrhandmesh_v0"
+    script = read(DEVICE / "q1-vrapi-extract.sh").replace("/system/priv-app/VrDriver/", "./")
+    script = script.replace("/run/q1track/vrapi", "./vrapi")
+    out = tmp_path / "vrapi"
+    with zipfile.ZipFile(tmp_path / "VrDriver.apk", "w") as apk:
+        for name in libs + ["libunrelated.so"]:
+            apk.writestr("lib/arm64-v8a/" + name, name)
+        apk.writestr("lib/armeabi-v7a/libloaderimpl.so", "wrong ABI")
+        apk.writestr("res/raw/" + mesh, mesh, zipfile.ZIP_DEFLATED)
+
+    def run(*args):
+        return subprocess.run([sh_or_skip(), "-c", script, "extract", *args], cwd=tmp_path, timeout=5)
+
+    assert run().returncode == 0
+    assert {f.name: f.read_text() for f in out.iterdir()} == {n: n for n in libs + [mesh]}
+    assert run("clean").returncode == 0 and not out.exists()
+    with zipfile.ZipFile(tmp_path / "VrDriver.apk", "w") as apk:
+        apk.writestr("res/raw/" + mesh, mesh)
+    assert run().returncode != 0
+    assert not out.exists()
+
+
+def test_hand_prep_reuses_only_complete_unchanged_results(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("Linux stat metadata")
+    text = read(TRACKING)
+    fn = shell_func(text, "prepare_hands")
+    fn = fn.replace("/system/priv-app/VrDriver/VrDriver.apk", "./apk")
+    fn = fn.replace("/usr/local/sbin/q1-vrapi-extract", "./extract")
+    fn = fn.replace("/data/local/tmp/q1handsd", "./converter")
+    (tmp_path / "apk").write_text("version 1")
+    extract = tmp_path / "extract"
+    extract.write_text("#!/bin/sh\necho unpack >> calls\nmkdir -p vrapi\n[ ! -f fail-extract ]\n")
+    extract.chmod(0o755)
+    converter = tmp_path / "converter"
+    converter.write_text("""#!/bin/sh
+echo convert >> calls
+echo skeleton > "$2"
+[ ! -f fail-convert ] || exit 1
+echo mesh > "$4"
+""")
+    converter.chmod(0o755)
+    script = tmp_path / "tracking"
+    script.write_text("set -e\nR=.\n" + fn + "\nprepare_hands\n")
+
+    def run(count, ok=True):
+        result = subprocess.run([sh_or_skip(), "tracking"], cwd=tmp_path, timeout=5)
+        assert (result.returncode == 0) == ok
+        assert (tmp_path / "calls").read_text().splitlines().count("convert") == count
+
+    run(1)
+    run(1)
+    for count, name in enumerate(["handmesh.bin", "handskel.bin", "apk", "converter", "extract"], 2):
+        path = tmp_path / name
+        if name.endswith(".bin"):
+            path.unlink()
+        else:
+            with path.open("a") as f:
+                f.write("\n")
+        run(count)
+        run(count)
+    (tmp_path / "handmesh.bin").write_text("damaged")
+    (tmp_path / "fail-convert").touch()
+    run(7)  # Best effort, but a failed conversion must never be cached.
+    (tmp_path / "fail-convert").unlink()
+    run(8)
+    run(8)
+    (tmp_path / "handskel.bin").unlink()
+    (tmp_path / "fail-extract").touch()
+    run(8, ok=False)

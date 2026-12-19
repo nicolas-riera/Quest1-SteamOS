@@ -272,14 +272,86 @@ cat > /etc/udev/rules.d/70-quest1-video.rules <<'EOF'
 SUBSYSTEM=="video4linux", KERNEL=="video33", SYMLINK+="video-enc0"
 SUBSYSTEM=="video4linux", KERNEL=="video32", SYMLINK+="video-dec0"
 EOF
+# 2026-12-18: /usr/lib/udev/rules.d/60-persistent-v4l.rules runs `v4l_id` on every video node. On video32/33
+# that open waits for the venus firmware (it comes ~60 s into boot; device/holo-bootsplash.sh), udev kills the
+# worker after 3 min, and the rest of that file - and our 70 rule after it - never ran: no /dev/video-dec0 or
+# video-enc0 and the nodes stayed root-only. quest1-video-nodes then sat out its full 60 s ceiling and SteamVR
+# and Steam started at 65.5 s and 85.4 s (boot trace 2026-12-18). A rule file of the same name in /etc wins
+# over /usr/lib: copy the system rule, skip the two venus nodes (they use none of v4l_id's variables or links),
+# and skip v4l_id on the camera nodes too: it raises a kernel WARNING stack dump per node (2026-12-18).
+cat > /etc/udev/rules.d/60-persistent-v4l.rules <<'EOF'
+# Override of /usr/lib/udev/rules.d/60-persistent-v4l.rules by device/holo-steam-session.sh: video32/video33 skip
+# the whole file (v4l_id's open blocks the udev event on the venus firmware), and the camera/JPEG/video nodes
+# skip v4l_id too: its QUERYCAP on them raises a kernel WARNING with a full stack dump each (msm_jpegdma and
+# the empty-caps camera drivers; 2026-12-18: 5 nodes dumped stacks around 5.9 s while units were starting).
+# Nothing here uses v4l_id's ID_V4L_* vars; path_id and /dev/v4l/by-path still run below.
+ACTION=="remove", GOTO="persistent_v4l_end"
+SUBSYSTEM!="video4linux", GOTO="persistent_v4l_end"
+ENV{MAJOR}=="", GOTO="persistent_v4l_end"
+KERNEL=="video32|video33", GOTO="persistent_v4l_end"
+KERNEL=="video*", GOTO="persistent_v4l_no_id"
+
+IMPORT{program}="v4l_id $devnode"
+LABEL="persistent_v4l_no_id"
+
+SUBSYSTEMS=="usb", IMPORT{builtin}="usb_id"
+KERNEL=="video*", ENV{ID_SERIAL}=="?*", SYMLINK+="v4l/by-id/$env{ID_BUS}-$env{ID_SERIAL}-video-index$attr{index}"
+
+# check for valid "index" number
+TEST!="index", GOTO="persistent_v4l_end"
+ATTR{index}!="?*", GOTO="persistent_v4l_end"
+
+IMPORT{builtin}="path_id"
+KERNEL=="video*|vbi*", ENV{ID_PATH}=="?*",                   SYMLINK+="v4l/by-path/$env{ID_PATH}-video-index$attr{index}"
+KERNEL=="video*|vbi*", ENV{ID_PATH_WITH_USB_REVISION}=="?*", SYMLINK+="v4l/by-path/$env{ID_PATH_WITH_USB_REVISION}-video-index$attr{index}"
+KERNEL=="audio*",      ENV{ID_PATH}=="?*",                   SYMLINK+="v4l/by-path/$env{ID_PATH}-audio-index$attr{index}"
+KERNEL=="audio*",      ENV{ID_PATH_WITH_USB_REVISION}=="?*", SYMLINK+="v4l/by-path/$env{ID_PATH_WITH_USB_REVISION}-audio-index$attr{index}"
+
+LABEL="persistent_v4l_end"
+EOF
 ln -sfn video33 /dev/video-enc0
 ln -sfn video32 /dev/video-dec0
-# At boot udev's v4l_id opens the nodes before holo-android-blobs has made the venus firmware reachable: the open
-# waits for it, udev kills the worker after 3 min and the rule above is never applied (no video-dec0, video32 root
-# only: no stream decoded, 2026-11-11). Once the firmware is there, the nodes go through udev again.
+# 2026-12-18: make the aliases and group video access here once the nodes exist, instead of waiting for udev: a
+# stalled udev event or a slow v4l_id must not gate Steam. udev still applies the same 70 rule and default video
+# group when it gets there.
+cat > /usr/local/bin/q1-video-nodes <<'EOF'
+#!/bin/bash
+# 2026-12-11: Steam was still waiting at 62 s into boot. A completed udev event
+# is neither required nor sufficient: check both aliases with Steam's access.
+ready() {
+	for pair in dec0:32 enc0:33; do
+		node=/dev/video-${pair%:*}
+		[[ -c "$node" && "$node" -ef "/dev/video${pair#*:}" &&
+		   -r "$node" && -w "$node" ]] || return 1
+	done
+}
+case $1 in
+check) ready; exit $? ;;
+wait)
+	while ! ready; do sleep 0.25; done
+	exit 0 ;;
+esac
+as_steam() {
+	setpriv --reuid=steamos --regid=steamos --init-groups -- "$0" "$1"
+}
+as_steam check && exit 0
+# No udev trigger: on the venus nodes udev's v4l_id opens the node and blocks on the firmware, and a retriggered
+# event would block the same way. Wait for the two char devices, then set them up ourselves (the service is root).
+for i in {1..240}; do
+	[[ -c /dev/video32 && -c /dev/video33 ]] && break
+	sleep 0.25
+done
+chgrp video /dev/video32 /dev/video33 &&
+	chmod 0660 /dev/video32 /dev/video33 &&
+	ln -sfn video32 /dev/video-dec0 &&
+	ln -sfn video33 /dev/video-enc0
+as_steam check && exit 0
+as_steam wait
+EOF
+chmod 755 /usr/local/bin/q1-video-nodes
 cat > /etc/systemd/system/quest1-video-nodes.service <<'EOF'
 [Unit]
-Description=Video decoder and encoder nodes under their Frame names (udev again, once the firmware is reachable)
+Description=Video decoder and encoder nodes under their Frame names (usable without waiting on udev)
 After=holo-android-blobs.service systemd-udev-trigger.service
 Wants=holo-android-blobs.service
 Before=steam.service
@@ -287,11 +359,8 @@ Before=steam.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-# (these two only: v4l_id on the camera nodes takes minutes too). --settle waits for the events udev is still on: at
-# one boot the first v4l_id's were left zombies and it waited forever, with Steam and SteamVR behind it (2026-11-11);
-# 60 s, then again without waiting.
-ExecStart=-/usr/bin/timeout 60 /usr/bin/udevadm trigger --action=add --settle /sys/class/video4linux/video32 /sys/class/video4linux/video33
-ExecStart=/bin/sh -c '[ -e /dev/video-dec0 ] || /usr/bin/udevadm trigger --action=add /sys/class/video4linux/video32 /sys/class/video4linux/video33'
+# A ceiling only: the helper normally finishes in under a second once the nodes appear.
+ExecStart=/usr/bin/timeout -k 2 60 /usr/local/bin/q1-video-nodes
 
 [Install]
 WantedBy=multi-user.target
@@ -445,12 +514,28 @@ WantedBy=multi-user.target
 EOF
 systemctl enable q1-oobe-done.service
 
+# Dependency lists cannot be shortened by a drop-in. Regenerate from the
+# current vendor file on every reload. The normal generator directory loses
+# to administrator units in /etc and retains vendor and local drop-ins.
+mkdir -p /etc/systemd/system-generators
+cat > /etc/systemd/system-generators/q1-user-sessions <<'EOF'
+#!/bin/sh
+unit=systemd-user-sessions.service
+vendor=/usr/lib/systemd/system/$unit
+[ -f "$vendor" ] || exit 0
+# Keep home.mount, remote-fs and NSS ordering. Steam can start offline.
+sed -E '/^[[:space:]]*After[[:space:]]*=/s/(=|[[:space:]])network[.]target([[:space:]]|$)/\1/' "$vendor" > "$1/$unit"
+EOF
+chmod 755 /etc/systemd/system-generators/q1-user-sessions
+
 cat > /etc/systemd/system/steam.service <<'EOF'
 [Unit]
 Description=Steam client (arm64, Big Picture)
 Requires=xvfb.service
 Wants=user@1000.service
-After=xvfb.service network-online.target user@1000.service
+# Steam can start offline while Wi-Fi connects.
+# Let the initial PipeWire restart finish before Steam connects.
+After=xvfb.service user@1000.service holo-audio.service
 
 [Service]
 User=steamos
@@ -489,7 +574,10 @@ LimitRTPRIO=40
 LimitNICE=-10
 # Steam exits with status 0 on its own (e.g. when SteamVR restarts); like a console session it must come back
 Restart=always
-RestartSec=5
+# Recover the first clean exit quickly. Repeated exits keep the old five-second delay.
+RestartSec=1s
+RestartSteps=1
+RestartMaxDelaySec=5s
 # Steam saves and quits within ~2 s of SIGTERM; when part of it crashes on the way out, its crash
 # reporter tries to upload the dump with the network already down and held power off and restart
 # for 30 s (2026-11-03)

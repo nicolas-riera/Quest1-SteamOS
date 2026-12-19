@@ -784,3 +784,40 @@ Resumed on 2026-12-04 (section 13). Open:
 - Worn 2026-12-15 (user): the fingers still follow badly; likely a lack of headroom, to measure (issue #84).
 - Optional (user): "multimodal" toggle (Quest 1's cameras cannot track both: docs/hand-tracking.md section 2), the
   Quest 2's hand tracking model; the vrlink hand path (controller inputs only today).
+
+## 2026-12-19 Prepare static hands alongside tracking startup
+
+The pinned Quest 1 VrDriver.apk supplies 15 arm64 libraries. For skeleton
+conversion libvrapiimpl needs the keyboard and haptics plugins and the shared
+Trex loader. The keyboard plugin also needs libloaderimpl. Extracting only the
+direct dependencies failed at dlopen. With all five libraries and the mesh,
+both converted files matched the full extraction. The new extractor uses
+bsdtar from libarchive, listed in device/packages.txt.
+
+The skeleton command exits before loading libossdk. A separate oneshot now
+runs it after android-tracking-setup supplies the Android properties. The
+live bridge waits for this job and trackingservice. Extraction failure blocks
+the bridge. Conversion remains best effort as before. ExecStopPost removes
+the unpacked files, including after failure. The job does not stay active,
+so a later hand service start can regenerate the data.
+
+The headset verified the temporary unit with systemd-analyze and ran ten
+isolated conversions in RAM with a private Android linker environment
+([timings](performance.md)). The live daemon kept its PID and had zero
+restarts. Boot ordering, wake and worn hands still need live checks.
+
+## 2026-12-19 Reuse the static skeleton and mesh within a boot
+
+The Android library load dominates conversion ([timings](performance.md)).
+The preparation unit now runs one helper and owns the unpack directory
+through RuntimeDirectory. Systemd removes that directory when the oneshot
+exits. The two converted files and a metadata stamp stay in /run/q1track
+until reboot. No vendor content is persisted.
+
+The helper compares device, inode, size and change time for the APK,
+extractor, converter, tracking script and both outputs. It stages both files
+before replacing existing results and records the stamp only after success.
+Extraction errors still fail the unit. A conversion failure preserves the
+previous files and leaves the stamp empty so the next start retries.
+Reboot always needs one generation. The repeated-start path was tested in
+temporary headset jobs with the live tracking directory read-only.

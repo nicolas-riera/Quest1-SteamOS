@@ -716,3 +716,32 @@ both off; back to off at the end):
 - **Sound only**: taken off, the output was muted and the sources were not; put on, it came back. With the output
   muted by hand first, it stayed muted.
 - **Turned off while taken off**: what it had muted came back at once.
+
+## 2026-12-18: boot the ADSP alongside the binder managers (#128)
+
+The ADSP already uses QRTR, pd-mapper and remote file services. Preserve those dependencies
+and the pd-mapper registration interval. Move them into android-modem-rpc.service. A missing
+process fails that stage after a bounded wait. The separate core holds the subsystem reference
+and starts the binder managers. Nothing reloads the modem.
+
+With the split, RPC finished at 7.058 s. Audio began at 7.287 s while core was starting
+(7.283–7.615 s). The card registered and audio was ready at 9.021 s. The kernel registered
+wlan0, the tracking bridge published valid poses, and no units failed. This measured
+329 ms of overlap. Total boot time varied with other services. The audio service marks
+/run/quest1-audio-ready after its initial PipeWire restart so the movie can attach safely.
+
+### Startup movie waits for the real output (2026-12-18)
+
+`q1splash-play` previously attached a `pacat` helper to the Pulse socket as soon as the
+socket appeared; when PipeWire restarted at startup or the card was not yet the default
+sink, the opening sound could start late or land on `auto_null`. The player now polls for
+up to 8 s for `/run/quest1-audio-ready`, `/run/user/1000/pulse/native` and a non-`auto_null`
+default sink (`pactl get-default-sink`), then prerolls the movie's picture and sound together
+through a single GStreamer pipeline (`pulsesink "server=unix:$P" provide-clock=false`).
+There is no leaky queue and no `pacat`; if no output appears in 8 s it plays silently and
+still shows the picture.
+
+On the 2026-12-18 worn boot the card was ready at 9.378 s, `q1splash-play: audio output
+ready` at 9.771 s (during the earlier PipeWire restart, before the movie started), 270
+frames with 0 failed commits by 14.827 s, and the last frame held to the Monado handoff at
+20.543 s. The default sink was `quest1-output`; 0 units failed.

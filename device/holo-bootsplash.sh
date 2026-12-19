@@ -6,8 +6,8 @@
 #             sh holo-bootsplash.sh install    (q1splash already built: tools/build-native.sh)
 #  - packages: GStreamer's VP9 (libvpx) and Matroska plugins
 #  - /usr/local/lib/q1splash/q1splash: built from src/q1splash/q1splash.c
-#  - /usr/local/sbin/q1splash-play, quest1-bootsplash.service (enabled), monado.service waits for the movie's
-#    end; its last frame stays lit until SteamVR shows its first one (Monado takes the panels over). Meanwhile
+#  - /usr/local/sbin/q1splash-play, quest1-bootsplash.service (enabled), Monado starts at the first frame.
+#    The last frame stays lit until SteamVR shows its first one (Monado takes the panels over). Meanwhile
 #    the panels go off while the headset is not worn and come back with the logo (/run/quest1-splash-off)
 #  - quest1-bootlogo.service (enabled, /usr/local/lib/q1splash/q1logo): at sysinit, the animation's first frame (the
 #    Steam Frame logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
@@ -16,7 +16,7 @@
 set -e
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
 	{ echo "usage: $0 install <q1splash source dir>" >&2; exit 2; }
-P="gst-plugins-base gst-plugins-good libvpx"
+P="gst-plugins-base gst-plugins-good libvpx libpulse"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --noconfirm --needed $P
 
 # The bootloader's frame (Meta's logo) is replaced at sysinit by the animation's first frame, the Steam Frame logo,
@@ -55,40 +55,53 @@ for p in coreelements matroska vpx videoconvertscale opus audioconvert audioresa
 done
 
 cat > /usr/local/sbin/q1splash-play <<'EOF'
-#!/bin/sh
-# Plays the Steam Frame's startup movie on the panels (q1splash), its sound on PipeWire when the user
-# session is up. One pipeline, so one clock and one latency for picture and sound (2026-12-05, user: the sound came
-# late, its first click and its end after the picture's; it was a second pipeline then, started on its own clock and
-# played its sink's latency late). A sound sink that is not ready must not hold the picture (2026-11-09: the ADSP's
-# card came up late, the pipeline waited before its first frame, "0 frames shown", the unit timed out): the sink does
-# not take part in the start (async=false), the clock is the system's (provide-clock=false: it runs without the
-# sink), and its queue drops rather than blocks the demuxer (leaky).
+#!/bin/bash
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
 M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
 [ -f "$M" ] || { echo "q1splash-play: no $M (Steam not installed yet)"; systemd-notify --ready; exit 0; }
+# The socket may exist before the card is up or during the initial PipeWire
+# restart. Keep the cached logo visible until the real output can take audio.
 P=/run/user/1000/pulse/native
-for i in $(seq 1 20); do [ -S $P ] && break; sleep 0.25; done
-SOUND=
-[ -S $P ] && SOUND="d. ! queue leaky=downstream max-size-time=2000000000 ! opusdec ! audioconvert ! audioresample !
-	pulsesink server=unix:$P async=false provide-clock=false"
-gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d d. ! queue ! vp9dec ! videoconvert ! \
-	video/x-raw,format=RGBA ! fdsink fd=1 sync=true $SOUND |
+# Run the audio wait on the producer side. q1splash can commit the cached
+# logo and release Monado to initialize while the real sink comes up.
+play_movie() {
+	audio=()
+	if timeout -k 1 8 bash -c '
+		while :; do
+			if [[ -e /run/quest1-audio-ready && -S $1 ]]; then
+				sink=$(pactl --server="unix:$1" get-default-sink 2>/dev/null) || sink=
+				[[ -n $sink && $sink != auto_null ]] && exit 0
+			fi
+			sleep 0.1
+		done
+	' wait-output "$P"; then
+		# Preroll both branches together. No samples are discarded during startup.
+		audio=(d. ! queue ! opusdec ! audioconvert ! audioresample !
+			pulsesink "server=unix:$P" provide-clock=false)
+		echo "q1splash-play: audio output ready" >&2
+	else
+		echo "q1splash-play: no audio output after 8 s, playing silently" >&2
+	fi
+	# Bound playback even after READY, when TimeoutStartSec no longer applies.
+	timeout -k 2 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d \
+		d. ! queue ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 sync=true "${audio[@]}"
+}
+play_movie |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
-	systemd-notify --ready # nothing shown: Monado must not wait for the timeout
+	systemd-notify --ready
 EOF
 chmod 755 /usr/local/sbin/q1splash-play
 
 cat > /etc/systemd/system/quest1-bootsplash.service <<'EOF'
 [Unit]
 Description=Boot animation on the panels (the Steam Frame's startup movie)
-# gralloc for the panel buffers, the ADSP and PipeWire for the sound
-After=android-gralloc.service holo-audio.service user@1000.service
+# Start the bounded audio wait after gralloc. No unbounded session dependency.
+After=android-gralloc.service
 Wants=android-gralloc.service
 Before=monado.service
 
-# ready when the movie is over: q1splash then keeps its last frame on the panels until Monado takes them over
-# at SteamVR's first frame (/run/quest1-splash-hold, src/q1splash/q1splash.c)
+# Ready after the cached logo or first decoded frame, with the handoff lock held.
 [Service]
 Type=notify
 NotifyAccess=all
@@ -99,7 +112,7 @@ TimeoutStartSec=30
 WantedBy=multi-user.target
 EOF
 
-# one committer on /dev/fb0: Monado starts once the animation is over
+# Monado initializes during playback and takes the lock before its first panel commit.
 mkdir -p /etc/systemd/system/monado.service.d
 cat > /etc/systemd/system/monado.service.d/quest1-bootsplash.conf <<'EOF'
 [Unit]

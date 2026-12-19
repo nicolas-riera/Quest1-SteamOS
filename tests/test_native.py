@@ -73,5 +73,15 @@ def test_native(source, lang, flags, tmp_path):
     b = subprocess.run([cc, "-O2", *flags, "-I", os.path.dirname(path), "-o", str(exe), path],
                        capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
-    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=300)
+    env = None
+    if source == "src/camtap/test_roomview_gpu.cpp":
+        # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
+        # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
+        # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)
+        env = dict(os.environ)
+        if not env.get("VK_ICD_FILENAMES") and not env.get("VK_DRIVER_FILES"):
+            lvp = "/usr/share/vulkan/icd.d/lvp_icd.json"
+            if os.path.exists(lvp):
+                env["VK_ICD_FILENAMES"] = lvp
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
