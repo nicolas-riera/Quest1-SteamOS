@@ -82,6 +82,13 @@ def feed(src_path, cmd, prog, decompress=None):
         sys.exit("%s failed (%d)" % (cmd[0], p.returncode))
 
 
+# the repository's folders copied into the image for its install scripts (/root/q1src, step "native"): device/ and
+# what its scripts read beside it (tools/, and src/ for the quick menu tab and SteamVR's render models and icons;
+# without src/ the full-image build stopped at holo-qam.sh, 2026-12-18). tests/test_build_image.py checks every
+# "../<folder>" the device scripts name is here.
+IMAGE_REPO_DIRS = ("device", "tools", "src")
+
+
 def copytree(src, dst, prog, uid=None):
     for root, dirs, files in os.walk(src):
         rel = os.path.relpath(root, src)
@@ -500,7 +507,7 @@ class Build:
         prog.add(prog.total // 2)
         tmp = os.path.join(self.mnt, "root", "q1src")
         shutil.rmtree(tmp, ignore_errors=True)
-        for sub in ("device", "tools"):
+        for sub in IMAGE_REPO_DIRS:
             copytree(os.path.join(self.repo, sub), os.path.join(tmp, sub), Progress("native", 1))
         write_log_conf(self.mnt, self.a.logs)  # before holo-logs.sh, which keeps a setting already there
         self.chroot("/bin/sh", "-e", "/root/q1src/device/install-image.sh")
