@@ -635,6 +635,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 						rs[k] = (struct q1_rect_in){q->offset.x, q->offset.y, q->extent.width, q->extent.height};
 					}
 				}
+				if (sc->dmg_lost)
+					nr = 0; // all of it: what the lost present changed is in no later one's rectangles
+				sc->dmg_lost = 0;
 				im->dmg = q1_damage_box(nr ? rs : NULL, nr, sc->extent.width, sc->extent.height);
 				im->in_xfer = im->wrote_x;
 				im->state = IMG_QUEUED;
@@ -644,6 +647,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				r = sc->out_of_date ? VK_ERROR_OUT_OF_DATE_KHR : sc->suboptimal ? VK_SUBOPTIMAL_KHR : VK_SUCCESS;
 			} else {
 				im->state = IMG_FREE;
+				sc->dmg_lost = 1;
 			}
 			pthread_mutex_unlock(&sc->m);
 			if (!submitted) {

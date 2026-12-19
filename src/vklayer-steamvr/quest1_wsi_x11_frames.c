@@ -50,6 +50,7 @@ struct swapchain {
 	int suboptimal, out_of_date;
 	uint64_t frames;
 	int x_stale;                     // a frame missed the window: the next one goes whole (quest1_damage.h)
+	int dmg_lost;                    // a present failed: its rectangles are lost, the next one counts as whole (under m)
 	uint64_t dmg_frames, dmg_pixels; // frames put to X and the pixels copied for them (QUEST1_VKSHIM_DEBUG)
 	// direct frames to q1apps (q1frames.h): buffers exportable, the socket, whether q1apps takes the frames now
 	int exportable, dsock, direct, reader_started;
@@ -98,28 +99,28 @@ static void put_frame(struct swapchain *sc, struct img *im, struct q1_rect b)
 	sc->dmg_frames++;
 	sc->dmg_pixels += (uint64_t)b.w * b.h;
 	if (b.w && b.h) {
-	if (sc->shmaddr) {
-		// the rows of the box into the shared memory at their place, then that box of it to the window
-		size_t off = (size_t)b.y * stride + (size_t)b.x * 4;
-		if (b.x == 0 && b.w == w)
-			memcpy((uint8_t *)sc->shmaddr + off, (const uint8_t *)im->map + off, (size_t)stride * b.h);
-		else
-			for (uint32_t y = 0; y < b.h; y++, off += stride)
-				memcpy((uint8_t *)sc->shmaddr + off, (const uint8_t *)im->map + off, (size_t)b.w * 4);
-		xcb_shm_put_image(c, sc->s->win, sc->gc, w, h, b.x, b.y, b.w, b.h, b.x, b.y, sc->depth,
-		                  XCB_IMAGE_FORMAT_Z_PIXMAP, 0, sc->shmseg, 0);
-	} else {
-		// whole rows of the box (a narrower one would need its own buffer)
-		uint32_t maxreq = xcb_get_maximum_request_length(c) * 4u;
-		uint32_t rows = (maxreq - 64) / stride;
-		if (rows < 1)
-			rows = 1;
-		for (uint32_t y = b.y; y < b.y + b.h; y += rows) {
-			uint32_t nr = b.y + b.h - y < rows ? b.y + b.h - y : rows;
-			xcb_put_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, sc->s->win, sc->gc, w, nr, 0, y, 0, sc->depth,
-			              nr * stride, (const uint8_t *)im->map + (size_t)y * stride);
+		if (sc->shmaddr) {
+			// the rows of the box into the shared memory at their place, then that box of it to the window
+			size_t off = (size_t)b.y * stride + (size_t)b.x * 4;
+			if (b.x == 0 && b.w == w)
+				memcpy((uint8_t *)sc->shmaddr + off, (const uint8_t *)im->map + off, (size_t)stride * b.h);
+			else
+				for (uint32_t y = 0; y < b.h; y++, off += stride)
+					memcpy((uint8_t *)sc->shmaddr + off, (const uint8_t *)im->map + off, (size_t)b.w * 4);
+			xcb_shm_put_image(c, sc->s->win, sc->gc, w, h, b.x, b.y, b.w, b.h, b.x, b.y, sc->depth,
+			                  XCB_IMAGE_FORMAT_Z_PIXMAP, 0, sc->shmseg, 0);
+		} else {
+			// whole rows of the box (a narrower one would need its own buffer)
+			uint32_t maxreq = xcb_get_maximum_request_length(c) * 4u;
+			uint32_t rows = (maxreq - 64) / stride;
+			if (rows < 1)
+				rows = 1;
+			for (uint32_t y = b.y; y < b.y + b.h; y += rows) {
+				uint32_t nr = b.y + b.h - y < rows ? b.y + b.h - y : rows;
+				xcb_put_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, sc->s->win, sc->gc, w, nr, 0, y, 0, sc->depth,
+				              nr * stride, (const uint8_t *)im->map + (size_t)y * stride);
+			}
 		}
-	}
 	}
 	// round trip: the server is done with the pixels, and the window size is current
 	uint32_t ww, wh;
