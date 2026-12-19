@@ -183,7 +183,17 @@ struct SensorCal
 	double mix[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; //!< MixingMatrixTemperatureModel's constant terms, row-major
 	double bias[3] = {0, 0, 0};                  //!< BiasTemperatureModel's constant terms
 	double rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; //!< Rt.Rotation, row-major
+	double t[3] = {0, 0, 0};                     //!< Rt.Translation, m: see SensorPosition
 };
+
+// Where the sensor is in the LEDs' frame (WMR axes), m. Rt maps the LEDs' frame to the sensor's, x_s = R x + t (the
+// samples are turned back with R^T, as in Calibrate and Monado's wmr_config_precompute_transforms), so the sensor sits
+// at -R^T t: in the handle, ~11 cm behind the ring (-z, Monado's controller bounding box).
+inline void SensorPosition(const SensorCal &c, double out[3])
+{
+	for (int i = 0; i < 3; i++)
+		out[i] = -(c.rot[i] * c.t[0] + c.rot[3 + i] * c.t[1] + c.rot[6 + i] * c.t[2]);
+}
 
 struct ImuCal
 {

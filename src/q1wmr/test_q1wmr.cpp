@@ -244,6 +244,20 @@ static void TestConfig()
 	CHECK(Near(c.imu.gyro.bias[0], 0.1) && Near(c.imu.gyro.bias[2], 0.3));
 	CHECK(Near(c.imu.acc.mix[0], 2) && Near(c.imu.acc.mix[1], 0) && Near(c.imu.acc.mix[8], 2));
 	CHECK(Near(c.imu.acc.rot[1], 1) && Near(c.imu.acc.rot[8], -1));
+	CHECK(Near(c.imu.acc.t[1], 0.1) && Near(c.imu.gyro.t[1], 0));
+	// the sensor sits where Rt sends the LEDs' frame to its origin, R p + t = 0: here not t itself
+	double at[3];
+	SensorPosition(c.imu.acc, at);
+	CHECK(Near(at[0], -0.1) && Near(at[1], 0) && Near(at[2], 0));
+	SensorCal tilted; // 90 degrees about x, which is not its own transpose
+	const double rx[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0};
+	for (int i = 0; i < 9; i++)
+		tilted.rot[i] = rx[i];
+	tilted.t[2] = 0.1;
+	SensorPosition(tilted, at);
+	CHECK(Near(at[0], 0) && Near(at[1], -0.1) && Near(at[2], 0));
+	for (int i = 0; i < 3; i++)
+		CHECK(Near(rx[3 * i] * at[0] + rx[3 * i + 1] * at[1] + rx[3 * i + 2] * at[2] + tilted.t[i], 0));
 	CHECK(Near(c.leds[0].pos[2], 0.03) && Near(c.leds[1].normal[0], 1));
 	Config bad;
 	CHECK(!ParseConfig("{\"CalibrationInformation\":{}}", 30, bad));
@@ -373,8 +387,29 @@ static void TestLedSync()
 	CHECK(llabs(e.Next(last + p + 1) - (last + 2 * p)) < 200000);
 }
 
+static void TestRest()
+{
+	q1wmr::RestDetector r;
+	bool rest = false;
+	// used, the chip polling it every 5 or 25 ms, with a few reports lost in a row
+	for (int i = 0; i < 1000; i++)
+		rest = rest || r.Update(i % 100 < 3 ? 0.070 : i % 2 ? 0.025 : 0.005);
+	CHECK(!rest);
+	// put down: 50 ms a sample, at rest after a second
+	for (int i = 0; i < 19; i++)
+		CHECK(!r.Update(0.050));
+	CHECK(r.Update(0.050));
+	CHECK(r.Update(0.050));
+	// the clock's wrap or a pause says nothing
+	CHECK(r.Update(400.0));
+	// picked up
+	CHECK(!r.Update(0.005));
+	CHECK(!r.Update(0.050));
+}
+
 int main()
 {
+	TestRest();
 	TestKinds();
 	TestFirmware();
 	TestInput();

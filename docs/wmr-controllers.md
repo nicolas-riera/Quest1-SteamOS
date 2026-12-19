@@ -17,12 +17,11 @@ written from Monado's code and are untested.
   connected (`QUEST1-WMR-Left` / `-Right`): `holographic_controller` for the reference and Odyssey models (SteamVR's
   type for WMR controllers, which games have bindings for), `hpmotioncontroller` for the G2; input profiles
   `quest1_wmr_profile.json` / `quest1_wmr_g2_profile.json`, render models `quest1_wmr_<kind>_<hand>`.
-  - Orientation: aim = yaw * imu * P_aim, grip (the model's origin) = aim * P_aim_grip, Monado's per-model offsets
-    (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
-    POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
-    connects and when the Windows button is held 1.2 s.
-  - Position: the cameras (optical tracking, below); lost, held where it was seen last; before any fix, not tracked.
-  - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
+  - Pose (since 2026-12-19): Meta's tracking service tracks the controller in a Touch controller's place (below, "Meta's
+    tracker"); the pose comes through the Touch controllers' update and behaves as a Touch controller's. `wmr_pose.h`
+    puts the grip (the model's origin) on it: Monado's per-model aim and grip offsets (thaytan's branch; the reference
+    controller's P_aim_grip is the inverse of the immersive-web model's POINTING_POSE), after Meta's pose to the WMR
+    body (11.1 degrees about x, about a centimetre; left measured, right mirrored). `test_wmr_pose.cpp`.
   - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
     automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
     controller that connects brings the controllers back. User, 2026-12-18: with the Touch controllers off, the hands
@@ -38,9 +37,11 @@ written from Monado's code and are untested.
     (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
     and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
-- Optical tracking: `wmr_optical.h` (the fits), `wmr_track.h` (the tracker), `wmr_constellation.h` (thaytan's
-  constellation tracker, vendored in `constellation/`, and the hybrid the driver runs); `test_wmr_optical.cpp`;
-  `tools/headset-dev/wmr_replay.cpp` replays a recording (`wmr-record.patch`) through them.
+- `src/q1track/q1wmrhal.c` (`libq1wmrhal.so`, preloaded into Meta's tracking service): the WMR controllers in the Touch
+  controllers' place for Meta's tracker (below); `test_q1wmrhal.c`.
+- `src/steamvr-quest1/wmr_leds.h`: the LEDs' brightness from what the cameras see (below); `test_wmr_leds.cpp`.
+- Our own optical tracker (`wmr_optical.h`, `wmr_track.h`, `wmr_constellation.h` with thaytan's constellation code, and
+  their recording tools) was removed on 2026-12-19: it never held (the section below is its log).
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
 
@@ -286,7 +287,7 @@ PC (`wmr_replay`, which now also gives the statistics by pulse):
   controller was found on every other frame set only, its blobs alternating 16 and 30; and half the frame sets of a
   search after a loss were dark. It was there for the clock's error, which wandered by milliseconds with the 1 s
   minimum; over 20 s it is 0.12-0.3 ms, inside the window. The flash is now the same on every packet, as in Monado.
-  The shared memory is version 5 (no dither); `led_phase_adj_us` is left for the phase sweep.
+  The shared memory is version 5 (no dither); `led_phase_adj_us` is left for the phase sweep (removed at version 6).
 - The clock's drift estimate is gone too: the capture measured 0 to 6 us a second (0.12 ms over the 20 s window),
   while the estimate read 35-55 us a second on the headset, the minima's own jitter.
 - Not checked yet on the headset with the controllers in view: two recordings made then are worthless (the
@@ -469,10 +470,110 @@ Measured on the table, both controllers in view, 400 us at gain 4: the light of 
 1 % from one frame set to the next (it stepped between levels before: what the user saw as flicker). A controller left
 still for some minutes goes idle by itself (20 reports a second, its LEDs off, the trains ignored) until it is moved.
 
+## Meta's tracker (2026-12-19)
+
+The user, after a day of our own tracker dropping the controller at every turn: an official algorithm must track it,
+Meta's or Microsoft's, with layers as cheap in CPU as possible. Meta's runs natively on the headset already, so it came
+first.
+
+- **Impersonation** (`q1wmrhal.c`). Meta's sensors HAL reaches the controllers only through libsyncboss' C API. The shim
+  answers for the hands that have a WMR controller: the LED model as the Touch controllers' calibration JSON
+  (TrackedObject, one point per LED: position, normal, angles; no lens), IMU records (type 3) from q1wmrd's samples,
+  input records (type 8) with nothing pressed (the buttons go to SteamVR from q1wmrd), and the Touch controller's own
+  records dropped. The Touch controller of that hand is off in SteamVR (`controllers.cpp` adds a device only after it
+  has been connected 1 s).
+- **The IMU's place.** The configuration's `Rt` maps the LEDs' frame to the accelerometer's, `x_imu = R x + t`, so the
+  IMU sits at `-R^T t` in the LEDs' frame: in the handle, ~11 cm behind the ring's centre (left (0.010, -0.022, 0.111)
+  in OpenXR axes). Microsoft's driver does the same: it inverts the accelerometer's `Rt` (`[R^T | -R^T t]`,
+  MotionControllerSystem.dll 0x1800507bc) and composes it with a fixed y-z flip and a per-hand offset of
+  (+-8.9, -19.1, -42.9) mm (0x18004d1e3). Taken as `t` itself (10 cm below the ring) or as `[0,0,0]`, Meta's filter read
+  the lever arm's acceleration as motion at every turn of the wrist. The LEDs are now given around the IMU, as a Touch
+  controller's are (its `ImuPosition` is `[0,0,0]`), and q1wmrd publishes the ring's centre in that frame (`ring_pos`,
+  shared memory version 7), which the driver needs for the render model and the LED brightness (`wmr_pose.h`,
+  `RingInMeta`). Meta's tracking library does read `ImuPosition` ("ImuPosition field has invalid size"), so both forms
+  are equivalent for it; the Touch form leaves nothing to interpret.
+- **Exposure.** Meta's CONTROLLER frames are made for the Touch LEDs (35 us flashes, 40 us at gain 3-4); the WMR LEDs are
+  dimmer and lit 1-5 ms. While a WMR controller is awake the shim asks for 400 us at gain 4 (Windows: 400 us at gain
+  16; the sensor refuses more than 12), and Meta's own exposure otherwise.
+- **Rest.** A controller left still goes idle by itself (a report every 50 ms, LEDs off, flash trains ignored).
+  q1wmrd sees it (`RestDetector`: 20 steps of 40 ms to 0.5 s) and stops flashing and fast polling; the shim then
+  reports it asleep to Meta's tracker, as a Touch controller put down, and stops its IMU records.
+- **Capture times only.** q1wmrd needs the CONTROLLER frames' times, not their pixels: camtap writes the slots without
+  images while only the `.times` file is fresh (`q1cam_want`), so nobody pays the 37 MB/s copy for nothing.
+
+### LED brightness (`wmr_leds.h`)
+
+The user: the headset must set the LEDs' brightness itself, as a WMR headset does, "a fixed value won't do". Microsoft's
+`MotionControllerSystem.dll` (DynamicBrightness, read from its code 2026-12-19): the median amplitude of the
+controller's LED blobs, brightness * 300 / median when that differs by 10 % or more, +5 % of 399 when no LED is seen,
+within [51, 399] (200 for a secondary controller), 200 when off. The driver does the same about 5 times a second on the
+newest CONTROLLER frame set: each controller's place in each image from Meta's pose (the ring's centre, the head frame,
+the cameras' factory calibration), its blobs within that place (the peak above the surroundings), their median to a
+target of 200 DN. What differs from Microsoft's, measured on 2026-12-19:
+
+- At a fixed 399, 54 % of the blobs were saturated, up to 18 px, and Meta's tracker reset its matches on "Anomalous blob
+  size". At 51 (Microsoft's floor) a controller 25 cm from the cameras still gave saturated blobs of 11-33 px
+  (camera capture, 20:13): the floor is 4.
+- "No LED seen, brighter" drove the LEDs to 399 within 2 s whenever the controller was lost or in sight with its LEDs
+  turned away (the user: "they shine like a diamond", nothing tracked). In sight without a blob it is kept; it rises
+  only from blobs measured too dim, by 1.25x a step at most, and a step goes half way (in ratio).
+- Only the blobs in the controller's own place count, as Microsoft counts only the LEDs it matched. A lost controller
+  that took every unowned blob followed the room's lamps once the controllers were put down (LEDs off): down to 46 and
+  on, and too dim to be found when picked up again (21:15).
+- Lost, a fixed value never suited every distance (200 saturated at arm's length, 80 was too dim further away): it sweeps
+  40, 80 and 160, 0.6 s each, and the tracker finds it at the level that suits.
+- The place is ~8 cm around the ring's centre plus 15 px (it was 12 cm plus 30 px around the pose: ~140 px at 30 cm took in
+  the other controller), and a tracked controller keeps its brightness while the other one is awake and lost: the lost
+  one's sweeping LEDs, taken for its own, drove it down until it was lost in turn, then the other way round, one
+  controller tracked at a time (21:37).
+
+Cost: a scan of the four images 5 times a second, plus camtap's copy of the frames while the driver asks for them.
+
+### IMU timing (2026-12-19, evening)
+
+The WMR controllers' IMU samples reach the shim 9 to 18 ms after they were taken (p10-p90; Bluetooth, a report every
+~5 ms), a Touch controller's within a ms or two. Meta's constellation tracker waits 5 ms for the IMU to reach a camera
+frame's time ("Camera is ahead of IMU by 2-13 ms! Sleeping vision thread"), then drops that frame's optical fix ("Cam
+ahead of IMU ... Ignore this pose sample"). Dated ~6.7 ms later than they were taken, so that fewer fixes were dropped,
+the samples put the IMU that far off the cameras: slow motions held, any acceleration lost the controller ("LED
+Mahalanobis distance p50" 5-8, "Too large Mahalanobis distance" up to 2085, "Flyaway detected").
+
+Microsoft's fuser is made for late IMU samples: it takes inputs up to 1 s late (`Fuser\MaximumAllowableDelayInFilterInputUs`,
+1000000 by default). Meta's can't be changed, so the camera side waits instead: camtap holds each CONTROLLER frame set
+until every awake WMR controller's newest IMU sample is 2 ms past its capture time, 25 ms at most (`camtap_hold.h`), and
+the shim dates the samples when they were taken. The optical fix comes a little later; Meta's tracker predicts with the
+IMU anyway. Worn right after (21:24): the right controller "almost perfect, even at high speed"; the Mahalanobis warnings
+fell to two of 2.1-2.3.
+
+The calibration's IMU models were checked on the way: the temperature terms and `SecondOrderScaling` are all zero on both
+controllers (only the constant terms, which q1wmrd applies), and the units are Meta's (m/s^2, rad/s, as libsyncboss gives
+the headset's IMU).
+
+### A controller turned back on (2026-12-19, evening)
+
+A controller switched off and on was not tracked for up to a minute, and its buttons did nothing meanwhile in some cases.
+q1wmrd had it again within 4 s, but the shim looked at q1wmrd's controllers only when the HAL's device thread called
+`syncboss_input_wait_for_device_change_and_enumerate` or `syncboss_input_enumerate`, about once a minute (21:33:01,
+21:34:01; 21:28:27, 21:29:31). Until then Meta's tracking had a missing Touch controller: no IMU records and the Touch
+exposure (38 us), at which a WMR controller's LEDs don't show. Once both controllers were dropped after a moment without
+samples (21:38:20) and nothing looked again. The HAL's stream thread, which comes by for every headset IMU sample, now
+looks every 250 ms (`ids_update`, one thread at a time).
+
+### Left or right
+
+A Touch controller's LEDs blink an identifying pattern; a WMR controller lights all of them on every exposure, and the two
+hands' layouts are mirror images. Meta's brute matching, run for a lost controller, takes any blob group that fits its
+model, the other controller's included: worn, a lost left controller settled on the right one (21:23). Microsoft tells
+them apart with its fuser's prediction (`Correspondence\UseFuserErrorForDisambiguation`,
+`ControllersVeryCloseDistanceMeters`); Meta's tracker uses its prediction too once a controller is tracked, and the IMU's
+gravity direction narrows the brute matching's hypotheses, so a correct and well-timed IMU also helps here. Still open.
+
 ## Left to do
 
+- Both controllers tracked together, worn: the last fixes (brightness, reconnection) are not yet checked worn.
+- Left or right confusion while one is lost (above).
+- Make it permanent: the shim's drop-in (`zz-wmrhal`) into `device/holo-android-tracking.sh`, `q1wmrhal` into
+  `src/q1track/build.sh` and `tools/build-native.sh` (installed by hand on the development headset so far).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- Optical tracking to the quality of a WMR headset: the hybrid worn (drops while moving, time to appear); the
-  prediction's 90 % error (18-22 mm) while swinging; the lag at the start of a session (user, 2026-12-19); the IMU's
-  time against the cameras' (the link's smallest delay is taken for zero); the CPU time per frame set.
+- The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).

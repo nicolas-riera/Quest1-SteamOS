@@ -464,8 +464,23 @@ public:
 		VRProperties()->SetStringProperty(container, Prop_RenderModelName_String, handOnly ? "" : modelName.c_str());
 	}
 
-	void Publish(const DriverPose_t &p)
+	//! The device is given to SteamVR once it has been connected for a second (at once for a simulated press), not at
+	//! start-up: one that never connects, or whose place a WMR controller takes, is no device in SteamVR at all (user,
+	//! 2026-12-19: a Touch controller was shown on the WMR one).
+	void Publish(const DriverPose_t &p, bool addNow = false)
 	{
+		if (!added) {
+			const double now = MonoSeconds();
+			if (!p.deviceIsConnected)
+				connectedAt = 0;
+			else if (connectedAt == 0)
+				connectedAt = now;
+			if (!p.deviceIsConnected || (!addNow && now - connectedAt < 1.0))
+				return;
+			added = true;
+			if (!VRServerDriverHost()->TrackedDeviceAdded(Serial(), TrackedDeviceClass_Controller, this))
+				CLog("quest1: TrackedDeviceAdded refused the %s controller\n", left ? "left" : "right");
+		}
 		{
 			std::lock_guard<std::mutex> lock(poseMutex);
 			lastPose = p;
@@ -493,6 +508,8 @@ public:
 private:
 	VRInputComponentHandle_t comp[C_COUNT] = {};
 	float last[C_COUNT];
+	bool added = false; //!< update thread: SteamVR has it
+	double connectedAt = 0;
 	std::mutex poseMutex;
 	DriverPose_t lastPose{};
 };
@@ -654,11 +671,8 @@ bool Quest1Controllers::Init(const ControllerXr &xr)
 	}
 	s->LoadCalibration();
 
-	for (int h = 0; h < 2; h++) {
-		s->dev[h] = new TouchController(h == 0);
-		if (!VRServerDriverHost()->TrackedDeviceAdded(s->dev[h]->Serial(), TrackedDeviceClass_Controller, s->dev[h]))
-			CLog("quest1: TrackedDeviceAdded refused the %s controller\n", h ? "right" : "left");
-	}
+	for (int h = 0; h < 2; h++)
+		s->dev[h] = new TouchController(h == 0); // given to SteamVR once it connects (Publish)
 	s->running = true;
 	s->thread = std::thread(&State::Loop, s);
 	g_state = s;

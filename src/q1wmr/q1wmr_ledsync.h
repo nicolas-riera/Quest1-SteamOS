@@ -181,4 +181,24 @@ private:
 	int64_t last = 0, period = 33333333;
 };
 
+//! A controller left still rests by itself: its firmware sends a sample every 50 ms, turns the LEDs off and ignores the
+//! flash trains until it is moved (2026-12-19). Awake its samples are 5 ms apart, 25 ms at most when the chip polls it
+//! seldom. At rest after 20 slow ones in a row (1 s), awake at the first fast one.
+class RestDetector
+{
+public:
+	//! the time between the last two samples, the controller's clock
+	bool Update(double stepS)
+	{
+		if (stepS < 0.040)
+			slow = 0;
+		else if (stepS < 0.5 && slow < 20)
+			slow++;
+		return slow >= 20;
+	}
+
+private:
+	int slow = 0;
+};
+
 } // namespace q1wmr

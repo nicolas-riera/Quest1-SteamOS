@@ -34,5 +34,5 @@ struct Quest1CamCalib
 	double f = 0, cx = 0, cy = 0, k[6] = {}, p[2] = {}, R[3][3] = {}, t[3] = {};
 };
 //! The calibrated cameras among the four (ids 0-3); empty when the factory calibration can't be read. For the WMR
-//! controllers' optical tracking (wmr.cpp).
+//! controllers' LED brightness (wmr.cpp, wmr_leds.h).
 std::vector<Quest1CamCalib> Quest1CameraCalibration();

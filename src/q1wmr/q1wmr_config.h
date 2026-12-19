@@ -27,7 +27,7 @@ struct Config
 inline bool ParseSensor(const q1json::Json &s, SensorCal &c)
 {
 	const q1json::Json *rt = s.Get("Rt"), *mix = s.Get("MixingMatrixTemperatureModel"), *bias = s.Get("BiasTemperatureModel");
-	const q1json::Json *rot = rt ? rt->Get("Rotation") : nullptr;
+	const q1json::Json *rot = rt ? rt->Get("Rotation") : nullptr, *t = rt ? rt->Get("Translation") : nullptr;
 	double m[36], b[12];
 	if (!rot || !mix || !bias || !rot->Numbers(c.rot, 9) || !mix->Numbers(m, 36) || !bias->Numbers(b, 12))
 		return false;
@@ -35,6 +35,8 @@ inline bool ParseSensor(const q1json::Json &s, SensorCal &c)
 		c.mix[i] = m[4 * i];
 	for (int i = 0; i < 3; i++)
 		c.bias[i] = b[4 * i];
+	if (!t || !t->Numbers(c.t, 3))
+		c.t[0] = c.t[1] = c.t[2] = 0;
 	return true;
 }
 

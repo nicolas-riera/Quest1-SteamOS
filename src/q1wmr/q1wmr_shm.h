@@ -9,7 +9,7 @@
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 5
+#define Q1WMR_SHM_VERSION 7
 #define Q1WMR_MAX_LEDS 32
 #define Q1WMR_IMU_RING 32 /* ~280 ms of samples at the controller's ~115 a second */
 #define Q1WMR_LED_RING 4
@@ -36,11 +36,11 @@ enum q1wmr_button
 	Q1WMR_BTN_SECONDARY = 0x200, //!< B (right) / Y (left), G2
 };
 
-//! One IMU sample, for driver_quest1's position between camera frames (wmr_fusion.h)
+//! One IMU sample, for Meta's tracking (src/q1track/q1wmrhal.c)
 struct q1wmr_imu_sample
 {
 	//! CLOCK_MONOTONIC time of the sample: the controller's clock mapped with the Bluetooth link's smallest delay
-	//! (q1wmr_ledsync.h, DeviceClock), not the report's arrival (a few ms later, and jittery)
+	//! (q1wmr_ledsync.h, TimeSync), not the report's arrival (a few ms later, and jittery)
 	int64_t time_ns;
 	float q[4];       //!< orientation, as q1wmr_controller::q
 	float lin_acc[3]; //!< acceleration without gravity, m/s^2, in the orientation's frame (y up, yaw arbitrary)
@@ -52,7 +52,7 @@ struct q1wmr_imu_sample
 struct q1wmr_led_sent
 {
 	int64_t exposure_ns; //!< CLOCK_MONOTONIC
-	int32_t adj_us;
+	int32_t offset_us; //!< the phase used, from the exposure (kLedPhaseNs)
 	uint32_t pulse;
 };
 
@@ -79,18 +79,22 @@ struct q1wmr_controller
 	uint32_t haptic_seq;
 	float haptic_amplitude;
 	float haptic_seconds;
-	uint32_t _pad2;
-	//! the LEDs, from the configuration (q1wmrd): body frame (OpenXR axes, origin at the IMU), metres; normals unit
+	//! 1 while the controller's firmware rests (put down: a report every 50 ms, its LEDs off; q1wmr_ledsync.h,
+	//! RestDetector): for Meta's tracking it is then a sleeping controller, as a Touch controller put down
+	uint32_t asleep;
+	//! the LEDs, from the configuration (q1wmrd): OpenXR axes, origin at the IMU (as a Touch controller's model, whose
+	//! ImuPosition is 0), metres; normals unit
 	uint32_t led_count;
-	//! written by driver_quest1 while it looks for the LEDs: the pulse length (1..399) q1wmrd asks the controller to
+	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];
+	//! the centre of the LED ring (the configuration's origin) in that frame, m: ~11 cm in front of the IMU, which is
+	//! in the handle (q1wmr_proto.h, SensorPosition)
+	float ring_pos[3];
 	//! q1wmrd: CLOCK_MONOTONIC time of the exposure its last LED control packet was for (0: none sent)
 	int64_t led_exposure_ns;
-	//! added to q1wmrd's measured phase (kLedPhaseNs); 0, except while tools/headset-dev/wmr-phase-sweep.patch steps it
-	int32_t led_phase_adj_us;
 	//! q1wmrd: the last packets sent, led_sent[(led_sent_count - 1) % Q1WMR_LED_RING] the newest
 	uint32_t led_sent_count;
 	uint32_t imu_count; //!< q1wmrd: IMU samples written to imu[], imu[(imu_count - 1) % Q1WMR_IMU_RING] the newest

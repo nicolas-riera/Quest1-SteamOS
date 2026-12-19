@@ -14,7 +14,7 @@
  * pixels (the HAL's shared memory, valid while the object lives, i.e. after the original
  * constructor returned and until it is destroyed). We call the original, then copy the pixels.
  * No second client of the sensors HAL, no change to exposure or frame rate, head tracking
- * untouched.
+ * untouched. While a WMR controller is awake, a CONTROLLER frame set waits here for its IMU (camtap_hold.h).
  *
  * Layouts (static analysis of UpdateFrame/ctor, system build 49845030443200410, aarch64):
  *   FrameSet: +0 u64 id/timestamp, frames at +0x18 + 0x60*i (count: u8 at +976)
@@ -25,7 +25,8 @@
  * Knobs (environment of trackingservice): Q1CAMTAP_LOG=<path> (probe log), Q1CAMTAP_DUMP=<dir>
  * (write the first N framesets as PGM; test only), Q1CAMTAP_ALWAYS=1 (ignore the consumer
  * heartbeat). Normally frames are copied only while a consumer touches
- * /dev/shm/quest1-cameras.want (/dev/shm/quest1-ctlcams.want) at least every 3 s.
+ * /dev/shm/quest1-cameras.want (/dev/shm/quest1-ctlcams.want) at least every 3 s; with only a .times file touched the
+ * slots hold the capture times without the pixels (q1wmrd).
  *
  * Built like q1trackd: plain C, glibc headers, linked against the device's bionic (build.sh).
  */
@@ -43,7 +44,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../q1wmr/q1wmr_shm.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
+#include "camtap_hold.h"
 #include "camtap_pick.h"
 
 #define BIONIC_RTLD_NEXT ((void *)-1L)
@@ -146,18 +149,27 @@ static int ring_open(struct tap_ring *r, uint32_t slot_bytes)
 	return 0;
 }
 
-static int consumer_wants(struct tap_ring *r)
+/* age in seconds of the last touch of <ring path><suffix>, -1 when there is no such file */
+static long touched_ago(const struct tap_ring *r, const char *suffix)
+{
+	char p[64];
+	struct stat st;
+	snprintf(p, sizeof(p), "%s%s", r->path, suffix);
+	if (stat(p, &st) != 0)
+		return -1;
+	long age = (long)(time(NULL) - st.st_mtime);
+	return age < 0 ? 0 : age;
+}
+
+static int consumer_wants(struct tap_ring *r) /* Q1CAM_WANT_* */
 {
 	if (always)
-		return 1;
+		return Q1CAM_WANT_IMAGES;
 	int64_t t = now_ns(CLOCK_MONOTONIC);
 	if (t - r->want_checked_ns < 500000000)
 		return r->want_on;
 	r->want_checked_ns = t;
-	char p[64];
-	snprintf(p, sizeof(p), "%s.want", r->path);
-	struct stat st;
-	r->want_on = stat(p, &st) == 0 && (time(NULL) - st.st_mtime) <= 3;
+	r->want_on = q1cam_want(touched_ago(r, ".want"), touched_ago(r, ".times"));
 	return r->want_on;
 }
 
@@ -182,6 +194,68 @@ static void dump_pgm(unsigned idx, unsigned cam, const uint8_t *px, unsigned w, 
 }
 
 /* the original constructor, then a copy of the HEADSET or CONTROLLER pixels */
+/* q1wmrd's file (src/q1wmr), mapped again when q1wmrd made a new one; never unmapped (another engine's thread may read) */
+static const struct q1wmr_shm *wmr_shm;
+static dev_t wmr_dev;
+static ino_t wmr_ino;
+static int64_t wmr_checked;
+
+static const struct q1wmr_shm *wmr_map(int64_t now)
+{
+	if (now - wmr_checked < 1000000000ll)
+		return __atomic_load_n(&wmr_shm, __ATOMIC_ACQUIRE);
+	wmr_checked = now;
+	struct stat st;
+	if (stat(Q1WMR_SHM_PATH, &st) || (size_t)st.st_size < sizeof(struct q1wmr_shm))
+		return NULL;
+	if (wmr_shm && st.st_dev == wmr_dev && st.st_ino == wmr_ino)
+		return wmr_shm;
+	int fd = open(Q1WMR_SHM_PATH, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	void *p = mmap(NULL, sizeof(struct q1wmr_shm), PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED)
+		return NULL;
+	const struct q1wmr_shm *s = p;
+	if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != Q1WMR_SHM_MAGIC || s->version != Q1WMR_SHM_VERSION) {
+		munmap(p, sizeof(struct q1wmr_shm));
+		return NULL;
+	}
+	wmr_dev = st.st_dev, wmr_ino = st.st_ino;
+	__atomic_store_n(&wmr_shm, s, __ATOMIC_RELEASE);
+	return s;
+}
+
+/* A CONTROLLER frame set waits until the awake WMR controllers' IMU has passed its capture time (camtap_hold.h). */
+static void wmr_hold(const uint8_t *f, unsigned count)
+{
+	int64_t capture = 0;
+	for (unsigned i = 0; i < count && i < 16 && !capture; i++) {
+		const uint8_t *fr = f + FS_FRAMES + (size_t)FS_STRIDE * i;
+		if (*(const uint32_t *)fr == Q1CAM_FRAME_CONTROLLER)
+			capture = *(const int64_t *)(fr + 72);
+	}
+	if (!capture)
+		return;
+	const int64_t start = now_ns(CLOCK_MONOTONIC);
+	const struct q1wmr_shm *s = wmr_map(start);
+	if (!s)
+		return;
+	for (int64_t now = start;; now = now_ns(CLOCK_MONOTONIC)) {
+		int64_t newest[2] = {0, 0};
+		for (int h = 0; h < 2; h++) {
+			const struct q1wmr_controller *c = &s->hand[h];
+			if (__atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && !__atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE))
+				newest[h] = __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE);
+		}
+		if (!q1cam_hold(capture, newest, 2, now, now - start))
+			return;
+		const struct timespec ms = {0, 1000000};
+		nanosleep(&ms, NULL);
+	}
+}
+
 void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 {
 	static unsigned calls;
@@ -191,12 +265,13 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 	}
 	if (calls++ < 3)
 		lg("camtap: ctor call %u n=%zu\n", calls, n);
-	real_ctor(self, n, span, fs, map);
-
 	const uint8_t *f = fs;
 	unsigned count = f[FS_COUNT];
 	if (count > n)
 		count = (unsigned)n;
+	wmr_hold(f, count);
+	real_ctor(self, n, span, fs, map);
+
 	int probe = log_fd >= 0 && logged < 24;
 	if (probe) {
 		logged++;
@@ -217,6 +292,7 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		types[i] = *(const uint32_t *)(f + FS_FRAMES + (size_t)FS_STRIDE * i);
 	const int pick = q1cam_pick_ring(types, nt, wr0, wr1, &first);
 	struct tap_ring *r = pick < 0 ? NULL : &rings[pick];
+	const int images = pick >= 0 && (pick ? wr1 : wr0) == Q1CAM_WANT_IMAGES;
 	const int64_t ts = r ? *(const int64_t *)(f + FS_FRAMES + (size_t)FS_STRIDE * first + 72) : 0;
 	int locked = 0;
 	if (r && ts && ts > __atomic_load_n(&r->last_ts, __ATOMIC_ACQUIRE) &&
@@ -262,9 +338,10 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		}
 		if (slot && type == r->type && px && w == 640 && h == 480 && stride == 640 &&
 		    ncam < Q1CAM_MAX_CAMS) {
-			memcpy(slot_px + (size_t)ncam * 640 * 480, px, 640 * 480);
+			if (images)
+				memcpy(slot_px + (size_t)ncam * 640 * 480, px, 640 * 480);
 			double ex = *(const double *)(fr + 48), gn = *(const double *)(fr + 56);
-			slot->cam[ncam] = (struct q1cam_ring_cam){1, cam < 4 ? cam : ncam, 640, 480, 640,
+			slot->cam[ncam] = (struct q1cam_ring_cam){(uint32_t)images, cam < 4 ? cam : ncam, 640, 480, 640,
 								   (uint32_t)(ncam * 640 * 480), (float)ex, (float)gn};
 			if (!slot->capture_mono_ns)
 				slot->capture_mono_ns = *(const int64_t *)(fr + 72);

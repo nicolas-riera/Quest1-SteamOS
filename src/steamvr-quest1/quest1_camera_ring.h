@@ -26,7 +26,9 @@
 #define Q1CAM_RING_DEFAULT_PATH "/dev/shm/quest1-cameras"
 /* The CONTROLLER frame sets (the short exposure Meta's stack takes for the Touch controllers' LEDs) in a second ring of
  * the same layout, for the WMR controllers' LEDs (docs/wmr-controllers.md, "Optical tracking"). Written only while a
- * consumer touches its .want file at least every 3 s, like the first ring. */
+ * consumer touches its .want file at least every 3 s, like the first ring. A consumer that needs the capture times alone
+ * (q1wmrd) touches the .times file instead: the slots then come without any image (cam[].present 0), so that nobody pays
+ * for the 37 MB/s copy. */
 #define Q1CAM_CTL_RING_PATH "/dev/shm/quest1-ctlcams"
 #define Q1CAM_MAX_CAMS 4
 #define Q1CAM_RING_SLOTS 4

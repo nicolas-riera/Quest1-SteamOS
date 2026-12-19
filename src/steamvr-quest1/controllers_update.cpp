@@ -821,9 +821,6 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) { // where it is put down, for the hands mode
 			hd.lastCtrlPos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
 			hd.haveCtrlPos = true;
-			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
-			const double tp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
-			Quest1WmrTouchSeen(d->left ? 0 : 1, tp);
 		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;
@@ -920,7 +917,33 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	}
 	p.willDriftInYaw = !MetaTracking();
 	// asleep controllers stop reporting: show them as off after a second without a pose
-	p.deviceIsConnected = now - hd.lastValid < 1.0 || Simulated(h, now);
+	p.deviceIsConnected = now - hd.lastValid < 1.0;
+	// A WMR controller in this hand takes the Touch controller's place in Meta's tracking (src/q1track/q1wmrhal.c): the
+	// same pose, with the same rules, is the WMR device's (wmr.cpp), and the Touch one is off. For up to 3 s after the WMR
+	// controller is gone too, until Meta's tracking stops giving its last pose on.
+	if (Quest1WmrConnected(h)) {
+		hd.wmrUntil = now + 3.0;
+		Quest1WmrPose(h, p);
+		// tracked, not only valid: untracked, OpenXR still gives a made-up position (the blobs were looked for there)
+		const bool known = valid && headValid && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
+		double inHead[3] = {};
+		if (known) {
+			// the LED ring, ~11 cm from the point Meta's tracking follows (the IMU's place, wmr_pose.h)
+			double ring[3];
+			Quest1WmrRing(h, ring);
+			const Quat ctl{loc.pose.orientation.w, loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z};
+			const Vec r = Rotate(ctl, {ring[0], ring[1], ring[2]});
+			const Quat face{headPose.orientation.w, headPose.orientation.x, headPose.orientation.y, headPose.orientation.z};
+			const Vec d = Rotate(Conj(face), {loc.pose.position.x + r.x - headPose.position.x,
+			                                  loc.pose.position.y + r.y - headPose.position.y,
+			                                  loc.pose.position.z + r.z - headPose.position.z});
+			inHead[0] = d.x, inHead[1] = d.y, inHead[2] = d.z;
+		}
+		Quest1WmrPlace(h, known, inHead);
+	} else if (!valid) {
+		hd.wmrUntil = now;
+	}
+	p.deviceIsConnected = (p.deviceIsConnected && now >= hd.wmrUntil) || Simulated(h, now);
 	if (valid != hd.wasValid)
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", valid ? "tracking" : "lost");
 	hd.wasValid = valid;
@@ -946,5 +969,5 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		    hd.frozen.vecAngularAcceleration[k] = 0;
 	hd.frozen.poseTimeOffset = 0;
 	hd.haveFrozen = p.poseIsValid;
-	d->Publish(p);
+	d->Publish(p, Simulated(h, now));
 }

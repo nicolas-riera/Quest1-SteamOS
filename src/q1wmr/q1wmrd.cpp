@@ -130,7 +130,8 @@ static const int64_t kPollNs = 5000000;
 //! to ~10 ms more than the fastest, 2026-12-18), and the next packet, a frame set later, must not come before it.
 static const int64_t kLedLeadNs = 12000000;
 
-//! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only.
+//! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only: asked for without
+//! the pixels (the .times file, touched every second).
 class CtlRing
 {
 public:
@@ -142,6 +143,15 @@ public:
 	//! true when a new CONTROLLER frame set came since the last call (its capture time added to `exp`)
 	bool Poll(q1wmr::Exposures &exp)
 	{
+		const int64_t t = NowNs();
+		if (t - asked > 1000000000) {
+			asked = t;
+			int fd = open(Q1CAM_CTL_RING_PATH ".times", O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+			if (fd >= 0) {
+				futimens(fd, nullptr);
+				close(fd);
+			}
+		}
 		if (!h && !Open())
 			return false;
 		const uint32_t wc = __atomic_load_n(&h->write_count, __ATOMIC_ACQUIRE);
@@ -186,7 +196,7 @@ private:
 	const q1cam_ring_header *h = nullptr;
 	size_t len = 0;
 	uint32_t last = 0;
-	int64_t tried = 0;
+	int64_t tried = 0, asked = 0;
 };
 
 // --- one controller ----------------------------------------------------------------------------------------------
@@ -324,15 +334,20 @@ struct Controller
 		}
 		Log("q1wmrd: %s: %s controller (kind %u) running, %zu LEDs", node.c_str(), hand ? "right" : "left", kind,
 		    cfg.leds.size());
-		// the LEDs for the driver's optical tracking: WMR axes (x right, y down, z forward) to OpenXR's
+		// the LEDs for Meta's tracking (src/q1track/q1wmrhal.c): WMR axes (x right, y down, z forward) to OpenXR's,
+		// around the IMU
+		double imu[3];
+		SensorPosition(cfg.imu.acc, imu);
 		WriteSlot(hand, [&](q1wmr_controller *c) {
 			c->led_count = (uint32_t)std::min<size_t>(cfg.leds.size(), Q1WMR_MAX_LEDS);
 			for (uint32_t i = 0; i < c->led_count; i++)
 				for (int k = 0; k < 3; k++) {
 					const double f = k ? -1 : 1;
-					c->led_pos[i][k] = (float)(f * cfg.leds[i].pos[k]);
+					c->led_pos[i][k] = (float)(f * (cfg.leds[i].pos[k] - imu[k]));
 					c->led_normal[i][k] = (float)(f * cfg.leds[i].normal[k]);
 				}
+			for (int k = 0; k < 3; k++)
+				c->ring_pos[k] = (float)((k ? -1 : 1) * -imu[k]);
 			c->led_exposure_ns = 0;
 		});
 		Fusion fusion;
@@ -350,6 +365,8 @@ struct Controller
 		int64_t lastKeepalive = 0, lastSentFor = 0, lastFrames = 0;
 		int trains = 0, acked = 0, reports = 0; // since the last log line
 		uint8_t lastTrain = 0;
+		q1wmr::RestDetector rest;
+		bool asleep = false; // no flash and no fast polling: the firmware ignores them
 		int64_t statAt = NowNs();
 		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
 		while (!g_stop) {
@@ -357,12 +374,11 @@ struct Controller
 			if (pulse && ring.Poll(exposures)) {
 				const int64_t t = NowNs();
 				lastFrames = t;
-				// the measured phase, the same on every packet (adj: 0 but for the phase sweep, tools/headset-dev)
-				const int32_t adj = std::max(-16000, std::min(16000, __atomic_load_n(&slot->led_phase_adj_us, __ATOMIC_ACQUIRE)));
-				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj;
+				// the measured phase, the same on every packet
+				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000);
 				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
 				uint64_t us;
-				if (next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
+				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					clock.Sent(cmdCounter, NowNs());
 					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us, kLedWidthUs);
@@ -371,14 +387,14 @@ struct Controller
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
 						lastSentFor = next;
 						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
-						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, pulse};
+						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, offsetUs, pulse};
 						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
 						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
 					}
 				}
 			}
 			// the time sync (report 0x05, Monado's keepalive): also what makes the chip fetch the next report
-			const bool fast = pulse && NowNs() - lastFrames < 500000000;
+			const bool fast = pulse && !asleep && NowNs() - lastFrames < 500000000;
 			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000)) {
 				const uint8_t k[2] = {0x05, cmdCounter};
 				clock.Sent(cmdCounter++, NowNs());
@@ -427,6 +443,10 @@ struct Controller
 			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);
 			// the controller's own clock (100 ns ticks) for the step; the host's when it looks wrong
 			double dt = (uint32_t)(in.ticks - lastTicks) * 1e-7;
+			if (samples && rest.Update(dt) != asleep) {
+				asleep = !asleep;
+				Log("q1wmrd: %s controller %s", hand ? "right" : "left", asleep ? "at rest" : "awake");
+			}
 			if (!samples || dt <= 0 || dt > 0.1)
 				dt = samples && now > lastNs ? std::min((now - lastNs) * 1e-9, 0.1) : 0.0;
 			lastTicks = in.ticks;
@@ -436,7 +456,7 @@ struct Controller
 			double w[3];
 			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
 			fusion.ToWorld(g, w);
-			// the acceleration without gravity, for the driver's position between camera frames (wmr_fusion.h)
+			// the acceleration without gravity, for q1wmrhal (src/q1track), which puts it back
 			const double an = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
 			if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 0.05 * 0.05 && fabs(an - 9.81) < 0.5)
 				gravity += (an - gravity) * 0.01;
@@ -449,6 +469,7 @@ struct Controller
 			WriteSlot(hand, [&](q1wmr_controller *c) {
 				c->connected = fusion.started ? 1 : 0;
 				c->kind = kind;
+				c->asleep = asleep;
 				c->buttons = in.buttons;
 				c->time_ns = sampleNs;
 				if (fusion.started) {

@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include "camtap_hold.h"
 #include "camtap_pick.h"
 
 int main(void)
@@ -20,6 +21,28 @@ int main(void)
 	assert(q1cam_pick_ring(mixed, 4, 1, 1, &f) == 0 && f == 2);
 	assert(q1cam_pick_ring(mixed, 4, 0, 1, &f) == 1 && f == 0);
 	assert(q1cam_pick_ring(headset, 0, 1, 1, &f) == -1);
+	// images win over times; a file not touched for more than 3 s, or missing, counts for nothing
+	assert(q1cam_want(0, 0) == Q1CAM_WANT_IMAGES);
+	assert(q1cam_want(3, -1) == Q1CAM_WANT_IMAGES);
+	assert(q1cam_want(-1, 1) == Q1CAM_WANT_TIMES);
+	assert(q1cam_want(60, 2) == Q1CAM_WANT_TIMES);
+	assert(q1cam_want(-1, 4) == Q1CAM_WANT_NOTHING);
+	assert(q1cam_want(-1, -1) == Q1CAM_WANT_NOTHING);
+	// a CONTROLLER frame set captured at t waits until every awake WMR controller's IMU is past t + 2 ms, 25 ms at most
+	const int64_t t = 10000000000ll, now = t + 12000000;
+	int64_t imu[2] = {t - 5000000, t + 3000000}; // the left one 5 ms behind the capture: wait
+	assert(q1cam_hold(t, imu, 2, now, 0));
+	assert(!q1cam_hold(t, imu, 2, now, Q1CAM_HOLD_MAX_NS)); // but not past the limit
+	imu[0] = t + 1000000; // 1 ms past: within the margin, still waits
+	assert(q1cam_hold(t, imu, 2, now, 0));
+	imu[0] = t + 2000000;
+	assert(!q1cam_hold(t, imu, 2, now, 0));
+	imu[0] = 0; // asleep or gone: not waited for
+	assert(!q1cam_hold(t, imu, 2, now, 0));
+	imu[0] = now - Q1CAM_HOLD_STALE_NS; // no sample for 200 ms: not waited for
+	assert(!q1cam_hold(t, imu, 2, now, 0));
+	int64_t none[2] = {0, 0}; // no WMR controller (Touch controllers): never held
+	assert(!q1cam_hold(t, none, 2, now, 0));
 	puts("test_camtap_pick: ok");
 	return 0;
 }

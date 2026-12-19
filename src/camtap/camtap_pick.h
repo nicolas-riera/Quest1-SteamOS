@@ -25,3 +25,13 @@ static inline int q1cam_pick_ring(const uint32_t *types, unsigned n, int want_he
 	}
 	return -1;
 }
+
+// What the consumers of a ring want: Q1CAM_WANT_IMAGES (its .want file), the capture times alone (.times), or nothing.
+// Ages in seconds of the two files' last touch, < 0 for a missing one.
+enum { Q1CAM_WANT_NOTHING = 0, Q1CAM_WANT_IMAGES = 1, Q1CAM_WANT_TIMES = 2 };
+static inline int q1cam_want(long want_age_s, long times_age_s)
+{
+	if (want_age_s >= 0 && want_age_s <= 3)
+		return Q1CAM_WANT_IMAGES;
+	return times_age_s >= 0 && times_age_s <= 3 ? Q1CAM_WANT_TIMES : Q1CAM_WANT_NOTHING;
+}
