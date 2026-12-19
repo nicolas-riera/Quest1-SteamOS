@@ -368,6 +368,45 @@ static void TestTouchKeptOut()
 	assert(tries >= 10 && foundWithout >= tries / 2 && foundWith == 0);
 }
 
+//! A tracked WMR controller leaves the cameras' view and its prediction comes onto a Touch controller in view (the
+//! same LEDs and tilt: the worst case): not taken for it (2026-12-19, worn: "the right WMR controller keeps getting
+//! stuck on the Touch controllers"; the Touch's blobs were left to a hand predicted near it)
+static void TestNotStuckOnTouch()
+{
+	const std::vector<Led> leds = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	Seed(23);
+	Tracker tr;
+	HandInput in[2];
+	in[1].connected = true, in[1].leds = leds;
+	Pose wmr, touch;
+	wmr.p = V3(0.15, -0.3, -0.45), wmr.R = RotY(0.3) * Exp(V3(0.6, 0, 0.1));
+	touch.p = V3(-0.05, -0.35, -0.5), touch.R = wmr.R;
+	int before = 0, onTouch = 0;
+	for (int f = 0; f < 40; f++) {
+		const int64_t ns = 1000000000 + (int64_t)f * 33333333;
+		const bool gone = f >= 15; // out of view; the prediction carried to the Touch
+		std::vector<View> views =
+		    gone ? RenderMany(cams, {&leds}, {touch}, 0.1) : RenderMany(cams, {&leds, &leds}, {wmr, touch}, 0.1);
+		in[1].imu = RotY(0.5) * wmr.R;
+		in[1].havePred = true;
+		in[1].predP = gone ? touch.p : wmr.p;
+		in[1].predSigma = 0.01;
+		tr.Step(views, in, ns, {Avoid{touch.p, 0.15}});
+		const HandFix &fx = tr.Fix(1);
+		if (fx.valid && fx.captureNs == ns) {
+			if (!gone)
+				before += (fx.pose.p - wmr.p).Norm() < 0.02;
+			else
+				onTouch++;
+		}
+	}
+	printf("test_wmr_optical: a WMR controller predicted onto a Touch controller: tracked %d of 15 before, taken for the "
+	       "Touch %d of 25 times\n",
+	       before, onTouch);
+	assert(before >= 12 && onTouch == 0);
+}
+
 //! A search with the last heading as a hint: the same poses found, faster; and nothing with a hint far from the truth.
 static void TestHeadingHint()
 {
@@ -694,6 +733,7 @@ static void TestPredictionFarOff()
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
 		Seed(151);
+		bool restarted = false; // the driver's position filter starts again from a search's fix (HandFilter, fresh)
 		for (int f = 0; f < 40; f++) {
 			const double t = f / 30.0;
 			Pose P;
@@ -701,15 +741,17 @@ static void TestPredictionFarOff()
 			P.R = RotY(0.3 + 0.3 * sin(t)) * Exp(V3(0.6, 0, 0.1));
 			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
 			in[1].imu = RotY(0.5) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
-			const bool wrong = f >= 20 && f < 30;
+			const bool wrong = f >= 20 && f < 30 && !restarted;
 			in[1].havePred = f > 0;
 			in[1].predP = P.p + (wrong ? V3(0.2, 0.15, 0) : V3(Gauss(), Gauss(), Gauss()) * 0.003);
 			in[1].predSigma = 0.02;
 			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
 			tr.Step(views, in, ns);
 			const HandFix &fx = tr.Fix(1);
-			if (wrong && fx.valid && fx.captureNs == ns)
+			const bool now = fx.valid && fx.captureNs == ns;
+			if (f >= 20 && f < 30 && now)
 				((fx.pose.p - P.p).Norm() < 0.02 ? found : off)[rescue]++;
+			restarted = restarted || (f >= 20 && now && fx.searched);
 		}
 	}
 	printf("test_wmr_optical: the prediction 25 cm off and sure of itself for 10 frame sets: found in %d (%d without the "
@@ -864,6 +906,7 @@ int main()
 	TestAcquireAndTrack();
 	TestTrackerSequence();
 	TestTouchKeptOut();
+	TestNotStuckOnTouch();
 	TestHeadingHint();
 	TestFastWithPrediction();
 	TestRestNoSearch();

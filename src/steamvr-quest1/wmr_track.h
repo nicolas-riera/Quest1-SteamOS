@@ -83,6 +83,10 @@ public:
 	//! to a few LEDs from a wrong prediction, and the position filter dragged along)
 	double reachM = 1.1;
 	bool rescueSearch = true; //!< a failed tracked try searched for at once (Step)
+	//! at most this often per hand: on the headset every failed frame set searched took the optical thread from 8-11 to
+	//! 21-24 ms a frame set, a third of them dropped, and SteamVR lagged (2026-12-19, worn)
+	int64_t rescueEveryNs = 100000000;
+	int64_t rescueNs[2] = {};
 	int rescues = 0;          //!< fixes from it (statistics)
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
@@ -92,15 +96,11 @@ public:
 	{
 		for (View &v : views)
 			v.owner.assign(v.rays.size(), -1);
-		// a Touch controller's blobs: out of the searches, and out of a tracked hand's matching unless that hand is
-		// near it (then its own prediction and the IMU's orientation tell them apart)
+		// a Touch controller's blobs: out of everything. They were left to a tracked hand predicted near the Touch, but
+		// a hand fitted onto a Touch's LEDs is then predicted there, and stayed on it (2026-12-19, worn: "the right WMR
+		// controller keeps getting stuck on the Touch controllers"). A WMR controller held next to a Touch loses those
+		// few blobs; nobody holds both in one hand.
 		for (const Avoid &a : avoid) {
-			bool near = false;
-			for (int h = 0; h < 2; h++)
-				if (in[h].connected && Tracking(h, in[h], captureNs) && (Predicted(h, in[h], captureNs) - a.p).Norm() < a.radius + 0.1)
-					near = true;
-			if (near)
-				continue;
 			for (View &v : views)
 				for (size_t b = 0; b < v.rays.size(); b++) {
 					const V3 to = a.p - v.centre;
@@ -148,8 +148,9 @@ public:
 					// While the prediction claimed that, the tracker kept tracking from it and never searched: losses of
 					// 11-30 frame sets and more. So a failed tracked try is searched for at once, with the heading as a
 					// hint, and taken on a search's own strict share (no likely-share pose, no distance to the prediction)
-					if (!r.ok && rescueSearch && !searched && !in[hand].noSearch) {
+					if (!r.ok && rescueSearch && !searched && !in[hand].noSearch && captureNs - rescueNs[hand] >= rescueEveryNs) {
 						searched = true;
+						rescueNs[hand] = captureNs;
 						Result sr = Acquire(imu[hand], in[hand].leds, views, prm, &heading[hand], hintTol);
 						if (sr.ok)
 							r = sr, rescued = true;
@@ -192,6 +193,11 @@ public:
 					r.ok = r.maybe = false;
 				if ((r.ok || r.maybe) && !InReach(views, r.pose.p))
 					r.ok = r.maybe = false;
+				// nor on a Touch controller Meta's tracking has (its blobs are kept out above; a pose there is the ring
+				// fitted to what is left of its LEDs)
+				for (const Avoid &a : avoid)
+					if ((r.ok || r.maybe) && (r.pose.p - a.p).Norm() < otherM)
+						r.ok = r.maybe = false;
 				// tracked onto the other controller found in this same frame set: one of them is wrong, the one tracked second
 				if (tracking && r.ok && fix[1 - hand].valid && fix[1 - hand].captureNs == captureNs &&
 				    (fix[1 - hand].pose.p - r.pose.p).Norm() < otherM)

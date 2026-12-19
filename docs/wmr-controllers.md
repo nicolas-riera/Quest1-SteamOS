@@ -426,6 +426,21 @@ A second tracking try over 45-60 px around the prediction did not help (13830 an
 was 26-34 cm off, not 40 px. Left: why the prediction drifts that far while claiming 2 cm (the IMU's acceleration
 during fast turns, 4.7 rad/s at the median of the losses: a lever arm between the IMU and the ring's origin?).
 
+Worn right after (2026-12-19, ~02:20), the user found the whole headset lagging. Two causes. On the headset, the
+search at every failed frame set took the optical thread from 8-11 to 21-24 ms a frame set, and a third of the frame
+sets were dropped. It now runs at most every 100 ms per hand (`Tracker::rescueEveryNs`): 12.7-13.6 ms a frame set
+measured after the change, and on the worn recording 1681 / 1151 frame sets instead of 1767 / 1408 (1349 / 929 before
+the search). The other cause was not ours: Steam's GPU process held 1.03 GB of GPU memory (`gpumem_mapped`, after a
+day and a half up), so only 290 MB was available and kswapd was at 51 % CPU. The passthrough failed to get its
+frame images ("frame image allocation failed") and went black. Restarting Steam freed it.
+
+The user also said "the right WMR controller keeps getting stuck on the Touch controllers". A Touch controller's
+blobs were left to a WMR hand predicted near it, so a ring fitted onto a Touch's LEDs was then predicted there and
+stayed. Now a Touch's blobs are always kept out, and a WMR pose within 8 cm of a Touch Meta's tracking has is refused
+(the hybrid's recoveries too). `TestNotStuckOnTouch`: taken for the Touch 0 of 25 times, 25 of 25 before. The 30 s
+log line now says in how many frame sets the Touch positions were known: the worn logs had "0 kept out" with 40-49
+blobs a frame set, so they may not reach the tracker at all; to check next.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

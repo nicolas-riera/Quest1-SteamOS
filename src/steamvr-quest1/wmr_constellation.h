@@ -641,7 +641,7 @@ public:
 				// gives way to the pose from the labels when that one explains as many LEDs
 				const M3 priorR = RotY(beforeHd[h]) * old.TiltCorrection(h) * in[h].imu;
 				const Result rl = before[h].valid && (parts & 4) ? FromLabels(h, in[h], priorR, views) : Result();
-				if (rl.ok && old.InReach(views, rl.pose.p) && (rl.pose.p - f.pose.p).Norm() > overrideM && rl.inliers >= f.inliers) {
+				if (rl.ok && old.InReach(views, rl.pose.p) && !OnTouch(avoid, rl.pose.p) && (rl.pose.p - f.pose.p).Norm() > overrideM && rl.inliers >= f.inliers) {
 					old.Restore(h, before[h], beforeHd[h]);
 					old.Accept(h, rl, views, in[h].imu, captureNs);
 					overridden++;
@@ -665,7 +665,7 @@ public:
 				if (cst.Recover(h, in[h], priorR, priorP, views, P, matched, rms))
 					r = Verify(h, in[h], P, views);
 			}
-			if (!r.ok || !old.InReach(views, r.pose.p))
+			if (!r.ok || !old.InReach(views, r.pose.p) || OnTouch(avoid, r.pose.p))
 				continue;
 			const HandFix &o = old.Fix(1 - h);
 			if (o.valid && o.captureNs == captureNs && (o.pose.p - r.pose.p).Norm() < cst.otherM)
@@ -729,6 +729,14 @@ public:
 		Params p2 = old.prm;
 		p2.yawWeight = p2.trackYawWeight, p2.tiltWeight = p2.trackTiltWeight;
 		return Fit(P, hi.leds, views, P.R, p2, p2.acquirePx, true);
+	}
+	//! within the other tracker's otherM of a Touch controller Meta's tracking has (wmr_track.h, Step)
+	bool OnTouch(const std::vector<Avoid> &avoid, const V3 &p) const
+	{
+		for (const Avoid &a : avoid)
+			if ((p - a.p).Norm() < old.otherM)
+				return true;
+		return false;
 	}
 	const HandFix &Fix(int h) const { return old.Fix(h); }
 	const Result &LastTry(int h) const { return old.LastTry(h); }

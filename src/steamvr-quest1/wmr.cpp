@@ -488,7 +488,7 @@ void OpticalLoop()
 	std::vector<q1opt::Blob> blobs;
 	// statistics, logged every 30 s while a controller is connected
 	int stFrames = 0, stBlobs = 0, stFound[2] = {}, stSearched[2] = {}, stFail = 0, stFailIn = 0, stFailExp = 0;
-	int stRefused = 0, stAvoided = 0;
+	int stRefused = 0, stAvoided = 0, stTouchSets = 0;
 	double stFailRms = 0, stFailLikely = 0;
 	int stRecovered = 0;
 	double stMs = 0, stAt = Now();
@@ -589,6 +589,7 @@ void OpticalLoop()
 					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
 		}
 		tracker.Step(views, in, cap, avoid);
+		stTouchSets += !avoid.empty();
 		for (const q1opt::View &v : views)
 			for (int o : v.owner)
 				stAvoided += o == q1opt::Tracker::kAvoided;
@@ -623,17 +624,17 @@ void OpticalLoop()
 		}
 		stFrames++, stBlobs += nb, stMs += (NowNs() - t0) * 1e-6;
 		if (Now() - stAt > 30) {
-			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch), found left %d (%d by a search), "
+			WLog("quest1: WMR optical: %d frame sets, %.1f blobs each (%d kept out: Touch, seen in %d frame sets), found left %d (%d by a search), "
 			     "right %d (%d), %.1f ms each, pulse %d %d, %d fixes refused by the IMU; %d tracked "
 			     "frame sets missed (%.1f LEDs of %.1f facing a camera, %.1f likely to show, %.2f px); %d taken back from "
 			     "the labelled blobs\n",
-			     stFrames, stFrames ? (double)stBlobs / stFrames : 0.0, stAvoided, stFound[0], stSearched[0], stFound[1],
+			     stFrames, stFrames ? (double)stBlobs / stFrames : 0.0, stAvoided, stTouchSets, stFound[0], stSearched[0], stFound[1],
 			     stSearched[1], stFrames ? stMs / stFrames : 0.0, pulse[0], pulse[1], stRefused, stFail,
 			     stFail ? (double)stFailIn / stFail : 0.0, stFail ? (double)stFailExp / stFail : 0.0,
 			     stFail ? stFailLikely / stFail : 0.0, stFail ? stFailRms / stFail : 0.0, tracker.recovered - stRecovered);
 			stRecovered = tracker.recovered;
 			stFrames = stBlobs = stFound[0] = stFound[1] = stSearched[0] = stSearched[1] = stFail = stFailIn = stFailExp = 0;
-			stRefused = stAvoided = 0;
+			stRefused = stAvoided = stTouchSets = 0;
 			stMs = stFailRms = stFailLikely = 0, stAt = Now();
 		}
 	}
