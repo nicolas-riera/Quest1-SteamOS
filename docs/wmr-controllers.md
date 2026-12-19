@@ -559,7 +559,11 @@ q1wmrd had it again within 4 s, but the shim looked at q1wmrd's controllers only
 21:34:01; 21:28:27, 21:29:31). Until then Meta's tracking had a missing Touch controller: no IMU records and the Touch
 exposure (38 us), at which a WMR controller's LEDs don't show. Once both controllers were dropped after a moment without
 samples (21:38:20) and nothing looked again. The HAL's stream thread, which comes by for every headset IMU sample, now
-looks every 250 ms (`ids_update`, one thread at a time).
+looks every 250 ms (`ids_update`, one thread at a time): the shim had the controllers back 0.2 s after q1wmrd (21:53:45).
+Meta's tracking still waited for the HAL's next enumeration ("No tracked objects initialized!!" until 21:54), since the
+HAL had told it they were gone: a controller gone now stays in the device list for 2 minutes as a sleeping one, as a
+Touch controller put down (`q1wmr_hal_presence`), and is followed again as soon as its IMU records come back. Not yet
+checked worn. Meanwhile the Touch controller of that hand stays asleep too.
 
 ### Installed by the scripts
 
@@ -575,12 +579,19 @@ hands' layouts are mirror images. Meta's brute matching, run for a lost controll
 model, the other controller's included: worn, a lost left controller settled on the right one (21:23). Microsoft tells
 them apart with its fuser's prediction (`Correspondence\UseFuserErrorForDisambiguation`,
 `ControllersVeryCloseDistanceMeters`); Meta's tracker uses its prediction too once a controller is tracked, and the IMU's
-gravity direction narrows the brute matching's hypotheses, so a correct and well-timed IMU also helps here. Still open.
+gravity direction narrows the brute matching's hypotheses, so a correct and well-timed IMU also helps here.
+
+Meta's tracker can't be told which is which, so the driver hides one controller from it while the two can be confused
+(`wmr_acquire.h`): its LEDs at the lowest brightness and its IMU records held back by the shim (shared memory version 8,
+`hidden`), without which Meta's tracker does not follow it. Both awake and lost for 0.5 s: the right one hidden, the left
+one looked for alone, turns every 3 s; the visible one found: the hidden one back, looked for with the other one
+tracked. Both tracked with their rings closer than 7 cm: the one found last hidden for 1.5 s at least. Not yet checked
+worn.
 
 ## Left to do
 
 - Both controllers tracked together, worn: the last fixes (brightness, reconnection) are not yet checked worn.
-- Left or right confusion while one is lost (above).
+- Left or right confusion (above): the hiding is not yet checked worn.
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
 - The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).

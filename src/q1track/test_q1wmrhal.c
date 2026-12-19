@@ -136,10 +136,21 @@ static void test_clock(void)
 	}
 }
 
+static void test_presence(void)
+{
+	int asleep = 0;
+	CHECK(q1wmr_hal_presence(1, 0, 0, 0, &asleep) && !asleep);  /* there and awake */
+	CHECK(q1wmr_hal_presence(1, 1, 1, 0, &asleep) && asleep);   /* resting */
+	CHECK(q1wmr_hal_presence(0, 0, 1, 5000000000ll, &asleep) && asleep); /* switched off 5 s ago: kept, asleep */
+	CHECK(!q1wmr_hal_presence(0, 0, 1, Q1WMR_HAL_KEEP_NS, &asleep) && !asleep); /* gone for good */
+	CHECK(!q1wmr_hal_presence(0, 0, 0, 0, &asleep));             /* never there: the Touch controller's place */
+}
+
 int main(void)
 {
 	test_calibration();
 	test_accel();
+	test_presence();
 	test_feed();
 	test_clock();
 	if (!failed)

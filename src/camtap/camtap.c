@@ -246,7 +246,8 @@ static void wmr_hold(const uint8_t *f, unsigned count)
 		int64_t newest[2] = {0, 0};
 		for (int h = 0; h < 2; h++) {
 			const struct q1wmr_controller *c = &s->hand[h];
-			if (__atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && !__atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE))
+			if (__atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && !__atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE) &&
+			    !__atomic_load_n(&c->hidden, __ATOMIC_ACQUIRE))
 				newest[h] = __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE);
 		}
 		if (!q1cam_hold(capture, newest, 2, now, now - start))

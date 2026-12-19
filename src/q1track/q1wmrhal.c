@@ -79,6 +79,7 @@ static uint64_t g_id[2] = {Q1WMR_HAL_ID_LEFT, Q1WMR_HAL_ID_RIGHT}; /* each hand'
 static int g_on[2];          /* the WMR controller is the one of its hand */
 static int g_asleep[2];      /* and it rests (q1wmr_controller::asleep): asleep for Meta too, as a Touch put down */
 static int64_t g_gap[2];     /* until then neither is connected: the HAL reads the calibration at a connection */
+static int64_t g_fresh_at[2]; /* when q1wmrd last had it with a recent sample */
 static uint32_t g_vgen;      /* changes of those */
 static uint32_t g_seen_vgen; /* g_vgen in the generation the caller got last */
 #define VGEN_SHIFT 20
@@ -145,15 +146,19 @@ static void ids_update_one(void *hal)
 	const struct q1wmr_shm *s = g_shm;
 	const int64_t now = mono_ns();
 	for (int h = 0; h < 2; h++) {
-		int on = 0;
+		int fresh = 0, resting = 0;
 		if (s) {
 			const struct q1wmr_controller *c = &s->hand[h];
-			on = __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && c->led_count >= 8 &&
-			     now - __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE) < STALE_NS;
+			fresh = __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && c->led_count >= 8 &&
+				now - __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE) < STALE_NS;
+			resting = __atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE);
 		}
-		/* Meta's tracker goes on looking for an awake controller that sends nothing: with both left at rest it took 1.5
-		 * cores from the rest, and the head's map tracking was lost all the time (2026-12-19) */
-		const int asleep = on && __atomic_load_n(&s->hand[h].asleep, __ATOMIC_ACQUIRE);
+		if (fresh)
+			g_fresh_at[h] = now;
+		/* asleep: Meta's tracker goes on looking for an awake controller that sends nothing: with both left at rest it
+		 * took 1.5 cores from the rest, and the head's map tracking was lost all the time (2026-12-19) */
+		int asleep;
+		const int on = q1wmr_hal_presence(fresh, resting, g_on[h], now - g_fresh_at[h], &asleep);
 		if (asleep != g_asleep[h]) {
 			__atomic_store_n(&g_asleep[h], asleep, __ATOMIC_RELEASE);
 			g_vgen++;
@@ -373,7 +378,9 @@ static int stream_next(struct sb_record *rec)
 	if (!s || !st.clock.have)
 		return 0;
 	for (int h = 0; h < 2; h++) {
-		const int on = __atomic_load_n(&g_on[h], __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_asleep[h], __ATOMIC_ACQUIRE);
+		/* hidden by the driver: no IMU, so that Meta's tracker does not look for it (wmr_acquire.h) */
+		const int on = __atomic_load_n(&g_on[h], __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_asleep[h], __ATOMIC_ACQUIRE) &&
+			       !__atomic_load_n(&s->hand[h].hidden, __ATOMIC_ACQUIRE);
 		const uint64_t id = __atomic_load_n(&g_id[h], __ATOMIC_ACQUIRE);
 		if (on != st.on[h]) {
 			st.on[h] = on;

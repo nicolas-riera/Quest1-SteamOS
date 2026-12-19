@@ -21,6 +21,7 @@
 #include "../q1wmr/q1wmr_shm_map.h"
 #include "camera.h"
 #include "quest1_camera_ring.h"
+#include "wmr_acquire.h"
 #include "wmr_leds.h"
 #include "wmr_pose.h"
 
@@ -235,6 +236,14 @@ void SetLeds(int hand, uint32_t pulse)
 		__atomic_store_n(&g_shm->hand[hand].led_pulse, pulse, __ATOMIC_RELEASE);
 }
 
+//! Meta's tracking is not to look for this controller meanwhile: q1wmrhal holds its IMU records back (wmr_acquire.h)
+void SetHidden(int hand, bool hidden)
+{
+	std::lock_guard<std::mutex> l(g_shmLock);
+	if (g_shm)
+		__atomic_store_n(&g_shm->hand[hand].hidden, hidden ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
 //! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), mapped read-only; mapped again when camtap's
 //! process (Meta's tracking service) made a new one
 class CtlFrames
@@ -320,11 +329,32 @@ public:
 	//! the brightness to ask for; measures again every 0.2 s
 	int Value(int hand) const { return bright[hand].Value(); }
 	void Reset(int hand) { bright[hand].Reset(); }
+	//! the controller Meta's tracking must not look for meanwhile (wmr_acquire.h), -1 for none
+	int Hidden() const { return acquire.Hidden(); }
 	void Step(double now, int live, int awake)
 	{
 		if (now < nextAt)
 			return;
 		nextAt = now + 0.2;
+		HeadPlace place[2];
+		{
+			std::lock_guard<std::mutex> l(g_placeLock);
+			place[0] = g_place[0], place[1] = g_place[1];
+		}
+		{
+			const bool aw[2] = {(awake & 1) != 0, (awake & 2) != 0}, kn[2] = {place[0].known, place[1].known};
+			double dist = -1;
+			if (kn[0] && kn[1]) {
+				const double dx = place[0].p[0] - place[1].p[0], dy = place[0].p[1] - place[1].p[1],
+					     dz = place[0].p[2] - place[1].p[2];
+				dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+			}
+			const int before = acquire.Hidden(), hidden = acquire.Update(now, aw, kn, dist);
+			if (hidden != before)
+				WLog("quest1: WMR controllers: %s\n", hidden < 0 ? "both looked for"
+				                                    : hidden ? "the right one hidden, the left one looked for alone"
+				                                             : "the left one hidden, the right one looked for alone");
+		}
 		if (!calibrated) {
 			if (now < calibAt)
 				return;
@@ -350,11 +380,6 @@ public:
 		const uint32_t seq = __atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE);
 		if ((seq & 1) || slot->frame_type != Q1CAM_FRAME_CONTROLLER)
 			return;
-		HeadPlace place[2];
-		{
-			std::lock_guard<std::mutex> l(g_placeLock);
-			place[0] = g_place[0], place[1] = g_place[1];
-		}
 		std::vector<int> amps[2];
 		bool images = false;
 		for (uint32_t c = 0; c < slot->ncams && c < Q1CAM_MAX_CAMS; c++) {
@@ -382,14 +407,15 @@ public:
 		}
 		if (__atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE) != seq || !images)
 			return; // rewritten while read, or camtap gives the times alone
+		const int hidden = acquire.Hidden();
 		for (int h = 0; h < 2; h++) {
-			if (!(live & (1 << h)))
+			if (!(live & (1 << h)) || h == hidden) // hidden: kept for when it is back
 				continue;
 			const size_t n = amps[h].size();
 			const double median = q1wmrleds::Median(amps[h]);
 			// the other one awake and lost: its LEDs (sweeping, kLostLevels) may be in this one's place, and taken for this
 			// one's they drove it down until it was lost in turn, then the other way round: one tracked at a time (21:37)
-			const bool otherLost = (awake & (1 << (1 - h))) && !place[1 - h].known;
+			const bool otherLost = (awake & (1 << (1 - h))) && !place[1 - h].known && 1 - h != hidden;
 			std::vector<int> none;
 			const int before = bright[h].Value();
 			const int v = !place[h].known ? bright[h].Lost() : bright[h].Step(otherLost ? none : amps[h]);
@@ -406,6 +432,7 @@ private:
 	q1wmrleds::Blob blobs[kBlobs];
 	q1wmrleds::Cam cams[Q1CAM_MAX_CAMS];
 	q1wmrleds::Brightness bright[2];
+	q1wmracq::Acquire acquire;
 	CtlFrames frames;
 	bool calibrated = false;
 	double calibAt = 0, nextAt = 0, loggedAt[2] = {-100, -100};
@@ -529,7 +556,9 @@ void Loop()
 				any = true;
 				if (!wasLive[h])
 					leds.Reset(h);
-				SetLeds(h, (uint32_t)leds.Value(h)); // off when SteamVR stops
+				// hidden: the lowest brightness (0 would stop q1wmrd's polling, the IMU slowed down and read as rest)
+				SetLeds(h, leds.Hidden() == h ? 1u : (uint32_t)leds.Value(h)); // off when SteamVR stops
+				SetHidden(h, leds.Hidden() == h);
 				{
 					std::lock_guard<std::mutex> l(g_placeLock);
 					g_ring[h] = {s.ring_pos[0], s.ring_pos[1], s.ring_pos[2]};
@@ -537,6 +566,7 @@ void Loop()
 				Update(d, s, now);
 			} else if (wasLive[h]) {
 				SetLeds(h, 0);
+				SetHidden(h, false);
 				DriverPose_t p{};
 				p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = p.qRotation.w = 1;
 				p.deviceIsConnected = false;

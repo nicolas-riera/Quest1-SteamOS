@@ -107,6 +107,22 @@ static inline size_t q1wmr_hal_calibration(const struct q1wmr_controller *c, cha
 	return n;
 }
 
+/*
+ * Whether a hand's WMR controller stands in Meta's device list, and asleep there. fresh: q1wmrd has it, with a sample in
+ * the last second; resting: its firmware rests. A controller gone (switched off, out of range) is kept for KEEP_NS as a
+ * sleeping one, as a Touch controller put down: Meta's tracking learns of a change in the device list only when the HAL
+ * enumerates, about once a minute, so a controller switched off and on again was not followed for up to a minute after
+ * it was back (2026-12-19, "No tracked objects initialized!!" until 21:54 for controllers back at 21:53:46). Kept, it is
+ * followed again as soon as its IMU records are.
+ */
+#define Q1WMR_HAL_KEEP_NS 120000000000ll
+static inline int q1wmr_hal_presence(int fresh, int resting, int was_on, int64_t since_fresh_ns, int *asleep)
+{
+	const int on = fresh || (was_on && since_fresh_ns < Q1WMR_HAL_KEEP_NS);
+	*asleep = on && (!fresh || resting);
+	return on;
+}
+
 /* What the accelerometer reads, in body axes: q1wmrd took gravity out in the orientation's frame (y up). */
 static inline void q1wmr_hal_accel(const struct q1wmr_imu_sample *s, float out[3])
 {

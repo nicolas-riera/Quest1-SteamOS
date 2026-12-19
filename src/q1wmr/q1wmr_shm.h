@@ -9,7 +9,7 @@
 
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
-#define Q1WMR_SHM_VERSION 7
+#define Q1WMR_SHM_VERSION 8
 #define Q1WMR_MAX_LEDS 32
 #define Q1WMR_IMU_RING 32 /* ~280 ms of samples at the controller's ~115 a second */
 #define Q1WMR_LED_RING 4
@@ -88,6 +88,9 @@ struct q1wmr_controller
 	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
+	//! written by driver_quest1: 1 while Meta's tracking must not look for this controller, which it could not tell
+	//! from the other one (steamvr-quest1/wmr_acquire.h): q1wmrhal holds its IMU records back, camtap does not wait for it
+	uint32_t hidden;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];
 	//! the centre of the LED ring (the configuration's origin) in that frame, m: ~11 cm in front of the IMU, which is
