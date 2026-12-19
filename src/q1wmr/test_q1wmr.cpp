@@ -281,57 +281,64 @@ static void TestShmMap()
 	CHECK(!m.Get() && !m.Replaced(path));
 }
 
-//! The LED control packet as Monado's fill_timesync_packet lays it out, the device clock and the exposure schedule
-//! The clock over two minutes of a Bluetooth link as measured (2026-12-18): the fastest report of each second 0 to 7 ms
-//! over the link's delay, the controller's clock drifting 6 us a second (the most measured), and the link 5 ms slower
-//! for good after 80 s.
-//! The flash time must stay within half a millisecond of the truth (the 1 s minimum it replaced: up to 7 ms off).
-static void TestClockJitter()
+//! A controller on a Bluetooth link that fetches its reports late (as measured 2026-12-19: 0 to 25 ms), the host's
+//! packets delivered after 1.5 to 9 ms, its clock drifting 6 us a second, for two minutes: the offset must stay within
+//! 0.7 ms of the truth, and never further than it says, also once the reports are 5 ms slower for good (80 s). From the
+//! reports' smallest delay alone, as until then, it is off by that delay.
+static void TestTimeSync()
 {
-	q1wmr::DeviceClock clock;
-	const int64_t boot = 1000000000, base = 4000000;
-	const double drift = 6e-6;
+	q1wmr::TimeSync clock;
+	const int64_t boot = 1000000000;
 	uint32_t seed = 7;
-	auto rnd = [&]() { return (seed = seed * 1103515245u + 12345u) >> 8 & 0xffff; }; // 0..65535
-	double worst = 0, worstOld = 0, worstAfterStep = 0;
-	int64_t lastFloor = 0, floorSecond = -1;
-	std::vector<std::pair<int64_t, int64_t>> recent; // arrival, delay: the old estimator (the last second's minimum)
-	for (int i = 0; i < 120000 / 9; i++) {
-		const int64_t sampleNs = boot + 2000000000ll + i * 9000000ll;
-		const int64_t second = (sampleNs - boot) / 1000000000;
-		if (second != floorSecond) // this second's fastest report: 0 to 7 ms over the link's delay
-			floorSecond = second, lastFloor = (rnd() % 4 == 0) ? rnd() % 300000 : rnd() % 7000 * 1000;
-		const int64_t linkNs = base + (int64_t)(drift * (sampleNs - boot)) + (second >= 80 ? 5000000 : 0);
-		const int64_t arrival = sampleNs + linkNs + lastFloor + (rnd() % 3 ? rnd() % 15000 * 1000 : 0);
-		const uint32_t ticks = (uint32_t)((sampleNs - boot) / 100);
-		clock.Push(arrival, ticks);
-		recent.push_back({arrival, arrival - (int64_t)ticks * 100});
-		while (arrival - recent.front().first >= 1000000000)
-			recent.erase(recent.begin());
-		uint64_t us;
-		if (second < 25 || !clock.ToDeviceUs(arrival, arrival, us)) // the window filled
+	auto rnd = [&](int64_t n) { return (int64_t)((seed = seed * 1103515245u + 12345u) >> 8 & 0xffff) * n / 65536; };
+	auto dev = [&](int64_t mono) { return (int64_t)((mono - boot) * (1 + 6e-6)); }; // the controller's time, ns
+	double worst = 0, worstUpper = 0;
+	int64_t error = 0, smallest = INT64_MAX, rx = 0;
+	uint8_t counter = 0, got = 0;
+	uint64_t us;
+	CHECK(!clock.ToDeviceUs(boot, boot, us));
+	for (int i = 0; i < 12000; i++) {
+		const int64_t t = boot + 400000000000ll + i * 10000000ll; // past 2^32 ticks of 100 ns on the way
+		const int64_t slow = i >= 8000 ? 5000000 : 0;
+		clock.Sent(counter, t);
+		const int64_t in = t + 1500000 + rnd(7500000), sample = t + 9500000; // received before this report's sample
+		rx = in, got = counter++;
+		const int64_t arrival = sample + 6000000 + 2300000 + slow + rnd(rnd(3) ? 25000000 : 500000);
+		uint8_t b[45] = {0x01};
+		auto put = [&](int at, int64_t ns) {
+			const uint32_t v = (uint32_t)(ns / 100);
+			for (int k = 0; k < 4; k++)
+				b[at + k] = (uint8_t)(v >> (8 * k));
+		};
+		put(29, dev(sample));
+		put(41, (dev(sample) + 6000000 + dev(rx)) / 2); // the report's own time is 6 ms after the sample
+		b[39] = 0x53, b[40] = got;
+		clock.Report(b, arrival);
+		smallest = std::min(smallest, arrival - dev(sample));
+		int64_t off;
+		if (i < 2500 || !clock.Offset(arrival, off, &error)) // the window filled
 			continue;
-		// the offset the clock uses against the link's true delay (ticks are exact here: drift in the delay only)
-		const double err = fabs((double)(arrival - (int64_t)us * 1000) - (double)(boot + linkNs)) / 1e6;
-		int64_t oldOff = recent.front().second;
-		for (const auto &r : recent)
-			oldOff = std::min(oldOff, r.second);
-		const double errOld = fabs((double)(oldOff - (boot + linkNs))) / 1e6;
-		if (second < 80)
-			worst = std::max(worst, err), worstOld = std::max(worstOld, errOld);
-		else if (second >= 105) // the window filled again after the restart (5 s to see the step, then 20 s)
-			worstAfterStep = std::max(worstAfterStep, err);
+		const int64_t truth = arrival - dev(arrival);
+		CHECK(llabs(off - truth) <= error + 150000 && error < 11000000); // the drift over the window besides
+		if (slow)
+			continue;
+		worst = std::max(worst, fabs((double)(off - truth)) / 1e6);
+		worstUpper = std::max(worstUpper, fabs((double)(smallest - 6000000 - truth)) / 1e6);
 	}
-	printf("test_q1wmr: clock: %.2f ms off at worst (the last second's minimum: %.2f), %.2f once the link slowed\n", worst,
-	       worstOld, worstAfterStep);
-	CHECK(worst < 0.3 && worstOld > 3 && worstAfterStep < 0.3);
+	printf("test_q1wmr: clock: %.2f ms off at worst (from the reports' smallest delay alone: %.2f)\n", worst, worstUpper);
+	CHECK(worst < 0.7 && worstUpper > 1.5);
+	int64_t at = 0;
+	const int64_t end = boot + 400000000000ll + 11999 * 10000000ll + 9500000;
+	CHECK(clock.LastSampleNs(end + 11000000, at) && llabs(at - end) < 3500000);
+	CHECK(!clock.ToDeviceUs(end, end + 2000000000ll, us)); // nothing in the last second
 }
 
+//! The LED control packet, field by field, and the exposure schedule
 static void TestLedSync()
 {
 	uint8_t b[12];
 	const uint64_t us = 0x123456789abcdull; // 49 bits
-	q1wmr::LedControlPacket(b, 0x42, 2, 300, us, 800, 1);
+	q1wmr::LedControlPacket(b, 0x42, 2, 300, us, 2600, 1);
 	// decoded back field by field
 	CHECK(b[0] == 0x03 && b[1] == 0x42 && (b[2] & 3) == 2);
 	CHECK(((b[2] >> 2) | (b[3] & 7) << 6) == 300);
@@ -341,29 +348,8 @@ static void TestLedSync()
 	t |= (uint64_t)(b[10] & 3) << 53;
 	CHECK(t == us);
 	CHECK(((b[10] >> 2) | (b[11] & 0x1f) << 6) == 800 && ((b[11] >> 5) & 3) == 1);
-	q1wmr::LedControlPacket(b, 0, 1, 1000, 0, 5000, 1); // clamped: pulse 399, u2 1023
-	CHECK(((b[2] >> 2) | (b[3] & 7) << 6) == 399 && ((b[10] >> 2) | (b[11] & 0x1f) << 6) == 1023);
-
-	// the clock: samples every 8.7 ms, Bluetooth delays of 3 to 12 ms, the ticks wrapping on the way
-	q1wmr::DeviceClock clock;
-	const int64_t boot = 5000000000; // the device's tick 0 in CLOCK_MONOTONIC
-	uint64_t dev;
-	CHECK(!clock.ToDeviceUs(boot, boot, dev));
-	int64_t now = 0;
-	for (int i = 0; i < 300; i++) {
-		const int64_t sampleNs = boot + 429000000000ll + i * 8700000ll; // past 2^32 ticks of 100 ns
-		now = sampleNs + 3000000 + (int64_t)((i * 2654435761u) % 9000000u);
-		clock.Push(now, (uint32_t)((sampleNs - boot) / 100));
-	}
-	CHECK(clock.ToDeviceUs(now + 20000000, now, dev));
-	// the fastest delay seen (3 ms) is taken for the link's: device time = mono - 3 ms, within that window's spread
-	const double err = (double)dev - (now + 20000000 - boot - 3000000) / 1000.0;
-	CHECK(fabs(err) < 300);
-	// the last sample's own time: its arrival less the delay, give or take that same spread
-	int64_t sampleAt = 0;
-	CHECK(clock.LastSampleNs(now, sampleAt));
-	CHECK(llabs(sampleAt - (boot + 429000000000ll + 299 * 8700000ll + 3000000)) < 300000);
-	CHECK(!clock.ToDeviceUs(now, now + 2000000000ll, dev)); // nothing in the last second
+	q1wmr::LedControlPacket(b, 0, 1, 1000, 0, 9000, 1); // clamped: brightness 399, 5000 us
+	CHECK(((b[2] >> 2) | (b[3] & 7) << 6) == 399 && ((b[10] >> 2) | (b[11] & 0x1f) << 6) == 2000);
 
 	// the exposures: 30 a second, one frame set missed
 	q1wmr::Exposures e;
@@ -398,7 +384,7 @@ int main()
 	TestConfig();
 	TestShmMap();
 	TestLedSync();
-	TestClockJitter();
+	TestTimeSync();
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }

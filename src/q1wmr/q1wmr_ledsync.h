@@ -10,16 +10,20 @@
 
 namespace q1wmr {
 
-//! Report 0x03, LED control:
-//!   [0] 0x03, [1] a counter shared with the keepalives, [2] bits 0-1 a counter 1, 2, 3, 1... (never 0), bits 2-7 the
-//!   pulse length's low 6 bits, [3] bits 0-2 its high 3 bits (1..399), bits 3-7 and [4..10] the flash time in the
-//!   controller's microseconds (55 bits), [10] bits 2-7 and [11] bits 0-4 an unknown 11-bit value (Windows: 0..1023),
-//!   [11] bits 5-6 the "LED train type" (Windows always sends 1).
+//! Report 0x03, LED control. The fields are the arguments Microsoft's driver checks before it packs them
+//! (CrystalKeySetLedPulseTrain in MotionControllerHid.dll 10.0.19041.2054) and what the controller's firmware does with
+//! them (its ramp_controller.c and led_driver.c, in the same file), read 2026-12-19:
+//!   [0] 0x03, [1] a counter shared with the time syncs (TimeSync), [2] bits 0-1 the train's id 1, 2, 3, 1... (never 0;
+//!   an id already set is refused), bits 2-7 the brightness' low 6 bits, [3] bits 0-2 its high 3 bits (1..399, the duty
+//!   of a 48 kHz PWM), bits 3-7 and [4..10] the train's start in the controller's microseconds (55 bits), [10] bits 2-7
+//!   and [11] bits 0-4 the flashes' width, 1000 us + 2 us a unit (1000..5000), [11] bits 5-6 the train's type (1 and 2:
+//!   three flashes, one in the middle of each 11.1 ms camera frame from the start on; Windows sends 1).
+//! Until then brightness was taken for the flash's length and the width for an unknown value (2000 us, by chance).
 inline void LedControlPacket(uint8_t b[12], uint8_t cmdCounter, uint8_t syncCounter, int pulse, uint64_t deviceUs,
-                             int u2 = 500, uint8_t train = 1)
+                             int widthUs = 2000, uint8_t train = 1)
 {
 	pulse = pulse < 1 ? 1 : pulse > 399 ? 399 : pulse;
-	u2 = u2 < 0 ? 0 : u2 > 1023 ? 1023 : u2;
+	const int u2 = ((widthUs < 1000 ? 1000 : widthUs > 5000 ? 5000 : widthUs) - 1000) / 2;
 	b[0] = 0x03;
 	b[1] = cmdCounter;
 	b[2] = (uint8_t)((syncCounter & 0x3) | ((pulse & 0x3f) << 2));
@@ -34,41 +38,55 @@ inline void LedControlPacket(uint8_t b[12], uint8_t cmdCounter, uint8_t syncCoun
 	b[11] = (uint8_t)(((u2 >> 6) & 0x1f) | ((train & 0x3) << 5));
 }
 
-//! The controller's clock (its reports' 100 ns ticks) against CLOCK_MONOTONIC: the smallest delay between a sample's
-//! time and its report's arrival, the reports that came through Bluetooth the fastest. Over 20 s, not 1 s: measured
-//! 2026-12-18 (both controllers, 60 s of reports), the smallest delay of each second wandered 0 to 7 ms above the
-//! link's, and the flash time made from it moved by as much, once a second: the LEDs went in and out of the 40 us
-//! exposure, camera by camera (the blobs of a still controller stepped between 0, 17, 34 and 68), and the tracking was
-//! lost. Over 20 s the error was 0.3 ms at most. The two clocks drifted 0 to 6 us a second (that capture), 0.12 ms
-//! over the window: the drift is not followed. It was for a few hours (the oldest third of a minute of 1 s minima
-//! against the newest third), and on the headset that estimate read 35-55 us a second, far from the capture's: the
-//! minima's own jitter. A wrong drift moves the flash by more than the drift it corrects. A link that became slower
-//! for good (the last 5 s all over 3 ms above the 15 s before) starts again from the newest second: for some seconds
-//! the error is then the jitter's, until the window fills.
-class DeviceClock
+//! The controller's clock (100 ns ticks) against CLOCK_MONOTONIC, from both directions of the link, as Microsoft's
+//! driver does (crystalkeytimesync.cpp, hid_manager.c in the firmware; worked out on the reports, 2026-12-19): each
+//! report carries the counter of the last packet that reached the controller ([40]) and the middle between that packet's
+//! arrival and the report's own time ([41..44]; valid while [39]'s top bits are 01; its bits 4-5 are the id of the LED
+//! train that is set). With t1 the host's time when it sent the packet, t2 its arrival and t3 the report in the
+//! controller's time, t4 the report's arrival at the host:
+//!   t1 - t2 <= offset <= t4 - t3, whatever the two delays were.
+//! t3 is the sample's time plus a constant (~6 ms: the report leaves later), which moves the two bounds apart by as much
+//! and leaves their middle, the offset. The bounds are the largest lower and the smallest upper one over 20 s. The
+//! two clocks drift 0 to 6 us a second against each other (2026-12-18): 0.12 ms over the window, not followed.
+//! Until 2026-12-19 only the upper bound was used, the reports' smallest delay: the flash came too early by the
+//! unknown rest of that delay, which is not the same for each controller and connection.
+class TimeSync
 {
 public:
-	void Push(int64_t arrivalNs, uint32_t ticks)
+	//! a packet with this counter (reports 0x03 and 0x05) is being sent
+	void Sent(uint8_t counter, int64_t nowNs) { sent[counter] = nowNs; }
+	//! an input report (45 bytes) arrived
+	void Report(const uint8_t *b, int64_t arrivalNs)
 	{
-		if (!have)
-			ext = ticks, have = true;
-		else
-			ext += (uint32_t)(ticks - lastTicks);
+		const uint32_t ticks = U32(b + 29), mid = U32(b + 41);
+		ext = have ? ext + (uint32_t)(ticks - lastTicks) : ticks;
+		have = true;
 		lastTicks = ticks;
 		lastArrival = arrivalNs;
-		const int64_t d = arrivalNs - (int64_t)(ext * 100);
-		if (!nb || arrivalNs - B(nb - 1).start >= kBucketNs) {
-			if (nb >= kRecent + 1)
-				SlowerForGood(arrivalNs);
-			B(nb) = Bucket{arrivalNs, arrivalNs, d};
-			nb++;
-			if (nb - first > kBuckets)
-				first = nb - kBuckets;
-		} else if (d < B(nb - 1).min) {
-			B(nb - 1).at = arrivalNs, B(nb - 1).min = d;
-		}
+		const int64_t t3 = (int64_t)(ext * 100);
+		const Bound upper{arrivalNs, arrivalNs - t3};
+		hi.Add(upper, false);
+		const int64_t t1 = sent[b[40]];
+		const int32_t back = (int32_t)(ticks - mid); // half the time the packet waited for the report, less the constant
+		if (b[39] >> 6 == 1 && t1 && arrivalNs - t1 < 300000000 && back > -200000 && back < 2000000)
+			lo.Add(Bound{arrivalNs, t1 - (t3 - 2 * (int64_t)back * 100)}, true);
+		// a window turned inside out (the controller restarted its clock, a bound from before): from this report on
+		int64_t l, u;
+		if (lo.Best(arrivalNs, true, l) && hi.Best(arrivalNs, false, u) && l > u + 2000000)
+			lo = Window(), hi = Window(), hi.Add(upper, false);
 	}
-	//! false until a sample of the last second is known
+	//! offset = monotonic - controller's time, known to `error` at worst; false without a report in the last second
+	bool Offset(int64_t nowNs, int64_t &off, int64_t *error = nullptr) const
+	{
+		int64_t l, u;
+		if (!have || nowNs - lastArrival >= 1000000000 || !hi.Best(nowNs, false, u))
+			return false;
+		const bool both = lo.Best(nowNs, true, l);
+		off = both ? l + (u - l) / 2 : u;
+		if (error)
+			*error = both ? (u - l) / 2 : INT64_MAX;
+		return true;
+	}
 	bool ToDeviceUs(int64_t monoNs, int64_t nowNs, uint64_t &us) const
 	{
 		int64_t off;
@@ -77,49 +95,51 @@ public:
 		us = (uint64_t)((monoNs - off) / 1000);
 		return true;
 	}
-	//! the last pushed sample's time in CLOCK_MONOTONIC: its ticks plus the link's smallest delay (the arrival is a few
-	//! ms later and jitters with the Bluetooth link's schedule)
+	//! the last report's sample time in CLOCK_MONOTONIC
 	bool LastSampleNs(int64_t nowNs, int64_t &monoNs) const
 	{
 		int64_t off;
-		if (!have || !Offset(nowNs, off))
+		if (!Offset(nowNs, off))
 			return false;
 		monoNs = (int64_t)(ext * 100) + off;
 		return true;
 	}
 
 private:
-	struct Bucket
+	static uint32_t U32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+	struct Bound
 	{
-		int64_t start, at, min; //!< the bucket's first arrival, its fastest report's arrival and delay
+		int64_t at, v;
 	};
-	static const int kBuckets = 32;           //!< more than the window
-	static const int kRecent = 5;             //!< a slower link: the last 5 s
-	static const int64_t kBucketNs = 1000000000, kWindowNs = 20000000000ll, kSlowerNs = 3000000;
-	Bucket &B(int i) { return buckets[i % kBuckets]; }
-	const Bucket &B(int i) const { return buckets[i % kBuckets]; }
-	bool Offset(int64_t nowNs, int64_t &off) const
+	//! the best bound of each second, 20 of them
+	struct Window
 	{
-		if (!nb || nowNs - lastArrival >= 1000000000)
-			return false;
-		bool any = false;
-		for (int i = nb - 1; i >= first && nowNs - B(i).start < kWindowNs; i--)
-			if (!any || B(i).min < off)
-				off = B(i).min, any = true;
-		return any;
-	}
-	void SlowerForGood(int64_t nowNs)
-	{
-		int64_t before = INT64_MAX, recent = INT64_MAX;
-		for (int i = nb - 1; i >= first && nowNs - B(i).start < kWindowNs; i--)
-			(i >= nb - kRecent ? recent : before) = std::min(i >= nb - kRecent ? recent : before, B(i).min);
-		// start again from the newest second (the older of the last 5 may be from before the step, their minima high only
-		// by the jitter)
-		if (before != INT64_MAX && recent - before > kSlowerNs)
-			first = nb - 1;
-	}
-	Bucket buckets[kBuckets] = {};
-	int nb = 0, first = 0;
+		static const int kN = 20;
+		Bound b[kN] = {};
+		int n = 0;
+		void Add(const Bound &x, bool largest)
+		{
+			if (!n || x.at - b[(n - 1) % kN].at >= 1000000000) {
+				b[n++ % kN] = x;
+				return;
+			}
+			Bound &c = b[(n - 1) % kN];
+			if (largest ? x.v > c.v : x.v < c.v)
+				c.v = x.v;
+		}
+		bool Best(int64_t nowNs, bool largest, int64_t &out) const
+		{
+			bool any = false;
+			for (int i = n > kN ? n - kN : 0; i < n; i++) {
+				const Bound &x = b[i % kN];
+				if (nowNs - x.at < 21000000000ll && (!any || (largest ? x.v > out : x.v < out)))
+					out = x.v, any = true;
+			}
+			return any;
+		}
+	};
+	Window lo, hi;
+	int64_t sent[256] = {};
 	int64_t lastArrival = 0;
 	uint64_t ext = 0;
 	uint32_t lastTicks = 0;

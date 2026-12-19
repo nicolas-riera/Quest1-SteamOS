@@ -441,6 +441,34 @@ stayed. Now a Touch's blobs are always kept out, and a WMR pose within 8 cm of a
 log line now says in how many frame sets the Touch positions were known: the worn logs had "0 kept out" with 40-49
 blobs a frame set, so they may not reach the tracker at all; to check next.
 
+### What Microsoft's driver does that ours did not: the flash and the link (2026-12-19, evening)
+
+The user: "look at how Microsoft's tracking works, something crucial is missing". Read in the `hololenssensors` driver
+10.0.19041.2054 (Microsoft's public update catalogue; `MotionControllerSystem.dll`, `MotionControllerHid.dll` and the
+controller's firmware inside the latter). None of it is in the repository.
+
+- The exposure: Windows takes the controllers' frames at 400 us and gain 16 (`Camera\ExposureUs`, `Camera\Gain`). Ours
+  were the Touch controllers': 38 us at gain 3. See the next section for the fix (the sensors HAL's side).
+- The LED packet (report 0x03): what we called the pulse's length is the brightness (1..399, the duty of a 48 kHz PWM);
+  the "unknown value" is the flashes' width, 1000 us + 2 us a unit. The firmware (`ramp_controller.c`) flashes three
+  times, in the middle of three 11.1 ms camera frames from the start time on, which explains the three windows found by
+  the sweep of 2026-12-18. `kLedPhaseNs` is now that arithmetic (-1.5 frames), and the width 3 ms (2 ms by chance).
+- The clock: each report carries the counter of the last packet that reached the controller and the middle between its
+  arrival and the report's time ([39]..[44]), so the offset is bounded from both sides, as NTP does (`TimeSync`). The
+  reports' smallest delay, used until then, leaves the link's delay unknown.
+- The link: the Bluetooth chip fetches a controller's reports when it has something to send it, else every ~25 ms only.
+  In motion the samples came with gaps of 15 ms (median), 30 ms (90 %), up to 70 ms, for a 5 ms sample period: no
+  tracker can carry a position across that. The chip ignores the QoS setup and flow specification commands (measured).
+  With a time sync packet every 5 ms the delay above the fastest report went from 11 ms (median) and 20 ms (90 %) to 2.5
+  and 6.5 ms, and every sample arrives: 200 reports a second, 4.99 ms apart at the 99th percentile. Only while the
+  cameras run; q1wmrd then takes 3 % of a core.
+- The LED packets went out after a report only: 20 a second for a controller at rest, for 30 exposures (a third of the
+  frames dark). Now one for each exposure: 840 of 844 set (the train's id in the reports).
+
+Measured on the table, both controllers in view, 400 us at gain 4: the light of each camera's frame varies by less than
+1 % from one frame set to the next (it stepped between levels before: what the user saw as flicker). A controller left
+still for some minutes goes idle by itself (20 reports a second, its LEDs off, the trains ignored) until it is moved.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
