@@ -3,25 +3,6 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
-## 2026-12-20: checking for orphaned shared memory at Steam and SteamVR stops
-
-`q1-shmclean` also runs every five minutes. It used to read all process maps and run `ls -l` on every
-process's file descriptors before looking for old segments. It then started an `rm` for each orphan.
-In a synthetic case an orphan named `u1000-Shm_open part` made the shell unlink `u1000-Shm_open`
-while that file was still open. No such name has been confirmed on the headset.
-
-`device/q1-shmclean.py` starts with regular segments older than a minute, drops mapped paths, then checks
-open descriptors only if candidates remain. It keeps names intact and rechecks file identity and change
-time before unlinking. These checks cannot exclude an open between the scan and unlink.
-
-Linux host, temporary tree with 100 processes, 60,000 ordinary mappings and 5,000 fds. Median of seven
-runs per case after one warm-up, including process startup and children. With 245 mapped segments the
-old and new CPU times were 51.8 and 21.6 ms. With an additional open segment and three orphans, 78.0 and
-24.9 ms. With 136 orphans (the count on 2026-11-16), 344.2 and 27.0 ms. Approximate peak summed RSS
-sampled every millisecond in the mapped case was about 11 MiB for both, including shared pages.
-The tests also use Linux's own proc files with a live mapping and an open fd. No headset timing or
-Steam restart with the new cleaner yet.
-
 ## 2026-12-15 (evening): Steam's browser process on ANGLE, its GPU work next to vrcompositor's
 
 Steam's browser process (steamwebhelper without `--type=`, which hands each paint of the VR pages to SteamVR) draws with
@@ -928,6 +909,32 @@ it: the thread 25 % before, absent after (load ~12 to ~10.5); the roomview switc
 layer (`vrmailbox ... set_camera_roomview_enabled`): the mark fresh and the depth back at 25 %; switched off: stopped.
 
 q1-handviz also asks OpenVR nothing now while no hand is tracked (it made two calls every 50 ms, hands on or off).
+
+## 2026-12-20: checking for orphaned shared memory at Steam and SteamVR stops
+
+`q1-shmclean` also runs every five minutes. It used to read all process maps and run `ls -l` on every
+process's file descriptors before looking for old segments. It then started an `rm` for each orphan.
+In a temporary directory on the Quest an orphan named `u1000-Shm_open part` made the shell unlink `u1000-Shm_open`
+while that file was still open. We have not seen Steam itself use such a name.
+
+`device/q1-shmclean.py` starts with regular segments older than a minute, drops mapped paths, then checks
+open descriptors only if candidates remain. It keeps names intact and rechecks file identity and change
+time before unlinking. These checks cannot exclude an open between the scan and unlink.
+
+**Quest 1.** The first version spent about 88 ms of CPU walking ~32,500 map lines and 40 ms on
+~5,240 descriptors. The final version skips 64 KiB blocks with no shared memory and avoids loading a
+regular expression engine. Old/new/new/old on the same boot, nice 15, CPU time includes children and
+is reported in 10 ms steps. With deletion disabled both proposed zero removals from 276 Steam segments.
+CPU time was 200 and 220 ms before, 110 and 130 ms after. In a private directory with eight mappings,
+one open file, one recent file and three orphans, the times were 200 and 220 ms before, 150 and 150 ms
+after. The new cleaner also kept all nine live files until they closed, removed them after close and
+kept the recent file both times. The installed cleaner and Steam were left running as they were.
+
+**Linux host.** Temporary tree with 100 processes, 60,000 ordinary mappings and 5,000 fds. Median of
+seven runs per case after one warm-up, including startup and children. With 245 mapped segments the old
+and new CPU times were 46.4 and 15.7 ms. With an additional open segment and three orphans, 61.1 and
+24.8 ms. With 136 orphans (the count on 2026-11-16), 374.9 and 26.5 ms. Peak summed RSS sampled every
+millisecond in the mapped case was about 11 and 10 MiB respectively, including shared pages.
 
 ## 2026-11-16: Valve's shared memory left behind at each restart
 

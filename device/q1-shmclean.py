@@ -1,7 +1,6 @@
 #!/usr/bin/python3 -S
 """Remove old Steam shared memory segments once no process maps them or holds an fd."""
 import os
-import re
 import stat
 import time
 
@@ -11,7 +10,10 @@ def clean(shm="/dev/shm", proc="/proc"):
     candidates = {}
     for name in os.listdir(shm):
         # /proc/PID/maps escapes newlines. Leave ambiguous names alone.
-        if not re.fullmatch(r"u[0-9]+-Shm_.*", name):
+        if not name.startswith("u") or "\n" in name:
+            continue
+        uid, sep, _ = name[1:].partition("-Shm_")
+        if not sep or not uid.isascii() or not uid.isdigit():
             continue
         path = os.path.join(shm, name)
         try:
@@ -33,10 +35,17 @@ def clean(shm="/dev/shm", proc="/proc"):
     for task in tasks():
         try:
             with open(task + "/maps", "rb") as maps:
-                for line in maps:
-                    pos = line.find(prefix)
-                    if pos >= 0:
-                        candidates.pop(os.fsdecode(line[pos:].rstrip(b"\n")), None)
+                # Most of the 32,000 lines on the headset have no shared memory. Skip those
+                # in blocks, finishing a line first so a split path is never lost.
+                while block := maps.read(64 << 10):
+                    if not block.endswith(b"\n"):
+                        block += maps.readline()
+                    if prefix not in block:
+                        continue
+                    for line in block.split(b"\n"):
+                        pos = line.find(prefix)
+                        if pos >= 0:
+                            candidates.pop(os.fsdecode(line[pos:]), None)
         except (FileNotFoundError, ProcessLookupError):
             continue
         if not candidates:

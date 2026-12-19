@@ -88,3 +88,14 @@ def test_incomplete_scan_keeps_candidates(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         shmclean.clean(tmp_path, tmp_path / "proc")
     assert path.exists()
+
+
+def test_split_mapping_path(tmp_path):
+    live = old(tmp_path, "split")
+    task = tmp_path / "proc/1"
+    task.mkdir(parents=True)
+    prefix = b"1000-2000 rw-s 00000000 00:01 1 "
+    padding = (64 << 10) - len(prefix) - 4
+    (task / "maps").write_bytes(b"x" * (padding - 1) + b"\n" + prefix + os.fsencode(live) + b"\n")
+    assert shmclean.clean(tmp_path, tmp_path / "proc") == 0
+    assert live.exists()
