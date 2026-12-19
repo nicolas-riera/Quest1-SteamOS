@@ -2006,3 +2006,18 @@ All 15 jobs produced byte-identical files compared with the running system.
 A separate trial truncated a temporary mesh and verified regeneration and
 subsequent reuse. The live hand daemon kept its PID with zero restarts.
 These are warm systemd job times. Cold boot and wake remain unmeasured.
+
+### Steam completion and retry
+
+On the 2026-12-19 Samsung RAM boot, the first gamepad paint was at 00:12:37,
+startup completion at 00:12:39, StartVRDashboard at 00:12:40.714 and Steam
+shutdown at 00:12:42.634. The next run finished at 00:12:56 without a paint
+marker. The timing alone cannot establish why Steam exited.
+
+Running both wait helpers concurrently against that second run's log on
+the headset took 20.10 s for paint and 8.01 s for completion (uptime clock).
+The new helper reached the driver minimum. Neither helper launched vrcmd.
+The 12.09 s difference applies to this missing-paint case only. Waiting for
+completion can delay the dashboard when paint is early. The first retry
+delay drops from 5 s to 1 s if Steam exits. Cold boot time and the effect
+on the first exit still need a reboot measurement.

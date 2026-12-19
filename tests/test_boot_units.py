@@ -248,6 +248,12 @@ def test_network_manager_waits_for_wifi_stage_not_core():
     assert not re.search(r"After=android-modem\.service\b", dropin)
 
 
+def test_steam_retries_once_quickly_then_backs_off():
+    lines = unit_block(read(STEAM), "steam.service").splitlines()
+    for setting in ("Restart=always", "RestartSec=1s", "RestartSteps=1", "RestartMaxDelaySec=5s"):
+        assert setting in lines
+
+
 def test_steam_does_not_wait_for_network_online():
     text = read(STEAM)
     steam = unit_block(text, "steam.service")

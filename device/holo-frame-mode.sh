@@ -218,24 +218,15 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
-# #1 (2026-12-18): vrserver calls ISteamUtils::StartVRDashboard right after vrcmd connects and
-# vrcompositor starts (~0.3 s after vrcmd). Through 2026-12-18 that call came ~7.9 s after vrserver
-# started, while Steam was still starting its first run: Steam exited cleanly 1.5-2 s later and
-# steam.service started it again. Boots where the call came after Steam had painted its gamepad
-# window survived once. So vrcmd waits for the current Steam run's painted line (plus a margin),
-# bounded so vrserver still starts without Steam.
+# vrserver calls StartVRDashboard shortly after vrcmd connects. Calling it while Steam
+# starts can make Steam quit cleanly and start over (#1, docs/performance.md).
 cat > /usr/local/sbin/quest1-wait-steam <<'EOF'
 #!/bin/sh
-# quest1-wait-steam: hold vrcmd back until Steam's current start has painted its gamepad window.
-# 2026-12-18 (#1): vrserver calls ISteamUtils::StartVRDashboard ~0.5 s after vrcmd connects (vrcmd ->
-# vrcompositor -> StartVRDashboard). When that call arrived while Steam was still starting (at the
-# painted line, 21:35:01.525, +9889 ms), Steam exited cleanly 2 s later (21:35:03.304) and
-# steam.service started it again. Boots where StartVRDashboard came 2.5 s or more after the painted
-# line survived (painted 21:43:00, StartVRDashboard 21:43:02.573). So wait for the current Steam
-# run's painted line, then a 2 s margin; bounded, with the old 8 s minimum kept for vrserver's driver
-# and Monado (vrcmd stops with Hmd Not Found before them).
+# 2026-12-19: paint preceded startup completion by two seconds on the first run
+# and never appeared on the second. Use the completion line common to both.
+# Keep the driver/Monado minimum (otherwise vrcmd can exit with Hmd Not Found).
 LOG=/home/steamos/.local/share/Steam/logs/console_log.txt
-MARK='STARTUP gamepad main window painted'
+MARK='^\[[0-9-]* [0-9:]*\] System startup time: [0-9]'
 MIN_MS=8000
 MARGIN_S=2
 MAX_MS=20000

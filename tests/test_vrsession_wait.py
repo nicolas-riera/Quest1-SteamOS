@@ -1,5 +1,5 @@
-"""quest1-wait-steam (device/holo-frame-mode.sh): vrcmd waits for Steam's current run to paint its
-gamepad window before connecting, so vrserver's StartVRDashboard does not arrive while Steam is still
+"""quest1-wait-steam (device/holo-frame-mode.sh): vrcmd waits for Steam's current run to finish
+startup before connecting, so vrserver's StartVRDashboard does not arrive while Steam is still
 starting (#1, 2026-12-18). The shell script is taken out of the installer heredoc and run against a
 fake systemctl and log file, with its constants shortened. What only the headset confirms is the real
 timing (docs/performance.md, 2026-12-18)."""
@@ -15,7 +15,7 @@ import pytest
 from conftest import ROOT
 
 SOURCE = Path(ROOT) / "device" / "holo-frame-mode.sh"
-MARK = "STARTUP gamepad main window painted"
+MARK = "System startup time: 8.90 seconds"
 
 
 def sh_or_skip():
@@ -63,30 +63,35 @@ def test_unit_uses_the_wait_not_a_fixed_sleep():
     assert "/usr/local/sbin/quest1-powerbutton /usr/local/sbin/quest1-wait-steam" in text
 
 
-def test_waits_for_the_painted_line_of_the_current_run(tmp_path):
+def test_waits_for_the_completion_line_of_the_current_run(tmp_path):
     sh_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"
-    log.write_text("[%s] %s at +9000ms after launch\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 120)), MARK))
-    # the old painted line predates the current steam.service start: it is not this run's
+    log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 120)), MARK))
+    # the old completion line predates the current steam.service start: it is not this run's
     bin_dir = fake_systemctl(tmp_path, "@%d" % (now - 10))
-    script = script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=1500)
+    script = script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=2400)
     t0 = time.monotonic()
     p = run_script(script, bin_dir)
     time.sleep(0.35)
+    with log.open("a") as f:
+        f.write("[%s] STARTUP gamepad main window painted at +7925ms after launch\n" %
+                time.strftime("%Y-%m-%d %H:%M:%S"))
+    time.sleep(0.5)
+    assert p.poll() is None, "paint is too early for StartVRDashboard"
     with open(log, "a", encoding="utf-8", newline="\n") as f:
-        f.write("[%s] %s at +9100ms after launch\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), MARK))
+        f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), MARK))
     assert p.wait(timeout=5) == 0
     elapsed = time.monotonic() - t0
-    assert elapsed >= 0.5, elapsed  # marker at ~0.35 + margin 0.2
-    assert elapsed < 1.4, elapsed
+    assert elapsed >= 1.0, elapsed  # completion at ~0.85 + margin 0.2
+    assert elapsed < 2.1, elapsed
 
 
 def test_accepts_a_marker_from_the_current_run_without_polling(tmp_path):
     sh_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"
-    log.write_text("[%s] %s at +9000ms after launch\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3)), MARK))
+    log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3)), MARK))
     bin_dir = fake_systemctl(tmp_path, "@%d" % (now - 10))
     script = script_for(tmp_path, min_ms=250, margin_s="2", max_ms=2000)
     t0 = time.monotonic()
@@ -98,7 +103,7 @@ def test_accepts_a_marker_from_the_current_run_without_polling(tmp_path):
     assert 0.2 <= elapsed < 1.2, elapsed
 
 
-def test_bounded_when_steam_never_paints(tmp_path):
+def test_bounded_when_steam_never_finishes(tmp_path):
     sh_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"

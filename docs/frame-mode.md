@@ -304,3 +304,12 @@ limit and 60 s final-frame hold are unchanged.
 
 Silent host and headset tests used simulated commits and a real competing flock.
 Cold boot, visible continuity and audio timing still need a live test.
+
+## 2026-12-19 Wait for Steam startup completion
+
+The gamepad window can paint before Steam finishes starting, and Steam can
+finish without painting it. Use the current run's timestamped
+`System startup time` line instead. The two-second margin for new markers,
+eight-second driver minimum and twenty-second polling bound stay in place.
+If Steam exits anyway, systemd waits one second before its first retry and
+five seconds for subsequent retries. See [the headset comparison](performance.md#steam-completion-and-retry).
