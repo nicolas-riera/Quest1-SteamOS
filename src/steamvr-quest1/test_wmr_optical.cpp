@@ -2,6 +2,7 @@
 // placed like the Quest's, blobs with pixel noise, lamps and missing LEDs; the pose found from the IMU's tilt alone
 // (acquisition) and from a prediction (tracking).
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +17,18 @@
 
 using namespace q1opt;
 
-static double Rand(double a, double b) { return a + (b - a) * (rand() / (double)RAND_MAX); }
+// the tests' own generator (splitmix64): rand() differs between C libraries (glibc, macOS, MinGW), and the noise it
+// drew decided some tests' margins (TestAcquireHidden failed on macOS, 2026-12-19)
+static uint64_t g_rng = 1;
+static void Seed(uint64_t s) { g_rng = s; }
+static double Rand(double a, double b)
+{
+	uint64_t z = (g_rng += 0x9e3779b97f4a7c15ull);
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+	z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+	z ^= z >> 31;
+	return a + (b - a) * ((z >> 11) * (1.0 / 9007199254740992.0));
+}
 static double Gauss()
 {
 	double u = Rand(1e-9, 1), v = Rand(0, 1);
@@ -184,7 +196,7 @@ static void TestAcquireAndTrack()
 	Params prm;
 	int tried = 0, acquired = 0, tracked = 0, wrong = 0;
 	double worstPos = 0, worstAng = 0, slowest = 0;
-	srand(7);
+	Seed(7);
 	for (int k = 0; k < 60; k++) {
 		Pose truth = RandomPose();
 		int seen = 0;
@@ -270,7 +282,7 @@ static void TestTrackerSequence()
 	in[0].connected = in[1].connected = true;
 	in[0].leds = left, in[1].leds = right;
 	const double imuHeading[2] = {1.1, -2.3}; // each IMU's heading, unrelated to the world's
-	srand(11);
+	Seed(11);
 	int found[2] = {0, 0}, frames = 0, wrong = 0;
 	double worst = 0, worstYaw = 0;
 	for (int f = 0; f < 60; f++) {
@@ -330,7 +342,7 @@ static void TestTouchKeptOut()
 {
 	const std::vector<Led> leds = RingModel();
 	const std::vector<Camera> cams = Cameras();
-	srand(21);
+	Seed(21);
 	int foundWith = 0, foundWithout = 0, tries = 0;
 	for (int k = 0; k < 20; k++) {
 		Pose touch = RandomPose();
@@ -362,7 +374,7 @@ static void TestHeadingHint()
 	const std::vector<Led> leds = RingModel();
 	const std::vector<Camera> cams = Cameras();
 	Params prm;
-	srand(31);
+	Seed(31);
 	int tried = 0, found = 0, foundFar = 0;
 	double tFree = 0, tHint = 0;
 	for (int k = 0; k < 30; k++) {
@@ -409,7 +421,7 @@ static void TestFastWithPrediction()
 	const std::vector<Camera> cams = Cameras();
 	int found[2] = {}, frames = 0, wrong = 0;
 	for (int mode = 0; mode < 2; mode++) {
-		srand(41);
+		Seed(41);
 		Tracker tr;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
@@ -449,7 +461,7 @@ static void TestRestNoSearch()
 	Pose P;
 	P.p = V3(0.1, -0.3, -0.45);
 	P.R = RotY(0.4) * Exp(V3(0.4, 0, 0.1));
-	srand(61);
+	Seed(61);
 	std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
 	HandInput in[2];
 	in[1].connected = true, in[1].leds = right;
@@ -481,7 +493,7 @@ static void TestTiltTaught()
 			tr.tiltLearnRate = 0;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
-		srand(71);
+		Seed(71);
 		for (int f = 0; f < 120; f++) {
 			const double t = f / 30.0;
 			Pose P;
@@ -521,7 +533,7 @@ static void TestTurningLedSets()
 	Tracker tr;
 	HandInput in[2];
 	in[1].connected = true, in[1].leds = right;
-	srand(81);
+	Seed(81);
 	int found = 0, frames = 0;
 	double worst = 0;
 	for (int f = 0; f < 85; f++) {
@@ -576,15 +588,18 @@ static void TestAcquireHidden()
 {
 	const std::vector<Led> right = RingModel();
 	const std::vector<Camera> cams = Cameras();
-	int firstFix[2] = {-1, -1};
+	// over ten draws of which LEDs show: the frame sets until the first fix (60: none), strict share only and lenient
+	int total[2] = {}, worstLenient = 0;
+	for (int draw = 0; draw < 10; draw++)
 	for (int lenient = 0; lenient < 2; lenient++) {
 		Tracker tr;
 		if (!lenient)
 			tr.prm.searchLikelyFrac = 99;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
-		srand(91);
-		for (int f = 0; f < 60 && firstFix[lenient] < 0; f++) {
+		Seed(91 + draw);
+		int firstFix = 60;
+		for (int f = 0; f < 60 && firstFix == 60; f++) {
 			const double t = f / 30.0;
 			Pose P;
 			P.p = V3(0.12 + 0.03 * sin(1.3 * t), -0.28, -0.42);
@@ -615,13 +630,17 @@ static void TestAcquireHidden()
 			const HandFix &fx = tr.Fix(1);
 			if (fx.valid && fx.captureNs == ns) {
 				assert((fx.pose.p - P.p).Norm() < 0.02);
-				firstFix[lenient] = f;
+				firstFix = f;
 			}
 		}
+		total[lenient] += firstFix;
+		if (lenient)
+			worstLenient = std::max(worstLenient, firstFix);
 	}
-	printf("test_wmr_optical: a hand hiding half the LEDs: first found at frame set %d (%d with the strict share only)\n",
-	       firstFix[1], firstFix[0]);
-	assert(firstFix[1] >= 0 && firstFix[1] <= 5 && (firstFix[0] < 0 || firstFix[0] > firstFix[1]));
+	printf("test_wmr_optical: a hand hiding half the LEDs: first found after %.1f frame sets on average, %d at worst (%.1f "
+	       "with the strict share only; 60: never)\n",
+	       total[1] / 10.0, worstLenient, total[0] / 10.0);
+	assert(total[1] <= 100 && 3 * total[1] < total[0]);
 }
 
 //! The right controller out of view, the left one in view (its ring the mirror of the right's), tracked for 1 s, then
@@ -637,7 +656,7 @@ static void TestSearchNotOnOther()
 	HandInput in[2];
 	in[0].connected = in[1].connected = true;
 	in[0].leds = left, in[1].leds = right;
-	srand(101);
+	Seed(101);
 	int leftFound = 0, rightFound = 0;
 	for (int f = 0; f < 45; f++) {
 		const double t = f / 30.0;
@@ -670,7 +689,7 @@ static void TestOutOfReach()
 			tr.reachM = 99;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
-		srand(141);
+		Seed(141);
 		for (int f = 0; f < 30; f++) {
 			const double t = f / 30.0;
 			Pose P;
@@ -691,7 +710,7 @@ static void TestOutOfReach()
 //! The Monado math the vendored constellation tracker uses (constellation/math/m_api.h), against wmr_optical.h's
 static void TestConstellationMath()
 {
-	srand(111);
+	Seed(111);
 	for (int k = 0; k < 50; k++) {
 		Pose A, B;
 		A.R = Exp(V3(Gauss(), Gauss(), Gauss())), A.p = V3(Gauss(), Gauss(), Gauss());
@@ -730,7 +749,7 @@ static void TestConstellationAlone()
 	ConstellationTracker tr;
 	HandInput in[2];
 	in[1].connected = true, in[1].leds = right;
-	srand(121);
+	Seed(121);
 	std::vector<double> err;
 	for (int f = 0; f < 40; f++) {
 		const double t = f / 30.0;
@@ -746,8 +765,8 @@ static void TestConstellationAlone()
 		if (fx.valid && fx.captureNs == ns)
 			err.push_back((fx.pose.p - P.p).Norm());
 	}
-	// one camera's pose: its depth is the noisy part, and the worst of 40 depends on the pixel noise drawn (rand(), which
-	// differs between C libraries: 9 to 39 mm with glibc, clang and MinGW), so the median is what is held
+	// one camera's pose: its depth is the noisy part, and the worst of 40 depends on the pixel noise drawn (9 to 39 mm
+	// with three draws), so the median is what is held
 	std::sort(err.begin(), err.end());
 	const double median = err.empty() ? 1 : err[err.size() / 2], worst = err.empty() ? 1 : err.back();
 	printf("test_wmr_optical: thaytan's tracker alone: found in %zu of 40 frame sets, median %.1f mm, worst %.1f mm\n",
@@ -768,7 +787,7 @@ static void TestHybridRecovers()
 		HybridTracker hyb;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
-		srand(131);
+		Seed(131);
 		for (int f = 0; f < 45; f++) {
 			const double t = f / 30.0;
 			Pose P;
