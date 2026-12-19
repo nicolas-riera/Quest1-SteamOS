@@ -211,6 +211,20 @@ public:
 		tiltCorr[hand] = M3();
 		pendingNs[hand] = 0;
 	}
+	//! The fix as it was before this frame set's Step (HybridTracker, replacing a fix it found wrong)
+	void Restore(int hand, const HandFix &f, double head)
+	{
+		fix[hand] = f;
+		heading[hand] = head;
+	}
+	//! A pose found another way (HybridTracker, wmr_constellation.h: the blobs still labelled with the controller's
+	//! LEDs) taken as this frame set's fix. imu: the IMU's orientation as HandInput gives it.
+	void Accept(int hand, const Result &r, std::vector<View> &views, const M3 &imu, int64_t captureNs)
+	{
+		const bool tracking = fix[hand].valid && captureNs - fix[hand].captureNs < keepNs;
+		Take(hand, r, views, tiltCorr[hand] * imu, captureNs, tracking);
+		tried[hand] = r;
+	}
 	//! the correction the LEDs taught the IMU's orientation (world = Ry(heading) * TiltCorrection * imu)
 	const M3 &TiltCorrection(int hand) const { return tiltCorr[hand]; }
 	static const int kAvoided = 2; //!< View::owner of a blob kept out

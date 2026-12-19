@@ -11,6 +11,8 @@
 
 #include "wmr_optical.h"
 #include "wmr_track.h"
+// last: the constellation tracker vendored from thaytan's Monado branch (constellation/NOTICE.md)
+#include "wmr_constellation.h"
 
 using namespace q1opt;
 
@@ -656,6 +658,114 @@ static void TestSearchNotOnOther()
 	assert(rightFound == 0 && leftFound >= 28);
 }
 
+//! The Monado math the vendored constellation tracker uses (constellation/math/m_api.h), against wmr_optical.h's
+static void TestConstellationMath()
+{
+	srand(111);
+	for (int k = 0; k < 50; k++) {
+		Pose A, B;
+		A.R = Exp(V3(Gauss(), Gauss(), Gauss())), A.p = V3(Gauss(), Gauss(), Gauss());
+		B.R = Exp(V3(Gauss(), Gauss(), Gauss())), B.p = V3(Gauss(), Gauss(), Gauss());
+		const struct xrt_pose a = ToXrt(A.R, A.p), b = ToXrt(B.R, B.p);
+		struct xrt_pose ab, ai;
+		math_pose_transform(&a, &b, &ab);
+		math_pose_invert(&a, &ai);
+		M3 R;
+		V3 p;
+		FromXrt(ab, R, p);
+		assert(AngleBetween(R, A.R * B.R) < 1e-3 && (p - (A.p + A.R * B.p)).Norm() < 1e-4);
+		FromXrt(ai, R, p);
+		assert(AngleBetween(R, A.R.T()) < 1e-3 && (p - A.R.T() * (A.p * -1)).Norm() < 1e-4);
+		const V3 x(Gauss(), Gauss(), Gauss());
+		const struct xrt_vec3 xv = {(float)x.x, (float)x.y, (float)x.z};
+		struct xrt_vec3 y;
+		math_quat_rotate_vec3(&a.orientation, &xv, &y);
+		assert((V3(y.x, y.y, y.z) - A.R * x).Norm() < 1e-4);
+		struct xrt_quat d;
+		math_quat_unrotate(&a.orientation, &b.orientation, &d); // a * d = b
+		const struct xrt_quat ad = m_quat_mul(a.orientation, d);
+		FromXrt(xrt_pose{ad, {0, 0, 0}}, R, p);
+		assert(AngleBetween(R, B.R) < 1e-3);
+	}
+	printf("test_wmr_optical: the constellation tracker's math matches\n");
+}
+
+//! thaytan's constellation tracker alone (wmr_constellation.h) on a synthetic controller moving 1.3 s: found by its
+//! search, then followed (prior, labelled blobs). Each pose from one camera's blobs: up to ~2 cm off with 0.35 px of
+//! noise, where wmr_track.h's fit over every camera is within a few mm
+static void TestConstellationAlone()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	ConstellationTracker tr;
+	HandInput in[2];
+	in[1].connected = true, in[1].leds = right;
+	srand(121);
+	std::vector<double> err;
+	for (int f = 0; f < 40; f++) {
+		const double t = f / 30.0;
+		Pose P;
+		P.p = V3(0.15 + 0.05 * sin(2 * t), -0.25, -0.45);
+		P.R = RotY(0.3 + 0.4 * sin(t)) * Exp(V3(0.5, 0, 0.1));
+		std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+		in[1].imu = RotY(0.7) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
+		in[1].havePred = f > 0, in[1].predP = P.p + V3(Gauss(), Gauss(), Gauss()) * 0.003, in[1].predSigma = 0.005;
+		const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+		tr.Step(views, in, ns);
+		const HandFix &fx = tr.Fix(1);
+		if (fx.valid && fx.captureNs == ns)
+			err.push_back((fx.pose.p - P.p).Norm());
+	}
+	// one camera's pose: its depth is the noisy part, and the worst of 40 depends on the pixel noise drawn (rand(), which
+	// differs between C libraries: 9 to 39 mm with glibc, clang and MinGW), so the median is what is held
+	std::sort(err.begin(), err.end());
+	const double median = err.empty() ? 1 : err[err.size() / 2], worst = err.empty() ? 1 : err.back();
+	printf("test_wmr_optical: thaytan's tracker alone: found in %zu of 40 frame sets, median %.1f mm, worst %.1f mm\n",
+	       err.size(), median * 1e3, worst * 1e3);
+	assert(err.size() >= 34 && median < 0.01 && worst < 0.06);
+}
+
+//! The prediction gone 6 cm wrong for a third of a second while the controller stays in view (2026-12-19, the user
+//! moving standing: in the frame sets lost the blobs were 35-40 px from the prediction): wmr_track.h's tracker searches
+//! only near it and loses the controller; HybridTracker takes it back from its blobs still labelled with its LEDs
+static void TestHybridRecovers()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	int found[2] = {}, off[2] = {};
+	for (int hybrid = 0; hybrid < 2; hybrid++) {
+		Tracker plain;
+		HybridTracker hyb;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		srand(131);
+		for (int f = 0; f < 45; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.12 + 0.04 * sin(1.5 * t), -0.28, -0.45);
+			P.R = RotY(0.2 + 0.3 * sin(t)) * Exp(V3(0.6, 0, 0.1));
+			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+			in[1].imu = RotY(0.5) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
+			const bool wrong = f >= 25 && f < 35;
+			in[1].havePred = f > 0;
+			in[1].predP = P.p + (wrong ? V3(0.06, 0.02, 0) : V3(Gauss(), Gauss(), Gauss()) * 0.003);
+			in[1].predSigma = 0.008;
+			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+			const HandFix *fx;
+			if (hybrid)
+				hyb.Step(views, in, ns), fx = &hyb.Fix(1);
+			else
+				plain.Step(views, in, ns), fx = &plain.Fix(1);
+			if (wrong && fx->valid && fx->captureNs == ns)
+				((fx->pose.p - P.p).Norm() < 0.02 ? found : off)[hybrid]++;
+		}
+	}
+	printf("test_wmr_optical: the prediction 6 cm off for 10 frame sets: right in %d, 2 cm off or more in %d (%d and %d "
+	       "without the labels' check)\n",
+	       found[1], off[1], found[0], off[0]);
+	assert(found[1] >= 8 && off[1] == 0 && off[0] >= 1);
+}
+
 int main()
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
@@ -671,6 +781,9 @@ int main()
 	TestTurningLedSets();
 	TestAcquireHidden();
 	TestSearchNotOnOther();
+	TestConstellationMath();
+	TestConstellationAlone();
+	TestHybridRecovers();
 	puts("test_wmr_optical: ok");
 	return 0;
 }

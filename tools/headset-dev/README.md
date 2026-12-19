@@ -279,7 +279,8 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   at most); `wmr_replay REC [-v]` runs the tracking again on it and counts the frame sets found and the losses by
   length, and by LED pulse how many of the LEDs expected the fixes explained and their blobs' brightness and size
   (`-v`: one line per frame set and hand, with why a fit was refused). For tuning the tracking with real motion without
-  the headset. Delete the recording after.
+  the headset. It runs the driver's tracker (`HybridTracker`); `--old` runs `wmr_track.h`'s alone, `--constellation`
+  thaytan's alone; the tuning options are listed in its argument parsing. Delete the recording after.
 - `wmr-pulse-sweep.patch` and `wmr-phase-sweep.patch` (test only, on top of `wmr-record.patch`): while
   `/tmp/quest1-wmr-pulsesweep` exists the LEDs' pulse steps through 30..399, one value a second; while
   `/tmp/quest1-wmr-phasesweep` exists their phase steps from -16 to +16 ms by 1 ms every half second (pulse 399; through
