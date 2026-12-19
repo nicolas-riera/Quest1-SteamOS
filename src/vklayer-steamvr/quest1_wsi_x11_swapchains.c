@@ -44,17 +44,26 @@ static void *present_thread(void *arg)
 				pthread_mutex_lock(&sc->m);
 				if (!sent && im->state == IMG_HELD)
 					im->state = IMG_FREE; // that frame is lost; the next ones go through X
+				sc->x_stale = 1;          // the window did not get it
 				sc->frames++;
 				pthread_cond_broadcast(&sc->cv);
 				continue; // with sc->m held, as the loop expects
 			}
 		}
-		if (!sc->coherent && im->bufmem) { // (an image that only ever went to q1apps has none)
-			VkMappedMemoryRange r = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, im->bufmem, 0, VK_WHOLE_SIZE};
+		struct q1_rect box = frame_box(sc, im);
+		if (!sc->coherent && im->bufmem && box.w && box.h) { // (an image that only ever went to q1apps has none)
+			// only the rows the box spans, in whole pages (a multiple of any nonCoherentAtomSize, at most 256)
+			VkDeviceSize stride = (VkDeviceSize)sc->extent.width * 4;
+			VkDeviceSize a = (box.y * stride) & ~(VkDeviceSize)4095, e = (box.y + box.h) * stride;
+			VkMappedMemoryRange r = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, im->bufmem, a, VK_WHOLE_SIZE};
+			if (((e + 4095) & ~(VkDeviceSize)4095) < sc->bufsize)
+				r.size = ((e + 4095) & ~(VkDeviceSize)4095) - a;
 			d->InvalidateMappedMemoryRanges(d->device, 1, &r);
 		}
 		if (!sc->out_of_date && !im->wrote_x) // (a frame for q1apps that came back: X misses that one)
-			put_frame(sc, im);
+			put_frame(sc, im, box);
+		else
+			sc->x_stale = 1;
 
 		if (im->map && getenv("QUEST1_VKSHIM_DEBUG") && (sc->frames < 10 || sc->frames % 300 == 0)) {
 			const uint32_t *px = im->map;
@@ -62,9 +71,15 @@ static void *present_thread(void *arg)
 			for (uint32_t y = 0; y < sc->extent.height; y += 16)
 				for (uint32_t x = 0; x < sc->extent.width; x += 16, ns++)
 					nz += px[y * sc->extent.width + x] != 0;
-			LOG("window 0x%x frame %llu (image %u): pixel(center) 0x%08x, %u/%u samples non-zero%s%s\n", sc->s->win,
-			    (unsigned long long)sc->frames, i, px[(sc->extent.height / 2) * sc->extent.width + sc->extent.width / 2],
-			    nz, ns, sc->out_of_date ? " out-of-date" : "", sc->suboptimal ? " suboptimal" : "");
+			LOG("window 0x%x frame %llu (image %u): pixel(center) 0x%08x, %u/%u samples non-zero%s%s; copied %.1f %% of "
+			    "the pixels of %llu frames\n",
+			    sc->s->win, (unsigned long long)sc->frames, i,
+			    px[(sc->extent.height / 2) * sc->extent.width + sc->extent.width / 2], nz, ns,
+			    sc->out_of_date ? " out-of-date" : "", sc->suboptimal ? " suboptimal" : "",
+			    sc->dmg_frames ? 100.0 * (double)sc->dmg_pixels /
+			                         ((double)sc->dmg_frames * sc->extent.width * sc->extent.height)
+			                   : 0.0,
+			    (unsigned long long)sc->dmg_frames);
 		}
 		pthread_mutex_lock(&sc->m);
 		im->state = IMG_FREE;
@@ -279,6 +294,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_CreateSwapchainKHR(VkDevice device, c
 	if (!sc)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	sc->magic = SC_MAGIC;
+	sc->x_stale = 1; // its first frame goes to the window whole
 	sc->dsock = -1;
 	sc->d = d;
 	sc->s = s;
@@ -573,6 +589,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 		stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 	int waited = 0;
 	VkResult worst = VK_SUCCESS;
+	// what changed in each image, when the app says (VK_KHR_incremental_present, offered by Android's loader)
+	const VkPresentRegionsKHR *regions = NULL;
+	for (const VkBaseInStructure *p = pi->pNext; p; p = p->pNext)
+		if (p->sType == VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR)
+			regions = (const VkPresentRegionsKHR *)p;
 	for (uint32_t i = 0; i < pi->swapchainCount; i++) {
 		struct swapchain *sc = find_sc(pi->pSwapchains[i]);
 		VkResult r;
@@ -604,6 +625,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				waited = 1; // the app's semaphores are waited for by this submission
 			pthread_mutex_lock(&sc->m);
 			if (submitted) {
+				struct q1_rect_in rs[64];
+				uint32_t nr = 0;
+				if (regions && i < regions->swapchainCount && regions->pRegions &&
+				    regions->pRegions[i].pRectangles && regions->pRegions[i].rectangleCount <= 64) {
+					nr = regions->pRegions[i].rectangleCount;
+					for (uint32_t k = 0; k < nr; k++) {
+						const VkRectLayerKHR *q = &regions->pRegions[i].pRectangles[k];
+						rs[k] = (struct q1_rect_in){q->offset.x, q->offset.y, q->extent.width, q->extent.height};
+					}
+				}
+				if (sc->dmg_lost)
+					nr = 0; // all of it: what the lost present changed is in no later one's rectangles
+				sc->dmg_lost = 0;
+				im->dmg = q1_damage_box(nr ? rs : NULL, nr, sc->extent.width, sc->extent.height);
 				im->in_xfer = im->wrote_x;
 				im->state = IMG_QUEUED;
 				sc->fifo[sc->tail % MAX_IMAGES] = idx;
@@ -612,6 +647,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_QueuePresentKHR(VkQueue queue, const 
 				r = sc->out_of_date ? VK_ERROR_OUT_OF_DATE_KHR : sc->suboptimal ? VK_SUBOPTIMAL_KHR : VK_SUCCESS;
 			} else {
 				im->state = IMG_FREE;
+				sc->dmg_lost = 1;
 			}
 			pthread_mutex_unlock(&sc->m);
 			if (!submitted) {
