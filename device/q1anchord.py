@@ -330,6 +330,7 @@ def main():
     handles, last_place = set(), 0.0  # room anchors: handles placed this engine session
     eng, pid = Engine(), engine_pid()
     mstate, last_mstate, unfound_worn, last_stat, last_t, last_cur = 'unknown', '', 0.0, 0.0, time.time(), ''
+    prev_cur = ''  # the current map at the last look
     while True:
         try:
             if os.path.exists(CLEAR):
@@ -341,7 +342,7 @@ def main():
             now = time.time()
             p = engine_pid()
             if p != pid:  # trackingservice restarted: a new session, the saved map has to be found again
-                pid, found, lost_logged, unfound_worn = p, '', '', 0.0
+                pid, found, lost_logged, unfound_worn, prev_cur = p, '', '', 0.0, ''
                 handles.clear()
                 last_place = now
                 eng.reset()
@@ -374,8 +375,11 @@ def main():
                     now - sig_since > (BACKUP_QUIET_SAVED if urgent else BACKUP_QUIET):
                 if backup():
                     backed = s
-            if saved and cur == saved:
+            # Twice in a row: while the engine evicts a map context and starts the next one it can answer with the saved
+            # map's uuid although it did not relocalize in it (2026-12-19: frame state static, another map 3 s later).
+            if saved and cur == saved and prev_cur == saved:
                 found = saved
+            prev_cur = cur
             worn = not os.path.exists(PANELS_OFF)
             if saved and cur and cur != saved and found != saved and worn:
                 unfound_worn += now - last_t

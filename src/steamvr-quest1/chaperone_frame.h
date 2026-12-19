@@ -1,14 +1,16 @@
-// SteamVR's raw tracking space for driver_quest1 (meta 6DoF mode), anchored at every put-on.
+// SteamVR's raw tracking space for driver_quest1 (meta 6DoF mode).
 //
 // Meta's tracking has no persistent map here: its world origin is wherever the headset was when the
-// stack started. So that the floor and the boundary saved in chaperone_info.vrchap stay valid after a
-// reboot, the driver defines the raw space itself: each time the headset is put on (panels on,
-// after at least 20 s off, or at start-up), the raw origin is the head's position on the floor
-// (x and z of the head, y = QUEST1_EYE_HEIGHT above the floor) and raw -z is where the head looks.
-// Putting the headset on at the centre of the play area, facing the front, gives the same raw space as
-// when the room was set up. When Meta's persisted map is active (q1anchord, device/q1anchord.py, writes
-// /run/q1track/frame-state "static") Meta's world frame is already stable: the raw space is that frame, y offset by
-// the eye height, and nothing is anchored. In 3DoF mode (position not tracked) nothing is anchored: y = eye height.
+// stack started. So that the floor and the boundary saved in chaperone_info.vrchap stay valid after a reboot, the driver
+// defines the raw space itself:
+// - Meta's persisted map is recognized (q1anchord, device/q1anchord.py, writes /run/q1track/frame-state "static"): its
+//   frame is stable, the raw space is that frame, y offset by the eye height.
+// - until then the head is put, once worn, at the centre of the room as SteamVR saved it, facing its front, at the user's
+//   last eye height above its floor (chaperone_anchor.h; QUEST1_EYE_HEIGHT until one was measured).
+// - when the tracking changes its frame meanwhile (a loss: it starts another map) the head stays where it was in the raw
+//   space, until the saved map is back. Put on again after at least 20 s off, during which the tracking was lost: at the
+//   room's centre again.
+// In 3DoF mode (position never tracked) nothing is anchored: y = eye height.
 #pragma once
 
 #include <openvr_driver.h>

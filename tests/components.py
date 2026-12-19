@@ -38,6 +38,7 @@ COMPONENTS = {
                            entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"])],
                            tests=["src/steamvr-quest1/test_lens_model.cpp",
                                   "src/steamvr-quest1/test_chaperone_show.cpp",
+                                  "src/steamvr-quest1/test_chaperone_anchor.cpp",
                                   "src/steamvr-quest1/test_stereo_sgm.cpp",
                                   "src/steamvr-quest1/test_stereo_dense.cpp",
                                   "src/steamvr-quest1/test_camera_views.cpp", "src/steamvr-quest1/test_membrane.cpp",

@@ -430,3 +430,28 @@ left moved to the GitHub issues on 2026-12-15.
   and it stops searching once two are connected (the user wants more than two later). Real pairing call not wired.
 - SteamVR's playspace setup (user, 2026-11-12): the controllers' models are wrong there (seen before elsewhere too: a
   dark disc where the ring should be), and it runs poorly.
+
+## The head up in the air, the room in the wrong place (2026-12-19, issue #131)
+
+Two worn reports on the same day: "the headset flew up into the air" (seated, the floor more than a metre too low) and
+"I am not at the right place; when I make it lose the tracking I am exactly at the right place in the boundary".
+
+- **The eye height was learnt in a made-up frame.** `chaperone_frame.cpp` learnt the standing eye height at each put-on.
+  When Meta's engine had not found the saved map it ran in a temporary map context whose origin is wherever tracking
+  started, and the "eye height" read there was any number: the driver log showed it climbing from 1.13 m to 1.80 m over
+  the put-ons, the user sitting. It is now learnt only in the saved frame (`static`, map `tracking`, the room not carried
+  over), and `Settle` (`chaperone_anchor.h`) lets the frame's height follow the head for 6 s after a put-on instead.
+- **Meta's frame changes under the room.** After a tracking loss the engine evicts its map context and starts a new one
+  with a new origin (journal: "Evicting Map Context", 11 times in one minute while the saved map failed to validate). The
+  boundary, placed in the old origin, jumped with it. `FrameWatch` sees such a jump in the raw head pose (more than
+  5 cm plus what the head can move while lost, or a turn about the vertical faster than a head turns) and `CarryOver`
+  keeps the head where it was in the room: the log says "the tracking changed its frame: the room stays". The heading
+  is the twist about the vertical (`Heading`): the look direction on the floor plane jumped when nodding with the head
+  tilted (3 false jumps in 8 s worn).
+- `q1anchord.py` takes the saved map as found only when the engine names it twice in a row: while it evicts a context
+  it can answer with the saved map's uuid once without having relocalized in it.
+
+Checked on the headset: SteamVR's eye height stays 1.13 m over put-ons, and the room stays put across tracking losses
+(carry-overs logged). The twist heading is installed since 2026-12-19 20:09; that it logs no false carry-over while
+nodding is still to check worn. Left: the saved map itself is rarely
+relocalized ("Validation failed" all day); clearing the playspace and redoing the room setup is the remedy to try.
