@@ -585,7 +585,7 @@ void OpticalLoop()
 		{
 			std::lock_guard<std::mutex> l(g_touch.m);
 			for (int h = 0; h < 2; h++)
-				if (g_touch.at[h] && llabs(g_touch.at[h] - cap) < 1000000000) // one put down stays where it is
+				if (g_touch.at[h] && llabs(g_touch.at[h] - cap) < 150000000)
 					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
 		}
 		tracker.Step(views, in, cap, avoid);
