@@ -82,8 +82,8 @@ struct q1wmr_controller
 	//! 1 while the controller's firmware rests (put down: a report every 50 ms, its LEDs off; q1wmr_ledsync.h,
 	//! RestDetector): for Meta's tracking it is then a sleeping controller, as a Touch controller put down
 	uint32_t asleep;
-	//! the LEDs, from the configuration (q1wmrd): OpenXR axes, origin at the IMU (as a Touch controller's model, whose
-	//! ImuPosition is 0), metres; normals unit
+	//! the LEDs, from the configuration (q1wmrd): OpenXR axes, origin at the IMU (the model Meta's tracker is given has
+	//! its IMU at the origin), metres; normals unit
 	uint32_t led_count;
 	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent

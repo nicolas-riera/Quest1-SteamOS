@@ -71,12 +71,12 @@ _Static_assert(sizeof(struct sb_record) == 112 && sizeof(struct sb_imu) == 48 &&
  * The controller's calibration, in the JSON the Touch controllers carry (TrackedObject, JsonVersion 3; the keys and the
  * shapes of the fields read from a Touch controller's, 2026-12-19). One point per LED: position (m), direction, the
  * angle its light is seen within, the angle of full light, the index of its lens model. The WMR LEDs have no lens in
- * front of them: a model without any shift. Frame: q1wmr_shm.h's LED frame, whose origin is the IMU, as in a Touch
- * controller's calibration, where ImuPosition is [0,0,0] (both read 2026-12-19). Until then the LEDs were given around
- * the ring's centre, with the IMU's offset in ImuPosition: three values of it (0, 10 cm below, 11 cm behind) made no
- * difference that held, as if Meta's tracker did not read it, and its filter took the IMU ~11 cm from where it is
- * ("Lost velocity tracking", "LED Mahalanobis distance p50 too high" at the wrist's turns). The samples are sent
- * corrected, so the IMU matrices are the identity. Returns the length, 0 when it does not fit.
+ * front of them: a model without any shift. Frame: q1wmr_shm.h's LED frame, whose origin is the IMU, so ImuPosition is
+ * [0,0,0] whatever Meta's tracker takes it for (it reads it: "ImuPosition field has invalid size"). Until 2026-12-19 the
+ * LEDs were given around the ring's centre with the IMU's offset in ImuPosition, first [0,0,0], then the accelerometer's
+ * Rt.Translation itself (10 cm below the ring, wrong: the IMU is at -R^T t, as Microsoft's driver computes it); its
+ * filter read the lever arm's acceleration as motion at every turn of the wrist. The samples are sent corrected, so the
+ * IMU matrices are the identity. Returns the length, 0 when it does not fit.
  */
 static inline size_t q1wmr_hal_calibration(const struct q1wmr_controller *c, char *buf, size_t size)
 {

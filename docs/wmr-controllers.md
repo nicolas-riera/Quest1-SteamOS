@@ -487,11 +487,12 @@ first.
   in OpenXR axes). Microsoft's driver does the same: it inverts the accelerometer's `Rt` (`[R^T | -R^T t]`,
   MotionControllerSystem.dll 0x1800507bc) and composes it with a fixed y-z flip and a per-hand offset of
   (+-8.9, -19.1, -42.9) mm (0x18004d1e3). Taken as `t` itself (10 cm below the ring) or as `[0,0,0]`, Meta's filter read
-  the lever arm's acceleration as motion at every turn of the wrist. The LEDs are now given around the IMU, as a Touch
-  controller's are (its `ImuPosition` is `[0,0,0]`), and q1wmrd publishes the ring's centre in that frame (`ring_pos`,
-  shared memory version 7), which the driver needs for the render model and the LED brightness (`wmr_pose.h`,
-  `RingInMeta`). Meta's tracking library does read `ImuPosition` ("ImuPosition field has invalid size"), so both forms
-  are equivalent for it; the Touch form leaves nothing to interpret.
+  the lever arm's acceleration as motion at every turn of the wrist. The LEDs are now given around the IMU, with
+  `ImuPosition` `[0,0,0]`, which means the same whatever Meta's tracker takes that field for (it reads it: "ImuPosition
+  field has invalid size"); q1wmrd publishes the ring's centre in that frame (`ring_pos`, shared memory version 7),
+  which the driver needs for the render model and the LED brightness (`wmr_pose.h`, `RingInMeta`). Two calibrations in
+  the HAL's cache that looked like Touch controllers' were our shim's older ones, written before it marked them: there
+  was no real Touch calibration to compare with (the visibility angles 85/80 are ours too).
 - **Exposure.** Meta's CONTROLLER frames are made for the Touch LEDs (35 us flashes, 40 us at gain 3-4); the WMR LEDs are
   dimmer and lit 1-5 ms. While a WMR controller is awake the shim asks for 400 us at gain 4 (Windows: 400 us at gain
   16; the sensor refuses more than 12), and Meta's own exposure otherwise.

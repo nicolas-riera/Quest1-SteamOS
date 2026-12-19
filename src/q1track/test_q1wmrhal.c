@@ -44,7 +44,7 @@ static void test_calibration(void)
 	}
 	CHECK(depth == 0 && square == 0);
 	CHECK(strstr(buf, "\"Point0\":[-0.051230,0.000000,0.100000,0.00000,-1.00000,0.00000,85.0,80.0,0.0],\"Point1\":["));
-	CHECK(strstr(buf, "\"ImuPosition\":[0.0,0.0,0.0],")); /* the LEDs are around the IMU, as a Touch controller's */
+	CHECK(strstr(buf, "\"ImuPosition\":[0.0,0.0,0.0],")); /* the LEDs are given around the IMU */
 	CHECK(strstr(buf, "\"Point31\":[") && !strstr(buf, "\"Point32\""));
 	CHECK(q1wmr_hal_calibration(&c, buf, n) == 0); /* one byte short: nothing, not half of it */
 	CHECK(q1wmr_hal_calibration(&c, buf, n + 1) == n);
