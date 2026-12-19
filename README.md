@@ -40,7 +40,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 
 ## What works
 
-### The headset's hardware
+### Hardware
 
 | Part | State |
 | --- | --- |
@@ -51,7 +51,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Cameras | Head and controller tracking, hand tracking, the room view (passthrough) |
 | Speakers and microphone | Speakers, microphone with echo cancellation and the fan's noise filtered out, volume buttons ([audio](docs/audio.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
-| Battery and power | Sleep, shutdown, restart, battery level, power LED |
+| Battery and power | Sleep, shutdown, restart, battery level, power LED with Meta's battery colours |
 | Cooling | CPU scaling and fan curve |
 | Video decoder | Hardware H.264 and HEVC (FFmpeg, VLC, Chromium, Steam Link) |
 | Wi-Fi | Yes |
@@ -71,14 +71,15 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Memory | Steam, SteamVR and a stream in 4 GB: idle GPU upload memory given back to the system, zram, kswapd working ahead, a budget for the apps, Chromium's media buffers capped and its Memory Saver on, a guard that ends the biggest app (or reloads Steam's UI) when memory runs out ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
+| Desktop mode | KDE Plasma in VR, apps in their own windows ([desktop](docs/desktop.md)) |
+| Spectator | Steam's "share your view" |
 | Access | SSH over USB or Wi-Fi, serial console over USB |
 
-### Bonus (what the Quest 1 never had with Meta's system)
+### Bonus
 
 | Part | State |
 | --- | --- |
-| Desktop mode | KDE Plasma in VR, apps in their own windows ([desktop](docs/desktop.md)) |
-| Spectator | Steam's "share your view" |
+| Power LED colours | Any colour and effects (breathing, blink, spectrum...), set from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
 | Windows Mixed Reality controllers | Experimental: paired over Bluetooth, buttons, sticks, orientation and render models in SteamVR; position from the headset's cameras still being worked on ([wmr-controllers](docs/wmr-controllers.md), #76) |
 
 ## How it works
