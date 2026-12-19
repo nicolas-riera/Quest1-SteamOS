@@ -48,7 +48,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Lenses | The physical IPD slider |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
 | Touch controllers | 6DoF, buttons, sticks, vibration |
-| Cameras | Head and controller tracking, hand tracking, the room view (passthrough) |
+| Cameras | Head and controller tracking, hand tracking, the room view (passthrough); mains frequency 50/60 Hz, automatic from the time zone or set in SteamVR's Oculus Quest settings, so lamps do not flicker ([tracking-6dof](docs/tracking-6dof.md)) |
 | Speakers and microphone | Speakers, microphone with echo cancellation and the fan's noise filtered out, volume buttons ([audio](docs/audio.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
 | Battery and power | Sleep, shutdown, restart, battery level, power LED with Meta's battery colours |
