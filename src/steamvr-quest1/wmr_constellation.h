@@ -637,7 +637,7 @@ public:
 				// gives way to the pose from the labels when that one explains as many LEDs
 				const M3 priorR = RotY(beforeHd[h]) * old.TiltCorrection(h) * in[h].imu;
 				const Result rl = before[h].valid && (parts & 4) ? FromLabels(h, in[h], priorR, views) : Result();
-				if (rl.ok && (rl.pose.p - f.pose.p).Norm() > overrideM && rl.inliers >= f.inliers) {
+				if (rl.ok && old.InReach(views, rl.pose.p) && (rl.pose.p - f.pose.p).Norm() > overrideM && rl.inliers >= f.inliers) {
 					old.Restore(h, before[h], beforeHd[h]);
 					old.Accept(h, rl, views, in[h].imu, captureNs);
 					overridden++;
@@ -659,7 +659,7 @@ public:
 				if (cst.Recover(h, in[h], priorR, priorP, views, P, matched, rms))
 					r.ok = true, r.pose = P, r.inliers = matched, r.expected = matched, r.likely = matched, r.rmsPx = rms;
 			}
-			if (!r.ok)
+			if (!r.ok || !old.InReach(views, r.pose.p))
 				continue;
 			const HandFix &o = old.Fix(1 - h);
 			if (o.valid && o.captureNs == captureNs && (o.pose.p - r.pose.p).Norm() < cst.otherM)

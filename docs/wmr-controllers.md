@@ -38,6 +38,9 @@ written from Monado's code and are untested.
     (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
     and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
+- Optical tracking: `wmr_optical.h` (the fits), `wmr_track.h` (the tracker), `wmr_constellation.h` (thaytan's
+  constellation tracker, vendored in `constellation/`, and the hybrid the driver runs); `test_wmr_optical.cpp`;
+  `tools/headset-dev/wmr_replay.cpp` replays a recording (`wmr-record.patch`) through them.
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
 
@@ -355,10 +358,52 @@ and the tracked frame sets missed explained 3-5 LEDs of the 14-18 likely to show
 - Six recordings replayed: 10522 -> 11700 fixes, searches found 145 -> 194, refused by the IMU 222 -> 360, jumps over
   4 cm 115 -> 156 (more fixes taken back after a loss; per fix 1.1 % -> 1.3 %).
 
+### thaytan's constellation tracker, and the reach limit (2026-12-19, night)
+
+A recording of the user moving standing (worn, 75 s, after the above) shows why the controller drops while it moves:
+in the frame sets lost, its blobs were 35-40 px from where the prediction put its LEDs, 15-25 px further each frame
+set. The prediction (the position filter with the IMU's acceleration) is right to 7-8 mm (median against the fixes of 8
+LEDs or more) but 18-22 mm at 90 % and 60 mm at 99 %, and the tracking searches only near it. A synthetic case showed
+worse: with the prediction 6 cm off, `wmr_track.h` does not lose the controller, it fits the ring a few LEDs along,
+5-6 cm off, every frame set (5-6 LEDs explained, where the right pose explains 18-21).
+
+The user asked why not take the tracker WMR headsets use. Microsoft's is not public; Monado's, written by Jan Schmidt
+(thaytan) for the Rift and WMR controllers, is (branch `dev-constellation-controller-tracking`, BSL-1.0). Its pieces
+are vendored in `src/steamvr-quest1/constellation/` (NOTICE.md: source, licences, the local changes), without
+OpenCV (RANSAC PnP written again on its Lambda Twist P3P, `ransac_pnp_q1.h`). The idea it brings: blobwatch follows each
+blob from frame set to frame set and keeps the LED label the last fix gave it, so a controller the prediction misses
+is still found where its labelled blobs are.
+
+- Alone (`wmr_replay --constellation`), it found fewer frame sets than ours on the recording (about 700 / 570 against
+  1229 / 774): it takes a pose from one camera at a time, and its LED match radius, made for a WMR headset's cameras,
+  is under a pixel at the Quest's focal length (its prior matched under 3 blobs in 10048 of 10659 tries).
+- So the driver runs `HybridTracker`: ours first, then every fix labels its blobs in every camera. A controller ours
+  lost is taken back from its labelled blobs (with the IMU's orientation, the position by least squares on their rays,
+  then ours fits and accepts it as usual), or failing that by thaytan's own recovery (RANSAC PnP in one camera). And
+  thaytan's LED identity check: a fix 2 cm or more from the pose the labels give, which explains at least as many
+  LEDs, is replaced by it. `TestHybridRecovers` (the prediction 6 cm off for 10 frame sets): right in 10 of 10;
+  without the check, 10 of 10 wrong by 5-6 cm.
+- A pose more than 1.1 m from the head (the cameras' mean centre) is now refused by both: no arm holds a controller
+  there; such fixes were lamps or a ring fitted to a few LEDs, and they dragged the position filter along.
+  `TestOutOfReach` (a ring 1.4 m away): found 29 times of 30 without the limit, 0 with.
+
+Five recordings replayed (`rec1-4` from the evening, `rec7` the one above), frame sets found / fixes over 1 m from the
+head / refused by the IMU:
+
+| tracker | found | over 1 m | refused |
+| --- | --- | --- | --- |
+| ours, before | 12622 | 130 | 495 |
+| ours, with the reach limit | 13230 | 77 | 533 |
+| hybrid, with the reach limit (the driver) | 14284 | 109 | 629 |
+
+On `rec7` (worn, today's LED timing): 1350 / 822 frame sets (left / right) against 1229 / 774. The recordings are
+chaotic (one decision changes the rest of the replay): `rec4` gave the left one fewer frame sets (353 against 683)
+and the right one more (1124 against 444). The worn check decides.
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- Optical tracking to the quality of a WMR headset: check the above on the headset (a recording of real motion, then
-  worn), the IMU's time against the cameras' (the link's smallest delay is taken for zero), the CPU time per frame
-  set.
+- Optical tracking to the quality of a WMR headset: the hybrid worn (drops while moving, time to appear); the
+  prediction's 90 % error (18-22 mm) while swinging; the lag at the start of a session (user, 2026-12-19); the IMU's
+  time against the cameras' (the link's smallest delay is taken for zero); the CPU time per frame set.

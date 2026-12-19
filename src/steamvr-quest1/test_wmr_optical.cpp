@@ -658,6 +658,36 @@ static void TestSearchNotOnOther()
 	assert(rightFound == 0 && leftFound >= 28);
 }
 
+//! A ring 1.4 m from the head (a lamp's pattern, a controller on a shelf): refused, no arm reaches there
+static void TestOutOfReach()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	int found[2] = {};
+	for (int limit = 0; limit < 2; limit++) {
+		Tracker tr;
+		if (!limit)
+			tr.reachM = 99;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		srand(141);
+		for (int f = 0; f < 30; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.25 + 0.03 * sin(t), -0.35, -1.33);
+			P.R = RotY(0.3 + 0.2 * sin(t)) * Exp(V3(0.6, 0, 0.1));
+			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+			in[1].imu = RotY(0.5) * P.R;
+			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+			tr.Step(views, in, ns);
+			found[limit] += tr.Fix(1).valid && tr.Fix(1).captureNs == ns;
+		}
+	}
+	printf("test_wmr_optical: a ring 1.4 m from the head: found %d times of 30 (%d without the reach limit)\n", found[1],
+	       found[0]);
+	assert(found[1] == 0 && found[0] >= 15);
+}
+
 //! The Monado math the vendored constellation tracker uses (constellation/math/m_api.h), against wmr_optical.h's
 static void TestConstellationMath()
 {
@@ -781,6 +811,7 @@ int main()
 	TestTurningLedSets();
 	TestAcquireHidden();
 	TestSearchNotOnOther();
+	TestOutOfReach();
 	TestConstellationMath();
 	TestConstellationAlone();
 	TestHybridRecovers();

@@ -90,6 +90,7 @@ int main(int argc, char **argv)
 	double ledMm = -1, priorM = -1, matchPx = -1;
 	bool noWeights = false;
 	int parts = -1;
+	double reach = -1;
 	FILE *orient = nullptr; // --orient FILE: per fix, the optical orientation against the IMU's
 	int orientTried = 0, orientBad = 0;
 	FILE *diag = nullptr; // --diag FILE: a tracked try that failed, searched for from scratch: what the prediction missed
@@ -124,6 +125,8 @@ int main(int argc, char **argv)
 			priorM = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--parts") && i + 1 < argc) // tuning: HybridTracker::parts
 			parts = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--reach") && i + 1 < argc) // tuning: Tracker::reachM
+			reach = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--no-acc")) // the position filter without the IMU's acceleration
 			noAcc = true;
 		else if (!strcmp(argv[i], "--imu-shift") && i + 1 < argc)
@@ -262,6 +265,8 @@ int main(int argc, char **argv)
 		cst.priorPosM = priorM, cst.priorRotRad = priorM * 300 * M_PI / 180;
 	if (parts >= 0)
 		hyb.parts = parts;
+	if (reach > 0)
+		old.reachM = reach;
 	Trk tracker{mode == 0 ? &old : nullptr, mode == 1 ? &cst : nullptr, mode == 2 ? &hyb : nullptr};
 	if (frac >= 0)
 		old.prm.trackMinSeenFracPredicted = frac;

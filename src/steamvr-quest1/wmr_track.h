@@ -78,6 +78,10 @@ public:
 	//! a search's pose this close to the other controller (its fix of the last otherNs, or its prediction) is refused
 	double otherM = 0.08;
 	int64_t otherNs = 500000000;
+	//! a pose farther than this from the head (the cameras' mean centre) is refused: no arm holds a controller there
+	//! (2026-12-19, recordings replayed: 130 fixes of 12622 more than 1 m from the head, each a ring fitted to lamps or
+	//! to a few LEDs from a wrong prediction, and the position filter dragged along)
+	double reachM = 1.1;
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
 	//! hands found in it.
@@ -171,6 +175,8 @@ public:
 				// other 149 times, 3 without)
 				if (!tracking && (r.ok || r.maybe) && NearOther(hand, in, r.pose.p, captureNs))
 					r.ok = r.maybe = false;
+				if ((r.ok || r.maybe) && !InReach(views, r.pose.p))
+					r.ok = r.maybe = false;
 				// tracked onto the other controller found in this same frame set: one of them is wrong, the one tracked second
 				if (tracking && r.ok && fix[1 - hand].valid && fix[1 - hand].captureNs == captureNs &&
 				    (fix[1 - hand].pose.p - r.pose.p).Norm() < otherM)
@@ -224,6 +230,16 @@ public:
 		const bool tracking = fix[hand].valid && captureNs - fix[hand].captureNs < keepNs;
 		Take(hand, r, views, tiltCorr[hand] * imu, captureNs, tracking);
 		tried[hand] = r;
+	}
+	//! within reachM of the head
+	bool InReach(const std::vector<View> &views, const V3 &p) const
+	{
+		if (views.empty())
+			return true;
+		V3 head;
+		for (const View &v : views)
+			head = head + v.centre;
+		return (p - head * (1.0 / views.size())).Norm() < reachM;
 	}
 	//! the correction the LEDs taught the IMU's orientation (world = Ry(heading) * TiltCorrection * imu)
 	const M3 &TiltCorrection(int hand) const { return tiltCorr[hand]; }
