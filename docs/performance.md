@@ -3,6 +3,25 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-20: checking for orphaned shared memory at Steam and SteamVR stops
+
+`q1-shmclean` also runs every five minutes. It used to read all process maps and run `ls -l` on every
+process's file descriptors before looking for old segments. It then started an `rm` for each orphan.
+In a synthetic case an orphan named `u1000-Shm_open part` made the shell unlink `u1000-Shm_open`
+while that file was still open. No such name has been confirmed on the headset.
+
+`device/q1-shmclean.py` starts with regular segments older than a minute, drops mapped paths, then checks
+open descriptors only if candidates remain. It keeps names intact and rechecks file identity and change
+time before unlinking. These checks cannot exclude an open between the scan and unlink.
+
+Linux host, temporary tree with 100 processes, 60,000 ordinary mappings and 5,000 fds. Median of seven
+runs per case after one warm-up, including process startup and children. With 245 mapped segments the
+old and new CPU times were 51.8 and 21.6 ms. With an additional open segment and three orphans, 78.0 and
+24.9 ms. With 136 orphans (the count on 2026-11-16), 344.2 and 27.0 ms. Approximate peak summed RSS
+sampled every millisecond in the mapped case was about 11 MiB for both, including shared pages.
+The tests also use Linux's own proc files with a live mapping and an open fd. No headset timing or
+Steam restart with the new cleaner yet.
+
 ## 2026-12-15 (evening): Steam's browser process on ANGLE, its GPU work next to vrcompositor's
 
 Steam's browser process (steamwebhelper without `--type=`, which hands each paint of the VR pages to SteamVR) draws with
