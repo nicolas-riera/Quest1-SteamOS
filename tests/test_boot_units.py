@@ -528,3 +528,54 @@ int main(void) {
     subprocess.run([cc, "-x", "c", "-", "-o", "player"], input=harness, text=True,
                    cwd=tmp_path, check=True, timeout=15)
     subprocess.run(["./player"], cwd=tmp_path, check=True, timeout=5)
+
+
+def test_tracking_cpuset_scopes_post_start_to_service(tmp_path, monkeypatch):
+    helper = unit_block(read(DEVICE / "holo-cpuset.sh"), "/q1-cpuset")
+    ns = {}
+    definitions, dispatch = helper.split("\ncmd = ", 1)
+    exec(definitions, ns)
+    events = []
+    ns["run"] = lambda full, passes: events.append(("global", full, passes))
+    monkeypatch.setattr(os, "getpid", lambda: 104)
+    ns["target"] = lambda pid: {"101": "tracking", "102": "rest", "104": "tracking"}.get(pid)
+    ns["move"] = lambda pid, group: events.append((pid, group))
+    ns["M"] = str(tmp_path)
+    (tmp_path / "tracking").mkdir()
+    (tmp_path / "rest").mkdir()
+    ns["SYSTEM_SLICE"] = str(tmp_path)
+    unit = "android-sensors-hal.service"
+    (tmp_path / unit).mkdir()
+    # Another process may exit while systemd runs the post-start hook.
+    (tmp_path / unit / "cgroup.procs").write_text("101\n102\n103\n104\n")
+
+    def quick(*args):
+        events.clear()
+        monkeypatch.setattr(sys, "argv", ["q1-cpuset", "quick", *args])
+        exec("cmd = " + dispatch, ns)
+        return events.copy()
+
+    assert quick(unit) == [("101", "tracking"), ("102", "rest")]
+    for args in ((), ("android-ovrstub.service",), ("android-q1handsd.service",),
+                 ("android-missing.service",)):
+        assert quick(*args) == [("global", False, 1)]
+    (tmp_path / "tracking").rmdir()
+    assert quick(unit) == [("global", False, 1)]
+    assert "ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n" in read(TRACKING)
+
+
+@pytest.mark.parametrize("mode, expected", [("meta", 17), ("imu", 0)])
+def test_tracking_boot_propagates_start_failure(tmp_path, mode, expected):
+    (tmp_path / "mode").write_text(mode + "\n")
+    stub = 'systemctl() { echo "$*" >> calls; return 17; }\n'
+    script = read(TRACKING).replace("/etc/quest1-tracking", "./mode")
+    result = subprocess.run([sh_or_skip(), "-c", stub + script, "tracking", "boot"],
+                            cwd=tmp_path, timeout=5)
+    assert result.returncode == expected
+    calls = tmp_path / "calls"
+    if mode == "meta":
+        [start] = calls.read_text().splitlines()
+        assert start.startswith("start ") and "--no-block" not in start
+        assert "android-q1trackd" in start and "android-q1handsd" in start
+    else:
+        assert not calls.exists()

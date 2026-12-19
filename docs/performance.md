@@ -1937,3 +1937,23 @@ A follow-up on the running headset decoded all 270 frames in 4.603 s with
 GStreamer audio sent to fakesink and simulated panel commits. The cached
 frame signalled readiness under a verified exclusive lock before the audio
 probe completed. The Steam helper took 8.057 s on the painted session.
+
+## 2026-12-19 Repeated CPU placement scans in android-tracking-boot (#127)
+
+The 3.823 s transaction ended 3 ms after q1handsd became active. The pose
+bridge was active at 8.111 s. Hand startup ran from 7.830 to 8.829 s, including
+775 ms before the main process (extraction, skeleton conversion and cleanup
+together) and 224 ms to active. These intervals overlap the other services.
+The repeated global ExecStartPost scans also occurred earlier on the dependency
+chain, including the sensors HAL, broker and trackingservice.
+
+On the same running headset, 14 alternating pairs compared the global scan
+with the service-only scan in one Python process. Median 116.543 ms
+(113.254–121.366) versus 0.443 ms (0.267–2.151). The comparison skipped
+mounting, command-line reads and all writes, including scheduler changes.
+The installed helper matched the source before the change. All 16 service
+leaders already matched their intended CPU sets. Two global passes remain.
+These warm measurements exclude interpreter startup and actual thread moves.
+They cannot be added up to predict a boot saving. The 4.398 s issue baseline
+and this boot both predate the change. Compare repeated cold boots, first
+valid pose and interactive time before claiming a gain.

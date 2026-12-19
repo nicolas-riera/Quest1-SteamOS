@@ -211,7 +211,7 @@ BindPaths=$R/cpuset:/dev/cpuset
 ExecStart=$5
 # CPUs: no CPUAffinity= here. holo-cpuset.sh keeps these units in the "tracking" cpuset (CPUs 0-3, everything else
 # is on 4-7) and a unit born in the "rest" set would fail to start with a mask outside it; this moves it at once
-ExecStartPost=-+/usr/local/sbin/q1-cpuset quick
+ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n
 Restart=on-failure
 RestartSec=2
 # Android init gives services 32768+ fds (trackingservice needs >1024: EMFILE otherwise)

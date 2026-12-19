@@ -655,3 +655,25 @@ wrapper, setup started at 5.014 s while modem core ran from 4.932 to 7.025 s. Tr
 finished at 9.930 s. The wrapper's duration alone went from 4.917 to 4.981 s because it began
 earlier. The sensor HAL, broker, tracking service, hand and anchor bridges ran. The pose-valid
 flag was set. No motion data was recorded. This does not measure first valid pose time.
+
+## 2026-12-19 Tracking service CPU placement during startup (#127)
+
+On the running headset the last boot's tracking transaction ran from 5.009 to
+8.832 s. Setup started at 5.919 s and finished at 6.281 s. The sensors HAL
+started its main process at 7.068 s and became active at 7.410 s. The broker
+took 6.828 to 7.432 s for that same interval. Each was running a global
+`q1-cpuset quick` in ExecStartPost alongside the other starting services.
+
+The generated units now pass their service name with systemd's %n. The helper
+reads that unit's cgroup.procs, skips itself and applies the existing placement
+policy to each process and its threads. The pose and anchor bridges stay on
+CPUs 4-7. Ovrstub and q1handsd still do global passes to cover the modem,
+interrupts and Steam. The timer, old units and missing cgroup paths keep the
+global scan. The Meta transaction still blocks before Monado. Host tests
+inject a failed start and check that it reaches the caller in Meta mode
+and that IMU mode skips the transaction.
+
+The running headset's HAL and pose bridge were active. Two checks 200 ms apart
+found a valid head flag and a publication less than a second old. No service
+was changed or restarted. See [performance.md](performance.md) for the
+read-only comparison. First valid pose and cold-start timing need repeat boots.
