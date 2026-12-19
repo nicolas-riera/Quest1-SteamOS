@@ -217,6 +217,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	}
 	if (r == VK_SUCCESS && wsi_enabled())
 		wsi_device_created(inst, pd, ci, *out, down_gdpa);
+	if (getenv("QUEST1_VKSHIM_DEBUG")) {
+		fprintf(stderr, "quest1_vkshim: vkCreateDevice = %d, extensions:", r);
+		for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
+			fprintf(stderr, " %s", ci->ppEnabledExtensionNames[i]);
+		fprintf(stderr, "\n");
+	}
 	return r;
 }
 
