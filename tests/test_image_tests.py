@@ -204,6 +204,9 @@ def test_unit_checks_on_a_fake_root(tmp_path):
     (s / "ours.service").write_text("[Service]\nExecStart=/usr/local/bin/q1tool\nExecStartPre=q1tool\n"
                                     "ExecStartPost=/system/bin/meta\n")
     (s / "bad.service").write_text("[Service]\nExecStart=/usr/bin/notexec\nExecStop=/usr/bin/gone\n")
+    # run from a bind mount's target, in the image at its source (android-q1trackd): found
+    (s / "bound.service").write_text("[Service]\nBindReadOnlyPaths=/usr/local/bin/q1tool:/data/local/tmp/q1tool\n"
+                                     "ExecStart=/data/local/tmp/q1tool serve\n")
     (s / "ours.service.d").mkdir()
     (s / "ours.service.d" / "x.conf").write_text("[Service]\nExecStart=\nExecStart=%h/bin/x\n")
     (root / "usr" / "lib" / "systemd" / "system" / "vendor.service").write_text("[Service]\n")
