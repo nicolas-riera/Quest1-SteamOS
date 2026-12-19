@@ -28,14 +28,14 @@ int main(void)
 	assert(q1cam_want(60, 2) == Q1CAM_WANT_TIMES);
 	assert(q1cam_want(-1, 4) == Q1CAM_WANT_NOTHING);
 	assert(q1cam_want(-1, -1) == Q1CAM_WANT_NOTHING);
-	// a CONTROLLER frame set captured at t waits until every awake WMR controller's IMU is past t + 2 ms, 25 ms at most
+	// a CONTROLLER frame set captured at t waits until every awake WMR controller's IMU is past t + 6 ms, 25 ms at most
 	const int64_t t = 10000000000ll, now = t + 12000000;
-	int64_t imu[2] = {t - 5000000, t + 3000000}; // the left one 5 ms behind the capture: wait
+	int64_t imu[2] = {t - 5000000, t + 7000000}; // the left one 5 ms behind the capture: wait
 	assert(q1cam_hold(t, imu, 2, now, 0));
 	assert(!q1cam_hold(t, imu, 2, now, Q1CAM_HOLD_MAX_NS)); // but not past the limit
-	imu[0] = t + 1000000; // 1 ms past: within the margin, still waits
+	imu[0] = t + 5000000; // 5 ms past: within the margin, still waits
 	assert(q1cam_hold(t, imu, 2, now, 0));
-	imu[0] = t + 2000000;
+	imu[0] = t + Q1CAM_HOLD_MARGIN_NS;
 	assert(!q1cam_hold(t, imu, 2, now, 0));
 	imu[0] = 0; // asleep or gone: not waited for
 	assert(!q1cam_hold(t, imu, 2, now, 0));

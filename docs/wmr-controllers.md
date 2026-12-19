@@ -540,8 +540,9 @@ Mahalanobis distance p50" 5-8, "Too large Mahalanobis distance" up to 2085, "Fly
 
 Microsoft's fuser is made for late IMU samples: it takes inputs up to 1 s late (`Fuser\MaximumAllowableDelayInFilterInputUs`,
 1000000 by default). Meta's can't be changed, so the camera side waits instead: camtap holds each CONTROLLER frame set
-until every awake WMR controller's newest IMU sample is 2 ms past its capture time, 25 ms at most (`camtap_hold.h`), and
-the shim dates the samples when they were taken. The optical fix comes a little later; Meta's tracker predicts with the
+until every awake WMR controller's newest IMU sample is 6 ms past its capture time, 25 ms at most (`camtap_hold.h`; 2 ms
+left Meta's tracker short of IMU by 1.2-3.4 ms, the samples come in bursts), and the shim dates the samples when they
+were taken. The optical fix comes a little later; Meta's tracker predicts with the
 IMU anyway. Worn right after (21:24): the right controller "almost perfect, even at high speed"; the Mahalanobis warnings
 fell to two of 2.1-2.3.
 

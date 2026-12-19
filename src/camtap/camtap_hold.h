@@ -13,7 +13,9 @@
 #pragma once
 #include <stdint.h>
 
-#define Q1CAM_HOLD_MARGIN_NS 2000000ll /* the IMU past the capture by this much: the HAL resamples to 2 ms */
+/* The IMU past the capture by this much. 2 ms left Meta's tracker short of IMU by 1.2 ms (median) to 3.4 ms (p99) for
+ * 627 frames in 14 min, some dropped even after its 5 ms wait: the samples come in bursts (2026-12-19, 21:24-21:38). */
+#define Q1CAM_HOLD_MARGIN_NS 6000000ll
 #define Q1CAM_HOLD_MAX_NS 25000000ll   /* never more: a frame set every 33 ms, the IMU 18 ms late at p90 */
 #define Q1CAM_HOLD_STALE_NS 200000000ll /* a controller without a sample for this long is not waited for */
 
