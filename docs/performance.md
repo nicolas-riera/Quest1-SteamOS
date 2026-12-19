@@ -1859,3 +1859,56 @@ StartVRDashboard 21:55:59.290) and vrcmd started at 20.4-20.9 s. Steam's first s
 loses the ~15 s detour to the second start (first UI ready was ~16.9 s, second ~34.4 s before).
 Host tests: `tests/test_vrsession_wait.py` (5 cases: current-run marker, stale marker polled,
 timeout, inactive steam, unit wiring).
+
+## 2026-12-18: boot-critical fixes verified on the headset (reload guard, audio batch, udev v4l)
+
+Four follow-up fixes from the same day's boot trace, each installed on the headset and verified over a
+RAM boot. All four keep the boot dependency graph unchanged; the time saved is inside the units.
+
+- **`wait_proc` without `pgrep`** (`device/holo-android-modem.sh`): the five cold `pgrep -x` spawns in
+  the `rpc` stage reloaded procps through an I/O-saturated disk and kept `android-modem-rpc` running
+  from 5.007 s to 7.051 s even though the daemons were up by 5.53 s. `wait_proc` now scans
+  `/proc/[0-9]*/comm` with the shell's `read` (still exact comm name, still 60 x 50 ms bound, no `-f`).
+  Host test in `tests/test_boot_units.py` runs the real function against a live process and a missing
+  name with a stubbed `sleep`.
+- **The v72 hands drop-in reloads only when it changed** (`device/holo-android-tracking.sh`):
+  `setup()` runs `v72_dropin` every boot before trackingservice. Unconditional `systemctl daemon-reload`
+  took ~1.3 s and blocks PID 1, stalling every unit that completed meanwhile (modem-rpc, upower,
+  tracking setup); `v72_dropin` now writes `$D.new`, compares with `cmp -s` against the existing
+  `/run` drop-in, and calls `daemon-reload` only when the file was written or removed (or an old
+  `/etc` copy was deleted). Boot `c7a6241c`: no `Reloading` in dmesg, 0 failed units,
+  `multi-user.target` at 9.70 s. Host test executes the function with redirected paths and stubs:
+  no change -> no reload, old copy removed -> one reload, new drop-in -> one reload, unchanged ->
+  none.
+- **Static mixer batched into one `amixer`** (`device/holo-audio.sh`): 25 separate `amixer` forks took
+  about 1 s of the 3.3 s `holo-audio` service. The same `cset` commands now go to one
+  `amixer -q -c "$c" -s` through stdin; `amixer -s` exits 0 even for a missing control, so the script
+  relies on the card's fixed control names (verified on the headset: `EQ Pre Gain` 10, `MIC Volume`
+  11,11, `EQ Band 1` 25 / `EQ Band 19` 28, `PRIM_MI2S_RX Format` S24_3LE). Boot `0d137da4`:
+  `holo-audio` 6.413 -> 8.134 s (1.72 s; before the batch it took 2.12 s), `multi-user` 9.533 s,
+  `quest1-vrsession` 20.296 s, Steam painted +9809 ms, system startup 9.26 s. An instrumented boot
+  (`86035fc2`) split the remaining time: card found 7.295 s after ADSP ONLINE at 6.432 s, mixer done
+  7.372 (78 ms), route done 7.388, card ready 7.475, PipeWire done 7.650; the ~0.86 s before the card
+  appears is kernel firmware/card registration, not the script. Dashboard was 19.564 s monotonic,
+  painted +8859 ms (8.27 s Steam active), startup 9.27 s.
+- **udev skips `v4l_id` on all video nodes** (`device/holo-steam-session.sh`): the earlier override
+  stopped `v4l_id` from blocking the udev event on the venus nodes (video32/33), but `v4l_id` on the
+  camera/JPEG nodes raised a full kernel WARNING stack dump per node (`Bad caps for driver , 2`) around
+  5.9 s while units waited. The rule now jumps over `IMPORT{program}="v4l_id
+  $devnode"` for every `video*` (`KERNEL=="video*", GOTO="persistent_v4l_no_id"`), while `path_id` and
+  the `/dev/v4l/by-path` links still run. Boot `ad8a253b`: the 5.9 s warning is gone, 7 by-path links
+  intact, video nodes group `video`, no failed units, `NRestarts=0`; `holo-audio` 5.922 -> 8.067 s
+  (card ready 7.349 s, card registers 6.992 after the cm710x SPI firmware load),
+  `android-tracking-boot` 8.832 s, `quest1-bootsplash` 8.907 s, `monado` 8.911 s, Steam started
+  8.125 s, SteamVR 9.156 s, `multi-user` 9.161 s, `quest1-vrsession` 19.296 s, Steam painted
+  +9008 ms (`System startup time: 8.97 seconds`), dashboard 18.97 s monotonic.
+  `tools/test-video-nodes.py` passes; `tests/test_boot_units.py` checks the rule heredoc.
+
+Still open on the userland side: 22 `Bad caps` WARNING stacks remain at 8.46-8.57 s and 9.59-9.63 s
+from WirePlumber and trackingservice opening the camera/JPEG nodes (kernel `v4l_querycap` warns by
+design; console is `console=none` so it is not a serial stall, left alone), 64 `ufshcd_ioctl: User
+buffer is NULL!` lines at 4.43-5.07 s from the udev `blkid` probe on the UFS disk, `upower`
+(3.823 s, D-Bus delay while `quest1-battery` already publishes at 4.58 s),
+`android-tracking-boot` (3.82 s blocking transaction), `quest1-bootsplash` (3.888 s), `dev-sda10` /
+`dev-zram0` / `systemd-udev-trigger`, the `user@0` start at 27.16 s, and `wpa_supplicant` starting
+at 14.06 s.

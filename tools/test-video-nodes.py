@@ -13,10 +13,15 @@ def installed(path):
 
 
 # 2026-12-18: video32/video33 must skip v4l_id (its open blocks the udev event on the venus firmware) before
-# the IMPORT{program}="v4l_id $devnode" line, while the rest of the rule file stays.
+# the IMPORT{program}="v4l_id $devnode" line, while the rest of the rule file stays. The camera nodes skip
+# v4l_id too (its QUERYCAP raises a kernel WARNING stack dump on them), but keep path_id and the by-path links.
 v4l = installed("/etc/udev/rules.d/60-persistent-v4l.rules")
 assert 'KERNEL=="video32|video33", GOTO="persistent_v4l_end"' in v4l
 assert v4l.index('KERNEL=="video32|video33"') < v4l.index('IMPORT{program}="v4l_id $devnode"')
+assert 'KERNEL=="video*", GOTO="persistent_v4l_no_id"' in v4l
+assert v4l.index('KERNEL=="video*", GOTO="persistent_v4l_no_id"') < v4l.index('IMPORT{program}="v4l_id $devnode"')
+assert v4l.index('IMPORT{program}="v4l_id $devnode"') < v4l.index('LABEL="persistent_v4l_no_id"')
+assert v4l.index('LABEL="persistent_v4l_no_id"') < v4l.index('IMPORT{builtin}="path_id"')
 assert 'IMPORT{program}="v4l_id $devnode"' in v4l
 assert 'LABEL="persistent_v4l_end"' in v4l
 

@@ -6,6 +6,7 @@ Wi-Fi stage only gates NetworkManager, not audio/tracking. These tests pin those
 the modem script's staged, polled bring-up. What only the headset can confirm is the real timings and that
 the daemons register before their consumers ask (docs/performance.md, 2026-12-18).
 """
+import os
 import re
 import shutil
 import subprocess
@@ -75,8 +76,11 @@ def test_modem_split_in_four_stages():
     sleeps = [float(v) for v in re.findall(r"\bsleep\s+([0-9]+(?:\.[0-9]+)?)", text)]
     assert sleeps and max(sleeps) <= 0.5, sleeps
 
-    # Wait by exact process name only (never -f: it could match the caller's ssh command line).
-    assert "pgrep -x" in text
+    # Wait by exact process comm only (never -f: it could match the caller's ssh command line). The poll reads
+    # /proc/<pid>/comm itself: spawning pgrep per poll cost ~1.5 s of the rpc stage at boot (2026-12-18).
+    wait = shell_func(text, "wait_proc")
+    assert "/proc/[0-9]*/comm" in wait
+    assert "pgrep" not in wait
     assert not re.search(r"pgrep\s+-[a-zA-Z]*f", text)
     assert not re.search(r"pkill\s+-[a-zA-Z]*f", text)
 
@@ -126,36 +130,113 @@ def test_modem_install_writes_four_ordered_units():
 
 def test_wait_proc_polls_by_name_and_is_bounded(tmp_path):
     sh = sh_or_skip()
+    if not Path("/proc").is_dir():
+        pytest.skip("no /proc on this host")
     text = read(MODEM)
     fn = shell_func(text, "wait_proc")
-    sleeps = tmp_path / "sleeps"
-    args = tmp_path / "args"
-    (tmp_path / "sleep").write_text("#!/bin/sh\necho \"$*\" >> %s\n" % sleeps, encoding="utf-8")
-    (tmp_path / "sleep").chmod(0o755)
+    # A real process whose comm is a unique name: wait_proc must find it through /proc/<pid>/comm.
+    name = "q1wait%d" % (os.getpid() % 100000)
+    exe = tmp_path / name
+    shutil.copy("/bin/sleep", exe)
+    exe.chmod(0o755)
+    proc = subprocess.Popen([str(exe), "30"])
+    try:
+        script = f"PATH=/usr/bin:/bin\n{fn}\nwait_proc {name}\n"
+        r = subprocess.run([sh, "-c", script], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stdout + r.stderr
 
-    # pgrep fails twice, then succeeds: 2 sleeps, every call `-x <name>`.
-    (tmp_path / "pgrep").write_text(
-        "#!/bin/sh\n"
-        "n=$(cat %s/count 2>/dev/null || echo 0)\n"
-        "n=$((n + 1)); echo $n > %s/count\n"
-        "echo \"$*\" >> %s\n"
-        "[ $n -ge 3 ]\n" % (tmp_path, tmp_path, args), encoding="utf-8")
-    (tmp_path / "pgrep").chmod(0o755)
-    script = f"PATH={tmp_path}:$PATH\n{fn}\nwait_proc qrtr-ns\n"
-    r = subprocess.run([sh, "-c", script], capture_output=True, text=True, timeout=30)
+        # An unknown name -> 60 poll steps (59 sleeps) and failure; sleep is stubbed so this takes no time.
+        sleeps = tmp_path / "sleeps"
+        (tmp_path / "sleep").write_text("#!/bin/sh\necho \"$*\" >> %s\n" % sleeps, encoding="utf-8")
+        (tmp_path / "sleep").chmod(0o755)
+        script2 = f"PATH={tmp_path}:/usr/bin:/bin\n{fn}\nwait_proc no-such-process-q1\n"
+        r = subprocess.run([sh, "-c", script2], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert sleeps.read_text().splitlines() == ["0.05"] * 59
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_tracking_v72_dropin_reloads_only_when_changed(tmp_path):
+    text = read(TRACKING)
+    # The drop-in is decided at every boot from v72_on(), before trackingservice; the install only removes an
+    # old /etc copy. A reload happens only when the file changed: unconditional daemon-reload blocked PID 1 for
+    # ~1.3 s at boot (2026-12-18) and stalled every unit that completed meanwhile.
+    assert "v72_dropin   # the binds that go with the property just written" in text
+    assert text.index("mv -f $R/__properties__.new $R/__properties__") < text.index("v72_dropin   #")
+    fn = shell_func(text, "v72_dropin")
+    assert 'cmp -s $D.new $D' in fn.split('systemctl daemon-reload', 1)[0]
+    assert '[ "$changed" = 1 ] && systemctl daemon-reload' in fn
+    assert fn.count("systemctl daemon-reload") == 1
+    install = shell_func(text, "install_units")
+    assert "hands-v72.conf" in install
+    assert "> $D" not in install and "if v72_on" not in install
+
+    sh = sh_or_skip()
+    # Run the real function with its absolute paths redirected; v72_on and systemctl are stubbed.
+    body = (fn.replace("/run/systemd/system", str(tmp_path / "run-sd"))
+              .replace("/etc/systemd/system", str(tmp_path / "etc-sd"))
+              .replace("/data/quest1", str(tmp_path / "data-quest1"))
+              .replace("/android/system/etc/handtracking/runtime/quest", str(tmp_path / "q"))
+              .replace("/system/etc/handtracking/runtime/hollywood", str(tmp_path / "h")))
+    reloads = tmp_path / "reloads"
+    prelude = f"""PATH=/usr/bin:/bin
+V72={tmp_path}/v72
+v72_on() {{ [ -e {tmp_path}/on ]; }}
+systemctl() {{ echo "$*" >> {reloads}; }}
+"""
+    run = lambda: subprocess.run([sh, "-c", prelude + body + "\nv72_dropin\n"], capture_output=True,
+                                 text=True, timeout=30)
+
+    r = run()
     assert r.returncode == 0, r.stdout + r.stderr
-    got = args.read_text().splitlines()
-    assert got == ["-x qrtr-ns"] * 3, got
-    assert sleeps.read_text().splitlines() == ["0.05", "0.05"]
+    assert not reloads.exists()  # no v72 engine, no old copy: nothing changed
 
-    # pgrep never succeeds -> returns 1 after 60 poll steps (no real waiting: sleep is stubbed).
-    (tmp_path / "pgrep").write_text("#!/bin/sh\necho \"$*\" >> %s\nexit 1\n" % args, encoding="utf-8")
-    (tmp_path / "pgrep").chmod(0o755)
-    sleeps.unlink()
-    script2 = f"PATH={tmp_path}:$PATH\n{fn}\nwait_proc nothing\n"
-    r = subprocess.run([sh, "-c", script2], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert len(sleeps.read_text().splitlines()) == 59
+    old = tmp_path / "etc-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
+    old.parent.mkdir(parents=True)
+    old.write_text("[Service]\n")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not old.exists()
+    assert reloads.read_text().splitlines() == ["daemon-reload"]
+
+    (tmp_path / "on").write_text("")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    new = tmp_path / "run-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
+    assert "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so" in new.read_text()
+    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
+
+    r = run()  # same content: no reload
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
+    assert not (new.parent / "hands-v72.conf.new").exists()
+
+
+def test_audio_static_mixer_batched_into_one_amixer():
+    start = shell_func(read(AUDIO), "start")
+    # One amixer process for all static controls (25 separate forks took ~1 s at boot, 2026-12-18).
+    assert start.count("| amixer -q -c \"$c\" -s") == 1
+    assert "amixer -q -c \"$c\" cset" not in start
+    assert "a() {" not in start
+    for cset in ("PRIM_MI2S_RX Format' S24_3LE", "PRIM_MI2S_TX Channels' Two", "EQ Pre Gain' 10",
+                 "MIC Volume' 11,11", "EQ Band $b' $g"):
+        assert cset in start
+
+
+def test_udev_v4l_rule_skips_v4l_id_but_keeps_by_path():
+    text = read(STEAM)
+    m = re.search(r"cat > /etc/udev/rules\.d/60-persistent-v4l\.rules <<'EOF'\n(.*?)\nEOF\n", text, re.S)
+    assert m, "no 60-persistent-v4l.rules heredoc"
+    rule = m.group(1)
+    assert 'KERNEL=="video32|video33", GOTO="persistent_v4l_end"' in rule
+    assert 'KERNEL=="video*", GOTO="persistent_v4l_no_id"' in rule
+    assert rule.index('KERNEL=="video*", GOTO="persistent_v4l_no_id"') < rule.index('IMPORT{program}="v4l_id $devnode"')
+    assert rule.index('IMPORT{program}="v4l_id $devnode"') < rule.index('LABEL="persistent_v4l_no_id"')
+    assert rule.index('LABEL="persistent_v4l_no_id"') < rule.index('IMPORT{builtin}="path_id"')
+    assert 'SYMLINK+="v4l/by-path/$env{ID_PATH}-video-index$attr{index}"' in rule
+    assert 'LABEL="persistent_v4l_end"' in rule
 
 
 def test_network_manager_waits_for_wifi_stage_not_core():

@@ -46,9 +46,49 @@ E="ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.androi
 # rest, the v72 one for the hands). /etc/quest1-hands-engine "meta" keeps Meta's Quest 1 hands (install again after a
 # change).
 V72=/usr/lib/quest1/hands-v72
+# The v72 hands need FIVE things together: our engine library bound over libtrackingengines.so, the v72 engine and its
+# models bound in, our libhexagon, and persist.oculus.nrcversion=INPUT in the property area (the engine then reads
+# nimble_release_config_input.json; without it the v72 engine stops with "Failed to open NimbleReleaseConfig", and
+# Meta's own Quest 1 engine, given INPUT, stops the same way: no hand and no head poses either, "0/500 head samples
+# valid", 2026-12-09, after q1-update brought q1engines.so to a headset installed without it). The binds were written
+# at install time and the property at every boot, from the same test, so the two parted whenever the files or
+# /etc/quest1-hands-engine changed in between. Both come from setup() now, at every boot and before trackingservice.
 v72_on() {
 	[ -e $V72/lib64/libtrackingengines.so ] && [ -e /usr/local/lib/q1track/q1engines.so ] &&
+		[ -e /usr/local/lib/q1track/q1hexagon.so ] && [ -e $V72/etc/handtracking/runtime/nimble_release_config_input.json ] &&
 		[ "$(cat /etc/quest1-hands-engine 2>/dev/null)" != meta ]
+}
+
+# trackingservice's drop-in for the v72 hands, volatile (/run): written (or removed) by setup() from v72_on, never
+# left over from an earlier install
+v72_dropin() {
+	local D=/run/systemd/system/android-trackingservice.service.d/hands-v72.conf
+	local E=/etc/systemd/system/android-trackingservice.service.d/hands-v72.conf
+	local Q=/android/system/etc/handtracking/runtime/quest H=/system/etc/handtracking/runtime/hollywood n x changed=0
+	[ -e "$E" ] && { rm -f "$E"; changed=1; } # the install-time copy of older versions
+	if v72_on; then
+		mkdir -p /run/systemd/system/android-trackingservice.service.d /data/quest1/engines /data/quest1/hexagon72
+		{
+			echo "[Service]"
+			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so"
+			echo "BindReadOnlyPaths=/android/system/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_q1.so"
+			echo "BindReadOnlyPaths=$V72/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_v72.so"
+			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1hexagon.so:/data/quest1/hexagon72/libhexagon.so"
+			echo "BindReadOnlyPaths=$V72/etc/handtracking:/system/etc/handtracking"
+			for n in release/release_jlp/release_jlp release_candidate/release_candidate_jlp/release_candidate_jlp \
+				stable/fallback_jlp/fallback_jlp; do
+				for x in bin json; do echo "BindReadOnlyPaths=$Q/$n.$x:$H/$n.$x"; done
+			done
+		} > $D.new
+		if ! cmp -s $D.new $D; then mv $D.new $D; changed=1; else rm -f $D.new; fi
+	elif [ -e "$D" ]; then
+		rm -f "$D"; changed=1
+	fi
+	# 2026-12-18: daemon-reload takes 1.3 s on the headset and blocks PID 1; at boot it stalled every
+	# unit that finished meanwhile (modem-rpc, upower, tracking setup itself). Only reload when the
+	# drop-in actually changed; with no v72 engine and no old file, nothing did.
+	[ "$changed" = 1 ] && systemctl daemon-reload
+	return 0
 }
 
 setup() {
@@ -96,6 +136,7 @@ setup() {
 		/android/system/etc/prop.default /android/default.prop
 	chmod 0644 $R/__properties__.new
 	mv -f $R/__properties__.new $R/__properties__
+	v72_dropin   # the binds that go with the property just written
 
 	# powerhint.json for the power HAL: the same hint names, all mapped to one dummy file node,
 	# so libperfmgr never writes (nor retries writing) a real CPU/GPU/bus frequency node
@@ -334,29 +375,9 @@ Type=oneshot
 TimeoutStartSec=90
 ExecStart=/usr/local/sbin/q1-mains apply
 EOF
-	# the v72 hands: trackingservice's engine library is ours (Meta's Quest 1 engine and the v72 one under /data, a path
-	# trackingservice's linker namespace permits), the v72 engine's own libhexagon.so (src/q1track/q1hexagon.c), the
-	# v72 models over /system/etc/handtracking with the Quest 1's own JLP networks in runtime/hollywood (as the
-	# community port places them), persist.oculus.nrcversion=INPUT in the property area (setup)
-	D=$U/android-trackingservice.service.d/hands-v72.conf
-	if v72_on; then
-		Q=/android/system/etc/handtracking/runtime/quest H=/system/etc/handtracking/runtime/hollywood
-		mkdir -p $U/android-trackingservice.service.d /data/quest1/engines /data/quest1/hexagon72
-		{
-			echo "[Service]"
-			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so"
-			echo "BindReadOnlyPaths=/android/system/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_q1.so"
-			echo "BindReadOnlyPaths=$V72/lib64/libtrackingengines.so:/data/quest1/engines/libtrackingengines_v72.so"
-			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1hexagon.so:/data/quest1/hexagon72/libhexagon.so"
-			echo "BindReadOnlyPaths=$V72/etc/handtracking:/system/etc/handtracking"
-			for n in release/release_jlp/release_jlp release_candidate/release_candidate_jlp/release_candidate_jlp \
-				stable/fallback_jlp/fallback_jlp; do
-				for x in bin json; do echo "BindReadOnlyPaths=$Q/$n.$x:$H/$n.$x"; done
-			done
-		} > $D
-	else
-		rm -f $D
-	fi
+	# the v72 hands' binds and property are decided at every boot by setup() (v72_dropin); the install only drops the
+	# copy older versions wrote here
+	rm -f $U/android-trackingservice.service.d/hands-v72.conf
 	systemctl daemon-reload
 	systemctl enable android-tracking-boot.service
 	[ -x /usr/local/sbin/q1-mains ] && systemctl enable q1-mains.path

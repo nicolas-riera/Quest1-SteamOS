@@ -277,16 +277,22 @@ EOF
 # worker after 3 min, and the rest of that file - and our 70 rule after it - never ran: no /dev/video-dec0 or
 # video-enc0 and the nodes stayed root-only. quest1-video-nodes then sat out its full 60 s ceiling and SteamVR
 # and Steam started at 65.5 s and 85.4 s (boot trace 2026-12-18). A rule file of the same name in /etc wins
-# over /usr/lib: copy the system rule and skip the two venus nodes (they use none of v4l_id's variables or links).
+# over /usr/lib: copy the system rule, skip the two venus nodes (they use none of v4l_id's variables or links),
+# and skip v4l_id on the camera nodes too: it raises a kernel WARNING stack dump per node (2026-12-18).
 cat > /etc/udev/rules.d/60-persistent-v4l.rules <<'EOF'
 # Override of /usr/lib/udev/rules.d/60-persistent-v4l.rules by device/holo-steam-session.sh: video32/video33 skip
-# v4l_id, whose open blocks the whole udev event on the venus firmware.
+# the whole file (v4l_id's open blocks the udev event on the venus firmware), and the camera/JPEG/video nodes
+# skip v4l_id too: its QUERYCAP on them raises a kernel WARNING with a full stack dump each (msm_jpegdma and
+# the empty-caps camera drivers; 2026-12-18: 5 nodes dumped stacks around 5.9 s while units were starting).
+# Nothing here uses v4l_id's ID_V4L_* vars; path_id and /dev/v4l/by-path still run below.
 ACTION=="remove", GOTO="persistent_v4l_end"
 SUBSYSTEM!="video4linux", GOTO="persistent_v4l_end"
 ENV{MAJOR}=="", GOTO="persistent_v4l_end"
 KERNEL=="video32|video33", GOTO="persistent_v4l_end"
+KERNEL=="video*", GOTO="persistent_v4l_no_id"
 
 IMPORT{program}="v4l_id $devnode"
+LABEL="persistent_v4l_no_id"
 
 SUBSYSTEMS=="usb", IMPORT{builtin}="usb_id"
 KERNEL=="video*", ENV{ID_SERIAL}=="?*", SYMLINK+="v4l/by-id/$env{ID_BUS}-$env{ID_SERIAL}-video-index$attr{index}"

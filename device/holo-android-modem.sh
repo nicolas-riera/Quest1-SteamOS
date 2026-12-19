@@ -49,16 +49,22 @@ prep() {
 	touch $L/prep
 }
 
-# Polls until the process $1 exists (up to 3 s, 50 ms steps). Only -x (exact comm name): a -f pattern can match
-# the caller's own command line (AGENTS.md, section 2).
+# Polls until the exact process comm name $1 exists (up to 3 s, 50 ms steps). Reads /proc/<pid>/comm with the
+# shell's builtin read instead of spawning pgrep: at boot on 2026-12-18 the four daemons were running by 5.53 s
+# but the five cold pgrep spawns (each reloading procps through the I/O-saturated disk) kept the rpc unit from
+# completing until 7.05 s. Never matches a command line, so it cannot match the caller itself (AGENTS.md, 2).
 wait_proc() {
 	n=0
-	while ! pgrep -x "$1" >/dev/null 2>&1; do
+	while :; do
+		for c in /proc/[0-9]*/comm; do
+			[ -r "$c" ] || continue
+			IFS= read -r comm < "$c" || continue
+			[ "$comm" = "$1" ] && return 0
+		done
 		n=$((n + 1))
 		[ "$n" -ge 60 ] && return 1
 		sleep 0.05
 	done
-	return 0
 }
 
 rpc() {
