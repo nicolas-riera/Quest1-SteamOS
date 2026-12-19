@@ -19,7 +19,8 @@
 #             all of it (steamvr.vrsettings keeps the dashboard keys, its pre-frame backup is in
 #             ~steamos/.local/share/Steam/config/steamvr.vrsettings.pre-frame)
 set -e
-UNITS="quest1-steamvr.service quest1-vrsession.service quest1-frame-dashboard.service quest1-powerbutton.service"
+UNITS="quest1-steamvr.service quest1-vrsession.service quest1-frame-dashboard.service quest1-powerbutton.service
+	quest1-radios.service"
 # The pre-Frame way of showing Steam (device/holo-steam-session.sh): xscreen's flat quad on Monado and its virtual
 # Xbox 360 pad from the Touch controllers. In Frame mode Steam's UI is SteamVR overlays and the controllers are
 # SteamVR's, so it only left a ghost "controller" in Steam's settings (user, 2026-11-10): off while Frame mode is on.
@@ -33,6 +34,7 @@ uninstall)
 	systemctl enable $OLD 2>/dev/null || true
 	rm -f /etc/systemd/system/quest1-steamvr.service /etc/systemd/system/quest1-vrsession.service \
 		/etc/systemd/system/quest1-frame-dashboard.service /etc/systemd/system/quest1-powerbutton.service \
+		/etc/systemd/system/quest1-radios.service \
 		/etc/systemd/system/systemd-suspend.service.d/quest1-standby.conf \
 		/etc/systemd/system/reboot.target.d/quest1-timeout.conf \
 		/etc/systemd/system/poweroff.target.d/quest1-timeout.conf \
@@ -375,6 +377,7 @@ CHARGING_CHECK = 300.0 # while charging: a battery check (and the LED's colour, 
 CHARGING_SHOW = 1.0 # ... awake this long for q1-led to paint it
 LOW_CHECK = 120.0 # near the power-off level
 LOW_START_FLOOR, LOW_START_GRACE = 2, 600.0 # put to sleep at the power-off level: off at 2 %, or after 10 min
+RADIOS = "/var/lib/quest1-sleep-radios" # the radios a sleep turned off (radios_note)
 FREEZER = "/run/q1freeze" # a cgroup v1 freezer hierarchy (freeze_apps)
 FREEZE_UNITS = ("steam.service", "quest1-steamvr.service", "quest1-vrsession.service", "quest1-frame-dashboard.service",
                 "quest1-apps.service") # with the user's session: the apps frozen while asleep
@@ -388,6 +391,7 @@ VRSETTINGS = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
 POWERSTATE = "/dev/syncboss_powerstate0"
 BT_UART = "/sys/class/tty/ttyHS0/device" # the Bluetooth chip's UART (msm_serial_hs), held by btattach
 BT_UART_AUTO = "uart" # in bt_block()'s list: its runtime PM was put back to auto
+BT_POWERED = "powered" # in bt_block()'s list: the adapter was on in BlueZ (Steam's Bluetooth switch)
 SB_STREAM = "/dev/syncboss0" # an open handle makes the MCU stream, and tell the proximity state
 SB_MSG = struct.Struct("<BBBII") # syncboss_driver_message: header version, length, from driver, type, data
 SB_POWERSTATE, SB_SYSTEM_UP, SB_PROX_ON, SB_PROX_OFF = 2, 0, 2, 3
@@ -497,9 +501,11 @@ def irq_name(irq):
     return "?"
 
 def suspend_stats():
+    # one debugfs file, "name: value" lines; the last failures are listed two by two, the first line not always the newest
     out = {}
     for name in ("success", "fail", "last_failed_dev", "last_failed_errno"):
-        out[name] = read(f"{SUSPEND_STATS}/{name}", "?")
+        m = re.search(rf"^\s*{name}:[ \t]*(\S+)", read(SUSPEND_STATS), re.M)
+        out[name] = m.group(1) if m else "?"
     return out
 
 def suspend():
@@ -591,7 +597,27 @@ def write(path, value):
     except OSError:
         return False
 
+def bt_powered():
+    r = subprocess.run(["busctl", "get-property", "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", "Powered"],
+                       capture_output=True, text=True, timeout=5)
+    return r.stdout.strip() == "b true"
+
+def bt_power(on):
+    # the adapter on or off through BlueZ; off, the kernel first disconnects every device
+    subprocess.run(["busctl", "set-property", "org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", "Powered", "b",
+                    "true" if on else "false"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
 def bt_block():
+    # The devices are disconnected first, by turning the adapter off: the rfkill alone closes it under its links, the
+    # chip goes on receiving from them and sending over its UART, and the UART refuses every suspend (noirq, -EBUSY). With
+    # two WMR controllers on, none of 21 attempts went through (2026-12-19).
+    on = False
+    try:
+        on = bt_powered()
+        if on:
+            bt_power(False)
+    except (OSError, subprocess.SubprocessError) as e:
+        say(f"bluetooth: {e}")
     # Bluetooth off while asleep (user, 2026-12-16): the adapter's rfkill (hci0), not bt_power's, which cuts the
     # supplies it shares with the Wi-Fi under the attached UART (docs/bluetooth.md). Returns what it turned off.
     off = []
@@ -606,6 +632,8 @@ def bt_block():
     # (2026-12-16: 17 failed for 22 suspends). Suspended 100 ms after its last transfer, the port lets the first through.
     if off and read(f"{BT_UART}/power/control") == "on" and write(f"{BT_UART}/power/control", "auto"):
         off.append(BT_UART_AUTO)
+    if on:
+        off.append(BT_POWERED)
     return off
 
 def bt_restore(names):
@@ -616,6 +644,15 @@ def bt_restore(names):
     for d in sorted(glob.glob("/sys/class/rfkill/rfkill*")):
         if read(f"{d}/name") in names:
             write(f"{d}/soft", "0")
+    if BT_POWERED in names:
+        try:
+            for _ in range(10): # bluetoothd refuses until it has seen the rfkill go
+                bt_power(True)
+                if bt_powered():
+                    break
+                time.sleep(0.5)
+        except (OSError, subprocess.SubprocessError) as e:
+            say(f"bluetooth: {e}")
 
 def wifi_phy():
     phys = sorted(os.listdir("/sys/class/ieee80211")) if os.path.isdir("/sys/class/ieee80211") else []
@@ -647,6 +684,43 @@ def wifi_connected_standby():
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
     wowlan(True)
     return True
+
+def radios_note(names):
+    # The radios this sleep turned off, on disk: NetworkManager and systemd-rfkill both keep "off" over a reboot, and a
+    # sleep can end without a wake (the power-off on a low battery, a forced one, a crash). The next boot then came up
+    # without Wi-Fi nor Bluetooth (user, 2026-12-19); quest1-radios.service turns these back on. Empty: all are back.
+    try:
+        if not names:
+            os.unlink(RADIOS)
+            return
+        with open(RADIOS, "w") as f:
+            f.write(" ".join(names) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+def radios_back(limit=90.0):
+    # at boot (quest1-radios.service): the radios a sleep turned off and never gave back
+    names = read(RADIOS).split()
+    if "wifi" in names:
+        wifi_on()
+    bt = [n for n in names if n != "wifi"]
+    # The adapter comes late (quest1-bt), and systemd-rfkill then puts its saved state on it: done once it stayed on 3 s
+    end, good = boottime() + limit, 0
+    while bt and good < 3 and boottime() < end:
+        if os.path.exists(FLAG):
+            return 0 # asleep again already: the note is that sleep's now
+        soft = [read(f"{d}/soft") for d in glob.glob("/sys/class/rfkill/rfkill*") if read(f"{d}/name") in bt]
+        good = good + 1 if soft and all(v == "0" for v in soft) else 0
+        if not good:
+            bt_restore(bt)
+        time.sleep(1.0)
+    late = bool(bt) and good < 3
+    say(f"radios back on after a sleep that ended without a wake: {' '.join(names)}"
+        + (" (no Bluetooth yet: tried again at the next boot)" if late else ""))
+    radios_note(bt if late else [])
+    return 0
 
 def wifi_off():
     wowlan(False)
@@ -998,6 +1072,10 @@ def main():
     alarm = None
     lock = None
     bt_was = []
+    bt_names = []
+    # What kept it awake, for the sleep log: the journal is in RAM, and 11 h at 100 % awake left no trace of their cause
+    # once the battery was empty (2026-12-19).
+    blockers = {}
     wifi = None # None: untouched, "connected": associated in power save, "off": radio off
     wifi_was_on = False
     prox = None
@@ -1029,13 +1107,16 @@ def main():
                 # it (the head spinning of 2026-11-03). Stay in the awake standby.
                 say("not suspending: a SyncBoss client is still open (stack=keep overrides)")
             bt_was = bt_block()
+            bt_names = [n for n in bt_was if n not in (BT_UART_AUTO, BT_POWERED)]
+            if bt_names:
+                radios_note(bt_names)
             wifi_was_on = wifi_connected_standby()
             wifi = "connected" if wifi_was_on else None
             if wake_on_put_on():
                 prox = prox_open()
             frozen = freeze_apps()
             leds = {c: read_int(f"/sys/class/leds/{c}/brightness", -1) for c in ("red", "green", "blue")}
-            say(f"bluetooth off {len([n for n in bt_was if n != BT_UART_AUTO])}, wifi {wifi or 'off before'}, proximity wake "
+            say(f"bluetooth off {len(bt_names)}, wifi {wifi or 'off before'}, proximity wake "
                 f"{'on' if prox else 'off'}, {frozen} processes frozen, LED {leds}, battery {b0['cap']} %"
                 + (" charging" if b0["charging"] else "") + (" (put to sleep at the power-off level)" if low_start else ""))
             iv = check_interval(cfg, b0, low_start)
@@ -1048,6 +1129,7 @@ def main():
                 break
             # the timers, on the sleep's whole length: the Wi-Fi's connected stage, the battery check
             if wifi == "connected" and cfg["wifi"] > 0 and now >= cfg["wifi"]:
+                radios_note(bt_names + ["wifi"])
                 wifi_off()
                 wifi = "off"
                 say(f"wifi off after {int(now)} s asleep")
@@ -1068,6 +1150,8 @@ def main():
                 held = held_wakeup_sources()
                 # recent storm of wakeups that were not the button: stay out of the suspend loop for a while
                 recent = [t for t in recent if boottime() - t < STORM[1]]
+                for name in held:
+                    blockers[name] = blockers.get(name, 0) + 1
                 if held:
                     # a PC on the USB port: the awake standby, until it is unplugged (tried again every RETRY s)
                     if held != held_logged:
@@ -1091,6 +1175,9 @@ def main():
                         clear_alarm()
                     ok, irq = suspend()
                     if not ok:
+                        s = suspend_stats()
+                        name = f"refused {s['last_failed_dev']} {s['last_failed_errno']}"
+                        blockers[name] = blockers.get(name, 0) + 1
                         recent.append(boottime())
                         next_try = elapsed() + (SOON if len(recent) < 3 else RETRY)
                         continue
@@ -1146,6 +1233,8 @@ def main():
             bt_restore(bt_was)
             if wifi == "off" and wifi_was_on:
                 wifi_on()
+            if bt_names or wifi:
+                radios_note([])
             if wifi:
                 wowlan(False)
         if lock:
@@ -1153,7 +1242,10 @@ def main():
         d = b1["uah"] - b0["uah"] if b0["uah"] >= 0 and b1["uah"] >= 0 else None
         record(f"slept {int(wall)} s, CPUs awake {int(awake)} s ({awake * 100 / max(wall, 0.001):.1f} %), "
                f"resumes button {resumes['button']} prox {resumes['prox']} rtc {resumes['rtc']} other "
-               f"{resumes['other']} {other_irqs or ''}, battery {b0['cap']} -> {b1['cap']} %"
+               f"{resumes['other']} {other_irqs or ''}, "
+               + (f"kept awake by {dict(sorted(blockers.items(), key=lambda kv: -kv[1])[:6])}, " if blockers else "")
+               + ("no suspend possible, " if not can_suspend and wall > 60 else "")
+               + f"battery {b0['cap']} -> {b1['cap']} %"
                + (f", charge {d / 1000:+.1f} mAh = {d / 1000 / (wall / 3600):+.1f} mA mean" if d is not None and wall > 60
                   else "")
                + (", charging" if b1["charging"] else "") + (", stack stopped" if stack_stopped else "")
@@ -1171,9 +1263,24 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] == "--wake":
         sys.exit(wake_worker(sys.argv[2] == "audio", sys.argv[3] == "stack"))
+    if len(sys.argv) > 1 and sys.argv[1] == "--radios-back":
+        sys.exit(radios_back())
     sys.exit(main())
 EOF
 chmod 755 /usr/local/sbin/quest1-standby
+
+cat > /etc/systemd/system/quest1-radios.service <<'EOF'
+[Unit]
+Description=Wi-Fi and Bluetooth back on after a sleep that ended without a wake
+ConditionPathExists=/var/lib/quest1-sleep-radios
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/quest1-standby --radios-back
+
+[Install]
+WantedBy=multi-user.target
+EOF
 
 mkdir -p /etc/systemd/system/systemd-suspend.service.d
 cat > /etc/systemd/system/systemd-suspend.service.d/quest1-standby.conf <<'EOF'
