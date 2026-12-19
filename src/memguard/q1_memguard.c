@@ -140,15 +140,23 @@ static int is_app(int pid)
 	return !strncmp(exe, "/app/", 5) || strstr(exe, "/steamapps/") != NULL;
 }
 
-//! The app process with the most resident memory (MB in *mb), -1 if none has VICTIM_MIN_MB. With children, an
-//! app's child processes (a Chromium tab, its GPU process) go before the app itself (the whole browser).
-static int biggest_app(int children, long *mb, char *comm, size_t comm_size)
+static int oom_adj(int pid)
 {
+	char path[64], buf[32];
+	snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
+	return read_into(path, buf, sizeof(buf)) > 0 ? atoi(buf) : 0;
+}
+
+//! Scan /proc once: under pressure this runs at real-time priority. A smaller app child still wins
+//! over its browser, and any eligible app wins over Steam's UI renderer.
+static int pick_victim(long *mb, char *comm, size_t comm_size)
+{
+	enum priority { NONE, RENDERER, APP, CHILD } best_priority = NONE;
 	static char status[4096];
 	DIR *d = opendir("/proc");
 	struct dirent *e;
 	int best = -1;
-	long best_kb = (long)VICTIM_MIN_MB << 10;
+	long best_kb = 0;
 	while (d && (e = readdir(d))) {
 		if (!isdigit((unsigned char)e->d_name[0]))
 			continue;
@@ -158,8 +166,20 @@ static int biggest_app(int children, long *mb, char *comm, size_t comm_size)
 		if (read_into(path, status, sizeof(status)) <= 0)
 			continue;
 		long kb = field(status, "VmRSS:");
-		if (kb <= best_kb || !is_app(pid) || (children && !is_app((int)field(status, "PPid:"))))
+		if (kb <= ((long)VICTIM_MIN_MB << 10) || (best_priority == CHILD && kb <= best_kb))
 			continue;
+
+		enum priority priority;
+		if (is_app(pid))
+			priority = is_app((int)field(status, "PPid:")) ? CHILD : APP;
+		else if (best_priority <= RENDERER && !strncmp(status, "Name:\tsteamwebhelper\n", 21) &&
+		         oom_adj(pid) >= RENDERER_MIN_ADJ)
+			priority = RENDERER;
+		else
+			continue;
+		if (priority < best_priority || (priority == best_priority && kb <= best_kb))
+			continue;
+		best_priority = priority;
 		best = pid;
 		best_kb = kb;
 		const char *name = strstr(status, "Name:");
@@ -177,42 +197,8 @@ static int biggest_app(int children, long *mb, char *comm, size_t comm_size)
 	}
 	if (d)
 		closedir(d);
-	*mb = best_kb >> 10;
-	return best;
-}
-
-static int oom_adj(int pid)
-{
-	char path[64], buf[32];
-	snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
-	return read_into(path, buf, sizeof(buf)) > 0 ? atoi(buf) : 0;
-}
-
-//! The last resort: the biggest of Steam's UI renderers (Chromium's oom_score_adj RENDERER_MIN_ADJ and up), -1 if none.
-static int biggest_renderer(long *mb, char *comm, size_t comm_size)
-{
-	static char status[4096];
-	DIR *d = opendir("/proc");
-	struct dirent *e;
-	int best = -1;
-	long best_kb = (long)VICTIM_MIN_MB << 10;
-	while (d && (e = readdir(d))) {
-		if (!isdigit((unsigned char)e->d_name[0]))
-			continue;
-		int pid = atoi(e->d_name);
-		char path[64];
-		snprintf(path, sizeof(path), "/proc/%d/status", pid);
-		if (read_into(path, status, sizeof(status)) <= 0 || strncmp(status, "Name:\tsteamwebhelper\n", 21))
-			continue;
-		long kb = field(status, "VmRSS:");
-		if (kb <= best_kb || oom_adj(pid) < RENDERER_MIN_ADJ)
-			continue;
-		best = pid;
-		best_kb = kb;
-	}
-	if (d)
-		closedir(d);
-	snprintf(comm, comm_size, "steamwebhelper (Steam's UI renderer)");
+	if (best_priority == RENDERER)
+		snprintf(comm, comm_size, "steamwebhelper (Steam's UI renderer)");
 	*mb = best_kb >> 10;
 	return best;
 }
@@ -270,11 +256,7 @@ int main(void)
 
 		char comm[64] = "?";
 		long mb = 0;
-		int pid = biggest_app(1, &mb, comm, sizeof(comm));
-		if (pid < 0)
-			pid = biggest_app(0, &mb, comm, sizeof(comm));
-		if (pid < 0)
-			pid = biggest_renderer(&mb, comm, sizeof(comm));
+		int pid = pick_victim(&mb, comm, sizeof(comm));
 		if (pid < 0) {
 			if (!nothing_logged++)
 				say("%ld MB available, %.0f storage faults/s: nothing of %d MB or more to end\n", avail_mb, rate,
