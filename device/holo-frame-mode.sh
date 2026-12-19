@@ -239,34 +239,36 @@ MARK='STARTUP gamepad main window painted'
 MIN_MS=8000
 MARGIN_S=2
 MAX_MS=20000
-now_ms() { date +%s%3N; }
+# Steam can correct the wall clock during boot. Only log timestamps use it.
+now_ms() {
+	read -r up rest < /proc/uptime
+	# /proc/uptime has two fractional digits. Strip the leading zero
+	# so the shell never interprets 08 or 09 as octal.
+	cs=${up#*.}
+	echo $((${up%.*} * 1000 + ${cs#0} * 10))
+}
 t0=$(now_ms)
-marker_at=
 steam_start=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value steam.service 2>/dev/null)
 steam_start=${steam_start#@}
 case "$steam_start" in ''|*[!0-9]*) steam_start= ;; esac
-ready=0
-if [ -n "$steam_start" ] && [ -r "$LOG" ]; then
-	# a painted line from the current run (e.g. vrserver restarted while Steam stayed up)
-	ts=$(grep -a "$MARK" "$LOG" 2>/dev/null | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
-	if [ -n "$ts" ]; then
-		t=$(date -d "$ts" +%s 2>/dev/null) || t=
-		if [ -n "$t" ] && [ "$t" -ge "$steam_start" ]; then ready=1; fi
-	fi
-fi
-if [ "$ready" = 0 ] && [ -n "$steam_start" ] && [ -r "$LOG" ]; then
-	off=$(stat -c %s "$LOG" 2>/dev/null) || off=0
-	deadline=$((t0 + MAX_MS))
-	while [ "$(now_ms)" -lt "$deadline" ]; do
-		if [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt "$off" ] &&
-			tail -c +$((off + 1)) "$LOG" 2>/dev/null | grep -a -q "$MARK"; then
-			marker_at=$(now_ms)
+# Snapshot before reading so a concurrent append is seen on this pass or
+# the next. Steam may create, truncate or rotate the log during startup.
+last=
+deadline=$((t0 + MAX_MS))
+while [ -n "$steam_start" ] && [ "$(now_ms)" -lt "$deadline" ]; do
+	state=$(stat -c '%i:%s:%y' "$LOG" 2>/dev/null) || state=
+	if [ -n "$state" ] && [ "$state" != "$last" ]; then
+		ts=$(grep -a "$MARK" "$LOG" 2>/dev/null | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
+		[ -n "$ts" ] && t=$(date -d "$ts" +%s 2>/dev/null) || t=
+		if [ -n "$t" ] && [ "$t" -ge "$steam_start" ]; then
+			# The minimum already covers the margin for a pre-existing marker.
+			[ -n "$last" ] && sleep "$MARGIN_S"
 			break
 		fi
-		sleep 0.2
-	done
-fi
-if [ -n "$marker_at" ]; then sleep "$MARGIN_S"; fi
+	fi
+	last=${state:-missing}
+	sleep 0.2
+done
 left=$((MIN_MS - ($(now_ms) - t0)))
 if [ "$left" -gt 0 ]; then
 	sleep "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))"

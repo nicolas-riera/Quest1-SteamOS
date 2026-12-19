@@ -1912,3 +1912,28 @@ buffer is NULL!` lines at 4.43-5.07 s from the udev `blkid` probe on the UFS dis
 `android-tracking-boot` (3.82 s blocking transaction), `quest1-bootsplash` (3.888 s), `dev-sda10` /
 `dev-zram0` / `systemd-udev-trigger`, the `user@0` start at 27.16 s, and `wpa_supplicant` starting
 at 14.06 s.
+
+## 2026-12-19 Steam readiness during log rotation
+
+Three host cases reproduced the missing log, rotation and truncation failures in
+`quest1-wait-steam`. All three passed after checking the file before each changed-log scan.
+On the headset as steamos, the revised helper took 8.081 s against an already painted Steam
+session (8 s minimum). This measures the restart path only.
+
+## 2026-12-19 Overlap the splash audio wait with compositor startup
+
+The previous boot reached tracking readiness at 8.832 s and splash readiness at
+8.907 s. With the same tracking dependency, removing the splash wait could have
+advanced Monado by only 75 ms on that trace. This is a bound for that trace,
+not a measured speedup. The cached logo now releases the systemd ordering
+dependency while the decoder waits for audio. Panel takeover still waits for
+the end of playback. See [frame-mode.md](frame-mode.md).
+
+The headset compiled the new player and ran the silent playback and lock
+harnesses in a temporary directory. No installed binary changed. Compare
+tracking, splash, Monado and dashboard times together on a future cold boot.
+
+A follow-up on the running headset decoded all 270 frames in 4.603 s with
+GStreamer audio sent to fakesink and simulated panel commits. The cached
+frame signalled readiness under a verified exclusive lock before the audio
+probe completed. The Steam helper took 8.057 s on the painted session.

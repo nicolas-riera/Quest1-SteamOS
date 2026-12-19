@@ -125,3 +125,27 @@ def test_bounded_when_steam_is_not_active(tmp_path):
     elapsed = time.monotonic() - t0
     assert r.returncode == 0
     assert elapsed < 1.2, elapsed
+
+
+@pytest.mark.parametrize("initial", ["missing", "rotated", "truncated"])
+def test_log_created_or_replaced_during_start(tmp_path, initial):
+    sh_or_skip()
+    log = tmp_path / "console_log.txt"
+    if initial != "missing":
+        log.write_text("old run\n" * 100)
+    bin_dir = fake_systemctl(tmp_path, "@%d" % (time.time() - 5))
+    script = script_for(tmp_path, min_ms=100, margin_s="0.2", max_ms=1800)
+    p = run_script(script, bin_dir)
+    try:
+        time.sleep(0.35)
+        assert p.poll() is None
+        if initial == "rotated":
+            log.rename(tmp_path / "previous")
+        written = time.monotonic()
+        log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), MARK))
+        assert p.wait(timeout=1.2) == 0
+        assert time.monotonic() - written >= 0.18
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait(timeout=2)

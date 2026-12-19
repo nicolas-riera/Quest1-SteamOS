@@ -63,26 +63,31 @@ M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.web
 # The socket may exist before the card is up or during the initial PipeWire
 # restart. Keep the cached logo visible until the real output can take audio.
 P=/run/user/1000/pulse/native
-audio=()
-if timeout -k 1 8 bash -c '
-	while :; do
-		if [[ -e /run/quest1-audio-ready && -S $1 ]]; then
-			sink=$(pactl --server="unix:$1" get-default-sink 2>/dev/null) || sink=
-			[[ -n $sink && $sink != auto_null ]] && exit 0
-		fi
-		sleep 0.1
-	done
-' wait-output "$P"; then
-	# Preroll both branches together. No samples are discarded during startup.
-	audio=(d. ! queue ! opusdec ! audioconvert ! audioresample !
-		pulsesink "server=unix:$P" provide-clock=false)
-	echo "q1splash-play: audio output ready" >&2
-else
-	echo "q1splash-play: no audio output after 8 s, playing silently" >&2
-fi
-# Bound playback even after READY, when TimeoutStartSec no longer applies.
-timeout -k 2 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d \
-	d. ! queue ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 sync=true "${audio[@]}" |
+# Run the audio wait on the producer side. q1splash can commit the cached
+# logo and release Monado to initialize while the real sink comes up.
+play_movie() {
+	audio=()
+	if timeout -k 1 8 bash -c '
+		while :; do
+			if [[ -e /run/quest1-audio-ready && -S $1 ]]; then
+				sink=$(pactl --server="unix:$1" get-default-sink 2>/dev/null) || sink=
+				[[ -n $sink && $sink != auto_null ]] && exit 0
+			fi
+			sleep 0.1
+		done
+	' wait-output "$P"; then
+		# Preroll both branches together. No samples are discarded during startup.
+		audio=(d. ! queue ! opusdec ! audioconvert ! audioresample !
+			pulsesink "server=unix:$P" provide-clock=false)
+		echo "q1splash-play: audio output ready" >&2
+	else
+		echo "q1splash-play: no audio output after 8 s, playing silently" >&2
+	fi
+	# Bound playback even after READY, when TimeoutStartSec no longer applies.
+	timeout -k 2 15 gst-launch-1.0 -q filesrc location="$M" ! matroskademux name=d \
+		d. ! queue ! vp9dec ! videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 sync=true "${audio[@]}"
+}
+play_movie |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready
 EOF
@@ -96,7 +101,7 @@ After=android-gralloc.service
 Wants=android-gralloc.service
 Before=monado.service
 
-# Ready after the first committed movie frame, with the handoff lock held.
+# Ready after the cached logo or first decoded frame, with the handoff lock held.
 [Service]
 Type=notify
 NotifyAccess=all

@@ -6,7 +6,7 @@
 // 180 degrees and its left half is the right eye; each half gets the image rotated, so it stays
 // upright. Two buffers: a buffer is written again only after the next commit,
 // which releases it. At the end of the stream the last frame (the Steam logo) stays on the panels until
-// SteamVR shows something. The first movie frame publishes /run/quest1-splash-hold under an exclusive
+// SteamVR shows something. The cached logo or first movie frame publishes /run/quest1-splash-hold under an exclusive
 // lock and releases Monado to initialize. Only the end of playback releases the lock for takeover at
 // SteamVR's first frame by unlinking that file under its flock. Until then, while the headset is not worn,
 // Monado creates /run/quest1-splash-off and q1splash powers the panels down; when the file goes, it lights them
@@ -185,6 +185,22 @@ static void notify_ready(void)
 	close(s);
 }
 
+// Publish READY only with the hold locked. Monado can start during audio
+// preroll, but its first commit must wait for playback or failure cleanup.
+static int begin_handoff(void)
+{
+	int lock_fd = open(HOLD_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+	if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0) {
+		perror("q1splash: lock " HOLD_FILE);
+		if (lock_fd >= 0)
+			close(lock_fd);
+		return -1;
+	}
+	unlink(OFF_FILE);
+	notify_ready();
+	return lock_fd;
+}
+
 // The last frame (in @p last) stays lit for Monado (HOLD_FILE); the panels are off while OFF_FILE exists (headset
 // not worn). True if Monado took the panels over; false if the hold ended (timeout, SIGTERM) with the panels
 // still ours: the caller blanks them, with the lock held (@p lit: they are still on).
@@ -323,15 +339,15 @@ int main(int argc, char **argv)
 	// While the decoder starts: the movie's first frame kept from the last boot (CACHE_FILE), which q1logo has shown
 	// since early in the boot: logo to logo, no black between (2026-12-05). Black when there is none yet.
 	bool have_cache = cached && read_cache(cached, size);
-	if (have_cache)
-		draw(&bufs[1], cached, w, h);
+	if (have_cache && draw(&bufs[1], cached, w, h) < 0)
+		have_cache = false;
 	if (commit(fb, &bufs[1]) < 0)
 		fails++;
 	else {
 		mark_lit(); // the pipes are ours now: q1logo may go
 		if (have_cache) {
 			printf("q1splash: cached first frame on the panels\n");
-			fflush(stdout);
+			lock_fd = begin_handoff();
 		}
 	}
 	while (frame && !stop && fails < 5 && read_full(0, frame, size) == size) {
@@ -342,17 +358,12 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (frames == 0) {
-			// systemd orders Monado after READY. It must never see an unlocked
-			// hold file before the movie is over, including on a failed decode.
-			lock_fd = open(HOLD_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-			if (lock_fd < 0 || flock(lock_fd, LOCK_EX) < 0) {
-				perror("q1splash: lock " HOLD_FILE);
-				break;
+			if (lock_fd < 0) {
+				mark_lit(); // also recover from a failed initial commit
+				lock_fd = begin_handoff();
+				if (lock_fd < 0)
+					break;
 			}
-			unlink(OFF_FILE);
-			notify_ready();
-		}
-		if (frames == 0) {
 			printf("q1splash: first animated frame on the panels\n");
 			fflush(stdout);
 		}

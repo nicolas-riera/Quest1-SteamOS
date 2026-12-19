@@ -1,6 +1,6 @@
 # Unit tests
 
-`python3 -m pytest` from the repository root (needs `pip install pytest`; a C/C++ compiler for the native tests and
+`make test` or `python3 -m pytest` from the repository root (needs `pip install pytest`; a C/C++ compiler for the native tests and
 compile checks). They run on any PC, Linux, macOS or Windows, and on GitHub Actions (`.github/workflows/pr-checks.yml`),
 never on the headset: they check the logic of a change and that it compiles, not its effect on the device, so they
 come in addition to the measurement on the headset that AGENTS.md section 6 asks for, never instead of it.

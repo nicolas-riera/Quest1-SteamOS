@@ -410,7 +410,7 @@ def test_splash_first_commit_waits_for_movie(tmp_path):
         pytest.skip("Linux flock test needs a host C compiler")
     src = read(Path(ROOT) / "src/q1splash/q1splash.c")
     hold = src[src.index("static bool hold_last_frame"):src.index("static size_t read_full")]
-    begin = src[src.index("lock_fd = open(HOLD_FILE"):src.index("notify_ready();")]
+    begin = src[src.index("static int begin_handoff"):src.index("// The last frame (in")]
     harness = r"""
 #include <assert.h>
 #include <errno.h>
@@ -428,12 +428,14 @@ def test_splash_first_commit_waits_for_movie(tmp_path):
 struct buffer { int unused; };
 static bool stop;
 static int commit(int fd, const struct buffer *b) { abort(); }
-""" + hold + """
+static void notify_ready(void) {
+    int fd = open(HOLD_FILE, O_RDWR);
+    assert(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    close(fd);
+}
+""" + begin + hold + """
 int main(void) {
-    int lock_fd = -1;
-    do {
-""" + begin + """
-    } while (0);
+    int lock_fd = begin_handoff();
     assert(lock_fd >= 0);
     int other = open(HOLD_FILE, O_RDWR);
     assert(other >= 0);
@@ -457,3 +459,72 @@ int main(void) {
     subprocess.run([cc, "-x", "c", "-", "-o", "handoff"], input=harness, text=True,
                    cwd=tmp_path, check=True, timeout=15)
     subprocess.run(["./handoff"], cwd=tmp_path, check=True, timeout=5)
+
+
+def test_splash_can_commit_while_waiting_for_audio(tmp_path):
+    if sys.platform != "linux" or not shutil.which("bash"):
+        pytest.skip("Linux playback wrapper")
+    player = unit_block(read(DEVICE / "holo-bootsplash.sh"), "q1splash-play")
+    player = player[player.index("P=/run/user/"):].split("LD_PRELOAD=", 1)[0]
+    player = player.replace("/run/quest1-audio-ready", "card").replace("-S $1", "-f card")
+    player = player.replace("timeout -k 1 8", "timeout -k 1 1")
+    # Only the consumer can make the fake card ready. A serial audio wait times out.
+    stub = 'pactl() { echo output; }\nexport -f pactl\n'
+    player = player.replace("timeout -k 2 15 gst-launch-1.0", "echo")
+    result = subprocess.run(["bash", "-c", stub + player + "{ touch card; cat; }"],
+                            cwd=tmp_path, timeout=4, capture_output=True, text=True, check=True)
+    assert "pulsesink" in result.stdout
+
+
+def test_splash_ready_on_cached_commit_or_first_movie_frame(tmp_path):
+    """Run the real playback loop with simulated display and decoder, including decode failure."""
+    cc = shutil.which("cc")
+    if sys.platform != "linux" or not cc:
+        pytest.skip("Linux flock test needs a host C compiler")
+    src = read(Path(ROOT) / "src/q1splash/q1splash.c")
+    begin = src[src.index("static int begin_handoff"):src.index("// The last frame (in")]
+    loop = src[src.index("int lock_fd = -1;"):]
+    harness = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#include <linux/fb.h>
+#define HOLD_FILE "hold"
+#define OFF_FILE "off"
+static int mode, reads, ready, commits, stop;
+static void notify_ready(void) {
+    assert(++ready == 1);
+    assert(reads == (mode == 1 || mode == 2));
+}
+static int read_cache(void *p, size_t n) { memset(p, 0, n); return mode != 1; }
+static int read_full(int fd, void *p, size_t n) {
+    memset(p, 0, n);
+    return reads++ || mode == 3 ? 0 : n;
+}
+static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0; }
+#define draw(...) 0
+#define write_cache(...) ((void)0)
+#define mark_lit() ((void)0)
+#define hold_last_frame(...) true
+""" + begin + """
+static int play(void) {
+    int w = 1, h = 1, fb = -1, bufs[2];
+""" + loop + """
+int main(void) {
+    for (mode = 0; mode < 4; mode++) {
+        reads = ready = commits = 0;
+        assert(play() == (mode == 3));
+        assert(ready == 1 && access(HOLD_FILE, F_OK) != 0);
+    }
+}
+"""
+    subprocess.run([cc, "-x", "c", "-", "-o", "player"], input=harness, text=True,
+                   cwd=tmp_path, check=True, timeout=15)
+    subprocess.run(["./player"], cwd=tmp_path, check=True, timeout=5)

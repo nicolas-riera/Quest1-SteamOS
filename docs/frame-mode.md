@@ -283,3 +283,24 @@ diagnostic preload saw no `_exit` from the main `steam` process and the unit rec
 2 s margin, and keeps the old 8 s minimum for vrserver's driver and Monado. Five consecutive
 boots survived with `NRestarts=0` and no Steam exit; `StartVRDashboard` followed the painted line
 by 2.1-2.5 s. Host tests are in `tests/test_vrsession_wait.py`.
+
+## 2026-12-19 Steam log changes during startup
+
+The wait helper now checks the log's inode, size and modification time before reading the
+painted timestamp. A missing log stays eligible for polling. A replacement or truncation can
+supply a current marker even if the file is shorter than the previous run's log. Uptime bounds
+the wait independently of wall clock adjustments. The 20 s polling limit can be followed by
+the 2 s safety margin.
+
+## 2026-12-19 Let Monado initialize while the movie waits for audio
+
+The earlier late-attach audio experiment above was superseded by the synchronized
+player in [audio.md](audio.md). The producer now waits for the real sink while
+q1splash commits the cached logo. A successful cached commit takes the hold lock
+before READY. Without a usable cache or if that commit fails, the first successful
+movie frame does the same. The player keeps the lock through playback, including
+blanking on a decoder failure before frame one. The 8 s audio wait, 15 s playback
+limit and 60 s final-frame hold are unchanged.
+
+Silent host and headset tests used simulated commits and a real competing flock.
+Cold boot, visible continuity and audio timing still need a live test.
