@@ -82,6 +82,8 @@ public:
 	//! (2026-12-19, recordings replayed: 130 fixes of 12622 more than 1 m from the head, each a ring fitted to lamps or
 	//! to a few LEDs from a wrong prediction, and the position filter dragged along)
 	double reachM = 1.1;
+	bool rescueSearch = true; //!< a failed tracked try searched for at once (Step)
+	int rescues = 0;          //!< fixes from it (statistics)
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
 	//! hands found in it.
@@ -125,6 +127,7 @@ public:
 					continue;
 				triedTracking[hand] = tracking;
 				Result r;
+				bool rescued = false;
 				if (tracking) {
 					Pose pred;
 					pred.R = RotY(heading[hand]) * imu[hand];
@@ -139,6 +142,18 @@ public:
 					if (in[hand].havePred && in[hand].predSigma < prm.trackPredictedSigma)
 						p2.trackMinSeenFrac = prm.trackMinSeenFracPredicted;
 					r = Track(pred, pred.R, in[hand].leds, views, p2);
+					// the prediction can be sure of itself and far off: in the tracked frame sets lost of a worn recording
+					// (2026-12-19, swinging), a search from scratch found the controller in 551 of 903, its orientation the
+					// IMU's within 2 degrees but its position 26-34 cm (median) from the prediction, which claimed 2 cm.
+					// While the prediction claimed that, the tracker kept tracking from it and never searched: losses of
+					// 11-30 frame sets and more. So a failed tracked try is searched for at once, with the heading as a
+					// hint, and taken on a search's own strict share (no likely-share pose, no distance to the prediction)
+					if (!r.ok && rescueSearch && !searched && !in[hand].noSearch) {
+						searched = true;
+						Result sr = Acquire(imu[hand], in[hand].leds, views, prm, &heading[hand], hintTol);
+						if (sr.ok)
+							r = sr, rescued = true;
+					}
 				} else if (pendingNs[hand] && captureNs - pendingNs[hand] < confirmNs) {
 					// a search's pose a frame set ago that only explained the LEDs likely to show: tracked from it now,
 					// it is taken (another light, or a ring turned, does not follow the IMU's turn and stay put)
@@ -173,7 +188,7 @@ public:
 				// nor where the other controller is: the two rings are mirror images, and a search fitted one's LEDs to the
 				// other (2026-12-19, recordings replayed: a search for the LEDs likely to show put a controller on the
 				// other 149 times, 3 without)
-				if (!tracking && (r.ok || r.maybe) && NearOther(hand, in, r.pose.p, captureNs))
+				if ((!tracking || rescued) && (r.ok || r.maybe) && NearOther(hand, in, r.pose.p, captureNs))
 					r.ok = r.maybe = false;
 				if ((r.ok || r.maybe) && !InReach(views, r.pose.p))
 					r.ok = r.maybe = false;
@@ -193,7 +208,8 @@ public:
 					continue;
 				}
 				LearnTilt(hand, r, in[hand].leds, views, imu[hand]);
-				Take(hand, r, views, imu[hand], captureNs, tracking);
+				Take(hand, r, views, imu[hand], captureNs, tracking && !rescued);
+				rescues += rescued;
 				found++;
 			}
 		searchTurn ^= 1; // the other hand searches first next time

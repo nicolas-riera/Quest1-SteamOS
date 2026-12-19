@@ -601,7 +601,7 @@ void OpticalLoop()
 				// the position filter takes the fix at its capture (or refuses a jump it can't explain)
 				const double sigma = std::max(0.0015, f.rmsPx * f.distance / 191 * 2 / sqrt(std::max(1, f.inliers - 2)));
 				std::lock_guard<std::mutex> l(g_hand[h].m);
-				if (!g_hand[h].filt.Correct(cap, f.pose.p, sigma))
+				if (!g_hand[h].filt.Correct(cap, f.pose.p, sigma, f.searched))
 					now = false, stRefused++;
 				else
 					g_hand[h].lastFixP = f.pose.p, g_hand[h].lastFixNs = cap;

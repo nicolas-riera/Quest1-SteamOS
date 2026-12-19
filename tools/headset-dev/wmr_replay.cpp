@@ -91,6 +91,7 @@ int main(int argc, char **argv)
 	bool noWeights = false;
 	int parts = -1;
 	double reach = -1;
+	bool noRescue = false;
 	FILE *orient = nullptr; // --orient FILE: per fix, the optical orientation against the IMU's
 	int orientTried = 0, orientBad = 0;
 	FILE *diag = nullptr; // --diag FILE: a tracked try that failed, searched for from scratch: what the prediction missed
@@ -125,6 +126,8 @@ int main(int argc, char **argv)
 			priorM = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--parts") && i + 1 < argc) // tuning: HybridTracker::parts
 			parts = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--no-rescue")) // tuning: Tracker::rescueSearch
+			noRescue = true;
 		else if (!strcmp(argv[i], "--reach") && i + 1 < argc) // tuning: Tracker::reachM
 			reach = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--no-acc")) // the position filter without the IMU's acceleration
@@ -267,6 +270,7 @@ int main(int argc, char **argv)
 		hyb.parts = parts;
 	if (reach > 0)
 		old.reachM = reach;
+	old.rescueSearch = !noRescue;
 	Trk tracker{mode == 0 ? &old : nullptr, mode == 1 ? &cst : nullptr, mode == 2 ? &hyb : nullptr};
 	if (frac >= 0)
 		old.prm.trackMinSeenFracPredicted = frac;
@@ -457,7 +461,7 @@ int main(int argc, char **argv)
 			}
 			if (now) {
 				const double sigma = std::max(0.0015, fx.rmsPx * fx.distance / 191 * 2 / sqrt(std::max(1, fx.inliers - 2)));
-				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma))
+				if (!filt[h].Correct(fr.cap, fx.pose.p, sigma, fx.searched))
 					now = false, refused[h]++, refusedNow = true;
 				else {
 					// a fix 4 cm or more from the one a frame set before: a wrong pose (one of them)
@@ -561,6 +565,8 @@ int main(int argc, char **argv)
 		fclose(vis);
 	if (diag)
 		fclose(diag);
+	if (mode != 1)
+		printf("failed tracked tries found by a search at once: %d\n", old.rescues);
 	if (mode == 2)
 		printf("recovered by thaytan's labelled blobs: %d (%d from the labels in every camera); fixes replaced by the labels' "
 		       "pose: %d\n", hyb.recovered, hyb.fromLabels, hyb.overridden);

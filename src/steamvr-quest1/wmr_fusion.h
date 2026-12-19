@@ -69,8 +69,9 @@ public:
 	}
 
 	//! An optical position at a past capture time, its error (metres, one standard deviation). False when it is not
-	//! taken (no IMU sample around that time yet, or too far from the prediction: a wrong pose).
-	bool Correct(int64_t tc, const V3 &p, double sigma)
+	//! taken (no IMU sample around that time yet, or too far from the prediction: a wrong pose). fresh: a search's
+	//! fix, which starts the filter again from it (the tracking searched because the prediction had gone wrong).
+	bool Correct(int64_t tc, const V3 &p, double sigma, bool fresh = false)
 	{
 		if (!n)
 			return false;
@@ -86,7 +87,7 @@ public:
 		State s = h[i % kN].s;
 		const V3 accAfter = i + 1 < n ? h[(i + 1) % kN].acc : h[i % kN].acc;
 		Propagate(s, (tc - h[i % kN].t) * 1e-9, accAfter);
-		const bool restart = !s.started || tc - lastFixT > restartNs;
+		const bool restart = fresh || !s.started || tc - lastFixT > restartNs;
 		if (restart) {
 			s = Start(p, sigma, s.started ? s.b : V3());
 			rejected = 0;

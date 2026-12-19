@@ -414,15 +414,17 @@ static void TestHeadingHint()
 }
 
 //! Fast swings (up to ~13 m/s^2): tracked from the position filter's prediction (its error a few mm) rather than the
-//! last fix's velocity.
+//! last fix's velocity (the search at once on a failed try, Tracker::rescueSearch, off for that comparison); and with
+//! that search, from the last velocity too.
 static void TestFastWithPrediction()
 {
 	std::vector<Led> right = RingModel();
 	const std::vector<Camera> cams = Cameras();
-	int found[2] = {}, frames = 0, wrong = 0;
-	for (int mode = 0; mode < 2; mode++) {
+	int found[3] = {}, frames = 0, wrong = 0;
+	for (int mode = 0; mode < 3; mode++) {
 		Seed(41);
 		Tracker tr;
+		tr.rescueSearch = mode == 2;
 		HandInput in[2];
 		in[1].connected = true, in[1].leds = right;
 		for (int f = 0; f < 90; f++) {
@@ -447,9 +449,10 @@ static void TestFastWithPrediction()
 			}
 		}
 	}
-	printf("test_wmr_optical: fast swings: found in %d of %d frame sets from the last velocity, %d from the prediction\n",
-	       found[0], frames, found[1]);
-	assert(wrong == 0 && found[1] >= frames * 9 / 10 && found[1] > found[0]);
+	printf("test_wmr_optical: fast swings: found in %d of %d frame sets from the last velocity, %d from the prediction; %d "
+	       "from the last velocity with the search at once\n",
+	       found[0], frames, found[1], found[2]);
+	assert(wrong == 0 && found[1] >= frames * 9 / 10 && found[1] > found[0] && found[2] >= frames * 9 / 10);
 }
 
 //! A controller at rest (HandInput::noSearch): not searched for, so found only where it rests (2026-12-18, user: a
@@ -677,6 +680,44 @@ static void TestSearchNotOnOther()
 	assert(rightFound == 0 && leftFound >= 28);
 }
 
+//! The prediction 25 cm off and sure of itself (2 cm) for a third of a second, the controller in full view (2026-12-19,
+//! worn recording: in the tracked frame sets lost, a search found the controller 26-34 cm from a prediction that
+//! claimed 2 cm): searched for at once, not tracked from the prediction until it gives up
+static void TestPredictionFarOff()
+{
+	const std::vector<Led> right = RingModel();
+	const std::vector<Camera> cams = Cameras();
+	int found[2] = {}, off[2] = {};
+	for (int rescue = 0; rescue < 2; rescue++) {
+		Tracker tr;
+		tr.rescueSearch = rescue;
+		HandInput in[2];
+		in[1].connected = true, in[1].leds = right;
+		Seed(151);
+		for (int f = 0; f < 40; f++) {
+			const double t = f / 30.0;
+			Pose P;
+			P.p = V3(0.1 + 0.05 * sin(2 * t), -0.3, -0.45);
+			P.R = RotY(0.3 + 0.3 * sin(t)) * Exp(V3(0.6, 0, 0.1));
+			std::vector<View> views = RenderMany(cams, {&right}, {P}, 0.1);
+			in[1].imu = RotY(0.5) * Exp(V3(Gauss(), 0, Gauss()) * 0.003) * P.R;
+			const bool wrong = f >= 20 && f < 30;
+			in[1].havePred = f > 0;
+			in[1].predP = P.p + (wrong ? V3(0.2, 0.15, 0) : V3(Gauss(), Gauss(), Gauss()) * 0.003);
+			in[1].predSigma = 0.02;
+			const int64_t ns = 1000000000 + (int64_t)(t * 1e9);
+			tr.Step(views, in, ns);
+			const HandFix &fx = tr.Fix(1);
+			if (wrong && fx.valid && fx.captureNs == ns)
+				((fx.pose.p - P.p).Norm() < 0.02 ? found : off)[rescue]++;
+		}
+	}
+	printf("test_wmr_optical: the prediction 25 cm off and sure of itself for 10 frame sets: found in %d (%d without the "
+	       "search at once), wrong %d\n",
+	       found[1], found[0], off[1] + off[0]);
+	assert(found[1] >= 8 && found[0] <= 2 && off[1] == 0);
+}
+
 //! A ring 1.4 m from the head (a lamp's pattern, a controller on a shelf): refused, no arm reaches there
 static void TestOutOfReach()
 {
@@ -831,6 +872,7 @@ int main()
 	TestAcquireHidden();
 	TestSearchNotOnOther();
 	TestOutOfReach();
+	TestPredictionFarOff();
 	TestConstellationMath();
 	TestConstellationAlone();
 	TestHybridRecovers();

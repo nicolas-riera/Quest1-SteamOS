@@ -400,6 +400,32 @@ On `rec7` (worn, today's LED timing): 1350 / 822 frame sets (left / right) again
 chaotic (one decision changes the rest of the replay): `rec4` gave the left one fewer frame sets (353 against 683)
 and the right one more (1124 against 444). The worn check decides.
 
+### A failed tracked try searched for at once (2026-12-19, later that night)
+
+Worn with the above (user: "better, but it still drops far too much"). Two findings:
+
+- thaytan's one-camera recovery passed poses that explained the 1-2 LEDs they expected: with the controllers out of
+  view, the driver's log counted 725 fixes "taken back from the labelled blobs" in 30 s. Held to our fit's rules it
+  did worse on the recordings than nothing (13960 / 200 / 739 against 14014 / 81 / 669, as in the table above), so it
+  is off (`HybridTracker::parts`). The recovery from the labelled blobs and the LED identity check stay.
+- `wmr_replay --diag` on the worn recording: in the tracked frame sets lost, a search from scratch found the
+  controller in 551 of 903, its orientation the IMU's within 2 degrees (so the controller, not lamps), but its
+  position 26-34 cm (median) from the prediction, which claimed a spread of 2 cm. While the prediction claimed that,
+  the tracker kept tracking from it and never searched: the losses of 11-30 frame sets. Now a failed tracked try is
+  searched for at once (the heading as a hint, the search's strict share of the LEDs facing a camera, one search per
+  frame set), and the position filter starts again from a search's fix instead of refusing it three times
+  (`HandFilter::Correct`, `fresh`). `TestPredictionFarOff` (the prediction 25 cm off and sure of itself for 10 frame
+  sets): found in 10, 0 without.
+
+Replayed: 13955 -> 14842 frame sets found, refused by the IMU 636 -> 697. On the worn recording 1767 / 1408 (left /
+right) against 1349 / 929, and the losses of 11-30 frame sets 34 / 33 -> 2 / 2. Fixes over 1 m from the head 61 ->
+299: 263 of them on one recording (`rec4`, the right controller), a place tracked for 30 s with 7 of 18 LEDs, the
+IMU's orientation exactly and barely moving: most likely the controller put down, which the search found again.
+
+A second tracking try over 45-60 px around the prediction did not help (13830 and 13078 frame sets): the prediction
+was 26-34 cm off, not 40 px. Left: why the prediction drifts that far while claiming 2 cm (the IMU's acceleration
+during fast turns, 4.7 rad/s at the median of the losses: a lever arm between the IMU and the ring's origin?).
+
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

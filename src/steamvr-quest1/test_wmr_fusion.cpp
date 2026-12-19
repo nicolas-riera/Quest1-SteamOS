@@ -170,6 +170,14 @@ static void TestGateAndRestart()
 	still(70);
 	CHECK(f.Correct(t - 1000000, V3(-0.3, 0.2, -0.4), 0.002));
 	CHECK(f.At(t, p, v) && (p - V3(-0.3, 0.2, -0.4)).Norm() < 0.002 && v.Norm() < 1e-9);
+	// a search's fix 30 cm away (the tracking searched because the prediction had gone wrong): taken at once
+	still(4);
+	CHECK(f.Correct(t - 1000000, V3(-0.3, 0.2, -0.4), 0.002));
+	still(4);
+	CHECK(!f.Correct(t - 1000000, V3(0, 0.2, -0.4), 0.002));
+	still(4);
+	CHECK(f.Correct(t - 1000000, V3(0, 0.2, -0.4), 0.002, true));
+	CHECK(f.At(t, p, v) && (p - V3(0, 0.2, -0.4)).Norm() < 0.002);
 	// a capture older than the history: refused
 	CHECK(!f.Correct(t - 2000000000ll, V3(), 0.002));
 }

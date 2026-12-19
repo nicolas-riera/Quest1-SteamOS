@@ -614,7 +614,11 @@ public:
 	int minLabels = 3;                 //!< labelled blobs, all cameras, for a position from them
 	int overridden = 0;                //!< fixes replaced by the labels' pose (statistics)
 	double overrideM = 0.02;           //!< a fix this far from the labels' pose is replaced by it
-	int parts = 7; //!< 1 the pose from the labels, 2 thaytan's own recovery after it, 4 the labels' check of a fix
+	//! 1 the pose from the labels, 2 thaytan's own recovery after it (RANSAC PnP in one camera), 4 the labels' check of a
+	//! fix. 2 is off: five recordings replayed (frame sets found / fixes over 1 m from the head / refused by the IMU),
+	//! 13960 / 200 / 739 with it, 14014 / 81 / 669 without; worn, with the controllers out of view it held a pose that
+	//! explained the 1-2 LEDs it expected (725 fixes in 30 s, 2026-12-19) until held to ours' rules.
+	int parts = 5;
 	std::vector<Match> labels;
 
 	int Step(std::vector<View> &views, const HandInput in[2], int64_t captureNs,
@@ -656,8 +660,10 @@ public:
 				Pose P;
 				int matched = 0;
 				double rms = 0;
+				// its pose then held to ours' rules (2026-12-19, worn: with the controllers out of view, 1-2 LEDs
+				// showing, thaytan's score passed a pose that explained the few LEDs it expected: 725 fixes in 30 s)
 				if (cst.Recover(h, in[h], priorR, priorP, views, P, matched, rms))
-					r.ok = true, r.pose = P, r.inliers = matched, r.expected = matched, r.likely = matched, r.rmsPx = rms;
+					r = Verify(h, in[h], P, views);
 			}
 			if (!r.ok || !old.InReach(views, r.pose.p))
 				continue;
@@ -716,6 +722,14 @@ public:
 		return Fit(P, hi.leds, views, R, p2, p2.acquirePx, true);
 	}
 
+	//! A pose from elsewhere fitted again and accepted by wmr_track.h's tracking rules (wmr_optical.h, Fit)
+	Result Verify(int h, const HandInput &hi, const Pose &P, std::vector<View> &views)
+	{
+		(void)h;
+		Params p2 = old.prm;
+		p2.yawWeight = p2.trackYawWeight, p2.tiltWeight = p2.trackTiltWeight;
+		return Fit(P, hi.leds, views, P.R, p2, p2.acquirePx, true);
+	}
 	const HandFix &Fix(int h) const { return old.Fix(h); }
 	const Result &LastTry(int h) const { return old.LastTry(h); }
 	bool LastTryTracked(int h) const { return old.LastTryTracked(h); }
