@@ -44,7 +44,7 @@ struct q1hands_hand {
 
 /*
  * Meta's hand mesh (the one Meta's OS draws), from vrapi_GetHandMesh in the system's own runtime library, written by
- * "q1handsd skeleton" to a tmpfs at each start like the bind skeleton (never stored, never in the repository).
+ * "q1handsd skeleton" to a tmpfs once per boot like the bind skeleton (never stored, never in the repository).
  * Positions and normals are in the bind skeleton's model space (meters); each vertex follows up to four of the 24
  * bones (bone, weight). The right hand is the left one mirrored through the origin, as Meta's runtime makes it.
  */

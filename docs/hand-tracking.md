@@ -805,3 +805,19 @@ The headset verified the temporary unit with systemd-analyze and ran ten
 isolated conversions in RAM with a private Android linker environment
 ([timings](performance.md)). The live daemon kept its PID and had zero
 restarts. Boot ordering, wake and worn hands still need live checks.
+
+## 2026-12-19 Reuse the static skeleton and mesh within a boot
+
+The Android library load dominates conversion ([timings](performance.md)).
+The preparation unit now runs one helper and owns the unpack directory
+through RuntimeDirectory. Systemd removes that directory when the oneshot
+exits. The two converted files and a metadata stamp stay in /run/q1track
+until reboot. No vendor content is persisted.
+
+The helper compares device, inode, size and change time for the APK,
+extractor, converter, tracking script and both outputs. It stages both files
+before replacing existing results and records the stamp only after success.
+Extraction errors still fail the unit. A conversion failure preserves the
+previous files and leaves the stamp empty so the next start retries.
+Reboot always needs one generation. The repeated-start path was tested in
+temporary headset jobs with the live tracking directory read-only.

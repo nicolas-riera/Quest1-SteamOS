@@ -1979,3 +1979,30 @@ is the median of complete trials, so the column medians need not sum to it.
 All ten skeletons and meshes matched the running system byte for byte. These
 measurements exclude systemd scheduling and mount setup. The 86 ms warm
 saving does not establish a cold-boot gain. See [hand-tracking.md](hand-tracking.md).
+
+## 2026-12-19 Hand conversion time is mostly Android library loading
+
+The 269 ms recorded at boot covers the converter process. Five warm runs of
+a temporary instrumented build on the headset isolated the work inside it.
+Median dlopen time was 186.34 ms. Looking up the function and getting both
+skeletons took about 0.03 ms. Mesh math took 0.13 ms. Reading the mesh and
+writing both outputs took about 0.35 ms. Loading libandroid first took
+128 ms by itself and left about 40 ms for the runtime. Lazy binding and
+preloading did not improve the total. The warm runs cannot account for every
+millisecond of that earlier cold boot.
+
+Five rounds of temporary systemd jobs on the same running headset compared
+the old three commands, the new helper with no existing outputs,
+and a repeat with the same files. Wall times include systemd-run, mount
+namespaces, extraction when needed, conversion and cleanup.
+
+| Preparation | Median ms | Range ms |
+| --- | ---: | ---: |
+| Previous unit | 319 | 318–340 |
+| New unit, first generation | 284 | 278–294 |
+| New unit, reuse within this boot | 56 | 47–59 |
+
+All 15 jobs produced byte-identical files compared with the running system.
+A separate trial truncated a temporary mesh and verified regeneration and
+subsequent reuse. The live hand daemon kept its PID with zero restarts.
+These are warm systemd job times. Cold boot and wake remain unmeasured.

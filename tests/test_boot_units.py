@@ -589,9 +589,9 @@ def test_hand_prep_can_overlap_tracking_but_gates_hands():
     assert "After=android-tracking-setup.service" in prep
     assert "android-trackingservice.service" not in prep
     assert "TemporaryFileSystem=/data/local/tmp" in prep
-    assert "ExecStartPre=/usr/local/sbin/q1-vrapi-extract" in prep
-    assert "q1handsd skeleton /run/q1track/handskel.bin" in prep
-    assert "ExecStopPost=-/usr/local/sbin/q1-vrapi-extract clean" in prep
+    assert "ExecStart=/usr/local/sbin/holo-android-tracking prepare-hands" in prep
+    assert "prepare-hands) prepare_hands ;;" in text
+    assert "RuntimeDirectory=q1track/vrapi" in prep
     hands = text.split("unit q1handsd ", 1)[1].split("PartOf=", 1)[0]
     assert "Requires=android-q1hands-prep.service" in hands
     assert "After=android-trackingservice.service android-q1hands-prep.service" in hands
@@ -625,3 +625,53 @@ def test_vrapi_extract_selects_hand_dependencies(tmp_path):
         apk.writestr("res/raw/" + mesh, mesh)
     assert run().returncode != 0
     assert not out.exists()
+
+
+def test_hand_prep_reuses_only_complete_unchanged_results(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("Linux stat metadata")
+    text = read(TRACKING)
+    fn = shell_func(text, "prepare_hands")
+    fn = fn.replace("/system/priv-app/VrDriver/VrDriver.apk", "./apk")
+    fn = fn.replace("/usr/local/sbin/q1-vrapi-extract", "./extract")
+    fn = fn.replace("/data/local/tmp/q1handsd", "./converter")
+    (tmp_path / "apk").write_text("version 1")
+    extract = tmp_path / "extract"
+    extract.write_text("#!/bin/sh\necho unpack >> calls\nmkdir -p vrapi\n[ ! -f fail-extract ]\n")
+    extract.chmod(0o755)
+    converter = tmp_path / "converter"
+    converter.write_text("""#!/bin/sh
+echo convert >> calls
+echo skeleton > "$2"
+[ ! -f fail-convert ] || exit 1
+echo mesh > "$4"
+""")
+    converter.chmod(0o755)
+    script = tmp_path / "tracking"
+    script.write_text("set -e\nR=.\n" + fn + "\nprepare_hands\n")
+
+    def run(count, ok=True):
+        result = subprocess.run([sh_or_skip(), "tracking"], cwd=tmp_path, timeout=5)
+        assert (result.returncode == 0) == ok
+        assert (tmp_path / "calls").read_text().splitlines().count("convert") == count
+
+    run(1)
+    run(1)
+    for count, name in enumerate(["handmesh.bin", "handskel.bin", "apk", "converter", "extract"], 2):
+        path = tmp_path / name
+        if name.endswith(".bin"):
+            path.unlink()
+        else:
+            with path.open("a") as f:
+                f.write("\n")
+        run(count)
+        run(count)
+    (tmp_path / "handmesh.bin").write_text("damaged")
+    (tmp_path / "fail-convert").touch()
+    run(7)  # Best effort, but a failed conversion must never be cached.
+    (tmp_path / "fail-convert").unlink()
+    run(8)
+    run(8)
+    (tmp_path / "handskel.bin").unlink()
+    (tmp_path / "fail-extract").touch()
+    run(8, ok=False)

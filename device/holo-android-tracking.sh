@@ -170,6 +170,32 @@ PY
 	true
 }
 
+# 2026-12-19: loading the Android runtime for the bind skeleton took
+# 186 ms even warm. These files are static for a given APK and converter.
+# Keep only successful conversions until /run is cleared on reboot.
+prepare_hands() {
+	local apk=/system/priv-app/VrDriver/VrDriver.apk
+	local extract=/usr/local/sbin/q1-vrapi-extract converter=/data/local/tmp/q1handsd
+	local skel=$R/handskel.bin mesh=$R/handmesh.bin stamp=$R/hand-assets.stat
+	# Include the outputs so replacing or truncating either forces a rebuild.
+	hand_stat() {
+		LC_ALL=C TZ=UTC0 stat -Lc '%d:%i:%s:%z' "$apk" "$extract" "$converter" "$0" "$skel" "$mesh"
+	}
+	if [ -s "$stamp" ] && [ -s "$skel" ] && [ -s "$mesh" ] &&
+		hand_stat | cmp -s - "$stamp"; then
+		return 0
+	fi
+	: > "$stamp"
+	"$extract"
+	# Conversion has always been optional. Stage both files in the extractor's
+	# tmpfs directory so a failed conversion cannot truncate a working pair.
+	if LD_LIBRARY_PATH=$R/vrapi "$converter" skeleton "$R/vrapi/handskel.bin" \
+		"$R/vrapi/libvrapiimpl.so" "$R/vrapi/handmesh.bin"; then
+		mv "$R/vrapi/handskel.bin" "$R/vrapi/handmesh.bin" "$R/"
+		hand_stat > "$stamp"
+	fi
+}
+
 install_units() {
 	install -m 755 "$0" /usr/local/sbin/holo-android-tracking
 	[ -f "$(dirname "$0")/q1anchord.py" ] && install -m 755 "$(dirname "$0")/q1anchord.py" /usr/local/sbin/q1anchord
@@ -320,9 +346,9 @@ Environment=ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/c
 BindReadOnlyPaths=/persist /run/q1track/__properties__:/dev/__properties__
 BindReadOnlyPaths=/usr/local/lib/q1track/q1handsd:/data/local/tmp/q1handsd
 TemporaryFileSystem=/data/local/tmp
-ExecStartPre=/usr/local/sbin/q1-vrapi-extract
-ExecStart=-/usr/bin/env LD_LIBRARY_PATH=/run/q1track/vrapi /data/local/tmp/q1handsd skeleton /run/q1track/handskel.bin /run/q1track/vrapi/libvrapiimpl.so
-ExecStopPost=-/usr/local/sbin/q1-vrapi-extract clean
+# Only the unpacked inputs go away when this oneshot exits.
+RuntimeDirectory=q1track/vrapi
+ExecStart=/usr/local/sbin/holo-android-tracking prepare-hands
 EOF
 	# Only the live hand bridge needs both the converted data and trackingservice.
 	unit q1handsd "q1handsd (Meta hand tracking -> /run/q1track/hands for driver_quest1)" root \
@@ -589,6 +615,7 @@ meta_off() {
 
 case "$1" in
 setup) setup ;;
+prepare-hands) prepare_hands ;;
 install) install_units ;;
 base) systemctl start $BASE ;;
 trial) trial ;;
@@ -602,5 +629,5 @@ restart) meta_restart ;;
 sleep) meta_sleep ;;
 wake) meta_wake ;;
 cli) shift; cli "$@" ;;
-*) echo "usage: $0 setup|install|base|trial|monado-trial|meta-on|meta-off|boot|sb-free|stop|sleep|wake|cli <trackinginterface_cli args>" >&2; exit 2 ;;
+*) echo "usage: $0 setup|prepare-hands|install|base|trial|monado-trial|meta-on|meta-off|boot|sb-free|stop|sleep|wake|cli <trackinginterface_cli args>" >&2; exit 2 ;;
 esac
