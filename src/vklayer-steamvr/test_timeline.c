@@ -5,6 +5,7 @@
 // VK_ADD_IMPLICIT_LAYER_PATH (works on any Vulkan driver, e.g. lavapipe in WSL), or on the headset
 // through quest1_vkshim (its directory first on LD_LIBRARY_PATH). Like SteamVR, it dlopens
 // libvulkan.so.1 and resolves everything through vkGetInstanceProcAddr.
+// --batches: a single process checks that a host wait can see the first signal of a multi-batch submit.
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
@@ -14,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CHECK(x)                                                                                                       \
@@ -148,10 +150,54 @@ static VkResult host_wait(struct ctx *c, VkSemaphore s, uint64_t v, uint64_t tim
 	return c->wait(c->dev, &wi, timeout_ns);
 }
 
-int main(void)
+// Batch 1 signals ready. Batch 2 waits for the host to acknowledge it. Release the queue even on
+// timeout, so a broken layer can finish the second batch and destroy the device normally.
+static bool batches(struct ctx *c)
+{
+	PFN_vkSignalSemaphoreKHR signal = (PFN_vkSignalSemaphoreKHR)vkGetDeviceProcAddr(c->dev, "vkSignalSemaphoreKHR");
+	VkSemaphore ready = timeline(c, 0), ack = timeline(c, 0);
+	VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+	bool ok = true;
+	for (uint64_t v = 1; v <= 3; v++) {
+		VkTimelineSemaphoreSubmitInfo a = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+		a.signalSemaphoreValueCount = 1;
+		a.pSignalSemaphoreValues = &v;
+		VkTimelineSemaphoreSubmitInfo b = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+		b.waitSemaphoreValueCount = 1;
+		b.pWaitSemaphoreValues = &v;
+		VkSubmitInfo s[2] = {{VK_STRUCTURE_TYPE_SUBMIT_INFO, &a}, {VK_STRUCTURE_TYPE_SUBMIT_INFO, &b}};
+		s[0].signalSemaphoreCount = 1;
+		s[0].pSignalSemaphores = &ready;
+		s[1].waitSemaphoreCount = 1;
+		s[1].pWaitSemaphores = &ack;
+		s[1].pWaitDstStageMask = &stage;
+		struct timespec start, end;
+		clock_gettime(CLOCK_MONOTONIC, &start);
+		CHECK(vkQueueSubmit(c->queue, 2, s, VK_NULL_HANDLE));
+		VkResult r = host_wait(c, ready, v, 250000000ull);
+		clock_gettime(CLOCK_MONOTONIC, &end);
+		VkSemaphoreSignalInfo release = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, NULL, ack, v};
+		CHECK(signal(c->dev, &release));
+		CHECK(vkQueueWaitIdle(c->queue));
+		printf("first signal: %d after %.1f us\n", r,
+		       (end.tv_sec - start.tv_sec) * 1e6 + (end.tv_nsec - start.tv_nsec) / 1e3);
+		ok &= r == VK_SUCCESS;
+	}
+	vkDestroySemaphore(c->dev, ready, NULL);
+	vkDestroySemaphore(c->dev, ack, NULL);
+	return ok;
+}
+
+int main(int argc, char **argv)
 {
 	struct ctx parent;
 	init(&parent);
+	if (argc == 2 && !strcmp(argv[1], "--batches")) {
+		bool ok = batches(&parent);
+		vkDestroyDevice(parent.dev, NULL);
+		vkDestroyInstance(parent.inst, NULL);
+		return ok ? 0 : 1;
+	}
 	VkSemaphore s = timeline(&parent, 0);
 	VkSemaphoreGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
 	gi.semaphore = s;

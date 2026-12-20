@@ -470,3 +470,29 @@ a link change is still to watch.
 whose bind failed (`driver_quest1_backend.cpp`, the imported memory owns the fd); it frees both now. A path never seen
 to fail on this headset: checked only that the new driver loads, SteamVR and Steam restarted, both controllers' profiles
 bound, vrcompositor at its panels-off 2 fps.
+
+## 11. A timeline signal followed by a wait in one queue submission (2026-12-20)
+
+The layer's worker resolved every wait in a `vkQueueSubmit` call before it sent any batch to the Adreno driver.
+If batch 1 signalled a timeline value and batch 2 waited for it, the worker waited for work it had yet to submit.
+Even a wait on another semaphore could do it when the host needed the first signal to release the second batch.
+Also, the worker passed only the first 64 batches to the driver, then completed the whole call.
+
+`quest1_compat_submit.c` ends a job at a batch with a possible timeline signal or at 64 batches. It builds the
+whole list before publishing it under the worker's mutex, in order, with the application's fence on the last job.
+This lets the next job use the existing GPU wait on the first job's binary semaphore or see its completed counter.
+A job that consumes that binary must also wait for completion before destroying it, even if it has no signal of
+its own and the internal fence allocation failed. Waiting for a signal in a *later* submission on the same
+worker remains a limitation (§9).
+
+Measured on one Quest 1 boot through the Vulkan shim and Adreno, selecting each layer with
+`QUEST1_VKSHIM_LAYER` in a separate process. `test_timeline --batches` waits up to 250 ms for batch 1's signal
+and releases batch 2 even on timeout. Two runs of three trials per build, original / fixed / fixed / original.
+All six original waits timed out. All six fixed waits succeeded in 40.9–174.5 µs (median 41.8 µs) from the
+start of the call. In a separate check, commands in batches 1 and 65 each set an event. After the queue drained,
+the original signalled the fence with only event 1 set. Both events were set with the fix.
+
+The normal single-batch path was checked with four calls per 13.9 ms cycle, empty command buffers, 72 cycles
+per run, two runs each. Median submit-thread CPU time was 48.8 and 44.6 µs before, 45.6 and 43.1 µs after.
+Wall times and queue drains varied with other work. These tests isolate queue correctness. The running SteamVR
+session kept its installed layer, so they establish no change in frame rate or motion-to-photon latency.
