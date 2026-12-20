@@ -329,6 +329,19 @@ def test_kernel_keeps_tracing_and_function_symbols():
         assert options[name] == "y"
 
 
+def test_steam_user_lingers_without_an_interactive_session(tmp_path):
+    # The image is set up offline, with no running logind. Exercise the marker
+    # creation against an empty root and again as on an update.
+    setup = read(STEAM).split("cat > /etc/systemd/system/steam.service ", 1)[0]
+    path = "/var/lib/systemd/linger"
+    lines = [line.replace(path, "./linger") for line in setup.splitlines()
+             if line.startswith(("mkdir ", "touch ")) and path in line]
+    for _ in range(2):
+        subprocess.run([sh_or_skip(), "-ec", "\n".join(lines)], cwd=tmp_path, check=True, timeout=5)
+        assert (tmp_path / "linger/steamos").is_file()
+        assert sorted(p.name for p in (tmp_path / "linger").iterdir()) == ["steamos"]
+
+
 def test_session_generator_keeps_unrelated_ordering(tmp_path):
     script = unit_block(read(STEAM), "system-generators/q1-user-sessions")
     vendor = tmp_path / "vendor"
