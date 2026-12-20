@@ -379,6 +379,13 @@ EOF
 chmod 755 /usr/local/bin/vrdevice_path
 
 # the GPU (kgsl) and ion for the render group (steamos); binder nodes are opened too (gralloc)
+# 2026-12-20: vrserver tried Vulkan at 96 s, but udev gave render access to KGSL only around 196 s.
+# Set the same permissions on the existing devtmpfs nodes before udev starts. Keep the rules for later events.
+mkdir -p /etc/tmpfiles.d
+cat > /etc/tmpfiles.d/quest1-gpu.conf <<'EOF'
+z /dev/kgsl-3d0 0660 root render -
+z /dev/ion 0660 root render -
+EOF
 cat > /etc/udev/rules.d/70-quest1-gpu.rules <<'EOF'
 # Adreno GPU (Android blob via libhybris) for members of render, e.g. the Steam webhelper GPU process
 KERNEL=="kgsl-3d0", GROUP="render", MODE="0660"
