@@ -16,11 +16,20 @@
 namespace q1opt {
 
 //! Something else that lights up in the CONTROLLER frames: a Touch controller Meta's tracking sees (its LEDs flash on
-//! the same exposures), a sphere around its grip
+//! the same exposures). No WMR controller's ring can be within radius of its grip: a pose there is one made of the Touch
+//! controller's LEDs (2026-12-18: a WMR controller was taken for a Touch one). Until 2026-12-20 the blobs on rays passing
+//! within 15 cm of it were kept out instead: a WMR controller next to it, or in front of it or behind it on a camera's
+//! line of sight, lost its own LEDs. In wmr_sandbox (a Touch controller's ring 5-15 cm from the WMR one's) it was found
+//! in 262 frame sets of 283 and, out of sight and back next to the Touch one, not found again (95 % 30 mm off, worst 71).
+//! Near it (within nearM), the Touch controller's ring of LEDs can pass for part of a WMR one: in wmr_sandbox, with the WMR
+//! controller never in sight, searches took 7 to 8 of the Touch controller's LEDs for it (0.6 px) and it was then followed
+//! on them, where a WMR controller in sight gives 25 to 30. So there a search needs searchLeds, a track trackLeds.
 struct Avoid
 {
 	V3 p;
-	double radius = 0.15;
+	double radius = 0.07; //!< a Touch controller's ring centre is ~5 cm from its grip; a WMR ring beside it, 8 or more
+	double nearM = 0.25;
+	int searchLeds = 12, trackLeds = 6;
 };
 
 //! What a frame set said about one controller
@@ -62,21 +71,18 @@ public:
 	}
 	/*
 	 * One frame set, captured at t. awake: the controllers whose LEDs flash. The views' blobs are labelled (View::owner:
-	 * the hand, or kAvoided). budget: how many searches may be run (they cost ten times a track). Returns what was found;
+	 * the hand). avoid: where no controller can be (Avoid). budget: how many searches may be run (they cost ten times a track). Returns what was found;
 	 * the filters have taken it.
 	 */
 	void Step(std::vector<View> &views, const bool awake[2], int64_t t, const std::vector<Avoid> &avoid, int budget, Sighting out[2])
 	{
-		for (View &v : views)
+		for (View &v : views) {
 			v.owner.assign(v.rays.size(), -1);
-		for (const Avoid &a : avoid)
-			for (View &v : views)
-				for (size_t b = 0; b < v.rays.size(); b++) {
-					const V3 to = a.p - v.centre;
-					const double along = to.Dot(v.rays[b]);
-					if (along > 0 && (to - v.rays[b] * along).Norm() < a.radius)
-						v.owner[b] = kAvoided;
-				}
+			for (size_t b = 0; b < v.foreign.size() && b < v.rays.size(); b++)
+				if (v.foreign[b])
+					v.owner[b] = kForeign;
+		}
+		avoid_ = avoid;
 		searches = 0;
 		bool todo[2];
 		M3 imu[2];
@@ -98,7 +104,7 @@ public:
 					dist = std::min(dist, (e[h].pose.p - v.centre).Norm());
 				const double radius = std::max(6.0, std::min(40.0, 191 * 3 * e[h].posSigma / std::max(0.1, dist)));
 				const Result r = Track(e[h].pose, leds[h], views, info, radius, prm);
-				if (tracked(r) && Place(h, r, views, out) && filter[h].Innovation(t, r) < 5)
+				if (tracked(r) && Place(h, r, views, out, false) && filter[h].Innovation(t, r) < 5)
 					Take(h, r, Sighting::kTracked, views, t, out);
 			}
 		// a doubtful pose of the frame set before, looked for where it was
@@ -108,7 +114,7 @@ public:
 				p.R = RotY(pendingYaw[h]) * imu[h], p.p = pendingP[h];
 				if (t - pendingNs[h] < 100000000) {
 					const Result r = Track(p, leds[h], views, OriInfo{1 / (0.03 * 0.03), 1 / (0.03 * 0.03)}, 25, prm);
-					if (hinted(r) && Place(h, r, views, out))
+					if (hinted(r) && Place(h, r, views, out, true))
 						Take(h, r, Sighting::kFree, views, t, out);
 				}
 				pendingNs[h] = 0;
@@ -140,7 +146,7 @@ public:
 				clash = clash || views[m.view].owner[m.blob] >= 0;
 			if (clash && Look(h, imu[h], views, t, found[h]) == Sighting::kNone)
 				continue;
-			if (!Place(h, found[h], views, out))
+			if (!Place(h, found[h], views, out, true))
 				continue;
 			if (w == Sighting::kFree && !free(found[h])) {
 				pendingNs[h] = t, pendingP[h] = found[h].pose.p, pendingYaw[h] = YawBetween(found[h].pose.R, imu[h]);
@@ -151,7 +157,7 @@ public:
 		for (int h = 0; h < 2; h++)
 			misses[h] = out[h].how == Sighting::kNone && todo[h] ? misses[h] + 1 : 0;
 	}
-	static const int kAvoided = 2; //!< View::owner of a blob kept out
+	static const int kForeign = 2; //!< View::owner of a blob of something else (View::foreign)
 
 private:
 	//! whether a search's pose goes with what is known of the controller: its heading, and the way it can have gone
@@ -191,8 +197,9 @@ private:
 		// doubtful ones only once a heading is known: the same lamps give the same wrong pose on the next frame set too
 		return (free(r) || (oriented && doubtful(r))) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kFree : Sighting::kNone;
 	}
-	//! whether the controller can be there: within reach, not inside the other one
-	bool Place(int h, const Result &r, const std::vector<View> &views, const Sighting out[2]) const
+	//! whether the controller can be there: within reach, not inside the other one nor a Touch controller, and seen well
+	//! enough for a pose next to a Touch controller (search: found by a search, not tracked from where it was)
+	bool Place(int h, const Result &r, const std::vector<View> &views, const Sighting out[2], bool search) const
 	{
 		V3 head;
 		for (const View &v : views)
@@ -200,6 +207,11 @@ private:
 		const V3 ring = r.pose.p + r.pose.R * leds[h][0].ring;
 		if ((ring - head).Norm() > reachM)
 			return false;
+		for (const Avoid &a : avoid_) {
+			const double d = (ring - a.p).Norm();
+			if (d < a.radius || (d < a.nearM && r.inliers < (search ? a.searchLeds : a.trackLeds)))
+				return false;
+		}
 		if (out[1 - h].how == Sighting::kNone)
 			return true;
 		const Pose &o = out[1 - h].fix.pose;
@@ -227,6 +239,7 @@ private:
 		out[h].how = how, out[h].fix = r, lastP[h] = r.pose.p;
 		pendingNs[h] = 0;
 	}
+	std::vector<Avoid> avoid_; //!< the last Step's
 	int turn = 0, misses[2] = {};
 	double trust[2] = {}; //!< how well each was followed since its heading was found (LEDs past five, halved, summed)
 	int64_t pendingNs[2] = {};

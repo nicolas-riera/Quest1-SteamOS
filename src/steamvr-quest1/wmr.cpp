@@ -28,6 +28,7 @@
 #include "wmr_lost.h"
 #include "wmr_pad.h"
 #include "wmr_pose.h"
+#include "wmr_touchleds.h"
 #include "wmr_track.h"
 
 #include <openvr_driver.h>
@@ -384,13 +385,72 @@ bool ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out)
 std::mutex g_headAtLock;
 std::function<bool(int64_t, HmdMatrix34_t &)> g_headAt; //!< the head pose in the raw space at a CLOCK_MONOTONIC time
 
-//! The Touch controllers' grips where Meta's tracking sees them (their LEDs flash in the same CONTROLLER frames)
+//! The Touch controllers where Meta's tracking sees them (their LEDs flash in the same CONTROLLER frames)
 struct TouchSeen
 {
 	std::mutex m;
-	double p[2][3] = {};
+	q1touch::History hist[2];
 	double at[2] = {-10, -10};
 } g_touch;
+
+#ifndef Q1TOUCH_LIST_PATH // the sandbox has its own
+#define Q1TOUCH_LIST_PATH "/run/q1track/controllers"
+#define Q1TOUCH_CAL_DIR "/data/vendor/misc/sensors/controllercal"
+#endif
+
+//! Each hand's Touch controller's LED model (wmr_touchleds.h), read again when the controller changes (the optical
+//! thread's)
+class TouchModels
+{
+public:
+	//! the model's LEDs in the pose's frame as frame f has it; empty when not known
+	const std::vector<q1opt::Led> &Leds(int h, q1touch::Frame f)
+	{
+		Refresh();
+		return leds[h][f];
+	}
+
+private:
+	static std::string Read(const char *path)
+	{
+		std::string s;
+		if (FILE *f = fopen(path, "rb")) {
+			char buf[4096];
+			size_t n;
+			while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && s.size() < 65536)
+				s.append(buf, n);
+			fclose(f);
+		}
+		return s;
+	}
+	void Refresh()
+	{
+		const double now = Now();
+		if (now - readAt < 5)
+			return;
+		readAt = now;
+		const std::string list = Read(Q1TOUCH_LIST_PATH);
+		for (int h = 0; h < 2; h++) {
+			const uint64_t want = q1touch::HandId(list, h);
+			if (want == id[h])
+				continue;
+			id[h] = want;
+			q1touch::Model m;
+			char path[160];
+			snprintf(path, sizeof(path), Q1TOUCH_CAL_DIR "/%016llx", (unsigned long long)want);
+			const bool ok = want && q1touch::Parse(Read(path), m);
+			for (int f = 0; f < q1touch::kFrames; f++)
+				leds[h][f] = ok ? q1touch::Leds(m, (q1touch::Frame)f) : std::vector<q1opt::Led>();
+			WLog("quest1: WMR tracking: %s Touch controller's model: %s\n", h ? "right" : "left",
+			     !want ? "no controller" : ok ? "read" : "not readable, its place kept out");
+			if (ok)
+				WLog("quest1: WMR tracking: %s Touch controller: %zu LEDs\n", h ? "right" : "left", m.pos.size());
+		}
+	}
+	double readAt = -10;
+	uint64_t id[2] = {};
+	std::vector<q1opt::Led> leds[2][q1touch::kFrames];
+};
 
 //! The optical thread's fixes, for the update thread's own copy of each filter: a search can take 20 ms, and the poses
 //! must go on meanwhile
@@ -546,6 +606,8 @@ void OpticalLoop()
 	std::vector<q1blobs::Blob> blobs;
 	std::vector<q1opt::View> views;
 	q1opt::Tracker tracker;
+	TouchModels touchModels;
+	constexpr double kTouchPx = 4; // Meta's pose at the capture, interpolated: a few pixels
 	q1wmrleds::Brightness bright[2];
 	q1wmrleds::Phase phase[2];
 	ImuFeed feed[2];
@@ -556,6 +618,10 @@ void OpticalLoop()
 	struct Stats
 	{
 		int sets = 0, blobs = 0, late = 0, noHead = 0, awake[2] = {}, how[2][4] = {}, leds[2] = {}, looking[2] = {};
+		// the Touch controllers': frame sets with one there, its LEDs a camera could see and those on a blob, per frame of
+		// its model, and the frame sets in which each frame was the one kept out
+		int touchSets[2] = {}, touchSeen[2][q1touch::kFrames] = {}, touchHit[2][q1touch::kFrames] = {},
+		    touchKept[2][q1touch::kFrames] = {};
 		double ms = 0, worst = 0, px[2] = {}, light[2] = {};
 	} st;
 	double statAt = Now();
@@ -650,12 +716,39 @@ void OpticalLoop()
 			for (q1opt::V3 &r : v.rays)
 				r = v.worldFromCam * r;
 		}
+		// The Touch controllers' LEDs: kept out where their model puts them, at Meta's pose at the capture. Which of the
+		// model's frames is the pose's is chosen by the pictures (the one whose LEDs land on blobs). Without a model or a
+		// fit, a WMR pose there needs more LEDs (Avoid).
 		std::vector<q1opt::Avoid> avoid;
-		{
-			std::lock_guard<std::mutex> l(g_touch.m);
-			for (int h = 0; h < 2; h++)
-				if (Now() - g_touch.at[h] < 0.15)
-					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
+		for (int h = 0; h < 2; h++) {
+			q1opt::Pose tp;
+			bool have;
+			{
+				std::lock_guard<std::mutex> l(g_touch.m);
+				have = Now() - g_touch.at[h] < 0.15 && g_touch.hist[h].At(cap, tp);
+			}
+			if (!have)
+				continue;
+			q1opt::Avoid a;
+			a.p = tp.p;
+			int seen[q1touch::kFrames] = {}, hit[q1touch::kFrames] = {}, best = -1;
+			for (int f = 0; f < q1touch::kFrames; f++) {
+				const std::vector<q1opt::Led> &l = touchModels.Leds(h, (q1touch::Frame)f);
+				if (l.empty())
+					continue;
+				q1touch::Mark(tp, l, views, kTouchPx, tracker.prm.facing, false, seen[f], hit[f]);
+				st.touchSeen[h][f] += seen[f], st.touchHit[h][f] += hit[f];
+				if (best < 0 || hit[f] * seen[best] > hit[best] * seen[f])
+					best = f;
+			}
+			if (best >= 0 && seen[best] >= 3 && 2 * hit[best] >= seen[best]) {
+				int s, k;
+				q1touch::Mark(tp, touchModels.Leds(h, (q1touch::Frame)best), views, kTouchPx, tracker.prm.facing, true, s, k);
+				a.searchLeds = a.trackLeds = 0; // its LEDs are out: only a ring inside it is refused
+				st.touchKept[h][best]++;
+			}
+			st.touchSets[h]++;
+			avoid.push_back(a);
 		}
 		q1opt::Sighting seen[2];
 		// after a long search, none at the next frame set: a controller out of sight must not hold a CPU (with one in a
@@ -702,6 +795,16 @@ void OpticalLoop()
 				WLog("quest1: WMR tracking: %d frame sets, %.1f blobs, %.1f ms (worst %.0f, %d late, %d without the head); %s; %s\n",
 				     st.sets, (double)st.blobs / std::max(1, st.sets), st.ms / std::max(1, st.sets), st.worst, st.late, st.noHead,
 				     side[0], side[1]);
+				for (int h = 0; h < 2; h++) {
+					if (!st.touchSets[h])
+						continue;
+					char fr[q1touch::kFrames][48];
+					for (int f = 0; f < q1touch::kFrames; f++)
+						snprintf(fr[f], sizeof(fr[f]), "%.1f seen, %.0f %% on a blob, kept %d", st.touchSeen[h][f] / (double)st.touchSets[h],
+						         st.touchSeen[h][f] ? 100.0 * st.touchHit[h][f] / st.touchSeen[h][f] : 0.0, st.touchKept[h][f]);
+					WLog("quest1: WMR tracking: %s Touch controller in %d frame sets; its LEDs as is: %s; from the IMU: %s; y and z "
+					     "negated: %s; both: %s\n", h ? "right" : "left", st.touchSets[h], fr[0], fr[1], fr[2], fr[3]);
+				}
 			}
 			st = Stats();
 			statAt = Now();
@@ -1061,12 +1164,15 @@ void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, HmdMatrix34_t &ra
 	g_headAt = std::move(headAt);
 }
 
-void Quest1WmrTouchSeen(int hand, const double pos[3])
+void Quest1WmrTouchSeen(int hand, const double pos[3], const double q[4])
 {
 	if (hand < 0 || hand > 1)
 		return;
+	q1touch::History::Sample s;
+	s.t = NowNs(), s.p = q1opt::V3(pos[0], pos[1], pos[2]);
+	memcpy(s.q, q, sizeof(s.q));
 	std::lock_guard<std::mutex> l(g_touch.m);
-	memcpy(g_touch.p[hand], pos, sizeof(g_touch.p[hand]));
+	g_touch.hist[hand].Add(s);
 	g_touch.at[hand] = Now();
 }
 

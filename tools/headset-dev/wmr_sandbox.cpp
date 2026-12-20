@@ -5,13 +5,19 @@
 // to the Quest's). docs/wmr-controllers.md, "Our own tracker".
 //
 // Build (Linux): g++ -std=c++17 -O2 -I$OPENVR/headers -I$OPENXR/include -o wmr_sandbox wmr_sandbox.cpp -lpthread
-// Run: wmr_sandbox [SECONDS] [SPEED] [HIDDEN SHARE OF THE RING 0..1] [LAMPS] [ROOM.pgm]; ROOM: a real CONTROLLER frame set
-// (1280 x 960, the four cameras, taken at 400 us without the controllers lit) as the background, to check in a lit room.
+// Run: wmr_sandbox [SECONDS] [SPEED] [HIDDEN SHARE OF THE RING 0..1] [LAMPS] [ROOM.pgm|-] [close|touch]; ROOM: a real
+// CONTROLLER frame set (1280 x 960, the four cameras, taken at 400 us without the controllers lit) as the background, to check
+// in a lit room. close: the two controllers' rings 13 to 25 cm apart (hands together); touch: the right hand holds a Touch
+// controller there instead, its LEDs flashing in the same frames and its place given as Meta's tracking gives it (user,
+// 2026-12-20: the tracking dropped with the controllers very close, a WMR and a Touch above all); touchonly: the same with
+// the left WMR controller never in sight, so that none of the Touch controller's LEDs may be taken for it.
 // Exits 1 when a controller is not followed.
 #include "../../src/steamvr-quest1/quest1_camera_ring.h"
 #undef Q1CAM_CTL_RING_PATH
 #define Q1CAM_CTL_RING_PATH "/dev/shm/wmr-sandbox-ctl"
 #define Q1WMR_SHM_PATH "/dev/shm/wmr-sandbox-wmr"
+#define Q1TOUCH_LIST_PATH "/dev/shm/wmr-sandbox-controllers"
+#define Q1TOUCH_CAL_DIR "/dev/shm"
 
 #include "../../src/steamvr-quest1/wmr.cpp"
 
@@ -23,6 +29,8 @@ using q1opt::V3;
 // --- the world --------------------------------------------------------------------------------------------------------
 
 static double g_speed = 1, g_hide = 0.3;
+static int g_mode = 0; //!< 0 apart, 1 close, 2 the right one a Touch controller close to the left one, 3 that, the left unseen
+static bool touchMode() { return g_mode >= 2; }
 static M3 Turn(double x, double y, double z) { return q1opt::Exp(V3(x, y, z)); }
 static V3 HeadP(double t) { return V3(0.04 * sin(t), 1.6 + 0.02 * sin(1.3 * t), 0.03 * cos(0.8 * t)); }
 static M3 HeadR(double t) { return Turn(0.1 * sin(0.7 * t), 0.3 * sin(0.5 * t), 0); }
@@ -30,8 +38,9 @@ static q1opt::Pose Truth(int h, double t) // the body (IMU) in the room
 {
 	const double s = h ? 1 : -1, w = 2 * g_speed;
 	q1opt::Pose P;
-	P.p = HeadP(0) + V3(s * (0.02 + 0.12 * (1 + sin(w * 0.9 * t + h))), -0.14 + 0.10 * sin(w * 1.3 * t + 1.7 * h),
-	                    -0.42 + 0.08 * sin(w * 0.7 * t + h));
+	const double out = g_mode ? 0.065 + 0.03 * (1 + sin(w * 0.9 * t + h)) : 0.02 + 0.12 * (1 + sin(w * 0.9 * t + h));
+	const double up = g_mode ? -0.14 + 0.03 * sin(w * 1.3 * t + 1.7 * h) + 0.05 * sin(w * 0.5 * t) : -0.14 + 0.10 * sin(w * 1.3 * t + 1.7 * h);
+	P.p = HeadP(0) + V3(s * out, up, -0.42 + (g_mode ? 0.03 : 0.08) * sin(w * 0.7 * t + (g_mode ? 0 : h)));
 	P.R = Turn(0, 0.5 * sin(w * 0.8 * t + h), 0) * Turn(0.6 + 0.4 * sin(w * 1.1 * t + 2 * h), 0, 0) *
 	      Turn(0, 0, 0.5 * sin(w * 0.6 * t + h));
 	return P;
@@ -94,9 +103,15 @@ struct Got
 static std::mutex g_gotLock;
 static std::vector<Got> g_got[2];
 
+static std::atomic<int> g_followed{0}; //!< "left controller: followed" lines (touchonly: it must never be)
 class Print : public IVRDriverLog
 {
-	void Log(const char *m) override { fputs(m, stdout); }
+	void Log(const char *m) override
+	{
+		if (strstr(m, "WMR left controller: followed"))
+			g_followed++;
+		fputs(m, stdout);
+	}
 } g_log;
 class Properties : public IVRProperties
 {
@@ -267,6 +282,30 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 	std::vector<q1opt::Led> leds[2] = {Ring(0), Ring(1)};
 	for (int h = 0; h < 2; h++)
 		q1opt::SetRing(leds[h], kRing[h]);
+	// a Touch controller's ring, in the frame of the pose Meta's tracking gives; its calibration as the sensors HAL keeps
+	// it (wmr_touchleds.h), the IMU off the pose's origin so that the frames the driver tries differ
+	std::vector<q1opt::Led> touch;
+	FILE *calf = touchMode() ? fopen("/dev/shm/00000000000000a1", "w") : nullptr;
+	if (calf)
+		fprintf(calf, "\x01\x02{\"TrackedObject\":{\"ImuPosition\":[0.0056,-0.0071,0.0198],\"ModelPoints\":{");
+	for (int i = 0; i < 22; i++) {
+		const double a = i * 2 * M_PI / 22;
+		q1opt::Led l;
+		l.pos = V3(0.06 * cos(a), 0.03 + 0.06 * sin(a), -0.03 + 0.01 * (i % 2));
+		l.normal = V3(cos(a), sin(a), 0.3).Unit();
+		touch.push_back(l);
+		if (calf)
+			fprintf(calf, "%s\"Point%d\":[%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,70.0,50.0,0.0]", i ? "," : "", i, l.pos.x, l.pos.y, l.pos.z,
+			        l.normal.x, l.normal.y, l.normal.z);
+	}
+	if (calf) {
+		fprintf(calf, "}}}");
+		fclose(calf);
+	}
+	if (FILE *f = touchMode() ? fopen(Q1TOUCH_LIST_PATH, "w") : nullptr) {
+		fprintf(f, "00000000000000a1 2 1\n");
+		fclose(f);
+	}
 	std::mt19937 g(2);
 	std::normal_distribution<double> N;
 	std::uniform_real_distribution<double> U;
@@ -331,7 +370,16 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 					}
 			};
 			double x, y;
-			for (int h = 0; h < 2; h++)
+			if (touchMode()) // the Touch controller: 22 LEDs round its ring, as bright as Meta keeps them
+				for (const q1opt::Led &l : touch) {
+					V3 at, dir;
+					const double c = q1opt::Seen(P[1], l, eye, at, dir);
+					if (c < 0.2 || !cm.Project(w.T() * dir, x, y))
+						continue;
+					const double d = (at - eye).Norm();
+					spot(x, y, 160 * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8));
+				}
+			for (int h = 0; h < (touchMode() ? 1 : 2); h++)
 				for (const q1opt::Led &l : leds[h]) {
 					V3 at, dir;
 					const double c = q1opt::Seen(P[h], l, eye, at, dir);
@@ -346,6 +394,12 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 				if (cm.Project(w.T() * (l - eye).Unit(), x, y))
 					spot(x, y, 150, 1.2);
 			s->cam[i] = {1, (uint32_t)i, 640, 480, 640, (uint32_t)(i * 640 * 480), 0.0004f, 4};
+		}
+		if (touchMode()) { // Meta's pose of it, as the controllers' update gives it
+			const double grip[3] = {P[1].p.x, P[1].p.y, P[1].p.z};
+			const V3 v = q1opt::Log(P[1].R);
+			const double a = v.Norm(), k = a > 1e-9 ? sin(a / 2) / a : 0.5, q[4] = {cos(a / 2), v.x * k, v.y * k, v.z * k};
+			Quest1WmrTouchSeen(1, grip, q);
 		}
 		s->frame_type = Q1CAM_FRAME_CONTROLLER, s->ncams = 4, s->frameset = (uint64_t)n, s->capture_mono_ns = (int64_t)(t * 1e9);
 		__atomic_store_n(&s->seq, s->seq + 1, __ATOMIC_SEQ_CST);
@@ -398,14 +452,18 @@ int main(int argc, char **argv)
 	setvbuf(stdout, nullptr, _IOLBF, 0);
 	const double secs = argc > 1 ? atof(argv[1]) : 12;
 	g_speed = argc > 2 ? atof(argv[2]) : 1, g_hide = argc > 3 ? atof(argv[3]) : 0.3;
-	g_room = argc > 5 ? argv[5] : nullptr;
+	g_room = argc > 5 && strcmp(argv[5], "-") ? argv[5] : nullptr;
+	g_mode = argc > 6 ? !strcmp(argv[6], "close") ? 1 : !strcmp(argv[6], "touch") ? 2 : !strcmp(argv[6], "touchonly") ? 3 : 0 : 0;
+	const bool touch = g_mode >= 2;
+	if (g_mode == 3)
+		g_away = 1;
 	EVRInitError e = InitServerDriverContext(&g_context);
 	(void)e;
 	q1wmr_shm *shm = Share<q1wmr_shm>(Q1WMR_SHM_PATH, sizeof(q1wmr_shm));
 	shm->version = Q1WMR_SHM_VERSION;
 	for (int h = 0; h < 2; h++) {
 		q1wmr_controller *c = &shm->hand[h];
-		c->connected = 1, c->kind = Q1WMR_KIND_REFERENCE, c->battery = 190;
+		c->connected = h == 0 || !touch, c->kind = Q1WMR_KIND_REFERENCE, c->battery = 190;
 		const std::vector<q1opt::Led> l = Ring(h);
 		c->led_count = (uint32_t)l.size();
 		for (size_t i = 0; i < l.size(); i++) {
@@ -440,15 +498,31 @@ int main(int argc, char **argv)
 	g_away = 1; // the left one behind the back for 2 s
 	while (Now() - t0 < b + 2)
 		usleep(100000);
-	g_away = 0;
+	g_away = g_mode == 3;
 	while (Now() - t0 < b + 5)
 		usleep(100000);
 	g_truth[0] += 3300, g_truth[1] -= 3300; // the clock's reading moved (the link's pace changed)
 	while (Now() - t0 < b + 9)
 		usleep(100000);
 	int fails = 0;
+	if (g_mode == 3) {
+		printf("%s touchonly  left : %d times followed, never in sight\n", g_followed ? "FAIL" : "ok  ", g_followed.load());
+		fails += g_followed > 0;
+	} else if (touch) { // the left one only, and while both are in sight
+		Judge("by a Touch", 0, t0, a, b, 0.99, 15, 3, fails);
+		Judge("seen again", 0, t0, b + 2.5, b + 5, 0.99, 15, 3, fails);
+		Judge("clock moved", 0, t0, b + 7, b + 9, 0.99, 15, 3, fails);
+	}
+	if (touch) {
+		wmr.Shutdown();
+		g_stop = true;
+		imu.join(), cam.join();
+		unlink(Q1CAM_CTL_RING_PATH), unlink(Q1CAM_CTL_RING_PATH ".want"), unlink(Q1WMR_SHM_PATH);
+		unlink(Q1TOUCH_LIST_PATH), unlink("/dev/shm/00000000000000a1");
+		return fails ? 1 : 0;
+	}
 	for (int h = 0; h < 2; h++)
-		Judge("both seen", h, t0, a, b, 0.99, 15, 3, fails);
+		Judge(g_mode ? "close" : "both seen", h, t0, a, b, 0.99, 15, 3, fails);
 	Judge("other away", 1, t0, b, b + 2, 0.99, 15, 3, fails);
 	Judge("away 0.3 s", 0, t0, b, b + 0.3, 0.99, 60, 5, fails);
 	Judge("seen again", 0, t0, b + 2.5, b + 5, 0.99, 15, 3, fails);

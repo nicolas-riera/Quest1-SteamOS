@@ -46,7 +46,7 @@ COMPONENTS = {
                                   "src/steamvr-quest1/test_roomview_mesh.cpp", "src/steamvr-quest1/test_wmr_mode.cpp",
                                   "src/steamvr-quest1/test_wmr_pose.cpp", "src/steamvr-quest1/test_wmr_leds.cpp",
                                   "src/steamvr-quest1/test_wmr_track.cpp", "src/steamvr-quest1/test_wmr_lost.cpp",
-                                  "src/steamvr-quest1/test_wmr_pad.cpp",
+                                  "src/steamvr-quest1/test_wmr_pad.cpp", "src/steamvr-quest1/test_wmr_touchleds.cpp",
                                   "tests/test_mkwmrmodel.py"],
                            headset="tracking, display timing, the lens placement"),
     "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,

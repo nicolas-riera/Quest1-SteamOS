@@ -902,8 +902,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.haveCtrlPos = true;
 			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
 			const double tp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+			const double tq[4] = {loc.pose.orientation.w, loc.pose.orientation.x, loc.pose.orientation.y,
+			                      loc.pose.orientation.z};
 			if (!hd.replaced) // else Meta's tracking may have taken the WMR controller for it: never in the way
-				Quest1WmrTouchSeen(h, tp);
+				Quest1WmrTouchSeen(h, tp, tq);
 		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;

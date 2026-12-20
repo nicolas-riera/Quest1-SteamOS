@@ -49,7 +49,7 @@ void Quest1WmrSetIgnored(int hand, bool ignored);
 //! time, for placing the cameras' rays at a frame's capture.
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, vr::HmdMatrix34_t &raw)> headAt);
 
-//! From the Touch controllers' update: where Meta's tracking sees a Touch controller's grip now (OpenXR local space). Its
-//! LEDs flash in the same CONTROLLER frames as the WMR controllers': the tracking keeps them out (user, 2026-12-18: a WMR
-//! controller was sometimes taken for a Touch controller).
-void Quest1WmrTouchSeen(int hand, const double pos[3]);
+//! From the Touch controllers' update: where Meta's tracking sees a Touch controller now (its pose, OpenXR local space;
+//! q: w, x, y, z). Its LEDs flash in the same CONTROLLER frames as the WMR controllers': the tracking keeps them out
+//! (wmr_touchleds.h; user, 2026-12-18: a WMR controller was sometimes taken for a Touch controller).
+void Quest1WmrTouchSeen(int hand, const double pos[3], const double q[4]);

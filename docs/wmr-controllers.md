@@ -993,6 +993,41 @@ print of the LED brightness the driver asks for, and `setbool` for a SteamVR set
 - `test_wmr_mode.cpp`: the hotswap's rules (the cooldown, a button held through a wake-up, the one in use pressed 0.2 s
   before, a press 0.1 s after a release, connections and disconnections).
 
+### The Touch controllers' LEDs kept out by their model (2026-12-20, night)
+
+Worn: "the tracking tends to drop when the controllers are very close, above all with a WMR and a Touch" (user). Meta's
+tracking flashes the Touch controllers' LEDs on the same exposures as the WMR ones, and since 2026-12-18 (a WMR controller
+taken for a Touch one) every blob whose ray passed within 15 cm of a Touch controller's grip was kept out. A cylinder along
+each camera's line of sight, not a sphere: a WMR controller beside the Touch one, or in front of it or behind it, lost its
+own LEDs.
+
+Reproduced in `wmr_sandbox` (new modes: `close`, the two WMR rings 13 to 25 cm apart; `touch`, the right hand a Touch
+controller there, its LEDs drawn in the same frames and its pose given as Meta's tracking gives it; `touchonly`, the same with
+the WMR controller never in sight, which counts the times it is "followed"):
+
+| | close, 2 WMR | touch: found | touch: out of sight and back | touchonly: followed |
+| --- | --- | --- | --- | --- |
+| before | 100 %, 95 % within 2 mm | 262 of 283 frame sets | not found again: 95 % 30 mm off, worst 71 | 0 |
+| blobs kept, a WMR pose refused there | | 100 % | found | 6-7 (7-12 of the Touch's LEDs) |
+| now: its LEDs kept out by its model | 100 % | 100 %, worst 4 mm | found, 95 % within 1 mm | 0 |
+
+So the two WMR controllers close were never the problem; a Touch controller was. Now (`wmr_touchleds.h`):
+- **Its model:** the calibration the sensors HAL keeps for each controller, `/data/vendor/misc/sensors/controllercal/<id>`
+  (readable by all; 15 LEDs on the Quest 1's Touch controllers), the hand's id from q1trackd's `/run/q1track/controllers`.
+- **Its pose at the capture:** the controllers' update gives Meta's pose of it (OpenXR local space) at each update;
+  the optical thread takes it between the two around the capture.
+- **Kept out:** each of its LEDs a camera can see is placed there, and the blobs within 4 px of one are no WMR controller's.
+- **The model's frame:** four are tried (as given or from its `ImuPosition`, the axes as given or with y and z negated
+  like the WMR configurations'); the one whose LEDs land on blobs is used (the sandbox: 96-98 % for the right one, under
+  10 % for the others), and at least half must. The "WMR tracking" log gives the share for each, every 10 s.
+- **Without a model or a fit:** a WMR ring is refused within 7 cm of its grip, and within 25 cm it needs 12 LEDs from a
+  search, 6 from a track (a WMR controller in sight gives 25 to 30).
+
+Checked: the sandbox's 21 checks; `close`, `touch` and `touchonly` at 1 and 3 times the speed, on noise and on the daylight
+room's picture; `test_wmr_touchleds.cpp` (the calibration's format, the ids, the pose between samples, the marking);
+`test_wmr_track.cpp` (a pose where a Touch controller is is still refused). On the headset the model is read; the frame the
+real controllers' poses are in is to be seen with one awake in front of the cameras.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent

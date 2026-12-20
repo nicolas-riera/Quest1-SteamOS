@@ -262,6 +262,8 @@ struct View
 	std::vector<V3> rays;
 	std::vector<int> amplitude; //!< per blob: its peak above its surroundings
 	std::vector<int> owner; //!< per blob: -1, or the controller that took it
+	//! per blob, when not empty: 1 for something else's (a Touch controller's LED: wmr_touchleds.h), never taken
+	std::vector<uint8_t> foreign;
 };
 
 struct Pose
