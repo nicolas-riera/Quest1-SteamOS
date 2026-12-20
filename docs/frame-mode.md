@@ -313,3 +313,20 @@ finish without painting it. Use the current run's timestamped
 eight-second driver minimum and twenty-second polling bound stay in place.
 If Steam exits anyway, systemd waits one second before its first retry and
 five seconds for subsequent retries. See [the headset comparison](performance.md#steam-completion-and-retry).
+
+## 2026-12-19 The dashboard opens when Steam's VR page is there (ported from the fork, 2026-12-10)
+
+`quest1-frame-dashboard.service` opened the dashboard (Steam's VR UI as the main panel) with `vrdash show` a fixed
+25 s after vrdashboard started, and `vrdashboard-run` 30 s after it replaced a dashboard whose vrwebhelper had
+died: the time it took on the slowest boot, paid on every boot. `vrdash show --wait S` (src/steamvr-quest1/
+vrdash.cpp) now checks once a second for the overlay of Steam's main VR page (`valve.steam.gamepadui.main`, the
+`SteamVR` CEF target), opens the dashboard as soon as it exists, asks again until `IsDashboardVisible()` says it
+shows, retries `VR_Init` while vrserver starts, and at the latest after S seconds (40 at boot, 45 after a
+dashboard restart) opens it whatever is there, as before. Ported with the fork's other changes to the same units:
+`TimeoutStartSec=120` so the 60 s compositor wait, the 5 s settling and the 45 s overlay wait fit on a slow boot,
+the compositor poll checks twice a second instead of every 2 s (same 60 s bound), and the watcher reads
+`/proc/<pid>/comm` with the shell builtin instead of forking `cat`, escalating to `kill -9` only when vrdashboard
+is still up. The tool compiles and links against OpenVR's headers and library on the PC (`tests/components.py`
+checks it with `Q1_SDK_DIR`). **Not yet checked on the headset:** the time from boot to the panel (the unit's
+journal prints "Steam's VR page found after N s"), the panel's content when it opens that early, and the faster
+poll on a cold boot.

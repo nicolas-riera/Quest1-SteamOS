@@ -65,7 +65,10 @@ Everything above is the same, except gamescope:
 
 - q1apps waits for vrdashboard before it connects (2026-12-12), at most 60 s. If the dashboard is still missing
   then, q1apps starts it inside its own cgroup, and the next exit of q1apps takes the dashboard bar down until
-  SteamVR restarts. Not seen since the wait.
+  SteamVR restarts. Not seen since the wait. Since 2026-12-19 the wait is skipped when both SteamVR dashboard
+  switches are explicitly false and quest1-frame-dashboard.service is inactive or failed (nothing would open the
+  dashboard); an unreadable, partial or true setting, or a unit that is still up, keeps it (device/holo-desktop.sh,
+  `q1-wait-dashboard`). Not yet measured on the headset.
 - Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
   desktop and the dashboard then stall (see the Performance section of docs/todo.md).
 - Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak

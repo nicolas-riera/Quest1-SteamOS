@@ -2021,3 +2021,38 @@ The 12.09 s difference applies to this missing-paint case only. Waiting for
 completion can delay the dashboard when paint is early. The first retry
 delay drops from 5 s to 1 s if Steam exits. Cold boot time and the effect
 on the first exit still need a reboot measurement.
+
+## 2026-12-19 Ported boot speed-ups: handoff drain, concurrent modem daemons, dashboard waits
+
+Ported from the development fork's work and this branch's measurements. Every change has host tests; none has
+had a headset boot yet, and PR #130 stays draft until one confirms them.
+
+- **Initramfs handoff** (`initrd/init`): after `kill -9 -1` the fixed `sleep 0.2` becomes a bounded poll of
+  `/proc` (`drain`): PID 1 is skipped, a process counts as live while its `exe` symlink exists (a zombie has
+  none), in 10 ms steps, at most 500 ms, then the handover happens whatever is left. The fork's silent Samsung
+  RAM boot of 2026-12-19 measured the handoff at 1.711 s and switch-root at 1.934 s: most of that 223 ms was the
+  fixed sleep, the daemons leave in tens of milliseconds. `tests/test_boot_investigations.py` runs `drain`
+  against fake proc trees (PID 1 alone, a zombie, and a live process). The drain's own handoff time on this
+  branch's boot is unmeasured.
+- **Modem `rpc` stage** (`device/holo-android-modem.sh`): `rmt_storage` and `tftp_server` launch together and
+  are polled together instead of one after the other, removing one `wait_proc` round from the chain. The exact
+  launch strings, the order and the polling rules are unchanged (`tests/test_boot_units.py` pins them). The
+  2026-12-18 measurements put the whole core stage at 854 ms with the serial polls; the saving is the second
+  poll's wait, unmeasured on the headset.
+- **`quest1-apps` dashboard wait** (`device/holo-desktop.sh`): the 60 s wait for vrdashboard is skipped only
+  when both SteamVR dashboard switches (`dashboard.enableDashboard`, `steamvr.startDashboardFromAppLaunch`) are
+  explicitly false and `quest1-frame-dashboard.service` is inactive or failed; an unreadable, partial or true
+  setting keeps the wait, and so does a unit that is still up, whose vrdashboard may still start.
+  `tests/test_boot_units.py` covers every settings and unit-state case. The vrcompositor poll of quest1-apps
+  and quest1-frame-dashboard now checks twice a second instead of every 2 s, same 60 s bound.
+- **Tracking setup binder nodes** (`device/holo-android-tracking.sh`): all four binder nodes get the
+  60-quest1-binder.rules modes (0666) before the non-root clients start, as ueventd would set them later.
+  The fork's boot of 2026-12-19 had ashmemd fail to open Binder at 6.29 s and settingsserver at 7.89 s, before
+  udev changed the metadata at 8.21 s; both recovered after one restart. The host test checks the modes on
+  temporary files; a boot must confirm the aborts are gone.
+- **First-boot swap** (`device/native-setup.sh`): the swapfile unit requires `/var/swap` to be mounted and
+  orders after `systemd-remount-fs.service`; waiting for `local-fs.target` created a cycle through `tmp.mount`
+  and `swap.target`. The fork's combined boot showed no cycle with the new ordering; this branch has not booted
+  a first install since.
+- **Dashboard opening** (`device/holo-frame-mode.sh`, `src/steamvr-quest1/vrdash.cpp`): the dashboard opens as
+  soon as Steam's VR page has its overlay instead of a fixed 25 s (see [frame-mode.md](frame-mode.md#2026-12-19-the-dashboard-opens-when-steam-s-vr-page-is-there-ported-from-the-fork-2026-12-10)).
