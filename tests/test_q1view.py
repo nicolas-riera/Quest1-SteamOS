@@ -76,11 +76,15 @@ def test_no_depth_puts_the_pictures_at_a_fixed_distance(heads):
 
 def test_triangles_cut_at_depth_edges():
     dist = [2.0] * (4 * geometry.VERTS)
-    whole = geometry.triangles(dist)
+    flat = lambda tris: [i for t in tris for i in t]
+    whole = flat(geometry.triangles(dist))
     assert len(whole) == 4 * (geometry.COLS - 1) * (geometry.ROWS - 1) * 6
     dist[10 * geometry.COLS + 10] = 0.5  # a near point: its four cells go
     dist[20 * geometry.COLS + 20] = 0.0  # no depth: its four cells go
-    assert len(geometry.triangles(dist)) == len(whole) - 8 * 6
+    tris = geometry.triangles(dist)
+    assert len(flat(tris)) == len(whole) - 8 * 6
+    assert all(geometry.VERTS * c <= i < geometry.VERTS * (c + 1) for c, t in enumerate(tris) for i in t)
+    assert len(flat(geometry.triangles(dist, None))) == len(whole) - 4 * 6  # the soft surface: only no depth cuts
 
 
 def test_frame_message_round_trip():
@@ -123,3 +127,76 @@ def test_corner_rays_skip_where_the_model_folds_back():
     rays[2 * geometry.COLS + 2] = (0.0, 0.0, -1.0)
     out = geometry.corner_rays(rays)
     assert out[0] == [0.0, 0.0, -1.0] and len(out) == 4
+
+
+HARNESS = r"""
+#include "camera_surface.h"
+#include <stdio.h>
+static float dir[4][HeadSurface::kVerts][3];
+static uint16_t v[4][HeadSurface::kVerts];
+static HeadSurface s;
+int main(int argc, char **argv)
+{
+	FILE *f = fopen(argv[1], "rb"), *o = fopen(argv[2], "wb");
+	float pos[4][3];
+	int n;
+	if (fread(dir, sizeof(dir), 1, f) != 1 || fread(pos, sizeof(pos), 1, f) != 1 || fread(&n, 4, 1, f) != 1)
+		return 1;
+	const float(*d[4])[3] = {dir[0], dir[1], dir[2], dir[3]};
+	s.Configure(d, pos);
+	for (int i = 0; i < n; i++) {
+		int has;
+		float turn[9];
+		if (fread(&has, 4, 1, f) != 1 || fread(turn, sizeof(turn), 1, f) != 1 || fread(v, sizeof(v), 1, f) != 1)
+			return 1;
+		const uint16_t *vp[4] = {v[0], v[1], v[2], v[3]};
+		s.Build(vp, has ? turn : nullptr);
+		for (int c = 0; c < 4; c++)
+			fwrite(s.Vertices(c), 2, HeadSurface::kVerts, o);
+	}
+	return 0;
+}
+"""
+
+
+def test_surface_is_the_headsets(heads, tmp_path):
+    """surface.py against src/camtap/camera_surface.h itself, built here: the same vertices for the same depth views, the
+    head turning between them (float rounding apart: the headset's own build differs from this one as much)"""
+    import shutil
+    import subprocess
+    np = pytest.importorskip("numpy")
+    gxx = shutil.which("g++")
+    if not gxx:
+        pytest.skip("no g++")
+    import surface
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    src = tmp_path / "harness.cpp"
+    src.write_text(HARNESS)
+    exe = tmp_path / "harness"
+    subprocess.run([gxx, "-std=c++17", "-O2", "-I", os.path.join(root, "src", "camtap"), str(src), "-o", str(exe)],
+                   check=True)
+    dirs = np.array([[d if d is not None else (0.0, 0.0, 0.0) for d in r] for _, r in heads.rays], np.float32)
+    pos = np.array([p for p, _ in heads.rays], np.float32)
+    frames, last = [], None
+    for t in (0.0, 0.4, 0.8, 1.2, 3.0):
+        pose, depth, _, _, _ = heads.frame(t)
+        rot = np.array(pose, np.float32).reshape(3, 4)[:, :3]
+        frames.append((None if last is None else last.T @ rot, np.array(depth, np.uint16).reshape(4, -1)))
+        last = rot
+    inp = tmp_path / "in.bin"
+    with open(inp, "wb") as f:
+        f.write(dirs.tobytes() + pos.tobytes() + struct.pack("<i", len(frames)))
+        for turn, v in frames:
+            f.write(struct.pack("<i", turn is not None) + np.asarray(turn if turn is not None else np.eye(3), np.float32).tobytes())
+            f.write(v.tobytes())
+    out = tmp_path / "out.bin"
+    subprocess.run([str(exe), str(inp), str(out)], check=True)
+    want = np.fromfile(out, np.uint16).reshape(len(frames), 4, -1)
+    hs = surface.HeadSurface()
+    hs.configure(dirs, pos)
+    for k, (turn, v) in enumerate(frames):
+        hs.build([v[c] for c in range(4)], turn)
+        got = np.stack([hs.vertices(c) for c in range(4)])
+        used = hs.has
+        rel = np.abs(got[used].astype(float) - want[k][used]) / want[k][used]
+        assert np.median(rel) < 0.001 and np.percentile(rel, 99) < 0.02, (k, np.median(rel), np.percentile(rel, 99), rel.max())

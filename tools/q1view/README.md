@@ -2,9 +2,12 @@
 
 A looking and debugging tool. It shows what the passthrough sees, in a 3D view on the PC with a free camera:
 
-- **the live view:** the four tracking cameras' pictures, each laid on the depth the room view itself uses (the driver's
-  depth views, [docs/passthrough.md](../../docs/passthrough.md)), stitched into one textured mesh. "camera colours" tints
-  each camera, which shows the seams;
+- **the live view:** what the room view draws, from anywhere. The driver's depth of each camera made into the headset's
+  one soft surface for the four (`surface.py`: q1-ptprovider's `camera_surface.h`, ported step for step, and checked
+  against it), and the four pictures stitched on it as the headset stitches each eye's picture (`roomview_gpu.h`): the
+  cameras in the eye's order, each keeping what it sees well, its picture fading over 40 pixels at its edge and its lens's
+  circle, the next ones filling the rest. "camera colours" tints each camera, which shows the seams; "each camera's own
+  depth" shows the driver's depth as it is, before the surface (two cameras then put a thing at two distances);
 - **the room map:** frame set after frame set, the points within 4 m go into cells of 4 cm (kept once seen twice), so
   the room stays built around you as the head moves. "Clear the map" starts it again;
 - **the headset:** its box and the four cameras' frustums, where the headset is. "Head view" (H) puts the camera at the
@@ -19,8 +22,9 @@ python tools/q1view/q1view.py --host root@IP   # over Wi-Fi
 python tools/q1view/q1view.py --fake           # a made-up room, without a headset
 ```
 
-or `q1view.bat` from the Explorer. It opens <http://127.0.0.1:8765> in the browser (WebGL 2). It needs Python 3.8+ and
-Windows' own ssh (OpenSSH, with the headset's key set up as for the rest of the project), and nothing else.
+or `q1view.bat` from the Explorer. It opens <http://127.0.0.1:8765> in the browser (WebGL 2). It needs Python 3.8+ with numpy
+(for the surface; without it, each camera's own depth only) and Windows' own ssh (OpenSSH, with the headset's key set up
+as for the rest of the project). The page takes its boxes from the address too: `?tint=1&follow=1&map=0`.
 
 Controls: drag to look around; WASD (ZQSD on an AZERTY keyboard: the keys' places count) to move, E / Space up, C / Ctrl
 down, Shift faster, the wheel sets the speed; F goes to the headset.
@@ -43,10 +47,15 @@ pictures are placed at 2 m otherwise.
 
 The pictures show your room: q1view writes nothing on the PC; keep screenshots of it out of the repository.
 
+What it leaves out: the cameras' brightness match (q1-ptprovider follows each camera's gain against the others), and the
+late depth's turn (here a frame set's depth and pictures are always the same capture).
+
 ## How it is checked
 
 `tests/test_q1view.py`:
 - the rays are the passthrough's (the same model, the same half pixel);
+- `surface.py` gives the vertices `camera_surface.h` itself gives (built in the test with g++), on a made-up room with the
+  head turning: at most 0.05 % apart;
 - the points of a made-up room land on its surfaces;
 - the messages make the round trip, and a depth read while the driver writes is refused;
 - the mesh is cut at depth edges, and the map keeps a cell only once it is seen twice.

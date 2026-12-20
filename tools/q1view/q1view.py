@@ -80,6 +80,8 @@ class State:
         self.map_lock = threading.Lock()  # the source adds while the server reads
         self.map_on = True
         self.map_bytes, self.map_version = None, -1
+        self.raw = False  # each camera's own depth instead of the headset's one surface
+        self.surface, self.last_rot = None, None
 
     def set_calibration(self, cal):
         cams = sorted(cal["cams"], key=lambda c: c["id"]) if cal else []
@@ -88,9 +90,17 @@ class State:
             return
         self.status = {"state": "computing the cameras' rays"}
         rays = [geometry.camera_rays(c) for c in cams]
-        corners = [{"pos": list(pos), "corners": geometry.corner_rays(r)} for pos, r in rays]
+        corners = [{"pos": list(pos), "corners": geometry.corner_rays(r), "centre": [c["cx"], c["cy"]]}
+                   for (pos, r), c in zip(rays, cams)]
+        try:
+            import surface
+            hs = surface.HeadSurface()
+            hs.configure([[d if d is not None else (0.0, 0.0, 0.0) for d in r] for _, r in rays], [p for p, _ in rays])
+        except ImportError:  # no numpy: each camera's own depth only
+            hs = None
         with self.lock:
             self.cams = rays
+            self.surface, self.last_rot = hs, None
             self.geom = json.dumps({"cams": corners, "cols": geometry.COLS, "rows": geometry.ROWS,
                                     "verts": geometry.VERTS}).encode()
 
@@ -102,18 +112,34 @@ class State:
         pose = f["pose"] if f["flags"] & headset_side.POSE_FOUND else None
         if pose is None:
             return  # nowhere to put it
-        pts, dist = geometry.frame_points(cams, f["depth"], pose, have)
-        idx = geometry.triangles(dist)
+        depth, kind = f["depth"], "raw"
+        if have and self.surface is not None:
+            # the headset's one surface for the four (surface.py), turned with the head since the last frame set as
+            # q1-ptprovider does: last^T now
+            import numpy as np
+            rot = np.array(pose, np.float32).reshape(3, 4)[:, :3]
+            turn = None if self.last_rot is None else self.last_rot.T @ rot
+            self.last_rot = rot
+            v = np.array(depth, np.uint16).reshape(4, geometry.VERTS)
+            self.surface.build([v[c] for c in range(4)], turn)
+            if not self.raw:
+                s = np.stack([self.surface.vertices(c) for c in range(4)])
+                s[~self.surface.has] = 0  # beyond what any eye sees: no depth there, left out
+                depth, kind = s.reshape(-1).tolist(), "surface"
+        pts, dist = geometry.frame_points(cams, depth, pose, have)
+        tris = geometry.triangles(dist, None if kind == "surface" else 1.3)
+        idx = [i for t in tris for i in t]
         grays = geometry.vertex_grays(f["pictures"], f["w"], f["h"])
         if have and self.map_on:
             with self.map_lock:
                 self.map.add(pts, dist, grays)
-        meta = json.dumps({"capture_ns": f["capture_ns"], "depth": have,
+        meta = json.dumps({"capture_ns": f["capture_ns"], "depth": have, "kind": kind if have else "none",
+                           "counts": [len(t) for t in tris],
                            "same_capture": bool(f["flags"] & headset_side.DEPTH_SAME_CAPTURE), "pose": list(pose),
                            "w": f["w"], "h": f["h"], "present": f["present"], "triangles": len(idx) // 3,
                            "map_cells": len(self.map.cells), "map_full": self.map.full}).encode()
         out = [struct.pack("<I", len(meta)), pad4(meta), struct.pack("<%df" % len(pts), *pts),
-               struct.pack("<I", len(idx)), struct.pack("<%dI" % len(idx), *idx)]
+               struct.pack("<I", len(idx)), struct.pack("<%dI" % len(idx), *idx)]  # by camera, counts in meta
         out += [p if len(p) == f["w"] * f["h"] else bytes(f["w"] * f["h"]) for p in f["pictures"]]
         with self.lock:
             self.frame = b"".join(out)
@@ -214,6 +240,9 @@ def handler(state):
             elif path == "/map/clear":
                 with state.map_lock:
                     state.map.clear()
+                self.send(200, b"{}", "application/json")
+            elif path == "/raw":
+                state.raw = q.get("v", "0") == "1"
                 self.send(200, b"{}", "application/json")
             elif path == "/map/on":
                 state.map_on = q.get("v", "1") == "1"

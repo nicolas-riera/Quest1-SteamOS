@@ -124,10 +124,13 @@ def frame_points(cams, depth, pose, have_depth):
 
 
 def triangles(dist, edge=1.3):
-    """The mesh's triangles (vertex numbers over the four cameras): a cell of four vertices that all have a point, cut
-    where its distances differ by more than edge times (a depth edge: the near and the far side are not one surface)."""
-    idx = []
+    """The mesh's triangles, a list per camera (vertex numbers over the four cameras): a cell of four vertices that all
+    have a point, cut where its distances differ by more than edge times (a depth edge: the near and the far side are not
+    one surface; None: never, as the headset's soft surface is drawn)."""
+    out = []
     for c in range(4):
+        idx = []
+        out.append(idx)
         base = c * VERTS
         for y in range(ROWS - 1):
             row = base + y * COLS
@@ -136,10 +139,10 @@ def triangles(dist, edge=1.3):
                 b = a + COLS
                 d0, d1, d2, d3 = dist[a], dist[a + 1], dist[b], dist[b + 1]
                 lo = min(d0, d1, d2, d3)
-                if lo <= 0 or max(d0, d1, d2, d3) > edge * lo:
+                if lo <= 0 or edge is not None and max(d0, d1, d2, d3) > edge * lo:
                     continue
                 idx += (a, a + 1, b, a + 1, b + 1, b)
-    return idx
+    return out
 
 
 def vertex_grays(pictures, w, h):

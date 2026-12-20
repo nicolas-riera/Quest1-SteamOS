@@ -27,7 +27,8 @@
   <div>
     <label><input type="checkbox" id="mesh" checked> Live view</label>
     <label><input type="checkbox" id="asPoints"> as points</label>
-    <label><input type="checkbox" id="tint"> camera colours</label><br>
+    <label><input type="checkbox" id="tint"> camera colours</label>
+    <label><input type="checkbox" id="raw"> each camera's own depth</label><br>
     <label><input type="checkbox" id="map" checked> Room map</label>
     <label><input type="checkbox" id="mapBuild" checked> building</label><br>
     <label><input type="checkbox" id="headset" checked> Headset</label>
@@ -69,25 +70,49 @@ function program(vs, fs) {
   }
   return { p, u };
 }
-// the live view: each vertex's picture coordinates come from its number (camera, column, row of the depth grid)
+// The live view, stitched as the headset stitches each eye's picture (src/camtap/roomview_gpu.h DrawEye, roomview_warp.vert,
+// roomview_warp_share.glsl): the cameras in the eye's order, each in a depth slice of its own behind the ones before, so a
+// camera drawn first keeps what it sees well; its picture fades over 40 pixels from 4 inside its edge and its lens's circle,
+// and the next ones fill what it left (blended front to back); a second round gives whatever is still missing. The picture's
+// gray decoded as the room view does (sRGB). A vertex's picture coordinates come from its number.
 const meshProg = program(`
   layout(location=0) in vec3 aPos; layout(location=1) in float aIdx;
-  uniform mat4 uVP; uniform float uVerts, uCols, uPoint;
-  out vec3 vUV;
+  uniform mat4 uVP; uniform float uVerts, uCols, uPoint, uSlice; uniform vec2 uCentre[4];
+  out vec3 vAt; flat out int vCam;
   void main() {
     float c = floor(aIdx / uVerts), i = aIdx - c * uVerts, row = floor(i / uCols), col = i - row * uCols;
-    vUV = vec3(col * 8.0 / 640.0, row * 8.0 / 480.0, c);
-    gl_Position = uVP * vec4(aPos, 1.0);
-    gl_PointSize = clamp(uPoint / gl_Position.w, 1.0, 8.0);
+    vec2 px = vec2(col, row) * 8.0;
+    vCam = int(c + 0.5);
+    vAt = vec3(px / vec2(640.0, 480.0), 320.0 - length(px - uCentre[vCam]));
+    vec4 p = uVP * vec4(aPos, 1.0);
+    if (uSlice >= 0.0) { // this draw's slice of the depth range (8 slices: 4 cameras, 2 rounds)
+      float z = clamp(p.z / p.w, -1.0, 1.0) * 0.5 + 0.5;
+      p.z = ((uSlice + z * 0.999) / 8.0 * 2.0 - 1.0) * p.w;
+    }
+    gl_Position = p;
+    gl_PointSize = clamp(uPoint / p.w, 1.0, 8.0);
   }`, `
-  uniform sampler2DArray uTex; uniform int uTint; uniform vec3 uTints[4];
-  in vec3 vUV; out vec4 o;
+  uniform sampler2DArray uTex; uniform int uTint, uMode; uniform vec3 uTints[4];
+  in vec3 vAt; flat in int vCam; out vec4 o;
+  float Share() {
+    vec2 size = vec2(640.0, 480.0), px = vAt.xy * size, rim = min(px, size - px);
+    return uMode == 2 ? 1.0 : clamp((min(min(rim.x, rim.y), vAt.z) - 4.0) / 40.0, 0.0, 1.0);
+  }
   void main() {
-    float g = texture(uTex, vUV).r;
+    float a = uMode == 0 ? 1.0 : Share();
+    if (uMode == 3 && a < 0.999) discard; // the depth pass: only what this camera covers wholly
+    float v = texture(uTex, vec3(vAt.xy, float(vCam))).r;
+    float g = v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
     vec3 col = vec3(g);
-    if (uTint == 1) col = mix(col, uTints[int(vUV.z + 0.5)] * (0.4 + g), 0.55);
-    o = vec4(col, 1.0);
+    if (uTint == 1) col = mix(col, uTints[vCam] * (0.4 + g), 0.55);
+    o = vec4(col * a, a);
   }`);
+// the stitched picture over the background
+const blitProg = program(`
+  out vec2 vUV;
+  void main() { vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); vUV = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`, `
+  uniform sampler2D uImg; in vec2 vUV; out vec4 o;
+  void main() { o = texture(uImg, vUV); }`);
 const mapProg = program(`
   layout(location=0) in vec3 aPos; layout(location=1) in float aGray;
   uniform mat4 uVP; uniform float uPoint;
@@ -246,6 +271,10 @@ const TINTS = [[1, 0.45, 0.35], [0.4, 0.85, 1], [0.45, 1, 0.45], [1, 0.85, 0.3]]
 const keys = new Set();
 let last = performance.now();
 function frame(now) {
+  try { draw(now); } catch (e) { pageError = String(e && e.stack || e); }
+  requestAnimationFrame(frame);
+}
+function draw(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   move(dt);
   const dpr = window.devicePixelRatio || 1;
@@ -255,18 +284,7 @@ function frame(now) {
   gl.enable(gl.DEPTH_TEST);
   const fov = $("follow").checked ? 1.6 : 1.2;
   const vp = mul(perspective(fov, cv.width / cv.height, 0.02, 200), viewOf(cam.p, cam.yaw, cam.pitch));
-  if (geom && meshCount && $("mesh").checked) {
-    gl.useProgram(meshProg.p);
-    gl.uniformMatrix4fv(meshProg.u.uVP, false, vp);
-    gl.uniform1f(meshProg.u.uVerts, verts); gl.uniform1f(meshProg.u.uCols, geom.cols);
-    gl.uniform1f(meshProg.u.uPoint, 6 * dpr);
-    gl.uniform1i(meshProg.u.uTint, $("tint").checked ? 1 : 0);
-    gl.uniform3fv(meshProg.u.uTints, TINTS.flat());
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.uniform1i(meshProg.u.uTex, 0);
-    gl.bindVertexArray(meshVao);
-    if ($("asPoints").checked) gl.drawArrays(gl.POINTS, 0, verts * 4);
-    else gl.drawElements(gl.TRIANGLES, meshCount, gl.UNSIGNED_INT, 0);
-  }
+  if (geom && meshCount && $("mesh").checked) drawMesh(vp, dpr);
   if (mapCount && $("map").checked) {
     gl.useProgram(mapProg.p);
     gl.uniformMatrix4fv(mapProg.u.uVP, false, vp);
@@ -281,7 +299,81 @@ function frame(now) {
   gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STREAM_DRAW);
   gl.drawArrays(gl.LINES, 0, l.length / 6);
   gl.bindVertexArray(null);
-  requestAnimationFrame(frame);
+}
+
+// an offscreen target for the stitched picture (its own depth: the slices are not the scene's depths)
+const fbo = gl.createFramebuffer(), fboTex = gl.createTexture(), fboDepth = gl.createRenderbuffer();
+let fboW = 0, fboH = 0;
+function target(w, h) {
+  if (w === fboW && h === fboH) return;
+  fboW = w; fboH = h;
+  gl.bindTexture(gl.TEXTURE_2D, fboTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, fboDepth);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, fboDepth);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+// the eye whose order the cameras are drawn in: the one on the side the free camera is on (the headset: its own bottom and
+// top camera first, then the other side's; ptprovider.cpp)
+function eyeOrder() {
+  if (!pose) return [0, 1, 2, 3];
+  const d = [cam.p[0] - pose[3], cam.p[1] - pose[7], cam.p[2] - pose[11]];
+  const x = pose[0] * d[0] + pose[4] * d[1] + pose[8] * d[2];
+  return x > 0 ? [2, 3, 0, 1] : [0, 1, 2, 3];
+}
+
+function drawMesh(vp, dpr) {
+  const u = meshProg.u;
+  gl.useProgram(meshProg.p);
+  gl.uniformMatrix4fv(u.uVP, false, vp);
+  gl.uniform1f(u.uVerts, verts); gl.uniform1f(u.uCols, geom.cols); gl.uniform1f(u.uPoint, 6 * dpr);
+  gl.uniform1i(u.uTint, $("tint").checked ? 1 : 0);
+  gl.uniform3fv(u.uTints, TINTS.flat());
+  gl.uniform2fv(u.uCentre, geom.cams.map(c => c.centre).flat());
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.uniform1i(u.uTex, 0);
+  gl.bindVertexArray(meshVao);
+  if ($("asPoints").checked) { // each camera's points, as they are
+    gl.uniform1f(u.uSlice, -1); gl.uniform1i(u.uMode, 0);
+    gl.drawArrays(gl.POINTS, 0, verts * 4);
+    gl.bindVertexArray(null);
+    return;
+  }
+  target(cv.width, cv.height);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+  const start = [0, 0, 0, 0];
+  for (let c = 1; c < 4; c++) start[c] = start[c - 1] + meta.counts[c - 1];
+  const order = eyeOrder();
+  let slice = -1;
+  for (let round = 0; round < 2; round++)
+    for (const c of order) {
+      slice++;
+      if (!meta.counts[c]) continue;
+      gl.uniform1f(u.uSlice, slice);
+      // first what it covers wholly into the depth, then its share of what is left
+      gl.colorMask(false, false, false, false); gl.depthMask(true); gl.disable(gl.BLEND);
+      gl.uniform1i(u.uMode, round ? 2 : 3);
+      gl.drawElements(gl.TRIANGLES, meta.counts[c], gl.UNSIGNED_INT, start[c] * 4);
+      gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND);
+      gl.uniform1i(u.uMode, round ? 2 : 1);
+      gl.drawElements(gl.TRIANGLES, meta.counts[c], gl.UNSIGNED_INT, start[c] * 4);
+    }
+  gl.depthMask(true); gl.disable(gl.BLEND); gl.depthFunc(gl.LESS);
+  gl.bindVertexArray(null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.useProgram(blitProg.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fboTex); gl.uniform1i(blitProg.u.uImg, 0);
+  gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST);
 }
 
 function move(dt) {
@@ -325,6 +417,7 @@ $("goHead").onclick = toHead;
 // a clicked box or button gives the focus back: the keys move the camera, Space does not tick a box
 document.querySelectorAll("#panel input, #panel button").forEach(el => el.addEventListener("click", () => el.blur()));
 $("clearMap").onclick = () => fetch("/map/clear");
+$("raw").onchange = e => fetch("/raw?v=" + (e.target.checked ? 1 : 0));
 $("mapBuild").onchange = e => fetch("/map/on?v=" + (e.target.checked ? 1 : 0));
 $("pictures").onchange = e => { $("pics").style.display = e.target.checked ? "" : "none"; };
 
@@ -350,11 +443,13 @@ async function frames() {
         takeFrame(b);
         n++;
       }
-    } catch (e) { await sleep(1000); }
+    } catch (e) { pageError = String(e && e.stack || e); await sleep(1000); }
     if (performance.now() - t0 > 1000) { shownFps = n * 1000 / (performance.now() - t0); n = 0; t0 = performance.now(); }
   }
 }
-let shownFps = 0;
+let shownFps = 0, pageError = "";
+addEventListener("error", e => { pageError = e.message + " (line " + e.lineno + ")"; });
+addEventListener("unhandledrejection", e => { pageError = String(e.reason && e.reason.stack || e.reason); });
 async function maps() {
   for (;;) {
     if ($("map").checked) try { takeMap(await (await fetch("/map")).arrayBuffer()); } catch (e) {}
@@ -366,13 +461,18 @@ async function status() {
     try {
       const s = await (await fetch("/status")).json();
       const lines = [s.state + (s.camera_fps !== undefined ? ` - cameras ${s.camera_fps}/s, depth ${s.depth_fps}/s` : "")];
-      if (meta) lines.push(`shown ${shownFps.toFixed(1)}/s, ${meta.depth ? "depth" : "NO depth (pictures at 2 m)"}, ` +
+      if (meta) lines.push(`shown ${shownFps.toFixed(1)}/s, ${meta.kind === "surface" ? "the headset's surface" : meta.depth ? "each camera's own depth" : "NO depth (pictures at 2 m)"}, ` +
                            `${meta.triangles} triangles, map ${mapCount} of ${meta.map_cells} cells${meta.map_full ? " (full)" : ""}`);
       $("status").innerHTML = lines.map(x => x.replace(/&/g, "&amp;").replace(/</g, "&lt;")).join("\n") +
-        (s.missing || []).map(m => `\n<span class="bad">${m.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`).join("");
+        (pageError ? [pageError] : []).concat(s.missing || []).map(m => `\n<span class="bad">${m.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`).join("");
     } catch (e) { $("status").innerHTML = '<span class="bad">q1view.py is not running</span>'; }
     await sleep(1000);
   }
+}
+// the boxes from the address too, e.g. ?tint=1&follow=1&map=0 (a bookmark of a way to look)
+for (const [k, v] of new URLSearchParams(location.search)) {
+  const el = $(k);
+  if (el && el.type === "checkbox") { el.checked = v === "1"; if (el.onchange) el.onchange({ target: el }); }
 }
 loadGeom().then(() => { frames(); maps(); });
 status();

@@ -1132,6 +1132,12 @@ already publishes (the depth views, the capture poses, the camera ring) and the 
 half pixel as `PixelRay`). Nothing runs on the headset unless it runs: a Python script goes over ssh at each start and ends
 with the connection.
 
+The first version drew the driver's depth views as they are, each camera's mesh whole: "it looks badly broken" (user).
+Two cameras put a thing at two distances (the room view never draws that depth: it makes one surface of the four first),
+and drawn whole over each other they made a speckle of both. It now does both steps as the headset: the surface
+(`tools/q1view/surface.py`, `camera_surface.h` ported to numpy and checked against the header itself: at most 0.05 %
+apart) and the stitching of `roomview_gpu.h` (the eye's order, a depth slice per camera, the 40-pixel fades, two rounds).
+
 Two facts learnt on the way:
 - The camera ring had pictures at 26-30 a second with the headset lying on a desk, nobody wearing it, panels off. The
   pipeline section's "frames flow only while the panels' TE runs" was true when it was written; it no longer is.
