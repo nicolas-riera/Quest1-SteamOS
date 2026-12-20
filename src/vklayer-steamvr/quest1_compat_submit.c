@@ -32,7 +32,7 @@ struct submit_job
 	VkFence app_fence;
 	VkFence fence; // internal, when there are timeline signals or binary semaphores to recycle
 	bool fence_lost; // its submission failed: the fence never signals (the completer must not wait for it)
-	bool has_signals;
+	bool needs_fence; // owns a binary wait or has a timeline signal
 };
 
 static void job_free(struct submit_job *j)
@@ -54,26 +54,53 @@ static void job_free(struct submit_job *j)
 	free(j);
 }
 
-static struct submit_job *job_build(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
+// The worker resolves a job's waits before it submits any of it. A timeline signal must get to the GPU
+// before a later batch can wait on it (even indirectly, through a host wait and signal). On the Quest
+// the first signal timed out every time with both batches in one job (2026-12-20, docs/steamvr-port.md).
+// Also bound each job to the worker's stack array, keeping the remaining batches for the next job.
+#define JOB_BATCHES 64
+
+static struct submit_job *job_build(VkQueue queue, uint32_t n, const VkSubmitInfo *submits)
 {
+	if (n > JOB_BATCHES)
+		n = JOB_BATCHES;
+	for (uint32_t b = 0; b + 1 < n; b++) {
+		if (submits[b].signalSemaphoreCount &&
+		    find_struct(submits[b].pNext, VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)) {
+			n = b + 1;
+			break;
+		}
+	}
+
 	struct submit_job *j = calloc(1, sizeof(*j));
+	if (!j)
+		return NULL;
 	j->queue = queue;
-	j->app_fence = fence;
-	j->nbatches = n;
 	j->batches = calloc(n ? n : 1, sizeof(struct batch));
+	if (!j->batches) {
+		free(j);
+		return NULL;
+	}
+	j->nbatches = n;
 	for (uint32_t b = 0; b < n; b++) {
 		const VkSubmitInfo *s = &submits[b];
 		struct batch *x = &j->batches[b];
 		const VkTimelineSemaphoreSubmitInfo *tl =
 		    find_struct(s->pNext, VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO);
 		// room for a binary semaphore per timeline wait and signal (see worker_main)
-		x->wait_sems = calloc(s->waitSemaphoreCount + 1, sizeof(VkSemaphore));
-		x->wait_stages = calloc(s->waitSemaphoreCount + 1, sizeof(VkPipelineStageFlags));
-		x->waits = calloc(s->waitSemaphoreCount + 1, sizeof(struct timeline_op));
-		x->signal_sems = calloc(2 * s->signalSemaphoreCount + 1, sizeof(VkSemaphore));
-		x->signals = calloc(s->signalSemaphoreCount + 1, sizeof(struct timeline_op));
-		x->cmds = calloc(s->commandBufferCount + 1, sizeof(VkCommandBuffer));
-		memcpy(x->cmds, s->pCommandBuffers, s->commandBufferCount * sizeof(VkCommandBuffer));
+		size_t nw = s->waitSemaphoreCount, nsig = s->signalSemaphoreCount, nc = s->commandBufferCount;
+		x->wait_sems = calloc(nw + 1, sizeof(VkSemaphore));
+		x->wait_stages = calloc(nw + 1, sizeof(VkPipelineStageFlags));
+		x->waits = calloc(nw + 1, sizeof(struct timeline_op));
+		x->signal_sems = calloc(2 * nsig + 1, sizeof(VkSemaphore));
+		x->signals = calloc(nsig + 1, sizeof(struct timeline_op));
+		x->cmds = calloc(nc + 1, sizeof(VkCommandBuffer));
+		if (!x->wait_sems || !x->wait_stages || !x->waits || !x->signal_sems || !x->signals || !x->cmds) {
+			job_free(j);
+			return NULL;
+		}
+		if (nc)
+			memcpy(x->cmds, s->pCommandBuffers, nc * sizeof(VkCommandBuffer));
 
 		uint32_t nb = 0;
 		for (uint32_t i = 0; i < s->waitSemaphoreCount; i++) {
@@ -95,7 +122,7 @@ static struct submit_job *job_build(VkQueue queue, uint32_t n, const VkSubmitInf
 				x->signals[x->nsignals].sem = t;
 				x->signals[x->nsignals++].value =
 				    tl && i < tl->signalSemaphoreValueCount ? tl->pSignalSemaphoreValues[i] : 0;
-				j->has_signals = true;
+				j->needs_fence = true;
 			} else {
 				x->signal_sems[ns++] = s->pSignalSemaphores[i];
 			}
@@ -122,7 +149,8 @@ static VkFence fence_take(struct device *d)
 	pthread_mutex_unlock(&d->mutex);
 	if (f == VK_NULL_HANDLE) {
 		VkFenceCreateInfo ci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-		d->CreateFence(d->handle, &ci, NULL, &f);
+		if (d->CreateFence(d->handle, &ci, NULL, &f) != VK_SUCCESS)
+			return VK_NULL_HANDLE;
 	}
 	return f;
 }
@@ -159,7 +187,6 @@ static void *worker_main(void *arg)
 		// this process signals the value and is still in flight, wait on the binary semaphore it
 		// signals along (once: a binary wait consumes it); otherwise wait on the CPU. A CPU wait
 		// drains the GPU and costs a thread round trip, a GPU wait keeps the queues busy.
-		bool owns_bins = false;
 		for (uint32_t b = 0; b < j->nbatches; b++) {
 			struct batch *x = &j->batches[b];
 			for (uint32_t i = 0; i < x->nwaits; i++) {
@@ -178,7 +205,7 @@ static void *worker_main(void *arg)
 					w->bin = src->bin;
 					x->wait_sems[x->info.waitSemaphoreCount] = w->bin;
 					x->wait_stages[x->info.waitSemaphoreCount++] = w->stage;
-					owns_bins = true;
+					j->needs_fence = true;
 					d->gpu_waits++;
 				}
 				pthread_mutex_unlock(&d->mutex);
@@ -192,16 +219,19 @@ static void *worker_main(void *arg)
 			// every timeline signal also signals a fresh binary semaphore, for later GPU waits
 			for (uint32_t i = 0; i < x->nsignals; i++) {
 				VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-				if (d->CreateSemaphore(d->handle, &ci, NULL, &x->signals[i].bin) == VK_SUCCESS)
-					x->signal_sems[x->info.signalSemaphoreCount++] = x->signals[i].bin;
+				VkSemaphore bin;
+				if (d->CreateSemaphore(d->handle, &ci, NULL, &bin) == VK_SUCCESS) {
+					x->signals[i].bin = bin;
+					x->signal_sems[x->info.signalSemaphoreCount++] = bin;
+				}
 			}
 		}
 
-		VkSubmitInfo infos[64];
-		uint32_t n = j->nbatches < 64 ? j->nbatches : 64;
+		VkSubmitInfo infos[JOB_BATCHES];
+		uint32_t n = j->nbatches;
 		for (uint32_t b = 0; b < n; b++)
 			infos[b] = j->batches[b].info;
-		bool fenced = j->has_signals || owns_bins;
+		bool fenced = j->needs_fence;
 		if (fenced)
 			j->fence = fence_take(d);
 
@@ -271,8 +301,9 @@ static void *completer_main(void *arg)
 				for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
 					counter_signal(j->batches[b].signals[i].sem->sh, j->batches[b].signals[i].value);
 			fence_give(d, j->fence);
-		} else if (j->has_signals) {
-			// no internal fence (it could not be made): the queue drained instead, or its waiters would wait for ever
+		} else if (j->needs_fence) {
+			// Without a fence, drain before publishing signals or destroying a binary semaphore
+			// consumed by this job. A split-off wait can own one even with no signals of its own.
 			pthread_mutex_lock(&d->queue_mutex);
 			d->QueueWaitIdle(j->queue);
 			pthread_mutex_unlock(&d->queue_mutex);
@@ -320,16 +351,37 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 	struct device *d = device_of(queue);
 	q1_rt_cap();
 	ft("submit", (int64_t)(uint64_t)fence);
+	// Publish the whole call in order, or none on allocation failure. Even a zero-batch call can carry a fence.
+	struct submit_job *first = NULL, *last = NULL;
+	uint32_t jobs = 0, at = 0;
+	do {
+		struct submit_job *j = job_build(queue, n - at, n ? submits + at : NULL);
+		if (!j) {
+			while (first) {
+				struct submit_job *next = first->next;
+				job_free(first);
+				first = next;
+			}
+			return VK_ERROR_OUT_OF_HOST_MEMORY;
+		}
+		if (last)
+			last->next = j;
+		else
+			first = j;
+		last = j;
+		jobs++;
+		at += j->nbatches;
+	} while (at < n);
+	last->app_fence = fence;
 	qsp_submit(n, submits);
 	qmc_submit(n, submits); // (after the pose's snapshots are settled)
-	struct submit_job *j = job_build(queue, n, submits, fence);
 	pthread_mutex_lock(&d->mutex);
 	if (d->tail)
-		d->tail->next = j;
+		d->tail->next = first;
 	else
-		d->head = j;
-	d->tail = j;
-	d->inflight++;
+		d->head = first;
+	d->tail = last;
+	d->inflight += jobs;
 	pthread_cond_broadcast(&d->cond);
 	pthread_mutex_unlock(&d->mutex);
 	qrw_submitted(queue, n, submits); // vrcompositor's transfer ring taken round (quest1_ringwrap.c)
