@@ -13,7 +13,7 @@
 
 > **Disclaimer: this whole project was entirely vibecoded.** Every line of code, every
 > script and this README were written by an AI, directed by a human who did not write the
-> code, but were tested on real hardware, on several headsets, by several people.
+> code, but has been tested on real hardware, on several headsets, by several people.
 
 ![banner](docs/readme_banner_RxVReality.jpeg)  
 *(Source : [RxVReality](https://www.reddit.com/user/RxVReality/))*
