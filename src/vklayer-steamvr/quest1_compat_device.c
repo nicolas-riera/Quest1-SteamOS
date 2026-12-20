@@ -217,7 +217,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(in->handle, "vkGetPhysicalDeviceMemoryProperties"))(pd, &d->memprops);
 	pthread_mutex_init(&d->mutex, NULL);
 	pthread_mutex_init(&d->queue_mutex, NULL);
-	pthread_cond_init(&d->cond, NULL);
+	pthread_condattr_t ca;
+	pthread_condattr_init(&ca);
+	pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+	pthread_cond_init(&d->cond, &ca);
+	pthread_condattr_destroy(&ca);
 	pthread_create(&d->worker, NULL, worker_main, d);
 	pthread_create(&d->completer, NULL, completer_main, d);
 	uint64_t t2 = now_ns();
