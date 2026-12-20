@@ -25,6 +25,12 @@ def sh_or_skip():
     return sh
 
 
+def write_lf(path, text):
+    # Path.write_text(newline=) needs Python 3.10; macOS CI has 3.9.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 def script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=1200):
     text = SOURCE.read_text(encoding="utf-8")
     body = text.split("cat > /usr/local/sbin/quest1-wait-steam <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
@@ -34,7 +40,7 @@ def script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=1200):
     body = body.replace("MARGIN_S=2", "MARGIN_S=%s" % margin_s)
     body = body.replace("MAX_MS=20000", "MAX_MS=%d" % max_ms)
     p = tmp_path / "quest1-wait-steam"
-    p.write_text(body, encoding="utf-8", newline="\n")
+    write_lf(p, body)
     return p
 
 
@@ -42,7 +48,7 @@ def fake_systemctl(tmp_path, epoch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     p = bin_dir / "systemctl"
-    p.write_text("#!/bin/sh\necho '%s'\n" % epoch, encoding="utf-8", newline="\n")
+    write_lf(p, "#!/bin/sh\necho '%s'\n" % epoch)
     p.chmod(0o755)
     return str(bin_dir)
 

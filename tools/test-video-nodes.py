@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-source = (Path(__file__).resolve().parents[1] / "device/holo-steam-session.sh").read_text()
+source = (Path(__file__).resolve().parents[1] / "device/holo-steam-session.sh").read_text(encoding="utf-8")
 
 
 def installed(path):

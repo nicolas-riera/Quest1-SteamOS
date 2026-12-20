@@ -17,7 +17,7 @@ SOURCE = Path(ROOT) / "device" / "holo-frame-mode.sh"
 
 
 def helper(area, name):
-    source = SOURCE.read_text()
+    source = SOURCE.read_text(encoding="utf-8")
     return source.split(f"cat > /usr/local/sbin/{name} <<", 1)[1].split("\n", 1)[1].split("\nEOF", 1)[0]
 
 
