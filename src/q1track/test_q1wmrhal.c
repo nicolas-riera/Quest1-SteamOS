@@ -139,11 +139,11 @@ static void test_clock(void)
 static void test_presence(void)
 {
 	int asleep = 0;
-	CHECK(q1wmr_hal_presence(1, 0, 0, 0, &asleep) && !asleep);  /* there and awake */
-	CHECK(q1wmr_hal_presence(1, 1, 1, 0, &asleep) && asleep);   /* resting */
-	CHECK(q1wmr_hal_presence(0, 0, 1, 5000000000ll, &asleep) && asleep); /* switched off 5 s ago: kept, asleep */
-	CHECK(!q1wmr_hal_presence(0, 0, 1, Q1WMR_HAL_KEEP_NS, &asleep) && !asleep); /* gone for good */
-	CHECK(!q1wmr_hal_presence(0, 0, 0, 0, &asleep));             /* never there: the Touch controller's place */
+	CHECK(q1wmr_hal_presence(1, 0, &asleep) && !asleep); /* there and awake */
+	CHECK(q1wmr_hal_presence(1, 1, &asleep) && asleep);  /* resting, or hidden by the driver */
+	/* switched off: gone at once, its hand's Touch controller free (it was kept 2 min and the Touch put to sleep) */
+	CHECK(!q1wmr_hal_presence(0, 0, &asleep) && !asleep);
+	CHECK(!q1wmr_hal_presence(0, 1, &asleep) && !asleep);
 }
 
 int main(void)

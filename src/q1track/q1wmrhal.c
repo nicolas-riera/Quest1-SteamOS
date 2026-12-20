@@ -79,7 +79,6 @@ static uint64_t g_id[2] = {Q1WMR_HAL_ID_LEFT, Q1WMR_HAL_ID_RIGHT}; /* each hand'
 static int g_on[2];          /* the WMR controller is the one of its hand */
 static int g_asleep[2];      /* and it rests (q1wmr_controller::asleep): asleep for Meta too, as a Touch put down */
 static int64_t g_gap[2];     /* until then neither is connected: the HAL reads the calibration at a connection */
-static int64_t g_fresh_at[2]; /* when q1wmrd last had it with a recent sample */
 static uint32_t g_vgen;      /* changes of those */
 static uint32_t g_seen_vgen; /* g_vgen in the generation the caller got last */
 #define VGEN_SHIFT 20
@@ -151,14 +150,15 @@ static void ids_update_one(void *hal)
 			const struct q1wmr_controller *c = &s->hand[h];
 			fresh = __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && c->led_count >= 8 &&
 				now - __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE) < STALE_NS;
-			resting = __atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE);
+			/* hidden by the driver (wmr_acquire.h): asleep for Meta too. Its IMU alone held back, Meta's tracker went
+			 * on matching it in the images, found the camera seconds ahead of its IMU and slept its vision thread 5 ms
+			 * a frame, for both controllers (2026-12-19) */
+			resting = __atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE) || __atomic_load_n(&c->hidden, __ATOMIC_ACQUIRE);
 		}
-		if (fresh)
-			g_fresh_at[h] = now;
 		/* asleep: Meta's tracker goes on looking for an awake controller that sends nothing: with both left at rest it
 		 * took 1.5 cores from the rest, and the head's map tracking was lost all the time (2026-12-19) */
 		int asleep;
-		const int on = q1wmr_hal_presence(fresh, resting, g_on[h], now - g_fresh_at[h], &asleep);
+		const int on = q1wmr_hal_presence(fresh, resting, &asleep);
 		if (asleep != g_asleep[h]) {
 			__atomic_store_n(&g_asleep[h], asleep, __ATOMIC_RELEASE);
 			g_vgen++;
@@ -245,8 +245,11 @@ EXPORT int syncboss_input_enumerate(void *hal, struct sb_device *out, int *count
 }
 
 /* The caller waits for a generation other than its own: libsyncboss' changes and ours are one number to it. The wait
- * goes to libsyncboss in slices, with a look at q1wmrd's controllers between them. The HAL calls it about once a
- * minute only (2026-12-19): the stream thread looks at q1wmrd's controllers too (stream_ids). */
+ * goes to libsyncboss in slices, with a look at q1wmrd's controllers between them. libsyncboss' wait returns 0 when its
+ * time is up, as when the generation changed (-110 only for no time at all; read from its code 2026-12-19): taken for a
+ * change, the first slice went back to the HAL with nothing new, and the HAL came back about a minute later, so a
+ * controller switched on, woken or put down reached Meta's tracking up to a minute late. A slice that ends with the same
+ * generation is now one more slice. */
 EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32_t *gen, uint32_t timeout_ms,
                                                                struct sb_device *out, int *count)
 {
@@ -261,11 +264,13 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32
 		if (g_vgen != g_seen_vgen)
 			return syncboss_input_enumerate(hal, out, count, gen);
 		const uint32_t slice = left < 250 ? left : 250;
-		uint32_t g = *gen - (g_seen_vgen << VGEN_SHIFT);
+		const uint32_t want = *gen - (g_seen_vgen << VGEN_SHIFT);
+		uint32_t g = want;
 		if (count)
 			*count = cap;
 		int r = real(hal, &g, slice, out, count);
-		if (r != -ETIMEDOUT || left <= slice) {
+		const int slice_over = r == -ETIMEDOUT || (r == 0 && g == want);
+		if (!slice_over || left <= slice) {
 			if (!r && out && count)
 				*count = list_edit(hal, out, *count, cap);
 			*gen = g + (g_seen_vgen << VGEN_SHIFT);
@@ -378,7 +383,7 @@ static int stream_next(struct sb_record *rec)
 	if (!s || !st.clock.have)
 		return 0;
 	for (int h = 0; h < 2; h++) {
-		/* hidden by the driver: no IMU, so that Meta's tracker does not look for it (wmr_acquire.h) */
+		/* asleep, or hidden by the driver (wmr_acquire.h): no IMU, as a Touch controller put down */
 		const int on = __atomic_load_n(&g_on[h], __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_asleep[h], __ATOMIC_ACQUIRE) &&
 			       !__atomic_load_n(&s->hand[h].hidden, __ATOMIC_ACQUIRE);
 		const uint64_t id = __atomic_load_n(&g_id[h], __ATOMIC_ACQUIRE);

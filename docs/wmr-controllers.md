@@ -560,10 +560,18 @@ q1wmrd had it again within 4 s, but the shim looked at q1wmrd's controllers only
 exposure (38 us), at which a WMR controller's LEDs don't show. Once both controllers were dropped after a moment without
 samples (21:38:20) and nothing looked again. The HAL's stream thread, which comes by for every headset IMU sample, now
 looks every 250 ms (`ids_update`, one thread at a time): the shim had the controllers back 0.2 s after q1wmrd (21:53:45).
-Meta's tracking still waited for the HAL's next enumeration ("No tracked objects initialized!!" until 21:54), since the
-HAL had told it they were gone: a controller gone now stays in the device list for 2 minutes as a sleeping one, as a
-Touch controller put down (`q1wmr_hal_presence`), and is followed again as soon as its IMU records come back. Not yet
-checked worn. Meanwhile the Touch controller of that hand stays asleep too.
+Meta's tracking still waited for the HAL's next enumeration ("No tracked objects initialized!!" until 21:54).
+
+That minute was ours. `syncboss_input_wait_for_device_change_and_enumerate` keeps its timeout and returns 0 when it runs
+out, as it does after a change; it returns -ETIMEDOUT only for a zero timeout, and -ECANCELED when cancelled (read in
+libsyncboss, 2026-12-19). The shim cuts the HAL's wait into 250 ms slices to put its own changes in, and took the 0 at the
+end of the first slice for a change: the HAL got an unchanged list back and waited its whole timeout again, about a minute.
+A slice that ends with the generation unchanged is now one more slice (22:03): after a tracking restart both controllers
+were back in Meta's tracking within 6 s.
+
+For a while a controller gone stayed in the list for 2 minutes as a sleeping one, to bridge that minute. It made things
+worse and was removed: the WMR controller held its hand, so a Touch controller switched on meanwhile was put to sleep at
+each enumeration and seemed to disconnect at once (worn, 22:17). A controller gone now leaves the list at once.
 
 ### Installed by the scripts
 
@@ -582,16 +590,27 @@ them apart with its fuser's prediction (`Correspondence\UseFuserErrorForDisambig
 gravity direction narrows the brute matching's hypotheses, so a correct and well-timed IMU also helps here.
 
 Meta's tracker can't be told which is which, so the driver hides one controller from it while the two can be confused
-(`wmr_acquire.h`): its LEDs at the lowest brightness and its IMU records held back by the shim (shared memory version 8,
-`hidden`), without which Meta's tracker does not follow it. Both awake and lost for 0.5 s: the right one hidden, the left
-one looked for alone, turns every 3 s; the visible one found: the hidden one back, looked for with the other one
-tracked. Both tracked with their rings closer than 7 cm: the one found last hidden for 1.5 s at least. Not yet checked
-worn.
+(`wmr_acquire.h`): its LEDs at the lowest brightness and the controller asleep for Meta (shared memory version 8,
+`hidden`). Both awake and lost for 0.5 s: the right one hidden, the left one looked for alone, turns every 3 s; the
+visible one found: the hidden one back, looked for with the other one tracked. Both tracked with their rings closer than
+7 cm: the one found last hidden for 1.5 s at least.
+
+Worn (22:04-22:07) it did not work: the right controller tracked until the left one jumped onto it, then flew away as if
+disconnected (its buttons still worked), then nothing tracked. The hidden controller had only its IMU records held back.
+Meta's tracker went on matching it in the images, found the camera seconds ahead of its IMU ("Camera is ahead of IMU by
+2820 ms! Sleeping vision thread for 5 ms", every frame set) and slept its vision thread, for both controllers. A hidden
+controller is now asleep in the device list (`ids_update_one`), as one at rest; not checked worn.
+
+### Paused (2026-12-20)
+
+The user paused the WMR work after that evening: nothing tracked reliably, and the Touch controllers were blocked after
+the WMR ones were switched off (the 2-minute keep above, removed). On the development headset `q1-wmr` is stopped and
+disabled; without q1wmrd's controllers the shim passes libsyncboss' list through and camtap holds no frame set.
 
 ## Left to do
 
-- Both controllers tracked together, worn: the last fixes (brightness, reconnection) are not yet checked worn.
-- Left or right confusion (above): the hiding is not yet checked worn.
+- Paused (above). To start again from: both controllers tracked together, worn; the left or right confusion (the hiding
+  as asleep is not checked worn); Meta's tracker taking 3 s and more to find a controller woken or shown again.
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
 - The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).
