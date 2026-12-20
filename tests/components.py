@@ -35,7 +35,8 @@ COMPONENTS = {
     "app": dict(owns=["app/"], build="go", tests=[], headset="the flash, on a real Quest 1"),
     # --- native code: the driver, the layer, Monado ------------------------------------------------------------
     "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
-                           entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"])],
+                           entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"]),
+                                    ("src/steamvr-quest1/vrdash.cpp", ["-std=c++17"])],
                            tests=["src/steamvr-quest1/test_lens_model.cpp",
                                   "src/steamvr-quest1/test_chaperone_show.cpp",
                                   "src/steamvr-quest1/test_stereo_sgm.cpp",
