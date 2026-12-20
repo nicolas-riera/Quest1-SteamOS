@@ -243,12 +243,6 @@ Oculus, Quest and Horizon are trademarks of Meta Platforms. Steam, SteamVR, Stea
 Frame are trademarks of Valve Corporation. Windows and Windows Mixed Reality are trademarks of
 the Microsoft group of companies.
 
-Windows Mixed Reality motion controllers are supported by this project's own code, so that
-hardware people own keeps working. It contains no Microsoft code, driver, firmware or file, and
-needs none: the controllers' protocol comes from the open source Monado project, and each
-controller's LED layout is read from the controller itself. Microsoft's driver was only studied
-to learn how the controllers behave ([wmr-controllers](docs/wmr-controllers.md)).
-
 No firmware, library or software from Meta, Valve or Microsoft is included in this repository or in
 its releases: the installer downloads them on your own machine,
 from Valve's servers and from Meta's last Quest 1 update image.
