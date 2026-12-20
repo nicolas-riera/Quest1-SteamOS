@@ -196,9 +196,20 @@ struct q1wmr_feed {
  * percentile less the 5 ms): fewer frames dropped, but the IMU that much off the cameras, and lost at every fast move.
  */
 
-/* The next sample due, at time *t (CLOCK_MONOTONIC), or 0 when the newest WMR sample was reached. */
-static inline int q1wmr_feed_next(struct q1wmr_feed *f, const struct q1wmr_controller *c, int64_t *t, float accel[3],
-                                  float gyro[3])
+/*
+ * A sample is read under its slot's sequence counter, as q1wmrd writes it: a sample read while it was written could mix
+ * one sample's time with another's values. Nor is a sample taken that is dated after now (plus Q1WMR_HAL_AHEAD_NS):
+ * no writer can have it, and one such record ends a controller's IMU in Meta's tracker for good. It keeps the
+ * newest time it was given and drops every record dated before it as "not increasing", so its attitude buffer stays
+ * empty ("No attitude buffer entries for prediction") and the controller is never tracked again. Found on the replay
+ * bench (2026-12-20): wmrrec play rewrites the whole slot under the counter, the recording's times first, and the shim
+ * read one of them, from the recording's boot, 13106 s ahead (seen in trackingservice with gdb).
+ */
+#define Q1WMR_HAL_AHEAD_NS 100000000ll
+
+/* The next sample due, at time *t (CLOCK_MONOTONIC), or 0 when the newest WMR sample was reached. now: CLOCK_MONOTONIC. */
+static inline int q1wmr_feed_next(struct q1wmr_feed *f, const struct q1wmr_controller *c, int64_t now, int64_t *t,
+                                  float accel[3], float gyro[3])
 {
 	for (;;) {
 		if (f->have == 2 && f->next <= f->b.time_ns) {
@@ -215,15 +226,26 @@ static inline int q1wmr_feed_next(struct q1wmr_feed *f, const struct q1wmr_contr
 			f->next += Q1WMR_HAL_STEP_NS;
 			return 1;
 		}
+		const uint32_t seq = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
+		if (seq & 1)
+			return 0; /* being written: at the next call */
 		const uint32_t n = __atomic_load_n(&c->imu_count, __ATOMIC_ACQUIRE);
 		if (n == f->count)
 			return 0;
-		if (n - f->count > Q1WMR_IMU_RING / 2) { /* far behind, or another q1wmrd: from the newest one */
-			f->count = n - 1;
+		uint32_t count = f->count;
+		const int behind = n - count > Q1WMR_IMU_RING / 2; /* far behind, or another q1wmrd: from the newest one */
+		if (behind)
+			count = n - 1;
+		struct q1wmr_imu_sample s;
+		memcpy(&s, (const void *)&c->imu[count % Q1WMR_IMU_RING], sizeof(s));
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&c->seq, __ATOMIC_RELAXED) != seq)
+			return 0; /* written meanwhile: read again at the next call */
+		if (behind)
 			f->have = 0;
-		}
-		const struct q1wmr_imu_sample s = c->imu[f->count % Q1WMR_IMU_RING];
-		f->count++;
+		f->count = count + 1;
+		if (s.time_ns > now + Q1WMR_HAL_AHEAD_NS)
+			continue; /* from the future: see above */
 		if (f->have && s.time_ns <= f->b.time_ns)
 			continue; /* its clock was set back a little: never back in time */
 		f->a = f->b;

@@ -402,6 +402,7 @@ static struct {
 	uint64_t seq;
 	int64_t input_at[2];
 	uint64_t last_us[2];
+	uint64_t head_us; /* the last headset IMU record's time */
 } st; /* the HAL's stream thread only */
 
 /* One record of ours into rec, 0 when none is due. */
@@ -424,10 +425,14 @@ static int stream_next(struct sb_record *rec)
 			continue;
 		int64_t t;
 		float a[3], g[3];
-		if (q1wmr_feed_next(&st.feed[h], &s->hand[h], &t, a, g)) {
+		if (q1wmr_feed_next(&st.feed[h], &s->hand[h], mono_ns(), &t, a, g)) {
 			const uint64_t us = (uint64_t)((t - sb_clock_offset(&st.clock)) / 1000);
 			if (us <= st.last_us[h])
 				continue; /* the clock was corrected backwards: skip until it has caught up */
+			/* never ahead of the headset's own records: a record from the future ends the controller's IMU in Meta's
+			 * tracker for good (q1wmr_feed_next); a SyncBoss time read wrong in sb_clock would do it */
+			if (st.head_us && us > st.head_us + Q1WMR_HAL_AHEAD_NS / 1000)
+				continue;
 			st.last_us[h] = us;
 			struct sb_imu d = {.id = id, .ts_us = us};
 			memcpy(d.accel, a, sizeof(a));
@@ -479,6 +484,7 @@ EXPORT int syncboss_wait_on_stream_data_exclusive(void *hal, int timeout_ms, str
 			uint64_t ts;
 			memcpy(&ts, rec->data + 8, sizeof(ts));
 			sb_clock_push(&st.clock, ts, mono_ns());
+			st.head_us = ts;
 		} else if ((rec->type == SB_REC_CTRL_IMU || rec->type == SB_REC_CTRL_INPUT || rec->type == SB_REC_CTRL_LOSS ||
 		            rec->type == SB_REC_CTRL_ADC) &&
 		           wmr_hand(id) >= 0) {

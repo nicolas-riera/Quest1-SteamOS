@@ -74,7 +74,7 @@ static void test_feed(void)
 	const float q[4] = {1, 0, 0, 0};
 	int64_t t, last = 0, at = 5000000000ll;
 	float a[3], g[3];
-	CHECK(!q1wmr_feed_next(&f, &c, &t, a, g));
+	CHECK(!q1wmr_feed_next(&f, &c, at, &t, a, g));
 	/* 115 samples a second with jitter, for 4 s: 500 records a second, in order, 2 ms apart, on the samples' line */
 	int n = 0;
 	/* the jitter from a fixed generator: rand() gives 0..32767 on Windows, which made every step ~1 ms short */
@@ -84,7 +84,7 @@ static void test_feed(void)
 		at += 8695652ll + (int64_t)(seed >> 8) % 2000000 - 1000000;
 		const float gy[3] = {(float)(at % 10000000000ll) * 1e-9f, 0, 0};
 		push(&c, at, q, gy);
-		while (q1wmr_feed_next(&f, &c, &t, a, g)) {
+		while (q1wmr_feed_next(&f, &c, at, &t, a, g)) {
 			CHECK(!last || t - last == Q1WMR_HAL_STEP_NS);
 			CHECK(t <= at);
 			CHECK(fabsf(g[0] - (float)(t % 10000000000ll) * 1e-9f) < 1e-4f);
@@ -96,22 +96,22 @@ static void test_feed(void)
 	/* a sample older than the last one (the clock set back): nothing, and the order holds */
 	const float zero[3] = {0, 0, 0};
 	push(&c, at - 1000000, q, zero);
-	CHECK(!q1wmr_feed_next(&f, &c, &t, a, g));
+	CHECK(!q1wmr_feed_next(&f, &c, at, &t, a, g));
 	/* away for a second: no record is made up in between */
 	at += 1000000000ll;
 	push(&c, at, q, zero);
-	while (q1wmr_feed_next(&f, &c, &t, a, g))
+	while (q1wmr_feed_next(&f, &c, at, &t, a, g))
 		CHECK(t >= at);
 	at += 8000000;
 	push(&c, at, q, zero);
-	CHECK(q1wmr_feed_next(&f, &c, &t, a, g) && t == at - 8000000);
+	CHECK(q1wmr_feed_next(&f, &c, at, &t, a, g) && t == at - 8000000);
 	/* far behind (the ring went round): from the newest sample, not from overwritten ones */
-	while (q1wmr_feed_next(&f, &c, &t, a, g))
+	while (q1wmr_feed_next(&f, &c, at, &t, a, g))
 		;
 	for (int i = 0; i < 100; i++)
 		push(&c, at += 8000000, q, zero);
 	int64_t first = 0;
-	while (q1wmr_feed_next(&f, &c, &t, a, g))
+	while (q1wmr_feed_next(&f, &c, at, &t, a, g))
 		if (!first)
 			first = t;
 	CHECK(first == 0 || first >= at);
@@ -119,7 +119,29 @@ static void test_feed(void)
 	c.imu_count = 0;
 	push(&c, at += 8000000, q, zero);
 	push(&c, at += 8000000, q, zero);
-	CHECK(!q1wmr_feed_next(&f, &c, &t, a, g) || t >= at - 8000000);
+	CHECK(!q1wmr_feed_next(&f, &c, at, &t, a, g) || t >= at - 8000000);
+	while (q1wmr_feed_next(&f, &c, at, &t, a, g))
+		;
+	/* a sample from the future (the replay bench's, 2026-12-20: a time of the recording's boot, 13106 s ahead): skipped,
+	 * and the samples after it go on */
+	push(&c, at + 13106000000000ll, q, zero);
+	CHECK(!q1wmr_feed_next(&f, &c, at, &t, a, g));
+	int64_t newest = 0;
+	for (int i = 0; i < 4; i++) {
+		push(&c, at += 8000000, q, zero);
+		while (q1wmr_feed_next(&f, &c, at, &t, a, g))
+			newest = t;
+	}
+	CHECK(newest && newest <= at && newest > at - 10000000);
+	/* a slot being written (its counter odd): not read until it is done */
+	c.seq |= 1;
+	push(&c, at += 8000000, q, zero);
+	CHECK(!q1wmr_feed_next(&f, &c, at, &t, a, g));
+	c.seq++;
+	newest = 0;
+	while (q1wmr_feed_next(&f, &c, at, &t, a, g))
+		newest = t;
+	CHECK(newest > at - 8000000 && newest <= at);
 }
 
 static void test_clock(void)
