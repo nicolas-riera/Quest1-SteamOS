@@ -474,6 +474,69 @@ def background_idle():
         return False
 
 
+# ---- Steam's web helper leak (temporary, until Valve fixes it) ----
+# Steam's late-2026 client leaks in its browser process (Valve's bug, on PCs too): after 11 h one steamwebhelper held 1 GB
+# of GPU memory, the headset swapped, SteamVR ran late and Bluetooth dropped the controllers (2026-12-20, issue #150).
+# GPU memory does not go to swap. Steam starts its browser process again by itself within 5 s when it ends, and our tab
+# is injected again (measured 2026-12-20: 469 -> 297 MB of GPU memory, the quick menu back 13 s later, games untouched).
+# So while nobody looks (background_idle() for LEAK_IDLE_S) and the browser holds too much, it is ended, at most once in
+# LEAK_EVERY_S. Fresh it holds ~300 MB.
+LEAK_GPU_MB, LEAK_TIGHT_GPU_MB, LEAK_TIGHT_AVAIL_MB = 700, 400, 400
+LEAK_IDLE_S, LEAK_EVERY_S = 120, 1800
+
+
+def leak_decision(gpu_mb, avail_mb, idle_s, since_last_s):
+    """True when the browser process should be ended now."""
+    if idle_s < LEAK_IDLE_S or since_last_s < LEAK_EVERY_S:
+        return False
+    return gpu_mb >= LEAK_GPU_MB or (avail_mb < LEAK_TIGHT_AVAIL_MB and gpu_mb >= LEAK_TIGHT_GPU_MB)
+
+
+def steam_browser():
+    """Steam's browser process: a steamwebhelper of ours, child of steam, without --type=."""
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % d, "rb") as f:
+                argv = f.read().split(b"\0")
+            if os.path.basename(argv[0]) != b"steamwebhelper" or any(a.startswith(b"--type=") for a in argv):
+                continue
+            if os.stat("/proc/" + d).st_uid != os.getuid():
+                continue
+            with open("/proc/%s/stat" % d) as f:
+                ppid = f.read().rsplit(")", 1)[1].split()[1]
+            with open("/proc/%s/comm" % ppid) as f:
+                if f.read().strip() == "steam":
+                    return int(d)
+        except (OSError, IndexError, ValueError):
+            continue
+    return None
+
+
+def leak_loop():
+    idle_since, last = None, -LEAK_EVERY_S
+    while True:
+        time.sleep(30)
+        try:
+            now = time.monotonic()
+            idle_since = (idle_since or now) if background_idle() else None
+            pid = steam_browser()
+            if not pid:
+                continue
+            with open("/sys/class/kgsl/kgsl/proc/%d/kernel" % pid) as f:
+                gpu_mb = int(f.read()) / 1048576
+            with open("/proc/meminfo") as f:
+                avail_mb = next(int(l.split()[1]) for l in f if l.startswith("MemAvailable:")) / 1024
+            if leak_decision(gpu_mb, avail_mb, now - idle_since if idle_since else 0, now - last):
+                log("Steam's browser process holds %.0f MB of GPU memory (%.0f MB available): ending it, Steam starts "
+                    "it again" % (gpu_mb, avail_mb))
+                os.kill(pid, 15)
+                last = now
+        except Exception as e:  # never take the panel down
+            log("leak watch:", e)
+
+
 def inject_loop():
     last = None
     while True:
@@ -536,6 +599,7 @@ def main():
         log("no token file:", e)
     serve()
     threading.Thread(target=mute_loop, daemon=True).start()
+    threading.Thread(target=leak_loop, daemon=True).start()
     inject_loop()
 
 

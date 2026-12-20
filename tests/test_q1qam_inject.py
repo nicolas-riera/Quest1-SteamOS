@@ -42,3 +42,16 @@ def test_idle_background_requires_both_flags_and_no_viewer(tmp_path, monkeypatch
     assert idle()
     (tmp_path / "UNWORN").unlink()
     assert not idle()
+
+
+def test_leak_decision_only_idle_and_over_the_limits(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    g = runpy.run_path(str(Path(ROOT) / "src/q1qam/q1qamd"))
+    d = g["leak_decision"]
+    idle, every = g["LEAK_IDLE_S"], g["LEAK_EVERY_S"]
+    assert not d(300, 1000, idle, every)          # fresh: nothing to do
+    assert d(800, 1000, idle, every)              # over the limit, nobody looking
+    assert not d(800, 1000, idle - 1, every)      # worn or looked at a moment ago
+    assert not d(800, 1000, idle, every - 1)      # ended too recently
+    assert d(450, 300, idle, every)               # memory short and the browser big
+    assert not d(350, 300, idle, every)           # memory short but the browser small: not its leak
