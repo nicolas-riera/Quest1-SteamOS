@@ -3,6 +3,25 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-19: one process scan when q1-memguard needs to reclaim memory
+
+At SCHED_FIFO priority the guard read every process's status up to three times looking for an app child,
+then an app, then a Steam UI renderer. It now ranks those candidates during one scan, comparing resident
+size within each group. The pressure thresholds and cooldown are unchanged.
+
+Linux PC, read-only selector built with gcc -O2, 21 calls per run, old/new/new/old. With app lookup
+forced to miss to exercise the renderer fallback, the median call read 1284 status files before and 427–428
+after, taking 4.79/4.51 ms before and 1.83/1.72 ms after. With an app child, both read 424 and took about
+6.9 ms. The two selectors agreed on 1000 generated process lists. No signal was sent.
+
+**Quest 1, 2026-12-20.** Compiled the old and new selectors together with gcc -O2 and counted
+status reads. Six rounds of old/new/new/old on the same boot with Steam and SteamVR running, 18 ms
+between calls. The fallback to a Steam renderer took three passes before and one after. The median
+of 12 calls per version went from 1800 to 600 status reads, 59.65 to 25.00 ms of CPU time and 62.88
+to 26.12 ms of elapsed time. Both versions selected the same process in all 12 pairs. The harness ran
+at nice 15 and only read the live process list. The running guard was left alone. No pressure was
+induced, so these numbers measure the decision only.
+
 ## 2026-12-15 (evening): Steam's browser process on ANGLE, its GPU work next to vrcompositor's
 
 Steam's browser process (steamwebhelper without `--type=`, which hands each paint of the VR pages to SteamVR) draws with
