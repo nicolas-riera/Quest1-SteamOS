@@ -70,6 +70,15 @@ link (made by `device/enter.sh` in the Android-chroot days) and `/etc/quest1-tra
 which has no carrier on a wireless boot: a fresh image would wait out its 120 s timeout before anything ordered after
 `network-online.target`. `device/holo-wifi.sh` masks it now (`tests/test_boot_network.py`).
 
+## The clock (2026-12-20)
+
+The Quest has no battery-backed clock: the RTC reads 1972, and nothing set the date after boot. On a headset flashed from
+a built image it was months off, Steam's TLS connections to its servers failed, and its sign-in did nothing (the
+connection log showed "websocket failures" while plain HTTP worked). `device/firstboot.sh` gave `systemd-timesyncd` the
+`aid_inet` group it needs for its NTP socket but never enabled the unit; it does now (`tests/test_timesync.py`). Checked by
+enabling it on a running headset: "System clock synchronized: yes", and Steam connected within a minute. Not checked on a
+freshly flashed image.
+
 ## Logs (2026-12-18, issue #116)
 
 Nothing we log may fill the storage or the RAM over months of use. Measured after a boot of more than a day:
