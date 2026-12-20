@@ -163,7 +163,10 @@ server ~0.5 ms; Xvfb is at ~30 % at 60 fps.
   the Chromium GPU report in `logs/webhelper_gpu.txt`, errors in `logs/cef_log.txt`.
 - Tests (headset, sources in `src/vklayer-steamvr/`): `test_wsi_x11` (raw Vulkan through the WSI, reads
   the window back; `reload` arg = Chromium's unload/reload), `test_angle_x11` (Steam's ANGLE on an X
-  window: `TEST=clear|draw|copy|blit|flipblit|backdrop`, `ORIENT=1`). Run them as steamos on a second
+  window: `TEST=clear|draw|copy|blit|flipblit|backdrop`, `ORIENT=1`). `test_wsi_damage_x11` (an app that gives its changed
+  rectangles: the window must be its scene pixel for pixel, and a frame that says only an 8x8 rectangle changed changes
+  only that one; 2026-12-20, with the shim from this branch: no wrong pixel with and without MIT-SHM, the partial copy
+  ran, the rectangle's rows without MIT-SHM; the shim from before copied everything). Run them as steamos on a second
   Xvfb (`Xvfb :2 -fbdir /run/xvfb2`) with the same environment as `steam-webhelper-gpu`
   (and `ANGLE_FEATURE_OVERRIDES_DISABLED=supportsExtendedDynamicState` for the ANGLE test).
   cefsimple: `steamrtarm64/cefsimple --no-sandbox --disable-gpu-sandbox
