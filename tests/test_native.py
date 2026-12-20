@@ -5,6 +5,7 @@ Skipped when the PC has no compiler, or when the source is not in this checkout 
 change). Each program must use only the standard library of its language: no SDK, no headset."""
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -69,6 +70,12 @@ POSIX_ONLY = {
 }
 
 
+# Real-time simulations: GitHub's macOS runners stop their threads for longer than the deadlines a person would notice,
+# and a different scenario failed at each run, on pull requests that had nothing to do with it (last: #148, 2026-12-20).
+# The code runs on Linux only.
+REAL_TIME = {"src/q1track/test_q1wmrhal_sim.c"}
+
+
 @pytest.mark.parametrize("source,lang,flags", NATIVE, ids=["%s %s" % (n[0], " ".join(n[2])) for n in NATIVE])
 def test_native(source, lang, flags, tmp_path):
     path = os.path.join(ROOT, *source.split("/"))
@@ -76,6 +83,8 @@ def test_native(source, lang, flags, tmp_path):
         pytest.skip("%s is not in this checkout" % source)
     if os.name == "nt" and source in POSIX_ONLY:
         pytest.skip("needs POSIX: " + POSIX_ONLY[source])
+    if sys.platform == "darwin" and source in REAL_TIME:
+        pytest.skip("a real-time simulation, run on Linux")
     cc = find_compiler(lang)
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())
