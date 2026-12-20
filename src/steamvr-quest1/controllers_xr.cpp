@@ -93,9 +93,6 @@ struct Hand
 	bool wasValid = false;
 	//! Meta mode: the cameras have tracked it since the head's position was last lost (else it is searching)
 	bool seenTracked = false;
-	//! a WMR controller of this hand is connected, or was until then: Meta's pose of the hand is the WMR one's, and goes
-	//! on for a moment after it is gone
-	double wmrUntil = -10;
 	Vec lastUp{0, 1, 0}; //!< world up in the IMU frame, for the calibration
 	bool haveUp = false;
 	Vec calForward, calDown; //!< calibration samples: up while pointing forward / down

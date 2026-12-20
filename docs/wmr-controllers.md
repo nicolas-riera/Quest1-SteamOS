@@ -17,11 +17,10 @@ written from Monado's code and are untested.
   connected (`QUEST1-WMR-Left` / `-Right`): `holographic_controller` for the reference and Odyssey models (SteamVR's
   type for WMR controllers, which games have bindings for), `hpmotioncontroller` for the G2; input profiles
   `quest1_wmr_profile.json` / `quest1_wmr_g2_profile.json`, render models `quest1_wmr_<kind>_<hand>`.
-  - Pose (since 2026-12-19): Meta's tracking service tracks the controller in a Touch controller's place (below, "Meta's
-    tracker"); the pose comes through the Touch controllers' update and behaves as a Touch controller's. `wmr_pose.h`
-    puts the grip (the model's origin) on it: Monado's per-model aim and grip offsets (thaytan's branch; the reference
-    controller's P_aim_grip is the inverse of the immersive-web model's POINTING_POSE), after Meta's pose to the WMR
-    body (11.1 degrees about x, about a centimetre; left measured, right mirrored). `test_wmr_pose.cpp`.
+  - Pose (since 2026-12-20): our own tracker (below, "Our own tracker"): `wmr_blobs.h`, `wmr_optical.h`, `wmr_fusion.h`,
+    `wmr_track.h`, `test_wmr_track.cpp`. `wmr_pose.h` puts the grip (the model's origin) on the body it gives: Monado's
+    per-model aim and grip offsets (thaytan's branch; the reference controller's P_aim_grip is the inverse of the
+    immersive-web model's POINTING_POSE), from the centre of the LED ring. `test_wmr_pose.cpp`.
   - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
     automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
     controller that connects brings the controllers back. User, 2026-12-18: with the Touch controllers off, the hands
@@ -37,11 +36,12 @@ written from Monado's code and are untested.
     (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
     and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
-- `src/q1track/q1wmrhal.c` (`libq1wmrhal.so`, preloaded into Meta's tracking service): the WMR controllers in the Touch
-  controllers' place for Meta's tracker (below); `test_q1wmrhal.c`.
+- `src/q1track/q1wmrhal.c` (`libq1wmrhal.so`, preloaded into Meta's sensors HAL): the CONTROLLER frames exposed for the WMR
+  LEDs while a WMR controller is awake, nothing else since 2026-12-20; `test_q1wmrhal.c`.
 - `src/steamvr-quest1/wmr_leds.h`: the LEDs' brightness from what the cameras see (below); `test_wmr_leds.cpp`.
-- Our own optical tracker (`wmr_optical.h`, `wmr_track.h`, `wmr_constellation.h` with thaytan's constellation code, and
-  their recording tools) was removed on 2026-12-19: it never held (the section below is its log).
+- `tools/headset-dev/wmr_sandbox.cpp`: wmr.cpp as it is between a simulated SteamVR, q1wmrd and camtap, on the PC.
+- The order of the tracking sections below is that of the work: our first tracker (2026-12-18 to 19, removed), Meta's
+  (2026-12-19 to 20, removed), then the one in use, "Our own tracker".
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
 
@@ -110,7 +110,7 @@ WMR trackpads. The G2's file names its parts differently (SELECT, GRASP, PRESSED
 ring and stays in the body. 2026-12-18: SteamVR loads the reference model and its 7 parts (vrserver log); how it
 looks and moves is the user's check.
 
-## Optical tracking (in progress)
+## Optical tracking (the first tracker, removed 2026-12-19)
 
 The cameras (2026-12-18, measured on the headset): in Meta's default camera mode the four cameras take HEADSET frames
 (the SLAM exposure: 14 ms at gain 15 in a dim room) and CONTROLLER frames (the Touch controllers' LED exposure: 40 us
@@ -470,7 +470,7 @@ Measured on the table, both controllers in view, 400 us at gain 4: the light of 
 1 % from one frame set to the next (it stepped between levels before: what the user saw as flicker). A controller left
 still for some minutes goes idle by itself (20 reports a second, its LEDs off, the trains ignored) until it is moved.
 
-## Meta's tracker (2026-12-19)
+## Meta's tracker (2026-12-19, removed 2026-12-20)
 
 The user, after a day of our own tracker dropping the controller at every turn: an official algorithm must track it,
 Meta's or Microsoft's, with layers as cheap in CPU as possible. Meta's runs natively on the headset already, so it came
@@ -728,6 +728,79 @@ q1wmrd's shared memory (the IMU samples, buttons, rest), dated again against the
   retrieve 3dof fallback pose" for both hands, "No attitude buffer entries for prediction", the right hand's camera
   "ahead of IMU by 96779 ms". The IMU records did not reach its filter, though the shim gave both hands their place,
   calibration (32 LEDs) and exposure. The replay feeds it the same input, so this can be found on the bench.
+
+## Our own tracker (2026-12-20)
+
+Meta's tracker held the right controller at best. Given all 32 LEDs it never matched; given the outer ones it lost a
+controller that shows its inner ones; given another device type it took 4 LEDs for a controller (a wrong rotation, poses
+flying away); it has no way to tell the left one from the right one; and the Touch controllers were lost with it (below).
+The user asked for Microsoft's way instead: its constellation, its handling of two controllers, its fast brightness. So this
+is our code, written on the recipe of Microsoft's driver (its settings' defaults and the order of its work, read in
+MotionControllerSystem.dll 10.0.19041.2054; none of its code).
+
+| | Microsoft | Ours |
+| --- | --- | --- |
+| Blobs (`wmr_blobs.h`) | connected pixels over 45 DN at gain 16, contrast 30, 150 px at most | 11 DN over the surroundings at gain 4, 150 px |
+| Known place | the fuser's prediction, then a translational search | the filter's prediction, the shifts that put a LED on a blob |
+| Lost | deep search: 3 blobs and a 4th to check, 20 ms at most | 2 blobs and the IMU's tilt (closed form), 3000 candidates at most |
+| Accepted | 6 LEDs, 0.5 px (1 px from a prediction), 1.25 m | 7 LEDs at first, 5 with the heading known, 4 with the place known; 0.6 px (0.9); 1.25 m |
+| Two controllers | every hypothesis against both, used blobs taken out | the same: the likeliest pose first, its blobs taken out |
+| Without vision | 2.5 s on the IMU | while the filter is sure to 6 cm (~0.4 s in motion), then held, the orientation going on |
+
+What was wrong in our first tracker, and is not here:
+
+- **The IMU's place.** It took the ring's centre for the IMU, 11 cm in front of it: every turn of the wrist was an
+  acceleration the position filter could not explain. (q1wmrd gives the LEDs around the IMU since 2026-12-19.)
+- **The ring's own shadow.** 18 LEDs are on the ring's outer face and 14 on its inner one, where the ring's wall hides them from
+  most sides. A LED of the inner face is now hidden when its ray to the camera crosses that wall (a cone fitted to the LEDs
+  themselves, `SetRing`, `Led::Clear`). On two pictures of both controllers it explained 20 of 20 blobs, and 76 % of the
+  LEDs expected showed, against 36 % with their angle alone.
+- **A first pose believed too fast.** 4 LEDs with a wrong heading kept the right controller lost for 20 s: every search after
+  it was held to that heading. How much to believe was measured with 4503 searches whose tilt was made wrong on purpose:
+  with blobs within 0.5 px, 4 LEDs were "found" 537 times, 5 LEDs 51, 6 LEDs 17, 7 or more 4 times. Poses are compared by a
+  likelihood (each LED expected counts for its blob or against), which includes how far they are from what is known of the
+  orientation; one pose in three is searched at any heading, and a likely enough one overturns a heading, the more easily
+  the less the controller was followed with it.
+- **A controller put down.** Its velocity is zero: the filter drifted away otherwise, and once found 8 LEDs of the other
+  controller 25 cm from where it lay.
+
+Checked, in this order, before the headset:
+
+- The recording of 2026-12-20 (240 s, both controllers moved in front of the headset, the LEDs swept 1 / 40 / 80 / 160 and
+  half the time hidden, which is no favour), its blobs extracted on the headset (0.45 ms an image; no picture left it) and
+  replayed: the left controller found in 2867 of its 3432 frame sets with the LEDs on, the right one in 904 of 2486 (our first
+  tracker, with the LEDs' shadow and place corrected: 822 and 396). Searched again with the heading known, the frame sets
+  without a pose held the controller in 16 of 2417: the rest are out of sight. No pose with a wrong heading. The filter's
+  prediction at a frame set is 0.3 / 0.7 mm from the pose found there (median; 90 %: 2.1 / 3.1).
+- Time on the headset: 0.13 ms a frame set while following (p99 1.7), 1.9 ms while searching (p90 8, worst 29: 230 before the
+  limit and the early rejections).
+- `test_wmr_track.cpp`: both controllers crossing, 30 % of each ring under a hand, 10 lamps, up to 3 times the speed: found in
+  more than 93 % of the frame sets, never one for the other; put down, out of sight, a wrong heading, a Touch controller in
+  the way, lamps alone.
+- `wmr_sandbox.cpp`, the driver's own code in real time with pictures and late IMU samples: both followed in 283 of 283 frame sets,
+  0.2 to 0.5 mm and 0.1 degrees off (median), 2.5 mm (95 %); the same at 4 times the speed; found at once after 2 s behind
+  the back.
+
+Two threads in the driver: "quest1 wmropt" (blobs, search, its own filters) and "quest1 wmr" (90 Hz: its copies of the filters,
+which take the fixes, and the poses to SteamVR), so that a search never holds the poses up. Every 10 s it logs how many frame
+sets each controller was found in, with how many LEDs, and the time taken.
+
+### LED brightness, at every frame set (2026-12-20)
+
+`wmr_leds.h` goes at once to the brightness that gives 120 DN (median of the controller's own blobs): q1wmrd says which brightness
+lit each frame set (`led_sent`), so the answer is known from one picture, and the two frame sets between asking and seeing don't
+make it hunt. Not seen for 3 frame sets: up to the full brightness in 4 more. Measured on the recording: a LED gives ~6 DN at
+1 m at brightness 100, gain 4; 399 saturates within ~30 cm only, and saturated blobs are still within 0.5 px. The levels swept
+while lost (40 / 80 / 160) were for Meta's tracker, which throws its matches away on large blobs.
+
+### The Touch controllers back to themselves (2026-12-20)
+
+The WMR controllers switched off, the Touch ones were "completely broken" (user, 14:08): "Anomalous blob size" on both, no match,
+though the HAL had their own calibration again (its cache, 13:49) and the exposure was Meta's. Tracking restarted without
+q1wmrhal: both tracked at once. Meta's tracker had gone on with the WMR controllers' LED model for those hands. q1wmrhal no longer
+touches the devices, their calibration or their records, and camtap no longer makes Meta's tracking wait for the WMR IMU.
+Taking the library away first made the HAL fail to start (its bind mount leaves an empty file behind, which bionic's linker does
+not accept): the unit now preloads it only when it is there.
 
 ## Left to do
 

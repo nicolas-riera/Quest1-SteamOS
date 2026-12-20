@@ -7,8 +7,8 @@
 #    root's, and bluetoothctl trust.
 #  - /var/lib/q1wmr: each controller's configuration, cached (reading it over Bluetooth takes ~4 s).
 #  - android-sensors-hal.service.d/zz-wmrhal.conf: Meta's sensors HAL preloads q1wmrhal (src/q1track/q1wmrhal.c, built
-#    by tools/build-native.sh into /data/local/tmp), which gives the WMR controllers to Meta's tracking in place of the
-#    Touch controllers. Bound into /odm/lib64, a directory the HAL's linker namespace loads from.
+#    by tools/build-native.sh into /data/local/tmp), which exposes the controllers' camera frames for the WMR LEDs while
+#    a WMR controller is awake. Bound into /odm/lib64, a directory the HAL's linker namespace loads from.
 set -e
 case "$1" in
 install) ;;
@@ -39,12 +39,14 @@ WantedBy=multi-user.target
 UNIT
 
 mkdir -p /etc/systemd/system/android-sensors-hal.service.d
-# "-": without the library (an image built without it) the HAL starts as it is, bionic's linker only warning
+# Without the library (an image built without it) the HAL starts as it is: "-" skips the bind, and the library is
+# preloaded only when it is there. The bind's mount point stays behind, empty, once there was one, and bionic's linker does
+# not only warn about an empty file: the HAL did not start, and nothing was tracked (2026-12-20, the library taken away).
 cat > /etc/systemd/system/android-sensors-hal.service.d/zz-wmrhal.conf <<'UNIT'
 [Service]
 BindReadOnlyPaths=-/data/local/tmp/libq1wmrhal.so:/odm/lib64/libq1wmrhal.so
 ExecStart=
-ExecStart=/usr/bin/env LD_PRELOAD=/odm/lib64/libq1wmrhal.so /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service
+ExecStart=/bin/sh -c 'L=/odm/lib64/libq1wmrhal.so; if [ -s $$L ]; then set -- LD_PRELOAD=$$L; fi; exec /usr/bin/env "$$@" /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service' sh
 SyslogIdentifier=sensors-hal
 UNIT
 

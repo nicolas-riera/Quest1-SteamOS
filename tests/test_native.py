@@ -5,7 +5,6 @@ Skipped when the PC has no compiler, or when the source is not in this checkout 
 change). Each program must use only the standard library of its language: no SDK, no headset."""
 import os
 import subprocess
-import sys
 
 import pytest
 
@@ -45,11 +44,10 @@ NATIVE = [
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
-    ("src/q1track/test_q1wmrhal_sim.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
-    ("src/steamvr-quest1/test_wmr_acquire.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_wmr_track.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
@@ -63,17 +61,9 @@ POSIX_ONLY = {
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
-    # threads, fork(), mmap(), mkdtemp()
-    "src/q1track/test_q1wmrhal_sim.c": "the sandbox forks a process per scenario and maps q1wmrd's shared memory",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
 }
-
-
-# Real-time simulations: GitHub's macOS runners stop their threads for longer than the deadlines a person would notice,
-# and a different scenario failed at each run, on pull requests that had nothing to do with it (last: #148, 2026-12-20).
-# The code runs on Linux only.
-REAL_TIME = {"src/q1track/test_q1wmrhal_sim.c"}
 
 
 @pytest.mark.parametrize("source,lang,flags", NATIVE, ids=["%s %s" % (n[0], " ".join(n[2])) for n in NATIVE])
@@ -83,8 +73,6 @@ def test_native(source, lang, flags, tmp_path):
         pytest.skip("%s is not in this checkout" % source)
     if os.name == "nt" and source in POSIX_ONLY:
         pytest.skip("needs POSIX: " + POSIX_ONLY[source])
-    if sys.platform == "darwin" and source in REAL_TIME:
-        pytest.skip("a real-time simulation, run on Linux")
     cc = find_compiler(lang)
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())

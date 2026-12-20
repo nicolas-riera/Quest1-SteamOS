@@ -14,7 +14,7 @@
  * pixels (the HAL's shared memory, valid while the object lives, i.e. after the original
  * constructor returned and until it is destroyed). We call the original, then copy the pixels.
  * No second client of the sensors HAL, no change to exposure or frame rate, head tracking
- * untouched. While a WMR controller is awake, a CONTROLLER frame set waits here for its IMU (camtap_hold.h).
+ * untouched.
  *
  * Layouts (static analysis of UpdateFrame/ctor, system build 49845030443200410, aarch64):
  *   FrameSet: +0 u64 id/timestamp, frames at +0x18 + 0x60*i (count: u8 at +976)
@@ -44,9 +44,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../q1wmr/q1wmr_shm.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
-#include "camtap_hold.h"
 #include "camtap_pick.h"
 
 #define BIONIC_RTLD_NEXT ((void *)-1L)
@@ -194,69 +192,6 @@ static void dump_pgm(unsigned idx, unsigned cam, const uint8_t *px, unsigned w, 
 }
 
 /* the original constructor, then a copy of the HEADSET or CONTROLLER pixels */
-/* q1wmrd's file (src/q1wmr), mapped again when q1wmrd made a new one; never unmapped (another engine's thread may read) */
-static const struct q1wmr_shm *wmr_shm;
-static dev_t wmr_dev;
-static ino_t wmr_ino;
-static int64_t wmr_checked;
-
-static const struct q1wmr_shm *wmr_map(int64_t now)
-{
-	if (now - wmr_checked < 1000000000ll)
-		return __atomic_load_n(&wmr_shm, __ATOMIC_ACQUIRE);
-	wmr_checked = now;
-	struct stat st;
-	if (stat(Q1WMR_SHM_PATH, &st) || (size_t)st.st_size < sizeof(struct q1wmr_shm))
-		return NULL;
-	if (wmr_shm && st.st_dev == wmr_dev && st.st_ino == wmr_ino)
-		return wmr_shm;
-	int fd = open(Q1WMR_SHM_PATH, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return NULL;
-	void *p = mmap(NULL, sizeof(struct q1wmr_shm), PROT_READ, MAP_SHARED, fd, 0);
-	close(fd);
-	if (p == MAP_FAILED)
-		return NULL;
-	const struct q1wmr_shm *s = p;
-	if (__atomic_load_n(&s->magic, __ATOMIC_ACQUIRE) != Q1WMR_SHM_MAGIC || s->version != Q1WMR_SHM_VERSION) {
-		munmap(p, sizeof(struct q1wmr_shm));
-		return NULL;
-	}
-	wmr_dev = st.st_dev, wmr_ino = st.st_ino;
-	__atomic_store_n(&wmr_shm, s, __ATOMIC_RELEASE);
-	return s;
-}
-
-/* A CONTROLLER frame set waits until the awake WMR controllers' IMU has passed its capture time (camtap_hold.h). */
-static void wmr_hold(const uint8_t *f, unsigned count)
-{
-	int64_t capture = 0;
-	for (unsigned i = 0; i < count && i < 16 && !capture; i++) {
-		const uint8_t *fr = f + FS_FRAMES + (size_t)FS_STRIDE * i;
-		if (*(const uint32_t *)fr == Q1CAM_FRAME_CONTROLLER)
-			capture = *(const int64_t *)(fr + 72);
-	}
-	if (!capture)
-		return;
-	const int64_t start = now_ns(CLOCK_MONOTONIC);
-	const struct q1wmr_shm *s = wmr_map(start);
-	if (!s)
-		return;
-	for (int64_t now = start;; now = now_ns(CLOCK_MONOTONIC)) {
-		int64_t newest[2] = {0, 0};
-		for (int h = 0; h < 2; h++) {
-			const struct q1wmr_controller *c = &s->hand[h];
-			if (__atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && !__atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE) &&
-			    !__atomic_load_n(&c->hidden, __ATOMIC_ACQUIRE))
-				newest[h] = __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE);
-		}
-		if (!q1cam_hold(capture, newest, 2, now, now - start))
-			return;
-		const struct timespec ms = {0, 1000000};
-		nanosleep(&ms, NULL);
-	}
-}
-
 void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 {
 	static unsigned calls;
@@ -270,7 +205,6 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 	unsigned count = f[FS_COUNT];
 	if (count > n)
 		count = (unsigned)n;
-	wmr_hold(f, count);
 	real_ctor(self, n, span, fs, map);
 
 	int probe = log_fd >= 0 && logged < 24;

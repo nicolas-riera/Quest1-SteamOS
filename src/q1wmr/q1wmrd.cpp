@@ -334,7 +334,7 @@ struct Controller
 		}
 		Log("q1wmrd: %s: %s controller (kind %u) running, %zu LEDs", node.c_str(), hand ? "right" : "left", kind,
 		    cfg.leds.size());
-		// the LEDs for Meta's tracking (src/q1track/q1wmrhal.c): WMR axes (x right, y down, z forward) to OpenXR's,
+		// the LEDs for the tracking (src/steamvr-quest1/wmr_track.h): WMR axes (x right, y down, z forward) to OpenXR's,
 		// around the IMU
 		double imu[3];
 		SensorPosition(cfg.imu.acc, imu);
@@ -456,7 +456,7 @@ struct Controller
 			double w[3];
 			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
 			fusion.ToWorld(g, w);
-			// the acceleration without gravity, for q1wmrhal (src/q1track), which puts it back
+			// the acceleration without gravity, for driver_quest1's filter (wmr_fusion.h)
 			const double an = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
 			if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 0.05 * 0.05 && fabs(an - 9.81) < 0.5)
 				gravity += (an - gravity) * 0.01;

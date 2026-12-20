@@ -1,0 +1,237 @@
+// wmr_track.h: the two WMR controllers followed from frame set to frame set (docs/wmr-controllers.md, "Our own tracker"),
+// in the order of Microsoft's driver: a controller whose place is known is looked for there; a lost one is searched for
+// with the heading last known, then with any; every lost controller's model is tried on the free blobs and the likeliest
+// pose is taken first, its blobs taken out for the other one; a doubtful pose waits for the next frame set.
+//
+// What is believed was measured on a recording of both controllers moving (2026-12-20, 1501 searches) and on 4503
+// searches with the IMU's tilt made wrong on purpose: with the blobs within 0.5 px, 4 LEDs were "found" 537 times, 5 LEDs
+// 51 times, 6 LEDs 17 times, 7 or more 4 times. So nothing but 7 LEDs starts a controller off, a heading known allows 5,
+// a place known 4. A first pose of 4 LEDs with a wrong heading once kept the controller lost for 20 s.
+//
+// Pure logic over wmr_optical.h and wmr_fusion.h: test_wmr_track.cpp runs it on synthetic sequences.
+#pragma once
+
+#include "wmr_fusion.h"
+
+namespace q1opt {
+
+//! Something else that lights up in the CONTROLLER frames: a Touch controller Meta's tracking sees (its LEDs flash on
+//! the same exposures), a sphere around its grip
+struct Avoid
+{
+	V3 p;
+	double radius = 0.15;
+};
+
+//! What a frame set said about one controller
+struct Sighting
+{
+	enum How { kNone, kTracked, kHinted, kFree } how = kNone; //!< kNone: not found
+	Result fix;
+	int amplitude = 0; //!< the matched blobs' median amplitude (wmr_leds.h)
+};
+
+//! What it takes for a pose to be believed
+struct Belief
+{
+	int inliers;
+	double rmsPx, score;
+	bool operator()(const Result &r) const { return r.ok && r.inliers >= inliers && r.rmsPx <= rmsPx && r.score >= score; }
+};
+
+class Tracker
+{
+public:
+	Params prm;
+	Belief tracked{4, 0.9, 10}, hinted{5, 0.6, 22}, free{7, 0.6, 32}, doubtful{6, 0.6, 24};
+	//! against what is known (a heading it was followed with, a place it can't have left so fast): a controller at rest,
+	//! its LEDs dark, once took 8 LEDs of the other one 25 cm away, 155 degrees off its own heading
+	Belief strong{10, 0.6, 50};
+	int searches = 0;            //!< run by the last Step
+	double trackMaxSigma = 0.06; //!< m: looked for where the filter has it while it is this sure
+	double reachM = 1.25;        //!< from the head: Microsoft's limit
+	double apartM = 0.05;        //!< two rings' centres can't be closer (they are 12 cm wide)
+
+	HandFilter filter[2];
+	std::vector<Led> leds[2]; //!< body frame, after SetRing
+
+	void Forget(int h)
+	{
+		filter[h].Reset();
+		pendingNs[h] = 0, misses[h] = 0, trust[h] = 0;
+	}
+	/*
+	 * One frame set, captured at t. awake: the controllers whose LEDs flash. The views' blobs are labelled (View::owner:
+	 * the hand, or kAvoided). budget: how many searches may be run (they cost ten times a track). Returns what was found;
+	 * the filters have taken it.
+	 */
+	void Step(std::vector<View> &views, const bool awake[2], int64_t t, const std::vector<Avoid> &avoid, int budget, Sighting out[2])
+	{
+		for (View &v : views)
+			v.owner.assign(v.rays.size(), -1);
+		for (const Avoid &a : avoid)
+			for (View &v : views)
+				for (size_t b = 0; b < v.rays.size(); b++) {
+					const V3 to = a.p - v.centre;
+					const double along = to.Dot(v.rays[b]);
+					if (along > 0 && (to - v.rays[b] * along).Norm() < a.radius)
+						v.owner[b] = kAvoided;
+				}
+		searches = 0;
+		bool todo[2];
+		M3 imu[2];
+		for (int h = 0; h < 2; h++) {
+			out[h] = Sighting();
+			todo[h] = awake[h] && leds[h].size() >= 8 && filter[h].Orientation(t, imu[h]);
+		}
+		// where they are known to be: the surer one first
+		Estimate e[2];
+		bool known[2];
+		for (int h = 0; h < 2; h++)
+			known[h] = todo[h] && filter[h].Predict(t, e[h]) && e[h].posSigma < trackMaxSigma;
+		const int first = known[1] && (!known[0] || e[1].posSigma < e[0].posSigma);
+		for (const int h : {first, 1 - first})
+			if (known[h]) {
+				const OriInfo info{1 / (e[h].tiltSigma * e[h].tiltSigma), 1 / (e[h].yawSigma * e[h].yawSigma)};
+				double dist = 10;
+				for (const View &v : views)
+					dist = std::min(dist, (e[h].pose.p - v.centre).Norm());
+				const double radius = std::max(6.0, std::min(40.0, 191 * 3 * e[h].posSigma / std::max(0.1, dist)));
+				const Result r = Track(e[h].pose, leds[h], views, info, radius, prm);
+				if (tracked(r) && Place(h, r, views, out) && filter[h].Innovation(t, r) < 5)
+					Take(h, r, Sighting::kTracked, views, t, out);
+			}
+		// a doubtful pose of the frame set before, looked for where it was
+		for (int h = 0; h < 2; h++)
+			if (todo[h] && out[h].how == Sighting::kNone && pendingNs[h]) {
+				Pose p;
+				p.R = RotY(pendingYaw[h]) * imu[h], p.p = pendingP[h];
+				if (t - pendingNs[h] < 100000000) {
+					const Result r = Track(p, leds[h], views, OriInfo{1 / (0.03 * 0.03), 1 / (0.03 * 0.03)}, 25, prm);
+					if (hinted(r) && Place(h, r, views, out))
+						Take(h, r, Sighting::kFree, views, t, out);
+				}
+				pendingNs[h] = 0;
+			}
+		// the lost ones: each model on the free blobs, the likeliest pose first
+		Result found[2];
+		Sighting::How how[2] = {Sighting::kNone, Sighting::kNone};
+		for (int k = 0; k < 2 && budget > 0; k++) {
+			const int h = (k + turn) & 1;
+			if (!todo[h] || out[h].how != Sighting::kNone)
+				continue;
+			if (known[h] && filter[h].Resting() && misses[h] % 10 != 9)
+				continue; // put down, out of the cameras' sight: it is where it was
+			budget--, searches++;
+			how[h] = Look(h, imu[h], views, t, found[h]);
+		}
+		turn ^= 1;
+		for (int k = 0; k < 2; k++) {
+			int h = -1;
+			for (int i = 0; i < 2; i++)
+				if (how[i] != Sighting::kNone && (h < 0 || found[i].score > found[h].score))
+					h = i;
+			if (h < 0)
+				break;
+			const Sighting::How w = how[h];
+			how[h] = Sighting::kNone;
+			bool clash = false; // its blobs went to the other one meanwhile
+			for (const Match &m : found[h].matches)
+				clash = clash || views[m.view].owner[m.blob] >= 0;
+			if (clash && Look(h, imu[h], views, t, found[h]) == Sighting::kNone)
+				continue;
+			if (!Place(h, found[h], views, out))
+				continue;
+			if (w == Sighting::kFree && !free(found[h])) {
+				pendingNs[h] = t, pendingP[h] = found[h].pose.p, pendingYaw[h] = YawBetween(found[h].pose.R, imu[h]);
+				continue;
+			}
+			Take(h, found[h], w, views, t, out);
+		}
+		for (int h = 0; h < 2; h++)
+			misses[h] = out[h].how == Sighting::kNone && todo[h] ? misses[h] + 1 : 0;
+	}
+	static const int kAvoided = 2; //!< View::owner of a blob kept out
+
+private:
+	//! whether a search's pose goes with what is known of the controller: its heading, and the way it can have gone
+	bool Likely(int h, const Result &r, const M3 &imu, int64_t t) const
+	{
+		Estimate e;
+		double yaw, sigma;
+		if (!filter[h].Heading(t, yaw, sigma))
+			return true;
+		if (sigma < 0.35 && fabs(remainder(YawBetween(r.pose.R, imu) - yaw, 2 * M_PI)) > 4 * sigma + 0.1)
+			return false;
+		const double dt = (t - filter[h].LastFix()) * 1e-9;
+		if (filter[h].Predict(t, e) && (e.pose.p - r.pose.p).Norm() > 5 * e.posSigma + 0.05)
+			return false;
+		return dt > 10 || (r.pose.p - lastP[h]).Norm() < 0.2 + 4 * dt;
+	}
+	//! Whether a pose that goes against what is known is believed all the same: the better the controller was followed
+	//! since it was found, the more it takes (a wrong first pose must not keep the right one out: 2026-12-20, 60 s lost)
+	bool Outweighs(int h, const Result &r) const
+	{
+		return strong(r) || (free(r) && r.score > free.score + trust[h]);
+	}
+	//! a search: with the heading last known while it is, every third time with any (it may be wrong)
+	Sighting::How Look(int h, const M3 &imu, const std::vector<View> &views, int64_t t, Result &r)
+	{
+		double yaw, sigma;
+		Estimate e;
+		// the filter's orientation holds the tilt the LEDs taught; else the IMU's own, good to 2 degrees
+		const bool oriented = filter[h].Predict(t, e);
+		const M3 ori = oriented ? e.pose.R : imu;
+		const double tilt = oriented ? std::max(0.01, std::min(0.035, 2 * e.tiltSigma)) : 0.035, none = 0;
+		if (oriented && filter[h].Heading(t, yaw, sigma) && sigma < 0.35 && misses[h] % 3 != 2) {
+			r = Search(ori, tilt, leds[h], views, prm, &none, 3 * sigma + 0.05, (unsigned)misses[h]);
+			return hinted(r) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kHinted : Sighting::kNone;
+		}
+		r = Search(ori, tilt, leds[h], views, prm, nullptr, M_PI, (unsigned)misses[h]);
+		// doubtful ones only once a heading is known: the same lamps give the same wrong pose on the next frame set too
+		return (free(r) || (oriented && doubtful(r))) && (Likely(h, r, imu, t) || Outweighs(h, r)) ? Sighting::kFree : Sighting::kNone;
+	}
+	//! whether the controller can be there: within reach, not inside the other one
+	bool Place(int h, const Result &r, const std::vector<View> &views, const Sighting out[2]) const
+	{
+		V3 head;
+		for (const View &v : views)
+			head = head + v.centre * (1.0 / views.size());
+		const V3 ring = r.pose.p + r.pose.R * leds[h][0].ring;
+		if ((ring - head).Norm() > reachM)
+			return false;
+		if (out[1 - h].how == Sighting::kNone)
+			return true;
+		const Pose &o = out[1 - h].fix.pose;
+		return (o.p + o.R * leds[1 - h][0].ring - ring).Norm() > apartM;
+	}
+	void Take(int h, const Result &r, Sighting::How how, std::vector<View> &views, int64_t t, Sighting out[2])
+	{
+		std::vector<int> amp;
+		for (const Match &m : r.matches) {
+			views[m.view].owner[m.blob] = h;
+			if (!views[m.view].amplitude.empty())
+				amp.push_back(views[m.view].amplitude[m.blob]);
+		}
+		if (!amp.empty()) {
+			std::nth_element(amp.begin(), amp.begin() + amp.size() / 2, amp.end());
+			out[h].amplitude = amp[amp.size() / 2];
+		}
+		double yaw, sigma;
+		M3 imu;
+		if (how == Sighting::kFree && filter[h].Orientation(t, imu) && filter[h].Heading(t, yaw, sigma) &&
+		    fabs(remainder(YawBetween(r.pose.R, imu) - yaw, 2 * M_PI)) > 4 * sigma + 0.1)
+			trust[h] = 0; // another heading: from nothing again
+		trust[h] = std::min(100.0, trust[h] + 0.5 * std::max(0, r.inliers - 5));
+		filter[h].Correct(t, r, how != Sighting::kTracked);
+		out[h].how = how, out[h].fix = r, lastP[h] = r.pose.p;
+		pendingNs[h] = 0;
+	}
+	int turn = 0, misses[2] = {};
+	double trust[2] = {}; //!< how well each was followed since its heading was found (LEDs past five, halved, summed)
+	int64_t pendingNs[2] = {};
+	V3 pendingP[2], lastP[2];
+	double pendingYaw[2] = {};
+};
+
+} // namespace q1opt

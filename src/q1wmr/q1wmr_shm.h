@@ -1,13 +1,13 @@
 // q1wmr_shm.h: Windows Mixed Reality controllers, from q1wmrd (src/q1wmr) to driver_quest1 (wmr.cpp).
 //
 // q1wmrd reads each controller over Bluetooth (hidraw), applies its factory IMU calibration and fuses its IMU into an
-// orientation; it writes one slot per hand here. driver_quest1 places the controllers (arm model, then optical
-// tracking) and gives them to SteamVR, and writes the haptic requests back (the file is 0666: vrserver runs as
+// orientation; it writes one slot per hand here. driver_quest1 tracks the controllers (their LEDs in the cameras, these
+// samples between) and gives them to SteamVR, and writes the haptic requests back (the file is 0666: vrserver runs as
 // steamos, q1wmrd as root). Plain C: both sides include it.
 #pragma once
 #include <stdint.h>
 
-#ifndef Q1WMR_SHM_PATH /* a test sets its own (src/q1track/test_q1wmrhal_sim.c) */
+#ifndef Q1WMR_SHM_PATH /* a test sets its own (tools/headset-dev/wmr_sandbox.cpp) */
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
 #endif
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
@@ -38,7 +38,7 @@ enum q1wmr_button
 	Q1WMR_BTN_SECONDARY = 0x200, //!< B (right) / Y (left), G2
 };
 
-//! One IMU sample, for Meta's tracking (src/q1track/q1wmrhal.c)
+//! One IMU sample
 struct q1wmr_imu_sample
 {
 	//! CLOCK_MONOTONIC time of the sample: the controller's clock mapped with the Bluetooth link's smallest delay
@@ -82,17 +82,15 @@ struct q1wmr_controller
 	float haptic_amplitude;
 	float haptic_seconds;
 	//! 1 while the controller's firmware rests (put down: a report every 50 ms, its LEDs off; q1wmr_ledsync.h,
-	//! RestDetector): for Meta's tracking it is then a sleeping controller, as a Touch controller put down
+	//! RestDetector)
 	uint32_t asleep;
-	//! the LEDs, from the configuration (q1wmrd): OpenXR axes, origin at the IMU (the model Meta's tracker is given has
-	//! its IMU at the origin), metres; normals unit
+	//! the LEDs, from the configuration (q1wmrd): OpenXR axes, origin at the IMU, metres; normals unit
 	uint32_t led_count;
 	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
-	//! written by driver_quest1: 1 while Meta's tracking must not look for this controller, which it could not tell
-	//! from the other one (steamvr-quest1/wmr_acquire.h): its LEDs at the lowest brightness, camtap does not wait for
-	//! its IMU; q1wmrhal still gives its IMU records (2026-12-20: held back, they reset Meta's filters)
+	//! not used since 2026-12-20 (a controller kept from Meta's tracking, which no longer follows them); its place is kept
+	//! for the recordings made with this layout (tools/headset-dev/wmrrec.c)
 	uint32_t hidden;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];

@@ -1,0 +1,316 @@
+// wmr_blobs.h, wmr_optical.h, wmr_fusion.h, wmr_track.h: the WMR controllers' tracking on simulated frame sets, without a
+// headset. Two controllers with a ring like the reference one's (18 LEDs on its outer face, 14 on the inner one), four
+// fisheye cameras, an IMU with an unknown heading, its up 1 degree off and drifting, noise on the blobs, stray lights.
+//   g++ -std=c++17 -O2 -o /tmp/t test_wmr_track.cpp && /tmp/t
+#include "wmr_blobs.h"
+#include "wmr_track.h"
+
+#include <cstdio>
+
+using namespace q1opt;
+
+static int fails = 0;
+#define CHECK(c)                                                                                                       \
+	do {                                                                                                           \
+		if (!(c)) {                                                                                            \
+			printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                             \
+			fails++;                                                                                       \
+		}                                                                                                      \
+	} while (0)
+
+// the same numbers with every compiler
+static uint32_t g_seed = 1;
+static double U()
+{
+	g_seed ^= g_seed << 13, g_seed ^= g_seed >> 17, g_seed ^= g_seed << 5;
+	return g_seed / 4294967296.0;
+}
+static double N()
+{
+	double s = 0;
+	for (int i = 0; i < 12; i++)
+		s += U();
+	return s - 6;
+}
+
+static const V3 kRing[2] = {V3(-0.01, 0.022, -0.111), V3(0.01, 0.022, -0.111)};
+static std::vector<Led> Ring(int h)
+{
+	g_seed = 77;
+	std::vector<Led> v;
+	for (int i = 0; i < 32; i++) {
+		const bool in = i >= 18;
+		const double a = in ? (i - 18) * 2 * M_PI / 14 + 0.2 * (U() - 0.5) : i * 2 * M_PI / 18 + 0.24 * (U() - 0.5);
+		const double z = (in ? 0.012 : 0.016) * (U() - 0.5), r = in ? 0.0478 - 0.44 * z : 0.055 - 0.5 * z, s = h ? 1 : -1;
+		Led l;
+		l.pos = kRing[h] + V3(s * r * cos(a), r * sin(a), z);
+		l.normal = (in ? V3(-s * cos(a), -sin(a), -0.45) : V3(s * cos(a), sin(a), 0.45)).Unit();
+		v.push_back(l);
+	}
+	SetRing(v, kRing[h]);
+	return v;
+}
+static M3 Turn(double x, double y, double z) { return Exp(V3(x, y, z)); }
+
+static Camera g_cam[4];
+static void Cameras()
+{
+	for (int i = 0; i < 4; i++) {
+		const bool right = i >= 2, top = i & 1;
+		M3 flip; // OpenCV axes (z forward, y down) in the head's (z back, y up), then turned out
+		flip.m[1][1] = flip.m[2][2] = -1;
+		g_cam[i].R = Turn(0, (right ? -1 : 1) * 0.55, 0) * Turn(top ? 0.35 : -0.6, 0, 0) * flip;
+		g_cam[i].t = V3(right ? 0.07 : -0.07, top ? 0.03 : -0.03, -0.06);
+	}
+}
+
+//! Two hands in front of the head
+struct World
+{
+	double speed = 1, gap = 0.04, hide = 0.3;
+	int lamps = 10;
+	bool still[2] = {false, false}; //!< put down
+	V3 moved[2];                    //!< (for a controller put down elsewhere)
+	bool dark[2] = {false, false};  //!< out of the cameras' sight
+	double yaw[2] = {2.1, -1.3};
+	double covered[2] = {};
+	std::vector<Led> leds[2] = {Ring(0), Ring(1)};
+
+	Pose Truth(int h, double t) const
+	{
+		const double s = h ? 1 : -1, w = still[h] ? 0 : 2 * speed;
+		Pose P;
+		P.p = V3(s * (gap / 2 + 0.12 * (1 + sin(w * 0.9 * t + h))), -0.12 + 0.10 * sin(w * 1.3 * t + 1.7 * h),
+		         -0.42 + 0.08 * sin(w * 0.7 * t + h)) + moved[h];
+		P.R = Turn(0, 0.5 * sin(w * 0.8 * t + h), 0) * Turn(0.6 + 0.4 * sin(w * 1.1 * t + 2 * h), 0, 0) *
+		      Turn(0, 0, 0.5 * sin(w * 0.6 * t + h));
+		return P;
+	}
+	M3 ToImu(int h) const { return (RotY(yaw[h]) * (h ? Turn(-0.01, 0, 0.02) : Turn(0.02, 0, -0.015))).T(); }
+	ImuSample Imu(int h, double t)
+	{
+		const double e = 1e-3;
+		const Pose A = Truth(h, t - e), B = Truth(h, t), C = Truth(h, t + e);
+		const V3 w = Log(A.R.T() * C.R) * (1 / (2 * e)), r = Log(ToImu(h) * B.R), k = r.Unit();
+		const double th = r.Norm();
+		yaw[h] += 0.003 * w.Norm() * 0.005;
+		ImuSample s;
+		s.t = (int64_t)(t * 1e9);
+		s.q = {cos(th / 2), k.x * sin(th / 2), k.y * sin(th / 2), k.z * sin(th / 2)};
+		s.acc = ToImu(h) * ((C.p - B.p * 2 + A.p) * (1 / (e * e))) + V3(N(), N(), N()) * 0.1;
+		s.gyro = w + V3(N(), N(), N()) * 0.01;
+		return s;
+	}
+	std::vector<View> Look(double t, const V3 *lampDirs)
+	{
+		std::vector<View> vs;
+		for (const Camera &c : g_cam) {
+			View v;
+			v.cam = &c, v.f = c.f, v.centre = c.t, v.worldFromCam = c.R;
+			auto put = [&](double x, double y) {
+				v.rays.push_back(v.worldFromCam * c.Unproject(x, y));
+				v.amplitude.push_back(100), v.owner.push_back(-1);
+			};
+			double x, y;
+			for (int h = 0; h < 2; h++)
+				for (const Led &l : leds[h]) {
+					V3 at, d;
+					const Pose P = Truth(h, t);
+					const double c0 = Seen(P, l, v.centre, at, d);
+					const V3 q = l.pos - kRing[h];
+					if (dark[h] || c0 < 0.2 || fabs(remainder(atan2(q.y, q.x) - covered[h], 2 * M_PI)) < hide * M_PI || U() < 0.15 ||
+					    !c.Project(v.worldFromCam.T() * d, x, y))
+						continue;
+					put(x + 0.25 * N(), y + 0.25 * N());
+				}
+			for (int i = 0; i < lamps; i++)
+				if (c.Project(v.worldFromCam.T() * lampDirs[i], x, y))
+					put(x, y);
+			vs.push_back(v);
+		}
+		return vs;
+	}
+};
+
+struct Tally
+{
+	int sets = 0, found[2] = {}, wrong[2] = {}, longest[2] = {}, gap[2] = {};
+	double worstMm = 0;
+};
+static double g_t = 1; // the simulation's time, s
+static double g_imu = 1;
+static Tally Run(World &w, Tracker &T, double secs, const V3 *lamps, const Avoid *avoid = nullptr)
+{
+	Tally r;
+	for (const double end = g_t + secs; g_t < end; g_t += 1 / 30.0) {
+		for (; g_imu < g_t + 0.005; g_imu += 0.005)
+			for (int h = 0; h < 2; h++)
+				T.filter[h].Imu(w.Imu(h, g_imu));
+		if (++r.sets % 20 == 0)
+			w.covered[0] = U() * 6.28, w.covered[1] = U() * 6.28;
+		std::vector<View> vs = w.Look(g_t, lamps);
+		const bool awake[2] = {true, true};
+		Sighting s[2];
+		std::vector<Avoid> av;
+		if (avoid)
+			av.push_back(*avoid);
+		T.Step(vs, awake, (int64_t)(g_t * 1e9), av, 2, s);
+		for (int h = 0; h < 2; h++) {
+			r.gap[h]++;
+			if (s[h].how == Sighting::kNone)
+				continue;
+			const Pose P = w.Truth(h, g_t);
+			const double mm = (s[h].fix.pose.p - P.p).Norm() * 1e3, deg = AngleBetween(s[h].fix.pose.R, P.R) * 180 / M_PI;
+			if (mm > 30 || deg > 8) {
+				r.wrong[h]++;
+				continue;
+			}
+			r.found[h]++, r.worstMm = std::max(r.worstMm, mm);
+			r.longest[h] = std::max(r.longest[h], r.gap[h]), r.gap[h] = 0;
+		}
+	}
+	return r;
+}
+static void Start(World &w, Tracker &T)
+{
+	g_t = g_imu = 1;
+	g_seed = 12345;
+	for (int h = 0; h < 2; h++)
+		T.leds[h] = w.leds[h], T.Forget(h);
+}
+
+static void TestBlobs()
+{
+	static uint8_t img[480][640];
+	for (auto &row : img)
+		for (uint8_t &p : row)
+			p = (uint8_t)(4 + 3 * U());
+	auto spot = [&](double x, double y, double peak, double size) {
+		for (int v = (int)y - 8; v <= (int)y + 8; v++)
+			for (int u = (int)x - 8; u <= (int)x + 8; u++)
+				img[v][u] = (uint8_t)std::min(255.0, img[v][u] + peak * exp(-((u - x) * (u - x) + (v - y) * (v - y)) / (2 * size * size)));
+	};
+	spot(100.3, 200.6, 30, 1.0);  // dim
+	spot(160.0, 96.0, 900, 1.5);  // saturated, across four tiles' corner
+	spot(300.5, 300.2, 120, 1.2);
+	spot(310.0, 300.0, 120, 1.2); // a neighbour 10 px away
+	for (int y = 400; y < 440; y++) // a lamp, too large
+		for (int x = 400; x < 440; x++)
+			img[y][x] = 255;
+	for (int x = 500; x < 560; x++) // a streak
+		img[100][x] = 80;
+	q1blobs::Finder f;
+	std::vector<q1blobs::Blob> b;
+	f.Find(&img[0][0], 640, 480, 640, b);
+	CHECK(b.size() == 4);
+	const double want[4][2] = {{160, 96}, {100.3, 200.6}, {300.5, 300.2}, {310, 300}};
+	for (const auto &q : want) {
+		double best = 9;
+		for (const q1blobs::Blob &p : b)
+			best = std::min(best, hypot(p.x - q[0], p.y - q[1]));
+		CHECK(best < 0.3);
+	}
+}
+
+int main()
+{
+	Cameras();
+	TestBlobs();
+	V3 lamps[40];
+	g_seed = 99;
+	for (V3 &l : lamps)
+		l = V3(N(), 0.3 * N(), -1).Unit();
+
+	// both followed together, crossing in front of each other, part of their LEDs under the hand, lamps about: found within
+	// half a second, nearly always seen after, never one taken for the other
+	for (const double gap : {0.2, 0.0, -0.2})
+		for (const double speed : {1.0, 3.0}) {
+			World w;
+			Tracker T;
+			w.gap = gap, w.speed = speed;
+			Start(w, T);
+			const Tally r = Run(w, T, 12, lamps);
+			for (int h = 0; h < 2; h++) {
+				CHECK(r.found[h] > 0.93 * r.sets);
+				CHECK(r.wrong[h] == 0);
+				CHECK(r.longest[h] < 15);
+			}
+		}
+
+	// a controller put down, its LEDs dark, the other one moving past: never found on the other's LEDs (2026-12-20, on a
+	// recording: 8 LEDs, 155 degrees off its own heading)
+	{
+		World w;
+		Tracker T;
+		w.still[1] = true;
+		Start(w, T);
+		Run(w, T, 2, lamps);
+		w.dark[1] = true;
+		const Tally r = Run(w, T, 10, lamps);
+		CHECK(r.found[1] == 0 && r.wrong[1] == 0);
+		CHECK(r.found[0] > 0.93 * r.sets);
+		// and the filter has it where it was
+		Estimate e;
+		CHECK(T.filter[1].Predict((int64_t)(g_t * 1e9), e) && (e.pose.p - w.Truth(1, 0).p).Norm() < 0.01 && e.posSigma < 0.03);
+		// in sight again: at once
+		w.dark[1] = false;
+		const Tally q = Run(w, T, 1, lamps);
+		CHECK(q.found[1] > 0.9 * q.sets);
+	}
+
+	// a wrong heading (a first pose on lamps): the right one comes through
+	{
+		World w;
+		Tracker T;
+		Start(w, T);
+		w.dark[0] = w.dark[1] = true;
+		Run(w, T, 0.2, lamps);
+		Result lie;
+		lie.ok = true;
+		lie.pose.p = V3(-0.5, 0.2, -0.3);
+		lie.pose.R = RotY(2.5) * w.Truth(0, g_t).R;
+		for (int i = 0; i < 6; i++)
+			lie.cov[i][i] = 1e-5;
+		CHECK(T.filter[0].Correct((int64_t)((g_t - 1 / 30.0) * 1e9), lie, true));
+		w.dark[0] = w.dark[1] = false;
+		const Tally r = Run(w, T, 2, lamps);
+		CHECK(r.found[0] > 0.75 * r.sets && r.longest[0] < 15);
+	}
+
+	// out of sight for a second, then back elsewhere
+	{
+		World w;
+		Tracker T;
+		Start(w, T);
+		Run(w, T, 2, lamps);
+		w.dark[0] = true;
+		Run(w, T, 1, lamps);
+		w.dark[0] = false;
+		const Tally r = Run(w, T, 2, lamps);
+		CHECK(r.longest[0] <= 5 && r.wrong[0] == 0);
+	}
+
+	// where a Touch controller is, nothing is taken
+	{
+		World w;
+		Tracker T;
+		w.still[0] = true;
+		Start(w, T);
+		Avoid a;
+		a.p = w.Truth(0, 0).p + w.Truth(0, 0).R * kRing[0];
+		const Tally r = Run(w, T, 2, lamps, &a);
+		CHECK(r.found[0] == 0 && r.wrong[0] == 0 && r.found[1] > 0.7 * r.sets);
+	}
+
+	// with nothing but lamps: nothing found
+	{
+		World w;
+		Tracker T;
+		w.lamps = 40, w.dark[0] = w.dark[1] = true;
+		Start(w, T);
+		const Tally r = Run(w, T, 10, lamps);
+		CHECK(r.wrong[0] + r.wrong[1] == 0);
+	}
+	printf(fails ? "test_wmr_track: %d failure(s)\n" : "test_wmr_track: ok\n", fails);
+	return fails ? 1 : 0;
+}

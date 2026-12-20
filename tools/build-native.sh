@@ -208,7 +208,7 @@ gcc -fPIE -pie -nostdlib -nostartfiles -Wl,--dynamic-linker=/system/bin/linker64
 install -D -m 755 ../device/q1-vrapi-extract.sh $D/usr/local/sbin/q1-vrapi-extract
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o $D/data/local/tmp/libq1camtap.so $B/camtap.o $BL
-# the WMR controllers for Meta's tracking (device/holo-wmr.sh preloads it into the sensors HAL); libgcc for the helpers
+# the CONTROLLER frames' exposure for the WMR controllers (device/holo-wmr.sh preloads it into the sensors HAL); libgcc for the helpers
 # gcc may call (bionic's libc does not export them)
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o $D/data/local/tmp/libq1wmrhal.so $B/q1wmrhal.o $BL $(gcc -print-libgcc-file-name)

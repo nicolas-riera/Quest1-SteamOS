@@ -1,0 +1,410 @@
+// wmr_sandbox.cpp: driver_quest1's WMR part (src/steamvr-quest1/wmr.cpp, as it is) between a simulated SteamVR, a simulated
+// q1wmrd and a simulated camtap, in real time on the PC: two controllers move in front of the four cameras, their LEDs
+// drawn into 640 x 480 pictures as bright as the driver asks, their IMU samples coming 9 to 18 ms late. Says how far the
+// poses given to SteamVR are from the truth. Nothing of the headset is needed but the cameras' places (made up here, close
+// to the Quest's). docs/wmr-controllers.md, "Our own tracker".
+//
+// Build (Linux): g++ -std=c++17 -O2 -I$OPENVR/headers -I$OPENXR/include -o wmr_sandbox wmr_sandbox.cpp -lpthread
+// Run: wmr_sandbox [SECONDS] [SPEED] [HIDDEN SHARE OF THE RING 0..1] [LAMPS]; exits 1 when a controller is not followed.
+#include "../../src/steamvr-quest1/quest1_camera_ring.h"
+#undef Q1CAM_CTL_RING_PATH
+#define Q1CAM_CTL_RING_PATH "/dev/shm/wmr-sandbox-ctl"
+#define Q1WMR_SHM_PATH "/dev/shm/wmr-sandbox-wmr"
+
+#include "../../src/steamvr-quest1/wmr.cpp"
+
+#include <random>
+
+using q1opt::M3;
+using q1opt::V3;
+
+// --- the world --------------------------------------------------------------------------------------------------------
+
+static double g_speed = 1, g_hide = 0.3;
+static M3 Turn(double x, double y, double z) { return q1opt::Exp(V3(x, y, z)); }
+static V3 HeadP(double t) { return V3(0.04 * sin(t), 1.6 + 0.02 * sin(1.3 * t), 0.03 * cos(0.8 * t)); }
+static M3 HeadR(double t) { return Turn(0.1 * sin(0.7 * t), 0.3 * sin(0.5 * t), 0); }
+static q1opt::Pose Truth(int h, double t) // the body (IMU) in the room
+{
+	const double s = h ? 1 : -1, w = 2 * g_speed;
+	q1opt::Pose P;
+	P.p = HeadP(0) + V3(s * (0.02 + 0.12 * (1 + sin(w * 0.9 * t + h))), -0.14 + 0.10 * sin(w * 1.3 * t + 1.7 * h),
+	                    -0.42 + 0.08 * sin(w * 0.7 * t + h));
+	P.R = Turn(0, 0.5 * sin(w * 0.8 * t + h), 0) * Turn(0.6 + 0.4 * sin(w * 1.1 * t + 2 * h), 0, 0) *
+	      Turn(0, 0, 0.5 * sin(w * 0.6 * t + h));
+	return P;
+}
+//! a ring like the reference controller's: 18 LEDs on its outer face, 14 on the inner one
+static std::vector<q1opt::Led> Ring(int h)
+{
+	std::mt19937 g(5);
+	std::uniform_real_distribution<double> u(-1, 1);
+	std::vector<q1opt::Led> v;
+	const V3 c(h ? 0.01 : -0.01, 0.022, -0.111);
+	for (int i = 0; i < 32; i++) {
+		const bool in = i >= 18;
+		const double a = in ? (i - 18) * 2 * M_PI / 14 + 0.1 * u(g) : i * 2 * M_PI / 18 + 0.12 * u(g);
+		const double z = (in ? 0.006 : 0.008) * u(g), r = (in ? 0.0478 - 0.44 * z : 0.055 - 0.5 * z), s = h ? 1 : -1;
+		q1opt::Led l;
+		l.pos = c + V3(s * r * cos(a), r * sin(a), z);
+		l.normal = (in ? V3(-s * cos(a), -sin(a), -0.45) : V3(s * cos(a), sin(a), 0.45)).Unit();
+		v.push_back(l);
+	}
+	return v;
+}
+static const V3 kRing[2] = {V3(-0.01, 0.022, -0.111), V3(0.01, 0.022, -0.111)};
+
+static std::vector<Quest1CamCalib> Cameras()
+{
+	std::vector<Quest1CamCalib> v;
+	for (int i = 0; i < 4; i++) { // 0/2 the bottom corners looking down and out, 1/3 the top ones
+		const bool right = i >= 2, top = i & 1;
+		// OpenCV axes (z forward, y down) in the head's (z back, y up), then turned out
+		M3 flip;
+		flip.m[1][1] = flip.m[2][2] = -1;
+		const M3 R = Turn(0, (right ? -1 : 1) * 0.55, 0) * Turn(top ? 0.35 : -0.6, 0, 0) * flip;
+		Quest1CamCalib c;
+		c.id = i, c.f = 191, c.cx = 319.5, c.cy = 239.5;
+		const double k[6] = {0.29, 0, -0.15, 0.09, -0.02, 0};
+		memcpy(c.k, k, sizeof(k));
+		for (int r = 0; r < 3; r++)
+			for (int q = 0; q < 3; q++)
+				c.R[r][q] = R.m[r][q];
+		c.t[0] = right ? 0.07 : -0.07, c.t[1] = top ? 0.03 : -0.03, c.t[2] = -0.06;
+		v.push_back(c);
+	}
+	return v;
+}
+std::vector<Quest1CamCalib> Quest1CameraCalibration() { return Cameras(); }
+void Quest1FrameApply(DriverPose_t &p) // the raw space is the local one turned and moved
+{
+	p.qWorldFromDriverRotation = {cos(0.4), 0, sin(0.4), 0};
+	p.vecWorldFromDriverTranslation[0] = 0.3, p.vecWorldFromDriverTranslation[1] = -0.1, p.vecWorldFromDriverTranslation[2] = 1.0;
+}
+
+// --- SteamVR ----------------------------------------------------------------------------------------------------------
+
+struct Got
+{
+	double t;
+	DriverPose_t p;
+};
+static std::mutex g_gotLock;
+static std::vector<Got> g_got[2];
+
+class Print : public IVRDriverLog
+{
+	void Log(const char *m) override { fputs(m, stdout); }
+} g_log;
+class Properties : public IVRProperties
+{
+	ETrackedPropertyError ReadPropertyBatch(PropertyContainerHandle_t, PropertyRead_t *, uint32_t) override { return TrackedProp_Success; }
+	ETrackedPropertyError WritePropertyBatch(PropertyContainerHandle_t, PropertyWrite_t *, uint32_t) override { return TrackedProp_Success; }
+	const char *GetPropErrorNameFromEnum(ETrackedPropertyError) override { return ""; }
+	PropertyContainerHandle_t TrackedDeviceToPropertyContainer(TrackedDeviceIndex_t i) override { return i + 1; }
+} g_props;
+class Inputs : public IVRDriverInput
+{
+	VRInputComponentHandle_t n = 0;
+	EVRInputError CreateBooleanComponent(PropertyContainerHandle_t, const char *, VRInputComponentHandle_t *h) override { *h = ++n; return VRInputError_None; }
+	EVRInputError UpdateBooleanComponent(VRInputComponentHandle_t, bool, double) override { return VRInputError_None; }
+	EVRInputError CreateScalarComponent(PropertyContainerHandle_t, const char *, VRInputComponentHandle_t *h, EVRScalarType, EVRScalarUnits) override { *h = ++n; return VRInputError_None; }
+	EVRInputError UpdateScalarComponent(VRInputComponentHandle_t, float, double) override { return VRInputError_None; }
+	EVRInputError CreateHapticComponent(PropertyContainerHandle_t, const char *, VRInputComponentHandle_t *h) override { *h = ++n; return VRInputError_None; }
+	EVRInputError CreateSkeletonComponent(PropertyContainerHandle_t, const char *, const char *, const char *, EVRSkeletalTrackingLevel, const VRBoneTransform_t *, uint32_t, VRInputComponentHandle_t *) override { return VRInputError_None; }
+	EVRInputError UpdateSkeletonComponent(VRInputComponentHandle_t, EVRSkeletalMotionRange, const VRBoneTransform_t *, uint32_t) override { return VRInputError_None; }
+	EVRInputError CreatePoseComponent(PropertyContainerHandle_t, const char *, VRInputComponentHandle_t *) override { return VRInputError_None; }
+	EVRInputError UpdatePoseComponent(VRInputComponentHandle_t, const HmdMatrix34_t *, double) override { return VRInputError_None; }
+	EVRInputError CreateEyeTrackingComponent(PropertyContainerHandle_t, const char *, VRInputComponentHandle_t *) override { return VRInputError_None; }
+	EVRInputError UpdateEyeTrackingComponent(VRInputComponentHandle_t, const VREyeTrackingData_t *, double) override { return VRInputError_None; }
+} g_input;
+class Host : public IVRServerDriverHost
+{
+	ITrackedDeviceServerDriver *dev[2] = {};
+	uint32_t n = 0;
+	bool TrackedDeviceAdded(const char *serial, ETrackedDeviceClass, ITrackedDeviceServerDriver *d) override
+	{
+		hand[n] = strstr(serial, "Right") ? 1 : 0;
+		d->Activate(n++);
+		return true;
+	}
+	void TrackedDevicePoseUpdated(uint32_t i, const DriverPose_t &p, uint32_t) override
+	{
+		std::lock_guard<std::mutex> l(g_gotLock);
+		g_got[hand[i]].push_back({Now(), p});
+	}
+	void VsyncEvent(double) override {}
+	void VendorSpecificEvent(uint32_t, EVREventType, const VREvent_Data_t &, double) override {}
+	bool IsExiting() override { return false; }
+	bool PollNextEvent(VREvent_t *, uint32_t) override { return false; }
+	void GetRawTrackedDevicePoses(float, TrackedDevicePose_t *, uint32_t) override {}
+	void RequestRestart(const char *, const char *, const char *, const char *) override {}
+	uint32_t GetFrameTimings(Compositor_FrameTiming *, uint32_t) override { return 0; }
+	void SetDisplayEyeToHead(uint32_t, const HmdMatrix34_t &, const HmdMatrix34_t &) override {}
+	void SetDisplayProjectionRaw(uint32_t, const HmdRect2_t &, const HmdRect2_t &) override {}
+	void SetRecommendedRenderTargetSize(uint32_t, uint32_t, uint32_t) override {}
+	int hand[2] = {};
+} g_host;
+class Context : public IVRDriverContext
+{
+	void *GetGenericInterface(const char *name, EVRInitError *e) override
+	{
+		if (e)
+			*e = VRInitError_None;
+		const std::string s = name;
+		return s == IVRServerDriverHost_Version ? (void *)static_cast<IVRServerDriverHost *>(&g_host)
+		       : s == IVRProperties_Version     ? (void *)static_cast<IVRProperties *>(&g_props)
+		       : s == IVRDriverLog_Version      ? (void *)static_cast<IVRDriverLog *>(&g_log)
+		       : s == IVRDriverInput_Version    ? (void *)static_cast<IVRDriverInput *>(&g_input)
+		                                        : nullptr;
+	}
+	DriverHandle_t GetDriverHandle() override { return 1; }
+} g_context;
+
+// --- q1wmrd and camtap --------------------------------------------------------------------------------------------------
+
+template <class T> static T *Share(const char *path, size_t len)
+{
+	unlink(path);
+	int fd = open(path, O_RDWR | O_CREAT, 0666);
+	if (fd < 0 || ftruncate(fd, (off_t)len))
+		exit(2);
+	void *m = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	return (T *)m;
+}
+static std::atomic<bool> g_stop{false};
+static std::atomic<int> g_away{0}; //!< bit per hand: out of the cameras' sight (its LEDs not drawn)
+
+static void ImuLoop(q1wmr_shm *shm, double t0)
+{
+	std::mt19937 g(1);
+	std::normal_distribution<double> N;
+	std::uniform_real_distribution<double> U;
+	double yaw[2] = {2.1, -1.3}, next[2] = {t0, t0};
+	const M3 tilt[2] = {Turn(0.02, 0, -0.015), Turn(-0.01, 0, 0.02)}; // the IMU's up against the tracking's
+	struct Late
+	{
+		double due;
+		q1wmr_imu_sample s;
+	};
+	std::vector<Late> q[2];
+	while (!g_stop) {
+		const double now = Now();
+		for (int h = 0; h < 2; h++) {
+			for (; next[h] < now; next[h] += 0.005) {
+				const double t = next[h] - t0, e = 1e-3;
+				const q1opt::Pose A = Truth(h, t - e), B = Truth(h, t), C = Truth(h, t + e);
+				const V3 w = q1opt::Log(A.R.T() * C.R) * (1 / (2 * e));
+				yaw[h] += 0.003 * w.Norm() * 0.005;
+				const M3 toImu = (q1opt::RotY(yaw[h]) * tilt[h]).T();
+				const V3 r = q1opt::Log(toImu * B.R), a = toImu * ((C.p - B.p * 2 + A.p) * (1 / (e * e)));
+				const double th = r.Norm();
+				const V3 k = r.Unit();
+				q1wmr_imu_sample s{};
+				s.time_ns = (int64_t)(next[h] * 1e9);
+				s.q[0] = (float)cos(th / 2), s.q[1] = (float)(k.x * sin(th / 2)), s.q[2] = (float)(k.y * sin(th / 2)), s.q[3] = (float)(k.z * sin(th / 2));
+				s.lin_acc[0] = (float)(a.x + 0.1 * N(g)), s.lin_acc[1] = (float)(a.y + 0.1 * N(g)), s.lin_acc[2] = (float)(a.z + 0.1 * N(g));
+				s.gyro[0] = (float)(w.x + 0.01 * N(g)), s.gyro[1] = (float)(w.y + 0.01 * N(g)), s.gyro[2] = (float)(w.z + 0.01 * N(g));
+				q[h].push_back({std::max(q[h].empty() ? 0 : q[h].back().due, next[h] + 0.009 + 0.009 * U(g) * U(g)), s});
+			}
+			q1wmr_controller *c = &shm->hand[h];
+			__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_SEQ_CST);
+			while (!q[h].empty() && q[h].front().due <= now) {
+				const q1wmr_imu_sample &s = q[h].front().s;
+				c->imu[c->imu_count % Q1WMR_IMU_RING] = s;
+				__atomic_store_n(&c->imu_count, c->imu_count + 1, __ATOMIC_RELEASE);
+				c->time_ns = s.time_ns;
+				q[h].erase(q[h].begin());
+			}
+			__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_SEQ_CST);
+		}
+		usleep(1000);
+	}
+}
+
+static double g_level[2] = {}; //!< the brightness last drawn
+
+static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
+{
+	const size_t slotBytes = 4 * 640 * 480;
+	q1cam_ring_header *r = Share<q1cam_ring_header>(Q1CAM_CTL_RING_PATH, q1cam_ring_file_size((uint32_t)slotBytes));
+	r->version = Q1CAM_RING_VERSION, r->header_size = sizeof(*r), r->slot_count = Q1CAM_RING_SLOTS, r->slot_bytes = (uint32_t)slotBytes;
+	__atomic_store_n(&r->magic, Q1CAM_RING_MAGIC, __ATOMIC_RELEASE);
+	const std::vector<Quest1CamCalib> cal = Cameras();
+	q1opt::Camera cams[4];
+	bool ok[4];
+	LoadCameras(cams, ok);
+	std::vector<q1opt::Led> leds[2] = {Ring(0), Ring(1)};
+	for (int h = 0; h < 2; h++)
+		q1opt::SetRing(leds[h], kRing[h]);
+	std::mt19937 g(2);
+	std::normal_distribution<double> N;
+	std::uniform_real_distribution<double> U;
+	std::vector<V3> lamp;
+	for (int i = 0; i < lamps; i++)
+		lamp.push_back(V3(2 * N(g), 1.6 + 0.5 * N(g), -2.5));
+	std::vector<uint8_t> noise(slotBytes + 4096);
+	for (uint8_t &p : noise)
+		p = (uint8_t)std::max(0.0, 4 + 1.5 * N(g));
+	uint32_t asked[2][3] = {};
+	double covered[2] = {};
+	int n = 0;
+	for (double t = t0 + 0.2; !g_stop; t += 1 / 30.0, n++) {
+		const double wait = t + 0.008 - Now(); // the set is there ~8 ms after its capture
+		if (wait > 0)
+			usleep((useconds_t)(wait * 1e6));
+		const uint32_t k = r->write_count % r->slot_count;
+		q1cam_ring_slot *s = &r->slot[k];
+		uint8_t *px = (uint8_t *)r + r->header_size + (size_t)k * slotBytes;
+		__atomic_store_n(&s->seq, s->seq | 1, __ATOMIC_SEQ_CST);
+		memcpy(px, noise.data() + (n * 977) % 4096, slotBytes);
+		const M3 hr = HeadR(t - t0);
+		const V3 hp = HeadP(t - t0);
+		const q1opt::Pose P[2] = {Truth(0, t - t0), Truth(1, t - t0)};
+		for (int h = 0; h < 2; h++) {
+			g_level[h] = asked[h][2]; // asked for two frame sets ago
+			const uint32_t c = shm->hand[h].led_sent_count;
+			shm->hand[h].led_sent[c % Q1WMR_LED_RING] = {(int64_t)(t * 1e9), 0, asked[h][2]};
+			__atomic_store_n(&shm->hand[h].led_sent_count, c + 1, __ATOMIC_RELEASE);
+			asked[h][2] = asked[h][1], asked[h][1] = asked[h][0];
+			asked[h][0] = __atomic_load_n(&shm->hand[h].led_pulse, __ATOMIC_ACQUIRE);
+			if (n % 20 == 0)
+				covered[h] = U(g) * 2 * M_PI; // the hand elsewhere
+		}
+		for (int i = 0; i < 4; i++) {
+			const q1opt::Camera &cm = cams[i];
+			uint8_t *im = px + (size_t)i * 640 * 480;
+			const V3 eye = hp + hr * cm.t;
+			const M3 w = hr * cm.R;
+			auto spot = [&](double x, double y, double peak, double size) {
+				for (int v = std::max(0, (int)y - 6); v <= std::min(479, (int)y + 7); v++)
+					for (int u = std::max(0, (int)x - 6); u <= std::min(639, (int)x + 7); u++) {
+						const double d2 = (u - x) * (u - x) + (v - y) * (v - y);
+						im[v * 640 + u] = (uint8_t)std::min(255.0, im[v * 640 + u] + peak * exp(-d2 / (2 * size * size)));
+					}
+			};
+			double x, y;
+			for (int h = 0; h < 2; h++)
+				for (const q1opt::Led &l : leds[h]) {
+					V3 at, dir;
+					const double c = q1opt::Seen(P[h], l, eye, at, dir);
+					const V3 q = l.pos - kRing[h];
+					if ((g_away & (1 << h)) || c < 0.2 || fabs(remainder(atan2(q.y, q.x) - covered[h], 2 * M_PI)) < g_hide * M_PI ||
+					    !cm.Project(w.T() * dir, x, y))
+						continue;
+					const double d = (at - eye).Norm();
+					spot(x, y, 0.06 * g_level[h] * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8)); // 6 DN at 1 m and 100
+				}
+			for (const V3 &l : lamp)
+				if (cm.Project(w.T() * (l - eye).Unit(), x, y))
+					spot(x, y, 150, 1.2);
+			s->cam[i] = {1, (uint32_t)i, 640, 480, 640, (uint32_t)(i * 640 * 480), 0.0004f, 4};
+		}
+		s->frame_type = Q1CAM_FRAME_CONTROLLER, s->ncams = 4, s->frameset = (uint64_t)n, s->capture_mono_ns = (int64_t)(t * 1e9);
+		__atomic_store_n(&s->seq, s->seq + 1, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&r->write_count, r->write_count + 1, __ATOMIC_RELEASE);
+	}
+}
+
+// --- the checks --------------------------------------------------------------------------------------------------------
+
+static void Judge(const char *what, int h, double t0, double from, double to, double minLive, double maxMm, double maxDeg, int &fails)
+{
+	std::vector<Got> got;
+	{
+		std::lock_guard<std::mutex> l(g_gotLock);
+		for (const Got &x : g_got[h])
+			if (x.t - t0 >= from && x.t - t0 < to)
+				got.push_back(x);
+	}
+	std::vector<double> mm, deg;
+	double step = 0;
+	V3 last;
+	for (const Got &x : got) {
+		if (!x.p.poseIsValid)
+			continue;
+		const q1opt::Pose P = Truth(h, x.t - t0);
+		const double q[4] = {x.p.qRotation.w, x.p.qRotation.x, x.p.qRotation.y, x.p.qRotation.z};
+		const V3 at(x.p.vecPosition[0], x.p.vecPosition[1], x.p.vecPosition[2]);
+		if (!mm.empty())
+			step = std::max(step, (at - last).Norm());
+		last = at;
+		mm.push_back((at - P.p).Norm() * 1e3);
+		deg.push_back(q1opt::AngleBetween(q1opt::FromQuat(q), P.R) * 180 / M_PI);
+	}
+	auto at = [](std::vector<double> v, double p) {
+		if (v.empty())
+			return 1e9;
+		std::sort(v.begin(), v.end());
+		return v[(size_t)(p * (v.size() - 1))];
+	};
+	const double live = got.empty() ? 0 : (double)mm.size() / got.size();
+	const bool bad = live < minLive || at(mm, 0.95) > maxMm || at(deg, 0.95) > maxDeg;
+	printf("%s %-10s %s: %4zu poses, %.0f %% valid, off by %.1f mm (95 %%: %.1f, worst %.0f), %.2f deg (95 %%: %.2f), largest step %.0f mm, LEDs at %.0f\n",
+	       bad ? "FAIL" : "ok  ", what, h ? "right" : "left ", got.size(), live * 100, at(mm, 0.5), at(mm, 0.95), at(mm, 1), at(deg, 0.5),
+	       at(deg, 0.95), step * 1e3, g_level[h]);
+	fails += bad;
+}
+
+int main(int argc, char **argv)
+{
+	setvbuf(stdout, nullptr, _IOLBF, 0);
+	const double secs = argc > 1 ? atof(argv[1]) : 12;
+	g_speed = argc > 2 ? atof(argv[2]) : 1, g_hide = argc > 3 ? atof(argv[3]) : 0.3;
+	EVRInitError e = InitServerDriverContext(&g_context);
+	(void)e;
+	q1wmr_shm *shm = Share<q1wmr_shm>(Q1WMR_SHM_PATH, sizeof(q1wmr_shm));
+	shm->version = Q1WMR_SHM_VERSION;
+	for (int h = 0; h < 2; h++) {
+		q1wmr_controller *c = &shm->hand[h];
+		c->connected = 1, c->kind = Q1WMR_KIND_REFERENCE, c->battery = 190;
+		const std::vector<q1opt::Led> l = Ring(h);
+		c->led_count = (uint32_t)l.size();
+		for (size_t i = 0; i < l.size(); i++) {
+			const double p[3] = {l[i].pos.x, l[i].pos.y, l[i].pos.z}, n[3] = {l[i].normal.x, l[i].normal.y, l[i].normal.z};
+			for (int k = 0; k < 3; k++)
+				c->led_pos[i][k] = (float)p[k], c->led_normal[i][k] = (float)n[k];
+		}
+		c->ring_pos[0] = (float)kRing[h].x, c->ring_pos[1] = (float)kRing[h].y, c->ring_pos[2] = (float)kRing[h].z;
+		c->time_ns = NowNs();
+	}
+	__atomic_store_n(&shm->magic, Q1WMR_SHM_MAGIC, __ATOMIC_RELEASE);
+	const double t0 = Now();
+	Quest1WmrSetHeadPoseAt([t0](int64_t t, HmdMatrix34_t &m) {
+		DriverPose_t f{};
+		Quest1FrameApply(f);
+		const double q[4] = {f.qWorldFromDriverRotation.w, f.qWorldFromDriverRotation.x, f.qWorldFromDriverRotation.y, f.qWorldFromDriverRotation.z};
+		const M3 W = q1opt::FromQuat(q), R = W * HeadR(t * 1e-9 - t0);
+		const V3 p = W * HeadP(t * 1e-9 - t0);
+		for (int i = 0; i < 3; i++)
+			for (int k = 0; k < 3; k++)
+				m.m[i][k] = (float)R.m[i][k];
+		m.m[0][3] = (float)(p.x + f.vecWorldFromDriverTranslation[0]), m.m[1][3] = (float)(p.y + f.vecWorldFromDriverTranslation[1]),
+		m.m[2][3] = (float)(p.z + f.vecWorldFromDriverTranslation[2]);
+		return true;
+	});
+	std::thread imu(ImuLoop, shm, t0), cam(CameraLoop, shm, t0, argc > 4 ? atoi(argv[4]) : 10);
+	Quest1Wmr wmr;
+	wmr.Init();
+	const double a = 2, b = a + secs; // both in sight
+	while (Now() - t0 < b)
+		usleep(100000);
+	g_away = 1; // the left one behind the back for 2 s
+	while (Now() - t0 < b + 2)
+		usleep(100000);
+	g_away = 0;
+	while (Now() - t0 < b + 5)
+		usleep(100000);
+	int fails = 0;
+	for (int h = 0; h < 2; h++)
+		Judge("both seen", h, t0, a, b, 0.99, 15, 3, fails);
+	Judge("other away", 1, t0, b, b + 2, 0.99, 15, 3, fails);
+	Judge("away 0.3 s", 0, t0, b, b + 0.3, 0.99, 60, 5, fails);
+	Judge("seen again", 0, t0, b + 2.5, b + 5, 0.99, 15, 3, fails);
+	wmr.Shutdown();
+	g_stop = true;
+	imu.join(), cam.join();
+	unlink(Q1CAM_CTL_RING_PATH), unlink(Q1CAM_CTL_RING_PATH ".want"), unlink(Q1WMR_SHM_PATH);
+	return fails ? 1 : 0;
+}

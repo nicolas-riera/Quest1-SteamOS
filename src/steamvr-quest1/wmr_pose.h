@@ -1,14 +1,10 @@
-// Where a WMR controller's grip is on the pose Meta's tracking gives for it (docs/wmr-controllers.md).
+// Where a WMR controller's grip is on the controller (docs/wmr-controllers.md).
 //
-// Meta's tracker follows the controller as if it were the Touch controller of that hand (src/q1track/q1wmrhal.c) and
-// reports the pose of a Touch controller's handle, not of the LED model it was given. The step from there to the WMR
-// controller's own frame (its configuration's, centred on the LED ring, which its LEDs were then given in) was
-// measured on 2026-12-19 on a left reference controller, Meta's pose against the one our former LED tracker found in
-// the same frames: 11.1 degrees about x, 9 mm towards the thumb's side, 5 mm up, 9 mm forward; the right hand is its
-// mirror image (not measured).
-// Then Monado's offsets per model: the aim in that frame, the grip in the aim's (thaytan's
-// dev-constellation-controller-tracking branch, wmr_controller_og.c / wmr_controller_hp.c, BSL-1.0). The reference
-// controller's grip in the aim is the inverse of the immersive-web model's POINTING_POSE (35 degrees, 2.6 / 7.9 cm).
+// Our tracker (wmr_track.h) gives the pose of the controller's body: OpenXR axes, origin at its IMU. The configuration's
+// own origin is the centre of the LED ring (q1wmr_shm.h, ring_pos), and from there Monado's offsets per model: the aim in
+// that frame, the grip in the aim's (thaytan's dev-constellation-controller-tracking branch, wmr_controller_og.c /
+// wmr_controller_hp.c, BSL-1.0). The reference controller's grip in the aim is the inverse of the immersive-web model's
+// POINTING_POSE (35 degrees, 2.6 / 7.9 cm).
 #pragma once
 
 #include <cmath>
@@ -50,13 +46,6 @@ inline Pose Compose(const Pose &a, const Pose &b) // b in a's frame
 	return {Mul(a.r, b.r), {a.t.x + t.x, a.t.y + t.y, a.t.z + t.z}};
 }
 
-//! The controller's own frame in Meta's pose. [hand: 0 left, 1 right]
-inline Pose BodyInMeta(int hand)
-{
-	const double a = 11.1 * M_PI / 180;
-	return {{cos(a / 2), sin(a / 2), 0, 0}, {hand ? 0.0088 : -0.0088, 0.0049, -0.0091}};
-}
-
 // [kind: Q1WMR_KIND_*, q1wmr_shm.h][hand]
 static const Pose kAim[4][2] = {
     {},
@@ -73,18 +62,11 @@ static const Pose kAimGrip[4][2] = {
      {{0.953717, 0.300705, 0, 0}, {-0.000683, -0.015332, 0.068270}}},
 };
 
-//! The centre of the LED ring, the origin of the controller's configuration (and of Monado's offsets), in Meta's pose.
-//! Meta's tracker is given the LEDs around the IMU (src/q1track/q1wmrhal.h); ring: the ring's centre in that frame
-//! (q1wmr_shm.h, ring_pos).
-inline Pose RingInMeta(int hand, const V &ring)
+//! The grip, which is the render model's origin, in the body's frame. [hand: 0 left, 1 right] ring: the LED ring's centre
+//! in that frame.
+inline Pose GripInBody(uint32_t kind, int hand, const V &ring)
 {
-	return Compose(BodyInMeta(hand), Pose{Q{}, ring});
-}
-
-//! The grip, which is the render model's origin, in Meta's pose
-inline Pose GripInMeta(uint32_t kind, int hand, const V &ring)
-{
-	return Compose(Compose(RingInMeta(hand, ring), kAim[kind][hand]), kAimGrip[kind][hand]);
+	return Compose(Compose(Pose{Q{}, ring}, kAim[kind][hand]), kAimGrip[kind][hand]);
 }
 
 } // namespace q1wmrpose
