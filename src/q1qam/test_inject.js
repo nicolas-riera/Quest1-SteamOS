@@ -36,7 +36,7 @@ const libNs = {
 };
 const dlgNs = { En: { $$typeof: 'fwd', render: function () { return 'DialogButton _DialogLayout Secondary'; } } };
 
-function run(chunks, namespaces) {
+function run(chunks, namespaces, extra = {}) {
   const ctx = {
     window: { __q1qamConfig: { port: 1, token: 't', icon: '' } },
     performance: { getEntriesByType: () => Object.keys(chunks).map((u) => ({ name: BASE + u }))
@@ -48,7 +48,7 @@ function run(chunks, namespaces) {
     },
     document: { getElementById: () => null },
     URL, Promise, Map, Set, Object, Array, JSON, RegExp, Function, Date, Math, setTimeout, clearTimeout,
-    setInterval, clearInterval,
+    setInterval, clearInterval, ...extra,
   };
   ctx.window.window = ctx.window;
   const src = fs.readFileSync(path.join(__dirname, 'inject.js'), 'utf8').replace(/\bimport\(/g, '__imp(');
@@ -70,6 +70,57 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   check(out.includes('led ui true'), 'toggle and slider: ' + out);
   check(out.includes('dialog button true'), 'dialog button: ' + out);
   check(out.includes('menu false'), 'the menu is found only when rendered: ' + out);
+
+  // The main VR window has its own CSSAnimation class. Only its full-page background should stop.
+  const frames = [{ offset: 0, backgroundPositionX: '0%', backgroundPositionY: '0%' },
+    { offset: 1, backgroundPositionX: '100%', backgroundPositionY: '100%' }];
+  class CSSAnimation {
+    constructor(keys = frames, iterations = Infinity) {
+      this.playState = 'running';
+      this.playbackRate = 1;
+      this.effect = { target: { tagName: 'SECTION', clientWidth: 1280, clientHeight: 720 },
+        getTiming: () => ({ iterations, duration: 60000 }), getKeyframes: () => keys };
+    }
+  }
+  const bg = new CSSAnimation(), small = new CSSAnimation(), stopped = new CSSAnimation();
+  small.effect.target.clientWidth = 80;
+  stopped.playState = 'paused';
+  const others = [small, stopped, new CSSAnimation(frames, 1), new CSSAnimation([{ transform: 'rotate(1turn)' }]),
+    new CSSAnimation([frames[0], { ...frames[1], opacity: 0 }])];
+  const view = { CSSAnimation, innerWidth: 1280, innerHeight: 720, document: { getAnimations: () => [...others, bg] } };
+  const window = { g_PopupManager: { GetPopupForVROverlayKey: k => k === 'valve.steam.gamepadui.main' && { window: view } } };
+  let expire;
+  await run(all, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs },
+    { window, setTimeout: f => { expire = f; return 1; }, clearTimeout: () => { expire = null; } });
+  const q = window.__q1qam;
+  const allAnimations = view.document.getAnimations;
+  view.document.getAnimations = () => others;
+  check(!q.idleBackground(true) && !expire, 'no matching animation');
+  view.document.getAnimations = allAnimations;
+  check(q.idleBackground(true) && bg.playbackRate === 0, 'panels off');
+  check(others.every(a => a.playbackRate === 1), 'finite, other, small and already paused animations untouched');
+  check(q.idleBackground(true) && bg.playbackRate === 0, 'renew without restarting');
+  q.idleBackground(false);
+  check(bg.playbackRate === 1 && !expire, 'put on again');
+  q.idleBackground(true);
+  expire();
+  check(bg.playbackRate === 1, 'daemon lost');
+  bg.playbackRate = 0;
+  check(!q.idleBackground(true), 'leave an existing rate of zero alone');
+  q.idleBackground(false);
+  check(bg.playbackRate === 0, 'only resume our own change');
+  bg.playbackRate = 1;
+  q.idleBackground(true);
+  bg.playbackRate = 2;
+  check(!q.idleBackground(true), 'stop holding after the page changes the rate');
+  q.idleBackground(false);
+  check(bg.playbackRate === 2, 'leave a rate set by the page alone');
+  bg.playbackRate = 1;
+  q.idleBackground(true);
+  q.deinit();
+  check(bg.playbackRate === 1 && !expire, 'reinjection');
+  delete window.g_PopupManager;
+  check(!q.idleBackground(true), 'absent popup manager');
 
   // Section local to the module, Row from a factory: they must resolve, or the script says which is missing
   const noRow = qamSrc.replace('var iC=due(o_t);', 'var iC=zz;');
