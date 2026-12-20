@@ -17,7 +17,33 @@ mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t configfs configfs /sys/kernel/config
 exec >/dev/kmsg 2>&1
 log() { echo "holo-init: $*"; }
+# /proc moves into the real root before the final marker. Use the shell
+# builtin so logging early boot does not fork another busybox each time.
+phase() {
+	read -r uptime_s idle_s < "${2:-}/proc/uptime" || uptime_s=
+	log "phase=$1 t=$uptime_s"
+}
+# After kill -9 -1 the initramfs daemons are dying, and switch_root needs the old root free of
+# live processes before the mounts move. Poll /proc until only PID 1 (this shell) is left: a
+# process counts as live while its exe symlink exists (a zombie has none). ~500 ms at most, then
+# hand over whatever is left. The fixed 0.2 s this replaced was paid on every boot; the daemons
+# are gone in tens of milliseconds (2026-12-19). $1: proc directory, for the host test.
+drain() {
+	n=0
+	while [ "$n" -lt 50 ]; do
+		live=
+		for d in "${1:-/proc}"/[0-9]*; do
+			[ "${d##*/}" = 1 ] && continue
+			[ -L "$d/exe" ] && { live=1; break; }
+		done
+		[ -z "$live" ] && return 0
+		n=$((n + 1))
+		sleep 0.01
+	done
+	return 1
+}
 log "mode=$MODE"
+phase start
 
 # --- charger mode ---------------------------------------------------------------
 # The bootloader starts this image with androidboot.mode=charger when the headset is off and a charger gets
@@ -53,11 +79,13 @@ ln -s functions/acm.GS0 configs/c.1/
 UDC=$(ls /sys/class/udc | head -1)
 echo "$UDC" > UDC && log "gadget on $UDC" || log "gadget bind FAILED"
 cd /
+phase gadget
 
 # network: headset 192.168.77.1, PC gets 192.168.77.2 by DHCP
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /sys/class/net/usb0 ] && break; sleep 0.5; done
 ifconfig lo 127.0.0.1 up
 ifconfig usb0 192.168.77.1 netmask 255.255.255.0 up && log "usb0 up"
+phase network
 cat > /run/udhcpd.conf <<EOF
 start 192.168.77.2
 end 192.168.77.2
@@ -83,26 +111,35 @@ fi
 [ "$MODE" = shell ] && [ -x /bin/fbtest ] && ( fbtest > /run/fbtest.log 2>&1 & )
 
 if [ "$MODE" = holo ]; then
+	phase discover-start
 	UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
 	log "userdata=$UD"
+	phase discover
 	ROOT=
+	phase mount-start
 	if mount -t ext4 -o rw,noatime $UD /data; then
+		phase userdata-mounted
 		if [ -x /data/usr/lib/systemd/systemd ]; then
 			# full install (the PC installer): userdata is the SteamOS root file system itself
 			mount --move /data /newroot && ROOT=userdata
-		elif LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
+		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
 			&& { log "$(loopdio $LOOP 2>&1)"; mount -t ext4 -o rw,noatime $LOOP /newroot; }; then
 			# dual boot: the system image in Android's userdata, which stays reachable as /userdata
+			phase loop-mounted
 			mkdir -p /newroot/userdata
 			mount --move /data /newroot/userdata && ROOT=holo.img
 		fi
 	fi
 	if [ -n "$ROOT" ]; then
 		log "root: $ROOT"
+		phase root
 		# hand over: the gadget (usb0 + ttyGS0) stays bound; systemd-networkd and
-		# serial-getty@ttyGS0 take it from here. Kill every initramfs process.
+		# serial-getty@ttyGS0 take it from here. Kill every initramfs process, then wait for
+		# them to actually leave before the mounts move (drain, bounded).
 		log "switching to holo"
-		kill -9 -1; sleep 0.2
+		phase handoff-start
+		kill -9 -1
+		drain
 		umount /dev/pts
 		mount --move /dev /newroot/dev; mount --move /run /newroot/run
 		mount --move /proc /newroot/proc; mount --move /sys /newroot/sys
@@ -122,6 +159,7 @@ if [ "$MODE" = holo ]; then
 		touch $H/udhcpd.leases
 		chroot /newroot /run/holo-init/busybox udhcpd /run/holo-init/udhcpd.conf
 		chroot /newroot /run/holo-init/busybox telnetd -l /run/holo-init/sh -b 192.168.77.1
+		phase switch-root /newroot
 		exec switch_root /newroot /usr/lib/systemd/systemd --log-target=kmsg --log-level=info
 	fi
 	log "holo mount failed, staying in initramfs"

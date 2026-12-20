@@ -17,7 +17,7 @@ SOURCE = Path(ROOT) / "device" / "holo-frame-mode.sh"
 
 
 def helper(area, name):
-    source = SOURCE.read_text()
+    source = SOURCE.read_text(encoding="utf-8")
     return source.split(f"cat > /usr/local/sbin/{name} <<", 1)[1].split("\n", 1)[1].split("\nEOF", 1)[0]
 
 
@@ -199,6 +199,31 @@ def test_log_names_what_kept_it_awake(tmp_path):
     line = w.run(tmp_path)
     assert w.suspends == 0 and "kept awake by {'a800000.ssusb': " in line, line
     assert "kept awake" not in World([(5000, "button")]).run(tmp_path)
+
+
+def test_lowbat_100_unplug_after_sleep_starts(tmp_path):
+    """#103: starting on charge avoids the grace period even with lowbat=100."""
+    w = World([(700, "button")], held_until=30, battery=lambda t: (80, t < 30))
+    line = w.run(tmp_path, "lowbat=100\n")
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 300, line
+    w.m["spawn_wake"].assert_not_called()
+
+    # Unplugging before sleep instead makes the same 80 % a low start.
+    w = World([(700, "button")], battery=lambda t: (80, False))
+    line = w.run(tmp_path, "lowbat=100\n")
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 600, line
+
+
+def test_sleep_at_exactly_five_percent(tmp_path):
+    """#103: 5 % gets the full grace period unless a check sees 2 % or less."""
+    w = World([(700, "button")], battery=lambda t: (5, False))
+    line = w.run(tmp_path)
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 600, line
+
+    # First check at 3 % must continue sleeping, second at 2 % must shut down.
+    w = World([(700, "button")], battery=lambda t: (5 if t < 60 else 3 if t < 180 else 2, False))
+    line = w.run(tmp_path)
+    assert w.powered_off and w.t == w.ns["SETTLE"] + 240, line
 
 
 def test_put_to_sleep_at_the_floor(tmp_path):

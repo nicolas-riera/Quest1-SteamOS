@@ -29,7 +29,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo 
 	copy.enabledExtensionCount = ne;
 	copy.ppEnabledExtensionNames = exts;
 	VkResult r;
+	uint64_t t0 = now_ns();
 	WITH_UNLINKED(&copy, r = next_create(&copy, alloc, out));
+	LOG("timing: vkCreateInstance %llu us\n", (unsigned long long)((now_ns() - t0) / 1000));
 	free(exts);
 	if (r != VK_SUCCESS) {
 		LOG("vkCreateInstance failed: %d\n", r);

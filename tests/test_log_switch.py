@@ -34,7 +34,7 @@ def dropins(m):
 def test_default_is_on_and_writes_nothing(m):
     assert m.read_state() == "on"
     assert m.main(["quest1-log", "apply"]) == 0
-    assert Path(m.CONF).read_text().strip().endswith("log=on")
+    assert Path(m.CONF).read_text(encoding="utf-8").strip().endswith("log=on")
     assert dropins(m) == []
 
 
@@ -44,7 +44,7 @@ def test_off_then_on(m, capsys):
     assert m.main(["quest1-log", "off"]) == 0
     assert m.read_state() == "off"
     assert dropins(m) == sorted(u + ".d" for u in m.UNITS)
-    text = (Path(m.UNITS_DIR) / "steam.service.d" / m.DROPIN).read_text()
+    text = (Path(m.UNITS_DIR) / "steam.service.d" / m.DROPIN).read_text(encoding="utf-8")
     assert "LogLevelMax=notice" in text
     assert m.main(["quest1-log", "on"]) == 0
     assert m.read_state() == "on" and dropins(m) == []

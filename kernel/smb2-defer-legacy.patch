@@ -1,0 +1,68 @@
+diff --git a/drivers/power/supply/qcom/qpnp-smb2.c b/drivers/power/supply/qcom/qpnp-smb2.c
+index 6e29ba48..82acf18a 100644
+--- a/drivers/power/supply/qcom/qpnp-smb2.c
++++ b/drivers/power/supply/qcom/qpnp-smb2.c
+@@ -2415,7 +2415,15 @@ static int smb2_probe(struct platform_device *pdev)
+ 
+ 	device_init_wakeup(chg->dev, true);
+ 
+-	chg->boot_with_usb = false;
++	/*
++	 * The cable workaround holds chg->lock for 1000 + 400 ms.
++	 * Finish the initial status handlers before queuing it. Keep
++	 * the lock and VBUS settling times intact in the worker.
++	 */
++	if (chg->boot_legacy_pending)
++		schedule_work(&chg->legacy_detection_work);
++	else
++		chg->boot_with_usb = false;
+ 
+ 	pr_info("QPNP SMB2 probed successfully usb:present=%d type=%d batt:present = %d health = %d charge = %d\n",
+ 		usb_present, chg->real_charger_type,
+diff --git a/drivers/power/supply/qcom/smb-lib.c b/drivers/power/supply/qcom/smb-lib.c
+index f04ecd55..3dd80b5d 100644
+--- a/drivers/power/supply/qcom/smb-lib.c
++++ b/drivers/power/supply/qcom/smb-lib.c
+@@ -767,7 +767,7 @@ int smblib_rerun_apsd_if_required(struct smb_charger *chg)
+ 	* we need to run the work to detect the legacy cable
+ 	*/
+ 	if (chg->boot_with_usb)
+-		schedule_work(&chg->legacy_detection_work);
++		chg->boot_legacy_pending = true;
+ 
+ 	return 0;
+ }
+@@ -2820,7 +2820,8 @@ static int __smblib_set_prop_pd_active(struct smb_charger *chg, bool pd_active)
+ 		 * more, but it may impact compliance.
+ 		 */
+ 		sink_attached = chg->typec_status[3] & UFP_DFP_MODE_STATUS_BIT;
+-		if (!chg->typec_legacy_valid && !sink_attached && hvdcp)
++		if (!chg->boot_legacy_pending && !chg->typec_legacy_valid &&
++		    !sink_attached && hvdcp)
+ 			schedule_work(&chg->legacy_detection_work);
+ 	}
+ 
+@@ -4838,6 +4839,11 @@ static void smblib_legacy_detection_work(struct work_struct *work)
+ unlock:
+ 	chg->typec_en_dis_active = 0;
+ 	smblib_usb_typec_change(chg);
++	/* Keep the cached boot status through the initial Type-C cycle. */
++	if (chg->boot_legacy_pending) {
++		chg->boot_with_usb = false;
++		chg->boot_legacy_pending = false;
++	}
+ 	mutex_unlock(&chg->lock);
+ }
+ 
+diff --git a/drivers/power/supply/qcom/smb-lib.h b/drivers/power/supply/qcom/smb-lib.h
+index 52a7984e..dcadd30b 100644
+--- a/drivers/power/supply/qcom/smb-lib.h
++++ b/drivers/power/supply/qcom/smb-lib.h
+@@ -369,6 +369,7 @@ struct smb_charger {
+ 	int			pulse_cnt;
+ 
+ 	bool			boot_with_usb;
++	bool			boot_legacy_pending;
+ };
+ 
+ int smblib_read(struct smb_charger *chg, u16 addr, u8 *val);

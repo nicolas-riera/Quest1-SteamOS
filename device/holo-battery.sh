@@ -37,13 +37,18 @@ put() { # file value: written only when it changes, atomically
 	[ "$(cat $V/$1 2>/dev/null)" = "$2" ] && return
 	echo "$2" >$V/.$1 && mv $V/.$1 $V/$1
 }
-upower_secs() { busctl get-property $U "$1" 2>/dev/null | awk '{print $2 + 0}'; }
+upower_secs() { busctl --timeout=1s get-property $U "$1" 2>/dev/null | awk '{print $2 + 0}'; }
 trap 'exit 0' TERM INT
 mkdir -p $V
 n=0
 while :; do
-	read -r level <$P/battery/capacity
-	read -r status <$P/battery/status
+	# The power-supply driver may still be probing. Never publish an
+	# empty reading as zero charge.
+	if ! read -r level < "$P/battery/capacity" || ! read -r status < "$P/battery/status"; then
+		sleep 1
+		continue
+	fi
+	case $level in '' | *[!0-9]*) sleep 1; continue ;; esac
 	ac=Disconnected
 	[ "$(cat $P/usb/online $P/dc/online 2>/dev/null | grep -c 1)" -gt 0 ] && ac=Connected
 	case $status in
@@ -55,8 +60,14 @@ while :; do
 		put battery_percent "$level"
 		put ac_status $ac
 		put battery_status $st
-		full=$(upower_secs TimeToFull)
-		empty=$(upower_secs TimeToEmpty)
+		# Publish a complete set immediately. Querying the bus name while
+		# upowerd enumerates devices would block the initial estimate.
+		full=0
+		empty=0
+		if [ "$n" -gt 0 ] && systemctl is-active --quiet upower.service; then
+			full=$(upower_secs TimeToFull)
+			empty=$(upower_secs TimeToEmpty)
+		fi
 		if [ "${empty:-0}" -le 0 ]; then # µAh left / µA drawn (at least 0.5 A when charging)
 			read -r cf <$P/battery/charge_full
 			read -r cn <$P/battery/current_now
@@ -77,7 +88,6 @@ chmod 755 /usr/local/sbin/q1-battery
 cat > /etc/systemd/system/quest1-battery.service <<'EOF'
 [Unit]
 Description=Quest 1 battery state for Steam (/run/vpower)
-After=upower.service
 Wants=upower.service
 
 [Service]

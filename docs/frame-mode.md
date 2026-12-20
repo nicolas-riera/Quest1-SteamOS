@@ -115,6 +115,13 @@ History of measurements, fixes and open points as they were written in docs/todo
     GStreamer pipeline, on its own clock, played its sink's latency late. Picture and sound are now one pipeline
     (`q1splash-play` in `device/holo-bootsplash.sh`).
   Checked worn after these changes (user, 2026-12-05): "the boot animation is perfect".
+
+  Boot timeline markers: `q1splash.c` logs `q1splash: cached first frame on the panels` and
+  `q1splash: first animated frame on the panels` (2026-12-18), next to q1logo's logo/handover/blank
+  lines and the layer's `direct scanout: on the panels`. `tools/boot-investigate.py visual` measures
+  the gap from the kernel handoff (the bootloader still shows its Meta logo before that; Linux has no
+  timestamp for it) to the initramfs logo and first animated frame, and warns on black handoffs or a
+  reached blanking timeout. The 90 s q1logo give-up and 60 s q1splash hold are unchanged.
 - Bootloader display (2026-12-18). After shutdown on USB the user saw the Meta logo, the unlocked
   bootloader notice, then the Meta logo again. USB readback confirmed charger mode, a running
   `q1charger`, and a black test image still on `sde33`. Both BMPs used only black pixels. The active
@@ -283,3 +290,105 @@ left moved to the GitHub issues on 2026-12-15.
 ## 2026-12-15: real sleep
 
 See docs/sleep.md (kernel suspend: tracking stack stopped around it, sound redone, fan and battery guard).
+
+## 2026-12-18: start the picture first and overlap compositor initialization (#123, #125)
+
+Only gralloc gates the movie. GStreamer decodes the two streams with one clock. The audio
+branch synchronizes raw 48 kHz stereo samples before a leaky queue. A reader discards PCM
+until both the Pulse socket and the audio setup marker exist, then feeds the current audio
+to pacat. This avoids a second decoder and a delayed replay. If audio becomes ready after
+the movie, the whole movie is silent. The 15 s decoder deadline remains in force after
+systemd receives READY.
+
+q1splash acquires the existing hold-file lock at the first successful movie frame, then
+signals READY. Monado can initialize once tracking is ready. Its first takeover waits for
+the same lock. At end of playback the player releases the lock and keeps handling proximity
+and the last frame until Monado unlinks the file or the hold times out. No new panel writer
+or second handoff file is involved.
+
+With the earlier player alone SteamVR began starting at 11.321 s. With the new lock protocol,
+the splash signalled ready at 5.189 s and finished its 270 frames at 9.994 s with zero failed
+commits. Monado started at 10.773 s and SteamVR at 10.775 s. Tracking finished at 10.770 s,
+so this boot did not exercise an early Monado takeover. The headset was unworn and the panels
+went off. Audio was ready at 10.183 s, too late for this movie. Steam restarted once after a
+shutdown at about 25 s. No kernel core was logged. The reason for that exit was not established.
+
+A host test contends for the hold file from another descriptor, waits for the player to
+release it and unlinks it in a child process. A synthetic VP9/Opus movie produced 30 RGBA
+frames with missing audio and with a fake sink. The latter received 184,320 bytes of PCM.
+The late-attach test drops the intro and forwards the current sample. Worn visual continuity
+and perceived sound synchronization still need a human check.
+
+With the 2026-12-18 timeline markers in a rebuilt boot image, q1splash and Vulkan layer (RAM
+boot, unworn, 2026-12-18): q1logo's logo was on the panels at 2.402 s (dmesg), q1splash's cached
+first frame at 10.097 s and its first animated frame at 10.654 s; 270 frames with 0 failed commits
+ended at 15.170 s, the removed headset made q1splash power the panels down at 15.441 s, and
+SteamVR's direct scanout reached the panels at 20.582 s. `tools/boot-investigate.py visual` reports
+the 10.654->15.170 s animation and 15.170->20.582 s to SteamVR on the journal; the q1logo marker is
+only in dmesg (no q1splash handover line is logged when the panels were powered off before the
+takeover).
+
+## 2026-12-18: vrcmd waits for Steam's startup (#1)
+
+On every boot the first Steam run exited cleanly ~2 s after vrserver called
+`ISteamUtils::StartVRDashboard`, and `steam.service` started it again ~10 s later (the one clean
+exit per boot in docs/performance.md). The call fires ~0.3-0.5 s after vrcmd connects and
+vrcompositor starts; vrcmd was started by `quest1-vrsession.service` with `ExecStartPre=/bin/sleep
+8`, placing `StartVRDashboard` ~7.9 s after vrserver start, often before Steam had finished its
+startup (~9-10 s after launch). Delaying vrserver by 2 s or 4 s let Steam survive, and in the
+failing boot `StartVRDashboard` (21:35:01.525) arrived 0.5 s before `System startup time`; the
+diagnostic preload saw no `_exit` from the main `steam` process and the unit recorded status 0.
+
+`quest1-vrsession.service` now uses `ExecStartPre=/usr/local/sbin/quest1-wait-steam`
+(`device/holo-frame-mode.sh`) instead of the fixed sleep: it waits (at most 20 s) for the current
+`steam.service` run's `STARTUP gamepad main window painted` line in `console_log.txt`, adds a
+2 s margin, and keeps the old 8 s minimum for vrserver's driver and Monado. Five consecutive
+boots survived with `NRestarts=0` and no Steam exit; `StartVRDashboard` followed the painted line
+by 2.1-2.5 s. Host tests are in `tests/test_vrsession_wait.py`.
+
+## 2026-12-19 Steam log changes during startup
+
+The wait helper now checks the log's inode, size and modification time before reading the
+painted timestamp. A missing log stays eligible for polling. A replacement or truncation can
+supply a current marker even if the file is shorter than the previous run's log. Uptime bounds
+the wait independently of wall clock adjustments. The 20 s polling limit can be followed by
+the 2 s safety margin.
+
+## 2026-12-19 Let Monado initialize while the movie waits for audio
+
+The earlier late-attach audio experiment above was superseded by the synchronized
+player in [audio.md](audio.md). The producer now waits for the real sink while
+q1splash commits the cached logo. A successful cached commit takes the hold lock
+before READY. Without a usable cache or if that commit fails, the first successful
+movie frame does the same. The player keeps the lock through playback, including
+blanking on a decoder failure before frame one. The 8 s audio wait, 15 s playback
+limit and 60 s final-frame hold are unchanged.
+
+Silent host and headset tests used simulated commits and a real competing flock.
+Cold boot, visible continuity and audio timing still need a live test.
+
+## 2026-12-19 Wait for Steam startup completion
+
+The gamepad window can paint before Steam finishes starting, and Steam can
+finish without painting it. Use the current run's timestamped
+`System startup time` line instead. The two-second margin for new markers,
+eight-second driver minimum and twenty-second polling bound stay in place.
+If Steam exits anyway, systemd waits one second before its first retry and
+five seconds for subsequent retries. See [the headset comparison](performance.md#steam-completion-and-retry).
+
+## 2026-12-19 The dashboard opens when Steam's VR page is there (ported from the fork, 2026-12-10)
+
+`quest1-frame-dashboard.service` opened the dashboard (Steam's VR UI as the main panel) with `vrdash show` a fixed
+25 s after vrdashboard started, and `vrdashboard-run` 30 s after it replaced a dashboard whose vrwebhelper had
+died: the time it took on the slowest boot, paid on every boot. `vrdash show --wait S` (src/steamvr-quest1/
+vrdash.cpp) now checks once a second for the overlay of Steam's main VR page (`valve.steam.gamepadui.main`, the
+`SteamVR` CEF target), opens the dashboard as soon as it exists, asks again until `IsDashboardVisible()` says it
+shows, retries `VR_Init` while vrserver starts, and at the latest after S seconds (40 at boot, 45 after a
+dashboard restart) opens it whatever is there, as before. Ported with the fork's other changes to the same units:
+`TimeoutStartSec=120` so the 60 s compositor wait, the 5 s settling and the 45 s overlay wait fit on a slow boot,
+the compositor poll checks twice a second instead of every 2 s (same 60 s bound), and the watcher reads
+`/proc/<pid>/comm` with the shell builtin instead of forking `cat`, escalating to `kill -9` only when vrdashboard
+is still up. The tool compiles and links against OpenVR's headers and library on the PC (`tests/components.py`
+checks it with `Q1_SDK_DIR`). **Not yet checked on the headset:** the time from boot to the panel (the unit's
+journal prints "Steam's VR page found after N s"), the panel's content when it opens that early, and the faster
+poll on a cold boot.

@@ -21,7 +21,7 @@
 # 72 Hz, and itself only waits on binder and copies; on the little cores it would queue behind trackingservice's 3
 # busy cores) and q1anchord (a poll loop). Monado stays in `rest` with its RT threads (vsync 98, compositor 51-53).
 # android-* units must not set CPUAffinity=0-3 any more: from inside `rest` that mask is empty and the start fails.
-# Instead they run `q1-cpuset quick` as ExecStartPost, which moves the new unit's tasks to `tracking`.
+# Instead they run `q1-cpuset quick %n` as ExecStartPost to place the new service's threads.
 #
 # Interrupts: every device interrupt lands on CPU 0 by default (affinity 0-7, the GIC delivers to the first CPU), so
 # the Wi-Fi's too, and with it the receive path of the Steam Link VR stream: its softirq work, once it runs long, goes
@@ -90,6 +90,7 @@ cat > /usr/local/sbin/q1-cpuset <<'EOF'
 # q1-cpuset setup | reconcile | quick | status: see device/holo-cpuset.sh
 import os, sys
 
+SYSTEM_SLICE = "/sys/fs/cgroup/system.slice"
 M = "/run/q1cpuset"
 SETS = {"tracking": "0-3", "rest": "4-7"}
 # android-* units that belong in `rest` (see holo-cpuset.sh)
@@ -328,6 +329,26 @@ def run(full, passes):
     return total
 
 
+def quick(unit):
+    # 2026-12-19: parallel HAL starts each scanned all of /proc, including
+    # Steam and every RT thread. Keep global passes at binder startup and
+    # after hand preparation for modem, IRQ and UI placement, plus the timer.
+    if (not unit or unit in ("android-ovrstub.service", "android-q1handsd.service")
+            or not all(os.path.isdir(M + "/" + name) for name in SETS)):
+        return run(False, 1)
+    try:
+        with open("%s/%s/cgroup.procs" % (SYSTEM_SLICE, unit)) as f:
+            pids = f.read().split()
+    except OSError:
+        return run(False, 1)
+    for pid in pids:
+        if pid == str(os.getpid()):
+            continue
+        want = target(pid)
+        if want:
+            move(pid, want)
+
+
 def status():
     out = {}
     for pid in os.listdir("/proc"):
@@ -341,7 +362,7 @@ cmd = sys.argv[1] if len(sys.argv) > 1 else "setup"
 if cmd in ("setup", "reconcile"):
     print("q1-cpuset: moved %d tasks" % run(True, 3))
 elif cmd == "quick":
-    run(False, 1)
+    quick(sys.argv[2] if len(sys.argv) > 2 else None)
 elif cmd == "status":
     status()
 else:

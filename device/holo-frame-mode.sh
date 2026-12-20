@@ -41,7 +41,7 @@ uninstall)
 		/etc/systemd/logind.conf.d/quest1-power.conf /etc/polkit-1/rules.d/50-quest1-power.rules \
 		/usr/local/sbin/quest1-frame-settings /usr/local/sbin/quest1-standby /usr/local/sbin/quest1-frame \
 		/etc/quest1/qgl_config-steamvr.txt \
-		/usr/local/sbin/quest1-powerbutton
+		/usr/local/sbin/quest1-powerbutton /usr/local/sbin/quest1-wait-steam
 	systemctl daemon-reload
 	echo "logind keeps its power key settings until restarted: systemctl restart systemd-logind"
 	exit 0 ;;
@@ -220,6 +220,56 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 
+# vrserver calls StartVRDashboard shortly after vrcmd connects. Calling it while Steam
+# starts can make Steam quit cleanly and start over (#1, docs/performance.md).
+cat > /usr/local/sbin/quest1-wait-steam <<'EOF'
+#!/bin/sh
+# 2026-12-19: paint preceded startup completion by two seconds on the first run
+# and never appeared on the second. Use the completion line common to both.
+# Keep the driver/Monado minimum (otherwise vrcmd can exit with Hmd Not Found).
+LOG=/home/steamos/.local/share/Steam/logs/console_log.txt
+MARK='^\[[0-9-]* [0-9:]*\] System startup time: [0-9]'
+MIN_MS=8000
+MARGIN_S=1
+MAX_MS=20000
+# Steam can correct the wall clock during boot. Only log timestamps use it.
+now_ms() {
+	read -r up rest < /proc/uptime
+	# /proc/uptime has two fractional digits. Strip the leading zero
+	# so the shell never interprets 08 or 09 as octal.
+	cs=${up#*.}
+	echo $((${up%.*} * 1000 + ${cs#0} * 10))
+}
+t0=$(now_ms)
+steam_start=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value steam.service 2>/dev/null)
+steam_start=${steam_start#@}
+case "$steam_start" in ''|*[!0-9]*) steam_start= ;; esac
+# Snapshot before reading so a concurrent append is seen on this pass or
+# the next. Steam may create, truncate or rotate the log during startup.
+last=
+deadline=$((t0 + MAX_MS))
+while [ -n "$steam_start" ] && [ "$(now_ms)" -lt "$deadline" ]; do
+	state=$(stat -c '%i:%s:%y' "$LOG" 2>/dev/null) || state=
+	if [ -n "$state" ] && [ "$state" != "$last" ]; then
+		ts=$(grep -a "$MARK" "$LOG" 2>/dev/null | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
+		[ -n "$ts" ] && t=$(date -d "$ts" +%s 2>/dev/null) || t=
+		if [ -n "$t" ] && [ "$t" -ge "$steam_start" ]; then
+			# The minimum already covers the margin for a pre-existing marker.
+			[ -n "$last" ] && sleep "$MARGIN_S"
+			break
+		fi
+	fi
+	last=${state:-missing}
+	sleep 0.2
+done
+left=$((MIN_MS - ($(now_ms) - t0)))
+if [ "$left" -gt 0 ]; then
+	sleep "$(printf '%d.%03d' $((left / 1000)) $((left % 1000)))"
+fi
+exit 0
+EOF
+chmod 755 /usr/local/sbin/quest1-wait-steam
+
 cat > /etc/systemd/system/quest1-vrsession.service <<EOF
 [Unit]
 Description=SteamVR keep-alive client (vrcmd --waitforquit)
@@ -230,7 +280,7 @@ PartOf=quest1-steamvr.service
 [Service]
 User=steamos
 $ENV
-ExecStartPre=/bin/sleep 8
+ExecStartPre=/usr/local/sbin/quest1-wait-steam
 ExecStart=/usr/local/bin/steamvr-q1 vrcmd --waitforquit
 # vrcmd stops at once with "Hmd Not Found" (108) when the driver has no headset yet (Monado or the tracking not up:
 # the first outside install, 2026-11-21): try again; it ends with 0 when SteamVR quits, and stays stopped then
@@ -249,7 +299,7 @@ mkdir -p /usr/local/lib/holo
 cat > /usr/local/lib/holo/vrdashboard-run <<'EOW'
 #!/bin/sh
 /usr/local/bin/steamvr-q1 vrdashboard &
-alive() { [ -n "$1" ] && [ "$(cat /proc/$1/comm 2>/dev/null)" = "$2" ]; }
+alive() { [ -n "$1" ] && read -r comm 2>/dev/null < "/proc/$1/comm" && [ "$comm" = "$2" ]; }
 seen=; d=; w=
 while :; do
 	sleep 5
@@ -262,9 +312,9 @@ while :; do
 		seen=$d
 	elif [ "$seen" = "$d" ]; then
 		echo "vrdashboard-run: the dashboard's vrwebhelper is gone: ending vrdashboard $d (vrserver starts a new one)"
-		kill $d; sleep 3; kill -9 $d 2>/dev/null
+		kill "$d"; sleep 3; alive "$d" vrdashboard && kill -9 "$d" 2>/dev/null
 		seen=; d=
-		(sleep 30; LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 20 /usr/local/bin/vrdash show) &
+		(sleep 3; LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 50 /usr/local/bin/vrdash show --wait 45) &
 	fi
 done
 EOW
@@ -283,11 +333,16 @@ StartLimitBurst=5
 User=steamos
 $ENV
 Nice=5
-# vrcompositor must be up first
-ExecStartPre=/bin/sh -c 'for i in \$(seq 1 30); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 2; done; exit 1'
+# 60 s compositor wait, 5 s settling and 45 s overlay wait must fit on a slow boot.
+TimeoutStartSec=120
+# vrcompositor must be up first; checked twice a second (same 60 s bound) so the wait ends within
+# 0.5 s of vrcompositor arriving instead of up to 2 s later (unverified on the headset)
+ExecStartPre=/bin/sh -c 'for i in \$(seq 1 120); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 0.5; done; exit 1'
 ExecStartPre=/bin/sleep 5
 ExecStart=/usr/local/lib/holo/vrdashboard-run
-ExecStartPost=-/bin/sh -c 'sleep 25; LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 20 /usr/local/bin/vrdash show'
+# opened as soon as Steam's VR page has its overlay and the dashboard takes the call, at the latest 40 s after
+# vrdashboard started (was a fixed 25 s, then up to 20 s more; vrdash.cpp, 2026-12-10)
+ExecStartPost=-/bin/sh -c 'LD_LIBRARY_PATH=/opt/steamvr/bin/linuxarm64 timeout 45 /usr/local/bin/vrdash show --wait 40'
 Restart=on-failure
 RestartSec=3
 

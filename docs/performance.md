@@ -1596,3 +1596,508 @@ left moved to the GitHub issues on 2026-12-15.
 - A GPU page fault in a steamwebhelper (2026-11-12 20:28, during a stream) took vrcompositor's device with it
   (`vkQueueSubmit` -4): SteamVR restarted by itself. Again at 21:48, same fault address: the layer's "q1 display
   done" thread spun at 93 % in its fence wait for 5 s, then VK_ERROR_DEVICE_LOST and vrcompositor aborted.
+
+## 2026-12-18: video nodes without udev's v4l_id block (boot trace)
+
+Boot trace on the headset: kernel 3.4 s, initramfs and systemd to `Startup finished` at 15.0 s,
+splash and Monado at 20.4 s; `quest1-video-nodes` started at 5.3 s and exited at 65.3 s (its full
+60 s `timeout`); SteamVR at 65.5 s, Steam at 85.4 s. `systemd-analyze blame` had
+`quest1-video-nodes.service` at 60.06 s.
+
+Cause: `/usr/lib/udev/rules.d/60-persistent-v4l.rules` runs `IMPORT{program}="v4l_id $devnode"`
+on every video node. On `/dev/video32` and `/dev/video33` that open waits for the venus firmware,
+which is only reachable ~60 s into boot; udev logged "taking longer than 59s" at 66-67 s and killed
+the workers at 186-187 s. Our `70-quest1-video.rules` (aliases and video group) came after it in
+the same event and never ran, so `video-dec0`/`video-enc0` only existed from the old setup at
+13.0 s (before the event was processed) or were missing, and the helper polled until the 60 s
+ceiling. The 60 s itself was a safety timeout from 2026-11-11 for `udevadm trigger --settle`
+hanging on zombie `v4l_id` processes.
+
+The image now installs `/etc/udev/rules.d/60-persistent-v4l.rules` (same name, wins over
+`/usr/lib`) copying the system rule and skipping `v4l_id` for `video32|video33`. The helper no
+longer calls `udevadm trigger`: as root it waits for the two char devices (bounded loop), sets
+`root:video` and mode 0660 and creates both aliases itself, then checks access as steamos. The unit
+keeps only the 60 s `timeout` ceiling. `tools/test-video-nodes.py` covers the rules ordering and
+the helper scenarios (already ready, aliases missing, wrong alias, delayed node, missing/non-device
+timeout). Checked on the headset the same day (boot of 2026-12-18): `quest1-video-nodes` took
+0.11–0.16 s, boot finished with 0 failed units and no 60 s hang; wlan0, audio and tracking came up.
+A real Steam Link decode / Remote Play encode was not re-run for it.
+
+## 2026-12-18: modem stages, readiness polls and boot dependencies (verified on the headset)
+
+Boot trace on the headset earlier that day (after the video-node fix): kernel 3.415 s,
+`multi-user.target` at 18.743 s, critical chain `multi-user.target` ← `quest1-steamvr` 18.539 s ←
+`monado` 18.537 s ← `quest1-bootsplash` 13.124 s +5.410 s ← `holo-audio` 9.855 s +3.259 s ←
+`android-modem` 3.298 s +6.528 s. `android-tracking-boot` took 4.199 s, `android-tracking-setup`
+1.667 s, `NetworkManager` 13.251→14.838 s, `network.target` 14.895 s, `user@1000` 14.988→16.412 s,
+Steam 16.621 s; `quest1-video-nodes` 0.11–0.16 s.
+
+`device/holo-android-modem.sh` spent 2+1+1+2 = 6 s in fixed `sleep`s. It is split into three
+stages, so only what the ADSP/tracking/audio need is on the critical path:
+
+- `android-modem-prep.service`: by-name links, `/persist`, RFS dirs, `restart_level`
+  (`android-tracking-setup.service` now waits for this, not for the whole modem);
+- `android-modem.service`: `qrtr-ns` → `pd-mapper` → `rmt_storage`/`tftp_server` → subsystem reference
+  → `servicemanager`/`vndservicemanager`; each daemon is polled with `wait_proc` (`pgrep -x`, exact
+  name, up to 3 s) and only 0.2–0.3 s registration pauses remain. `holo-audio.service` and
+  `android-tracking-boot.service` still wait for this core unit;
+- `android-modem-wifi.service`: `cnss-daemon` → 0.5 s → `boot_wlan` (wlan0). `NetworkManager.service`
+  starts after this unit (it must see wlan0; 2026-12-11), not after the core stage.
+
+`steam.service` no longer has `network-online.target` in `After=`. Steam can start offline. On upstream,
+order Steam after `holo-audio.service` so the initial PipeWire restart finishes first. The timings
+below are from the development tree. The upstream port still needs a headset run.
+`tests/test_boot_units.py` checks the three units and their ordering, the absence of multi-second
+sleeps, `wait_proc` polling by exact name and its bound, and the unit dependencies of
+NetworkManager, Steam, tracking setup/boot and audio. `python3 -m pytest tests/test_boot_units.py`
+and `tools/ci/pr_checks.py origin/main` pass on the PC.
+
+Measured on the headset after installing the new units and rebooting (2026-12-18): 0 failed units,
+`android-modem-prep` 532 ms, `android-modem` 854 ms and `android-modem-wifi` 1.572 s (was 6.531 s in
+one unit); `holo-audio` started at 7.982 s and was active at 9.852 s (before: started 9.754, took
+3.166 s); `android-tracking-setup` 8.035→9.708 s; `android-tracking-boot` 4.398 s; `NetworkManager`
+9.574→10.124 s; `user@1000` 10.170→11.627 s; Steam started at 11.816 s (before 16.621 s);
+`quest1-bootsplash` 11.643→17.101 s; `monado` at 17.104 s; `quest1-steamvr` at 17.255 s;
+`multi-user.target` at 13.855 s (before 18.535 s, and 18.743 s in the early trace). Kernel 3.401 s.
+The critical chain is now `multi-user.target` ← `quest1-steamvr` ← `monado` ← `quest1-bootsplash`
+(+5.453 s, the movie) ← `user@1000` (+1.455 s) ← `network.target` ← `wpa_supplicant` (which starts
+at 12.476 s after `basic.target` at 3.173 s). `systemd-analyze time` reports 1 min 26.786 s of
+userspace only because `quest1-apps.service` waits for the headset to be worn. Wlan0 connected, the `msm8998-cm710x` sound card registered, `q1trackd` and the tracking HAL active,
+`q1splash` drew 270 frames with 0 failed commits.
+
+Kernel-side candidates not changed here (needs a boot image rebuild): the 1.36 s gap before
+`QPNP SMB2 probed` (qpnp-smb2/smb-lib probe sleeps), and config items (`KALLSYMS_ALL`, `DEBUG_FS`,
+`FTRACE`, `SCHED_DEBUG`, `PM_DEBUG`, `DM_VERITY_FEC`). The splash movie still blocks Monado
+(`quest1-bootsplash` notifies ready only at its end); moving that handoff is a separate change.
+Smaller items still open on the userland side: `upower` (2.859 s), `android-tracking-boot`
+(4.398 s) and the `wpa_supplicant` dependency that pulls `network.target` into the chain (Steam
+starts before both).
+
+## 2026-12-18: repeat of the upstream boot changes and follow-up measurements
+
+Each trial used a RAM boot over USB. The headset runs the development fork, with its additional
+services still present. For the PR #130 repeat, the on-device modem script and video helper matched
+the PR byte for byte. Steam had the explicit audio dependency from the upstream port. This checks
+those changes on the device, without claiming a fresh upstream installation.
+
+The video helper took 137 ms. Modem prep, core and Wi-Fi took 534, 811 and 1594 ms.
+Steam activated at 11.826 s, Monado at 17.214 s and SteamVR began starting at 17.219 s.
+The splash showed 270 frames with zero failed commits. No units failed. The audio card,
+wlan0, the sensors HAL and q1trackd were present. Service start times below use systemd's
+monotonic timestamps from boot. They do not measure the first interactive frame.
+
+### Charger and kernel configuration (#122, #126)
+
+On a USB boot the charger queued a Type-C disable/enable cycle in the middle of probe and
+then needed the same mutex in its initial status handlers. Queue that cycle only at the end
+of successful probe. Keep both settling delays, the mutex, the cached boot status through
+the worker's final status read, and the existing synchronous cancellation on teardown.
+
+With the same ramdisk and device tree, the SMB2 probe message moved from 2.889734 to
+1.476110 s. Userspace began at 1.986 s. The battery reported charging and good health,
+USB was present and the PC port online. This did not exercise physical cable removal.
+
+Disabling only KALLSYMS_ALL reduced Image.gz-dtb from 19,950,979 to 19,033,636 bytes.
+MemTotal rose from 3,900,268 to 3,902,316 KiB. Userspace began at 1.986 s in both runs.
+Keep KALLSYMS for function names. KGSL trace events and text symbols were present on the
+trimmed boot. DEBUG_FS and FTRACE support the GPU tracing tools, and the power tools
+read debugfs suspend statistics. Leave DM_VERITY_FEC alone to preserve integrity recovery.
+
+Separate builds without SCHED_DEBUG or PM_DEBUG saved only 13,916 and 2,422 compressed
+bytes respectively. The former also removed SYSRQ_SCHED_DEBUG. The latter disabled
+PM_SLEEP_DEBUG and the 60 s DPM_WATCHDOG. Keep both. Those builds were compared on
+the host only, without booting kernels missing those diagnostics.
+
+### UPower (#129)
+
+The original trace had UPower starting at 6.707 s, acquiring its bus name at 9.567 s and
+quest1-battery starting at 9.618 s. On the repeat it ran from 6.755 to 9.613 s. Its five
+power-supply enumeration warnings fell between 8.159 and 8.869 s. The battery helper started
+at 9.635 s. The initial AC and battery status files under /run/vpower were in place at about
+9.7 s, before Steam started at 11.826 s. The USB PC port was online even when the separate
+USB supply said offline. The trace
+does not attribute every millisecond inside upowerd.
+
+### Session ordering (#124)
+
+The vendor systemd-user-sessions.service explicitly waited for network.target. A drop-in
+cannot subtract this dependency. A normal-priority generator now copies the installed vendor
+unit on each reload, removing only the network.target token in After=. A local administrator
+unit still wins. On the headset the generated unit retained home.mount, remote-fs.target and
+nss-user-lookup.target. The user manager was ready at 5.336 s with network.target at 7.260 s.
+On the preceding boot they were ready at 8.286 and 7.465 s respectively. SteamVR began
+starting at 12.981 s. Wi-Fi came up on both boots.
+
+### Combined boot and first battery reading (#129, revised)
+
+Earlier playback changed the order. In the early movie trial Steam became active at
+10.254 s while UPower became ready at 10.540 s and quest1-battery started at 10.543 s.
+Keep UPower enabled and start the battery publisher independently. For the first reading
+use the existing charge/current estimate and shutdown floor. Ask for averaged estimates
+on subsequent updates only when UPower is active. Reject missing gauge samples.
+
+On the final USB boot quest1-battery started at 4.488 s. The unchanged AC status file's
+mtime corresponds to about 4.7 s, before UPower at 7.435 s. All five files were populated.
+The fork's installed helper has different validation code, so this run applied the same
+first-read rule to that helper. The upstream helper was tested separately with mock sysfs.
+
+| Milestone | PR repeat | Combined boot |
+| --- | ---: | ---: |
+| SMB2 probe message | 2.890 s | 1.486 s |
+| User manager active | 11.650 s | 5.127 s |
+| Splash service starts | 11.664 s | 4.852 s |
+| Steam first active | 11.826 s | 9.921 s |
+| Monado starts | 17.214 s | 10.581 s |
+| SteamVR starts | 17.219 s | 10.594 s |
+| multi-user.target | 17.379 s | 10.742 s |
+
+The combined boot had zero failed units, 270 movie frames, zero failed commits, valid
+tracking, registered audio and wlan0. Steam shut down once about 15 s after its initial
+launch on the last two runs. Its service became active again at 30.275 s on the final
+boot. SteamVR and Monado had zero restarts. No core was logged. The cause of Steam's
+exit is unresolved. Do not infer interactive readiness from the earlier service times.
+
+### Startup movie audio wait (2026-12-18)
+
+The movie now waits a bounded 8 s for `/run/quest1-audio-ready`, the Pulse socket and a
+default sink other than `auto_null`, then plays sound and picture from one GStreamer
+pipeline through `pulsesink` with no leaky queue or discarded samples. The worn boot
+logged `holo-audio: card 0 ready` at 9.378 s and `q1splash-play: audio output ready` at
+9.771 s. The movie showed 270 frames with 0 failed commits by 14.827 s and handed the
+panels over at 20.543 s. `msm8998-cm710x` was registered and `quest1-output` was the
+default sink. Steam started at 9.589 s, Monado at 10.838 s, SteamVR at 10.842 s (active
+11.069 s) and `multi-user.target` at 11.071 s; 0 units failed. Steam still exited cleanly
+once and restarted at 32 s, the same pre-existing self-shutdown seen above; the logs from
+15:46–16:48 (before the new script was installed) show the same ~20 s exit-and-restart
+cycle, and the second start stayed up.
+
+### Boot investigations: the six open measurements (2026-12-18)
+
+The six items on PR #130 now have code, host tests and headset samplers. Nothing here changes boot
+behaviour yet; the only runtime changes are measurement markers with the same caps and timeout rules.
+
+- Initramfs (`initrd/init`): logs `holo-init: phase=<name> t=<uptime>` at start, gadget, network,
+  discover-start/discover, mount-start, userdata-mounted, loop-start/loop-mounted, root,
+  handoff-start and switch-root. `analysis.parse_initramfs` times each stage and compares direct
+  `userdata` against loop-backed `holo.img` installs; older logs parse as `legacy`.
+- Visual timeline (`src/q1splash/q1splash.c`): new `q1splash: cached first frame on the panels` and
+  `q1splash: first animated frame on the panels` markers join q1logo/splash/scanout markers.
+  `parse_visual` measures from the kernel handoff (the bootloader logo is already lit) to each
+  marker, flags black/blanked panels and a missed panel-blanking timeout. The timeouts stay 90 s
+  (q1logo `GIVE_UP_S`) and 60 s (q1splash `Q1SPLASH_HOLD_S`), pinned by `tests/test_boot_investigations.py`.
+- Services (`tools/headset-dev/boot-capture.py`): captures `systemctl show` properties, enabled unit
+  files, sockets, timers, D-Bus services, unit/drop-in text and `systemd-analyze critical-chain`.
+  `analysis.analyze_services` lists the critical chain and flags enabled-but-unstarted units by
+  socket/D-Bus/timer activation, offline (`network-online.target`) sensitivity, recovery role and
+  required-by/wanted-by/ordered-after dependencies before anything is disabled.
+- GPU (`src/vklayer-steamvr/quest1_compat_{instance,device,pcache,pipelines}.c`): logs
+  `timing: vkCreateInstance`, `vkCreateDevice (create, cache)`, pipeline cache load/write sizes and
+  times, and each graphics/compute pipeline creation with cache size. `parse_gpu_log`/`compare_gpu`
+  compare a cold and a warm cache run with the same driver and SteamVR.
+- Disk I/O (`tools/headset-dev/boot-io.py`): JSONL samples of per-process interval `rchar`,
+  `read_bytes`, `write_bytes`, `majflt`, `blkio_ticks`, D-state flags, disk sectors/io_ms and newly
+  seen maps/fds for active processes. `analyze_io` ranks processes and lists the files of the heavy
+  ones to find what delays the first interactive frame.
+- Memory (`tools/headset-dev/boot-mem.py`): JSONL samples of MemAvailable/Swap, per-interval vmstat
+  reclaim and swap counters, zram mm_stat and disk deltas. `analyze_memory --services` reports
+  minimum available memory, low-memory intervals, direct reclaim/swap events, zram use and the unit
+  starts inside each pressure window, to check whether overlapping launches trade a short chain for
+  reclaim stalls.
+
+Checks on this PC: `python3 -m pytest tests/test_boot_investigations.py` (12 passed), the host
+compile of q1splash and the Vulkan layer, and `tools/ci/pr_checks.py origin/main` (0 errors). On the
+headset, short time-limited runs of all three samplers worked and fed the CLI: `boot-capture.py`
+captured 299 units, 66 enabled and 189 used, with the critical chain to steam.service (31.981 s),
+monado.service (10.837 s) and quest1-steamvr.service (11.068 s); after a fix for template units and
+`-.mount` (both made `systemctl show` abort whole batches), the enabled-but-unstarted list is 7 units
+with their activation/dependency flags. `boot-io.py` and `boot-mem.py` produced JSONL that
+`analyze_io`/`analyze_memory` parsed (no pressure in the idle sample).
+
+Measured once on the headset (RAM boot of the rebuilt boot image with the new q1splash and Vulkan
+layer installed, 2026-12-18, unworn): the initramfs `phase=` markers put kernel and initramfs setup
+at 0-1.650 s, USB gadget/network/discovery at 1.650-1.670 s, userdata mount at 1.670-2.150 s, the
+handoff at 2.150-2.380 s and switch_root at 2.380-2.460 s (`boot-investigate.py initramfs`: to
+systemd 2.460 s). `systemd-analyze` reports `multi-user.target` reached after 8.702 s in userspace
+(kernel ~2.35 s, so about 11.0 s from kernel start). The visual markers: q1logo logo on the panels
+at 2.402 s (dmesg), q1splash cached first frame 10.097 s, first animated frame 10.654 s, 270 frames
+with 0 failed commits ending 15.170 s, panels off when the headset was removed 15.441 s, and
+SteamVR's direct scanout on the panels 20.582 s. `boot-investigate.py visual` measures
+10.654->15.170 s and 15.170->20.582 s; the q1logo marker is only in dmesg and the q1splash/systemd
+ones in the journal, so pass the two files separately (on the journal alone it warns of the missing
+q1logo marker, and no handover line is logged when the headset was removed and q1splash powered the
+panels off). GPU timings from the layer: vrcompositor `vkCreateInstance` 3.028 ms, `vkCreateDevice`
+4.928 ms with a 128 KB pipeline cache loaded in 3.266 ms, and 17 graphics pipelines 18.575 ms in
+total (max 3.125 ms, none >= 20 ms), no compute pipelines; Steam's webhelper had 2.7-2.8 ms
+instances, 21.6-24.9 ms devices (create 21.1-21.8 ms) and a 7 KB cache. Steam first started at
+9.919 s (UI ready 16.901 s), still exited cleanly once at 24.698 s as described above, and the
+service's second start at 30.455 s reached UI ready at 34.445 s. Still open: a cold/warm cache
+comparison, cold-start I/O and memory sampler runs (only idle samples so far), and the cause of
+Steam's one clean exit per boot.
+
+### Cold-start I/O, memory, services and GPU (2026-12-18)
+
+Headset runs of the samplers with the new markers and log lines installed (RAM boot, same boot as
+above, measurements to ~99 s uptime):
+
+- **Disk I/O** (`boot-io.py`, 4 Hz, 195 samples from 4.15 to 88.81 s): processes logged 1.30 GB
+  `rchar`, 1.62 GB `read_bytes`, 31.5 MB `write_bytes`, 5068 major faults and 11.0 s blocked on
+  storage. `sda10` read 902 MB in 25.0 s of I/O time. In the boot window to 25 s the heavy readers
+  were `steamwebhelper` 348 MB read / 1608 major faults / 1.64 s blocked, `steam` 177 MB / 993 /
+  1.22 s, `vrserver` 43 MB / 252 / 0.36 s, `vrcompositor` 20 MB / 44 / 0.20 s, `systemd` 167 MB,
+  `Xvfb` 53 MB, `trackingservice` 32 MB and `udev-worker` 18.7 MB read but 2.04 s blocked (the
+  largest blocked time, mostly D-state while udev loads libraries and `hwdb.bin`). `q1splash` read
+  219 MB through `read` syscalls with no storage reads (overlay/loop cache). Files listed for the
+  heavy processes were their binaries and shared libraries (Steam's arm64 tree, libSDL3, codecs,
+  llvmpipe/CEF pieces), not data files.
+- **Memory** (`boot-mem.py`, 370 samples from 4.15 to 98.16 s): MemAvailable fell from 3.42 GB to
+  1.50 GB, minimum 1.31 GB at 60.5 s; 5373 major faults, 0 `allocstall`, 0 direct reclaim or
+  kswapd scans, 0 swap-in/out pages, zram only its 4 KB header (never compressed anything). No
+  low-memory interval or pressure event in the boot window: the sampler sees no reclaim stalls
+  that overlapping launches could worsen before ~99 s (later Steam UI and game load are outside it).
+- **Services** (`boot-capture.py` at 63.63 s): 300 units, 67 enabled, 186 used, 7 enabled but not
+  started (`NetworkManager-dispatcher.service` D-Bus, `ostree-boot-complete.service` and
+  `ostree-remount.service`, `q1-update-verify.service`, `quest1-bootlogo.service`,
+  `quest1-charge-poweroff.service`, `quest1-swapfile.service`). The critical chains emitted by
+  `systemd-analyze` reach `multi-user.target` at 11.033 s, through `quest1-io.service` (4.459 s)
+  and `q1-perfhud.service` -> `quest1-steamvr.service` (11.030 s); `monado.service` (10.785 s)
+  comes through `android-hwservicemanager`, `android-gralloc` (5.396 s) and
+  `quest1-bootsplash.service` (6.105 s); `steam.service` shows a chain through
+  `q1-steamui-patch.service` at 31.055 s -> 31.091 s because this capture caught #1's restarted
+  Steam (second start), not the first one at ~9 s.
+- **GPU** (Vulkan layer `timing:` lines across several SteamVR starts): with the 115 KB
+  `vrcompositor.pcache` loaded, `vkCreateInstance` 2.6-3.6 ms, `vkCreateDevice` 1.4-2.2 ms
+  (cache load 0.2-1.1 ms) and 14 graphics pipelines 11-18 ms total (first 0.5-0.9 ms, max 2 ms),
+  no compute pipelines. A run starting from an empty cache (`pipeline cache load 0 KB in 7.5 ms`,
+  14 pipelines) created them in 306 ms (7 pipelines >= 20 ms, max 109 ms) and another one in
+  291 ms (6 >= 20 ms, max 107 ms), then wrote 115 KB in 3.9-4.7 ms; the earlier 128 KB cache
+  started 17 pipelines in 25 ms (none >= 20 ms). So the warm cache saves ~280 ms of pipeline
+  compilation and up to ~105 ms of single-stall time at vrcompositor startup.
+
+### Steam's one clean exit: `StartVRDashboard` before Steam's startup (#1, 2026-12-18)
+
+A failed boot (21:35) logged, in `console_log.txt`, `STARTUP gamepad main window painted at
++9889ms after launch` and `System startup time: 9.31 seconds` at 21:35:01. `vrserver.txt` logged
+vrserver start 21:34:53.354, `Steam INIT` 21:34:55.286, vrcmd connect 21:35:01.149, vrcompositor
+connect 21:35:01.386 and `[Steam] Connected to Steam, calling StartVRDashboard` 21:35:01.525,
+then `Steam SHUTDOWN` 21:35:03.304; `steam.service` restarted Steam at ~21:35:12 and that second
+start stayed up (`NRestarts=1`). A diagnostic `LD_PRELOAD` showed the main `steam` process left
+with status 0 without reaching an interposed `_exit`, and only after the `steam.client` VR
+connection (21:35:01.684): the exit is inside Steam, not our services.
+
+Delaying only `quest1-steamvr` (`ExecStartPre=/bin/sleep` drop-in) made Steam survive:
+`sleep 4` at 21:37 gave `System startup time: 9.05` at 21:37:03 and `StartVRDashboard` at
+21:37:08.108 (`NRestarts=0`); `sleep 2` survived on three straight boots (21:42-21:44), with
+`StartVRDashboard` 1.5-1.6 s after the `System startup time` line, while the failing boot's call
+arrived 0.5 s before it. The call lands ~0.3-0.5 s after vrcmd connects (vrcmd ->
+vrcompositor -> `StartVRDashboard`) and vrcmd was started 8 s after `quest1-steamvr`.
+
+The fix replaces that fixed 8 s `ExecStartPre` of `quest1-vrsession.service` with
+`/usr/local/sbin/quest1-wait-steam` (`device/holo-frame-mode.sh`): it reads
+`ActiveEnterTimestamp` of `steam.service` (`--timestamp=unix`), accepts a `STARTUP gamepad main
+window painted` line from `console_log.txt` already written since that start (vrserver restarted
+while Steam stays up), otherwise polls the log from its current size for the next painted line,
+sleeps a 2 s margin after it, and enforces the old 8 s minimum. Bounded at 20 s so SteamVR still
+starts when Steam is absent or never paints. Verified on five consecutive boots (21:55, 21:56,
+21:57, 21:58 and 21:59): Steam survived every time (`NRestarts=0`, no exit timestamp),
+`StartVRDashboard` came 2.1-2.5 s after the painted second (e.g. painted 21:55:56, +9036 ms;
+StartVRDashboard 21:55:59.290) and vrcmd started at 20.4-20.9 s. Steam's first start no longer
+loses the ~15 s detour to the second start (first UI ready was ~16.9 s, second ~34.4 s before).
+Host tests: `tests/test_vrsession_wait.py` (5 cases: current-run marker, stale marker polled,
+timeout, inactive steam, unit wiring).
+
+## 2026-12-18: boot-critical fixes verified on the headset (reload guard, audio batch, udev v4l)
+
+Four follow-up fixes from the same day's boot trace, each installed on the headset and verified over a
+RAM boot. All four keep the boot dependency graph unchanged; the time saved is inside the units.
+
+- **`wait_proc` without `pgrep`** (`device/holo-android-modem.sh`): the five cold `pgrep -x` spawns in
+  the `rpc` stage reloaded procps through an I/O-saturated disk and kept `android-modem-rpc` running
+  from 5.007 s to 7.051 s even though the daemons were up by 5.53 s. `wait_proc` now scans
+  `/proc/[0-9]*/comm` with the shell's `read` (still exact comm name, still 60 x 50 ms bound, no `-f`).
+  Host test in `tests/test_boot_units.py` runs the real function against a live process and a missing
+  name with a stubbed `sleep`.
+- **The v72 hands drop-in reloads only when it changed** (`device/holo-android-tracking.sh`):
+  `setup()` runs `v72_dropin` every boot before trackingservice. Unconditional `systemctl daemon-reload`
+  took ~1.3 s and blocks PID 1, stalling every unit that completed meanwhile (modem-rpc, upower,
+  tracking setup); `v72_dropin` now writes `$D.new`, compares with `cmp -s` against the existing
+  `/run` drop-in, and calls `daemon-reload` only when the file was written or removed (or an old
+  `/etc` copy was deleted). Boot `c7a6241c`: no `Reloading` in dmesg, 0 failed units,
+  `multi-user.target` at 9.70 s. Host test executes the function with redirected paths and stubs:
+  no change -> no reload, old copy removed -> one reload, new drop-in -> one reload, unchanged ->
+  none.
+- **Static mixer batched into one `amixer`** (`device/holo-audio.sh`): 25 separate `amixer` forks took
+  about 1 s of the 3.3 s `holo-audio` service. The same `cset` commands now go to one
+  `amixer -q -c "$c" -s` through stdin; `amixer -s` exits 0 even for a missing control, so the script
+  relies on the card's fixed control names (verified on the headset: `EQ Pre Gain` 10, `MIC Volume`
+  11,11, `EQ Band 1` 25 / `EQ Band 19` 28, `PRIM_MI2S_RX Format` S24_3LE). Boot `0d137da4`:
+  `holo-audio` 6.413 -> 8.134 s (1.72 s; before the batch it took 2.12 s), `multi-user` 9.533 s,
+  `quest1-vrsession` 20.296 s, Steam painted +9809 ms, system startup 9.26 s. An instrumented boot
+  (`86035fc2`) split the remaining time: card found 7.295 s after ADSP ONLINE at 6.432 s, mixer done
+  7.372 (78 ms), route done 7.388, card ready 7.475, PipeWire done 7.650; the ~0.86 s before the card
+  appears is kernel firmware/card registration, not the script. Dashboard was 19.564 s monotonic,
+  painted +8859 ms (8.27 s Steam active), startup 9.27 s.
+- **udev skips `v4l_id` on all video nodes** (`device/holo-steam-session.sh`): the earlier override
+  stopped `v4l_id` from blocking the udev event on the venus nodes (video32/33), but `v4l_id` on the
+  camera/JPEG nodes raised a full kernel WARNING stack dump per node (`Bad caps for driver , 2`) around
+  5.9 s while units waited. The rule now jumps over `IMPORT{program}="v4l_id
+  $devnode"` for every `video*` (`KERNEL=="video*", GOTO="persistent_v4l_no_id"`), while `path_id` and
+  the `/dev/v4l/by-path` links still run. Boot `ad8a253b`: the 5.9 s warning is gone, 7 by-path links
+  intact, video nodes group `video`, no failed units, `NRestarts=0`; `holo-audio` 5.922 -> 8.067 s
+  (card ready 7.349 s, card registers 6.992 after the cm710x SPI firmware load),
+  `android-tracking-boot` 8.832 s, `quest1-bootsplash` 8.907 s, `monado` 8.911 s, Steam started
+  8.125 s, SteamVR 9.156 s, `multi-user` 9.161 s, `quest1-vrsession` 19.296 s, Steam painted
+  +9008 ms (`System startup time: 8.97 seconds`), dashboard 18.97 s monotonic.
+  `tools/test-video-nodes.py` passes; `tests/test_boot_units.py` checks the rule heredoc.
+
+Still open on the userland side: 22 `Bad caps` WARNING stacks remain at 8.46-8.57 s and 9.59-9.63 s
+from WirePlumber and trackingservice opening the camera/JPEG nodes (kernel `v4l_querycap` warns by
+design; console is `console=none` so it is not a serial stall, left alone), 64 `ufshcd_ioctl: User
+buffer is NULL!` lines at 4.43-5.07 s from the udev `blkid` probe on the UFS disk, `upower`
+(3.823 s, D-Bus delay while `quest1-battery` already publishes at 4.58 s),
+`android-tracking-boot` (3.82 s blocking transaction), `quest1-bootsplash` (3.888 s), `dev-sda10` /
+`dev-zram0` / `systemd-udev-trigger`, the `user@0` start at 27.16 s, and `wpa_supplicant` starting
+at 14.06 s.
+
+## 2026-12-19 Steam readiness during log rotation
+
+Three host cases reproduced the missing log, rotation and truncation failures in
+`quest1-wait-steam`. All three passed after checking the file before each changed-log scan.
+On the headset as steamos, the revised helper took 8.081 s against an already painted Steam
+session (8 s minimum). This measures the restart path only.
+
+## 2026-12-19 Overlap the splash audio wait with compositor startup
+
+The previous boot reached tracking readiness at 8.832 s and splash readiness at
+8.907 s. With the same tracking dependency, removing the splash wait could have
+advanced Monado by only 75 ms on that trace. This is a bound for that trace,
+not a measured speedup. The cached logo now releases the systemd ordering
+dependency while the decoder waits for audio. Panel takeover still waits for
+the end of playback. See [frame-mode.md](frame-mode.md).
+
+The headset compiled the new player and ran the silent playback and lock
+harnesses in a temporary directory. No installed binary changed. Compare
+tracking, splash, Monado and dashboard times together on a future cold boot.
+
+A follow-up on the running headset decoded all 270 frames in 4.603 s with
+GStreamer audio sent to fakesink and simulated panel commits. The cached
+frame signalled readiness under a verified exclusive lock before the audio
+probe completed. The Steam helper took 8.057 s on the painted session.
+
+## 2026-12-19 Repeated CPU placement scans in android-tracking-boot (#127)
+
+The 3.823 s transaction ended 3 ms after q1handsd became active. The pose
+bridge was active at 8.111 s. Hand startup ran from 7.830 to 8.829 s, including
+775 ms before the main process (extraction, skeleton conversion and cleanup
+together) and 224 ms to active. These intervals overlap the other services.
+The repeated global ExecStartPost scans also occurred earlier on the dependency
+chain, including the sensors HAL, broker and trackingservice.
+
+On the same running headset, 14 alternating pairs compared the global scan
+with the service-only scan in one Python process. Median 116.543 ms
+(113.254–121.366) versus 0.443 ms (0.267–2.151). The comparison skipped
+mounting, command-line reads and all writes, including scheduler changes.
+The installed helper matched the source before the change. All 16 service
+leaders already matched their intended CPU sets. Two global passes remain.
+These warm measurements exclude interpreter startup and actual thread moves.
+They cannot be added up to predict a boot saving. The 4.398 s issue baseline
+and this boot both predate the change. Compare repeated cold boots, first
+valid pose and interactive time before claiming a gain.
+
+## 2026-12-19 Static hand preparation (#127)
+
+The previous 775 ms estimate began at systemd's inactive exit. The individual
+ExecStartPre monotonic timestamps start 7.5 ms earlier. Extraction ran from
+7.822373 to 8.303986 s (482 ms), skeleton and mesh conversion took 269 ms,
+and cleanup took 29 ms. The main process started at 8.604983 s. Tracking
+setup finished at 6.281 s and trackingservice became active at 7.811 s.
+Static conversion can now run in that interval, subject to CPU and disk load.
+
+Five alternating pairs on the running headset used the same private mount
+namespace, APK, q1handsd and tmpfs. Medians in milliseconds follow. Each total
+is the median of complete trials, so the column medians need not sum to it.
+
+| Warm preparation | Extract | Convert | Clean | Total | Unpacked bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Python, all libraries | 136.56 | 201.28 | 12.20 | 350.06 | 14,180,200 |
+| bsdtar, selected libraries | 37.84 | 212.72 | 13.13 | 264.26 | 6,855,952 |
+
+All ten skeletons and meshes matched the running system byte for byte. These
+measurements exclude systemd scheduling and mount setup. The 86 ms warm
+saving does not establish a cold-boot gain. See [hand-tracking.md](hand-tracking.md).
+
+## 2026-12-19 Hand conversion time is mostly Android library loading
+
+The 269 ms recorded at boot covers the converter process. Five warm runs of
+a temporary instrumented build on the headset isolated the work inside it.
+Median dlopen time was 186.34 ms. Looking up the function and getting both
+skeletons took about 0.03 ms. Mesh math took 0.13 ms. Reading the mesh and
+writing both outputs took about 0.35 ms. Loading libandroid first took
+128 ms by itself and left about 40 ms for the runtime. Lazy binding and
+preloading did not improve the total. The warm runs cannot account for every
+millisecond of that earlier cold boot.
+
+Five rounds of temporary systemd jobs on the same running headset compared
+the old three commands, the new helper with no existing outputs,
+and a repeat with the same files. Wall times include systemd-run, mount
+namespaces, extraction when needed, conversion and cleanup.
+
+| Preparation | Median ms | Range ms |
+| --- | ---: | ---: |
+| Previous unit | 319 | 318–340 |
+| New unit, first generation | 284 | 278–294 |
+| New unit, reuse within this boot | 56 | 47–59 |
+
+All 15 jobs produced byte-identical files compared with the running system.
+A separate trial truncated a temporary mesh and verified regeneration and
+subsequent reuse. The live hand daemon kept its PID with zero restarts.
+These are warm systemd job times. Cold boot and wake remain unmeasured.
+
+### Steam completion and retry
+
+On the 2026-12-19 Samsung RAM boot, the first gamepad paint was at 00:12:37,
+startup completion at 00:12:39, StartVRDashboard at 00:12:40.714 and Steam
+shutdown at 00:12:42.634. The next run finished at 00:12:56 without a paint
+marker. The timing alone cannot establish why Steam exited.
+
+Running both wait helpers concurrently against that second run's log on
+the headset took 20.10 s for paint and 8.01 s for completion (uptime clock).
+The new helper reached the driver minimum. Neither helper launched vrcmd.
+The 12.09 s difference applies to this missing-paint case only. Waiting for
+completion can delay the dashboard when paint is early. The first retry
+delay drops from 5 s to 1 s if Steam exits. Cold boot time and the effect
+on the first exit still need a reboot measurement.
+
+## 2026-12-19 Ported boot speed-ups: handoff drain, concurrent modem daemons, dashboard waits
+
+Ported from the development fork's work and this branch's measurements. Every change has host tests; none has
+had a headset boot yet, and PR #130 stays draft until one confirms them.
+
+- **Initramfs handoff** (`initrd/init`): after `kill -9 -1` the fixed `sleep 0.2` becomes a bounded poll of
+  `/proc` (`drain`): PID 1 is skipped, a process counts as live while its `exe` symlink exists (a zombie has
+  none), in 10 ms steps, at most 500 ms, then the handover happens whatever is left. The fork's silent Samsung
+  RAM boot of 2026-12-19 measured the handoff at 1.711 s and switch-root at 1.934 s: most of that 223 ms was the
+  fixed sleep, the daemons leave in tens of milliseconds. `tests/test_boot_investigations.py` runs `drain`
+  against fake proc trees (PID 1 alone, a zombie, and a live process). The drain's own handoff time on this
+  branch's boot is unmeasured.
+- **Modem `rpc` stage** (`device/holo-android-modem.sh`): `rmt_storage` and `tftp_server` launch together and
+  are polled together instead of one after the other, removing one `wait_proc` round from the chain. The exact
+  launch strings, the order and the polling rules are unchanged (`tests/test_boot_units.py` pins them). The
+  2026-12-18 measurements put the whole core stage at 854 ms with the serial polls; the saving is the second
+  poll's wait, unmeasured on the headset.
+- **`quest1-apps` dashboard wait** (`device/holo-desktop.sh`): the 60 s wait for vrdashboard is skipped only
+  when both SteamVR dashboard switches (`dashboard.enableDashboard`, `steamvr.startDashboardFromAppLaunch`) are
+  explicitly false and `quest1-frame-dashboard.service` is inactive or failed; an unreadable, partial or true
+  setting keeps the wait, and so does a unit that is still up, whose vrdashboard may still start.
+  `tests/test_boot_units.py` covers every settings and unit-state case. The vrcompositor poll of quest1-apps
+  and quest1-frame-dashboard now checks twice a second instead of every 2 s, same 60 s bound.
+- **Tracking setup binder nodes** (`device/holo-android-tracking.sh`): all four binder nodes get the
+  60-quest1-binder.rules modes (0666) before the non-root clients start, as ueventd would set them later.
+  The fork's boot of 2026-12-19 had ashmemd fail to open Binder at 6.29 s and settingsserver at 7.89 s, before
+  udev changed the metadata at 8.21 s; both recovered after one restart. The host test checks the modes on
+  temporary files; a boot must confirm the aborts are gone.
+- **First-boot swap** (`device/native-setup.sh`): the swapfile unit requires `/var/swap` to be mounted and
+  orders after `systemd-remount-fs.service`; waiting for `local-fs.target` created a cycle through `tmp.mount`
+  and `swap.target`. The fork's combined boot showed no cycle with the new ordering; this branch has not booted
+  a first install since.
+- **Dashboard opening** (`device/holo-frame-mode.sh`, `src/steamvr-quest1/vrdash.cpp`): the dashboard opens as
+  soon as Steam's VR page has its overlay instead of a fixed 25 s (see [frame-mode.md](frame-mode.md#2026-12-19-the-dashboard-opens-when-steams-vr-page-is-there-ported-from-the-fork-2026-12-10)).
