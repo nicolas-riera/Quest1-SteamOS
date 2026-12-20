@@ -574,34 +574,33 @@ static void ion_free(struct ionbuf *b)
 static struct ionbuf out_cache[MAXBUF + 1];
 static pthread_mutex_t out_cache_mu = PTHREAD_MUTEX_INITIALIZER;
 
-static int out_alloc(struct q1dec *e, size_t len, struct ionbuf *b)
+// Keep one reset's worth. With a pool of individual buffers, switching from 1080p to 720p to 540p
+// left all three queues pinned (24372 KiB, 2026-12-20). Exchange ownership under the lock and let
+// the caller's free_bufs release the displaced queue outside it.
+static void out_exchange(struct q1dec *e)
 {
-	bool got = false;
 	pthread_mutex_lock(&out_cache_mu);
-	for (uint32_t i = 0; i <= MAXBUF && !got; i++)
-		if (out_cache[i].size == AL(len, PAGE)) {
-			*b = out_cache[i];
-			memset(&out_cache[i], 0, sizeof(out_cache[i]));
-			got = true;
-		}
+	for (uint32_t i = 0; i <= MAXBUF; i++) {
+		struct ionbuf tmp = out_cache[i];
+		out_cache[i] = e->b[OUT][i];
+		e->b[OUT][i] = tmp;
+	}
 	pthread_mutex_unlock(&out_cache_mu);
-	return got ? 0 : ion_alloc(e, len, b);
 }
 
 static void out_keep(struct q1dec *e)
 {
-	pthread_mutex_lock(&out_cache_mu);
-	for (uint32_t i = 0, k = 0; i <= MAXBUF; i++) {
-		if (!e->b[OUT][i].size)
-			continue;
-		while (k <= MAXBUF && out_cache[k].size)
-			k++;
-		if (k > MAXBUF)
-			break;
-		out_cache[k] = e->b[OUT][i];
-		memset(&e->b[OUT][i], 0, sizeof(e->b[OUT][i]));
-	}
-	pthread_mutex_unlock(&out_cache_mu);
+	if (e->b[OUT][0].size)
+		out_exchange(e);
+}
+
+// Called with an empty OUTPUT queue. Drop incompatible and surplus buffers before allocating more.
+static void out_take(struct q1dec *e, uint32_t n)
+{
+	out_exchange(e);
+	for (uint32_t i = 0; i <= MAXBUF; i++)
+		if (i >= n || e->b[OUT][i].size != e->in_size)
+			ion_free(&e->b[OUT][i]);
 }
 
 static void free_bufs(struct q1dec *e, int q)
@@ -1748,9 +1747,11 @@ static int reqbufs(struct q1dec *e, struct v4l2_requestbuffers *rb)
 		e->cap_dmabuf = dmabuf;
 		for (uint32_t i = 0; i < MAXBUF; i++)
 			e->cap_cfd[i] = -1;
+	} else {
+		out_take(e, n);
 	}
 	for (uint32_t i = 0; i < n; i++)
-		if ((q == OUT && out_alloc(e, e->in_size, &e->b[q][i]) < 0) ||
+		if ((q == OUT && !e->b[q][i].size && ion_alloc(e, e->in_size, &e->b[q][i]) < 0) ||
 		    (q == CAP && !dmabuf && ion_alloc(e, e->cap_size, &e->b[q][i]) < 0) ||
 		    (q == CAP && e->cap_planes > 1 && ion_alloc(e, e->extra_size, &e->x[i]) < 0)) {
 			logf_("ION buffer of %u bytes: %s", q == CAP ? e->cap_size : e->in_size, strerror(errno));
