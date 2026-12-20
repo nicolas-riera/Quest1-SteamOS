@@ -491,7 +491,7 @@ void OpticalLoop()
 	struct Stats
 	{
 		int sets = 0, blobs = 0, late = 0, noHead = 0, awake[2] = {}, how[2][4] = {}, leds[2] = {};
-		double ms = 0, worst = 0, px[2] = {};
+		double ms = 0, worst = 0, px[2] = {}, light[2] = {};
 	} st;
 	double statAt = Now();
 	while (g_running) {
@@ -608,6 +608,10 @@ void OpticalLoop()
 			SetLeds(h, (uint32_t)(s.how == q1opt::Sighting::kNone ? bright[h].Missed() : bright[h].Seen(s.amplitude, LitWith(c[h], cap))));
 			st.awake[h]++, st.how[h][s.how]++;
 			st.leds[h] += s.fix.inliers, st.px[h] += s.fix.rmsPx;
+			// the light it gives, brought to 1 m and brightness 100 (about 160 when its LEDs flash on the exposure, 5
+			// when beside it: q1wmr_ledsync.h, TimeSync)
+			if (const int lit = s.how == q1opt::Sighting::kNone ? 0 : LitWith(c[h], cap))
+				st.light[h] += s.amplitude * 100.0 / lit * (s.fix.pose.p - hp).Dot(s.fix.pose.p - hp);
 		}
 		const double ms = (Now() - t0) * 1e3;
 		st.sets++, st.ms += ms, st.worst = std::max(st.worst, ms), st.late += ms > 33;
@@ -616,9 +620,9 @@ void OpticalLoop()
 				char side[2][128];
 				for (int h = 0; h < 2; h++) {
 					const int *w = st.how[h], found = w[1] + w[2] + w[3];
-					snprintf(side[h], sizeof(side[h]), "%s %d of %d (%d by a search, %.1f LEDs, %.2f px), brightness %d",
+					snprintf(side[h], sizeof(side[h]), "%s %d of %d (%d by a search, %.1f LEDs, %.2f px), brightness %d, light %.0f",
 					         h ? "right" : "left", found, st.awake[h], w[2] + w[3], found ? (double)st.leds[h] / found : 0.0,
-					         found ? st.px[h] / found : 0.0, bright[h].Value());
+					         found ? st.px[h] / found : 0.0, bright[h].Value(), found ? st.light[h] / found : 0.0);
 				}
 				WLog("quest1: WMR tracking: %d frame sets, %.1f blobs, %.1f ms (worst %.0f, %d late, %d without the head); %s; %s\n",
 				     st.sets, (double)st.blobs / std::max(1, st.sets), st.ms / std::max(1, st.sets), st.worst, st.late, st.noHead,

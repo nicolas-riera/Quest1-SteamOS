@@ -309,7 +309,7 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 					    !cm.Project(w.T() * dir, x, y))
 						continue;
 					const double d = (at - eye).Norm();
-					spot(x, y, 0.06 * g_level[h] * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8)); // 6 DN at 1 m and 100
+					spot(x, y, 1.6 * g_level[h] * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8)); // 160 DN at 1 m and 100
 				}
 			for (const V3 &l : lamp)
 				if (cm.Project(w.T() * (l - eye).Unit(), x, y))

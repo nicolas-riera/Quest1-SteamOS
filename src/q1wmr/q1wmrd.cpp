@@ -121,6 +121,12 @@ template <class F> static void WriteSlot(int hand, F fill)
 static const int64_t kLedPhaseNs = -16644600;
 //! Each flash is this wide: the exposure (0.4 ms at most) and what the clock and the frames' times can be off.
 static const int kLedWidthUs = 3000;
+//! and this wide while the clock is not known to kClockSureNs (the width costs battery, not light)
+static const int kLedWidthUnsureUs = 5000;
+static const int64_t kClockSureNs = 2500000;
+//! The sample is this much later than its time in the report: with it both controllers, turned and shaken in front of the
+//! cameras, are where their samples say (the worst 1 % 8 mm off, 17 to 19 without; worn recording, 2026-12-20).
+static const int64_t kSampleLateNs = 4500000;
 //! The Bluetooth chip asks a controller for its reports when it has something to send it, else every ~25 ms only: the
 //! reports waited 11 ms (median), 20 ms (90 %), and the samples between were lost (gaps of 30-50 ms in motion, for a
 //! 5 ms sample period). It ignores the QoS setup and flow specification. With a time sync every 5 ms: 2.5 and 6.5 ms
@@ -378,10 +384,13 @@ struct Controller
 				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000);
 				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
 				uint64_t us;
+				int64_t off, unsure = INT64_MAX;
+				clock.Offset(t, off, &unsure);
 				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					clock.Sent(cmdCounter, NowNs());
-					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us, kLedWidthUs);
+					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us,
+					                        unsure < kClockSureNs ? kLedWidthUs : kLedWidthUnsureUs);
 					trains++;
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
@@ -434,8 +443,8 @@ struct Controller
 			if (now - statAt > 30000000000ll) {
 				int64_t off, err = 0;
 				if (trains && clock.Offset(now, off, &err))
-					Log("q1wmrd: %s: %.0f reports/s, %d flash trains sent, %d set, clock known to %.2f ms",
-					    hand ? "right" : "left", reports / 30.0, trains, acked, err * 1e-6);
+					Log("q1wmrd: %s: %.0f reports/s, %d flash trains sent, %d set, clock known to %.2f ms, drift %.1f us/s",
+					    hand ? "right" : "left", reports / 30.0, trains, acked, err * 1e-6, clock.Drift());
 				trains = acked = reports = 0, statAt = now;
 			}
 			double acc[3], gyro[3];
@@ -465,7 +474,8 @@ struct Controller
 			la[1] -= gravity;
 			// the sample's own time: the controller's clock, not the report's arrival
 			int64_t sampleNs = now;
-			clock.LastSampleNs(now, sampleNs);
+			if (clock.LastSampleNs(now, sampleNs))
+				sampleNs += kSampleLateNs;
 			WriteSlot(hand, [&](q1wmr_controller *c) {
 				c->connected = fusion.started ? 1 : 0;
 				c->kind = kind;

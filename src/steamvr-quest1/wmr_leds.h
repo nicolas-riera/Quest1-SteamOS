@@ -8,10 +8,10 @@
 // Ours does it at every frame set and goes there at once: the packet that lit a frame set is known (q1wmr_shm.h,
 // led_sent), so the value that would have given the target is too, whatever was asked for since.
 //
-// Measured on a recording (2026-12-20, gain 4, 400 us, 1700 fixes): a LED gives ~6 DN at 1 m at brightness 100, so 399
-// saturates within 30 cm only, and at arm's length it takes 200 and more to be clear of the noise. Saturated blobs do
-// not lose the tracking (0.5 px at 250 DN); they did Meta's, which threw its matches away on them: the levels swept
-// while lost, 40 / 80 / 160, were for it. So a lost controller goes up to the full brightness in a few frame sets.
+// Measured worn (2026-12-20, gain 4, 400 us): a LED that flashes on the exposure gives ~160 DN at 1 m at brightness 100.
+// (The 6 DN of the recordings before were flashes beside it: q1wmr_ledsync.h, TimeSync.) So arm's length takes 10 to 50, and
+// the full brightness there makes a glare, not a spot. A lost controller is looked for at every brightness in turn: up by
+// half at each frame set, then from a low one again.
 //
 // Plain logic, no SteamVR: test_wmr_leds.cpp.
 #pragma once
@@ -21,10 +21,12 @@
 
 namespace q1wmrleds {
 
-constexpr int kMin = 30, kMax = 399, kStart = 200; //!< kStart: Microsoft's InitialOrStaticBrightness
+constexpr int kMin = 5, kMax = 399, kStart = 60;
+constexpr double kLight = 1.6; //!< DN at 1 m for a brightness of 1
 constexpr double kTarget = 120;     //!< DN above the surroundings: clear of the noise, well under the saturation
 constexpr double kTolerance = 0.10; //!< Microsoft's NewValueTolerancePercents
 constexpr int kSaturated = 225;     //!< DN above the surroundings: brighter than can be told
+constexpr int kAgain = 10;          //!< where a search starts again
 constexpr int kMisses = 3;          //!< frame sets without it before it goes up: a hand passing is not the distance
 
 //! One controller's brightness. Seen() or Missed() once per frame set.
@@ -32,7 +34,7 @@ class Brightness
 {
 public:
 	int Value() const { return value; }
-	void Reset() { value = kStart, missed = 0; }
+	void Reset() { value = kStart, missed = atMax = 0; }
 	//! amplitude: the median of its blobs'; lit: the brightness the frame set was lit with (0: not known)
 	int Seen(int amplitude, int lit)
 	{
@@ -47,12 +49,14 @@ public:
 	int Missed()
 	{
 		if (++missed >= kMisses)
-			value = std::min(kMax, std::max(kMin, value * 3 / 2));
+			value = value < kMax ? std::min(kMax, value * 3 / 2 + 1) : ++atMax >= kMisses ? kAgain : kMax;
+		if (value < kMax)
+			atMax = 0;
 		return value;
 	}
 
 private:
-	int value = kStart, missed = 0;
+	int value = kStart, missed = 0, atMax = 0;
 };
 
 } // namespace q1wmrleds

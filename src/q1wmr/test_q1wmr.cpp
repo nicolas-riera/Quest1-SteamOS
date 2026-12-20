@@ -347,6 +347,53 @@ static void TestTimeSync()
 	CHECK(!clock.ToDeviceUs(end, end + 2000000000ll, us)); // nothing in the last second
 }
 
+//! What lost the controllers on 2026-12-20: polled slowly for its first seconds, then every 5 ms, the reports wait 9.2 ms
+//! more and the packets 2.6 for as long as it is tracked (here half an hour, the link stalled for 4 s on the way). The
+//! flash is 3 ms wide: the offset must stay within a millisecond. With the bounds of the last 20 s it moved by 3.3 ms.
+static void TestTimeSyncPolledFast(double ppm)
+{
+	q1wmr::TimeSync clock;
+	const int64_t boot = 1000000000, start = boot + 100000000000ll;
+	uint32_t seed = 11;
+	auto rnd = [&](int64_t n) { return (int64_t)((seed = seed * 1103515245u + 12345u) >> 8 & 0xffff) * n / 65536; };
+	auto dev = [&](int64_t mono) { return (int64_t)((double)(mono - boot) * (1 + ppm * 1e-6)); };
+	uint8_t counter = 0;
+	double worst = 0, first = 0;
+	int64_t lastIn = 0;
+	for (int64_t t = start; t < start + 1800000000000ll; t += t < start + 3000000000ll ? 25000000 : 10000000) {
+		const bool fast = t >= start + 3000000000ll;
+		const int64_t stall = t > start + 600000000000ll && t < start + 604000000000ll ? start + 604000000000ll - t : 0;
+		const uint8_t c = counter;
+		counter = (uint8_t)(counter + (fast ? 2 : 1)); // the other packets
+		clock.Sent(c, t);
+		const int64_t in = std::max(lastIn + 1000, t + 1500000 + rnd(1200000) + (fast ? 2600000 : 0)), sample = in + 3000000;
+		lastIn = in;
+		uint8_t b[45] = {0x01};
+		auto put = [&](int at, int64_t ns) {
+			const uint32_t v = (uint32_t)(ns / 100);
+			for (int k = 0; k < 4; k++)
+				b[at + k] = (uint8_t)(v >> (8 * k));
+		};
+		put(29, dev(sample));
+		put(41, (dev(sample) + dev(in)) / 2);
+		b[39] = 0x53, b[40] = c;
+		const int64_t arrival = sample + 1500000 + rnd(1200000) + (fast ? 9200000 : 0) + stall;
+		if (stall && rnd(100) < 50)
+			clock.Sent(c, arrival - 2000000); // its counter used again meanwhile
+		clock.Report(b, arrival);
+		int64_t off;
+		if (t < start + 2000000000ll || !clock.Offset(arrival, off))
+			continue;
+		const double e = (double)(off - (arrival - dev(arrival))) / 1e6;
+		if (!fast)
+			first = e;
+		worst = std::max(worst, fabs(e));
+	}
+	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm: %.2f ms off at worst (%.2f when slow), drift read %.1f\n", ppm,
+	       worst, first, clock.Drift());
+	CHECK(worst < 1.0);
+}
+
 //! The LED control packet, field by field, and the exposure schedule
 static void TestLedSync()
 {
@@ -420,6 +467,8 @@ int main()
 	TestShmMap();
 	TestLedSync();
 	TestTimeSync();
+	for (const double ppm : {0.0, 6.0, -6.0, 15.0})
+		TestTimeSyncPolledFast(ppm);
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }

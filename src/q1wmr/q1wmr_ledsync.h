@@ -46,10 +46,13 @@ inline void LedControlPacket(uint8_t b[12], uint8_t cmdCounter, uint8_t syncCoun
 //! controller's time, t4 the report's arrival at the host:
 //!   t1 - t2 <= offset <= t4 - t3, whatever the two delays were.
 //! t3 is the sample's time plus a constant (~6 ms: the report leaves later), which moves the two bounds apart by as much
-//! and leaves their middle, the offset. The bounds are the largest lower and the smallest upper one over 20 s. The
-//! two clocks drift 0 to 6 us a second against each other (2026-12-18): 0.12 ms over the window, not followed.
-//! Until 2026-12-19 only the upper bound was used, the reports' smallest delay: the flash came too early by the
-//! unknown rest of that delay, which is not the same for each controller and connection.
+//! and leaves their middle, the offset.
+//! The tightest bounds ever seen are kept, moved along with the two clocks' drift (0 to 6 us a second measured,
+//! 2026-12-18) and loosened by what that drift is not known to. Until 2026-12-20 they were those of the last 20 s. But
+//! polled every 5 ms, as it is while it is tracked, a controller keeps a queue: its reports wait some 9 ms more, the
+//! packets 3 (the bounds 15.6 ms apart, 3.8 when polled slowly, as for the first second or at rest). So 20 s after it
+//! connected the offset jumped by 3.3 ms, the flashes fell beside the exposures and the cameras got 30 times less of
+//! their light (160 DN at 1 m before, 4 to 5 after; worn recording): lost in sunlight, at most angles, in fast moves.
 class TimeSync
 {
 public:
@@ -60,31 +63,34 @@ public:
 	{
 		const uint32_t ticks = U32(b + 29), mid = U32(b + 41);
 		ext = have ? ext + (uint32_t)(ticks - lastTicks) : ticks;
+		if (have && arrivalNs - lastArrival > 200000000)
+			stalledAt = arrivalNs;
 		have = true;
 		lastTicks = ticks;
 		lastArrival = arrivalNs;
 		const int64_t t3 = (int64_t)(ext * 100);
-		const Bound upper{arrivalNs, arrivalNs - t3};
-		hi.Add(upper, false);
+		Add(hi, arrivalNs, arrivalNs - t3, -1);
 		const int64_t t1 = sent[b[40]];
 		const int32_t back = (int32_t)(ticks - mid); // half the time the packet waited for the report, less the constant
-		if (b[39] >> 6 == 1 && t1 && arrivalNs - t1 < 300000000 && back > -200000 && back < 2000000)
-			lo.Add(Bound{arrivalNs, t1 - (t3 - 2 * (int64_t)back * 100)}, true);
-		// a window turned inside out (the controller restarted its clock, a bound from before): from this report on
-		int64_t l, u;
-		if (lo.Best(arrivalNs, true, l) && hi.Best(arrivalNs, false, u) && l > u + 2000000)
-			lo = Window(), hi = Window(), hi.Add(upper, false);
+		// Not after the link stalled: the reports that waited name packets whose counter another one has taken since (it
+		// comes round in about a second), and that bound would be kept.
+		if (b[39] >> 6 == 1 && t1 && arrivalNs - t1 < 300000000 && back > -200000 && back < 2000000 &&
+		    (!stalledAt || arrivalNs - stalledAt > 1500000000))
+			Add(lo, arrivalNs, t1 - (t3 - 2 * (int64_t)back * 100), 1);
+		// bounds turned inside out and staying so: the controller restarted its clock
+		crossed = lo.any && At(lo, arrivalNs, 1) > At(hi, arrivalNs, -1) + 1000000 ? crossed + 1 : 0;
+		if (crossed > 100)
+			lo = Bound(), hi = Bound(), crossed = 0;
 	}
 	//! offset = monotonic - controller's time, known to `error` at worst; false without a report in the last second
 	bool Offset(int64_t nowNs, int64_t &off, int64_t *error = nullptr) const
 	{
-		int64_t l, u;
-		if (!have || nowNs - lastArrival >= 1000000000 || !hi.Best(nowNs, false, u))
+		if (!have || nowNs - lastArrival >= 1000000000 || !hi.any)
 			return false;
-		const bool both = lo.Best(nowNs, true, l);
-		off = both ? l + (u - l) / 2 : u;
+		const int64_t u = At(hi, nowNs, -1), l = lo.any ? At(lo, nowNs, 1) : u;
+		off = l + (u - l) / 2;
 		if (error)
-			*error = both ? (u - l) / 2 : INT64_MAX;
+			*error = lo.any ? std::max<int64_t>((u - l) / 2, 0) : INT64_MAX;
 		return true;
 	}
 	bool ToDeviceUs(int64_t monoNs, int64_t nowNs, uint64_t &us) const
@@ -104,43 +110,61 @@ public:
 		monoNs = (int64_t)(ext * 100) + off;
 		return true;
 	}
+	//! the two clocks' drift, parts per million (us a second)
+	double Drift() const { return Rate(); }
 
 private:
 	static uint32_t U32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+	static constexpr int64_t kBinNs = 10000000000; //!< the drift is read from the best bound of each 10 s
 	struct Bound
 	{
-		int64_t at, v;
+		bool any = false;
+		int64_t v = 0, at = 0; //!< the tightest, and when it was
+		int64_t binAt = 0, bin = 0, last = 0; //!< this bin's best, and the one's before
+		bool haveLast = false;
+		double moved = 0, over = 0; //!< ns moved over s, from bin to bin
 	};
-	//! the best bound of each second, 20 of them
-	struct Window
+	//! The drift: how far the bins' best bounds moved, the steps left out (the delays change by milliseconds as the
+	//! polling does; the clocks cannot).
+	double Rate() const
 	{
-		static const int kN = 20;
-		Bound b[kN] = {};
-		int n = 0;
-		void Add(const Bound &x, bool largest)
-		{
-			if (!n || x.at - b[(n - 1) % kN].at >= 1000000000) {
-				b[n++ % kN] = x;
-				return;
+		const double over = lo.over + hi.over;
+		return over < 60 ? 0 : std::max(-30.0, std::min(30.0, (lo.moved + hi.moved) / over * 1e-3));
+	}
+	//! the drift is known to this, us a second
+	double Unsure() const
+	{
+		const double s = (lo.over + hi.over) / 2;
+		return s < 30 ? 8 : std::max(0.5, 250 / s);
+	}
+	//! a bound now: moved with the drift, loosened (side: 1 the lower one, -1 the upper one)
+	int64_t At(const Bound &b, int64_t nowNs, int side) const
+	{
+		return b.v + (int64_t)((double)(nowNs - b.at) * 1e-6 * (Rate() - side * Unsure()));
+	}
+	void Add(Bound &b, int64_t nowNs, int64_t v, int side)
+	{
+		if (!b.binAt || nowNs - b.binAt >= kBinNs) {
+			if (b.binAt && b.haveLast && nowNs - b.binAt < 2 * kBinNs) {
+				const double d = (double)(b.bin - b.last);
+				if (d < 400000 && d > -400000)
+					b.moved += d, b.over += kBinNs * 1e-9;
 			}
-			Bound &c = b[(n - 1) % kN];
-			if (largest ? x.v > c.v : x.v < c.v)
-				c.v = x.v;
+			b.last = b.bin, b.haveLast = b.binAt != 0;
+			b.binAt = nowNs, b.bin = v;
+		} else if (side > 0 ? v > b.bin : v < b.bin) {
+			b.bin = v;
 		}
-		bool Best(int64_t nowNs, bool largest, int64_t &out) const
-		{
-			bool any = false;
-			for (int i = n > kN ? n - kN : 0; i < n; i++) {
-				const Bound &x = b[i % kN];
-				if (nowNs - x.at < 21000000000ll && (!any || (largest ? x.v > out : x.v < out)))
-					out = x.v, any = true;
-			}
-			return any;
-		}
-	};
-	Window lo, hi;
+		const int64_t old = b.any ? At(b, nowNs, side) : 0;
+		if (!b.any || (side > 0 ? v > old : v < old))
+			b.any = true, b.v = v, b.at = nowNs;
+		else if (nowNs - b.at > kBinNs) // the drift learnt since does not go back to before it was
+			b.v = old, b.at = nowNs;
+	}
+	Bound lo, hi;
+	int crossed = 0;
 	int64_t sent[256] = {};
-	int64_t lastArrival = 0;
+	int64_t lastArrival = 0, stalledAt = 0;
 	uint64_t ext = 0;
 	uint32_t lastTicks = 0;
 	bool have = false;

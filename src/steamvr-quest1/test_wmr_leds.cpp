@@ -14,24 +14,24 @@ static int fails = 0;
 		}                                                                                                      \
 	} while (0)
 
-//! what the cameras see of a LED at that distance (m): 6 DN at 1 m and brightness 100, measured 2026-12-20
+//! what the cameras see of a LED at that distance (m): 160 DN at 1 m and brightness 100, measured 2026-12-20
 static int Amplitude(double distance, int level)
 {
-	const double a = 0.06 * level / (distance * distance);
+	const double a = kLight * level / (distance * distance);
 	return a > 250 ? 250 : (int)a;
 }
 
 int main()
 {
 	// the packet that lights a frame set was asked for two frame sets before: the loop must not hunt
-	for (const double d : {0.15, 0.2, 0.3, 0.5, 0.8}) {
+	for (const double d : {0.3, 0.5, 0.8, 1.2, 2.0}) {
 		Brightness b;
 		int asked[3] = {kStart, kStart, kStart}, settled = -1;
 		for (int i = 0; i < 40; i++) {
 			const int lit = asked[2], a = Amplitude(d, lit);
 			asked[2] = asked[1], asked[1] = asked[0], asked[0] = b.Seen(a, lit);
-			const double want = kTarget * d * d / 0.06, best = want < kMin ? kMin : want > kMax ? kMax : want;
-			if (fabs(asked[0] / best - 1) > 0.15)
+			const double want = kTarget * d * d / kLight, best = want < kMin ? kMin : want > kMax ? kMax : want;
+			if (fabs(asked[0] - best) > 1 + 0.15 * best)
 				settled = -1;
 			else if (settled < 0)
 				settled = i;
@@ -40,20 +40,29 @@ int main()
 	}
 	// in the dead band: kept
 	Brightness b;
-	CHECK(b.Seen((int)(kTarget * 1.05), 200) == 200);
-	// lost: kept for a moment, then to the full brightness within 0.3 s
+	CHECK(b.Seen((int)(kTarget * 1.05), kStart) == kStart);
+	// lost: kept for a moment, then every brightness in turn, all of them within half a second, again and again
 	for (int i = 0; i < 12; i++)
 		b.Seen(Amplitude(0.15, b.Value()), b.Value());
 	const int near = b.Value();
-	CHECK(near < 80);
+	CHECK(near < 10);
 	CHECK(b.Missed() == near && b.Missed() == near);
 	int n = 2;
 	while (b.Value() < kMax && n < 100)
 		b.Missed(), n++;
-	CHECK(n <= 9);
+	CHECK(n <= 15);
+	for (int turn = 0; turn < 2; turn++) {
+		n = 0;
+		while (b.Value() > kAgain && n < 100)
+			b.Missed(), n++;
+		CHECK(n <= 3 + 10);
+		while (b.Value() < kMax && n < 100)
+			b.Missed(), n++;
+		CHECK(n <= 15);
+	}
 	// the brightness that lit the frame set not known: the last asked for
 	b.Reset();
-	CHECK(b.Seen(60, 0) == kMax && b.Value() == kMax);
+	CHECK(b.Seen((int)(kTarget / 2), 0) == 2 * kStart && b.Value() == 2 * kStart);
 	printf(fails ? "test_wmr_leds: %d failure(s)\n" : "test_wmr_leds: ok\n", fails);
 	return fails ? 1 : 0;
 }
