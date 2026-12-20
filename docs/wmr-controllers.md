@@ -916,6 +916,23 @@ Checked: `test_wmr_lost.cpp` (going on and stopping, the 25 cm cap, a 90 degree 
 same distance, a nod, a roll and looking straight down not moving it, a step aside moving it, the head unknown holding
 it in the room); wmr_sandbox's 21 checks. Installed; to be judged worn.
 
+### A lost controller on an arm model (2026-12-20, late evening)
+
+The section above kept a lost controller at a fixed place relative to the head; worn, the user: "a head lock, which is not
+Meta's prediction at all". What Meta's tracker does, read again (libtrackingengines, its controller loss handling, nothing
+copied): it dead-reckons the position on the IMU for a time chosen from how many camera fixes came before (thresholds past
+2 and 10 fixes) and 0.2 s when the controller moved slowly, then takes the position from its 3DoF pipeline's pose, the
+"3dof fallback pose" (the IMU's orientation on a body model; its numbers are in built-in tuning files, not readable as
+such). What the head lock lacked is that body model: the controller did not answer its own rotation. `wmr_lost.h` now
+moves it from where it was lost (going on and slowing down as before) over to the arm model our Touch controllers fall back
+to when Meta gives no position (controllers_update.cpp): an elbow 17 cm beside, 45 cm below and 5 cm ahead of the head,
+turning with its heading, and a 30 cm forearm along the controller's aim. The difference fades with 0.5 s, kept in the
+head's heading. Turning the wrist swings the controller about the elbow; a nod does not move it.
+
+Checked: `test_wmr_lost.cpp` (continuity at the loss, settling on the arm, halfway after 0.35 s, each hand's side, a wrist
+turn swinging it by the forearm, a turn of the head carrying the elbow round, a turn right after the loss, a nod and a roll,
+a step aside, the head unknown); `wmr_sandbox` 21 of 21. Installed; to be judged worn.
+
 ### The optical thread's time (2026-12-20, evening)
 
 Worn that afternoon, a frame set took 18 to 23 ms of the 33 between them (worst 75), and 10 to 35 % came late.

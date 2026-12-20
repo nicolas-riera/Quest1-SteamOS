@@ -768,8 +768,9 @@ public:
 		const double now = Now();
 		q1opt::Estimate e;
 		const bool known = filter.Predict(NowNs(), e);
-		// the IMU carries it while it is sure of it (about 0.4 s in motion); then it goes on, slowing down, and keeps its
-		// place with the head, its orientation still the IMU's, as Meta's tracker does for the Touch controllers (wmr_lost.h)
+		// the IMU carries it while it is sure of it (about 0.4 s in motion); then it goes on, slowing down, and moves over to
+		// an arm model hung from the head that swings with the controller, its orientation still the IMU's, as Meta's tracker
+		// does for the Touch controllers (wmr_lost.h)
 		const bool sure = known && e.posSigma < kSureM;
 		if (!sure && !placed) { // not placed yet since it connected: no place to give (before 2026-12-20: the room's origin)
 			p.result = TrackingResult_Running_OutOfRange;
@@ -783,8 +784,13 @@ public:
 		q1opt::M3 hr;
 		q1opt::V3 hp;
 		const bool head = !sure && HeadAt(NowNs(), hr, hp);
-		if (!sure && !held) // lost now: from where it was and how it moved
-			lost.Start(now, place, velocity, head, hp, hr);
+		// where the controller points: the aim's forward (-z) in the body (the body's axes are the LED ring's, wmr_pose.h)
+		const q1wmrpose::V af = q1wmrpose::Rot(q1wmrpose::kAim[d->kind][d->hand].r, {0, 0, -1});
+		const q1opt::V3 fwd = rot * q1opt::V3(af.x, af.y, af.z);
+		if (!sure && !held) { // lost now: from where it was and how it moved
+			lost.Hand(d->hand == 0);
+			lost.Start(now, place, velocity, head, hp, hr, fwd);
+		}
 		if (sure && held && ever) // found again: from where it was shown, the difference fading away
 			jump = at - e.pose.p;
 		held = !sure;
@@ -793,7 +799,7 @@ public:
 		lastAt = now;
 		if (sure)
 			place = e.pose.p, velocity = e.velocity;
-		at = (sure ? place : lost.At(now, head, hp, hr)) + jump;
+		at = (sure ? place : lost.At(now, head, hp, hr, fwd)) + jump;
 		Quest1FrameApply(p);
 		const q1opt::Quat q = ToQuat(rot);
 		p.qRotation = {q.w, q.x, q.y, q.z};

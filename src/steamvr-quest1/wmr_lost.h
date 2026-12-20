@@ -2,13 +2,20 @@
 // the Touch controllers (2026-12-20).
 //
 // Until then a lost controller was held where it was last placed, in the room (as Windows does; user, 2026-12-18: no arm
-// model's guess). Worn (2026-12-20) the user missed Meta's behaviour: "no Meta prediction when it loses the tracking". Read
-// in Meta's tracker (its controller loss handling): the IMU dead-reckons it for a time that depends on its speed, then its
-// position is a "3dof fallback pose" kept with the body. So here, from the last placed position and velocity:
-//  - it goes on in the direction it was going, slowing down (its velocity fades with kTauS, kMaxTravelM at most): a
+// model's guess). Worn (2026-12-20) the user missed Meta's behaviour: "no Meta prediction when it loses the tracking".
+// Read in Meta's tracker (libtrackingengines, its controller loss handling; nothing copied): the IMU dead-reckons the
+// position for a time that depends on how many camera fixes came before and on the speed (0.2 s when slow), then the
+// position comes from its 3DoF pipeline, a "3dof fallback pose": the IMU's orientation on a body model.
+//
+// A first try (same evening) kept the lost controller at a fixed place relative to the head: turning the wrist did not move
+// it, "a head lock, not Meta's prediction" (user). Now, from the last placed position and velocity:
+//  - it goes on in the direction it was going, slowing down (its velocity fades with kTauS, kMaxTravelM at most), so a
 //    controller swung out of view does not stop dead;
-//  - and it keeps its place relative to the head's position and heading (yaw only: nodding does not swing it), so turning
-//    round does not leave it behind in the room.
+//  - and it moves over to an arm model, the one our Touch controllers fall back to when Meta's tracking gives no position
+//    (controllers_update.cpp): an elbow beside and below the head, turning with its heading, and a forearm of kForearmM
+//    along the controller's pointing direction. Turning or tilting the controller swings it about the elbow, as a hand
+//    does; turning round carries it round; a nod does not move it (heading only). It starts where it was lost: the
+//    difference to the arm fades with kSettleS, kept in the head's heading so that a turn meanwhile does not drag it.
 // Its orientation stays the IMU's (wmr.cpp, Shown). Found again, wmr.cpp fades the difference out.
 //
 // Plain logic: test_wmr_lost.cpp.
@@ -44,28 +51,48 @@ class Lost
 public:
 	static constexpr double kTauS = 0.15;       //!< its velocity fades by e in this
 	static constexpr double kMaxTravelM = 0.25; //!< the farthest it goes on
+	static constexpr double kSettleS = 0.5;     //!< the difference to the arm model fades by e in this
+	static constexpr double kForearmM = 0.30;   //!< as the Touch controllers' arm model
+	//! the elbow in the head's heading (x right, y up, -z ahead), right hand; x mirrored on the left
+	static constexpr double kElbowX = 0.17, kElbowY = -0.45, kElbowZ = -0.05;
 
-	//! lost at t (s), last placed at p moving at v, the head then at hp turned hr; head: false when its pose is not known
-	void Start(double t, const V3 &p, const V3 &v, bool head, const V3 &hp, const M3 &hr)
+	explicit Lost(bool left = false) : left(left) {}
+	void Hand(bool isLeft) { left = isLeft; }
+
+	//! Where the arm model puts the controller: the head at hp turned hr, the controller pointing along fwd (unit, world)
+	V3 Arm(const V3 &hp, const M3 &hr, const V3 &fwd) const
+	{
+		return hp + TurnY(V3(left ? -kElbowX : kElbowX, kElbowY, kElbowZ), Yaw(hr)) + fwd * kForearmM;
+	}
+
+	//! lost at t (s), last placed at p moving at v, the head then at hp turned hr (head: false when its pose is not known),
+	//! the controller pointing along fwd
+	void Start(double t, const V3 &p, const V3 &v, bool head, const V3 &hp, const M3 &hr, const V3 &fwd)
 	{
 		t0 = t, p0 = p;
 		const double reach = v.Norm() * kTauS;
 		v0 = reach > kMaxTravelM ? v * (kMaxTravelM / reach) : v;
-		haveHead = head, hp0 = hp, yaw0 = head ? Yaw(hr) : 0;
+		haveHead = head;
+		if (head) {
+			yaw0 = Yaw(hr);
+			arm0 = Arm(hp, hr, fwd);
+		}
 	}
-	//! where it is shown at t, the head now at hp turned hr (head: known)
-	V3 At(double t, bool head, const V3 &hp, const M3 &hr) const
+	//! where it is shown at t, the head now at hp turned hr (head: known), the controller pointing along fwd
+	V3 At(double t, bool head, const V3 &hp, const M3 &hr, const V3 &fwd) const
 	{
 		const double dt = std::max(0.0, t - t0);
 		const V3 p = p0 + v0 * (kTauS * (1 - exp(-dt / kTauS)));
 		if (!haveHead || !head)
 			return p;
-		return hp + TurnY(p - hp0, Yaw(hr) - yaw0);
+		const double yaw = Yaw(hr);
+		return Arm(hp, hr, fwd) + TurnY(p - arm0, yaw - yaw0) * exp(-dt / kSettleS);
 	}
 
 private:
+	bool left;
 	double t0 = 0, yaw0 = 0;
-	V3 p0, v0, hp0;
+	V3 p0, v0, arm0;
 	bool haveHead = false;
 };
 
