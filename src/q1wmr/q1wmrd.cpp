@@ -518,6 +518,14 @@ struct Controller
 
 static void ControllerThread(Controller c)
 {
+	// SCHED_FIFO 20: each report read at once, whatever else runs on CPUs 4-7 (below Steam Link VR's 40, Meta's tracking at
+	// 48 and up and Monado). As a normal thread (nice -5) it read late while the headset was loaded, its IMU samples came
+	// late to the driver's filter, and the flash trains, timed from the reports, missed the cameras (2026-12-20). It sleeps
+	// in read() and takes a few percent of a core.
+	sched_param sp{};
+	sp.sched_priority = 20;
+	if (int e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
+		Log("q1wmrd: SCHED_FIFO 20: %s, left a normal thread", strerror(e));
 	c.Run();
 	WriteSlot(c.hand, [](q1wmr_controller *s) { s->connected = 0; });
 	std::lock_guard<std::mutex> l(g_lock);

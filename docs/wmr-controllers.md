@@ -942,6 +942,22 @@ failed allocation takes a buffer from a reserve of 32 (about 75 KB), refilled by
 Checked: the kernel built and booted (the boot image as before, only the kernel changed), Bluetooth up. The stream with two
 controllers and the memory short is the user's check.
 
+### The controllers under load: real-time threads (2026-12-20, evening)
+
+Worn: "as soon as the headset starts lagging, the controllers just die" (user). The driver's two WMR threads and q1wmrd's
+controller threads were normal threads, on CPUs 4-7 with Steam's web helpers, SteamVR and the stream. Reproduced on the
+headset with `wmr_sandbox` (its simulated cameras and controllers made SCHED_FIFO 20, as the hardware and q1wmrd they stand
+for) and 8 busy loops on CPUs 4-7, 20 s each:
+
+| | frame sets in 10 s | time a frame set | late | checks |
+| --- | ---: | ---: | ---: | --- |
+| normal threads | 31-46 of 300 | 134-231 ms (worst 1063) | 18-20 | 0 of 7, 14-24 cm off |
+| SCHED_RR 1 / 2 | 300 | 6.5 ms (worst 14) | 0 | 7 of 7, 0.2-0.5 mm off (median) |
+
+Now "quest1 wmropt" is SCHED_RR 1 and "quest1 wmr" SCHED_RR 2 (vrserver has CAP_SYS_NICE; the frame's path is at 50, Meta's
+tracking at 48 and up), and q1wmrd's controller threads SCHED_FIFO 20 (below vrlink's 40). Idle, a frame set took 14-15 ms on
+the headset against 6.5 under load: the busy loops held the CPUs at their top frequency.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent

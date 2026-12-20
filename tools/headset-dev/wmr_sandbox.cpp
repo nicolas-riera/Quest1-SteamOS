@@ -178,8 +178,18 @@ template <class T> static T *Share(const char *path, size_t len)
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_away{0}; //!< bit per hand: out of the cameras' sight (its LEDs not drawn)
 
+// The simulated controllers and cameras stand for hardware and q1wmrd (SCHED_FIFO 20): real-time here too, so that a load
+// test on the headset (busy loops on CPUs 4-7) loads the driver's threads, not the simulation.
+static void SimRealtime()
+{
+	sched_param sp{};
+	sp.sched_priority = 20;
+	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+}
+
 static void ImuLoop(q1wmr_shm *shm, double t0)
 {
+	SimRealtime();
 	std::mt19937 g(1);
 	std::normal_distribution<double> N;
 	std::uniform_real_distribution<double> U;
@@ -245,6 +255,7 @@ static double g_cover[2] = {1, 1};
 
 static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 {
+	SimRealtime();
 	const size_t slotBytes = 4 * 640 * 480;
 	q1cam_ring_header *r = Share<q1cam_ring_header>(Q1CAM_CTL_RING_PATH, q1cam_ring_file_size((uint32_t)slotBytes));
 	r->version = Q1CAM_RING_VERSION, r->header_size = sizeof(*r), r->slot_count = Q1CAM_RING_SLOTS, r->slot_bytes = (uint32_t)slotBytes;

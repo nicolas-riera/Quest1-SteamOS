@@ -488,6 +488,24 @@ int LitWith(const q1wmr_controller &c, int64_t t)
 	return p ? (int)p->pulse : 0;
 }
 
+// The two WMR threads in SteamVR's real-time class, at its bottom (the frame's path is at 50, Meta's tracking at 48 and up,
+// Monado above): as normal threads, any load on CPUs 4-7 starved them. Worn, as soon as the headset lagged (a stream
+// starting, Steam's pages) the controllers "just die" (user, 2026-12-20); in wmr_sandbox on the headset with 8 busy loops on
+// CPUs 4-7 every check failed, the controllers 15-27 cm off and the LEDs at full brightness. The optical thread is the lower
+// of the two: it can take 30 ms on a search, and the poses' thread must not wait on it. SCHED_RR, so that the two hand the
+// CPU to each other. Normal threads (nice 5 / 0) if vrserver may not (no CAP_SYS_NICE): as before.
+constexpr int kOpticalRt = 1, kPosesRt = 2;
+static void Realtime(const char *who, int prio)
+{
+	sched_param sp{};
+	sp.sched_priority = prio;
+	const int e = pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
+	if (e) {
+		setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), prio == kOpticalRt ? 5 : 0);
+		WLog("quest1: %s thread SCHED_RR %d: %s, left a normal thread\n", who, prio, strerror(e));
+	}
+}
+
 //! a copy of one hand's slot as q1wmrd has it now, through the update thread's mapping
 bool ReadHand(int hand, q1wmr_controller &out);
 
@@ -502,7 +520,7 @@ void OpticalLoop()
 	for (int i = 4; i < 8; i++)
 		CPU_SET(i, &cpus);
 	pthread_setaffinity_np(pthread_self(), sizeof(cpus), &cpus);
-	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
+	Realtime("quest1 wmropt", kOpticalRt);
 	q1opt::Camera cams[Q1CAM_MAX_CAMS];
 	bool camOk[Q1CAM_MAX_CAMS] = {}, calibrated = false;
 	double calibAt = 0;
@@ -819,6 +837,7 @@ private:
 void Loop()
 {
 	pthread_setname_np(pthread_self(), "quest1 wmr");
+	Realtime("quest1 wmr", kPosesRt);
 	q1wmr::ShmMap map; // q1wmr_shm_map.h: remapped when q1wmrd restarts (it recreates its file)
 	double nextOpen = 0;
 	bool any = false, wasLive[2] = {};
