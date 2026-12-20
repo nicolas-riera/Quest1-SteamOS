@@ -1,4 +1,4 @@
-# SteamOS on the Oculus Quest
+# SteamOS on the Oculus Quest 
 
 [![Device: Oculus Quest](https://img.shields.io/badge/device-Oculus%20Quest-1c1e20)](#what-works)
 [![SteamOS Holo arm64](https://img.shields.io/badge/SteamOS-Holo%20arm64-1a5fff?logo=steam&logoColor=white)](docs/rootfs-build.md)
