@@ -13,6 +13,9 @@
 #pragma once
 
 #include <math.h>
+#ifndef M_PI /* not in strict C++ (MinGW with -std=c++17): the Windows CI */
+#define M_PI 3.14159265358979323846
+#endif
 
 namespace chaperone
 {

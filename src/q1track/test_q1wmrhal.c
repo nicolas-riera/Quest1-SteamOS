@@ -77,9 +77,11 @@ static void test_feed(void)
 	CHECK(!q1wmr_feed_next(&f, &c, &t, a, g));
 	/* 115 samples a second with jitter, for 4 s: 500 records a second, in order, 2 ms apart, on the samples' line */
 	int n = 0;
-	srand(1);
+	/* the jitter from a fixed generator: rand() gives 0..32767 on Windows, which made every step ~1 ms short */
+	uint32_t seed = 1;
 	for (int i = 0; i < 460; i++) {
-		at += 8695652ll + rand() % 2000000 - 1000000;
+		seed = seed * 1664525u + 1013904223u;
+		at += 8695652ll + (int64_t)(seed >> 8) % 2000000 - 1000000;
 		const float gy[3] = {(float)(at % 10000000000ll) * 1e-9f, 0, 0};
 		push(&c, at, q, gy);
 		while (q1wmr_feed_next(&f, &c, &t, a, g)) {

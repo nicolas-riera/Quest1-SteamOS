@@ -12,6 +12,9 @@
 #pragma once
 
 #include <cmath>
+#ifndef M_PI /* not in strict C++ (MinGW with -std=c++17): the Windows CI */
+#define M_PI 3.14159265358979323846
+#endif
 #include <cstdint>
 
 namespace q1wmrpose {
