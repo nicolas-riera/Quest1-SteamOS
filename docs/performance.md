@@ -364,6 +364,38 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
+## 2026-12-20: Steam kept painting its background with the panels off
+
+On a Quest 1 left on the offline Steam page after setup, `steamwebhelper` took nearly two cores
+while `vrcompositor` took 3 % of one. Steam's main VR window still counted as visible to Chromium.
+Its one animation moved the background of a 1280x720 section in a 60 s loop. Holding that animation
+alone over CEF took the web helpers from 186 % of a core to 21 %, then back to 187 % on release.
+
+`q1qamd` uses its existing connection to Steam's shared UI context. While Monado reports both
+unworn and panels off, and there is no spectator or active stream, `inject.js` sets that animation's
+playback rate to zero. It matches the main overlay, a full-window section, the duration, infinite
+repeat and only background position keyframes. No CSS names to track across updates. It checks for
+put-on every 100 ms while holding the background and renews the hold every 2 s. The page releases it
+on its own after 5 s without a renewal.
+
+Same boot, same Steam and SteamVR processes, no stream, panels off throughout. Three 3 s intervals
+per version. Sum of user and system ticks from `/proc/PID/stat` for all steamwebhelper processes
+and busy ticks from `/proc/stat` (excluding idle and I/O wait), divided by elapsed time. Only
+the quick-menu helper was restarted.
+
+| Measurement | Original | With the hold |
+| --- | --- | --- |
+| Steam web helpers, CPU ms/s | 1903, 1877, 1866 | 204, 212, 201 |
+| Whole system, busy cores | 3.68, 3.49, 3.57 | 2.26, 2.30, 2.19 |
+
+Cross-check using a private panel flag for the helper only: the animation advanced again within
+15, 28 and 85 ms of clearing it. The web helpers went back to 1881–1948 CPU ms/s. The big cluster
+averaged 434–635 MHz while held and 1847–1868 MHz when released in two short pairs. Some processes
+took more CPU time at the lower clocks (`vrserver` about 15 % against 7 %). Stopping the helper
+restored playback in 4.94 s. The installed helper's main thread used 5 ms/s over 4.56 s and its RSS
+stayed at 20776 KiB. No worn, stream or battery-life measurement. A page without this animation is
+left alone.
+
 ## 2026-12-05: idle, our services: q1apps, q1-ptprovider, q1-pairing, q1-hangwatch
 
 `q1apps` (the overlays of the apps Steam starts, src/q1desktop) took 2.8 % of a core with no app open: its loop ran

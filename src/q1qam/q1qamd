@@ -12,7 +12,7 @@
 # /tmp/quest1-hands-mode ("off", "controllers" or "hands").
 # Stdlib only. The WebSocket client is written here (the headset has no websocket package); the same idea as
 # tools/headset-dev/cdp2.py.
-import base64, http.server, json, os, re, secrets, socket, struct, subprocess, sys, threading, time, urllib.request
+import base64, http.server, json, os, re, secrets, select, socket, struct, subprocess, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CDP = ("127.0.0.1", 8080)
@@ -195,6 +195,9 @@ def led_set(req):
 # there and still muted): a mute the user set stays. The list of what was muted here is kept in the home directory,
 # so a restart of q1qamd or a reboot in between still restores it (WirePlumber keeps a device's mute across reboots).
 UNWORN = "/tmp/quest1-unworn"
+PANELS_OFF = "/tmp/quest1-panels-off"
+SPECTATOR = "/tmp/quest1-spectator"
+STREAMING = "/tmp/quest1-streaming"
 MUTED_FILE = os.path.expanduser("~/.local/state/q1qam/unworn-muted.json")
 MUTE_KINDS = (("source", "mic"), ("sink", "sound"))
 PA_ENV = dict(os.environ, XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid())
@@ -440,8 +443,8 @@ def script():
     return "window.__q1qamConfig=%s;\n%s" % (cfg, open(os.path.join(HERE, "inject.js")).read())
 
 
-def evaluate(ws, expr, wait=15):
-    r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True, "userGesture": True},
+def evaluate(ws, expr, wait=15, gesture=True):
+    r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True, "userGesture": gesture},
                 wait)
     res = r.get("result", {})
     if "exceptionDetails" in res:
@@ -458,6 +461,19 @@ def target():
     return None
 
 
+def background_idle():
+    # Monado can blank the panels even while worn. A spectator can still see the dashboard.
+    if not os.path.exists(UNWORN) or not os.path.exists(PANELS_OFF) or os.path.exists(SPECTATOR):
+        return False
+    try:
+        # Like driver_quest1: vrcompositor refreshes this once a second during a stream.
+        return time.time() - os.stat(STREAMING).st_mtime >= 3
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def inject_loop():
     last = None
     while True:
@@ -471,6 +487,8 @@ def inject_loop():
             ws.call("Page.enable")
             log("connected to", t["title"])
             checked = 0
+            paused = False
+            next_check = 0
             while True:
                 # a UI reload loses window.__q1qam: check on each domContentEventFired and every 10 s (when it is there, rescan() swaps
                 # the quick menu button's component again if SteamVR restarted and mounted a new one)
@@ -489,6 +507,17 @@ def inject_loop():
                             log("injected:", out)
                             last = out
                     time.sleep(1 if reload else 0)
+                now = time.monotonic()
+                if paused or now >= next_check:
+                    idle = background_idle()
+                    if (idle and now >= next_check) or (paused and not idle):
+                        expr = "window.__q1qam?.idleBackground?.(%s)" % json.dumps(idle)
+                        paused = evaluate(ws, expr, gesture=False) is True
+                    if now >= next_check:
+                        next_check = now + 2
+                # While the background is held, notice put-on before the socket's 5 s timeout.
+                if paused and not ws.buf and not select.select([ws.s], [], [], 0.1)[0]:
+                    continue
                 r = ws.recv()
                 if r and "method" in r:
                     ws.events.append(r)

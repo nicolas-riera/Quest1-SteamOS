@@ -415,7 +415,44 @@
       S.swappedTotal = (S.swappedTotal || 0) + n;
       return n;
     };
+    // 2026-12-20: Steam's full-page background kept repainting off-head (1.86 cores of
+    // steamwebhelper CPU, 0.21 at rate zero). CSS names change with each Steam update.
+    let background, resumeTimer;
+    const resumeBackground = () => {
+      clearTimeout(resumeTimer);
+      const a = background;
+      background = null;
+      if (a?.playbackRate === 0) a.playbackRate = 1;
+    };
+    S.idleBackground = (idle) => {
+      try {
+        const w = idle && window.g_PopupManager?.GetPopupForVROverlayKey?.('valve.steam.gamepadui.main')?.window;
+        const a = w && w.document.getAnimations().find(anim => {
+          const e = anim.effect, el = e?.target;
+          if (!(anim instanceof w.CSSAnimation) || anim.playState !== 'running' || el?.tagName !== 'SECTION' ||
+              el.clientWidth !== w.innerWidth || el.clientHeight !== w.innerHeight || e.pseudoElement) return false;
+          const t = e.getTiming(), keys = e.getKeyframes();
+          return t.duration === 60000 && t.iterations === Infinity && keys.length >= 2 &&
+            keys.every(k => 'backgroundPositionX' in k && 'backgroundPositionY' in k && Object.keys(k).every(p =>
+              ['offset', 'computedOffset', 'easing', 'composite', 'backgroundPositionX', 'backgroundPositionY'].includes(p)));
+        });
+        if (!a || a !== background || a.playbackRate !== 0) {
+          resumeBackground();
+          if (!a || a.playbackRate !== 1) return false;
+          background = a;
+          a.playbackRate = 0;
+        }
+        // q1qamd renews every 2 s. A disconnect must also leave the animation running.
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(resumeBackground, 5000);
+        return true;
+      } catch (e) {
+        resumeBackground();
+        return false;
+      }
+    };
     S.deinit = () => {
+      resumeBackground();
       for (const [m, orig] of S.memos) m.type = orig;
       for (const [fb, t] of S.swapped) { fb.type = t; if (fb.elementType === W) fb.elementType = t; }
       for (const a of S.arrays) { const i = a.findIndex((t) => t && t.key === KEY); if (i >= 0) a.splice(i, 1); }
