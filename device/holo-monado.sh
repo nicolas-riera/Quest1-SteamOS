@@ -23,6 +23,12 @@ cat > /etc/systemd/system/monado.service <<'EOF'
 Description=Monado OpenXR runtime (Quest 1 native: SyncBoss IMU, MDP panels)
 Requires=android-gralloc.service android-configstore.service
 After=android-gralloc.service android-configstore.service
+# Ordering only (Meta's stack is not required: Monado also runs on SyncBoss alone). systemd stops units in the reverse
+# of this order, so at a shutdown Monado goes first and the panels go black from it, as on the Steam Frame. Without it
+# the whole stack stopped at once and the panels went dark blue as soon as shutdown was chosen (tracking gone,
+# 2026-12-20, the user comparing with a Frame's shutdown). Boot is unchanged: android-tracking-boot starts this stack
+# in one blocking transaction ordered before Monado already.
+After=android-sensors-hal.service android-trackingservice.service android-q1trackd.service
 
 [Service]
 # the IPC socket must be connectable by steamos (SteamVR's driver_quest1 is an OpenXR client)
