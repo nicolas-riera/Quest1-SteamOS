@@ -114,19 +114,19 @@ template <class F> static void WriteSlot(int hand, F fill)
 
 // --- the CONTROLLER exposures -----------------------------------------------------------------------------------------
 
-//! The train starts this long before the exposure, whose middle its middle flash is on (the controller flashes three times,
-//! 11.1 ms apart: the firmware's ramp_controller.c). Measured with both controllers on the table, the phase swept from -24
-//! to -12.5 ms ten times in 78 s at one brightness, the clock read as below (2026-12-20): light from -16.5 to -14.5 ms with
-//! a flash 2 ms wide, every time and for both. (-16.6 by arithmetic, -13.6 from the sweep of 2026-12-18, each with another
-//! reading of the clock.) Changing how TimeSync reads the clock moves it: sweep it again then.
-static const int64_t kLedPhaseNs = -15500000;
-//! Each flash is this wide: 1.3 ms of room either side of the exposure. (At 4 ms a quarter of the trains were not set.)
+//! The train starts this long before the exposure: its middle flash is centred on it. The controller flashes three
+//! times, in the middle of three camera frames of 11.0964 ms (Windows' 90 Hz cameras: the firmware's ramp_controller.c,
+//! Microsoft's Camera\PeriodNs), so 1.5 of those. The sweep of 2026-12-18 found the same three windows, and the middle
+//! one the brightest, at -15.1 ms with the old clock, which was 1 to 2 ms late (q1wmr_ledsync.h, TimeSync).
+static const int64_t kLedPhaseNs = -16644600;
+//! Each flash is this wide: the exposure (0.4 ms at most) and what the clock and the frames' times can be off.
 static const int kLedWidthUs = 3000;
-//! The sample is this much later than its time in the report (fitted on both controllers in fast moves, worn recording,
-//! 2026-12-20: 4.5 ms with a clock 3.3 ms early).
-static const int64_t kSampleLateNs = 1200000;
-//! The clock is read from a link polled fast for this long: its queues are there (TimeSync::Report, steady).
-static const int64_t kSteadyNs = 1000000000;
+//! and this wide while the clock is not known to kClockSureNs (the width costs battery, not light)
+static const int kLedWidthUnsureUs = 5000;
+static const int64_t kClockSureNs = 2500000;
+//! The sample is this much later than its time in the report: with it both controllers, turned and shaken in front of the
+//! cameras, are where their samples say (the worst 1 % 8 mm off, 17 to 19 without; worn recording, 2026-12-20).
+static const int64_t kSampleLateNs = 4500000;
 //! The Bluetooth chip asks a controller for its reports when it has something to send it, else every ~25 ms only: the
 //! reports waited 11 ms (median), 20 ms (90 %), and the samples between were lost (gaps of 30-50 ms in motion, for a
 //! 5 ms sample period). It ignores the QoS setup and flow specification. With a time sync every 5 ms: 2.5 and 6.5 ms
@@ -373,7 +373,6 @@ struct Controller
 		int trains = 0, acked = 0, reports = 0; // since the last log line
 		uint8_t lastTrain = 0;
 		q1wmr::RestDetector rest;
-		int64_t fastSince = 0; // polled every 5 ms since then, 0: not
 		bool asleep = false; // no flash and no fast polling: the firmware ignores them
 		int64_t statAt = NowNs();
 		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
@@ -390,13 +389,13 @@ struct Controller
 				uint64_t us;
 				int64_t off, unsure = INT64_MAX;
 				clock.Offset(t, off, &unsure);
-				if (unsure != INT64_MAX && !asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
+				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					brightness.Lit();
 					const int lit = brightness.Next((int)std::min(pulse, 399u), t);
 					clock.Sent(cmdCounter, NowNs());
 					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, lit, us,
-					                        kLedWidthUs);
+					                        unsure < kClockSureNs ? kLedWidthUs : kLedWidthUnsureUs);
 					trains++;
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
@@ -410,10 +409,6 @@ struct Controller
 			}
 			// the time sync (report 0x05, Monado's keepalive): also what makes the chip fetch the next report
 			const bool fast = pulse && !asleep && NowNs() - lastFrames < 500000000;
-			if (!fast)
-				fastSince = 0;
-			else if (!fastSince)
-				fastSince = NowNs();
 			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000)) {
 				const uint8_t k[2] = {0x05, cmdCounter};
 				clock.Sent(cmdCounter++, NowNs());
@@ -446,7 +441,7 @@ struct Controller
 			if (n == 0 || !ParseInput(kind, buf, n, &in))
 				continue;
 			const int64_t now = NowNs();
-			clock.Report(buf, now, fastSince && now - fastSince > kSteadyNs);
+			clock.Report(buf, now);
 			reports++;
 			if ((buf[39] >> 4 & 3) != lastTrain)
 				lastTrain = buf[39] >> 4 & 3, acked++;

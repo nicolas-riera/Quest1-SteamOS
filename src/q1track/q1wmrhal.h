@@ -50,13 +50,14 @@ static inline int q1wmr_hal_touch_off(const struct q1wmr_shm *s, int h, int64_t 
 }
 
 /*
- * The CONTROLLER frames' exposure while a WMR controller is awake: nearly Meta's own (38 us, gain 3), which keeps the room
- * and the sun out of them; 60 us are three periods of the WMR LEDs' 48 kHz PWM. 400 us at gain 4 until 2026-12-20, after
- * Windows' own, when the LEDs' flashes fell beside the exposures (q1wmr_ledsync.h, TimeSync) and looked dim: flashing on
- * them they give 600 to 1400 DN at 1 m at brightness 100, and the sunlit room was what lost the controllers (user, worn).
+ * The CONTROLLER frames' exposure while a WMR controller is awake: 400 us at gain 4, after Windows' own. Tried on
+ * 2026-12-20: 60 us at gain 3 (nearly Meta's 38 us, against the sun). Worn, the LEDs then gave 4 to 7 DN at 1 m at
+ * brightness 100 (against 415 to 516 at 400 us on the table, same flash phase): the left controller was never found
+ * and the right one in 5 to 100 % of the frame sets ("tracks 5 % of the time", user). Sunlight is the blob finder's job
+ * (wmr_blobs.h), not the exposure's.
  */
-#define Q1WMR_HAL_EXPOSURE_US 60
-#define Q1WMR_HAL_GAIN16 48
+#define Q1WMR_HAL_EXPOSURE_US 400
+#define Q1WMR_HAL_GAIN16 64
 static inline void q1wmr_hal_exposure(struct sb_exposure *e, int us, int gain16)
 {
 	for (int i = 0; i < 4; i++) {

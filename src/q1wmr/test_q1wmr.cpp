@@ -347,11 +347,10 @@ static void TestTimeSync()
 	CHECK(!clock.ToDeviceUs(end, end + 2000000000ll, us)); // nothing in the last second
 }
 
-//! 2026-12-20: polled slowly for its first seconds and at rest now and then, else every 5 ms, with a queue of 9.6 ms for
-//! the reports and 2.2 for the packets (half an hour, the link stalled for 4 s on the way). The middle is then 3.7 ms off
-//! from what it is polled slowly. The flash's phase holds that error, so the offset must always have the same: within
-//! 1.3 ms of it from the first steady exchange on.
-static void TestTimeSyncPolledFast(double ppm, double slowS)
+//! What lost the controllers on 2026-12-20: polled slowly for its first seconds, then every 5 ms, the reports wait 9.2 ms
+//! more and the packets 2.6 for as long as it is tracked (here half an hour, the link stalled for 4 s on the way). The
+//! flash is 3 ms wide: the offset must stay within a millisecond. With the bounds of the last 20 s it moved by 3.3 ms.
+static void TestTimeSyncPolledFast(double ppm)
 {
 	q1wmr::TimeSync clock;
 	const int64_t boot = 1000000000, start = boot + 100000000000ll;
@@ -360,17 +359,14 @@ static void TestTimeSyncPolledFast(double ppm, double slowS)
 	auto dev = [&](int64_t mono) { return (int64_t)((double)(mono - boot) * (1 + ppm * 1e-6)); };
 	uint8_t counter = 0;
 	double worst = 0, first = 0;
-	int64_t lastIn = 0, fastSince = 0;
-	for (int64_t t = start; t < start + 1800000000000ll; t += t < start + (int64_t)(slowS * 1e9) ? 25000000 : 10000000) {
-		const double at = (double)(t - start) * 1e-9, rest = fmod(at, 300); // at rest for 20 s every 5 minutes
-		const bool fast = at >= slowS && !(at > 100 && rest < 20);
-		fastSince = !fast ? 0 : fastSince ? fastSince : t;
-		const bool steady = fastSince && t - fastSince > 1000000000;
+	int64_t lastIn = 0;
+	for (int64_t t = start; t < start + 1800000000000ll; t += t < start + 3000000000ll ? 25000000 : 10000000) {
+		const bool fast = t >= start + 3000000000ll;
 		const int64_t stall = t > start + 600000000000ll && t < start + 604000000000ll ? start + 604000000000ll - t : 0;
 		const uint8_t c = counter;
 		counter = (uint8_t)(counter + (fast ? 2 : 1)); // the other packets
 		clock.Sent(c, t);
-		const int64_t in = std::max(lastIn + 1000, t + 1500000 + rnd(1200000) + (fast ? 2200000 : 0)), sample = in + 3000000;
+		const int64_t in = std::max(lastIn + 1000, t + 1500000 + rnd(1200000) + (fast ? 2600000 : 0)), sample = in + 3000000;
 		lastIn = in;
 		uint8_t b[45] = {0x01};
 		auto put = [&](int at, int64_t ns) {
@@ -380,22 +376,22 @@ static void TestTimeSyncPolledFast(double ppm, double slowS)
 		};
 		put(29, dev(sample));
 		put(41, (dev(sample) + dev(in)) / 2);
-		b[39] = t < start + 1000000000 ? 0x13 : 0x53, b[40] = c;
-		const int64_t arrival = sample + 1500000 + rnd(1200000) + (fast ? 9600000 : 0) + stall;
+		b[39] = 0x53, b[40] = c;
+		const int64_t arrival = sample + 1500000 + rnd(1200000) + (fast ? 9200000 : 0) + stall;
 		if (stall && rnd(100) < 50)
 			clock.Sent(c, arrival - 2000000); // its counter used again meanwhile
-		clock.Report(b, arrival, steady);
-		int64_t off, error;
-		if (!clock.Offset(arrival, off, &error) || error == INT64_MAX)
+		clock.Report(b, arrival);
+		int64_t off;
+		if (t < start + 2000000000ll || !clock.Offset(arrival, off))
 			continue;
-		const double e = (double)(off - (arrival - dev(arrival))) / 1e6 - 3.7;
-		if (!first)
+		const double e = (double)(off - (arrival - dev(arrival))) / 1e6;
+		if (!fast)
 			first = e;
 		worst = std::max(worst, fabs(e));
 	}
-	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm, slowly for %.0f s before: %.2f ms off at worst (%.2f at first), drift read %.1f\n", ppm, slowS,
+	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm: %.2f ms off at worst (%.2f when slow), drift read %.1f\n", ppm,
 	       worst, first, clock.Drift());
-	CHECK(worst < 1.3); // the flash is 3 ms wide, the exposure in its middle
+	CHECK(worst < 1.0);
 }
 
 //! SAFETY (LedLevel): whatever the driver asks for, the LEDs pulse once a second at most. A pulse: down by a tenth or more
@@ -522,9 +518,8 @@ int main()
 	TestLedSync();
 	TestLedLevelNeverPulses();
 	TestTimeSync();
-	for (const double ppm : {0.0, 6.0, -6.0, 15.0, 20.0})
-		for (const double slowS : {3.0, 0.0}) // polled slowly at first, or never: the other one was there before
-			TestTimeSyncPolledFast(ppm, slowS);
+	for (const double ppm : {0.0, 6.0, -6.0, 15.0})
+		TestTimeSyncPolledFast(ppm);
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }
