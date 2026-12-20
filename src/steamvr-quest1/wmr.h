@@ -19,14 +19,31 @@ public:
 	void OnEvent(const vr::VREvent_t &e);
 };
 
-//! True while a WMR controller is connected (any hand): the Touch controllers' switch to the tracked hands waits.
+//! True while a WMR controller is connected (any hand)
 bool Quest1WmrConnected();
 bool Quest1WmrConnected(int hand);
 
 //! From the Touch controllers' update: this hand's WMR controller is SteamVR's other hand (wmr_mode.h, WmrTakesOtherHand)
 void Quest1WmrSetOtherHand(int hand, bool other);
-//! and it has the place of its hand's Touch controller, which is put to sleep (q1wmr_shm.h, touch_off)
+//! and it has the place of its hand's Touch controller (q1wmr_shm.h, touch_off)
 void Quest1WmrSetReplaces(int hand, bool replaces);
+
+//! One WMR controller as the hands / controllers switch and the hotswap see it (controllers_update.cpp)
+struct Quest1WmrIn
+{
+	bool connected = false;
+	bool asleep = false;        //!< at rest: the firmware's own (its reports slow down), put down for sure
+	bool button = false;        //!< a button pressed, or the trigger or the grip pulled halfway (the hotswap's press)
+	const char *what = nullptr; //!< what is pressed, pushed or touched (it ends the hands mode); null: nothing
+	double angSpeed = 0;        //!< rad/s, from its IMU
+	bool havePlace = false;     //!< its last sure position is known (OpenXR local space)
+	double place[3] = {};
+};
+//! The update thread's last copy of it; false when it is not connected
+bool Quest1WmrRead(int hand, Quest1WmrIn &out);
+//! From the Touch controllers' update: this WMR controller is put aside (the hands mode, or its hand's Touch controller in
+//! use): no device in SteamVR, its LEDs at their lowest and not looked for in the cameras; still connected, and read.
+void Quest1WmrSetIgnored(int hand, bool ignored);
 
 //! From the HMD's Activate (nullptr from its Deactivate): the head pose in the raw tracking space at a CLOCK_MONOTONIC
 //! time, for placing the cameras' rays at a frame's capture.

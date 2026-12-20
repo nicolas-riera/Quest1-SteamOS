@@ -253,6 +253,16 @@ double Now()
 std::atomic<bool> g_running{false};
 std::atomic<int> g_connected{0}; //!< bit per hand
 std::atomic<bool> g_otherHand[2]; //!< Quest1WmrSetOtherHand
+std::atomic<bool> g_ignored[2];   //!< Quest1WmrSetIgnored
+//! counts the ends of g_ignored: the optical thread then starts that controller afresh (its last fix is old, its
+//! brightness the lowest)
+std::atomic<uint32_t> g_epoch[2];
+//! the update thread's last reading of each controller, for Quest1WmrRead
+struct
+{
+	std::mutex m;
+	Quest1WmrIn in[2];
+} g_in;
 q1wmr_shm *g_shm = nullptr;        //!< mapped by the update thread; written by OnEvent (haptics) too
 std::mutex g_shmLock;
 std::thread g_thread, g_optThread;
@@ -533,6 +543,7 @@ void OpticalLoop()
 	q1wmrleds::Phase phase[2];
 	ImuFeed feed[2];
 	bool was[2] = {};
+	uint32_t epoch[2] = {g_epoch[0].load(), g_epoch[1].load()};
 	q1wmr_controller c[2];
 	// logged every 10 s while a controller is awake
 	struct Stats
@@ -593,7 +604,7 @@ void OpticalLoop()
 			bool wait = false;
 			for (int h = 0; h < 2; h++) {
 				live[h] = ReadHand(h, c[h]) && Live(c[h], NowNs());
-				awake[h] = live[h] && !c[h].asleep;
+				awake[h] = live[h] && !c[h].asleep && !g_ignored[h];
 				wait = wait || (awake[h] && c[h].time_ns < cap);
 			}
 			if (!wait || tries >= 12)
@@ -601,6 +612,8 @@ void OpticalLoop()
 			usleep(1000);
 		}
 		for (int h = 0; h < 2; h++) {
+			if (epoch[h] != g_epoch[h].load()) // in use again after a time put aside: started afresh
+				epoch[h] = g_epoch[h].load(), was[h] = false;
 			if (live[h] != was[h]) {
 				tracker.Forget(h), feed[h].Reset(), bright[h].Reset(), phase[h].Reset(), SetPhase(h, 0);
 				if (live[h]) {
@@ -689,11 +702,31 @@ void OpticalLoop()
 	}
 }
 
-//! The buttons, the axes and the battery
-void Update(WmrController *d, const q1wmr_controller &s, double now)
+//! What is pressed on it, for the hands / controllers switch and the hotswap (Quest1WmrIn)
+void Pressed(int hand, const q1wmr_controller &s, Quest1WmrIn &in)
+{
+	const uint32_t b = s.buttons;
+	const bool g2 = s.kind == Q1WMR_KIND_G2;
+	in.button = (b & (Q1WMR_BTN_HOME | Q1WMR_BTN_MENU | Q1WMR_BTN_STICK | Q1WMR_BTN_SQUEEZE)) || s.trigger >= 0.5f ||
+	            s.squeeze >= 0.5f || (g2 ? (b & (Q1WMR_BTN_PRIMARY | Q1WMR_BTN_SECONDARY)) != 0 : (b & Q1WMR_BTN_PAD_CLICK) != 0);
+	in.what = (b & Q1WMR_BTN_HOME) ? "Windows button" : (b & Q1WMR_BTN_MENU) ? "menu button"
+	          : s.trigger > 0.05f ? "trigger" : (b & Q1WMR_BTN_SQUEEZE) || s.squeeze > 0.05f ? "grip"
+	          : (b & Q1WMR_BTN_STICK) || s.stick[0] * s.stick[0] + s.stick[1] * s.stick[1] > 0.06f ? "thumbstick"
+	          : g2 && (b & Q1WMR_BTN_PRIMARY) ? (hand ? "A" : "X") : g2 && (b & Q1WMR_BTN_SECONDARY) ? (hand ? "B" : "Y")
+	          : !g2 && (b & (Q1WMR_BTN_PAD_CLICK | Q1WMR_BTN_PAD_TOUCH)) ? "trackpad" : nullptr;
+}
+
+//! The buttons, the axes and the battery; with hold, every input released (a controller just taken again: the press that
+//! took it is not the game's)
+void Update(WmrController *d, const q1wmr_controller &s, double now, bool hold)
 {
 	const bool g2 = d->kind == Q1WMR_KIND_G2;
-	const uint32_t b = s.buttons;
+	const uint32_t b = hold ? 0 : s.buttons;
+	if (hold) {
+		for (int c = 0; c < C_COUNT; c++)
+			d->Set(c, 0);
+		d->pad.Update(false, 0);
+	} else {
 	d->Set(C_SYSTEM, (b & Q1WMR_BTN_HOME) ? 1 : 0);
 	d->Set(C_MENU, (b & Q1WMR_BTN_MENU) ? 1 : 0);
 	d->Set(C_TRIGGER_VALUE, s.trigger);
@@ -720,6 +753,7 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		d->Set(C_PAD_LOWER_CLICK, d->pad.Clicked(H::LOWER, click) ? 1 : 0);
 		d->Set(C_PAD_UPPER_TOUCH, d->pad.Touched(H::UPPER) ? 1 : 0);
 		d->Set(C_PAD_UPPER_CLICK, d->pad.Clicked(H::UPPER, click) ? 1 : 0);
+	}
 	}
 
 	// battery: an exponential average over ~60 s, given to SteamVR every 10 s
@@ -748,6 +782,13 @@ bool ReadHand(int hand, q1wmr_controller &out)
 class Shown
 {
 public:
+	//! its last sure position since it connected (OpenXR local space)
+	bool Place(q1opt::V3 &p) const
+	{
+		if (placed)
+			p = place;
+		return placed;
+	}
 	void Reset()
 	{
 		filter.Reset(), feed.Reset();
@@ -840,8 +881,11 @@ void Loop()
 	Realtime("quest1 wmr", kPosesRt);
 	q1wmr::ShmMap map; // q1wmr_shm_map.h: remapped when q1wmrd restarts (it recreates its file)
 	double nextOpen = 0;
-	bool any = false, wasLive[2] = {};
+	bool any = false, wasLive[2] = {}, wasIgnored[2] = {}, hold[2] = {};
 	static Shown shown[2];
+	uint32_t imuSeen[2] = {};
+	double speed[2] = {};
+	Quest1WmrIn last[2]; // what Quest1WmrRead gives, kept through a time put aside (its place where it was put down)
 	while (g_running) {
 		// 90 Hz while a controller is connected, 2 Hz otherwise (the file is only looked at)
 		std::this_thread::sleep_for(std::chrono::milliseconds(any ? 11 : 500));
@@ -890,14 +934,65 @@ void Loop()
 				g_connected &= ~(1 << h);
 			if (live) {
 				any = true;
-				if (!wasLive[h]) {
-					SetLeds(h, q1wmrleds::kStart); // then the optical thread's; none when SteamVR stops
+				const bool ignored = g_ignored[h];
+				if (!wasLive[h] || ignored != wasIgnored[h]) {
+					// then the optical thread's while in use; none when SteamVR stops
+					SetLeds(h, ignored ? q1wmrleds::kMin : q1wmrleds::kStart);
 					shown[h].Reset();
+					hold[h] = !ignored; // the press that turned it on or took it again is not the game's
+					if (wasLive[h] && !ignored)
+						g_epoch[h]++;
+					if (!wasLive[h])
+						last[h] = Quest1WmrIn(), imuSeen[h] = s.imu_count, speed[h] = 0;
+					else
+						WLog("quest1: WMR %s controller %s\n", h ? "right" : "left",
+						     ignored ? "put aside: not in SteamVR, its LEDs at their lowest" : "in use again");
+					if (ignored) {
+						DriverPose_t p{};
+						p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = p.qRotation.w = 1;
+						p.deviceIsConnected = false;
+						p.result = TrackingResult_Uninitialized;
+						d->Publish(p);
+					}
 				}
-				d->SetRole(g_otherHand[h] ? !h : h);
-				Update(d, s, now);
-				shown[h].Update(d, s);
+				wasIgnored[h] = ignored;
+				Quest1WmrIn in = last[h];
+				in.connected = true;
+				in.asleep = s.asleep != 0;
+				Pressed(h, s, in);
+				{ // the IMU's turn rate: the mean of the samples since the last update (none while at rest: the last)
+					uint32_t k = s.imu_count - imuSeen[h] > Q1WMR_IMU_RING ? s.imu_count - Q1WMR_IMU_RING : imuSeen[h];
+					double sum = 0;
+					int n = 0;
+					for (; k != s.imu_count; k++, n++) {
+						const float *g = s.imu[k % Q1WMR_IMU_RING].gyro;
+						sum += sqrt((double)g[0] * g[0] + (double)g[1] * g[1] + (double)g[2] * g[2]);
+					}
+					imuSeen[h] = s.imu_count;
+					if (n)
+						speed[h] = sum / n;
+					in.angSpeed = s.asleep ? 0 : speed[h];
+				}
+				if (hold[h] && !in.what)
+					hold[h] = false;
+				if (!ignored) {
+					d->SetRole(g_otherHand[h] ? !h : h);
+					Update(d, s, now, hold[h]);
+					shown[h].Update(d, s);
+					q1opt::V3 at;
+					if (shown[h].Place(at))
+						in.havePlace = true, in.place[0] = at.x, in.place[1] = at.y, in.place[2] = at.z;
+				} else {
+					Update(d, s, now, true); // the battery
+				}
+				last[h] = in;
+				std::lock_guard<std::mutex> l(g_in.m);
+				g_in.in[h] = in;
 			} else if (wasLive[h]) {
+				{
+					std::lock_guard<std::mutex> l(g_in.m);
+					g_in.in[h] = Quest1WmrIn();
+				}
 				SetLeds(h, 0);
 				DriverPose_t p{};
 				p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = p.qRotation.w = 1;
@@ -926,6 +1021,13 @@ void Loop()
 bool Quest1WmrConnected() { return g_connected.load() != 0; }
 bool Quest1WmrConnected(int hand) { return (g_connected.load() >> hand) & 1; }
 void Quest1WmrSetOtherHand(int hand, bool other) { g_otherHand[hand] = other; }
+void Quest1WmrSetIgnored(int hand, bool ignored) { g_ignored[hand] = ignored; }
+bool Quest1WmrRead(int hand, Quest1WmrIn &out)
+{
+	std::lock_guard<std::mutex> l(g_in.m);
+	out = g_in.in[hand];
+	return out.connected;
+}
 void Quest1WmrSetReplaces(int hand, bool replaces)
 {
 	std::lock_guard<std::mutex> l(g_shmLock);

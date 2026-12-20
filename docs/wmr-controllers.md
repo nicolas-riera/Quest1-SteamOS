@@ -934,8 +934,10 @@ thread. A frame set took 15.3 ms. The blob finder took 59 % of it, 19 % in `std:
 Worn, a stream started at 17:45 and 17:48: both controllers dropped each time, with "Frame reassembly failed (-12)" in the
 kernel's log 649 and 379 times, the Wi-Fi driver failing its own receive buffers at the same moments ("NBUF alloc failed").
 hci_uart's QCA protocol takes a buffer for each frame from the UART with GFP_ATOMIC (`h4_recv_buf`); when that failed, the
-rest of the UART buffer was dropped in the middle of a frame, the stream lost its framing ("ACL packet for unknown
-connection handle 3804", garbage read as headers) and bluetoothd closed both HID links. `kernel/bt-rx-reserve.patch`: a
+rest of the UART buffer was dropped in the middle of a frame, the stream lost its framing and bluetoothd closed both HID
+links. (Not a sign of it: "ACL packet for unknown connection handle 3804". 3804 is 0x2EDC cut to 12 bits, the handle on
+which the WCN3990's firmware sends its own debug log; newer kernels pass it to the diag channel. It comes every few
+seconds while controllers are connected, memory short or not: 689 times in 2 hours on 2026-12-20, none of them a drop.) `kernel/bt-rx-reserve.patch`: a
 failed allocation takes a buffer from a reserve of 32 (about 75 KB), refilled by a work item that may sleep and reclaim.
 `vm.min_free_kbytes` was already 48 MB there: the atomic reserve itself had run out.
 
@@ -957,6 +959,39 @@ for) and 8 busy loops on CPUs 4-7, 20 s each:
 Now "quest1 wmropt" is SCHED_RR 1 and "quest1 wmr" SCHED_RR 2 (vrserver has CAP_SYS_NICE; the frame's path is at 50, Meta's
 tracking at 48 and up), and q1wmrd's controller threads SCHED_FIFO 20 (below vrlink's 40). Idle, a frame set took 14-15 ms on
 the headset against 6.5 under load: the busy loops held the CPUs at their top frequency.
+
+### The hands mode and the hotswap (2026-12-20, night)
+
+Worn: "Switch to hand tracking" from the quick menu with the WMR controllers left them shown, in 3DoF (the cameras serve
+the hands then, so our tracker lost them), while the hands came (user). The automatic switch never went to the hands while
+one was connected (a rule of 2026-12-18). The user asked for the Touch controllers' behaviour, Touch and WMR mixed included,
+and for a hotswap: with both controllers of one hand there, a press on the one put aside takes it.
+- **Put aside** (`Quest1WmrSetIgnored`): the WMR device is reported disconnected to SteamVR, its LEDs go to the lowest
+  brightness (5, one step: no ramp), the optical thread stops looking for it. Still connected, still read: its buttons and
+  IMU go on. In use again, it is looked for afresh, and the press that took it is not given to the game.
+- **The hands mode:** both kinds of controller are put aside and the hand is the Touch device of its side (as before).
+  A WMR controller ends it as a Touch one: with the manual switch a new press (a press already held when the hands came
+  does not count), with the automatic one also picking it up (over 0.5 rad/s for two updates). It lets the hands come
+  automatically once put down: the firmware's rest (its reports slow down) for 1.5 s, or under 0.03 rad/s with nothing
+  pressed for 2 s, as the Touch controllers. Its last tracked place counts as where a controller was put down, so the hand
+  that holds it is not taken. One that connects brings the controllers back, as before.
+- **The hotswap** (`WmrHotswap`, wmr_mode.h): only where a WMR controller takes the place of its side's Touch one (the other
+  hand has a controller). A press of a button, or the trigger or grip pulled halfway, on the one put aside takes it: not a
+  touch, a stick push or a motion. The press must start after 0.3 s with nothing pressed on that controller, nothing pressed
+  on the one in use for 0.5 s, and 1.5 s after the last change. A WMR controller turned on is taken; a Touch controller
+  that wakes is not until it is pressed. The Touch controller put aside is muted and no device, as before (it is no longer
+  put to sleep: bbccfdf).
+
+Checked on the headset with `tools/headset-dev/wmrfake.cpp` (now with a script of timed presses, rest and turn rates, a
+print of the LED brightness the driver asks for, and `setbool` for a SteamVR setting), SteamVR running, nobody wearing it:
+- the quick menu's hands with two WMR controllers: both disconnected in SteamVR, LEDs at 5, the Touch devices up as the
+  hands; the right trigger 8 s later: the WMR devices back, LEDs to 100, the Touch devices gone;
+- the automatic switch (set on for the test, then back off): moving, then still and at rest: the hands in 1.7 s; a turn of
+  the left one at 0.8 rad/s: the controllers; at rest again: the hands; the right trigger: the controllers;
+- the right WMR and a simulated press of the right Touch's A: the Touch one in use, the WMR one disconnected, LEDs at 5;
+  the WMR trigger: back to it; a Touch press 0.6 s later: nothing (the cooldown).
+- `test_wmr_mode.cpp`: the hotswap's rules (the cooldown, a button held through a wake-up, the one in use pressed 0.2 s
+  before, a press 0.1 s after a release, connections and disconnections).
 
 ## Left to do
 

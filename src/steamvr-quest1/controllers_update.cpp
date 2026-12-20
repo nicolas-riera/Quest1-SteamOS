@@ -49,6 +49,9 @@ void State::UpdateMode(double now)
 			c.everActive = false;
 			c.moveTicks = 0;
 			c.eventsBaseSet = false;
+			c.wmrRestPos = {c.wmr.place[0], c.wmr.place[1], c.wmr.place[2]};
+			c.wmrHaveRest = c.wmrActive && c.wmr.havePlace;
+			c.wmrMoveTicks = 0;
 		}
 		CLog("quest1: hands: %s (left %s, right %s): hands\n", why, hands[0].ctrlAwake ? "awake" : "asleep",
 		     hands[1].ctrlAwake ? "awake" : "asleep");
@@ -66,14 +69,16 @@ void State::UpdateMode(double now)
 		}
 		for (Hand &x : hands) {
 			x.handActive = false;
-			x.quietSince = 0;
+			x.quietSince = x.wmrQuietSince = 0;
 			x.seenTracked = false; // shown once the cameras track it again
 		}
 	};
-	// A Windows Mixed Reality controller in use (wmr.cpp) is a controller in hand: no switch to the hands while one is
-	// connected, and back to the controllers when one connects, in both switch modes (wmr_mode.h; user, 2026-12-18:
-	// with the Touch controllers off, the hands mode came on and a tracked hand was drawn on the WMR controller).
+	// The Windows Mixed Reality controllers (wmr.cpp) take part as the Touch ones: put down (the firmware's rest, or
+	// still) they let the hands come, a new press on one (or, with the automatic switch, picking it up) brings the
+	// controllers back, and one that connects too (wmr_mode.h). Until 2026-12-20 none could be connected for the hands to
+	// come automatically, and from the quick menu they stayed, in 3DoF, while the hands came (user).
 	const bool wmr = Quest1WmrConnected();
+	auto wmrPressed = [&](const Hand &c) { return c.wmr.connected && c.wmr.what && !c.wmrWhatBefore; };
 	// no controller at all (both unlisted for kUnlistedS): the hands, so the headset can still be used; once per loss.
 	// A connected WMR controller counts as listed (WmrRearmsNoController).
 	const bool listed = WmrRearmsNoController((hands[0].listedKnown && !hands[0].unlistedSince) ||
@@ -91,9 +96,19 @@ void State::UpdateMode(double now)
 		toHands("no controller connected");
 		handsArmed = true;
 	}
-	if (WmrBringsControllersBack(wantHands, autoSwitch, wmr, wmrBefore))
-		toControllers(-1, wmrBefore ? "a WMR controller is connected" : "a WMR controller connected");
+	if (WmrBringsControllersBack(wantHands, wmr, wmrBefore))
+		toControllers(-1, "a WMR controller connected");
 	wmrBefore = wmr;
+	// a press seen once: what is pressed now is the next update's "before"
+	struct Before
+	{
+		Hand *h;
+		~Before()
+		{
+			for (int k = 0; k < 2; k++)
+				h[k].wmrWhatBefore = h[k].wmr.connected ? h[k].wmr.what : nullptr;
+		}
+	} before{hands};
 	if (!autoSwitch) {
 		// manual (2026-12-04, user): the quick menu's button switches either way; a press or a touch on a controller
 		// also brings the controllers back (motion does not: a controller knocked on the table must not)
@@ -105,8 +120,8 @@ void State::UpdateMode(double now)
 			toControllers(-1, "asked from the quick menu");
 		} else if (wantHands) {
 			for (int h = 0; h < 2; h++)
-				if (hands[h].touched && now >= handsCooldownUntil) {
-					toControllers(h, hands[h].touchedWhat);
+				if (now >= handsCooldownUntil && (hands[h].touched || wmrPressed(hands[h]))) {
+					toControllers(h, hands[h].touched ? hands[h].touchedWhat : hands[h].wmr.what);
 					break;
 				}
 		}
@@ -118,14 +133,28 @@ void State::UpdateMode(double now)
 		bool quiet = true;
 		for (int h = 0; h < 2; h++) {
 			Hand &c = hands[h];
-			bool q = !c.touched && (!c.ctrlAwake || c.angSpeed < kQuietAngular);
+			// (a Touch controller whose place the WMR one has is not in use: it does not count)
+			bool q = c.replaced || (!c.touched && (!c.ctrlAwake || c.angSpeed < kQuietAngular));
 			if (!q)
 				c.quietSince = 0;
 			else if (!c.quietSince)
 				c.quietSince = now;
 			quiet = quiet && c.quietSince > 0 && now - c.quietSince > (c.ctrlAwake ? kQuietS : kQuietAsleepS);
+			// the WMR controller in use for this hand the same way (one put aside does not count)
+			if (c.wmrActive) {
+				const bool wq = !c.wmr.what && (c.wmr.asleep || c.wmr.angSpeed < kQuietAngular);
+				if (!wq)
+					c.wmrQuietSince = 0;
+				else if (!c.wmrQuietSince)
+					c.wmrQuietSince = now;
+				quiet = quiet && c.wmrQuietSince > 0 && now - c.wmrQuietSince > (c.wmr.asleep ? kQuietAsleepS : kQuietS);
+			} else {
+				c.wmrQuietSince = 0;
+			}
 			// a new motion, not the one that brought the controllers back (it goes on for a moment)
-			if (!handsArmed && now - wantChangedAt > 1.5 && c.ctrlAwake && c.angSpeed > kPickupAngular) {
+			if (!handsArmed && now - wantChangedAt > 1.5 &&
+			    ((c.ctrlAwake && c.angSpeed > kPickupAngular) ||
+			     (c.wmrActive && !c.wmr.asleep && c.wmr.angSpeed > kPickupAngular))) {
 				handsArmed = true;
 				CLog("quest1: hands: %s controller moved: the hands mode may be tried again\n", h ? "right" : "left");
 			}
@@ -140,15 +169,25 @@ void State::UpdateMode(double now)
 			     hands[0].ctrlAwake ? "awake" : "asleep", hands[0].angSpeed, hands[0].touched ? ", touched: " : "",
 			     hands[0].touchedWhat, hands[1].ctrlAwake ? "awake" : "asleep", hands[1].angSpeed,
 			     hands[1].touched ? ", touched: " : "", hands[1].touchedWhat);
+			for (int h = 0; h < 2; h++)
+				if (hands[h].wmrActive)
+					CLog("quest1: hands: %s WMR controller %s %.2f rad/s%s%s\n", h ? "right" : "left",
+					     hands[h].wmr.asleep ? "at rest" : "awake", hands[h].wmr.angSpeed,
+					     hands[h].wmr.what ? ", touched: " : "", hands[h].wmr.what ? hands[h].wmr.what : "");
 		}
-		if (quiet && !wmr && now - wantChangedAt > 1.0)
+		if (quiet && now - wantChangedAt > 1.0)
 			toHands("controllers put down");
 	} else {
 		for (int h = 0; h < 2; h++) {
 			Hand &c = hands[h];
 			c.moveTicks = c.ctrlAwake && c.angSpeed > kPickupAngular ? c.moveTicks + 1 : 0;
+			c.wmrMoveTicks = c.wmr.connected && !c.wmr.asleep && c.wmr.angSpeed > kPickupAngular ? c.wmrMoveTicks + 1 : 0;
 			if (c.touched || c.moveTicks >= 2) {
 				toControllers(h, c.touched ? c.touchedWhat : "picked up");
+				break;
+			}
+			if (wmrPressed(c) || c.wmrMoveTicks >= 2) {
+				toControllers(h, wmrPressed(c) ? c.wmr.what : "WMR controller picked up");
 				break;
 			}
 		}
@@ -228,16 +267,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.listed = !hd.unlistedSince || now - hd.unlistedSince < kUnlistedS;
 	else if (!handRead)
 		hd.listed = now - hd.lastValid < kUnlistedS;
-	// a WMR controller of this hand takes its place, or not (wmr_mode.h)
-	const bool wmrHere = Quest1WmrConnected(h), wmrThere = Quest1WmrConnected(!h);
-	const bool replaced = WmrReplacesTouch(wmrHere, hands[!h].listed, wmrThere);
-	Quest1WmrSetOtherHand(h, WmrTakesOtherHand(wmrHere, hd.listed, hands[!h].listed, wmrThere));
-	if (replaced != hd.replaced)
-		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", replaced ? "replaced by the WMR one" : "back");
-	hd.replaced = d->muted = replaced;
-	Quest1WmrSetReplaces(h, replaced);
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
+	bool ossdkPress = false;          // a press or a touch on this Touch controller asleep in the hands mode
 	// In hands mode trackingservice puts the controllers to sleep, and OpenXR then reports them disconnected with
 	// nothing pressed (q1trackd drops a controller without a pose): a press or a pick-up shows only in libossdk,
 	// which q1handsd reads directly (worn, 2026-12-02: nothing brought the controllers back, not even a button).
@@ -248,12 +280,42 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		} else if (hf.controllerEvents != hd.eventsBase && !hd.touched) {
 			hd.touched = true;
 			hd.touchedWhat = "pressed or touched (libossdk)";
+			ossdkPress = true;
 		}
 		if (hf.controllerAngVel > hd.angSpeed) {
 			hd.ctrlAwake = true;
 			hd.angSpeed = hf.controllerAngVel;
 		}
 	}
+	// The WMR controller of this hand (wmr_mode.h): it takes the Touch controller's place when the other hand has a
+	// controller already, else SteamVR's other hand. With both of this hand there, the one last pressed is in use
+	// (WmrHotswap, user 2026-12-20); the other one is put aside: the Touch one muted and no device, the WMR one no device,
+	// its LEDs at their lowest. In the hands mode both are put aside: the hand is this device (user, 2026-12-20: the WMR
+	// controllers stayed, in 3DoF, while the hands came).
+	const bool wmrHere = Quest1WmrRead(h, hd.wmr), wmrThere = Quest1WmrConnected(!h);
+	auto sim = [&](Comp c, float atLeast) { return d->forced[c] && d->forcedValue[c] >= atLeast; }; // simulated presses
+	const bool touchButton = bSystem > 0 || bPrimary > 0 || bSecondary > 0 || trigger0 >= 0.5f || squeeze >= 0.5f ||
+	                         bStick > 0 || ossdkPress || sim(C_SYSTEM_CLICK, 0.5f) || sim(C_PRIMARY_CLICK, 0.5f) ||
+	                         sim(C_SECONDARY_CLICK, 0.5f) || sim(C_STICK_CLICK, 0.5f) || sim(C_TRIGGER_VALUE, 0.5f) ||
+	                         sim(C_GRIP_VALUE, 0.5f);
+	const bool wmrInUse = hd.hot.Step(now, hd.listed, wmrHere, touchButton, hd.wmr.button);
+	const bool shared = WmrReplacesTouch(wmrHere, hands[!h].listed, wmrThere);
+	if (hd.hot.Switched())
+		CLog("quest1: %s hand: the %s controller is in use (pressed)\n", d->left ? "left" : "right",
+		     wmrInUse ? "WMR" : "Touch");
+	const bool replaced = shared && wmrInUse && !handsMode;
+	hd.wmrActive = wmrHere && (!shared || wmrInUse);
+	Quest1WmrSetIgnored(h, wmrHere && (handsMode || !hd.wmrActive));
+	Quest1WmrSetOtherHand(h, WmrTakesOtherHand(wmrHere, hd.listed, hands[!h].listed, wmrThere));
+	if (replaced != hd.replaced)
+		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", replaced ? "replaced by the WMR one" : "back");
+	hd.replaced = replaced;
+	// the Touch controller taken by a press: that press is not the game's (WmrHotswap::Swallow)
+	d->muted = replaced || (shared && !wmrInUse && hd.hot.Swallow());
+	Quest1WmrSetReplaces(h, replaced);
+	if (!hd.wmrActive)
+		hd.wmrHaveRest = false;
+
 	XrPosef headAtHand = headPose;
 	Quat qx; // OpenXR local space from libossdk's tracking space
 	Vec tx;
@@ -326,11 +388,16 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		double dist = sqrt(Dot(rel, rel));
 		bool front = rel.z < -0.15 && dist > 0 && -rel.z / dist > cos(65 * M_PI / 180);
 		bool away = true;
-		for (const Hand &c : hands)
+		for (const Hand &c : hands) {
 			if (c.haveRest) {
 				Vec dv{palmC.x - c.restPos.x, palmC.y - c.restPos.y, palmC.z - c.restPos.z};
 				away = away && Dot(dv, dv) > 0.12 * 0.12;
 			}
+			if (c.wmrHaveRest) { // and the WMR ones
+				Vec dv{palmC.x - c.wmrRestPos.x, palmC.y - c.wmrRestPos.y, palmC.z - c.wmrRestPos.z};
+				away = away && Dot(dv, dv) > 0.12 * 0.12;
+			}
+		}
 		if (!(front && away)) {
 			static double whyAt[2];
 			if (now - whyAt[h] > 2) {

@@ -149,6 +149,16 @@ struct Hand
 	double unlistedSince = 0;
 	bool listed = false;   //!< libossdk lists it, or did less than kUnlistedS ago; the last known while not known
 	bool replaced = false; //!< by the WMR controller of this hand
+	//! the WMR controller of this hand, when there is one (wmr.h), and which of the two is in use when both are there
+	//! (wmr_mode.h, WmrHotswap)
+	Quest1WmrIn wmr;
+	bool wmrActive = false; //!< it is there and the one in use for its place (whatever the hands mode)
+	WmrHotswap hot;
+	const char *wmrWhatBefore = nullptr; //!< what was pressed on it at the last update (the hands mode's end: a new press)
+	double wmrQuietSince = 0;
+	int wmrMoveTicks = 0;
+	Vec wmrRestPos; //!< where it was put down
+	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
 	double angSpeed = 0;      //!< rad/s
 	double quietSince = 0;
