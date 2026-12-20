@@ -188,6 +188,45 @@ int main(void)
 	CHECK(checked == st.frames && wrong == 0, "%llu frame sets checked, %llu wrong pixels", (unsigned long long)checked,
 	      (unsigned long long)wrong);
 
+	/* the recording played back: every state and frame set, the pictures as recorded, and the frames and the IMU moved
+	 * by the same offset (their timing against each other is what Meta's tracker reacts to) */
+	char play_wmr[256], play_ring[256];
+	snprintf(play_wmr, sizeof(play_wmr), "%s/play-wmr", dir);
+	snprintf(play_ring, sizeof(play_ring), "%s/play-ring", dir);
+	CHECK(play(out, 0, 30, 1, 1, play_wmr, play_ring) == 0, "play");
+	CHECK(last_play.framesets == st.frames, "%llu of %llu frame sets played", (unsigned long long)last_play.framesets,
+	      (unsigned long long)st.frames);
+	CHECK(last_play.states == st.wmr_states, "%llu of %llu states played", (unsigned long long)last_play.states,
+	      (unsigned long long)st.wmr_states);
+	CHECK(last_play.late <= 2, "%llu late", (unsigned long long)last_play.late);
+	size_t psz = 0, wsz = 0;
+	const struct q1cam_ring_header *pr = map_ro(play_ring, &psz);
+	const struct q1wmr_shm *pw = map_ro(play_wmr, &wsz);
+	CHECK(pr && pw && pr->magic == Q1CAM_RING_MAGIC && pw->magic == Q1WMR_SHM_MAGIC, "played files");
+	if (pr && pw) {
+		const struct q1cam_ring_slot *ls = &pr->slot[(pr->write_count - 1) % pr->slot_count];
+		const uint64_t fs = ls->frameset;
+		const int64_t rec_capture = ls->capture_mono_ns - last_play.offset;
+		const uint8_t *a = (const uint8_t *)pr + pr->header_size + (size_t)((pr->write_count - 1) % pr->slot_count) * pr->slot_bytes;
+		uint64_t bad = 0;
+		for (uint32_t i = 0; i < ls->ncams; i++)
+			for (uint32_t y = 0; y < H; y += 11)
+				for (uint32_t x = 0; x < W; x += 13)
+					bad += a[ls->cam[i].offset + y * W + x] != pattern(fs, ls->cam[i].cam_id, x, y);
+		CHECK(ls->ncams == Q1CAM_MAX_CAMS && bad == 0, "last played frame set: %u cameras, %llu wrong pixels", ls->ncams,
+		      (unsigned long long)bad);
+		/* the producer dated the frame set's capture 6 ms before its IMU samples' first: still so after the move */
+		CHECK(rec_capture > 0 && fs >= FIRST_FS, "capture moved back %lld", (long long)rec_capture);
+		const struct q1wmr_controller *c = &pw->hand[0];
+		CHECK(c->connected == 0, "left released at the end");
+		const int64_t newest = c->imu[(c->imu_count - 1) % Q1WMR_IMU_RING].time_ns - last_play.offset;
+		CHECK(newest > 0 && newest - rec_capture > -200000000 && newest - rec_capture < 200000000,
+		      "IMU and pictures moved together (%.1f ms apart)", (double)(newest - rec_capture) / 1e6);
+		CHECK(c->hidden == 0, "unhidden");
+	}
+	unlink(play_wmr);
+	unlink(play_ring);
+
 	unlink(ring_path);
 	unlink(wmr_path);
 	unlink(track_path);
