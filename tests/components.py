@@ -152,6 +152,8 @@ COMPONENTS = {
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_boot_investigations.py",
                                                       "tools/headset-dev/test_wmrrec.c"], headset=None),
+    "q1view": dict(owns=["tools/q1view/"], build=None, tests=["tests/test_q1view.py"],
+                   headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
     "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
                         headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }

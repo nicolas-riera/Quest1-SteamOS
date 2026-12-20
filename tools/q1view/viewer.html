@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>q1view: the headset's room in 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101214; color: #dde; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #c { width: 100%; height: 100%; display: block; cursor: grab; }
+  #c.drag { cursor: grabbing; }
+  #panel { position: absolute; top: 10px; left: 10px; background: #000a; padding: 10px 12px; border-radius: 6px; max-width: 360px; }
+  #panel h1 { font-size: 14px; margin: 0 0 6px; }
+  #panel label { display: inline-block; margin: 2px 10px 2px 0; white-space: nowrap; }
+  #panel button { margin: 6px 6px 0 0; background: #2a2e33; color: #dde; border: 1px solid #445; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  #status { margin: 6px 0; color: #9ab; white-space: pre-line; }
+  #status .bad { color: #f96; }
+  #help { color: #889; margin-top: 6px; line-height: 1.5; }
+  #pics { position: absolute; right: 10px; bottom: 10px; display: grid; grid-template-columns: auto auto; gap: 4px; background: #000a; padding: 6px; border-radius: 6px; }
+  #pics div { font-size: 11px; color: #889; text-align: center; }
+  #pics canvas { display: block; width: 200px; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>q1view</h1>
+  <div id="status">connecting...</div>
+  <div>
+    <label><input type="checkbox" id="mesh" checked> Live view</label>
+    <label><input type="checkbox" id="asPoints"> as points</label>
+    <label><input type="checkbox" id="tint"> camera colours</label><br>
+    <label><input type="checkbox" id="map" checked> Room map</label>
+    <label><input type="checkbox" id="mapBuild" checked> building</label><br>
+    <label><input type="checkbox" id="headset" checked> Headset</label>
+    <label><input type="checkbox" id="grid" checked> Grid</label>
+    <label><input type="checkbox" id="pictures" checked> Pictures</label>
+    <label><input type="checkbox" id="follow"> Head view (H)</label>
+  </div>
+  <button id="goHead">Go to the headset (F)</button><button id="clearMap">Clear the map</button>
+  <div id="help">Drag: look around &middot; WASD / ZQSD: move &middot; E / Space: up &middot; C / Ctrl: down<br>
+    Shift: faster &middot; Wheel: speed (<span id="speed">1.5</span> m/s)</div>
+</div>
+<div id="pics">
+  <div>top left (1)<canvas id="p1"></canvas></div><div>top right (3)<canvas id="p3"></canvas></div>
+  <div>bottom left (0)<canvas id="p0"></canvas></div><div>bottom right (2)<canvas id="p2"></canvas></div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("c");
+const gl = cv.getContext("webgl2", { antialias: true });
+if (!gl) document.body.innerHTML = "<p style='padding:20px'>This page needs WebGL 2.</p>";
+
+// ---- shaders ----------------------------------------------------------------------------------------------------
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, "#version 300 es\nprecision highp float;\nprecision highp sampler2DArray;\n" + src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const n = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, "");
+    u[n] = gl.getUniformLocation(p, n);
+  }
+  return { p, u };
+}
+// the live view: each vertex's picture coordinates come from its number (camera, column, row of the depth grid)
+const meshProg = program(`
+  layout(location=0) in vec3 aPos; layout(location=1) in float aIdx;
+  uniform mat4 uVP; uniform float uVerts, uCols, uPoint;
+  out vec3 vUV;
+  void main() {
+    float c = floor(aIdx / uVerts), i = aIdx - c * uVerts, row = floor(i / uCols), col = i - row * uCols;
+    vUV = vec3(col * 8.0 / 640.0, row * 8.0 / 480.0, c);
+    gl_Position = uVP * vec4(aPos, 1.0);
+    gl_PointSize = clamp(uPoint / gl_Position.w, 1.0, 8.0);
+  }`, `
+  uniform sampler2DArray uTex; uniform int uTint; uniform vec3 uTints[4];
+  in vec3 vUV; out vec4 o;
+  void main() {
+    float g = texture(uTex, vUV).r;
+    vec3 col = vec3(g);
+    if (uTint == 1) col = mix(col, uTints[int(vUV.z + 0.5)] * (0.4 + g), 0.55);
+    o = vec4(col, 1.0);
+  }`);
+const mapProg = program(`
+  layout(location=0) in vec3 aPos; layout(location=1) in float aGray;
+  uniform mat4 uVP; uniform float uPoint;
+  out float vG;
+  void main() { vG = aGray; gl_Position = uVP * vec4(aPos, 1.0); gl_PointSize = clamp(uPoint / gl_Position.w, 1.0, 10.0); }`, `
+  in float vG; out vec4 o;
+  void main() { o = vec4(vec3(vG) * vec3(0.85, 0.92, 1.0), 1.0); }`);
+const lineProg = program(`
+  layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;
+  uniform mat4 uVP; out vec3 vC;
+  void main() { vC = aCol; gl_Position = uVP * vec4(aPos, 1.0); }`, `
+  in vec3 vC; out vec4 o; void main() { o = vec4(vC, 1.0); }`);
+
+// ---- matrices (column-major) ------------------------------------------------------------------------------------
+function perspective(fovy, aspect, n, f) {
+  const t = 1 / Math.tan(fovy / 2);
+  return new Float32Array([t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]);
+}
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s;
+  }
+  return o;
+}
+// the view of a camera at p turned by yaw (about y) then pitch (about x): OpenVR axes, looking down -z
+function viewOf(p, yaw, pitch) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x = [cy, 0, -sy], y = [sy * sp, cp, cy * sp], z = [sy * cp, -sp, cy * cp]; // camera axes in the world
+  const d = v => -(v[0] * p[0] + v[1] * p[1] + v[2] * p[2]);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, d(x), d(y), d(z), 1]);
+}
+const apply = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3], m[4] * v[0] + m[5] * v[1] + m[6] * v[2] + m[7],
+                         m[8] * v[0] + m[9] * v[1] + m[10] * v[2] + m[11]];
+const turn = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[4] * v[0] + m[5] * v[1] + m[6] * v[2], m[8] * v[0] + m[9] * v[1] + m[10] * v[2]];
+
+// ---- the scene ---------------------------------------------------------------------------------------------------
+let geom = null, verts = 0, pose = null, gridY = null, meta = null;
+const cam = { p: [0, 1.6, 2], yaw: 0, pitch: -0.2, speed: 1.5 };
+const meshVao = gl.createVertexArray(), posBuf = gl.createBuffer(), idxBuf = gl.createBuffer(), numBuf = gl.createBuffer();
+let meshCount = 0;
+const tex = gl.createTexture();
+let texW = 0, texH = 0;
+const mapVao = gl.createVertexArray(), mapPos = gl.createBuffer(), mapGray = gl.createBuffer();
+let mapCount = 0;
+const lineVao = gl.createVertexArray(), lineBuf = gl.createBuffer();
+
+function setupMesh() {
+  gl.bindVertexArray(meshVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, verts * 4 * 12, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  const n = new Float32Array(verts * 4); for (let i = 0; i < n.length; i++) n[i] = i;
+  gl.bindBuffer(gl.ARRAY_BUFFER, numBuf); gl.bufferData(gl.ARRAY_BUFFER, n, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+  gl.bindVertexArray(null);
+  gl.bindVertexArray(mapVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mapPos); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mapGray); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+  gl.bindVertexArray(lineVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  gl.bindVertexArray(null);
+}
+
+function takeFrame(buf) {
+  const dv = new DataView(buf);
+  let at = 4;
+  const mlen = dv.getUint32(at, true); at += 4;
+  meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, at, mlen)));
+  at += (mlen + 3) & ~3;
+  const pts = new Float32Array(buf, at, verts * 4 * 3); at += verts * 4 * 12;
+  const nidx = dv.getUint32(at, true); at += 4;
+  const idx = new Uint32Array(buf, at, nidx); at += nidx * 4;
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts);
+  gl.bindVertexArray(meshVao);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.DYNAMIC_DRAW);
+  gl.bindVertexArray(null);
+  meshCount = nidx;
+  const w = meta.w, h = meta.h;
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  if (w !== texW || h !== texH) {
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R8, w, h, 4, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    texW = w; texH = h;
+    for (const k of [0, 1, 2, 3]) { $("p" + k).width = w; $("p" + k).height = h; }
+  }
+  for (let k = 0; k < 4; k++) {
+    const pic = new Uint8Array(buf, at + k * w * h, w * h);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, w, h, 1, gl.RED, gl.UNSIGNED_BYTE, pic);
+    if ($("pictures").checked) {
+      const ctx = $("p" + k).getContext("2d"), im = ctx.createImageData(w, h);
+      for (let i = 0; i < w * h; i++) { const g = pic[i]; im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = g; im.data[4 * i + 3] = 255; }
+      ctx.putImageData(im, 0, 0);
+    }
+  }
+  pose = meta.pose;
+  if (gridY === null) { // the first frame set: the camera a little behind the headset, looking where it looks
+    gridY = pose[7] - 1.6;
+    toHead();
+    const b = turn(pose, [0, 0.4, 1.2]);
+    for (let i = 0; i < 3; i++) cam.p[i] += b[i];
+  }
+  if ($("follow").checked) toHead();
+}
+
+function takeMap(buf) {
+  const n = new DataView(buf).getUint32(0, true);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mapPos); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(buf, 4, n * 3), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, mapGray); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(buf, 4 + n * 12, n), gl.DYNAMIC_DRAW);
+  mapCount = n;
+}
+
+// the free camera where the headset is, looking where it looks
+function toHead() {
+  if (!pose) return;
+  cam.p = [pose[3], pose[7], pose[11]];
+  const f = turn(pose, [0, 0, -1]);
+  cam.yaw = Math.atan2(-f[0], -f[2]);
+  cam.pitch = Math.asin(Math.max(-1, Math.min(1, f[1])));
+}
+
+function lines() {
+  const v = [];
+  const seg = (a, b, c) => v.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  if ($("grid").checked && gridY !== null) {
+    const c = [0.22, 0.24, 0.27];
+    for (let i = -10; i <= 10; i++) { seg([i * 0.5, gridY, -5], [i * 0.5, gridY, 5], c); seg([-5, gridY, i * 0.5], [5, gridY, i * 0.5], c); }
+  }
+  if ($("headset").checked && pose && geom) {
+    const box = [[-0.095, -0.055, 0.05], [0.095, -0.055, 0.05], [0.095, 0.055, 0.05], [-0.095, 0.055, 0.05],
+                 [-0.095, -0.055, -0.06], [0.095, -0.055, -0.06], [0.095, 0.055, -0.06], [-0.095, 0.055, -0.06]].map(p => apply(pose, p));
+    const w = [0.9, 0.9, 0.95];
+    for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) seg(box[a], box[b], w);
+    seg(apply(pose, [0, 0, -0.06]), apply(pose, [0, 0, -0.35]), [1, 0.5, 0.2]);
+    geom.cams.forEach((c, k) => {
+      const o = apply(pose, c.pos), col = TINTS[k];
+      const q = c.corners.map(d => apply(pose, [c.pos[0] + d[0] * 0.15, c.pos[1] + d[1] * 0.15, c.pos[2] + d[2] * 0.15]));
+      for (const e of q) seg(o, e, col);
+      seg(q[0], q[1], col); seg(q[1], q[3], col); seg(q[3], q[2], col); seg(q[2], q[0], col);
+    });
+  }
+  const a = [0, 0, 0];
+  seg(a, [0.3, 0, 0], [1, 0.3, 0.3]); seg(a, [0, 0.3, 0], [0.3, 1, 0.3]); seg(a, [0, 0, 0.3], [0.3, 0.5, 1]);
+  return new Float32Array(v);
+}
+const TINTS = [[1, 0.45, 0.35], [0.4, 0.85, 1], [0.45, 1, 0.45], [1, 0.85, 0.3]];
+
+// ---- drawing -----------------------------------------------------------------------------------------------------
+const keys = new Set();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  move(dt);
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== cv.clientWidth * dpr || cv.height !== cv.clientHeight * dpr) { cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr; }
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.06, 0.07, 0.08, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const fov = $("follow").checked ? 1.6 : 1.2;
+  const vp = mul(perspective(fov, cv.width / cv.height, 0.02, 200), viewOf(cam.p, cam.yaw, cam.pitch));
+  if (geom && meshCount && $("mesh").checked) {
+    gl.useProgram(meshProg.p);
+    gl.uniformMatrix4fv(meshProg.u.uVP, false, vp);
+    gl.uniform1f(meshProg.u.uVerts, verts); gl.uniform1f(meshProg.u.uCols, geom.cols);
+    gl.uniform1f(meshProg.u.uPoint, 6 * dpr);
+    gl.uniform1i(meshProg.u.uTint, $("tint").checked ? 1 : 0);
+    gl.uniform3fv(meshProg.u.uTints, TINTS.flat());
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.uniform1i(meshProg.u.uTex, 0);
+    gl.bindVertexArray(meshVao);
+    if ($("asPoints").checked) gl.drawArrays(gl.POINTS, 0, verts * 4);
+    else gl.drawElements(gl.TRIANGLES, meshCount, gl.UNSIGNED_INT, 0);
+  }
+  if (mapCount && $("map").checked) {
+    gl.useProgram(mapProg.p);
+    gl.uniformMatrix4fv(mapProg.u.uVP, false, vp);
+    gl.uniform1f(mapProg.u.uPoint, 7 * dpr);
+    gl.bindVertexArray(mapVao);
+    gl.drawArrays(gl.POINTS, 0, mapCount);
+  }
+  const l = lines();
+  gl.useProgram(lineProg.p);
+  gl.uniformMatrix4fv(lineProg.u.uVP, false, vp);
+  gl.bindVertexArray(lineVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STREAM_DRAW);
+  gl.drawArrays(gl.LINES, 0, l.length / 6);
+  gl.bindVertexArray(null);
+  requestAnimationFrame(frame);
+}
+
+function move(dt) {
+  const k = c => keys.has(c);
+  const f = (k("KeyW") ? 1 : 0) - (k("KeyS") ? 1 : 0), r = (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0);
+  const u = (k("KeyE") || k("Space") ? 1 : 0) - (k("KeyC") || k("ControlLeft") ? 1 : 0);
+  if (!f && !r && !u) return;
+  if ($("follow").checked) $("follow").checked = false; // moving takes the camera back
+  const s = cam.speed * dt * (k("ShiftLeft") || k("ShiftRight") ? 4 : 1);
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const fwd = [-sy * cp, sp, -cy * cp], right = [cy, 0, -sy];
+  for (let i = 0; i < 3; i++) cam.p[i] += s * (f * fwd[i] + r * right[i]) + (i === 1 ? s * u : 0);
+}
+
+// ---- input -------------------------------------------------------------------------------------------------------
+// e.code is the key's place, not its letter: WASD on a QWERTY keyboard is ZQSD on an AZERTY one
+addEventListener("keydown", e => {
+  keys.add(e.code);
+  if (e.code === "KeyH") $("follow").checked = !$("follow").checked;
+  if (e.code === "KeyF") toHead();
+  if (e.code === "Space") e.preventDefault();
+});
+addEventListener("keyup", e => keys.delete(e.code));
+addEventListener("blur", () => keys.clear());
+let drag = null;
+cv.addEventListener("mousedown", e => { drag = [e.clientX, e.clientY]; cv.classList.add("drag"); });
+addEventListener("mouseup", () => { drag = null; cv.classList.remove("drag"); });
+addEventListener("mousemove", e => {
+  if (!drag) return;
+  if ($("follow").checked) $("follow").checked = false;
+  cam.yaw -= (e.clientX - drag[0]) * 0.004;
+  cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch - (e.clientY - drag[1]) * 0.004));
+  drag = [e.clientX, e.clientY];
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  cam.speed = Math.max(0.1, Math.min(20, cam.speed * (e.deltaY > 0 ? 0.8 : 1.25)));
+  $("speed").textContent = cam.speed.toFixed(1);
+}, { passive: false });
+$("goHead").onclick = toHead;
+// a clicked box or button gives the focus back: the keys move the camera, Space does not tick a box
+document.querySelectorAll("#panel input, #panel button").forEach(el => el.addEventListener("click", () => el.blur()));
+$("clearMap").onclick = () => fetch("/map/clear");
+$("mapBuild").onchange = e => fetch("/map/on?v=" + (e.target.checked ? 1 : 0));
+$("pictures").onchange = e => { $("pics").style.display = e.target.checked ? "" : "none"; };
+
+// ---- data from q1view.py -----------------------------------------------------------------------------------------
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function loadGeom() {
+  for (;;) {
+    try {
+      const r = await fetch("/geom");
+      if (r.status === 200) { geom = await r.json(); verts = geom.verts; setupMesh(); return; }
+    } catch (e) {}
+    await sleep(500);
+  }
+}
+async function frames() {
+  let seq = -1, n = 0, t0 = performance.now();
+  for (;;) {
+    try {
+      const r = await fetch("/frame?after=" + seq);
+      if (r.status === 200) {
+        const b = await r.arrayBuffer();
+        seq = new DataView(b).getUint32(0, true);
+        takeFrame(b);
+        n++;
+      }
+    } catch (e) { await sleep(1000); }
+    if (performance.now() - t0 > 1000) { shownFps = n * 1000 / (performance.now() - t0); n = 0; t0 = performance.now(); }
+  }
+}
+let shownFps = 0;
+async function maps() {
+  for (;;) {
+    if ($("map").checked) try { takeMap(await (await fetch("/map")).arrayBuffer()); } catch (e) {}
+    await sleep(1000);
+  }
+}
+async function status() {
+  for (;;) {
+    try {
+      const s = await (await fetch("/status")).json();
+      const lines = [s.state + (s.camera_fps !== undefined ? ` - cameras ${s.camera_fps}/s, depth ${s.depth_fps}/s` : "")];
+      if (meta) lines.push(`shown ${shownFps.toFixed(1)}/s, ${meta.depth ? "depth" : "NO depth (pictures at 2 m)"}, ` +
+                           `${meta.triangles} triangles, map ${mapCount} of ${meta.map_cells} cells${meta.map_full ? " (full)" : ""}`);
+      $("status").innerHTML = lines.map(x => x.replace(/&/g, "&amp;").replace(/</g, "&lt;")).join("\n") +
+        (s.missing || []).map(m => `\n<span class="bad">${m.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`).join("");
+    } catch (e) { $("status").innerHTML = '<span class="bad">q1view.py is not running</span>'; }
+    await sleep(1000);
+  }
+}
+loadGeom().then(() => { frames(); maps(); });
+status();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
