@@ -99,26 +99,62 @@ removes it.
 With the headset off and a charger plugged in, the bootloader starts the boot image with `androidboot.mode=charger`
 on the kernel command line (Meta's OS then only shows its battery screen). The PMIC charges on its own (kernel
 drivers), so SteamOS must not start. `initrd/init` looks for ` androidboot.mode=charger ` right after the USB gadget
-and the telnet/serial shell are up (so debugging works), MODE=holo only, and runs `charger_mode`, which never
-switch_roots, mounts userdata read-only at most and never touches /persist. It switches CPUs 1-7 off like Meta's
-init does, then:
+and the telnet/serial shell are up (so debugging works), MODE=holo only, and runs `charger_mode`, which switches
+CPUs 1-7 off, mounts nothing, never touches /persist, and runs `initrd/q1charger.c` (static) in a restart loop:
+panels off, power LED from the battery state (colours as `device/holo-battery.sh`: red under 10 %, orange charging,
+green full or 98 %+), power key (qpnp_pon, KEY_POWER) held 2 s reboots normally, 10 s unplugged powers off
+(cancelled when replugged). Logs to the kernel log.
 
-1. Phase 2, Meta's own charger: the system tree is read-only, from userdata `/usr/lib/quest1/meta/system` (full
-   install) or the `system_a` partition (dual boot). In RAM: `/system`, `/apex/com.android.runtime`, `/res`,
-   `/dev/graphics/fb0`, a bionic property area built at image time by `tools/mkproparea.py` (`/etc/charger-properties`,
-   our own few `ro.*` values), `hwservicemanager`, then `/system/bin/charger` (battery screen, power key hold reboots,
-   10 s after an unplug it powers off). Started up to 3 times.
-2. Phase 1, fallback (`initrd/q1charger.c`, static): panels off, power LED from the battery state (colours as
-   `device/holo-battery.sh`: red under 10 %, orange charging, green full or 98 %+), power key (qpnp_pon, KEY_POWER)
-   held 2 s reboots normally, 10 s unplugged powers off (cancelled when replugged). Logs to the kernel log.
+2026-12-18: Meta's own charger was removed. Measured on the headset 2026-12-17 while it ran: its HIDL calls failed
+at every poll (binder transaction failed 29189/-22, ~1950 failures since boot) and its battery screen never drew;
+the user wants only our own charger. The bionic property area built for it (`/etc/charger-properties`, the
+`tools/mkproparea.py` step of the image build) went with it — the 2026-12-18 line-continuation fix to that step is
+moot with the step gone. `mkproparea.py` itself stays for the other device scripts.
 
 `CHARGER_TEST_OUT=<file> bash tools/build-boot.sh image ...` also writes a test image with the mode forced on the
 command line (the normal command line is unchanged); `fastboot boot` it with the headset on the PC.
 
-Tests: `tests/test_charger_mode.py` (off the headset: the mode's detection on the command line, the property area,
-nothing mounted writable). Still to check on the headset (issue #29): the test image's phase 1 (LED, panels off, power
-key hold, unplug timer) and phase 2 (Meta's charger starts, its animation on both panels, rotation); then, once
-SteamOS is flashed, the real trigger (powered off, charger plugged in, `androidboot.mode=charger` in /proc/cmdline)
-and the current and temperature after 10 minutes in charger mode. 2026-12-18, with the branch rebased on main: the image step's
-`mkproparea.py` line had literal `\n` where its line breaks should be; bash passed a stray `n`, which `mkproparea.py`
-skipped as a missing property file, so the area was right, but the line is now split as meant.
+Tests: `tests/test_charger_mode.py` (off the headset: the mode's detection on the command line, that charger mode
+runs only q1charger, nothing mounted). Still to check on the headset (issue #29): the test image (LED, panels off,
+power key hold, unplug timer), then once SteamOS is flashed the real trigger (powered off, charger plugged in,
+`androidboot.mode=charger` in /proc/cmdline) and the current and temperature after 10 minutes in charger mode.
+2026-12-17, first check on the headset: the mode detection works, the headset charged (~247 mA, orange LED), but
+Meta's charger ran with the failing HIDL calls above — that is what led to the removal.
+
+### Direct handoff on plugged-in shutdown (2026-12-18)
+
+Powering off on USB used to start the hardware again just to reach charger mode. The wearer saw a
+Meta logo, the bootloader notice and the same logo again. The system now finishes shutting SteamOS
+down and runs the charger in RAM on the same kernel. A restart, a cold start or plugging in after
+poweroff still goes through firmware.
+
+- `tools/build-native.sh` builds a static copy of `initrd/q1charger.c` for the SteamOS root. This path
+  works with an existing boot image that supplies `/run/holo-init/busybox`. No boot image update is
+  required. `device/holo-battery.sh` installs the script and enables `quest1-charge-poweroff.service`
+  only as a dependency of `systemd-poweroff.service`.
+- After normal unit teardown, `device/q1-charge-poweroff.sh stage` checks for external power (only;
+  2026-12-18: the power-key check was removed, because without external power there is nothing to
+  charge and a missing key device must not fall back to firmware, which boots Meta's stuck charger
+  screen). Check all supplies because the test PC showed `pc_port/online=1` and `usb/online=0`. If
+  the checks fail, a required executable is missing, or another shutdown environment already exists,
+  the script leaves shutdown alone. It publishes the [systemd shutdown environment](https://systemd.io/INITRD_INTERFACE/)
+  in one rename after both static binaries and the PID 1 script are ready.
+- Once systemd has stopped userspace, synced storage and switched into RAM, the script detaches
+  `/oldroot`. PID 1 can still be in the CPUs 4–7 cpuset, so both clusters use the powersave governor
+  instead of offlining all CPUs except CPU 0. The charger requests panel powerdown directly, avoiding
+  an unblank. It rechecks the power key and external supply. A failure or charger exit falls back to
+  hardware poweroff. Hold power for two seconds to restart or unplug for ten seconds to turn off.
+  This RAM environment starts no network or serial login shell.
+- To revert on SteamOS, run `systemctl disable quest1-charge-poweroff.service` as root. The next
+  plugged-in shutdown will use the original poweroff path.
+
+Measured on the full userdata installation with systemd 258.2. The unit passed `systemd-analyze verify`.
+One `systemctl poweroff` under the restart lock reached the charger in under nine seconds with no kernel
+uptime reset. A temporary serial observer confirmed the old root was gone, the charger opened the power
+key, panel power read zero and the LED values were 70/19/0. The observer lived only in RAM for that boot.
+Across 40 charger samples over 315 seconds the panels stayed off, battery temperature was 23–24 °C
+and charge rose from 40% to 41% (344 mA mean from the change in charge counter). The previous kernel
+log showed a 160 ms press and release, then a 2.004 s hold that triggered the expected restart.
+SteamOS came back with the service enabled and the temporary observer gone. That key press ended the
+planned ten-minute sample. Unplug, wall power, the loop-mounted root and a full cold boot on cable
+insertion were not exercised in this test.

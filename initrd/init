@@ -21,60 +21,19 @@ log "mode=$MODE"
 
 # --- charger mode ---------------------------------------------------------------
 # The bootloader starts this image with androidboot.mode=charger when the headset is off and a charger gets
-# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: Meta's own charger from its
-# read-only system tree draws the battery screen (phase 2); if it cannot run, q1charger (phase 1: panels off, LED
-# colour, power key reboots, 10 s after an unplug it powers off). Never switch_root, userdata only read-only,
-# /persist never touched. The debug path (gadget, telnet, serial) is already up when this runs.
+# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: only q1charger runs (panels
+# off, LED colour from the battery state, power key reboots, 10 s after an unplug it powers off). Never
+# switch_root, nothing mounted, /persist never touched. The debug path (gadget, telnet, serial) is already up
+# when this runs. Meta's own charger was removed (2026-12-17 measured on the headset: its HIDL calls failed at
+# every poll, binder transaction failed 29189/-22 ~1950 times, and its battery screen never drew; the user
+# wants only our own charger).
 charger_mode() {
 	log "charger mode"
-	# Meta's charger runs on one CPU too (its init.monterey.rc): less heat and current while it just waits
+	# one CPU is enough for q1charger: less heat and current while it just waits and the PMIC charges
 	for n in 1 2 3 4 5 6 7; do echo 0 > /sys/devices/system/cpu/cpu$n/online; done 2>/dev/null
-	if charger_meta_env; then
-		export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime
-		tries=0
-		while [ $tries -lt 3 ]; do
-			tries=$((tries + 1))
-			# the HIDL registry (charger talks hwbinder, libhwbinder aborts without /dev/hwbinder)
-			[ -n "$HWSM" ] && kill -0 $HWSM 2>/dev/null || { /system/bin/hwservicemanager & HWSM=$!; sleep 0.5; }
-			log "charger: Meta's, attempt $tries"
-			/system/bin/charger
-			log "charger: Meta's exited with $?"
-			sleep 1
-		done
-		log "charger: Meta's failed 3 times, using q1charger"
-		kill $HWSM 2>/dev/null
-	fi
-	# phase 1, and what is left when phase 2 cannot run: restarted if it ever dies, so the headset never idles
-	# without a way to reboot
+	# q1charger: panels off, the LED shows the charge state, the power key reboots, off 10 s after an unplug.
+	# restarted if it ever dies, so the headset never idles without a way to reboot
 	while :; do /bin/q1charger; log "q1charger exited with $?"; sleep 1; done
-}
-
-# Meta's system tree, read-only, with what its charger needs (bionic runtime, property area, /res, fb0)
-charger_meta_env() {
-	mkdir -p /android /system /apex /dev/graphics
-	M=/data/usr/lib/quest1/meta/system
-	UD=$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
-	if [ -n "$UD" ] && mount -t ext4 -o ro,noload /dev/$UD /data 2>/dev/null && [ -d $M/system ]; then
-		# full install: the system tree the installer copied into userdata
-		mount --bind $M /android || return 1
-	else
-		# dual boot (or userdata unreadable): Meta's own system_a partition
-		umount /data 2>/dev/null
-		SA=$(grep -l PARTNAME=system_a /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5)
-		[ -n "$SA" ] && mount -t ext4 -o ro,noload /dev/$SA /android || { log "charger: no Meta system tree"; return 1; }
-	fi
-	[ -x /android/system/bin/charger ] && [ -d /android/res ] || { log "charger: Meta's charger or /res missing"; return 1; }
-	mount --bind /android/system /system || return 1
-	mount -t tmpfs -o mode=755 tmpfs /apex
-	for a in /android/system/apex/com.android.runtime*; do
-		mkdir -p /apex/com.android.runtime; mount --bind $a /apex/com.android.runtime; break
-	done
-	[ -e /apex/com.android.runtime/bin/linker64 ] || { log "charger: no bionic runtime"; return 1; }
-	ln -s /android/res /res
-	ln -s /dev/fb0 /dev/graphics/fb0
-	# property area made at image build time (tools/mkproparea.py): only the few ro.* values the charger reads
-	cp /etc/charger-properties /dev/__properties__ && chmod 644 /dev/__properties__ || return 1
-	return 0
 }
 
 # --- USB gadget ------------------------------------------------------------

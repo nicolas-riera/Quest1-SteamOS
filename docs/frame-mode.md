@@ -115,6 +115,67 @@ History of measurements, fixes and open points as they were written in docs/todo
     GStreamer pipeline, on its own clock, played its sink's latency late. Picture and sound are now one pipeline
     (`q1splash-play` in `device/holo-bootsplash.sh`).
   Checked worn after these changes (user, 2026-12-05): "the boot animation is perfect".
+- Bootloader display (2026-12-18). After shutdown on USB the user saw the Meta logo, the unlocked
+  bootloader notice, then the Meta logo again. USB readback confirmed charger mode, a running
+  `q1charger`, and a black test image still on `sde33`. Both BMPs used only black pixels. The active
+  slot was B and both bootloader partition hashes matched the files examined offline.
+  - First frame. XBL holds a gzip stream at file offset `0xb5760`. Its decoded firmware volume
+    contains a 1412 × 148, 24-bit `logo1.bmp` at `0x3bc654`. Each eye has the two loops of the Meta
+    logo. The original splash partition images each have a single ring per eye. In EnvDxe, the
+    renderer requests `logo1.bmp` at RVA `0x3e24`. The loader checks `EnablePlatPartition` and can
+    fall back to a named file in the firmware volume. The embedded bitmap is the best match for
+    the observation. We have no runtime trace of which read succeeded.
+  - Notice and second frame. ABL's LZMA stream at file offset `0x3078` contains the EFI application.
+    The warning menu saves the existing screen before clearing it. Its timeout and resume paths for
+    the unlocked warning clear the menu and copy that saved screen back. The two calls through
+    EFI_GRAPHICS_OUTPUT_PROTOCOL.Blt at application RVAs `0x17394` and `0x176ac` use operations
+    1 (video to buffer) and 2 (buffer to video), with the same buffer at `0x820d8`. This explains
+    the repeat without a second asset load. The calls were traced statically.
+  - The panel override getter and setter both call a support check that always returns false in
+    this ABL. The charger kernel exposed no EFI variable interface. Both the initramfs logo and
+    `q1charger` run after the warning. No supported control for these earlier frames was found.
+    This investigation made no changes to firmware, partitions or boot settings.
+- Can a file override the first frame? (2026-12-18, same slot B, read-only checks.)
+  EnvDxe asks UEFI Config Lib for `EnablePlatPartition`. The output starts at zero. Only a successful
+  lookup returning 1 selects the external file search. The embedded `uefiplat.cfg` names
+  `uefiplatLA.cfg`, but the success path for that filename in this build makes no load call.
+  Neither the base configuration nor the decoded volume contains an assignment to the key.
+  - Even with the key set, the storage selector functions return 0 and 1 respectively, selecting
+    the UFS path. It opens a file via EFI Simple File System on a handle filtered by partition
+    type `543c031a-4cb6-4897-bffe-4b485768a8ad`. Compared the first 16 bytes of each GPT entry
+    on all six UFS units in disk byte order. None of the 57 populated entries matched (224 slots
+    checked, 128 bytes each). The same scan identified the splash control at entry 33 on sde.
+    A black file in the SteamOS root or a raw bitmap on sde33 would miss this lookup.
+  - The fallback passes the volume identifier at EnvDxe RVA `0xd148` to the loader. It matches
+    the extended header at offset `0x68` of the decoded XBL volume containing the stereo bitmap.
+    Neither the kernel log nor the available pstore record contained a matching loader event.
+  - ABL selects the unlocked message with a fixed ten-second timeout. Its callback handles the
+    power key for immediate resume or waits for elapsed milliseconds to reach 10,000. Both paths
+    restore the saved frame. The duration is from disassembly, not a stopwatch measurement.
+    No separate preference to hide the notice was found. The live kernel logged
+    `q1charger: panels off` after handover.
+- Can XBL leave the panels off? (2026-12-18, read-only.) DisplayDxe in the decoded slot B firmware
+  volume has its own settings reader, separate from ABL's panel command. The initial display setup
+  calls the override parser before hardware initialization. Both `DisplayPanelOverride` and
+  `DISABLEDISPLAY` reach the same reader. The latter check is conditional on the secondary display
+  being available, so its name alone says little about the headset panels.
+  - The reader (DisplayDxe RVA `0xc124`) appends `.cfg` and requests `logfs`. Before opening the
+    file, the volume check calls UEFI Config Lib for `EnableLogFsSyncInRetail`. For logfs the lookup
+    must succeed and return 1. The embedded configuration sets it to 0. This blocks the read even
+    if a matching file exists. This is a static trace, with no runtime measurement of the key.
+  - On the headset, sysfs identified sde36 as logfs. Read its FAT geometry and counted root entries
+    without mounting it. There was one live short entry, no long entries and no CFG files. No write
+    was attempted. The absence of Linux EFI variables alone would not have ruled out this file path.
+  - ABL's charger-screen flag participates in deciding whether to pass `androidboot.mode=charger`.
+    Changing it could prevent the initramfs from starting q1charger. It cannot affect the earlier
+    XBL draw. No independent warning visibility preference was found in the paths checked.
+- **Plugged-in shutdown (2026-12-18, verified on USB).** The extra boot was avoidable. SteamOS now
+  shuts down its services and hands the running kernel to `q1charger` in RAM. This skips both Meta
+  frames and the unlocked warning on the way into charging. On the development headset kernel
+  uptime advanced from 747.39 s before poweroff to 756.30 s with the charger running. The old root
+  was detached and the framebuffer reported `panel_power_on = 0`. See
+  [the charger handoff](rootfs-build.md#direct-handoff-on-plugged-in-shutdown-2026-12-18).
+  Cold starts, including plugging a cable into a powered-off headset, and restarts still run XBL and ABL.
 - Panels when the headset is taken off and put on (2026-12-05, user: they took "a moment" to light up, and showed
   "an old picture for one frame"). Each put-on took 290-320 ms from the proximity event to the panels lit: mdss's
   power-on sequence (FBIOBLANK unblank). Monado now keeps the panels powered and black for 5 minutes after the
@@ -199,14 +260,15 @@ left moved to the GitHub issues on 2026-12-15.
   29 s after the call. A power-off differs only in the kernel's last call. Most likely explanation: the headset was
   on USB, and a Qualcomm device powered off with a charger starts again in charger mode (`androidboot.mode=charger`);
   booted with `fastboot boot`, that is Android's boot image, screen off: it looks like a crash, and holding power
-  starts Android. To check with the user there (it stays off or in charger mode): Steam's shut down unplugged (should
-  power off), then plugged (charger mode); see "Charging while off".
+  starts Android. Update 2026-12-18, plugged shutdown now enters charger mode directly (above).
+  Unplugged shutdown from Steam still needs a physical check.
 - Charging while off (user, 2026-11-16): plugged in while off, the headset boots into a charging-only mode (the
   bootloader starts the boot image in charger mode: `androidboot.mode=charger` on the command line, Meta's OS then
   shows its battery screen and charges). Once SteamOS is flashed, that boot would start the whole of SteamOS. The
-  initramfs has to see charger mode and do what Meta's OS does instead, ideally with Meta's own charger from the
-  stock image (its charger binary / healthd, screen off or the battery animation, power button to boot), rather than
-  our own.
+  initramfs has to see charger mode and run something instead. The decision changed 2026-12-18: only our own
+  `q1charger` (panels off, LED from the battery state, power key reboots), not Meta's own charger from the stock
+  image — measured on the headset, its HIDL calls failed at every poll and its battery screen never drew
+  (docs/rootfs-build.md, "Charger mode").
 
 ## Steam Frame features
 
