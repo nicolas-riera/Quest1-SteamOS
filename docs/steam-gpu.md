@@ -139,7 +139,17 @@ server ~0.5 ms; Xvfb is at ~30 % at 60 fps.
   being used in VR" over Big Picture then.
 - Startup is still heavy (~1 min of 100-200 % in browser/renderer while Big Picture loads): that is
   JavaScript/layout, not rendering.
-- The WSI copies every frame in full (no damage tracking, `VK_KHR_incremental_present` regions ignored).
+- The WSI copied every frame in full. Since 2026-12-20 it copies only the bounding box of the rectangles an app gives
+  at present (`VK_KHR_incremental_present`, `quest1_damage.h`, issue #36), but Chromium gives none: measured on the
+  headset with cefsimple on a second Xvfb (the test setup below), a 40 px spinner and two corner texts changing twice a
+  second, then a page scrolling 3 px a frame, 60 fps in both, A/B with the shim built from main and from the branch:
+  100.0 % of the pixels copied in every frame, the GPU process at 60.8 / 59.8 % of a core and Xvfb at 11.1 / 11.1 %
+  (spinner), the same within noise while scrolling, and the final framebuffers byte for byte the same. ANGLE does
+  enable `VK_KHR_incremental_present` on the device, and its EGL offers `EGL_KHR_swap_buffers_with_damage`, but not
+  `EGL_NV_post_sub_buffer` (`logs/webhelper_gpu.txt`), which is what Chromium's partial swap uses on X11: it swaps
+  whole frames, so ANGLE presents without regions. The copy pays only for apps that give them (a Vulkan app's own
+  incremental present); for Chromium the damage would have to come from elsewhere (a GPU diff of the frame against
+  the last one, or ANGLE reporting the post-sub-buffer extension).
 
 ## Revert / debug
 
