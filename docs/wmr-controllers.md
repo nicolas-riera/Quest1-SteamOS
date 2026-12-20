@@ -612,8 +612,20 @@ HAL's room: the WMR controller found none. The shim now gives the HAL's room bac
 the HAL has had it, stays that hand's (a WMR controller listed later under another id would have no place in
 trackingservice, and its IMU records would go to nobody).
 
-What the sandbox can't show: what Meta's tracker does with the images (which LEDs it matches, the left and right
-confusion, the controller flying away). That needs Meta's tracker itself, on the headset.
+The model checked against the real HAL and trackingservice (2026-12-20, nobody wearing the headset, SteamVR stopped, a
+stand-in for q1wmrd writing the shared memory with the LED model of the last real one, the left controller still): the
+shim built from fb18999 installed, the left controller on, at rest after 20 s, awake 10 s later, off 10 s after that.
+trackingservice saw the left Touch controller's place disconnect (the shim's 0.5 s) and connect again
+("connected=2"), and the HAL took the WMR calibration (32 LEDs); the exposure went to the WMR one, back to Meta's at rest,
+to the WMR one when awake; when the controller went off the shim gave the hand back, and the HAL fetched the Touch
+controller's own calibration into its cache again at once (no mark). One difference with the model: the HAL fetched the
+WMR calibration 13 ms after the shim removed the cache file, during the 0.5 s the hand showed disconnected, not at the
+connection: it fills a missing cache file at the next list, connected or not. The sandbox's HAL does the same now, and
+all scenarios still pass. The SensorService messages dropped by the log bridge (~4800 every 10 s) and "Frame associated
+with stale frame sync" were there before the test too.
+
+What neither can show: what Meta's tracker does with the images (which LEDs it matches, the left and right confusion,
+the controller flying away). That needs Meta's tracker itself with real images.
 
 ### Installed by the scripts
 
@@ -647,14 +659,14 @@ controller is now asleep in the device list (`ids_update_one`), as one at rest; 
 
 The user paused the WMR work after that evening: nothing tracked reliably, and the Touch controllers were blocked after
 the WMR ones were switched off (the 2-minute keep above, removed). On the development headset `q1-wmr` is stopped and
-disabled; without q1wmrd's controllers the shim passes libsyncboss' list through and camtap holds no frame set.
+disabled; without q1wmrd's controllers the shim passes libsyncboss' list through and camtap holds no frame set. The
+shim installed there is fb18999's (2026-12-20, the sandbox's fix); the one before is kept as
+`/root/libq1wmrhal.so.pre-sandbox`.
 
 ## Left to do
 
 - Paused (above). To start again from: both controllers tracked together, worn; the left or right confusion (the hiding
   as asleep is not checked worn); Meta's tracker taking 3 s and more to find a controller woken or shown again.
-- The sandbox's model of trackingservice (one place a hand, the calibration read at a connection) comes from its logs:
-  to check against the real HAL and trackingservice on the headset, with a simulated q1wmrd and nobody wearing it.
 - A test bench for Meta's tracker itself (recorded camera frames and IMU replayed into it), so that the optical part can
   be checked without wearing the headset.
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).

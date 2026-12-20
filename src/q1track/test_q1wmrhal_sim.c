@@ -11,9 +11,9 @@
  * What the simulated HAL does: its device thread calls the wait with 1000 ms and 6 entries and calls it again at once,
  * whatever it returned (read in vendor.oculus.hardware.sensors@1.0-service, 0x59004-0x595fc, 2026-12-20); its stream
  * thread pumps the records. What the logs showed of Meta's side (docs/controllers-native.md, docs/wmr-controllers.md):
- * one place a hand, given to the first controller listed on it, any other ignored; the calibration read at each
- * connection, from the cache file when there is one, else from the controller, then cached. libsyncboss' wait returns 0
- * when its time is up (read in its code, 2026-12-19).
+ * one place a hand, given to the first controller listed on it, any other ignored; the calibration taken at each
+ * connection from the cache file, which the HAL fills from the controller as soon as it is missing (seen on the headset,
+ * 2026-12-20). libsyncboss' wait returns 0 when its time is up (read in its code, 2026-12-19).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -364,8 +364,10 @@ static int cal_kind(const char *b, size_t n)
 	return memmem(b, n, Q1WMR_HAL_MARK, strlen(Q1WMR_HAL_MARK)) ? CAL_WMR : memmem(b, n, "touch", 5) ? CAL_TOUCH : CAL_NONE;
 }
 
-/* at a connection: the cache file, else the controller, then cached */
-static int hal_load_cal(uint64_t id)
+/* A paired controller listed without a cache file: its calibration fetched and cached at once, connected or not (the
+ * real HAL, 2026-12-20: 13 ms after the shim's cal_check removed the file, during the 0.5 s the shim shows the hand
+ * disconnected; and the Touch controller's own again when the WMR one was gone). Returns what the file holds. */
+static int hal_cal(uint64_t id)
 {
 	char path[160], buf[8192];
 	snprintf(path, sizeof(path), sim_cal_fmt, (unsigned long long)id);
@@ -411,9 +413,9 @@ static void hal_list(const struct sb_device *d, int n)
 		if (!mine)
 			continue;
 		listed[h] = 1;
-		int cal = -1;
-		if (d[i].connected && !was)
-			cal = hal_load_cal(d[i].id);
+		const int cached = hal_cal(d[i].id);
+		/* trackingservice takes the calibration at the connection */
+		const int cal = d[i].connected && !was ? cached : -1;
 		pthread_mutex_lock(&hal.m);
 		hal.connected[h] = d[i].connected;
 		hal.asleep[h] = d[i].asleep;
