@@ -17,13 +17,14 @@
  * The recording shows the room at the controllers' short exposure (lamps, windows) and holds a head motion: it stays on
  * the headset (/userdata) and is deleted after its use, never copied into the repository (AGENTS.md, section 3).
  *
- * Built on the headset: gcc -std=gnu11 -O2 -Wall -Wextra -DWMRREC_ZSTD -o /run/wmrrec wmrrec.c -lzstd
+ * Built on the headset: gcc -std=gnu11 -O2 -Wall -Wextra -DWMRREC_ZSTD -pthread -o /run/wmrrec wmrrec.c -lzstd
  * Without WMRREC_ZSTD the frames are stored raw (the unit test, tools/headset-dev/test_wmrrec.c).
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stddef.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -387,15 +388,6 @@ static int record(const char *out, double seconds, const char *ring_path, const 
 
 #define WMRREC_REPLAY_RING "/dev/shm/quest1-replay-ctl" /* read by camreplay.c inside trackingservice */
 #define PLAY_FRAME_LEAD_NS 50000000ll                   /* pictures this far ahead of their (moved) capture time */
-#define PLAY_LOOKAHEAD_NS 400000000ll                   /* records read this far ahead of now */
-
-struct pending
-{
-	int64_t when;
-	uint32_t type;
-	uint32_t len;
-	uint8_t *data;
-};
 
 static void *create_shared(const char *path, size_t size, mode_t mode)
 {
@@ -502,6 +494,70 @@ static int put_frames(struct q1cam_ring_header *ring, const uint8_t *data, uint3
 	return n > 0;
 }
 
+/* one kind of record (REC_WMR or REC_FRAMES) of a recording, played on its own thread: a frame set's decompression
+ * must not hold back the IMU samples, whose timing against the pictures is what Meta's tracker reacts to */
+struct play_stream
+{
+	const char *path;
+	long start_pos;
+	uint32_t type;
+	int64_t offset, t_stop;
+	struct q1wmr_shm *shm;
+	struct q1cam_ring_header *ring;
+	int unhide;
+	uint64_t played, late;
+	int64_t late_max;
+};
+
+static void *play_stream_run(void *arg)
+{
+	struct play_stream *ps = arg;
+	FILE *f = fopen(ps->path, "rb");
+	if (!f || fseek(f, ps->start_pos, SEEK_SET) != 0)
+		return NULL;
+	uint8_t *buf = malloc(8 << 20);
+	struct wmrrec_record r;
+	while (!stop_flag && buf && fread(&r, sizeof(r), 1, f) == 1) {
+		if (r.type != ps->type || r.len > (8u << 20)) {
+			if (fseek(f, r.len, SEEK_CUR) != 0)
+				break;
+			continue;
+		}
+		if (fread(buf, 1, r.len, f) != r.len)
+			break;
+		int64_t when;
+		if (r.type == REC_WMR && r.len == sizeof(struct q1wmr_shm))
+			when = r.t_ns + ps->offset;
+		else if (r.type == REC_FRAMES && r.len >= sizeof(struct q1cam_ring_slot))
+			when = ((const struct q1cam_ring_slot *)buf)->capture_mono_ns + ps->offset - PLAY_FRAME_LEAD_NS;
+		else
+			continue;
+		if (when >= ps->t_stop)
+			break;
+		/* sleep until due: 1 ms steps, the last one exact */
+		for (int64_t now = now_ns(); now < when && !stop_flag; now = now_ns()) {
+			const int64_t d = when - now;
+			struct timespec ts = {0, (long)(d > 1000000 ? 1000000 : d)};
+			nanosleep(&ts, NULL);
+		}
+		const int64_t lag = now_ns() - when;
+		if (lag > 5000000) {
+			ps->late++;
+			ps->late_max = lag > ps->late_max ? lag : ps->late_max;
+		}
+		if (r.type == REC_WMR) {
+			put_wmr(ps->shm, (const struct q1wmr_shm *)buf, ps->offset, ps->unhide);
+			ps->played++;
+		} else {
+			ps->played += put_frames(ps->ring, buf, r.len, ps->offset);
+		}
+	}
+	free(buf);
+	if (f)
+		fclose(f);
+	return NULL;
+}
+
 /* what the last play did (the test reads it) */
 static struct
 {
@@ -518,21 +574,28 @@ static int play(const char *path, double from_s, double seconds, int unhide, int
 	    h.slot_size != sizeof(struct q1cam_ring_slot) || h.wmr_size != sizeof(struct q1wmr_shm) ||
 	    h.wmr_version != Q1WMR_SHM_VERSION) {
 		fprintf(stderr, "wmrrec: %s: not a recording this build can play\n", path);
+		if (f)
+			fclose(f);
 		return 1;
 	}
-	static uint8_t buf[8 << 20];
-	struct wmrrec_record r;
-	/* skip to the start */
+	/* the first record at or after the start */
 	const int64_t t_from = h.start_ns + (int64_t)(from_s * 1e9);
+	struct wmrrec_record r = {0};
 	long pos = ftell(f);
+	int found = 0;
 	while (fread(&r, sizeof(r), 1, f) == 1) {
 		if (r.t_ns >= t_from) {
-			fseek(f, pos, SEEK_SET);
+			found = 1;
 			break;
 		}
 		if (fseek(f, r.len, SEEK_CUR) != 0)
 			break;
 		pos = ftell(f);
+	}
+	fclose(f);
+	if (!found) {
+		fprintf(stderr, "wmrrec: nothing after +%.1f s\n", from_s);
+		return 1;
 	}
 	struct q1wmr_shm *shm = create_shared(wmr_path, sizeof(struct q1wmr_shm), 0666);
 	const size_t slot_bytes = (size_t)Q1CAM_MAX_CAMS * 640 * 480;
@@ -560,79 +623,16 @@ static int play(const char *path, double from_s, double seconds, int unhide, int
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 
-	enum { MAXQ = 256 };
-	struct pending q[MAXQ];
-	int nq = 0, eof = 0, have_offset = 0;
-	int64_t offset = 0, t_stop = 0;
-	uint64_t states = 0, framesets = 0, late = 0;
-	int64_t late_max = 0;
-	while (!stop_flag) {
-		const int64_t now = now_ns();
-		/* read ahead */
-		while (!eof && nq < MAXQ && (!have_offset || r.t_ns + offset < now + PLAY_LOOKAHEAD_NS)) {
-			if (fread(&r, sizeof(r), 1, f) != 1 || r.len > sizeof(buf) || fread(buf, 1, r.len, f) != r.len) {
-				eof = 1;
-				break;
-			}
-			if (!have_offset) {
-				offset = now + 300000000ll - r.t_ns; /* the first record 0.3 s from now */
-				t_stop = r.t_ns + offset + (int64_t)(seconds * 1e9);
-				have_offset = 1;
-				fprintf(stderr, "wmrrec: playing from +%.1f s, %.1f s, recording time + %.3f s = now\n",
-					(double)(r.t_ns - h.start_ns) / 1e9, seconds, (double)offset / 1e9);
-			}
-			int64_t when;
-			if (r.type == REC_WMR && r.len == sizeof(struct q1wmr_shm))
-				when = r.t_ns + offset;
-			else if (r.type == REC_FRAMES && ring && r.len >= sizeof(struct q1cam_ring_slot))
-				when = ((const struct q1cam_ring_slot *)buf)->capture_mono_ns + offset - PLAY_FRAME_LEAD_NS;
-			else
-				continue;
-			uint8_t *d = malloc(r.len);
-			if (!d)
-				break;
-			memcpy(d, buf, r.len);
-			q[nq++] = (struct pending){when, r.type, r.len, d};
-		}
-		if (have_offset && now >= t_stop)
-			break;
-		/* due items, oldest first */
-		int64_t next = now + 2000000;
-		for (;;) {
-			int best = -1;
-			for (int i = 0; i < nq; i++)
-				if (best < 0 || q[i].when < q[best].when)
-					best = i;
-			if (best < 0)
-				break;
-			if (q[best].when > now_ns()) {
-				next = q[best].when < next ? q[best].when : next;
-				break;
-			}
-			const int64_t lag = now_ns() - q[best].when;
-			if (lag > 5000000) {
-				late++;
-				late_max = lag > late_max ? lag : late_max;
-			}
-			if (q[best].type == REC_WMR) {
-				put_wmr(shm, (const struct q1wmr_shm *)q[best].data, offset, unhide);
-				states++;
-			} else {
-				framesets += put_frames(ring, q[best].data, q[best].len, offset);
-			}
-			free(q[best].data);
-			q[best] = q[--nq];
-		}
-		if (eof && !nq)
-			break;
-		const int64_t wait = next - now_ns();
-		if (wait > 0) {
-			struct timespec ts = {0, (long)(wait > 2000000 ? 2000000 : wait)};
-			nanosleep(&ts, NULL);
-		}
-	}
-	for (int i = 0; i < nq; i++)
-		free(q[i].data);
+	const int64_t offset = now_ns() + 300000000ll - r.t_ns; /* the first record 0.3 s from now */
+	const int64_t t_stop = r.t_ns + offset + (int64_t)(seconds * 1e9);
+	fprintf(stderr, "wmrrec: playing from +%.1f s, %.1f s\n", (double)(r.t_ns - h.start_ns) / 1e9, seconds);
+	struct play_stream ws = {path, pos, REC_WMR, offset, t_stop, shm, NULL, unhide, 0, 0, 0};
+	struct play_stream fs = {path, pos, REC_FRAMES, offset, t_stop, NULL, ring, unhide, 0, 0, 0};
+	pthread_t th;
+	const int threaded = ring && pthread_create(&th, NULL, play_stream_run, &fs) == 0;
+	play_stream_run(&ws);
+	if (threaded)
+		pthread_join(th, NULL);
 	/* the controllers gone, as when q1wmrd stops */
 	for (int k = 0; k < 2; k++) {
 		struct q1wmr_controller *c = &shm->hand[k];
@@ -640,13 +640,14 @@ static int play(const char *path, double from_s, double seconds, int unhide, int
 		c->connected = 0;
 		__atomic_store_n(&c->seq, (c->seq | 1) + 1, __ATOMIC_RELEASE);
 	}
-	fclose(f);
-	last_play.states = states;
-	last_play.framesets = framesets;
-	last_play.late = late;
+	last_play.states = ws.played;
+	last_play.framesets = fs.played;
+	last_play.late = ws.late + fs.late;
 	last_play.offset = offset;
-	fprintf(stderr, "wmrrec: played %llu states, %llu frame sets; %llu late by more than 5 ms (max %.1f ms)%s\n",
-		(unsigned long long)states, (unsigned long long)framesets, (unsigned long long)late, (double)late_max / 1e6,
+	fprintf(stderr, "wmrrec: played %llu states (%llu late by more than 5 ms, max %.1f ms), %llu frame sets (%llu late, "
+		"max %.1f ms)%s\n",
+		(unsigned long long)ws.played, (unsigned long long)ws.late, (double)ws.late_max / 1e6,
+		(unsigned long long)fs.played, (unsigned long long)fs.late, (double)fs.late_max / 1e6,
 		stop_flag ? ", signal" : "");
 	return 0;
 }
