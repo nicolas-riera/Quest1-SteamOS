@@ -904,6 +904,19 @@ Checked: `test_wmr_lost.cpp` (going on and stopping, the 25 cm cap, a 90 degree 
 same distance, a nod, a roll and looking straight down not moving it, a step aside moving it, the head unknown holding
 it in the room); wmr_sandbox's 21 checks. Installed; to be judged worn.
 
+### The optical thread's time (2026-12-20, evening)
+
+Worn that afternoon, a frame set took 18 to 23 ms of the 33 between them (worst 75), and 10 to 35 % came late.
+Profiled on the headset: perf, `wmr_sandbox` built for it with the daylight room picture, on CPUs 4-7 like the driver's
+thread. A frame set took 15.3 ms. The blob finder took 59 % of it, 19 % in `std::nth_element` for the tiles' medians.
+`atan2` in `MatchLeds` took 12 %, one per LED and blob pair.
+- **The tiles' medians:** median and median deviation by counting. When more than half the samples are within 1 of the
+  median, the deviation is 0 or 1 and is read from the first count.
+- **The dark rows:** the scan takes the maximum of 16 pixels in one NEON instruction.
+- **The LED matching:** a dot product turns away the pairs farther than the match radius before the angle is computed.
+- **Result:** the same blobs and matches (exact tests in `test_wmr_track.cpp`), 10.9 to 11.8 ms a frame set, 0 or 1
+  late in 300.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent
