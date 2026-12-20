@@ -87,6 +87,26 @@ Nice=10
 [Install]
 WantedBy=multi-user.target
 EOF
+install -Dm755 "$(dirname "$0")/q1-charge-poweroff.sh" /usr/local/sbin/q1-charge-poweroff
+cat > /etc/systemd/system/quest1-charge-poweroff.service <<'EOF'
+[Unit]
+Description=Enter Quest charger mode directly on plugged-in shutdown
+DefaultDependencies=no
+After=shutdown.target umount.target final.target
+Before=systemd-poweroff.service
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/q1-charge-poweroff stage
+TimeoutStartSec=5s
+StandardOutput=kmsg
+StandardError=kmsg
+
+[Install]
+WantedBy=systemd-poweroff.service
+EOF
+systemctl enable quest1-charge-poweroff.service
 # the power LED (src/q1led, built into /usr/local/sbin by tools/build-native.sh)
 cat > /etc/systemd/system/quest1-led.service <<'EOF'
 [Unit]

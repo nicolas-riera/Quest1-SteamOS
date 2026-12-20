@@ -19,6 +19,23 @@ exec >/dev/kmsg 2>&1
 log() { echo "holo-init: $*"; }
 log "mode=$MODE"
 
+# --- charger mode ---------------------------------------------------------------
+# The bootloader starts this image with androidboot.mode=charger when the headset is off and a charger gets
+# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: only q1charger runs (panels
+# off, LED colour from the battery state, power key reboots, 10 s after an unplug it powers off). Never
+# switch_root, nothing mounted, /persist never touched. The debug path (gadget, telnet, serial) is already up
+# when this runs. Meta's own charger was removed (2026-12-17 measured on the headset: its HIDL calls failed at
+# every poll, binder transaction failed 29189/-22 ~1950 times, and its battery screen never drew; the user
+# wants only our own charger).
+charger_mode() {
+	log "charger mode"
+	# one CPU is enough for q1charger: less heat and current while it just waits and the PMIC charges
+	for n in 1 2 3 4 5 6 7; do echo 0 > /sys/devices/system/cpu/cpu$n/online; done 2>/dev/null
+	# q1charger: panels off, the LED shows the charge state, the power key reboots, off 10 s after an unplug.
+	# restarted if it ever dies, so the headset never idles without a way to reboot
+	while :; do /bin/q1charger; log "q1charger exited with $?"; sleep 1; done
+}
+
 # --- USB gadget ------------------------------------------------------------
 G=/sys/kernel/config/usb_gadget/g1
 mkdir -p $G && cd $G
@@ -54,6 +71,13 @@ telnetd -l /bin/sh -b 192.168.77.1
 
 # serial shell, respawned
 ( while :; do [ -e /dev/ttyGS0 ] && setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done ) &
+
+# --- charger mode (MODE=holo only: the shell image stays a shell for development)
+if [ "$MODE" = holo ]; then
+	case " $(cat /proc/cmdline) " in
+	*" androidboot.mode=charger "*) charger_mode ;; # never returns
+	esac
+fi
 
 # --- display smoke test (shell mode only) -------------------------------------
 [ "$MODE" = shell ] && [ -x /bin/fbtest ] && ( fbtest > /run/fbtest.log 2>&1 & )

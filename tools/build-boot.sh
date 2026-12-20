@@ -15,6 +15,7 @@
 #   bc bison flex libssl-dev device-tree-compiler cpio gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip
 # usage: build-boot.sh kernel <workdir> <kernel-out dir>      (Image.gz-dtb + gen_init_cpio)
 #        build-boot.sh image <workdir> <kernel-out dir> <output.img>
+#        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
 set -eo pipefail
@@ -115,6 +116,7 @@ image() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o fbtest "$P/initrd/fbtest.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o loopdio "$P/initrd/loopdio.c"
+	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c"
 	echo holo > holo-mode
 	tr -d '\r' < "$P/initrd/init" > init
 	cat > spec <<-EOF
@@ -134,11 +136,15 @@ image() {
 	file /bin/fbtest $I/fbtest 755 0 0
 	file /bin/rb $I/rb 755 0 0
 	file /bin/loopdio $I/loopdio 755 0 0
+	file /bin/q1charger $I/q1charger 755 0 0
 	file /etc/holo-mode $I/holo-mode 644 0 0
 	file /init $I/init 755 0 0
 	EOF
 	"$KO/gen_init_cpio" spec | gzip -9n > ramdisk.gz
 	mkboot ramdisk.gz "$OUT"
+	# TEST image: the same, with the mode the bootloader appends when the headset is off and plugged in forced on
+	# the command line (fastboot boot it with the headset on a PC: no real power-off needed). Normal CMDLINE untouched.
+	[ -z "$CHARGER_TEST_OUT" ] || CMDLINE="$CMDLINE androidboot.mode=charger" mkboot ramdisk.gz "$(realpath -m "$CHARGER_TEST_OUT")"
 	echo "built $OUT ($(stat -c %s "$OUT") bytes), busybox: $(basename "$DEB")"
 }
 

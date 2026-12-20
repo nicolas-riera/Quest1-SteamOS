@@ -159,6 +159,8 @@ cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/loca
 # Ends the biggest app when memory runs out, before the headset freezes (device/holo-perf.sh)
 mkdir -p $D/usr/local/sbin
 cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-memguard memguard/q1_memguard.c
+# The shutdown environment runs in RAM after the root filesystem is gone.
+cc -std=gnu11 -static -O2 -Wall -Wextra -s -o "$D/usr/local/sbin/q1charger" "$R/initrd/q1charger.c"
 # The power LED and its effects (device/holo-battery.sh installs its unit)
 cc -std=gnu11 -O2 -Wall -Wextra -o $D/usr/local/sbin/q1-led q1led/q1led.c -lm
 # Remote Play's capture: the ScreenCast portal backend for Steam's X screen (device/holo-steam-session.sh installs
