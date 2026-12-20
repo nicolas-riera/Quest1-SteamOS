@@ -9,7 +9,7 @@
 // led_sent), so the value that would have given the target is too, whatever was asked for since.
 //
 // Measured worn (2026-12-20, gain 4, 400 us): a LED that flashes on the exposure gives 600 to 1400 DN at 1 m at brightness
-// 100 (its blobs saturated, so at least), 70 to 160 at the 60 us and gain 3 used since (q1wmrhal.h). (The 6 DN of the
+// 100 (its blobs saturated, so at least), 4 to 7 at 60 us and gain 3 (tried that afternoon and dropped, q1wmrhal.h). (The 6 DN of the
 // recordings before were flashes beside it: q1wmr_ledsync.h, TimeSync.) The full brightness up close makes a glare, not a
 // spot. A lost controller keeps its brightness for half a second, then
 // goes to one that shows it at arm's length, and stays there.
@@ -57,6 +57,81 @@ public:
 
 private:
 	int value = kStart, missed = 0;
+};
+
+//! When the LEDs flash, from what the cameras see of them (2026-12-20).
+//!
+//! q1wmrd puts each flash on the exposure through the controller's clock, read over Bluetooth (q1wmr_ledsync.h,
+//! TimeSync). That reading moves by 3 ms and more when the link changes pace (polled every 5 ms while the controller is
+//! seen, slowly while it rests or waits): the flash is 3 ms wide, the exposure 0.4 ms, so the cameras then got a thirtieth of
+//! the light. Worn, both controllers were found in every frame set for the first half minute, then one of them in a
+//! third, its light at 10 instead of 300 to 600 and the brightness at the top for nothing ("too bright", user). No reading
+//! of that clock held (four tried that day). The cameras tell how much of the flash an exposure got: so the phase asked
+//! for alternates a little either side of the one kept, and the one kept moves toward the side that gave more light, the
+//! light through the brightness it was lit with (the distance changes far slower than every other frame set). With the
+//! flash in the middle both sides get all of it and nothing moves. When none is seen for half a second the phase is looked
+//! for around the one kept, half the time on it, so a controller that was only out of sight is found again at once.
+//! SAFETY: only the time of the flash moves, never its brightness (LedLevel).
+class Phase
+{
+public:
+	static constexpr int kDither = 700;    //!< us either side: 0.6 ms from the edge when in the middle (1.3 ms of room)
+	static constexpr int kGain = 800;      //!< us moved when one side gets all the light and the other none
+	static constexpr int kSamples = 6;     //!< frame sets on each side before a move (0.4 s)
+	static constexpr int kHuntAfter = 15;  //!< frame sets without a sighting before it is looked for (0.5 s)
+	static constexpr int kInView = 10;     //!< a miss this soon after a sighting is a flash beside the exposure
+	static constexpr int kRange = 8000;    //!< us either side of q1wmrd's own (the flashes are 11.1 ms apart)
+	static constexpr int kHold = 2;        //!< frame sets on each phase looked at
+	static constexpr int kProbe[16] = {0, 1500, 0, -1500, 0, 3000, 0, -3000, 0, 4500, 0, -4500, 0, 6000, 0, -6000};
+
+	void Reset() { *this = Phase(); }
+	//! The phase kept, us from the exposure (0: not known yet)
+	int Kept() const { return centre; }
+	bool Looking() const { return unseen >= kHuntAfter; }
+	//! Once a frame set while the controller is awake. used: the phase that lit it (q1wmr_led_sent::offset_us; 0: not
+	//! known); seen: found in it; light: its blobs' median amplitude over the brightness that lit it. Returns the phase to
+	//! ask q1wmrd for (0: its own).
+	int Step(int used, bool seen, double light)
+	{
+		if (!home && used)
+			home = centre = used;
+		if (!home)
+			return 0;
+		unseen = seen ? 0 : unseen + 1;
+		if (unseen >= kHuntAfter) {
+			n[0] = n[1] = 0, sum[0] = sum[1] = 0;
+			return Clamp(centre + kProbe[(looked++ / kHold) % 16]);
+		}
+		if (looked) { // found while looking: where it was found
+			looked = 0;
+			if (used)
+				centre = Clamp(used);
+			return Ask();
+		}
+		const int d = used ? used - centre : 0;
+		const int side = d > kDither / 2 ? 0 : d < -kDither / 2 ? 1 : -1;
+		if (side >= 0 && (seen || unseen < kInView)) {
+			sum[side] += seen ? light : 0, n[side]++;
+			if (n[0] >= kSamples && n[1] >= kSamples) {
+				const double a = sum[0] / n[0], b = sum[1] / n[1];
+				if (a + b > 0)
+					centre = Clamp(centre + (int)std::lround(kGain * (a - b) / (a + b)));
+				n[0] = n[1] = 0, sum[0] = sum[1] = 0;
+			}
+		}
+		return Ask();
+	}
+
+private:
+	int Clamp(int v) const { return std::max(home - kRange, std::min(home + kRange, std::max(-30000, std::min(-1, v)))); }
+	int Ask()
+	{
+		flip = !flip;
+		return Clamp(centre + (flip ? kDither : -kDither));
+	}
+	int home = 0, centre = 0, unseen = 0, looked = 0, n[2] = {};
+	double sum[2] = {};
+	bool flip = false;
 };
 
 } // namespace q1wmrleds

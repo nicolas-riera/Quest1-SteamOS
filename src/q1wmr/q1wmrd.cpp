@@ -383,8 +383,9 @@ struct Controller
 			if (pulse && ring.Poll(exposures)) {
 				const int64_t t = NowNs();
 				lastFrames = t;
-				// the measured phase, the same on every packet
-				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000);
+				// the driver's, from what the cameras see (wmr_leds.h, Phase), else the measured one
+				const int16_t asked = __atomic_load_n(&g_shm->led_phase_us[hand], __ATOMIC_ACQUIRE);
+				const int32_t offsetUs = asked < 0 && asked > -30000 ? asked : (int32_t)(kLedPhaseNs / 1000);
 				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
 				uint64_t us;
 				int64_t off, unsure = INT64_MAX;

@@ -227,6 +227,17 @@ static void ImuLoop(q1wmr_shm *shm, double t0)
 
 static const char *g_room = nullptr;
 static double g_level[2] = {}; //!< the brightness last drawn
+//! The flash's phase that puts it on the exposure, us: q1wmrd's reading of each controller's clock is that far off
+//! (wmr_leds.h, Phase). The right one starts 1 ms off, both jump by 3.3 ms later, as they did worn (2026-12-20).
+static std::atomic<int> g_truth[2] = {{-16645}, {-15645}};
+//! How much of a 3 ms flash a 0.4 ms exposure gets, its phase e us from the middle: a hundredth beside it (worn, not
+//! found at all at brightness 150 to 399, 2026-12-20)
+static double Covered(int e)
+{
+	const int a = std::abs(e);
+	return a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99;
+}
+static double g_cover[2] = {1, 1};
 
 static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 {
@@ -263,6 +274,7 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 				memcpy(&room[((size_t)c * 480 + y) * 640], &all[((size_t)(c / 2) * 480 + y) * 1280 + (c % 2) * 640], 640);
 	}
 	uint32_t asked[2][3] = {};
+	int phase[2][3] = {};
 	double covered[2] = {};
 	int n = 0;
 	for (double t = t0 + 0.2; !g_stop; t += 1 / 30.0, n++) {
@@ -279,11 +291,15 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 		const q1opt::Pose P[2] = {Truth(0, t - t0), Truth(1, t - t0)};
 		for (int h = 0; h < 2; h++) {
 			g_level[h] = asked[h][2]; // asked for two frame sets ago
+			const int used = phase[h][2] ? phase[h][2] : -16645; // 0: q1wmrd's own
+			g_cover[h] = Covered(used - g_truth[h]);
 			const uint32_t c = shm->hand[h].led_sent_count;
-			shm->hand[h].led_sent[c % Q1WMR_LED_RING] = {(int64_t)(t * 1e9), 0, asked[h][2]};
+			shm->hand[h].led_sent[c % Q1WMR_LED_RING] = {(int64_t)(t * 1e9), used, asked[h][2]};
 			__atomic_store_n(&shm->hand[h].led_sent_count, c + 1, __ATOMIC_RELEASE);
 			asked[h][2] = asked[h][1], asked[h][1] = asked[h][0];
 			asked[h][0] = __atomic_load_n(&shm->hand[h].led_pulse, __ATOMIC_ACQUIRE);
+			phase[h][2] = phase[h][1], phase[h][1] = phase[h][0];
+			phase[h][0] = __atomic_load_n(&shm->led_phase_us[h], __ATOMIC_ACQUIRE);
 			if (n % 20 == 0)
 				covered[h] = U(g) * 2 * M_PI; // the hand elsewhere
 		}
@@ -309,7 +325,7 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 					    !cm.Project(w.T() * dir, x, y))
 						continue;
 					const double d = (at - eye).Norm();
-					spot(x, y, 1.6 * g_level[h] * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8)); // 160 DN at 1 m and 100
+					spot(x, y, 1.6 * g_level[h] * g_cover[h] * (0.4 + 0.6 * c) / (d * d), std::max(0.9, 0.35 / d * 0.8)); // 160 DN at 1 m and 100
 				}
 			for (const V3 &l : lamp)
 				if (cm.Project(w.T() * (l - eye).Unit(), x, y))
@@ -412,12 +428,17 @@ int main(int argc, char **argv)
 	g_away = 0;
 	while (Now() - t0 < b + 5)
 		usleep(100000);
+	g_truth[0] += 3300, g_truth[1] -= 3300; // the clock's reading moved (the link's pace changed)
+	while (Now() - t0 < b + 9)
+		usleep(100000);
 	int fails = 0;
 	for (int h = 0; h < 2; h++)
 		Judge("both seen", h, t0, a, b, 0.99, 15, 3, fails);
 	Judge("other away", 1, t0, b, b + 2, 0.99, 15, 3, fails);
 	Judge("away 0.3 s", 0, t0, b, b + 0.3, 0.99, 60, 5, fails);
 	Judge("seen again", 0, t0, b + 2.5, b + 5, 0.99, 15, 3, fails);
+	for (int h = 0; h < 2; h++)
+		Judge("clock moved", h, t0, b + 7, b + 9, 0.99, 15, 3, fails);
 	wmr.Shutdown();
 	g_stop = true;
 	imu.join(), cam.join();

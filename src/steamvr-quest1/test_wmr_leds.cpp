@@ -1,7 +1,9 @@
 // wmr_leds.h: the WMR controllers' LED brightness, set at each frame set from the one that lit it, without a headset.
 #include "wmr_leds.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace q1wmrleds;
 
@@ -21,8 +23,89 @@ static int Amplitude(double distance, int level)
 	return a > 250 ? 250 : (int)a;
 }
 
+//! How much of a flash 3 ms wide a 0.4 ms exposure gets, its phase e us from the middle: all of it within 1.3 ms, a
+//! hundredth beyond (2026-12-20, worn: light 300 to 600 on it; beside it not found at all at brightness 150 to 399)
+static double Covered(int e)
+{
+	const int a = std::abs(e);
+	return a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99;
+}
+
+//! The phase followed over a run: the true one jumps as the clock's reading does, the controller leaves the cameras' view
+//! now and then, the light is noisy. Says what share of the frame sets in view it was found in after each change.
+struct PhaseRun
+{
+	Phase p;
+	int truth = -16645, asked[3] = {0, 0, 0};
+	uint32_t seed = 7;
+	double Rnd() { return ((seed = seed * 1103515245u + 12345u) >> 8 & 0xffff) / 65536.0; }
+	//! frames frame sets; in view or not; noise: the light's spread and the share of sightings lost all the same
+	double Run(int frames, bool inView, double noise, int *worst = nullptr)
+	{
+		int seen = 0;
+		for (int i = 0; i < frames; i++) {
+			const int used = asked[2] ? asked[2] : -16645; // asked two frame sets before; 0: q1wmrd's own
+			const double c = Covered(used - truth) * (1 + noise * (2 * Rnd() - 1));
+			const bool s = inView && c > 0.2 && Rnd() >= noise / 4;
+			seen += s;
+			asked[2] = asked[1], asked[1] = asked[0], asked[0] = p.Step(used, s, s ? c : 0);
+			if (worst && p.Kept())
+				*worst = std::max(*worst, std::abs(p.Kept() - truth));
+		}
+		return (double)seen / frames;
+	}
+};
+
+static void TestPhase()
+{
+	{ // on it from the start: kept there
+		PhaseRun r;
+		int worst = 0;
+		CHECK(r.Run(900, true, 0, &worst) > 0.99);
+		CHECK(worst <= 700);
+	}
+	// off by 1 ms (in, at the edge), 3.3 ms (the jump of 2026-12-20), 5 ms, either way: found and centred in 3 s
+	for (const int off : {1000, -1000, 3300, -3300, 5000, -5000}) {
+		PhaseRun r;
+		r.Run(150, true, 0);
+		r.truth += off;
+		r.Run(90, true, 0);
+		int worst = 0;
+		const double after = r.Run(300, true, 0, &worst);
+		printf("test_wmr_leds: phase off by %+d us: found in %.0f %% of the frame sets 3 s on, %d us from the middle at worst\n",
+		       off, after * 100, worst);
+		CHECK(after > 0.99);
+		CHECK(worst <= 900);
+	}
+	{ // out of sight for 3 s, the phase as it was: found again at once
+		PhaseRun r;
+		r.Run(150, true, 0);
+		r.Run(90, false, 0);
+		CHECK(r.Run(6, true, 0) >= 4 / 6.0);
+		CHECK(r.Run(300, true, 0) > 0.99);
+	}
+	{ // a minute of noisy light (+-30 %) and sightings lost (7 %): no walk away from the middle
+		PhaseRun r;
+		r.Run(150, true, 0);
+		int worst = 0;
+		const double s = r.Run(1800, true, 0.3, &worst);
+		printf("test_wmr_leds: phase in noise: found in %.0f %%, %d us from the middle at worst\n", s * 100, worst);
+		CHECK(s > 0.9);
+		CHECK(worst <= 1000);
+	}
+	{ // the clock's reading moves on while out of sight, then it comes back: found within 1.5 s
+		PhaseRun r;
+		r.Run(150, true, 0);
+		r.Run(60, false, 0);
+		r.truth -= 3300;
+		r.Run(45, true, 0);
+		CHECK(r.Run(300, true, 0) > 0.99);
+	}
+}
+
 int main()
 {
+	TestPhase();
 	// the packet that lights a frame set was asked for two frame sets before: the loop must not hunt
 	for (const double d : {0.3, 0.5, 0.8, 1.2, 2.0}) {
 		Brightness b;

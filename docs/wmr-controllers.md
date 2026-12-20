@@ -802,8 +802,49 @@ touches the devices, their calibration or their records, and camtap no longer ma
 Taking the library away first made the HAL fail to start (its bind mount leaves an empty file behind, which bionic's linker does
 not accept): the unit now preloads it only when it is there.
 
+### The flash put on the exposure by the cameras (2026-12-20, evening)
+
+What went wrong that afternoon, worn, in the driver's "WMR tracking" lines (`light`: the median blob amplitude brought to 1 m and
+brightness 100):
+
+- **The exposure at 60 us, gain 3** (nearly Meta's 38 us, tried against the sunlight): light 4 to 7, the left controller never
+  found, the right one in 5 to 100 % of the frame sets ("tracks 5 % of the time", user). Back to 400 us at gain 4
+  (`q1wmrhal.h`). Sunlight is the blob finder's job.
+- **The clock read from fast-polled exchanges only** (3221734, 7324d0f), with the phase measured on the table (-15.5 ms):
+  worn, light 7 to 21 for both. Back to the clock of fe33b72, the one in use when the user found the tracking "really good":
+  both controllers found in every frame set for about 30 s after q1wmrd starts (light 300 to 1300), then one of them in 0 to
+  45 %, light 10, its brightness at the top ("too bright", user). The q1wmrd log shows why. While a controller rests, its
+  link is polled slowly and the clock's bounds tighten to 1.9 ms. Once it is polled fast again, those bounds put the
+  middle 3.3 ms off, and the flash is 3 ms wide (q1wmr_ledsync.h, TimeSync). No reading of that clock held: four were
+  tried that day.
+- A brightness cap (80) was tried for a minute and taken out: the user wants the brightness set from what the cameras see,
+  as Windows does, and the brightness was only the symptom.
+
+The fix does not read the clock better: it lets the cameras say where the flash is (`wmr_leds.h`, `Phase`).
+- **Following the flash:** the driver asks q1wmrd for a phase (`q1wmr_shm::led_phase_us`, in the 4 bytes of padding that
+  were there, so the layout and its readers are unchanged). The phase alternates 0.7 ms either side of the one kept.
+  Every 6 frame sets a side, the one kept moves toward the side that gave more light: light over the brightness that lit
+  that frame set, the phase that lit it read back from `led_sent`.
+- **Found again:** not seen for half a second, the controller is looked for up to 6 ms either side, half the time on the
+  phase kept, so a controller that was only out of sight is found again at once.
+- **Safety:** only the time of the flash moves, never its brightness (LedLevel).
+
+Checked:
+- **Unit tests (`test_wmr_leds.cpp`):** the exposure gets all of the flash within 1.3 ms of its middle and a hundredth
+  beyond; two frame sets between asking and seeing.
+  - Off by ±1, ±3.3 or ±5 ms: found in 100 % of the frame sets 3 s on, within 0.5 ms of the middle.
+  - Out of sight for 3 s: found again in the first frame sets.
+  - A minute of ±30 % noise and 7 % lost sightings: within 0.73 ms.
+- **`wmr_sandbox.cpp`, the driver's whole code with the same flash model:** both clocks' readings jump by 3.3 ms at
+  b + 5 s.
+  - Without the lock: 17 to 20 cm off and the LEDs at 399, the afternoon's failure.
+  - With it: both followed, 1 to 4 mm (95 %), brightness 13 to 40, also at 3 times the speed and in the daylight room.
+- **On the headset:** installed (q1wmrd, driver), not yet seen with the controllers on.
+
 ## Left to do
 
+- The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent
+  looking for it).
 - Our own tracker worn, both controllers; the cameras' gain (4 now; 8 and 12 to compare: Windows uses 16).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.

@@ -111,6 +111,9 @@ struct q1wmr_shm
 	uint32_t magic;   //!< Q1WMR_SHM_MAGIC, written last at creation
 	uint32_t version; //!< Q1WMR_SHM_VERSION
 	uint32_t pid;     //!< q1wmrd's process id
-	uint32_t _pad;
+	//! written by driver_quest1: when each hand's LEDs flash, us from the exposure, found from what the cameras see
+	//! (wmr_leds.h, Phase); 0: q1wmrd's own (kLedPhaseNs). In the padding that was there (2026-12-20): the layout and
+	//! its readers are unchanged.
+	int16_t led_phase_us[2];
 	struct q1wmr_controller hand[2]; //!< [0] left, [1] right
 };

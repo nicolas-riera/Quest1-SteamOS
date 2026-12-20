@@ -253,6 +253,14 @@ void SetLeds(int hand, uint32_t pulse)
 		__atomic_store_n(&g_shm->hand[hand].led_pulse, pulse, __ATOMIC_RELEASE);
 }
 
+//! Sets when q1wmrd makes each controller flash, us from the exposure (0: its own phase; wmr_leds.h, Phase)
+void SetPhase(int hand, int us)
+{
+	std::lock_guard<std::mutex> l(g_shmLock);
+	if (g_shm)
+		__atomic_store_n(&g_shm->led_phase_us[hand], (int16_t)std::max(-30000, std::min(0, us)), __ATOMIC_RELEASE);
+}
+
 //! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), mapped read-only; mapped again when camtap's
 //! process (Meta's tracking service) made a new one
 class CtlFrames
@@ -449,15 +457,22 @@ bool LoadCameras(q1opt::Camera cams[Q1CAM_MAX_CAMS], bool ok[Q1CAM_MAX_CAMS])
 	return any;
 }
 
-//! The brightness of the LEDs in the frame set captured at t (q1wmr_shm.h, led_sent), 0 when not known
-int LitWith(const q1wmr_controller &c, int64_t t)
+//! The packet that lit the frame set captured at t (q1wmr_shm.h, led_sent): its brightness and phase, null when not known
+const q1wmr_led_sent *LitBy(const q1wmr_controller &c, int64_t t)
 {
 	for (uint32_t i = 0; i < Q1WMR_LED_RING && i < c.led_sent_count; i++) {
 		const q1wmr_led_sent &p = c.led_sent[(c.led_sent_count - 1 - i) % Q1WMR_LED_RING];
 		if (llabs(p.exposure_ns - t) < 8000000)
-			return (int)p.pulse;
+			return &p;
 	}
-	return 0;
+	return nullptr;
+}
+
+//! The brightness of the LEDs in the frame set captured at t, 0 when not known
+int LitWith(const q1wmr_controller &c, int64_t t)
+{
+	const q1wmr_led_sent *p = LitBy(c, t);
+	return p ? (int)p->pulse : 0;
 }
 
 //! a copy of one hand's slot as q1wmrd has it now, through the update thread's mapping
@@ -484,13 +499,14 @@ void OpticalLoop()
 	std::vector<q1opt::View> views;
 	q1opt::Tracker tracker;
 	q1wmrleds::Brightness bright[2];
+	q1wmrleds::Phase phase[2];
 	ImuFeed feed[2];
 	bool was[2] = {};
 	q1wmr_controller c[2];
 	// logged every 10 s while a controller is awake
 	struct Stats
 	{
-		int sets = 0, blobs = 0, late = 0, noHead = 0, awake[2] = {}, how[2][4] = {}, leds[2] = {};
+		int sets = 0, blobs = 0, late = 0, noHead = 0, awake[2] = {}, how[2][4] = {}, leds[2] = {}, looking[2] = {};
 		double ms = 0, worst = 0, px[2] = {}, light[2] = {};
 	} st;
 	double statAt = Now();
@@ -555,7 +571,7 @@ void OpticalLoop()
 		}
 		for (int h = 0; h < 2; h++) {
 			if (live[h] != was[h]) {
-				tracker.Forget(h), feed[h].Reset(), bright[h].Reset();
+				tracker.Forget(h), feed[h].Reset(), bright[h].Reset(), phase[h].Reset(), SetPhase(h, 0);
 				if (live[h]) {
 					std::vector<q1opt::Led> leds;
 					for (uint32_t i = 0; i < c[h].led_count && i < Q1WMR_MAX_LEDS; i++) {
@@ -606,6 +622,12 @@ void OpticalLoop()
 					g_fixes.fix[h].push_back({cap, s.fix, s.how != q1opt::Sighting::kTracked});
 			}
 			SetLeds(h, (uint32_t)(s.how == q1opt::Sighting::kNone ? bright[h].Missed() : bright[h].Seen(s.amplitude, LitWith(c[h], cap))));
+			{ // the flash on the exposure, from how much of it this one got
+				const q1wmr_led_sent *by = LitBy(c[h], cap);
+				const bool found = s.how != q1opt::Sighting::kNone;
+				SetPhase(h, phase[h].Step(by ? by->offset_us : 0, found, found && by && by->pulse ? s.amplitude / (double)by->pulse : 0));
+				st.looking[h] += phase[h].Looking();
+			}
 			st.awake[h]++, st.how[h][s.how]++;
 			st.leds[h] += s.fix.inliers, st.px[h] += s.fix.rmsPx;
 			// the light it gives, brought to 1 m and brightness 100 (about 100 when its LEDs flash on the exposure, 1
@@ -617,12 +639,14 @@ void OpticalLoop()
 		st.sets++, st.ms += ms, st.worst = std::max(st.worst, ms), st.late += ms > 33;
 		if (Now() - statAt > 10) {
 			if (st.awake[0] || st.awake[1]) {
-				char side[2][128];
+				char side[2][192];
 				for (int h = 0; h < 2; h++) {
 					const int *w = st.how[h], found = w[1] + w[2] + w[3];
-					snprintf(side[h], sizeof(side[h]), "%s %d of %d (%d by a search, %.1f LEDs, %.2f px), brightness %d, light %.0f",
+					snprintf(side[h], sizeof(side[h]),
+					         "%s %d of %d (%d by a search, %.1f LEDs, %.2f px), brightness %d, light %.0f, flash at %.1f ms (%d looking)",
 					         h ? "right" : "left", found, st.awake[h], w[2] + w[3], found ? (double)st.leds[h] / found : 0.0,
-					         found ? st.px[h] / found : 0.0, bright[h].Value(), found ? st.light[h] / found : 0.0);
+					         found ? st.px[h] / found : 0.0, bright[h].Value(), found ? st.light[h] / found : 0.0,
+					         phase[h].Kept() / 1000.0, st.looking[h]);
 				}
 				WLog("quest1: WMR tracking: %d frame sets, %.1f blobs, %.1f ms (worst %.0f, %d late, %d without the head); %s; %s\n",
 				     st.sets, (double)st.blobs / std::max(1, st.sets), st.ms / std::max(1, st.sets), st.worst, st.late, st.noHead,
@@ -840,9 +864,11 @@ void Loop()
 			wasLive[h] = live;
 		}
 	}
-	for (int h = 0; h < 2; h++)
+	for (int h = 0; h < 2; h++) {
 		if (wasLive[h])
 			SetLeds(h, 0);
+		SetPhase(h, 0); // q1wmrd's own until the next driver finds it again
+	}
 	{
 		std::lock_guard<std::mutex> l(g_shmLock);
 		g_shm = nullptr;
