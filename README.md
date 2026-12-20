@@ -10,10 +10,9 @@
 [![Watchers](https://img.shields.io/github/watchers/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/watchers)
 [![Forks](https://img.shields.io/github/forks/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/forks)
 [![Stars](https://img.shields.io/github/stars/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/stargazers)
-[![Written by Claude](https://img.shields.io/badge/written%20by-Claude-d97757?logo=anthropic&logoColor=white)](#steamos-on-the-oculus-quest)
 
 > **Disclaimer: this whole project was entirely vibecoded.** Every line of code, every
-> script and this README were written by an AI (Claude), directed and tested on real
+> script and this README were written by an AI, directed and tested on real
 > hardware by a human who did not write the code. It works on the headset it was tested on;
 > expect rough edges elsewhere, and use it at your own risk.
 
