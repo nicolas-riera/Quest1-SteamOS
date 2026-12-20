@@ -248,6 +248,19 @@ def test_network_manager_waits_for_wifi_stage_not_core():
     assert not re.search(r"After=android-modem\.service\b", dropin)
 
 
+def test_gpu_access_before_udev_coldplug():
+    text = read(STEAM)
+    early = unit_block(text, "/etc/tmpfiles.d/quest1-gpu.conf")
+    later = unit_block(text, "/etc/udev/rules.d/70-quest1-gpu.rules")
+    # Only fix up existing device nodes. Later uevents must grant the same access.
+    devices = ("ion", "kgsl-3d0")
+    assert sorted(line.split() for line in early.splitlines()) == [
+        ["z", "/dev/" + name, "0660", "root", "render", "-"] for name in devices
+    ]
+    for name in devices:
+        assert f'KERNEL=="{name}", GROUP="render", MODE="0660"' in later
+
+
 def test_steam_retries_once_quickly_then_backs_off():
     lines = unit_block(read(STEAM), "steam.service").splitlines()
     for setting in ("Restart=always", "RestartSec=1s", "RestartSteps=1", "RestartMaxDelaySec=5s"):

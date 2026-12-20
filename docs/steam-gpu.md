@@ -11,6 +11,29 @@ GL implementation parts: (gl=egl-angle,angle=vulkan)
 GL_RENDERER: ANGLE (Qualcomm, Vulkan 1.1.128 (Adreno (TM) 540 (0x05040001)), Qualcomm Technologies Inc. Adreno Vulkan Driver-512.555.0)
 ```
 
+## 2026-12-20: black after the Steam logo while the GPU node was still inaccessible
+
+On an installed Quest 1, the boot journal recorded 40 Adreno errors opening `/dev/kgsl-3d0` (permission
+denied) between 91 and 106 s. Monado selected the headset, but vrserver's OpenXR client got
+`VK_ERROR_INITIALIZATION_FAILED` creating its Vulkan instance at 96 and 102 s. The driver failed twice.
+vrserver stayed up without a headset. Retrying vrcmd gave error 108 and the dashboard waited for a
+vrcompositor that never started (26 session and 6 dashboard restarts at the first check).
+
+Two udev workers timed out and were killed at 196 s. The KGSL node's permission change and udev database
+timestamp were also around 196 s. With the node accessible, a Vulkan 1.1 probe as steamos succeeded even
+in vrserver's mount namespace. Restarting just SteamVR through the restart lock gave `VK_SUCCESS`,
+a running compositor, session and dashboard, and the wearer confirmed the UI was visible.
+
+`holo-steam-session.sh` now writes `quest1-gpu.conf` for systemd-tmpfiles to set the existing devtmpfs
+GPU and ION nodes to root:render 0660 before udev starts. The udev rules still cover later events.
+On a normal reboot of the same Quest with just these rules added for the GPU, temporary stat calls
+around the two systemd-tmpfiles device units measured both nodes at root:root 0600 at 3.97 s and
+root:render 0660 at 4.18 s. systemd-udevd started at 4.188 s. Checked read/write access as steamos.
+No KGSL permission errors. The driver got `VK_SUCCESS` at 35.39 s and the session and dashboard
+stayed up without retries. Steam and SteamVR each restarted once around a separate user manager
+shutdown at 24.52 s. This boot used the installed image's older service ordering and a silent splash.
+The test verified permission ordering. It did not reproduce the udev timeout or measure a boot time gain.
+
 ## How
 
 ```
