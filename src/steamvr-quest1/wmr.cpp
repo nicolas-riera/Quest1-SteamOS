@@ -26,6 +26,7 @@
 #include "wmr_blobs.h"
 #include "wmr_leds.h"
 #include "wmr_lost.h"
+#include "wmr_pad.h"
 #include "wmr_pose.h"
 #include "wmr_track.h"
 
@@ -76,7 +77,7 @@ enum Comp
 	C_TRIGGER_VALUE,
 	C_TRIGGER_CLICK,
 	C_GRIP_CLICK,
-	C_GRIP_VALUE, // G2
+	C_GRIP_VALUE, // the G2's; 0 or 1 on the others, for Steam Link VR (the Touch's grip is a value)
 	C_STICK_X,
 	C_STICK_Y,
 	C_STICK_CLICK,
@@ -86,6 +87,10 @@ enum Comp
 	C_PAD_CLICK,
 	C_PRIMARY,   // G2: A / X
 	C_SECONDARY, // G2: B / Y
+	C_PAD_LOWER_CLICK, // reference, Odyssey: the trackpad as the Touch's A / X and B / Y, for Steam Link VR (wmr_pad.h)
+	C_PAD_LOWER_TOUCH,
+	C_PAD_UPPER_CLICK,
+	C_PAD_UPPER_TOUCH,
 	C_COUNT
 };
 bool IsScalar(int c)
@@ -134,9 +139,10 @@ public:
 		                          VRScalarUnits_NormalizedOneSided);
 		in->CreateBooleanComponent(c, "/input/trigger/click", &comp[C_TRIGGER_CLICK]);
 		in->CreateBooleanComponent(c, "/input/grip/click", &comp[C_GRIP_CLICK]);
-		if (g2)
-			in->CreateScalarComponent(c, "/input/grip/value", &comp[C_GRIP_VALUE], VRScalarType_Absolute,
-			                          VRScalarUnits_NormalizedOneSided);
+		// Steam Link VR reads the Touch's grip, a value: without it the reference controller's grip did nothing on the PC
+		// (user, 2026-12-20)
+		in->CreateScalarComponent(c, "/input/grip/value", &comp[C_GRIP_VALUE], VRScalarType_Absolute,
+		                          VRScalarUnits_NormalizedOneSided);
 		in->CreateScalarComponent(c, "/input/joystick/x", &comp[C_STICK_X], VRScalarType_Absolute,
 		                          VRScalarUnits_NormalizedTwoSided);
 		in->CreateScalarComponent(c, "/input/joystick/y", &comp[C_STICK_Y], VRScalarType_Absolute,
@@ -152,6 +158,11 @@ public:
 			                          VRScalarUnits_NormalizedTwoSided);
 			in->CreateBooleanComponent(c, "/input/trackpad/touch", &comp[C_PAD_TOUCH]);
 			in->CreateBooleanComponent(c, "/input/trackpad/click", &comp[C_PAD_CLICK]);
+			// not in the input profile: only Steam Link VR reads them, by the Touch's paths (wmr_pad.h)
+			in->CreateBooleanComponent(c, hand ? "/input/a/click" : "/input/x/click", &comp[C_PAD_LOWER_CLICK]);
+			in->CreateBooleanComponent(c, hand ? "/input/a/touch" : "/input/x/touch", &comp[C_PAD_LOWER_TOUCH]);
+			in->CreateBooleanComponent(c, hand ? "/input/b/click" : "/input/y/click", &comp[C_PAD_UPPER_CLICK]);
+			in->CreateBooleanComponent(c, hand ? "/input/b/touch" : "/input/y/touch", &comp[C_PAD_UPPER_TOUCH]);
 		}
 		in->CreateHapticComponent(c, "/output/haptic", &haptic);
 		p->SetBoolProperty(c, Prop_DeviceProvidesBatteryStatus_Bool, true);
@@ -221,6 +232,7 @@ public:
 	double battery = -1;     //!< update thread: smoothed Battery Strength, 0..1
 	double batteryAt = 0;    //!< update thread: when it was last given to SteamVR
 	double batteryLast = 0;  //!< update thread: the last sample's time
+	q1wmrpad::Halves pad;    //!< update thread: the trackpad's half, for Steam Link VR
 	PropertyContainerHandle_t container = k_ulInvalidPropertyContainer;
 	VRInputComponentHandle_t haptic = k_ulInvalidInputComponentHandle;
 
@@ -668,9 +680,9 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 	d->Set(C_MENU, (b & Q1WMR_BTN_MENU) ? 1 : 0);
 	d->Set(C_TRIGGER_VALUE, s.trigger);
 	d->Set(C_TRIGGER_CLICK, s.trigger > 0.9f ? 1 : 0);
-	d->Set(C_GRIP_CLICK, (b & Q1WMR_BTN_SQUEEZE) || s.squeeze > 0.9f ? 1 : 0);
-	if (g2)
-		d->Set(C_GRIP_VALUE, s.squeeze);
+	const bool grip = (b & Q1WMR_BTN_SQUEEZE) || s.squeeze > 0.9f;
+	d->Set(C_GRIP_CLICK, grip ? 1 : 0);
+	d->Set(C_GRIP_VALUE, g2 ? s.squeeze : grip ? 1 : 0);
 	d->Set(C_STICK_X, s.stick[0]);
 	d->Set(C_STICK_Y, s.stick[1]);
 	d->Set(C_STICK_CLICK, (b & Q1WMR_BTN_STICK) ? 1 : 0);
@@ -682,7 +694,14 @@ void Update(WmrController *d, const q1wmr_controller &s, double now)
 		d->Set(C_PAD_X, touch ? s.pad[0] : 0);
 		d->Set(C_PAD_Y, touch ? s.pad[1] : 0);
 		d->Set(C_PAD_TOUCH, touch ? 1 : 0);
-		d->Set(C_PAD_CLICK, (b & Q1WMR_BTN_PAD_CLICK) ? 1 : 0);
+		const bool click = b & Q1WMR_BTN_PAD_CLICK;
+		d->Set(C_PAD_CLICK, click ? 1 : 0);
+		d->pad.Update(touch || click, s.pad[1]);
+		using H = q1wmrpad::Halves;
+		d->Set(C_PAD_LOWER_TOUCH, d->pad.Touched(H::LOWER) ? 1 : 0);
+		d->Set(C_PAD_LOWER_CLICK, d->pad.Clicked(H::LOWER, click) ? 1 : 0);
+		d->Set(C_PAD_UPPER_TOUCH, d->pad.Touched(H::UPPER) ? 1 : 0);
+		d->Set(C_PAD_UPPER_CLICK, d->pad.Clicked(H::UPPER, click) ? 1 : 0);
 	}
 
 	// battery: an exponential average over ~60 s, given to SteamVR every 10 s

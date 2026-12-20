@@ -50,6 +50,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_track.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_lost.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_wmr_pad.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
     ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),

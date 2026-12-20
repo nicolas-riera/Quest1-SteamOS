@@ -884,6 +884,18 @@ are not used. SteamVR's also toggle the dashboard with the Windows button, but t
   legacy state. Feeding them into those slots means hooking vrlink's ReadPathBatch too, to do with a stream to test
   (the PC's SteamVR is the user's).
 - Not yet tried with a stream.
+- Tried with a stream (user, 2026-12-20 evening): the controllers were too low on the PC, the grip did nothing and the
+  trackpad gave no A / B. Fixed:
+  - **The place.** The PC draws a Touch controller from the Touch's raw frame; a WMR controller's pose is its grip, so the
+    Touch's origin sat in the fist, 10 cm behind and 20 degrees under. The shim appends inverse(GripInRaw) (the Quest render
+    models' openxr_grip, controllers_xr.cpp) to a WMR controller's driver-from-head part before vrlink reads it
+    (`quest1_vrlink_grip_to_touch`, `test_vrlink_role.c`: the Touch raw frame's grip is the WMR grip again).
+  - **The grip.** vrlink reads the Touch's grip value; the reference controller had a click only. Every WMR controller
+    has `/input/grip/value` now (0 or 1 on the reference and Samsung ones).
+  - **The trackpad.** The reference and Samsung controllers get the Touch's `/input/a|b/click|touch` (`x|y` on the left),
+    from the half of the trackpad the thumb is on, the lower one A or X, with a hysteresis of 0.15 across the middle
+    (`wmr_pad.h`, `test_wmr_pad.cpp`). They are not in the input profile: games on the headset keep the trackpad.
+  - Checked: SteamVR creates the components without a warning (a simulated G2 and Odyssey); the stream again is the user's.
 
 ### A lost controller kept with the head, as Meta's tracker does (2026-12-20, evening)
 
