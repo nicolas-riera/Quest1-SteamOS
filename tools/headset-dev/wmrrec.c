@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: MIT
+/*
+ * TEST ONLY. wmrrec: records what Meta's controller tracker is given while WMR controllers are in use, for a bench that
+ * replays it into Meta's tracker without anyone wearing the headset (docs/wmr-controllers.md, "A bench for Meta's
+ * tracker"). Recorded, every CONTROLLER frame set camtap copies (the four cameras' pixels, lossless, with their capture
+ * times, exposure and gain), q1wmrd's shared memory (the IMU samples as the shim hands them on, the buttons, the LED
+ * model, rest and hidden flags, the LED brightness) and q1trackd's poses (the head, and the controllers as Meta's tracker
+ * placed them, to compare a replay with).
+ *
+ *   wmrrec record OUT SECONDS [--ring P] [--wmr P] [--track P]   (at most 600 s; stops early when /userdata runs short)
+ *   wmrrec info FILE                                              (what a recording holds, its gaps)
+ *
+ * The recording shows the room at the controllers' short exposure (lamps, windows) and holds a head motion: it stays on
+ * the headset (/userdata) and is deleted after its use, never copied into the repository (AGENTS.md, section 3).
+ *
+ * Built on the headset: gcc -std=gnu11 -O2 -Wall -Wextra -DWMRREC_ZSTD -o /run/wmrrec wmrrec.c -lzstd
+ * Without WMRREC_ZSTD the frames are stored raw (the unit test, tools/headset-dev/test_wmrrec.c).
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef WMRREC_ZSTD
+#include <zstd.h>
+#endif
+
+#include "../../src/q1track/q1track_shm.h"
+#include "../../src/q1wmr/q1wmr_shm.h"
+#include "../../src/steamvr-quest1/quest1_camera_ring.h"
+
+#define WMRREC_MAGIC "Q1WMRREC"
+#define WMRREC_VERSION 1u
+#define WMRREC_MAX_SECONDS 600
+#define WMRREC_MIN_FREE (4ull << 30) /* stop when the disk has less than this left */
+
+enum { REC_FRAMES = 1, REC_WMR = 2, REC_TRACK = 3, REC_NOTE = 4 };
+enum { PIX_RAW = 0, PIX_ZSTD = 1 };
+
+struct wmrrec_file_header
+{
+	char magic[8];
+	uint32_t version;
+	uint32_t slot_size;  /* sizeof(struct q1cam_ring_slot) */
+	uint32_t wmr_size;   /* sizeof(struct q1wmr_shm) */
+	uint32_t track_size; /* sizeof(struct q1track_shm) */
+	uint32_t wmr_version;
+	uint32_t track_version;
+	int64_t start_ns; /* CLOCK_MONOTONIC */
+	int64_t start_realtime_s;
+};
+struct wmrrec_record
+{
+	uint32_t type;
+	uint32_t len; /* of the payload that follows */
+	int64_t t_ns; /* CLOCK_MONOTONIC when recorded */
+};
+/* REC_FRAMES: struct q1cam_ring_slot, then for each cam[i].present one wmrrec_pixels and its data */
+struct wmrrec_pixels
+{
+	uint32_t method;   /* PIX_* */
+	uint32_t raw_len;  /* width * height (rows packed, the stride dropped) */
+	uint32_t data_len; /* bytes that follow */
+	uint32_t _pad;
+};
+
+static int64_t now_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static void *map_ro(const char *path, size_t *size)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	struct stat st;
+	void *p = MAP_FAILED;
+	if (fstat(fd, &st) == 0 && st.st_size > 0)
+		p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED)
+		return NULL;
+	*size = (size_t)st.st_size;
+	return p;
+}
+
+static volatile sig_atomic_t stop_flag;
+static void on_signal(int s)
+{
+	(void)s;
+	stop_flag = 1;
+}
+
+struct writer
+{
+	FILE *f;
+	int failed;
+	uint64_t bytes;
+};
+static void put(struct writer *w, const void *p, size_t n)
+{
+	if (!w->failed && n && fwrite(p, 1, n, w->f) != n)
+		w->failed = 1;
+	w->bytes += n;
+}
+static void put_record(struct writer *w, uint32_t type, const void *p, size_t n)
+{
+	struct wmrrec_record r = {type, (uint32_t)n, now_ns()};
+	put(w, &r, sizeof(r));
+	put(w, p, n);
+}
+static void note(struct writer *w, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void note(struct writer *w, const char *fmt, ...)
+{
+	char b[256];
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(b, sizeof(b), fmt, ap);
+	va_end(ap);
+	if (n > 0)
+		put_record(w, REC_NOTE, b, (size_t)(n < (int)sizeof(b) ? n : (int)sizeof(b) - 1));
+	fprintf(stderr, "wmrrec: %s\n", b);
+}
+
+/* seqlock copies: 0 when the writer was busy throughout */
+static int copy_wmr(const struct q1wmr_shm *s, struct q1wmr_shm *out)
+{
+	for (int tries = 0; tries < 50; tries++) {
+		uint32_t a0 = __atomic_load_n(&s->hand[0].seq, __ATOMIC_ACQUIRE);
+		uint32_t a1 = __atomic_load_n(&s->hand[1].seq, __ATOMIC_ACQUIRE);
+		memcpy(out, (const void *)s, sizeof(*out));
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (!(a0 & 1) && !(a1 & 1) && a0 == __atomic_load_n(&s->hand[0].seq, __ATOMIC_RELAXED) &&
+		    a1 == __atomic_load_n(&s->hand[1].seq, __ATOMIC_RELAXED))
+			return 1;
+		usleep(100);
+	}
+	return 0;
+}
+static int copy_track(const struct q1track_shm *s, struct q1track_shm *out)
+{
+	for (int tries = 0; tries < 50; tries++) {
+		uint32_t a = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+		memcpy(out, (const void *)s, sizeof(*out));
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (!(a & 1) && a == __atomic_load_n(&s->seq, __ATOMIC_RELAXED))
+			return 1;
+		usleep(100);
+	}
+	return 0;
+}
+
+/* a consumer's heartbeat for camtap (quest1_camera_ring.h): without it the CONTROLLER slots carry no pixels */
+static void touch_want(const char *ring_path)
+{
+	char p[512];
+	snprintf(p, sizeof(p), "%s.want", ring_path);
+	if (utimensat(AT_FDCWD, p, NULL, 0) != 0 && errno == ENOENT) {
+		int fd = open(p, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+		if (fd >= 0)
+			close(fd);
+	}
+}
+
+static int record(const char *out, double seconds, const char *ring_path, const char *wmr_path, const char *track_path,
+		  uint64_t min_free)
+{
+	if (seconds <= 0 || seconds > WMRREC_MAX_SECONDS) {
+		fprintf(stderr, "wmrrec: 0 < seconds <= %d\n", WMRREC_MAX_SECONDS);
+		return 2;
+	}
+	struct writer w = {0};
+	w.f = fopen(out, "wbx");
+	if (!w.f) {
+		fprintf(stderr, "wmrrec: %s: %s\n", out, strerror(errno));
+		return 1;
+	}
+	static char iobuf[4 << 20];
+	setvbuf(w.f, iobuf, _IOFBF, sizeof(iobuf));
+	struct sigaction sa = {0};
+	sa.sa_handler = on_signal;
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+
+	struct wmrrec_file_header h = {.version = WMRREC_VERSION,
+				       .slot_size = sizeof(struct q1cam_ring_slot),
+				       .wmr_size = sizeof(struct q1wmr_shm),
+				       .track_size = sizeof(struct q1track_shm),
+				       .wmr_version = Q1WMR_SHM_VERSION,
+				       .track_version = Q1TRACK_VERSION,
+				       .start_ns = now_ns(),
+				       .start_realtime_s = (int64_t)time(NULL)};
+	memcpy(h.magic, WMRREC_MAGIC, 8);
+	put(&w, &h, sizeof(h));
+
+	size_t ring_size = 0, wmr_size = 0, track_size = 0;
+	const struct q1cam_ring_header *ring = NULL;
+	const struct q1wmr_shm *wmr = NULL;
+	const struct q1track_shm *track = NULL;
+	uint8_t *pix = NULL;
+#ifdef WMRREC_ZSTD
+	uint8_t *zbuf = NULL;
+	size_t zcap = 0;
+#endif
+	uint32_t last_wc = 0;
+	uint64_t framesets = 0, lost = 0, torn = 0;
+	int64_t work_max_ns = 0, work_sum_ns = 0; /* copy, compression and write of a frame set */
+	uint32_t last_imu[2] = {0, 0};
+	uint64_t last_updates = 0;
+	int64_t last_wmr_ns = 0, last_track_ns = 0, last_touch_ns = 0, last_space_ns = 0;
+	const int64_t t_end = h.start_ns + (int64_t)(seconds * 1e9);
+	note(&w, "record %.1f s", seconds);
+	touch_want(ring_path);
+	last_touch_ns = now_ns();
+
+	while (!stop_flag && !w.failed) {
+		const int64_t t = now_ns();
+		if (t >= t_end)
+			break;
+		if (t - last_touch_ns > 1000000000) {
+			touch_want(ring_path);
+			last_touch_ns = t;
+		}
+		if (t - last_space_ns > 2000000000) {
+			struct statvfs sv;
+			if (statvfs(out, &sv) == 0 && (uint64_t)sv.f_bavail * sv.f_frsize < min_free) {
+				note(&w, "stopped: less than %llu MiB free", (unsigned long long)(min_free >> 20));
+				break;
+			}
+			last_space_ns = t;
+		}
+		/* the files may appear (or be recreated) while recording */
+		if (!ring) {
+			ring = map_ro(ring_path, &ring_size);
+			if (ring && (ring->magic != Q1CAM_RING_MAGIC || ring->slot_count != Q1CAM_RING_SLOTS ||
+				     ring_size < ring->header_size + (size_t)ring->slot_count * ring->slot_bytes)) {
+				munmap((void *)ring, ring_size);
+				ring = NULL;
+			}
+			if (ring) {
+				last_wc = __atomic_load_n(&ring->write_count, __ATOMIC_ACQUIRE);
+				pix = realloc(pix, ring->slot_bytes);
+			}
+		}
+		if (!wmr) {
+			wmr = map_ro(wmr_path, &wmr_size);
+			if (wmr && (wmr_size < sizeof(*wmr) || wmr->magic != Q1WMR_SHM_MAGIC || wmr->version != Q1WMR_SHM_VERSION)) {
+				munmap((void *)wmr, wmr_size);
+				wmr = NULL;
+			}
+		}
+		if (!track) {
+			track = map_ro(track_path, &track_size);
+			if (track && (track_size < sizeof(*track) || track->magic != Q1TRACK_MAGIC)) {
+				munmap((void *)track, track_size);
+				track = NULL;
+			}
+		}
+
+		int frames_now = 0;
+		if (ring) {
+			const uint32_t wc = __atomic_load_n(&ring->write_count, __ATOMIC_ACQUIRE);
+			if (wc != last_wc) {
+				if (wc - last_wc > 1)
+					lost += wc - last_wc - 1; /* written over before we came: the recorder is too slow */
+				last_wc = wc;
+				const int64_t work0 = now_ns();
+				const struct q1cam_ring_slot *sl = &ring->slot[(wc - 1) % ring->slot_count];
+				const uint8_t *area = (const uint8_t *)ring + ring->header_size +
+						      (size_t)((wc - 1) % ring->slot_count) * ring->slot_bytes;
+				struct q1cam_ring_slot meta;
+				const uint32_t s0 = __atomic_load_n(&sl->seq, __ATOMIC_ACQUIRE);
+				memcpy(&meta, (const void *)sl, sizeof(meta));
+				memcpy(pix, area, ring->slot_bytes);
+				__atomic_thread_fence(__ATOMIC_ACQUIRE);
+				if ((s0 & 1) || s0 != __atomic_load_n(&sl->seq, __ATOMIC_RELAXED) || meta.ncams > Q1CAM_MAX_CAMS) {
+					torn++;
+				} else {
+					/* payload: the slot, then each present camera's packed rows */
+					struct wmrrec_pixels px[Q1CAM_MAX_CAMS];
+					const uint8_t *data[Q1CAM_MAX_CAMS];
+					size_t payload = sizeof(meta);
+					static uint8_t packed[Q1CAM_MAX_CAMS][640 * 480];
+					for (uint32_t i = 0; i < meta.ncams; i++) {
+						const struct q1cam_ring_cam *c = &meta.cam[i];
+						if (!c->present)
+							continue;
+						const uint32_t raw = c->width * c->height;
+						if (c->width > 640 || c->height > 480 || c->stride < c->width ||
+						    (size_t)c->offset + (size_t)c->stride * (c->height - 1) + c->width > ring->slot_bytes) {
+							meta.cam[i].present = 0; /* not ours to guess */
+							continue;
+						}
+						for (uint32_t y = 0; y < c->height; y++)
+							memcpy(packed[i] + (size_t)y * c->width, pix + c->offset + (size_t)y * c->stride, c->width);
+						px[i] = (struct wmrrec_pixels){PIX_RAW, raw, raw, 0};
+						data[i] = packed[i];
+#ifdef WMRREC_ZSTD
+						const size_t bound = ZSTD_compressBound(raw);
+						if (zcap < bound * Q1CAM_MAX_CAMS) {
+							zcap = bound * Q1CAM_MAX_CAMS;
+							zbuf = realloc(zbuf, zcap);
+						}
+						uint8_t *z = zbuf + bound * i;
+						const size_t zn = ZSTD_compress(z, bound, packed[i], raw, 1);
+						if (!ZSTD_isError(zn) && zn < raw) {
+							px[i] = (struct wmrrec_pixels){PIX_ZSTD, raw, (uint32_t)zn, 0};
+							data[i] = z;
+						}
+#endif
+						payload += sizeof(px[i]) + px[i].data_len;
+					}
+					struct wmrrec_record r = {REC_FRAMES, (uint32_t)payload, now_ns()};
+					put(&w, &r, sizeof(r));
+					put(&w, &meta, sizeof(meta));
+					for (uint32_t i = 0; i < meta.ncams; i++)
+						if (meta.cam[i].present) {
+							put(&w, &px[i], sizeof(px[i]));
+							put(&w, data[i], px[i].data_len);
+						}
+					framesets++;
+					frames_now = 1;
+					const int64_t work = now_ns() - work0;
+					work_sum_ns += work;
+					work_max_ns = work > work_max_ns ? work : work_max_ns;
+				}
+			}
+		}
+		/* q1wmrd's state with every frame set, and whenever new IMU samples came (the ring holds ~280 ms), 10 ms apart */
+		if (wmr) {
+			const uint32_t c0 = __atomic_load_n(&wmr->hand[0].imu_count, __ATOMIC_RELAXED);
+			const uint32_t c1 = __atomic_load_n(&wmr->hand[1].imu_count, __ATOMIC_RELAXED);
+			if (frames_now || ((c0 != last_imu[0] || c1 != last_imu[1]) && t - last_wmr_ns >= 10000000) ||
+			    t - last_wmr_ns >= 200000000) {
+				static struct q1wmr_shm copy;
+				if (copy_wmr(wmr, &copy)) {
+					put_record(&w, REC_WMR, &copy, sizeof(copy));
+					last_imu[0] = copy.hand[0].imu_count;
+					last_imu[1] = copy.hand[1].imu_count;
+					last_wmr_ns = t;
+				}
+			}
+		}
+		/* Meta's poses through q1trackd, every 5 ms */
+		if (track && t - last_track_ns >= 5000000 && track->updates != last_updates) {
+			static struct q1track_shm copy;
+			if (copy_track(track, &copy)) {
+				put_record(&w, REC_TRACK, &copy, sizeof(copy));
+				last_updates = copy.updates;
+				last_track_ns = t;
+			}
+		}
+		usleep(2000);
+	}
+	note(&w, "end: %llu frame sets, %llu lost, %llu torn, %.1f ms a frame set (max %.1f)%s%s", (unsigned long long)framesets,
+	     (unsigned long long)lost, (unsigned long long)torn, framesets ? (double)work_sum_ns / framesets / 1e6 : 0.0,
+	     (double)work_max_ns / 1e6, stop_flag ? ", signal" : "", w.failed ? ", write error" : "");
+	if (fflush(w.f) != 0 || fsync(fileno(w.f)) != 0)
+		w.failed = 1;
+	fclose(w.f);
+	free(pix);
+#ifdef WMRREC_ZSTD
+	free(zbuf);
+#endif
+	fprintf(stderr, "wmrrec: %s: %.1f MB\n", out, (double)w.bytes / 1e6);
+	return w.failed ? 1 : 0;
+}
+
+/* what a recording holds */
+struct wmrrec_stats
+{
+	int truncated;
+	double length_s, frames_span_s, longest_gap_ms;
+	uint64_t frames, frameset_gaps, images, raw_bytes, stored_bytes;
+	uint64_t wmr_states, samples[2], samples_lost[2], connected[2];
+	uint64_t poses, head_valid, pos_tracked[2];
+};
+static int scan(const char *path, struct wmrrec_stats *st)
+{
+	memset(st, 0, sizeof(*st));
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		fprintf(stderr, "wmrrec: %s: %s\n", path, strerror(errno));
+		return 1;
+	}
+	struct wmrrec_file_header h;
+	if (fread(&h, sizeof(h), 1, f) != 1 || memcmp(h.magic, WMRREC_MAGIC, 8) || h.version != WMRREC_VERSION ||
+	    h.slot_size != sizeof(struct q1cam_ring_slot) || h.wmr_size != sizeof(struct q1wmr_shm) ||
+	    h.track_size != sizeof(struct q1track_shm)) {
+		fprintf(stderr, "wmrrec: %s: not a recording of this version\n", path);
+		fclose(f);
+		return 1;
+	}
+	uint32_t last_count[2] = {0, 0};
+	int have_count[2] = {0, 0};
+	uint64_t last_fs = 0;
+	int64_t first_cap = 0, last_cap = 0, dt_max = 0, t_last = h.start_ns;
+	struct wmrrec_record r;
+	static uint8_t buf[8 << 20];
+	while (fread(&r, sizeof(r), 1, f) == 1) {
+		if (r.len > sizeof(buf) || fread(buf, 1, r.len, f) != r.len) {
+			st->truncated = 1;
+			break;
+		}
+		t_last = r.t_ns;
+		if (r.type == REC_NOTE) {
+			printf("note +%.3f s: %.*s\n", (double)(r.t_ns - h.start_ns) / 1e9, (int)r.len, (const char *)buf);
+		} else if (r.type == REC_FRAMES && r.len >= sizeof(struct q1cam_ring_slot)) {
+			const struct q1cam_ring_slot *s = (const void *)buf;
+			if (st->frames && s->frameset != last_fs + 1)
+				st->frameset_gaps += s->frameset > last_fs ? s->frameset - last_fs - 1 : 1;
+			if (st->frames && s->capture_mono_ns - last_cap > dt_max)
+				dt_max = s->capture_mono_ns - last_cap;
+			if (!st->frames)
+				first_cap = s->capture_mono_ns;
+			last_fs = s->frameset;
+			last_cap = s->capture_mono_ns;
+			size_t o = sizeof(*s);
+			for (uint32_t i = 0; i < s->ncams && i < Q1CAM_MAX_CAMS; i++) {
+				if (!s->cam[i].present)
+					continue;
+				const struct wmrrec_pixels *p = (const void *)(buf + o);
+				if (o + sizeof(*p) > r.len || o + sizeof(*p) + p->data_len > r.len) {
+					st->truncated = 1;
+					break;
+				}
+				st->images++;
+				st->raw_bytes += p->raw_len;
+				st->stored_bytes += p->data_len;
+				o += sizeof(*p) + p->data_len;
+			}
+			st->frames++;
+		} else if (r.type == REC_WMR && r.len == sizeof(struct q1wmr_shm)) {
+			const struct q1wmr_shm *s = (const void *)buf;
+			for (int k = 0; k < 2; k++) {
+				const uint32_t c = s->hand[k].imu_count;
+				if (have_count[k] && c != last_count[k]) {
+					const uint32_t d = c - last_count[k];
+					st->samples[k] += d;
+					if (d > Q1WMR_IMU_RING)
+						st->samples_lost[k] += d - Q1WMR_IMU_RING;
+				}
+				last_count[k] = c;
+				have_count[k] = 1;
+				st->connected[k] += s->hand[k].connected != 0;
+			}
+			st->wmr_states++;
+		} else if (r.type == REC_TRACK && r.len == sizeof(struct q1track_shm)) {
+			const struct q1track_shm *s = (const void *)buf;
+			st->head_valid += s->head.valid && (s->head.status & Q1TRACK_POS_VALID);
+			for (int k = 0; k < 2; k++)
+				st->pos_tracked[k] +=
+					s->controller[k].connected && (s->controller[k].pose.status & Q1TRACK_POS_TRACKED);
+			st->poses++;
+		}
+	}
+	fclose(f);
+	st->length_s = (double)(t_last - h.start_ns) / 1e9;
+	st->frames_span_s = (double)(last_cap - first_cap) / 1e9;
+	st->longest_gap_ms = (double)dt_max / 1e6;
+	return 0;
+}
+
+static int __attribute__((unused)) info(const char *path)
+{
+	struct wmrrec_stats st;
+	if (scan(path, &st))
+		return 1;
+	printf("length %.1f s%s\n", st.length_s, st.truncated ? " (truncated)" : "");
+	printf("frame sets %llu over %.1f s, %llu missing by their counter, longest gap %.1f ms; %llu images, %.1f MB raw, "
+	       "%.1f MB stored\n",
+	       (unsigned long long)st.frames, st.frames_span_s, (unsigned long long)st.frameset_gaps, st.longest_gap_ms,
+	       (unsigned long long)st.images, (double)st.raw_bytes / 1e6, (double)st.stored_bytes / 1e6);
+	for (int k = 0; k < 2; k++)
+		printf("%s WMR: connected in %llu of %llu states, %llu IMU samples, %llu lost between states\n",
+		       k ? "right" : "left", (unsigned long long)st.connected[k], (unsigned long long)st.wmr_states,
+		       (unsigned long long)st.samples[k], (unsigned long long)st.samples_lost[k]);
+	printf("poses %llu: head valid %llu, left tracked %llu, right tracked %llu\n", (unsigned long long)st.poses,
+	       (unsigned long long)st.head_valid, (unsigned long long)st.pos_tracked[0], (unsigned long long)st.pos_tracked[1]);
+	return st.truncated;
+}
+
+#ifndef WMRREC_NO_MAIN
+int main(int argc, char **argv)
+{
+	if (argc >= 4 && !strcmp(argv[1], "record")) {
+		const char *ring = Q1CAM_CTL_RING_PATH, *wmr = Q1WMR_SHM_PATH, *track = Q1TRACK_SHM_PATH;
+		for (int i = 4; i + 1 < argc; i += 2) {
+			if (!strcmp(argv[i], "--ring"))
+				ring = argv[i + 1];
+			else if (!strcmp(argv[i], "--wmr"))
+				wmr = argv[i + 1];
+			else if (!strcmp(argv[i], "--track"))
+				track = argv[i + 1];
+		}
+		return record(argv[2], atof(argv[3]), ring, wmr, track, WMRREC_MIN_FREE);
+	}
+	if (argc == 3 && !strcmp(argv[1], "info"))
+		return info(argv[2]);
+	fprintf(stderr, "usage: wmrrec record OUT SECONDS [--ring P] [--wmr P] [--track P] | wmrrec info FILE\n");
+	return 2;
+}
+#endif

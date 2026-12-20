@@ -35,6 +35,12 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
 - `stallcatch.py SECONDS [OUTDIR] [MS]`: a flight recorder for the tracking's rare stalls: keeps the last seconds of who
   blocked, the memory reclaim and the storage's requests in a ftrace instance, saved when Meta's sensor HAL reports a
   packet that took MS (15) or more.
+- `wmrrec.c` (built on the headset: `gcc -std=gnu11 -O2 -DWMRREC_ZSTD -o /run/wmrrec wmrrec.c -lzstd`): `wmrrec record
+  OUT SECONDS` records what Meta's controller tracker is given while WMR controllers are in use (every CONTROLLER frame
+  set camtap copies, lossless; q1wmrd's shared memory; q1trackd's poses), for the bench that replays it
+  (docs/wmr-controllers.md, "A bench for Meta's tracker"); `wmrrec info FILE` says what a recording holds and its gaps.
+  The recording shows the room and holds a head motion: it stays on /userdata and is deleted after use, never copied
+  off. Its test: `test_wmrrec.c` (tests/test_native.py).
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.

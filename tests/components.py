@@ -146,7 +146,8 @@ COMPONENTS = {
     "device": dict(owns=["device/"], build=None, tests=["tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py"], headset="every script runs on the headset only"),
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py"],
                  headset="booting it (fastboot boot)"),
-    "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py"], headset=None),
+    "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tools/headset-dev/test_wmrrec.c"],
+                  headset=None),
     "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
                         headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }

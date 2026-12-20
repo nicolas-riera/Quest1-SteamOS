@@ -663,6 +663,49 @@ disabled; without q1wmrd's controllers the shim passes libsyncboss' list through
 shim installed there is fb18999's (2026-12-20, the sandbox's fix); the one before is kept as
 `/root/libq1wmrhal.so.pre-sandbox`.
 
+### What Meta's controller tracker does with our controllers (read 2026-12-20)
+
+Read in `libtrackingengines.so` (firmware v50, the constellation engine's code and log strings; nothing copied), to know
+what a bench has to reproduce and which inputs matter:
+
+- **Device type.** The tracker takes a controller's type from the device list, and a calibration can override it
+  (`"Device":{"DeviceType":...}` next to `TrackedObject`; "Overriding OS reported device type"). Ours gives none, so a WMR
+  controller is a Quest 1 Touch controller (JEDI) for it. The type picks a built-in tuning file (`Constellation_<type>`)
+  and, for JEDI and LCON only, a blob size checker made for those LEDs: the "Anomalous blob size detected => Resetting
+  matches" seen on 2026-12-19 comes from it. A type without a built-in tuning file is a fatal error in the engine (it
+  aborts), so the type is not something to try on the headset blind: one more thing for the bench.
+- **Online LED calibration.** The tracker refines the LED positions while it tracks ("Calibration moved too far from
+  base positions, restarting optimization"; LEDs not seen often enough dropped) and can write the result to a file. On the
+  development headset no such file exists (checked 2026-12-20): what it learns does not outlive the service.
+- **Flyaway and resets.** It detects a controller flying away itself ("Flyaway detected: Reset"), skips or resets on a
+  too large Mahalanobis distance, and re-initialises the 6DoF filter only once enough blobs match ("Not reinitializing
+  6DoF filter yet"). A lost controller goes through brute matching (model pairs and triangles, with a time budget),
+  which is where the other controller's LEDs can be taken (left or right, above).
+- **No way to record from inside.** The engine has a frame log of its own inputs (`frameLogEnabled`, a JSON dataset
+  with IMU, frame, compute, config and button logs), but it is switched by its built-in configuration only: no system
+  property or file turns it on. `/data/misc/tracking/recordings/debug_sequences` is the hand tracker's. So the bench
+  records with our own hooks.
+- **Head pose needed.** The constellation engine places controllers from the head's pose ("No HMD prediction for
+  Constellation"). With nobody wearing the headset and the panels off, Meta's head tracking gives no valid pose (q1trackd:
+  0/500 head samples valid, 2026-12-20 03:23); with the panels on (`QUEST1_IGNORE_PROX`) it did (2026-11-21).
+
+### A bench for Meta's tracker (2026-12-20, in progress)
+
+The headset still on a table, panels on at the lowest brightness, someone moving the WMR controllers in front of it:
+the head's pose is then the same live as in the recording, so only the controllers' side has to be replayed: the
+CONTROLLER frame sets (their pixels replaced inside trackingservice by the recorded ones, where camtap hooks) and
+q1wmrd's shared memory (the IMU samples, buttons, rest), dated again against the live frames' capture times.
+
+- Recording: `tools/headset-dev/wmrrec.c` (test only) writes every CONTROLLER frame set camtap copies (the four cameras,
+  lossless, zstd), q1wmrd's shared memory with each frame set and at least every 10 ms while samples come (its ring
+  holds ~280 ms), and q1trackd's poses every 5 ms (Meta's result, to compare a replay with). Its test
+  (`test_wmrrec.c`, simulated producers): 30 frame sets in 1 s, none missing, every pixel as written, every IMU sample.
+  On the headset with zstd: 7.1 ms a frame set (19.3 at most) for the 33 ms between them; it runs in the `rest` CPU set
+  (4-7), Meta's tracking in `tracking` (0-3). The recording shows the room and holds a head motion: it stays on
+  `/userdata` and is deleted after use.
+- Replay: to write (a preload next to camtap that swaps the CONTROLLER pixels, and a stand-in for q1wmrd fed from the
+  recording); checked first on the recording itself: two replays must give the same poses, close to the recorded ones.
+
 ## Left to do
 
 - Paused (above). To start again from: both controllers tracked together, worn; the left or right confusion (the hiding

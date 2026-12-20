@@ -50,6 +50,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_acquire.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
+    ("tools/headset-dev/test_wmrrec.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
@@ -63,6 +64,8 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, fork(), mmap(), mkdtemp()
     "src/q1track/test_q1wmrhal_sim.c": "the sandbox forks a process per scenario and maps q1wmrd's shared memory",
+    # threads, mmap(), mkdtemp()
+    "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
 }
 
 
