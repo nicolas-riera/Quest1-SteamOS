@@ -234,8 +234,12 @@ static std::atomic<int> g_truth[2] = {{-16645}, {-15645}};
 //! found at all at brightness 150 to 399, 2026-12-20)
 static double Covered(int e)
 {
-	const int a = std::abs(e);
-	return a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99;
+	double best = 0;
+	for (const int k : {-11096, 0, 11096}) { // the train's three flashes
+		const int a = std::abs(e + k);
+		best = std::max(best, a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99);
+	}
+	return best;
 }
 static double g_cover[2] = {1, 1};
 

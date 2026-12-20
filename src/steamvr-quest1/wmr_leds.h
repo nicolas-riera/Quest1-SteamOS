@@ -80,7 +80,10 @@ public:
 	static constexpr int kSamples = 6;     //!< frame sets on each side before a move (0.4 s)
 	static constexpr int kHuntAfter = 15;  //!< frame sets without a sighting before it is looked for (0.5 s)
 	static constexpr int kInView = 10;     //!< a miss this soon after a sighting is a flash beside the exposure
-	static constexpr int kRange = 8000;    //!< us either side of q1wmrd's own (the flashes are 11.1 ms apart)
+	//! us either side of q1wmrd's own phase. Worn (2026-12-20) both controllers settled 6 ms from it, -22.8 ms, and one went
+	//! to -24.2 after a jump: 8 ms was too few. Beyond, the next flash of the train is used (three, kPeriod apart).
+	static constexpr int kRange = 12000;
+	static constexpr int kPeriod = 11096; //!< us between the train's flashes (the firmware's ramp_controller.c)
 	static constexpr int kHold = 2;        //!< frame sets on each phase looked at
 	static constexpr int kProbe[16] = {0, 1500, 0, -1500, 0, 3000, 0, -3000, 0, 4500, 0, -4500, 0, 6000, 0, -6000};
 
@@ -108,7 +111,11 @@ public:
 				centre = Clamp(used);
 			return Ask();
 		}
-		const int d = used ? used - centre : 0;
+		int d = used ? used - centre : 0; // within half a period: an asked phase may be on the train's next flash (Clamp)
+		if (d > kPeriod / 2)
+			d -= kPeriod;
+		else if (d < -kPeriod / 2)
+			d += kPeriod;
 		const int side = d > kDither / 2 ? 0 : d < -kDither / 2 ? 1 : -1;
 		if (side >= 0 && (seen || unseen < kInView)) {
 			sum[side] += seen ? light : 0, n[side]++;
@@ -123,7 +130,14 @@ public:
 	}
 
 private:
-	int Clamp(int v) const { return std::max(home - kRange, std::min(home + kRange, std::max(-30000, std::min(-1, v)))); }
+	int Clamp(int v) const
+	{
+		if (v < home - kRange)
+			v += kPeriod;
+		else if (v > home + kRange)
+			v -= kPeriod;
+		return std::max(-30000, std::min(-1, v)); // what q1wmrd takes
+	}
 	int Ask()
 	{
 		flip = !flip;

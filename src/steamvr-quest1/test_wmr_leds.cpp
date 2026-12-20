@@ -27,8 +27,12 @@ static int Amplitude(double distance, int level)
 //! hundredth beyond (2026-12-20, worn: light 300 to 600 on it; beside it not found at all at brightness 150 to 399)
 static double Covered(int e)
 {
-	const int a = std::abs(e);
-	return a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99;
+	double best = 0;
+	for (const int k : {-11096, 0, 11096}) { // the train's three flashes
+		const int a = std::abs(e + k);
+		best = std::max(best, a <= 1300 ? 1 : a >= 1700 ? 0.01 : 1 - (a - 1300) / 400.0 * 0.99);
+	}
+	return best;
 }
 
 //! The phase followed over a run: the true one jumps as the clock's reading does, the controller leaves the cameras' view
@@ -49,8 +53,9 @@ struct PhaseRun
 			const bool s = inView && c > 0.2 && Rnd() >= noise / 4;
 			seen += s;
 			asked[2] = asked[1], asked[1] = asked[0], asked[0] = p.Step(used, s, s ? c : 0);
-			if (worst && p.Kept())
-				*worst = std::max(*worst, std::abs(p.Kept() - truth));
+			if (worst && p.Kept()) // from the nearest of the train's flashes
+				*worst = std::max(*worst, std::min({std::abs(p.Kept() - truth), std::abs(p.Kept() - truth - 11096),
+				                                    std::abs(p.Kept() - truth + 11096)}));
 		}
 		return (double)seen / frames;
 	}
@@ -92,6 +97,20 @@ static void TestPhase()
 		printf("test_wmr_leds: phase in noise: found in %.0f %%, %d us from the middle at worst\n", s * 100, worst);
 		CHECK(s > 0.9);
 		CHECK(worst <= 1000);
+	}
+	{ // the clock's reading drifts 20 ms away in 5 minutes (67 us a second: the drift read worn is 10 to 17), beyond the
+	  // range: the train's next flash taken, still found
+		PhaseRun r;
+		r.Run(150, true, 0);
+		int seen = 0;
+		for (int i = 0; i < 9000; i++) {
+			if (i % 45 == 0)
+				r.truth -= 100;
+			seen += r.Run(1, true, 0) > 0;
+		}
+		printf("test_wmr_leds: phase drifting 20 ms in 5 min: found in %.1f %%, kept at %.1f ms\n", seen / 90.0, r.p.Kept() / 1000.0);
+		CHECK(seen > 9000 * 0.99);
+		CHECK(r.p.Kept() >= -16645 - 12000 && r.p.Kept() <= -16645 + 12000);
 	}
 	{ // the clock's reading moves on while out of sight, then it comes back: found within 1.5 s
 		PhaseRun r;
