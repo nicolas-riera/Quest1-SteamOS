@@ -867,12 +867,29 @@ The dashboard's own bindings for these two types come from SteamVR (`resources/c
 `..._hpmotioncontroller.json`): an application's bindings win over a driver's. So `quest1_wmr_*_vrcompositor_bindings.json`
 are not used. SteamVR's also toggle the dashboard with the Windows button, but they have no recenter on a long press.
 
+### Steam Link VR (2026-12-20, evening)
+
+- **What the PC accepts:** its `driver_vrlink.dll` takes Frame, Touch, Pico, Vive Focus 3 and PS VR2 controllers only
+  ("[SVLController] Activate Error: Unsupported controller type", read in the DLL's strings). It has no WMR type, and
+  Valve's driver is not ours to change. So vrlink shows the WMR controllers to the PC as Touch controllers, the type
+  Microsoft's own G2 profile falls back to.
+- **Nothing was sent before:** vrlink sends nothing for a controller without a legacy controller state, and the WMR
+  types had no `vrlink.client` binding. They have one now, in the Touch one's layout.
+- **The hands:** `quest1_vrlink.c` told the hands apart by "Left"/"Right" in the model, which a WMR model lacks
+  ("WindowsMR: 0x045E/0x065B"), so they got no identity. The serial is read too now (`quest1_vrlink_role.h`,
+  `test_vrlink_role.c`).
+- **The controls:** vrlink reads them by their Touch paths. The G2 has the same ones (A, B, X, Y, stick, trigger, grip).
+  The reference and Samsung controllers have no A/B/X/Y: their trackpad and menu button reach the PC only through the
+  legacy state. Feeding them into those slots means hooking vrlink's ReadPathBatch too, to do with a stream to test
+  (the PC's SteamVR is the user's).
+- Not yet tried with a stream.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent
   looking for it).
 - Our own tracker worn, both controllers; the cameras' gain (4 now; 8 and 12 to compare: Windows uses 16).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
-- Steam Link VR (vrlink): the WMR controllers shown to the PC as WMR controllers of their kind.
+- Steam Link VR: tried with a stream; the reference controller's trackpad and menu button in the Touch A/B slots.
 - The dashboard's WMR bindings are SteamVR's (no long press to recenter).
 - The CPU time of the driver's two threads with both controllers, on the headset.

@@ -34,6 +34,7 @@ NATIVE = [
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),

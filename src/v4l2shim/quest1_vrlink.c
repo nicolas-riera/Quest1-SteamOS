@@ -43,6 +43,7 @@
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
+#include "quest1_vrlink_role.h"
 #include "quest1_vrlink_tick.h"
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
@@ -52,7 +53,6 @@
 
 // IVRSystem_026's methods, counted in its vtable (openvr.h; float at 23 confirmed in vrlink's own calls)
 enum { SLOT_ARRAY = 27, SLOT_STRING = 28, NSLOTS = 512 };
-enum { HMD, LEFT, RIGHT, OTHER };
 
 typedef uint32_t (*get_string_t)(void *self, uint32_t dev, int prop, char *buf, uint32_t size, int *err);
 typedef uint32_t (*get_array_t)(void *self, uint32_t dev, int prop, uint32_t tag, void *buf, uint32_t size, int *err);
@@ -93,7 +93,11 @@ static int role_of(void *self, uint32_t dev)
 		char model[128] = "";
 		int err = 0;
 		real_string(self, dev, 1001, model, sizeof(model), &err);
-		int r = err ? OTHER : strstr(model, "Left") ? LEFT : strstr(model, "Right") ? RIGHT : OTHER;
+		const bool haveModel = !err;
+		char serial[128] = "";
+		err = 0;
+		real_string(self, dev, 1002, serial, sizeof(serial), &err);
+		int r = quest1_vrlink_role(haveModel ? model : NULL, err ? NULL : serial);
 		if (dev >= sizeof(roles))
 			return r;
 		roles[dev] = (signed char)(r + 1);

@@ -117,6 +117,10 @@
 		{
 			"app_key": "openvr.component.vrcompositor",
 			"binding_url": "quest1_wmr_vrcompositor_bindings.json"
+		},
+		{
+			"app_key": "vrlink.client",
+			"binding_url": "quest1_wmr_vrlink_bindings.json"
 		}
 	]
 }
