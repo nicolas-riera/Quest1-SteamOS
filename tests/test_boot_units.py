@@ -681,3 +681,64 @@ echo mesh > "$4"
     (tmp_path / "handskel.bin").unlink()
     (tmp_path / "fail-extract").touch()
     run(8, ok=False)
+
+
+BOTH_OFF = ('{"dashboard":{"enableDashboard":false},'
+            '"steamvr":{"startDashboardFromAppLaunch":false}}')
+
+
+@pytest.mark.parametrize("settings,state,expected", [
+    (None, None, ["vrdashboard"]),
+    ("{", None, ["vrdashboard"]),
+    ("{}", None, ["vrdashboard"]),
+    ('{"dashboard":{"enableDashboard":false}}', None, ["vrdashboard"]),
+    ('{"dashboard":{"enableDashboard":false},"steamvr":{"startDashboardFromAppLaunch":true}}', None, ["vrdashboard"]),
+    ('{"dashboard":{"enableDashboard":true},"steamvr":{"startDashboardFromAppLaunch":false}}', None, ["vrdashboard"]),
+    # Both switches off: the unit still runs vrdashboard while it is up, so keep waiting.
+    (BOTH_OFF, "active", ["quest1-frame-dashboard.service", "vrdashboard"]),
+    # Both switches off and the unit is gone: nothing will open the dashboard, skip the wait.
+    (BOTH_OFF, "inactive", ["quest1-frame-dashboard.service"]),
+    (BOTH_OFF, "failed", ["quest1-frame-dashboard.service"]),
+])
+def test_overlay_wait_respects_dashboard_settings(tmp_path, monkeypatch, settings, state, expected):
+    source = read(DEVICE / "holo-desktop.sh")
+    unit = unit_block(source, "quest1-apps.service")
+    assert unit.index("vrcompositor") < unit.index("ExecStartPre=/usr/local/sbin/q1-wait-dashboard")
+    config = tmp_path / ".local/share/Steam/config/steamvr.vrsettings"
+    if settings is not None:
+        config.parent.mkdir(parents=True)
+        config.write_text(settings, encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    calls = []
+
+    def probe(cmd, **kwargs):
+        calls.append(cmd[-1])
+        if cmd[0] == "systemctl":
+            return subprocess.CompletedProcess(cmd, 0, (state + "\n") if state else "")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", probe)
+    exec(unit_block(source, "q1-wait-dashboard"), {"__name__": "__main__"})
+    assert calls == expected
+
+
+def test_first_boot_swap_does_not_wait_for_tmp_mount():
+    setup = read(DEVICE / "native-setup.sh")
+    unit = unit_block(setup, "quest1-swapfile.service")
+    assert "After=local-fs.target" not in unit
+    assert "RequiresMountsFor=/var/swap" in unit
+    assert "After=systemd-remount-fs.service" in unit
+    assert "Before=var-swap-swapfile.swap" in unit
+    assert "ConditionPathExists=!/var/swap/swapfile" in unit
+
+
+def test_tracking_setup_prepares_binder_before_nonroot_clients(tmp_path):
+    text = read(TRACKING)
+    setup = shell_func(text, "setup")
+    command = next(line.strip() for line in setup.splitlines() if "/dev/ashmem" in line and "chmod" in line)
+    for name in ("ashmem", "binder", "hwbinder", "vndbinder"):
+        (tmp_path / name).touch(mode=0o600)
+    subprocess.run([sh_or_skip(), "-c", command.replace("/dev/", "./")],
+                   cwd=tmp_path, check=True, timeout=3)
+    assert all(node.stat().st_mode & 0o777 == 0o666 for node in tmp_path.iterdir())
+    assert "After=android-tracking-setup.service" in shell_func(text, "install_units")

@@ -152,7 +152,9 @@ json.dump(cfg, open(out, "w"), indent=1)
 PY
 
 	# device nodes, as Android's ueventd.rc sets them (devtmpfs resets them each boot)
-	chmod 0666 /dev/ashmem
+	# Apply the existing 60-quest1-binder.rules modes before non-root clients start.
+	# On 2026-12-19 ashmemd opened Binder at 6.29 s, before udev ran at 8.21 s.
+	chmod 0666 /dev/ashmem /dev/binder /dev/hwbinder /dev/vndbinder
 	# Android cpuset groups: libosutils moveToCpuSet() writes thread ids to /dev/cpuset/<group>/tasks and
 	# aborts trackingservice when the file is missing. Plain RAM files (no pinning; q1-cpuset pins the units).
 	# Same idea as the Quest 2 port (github.com/URFAVF3MBOY/quest2-steamos, tracking-kit), own implementation.

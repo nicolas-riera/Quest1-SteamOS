@@ -103,7 +103,9 @@ cat > $S/quest1-swapfile.service <<'E'
 [Unit]
 Description=Create the swap file (first boot)
 DefaultDependencies=no
-After=local-fs.target
+# tmp.mount waits for swap.target. Waiting for local-fs.target here creates a cycle.
+RequiresMountsFor=/var/swap
+After=systemd-remount-fs.service
 Before=var-swap-swapfile.swap
 ConditionPathExists=!/var/swap/swapfile
 

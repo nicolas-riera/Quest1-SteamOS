@@ -79,10 +79,13 @@ rpc() {
 	setsid $E $V/pd-mapper > $L/pd-mapper.log 2>&1 &
 	wait_proc pd-mapper || { echo "android-modem: pd-mapper did not start" >&2; return 1; }
 	sleep 0.3 # let pd-mapper register its QRTR service before the ADSP asks for its PDRs
+	# Both daemons start at once and are polled together: they are independent, and waiting for
+	# each in turn made the rpc stage pay two polls in series (2026-12-19).
 	for d in rmt_storage tftp_server; do
 		setsid $E $V/$d > $L/$d.log 2>&1 &
-		wait_proc "$d" || { echo "android-modem: $d did not start" >&2; return 1; }
 	done
+	wait_proc rmt_storage || { echo "android-modem: rmt_storage did not start" >&2; return 1; }
+	wait_proc tftp_server || { echo "android-modem: tftp_server did not start" >&2; return 1; }
 	mv "$L/rpc-starting" "$L/rpc"
 }
 

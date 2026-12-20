@@ -103,6 +103,48 @@ EOF
 # Apps Steam starts from its "+" menu run on Steam's X display (:1), which Remote Play streams: q1apps (built by
 # tools/build-native.sh) covers it and shows each app in its own dashboard overlay, gamescope's part on the Frame
 [ -x /usr/local/bin/q1apps ] || echo "holo-desktop: /usr/local/bin/q1apps missing (tools/build-native.sh)" >&2
+cat > /usr/local/sbin/q1-wait-dashboard <<'EOF'
+#!/usr/bin/python3
+"""Wait for Valve's dashboard only when SteamVR can actually launch it."""
+import json
+import subprocess
+import time
+from pathlib import Path
+
+UNIT = "quest1-frame-dashboard.service"
+
+
+def disabled():
+    # Both switches off: SteamVR neither shows the dashboard nor opens it from an app launch.
+    # The unit still runs vrdashboard while it is up, so skip the wait only when that unit is
+    # gone too. Never infer this from a missing process, which also happens during a normal
+    # dashboard start; an answer we cannot read keeps the wait.
+    settings = Path.home() / ".local/share/Steam/config/steamvr.vrsettings"
+    try:
+        config = json.loads(settings.read_text(encoding="utf-8"))
+        both = (config["dashboard"]["enableDashboard"] is False
+                and config["steamvr"]["startDashboardFromAppLaunch"] is False)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not both:
+        return False
+    try:
+        r = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", UNIT],
+                           capture_output=True, text=True, timeout=10)
+        return r.returncode == 0 and r.stdout.strip() in ("inactive", "failed")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+if __name__ == "__main__" and not disabled():
+    for _ in range(30):
+        if subprocess.run(["pgrep", "-u", "steamos", "-x", "vrdashboard"],
+                          stdout=subprocess.DEVNULL).returncode == 0:
+            break
+        time.sleep(2)
+EOF
+chmod 755 /usr/local/sbin/q1-wait-dashboard
+
 cat > /etc/systemd/system/quest1-apps.service <<'EOF'
 [Unit]
 Description=Apps started by Steam, each in its own SteamVR dashboard overlay (q1apps)
@@ -118,11 +160,11 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 Environment=LD_PRELOAD=/opt/hybris/lib/libbionictls.so
 Environment=LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib QUEST1_STEAMVR_COMPAT=1
 Nice=5
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 2; done; exit 1'
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 120); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 0.5; done; exit 1'
 # An overlay client that connects while no vrdashboard runs starts one itself, in its own cgroup (docs/passthrough.md):
 # q1apps then held SteamVR's dashboard, and the dashboard bar was gone each time q1apps exited after its last app
 # (2026-12-12). Wait for quest1-frame-dashboard's vrdashboard first (60 s at most, then start anyway).
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do pgrep -u steamos -x vrdashboard >/dev/null && exit 0; sleep 2; done; exit 0'
+ExecStartPre=/usr/local/sbin/q1-wait-dashboard
 ExecStart=/usr/local/bin/q1apps
 # also when q1apps exits on purpose: 5 s after the last app closed, so that SteamVR destroys its parked overlays
 Restart=always
