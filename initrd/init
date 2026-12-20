@@ -17,7 +17,31 @@ mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t configfs configfs /sys/kernel/config
 exec >/dev/kmsg 2>&1
 log() { echo "holo-init: $*"; }
-phase() { log "phase=$1 t=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)"; }
+# /proc moves into the real root before the final marker. Use the shell
+# builtin so logging early boot does not fork another busybox each time.
+phase() {
+	read -r uptime_s idle_s < "${2:-}/proc/uptime" || uptime_s=
+	log "phase=$1 t=$uptime_s"
+}
+# After kill -9 -1 the initramfs daemons are dying, and switch_root needs the old root free of
+# live processes before the mounts move. Poll /proc until only PID 1 (this shell) is left: a
+# process counts as live while its exe symlink exists (a zombie has none). ~500 ms at most, then
+# hand over whatever is left. The fixed 0.2 s this replaced was paid on every boot; the daemons
+# are gone in tens of milliseconds (2026-12-19). $1: proc directory, for the host test.
+drain() {
+	n=0
+	while [ "$n" -lt 50 ]; do
+		live=
+		for d in "${1:-/proc}"/[0-9]*; do
+			[ "${d##*/}" = 1 ] && continue
+			[ -L "$d/exe" ] && { live=1; break; }
+		done
+		[ -z "$live" ] && return 0
+		n=$((n + 1))
+		sleep 0.01
+	done
+	return 1
+}
 log "mode=$MODE"
 phase start
 
@@ -86,10 +110,12 @@ if [ "$MODE" = holo ]; then
 		log "root: $ROOT"
 		phase root
 		# hand over: the gadget (usb0 + ttyGS0) stays bound; systemd-networkd and
-		# serial-getty@ttyGS0 take it from here. Kill every initramfs process.
+		# serial-getty@ttyGS0 take it from here. Kill every initramfs process, then wait for
+		# them to actually leave before the mounts move (drain, bounded).
 		log "switching to holo"
 		phase handoff-start
-		kill -9 -1; sleep 0.2
+		kill -9 -1
+		drain
 		umount /dev/pts
 		mount --move /dev /newroot/dev; mount --move /run /newroot/run
 		mount --move /proc /newroot/proc; mount --move /sys /newroot/sys
@@ -109,7 +135,7 @@ if [ "$MODE" = holo ]; then
 		touch $H/udhcpd.leases
 		chroot /newroot /run/holo-init/busybox udhcpd /run/holo-init/udhcpd.conf
 		chroot /newroot /run/holo-init/busybox telnetd -l /run/holo-init/sh -b 192.168.77.1
-		phase switch-root
+		phase switch-root /newroot
 		exec switch_root /newroot /usr/lib/systemd/systemd --log-target=kmsg --log-level=info
 	fi
 	log "holo mount failed, staying in initramfs"

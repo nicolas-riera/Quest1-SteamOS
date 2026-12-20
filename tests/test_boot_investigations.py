@@ -4,6 +4,7 @@ the Vulkan layer. Run without a headset; the measurements themselves are on the 
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -132,10 +133,10 @@ def test_visual_timeline_and_warnings():
 def test_blanking_timeouts_preserved_and_markers_present():
     timeouts = analysis.blanking_timeouts_from_sources(ROOT)
     assert timeouts == {"splash_hold_s": 60, "logo_give_up_s": 90}
-    splash = (Path(ROOT) / "src/q1splash/q1splash.c").read_text()
+    splash = (Path(ROOT) / "src/q1splash/q1splash.c").read_text(encoding="utf-8")
     assert "q1splash: cached first frame on the panels" in splash
     assert "q1splash: first animated frame on the panels" in splash
-    init = (Path(ROOT) / "initrd/init").read_text()
+    init = (Path(ROOT) / "initrd/init").read_text(encoding="utf-8")
     for p in ("start", "gadget", "network", "discover", "mount-start", "userdata-mounted",
               "loop-start", "loop-mounted", "root", "handoff-start", "switch-root"):
         assert "phase " + p in init, p
@@ -253,8 +254,8 @@ def test_layer_sources_log_the_timing_lines_parsed():
     }
     base = Path(ROOT) / "src/vklayer-steamvr"
     for fname, needle in texts.items():
-        assert needle in (base / fname).read_text(), fname
-    pc = (base / "quest1_compat_pcache.c").read_text()
+        assert needle in (base / fname).read_text(encoding="utf-8"), fname
+    pc = (base / "quest1_compat_pcache.c").read_text(encoding="utf-8")
     assert "timing: pipeline cache write %zu KB in %llu us" in pc
 
 
@@ -393,7 +394,7 @@ def test_headset_scripts_parse_and_run_help():
         assert r.returncode == 0, r.stderr
         r = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, timeout=30)
         assert r.returncode == 0, r.stderr
-    capture = (TOOLS / "headset-dev/boot-capture.py").read_text()
+    capture = (TOOLS / "headset-dev/boot-capture.py").read_text(encoding="utf-8")
     # templates need an instance and -.mount starts with a dash: both made systemctl show abort a whole batch
     assert '"@" not in' in capture
     assert 'args + ["--"] + names' in capture
@@ -416,3 +417,51 @@ def test_samplers_produce_analyzable_jsonl(tmp_path):
     mem_rep = analysis.analyze_memory(analysis.parse_jsonl(mem_out.read_text()))
     assert mem_rep["samples"] >= 1
     assert mem_rep["mem_available_kb"]["min"] is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="initramfs shell")
+def test_last_marker_reads_moved_proc(tmp_path):
+    init = (Path(ROOT) / "initrd/init").read_text(encoding="utf-8")
+    code = init[init.index("log() {"):init.index('log "mode=')]
+    last = next(line.strip() for line in init.splitlines() if "phase switch-root" in line)
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc/uptime").write_text("3.12 8.00\n", encoding="utf-8")
+    out = subprocess.check_output(["sh", "-c", code + last.replace("/newroot", ".")],
+                                  cwd=tmp_path, text=True, timeout=3)
+    assert out.strip() == "holo-init: phase=switch-root t=3.12"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="initramfs shell")
+def test_handoff_drain_waits_for_live_processes(tmp_path):
+    # The handoff polls /proc until only PID 1 is left instead of a fixed sleep. Against a fake
+    # proc tree (sleep stubbed so the bounded case costs no time): PID 1 alone and a zombie read
+    # as gone; a live process (exe symlink) keeps it waiting up to its bound.
+    sh = shutil.which("sh")
+    if not sh:
+        pytest.skip("no POSIX sh on this host")
+    init = (Path(ROOT) / "initrd/init").read_text(encoding="utf-8")
+    assert "\ndrain() {" in init
+    fn = "drain() {" + init.split("\ndrain() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+    stub = tmp_path / "sleep"
+    stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+
+    def drain(proc):
+        return subprocess.run([sh, "-c", 'PATH=%s:/usr/bin:/bin\n%s\ndrain "%s"' % (tmp_path, fn, proc)],
+                              capture_output=True, text=True, timeout=30)
+
+    def proc_dir(name, live, zombie):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "1").mkdir()
+        os.symlink("/bin/sh", str(d / "1" / "exe"))
+        if live:
+            (d / "42").mkdir()
+            os.symlink("/bin/sh", str(d / "42" / "exe"))
+        if zombie:
+            (d / "7").mkdir()
+        return d
+
+    assert drain(proc_dir("proc-pid1", False, False)).returncode == 0
+    assert drain(proc_dir("proc-zombie", False, True)).returncode == 0
+    assert drain(proc_dir("proc-live", True, False)).returncode == 1
