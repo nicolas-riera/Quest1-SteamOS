@@ -27,3 +27,8 @@ echo 'PRETTY_HOSTNAME="Oculus Quest"' >> /etc/machine-info
 [ -d /run/systemd/system ] && hostname oculus-quest || true
 sed -i 's/\bholo-quest\b/oculus-quest/g' /etc/hosts
 
+# A time zone, UTC until the user picks one. A fresh image has neither /etc/timezone nor /etc/localtime: Steam passed
+# "Etc/Unknown" to its UI, and the dashboard's bottom bar threw "RangeError: Invalid time zone specified: Etc/Unknown"
+# and never drew, so only the Steam window showed (2026-12-20). Setting TZ alone did not help: Steam reads /etc/timezone.
+[ -e /etc/localtime ] || ln -sf ../usr/share/zoneinfo/UTC /etc/localtime
+[ -e /etc/timezone ] || echo UTC > /etc/timezone
