@@ -77,6 +77,7 @@ static const struct
 
 static get_string_t real_string;
 static get_array_t real_array;
+static void *real_system; // vrlink's IVRSystem, for raw_pose's controllers (wmr_as_touch)
 // a copy of vrclient's vtable with two methods replaced, and the two words before it (offset to top and type
 // info, which RTTI reads); the class behind IVRSystem has more methods than the interface, so the copy goes on
 // to the end of the mapping or NSLOTS
@@ -198,6 +199,7 @@ static void patch(void *sys)
 	}
 	real_string = s;
 	real_array = (get_array_t)vt[SLOT_ARRAY];
+	real_system = sys;
 	vtable[SLOT_STRING] = (void *)string_prop;
 	vtable[SLOT_ARRAY] = (void *)array_prop;
 	*obj = vtable;
@@ -2811,8 +2813,8 @@ static uint32_t submit_set(void *self, int32_t index, uint32_t count, const uint
 // had just been given.
 enum {
 	SLOT_RAW_POSE = 12,
-	RAW_TIME = 0, RAW_TIME_OFFSET = 8, RAW_POSITION = 0x80, RAW_VELOCITY = 0x98, RAW_ROTATION = 0xc8,
-	RAW_ANGULAR = 0xe8,
+	RAW_TIME = 0, RAW_TIME_OFFSET = 8, RAW_DFH_ROTATION = 0x48, RAW_DFH_TRANSLATION = 0x68, RAW_POSITION = 0x80,
+	RAW_VELOCITY = 0x98, RAW_ROTATION = 0xc8, RAW_ANGULAR = 0xe8,
 };
 typedef uint64_t (*raw_pose_t)(void *self, uint32_t dev, void *out);
 static raw_pose_t real_raw_pose;
@@ -2906,9 +2908,42 @@ static void brake_rate(int64_t t_ns, const double w[3], double out[3])
 	}
 }
 
+// A WMR controller's pose in the Touch's raw frame, as the PC draws it (quest1_vrlink_role.h,
+// quest1_vrlink_grip_to_touch): its driver-from-head part, which vrlink applies as it does the Touch controllers'
+// (controllers.cpp puts their raw frame there too).
+static void wmr_as_touch(uint32_t dev, unsigned char *o)
+{
+	static signed char kind[64]; // 0 not known yet, 1 not a WMR controller, 2 a left one, 3 a right one
+	if (dev >= sizeof(kind) || !real_system || !real_string)
+		return;
+	if (!kind[dev]) {
+		char serial[128] = "";
+		int err = 0;
+		real_string(real_system, dev, 1002 /* SerialNumber */, serial, sizeof(serial), &err);
+		if (err)
+			return; // not there yet: asked again at its next pose
+		kind[dev] = !quest1_vrlink_is_wmr(serial) ? 1 : strstr(serial, "Left") ? 2 : 3;
+		if (kind[dev] > 1)
+			fprintf(stderr, "quest1_v4l2: vrlink: device %u is a WMR controller: its pose goes in the Touch's frame\n", dev);
+	}
+	if (kind[dev] < 2)
+		return;
+	double q[4], t[3];
+	memcpy(q, o + RAW_DFH_ROTATION, sizeof(q));
+	memcpy(t, o + RAW_DFH_TRANSLATION, sizeof(t));
+	const double qn = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+	if (!(qn > 0.99 && qn < 1.01))
+		return; // not laid out as expected: left alone
+	quest1_vrlink_grip_to_touch(kind[dev] == 2, q, t);
+	memcpy(o + RAW_DFH_ROTATION, q, sizeof(q));
+	memcpy(o + RAW_DFH_TRANSLATION, t, sizeof(t));
+}
+
 static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 {
 	uint64_t r = real_raw_pose(self, dev, out);
+	if (dev != 0 && out)
+		wmr_as_touch(dev, out);
 	if (dev != 0 || !out)
 		return r;
 	struct timespec ts;
