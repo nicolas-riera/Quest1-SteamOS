@@ -79,7 +79,7 @@ stays installed and untouched. Rebooting the headset brings it back.
 | Part | State |
 | --- | --- |
 | Power LED colours | Any colour and effects (breathing, blink, spectrum...), set from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
-| Windows Mixed Reality controllers | Experimental: paired over Bluetooth, buttons, sticks, orientation and render models in SteamVR; position from the headset's cameras still being worked on ([wmr-controllers](docs/wmr-controllers.md), #76) |
+| Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers paired over Bluetooth, two at once or next to a Touch controller: 6DoF tracking by the headset's cameras, buttons, sticks, haptics, battery, render models and bindings in SteamVR; shown to the PC as Touch controllers over Steam Link ([wmr-controllers](docs/wmr-controllers.md), #76) |
 
 ## How it works
 
@@ -147,7 +147,7 @@ the headset they are used from its own partitions, mounted read-only.
 | [Headset IMU](docs/syncboss-imu.md) | Reading the IMU through SyncBoss, without Android |
 | [Controllers](docs/controllers-native.md) | The Touch controllers through SyncBoss |
 | [Controller pairing](docs/controller-pairing.md) | Steam's "Add controllers" page for the Touch controllers |
-| [WMR controllers](docs/wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth (in progress) |
+| [WMR controllers](docs/wmr-controllers.md) | Windows Mixed Reality motion controllers over Bluetooth, tracked by the headset's cameras |
 | [Hand tracking](docs/hand-tracking.md) | Meta's hand tracking in SteamVR: data path, the switch, the hands' look |
 | [Lens](docs/quest1-lens.md) | Lens distortion, field of view and geometry |
 | [Display path](docs/direct-scanout.md) | From SteamVR's frames to the panels, and the 72 Hz re-projection |
