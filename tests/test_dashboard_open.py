@@ -59,6 +59,8 @@ def test_dashboard_opens_on_the_overlay_not_after_a_fixed_wait():
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 def test_alive_reads_comm_without_forking():
     sh_or_skip()
+    if not Path("/proc/uptime").exists():
+        pytest.skip("alive() reads /proc: needs Linux")
     watcher = vrdashboard_run(FRAME.read_text(encoding="utf-8"))
     alive = next(line for line in watcher.splitlines() if line.startswith("alive()"))
     script = """

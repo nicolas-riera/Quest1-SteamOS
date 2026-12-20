@@ -25,6 +25,12 @@ def sh_or_skip():
     return sh
 
 
+def linux_or_skip():
+    # The script reads /proc/uptime and uses GNU stat -c: macOS CI has neither.
+    if not Path("/proc/uptime").exists():
+        pytest.skip("quest1-wait-steam needs Linux (/proc)")
+
+
 def write_lf(path, text):
     # Path.write_text(newline=) needs Python 3.10; macOS CI has 3.9.
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -71,6 +77,7 @@ def test_unit_uses_the_wait_not_a_fixed_sleep():
 
 def test_waits_for_the_completion_line_of_the_current_run(tmp_path):
     sh_or_skip()
+    linux_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"
     log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 120)), MARK))
@@ -95,6 +102,7 @@ def test_waits_for_the_completion_line_of_the_current_run(tmp_path):
 
 def test_accepts_a_marker_from_the_current_run_without_polling(tmp_path):
     sh_or_skip()
+    linux_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"
     log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3)), MARK))
@@ -111,6 +119,7 @@ def test_accepts_a_marker_from_the_current_run_without_polling(tmp_path):
 
 def test_bounded_when_steam_never_finishes(tmp_path):
     sh_or_skip()
+    linux_or_skip()
     now = int(time.time())
     log = tmp_path / "console_log.txt"
     log.write_text("")
@@ -126,6 +135,7 @@ def test_bounded_when_steam_never_finishes(tmp_path):
 
 def test_bounded_when_steam_is_not_active(tmp_path):
     sh_or_skip()
+    linux_or_skip()
     log = tmp_path / "console_log.txt"
     log.write_text("")
     bin_dir = fake_systemctl(tmp_path, "")
@@ -141,6 +151,7 @@ def test_bounded_when_steam_is_not_active(tmp_path):
 @pytest.mark.parametrize("initial", ["missing", "rotated", "truncated"])
 def test_log_created_or_replaced_during_start(tmp_path, initial):
     sh_or_skip()
+    linux_or_skip()
     log = tmp_path / "console_log.txt"
     if initial != "missing":
         log.write_text("old run\n" * 100)
