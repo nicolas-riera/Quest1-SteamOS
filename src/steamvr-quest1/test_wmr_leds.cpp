@@ -41,25 +41,15 @@ int main()
 	// in the dead band: kept
 	Brightness b;
 	CHECK(b.Seen((int)(kTarget * 1.05), kStart) == kStart);
-	// lost: kept for a moment, then every brightness in turn, all of them within half a second, again and again
+	// lost: kept for half a second, then one brightness and no other (SAFETY: never in turns, it pulsed, 2026-12-20)
 	for (int i = 0; i < 12; i++)
 		b.Seen(Amplitude(0.15, b.Value()), b.Value());
 	const int near = b.Value();
 	CHECK(near < 10);
-	CHECK(b.Missed() == near && b.Missed() == near);
-	int n = 2;
-	while (b.Value() < kMax && n < 100)
-		b.Missed(), n++;
-	CHECK(n <= 15);
-	for (int turn = 0; turn < 2; turn++) {
-		n = 0;
-		while (b.Value() > kAgain && n < 100)
-			b.Missed(), n++;
-		CHECK(n <= 3 + 10);
-		while (b.Value() < kMax && n < 100)
-			b.Missed(), n++;
-		CHECK(n <= 15);
-	}
+	for (int i = 1; i < kMisses; i++)
+		CHECK(b.Missed() == near);
+	for (int i = 0; i < 300; i++)
+		CHECK(b.Missed() == kLost);
 	// the brightness that lit the frame set not known: the last asked for
 	b.Reset();
 	CHECK(b.Seen((int)(kTarget / 2), 0) == 2 * kStart && b.Value() == 2 * kStart);

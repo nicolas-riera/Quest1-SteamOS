@@ -118,15 +118,18 @@ template <class F> static void WriteSlot(int hand, F fill)
 //! times, in the middle of three camera frames of 11.0964 ms (Windows' 90 Hz cameras: the firmware's ramp_controller.c,
 //! Microsoft's Camera\PeriodNs), so 1.5 of those. The sweep of 2026-12-18 found the same three windows, and the middle
 //! one the brightest, at -15.1 ms with the old clock, which was 1 to 2 ms late (q1wmr_ledsync.h, TimeSync).
-static const int64_t kLedPhaseNs = -16644600;
+//! 2026-12-20: 3 ms later than that arithmetic, -13.6 ms, the sweep's first result. With the clock known to 1 ms the
+//! arithmetic's flash gave the cameras 4 to 8 DN (at 1 m, brightness 100); 600 to 1400 whenever the clock happened to be
+//! 2 to 4 ms early (TimeSync).
+static const int64_t kLedPhaseNs = -13600000;
 //! Each flash is this wide: the exposure (0.4 ms at most) and what the clock and the frames' times can be off.
 static const int kLedWidthUs = 3000;
 //! and this wide while the clock is not known to kClockSureNs (the width costs battery, not light)
 static const int kLedWidthUnsureUs = 5000;
 static const int64_t kClockSureNs = 2500000;
-//! The sample is this much later than its time in the report: with it both controllers, turned and shaken in front of the
+//! The sample is this much later than its time in the report (4.5 ms from a clock 3.3 ms early): with it both controllers, turned and shaken in front of the
 //! cameras, are where their samples say (the worst 1 % 8 mm off, 17 to 19 without; worn recording, 2026-12-20).
-static const int64_t kSampleLateNs = 4500000;
+static const int64_t kSampleLateNs = 1200000;
 //! The Bluetooth chip asks a controller for its reports when it has something to send it, else every ~25 ms only: the
 //! reports waited 11 ms (median), 20 ms (90 %), and the samples between were lost (gaps of 30-50 ms in motion, for a
 //! 5 ms sample period). It ignores the QoS setup and flow specification. With a time sync every 5 ms: 2.5 and 6.5 ms
@@ -366,6 +369,7 @@ struct Controller
 		// the LEDs on the CONTROLLER exposures, while the driver asks (led_pulse)
 		q1wmr::TimeSync clock;
 		q1wmr::Exposures exposures;
+		q1wmr::LedLevel brightness; // SAFETY: no pulsing light, see there
 		CtlRing ring;
 		uint8_t cmdCounter = 0, syncCounter = 1;
 		int64_t lastKeepalive = 0, lastSentFor = 0, lastFrames = 0;
@@ -377,6 +381,8 @@ struct Controller
 		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
 		while (!g_stop) {
 			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
+			if (!pulse || asleep)
+				brightness.Dark(NowNs());
 			if (pulse && ring.Poll(exposures)) {
 				const int64_t t = NowNs();
 				lastFrames = t;
@@ -388,15 +394,17 @@ struct Controller
 				clock.Offset(t, off, &unsure);
 				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
+					brightness.Lit();
+					const int lit = brightness.Next((int)std::min(pulse, 399u), t);
 					clock.Sent(cmdCounter, NowNs());
-					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us,
+					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, lit, us,
 					                        unsure < kClockSureNs ? kLedWidthUs : kLedWidthUnsureUs);
 					trains++;
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
 						lastSentFor = next;
 						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
-						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, offsetUs, pulse};
+						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, offsetUs, (uint32_t)lit};
 						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
 						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
 					}

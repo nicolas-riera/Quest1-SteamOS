@@ -11,8 +11,9 @@
 // Measured worn (2026-12-20, gain 4, 400 us): a LED that flashes on the exposure gives 600 to 1400 DN at 1 m at brightness
 // 100 (its blobs saturated, so at least), 70 to 160 at the 60 us and gain 3 used since (q1wmrhal.h). (The 6 DN of the
 // recordings before were flashes beside it: q1wmr_ledsync.h, TimeSync.) The full brightness up close makes a glare, not a
-// spot. A lost controller is looked for at every brightness in turn: up by
-// half at each frame set, then from a low one again.
+// spot. A lost controller keeps its brightness for half a second, then
+// goes to one that shows it at arm's length, and stays there.
+// SAFETY: never make the LEDs pulse, not even to look for a controller (q1wmr_ledsync.h, LedLevel, which enforces it).
 //
 // Plain logic, no SteamVR: test_wmr_leds.cpp.
 #pragma once
@@ -27,15 +28,15 @@ constexpr double kLight = 1.0; //!< DN at 1 m for a brightness of 1
 constexpr double kTarget = 120;     //!< DN above the surroundings: clear of the noise, well under the saturation
 constexpr double kTolerance = 0.10; //!< Microsoft's NewValueTolerancePercents
 constexpr int kSaturated = 225;     //!< DN above the surroundings: brighter than can be told
-constexpr int kAgain = 25;          //!< where a search starts again
-constexpr int kMisses = 3;          //!< frame sets without it before it goes up: a hand passing is not the distance
+constexpr int kLost = 150;           //!< where a lost one is looked for
+constexpr int kMisses = 15;          //!< frame sets without it before that: a hand passing is not the distance
 
 //! One controller's brightness. Seen() or Missed() once per frame set.
 class Brightness
 {
 public:
 	int Value() const { return value; }
-	void Reset() { value = kStart, missed = atMax = 0; }
+	void Reset() { value = kStart, missed = 0; }
 	//! amplitude: the median of its blobs'; lit: the brightness the frame set was lit with (0: not known)
 	int Seen(int amplitude, int lit)
 	{
@@ -49,15 +50,13 @@ public:
 	}
 	int Missed()
 	{
-		if (++missed >= kMisses)
-			value = value < kMax ? std::min(kMax, value * 3 / 2 + 1) : ++atMax >= kMisses ? kAgain : kMax;
-		if (value < kMax)
-			atMax = 0;
+		if (++missed == kMisses)
+			value = kLost;
 		return value;
 	}
 
 private:
-	int value = kStart, missed = 0, atMax = 0;
+	int value = kStart, missed = 0;
 };
 
 } // namespace q1wmrleds

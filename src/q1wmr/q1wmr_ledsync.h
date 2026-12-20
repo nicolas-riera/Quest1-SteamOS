@@ -47,12 +47,11 @@ inline void LedControlPacket(uint8_t b[12], uint8_t cmdCounter, uint8_t syncCoun
 //!   t1 - t2 <= offset <= t4 - t3, whatever the two delays were.
 //! t3 is the sample's time plus a constant (~6 ms: the report leaves later), which moves the two bounds apart by as much
 //! and leaves their middle, the offset.
-//! The tightest bounds ever seen are kept, moved along with the two clocks' drift (0 to 6 us a second measured,
-//! 2026-12-18) and loosened by what that drift is not known to. Until 2026-12-20 they were those of the last 20 s. But
-//! polled every 5 ms, as it is while it is tracked, a controller keeps a queue: its reports wait some 9 ms more, the
-//! packets 3 (the bounds 15.6 ms apart, 3.8 when polled slowly, as for the first second or at rest). So 20 s after it
-//! connected the offset jumped by 3.3 ms, the flashes fell beside the exposures and the cameras got 30 times less of
-//! their light (160 DN at 1 m before, 4 to 5 after; worn recording): lost in sunlight, at most angles, in fast moves.
+//! Both bounds are taken from one exchange (a packet and the report that names it), as NTP does, and the exchange with the
+//! shortest round trip is kept, moved along with the two clocks' drift and worth less as it ages. Polled every 5 ms, as it
+//! is while it is tracked, a controller keeps a queue each way: the bounds 15.6 ms apart, 2 to 4 when it was polled slowly
+//! just before. Until 2026-12-20 the best upper and the best lower bound of the last 20 s were taken each on its own: for
+//! 20 s after a connection one came from before the queue and the other from after, and their middle was 3.3 ms early.
 class TimeSync
 {
 public:
@@ -68,29 +67,36 @@ public:
 		have = true;
 		lastTicks = ticks;
 		lastArrival = arrivalNs;
-		const int64_t t3 = (int64_t)(ext * 100);
-		Add(hi, arrivalNs, arrivalNs - t3, -1);
+		const int64_t t3 = (int64_t)(ext * 100), u = arrivalNs - t3;
+		upper.Add(arrivalNs, u, false);
+		if (!best.both && (!any || u < best.off)) // until a first exchange: the report's own delay is not known
+			best = Exchange{arrivalNs, u, INT64_MAX / 4, false}, any = true;
 		const int64_t t1 = sent[b[40]];
 		const int32_t back = (int32_t)(ticks - mid); // half the time the packet waited for the report, less the constant
 		// Not after the link stalled: the reports that waited name packets whose counter another one has taken since (it
-		// comes round in about a second), and that bound would be kept.
-		if (b[39] >> 6 == 1 && t1 && arrivalNs - t1 < 300000000 && back > -200000 && back < 2000000 &&
-		    (!stalledAt || arrivalNs - stalledAt > 1500000000))
-			Add(lo, arrivalNs, t1 - (t3 - 2 * (int64_t)back * 100), 1);
-		// bounds turned inside out and staying so: the controller restarted its clock
-		crossed = lo.any && At(lo, arrivalNs, 1) > At(hi, arrivalNs, -1) + 1000000 ? crossed + 1 : 0;
-		if (crossed > 100)
-			lo = Bound(), hi = Bound(), crossed = 0;
+		// comes round in about a second), and such an exchange looks short.
+		if (b[39] >> 6 != 1 || !t1 || arrivalNs - t1 >= 300000000 || back <= -200000 || back >= 2000000 ||
+		    (stalledAt && arrivalNs - stalledAt <= 1500000000))
+			return;
+		const int64_t l = t1 - (t3 - 2 * (int64_t)back * 100), half = (u - l) / 2;
+		if (half < 0)
+			return;
+		lower.Add(arrivalNs, l, true);
+		const Exchange x{arrivalNs, l + half, half, true};
+		// beside the one kept by more than both can be off, and so for half a second: the controller restarted its clock
+		const int64_t kept = Now(best, arrivalNs);
+		strange = best.both && llabs(x.off - kept) > x.half + Error(best, arrivalNs) + 1000000 ? strange + 1 : 0;
+		if (!best.both || strange > 100 || x.half <= Error(best, arrivalNs))
+			best = x, strange = 0;
 	}
 	//! offset = monotonic - controller's time, known to `error` at worst; false without a report in the last second
 	bool Offset(int64_t nowNs, int64_t &off, int64_t *error = nullptr) const
 	{
-		if (!have || nowNs - lastArrival >= 1000000000 || !hi.any)
+		if (!have || nowNs - lastArrival >= 1000000000)
 			return false;
-		const int64_t u = At(hi, nowNs, -1), l = lo.any ? At(lo, nowNs, 1) : u;
-		off = l + std::min((u - l) / 2, kQueued);
+		off = Now(best, nowNs);
 		if (error)
-			*error = lo.any ? std::max<int64_t>((u - l) / 2, 0) : INT64_MAX;
+			*error = best.both ? Error(best, nowNs) : INT64_MAX;
 		return true;
 	}
 	bool ToDeviceUs(int64_t monoNs, int64_t nowNs, uint64_t &us) const
@@ -111,68 +117,89 @@ public:
 		return true;
 	}
 	//! the two clocks' drift, parts per million (us a second)
-	double Drift() const { return Rate(); }
+	double Drift() const
+	{
+		const double over = lower.over + upper.over;
+		return over < 60 ? 0 : std::max(-30.0, std::min(30.0, (lower.moved + upper.moved) / over * 1e-3));
+	}
 
 private:
 	static uint32_t U32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-	//! Polled fast from its first second (the other controller on already, the link busy), no tight bound was ever seen, and
-	//! the middle is wrong by the reports' longer queue. The packets' delay is the steadier one: the LEDs were fully lit with
-	//! the offset 4.5 to 6.2 ms over the lower bound, hardly at 7.8 (worn, five connections, 2026-12-20: the right controller
-	//! at a hundredth of its light for minutes, then right after it connected again).
-	static constexpr int64_t kQueued = 4700000;
-	static constexpr int64_t kBinNs = 10000000000; //!< the drift is read from the best bound of each 10 s
+	struct Exchange
+	{
+		int64_t at = 0, off = 0, half = 0; //!< half: half the round trip, what off can be wrong by
+		bool both = false;                 //!< false: a report alone
+	};
+	//! How far the best bound of each 10 s moved from one to the next, the steps left out (the delays change by
+	//! milliseconds as the polling does; the clocks cannot): their drift.
 	struct Bound
 	{
-		bool any = false;
-		int64_t v = 0, at = 0; //!< the tightest, and when it was
-		int64_t binAt = 0, bin = 0, last = 0; //!< this bin's best, and the one's before
+		static constexpr int64_t kBinNs = 10000000000;
+		int64_t at = 0, v = 0, last = 0;
 		bool haveLast = false;
-		double moved = 0, over = 0; //!< ns moved over s, from bin to bin
-	};
-	//! The drift: how far the bins' best bounds moved, the steps left out (the delays change by milliseconds as the
-	//! polling does; the clocks cannot).
-	double Rate() const
-	{
-		const double over = lo.over + hi.over;
-		return over < 60 ? 0 : std::max(-30.0, std::min(30.0, (lo.moved + hi.moved) / over * 1e-3));
-	}
-	//! the drift is known to this, us a second
-	double Unsure() const
-	{
-		const double s = (lo.over + hi.over) / 2;
-		return s < 30 ? 8 : std::max(0.5, 250 / s);
-	}
-	//! a bound now: moved with the drift, loosened (side: 1 the lower one, -1 the upper one)
-	int64_t At(const Bound &b, int64_t nowNs, int side) const
-	{
-		return b.v + (int64_t)((double)(nowNs - b.at) * 1e-6 * (Rate() - side * Unsure()));
-	}
-	void Add(Bound &b, int64_t nowNs, int64_t v, int side)
-	{
-		if (!b.binAt || nowNs - b.binAt >= kBinNs) {
-			if (b.binAt && b.haveLast && nowNs - b.binAt < 2 * kBinNs) {
-				const double d = (double)(b.bin - b.last);
-				if (d < 400000 && d > -400000)
-					b.moved += d, b.over += kBinNs * 1e-9;
+		double moved = 0, over = 0; //!< ns moved over s
+		void Add(int64_t nowNs, int64_t x, bool largest)
+		{
+			if (at && nowNs - at < kBinNs) {
+				if (largest ? x > v : x < v)
+					v = x;
+				return;
 			}
-			b.last = b.bin, b.haveLast = b.binAt != 0;
-			b.binAt = nowNs, b.bin = v;
-		} else if (side > 0 ? v > b.bin : v < b.bin) {
-			b.bin = v;
+			if (at && haveLast && nowNs - at < 2 * kBinNs && v - last < 400000 && v - last > -400000)
+				moved += (double)(v - last), over += kBinNs * 1e-9;
+			last = v, haveLast = at != 0;
+			at = nowNs, v = x;
 		}
-		const int64_t old = b.any ? At(b, nowNs, side) : 0;
-		if (!b.any || (side > 0 ? v > old : v < old))
-			b.any = true, b.v = v, b.at = nowNs;
-		else if (nowNs - b.at > kBinNs) // the drift learnt since does not go back to before it was
-			b.v = old, b.at = nowNs;
+	};
+	int64_t Now(const Exchange &e, int64_t nowNs) const { return e.off + (int64_t)((double)(nowNs - e.at) * 1e-6 * Drift()); }
+	int64_t Error(const Exchange &e, int64_t nowNs) const
+	{
+		const double s = (lower.over + upper.over) / 2, unsure = s < 30 ? 15 : std::max(1.0, 250 / s); // us a second
+		return e.half + (int64_t)((double)(nowNs - e.at) * 1e-6 * unsure);
 	}
-	Bound lo, hi;
-	int crossed = 0;
+	Exchange best;
+	Bound lower, upper;
+	bool any = false;
+	int strange = 0;
 	int64_t sent[256] = {};
 	int64_t lastArrival = 0, stalledAt = 0;
 	uint64_t ext = 0;
 	uint32_t lastTicks = 0;
 	bool have = false;
+};
+
+//! SAFETY: the LEDs are visible light, and light that pulses 3 times a second and more can set off a photosensitive
+//! epileptic seizure. On 2026-12-20 the driver went through every brightness while a controller was lost, 2 to 3 times a
+//! second: it pulsed strongly (seen by the user, stopped at once). So whatever is asked, what is sent goes through here: up
+//! slowly, and never up again in the second after it went down, so one pulse a second at most. Do not send a LED control
+//! packet's brightness any other way.
+class LedLevel
+{
+public:
+	//! the brightness to send for this exposure (one call each); asked 1..399
+	int Next(int asked, int64_t nowNs)
+	{
+		if (asked < level) {
+			level = asked, down = nowNs;
+		} else if (asked > level && nowNs - down >= 1000000000) {
+			level = std::min(asked, level + std::max(1, level * 8 / 100));
+		}
+		return level;
+	}
+	//! the LEDs went dark (none asked for, the controller at rest): they come back as after any fall
+	void Dark(int64_t nowNs)
+	{
+		if (!dark)
+			level = kFirst, down = nowNs;
+		dark = true;
+	}
+	void Lit() { dark = false; }
+
+private:
+	static const int kFirst = 20;
+	int level = kFirst;
+	int64_t down = -1000000000;
+	bool dark = false;
 };
 
 //! The CONTROLLER exposures: 30 a second, the period followed from the frame sets' capture times.

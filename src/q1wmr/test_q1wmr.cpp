@@ -325,7 +325,7 @@ static void TestTimeSync()
 				b[at + k] = (uint8_t)(v >> (8 * k));
 		};
 		put(29, dev(sample));
-		put(41, (dev(sample) + 3000000 + dev(rx)) / 2); // the lower bound 4.5 ms under the truth, as the LEDs' light says
+		put(41, (dev(sample) + 6000000 + dev(rx)) / 2); // the report's own time is 6 ms after the sample
 		b[39] = 0x53, b[40] = got;
 		clock.Report(b, arrival);
 		smallest = std::min(smallest, arrival - dev(sample));
@@ -347,9 +347,10 @@ static void TestTimeSync()
 	CHECK(!clock.ToDeviceUs(end, end + 2000000000ll, us)); // nothing in the last second
 }
 
-//! What lost the controllers on 2026-12-20: polled slowly for its first seconds, then every 5 ms, the reports wait 9.2 ms
-//! more and the packets 2.6 for as long as it is tracked (here half an hour, the link stalled for 4 s on the way). The
-//! flash is 3 ms wide: the offset must stay within a millisecond. With the bounds of the last 20 s it moved by 3.3 ms.
+//! 2026-12-20: polled slowly for its first seconds, no packet sent to it yet for the first one, then every 5 ms: a queue of
+//! 5.9 ms each way for as long as it is tracked (here half an hour, the link stalled for 4 s on the way). The flash is
+//! 3 ms wide: the offset must stay within 1.3 ms, from the start on. With each bound on its own it was 3 ms off for the
+//! first 20 s, and after the stall by seconds.
 static void TestTimeSyncPolledFast(double ppm, double slowS)
 {
 	q1wmr::TimeSync clock;
@@ -366,7 +367,7 @@ static void TestTimeSyncPolledFast(double ppm, double slowS)
 		const uint8_t c = counter;
 		counter = (uint8_t)(counter + (fast ? 2 : 1)); // the other packets
 		clock.Sent(c, t);
-		const int64_t in = std::max(lastIn + 1000, t + 1500000 + rnd(1200000) + (fast ? 2600000 : 0)), sample = in + 3000000;
+		const int64_t in = std::max(lastIn + 1000, t + 1500000 + rnd(1200000) + (fast ? 5900000 : 0)), sample = in + 3000000;
 		lastIn = in;
 		uint8_t b[45] = {0x01};
 		auto put = [&](int at, int64_t ns) {
@@ -376,8 +377,8 @@ static void TestTimeSyncPolledFast(double ppm, double slowS)
 		};
 		put(29, dev(sample));
 		put(41, (dev(sample) + dev(in)) / 2);
-		b[39] = 0x53, b[40] = c;
-		const int64_t arrival = sample + 1500000 + rnd(1200000) + (fast ? 9200000 : 0) + stall;
+		b[39] = t < start + 1000000000 ? 0x13 : 0x53, b[40] = c;
+		const int64_t arrival = sample + 1500000 + rnd(1200000) + (fast ? 5900000 : 0) + stall;
 		if (stall && rnd(100) < 50)
 			clock.Sent(c, arrival - 2000000); // its counter used again meanwhile
 		clock.Report(b, arrival);
@@ -392,6 +393,56 @@ static void TestTimeSyncPolledFast(double ppm, double slowS)
 	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm, slowly for %.0f s before: %.2f ms off at worst (%.2f when slow), drift read %.1f\n", ppm, slowS,
 	       worst, first, clock.Drift());
 	CHECK(worst < 1.3); // the flash is 3 ms wide, the exposure in its middle
+}
+
+//! SAFETY (LedLevel): whatever the driver asks for, the LEDs pulse once a second at most. A pulse: down by a tenth or more
+//! and up again by as much. The worst asked for here: every brightness in turn (2026-12-20), on and off at each exposure,
+//! anything at random, and dark at random.
+static void TestLedLevelNeverPulses()
+{
+	uint32_t seed = 3;
+	auto rnd = [&](int n) { return (int)(((seed = seed * 1103515245u + 12345u) >> 8 & 0xffff) * (uint32_t)n >> 16); };
+	for (int kind = 0; kind < 4; kind++) {
+		q1wmr::LedLevel l;
+		std::vector<std::pair<int64_t, int>> sent;
+		int sweep = 10;
+		for (int i = 0; i < 3000; i++) {
+			const int64_t t = 5000000000ll + i * 33333333ll;
+			sweep = sweep >= 399 ? 10 : std::min(399, sweep * 3 / 2 + 1);
+			const int asked = kind == 0 ? sweep : kind == 1 ? (i & 1 ? 399 : 1) : 1 + rnd(399);
+			if (kind == 3 && rnd(10) < 3) {
+				l.Dark(t), sent.push_back({t, 0});
+				continue;
+			}
+			l.Lit();
+			sent.push_back({t, l.Next(asked, t)});
+			CHECK(sent.back().second >= 1 && sent.back().second <= std::max(asked, 1));
+		}
+		if (kind == 3)
+			continue; // dark: checked by the level it comes back with, below
+		std::vector<int64_t> pulses; // when it turned up after a fall
+		int top = sent[0].second, low = top;
+		for (const auto &s : sent) {
+			if (s.second <= low)
+				low = s.second;
+			else if (low * 10 <= top * 9 && s.second * 9 >= low * 10)
+				pulses.push_back(s.first), top = low = s.second;
+			if (s.second > top)
+				top = low = s.second;
+		}
+		for (size_t i = 1; i < pulses.size(); i++)
+			CHECK(pulses[i] - pulses[i - 1] >= 1000000000);
+	}
+	q1wmr::LedLevel l; // a strong light, then dark, then strong again: back from a low level, a second later
+	int64_t t = 10000000000ll;
+	int v = 0;
+	for (int i = 0; i < 100; i++, t += 33333333)
+		v = l.Next(399, t);
+	CHECK(v == 399); // it does get there, in about 2 s
+	l.Dark(t);
+	l.Lit();
+	for (const int64_t end = t + 990000000; t < end; t += 33333333)
+		CHECK(l.Next(399, t) <= 20);
 }
 
 //! The LED control packet, field by field, and the exposure schedule
@@ -466,6 +517,7 @@ int main()
 	TestConfig();
 	TestShmMap();
 	TestLedSync();
+	TestLedLevelNeverPulses();
 	TestTimeSync();
 	for (const double ppm : {0.0, 6.0, -6.0, 15.0, 20.0})
 		for (const double slowS : {3.0, 0.0}) // polled slowly at first, or never: the other one was there before
