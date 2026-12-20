@@ -163,10 +163,11 @@ static void ids_update_one(void *hal)
 			const struct q1wmr_controller *c = &s->hand[h];
 			fresh = __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) && c->led_count >= 8 &&
 				now - __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE) < STALE_NS;
-			/* hidden by the driver (wmr_acquire.h): asleep for Meta too. Its IMU alone held back, Meta's tracker went
-			 * on matching it in the images, found the camera seconds ahead of its IMU and slept its vision thread 5 ms
-			 * a frame, for both controllers (2026-12-19) */
-			resting = __atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE) || __atomic_load_n(&c->hidden, __ATOMIC_ACQUIRE);
+			/* hidden by the driver (wmr_acquire.h): its LEDs only. Listed asleep and without IMU records (2026-12-19
+			 * evening), it lost its 6DoF and attitude filters in Meta's tracker each time: they start again after a
+			 * gap of 1 s and 0.25 s, and the attitude needs 0.6 s more (read in libtrackingengines, 2026-12-20). The
+			 * driver hid one controller every 3 s, so neither had an attitude long enough to be found. */
+			resting = __atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE);
 		}
 		/* asleep: Meta's tracker goes on looking for an awake controller that sends nothing: with both left at rest it
 		 * took 1.5 cores from the rest, and the head's map tracking was lost all the time (2026-12-19) */
@@ -412,9 +413,8 @@ static int stream_next(struct sb_record *rec)
 	if (!s || !st.clock.have)
 		return 0;
 	for (int h = 0; h < 2; h++) {
-		/* asleep, or hidden by the driver (wmr_acquire.h): no IMU, as a Touch controller put down */
-		const int on = __atomic_load_n(&g_on[h], __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_asleep[h], __ATOMIC_ACQUIRE) &&
-			       !__atomic_load_n(&s->hand[h].hidden, __ATOMIC_ACQUIRE);
+		/* asleep: no IMU, as a Touch controller put down; hidden by the driver: on (ids_update_one) */
+		const int on = __atomic_load_n(&g_on[h], __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_asleep[h], __ATOMIC_ACQUIRE);
 		const uint64_t id = __atomic_load_n(&g_id[h], __ATOMIC_ACQUIRE);
 		if (on != st.on[h]) {
 			st.on[h] = on;

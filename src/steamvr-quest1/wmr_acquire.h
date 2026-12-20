@@ -6,8 +6,9 @@
 // the other controller's LEDs for its own (worn 2026-12-19: a lost left controller settled on the right one and stayed
 // there while the right one was lost). Microsoft's driver tells them apart with its fuser's prediction
 // (Correspondence\UseFuserErrorForDisambiguation, ControllersVeryCloseDistanceMeters); Meta's can't be told anything.
-// What can be done from outside: hide one controller from it for a while (its LEDs at the lowest brightness and its IMU
-// records held back, without which Meta's tracker does not follow it), so that only one set of LEDs is there to match:
+// What can be done from outside: hide one controller from it for a while (its LEDs at the lowest brightness), so that
+// only one set of LEDs is there to match. Its IMU records go on: until 2026-12-20 they were held back too, and the
+// controller listed asleep, which reset Meta's 6DoF and attitude filters at every turn (q1wmrhal.c, ids_update_one):
 // - both awake and lost for kBothLostS: one hidden, the other one's turn; kTurnS without it found, the other way round;
 // - the visible one found: the hidden one back, the visible one tracked (its blobs explained by its prediction);
 // - both tracked but their LED rings closer than kTogetherM (the rings are 12 cm wide: one sits on the other's LEDs):

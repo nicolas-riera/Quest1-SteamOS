@@ -236,7 +236,7 @@ void SetLeds(int hand, uint32_t pulse)
 		__atomic_store_n(&g_shm->hand[hand].led_pulse, pulse, __ATOMIC_RELEASE);
 }
 
-//! Meta's tracking is not to look for this controller meanwhile: q1wmrhal holds its IMU records back (wmr_acquire.h)
+//! Meta's tracking is not to look for this controller meanwhile: its LEDs dimmed, its IMU still given (wmr_acquire.h)
 void SetHidden(int hand, bool hidden)
 {
 	std::lock_guard<std::mutex> l(g_shmLock);

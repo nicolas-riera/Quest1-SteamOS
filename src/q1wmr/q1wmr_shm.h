@@ -91,7 +91,8 @@ struct q1wmr_controller
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
 	//! written by driver_quest1: 1 while Meta's tracking must not look for this controller, which it could not tell
-	//! from the other one (steamvr-quest1/wmr_acquire.h): q1wmrhal holds its IMU records back, camtap does not wait for it
+	//! from the other one (steamvr-quest1/wmr_acquire.h): its LEDs at the lowest brightness, camtap does not wait for
+	//! its IMU; q1wmrhal still gives its IMU records (2026-12-20: held back, they reset Meta's filters)
 	uint32_t hidden;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];

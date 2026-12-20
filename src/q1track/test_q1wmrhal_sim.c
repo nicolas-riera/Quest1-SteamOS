@@ -662,7 +662,7 @@ static void sc_wmr_alone(void)
 	expect(1, WMR_MS, is_wmr, "the WMR controller (switched on again)");
 }
 
-/* put down, picked up; hidden by the driver, shown again */
+/* put down, picked up; hidden by the driver (its LEDs only), shown again */
 static void sc_rest_and_hide(void)
 {
 	touch_on(0);
@@ -673,8 +673,9 @@ static void sc_rest_and_hide(void)
 	expect(0, 800, is_wmr_resting, "the WMR controller at rest");
 	wmr_rest(0, 0);
 	expect(0, 800, is_wmr, "the WMR controller (picked up)");
+	/* hidden by the driver: its LEDs only; awake, with its IMU, all along (2026-12-20) */
 	wmr_hide(0, 1);
-	expect(0, 800, is_wmr_resting, "the WMR controller hidden (asleep, no IMU)");
+	stays(0, 1000, is_wmr, "the WMR controller hidden (awake, its IMU on)");
 	wmr_hide(0, 0);
 	expect(0, 800, is_wmr, "the WMR controller (shown again)");
 }
