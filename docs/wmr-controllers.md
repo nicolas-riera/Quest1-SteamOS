@@ -885,6 +885,25 @@ are not used. SteamVR's also toggle the dashboard with the Windows button, but t
   (the PC's SteamVR is the user's).
 - Not yet tried with a stream.
 
+### A lost controller kept with the head, as Meta's tracker does (2026-12-20, evening)
+
+Until then a controller the IMU no longer placed (its position's uncertainty over 6 cm, about 0.4 s after the cameras lost
+it in motion) was held where it was in the room, as Windows does (user, 2026-12-18: no arm model's guess). Worn, the user
+missed what Meta does with the Touch controllers: "no Meta prediction when it loses the tracking". Meta's tracker
+dead-reckons a lost controller for a time that depends on its speed, then gives it a "3dof fallback pose" kept with the
+body. `wmr_lost.h` does the same from the last placed position and velocity:
+- **Going on:** the controller goes on in its direction, its velocity fading with 0.15 s, 25 cm at most, so a
+  controller swung out of view does not stop dead.
+- **With the head:** it keeps its place relative to the head's position and heading. Yaw only, so a nod does not swing
+  it. Turning round does not leave it behind in the room.
+- **Orientation:** it stays the IMU's. Found again, the difference fades out in 0.06 s, as before.
+- **Fix on the way:** a controller connected but not placed yet was shown at the room's origin. It is reported out of
+  range now.
+
+Checked: `test_wmr_lost.cpp` (going on and stopping, the 25 cm cap, a 90 degree turn of the head carrying it round at the
+same distance, a nod, a roll and looking straight down not moving it, a step aside moving it, the head unknown holding
+it in the room); wmr_sandbox's 21 checks. Installed; to be judged worn.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent

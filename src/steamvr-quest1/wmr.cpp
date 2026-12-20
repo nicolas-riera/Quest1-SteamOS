@@ -25,6 +25,7 @@
 #include "quest1_camera_ring.h"
 #include "wmr_blobs.h"
 #include "wmr_leds.h"
+#include "wmr_lost.h"
 #include "wmr_pose.h"
 #include "wmr_track.h"
 
@@ -713,7 +714,7 @@ public:
 	void Reset()
 	{
 		filter.Reset(), feed.Reset();
-		held = ever = false, lastAt = 0, jump = q1opt::V3();
+		held = ever = placed = false, lastAt = 0, jump = q1opt::V3();
 	}
 	void Update(WmrController *d, const q1wmr_controller &s)
 	{
@@ -730,27 +731,32 @@ public:
 		const double now = Now();
 		q1opt::Estimate e;
 		const bool known = filter.Predict(NowNs(), e);
-		if (!known && !ever) { // not found yet since it connected: no place to give, and its heading is not known
+		// the IMU carries it while it is sure of it (about 0.4 s in motion); then it goes on, slowing down, and keeps its
+		// place with the head, its orientation still the IMU's, as Meta's tracker does for the Touch controllers (wmr_lost.h)
+		const bool sure = known && e.posSigma < kSureM;
+		if (!sure && !placed) { // not placed yet since it connected: no place to give (before 2026-12-20: the room's origin)
 			p.result = TrackingResult_Running_OutOfRange;
 			d->Publish(p);
 			return;
 		}
-		// the IMU carries it while it is sure of it (about 0.4 s in motion); then it is held where it was, its orientation
-		// still the IMU's, as Windows does (user, 2026-12-18: no arm model's guess)
-		const bool sure = known && e.posSigma < kSureM;
 		if (known)
 			rot = e.pose.R;
 		if (sure != !held || !ever)
-			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", sure ? "followed" : "out of sight, held");
+			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", sure ? "followed" : "out of sight, with the head");
+		q1opt::M3 hr;
+		q1opt::V3 hp;
+		const bool head = !sure && HeadAt(NowNs(), hr, hp);
+		if (!sure && !held) // lost now: from where it was and how it moved
+			lost.Start(now, place, velocity, head, hp, hr);
 		if (sure && held && ever) // found again: from where it was shown, the difference fading away
 			jump = at - e.pose.p;
 		held = !sure;
-		ever = true;
+		ever = placed = true;
 		jump = jump * (lastAt > 0 ? exp(-std::min(1.0, now - lastAt) / kFadeS) : 0);
 		lastAt = now;
 		if (sure)
-			place = e.pose.p;
-		at = place + jump;
+			place = e.pose.p, velocity = e.velocity;
+		at = (sure ? place : lost.At(now, head, hp, hr)) + jump;
 		Quest1FrameApply(p);
 		const q1opt::Quat q = ToQuat(rot);
 		p.qRotation = {q.w, q.x, q.y, q.z};
@@ -785,8 +791,9 @@ private:
 	q1opt::HandFilter filter;
 	ImuFeed feed;
 	q1opt::M3 rot;
-	q1opt::V3 place, at, jump;
-	bool held = false, ever = false;
+	q1opt::V3 place, velocity, at, jump;
+	q1wmrlost::Lost lost;
+	bool held = false, ever = false, placed = false;
 	double lastAt = 0;
 };
 
