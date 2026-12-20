@@ -947,6 +947,15 @@ failed allocation takes a buffer from a reserve of 32 (about 75 KB), refilled by
 Checked: the kernel built and booted (the boot image as before, only the kernel changed), Bluetooth up. The stream with two
 controllers and the memory short is the user's check.
 
+The issue's check (2026-12-20, 23:56, to 00:10, unworn): Steam restarted 10 times, 80 s apart, through the restart lock, with
+SteamVR running and both WMR controllers connected. Both stayed connected (no "controller gone" from q1wmrd, no disconnect
+in vrserver's log), and the kernel logged no "Frame reassembly failed" over the run nor over the 6-hour boot before it,
+worn sessions with the controllers included. What it does not show: the memory never ran short. MemAvailable stayed at
+426 MB or more (253 MB at the drop of 15:04), and the boot had no failed atomic allocation at all ("NBUF alloc failed" 0
+times), so the reserve itself was not needed. The kernel has no fault injection (`CONFIG_FAULT_INJECTION` is off) to
+force the path, and starving the headset on purpose risks a freeze. If both controllers drop again with "Frame
+reassembly failed" in the kernel's log, the reserve was too small or not reached: reopen issue #150.
+
 ### The controllers under load: real-time threads (2026-12-20, evening)
 
 Worn: "as soon as the headset starts lagging, the controllers just die" (user). The driver's two WMR threads and q1wmrd's
