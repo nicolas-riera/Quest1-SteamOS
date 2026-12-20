@@ -10,13 +10,17 @@
 // in a lit room. close: the two controllers' rings 13 to 25 cm apart (hands together); touch: the right hand holds a Touch
 // controller there instead, its LEDs flashing in the same frames and its place given as Meta's tracking gives it (user,
 // 2026-12-20: the tracking dropped with the controllers very close, a WMR and a Touch above all); touchonly: the same with
-// the left WMR controller never in sight, so that none of the Touch controller's LEDs may be taken for it.
+// the left WMR controller never in sight, so that none of the Touch controller's LEDs may be taken for it; standin: both
+// stand in for their Touch controllers in Meta's tracking (wmr_vtouch.h), the sandbox playing Meta's tracker: it checks the
+// LEDs drawn for each capture against the truth, gives the driver the truth as Meta's pose, and the left one, out of sight,
+// must follow it.
 // Exits 1 when a controller is not followed.
 #include "../../src/steamvr-quest1/quest1_camera_ring.h"
 #undef Q1CAM_CTL_RING_PATH
 #define Q1CAM_CTL_RING_PATH "/dev/shm/wmr-sandbox-ctl"
 #define Q1WMR_SHM_PATH "/dev/shm/wmr-sandbox-wmr"
 #define Q1TOUCH_LIST_PATH "/dev/shm/wmr-sandbox-controllers"
+#define Q1VTOUCH_SHM_PATH "/dev/shm/wmr-sandbox-vtouch"
 #define Q1TOUCH_CAL_DIR "/dev/shm"
 
 #include "../../src/steamvr-quest1/wmr.cpp"
@@ -29,8 +33,15 @@ using q1opt::V3;
 // --- the world --------------------------------------------------------------------------------------------------------
 
 static double g_speed = 1, g_hide = 0.3;
-static int g_mode = 0; //!< 0 apart, 1 close, 2 the right one a Touch controller close to the left one, 3 that, the left unseen
-static bool touchMode() { return g_mode >= 2; }
+//! standin: how often Meta's pose comes (s): the controllers' update's, 5 ms worn, 100 ms unworn (standin10)
+static double g_metaPeriod = 0.005;
+static int g_mode = 0; //!< 0 apart, 1 close, 2 the right one a Touch controller close to the left one, 3 that, the left unseen,
+                       //!< 4 both standing in for Touch controllers
+static bool touchMode() { return g_mode == 2 || g_mode == 3; }
+//! standin: the Touch model drawn on each body (in its frame: q1touch kAsIs), Meta's frame of it off by the IMU's place
+static const V3 kMetaImu(0.0056, -0.0071, 0.0198);
+static std::vector<double> g_drawnPx; //!< the drawn spots from the truth's, pixels (CameraLoop only)
+static int g_drawnSets = 0, g_framesWithStandIn = 0;
 static M3 Turn(double x, double y, double z) { return q1opt::Exp(V3(x, y, z)); }
 static V3 HeadP(double t) { return V3(0.04 * sin(t), 1.6 + 0.02 * sin(1.3 * t), 0.03 * cos(0.8 * t)); }
 static M3 HeadR(double t) { return Turn(0.1 * sin(0.7 * t), 0.3 * sin(0.5 * t), 0); }
@@ -190,6 +201,24 @@ template <class T> static T *Share(const char *path, size_t len)
 	close(fd);
 	return (T *)m;
 }
+//! the driver's stand-in file (q1vtouch_shm.h), mapped read-only once it is there
+static const q1vtouch_shm *StandInFile()
+{
+	static const q1vtouch_shm *m = nullptr;
+	if (m)
+		return m;
+	const int fd = open(Q1VTOUCH_SHM_PATH, O_RDONLY);
+	struct stat st;
+	if (fd < 0)
+		return nullptr;
+	if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(q1vtouch_shm)) {
+		void *p = mmap(nullptr, sizeof(q1vtouch_shm), PROT_READ, MAP_SHARED, fd, 0);
+		if (p != MAP_FAILED)
+			m = (const q1vtouch_shm *)p;
+	}
+	close(fd);
+	return m;
+}
 static std::atomic<bool> g_stop{false};
 static std::atomic<int> g_away{0}; //!< bit per hand: out of the cameras' sight (its LEDs not drawn)
 
@@ -234,6 +263,16 @@ static void ImuLoop(q1wmr_shm *shm, double t0)
 				s.lin_acc[0] = (float)(a.x + 0.1 * N(g)), s.lin_acc[1] = (float)(a.y + 0.1 * N(g)), s.lin_acc[2] = (float)(a.z + 0.1 * N(g));
 				s.gyro[0] = (float)(w.x + 0.01 * N(g)), s.gyro[1] = (float)(w.y + 0.01 * N(g)), s.gyro[2] = (float)(w.z + 0.01 * N(g));
 				q[h].push_back({std::max(q[h].empty() ? 0 : q[h].back().due, next[h] + 0.009 + 0.009 * U(g) * U(g)), s});
+			}
+			static double metaNext[2];
+			if (g_mode == 4 && now >= metaNext[h]) { // Meta's tracker's pose of it now, as the controllers' update gives it: the truth, in its frame
+				// the controllers' loop sleeps its period, then works: measured unworn, 97 poses in 10 s
+				metaNext[h] = now + g_metaPeriod * (g_metaPeriod > 0.05 ? 1.0 + 0.06 * U(g) : 1.0);
+				const q1opt::Pose B = Truth(h, now - t0);
+				const V3 at = B.p + B.R * kMetaImu, v = q1opt::Log(B.R);
+				const double a = v.Norm(), k = a > 1e-9 ? sin(a / 2) / a : 0.5, qq[4] = {cos(a / 2), v.x * k, v.y * k, v.z * k};
+				const double pos[3] = {at.x, at.y, at.z};
+				Quest1WmrStandInSeen(h, pos, qq, true, !(g_away & (1 << h)));
 			}
 			q1wmr_controller *c = &shm->hand[h];
 			__atomic_store_n(&c->seq, c->seq + 1, __ATOMIC_SEQ_CST);
@@ -285,7 +324,7 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 	// a Touch controller's ring, in the frame of the pose Meta's tracking gives; its calibration as the sensors HAL keeps
 	// it (wmr_touchleds.h), the IMU off the pose's origin so that the frames the driver tries differ
 	std::vector<q1opt::Led> touch;
-	FILE *calf = touchMode() ? fopen("/dev/shm/00000000000000a1", "w") : nullptr;
+	FILE *calf = touchMode() || g_mode == 4 ? fopen("/dev/shm/00000000000000a1", "w") : nullptr;
 	if (calf)
 		fprintf(calf, "\x01\x02{\"TrackedObject\":{\"ImuPosition\":[0.0056,-0.0071,0.0198],\"ModelPoints\":{");
 	for (int i = 0; i < 22; i++) {
@@ -302,8 +341,9 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 		fprintf(calf, "}}}");
 		fclose(calf);
 	}
-	if (FILE *f = touchMode() ? fopen(Q1TOUCH_LIST_PATH, "w") : nullptr) {
-		fprintf(f, "00000000000000a1 2 1\n");
+	if (FILE *f = touchMode() || g_mode == 4 ? fopen(Q1TOUCH_LIST_PATH, "w") : nullptr) {
+		// standin: the same model for both hands (the file of each id: the same one)
+		fprintf(f, g_mode == 4 ? "00000000000000a1 2 1\n00000000000000a1 1 1\n" : "00000000000000a1 2 1\n");
 		fclose(f);
 	}
 	std::mt19937 g(2);
@@ -395,6 +435,38 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 					spot(x, y, 150, 1.2);
 			s->cam[i] = {1, (uint32_t)i, 640, 480, 640, (uint32_t)(i * 640 * 480), 0.0004f, 4};
 		}
+		if (g_mode == 4) { // Meta's tracker: the drawn LEDs of this capture against the truth, and its pose of each
+			Quest1WmrSetReplaces(0, true), Quest1WmrSetReplaces(1, true);
+			q1vtouch_shm vt;
+			bool have = false;
+			if (const q1vtouch_shm *m = StandInFile()) {
+				const uint32_t a = __atomic_load_n(&m->seq, __ATOMIC_ACQUIRE);
+				memcpy(&vt, (const void *)m, sizeof(vt));
+				have = !(a & 1) && __atomic_load_n(&m->seq, __ATOMIC_ACQUIRE) == a;
+			}
+			const q1vtouch_set *set = have ? q1vtouch_find(&vt, (int64_t)(t * 1e9)) : nullptr;
+			if (set && (vt.on[0] || vt.on[1])) {
+				g_framesWithStandIn++;
+				int n = 0;
+				for (int i = 0; i < 4; i++) {
+					const q1opt::Camera &cm = cams[i];
+					const V3 eye = hp + hr * cm.t;
+					const M3 w = hr * cm.R;
+					for (uint32_t b = 0; b < set->count[i]; b++, n++) { // the nearest LED of either truth
+						double best = 1e9;
+						for (int h = 0; h < 2; h++)
+							for (const q1opt::Led &l : touch) {
+								V3 at, dir;
+								double x, y;
+								if (q1opt::Seen(P[h], l, eye, at, dir) > 0 && cm.Project(w.T() * dir, x, y))
+									best = std::min(best, hypot(x - set->blob[i][b].x, y - set->blob[i][b].y));
+							}
+						g_drawnPx.push_back(best);
+					}
+				}
+				g_drawnSets += n > 0;
+			}
+		}
 		if (touchMode()) { // Meta's pose of it, as the controllers' update gives it
 			const double grip[3] = {P[1].p.x, P[1].p.y, P[1].p.z};
 			const V3 v = q1opt::Log(P[1].R);
@@ -453,8 +525,11 @@ int main(int argc, char **argv)
 	const double secs = argc > 1 ? atof(argv[1]) : 12;
 	g_speed = argc > 2 ? atof(argv[2]) : 1, g_hide = argc > 3 ? atof(argv[3]) : 0.3;
 	g_room = argc > 5 && strcmp(argv[5], "-") ? argv[5] : nullptr;
-	g_mode = argc > 6 ? !strcmp(argv[6], "close") ? 1 : !strcmp(argv[6], "touch") ? 2 : !strcmp(argv[6], "touchonly") ? 3 : 0 : 0;
-	const bool touch = g_mode >= 2;
+	g_mode = argc > 6 ? !strcmp(argv[6], "close") ? 1 : !strcmp(argv[6], "touch") ? 2 : !strcmp(argv[6], "touchonly") ? 3
+	                  : !strcmp(argv[6], "standin") || !strcmp(argv[6], "standin10") ? 4 : 0 : 0;
+	if (argc > 6 && !strcmp(argv[6], "standin10"))
+		g_metaPeriod = 0.1;
+	const bool touch = touchMode();
 	if (g_mode == 3)
 		g_away = 1;
 	EVRInitError e = InitServerDriverContext(&g_context);
@@ -505,7 +580,19 @@ int main(int argc, char **argv)
 	while (Now() - t0 < b + 9)
 		usleep(100000);
 	int fails = 0;
-	if (g_mode == 3) {
+	if (g_mode == 4) {
+		Judge("both seen", 0, t0, a, b, 0.99, 15, 3, fails);
+		Judge("both seen", 1, t0, a, b, 0.99, 15, 3, fails);
+		// out of sight: Meta's pose, here the truth; at 10 poses a second (unworn) up to 0.1 s old, but Meta's still
+		Judge("by Meta", 0, t0, b + 0.3, b + 2, 0.99, g_metaPeriod > 0.05 ? 60 : 15, g_metaPeriod > 0.05 ? 15 : 5, fails);
+		std::sort(g_drawnPx.begin(), g_drawnPx.end());
+		const double med = g_drawnPx.empty() ? 1e9 : g_drawnPx[g_drawnPx.size() / 2],
+		             p95 = g_drawnPx.empty() ? 1e9 : g_drawnPx[g_drawnPx.size() * 95 / 100];
+		const bool bad = med > 1.5 || p95 > 4 || g_drawnSets < 0.8 * g_framesWithStandIn || g_framesWithStandIn < 100;
+		printf("%s drawn      both : %d frame sets with LEDs to draw, %zu spots, %.2f px from the truth's (95 %%: %.2f)\n",
+		       bad ? "FAIL" : "ok  ", g_drawnSets, g_drawnPx.size(), med, p95);
+		fails += bad;
+	} else if (g_mode == 3) {
 		printf("%s touchonly  left : %d times followed, never in sight\n", g_followed ? "FAIL" : "ok  ", g_followed.load());
 		fails += g_followed > 0;
 	} else if (touch) { // the left one only, and while both are in sight
@@ -513,12 +600,12 @@ int main(int argc, char **argv)
 		Judge("seen again", 0, t0, b + 2.5, b + 5, 0.99, 15, 3, fails);
 		Judge("clock moved", 0, t0, b + 7, b + 9, 0.99, 15, 3, fails);
 	}
-	if (touch) {
+	if (touch || g_mode == 4) {
 		wmr.Shutdown();
 		g_stop = true;
 		imu.join(), cam.join();
 		unlink(Q1CAM_CTL_RING_PATH), unlink(Q1CAM_CTL_RING_PATH ".want"), unlink(Q1WMR_SHM_PATH);
-		unlink(Q1TOUCH_LIST_PATH), unlink("/dev/shm/00000000000000a1");
+		unlink(Q1TOUCH_LIST_PATH), unlink("/dev/shm/00000000000000a1"), unlink(Q1VTOUCH_SHM_PATH);
 		return fails ? 1 : 0;
 	}
 	for (int h = 0; h < 2; h++)

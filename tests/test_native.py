@@ -29,7 +29,7 @@ NATIVE = [
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
-    ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11"]),
+    ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
@@ -49,7 +49,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_track.cpp", "c++", ["-std=c++17"]),
-    ("src/steamvr-quest1/test_wmr_lost.cpp", "c++", ["-std=c++17"]),
+    ("src/steamvr-quest1/test_wmr_vtouch.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pad.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_touchleds.cpp", "c++", ["-std=c++17"]),
     ("src/vklayer-steamvr/test_damage.c", "c", ["-std=gnu11"]),
@@ -84,8 +84,10 @@ def test_native(source, lang, flags, tmp_path):
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())
     exe = tmp_path / ("t.exe" if os.name == "nt" else "t")
-    b = subprocess.run([cc, "-O2", *flags, "-I", os.path.dirname(path), "-o", str(exe), path],
-                       capture_output=True, text=True)
+    # libraries after the source: with --as-needed (Ubuntu's default) a -lm before it links nothing
+    libs = [f for f in flags if f.startswith("-l")]
+    b = subprocess.run([cc, "-O2", *[f for f in flags if not f.startswith("-l")], "-I", os.path.dirname(path), "-o",
+                        str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
     if source == "src/camtap/test_roomview_gpu.cpp":

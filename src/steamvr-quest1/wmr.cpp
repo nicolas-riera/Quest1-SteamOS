@@ -25,11 +25,11 @@
 #include "quest1_camera_ring.h"
 #include "wmr_blobs.h"
 #include "wmr_leds.h"
-#include "wmr_lost.h"
 #include "wmr_pad.h"
 #include "wmr_pose.h"
 #include "wmr_touchleds.h"
 #include "wmr_track.h"
+#include "wmr_vtouch.h"
 
 #include <openvr_driver.h>
 
@@ -46,6 +46,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -385,6 +386,31 @@ bool ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out)
 std::mutex g_headAtLock;
 std::function<bool(int64_t, HmdMatrix34_t &)> g_headAt; //!< the head pose in the raw space at a CLOCK_MONOTONIC time
 
+//! The stand-ins (wmr_vtouch.h): when the CONTROLLER frame sets are captured (the optical thread), each hand's place
+//! taken from its Touch controller (the controllers' update: Quest1WmrSetReplaces), and Meta's pose of it
+struct StandIns
+{
+	std::mutex m;
+	q1vt::Captures caps;
+	q1opt::Pose meta[2];
+	bool metaValid[2] = {}, metaTracked[2] = {};
+	double metaAt[2] = {-10, -10};
+	int seen[2] = {}, valid[2] = {}, tracked[2] = {}; //!< Meta's poses of each, since the last log line
+} g_standIn;
+std::atomic<bool> g_replaces[2];
+
+//! Meta's pose of a hand's stand-in, while recent (0.1 s) and its position valid; tracked: by its cameras
+//! Meta's last pose of hand h's stand-in, how old it is (s), and whether Meta has it (valid) and sees it (tracked). It
+//! comes with the Touch controllers' update: ~200 a second while the headset is worn, 10 while not (/tmp/quest1-unworn).
+bool StandInMeta(int h, q1opt::Pose &p, bool &tracked, double &age)
+{
+	std::lock_guard<std::mutex> l(g_standIn.m);
+	tracked = g_standIn.metaTracked[h];
+	p = g_standIn.meta[h];
+	age = Now() - g_standIn.metaAt[h];
+	return g_standIn.metaValid[h];
+}
+
 //! The Touch controllers where Meta's tracking sees them (their LEDs flash in the same CONTROLLER frames)
 struct TouchSeen
 {
@@ -398,14 +424,15 @@ struct TouchSeen
 #define Q1TOUCH_CAL_DIR "/data/vendor/misc/sensors/controllercal"
 #endif
 
-//! Each hand's Touch controller's LED model (wmr_touchleds.h), read again when the controller changes (the optical
-//! thread's)
+//! Each hand's Touch controller's LED model (wmr_touchleds.h), read again when the controller changes (the optical and
+//! the poses' threads)
 class TouchModels
 {
 public:
 	//! the model's LEDs in the pose's frame as frame f has it; empty when not known
-	const std::vector<q1opt::Led> &Leds(int h, q1touch::Frame f)
+	std::vector<q1opt::Led> Leds(int h, q1touch::Frame f)
 	{
+		std::lock_guard<std::mutex> l(m);
 		Refresh();
 		return leds[h][f];
 	}
@@ -447,10 +474,11 @@ private:
 				WLog("quest1: WMR tracking: %s Touch controller: %zu LEDs\n", h ? "right" : "left", m.pos.size());
 		}
 	}
+	std::mutex m;
 	double readAt = -10;
 	uint64_t id[2] = {};
 	std::vector<q1opt::Led> leds[2][q1touch::kFrames];
-};
+} g_touchModels;
 
 //! The optical thread's fixes, for the update thread's own copy of each filter: a search can take 20 ms, and the poses
 //! must go on meanwhile
@@ -606,7 +634,7 @@ void OpticalLoop()
 	std::vector<q1blobs::Blob> blobs;
 	std::vector<q1opt::View> views;
 	q1opt::Tracker tracker;
-	TouchModels touchModels;
+	TouchModels &touchModels = g_touchModels;
 	constexpr double kTouchPx = 4; // Meta's pose at the capture, interpolated: a few pixels
 	q1wmrleds::Brightness bright[2];
 	q1wmrleds::Phase phase[2];
@@ -652,6 +680,10 @@ void OpticalLoop()
 		const int64_t cap = slot->capture_mono_ns;
 		if ((seq & 1) || slot->frame_type != Q1CAM_FRAME_CONTROLLER || !cap)
 			continue;
+		{
+			std::lock_guard<std::mutex> l(g_standIn.m);
+			g_standIn.caps.Seen(cap);
+		}
 		const double t0 = Now();
 		views.clear();
 		for (uint32_t i = 0; i < slot->ncams && i < Q1CAM_MAX_CAMS; i++) {
@@ -732,8 +764,11 @@ void OpticalLoop()
 			q1opt::Avoid a;
 			a.p = tp.p;
 			int seen[q1touch::kFrames] = {}, hit[q1touch::kFrames] = {}, best = -1;
+			std::vector<q1opt::Led> models[q1touch::kFrames];
+			for (int f = 0; f < q1touch::kFrames; f++)
+				models[f] = touchModels.Leds(h, (q1touch::Frame)f);
 			for (int f = 0; f < q1touch::kFrames; f++) {
-				const std::vector<q1opt::Led> &l = touchModels.Leds(h, (q1touch::Frame)f);
+				const std::vector<q1opt::Led> &l = models[f];
 				if (l.empty())
 					continue;
 				q1touch::Mark(tp, l, views, kTouchPx, tracker.prm.facing, false, seen[f], hit[f]);
@@ -743,7 +778,7 @@ void OpticalLoop()
 			}
 			if (best >= 0 && seen[best] >= 3 && 2 * hit[best] >= seen[best]) {
 				int s, k;
-				q1touch::Mark(tp, touchModels.Leds(h, (q1touch::Frame)best), views, kTouchPx, tracker.prm.facing, true, s, k);
+				q1touch::Mark(tp, models[best], views, kTouchPx, tracker.prm.facing, true, s, k);
 				a.searchLeds = a.trackLeds = 0; // its LEDs are out: only a ring inside it is refused
 				st.touchKept[h][best]++;
 			}
@@ -901,8 +936,17 @@ public:
 	}
 	void Reset()
 	{
-		filter.Reset(), feed.Reset();
-		held = ever = placed = false, lastAt = 0, jump = q1opt::V3();
+		filter.Reset(), feed.Reset(), link.Reset();
+		ever = placed = false, shownBy = -1, lastAt = 0, jump = q1opt::V3();
+	}
+	//! the body's pose at t while sure of it (the stand-in's LEDs are drawn there for that capture)
+	bool At(int64_t t, q1opt::Pose &out) const
+	{
+		q1opt::Estimate e;
+		if (!filter.Predict(t, e) || e.posSigma >= kSureM)
+			return false;
+		out = e.pose;
+		return true;
 	}
 	void Update(WmrController *d, const q1wmr_controller &s)
 	{
@@ -919,32 +963,80 @@ public:
 		const double now = Now();
 		q1opt::Estimate e;
 		const bool known = filter.Predict(NowNs(), e);
-		// the IMU carries it while it is sure of it (about 0.4 s in motion); then it goes on, slowing down, and keeps its
-		// place with the head, its orientation still the IMU's, as Meta's tracker does for the Touch controllers (wmr_lost.h)
+		// The IMU carries it while it is sure of it (about 0.4 s in motion). Then, given to Meta's tracking as its hand's
+		// Touch controller (wmr_vtouch.h), it is where Meta's tracker has it: Meta's own prediction of a controller out
+		// of sight (user, 2026-12-20). Without (no Touch controller paired on that hand: no place in Meta's tracking), it
+		// is held where it was, its orientation still the IMU's, as Windows does. (From 2026-12-20 evening to that night
+		// it was kept with the head by a model of ours, wmr_lost.h: not Meta's, the user refused it.)
 		const bool sure = known && e.posSigma < kSureM;
-		if (!sure && !placed) { // not placed yet since it connected: no place to give (before 2026-12-20: the room's origin)
+		q1opt::Pose meta;
+		bool metaTracked = false;
+		double metaAge;
+		const bool metaHas = StandInMeta(d->hand, meta, metaTracked, metaAge);
+		// Learnt from Meta's fresh poses only: ours is now's, an older one of Meta's is off by the motion since. Forgotten
+		// when Meta's tracker lets it go or says nothing for 1 s (it is no stand-in now), not at a late pose: 2026-12-20,
+		// unworn (10 poses a second) a reset at 0.1 s left it unlearnt each time the controller went out of sight.
+		if ((!metaHas || metaAge > 1.0) && link.Samples())
+			link.Reset();
+		const bool metaValid = metaHas && metaAge < 0.25;
+		if (sure && metaTracked && metaAge < 0.02) {
+			link.Learn(e.pose, meta), off.push_back(link.Off(e.pose, meta)), raw.push_back((meta.p - e.pose.p).Norm());
+			Quest1WmrIn other;
+			if (Quest1WmrRead(!d->hand, other) && other.havePlace) // is it on the other hand's controller?
+				rawOther.push_back((meta.p - q1opt::V3(other.place[0], other.place[1], other.place[2])).Norm());
+		}
+		const bool byMeta = !sure && metaValid && link.Known();
+		if (!sure && !placed && !byMeta) { // not placed yet since it connected: no place to give
 			p.result = TrackingResult_Running_OutOfRange;
 			d->Publish(p);
 			return;
 		}
-		if (known)
+		const q1opt::Pose body = byMeta ? link.Body(meta) : q1opt::Pose();
+		if (byMeta)
+			rot = body.R;
+		else if (known)
 			rot = e.pose.R;
-		if (sure != !held || !ever)
-			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", sure ? "followed" : "out of sight, with the head");
-		q1opt::M3 hr;
-		q1opt::V3 hp;
-		const bool head = !sure && HeadAt(NowNs(), hr, hp);
-		if (!sure && !held) // lost now: from where it was and how it moved
-			lost.Start(now, place, velocity, head, hp, hr);
-		if (sure && held && ever) // found again: from where it was shown, the difference fading away
-			jump = at - e.pose.p;
-		held = !sure;
+		const int source = sure ? 0 : byMeta ? 1 : 2;
+		static const char *const kSource[3] = {"followed", "out of sight, carried on by Meta's tracker", "out of sight, held"};
+		if (source != shownBy || !ever)
+			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", kSource[source]);
+		const q1opt::V3 from = sure ? e.pose.p : byMeta ? body.p : place;
+		if (ever && source != shownBy) // another source: from where it was shown, the difference fading away
+			jump = at - from;
+		shownBy = source;
 		ever = placed = true;
 		jump = jump * (lastAt > 0 ? exp(-std::min(1.0, now - lastAt) / kFadeS) : 0);
 		lastAt = now;
+		byMetaS += byMeta ? now - lastStep : 0;
+		if (!sure && !byMeta) // out of sight and not carried on by Meta's tracker: why
+			(metaValid ? noLinkS : metaLostS) += now - lastStep;
+		lastStep = now;
 		if (sure)
 			place = e.pose.p, velocity = e.velocity;
-		at = (sure ? place : lost.At(now, head, hp, hr)) + jump;
+		at = from + jump;
+		if (now - statAt > 10) {
+			if (!off.empty() || byMetaS > 0 || metaLostS + noLinkS > 0) {
+				std::sort(off.begin(), off.end());
+				std::sort(raw.begin(), raw.end());
+				std::sort(rawOther.begin(), rawOther.end());
+				int seen, valid, tracked;
+				{
+					std::lock_guard<std::mutex> l(g_standIn.m);
+					seen = g_standIn.seen[d->hand], valid = g_standIn.valid[d->hand], tracked = g_standIn.tracked[d->hand];
+					g_standIn.seen[d->hand] = g_standIn.valid[d->hand] = g_standIn.tracked[d->hand] = 0;
+				}
+				// raw: before the link, so also when it is not learnt (Meta's pose more than 15 cm away: on something else)
+				WLog("quest1: WMR %s controller as a Touch one for Meta's tracking: %zu poses of both, Meta's %.1f mm from ours "
+				     "(median, 90 %% %.1f; %.1f before the link, %.1f from the other hand's), its frame %.1f mm and %.1f deg off "
+				     "the drawn one; %.1f s carried on by Meta's tracker, %.1f s not (%.1f s Meta's pose invalid, %.1f s no link); "
+				     "Meta's poses %d, %d valid, %d tracked\n",
+				     d->hand ? "right" : "left", off.size(), off.empty() ? 0.0 : off[off.size() / 2] * 1e3,
+				     off.empty() ? 0.0 : off[off.size() * 9 / 10] * 1e3, raw.empty() ? 0.0 : raw[raw.size() / 2] * 1e3,
+				     rawOther.empty() ? 0.0 : rawOther[rawOther.size() / 2] * 1e3, link.TranslationM() * 1e3,
+				     link.RotationDeg(), byMetaS, metaLostS + noLinkS, metaLostS, noLinkS, seen, valid, tracked);
+			}
+			off.clear(), raw.clear(), rawOther.clear(), byMetaS = metaLostS = noLinkS = 0, statAt = now;
+		}
 		Quest1FrameApply(p);
 		const q1opt::Quat q = ToQuat(rot);
 		p.qRotation = {q.w, q.x, q.y, q.z};
@@ -960,7 +1052,7 @@ public:
 			const double w[3] = {e.gyro.x, e.gyro.y, e.gyro.z}, v[3] = {e.velocity.x, e.velocity.y, e.velocity.z};
 			for (int i = 0; i < 3; i++) {
 				p.vecAngularVelocity[i] = kVelocities * w[i];
-				p.vecVelocity[i] = sure ? kVelocities * v[i] : 0;
+				p.vecVelocity[i] = sure ? kVelocities * v[i] : 0; // Meta's pose is now's: no velocity of ours on it
 			}
 		}
 		p.poseIsValid = true;
@@ -980,9 +1072,133 @@ private:
 	ImuFeed feed;
 	q1opt::M3 rot;
 	q1opt::V3 place, velocity, at, jump;
-	q1wmrlost::Lost lost;
-	bool held = false, ever = false, placed = false;
-	double lastAt = 0;
+	q1vt::Link link;
+	std::vector<double> off; //!< Meta's pose from ours, through the link, since the last log line
+	std::vector<double> raw; //!< the same, before the link
+	std::vector<double> rawOther; //!< Meta's pose from the other hand's controller
+	bool ever = false, placed = false;
+	int shownBy = -1; //!< 0 ours, 1 Meta's, 2 held
+	double lastAt = 0, lastStep = 0, byMetaS = 0, metaLostS = 0, noLinkS = 0, statAt = 0;
+};
+
+//! The driver's side of q1vtouch_shm.h (wmr_vtouch.h), written by the poses' thread at each update
+class StandInWriter
+{
+public:
+	~StandInWriter()
+	{
+		if (!m)
+			return;
+		Begin();
+		m->on[0] = m->on[1] = 0;
+		End();
+		munmap(m, sizeof(*m));
+	}
+	//! on: each hand's WMR controller stands in for its Touch controller; its LEDs are drawn for the captures to come
+	void Write(const bool on[2], Shown shown[2])
+	{
+		if (!m && !Open())
+			return;
+		const double now = Now();
+		if (!calibrated && now >= calibAt) {
+			calibAt = now + 10;
+			calibrated = LoadCameras(cams, camOk);
+		}
+		std::vector<q1opt::Led> leds[2];
+		for (int h = 0; h < 2; h++)
+			if (on[h])
+				leds[h] = g_touchModels.Leds(h, q1touch::kAsIs); // the model as Meta's tracker has it
+		int64_t times[3];
+		int n;
+		{
+			std::lock_guard<std::mutex> l(g_standIn.m);
+			n = g_standIn.caps.Coming(NowNs() - 30000000, times); // the last one may still wait in camtap
+		}
+		q1vtouch_set sets[3];
+		int made = 0;
+		for (int k = 0; k < n && calibrated && (on[0] || on[1]); k++) {
+			q1vtouch_set &set = sets[made];
+			memset(&set, 0, sizeof(set));
+			set.capture_ns = times[k];
+			q1opt::M3 hr;
+			q1opt::V3 hp;
+			if (!HeadAt(times[k], hr, hp))
+				continue;
+			std::vector<q1opt::View> views;
+			int camIndex[Q1CAM_MAX_CAMS];
+			for (int c = 0; c < Q1CAM_MAX_CAMS && c < Q1VTOUCH_CAMS; c++) {
+				if (!camOk[c])
+					continue;
+				q1opt::View v;
+				v.cam = &cams[c], v.f = cams[c].f, v.worldFromCam = hr * cams[c].R, v.centre = hp + hr * cams[c].t;
+				camIndex[views.size()] = c;
+				views.push_back(v);
+			}
+			for (int h = 0; h < 2; h++) {
+				q1opt::Pose P;
+				if (on[h] && !leds[h].empty() && shown[h].At(times[k], P))
+					q1vt::Draw(P, leds[h], views, camIndex, kFacing, set);
+			}
+			made++;
+		}
+		Begin();
+		m->on[0] = on[0], m->on[1] = on[1];
+		for (int k = 0; k < made; k++) { // in place of the one of that capture, else of the oldest
+			int slot = 0;
+			for (int i = 0; i < Q1VTOUCH_SETS; i++) {
+				if (llabs(m->set[i].capture_ns - sets[k].capture_ns) < Q1VTOUCH_MATCH_NS) {
+					slot = i;
+					break;
+				}
+				if (m->set[i].capture_ns < m->set[slot].capture_ns)
+					slot = i;
+			}
+			m->set[slot] = sets[k];
+			m->set_count++;
+		}
+		End();
+	}
+
+private:
+	static constexpr double kFacing = 0.34; // 70 degrees: the calibration's LEDs are seen within 85, fully within 80
+	bool Open()
+	{
+		const double now = Now();
+		if (now < openAt)
+			return false;
+		openAt = now + 5;
+		const int fd = open(Q1VTOUCH_SHM_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+		if (fd < 0)
+			return false;
+		fchmod(fd, 0644); // read by Meta's processes, another user
+		if (ftruncate(fd, sizeof(q1vtouch_shm))) {
+			close(fd);
+			return false;
+		}
+		void *p = mmap(nullptr, sizeof(q1vtouch_shm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		close(fd);
+		if (p == MAP_FAILED)
+			return false;
+		m = (q1vtouch_shm *)p;
+		Begin();
+		memset((char *)m + offsetof(q1vtouch_shm, writer_pid), 0, sizeof(*m) - offsetof(q1vtouch_shm, writer_pid));
+		m->writer_pid = (uint32_t)getpid();
+		m->version = Q1VTOUCH_VERSION;
+		End();
+		__atomic_store_n(&m->magic, Q1VTOUCH_MAGIC, __ATOMIC_RELEASE);
+		return true;
+	}
+	void Begin() { __atomic_store_n(&m->seq, m->seq | 1, __ATOMIC_SEQ_CST); }
+	void End()
+	{
+		m->update_ns = NowNs();
+		__atomic_store_n(&m->seq, (m->seq | 1) + 1, __ATOMIC_SEQ_CST);
+	}
+	q1vtouch_shm *m = nullptr;
+	double openAt = 0, calibAt = 0;
+	bool calibrated = false;
+	q1opt::Camera cams[Q1CAM_MAX_CAMS];
+	bool camOk[Q1CAM_MAX_CAMS] = {};
 };
 
 void Loop()
@@ -996,6 +1212,7 @@ void Loop()
 	uint32_t imuSeen[2] = {};
 	double speed[2] = {};
 	Quest1WmrIn last[2]; // what Quest1WmrRead gives, kept through a time put aside (its place where it was put down)
+	StandInWriter standIn;
 	while (g_running) {
 		// 90 Hz while a controller is connected, 2 Hz otherwise (the file is only looked at)
 		std::this_thread::sleep_for(std::chrono::milliseconds(any ? 11 : 500));
@@ -1021,6 +1238,7 @@ void Loop()
 		}
 		q1wmr_shm *shm = map.Get();
 		any = false;
+		bool standInOn[2] = {};
 		for (int h = 0; h < 2; h++) {
 			q1wmr_controller s;
 			if (!ReadSlot(shm, h, s))
@@ -1109,6 +1327,8 @@ void Loop()
 					Update(d, s, now, true); // the battery
 				}
 				last[h] = in;
+				// a stand-in for its hand's Touch controller in Meta's tracking while in use in its place (wmr_vtouch.h)
+				standInOn[h] = !ignored && g_replaces[h];
 				std::lock_guard<std::mutex> l(g_in.m);
 				g_in.in[h] = in;
 			} else if (wasLive[h]) {
@@ -1126,6 +1346,7 @@ void Loop()
 			}
 			wasLive[h] = live;
 		}
+		standIn.Write(standInOn, shown);
 	}
 	for (int h = 0; h < 2; h++) {
 		if (wasLive[h])
@@ -1151,8 +1372,21 @@ bool Quest1WmrRead(int hand, Quest1WmrIn &out)
 	out = g_in.in[hand];
 	return out.connected;
 }
+void Quest1WmrStandInSeen(int hand, const double pos[3], const double q[4], bool valid, bool tracked)
+{
+	if (hand < 0 || hand > 1)
+		return;
+	std::lock_guard<std::mutex> l(g_standIn.m);
+	g_standIn.meta[hand].p = q1opt::V3(pos[0], pos[1], pos[2]);
+	g_standIn.meta[hand].R = q1opt::FromQuat(q);
+	g_standIn.metaValid[hand] = valid, g_standIn.metaTracked[hand] = tracked;
+	g_standIn.metaAt[hand] = Now();
+	g_standIn.seen[hand]++, g_standIn.valid[hand] += valid, g_standIn.tracked[hand] += tracked;
+}
+
 void Quest1WmrSetReplaces(int hand, bool replaces)
 {
+	g_replaces[hand] = replaces;
 	std::lock_guard<std::mutex> l(g_shmLock);
 	if (g_shm)
 		__atomic_store_n(&g_shm->hand[hand].touch_off, replaces ? 1u : 0u, __ATOMIC_RELEASE);

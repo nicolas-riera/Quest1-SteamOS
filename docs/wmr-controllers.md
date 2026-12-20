@@ -916,6 +916,9 @@ Checked: `test_wmr_lost.cpp` (going on and stopping, the 25 cm cap, a 90 degree 
 same distance, a nod, a roll and looking straight down not moving it, a step aside moving it, the head unknown holding
 it in the room); wmr_sandbox's 21 checks. Installed; to be judged worn.
 
+Removed the same night: a model of ours, not Meta's prediction, and the user refused it. Meta's own tracker now carries a
+lost controller on ("Meta's prediction for a lost WMR controller", below).
+
 ### The optical thread's time (2026-12-20, evening)
 
 Worn that afternoon, a frame set took 18 to 23 ms of the 33 between them (worst 75), and 10 to 35 % came late.
@@ -1027,6 +1030,53 @@ Checked: the sandbox's 21 checks; `close`, `touch` and `touchonly` at 1 and 3 ti
 room's picture; `test_wmr_touchleds.cpp` (the calibration's format, the ids, the pose between samples, the marking);
 `test_wmr_track.cpp` (a pose where a Touch controller is is still refused). On the headset the model is read; the frame the
 real controllers' poses are in is to be seen with one awake in front of the cameras.
+
+### Meta's prediction for a lost WMR controller (2026-12-20, night)
+
+The user: a WMR controller out of the cameras' sight must be carried on by Meta's own prediction, as a Touch controller
+is. No model of ours: no arm model, nothing kept with the head. So the WMR controller stands in for its hand's Touch
+controller in Meta's tracking, under that controller's id and with its calibration. Meta's tracker follows it as it
+follows a Touch controller, and goes on with it the same way when it is out of sight:
+- **The list (`q1wmrhal`, in the sensors HAL):** the hand's Touch controller is listed connected, at rest when the WMR one
+  is. The real one is put to sleep once it has been awake for 3 s (its LEDs would be a second set of that model), from
+  the HAL's device thread. A press on it still reaches Meta's software, and the hotswap takes the hand back.
+- **The IMU (`q1wmrhal`):** the WMR controller's samples are given as that Touch controller's records, in its IMU's raw
+  axes (`raw = M^-1 (model - bias)` from its calibration, `q1wmr_hal_to_raw`). The real one's IMU records are dropped.
+- **The LEDs (`camtap`, in trackingservice):** the driver writes, for the coming CONTROLLER captures, where the Touch
+  controller's LEDs would be with the WMR controller's pose (`/dev/shm/quest1-vtouch`, `q1vtouch_shm.h`; `wmr_vtouch.h`
+  draws them: peak 60-230, a sigma from the distance). camtap holds each CONTROLLER frame set until the WMR IMU is 6 ms
+  past its capture (25 ms at most), then draws them into a copy of the frames Meta's tracker gets.
+- **The pose (the driver):** while our tracker is sure of the controller, ours is shown. Once it is not, Meta's pose of
+  that Touch controller is: its OpenXR grip pose, put back on the WMR controller by a link learnt while both were sure
+  (`q1vt::Link`, 11-13 deg and 10-25 mm: the grip is not the model's frame). A change of source fades out as before.
+  Without a Touch controller paired on that hand there is no place in Meta's tracking: the controller is held where it
+  was.
+
+Five things went wrong on the headset, each fixed and in a test:
+
+| What was seen | Cause | Fix |
+| --- | --- | --- |
+| both hands' stand-ins off and on again every few seconds; Meta's pose then up to 0.4 m off | q1wmrhal read the driver's file while it was being written, and took a failed copy for "nothing on" | it copies the header alone, and a failed copy keeps the last decision for 300 ms (`q1vtouch_read_head`, `q1vtouch_keep`; `test_camtap_pick.c`) |
+| Meta's sensors HAL aborted at the stack's start ("Fragmented controller info ...; expected fw version empty"), and the cameras stayed without frame sync | a Touch controller not awake since libsyncboss started is listed without its versions; listed connected so, the HAL aborts | its information is kept from when it was seen, in `/dev/shm/quest1-vtouch-pads`, and given; no stand-in without it (`q1wmr_hal_info_*`; `test_q1wmrhal.c`) |
+| one hand off and on again while in use | a moment's gap in what the stand-in needs | off only once it has wanted to be for 0.5 s; the log says why (`q1wmr_hal_vt_step`) |
+| hidden, the controller was "held", not carried on by Meta | unworn, the controllers' update gives Meta's pose 10 times a second; a pose 0.1 s old reset the link | the link learns from Meta's fresh poses only (20 ms), is forgotten when Meta lets the controller go or says nothing for 1 s, and Meta's pose is used up to 0.25 s old (wmr_sandbox's `standin10`: 63 mm off before, 4 mm now) |
+| after the hotswap from the real Touch controller, Meta's pose 0.26 to 1.3 m off | Meta's tracker went on from where the real one was and never found the drawn LEDs | the Touch controller is listed disconnected for 0.5 s as a stand-in begins: Meta's tracker starts it over (`q1wmr_hal_vt_step`) |
+
+A restart of Meta's stack with nobody wearing the headset can leave the cameras without frame sync ("stale frame sync",
+"Frame marked invalid by frame time stamper") until the panels come on (hand-tracking.md, 2026-12-02); that was not these
+libraries: putting the headset on for a few seconds brought the head back each time.
+
+Measured on the headset, the WMR controllers moved in front of it by hand, then each hidden behind the back for 5 s (the
+driver's "as a Touch one for Meta's tracking" line, every 10 s per hand):
+- Meta's pose of the drawn Touch controller 9 to 19 mm from ours before the link (the grip offset), 0.2 to 7.5 mm through
+  it (median);
+- hidden: 3.1 to 4.0 s of each 10 s carried on by Meta's tracker, 0.0 s held (before the last two fixes: 4.3 s held);
+- after a hotswap from the Touch controller and back: Meta's pose 13 mm from ours within a second.
+
+The user checked it worn: the hotswap and the controllers carried on out of sight, "all good". wmr_sandbox's `standin`
+mode (Meta's pose there is the truth): drawn spots 0.13 px from the truth's, the controller hidden carried on 0.3 mm off.
+
+Left: for about a second after a hotswap the link is not learnt yet (10 poses), and a controller hidden then is held.
 
 ## Left to do
 

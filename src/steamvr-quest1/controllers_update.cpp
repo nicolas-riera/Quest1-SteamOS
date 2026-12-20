@@ -907,6 +907,13 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			if (!hd.replaced) // else Meta's tracking may have taken the WMR controller for it: never in the way
 				Quest1WmrTouchSeen(h, tp, tq);
 		}
+		if (hd.replaced) { // the WMR controller stands in for it in Meta's tracking: Meta's pose of that one (wmr_vtouch.h)
+			const double sp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
+			const double sq[4] = {loc.pose.orientation.w, loc.pose.orientation.x, loc.pose.orientation.y,
+			                      loc.pose.orientation.z};
+			Quest1WmrStandInSeen(h, sp, sq, (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0,
+			                     (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0);
+		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;
 		p.vecPosition[1] = pos.y;

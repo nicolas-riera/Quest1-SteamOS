@@ -9,5 +9,5 @@ B=/apex/com.android.runtime/lib64/bionic
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-shared -fPIC -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
-	-o libq1camtap.so camtap.c $B/libc.so $B/libdl.so
+	-o libq1camtap.so camtap.c $B/libc.so $B/libdl.so $B/libm.so
 ls -la libq1camtap.so

@@ -53,3 +53,8 @@ void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, vr::HmdMatrix34_t
 //! q: w, x, y, z). Its LEDs flash in the same CONTROLLER frames as the WMR controllers': the tracking keeps them out
 //! (wmr_touchleds.h; user, 2026-12-18: a WMR controller was sometimes taken for a Touch controller).
 void Quest1WmrTouchSeen(int hand, const double pos[3], const double q[4]);
+
+//! From the Touch controllers' update, while the WMR controller has the place of that hand's Touch controller: Meta's
+//! pose of it (it stands in for that Touch controller in Meta's tracking, wmr_vtouch.h), OpenXR local space, q: w, x, y,
+//! z. valid: a position at all; tracked: Meta's cameras follow it.
+void Quest1WmrStandInSeen(int hand, const double pos[3], const double q[4], bool valid, bool tracked);

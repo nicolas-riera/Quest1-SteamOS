@@ -16,6 +16,11 @@
  * No second client of the sensors HAL, no change to exposure or frame rate, head tracking
  * untouched.
  *
+ * A WMR controller given to Meta's tracking as a Touch controller (src/q1wmr/q1vtouch_shm.h): a CONTROLLER frame set
+ * waits here for its IMU (camtap_hold.h), then Meta's engines get a copy of the frames with the Touch controller's LEDs
+ * drawn where the driver's tracker has the WMR controller (the pixel pointers of their ImageData set to the copy); the
+ * ring keeps the frames as they came.
+ *
  * Layouts (static analysis of UpdateFrame/ctor, system build 49845030443200410, aarch64):
  *   FrameSet: +0 u64 id/timestamp, frames at +0x18 + 0x60*i (count: u8 at +976)
  *     Frame(0x60): +0 u32 FrameType, +8 u32 pixel format, +12 u32 width, +16 u32 height,
@@ -44,7 +49,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../q1wmr/q1vtouch_shm.h"
+#include "../q1wmr/q1wmr_shm.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
+#include "camtap_hold.h"
 #include "camtap_pick.h"
 
 #define BIONIC_RTLD_NEXT ((void *)-1L)
@@ -191,6 +199,148 @@ static void dump_pgm(unsigned idx, unsigned cam, const uint8_t *px, unsigned w, 
 	close(fd);
 }
 
+/* A file another process makes (q1wmrd's, the driver's): mapped read-only, again when it is a new one; never unmapped
+ * (another engine's thread may read the last one). Looked at once a second. */
+struct shared_file {
+	const char *path;
+	size_t size;
+	uint32_t magic, version;
+	const void *map;
+	dev_t dev;
+	ino_t ino;
+	int64_t checked;
+};
+static struct shared_file wmr_file = {.path = Q1WMR_SHM_PATH, .size = sizeof(struct q1wmr_shm), .magic = Q1WMR_SHM_MAGIC,
+				     .version = Q1WMR_SHM_VERSION},
+			  vt_file = {.path = Q1VTOUCH_SHM_PATH, .size = sizeof(struct q1vtouch_shm), .magic = Q1VTOUCH_MAGIC,
+				     .version = Q1VTOUCH_VERSION};
+
+static const void *shared_map(struct shared_file *f, int64_t now)
+{
+	if (now - f->checked < 1000000000ll)
+		return __atomic_load_n(&f->map, __ATOMIC_ACQUIRE);
+	f->checked = now;
+	struct stat st;
+	if (stat(f->path, &st) || (size_t)st.st_size < f->size)
+		return NULL;
+	if (f->map && st.st_dev == f->dev && st.st_ino == f->ino)
+		return f->map;
+	int fd = open(f->path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return NULL;
+	void *p = mmap(NULL, f->size, PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED)
+		return NULL;
+	const uint32_t *h = p; /* both files start with magic, version */
+	if (__atomic_load_n(&h[0], __ATOMIC_ACQUIRE) != f->magic || h[1] != f->version) {
+		munmap(p, f->size);
+		return NULL;
+	}
+	f->dev = st.st_dev, f->ino = st.st_ino;
+	__atomic_store_n(&f->map, p, __ATOMIC_RELEASE);
+	return p;
+}
+
+/* a consistent copy of the driver's file, 0 when there is none (or it is being written all the time) */
+static int vt_copy(struct q1vtouch_shm *out, int64_t now)
+{
+	const struct q1vtouch_shm *s = shared_map(&vt_file, now);
+	if (!s)
+		return 0;
+	for (int tries = 0; tries < 4; tries++) {
+		const uint32_t a = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+		if (a & 1)
+			continue;
+		memcpy(out, (const void *)s, sizeof(*out));
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) == a)
+			return 1;
+	}
+	return 0;
+}
+
+static int64_t controller_capture(const uint8_t *f, unsigned count)
+{
+	for (unsigned i = 0; i < count && i < 16; i++) {
+		const uint8_t *fr = f + FS_FRAMES + (size_t)FS_STRIDE * i;
+		if (*(const uint32_t *)fr == Q1CAM_FRAME_CONTROLLER)
+			return *(const int64_t *)(fr + 72);
+	}
+	return 0;
+}
+
+/* A CONTROLLER frame set waits until the IMU of the WMR controllers Meta's tracking follows has passed its capture
+ * (camtap_hold.h). */
+static void vt_hold(int64_t capture, const struct q1vtouch_shm *vt)
+{
+	const int64_t start = now_ns(CLOCK_MONOTONIC);
+	const struct q1wmr_shm *s = shared_map(&wmr_file, start);
+	if (!s || !capture)
+		return;
+	for (int64_t now = start;; now = now_ns(CLOCK_MONOTONIC)) {
+		int64_t newest[2] = {0, 0};
+		for (int h = 0; h < 2; h++) {
+			const struct q1wmr_controller *c = &s->hand[h];
+			if (q1vtouch_on(vt, h, now) && __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) &&
+			    !__atomic_load_n(&c->asleep, __ATOMIC_ACQUIRE))
+				newest[h] = __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE);
+		}
+		if (!q1cam_hold(capture, newest, 2, now, now - start))
+			return;
+		const struct timespec ms = {0, 1000000};
+		nanosleep(&ms, NULL);
+	}
+}
+
+/* The copies Meta's engines get: three frame sets of four cameras, kept for the frame sets after (an engine may still
+ * read one), made at the first use */
+#define VT_SETS 3
+static uint8_t *vt_buf;
+static uint64_t vt_buf_fs[VT_SETS];
+static unsigned vt_next;
+static unsigned vt_drawn, vt_frames;
+
+/* Meta's engines get the frames with the virtual Touch controllers' LEDs drawn (q1vtouch_shm.h) */
+static void vt_draw(void *span, const uint8_t *f, unsigned count, const struct q1vtouch_shm *vt, int64_t capture)
+{
+	const struct q1vtouch_set *set = q1vtouch_find(vt, capture);
+	static uint64_t counted; /* frame sets counted once, whichever engines get them */
+	if (*(const uint64_t *)f != counted)
+		counted = *(const uint64_t *)f, vt_frames++;
+	if (!set)
+		return;
+	if (!vt_buf) {
+		void *p = mmap(NULL, (size_t)VT_SETS * 4 * 640 * 480, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			return;
+		vt_buf = p;
+	}
+	const uint64_t fs_id = *(const uint64_t *)f;
+	unsigned k = VT_SETS, fresh = 0;
+	for (unsigned i = 0; i < VT_SETS; i++)
+		if (vt_buf_fs[i] == fs_id)
+			k = i; /* drawn already for another engine */
+	if (k == VT_SETS)
+		k = vt_next, vt_next = (vt_next + 1) % VT_SETS, vt_buf_fs[k] = fs_id, fresh = 1;
+	for (unsigned i = 0; i < count; i++) {
+		const uint8_t *fr = f + FS_FRAMES + (size_t)FS_STRIDE * i;
+		uint8_t *id = (uint8_t *)span + (size_t)IMG_STRIDE * i;
+		const uint32_t type = *(const uint32_t *)fr, cam = *(const uint32_t *)(fr - 8);
+		const uint32_t w = *(const uint32_t *)(fr + 4), h = *(const uint32_t *)(fr + 8), stride = *(const uint32_t *)(fr + 12);
+		uint8_t *px = *(uint8_t **)(id + 104);
+		if (type != Q1CAM_FRAME_CONTROLLER || !px || w != 640 || h != 480 || stride != 640 || cam >= 4)
+			continue;
+		uint8_t *b = vt_buf + ((size_t)k * 4 + cam) * 640 * 480;
+		if (fresh) {
+			memcpy(b, px, 640 * 480);
+			q1vtouch_draw(set, (int)cam, b, 640, 480, 640);
+		}
+		*(uint8_t **)(id + 104) = b;
+	}
+	vt_drawn += fresh;
+}
+
 /* the original constructor, then a copy of the HEADSET or CONTROLLER pixels */
 void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 {
@@ -205,6 +355,14 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 	unsigned count = f[FS_COUNT];
 	if (count > n)
 		count = (unsigned)n;
+	/* a WMR controller given to Meta's tracking as a Touch one: the frame set waits for its IMU */
+	struct q1vtouch_shm vt;
+	const int64_t capture = controller_capture(f, count), t0 = now_ns(CLOCK_MONOTONIC);
+	const int virt = capture && vt_copy(&vt, t0) && (q1vtouch_on(&vt, 0, t0) || q1vtouch_on(&vt, 1, t0));
+	if (virt) {
+		vt_hold(capture, &vt);
+		vt_copy(&vt, now_ns(CLOCK_MONOTONIC)); /* the driver's newest for this capture */
+	}
 	real_ctor(self, n, span, fs, map);
 
 	int probe = log_fd >= 0 && logged < 24;
@@ -297,4 +455,22 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 	}
 	if (locked)
 		__atomic_store_n(&r->busy, 0, __ATOMIC_RELEASE);
+	/* after the ring's copy: ours keeps the frames as they came. Engines' threads may come at once: one at a time here. */
+	static int vt_lock;
+	if (virt) {
+		while (__atomic_exchange_n(&vt_lock, 1, __ATOMIC_ACQUIRE)) {
+			const struct timespec us = {0, 100000};
+			nanosleep(&us, NULL);
+		}
+		vt_draw(span, f, count, &vt, capture);
+		static int64_t said;
+		const int64_t now = now_ns(CLOCK_MONOTONIC);
+		if (now - said > 10000000000ll) {
+			if (said)
+				fprintf(stderr, "camtap: virtual Touch controllers: %u of %u CONTROLLER frame sets drawn in 10 s\n", vt_drawn,
+				        vt_frames);
+			said = now, vt_drawn = vt_frames = 0;
+		}
+		__atomic_store_n(&vt_lock, 0, __ATOMIC_RELEASE);
+	}
 }

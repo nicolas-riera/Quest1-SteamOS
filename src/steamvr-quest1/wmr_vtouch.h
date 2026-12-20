@@ -1,0 +1,132 @@
+// wmr_vtouch.h: a WMR controller in use given to Meta's tracking as the Touch controller of its hand (q1vtouch_shm.h,
+// docs/wmr-controllers.md "Meta's prediction for a lost WMR controller"): the LEDs drawn for Meta's tracker where ours has
+// the controller, and Meta's pose of it taken back when ours loses it.
+//
+// The user (2026-12-20): a lost WMR controller must be carried on by Meta's own tracking, as a Touch controller is ("make
+// it pass for a Touch and use its prediction"), not by a model of ours. So while our tracker sees the controller, the
+// Touch controller's model (its calibration's LEDs) is drawn on the WMR controller's body frame into the CONTROLLER frames
+// Meta's tracker gets, its IMU given as that Touch controller's (q1wmrhal); Meta's tracker follows a Touch controller
+// there. When ours loses it, nothing is drawn, and Meta's tracker goes on as for a Touch controller out of the cameras'
+// sight: that pose is the one SteamVR gets.
+//
+// Pure logic: test_wmr_vtouch.cpp.
+#pragma once
+
+#include "../q1wmr/q1vtouch_shm.h"
+#include "wmr_optical.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace q1vt {
+
+using q1opt::Led;
+using q1opt::M3;
+using q1opt::Pose;
+using q1opt::V3;
+
+//! The spots of the model's LEDs at P (the body, world frame) in each view (camera index: View's order), as bright as a
+//! LED of that distance shows at the WMR exposure: count per camera, at most Q1VTOUCH_BLOBS
+inline void Draw(const Pose &P, const std::vector<Led> &leds, const std::vector<q1opt::View> &views, const int camIndex[],
+                 double facing, q1vtouch_set &out)
+{
+	for (size_t vi = 0; vi < views.size(); vi++) {
+		const q1opt::View &v = views[vi];
+		const int c = camIndex[vi];
+		if (c < 0 || c >= Q1VTOUCH_CAMS || !v.cam)
+			continue;
+		for (const Led &l : leds) {
+			V3 x, dir;
+			if (q1opt::Seen(P, l, v.centre, x, dir) < facing)
+				continue;
+			double px, py;
+			if (!v.cam->Project(v.worldFromCam.T() * dir, px, py) || px < 2 || py < 2 || px > 637 || py > 477)
+				continue;
+			if (out.count[c] >= Q1VTOUCH_BLOBS)
+				break;
+			const double d = std::max(0.1, (x - v.centre).Norm());
+			// a LED 1 m away gives ~150 DN at 400 us (the WMR ones at brightness 100: wmr_leds.h); clipped as the camera does
+			q1vtouch_blob &b = out.blob[c][out.count[c]++];
+			b.x = (float)px, b.y = (float)py, b.peak = (float)std::min(230.0, std::max(60.0, 150 / (d * d)));
+			b.sigma = (float)std::max(0.9, 0.28 / d);
+		}
+	}
+}
+
+//! Meta's pose of the stand-in against the body pose it was drawn at: Meta's tracker gives the pose of some frame of its
+//! model (its origin, or its IMU), fixed to the drawn one. Learnt while both are known (X = P_drawn^-1 P_meta, smoothed),
+//! used to take Meta's pose back to the WMR controller's body when ours has none.
+class Link
+{
+public:
+	//! both at one time: ours sure, Meta's tracked
+	void Learn(const Pose &drawn, const Pose &meta)
+	{
+		const M3 r = drawn.R.T() * meta.R;
+		const V3 t = drawn.R.T() * (meta.p - drawn.p);
+		if (t.Norm() > 0.15)
+			return; // Meta's tracker is on something else: not its offset
+		if (n == 0) {
+			R = r, T = t;
+		} else {
+			const double a = n < 30 ? 1.0 / (n + 1) : 1.0 / 30;
+			R = q1opt::Exp(q1opt::Log(r * R.T()) * a) * R;
+			T = T + (t - T) * a;
+		}
+		n++;
+		spread = std::max(spread, (t - T).Norm());
+	}
+	bool Known() const { return n >= 10; }
+	//! the body from Meta's pose
+	Pose Body(const Pose &meta) const
+	{
+		Pose b;
+		b.R = meta.R * R.T();
+		b.p = meta.p - b.R * T;
+		return b;
+	}
+	//! how far Meta's pose is from ours now, through the link (m): how well it follows the drawn LEDs
+	double Off(const Pose &drawn, const Pose &meta) const { return Known() ? (Body(meta).p - drawn.p).Norm() : -1; }
+	void Reset() { n = 0, spread = 0, R = M3(), T = V3(); }
+	double TranslationM() const { return T.Norm(); }
+	double RotationDeg() const { return q1opt::Log(R).Norm() * 180 / M_PI; }
+	int Samples() const { return n; }
+
+private:
+	M3 R;
+	V3 T;
+	int n = 0;
+	double spread = 0;
+};
+
+//! The coming captures of the CONTROLLER frame sets, from the last ones' times
+class Captures
+{
+public:
+	void Seen(int64_t t)
+	{
+		if (last && t > last) {
+			const int64_t d = t - last, k = (d + period / 2) / period;
+			if (k >= 1 && k <= 4)
+				period += (d / k - period) / 8;
+			period = std::max<int64_t>(20000000, std::min<int64_t>(50000000, period));
+		}
+		last = t;
+	}
+	//! the last capture and the next two after it, those not older than oldest
+	int Coming(int64_t oldest, int64_t out[3]) const
+	{
+		int n = 0;
+		for (int k = 0; k < 3 && last; k++)
+			if (last + k * period >= oldest)
+				out[n++] = last + k * period;
+		return n;
+	}
+	int64_t Period() const { return period; }
+
+private:
+	int64_t last = 0, period = 33333333;
+};
+
+} // namespace q1vt

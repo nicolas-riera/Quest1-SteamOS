@@ -1,0 +1,119 @@
+// Unit test of wmr_vtouch.h: the stand-in's LEDs drawn for Meta's tracker, the link from Meta's pose back to the WMR
+// controller's body, and the coming captures.
+// g++ -std=c++17 test_wmr_vtouch.cpp && ./a.out
+#include <cstdio>
+#include <random>
+
+#include "wmr_vtouch.h"
+
+using namespace q1vt;
+
+static int fails = 0;
+#define CHECK(c)                                                                                                       \
+	do {                                                                                                           \
+		if (!(c)) {                                                                                            \
+			printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                             \
+			fails++;                                                                                       \
+		}                                                                                                      \
+	} while (0)
+
+int main()
+{
+	// one camera at the origin looking down -z (the world's forward); a ring of 8 LEDs facing +z, 40 cm in front
+	q1opt::Camera cam;
+	q1opt::View v;
+	v.cam = &cam, v.centre = V3(0, 0, 0), v.f = cam.f, v.worldFromCam = q1opt::RotY(M_PI);
+	std::vector<Led> leds;
+	for (int i = 0; i < 8; i++) {
+		Led l;
+		l.pos = V3(0.04 * cos(i * M_PI / 4), 0.04 * sin(i * M_PI / 4), 0), l.normal = V3(0, 0, 1);
+		leds.push_back(l);
+	}
+	Pose P;
+	P.p = V3(0.05, -0.02, -0.4);
+	{
+		std::vector<q1opt::View> views{v};
+		const int idx[1] = {2};
+		q1vtouch_set s{};
+		Draw(P, leds, views, idx, 0.34, s);
+		CHECK(s.count[2] == 8 && s.count[0] == 0);
+		// each spot where its LED projects, as bright as a LED 40 cm away (clipped)
+		for (int i = 0; i < 8; i++) {
+			double x, y;
+			const V3 d = (P.p + leds[i].pos).Unit();
+			CHECK(cam.Project(v.worldFromCam.T() * d, x, y));
+			CHECK(fabs(s.blob[2][i].x - x) < 1e-3 && fabs(s.blob[2][i].y - y) < 1e-3);
+		}
+		CHECK(s.blob[2][0].peak > 200 && s.blob[2][0].peak <= 230 && s.blob[2][0].sigma >= 0.9f);
+		// turned away: nothing; a camera index out of range: nothing
+		Pose Q = P;
+		Q.R = q1opt::RotY(M_PI);
+		q1vtouch_set t{};
+		Draw(Q, leds, views, idx, 0.34, t);
+		CHECK(t.count[2] == 0);
+		const int bad[1] = {7};
+		q1vtouch_set u{};
+		Draw(P, leds, views, bad, 0.34, u);
+		CHECK(u.count[0] + u.count[1] + u.count[2] + u.count[3] == 0);
+		// both hands' LEDs in one camera: at most Q1VTOUCH_BLOBS
+		q1vtouch_set w{};
+		for (int k = 0; k < 8; k++)
+			Draw(P, leds, views, idx, 0.34, w);
+		CHECK(w.count[2] == Q1VTOUCH_BLOBS);
+	}
+
+	// Meta's pose of the stand-in: its frame a fixed offset from the drawn one (here its IMU, 2 cm along and turned 3
+	// degrees), with some noise; learnt, it takes Meta's pose back to the body within a millimetre
+	{
+		std::mt19937 g(3);
+		std::normal_distribution<double> N(0, 1);
+		Pose X;
+		X.R = q1opt::Exp(V3(0, 0.05, 0)), X.p = V3(0.0056, -0.0071, 0.0198);
+		Link link;
+		CHECK(!link.Known());
+		for (int i = 0; i < 200; i++) {
+			Pose d;
+			d.R = q1opt::Exp(V3(0.3 * sin(i * 0.1), 0.7 * cos(i * 0.07), 0.2)), d.p = V3(0.1 * sin(i * 0.05), 1.2, -0.4);
+			Pose m;
+			m.R = d.R * X.R * q1opt::Exp(V3(N(g), N(g), N(g)) * 0.002);
+			m.p = d.p + d.R * X.p + V3(N(g), N(g), N(g)) * 0.0005;
+			link.Learn(d, m);
+		}
+		CHECK(link.Known());
+		CHECK(fabs(link.TranslationM() - X.p.Norm()) < 0.001 && fabs(link.RotationDeg() - 0.05 * 180 / M_PI) < 0.3);
+		Pose d;
+		d.R = q1opt::Exp(V3(1.0, -0.5, 0.3)), d.p = V3(-0.2, 1.0, -0.3);
+		Pose m;
+		m.R = d.R * X.R, m.p = d.p + d.R * X.p;
+		const Pose b = link.Body(m);
+		CHECK((b.p - d.p).Norm() < 0.001 && q1opt::AngleBetween(b.R, d.R) < 0.005);
+		CHECK(link.Off(d, m) < 0.001);
+		// Meta's tracker on something else (40 cm away): not learnt
+		const int n = link.Samples();
+		Pose far = m;
+		far.p = far.p + V3(0.4, 0, 0);
+		link.Learn(d, far);
+		CHECK(link.Samples() == n);
+		link.Reset();
+		CHECK(!link.Known() && link.Samples() == 0);
+	}
+
+	// the coming captures: the period followed (25 frames a second here), the last and the next two
+	{
+		Captures c;
+		int64_t t = 1000000000;
+		for (int i = 0; i < 40; i++, t += 40000000)
+			c.Seen(t);
+		CHECK(llabs(c.Period() - 40000000) < 500000);
+		const int64_t last = t - 40000000;
+		int64_t out[3];
+		CHECK(c.Coming(last - 1000, out) == 3 && out[0] == last && llabs(out[1] - last - 40000000) < 500000);
+		CHECK(c.Coming(last + 1000, out) == 2); // the last one is past
+		c.Seen(last + 120000000); // two frame sets missed: the period stays
+		CHECK(llabs(c.Period() - 40000000) < 500000);
+		Captures none;
+		CHECK(none.Coming(0, out) == 0);
+	}
+	printf(fails ? "test_wmr_vtouch: %d failure(s)\n" : "test_wmr_vtouch: ok\n", fails);
+	return fails ? 1 : 0;
+}
