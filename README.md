@@ -12,9 +12,8 @@
 [![Stars](https://img.shields.io/github/stars/nicolas-riera/Quest1-SteamOS?style=flat)](https://github.com/nicolas-riera/Quest1-SteamOS/stargazers)
 
 > **Disclaimer: this whole project was entirely vibecoded.** Every line of code, every
-> script and this README were written by an AI, directed and tested on real
-> hardware by a human who did not write the code. It works on the headset it was tested on;
-> expect rough edges elsewhere, and use it at your own risk.
+> script and this README were written by an AI, directed by a human who did not write the
+> code, and tested on real hardware, on several headsets, by several people.
 
 ![banner](docs/readme_banner_RxVReality.jpeg)  
 *(Source : [RxVReality](https://www.reddit.com/user/RxVReality/))*
