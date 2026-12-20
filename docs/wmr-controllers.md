@@ -917,6 +917,19 @@ thread. A frame set took 15.3 ms. The blob finder took 59 % of it, 19 % in `std:
 - **Result:** the same blobs and matches (exact tests in `test_wmr_track.cpp`), 10.9 to 11.8 ms a frame set, 0 or 1
   late in 300.
 
+### Both controllers lost when the memory ran short (2026-12-20, evening, issue #150)
+
+Worn, a stream started at 17:45 and 17:48: both controllers dropped each time, with "Frame reassembly failed (-12)" in the
+kernel's log 649 and 379 times, the Wi-Fi driver failing its own receive buffers at the same moments ("NBUF alloc failed").
+hci_uart's QCA protocol takes a buffer for each frame from the UART with GFP_ATOMIC (`h4_recv_buf`); when that failed, the
+rest of the UART buffer was dropped in the middle of a frame, the stream lost its framing ("ACL packet for unknown
+connection handle 3804", garbage read as headers) and bluetoothd closed both HID links. `kernel/bt-rx-reserve.patch`: a
+failed allocation takes a buffer from a reserve of 32 (about 75 KB), refilled by a work item that may sleep and reclaim.
+`vm.min_free_kbytes` was already 48 MB there: the atomic reserve itself had run out.
+
+Checked: the kernel built and booted (the boot image as before, only the kernel changed), Bluetooth up. The stream with two
+controllers and the memory short is the user's check.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent

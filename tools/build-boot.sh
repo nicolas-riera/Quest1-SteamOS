@@ -2,7 +2,7 @@
 # Build the native boot image (kernel + initramfs) from public sources only:
 #   - Meta's GPL Quest kernel (facebookincubator/oculus-linux-kernel) + kernel/quest1-kernel.patch
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
-#     + kernel/bt-wcn3990.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
+#     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
 #     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
@@ -62,6 +62,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/cgroup-events-frozen.patch"
 	# Bluetooth: the WCN3990 on hci_uart's QCA protocol (firmware download, 3 Mbit/s, the address in the NVM)
 	git -C kernel apply "$P/kernel/bt-wcn3990.patch"
+	# Bluetooth: a reserve of receive buffers, so a moment without free memory costs no frame and no link (issue #150)
+	git -C kernel apply "$P/kernel/bt-rx-reserve.patch"
 	# KGSL: allocations backed on first CPU touch, for vrclient's 256 MB upload rings (IOCTL_KGSL_LAZY_NEXT)
 	git -C kernel apply "$P/kernel/kgsl-lazy.patch"
 	cp "$P/kernel/lse_emul.c" kernel/arch/arm64/kernel/lse_emul.c
