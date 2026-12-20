@@ -705,6 +705,14 @@ q1wmrd's shared memory (the IMU samples, buttons, rest), dated again against the
   `/userdata` and is deleted after use.
 - Replay: to write (a preload next to camtap that swaps the CONTROLLER pixels, and a stand-in for q1wmrd fed from the
   recording); checked first on the recording itself: two replays must give the same poses, close to the recorded ones.
+- First recording (2026-12-20 03:29-03:33, 240 s, the user moving both WMR controllers in front of the headset on a
+  table, panels on at brightness 2, removed after): 7164 CONTROLLER frame sets (22 lost: real frames took 24.9 ms a
+  frame set to compress, 100.7 at most, more than the 4-slot ring allows at times), 2.7 GB stored for 8.8 GB raw; the
+  left controller's 33230 and the right one's 26754 IMU samples, none lost; the head valid throughout. Meta's tracker
+  placed neither controller: no position tracked in q1trackd's poses, and its log says why before any optics: "Could not
+  retrieve 3dof fallback pose" for both hands, "No attitude buffer entries for prediction", the right hand's camera
+  "ahead of IMU by 96779 ms". The IMU records did not reach its filter, though the shim gave both hands their place,
+  calibration (32 LEDs) and exposure. The replay feeds it the same input, so this can be found on the bench.
 
 ## Left to do
 
