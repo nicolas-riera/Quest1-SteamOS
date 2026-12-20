@@ -70,6 +70,17 @@ link (made by `device/enter.sh` in the Android-chroot days) and `/etc/quest1-tra
 which has no carrier on a wireless boot: a fresh image would wait out its 120 s timeout before anything ordered after
 `network-online.target`. `device/holo-wifi.sh` masks it now (`tests/test_boot_network.py`).
 
+2026-12-20: a headset flashed from a built image could not join a WPA2/WPA3 transition network. NetworkManager gives
+wpa_supplicant `key_mgmt` "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE" for it. Tried one set at a time on an access point
+that advertises `[WPA2-PSK+SAE-CCMP]`: "WPA-PSK", "WPA-PSK FT-PSK" and "WPA-PSK WPA-PSK-SHA256" joined in under 2 s, while
+any set with SAE next to WPA-PSK did not (12 s later still SCANNING or DISCONNECTED, with "Association request to the
+driver failed" in the log, NM: "Wi-Fi network could not be found"); `ieee80211w` 0, 1 and 3 made no difference. So SAE is
+the trigger, not FT or SHA256. `q1-wifikeys` (installed by `device/holo-wifi.sh`, `tests/test_wifi_keys.py`) takes SAE and
+FT-SAE out of a network that also has WPA-PSK and selects it again. A network without WPA-PSK (WPA3 only) is not touched.
+It waits on one long-lived `wpa_cli` for the driver-failure, temp-disabled and network-added events, so it does nothing
+once the network is joined (an earlier version polled every second). Checked on a running headset (joined, address,
+internet), not on a freshly flashed image, and only against one access point model.
+
 ## The clock (2026-12-20)
 
 The Quest has no battery-backed clock: the RTC reads 1972, and nothing set the date after boot. On a headset flashed from
