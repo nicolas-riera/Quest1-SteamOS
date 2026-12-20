@@ -67,6 +67,10 @@ public:
 		ext = have ? ext + (uint32_t)(ticks - lastTicks) : ticks;
 		if (have && arrivalNs - lastArrival > 200000000)
 			stalledAt = arrivalNs;
+		// its samples further apart than 5 ms: at rest, or going to be (known a second later only)
+		if (have && (uint32_t)(ticks - lastTicks) > 300000)
+			slowAt = arrivalNs;
+		steady = steady && (!slowAt || arrivalNs - slowAt > 1000000000);
 		have = true;
 		lastTicks = ticks;
 		lastArrival = arrivalNs;
@@ -166,7 +170,7 @@ private:
 	bool any = false;
 	int strange = 0;
 	int64_t sent[256] = {};
-	int64_t lastArrival = 0, stalledAt = 0;
+	int64_t lastArrival = 0, stalledAt = 0, slowAt = 0;
 	uint64_t ext = 0;
 	uint32_t lastTicks = 0;
 	bool have = false;
