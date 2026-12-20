@@ -9,10 +9,11 @@
  *
  *   wmrrec record OUT SECONDS [--ring P] [--wmr P] [--track P]   (at most 600 s; stops early when /userdata runs short)
  *   wmrrec info FILE                                              (what a recording holds, its gaps)
- *   wmrrec play FILE [--from S] [--seconds S] [--unhide] [--no-frames] [--wmr P]
+ *   wmrrec play FILE [--from S] [--seconds S] [--unhide] [--no-frames] [--no-lock] [--wmr P]
  *       q1wmrd's states into its shared memory (q1wmrd stopped, SteamVR stopped: the driver writes some fields) and the
  *       CONTROLLER pictures into /dev/shm/quest1-replay-ctl for camreplay.c in trackingservice, every time moved to
- *       now; --unhide clears the driver's "hidden" flags of the recording.
+ *       now and locked in phase to the live CONTROLLER frame sets (camtap's ring; --no-lock: not); --unhide clears
+ *       the driver's "hidden" flags of the recording.
  *
  * The recording shows the room at the controllers' short exposure (lamps, windows) and holds a head motion: it stays on
  * the headset (/userdata) and is deleted after its use, never copied into the repository (AGENTS.md, section 3).
@@ -494,6 +495,98 @@ static int put_frames(struct q1cam_ring_header *ring, const uint8_t *data, uint3
 	return n > 0;
 }
 
+/*
+ * The phase lock. camreplay gives each live CONTROLLER frame set the recorded one nearest in time (within 12 ms), so
+ * without a lock the pictures were up to 12 ms off the live capture time Meta's tracker dates them with, while the IMU
+ * samples kept the recording's timing: a still controller was found, a moving one never (2026-12-20, replays 5-13).
+ * The play reads the live capture times in camtap's CONTROLLER ring (it asks for them by its .times file, as q1wmrd
+ * does) and moves both streams by g_phase so that the recorded capture times fall on the live ones: once before it
+ * starts, then by small steps as the two cameras' clocks drift.
+ */
+static const struct q1cam_ring_header *live_ring;
+static int64_t g_phase; /* ns added to the offset by both streams */
+static int64_t live_asked;
+static const char *live_path; /* camtap's CONTROLLER ring, NULL: no lock */
+
+static void live_ask(void)
+{
+	if (!live_path)
+		return;
+	const int64_t t = now_ns();
+	if (t - live_asked < 1000000000ll)
+		return;
+	live_asked = t;
+	char times[256];
+	snprintf(times, sizeof(times), "%s.times", live_path);
+	int fd = open(times, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		futimens(fd, NULL);
+		close(fd);
+	}
+	if (!live_ring) {
+		size_t size = 0;
+		const struct q1cam_ring_header *r = map_ro(live_path, &size);
+		if (r && size >= sizeof(*r) && r->magic == Q1CAM_RING_MAGIC && r->slot_count == Q1CAM_RING_SLOTS)
+			live_ring = r;
+		else if (r)
+			munmap((void *)r, size);
+	}
+}
+
+/* the newest live CONTROLLER capture time and the period between them (median of the ring's), 0 when unknown */
+static int live_times(int64_t *newest, int64_t *period)
+{
+	if (!live_ring)
+		return 0;
+	int64_t t[Q1CAM_RING_SLOTS];
+	int n = 0;
+	for (int k = 0; k < Q1CAM_RING_SLOTS; k++) {
+		const struct q1cam_ring_slot *s = &live_ring->slot[k];
+		const uint32_t s0 = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+		const int64_t c = s->capture_mono_ns;
+		const uint32_t type = s->frame_type;
+		if (!(s0 & 1) && s0 == __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) && type == Q1CAM_FRAME_CONTROLLER && c > 0)
+			t[n++] = c;
+	}
+	if (n < 2)
+		return 0;
+	for (int i = 1; i < n; i++)
+		for (int j = i; j > 0 && t[j] < t[j - 1]; j--) {
+			const int64_t x = t[j];
+			t[j] = t[j - 1];
+			t[j - 1] = x;
+		}
+	if (now_ns() - t[n - 1] > 200000000ll)
+		return 0; /* not fresh: camtap does not write it (yet) */
+	int64_t d[Q1CAM_RING_SLOTS];
+	for (int i = 1; i < n; i++)
+		d[i - 1] = t[i] - t[i - 1];
+	for (int i = 1; i < n - 1; i++)
+		for (int j = i; j > 0 && d[j] < d[j - 1]; j--) {
+			const int64_t x = d[j];
+			d[j] = d[j - 1];
+			d[j - 1] = x;
+		}
+	const int64_t p = d[(n - 1) / 2];
+	if (p < 20000000ll || p > 50000000ll)
+		return 0;
+	*newest = t[n - 1];
+	*period = p;
+	return 1;
+}
+
+/* how far a recorded capture time, moved by offset and the phase, is from the nearest live one: live - moved */
+static int phase_error(int64_t capture, int64_t offset, int64_t *err)
+{
+	int64_t newest, period;
+	if (!live_times(&newest, &period))
+		return 0;
+	const int64_t target = capture + offset + __atomic_load_n(&g_phase, __ATOMIC_ACQUIRE);
+	const int64_t k = (target - newest + (target >= newest ? period / 2 : -period / 2)) / period;
+	*err = newest + k * period - target;
+	return 1;
+}
+
 /* one kind of record (REC_WMR or REC_FRAMES) of a recording, played on its own thread: a frame set's decompression
  * must not hold back the IMU samples, whose timing against the pictures is what Meta's tracker reacts to */
 struct play_stream
@@ -504,7 +597,7 @@ struct play_stream
 	int64_t offset, t_stop;
 	struct q1wmr_shm *shm;
 	struct q1cam_ring_header *ring;
-	int unhide;
+	int unhide, lock;
 	uint64_t played, late;
 	int64_t late_max;
 };
@@ -527,10 +620,19 @@ static void *play_stream_run(void *arg)
 			break;
 		int64_t when;
 		if (r.type == REC_WMR && r.len == sizeof(struct q1wmr_shm))
-			when = r.t_ns + ps->offset;
-		else if (r.type == REC_FRAMES && r.len >= sizeof(struct q1cam_ring_slot))
-			when = ((const struct q1cam_ring_slot *)buf)->capture_mono_ns + ps->offset - PLAY_FRAME_LEAD_NS;
-		else
+			when = r.t_ns + ps->offset + __atomic_load_n(&g_phase, __ATOMIC_ACQUIRE);
+		else if (r.type == REC_FRAMES && r.len >= sizeof(struct q1cam_ring_slot)) {
+			const int64_t capture = ((const struct q1cam_ring_slot *)buf)->capture_mono_ns;
+			int64_t e;
+			live_ask();
+			if (ps->lock && phase_error(capture, ps->offset, &e)) {
+				/* a quarter of the error a frame set, 1 ms at most: the IMU samples move with it */
+				e /= 4;
+				e = e > 1000000 ? 1000000 : e < -1000000 ? -1000000 : e;
+				__atomic_add_fetch(&g_phase, e, __ATOMIC_ACQ_REL);
+			}
+			when = capture + ps->offset + __atomic_load_n(&g_phase, __ATOMIC_ACQUIRE) - PLAY_FRAME_LEAD_NS;
+		} else
 			continue;
 		if (when >= ps->t_stop)
 			break;
@@ -545,11 +647,12 @@ static void *play_stream_run(void *arg)
 			ps->late++;
 			ps->late_max = lag > ps->late_max ? lag : ps->late_max;
 		}
+		const int64_t moved = ps->offset + __atomic_load_n(&g_phase, __ATOMIC_ACQUIRE);
 		if (r.type == REC_WMR) {
-			put_wmr(ps->shm, (const struct q1wmr_shm *)buf, ps->offset, ps->unhide);
+			put_wmr(ps->shm, (const struct q1wmr_shm *)buf, moved, ps->unhide);
 			ps->played++;
 		} else {
-			ps->played += put_frames(ps->ring, buf, r.len, ps->offset);
+			ps->played += put_frames(ps->ring, buf, r.len, moved);
 		}
 	}
 	free(buf);
@@ -566,8 +669,9 @@ static struct
 } last_play;
 
 static int play(const char *path, double from_s, double seconds, int unhide, int frames_on, const char *wmr_path,
-		const char *ring_path)
+		const char *ring_path, const char *live)
 {
+	live_path = live;
 	FILE *f = fopen(path, "rb");
 	struct wmrrec_file_header h;
 	if (!f || fread(&h, sizeof(h), 1, f) != 1 || memcmp(h.magic, WMRREC_MAGIC, 8) || h.version != WMRREC_VERSION ||
@@ -623,11 +727,45 @@ static int play(const char *path, double from_s, double seconds, int unhide, int
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 
-	const int64_t offset = now_ns() + 300000000ll - r.t_ns; /* the first record 0.3 s from now */
+	/* the first recorded frame set's capture time, for the phase lock */
+	int64_t first_capture = 0;
+	if (ring) {
+		FILE *g = fopen(path, "rb");
+		struct wmrrec_record q;
+		struct q1cam_ring_slot meta;
+		if (g && fseek(g, pos, SEEK_SET) == 0)
+			while (fread(&q, sizeof(q), 1, g) == 1) {
+				if (q.type == REC_FRAMES && q.len >= sizeof(meta) && fread(&meta, sizeof(meta), 1, g) == 1) {
+					first_capture = meta.capture_mono_ns;
+					break;
+				}
+				if (fseek(g, q.len, SEEK_CUR) != 0)
+					break;
+			}
+		if (g)
+			fclose(g);
+	}
+	/* the first record 0.3 s from now, 1.5 s with the lock: its time to find the live frame sets */
+	const int64_t offset = now_ns() + (live_path ? 1500000000ll : 300000000ll) - r.t_ns;
+	int locked = 0;
+	if (first_capture && live_path) {
+		for (int i = 0; i < 12 && !stop_flag; i++) {
+			int64_t e;
+			live_ask();
+			if (phase_error(first_capture, offset, &e)) {
+				__atomic_store_n(&g_phase, e, __ATOMIC_RELEASE);
+				locked = 1;
+				break;
+			}
+			struct timespec ts = {0, 100000000};
+			nanosleep(&ts, NULL);
+		}
+	}
 	const int64_t t_stop = r.t_ns + offset + (int64_t)(seconds * 1e9);
-	fprintf(stderr, "wmrrec: playing from +%.1f s, %.1f s\n", (double)(r.t_ns - h.start_ns) / 1e9, seconds);
-	struct play_stream ws = {path, pos, REC_WMR, offset, t_stop, shm, NULL, unhide, 0, 0, 0};
-	struct play_stream fs = {path, pos, REC_FRAMES, offset, t_stop, NULL, ring, unhide, 0, 0, 0};
+	fprintf(stderr, "wmrrec: playing from +%.1f s, %.1f s, %s\n", (double)(r.t_ns - h.start_ns) / 1e9, seconds,
+		locked ? "locked to the live frame sets" : "no live frame sets: not locked");
+	struct play_stream ws = {path, pos, REC_WMR, offset, t_stop, shm, NULL, unhide, 0, 0, 0, 0};
+	struct play_stream fs = {path, pos, REC_FRAMES, offset, t_stop, NULL, ring, unhide, locked, 0, 0, 0};
 	pthread_t th;
 	const int threaded = ring && pthread_create(&th, NULL, play_stream_run, &fs) == 0;
 	play_stream_run(&ws);
@@ -649,6 +787,8 @@ static int play(const char *path, double from_s, double seconds, int unhide, int
 		(unsigned long long)ws.played, (unsigned long long)ws.late, (double)ws.late_max / 1e6,
 		(unsigned long long)fs.played, (unsigned long long)fs.late, (double)fs.late_max / 1e6,
 		stop_flag ? ", signal" : "");
+	if (locked)
+		fprintf(stderr, "wmrrec: phase %+.2f ms at the end\n", (double)__atomic_load_n(&g_phase, __ATOMIC_ACQUIRE) / 1e6);
 	return 0;
 }
 
@@ -786,7 +926,7 @@ int main(int argc, char **argv)
 	if (argc >= 3 && !strcmp(argv[1], "play")) {
 		double from = 0, seconds = WMRREC_MAX_SECONDS;
 		int unhide = 0, frames = 1;
-		const char *wmr = Q1WMR_SHM_PATH, *ring = WMRREC_REPLAY_RING;
+		const char *wmr = Q1WMR_SHM_PATH, *ring = WMRREC_REPLAY_RING, *live = Q1CAM_CTL_RING_PATH;
 		for (int i = 3; i < argc; i++) {
 			if (!strcmp(argv[i], "--from") && i + 1 < argc)
 				from = atof(argv[++i]);
@@ -800,11 +940,13 @@ int main(int argc, char **argv)
 				wmr = argv[++i];
 			else if (!strcmp(argv[i], "--ring") && i + 1 < argc)
 				ring = argv[++i];
+			else if (!strcmp(argv[i], "--no-lock"))
+				live = NULL;
 		}
-		return play(argv[2], from, seconds, unhide, frames, wmr, ring);
+		return play(argv[2], from, seconds, unhide, frames, wmr, ring, live);
 	}
 	fprintf(stderr, "usage: wmrrec record OUT SECONDS [--ring P] [--wmr P] [--track P] | wmrrec info FILE |\n"
-			"       wmrrec play FILE [--from S] [--seconds S] [--unhide] [--no-frames] [--wmr P]\n");
+			"       wmrrec play FILE [--from S] [--seconds S] [--unhide] [--no-frames] [--no-lock] [--wmr P]\n");
 	return 2;
 }
 #endif

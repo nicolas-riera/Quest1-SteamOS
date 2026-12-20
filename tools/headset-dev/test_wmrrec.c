@@ -194,7 +194,7 @@ int main(void)
 	char play_wmr[256], play_ring[256];
 	snprintf(play_wmr, sizeof(play_wmr), "%s/play-wmr", dir);
 	snprintf(play_ring, sizeof(play_ring), "%s/play-ring", dir);
-	CHECK(play(out, 0, 30, 1, 1, play_wmr, play_ring) == 0, "play");
+	CHECK(play(out, 0, 30, 1, 1, play_wmr, play_ring, NULL) == 0, "play");
 	CHECK(last_play.framesets == st.frames, "%llu of %llu frame sets played", (unsigned long long)last_play.framesets,
 	      (unsigned long long)st.frames);
 	CHECK(last_play.states == st.wmr_states, "%llu of %llu states played", (unsigned long long)last_play.states,

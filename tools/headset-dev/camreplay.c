@@ -32,6 +32,10 @@
 
 #define REPLAY_RING "/dev/shm/quest1-replay-ctl"
 #define LOG_PATH "/data/local/tmp/camreplay.log"
+/* "GAIN BLACK": the replayed pictures as (p - BLACK) * GAIN, read every 2 s; no file: as recorded. To try on the bench
+ * what a shorter exposure or dimmer LEDs would give Meta's tracker (smaller blobs) without recording again. A saturated
+ * pixel stays the brightest, so this only approximates a shorter exposure. */
+#define GAIN_PATH "/data/local/tmp/camreplay.gain"
 #define MATCH_NS 12000000ll /* half a frame period and some: frame sets are 33 ms apart */
 #define POOL 8              /* frame sets whose pictures stay valid (Meta's engines hold an ImageData a short while) */
 
@@ -114,6 +118,39 @@ static int64_t pool_capture[POOL];
 static unsigned pool_next;
 static uint8_t black[W * H];
 static unsigned long long n_sets, n_matched, n_black, n_torn;
+static uint8_t lut[256];
+static int lut_on;
+static int64_t lut_checked;
+static void lut_update(int64_t now)
+{
+	if (now - lut_checked < 2000000000ll)
+		return;
+	lut_checked = now;
+	float gain = 1, black = 0;
+	int fd = open(GAIN_PATH, O_RDONLY | O_CLOEXEC);
+	int on = 0;
+	if (fd >= 0) {
+		char b[64] = {0};
+		const ssize_t n = read(fd, b, sizeof(b) - 1);
+		close(fd);
+		char *end = b;
+		if (n > 0)
+			gain = strtof(b, &end);
+		on = end != b;
+		if (on)
+			black = strtof(end, NULL); /* glibc's sscanf is __isoc23_sscanf, which bionic lacks */
+	}
+	if (on != lut_on || on) {
+		for (int i = 0; i < 256; i++) {
+			float v = on ? ((float)i - black) * gain : (float)i;
+			lut[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+		}
+		if (on != lut_on)
+			lg("camreplay: pictures %s (gain %.3f, black %.1f)\n", on ? "scaled" : "as recorded", gain, black);
+		lut_on = on;
+	}
+}
+static int64_t d_sum, d_max; /* how far the matched recorded capture times were from the live ones */
 static int64_t last_report;
 static char fill_lock;
 
@@ -159,16 +196,25 @@ static int fill(int64_t capture)
 		ok = s0 == __atomic_load_n(&s->seq, __ATOMIC_RELAXED) && !(s0 & 1);
 		if (!ok)
 			n_torn++;
+		lut_update(now);
+		if (ok && lut_on)
+			for (int c = 0; c < Q1CAM_MAX_CAMS; c++)
+				for (int i = 0; i < W * H; i++)
+					pool[e][c][i] = lut[pool[e][c][i]];
 	}
-	if (ok)
+	if (ok) {
 		n_matched++;
+		d_sum += best_d;
+		d_max = best_d > d_max ? best_d : d_max;
+	}
 	else {
 		memset(pool[e], 0, sizeof(pool[e]));
 		n_black++;
 	}
 	if (now - last_report > 10000000000ll) {
-		lg("camreplay: %llu CONTROLLER frame sets, %llu replayed, %llu black (%llu torn)\n", n_sets, n_matched, n_black,
-		   n_torn);
+		lg("camreplay: %llu CONTROLLER frame sets, %llu replayed, %llu black (%llu torn), off by %.2f ms mean, %.2f max\n",
+		   n_sets, n_matched, n_black, n_torn, n_matched ? (double)d_sum / (double)n_matched / 1e6 : 0.0,
+		   (double)d_max / 1e6);
 		last_report = now;
 	}
 	return e;
