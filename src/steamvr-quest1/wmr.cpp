@@ -103,7 +103,9 @@ class WmrController : public ITrackedDeviceServerDriver
 public:
 	WmrController(int hand, uint32_t kind) : hand(hand), kind(kind), role(hand)
 	{
-		serial = std::string("QUEST1-WMR-") + (hand ? "Right" : "Left");
+		// one device per hand and kind (wmr.cpp, Loop): the reference design's serial as before
+		serial = std::string("QUEST1-WMR-") + (hand ? "Right" : "Left") +
+		         (kind == Q1WMR_KIND_ODYSSEY ? "-Odyssey" : kind == Q1WMR_KIND_G2 ? "-G2" : "");
 	}
 	virtual ~WmrController() = default;
 	const char *Serial() const { return serial.c_str(); }
@@ -266,7 +268,12 @@ struct
 q1wmr_shm *g_shm = nullptr;        //!< mapped by the update thread; written by OnEvent (haptics) too
 std::mutex g_shmLock;
 std::thread g_thread, g_optThread;
-std::atomic<WmrController *> g_dev[2] = {{nullptr}, {nullptr}}; //!< set once by the update thread, read by OnEvent
+//! each hand's device of the kind connected last (the update thread's; read by OnEvent), out of g_devs
+std::atomic<WmrController *> g_dev[2] = {{nullptr}, {nullptr}};
+//! One device per hand and kind, made when that kind first connects and kept for the driver's life (vrserver holds the
+//! pointer). One per hand alone kept the first kind's render model and input profile: after wmrfake's G2 and Odyssey, the
+//! user's reference controllers were shown as a G2 and an Odyssey (2026-12-20).
+WmrController *g_devs[2][4] = {};
 
 //! Sets the LEDs' pulse q1wmrd asks each controller for (0: none)
 void SetLeds(int hand, uint32_t pulse)
@@ -917,14 +924,27 @@ void Loop()
 				continue;
 			const bool live = Live(s, NowNs());
 			WmrController *d = g_dev[h];
-			if (live && !d) {
-				d = new WmrController(h, s.kind);
-				if (!VRServerDriverHost()->TrackedDeviceAdded(d->Serial(), TrackedDeviceClass_Controller, d)) {
-					WLog("quest1: TrackedDeviceAdded refused the WMR %s controller\n", h ? "right" : "left");
-					delete d;
-					continue;
+			if (live && (!d || d->kind != s.kind)) {
+				WmrController *n = g_devs[h][s.kind];
+				if (!n) {
+					n = new WmrController(h, s.kind);
+					if (!VRServerDriverHost()->TrackedDeviceAdded(n->Serial(), TrackedDeviceClass_Controller, n)) {
+						WLog("quest1: TrackedDeviceAdded refused the WMR %s controller\n", h ? "right" : "left");
+						delete n;
+						continue;
+					}
+					g_devs[h][s.kind] = n;
 				}
-				g_dev[h] = d; // kept for the driver's life: vrserver holds the pointer
+				if (d) { // another kind in that hand: the last one's device goes, this one comes as a new connection
+					DriverPose_t p{};
+					p.qWorldFromDriverRotation.w = p.qDriverFromHeadRotation.w = p.qRotation.w = 1;
+					p.deviceIsConnected = false;
+					p.result = TrackingResult_Uninitialized;
+					d->Publish(p);
+					WLog("quest1: WMR %s controller: a %s one now\n", h ? "right" : "left", kKindName[s.kind]);
+					wasLive[h] = false;
+				}
+				g_dev[h] = d = n;
 			}
 			if (!d)
 				continue;
