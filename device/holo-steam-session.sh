@@ -340,19 +340,7 @@ EOF
 # SteamVR stops: remove the segments no process maps or holds open any more (older than a minute, so one being
 # created and not yet mapped is left alone).
 mkdir -p /usr/local/sbin
-cat > /usr/local/sbin/q1-shmclean <<'EOF'
-#!/bin/sh
-used=$(mktemp) all=$(mktemp)
-trap 'rm -f "$used" "$all"' EXIT
-{ cat /proc/[0-9]*/maps 2>/dev/null | awk '$6 ~ /^\/dev\/shm\/u[0-9]+-Shm_/ {print $6}'
-  ls -l /proc/[0-9]*/fd 2>/dev/null | awk '$NF ~ /^\/dev\/shm\/u[0-9]+-Shm_/ {print $NF}'; } | sort -u > "$used"
-find /dev/shm -maxdepth 1 -type f -name 'u[0-9]*-Shm_*' -mmin +1 | sort > "$all"
-n=0
-for f in $(comm -23 "$all" "$used"); do rm -f "$f" && n=$((n + 1)); done
-[ "$n" -gt 0 ] && echo "q1-shmclean: removed $n orphaned segments"
-exit 0
-EOF
-chmod 755 /usr/local/sbin/q1-shmclean
+install -m 755 "$(dirname "$0")/q1-shmclean.py" /usr/local/sbin/q1-shmclean
 # Also every 5 minutes (2026-12-01): when Steam stops, vrcompositor still maps the 25 MiB VR overlay buffers of the
 # instance that stops, so the stop's clean leaves them, 2 x 25 MiB per Steam restart until the next stop.
 cat > /etc/systemd/system/q1-shmclean.service <<'EOF'
