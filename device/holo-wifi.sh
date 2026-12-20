@@ -96,3 +96,40 @@ Nice=10
 WantedBy=multi-user.target
 EOF2
 systemctl enable q1-wifipower.service
+
+# WPA2 passwords on the Quest's Wi-Fi driver (2026-12-20). NetworkManager gives wpa_supplicant a PSK network with
+# key_mgmt "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE"; the chip's driver refuses that association request at once
+# ("Association request to the driver failed", NM: "Wi-Fi network could not be found"), while plain WPA-PSK connects.
+# q1-wifikeys trims such a network to WPA-PSK and selects it again. SAE-only networks are left alone.
+cat > /usr/local/sbin/q1-wifikeys <<'EOF2'
+#!/bin/sh
+W="wpa_cli -p /run/wpa_supplicant -i wlan0"
+while :; do
+	for id in $($W list_networks 2>/dev/null | sed -n 's/^\([0-9][0-9]*\)	.*/\1/p'); do
+		k=$($W get_network $id key_mgmt 2>/dev/null)
+		case "$k" in
+			*WPA-PSK*SAE*|*WPA-PSK*FT-*|*WPA-PSK*SHA256*)
+				$W set_network $id key_mgmt WPA-PSK >/dev/null
+				$W select_network $id >/dev/null
+				echo "q1-wifikeys: network $id trimmed to WPA-PSK";;
+		esac
+	done
+	sleep 1
+done
+EOF2
+chmod 755 /usr/local/sbin/q1-wifikeys
+cat > /etc/systemd/system/q1-wifikeys.service <<'EOF2'
+[Unit]
+Description=Trim Wi-Fi PSK networks to WPA-PSK for the Quest's driver (q1-wifikeys)
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/q1-wifikeys
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+systemctl enable q1-wifikeys.service

@@ -70,6 +70,13 @@ link (made by `device/enter.sh` in the Android-chroot days) and `/etc/quest1-tra
 which has no carrier on a wireless boot: a fresh image would wait out its 120 s timeout before anything ordered after
 `network-online.target`. `device/holo-wifi.sh` masks it now (`tests/test_boot_network.py`).
 
+2026-12-20: a headset flashed from a built image could not join a WPA2 network. NetworkManager gives wpa_supplicant
+`key_mgmt` "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE" for it; the chip's driver refuses that at once ("Association
+request to the driver failed", NM: "Wi-Fi network could not be found"), while plain WPA-PSK, run by hand with
+`wpa_supplicant -Dnl80211`, joined. `q1-wifikeys` (installed by `device/holo-wifi.sh`, `tests/test_wifi_keys.py`) trims
+such a network to WPA-PSK and selects it again, for any WPA2 password. SAE-only networks are left alone. Checked by fixing
+a running headset by hand (joined, address, internet), not on a freshly flashed image.
+
 ## Logs (2026-12-18, issue #116)
 
 Nothing we log may fill the storage or the RAM over months of use. Measured after a boot of more than a day:
