@@ -67,6 +67,8 @@ POSIX_ONLY = {
     "src/q1track/test_q1wmrhal_sim.c": "the sandbox forks a process per scenario and maps q1wmrd's shared memory",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # O_CLOEXEC, mkdir() with a mode, mkdtemp()
+    "src/monado/src/xrt/compositor/main/test_cpu_floor.c": "the floor is written to Linux's cpufreq sysfs files",
 }
 
 
