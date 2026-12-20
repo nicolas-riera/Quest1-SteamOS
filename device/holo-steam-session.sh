@@ -516,6 +516,11 @@ sed -E '/^[[:space:]]*After[[:space:]]*=/s/(=|[[:space:]])network[.]target([[:sp
 EOF
 chmod 755 /etc/systemd/system-generators/q1-user-sessions
 
+# 2026-12-20: logind stopped user@1000 10 s after the audio setup's short login ended.
+# Steam needs its bus and PipeWire even with nobody logged in. Enable linger in the offline root.
+mkdir -p /var/lib/systemd/linger
+touch /var/lib/systemd/linger/steamos
+
 cat > /etc/systemd/system/steam.service <<'EOF'
 [Unit]
 Description=Steam client (arm64, Big Picture)

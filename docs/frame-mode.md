@@ -16,6 +16,28 @@ How the arm64 Steam client decides it runs on a Steam Frame (found by static ana
 `steam-q1 -gamepadui -steamos3 -steamdeck -steamframe -skipinitialbootstrap` (also the default ExecStart in device/holo-steam-session.sh).
 Revert: put the old args back (`/etc/systemd/system/steam.service.d/vr.conf.bak-frameid` is the pre-change copy), `systemctl daemon-reload`, restart steam.
 
+## The user manager after a short login (2026-12-20)
+
+Steam and SteamVR run as system services and need the steamos user manager for D-Bus and PipeWire.
+`Wants=user@1000.service` starts it, but the installed Quest had `Linger=no`. After a temporary login,
+logind stops it on the last logout plus `UserStopDelaySec` (10 s). Six groups of short `runuser` calls
+ended 10.2–10.5 s before logind removed the corresponding manager sessions. SteamVR hit its start limit.
+
+The boot itself opens such a login. On one boot, `holo-audio` restarted PipeWire through
+`systemctl --user -M steamos@` and the login closed at 14.323 s. At 24.519 s systemd stopped
+`user@1000`, taking down the audio sockets and the bus. A ThreadPoolSingl trap followed at 26.714 s
+and SteamVR exited at 26.902 s. The manager started again at 29.273 s. The trap's cause is unconfirmed.
+
+`holo-steam-session.sh` now creates the steamos linger marker when building the image offline. On the same
+Quest, after creating the marker, a read-only `systemctl --user -M steamos@ is-active` query opened and
+closed a login. Sixteen seconds later the manager, Steam, SteamVR, session, dashboard and four user
+services kept their processes and the bus, Pulse and PipeWire sockets kept their inodes.
+
+On the next boot the audio login closed at 14.446 s. At 94.68 s the manager had stayed up since 9.287 s,
+SteamVR had zero restarts and there were no core notices. Steam itself still exited cleanly once at
+31.410 s and restarted. Both boots used the installed image's older startup ordering and a silent splash.
+The test in `tests/test_boot_units.py` checks the marker on an empty root and on a repeat setup.
+
 ## Steam client updates (2026-12-17, issue #108)
 
 Steam downloads a client update while it runs and installs it at its next start, except with `-skipinitialbootstrap`,
