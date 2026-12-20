@@ -1,68 +1,121 @@
 {
 	"jsonid": "input_profile",
 	"controller_type": "hpmotioncontroller",
+	"fallback_controller_type": "oculus_touch",
 	"device_class": "TrackedDeviceClass_Controller",
 	"resource_root": "quest1",
 	"driver_name": "quest1",
+	"legacy_binding": "{quest1}/input/quest1_wmr_g2_legacy_bindings.json",
 	"input_bindingui_mode": "controller_handed",
+	"input_bindingui_left": {
+		"image": "{quest1}/icons/hp_motion_controller.svg"
+	},
+	"input_bindingui_right": {
+		"transform": "scale(-1,1)",
+		"image": "{quest1}/icons/hp_motion_controller.svg"
+	},
 	"should_show_binding_errors": false,
 	"input_source": {
 		"/input/system": {
 			"type": "button",
 			"click": true,
-			"order": 0
+			"order": 0,
+			"binding_image_point": [
+				239,
+				425
+			]
 		},
 		"/input/application_menu": {
 			"type": "button",
 			"click": true,
-			"order": 4
+			"order": 4,
+			"binding_image_point": [
+				300,
+				410
+			]
 		},
 		"/input/trigger": {
 			"type": "trigger",
 			"value": true,
 			"click": true,
-			"order": 1
+			"order": 1,
+			"binding_image_point": [
+				280,
+				200
+			]
 		},
 		"/input/joystick": {
 			"type": "joystick",
 			"click": true,
-			"order": 2
+			"order": 2,
+			"binding_image_point": [
+				280,
+				330
+			]
 		},
 		"/output/haptic": {
-			"type": "vibration"
+			"type": "vibration",
+			"binding_image_point": [
+				280,
+				650
+			]
 		},
 		"/input/grip": {
 			"type": "trigger",
 			"value": true,
 			"click": true,
-			"order": 5
+			"order": 5,
+			"binding_image_point": [
+				220,
+				480
+			]
 		},
 		"/input/a": {
 			"type": "button",
 			"side": "right",
 			"click": true,
-			"order": 6
+			"order": 6,
+			"binding_image_point": [
+				220,
+				390
+			]
 		},
 		"/input/b": {
 			"type": "button",
 			"side": "right",
 			"click": true,
-			"order": 7
+			"order": 7,
+			"binding_image_point": [
+				180,
+				330
+			]
 		},
 		"/input/x": {
 			"type": "button",
 			"side": "left",
 			"click": true,
-			"order": 6
+			"order": 6,
+			"binding_image_point": [
+				200,
+				390
+			]
 		},
 		"/input/y": {
 			"type": "button",
 			"side": "left",
 			"click": true,
-			"order": 7
+			"order": 7,
+			"binding_image_point": [
+				180,
+				330
+			]
 		},
 		"/pose/raw": {
-			"type": "pose"
+			"type": "pose",
+			"binding_image_point": [
+				70,
+				30
+			]
 		},
 		"/pose/base": {
 			"type": "pose"

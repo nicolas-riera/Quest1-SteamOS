@@ -67,9 +67,13 @@ These are hard rules. Do not break them to "try something quickly".
 
 - **No Meta or Valve software in the repository or in releases**: no firmware, libraries, binaries, headers taken
   from their images, or extracted assets. The installer downloads them on the user's machine.
-  One exception, approved by the user (2026-12-15): SteamVR's two Touch controller pictures
-  (`src/steamvr-quest1/quest1/resources/icons/oculus_touch_*.svg`). The Frame's SteamVR lacks them, and they are
-  needed for the binding and Test Controller pages.
+  Two exceptions, approved by the user, for controller pictures that the Frame's SteamVR lacks and that the binding
+  and Test Controller pages need:
+  - SteamVR's two Touch controller pictures (`src/steamvr-quest1/quest1/resources/icons/oculus_touch_*.svg`,
+    2026-12-15);
+  - the Windows Mixed Reality driver's two controller pictures (`motion_controller.svg` for the reference and Samsung
+    controllers, `hp_motion_controller.svg` for the HP Reverb G2, 2026-12-20). The first has `width`/`height` added so
+    that the page can place its points, and both were converted to LF line endings.
 - **Never patch Valve's or Meta's binaries.** Reading and disassembling them to understand behaviour is fine;
   the fix goes into our own code (the Vulkan layer, the driver, `LD_PRELOAD` shims, settings files).
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi

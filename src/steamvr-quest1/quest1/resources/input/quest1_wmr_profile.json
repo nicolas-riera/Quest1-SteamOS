@@ -4,55 +4,107 @@
 	"device_class": "TrackedDeviceClass_Controller",
 	"resource_root": "quest1",
 	"driver_name": "quest1",
+	"legacy_binding": "{quest1}/input/quest1_wmr_legacy_bindings.json",
 	"input_bindingui_mode": "controller_handed",
+	"input_bindingui_left": {
+		"image": "{quest1}/icons/motion_controller.svg"
+	},
+	"input_bindingui_right": {
+		"transform": "scale(-1,1)",
+		"image": "{quest1}/icons/motion_controller.svg"
+	},
 	"should_show_binding_errors": false,
 	"input_source": {
 		"/input/system": {
 			"type": "button",
 			"click": true,
-			"order": 0
+			"order": 0,
+			"binding_image_point": [
+				618,
+				652
+			]
 		},
 		"/input/application_menu": {
 			"type": "button",
 			"click": true,
-			"order": 4
+			"order": 4,
+			"binding_image_point": [
+				520,
+				608
+			]
 		},
 		"/input/trigger": {
 			"type": "trigger",
 			"value": true,
 			"click": true,
-			"order": 1
+			"order": 1,
+			"binding_image_point": [
+				544,
+				360
+			]
 		},
 		"/input/joystick": {
 			"type": "joystick",
 			"click": true,
-			"order": 2
+			"order": 2,
+			"binding_image_point": [
+				424,
+				560
+			]
 		},
 		"/output/haptic": {
-			"type": "vibration"
+			"type": "vibration",
+			"binding_image_point": [
+				576,
+				880
+			]
 		},
 		"/input/trackpad": {
 			"type": "trackpad",
 			"touch": true,
 			"click": true,
-			"order": 3
+			"order": 3,
+			"binding_image_point": [
+				608,
+				488
+			]
 		},
 		"/input/grip": {
 			"type": "button",
 			"click": true,
-			"order": 5
+			"order": 5,
+			"binding_image_point": [
+				464,
+				752
+			]
 		},
 		"/pose/raw": {
-			"type": "pose"
+			"type": "pose",
+			"binding_image_point": [
+				560,
+				240
+			]
 		},
 		"/pose/base": {
-			"type": "pose"
+			"type": "pose",
+			"binding_image_point": [
+				680,
+				1200
+			]
 		},
 		"/pose/handgrip": {
-			"type": "pose"
+			"type": "pose",
+			"binding_image_point": [
+				680,
+				832
+			]
 		},
 		"/pose/tip": {
-			"type": "pose"
+			"type": "pose",
+			"binding_image_point": [
+				440,
+				456
+			]
 		},
 		"/pose/openxr_aim": {
 			"type": "pose"

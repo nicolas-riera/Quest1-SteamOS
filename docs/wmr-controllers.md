@@ -841,11 +841,38 @@ Checked:
   - With it: both followed, 1 to 4 mm (95 %), brightness 13 to 40, also at 3 times the speed and in the daylight room.
 - **On the headset:** installed (q1wmrd, driver), not yet seen with the controllers on.
 
+### The binding and Test Controller pages (2026-12-20, evening)
+
+The user saw the Steam UI crash on SteamVR's Test Controller page with these controllers. Its code reads
+`SelectedControllerTypeInfo.input_bindingui_right.transform` without checking that the field exists
+(`controllerbindingui.js`). Our two WMR profiles had no `input_bindingui_left/right`, and the Frame's SteamVR has no
+other profile for `holographic_controller` or `hpmotioncontroller` (no WMR driver), so the page threw.
+- **The pictures:** both profiles now have the pictures of the Windows Mixed Reality driver for SteamVR, taken from the
+  user's PC with their approval (AGENTS.md section 3). The same files are in the Oasis driver. `motion_controller.svg`
+  is for the reference and Samsung controllers, `hp_motion_controller.svg` for the G2. As in Microsoft's profiles, they
+  are drawn for the left hand and the right one gets `transform: scale(-1,1)`.
+- **The points:** each control has its `binding_image_point`. The page reads points in pixels of the picture's
+  natural size, its height scaled. `motion_controller.svg` had only a viewBox (800 x 1160), and Microsoft's points
+  for it are in hundredths of its width. So the SVG got `width`/`height` and the points were multiplied by 8.
+- **The Windows button:** Microsoft gives it no point; it was placed by drawing every point over the two pictures.
+- **Legacy bindings:** `quest1_wmr_legacy_bindings.json` and `quest1_wmr_g2_legacy_bindings.json`, our own, in the
+  layout Windows Mixed Reality uses: axis 0 the trackpad, axis 1 the trigger, axis 2 the thumbstick. The G2 has no
+  trackpad, so its thumbstick is axis 0 too.
+- **G2 fallback:** the G2 profile has `fallback_controller_type: oculus_touch`, as Microsoft's does, so games
+  without G2 bindings take their Touch ones.
+- Checked on the headset with `wmrfake`: SteamVR loaded the legacy bindings for every application, with no error.
+  The Test Controller page itself is for the user to open.
+
+The dashboard's own bindings for these two types come from SteamVR (`resources/config/vrcompositor_bindings_holographic.json`,
+`..._hpmotioncontroller.json`): an application's bindings win over a driver's. So `quest1_wmr_*_vrcompositor_bindings.json`
+are not used. SteamVR's also toggle the dashboard with the Windows button, but they have no recenter on a long press.
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent
   looking for it).
 - Our own tracker worn, both controllers; the cameras' gain (4 now; 8 and 12 to compare: Windows uses 16).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
-- Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
+- Steam Link VR (vrlink): the WMR controllers shown to the PC as WMR controllers of their kind.
+- The dashboard's WMR bindings are SteamVR's (no long press to recenter).
 - The CPU time of the driver's two threads with both controllers, on the headset.
