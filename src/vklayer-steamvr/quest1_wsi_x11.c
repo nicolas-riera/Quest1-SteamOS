@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "../q1desktop/q1frames.h"
+#include "quest1_damage.h"
 
 #define LOG(...) fprintf(stderr, "quest1_wsi: " __VA_ARGS__)
 
