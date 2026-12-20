@@ -1,6 +1,6 @@
 """A fresh image has a time zone: device/holo-identity.sh sets UTC when none is set.
 
-Without /etc/timezone Steam passed "Etc/Unknown" to its UI, and the SteamVR dashboard's bottom bar threw
+Without /etc/localtime Steam passed "Etc/Unknown" to its UI, and the SteamVR dashboard's bottom bar threw
 "RangeError: Invalid time zone specified" and never drew (2026-12-20). No headset: the script is read, not run.
 """
 import re
@@ -16,9 +16,10 @@ def commands():
 def test_localtime_defaults():
     assert any(re.fullmatch(r"\[ -e /etc/localtime \] \|\| ln -sf \S*zoneinfo/\S+ /etc/localtime", c) for c in commands())
 
-def test_timezone_file_defaults():
-    assert any(re.fullmatch(r"\[ -e /etc/timezone \] \|\| echo \S+ > /etc/timezone", c) for c in commands())
+def test_no_timezone_file_is_written():
+    # timedated rewrites /etc/localtime only: a /etc/timezone written once would say UTC for good
+    assert not any("/etc/timezone" in c for c in commands())
 
 def test_a_chosen_zone_is_kept():
-    # both lines only run when the file is missing: a zone the user picked survives a re-run
-    assert all(c.startswith("[ -e ") for c in commands() if "/etc/localtime" in c or "> /etc/timezone" in c)
+    # the line only runs when the file is missing: a zone the user picked survives a re-run
+    assert all(c.startswith("[ -e ") for c in commands() if "/etc/localtime" in c)
