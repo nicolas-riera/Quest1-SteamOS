@@ -11,7 +11,8 @@ kernel plus backports) with systemd as PID 1, no Android underneath. SteamVR run
 service, GPU driver and SyncBoss libraries are used from the headset's own Android partitions, mounted read-only,
 through libhybris.
 
-- [README.md](README.md): what works, the boot chain, the repository layout, the docs index.
+- [README.md](README.md): what works, for visitors. [docs/development.md](docs/development.md): the boot chain, the
+  repository layout, the docs index.
 - [docs/](docs/): one page per area, written as a dated engineering log (what was tried, measured, kept). Read the
   page of the area you touch **before** touching it: most "obvious" fixes were already tried and the page says why
   they failed.
@@ -98,7 +99,7 @@ The project is developed from a Windows PC with Git Bash and WSL (Debian), and a
   `steamos`. A serial console is also on the USB gadget (ACM), and a busybox telnet on port 23 in the initramfs
   (`tools/qsh.py`).
 - **Boot**: `release/boot-quest1.sh` / `.bat` (Android → bootloader → `fastboot boot`). The kernel and boot image
-  are built from public sources: `tools/build-boot.sh` (see README, "Building").
+  are built from public sources: `tools/build-boot.sh` (see docs/development.md, "Building").
 - **Cross-builds** in WSL with `aarch64-linux-gnu-gcc/g++`; SDK headers in WSL `/root/openvr-sdk`,
   `/root/OpenXR-SDK`, `/root/Vulkan-Headers` (public: OpenVR v2.15.6, OpenXR SDK, Vulkan-Headers).
 - **Git Bash pitfalls**: set `MSYS_NO_PATHCONV=1` for `adb`/`fastboot` and for anything that passes `/abs/paths` to
