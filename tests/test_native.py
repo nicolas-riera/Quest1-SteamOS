@@ -44,6 +44,7 @@ NATIVE = [
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1wmrhal_sim.c", "c", ["-std=gnu11", "-pthread"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
@@ -59,6 +60,8 @@ POSIX_ONLY = {
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
+    # threads, fork(), mmap(), mkdtemp()
+    "src/q1track/test_q1wmrhal_sim.c": "the sandbox forks a process per scenario and maps q1wmrd's shared memory",
 }
 
 

@@ -112,9 +112,9 @@ static inline size_t q1wmr_hal_calibration(const struct q1wmr_controller *c, cha
  * the last second; resting: its firmware rests, or the driver hides it. A controller gone (switched off, out of range)
  * leaves the list at once, and its hand's Touch controller is free again.
  * 2026-12-19: a controller gone was kept 2 minutes as a sleeping one, because Meta's tracking seemed to see changes of
- * the list about once a minute. That was our device wait hook (q1wmrhal.c, syncboss_input_wait_for_device_change...):
- * fixed there, changes reach Meta within 250 ms. Kept, the WMR controller held its hand: a Touch controller switched on
- * meanwhile was put to sleep at each enumeration, and seen to disconnect at once (worn, 2026-12-19 22:17).
+ * the list about once a minute. Kept, the WMR controller held its hand: a Touch controller switched on meanwhile was put
+ * to sleep at each enumeration, and seen to disconnect at once (worn, 2026-12-19 22:17). The sandbox
+ * (test_q1wmrhal_sim.c) fails on that keep; changes reach the HAL within 250 ms there.
  */
 static inline int q1wmr_hal_presence(int fresh, int resting, int *asleep)
 {

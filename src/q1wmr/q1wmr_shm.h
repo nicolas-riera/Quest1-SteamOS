@@ -7,7 +7,9 @@
 #pragma once
 #include <stdint.h>
 
+#ifndef Q1WMR_SHM_PATH /* a test sets its own (src/q1track/test_q1wmrhal_sim.c) */
 #define Q1WMR_SHM_PATH "/dev/shm/quest1-wmr"
+#endif
 #define Q1WMR_SHM_MAGIC 0x31524d57u /* "WMR1" */
 #define Q1WMR_SHM_VERSION 8
 #define Q1WMR_MAX_LEDS 32

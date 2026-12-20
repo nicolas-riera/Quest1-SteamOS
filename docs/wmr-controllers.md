@@ -569,9 +569,51 @@ end of the first slice for a change: the HAL got an unchanged list back and wait
 A slice that ends with the generation unchanged is now one more slice (22:03): after a tracking restart both controllers
 were back in Meta's tracking within 6 s.
 
+2026-12-20, read in the HAL's service binary (`vendor.oculus.hardware.sensors@1.0-service`, 0x59004-0x595fc): its device
+thread calls the wait with 1000 ms and 6 entries, and calls it again at once whatever it returns (-110 and -125
+included). With that loop the slice taken for a change only made the HAL come back every 250 ms instead of every second,
+so it does not explain the minute above, whose cause is still open; the sandbox below runs the old slice code without a
+failure. The fix stays (it is what libsyncboss' return means).
+
 For a while a controller gone stayed in the list for 2 minutes as a sleeping one, to bridge that minute. It made things
 worse and was removed: the WMR controller held its hand, so a Touch controller switched on meanwhile was put to sleep at
 each enumeration and seemed to disconnect at once (worn, 22:17). A controller gone now leaves the list at once.
+
+### The sandbox (2026-12-20)
+
+The user, after the worn evening of 2026-12-19: stop trying things blind on the headset, and be sure of the result
+first, with local tests, simulators, sandboxes. `src/q1track/test_q1wmrhal_sim.c` runs `q1wmrhal.c` as it is (included,
+its `dlsym` pointed at a simulated libsyncboss) between a simulated sensors HAL and a simulated q1wmrd, in real time, one
+process a scenario, ~26 s in all (`tests/test_native.py`, so in CI too; `Q1SIM_LOG=1` prints the shim's log and the lists
+the HAL is given). The simulated parts:
+
+- libsyncboss: two Touch controllers that can be paired, switched on and off, put to sleep (by the shim) and woken by a
+  button; its device wait returns 0 when its time is up; the stream gives the headset's IMU every ms and each awake
+  Touch controller's IMU every 2 ms and inputs every 20.
+- the HAL: its device loop as read in its binary (above); what the logs showed of trackingservice: one place a hand, given
+  to the first controller listed there, any other ignored; the calibration read at each connection from the cache file,
+  else from the controller, then cached.
+- q1wmrd: the shared memory with each hand's controller on or off, at rest, hidden, or q1wmrd dead (slots left as they
+  were).
+
+Each scenario is what a person does, with what Meta's software must see within a deadline: which controller has each
+hand, listed awake or asleep, its calibration, its IMU records (~500 a second, from the WMR controller and none from the
+Touch one, or the other way round), the exposure. Scenarios: Touch controllers only; WMR on then off, the Touch controller
+at its first button; a Touch controller switched off, the WMR one on, the Touch one on again meanwhile (it waits), then the
+WMR one off; a WMR controller without a Touch one, off and on; at rest and hidden; q1wmrd dying; both hands; a WMR
+calibration left in the cache from another boot.
+
+Run against the shim before fb5285d (the 2-minute keep) it fails 6 of the 8 scenarios: the Touch controller put to sleep
+again after the WMR one was off, and a hidden controller not listed asleep, the two failures of the worn evening. It found
+a bug the development headset could not show, where both Touch controllers are paired: on a hand without a paired Touch
+controller, a WMR controller switched on after the HAL had started never reached Meta's tracking. After a slice of the
+device wait, the count the shim gave libsyncboss held libsyncboss' own count (0 on that hand), and the shim took it for the
+HAL's room: the WMR controller found none. The shim now gives the HAL's room back before it lists, and a hand's id, once
+the HAL has had it, stays that hand's (a WMR controller listed later under another id would have no place in
+trackingservice, and its IMU records would go to nobody).
+
+What the sandbox can't show: what Meta's tracker does with the images (which LEDs it matches, the left and right
+confusion, the controller flying away). That needs Meta's tracker itself, on the headset.
 
 ### Installed by the scripts
 
@@ -611,6 +653,10 @@ disabled; without q1wmrd's controllers the shim passes libsyncboss' list through
 
 - Paused (above). To start again from: both controllers tracked together, worn; the left or right confusion (the hiding
   as asleep is not checked worn); Meta's tracker taking 3 s and more to find a controller woken or shown again.
+- The sandbox's model of trackingservice (one place a hand, the calibration read at a connection) comes from its logs:
+  to check against the real HAL and trackingservice on the headset, with a simulated q1wmrd and nobody wearing it.
+- A test bench for Meta's tracker itself (recorded camera frames and IMU replayed into it), so that the optical part can
+  be checked without wearing the headset.
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
 - The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).

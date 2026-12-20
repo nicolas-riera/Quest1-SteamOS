@@ -84,7 +84,9 @@ static uint32_t g_seen_vgen; /* g_vgen in the generation the caller got last */
 #define VGEN_SHIFT 20
 #define GAP_NS 500000000ll
 /* where the sensors HAL keeps each controller's calibration, by its id */
+#ifndef CAL_CACHE /* a test sets its own (test_q1wmrhal_sim.c) */
 #define CAL_CACHE "/data/vendor/misc/sensors/controllercal/%016llx"
+#endif
 
 /* the hand whose WMR controller has this id now, else -1 */
 static int wmr_hand(uint64_t id)
@@ -110,13 +112,19 @@ static void cal_check(int h, int wmr)
 		unlink(path);
 }
 
+/* The HAL has had a controller on this hand (the device thread only): its id is that hand's for good. trackingservice
+ * gives each hand's place once, to the first controller it is shown there, and ignores any other ("Device slot already
+ * populated", "state change for unknown controller", 2026-12-19): a WMR controller listed under another id later would
+ * get no place, and its IMU records would be for nobody. */
+static int g_given[2];
+
 /* the ids libsyncboss lists, before anything is decided from them */
 static void ids_learn(const struct sb_device *dev, int n)
 {
 	static int known[2];
 	for (int i = 0; i < n; i++) {
 		const int h = (int)dev[i].subtype - 1;
-		if (dev[i].type != 2 || h < 0 || h > 1 || (known[h] && g_id[h] == dev[i].id))
+		if (dev[i].type != 2 || h < 0 || h > 1 || g_given[h] || (known[h] && g_id[h] == dev[i].id))
 			continue;
 		if (known[h] && !dev[i].connected)
 			continue; /* two paired on this hand: the one in use */
@@ -180,18 +188,20 @@ static void ids_update_one(void *hal)
 /* libsyncboss' list (n devices, capacity cap) with the WMR controllers in their Touch controllers' places. How many. */
 static int list_edit(void *hal, struct sb_device *out, int n, int cap)
 {
+	REAL(int, "syncboss_input_sleep", void *, uint64_t);
 	for (int h = 0; h < 2; h++) {
 		struct sb_device *d = NULL;
-		for (int i = 0; i < n && !d; i++)
-			if (out[i].subtype == (uint32_t)h + 1 && (out[i].id == g_id[h] || out[i].type == 2))
+		for (int i = 0; i < n; i++) {
+			if (out[i].type != 2 || out[i].subtype != (uint32_t)h + 1)
+				continue;
+			if (out[i].id == g_id[h])
 				d = &out[i];
-		if (d) {
-			if (g_on[h] && d->connected && !d->asleep) {
-				REAL(int, "syncboss_input_sleep", void *, uint64_t);
-				if (real)
-					real(hal, d->id);
-			}
-		} else if (g_on[h] && n < cap) {
+			/* the hand's controller, or another one paired there (which Meta's tracking ignores): its LEDs off while the
+			 * WMR controller has the hand */
+			if (g_on[h] && out[i].connected && !out[i].asleep && real)
+				real(hal, out[i].id);
+		}
+		if (!d && g_on[h] && n < cap) {
 			d = &out[n++];
 			memset(d, 0, sizeof(*d));
 			d->id = g_id[h];
@@ -201,6 +211,7 @@ static int list_edit(void *hal, struct sb_device *out, int n, int cap)
 		}
 		if (!d)
 			continue;
+		g_given[h] = 1;
 		if (g_on[h]) {
 			d->connected = d->fw_up_to_date = 1;
 			d->asleep = (uint8_t)g_asleep[h];
@@ -246,10 +257,9 @@ EXPORT int syncboss_input_enumerate(void *hal, struct sb_device *out, int *count
 
 /* The caller waits for a generation other than its own: libsyncboss' changes and ours are one number to it. The wait
  * goes to libsyncboss in slices, with a look at q1wmrd's controllers between them. libsyncboss' wait returns 0 when its
- * time is up, as when the generation changed (-110 only for no time at all; read from its code 2026-12-19): taken for a
- * change, the first slice went back to the HAL with nothing new, and the HAL came back about a minute later, so a
- * controller switched on, woken or put down reached Meta's tracking up to a minute late. A slice that ends with the same
- * generation is now one more slice. */
+ * time is up, as when the generation changed (-110 only for no time at all; read from its code 2026-12-19): a slice that
+ * ends with the same generation is one more slice, not a change. (The HAL waits 1000 ms at a time and calls again at once,
+ * read in its binary 2026-12-20: taking that 0 for a change only made it come back sooner.) */
 EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32_t *gen, uint32_t timeout_ms,
                                                                struct sb_device *out, int *count)
 {
@@ -261,8 +271,12 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32
 	uint32_t left = timeout_ms;
 	for (;;) {
 		ids_update(hal);
-		if (g_vgen != g_seen_vgen)
+		if (g_vgen != g_seen_vgen) {
+			if (count)
+				*count = cap; /* a slice's enumeration left libsyncboss' own count there: with none on a hand (no Touch
+				               * controller paired) the WMR one found no room, and never reached Meta's tracking */
 			return syncboss_input_enumerate(hal, out, count, gen);
+		}
 		const uint32_t slice = left < 250 ? left : 250;
 		const uint32_t want = *gen - (g_seen_vgen << VGEN_SHIFT);
 		uint32_t g = want;
@@ -271,8 +285,10 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32
 		int r = real(hal, &g, slice, out, count);
 		const int slice_over = r == -ETIMEDOUT || (r == 0 && g == want);
 		if (!slice_over || left <= slice) {
-			if (!r && out && count)
+			if (!r && out && count) {
+				ids_learn(out, *count);
 				*count = list_edit(hal, out, *count, cap);
+			}
 			*gen = g + (g_seen_vgen << VGEN_SHIFT);
 			return r;
 		}
