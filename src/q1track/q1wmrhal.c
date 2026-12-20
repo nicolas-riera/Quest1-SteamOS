@@ -102,7 +102,8 @@ static int wmr_hand(uint64_t id)
 	return -1;
 }
 
-/* The calibration the HAL keeps under the hand's id is dropped when it is the other controller's: it reads it again. */
+/* The calibration the HAL keeps under the hand's id is dropped when it is the other controller's, or one of an older
+ * shim's (Q1WMR_HAL_MARK's version): it reads it again. */
 static void cal_check(int h, int wmr)
 {
 	static char buf[8192]; /* the device thread only */
@@ -113,7 +114,11 @@ static void cal_check(int h, int wmr)
 		return;
 	const ssize_t n = read(fd, buf, sizeof(buf));
 	close(fd);
-	if (n > 0 && (memmem(buf, (size_t)n, Q1WMR_HAL_MARK, strlen(Q1WMR_HAL_MARK)) != NULL) != wmr)
+	if (n <= 0)
+		return;
+	const int ours = memmem(buf, (size_t)n, Q1WMR_HAL_MARK, strlen(Q1WMR_HAL_MARK)) != NULL;
+	const int older = !ours && memmem(buf, (size_t)n, Q1WMR_HAL_MARK_ANY, strlen(Q1WMR_HAL_MARK_ANY)) != NULL;
+	if (older || ours != wmr)
 		unlink(path);
 }
 

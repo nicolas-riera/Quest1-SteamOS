@@ -43,11 +43,22 @@ static void test_calibration(void)
 		CHECK(depth > 0 || i == n - 1);
 	}
 	CHECK(depth == 0 && square == 0);
-	CHECK(strstr(buf, "\"Point0\":[-0.051230,0.000000,0.100000,0.00000,-1.00000,0.00000,85.0,80.0,0.0],\"Point1\":["));
+	CHECK(strstr(buf, "\"Point0\":[-0.051230,0.000000,0.100000,0.00000,-1.00000,0.00000,70.0,60.0,0.0],\"Point1\":["));
 	CHECK(strstr(buf, "\"ImuPosition\":[0.0,0.0,0.0],")); /* the LEDs are given around the IMU */
 	CHECK(strstr(buf, "\"Point31\":[") && !strstr(buf, "\"Point32\""));
 	CHECK(q1wmr_hal_calibration(&c, buf, n) == 0); /* one byte short: nothing, not half of it */
 	CHECK(q1wmr_hal_calibration(&c, buf, n + 1) == n);
+	/* the LEDs of the ring's inner face (their direction toward the ring's centre) are left out, the others numbered on */
+	c.led_normal[1][1] = 1;
+	c.led_normal[5][1] = 1;
+	n = q1wmr_hal_calibration(&c, buf, sizeof(buf));
+	CHECK(n > 0 && strstr(buf, "\"Point1\":[-0.049230,") && strstr(buf, "\"Point29\":[") && !strstr(buf, "\"Point30\""));
+	CHECK(!strstr(buf, "-0.050230") && !strstr(buf, "-0.046230"));
+	for (int i = 0; i < 32; i++)
+		c.led_normal[i][1] = 1;
+	CHECK(q1wmr_hal_calibration(&c, buf, sizeof(buf)) == 0); /* none outer: no calibration */
+	CHECK(!strncmp(Q1WMR_HAL_MARK, Q1WMR_HAL_MARK_ANY, strlen(Q1WMR_HAL_MARK_ANY)) &&
+	      strlen(Q1WMR_HAL_MARK) > strlen(Q1WMR_HAL_MARK_ANY));
 	/* the logs and the battery file keep the upper half only: it tells the hands apart */
 	CHECK(Q1WMR_HAL_ID_LEFT >> 32 != Q1WMR_HAL_ID_RIGHT >> 32);
 }

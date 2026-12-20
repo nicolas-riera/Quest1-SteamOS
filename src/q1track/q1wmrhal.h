@@ -63,7 +63,10 @@ _Static_assert(sizeof(struct sb_record) == 112 && sizeof(struct sb_imu) == 48 &&
  * ignores any other that connects ("state change for unknown controller"). These two are for a headset without a paired
  * Touch controller on that hand; its logs and the battery file show the upper half: "WML", "WMR".
  */
-#define Q1WMR_HAL_MARK "q1wmr" /* in the calibration: tells ours from a Touch controller's in the HAL's cache */
+/* In the calibration: tells ours from a Touch controller's in the HAL's cache. Its version changes with what the
+ * calibration says, so that one of an older shim left in the cache is read again (Q1WMR_HAL_MARK_ANY: any of ours). */
+#define Q1WMR_HAL_MARK_ANY "q1wmr"
+#define Q1WMR_HAL_MARK Q1WMR_HAL_MARK_ANY "-2"
 #define Q1WMR_HAL_ID_LEFT 0xd0574d4c00000001ull
 #define Q1WMR_HAL_ID_RIGHT 0xd0574d5200000001ull
 
@@ -77,7 +80,28 @@ _Static_assert(sizeof(struct sb_record) == 112 && sizeof(struct sb_imu) == 48 &&
  * Rt.Translation itself (10 cm below the ring, wrong: the IMU is at -R^T t, as Microsoft's driver computes it); its
  * filter read the lever arm's acceleration as motion at every turn of the wrist. The samples are sent corrected, so the
  * IMU matrices are the identity. Returns the length, 0 when it does not fit.
+ *
+ * Only the LEDs on the ring's outer face are given, seen within 70 degrees of their direction. 2026-12-20, both
+ * controllers on a table 27-29 cm from the headset, the blobs of each one's LEDs (lit minus hidden) fitted by a
+ * brute-force P3P on the LED model and the cameras' factory calibration: 6/6 and 7/7 blobs at 0.24 and 0.49 px, the
+ * pose checked in a second camera (4/4 and 3/3 within ~1 px), so the model is right. But the 14 LEDs on the ring's inner
+ * face (their directions toward the ring's axis) were never seen, even facing a camera within 13-38 degrees: the near
+ * side of the ring hides them. The outer ones were seen up to 65 degrees, not from 72. With all 32 LEDs and 85/80
+ * degrees, Meta's tracker expected 14-15 LEDs where 6-7 showed, and its brute matching timed out "WITHOUT a match"
+ * every time (MatchSuccess 0); given only the outer ones within 70 degrees, 60-100 % of the LEDs it expects show in
+ * the four views of that test (30-45 % before). The inner LEDs' blobs, when they show (looking down into the ring),
+ * are left unexplained, as a lamp is. A LED is outer when its direction points away from the ring's centre.
+ * Checked live the same day: the right controller, held, matched in 67-100 % of the frames with 9-17 LEDs (never before).
+ * Limit: the outer LEDs also lean toward the user, the inner ones away: pointed up or at the headset, a controller shows
+ * mostly its inner LEDs and is lost.
  */
+#define Q1WMR_HAL_LED_VISIBLE_DEG "70.0"
+#define Q1WMR_HAL_LED_RELIABLE_DEG "60.0"
+static inline int q1wmr_hal_led_outer(const struct q1wmr_controller *c, uint32_t i)
+{
+	const float *p = c->led_pos[i], *d = c->led_normal[i], *o = c->ring_pos;
+	return (p[0] - o[0]) * d[0] + (p[1] - o[1]) * d[1] + (p[2] - o[2]) * d[2] > 0;
+}
 static inline size_t q1wmr_hal_calibration(const struct q1wmr_controller *c, char *buf, size_t size)
 {
 	size_t n = 0;
@@ -96,11 +120,18 @@ static inline size_t q1wmr_hal_calibration(const struct q1wmr_controller *c, cha
 	    "\"GyroCalibration\":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0],"
 	    "\"Lensing\":{\"Model0\":[4,0.0,0.0,0.0,0.0]},\"ModelPoints\":{");
 	uint32_t leds = c->led_count < Q1WMR_MAX_LEDS ? c->led_count : Q1WMR_MAX_LEDS;
+	uint32_t given = 0;
 	for (uint32_t i = 0; i < leds; i++) {
+		if (!q1wmr_hal_led_outer(c, i))
+			continue;
 		const float *p = c->led_pos[i], *d = c->led_normal[i];
-		PUT("%s\"Point%u\":[%.6f,%.6f,%.6f,%.5f,%.5f,%.5f,85.0,80.0,0.0]", i ? "," : "", i, p[0], p[1], p[2], d[0],
-		    d[1], d[2]);
+		PUT("%s\"Point%u\":[%.6f,%.6f,%.6f,%.5f,%.5f,%.5f," Q1WMR_HAL_LED_VISIBLE_DEG "," Q1WMR_HAL_LED_RELIABLE_DEG
+		    ",0.0]",
+		    given ? "," : "", given, p[0], p[1], p[2], d[0], d[1], d[2]);
+		given++;
 	}
+	if (!given)
+		return 0;
 	PUT("}},\"gyro_m\":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],\"gyro_b\":[0.0,0.0,0.0],"
 	    "\"acc_m\":[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0],\"acc_b\":[0.0,0.0,0.0],\"build_bash\":\"" Q1WMR_HAL_MARK "\"}");
 #undef PUT

@@ -754,6 +754,30 @@ static void sc_stale_cache(void)
 	expect(0, TOUCH_MS, is_touch, "the Touch controller");
 }
 
+/* an older shim's WMR calibration left in the cache (another Q1WMR_HAL_MARK version): the Touch controller of one hand
+ * must not get it, and the WMR controller of the other must get the calibration this shim gives (2026-12-20: the LEDs
+ * Meta's tracker is given changed) */
+static void sc_older_cache(void)
+{
+	const char old[] = "{\"TrackedObject\":{},\"build_bash\":\"" Q1WMR_HAL_MARK_ANY "\"}";
+	for (int h = 0; h < 2; h++) {
+		char path[160];
+		snprintf(path, sizeof(path), sim_cal_fmt, (unsigned long long)touch_id[h]);
+		const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (fd >= 0) {
+			if (write(fd, old, sizeof(old) - 1) < 0) {
+			}
+			close(fd);
+		}
+	}
+	touch_on(0);
+	touch_on(1);
+	hal_start();
+	expect(0, TOUCH_MS, is_touch, "the Touch controller");
+	wmr_set(1, 1);
+	expect(1, WMR_MS, is_wmr, "the WMR controller, with this shim's calibration");
+}
+
 static const struct {
 	const char *name;
 	void (*run)(void);
@@ -766,6 +790,7 @@ static const struct {
 	{"q1wmrd dies", sc_wmrd_dies},
 	{"both hands", sc_both},
 	{"a WMR calibration left in the cache", sc_stale_cache},
+	{"an older shim's WMR calibration left in the cache", sc_older_cache},
 	{"the HAL busy while a WMR controller takes the hand", sc_hal_busy},
 };
 
