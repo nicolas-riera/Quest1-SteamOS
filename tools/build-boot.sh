@@ -22,6 +22,10 @@ set -eo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 STEP=$1; W=$(mkdir -p "$2" && cd "$2" && pwd); KO=$(mkdir -p "$3" && cd "$3" && pwd)
 
+# downloads retry: on 2026-12-20 googlesource answered 503 once to the toolchain archive and failed a CI build.
+# Each one goes to a file first, so a retry never appends to a half-read stream
+fetch() { curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o "$2" "$1"; }
+
 KREPO=https://github.com/facebookincubator/oculus-linux-kernel.git
 KCOMMIT=6929f734ce0e602018790ff3a52dc7bad646af60 # oculus-quest-kernel-master
 TC=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86
@@ -88,7 +92,7 @@ kernel() {
 
 	for t in aarch64/aarch64-linux-android-4.9 arm/arm-linux-androideabi-4.9; do
 		d=tc/$(basename $t); g=$d/bin/$(basename ${t%-4.9})-gcc
-		[ -x $g-4.9.x ] || { mkdir -p $d && curl -fsSL "$TC/$t/+archive/$TCREF.tar.gz" | tar -xzm -C $d; }
+		[ -x $g-4.9.x ] || { mkdir -p $d && fetch "$TC/$t/+archive/$TCREF.tar.gz" tc.tgz && tar -xzmf tc.tgz -C $d && rm tc.tgz; }
 		# <triple>-gcc is a python2 deprecation wrapper there: call the compiler directly
 		ln -sfn $(basename $g)-4.9.x $g
 	done
@@ -151,13 +155,15 @@ image() {
 
 installer() {
 	OUT=$1; I=$W/installer; rm -rf "$I"; mkdir -p "$I/root"; cd "$I"
-	curl -fsSL "$ALPINE/releases/aarch64/$ALPINE_ROOTFS" -o rootfs.tgz
+	fetch "$ALPINE/releases/aarch64/$ALPINE_ROOTFS" rootfs.tgz
 	echo "$ALPINE_SHA256  rootfs.tgz" | sha256sum -c --quiet
 	tar -xzf rootfs.tgz -C root
 	# apk.static (x86_64) installs the aarch64 packages without running them; signatures checked with the
 	# rootfs's own keys. Package scripts are skipped: Alpine's are busybox links and cache triggers
-	APKS=$(curl -fsSL "$ALPINE/main/x86_64/APKINDEX.tar.gz" | tar -xzO APKINDEX | awk -F: '/^P:apk-tools-static$/{p=1} p&&/^V:/&&!v{v=$2} END{print v}')
-	curl -fsSL "$ALPINE/main/x86_64/apk-tools-static-$APKS.apk" | tar -xzf - sbin/apk.static 2>/dev/null
+	fetch "$ALPINE/main/x86_64/APKINDEX.tar.gz" apkindex.tgz
+	APKS=$(tar -xzOf apkindex.tgz APKINDEX | awk -F: '/^P:apk-tools-static$/{p=1} p&&/^V:/&&!v{v=$2} END{print v}')
+	fetch "$ALPINE/main/x86_64/apk-tools-static-$APKS.apk" apk.apk
+	tar -xzf apk.apk sbin/apk.static 2>/dev/null
 	echo "$ALPINE/main" > root/etc/apk/repositories; echo "$ALPINE/community" >> root/etc/apk/repositories
 	./sbin/apk.static --root root --arch aarch64 --keys-dir etc/apk/keys --no-scripts --update-cache \
 		add $ALPINE_PKGS >/dev/null
@@ -182,9 +188,9 @@ installer() {
 }
 
 busybox_static() { # Debian stable's static busybox (arm64) into ./bb/usr/bin/busybox, its package in $DEB
-	curl -fsSL "$DEBIAN/dists/stable/main/binary-arm64/Packages.xz" | xz -d > Packages
+	fetch "$DEBIAN/dists/stable/main/binary-arm64/Packages.xz" Packages.xz && xz -df Packages.xz
 	DEB=$(awk '/^Package: busybox-static$/{p=1} p&&/^Filename:/{print $2; exit}' Packages)
-	curl -fsSL "$DEBIAN/$DEB" -o busybox.deb
+	fetch "$DEBIAN/$DEB" busybox.deb
 	mkdir bb && dpkg-deb -x busybox.deb bb
 }
 
@@ -212,7 +218,7 @@ mkboot() { # ramdisk.gz output.img: the kernel and a ramdisk into a signed boot 
 	# AVB 1.0 signature with the AOSP test key, like magiskboot repack did for the tested images
 	# (the unlocked bootloader does not require it)
 	[ -x "$W/magiskboot" ] || {
-		curl -fsSL "$MAGISK" -o "$W/magisk.apk"
+		fetch "$MAGISK" "$W/magisk.apk"
 		unzip -p "$W/magisk.apk" lib/x86_64/libmagiskboot.so > "$W/magiskboot"; chmod 755 "$W/magiskboot"
 	}
 	"$W/magiskboot" sign new.img >/dev/null 2>&1
