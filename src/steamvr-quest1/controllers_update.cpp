@@ -235,6 +235,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	if (replaced != hd.replaced)
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", replaced ? "replaced by the WMR one" : "back");
 	hd.replaced = d->muted = replaced;
+	Quest1WmrSetReplaces(h, replaced);
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
 	// In hands mode trackingservice puts the controllers to sleep, and OpenXR then reports them disconnected with

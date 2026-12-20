@@ -15,7 +15,17 @@ struct sb_exposure {
 		uint8_t other, pad;
 	} cam[4];
 };
-_Static_assert(sizeof(struct sb_exposure) == 24, "libsyncboss layout");
+/* syncboss_input_device_info_t */
+struct sb_device {
+	uint64_t id;
+	uint8_t connected, asleep, fw_up_to_date, pad;
+	uint32_t type, subtype; /* 2: a Touch controller; 1 left, 2 right */
+	char desc[64], serial[16], pcb_serial[16], fw_version[64], fw_expected[64], imu_info[64];
+	float accel_scale, gyro_scale;
+	uint32_t gyro_range;
+	double battery_percent;
+};
+_Static_assert(sizeof(struct sb_exposure) == 24 && sizeof(struct sb_device) == 0x148, "libsyncboss layout");
 
 #define Q1WMR_HAL_STALE_NS 1000000000ll /* a controller without a sample for this long is gone (q1wmrd died) */
 
@@ -31,14 +41,22 @@ static inline int q1wmr_hal_awake(const struct q1wmr_shm *s, int64_t now)
 	return 0;
 }
 
+/* Whether the Touch controller of hand h has to sleep: a WMR one has its place in SteamVR (driver_quest1's wmr_mode.h) */
+static inline int q1wmr_hal_touch_off(const struct q1wmr_shm *s, int h, int64_t now)
+{
+	const struct q1wmr_controller *c = s ? &s->hand[h] : NULL;
+	return c && __atomic_load_n(&c->touch_off, __ATOMIC_ACQUIRE) && __atomic_load_n(&c->connected, __ATOMIC_ACQUIRE) &&
+	       now - __atomic_load_n(&c->time_ns, __ATOMIC_ACQUIRE) < Q1WMR_HAL_STALE_NS;
+}
+
 /*
- * The CONTROLLER frames' exposure while a WMR controller is awake. Meta's is made for the Touch LEDs, which flash 35 us
- * with a strong current: 40 us at gain 3-4. A WMR controller's LEDs are dimmer and lit 1 to 5 ms: Windows takes their
- * frames at 400 us and gain 16 (the defaults in Microsoft's driver, Camera\ExposureUs and Camera\Gain, read 2026-12-19).
- * Here 400 us, gain 4. The sensor takes up to gain 12; asked for 16 it keeps the setting it had, without an error.
+ * The CONTROLLER frames' exposure while a WMR controller is awake: nearly Meta's own (38 us, gain 3), which keeps the room
+ * and the sun out of them; 60 us are three periods of the WMR LEDs' 48 kHz PWM. 400 us at gain 4 until 2026-12-20, after
+ * Windows' own, when the LEDs' flashes fell beside the exposures (q1wmr_ledsync.h, TimeSync) and looked dim: flashing on
+ * them they give 600 to 1400 DN at 1 m at brightness 100, and the sunlit room was what lost the controllers (user, worn).
  */
-#define Q1WMR_HAL_EXPOSURE_US 400
-#define Q1WMR_HAL_GAIN16 64
+#define Q1WMR_HAL_EXPOSURE_US 60
+#define Q1WMR_HAL_GAIN16 48
 static inline void q1wmr_hal_exposure(struct sb_exposure *e, int us, int gain16)
 {
 	for (int i = 0; i < 4; i++) {

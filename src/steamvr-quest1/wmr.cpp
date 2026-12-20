@@ -608,7 +608,7 @@ void OpticalLoop()
 			SetLeds(h, (uint32_t)(s.how == q1opt::Sighting::kNone ? bright[h].Missed() : bright[h].Seen(s.amplitude, LitWith(c[h], cap))));
 			st.awake[h]++, st.how[h][s.how]++;
 			st.leds[h] += s.fix.inliers, st.px[h] += s.fix.rmsPx;
-			// the light it gives, brought to 1 m and brightness 100 (about 160 when its LEDs flash on the exposure, 5
+			// the light it gives, brought to 1 m and brightness 100 (about 100 when its LEDs flash on the exposure, 1
 			// when beside it: q1wmr_ledsync.h, TimeSync)
 			if (const int lit = s.how == q1opt::Sighting::kNone ? 0 : LitWith(c[h], cap))
 				st.light[h] += s.amplitude * 100.0 / lit * (s.fix.pose.p - hp).Dot(s.fix.pose.p - hp);
@@ -855,6 +855,12 @@ void Loop()
 bool Quest1WmrConnected() { return g_connected.load() != 0; }
 bool Quest1WmrConnected(int hand) { return (g_connected.load() >> hand) & 1; }
 void Quest1WmrSetOtherHand(int hand, bool other) { g_otherHand[hand] = other; }
+void Quest1WmrSetReplaces(int hand, bool replaces)
+{
+	std::lock_guard<std::mutex> l(g_shmLock);
+	if (g_shm)
+		__atomic_store_n(&g_shm->hand[hand].touch_off, replaces ? 1u : 0u, __ATOMIC_RELEASE);
+}
 
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, HmdMatrix34_t &raw)> headAt)
 {

@@ -225,7 +225,7 @@ int main(void)
 		const int64_t newest = c->imu[(c->imu_count - 1) % Q1WMR_IMU_RING].time_ns - last_play.offset;
 		CHECK(newest > 0 && newest - rec_capture > -200000000 && newest - rec_capture < 200000000,
 		      "IMU and pictures moved together (%.1f ms apart)", (double)(newest - rec_capture) / 1e6);
-		CHECK(c->hidden == 0, "unhidden");
+		CHECK(c->touch_off == 0, "unhidden");
 	}
 	unlink(play_wmr);
 	unlink(play_ring);

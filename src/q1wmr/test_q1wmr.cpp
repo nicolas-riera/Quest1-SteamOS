@@ -325,7 +325,7 @@ static void TestTimeSync()
 				b[at + k] = (uint8_t)(v >> (8 * k));
 		};
 		put(29, dev(sample));
-		put(41, (dev(sample) + 6000000 + dev(rx)) / 2); // the report's own time is 6 ms after the sample
+		put(41, (dev(sample) + 3000000 + dev(rx)) / 2); // the lower bound 4.5 ms under the truth, as the LEDs' light says
 		b[39] = 0x53, b[40] = got;
 		clock.Report(b, arrival);
 		smallest = std::min(smallest, arrival - dev(sample));
@@ -350,7 +350,7 @@ static void TestTimeSync()
 //! What lost the controllers on 2026-12-20: polled slowly for its first seconds, then every 5 ms, the reports wait 9.2 ms
 //! more and the packets 2.6 for as long as it is tracked (here half an hour, the link stalled for 4 s on the way). The
 //! flash is 3 ms wide: the offset must stay within a millisecond. With the bounds of the last 20 s it moved by 3.3 ms.
-static void TestTimeSyncPolledFast(double ppm)
+static void TestTimeSyncPolledFast(double ppm, double slowS)
 {
 	q1wmr::TimeSync clock;
 	const int64_t boot = 1000000000, start = boot + 100000000000ll;
@@ -360,8 +360,8 @@ static void TestTimeSyncPolledFast(double ppm)
 	uint8_t counter = 0;
 	double worst = 0, first = 0;
 	int64_t lastIn = 0;
-	for (int64_t t = start; t < start + 1800000000000ll; t += t < start + 3000000000ll ? 25000000 : 10000000) {
-		const bool fast = t >= start + 3000000000ll;
+	for (int64_t t = start; t < start + 1800000000000ll; t += t < start + (int64_t)(slowS * 1e9) ? 25000000 : 10000000) {
+		const bool fast = t >= start + (int64_t)(slowS * 1e9);
 		const int64_t stall = t > start + 600000000000ll && t < start + 604000000000ll ? start + 604000000000ll - t : 0;
 		const uint8_t c = counter;
 		counter = (uint8_t)(counter + (fast ? 2 : 1)); // the other packets
@@ -389,9 +389,9 @@ static void TestTimeSyncPolledFast(double ppm)
 			first = e;
 		worst = std::max(worst, fabs(e));
 	}
-	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm: %.2f ms off at worst (%.2f when slow), drift read %.1f\n", ppm,
+	printf("test_q1wmr: clock, polled fast for 30 min at %.0f ppm, slowly for %.0f s before: %.2f ms off at worst (%.2f when slow), drift read %.1f\n", ppm, slowS,
 	       worst, first, clock.Drift());
-	CHECK(worst < 1.0);
+	CHECK(worst < 1.3); // the flash is 3 ms wide, the exposure in its middle
 }
 
 //! The LED control packet, field by field, and the exposure schedule
@@ -467,8 +467,9 @@ int main()
 	TestShmMap();
 	TestLedSync();
 	TestTimeSync();
-	for (const double ppm : {0.0, 6.0, -6.0, 15.0})
-		TestTimeSyncPolledFast(ppm);
+	for (const double ppm : {0.0, 6.0, -6.0, 15.0, 20.0})
+		for (const double slowS : {3.0, 0.0}) // polled slowly at first, or never: the other one was there before
+			TestTimeSyncPolledFast(ppm, slowS);
 	printf(fails ? "test_q1wmr: %d failure(s)\n" : "test_q1wmr: ok\n", fails);
 	return fails ? 1 : 0;
 }

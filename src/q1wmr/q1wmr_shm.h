@@ -89,9 +89,9 @@ struct q1wmr_controller
 	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
-	//! not used since 2026-12-20 (a controller kept from Meta's tracking, which no longer follows them); its place is kept
-	//! for the recordings made with this layout (tools/headset-dev/wmrrec.c)
-	uint32_t hidden;
+	//! written by driver_quest1: 1 while this controller has the place of its hand's Touch controller, which then sleeps, its
+	//! LEDs off (src/q1track/q1wmrhal.c). Until 2026-12-20 this was `hidden`, a WMR controller kept from Meta's tracking.
+	uint32_t touch_off;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];
 	//! the centre of the LED ring (the configuration's origin) in that frame, m: ~11 cm in front of the IMU, which is

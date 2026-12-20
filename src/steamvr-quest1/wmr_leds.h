@@ -8,9 +8,10 @@
 // Ours does it at every frame set and goes there at once: the packet that lit a frame set is known (q1wmr_shm.h,
 // led_sent), so the value that would have given the target is too, whatever was asked for since.
 //
-// Measured worn (2026-12-20, gain 4, 400 us): a LED that flashes on the exposure gives ~160 DN at 1 m at brightness 100.
-// (The 6 DN of the recordings before were flashes beside it: q1wmr_ledsync.h, TimeSync.) So arm's length takes 10 to 50, and
-// the full brightness there makes a glare, not a spot. A lost controller is looked for at every brightness in turn: up by
+// Measured worn (2026-12-20, gain 4, 400 us): a LED that flashes on the exposure gives 600 to 1400 DN at 1 m at brightness
+// 100 (its blobs saturated, so at least), 70 to 160 at the 60 us and gain 3 used since (q1wmrhal.h). (The 6 DN of the
+// recordings before were flashes beside it: q1wmr_ledsync.h, TimeSync.) The full brightness up close makes a glare, not a
+// spot. A lost controller is looked for at every brightness in turn: up by
 // half at each frame set, then from a low one again.
 //
 // Plain logic, no SteamVR: test_wmr_leds.cpp.
@@ -21,12 +22,12 @@
 
 namespace q1wmrleds {
 
-constexpr int kMin = 5, kMax = 399, kStart = 60;
-constexpr double kLight = 1.6; //!< DN at 1 m for a brightness of 1
+constexpr int kMin = 5, kMax = 399, kStart = 100;
+constexpr double kLight = 1.0; //!< DN at 1 m for a brightness of 1
 constexpr double kTarget = 120;     //!< DN above the surroundings: clear of the noise, well under the saturation
 constexpr double kTolerance = 0.10; //!< Microsoft's NewValueTolerancePercents
 constexpr int kSaturated = 225;     //!< DN above the surroundings: brighter than can be told
-constexpr int kAgain = 10;          //!< where a search starts again
+constexpr int kAgain = 25;          //!< where a search starts again
 constexpr int kMisses = 3;          //!< frame sets without it before it goes up: a hand passing is not the distance
 
 //! One controller's brightness. Seen() or Missed() once per frame set.

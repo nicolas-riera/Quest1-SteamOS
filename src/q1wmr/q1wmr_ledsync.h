@@ -88,7 +88,7 @@ public:
 		if (!have || nowNs - lastArrival >= 1000000000 || !hi.any)
 			return false;
 		const int64_t u = At(hi, nowNs, -1), l = lo.any ? At(lo, nowNs, 1) : u;
-		off = l + (u - l) / 2;
+		off = l + std::min((u - l) / 2, kQueued);
 		if (error)
 			*error = lo.any ? std::max<int64_t>((u - l) / 2, 0) : INT64_MAX;
 		return true;
@@ -115,6 +115,11 @@ public:
 
 private:
 	static uint32_t U32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+	//! Polled fast from its first second (the other controller on already, the link busy), no tight bound was ever seen, and
+	//! the middle is wrong by the reports' longer queue. The packets' delay is the steadier one: the LEDs were fully lit with
+	//! the offset 4.5 to 6.2 ms over the lower bound, hardly at 7.8 (worn, five connections, 2026-12-20: the right controller
+	//! at a hundredth of its light for minutes, then right after it connected again).
+	static constexpr int64_t kQueued = 4700000;
 	static constexpr int64_t kBinNs = 10000000000; //!< the drift is read from the best bound of each 10 s
 	struct Bound
 	{

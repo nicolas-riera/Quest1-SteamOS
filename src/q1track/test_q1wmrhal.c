@@ -32,6 +32,16 @@ int main(void)
 		s.hand[h].time_ns = now, s.hand[h].connected = 0; /* switched off */
 		CHECK(!q1wmr_hal_awake(&s, now));
 	}
+	for (int h = 0; h < 2; h++) { /* the Touch controller of a WMR one's hand sleeps only while the driver says so */
+		memset(&s, 0, sizeof(s));
+		s.hand[h].connected = 1, s.hand[h].time_ns = now;
+		CHECK(!q1wmr_hal_touch_off(&s, h, now) && !q1wmr_hal_touch_off(NULL, h, now));
+		s.hand[h].touch_off = 1;
+		CHECK(q1wmr_hal_touch_off(&s, h, now) && !q1wmr_hal_touch_off(&s, !h, now));
+		CHECK(!q1wmr_hal_touch_off(&s, h, now + Q1WMR_HAL_STALE_NS)); /* q1wmrd died */
+		s.hand[h].connected = 0;
+		CHECK(!q1wmr_hal_touch_off(&s, h, now));
+	}
 	/* never darker than Meta's own, the other fields kept */
 	struct sb_exposure e = {{{40, 48, 7, 0}, {40, 64, 7, 0}, {800, 48, 7, 0}, {40, 200, 7, 0}}};
 	q1wmr_hal_exposure(&e, 400, 64);

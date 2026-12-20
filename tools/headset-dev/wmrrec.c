@@ -430,7 +430,7 @@ static void put_wmr(struct q1wmr_shm *shm, const struct q1wmr_shm *rec, int64_t 
 		c->haptic_amplitude = hamp;
 		c->haptic_seconds = hsec;
 		if (unhide)
-			c->hidden = 0;
+			c->touch_off = 0;
 		redate(&c->time_ns, offset);
 		redate(&c->led_exposure_ns, offset);
 		for (int i = 0; i < Q1WMR_LED_RING; i++)
