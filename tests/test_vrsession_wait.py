@@ -43,7 +43,7 @@ def script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=1200):
     body = body.replace("LOG=/home/steamos/.local/share/Steam/logs/console_log.txt",
                         "LOG=%s" % (tmp_path / "console_log.txt"))
     body = body.replace("MIN_MS=8000", "MIN_MS=%d" % min_ms)
-    body = body.replace("MARGIN_S=2", "MARGIN_S=%s" % margin_s)
+    body = body.replace("MARGIN_S=1", "MARGIN_S=%s" % margin_s)
     body = body.replace("MAX_MS=20000", "MAX_MS=%d" % max_ms)
     p = tmp_path / "quest1-wait-steam"
     write_lf(p, body)

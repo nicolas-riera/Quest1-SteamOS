@@ -230,7 +230,7 @@ cat > /usr/local/sbin/quest1-wait-steam <<'EOF'
 LOG=/home/steamos/.local/share/Steam/logs/console_log.txt
 MARK='^\[[0-9-]* [0-9:]*\] System startup time: [0-9]'
 MIN_MS=8000
-MARGIN_S=2
+MARGIN_S=1
 MAX_MS=20000
 # Steam can correct the wall clock during boot. Only log timestamps use it.
 now_ms() {
