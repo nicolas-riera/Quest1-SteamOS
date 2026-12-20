@@ -285,3 +285,22 @@ Put to sleep at 02:41 at 82 %, on battery; found off in the evening, 5 %. The sl
   `suspend_stats()` reads the kernel's file (it is one file, the log said "? ?").
 - On a wall charger the PMIC wakes it every 10 to 60 s (`msoc-delta`, `qcom-step-chg`) and so does `wdog-bark`, about
   every 65 s; neither on battery. Not looked into: on the charger it costs nothing.
+
+### A night from a full charge, and #103 closed (2026-12-20)
+
+The user put the headset to sleep with the power button from a full charge, on battery, no ssh, and woke it by
+putting it on 6 h 34 min later. The sleep log:
+
+`slept 23627 s, CPUs awake 46 s (0.2 %), resumes button 0 prox 1 rtc 0 other 4 {'Edge batt-temp-delta': 2,
+'Edge msoc-delta': 2}, kept awake by {'refused ? -16': 2, ...}, battery 100 -> 95 %, charge -322.3 mAh = -49.1 mA
+mean, stack stopped, wifi off, deep=True`
+
+- It is the first night again, on a longer run: the CPUs asleep (0.2 % awake), only the fuel gauge's own events
+  woke them, two suspend attempts refused with -EBUSY (no device named) and the next ones through.
+- The two battery readings still disagree, from 100 %: 5 points of the percentage are ~177 mAh (~27 mA, ~18 % a day),
+  the counter says 322 mAh (49 mA). Both nights give the counter ~47-49 mA, so the counter is the steady one; the
+  percentage moves in steps and is recalibrated by the fuel gauge near full and empty. Either way the drain is above
+  the ~10 mA target, with the CPUs asleep: what is left is the SoC staying at XO on (#102) and the radios' chips.
+- What #103 asked: the overnight drain is measured (two nights, 5 h 17 min and 6 h 34 min), the low-battery power-off
+  works (2026-12-19). The issue was closed on 2026-12-20 at the user's request, with that data. The sleep started at 5 % was not run on
+  the headset; it is covered by the host simulations in `tests/test_sleep.py` only. The drain itself goes on in #102.
