@@ -33,7 +33,9 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -93,7 +95,7 @@ bool IsScalar(int c)
 class WmrController : public ITrackedDeviceServerDriver
 {
 public:
-	WmrController(int hand, uint32_t kind) : hand(hand), kind(kind)
+	WmrController(int hand, uint32_t kind) : hand(hand), kind(kind), role(hand)
 	{
 		serial = std::string("QUEST1-WMR-") + (hand ? "Right" : "Left");
 	}
@@ -119,8 +121,7 @@ public:
 		p->SetStringProperty(c, Prop_InputProfilePath_String,
 		                     g2 ? "{quest1}/input/quest1_wmr_g2_profile.json" : "{quest1}/input/quest1_wmr_profile.json");
 		p->SetStringProperty(c, Prop_ControllerType_String, g2 ? "hpmotioncontroller" : "holographic_controller");
-		p->SetInt32Property(c, Prop_ControllerRoleHint_Int32,
-		                    hand ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand);
+		p->SetInt32Property(c, Prop_ControllerRoleHint_Int32, Role(role));
 		p->SetBoolProperty(c, Prop_DeviceCanPowerOff_Bool, false);
 		p->SetBoolProperty(c, Prop_WillDriftInYaw_Bool, false);
 		IVRDriverInput *in = VRDriverInput();
@@ -160,6 +161,16 @@ public:
 		activated = true;
 		WLog("quest1: WMR %s controller (%s) activated (device %u)\n", hand ? "right" : "left", kKindName[kind], id.load());
 		return VRInitError_None;
+	}
+	static int32_t Role(int h) { return h ? TrackedControllerRole_RightHand : TrackedControllerRole_LeftHand; }
+	//! The hand SteamVR gives it: its own, but for wmr_mode.h's WmrTakesOtherHand (the update thread's)
+	void SetRole(int h)
+	{
+		if (h == role || !activated)
+			return;
+		role = h;
+		VRProperties()->SetInt32Property(container, Prop_ControllerRoleHint_Int32, Role(h));
+		WLog("quest1: WMR %s controller: the %s hand in SteamVR\n", hand ? "right" : "left", h ? "right" : "left");
 	}
 	void Deactivate() override
 	{
@@ -202,6 +213,7 @@ public:
 
 	const int hand;
 	const uint32_t kind;
+	int role; //!< SteamVR's hand: 0 left, 1 right
 	std::string serial;
 	std::atomic<bool> activated{false};
 	std::atomic<uint32_t> id{k_unTrackedDeviceIndexInvalid};
@@ -227,6 +239,7 @@ double Now()
 
 std::atomic<bool> g_running{false};
 std::atomic<int> g_connected{0}; //!< bit per hand
+std::atomic<bool> g_otherHand[2]; //!< Quest1WmrSetOtherHand
 q1wmr_shm *g_shm = nullptr;        //!< mapped by the update thread; written by OnEvent (haptics) too
 std::mutex g_shmLock;
 std::thread g_thread, g_optThread;
@@ -453,6 +466,15 @@ bool ReadHand(int hand, q1wmr_controller &out);
 void OpticalLoop()
 {
 	pthread_setname_np(pthread_self(), "quest1 wmropt");
+	bool rest = false;
+	// off Meta's tracking CPUs (0-3) and behind the rest: on them, looking through a daylight room's noise, it held the
+	// head's tracking up (2026-12-20)
+	cpu_set_t cpus;
+	CPU_ZERO(&cpus);
+	for (int i = 4; i < 8; i++)
+		CPU_SET(i, &cpus);
+	pthread_setaffinity_np(pthread_self(), sizeof(cpus), &cpus);
+	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
 	q1opt::Camera cams[Q1CAM_MAX_CAMS];
 	bool camOk[Q1CAM_MAX_CAMS] = {}, calibrated = false;
 	double calibAt = 0;
@@ -569,7 +591,11 @@ void OpticalLoop()
 					avoid.push_back(q1opt::Avoid{q1opt::V3(g_touch.p[h][0], g_touch.p[h][1], g_touch.p[h][2]), 0.15});
 		}
 		q1opt::Sighting seen[2];
-		tracker.Step(views, awake, cap, avoid, 2, seen);
+		// after a long search, none at the next frame set: a controller out of sight must not hold a CPU (with one in a
+		// daylight room, 58 % of a core and a frame set in ten late, 2026-12-20), and the other one's track stays on time
+		const double s0 = Now();
+		tracker.Step(views, awake, cap, avoid, rest ? 0 : 2, seen);
+		rest = Now() - s0 > 0.010;
 		for (int h = 0; h < 2; h++) {
 			if (!awake[h])
 				continue;
@@ -795,6 +821,7 @@ void Loop()
 					SetLeds(h, q1wmrleds::kStart); // then the optical thread's; none when SteamVR stops
 					shown[h].Reset();
 				}
+				d->SetRole(g_otherHand[h] ? !h : h);
 				Update(d, s, now);
 				shown[h].Update(d, s);
 			} else if (wasLive[h]) {
@@ -822,6 +849,8 @@ void Loop()
 } // namespace
 
 bool Quest1WmrConnected() { return g_connected.load() != 0; }
+bool Quest1WmrConnected(int hand) { return (g_connected.load() >> hand) & 1; }
+void Quest1WmrSetOtherHand(int hand, bool other) { g_otherHand[hand] = other; }
 
 void Quest1WmrSetHeadPoseAt(std::function<bool(int64_t monoNs, HmdMatrix34_t &raw)> headAt)
 {

@@ -210,6 +210,21 @@ static void TestBlobs()
 			best = std::min(best, hypot(p.x - q[0], p.y - q[1]));
 		CHECK(best < 0.3);
 	}
+
+	// daylight: a lit room with its grain (5 DN), a window's edge. 2026-12-20: 300 grains an image passed for LEDs
+	for (int y = 0; y < 480; y++)
+		for (int x = 0; x < 640; x++)
+			img[y][x] = (uint8_t)std::min(255.0, std::max(0.0, 45 + 0.04 * x + 5 * N() + (x > 450 && y < 150 ? 110 : 0)));
+	for (int i = 0; i < 8; i++)
+		spot(60 + 45 * i, 250.4, 90, 1.2);
+	f.Find(&img[0][0], 640, 480, 640, b);
+	CHECK(b.size() < 8 + 15);
+	for (int i = 0; i < 8; i++) {
+		double best = 9;
+		for (const q1blobs::Blob &p : b)
+			best = std::min(best, hypot(p.x - (60 + 45 * i), p.y - 250.4));
+		CHECK(best < 0.5);
+	}
 }
 
 int main()

@@ -21,6 +21,10 @@ public:
 
 //! True while a WMR controller is connected (any hand): the Touch controllers' switch to the tracked hands waits.
 bool Quest1WmrConnected();
+bool Quest1WmrConnected(int hand);
+
+//! From the Touch controllers' update: this hand's WMR controller is SteamVR's other hand (wmr_mode.h, WmrTakesOtherHand)
+void Quest1WmrSetOtherHand(int hand, bool other);
 
 //! From the HMD's Activate (nullptr from its Deactivate): the head pose in the raw tracking space at a CLOCK_MONOTONIC
 //! time, for placing the cameras' rays at a frame's capture.

@@ -414,6 +414,8 @@ public:
 	{
 		if (forced[c])
 			v = forcedValue[c];
+		if (muted)
+			v = 0;
 		if (!activated || last[c] == v)
 			return;
 		last[c] = v;
@@ -493,6 +495,7 @@ public:
 
 	const bool left;
 	std::atomic<bool> activated{false};
+	bool muted = false; //!< a WMR controller has its place: nothing pressed, update thread only
 	bool forced[C_COUNT] = {}; //!< debug: Comps held at forcedValue (simulated presses), update thread only
 	float forcedValue[C_COUNT] = {};
 	std::atomic<uint32_t> id{k_unTrackedDeviceIndexInvalid};

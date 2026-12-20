@@ -283,7 +283,8 @@ struct Params
 	double pairMaxM = 0.06;    //!< LED pairs further apart than this are not tried by a search
 	double minDepth = 0.08, maxDepth = 1.25; //!< Microsoft's limit
 	int candidates = 8;        //!< the best candidates refined
-	int maxTries = 3000;       //!< candidates a search may try
+	int maxTries = 2000;       //!< candidates a search may try
+	int maxShifts = 150;       //!< and a track
 	double blobPx = 0.5;       //!< a blob's place is this good (one standard deviation)
 	double maxTilt = 0.14;     //!< a pose whose tilt is further from the IMU's is refused
 };
@@ -723,6 +724,8 @@ inline Result Track(const Pose &predicted, const std::vector<Led> &leds, const s
 				for (size_t i = 0; i < tried.size() && !dup; i++)
 					dup = (tried[i] - P.p).Norm() < 0.002;
 				if (dup)
+					continue;
+				if ((int)tried.size() >= prm.maxShifts)
 					continue;
 				tried.push_back(P.p);
 				const int n = CountExplained(P, leds, views, prm.searchPx, prm.facing);

@@ -5,7 +5,9 @@
 // to the Quest's). docs/wmr-controllers.md, "Our own tracker".
 //
 // Build (Linux): g++ -std=c++17 -O2 -I$OPENVR/headers -I$OPENXR/include -o wmr_sandbox wmr_sandbox.cpp -lpthread
-// Run: wmr_sandbox [SECONDS] [SPEED] [HIDDEN SHARE OF THE RING 0..1] [LAMPS]; exits 1 when a controller is not followed.
+// Run: wmr_sandbox [SECONDS] [SPEED] [HIDDEN SHARE OF THE RING 0..1] [LAMPS] [ROOM.pgm]; ROOM: a real CONTROLLER frame set
+// (1280 x 960, the four cameras, taken at 400 us without the controllers lit) as the background, to check in a lit room.
+// Exits 1 when a controller is not followed.
 #include "../../src/steamvr-quest1/quest1_camera_ring.h"
 #undef Q1CAM_CTL_RING_PATH
 #define Q1CAM_CTL_RING_PATH "/dev/shm/wmr-sandbox-ctl"
@@ -223,6 +225,7 @@ static void ImuLoop(q1wmr_shm *shm, double t0)
 	}
 }
 
+static const char *g_room = nullptr;
 static double g_level[2] = {}; //!< the brightness last drawn
 
 static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
@@ -247,6 +250,18 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 	std::vector<uint8_t> noise(slotBytes + 4096);
 	for (uint8_t &p : noise)
 		p = (uint8_t)std::max(0.0, 4 + 1.5 * N(g));
+	std::vector<uint8_t> room;
+	if (g_room) {
+		std::vector<uint8_t> all(1280 * 960);
+		FILE *f = fopen(g_room, "rb");
+		if (!f || fseek(f, -(long)all.size(), SEEK_END) || fread(all.data(), 1, all.size(), f) != all.size())
+			exit(2);
+		fclose(f);
+		room.resize(slotBytes);
+		for (int c = 0; c < 4; c++)
+			for (int y = 0; y < 480; y++)
+				memcpy(&room[((size_t)c * 480 + y) * 640], &all[((size_t)(c / 2) * 480 + y) * 1280 + (c % 2) * 640], 640);
+	}
 	uint32_t asked[2][3] = {};
 	double covered[2] = {};
 	int n = 0;
@@ -258,7 +273,7 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 		q1cam_ring_slot *s = &r->slot[k];
 		uint8_t *px = (uint8_t *)r + r->header_size + (size_t)k * slotBytes;
 		__atomic_store_n(&s->seq, s->seq | 1, __ATOMIC_SEQ_CST);
-		memcpy(px, noise.data() + (n * 977) % 4096, slotBytes);
+		memcpy(px, g_room ? room.data() : noise.data() + (n * 977) % 4096, slotBytes);
 		const M3 hr = HeadR(t - t0);
 		const V3 hp = HeadP(t - t0);
 		const q1opt::Pose P[2] = {Truth(0, t - t0), Truth(1, t - t0)};
@@ -352,6 +367,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, nullptr, _IOLBF, 0);
 	const double secs = argc > 1 ? atof(argv[1]) : 12;
 	g_speed = argc > 2 ? atof(argv[2]) : 1, g_hide = argc > 3 ? atof(argv[3]) : 0.3;
+	g_room = argc > 5 ? argv[5] : nullptr;
 	EVRInitError e = InitServerDriverContext(&g_context);
 	(void)e;
 	q1wmr_shm *shm = Share<q1wmr_shm>(Q1WMR_SHM_PATH, sizeof(q1wmr_shm));

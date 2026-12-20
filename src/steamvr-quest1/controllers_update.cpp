@@ -224,6 +224,17 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.unlistedSince = 0;
 	else if (!hd.unlistedSince)
 		hd.unlistedSince = now;
+	if (hd.listedKnown) // (a WMR controller's place, below: a Touch controller asleep on the table is still connected)
+		hd.listed = !hd.unlistedSince || now - hd.unlistedSince < kUnlistedS;
+	else if (!handRead)
+		hd.listed = now - hd.lastValid < kUnlistedS;
+	// a WMR controller of this hand takes its place, or not (wmr_mode.h)
+	const bool wmrHere = Quest1WmrConnected(h), wmrThere = Quest1WmrConnected(!h);
+	const bool replaced = WmrReplacesTouch(wmrHere, hands[!h].listed, wmrThere);
+	Quest1WmrSetOtherHand(h, WmrTakesOtherHand(wmrHere, hd.listed, hands[!h].listed, wmrThere));
+	if (replaced != hd.replaced)
+		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", replaced ? "replaced by the WMR one" : "back");
+	hd.replaced = d->muted = replaced;
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
 	// In hands mode trackingservice puts the controllers to sleep, and OpenXR then reports them disconnected with
@@ -823,7 +834,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.haveCtrlPos = true;
 			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
 			const double tp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
-			Quest1WmrTouchSeen(h, tp);
+			if (!hd.replaced) // else Meta's tracking may have taken the WMR controller for it: never in the way
+				Quest1WmrTouchSeen(h, tp);
 		}
 		p.qRotation = {ctrl.w, ctrl.x, ctrl.y, ctrl.z};
 		p.vecPosition[0] = pos.x;
@@ -920,7 +932,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	}
 	p.willDriftInYaw = !MetaTracking();
 	// asleep controllers stop reporting: show them as off after a second without a pose
-	p.deviceIsConnected = now - hd.lastValid < 1.0 || Simulated(h, now);
+	p.deviceIsConnected = !hd.replaced && (now - hd.lastValid < 1.0 || Simulated(h, now));
+	if (hd.replaced)
+		p.poseIsValid = false;
 	if (valid != hd.wasValid)
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", valid ? "tracking" : "lost");
 	hd.wasValid = valid;

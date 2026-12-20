@@ -30,6 +30,19 @@ int main()
 	CHECK(WmrRearmsNoController(false, true));
 	CHECK(WmrRearmsNoController(true, false));
 	CHECK(!WmrRearmsNoController(false, false));
+	// both Touch controllers, one WMR controller: the Touch one of its hand only (called for each hand)
+	CHECK(WmrReplacesTouch(true, true, false));
+	CHECK(!WmrReplacesTouch(false, true, true));
+	CHECK(!WmrTakesOtherHand(true, true, true, false));
+	// one Touch controller and the WMR one of the same side: both stay, one in each hand
+	CHECK(!WmrReplacesTouch(true, false, false));
+	CHECK(WmrTakesOtherHand(true, true, false, false));
+	// one Touch controller and both WMR ones: the WMR ones
+	CHECK(WmrReplacesTouch(true, false, true));
+	CHECK(!WmrTakesOtherHand(true, true, false, true));
+	// a WMR controller alone, or of the other side: its own hand
+	CHECK(!WmrTakesOtherHand(true, false, false, false));
+	CHECK(!WmrTakesOtherHand(true, false, true, false));
 	printf(fails ? "test_wmr_mode: %d failure(s)\n" : "test_wmr_mode: ok\n", fails);
 	return fails ? 1 : 0;
 }

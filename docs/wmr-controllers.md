@@ -804,10 +804,7 @@ not accept): the unit now preloads it only when it is there.
 
 ## Left to do
 
-- Paused (above). To start again from: both controllers tracked together, worn; the left or right confusion (the hiding
-  as asleep is not checked worn); Meta's tracker taking 3 s and more to find a controller woken or shown again.
-- A test bench for Meta's tracker itself (recorded camera frames and IMU replayed into it), so that the optical part can
-  be checked without wearing the headset.
+- Our own tracker worn, both controllers; the cameras' gain (4 now; 8 and 12 to compare: Windows uses 16).
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- The CPU time of Meta's tracking service with two WMR controllers (85-180 % seen).
+- The CPU time of the driver's two threads with both controllers, on the headset.

@@ -2,11 +2,17 @@
 // tracker"). As Microsoft's detector does, connected pixels brighter than a threshold, against their own surroundings
 // (its ContrastThreshold), with its limits on their size. Its 45 DN at gain 16 are 11 at our gain 4.
 //
+// In daylight the room itself shows (50 to 70 DN at 400 us, gain 4; 4 at night) and its grain passed for LEDs: 1000 to 1300
+// spots a frame set, 100 ms and more to look through, nothing found (2026-12-20, the first try on the headset; the recording
+// the tracker was made with was taken at night). So the threshold follows each tile's own noise, a spot must stand alone
+// (darker all around it), and only the brightest are kept.
+//
 // Plain logic, no SteamVR: test_wmr_track.cpp.
 #pragma once
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace q1blobs {
@@ -14,7 +20,8 @@ namespace q1blobs {
 constexpr int kContrast = 11;  //!< DN above the surroundings; 8 to 16 tracked a recording as well, 22 lost a tenth of it
 constexpr int kMaxArea = 150;  //!< px, Microsoft's MaxBlobSize; a lamp, a window
 constexpr int kMaxSide = 18;   //!< px: a streak is no LED
-constexpr int kMaxBackground = 70; //!< DN: in front of a window nothing is told apart
+constexpr double kNoise = 4.5; //!< and above the surroundings' noise, in standard deviations
+constexpr int kMaxBlobs = 60;  //!< an image, the brightest: two controllers show 40 LEDs at most
 
 struct Blob
 {
@@ -33,6 +40,7 @@ public:
 		// the surroundings: the median of each tile, a few samples of it
 		const int tw = (w + kTile - 1) / kTile, th = (h + kTile - 1) / kTile;
 		bg.assign((size_t)tw * th, 0);
+		over.assign((size_t)tw * th, kContrast);
 		uint8_t s[kTile * kTile / 16];
 		for (int ty = 0; ty < th; ty++)
 			for (int tx = 0; tx < tw; tx++) {
@@ -42,7 +50,13 @@ public:
 						s[n++] = img[(size_t)y * stride + x];
 				if (n) {
 					std::nth_element(s, s + n / 2, s + n);
-					bg[(size_t)ty * tw + tx] = s[n / 2];
+					const int m = s[n / 2];
+					for (int i = 0; i < n; i++)
+						s[i] = (uint8_t)abs(s[i] - m);
+					std::nth_element(s, s + n / 2, s + n);
+					bg[(size_t)ty * tw + tx] = m;
+					// the median deviation is 0.67 of the standard one; half a DN for its rounding
+					over[(size_t)ty * tw + tx] = std::max(kContrast, (int)(kNoise * 1.48 * (s[n / 2] + 0.5)));
 				}
 			}
 		// runs of bright pixels, joined with those of the row above
@@ -54,7 +68,7 @@ public:
 			const size_t first = runs.size();
 			int open = -1;
 			for (int tx = 0; tx < tw; tx++) {
-				const int x1 = std::min(w, (tx + 1) * kTile), thr = std::min(255, bg[(size_t)(y / kTile) * tw + tx] + kContrast);
+				const int x1 = std::min(w, (tx + 1) * kTile), tile = (y / kTile) * tw + tx, thr = std::min(255, bg[tile] + over[tile]);
 				for (int x = tx * kTile; x < x1;) {
 					const int e = std::min(x1, x + 16);
 					uint8_t m = 0; // 16 dark pixels at a time: the frames are black but for the LEDs
@@ -85,8 +99,8 @@ public:
 			Acc &a = acc[Root(r.label)];
 			const uint8_t *row = img + (size_t)r.y * stride;
 			for (int x = r.x0; x <= r.x1; x++) {
-				const int b = bg[(size_t)(r.y / kTile) * tw + x / kTile];
-				const float v = (float)(row[x] - b - kContrast + 1);
+				const int tile = r.y / kTile * tw + x / kTile, b = bg[tile];
+				const float v = (float)(std::max(1, row[x] - b - over[tile] + 1));
 				a.sx += v * x, a.sy += v * r.y, a.sw += v;
 				a.area++;
 				if (row[x] > a.peak)
@@ -95,8 +109,16 @@ public:
 			a.x0 = std::min(a.x0, r.x0), a.x1 = std::max(a.x1, r.x1), a.y0 = std::min(a.y0, r.y), a.y1 = std::max(a.y1, r.y);
 		}
 		for (const Acc &a : acc)
-			if (a.area >= 2 && a.area <= kMaxArea && a.x1 - a.x0 < kMaxSide && a.y1 - a.y0 < kMaxSide && a.bg <= kMaxBackground)
-				out.push_back({(float)(a.sx / a.sw), (float)(a.sy / a.sw), a.area, a.peak - a.bg});
+			if (a.area >= 2 && a.area <= kMaxArea && a.x1 - a.x0 < kMaxSide && a.y1 - a.y0 < kMaxSide) {
+				const int around = Around(img, w, h, stride, a);
+				if (a.peak - around >= kContrast)
+					out.push_back({(float)(a.sx / a.sw), (float)(a.sy / a.sw), a.area, a.peak - a.bg});
+			}
+		if ((int)out.size() > kMaxBlobs) {
+			std::nth_element(out.begin(), out.begin() + kMaxBlobs, out.end(),
+			                 [](const Blob &a, const Blob &b) { return a.amplitude > b.amplitude; });
+			out.resize(kMaxBlobs);
+		}
 	}
 
 private:
@@ -110,6 +132,24 @@ private:
 		double sx = 0, sy = 0, sw = 0;
 		int area = 0, peak = 0, bg = 0, x0 = 1 << 20, x1 = -1, y0 = 1 << 20, y1 = -1;
 	};
+	//! The brightest but one of 8 pixels around a spot, 2 px outside it: an edge, a glow, a texture is bright on some
+	//! side, a LED on none (but for a neighbouring one)
+	static int Around(const uint8_t *img, int w, int h, int stride, const Acc &a)
+	{
+		const int x[3] = {std::max(0, a.x0 - 3), (a.x0 + a.x1) / 2, std::min(w - 1, a.x1 + 3)};
+		const int y[3] = {std::max(0, a.y0 - 3), (a.y0 + a.y1) / 2, std::min(h - 1, a.y1 + 3)};
+		int first = 0, second = 0;
+		for (int i = 0; i < 9; i++) {
+			if (i == 4)
+				continue;
+			const int v = img[(size_t)y[i / 3] * stride + x[i % 3]];
+			if (v > first)
+				second = first, first = v;
+			else if (v > second)
+				second = v;
+		}
+		return second;
+	}
 	int Root(int a)
 	{
 		while (parent[a] != a)
@@ -128,7 +168,7 @@ private:
 			}
 		runs.push_back({y, x0, x1, label});
 	}
-	std::vector<int> bg, parent;
+	std::vector<int> bg, over, parent;
 	std::vector<Run> runs;
 	std::vector<Acc> acc;
 };
