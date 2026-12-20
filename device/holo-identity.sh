@@ -27,3 +27,8 @@ echo 'PRETTY_HOSTNAME="Oculus Quest"' >> /etc/machine-info
 [ -d /run/systemd/system ] && hostname oculus-quest || true
 sed -i 's/\bholo-quest\b/oculus-quest/g' /etc/hosts
 
+# A time zone, UTC until the user picks one. A fresh image has no /etc/localtime: Steam passed "Etc/Unknown" to its UI, and
+# the dashboard's bottom bar threw "RangeError: Invalid time zone specified: Etc/Unknown" and never drew, so only the Steam
+# window showed (2026-12-20). /etc/localtime is enough (checked 2026-12-20 with /etc/timezone removed). No /etc/timezone:
+# timedated rewrites /etc/localtime only, so a copy written once would go stale when the user picks a zone.
+[ -e /etc/localtime ] || ln -sf ../usr/share/zoneinfo/UTC /etc/localtime

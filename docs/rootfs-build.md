@@ -224,3 +224,14 @@ log showed a 160 ms press and release, then a 2.004 s hold that triggered the ex
 SteamOS came back with the service enabled and the temporary observer gone. That key press ended the
 planned ten-minute sample. Unplug, wall power, the loop-mounted root and a full cold boot on cable
 insertion were not exercised in this test.
+
+## The time zone (2026-12-20)
+
+A headset flashed from a built image had no `/etc/localtime`. Steam passed "Etc/Unknown" to its UI, and the SteamVR
+dashboard threw "RangeError: Invalid time zone specified: Etc/Unknown" and never drew its bottom bar: only the Steam
+window showed. `device/holo-identity.sh` links `/etc/localtime` to UTC when it is missing
+(`tests/test_default_time_zone.py`). It writes no `/etc/timezone`: timedated rewrites `/etc/localtime` only, so a copy
+written once would go stale when the user picks a zone. Checked on a running headset with `/etc/localtime` set and
+`/etc/timezone` removed: after `systemctl restart steam` and `quest1-frame restart` the dashboard log held no "Invalid
+time zone" line and the bar drew. An earlier try that seemed to need `/etc/timezone` did not restart SteamVR, so the
+dashboard had not reloaded. Not checked on a freshly flashed image.
