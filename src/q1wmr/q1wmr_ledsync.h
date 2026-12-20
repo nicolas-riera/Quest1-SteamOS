@@ -49,16 +49,19 @@ inline void LedControlPacket(uint8_t b[12], uint8_t cmdCounter, uint8_t syncCoun
 //! and leaves their middle, the offset.
 //! Both bounds are taken from one exchange (a packet and the report that names it), as NTP does, and the exchange with the
 //! shortest round trip is kept, moved along with the two clocks' drift and worth less as it ages. Polled every 5 ms, as it
-//! is while it is tracked, a controller keeps a queue each way: the bounds 15.6 ms apart, 2 to 4 when it was polled slowly
-//! just before. Until 2026-12-20 the best upper and the best lower bound of the last 20 s were taken each on its own: for
+//! is while it is tracked, a controller keeps a queue each way: the bounds 15.6 ms apart, 2 to 4 when it is polled slowly.
+//! The queues are not the same each way, so the middle is 3.7 ms off between the two (the LEDs' light moved by that in the
+//! phase sweep of 2026-12-20, and stayed within 1 ms over ten rounds polled fast). Only the exchanges polled fast count
+//! (Report, steady): always the same error, which the flash's phase holds (q1wmrd, kLedPhaseNs). Until 2026-12-20 the best upper and the best lower bound of the last 20 s were taken each on its own: for
 //! 20 s after a connection one came from before the queue and the other from after, and their middle was 3.3 ms early.
 class TimeSync
 {
 public:
 	//! a packet with this counter (reports 0x03 and 0x05) is being sent
 	void Sent(uint8_t counter, int64_t nowNs) { sent[counter] = nowNs; }
-	//! an input report (45 bytes) arrived
-	void Report(const uint8_t *b, int64_t arrivalNs)
+	//! An input report (45 bytes) arrived. steady: the link has been polled fast for a while; the others only move the
+	//! controller's time on, and give a rough offset until the first steady one.
+	void Report(const uint8_t *b, int64_t arrivalNs, bool steady = true)
 	{
 		const uint32_t ticks = U32(b + 29), mid = U32(b + 41);
 		ext = have ? ext + (uint32_t)(ticks - lastTicks) : ticks;
@@ -68,14 +71,15 @@ public:
 		lastTicks = ticks;
 		lastArrival = arrivalNs;
 		const int64_t t3 = (int64_t)(ext * 100), u = arrivalNs - t3;
-		upper.Add(arrivalNs, u, false);
+		if (steady)
+			upper.Add(arrivalNs, u, false);
 		if (!best.both && (!any || u < best.off)) // until a first exchange: the report's own delay is not known
 			best = Exchange{arrivalNs, u, INT64_MAX / 4, false}, any = true;
 		const int64_t t1 = sent[b[40]];
 		const int32_t back = (int32_t)(ticks - mid); // half the time the packet waited for the report, less the constant
 		// Not after the link stalled: the reports that waited name packets whose counter another one has taken since (it
 		// comes round in about a second), and such an exchange looks short.
-		if (b[39] >> 6 != 1 || !t1 || arrivalNs - t1 >= 300000000 || back <= -200000 || back >= 2000000 ||
+		if (!steady || b[39] >> 6 != 1 || !t1 || arrivalNs - t1 >= 300000000 || back <= -200000 || back >= 2000000 ||
 		    (stalledAt && arrivalNs - stalledAt <= 1500000000))
 			return;
 		const int64_t l = t1 - (t3 - 2 * (int64_t)back * 100), half = (u - l) / 2;
