@@ -213,7 +213,7 @@ they are); change the workflow only when the build environment changes (a new pa
 install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand. The same builds run as checks on pull requests that touch those paths (no
 publish job then), next to `.github/workflows/pr-checks.yml`: `tools/ci/pr_checks.py` (section 3's rules on what a
 change adds: personal data, binaries, CRLF, shell and Python syntax) and the unit tests that need no headset. All are
-informative (main only refuses force pushes and deletion). Run `python3 tools/ci/pr_checks.py origin/main` before
+informative: they don't block a merge, the maintainer's review does (section 7, "`main` is the maintainer's"). Run `python3 tools/ci/pr_checks.py origin/main` before
 committing; a new host-runnable unit test goes into `tests/` (or next to its code as `test_*.py`; a native one is a line in
 `tests/test_native.py`), which pr-checks.yml's `unit-tests` job runs with `python3 -m pytest`.
 `tools/ci/local-ci.sh WORKFLOW [JOB...]` runs a workflow on the PC in a throwaway Ubuntu 24.04 (WSL), deleted after the run
@@ -284,6 +284,12 @@ measurement, and say what you checked and what you didn't.
   are public: the rules of section 3 apply. Keep each issue's status current as the work moves (Backlog, In progress, In review, Done).
 - **Commits**: small and frequent. Subject line `area: what changed`, then a body that explains the cause, the fix
   and what was checked on the headset (see `git log`). Don't commit build outputs (`.gitignore` lists them).
+- **`main` is the maintainer's** (2026-12-20, as other contributors join): only the maintainer (`nicolas-riera`)
+  commits, merges and pushes to `main`. Everyone else, AI agents included, works on a branch named as the template says
+  (`feat/…`, `fix/…`, `perf/…`, `test/…`, `chore/…`), pushes that branch and opens a pull request against `main`;
+  `.github/CODEOWNERS` asks the maintainer's review on every pull request, and nothing is merged before they approve
+  it. An agent never commits on `main`, never merges a pull request (not even locally into `main`), and pushes only
+  its own branch when the person it works for asks for a pull request.
 - **Pull requests and issues follow the templates**, also when opened with `gh` or the API, which skip them: a pull
   request's description has the sections of `.github/pull_request_template.md` (What changed, Why, Required, When it
   applies, Verification), and an issue those of its template in `.github/ISSUE_TEMPLATE/`. Tick a Required box only

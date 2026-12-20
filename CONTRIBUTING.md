@@ -50,9 +50,15 @@ images or vrlink connection IDs into them (AGENTS.md, section 3).
 
 Pull requests are welcome. Keep each one to one subject and describe how it was tested on the headset.
 
+`main` is the maintainer's: only the maintainer commits, merges and pushes there. Work on a branch of your own
+(`feat/…`, `fix/…`, `perf/…`, `test/…` or `chore/…`, as the pull request template says), push it and open a pull
+request against `main`. Every pull request needs the maintainer's review (`.github/CODEOWNERS`) and is merged by them
+once approved.
+
 Each pull request gets automatic checks (`.github/workflows/pr-checks.yml`, informative): personal data, binaries, line
 endings and shell/Python syntax in what it adds, the unit tests that need no headset, and, when it touches the sources
-of the binaries, the full builds of `prebuilt.yml` (nothing is published from a pull request). Run the rules yourself
+of the binaries, the full builds of `prebuilt.yml` (nothing is published from a pull request). They inform the review;
+they don't replace it. Run the rules yourself
 before pushing: `python3 tools/ci/pr_checks.py origin/main`.
 
 ## License
