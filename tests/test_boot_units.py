@@ -23,6 +23,7 @@ WIFI = DEVICE / "holo-wifi.sh"
 STEAM = DEVICE / "holo-steam-session.sh"
 TRACKING = DEVICE / "holo-android-tracking.sh"
 AUDIO = DEVICE / "holo-audio.sh"
+MONADO = DEVICE / "holo-monado.sh"
 
 
 def read(path):
@@ -746,3 +747,14 @@ def test_tracking_setup_prepares_binder_before_nonroot_clients(tmp_path):
                    cwd=tmp_path, check=True, timeout=3)
     assert all(node.stat().st_mode & 0o777 == 0o666 for node in tmp_path.iterdir())
     assert "After=android-tracking-setup.service" in shell_func(text, "install_units")
+
+
+def test_monado_stops_before_meta_tracking():
+    # systemd stops in the reverse of After=: at a shutdown Monado (the panels) must go before Meta's tracking, or the
+    # panels show the lost-tracking blue at once (2026-12-20). Ordering only: Monado runs without Meta's stack too.
+    unit = unit_block(read(MONADO), "monado.service")
+    after = set(" ".join(re.findall(r"^After=(.*)$", unit, re.M)).split())
+    assert {"android-sensors-hal.service", "android-trackingservice.service", "android-q1trackd.service"} <= after
+    for dep in ("Requires", "Wants", "BindsTo", "Requisite"):
+        for line in re.findall(rf"^{dep}=(.*)$", unit, re.M):
+            assert "android-trackingservice" not in line and "android-sensors-hal" not in line
