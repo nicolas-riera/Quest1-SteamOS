@@ -97,30 +97,42 @@ WantedBy=multi-user.target
 EOF2
 systemctl enable q1-wifipower.service
 
-# WPA2 passwords on the Quest's Wi-Fi driver (2026-12-20). NetworkManager gives wpa_supplicant a PSK network with
-# key_mgmt "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE"; the chip's driver refuses that association request at once
-# ("Association request to the driver failed", NM: "Wi-Fi network could not be found"), while plain WPA-PSK connects.
-# q1-wifikeys trims such a network to WPA-PSK and selects it again. SAE-only networks are left alone.
+# WPA2/WPA3 transition networks on the Quest's Wi-Fi driver (2026-12-20). NetworkManager gives wpa_supplicant a PSK network
+# with key_mgmt "WPA-PSK FT-PSK WPA-PSK-SHA256 SAE FT-SAE". Tried one set at a time on an access point in WPA2/WPA3
+# transition mode ([WPA2-PSK+SAE-CCMP]): "WPA-PSK", "WPA-PSK FT-PSK" and "WPA-PSK WPA-PSK-SHA256" join; any set with SAE next
+# to WPA-PSK makes the driver refuse the association ("Association request to the driver failed", NM: "Wi-Fi network could
+# not be found"). q1-wifikeys takes SAE and FT-SAE out of a network that also has WPA-PSK, and selects it again. FT-PSK and
+# SHA256 stay, and a network without WPA-PSK (WPA3 only) is not touched. It reacts to wpa_supplicant's own events, from one
+# long-lived wpa_cli, so it costs nothing once the network is joined. "q1-wifikeys once" trims and exits (the unit test).
 cat > /usr/local/sbin/q1-wifikeys <<'EOF2'
 #!/bin/sh
 W="wpa_cli -p /run/wpa_supplicant -i wlan0"
-while :; do
+trim() {
 	for id in $($W list_networks 2>/dev/null | sed -n 's/^\([0-9][0-9]*\)	.*/\1/p'); do
 		k=$($W get_network $id key_mgmt 2>/dev/null)
-		case "$k" in
-			*WPA-PSK*SAE*|*WPA-PSK*FT-*|*WPA-PSK*SHA256*)
-				$W set_network $id key_mgmt WPA-PSK >/dev/null
-				$W select_network $id >/dev/null
-				echo "q1-wifikeys: network $id trimmed to WPA-PSK";;
-		esac
+		case " $k " in *" WPA-PSK "*) ;; *) continue;; esac
+		case " $k " in *" SAE "*|*" FT-SAE "*) ;; *) continue;; esac
+		n=
+		for w in $k; do
+			case $w in SAE|FT-SAE) ;; *) n="$n $w";; esac
+		done
+		$W set_network $id key_mgmt "${n# }" >/dev/null
+		$W select_network $id >/dev/null
+		echo "q1-wifikeys: network $id key_mgmt now${n}"
 	done
-	sleep 1
+}
+trim
+[ "$1" = once ] && exit 0
+sleep 2147483647 | $W 2>/dev/null | while read -r line; do
+	case "$line" in
+		*"Association request to the driver failed"*|*SSID-TEMP-DISABLED*|*NETWORK-ADDED*) trim;;
+	esac
 done
 EOF2
 chmod 755 /usr/local/sbin/q1-wifikeys
 cat > /etc/systemd/system/q1-wifikeys.service <<'EOF2'
 [Unit]
-Description=Trim Wi-Fi PSK networks to WPA-PSK for the Quest's driver (q1-wifikeys)
+Description=Take SAE out of Wi-Fi PSK networks for the Quest's driver (q1-wifikeys)
 After=NetworkManager.service
 
 [Service]
