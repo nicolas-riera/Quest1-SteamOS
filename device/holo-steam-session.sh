@@ -534,8 +534,11 @@ Description=Steam client (arm64, Big Picture)
 Requires=xvfb.service
 Wants=user@1000.service
 # Steam can start offline while Wi-Fi connects.
-# Let the initial PipeWire restart finish before Steam connects.
-After=xvfb.service user@1000.service holo-audio.service
+# holo-audio (ADSP + codec, ~2 s) is no longer an ordering block: it only needs to
+# precede the splash movie's audio (quest1-audio-ready), not Steam. Steam connects to
+# PipeWire through the user-session sockets; if it races the initial PipeWire restart
+# the client re-establishes, which is cheaper than ordering every boot behind audio.
+After=xvfb.service user@1000.service
 
 [Service]
 User=steamos

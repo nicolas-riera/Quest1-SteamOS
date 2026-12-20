@@ -287,7 +287,11 @@ def test_audio_waits_for_rpc_not_binder_or_wifi():
     assert "android-modem-rpc.service" in after
     assert "android-modem.service" not in after
     assert "android-modem-wifi.service" not in after
-    assert "holo-audio.service" in unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]
+    # 2026-12-19: Steam no longer orders behind the audio setup (boot speed): it reaches
+    # PipeWire through the user-session sockets, and holo-audio still gates the splash
+    # movie through /run/quest1-audio-ready. So Steam must NOT wait for holo-audio.
+    steam_after = unit_block(read(STEAM), "steam.service").split("After=", 1)[1].splitlines()[0]
+    assert "holo-audio.service" not in steam_after
 
 
 def test_boot_probe_defers_only_legacy_work():
