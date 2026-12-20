@@ -34,6 +34,38 @@ stayed up without retries. Steam and SteamVR each restarted once around a separa
 shutdown at 24.52 s. This boot used the installed image's older service ordering and a silent splash.
 The test verified permission ordering. It did not reproduce the udev timeout or measure a boot time gain.
 
+## 2026-12-20: a fence wait before the submission reaches Adreno
+
+`vkQueueSubmit` returns once the layer queues a job. An application can immediately wait for its fence while
+the worker is still processing the submission. Adreno returns `VK_TIMEOUT` at once on a fence it hasn't seen.
+Short waits then reported a false timeout. Long waits and vrclient's guarded wait (see 2026-12-02 below)
+retried it in a tight loop.
+
+The layer keeps the job at the head of the list until the driver's submit returns. A wait on a queued fence
+sleeps on the worker's condition variable, with one monotonic deadline for submission and GPU completion.
+For a wait for any fence, a fence already with the GPU can finish without waking the worker. When both kinds
+are present, use a 1 ms recheck interval for those already submitted. A zero timeout still
+polls. The special handling of the display's pooled vblank fences stays separate.
+
+Measured on the Quest 1 through the Vulkan shim, original / patched / patched / original, three trials each.
+An empty batch waited on an emulated timeline semaphore and carried the application's fence. The host either
+released the semaphore after the wait returned or signalled it from another thread after about 8 ms. The
+queue was drained and the fence checked before reuse. Times below are medians of six trials per build.
+
+| Wait | Original | Patched |
+| --- | --- | --- |
+| 12 ms, semaphore held | timeout after 6.5 µs | timeout after 12.12 ms |
+| 100 ms, release after about 8 ms | 6/6 timeouts, median 3.2 µs | 6/6 successes, median 9.34 ms |
+| Wait for either that fence or an already signalled one | 6/6 timeouts | 6/6 successes |
+| 500 ms, delayed release, waiting thread CPU | 10.65 ms | 0.061 ms |
+| 100 ms via vrclient's guard, waiting thread CPU | 7.53 ms | 0.050 ms |
+
+The last row used a test caller with `vrclient` in its name to exercise the existing guard. Both builds
+succeeded in that case (median wall time 8.24 and 8.35 ms). `test_fdleak ev 6` kept the same six immediate
+event timeouts and zero descriptor growth during the EV and EV2 cases. These were isolated processes.
+No frame-rate measurement with the new layer in the running compositor. A fresh fence that the application
+has never submitted still goes directly to the driver.
+
 ## How
 
 ```

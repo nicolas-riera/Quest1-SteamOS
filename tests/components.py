@@ -53,7 +53,7 @@ COMPONENTS = {
                                    ["-std=gnu11", "-Isrc/monado/src/xrt/compositor/main",
                                     "-Isrc/monado/src/xrt/compositor/main/msm"]),
                                   ("src/vklayer-steamvr/quest1_vkredirect.c", ["-std=gnu11"])],
-                         tests=["src/vklayer-steamvr/test_keep_view.c",
+                         tests=["tests/test_vulkan_fences.py", "src/vklayer-steamvr/test_keep_view.c",
                                 "src/vklayer-steamvr/test_hud_rect.c",
                                 "src/vklayer-steamvr/test_registry.c", "src/vklayer-steamvr/test_repeat.c",
                                 "src/vklayer-steamvr/test_import_twin.c", "src/vklayer-steamvr/test_logcap.c",

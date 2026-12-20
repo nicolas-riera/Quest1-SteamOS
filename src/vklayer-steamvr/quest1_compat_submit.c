@@ -177,10 +177,9 @@ static void *worker_main(void *arg)
 			pthread_cond_wait(&d->cond, &d->mutex);
 		if (!d->head && d->stop)
 			break;
+		// Leave the job visible to WaitForFences until the blob has taken its fence. Only this
+		// worker takes jobs off the head. A producer can still append at the tail under the lock.
 		struct submit_job *j = d->head;
-		d->head = j->next;
-		if (!d->head)
-			d->tail = NULL;
 		pthread_mutex_unlock(&d->mutex);
 
 		// Timeline waits: the blob cannot wait for a value on the GPU. When an earlier submission of
@@ -245,6 +244,9 @@ static void *worker_main(void *arg)
 			LOG("vkQueueSubmit failed: %d\n", r);
 
 		pthread_mutex_lock(&d->mutex);
+		d->head = j->next;
+		if (!d->head)
+			d->tail = NULL;
 		// the signals are on the GPU now: later submissions may wait on their binary semaphores
 		for (uint32_t b = 0; b < n && r == VK_SUCCESS; b++)
 			for (uint32_t i = 0; i < j->batches[b].nsignals; i++)
