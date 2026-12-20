@@ -393,6 +393,45 @@ stable measure found (the time to the first new frame swings 0.7-1.9 s from one 
   so Steam does not delay it. nice -10 on the main thread on top: ~0.05 s less wait, not kept (what is left of the wait
   is real-time threads, which nice does not touch).
 
+## 2026-12-20: move Steam's sign-in background without repainting it
+
+The full-screen background described below also costs CPU with the dashboard open. On the sign-in
+page, Steam animates the background position of a 1280×720 section, alternating direction every
+60 s. Chromium repaints it as the position changes. With the panels off and the dashboard visible
+to CEF, letting that animation run took 222 and 234 % of one core across the web helpers. Moving
+a separate layer instead took 159 and 169 % (development build, two seconds each).
+
+`src/q1qam/inject.js` checks the main overlay on its existing rescan. For that animation, with
+the 1920×1080 image at 160 % and an unused `::before`, it puts the same background on the
+pseudo-element and changes the effect on Steam's animation. The travel of 768×432 CSS pixels is
+37.5 % of the 2048×1152 layer. The clock, direction and off-head hold stay on the original
+animation. Reinjection restores the original effect.
+
+Quest 1, same Steam session, dashboard open, no stream, panels on at brightness 2 via the volatile
+Monado bench override. Ran the injector's pan functions over CDP, switching back to the original
+between samples. One A/B/B/A close to Steam startup, 1.25 s settle then 3 s of Chromium tracing
+(`cef,viz,gpu.capture`, as in tools/headset-dev/cdptrace.py) each. Paint rate and spacing use the
+ends of all CEF `CefRenderWidgetHostViewOSR::OnPaint` events. CPU is the sum of web-helper ticks
+over elapsed time and GPU is the whole device's `gpu_clock_stats` delta.
+
+| | Original | Transform | Transform | Original |
+| --- | ---: | ---: | ---: | ---: |
+| Web helpers, % of one core | 178.5 | 149.6 | 150.6 | 173.8 |
+| CEF paints/s | 32.78 | 36.32 | 36.03 | 33.14 |
+| Paint interval p50, ms | 28.64 | 26.66 | 26.31 | 27.39 |
+| Paint interval p95, ms | 50.33 | 43.63 | 44.18 | 51.15 |
+| GPU busy, % | 62.0 | 67.5 | 69.5 | 60.6 |
+
+GPU busy rose as more paints completed. Across the window Monado reported 71.8 fresh frames/s,
+zero late commits and zero never shown, with 1538 queued. This does not measure input latency,
+individual overlay presentations, sustained power or performance in the signed-in library.
+
+Compared the page at 0, 30, 60 and 105 s on the sign-in error screen, panels off, with the
+off-head hold active. Compared every seventh RGBA byte of decoded 1920×1080 CDP captures on the
+headset. Maximum absolute difference 2/255, mean 0.060–0.071 levels. No captures saved. No
+in-headset visual check. After removing the bench override, SteamVR hit its service start limit
+on restart and was started through the shared lock after clearing that failure.
+
 ## 2026-12-20: Steam kept painting its background with the panels off
 
 On a Quest 1 left on the offline Steam page after setup, `steamwebhelper` took nearly two cores

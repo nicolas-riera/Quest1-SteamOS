@@ -371,6 +371,7 @@
     const memoSeen = new Set(memos);
     S.swapped = [];
     S.rescan = () => {
+      try { scanPan(); } catch (e) { restorePan(); }
       let n = 0;
       try {
         const rootEl = document.getElementById('root');
@@ -415,6 +416,72 @@
       S.swappedTotal = (S.swappedTotal || 0) + n;
       return n;
     };
+    let pan;
+    const isBackground = (w, anim) => {
+      if (anim === pan?.a && pan.effect && anim.effect === pan.effect) return anim.playState === 'running';
+      const e = anim.effect, el = e?.target;
+      if (!(anim instanceof w.CSSAnimation) || anim.playState !== 'running' || el?.tagName !== 'SECTION' ||
+          el.clientWidth !== w.innerWidth || el.clientHeight !== w.innerHeight || e.pseudoElement) return false;
+      const t = e.getTiming(), keys = e.getKeyframes();
+      return t.duration === 60000 && t.iterations === Infinity && keys.length >= 2 &&
+        keys.every(k => 'backgroundPositionX' in k && 'backgroundPositionY' in k && Object.keys(k).every(p =>
+          ['offset', 'computedOffset', 'easing', 'composite', 'backgroundPositionX', 'backgroundPositionY'].includes(p)));
+    };
+    // 2026-12-20: repainting the sign-in background each frame takes over half a core
+    // (docs/performance.md). Move the same image on its own layer. Keep the CSSAnimation
+    // so the reverse trip, current time and off-head pause all follow Steam's clock.
+    const restorePan = () => {
+      if (!pan) return;
+      const { a, original, effect, style, image } = pan;
+      pan = null;
+      image.onload = null;
+      if (!style) return;
+      style.remove();
+      original.target.removeAttribute('data-q1pan');
+      if (a.effect === effect) a.effect = original;
+    };
+    const scanPan = () => {
+      const w = window.g_PopupManager?.GetPopupForVROverlayKey?.('valve.steam.gamepadui.main')?.window;
+      const list = w?.document.getAnimations() || [];
+      if (pan && list.includes(pan.a) && pan.a.effect === (pan.effect || pan.original) &&
+          pan.original.target.clientWidth === 1280 && pan.original.target.clientHeight === 720 &&
+          w.getComputedStyle(pan.original.target).backgroundImage === pan.bg) return;
+      restorePan();
+      if (w?.innerWidth !== 1280 || w.innerHeight !== 720) return;
+      const a = list.find(anim => isBackground(w, anim));
+      if (!a) return;
+      const original = a.effect, el = original.target, t = original.getTiming(), keys = original.getKeyframes();
+      if (keys.length !== 2 || t.direction !== 'alternate' || t.easing !== 'linear' ||
+          !keys.every(k => k.easing === 'linear') || keys[0].backgroundPositionX !== '0px' ||
+          keys[0].backgroundPositionY !== '100%' || keys[1].backgroundPositionX !== '100%' ||
+          keys[1].backgroundPositionY !== '0px') return;
+      const cs = w.getComputedStyle(el), url = /^url\("([^"]+)"\)$/.exec(cs.backgroundImage);
+      if (!url || cs.position !== 'absolute' || cs.backgroundSize !== '160%' ||
+          w.getComputedStyle(el, '::before').content !== 'none') return;
+      const image = new w.Image();
+      pan = { a, original, image, bg: cs.backgroundImage };
+      image.onload = () => {
+        if (pan?.image !== image || a.effect !== original || image.naturalWidth !== 1920 ||
+            image.naturalHeight !== 1080 || w.getComputedStyle(el).backgroundImage !== pan.bg) return;
+        try {
+          // A 160% background over a 16:9 window travels 60/160 of its own size.
+          const style = pan.style = w.document.createElement('style');
+          style.textContent = `
+            section[data-q1pan] { background-size: 0 0 !important; isolation: isolate; overflow: clip; }
+            section[data-q1pan]::before { content: ""; position: absolute; inset: 0 auto auto 0;
+              width: 160%; height: 160%; pointer-events: none; z-index: -1;
+              background-image: inherit; background-size: 100% 100%; }`;
+          w.document.head.append(style);
+          el.setAttribute('data-q1pan', '');
+          if (w.getComputedStyle(el, '::before').width !== '2048px') return restorePan();
+          pan.effect = new w.KeyframeEffect(el, [
+            { transform: 'translate(0, -37.5%)' }, { transform: 'translate(-37.5%, 0)' },
+          ], { ...t, pseudoElement: '::before' });
+          a.effect = pan.effect;
+        } catch (e) { restorePan(); }
+      };
+      image.src = url[1];
+    };
     // 2026-12-20: Steam's full-page background kept repainting off-head (1.86 cores of
     // steamwebhelper CPU, 0.21 at rate zero). CSS names change with each Steam update.
     let background, resumeTimer;
@@ -427,15 +494,7 @@
     S.idleBackground = (idle) => {
       try {
         const w = idle && window.g_PopupManager?.GetPopupForVROverlayKey?.('valve.steam.gamepadui.main')?.window;
-        const a = w && w.document.getAnimations().find(anim => {
-          const e = anim.effect, el = e?.target;
-          if (!(anim instanceof w.CSSAnimation) || anim.playState !== 'running' || el?.tagName !== 'SECTION' ||
-              el.clientWidth !== w.innerWidth || el.clientHeight !== w.innerHeight || e.pseudoElement) return false;
-          const t = e.getTiming(), keys = e.getKeyframes();
-          return t.duration === 60000 && t.iterations === Infinity && keys.length >= 2 &&
-            keys.every(k => 'backgroundPositionX' in k && 'backgroundPositionY' in k && Object.keys(k).every(p =>
-              ['offset', 'computedOffset', 'easing', 'composite', 'backgroundPositionX', 'backgroundPositionY'].includes(p)));
-        });
+        const a = w && w.document.getAnimations().find(anim => isBackground(w, anim));
         if (!a || a !== background || a.playbackRate !== 0) {
           resumeBackground();
           if (!a || a.playbackRate !== 1) return false;
@@ -452,6 +511,7 @@
       }
     };
     S.deinit = () => {
+      restorePan();
       resumeBackground();
       for (const [m, orig] of S.memos) m.type = orig;
       for (const [fb, t] of S.swapped) { fb.type = t; if (fb.elementType === W) fb.elementType = t; }

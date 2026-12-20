@@ -119,6 +119,48 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   q.idleBackground(true);
   q.deinit();
   check(bg.playbackRate === 1 && !expire, 'reinjection');
+  // Keep Steam's clock (including the reverse trip) and the off-head hold on the same animation.
+  const pan = new CSSAnimation([{ backgroundPositionX: '0px', backgroundPositionY: '100%', easing: 'linear' },
+    { backgroundPositionX: '100%', backgroundPositionY: '0px', easing: 'linear' }]);
+  const original = pan.effect, section = original.target;
+  original.getTiming = () => ({ duration: 60000, iterations: Infinity, direction: 'alternate', easing: 'linear' });
+  let marked = false, styled = false;
+  section.setAttribute = () => { marked = true; };
+  section.removeAttribute = () => { marked = false; };
+  view.document.getAnimations = () => [pan];
+  view.document.createElement = () => ({ remove: () => { styled = false; } });
+  view.document.head = { append: () => { styled = true; } };
+  view.getComputedStyle = () => ({ backgroundSize: '160%', backgroundImage: 'url("a.jpg")',
+    position: 'absolute', content: 'none', width: '2048px' });
+  view.KeyframeEffect = class {
+    constructor(target, frames, timing) { Object.assign(this, { target, frames, ...timing }); }
+  };
+  const image = { naturalWidth: 1920, naturalHeight: 1200 };
+  view.Image = class { constructor() { return image; } };
+  q.rescan();
+  image.onload?.();
+  check(!marked && !styled && pan.effect === original, 'different image aspect ratio');
+  view.document.getAnimations = () => [];
+  q.rescan();
+  view.document.getAnimations = () => [pan];
+  image.naturalHeight = 1080;
+  q.rescan();
+  image.onload?.();
+  check(marked && styled && pan.effect.pseudoElement === '::before', 'pan on its own layer');
+  check(pan.effect.direction === 'alternate' && pan.effect.frames[1].transform === 'translate(-37.5%, 0)',
+    'same endpoints and direction');
+  const translated = pan.effect;
+  q.rescan();
+  check(pan.effect === translated, 'rescan does not restart the pan');
+  check(q.idleBackground(true) && pan.playbackRate === 0, 'pause transformed background');
+  q.deinit();
+  check(!styled && !marked && pan.effect === original && pan.playbackRate === 1, 'restore CSS on reinjection');
+  q.rescan();
+  const late = image.onload;
+  view.document.getAnimations = () => [];
+  q.rescan();
+  late();
+  check(!marked && !styled && pan.effect === original, 'ignore a load after leaving the page');
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
