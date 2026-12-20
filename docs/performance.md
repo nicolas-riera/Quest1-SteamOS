@@ -2055,4 +2055,4 @@ had a headset boot yet, and PR #130 stays draft until one confirms them.
   and `swap.target`. The fork's combined boot showed no cycle with the new ordering; this branch has not booted
   a first install since.
 - **Dashboard opening** (`device/holo-frame-mode.sh`, `src/steamvr-quest1/vrdash.cpp`): the dashboard opens as
-  soon as Steam's VR page has its overlay instead of a fixed 25 s (see [frame-mode.md](frame-mode.md#2026-12-19-the-dashboard-opens-when-steam-s-vr-page-is-there-ported-from-the-fork-2026-12-10)).
+  soon as Steam's VR page has its overlay instead of a fixed 25 s (see [frame-mode.md](frame-mode.md#2026-12-19-the-dashboard-opens-when-steams-vr-page-is-there-ported-from-the-fork-2026-12-10)).
