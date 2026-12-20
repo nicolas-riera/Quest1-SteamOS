@@ -1,7 +1,6 @@
 {
 	"jsonid": "input_profile",
 	"controller_type": "hpmotioncontroller",
-	"fallback_controller_type": "oculus_touch",
 	"device_class": "TrackedDeviceClass_Controller",
 	"resource_root": "quest1",
 	"driver_name": "quest1",

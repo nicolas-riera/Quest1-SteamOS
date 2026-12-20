@@ -61,11 +61,14 @@ int main(int argc, char **argv)
 		return perror("mmap"), 1;
 	m->version = Q1WMR_SHM_VERSION, m->pid = (uint32_t)getpid();
 	__atomic_store_n(&m->magic, Q1WMR_SHM_MAGIC, __ATOMIC_RELEASE);
+	uint32_t kinds[2] = {Q1WMR_KIND_REFERENCE, Q1WMR_KIND_REFERENCE}; // the LEDS file's (an Odyssey's or a G2's: 2, 3)
 	if (FILE *f = argc > 5 ? fopen(argv[5], "r") : nullptr) {
 		int h, kind, n;
 		float r[3];
 		while (fscanf(f, " M %d %d %d %f %f %f", &h, &kind, &n, r, r + 1, r + 2) == 6 && h >= 0 && h < 2 && n <= Q1WMR_MAX_LEDS) {
 			q1wmr_controller &c = m->hand[h];
+			if (kind >= Q1WMR_KIND_REFERENCE && kind <= Q1WMR_KIND_G2)
+				kinds[h] = (uint32_t)kind;
 			memcpy(c.ring_pos, r, sizeof(r));
 			for (int i = 0; i < n; i++) {
 				float *p = c.led_pos[i], *q = c.led_normal[i];
@@ -82,7 +85,7 @@ int main(int argc, char **argv)
 		for (int h = 0; h < 2; h++) {
 			q1wmr_controller &c = m->hand[h];
 			__atomic_store_n(&c.seq, c.seq | 1, __ATOMIC_SEQ_CST);
-			c.connected = on[h], c.kind = Q1WMR_KIND_REFERENCE, c.battery = 180, c.asleep = 0;
+			c.connected = on[h], c.kind = kinds[h], c.battery = 180, c.asleep = 0;
 			c.q[0] = 1, c.q[1] = c.q[2] = c.q[3] = 0;
 			if (on[h]) {
 				q1wmr_imu_sample &s = c.imu[c.imu_count % Q1WMR_IMU_RING];

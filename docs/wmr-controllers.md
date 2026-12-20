@@ -858,8 +858,9 @@ other profile for `holographic_controller` or `hpmotioncontroller` (no WMR drive
 - **Legacy bindings:** `quest1_wmr_legacy_bindings.json` and `quest1_wmr_g2_legacy_bindings.json`, our own, in the
   layout Windows Mixed Reality uses: axis 0 the trackpad, axis 1 the trigger, axis 2 the thumbstick. The G2 has no
   trackpad, so its thumbstick is axis 0 too.
-- **G2 fallback:** the G2 profile has `fallback_controller_type: oculus_touch`, as Microsoft's does, so games
-  without G2 bindings take their Touch ones.
+- **G2 fallback:** SteamVR applies its own `default_hpmotioncontroller_remapping.json` to the G2, so games
+  without G2 bindings take their Touch ones (a `fallback_controller_type` in our profile was ignored: SteamVR takes one
+  or the other, and warns).
 - Checked on the headset with `wmrfake`: SteamVR loaded the legacy bindings for every application, with no error.
   The Test Controller page itself is for the user to open.
 

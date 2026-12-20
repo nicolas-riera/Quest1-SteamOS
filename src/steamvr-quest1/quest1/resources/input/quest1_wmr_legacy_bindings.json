@@ -72,9 +72,6 @@
 						},
 						"click": {
 							"output": "/actions/legacy/in/left_axis2_press"
-						},
-						"touch": {
-							"output": "/actions/legacy/in/left_axis2_touch"
 						}
 					}
 				},
@@ -135,9 +132,6 @@
 						},
 						"click": {
 							"output": "/actions/legacy/in/right_axis2_press"
-						},
-						"touch": {
-							"output": "/actions/legacy/in/right_axis2_touch"
 						}
 					}
 				},
