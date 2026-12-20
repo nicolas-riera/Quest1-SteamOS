@@ -44,6 +44,8 @@ RuntimeDirectoryMode=0755
 ExecStart=/opt/monado/bin/monado-service
 # The target blanks the panels itself; make sure they end up off whatever happens.
 ExecStopPost=/bin/sh -c 'echo msm-adreno-tz > /sys/class/kgsl/kgsl-3d0/devfreq/governor; echo 4 > /sys/class/graphics/fb0/blank'
+# and the big cores' lowest clock it raises while the panels show something (comp_window_mdp_panels.c, set_cpu_floor)
+ExecStopPost=-/bin/sh -c 'for c in 4 5 6 7; do d=/sys/devices/system/cpu/cpu$c/cpufreq; [ -w $d/scaling_min_freq ] && cat $d/cpuinfo_min_freq > $d/scaling_min_freq && break; done'
 Restart=on-failure
 RestartSec=2
 

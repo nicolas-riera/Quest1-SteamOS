@@ -34,6 +34,7 @@
 #include "main/comp_window.h"
 #include "main/comp_compositor.h"
 
+#include "quest1_cpu_floor.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"

@@ -419,6 +419,15 @@ splash_held_locked(struct mdp_target *t)
 	return false;
 }
 
+//! The big cores' lowest clock while the panels show the VR stack (quest1_cpu_floor.h)
+static void
+set_cpu_floor(bool on)
+{
+	if (q1_cpu_floor("/sys/devices/system/cpu", on) < 0) {
+		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
+	}
+}
+
 static void
 set_panels_locked(struct mdp_target *t, bool on)
 {
@@ -445,6 +454,7 @@ set_panels_locked(struct mdp_target *t, bool on)
 		}
 		close(gov);
 	}
+	set_cpu_floor(on);
 	// An external scanout (MDP_EXTERNAL_SCANOUT) must not commit while the panels power down: a
 	// commit queued then never completes and wedges mdss (every later FBIOBLANK times out). So
 	// MDP_PANELS_OFF tells it to stop first, and gives its last commit time to complete.
