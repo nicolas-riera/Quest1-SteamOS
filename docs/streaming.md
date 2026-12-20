@@ -203,6 +203,25 @@ than 100 % in software. The user watched Bad Apple with its sound in the headset
 
 `omxprobe.c` can run the vendor decoder the same way as it did the encoder, to compare firmware logs.
 
+### Keep one packet queue across decoder resets (2026-12-20)
+
+The shim keeps ION packet buffers for vrlink's next decoder reset (see below). Keeping individual buffers
+also kept whole queues of earlier sizes until process exit, even when none fit the new stream. The last
+nonempty OUTPUT queue now replaces the cached one. On the next request the decoder reuses the matching
+buffers, including the spare for EOS, and releases surplus or wrong-sized ones before allocating more.
+CAPTURE and the number of packets the client can queue are unchanged.
+
+Measured on the headset with the two shims preloaded in turn (A/B/B/A). In each process, open the decoder,
+set H.264 and NV12, request eight MMAP packets, close and count the remaining dma-bufs by fd and size.
+After 1080p both held 13680 KiB. Switching to 720p left 19764 vs 6084 KiB, then 540p left 27 buffers
+(24372 KiB) vs 9 (4608 KiB). Explicitly releasing with REQBUFS(0) before close gave the same result.
+The trade-off is a fresh allocation on returning to 1080p (6.72 and 11.60 ms vs 0.49 and 1.24 ms).
+
+With two successive opens for the same 1920x1088 HEVC Main10 clip, the second packet request took
+0.87 ms before and 0.89 ms after. All four opens returned the same 35 of 45 frames and the same sampled
+NV12 checksum. An earlier run of the original shim returned no frames during memory reclaim. These are
+decoder probes, with no live PC stream or measurement of playback frame rate.
+
 ### Decoded frames to the GPU with no copy: proven (2026-11-10)
 
 The two halves of the path a video frame takes from venus to the compositor, each checked on the headset:
