@@ -79,6 +79,11 @@ static uint64_t g_id[2] = {Q1WMR_HAL_ID_LEFT, Q1WMR_HAL_ID_RIGHT}; /* each hand'
 static int g_on[2];          /* the WMR controller is the one of its hand */
 static int g_asleep[2];      /* and it rests (q1wmr_controller::asleep): asleep for Meta too, as a Touch put down */
 static int64_t g_gap[2];     /* until then neither is connected: the HAL reads the calibration at a connection */
+/* The HAL has been given a list with the hand disconnected since the gap began: the gap ends only then. Until 2026-12-20
+ * it ended by the clock alone, and a HAL that did not enumerate during those 0.5 s never saw the disconnection: it kept
+ * the Touch controller's calibration for the WMR one (the sandbox on GitHub's slow macOS runner, and its "HAL busy"
+ * scenario since). */
+static int g_gap_shown[2];
 static uint32_t g_vgen;      /* changes of those */
 static uint32_t g_seen_vgen; /* g_vgen in the generation the caller got last */
 #define VGEN_SHIFT 20
@@ -175,10 +180,11 @@ static void ids_update_one(void *hal)
 			cal_check(h, on);
 			LOG("%s hand: %s\n", h ? "right" : "left", on ? "the WMR controller" : "the Touch controller again");
 			__atomic_store_n(&g_on[h], on, __ATOMIC_RELEASE);
-			g_gap[h] = now + GAP_NS;
+			__atomic_store_n(&g_gap_shown[h], 0, __ATOMIC_RELEASE);
+			__atomic_store_n(&g_gap[h], now + GAP_NS, __ATOMIC_RELEASE);
 			g_vgen++;
-		} else if (g_gap[h] && now >= g_gap[h]) {
-			g_gap[h] = 0;
+		} else if (g_gap[h] && now >= g_gap[h] && __atomic_load_n(&g_gap_shown[h], __ATOMIC_ACQUIRE)) {
+			__atomic_store_n(&g_gap[h], 0, __ATOMIC_RELEASE);
 			g_vgen++;
 		}
 	}
@@ -209,8 +215,12 @@ static int list_edit(void *hal, struct sb_device *out, int n, int cap)
 			d->subtype = (uint32_t)h + 1;
 			snprintf(d->desc, sizeof(d->desc), "WMR");
 		}
-		if (!d)
+		const int gap = __atomic_load_n(&g_gap[h], __ATOMIC_ACQUIRE) != 0;
+		if (!d) {
+			if (gap) /* nothing listed on this hand: nothing for the HAL to see disconnected */
+				__atomic_store_n(&g_gap_shown[h], 1, __ATOMIC_RELEASE);
 			continue;
+		}
 		g_given[h] = 1;
 		if (g_on[h]) {
 			d->connected = d->fw_up_to_date = 1;
@@ -229,8 +239,10 @@ static int list_edit(void *hal, struct sb_device *out, int n, int cap)
 			d->gyro_range = 2000;
 			d->battery_percent = 100.0;
 		}
-		if (g_gap[h])
+		if (gap) {
 			d->connected = 0;
+			__atomic_store_n(&g_gap_shown[h], 1, __ATOMIC_RELEASE);
+		}
 	}
 	return n;
 }

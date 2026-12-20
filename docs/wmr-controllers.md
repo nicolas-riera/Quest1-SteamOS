@@ -624,6 +624,21 @@ connection: it fills a missing cache file at the next list, connected or not. Th
 all scenarios still pass. The SensorService messages dropped by the log bridge (~4800 every 10 s) and "Frame associated
 with stale frame sync" were there before the test too.
 
+On GitHub's macOS runner the sandbox failed a different scenario at almost every run (2026-12-20), for two causes,
+both reproduced on Linux by running it with a 2-5 ms timer slack (`prctl(PR_SET_TIMERSLACK)`, which coarsens sleeps
+as macOS does):
+
+- the simulated libsyncboss scheduled each record a period after it was given, so a 200 us sleep that lasted a ms or
+  more lost records: ~196 a second from a Touch controller instead of 500. It now keeps its schedule and gives missed
+  records back to back, as libsyncboss queues them.
+- the shim's 0.5 s gap (the hand shown disconnected so that trackingservice reads the WMR calibration at the
+  reconnection) ended by the clock alone. A HAL that did not enumerate during those 0.5 s never saw the disconnection
+  and kept the Touch controller's calibration for the WMR one ("calibration Touch, IMU 492/s from the WMR"). This
+  could happen on the headset too, with the HAL's device thread held up. The gap now ends only once the HAL has been
+  given a list with the hand disconnected. The scenario "the HAL busy while a WMR controller takes the hand" keeps
+  the HAL's device thread away for 1.5 s across the change: it fails with the old shim and passes now. With a 5 ms
+  slack, three runs of the whole sandbox pass.
+
 What neither can show: what Meta's tracker does with the images (which LEDs it matches, the left and right confusion,
 the controller flying away). That needs Meta's tracker itself with real images.
 

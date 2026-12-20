@@ -183,6 +183,15 @@ static int fk_exposure(void *hal, const struct sb_exposure *e)
 	return 0;
 }
 
+/* The next time of a record due every period: on schedule, records missed during a long sleep given back to back, as
+ * libsyncboss queues them. Until 2026-12-20 the next one was due a period after the call: macOS sleeps 200 us for a ms or
+ * more (timer coalescing), the stream gave ~200 records a second instead of 500, and the scenarios failed on GitHub's
+ * macOS runner only (reproduced on Linux with PR_SET_TIMERSLACK at 2 ms). Over 100 ms late, the schedule starts again. */
+static int64_t next_due(int64_t due, int64_t t, int64_t period)
+{
+	return t - due > 100000000 ? t + period : due + period;
+}
+
 /* the stream: the headset's IMU every ms, each awake Touch controller's IMU every 2 ms and its inputs every 20 */
 static int fk_stream(void *hal, int timeout_ms, struct sb_record *rec)
 {
@@ -196,9 +205,9 @@ static int fk_stream(void *hal, int timeout_ms, struct sb_record *rec)
 			if (sb.connected[h] && !sb.asleep[h] && (t >= sb.next_touch[h] || t >= sb.next_input[h])) {
 				const int imu = t >= sb.next_touch[h];
 				if (imu)
-					sb.next_touch[h] = t + 2000000;
+					sb.next_touch[h] = next_due(sb.next_touch[h], t, 2000000);
 				else
-					sb.next_input[h] = t + 20000000;
+					sb.next_input[h] = next_due(sb.next_input[h], t, 20000000);
 				pthread_mutex_unlock(&sb.m);
 				memset(rec, 0, sizeof(*rec));
 				rec->seq = ++seq;
@@ -214,7 +223,7 @@ static int fk_stream(void *hal, int timeout_ms, struct sb_record *rec)
 				return 0;
 			}
 		if (t >= sb.next_head) {
-			sb.next_head = t + 1000000;
+			sb.next_head = next_due(sb.next_head, t, 1000000);
 			pthread_mutex_unlock(&sb.m);
 			memset(rec, 0, sizeof(*rec));
 			rec->seq = ++seq;
@@ -433,6 +442,10 @@ static void hal_list(const struct sb_device *d, int n)
 	pthread_mutex_unlock(&hal.m);
 }
 
+/* the HAL's device thread kept away (busy elsewhere, not scheduled): no enumeration at all while hal_freeze is set;
+ * hal_parked once it is waiting */
+static int hal_freeze, hal_parked;
+
 static void *hal_device_thread(void *arg)
 {
 	(void)arg;
@@ -442,6 +455,11 @@ static void *hal_device_thread(void *arg)
 	if (!syncboss_input_enumerate(NULL, d, &n, &gen))
 		hal_list(d, n);
 	for (;;) {
+		while (__atomic_load_n(&hal_freeze, __ATOMIC_ACQUIRE)) {
+			__atomic_store_n(&hal_parked, 1, __ATOMIC_RELEASE);
+			sleep_ms(5);
+		}
+		__atomic_store_n(&hal_parked, 0, __ATOMIC_RELEASE);
 		n = 6;
 		if (!syncboss_input_wait_for_device_change_and_enumerate(NULL, &gen, (uint32_t)hal_timeout_ms, d, &n))
 			hal_list(d, n);
@@ -701,6 +719,23 @@ static void sc_both(void)
 	}
 }
 
+/* The HAL busy elsewhere while a WMR controller takes the hand of a Touch one: it must still see the hand disconnected
+ * once, or trackingservice keeps the Touch controller's calibration (it reads it at a connection). Failed until
+ * 2026-12-20, when the shim's 0.5 s gap ended by the clock alone. */
+static void sc_hal_busy(void)
+{
+	touch_on(0);
+	hal_start();
+	expect(0, TOUCH_MS, is_touch, "the Touch controller");
+	__atomic_store_n(&hal_freeze, 1, __ATOMIC_RELEASE);
+	for (int i = 0; i < 400 && !__atomic_load_n(&hal_parked, __ATOMIC_ACQUIRE); i++)
+		sleep_ms(5);
+	wmr_set(0, 1);
+	sleep_ms(1500); /* past the gap: the shim's stream thread looks at q1wmrd meanwhile */
+	__atomic_store_n(&hal_freeze, 0, __ATOMIC_RELEASE);
+	expect(0, WMR_MS, is_wmr, "the WMR controller, with its calibration");
+}
+
 /* a WMR calibration left in the cache from another boot: a Touch controller must not get it */
 static void sc_stale_cache(void)
 {
@@ -730,6 +765,7 @@ static const struct {
 	{"q1wmrd dies", sc_wmrd_dies},
 	{"both hands", sc_both},
 	{"a WMR calibration left in the cache", sc_stale_cache},
+	{"the HAL busy while a WMR controller takes the hand", sc_hal_busy},
 };
 
 static int run_one(int i)
