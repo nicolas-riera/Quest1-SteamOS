@@ -53,6 +53,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_spect_map.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_edge.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
 ]
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
@@ -63,6 +64,8 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # O_CLOEXEC, mkdir() with a mode, mkdtemp()
+    "src/monado/src/xrt/compositor/main/test_cpu_floor.c": "the floor is written to Linux's cpufreq sysfs files",
 }
 
 

@@ -3,6 +3,35 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-20: the big cores at 1651 MHz at least while the panels are on, as Meta's VR mode
+
+Panels on (nobody wearing it), dashboard, no stream. A system-wide `simpleperf` sample (3 s) put Monado's vsync thread
+(the warp and the commit) at ~18 % of a big core, 41 % of it in `warp_build_mesh`; Monado's own line said `mesh
+1.15-1.47` ms of its `cpu 4.9` ms a tick. The same function, built from the same source as a bench on the headset,
+took 0.23 ms called back to back on an A73 but 1.2 ms (p90 3.0) after a 13 ms sleep: the clock, not the code. The big
+cluster's `time_in_state` showed it at 300-500 MHz most of the time: the interactive governor samples every 20 ms and
+sees the 72 Hz bursts of the warp, vrcompositor's render thread and the layer's submit thread as a light load.
+
+Meta's power HAL on the same headset (`/vendor/etc/powerhint.json`) pins the big cluster in VR (`VR_MODE_CPU_0..4`:
+979 to 2304 MHz, min = max), with DDR bandwidth floors and a fixed GPU clock. Monado already set the GPU's governor to
+`performance` while the panels are on; it now also raises the big cluster's `scaling_min_freq` to 1651.2 MHz
+(`VR_MODE_CPU_2`) then, and puts back `cpuinfo_min_freq` when they go off (and in the unit's `ExecStopPost`):
+`quest1_cpu_floor.h`, `test_cpu_floor.c`. A floor only: the governor still goes higher, and the thermal limits (which
+lower `scaling_max_freq`) still win.
+
+Same boot, 20 s windows, the floor written by hand (governor / floor / floor + DDR floors / governor):
+
+| | governor | floor | + DDR floors | governor |
+| --- | --- | --- | --- | --- |
+| Monado's CPU a tick (mesh) | 5.29 (1.38) ms | 3.66 (0.44) | 3.58 (0.40) | 5.21 (1.32) |
+| its GPU wait, commit | 3.25, 0.13 ms | 2.86, 0.08 | 2.83, 0.08 | 3.24, 0.13 |
+| vrcompositor frames reaching the tick 10 ms or more after it | 235 | 3 | 1 | 197 |
+| frames shown a period late (queued) | 0 | 0 | 0 | 615 |
+| vrcompositor's present-to-rendered | 7.36 ms | 6.97 | ~6.9 | 7.26 |
+
+The DDR floors added nothing measurable, so they are not set. Battery current drifted between the windows
+(-159 / -175 / -172 / -180 mA, the last one without the floor): 20 s windows cannot resolve the power cost.
+
 ## 2026-12-19: one process scan when q1-memguard needs to reclaim memory
 
 At SCHED_FIFO priority the guard read every process's status up to three times looking for an app child,

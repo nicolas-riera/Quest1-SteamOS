@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..2707f69
+index 0000000..fd80476
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1327 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -444,6 +444,7 @@ index 0000000..2707f69
 +#include "main/comp_window.h"
 +#include "main/comp_compositor.h"
 +
++#include "quest1_cpu_floor.h"
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
 +#include "quest1_warp_edge.h"
@@ -2293,10 +2294,10 @@ index 0000000..4cbc335
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
 new file mode 100644
-index 0000000..787604a
+index 0000000..53c5b3a
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,617 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2718,6 +2719,15 @@ index 0000000..787604a
 +	return false;
 +}
 +
++//! The big cores' lowest clock while the panels show the VR stack (quest1_cpu_floor.h)
++static void
++set_cpu_floor(bool on)
++{
++	if (q1_cpu_floor("/sys/devices/system/cpu", on) < 0) {
++		U_LOG_W("mdp: cannot set the big cores' lowest clock: %s", strerror(errno));
++	}
++}
++
 +static void
 +set_panels_locked(struct mdp_target *t, bool on)
 +{
@@ -2744,6 +2754,7 @@ index 0000000..787604a
 +		}
 +		close(gov);
 +	}
++	set_cpu_floor(on);
 +	// An external scanout (MDP_EXTERNAL_SCANOUT) must not commit while the panels power down: a
 +	// commit queued then never completes and wedges mdss (every later FBIOBLANK times out). So
 +	// MDP_PANELS_OFF tells it to stop first, and gives its last commit time to complete.
@@ -14340,3 +14351,170 @@ index 78efb9b..74bf1f2 100644
  #ifdef T_BUILDER_QWERTY // High up to override any real hardware.
      t_builder_qwerty_create,
  #endif // T_BUILDER_QWERTY
+diff --git a/src/xrt/compositor/main/quest1_cpu_floor.h b/src/xrt/compositor/main/quest1_cpu_floor.h
+new file mode 100644
+index 0000000..4ebe54d
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_cpu_floor.h
+@@ -0,0 +1,65 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief The big cores' lowest clock while the panels show the VR stack (comp_window_mdp_panels.c).
++ *
++ * Meta's power HAL does the same in VR (/vendor/etc/powerhint.json: VR_MODE_CPU_2 pins the big cluster at
++ * 1651.2 MHz). The interactive governor samples the load every 20 ms, so it sees the 72 Hz bursts of the warp,
++ * vrcompositor's render thread and the Vulkan layer's submit thread as a light load and keeps the cluster at
++ * 300-500 MHz most of the time; each burst then runs at a fifth of the top clock.
++ *
++ * 2026-12-20, panels on, dashboard, same boot, 20 s windows (governor / floor / governor): the warp's CPU 5.29 / 3.66 /
++ * 5.21 ms a vsync (its mesh 1.38 / 0.44 / 1.32 ms, its GPU wait 3.25 / 2.86 / 3.24 ms), vrcompositor's frames reaching
++ * the warp's tick 10 ms or more after it 235 / 3 / 197 in 20 s, its present-to-rendered 7.36 / 6.97 / 7.26 ms.
++ *
++ * A floor only: the governor still goes higher, and the thermal limits, which lower scaling_max_freq, still win over
++ * it (cpufreq keeps min <= max). Off, the floor goes back to the cluster's own lowest clock (cpuinfo_min_freq).
++ *
++ * No Monado in here: test_cpu_floor.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <fcntl.h>
++#include <stdbool.h>
++#include <stdio.h>
++#include <unistd.h>
++
++#define Q1_VR_BIG_MIN_KHZ 1651200L
++
++/*!
++ * Sets (on) or clears (off) the big cluster's floor under `cpu_dir` (/sys/devices/system/cpu). The cluster is cores
++ * 4-7 and shares one policy: written through the first of them that has one (an offline core has none).
++ * Returns the value written, or -1 when nothing could be.
++ */
++static inline long
++q1_cpu_floor(const char *cpu_dir, bool on)
++{
++	for (int c = 4; c < 8; c++) {
++		char path[256];
++		long khz = Q1_VR_BIG_MIN_KHZ;
++		if (!on) {
++			snprintf(path, sizeof(path), "%s/cpu%d/cpufreq/cpuinfo_min_freq", cpu_dir, c);
++			FILE *f = fopen(path, "r");
++			if (f == NULL) {
++				continue;
++			}
++			int n = fscanf(f, "%ld", &khz);
++			fclose(f);
++			if (n != 1) {
++				continue;
++			}
++		}
++		snprintf(path, sizeof(path), "%s/cpu%d/cpufreq/scaling_min_freq", cpu_dir, c);
++		int fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC); // (O_TRUNC for the test's plain files)
++		if (fd < 0) {
++			continue;
++		}
++		char buf[24];
++		int len = snprintf(buf, sizeof(buf), "%ld", khz);
++		bool ok = write(fd, buf, (size_t)len) == len;
++		close(fd);
++		return ok ? khz : -1;
++	}
++	return -1;
++}
+diff --git a/src/xrt/compositor/main/test_cpu_floor.c b/src/xrt/compositor/main/test_cpu_floor.c
+new file mode 100644
+index 0000000..fc2cb6a
+--- /dev/null
++++ b/src/xrt/compositor/main/test_cpu_floor.c
+@@ -0,0 +1,90 @@
++// Unit test of quest1_cpu_floor.h: the big cluster's floor goes on and back off through its first core that has a
++// policy, and nothing else is touched.
++// Build: gcc -std=gnu11 -O2 test_cpu_floor.c -o test_cpu_floor
++#include "quest1_cpu_floor.h"
++
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++static char root[64];
++
++static void
++put(int cpu, const char *name, const char *value)
++{
++	char p[256];
++	snprintf(p, sizeof(p), "%s/cpu%d", root, cpu);
++	mkdir(p, 0755);
++	snprintf(p, sizeof(p), "%s/cpu%d/cpufreq", root, cpu);
++	mkdir(p, 0755);
++	snprintf(p, sizeof(p), "%s/cpu%d/cpufreq/%s", root, cpu, name);
++	FILE *f = fopen(p, "w");
++	fputs(value, f);
++	fclose(f);
++}
++
++static long
++get(int cpu, const char *name)
++{
++	char p[256];
++	snprintf(p, sizeof(p), "%s/cpu%d/cpufreq/%s", root, cpu, name);
++	FILE *f = fopen(p, "r");
++	long v = -2;
++	if (f != NULL) {
++		if (fscanf(f, "%ld", &v) != 1) {
++			v = -3;
++		}
++		fclose(f);
++	}
++	return v;
++}
++
++int
++main(void)
++{
++	strcpy(root, "/tmp/q1cpufloorXXXXXX");
++	if (mkdtemp(root) == NULL) {
++		return 1;
++	}
++	// no cluster at all: nothing written
++	CHECK(q1_cpu_floor(root, true) == -1);
++	CHECK(q1_cpu_floor(root, false) == -1);
++
++	// cpu4 offline (no cpufreq directory), the policy through cpu5; the little cluster left alone
++	put(0, "scaling_min_freq", "300000\n");
++	put(5, "cpuinfo_min_freq", "300000\n");
++	put(5, "scaling_min_freq", "300000\n");
++	put(6, "cpuinfo_min_freq", "300000\n");
++	put(6, "scaling_min_freq", "300000\n");
++	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
++	CHECK(get(5, "scaling_min_freq") == Q1_VR_BIG_MIN_KHZ);
++	CHECK(get(6, "scaling_min_freq") == 300000);
++	CHECK(get(0, "scaling_min_freq") == 300000);
++	CHECK(q1_cpu_floor(root, false) == 300000);
++	CHECK(get(5, "scaling_min_freq") == 300000);
++
++	// Monado killed with the floor on, then started again: off still goes back to the cluster's own lowest clock,
++	// not to what scaling_min_freq held at start
++	CHECK(q1_cpu_floor(root, true) == Q1_VR_BIG_MIN_KHZ);
++	CHECK(q1_cpu_floor(root, false) == 300000);
++	CHECK(get(5, "scaling_min_freq") == 300000);
++
++	char cmd[96];
++	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
++	if (system(cmd) != 0) {
++		fails++;
++	}
++	if (fails == 0) {
++		printf("ok\n");
++	}
++	return fails != 0;
++}
