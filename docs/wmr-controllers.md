@@ -21,7 +21,7 @@ written from Monado's code and are untested.
     (thaytan's branch). The reference controller's P_aim_grip is exactly the inverse of the immersive-web model's
     POINTING_POSE (35 degrees about x; 2.6 and 7.9 cm). yaw puts the controller's heading on the head's when it
     connects and when the Windows button is held 1.2 s.
-  - Position: the cameras (optical tracking, below); without a recent fix the Touch controllers' arm model.
+  - Position: the cameras (optical tracking, below); lost, held where it was seen last; before any fix, not tracked.
   - Poses in SteamVR's raw space (the HMD's from GetRawTrackedDevicePoses).
   - The Touch controllers' hands mode (`wmr_mode.h`, `test_wmr_mode.cpp`): while a WMR controller is connected the
     automatic switch to the tracked hands does not happen, and with either switch (automatic or manual) a WMR
@@ -38,6 +38,9 @@ written from Monado's code and are untested.
     (2026-12-18). While nothing in it is live, the driver checks every 2 s whether the path names another file (device
     and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
+- Optical tracking: `wmr_optical.h` (the fits), `wmr_track.h` (the tracker), `wmr_constellation.h` (thaytan's
+  constellation tracker, vendored in `constellation/`, and the hybrid the driver runs); `test_wmr_optical.cpp`;
+  `tools/headset-dev/wmr_replay.cpp` replays a recording (`wmr-record.patch`) through them.
 
 ## The protocol (from Monado's drivers/wmr, BSL-1.0; checked 2026-12-18 on a reference controller)
 
@@ -160,9 +163,10 @@ The chain (2026-12-18, first worn test the same evening):
   acquisitions, time, and for the tracked frame sets that lost a controller the LEDs explained and expected.
 - Tracking accepts less than an acquisition (4 LEDs, 35 % of those expected, 2 px RMS), the pose staying within the
   IMU's tilt and the last heading (150 px per radian): the hand hides LEDs. The best few shifts are each refined.
-- Lost (no fix for 0.5 s): the controller stays where it was seen last and follows only what the arm model changes
-  since (the wrist, the head); found again, the difference fades in 0.1 s. It used to jump to the arm model, which
-  looked like the controller vanishing (user, 2026-12-18).
+- Lost (no fix for 0.5 s): the controller stays where it was seen last; found again, the difference fades in 0.1 s.
+  It used to jump to the arm model, which looked like the controller vanishing, then followed the arm model's changes;
+  the user did not want any arm model (2026-12-18), so it is held still, as Windows does, and a controller never seen
+  yet is reported not tracked.
 - The LEDs' pulse (1..399) is full while a controller is not found (user, 2026-12-18: as Windows, full brightness when
   the headset does not see them), then lowered while its blobs saturate (mean peak over 235) and raised while they are
   dim (under 150).
@@ -201,15 +205,274 @@ headset):
   brighter side moves the phase by up to half the dither. A controller not found for 1 s is searched for with the
   phase 1 to 5 ms either side of the last good one, every other frame set. Synthetic (a ±1 ms window, the phase
   drifting 2 ms in a minute, then jumping 3 ms out of view): found in 100 % of the frame sets, again 0.1 s after the
-  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length").
+  jump. The pulse goes no lower than 120 (thaytan's notes: "intensity / pulse length"); 250 since the first recording
+  (below).
 - Tools: `tools/headset-dev/wmr-record.patch` (test only) records what the tracking sees (blobs, IMU samples, head
   poses, LED timing; no image) while `/tmp/quest1-wmr-record` exists; `wmr_replay.cpp` runs the tracking again on it
   on the PC.
+
+### The first recordings (2026-12-18, evening)
+
+The user, worn, with the tracking above: "still too poor, unusable", and the LEDs seen in the room view changing
+brightness a lot, the controller caught at one brightness only. Three recordings (`wmr-record.patch`), replayed on the
+PC (`wmr_replay`, which now also gives the statistics by pulse):
+
+- Free motion, 3 min, cameras at 60 Hz: the replay found the left controller in 1387 of 6754 frame sets (the driver
+  live: 1397) and the right in 1471 (1494). Of the tracked frame sets lost, most had a fit at about 1 px that
+  explained too few of the LEDs it expected (4 of 19 typically: under the 35 % tracking needs), or no blob near the
+  prediction at all. Even the frame sets found explained under half the LEDs expected in a third of the cases. Half
+  the blobs were saturated, with areas up to 400 px when a controller came close.
+- The phase loop walked: a controller back in view after a second away was found first on a frame set of the search,
+  and the phase it was found at became the phase. The right one's went to the 8 ms limit, where it was found as
+  often as at 0 (353 of 569 frame sets near a fix, against 319 of 464): the flash shows over a wide window, and the
+  losses were not the phase. Now a find at a tried phase is checked on the next frame set at the last good one: found
+  there too, the controller had only been out of view, and the phase stays (`TestLedPhaseBackInView`: 1000 us moved
+  before, 0 now).
+- Both controllers held still, the pulse stepped from 30 to 399 every second (`wmr-pulse-sweep.patch`, test only),
+  60 Hz: at 40 cm tracked in 2-3 frame sets of 30 at pulse 30, none at 50-70, a third to two thirds at 100-160 (blobs
+  of 2.6 px, peak 135), 75-95 % at 250-399 (86-95 % of the LEDs expected explained, blobs of 3.5-5 px even at 399).
+  At arm's length, the right one 60-75 % at 250-399; the left one was found in 28 of 863 frame sets: the search
+  found no candidate in 731 of them, and the tracking explained 4-7 of the ~40 LEDs it expected in two cameras (not
+  understood yet). So brightness is not what loses it: the pulse now stays at 250 or more; the room view's changing
+  LEDs were this sweep.
+- What made the LEDs flicker (the user saw it in the camera test, and found it was what lost the constellation): the
+  flash time. Held still at full pulse, a controller's blobs stepped between about 0, 17, 34 and 68 per frame set, a
+  level holding 0.5-1 s; when found at arm's length all four cameras saw it (29 of 34 LEDs), and a frame set later 0-5
+  blobs per camera. q1wmrd took the controller's clock from the smallest Bluetooth delay of the last second, and 60 s
+  of report arrivals and ticks (read from hidraw on the headset, both controllers) showed that minimum wandering 0 to
+  7 ms over the link's from second to second, while the two clocks drifted 0 to 6 us a second only: the flash moved
+  by milliseconds once a second against a 40 us exposure. `DeviceClock` now takes the smallest delay over 20 s, the
+  drift followed from a minute of 1 s minima, and starts again when the link becomes slower for good. On that capture:
+  2.2 ms RMS (up to 8.7-10.3 ms) before, 0.15-0.17 ms (up to 0.3-0.6 ms) now; `TestClockJitter` (two minutes, the
+  measured jitter, 40 us/s of drift, the link 5 ms slower after 80 s): 0.08 ms at worst, 6.75 ms with the old one.
+- With that clock (worn, 23:08, a minute held still then moving; user: "better, but it still drops"): the right
+  controller found in 2503 of 2692 frame sets live (whole stretches of 100 of 100), against 290-470 of 900 per 30 s
+  before. The left one in 1154: on every other frame set only while held still, its blobs alternating 16 and 30 per
+  frame set. Its phase sat at the edge of the flash's window, and one side of the dither (+-300 us on alternate
+  frame sets) fell out of it. The phase loop took only pairs found on both sides, so the strongest sign, a dark side,
+  never moved it. A side not found while the controller is in view (found within 0.1 s) now counts as dark
+  (`TestLedPhaseEdge`: found in 150 of 300 frame sets before, 300 now).
+- Losses of a tracked controller that moved: mostly fits at about 1 px, 2.5 mm from the prediction, refused for
+  explaining under 35 % of the LEDs expected (the hand and the ring hide more than the LEDs' normals tell). From a
+  prediction sure to 1 cm, a quarter is enough now: replayed, 2858 -> 3362 fixes on the first recording, the left
+  controller 1214 -> 1769 on the last; jumps over 4 cm between frame sets about as many per fix. Not from the last
+  fix's velocity alone: there a pose a LED along fitted (TestFastWithPrediction, 2 cm off).
+- At rest (user, 2026-12-18: the tracking kept searching for a controller asleep on the table; Windows keeps it where
+  it was): `StillDetector` (wmr_fusion.h) calls a controller at rest after 3 s without turning past 0.15 rad/s or
+  accelerating past 0.6 m/s^2 (a hand's tremor breaks it: `TestStill`). At rest it is never searched for
+  (`HandInput::noSearch`, `TestRestNoSearch`), only tracked where it was seen once it stopped (a fix after its last
+  motion, or within the 0.3 s before), and shown held there. Replayed: no fewer fixes on either recording.
+- First acquisition: the search finds candidates with 6 or more LEDs under 1 px, refused for explaining under 70 %
+  of the LEDs expected (the same hiding as above). 40-50 % found more on the last recording (3771 -> 4445 fixes) but
+  passed false poses on the first (refused by the IMU 84 -> 272-296, jumps doubled): to do with a second frame set
+  confirming the pose before it is taken.
+- At 50 Hz (the cameras at 25 frame sets a second, issue #104) the cameras saw 2-3 blobs per frame set instead of
+  12-50, and the controllers were found in 11 of 2647: the LEDs' phase, measured at 60 Hz, does not fit the 40 ms
+  period. To measure (`wmr-phase-sweep.patch`). The room view was black at 50 Hz (user), not looked at yet.
+
+### The flash on the exposure, the same every frame set (2026-12-18, late evening)
+
+- The packets asked for flashes already past: each was for the first exposure at least 10 ms ahead, but the flash
+  comes 13.6 ms before its exposure, so up to 3.6 ms in the past. The controller then lit a later frame set than the
+  driver thought, and the dither's side read off the frame sets slipped (the phase loop ran to its limit).
+  `Exposures::Target` now takes the first exposure whose flash is at least 12 ms ahead.
+- The phase measured again with the packets in time, worn, both controllers held still at 40 cm, the driver stepping
+  it from -16 to +16 ms around -13.6 ms (`wmr-phase-sweep.patch`): three windows ~11 ms apart (the controller flashes
+  for Windows' 90 Hz cameras), lit from -14 to -11, -3 to 0 and +7 to +11 ms; the middle one the brightest (49 blobs
+  and 17,700 of brightness a frame set at -1 ms, ~2.5 ms wide at that level). `kLedPhaseNs` is -15.1 ms.
+- The phase loop is gone (`LedPhase`, its dither, its search). It moved the flash by itself: 0.3 ms later and earlier
+  on alternate frame sets, and 1 to 5 ms either side on every other frame set once a controller was lost for 1 s. The
+  user saw the LEDs change brightness in the camera test and the constellation lost when they did; the left
+  controller was found on every other frame set only, its blobs alternating 16 and 30; and half the frame sets of a
+  search after a loss were dark. It was there for the clock's error, which wandered by milliseconds with the 1 s
+  minimum; over 20 s it is 0.12-0.3 ms, inside the window. The flash is now the same on every packet, as in Monado.
+  The shared memory is version 5 (no dither); `led_phase_adj_us` is left for the phase sweep.
+- The clock's drift estimate is gone too: the capture measured 0 to 6 us a second (0.12 ms over the 20 s window),
+  while the estimate read 35-55 us a second on the headset, the minima's own jitter.
+- Not checked yet on the headset with the controllers in view: two recordings made then are worthless (the
+  controllers were lying out of view).
+- Worn after this (user, 2026-12-19): "better, the brightness is steady", but the tracking still drops. In the 30 s
+  of motion logged, each controller found in ~55 % of the frame sets; the tracked frame sets lost had fits at 0.64 px
+  explaining 4.3 of the 18 LEDs expected.
+
+### The IMU's tilt taught by the LEDs (2026-12-19)
+
+`wmr_replay --orient` fits each fix of 8 LEDs or more again without the IMU's orientation and writes the difference
+(three recordings, 7153 fixes). The LEDs' orientation is 1.8 degrees of tilt from the IMU's at rest (median, 90 %
+under 2.5), 2.7 while turning faster than 2 rad/s (90 % under 4.9), and those are only the frame sets found. The
+difference points nearly the same way in the world for both controllers and every recording (about +1 and +1.4
+degrees about x and z): the tracking space's up against the IMU's gravity, not the IMU's mounting. A few degrees put
+the LEDs 2-3 px off at 50 cm, past the 2 px a LED is matched within, and the tracking holds the IMU's tilt at 150 px
+per radian. Now a tenth of each such difference (about the horizontal axes) goes into a per-controller correction
+of the IMU's orientation (`Tracker::LearnTilt`): replayed, 0.3 degrees at rest (90 % under 1.1) and 1.3 turning fast
+(90 % under 2.8); `TestTiltTaught` (IMU 2.6 degrees off): the prior 0.06 degrees off, 2.61 without. The frame sets
+found barely changed on those recordings (rec1: left 1531 -> 2052, right 1832 -> 1725): their losses were mostly
+frame sets without a single blob, the flash's old wander.
+
+Also seen: the IMU's orientation lags the cameras' by 1.3 to 6.2 ms depending on the recording (a regression of the
+difference on the angular velocity; the clock takes the Bluetooth link's fastest delay for zero). Not corrected yet:
+the recordings with the current clock had too little motion to measure it. And a tracked controller can lock on
+other lights with 4 LEDs (the left one "found" 2.5 m away, 1 m below the head, on the first recording).
+
+### The LEDs that show, by their angle (2026-12-19)
+
+The user, worn: "it holds while it tracks the same LEDs, it drops as soon as it switches" (turning the controller).
+`wmr_replay --vis` lists every LED the fixes of 8 LEDs or more put in a camera's image (five recordings, 370,000): how
+often it was matched by the angle between its normal and the direction to the camera:
+
+| angle | 0-10 | 10-20 | 20-30 | 30-40 | 40-50 | 50-60 | 60-70 | 70-80 | 80-90 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| matched | 95 % | 89 % | 81 % | 63 % | 50 % | 47 % | 38 % | 24 % | 2 % |
+
+The ones missing had no blob within 5 px (4.8-74 %; 2-5 px: 0.1-18 %): the LED's own cone, the ring and the hand hide
+them; the pose was right. The tracking counted every LED within 63 degrees as one expected LED and needed 35 % of them
+(25 % from a sure prediction): turning, the LEDs facing the cameras at 40-60 degrees, half of which show, took the
+share under it. Now the tracking counts each LED by how likely it shows at its angle (`LedVisibility`, `Likely`) and
+needs 40 % of that (30 % from a sure prediction). `TestTurningLedSets` (half a turn in 2 s, the LEDs showing as
+measured and a hand hiding half, the prediction sure to 2 cm): found in 52 of 70 frame sets, 35 before. Six recordings
+replayed: 10776 -> 10893 fixes, refused by the IMU 247 -> 207, jumps over 4 cm between frame sets 122 -> 136. The
+30 s log line gives the weighted count of the missed frame sets too.
+
+A search keeps its criterion (70 % of the LEDs facing a camera within 63 degrees). By the weighted count (all of it),
+the recordings gave fewer false poses (refused 83, jumps 108, 11085 fixes) but fewer searches found (132 against 160),
+and a synthetic hand hiding 40 % of the LEDs kept it from finding the controller at all: to weigh with the first
+acquisition, which the user also finds slow. `wmr_replay --diag` (each failed tracked try searched for from scratch):
+on the old recordings 98 % of them had nothing to find, the frame sets the flash's old wander left dark, so these
+recordings cannot tell more about today's losses.
+
+### The first acquisition (2026-12-19)
+
+Worn with the above (user: "still crap": a controller can take 30 s to appear, and it drops whenever it moves). The
+driver's log: the right controller in view (17 blobs a frame set) and not found in 900 frame sets, so the search;
+and the tracked frame sets missed explained 3-5 LEDs of the 14-18 likely to show, so a prediction off (below).
+
+- A search's pose that explains 60 % of the LEDs likely to show (`Params::searchLikelyFrac`) but not 70 % of all
+  those facing a camera is now kept for the next frame set (`Result::maybe`), and taken if that one tracks it within
+  6 cm. `TestAcquireHidden` (a hand hiding half the LEDs): found at the 3rd frame set, never in 60 with the strict
+  share alone.
+- Lenient, the search put a controller on the other one (its ring is the mirror image): 149 times on the recordings,
+  3 before. A search's pose within 8 cm of the other controller (its fix of the last 0.5 s, or its prediction) is
+  refused, and so is a tracked pose there when the other one was found in the same frame set: 0 times, and 0 out of
+  arm's reach more than before (127 against 117 fixes over 1 m from the head). `TestSearchNotOnOther` (the left one
+  lost for 0.5 s, its LEDs in view): the right one put on them 4 times without the rule.
+- Six recordings replayed: 10522 -> 11700 fixes, searches found 145 -> 194, refused by the IMU 222 -> 360, jumps over
+  4 cm 115 -> 156 (more fixes taken back after a loss; per fix 1.1 % -> 1.3 %).
+
+### thaytan's constellation tracker, and the reach limit (2026-12-19, night)
+
+A recording of the user moving standing (worn, 75 s, after the above) shows why the controller drops while it moves:
+in the frame sets lost, its blobs were 35-40 px from where the prediction put its LEDs, 15-25 px further each frame
+set. The prediction (the position filter with the IMU's acceleration) is right to 7-8 mm (median against the fixes of 8
+LEDs or more) but 18-22 mm at 90 % and 60 mm at 99 %, and the tracking searches only near it. A synthetic case showed
+worse: with the prediction 6 cm off, `wmr_track.h` does not lose the controller, it fits the ring a few LEDs along,
+5-6 cm off, every frame set (5-6 LEDs explained, where the right pose explains 18-21).
+
+The user asked why not take the tracker WMR headsets use. Microsoft's is not public; Monado's, written by Jan Schmidt
+(thaytan) for the Rift and WMR controllers, is (branch `dev-constellation-controller-tracking`, BSL-1.0). Its pieces
+are vendored in `src/steamvr-quest1/constellation/` (NOTICE.md: source, licences, the local changes), without
+OpenCV (RANSAC PnP written again on its Lambda Twist P3P, `ransac_pnp_q1.h`). The idea it brings: blobwatch follows each
+blob from frame set to frame set and keeps the LED label the last fix gave it, so a controller the prediction misses
+is still found where its labelled blobs are.
+
+- Alone (`wmr_replay --constellation`), it found fewer frame sets than ours on the recording (about 700 / 570 against
+  1229 / 774): it takes a pose from one camera at a time, and its LED match radius, made for a WMR headset's cameras,
+  is under a pixel at the Quest's focal length (its prior matched under 3 blobs in 10048 of 10659 tries).
+- So the driver runs `HybridTracker`: ours first, then every fix labels its blobs in every camera. A controller ours
+  lost is taken back from its labelled blobs (with the IMU's orientation, the position by least squares on their rays,
+  then ours fits and accepts it as usual), or failing that by thaytan's own recovery (RANSAC PnP in one camera). And
+  thaytan's LED identity check: a fix 2 cm or more from the pose the labels give, which explains at least as many
+  LEDs, is replaced by it. `TestHybridRecovers` (the prediction 6 cm off for 10 frame sets): right in 10 of 10;
+  without the check, 10 of 10 wrong by 5-6 cm.
+- A pose more than 1.1 m from the head (the cameras' mean centre) is now refused by both: no arm holds a controller
+  there; such fixes were lamps or a ring fitted to a few LEDs, and they dragged the position filter along.
+  `TestOutOfReach` (a ring 1.4 m away): found 29 times of 30 without the limit, 0 with.
+
+Five recordings replayed (`rec1-4` from the evening, `rec7` the one above), frame sets found / fixes over 1 m from the
+head / refused by the IMU:
+
+| tracker | found | over 1 m | refused |
+| --- | --- | --- | --- |
+| ours, before | 12622 | 130 | 495 |
+| ours, with the reach limit | 13230 | 77 | 533 |
+| hybrid, with the reach limit (the driver) | 14284 | 109 | 629 |
+
+On `rec7` (worn, today's LED timing): 1350 / 822 frame sets (left / right) against 1229 / 774. The recordings are
+chaotic (one decision changes the rest of the replay): `rec4` gave the left one fewer frame sets (353 against 683)
+and the right one more (1124 against 444). The worn check decides.
+
+### A failed tracked try searched for at once (2026-12-19, later that night)
+
+Worn with the above (user: "better, but it still drops far too much"). Two findings:
+
+- thaytan's one-camera recovery passed poses that explained the 1-2 LEDs they expected: with the controllers out of
+  view, the driver's log counted 725 fixes "taken back from the labelled blobs" in 30 s. Held to our fit's rules it
+  did worse on the recordings than nothing (13960 / 200 / 739 against 14014 / 81 / 669, as in the table above), so it
+  is off (`HybridTracker::parts`). The recovery from the labelled blobs and the LED identity check stay.
+- `wmr_replay --diag` on the worn recording: in the tracked frame sets lost, a search from scratch found the
+  controller in 551 of 903, its orientation the IMU's within 2 degrees (so the controller, not lamps), but its
+  position 26-34 cm (median) from the prediction, which claimed a spread of 2 cm. While the prediction claimed that,
+  the tracker kept tracking from it and never searched: the losses of 11-30 frame sets. Now a failed tracked try is
+  searched for at once (the heading as a hint, the search's strict share of the LEDs facing a camera, one search per
+  frame set), and the position filter starts again from a search's fix instead of refusing it three times
+  (`HandFilter::Correct`, `fresh`). `TestPredictionFarOff` (the prediction 25 cm off and sure of itself for 10 frame
+  sets): found in 10, 0 without.
+
+Replayed: 13955 -> 14842 frame sets found, refused by the IMU 636 -> 697. On the worn recording 1767 / 1408 (left /
+right) against 1349 / 929, and the losses of 11-30 frame sets 34 / 33 -> 2 / 2. Fixes over 1 m from the head 61 ->
+299: 263 of them on one recording (`rec4`, the right controller), a place tracked for 30 s with 7 of 18 LEDs, the
+IMU's orientation exactly and barely moving: most likely the controller put down, which the search found again.
+
+A second tracking try over 45-60 px around the prediction did not help (13830 and 13078 frame sets): the prediction
+was 26-34 cm off, not 40 px. Left: why the prediction drifts that far while claiming 2 cm (the IMU's acceleration
+during fast turns, 4.7 rad/s at the median of the losses: a lever arm between the IMU and the ring's origin?).
+
+Worn right after (2026-12-19, ~02:20), the user found the whole headset lagging. Two causes. On the headset, the
+search at every failed frame set took the optical thread from 8-11 to 21-24 ms a frame set, and a third of the frame
+sets were dropped. It now runs at most every 100 ms per hand (`Tracker::rescueEveryNs`): 12.7-13.6 ms a frame set
+measured after the change, and on the worn recording 1681 / 1151 frame sets instead of 1767 / 1408 (1349 / 929 before
+the search). The other cause was not ours: Steam's GPU process held 1.03 GB of GPU memory (`gpumem_mapped`, after a
+day and a half up), so only 290 MB was available and kswapd was at 51 % CPU. The passthrough failed to get its
+frame images ("frame image allocation failed") and went black. Restarting Steam freed it.
+
+The user also said "the right WMR controller keeps getting stuck on the Touch controllers". A Touch controller's
+blobs were left to a WMR hand predicted near it, so a ring fitted onto a Touch's LEDs was then predicted there and
+stayed. Now a Touch's blobs are always kept out, and a WMR pose within 8 cm of a Touch Meta's tracking has is refused
+(the hybrid's recoveries too). `TestNotStuckOnTouch`: taken for the Touch 0 of 25 times, 25 of 25 before. The 30 s
+log line now says in how many frame sets the Touch positions were known: the worn logs had "0 kept out" with 40-49
+blobs a frame set, so they may not reach the tracker at all; to check next.
+
+### What Microsoft's driver does that ours did not: the flash and the link (2026-12-19, evening)
+
+The user: "look at how Microsoft's tracking works, something crucial is missing". Read in the `hololenssensors` driver
+10.0.19041.2054 (Microsoft's public update catalogue; `MotionControllerSystem.dll`, `MotionControllerHid.dll` and the
+controller's firmware inside the latter). None of it is in the repository.
+
+- The exposure: Windows takes the controllers' frames at 400 us and gain 16 (`Camera\ExposureUs`, `Camera\Gain`). Ours
+  were the Touch controllers': 38 us at gain 3. See the next section for the fix (the sensors HAL's side).
+- The LED packet (report 0x03): what we called the pulse's length is the brightness (1..399, the duty of a 48 kHz PWM);
+  the "unknown value" is the flashes' width, 1000 us + 2 us a unit. The firmware (`ramp_controller.c`) flashes three
+  times, in the middle of three 11.1 ms camera frames from the start time on, which explains the three windows found by
+  the sweep of 2026-12-18. `kLedPhaseNs` is now that arithmetic (-1.5 frames), and the width 3 ms (2 ms by chance).
+- The clock: each report carries the counter of the last packet that reached the controller and the middle between its
+  arrival and the report's time ([39]..[44]), so the offset is bounded from both sides, as NTP does (`TimeSync`). The
+  reports' smallest delay, used until then, leaves the link's delay unknown.
+- The link: the Bluetooth chip fetches a controller's reports when it has something to send it, else every ~25 ms only.
+  In motion the samples came with gaps of 15 ms (median), 30 ms (90 %), up to 70 ms, for a 5 ms sample period: no
+  tracker can carry a position across that. The chip ignores the QoS setup and flow specification commands (measured).
+  With a time sync packet every 5 ms the delay above the fastest report went from 11 ms (median) and 20 ms (90 %) to 2.5
+  and 6.5 ms, and every sample arrives: 200 reports a second, 4.99 ms apart at the 99th percentile. Only while the
+  cameras run; q1wmrd then takes 3 % of a core.
+- The LED packets went out after a report only: 20 a second for a controller at rest, for 30 exposures (a third of the
+  frames dark). Now one for each exposure: 840 of 844 set (the train's id in the reports).
+
+Measured on the table, both controllers in view, 400 us at gain 4: the light of each camera's frame varies by less than
+1 % from one frame set to the next (it stepped between levels before: what the user saw as flicker). A controller left
+still for some minutes goes idle by itself (20 reports a second, its LEDs off, the trains ignored) until it is moved.
 
 ## Left to do
 
 - Next to the Touch controllers: which one SteamVR gives each hand role (both have the role hint).
 - Legacy bindings (`steam.client`: "no configured binding"), Steam Link VR bindings.
-- Optical tracking to the quality of a WMR headset: check the above on the headset (a recording of real motion, then
-  worn), the IMU's time against the cameras' (the link's smallest delay is taken for zero), the CPU time per frame
-  set.
+- Optical tracking to the quality of a WMR headset: the hybrid worn (drops while moving, time to appear); the
+  prediction's 90 % error (18-22 mm) while swinging; the lag at the start of a session (user, 2026-12-19); the IMU's
+  time against the cameras' (the link's smallest delay is taken for zero); the CPU time per frame set.

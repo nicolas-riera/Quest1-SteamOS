@@ -232,7 +232,7 @@ battery, with no ssh session. The sleep log line:
   run from a full charge, read at the same percentage at both ends, would settle it.
 - Either way it is above the ~10 mA target. With the CPUs asleep, what is left is the SoC never going below XO on
   (`rpm_stats` counts 0 since the first sleeps, #102) and the chips that stay powered (Wi-Fi, Bluetooth, modem).
-- The low-battery power-off and the sleep started at 5 % are still to be checked (#103).
+- The low-battery power-off was seen on 2026-12-19 (below); the sleep started at 5 % is still to be checked (#103).
 
 ### Checking low-battery shutdown (2026-12-18, issue #103)
 
@@ -253,4 +253,35 @@ elapsed time and `POWER OFF`. Confirm separately that the headset stayed off.
    and recharge it. Record which condition occurred.
 
 Host simulations in `tests/test_sleep.py` cover both plug timings and both ways the 5 % sleep ends. They check
-when standby requests shutdown from systemd. Actual kernel power-off remains unverified.
+when standby requests shutdown from systemd. The kernel power-off itself was seen on 2026-12-19 (below); the
+sleep started at 5 % is still to be checked.
+
+### A night awake, and what it found (2026-12-19, issue #103)
+
+Put to sleep at 02:41 at 82 %, on battery; found off in the evening, 5 %. The sleep log:
+
+`slept 40653 s, CPUs awake 40653 s (100.0 %), resumes button 0 prox 0 rtc 0 other 0 , battery 82 -> 5 %, charge
+-2648.6 mAh = -234.5 mA mean, stack stopped, wifi off, POWER OFF (battery), deep=True`
+
+- **The low-battery power-off works**: off by itself at 5 %, 11 h 17 min in, the root file system clean at the next boot.
+- **It never suspended, and that night's cause is not proven.** Nothing said why: the journal is in RAM. Repeated on the
+  headset, 2 to 8 min each: a plain sleep suspends; with `quest1-frame restart` run in the middle (it was, that night)
+  it suspends too; with two WMR controllers turned off seconds before (what the user remembers doing that night) it
+  suspends too. The next sleep that stays awake will say what held it (the sleep log, below).
+- **One cause found on the way**: with the two controllers on and connected, none of 21 attempts goes through (-193 mA). The kernel names `c171000.uart`, the Bluetooth
+  chip's UART: -EBUSY in suspend_noirq. The sleep turned Bluetooth off by the adapter's rfkill alone. That closes the
+  adapter on the host without disconnecting its devices: the chip went on receiving from them and sending over the
+  UART. Any connected device should do it, not only these controllers (only they were tried).
+  Now the adapter is first turned off through BlueZ (`Powered`), which disconnects every device, then blocked; at the
+  wake it is unblocked and turned on again, unless it was off before the sleep (Steam's switch). Same test, both
+  controllers on: CPUs awake 18.8 % of 185 s with the Wi-Fi on (its traffic woke it 3 times), one attempt refused, the
+  others through, and Bluetooth back after the wake.
+- **Wi-Fi and Bluetooth stayed off at the next boot** (user). A sleep turns both off, NetworkManager and systemd-rfkill
+  keep that over a reboot, and a sleep that ends in a power-off never turns them back on. The radios a sleep turns off
+  are now noted in `/var/lib/quest1-sleep-radios`, and `quest1-radios.service` turns them on at the next boot when the
+  note is still there (a forced power-off or a crash in a sleep too). Checked by writing the note with both radios off
+  and starting the service; not yet by a real power-off.
+- The sleep log now says what kept it awake (`kept awake by {'refused c171000.uart -16': 21, ...}`), and
+  `suspend_stats()` reads the kernel's file (it is one file, the log said "? ?").
+- On a wall charger the PMIC wakes it every 10 to 60 s (`msoc-delta`, `qcom-step-chg`) and so does `wdog-bark`, about
+  every 65 s; neither on battery. Not looked into: on the charger it costs nothing.

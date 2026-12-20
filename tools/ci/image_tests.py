@@ -564,6 +564,24 @@ def unit_exec_paths(text):
     return out
 
 
+def unit_bind_paths(text):
+    """{target: source} of a unit file's BindPaths= / BindReadOnlyPaths= ("source[:target[:options]]", a leading
+    "-" for an optional source): a program a unit runs from a bind mount's target is in the image at its source
+    (android-q1trackd runs /data/local/tmp/q1trackd, bound from /usr/local/lib/q1track/q1trackd)"""
+    out = {}
+    for line in text.replace("\\\n", " ").splitlines():
+        line = line.strip()
+        if "=" not in line or line[0] in "#;":
+            continue
+        k, v = (s.strip() for s in line.split("=", 1))
+        if k not in ("BindPaths", "BindReadOnlyPaths"):
+            continue
+        for entry in v.split():
+            parts = entry.lstrip("-").split(":")
+            out[parts[1] if len(parts) > 1 and parts[1] else parts[0]] = parts[0]
+    return out
+
+
 def unit_files(root):
     """Our unit files and drop-ins: (path in the image, host path). Links (aliases, masks) are left out."""
     for d in UNIT_DIRS:
@@ -585,7 +603,9 @@ def check_unit_execs(r, root):
     for unit, host in unit_files(root):
         with open(host, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
+        binds = unit_bind_paths(text)
         for key, prog in unit_exec_paths(text):
+            prog = binds.get(prog, prog)
             if "%" in prog or "$" in prog:
                 skipped += 1
                 continue

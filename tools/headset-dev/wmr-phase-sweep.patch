@@ -1,0 +1,30 @@
+# Test only (tools/headset-dev/README.md): with /tmp/quest1-wmr-phasesweep (made as steamos), the WMR LEDs' phase
+# steps from -16 to +16 ms by 1 ms every half second. Apply after wmr-record.patch: patch -p1 < this file.
+--- a/src/steamvr-quest1/wmr.cpp
++++ b/src/steamvr-quest1/wmr.cpp
+@@ -586,6 +586,25 @@
+ 		}
+ 		for (int h = 0; h < 2; h++)
+ 			if (conn & (1 << h)) {
++			{ // TEST ONLY (wmr-phase-sweep.patch): with /tmp/quest1-wmr-phasesweep, the LEDs' phase steps from -16 to +16 ms
++				// (q1wmrd's limit) by 1 ms every half second, full pulse; the recording's L lines say which
++				static int64_t checkedAt = 0;
++				static bool sweepOn = false;
++				const int64_t t = NowNs();
++				if (t - checkedAt > 1000000000) {
++					checkedAt = t;
++					sweepOn = access("/tmp/quest1-wmr-phasesweep", F_OK) == 0;
++				}
++				std::lock_guard<std::mutex> l(g_shmLock);
++				if (g_shm)
++					__atomic_store_n(&g_shm->hand[h].led_phase_adj_us,
++					                 sweepOn ? -16000 + (int)((t / 500000000) % 33) * 1000 : 0, __ATOMIC_RELEASE);
++				if (sweepOn && g_shm) {
++					__atomic_store_n(&g_shm->hand[h].led_pulse, 399u, __ATOMIC_RELEASE);
++					pulsing[h] = true;
++					continue;
++				}
++			}
+ 				SetLeds(h, (uint32_t)pulse[h]);
+ 				pulsing[h] = true;
+ 			}

@@ -75,7 +75,9 @@ These are hard rules. Do not break them to "try something quickly".
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi
   names or passwords, host names of the developer's PC, Bluetooth or controller addresses, camera images,
   passthrough snapshots, tracking maps or anchor files, audio recordings, recorded head motion. Do not paste them
-  into issues, PRs or logs either. In particular, vrlink's command line and Steam's remote connection logs contain a
+  into issues, PRs or logs either. Code taken from another project keeps its licence notices as written, authors'
+  e-mail addresses included; its folder holds a `NOTICE.md` (source, licence, local changes), which `pr_checks.py`
+  reads as that exception. In particular, vrlink's command line and Steam's remote connection logs contain a
   connection ID: never print or copy them.
 - `private/` is git-ignored and is not for you: leave it alone.
 - **Everything committed is in English**: code, comments, docs, commit messages. Quotes from users are translated.

@@ -21,6 +21,8 @@ struct HandInput
 	bool havePred = false;
 	V3 predP;
 	double predSigma = 0;
+	//! at rest (StillDetector): tracked from the prediction only, never searched for
+	bool noSearch = false;
 };
 
 //! Something else that lights up in the CONTROLLER frames: a Touch controller Meta's tracking sees (its LEDs flash on
@@ -59,6 +61,33 @@ public:
 	//! nearly as well as the truth: only the search over every heading, keeping the pose that explains most, tells)
 	double hintTol = 0.2, hintDriftPerS = 0.02, hintMaxTol = 0.6;
 	int64_t hintMaxAgeNs = 20000000000ll;
+	//! The IMU's tilt, corrected from the LEDs: a fix explaining this many LEDs is fitted again without the IMU's
+	//! orientation, and this share of the difference (about the horizontal axes; the heading has its own) goes into the
+	//! hand's correction. Measured on three recordings (2026-12-19, tools/headset-dev/wmr_replay.cpp --orient, 7153 fixes):
+	//! the LEDs' orientation 1.8 degrees of tilt from the IMU's at rest (median; nearly the same direction for both
+	//! controllers in the world, so the tracking space's up against the IMU's gravity, not the IMU's mounting), 2.7 while
+	//! turning fast, and only on the frame sets found. A few degrees put the LEDs 2-3 px off at 50 cm, past matchPx, and
+	//! the tracking weighs the IMU's tilt at 150 px per radian: the fix explained a quarter of the LEDs and was lost.
+	int tiltLearnMinInliers = 8;
+	double tiltLearnRate = 0.1;
+	double tiltLearnMax = 0.15; //!< radians: a larger difference is a wrong fit, not the IMU
+	//! A search's pose that explains the LEDs likely to show (Params::searchLikelyFrac) but not the strict share of all
+	//! those facing a camera is taken only if the next frame set, within confirmNs, tracks it within 3 confirmSigma
+	int64_t confirmNs = 100000000;
+	double confirmSigma = 0.02;
+	//! a search's pose this close to the other controller (its fix of the last otherNs, or its prediction) is refused
+	double otherM = 0.08;
+	int64_t otherNs = 500000000;
+	//! a pose farther than this from the head (the cameras' mean centre) is refused: no arm holds a controller there
+	//! (2026-12-19, recordings replayed: 130 fixes of 12622 more than 1 m from the head, each a ring fitted to lamps or
+	//! to a few LEDs from a wrong prediction, and the position filter dragged along)
+	double reachM = 1.1;
+	bool rescueSearch = true; //!< a failed tracked try searched for at once (Step)
+	//! at most this often per hand: on the headset every failed frame set searched took the optical thread from 8-11 to
+	//! 21-24 ms a frame set, a third of them dropped, and SteamVR lagged (2026-12-19, worn)
+	int64_t rescueEveryNs = 100000000;
+	int64_t rescueNs[2] = {};
+	int rescues = 0;          //!< fixes from it (statistics)
 
 	//! One frame set: views (rays in the world), the hands' IMU and prediction, the lights to keep out. Returns the
 	//! hands found in it.
@@ -67,15 +96,11 @@ public:
 	{
 		for (View &v : views)
 			v.owner.assign(v.rays.size(), -1);
-		// a Touch controller's blobs: out of the searches, and out of a tracked hand's matching unless that hand is
-		// near it (then its own prediction and the IMU's orientation tell them apart)
+		// a Touch controller's blobs: out of everything. They were left to a tracked hand predicted near the Touch, but
+		// a hand fitted onto a Touch's LEDs is then predicted there, and stayed on it (2026-12-19, worn: "the right WMR
+		// controller keeps getting stuck on the Touch controllers"). A WMR controller held next to a Touch loses those
+		// few blobs; nobody holds both in one hand.
 		for (const Avoid &a : avoid) {
-			bool near = false;
-			for (int h = 0; h < 2; h++)
-				if (in[h].connected && Tracking(h, in[h], captureNs) && (Predicted(h, in[h], captureNs) - a.p).Norm() < a.radius + 0.1)
-					near = true;
-			if (near)
-				continue;
 			for (View &v : views)
 				for (size_t b = 0; b < v.rays.size(); b++) {
 					const V3 to = a.p - v.centre;
@@ -84,6 +109,9 @@ public:
 						v.owner[b] = kAvoided;
 				}
 		}
+		M3 imu[2]; // the IMU's orientation with the tilt the LEDs taught
+		for (int h = 0; h < 2; h++)
+			imu[h] = tiltCorr[h] * in[h].imu;
 		int found = 0;
 		bool searched = false;
 		// tracked hands first (cheap, and their blobs are then out of the search)
@@ -99,9 +127,10 @@ public:
 					continue;
 				triedTracking[hand] = tracking;
 				Result r;
+				bool rescued = false;
 				if (tracking) {
 					Pose pred;
-					pred.R = RotY(heading[hand]) * in[hand].imu;
+					pred.R = RotY(heading[hand]) * imu[hand];
 					pred.p = Predicted(hand, in[hand], captureNs);
 					// the search radius from the prediction's spread, at the nearest camera
 					double dist = 10;
@@ -110,30 +139,83 @@ public:
 					Params p2 = prm;
 					const double sigma = in[hand].havePred ? in[hand].predSigma : 0.01;
 					p2.trackPx = std::max(prm.trackPx, std::min(40.0, 191 * (3 * sigma + 0.004) / std::max(0.1, dist)));
+					if (in[hand].havePred && in[hand].predSigma < prm.trackPredictedSigma)
+						p2.trackMinSeenFrac = prm.trackMinSeenFracPredicted;
 					r = Track(pred, pred.R, in[hand].leds, views, p2);
+					// the prediction can be sure of itself and far off: in the tracked frame sets lost of a worn recording
+					// (2026-12-19, swinging), a search from scratch found the controller in 551 of 903, its orientation the
+					// IMU's within 2 degrees but its position 26-34 cm (median) from the prediction, which claimed 2 cm.
+					// While the prediction claimed that, the tracker kept tracking from it and never searched: losses of
+					// 11-30 frame sets and more. So a failed tracked try is searched for at once, with the heading as a
+					// hint, and taken on a search's own strict share (no likely-share pose, no distance to the prediction)
+					if (!r.ok && rescueSearch && !searched && !in[hand].noSearch && captureNs - rescueNs[hand] >= rescueEveryNs) {
+						searched = true;
+						rescueNs[hand] = captureNs;
+						Result sr = Acquire(imu[hand], in[hand].leds, views, prm, &heading[hand], hintTol);
+						if (sr.ok)
+							r = sr, rescued = true;
+					}
+				} else if (pendingNs[hand] && captureNs - pendingNs[hand] < confirmNs) {
+					// a search's pose a frame set ago that only explained the LEDs likely to show: tracked from it now,
+					// it is taken (another light, or a ring turned, does not follow the IMU's turn and stay put)
+					Pose pred;
+					pred.R = RotY(pendingHeading[hand]) * imu[hand];
+					pred.p = pending[hand].p;
+					double dist = 10;
+					for (const View &v : views)
+						dist = std::min(dist, (pred.p - v.centre).Norm());
+					Params p2 = prm;
+					p2.trackPx = std::max(prm.trackPx, std::min(40.0, 191 * (3 * confirmSigma + 0.004) / std::max(0.1, dist)));
+					r = Track(pred, pred.R, in[hand].leds, views, p2);
+					if (r.ok && (r.pose.p - pending[hand].p).Norm() > 3 * confirmSigma)
+						r.ok = false;
+					pendingNs[hand] = 0;
 				} else {
-					if (searched)
+					if (searched || in[hand].noSearch)
 						continue;
 					searched = true;
 					if (haveHeading[hand] && captureNs - headingNs[hand] < hintMaxAgeNs) {
 						const double tol = hintTol + hintDriftPerS * (captureNs - headingNs[hand]) * 1e-9;
-						r = Acquire(in[hand].imu, in[hand].leds, views, prm, &heading[hand], std::min(hintMaxTol, tol));
+						r = Acquire(imu[hand], in[hand].leds, views, prm, &heading[hand], std::min(hintMaxTol, tol));
 					} else {
-						r = Acquire(in[hand].imu, in[hand].leds, views, prm);
+						r = Acquire(imu[hand], in[hand].leds, views, prm);
 					}
 				}
 				// a search's pose far from where the position filter still puts the controller: another pose of the ring
 				// that fits, or other lights
-				if (!tracking && r.ok && in[hand].havePred && in[hand].predSigma < 0.15 &&
+				if (!tracking && (r.ok || r.maybe) && in[hand].havePred && in[hand].predSigma < 0.15 &&
 				    (r.pose.p - in[hand].predP).Norm() > 3 * in[hand].predSigma + 0.05)
+					r.ok = r.maybe = false;
+				// nor where the other controller is: the two rings are mirror images, and a search fitted one's LEDs to the
+				// other (2026-12-19, recordings replayed: a search for the LEDs likely to show put a controller on the
+				// other 149 times, 3 without)
+				if ((!tracking || rescued) && (r.ok || r.maybe) && NearOther(hand, in, r.pose.p, captureNs))
+					r.ok = r.maybe = false;
+				if ((r.ok || r.maybe) && !InReach(views, r.pose.p))
+					r.ok = r.maybe = false;
+				// nor on a Touch controller Meta's tracking has (its blobs are kept out above; a pose there is the ring
+				// fitted to what is left of its LEDs)
+				for (const Avoid &a : avoid)
+					if ((r.ok || r.maybe) && (r.pose.p - a.p).Norm() < otherM)
+						r.ok = r.maybe = false;
+				// tracked onto the other controller found in this same frame set: one of them is wrong, the one tracked second
+				if (tracking && r.ok && fix[1 - hand].valid && fix[1 - hand].captureNs == captureNs &&
+				    (fix[1 - hand].pose.p - r.pose.p).Norm() < otherM)
 					r.ok = false;
 				tried[hand] = r;
+				if (!r.ok && r.maybe) { // to confirm on the next frame set
+					pending[hand] = r.pose;
+					pendingHeading[hand] = YawBetween(r.pose.R, imu[hand]);
+					pendingNs[hand] = captureNs;
+				}
 				if (!r.ok) {
 					if (captureNs - fix[hand].captureNs >= keepNs && !(in[hand].havePred && in[hand].predSigma < predMaxSigma))
 						fix[hand].valid = false;
 					continue;
 				}
-				Take(hand, r, views, in[hand].imu, captureNs, tracking);
+				LearnTilt(hand, r, in[hand].leds, views, imu[hand]);
+				Take(hand, r, views, imu[hand], captureNs, tracking && !rescued);
+				rescues += rescued;
 				found++;
 			}
 		searchTurn ^= 1; // the other hand searches first next time
@@ -154,7 +236,35 @@ public:
 	{
 		fix[hand] = HandFix();
 		haveHeading[hand] = false;
+		tiltCorr[hand] = M3();
+		pendingNs[hand] = 0;
 	}
+	//! The fix as it was before this frame set's Step (HybridTracker, replacing a fix it found wrong)
+	void Restore(int hand, const HandFix &f, double head)
+	{
+		fix[hand] = f;
+		heading[hand] = head;
+	}
+	//! A pose found another way (HybridTracker, wmr_constellation.h: the blobs still labelled with the controller's
+	//! LEDs) taken as this frame set's fix. imu: the IMU's orientation as HandInput gives it.
+	void Accept(int hand, const Result &r, std::vector<View> &views, const M3 &imu, int64_t captureNs)
+	{
+		const bool tracking = fix[hand].valid && captureNs - fix[hand].captureNs < keepNs;
+		Take(hand, r, views, tiltCorr[hand] * imu, captureNs, tracking);
+		tried[hand] = r;
+	}
+	//! within reachM of the head
+	bool InReach(const std::vector<View> &views, const V3 &p) const
+	{
+		if (views.empty())
+			return true;
+		V3 head;
+		for (const View &v : views)
+			head = head + v.centre;
+		return (p - head * (1.0 / views.size())).Norm() < reachM;
+	}
+	//! the correction the LEDs taught the IMU's orientation (world = Ry(heading) * TiltCorrection * imu)
+	const M3 &TiltCorrection(int hand) const { return tiltCorr[hand]; }
 	static const int kAvoided = 2; //!< View::owner of a blob kept out
 
 private:
@@ -166,12 +276,42 @@ private:
 			return true;
 		return fix[hand].valid && captureNs - fix[hand].captureNs < keepNs;
 	}
+	//! within otherM of the other controller: its fix of the last otherNs, or the position filter's prediction
+	bool NearOther(int hand, const HandInput in[2], const V3 &p, int64_t captureNs) const
+	{
+		const int o = 1 - hand;
+		if (!in[o].connected)
+			return false;
+		if (fix[o].valid && captureNs - fix[o].captureNs < otherNs && (fix[o].pose.p - p).Norm() < otherM)
+			return true;
+		return in[o].havePred && in[o].predSigma < 0.05 && (in[o].predP - p).Norm() < otherM;
+	}
 	V3 Predicted(int hand, const HandInput &in, int64_t captureNs) const
 	{
 		if (in.havePred)
 			return in.predP;
 		const HandFix &f = fix[hand];
 		return f.pose.p + f.velocity * ((captureNs - f.captureNs) * 1e-9);
+	}
+	//! A fix's orientation from its LEDs alone against the IMU's (with the tilt taught so far): part of the difference
+	//! about the IMU frame's horizontal axes goes into the correction. Before Take: the fix's blobs are still free.
+	void LearnTilt(int hand, const Result &r, const std::vector<Led> &leds, const std::vector<View> &views, const M3 &imuC)
+	{
+		if (r.inliers < tiltLearnMinInliers)
+			return;
+		Params free = prm;
+		free.tiltWeight = free.yawWeight = 0;
+		free.maxTilt = free.maxYaw = 10;
+		const Result f = Fit(r.pose, leds, views, imuC, free, prm.acquirePx, true);
+		if (f.inliers < tiltLearnMinInliers || f.rmsPx > prm.maxRmsPx)
+			return;
+		// the small rotation from the IMU's orientation to the LEDs', in the IMU's world: LEDs = Ry(h) * Exp(e) * imuC
+		const M3 h = RotY(YawBetween(r.pose.R, imuC));
+		const M3 E = h.T() * f.pose.R * imuC.T();
+		const V3 e(0.5 * (E.m[2][1] - E.m[1][2]), 0.5 * (E.m[0][2] - E.m[2][0]), 0.5 * (E.m[1][0] - E.m[0][1]));
+		if (e.Norm() > tiltLearnMax)
+			return;
+		tiltCorr[hand] = Exp(V3(e.x, 0, e.z) * tiltLearnRate) * tiltCorr[hand];
 	}
 	void Take(int hand, const Result &r, std::vector<View> &views, const M3 &imu, int64_t captureNs, bool tracking)
 	{
@@ -214,13 +354,20 @@ private:
 	double heading[2] = {};
 	int64_t headingNs[2] = {};
 	bool haveHeading[2] = {};
+	M3 tiltCorr[2];
+	Pose pending[2]; //!< a search's pose waiting for the next frame set (Result::maybe)
+	double pendingHeading[2] = {};
+	int64_t pendingNs[2] = {};
 	int searchTurn = 0;
 };
 
 //! The LEDs' pulse length (1..399, the controller's unit) from what the cameras see: full while the controller is not
 //! found (user, 2026-12-18: as Windows, the LEDs at full brightness when the headset does not see them), then towards
-//! blobs bright but not saturated. Not under 120: thaytan's notes call it "intensity / pulse length", and a shorter
-//! flash would leave less room for the phase's error (Monado starts at 200).
+//! blobs bright but not saturated. Not under kMinPulse: measured on the headset (2026-12-18, both controllers held
+//! still, the pulse stepped from 30 to 399, tools/headset-dev/wmr-pulse-sweep.patch): at 40 cm, tracked in 2-3 frame
+//! sets of 30 at 30, about half at 100-160 (blobs of 2.6 px, peak 135), 80-95 % at 250-399, where the blobs were still
+//! only 3.5-5 px; at arm's length the right one 60-75 % at 250-399, less below. Bright is not what loses it.
+inline const int kMinPulse = 250;
 inline int NextPulse(int pulse, bool found, double peak)
 {
 	if (!found)
@@ -229,79 +376,7 @@ inline int NextPulse(int pulse, bool found, double peak)
 		pulse -= std::max(1, pulse / 8);
 	else if (peak < 150)
 		pulse += std::max(1, pulse / 8);
-	return pulse < 120 ? 120 : pulse > 399 ? 399 : pulse;
+	return pulse < kMinPulse ? kMinPulse : pulse > 399 ? 399 : pulse;
 }
-
-//! When the LEDs flash against the exposure, followed from the images (Windows does it too: OpticalSyncProcessor). The
-//! controller's clock is known through the Bluetooth link's fastest reports only, and at a fixed phase the LEDs'
-//! brightness wandered from 200 to 2,600 bright pixels over minutes (2026-12-18): the flash slid against the exposure.
-//! q1wmrd sends the flash alternately `dither` later and earlier; the brighter side, frame set after frame set, says
-//! which way to move. A controller not found for a second may be one whose flash slid out: the phase is then tried
-//! further and further from the last good one on every other frame set (the last good one in between).
-class LedPhase
-{
-public:
-	int ditherUs = 300;
-	int pairs = 16;      //!< pairs of frame sets averaged per step
-	int maxAdjUs = 8000; //!< the adjustment stays within this of the measured phase (q1wmrd's kLedPhaseNs)
-
-	//! the adjustment q1wmrd should use for its next packets
-	int Adj() const { return searching ? std::max(-maxAdjUs, std::min(maxAdjUs, centre + sweep)) : centre; }
-	int Centre() const { return centre; }
-	bool Searching() const { return searching; }
-
-	//! One frame set for this controller. adjUs and ditherUs: what q1wmrd used for its exposure (from its led_sent ring;
-	//! known false when the packet is not found); found: the controller found in it, and its blobs' mean brightness.
-	void Frame(int64_t captureNs, bool known, int adjUs, int dither, bool found, double brightness)
-	{
-		frames++;
-		if (found) {
-			if (searching && known) {
-				centre = adjUs; // the phase it was found with
-				acc = 0, n = 0;
-			}
-			searching = false;
-			lastFound = captureNs;
-			if (known && prevFound && prevKnown && prevAdj == adjUs && dither != prevDither && brightness + prevB > 0) {
-				// later minus earlier, relative
-				const double e = (brightness - prevB) / (brightness + prevB) * (dither > prevDither ? 1 : -1);
-				acc += e, n++;
-				if (n >= pairs) {
-					const double m = acc / n;
-					if (fabs(m) > 0.03)
-						centre += (int)lrint(std::max(-0.5, std::min(0.5, m)) * ditherUs);
-					centre = std::max(-maxAdjUs, std::min(maxAdjUs, centre));
-					acc = 0, n = 0;
-				}
-			}
-		} else if (lastFound && captureNs - lastFound > 1000000000) {
-			if (!searching)
-				step = 0;
-			searching = true;
-		}
-		if (searching) {
-			// every other frame set the last good phase, in between +1, -1, +2, -2 ... +5, -5 ms, again and again
-			if (frames & 1) {
-				step = (step + 1) % 10;
-				const int k = step / 2 + 1;
-				sweep = (step & 1 ? -k : k) * 1000;
-			} else {
-				sweep = 0;
-			}
-		}
-		prevFound = found, prevKnown = known, prevAdj = adjUs, prevDither = dither, prevB = brightness;
-	}
-
-private:
-	int centre = 0, sweep = 0, step = 0;
-	bool searching = false;
-	int64_t lastFound = 0;
-	int64_t frames = 0;
-	double acc = 0;
-	int n = 0;
-	bool prevFound = false, prevKnown = false;
-	int prevAdj = 0, prevDither = 0;
-	double prevB = 0;
-};
 
 } // namespace q1opt

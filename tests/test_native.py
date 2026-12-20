@@ -54,6 +54,8 @@ NATIVE = [
 POSIX_ONLY = {
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
+    # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
+    "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
 }
 
 

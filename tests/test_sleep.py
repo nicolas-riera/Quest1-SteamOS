@@ -99,7 +99,7 @@ class World:
 
     def run(self, tmp_path, setting="", env=None):
         (tmp_path / "setting").write_text(setting)
-        self.ns.update(FLAG=str(tmp_path / "flag"), SETTING=str(tmp_path / "setting"))
+        self.ns.update(FLAG=str(tmp_path / "flag"), SETTING=str(tmp_path / "setting"), RADIOS=str(tmp_path / "radios"))
         with patch.object(os, "open", return_value=1), patch.object(subprocess, "run") as run, \
                 patch.object(time, "sleep") as sleep, patch.dict(os.environ, env or {}), linux_calls():
             assert self.ns["main"]() == 0
@@ -157,7 +157,48 @@ def test_power_off_at_the_floor(tmp_path):
     line = w.run(tmp_path)
     assert w.powered_off and "POWER OFF" in line
     w.m["spawn_wake"].assert_not_called()
-    w.m["bt_restore"].assert_not_called() # powering off: nothing to give back
+    w.m["bt_restore"].assert_not_called() # powering off: the next boot gives the radios back (test_radios_back)
+    assert (tmp_path / "radios").read_text().split() == ["hci0", "wifi"]
+
+
+def test_radios_back(tmp_path):
+    """The boot after a sleep that ended in a power-off turns Wi-Fi and Bluetooth on again: both stay off over a reboot
+    (user, 2026-12-19). systemd-rfkill puts its saved "off" on the adapter when it appears, after a first unblock."""
+    w = World([(5000, "button")])
+    w.run(tmp_path)
+    assert not (tmp_path / "radios").exists() # a wake gave them back
+    ns = load()
+    note = tmp_path / "radios"
+    note.write_text("hci0 wifi\n")
+    rf = tmp_path / "rfkill0"
+    t = [0.0]
+
+    def sleep(s):
+        t[0] += s
+        if t[0] == 5:
+            rf.mkdir()
+            (rf / "name").write_text("hci0")
+            (rf / "soft").write_text("0")
+        if t[0] == 7:
+            (rf / "soft").write_text("1") # systemd-rfkill, late
+    ns.update(RADIOS=str(note), FLAG=str(tmp_path / "flag"), wifi_on=Mock(), boottime=lambda: t[0])
+    with patch.object(ns["glob"], "glob", side_effect=lambda p: [str(rf)] if rf.exists() else []), \
+            patch.object(time, "sleep", sleep):
+        assert ns["radios_back"]() == 0
+        ns["wifi_on"].assert_called_once()
+        assert (rf / "soft").read_text() == "0" and not note.exists() and t[0] < 20
+        note.write_text("wifi\n") # Bluetooth was off before that sleep: left alone
+        (rf / "soft").write_text("1")
+        ns["radios_back"]()
+        assert (rf / "soft").read_text() == "1" and not note.exists()
+
+
+def test_log_names_what_kept_it_awake(tmp_path):
+    """The journal is in RAM: the sleep log on disk says what held the system awake (11 h awake, 2026-12-19)."""
+    w = World([(5000, "button")], held_until=1e9)
+    line = w.run(tmp_path)
+    assert w.suspends == 0 and "kept awake by {'a800000.ssusb': " in line, line
+    assert "kept awake" not in World([(5000, "button")]).run(tmp_path)
 
 
 def test_lowbat_100_unplug_after_sleep_starts(tmp_path):
@@ -403,12 +444,41 @@ def test_bt_uart_suspends_while_asleep(tmp_path):
         order.append((os.path.basename(os.path.dirname(path)) + "/" + os.path.basename(path), value))
         return real_write(path, value)
     ns["write"] = write
+    powered = [True]
+    ns["bt_powered"] = lambda: powered[0]
+
+    def power(on):
+        order.append(("bluez", on))
+        # BlueZ turns the adapter on only once its rfkill is off
+        powered[0] = on and (rf / "soft").read_text() == "0"
+    ns["bt_power"] = power
     with patch.object(ns["glob"], "glob", return_value=[str(rf)]):
         off = ns["bt_block"]()
         assert (uart / "power" / "control").read_text() == "auto" and (rf / "soft").read_text() == "1"
         ns["bt_restore"](off)
     assert (uart / "power" / "control").read_text() == "on" and (rf / "soft").read_text() == "0"
-    assert order == [("rfkill0/soft", "1"), ("power/control", "auto"), ("power/control", "on"), ("rfkill0/soft", "0")]
+    # the devices are disconnected before the radio goes: a chip with links left keeps its UART busy, and no suspend
+    # goes through (2026-12-19)
+    assert order == [("bluez", False), ("rfkill0/soft", "1"), ("power/control", "auto"), ("power/control", "on"),
+                     ("rfkill0/soft", "0"), ("bluez", True)], order
+    assert powered[0]
+    # turned off by the user (Steam's switch) before the sleep: left off
+    powered[0] = False
+    order.clear()
+    with patch.object(ns["glob"], "glob", return_value=[str(rf)]):
+        ns["bt_restore"](ns["bt_block"]())
+    assert not powered[0] and ("bluez", True) not in order
+
+
+def test_suspend_stats(tmp_path):
+    """The kernel's file names the device that refused (the log said "? ?", 2026-12-19)."""
+    ns = load()
+    f = tmp_path / "suspend_stats"
+    f.write_text("success: 34\nfail: 43\nfailed_suspend_noirq: 42\nfailures:\n"
+                 "  last_failed_dev:\tc171000.uart\n\t\t\tc171000.uart\n  last_failed_errno:\t-16\n\t\t\t-16\n")
+    ns["SUSPEND_STATS"] = str(f)
+    assert ns["suspend_stats"]() == {"success": "34", "fail": "43", "last_failed_dev": "c171000.uart",
+                                     "last_failed_errno": "-16"}
 
 
 def powerbutton():

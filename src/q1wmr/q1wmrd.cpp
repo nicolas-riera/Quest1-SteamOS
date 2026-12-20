@@ -114,14 +114,21 @@ template <class F> static void WriteSlot(int hand, F fill)
 
 // --- the CONTROLLER exposures -----------------------------------------------------------------------------------------
 
-//! The time sent is the exposure's plus this: measured 2026-12-18 with tools/headset-dev/wmr_ledsweep.cpp (reference
-//! controller, pulse 399, 0.5 ms steps over 33 ms): the LEDs showed in the CONTROLLER frames from -14.7 to -12.7 ms
-//! (1,800 bright pixels a frame set against 300-500 elsewhere), a fainter second flash 11 ms later (the second of the
-//! two controller frames of Windows' 90 Hz cameras). It includes the clock estimate's bias (the fastest report's delay
-//! taken for zero). Monado's code sends a third of a 90 Hz frame early (-3.7 ms): no LED showed there.
-static const int64_t kLedPhaseNs = -13600000;
-//! A packet is for an exposure at least this far ahead (it crosses Bluetooth first).
-static const int64_t kLedLeadNs = 10000000;
+//! The train starts this long before the exposure: its middle flash is centred on it. The controller flashes three
+//! times, in the middle of three camera frames of 11.0964 ms (Windows' 90 Hz cameras: the firmware's ramp_controller.c,
+//! Microsoft's Camera\PeriodNs), so 1.5 of those. The sweep of 2026-12-18 found the same three windows, and the middle
+//! one the brightest, at -15.1 ms with the old clock, which was 1 to 2 ms late (q1wmr_ledsync.h, TimeSync).
+static const int64_t kLedPhaseNs = -16644600;
+//! Each flash is this wide: the exposure (0.4 ms at most) and what the clock and the frames' times can be off.
+static const int kLedWidthUs = 3000;
+//! The Bluetooth chip asks a controller for its reports when it has something to send it, else every ~25 ms only: the
+//! reports waited 11 ms (median), 20 ms (90 %), and the samples between were lost (gaps of 30-50 ms in motion, for a
+//! 5 ms sample period). It ignores the QoS setup and flow specification. With a time sync every 5 ms: 2.5 and 6.5 ms
+//! (2026-12-19). Only while the cameras run.
+static const int64_t kPollNs = 5000000;
+//! A packet's flash time is at least this far ahead (Exposures::Target): it crosses Bluetooth first (reports took up
+//! to ~10 ms more than the fastest, 2026-12-18), and the next packet, a frame set later, must not come before it.
+static const int64_t kLedLeadNs = 12000000;
 
 //! camtap's ring of CONTROLLER frame sets (quest1_camera_ring.h), read for their capture times only.
 class CtlRing
@@ -336,40 +343,45 @@ struct Controller
 		uint32_t hapticSeq = __atomic_load_n(&slot->haptic_seq, __ATOMIC_ACQUIRE);
 		int64_t hapticEnd = 0; // when the running vibration stops (0: none)
 		// the LEDs on the CONTROLLER exposures, while the driver asks (led_pulse)
-		q1wmr::DeviceClock clock;
+		q1wmr::TimeSync clock;
 		q1wmr::Exposures exposures;
 		CtlRing ring;
 		uint8_t cmdCounter = 0, syncCounter = 1;
-		int64_t lastKeepalive = 0, lastSentFor = 0;
-		bool late = false;
+		int64_t lastKeepalive = 0, lastSentFor = 0, lastFrames = 0;
+		int trains = 0, acked = 0, reports = 0; // since the last log line
+		uint8_t lastTrain = 0;
+		int64_t statAt = NowNs();
 		double gravity = 9.81; // the accelerometer's 1 g, followed at rest (its calibration is not exact)
 		while (!g_stop) {
 			const uint32_t pulse = __atomic_load_n(&slot->led_pulse, __ATOMIC_ACQUIRE);
 			if (pulse && ring.Poll(exposures)) {
-				const int64_t t = NowNs(), next = exposures.Next(t + kLedLeadNs);
-				// the phase the driver follows from the images, and its dither: alternately later and earlier
+				const int64_t t = NowNs();
+				lastFrames = t;
+				// the measured phase, the same on every packet (adj: 0 but for the phase sweep, tools/headset-dev)
 				const int32_t adj = std::max(-16000, std::min(16000, __atomic_load_n(&slot->led_phase_adj_us, __ATOMIC_ACQUIRE)));
-				const int32_t dither = std::max(0, std::min(2000, __atomic_load_n(&slot->led_dither_us, __ATOMIC_ACQUIRE)));
-				const int32_t applied = late ? dither : -dither;
-				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj + applied;
+				const int32_t offsetUs = (int32_t)(kLedPhaseNs / 1000) + adj;
+				const int64_t next = exposures.Target(t, (int64_t)offsetUs * 1000, kLedLeadNs);
 				uint64_t us;
 				if (next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
-					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us);
+					clock.Sent(cmdCounter, NowNs());
+					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, (int)pulse, us, kLedWidthUs);
+					trains++;
 					syncCounter = syncCounter == 3 ? 1 : syncCounter + 1;
 					if (write(fd, pkt, sizeof(pkt)) == (ssize_t)sizeof(pkt)) {
 						lastSentFor = next;
-						late = !late;
 						const uint32_t k = __atomic_load_n(&slot->led_sent_count, __ATOMIC_RELAXED);
-						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, applied, pulse, 0};
+						slot->led_sent[k % Q1WMR_LED_RING] = q1wmr_led_sent{next, adj, pulse};
 						__atomic_store_n(&slot->led_sent_count, k + 1, __ATOMIC_RELEASE);
 						__atomic_store_n(&slot->led_exposure_ns, next, __ATOMIC_RELEASE);
 					}
 				}
 			}
-			// Monado's keepalive (report 0x05), every 125 ms while the LEDs are timed
-			if (pulse && NowNs() - lastKeepalive > 125000000) {
-				const uint8_t k[2] = {0x05, cmdCounter++};
+			// the time sync (report 0x05, Monado's keepalive): also what makes the chip fetch the next report
+			const bool fast = pulse && NowNs() - lastFrames < 500000000;
+			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000)) {
+				const uint8_t k[2] = {0x05, cmdCounter};
+				clock.Sent(cmdCounter++, NowNs());
 				if (write(fd, k, sizeof(k)) < 0)
 					break;
 				lastKeepalive = NowNs();
@@ -393,13 +405,23 @@ struct Controller
 					break;
 				hapticEnd = 0;
 			}
-			int n = Read(hapticEnd ? 5 : 500);
+			int n = Read(hapticEnd || fast ? 5 : pulse ? 33 : 500);
 			if (n < 0)
 				break;
 			if (n == 0 || !ParseInput(kind, buf, n, &in))
 				continue;
 			const int64_t now = NowNs();
-			clock.Push(now, in.ticks);
+			clock.Report(buf, now);
+			reports++;
+			if ((buf[39] >> 4 & 3) != lastTrain)
+				lastTrain = buf[39] >> 4 & 3, acked++;
+			if (now - statAt > 30000000000ll) {
+				int64_t off, err = 0;
+				if (trains && clock.Offset(now, off, &err))
+					Log("q1wmrd: %s: %.0f reports/s, %d flash trains sent, %d set, clock known to %.2f ms",
+					    hand ? "right" : "left", reports / 30.0, trains, acked, err * 1e-6);
+				trains = acked = reports = 0, statAt = now;
+			}
 			double acc[3], gyro[3];
 			Calibrate(cfg.imu.acc, in.acc, kAccScale, acc);
 			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);

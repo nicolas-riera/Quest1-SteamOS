@@ -69,8 +69,9 @@ public:
 	}
 
 	//! An optical position at a past capture time, its error (metres, one standard deviation). False when it is not
-	//! taken (no IMU sample around that time yet, or too far from the prediction: a wrong pose).
-	bool Correct(int64_t tc, const V3 &p, double sigma)
+	//! taken (no IMU sample around that time yet, or too far from the prediction: a wrong pose). fresh: a search's
+	//! fix, which starts the filter again from it (the tracking searched because the prediction had gone wrong).
+	bool Correct(int64_t tc, const V3 &p, double sigma, bool fresh = false)
 	{
 		if (!n)
 			return false;
@@ -86,7 +87,7 @@ public:
 		State s = h[i % kN].s;
 		const V3 accAfter = i + 1 < n ? h[(i + 1) % kN].acc : h[i % kN].acc;
 		Propagate(s, (tc - h[i % kN].t) * 1e-9, accAfter);
-		const bool restart = !s.started || tc - lastFixT > restartNs;
+		const bool restart = fresh || !s.started || tc - lastFixT > restartNs;
 		if (restart) {
 			s = Start(p, sigma, s.started ? s.b : V3());
 			rejected = 0;
@@ -240,6 +241,34 @@ private:
 	int n = 0;
 	int64_t lastFixT = 0;
 	int rejected = 0;
+};
+
+//! A controller at rest: no turn and no acceleration past the hand's tremor for kRestNs. A WMR controller left on a
+//! table goes to sleep; Windows then keeps it where it was and stops looking for it (user, 2026-12-18: ours kept
+//! searching, and a controller that has not moved is exactly where it was last seen). The tracking then only looks for
+//! it there, and the search waits until it moves.
+class StillDetector
+{
+public:
+	static constexpr double kGyro = 0.15;   //!< rad/s: a hand holding it still stays under ~0.05
+	static constexpr double kAcc = 0.6;     //!< m/s^2 past gravity
+	static constexpr int64_t kRestNs = 3000000000ll;
+	//! one IMU sample: its time, angular velocity (rad/s) and acceleration less gravity (m/s^2)
+	void Sample(int64_t t, const V3 &gyro, const V3 &linAcc)
+	{
+		if (!have || gyro.Norm() > kGyro || linAcc.Norm() > kAcc)
+			lastMotion = t;
+		have = true;
+		last = t;
+	}
+	bool Resting() const { return have && last - lastMotion >= kRestNs; }
+	//! when it last moved (CLOCK_MONOTONIC ns)
+	int64_t LastMotion() const { return lastMotion; }
+	void Reset() { *this = StillDetector(); }
+
+private:
+	bool have = false;
+	int64_t last = 0, lastMotion = 0;
 };
 
 } // namespace q1opt

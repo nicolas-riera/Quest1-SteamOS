@@ -7,7 +7,10 @@
 # (without holding the lock).
 # While /run/q1-quiet holds "<owner> <epoch-until>" (a measurement window, 15 min max) only main and the owner may
 # restart, others wait the same way. Take it with: echo "perf $(( $(date +%s) + 600 ))" > /run/q1-quiet
+# Refused while the headset sleeps: SteamVR is frozen then, its stop runs into every timeout.
 who=$1; what=$2; shift 2
+asleep() { [ -e /run/quest1-standby ] && echo "q1restart: the headset is asleep, nothing restarted" >&2; }
+asleep && exit 1
 n=0
 while :; do
   exec 9>/run/q1-restart.lock
@@ -24,5 +27,6 @@ while :; do
   n=$((n+1)); [ $n -gt 360 ] && { echo "q1restart: still blocked after 30 min, giving up" >&2; exit 1; }
   sleep 5
 done
+asleep && exit 1 # put to sleep while this waited
 echo "$(date +%T) $who: $what ($*)" >> /run/q1-restarts.log
 "$@" 9>&-  # children (SteamVR, Steam) must not inherit the lock

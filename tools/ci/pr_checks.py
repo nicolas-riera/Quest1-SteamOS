@@ -8,8 +8,9 @@ lines it adds), so old files do not fail a new change. Run by .github/workflows/
 where its messages become annotations on the PR's files; the result is informative (main does not require it).
 
 Errors (exit 1):
-  - personal data in added lines: e-mail addresses (other than no-reply and example ones), Steam IDs, MAC addresses,
-    home folders with a user name in them (AGENTS.md section 3);
+  - personal data in added lines: e-mail addresses (other than no-reply and example ones, and the authors' in the
+    copyright lines of vendored code, a folder with a NOTICE.md), Steam IDs, MAC addresses, home folders with a user
+    name in them (AGENTS.md section 3);
   - binaries: ELF files, libraries, archives, disk images (no Meta or Valve software, no build outputs);
   - CRLF line endings outside .bat/.cmd (they break the scripts on the headset);
   - shell scripts that do not parse (sh -n / bash -n), Python files that do not compile.
@@ -45,12 +46,25 @@ def git(*args):
 # --- personal data, in added lines ------------------------------------------------------------------------------
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+(com|org|net|io|fr|de|uk|eu|dev|app|co|me|info)\b")
 EMAIL_OK = re.compile(r"(noreply|no-reply)@|@users\.noreply\.github\.com|@example\.(com|org|net)|git@github\.com")
+# a licence notice's author line (Copyright ..., @author ...): kept as upstream wrote it in vendored code
+NOTICE_LINE = re.compile(r"\bCopyright\b|@author\b", re.I)
 STEAMID = re.compile(r"\b7656119\d{10}\b")
 MAC = re.compile(r"\b[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\b")
 MAC_OK = {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"}
 HOME = re.compile(r"(/home/|/Users/|[A-Za-z]:[\\/]+Users[\\/]+)([A-Za-z0-9._-]+)")
 HOME_OK = {"steamos", "root", "runner", "deck", "user", "username", "you", "me", "shared", "public", "default"}
 PRIVATE_IP = re.compile(r"\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b")
+
+
+def vendored(path):
+    """True for a file in a folder (or under one) that holds a NOTICE.md: code taken from another project, whose
+    licence notices must stay as they are"""
+    d = os.path.dirname(path)
+    while d:
+        if os.path.isfile(os.path.join(d, "NOTICE.md")):
+            return True
+        d = os.path.dirname(d)
+    return False
 
 
 def scan_added_lines(base, head):
@@ -67,8 +81,9 @@ def scan_added_lines(base, head):
         if not path or not l.startswith("+"):
             continue
         text = l[1:]
+        upstream_credit = NOTICE_LINE.search(text) and vendored(path)
         for m in EMAIL.finditer(text):
-            if not EMAIL_OK.search(m.group(0)):
+            if not EMAIL_OK.search(m.group(0)) and not upstream_credit:
                 report("error", path, lineno, "an e-mail address (personal data, AGENTS.md section 3): %s" % m.group(0))
         if STEAMID.search(text):
             report("error", path, lineno, "a Steam ID (personal data, AGENTS.md section 3)")
