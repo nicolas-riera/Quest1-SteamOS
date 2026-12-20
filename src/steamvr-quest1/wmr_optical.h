@@ -343,12 +343,15 @@ inline void MatchLeds(const Pose &P, const std::vector<Led> &leds, const std::ve
 	std::vector<Cand> cand;
 	for (size_t v = 0; v < views.size(); v++) {
 		const View &vw = views[v];
+		// both rays are unit: within radiusPx means a cosine above this one, so a dot product turns most pairs away
+		// before the angle's atan2 (2026-12-20: 12 % of the optical thread on the headset, in this loop)
+		const double lim = radiusPx / vw.f, cosLim = lim < M_PI ? cos(lim) - 1e-9 : -2;
 		for (size_t i = 0; i < leds.size(); i++) {
 			V3 x, dir;
 			if (Seen(P, leds[i], vw.centre, x, dir) < facing)
 				continue;
 			for (size_t b = 0; b < vw.rays.size(); b++) {
-				if (vw.owner[b] >= 0)
+				if (vw.owner[b] >= 0 || dir.Dot(vw.rays[b]) < cosLim)
 					continue;
 				const double px = RayAngle(dir, vw.rays[b]) * vw.f;
 				if (px < radiusPx)

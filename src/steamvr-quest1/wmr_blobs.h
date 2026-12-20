@@ -14,6 +14,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace q1blobs {
 
@@ -29,6 +32,46 @@ struct Blob
 	int area;
 	int amplitude; //!< the peak above the surroundings
 };
+
+//! The k-th smallest of n bytes (k from 0), by counting: what std::nth_element gives, faster on the headset (2026-12-20:
+//! the two medians of each tile took 19 % of the optical thread). count: 256 zeros, left so.
+inline int KthByCount(const uint8_t *v, int n, int k, uint16_t count[256])
+{
+	for (int i = 0; i < n; i++)
+		count[v[i]]++;
+	int at = 0, seen = 0;
+	for (; at < 255; at++)
+		if ((seen += count[at]) > k)
+			break;
+	for (int i = 0; i < n; i++)
+		count[v[i]] = 0;
+	return at;
+}
+
+//! The median of n bytes (the (n/2)-th smallest) and their median absolute deviation from it, as two KthByCount give
+//! them (v is overwritten). Most tiles are even: more than half the samples within 1 of the median, so the deviation is 0
+//! or 1, read from the first count without a second one.
+inline void MedianSpread(uint8_t *v, int n, uint16_t count[256], int &median, int &spread)
+{
+	const int k = n / 2;
+	for (int i = 0; i < n; i++)
+		count[v[i]]++;
+	int at = 0, seen = 0;
+	for (; at < 255; at++)
+		if ((seen += count[at]) > k)
+			break;
+	const int same = count[at], near = same + (at > 0 ? count[at - 1] : 0) + (at < 255 ? count[at + 1] : 0);
+	for (int i = 0; i < n; i++)
+		count[v[i]] = 0;
+	median = at;
+	if (near > k) {
+		spread = same > k ? 0 : 1;
+		return;
+	}
+	for (int i = 0; i < n; i++)
+		v[i] = (uint8_t)abs(v[i] - at);
+	spread = KthByCount(v, n, k, count);
+}
 
 //! Finds the blobs of one 8-bit image at a time; keeps its buffers from one to the next
 class Finder
@@ -49,14 +92,11 @@ public:
 					for (int x = tx * kTile + 2; x < std::min(w, (tx + 1) * kTile); x += 4)
 						s[n++] = img[(size_t)y * stride + x];
 				if (n) {
-					std::nth_element(s, s + n / 2, s + n);
-					const int m = s[n / 2];
-					for (int i = 0; i < n; i++)
-						s[i] = (uint8_t)abs(s[i] - m);
-					std::nth_element(s, s + n / 2, s + n);
+					int m, spread;
+					MedianSpread(s, n, count, m, spread);
 					bg[(size_t)ty * tw + tx] = m;
 					// the median deviation is 0.67 of the standard one; half a DN for its rounding
-					over[(size_t)ty * tw + tx] = std::max(kContrast, (int)(kNoise * 1.48 * (s[n / 2] + 0.5)));
+					over[(size_t)ty * tw + tx] = std::max(kContrast, (int)(kNoise * 1.48 * (spread + 0.5)));
 				}
 			}
 		// runs of bright pixels, joined with those of the row above
@@ -72,8 +112,13 @@ public:
 				for (int x = tx * kTile; x < x1;) {
 					const int e = std::min(x1, x + 16);
 					uint8_t m = 0; // 16 dark pixels at a time: the frames are black but for the LEDs
-					for (int i = x; i < e; i++)
-						m = std::max(m, row[i]);
+#if defined(__aarch64__)
+					if (e - x == 16)
+						m = vmaxvq_u8(vld1q_u8(row + x)); // one instruction for the 16
+					else
+#endif
+						for (int i = x; i < e; i++)
+							m = std::max(m, row[i]);
 					if (m < thr) {
 						if (open >= 0)
 							Close(y, open, x - 1, above, aboveEnd), open = -1;
@@ -123,6 +168,7 @@ public:
 
 private:
 	static constexpr int kTile = 32;
+	uint16_t count[256] = {};
 	struct Run
 	{
 		int y, x0, x1, label;

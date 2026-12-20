@@ -227,8 +227,37 @@ static void TestBlobs()
 	}
 }
 
+//! The tiles' medians by counting give what std::nth_element gave (the finder's output must not change)
+static void TestKthByCount()
+{
+	uint32_t seed = 11;
+	uint16_t count[256] = {};
+	bool same = true;
+	for (int t = 0; t < 2000; t++) {
+		uint8_t v[64], w[64];
+		const int n = 1 + (int)((seed = seed * 1103515245u + 12345u) >> 16) % 64, spread = t % 3 == 0 ? 256 : t % 3 == 1 ? 20 : 3;
+		for (int i = 0; i < n; i++)
+			v[i] = w[i] = (uint8_t)(((seed = seed * 1103515245u + 12345u) >> 16) % spread);
+		const int k = n / 2;
+		std::nth_element(w, w + k, w + n);
+		same = same && q1blobs::KthByCount(v, n, k, count) == w[k];
+		// and the deviation as the finder had it: nth_element of |v - median|
+		const int med = w[k];
+		for (int i = 0; i < n; i++)
+			w[i] = (uint8_t)abs(v[i] - med);
+		std::nth_element(w, w + k, w + n);
+		int m2, dev;
+		q1blobs::MedianSpread(v, n, count, m2, dev);
+		same = same && m2 == med && dev == w[k];
+	}
+	for (int i = 0; i < 256; i++)
+		same = same && count[i] == 0;
+	CHECK(same);
+}
+
 int main()
 {
+	TestKthByCount();
 	Cameras();
 	TestBlobs();
 	V3 lamps[40];
