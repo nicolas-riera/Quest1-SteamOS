@@ -1123,3 +1123,17 @@ the end of each write then flipped that slot the wrong way for good. Measured on
 30 frames a second from the cameras: the compositor took 22.4 frames a second, with gaps up to 97 ms (109 ms at 25).
 camtap now sets the sequence (odd: `seq | 1`, then that plus one) instead of incrementing it. After the fix: 150 of 150
 frame sets read, the compositor took 30.0 frames a second at 60 Hz (gaps up to 57 ms) and 25.0 at 50 Hz.
+
+## The room in 3D on the PC: q1view (2026-12-21)
+
+The user asked for a way to look at what the passthrough sees from anywhere, on the PC: the four cameras stitched on their
+depth, in 3D, with a free camera. `tools/q1view` ([its README](../tools/q1view/README.md)) does it with what the headset
+already publishes (the depth views, the capture poses, the camera ring) and the provider's own rays (the same model and
+half pixel as `PixelRay`). Nothing runs on the headset unless it runs: a Python script goes over ssh at each start and ends
+with the connection.
+
+Two facts learnt on the way:
+- The camera ring had pictures at 26-30 a second with the headset lying on a desk, nobody wearing it, panels off. The
+  pipeline section's "frames flow only while the panels' TE runs" was true when it was written; it no longer is.
+- The depth at the cameras' 30 a second (the room view marked shown, nothing else) took vrserver from 15 to 61 % of a
+  core. That is the depth's cost while the room view is shown.

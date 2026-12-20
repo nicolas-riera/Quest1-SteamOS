@@ -11,9 +11,10 @@ of the room in cells of 4 cm that stays as the head moves. A debugging and looki
 
 It opens http://127.0.0.1:8765 in the browser (WebGL 2). Python 3.8+ and the ssh of Windows (OpenSSH), nothing to
 install. On the headset nothing is installed either: tools/q1view/headset_side.py goes over ssh and runs while this
-program runs (under `timeout`, at most --minutes), reading the passthrough's shared memory, about 5 % of a core; with
---wake (the default) the driver computes the depth with the room view hidden too, as it does when it is shown (its depth
-thread, ~15 ms a frame set). The camera pictures come only while the panels are on: worn, or the proximity sensor covered.
+program runs (under `timeout`, at most --minutes), reading the passthrough's shared memory: 4.7 % of a core (measured
+2026-12-21). The depth: the driver computes it only while the room view is shown, so by default (--wake) the headset's side
+marks it shown and the driver computes it all the same, at the cameras' 30 a second: vrserver went from 15 to 61 % of a
+core. Both stop with this program; --no-wake leaves the depth to the room view.
 Nothing is written on the PC: the pictures are private (AGENTS.md section 3), keep them off the repository.
 """
 
