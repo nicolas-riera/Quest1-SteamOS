@@ -655,3 +655,26 @@ left moved to the GitHub issues on 2026-12-15.
   Valve's lifetime bug, triggered by clients that create and drop overlay textures (Steam's 2D stream, q1apps):
   look for the client call sequence that leads to it (overlay texture set then destroyed within a frame?) to avoid it
   in our clients.
+
+## 2026-12-21: Chromium's GPU process below vrcompositor (WebGL held the whole view at 41 fps)
+
+Test page: a BlueMap map (WebGL 2 on ANGLE/Vulkan, the Adreno: not software), dragged around with the mouse at 60 Hz
+over CDP (frames a second from `requestAnimationFrame`, test tool `glbench.py`, not kept), panels on, the dashboard
+showing Chromium. At the default priority Chromium's GPU process shared vrcompositor's kgsl ring: 7 ms batches 40 times
+a second, vrcompositor at 62 fps with the page left alone and 41-44 fps while dragging, Monado warping only as many
+fresh frames: the whole view juddered while the page ran. The GPU is full either way (vrcompositor ~65 %, Monado ~10 %,
+the page ~30 %).
+
+The layer now gives Chromium's GPU process (`chrome`) the low global priority, as Steam's and SteamVR's web helpers
+(`quest1_gpu_ring.h`, `test_gpu_ring.c`). Alternated A/B on one boot (`QUEST1_COMPAT_KEEP_PRIORITY=1` for A):
+
+| | vrcompositor, page left alone | vrcompositor, dragging | page, dragging |
+| --- | --- | --- | --- |
+| default ring (before) | 62.4 fps | 42.9-43.7 fps | 38.8-40.0 fps |
+| low ring | 71.8 fps | 71.6-71.9 fps | 21.2-21.6 fps |
+
+YouTube 1080p60 (ytbench, 15 s each, alternated): dropped idle / hover 7.8 / 8.7 % and 2.9 / 10.3 % before, 3.4 / 7.7 %
+and 2.3 / 10.0 % after, vrcompositor 71.6-71.9 either way. No kgsl fault or reset in dmesg. The trade: the view stays
+at the panels' rate, and a heavy WebGL page gets the GPU vrcompositor leaves (half its frame rate). A faster page
+needs vrcompositor's own GPU time lower (docs/performance.md, 2026-12-03: the dashboard's environment and its
+dim/reflection passes, all visible).

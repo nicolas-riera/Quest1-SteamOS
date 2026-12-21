@@ -376,5 +376,6 @@ static struct device *device_of(const void *dispatchable)
 #include "quest1_compat_modules.c"
 #include "quest1_compat_pipelines.c"
 #include "quest1_compat_descriptors.c"
+#include "quest1_gpu_ring.h"
 #include "quest1_compat_device.c"
 #include "quest1_compat_instance.c"

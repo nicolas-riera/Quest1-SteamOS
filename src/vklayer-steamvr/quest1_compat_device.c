@@ -103,13 +103,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	// runs, was not found (not page faults, not the blob's tiled rendering; neither alone, with vrcompositor idle,
 	// nor with the browser on llvmpipe). With the browser at the default priority, same trace: the GPU process's
 	// batches at most 17 ms of ring time again, vrcompositor 71.6 fps.
+	//
+	// Chromium's GPU process ("chrome", the Flatpak browser shown in the dashboard through q1apps) too (2026-12-21):
+	// at the default priority a WebGL page (a map dragged around) put 7 ms batches on vrcompositor's ring 40 times a
+	// second, and vrcompositor fell to 41 fps (64 with the page left alone), Monado's warp with it: the whole view
+	// juddered while the page ran.
 	VkDeviceQueueGlobalPriorityCreateInfoKHR low[8];
 	const char *prog = program_invocation_short_name;
 	bool browser = steam_browser_process();
 	if (browser && !keep)
 		LOG("GPU priority kept: Steam's browser process (its pages' uploads, next to vrcompositor)\n");
-	if (!keep && !browser && ci->queueCreateInfoCount <= 8 &&
-	    (!strcmp(prog, "steamwebhelper") || !strcmp(prog, "vrwebhelper"))) {
+	if (!keep && ci->queueCreateInfoCount <= 8 && q1_low_ring_process(prog, browser)) {
 		PFN_vkEnumerateDeviceExtensionProperties enum_exts =
 		    (PFN_vkEnumerateDeviceExtensionProperties)gipa(in->handle, "vkEnumerateDeviceExtensionProperties");
 		uint32_t n = 0;
