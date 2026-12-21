@@ -156,6 +156,8 @@ COMPONENTS = {
                                                       "tools/headset-dev/test_wmrrec.c"], headset=None),
     "q1view": dict(owns=["tools/q1view/"], build=None, tests=["tests/test_q1view.py"],
                    headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
+    "bootanim": dict(owns=["tools/bootanim/"], build=None, tests=["tests/test_bootanim.py"],
+                     headset="the boot animation (q1splash)"),
     "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
                         headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }

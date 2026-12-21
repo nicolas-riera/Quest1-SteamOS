@@ -75,6 +75,10 @@ These are hard rules. Do not break them to "try something quickly".
   - the Windows Mixed Reality driver's two controller pictures (`motion_controller.svg` for the reference and Samsung
     controllers, `hp_motion_controller.svg` for the HP Reverb G2, 2026-12-20). The first has `width`/`height` added so
     that the page can place its points, and both were converted to LF line endings.
+
+  A third, approved by the user on 2026-12-21: the boot animation `src/q1splash/quest1-boot_450x450.webm`, our own
+  movie made by `tools/bootanim/make_bootanim.py` from Meta's boot logo and the Steam Frame's startup movie (its end
+  and its sound are the Frame's). Its source pictures stay out of the repository.
 - **Never patch Valve's or Meta's binaries.** Reading and disassembling them to understand behaviour is fine;
   the fix goes into our own code (the Vulkan layer, the driver, `LD_PRELOAD` shims, settings files).
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi

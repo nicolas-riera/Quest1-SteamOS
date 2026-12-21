@@ -1,0 +1,79 @@
+"""The boot animation (src/q1splash/quest1-boot_450x450.webm, made by tools/bootanim/make_bootanim.py) and how the
+boot plays it (device/holo-bootsplash.sh). Run without a headset; the user judged the animation itself (2026-12-21).
+"""
+import importlib.util
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+MOVIE = Path(ROOT) / "src/q1splash/quest1-boot_450x450.webm"
+SPLASH = Path(ROOT) / "device/holo-bootsplash.sh"
+
+
+def generator():
+    for mod in ("numpy", "scipy", "PIL"):
+        pytest.importorskip(mod)
+    spec = importlib.util.spec_from_file_location("make_bootanim", Path(ROOT) / "tools/bootanim/make_bootanim.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_ball_bounces_then_is_the_movies():
+    m = generator()
+    scale = [m.bounce(k)[0] for k in range(0, m.POP + m.SETTLE + 1)]
+    assert scale[0] == pytest.approx(1 + m.OVERSHOOT) and m.bounce(0)[1] == pytest.approx(1)
+    # a real bounce (user, 2026-12-21: v20 only went 3 % under): well under, then over again
+    assert min(scale) < 0.9 and max(scale[5:]) > 1.03
+    # the movie's own ball from the last redrawn frame on: no jump where the movie takes over
+    assert m.bounce(m.POP + m.SETTLE) == pytest.approx((1.0, 1.0))
+
+
+def test_click_just_before_the_hit_and_movie_in_its_own_time():
+    m = generator()
+    lag = m.sound_lag()
+    # the movie's frame JOIN is the intro's last frame, and the sound is delayed by as much
+    assert m.HOLD + m.MORPH + m.POP - 1 == m.JOIN + lag
+    click = m.CLICK_S * m.FPS + lag
+    peak = m.HOLD + m.MORPH - 1
+    assert 0 < peak - click <= 2
+
+
+def test_install_and_play_ours_first():
+    text = SPLASH.read_text(encoding="utf-8")
+    assert "/../src/q1splash/quest1-boot_450x450.webm" in text
+    play = text[text.index("cat > /usr/local/sbin/q1splash-play"):]
+    assert play.index("M=/usr/local/share/q1splash/boot.webm") < play.index("steamframe_startup_450x450.webm")
+    # q1logo's cached first frame is the new movie's from the next boot on, written whole or not at all
+    assert "head -c 810000 > /var/cache/q1splash/first.new" in text
+    assert "mv /var/cache/q1splash/first.new /var/cache/q1splash/first.rgba" in text
+
+
+def test_movie_shape():
+    data = MOVIE.read_bytes()
+    assert data[:4] == b"\x1a\x45\xdf\xa3" and len(data) < 2_000_000  # WebM (EBML), small
+    probe = shutil.which("ffprobe")
+    if not probe:
+        pytest.skip("no ffprobe")
+    out = json.loads(subprocess.run([probe, "-v", "error", "-show_streams", "-of", "json", str(MOVIE)],
+                                    capture_output=True, text=True, check=True, timeout=30).stdout)
+    v = [s for s in out["streams"] if s["codec_type"] == "video"][0]
+    a = [s for s in out["streams"] if s["codec_type"] == "audio"][0]
+    # what q1splash-play's pipeline decodes (matroskademux, vp9dec, opusdec) at q1splash's 450x450
+    assert (v["codec_name"], v["width"], v["height"], v["r_frame_rate"]) == ("vp9", 450, 450, "60/1")
+    assert a["codec_name"] == "opus"
+
+
+def test_frame_at_the_bootloader_logos_depth():
+    """q1logo and q1splash draw 123 px from each half's centre towards the nose, the depth of the bootloader's logo
+    (set by eye, 2026-12-21); at the lens axes (72 px, infinity) the logo jumped back when it replaced the
+    bootloader's."""
+    for name in ("q1splash.c", "q1logo.c"):
+        src = (Path(ROOT) / "src/q1splash" / name).read_text(encoding="utf-8")
+        assert "#define EYE_X 123\n" in src
+        assert "lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}" in src

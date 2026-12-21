@@ -1,7 +1,8 @@
 #!/bin/sh
-# Boot animation like the Steam Frame's: Steam's own Frame startup movie (steamframe_startup_450x450.webm,
-# in the user's Steam install: nothing of Valve's is shipped here), drawn straight on the panels, with
-# its sound, before Monado and SteamVR take the display.
+# Boot animation like the Steam Frame's, drawn straight on the panels with its sound, before Monado and SteamVR take
+# the display: ours, src/q1splash/quest1-boot_450x450.webm (2026-12-21, tools/bootanim/make_bootanim.py), Meta's logo
+# as Horizon OS shows it at boot, erased into the ball that starts the Steam Frame's startup movie (in the repository
+# with the user's approval, AGENTS.md section 3). Steam's own movie (steamframe_startup_450x450.webm) if ours is missing.
 # Run as root: sh holo-bootsplash.sh install <dir with q1splash.c and inc/ (kernel uapi msm_mdp_ext.h)>
 #             sh holo-bootsplash.sh install    (q1splash already built: tools/build-native.sh)
 #  - packages: GStreamer's VP9 (libvpx) and Matroska plugins
@@ -10,24 +11,25 @@
 #    The last frame stays lit until SteamVR shows its first one (Monado takes the panels over). Meanwhile
 #    the panels go off while the headset is not worn and come back with the logo (/run/quest1-splash-off)
 #  - quest1-bootlogo.service (enabled, /usr/local/lib/q1splash/q1logo): at sysinit, the animation's first frame (the
-#    Steam Frame logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
+#    Meta logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
 #    until q1splash takes over (holo-panel-off.service blanked the panels there until 2026-12-05)
-# Before Steam has been installed (first boot) there is no movie and nothing is shown.
 set -e
+# the animation, beside this script in the repository (installer/build_image.py copies src/ next to device/)
+A=$(cd "$(dirname "$0")" && pwd)/../src/q1splash/quest1-boot_450x450.webm
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
 	{ echo "usage: $0 install <q1splash source dir>" >&2; exit 2; }
 P="gst-plugins-base gst-plugins-good libvpx libpulse"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --noconfirm --needed $P
 
-# The bootloader's frame (Meta's logo) is replaced at sysinit by the animation's first frame, the Steam Frame logo,
-# where the animation starts, until q1splash plays the rest (src/q1splash/q1logo.c; 2026-12-05). Until then
+# The bootloader's frame is replaced at sysinit by the animation's first frame (Meta's logo since 2026-12-21; the
+# Steam Frame logo before), where the animation starts, until q1splash plays the rest (src/q1splash/q1logo.c; 2026-12-05). Until then
 # holo-panel-off.service blanked the panels there (no burn-in of the bootloader's frame): black until the animation.
 # q1logo still blanks them when no frame is cached yet (the first boot) or no animation comes in 90 s.
 systemctl disable holo-panel-off.service 2>/dev/null || true
 rm -f /etc/systemd/system/holo-panel-off.service
 cat > /etc/systemd/system/quest1-bootlogo.service <<'EOF'
 [Unit]
-Description=Steam Frame logo on the panels from early in the boot, until the boot animation (q1logo)
+Description=The boot animation's first frame on the panels from early in the boot, until the animation (q1logo)
 DefaultDependencies=no
 # the boot image's initramfs started it already, earlier (initrd/init)
 ConditionPathExists=!/run/quest1-bootlogo-early
@@ -54,11 +56,29 @@ for p in coreelements matroska vpx videoconvertscale opus audioconvert audioresa
 	ln -s /usr/lib/gstreamer-1.0/libgst$p.so $G/
 done
 
+mkdir -p /usr/local/share/q1splash
+if [ -f "$A" ]; then
+	install -m 644 "$A" /usr/local/share/q1splash/boot.webm.new
+	mv /usr/local/share/q1splash/boot.webm.new /usr/local/share/q1splash/boot.webm
+	# q1logo shows this movie's first frame from the next boot on, not the one cached from the previous movie (it
+	# would show it once more: q1splash only refreshes the cache once it plays). Decoded as q1splash-play does.
+	GST_PLUGIN_SYSTEM_PATH_1_0=$G GST_PLUGIN_PATH_1_0= GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin \
+		timeout 30 gst-launch-1.0 -q filesrc location=/usr/local/share/q1splash/boot.webm ! matroskademux ! vp9dec ! \
+		videoconvert ! video/x-raw,format=RGBA ! fdsink fd=1 2>/dev/null | head -c 810000 > /var/cache/q1splash/first.new || true
+	if [ "$(wc -c < /var/cache/q1splash/first.new)" = 810000 ]; then
+		mv /var/cache/q1splash/first.new /var/cache/q1splash/first.rgba
+	else
+		rm -f /var/cache/q1splash/first.new
+	fi
+fi
+
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/bash
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
-M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
+# ours (holo-bootsplash.sh), or Steam's own movie
+M=/usr/local/share/q1splash/boot.webm
+[ -f "$M" ] || M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
 [ -f "$M" ] || { echo "q1splash-play: no $M (Steam not installed yet)"; systemd-notify --ready; exit 0; }
 # The socket may exist before the card is up or during the initial PipeWire
 # restart. Keep the cached logo visible until the real output can take audio.
@@ -95,7 +115,7 @@ chmod 755 /usr/local/sbin/q1splash-play
 
 cat > /etc/systemd/system/quest1-bootsplash.service <<'EOF'
 [Unit]
-Description=Boot animation on the panels (the Steam Frame's startup movie)
+Description=Boot animation on the panels (Meta's logo into the Steam Frame's startup movie)
 # Start the bounded audio wait after gralloc. No unbounded session dependency.
 After=android-gralloc.service
 Wants=android-gralloc.service

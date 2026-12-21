@@ -414,3 +414,32 @@ is still up. The tool compiles and links against OpenVR's headers and library on
 checks it with `Q1_SDK_DIR`). **Not yet checked on the headset:** the time from boot to the panel (the unit's
 journal prints "Steam's VR page found after N s"), the panel's content when it opens that early, and the faster
 poll on a cold boot.
+
+## 2026-12-21 Our own boot animation, at the bootloader logo's depth
+
+The boot no longer starts on the Steam Frame logo. `src/q1splash/quest1-boot_450x450.webm` (4.98 s, 298 frames, VP9 and
+Opus, 0.7 MB) starts on the logo the bootloader shows (Meta's, same size and place), which turns into the Frame's blue
+ball, and then plays the end of the Frame's startup movie (the cube and the Steam logo) with its sound.
+`tools/bootanim/make_bootanim.py` makes it from Meta's logo (`/system/etc/meta_logo.png` of the Quest 1's system
+partition) and Steam's `steamframe_startup_450x450.webm`; the docstring gives the steps. Details asked by the user and
+kept in the script:
+
+- **Sound.** The movie's click (onset 0.369 s) falls on the ball's arrival. The whole sound is delayed by
+  `HOLD+MORPH+POP-1-JOIN` = 28 frames so that the click starts one frame before the ball's peak (user, on the earlier
+  version: the click came "too late, so it feels missed"), and from the joining frame on picture and sound are the
+  movie's own, in its time.
+- **Bounce.** The ball overshoots by 24 % and bounces (8.5-frame period, damped over 13 frames); the first 5 movie frames
+  after the join get their ball redrawn (`reball`) under the cube's lines, with the old edge's VP9 chroma ring removed.
+- **Install.** `device/holo-bootsplash.sh` installs it as `/usr/local/share/q1splash/boot.webm` and writes its first
+  frame to `/var/cache/q1splash/first.rgba` (what q1logo shows from the initramfs); `q1splash-play` plays it, Steam's
+  movie only when it is missing.
+- **Depth.** q1logo and q1splash drew at the lens axes (72 px from each half's centre, the picture at infinity); the
+  user saw the logo jump back when the OS replaced the bootloader's ("it recedes much further"; with the Frame logo it
+  was less visible). The Oculus logo in the splash partition (`splash`, 2880x1600 BMPs) sits 132 px towards the nose;
+  the Meta logo the bootloader really shows is not in any dump (xbl, abl), so the value was set by eye, one boot each:
+  132 a little closer, 120 farther, 126 and 124 slightly closer, 122 farther; 123 kept ("maybe a very slight move").
+
+Checked on the headset (2026-12-21, several boots): "298 frames shown, 0 failed commits", the cache not rewritten by
+q1splash (its first frame is the installed one), the sound played. Seen by the user: the animation sometimes lags.
+Monado starts during it (first frame at 16.4 s, Monado at 17.5 s, last frame 21.6 s: 5.2 s for 4.98 s of movie), since
+"Let Monado initialize while the movie waits for audio" above.
