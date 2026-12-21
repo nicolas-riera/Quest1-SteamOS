@@ -821,3 +821,46 @@ Extraction errors still fail the unit. A conversion failure preserves the
 previous files and leaves the stamp empty so the next start retries.
 Reboot always needs one generation. The repeated-start path was tested in
 temporary headset jobs with the live tracking directory read-only.
+
+## 2026-12-21 The hands' camera exposure
+
+Worn that day, the hands were lost most of the time, with the fingers barely answering: "the hands work roughly only
+in front of my screen; everywhere else, with the sunlight, they don't" (issue #84).
+
+The cause was the cameras' exposure in hands mode. trackingservice takes it from the Quest 1 engine's
+`ExposureControl` capability (version 2): one algorithm per camera purpose, whose settings ({duration in seconds, gain}
+per camera) it reads at each frame set. Read in trackingservice's memory:
+
+- purpose 0 is the headset's tracking;
+- purpose 1 is the hands: the Quest 1 hand tracker's `HandTrackingExposureControlWrapper`, a vector of 4 settings, all
+  5 ms at gain 3 for good. The Quest 1 hand tracker that would move them never runs with the v72 hands;
+- purpose 6 is the controllers' LEDs (a `FixedExposureControl` at 38 us, gain 3).
+
+The v72 engine's own auto exposure runs but never adjusts: "NIMBLE:ExposureControl: Unable to compute adjustment
+without histogram data" (its histograms come from DSP kernels that `q1hexagon.c` cannot translate).
+
+Measured: at 5 ms gain 3 the hands' pictures were saturated in a sunny room (median and 98th percentile both at
+255 of 255).
+
+The fix (`src/q1track/q1engines_expo.c`) is an auto exposure of ours. The frame sets that go to the v72 engine are
+measured: a histogram of every 8th pixel of each camera, every third frame set. The pixels' address is at +104 in
+ImageData v3; +16 and +24 hold the exposure and gain the frame was taken with. The product of duration and gain moves
+toward a 98th percentile of 200 (`expo_next` in `q1engines_expo.h`, tested by `test_q1engines_expo.c`):
+
+- the gain moves first, down to 1, then the duration, between 50 us and 4 ms (longer blurs a moving hand);
+- the product is halved at once when the pictures clip.
+
+The result is written into the wrapper's settings in place. Two other objects hold the wrapper directly, so replacing
+it in the capability's table changed nothing: the first try did that, and on purpose 6, the LEDs, which trackingservice
+never read again.
+
+- `/run/q1track/hands-exposure` ("<ms> <gain>") sets the exposure by hand, read once a second.
+- The journal of `android-trackingservice` has a line every 10 s with the setting, the pictures' median and 98th
+  percentile, and what the cameras had.
+
+Checked on the headset: within a second the setting went from 5 ms gain 3 to 0.05 ms gain 1, and the cameras had it;
+the pictures' median went from 255 to 80. Worn, in the same sunny room: "it's fixed".
+
+Left open: with a light source in view, the 98th percentile stays at 255, and the exposure sits at its floor. A darker
+room with a lamp in view may then give dark hands. A percentile that ignores the brightest spots, or the median, would
+handle that; to be measured worn before changing it.

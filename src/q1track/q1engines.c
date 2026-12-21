@@ -325,6 +325,8 @@ static int c_stale(struct hands *h, const unsigned char *items, size_t n)
 	return 0;
 }
 
+static void expo_frames(const unsigned char *items, size_t n); /* q1engines_expo.c */
+
 static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 {
 	unsigned char local[8][136], *v4 = n <= 8 ? &local[0][0] : malloc(n * 136);
@@ -338,6 +340,7 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 	for (size_t i = 0; i < n; i++)
 		c_frame(v4 + 136 * i, items + 112 * i);
 	VCALL(h->cons4, 64, void (*)(void *, const void *, size_t))(h->cons4, v4, n);
+	expo_frames(items, n); /* the hands' camera exposure (q1engines_expo.c) */
 	if (v4 != &local[0][0])
 		free(v4);
 	/* how many frame sets went in and how many hand results came out, every 30 s or so (hands mode: ~30 a second) */
@@ -412,8 +415,23 @@ static void *v72_hands(struct registry *r)
 	return &hands_obj;
 }
 
+#include "q1engines_expo.c" /* the hands' camera exposure from the v72 engine */
+
 static void *getcap(struct registry *r, const char *name, int version)
 {
+	{ /* what trackingservice asks for, each name and version once (2026-12-21: to see its ExposureControl version) */
+		static char seen[48][48];
+		static int nseen;
+		char key[48];
+		snprintf(key, sizeof(key), "%s %d", name, version);
+		int k = 0;
+		while (k < nseen && strcmp(seen[k], key))
+			k++;
+		if (k == nseen && nseen < 48) {
+			snprintf(seen[nseen++], sizeof(seen[0]), "%s", key);
+			say("trackingservice asks for %s %d", name, version);
+		}
+	}
 	if (version == 8 && !strcmp(name, "HandTracking")) {
 		void *h = v72_hands(r);
 		if (h)
@@ -422,6 +440,8 @@ static void *getcap(struct registry *r, const char *name, int version)
 	void *q1 = r->q1;
 	void *cap = (*(getcap_fn *)((*(char **)q1) + 8))(q1, name, version);
 	q1head_note_cap(cap); /* where the v72 hands find the Quest 1's head tracker (q1engines_head.c) */
+	if (version == 2 && !strcmp(name, "ExposureControl"))
+		expo_hook(r, cap);
 	return cap;
 }
 
