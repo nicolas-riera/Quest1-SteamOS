@@ -114,6 +114,29 @@ int main()
 		Captures none;
 		CHECK(none.Coming(0, out) == 0);
 	}
+	// lost, then carried on by Meta's tracker whose place for it is 40 cm off (2026-12-21, worn): it stays where it was
+	// lost and moves as Meta's moves it; found again, it fades to ours
+	{
+		Shown sh;
+		double t = 10;
+		for (int i = 0; i < 72; i++, t += 1.0 / 72)
+			sh.Step(Shown::kOurs, V3(0.1 + 0.001 * i, 1.0, -0.3), t);
+		const V3 lost = sh.At();
+		V3 m(0.5, 1.1, -0.2); // Meta's place for it
+		CHECK((sh.Step(Shown::kMeta, m, t) - lost).Norm() < 1e-9);
+		for (int i = 0; i < 144; i++, t += 1.0 / 72) // 2 s carried, Meta's place moving 10 cm along x
+			sh.Step(Shown::kMeta, m + V3(0.1 * i / 143, 0, 0), t);
+		CHECK((sh.At() - (lost + V3(0.1, 0, 0))).Norm() < 1e-6); // only Meta's motion, from where it was lost
+		const V3 ours(0.25, 1.0, -0.3), before = sh.At();
+		CHECK((sh.Step(Shown::kOurs, ours, t) - before).Norm() < 0.03); // no jump at the return: a fade (2 cm of 10 in a frame)
+		for (int i = 0; i < 36; i++, t += 1.0 / 72)
+			sh.Step(Shown::kOurs, ours, t);
+		CHECK((sh.At() - ours).Norm() < 0.001); // then ours within half a second
+		Shown held; // held where ours had it: fades in the same way
+		held.Step(Shown::kOurs, V3(0, 1, 0), 1);
+		held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.0 + 1.0 / 72);
+		CHECK((held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.5) - V3(0.02, 1, 0)).Norm() < 0.001);
+	}
 	printf(fails ? "test_wmr_vtouch: %d failure(s)\n" : "test_wmr_vtouch: ok\n", fails);
 	return fails ? 1 : 0;
 }

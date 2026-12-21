@@ -100,6 +100,41 @@ private:
 	double spread = 0;
 };
 
+//! Where the controller is shown as its source changes: ours (followed), Meta's (out of sight, carried on by Meta's
+//! tracker) or held. At a change the shown place is kept: the difference between the old source and the new one is
+//! added to the new one. Meta's prediction keeps it all the time it carries the controller, so the controller stays where
+//! ours lost it and moves only as Meta's tracker moves it; at the other changes it fades in kFadeS. Until 2026-12-21 it
+//! faded at every change, and in 60 ms the controller went to Meta's own place for it, wherever Meta's tracker had it:
+//! worn that day, it went in and out of sight and "teleports to a random place each time it loses the tracking; it must
+//! stay where it lost it" (user). In 10 s of that, Meta's tracker had seen the controller in 55 of its 781 poses.
+class Shown
+{
+public:
+	enum Source { kOurs = 0, kMeta = 1, kHeld = 2 };
+	//! from: where the source has it now; returns where it is shown
+	V3 Step(int source, const V3 &from, double now)
+	{
+		if (ever && source != by)
+			jump = at - from;
+		if (source != kMeta)
+			jump = jump * (last > 0 ? exp(-std::min(1.0, now - last) / kFadeS) : 0);
+		by = source, ever = true, last = now;
+		at = from + jump;
+		return at;
+	}
+	void Reset() { *this = Shown(); }
+	bool Ever() const { return ever; }
+	int By() const { return by; }
+	const V3 &At() const { return at; }
+
+private:
+	static constexpr double kFadeS = 0.06;
+	V3 at, jump;
+	double last = 0;
+	int by = -1;
+	bool ever = false;
+};
+
 //! The coming captures of the CONTROLLER frame sets, from the last ones' times
 class Captures
 {

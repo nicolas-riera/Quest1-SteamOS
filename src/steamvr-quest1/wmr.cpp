@@ -937,7 +937,8 @@ public:
 	void Reset()
 	{
 		filter.Reset(), feed.Reset(), link.Reset();
-		ever = placed = false, shownBy = -1, lastAt = 0, jump = q1opt::V3();
+		placed = false, metaSeenAt = 0;
+		shown.Reset();
 	}
 	//! the body's pose at t while sure of it (the stand-in's LEDs are drawn there for that capture)
 	bool At(int64_t t, q1opt::Pose &out) const
@@ -979,6 +980,8 @@ public:
 		if ((!metaHas || metaAge > 1.0) && link.Samples())
 			link.Reset();
 		const bool metaValid = metaHas && metaAge < 0.25;
+		if (metaValid && metaTracked)
+			metaSeenAt = now;
 		if (sure && metaTracked && metaAge < 0.02) {
 			link.Learn(e.pose, meta), off.push_back(link.Off(e.pose, meta)), raw.push_back((meta.p - e.pose.p).Norm());
 			Quest1WmrIn other;
@@ -996,24 +999,24 @@ public:
 			rot = body.R;
 		else if (known)
 			rot = e.pose.R;
-		const int source = sure ? 0 : byMeta ? 1 : 2;
+		const int source = sure ? q1vt::Shown::kOurs : byMeta ? q1vt::Shown::kMeta : q1vt::Shown::kHeld;
 		static const char *const kSource[3] = {"followed", "out of sight, carried on by Meta's tracker", "out of sight, held"};
-		if (source != shownBy || !ever)
-			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", kSource[source]);
 		const q1opt::V3 from = sure ? e.pose.p : byMeta ? body.p : place;
-		if (ever && source != shownBy) // another source: from where it was shown, the difference fading away
-			jump = at - from;
-		shownBy = source;
-		ever = placed = true;
-		jump = jump * (lastAt > 0 ? exp(-std::min(1.0, now - lastAt) / kFadeS) : 0);
-		lastAt = now;
+		// how far the new source has it from where it was shown, and how fresh Meta's sight of it is (2026-12-21)
+		if (shown.Ever() && source != shown.By())
+			WLog("quest1: WMR %s controller: %s, %.0f mm from where it was shown (Meta's tracker saw it %.1f s ago)\n",
+			     d->hand ? "right" : "left", kSource[source], (shown.At() - from).Norm() * 1e3,
+			     metaSeenAt > 0 ? now - metaSeenAt : -1.0);
+		else if (!shown.Ever())
+			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", kSource[source]);
+		const q1opt::V3 at = shown.Step(source, from, now); // where it was lost, while Meta's tracker carries it
+		placed = true;
 		byMetaS += byMeta ? now - lastStep : 0;
 		if (!sure && !byMeta) // out of sight and not carried on by Meta's tracker: why
 			(metaValid ? noLinkS : metaLostS) += now - lastStep;
 		lastStep = now;
 		if (sure)
 			place = e.pose.p, velocity = e.velocity;
-		at = from + jump;
 		if (now - statAt > 10) {
 			if (!off.empty() || byMetaS > 0 || metaLostS + noLinkS > 0) {
 				std::sort(off.begin(), off.end());
@@ -1061,7 +1064,7 @@ public:
 	}
 
 private:
-	static constexpr double kSureM = 0.06, kFadeS = 0.06, kVelocities = 0.5;
+	static constexpr double kSureM = 0.06, kVelocities = 0.5;
 	static q1opt::Quat ToQuat(const q1opt::M3 &r)
 	{
 		const q1opt::V3 v = q1opt::Log(r);
@@ -1071,14 +1074,15 @@ private:
 	q1opt::HandFilter filter;
 	ImuFeed feed;
 	q1opt::M3 rot;
-	q1opt::V3 place, velocity, at, jump;
+	q1opt::V3 place, velocity;
+	q1vt::Shown shown;
 	q1vt::Link link;
 	std::vector<double> off; //!< Meta's pose from ours, through the link, since the last log line
 	std::vector<double> raw; //!< the same, before the link
 	std::vector<double> rawOther; //!< Meta's pose from the other hand's controller
-	bool ever = false, placed = false;
-	int shownBy = -1; //!< 0 ours, 1 Meta's, 2 held
-	double lastAt = 0, lastStep = 0, byMetaS = 0, metaLostS = 0, noLinkS = 0, statAt = 0;
+	bool placed = false;
+	double lastStep = 0, byMetaS = 0, metaLostS = 0, noLinkS = 0, statAt = 0;
+	double metaSeenAt = 0; //!< the last time Meta's tracker had the stand-in in sight (tracked)
 };
 
 //! The driver's side of q1vtouch_shm.h (wmr_vtouch.h), written by the poses' thread at each update
