@@ -339,6 +339,11 @@ int main(int argc, char **argv)
 		perror("q1splash: FBIOBLANK unblank");
 	int lock_fd = -1;
 	int frames = 0, fails = 0, cur = 0;
+	// Frames shown late: more than two movie frames (60/s) after the one before, the stutter seen worn when the rest of
+	// the boot (Monado, Steam, SteamVR) starts during the movie (2026-12-21).
+	int late = 0;
+	int max_at = 0;
+	double last_t = 0, max_gap = 0;
 	const size_t size = (size_t)w * h * 4;
 	uint8_t *frame = malloc(size), *cached = malloc(size);
 	// While the decoder starts: the movie's first frame kept from the last boot (CACHE_FILE), which q1logo has shown
@@ -362,6 +367,16 @@ int main(int argc, char **argv)
 			fails++;
 			continue;
 		}
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		const double t = ts.tv_sec + ts.tv_nsec * 1e-9;
+		if (frames > 0 && t - last_t > max_gap) {
+			max_gap = t - last_t;
+			max_at = frames;
+		}
+		if (frames > 0 && t - last_t > 2.0 / 60 + 0.002)
+			late++;
+		last_t = t;
 		if (frames == 0) {
 			if (lock_fd < 0) {
 				mark_lit(); // also recover from a failed initial commit
@@ -376,7 +391,8 @@ int main(int argc, char **argv)
 		cur ^= 1;
 	}
 	free(cached);
-	printf("q1splash: %d frames shown, %d failed commits\n", frames, fails);
+	printf("q1splash: %d frames shown, %d failed commits, %d late (longest gap %.0f ms, before frame %d)\n", frames, fails,
+	       late, max_gap * 1000, max_at);
 	bool lit = true;
 	if (frames > 0 && !stop && hold_last_frame(fb, &bufs[cur ^ 1], lock_fd, &lit)) {
 		// Monado's now: no commit or blank from here (our buffers stay referenced by the display until its
