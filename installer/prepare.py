@@ -22,7 +22,7 @@ drive is checked against what is still to download, to stage and to build (the i
 Standard library only. --cleanup deletes the work folder (after flashing).
 Nothing here is ever shipped: every file comes from its owner's server on the user's machine.
 """
-import argparse, hashlib, importlib.util, io, json, lzma, os, re, shutil, sys, tarfile, tempfile, threading, time, urllib.request, zipfile
+import argparse, hashlib, http.client, importlib.util, io, json, lzma, os, re, shutil, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +67,17 @@ def sha256(path, prog=None):
     return h.hexdigest()
 
 
+RETRIES, RETRY_WAIT = 4, 5  # 2026-12-21: a mirror cut a redirect's body short (IncompleteRead), the CI run failed
+
+
+def transient(e):
+    """A download error worth another try: the connection dropped or timed out, or the server said 5xx / 429.
+    A 404 or 403 stays an error at once."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500 or e.code == 429
+    return True
+
+
 def fetch(url, dest, want=None, prog=None, size=None):
     """Download url to dest unless dest already has the wanted hash; returns the file's sha256."""
     if os.path.exists(dest) and want and sha256(dest) == want:
@@ -75,13 +86,26 @@ def fetch(url, dest, want=None, prog=None, size=None):
             prog.add(size or os.path.getsize(dest))
         return want
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp, h = dest + ".part", hashlib.sha256()
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, open(tmp, "wb") as f:
-        for b in iter(lambda: r.read(1 << 20), b""):
-            f.write(b)
-            h.update(b)
+    tmp = dest + ".part"
+    for attempt in range(1, RETRIES + 1):
+        h, n = hashlib.sha256(), 0
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, \
+                    open(tmp, "wb") as f:
+                for b in iter(lambda: r.read(1 << 20), b""):
+                    f.write(b)
+                    h.update(b)
+                    n += len(b)
+                    if prog:
+                        prog.add(len(b))
+            break
+        except (OSError, http.client.HTTPException) as e:
             if prog:
-                prog.add(len(b))
+                prog.add(-n)  # the next attempt counts its bytes again
+            if not transient(e) or attempt == RETRIES:
+                raise
+            log("retry", os.path.basename(dest), "(%s: %s)" % (type(e).__name__, e))
+            time.sleep(RETRY_WAIT * attempt)
     got = h.hexdigest()
     if want and got != want:
         os.remove(tmp)
@@ -103,6 +127,19 @@ def place(src, dst):
         os.link(src, dst)
     except OSError:
         shutil.copyfile(src, dst)
+
+
+def read_url(url, timeout=60):
+    """A small file (a manifest, a package database) in memory, with fetch()'s retries."""
+    for attempt in range(1, RETRIES + 1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if not transient(e) or attempt == RETRIES:
+                raise
+            log("retry", url.rsplit("/", 1)[-1], "(%s: %s)" % (type(e).__name__, e))
+            time.sleep(RETRY_WAIT * attempt)
 
 
 def head_size(url):
@@ -131,8 +168,7 @@ def vdf(text):
 
 
 def steam_manifest(src):
-    with urllib.request.urlopen(urllib.request.Request(src["cdn"] + src["channel"], headers=UA), timeout=60) as r:
-        text = r.read().decode()
+    text = read_url(src["cdn"] + src["channel"]).decode()
     plat = next(iter(vdf(text).values()))
     return text, plat, {k: v for k, v in plat.items() if isinstance(v, dict) and "file" in v}
 
@@ -221,7 +257,7 @@ def fetch_chunk(url, dest, size, prog, tries=6):
             os.replace(tmp, dest)
             prog.add(size)
             return
-        except OSError:  # URLError and timeouts are OSErrors
+        except (OSError, http.client.HTTPException):  # URLError and timeouts are OSErrors; IncompleteRead is not
             if t == tries - 1:
                 raise
             time.sleep(1 + 2 * t)
@@ -277,8 +313,7 @@ def step_prebuilt(src, dl, stage, rep, prog):
             prog.add(os.path.getsize(os.path.join(out, f)))
         rep["prebuilt"] = {"local": LOCAL_PREBUILT}
         return
-    with urllib.request.urlopen(urllib.request.Request(src["base"] + "manifest.json", headers=UA), timeout=60) as r:
-        man = json.load(r)
+    man = json.loads(read_url(src["base"] + "manifest.json"))
     prog.total = sum(man["files"][f]["size"] for f in src["files"])
     for f in src["files"]:
         d = os.path.join(dl, "prebuilt", f)
@@ -292,8 +327,7 @@ def pacman_dbs(src):
     dbs = {}
     for repo in src["repos"]:
         url = src["server"].format(repo=repo) + repo + ".db"
-        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
-            raw = r.read()
+        raw = read_url(url)
         pk = {}
         with tarfile.open(fileobj=io.BytesIO(lzma.decompress(raw) if raw[:6] == b"\xfd7zXZ\x00" else raw)) as t:
             for m in t:
