@@ -62,3 +62,32 @@ def test_read_url_retries(monkeypatch):
     monkeypatch.setattr(prepare.urllib.request, "urlopen", lambda *a, **k: answers.pop(0))
     monkeypatch.setattr(prepare, "RETRY_WAIT", 0)
     assert prepare.read_url("http://x/manifest.json") == b"{}"
+
+
+def test_redirect_with_a_body_never_sent(monkeypatch):
+    """A 302 that announces a body and closes the connection without it (a package mirror, 2026-12-21) is followed."""
+    import socket, threading
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    port = srv.getsockname()[1]
+
+    def serve():
+        for _ in range(2):
+            c, _a = srv.accept()
+            req = b""
+            while b"\r\n\r\n" not in req:
+                req += c.recv(4096)
+            if req.startswith(b"GET /a "):
+                c.sendall(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:%d/b\r\nContent-Length: 164\r\n"
+                          b"Connection: close\r\n\r\n" % port)
+            else:
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(prepare, "RETRIES", 1)
+    try:
+        assert prepare.read_url("http://127.0.0.1:%d/a" % port, timeout=10) == b"ok"
+    finally:
+        srv.close()

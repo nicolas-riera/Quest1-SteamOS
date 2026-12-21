@@ -67,7 +67,31 @@ def sha256(path, prog=None):
     return h.hexdigest()
 
 
-RETRIES, RETRY_WAIT = 4, 5  # 2026-12-21: a mirror cut a redirect's body short (IncompleteRead), the CI run failed
+RETRIES, RETRY_WAIT = 4, 5  # downloads cut short: the connection dropped or timed out
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Redirects followed even when the server announces a body it never sends. urllib reads a redirect's body before
+    it follows the redirect; on 2026-12-21 a mirror of Holo's packages answered 302 with "Content-Length: 164" and
+    closed the connection at 0 bytes, so every try failed the same way (IncompleteRead) and the full image CI run with
+    it, twice. The body of a redirect is never used."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        read = fp.read
+
+        def read_what_came(*a):
+            try:
+                return read(*a)
+            except http.client.IncompleteRead as e:
+                return e.partial
+
+        fp.read = read_what_came
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+urllib.request.install_opener(urllib.request.build_opener(_Redirects))
 
 
 def transient(e):
