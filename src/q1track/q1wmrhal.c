@@ -22,7 +22,9 @@
  * Cost: no thread of its own. The HAL's stream thread comes by for every headset IMU sample (1000 a second): four times a
  * second it looks at q1wmrd's and the driver's shared memory; a WMR controller standing in gives 500 records a second.
  */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -37,10 +39,13 @@
 
 #define EXPORT __attribute__((visibility("default")))
 #define LOG(...) fprintf(stderr, "q1wmrhal: " __VA_ARGS__)
+#ifndef REAL_SYM /* test_q1wmrhal_wait.c gives its own libsyncboss */
+#define REAL_SYM(name) dlsym(RTLD_NEXT, name)
+#endif
 #define REAL(ret, name, ...) \
 	static ret (*real)(__VA_ARGS__); \
 	if (!real) \
-	*(void **)&real = dlsym(RTLD_NEXT, name)
+	*(void **)&real = REAL_SYM(name)
 
 static int64_t mono_ns(void)
 {
@@ -336,11 +341,20 @@ static void list_edit(struct sb_device *out, int n)
 	}
 }
 
+/* The thread inside libsyncboss' wait for us. That wait ends with a call to syncboss_input_enumerate through its own
+ * PLT, which this library takes too: there it must be libsyncboss' own, the wait below adds ours once. 2026-12-21: it
+ * added our part a second time, so the generation the HAL got back never was libsyncboss' plus ours, and every wait
+ * after the first change of a stand-in returned at once: the HAL's controller thread asked SyncBoss for the list every
+ * 5 ms, and logged three lines each time (~300 lines a second in the journal, controllers on or off). */
+static int g_waiting_tid;
+
 EXPORT int syncboss_input_enumerate(void *hal, struct sb_device *out, int *count, uint32_t *gen)
 {
 	REAL(int, "syncboss_input_enumerate", void *, struct sb_device *, int *, uint32_t *);
 	if (!real)
 		return -ENOSYS;
+	if (__atomic_load_n(&g_waiting_tid, __ATOMIC_ACQUIRE) == gettid())
+		return real(hal, out, count, gen);
 	uint32_t g = 0;
 	const int r = real(hal, out, count, &g);
 	if (!r && out && count)
@@ -383,7 +397,9 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *hal, uint32
 		uint32_t g = want;
 		if (count)
 			*count = cap;
+		__atomic_store_n(&g_waiting_tid, gettid(), __ATOMIC_RELEASE);
 		int r = real(hal, &g, slice, out, count);
+		__atomic_store_n(&g_waiting_tid, 0, __ATOMIC_RELEASE);
 		const int slice_over = r == -ETIMEDOUT || (r == 0 && g == want);
 		if (!slice_over || left <= slice) {
 			if (!r && out && count && g != want) {

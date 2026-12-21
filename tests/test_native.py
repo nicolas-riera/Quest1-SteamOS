@@ -46,6 +46,7 @@ NATIVE = [
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1wmrhal_wait.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),
@@ -69,6 +70,8 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # gettid(), mmap(), stat() (it includes q1wmrhal.c whole)
+    "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal maps the shared memory of q1wmrd and the driver",
     # mkdtemp(), utime()
     "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()

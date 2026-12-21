@@ -1087,6 +1087,30 @@ mode (Meta's pose there is the truth): drawn spots 0.13 px from the truth's, the
 
 Left: for about a second after a hotswap the link is not learnt yet (10 poses), and a controller hidden then is held.
 
+### The sensors HAL polled SyncBoss every 5 ms (2026-12-21)
+
+A CPU census of the headset at rest, WMR controllers off: Meta's sensors HAL took 19 % of a core and wrote ~316 lines a
+second into the journal (it lives in RAM, 64 MB: it held only 12-15 minutes). Its controller thread (`CtrlStChanger`)
+asked SyncBoss for the controller list every 5 ms and logged "Reporting controller info" 60 times a second, always with
+the same change token, 153092144.
+
+libsyncboss' `syncboss_input_wait_for_device_change_and_enumerate` ends with a call to `syncboss_input_enumerate`
+through its own PLT (read in its code), so that call lands in q1wmrhal's wrapper too. That wrapper added our part of
+the generation (the stand-in changes, `g_vgen << 20`), and the wait's wrapper added it a second time: 153092144 is
+libsyncboss' 48 plus 2 x 73 << 20. The HAL then waited for a generation libsyncboss never had, and every wait returned
+at once, from the first stand-in change after a start of Meta's stack until its next restart.
+
+The wrapper now passes the call through untouched on the thread that is inside libsyncboss' wait (its thread id is kept
+around that call); the wait's wrapper adds our part once. `src/q1track/test_q1wmrhal_wait.c` includes q1wmrhal.c with a
+libsyncboss that ends its wait the same way: the old code gives 153092144 and waits that return at once, the new one
+waits its whole time with the generation unchanged, and still sees a change of the list and of a stand-in.
+
+On the headset, after the restart of Meta's stack (panels on for it, bench drop-in at brightness 2): the new library
+mapped in the HAL, 5000 of 5000 head samples valid, 14 journal lines a second instead of 316, the HAL at 16 % (19.4 %
+before; most of the rest is its IMU stream thread, `SBEventHandler`), `CtrlStChanger` near 0. The case itself needs a
+stand-in change, i.e. a WMR controller in use: to check the next time they are (`journalctl | grep -c "Reporting
+controller info"` over a minute stays small).
+
 ## Left to do
 
 - The flash phase lock worn: the "WMR tracking" lines give `flash at` (the phase kept) and `looking` (frame sets spent
