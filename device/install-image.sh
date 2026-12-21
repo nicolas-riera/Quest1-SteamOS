@@ -31,6 +31,11 @@ EOF
 	export PATH=/run/q1-image-shim:$PATH
 fi
 
+# --- SSH -----------------------------------------------------------------------------------------------------
+# native-setup.sh (the setup step, before the pkgs step) could not enable sshd: openssh is installed by pkgs.
+# A freshly built image came up without SSH.
+systemctl enable sshd.service
+
 # --- users: Android's network groups (paranoid network, firstboot.sh) and Steam's user ----------------------
 sh "$D/firstboot.sh" || true   # its last line probes the network: no network during the build
 for g in render video audio input wheel; do getent group $g >/dev/null || groupadd -r $g; done
