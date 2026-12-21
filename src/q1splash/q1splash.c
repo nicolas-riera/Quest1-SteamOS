@@ -65,11 +65,16 @@ typedef struct {
 #define PANEL_W 1440
 #define PANEL_H 1600
 
-// Each lens axis in its half of the buffer, as Monado's warp has it (comp_window_mdp.c: lens centre
-// 2.986 mm towards the nose and 2.72 mm up from the panel centre, 41.25 um pixels, the buffer seen turned
-// by 180 degrees): the image sits
-// at infinity, centered in both eyes.
-static const int lens_x[2] = {PANEL_W / 2 + 72, PANEL_W / 2 - 72}, lens_y = PANEL_H / 2 + 66;
+// Where the frame sits in each half of the buffer (the buffer seen turned by 180 degrees). Height: the lens axis, as
+// Monado's warp has it (comp_window_mdp.c: lens centre 2.72 mm up from the panel centre, 41.25 um pixels). Across:
+// 123 px towards the nose from each half's centre, so that the boot logo stays at the depth of the logo the bootloader
+// draws before it. Until 2026-12-21 it was the lens axis (2.986 mm, 72 px): the picture sat at infinity and moved back
+// when the bootloader's frame was replaced (user: "it recedes much further"). The Oculus logo in the splash partition's
+// 2880x1600 frame is 132 px towards the nose; the Meta logo the bootloader shows is not in any dump, so the value was
+// set by eye, one boot each (2026-12-21): 132 a little closer, 120 farther, 126 and 124 slightly closer, 122 farther, 123
+// "maybe a very slight move".
+#define EYE_X 123
+static const int lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}, lens_y = PANEL_H / 2 + 66;
 
 #define HOLD_FILE "/run/quest1-splash-hold"
 #define OFF_FILE "/run/quest1-splash-off"
@@ -294,7 +299,7 @@ static void mark_lit(void)
 int main(int argc, char **argv)
 {
 	int w = argc > 1 ? atoi(argv[1]) : 450, h = argc > 2 ? atoi(argv[2]) : 450;
-	if (w <= 0 || h <= 0 || w > PANEL_W - 2 * 72 || h > PANEL_H - 2 * 66) {
+	if (w <= 0 || h <= 0 || w > 2 * (PANEL_W / 2 - EYE_X) || h > PANEL_H - 2 * 66) {
 		fprintf(stderr, "usage: %s <width> <height> < rgba-frames\n", argv[0]);
 		return 2;
 	}

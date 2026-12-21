@@ -32,8 +32,9 @@
 
 #define PANEL_W 1440
 #define PANEL_H 1600
-// as q1splash.c: each lens axis in its half of the buffer
-static const int lens_x[2] = {PANEL_W / 2 + 72, PANEL_W / 2 - 72}, lens_y = PANEL_H / 2 + 66;
+// as q1splash.c: where the bootloader draws its logo across, the lens axis in height
+#define EYE_X 123
+static const int lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}, lens_y = PANEL_H / 2 + 66;
 
 #define LIT_FILE "/run/quest1-splash-lit"
 #define MONADO_DIR "/run/monado"
@@ -79,7 +80,7 @@ int main(int argc, char **argv)
 	}
 	// the frame
 	const size_t fsize = (size_t)w * h * 4;
-	uint8_t *frame = w > 0 && h > 0 && w <= PANEL_W && h <= PANEL_H ? malloc(fsize) : NULL;
+	uint8_t *frame = w > 0 && h > 0 && w <= 2 * (PANEL_W / 2 - EYE_X) && h <= PANEL_H - 2 * 66 ? malloc(fsize) : NULL;
 	int ff = open(argv[1], O_RDONLY | O_CLOEXEC);
 	struct stat st;
 	if (!frame || ff < 0 || fstat(ff, &st) || (size_t)st.st_size != fsize || read(ff, frame, fsize) != (ssize_t)fsize)
