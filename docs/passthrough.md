@@ -1143,3 +1143,19 @@ Two facts learnt on the way:
   pipeline section's "frames flow only while the panels' TE runs" was true when it was written; it no longer is.
 - The depth at the cameras' 30 a second (the room view marked shown, nothing else) took vrserver from 15 to 61 % of a
   core. That is the depth's cost while the room view is shown.
+
+## The room view left on with the headset put down (2026-12-21)
+
+A CPU census of the headset on the table, room view left on, panels off (not worn): vrserver had a thread at 59 % of a
+core and q1-ptprovider took 14 %, for pictures nobody could see. vrcompositor still takes the provider's frames then, at
+the 2 frames a second the compat layer holds it to (`quest1_display_present.c`), so the provider counted as read: it
+marked `/dev/shm/quest1-roomview.shown` (the driver computed the depth 30 times a second) and drew every camera frame.
+
+The provider now asks `roomview::Seen` ([roomview_seen.h](../src/camtap/roomview_seen.h)) four times a second: the room
+view counts as seen while the panels are lit (no `/tmp/quest1-panels-off`) or while Steam Link VR streams
+(`/tmp/quest1-streaming` fresh). Unseen, it leaves the file alone and draws at its idle pace, a frame every 1.5 s, as when
+the room view is closed. Measured on the table, same boot: vrserver's depth thread gone (59 % to under 0.5 %), the
+provider from 14 % to under 0.5 %. At the put-on, the driver's mesh still holds its last depth (camera.cpp keeps it while
+hidden) and the depth comes back within half a second; the first frames the compositor shows may be up to 1.5 s old,
+placed in the room by their capture pose. q1view's depth wake touches the file itself and is not affected.
+`src/camtap/test_roomview_seen.cpp` checks the flag files' cases.

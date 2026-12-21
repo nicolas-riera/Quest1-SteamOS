@@ -53,6 +53,7 @@ static const char *const kShownPath = "/dev/shm/quest1-roomview.shown";
 #include "../steamvr-quest1/camera_views.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
 #include "roomview_gpu.h"
+#include "roomview_seen.h"
 #include "roomview_steamvr.h"
 
 using namespace vr;
@@ -610,6 +611,8 @@ int main()
 	int64_t lastTake = 0;       // when the compositor last took a frame of ours
 	int64_t stallSince = 0, lastStallLog = 0;
 	int64_t lastShownMark = 0; // when kShownPath was last touched
+	int64_t seenAt = 0;        // when roomview::Seen was last asked
+	bool seen = true;
 	HmdMatrix34_t head = {};   // the head pose at the frame set's capture
 	HmdMatrix34_t lastHead = {}; // and at the last one drawn
 	bool haveLastHead = false;
@@ -632,6 +635,8 @@ int main()
 	auto markShown = [&](int64_t now) { // the roomview shows: driver_quest1 computes its depth
 		if (now - lastShownMark > 250000000LL) {
 			lastShownMark = now;
+			if (!seen) // taken for nobody (roomview_seen.h)
+				return;
 			int sf = open(kShownPath, O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
 			if (sf >= 0) {
 				futimens(sf, nullptr);
@@ -705,8 +710,15 @@ int main()
 			printf("ptprovider: the compositor freed the ready frame: reading\n");
 			fflush(stdout);
 		}
+		if (now - seenAt > 250000000LL) {
+			seenAt = now;
+			seen = roomview::Seen();
+		}
 		{
-			bool reading = now - lastTake < 1000000000LL;
+			// Taken for nobody (the headset put down, 2 frames a second): the idle round's pace, a frame every 1.5 s, as
+			// when the room view is closed. 2026-12-21: drawing every camera frame for it was 14 % of a core; the first
+			// frames after the put-on may be that old, placed in the room by their capture pose all the same.
+			bool reading = now - lastTake < 1000000000LL && seen;
 			int target[2] = {-1, -1};
 			if (reading || now - lastIdle >= 1500000000LL) {
 				for (int c = 0; c < 2; c++)

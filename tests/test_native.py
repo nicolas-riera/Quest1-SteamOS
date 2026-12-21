@@ -26,6 +26,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_roomview_mesh.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/camtap/test_roomview_gpu.cpp", "c++", ["-std=gnu++17", "-O2", "-ldl"] if os.name != "nt" else ["-std=gnu++17"]),
     ("src/camtap/test_roomview_sync.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/camtap/test_roomview_seen.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
@@ -68,6 +69,8 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # mkdtemp(), utime()
+    "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()
     "src/monado/src/xrt/compositor/main/test_cpu_floor.c": "the floor is written to Linux's cpufreq sysfs files",
 }
