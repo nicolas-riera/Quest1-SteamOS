@@ -258,6 +258,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	const bool handRead = q1hands::Read(h, &hf);
 	if (handRead && hf.valid)
 		systemHands = hf.handsMode;
+	if (handRead && hf.valid)
+		hd.handsReadAt = now;
 	hd.listedKnown = handRead && hf.valid && hf.headValid;
 	if (!hd.listedKnown || hf.controllerConnected)
 		hd.unlistedSince = 0;
@@ -265,8 +267,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.unlistedSince = now;
 	if (hd.listedKnown) // (a WMR controller's place, below: a Touch controller asleep on the table is still connected)
 		hd.listed = !hd.unlistedSince || now - hd.unlistedSince < kUnlistedS;
-	else if (!handRead)
-		hd.listed = now - hd.lastValid < kUnlistedS;
+	else if (!handRead) // one unread update changes nothing (wmr_mode.h)
+		hd.listed = ListedWithoutQ1handsd(hd.listed, now - hd.handsReadAt, now - hd.lastValid, kUnlistedS);
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
 	bool ossdkPress = false;          // a press or a touch on this Touch controller asleep in the hands mode

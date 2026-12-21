@@ -38,6 +38,12 @@ int main()
 	// a WMR controller alone, or of the other side: its own hand
 	CHECK(!WmrTakesOtherHand(true, false, false, false));
 	CHECK(!WmrTakesOtherHand(true, false, true, false));
+	// 2026-12-21: the right Touch asleep (listed, no pose for minutes), one update without q1handsd: still listed
+	CHECK(ListedWithoutQ1handsd(true, 0.02, 300, 5));
+	CHECK(!WmrTakesOtherHand(true, true, ListedWithoutQ1handsd(true, 0.02, 300, 5), false));
+	// q1handsd gone for longer: the pose decides, as before
+	CHECK(!ListedWithoutQ1handsd(true, 6, 300, 5));
+	CHECK(ListedWithoutQ1handsd(false, 6, 1, 5));
 	// hotswap: one controller of a kind alone is the one in use
 	{
 		WmrHotswap h;

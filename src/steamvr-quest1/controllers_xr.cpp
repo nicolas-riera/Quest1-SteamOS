@@ -160,6 +160,7 @@ struct Hand
 	Vec wmrRestPos; //!< where it was put down
 	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
+	double handsReadAt = -1e9; //!< the last update q1handsd's shared memory was read
 	double angSpeed = 0;      //!< rad/s
 	double quietSince = 0;
 	int moveTicks = 0;

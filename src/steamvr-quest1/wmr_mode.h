@@ -24,6 +24,17 @@ inline bool WmrReplacesTouch(bool wmrThisHand, bool touchOtherHand, bool wmrOthe
 	return wmrThisHand && (touchOtherHand || wmrOtherHand);
 }
 
+//! Whether a Touch controller counts as listed at an update where q1handsd's shared memory could not be read (a copy
+//! during its write, or an update over 300 ms old): the last answer while q1handsd was read less than unlistedS ago, and
+//! only then whether its pose was valid lately. 2026-12-21 (user, worn): "with just the left WMR controller it is the left
+//! Touch in Steam Link VR, until it randomly becomes the right one". The right Touch controller was asleep on the table:
+//! listed, without a pose. One unread update made it unlisted, the WMR controller took SteamVR's right hand for that
+//! update (WmrTakesOtherHand), and was given the left one back 10 to 30 ms later; Steam Link VR kept the right one.
+inline bool ListedWithoutQ1handsd(bool before, double sinceReadS, double sinceValidS, double unlistedS)
+{
+	return sinceReadS < unlistedS ? before : sinceValidS < unlistedS;
+}
+
 //! Two controllers of one side and none of the other: SteamVR has one right hand and one left, the WMR one takes the
 //! free one.
 inline bool WmrTakesOtherHand(bool wmrThisHand, bool touchThisHand, bool touchOtherHand, bool wmrOtherHand)

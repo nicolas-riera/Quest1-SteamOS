@@ -1120,3 +1120,24 @@ controller info"` over a minute stays small).
 - Steam Link VR: tried with a stream; the reference controller's trackpad and menu button in the Touch A/B slots.
 - The dashboard's WMR bindings are SteamVR's (no long press to recenter).
 - The CPU time of the driver's two threads with both controllers, on the headset.
+
+## A lost controller stays where it was lost; the hand it is given (2026-12-21)
+
+Worn, two reports:
+
+- "Meta's prediction works badly: each time it loses the tracking the controller teleports to a random place; it must
+  stay where it lost it." At each change of source the shown place faded to the new source's in 60 ms, so a loss moved
+  the controller to Meta's own place for it, wherever Meta's tracker had it: in one 10 s window Meta's tracker had seen
+  the stand-in in 55 of its 781 poses (`Meta's poses ... tracked`), the rest its IMU-only prediction. `q1vt::Shown`
+  (`wmr_vtouch.h`) now keeps the offset at the switch for as long as Meta's tracker carries the controller: it stays
+  where ours lost it and moves only as Meta's prediction moves it; at the other changes (found again, held) the
+  difference fades as before. Each change logs how far the new source is from the shown place and how long ago Meta's
+  tracker saw the controller (the first one after the install: lost 47 mm off, Meta's sight 3.8 s old; found again
+  0.4 s later 252 mm away). Test: `test_wmr_vtouch.cpp`. User, worn: "the WMR controllers are fine".
+- "With just the left WMR controller it is the left Touch in Steam Link VR, until it randomly becomes the right one." The
+  driver log: "the right hand in SteamVR", then "the left hand" 10 to 30 ms later, each time. The right Touch controller
+  was asleep on the table: listed by libossdk, without a pose. When q1handsd's shared memory could not be read for one
+  update (a copy during its write, or an update over 300 ms old), the listing fell back to "a pose within 5 s": the
+  right hand counted as empty for that update, and `WmrTakesOtherHand` gave the WMR controller SteamVR's right hand.
+  `ListedWithoutQ1handsd` (`wmr_mode.h`) keeps the last answer while q1handsd was read less than 5 s ago. Test:
+  `test_wmr_mode.cpp`.
