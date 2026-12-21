@@ -320,14 +320,13 @@ static void known_save(void)
 	char tmp[64];
 	snprintf(tmp, sizeof(tmp), "%s.%d", KNOWN_PATH, (int)getpid());
 	FILE *f = fopen(tmp, "we");
-	if (f && fprintf(f, "%x %u %u\n", known_pix, known_w, known_h) > 0 && fclose(f) == 0) {
-		if (rename(tmp, KNOWN_PATH) < 0)
-			unlink(tmp);
-	} else {
-		if (f)
-			fclose(f);
+	if (!f)
+		return;
+	// closed once whatever happened: a full /dev/shm shows at fclose, which was then called again on the freed FILE
+	bool ok = fprintf(f, "%x %u %u\n", known_pix, known_w, known_h) > 0;
+	ok = fclose(f) == 0 && ok;
+	if (!ok || rename(tmp, KNOWN_PATH) < 0)
 		unlink(tmp);
-	}
 }
 
 static void stream_size(struct q1dec *e, uint32_t w, uint32_t h)

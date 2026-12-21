@@ -1,4 +1,5 @@
-"""A closed venus decoder should leave at most one packet queue for the next reset."""
+"""quest1_vdec.c: a closed venus decoder leaves at most one packet queue for the next reset; the stream size's file
+is closed once when /dev/shm is full."""
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,36 @@ def test_packet_queue_reuse(root, build_native):
                                              "-fdata-sections", "-Wl,--gc-sections"])
     subprocess.run([exe], check=True, timeout=10)
 
+
+def test_stream_size_file_closed_once_when_full(root, build_native):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("the decoder uses Linux V4L2 and ION")
+    exe = build_native(FULL, lang="c", flags=["-I" + str(Path(root) / "src/v4l2shim"), "-pthread", "-ffunction-sections",
+                                              "-fdata-sections", "-Wl,--gc-sections"])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+# (a write to a full file system fails at fclose, when the buffer goes out: the FILE is freed by then)
+FULL = r"""
+#define _GNU_SOURCE
+#include <stdio.h>
+static int closed;
+static FILE *open_full(const char *path, const char *mode) { (void)path, (void)mode; return fopen("/dev/full", "w"); }
+static int count_close(FILE *f) { return closed++ ? 0 : fclose(f); }
+#define fopen open_full
+#define fclose count_close
+#include "quest1_vdec.c"
+#include <assert.h>
+
+int main(void)
+{
+    program_invocation_short_name = "vrlink";
+    known_w = 1024, known_h = 4096, known_pix = 1;
+    known_save();
+    assert(closed == 1);
+    return 0;
+}
+"""
 
 PROBE = r"""
 #include "quest1_vdec.c"

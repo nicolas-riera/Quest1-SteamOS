@@ -619,6 +619,9 @@ static void TrustPaired()
 				int nul = open("/dev/null", O_WRONLY);
 				dup2(nul, 1);
 				dup2(nul, 2);
+				// (bluetoothctl waits for bluetoothd for ever when it is down, and this loop, which also finds the
+				// controllers, with it: the alarm outlives the exec)
+				alarm(10);
 				execlp("bluetoothctl", "bluetoothctl", "trust", de->d_name, (char *)nullptr);
 				_exit(127);
 			}

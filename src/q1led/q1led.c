@@ -798,6 +798,12 @@ static int set_main(int argc, char **argv)
 		return 1;
 	}
 	FILE *o = fdopen(fd, "w");
+	if (!o) {
+		perror("q1-led: " CONF);
+		close(fd);
+		unlink(tmp);
+		return 1;
+	}
 	for (int i = 0; i < n; i++)
 		fprintf(o, "%s\n", lines[i]);
 	fchmod(fd, 0644);

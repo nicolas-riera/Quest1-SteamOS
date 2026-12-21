@@ -174,7 +174,7 @@ EXPORT unsigned int eglChooseConfig(void *dpy, const int *attr, void *configs, i
 		return 0;
 	int a[64], n = 0;
 	if (attr) {
-		for (; attr[n] != EGL_NONE && n < 60; n += 2) {
+		for (; n < 60 && attr[n] != EGL_NONE; n += 2) {
 			a[n] = attr[n];
 			a[n + 1] = attr[n] == EGL_RENDERABLE_TYPE && (attr[n + 1] & EGL_OPENGL_BIT) ? EGL_OPENGL_ES3_BIT : attr[n + 1];
 		}
