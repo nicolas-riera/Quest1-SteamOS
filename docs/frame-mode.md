@@ -440,6 +440,8 @@ kept in the script:
   132 a little closer, 120 farther, 126 and 124 slightly closer, 122 farther; 123 kept ("maybe a very slight move").
 
 Checked on the headset (2026-12-21, several boots): "298 frames shown, 0 failed commits", the cache not rewritten by
-q1splash (its first frame is the installed one), the sound played. Seen by the user: the animation sometimes lags.
-Monado starts during it (first frame at 16.4 s, Monado at 17.5 s, last frame 21.6 s: 5.2 s for 4.98 s of movie), since
-"Let Monado initialize while the movie waits for audio" above.
+q1splash (its first frame is the installed one), the sound played. Seen by the user: the animation sometimes lags. q1splash now logs the frames shown late (more than two movie frames
+after the one before): after the full install below, 1 to 3 of 298 per boot, the longest gap 39-50 ms.
+Monado started during it on that boot (first frame at 16.4 s, Monado at 17.5 s, last frame 21.6 s: 5.2 s for 4.98 s of
+movie), since "Let Monado initialize while the movie waits for audio" above; once the whole repository was installed
+(docs/rootfs-build.md, 2026-12-21) the movie took 4.96-5.00 s.

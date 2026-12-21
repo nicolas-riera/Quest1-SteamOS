@@ -235,3 +235,29 @@ written once would go stale when the user picks a zone. Checked on a running hea
 `/etc/timezone` removed: after `systemctl restart steam` and `quest1-frame restart` the dashboard log held no "Invalid
 time zone" line and the bar drew. An earlier try that seemed to need `/etc/timezone` did not restart SteamVR, so the
 dashboard had not reloaded. Not checked on a freshly flashed image.
+
+## The development headset brought to the repository's state (2026-12-21)
+
+Until now the development headset had been changed piece by piece, by hand and by single `device/` scripts; many
+contributor changes (the modem split, the boot ordering of `holo-android-blobs`, the new units) had never run on it.
+On 2026-12-21 it was brought to exactly what an image built from `main` holds, the way the installer does it:
+
+1. **Binaries:** the `prebuilt` branch's `native-arm64.tar.zst` (CI, built from fc77750) unpacked over the root
+   (`tar --keep-directory-symlink`; a backup of the 759 files it replaced kept on `/userdata`), except the four built
+   by hand from later commits (q1splash, q1logo, `libq1wmrhal.so`, `q1-ptprovider`). It added `q1charger`,
+   `monado-gui` and `/usr/lib/quest1-native.json`.
+2. **Everything else:** `device/install-image.sh` run on the live system (not in a chroot, so the scripts' start and
+   restart ran for real), from a `git archive` of `main`, after a backup of `/etc`, `/usr/local` and the user's
+   `.config`. It ended with "install-image: done"; the only error was `hostname: command not found` (holo-identity.sh,
+   fixed since). It rewrote 33 units and 12 programs and added 14 files, among them `android-modem-prep`/`-rpc`/`-wifi`,
+   `q1-wifikeys`, `quest1-charge-poweroff`, `quest1-wait-steam` and `q1-wait-dashboard`.
+3. **Left from hand work, removed:** two drop-ins from 2026-11-02 that the repository's units already contain
+   (`android-ovrstub.service.d/skip-ipcbroker.conf`, `android-trackingservice.service.d/ipcbroker.conf`), the old
+   `holo-android-hals-install`, and the bridge drop-in `holo-audio.service.d/zz-audio-ready.conf` (the repository's
+   `holo-audio.service` now writes `/run/quest1-audio-ready` itself). The old `hands-v72.conf` in `/etc` is replaced
+   by the volatile one `holo-android-tracking` writes at each boot.
+
+Then six boots: no failed unit, Wi-Fi up, `quest1-output` the default sink, Meta's tracking, Monado, SteamVR and Steam
+up, the boot animation complete (298 frames, 0 failed commits, 1-3 frames late). One problem seen: Steam exits once
+at every boot (issue #156, also before this update). Its source tree passes the host tests (302 in WSL, 184 on
+Windows). Not checked: WMR controllers, charger mode (`q1charger`), worn use.

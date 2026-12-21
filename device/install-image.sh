@@ -5,8 +5,9 @@
 # enables units here (it ignores start/restart in a chroot). Idempotent.
 # Usage (root, in the image's chroot): sh install-image.sh      (run from a copy of the repository's device/, with its
 # tools/ and src/ beside it: installer/build_image.py, IMAGE_REPO_DIRS)
-# Checked against the development headset by reading the scripts only: the users and groups, the
-# holo-android-blobs and fakelogd units below were set up by hand there and are written here from that reading.
+# The users and groups, the holo-android-blobs and fakelogd units below were set up by hand on the development headset
+# and are written here from reading it. On 2026-12-21 this script ran whole on that headset (live, not in a chroot),
+# which then booted with every unit up (docs/rootfs-build.md).
 set -e
 D=$(cd "$(dirname "$0")" && pwd)
 T=$D/../tools
