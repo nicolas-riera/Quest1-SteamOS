@@ -47,6 +47,8 @@
 #include <unistd.h>
 #include <linux/android/binder.h>
 
+#include "ovr_power.h"
+
 #define PACK(a, b, c, d) (((a) << 24) | ((b) << 16) | ((c) << 8) | (d))
 #define PING_TRANSACTION PACK('_', 'P', 'N', 'G')
 #define DUMP_TRANSACTION PACK('_', 'D', 'M', 'P')
@@ -115,6 +117,9 @@ static int then_state; /* --then N: one second after the first client registers,
 static volatile sig_atomic_t then_pending, tick;
 static int remote_model = 2; /* RemoteStatus model field, --model N */
 static int power_state = 1;             /* 1 RUNNING, 2 STANDBY, 3 SLEEP */
+static int running_owed;                /* ovr_power.h */
+/* Monado's flag: made when it switches the panels off, removed before it powers them */
+static int panels_off(void) { return access("/tmp/quest1-panels-off", F_OK) == 0; }
 /* SIGWINCH: restart the cameras (SLEEP, then the state they were in). The sensors HAL takes some settings, such as
  * the mains frequency (device/q1-mains.py), only when the camera stream starts. A power signal meanwhile cancels the
  * way back: a standby that began during the pause stays a standby. */
@@ -362,8 +367,10 @@ static void add_client(uint32_t handle)
 	} w = {BC_REQUEST_DEATH_NOTIFICATION, handle, (binder_uintptr_t)(freeslot + 1)};
 	bwrite(&w, sizeof(w));
 	logf_("vrpowermanager: client registered, handle %u (slot %d)", handle, freeslot);
-	if (then_state)
+	if (ovr_client_came(power_state, then_state, panels_off(), &running_owed)) {
+		power_state = 1;
 		then_pending = 1;
+	}
 }
 
 static void drop_client(int i, const char *why)
@@ -747,6 +754,12 @@ static int loop(int want_reply, int32_t *reply_status)
 					tick = 0;
 					remote_reload();
 					remote_drain();
+					if (!sig_state && ovr_running_due(power_state, panels_off(), &running_owed)) {
+						logf_("the panels are on: RUNNING for the tracking started meanwhile");
+						power_state = 1;
+						notify_all();
+						then_pending = 1;
+					}
 					if (!then_pending)
 						remote_announce();
 				}

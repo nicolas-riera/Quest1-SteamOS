@@ -677,3 +677,20 @@ The running headset's HAL and pose bridge were active. Two checks 200 ms apart
 found a valid head flag and a publication less than a second old. No service
 was changed or restarted. See [performance.md](performance.md) for the
 read-only comparison. First valid pose and cold-start timing need repeat boots.
+
+## 2026-12-22: a trackingservice that starts again by itself gets its position back
+
+trackingservice powers the cameras on only when ovrstub's vrpowermanager tells it RUNNING. At the boot it is told so, and
+STANDBY a second later. One that systemd started again later was told STANDBY alone: the head kept its rotation and lost
+its position (status 85 instead of 8f) until the next sleep or restart of the stack. Reproduced with
+`systemctl restart android-trackingservice`.
+
+It can happen without a crash: woken by the power button and left on the table, the headset has its panels off, so the
+cameras have no frame sync and never start; trackingservice's own watchdog then ends it 16 s later ("power_state_transition
+appears stuck. Going down to recover.", seen once).
+
+ovrstub now says RUNNING, then STANDBY, to every client that comes (`src/ovrstub/ovr_power.h`, `test_ovr_power.c`). While
+Monado's `/tmp/quest1-panels-off` is there RUNNING is owed instead, or the watchdog would end trackingservice again and
+again: it is given within a second of the panels coming on. Checked on the headset: trackingservice restarted with the
+panels off, then the panels switched on (bench mode): position tracked. Restarted with the panels on: tracked within 9 s.
+No crash. Not tried: the wake by the button itself, with the headset put on more than 16 s later.

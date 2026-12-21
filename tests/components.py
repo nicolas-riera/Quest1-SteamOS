@@ -145,7 +145,7 @@ COMPONENTS = {
                         tests=["src/gamescopeid/test_config_site.c"],
                         headset="the quick menu's Performance tab with the installed Steam client"),
     "ovrstub": dict(owns=["src/ovrstub/"], build="host", lang=C, entries=[("src/ovrstub/ovrstub.c", ["-std=gnu11"])],
-                    tests=[], headset="binder"),
+                    tests=["src/ovrstub/test_ovr_power.c"], headset="binder"),
     "qcam": dict(owns=["src/qcam/"], build="host", lang=C, entries=[("src/qcam/qcam.c", ["-std=gnu11"])], tests=[],
                  headset="the cameras"),
     "sbimu": dict(owns=["src/sbimu/"], build="host", lang=C, entries=[("src/sbimu/sbimu.c", [])], tests=[],
