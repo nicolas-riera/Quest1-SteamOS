@@ -22,7 +22,7 @@ EOT
 cat > /etc/systemd/system/q1-camoverlay.service <<EOT
 [Unit]
 Description=Passthrough: head-locked camera view overlay (shown while /tmp/quest1-passthrough exists)
-After=quest1-steamvr.service
+After=quest1-steamvr.service quest1-vrsession.service
 BindsTo=quest1-steamvr.service
 
 [Service]
@@ -50,7 +50,7 @@ echo props > /etc/quest1-camera
 cat > /etc/systemd/system/q1-ptprovider.service <<EOT
 [Unit]
 Description=Passthrough: camera frames for SteamVR's room view (vrcompositor)
-After=quest1-steamvr.service
+After=quest1-steamvr.service quest1-vrsession.service
 BindsTo=quest1-steamvr.service
 
 [Service]

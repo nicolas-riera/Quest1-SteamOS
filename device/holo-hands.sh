@@ -17,7 +17,9 @@ esac
 cat > /etc/systemd/system/q1-handviz.service <<'UNIT'
 [Unit]
 Description=Tracked hands (Meta's hand mesh) and the floating system button as SteamVR overlays
-After=quest1-steamvr.service
+# after quest1-vrsession's wait for Steam's startup: its VR_Init started vrcompositor, whose StartVRDashboard reached
+# Steam before its startup was over, and Steam quit once at every boot (#156, 2026-12-21)
+After=quest1-steamvr.service quest1-vrsession.service
 BindsTo=quest1-steamvr.service
 
 [Service]

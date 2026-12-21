@@ -4,6 +4,7 @@ starting (#1, 2026-12-18). The shell script is taken out of the installer heredo
 fake systemctl and log file, with its constants shortened. What only the headset confirms is the real
 timing (docs/performance.md, 2026-12-18)."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -171,3 +172,34 @@ def test_log_created_or_replaced_during_start(tmp_path, initial):
         if p.poll() is None:
             p.kill()
             p.wait(timeout=2)
+
+
+# Units started with SteamVR that may connect to vrserver before Steam's startup is over. A Utility client (pairing)
+# does not start vrcompositor; quest1-vrsession is the wait itself.
+EARLY_OK = {"q1-pairing", "quest1-vrsession"}
+
+
+def steamvr_units():
+    """{unit name: its [Unit] text} for every unit the device scripts hang on quest1-steamvr.service."""
+    units = {}
+    for script in sorted((Path(ROOT) / "device").glob("*.sh")):
+        text = script.read_text(encoding="utf-8")
+        wanted = set(re.findall(r"add-wants quest1-steamvr\.service ([\w@.-]+)\.service", text))
+        for m in re.finditer(r"cat > /etc/systemd/system/([\w@.-]+)\.service <<'?(\w+)'?\n(.*?)\n\2\n", text, re.S):
+            name, body = m.group(1), m.group(3)
+            if name in wanted or "WantedBy=quest1-steamvr.service" in body:
+                units[name] = body.split("[Service]", 1)[0]
+    return units
+
+
+def test_steamvr_clients_start_after_the_steam_wait():
+    # 2026-12-21 (#156): q1-handviz's VR_Init started vrcompositor at Steam's paint, its StartVRDashboard reached Steam
+    # ~2 s before "System startup time", and Steam quit once at every boot though vrcmd waited.
+    units = steamvr_units()
+    for name in ("q1-handviz", "q1-camoverlay", "q1-ptprovider", "quest1-apps", "q1-perfhud", "quest1-frame-dashboard"):
+        assert name in units, name
+    for name, head in units.items():
+        if name in EARLY_OK:
+            continue
+        after = " ".join(l.split("=", 1)[1] for l in head.splitlines() if l.startswith("After="))
+        assert "quest1-vrsession.service" in after.split(), "%s starts before Steam's startup is over" % name

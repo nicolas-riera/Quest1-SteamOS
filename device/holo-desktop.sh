@@ -149,7 +149,7 @@ cat > /etc/systemd/system/quest1-apps.service <<'EOF'
 [Unit]
 Description=Apps started by Steam, each in its own SteamVR dashboard overlay (q1apps)
 Requires=quest1-steamvr.service
-After=quest1-steamvr.service xvfb.service
+After=quest1-steamvr.service quest1-vrsession.service xvfb.service
 PartOf=quest1-steamvr.service
 
 [Service]

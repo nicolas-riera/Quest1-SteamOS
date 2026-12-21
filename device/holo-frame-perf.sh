@@ -117,7 +117,7 @@ EOF
 cat > /etc/systemd/system/q1-perfhud.service <<'EOF'
 [Unit]
 Description=Performance overlay (Steam's Performance Overlay Level) as a head-locked SteamVR overlay
-After=quest1-steamvr.service
+After=quest1-steamvr.service quest1-vrsession.service
 BindsTo=quest1-steamvr.service
 
 [Service]

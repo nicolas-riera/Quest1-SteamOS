@@ -3,6 +3,22 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-21: Steam's exit at every boot was q1-handviz starting vrcompositor (#156)
+
+Steam's first start quit cleanly at every boot (`NRestarts=1`, 8 boots on 2026-12-21) although vrcmd waits for
+Steam's "System startup time" line (`quest1-wait-steam`, 2026-12-18/19). vrserver.txt of one such boot: q1-handviz
+connected at 15:19:50.13 (`VRApplication_Background`), its `VRMsg_StartVRCompositor` started vrcompositor, and
+`Connected to Steam, calling StartVRDashboard` followed at 51.16; Steam's paint was at 49, its "System startup time" at
+53, its exit at 54.4, vrcmd's connect only at 55.2. The wait held vrcmd back, but every other OpenVR client started
+with `quest1-steamvr.service` was ordered after SteamVR alone: q1-handviz reached vrserver first. The boots of
+2026-12-18 that kept Steam had `StartVRDashboard` after that line, the failing ones before it.
+
+q1-handviz, q1-camoverlay, q1-ptprovider, quest1-apps and q1-perfhud now start after `quest1-vrsession.service`, whose
+`ExecStartPre` is the wait, as quest1-frame-dashboard already did (q1-pairing, a Utility client that starts no
+compositor, stays early). `tests/test_vrsession_wait.py` checks it for every unit the device scripts hang on
+`quest1-steamvr.service`. Two boots: `NRestarts=0`, vrcmd then vrcompositor connecting ~1.5 s after "System startup
+time", `StartVRDashboard` ~2 s after it. Steam's UI is up once, ~15 s sooner than through the restart.
+
 ## 2026-12-20: the big cores at 1651 MHz at least while the panels are on, as Meta's VR mode
 
 Panels on (nobody wearing it), dashboard, no stream. A system-wide `simpleperf` sample (3 s) put Monado's vsync thread
