@@ -10,9 +10,15 @@
 // Usage: q1-perfhud (as steamos, SteamVR running; retried by systemd). Env: PERFHUD_CONF (mangohud.conf path),
 // PERFHUD_DIST (m, 1.0), PERFHUD_X, PERFHUD_Y (m, -0.28 / 0.22: top left of the view), PERFHUD_WIDTH (m, 0.26),
 // PERFHUD_LEVEL (fixed level, ignores the file), PERFHUD_DEBUG=1.
+// It also ends game launches that died before connecting to SteamVR (launch_watch.h): of our tools it is the one always
+// connected, so this costs no process.
+#include "launch_watch.h"
+
 #include <openvr.h>
 
 #include <dirent.h>
+#include <signal.h>
+#include <spawn.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -222,8 +228,54 @@ static std::string Fmt(const char *f, ...)
 	return b;
 }
 
-int main()
+// q1-perfhud --end-launch KEY PID: takes a dead launch's application over and leaves. The dashboard closes a launch with
+// CancelApplicationLaunch, which ends "Starting" but keeps the dead pid (then the game still shows as running); vrserver
+// drops an application's pid when that process disconnects, so a short-lived process of ours has to be that process.
+static int EndLaunch(const char *key, uint32_t pid)
 {
+	EVRInitError err = VRInitError_None;
+	VR_Init(&err, VRApplication_Background);
+	if (err != VRInitError_None)
+		return 1;
+	IVRApplications *apps = VRApplications();
+	if (apps->GetApplicationProcessId(key) == pid) { // nothing else started it meanwhile
+		apps->CancelApplicationLaunch(key);
+		EVRApplicationError e = apps->IdentifyApplication(getpid(), key);
+		fprintf(stderr, "perfhud: %s ended before connecting to SteamVR (pid %u): closed (%d)\n", key, pid, (int)e);
+	}
+	VR_Shutdown();
+	return 0;
+}
+
+static void WatchLaunches(LaunchWatch &w)
+{
+	static bool look = true; // the first time too: a launch may be older than this process
+	VREvent_t ev;
+	while (VRSystem()->PollNextEvent(&ev, sizeof(ev)))
+		look |= ev.eventType == VREvent_SceneApplicationStateChanged;
+	if (!look && w.key.empty())
+		return;
+	look = false;
+	IVRApplications *apps = VRApplications();
+	char starting[k_unMaxApplicationKeyLength] = "";
+	if (apps->GetSceneApplicationState() == EVRSceneApplicationState_Starting)
+		apps->GetStartingApplication(starting, sizeof(starting));
+	const std::string key = *starting ? starting : w.key;
+	if (!w.Step(starting, [&](const std::string &k) { return apps->GetApplicationProcessId(k.c_str()); },
+	            [](uint32_t p) { return access(("/proc/" + std::to_string(p)).c_str(), F_OK) == 0; }))
+		return;
+	const std::string pid = std::to_string(w.pid);
+	const char *argv[] = {"q1-perfhud", "--end-launch", key.c_str(), pid.c_str(), nullptr};
+	pid_t child;
+	if (posix_spawn(&child, "/proc/self/exe", nullptr, nullptr, (char **)argv, environ) != 0)
+		perror("perfhud: --end-launch");
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 4 && !strcmp(argv[1], "--end-launch"))
+		return EndLaunch(argv[2], (uint32_t)strtoul(argv[3], nullptr, 10));
+	signal(SIGCHLD, SIG_IGN); // --end-launch's exit status is not needed
 	// wait for SteamVR (a Background app starts nothing: VRApplication_Overlay would start vrserver in this cgroup)
 	for (;;) {
 		bool server = false, comp = false;
@@ -288,8 +340,10 @@ int main()
 	std::string lastText;
 	std::vector<uint8_t> px;
 	const char *tmp = "/dev/shm/q1-perfhud.tga.tmp", *dst = "/dev/shm/q1-perfhud.tga";
+	LaunchWatch launches;
 	for (;;) {
 		usleep(500000);
+		WatchLaunches(launches);
 		if (fixedLevel >= 0) {
 			level = fixedLevel;
 		} else {

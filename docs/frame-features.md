@@ -90,6 +90,25 @@ is in the **Advanced view**, in three groups:
 - [H] "Show Perf Overlay in VR" is SteamVR's own graph (`perfcheck/perfGraphInHMD`, `DrawPerfGraph` in
   vrcompositor); nothing to add.
 
+## 2026-12-21 A game that fails to start no longer stays in the dashboard
+
+User: Open Brush did not start (Steam showed Play again), "but it still shows in the dashboard as if it was running and
+can't be closed". Its launch had ended after 3 s (Lepton needs podman, issue #94). What SteamVR kept, read with a small
+OpenVR client: scene state "Starting" and the launch wrapper's pid, dead. vrserver forgets an application's pid only
+when a process that had connected to it disconnects; this one never connected, so any game that dies early (a missing
+library, Proton or Lepton failing) stays until SteamVR restarts. `CancelApplicationLaunch` ends "Starting" and leaves the
+dead pid: the application still counts as running.
+
+`q1-perfhud` now ends such launches (`src/q1perfhud/launch_watch.h`), as it is always connected to SteamVR: on
+`VREvent_SceneApplicationStateChanged` it takes the starting application, checks its pid twice a second, and once that
+process has been gone for two looks it runs itself as `--end-launch KEY PID`, which cancels the launch, declares itself
+to be the application (`IdentifyApplication`) and leaves: vrserver sees that process go and clears the application.
+No call to SteamVR while a game runs or when nothing was launched.
+
+Checked on the headset, Open Brush launched again through Steam: "Starting" at 4.0 s, cleared at 7.0 s (state None, pid
+0), where it stayed stuck before. Not checked: a game that runs normally (none does on the headset yet); the unit test
+covers it.
+
 ## Frame limit
 
 - [H] The Non-VR "Frame Limit" belongs to Steam's gamescope controller (X atoms such as `GAMESCOPE_FPS_LIMIT`,
