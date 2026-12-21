@@ -147,6 +147,11 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		// the older of two frames not shown yet goes first (see pend); `latest` gets the newer back below
 		int newest = -1;
 		struct direct_frame newest_frame;
+		if (q1_frame_queue_tick(&D->queue, D->pend >= 0)) {
+			D->pend = -1; // the newer frame now, instead of every frame a period late from here on
+			D->stats.caught_up++;
+			D->stats.superseded++;
+		}
 		if (D->pend >= 0) {
 			newest = D->latest;
 			newest_frame = D->latest_frame;
@@ -426,9 +431,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
 		        D->knobs.display_delay_ms);
 		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
-		        "never shown %u; came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
-		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
-		        s->phase[5], s->phase[6]);
+		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
+		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->caught_up, s->phase[0], s->phase[1], s->phase[2],
+		        s->phase[3], s->phase[4], s->phase[5], s->phase[6]);
 		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
 		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 		        s->perr_over[2], s->perr_n);

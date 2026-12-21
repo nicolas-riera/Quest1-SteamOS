@@ -35,6 +35,7 @@
 #include "main/comp_compositor.h"
 
 #include "quest1_cpu_floor.h"
+#include "quest1_frame_queue.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
@@ -331,6 +332,7 @@ struct mdp_direct_stats
 	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
+	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 	//! when the frames came, in 2 ms steps after the last tick (MDP_PERIOD_NS / 2 ms = 7 buckets): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
 	uint32_t phase[7];
@@ -392,8 +394,10 @@ struct mdp_direct
 	//! close to our tick, one can land just before it and the next just after the one after, two in a period and none
 	//! in the next. Showing only the newest skipped the first and showed the second twice: a jump each time, in bursts
 	//! (2026-11-09). A frame of delay instead, until vrcompositor misses a vsync and the queue empties without a
-	//! repeat. At most one frame waits (a third one in a period skips the oldest). -1 none.
+	//! repeat, or until the frames come steadily again and the waiting one is skipped (quest1_frame_queue.h). At most
+	//! one frame waits (a third one in a period skips the oldest). -1 none.
 	int pend;
+	struct q1_frame_queue queue;
 	struct direct_frame pend_frame;
 
 	//! Commits that may still show an image: until their release fence signals

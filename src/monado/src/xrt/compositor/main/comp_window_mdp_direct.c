@@ -253,6 +253,7 @@ direct_thread_func(void *ptr)
 				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
 				int b = ph < 0 ? 0 : (int)(ph / (2 * (int64_t)U_TIME_1MS_IN_NS));
 				D->stats.phase[b < 7 ? b : 6]++;
+				q1_frame_queue_came(&D->queue, ph);
 			}
 			D->latest = (int)m.index;
 			D->latest_frame.frame = m.frame;

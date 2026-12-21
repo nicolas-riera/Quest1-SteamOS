@@ -3,6 +3,55 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-21 (night): every frame a period late for minutes; geometry written again each frame
+
+Panels on at brightness 2, nobody wearing the headset, dashboard shown, no stream.
+
+**The frames' queue never emptied.** Monado may keep one of vrcompositor's frames waiting behind a newer one (2026-11-09
+below): each is then shown once, a period late, instead of one skipped and one shown twice. The queue only emptied when
+vrcompositor missed a vsync. It hardly misses one any more, so one late frame left all those after it 13.9 ms late: of
+the 1645 two-second reports of the boot, 1018 had (nearly) every frame `shown a period late (queued)`, in runs of
+minutes, and the reports before and after had the same arrival times (6 to 10 ms after the tick, where nothing needs a
+queue). The warp hides it from the view itself, not from what moves in it: the controllers, the laser, the picture of a
+stream. Now the waiting frame is skipped once 72 frames in a row came 2 to 11 ms after the tick
+(`quest1_frame_queue.h`, `test_frame_queue.c`): one frame lost, the ones after it on time. If a queue comes back within
+ten seconds the next skip waits twice as long, up to about a minute, so a loaded headset keeps its queue. Monado's line
+counts these skips (`never shown N (M of them to catch up)`). After it: 37 reports in 74 s, two episodes of 2 to 7 s,
+the rest at 0. Steam's page animating (frames up to the next tick) keeps the queue, as before. Not judged worn yet.
+
+**Geometry that does not change, written every frame.** At the start of each frame vrcompositor writes ~40 vertex
+buffers (800 bytes) and ~40 index buffers (120 bytes) of its overlay quads again, with the bytes they already hold (22356
+of 22392 updates in 10 s), each between two barriers. The layer leaves an update out when the buffer is sure to hold
+those bytes, with its two barriers (`quest1_sameupdate.c`, its rules in `quest1_sameupdate.h`, `test_sameupdate.c`): ~28500
+left out in 5 s, 0 recorded. A/B switched live, Steam's page animated, 4 rounds: vrcompositor's render thread 5.39 -> 4.88
+ms of CPU a frame (3.59 -> 3.31 with the page still); its GPU time 0.1 ms less at most: the driver already made little of
+those barriers. Same picture (snapshot).
+
+**Measured, nothing to win or not kept:**
+
+- *Half precision in SteamVR's shaders.* None of its 150 fragment shaders marks anything RelaxedPrecision. A SPIR-V pass
+  marked what comes from texels only (positions, texture coordinates and derivatives left alone); twin pipelines
+  switched live: 6.90 against 6.95 ms of GPU a frame. The draws are bound by memory, not by the shader cores.
+- *Where vrcompositor's GPU goes, by shader* (both eyes, ms a frame): `distort_geom_floor_auroralit_aa` (the near floor's
+  tiles, 28,938 triangles) 1.46, `aurora_horizon_sky` 1.29 (with the pass's clears), the dashboard's panels 0.94,
+  `aurora_sky` 0.58, `aurora_floor` 0.49, `aurora_horizon_floor` 0.42, `fresnel` 0.30. The environment is opaque and drawn
+  once: no blending to save. The dashboard's panel covers 13 % of an eye: leaving out what is behind it is worth ~0.4 ms.
+- *Fragment density map* (the blob keeps the extension on the A540): the eye's render has at most ~1.3 times the panels'
+  pixels at the lens' edge, and the first step is 2: it would show.
+- *A higher GPU clock* (#68): 596 -> 710 MHz (+19 %) takes 7.45 -> 6.9 ms; 750 MHz would give ~2 %. The limiter does not
+  throttle it (`kgsl_clock_throttling`: ~1000 cycles a frame). The big cores are at the top of their fused speed bin
+  (`perfcl speed bin 1`: 2304 MHz).
+- *Memory latency is what Steam's JS waits for.* Its renderer's main thread runs 0.11-0.26 instructions a cycle during
+  clicks; a pointer chase takes 14 ns in the L2, 160-240 ns in DRAM (BIMC measured at its top, 902 MHz). So the big cores
+  held at 2.3 GHz from the press change nothing: quick settings drawn at 735 ms as shipped, 778 with the boost (medians of
+  5, interleaved). The -14 % of the section below came from the slower pulse.
+- *Android's scheduler values* (latency 10 ms and wake-up granularity 2 ms; ours are the kernel's 24 and 4): vrserver's
+  threads wait 15 % less for a CPU, vrwebhelper's 20-30 %, Steam's page and its popups no faster.
+- *Chromium's `AllowUndamagedNonrootRenderPassToSkip`* (in Valve's CEF 126, off by default), given to Steam's browser: it
+  reaches the GPU process, and the page still draws its 12 passes a frame.
+- *Meta's bus and idle settings* (`bw_hwmon` on `soc:qcom,cpubw`, deep idle: `lpm_levels.sleep_disabled` N; ours keep the bus
+  vote at its top and the cores in WFI): 3.62 -> 3.39 W (6 rounds of 6), the frames 0.4 ms later. Not taken while worn.
+
 ## 2026-12-21: a click in Steam's VR bar, profiled again (#47; nothing kept yet)
 
 Panels on, nobody wearing the headset, quick settings opened from Steam's VR bar (`popuplat.py 796`) with the

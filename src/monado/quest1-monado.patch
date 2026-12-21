@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..fd80476
+index 0000000..d74b6a8
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1327 @@
+@@ -0,0 +1,1331 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -445,6 +445,7 @@ index 0000000..fd80476
 +#include "main/comp_compositor.h"
 +
 +#include "quest1_cpu_floor.h"
++#include "quest1_frame_queue.h"
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
 +#include "quest1_warp_edge.h"
@@ -741,6 +742,7 @@ index 0000000..fd80476
 +	uint32_t composed;   //!< of them, with Steam Link VR's picture to put under them (Q1D_FRAME's stream)
 +	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 +	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
++	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
 +	//! when the frames came, in 2 ms steps after the last tick (MDP_PERIOD_NS / 2 ms = 7 buckets): a frame that comes
 +	//! right after a tick waits a whole period, two in the same period lose the first
 +	uint32_t phase[7];
@@ -802,8 +804,10 @@ index 0000000..fd80476
 +	//! close to our tick, one can land just before it and the next just after the one after, two in a period and none
 +	//! in the next. Showing only the newest skipped the first and showed the second twice: a jump each time, in bursts
 +	//! (2026-11-09). A frame of delay instead, until vrcompositor misses a vsync and the queue empties without a
-+	//! repeat. At most one frame waits (a third one in a period skips the oldest). -1 none.
++	//! repeat, or until the frames come steadily again and the waiting one is skipped (quest1_frame_queue.h). At most
++	//! one frame waits (a third one in a period skips the oldest). -1 none.
 +	int pend;
++	struct q1_frame_queue queue;
 +	struct direct_frame pend_frame;
 +
 +	//! Commits that may still show an image: until their release fence signals
@@ -1737,10 +1741,10 @@ index 0000000..fd80476
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..4cbc335
+index 0000000..c31a1a3
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,552 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -1996,6 +2000,7 @@ index 0000000..4cbc335
 +				int64_t ph = os_monotonic_get_ns() - D->last_tick_ns;
 +				int b = ph < 0 ? 0 : (int)(ph / (2 * (int64_t)U_TIME_1MS_IN_NS));
 +				D->stats.phase[b < 7 ? b : 6]++;
++				q1_frame_queue_came(&D->queue, ph);
 +			}
 +			D->latest = (int)m.index;
 +			D->latest_frame.frame = m.frame;
@@ -3670,10 +3675,10 @@ index 0000000..14c7ebe
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..35bbe08
+index 0000000..5de9b49
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,449 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3823,6 +3828,11 @@ index 0000000..35bbe08
 +		// the older of two frames not shown yet goes first (see pend); `latest` gets the newer back below
 +		int newest = -1;
 +		struct direct_frame newest_frame;
++		if (q1_frame_queue_tick(&D->queue, D->pend >= 0)) {
++			D->pend = -1; // the newer frame now, instead of every frame a period late from here on
++			D->stats.caught_up++;
++			D->stats.superseded++;
++		}
 +		if (D->pend >= 0) {
 +			newest = D->latest;
 +			newest_frame = D->latest_frame;
@@ -4102,9 +4112,9 @@ index 0000000..35bbe08
 +		        s->age_ms_max, D->tick_offset_ns > 0 ? (double)(MDP_PERIOD_NS - D->tick_offset_ns) / 1e6 : 0.0,
 +		        D->knobs.display_delay_ms);
 +		U_LOG_W("mdp: direct: frames received %.1f/s (%u with head-locked overlays apart, %u over Steam Link VR's picture), shown a period late (queued) %u, "
-+		        "never shown %u; came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
-+		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->phase[0], s->phase[1], s->phase[2], s->phase[3], s->phase[4],
-+		        s->phase[5], s->phase[6]);
++		        "never shown %u (%u of them to catch up); came after the tick at 0-2 ms %u, 2-4 %u, 4-6 %u, 6-8 %u, 8-10 %u, 10-12 %u, 12+ %u",
++		        s->received / el, s->hud, s->composed, s->queued, s->superseded, s->caught_up, s->phase[0], s->phase[1], s->phase[2],
++		        s->phase[3], s->phase[4], s->phase[5], s->phase[6]);
 +		U_LOG_W("mdp: direct: warp prediction error %.3f deg avg (max %.2f), over 0.1 deg %u, 0.25 %u, 0.5 %u of %u",
 +		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 +		        s->perr_over[2], s->perr_n);
@@ -9617,6 +9627,81 @@ index 0000000..fadb597
 +//! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 +#define Q1D_STREAM_HALF 4
 +#define Q1D_STREAM_BUFS 4
+diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
+new file mode 100644
+index 0000000..e99c33b
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_frame_queue.h
+@@ -0,0 +1,69 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief When the frame waiting behind a newer one is skipped, so that the panels catch up (comp_window_mdp_tick.c).
++ *
++ * vrcompositor's frames can land two in one of our periods and none in the next, so one frame may wait (`pend`): each is
++ * then shown once, a period late, instead of one skipped and one shown twice (2026-11-09). The queue only emptied when
++ * vrcompositor missed a vsync. It hardly misses one any more, so a single late frame left every frame after it a period
++ * (13.9 ms) late for minutes: 1018 of the 1645 two-second reports of one boot (2026-12-21), with the frames coming 6 to
++ * 10 ms after the tick, where nothing needs a queue. The warp hides it from the view itself, not from what moves in it:
++ * the controllers, the laser, a stream's picture.
++ *
++ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for a
++ * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
++ * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
++ *
++ * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++//! A frame that comes this long after a tick is far from it, and from the next one (13.9 ms after)
++#define Q1_QUEUE_PHASE_MIN_NS 2000000LL
++#define Q1_QUEUE_PHASE_MAX_NS 11000000LL
++//! Steady frames before a skip, at first and at most
++#define Q1_QUEUE_STEADY_MIN 72u
++#define Q1_QUEUE_STEADY_MAX (72u * 64u)
++//! Ticks without a queue after which the wait is short again
++#define Q1_QUEUE_CALM (72u * 10u)
++
++struct q1_frame_queue
++{
++	uint32_t steady; //!< frames in a row that came well between two ticks
++	uint32_t need;   //!< how many before the next skip (0: Q1_QUEUE_STEADY_MIN)
++	uint32_t calm;   //!< ticks in a row without a frame waiting
++};
++
++//! A frame came, `phase_ns` after the last tick
++static inline void
++q1_frame_queue_came(struct q1_frame_queue *q, int64_t phase_ns)
++{
++	const bool well = phase_ns >= Q1_QUEUE_PHASE_MIN_NS && phase_ns <= Q1_QUEUE_PHASE_MAX_NS;
++	q->steady = well ? q->steady + 1 : 0;
++}
++
++//! A tick; `waiting`: two frames are there. Returns true when the older one is to be skipped
++static inline bool
++q1_frame_queue_tick(struct q1_frame_queue *q, bool waiting)
++{
++	if (q->need == 0) {
++		q->need = Q1_QUEUE_STEADY_MIN;
++	}
++	if (!waiting) {
++		if (q->calm < Q1_QUEUE_CALM && ++q->calm == Q1_QUEUE_CALM) {
++			q->need = Q1_QUEUE_STEADY_MIN;
++		}
++		return false;
++	}
++	q->calm = 0;
++	if (q->steady < q->need) {
++		return false;
++	}
++	q->steady = 0;
++	q->need = q->need * 2 > Q1_QUEUE_STEADY_MAX ? Q1_QUEUE_STEADY_MAX : q->need * 2;
++	return true;
++}
 diff --git a/src/xrt/compositor/main/quest1_lens_decenter.h b/src/xrt/compositor/main/quest1_lens_decenter.h
 new file mode 100644
 index 0000000..a2e5152
@@ -10880,6 +10965,97 @@ index 0000000..69e4fd5
 +	0x00000012,0x0000004e,0x00000034,0x00000040,0x0000004d,0x0000002e,0x0003003e,0x00000022,
 +	0x0000004e,0x000100fd,0x00010038
 +};
+diff --git a/src/xrt/compositor/main/test_frame_queue.c b/src/xrt/compositor/main/test_frame_queue.c
+new file mode 100644
+index 0000000..d73826c
+--- /dev/null
++++ b/src/xrt/compositor/main/test_frame_queue.c
+@@ -0,0 +1,85 @@
++// Unit test of quest1_frame_queue.h: a frame left waiting by one late frame is skipped once the frames come steadily, and
++// ever more rarely when the queue keeps coming back.
++// Build: gcc -std=gnu11 -O2 test_frame_queue.c -o test_frame_queue
++#include "quest1_frame_queue.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++#define MS(x) ((int64_t)((x)*1e6))
++
++//! Monado's side: a frame a period at `phase`, one waiting or not; returns the ticks until a skip, -1 none in `n`
++static int
++run(struct q1_frame_queue *q, bool *waiting, double phase, int n)
++{
++	for (int i = 0; i < n; i++) {
++		q1_frame_queue_came(q, MS(phase));
++		if (q1_frame_queue_tick(q, *waiting)) {
++			*waiting = false;
++			return i + 1;
++		}
++	}
++	return -1;
++}
++
++int
++main(void)
++{
++	struct q1_frame_queue q = {0};
++	bool waiting = false;
++
++	// no queue: nothing is ever skipped
++	CHECK(run(&q, &waiting, 8, 20000) == -1);
++
++	// one late frame leaves a queue behind; the frames come as usual (6 to 10 ms after the tick): gone within a second
++	waiting = true;
++	q1_frame_queue_came(&q, MS(13.5));
++	int t = run(&q, &waiting, 9, 1000);
++	CHECK(t > 0 && t <= 73);
++	CHECK(run(&q, &waiting, 9, 1000) == -1);
++
++	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
++	const double close[] = {0.3, 1.9, 11.2, 13.0};
++	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
++		waiting = true;
++		CHECK(run(&q, &waiting, close[i], 10000) == -1);
++	}
++	// one such frame a second is enough
++	for (int s = 0; s < 60; s++) {
++		q1_frame_queue_came(&q, MS(12.5));
++		CHECK(run(&q, &waiting, 9, 70) == -1);
++	}
++
++	// the queue comes back right after each skip: each wait is twice the last, up to the longest
++	q = (struct q1_frame_queue){0};
++	int last = 0;
++	for (int i = 0; i < 12; i++) {
++		waiting = true;
++		q1_frame_queue_came(&q, MS(13.5));
++		t = run(&q, &waiting, 9, 10000);
++		CHECK(t >= last && t <= (int)Q1_QUEUE_STEADY_MAX + 1);
++		CHECK(i == 0 || i > 6 || t > last * 3 / 2);
++		last = t;
++	}
++	CHECK(last > (int)Q1_QUEUE_STEADY_MAX / 2);
++
++	// ten seconds without a queue: short again
++	CHECK(run(&q, &waiting, 9, (int)Q1_QUEUE_CALM + 1) == -1);
++	waiting = true;
++	q1_frame_queue_came(&q, MS(13.5));
++	t = run(&q, &waiting, 9, 10000);
++	CHECK(t > 0 && t <= 73);
++
++	if (fails == 0) {
++		printf("ok\n");
++	}
++	return fails != 0;
++}
 diff --git a/src/xrt/compositor/main/test_spect_map.c b/src/xrt/compositor/main/test_spect_map.c
 new file mode 100644
 index 0000000..9990768

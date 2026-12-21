@@ -1,0 +1,69 @@
+// Copyright 2026, Quest1-SteamOS contributors
+// SPDX-License-Identifier: BSL-1.0
+/*!
+ * @file
+ * @brief When the frame waiting behind a newer one is skipped, so that the panels catch up (comp_window_mdp_tick.c).
+ *
+ * vrcompositor's frames can land two in one of our periods and none in the next, so one frame may wait (`pend`): each is
+ * then shown once, a period late, instead of one skipped and one shown twice (2026-11-09). The queue only emptied when
+ * vrcompositor missed a vsync. It hardly misses one any more, so a single late frame left every frame after it a period
+ * (13.9 ms) late for minutes: 1018 of the 1645 two-second reports of one boot (2026-12-21), with the frames coming 6 to
+ * 10 ms after the tick, where nothing needs a queue. The warp hides it from the view itself, not from what moves in it:
+ * the controllers, the laser, a stream's picture.
+ *
+ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for a
+ * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
+ * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
+ *
+ * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+//! A frame that comes this long after a tick is far from it, and from the next one (13.9 ms after)
+#define Q1_QUEUE_PHASE_MIN_NS 2000000LL
+#define Q1_QUEUE_PHASE_MAX_NS 11000000LL
+//! Steady frames before a skip, at first and at most
+#define Q1_QUEUE_STEADY_MIN 72u
+#define Q1_QUEUE_STEADY_MAX (72u * 64u)
+//! Ticks without a queue after which the wait is short again
+#define Q1_QUEUE_CALM (72u * 10u)
+
+struct q1_frame_queue
+{
+	uint32_t steady; //!< frames in a row that came well between two ticks
+	uint32_t need;   //!< how many before the next skip (0: Q1_QUEUE_STEADY_MIN)
+	uint32_t calm;   //!< ticks in a row without a frame waiting
+};
+
+//! A frame came, `phase_ns` after the last tick
+static inline void
+q1_frame_queue_came(struct q1_frame_queue *q, int64_t phase_ns)
+{
+	const bool well = phase_ns >= Q1_QUEUE_PHASE_MIN_NS && phase_ns <= Q1_QUEUE_PHASE_MAX_NS;
+	q->steady = well ? q->steady + 1 : 0;
+}
+
+//! A tick; `waiting`: two frames are there. Returns true when the older one is to be skipped
+static inline bool
+q1_frame_queue_tick(struct q1_frame_queue *q, bool waiting)
+{
+	if (q->need == 0) {
+		q->need = Q1_QUEUE_STEADY_MIN;
+	}
+	if (!waiting) {
+		if (q->calm < Q1_QUEUE_CALM && ++q->calm == Q1_QUEUE_CALM) {
+			q->need = Q1_QUEUE_STEADY_MIN;
+		}
+		return false;
+	}
+	q->calm = 0;
+	if (q->steady < q->need) {
+		return false;
+	}
+	q->steady = 0;
+	q->need = q->need * 2 > Q1_QUEUE_STEADY_MAX ? Q1_QUEUE_STEADY_MAX : q->need * 2;
+	return true;
+}
