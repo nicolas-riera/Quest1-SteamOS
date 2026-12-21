@@ -36,3 +36,14 @@ def test_no_unit_enables_a_wait_online():
     for path in (Path(ROOT) / "device").glob("*.sh"):
         for ln in path.read_text(encoding="utf-8").splitlines():
             assert not re.match(r"\s*systemctl (enable|unmask)\b.*wait-online", ln), f"{path.name}: {ln}"
+
+
+def test_usb0_never_offered_as_a_network():
+    """#137: Steam's first-boot setup listed "Wired connection 1" (usb0, no Internet) and let it pass the network step.
+    NetworkManager must not manage usb0 nor make default profiles, and the file must sort after the base image's."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "/etc/NetworkManager/conf.d/99-holo-quest.conf" in text
+    assert "no-auto-default=*" in text
+    assert re.search(r"\[device-[^\]]+\]\nmatch-device=interface-name:usb0\nmanaged=0", text)
+    assert "unmanaged-devices=*,except:interface-name:wlan0" in text
+    assert "type=ethernet" in text, "stale ethernet profiles must be removed"

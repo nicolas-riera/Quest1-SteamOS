@@ -6,16 +6,35 @@ set -e
 P="networkmanager wpa_supplicant iw iproute2"
 pacman -Q $P >/dev/null 2>&1 || pacman -S --needed --noconfirm $P
 mkdir -p /etc/NetworkManager/conf.d
-cat > /etc/NetworkManager/conf.d/10-holo-quest.conf <<EOF2
+# #137 (2026-12-21, from the issue text; headset check pending): the first-boot setup's network step listed "Wired
+# connection 1", NetworkManager's automatic profile for an ethernet device, and let it pass as a connection. That is
+# usb0, the USB link to the PC: no gateway, no Internet. At the end of the setup Steam reboots the headset on purpose
+# ("SetOOBEComplete", logind Reboot), and without a network it then stays at a blank screen, which looks like a crash.
+# The profile only exists when NetworkManager manages usb0, so three layers keep it off usb0, whatever else sets
+# NetworkManager's options: this file sorts last (99-, a later file of the base image's wins over an earlier one), the
+# interface is also marked unmanaged by name, and NetworkManager no longer makes a default profile for any device.
+rm -f /etc/NetworkManager/conf.d/10-holo-quest.conf
+cat > /etc/NetworkManager/conf.d/99-holo-quest.conf <<EOF2
 # NetworkManager runs the Wi-Fi only; usb0 (the USB link to the PC) stays with systemd-networkd.
 [main]
 dns=default
+# never an automatic "Wired connection N" profile (the setup's network list showed one for usb0, #137)
+no-auto-default=*
 [keyfile]
 unmanaged-devices=*,except:interface-name:wlan0
+[device-q1-usb0]
+match-device=interface-name:usb0
+managed=0
 [device]
 wifi.backend=wpa_supplicant
 wifi.scan-rand-mac-address=no
 EOF2
+# A "Wired connection N" profile made before (NetworkManager keeps it on disk, and q1-update keeps that folder) would
+# still be listed once NetworkManager manages the interface again: remove the ethernet profiles. Wi-Fi ones stay.
+for f in /etc/NetworkManager/system-connections/*; do
+	[ -f "$f" ] || continue
+	if grep -qE '^type=ethernet$' "$f" 2>/dev/null; then rm -f "$f"; fi
+done
 cat > /etc/systemd/network/10-usb0.network <<EOF2
 [Match]
 Name=usb0
