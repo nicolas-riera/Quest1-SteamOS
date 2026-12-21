@@ -531,6 +531,7 @@ def test_splash_ready_on_cached_commit_or_first_movie_frame(tmp_path):
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 #include <linux/fb.h>
 #define HOLD_FILE "hold"
