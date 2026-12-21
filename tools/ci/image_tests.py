@@ -725,8 +725,17 @@ def cmd_static(a):
 MACHINE = "q1img"
 CORE_UNITS = ("systemd-journald.service", "dbus.socket", "systemd-logind.service")
 FINAL_STATES = ("running", "degraded", "maintenance", "stopping", "offline")
-# units that fail in a container for want of the headset's hardware: to fill from the first run (issue #119)
-EXPECTED_FAILED = set()
+# units that fail in a container for want of the headset's hardware, from the first green run on GitHub (2026-12-21,
+# issue #119), each with the reason its log gave there
+EXPECTED_FAILED = {
+    "android-tracking-boot.service",  # Meta's services, whose Android mounts are not there
+    "holo-android-blobs.service",  # no loop devices in the container: Meta's images can't be mounted
+    "q1-cpuset.service",  # mounting the cpuset hierarchy is denied in the container
+    "q1-cpuset-quick.service",  # the same
+    "quest1-bootlogo.service",  # no /dev/fb0
+    "quest1-video-nodes.service",  # no venus decoder nodes: it waits for them, then times out
+    "quest1-zram.service",  # no zram device
+}
 # ours, listed with their state in the summary
 OUR_UNITS = ["holo-*", "q1*", "quest1*", "fakelogd*", "android-*", "monado*", "steam*", "steamvr*", "vr*"]
 

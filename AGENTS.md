@@ -234,9 +234,9 @@ downloads everything with `prepare.py` (~10 GB from Valve, Meta's OTA mirror and
 from the checked-out commit with `build_image.py`, checks it with `tools/ci/image_tests.py` (the boot images, the file
 system, what the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the image's userspace in
 `systemd-nspawn`: there is no Quest 1 emulator), then deletes everything; nothing is uploaded or cached. It runs by hand,
-weekly, after each green `prebuilt` build of main, and on pushes to main touching `installer/` or `device/`. Until it has
-run on GitHub its results are unverified; the container's expected failures (hardware units) are an allowlist to fill
-from its first runs. Details: tools/ci/README.md.
+weekly, after each green `prebuilt` build of main, and on pushes to main touching `installer/` or `device/`. It
+first went green on GitHub on 2026-12-21; the container's expected failures (hardware units) are the allowlist
+`EXPECTED_FAILED`, taken from that run. Details: tools/ci/README.md.
 
 ## 6. Verifying a change
 

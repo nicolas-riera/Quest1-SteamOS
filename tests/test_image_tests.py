@@ -299,3 +299,16 @@ def test_unit_list_and_verdict():
     assert it.boot_verdict("running", core, [], set()) == ([], [])
     problems, _ = it.boot_verdict("maintenance", dict(core, **{"dbus.socket": "failed"}), [], set())
     assert problems == ["system state: maintenance", "dbus.socket is failed"]
+
+
+def test_expected_failed_are_units_we_install():
+    # a unit renamed or removed must leave the allowlist too, or it would hide nothing and rot there
+    device = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "device")
+    text = ""
+    for name in os.listdir(device):
+        if name.endswith((".sh", ".py")):
+            with open(os.path.join(device, name), encoding="utf-8") as f:
+                text += f.read()
+    assert it.EXPECTED_FAILED
+    for unit in it.EXPECTED_FAILED:
+        assert unit in text, unit

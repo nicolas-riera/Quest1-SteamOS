@@ -35,8 +35,9 @@ checks it, then deletes everything:
    a throwaway overlay), until the boot finishes or 15 minutes. It fails on core breakage only: a boot that does not
    finish, a state other than `running`/`degraded`, journald, D-Bus or logind not active. Most of our units need the
    headset (Meta's mounts, the modem, the panels, SyncBoss, the USB gadget) and fail there: they are listed in the
-   step summary with their journal in the log, and `EXPECTED_FAILED` in `image_tests.py` is the allowlist to fill from
-   the first runs (issue #119);
+   step summary with their journal in the log. `EXPECTED_FAILED` in `image_tests.py` is the allowlist of the seven
+   that fail there for want of hardware, taken from the first green run (2026-12-21, issue #119); a unit outside it
+   is a warning in the summary;
 7. the work folder (downloads, image, overlays) is deleted in an `always()` step, also after a failure or a cancel.
    Nothing is uploaded or cached: no Meta or Valve file outlives the run.
 
