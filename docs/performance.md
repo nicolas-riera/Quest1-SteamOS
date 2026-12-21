@@ -3,6 +3,43 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-21: a click in Steam's VR bar, profiled again (#47; nothing kept yet)
+
+Panels on, nobody wearing the headset, quick settings opened from Steam's VR bar (`popuplat.py 796`) with the
+upload probe (`tools/headset-dev/upload-probe-memtrim.patch`): the popup reaches its overlay 574-1219 ms after the
+click, median ~900 ms (closing: ~100 ms). The renderer's main thread on one click (Chromium trace over CDP with
+`devtools.timeline`, its top-level tasks from the mousedown on):
+
+| ms after the click | renderer main thread |
+| --- | --- |
+| 3-154 | the mousedown's handler: 135 ms of React's render (library.js), 23 ms of `unregister` |
+| 157-300 | small tasks (a GC, timers, the click sound's fetch); first frame at 302 |
+| 315-400 | two window messages, 23 and 58 ms (the popup's window) |
+| 438 | the compositor thread draws the popup (41 ms); the overlay gets it ~300-450 ms later |
+
+- **The focused tile's pulse.** After every focus change Steam's main VR page is redrawn whole 21 times a second for
+  24 s (Valve's `1.2s ease-in-out 0.4s 20` animations of the outline's alpha and of `::after` opacities): 506 main
+  page uploads against 29 for the popup over 12 clicks. The same keyframes and eased curve sampled in steps (CSS over
+  CDP, test only, `pulseab2.py`): 15.2 page frames a second at 15 Hz, 10.3 at 10 Hz. Quick settings, same boot, four
+  clicks each: as shipped 742-949 / 834-1372 ms; 10 Hz 645-797; no pulse at all 655-994. The pulse is not what
+  delays a click most.
+- **The big cores' clock.** During a click they spent half the time at Monado's 1.65 GHz floor (interactive governor,
+  its `boostpulse` only reaches 1.57 GHz). Held at 2.30 GHz: median 908 -> 807 ms. With the 15 Hz pulse too: median
+  ~915 -> ~783 ms (-14 %), two rounds each on one boot.
+- **Only the rows that changed, uploaded** (a wrapper of Steam's `glTexSubImage2D` in memtrim, test build): the pulse's
+  frames came down to 424 of 1080 rows, but each upload took longer (16.2 against 13.0 ms: the comparison costs ~3
+  ms, ANGLE's call is ~13 ms whatever the size) and the clicks were no faster. The browser's main thread is mostly
+  idle in its event loop (ppoll); ANGLE submits from another thread; no kgsl wait on it. Dropped.
+- **`unregister`, 23 ms a click:** the native `SteamClient.OpenVR.DeviceProperties` listeners of Valve's hook `M5`
+  (chunk~5ad53110ba.js). Its callback is a new function at each render, so each render of the bar unregisters and
+  registers every device property listener again through the Steam client. Valve's bug; a few % of a click.
+- `AudioContext` per click (the click sound): 18 ms. V8 runs with its JIT (no `--js-flags`, no `--jitless`).
+  What is left of a click is Valve's JS (~300 ms of the main thread) and the off-screen page pipeline (each frame
+  rendered whole, read back, copied and uploaded).
+
+Also seen: Steam's browser process keeps ANGLE staging blocks of ~4 MB after each SteamVR restart or crash (44 of
+them, 173 MB of GPU memory, after an evening of restarts; 0 on a fresh Steam, 1 after three dashboard cycles).
+
 ## 2026-12-21: Steam's web UI in zram while the dashboard is hidden
 
 The user wants as much free memory as possible for standalone games (FEX, Lepton). Idle, dashboard shown, panels on:
