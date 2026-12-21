@@ -70,14 +70,31 @@ def test_movie_shape():
     assert a["codec_name"] == "opus"
 
 
-def test_frame_at_the_bootloader_logos_depth():
-    """q1logo and q1splash draw 123 px from each half's centre towards the nose, the depth of the bootloader's logo
-    (set by eye, 2026-12-21); at the lens axes (72 px, infinity) the logo jumped back when it replaced the
-    bootloader's."""
+# the bootloader's logo on the panels, read from its own frame (2026-12-21, docs/frame-mode.md): first and last column
+# on each panel, first and last row
+BOOT_LOGO = (((738, 951), (488, 701)), (795, 936))
+
+
+def test_first_frame_covers_the_bootloaders_logo():
+    """The movie's first frame, as q1logo and q1splash draw it, puts its logo on the bootloader's to the pixel. At
+    EYE_X 123 (set by eye) it was 2 px off in each eye and the logo receded slightly (user, 2026-12-21)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(MOVIE), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt",
+                              "rgb24", "-"], capture_output=True, check=True, timeout=30).stdout
+        lit = [i // 3 for i in range(2, len(raw), 3) if raw[i] > 90]  # the blue channel; below: the codec's ringing
+        logo = (min(i % 450 for i in lit), max(i % 450 for i in lit), min(lit) // 450, max(lit) // 450)
+        assert logo == (118, 331, 154, 295)
+    x0, x1, y0, y1 = 118, 331, 154, 295
     for name in ("q1splash.c", "q1logo.c"):
         src = (Path(ROOT) / "src/q1splash" / name).read_text(encoding="utf-8")
-        assert "#define EYE_X 123\n" in src
-        assert "lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}" in src
+        eye = int(re.search(r"^#define EYE_X (\d+)$", src, re.M).group(1))
+        up = int(re.search(r"lens_x\[2\] = \{PANEL_W / 2 \+ EYE_X, PANEL_W / 2 - EYE_X\}, lens_y = PANEL_H / 2 \+ (\d+);",
+                           src).group(1))
+        # draw(): the 450x450 frame centred there and turned by 180 degrees
+        cols = tuple((c - 225 + 449 - x1, c - 225 + 449 - x0) for c in (720 + eye, 720 - eye))
+        top = 800 + up - 225 + 449
+        assert (cols, (top - y1, top - y0)) == BOOT_LOGO, name
 
 
 def test_source_build_finds_the_display_headers():

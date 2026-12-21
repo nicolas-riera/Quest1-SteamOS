@@ -33,7 +33,7 @@
 #define PANEL_W 1440
 #define PANEL_H 1600
 // as q1splash.c: where the bootloader draws its logo across, the lens axis in height
-#define EYE_X 123
+#define EYE_X 125
 static const int lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}, lens_y = PANEL_H / 2 + 66;
 
 #define LIT_FILE "/run/quest1-splash-lit"

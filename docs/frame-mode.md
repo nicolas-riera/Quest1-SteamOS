@@ -436,8 +436,8 @@ kept in the script:
 - **Depth.** q1logo and q1splash drew at the lens axes (72 px from each half's centre, the picture at infinity); the
   user saw the logo jump back when the OS replaced the bootloader's ("it recedes much further"; with the Frame logo it
   was less visible). The Oculus logo in the splash partition (`splash`, 2880x1600 BMPs) sits 132 px towards the nose;
-  the Meta logo the bootloader really shows is not in any dump (xbl, abl), so the value was set by eye, one boot each:
-  132 a little closer, 120 farther, 126 and 124 slightly closer, 122 farther; 123 kept ("maybe a very slight move").
+  the Meta logo the bootloader really shows is not in any dump (xbl, abl). Set by eye first (123, one boot per value),
+  then measured the same day: 125, "The bootloader's logo measured" below.
 
 Checked on the headset (2026-12-21, several boots): "298 frames shown, 0 failed commits", the cache not rewritten by
 q1splash (its first frame is the installed one), the sound played. Seen by the user: the animation sometimes lags. q1splash now logs the frames shown late (more than two movie frames
@@ -445,6 +445,31 @@ after the one before): after the full install below, 1 to 3 of 298 per boot, the
 Monado started during it on that boot (first frame at 16.4 s, Monado at 17.5 s, last frame 21.6 s: 5.2 s for 4.98 s of
 movie), since "Let Monado initialize while the movie waits for audio" above; once the whole repository was installed
 (docs/rootfs-build.md, 2026-12-21) the movie took 4.96-5.00 s.
+
+## 2026-12-21 The bootloader's logo measured, not guessed
+
+With 123 px, set by eye, the user still saw the logo recede "very very slightly" when the OS took the panels over. The
+bootloader's picture never needs guessing: it is still in memory while the kernel boots. The device tree reserves
+`splash_region` (0x9d400000, 36 MiB), and the display controller scans it out until our first commit.
+
+How it was read (nothing written to the headset's partitions, `fastboot boot` only): the kernel built with
+`CONFIG_DEVMEM=y`, and in `initrd/init`, just before the hand-over to the root, a program that maps 2880x1600x4 bytes of
+`/dev/mem` at 0x9d400000 and copies them to a file (`read()` gives EFAULT there, `mmap` works), then the pipes'
+registers from debugfs (`echo "5000 100" > /sys/kernel/debug/mdp/off; cat /sys/kernel/debug/mdp/reg`, the same at 7000).
+
+- Registers: one 2880x1600 BGRX buffer, stride 11520, two VIG pipes, no scaling. The first panel gets the buffer's right
+  half and the second its left half, both flipped in x and y (`SRC_OP_MODE` 0x80006000): each half turned by 180 degrees.
+- The logo on the panels, both eyes the same picture (at most 2 levels apart), against our movie's first frame:
+
+| | bootloader | ours at 123 | ours at 125 |
+| --- | --- | --- | --- |
+| size | 214x142 | 214x142 | 214x142 |
+| rows | 795-936 | 795-936 | 795-936 |
+| columns, first panel | 738-951 | 736-949 | 738-951 |
+| columns, second panel | 488-701 | 490-703 | 488-701 |
+
+`EYE_X` is now 125 in q1logo and q1splash, the bootloader's place to the pixel; `tests/test_bootanim.py` computes it from
+the movie's first frame. Worn, the user: "the Meta logo is perfect".
 
 ## 2026-12-21 Tried and dropped: the panels at the movie's 60 Hz
 

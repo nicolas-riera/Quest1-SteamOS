@@ -67,13 +67,12 @@ typedef struct {
 
 // Where the frame sits in each half of the buffer (the buffer seen turned by 180 degrees). Height: the lens axis, as
 // Monado's warp has it (comp_window_mdp.c: lens centre 2.72 mm up from the panel centre, 41.25 um pixels). Across:
-// 123 px towards the nose from each half's centre, so that the boot logo stays at the depth of the logo the bootloader
-// draws before it. Until 2026-12-21 it was the lens axis (2.986 mm, 72 px): the picture sat at infinity and moved back
-// when the bootloader's frame was replaced (user: "it recedes much further"). The Oculus logo in the splash partition's
-// 2880x1600 frame is 132 px towards the nose; the Meta logo the bootloader shows is not in any dump, so the value was
-// set by eye, one boot each (2026-12-21): 132 a little closer, 120 farther, 126 and 124 slightly closer, 122 farther, 123
-// "maybe a very slight move".
-#define EYE_X 123
+// 125 px towards the nose from each half's centre, exactly where the bootloader draws its Meta logo, so that the logo
+// keeps its depth when this picture replaces the bootloader's. Read from the bootloader's own frame, still in memory at
+// boot (2026-12-21, docs/frame-mode.md "The bootloader's logo measured"): 214x142 px, columns 738-951 of the first panel
+// and 488-701 of the second, rows 795-936; the first frame of our movie holds the same logo at the same size. Before:
+// the lens axis (2.986 mm, 72 px), at infinity, then 123 set by eye, 2 px off (user: "it receded very slightly").
+#define EYE_X 125
 static const int lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}, lens_y = PANEL_H / 2 + 66;
 
 #define HOLD_FILE "/run/quest1-splash-hold"
