@@ -68,7 +68,8 @@ E
 # --- services ----------------------------------------------------------------
 systemctl set-default multi-user.target
 systemctl enable systemd-networkd.service systemd-networkd.socket serial-getty@ttyGS0.service
-systemctl enable sshd.service 2>/dev/null || echo "sshd not installed (yet)"
+# sshd is enabled by install-image.sh: this script runs in the setup step, before the pkgs step installs openssh
+# (the enable here found no unit and was skipped without a trace: a fresh image came up without SSH)
 # resolved can't bind on 4.4 (missing socket option); use a static resolv.conf
 systemctl mask systemd-resolved.service systemd-resolved-varlink.socket systemd-resolved-monitor.socket
 rm -f /etc/resolv.conf; printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf

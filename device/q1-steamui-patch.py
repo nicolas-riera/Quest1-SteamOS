@@ -15,6 +15,15 @@ true for the quick menu. Injected through Steam's CEF remote debugging (127.0.0.
 .cef-enable-remote-debugging file this unit creates), into SharedJSContext, as Decky Loader does: checked every few
 seconds, re-applied when the context reloads. Steam's files are not changed.
 
+The Wi-Fi settings and first-run setup cannot connect to a protected network: for a new profile Steam's Frame UI
+sends `band_filter` "no6" ("Limit Connection to Lower Bands": steamui's `ON_FRAME && hasNon6GHzChannel ? 'no6' :
+undefined`), and the image's NetworkManager 1.54.2 only accepts the band "a" and "bg" (`802-11-wireless.band:
+'no6' is not a valid band` in logs/client_networkmanager.txt), so the daemon rejects the connection and no profile
+is saved (docs/rootfs-build.md, 2026-12-21). The Quest 1 has no 6 GHz radio and NM has no 6 GHz band: the patch
+wraps `SteamClient.System.Network.Device.Connect` and `SetOptions` in the SharedJSContext and drops that one
+protobuf field (the `wireless` submessage's `band_filter` when it is "no6"); the rest of the message is passed
+through byte for byte. Steam's files are not changed.
+
 IN_GAMESCOPE also broke the VR keyboard in Steam's own pages (issue #6, 2026-12-05: keys did nothing in the
 library's search field; the desktop and SteamVR's other overlays were fine). Each key goes through sp.js's
 `I(key)`: when the keyboard dispatches to SteamVR it sends `SteamClient.OpenVR.Keyboard.SendText`, unless
@@ -64,6 +73,84 @@ PATCH = r'''(() => {
     };
     input.__q1VRKeyboard = st;
     state.push('patched');
+  }
+  // The Frame's Wi-Fi UI sends band_filter "no6" in the protobufs of Network.Device.Connect and SetOptions;
+  // NetworkManager 1.54.2 refuses that band ('no6' is not a valid band) and the connect fails with no profile
+  // saved (docs/rootfs-build.md, 2026-12-21). Drop that one field when it is "no6"; everything else is kept.
+  const nd = window.SteamClient?.System?.Network?.Device;
+  if (!nd || typeof nd.Connect !== 'function') {
+    state.push('wait');
+  } else if (nd.__q1NoBandFilter) {
+    state.push('ok');
+  } else {
+    try {
+      const u8 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+      const b64 = (u) => btoa(Array.from(u, (c) => String.fromCharCode(c)).join(''));
+      const vi = (u, i) => {
+        let v = 0, m = 1, b;
+        do { b = u[i++]; v += (b & 0x7f) * m; m *= 128; } while (b & 0x80);
+        return [v, i];
+      };
+      const put = (o, v) => {
+        while (v > 0x7f) { o.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
+        o.push(v);
+      };
+      const read = (u) => {
+        const fs = [];
+        let i = 0;
+        while (i < u.length) {
+          const [t, j] = vi(u, i);
+          if (!t) throw 0;
+          if ((t & 7) === 0) { const [v, k] = vi(u, j); fs.push([t, [v]]); i = k; }
+          else if ((t & 7) === 2) { const [n, k] = vi(u, j); if (k + n > u.length) throw 0; fs.push([t, u.subarray(k, k + n)]); i = k + n; }
+          else throw 0;
+        }
+        return fs;
+      };
+      const write = (fs) => {
+        const o = [];
+        for (const [t, v] of fs) {
+          put(o, t);
+          if ((t & 7) === 0) put(o, v[0]); else { put(o, v.length); for (const b of v) o.push(b); }
+        }
+        return Uint8Array.from(o);
+      };
+      const isNo6 = (v) => v.length === 3 && v[0] === 0x6e && v[1] === 0x6f && v[2] === 0x36;
+      const scrub = (u, outer, inner) => {
+        let hit = false;
+        const fs = [];
+        for (const [t, v] of read(u)) {
+          if ((t >> 3) !== outer || (t & 7) !== 2) { fs.push([t, v]); continue; }
+          const all = read(v);
+          const sub = all.filter(([st, sv]) => !((st >> 3) === inner && (st & 7) === 2 && isNo6(sv)));
+          if (sub.length === all.length) { fs.push([t, v]); continue; }
+          hit = true;
+          if (sub.length) fs.push([t, write(sub)]);
+        }
+        return hit ? write(fs) : null;
+      };
+      const wrap = (name, outer, inner) => {
+        if (typeof nd[name] !== 'function') return;
+        const orig = nd[name];
+        nd[name] = function (s) {
+          try {
+            if (typeof s === 'string' && s) {
+              const r = scrub(u8(s), outer, inner);
+              if (r) s = b64(r);
+            }
+          } catch (e) {}
+          const a = Array.prototype.slice.call(arguments);
+          a[0] = s;
+          return orig.apply(this, a);
+        };
+      };
+      wrap('Connect', 7, 1);    // CMsgNetworkDeviceConnect.wireless(7).band_filter(1)
+      wrap('SetOptions', 2, 3); // CMsgNetworkDeviceSetOptions.wireless(2).band_filter(3)
+      nd.__q1NoBandFilter = true;
+      state.push('patched');
+    } catch (e) {
+      state.push('net-error');
+    }
   }
   return state.join(' ');
 })()'''
@@ -132,7 +219,7 @@ def main():
                 state = evaluate(t['webSocketDebuggerUrl'], PATCH)
         except (OSError, ValueError) as e:
             state = 'no Steam UI' if isinstance(e, (ConnectionError, urllib.error.URLError)) else 'error: %s' % e
-        if state != last and state != 'ok ok':
+        if state != last and state != 'ok ok ok':
             print('q1-steamui-patch: %s' % state, flush=True)
         last = state
         time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)

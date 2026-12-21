@@ -820,3 +820,33 @@ def test_prefetch_reads_what_exists_and_never_fails(tmp_path):
     (vr / "vrwebhelper" / "linuxarm64" / "libcef.so").write_bytes(b"vr")
     r = subprocess.run([sh, "-c", body], capture_output=True)
     assert r.returncode == 0 and r.stdout == b"steamvr" and r.stderr == b""
+
+
+def test_sshd_enabled_after_openssh_is_installed():
+    # native-setup.sh runs in the setup step, before pkgs installs openssh: its `systemctl enable sshd` found no
+    # unit and was skipped, and a freshly built image came up without SSH (docs/rootfs-build.md, 2026-12-21).
+    install = read(DEVICE / "install-image.sh")
+    assert any(re.fullmatch(r"systemctl enable( \S+)* sshd\.service( \S+)*", ln.strip())
+               for ln in install.splitlines() if ln.strip() and not ln.strip().startswith("#"))
+    setup = read(DEVICE / "native-setup.sh")
+    assert not any(re.match(r"systemctl enable\b.*\bsshd\.service\b", ln.strip())
+                   for ln in setup.splitlines() if ln.strip() and not ln.strip().startswith("#"))
+
+
+def test_installer_image_copies_the_modules_the_agent_imports():
+    # tools/build-boot.sh's installer.img holds installer/ for agent.py (the micro Linux): agent imports build_image,
+    # which imports btrfsread and frame_ota. Without frame_ota.py the agent crash-looped at import
+    # (ModuleNotFoundError: frame_ota) and the image could not build at all.
+    boot = read(Path(ROOT) / "tools/build-boot.sh")
+    m = re.search(r'cp .*?\$P/installer/agent\.py.*?root/installer/', boot, re.S)
+    assert m, "the installer image's cp line moved"
+    copy, installer, todo, seen = m.group(0), Path(ROOT) / "installer", ["agent.py", "build_image.py"], set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        assert name in copy, f"installer/{name} is not copied into the installer image"
+        for mod in re.findall(r"(?m)^(?:import|from)\s+(\w+)", read(installer / name)):
+            if (installer / (mod + ".py")).is_file():
+                todo.append(mod + ".py")

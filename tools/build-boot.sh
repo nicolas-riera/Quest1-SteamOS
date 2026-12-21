@@ -176,8 +176,8 @@ installer() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o root/bin/rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -s -o root/bin/fbblank "$P/initrd/fbblank.c"
 	mkdir -p root/installer root/scratch
-	cp "$P/installer/agent.py" "$P/installer/build_image.py" "$P/installer/btrfsread.py" "$P/installer/prepare.py" \
-		"$P/installer/sources.json" root/installer/
+	cp "$P/installer/agent.py" "$P/installer/build_image.py" "$P/installer/btrfsread.py" "$P/installer/frame_ota.py" \
+		"$P/installer/prepare.py" "$P/installer/sources.json" root/installer/
 	# the init and its debug path (USB gadget, telnetd, serial shell) run on a static busybox, as in the native
 	# initramfs: nothing there depends on Alpine's musl; the console nodes the kernel opens before /dev is mounted
 	busybox_static; install -m755 bb/usr/bin/busybox root/bin/busybox-static

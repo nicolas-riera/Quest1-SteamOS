@@ -72,6 +72,13 @@ is in the **Advanced view**, in three groups:
   erased it, the keyboard closed and opened again; with it closed the call still goes to XTest. Desktop mode and
   apps' overlays never take that path (their overlay key is not a Steam popup's). Checked worn 2026-12-15 (user):
   typing works in Steam's search field and in a Wi-Fi password.
+- 2026-12-21: Wi-Fi from Steam's UI and its first-run setup could not connect to a protected network. In Frame mode
+  the UI gives a new profile `band_filter` "no6" ("Limit Connection to Lower Bands"), which the image's
+  NetworkManager 1.54.2 rejects (`802-11-wireless.band: 'no6' is not a valid band`), so no profile was saved
+  (docs/rootfs-build.md). `q1-steamui-patch` now also drops that protobuf field from
+  `SteamClient.System.Network.Device.Connect` and `SetOptions`; the Quest 1 has no 6 GHz radio. Checked: the hook in
+  node on both message shapes (`tests/test_steamui_patch.py`), and on the headset that NetworkManager takes the
+  profile without the field; Steam's Connect was not clicked again after the patch.
 
 ## Performance overlay
 
