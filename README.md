@@ -30,7 +30,6 @@ Wi-Fi are driven natively.
 > servers and Meta's own Quest 1 update, builds the system image on your PC and flashes the
 > headset. Until then this repository is a development log, not a product.
 
-
 ## What works
 
 ### Hardware
