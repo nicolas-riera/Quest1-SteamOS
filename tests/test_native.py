@@ -4,6 +4,7 @@ Python, so that `python3 -m pytest` is the one command for all of them. A new na
 Skipped when the PC has no compiler, or when the source is not in this checkout (a test that comes with a pending
 change). Each program must use only the standard library of its language: no SDK, no headset."""
 import os
+import sys
 import subprocess
 
 import pytest
@@ -70,12 +71,17 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
-    # gettid(), mmap(), stat() (it includes q1wmrhal.c whole)
-    "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal maps the shared memory of q1wmrd and the driver",
     # mkdtemp(), utime()
     "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()
     "src/monado/src/xrt/compositor/main/test_cpu_floor.c": "the floor is written to Linux's cpufreq sysfs files",
+}
+
+# Tests of code that calls Linux-only functions, skipped on Windows and macOS.
+LINUX_ONLY = {
+    # gettid() (glibc; macOS has none: the macOS CI job failed to build it, 2026-12-21), mmap(), stat(): it includes
+    # q1wmrhal.c whole
+    "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal names its threads' ids with gettid() and maps shared memory",
 }
 
 
@@ -86,6 +92,8 @@ def test_native(source, lang, flags, tmp_path):
         pytest.skip("%s is not in this checkout" % source)
     if os.name == "nt" and source in POSIX_ONLY:
         pytest.skip("needs POSIX: " + POSIX_ONLY[source])
+    if not sys.platform.startswith("linux") and source in LINUX_ONLY:
+        pytest.skip("needs Linux: " + LINUX_ONLY[source])
     cc = find_compiler(lang)
     if not cc:
         pytest.skip("no %s compiler on this PC" % lang.upper())
