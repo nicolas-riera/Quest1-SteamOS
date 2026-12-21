@@ -70,7 +70,7 @@ COMPONENTS = {
                    headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
     "q1track": dict(owns=["src/q1track/"], build="holo",
                     tests=["src/q1track/q1room_test.c", "src/q1track/test_q1wmrhal.c", "src/q1track/test_q1wmrhal_wait.c",
-                           "src/q1track/test_q1engines_expo.c"],
+                           "src/q1track/test_q1engines_expo.c", "src/q1track/test_q1_stick.c"],
                     headset="Meta's tracking service (bionic-linked)"),
     "v4l2shim": dict(owns=["src/v4l2shim/"], build="host", lang=C,
                      entries=[("src/v4l2shim/quest1_v4l2.c", ["-std=gnu11"]),

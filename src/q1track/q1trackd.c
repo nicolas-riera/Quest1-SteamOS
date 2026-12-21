@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 #include "q1track_shm.h"
+#include "q1_stick.h"
 #include "q1room.h"
 
 /* ---- bionic process start (crtbegin_dynamic without the NDK) ---- */
@@ -311,9 +312,8 @@ static void get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
 	 * the thumb was sensed, the stick fell back to 0 on both axes for 4-42 ms at a time, 73 times in 3
 	 * minutes of walking in VRChat with the stick held forward (user: "the sticks jump", 2026-11-17). A
 	 * reading the controller does not give (byte 6, has_value) keeps the last position up to 100 ms. */
-	static struct { uint64_t id; float x, y; int64_t t; } last[2];
-	int slot = last[0].id == id || !last[0].id ? 0 : 1;
-	last[slot].id = id;
+	static struct q1_stick sticks[2];
+	struct q1_stick *last = q1_stick_of(sticks, id);
 	uint64_t tp = ((cin_get_touchpad_fn)vt[2])(cinput, id);
 	static int maxx, maxy;
 	if (((tp >> 48) & 0xff) != 0 && !maxx) {
@@ -327,12 +327,12 @@ static void get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
 	}
 	if (((tp >> 48) & 0xff) != 0 && maxx > 0 && maxy > 0) { /* byte 6 = has_value */
 		uint16_t x = (uint16_t)(tp >> 16), y = (uint16_t)(tp >> 32);
-		last[slot].x = c->stick_x = ((float)x / maxx - 0.5f) * 2.0f;
-		last[slot].y = c->stick_y = ((float)y / maxy - 0.5f) * -2.0f;
-		last[slot].t = t;
-	} else if (t - last[slot].t <= 100000000LL) {
-		c->stick_x = last[slot].x;
-		c->stick_y = last[slot].y;
+		last->x = c->stick_x = ((float)x / maxx - 0.5f) * 2.0f;
+		last->y = c->stick_y = ((float)y / maxy - 0.5f) * -2.0f;
+		last->t = t;
+	} else if (t - last->t <= 100000000LL) {
+		c->stick_x = last->x;
+		c->stick_y = last->y;
 	}
 }
 
