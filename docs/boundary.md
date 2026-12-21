@@ -455,3 +455,18 @@ Checked on the headset: SteamVR's eye height stays 1.13 m over put-ons, and the 
 (carry-overs logged). The twist heading is installed since 2026-12-19 20:09; that it logs no false carry-over while
 nodding is still to check worn. Left: the saved map itself is rarely
 relocalized ("Validation failed" all day); clearing the playspace and redoing the room setup is the remedy to try.
+
+## The room left behind after a relocalization (2026-12-21)
+
+Worn: the user lost the tracking on purpose, walked, and got it back: "it is not at the right place at all"; the room came
+back by itself half a minute later. The journal: the engine started a temporary map context at the loss and
+relocalized in the saved map within a second ("Switching Map Context from 0178d093 to e93fda71"); q1trackd's anchors
+confirmed the room 3 s later (1/1 anchors, correction 4 mm, 0.6 degrees). The driver's `FrameWatch` saw the head pose
+jump (0.46 m, 25 degrees) and carried the room over (`CarryOver`, "the tracking changed its frame: the room stays"): a
+relocalization in the saved map looks the same as a jump into a temporary context. The carry ended only at map state
+`tracking`, which the engine's 30 s validation after a relocalization ("bad map tracking") held back 25 s.
+
+Now the carry also ends as soon as q1trackd's anchors confirm the room (`chaperone::CarryEnds`, the same rule as the
+chaperone's, `RoomConfirmed`: anchors located, the correction within 5 cm and 2 degrees of them), looked at 10 times a
+second while a carry holds (`EndCarry` in `chaperone_frame.cpp`). `test_chaperone_anchor.cpp` replays the event's states.
+Checked worn the same day (user): the room right after a loss and a walk.

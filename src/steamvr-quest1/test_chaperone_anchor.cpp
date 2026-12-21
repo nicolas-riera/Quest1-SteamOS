@@ -1,5 +1,6 @@
 // Where the head is put while the saved room is not recognized (chaperone_anchor.h), without SteamVR or a headset.
 #include "chaperone_anchor.h"
+#include "chaperone_show.h"
 
 #include <stdio.h>
 
@@ -97,6 +98,15 @@ int main()
 		CHECK("the head stays where it was", Near(after[0], before[0]) && Near(after[1], before[1]) && Near(after[2], before[2]));
 		CHECK("and looks the same way", Near(remainder(h2 + a.yaw - rawHeading, 2 * M_PI), 0));
 		CHECK("and that is all", !w.NewFrame(fresh, remainder(h2, 2 * M_PI), true, now + 1.0 / 72));
+	}
+	// 2026-12-21, worn: the tracking lost, the user walked, the engine relocalized in the saved map within a second. The jump
+	// was carried over; q1trackd's anchors confirmed the room 3 s later (1/1, 4 mm 0.6 degrees), the map state stayed "bad"
+	// for 25 s (the engine's validation). The anchors end the carry; nothing else that is not the saved frame does.
+	{
+		CHECK("carry: lost, q1trackd carrying (no anchor), map not tracking: holds", !CarryEnds(false, RoomConfirmed(2, 0, 0, 0)));
+		CHECK("carry: relocalized, the anchors confirm the room: ends", CarryEnds(false, RoomConfirmed(1, 1, 0.004f, 0.6f)));
+		CHECK("carry: anchors located but 30 cm off the correction: holds", !CarryEnds(false, RoomConfirmed(1, 1, 0.30f, 0.6f)));
+		CHECK("carry: the saved map tracks: ends", CarryEnds(true, false));
 	}
 	// putting it on, the head still 35 cm low and coming up in 3 s: at eye height afterwards, and the same the next times
 	{

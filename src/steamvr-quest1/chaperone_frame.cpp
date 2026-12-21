@@ -143,6 +143,23 @@ double Now()
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+double carryCheckS = 0;
+
+//! A carry-over ends as soon as the engine is in the saved frame again (chaperone_anchor.h CarryEnds): looked at 10 times
+//! a second while one holds, so the room comes back as soon as q1trackd's anchors confirm it.
+void EndCarry(double now)
+{
+	if (!carried || now - carryCheckS < 0.1)
+		return;
+	carryCheckS = now;
+	const bool confirmed = RoomHeldByAnchors(now);
+	if (!chaperone::CarryEnds(mapTracking, confirmed))
+		return;
+	carried = false;
+	Log(confirmed ? "quest1: the anchors confirm the room: back in the saved frame\n"
+	              : "quest1: the saved map tracks: back in the saved frame\n");
+}
+
 //! q1anchord (device/q1anchord.py) writes frame-state "static" once the saved map was the current one in this engine
 //! session (or no map is saved yet), "unknown" until then, "anchor" when a map is saved but a worn wait of two
 //! minutes found no relocalization. Meta's frame is used as is in static only. In unknown too until 2026-12-19, to wait
@@ -163,8 +180,7 @@ void CheckState(double now)
 		(void)n;
 		fclose(f);
 	}
-	if (carried && mapTracking) // relocalized: the saved frame again
-		carried = false;
+	EndCarry(now);
 	bool st = strncmp(buf, "static", 6) == 0;
 	if (st != useStatic) {
 		useStatic = st;
@@ -251,6 +267,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	std::lock_guard<std::mutex> l(mtx);
 	double now = Now();
 	CheckState(now);
+	EndCarry(now);
 	// where the head looks on the floor plane, also when looking up or down (then the up vector points forward /
 	// backward)
 	double f[3], u[3];

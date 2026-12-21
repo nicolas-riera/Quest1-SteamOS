@@ -101,6 +101,16 @@ inline Anchor CarryOver(const double rawPos[3], double rawHeading, const double 
 	return a;
 }
 
+//! Whether a carry-over ends: the engine is in the saved frame again, so Meta's frame is the room as is.
+//! mapTracking: q1anchord's map state says "tracking"; roomConfirmed: q1trackd's anchors confirm the room
+//! (chaperone_show.h RoomConfirmed: located, and the correction it applies within 5 cm and 2 degrees of them).
+//! FrameWatch can't tell a temporary context from the engine landing back in the saved map: both jump. Worn on
+//! 2026-12-21, the user lost the tracking, walked, and the engine relocalized in the saved map within a second; the jump
+//! (0.46 m, 25 degrees) was carried over, and the room stayed where it had been before the walk. The anchors confirmed
+//! the room 3 s later, but the carry waited for map state "tracking", which the engine's 30 s validation after a
+//! relocalization ("bad map tracking") held back 25 s. The anchors are the room itself: they end it.
+inline bool CarryEnds(bool mapTracking, bool roomConfirmed) { return mapTracking || roomConfirmed; }
+
 //! The headset is worn a moment before the user holds the head up (bent over it, the strap still to fit): for kSettleS
 //! after it was put in the room the frame's height follows the head, then it stays. Each put-on is off by what the user
 //! still moves after that, and by nothing from the put-on before.
