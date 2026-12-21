@@ -86,6 +86,9 @@ those barriers. Same picture (snapshot).
   threads wait 15 % less for a CPU, vrwebhelper's 20-30 %, Steam's page and its popups no faster.
 - *Chromium's `AllowUndamagedNonrootRenderPassToSkip`* (in Valve's CEF 126, off by default), given to Steam's browser: it
   reaches the GPU process, and the page still draws its 12 passes a frame.
+- *Filters of Steam's page that show nothing* (a full-screen backdrop filter with neutral values, 19 pills at opacity 0 with
+  a 100 px blur): switched off over CDP while the page animates, 28.7 -> 30.2 fps and 8.7 -> 8.1 ms of GPU a page frame
+  over 7 interleaved rounds that spread more than that (23-36 fps). Not worth rewriting Steam's style rules.
 - *Meta's bus and idle settings* (`bw_hwmon` on `soc:qcom,cpubw`, deep idle: `lpm_levels.sleep_disabled` N; ours keep the bus
   vote at its top and the cores in WFI): 3.62 -> 3.39 W (6 rounds of 6), the frames 0.4 ms later. Not taken while worn.
 

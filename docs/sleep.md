@@ -304,3 +304,17 @@ mean, stack stopped, wifi off, deep=True`
 - What #103 asked: the overnight drain is measured (two nights, 5 h 17 min and 6 h 34 min), the low-battery power-off
   works (2026-12-19). The issue was closed on 2026-12-20 at the user's request, with that data. The sleep started at 5 % was not run on
   the headset; it is covered by the host simulations in `tests/test_sleep.py` only. The drain itself goes on in #102.
+
+## 2026-12-22: the tracking back 1.7 s sooner after a sleep
+
+Time from the wake to the head's position tracked again, read every 10 ms in q1trackd's shared memory (panels on at
+brightness 2, `holo-android-tracking sleep`, 6 s, then `wake`): 5.74 and 5.68 s before, 3.94-4.06 s after (7 wakes).
+
+trackingservice registers with ovrstub 2.2 s after the wake, and powers the cameras on when ovrstub says RUNNING. The
+script looked for the registration once a second, then waited 2 s more before it said so. It says so before the start
+now, as at the boot, where ovrstub is in RUNNING already: trackingservice gets it as it registers (`meta_up`,
+device/holo-android-tracking.sh; a restart of the stack for a controller goes the same way). The rotation alone comes
+back at 2.2 s, as before. What is left is trackingservice's own start and the cameras'.
+
+Measured in passing: with the panels off the cameras have no frame sync, so the position does not come back until the
+headset is put on (as before).

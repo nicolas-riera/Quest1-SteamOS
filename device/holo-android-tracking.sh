@@ -542,19 +542,23 @@ meta_start() {
 meta_stop() {
 	systemctl stop android-q1anchord android-q1handsd android-q1trackd android-trackingservice android-runtimeipcbroker 		android-calibration android-cameramuxmode android-sensors-hal
 }
-meta_up() { # meta_start, then the replay ovrstub needs (see above)
+meta_up() { # meta_start, with the replay ovrstub needs (see above)
+	# RUNNING first, as at the boot: ovrstub gives it to the new trackingservice the moment it registers (~2 s), which
+	# then powers the cameras on. Until 2026-12-22 it was sent 2 s and up to one more after that: after a sleep the head's
+	# position was tracked again 5.7 s after the wake, 3.95 now. (An ovrstub that is not up yet starts in RUNNING.)
 	t0=$(date +%s)
+	p=$(systemctl show -p MainPID --value android-ovrstub)
+	if [ "${p:-0}" -gt 0 ]; then
+		kill -USR1 "$p"
+	fi
 	meta_start
-	# once the new trackingservice has registered with ovrstub's vrpowermanager (~5 s)
-	for i in $(seq 60); do
+	for i in $(seq 300); do
 		journalctl -u android-ovrstub --since "@$t0" -o cat --no-pager | grep -q "vrpowermanager: client registered" && break
-		sleep 1
+		sleep 0.2
 	done
-	sleep 2
+	sleep 1.5
 	p=$(systemctl show -p MainPID --value android-ovrstub)
 	if [ "${p:-0}" -gt 0 ]; then # an if: `[ ] && ...` as the last command returns 1 and set -e stops the caller
-		kill -USR1 "$p"
-		sleep 1.5
 		kill -HUP "$p"
 	fi
 }
