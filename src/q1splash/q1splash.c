@@ -43,8 +43,6 @@
 #endif
 #include <linux/msm_mdp_ext.h>
 
-#include "q1splash_rate.h"
-
 extern void *android_dlopen(const char *filename, int flag);
 extern void *android_dlsym(void *handle, const char *symbol);
 
@@ -291,65 +289,6 @@ static void write_cache(const uint8_t *buf, size_t size)
 		unlink(CACHE_FILE ".tmp");
 }
 
-// The panels at the movie's rate while it plays (q1splash_rate.h), and back to theirs after it, before Monado may
-// commit: it waits for the hold lock, which hold_last_frame releases only once the movie is over.
-#define FB_SYSFS "/sys/class/graphics/fb0/"
-#define MOVIE_HZ 60
-static int rate_before; //!< the panels' rate before the movie, to put back; 0: not changed
-
-static int read_sysfs(const char *path, char *buf, size_t n)
-{
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -1;
-	ssize_t r = read(fd, buf, n - 1);
-	close(fd);
-	if (r < 0)
-		return -1;
-	buf[r] = 0;
-	return 0;
-}
-
-static int write_rate(int hz)
-{
-	int fd = open(FB_SYSFS "dynamic_fps", O_WRONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -1;
-	char v[16];
-	int n = snprintf(v, sizeof(v), "%d", hz);
-	int r = write(fd, v, (size_t)n) == n ? 0 : -1;
-	close(fd);
-	return r;
-}
-
-static void movie_rate_begin(void)
-{
-	char info[4096], cur[32];
-	if (read_sysfs(FB_SYSFS "msm_fb_panel_info", info, sizeof(info)) < 0 ||
-	    read_sysfs(FB_SYSFS "dynamic_fps", cur, sizeof(cur)) < 0)
-		return;
-	int want = panel_rate_for_movie(panel_rates_parse(info), MOVIE_HZ), was = atoi(cur);
-	if (want == 0 || was <= 0 || was == want)
-		return;
-	if (write_rate(want) < 0) {
-		perror("q1splash: " FB_SYSFS "dynamic_fps");
-		return;
-	}
-	rate_before = was;
-	printf("q1splash: panels at %d Hz for the movie (were %d Hz)\n", want, was);
-}
-
-static void movie_rate_end(void)
-{
-	if (rate_before == 0)
-		return;
-	if (write_rate(rate_before) < 0)
-		perror("q1splash: " FB_SYSFS "dynamic_fps back");
-	else
-		printf("q1splash: panels back at %d Hz\n", rate_before);
-	rate_before = 0;
-}
-
 static void mark_lit(void)
 {
 	int fd = open(LIT_FILE, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
@@ -400,8 +339,10 @@ int main(int argc, char **argv)
 		perror("q1splash: FBIOBLANK unblank");
 	int lock_fd = -1;
 	int frames = 0, fails = 0, cur = 0;
-	// Frames shown late: more than two movie frames (60/s) after the one before, the stutter seen worn when the rest of
-	// the boot (Monado, Steam, SteamVR) starts during the movie (2026-12-21).
+	// Frames shown late: more than one and a half movie frames (60/s) after the one before, so at least one refresh
+	// late on the panels. Commits don't wait for the vsync: the gaps are the decoder's pacing (16.7 ms) plus the time
+	// this waited for a CPU. Without real time, while Monado, Steam and SteamVR start, the longest was 30-42 ms on each
+	// boot; with it (quest1-bootsplash.service), 19 ms (2026-12-21).
 	int late = 0;
 	int max_at = 0;
 	double last_t = 0, max_gap = 0;
@@ -424,8 +365,6 @@ int main(int argc, char **argv)
 	while (frame && !stop && fails < 5 && read_full(0, frame, size) == size) {
 		if (frames == 0 && (!have_cache || memcmp(frame, cached, size) != 0))
 			write_cache(frame, size); // for q1logo and this, at the next boot
-		if (frames == 0)
-			movie_rate_begin();
 		if (draw(&bufs[cur], frame, w, h) < 0 || commit(fb, &bufs[cur]) < 0) {
 			fails++;
 			continue;
@@ -437,7 +376,7 @@ int main(int argc, char **argv)
 			max_gap = t - last_t;
 			max_at = frames;
 		}
-		if (frames > 0 && t - last_t > 2.0 / 60 + 0.002)
+		if (frames > 0 && t - last_t > 1.5 / 60)
 			late++;
 		last_t = t;
 		if (frames == 0) {
@@ -454,7 +393,6 @@ int main(int argc, char **argv)
 		cur ^= 1;
 	}
 	free(cached);
-	movie_rate_end(); // before the hold lock goes to Monado (hold_last_frame), and on every way out of the loop
 	printf("q1splash: %d frames shown, %d failed commits, %d late (longest gap %.0f ms, before frame %d)\n", frames, fails,
 	       late, max_gap * 1000, max_at);
 	bool lit = true;

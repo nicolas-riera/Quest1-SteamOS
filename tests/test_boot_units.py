@@ -370,6 +370,8 @@ def test_splash_order_and_handoff():
     unit = unit_block(shell, "quest1-bootsplash.service")
     assert "After=android-gralloc.service\n" in unit
     assert "Before=monado.service" in unit
+    # real time, so that the rest of the boot does not delay frames or sound; above q1-hangwatch (FIFO 1)
+    assert "CPUSchedulingPolicy=fifo\n" in unit and "CPUSchedulingPriority=2\n" in unit
     player = unit_block(shell, "q1splash-play")
     assert "pulsesink" in player and "leaky=" not in player and "pacat" not in player
     assert "timeout -k 2 15" in player
@@ -551,8 +553,6 @@ static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0;
 #define write_cache(...) ((void)0)
 #define mark_lit() ((void)0)
 #define hold_last_frame(...) true
-#define movie_rate_begin() ((void)0)
-#define movie_rate_end() ((void)0)
 """ + begin + """
 static int play(void) {
     int w = 1, h = 1, fb = -1, bufs[2];

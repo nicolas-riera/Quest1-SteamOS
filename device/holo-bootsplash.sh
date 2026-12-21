@@ -81,18 +81,11 @@ fi
 
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/bash
-# The panels' own rate back (max_fps) if they are not at it: q1splash runs them at the movie's 60 Hz while it plays and
-# puts them back itself (src/q1splash/q1splash_rate.h); this is for a q1splash that died before (2026-12-21).
-restore_rate() {
-	local f=/sys/class/graphics/fb0 max cur
-	max=$(sed -n 's/^max_fps=//p' $f/msm_fb_panel_info 2>/dev/null)
-	cur=$(cat $f/dynamic_fps 2>/dev/null)
-	[[ -n $max && -n $cur && $cur != "$max" ]] || return 0
-	echo "$max" > $f/dynamic_fps && echo "q1splash-play: panels put back at $max Hz (were $cur)" >&2
-}
-[[ $1 == --restore-rate ]] && { restore_rate; exit 0; }
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
+# a gap in the sound is logged ("Got underflow"), as q1splash logs the frames shown late (2026-12-21); one at the
+# movie's end is the sound running out, 20 ms before the last frame
+export GST_DEBUG=pulse:2 GST_DEBUG_NO_COLOR=1
 # ours (holo-bootsplash.sh), or Steam's own movie
 M=/usr/local/share/q1splash/boot.webm
 [ -f "$M" ] || M=/home/steamos/.local/share/Steam/steamui/movies/steamframe_startup_450x450.webm
@@ -127,7 +120,6 @@ play_movie() {
 play_movie |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready
-restore_rate
 EOF
 chmod 755 /usr/local/sbin/q1splash-play
 
@@ -144,8 +136,14 @@ Before=monado.service
 Type=notify
 NotifyAccess=all
 ExecStart=/usr/local/sbin/q1splash-play
-ExecStopPost=-/usr/local/sbin/q1splash-play --restore-rate
 TimeoutStartSec=30
+# Monado, Steam, SteamVR and the tracking map start during the movie. The kernel's autogroups give each service an
+# equal share whatever its nice value, so the decoder, q1splash and the sound were waiting for a CPU: frames shown
+# late and gaps in the sound (2026-12-21). Real time, FIFO 2: above every normal thread and q1-hangwatch's scans (1),
+# below the audio, tracking, SteamVR and display threads. Nothing here spins: commits wait for the vsync, the waits
+# sleep, and playback is bounded (timeout 15 s, then the hold sleeps).
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=2
 
 [Install]
 WantedBy=multi-user.target

@@ -446,26 +446,38 @@ Monado started during it on that boot (first frame at 16.4 s, Monado at 17.5 s, 
 movie), since "Let Monado initialize while the movie waits for audio" above; once the whole repository was installed
 (docs/rootfs-build.md, 2026-12-21) the movie took 4.96-5.00 s.
 
-## 2026-12-21 The movie at the panels' 60 Hz: the lag was 60 frames on 72 Hz panels
+## 2026-12-21 Tried and dropped: the panels at the movie's 60 Hz
 
-The user still saw the animation lag although q1splash committed every frame on time (298 frames in 4.98 s, 1 late).
-The cause is the rates: the movie has 60 frames a second and the panels refresh at 72 Hz, so every fifth frame stayed
-on them for two refreshes (13.9 ms, then 27.8 ms), a judder at 12 Hz.
+The movie has 60 frames a second and the panels refresh at 72 Hz, so every fifth frame stays on them for two
+refreshes. Two ways to match the rates were tried the same day:
 
-- **Converting the movie to 72 frames a second** (ffmpeg's `minterpolate`, checked frame by frame on contact sheets
-  of the ball bounce and the cube): motion-compensated interpolation broke the cube's thin lines and left blocks
-  around the square coming out of the ball, with fine and coarse motion search alike; blending doubled the cube.
-  Not kept.
-- **The panels at 60 Hz while it plays.** MDSS changes the panel's rate itself (`msm_fb_panel_info`:
-  `dyn_fps_en=1`, `min_fps=60`, `max_fps=72`, porch mode; `/sys/class/graphics/fb0/dynamic_fps`). Measured from
-  fb0's `vsync_event` timestamps: 13.923 ms at 72, 16.709 ms at 60, 13.923 ms again once put back, no kernel message.
-  (`measured_fps` is no measure: it read 60.8 at 72 Hz.) q1splash sets the movie's rate at its first decoded frame
-  and puts the panels' own rate back as the movie ends, before the hold lock goes to Monado, so Monado never commits
-  at 60 Hz; its period estimate ignores vsyncs more than 2 % off anyway. A q1splash that dies first is covered by
-  q1splash-play and by the unit's `ExecStopPost` (`--restore-rate`, only when the rate is not `max_fps`).
-  `src/q1splash/q1splash_rate.h`, `test_q1splash_rate.c`.
+- **The movie converted to 72 frames a second** (ffmpeg's `minterpolate`): motion-compensated interpolation broke the
+  cube's thin lines and left blocks around the square coming out of the ball; blending doubled the cube.
+- **The panels at 60 Hz while it plays** (MDSS's `/sys/class/graphics/fb0/dynamic_fps`; `msm_fb_panel_info` gives
+  `dyn_fps_en=1`, `min_fps=60`, `max_fps=72` in porch mode; 16.709 ms between vsyncs at 60, 13.923 ms at 72).
+  Worn, the user saw the whole screen flash white when the rate changed, the logo move back slightly, and the movie
+  still lag, with a stutter in the sound. Reverted (it was b440ac9).
 
-Checked on three boots: "panels at 60 Hz for the movie (were 72 Hz)" at its first frame, "panels back at 72 Hz" at its
-end, 298 frames, 1 late (the first, 40-44 ms); then with the panels on, vsyncs 13.924 ms apart, Monado 71.8 warped
-frames a second, vrcompositor 71.7 fps. The cadence is now one movie frame per refresh. What only a person wearing it
-can judge: the smoothness, and whether the 60 Hz flicker of the low-persistence panels shows in those 5 seconds.
+Steam Frame's own movie, also 60 frames a second on these 72 Hz panels, did not look laggy to the user before; what
+changed since is that Monado, Steam, SteamVR and the tracking map now start during the movie (below).
+
+## 2026-12-21 The movie's player in real time
+
+Monado (10.9-11.6 s), Steam (11.0-11.8 s), SteamVR (11.3-12.1 s) and the tracking map start while the movie plays
+(11.8-16.8 s). The kernel's autogroups give each service an equal share of the CPUs whatever its nice value, so the
+decoder, q1splash and the sound waited for a CPU. q1splash's commits don't wait for the vsync: the gap between two of
+them is the decoder's pacing (16.7 ms) plus that wait, and a gap over 1.5 movie frames is a frame shown at least one
+refresh late. `quest1-bootsplash.service` now runs real time, FIFO 2 (above every normal thread and q1-hangwatch's
+scans at 1; below the audio, tracking at 48-49, SteamVR at 50 and Monado's display thread). Nothing in it spins:
+commits wait for the display, the waits sleep, playback is bounded by `timeout 15`.
+
+| boots (unworn, USB, 72 Hz) | longest gap between two frames | late frames (> 25 ms) | gaps in the sound |
+| --- | --- | --- | --- |
+| normal priority, 2 boots | 30 and 34 ms | (counted from 35 ms then: 0) | none |
+| the 60 Hz attempt above, worn boot | 42 ms | 2 over 35 ms | heard by the user |
+| real time, 4 boots | 19 ms each | 0 | none |
+
+The boot's other starts are not later (Monado 10.9-11.6 s, as before). The sound's gaps are counted by GStreamer's
+pulse sink (`GST_DEBUG=pulse:2` in q1splash-play, "Got underflow"); the one logged at the movie's end, 20 ms before
+its last frame, is the sound running out. q1splash's "late" count now starts at 1.5 movie frames (it was two). What
+only a person wearing it can judge: whether the movie now looks smooth.
