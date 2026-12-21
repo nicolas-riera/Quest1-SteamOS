@@ -96,6 +96,9 @@ def test_modem_split_in_four_stages():
     assert "for d in rmt_storage tftp_server" in rpc
     assert "rmt_storage" not in wifi and "tftp_server" not in wifi
     assert "$V/cnss-daemon" in wifi and "boot_wlan" in wifi
+    # nothing answers for Android's peripheral manager here but the preload, which must be left out when it is missing
+    # (bionic's linker refuses to start a program without its preload)
+    assert '[ -s $P ] && P="LD_PRELOAD=$P" || P=' in wifi and "setsid $E $P " in wifi
     assert "$V/cnss-daemon" not in core and "boot_wlan" not in core
     # QRTR namespace before pd-mapper, pd-mapper before the remote file system / binder users rely on it.
     assert rpc.index("$V/qrtr-ns") < rpc.index("$V/pd-mapper") < rpc.index("for d in rmt_storage")
@@ -787,3 +790,33 @@ def test_monado_stops_before_meta_tracking():
     for dep in ("Requires", "Wants", "BindsTo", "Requisite"):
         for line in re.findall(rf"^{dep}=(.*)$", unit, re.M):
             assert "android-trackingservice" not in line and "android-sensors-hal" not in line
+
+
+def test_missing_firmware_is_refused_at_once():
+    text = read(DEVICE / "holo-android-blobs.sh")
+    rule = 'SUBSYSTEM=="firmware", ACTION=="add", ATTR{loading}="-1"'
+    assert rule in text
+    # before anything asks for the modem, whose optional file is missing; the timeout bounds what comes before udev
+    assert text.index(rule) < text.index("/sys/class/firmware/timeout")
+
+
+def test_prefetch_reads_what_exists_and_never_fails(tmp_path):
+    text = read(DEVICE / "holo-perf.sh")
+    unit = unit_block(text, "quest1-prefetch.service")
+    # its output is the files themselves: never in the journal, never something the boot waits for
+    assert "StandardOutput=null" in unit and "Type=exec" in unit and "Nice=19" in unit
+    assert re.search(r"systemctl enable (?:.*\\\n)?.*quest1-prefetch\.service", text)
+    sh = shutil.which("sh")
+    if not sh or sys.platform == "win32":
+        pytest.skip("no POSIX sh on this PC")
+    body = text.split("cat > /usr/local/sbin/quest1-prefetch <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
+    steam, vr = tmp_path / "Steam", tmp_path / "vr"
+    body = body.replace("/home/steamos/.local/share/Steam", str(steam)).replace("/opt/steamvr/bin", str(vr))
+    r = subprocess.run([sh, "-c", body], capture_output=True)
+    assert r.returncode == 0 and r.stdout == b""  # nothing installed yet
+    (steam / "steamrtarm64").mkdir(parents=True)
+    (vr / "vrwebhelper" / "linuxarm64").mkdir(parents=True)
+    (steam / "steamrtarm64" / "libcef.so").write_bytes(b"steam")
+    (vr / "vrwebhelper" / "linuxarm64" / "libcef.so").write_bytes(b"vr")
+    r = subprocess.run([sh, "-c", body], capture_output=True)
+    assert r.returncode == 0 and r.stdout == b"steamvr" and r.stderr == b""

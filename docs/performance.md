@@ -3,6 +3,43 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-21 (late): the dashboard ~7 s sooner at the boot: the Wi-Fi's two waits, the largest files read ahead
+
+Seconds since the kernel's start, the same headset and network, nobody wearing it, cold boots by `fastboot boot`:
+
+| | before (5 boots) | after (3 boots) |
+| --- | --- | --- |
+| `wlan0` there | 18.3 | 13.8-14.4 |
+| network up (DHCP done) | 22.3 | 16.5-18.5 |
+| Steam's "System startup time" over | 23.0-24.1 | 19.7-20.9 |
+| dashboard shown | 35.3-37.1 | 28.1-29.4 |
+
+What held it back, found by following one boot second by second (the logs of Steam and SteamVR merged on the monotonic
+clock, and CPU time, major faults and time blocked on storage of every process twice a second):
+
+- **The Wi-Fi came 7 s late, and Steam's start ends with its login.** Two waits for nothing, one after the other.
+  *The modem's debug policy*: `msadp` is an empty file in Meta's image. The kernel's firmware loader refuses it, then
+  asks user space, where nobody answers (Android's ueventd does), for the whole timeout: 2 s. A udev rule now refuses
+  such requests at once (`device/holo-android-blobs.sh`). *Android's peripheral manager*: Meta's cnss-daemon looks for it
+  before it sends the Wi-Fi firmware its board data, and libbinder looks for a missing vendor service for 5 s. It does not
+  run here (it could stop the modem, which hangs the SoC), and cnss-daemon goes on without it. A preloaded function gives
+  it the same answer at once (`src/q1pmclient`). What is left, from the board data to `wlan0`, is the firmware's own 2.5 s.
+- **Steam quit once when the network came sooner: the real cause of #1.** Steam quits when VR connects while its UI is
+  still starting after the login (`SteamApp Init - After Login total time` in `webhelper_js.txt`). `quest1-wait-steam`
+  waited for "System startup time", which came 1 s before that line only because the login was last. With the network up
+  sooner it came 3 s before, VR connected in between, and Steam quit. The script waits for the UI's line now, and 5 s after
+  the startup time when nobody is logged in.
+- **A fixed 5 s before vrdashboard**, to let the compositor settle: gone. `vrdash` looks for Steam's page and for the open
+  dashboard every 50 ms instead of every second.
+- **Page by page reads.** SteamVR's web UI spent ~2 s of its start blocked on ~1000 major faults in its 218 MB
+  `libcef.so`, Steam's about as much in its own copy. Read in one go the file takes 0.45 s. `quest1-prefetch.service`
+  (`device/holo-perf.sh`) reads the largest files of both (780 MB) as soon as the modem's daemons are up. The same boot
+  without it: 33.4 s.
+
+Not kept: a read-ahead of 1 MiB during the boot (a cold Steam start alone gained 1.3 s with it, the boot nothing, 5 boots);
+Steam started before the sound card, PipeWire waiting for the card instead (Steam 1 s earlier, the dashboard no sooner:
+5 boots with the slow Wi-Fi, one with the fast one).
+
 ## 2026-12-21 (night): every frame a period late for minutes; geometry written again each frame
 
 Panels on at brightness 2, nobody wearing the headset, dashboard shown, no stream.

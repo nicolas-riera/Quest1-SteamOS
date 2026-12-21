@@ -4,8 +4,9 @@
 //
 // show --wait S (2026-12-10): the units used to open the dashboard a fixed 25-30 s after vrdashboard started, the
 // time Steam's VR UI took to come up on the slowest boot. With --wait, vrdash opens it as soon as Steam's main VR page
-// has its overlay (key valve.steam.gamepadui.main: the "SteamVR" CEF target, docs/steam-quick-menu.md), checking once a
-// second, and at the latest after S seconds (then as before: shown whatever is there).
+// has its overlay (key valve.steam.gamepadui.main: the "SteamVR" CEF target, docs/steam-quick-menu.md), and at the latest
+// after S seconds (then as before: shown whatever is there). Looked at every 50 ms since 2026-12-21 (once a second
+// before, up to 1 s more of the boot's black); the dashboard is still asked for once a second at most.
 #include <openvr.h>
 
 #include <chrono>
@@ -15,6 +16,7 @@
 #include <thread>
 
 static const char *kSteamMain = "valve.steam.gamepadui.main";
+static constexpr std::chrono::milliseconds kLook{50};
 
 int main(int argc, char **argv)
 {
@@ -32,7 +34,7 @@ int main(int argc, char **argv)
 	vr::VR_Init(&err, vr::VRApplication_Overlay);
 	// vrserver may still be starting: with --wait, try again until the deadline
 	while (err != vr::VRInitError_None && std::chrono::steady_clock::now() < deadline) {
-		std::this_thread::sleep_for(std::chrono::seconds(1));
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
 		vr::VR_Init(&err, vr::VRApplication_Overlay);
 	}
 	if (err != vr::VRInitError_None) {
@@ -41,15 +43,13 @@ int main(int argc, char **argv)
 	}
 	vr::IVROverlay *ov = vr::VROverlay();
 	if (!hide && wait_s > 0) {
-		int waited = 0;
+		const auto from = std::chrono::steady_clock::now();
 		vr::VROverlayHandle_t h = vr::k_ulOverlayHandleInvalid;
 		while (ov->FindOverlay(kSteamMain, &h) != vr::VROverlayError_None &&
-		       std::chrono::steady_clock::now() < deadline) {
-			std::this_thread::sleep_for(std::chrono::seconds(1));
-			waited++;
-		}
-		printf("vrdash: Steam's VR page %s after %d s\n", h != vr::k_ulOverlayHandleInvalid ? "found" : "not found",
-		       waited);
+		       std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(kLook);
+		printf("vrdash: Steam's VR page %s after %.1f s\n", h != vr::k_ulOverlayHandleInvalid ? "found" : "not found",
+		       std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
 	}
 	printf("vrdash: dashboard visible: %d\n", ov->IsDashboardVisible());
 	if (hide) {
@@ -60,9 +60,14 @@ int main(int argc, char **argv)
 	} else {
 		ov->ShowDashboard("");
 		// with --wait, vrdashboard may not take the call yet: ask again once a second until it shows
+		auto asked = std::chrono::steady_clock::now();
 		while (wait_s > 0 && !ov->IsDashboardVisible() && std::chrono::steady_clock::now() < deadline) {
-			std::this_thread::sleep_for(std::chrono::seconds(1));
-			ov->ShowDashboard("");
+			std::this_thread::sleep_for(kLook);
+			if (std::chrono::steady_clock::now() - asked < std::chrono::seconds(1))
+				continue;
+			asked = std::chrono::steady_clock::now();
+			if (!ov->IsDashboardVisible())
+				ov->ShowDashboard("");
 		}
 	}
 	printf("vrdash: dashboard visible: %d\n", ov->IsDashboardVisible());

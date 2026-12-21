@@ -37,7 +37,16 @@ mountpoint -q /system/vendor/firmware_mnt || mount --bind /firmware /system/vend
 mkdir -p /run/fw
 for f in /system/vendor/firmware/* /firmware/image/*; do ln -sf "$f" /run/fw/; done
 echo -n /run/fw > /sys/module/firmware_class/parameters/path
-echo 2 > /sys/class/firmware/timeout   # no ueventd to answer the user-helper fallback
+# A file missing there: the kernel asks user space for it (FW_LOADER_USER_HELPER_FALLBACK) and nobody has it. Without
+# ueventd nobody answered either, and each such request lasted the whole timeout: the modem, whose optional debug policy
+# (msadp) is an empty file, started 2 s late at each boot, the Wi-Fi with it. udev answers "no" at once (2026-12-21).
+R=/etc/udev/rules.d/60-quest1-firmware.rules
+L='SUBSYSTEM=="firmware", ACTION=="add", ATTR{loading}="-1"'
+if [ "$(cat $R 2>/dev/null)" != "$L" ]; then
+	echo "$L" > $R
+	udevadm control --reload 2>/dev/null || true
+fi
+echo 2 > /sys/class/firmware/timeout   # (before udev runs)
 
 # HAL selection normally comes from ro.hardware/ro.board.platform: point the defaults at the Qualcomm HALs
 H=/system/vendor/lib64/hw

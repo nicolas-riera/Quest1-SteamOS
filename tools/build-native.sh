@@ -21,7 +21,7 @@
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
-#   /usr/local/lib/q1track/q1trackd, /data/local/tmp/libq1camtap.so, libq1wmrhal.so   bionic tools (src/q1track, src/camtap)
+#   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
@@ -208,6 +208,9 @@ gcc -fPIE -pie -nostdlib -nostartfiles -Wl,--dynamic-linker=/system/bin/linker64
 install -D -m 755 ../device/q1-vrapi-extract.sh $D/usr/local/sbin/q1-vrapi-extract
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o $D/data/local/tmp/libq1camtap.so $B/camtap.o $BL
+# preloaded into Meta's cnss-daemon, so that the Wi-Fi does not start 5 s late (device/holo-android-modem.sh)
+gcc -std=gnu11 -O2 -Wall -Wextra -fPIC -fno-stack-protector -shared -nostdlib -o $D/data/local/tmp/libq1pmclient.so \
+	q1pmclient/quest1_pmclient.c
 # the CONTROLLER frames' exposure for the WMR controllers (device/holo-wmr.sh preloads it into the sensors HAL); libgcc for the helpers
 # gcc may call (bionic's libc does not export them)
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \

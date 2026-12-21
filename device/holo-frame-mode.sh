@@ -224,13 +224,21 @@ EOF
 # starts can make Steam quit cleanly and start over (#1, docs/performance.md).
 cat > /usr/local/sbin/quest1-wait-steam <<'EOF'
 #!/bin/sh
-# 2026-12-19: paint preceded startup completion by two seconds on the first run
-# and never appeared on the second. Use the completion line common to both.
+# 2026-12-21: what must be over is the UI's own start after the login ("SteamApp
+# Init - After Login total time", in its JavaScript log): Steam quits when VR
+# connects in the middle of it. It came ~1 s after Steam's "System startup time",
+# waited for here before, as long as the Wi-Fi was slow: Steam then had its login
+# last. With the network 4 s earlier that line came 3 s before the UI was done,
+# and Steam quit. Without a login there is no such line: LOGIN_MS after the
+# startup time then.
 # Keep the driver/Monado minimum (otherwise vrcmd can exit with Hmd Not Found).
-LOG=/home/steamos/.local/share/Steam/logs/console_log.txt
+LOGS=/home/steamos/.local/share/Steam/logs
+UI_LOG=$LOGS/webhelper_js.txt
+UI_MARK='SteamApp Init - After Login total time'
+LOG=$LOGS/console_log.txt
 MARK='^\[[0-9-]* [0-9:]*\] System startup time: [0-9]'
 MIN_MS=8000
-MARGIN_S=1
+LOGIN_MS=5000
 MAX_MS=20000
 # Steam can correct the wall clock during boot. Only log timestamps use it.
 now_ms() {
@@ -244,22 +252,26 @@ t0=$(now_ms)
 steam_start=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value steam.service 2>/dev/null)
 steam_start=${steam_start#@}
 case "$steam_start" in ''|*[!0-9]*) steam_start= ;; esac
-# Snapshot before reading so a concurrent append is seen on this pass or
-# the next. Steam may create, truncate or rotate the log during startup.
+# The last line of log $1 with mark $2 is of this run of Steam. (The end of the
+# log only: they grow to 8 MB, and Steam may create, truncate or rotate them.)
+of_this_run() {
+	ts=$(tail -c 400000 "$1" 2>/dev/null | grep -a "$2" | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
+	[ -n "$ts" ] || return 1
+	t=$(date -d "$ts" +%s 2>/dev/null) || return 1
+	[ "$t" -ge "$steam_start" ]
+}
+started=
 last=
 deadline=$((t0 + MAX_MS))
 while [ -n "$steam_start" ] && [ "$(now_ms)" -lt "$deadline" ]; do
-	state=$(stat -c '%i:%s:%y' "$LOG" 2>/dev/null) || state=
-	if [ -n "$state" ] && [ "$state" != "$last" ]; then
-		ts=$(grep -a "$MARK" "$LOG" 2>/dev/null | tail -n 1 | sed -n 's/^\[\([0-9-]* [0-9:]*\)\].*/\1/p')
-		[ -n "$ts" ] && t=$(date -d "$ts" +%s 2>/dev/null) || t=
-		if [ -n "$t" ] && [ "$t" -ge "$steam_start" ]; then
-			# The minimum already covers the margin for a pre-existing marker.
-			[ -n "$last" ] && sleep "$MARGIN_S"
-			break
-		fi
+	# Snapshot before reading so a concurrent append is seen on this pass or the next.
+	state=$(stat -c '%i:%s:%y' "$UI_LOG" "$LOG" 2>/dev/null)
+	if [ "$state" != "$last" ]; then
+		last=$state
+		of_this_run "$UI_LOG" "$UI_MARK" && break
+		[ -z "$started" ] && of_this_run "$LOG" "$MARK" && started=$(now_ms)
 	fi
-	last=${state:-missing}
+	[ -n "$started" ] && [ $(($(now_ms) - started)) -ge "$LOGIN_MS" ] && break
 	sleep 0.2
 done
 left=$((MIN_MS - ($(now_ms) - t0)))
@@ -338,12 +350,11 @@ Nice=5
 # limited (2026-12-21)
 Delegate=memory
 DelegateSubgroup=main
-# 60 s compositor wait, 5 s settling and 45 s overlay wait must fit on a slow boot.
+# 60 s compositor wait and 45 s overlay wait must fit on a slow boot.
 TimeoutStartSec=120
-# vrcompositor must be up first; checked twice a second (same 60 s bound) so the wait ends within
-# 0.5 s of vrcompositor arriving instead of up to 2 s later (unverified on the headset)
+# vrcompositor must be up first; checked twice a second, for 60 s at most. Nothing more: a fixed 5 s to settle followed
+# until 2026-12-21, the longest wait between Steam's start and the dashboard at each boot
 ExecStartPre=/bin/sh -c 'for i in \$(seq 1 120); do pgrep -u steamos -x vrcompositor >/dev/null && exit 0; sleep 0.5; done; exit 1'
-ExecStartPre=/bin/sleep 5
 ExecStart=/usr/local/lib/holo/vrdashboard-run
 # opened as soon as Steam's VR page has its overlay and the dashboard takes the call, at the latest 40 s after
 # vrdashboard started (was a fixed 25 s, then up to 20 s more; vrdash.cpp, 2026-12-10)

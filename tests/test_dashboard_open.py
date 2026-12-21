@@ -2,6 +2,7 @@
 (vrdash show --wait, ported from the fork 2026-12-10), the compositor poll checks twice a second, and the
 dashboard watcher reads /proc with the shell builtin. Wiring assertions plus a run of the watcher's alive()
 against a real process; the boot-to-panel time and the panel's content need the headset (docs/frame-mode.md)."""
+import re
 import shutil
 import subprocess
 import sys
@@ -37,11 +38,12 @@ def vrdashboard_run(text):
 def test_dashboard_opens_on_the_overlay_not_after_a_fixed_wait():
     frame = FRAME.read_text(encoding="utf-8")
     dashboard = unit(frame, "quest1-frame-dashboard.service")
-    # the 60 s compositor wait, 5 s settling and 45 s overlay wait must fit on a slow boot
+    # the 60 s compositor wait and 45 s overlay wait must fit on a slow boot
     assert "TimeoutStartSec=120" in dashboard
     post = next(line for line in dashboard.splitlines() if line.startswith("ExecStartPost="))
     assert "--wait 40" in post and "timeout 45" in post and "sleep 25" not in post
-    assert "ExecStartPre=/bin/sleep 5" in dashboard  # the settling wait stays
+    # no fixed wait before vrdashboard (5 s at each boot until 2026-12-21)
+    assert not [line for line in dashboard.splitlines() if line.startswith("ExecStart") and re.search(r"[/=]sleep \d", line)]
     poll = next(line for line in dashboard.splitlines() if "vrcompositor" in line and "seq" in line)
     assert "seq 1 120" in poll and "sleep 0.5" in poll  # same 60 s bound, finer steps
     watcher = vrdashboard_run(frame)

@@ -113,7 +113,11 @@ wifi() {
 	# cnss-daemon blocks in libbinder until a binder context manager exists, and only then sends
 	# the board data file (bdwlan.bin) the Wi-Fi firmware waits for before FW_READY.
 	# vendor binary using the system libnl: give the default linker namespace the system libs
-	setsid $E LD_LIBRARY_PATH=/system/lib64/vndk-29:/system/lib64/vndk-sp-29:/system/lib64 $V/cnss-daemon -n -l > $L/cnss-daemon.log 2>&1 &
+	# The preload answers for Android's peripheral manager, absent here: cnss-daemon looked for it for 5 s before it
+	# sent anything to the firmware (src/q1pmclient, 2026-12-21).
+	P=/data/local/tmp/libq1pmclient.so
+	[ -s $P ] && P="LD_PRELOAD=$P" || P=
+	setsid $E $P LD_LIBRARY_PATH=/system/lib64/vndk-29:/system/lib64/vndk-sp-29:/system/lib64 $V/cnss-daemon -n -l > $L/cnss-daemon.log 2>&1 &
 	wait_proc cnss-daemon || echo "android-modem: cnss-daemon did not start" >&2
 	sleep 0.5 # let cnss-daemon register with servicemanager before the firmware load asks for its board data
 	echo 1 > /sys/kernel/boot_wlan/boot_wlan 2>/dev/null || true  # EALREADY once loaded

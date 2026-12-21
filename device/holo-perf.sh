@@ -108,6 +108,41 @@ ExecStart=/usr/local/sbin/quest1-io
 WantedBy=sysinit.target
 EOF
 
+# Steam's and SteamVR's largest files read at the boot, ahead of their start (2026-12-21). Mapped and read page by page,
+# with the small read-ahead above, SteamVR's web UI waited ~2 s for the flash as it started and Steam's about as much; in
+# one go the flash gives 480-680 MB/s, so all of it (780 MB) takes 2-4 s of background reading. The dashboard came at
+# 28.1-29.4 s instead of 33.4. The loop device reads holo.img directly, so nothing is cached twice, and the page cache
+# gives the memory back. By name, so that an update of Steam changes nothing; a file that is gone is skipped.
+cat > /usr/local/sbin/quest1-prefetch <<'EOF'
+#!/bin/sh
+S=/home/steamos/.local/share/Steam
+V=/opt/steamvr/bin
+WEB="libcef.so resources.pak icudtl.dat libGLESv2.so"
+cd $S/steamrtarm64 2>/dev/null && cat steam steamclient.so steamui.so steamwebhelper $WEB friendsui.so steamservice.so \
+	../linuxarm64/steamclient.so 2>/dev/null
+find $S/steamui -maxdepth 2 \( -name '*.js' -o -name '*.css' \) -size +512k -exec cat {} + 2>/dev/null
+cd $V/linuxarm64 2>/dev/null && cat vrserver vrcompositor vrclient.so 2>/dev/null
+cd $V/vrwebhelper/linuxarm64 2>/dev/null && cat vrwebhelper $WEB 2>/dev/null
+exit 0
+EOF
+chmod 755 /usr/local/sbin/quest1-prefetch
+cat > /etc/systemd/system/quest1-prefetch.service <<'EOF'
+[Unit]
+Description=Steam's and SteamVR's largest files read ahead of their start
+DefaultDependencies=no
+# (not before the modem's daemons: from the first mounts on, it held them and all that waits for them back by 0.3 s)
+After=local-fs.target android-modem-rpc.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/quest1-prefetch
+StandardOutput=null
+Nice=19
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 # CPU frequencies: the kernel starts with the performance governor (CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE) and
 # Android's init switches to interactive; nothing did here, so all 8 cores ran at their top clock all the time
 # (1.9 and 2.3 GHz): the SoC sat at 75-85 C and the fan jumped to full (2026-11-11). Interactive with the values of
@@ -283,7 +318,8 @@ install -d /etc/systemd/system.conf.d
 printf '[Manager]\nDefaultEnvironment=TZ=:/etc/localtime\n' > /etc/systemd/system.conf.d/quest1-tz.conf
 
 systemctl daemon-reload
-systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
+systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service \
+	quest1-prefetch.service q1-dumps-trim.timer
 systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
 [ -x /usr/local/sbin/q1-memguard ] && systemctl restart q1-memguard.service
 sysctl -q --system || true

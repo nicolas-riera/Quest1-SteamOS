@@ -1,6 +1,6 @@
 """quest1-wait-steam (device/holo-frame-mode.sh): vrcmd waits for Steam's current run to finish
 startup before connecting, so vrserver's StartVRDashboard does not arrive while Steam is still
-starting (#1, 2026-12-18). The shell script is taken out of the installer heredoc and run against a
+starting (#1, 2026-12-18): its UI's start after the login since 2026-12-21. The shell script is taken out of the installer heredoc and run against a
 fake systemctl and log file, with its constants shortened. What only the headset confirms is the real
 timing (docs/performance.md, 2026-12-18)."""
 import os
@@ -17,6 +17,7 @@ from conftest import ROOT
 
 SOURCE = Path(ROOT) / "device" / "holo-frame-mode.sh"
 MARK = "System startup time: 8.90 seconds"
+UI_MARK = "SteamUI: VERBOSE: SteamApp Init - After Login total time: 1255.84 ms"
 
 
 def sh_or_skip():
@@ -38,13 +39,13 @@ def write_lf(path, text):
         f.write(text)
 
 
-def script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=1200):
+def script_for(tmp_path, min_ms=250, login_ms=400, max_ms=1200):
     text = SOURCE.read_text(encoding="utf-8")
     body = text.split("cat > /usr/local/sbin/quest1-wait-steam <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
-    body = body.replace("LOG=/home/steamos/.local/share/Steam/logs/console_log.txt",
-                        "LOG=%s" % (tmp_path / "console_log.txt"))
+    assert "LOGS=/home/steamos/.local/share/Steam/logs" in body
+    body = body.replace("LOGS=/home/steamos/.local/share/Steam/logs", "LOGS=%s" % tmp_path)
     body = body.replace("MIN_MS=8000", "MIN_MS=%d" % min_ms)
-    body = body.replace("MARGIN_S=1", "MARGIN_S=%s" % margin_s)
+    body = body.replace("LOGIN_MS=5000", "LOGIN_MS=%d" % login_ms)
     body = body.replace("MAX_MS=20000", "MAX_MS=%d" % max_ms)
     p = tmp_path / "quest1-wait-steam"
     write_lf(p, body)
@@ -76,45 +77,64 @@ def test_unit_uses_the_wait_not_a_fixed_sleep():
     assert "/usr/local/sbin/quest1-powerbutton /usr/local/sbin/quest1-wait-steam" in text
 
 
-def test_waits_for_the_completion_line_of_the_current_run(tmp_path):
+def stamp(epoch=None):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch))
+
+
+def test_waits_for_the_ui_of_the_current_run(tmp_path):
+    """Steam quits when VR connects before its UI is done with the login, however long after its startup line."""
     sh_or_skip()
     linux_or_skip()
     now = int(time.time())
-    log = tmp_path / "console_log.txt"
-    log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 120)), MARK))
-    # the old completion line predates the current steam.service start: it is not this run's
+    log, ui = tmp_path / "console_log.txt", tmp_path / "webhelper_js.txt"
+    # the old lines predate the current steam.service start: they are not this run's
+    log.write_text("[%s] %s\n" % (stamp(now - 120), MARK))
+    ui.write_text("[%s] %s\n" % (stamp(now - 119), UI_MARK))
     bin_dir = fake_systemctl(tmp_path, "@%d" % (now - 10))
-    script = script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=2400)
-    t0 = time.monotonic()
+    script = script_for(tmp_path, min_ms=250, login_ms=3000, max_ms=5000)
     p = run_script(script, bin_dir)
     time.sleep(0.35)
     with log.open("a") as f:
-        f.write("[%s] STARTUP gamepad main window painted at +7925ms after launch\n" %
-                time.strftime("%Y-%m-%d %H:%M:%S"))
-    time.sleep(0.5)
-    assert p.poll() is None, "paint is too early for StartVRDashboard"
-    with open(log, "a", encoding="utf-8", newline="\n") as f:
-        f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), MARK))
+        f.write("[%s] STARTUP gamepad main window painted at +7925ms after launch\n[%s] %s\n" % (stamp(), stamp(), MARK))
+    time.sleep(0.9)
+    assert p.poll() is None, "Steam's startup time is too early for StartVRDashboard"
+    written = time.monotonic()
+    with ui.open("a") as f:
+        f.write("[%s] %s\n" % (stamp(), UI_MARK))
     assert p.wait(timeout=5) == 0
-    elapsed = time.monotonic() - t0
-    assert elapsed >= 1.0, elapsed  # completion at ~0.85 + margin 0.2
-    assert elapsed < 2.1, elapsed
+    assert time.monotonic() - written < 1.0
+
+
+def test_goes_on_without_a_login(tmp_path):
+    """The sign-in page (first start, no network): no line of the UI after a login."""
+    sh_or_skip()
+    linux_or_skip()
+    log = tmp_path / "console_log.txt"
+    log.write_text("")
+    bin_dir = fake_systemctl(tmp_path, "@%d" % (time.time() - 5))
+    script = script_for(tmp_path, min_ms=100, login_ms=600, max_ms=5000)
+    p = run_script(script, bin_dir)
+    time.sleep(0.3)
+    written = time.monotonic()
+    log.write_text("[%s] %s\n" % (stamp(), MARK))
+    assert p.wait(timeout=4) == 0
+    assert 0.5 <= time.monotonic() - written < 1.8
 
 
 def test_accepts_a_marker_from_the_current_run_without_polling(tmp_path):
     sh_or_skip()
     linux_or_skip()
     now = int(time.time())
-    log = tmp_path / "console_log.txt"
-    log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3)), MARK))
+    log = tmp_path / "webhelper_js.txt"
+    log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 3)), UI_MARK))
     bin_dir = fake_systemctl(tmp_path, "@%d" % (now - 10))
-    script = script_for(tmp_path, min_ms=250, margin_s="2", max_ms=2000)
+    script = script_for(tmp_path, min_ms=250, max_ms=2000)
     t0 = time.monotonic()
     r = subprocess.run(["sh", str(script)], env={**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]},
                        timeout=5)
     elapsed = time.monotonic() - t0
     assert r.returncode == 0
-    # ready at once: no margin sleep, only the minimum
+    # ready at once: only the minimum
     assert 0.2 <= elapsed < 1.2, elapsed
 
 
@@ -125,7 +145,7 @@ def test_bounded_when_steam_never_finishes(tmp_path):
     log = tmp_path / "console_log.txt"
     log.write_text("")
     bin_dir = fake_systemctl(tmp_path, "@%d" % now)
-    script = script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=700)
+    script = script_for(tmp_path, min_ms=250, max_ms=700)
     t0 = time.monotonic()
     r = subprocess.run(["sh", str(script)], env={**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]},
                        timeout=5)
@@ -140,7 +160,7 @@ def test_bounded_when_steam_is_not_active(tmp_path):
     log = tmp_path / "console_log.txt"
     log.write_text("")
     bin_dir = fake_systemctl(tmp_path, "")
-    script = script_for(tmp_path, min_ms=250, margin_s="0.2", max_ms=400)
+    script = script_for(tmp_path, min_ms=250, max_ms=400)
     t0 = time.monotonic()
     r = subprocess.run(["sh", str(script)], env={**os.environ, "PATH": bin_dir + os.pathsep + os.environ["PATH"]},
                        timeout=5)
@@ -153,21 +173,19 @@ def test_bounded_when_steam_is_not_active(tmp_path):
 def test_log_created_or_replaced_during_start(tmp_path, initial):
     sh_or_skip()
     linux_or_skip()
-    log = tmp_path / "console_log.txt"
+    log = tmp_path / "webhelper_js.txt"
     if initial != "missing":
         log.write_text("old run\n" * 100)
     bin_dir = fake_systemctl(tmp_path, "@%d" % (time.time() - 5))
-    script = script_for(tmp_path, min_ms=100, margin_s="0.2", max_ms=1800)
+    script = script_for(tmp_path, min_ms=100, max_ms=1800)
     p = run_script(script, bin_dir)
     try:
         time.sleep(0.35)
         assert p.poll() is None
         if initial == "rotated":
             log.rename(tmp_path / "previous")
-        written = time.monotonic()
-        log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), MARK))
+        log.write_text("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), UI_MARK))
         assert p.wait(timeout=1.2) == 0
-        assert time.monotonic() - written >= 0.18
     finally:
         if p.poll() is None:
             p.kill()
