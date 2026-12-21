@@ -7,6 +7,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
                                                        VkSubpassContents contents)
 {
 	QS_TRACE_NEXT(PFN_vkCmdBeginRenderPass, "vkCmdBeginRenderPass")
+	su_flush(cb); // (quest1_sameupdate.c)
 	static PFN_vkCmdClearAttachments clear_attachments;
 	if (!clear_attachments)
 		clear_attachments = (PFN_vkCmdClearAttachments)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdClearAttachments");

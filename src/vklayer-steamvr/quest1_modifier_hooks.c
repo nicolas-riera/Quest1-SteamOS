@@ -10,6 +10,8 @@ static VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb, VkPipel
                                                      uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni,
                                                      const VkImageMemoryBarrier *im)
 {
+	if (su_barrier(cb, src, dst, dep, nm, nb, b, ni))
+		return; // around an update of the geometry that changes nothing (quest1_sameupdate.c)
 	int copies[4], n = 0;
 	for (uint32_t i = 0; atomic_load(&qcp_n) && i < ni && n < 4; i++) {
 		// vrcompositor takes the frame from the foreign queue before it reads it and gives it back after: only

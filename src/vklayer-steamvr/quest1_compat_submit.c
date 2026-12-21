@@ -346,6 +346,7 @@ static void *completer_main(void *arg)
 static void ft(const char *what, int64_t arg); // quest1_display.c (frame trace)
 
 static void qsp_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_rpmerge.c (the stream's pose)
+static void su_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_sameupdate.c
 static void qmc_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_compose.c
 
 static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
@@ -375,6 +376,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 		at += j->nbatches;
 	} while (at < n);
 	last->app_fence = fence;
+	su_submit(n, submits);
 	qsp_submit(n, submits);
 	qmc_submit(n, submits); // (after the pose's snapshots are settled)
 	pthread_mutex_lock(&d->mutex);

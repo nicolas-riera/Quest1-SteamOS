@@ -7,14 +7,17 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device, const VkBuff
                                                    const VkAllocationCallbacks *alloc, VkBuffer *out)
 {
 	VkResult r = device_of(device)->CreateBuffer(device, ci, alloc, out);
-	if (r == VK_SUCCESS)
+	if (r == VK_SUCCESS) {
 		rm_note_buffer(*out, ci);
+		su_note_buffer(*out, ci);
+	}
 	return r;
 }
 
 static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer b, const VkAllocationCallbacks *alloc)
 {
 	rm_forget_buffer(b);
+	su_forget_buffer(b);
 	device_of(device)->DestroyBuffer(device, b, alloc);
 }
 

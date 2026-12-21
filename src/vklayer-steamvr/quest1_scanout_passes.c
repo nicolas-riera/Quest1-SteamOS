@@ -2,6 +2,7 @@
 // Part of quest1_scanout.c (included by it, in this order: one translation unit with quest1_compat.c).
 
 #include "quest1_rpmerge.c"
+#include "quest1_sameupdate.c"
 
 // vrcompositor's distortion pass draws each eye in its own render pass whose render area is the
 // eye's half of the display image. On the Adreno 540 blob, a render area at x = 1440 of a linear

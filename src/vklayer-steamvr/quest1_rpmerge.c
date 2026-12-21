@@ -39,6 +39,10 @@ static bool ub_alloc(struct device *d, VkCommandBuffer cb, VkDeviceSize size, Vk
                      void **ptr); // quest1_compat.c
 
 static void qh_leave(VkCommandBuffer cb); // quest1_hud.c
+static void su_flush(VkCommandBuffer cb); // quest1_sameupdate.c: a barrier it holds back
+static void su_cb_begin(VkCommandBuffer cb);
+static void su_buf_unknown(VkCommandBuffer cb, VkBuffer b);
+static void su_stats(void);
 
 static bool rm_active(void) { return qs_enabled(); }
 
@@ -484,6 +488,7 @@ static void rm_cb_begin(struct device *d, VkCommandBuffer cb)
 {
 	if (!rm_active())
 		return;
+	su_cb_begin(cb);
 	pthread_mutex_lock(&rm_lock);
 	struct rm_cb *c = NULL;
 	for (unsigned i = 0; i < RM_CBS && !c; i++)
@@ -515,6 +520,7 @@ static void rm_cb_drop(struct device *d, VkCommandBuffer cb)
 {
 	if (!rm_active())
 		return;
+	su_cb_begin(cb);
 	VkDescriptorPool pool = VK_NULL_HANDLE;
 	pthread_mutex_lock(&rm_lock);
 	for (unsigned i = 0; i < RM_CBS; i++)
@@ -619,6 +625,7 @@ static void rm_split(struct rm_cb *c)
 
 static void rm_flush(VkCommandBuffer cb)
 {
+	su_flush(cb);
 	struct rm_cb *c = rm_get(cb);
 	if (c && c->deferred)
 		rm_close(c);
@@ -1041,23 +1048,28 @@ static void rm_stats(void)
 	         r = atomic_exchange(&rm_stat_redirects, 0);
 	LOG("render pass merge: %u passes merged, %u splits, %u descriptor set copies in 5 s%s\n", m, s, r,
 	    rm_off() ? " (off: nomerge)" : "");
+	su_stats();
 }
 
 // --- the other commands that cannot be recorded inside a render pass: they end the held-back one ----------------
 
-#define RM_FLUSH_HOOK(name, params, args) \
+#define RM_FLUSH_HOOK(name, params, args) RM_FLUSH_HOOK_WRITES(name, params, args, VK_NULL_HANDLE)
+//! (written: the buffer the command writes, if any)
+#define RM_FLUSH_HOOK_WRITES(name, params, args, written) \
 	static VKAPI_ATTR void VKAPI_CALL rm_##name params \
 	{ \
 		static PFN_vk##name next; \
 		if (!next) \
 			next = (PFN_vk##name)device_of(cb)->gdpa(device_of(cb)->handle, "vk" #name); \
 		rm_flush(cb); \
+		if (written) \
+			su_buf_unknown(cb, written); \
 		next args; \
 	}
 
-RM_FLUSH_HOOK(CmdCopyImageToBuffer,
-              (VkCommandBuffer cb, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *r),
-              (cb, i, l, b, n, r))
+RM_FLUSH_HOOK_WRITES(CmdCopyImageToBuffer,
+                     (VkCommandBuffer cb, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *r),
+                     (cb, i, l, b, n, r), b)
 RM_FLUSH_HOOK(CmdClearColorImage,
               (VkCommandBuffer cb, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n,
                const VkImageSubresourceRange *r),
@@ -1072,10 +1084,10 @@ RM_FLUSH_HOOK(CmdResolveImage,
               (cb, s, sl, d, dl, n, r))
 RM_FLUSH_HOOK(CmdDispatchIndirect, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o), (cb, b, o))
 RM_FLUSH_HOOK(CmdResetQueryPool, (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n), (cb, p, f, n))
-RM_FLUSH_HOOK(CmdCopyQueryPoolResults,
-              (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o, VkDeviceSize s,
-               VkQueryResultFlags fl),
-              (cb, p, f, n, b, o, s, fl))
+RM_FLUSH_HOOK_WRITES(CmdCopyQueryPoolResults,
+                     (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer b, VkDeviceSize o,
+                      VkDeviceSize s, VkQueryResultFlags fl),
+                     (cb, p, f, n, b, o, s, fl), b)
 RM_FLUSH_HOOK(CmdSetEvent, (VkCommandBuffer cb, VkEvent e, VkPipelineStageFlags m), (cb, e, m))
 RM_FLUSH_HOOK(CmdResetEvent, (VkCommandBuffer cb, VkEvent e, VkPipelineStageFlags m), (cb, e, m))
 RM_FLUSH_HOOK(CmdWaitEvents,
@@ -1093,6 +1105,7 @@ static VKAPI_ATTR void VKAPI_CALL rm_CmdFillBuffer(VkCommandBuffer cb, VkBuffer 
 		next = (PFN_vkCmdFillBuffer)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdFillBuffer");
 	rm_flush(cb);
 	rm_buf_unknown(b, o, s);
+	su_buf_unknown(cb, b);
 	next(cb, b, o, s, v);
 }
 

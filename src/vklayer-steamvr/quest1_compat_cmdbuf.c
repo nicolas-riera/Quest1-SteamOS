@@ -67,6 +67,16 @@ static bool u32_buf_mem(VkBuffer b, uint64_t *mem, uint64_t *off)
 	return i >= 0;
 }
 
+//! Whether b's memory is mapped (the app could write it itself).
+static bool u32_buf_mapped(VkBuffer b)
+{
+	pthread_mutex_lock(&u32_lock);
+	const int i = u32_buf_slot((uint64_t)b, false);
+	const bool m = i >= 0 && u32_bufs[i].mem && u32_map_slot(u32_bufs[i].mem, false) >= 0;
+	pthread_mutex_unlock(&u32_lock);
+	return m;
+}
+
 static bool u32_shaped(const uint16_t *w, size_t n)
 {
 	if (n < 6)
@@ -337,6 +347,8 @@ static VKAPI_ATTR void VKAPI_CALL CmdUpdateBuffer(VkCommandBuffer cb, VkBuffer b
                                                   const void *data)
 {
 	qh_note_update(cb, size, data); // quest1_hud.c
+	if (su_same(cb, b, off, size, data))
+		return; // the buffer holds it already (quest1_sameupdate.c)
 	if (rm_update(cb, b, off, size, data))
 		return; // absorbed into a merged render pass (quest1_rpmerge.c)
 	bool u32 = size % 4 == 0 && u32_shaped(data, size / 2);
@@ -354,6 +366,7 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 	rm_flush(cb);
 	for (uint32_t i = 0; i < n; i++)
 		rm_buf_unknown(dst, r[i].dstOffset, r[i].size);
+	su_buf_unknown(cb, dst);
 	pthread_mutex_lock(&u32_lock);
 	const char *sp = NULL;
 	const int bi = u32_buf_slot((uint64_t)src, false);
