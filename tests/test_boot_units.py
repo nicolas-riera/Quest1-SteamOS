@@ -551,6 +551,8 @@ static int commit(int fb, int *b) { return ++commits == 1 && mode == 2 ? -1 : 0;
 #define write_cache(...) ((void)0)
 #define mark_lit() ((void)0)
 #define hold_last_frame(...) true
+#define movie_rate_begin() ((void)0)
+#define movie_rate_end() ((void)0)
 """ + begin + """
 static int play(void) {
     int w = 1, h = 1, fb = -1, bufs[2];
