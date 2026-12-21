@@ -43,8 +43,15 @@ EOF
 systemctl enable quest1-bootlogo.service
 
 mkdir -p /usr/local/lib/q1splash
-[ -n "$2" ] && cd "$2" && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1splash q1splash.c -Iinc -I/opt/hybris/include -L/opt/hybris/lib \
-	-Wl,-rpath,/opt/hybris/lib -lhybris-common && gcc -O2 -Wall -o /usr/local/lib/q1splash/q1logo q1logo.c -Iinc
+# From the sources (src/q1splash of a repository checkout): the display driver's headers are Monado's (<linux/msm_mdp*.h>);
+# an "inc" folder beside them (tools/build-native.sh's layout) wins. Before 2026-12-21 only "inc" was searched, which the
+# repository has not: the build failed.
+if [ -n "$2" ]; then
+	I="-I$2/inc -I$2/../monado/src/xrt/compositor/main/msm"
+	gcc -O2 -Wall -o /usr/local/lib/q1splash/q1splash.new "$2/q1splash.c" $I -I/opt/hybris/include -L/opt/hybris/lib \
+		-Wl,-rpath,/opt/hybris/lib -lhybris-common && mv /usr/local/lib/q1splash/q1splash.new /usr/local/lib/q1splash/q1splash
+	gcc -O2 -Wall -o /usr/local/lib/q1splash/q1logo.new "$2/q1logo.c" $I && mv /usr/local/lib/q1splash/q1logo.new /usr/local/lib/q1splash/q1logo
+fi
 
 # GStreamer here only sees the plugins the movie needs, with a registry of its own: scanning all of them opened the
 # video nodes (video4linux2 plugin), and the venus decoder's open waits for its firmware, which comes ~60 s into the

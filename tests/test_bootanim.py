@@ -3,6 +3,7 @@ boot plays it (device/holo-bootsplash.sh). Run without a headset; the user judge
 """
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -77,3 +78,15 @@ def test_frame_at_the_bootloader_logos_depth():
         src = (Path(ROOT) / "src/q1splash" / name).read_text(encoding="utf-8")
         assert "#define EYE_X 123\n" in src
         assert "lens_x[2] = {PANEL_W / 2 + EYE_X, PANEL_W / 2 - EYE_X}" in src
+
+
+def test_source_build_finds_the_display_headers():
+    """holo-bootsplash.sh install <src/q1splash> compiles q1splash and q1logo; they include <linux/msm_mdp_ext.h>,
+    which the repository has under Monado's tree (before 2026-12-21 only an "inc" folder the repository lacks was
+    searched, and the build failed)."""
+    text = (Path(ROOT) / "device/holo-bootsplash.sh").read_text(encoding="utf-8")
+    flags = re.search(r'I="(-I\$2/[^"]*)"', text).group(1).split()
+    found = [f for f in flags if (Path(ROOT) / "src/q1splash" / f[len("-I$2/"):] / "linux/msm_mdp_ext.h").is_file()]
+    assert found, flags
+    for name in ("q1splash.c", "q1logo.c"):
+        assert '"$2/%s" $I' % name in text
