@@ -261,3 +261,35 @@ Then six boots: no failed unit, Wi-Fi up, `quest1-output` the default sink, Meta
 up, the boot animation complete (298 frames, 0 failed commits, 1-3 frames late). One problem seen: Steam exits once
 at every boot (issue #156, also before this update). Its source tree passes the host tests (302 in WSL, 184 on
 Windows). Not checked: WMR controllers, charger mode (`q1charger`), worn use.
+
+## Setup fixes from building a fresh image and booting it on a Quest 1 (2026-12-21)
+
+Three problems seen on an image built from `main` and RAM-booted with `fastboot boot` (the `/data/steamos/holo.img`
+development layout, nothing flashed). Each fix is in a `device/` script or `tools/build-boot.sh`, so a fresh image
+gets it.
+
+- **Wi-Fi could not connect from Steam's UI or its first-run setup.** Scanning worked and `nmcli dev wifi connect`
+  joined, but Steam's Connect failed and saved no profile. Steam's `logs/client_networkmanager.txt` gave the cause:
+  `nm_client_add_connection_async: 802-11-wireless.band: 'no6' is not a valid band`. In Frame mode Steam's Wi-Fi UI
+  gives a new profile `band_filter = "no6"` ("Limit Connection to Lower Bands";
+  `ON_FRAME && hasNon6GHzChannel ? 'no6' : undefined`), while NetworkManager 1.54.2 (Holo core `mash-20251118.3`)
+  only accepts the band `a` and `bg` (`valid_bands` in `nm-setting-wireless.c`): the daemon rejected the connection.
+  The Quest 1 has no 6 GHz radio. `q1-steamui-patch` now also wraps `SteamClient.System.Network.Device.Connect` and
+  `SetOptions` and drops that one protobuf field when it is "no6" (`tests/test_steamui_patch.py` runs the hook in
+  node against both message shapes). Checked on the headset: the daemon accepted a `band no6` profile and activated
+  it only with NetworkManager built with `"no6"` in `valid_bands` (a patched 1.54.2 did; unpatched 1.54.2 refused
+  it), and a profile without the field connected and autoconnected. Not checked: Steam's Connect clicked after the
+  JS patch, and the first-run setup's Wi-Fi page before the patch has been injected (the service starts beside
+  Steam and re-applies when the context reloads).
+- **No SSH in a freshly built image.** `device/native-setup.sh` (the setup step, before `pkgs` installs openssh) ran
+  `systemctl enable sshd.service 2>/dev/null || echo "sshd not installed (yet)"`: the unit did not exist yet, so the
+  enable was skipped and nothing showed. `device/install-image.sh` (the native step, after `pkgs`) enables
+  `sshd.service` now (`tests/test_boot_units.py`). Checked on the headset after `systemctl enable sshd`: sshd started
+  at the next boot and accepted the PC's key.
+- **The installer image could not build an image on the headset.** `tools/build-boot.sh` did not copy
+  `installer/frame_ota.py` into `installer.img`; `agent.py` imports `build_image`, which imports it, so the agent
+  crash-looped with `ModuleNotFoundError: frame_ota`. Added to the copy list; `tests/test_boot_units.py` now checks
+  every local module the agent's imports need is in the image. Worked around on the headset by writing the file
+  into `/installer` over the rescue telnet; the rebuilt-installer boot was not repeated after the fix.
+
+A full image build with these three changes was not run.
