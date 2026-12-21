@@ -57,6 +57,28 @@ Without the limit the same hidden dashboard left 681-699 MB available (the test 
 game. Hiding the dashboard makes vrwebhelper grow by ~140 MB (and KGSL by 36 MB, ION by 69 MB): SteamVR loads
 something for the hidden state, not looked into yet. Quick settings after the dashboard came back: 350-576 ms.
 
+**In a game, the dashboard opened at once** (the user's worry: the dashboard must stay responsive). `gamesim` (a test
+program: 800 MB of random, incompressible memory, every page touched again twice a second, in a unit of its own),
+started 25 s after the dashboard was hidden, the dashboard opened 30 s later, then quick settings clicked three
+times; panels on, same boot, the limit taken away (the flag removed) for the run without it:
+
+| | without the limit | with it |
+| --- | --- | --- |
+| MemAvailable, hidden, before the game | 887 MB | 1230 MB |
+| MemAvailable with the game | 209 MB | 426 MB |
+| quick settings after the dashboard opened | 900, 373, 376 ms | 657, 453, 372 ms |
+| vrcompositor while it opened (layer's `display:` lines) | 71.5-71.9 fps | 71.6-71.9 fps |
+| read back from zram meanwhile | 11 MB | 137 MB |
+
+A game gets ~220 MB more, and the dashboard comes back as fast, the view at 72. A heavier load first (1500 MB, past
+what was available either way: 134 and 163 MB left) ended in vrcompositor crashing twice, `tcache_thread_shutdown():
+unaligned tcache chunk detected` then a segfault, both in a "Connection" thread: the double release of #12. The first
+came in the run without the limit; the second after q1-memguard's last resort ended Steam's UI renderer (the test
+program is not an "app" to it, so the renderer went first), whose overlays Steam then made again. Neither comes from
+the limit, which only reclaims. For FEX/Lepton games: q1-memguard has to know their processes as apps (their
+executable is FEX's or Lepton's, not under `steamapps/`), or a game that runs the memory out ends Steam's renderer
+instead, and with it vrcompositor.
+
 ## 2026-12-21: Steam's exit at every boot was q1-handviz starting vrcompositor (#156)
 
 Steam's first start quit cleanly at every boot (`NRestarts=1`, 8 boots on 2026-12-21) although vrcmd waits for
