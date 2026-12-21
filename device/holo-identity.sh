@@ -24,7 +24,8 @@ echo oculus-quest > /etc/hostname
 touch /etc/machine-info
 sed -i '/^PRETTY_HOSTNAME=/d' /etc/machine-info
 echo 'PRETTY_HOSTNAME="Oculus Quest"' >> /etc/machine-info
-[ -d /run/systemd/system ] && hostname oculus-quest || true
+# the running name too (Holo has no hostname command: "hostname: command not found", 2026-12-21)
+[ -d /run/systemd/system ] && echo oculus-quest > /proc/sys/kernel/hostname || true
 sed -i 's/\bholo-quest\b/oculus-quest/g' /etc/hosts
 
 # A time zone, UTC until the user picks one. A fresh image has no /etc/localtime: Steam passed "Etc/Unknown" to its UI, and
