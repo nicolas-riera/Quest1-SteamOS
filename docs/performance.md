@@ -3,6 +3,60 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-21: Steam's web UI in zram while the dashboard is hidden
+
+The user wants as much free memory as possible for standalone games (FEX, Lepton). Idle, dashboard shown, panels on:
+MemAvailable 822-945 MB of 3.8 GB. Processes (PSS): Steam's web processes (steamwebhelper, 10) 787 MB, SteamVR's
+(vrwebhelper, 8, in quest1-frame-dashboard.service) 282 MB, the Steam client 205 MB; then KGSL 440 MB, ION 348 MB, slab
+154 MB. In Steam's UI renderer, 150 MB is V8's (`[anon:v8]`): the JS heap is 61 MB used of 64 MB
+(`Runtime.getHeapUsage`), the rest Blink's DOM (14 documents, 7275 nodes), which Oilpan keeps in V8's cage. That is
+Valve's live state. What did not help:
+
+- Chromium's memory pressure over CDP (`Memory.simulatePressureNotification` critical, browser and every page):
+  10 MB. `Memory.forciblyPurgeJavaScriptMemory` must never be used: it is Chromium's OOM intervention and wiped the JS
+  of every Steam page (Steam's UI dead until Steam was restarted).
+- vm settings: already swappiness 100 and zram zstd (3 GB, priority over the swap file).
+- The kernel has no per-process reclaim (`CONFIG_PROCESS_RECLAIM` off).
+
+**What does: a memory.high on the web UIs while the dashboard is hidden.** Nobody sees them then, but the kernel
+reclaims them only once memory runs out, together with everything else. A cgroup v2 `memory.high` under their usage
+makes the kernel compress theirs into zram first. Test by hand on all of steam.service, dashboard hidden, the limit
+lowered to 450 MB: Steam's cgroup 841 -> 314 MB, MemAvailable 699 -> 1077 MB, zram 445 MB held in 108 MB. The
+dashboard opened again, the quick settings popup (`popuplat.py 796`, six clicks) came in 340-590 ms against 560-1070
+ms before (no slower), with 91 MB read back from zram, and 277 MB were still more available than before afterwards.
+
+As shipped (q1-memguard, `src/memguard/q1_webtrim.h`):
+
+- steam.service and quest1-frame-dashboard.service delegate their cgroup (`Delegate=memory`, `DelegateSubgroup=main`):
+  their processes run in `main` (and systemd's `.control` for ExecStartPre/Post, where the dashboard unit's
+  `vrdash show` starts vrwebhelper). The games Steam starts stay in `main`, never limited.
+- Each second q1-memguard moves the web processes (steamwebhelper, vrwebhelper) into a `webui` subgroup. Memory is
+  charged to the cgroup of the process that touches it first and stays there when a process moves, so they must move
+  as soon as they appear: after a Steam restart, 755 of Steam's ~770 MB was charged in `webui`.
+- The SteamVR driver keeps `/run/user/1000/quest1-dashboard-hidden` while the dashboard is hidden
+  (`VREvent_DashboardDeactivated` / `Activated`; removed when the driver starts and stops). Hidden 10 s: `webui`'s
+  `memory.high` is 300 MB for Steam, 200 MB for SteamVR; shown: `max` at once.
+- On this kernel a write of `memory.high` under the usage reclaims there and then, in the writer (519 -> 275 MB in one
+  write), and afterwards only the group's own allocations do, which a hidden UI hardly makes (578 -> 526 MB in 45 s
+  with one write). So the limit is written again every 5 s while the usage stays 16 MB over it, by a child at nice 10:
+  q1-memguard is real time, and a reclaim costs its writer ~0.5 s of CPU.
+- The sleep's app freeze (`app_process`, holo-frame-mode.sh) takes the units' subgroups too.
+
+Measured with it installed (dashboard hidden by the controller's system button through the driver, panels on, a
+warm Steam): 10 s after hiding, Steam's web UI 330 -> 263 MB, MemAvailable 948 -> 1007 MB; shown again, the limit
+lifted within 0.5 s, quick settings in 343-711 ms (26 MB read back from zram over six clicks). After a SteamVR restart
+(vrwebhelper in `webui` from its start, 162 MB charged there), the whole cycle on the same boot:
+
+| | dashboard shown | hidden, 18 s | hidden, 30-42 s | shown again, 3 clicks |
+| --- | --- | --- | --- | --- |
+| MemAvailable | 1075 MB | 893 MB | 1082-1090 MB | 866 MB |
+| Steam's web processes (PSS) | 539 MB | 506 MB | 354-360 MB | 562 MB |
+| SteamVR's web processes (PSS) | 266 MB | 404 MB | 288-303 MB | 309 MB |
+
+Without the limit the same hidden dashboard left 681-699 MB available (the test by hand above): ~390 MB more for a
+game. Hiding the dashboard makes vrwebhelper grow by ~140 MB (and KGSL by 36 MB, ION by 69 MB): SteamVR loads
+something for the hidden state, not looked into yet. Quick settings after the dashboard came back: 350-576 ms.
+
 ## 2026-12-21: Steam's exit at every boot was q1-handviz starting vrcompositor (#156)
 
 Steam's first start quit cleanly at every boot (`NRestarts=1`, 8 boots on 2026-12-21) although vrcmd waits for

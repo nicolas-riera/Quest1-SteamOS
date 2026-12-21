@@ -542,6 +542,11 @@ After=xvfb.service user@1000.service holo-audio.service
 
 [Service]
 User=steamos
+# Steam's web processes get a cgroup of their own, limited while the dashboard is hidden so that the kernel compresses
+# their memory first (q1-memguard, src/memguard/q1_webtrim.h); everything else, the games Steam starts included, stays
+# in "main", never limited (2026-12-21)
+Delegate=memory
+DelegateSubgroup=main
 # steamos needs gid 3003 (aid_inet) for IP sockets: the Android kernel has PARANOID_NETWORK
 Environment=DISPLAY=:1 HOME=/home/steamos USER=steamos XDG_RUNTIME_DIR=/run/user/1000
 # the user's session bus, as in a desktop session: the apps Steam starts ("+" menu) inherit Steam's environment, and

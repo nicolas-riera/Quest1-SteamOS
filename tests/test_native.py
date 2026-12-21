@@ -50,6 +50,7 @@ NATIVE = [
     ("src/q1track/test_q1wmrhal_wait.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1engines_expo.c", "c", ["-std=gnu11", "-lm"]),
     ("src/vklayer-steamvr/test_gpu_ring.c", "c", ["-std=gnu11"]),
+    ("src/memguard/test_webtrim.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_wmr_mode.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_pose.cpp", "c++", ["-std=c++17"]),
     ("src/steamvr-quest1/test_wmr_leds.cpp", "c++", ["-std=c++17"]),

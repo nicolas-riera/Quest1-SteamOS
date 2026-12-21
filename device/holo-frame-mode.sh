@@ -333,6 +333,11 @@ StartLimitBurst=5
 User=steamos
 $ENV
 Nice=5
+# SteamVR's web processes (vrwebhelper) get a cgroup of their own, limited while the dashboard is hidden so that the
+# kernel compresses their memory first (q1-memguard, src/memguard/q1_webtrim.h); vrdashboard stays in "main", never
+# limited (2026-12-21)
+Delegate=memory
+DelegateSubgroup=main
 # 60 s compositor wait, 5 s settling and 45 s overlay wait must fit on a slow boot.
 TimeoutStartSec=120
 # vrcompositor must be up first; checked twice a second (same 60 s bound) so the wait ends within
@@ -796,7 +801,9 @@ def app_process(pid):
         return False
     if path.rsplit("/", 1)[-1] in KEEP_USER_UNITS:
         return False
-    return path.startswith("/user.slice/") or any(path == f"/system.slice/{u}" for u in FREEZE_UNITS)
+    # (the units that delegate their cgroup keep their processes in subgroups: "main", "webui", 2026-12-21)
+    return path.startswith("/user.slice/") or any(path == f"/system.slice/{u}" or path.startswith(f"/system.slice/{u}/")
+                                                   for u in FREEZE_UNITS)
 
 def freeze_apps():
     # The apps are frozen while asleep, as the kernel's suspend freezes them, the awake standby too (on a PC's USB).

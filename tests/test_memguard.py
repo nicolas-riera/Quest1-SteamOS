@@ -18,7 +18,7 @@ def test_memguard_one_scan(root, tmp_path, build_native):
         printf("%d %ld %d\n", pid, mb, reads);
         return 0;
     }
-    """, lang="c")
+    """, lang="c", flags=["-I" + str(Path(root) / "src/memguard")])
 
     proc = tmp_path / "proc"
     proc.mkdir()
@@ -53,3 +53,27 @@ def test_memguard_one_scan(root, tmp_path, build_native):
     add(9, "tab", 120, "/app/browser", parent=8)
     add(10, "tab", 130, "/app/browser", parent=8)
     check(10, 130)
+
+
+def test_webtrim_units_delegate_their_cgroup(root):
+    """Each unit whose web UI q1-memguard limits delegates its cgroup with its processes in "main": without it the
+    unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
+    import re
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    units = re.findall(r'\{"([\w.-]+\.service)", "\w+", \d+\}', header)
+    assert units == ["steam.service", "quest1-frame-dashboard.service"]
+    scripts = "".join(p.read_text(encoding="utf-8") for p in (Path(root) / "device").glob("*.sh"))
+    for unit in units:
+        start = scripts.index("cat > /etc/systemd/system/%s <<" % unit)
+        block = scripts[start:scripts.index("\nEOF", start)]
+        assert "\nDelegate=memory\n" in block and "\nDelegateSubgroup=main\n" in block, unit
+
+
+def test_webtrim_flag_is_the_drivers(root):
+    """The SteamVR driver writes the file q1-memguard reads, and takes it away when the dashboard opens."""
+    import re
+    header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
+    flag = re.search(r'#define WEBTRIM_FLAG "([^"]+)"', header).group(1)
+    driver = (Path(root) / "src/steamvr-quest1/driver_quest1.cpp").read_text(encoding="utf-8")
+    assert 'kDashboardHidden[] = "%s"' % flag in driver
+    assert "DashboardHidden(e.eventType == VREvent_DashboardDeactivated)" in driver

@@ -95,6 +95,22 @@ static void Realtime(const char *who)
 	Log("quest1: %s thread SCHED_RR 50: %s\n", who, e ? strerror(e) : "ok");
 }
 
+//! The dashboard's state for q1-memguard (src/memguard/q1_webtrim.h): the file exists while the dashboard is hidden,
+//! and Steam's and SteamVR's web UIs, which nobody sees then, are compressed into zram first (2026-12-21). Removed when
+//! the dashboard opens and when the driver starts or stops, so that a stale file never limits a dashboard on screen.
+static const char kDashboardHidden[] = "/run/user/1000/quest1-dashboard-hidden";
+
+static void DashboardHidden(bool hidden)
+{
+	if (!hidden) {
+		unlink(kDashboardHidden);
+		return;
+	}
+	const int fd = open(kDashboardHidden, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+}
+
 static double MonotonicSeconds()
 {
 	timespec ts;
@@ -524,12 +540,14 @@ public:
 			hmd = nullptr;
 			return VRInitError_Driver_Failed;
 		}
+		DashboardHidden(false);
 		controllers.Init(xr.ControllerContext());
 		wmr.Init(); // Windows Mixed Reality controllers, when q1wmrd has any (wmr.cpp)
 		return VRInitError_None;
 	}
 	void Cleanup() override
 	{
+		DashboardHidden(false);
 		Quest1BatteryShutdown();
 		wmr.Shutdown();
 		controllers.Shutdown();
@@ -543,6 +561,8 @@ public:
 	{
 		VREvent_t e;
 		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e))) {
+			if (e.eventType == VREvent_DashboardActivated || e.eventType == VREvent_DashboardDeactivated)
+				DashboardHidden(e.eventType == VREvent_DashboardDeactivated);
 			controllers.OnEvent(e);
 			wmr.OnEvent(e);
 		}

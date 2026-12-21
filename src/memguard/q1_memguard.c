@@ -33,9 +33,13 @@
 //
 // Its memory is locked (mlockall) and it runs at a real-time priority so that it still runs while everything else
 // waits for storage. What it does goes to the kernel log, which survives a reboot.
+//
+// It also puts Steam's and SteamVR's web UIs in a cgroup of their own and limits it while the dashboard is hidden, so
+// that the kernel compresses their memory into zram first (q1_webtrim.h, 2026-12-21).
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
 #include <signal.h>
@@ -44,8 +48,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "q1_webtrim.h"
 
 #ifndef LOW_MB
 #define LOW_MB 80
@@ -203,6 +212,92 @@ static int pick_victim(long *mb, char *comm, size_t comm_size)
 	return best;
 }
 
+static int write_str(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	const ssize_t n = write(fd, s, strlen(s));
+	close(fd);
+	return n == (ssize_t)strlen(s) ? 0 : -1;
+}
+
+//! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, and its memory.high from the
+//! dashboard's state.
+static void webtrim(double t)
+{
+	static double hidden_since, reclaimed_at[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
+	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
+	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
+	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
+	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
+		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
+		char base[128], path[192], procs[8192], val[64];
+		snprintf(base, sizeof(base), WEBTRIM_SLICE "%s", w->unit);
+		snprintf(path, sizeof(path), "%s/main/cgroup.procs", base);
+		long got = read_into(path, procs, sizeof(procs) / 2);
+		if (got < 0)
+			continue; // stopped, or a unit that does not delegate (an older install)
+		// and those of its ExecStartPre/Post commands, which systemd keeps in ".control": vrwebhelper is started by
+		// the dashboard unit's `vrdash show`
+		snprintf(path, sizeof(path), "%s/.control/cgroup.procs", base);
+		if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
+			procs[got] = 0;
+		snprintf(path, sizeof(path), "%s/webui", base);
+		if (mkdir(path, 0755) < 0 && errno != EEXIST)
+			continue;
+		// the memory controller for the subgroups: allowed since the unit's own cgroup holds no process (all in main)
+		snprintf(path, sizeof(path), "%s/cgroup.subtree_control", base);
+		if (read_into(path, val, sizeof(val)) < 0 || (!strstr(val, "memory") && write_str(path, "+memory") < 0))
+			continue;
+		snprintf(path, sizeof(path), "%s/webui/cgroup.procs", base);
+		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
+			char link[32], exe[512];
+			snprintf(link, sizeof(link), "/proc/%s/exe", pid);
+			const ssize_t n = readlink(link, exe, sizeof(exe) - 1);
+			if (n <= 0)
+				continue;
+			exe[n] = 0;
+			if (webtrim_is_web(exe, w->exe))
+				write_str(path, pid);
+		}
+		const long long high = webtrim_high(hidden, hidden ? t - hidden_since : 0, w->high_mb);
+		char high_path[192], cur[32];
+		snprintf(high_path, sizeof(high_path), "%s/webui/memory.high", base);
+		snprintf(path, sizeof(path), "%s/webui/memory.current", base);
+		if (read_into(high_path, val, sizeof(val)) < 0 || read_into(path, cur, sizeof(cur)) < 0)
+			continue;
+		const long long now = strncmp(val, "max", 3) ? atoll(val) : -1;
+		const long long used = atoll(cur);
+		if (reclaimer[u] > 0 && waitpid(reclaimer[u], NULL, WNOHANG) != 0)
+			reclaimer[u] = 0;
+		if (high < 0) {
+			// lifting it reclaims nothing: done here, at once
+			if (now >= 0 && write_str(high_path, "max") == 0)
+				say("%s: web UI limit lifted, the dashboard is shown (%lld MB)\n", w->unit, used >> 20);
+			continue;
+		}
+		// A write of memory.high under the usage reclaims down to it there and then, in the writer (2026-12-21: 244 MB
+		// in one write; 0.5 s of CPU for 44 MB of a UI in use), and later only the web UI's own allocations do; a
+		// hidden UI hardly allocates. So the write is made again while the usage stays over the limit, every
+		// WEBTRIM_AGAIN_S, by a child at a normal priority: this process is real time.
+		if (reclaimer[u] > 0 || (now == high && (used <= high + (16LL << 20) || t - reclaimed_at[u] < WEBTRIM_AGAIN_S)))
+			continue;
+		if (now != high)
+			say("%s: dashboard hidden, web UI limited to %ld MB (%lld MB now)\n", w->unit, w->high_mb, used >> 20);
+		reclaimed_at[u] = t;
+		const pid_t pid = fork();
+		if (pid == 0) {
+			const struct sched_param normal = {.sched_priority = 0};
+			sched_setscheduler(0, SCHED_OTHER, &normal);
+			setpriority(PRIO_PROCESS, 0, 10);
+			snprintf(val, sizeof(val), "%lld", high);
+			_exit(write_str(high_path, val) == 0 ? 0 : 1);
+		}
+		reclaimer[u] = pid > 0 ? pid : 0;
+	}
+}
+
 static double now_s(void)
 {
 	struct timespec t;
@@ -240,6 +335,8 @@ int main(void)
 		win_t[n % WINDOW] = t;
 		win_f[n % WINDOW] = faults;
 		n++;
+		if (n % 2 == 0)
+			webtrim(t);
 
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;

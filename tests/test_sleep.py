@@ -363,7 +363,10 @@ def test_frozen_apps_only(tmp_path):
           "5": "/system.slice/quest1-powerbutton.service", "6": "/system.slice/quest1-steamvr.service",
           "7": "/system.slice/quest1-frame-dashboard.service",
           "8": "/user.slice/user-1000.slice/user@1000.service/app.slice/q1screencast.service",
-          "9": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-desktop-portal.service"}
+          "9": "/user.slice/user-1000.slice/user@1000.service/session.slice/xdg-desktop-portal.service",
+          # units that delegate their cgroup keep their processes in subgroups (q1-memguard's web UI cgroups)
+          "10": "/system.slice/steam.service/main", "11": "/system.slice/steam.service/webui",
+          "12": "/system.slice/quest1-frame-dashboard.service/webui", "13": "/system.slice/steam.service-other"}
     real_open = open
 
     def fake_open(path, *a, **k):
@@ -373,7 +376,7 @@ def test_frozen_apps_only(tmp_path):
         return real_open(path, *a, **k)
     with patch("builtins.open", fake_open):
         # the sound server stays awake: the charging sound plays while asleep (2026-12-16)
-        assert [p for p in sorted(cg) if ns["app_process"](p)] == ["1", "6", "7", "8"]
+        assert [p for p in sorted(cg, key=int) if ns["app_process"](p)] == ["1", "6", "7", "8", "10", "11", "12"]
 
 
 def test_wake_worker(tmp_path):
