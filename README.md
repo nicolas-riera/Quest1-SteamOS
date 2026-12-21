@@ -25,16 +25,11 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-The system starts with `fastboot boot`. The boot image is loaded in RAM, so Meta's system
-stays installed and untouched. Rebooting the headset brings it back.
-
 > **Status: experimental, for developers.** There is no way to install it yet. A PC installer
 > is being designed ([installer/](installer/)): it downloads SteamOS and Steam from Valve's
 > servers and Meta's own Quest 1 update, builds the system image on your PC and flashes the
 > headset. Until then this repository is a development log, not a product.
 
-
-<img src="/docs/q1boot.webp" width="215" loading="lazy" alt="Quest 1 booting SteamOS">
 
 ## What works
 
