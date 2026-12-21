@@ -91,61 +91,58 @@ PATCH = r'''(() => {
         do { b = u[i++]; v += (b & 0x7f) * m; m *= 128; } while (b & 0x80);
         return [v, i];
       };
-      const put = (o, v) => {
+      const vo = (v) => {
+        const o = [];
         while (v > 0x7f) { o.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); }
-        o.push(v);
+        return [...o, v];
       };
+      // [tag, payload of a length-delimited field, the field's own bytes]: what is kept is copied, never encoded again
       const read = (u) => {
         const fs = [];
         let i = 0;
         while (i < u.length) {
           const [t, j] = vi(u, i);
-          if (!t) throw 0;
-          if ((t & 7) === 0) { const [v, k] = vi(u, j); fs.push([t, [v]]); i = k; }
-          else if ((t & 7) === 2) { const [n, k] = vi(u, j); if (k + n > u.length) throw 0; fs.push([t, u.subarray(k, k + n)]); i = k + n; }
+          let k = j, p = null;
+          if ((t & 7) === 0) k = vi(u, j)[1];
+          else if ((t & 7) === 2) { const [n, q] = vi(u, j); k = q + n; p = u.subarray(q, k); }
           else throw 0;
+          if (!t || k > u.length) throw 0;
+          fs.push([t, p, u.subarray(i, k)]);
+          i = k;
         }
         return fs;
       };
-      const write = (fs) => {
-        const o = [];
-        for (const [t, v] of fs) {
-          put(o, t);
-          if ((t & 7) === 0) put(o, v[0]); else { put(o, v.length); for (const b of v) o.push(b); }
-        }
-        return Uint8Array.from(o);
-      };
+      const join = (fs) => Uint8Array.from(fs.flatMap((f) => Array.from(f[2])));
       const isNo6 = (v) => v.length === 3 && v[0] === 0x6e && v[1] === 0x6f && v[2] === 0x36;
       const scrub = (u, outer, inner) => {
         let hit = false;
         const fs = [];
-        for (const [t, v] of read(u)) {
-          if ((t >> 3) !== outer || (t & 7) !== 2) { fs.push([t, v]); continue; }
-          const all = read(v);
-          const sub = all.filter(([st, sv]) => !((st >> 3) === inner && (st & 7) === 2 && isNo6(sv)));
-          if (sub.length === all.length) { fs.push([t, v]); continue; }
+        for (const f of read(u)) {
+          if (f[0] !== (outer << 3 | 2)) { fs.push(f); continue; }
+          const all = read(f[1]);
+          const sub = all.filter((g) => !(g[0] === (inner << 3 | 2) && isNo6(g[1])));
+          if (sub.length === all.length) { fs.push(f); continue; }
           hit = true;
-          if (sub.length) fs.push([t, write(sub)]);
+          const p = join(sub);
+          if (p.length) fs.push([f[0], p, Uint8Array.from([...vo(f[0]), ...vo(p.length), ...p])]);
         }
-        return hit ? write(fs) : null;
+        return hit ? join(fs) : null;
       };
-      const wrap = (name, outer, inner) => {
-        if (typeof nd[name] !== 'function') return;
+      const wrap = (name, arg, outer, inner) => {
         const orig = nd[name];
-        nd[name] = function (s) {
+        if (typeof orig !== 'function') return;
+        nd[name] = function (...a) {
           try {
-            if (typeof s === 'string' && s) {
-              const r = scrub(u8(s), outer, inner);
-              if (r) s = b64(r);
-            }
+            const r = typeof a[arg] === 'string' && scrub(u8(a[arg]), outer, inner);
+            if (r) a[arg] = b64(r);
           } catch (e) {}
-          const a = Array.prototype.slice.call(arguments);
-          a[0] = s;
           return orig.apply(this, a);
         };
       };
-      wrap('Connect', 7, 1);    // CMsgNetworkDeviceConnect.wireless(7).band_filter(1)
-      wrap('SetOptions', 2, 3); // CMsgNetworkDeviceSetOptions.wireless(2).band_filter(3)
+      // Connect(message): CMsgNetworkDeviceConnect.wireless(7).band_filter(1)
+      // SetOptions(device id, message): CMsgNetworkDeviceSetOptions.wireless(2).band_filter(3)
+      wrap('Connect', 0, 7, 1);
+      wrap('SetOptions', 1, 2, 3);
       nd.__q1NoBandFilter = true;
       state.push('patched');
     } catch (e) {

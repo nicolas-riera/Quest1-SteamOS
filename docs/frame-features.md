@@ -79,6 +79,10 @@ is in the **Advanced view**, in three groups:
   `SteamClient.System.Network.Device.Connect` and `SetOptions`; the Quest 1 has no 6 GHz radio. Checked: the hook in
   node on both message shapes (`tests/test_steamui_patch.py`), and on the headset that NetworkManager takes the
   profile without the field; Steam's Connect was not clicked again after the patch.
+  2026-12-22: `SetOptions` takes the device's id first and the message second, so the "Limit Connection to Lower
+  Bands" switch still sent "no6"; the hook now looks at the right argument, and copies the fields it keeps instead of
+  encoding them again. Checked in the live client with recorders under the hook: the switch's own `SetBandFilter('no6')`
+  gives `(int, message)`, "no6" gone from it and from a `Connect`; a network joined through the UI was not tried.
 
 ## Performance overlay
 

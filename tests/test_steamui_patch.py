@@ -53,7 +53,7 @@ const calls = [];
 class OverlayStore { OnVRModeChanged() {} }
 const device = {
   Connect(s) { calls.push(['Connect', s]); return 'connect'; },
-  SetOptions(s) { calls.push(['SetOptions', s]); return 'setoptions'; },
+  SetOptions(id, s) { calls.push(['SetOptions', s, id]); return 'setoptions'; },
 };
 globalThis.window = {
   overlayStore: new OverlayStore(),
@@ -71,7 +71,9 @@ if (!globalThis.atob) {
 const patch = %s;
 const out = [eval(patch), eval(patch)];
 const msgs = %s;
-for (const [name, fn, s] of msgs) out.push([name, device[fn](s), calls[calls.length - 1][1]]);
+// as steamui calls them: Connect(message), SetOptions(deviceId, message)
+for (const [name, fn, s] of msgs)
+  out.push([name, fn === 'Connect' ? device.Connect(s) : device.SetOptions(3, s), ...calls[calls.length - 1].slice(1)]);
 console.log(JSON.stringify(out));
 """
 
@@ -91,11 +93,15 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
     connect = varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw") + ld(7, string(1, "no6"))
     connect_ok = varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw") + ld(7, string(1, "a"))
     connect_other = varint(1, 7) + ld(2, varint(1, 42)) + ld(7, varint(1, 5))
+    # an int32 of -1 is a 10-byte varint, more than a JS number holds: the fields that stay keep their own bytes
+    big = b"\x10" + b"\xff" * 9 + b"\x01"
+    connect_big = big + ld(7, string(1, "no6") + big)
     setopts = ld(2, varint(1, 42) + varint(2, 1) + string(3, "no6"))
     msgs = [
         ["connect", "Connect", base64.b64encode(connect).decode()],
         ["connect_ok", "Connect", base64.b64encode(connect_ok).decode()],
         ["connect_other", "Connect", base64.b64encode(connect_other).decode()],
+        ["connect_big", "Connect", base64.b64encode(connect_big).decode()],
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
@@ -105,5 +111,6 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
     assert base64.b64decode(out[4][2]) == connect_other
-    assert out[5][1] == "setoptions"
-    assert base64.b64decode(out[5][2]) == ld(2, varint(1, 42) + varint(2, 1))
+    assert base64.b64decode(out[5][2]) == big + ld(7, big)
+    assert out[6][1] == "setoptions" and out[6][3] == 3
+    assert base64.b64decode(out[6][2]) == ld(2, varint(1, 42) + varint(2, 1))
