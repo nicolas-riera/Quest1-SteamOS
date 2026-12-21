@@ -81,6 +81,16 @@ fi
 
 cat > /usr/local/sbin/q1splash-play <<'EOF'
 #!/bin/bash
+# The panels' own rate back (max_fps) if they are not at it: q1splash runs them at the movie's 60 Hz while it plays and
+# puts them back itself (src/q1splash/q1splash_rate.h); this is for a q1splash that died before (2026-12-21).
+restore_rate() {
+	local f=/sys/class/graphics/fb0 max cur
+	max=$(sed -n 's/^max_fps=//p' $f/msm_fb_panel_info 2>/dev/null)
+	cur=$(cat $f/dynamic_fps 2>/dev/null)
+	[[ -n $max && -n $cur && $cur != "$max" ]] || return 0
+	echo "$max" > $f/dynamic_fps && echo "q1splash-play: panels put back at $max Hz (were $cur)" >&2
+}
+[[ $1 == --restore-rate ]] && { restore_rate; exit 0; }
 export GST_PLUGIN_SYSTEM_PATH_1_0=/usr/local/lib/q1splash/gst-plugins GST_PLUGIN_PATH_1_0= \
 	GST_REGISTRY_1_0=/var/cache/q1splash/registry.bin # (holo-bootsplash.sh: no scan of the video nodes)
 # ours (holo-bootsplash.sh), or Steam's own movie
@@ -117,6 +127,7 @@ play_movie() {
 play_movie |
 	LD_PRELOAD=/opt/hybris/lib/libbionictls.so /usr/local/lib/q1splash/q1splash 450 450 ||
 	systemd-notify --ready
+restore_rate
 EOF
 chmod 755 /usr/local/sbin/q1splash-play
 
@@ -133,6 +144,7 @@ Before=monado.service
 Type=notify
 NotifyAccess=all
 ExecStart=/usr/local/sbin/q1splash-play
+ExecStopPost=-/usr/local/sbin/q1splash-play --restore-rate
 TimeoutStartSec=30
 
 [Install]

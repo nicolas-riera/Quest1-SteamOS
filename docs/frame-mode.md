@@ -445,3 +445,27 @@ after the one before): after the full install below, 1 to 3 of 298 per boot, the
 Monado started during it on that boot (first frame at 16.4 s, Monado at 17.5 s, last frame 21.6 s: 5.2 s for 4.98 s of
 movie), since "Let Monado initialize while the movie waits for audio" above; once the whole repository was installed
 (docs/rootfs-build.md, 2026-12-21) the movie took 4.96-5.00 s.
+
+## 2026-12-21 The movie at the panels' 60 Hz: the lag was 60 frames on 72 Hz panels
+
+The user still saw the animation lag although q1splash committed every frame on time (298 frames in 4.98 s, 1 late).
+The cause is the rates: the movie has 60 frames a second and the panels refresh at 72 Hz, so every fifth frame stayed
+on them for two refreshes (13.9 ms, then 27.8 ms), a judder at 12 Hz.
+
+- **Converting the movie to 72 frames a second** (ffmpeg's `minterpolate`, checked frame by frame on contact sheets
+  of the ball bounce and the cube): motion-compensated interpolation broke the cube's thin lines and left blocks
+  around the square coming out of the ball, with fine and coarse motion search alike; blending doubled the cube.
+  Not kept.
+- **The panels at 60 Hz while it plays.** MDSS changes the panel's rate itself (`msm_fb_panel_info`:
+  `dyn_fps_en=1`, `min_fps=60`, `max_fps=72`, porch mode; `/sys/class/graphics/fb0/dynamic_fps`). Measured from
+  fb0's `vsync_event` timestamps: 13.923 ms at 72, 16.709 ms at 60, 13.923 ms again once put back, no kernel message.
+  (`measured_fps` is no measure: it read 60.8 at 72 Hz.) q1splash sets the movie's rate at its first decoded frame
+  and puts the panels' own rate back as the movie ends, before the hold lock goes to Monado, so Monado never commits
+  at 60 Hz; its period estimate ignores vsyncs more than 2 % off anyway. A q1splash that dies first is covered by
+  q1splash-play and by the unit's `ExecStopPost` (`--restore-rate`, only when the rate is not `max_fps`).
+  `src/q1splash/q1splash_rate.h`, `test_q1splash_rate.c`.
+
+Checked on three boots: "panels at 60 Hz for the movie (were 72 Hz)" at its first frame, "panels back at 72 Hz" at its
+end, 298 frames, 1 late (the first, 40-44 ms); then with the panels on, vsyncs 13.924 ms apart, Monado 71.8 warped
+frames a second, vrcompositor 71.7 fps. The cadence is now one movie frame per refresh. What only a person wearing it
+can judge: the smoothness, and whether the 60 Hz flicker of the low-persistence panels shows in those 5 seconds.
