@@ -1159,3 +1159,12 @@ provider from 14 % to under 0.5 %. At the put-on, the driver's mesh still holds 
 hidden) and the depth comes back within half a second; the first frames the compositor shows may be up to 1.5 s old,
 placed in the room by their capture pose. q1view's depth wake touches the file itself and is not affected.
 `src/camtap/test_roomview_seen.cpp` checks the flag files' cases.
+
+## 2026-12-22: camera slots read while they are written
+
+The camera ring and the pose ring are read without a lock: the slot's sequence number is read before and after the copy. On
+arm64 the second read may be done before the copy's own reads, unless a fence stands between them; it was missing in
+`q1-ptprovider`, `camoverlay`, the tracked camera shim and the driver's camera and optical threads, and a writer lacked the
+one after the odd number. A picture half of one frame and half of the next would have passed as whole (never seen as such).
+`tests/test_seqlocks.py` lists every reader and writer. In `q1-ptprovider`, a GPU failure also left the process alive with
+its picture stopped: it now ends and systemd starts it again.

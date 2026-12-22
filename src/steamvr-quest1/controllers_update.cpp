@@ -265,9 +265,14 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.unlistedSince = 0;
 	else if (!hd.unlistedSince)
 		hd.unlistedSince = now;
-	if (hd.listedKnown) // (a WMR controller's place, below: a Touch controller asleep on the table is still connected)
-		hd.listed = !hd.unlistedSince || now - hd.unlistedSince < kUnlistedS;
-	else if (!handRead) // one unread update changes nothing (wmr_mode.h)
+	// A WMR controller's place, below: a Touch controller asleep on the table is still connected. Not from unlistedSince,
+	// which each unread update clears: with hand tracking off q1handsd writes twice a second, 200 ms of each half second go
+	// unread, and a controller that was not there counted as listed for ever.
+	if (hd.listedKnown) {
+		if (hf.controllerConnected || !hd.listedAt)
+			hd.listedAt = now;
+		hd.listed = now - hd.listedAt < kUnlistedS;
+	} else if (!handRead) // one unread update changes nothing (wmr_mode.h)
 		hd.listed = ListedWithoutQ1handsd(hd.listed, now - hd.handsReadAt, now - hd.lastValid, kUnlistedS);
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still

@@ -367,8 +367,10 @@ private:
 	double touched = -10, newAt = 0, openAt = 0;
 };
 
-//! A consistent copy of one slot (seqlock); false while the writer is in it.
-bool ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out)
+//! A consistent copy of one slot (seqlock); while the writer is in it, `last`: the caller's copy from the time before
+//! (all zero: not connected). A read that fell in a write counted as no controller: the optical track started again, a lone
+//! controller's pose stood still for half a second, Meta's stand-in was off for an update. Live() ends an old copy.
+void ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out, q1wmr_controller &last)
 {
 	const q1wmr_controller *s = &shm->hand[hand];
 	for (int tries = 0; tries < 4; tries++) {
@@ -377,10 +379,12 @@ bool ReadSlot(const q1wmr_shm *shm, int hand, q1wmr_controller &out)
 			continue;
 		memcpy(&out, (const void *)s, sizeof(out));
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-		if (__atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) == a)
-			return true;
+		if (__atomic_load_n(&s->seq, __ATOMIC_ACQUIRE) == a) {
+			last = out;
+			return;
+		}
 	}
-	return false;
+	out = last;
 }
 
 std::mutex g_headAtLock;
@@ -701,6 +705,7 @@ void OpticalLoop()
 			st.blobs += (int)blobs.size();
 			views.push_back(std::move(v));
 		}
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (__atomic_load_n(&slot->seq, __ATOMIC_ACQUIRE) != seq || views.empty())
 			continue; // rewritten while read, or camtap gives the times alone
 		// the controllers' IMU up to the capture: their samples come 9 to 18 ms late over Bluetooth
@@ -800,7 +805,8 @@ void OpticalLoop()
 				if (g_fixes.fix[h].size() < 8)
 					g_fixes.fix[h].push_back({cap, s.fix, s.how != q1opt::Sighting::kTracked});
 			}
-			SetLeds(h, (uint32_t)(s.how == q1opt::Sighting::kNone ? bright[h].Missed() : bright[h].Seen(s.amplitude, LitWith(c[h], cap))));
+			if (!g_ignored[h]) // put aside during this search: its LEDs were just set to their lowest, once
+				SetLeds(h, (uint32_t)(s.how == q1opt::Sighting::kNone ? bright[h].Missed() : bright[h].Seen(s.amplitude, LitWith(c[h], cap))));
 			{ // the flash on the exposure, from how much of it this one got
 				const q1wmr_led_sent *by = LitBy(c[h], cap);
 				const bool found = s.how != q1opt::Sighting::kNone;
@@ -919,8 +925,11 @@ void Update(WmrController *d, const q1wmr_controller &s, double now, bool hold)
 
 bool ReadHand(int hand, q1wmr_controller &out)
 {
+	static q1wmr_controller last[2]; // the optical thread's
 	std::lock_guard<std::mutex> l(g_shmLock);
-	return g_shm && ReadSlot(g_shm, hand, out);
+	if (g_shm)
+		ReadSlot(g_shm, hand, out, last[hand]);
+	return g_shm != nullptr;
 }
 
 //! One controller's pose as given to SteamVR, the update thread's
@@ -1192,7 +1201,11 @@ private:
 		__atomic_store_n(&m->magic, Q1VTOUCH_MAGIC, __ATOMIC_RELEASE);
 		return true;
 	}
-	void Begin() { __atomic_store_n(&m->seq, m->seq | 1, __ATOMIC_SEQ_CST); }
+	void Begin()
+	{
+		__atomic_store_n(&m->seq, m->seq | 1, __ATOMIC_RELAXED);
+		__atomic_thread_fence(__ATOMIC_RELEASE); // before the writes that follow: a store alone does not hold them back
+	}
 	void End()
 	{
 		m->update_ns = NowNs();
@@ -1213,6 +1226,7 @@ void Loop()
 	double nextOpen = 0;
 	bool any = false, wasLive[2] = {}, wasIgnored[2] = {}, hold[2] = {};
 	static Shown shown[2];
+	static q1wmr_controller read[2]; // ReadSlot's
 	uint32_t imuSeen[2] = {};
 	double speed[2] = {};
 	Quest1WmrIn last[2]; // what Quest1WmrRead gives, kept through a time put aside (its place where it was put down)
@@ -1245,8 +1259,7 @@ void Loop()
 		bool standInOn[2] = {};
 		for (int h = 0; h < 2; h++) {
 			q1wmr_controller s;
-			if (!ReadSlot(shm, h, s))
-				continue;
+			ReadSlot(shm, h, s, read[h]);
 			const bool live = Live(s, NowNs());
 			WmrController *d = g_dev[h];
 			if (live && (!d || d->kind != s.kind)) {

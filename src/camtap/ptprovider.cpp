@@ -395,6 +395,7 @@ static bool CapturePose(int64_t capNs, HmdMatrix34_t &out, int tries = 30)
 			if ((seq & 1) || e.capture_mono_ns != capNs)
 				continue;
 			memcpy(&out.m[0][0], (const void *)e.raw_from_head, sizeof(out.m));
+			__atomic_thread_fence(__ATOMIC_ACQUIRE);
 			if (__atomic_load_n(&e.seq, __ATOMIC_ACQUIRE) == seq)
 				return true;
 		}
@@ -871,9 +872,11 @@ int main()
 								from[i * 3 + j] = head.m[0][i] * then.m[0][j] + head.m[1][i] * then.m[1][j] + head.m[2][i] * then.m[2][j];
 						if (!(drawn = gpu.Draw(cam, vertex, eye, target, turned ? turn : nullptr, late ? from : nullptr))) {
 							fprintf(stderr, "ptprovider: the GPU failed (%s): starting over\n", gpu.Why());
+							g_quit = 1; // FollowRoomView too: joined below, before the room view is turned off
 							break;
 						}
 					}
+					__atomic_thread_fence(__ATOMIC_ACQUIRE);
 					if (drawn && __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) == seq0) {
 						fresh = true;
 						lastFrame = now;

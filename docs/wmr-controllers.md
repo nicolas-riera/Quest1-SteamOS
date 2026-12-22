@@ -1141,3 +1141,20 @@ Worn, two reports:
   right hand counted as empty for that update, and `WmrTakesOtherHand` gave the WMR controller SteamVR's right hand.
   `ListedWithoutQ1handsd` (`wmr_mode.h`) keeps the last answer while q1handsd was read less than 5 s ago. Test:
   `test_wmr_mode.cpp`.
+
+## The shared memory between q1wmrd and the driver (2026-12-22)
+
+From the review of the whole repository, found by reading:
+
+- The driver reads a controller's slot between two reads of its sequence number, 4 tries. When each fell into a write the
+  controller counted as not there for that update: its optical track started again, and Meta's stand-in was off for one
+  update. The last good copy is now used; `Live()` still ends an old one.
+- With hand tracking off, q1handsd writes twice a second and most updates find its data too old. Each such update cleared
+  the time since libossdk last listed the Touch controller, so an absent one counted as listed for ever, and a lone WMR
+  controller could not take the other hand. `listedAt` holds the last time it was listed.
+- An empty answer to a block read made q1wmrd ask again for ever. The LEDs of a controller put aside during a search were
+  turned on again by its result.
+- The missing fences: docs/passthrough.md, "camera slots read while they are written".
+
+Compiled, with the unit tests of the WMR code. Not checked on the headset yet: two WMR controllers, then one with a Touch
+controller in the other hand, hand tracking on and off.

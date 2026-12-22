@@ -152,6 +152,7 @@ int main()
 						d[3] = 255;
 					}
 			}
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (__atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq0)
 			continue;
 		static int64_t lastPush = 0;
