@@ -50,7 +50,16 @@ def test_start_again_keeps_pipewire(tmp_path):
     calls = run_start(tmp_path)
     assert any(c.startswith("amixer") for c in calls)  # the mixer is set up again
     assert any(c.startswith("alsaucm") for c in calls)
-    assert not [c for c in calls if "restart" in c], calls
+    assert not [c for c in calls if "restart" in c and "quest1-jack" not in c], calls
+
+
+def test_start_reads_the_headphone_jack_again(tmp_path):
+    """The start routes the sound to the speakers; quest1-jack, which knows about the headphones, must look again
+    after it, or they stay silent after a sleep."""
+    calls = run_start(tmp_path)
+    speaker = next(i for i, c in enumerate(calls) if c.startswith("alsaucm") and "_enadev Speaker" in c)
+    jack = [i for i, c in enumerate(calls) if "restart" in c and "quest1-jack.service" in c]
+    assert jack and jack[0] > speaker, calls
 
 
 def test_soc_video_nodes_are_not_cameras():

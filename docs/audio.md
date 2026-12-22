@@ -758,3 +758,13 @@ rotator were offered to apps as two cameras, "Unknown device (V4L2)". `holo-audi
 Checked with one boot each, same boot image: 27 warnings -> 0, no video device left in `wpctl status`, the speakers, the
 microphone and its filters as before. Whether it is the camera power-up race of issue #21 is not known: that timeout was in
 neither boot. Not checked: a USB webcam plugged in.
+
+## 2026-12-22: headphones plugged in during a sleep
+
+After each sleep `holo-audio` sets the mixer up again, with the sound on the speakers, and `quest1-jack` only switches when
+the jack changes: headphones that stayed plugged in were silent, and the speakers played. The start now ends with a restart of
+`quest1-jack`, which reads the jack as it starts. At boot it has not run yet and nothing changes. Found by reading; test:
+`tests/test_holo_audio.py`. Not checked on the headset yet: a sleep and a wake with headphones in.
+
+Also, q1qamd's mute at take-off (above, 2026-12-15): when it was restarted while the headset was off, it forgot the devices it
+had muted if PipeWire had not made them yet, and the sound stayed muted. It waits for them, 60 s at most.
