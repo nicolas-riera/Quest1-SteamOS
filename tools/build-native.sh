@@ -242,7 +242,7 @@ while read -r url sha; do
 	case "$url" in ''|'#'*) continue ;; esac
 	f=$S/wmr-models/$(basename "$(dirname "$url")")-$(basename "$url")
 	case "$url" in *profile.json) f=$S/wmr-models/$(basename "$(dirname "$url")").profile.json ;; esac
-	mkdir -p $S/wmr-models; [ -f "$f" ] || curl -fsSL --retry 3 -o "$f" "$url"
+	mkdir -p $S/wmr-models; [ -f "$f" ] || { curl -fsSL --retry 3 -o "$f.part" "$url" && mv "$f.part" "$f"; }
 	echo "$sha  $f" | sha256sum -c --quiet
 done < wmr-models.txt
 install -d $V/resources/rendermodels; python3 mkwmrmodel.py $S/wmr-models $V/resources/rendermodels

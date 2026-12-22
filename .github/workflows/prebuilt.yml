@@ -197,10 +197,12 @@ jobs:
   publish:
     name: replace the test version
     needs: [plan, boot, native]
-    # a job that was not needed is skipped, not failed: its files are taken from the test version as it is
+    # a job that was not needed is skipped: its files are taken from the test version as it is. One that failed or was
+    # cancelled is neither: old binaries would go out under the new commit. By hand on another branch: a build, no version
     if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' &&
-      needs.boot.result != 'failure' && needs.native.result != 'failure'
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.boot.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.native.result)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
