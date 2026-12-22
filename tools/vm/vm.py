@@ -77,12 +77,14 @@ def with_job(init):
 AGENT = "python3 -u /installer/agent.py"
 
 
-def with_network(init):
-    """installer/micro-init with its agent on the virtual machine's network: the USB one leads nowhere."""
+def with_network(init, args=""):
+    """installer/micro-init with its agent on the virtual machine's network (the USB one leads nowhere), its errors on the
+    console."""
     if init.count(AGENT) != 1:
         raise SystemExit("installer/micro-init changed: no single start of the agent")
     net = "ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up; route add default gw 10.0.2.2\n"
-    return init.replace("while :; do\n\t" + AGENT, net + "while :; do\n\t" + AGENT + " --listen 0.0.0.0")
+    return init.replace("while :; do\n\t" + AGENT, net + "while :; do\n\t" + AGENT + " --listen 0.0.0.0 --args " + shlex.quote(args)).replace(
+        ">> /run/agent.log 2>&1", "> /dev/console 2>&1")
 
 
 def newc(entries):
@@ -101,7 +103,7 @@ def newc(entries):
     return bytes(out)
 
 
-def initrd(out, boot, tree=None):
+def initrd(out, boot, tree=None, args=""):
     with open(boot, "rb") as f:
         entries = cpio_newc(gzip.decompress(parse_boot_header(f.read())["ramdisk"]))
     # (its device nodes are left out: initrd/init mounts devtmpfs first, and the kernel's console is on it)
@@ -116,7 +118,7 @@ def initrd(out, boot, tree=None):
                     entries["installer/" + n] = (0o100644, f.read().replace(b"\r", b""))
             with open(os.path.join(tree, "installer", "micro-init"), "rb") as f:
                 entries["init"] = (0o100755, f.read().replace(b"\r", b""))
-        entries["init"] = (0o100755, with_network(entries["init"][1].decode()).encode())
+        entries["init"] = (0o100755, with_network(entries["init"][1].decode(), args).encode())
         with open(out, "wb") as f:
             f.write(gzip.compress(newc(entries), 1))
         return
@@ -133,13 +135,16 @@ def command(a, log):
     share = a.share or tempfile.mkdtemp(prefix="q1vm-")
     if a.job:
         shutil.copyfile(a.job, os.path.join(share, ".job"))
-    append = "console=ttyAMA0 loglevel=7 androidboot.slot_suffix=_%s %s %s" % (a.slot, "q1job" if a.job else "", a.append)
+    # (rng_core.default_quality: as on the headset, tools/build-boot.sh: the hardware's random numbers count at once, or
+    # Python waits for minutes)
+    append = "console=ttyAMA0 loglevel=7 rng_core.default_quality=700 androidboot.slot_suffix=_%s %s %s" % (a.slot, "q1job" if a.job else "", a.append)
     fmt = "qcow2" if a.disk.endswith(".qcow2") else "raw"
     return [*shlex.split(a.qemu), "-M", "virt", "-cpu", "cortex-a76", "-smp", str(a.cpus), "-m", a.memory, "-accel",
             "tcg,thread=multi", "-kernel", a.kernel, "-initrd", a.initrd, "-append", append, "-device", "virtio-scsi-pci,romfile=",
             # writeback: what the machine has flushed is kept when QEMU is killed, what it still had in memory is lost
             "-drive", "file=%s,format=%s,if=none,id=d,cache=writeback,discard=unmap" % (a.disk, fmt), "-device", "scsi-hd,drive=d",
-            "-netdev", "user,id=n" + "".join(",hostfwd=tcp:127.0.0.1:%d-:%d" % (p, p) for p in a.forward), "-device", "virtio-net-pci,netdev=n,romfile=", "-virtfs",
+            "-netdev", "user,id=n" + "".join(",hostfwd=tcp:127.0.0.1:%d-:%d" % (p, p) for p in a.forward), "-device", "virtio-net-pci,netdev=n,romfile=", "-device",
+            "virtio-rng-pci,romfile=", "-virtfs",
             "local,path=%s,mount_tag=share,security_model=none" % share, "-display", "none", "-serial", "file:" + log, "-monitor",
             "none", "-no-reboot"]
 
@@ -170,6 +175,7 @@ def main():
     i.add_argument("out")
     i.add_argument("boot")
     i.add_argument("--tree")
+    i.add_argument("--update-args", default="", help="the installer's: more arguments for update.py (--base URL)")
     for name in ("run", "cuts"):
         r = sub.add_parser(name)
         r.add_argument("disk")
@@ -194,7 +200,7 @@ def main():
     if a.cmd == "disk":
         disk(a.out, a.userdata, a.boot)
     elif a.cmd == "initrd":
-        initrd(a.out, a.boot, a.tree)
+        initrd(a.out, a.boot, a.tree, a.update_args)
     elif a.cmd == "run":
         sys.exit(0 if run(a, a.log) else 1)
     else:
