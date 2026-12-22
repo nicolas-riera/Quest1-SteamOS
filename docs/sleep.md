@@ -349,3 +349,10 @@ first seconds than later. One wake only.
 
 In that recording's minute most frames were shown a refresh period late (docs/performance.md, "vrcompositor ran at 74 Hz"): what moves in
 the picture lags by 14 ms then, not the view itself.
+
+## 2026-12-22 (review): a tracking stack that did not say whether it stopped
+
+`run_stack("sleep")` answers nothing when the stop fails or takes too long. That counted as "left running": the wake only sent
+SIGUSR1, and whatever part of the stack had been stopped stayed so, without tracking until a restart. The wake now does both
+in that case, the stack's own (which does nothing when nothing was stopped) and the signal. Found by reading; test:
+`tests/test_sleep.py`. Not checked on the headset yet.

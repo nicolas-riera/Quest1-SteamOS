@@ -1194,6 +1194,7 @@ def main():
     say("sleeping until the power button is pressed" + (" (kernel suspend)" if cfg["deep"] else " (awake standby)"))
     elapsed = lambda: boottime() - t0 # the sleep's length, time suspended included
     stack_stopped = suspended = low_battery = frozen = False
+    stack_known = True
     can_suspend = False
     by = None
     resumes = {"button": 0, "prox": 0, "rtc": 0, "other": 0}
@@ -1229,7 +1230,10 @@ def main():
                 # every sleep, the awake standby too: the cameras, the controllers and their tracking stop (#25).
                 # SLEEPFILE is written before the stop (holo-android-tracking), so a wake always follows.
                 how = run_stack("sleep")
-                stack_stopped = how == "stopped"
+                # None: it failed or took too long, part of it may be stopped. The wake then does both: the stack's (it
+                # does nothing when nothing was stopped) and the signal for a stack that was left running
+                stack_stopped = how in ("stopped", None)
+                stack_known = how is not None
                 say(f"tracking stack: {how}")
             can_suspend = cfg["deep"] and how in ("stopped", "idle")
             if cfg["deep"] and not can_suspend:
@@ -1353,7 +1357,7 @@ def main():
         if not low_battery:
             if suspended or stack_stopped:
                 spawn_wake(suspended, stack_stopped)
-            if not stack_stopped:
+            if not (stack_stopped and stack_known):
                 tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
         if prox:
             prox.close()
