@@ -112,6 +112,21 @@ static void u32_note(uint64_t b, uint64_t off, bool u32)
 	}
 }
 
+//! b is destroyed: its entries go. They filled the table (one a mesh of the room setup), and a new buffer with the same
+//! handle had its 16-bit indices bound as 32-bit ones.
+static void u32_forget_buffer(VkBuffer b)
+{
+	if (!b || !u32_nibs)
+		return;
+	pthread_mutex_lock(&u32_lock);
+	for (int i = 0; i < U32_IBS; i++)
+		if (u32_ibs[i].buf == (uint64_t)b) {
+			u32_ibs[i].buf = 0;
+			u32_nibs--;
+		}
+	pthread_mutex_unlock(&u32_lock);
+}
+
 // --- vkCmdUpdateBuffer through a staging buffer of the layer ---------------------------------------
 // The blob gives every vkCmdUpdateBuffer a KGSL object of its own (4 KB, "vk_cmdbuffer") for the inline data and
 // frees it when the command buffer is reset. vrcompositor makes ~18 a frame: ~940 allocations a second on its
