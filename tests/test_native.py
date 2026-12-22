@@ -36,6 +36,7 @@ NATIVE = [
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
@@ -83,6 +84,8 @@ POSIX_ONLY = {
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # a socket pair and threads
+    "src/v4l2shim/test_recv_batch.c": "the datagrams go through a Unix socket pair",
     # mkdtemp(), utime()
     "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()

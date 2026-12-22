@@ -2745,6 +2745,23 @@ that our display cannot make. quest1-frame-settings writes the panels' rate in b
 (`tests/test_frame_settings.py`). A stream started and stopped after that: no such event, no request in the log. The settings
 page itself was not looked at.
 
+## 2026-12-22: vrlink woken by each packet of the USB link
+
+With the cable in, a stream comes over both links. vrlink's two receiving threads take one datagram a call; over USB each of
+~5600 a second woke its thread by itself (7100 context switches a second), on the big cores that also draw the picture. Wi-Fi
+hands its packets over in the kernel's own batches. The shim's `recvfrom` now lets the rest of a burst gather for 0.25 ms once
+the queue is empty just after a datagram, before it waits (`quest1_recv_batch.h`, `test_recv_batch.c`); the first datagram
+after a pause wakes the thread at once, as before. Switched live during one stream, alternated, 8 s each:
+
+| | vrlink, % of a big core | USB thread | its switches a second | fps |
+| --- | --- | --- | --- | --- |
+| each packet | 58, 57, 57 | 22.1, 23.2, 23.4 % | 6706, 7136, 7156 | 71.7-71.8 |
+| 0.25 ms | 46, 47 | 13.0, 13.4 % | 3733, 3740 | 71.7-71.8 |
+| 0.4 ms (not kept) | 44 | 11.5 % | 2772 | 71.8 |
+
+No picture late or lost and no datagram dropped in any of them. Over Wi-Fi alone nothing changes (its thread: 16.3 against
+16.0 %). A packet can be handled 0.25 ms later than it could: not measured in the picture's latency.
+
 ## 2026-12-22: vrcompositor no longer crashes on what it deleted too early (issues #12, #38, #39)
 
 "The crash at a stream's end" (above) is a family: vrcompositor 2.19.3 goes on using the textures and the shared images of a

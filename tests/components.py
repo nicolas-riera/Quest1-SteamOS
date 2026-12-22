@@ -80,6 +80,7 @@ COMPONENTS = {
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
                      tests=["src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_gate_pool.c",
                             "src/v4l2shim/test_vrlink_tick.c", "src/v4l2shim/test_vrlink_role.c",
+                            "src/v4l2shim/test_recv_batch.c",
                             "tests/test_decoder_cache.py"], headset="venus decoding, a Steam Link stream"),
     "camtap": dict(owns=["src/camtap/"], build="sdk", tests=["src/camtap/test_roomview_sync.cpp", "src/camtap/test_roomview_gpu.cpp",
                                                                      "src/camtap/test_camera_surface.cpp", "src/camtap/test_camtap_pick.c",
