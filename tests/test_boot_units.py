@@ -890,6 +890,8 @@ def test_vrserver_gets_its_weight_from_the_unit(tmp_path):
     body = text[start:text.index("\nEOF\n", start) + 5].replace("/etc/systemd/system/quest1-steamvr.service", "unit")
     subprocess.run([sh, "-c", body], cwd=tmp_path, check=True, env=dict(os.environ, ENV="", MAINPID="wrong"))
     post = [l for l in (tmp_path / "unit").read_text().splitlines() if l.startswith("ExecStartPost=")]
+    # only then has the process its own session when ExecStartPost runs (missed in one boot of four)
+    assert "Type=exec" in (tmp_path / "unit").read_text().splitlines()
     assert len(post) == 1 and post[0].startswith("ExecStartPost=-+/bin/sh -c '") and post[0].endswith("'")
     command = post[0].split("'", 1)[1][:-1].replace("/proc/", "proc-")
     subprocess.run([sh, "-c", command.replace("/autogroup", "-autogroup")], cwd=tmp_path, check=True, env=dict(os.environ, MAINPID="42"))

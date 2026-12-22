@@ -73,7 +73,8 @@ Steam restarted before each run, the two alternated:
 | before | 179, 193 ms | 213, 223 ms | 20, 24 ms |
 | vrserver's scheduling group at nice -10 | 85, 87 ms | 107, 81 ms | 39, 10 ms |
 
-The unit does it at each start (`ExecStartPost`, `/proc/PID/autogroup`; `holo-frame-mode.sh`). A `cpu` cgroup with a high weight
+The unit does it at each start (`ExecStartPost`, `/proc/PID/autogroup`; `holo-frame-mode.sh`), with `Type=exec`: with systemd's
+default the command came before the process had its own group in one boot of four. A `cpu` cgroup with a high weight
 gave the same, but a thread in one cannot be made real-time on this kernel (no `rt_runtime`), and vrserver has four. The weight
 holds for every question vrcompositor asks, not only these. With 330 MB available: 67 and 83 ms. What is left is the models'
 own cost: two 2048x2048 textures with their mip levels (22.5 MB each, zeroed and flushed by the kernel, ~15 ms) and their files.

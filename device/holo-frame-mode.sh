@@ -218,7 +218,10 @@ ExecStart=/usr/local/bin/steamvr-q1 vrserver --keepalive
 # first appears (its parts, their files), during a frame. vrserver is a normal process, in line on the big cores behind
 # Steam and the stream. Its scheduling group (the kernel's autogroup, one a session: its own) gets the weight of nice
 # -10. First controllers during a stream with the dashboard open: the picture held 179 and 193 ms before, 85 and 87
-# after, the questions 213 and 223 ms in all before, 107 and 81 after (2026-12-22, docs/performance.md)
+# after, the questions 213 and 223 ms in all before, 107 and 81 after (2026-12-22, docs/performance.md).
+# Type=exec: the command runs once the process has its own session, and so its own group. With the default type it came
+# before that in one boot of four, and weighed systemd's group instead
+Type=exec
 ExecStartPost=-+/bin/sh -c 'echo -10 > /proc/\$MAINPID/autogroup'
 # vrcompositor, vrwebhelpers etc. are vrserver's children: stopping the unit stops all of SteamVR
 KillMode=control-group
