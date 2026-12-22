@@ -12,9 +12,12 @@
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
 // from Steam's library (their exe under a steamapps/ folder). An app's child processes go first (a Chromium tab is a
 // process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
-// With no app to end, the last resort is the biggest of Steam's UI renderers (2026-12-12): a steamwebhelper process
-// that Chromium itself marks as the one to end first (oom_score_adj 300 and more). Steam loads it again by itself:
-// its VR windows came back within 2 s, a Steam Link VR stream went on, and ~470 MB came back meanwhile. That day the
+// With no app to end, the last resort is Steam's web UI (2026-12-12), once one of its renderers, the steamwebhelper
+// processes that Chromium itself marks as the ones to end first (oom_score_adj 300 and more), is big enough. Its
+// browser process is ended, and everything it started goes with it: Steam starts it again by itself within 5 s, a Steam
+// Link VR stream goes on (68-71 fps meanwhile) and 860 MB come back at once. Until 2026-12-22 the renderer alone was
+// ended: the browser that stayed then destroyed the overlays of the dead page, and SteamVR 2.19.3 crashed on it 5 times
+// in ~26 with the dashboard shown (issue #12), 0 in 6 with the browser ended. On 2026-12-12 the
 // headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
 // SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
 //
@@ -156,6 +159,25 @@ static int oom_adj(int pid)
 	return read_into(path, buf, sizeof(buf)) > 0 ? atoi(buf) : 0;
 }
 
+//! The browser process of a web UI's renderer: up the parents (the zygote) while they are steamwebhelpers.
+static int browser_of(int pid)
+{
+	static char status[4096];
+	for (int depth = 0; depth < 4; depth++) {
+		char path[64];
+		snprintf(path, sizeof(path), "/proc/%d/status", pid);
+		if (read_into(path, status, sizeof(status)) <= 0)
+			break;
+		const int parent = (int)field(status, "PPid:");
+		snprintf(path, sizeof(path), "/proc/%d/status", parent);
+		if (parent <= 1 || read_into(path, status, sizeof(status)) <= 0 ||
+		    strncmp(status, "Name:\tsteamwebhelper\n", 21))
+			break;
+		pid = parent;
+	}
+	return pid;
+}
+
 //! Scan /proc once: under pressure this runs at real-time priority. A smaller app child still wins
 //! over its browser, and any eligible app wins over Steam's UI renderer.
 static int pick_victim(long *mb, char *comm, size_t comm_size)
@@ -206,8 +228,10 @@ static int pick_victim(long *mb, char *comm, size_t comm_size)
 	}
 	if (d)
 		closedir(d);
-	if (best_priority == RENDERER)
-		snprintf(comm, comm_size, "steamwebhelper (Steam's UI renderer)");
+	if (best_priority == RENDERER) {
+		best = browser_of(best);
+		snprintf(comm, comm_size, "steamwebhelper (Steam's web UI)");
+	}
 	*mb = best_kb >> 10;
 	return best;
 }
@@ -261,14 +285,14 @@ static void webtrim(double t, long avail_mb)
 			if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
 				procs[got] = 0;
 		}
-		snprintf(path, sizeof(path), "%s/webui", base);
+		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		if (mkdir(path, 0755) < 0 && errno != EEXIST)
 			continue;
 		// the memory controller for the subgroups: allowed since the unit's own cgroup holds no process (all in main)
 		snprintf(path, sizeof(path), "%s/cgroup.subtree_control", base);
 		if (read_into(path, val, sizeof(val)) < 0 || (!strstr(val, "memory") && write_str(path, "+memory") < 0))
 			continue;
-		snprintf(path, sizeof(path), "%s/webui/cgroup.procs", base);
+		snprintf(path, sizeof(path), "%s/%s/cgroup.procs", base, w->group);
 		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
 			char link[32], exe[512];
 			snprintf(link, sizeof(link), "/proc/%s/exe", pid);
@@ -279,13 +303,15 @@ static void webtrim(double t, long avail_mb)
 			if (webtrim_is_web(exe, w->exe))
 				write_str(path, pid);
 		}
-		snprintf(path, sizeof(path), "%s/webui", base);
-		set_low(path, hidden ? 0 : w->low_mb);
+		snprintf(path, sizeof(path), "%s/%s", base, w->group);
+		set_low(path, hidden ? w->hidden_low_mb : w->low_mb);
 		snprintf(path, sizeof(path), "%s/main", base);
 		set_low(path, w->main_low_mb);
+		if (w->unit_low_mb)
+			set_low(base, w->unit_low_mb);
 		char high_path[192];
-		snprintf(high_path, sizeof(high_path), "%s/webui/memory.high", base);
-		snprintf(path, sizeof(path), "%s/webui/memory.current", base);
+		snprintf(high_path, sizeof(high_path), "%s/%s/memory.high", base, w->group);
+		snprintf(path, sizeof(path), "%s/%s/memory.current", base, w->group);
 		if (read_into(path, val, sizeof(val)) < 0)
 			continue;
 		if (reclaimer[u] > 0 && waitpid(reclaimer[u], NULL, WNOHANG) != 0)

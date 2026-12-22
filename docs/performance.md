@@ -38,6 +38,30 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
 
+## 2026-12-22: the display's own threads made to free memory
+
+With little memory left, Monado's vsync thread and the display's commit held pictures for 130 to 1800 ms, vsyncs missed,
+while everything the thread times (tick, mesh, GPU, commit) was on time: `late commit, done at vsync + 1807.44 ms: ... 6.86
+committed`. After the commit it only sends a 40-byte message to the layer (`MSG_DONTWAIT`): the kernel allocates it, and an
+allocation that finds memory under its watermark reclaims some first, in the thread that asked, whatever its priority. The
+reclaim's tracepoints show it (`Quest1 vsync`: 4 times in 60 s, 12.5 ms the longest, in a run with `commit ioctl` 11-13
+ms; Meta's threads up to 52 ms).
+
+Linux 4.4 already lets realtime threads go below the watermark by a quarter. `kernel/rt-reserve.patch` lets them down to
+3/8 of it (with `vm.min_free_kbytes` 48 MB, 18 MB stay for the reclaim itself): kswapd has started 96 MB earlier, and has
+time. With 460 MB locked, a stream started and the dashboard opened twice (three runs): no reclaim by a display or tracking
+thread, 71.0-71.7 fps, no picture held but as SteamVR itself starts.
+
+Kept from zram as well (`device/holo-perf.sh`, `q1_webtrim.h`): PipeWire and its Pulse server (15 MB that had been read back
+100000 times in an evening), the journal, that Monado's and SteamVR's threads wait for as they log, and Steam Link VR's
+client, now in a cgroup of its own. In the same runs 16-21 MB came back from swap, 83-234 before.
+
+When memory runs out all the same, q1-memguard ends Steam's web UI whole instead of one of its pages: 860 MB back at once,
+a stream goes on, Steam starts it again. A page ended alone made SteamVR 2.19.3 crash 5 times in ~26 (issue #12: this is a
+way to reproduce it).
+
+Left: the first dashboard and controllers shown after a start of SteamVR hold a picture 270 ms, with memory to spare.
+
 ## 2026-12-22: a stream after a stream was slower each time
 
 The render pass merge (`src/vklayer-steamvr/quest1_rpmerge.c`) copies descriptor sets and looks their layouts up in a

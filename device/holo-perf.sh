@@ -186,9 +186,25 @@ EOF
 mkdir -p /etc/systemd/system/system.slice.d
 printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/system/system.slice.d/quest1-memory.conf
 for u in quest1-steamvr:700M quest1-frame-dashboard:400M monado:150M android-trackingservice:150M \
-	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-camoverlay:64M q1-perfhud:16M; do
+	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-camoverlay:64M q1-perfhud:16M \
+	systemd-journald:16M; do
 	mkdir -p /etc/systemd/system/${u%%:*}.service.d
 	printf '[Service]\nMemoryLow=%s\n' "${u#*:}" >/etc/systemd/system/${u%%:*}.service.d/quest1-memory.conf
+done
+# The sound too (2026-12-22): PipeWire and its Pulse server, 15 MB together, read 100000 pages back from zram over an
+# evening with little memory. They run in the user's session, so every cgroup above them needs its value as well (the
+# others in there have none and are not protected). And the journal above: Monado's and SteamVR's threads wait for it
+# when it does not read what they log.
+for d in user.slice user-.slice; do
+	mkdir -p /etc/systemd/system/$d.d
+	printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/system/$d.d/quest1-memory.conf
+done
+mkdir -p /etc/systemd/system/user@.service.d /etc/systemd/user/session.slice.d
+printf '[Service]\nMemoryLow=8G\n' >/etc/systemd/system/user@.service.d/quest1-memory.conf
+printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/user/session.slice.d/quest1-memory.conf
+for u in pipewire pipewire-pulse wireplumber; do
+	mkdir -p /etc/systemd/user/$u.service.d
+	printf '[Service]\nMemoryLow=24M\n' >/etc/systemd/user/$u.service.d/quest1-memory.conf
 done
 
 # The apps (Flatpak apps such as Chromium, in the user's app.slice) share a budget: over MemoryHigh their own pages

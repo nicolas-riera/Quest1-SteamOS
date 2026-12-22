@@ -45,18 +45,24 @@
 #define WEBTRIM_STEP_MB 32
 
 struct webtrim_unit {
-	const char *unit; //!< its cgroup under WEBTRIM_SLICE
-	const char *exe;  //!< the web UI's program (basename of /proc/PID/exe)
-	const char *also; //!< another unit's cgroup its processes can start in, or NULL
-	long keep_mb;     //!< what its webui cgroup keeps in memory when it is trimmed
-	long low_mb;      //!< the memory.low of its webui cgroup while the dashboard is shown
-	long main_low_mb; //!< and of its "main" one, always
+	const char *unit;  //!< its cgroup under WEBTRIM_SLICE
+	const char *group; //!< the subgroup its processes go to
+	const char *exe;   //!< their program (basename of /proc/PID/exe)
+	const char *also;  //!< another unit's cgroup they can start in, or NULL
+	long keep_mb;      //!< what the subgroup keeps in memory when it is trimmed (0: never trimmed)
+	long low_mb;       //!< the subgroup's memory.low while the dashboard is shown
+	long hidden_low_mb; //!< and while it is hidden
+	long main_low_mb;  //!< the memory.low of the unit's "main" subgroup
+	long unit_low_mb;  //!< and of the unit itself, 0: its MemoryLow= is left as it is
 };
 
 // Enough for what a hidden UI still touches (its timers, a notification).
 static const struct webtrim_unit WEBTRIM_UNITS[] = {
-	{"steam.service", "steamwebhelper", NULL, 300, 0, 0},
-	{"quest1-frame-dashboard.service", "vrwebhelper", "quest1-apps.service", 200, 300, 64},
+	{"steam.service", "webui", "steamwebhelper", NULL, 300, 0, 0, 0, 8192},
+	// Steam Link VR's client: it receives and decodes the picture on screen, none of its memory is cold. It ran in
+	// "main", without protection, and read 20-120 pages a second back from zram during a stream (2026-12-22).
+	{"steam.service", "stream", "vrlink", NULL, 0, 200, 200, 0, 8192},
+	{"quest1-frame-dashboard.service", "webui", "vrwebhelper", "quest1-apps.service", 200, 300, 0, 64, 0},
 };
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's
@@ -74,7 +80,7 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 static inline long long webtrim_step(int hidden, double hidden_for_s, long avail_mb, long long used, long keep_mb)
 {
 	const long long keep = (long long)keep_mb << 20, step = (long long)WEBTRIM_STEP_MB << 20;
-	if (!hidden || hidden_for_s < WEBTRIM_AFTER_S || avail_mb >= WEBTRIM_BELOW_MB || used <= keep)
+	if (!keep || !hidden || hidden_for_s < WEBTRIM_AFTER_S || avail_mb >= WEBTRIM_BELOW_MB || used <= keep)
 		return -1;
 	return used - step > keep ? used - step : keep;
 }
