@@ -9,7 +9,7 @@ adb and fastboot are embedded.
 | Welcome | what is needed (Quest 1 on Meta's last build, USB debugging, unlocked bootloader, charge); two ways on: **Install SteamOS**, **Update or repair** |
 | Checks (install) | adb: the headset, model (`monterey`), Meta build, battery; 300 MB free on the PC; bootloader (`fastboot getvar unlocked`, `userdata` size), then back to Android |
 | Warning (install) | the wipe, accepted with a checkbox: the agent on the headset refuses to format without it |
-| Update or repair | the user puts the headset in its boot menu; the installer is started on it and says what it holds: a SteamOS to update, bring back to the version before or install again, or an install that was interrupted and goes on |
+| Update or repair | the user puts the headset in its boot menu; the installer is started on it and says what it holds: a SteamOS to update, to bring back to the version before, whose boot image to write again, or to install from scratch; or an install that was interrupted and goes on |
 | Work | one bar per part: installer started (`fastboot boot`), battery at 50 % or more, then the components the headset installs or updates, then the boot image |
 
 The headset does the work on its own storage ([installer/README.md](../installer/README.md)); the PC holds the installer

@@ -174,6 +174,18 @@ func (a *App) Update() error { return a.maintain("/update") }
 // Back: the version before the last update again.
 func (a *App) Back() error { return a.maintain("/rollback") }
 
+// Repair: the boot image of the version in use written again to both slots: an installation whose last step was missed, or
+// a headset that no longer starts it.
+func (a *App) Repair() error {
+	if a.agent == nil {
+		return errors.New("no headset is connected")
+	}
+	if err := a.follow(a.agent, "/boot", map[string]any{"time": time.Now().Unix()}); err != nil {
+		return err
+	}
+	return a.flash(a.agent, true)
+}
+
 // Resume: an install that was interrupted goes on (what it wiped is gone already).
 func (a *App) Resume() error {
 	if a.agent == nil {

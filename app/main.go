@@ -106,6 +106,7 @@ func main() {
 	w.Bind("q1Connect", func() { a.start("connect", a.Connect) })
 	w.Bind("q1Update", func() { a.start("install", a.Update) })
 	w.Bind("q1Back", func() { a.start("install", a.Back) })
+	w.Bind("q1Repair", func() { a.start("install", a.Repair) })
 	w.Bind("q1Resume", func() { a.start("install", a.Resume) })
 	w.Bind("q1Open", func(url string) { exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start() })
 	w.SetHtml(uiHTML)
