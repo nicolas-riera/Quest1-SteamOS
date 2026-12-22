@@ -119,10 +119,10 @@ next two minutes, and vrcompositor's 6.8 MB file moved to `.1` at its first line
 `tests/test_log_switch.py` and `src/vklayer-steamvr/test_logcap.c` test both sides.
 
 Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus Quest" page.
-- The install: `installer/build_image.py --logs on|off` writes `/etc/quest1/log.conf` into the image before the
-  install scripts run (`holo-logs.sh` keeps a setting already there). Off by default and in the app's normal install
-  (`installLogs` in `app/install.go`); on for a closed-testing install (issue #75), whose testers send their logs.
-  Without any setting (a headset set up by hand, like the development one) it is on.
+- The install: `--logs on|off` (`installer/update.py fresh`; `build_image.py` until 2026-12-22) writes
+  `/etc/quest1/log.conf` before the install scripts run (`holo-logs.sh` keeps a setting already there). Off by default and
+  in the app's normal install (`installLogs` in `app/install.go`); on for a closed-testing install (issue #75), whose
+  testers send their logs. Without any setting (a headset set up by hand, like the development one) it is on.
 - The page: a "Logs" toggle. The driver shows the system's setting there, read again at each settings poll (twice a
   second), so `quest1-log` on the command line shows on the page too; a change on the page goes to `/tmp/quest1-logs`
   (user steamos), which `q1-log.path` hands to `quest1-log follow` (root: only "on" or "off" is taken).

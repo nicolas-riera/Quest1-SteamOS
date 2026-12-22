@@ -131,7 +131,7 @@ Rules for installing on the headset:
 - Keep a copy of the installed binary before replacing it, and install atomically (copy to `X.new`, then `mv`): a
   library being loaded while it is half written crashes its process.
 - The `device/` scripts are the source of truth. A change made by hand on the headset must end up in a `device/`
-  script or a `src/` tree, or it is lost on the next image build.
+  script or a `src/` tree, or it is missing on every installed headset.
 - **Restarts go through the shared lock**: `sh /root/q1restart.sh <who> "<what>" <command...>` (from
   `device/q1restart.sh`), logged in `/run/q1-restarts.log`. It waits while `/run/q1-user-testing` exists (someone
   is wearing the headset) or while another worker holds a quiet window (`/run/q1-quiet`).
@@ -146,77 +146,70 @@ Rules for installing on the headset:
   (`runuser -u steamos -- touch ...`): `/tmp` has `protected_regular`, so root-owned files there can't be written
   by Steam's processes, and a root-owned snapshot trigger once made the driver write 5.6 MB every frame.
 
-### Building the complete system image yourself, then installing it
+### Building and installing the complete system yourself
 
-Yes, it can be done from scratch: the repository builds the whole image itself, from public downloads only. Nothing
-is taken from a running headset, and no Meta or Valve file is in the repository. The Windows app (`app/`) runs these
-same steps for users. [installer/README.md](installer/README.md) has the details (sources, steps, progress lines);
-this is the command sequence.
+Since 2026-12-22 the headset installs and updates **itself, in place**: no system image is built or flashed any more, and
+the PC needs 300 MB. [installer/README.md](installer/README.md) has the design and the measurements,
+[docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The Windows
+app (`app/`) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
+`installer/sources.json`; no Meta or Valve file is in the repository.
 
 1. **Boot image and installer image** (x86_64 Debian/Ubuntu or WSL 2, packages listed at the top of
    `tools/build-boot.sh`):
    ```sh
    tools/build-boot.sh kernel    work kernel-out
    tools/build-boot.sh image     work kernel-out out/boot-native-holo.img   # the SteamOS kernel + initramfs
-   tools/build-boot.sh installer work kernel-out out/installer.img         # the micro Linux that builds the image
+   tools/build-boot.sh installer work kernel-out out/installer.img         # the micro Linux that installs the system
    ```
 2. **Our arm64 binaries** (libhybris, Monado + patch, the SteamVR driver, the Vulkan layer and shims, q1trackd,
    ovrstub...): `tools/build-native.sh <repo> out/native-arm64.tar.zst`, as root inside a Holo aarch64 root with
    network. Run it on a headset that already runs SteamOS (fastest), or in WSL 2 in a chroot of Holo's
-   `system.rootfs.zst` through qemu-user binfmt (slow). The installer otherwise takes these three files from the
-   `prebuilt` branch. On a headset, stop Steam and SteamVR first (memory), keep `W=` on `/userdata` (the root has
-   ~3 GB free), and know that it touches the live system: it swaps its own libhybris into `/opt/hybris` for the
-   build (put back at the end since 2026-12-09; before, it stayed and Monado crashed at every start), installs
-   libvncserver into `/usr/local` and pacman build dependencies.
-3. **Download and check everything else** into a work folder (any OS with Python 3):
-   ```sh
-   python3 installer/prepare.py --workdir W --prebuilt out
-   ```
-   This fetches Holo core aarch64, Holo's packages (`device/packages.txt`), Valve's arm64 Steam client, the Steam
-   Frame's SteamVR 2.19.3 and GTK 2 (rebuilt from Valve's public update store, `frame_source: ota` in
-   `installer/sources.json`) and Meta's last Quest 1 OTA (`system`, `modem`). Every file is checked against a pinned
-   hash. The `repo` step takes this repository from GitHub (`sources.json`, `ref`). To build your local tree instead,
-   replace `W/stage/repo` with it afterwards: empty the folder, then `git archive HEAD | tar -x -C W/stage/repo` (commits only).
-4. **Build the image** (an ext4 file system the size of `userdata`, written out as an Android sparse image). There
-   are two ways:
-   - **On the headset, as the app does.** Nothing is written to the headset's storage; its scratch disk is a sparse
-     file on the PC, served over the USB network. Run `fastboot boot out/installer.img`, then on the PC:
-     `python3 installer/remote_build.py --stage W/stage --out userdata.simg --scratch-file scratch.img`.
-     Without `--stage`, the headset downloads everything itself through the PC.
-   - **In WSL 2 / Linux, as root.** This needs `chroot` with qemu-user binfmt for aarch64, GNU tar, zstd and libzstd,
-     and e2fsprogs: `python3 installer/build_image.py --stage W/stage --out userdata.simg --scratch DIR`.
+   `system.rootfs.zst` through qemu-user binfmt (slow). On a headset, stop Steam and SteamVR first (memory), keep `W=` on
+   `/userdata` (the root has ~3 GB free), and know that it touches the live system: it swaps its own libhybris into
+   `/opt/hybris` for the build (put back at the end), installs libvncserver into `/usr/local` and pacman build
+   dependencies.
 
-   The steps are `format holo setup pkgs frame steam meta hands native ours finish sparse`. `--only` resumes from a step.
-5. **Install.** Back to the bootloader, then exactly what the app does (`app/install.go`):
+   An install otherwise takes these files from the `prebuilt` branch.
+3. **Try it without a headset**, into a file, as root on Linux (an x86 PC needs qemu-user binfmt for aarch64, `unshare`,
+   GNU tar, zstd, e2fsprogs):
    ```sh
-   fastboot flash boot_a out/boot-native-holo.img && fastboot flash boot_b out/boot-native-holo.img
-   fastboot flash userdata userdata.simg
+   truncate -s 56092471296 userdata.raw && LOOP=$(losetup -f --show userdata.raw)
+   python3 installer/update.py fresh --device $LOOP --accept-wipe --tree . --prebuilt out --commit $(git rev-parse HEAD)
+   ```
+   Without `--tree` and `--prebuilt` it takes the published sources and binaries. `update.py install` then makes an update
+   of it, and `tools/vm/vm.py` starts the result in QEMU with the headset's kernel (docs/updates.md, "Tests").
+4. **Install on a headset**, as the app does (`app/install.go`):
+   ```sh
+   fastboot boot out/installer.img
+   python3 installer/remote.py install --accept-wipe    # wipes the headset; ends with boot.img
+   fastboot reboot bootloader                           # (power + volume down)
+   fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
    fastboot erase system_a && fastboot erase system_b
    fastboot set_active a && fastboot reboot
    ```
-   `initrd/init` sees a system in `userdata` (`/usr/lib/systemd/systemd`) and boots it as the root, and the swap file
-   is made at the first boot. This **wipes Android and all its data**. Going back to stock means the OTA's `boot.img`
-   and `system.img` to both slots and `userdata` wiped. The boot chain, firmware, `modem`, `persist`, `private` and
-   `vision` are never touched. **For an agent this is the one exception to section 2: it writes partitions, so only
-   with the user's explicit go, given for that flash.**
+   This **wipes Android and all its data**. The boot chain, firmware, `modem`, `persist`, `private` and `vision` are never
+   touched. Going back to stock means the OTA's `boot.img` and `system.img` to both slots and `userdata` wiped.
+   **For an agent this is the one exception to section 2: it writes partitions, so only with the user's explicit go, given
+   for that install.** `quest1-update install` on an installed headset writes a boot partition too when the boot image
+   changed: the same rule holds.
 
-Status (2026-11-21): the build has run in WSL (2026-11-04) and on the headset's micro Linux (the fixes are in the
-`Installer:` and `Image build:` commits). The development headset has never been flashed: it still boots the
-development layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`. Someone else ran the
-whole sequence on their Quest 1 (2026-11-21): it booted, but the VR side did not start, because of things the
-development image had only by hand (fixed since, not yet run again: [installer/README.md](installer/README.md),
-"To check on the headset"). So a change that works on the development headset can still fail on a fresh image:
-anything it needs at the root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script. The
-`prebuilt` branch the installer downloads from was first built on 2026-11-29 (`tools/publish-prebuilt.sh`, see
-installer/README.md); since 2026-12-15 a workflow builds and pushes it (below).
+Status (2026-12-22): **the installer and the updates as they are now have not run on a headset.** They ran in WSL, against
+the app's code on Windows and in a virtual machine (docs/updates.md, "Tests", with what only the headset can tell). The
+development headset has never been flashed: it still boots the development layout, `/data/steamos/holo.img` inside
+Android's `userdata`, by `fastboot boot`. The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it
+booted, but the VR side did not start, because of things the development image had only by hand (installer/README.md,
+"History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
+root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.
 
 ### The `prebuilt` branch is built by CI (2026-12-15)
 
-`.github/workflows/prebuilt.yml` builds and publishes the `prebuilt` branch: on each push to `main` that touches the
-sources of the binaries (`src/`, `kernel/`, `initrd/`, the build scripts, the installer files the installer image
-holds, see its `paths` list), and by hand from the Actions tab (`workflow_dispatch`). Three jobs: the boot and installer
-images (`tools/build-boot.sh`, ubuntu-24.04), the arm64 archive (`tools/build-native.sh` in a chroot of Holo's root, on
-the native arm64 runner, so no qemu), and a publish job that runs `tools/publish-prebuilt.sh` and force-pushes the branch.
+**Every push to `main` that changes what a headset gets is an update offered to every installed headset.**
+`.github/workflows/prebuilt.yml` publishes the `prebuilt` branch they update from: on each push to `main` that touches
+`src/`, `kernel/`, `initrd/`, `device/`, `installer/` or the build scripts (its `paths` list), and by hand from the Actions
+tab (`workflow_dispatch`). Its jobs: what has to be built (`tools/ci/prebuilt_plan.py`: the kernel and the binaries only when
+a file they are built from changed), the boot and installer images (`tools/build-boot.sh`, ubuntu-24.04), the arm64 archive
+(`tools/build-native.sh` in a chroot of Holo's root, on the native arm64 runner, so no qemu), and a publish job that runs
+`tools/publish-prebuilt.sh` and force-pushes the branch.
 When a change adds a binary or a build step, put it in `build-native.sh` / `build-boot.sh` (the workflow runs them as
 they are); change the workflow only when the build environment changes (a new package the scripts need before they
 install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand. The same builds run as checks on pull requests that touch those paths (no
@@ -229,14 +222,13 @@ committing; a new host-runnable unit test goes into `tests/` (or next to its cod
 (tools/ci/README.md). It runs Linux jobs only: prebuilt's arm64 job and the publish job are checked on GitHub alone. The
 first fully green prebuilt run (both builds and the publish) was on 2026-12-15 (cb9409c).
 
-`.github/workflows/full-image.yml` (2026-12-18, issue #119) runs the whole sequence below on GitHub's arm64 runner: it
-downloads everything with `prepare.py` (~10 GB from Valve, Meta's OTA mirror and the `prebuilt` branch), builds the image
-from the checked-out commit with `build_image.py`, checks it with `tools/ci/image_tests.py` (the boot images, the file
-system, what the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the image's userspace in
-`systemd-nspawn`: there is no Quest 1 emulator), then deletes everything; nothing is uploaded or cached. It runs by hand,
-weekly, after each green `prebuilt` build of main, and on pushes to main touching `installer/` or `device/`. It
-first went green on GitHub on 2026-12-21; the container's expected failures (hardware units) are the allowlist
-`EXPECTED_FAILED`, taken from that run. Details: tools/ci/README.md.
+`.github/workflows/full-image.yml` (issue #119) installs the whole system on GitHub's arm64 runner as a user's headset does
+(`installer/update.py fresh`, into a file), checks it with `tools/ci/image_tests.py` (the boot images, the file system, what
+the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the userspace in `systemd-nspawn`: there
+is no Quest 1 emulator), updates it to a made-up next version and checks that too, then deletes everything; nothing is
+uploaded or cached. It runs by hand, weekly, after each green `prebuilt` build of main, and on pushes to main that touch only
+the check's own files. The container's expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. In this form
+it has not run on GitHub yet (2026-12-22): read its first result before trusting it. Details: tools/ci/README.md.
 
 ## 6. Verifying a change
 

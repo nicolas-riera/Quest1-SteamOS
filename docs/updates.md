@@ -16,6 +16,46 @@ An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var`
 `/data` (the room, Meta's tracking maps), the packages the user installed, what was put by hand in `/usr/local` and `/opt`,
 and `/etc` by the rule below. If the new version does not start or does not run well, the one before comes back by itself.
 
+## In short
+
+Three things are easy to mix up:
+
+| | What it is | Who runs it | How often |
+| --- | --- | --- | --- |
+| **The app** (`Quest1-SteamOS.exe`) | puts SteamOS on a headset that runs Meta's system | the user, on a PC | once |
+| **An update** (`quest1-update`) | brings an installed headset to the last published version | the headset itself, over Wi-Fi | when the user asks for it in Steam's settings |
+| **The `prebuilt` branch** | what both of them download of ours: the last published version | GitHub Actions writes it | at each push to `main` that changes what a headset gets |
+
+A **version** is a whole system in a folder of its own. An update does not change the system in use: it makes a second one
+beside it, sharing the files that are the same, and starts that one at the next restart. The user's files are in folders
+that all versions share. That is why an update can be interrupted, and why going back is only starting the other folder.
+
+### From a push to a headset
+
+1. **`git push` to `main`.** `pr-checks.yml` runs the unit tests. If the push touches `src/`, `kernel/`, `initrd/`, `device/`,
+   `installer/` or the build scripts, `prebuilt.yml` starts too. A push that only changes `docs/` publishes nothing.
+2. **`prebuilt.yml` builds** what changed: the kernel and boot images, our arm64 binaries. What did not change is taken
+   again from the branch, so a push of a `device/` script takes minutes.
+3. **It publishes**: the `prebuilt` branch is replaced by one commit with the boot image, the installer's image, the
+   binaries, the source tree of that commit and `manifest.json` (the commit, and the hash of each file). From here on, a
+   headset that looks for an update finds this one.
+4. **`full-image.yml` tests it**, after the publication: a whole install on GitHub's arm64 machine, checks, an update,
+   checks again.
+5. **On a headset**, "Check for updates" compares the commit in `manifest.json` with its own. "Install" makes the new
+   version while the headset is in use, and asks for a restart.
+6. **After the restart the new version is on trial.** It is kept once Meta's mounts, Monado, Steam and SteamVR have run for
+   a minute. If not, within 7 minutes, the headset restarts into the version before, by itself.
+
+Two things follow, for whoever pushes:
+
+- **A push is a release.** There is no other step and no test version: what is on `main` is what headsets are offered.
+- **The unit tests and the whole install do not hold the publication back** (steps 1 and 4 against step 3): a push that
+  breaks them is offered until the next one replaces it. What protects a headset then is the trial of step 6, which sees a
+  system that does not run, not one that runs badly.
+
+The app is not built by GitHub: `app/build.sh` makes it, and it is put in a GitHub release by hand. It holds no version of
+the system, it downloads the published one, so it only needs a new release when the app itself changes.
+
 ## The layout
 
 On `userdata` (one ext4 file system, as before):
