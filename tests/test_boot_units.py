@@ -334,6 +334,15 @@ def test_gpu_page_pools_hold_only_what_buffers_take():
     assert 2048 + 2 * 1024 < cap <= 32 * 256
 
 
+def test_realtime_threads_reclaim_last():
+    """Monado's vsync thread was made to reclaim memory itself, inside a 40-byte send() or the display's commit: the
+    panels held a picture for up to 1.8 s (2026-12-22)."""
+    assert "kernel apply \"$P/kernel/rt-reserve.patch\"" in read(Path(ROOT) / "tools/build-boot.sh")
+    patch = read(Path(ROOT) / "kernel/rt-reserve.patch")
+    assert re.search(r"rt_task\(current\).*?^-\s+alloc_flags \|= ALLOC_HARDER;.*?^\+\s+alloc_flags \|= "
+                     r"ALLOC_HARDER \| ALLOC_HIGH;", patch, re.M | re.S)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):

@@ -1,0 +1,16 @@
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -3090,7 +3090,12 @@
+ 		 */
+ 		alloc_flags &= ~ALLOC_CPUSET;
+ 	} else if (unlikely(rt_task(current)) && !in_interrupt())
+-		alloc_flags |= ALLOC_HARDER;
++		/*
++		 * Quest 1: with ALLOC_HIGH too, down to 3/8 of the min watermark
++		 * instead of 3/4, before a realtime thread (SteamVR's, Monado's,
++		 * the tracking's) has to reclaim memory itself.
++		 */
++		alloc_flags |= ALLOC_HARDER | ALLOC_HIGH;
+ 
+ 	if (likely(!(gfp_mask & __GFP_NOMEMALLOC))) {
+ 		if (gfp_mask & __GFP_MEMALLOC)
