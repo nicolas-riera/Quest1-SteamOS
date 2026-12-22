@@ -49,6 +49,7 @@
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
+#include "quest1_decode_margin.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -1875,6 +1876,12 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 		for (unsigned i = 0; i < nf; i++)
 			if (f[i] + 2 <= 8 + mlen)
 				put16(m + f[i], vnum_to_pc(get16(m + f[i])));
+		// when its last picture was decoded: the PC times the next ones by it
+		if (m[1] == 0x0f && mlen >= 4) {
+			struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
+			clock_gettime(CLOCK_MONOTONIC_RAW, &t);
+			put32(m + 8, q1_decode_end(get32(m + 8), (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000)));
+		}
 		// While a keyframe is awaited vrlink decodes nothing, so it acknowledges nothing, and the frames the gate drops
 		// stay in the PC's count of frames sent and not acknowledged (dTXQ, docs/streaming.md): above 5 its sender
 		// throttles up to 300 ms and cuts its rate each time (x0.14 after 310 ms, floor x0.004), and the rate climbs

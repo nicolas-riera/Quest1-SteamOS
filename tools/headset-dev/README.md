@@ -48,6 +48,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   Wi-Fi, and whether a bench's panels-on setting was left behind.
 - `wakerec.py DIR`, `wakean.py FILE`: the head pose for 25 s after each wake, and what trembles in it, second by second. A worn
   recording: only with the wearer's go (docs/sleep.md, 2026-12-22).
+- `decwait.py [S]`: during a Steam Link VR stream, how long each decoded picture waits before vrlink submits it, and the time between
+  submits (docs/streaming.md, 2026-12-22).
 - `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with

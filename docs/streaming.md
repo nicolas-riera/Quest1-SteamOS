@@ -2842,3 +2842,36 @@ picture is seen is right for 97 % of them instead of 4 % (docs/performance.md, "
 
 Also in that session: for about a minute (13:15:10 to 13:16:10) the PC counted packets lost on the headset's side for 30 to 60 % of
 its pictures, and hardly any after it. Not looked into.
+
+## 2026-12-22: a picture waited a whole period in vrlink (issue #45)
+
+With the pacing right (docs/performance.md, "vrcompositor ran at 74 Hz"), `tools/headset-dev/decwait.py` can follow, all through a
+stream and without the PC, how long each decoded picture waits before vrlink submits it: 14.7 ms, p10 11 and p90 17, in every
+sample over minutes of Beat Saber's menu. A picture decoded 17 ms before was not taken by the submit 3 ms after it: one was always
+waiting behind another.
+
+**Why.** The PC times its frames by what vrlink reports of each one. Which of the times it goes by was found by shifting them
+one at a time in a test build of our shim: when the decoding ended (message `04 0f`, +8) and when the picture will be seen (+20).
+The PC aims at a decoding that ends 0.8 ms before vrlink takes the picture. Venus takes 10 to 14 ms, not always the same, so
+half of the pictures came after that moment, and once one is behind, all are.
+
+**Now** the shim says that the decoding ended 5 ms later than it did (`quest1_decode_margin.h`, `test_decode_margin.c`): the PC sends
+each picture that much sooner, it is there in time, and the one shown is the newest.
+
+| Reported later by | Decoded to submitted, ms: p10 | p50 | p90 |
+| ---: | ---: | ---: | ---: |
+| 0 | 11 | 14.7 | 17 |
+| 2 ms | 1.0 | 3.1 | 6-20 |
+| 4 ms | 2.5 | 4.7 | 7.0 |
+| 5 ms | 3.5 | 5.6 | 7.9 |
+| 6 ms | 4.7 | 6.6 | 8.8 |
+
+So ~9 ms less from the head's movement to the picture. The pictures lost are as many as before (0-3 in 4 s), the PC's "NotDisplayed"
+and "Mispredicted" too; it counts "DecodeSlow" on every picture, a line in its log. The bitrate was 171-183 Mbit/s with and without.
+The time it will be seen is left alone: the PC's prediction is made with it.
+
+Not a lever: `vrlink.targetPhaseInFrame`, a setting vrlink reads on the headset (the point of the period where a picture should
+arrive). It moves the requests vrlink sends the PC, which the PC does not go by: at 0.1 and at 0.6, the same 14.7 ms.
+
+What is left between the submit and the light, ~28 ms: 2 ms until vrcompositor starts its frame, 4 to render it, 2.5 of margin,
+12.5 from Monado's tick to the vsync, then the panel's scan-out.
