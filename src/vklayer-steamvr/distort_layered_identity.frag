@@ -98,13 +98,12 @@ layout(location = 0) out mediump vec4 color;
 // sharp inset over the wide view it sits in (quest1_views.h); vrcompositor reads the wide views only. Each inset is
 // blended in here with the edge of Valve's own shader for the Frame (distort_ps_achromatic_se2): full up to 80 % of the
 // inset's half size, none at 99 %. Before, the layer blended them into an output 1.5 times the frame, in a pass of its
-// own with smaller levels of the copy. The layer's copy of the frame now holds each inset made smaller, at about the
-// size it is shown at, in the place of its own view, which nothing else reads (quest1_modifier_record.c,
-// nv12_down.frag), and this shader reads it with one tap; the places come in push constants that the layer adds to
+// own with smaller levels of the copy. This shader reads the inset's own view in the layer's copy of the frame with one tap (made
+// smaller there first until 2026-12-22, which cost its detail: quest1_modifier_record.c); the places come in push constants that the layer adds to
 // vrcompositor's pipeline layouts and sets as it binds this shader's pipelines (quest1_compat_pipelines.c,
 // qd_push_insets). The distortion pass costs ~0.65 ms of GPU a frame more with the insets than without (2026-12-03,
 // tools/headset-dev/streamsim.cpp at 710 MHz). Ways that cost more, measured: the places read from texels of the copy
-// in every pixel (+2.4 ms: dependent reads), four taps a pixel over the inset's footprint instead of the tile, the
+// in every pixel (+2.4 ms: dependent reads), four taps a pixel over the inset's footprint, the
 // copy's height checked in every pixel (textureSize: +0.5 ms), the tiles below the frame in a taller copy with
 // vrcompositor's coordinates scaled in every pixel (+0.4 ms more: the main read then no longer straight from the
 // interpolated coordinates), the copy's texture picked per read with `?:` (the blob read all three of the app's
@@ -112,7 +111,7 @@ layout(location = 0) out mediump vec4 color;
 layout(push_constant) uniform Insets
 {
 	vec4 place[2]; // per atlas half (top: the left eye), the inset over the wide view: u0 v0 u1 v1 (u1 <= u0: none)
-	vec4 tile[2];  // the inset made smaller, in the copy's uv
+	vec4 tile[2];  // the inset, in the copy's uv
 } insets;
 
 // One function per app texture (T: app[0], app[1], app[2]), each reading only its own (not passed as a function

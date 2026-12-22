@@ -65,6 +65,8 @@ stream followed: it made 74 pictures a second, and its guess of when each would 
   vrcompositor from any start, at any load;
 - Monado lets go of a frame left waiting when the others come up to 0.6 ms before its tick (it was 1.4), and after 12 steady ones,
   not 72: they no longer slide, and what is left, a single frame lost every ~10 s, put the whole second after it a period late.
+  That wait doubled with each frame lost soon after, up to a minute: 1.3 s at most now (simulated stream, dashboard closed: 45-103
+  pictures late of 144 -> 0).
 
 | Same boot, panels on, nobody wearing it | Before | Now |
 | --- | ---: | ---: |

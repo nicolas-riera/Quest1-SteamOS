@@ -15,8 +15,8 @@
 // Without it the centre showed the wide view's, coded with few bits under the inset: blocks as soon as anything moved
 // (user, 2026-11-12: "art abstrait"; sharp with it). It costs ~2.5 ms of GPU a frame (58-60 fps against ~69 with the
 // dashboard open, panels forced on). Since 2026-12-03 the identity distortion pass blends the insets in itself, as
-// Valve's shader for the Frame does (qcp_inset_in_distortion): the layer's one pass then copies the wide views and makes
-// each inset smaller, to the size it is shown at, in the place of its own view (nv12_down.frag, qcp_tiles).
+// Valve's shader for the Frame does (qcp_inset_in_distortion): the layer's one pass then copies the atlas as it is
+// (qcp_record).
 // The copies of a size share one memory, and their outputs are one image (qcp_out_get): each frame copies only the
 // frame it then reads, after the reads of the frames before it (the passes' dependency), so one of each is all they
 // need. vrlink shares 16 frame buffers: 16 copies of 16 MB each were made at once as the stream started, and the
@@ -58,8 +58,6 @@ static struct
 	VkPipelineLayout pl2;
 	VkPipeline pipe2;
 	VkRenderPass rp_out; //!< the output's render pass: qcs.rp, or its sRGB twin (qcp_srgb_out)
-	VkPipelineLayout pl3; //!< the insets made smaller (nv12_down.frag): the copy's set, the inset in push constants
-	VkPipeline pipe3;
 	VkDescriptorPool pool;
 	struct
 	{
@@ -128,7 +126,7 @@ static bool distort_is_identity(void); // quest1_compat_modules.c
 
 //! Whether vrcompositor's distortion pass blends the insets in (2026-12-03): with the identity distortion
 //! (distort_layered_identity.frag, which does it) and its full shaders. The copy is then the one image vrcompositor
-//! reads (qcp_out_get, at the frame's size, the insets made smaller in it: qcp_tiles): no smaller levels, no output pass
+//! reads (qcp_out_get, at the frame's size): no smaller levels, no output pass
 //! (nv12_inset.frag), ~45 MB less, and the wide views resampled once instead of twice. Measured with the stream
 //! simulator (tools/headset-dev/streamsim.cpp, dashboard shown, GPU at 710 MHz, 2026-12-03): vrcompositor 11.7 ->
 //! 10.8 ms of GPU a frame (the layer's passes 2.6 -> 0.9 ms, the distortion pass 4.45 -> 5.25).
@@ -193,55 +191,26 @@ static bool qcp_stream_keyed(void)
 	return t && now_ns() - t < 300000000ull && (__atomic_load_n(&v->submit_flags, __ATOMIC_RELAXED) & 0x80000u);
 }
 
-//! nv12_down.frag's push constants
-struct qcp_down
-{
-	float src[4]; //!< the inset's view in the frame
-	float off[2]; //!< the taps' offset, in the frame's uv
-};
-
 static atomic_uint qcp_frame_w, qcp_frame_h; //!< the size of the stream's last frame copied for the distortion pass
 
-//! Rows kept around each wide view in that copy: vrcompositor's bilinear reads at a wide view's edge take a row of the
-//! view next to it, which must be the frame's own.
-enum { QCP_EDGE = 2 };
-
-//! The insets in the copy that vrcompositor reads (qcp_inset_in_distortion), per atlas half (0: the top one, vrlink's
-//! left eye): each inset's view in the frame (uv), and its tile, x y w h in pixels. The inset views are read only made
-//! smaller in that path, so each tile takes the place of its inset's own view, away from its edges (QCP_EDGE): the copy
-//! keeps the frame's size and vrcompositor's coordinates. A tile is the inset's place over its wide view at the scale
-//! of vrcompositor's eye buffers (1500x1664 over a 1024x1024 wide view: 1.5 times), so that the distortion pass reads
-//! it about one texel a pixel (~1.8 times smaller than the inset was rendered); one that would not fit is made
-//! smaller. False without insets.
-static bool qcp_tiles(const struct q1_views *v, uint32_t w, uint32_t h, int32_t tile[2][4], float view[2][4])
+//! Each inset's own view in the atlas (uv: u0 v0 u1 v1), per atlas half (0: the top one, vrlink's left eye): the view just
+//! above its wide view, as large. False without insets.
+static bool qcp_inset_views(const struct q1_views *v, float view[2][4])
 {
 	if (v->eyes != 2)
 		return false;
 	for (int e = 0; e < 2; e++) {
-		const float *wd = v->wide[e], *r = v->inset[e];
+		const float *wd = v->wide[e];
 		const int half = (wd[1] + wd[3]) * 0.5f < 0.5f ? 0 : 1;
-		// the inset is the view just above its wide view, as large
 		view[half][0] = wd[0], view[half][1] = wd[1] - (wd[3] - wd[1]), view[half][2] = wd[2], view[half][3] = wd[1];
-		const float x0 = view[half][0] * (float)w, y0 = view[half][1] * (float)h, vw = (view[half][2] - view[half][0]) * (float)w,
-		            vh = (view[half][3] - view[half][1]) * (float)h - 4 * QCP_EDGE;
-		float tw = (r[2] - r[0]) * (float)w * 1.5f, th = (r[3] - r[1]) * (float)h * 1.5f;
-		if (tw < 1 || th < 1 || vw < 1 || vh < 1 || y0 < 0)
+		if (view[half][1] < 0)
 			return false;
-		float k = 1;
-		if (tw * k > vw)
-			k = vw / tw;
-		if (th * k > vh)
-			k = vh / th;
-		tile[half][0] = (int32_t)x0;
-		tile[half][1] = (int32_t)y0 + 2 * QCP_EDGE;
-		tile[half][2] = (int32_t)(tw * k);
-		tile[half][3] = (int32_t)(th * k);
 	}
 	return true;
 }
 
 // The views of the picture copied last (qsp_picture, from its own submit's entry in q1_poses), for everything that
-// draws it after the copy: the copy's inset tiles, the distortion pass's insets, Monado's composition. 2026-12-08: the
+// draws it after the copy: the distortion pass's insets, Monado's composition. 2026-12-08: the
 // PC changes the insets' places as the headset's dashboard opens or closes (vrlink's submits say so ~0.8 s after the
 // press), and the views were read where vrlink had last published them, at the copy, at the distortion pass's bind and
 // at the submit: the one frame whose picture was drawn with the other picture's insets made the whole stream (and the
@@ -315,10 +284,8 @@ static void qcs_undo(struct device *d, VkDevice device)
 		qcs.field = VK_NULL_HANDLE;                                                                            \
 	} while (0)
 	QCS_DESTROY(DescriptorPool, pool);
-	QCS_DESTROY(Pipeline, pipe3);
 	QCS_DESTROY(Pipeline, pipe2);
 	QCS_DESTROY(Pipeline, pipe);
-	QCS_DESTROY(PipelineLayout, pl3);
 	QCS_DESTROY(PipelineLayout, pl2);
 	QCS_DESTROY(PipelineLayout, pl);
 	QCS_DESTROY(DescriptorSetLayout, dsl2);
@@ -472,24 +439,6 @@ static bool qcs_init(struct device *d, VkDevice device)
 	gp.renderPass = qcs.rp_out;
 	if (r == VK_SUCCESS)
 		r = d->CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gp, NULL, &qcs.pipe2);
-	// the insets made smaller, in the copy's pass (nv12_down.frag)
-	if (fs)
-		dsm(device, fs, NULL);
-	fs = VK_NULL_HANDLE;
-	VkPushConstantRange pr3 = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct qcp_down)};
-	VkPipelineLayoutCreateInfo plc3 = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &qcs.dsl, 1, &pr3};
-	if (r == VK_SUCCESS)
-		r = d->CreatePipelineLayout(device, &plc3, NULL, &qcs.pl3);
-	VkShaderModuleCreateInfo md = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(nv12_down_frag),
-	                               nv12_down_frag};
-	if (r == VK_SUCCESS)
-		r = csm(device, &md, NULL, &fs);
-	st[1].module = fs;
-	st[1].pSpecializationInfo = NULL;
-	gp.layout = qcs.pl3;
-	gp.renderPass = qcs.rp;
-	if (r == VK_SUCCESS)
-		r = d->CreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gp, NULL, &qcs.pipe3);
 	if (vs)
 		dsm(device, vs, NULL);
 	if (fs)
@@ -684,8 +633,7 @@ static void qcp_destroy(struct device *d, VkDevice device, const struct qnv_copy
 //! The RGBA copy of vrcompositor's NV12 image `n` and its output (made at its first view): its index, -1 if they
 //! cannot be made. The output is 1.5 times the frame: vrcompositor's eye buffers are 1500x1664 here, over the field
 //! of a 1024x1024 wide view (Steam Link VR's for a Frame), and the inset keeps that much of its detail. With the insets
-//! blended in vrcompositor's distortion pass (qcp_inset_in_distortion) the output is the copy itself, with the insets
-//! made smaller in it.
+//! blended in vrcompositor's distortion pass (qcp_inset_in_distortion) the output is the copy itself.
 static int qcp_get(struct device *d, VkDevice device, int n)
 {
 	int k = qcp_find(qnv[n].image);
@@ -708,7 +656,6 @@ static int qcp_get(struct device *d, VkDevice device, int n)
 	}
 	struct qnv_copy c = {.nv12 = qnv[n].image, .mem = -1, .w = qnv[n].w, .h = qnv[n].h};
 	// with the insets blended in vrcompositor's distortion pass, the copy goes straight into the output, at its size,
-	// the insets made smaller in it (qcp_tiles)
 	const bool fused = qcp_inset_in_distortion();
 	c.ow = fused ? c.w : c.w * 3 / 2;
 	c.oh = fused ? c.h : c.h * 3 / 2;
@@ -757,7 +704,7 @@ static int qcp_get(struct device *d, VkDevice device, int n)
 	static atomic_int logs;
 	if (atomic_fetch_add(&logs, 1) < 4 || r != VK_SUCCESS)
 		LOG("dma-buf: RGBA copy %ux%u of NV12 image %p, output %ux%u%s: %d\n", c.w, c.h, (void *)c.nv12, c.ow, c.oh,
-		    fused ? " (the wide views, the insets made smaller: blended in the distortion pass)" : "", r);
+		    fused ? " (the insets blended in the distortion pass)" : "", r);
 	return r == VK_SUCCESS ? (int)i : -1;
 }
 

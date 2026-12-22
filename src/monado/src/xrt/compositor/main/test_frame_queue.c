@@ -75,7 +75,7 @@ main(void)
 		q1_frame_queue_came(&q, MS(13.5));
 		t = run(&q, &waiting, 9, 10000);
 		CHECK(t >= last && t <= (int)Q1_QUEUE_STEADY_MAX + 1);
-		CHECK(i == 0 || i > 6 || t > last * 3 / 2);
+		CHECK(i == 0 || i > 3 || t > last * 3 / 2);
 		last = t;
 	}
 	CHECK(last > (int)Q1_QUEUE_STEADY_MAX / 2);

@@ -1935,7 +1935,7 @@ scales it out from the lens centre) is within 8 texels of it. Computed in every 
 "The spectator view composited by Monado" below). After 10 s without a composited frame the stream buffers are freed
 in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
 
-The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
+(Until 2026-12-22, "The sharp centre lost its detail in our copy" below.) The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
 own view (1024 rows) holds just its tile (~530 rows), so the wide views and the tiles are packed one after the other,
 1024x3200 instead of 1024x4096 (3.5 MB less a buffer, 14 MB for four). Monado reads a stream buffer only through the
 coordinates sent with each frame, which the layer moves to the packed rows; the copy draws the frame shifted up into
@@ -2875,3 +2875,29 @@ arrive). It moves the requests vrlink sends the PC, which the PC does not go by:
 
 What is left between the submit and the light, ~28 ms: 2 ms until vrcompositor starts its frame, 4 to render it, 2.5 of margin,
 12.5 from Monado's tick to the vsync, then the panel's scan-out.
+
+## 2026-12-22: the sharp centre lost its detail in our copy (issue #140)
+
+The PC sends each eye twice: the whole view, and its centre again in a view of its own, as large (the inset). Our layer made
+that inset smaller as it copied it, to 1.5 times its place in the whole view, with four taps to a pixel (2026-12-03). That was one
+texel a pixel for vrcompositor's eye buffers, which it was then drawn into. Since 2026-12-04 Monado reads the copy straight for the
+panels, and they show more:
+
+| Texels per unit of tangent (at the centre) | |
+| --- | ---: |
+| the panels | 943 |
+| the inset as the PC sends it, 48 degrees wide | 1223 |
+| the same, 69 degrees wide (the PC changes between the two) | 739 |
+| either one after our copy | 704, blurred |
+
+The copy is texel for texel now (`qcp_record`, quest1_modifier_record.c), the whole atlas in one draw. The shrinking pass, the tiles
+and the packing of the stream buffers around them are gone: a buffer is 4096 rows (3872 with a wide inset), and a change of the
+insets' places no longer makes the frames go through vrcompositor "until the buffers go".
+
+Photographs of Monado's output, the stream simulator showing a chart (`tools/headset-dev/sharpchart.py`): lines 2, 3 and 4 pixels
+apart, a grey patch before, all there now; 12-pixel text readable; the differences between neighbouring pixels at the centre 17.5
+-> 28.4 (right eye) and 16.5 -> 27.6. Placed as before, the dashboard shown or not. GPU, simulator, dashboard closed: Monado's
+warp 2.9 -> 3.0 ms, vrcompositor 3.1 -> 2.9 ms from present to rendered, the GPU 35-37 % busy in both.
+
+What is left of the difference with Virtual Desktop is outside of that centre: 470 texels there, set by the PC (1024 a view on
+its GPU).

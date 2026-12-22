@@ -577,7 +577,7 @@ static VkResult create_graphics_pipelines(VkDevice device, VkPipelineCache cache
 struct qd_insets
 {
 	float place[2][4]; //!< per atlas half (top: the left eye), the inset over the wide view (u1 <= u0: none)
-	float tile[2][4];  //!< the inset made smaller, in the copy (its uv: u0 v0 u1 v1; qcp_tiles)
+	float tile[2][4];  //!< the inset, in the copy (its uv: u0 v0 u1 v1; qcp_inset_views)
 };
 
 //! the distortion pass's pipelines and their twins without the chroma key (qd_plain_note). 128: vrcompositor keeps
@@ -670,21 +670,17 @@ static void qd_push_insets(VkCommandBuffer cb, VkPipeline p)
 		return;
 	struct qd_insets in = {{{0}}};
 	struct q1_views v;
-	int32_t tile[2][4];
 	float view[2][4];
 	const uint32_t fw = atomic_load(&qcp_frame_w), fh = atomic_load(&qcp_frame_h);
 	// only while the stream shows: its picture is then the only app texture (the shader checks no texture's size: that
 	// cost 0.5 ms of GPU a frame)
 	const bool streaming = now_ns() - atomic_load(&qs_stream_ns) < 500000000ull;
-	if (fw && fh && streaming && qcp_views(&v) && qcp_tiles(&v, fw, fh, tile, view))
+	if (fw && fh && streaming && qcp_views(&v) && qcp_inset_views(&v, view))
 		for (int e = 0; e < 2; e++) {
 			const float *w = v.wide[e];
 			const int h = (w[1] + w[3]) * 0.5f < 0.5f ? 0 : 1;
 			memcpy(in.place[h], v.inset[e], sizeof(in.place[h]));
-			in.tile[h][0] = (float)tile[h][0] / (float)fw;
-			in.tile[h][1] = (float)tile[h][1] / (float)fh;
-			in.tile[h][2] = (float)(tile[h][0] + tile[h][2]) / (float)fw;
-			in.tile[h][3] = (float)(tile[h][1] + tile[h][3]) / (float)fh;
+			memcpy(in.tile[h], view[h], sizeof(in.tile[h]));
 		}
 	static PFN_vkCmdPushConstants push;
 	if (!push)
