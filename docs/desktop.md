@@ -478,12 +478,19 @@ In Chromium, Media Capabilities now calls VP9 power efficient. YouTube, panels o
 panels cannot show more than 1440 lines.
 
 **With the panels on, YouTube is worse in VP9 than in H.264**, so the extension keeps hiding VP9 from YouTube's pages
-(other sites get it). The same video at 1080p60 in one Chromium, the codecs alternated, dropped: VP9 43, 27, 50, 25 %,
-H.264 23, 20, 12, 39 %. A bare page that plays a local 1080p60 clip drops 1-3 % in VP9 and 0-1 % in H.264 (7 % once), so it is
-the load of YouTube's page that tells them apart. From packet to surface, VP9 takes about twice as long: 25 ms (median)
-against 13 on the bare page, up to 57 against 21-32 on YouTube's. The copy of each frame into its surface takes 2-3 ms
-on the bare page and 3-7 ms on YouTube's, in both codecs, on cores that are already full: letting venus write into the
-surfaces is the next thing to try.
+(other sites get it). The same video at 1080p60, a browser of its own for each run, alternated, 40 s after the start
+(`ytbench.py measure 15`, two idle and two hover each):
+
+| | idle | hover | vrcompositor |
+| --- | --- | --- | --- |
+| H.264, 2 browsers | 2.0, 2.0, 2.6, 3.0 % | 6.2, 5.2, 7.2, 4.5 % | 71.8 fps |
+| VP9, 2 browsers | 19.3, 14.3, 19.0, 14.8 % | 14.0, 14.5, 15.7, 14.2 % | 70.9 fps |
+
+(A first comparison said 25-50 % against 12-39 %: taken in the seconds after a change of codec, when both drop far more.)
+It is not the decoder: Chromium sends it six or seven packets at once, then nothing for ~80 ms, in both codecs, and the
+last frame of such a burst is out after 42 ms (90th percentile) in VP9, 35 in H.264; the copy into the surface takes 2 ms
+in both; ~40 % of the big cores are idle. A bare page that plays a local 1080p60 clip drops 1-3 % in VP9 and 0-1 % in
+H.264. What Chromium does with the frames after that was not traced.
 
 ### With the panels on (2026-12-05 evening)
 
