@@ -2873,8 +2873,18 @@ The time it will be seen is left alone: the PC's prediction is made with it.
 Not a lever: `vrlink.targetPhaseInFrame`, a setting vrlink reads on the headset (the point of the period where a picture should
 arrive). It moves the requests vrlink sends the PC, which the PC does not go by: at 0.1 and at 0.6, the same 14.7 ms.
 
-What is left between the submit and the light, ~28 ms: 2 ms until vrcompositor starts its frame, 4 to render it, 2.5 of margin,
+What was left between the submit and the light, ~28 ms: 2 ms until vrcompositor starts its frame, 4 to render it, 2.5 of margin,
 12.5 from Monado's tick to the vsync, then the panel's scan-out.
+
+**The tick, 9.5 ms before the vsync in a game** (`quest1_tick_lead.h`, later that day). 12.5 is what the warp needs with Steam's
+interface on the GPU (docs/performance.md, 2026-11-09). With the picture alone, no dashboard and nothing else over it, the GPU
+has our copy and the warp to do, one after the other now. Late commits in 8 s of simulated stream, dashboard closed: none with
+12.5, 10, 9, 8 and 7 ms, 188 with 6; open: none down to 9, 3 with 8. So 9.5 once the picture has been alone for a second, 12.5 again
+at the first frame with anything in it. Monado tells the layer (`q1d_vsync::lead_us`), whose frames follow. Beat Saber's menu over
+a real stream, 30 s: no late commit, no picture a period late, 359 decoded and 359 shown in 5 s.
+
+In all since the morning, for a game: ~9 ms in vrlink, 3 at the tick, and the 14 ms that one picture in six took more. To be judged
+worn.
 
 ## 2026-12-22: the sharp centre lost its detail in our copy (issue #140)
 
@@ -2901,3 +2911,7 @@ warp 2.9 -> 3.0 ms, vrcompositor 3.1 -> 2.9 ms from present to rendered, the GPU
 
 What is left of the difference with Virtual Desktop is outside of that centre: 470 texels there, set by the PC (1024 a view on
 its GPU).
+
+Not done: a sharper filter than the bilinear one where the picture is enlarged (twice, outside of the centre). The hardware's
+(`VK_IMG_filter_cubic`) is in Meta's driver but not offered for the Adreno 540; Catmull-Rom in the warp's shader is twelve more
+taps a pixel, ~1.6 ms of GPU by the cost of the three it has.

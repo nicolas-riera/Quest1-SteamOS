@@ -33,13 +33,14 @@ enum q1d_msg_type
 //! each crossing two frames came in one period and none in the next, a burst of jumps (2026-11-09).
 #define Q1D_VSYNC_FILE "/run/monado/quest1_vsync"
 //! Monado takes the newest frame this long before the vsync that shows it (MDP_TICK_LEAD_DEFAULT_MS, comp_window_mdp.c, where
-//! the reason is): the layer has vrcompositor's frames ready just before (quest1_vblank_phase.h)
+//! the reason is), less while a stream's picture shows alone (q1d_vsync::lead_us): the layer has vrcompositor's frames ready
+//! just before (quest1_vblank_phase.h)
 #define Q1D_TICK_LEAD_NS 12500000
 
 struct q1d_vsync
 {
 	uint32_t seq;      //!< odd while Monado writes: read until two equal even values frame the copy
-	uint32_t reserved;
+	uint32_t lead_us;  //!< Monado's ticks come this long before a vsync now (quest1_tick_lead.h; 0: Q1D_TICK_LEAD_NS)
 	int64_t vsync_ns;  //!< the last vsync, CLOCK_MONOTONIC (the MDP's vsync_event timestamp)
 	int64_t period_ns; //!< the measured period
 	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)

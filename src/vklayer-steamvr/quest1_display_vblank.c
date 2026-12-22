@@ -326,12 +326,19 @@ static uint32_t qd_measured_mhz(void)
 //! The vblanks' offset to the panels' vsync (quest1_vblank_phase.h), -period < offset <= 0
 static _Atomic int64_t qd_phase_off;
 
+//! How long before each vsync Monado takes a frame now (q1d_vsync::lead_us).
+static int64_t qd_tick_lead(void)
+{
+	const uint32_t us = qd_vsync_page ? __atomic_load_n(&qd_vsync_page->lead_us, __ATOMIC_RELAXED) : 0;
+	return us > 5000 && us < 13900 ? us * 1000ll : Q1D_TICK_LEAD_NS;
+}
+
 //! A frame of vrcompositor's was just handed to Monado, rendered.
 static void qd_phase_ready(void)
 {
 	int64_t vs, per;
 	if (qd_real_vsync(&vs, &per))
-		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - Q1D_TICK_LEAD_NS, per));
+		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per));
 }
 
 static void *qd_vblank_thread(void *arg)

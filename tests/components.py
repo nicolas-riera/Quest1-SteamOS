@@ -67,7 +67,7 @@ COMPONENTS = {
                    tests=["src/monado/src/xrt/compositor/main/test_spect_map.c", "src/monado/src/xrt/compositor/main/test_warp_edge.c",
                           "src/monado/src/xrt/compositor/main/test_warp_jump.c",
                           "src/monado/src/xrt/compositor/main/test_cpu_floor.c",
-                          "src/monado/src/xrt/compositor/main/test_frame_queue.c",
+                          "src/monado/src/xrt/compositor/main/test_frame_queue.c", "src/monado/src/xrt/compositor/main/test_tick_lead.c",
                           "src/monado/src/xrt/compositor/main/test_pose_age.c"],
                    headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
     "q1track": dict(owns=["src/q1track/"], build="holo",
