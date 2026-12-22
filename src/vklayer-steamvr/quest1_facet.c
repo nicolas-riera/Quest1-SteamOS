@@ -562,7 +562,7 @@ static VKAPI_ATTR void VKAPI_CALL fx_ResetQueryPool(VkDevice device, VkQueryPool
 	}
 	uint32_t s = x->next_slot++ % FX_SLOTS;
 	if (x->used[s]) { // the slot's previous reset: wait for it (rare: 16 resets in flight)
-		dv->WaitForFences(device, 1, &x->fence[s], VK_TRUE, UINT64_MAX);
+		wait_fence(dv, device, x->fence[s]); // (UINT64_MAX is a timeout at once for the blob)
 		dv->ResetFences(device, 1, &x->fence[s]);
 	}
 	x->used[s] = true;

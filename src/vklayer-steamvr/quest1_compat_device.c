@@ -249,6 +249,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 
 static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCallbacks *alloc)
 {
+	if (!device)
+		return;
 	struct device *d = device_of(device);
 	qr_forget(device, VK_NULL_HANDLE); // (quest1_compat_sync.c)
 	drain(d);

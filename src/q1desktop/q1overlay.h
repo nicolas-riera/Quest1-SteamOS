@@ -448,6 +448,8 @@ static bool import_image(Gfx &g, int fd, VkDeviceSize size, uint32_t memory_type
 	if (vkBindImageMemory(g.device, img, mem, 0) != VK_SUCCESS) {
 		vkFreeMemory(g.device, mem, nullptr);
 		vkDestroyImage(g.device, img, nullptr);
+		mem = VK_NULL_HANDLE; // (the caller frees what it finds)
+		img = VK_NULL_HANDLE;
 		return false;
 	}
 	return true;

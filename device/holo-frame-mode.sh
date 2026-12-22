@@ -161,7 +161,18 @@ def logs_in_memory(paths, logs, owner):
 def main():
     if os.path.exists(P) and not os.path.exists(P + ".pre-frame"):
         shutil.copy2(P, P + ".pre-frame")
-    d = json.load(open(P)) if os.path.exists(P) else {}
+    d = {}
+    try:
+        with open(P) as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            raise ValueError("not an object")
+    except FileNotFoundError:
+        pass
+    except ValueError as e:  # cut short by a power loss: SteamVR would never start again
+        print("quest1-frame-settings: %s: %s: kept as .bad, starting from the defaults" % (P, e), file=sys.stderr)
+        os.replace(P, P + ".bad")
+        d = {}
     for sec, kv in PORT.items():
         for k, v in kv.items():
             d.setdefault(sec, {}).setdefault(k, v)
@@ -188,7 +199,10 @@ def main():
     d.setdefault("driver_quest1", {})["blocked_by_safe_mode"] = False
     for f in glob.glob("/home/steamos/.local/share/Steam/logs/vrhw_*.vdf") + glob.glob(LOGS + "/vrhw_*.vdf"):
         os.remove(f)
-    logs_in_memory(PATHS, LOGS, os.stat(os.path.dirname(P)))
+    try:
+        logs_in_memory(PATHS, LOGS, os.stat(os.path.dirname(P)))
+    except OSError as e:  # logs left where they were: no reason for SteamVR not to start
+        print("quest1-frame-settings: logs: %s" % e, file=sys.stderr)
     tmp = P + ".tmp"
     with open(tmp, "w", newline="\n") as f:
         json.dump(d, f, indent=3)
@@ -229,7 +243,8 @@ User=steamos
 $ENV
 Environment=QUEST1_COMPAT_SPIRV=
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
-ExecStartPre=+/usr/local/sbin/quest1-frame-settings
+# as steamos: all it writes is the user's, and as root it followed the links that any of the user's programs could put there
+ExecStartPre=/usr/local/sbin/quest1-frame-settings
 ExecStartPre=/bin/sh -c 'rm -f /home/steamos/.local/share/Steam/logs/vr*.txt /tmp/steamvr/logs/vr*.txt'
 # SteamVR's own qgl_config.txt (written above): the Adreno blob renders vrcompositor's passes straight to memory
 BindReadOnlyPaths=-/etc/quest1/qgl_config-steamvr.txt:/data/vendor/gpu/qgl_config.txt
@@ -1179,6 +1194,7 @@ def main():
     say("sleeping until the power button is pressed" + (" (kernel suspend)" if cfg["deep"] else " (awake standby)"))
     elapsed = lambda: boottime() - t0 # the sleep's length, time suspended included
     stack_stopped = suspended = low_battery = frozen = False
+    stack_known = True
     can_suspend = False
     by = None
     resumes = {"button": 0, "prox": 0, "rtc": 0, "other": 0}
@@ -1214,7 +1230,10 @@ def main():
                 # every sleep, the awake standby too: the cameras, the controllers and their tracking stop (#25).
                 # SLEEPFILE is written before the stop (holo-android-tracking), so a wake always follows.
                 how = run_stack("sleep")
-                stack_stopped = how == "stopped"
+                # None: it failed or took too long, part of it may be stopped. The wake then does both: the stack's (it
+                # does nothing when nothing was stopped) and the signal for a stack that was left running
+                stack_stopped = how in ("stopped", None)
+                stack_known = how is not None
                 say(f"tracking stack: {how}")
             can_suspend = cfg["deep"] and how in ("stopped", "idle")
             if cfg["deep"] and not can_suspend:
@@ -1338,7 +1357,7 @@ def main():
         if not low_battery:
             if suspended or stack_stopped:
                 spawn_wake(suspended, stack_stopped)
-            if not stack_stopped:
+            if not (stack_stopped and stack_known):
                 tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
         if prox:
             prox.close()

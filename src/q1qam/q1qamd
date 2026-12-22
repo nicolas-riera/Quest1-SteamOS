@@ -248,6 +248,7 @@ def pa_muted(kind, name):
 
 
 def mute_loop():
+    started = time.monotonic()
     while True:
         try:
             unworn = os.path.exists(UNWORN)
@@ -269,6 +270,8 @@ def mute_loop():
                         names = pa_devices(kind)
                         if names is None:
                             continue
+                        if any(n not in names for n in done[kind]) and time.monotonic() - started < 60:
+                            continue  # taken off, then restarted: PipeWire may still be making its devices
                         back = [n for n in done.pop(kind) if n in names and pa_muted(kind, n)]
                         for n in back:
                             pactl("set-%s-mute" % kind, n, "0")
@@ -567,7 +570,7 @@ def inject_loop():
                                         "?(window.__q1qam.rescan(),1):0" % TOKEN):
                         # since Steam's UI is ES modules the script reads its ~60 chunks (~30 MB) first (issue #113)
                         out = evaluate(ws, script(), 30)
-                        if not str(out).startswith("found QAM: yes"):
+                        if ", swapped " not in str(out):  # (only a whole injection gets there, "found QAM: yes" comes before)
                             checked = time.time() + 50  # a Steam update moved something: do not scan 16 MB every 10 s
                         if out != last:
                             log("injected:", out)
@@ -587,7 +590,7 @@ def inject_loop():
                 r = ws.recv()
                 if r and "method" in r:
                     ws.events.append(r)
-        except (OSError, EOFError, TimeoutError, ValueError, RuntimeError) as e:
+        except (OSError, EOFError, TimeoutError, ValueError, RuntimeError, KeyError, http.client.HTTPException) as e:
             log("injector:", type(e).__name__, str(e)[:200])
             time.sleep(5)
 

@@ -4,6 +4,7 @@ quest1-standby runs `holo-audio start` again after each kernel suspend (the code
 not restart PipeWire: Steam's web helper never reconnects its audio, and Steam stayed silent after the first real
 suspend (2026-12-16). Only the call that makes the card (at boot) restarts PipeWire.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ def function(text, name):
     return name + "() {" + text.split(f"\n{name}() {{", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
 
 
-def run_start(tmp_path):
+def run_start(tmp_path, **env):
     bash = shutil.which("bash")
     if not bash or sys.platform == "win32":  # Windows' bash may be WSL's, which sees other paths
         pytest.skip("no POSIX bash on this PC")
@@ -41,7 +42,8 @@ chrt() {{ :; }}
 {function(text, "start")}
 start
 """
-    r = subprocess.run([bash, "-c", script], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    r = subprocess.run([bash, "-c", script], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                       env={**os.environ, **env})
     assert r.returncode == 0, r.stderr
     return log.read_text().splitlines()
 
@@ -50,7 +52,21 @@ def test_start_again_keeps_pipewire(tmp_path):
     calls = run_start(tmp_path)
     assert any(c.startswith("amixer") for c in calls)  # the mixer is set up again
     assert any(c.startswith("alsaucm") for c in calls)
-    assert not [c for c in calls if "restart" in c], calls
+    assert not [c for c in calls if "restart" in c and "quest1-jack" not in c], calls
+
+
+def test_start_reads_the_headphone_jack_again(tmp_path):
+    """The start routes the sound to the speakers; quest1-jack, which knows about the headphones, must look again
+    after it, or they stay silent after a sleep."""
+    calls = run_start(tmp_path)
+    speaker = next(i for i, c in enumerate(calls) if c.startswith("alsaucm") and "_enadev Speaker" in c)
+    jack = [i for i, c in enumerate(calls) if "restart" in c and "quest1-jack.service" in c]
+    assert jack and jack[0] > speaker, calls
+
+
+def test_start_from_quest1_jack_does_not_restart_it(tmp_path):
+    """quest1-jack runs it to bring the sound back after an ADSP crash, and has more to do after it."""
+    assert not [c for c in run_start(tmp_path, QUEST1_JACK="1") if "restart" in c]
 
 
 def test_soc_video_nodes_are_not_cameras():
@@ -77,8 +93,9 @@ def adsp(tmp_path, monkeypatch):
         (tmp_path / name).write_text(value + "\n")
     calls = []
 
-    def run(cmd, **_):
+    def run(cmd, env=None, **_):
         calls.append(" ".join(cmd[-3:]))
+        assert cmd[-1] != "start" or env["QUEST1_JACK"] == "1"  # else it would restart quest1-jack, the caller
         out = "[1.0] adsp subsystem failure reason: test.\n" if cmd == ["dmesg"] else ""
         return subprocess.CompletedProcess(cmd, 0, out, "")
 

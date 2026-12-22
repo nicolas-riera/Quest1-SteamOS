@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -78,6 +80,14 @@ def test_update_only_where_there_is_a_system(ag):
 def test_a_failure_says_why(ag):
     js = remote.follow(ag, "/rollback", {})
     assert js["state"] == "failed" and js["error"]["message"] == "no version before"
+
+
+def test_a_web_page_starts_nothing(ag):
+    """A page open in the PC's browser can post to the headset's address; the browser names the page in Origin."""
+    r = urllib.request.Request("http://%s:%d/install" % (ag.host, ag.port), data=b'{"wipe": true}', headers={"Origin": "https://example.com"})
+    with pytest.raises(urllib.error.HTTPError, match="403"):
+        urllib.request.urlopen(r, timeout=10)
+    assert ag.json("GET", "/info")["state"] == "idle"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the micro Linux's sockets")

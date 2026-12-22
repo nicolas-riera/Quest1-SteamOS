@@ -65,3 +65,27 @@ def test_steamvr_logs_in_memory_have_a_limit(root, tmp_path):
         big.write(b"y")  # its writer goes on: a hole, not 9 MB
         big.flush()
         assert (tmp_path / "big.txt").stat().st_blocks * 512 < 1 << 20
+
+
+def test_settings_cut_short_do_not_keep_steamvr_from_starting(root, tmp_path):
+    """The unit starts SteamVR after this script, for ever again when it fails: a steamvr.vrsettings that a power loss had
+    cut short kept the headset black."""
+    import json
+    import os
+    import types
+    script = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    start = script.index("cat > /usr/local/sbin/quest1-frame-settings <<")
+    scope = {"__name__": "quest1_frame_settings"}
+    exec(compile(script[script.index("\n", start) + 1:script.index("\nEOF\n", start)], "quest1-frame-settings", "exec"), scope)
+    if not hasattr(os, "chown"):
+        scope["os"] = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os)}, chown=lambda *a: None)
+    settings = tmp_path / "steamvr.vrsettings"
+    scope.update(P=str(settings), PATHS=str(tmp_path / "none"), LOGS=str(tmp_path / "steamvr" / "logs"))
+    for broken in ('{"steamvr": {"forcedDri', "", "[]"):
+        settings.write_text(broken)
+        scope["main"]()
+        assert json.loads(settings.read_text())["steamvr"]["forcedDriver"] == "quest1"
+        assert (tmp_path / "steamvr.vrsettings.bad").read_text() == broken
+    settings.write_text('{"steamvr": {"overlayMips": 3}}')
+    scope["main"]()
+    assert json.loads(settings.read_text())["steamvr"]["overlayMips"] == 3  # the user's own value stays

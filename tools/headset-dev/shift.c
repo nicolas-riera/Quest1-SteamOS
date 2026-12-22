@@ -23,10 +23,17 @@ static unsigned char *load(const char *path, int *w, int *h)
 int main(int argc, char **argv)
 {
 	int w, h, w2, h2;
+	if (argc < 8)
+		return 2;
 	unsigned char *a = load(argv[1], &w, &h), *b = load(argv[2], &w2, &h2);
 	if (!a || !b || w != w2 || h != h2)
 		return 1;
 	int x0 = atoi(argv[3]), y0 = atoi(argv[4]), rw = atoi(argv[5]), rh = atoi(argv[6]), R = atoi(argv[7]);
+	const int m = R + 3; // the furthest the region moves: past the picture it would read another row, or nothing
+	if (rw < 3 || rh < 3 || x0 < m || y0 < m || x0 + rw + m > w || y0 + rh + m > h) {
+		fprintf(stderr, "shift: the region is less than %d px from the picture's edge\n", m);
+		return 1;
+	}
 	double mean = 0, var = 0;
 	for (int y = y0; y < y0 + rh; y++)
 		for (int x = x0; x < x0 + rw; x++)

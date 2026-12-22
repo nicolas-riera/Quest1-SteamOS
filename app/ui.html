@@ -52,8 +52,8 @@
     gives it power and the internet. Nothing from Valve or Meta is shipped with this program. Keep the headset plugged
     in; if something interrupts the installation, start this program again and it goes on.</p>
   </div>
-  <div class="row"><button onclick="show('checks'); q1Check()">Install SteamOS</button>
-    <button class="ghost" onclick="show('connect'); q1Connect()">Update or repair</button></div>
+  <div class="row"><button onclick="wiped = () => q1Install(); show('checks'); resetChecks(); q1Check()">Install SteamOS</button>
+    <button class="ghost" onclick="connect()">Update or repair</button></div>
 </section>
 
 <section class="page" id="connect">
@@ -107,13 +107,20 @@ const PREPARE = ["Preparing", [["files","Installer files"],["boot","Starting the
 const PARTS = [["copy","Copy of the installed version"],["holo","SteamOS"],["pkgs","SteamOS packages"],
   ["frame","SteamVR (from the Steam Frame's update)"],["steam","Steam"],["meta","Meta's tracking software"],
   ["hands","Hand tracking"],["ours","Quest 1 support"],["finish","Checking"]];
-let wiped = () => q1Install(), GROUPS = [
+let wiped = () => q1Install(); const GROUPS = [
   PREPARE, ["On the headset", [["charge","Battery at 50 % or more"], ...PARTS]],
   ["Finishing", [["flash","Boot image"]]]];
 const $ = id => document.getElementById(id);
 const states = {};
 function checksDone() { return CHECKS.every(([id]) => states[id] === 'ok'); }
 function work(start) { show('install'); start(); }
+const CSUB = $('csub').textContent;
+function connect() {  // the page as it was: the attempt before may have left its error or what it found
+  $('csub').textContent = CSUB; $('csub').className = 'sub';
+  $('cbuttons').innerHTML = $('cbars').innerHTML = '';
+  $('cwait').style.display = ''; $('cfound').style.display = $('cbars').style.display = 'none';
+  show('connect'); q1Connect();
+}
 function drawBars(el, groups) {
   el.innerHTML = groups.map(([g, items]) => `<div class="group">${g}</div>` + items.map(([id, t]) =>
     `<div class="bar" id="b-${id}"><div class="lbl"><b>${t}</b><span></span></div>
@@ -184,6 +191,7 @@ const q1 = { on(e) {
     if (e.phase === 'check') { $('retry').disabled = false; return; }
     if (e.phase === 'connect') {
       $('csub').textContent = e.message; $('csub').className = 'sub bad';
+      $('cbars').innerHTML = ''; buildBars();  // the install page's own again (they have the same names)
       $('cbuttons').innerHTML = `<button onclick="show('welcome')">Back</button>`; return; }
     $('ititle').textContent = 'The installation stopped';
     $('isub').textContent = e.message + ' Start this program again to go on ("Update or repair" when the headset ' +

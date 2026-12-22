@@ -101,8 +101,10 @@ func TestRealAgent(t *testing.T) {
 	if err := g.Wait(time.Minute); err != nil {
 		t.Fatal(err)
 	}
+	stop := make(chan struct{})
+	defer close(stop)
 	for i := 0; i < 4; i++ {
-		go g.Tunnel()
+		go g.Tunnel(stop)
 	}
 	if err := a.follow(g, job, map[string]any{"wipe": true, "logs": installLogs, "time": time.Now().Unix()}); err != nil {
 		t.Fatal(err)

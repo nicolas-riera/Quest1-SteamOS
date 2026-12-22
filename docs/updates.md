@@ -133,6 +133,18 @@ An interruption at any point (power cut, full disk, no network) leaves the versi
 in the meantime. When a package changes while a finished update waits for the restart, a pacman hook drops that update, and
 the next check offers it again.
 
+Closed on 2026-12-22, in the review of the whole repository:
+
+- **A first install cut right after the formatting** (no network yet, cable pulled) left a disk where the app found nothing
+  of ours: "Update or repair" refused to go on. What it is making is now written down before the first download.
+- **An update finished while the PC was stopped before it wrote the boot image**: started again, it said "ready" without
+  naming the slot, and the app ended with "Done" and the old boot image. The slot is named again.
+- **A package installed or removed during the update** was not in the new version. It is noticed at the end, and the update
+  asks to be started again.
+- **`rollback` while the new version is on trial** goes to the version before (it went one further back), and the
+  confirmation running beside it stops instead of keeping the new version.
+- **After a power cut**, our own disk is mounted normally at once, so the journal is replayed before the look at it.
+
 ### `/etc`
 
 Every version has its own `/etc`, which starts as a copy of the one in use. The update knows what our scripts had written

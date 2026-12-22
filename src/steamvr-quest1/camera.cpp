@@ -310,6 +310,7 @@ public:
 	{
 		if (!hdr)
 			return false;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE); // what was read of the slot, before its sequence again
 		uint32_t s1 = __atomic_load_n(&hdr->slot[slotIndex].seq, __ATOMIC_ACQUIRE);
 		return s1 == seq0;
 	}
@@ -1958,10 +1959,12 @@ private:
 				int64_t cap = s.capture_mono_ns ? s.capture_mono_ns : s.arrival_mono_ns;
 				const bool headset = s.frame_type == Q1CAM_FRAME_HEADSET || s.frame_type == 0;
 				HmdMatrix34_t raw;
+				__atomic_thread_fence(__ATOMIC_ACQUIRE);
 				if ((seq & 1) || !cap || !headset || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq || !poseAt(cap, raw))
 					continue;
 				q1cam_pose_entry &e = out->entry[out->count % Q1CAM_POSES_COUNT];
-				__atomic_store_n(&e.seq, e.seq + 1, __ATOMIC_RELEASE);
+				__atomic_store_n(&e.seq, e.seq | 1, __ATOMIC_RELAXED); // (| : odd already when a writer died in the middle)
+				__atomic_thread_fence(__ATOMIC_RELEASE);
 				e.capture_mono_ns = cap;
 				memcpy(e.raw_from_head, &raw.m[0][0], sizeof(e.raw_from_head));
 				__atomic_store_n(&e.seq, e.seq + 1, __ATOMIC_RELEASE);

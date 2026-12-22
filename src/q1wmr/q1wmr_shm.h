@@ -50,7 +50,7 @@ struct q1wmr_imu_sample
 };
 
 //! One LED control packet q1wmrd sent: for which exposure, its flash time against it (q1wmrd's measured phase plus
-//! adj_us) and its pulse. For diagnostics (tools/headset-dev/wmr-record.patch).
+//! adj_us) and its pulse. For diagnostics (tools/headset-dev/wmrrec.c).
 struct q1wmr_led_sent
 {
 	int64_t exposure_ns; //!< CLOCK_MONOTONIC
@@ -89,8 +89,8 @@ struct q1wmr_controller
 	//! written by driver_quest1 while SteamVR runs: the brightness (1..399) q1wmrd asks the controller to
 	//! flash on each CONTROLLER exposure (docs/wmr-controllers.md, "Optical tracking"); 0: no LED control sent
 	uint32_t led_pulse;
-	//! written by driver_quest1: 1 while this controller has the place of its hand's Touch controller, which then sleeps, its
-	//! LEDs off (src/q1track/q1wmrhal.c). Until 2026-12-20 this was `hidden`, a WMR controller kept from Meta's tracking.
+	//! written by driver_quest1: 1 while this controller has the place of its hand's Touch controller. Nothing reads it:
+	//! src/q1track/q1wmrhal.c puts the Touch controller to sleep from q1vtouch_shm.h's `on`. Until 2026-12-20 this was `hidden`, a WMR controller kept from Meta's tracking.
 	uint32_t touch_off;
 	float led_pos[Q1WMR_MAX_LEDS][3];
 	float led_normal[Q1WMR_MAX_LEDS][3];

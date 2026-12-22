@@ -784,3 +784,13 @@ Checked on the headset: the dead PCM of that crash was brought back by closing i
 Then twice with a made-up DSP state and the real output: closed after 0.4 s, `RUNNING` again 0.8 s after the DSP's return. Not
 checked: a real second crash (nothing on this kernel can provoke one), so neither the kernel's wake-up. Why the ADSP crashed is not
 known: its reason had left the kernel log, flushed by the flood.
+
+## 2026-12-22: headphones plugged in during a sleep
+
+After each sleep `holo-audio` sets the mixer up again, with the sound on the speakers, and `quest1-jack` only switches when
+the jack changes: headphones that stayed plugged in were silent, and the speakers played. The start now ends with a restart of
+`quest1-jack`, which reads the jack as it starts. At boot it has not run yet and nothing changes. Found by reading; test:
+`tests/test_holo_audio.py`. Not checked on the headset yet: a sleep and a wake with headphones in.
+
+Also, q1qamd's mute at take-off (above, 2026-12-15): when it was restarted while the headset was off, it forgot the devices it
+had muted if PipeWire had not made them yet, and the sound stayed muted. It waits for them, 60 s at most.

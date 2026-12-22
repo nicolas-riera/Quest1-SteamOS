@@ -94,6 +94,10 @@ start() {
 	# routing: WirePlumber does not drive the card (install_pipewire_nodes), so the UCM verb and
 	# devices are applied here; the mixer keeps them after alsaucm exits
 	output speaker
+	# or the headphones, which quest1-jack only puts back when they are plugged in again: after a sleep the sound went to
+	# the speakers. It reads the jack as it starts. (At boot it runs after this: nothing to restart.) Not when it is the
+	# one that calls this, to bring the sound back after an ADSP crash: it would end itself half way.
+	[ -n "${QUEST1_JACK:-}" ] || systemctl try-restart --no-block quest1-jack.service 2>/dev/null || true
 	# The ADSP's messages (q6asm write done -> period elapsed, which PipeWire waits for) arrive in the LPASS glink
 	# receive thread, which the kernel makes SCHED_FIFO 1: below Meta's tracking (FIFO 48-49), SteamVR (50) and
 	# Monado. Just below PipeWire's data loop (88); it works < 1 ms at a time.
@@ -454,7 +458,8 @@ class Adsp:
                 self.note()
         if not self.closed or not online:
             return False
-        subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, timeout=30)
+        subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, timeout=30,
+                       env={**os.environ, "QUEST1_JACK": "1"})  # it restarts this daemon otherwise
         for _ in range(5):
             self.close()
             # a node opens again when something plays, `suspend-sink 0` does nothing by itself: 0.1 s of silence

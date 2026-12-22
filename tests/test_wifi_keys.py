@@ -6,7 +6,7 @@ and SHA256 join (measured on a headset, 2026-12-20). The script runs here agains
 """
 import os
 import re
-import stat
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -35,6 +35,8 @@ esac
 """
 
 def run_once(tmp_path, key_mgmt):
+    if not shutil.which("sh"):
+        pytest.skip("no sh")
     (tmp_path / "wpa_cli").write_text(FAKE_WPA_CLI)
     (tmp_path / "wpa_cli").chmod(0o755)
     (tmp_path / "keys").write_text(key_mgmt + "\n")

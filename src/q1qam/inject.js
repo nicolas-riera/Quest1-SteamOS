@@ -327,7 +327,8 @@
           // the title as Steam's own tabs have it (their title component, a localised header): reuse their element's type
           const own = tabs.find((t) => t && t.key !== KEY && t.title && t.title.props && t.title.props.locId);
           if (own && !entry.titled) { entry.title = jsx(own.title.type, { locId: 'Oculus Quest' }); entry.titled = true; }
-          tabs.push(entry); S.arrays.add(tabs); added = true; }
+          tabs.push(entry); S.arrays.add(tabs); added = true;
+          if (S.arrays.size > 8) S.arrays.delete(S.arrays.values().next().value); }  // (one per render: the old ones are not shown)
         if (!tabs) note('no tab list in the menu');
       } catch (e) { note('tab list:', e.message); }
       // the active tab is read before the list is patched: if ours is the saved one, draw again with it in the list

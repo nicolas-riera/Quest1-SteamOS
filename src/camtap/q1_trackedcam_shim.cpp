@@ -7,8 +7,8 @@
 // those three calls itself, from /dev/shm/quest1-cameras (src/steamvr-quest1/quest1_camera_ring.h), and forwards every
 // other call to the real interface. Nothing of Valve's is patched or copied.
 //
-// How: LD_PRELOAD into vrwebhelper (device/holo-steamvr.sh adds it to vrwebhelper.sh when /etc/quest1-trackedcam-shim
-// exists; off by default). It interposes VR_GetGenericInterface and wraps the object returned for "IVRTrackedCamera_006".
+// How: LD_PRELOAD into vrwebhelper (device/holo-steamvr.sh adds it to vrwebhelper.sh, which preloads it when it is
+// installed). It interposes VR_GetGenericInterface and wraps the object returned for "IVRTrackedCamera_006".
 // The picture: the four cameras in their raw orientation, 2x2 (0 1 / 2 3, as the camera ring numbers them), each
 // 640x480 averaged down 5x5 to 128x96: 256x192 RGBX, brightened by an auto gain and a gamma. 256 columns because the
 // dashboard (vrwebhelper's GetCameraTestFrame) PNG-encodes a frame of up to 256 columns as is, and a wider one by
@@ -210,6 +210,7 @@ private:
 				}
 			}
 		captureNsLast = s.capture_mono_ns ? s.capture_mono_ns : s.arrival_mono_ns;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		return __atomic_load_n(&hdr->slot[slotIndex].seq, __ATOMIC_ACQUIRE) == seq0; // torn: try again next call
 	}
 

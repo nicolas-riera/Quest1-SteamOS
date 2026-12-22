@@ -736,12 +736,14 @@ spect_stop(struct mdp_target *t)
 		return;
 	}
 	if (S->submitted) {
-		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, 100 * U_TIME_1MS_IN_NS);
+		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, U_TIME_1S_IN_NS);
 		S->submitted = false;
 		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE); // never handed to the thread
 	}
-	for (int i = 0; i < 100 && __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE); i++) {
-		os_nanosleep(U_TIME_1MS_IN_NS); // the thread is copying it out
+	// The thread is copying it out: until it is done, however long (a normal thread, late when the headset swaps). It reads
+	// the mapping that spect_free takes away, and always clears busy.
+	while (__atomic_load_n(&S->busy, __ATOMIC_ACQUIRE)) {
+		os_nanosleep(U_TIME_1MS_IN_NS);
 	}
 	spect_free(t);
 }

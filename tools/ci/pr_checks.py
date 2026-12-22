@@ -68,7 +68,7 @@ def vendored(path):
 
 
 def scan_added_lines(base, head):
-    diff = git("diff", "-U0", "--no-color", "--diff-filter=AM", base + "..." + head).decode("utf-8", "replace")
+    diff = git("diff", "-U0", "--no-color", "--diff-filter=AMR", base + "..." + head).decode("utf-8", "replace")
     path, lineno = None, 0
     for l in diff.splitlines():
         if l.startswith("+++ "):

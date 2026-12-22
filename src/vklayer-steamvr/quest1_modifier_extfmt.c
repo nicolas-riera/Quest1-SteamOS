@@ -72,11 +72,11 @@ static void qcp_forget(VkDevice device, VkImage nv12);
 static VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks *alloc)
 {
 	struct device *d = device_of(device);
-	if (image)
+	if (image) {
 		qcp_forget(device, image); // (its RGBA copy's view of it goes first)
+		qdb_mod_forget(image); // before the driver frees the handle: another thread's new image may get it at once
+	}
 	((PFN_vkDestroyImage)d->gdpa(device, "vkDestroyImage"))(device, image, alloc);
-	if (image)
-		qdb_mod_forget(image);
 }
 
 //! The external format of venus NV12 gralloc buffers (and its features), from a small one; 0 if there is none. Without

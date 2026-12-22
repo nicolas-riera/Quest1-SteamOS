@@ -271,6 +271,15 @@ dashboard like on the Frame.
   renderer found at the first upload; worn, Redout 2 streamed in theater mode, the window moved, the ring taken round
   5 times, no abort (user: "the theater mode patch works").
 
+### Windows that come back (2026-12-22)
+
+From the review of the whole repository, found by reading. An overlay's key was made from the window's id, and a parked
+overlay keeps its key: when its first window came back while another used the overlay, the new one could not be made (key
+in use) and the app was not shown. The keys are now numbers that are never used twice. The X server also gives the ids of a
+client that left to a later one: q1apps still took such an app for one of Steam's own windows and ignored it. A Steam client
+is now forgotten with its last window. Not checked on the headset yet: `tools/headset-dev/q1apps-menus.sh`, and Steam
+restarted with an app opened after it.
+
 ### Remote Play spectator (the VR view in the stream)
 
 On the Frame, a Remote Play stream from the headset shows what the wearer sees. Here the streamed screen is `:1`;
@@ -491,6 +500,23 @@ It is not the decoder: Chromium sends it six or seven packets at once, then noth
 last frame of such a burst is out after 42 ms (90th percentile) in VP9, 35 in H.264; the copy into the surface takes 2 ms
 in both; ~40 % of the big cores are idle. A bare page that plays a local 1080p60 clip drops 1-3 % in VP9 and 0-1 % in
 H.264. What Chromium does with the frames after that was not traced.
+
+### The driver's memory (2026-12-22)
+
+From the review of the whole repository:
+
+- **A video could write past the decoder's structure.** The PPS written back for venus was kept in 64 bytes, and
+  up to 199 were copied there: with scaling lists, which High profile web videos may have, the rest went over what follows,
+  in Chromium's GPU process. Longer ones were cut. The buffers now hold the worst case the format allows;
+  `tests/test_vaapi.py` builds it.
+- A surface destroyed while the decoder still had its picture to come was written to later. `DestroySurfaces` now takes it
+  out of the decoders first.
+- What a failed start had opened (device, mapped buffers) is closed in every case, a failed `CreateSurfaces` gives back
+  what it had made, and the decoder's thread no longer spins while its queue has no buffers yet (`POLLERR`).
+- `gbm_bo_set_user_data`'s destroy callback is called, as Mesa does; whoever counted on it leaked.
+
+Compiled, and the PPS checked by the unit test. Not checked on the headset yet: a 1080p60 H.264 and a VP9 video in Chromium,
+tabs opened and closed.
 
 ### With the panels on (2026-12-05 evening)
 
@@ -726,3 +752,10 @@ With Steam, SteamVR and the dashboard running, panels on:
 - **Desktop mode**: its start takes MemAvailable from 973 to 492 MB with one picture in 72 missed now and then (70.8-71.8
   fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
   nothing swapped in 40 s.
+
+## 2026-12-22: Steam's screen over VNC, from the USB cable only
+
+x11vnc listened on every network, with a password that is the same on every headset and written in this repository: anyone on
+the same Wi-Fi could see and drive Steam, signed in to its owner's account. `x11vnc.service` now answers the headset itself
+and the USB network (`-allow 127.0.0.1,192.168.77.`). From elsewhere: `ssh -L 5900:127.0.0.1:5900 root@<headset>`, then VNC to
+`localhost`. Test: `tests/test_steam_session.py`. Not checked on the headset yet.

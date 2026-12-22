@@ -79,23 +79,15 @@ def show_units(names):
     for i in range(0, len(names), 120):
         # a batch with one missing unit exits nonzero while still printing the found units
         out = run(["systemctl"] + args + ["--"] + names[i:i + 120], keep_stdout=True)
-        cur = None
         props = {}
-        for line in out.splitlines():
+        for line in out.splitlines() + [""]:  # (a block a unit; its Id comes after the service's own properties)
             if line.startswith("-- ") or not line.strip():
-                if cur and props:
-                    units[cur] = props
-                cur, props = None, {}
-                continue
-            if "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            if k == "Id":
-                cur = v
-            if cur:
+                if props.get("Id"):
+                    units[props["Id"]] = props
+                props = {}
+            elif "=" in line:
+                k, v = line.split("=", 1)
                 props[k] = v
-        if cur and props:
-            units[cur] = props
     # make sure every requested name has an entry (a unit file that is not loaded shows LoadState=not-found)
     for n in names:
         if n not in units:

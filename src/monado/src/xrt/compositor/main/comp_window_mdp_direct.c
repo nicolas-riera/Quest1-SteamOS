@@ -69,6 +69,8 @@ static void
 warp_free(struct mdp_target *t);
 static void
 warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
+static bool
+warp_settle(struct mdp_target *t, int64_t wait_ns);
 
 static void
 spect_stop(struct mdp_target *t);
@@ -169,6 +171,7 @@ direct_thread_func(void *ptr)
 				pthread_mutex_lock(&D->lock);
 				struct direct_buf *b = &D->hud[m.index][m.half - 2];
 				if (t->has_init_vulkan) {
+					warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 				}
 				if (b->ahb != NULL) {
@@ -201,6 +204,7 @@ direct_thread_func(void *ptr)
 				pthread_mutex_lock(&D->lock);
 				struct direct_buf *b = &D->stream[m.index];
 				if (t->has_init_vulkan) {
+					warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 				}
 				if (b->ahb != NULL) {
@@ -220,6 +224,7 @@ direct_thread_func(void *ptr)
 			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
 			struct direct_buf *b = &D->stream[m.index];
 			if (t->has_init_vulkan) {
+				warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 				warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 			}
 			if (b->ahb != NULL) {

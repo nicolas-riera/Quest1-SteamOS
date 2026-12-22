@@ -110,7 +110,7 @@ struct sb_ctrl_imu
 	uint64_t id;
 	uint64_t timestamp_us; // MCU clock, shared with the headset IMU
 	uint32_t aux;
-	float accel[3]; // m/s²
+	float accel[3]; // m/sÂ²
 	float gyro[3];  // rad/s
 	uint32_t pad;
 };
@@ -234,6 +234,7 @@ struct quest1_hmd
 		struct os_thread_helper oth;
 		const struct q1track_shm *shm; //!< NULL until q1trackd publishes
 		struct q1track_shm *wshm;      //!< Same mapping, writable: only the haptic fields are written
+		struct os_mutex wshm_mutex;    //!< Held to use wshm on another thread, and to take the mapping away
 		int64_t last_change_ns;        //!< Last time q1trackd's update counter moved
 		int64_t ctl_last_ts[2];        //!< Last controller pose timestamps pushed
 		uint64_t updates;              //!< Last update count read
@@ -570,7 +571,9 @@ meta_map(struct quest1_hmd *h)
 		return;
 	}
 	h->mt.shm = shm;
+	os_mutex_lock(&h->mt.wshm_mutex);
 	h->mt.wshm = m;
+	os_mutex_unlock(&h->mt.wshm_mutex);
 	h->mt.last_change_ns = os_monotonic_get_ns();
 	h->mt.updates = 0;
 	h->mt.update_ns = h->mt.period_ns = h->mt.period_new_ns = 0;
@@ -800,8 +803,10 @@ static void
 controller_haptic_meta(void *data, bool left, float amplitude, int64_t duration_ns)
 {
 	struct quest1_hmd *h = data;
+	os_mutex_lock(&h->mt.wshm_mutex); // the Meta thread unmaps it when q1trackd stops publishing
 	struct q1track_shm *m = h->mt.wshm;
 	if (m == NULL) {
+		os_mutex_unlock(&h->mt.wshm_mutex);
 		return;
 	}
 	int i = left ? 0 : 1;
@@ -810,6 +815,7 @@ controller_haptic_meta(void *data, bool left, float amplitude, int64_t duration_
 	m->haptic_until_ns[i] = now + (duration_ns > 0 ? duration_ns : 20 * U_TIME_1MS_IN_NS);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	m->haptic_seq[i]++;
+	os_mutex_unlock(&h->mt.wshm_mutex);
 }
 
 static void *
@@ -857,10 +863,19 @@ meta_thread(void *ptr)
 				h->mt.last_change_ns = now;
 			} else if (now - h->mt.last_change_ns > 2 * (int64_t)U_TIME_1S_IN_NS) {
 				// q1trackd restarted (a new file): map it again
+				os_mutex_lock(&h->mt.wshm_mutex);
 				munmap((void *)h->mt.shm, sizeof(struct q1track_shm));
 				h->mt.shm = NULL;
 				h->mt.wshm = NULL;
+				os_mutex_unlock(&h->mt.wshm_mutex);
 				next_map = now;
+				// Its controllers with it: connected, they went on along their last velocity, further at each
+				// read. The next update connects them again.
+				for (int i = 0; i < 2; i++) {
+					if (h->ctrl[i] != NULL) {
+						quest1_controller_set_disconnected(h->ctrl[i]);
+					}
+				}
 			}
 		}
 		// (also when q1trackd stops publishing, or is not running)
@@ -1022,6 +1037,7 @@ hmd_destroy(struct xrt_device *xdev)
 	m_imu_3dof_close(&h->imu.fusion);
 	m_relation_history_destroy(&h->history);
 	os_mutex_destroy(&h->ctrl_mutex);
+	os_mutex_destroy(&h->mt.wshm_mutex);
 	// The controller devices are destroyed by the system after the HMD (static_xdevs order).
 	u_device_free(&h->base);
 }
@@ -1179,6 +1195,7 @@ quest1_hmd_create(void)
 	os_thread_helper_init(&h->input_thread);
 	os_thread_helper_init(&h->mt.oth);
 	os_mutex_init(&h->ctrl_mutex);
+	os_mutex_init(&h->mt.wshm_mutex);
 	setup_display(h);
 
 	if (want_meta_tracking()) {

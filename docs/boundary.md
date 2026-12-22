@@ -37,7 +37,8 @@ The room setup works on the Quest 1 (user-tested 2026-11-05) with these fixes:
 - **32-bit indices bound as 16-bit.** The setup's meshes (circle, drawn outline, drawing area) are uploaded
   with 32-bit indices (vkCmdUpdateBuffer for small ones, vkCmdCopyBuffer from a mapped staging buffer for
   big ones) and bound with `VK_INDEX_TYPE_UINT16` and the 32-bit count: every other index read as 0, a fan
-  of rays from one floor point. Buffers filled with 32-bit shaped indices are bound as `UINT32`.
+  of rays from one floor point. Buffers filled with 32-bit shaped indices are bound as `UINT32`. Since 2026-12-22 a
+  destroyed buffer is forgotten: the next one with its handle was still bound as `UINT32`, and the table filled up.
 - **SDF texture without SAMPLED usage.** The drawing area is a grid of 64x64 blocks (`CBlockedSDFGrid`)
   whose signed distances vrcompositor writes into a 512x512 linear R8 image through a mapping and samples,
   but creates with TRANSFER usage only. The Adreno driver then samples 0 ("inside") everywhere: whole purple

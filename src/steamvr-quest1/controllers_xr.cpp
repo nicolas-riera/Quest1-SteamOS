@@ -147,6 +147,7 @@ struct Hand
 	//! libossdk has not listed this controller since then, with the head tracked (0: listed, or not known: right
 	//! after trackingservice starts, the list is empty while the head is not tracked yet)
 	double unlistedSince = 0;
+	double listedAt = 0;   //!< the last update where libossdk listed it (the first one read at the earliest)
 	bool listed = false;   //!< libossdk lists it, or did less than kUnlistedS ago; the last known while not known
 	bool replaced = false; //!< by the WMR controller of this hand
 	//! the WMR controller of this hand, when there is one (wmr.h), and which of the two is in use when both are there

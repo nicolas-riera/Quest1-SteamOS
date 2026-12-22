@@ -77,7 +77,8 @@ inline bool Parse(const std::string &text, Model &m)
 	}
 	const size_t ip = text.find("\"ImuPosition\"");
 	double v[3];
-	if (ip != std::string::npos && Numbers(text.c_str() + text.find('[', ip), v, 3) == 3)
+	const size_t ib = ip == std::string::npos ? ip : text.find('[', ip);
+	if (ib != std::string::npos && Numbers(text.c_str() + ib, v, 3) == 3)
 		m.imu = V3(v[0], v[1], v[2]);
 	return m.pos.size() >= 4;
 }

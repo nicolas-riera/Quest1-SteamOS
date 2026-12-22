@@ -429,3 +429,24 @@ worn.
 Checked: the test on the headset; Monado rebuilt from the headset's tree, the patch regenerated from it and applied to a
 clean `cfa6078` gives the same files; installed (backup `/root/monado-service.pre-jump`), Monado, SteamVR and Steam came
 back. Not checked yet: a put-on after a long pause, worn (it needs Meta's tracking to stop first).
+
+## 2026-12-22: what the GPU still uses is not taken away
+
+From the review of the whole repository, found by reading; none was tied to a crash seen on the headset.
+
+- **A warp the GPU does not finish in 50 ms** (`comp_window_mdp_warp_render.c`) was logged, then its fence was reset and its
+  command buffer recorded again at the next tick, while the GPU still ran it. `warp_settle()` now knows whether the last one
+  is finished: until it is, the panels keep what they show, and a buffer that goes (HUD, stream, the whole warp) waits for
+  it, 1 s at most.
+- **The spectator's stop** waited 100 ms for the thread that copies the picture out, then freed the mapping it reads. It
+  waits until the thread is done.
+- **Haptics during a restart of q1trackd**: Monado unmapped the shared memory while another thread could be writing a
+  vibration into it. A mutex now holds it. The controllers are disconnected at that moment too: connected, they went on along
+  their last velocity until the new q1trackd's first update.
+- **The Vulkan layer's idle HUD buffers** (`quest1_hud.c`) could be freed by the completer thread between the check that they
+  are there and the draw into them, when a head-locked overlay came back after 10 s without one.
+- **A modifier image's note** was dropped after `vkDestroyImage`: another thread's new image could have the same handle by
+  then, and lost its own.
+
+Checked: the patch applies to a clean `cfa6078`, the layer and the driver files compile, the unit tests. Not checked on the
+headset yet: a stream with the spectator, started and stopped several times; q1trackd restarted with a controller in the hand.

@@ -524,3 +524,12 @@ one after the other:
 
 Checked on the headset: vrserver killed seven times in a row, 2 s apart, SteamVR, the dashboard and Steam's page back within the
 30 s that followed; three SIGBUS sent to Steam's web UI, Steam restarted at the third by itself, its UI back.
+
+## 2026-12-22 A settings file cut short no longer stops SteamVR
+
+`quest1-frame-settings` runs before each start of SteamVR, and a failure there keeps SteamVR from starting. A
+`steamvr.vrsettings` left incomplete by a power cut made it fail every time. Such a file is now kept as
+`steamvr.vrsettings.bad`, and SteamVR starts from the defaults and our values; a log folder that cannot be prepared is
+only reported. It also runs as `steamos` instead of root: all it writes is that user's, and as root it followed any link a
+program of the user's put in its place. Tests: `tests/test_frame_settings.py`. Not checked on the headset yet: a start of
+SteamVR with the new unit.

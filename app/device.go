@@ -133,6 +133,7 @@ func (a *App) check(id, state, detail string) {
 // Check: a Quest 1 in Android with USB debugging, on Meta's last build, charged, bootloader unlocked, room on
 // the PC. The bootloader is only looked at (getvar), then the headset goes back to Android.
 func (a *App) Check() error {
+	a.agent = nil // the headset is in Android again: the installer Connect started is gone
 	ok := true
 	fail := func(id, detail string) { a.check(id, "fail", detail); ok = false }
 	defer func() { a.emit(map[string]any{"type": "checks", "ok": ok}) }()

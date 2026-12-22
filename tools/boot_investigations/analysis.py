@@ -275,8 +275,7 @@ def parse_visual(text):
                            "nothing shown in time" in str(first[k][1]))
            for k in ("logo_blanked", "splash_blanked")):
         warnings.append("panel-blanking timeout reached (q1logo 90 s / q1splash 60 s)")
-    if t_logo is not None and (t_cached is not None or t_anim is not None) and \
-            t_cached is None and t_anim is None:
+    if t_logo is not None and t_cached is None and t_anim is None:
         warnings.append("q1splash showed no frame after the initramfs logo")
     if t_anim is not None and "logo_on" not in first:
         warnings.append("no q1logo logo marker before the boot animation")

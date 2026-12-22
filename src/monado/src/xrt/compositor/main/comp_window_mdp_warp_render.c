@@ -59,6 +59,9 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	struct vk_bundle *vk = &t->base.c->base.vk;
 	struct direct_vk *V = &D->vk;
 	struct direct_buf *src = D->buf[D->latest];
+	if (!warp_settle(t, 0)) {
+		return false; // the GPU still has the last warp (logged below): the panels keep what they show
+	}
 	for (int h = 0; h < 2; h++) {
 		if (src[h].image == VK_NULL_HANDLE && !warp_import(t, &src[h], false)) {
 			U_LOG_E("mdp: warp: cannot import the layer's buffer");
@@ -312,12 +315,12 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
 		return false;
 	}
-	r = vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, 50 * U_TIME_1MS_IN_NS);
-	vk->vkResetFences(vk->device, 1, &V->fence);
+	V->pending = true;
+	bool done = warp_settle(t, 50 * U_TIME_1MS_IN_NS);
 	D->tick_wait_ns = os_monotonic_get_ns() - tw0;
 	D->stats.wait_ms_sum += (double)D->tick_wait_ns / 1e6;
-	if (r != VK_SUCCESS) {
-		U_LOG_E("mdp: warp: the GPU did not finish in 50 ms (%d)", r);
+	if (!done) {
+		U_LOG_E("mdp: warp: the GPU did not finish in 50 ms");
 		return false;
 	}
 	uint64_t ts[2];

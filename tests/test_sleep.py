@@ -528,3 +528,18 @@ def test_read_binary_file(tmp_path):
     p = tmp_path / "stats"
     p.write_bytes(b"RPM Mode:vmin\n\x81\x8d\xef\x01 count:0\n")
     assert ns["read"](str(p)).startswith("RPM Mode:vmin")
+
+
+def test_a_stack_that_answered_nothing_is_woken_both_ways(tmp_path):
+    """Its stop failed or took too long: part of it may be stopped, or none. Until 2026-12-22 it counted as left running,
+    and what had been stopped stayed so after the wake."""
+    w = World([(100, "button")], stack=None)
+    w.run(tmp_path)
+    assert w.suspends == 0
+    w.m["spawn_wake"].assert_called_once_with(False, True)
+    assert "SIGUSR1" in [c.args[0] for c in w.m["tracking"].call_args_list]
+    # stopped for sure: the stack's own wake only
+    w = World([(100, "button")])
+    w.run(tmp_path)
+    w.m["spawn_wake"].assert_called_once_with(True, True)
+    assert "SIGUSR1" not in [c.args[0] for c in w.m["tracking"].call_args_list]

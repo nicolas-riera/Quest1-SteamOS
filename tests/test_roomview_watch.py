@@ -17,8 +17,8 @@ SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
                       "roomview-watch.sh")
 
 
-def sh(*args, timeout=60):
-    return subprocess.run(["sh", SCRIPT, *args], capture_output=True, text=True, timeout=timeout)
+def sh(*args, timeout=60, cwd=None):
+    return subprocess.run(["sh", SCRIPT, *args], capture_output=True, text=True, timeout=timeout, cwd=cwd)
 
 
 def test_syntax():
@@ -27,7 +27,7 @@ def test_syntax():
 
 @pytest.mark.parametrize("args", [(), ("5",)])
 def test_missing_arguments_stop_it(args, tmp_path):
-    r = sh(*args)
+    r = sh(*args, cwd=tmp_path)
     assert r.returncode != 0
     assert not list(tmp_path.iterdir())
 

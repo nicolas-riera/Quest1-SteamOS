@@ -244,6 +244,10 @@ static bool v4l2_load(void)
 #define NOUT 8
 #define MAXCAP 32
 #define OUT_SIZE (3u << 20)
+// A PPS written back (make_pps) with its scaling lists: 6 of 16 and 2 of 64 entries of 17 bits at most, 476 bytes, a few
+// more before them, and one emulation prevention byte for every two in the worst case.
+#define RBSP_MAX 512
+#define PPS_MAX (5 + RBSP_MAX * 3 / 2 + 2)
 #define OUTT V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE
 #define CAPT V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE
 
@@ -266,7 +270,7 @@ struct dec {
 	uint32_t ncap, cap_pitch, cap_lines, cap_w, cap_h;
 	uint32_t seq;               // the timestamp of the next packet
 	struct surface *pending[256]; // by timestamp
-	uint8_t sps[64], pps[64];   // the last ones sent
+	uint8_t sps[64], pps[PPS_MAX]; // the last ones sent
 	size_t nsps, npps;
 	uint32_t frames, errors;
 };
@@ -373,6 +377,10 @@ static void *dec_thread(void *arg)
 		int r = v4l2.poll(&p, 1, 100);
 		if (r <= 0)
 			continue;
+		if (!(p.revents & p.events)) { // POLLERR alone, at once and again: a queue without buffers (no picture yet)
+			usleep(5000);
+			continue;
+		}
 		pthread_mutex_lock(&d->m);
 		if (p.revents & POLLPRI) {
 			struct v4l2_event ev;
@@ -417,13 +425,9 @@ static void *dec_thread(void *arg)
 	return NULL;
 }
 
-static void dec_close(struct dec *d)
+//! The decoder's buffers, its device and itself: once its thread is gone, or before it is there (dec_open's errors).
+static void dec_free(struct dec *d)
 {
-	if (!d)
-		return;
-	d->quit = true;
-	pthread_join(d->thread, NULL);
-	pthread_mutex_lock(&d->m);
 	cap_teardown(d);
 	if (d->out_on) {
 		int t = OUTT;
@@ -432,10 +436,18 @@ static void dec_close(struct dec *d)
 	for (uint32_t i = 0; i < NOUT; i++)
 		if (d->out[i].map)
 			munmap(d->out[i].map, d->out[i].len);
-	pthread_mutex_unlock(&d->m);
 	v4l2.close(d->fd);
-	LOG("decoder closed: %u frames, %u lost\n", d->frames, d->errors);
 	free(d);
+}
+
+static void dec_close(struct dec *d)
+{
+	if (!d)
+		return;
+	d->quit = true;
+	pthread_join(d->thread, NULL);
+	LOG("decoder closed: %u frames, %u lost\n", d->frames, d->errors);
+	dec_free(d);
 }
 
 static struct dec *dec_open(uint32_t w, uint32_t h, uint32_t codec)
@@ -488,8 +500,7 @@ static struct dec *dec_open(uint32_t w, uint32_t h, uint32_t codec)
 		              : MAP_FAILED;
 		if (m == MAP_FAILED) {
 			LOG("packet buffers: %s\n", strerror(errno));
-			d->quit = true;
-			dec_close(d);
+			dec_free(d);
 			return NULL;
 		}
 		d->out[i].map = m;
@@ -499,14 +510,11 @@ static struct dec *dec_open(uint32_t w, uint32_t h, uint32_t codec)
 		d->out[i].busy = true; // not there
 	if (codec == V4L2_PIX_FMT_VP9 && !cap_setup(d)) { // the firmware's VP9 decoder wants them at its first key frame
 		LOG("frame buffers: %s\n", strerror(errno));
-		cap_teardown(d);
-		v4l2.close(d->fd);
-		free(d);
+		dec_free(d);
 		return NULL;
 	}
 	if (pthread_create(&d->thread, NULL, dec_thread, d)) {
-		v4l2.close(d->fd);
-		free(d);
+		dec_free(d);
 		return NULL;
 	}
 	return d;
@@ -566,7 +574,7 @@ static bool dec_queue(struct dec *d, const uint8_t *data, size_t len, struct sur
 // --- H.264 parameter sets, written back ----------------------------------------------------------------------------
 
 struct bw {
-	uint8_t buf[256];
+	uint8_t buf[RBSP_MAX];
 	uint32_t bits;
 };
 
@@ -950,6 +958,8 @@ static struct surface *surface_new(uint32_t w, uint32_t h, const VASurfaceAttrib
 	return s;
 }
 
+static VAStatus DestroySurfaces(VADriverContextP ctx, VASurfaceID *ids, int n);
+
 static VAStatus CreateSurfaces2(VADriverContextP ctx, unsigned int format, unsigned int w, unsigned int h,
                                 VASurfaceID *ids, unsigned int n, VASurfaceAttrib *attr, unsigned int nattr)
 {
@@ -957,11 +967,14 @@ static VAStatus CreateSurfaces2(VADriverContextP ctx, unsigned int format, unsig
 		return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
 	for (unsigned i = 0; i < n; i++) {
 		struct surface *s = surface_new(w, h, attr, nattr, i);
-		if (!s) {
+		ids[i] = s ? obj_add(DRV(ctx), s, O_SURFACE) : VA_INVALID_ID;
+		if (ids[i] == VA_INVALID_ID) {
 			LOG("surface %ux%u: no memory\n", w, h);
+			if (s)
+				surface_free(s);
+			DestroySurfaces(ctx, ids, (int)i); // the caller gets none of them: nobody else can
 			return VA_STATUS_ERROR_ALLOCATION_FAILED;
 		}
-		ids[i] = obj_add(DRV(ctx), s, O_SURFACE);
 	}
 	return VA_STATUS_SUCCESS;
 }
@@ -971,6 +984,27 @@ static VAStatus CreateSurfaces(VADriverContextP ctx, int w, int h, int format, i
 	return CreateSurfaces2(ctx, (unsigned)format, (unsigned)w, (unsigned)h, ids, (unsigned)n, NULL, 0);
 }
 
+//! No decoder writes to this surface any more: its frame, when it comes (or never did), is for nobody.
+static void dec_forget(struct drv *drv, struct surface *s)
+{
+	pthread_mutex_lock(&drv->lock); // its contexts, and so their decoders, stay
+	for (uint32_t i = 1; i < MAXOBJ; i++) {
+		struct context *x = drv->obj[i];
+		if (!x || x->o.type != O_CONTEXT)
+			continue;
+		if (x->target == s)
+			x->target = NULL;
+		if (!x->dec)
+			continue;
+		pthread_mutex_lock(&x->dec->m);
+		for (int t = 0; t < 256; t++)
+			if (x->dec->pending[t] == s)
+				x->dec->pending[t] = NULL;
+		pthread_mutex_unlock(&x->dec->m);
+	}
+	pthread_mutex_unlock(&drv->lock);
+}
+
 static VAStatus DestroySurfaces(VADriverContextP ctx, VASurfaceID *ids, int n)
 {
 	for (int i = 0; i < n; i++) {
@@ -978,6 +1012,7 @@ static VAStatus DestroySurfaces(VADriverContextP ctx, VASurfaceID *ids, int n)
 		if (!s)
 			continue;
 		obj_del(DRV(ctx), ids[i]);
+		dec_forget(DRV(ctx), s);
 		surface_free(s);
 	}
 	return VA_STATUS_SUCCESS;
@@ -1267,7 +1302,7 @@ static VAStatus EndPicture(VADriverContextP ctx, VAContextID cid)
 		return VA_STATUS_ERROR_INVALID_PARAMETER;
 	}
 	// the parameter sets, when they changed, then the slices
-	uint8_t sps[64], pps[200];
+	uint8_t sps[64], pps[PPS_MAX];
 	size_t nsps = make_sps(x, sps, sizeof(sps));
 	uint32_t pps_id = x->nbits > 5 ? slice_pps_id(x->bits + 4, x->nbits - 4) : 0;
 	size_t npps = make_pps(x, pps_id, pps, sizeof(pps));
@@ -1483,7 +1518,8 @@ static VAStatus PutImage(VADriverContextP ctx, VASurfaceID sid, VAImageID iid, i
 	struct surface *s = obj_get(DRV(ctx), sid, O_SURFACE);
 	struct image *im = obj_get(DRV(ctx), iid, O_IMAGE);
 	struct buffer *b = im ? obj_get(DRV(ctx), im->img.buf, O_BUFFER) : NULL;
-	if (!s || !b || sx || sy || dx || dy || sw != dw || sh != dh || dw > s->w || dh > s->h)
+	if (!s || !b || sx || sy || dx || dy || sw != dw || sh != dh || dw > s->w || dh > s->h ||
+	    dw > im->img.width || dh > im->img.height)
 		return VA_STATUS_ERROR_INVALID_PARAMETER;
 	if (b->derived)
 		return VA_STATUS_SUCCESS;

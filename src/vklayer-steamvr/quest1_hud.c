@@ -222,6 +222,8 @@ static bool qh_ready(struct qd_swapchain *sc)
 {
 	pthread_mutex_lock(&sc->mutex);
 	const bool made = sc->hud_made;
+	if (made) // in use from here on: qh_release_idle_locked runs on the completer thread and could free them as they are drawn to
+		sc->hud_used_ns = now_ns();
 	if (!made && !sc->hud_failed && !sc->hud_thread_running) {
 		const int e = pthread_create(&sc->hud_thread, NULL, qh_make, sc);
 		sc->hud_thread_running = e == 0;
@@ -259,8 +261,8 @@ static bool qh_send_locked(struct qd_swapchain *sc, int fd)
 
 //! No head-locked overlay for QH_IDLE_NS: the buffers go, here and in Monado (Q1D_BUFFER of width 0), ~80 MB; asked for
 //! again at the next one. Call with sc->mutex held, from qs_mon_present: no frame being recorded draws into them then
-//! (qh_before_draw comes first in a frame, on the same thread), no image has a frame that shows them, and the last draw
-//! into them is long done.
+//! (qh_ready, before each draw, sets hud_used_ns under the same lock), no image has a frame that shows them, and the last
+//! draw into them is long done.
 #define QH_IDLE_NS 10000000000ull
 static void qh_release_idle_locked(struct qd_swapchain *sc)
 {

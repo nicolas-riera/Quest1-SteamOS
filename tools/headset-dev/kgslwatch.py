@@ -3,7 +3,8 @@
 # /root/kgslwatch.log; a pause of 10 s or more stops the kgsl trace and saves it (/root/kgsltraceN.txt, 3 at most)
 # with dmesg, so the trace holds the seconds before it. As root, in the background (systemd-run, a RuntimeMaxSec).
 # The kernel's per-CPU trace buffer is left at its size (AGENTS.md). docs/steam-gpu.md, 2026-12-15.
-import re, time, glob, subprocess
+import re, signal, sys, time, glob, subprocess
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd's stop: through the `finally` that turns the events off
 D = "/sys/kernel/debug/kgsl/kgsl-3d0/ctx"
 T = "/sys/kernel/debug/tracing"
 LOG = open("/root/kgslwatch.log", "a", buffering=1)

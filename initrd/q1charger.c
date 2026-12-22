@@ -78,6 +78,12 @@ static void write_int(const char *path, int v)
 static int panels_off(int handoff)
 {
 	int fd = open("/dev/fb0", O_RDWR);
+	// It appears a few seconds into the boot (fbblank.c). Without it the bootloader's picture stayed on the panels for the
+	// whole charge.
+	for (int i = 0; i < 100 && fd < 0 && !handoff; i++) {
+		usleep(100000);
+		fd = open("/dev/fb0", O_RDWR);
+	}
 	struct fb_var_screeninfo v;
 	struct fb_fix_screeninfo f;
 	// On shutdown Linux already owns the panels. Unblanking here could flash the last VR frame.

@@ -264,6 +264,12 @@ quick menu popup, the panel renders, the button writes `/tmp/quest1-hands-reques
   changes, no transition or shadow. The hands state is polled every 2 s while mounted and set only on change.
 - Icon centring, measured with the logo present: tab 100's icon box y=987.34, h=23.996; tab 4's y=987.34, h=23.99.
 
+## The injector's upkeep (2026-12-22)
+
+From the review of the whole repository: the script kept every tab list it had patched, one a render, for as long as Steam's
+page lived (now the last 8); a partial injection counted as a success and was not tried again soon; and an answer of
+CEF's without the expected key ended the injector's thread, so the tab was gone after the next restart of Steam's page.
+
 ## Steam's UI as ES modules: the finders without webpack (2026-12-18, issue #113)
 
 The tab was gone (user, 2026-12-18). The Steam client installed at the restart of 2026-12-17 00:39 (a beta; updates are

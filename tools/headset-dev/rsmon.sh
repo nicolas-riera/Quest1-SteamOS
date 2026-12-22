@@ -14,8 +14,10 @@ while [ $(date +%s) -lt $end ]; do
 	step=$(python3 /root/cdp.py "ConstructStore.roomSetupStep" 2>/dev/null | grep -o '"value": [0-9]*' | grep -o '[0-9]*$')
 	mon=$(journalctl -u monado -n 1 --no-pager -o cat | sed -n 's/.*direct: \([0-9.]*\/s warped ([0-9.]*\/s of them fresh)\).*late \([0-9]*\).*/\1 late \2/p')
 	drv=$(grep -h "frames/s shown" $L/vrserver.txt | tail -1 | sed 's/.*quest1: \([0-9.]*\) SteamVR.*/\1/')
-	g1=$(gpubusy); gpu=$(echo "$g0 $g1" | awk 'NF==4 && $3>$1 {printf "%.0f %%", 100*($4-$2)/(($3-$1)*1e6)}'); g0=$g1
-	echo "$(date +%T) step ${step:-?} | monado $mon | steamvr ${drv}/s | gpu ${gpu:-?} | vrcompositor cpu $(( (b-a)*100/200 ))%" >> $D/log.txt
+	g1=$(gpubusy); gpu=$(echo "$g0 $g1" | awk 'NF==4 && $3>$1 {printf "%.0f %%", 100*($4-$2)/(($3-$1)*1e6)}')
+	# (over the loop's own time: it does more than its 2 s of sleep)
+	cpu=$(echo "$g0 $g1 $((b-a))" | awk 'NF==5 && $3>$1 {printf "%.0f", $5/($3-$1)}'); g0=$g1
+	echo "$(date +%T) step ${step:-?} | monado $mon | steamvr ${drv}/s | gpu ${gpu:-?} | vrcompositor cpu ${cpu:-?}%" >> $D/log.txt
 	a=$b
 	now=$(date +%s)
 	if [ "$step" = 7 ] && [ $snaps -lt 3 ] && [ $((now - lastsnap)) -ge 15 ]; then

@@ -167,7 +167,9 @@ public:
 		const q1cam_ring_slot &s = h->slot[(wc - 1) % h->slot_count];
 		const uint32_t seq = __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE);
 		const int64_t cap = s.capture_mono_ns;
-		if ((seq & 1) || s.frame_type != Q1CAM_FRAME_CONTROLLER || !cap || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq)
+		const bool controller = s.frame_type == Q1CAM_FRAME_CONTROLLER;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if ((seq & 1) || !controller || !cap || __atomic_load_n(&s.seq, __ATOMIC_ACQUIRE) != seq)
 			return false;
 		exp.Add(cap);
 		return true;
@@ -256,8 +258,8 @@ struct Controller
 			return false;
 		out.assign(a.data, a.data + a.len);
 		while (out.size() < size) {
-			if (!Command(kCmdRead, block, size - (uint32_t)out.size(), kCmdRead, &a))
-				return false;
+			if (!Command(kCmdRead, block, size - (uint32_t)out.size(), kCmdRead, &a) || !a.len)
+				return false; // (an empty answer: asked again for ever)
 			size_t take = std::min<size_t>(a.len, size - out.size());
 			out.insert(out.end(), a.data, a.data + take);
 		}

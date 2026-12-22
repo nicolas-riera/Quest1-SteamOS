@@ -161,10 +161,13 @@ def fingerprint(sr, vid):
     return hashlib.sha256("\n".join(sorted(os.listdir(db))).encode()).hexdigest() if os.path.isdir(db) else ""
 
 
+def label(dev):
+    return subprocess.run(["blkid", "-s", "LABEL", "-o", "value", dev], capture_output=True, text=True).stdout.strip()
+
+
 def format_device(dev):
     """DEV as an empty file system for the versions. A half made install on it is kept: it goes on."""
-    label = subprocess.run(["blkid", "-s", "LABEL", "-o", "value", dev], capture_output=True, text=True).stdout.strip()
-    if label == LABEL and half_made(dev):
+    if label(dev) == LABEL and half_made(dev):
         log("going on with the install that was interrupted")
         return
     log("formatting", dev)
@@ -174,10 +177,11 @@ def format_device(dev):
 @contextlib.contextmanager
 def looked_at(dev):
     """A look at a device: its Sysroot, or None when nothing of ours is on it. Android's userdata is not written to by
-    looking: it is first mounted read-only, its journal left alone; ours is then mounted for real."""
+    looking: it is first mounted read-only, its journal left alone; ours is then mounted for real (at once when the label
+    says so: after a power cut, what we wrote last may only be in the journal)."""
     t = tempfile.mkdtemp(prefix="quest1-look-")
     try:
-        for opts in ("ro,noload", "noatime"):
+        for opts in ("noatime",) if label(dev) == LABEL else ("ro,noload", "noatime"):
             if subprocess.run(["mount", "-t", "ext4", "-o", opts, dev, t], stderr=subprocess.DEVNULL).returncode:
                 yield None
                 return
@@ -233,6 +237,11 @@ def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
     with mounted(a) as sr, lock(sr):
+        if fresh and not State(sr).d.get("fresh"):
+            # Before anything that can fail (the network): Android is gone already, and without this the PC's app finds
+            # nothing of ours on the headset to go on with (look)
+            os.makedirs(sr.work, exist_ok=True)
+            State(sr).save(fresh=True)
         if a.prebuilt:
             man = local_manifest(a.prebuilt, a.commit)
         else:
@@ -246,7 +255,8 @@ def start(a, fresh):
             if sr.get("try"):
                 if waiting(sr) and sr.info(sr.get("try")[0]).get("commit") == man["commit"] and not a.again:
                     log("version %s is ready: it starts at the next restart" % sr.get("try")[0])
-                    result(sr, sr.get("try")[0])
+                    # with its slot: the PC may have been stopped before it wrote the boot image
+                    result(sr, sr.get("try")[0], try_slot(sr))
                     return
                 cancel(sr, a.no_boot)
             if sr.info(cur).get("commit") == man["commit"] and not a.again:
@@ -349,6 +359,8 @@ def make(a, sr, st, ctx, keys, have, todo):
     ctx.notes = st.d.get("notes", [])
     for n in ctx.notes:
         log("note:", n)
+    if cur and fingerprint(sr, cur) != st.d["had"]:  # (invalidate() only knows of an update that is ready)
+        raise Error("a package was installed or removed during the update: start it again to have it in the new version")
     ctx.finish({**have, **keys} if not a.fresh else keys)
     if cur == LEGACY:
         legacy_seed(sr, vid)
@@ -457,6 +469,12 @@ def waiting(sr):
     return bool(t) and sr.valid(t[0]) and sr.running() != t[0]
 
 
+def try_slot(sr):
+    """The slot whose boot image is the new version's, None when none was written."""
+    t = sr.get("try")
+    return t[2] if t[2:] and t[2] in ("a", "b") else None
+
+
 def previous(sr):
     p = (sr.get("previous") or [None])[0]
     return p if p and sr.valid(p) else None
@@ -521,6 +539,9 @@ def confirm(a):
         # the monotonic clock: the network sets the wall clock during this very start, and a sleep is not counted
         since, last, end = None, None, time.monotonic() + a.timeout
         while time.monotonic() < end:
+            if sr.get("try")[:1] != [me]:
+                log("version %s is not on trial any more" % me)  # the user went back meanwhile (rollback)
+                return
             now = healthy()
             if all(s == "active" for s, _ in now.values()) and now == last:
                 since = since or time.monotonic()
@@ -542,6 +563,8 @@ def keep(sr, me):
     """The version on trial becomes the one in use; both slots now hold its boot image."""
     with lock(sr):
         old, t = sr.current(), sr.get("try")
+        if t[:1] != [me]:
+            return
         if old and old != me:
             sr.set("previous", old)
         sr.set("default", me)
@@ -562,6 +585,14 @@ def rollback(a):
             cancel(sr, a.no_boot)
             log("the new version is forgotten")
             result(sr, sr.current(), slot[0] if slot and slot[0] != "-" else None)
+            return
+        if sr.get("try"):  # it runs, on trial: the one in use is still the version before it
+            slot = try_slot(sr)
+            sr.unset("try")
+            if not a.no_boot:
+                restore_boot(sr, slot)
+            log("version %s starts at the next restart (now: %s)" % (sr.current(), sr.running()))
+            result(sr, sr.current(), slot)
             return
         cur, old = sr.current(), previous(sr)
         if not old:

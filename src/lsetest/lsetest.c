@@ -1,6 +1,8 @@
 // lsetest: check the kernel's ARMv8.1 LSE / ARMv8.3 LDAPR emulation (kernel/lse_emul.c).
 // Build: gcc -O2 -march=armv8.3-a -pthread -o lsetest lsetest.c
 #include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
@@ -24,6 +26,45 @@ static void *adder(void *arg)
 		asm volatile("ldaddal %[v], %[o], [%[p]]" : [o] "=r"(old) : [v] "r"(one), [p] "r"(&counter) : "memory");
 	}
 	return NULL;
+}
+
+static sigjmp_buf back;
+
+static void on_fault(int sig)
+{
+	siglongjmp(back, sig);
+}
+
+// The emulation runs in the kernel: an address of the kernel's must give SIGSEGV, as the instruction itself would, not
+// be read or written for the program (kernel/lse_emul.c, user_range). The first address of the linear mapping is mapped:
+// a kernel without the check reads it. The atomics, which write, are only tried once that read was refused.
+static void kernel_addresses(void)
+{
+	void *k = (void *)0xffffffc000000000ULL;
+	uint64_t o = 0;
+	int before = fails, sig;
+
+	signal(SIGSEGV, on_fault);
+	if (!(sig = sigsetjmp(back, 1)))
+		asm volatile("ldapr %[o], [%[p]]" : [o] "=r"(o) : [p] "r"(k) : "memory");
+	CHECK("ldapr on a kernel address", sig, SIGSEGV);
+	if (fails == before) {
+		if (!(sig = sigsetjmp(back, 1)))
+			asm volatile("ldadd xzr, %[o], [%[p]]" : [o] "=r"(o) : [p] "r"(k) : "memory");
+		CHECK("ldadd on a kernel address", sig, SIGSEGV);
+		if (!(sig = sigsetjmp(back, 1)))
+			asm volatile("cas %[c], xzr, [%[p]]" : [c] "+r"(o) : [p] "r"(k) : "memory");
+		CHECK("cas on a kernel address", sig, SIGSEGV);
+		if (!(sig = sigsetjmp(back, 1)))
+			asm volatile("mov x4, #0\n mov x5, #0\n casp x4, x5, x4, x5, [%[p]]" ::[p] "r"(k) : "x4", "x5", "memory");
+		CHECK("casp on a kernel address", sig, SIGSEGV);
+	}
+	signal(SIGSEGV, SIG_DFL);
+
+	// a tagged user pointer still works (the CPU ignores the top byte)
+	uint64_t m = 5;
+	asm volatile("ldadd %[v], %[o], [%[p]]" : [o] "=r"(o) : [v] "r"(1ULL), [p] "r"((uintptr_t)&m | 0x5aULL << 56) : "memory");
+	CHECK("ldadd on a tagged pointer", m, 6);
 }
 
 int main(void)
@@ -111,6 +152,8 @@ int main(void)
 	m64 = 0xabcdef;
 	asm volatile("ldapr %[o], [%[p]]" : [o] "=r"(o) : [p] "r"(&m64) : "memory");
 	CHECK("ldapr", o, 0xabcdef);
+
+	kernel_addresses();
 
 	// Atomicity under contention
 	pthread_t t[4];

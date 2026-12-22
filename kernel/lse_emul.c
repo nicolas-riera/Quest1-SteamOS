@@ -212,6 +212,16 @@ static inline unsigned long base_addr(struct pt_regs *regs, unsigned int n)
 	return n == 31 ? regs->sp : regs->regs[n]; /* register 31 is SP as a base */
 }
 
+/*
+ * The address comes from the program's register, and the accesses above are made at EL1: without this check any
+ * process read and wrote the kernel's memory with an atomic on a kernel address (2026-12-22). The tag of a tagged
+ * user pointer is ignored, as the CPU does (untagged_addr); the access itself keeps it.
+ */
+static inline bool user_range(unsigned long addr, unsigned int bytes)
+{
+	return access_ok(VERIFY_WRITE, (void __user *)untagged_addr(addr), bytes);
+}
+
 static u64 alu(unsigned int o3opc, u64 old, u64 v, unsigned int size)
 {
 	switch (o3opc) {
@@ -240,6 +250,8 @@ static int emulate_atomic(struct pt_regs *regs, u32 insn, unsigned long *fault_a
 	if (o3opc == 0xc && rs != 31)
 		return LSE_NOT_OURS;
 	*fault_addr = addr;
+	if (!user_range(addr, 1U << size))
+		return LSE_FAULT;
 	if (addr & ((1UL << size) - 1))
 		return LSE_ALIGN;
 
@@ -275,6 +287,8 @@ static int emulate_cas(struct pt_regs *regs, u32 insn, unsigned long *fault_addr
 	u64 mask = size_mask(size), cur;
 
 	*fault_addr = addr;
+	if (!user_range(addr, 1U << size))
+		return LSE_FAULT;
 	if (addr & ((1UL << size) - 1))
 		return LSE_ALIGN;
 	if (user_cmpxchg(size, addr, get_reg(regs, rs) & mask, get_reg(regs, rt) & mask, &cur))
@@ -293,6 +307,8 @@ static int emulate_casp(struct pt_regs *regs, u32 insn, unsigned long *fault_add
 	if ((rs & 1) || (rt & 1))
 		return LSE_NOT_OURS;
 	*fault_addr = addr;
+	if (!user_range(addr, sz ? 16 : 8))
+		return LSE_FAULT;
 	if (addr & (sz ? 15 : 7))
 		return LSE_ALIGN;
 	if (sz) {

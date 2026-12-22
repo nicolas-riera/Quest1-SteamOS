@@ -33,6 +33,7 @@ KCOMMIT=6929f734ce0e602018790ff3a52dc7bad646af60 # oculus-quest-kernel-master
 TC=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86
 TCREF=refs/heads/android10-release
 MAGISK=https://github.com/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.apk
+MAGISK_SHA256=8bfd3346b3da5814f82eff6f1b1b5fedd0ad585f39a25709b23eb54aac45691d
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/v3.24
 ALPINE_ROOTFS=alpine-minirootfs-3.24.3-aarch64.tar.gz
 ALPINE_SHA256=4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50
@@ -216,6 +217,7 @@ busybox_static() { # Debian stable's static busybox (arm64) into ./bb/usr/bin/bu
 	fetch "$DEBIAN/dists/stable/main/binary-arm64/Packages.xz" Packages.xz && xz -df Packages.xz
 	DEB=$(awk '/^Package: busybox-static$/{p=1} p&&/^Filename:/{print $2; exit}' Packages)
 	fetch "$DEBIAN/$DEB" busybox.deb
+	echo "$(awk '/^Package: busybox-static$/{p=1} p&&/^SHA256:/{print $2; exit}' Packages)  busybox.deb" | sha256sum -c --quiet
 	mkdir bb && dpkg-deb -x busybox.deb bb
 }
 
@@ -244,6 +246,7 @@ mkboot() { # ramdisk.gz output.img: the kernel and a ramdisk into a signed boot 
 	# (the unlocked bootloader does not require it)
 	[ -x "$W/magiskboot" ] || {
 		fetch "$MAGISK" "$W/magisk.apk"
+		echo "$MAGISK_SHA256  $W/magisk.apk" | sha256sum -c --quiet
 		unzip -p "$W/magisk.apk" lib/x86_64/libmagiskboot.so > "$W/magiskboot"; chmod 755 "$W/magiskboot"
 	}
 	"$W/magiskboot" sign new.img >/dev/null 2>&1
