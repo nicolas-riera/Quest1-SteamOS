@@ -11,15 +11,17 @@
  * 10 ms after the tick, where nothing needs a queue. The warp hides it from the view itself, not from what moves in it:
  * the controllers, the laser, a stream's picture.
  *
- * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for about a
- * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
- * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
+ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for a sixth of
+ * a second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
+ * skip then waits twice as long (up to about ten seconds), back to the start after ten seconds without a queue.
  *
  * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ended at 12.5 ms, not
  * 11: vrcompositor's frames came 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
  * a sleep every frame stayed a period late for as long as it was watched (2026-12-22, in 2 of 5 wakes).
  * 13.3 since that afternoon: the layer now holds the frames in place, ready 2.5 ms before the tick (quest1_vblank_phase.h).
- * They no longer slide towards it, so one that comes close to it is in time and says nothing of the next.
+ * They no longer slide towards it, so one that comes close to it is in time and says nothing of the next. And 12 steady
+ * frames before a skip, not 72: what is left are single frames lost, ~1 every 10 s in a stream, each of which put every
+ * frame of the next second and more a period late.
  *
  * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
  */
@@ -34,8 +36,8 @@
 //! Steady frames a frame outside of that takes back: more than one in 25, and the queue stays
 #define Q1_QUEUE_STEADY_OUT 24u
 //! Steady frames before a skip, at first and at most
-#define Q1_QUEUE_STEADY_MIN 72u
-#define Q1_QUEUE_STEADY_MAX (72u * 64u)
+#define Q1_QUEUE_STEADY_MIN 12u
+#define Q1_QUEUE_STEADY_MAX (12u * 64u)
 //! Ticks without a queue after which the wait is short again
 #define Q1_QUEUE_CALM (72u * 10u)
 

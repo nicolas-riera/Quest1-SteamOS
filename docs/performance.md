@@ -63,7 +63,8 @@ stream followed: it made 74 pictures a second, and its guess of when each would 
   The layer moves the vblanks so that frames are ready 2.5 ms before Monado takes one, whatever they cost: earlier by up to
   0.15 ms a frame when one comes too close, later fifteen times more slowly. `test_vblank_phase.c` runs it against a model of
   vrcompositor from any start, at any load;
-- Monado lets go of a frame left waiting when the others come up to 0.6 ms before its tick (it was 1.4): they no longer slide.
+- Monado lets go of a frame left waiting when the others come up to 0.6 ms before its tick (it was 1.4), and after 12 steady ones,
+  not 72: they no longer slide, and what is left, a single frame lost every ~10 s, put the whole second after it a period late.
 
 | Same boot, panels on, nobody wearing it | Before | Now |
 | --- | ---: | ---: |
