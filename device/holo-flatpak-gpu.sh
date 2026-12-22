@@ -9,10 +9,10 @@
 #    sandbox, our Vulkan shim takes the place of Chromium's libvulkan.so.1 (vkredirect), with the Vulkan layer for
 #    dma-buf imports (QUEST1_VK_DMABUF) and the two device extensions today's ANGLE requires (QUEST1_VKSHIM_EMULATE);
 #    libbionictls.so gives bionic the property area, which it refuses in the sandbox (src/bionictls/bionicprops.c);
-#  - H.264 is decoded by venus through VA-API (src/vaapi/quest1_drv_video.c), its frames shown without a copy: the
+#  - H.264 and VP9 are decoded by venus through VA-API (src/vaapi/quest1_drv_video.c), its frames shown without a copy: the
 #    render node, GBM and DRI3 that Chromium needs for that on X11 come from libquest1_gbm.so (src/vaapi/quest1_gbm.c);
-#  - on YouTube, an extension of ours (src/chromium-hwvideo) hides the codecs the headset decodes in software (VP9,
-#    AV1), which YouTube would otherwise pick;
+#  - on YouTube, an extension of ours (src/chromium-hwvideo) hides the codecs the headset decodes in software (AV1),
+#    which YouTube would otherwise pick;
 #  - its window's frames go to its dashboard overlay without X and without a CPU copy (QUEST1_WSI_DIRECT, the shim's
 #    X11 WSI hands its swapchain images to q1apps: src/q1desktop/q1frames.h). Dropped frames at 1080p60 with the panels
 #    on, idle / pointer over the player: 65 / 68 % -> 27-32 / 41-45 % (docs/desktop.md);

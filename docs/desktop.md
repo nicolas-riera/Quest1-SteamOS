@@ -445,14 +445,38 @@ default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-fl
   With the cap raised to the panels' 72 Hz: 58.45 uploads a second for 58.8 presented, q1apps 56 % -> 34 % of a core.
   The overlay's picture was checked in a snapshot of the panels.
 - Limits:
-  - **4K60** isn't reachable: YouTube serves 4K only in VP9 and AV1. venus has a VP9 decoder that the VA driver
-    doesn't drive yet (hidden frames), and no AV1 decoder.
+  - Above 1080p YouTube has only VP9 and AV1. VP9 is on venus since 2026-12-22 (below); there is no AV1 decoder.
   - **Memory**: with Steam, SteamVR, the dashboard and Chromium (~400 MB) the headset is short of memory, and once
     it swaps YouTube's page stalls (the 8 % row above). This is the open memory item of docs/todo.md.
   - Only the Flatpak Chromium has been run this way. The VA-API driver serves any VA-API client, but none other has
     been tried.
   - The video passes through two CPU copies on its way to the overlay: the presentation into Xvfb
     (`quest1_wsi_x11.c`), then q1apps' capture. (Gone with the direct frames below.)
+
+### VP9 on venus (2026-12-22, issue #54)
+
+YouTube has nothing above 1080p in H.264, and other sites serve VP9 only. The VA-API driver now takes VP9 profile 0.
+VA-API gives the frames whole, so nothing is written back, but two things stood in the way:
+
+- **The firmware never gave a packet back.** Its VPx decoder calls the first key frame a sequence change with
+  "sufficient" resources. The kernel driver reports that as "insufficient" unless `CONTINUE_DATA_TRANSFER` is set, then
+  our shim set CAPTURE up again, the driver took the scratch buffers back, and the firmware waited for buffers for ever
+  (its own log, `msm_vidc/fw_level`: "VPx Decoder:Waiting for buffers to be set"). `libquest1_v4l2.so` now sets the
+  control for VP8 and VP9, and the client's CAPTURE is there before the first packet.
+- **Hidden frames** (`show_frame` 0, the encoder's future references). venus decodes them and gives nothing back,
+  while a VA-API program wants each in the surface it named: it shows that surface itself later, without asking. The
+  driver queues, right after a hidden frame, a one-byte `show_existing_frame` for a slot that the frame has just been
+  stored in (`src/vaapi/quest1_vp9.h`, `test_vp9.c`).
+
+Checked against FFmpeg's software decoder, every frame of eleven clips bit-identical: with no hidden frame, with 9 and 12
+of them, with 55 hidden and 55 shown again, 240p to 3840x2160, one that changes size twice, and H.264 as before.
+Decoding alone, with the copy to the surfaces: 1080p at ~220 frames a second, 1440p at ~150, 2160p at ~73, for 3 to 4
+times less CPU than libavcodec's software decoder.
+
+In Chromium, Media Capabilities now calls VP9 power efficient, so our extension offers it to YouTube with no change.
+YouTube, panels off, 8 s each: 720p60 2.7 % dropped, 1440p60 1.5 %, 2160p60 5.1 %. With the panels on the page's drawing
+is what bounds the video (next section), not measured again with VP9. 2160p takes memory: 240 MB were available at the
+lowest, against ~530 at 1440p, and the panels cannot show more than 1440 lines.
 
 ### With the panels on (2026-12-05 evening)
 

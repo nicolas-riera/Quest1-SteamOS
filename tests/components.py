@@ -83,7 +83,7 @@ COMPONENTS = {
                                                                      "src/camtap/test_camera_surface.cpp", "src/camtap/test_camtap_pick.c",
                                                                      "src/camtap/test_roomview_seen.cpp"], headset="the passthrough cameras"),
     "qbridge": dict(owns=["src/qbridge/"], build="holo", tests=[], headset="Android's OpenXR runtime"),
-    "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=[], headset="hardware video decode"),
+    "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=["src/vaapi/test_vp9.c"], headset="hardware video decode"),
     "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),
     "q1handviz": dict(owns=["src/q1handviz/"], build="sdk", tests=[], headset="hand tracking"),
     "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=["src/q1pairing/test_pair_trigger.cpp"],

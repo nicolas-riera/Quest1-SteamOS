@@ -846,6 +846,19 @@ static bool codec_listed(struct q1dec *e, uint32_t pix)
 	return false;
 }
 
+// The driver goes on by itself at a sequence for which the frame buffers suffice, instead of calling it insufficient and
+// wanting CAPTURE set up again. For VP9 it is the only way (2026-12-22): the firmware's VPx decoder calls the first key
+// frame a sequence change with "sufficient" resources, and once the driver has flushed CAPTURE and taken its scratch
+// buffers back for a reconfiguration, it waits for buffers for ever: no packet comes back.
+static void continue_data(struct q1dec *e)
+{
+	struct v4l2_control cd = {.id = CID_CONTINUE_DATA, .value = 1};
+	if (sys_ioctl(e->fd, VIDIOC_S_CTRL, &cd) < 0)
+		logf_("control 0x%x = 1 (continue at a sufficient sequence): %s", cd.id, strerror(errno));
+}
+
+static bool is_vpx(uint32_t pix) { return pix == V4L2_PIX_FMT_VP9 || pix == V4L2_PIX_FMT_VP8; }
+
 // each frame out as soon as it is decoded, with the clocks of a live stream (the session must be open: after the
 // OUTPUT format)
 static void set_low_latency(struct q1dec *e)
@@ -972,6 +985,8 @@ static int s_fmt(struct q1dec *e, struct v4l2_format *f, bool try)
 	e->in_size = AL(d.fmt.pix_mp.plane_fmt[0].sizeimage, PAGE);
 	if (e->low_latency)
 		set_low_latency(e);
+	if (is_vpx(p->pixelformat))
+		continue_data(e);
 	p->num_planes = 1;
 	p->field = V4L2_FIELD_NONE;
 	memset(&p->plane_fmt[0], 0, sizeof(p->plane_fmt[0]));
@@ -1494,6 +1509,13 @@ static void boot_check(struct q1dec *e)
 	if (e->defer)
 		return; // (again from ev_loop, every 100 ms at most, and at its next packet)
 	e->booted = true;
+	if (is_vpx(pix) && e->out_fmt.fmt.pix_mp.width && e->out_fmt.fmt.pix_mp.height) {
+		// No CAPTURE of ours: the client's own, at the size it gave, must be there at the first key frame
+		// (continue_data). Another size in the stream is a real "insufficient", with its size.
+		e->early = true;
+		src_pending(e);
+		return;
+	}
 	if (quick) {
 		// vrlink's decoder again after a reset of its own: the stream's size is the one its last decoder saw. It
 		// sets its CAPTURE up now, while the I-frame it asked for comes, instead of after it, then after another
@@ -1503,9 +1525,7 @@ static void boot_check(struct q1dec *e)
 		// With CAPTURE at the stream's size already, the firmware finds its buffers sufficient at the first sequence:
 		// the driver then sends it its "continue" itself instead of an "insufficient" that would want CAPTURE set up
 		// again, which the firmware did not always survive here (every packet and frame buffer held, 2026-11-11).
-		struct v4l2_control cd = {.id = CID_CONTINUE_DATA, .value = 1};
-		if (sys_ioctl(e->fd, VIDIOC_S_CTRL, &cd) < 0)
-			logf_("control 0x%x = 1 (continue at a sufficient sequence): %s", cd.id, strerror(errno));
+		continue_data(e);
 		e->early = true;
 		e->start_seen = false;
 		e->skipped_all = 0;

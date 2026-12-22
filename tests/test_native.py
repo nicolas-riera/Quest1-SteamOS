@@ -23,6 +23,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_stereo_dense.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_camera_views.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_membrane.cpp", "c++", ["-std=gnu++17", "-O2"]),
+    ("src/vaapi/test_vp9.c", "c", ["-std=gnu11", "-O2"]),
     ("src/camtap/test_camera_surface.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_roomview_mesh.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/camtap/test_roomview_gpu.cpp", "c++", ["-std=gnu++17", "-O2", "-ldl"] if os.name != "nt" else ["-std=gnu++17"]),

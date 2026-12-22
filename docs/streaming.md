@@ -177,7 +177,7 @@ VLC is the exception (user, 2026-11-10: hardware with a software fallback): its 
 (`/usr/local/share/applications/vlc.desktop`), which looks at the file VLC is opened with (ffprobe) and adds
 `--avcodec-codec=h264_v4l2m2m` or `hevc_v4l2m2m` and the library when the video is 8-bit progressive H.264 or
 HEVC up to 4096x2304, and starts plain VLC otherwise. Checked: 8-bit H.264 (a `file://` URL with spaces) and HEVC
-on venus, 10-bit H.264 and VP9 in software. The choice is made once, at the start: another codec opened later in
+on venus, 10-bit H.264 and VP9 in software (VP9 hung on venus until 2026-12-22, docs/desktop.md). The choice is made once, at the start: another codec opened later in
 the same VLC plays in software (VLC ignores the name then), but a 10-bit stream of the same codec would not play.
 
 VLC again (2026-12-05, user: hardware decoding in VLC "worked very badly"). Three causes, measured on the user's
