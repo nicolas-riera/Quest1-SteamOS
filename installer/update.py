@@ -490,12 +490,13 @@ def confirm(a):
                     if sr.valid(f[0]) and f[0] not in sr.get("default"):
                         sr.remove(f[0])
             return
-        since, last, end = None, None, time.time() + a.timeout
-        while time.time() < end:
+        # the monotonic clock: the network sets the wall clock during this very start, and a sleep is not counted
+        since, last, end = None, None, time.monotonic() + a.timeout
+        while time.monotonic() < end:
             now = healthy()
             if all(s == "active" for s, _ in now.values()) and now == last:
-                since = since or time.time()
-                if time.time() - since >= a.steady:
+                since = since or time.monotonic()
+                if time.monotonic() - since >= a.steady:
                     keep(sr, me)
                     return
             else:

@@ -173,9 +173,9 @@ PROXY = ("127.0.0.1", 3128)
 def take_tunnel(timeout=60):
     """A tunnel that is still open: those whose PC side went away (the app restarted, a run was killed) are
     dropped here instead of failing the request that would use them. queue.Empty when none comes."""
-    end = time.time() + timeout
+    end = time.monotonic() + timeout  # (the PC sets the wall clock meanwhile)
     while True:
-        t, done = tunnels.get(timeout=max(0.1, end - time.time()))
+        t, done = tunnels.get(timeout=max(0.1, end - time.monotonic()))
         try:
             alive = t.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) != b""  # the PC never speaks first
         except BlockingIOError:

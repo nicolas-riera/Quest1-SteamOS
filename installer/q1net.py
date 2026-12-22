@@ -52,8 +52,8 @@ class Progress:
     def add(self, n):
         with self.lock:
             self.done += n
-            if time.time() - self.last > 0.5 or self.done >= self.total:
-                self.last = time.time()
+            if time.monotonic() - self.last > 0.5 or self.done >= self.total:
+                self.last = time.monotonic()
                 event("progress", step=self.step, done=min(self.done, self.total), total=self.total)
 
 
