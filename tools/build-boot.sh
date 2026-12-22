@@ -6,7 +6,7 @@
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
-#     + kernel/kgsl-map-retry.patch
+#     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -104,6 +104,9 @@ kernel() {
 	# the GPU's page tables come from the atomic reserve: when a burst of allocations has emptied it, reclaim and map
 	# again instead of refusing the memory (vrcompositor died of it, 2026-12-22)
 	git -C kernel apply "$P/kernel/kgsl-map-retry.patch"
+	# priority-inheriting locks: Linux 4.4.302's futex_lock_pi and rtmutex.c, without the unlock that spun for up to 50 ms
+	# in SteamVR's real-time thread (docs/performance.md, 2026-12-22)
+	git -C kernel apply "$P/kernel/futex-pi-livelock.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile

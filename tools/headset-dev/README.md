@@ -277,6 +277,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
 - `vrlink-buttons.py [CONTROL ...]` (on the PC, `python -P`, during a Steam Link VR session, ssh to the headset):
   presses each Touch control with driver_quest1's simulated press and checks what the PC's SteamVR draws of the
   controller (its render model components); exits 1 on a mismatch (docs/streaming.md item 14).
+- `pilock.c` (`gcc -O2 -pthread`, as root): the longest time a real-time thread takes to give back a priority-inheriting
+  lock that normal threads want, with the CPUs busy: 24 ms on the kernel before `kernel/futex-pi-livelock.patch`, 0.13 ms
+  after (docs/performance.md, 2026-12-22). Run it after any change to the kernel's futex or rtmutex code.
 - `longrun.sh [HOURS] [EVERY_MIN] [WINDOW_S]` (as root, detached: `systemd-run --unit=q1-longrun
   --property=RuntimeMaxSec=... sh longrun.sh 8`): a long unattended run for issue #16. Every minute the memory, load,
   battery and, per process of the stack, RSS, swap, fds, threads, KGSL memory and CPU (`res.log`); every EVERY_MIN

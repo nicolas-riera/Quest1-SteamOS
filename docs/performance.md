@@ -2794,3 +2794,33 @@ but single GPU allocations of up to 2.1 s, which is a freeze for whoever wears i
 
 A larger reserve (`vm.min_free_kbytes` 49152 to 81920) is not the fix: raising it on the running system came right before
 the second crash.
+
+## 2026-12-22: a real-time thread spun up to 50 ms giving back a lock (stream lags)
+
+The user, worn, over Steam Link VR: the latency is better, but a few small lags. Monado's log of those 12 minutes: 71.8
+pictures a second warped, but 1 to 8 pictures in 2 s received and never shown, in bursts. The layer's log at the same moments:
+`pose wait ... (max 8.24, ran out 8)`: vrcompositor waits at each present until the driver has published the next frame's
+pose, 8 ms at most. The 5 s windows with such a wait (52 of 161) held 158 of the 330 pictures lost, 3.0 a window against 1.6.
+The simulated stream showed it once or twice in 40 s with the memory and the CPU busy.
+
+Found by timing each step of the driver's answer (a test build), then a kernel trace stopped by the first late one, then a
+profile of that one thread: Monado's answer came in 0.05 ms, and the driver's real-time display thread then stayed on its CPU
+for 9 to 50 ms inside `futex_unlock_pi`, giving back the IPC connection's lock. Meta's 4.4 kernel has half of a series of
+fixes: a thread that wants a priority-inheriting lock is put on the futex's list, lets go of the list's spinlock, and only
+then goes on the lock's own list. Preempted between the two, it leaves the owner's unlock with a waiter it cannot hand the
+lock to: -EAGAIN, again and again, by a real-time thread that keeps the CPU from the thread it waits for. During a stream the
+driver's pose thread (for vrlink) uses that lock too, which the simulation does less.
+
+`kernel/futex-pi-livelock.patch`: `kernel/locking/rtmutex.c` and `rtmutex_common.h` of Linux 4.4.302 as they are (the
+tree's were 4.4.257's), and in `kernel/futex.c` the rest of that series (4.4.258 to 4.4.302): the waiter goes on both lists
+before it lets go. Left out: the exit-state changes of 4.4.255, which this tree does not have.
+
+| | before | after |
+| --- | --- | --- |
+| `tools/headset-dev/pilock.c`, longest unlock | 24.26 ms | 0.13 ms (3 runs, 75,000 rounds, none over 1 ms) |
+| simulated stream, controllers, memory and CPU busy: longest pose wait | 6.9 to 8.25 ms | 1.8 ms |
+| the same: waits run out in 40 s | 1 to 3 | 0 (2 runs) |
+
+Correctness: 12 threads (3 real-time) taking one robust shared lock with lock, trylock and timeouts of 0 to 60 us under
+signals, the counter equal to the locks taken (2 runs, 300,000 each); 400 owners killed while holding it, each seen by the
+next. Not checked yet: a real stream, worn.
