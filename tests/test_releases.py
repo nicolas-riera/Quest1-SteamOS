@@ -21,6 +21,8 @@ OWNERS = "# who\n* @Some-Owner  # and why\ndocs/ @org/team\n"
 class Hub:
     """GitHub's releases, statuses and runs. die: the name of a call that fails."""
 
+    repo = "o/r"
+
     def __init__(self):
         self.rel, self.states, self.runs, self.die, self.offered = {}, {}, {}, None, []
 
@@ -73,8 +75,13 @@ class Hub:
                 for o in self.rel.values():
                     o["latest"] = False
                 r["latest"] = True
+            elif a == "--notes":
+                r["notes"] = args[i + 1]
             elif a == "--latest=false":
                 r["latest"] = False
+
+    def notes(self, tag):
+        return self.rel[tag]["notes"]
 
     def press_publish(self, tag, **edits):
         """The maintainer's click on the releases page, after editing the draft."""
@@ -209,6 +216,29 @@ def test_versions_go_up(w):
     w.push(3)
     with pytest.raises(Refused, match="a draft already.*v0.3.0"):
         w.draft()
+
+
+def test_the_apps_are_the_first_thing_on_the_page(w):
+    w.push(1)
+    app, deb = w.tmp / "Quest1-SteamOS.exe", w.tmp / "Quest1-SteamOS-x86_64.AppImage"
+    app.write_bytes(b"exe")
+    deb.write_bytes(b"appimage")
+    tag = w.draft(apps=[str(deb), str(app)])
+    first, rest = w.hub.rel[tag]["notes"].split("\n\n", 1)
+    base = "https://github.com/o/r/releases/download/v0.0.1/"
+    assert first.index("Windows") < first.index(base + app.name) < first.index("Linux") < first.index(base + deb.name)
+    assert "macOS" not in first and rest == "since None" and {app.name, deb.name} < set(w.hub.rel[tag]["files"])
+    # its number changed in GitHub's editor, and some text of the maintainer's: the buttons lead to the files all the same
+    r = w.hub.rel.pop(tag)
+    w.hub.rel["v1.0.0"] = r
+    w.hub.press_publish("v1.0.0", notes=r["notes"] + " and https://github.com/x/y/releases/download/v3/z")
+    w.accept("v1.0.0")
+    text = w.hub.rel["v1.0.0"]["notes"]
+    assert text.count("o/r/releases/download/v1.0.0/") == 2 and "v0.0.1" not in text and "x/y/releases/download/v3/z" in text
+    w.push(2)
+    with pytest.raises(Refused, match="not a name of the PC app"):
+        w.draft(apps=["setup.exe"])
+    assert w.hub.rel[w.draft()]["notes"].startswith("since")  # no app, no button
 
 
 def test_an_upload_that_fails_leaves_no_draft(w):

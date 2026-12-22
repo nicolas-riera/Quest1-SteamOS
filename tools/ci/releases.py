@@ -33,7 +33,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BINARIES = ("native-arm64.tar.zst", "boot-native-holo.img", "installer.img")
 FILES = BINARIES + ("tree.zip",)
 MANIFEST = "manifest.json"
-APP = "Quest1-SteamOS.exe"  # the PC app: attached to a release once it is ready (draft --app), not part of the manifest
+# the PC app, attached to a release once it is ready (draft --app FILE, by these names), not part of the manifest. The first
+# lines of a release's text are a button for each one attached: nobody has to look for it in the list of files at the end
+APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux", "E95420"),
+        "Quest1-SteamOS.dmg": ("macOS", "555555")}
 TEST = "test"
 VERDICT = "whole-system"    # the commit status that full-image.yml sets on a version it tested
 UNIT = "pr-checks.yml"
@@ -82,6 +85,9 @@ class GitHub:
 
     def delete_asset(self, tag, name):
         self.gh("release", "delete-asset", tag, name, "-y", "-R", self.repo)
+
+    def notes(self, tag):
+        return json.loads(self.gh("release", "view", tag, "-R", self.repo, "--json", "body"))["body"]
 
     def create(self, tag, commit, title, notes, kind):
         self.gh("release", "create", tag, "-R", self.repo, "--target", commit, "--title", title, "--notes", notes, "--" + kind)
@@ -235,6 +241,22 @@ def notes_for(commit, before):
     return "\n".join(["Since the last release:", "", *subjects[:100], *more, "", "Built from %s." % commit])
 
 
+def buttons(repo, tag, apps):
+    """The first lines of a release's text: a download button for each PC app attached to it."""
+    out = []
+    for name in APPS:
+        if name in apps:
+            system, colour = APPS[name]
+            out.append("[![Download for %s](https://img.shields.io/badge/Download_for-%s-%s?style=for-the-badge)]"
+                       "(https://github.com/%s/releases/download/%s/%s)" % (system, system, colour, repo, tag, name))
+    return " ".join(out) + "\n\n" if out else ""
+
+
+def relink(text, repo, tag):
+    """The buttons after the draft's number was changed on GitHub: they hold the one it had."""
+    return re.sub(r"(github\.com/%s/releases/download/)[^/\s)]+/" % re.escape(repo), lambda m: m.group(1) + tag + "/", text)
+
+
 def stable(hub):
     """The releases headsets were offered, the newest first."""
     rel = [r for r in hub.releases() if not r["draft"] and not r["prerelease"] and numbers(r["tag"])]
@@ -245,7 +267,10 @@ def is_on_main(commit):
     return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "origin/main"]).returncode == 0
 
 
-def draft(hub, version="", tried=False, app=None, on_main=is_on_main, notes=notes_for):
+def draft(hub, version="", tried=False, apps=(), on_main=is_on_main, notes=notes_for):
+    unknown = [a for a in map(os.path.basename, apps) if a not in APPS]
+    if unknown:
+        raise Refused("not a name of the PC app: %s (%s)" % (", ".join(unknown), ", ".join(APPS)))
     all_ = hub.releases()
     waiting = [r["tag"] for r in all_ if r["draft"]]
     if waiting:
@@ -262,9 +287,10 @@ def draft(hub, version="", tried=False, app=None, on_main=is_on_main, notes=note
         why = refusals(msha, commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit), tried, released)
         if why:
             raise Refused("\n".join(why))
-        hub.create(tag, commit, tag, notes(commit, next(iter(released), None)), "draft")
+        hub.create(tag, commit, tag, buttons(hub.repo, tag, [os.path.basename(a) for a in apps]) +
+                   notes(commit, next(iter(released), None)), "draft")
         try:
-            hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *([app] if app else []))
+            hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *apps)
             with tempfile.TemporaryDirectory() as o:
                 fetch(hub, tag, o)
                 if sha256(os.path.join(o, MANIFEST)) != msha:
@@ -292,7 +318,8 @@ def accept(hub, tag, login, on_main=is_on_main, text=None):
                            True, {})
             if why:
                 raise Refused("\n".join(why))
-        hub.edit(tag, "--latest")
+        text = hub.notes(tag)
+        hub.edit(tag, "--latest", *(["--notes", relink(text, hub.repo, tag)] if relink(text, hub.repo, tag) != text else []))
     except Exception:
         withdraw(hub, tag)
         raise
@@ -369,7 +396,7 @@ def main():
     p = sub.add_parser("draft")
     p.add_argument("--version", default="")
     p.add_argument("--tried-on-a-headset", action="store_true")
-    p.add_argument("--app", help="the PC app to attach")
+    p.add_argument("--app", action="append", default=[], help="a PC app to attach: " + ", ".join(APPS))
     p = sub.add_parser("accept")
     p.add_argument("tag")
     p.add_argument("login")
