@@ -2856,3 +2856,29 @@ The kernel's own `lib/zstd` built as a program, pages of the web UIs and SteamVR
 In the kernel, 10 MB of such pages written to a second zram device: 38 MB/s before, 62 now, and read back the same.
 
 Measured again on the way, no lever: kswapd on the big cores (two pairs of the same scenario, no difference).
+
+## 2026-12-22: `vm.swappiness` had never counted; a page of Chromium that waited for storage
+
+YouTube scrolled in Chromium with 400 MB locked: the page froze for up to 1.5 s. Its main thread was mostly computing (YouTube's own
+scripts), but waited up to 37 % of a freeze for the storage: the kernel had dropped Chromium's code and read it again. And up to
+34 % of it for a CPU.
+
+**Storage.** With memory short, the kernel drops file pages (a read from the UFS, through the loop device here) or compresses idle
+memory into zram (20 us to read back). `vm.swappiness` says which, and was 100, "both alike". But in this kernel each cgroup keeps
+its own copy, taken from its parent when it is made, and cgroup2 has no file to see or change it. systemd makes `system.slice` and
+`user.slice` at 3.86 s and sets the sysctls at 4.00: Steam, SteamVR, Monado and the apps had the kernel's default, 60, from the
+start. `kernel/swappiness-cgroup2.patch`: every cgroup2 group follows `vm.swappiness`, as in later Linux, and the value may go up
+to 200 (Linux 5.8). Same boot, the YouTube page loaded and scrolled for 13 s, 400 MB locked, two rounds in different orders:
+
+| `vm.swappiness` | read from storage | swapped in | page froze over 200 ms |
+| --- | ---: | ---: | ---: |
+| 60 (what ran) | 496, 799 MB | 105, 195 MB | 10, 12 times |
+| 100 (what was meant) | 283, 278 MB | 244, 143 MB | 8, 11 times |
+| 160 (now) | 181, 115 MB | 130, 76 MB | 9, 12 times |
+
+The freezes are no fewer: the longest, 4-6 s as the page loads, is one script of YouTube's that computes for 3.7 s.
+
+**CPU.** A thread that waits behind a real-time one stays on its CPU until an idle CPU takes it over, and one that expects to be idle
+for less than `kernel.sched_migration_cost_ns` does not look. 500 -> 50 us, alternated three times (spectator view, encoder, 300 MB
+locked, page scrolled for 11 s): Chromium's compositor waited 17.3 % of the time -> 13.3, its GPU process's 9.3 -> 7.3; the page's
+own rate 57 -> 66 a second. The small cores, which look for work too, are 3 points busier (48 -> 51 %).

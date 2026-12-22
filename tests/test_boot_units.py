@@ -365,6 +365,18 @@ def test_swap_compresses_a_page_with_tables_for_a_page():
     assert re.search(r"^\+\treturn ZSTD_getParams\(ZSTD_DEF_LEVEL, PAGE_SIZE, 0\);$", patch, re.M)
 
 
+def test_swappiness_counts_for_every_cgroup():
+    """systemd makes system.slice and user.slice 0.14 s before it sets the sysctls, and each cgroup kept the value of its
+    parent from when it was made: Steam, SteamVR and Chromium ran with 60 while vm.swappiness said 100 (2026-12-22)."""
+    assert 'kernel apply "$P/kernel/swappiness-cgroup2.patch"' in read(Path(ROOT) / "tools/build-boot.sh")
+    patch = read(Path(ROOT) / "kernel/swappiness-cgroup2.patch")
+    assert re.search(r"^\+\tif \(cgroup_subsys_on_dfl\(memory_cgrp_subsys\)\)\n\+\t\treturn vm_swappiness;$", patch, re.M)
+    limit = int(re.search(r"^\+static int two_hundred = (\d+);$", patch, re.M)[1])
+    assert re.search(r"^\+\t\t\.extra2\t\t= &two_hundred,$", patch, re.M)
+    value = int(re.search(r"^vm\.swappiness=(\d+)$", read(Path(ROOT) / "device/holo-perf.sh"), re.M)[1])
+    assert 100 < value <= limit
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):

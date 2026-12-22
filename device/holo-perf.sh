@@ -55,7 +55,9 @@ EOF
 # Steam's audio crackling until it settles; 2026-11-03). The file swap has the lower priority, it
 # only takes what zram can't. min_free_kbytes: room for allocations without direct reclaim stalls.
 cat > /etc/sysctl.d/90-quest1-vm.conf <<'EOF'
-vm.swappiness=100
+# 160: idle memory into zram (110 us a page out, 20 back) before the programs' code, which is read again from storage. Needs
+# kernel/swappiness-cgroup2.patch; until 2026-12-22 this said 100 and Steam, SteamVR and the apps ran with 60 all the same.
+vm.swappiness=160
 vm.page-cluster=0
 vm.min_free_kbytes=49152
 # 2026-12-12: kswapd starts ~96 MB earlier and keeps ~160 MB free. With Chromium's five YouTube tabs, a stream and
@@ -69,6 +71,9 @@ vm.extra_free_kbytes=98304
 # writes (Steam's caches, the journal) never queues hundreds of MB in front of the page reads everything waits for
 vm.dirty_background_ratio=5
 vm.dirty_expire_centisecs=200
+# a CPU that goes idle takes a waiting thread from another from 50 us of expected idleness on, not 500: with a page open over
+# the stream's or the dashboard's real-time threads, Chromium's compositor waited 13 % of the time for a CPU, 17 % before
+kernel.sched_migration_cost_ns=50000
 EOF
 
 # Steam Link VR (vrlink) receives the PC's video over UDP and asks for a socket buffer larger than the kernel's

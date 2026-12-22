@@ -1,0 +1,39 @@
+--- a/include/linux/swap.h
++++ b/include/linux/swap.h
+@@ -365,6 +365,16 @@
+ 	if (mem_cgroup_disabled() || !memcg->css.parent)
+ 		return vm_swappiness;
+ 
++	/*
++	 * Quest 1: cgroup2 has no swappiness of its own, as in later Linux.
++	 * Each group kept a copy of its parent's from when it was made, and
++	 * systemd makes system.slice and user.slice before it sets the
++	 * sysctls: Steam, SteamVR and the apps ran with 60 whatever
++	 * vm.swappiness said.
++	 */
++	if (cgroup_subsys_on_dfl(memory_cgrp_subsys))
++		return vm_swappiness;
++
+ 	return memcg->swappiness;
+ }
+ 
+--- a/kernel/sysctl.c
++++ b/kernel/sysctl.c
+@@ -131,6 +131,7 @@
+ static unsigned long one_ul = 1;
+ static unsigned long long_max = LONG_MAX;
+ static int one_hundred = 100;
++static int two_hundred = 200;
+ #ifdef CONFIG_PRINTK
+ static int ten_thousand = 10000;
+ #endif
+@@ -1581,7 +1582,8 @@
+ 		.mode		= 0644,
+ 		.proc_handler	= proc_dointvec_minmax,
+ 		.extra1		= &zero,
+-		.extra2		= &one_hundred,
++		/* above 100 where swap is faster than the file system (Linux 5.8, c843966c556d) */
++		.extra2		= &two_hundred,
+ 	},
+ #ifdef CONFIG_HUGETLB_PAGE
+ 	{
