@@ -33,7 +33,7 @@ def test_steamvr_logs_to_memory(root, tmp_path):
     if not hasattr(os, "chown"):
         scope["os"] = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os)}, chown=lambda *a: None)
     paths = tmp_path / "openvrpaths.vrpath"
-    paths.write_text(json.dumps({"config": ["c"], "log": ["/home/x/logs"], "runtime": ["/opt/steamvr"]}))
+    paths.write_text(json.dumps({"config": ["c"], "log": ["/elsewhere/logs"], "runtime": ["/opt/steamvr"]}))
     logs = str(tmp_path / "steamvr" / "logs")
     for _ in range(2):
         scope["logs_in_memory"](str(paths), logs, os.stat(tmp_path))

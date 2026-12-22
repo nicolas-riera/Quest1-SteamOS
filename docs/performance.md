@@ -39,6 +39,16 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
 
+## 2026-12-22: systemd reloaded itself at every boot
+
+`perf` on PID 1 during a boot: 45 % of its CPU time in `manager_reload`, 1.3 s at 7-8 s of uptime, when it can start nothing else.
+The reload was `holo-android-tracking setup`'s, meant for a change of the v72 hands' drop-in only (2026-12-18). That drop-in was
+written in `/run`, which a shutdown empties, so it had changed at every boot since the v72 hands are installed. It is in `/etc` now,
+still compared, and rewritten or removed, at each boot.
+
+Steam's VR page after the kernel's start: 26.1-29.6 s, 27.7 on average, in 20 boots before; 26.0, 25.5 and 25.9 s after (the first
+boot, which writes the file, 28.1).
+
 ## 2026-12-22: the picture and the tracking stopped behind a thread that freed memory
 
 The worst of what was seen worn that morning (the picture held for half a second and more, the tracking stopped, dark blue
@@ -72,6 +82,9 @@ root and the userdata it is in are mounted with `lazytime`, which keeps such dat
 
 With less still (Steam restarted with 185-225 MB available): no process ended, no tracking stop, 204 MB at the least where the old
 kernel went down to 52-154.
+
+22 minutes of everything at once on that kernel (the simulated stream, YouTube at 1080p60 in Chromium, the dashboard's button every
+25 s, Steam restarted four times): 69.1-71.8 fps in each minute, no picture held over 38 ms, no tracking stop, nothing ended.
 
 ## 2026-12-22: the poses 13 ms off for eight seconds, after each change of load
 

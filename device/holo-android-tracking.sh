@@ -59,15 +59,15 @@ v72_on() {
 		[ "$(cat /etc/quest1-hands-engine 2>/dev/null)" != meta ]
 }
 
-# trackingservice's drop-in for the v72 hands, volatile (/run): written (or removed) by setup() from v72_on, never
-# left over from an earlier install
+# trackingservice's drop-in for the v72 hands: written, or removed, by setup() from v72_on at every boot, so never left over
+# from an earlier install. In /etc, where systemd has read it before setup() runs: it was in /run, empty at each boot, so it
+# "changed" at every one and cost the reload below (1.3 s) every time, for as long as the v72 hands were installed
+# (2026-12-22)
 v72_dropin() {
-	local D=/run/systemd/system/android-trackingservice.service.d/hands-v72.conf
-	local E=/etc/systemd/system/android-trackingservice.service.d/hands-v72.conf
+	local D=/etc/systemd/system/android-trackingservice.service.d/hands-v72.conf
 	local Q=/android/system/etc/handtracking/runtime/quest H=/system/etc/handtracking/runtime/hollywood n x changed=0
-	[ -e "$E" ] && { rm -f "$E"; changed=1; } # the install-time copy of older versions
 	if v72_on; then
-		mkdir -p /run/systemd/system/android-trackingservice.service.d /data/quest1/engines /data/quest1/hexagon72
+		mkdir -p ${D%/*} /data/quest1/engines /data/quest1/hexagon72
 		{
 			echo "[Service]"
 			echo "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so"
@@ -424,9 +424,7 @@ Type=oneshot
 TimeoutStartSec=90
 ExecStart=/usr/local/sbin/q1-mains apply
 EOF
-	# the v72 hands' binds and property are decided at every boot by setup() (v72_dropin); the install only drops the
-	# copy older versions wrote here
-	rm -f $U/android-trackingservice.service.d/hands-v72.conf
+	# (the v72 hands' binds and property are decided at every boot by setup(), v72_dropin)
 	systemctl daemon-reload
 	systemctl enable android-tracking-boot.service
 	[ -x /usr/local/sbin/q1-mains ] && systemctl enable q1-mains.path

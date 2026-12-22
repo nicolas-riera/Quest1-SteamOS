@@ -260,7 +260,7 @@ On 2026-12-21 it was brought to exactly what an image built from `main` holds, t
    (`android-ovrstub.service.d/skip-ipcbroker.conf`, `android-trackingservice.service.d/ipcbroker.conf`), the old
    `holo-android-hals-install`, and the bridge drop-in `holo-audio.service.d/zz-audio-ready.conf` (the repository's
    `holo-audio.service` now writes `/run/quest1-audio-ready` itself). The old `hands-v72.conf` in `/etc` is replaced
-   by the volatile one `holo-android-tracking` writes at each boot.
+   by the volatile one `holo-android-tracking` writes at each boot (in `/etc` again since 2026-12-22, docs/performance.md).
 
 Then six boots: no failed unit, Wi-Fi up, `quest1-output` the default sink, Meta's tracking, Monado, SteamVR and Steam
 up, the boot animation complete (298 frames, 0 failed commits, 1-3 frames late). One problem seen: Steam exits once

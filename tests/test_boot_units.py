@@ -164,9 +164,9 @@ def test_wait_proc_polls_by_name_and_is_bounded(tmp_path):
 
 def test_tracking_v72_dropin_reloads_only_when_changed(tmp_path):
     text = read(TRACKING)
-    # The drop-in is decided at every boot from v72_on(), before trackingservice; the install only removes an
-    # old /etc copy. A reload happens only when the file changed: unconditional daemon-reload blocked PID 1 for
-    # ~1.3 s at boot (2026-12-18) and stalled every unit that completed meanwhile.
+    # The drop-in is decided at every boot from v72_on(), before trackingservice. A reload happens only when the file
+    # changed: daemon-reload blocks PID 1 for ~1.3 s at boot (2026-12-18). It must therefore outlive a shutdown: in /run
+    # it changed at every boot (2026-12-22).
     assert "v72_dropin   # the binds that go with the property just written" in text
     assert text.index("mv -f $R/__properties__.new $R/__properties__") < text.index("v72_dropin   #")
     fn = shell_func(text, "v72_dropin")
@@ -174,13 +174,12 @@ def test_tracking_v72_dropin_reloads_only_when_changed(tmp_path):
     assert '[ "$changed" = 1 ] && systemctl daemon-reload' in fn
     assert fn.count("systemctl daemon-reload") == 1
     install = shell_func(text, "install_units")
-    assert "hands-v72.conf" in install
-    assert "> $D" not in install and "if v72_on" not in install
+    assert "hands-v72.conf" not in install and "if v72_on" not in install
+    assert "/run/systemd" not in fn
 
     sh = sh_or_skip()
     # Run the real function with its absolute paths redirected; v72_on and systemctl are stubbed.
-    body = (fn.replace("/run/systemd/system", str(tmp_path / "run-sd"))
-              .replace("/etc/systemd/system", str(tmp_path / "etc-sd"))
+    body = (fn.replace("/etc/systemd/system", str(tmp_path / "etc-sd"))
               .replace("/data/quest1", str(tmp_path / "data-quest1"))
               .replace("/android/system/etc/handtracking/runtime/quest", str(tmp_path / "q"))
               .replace("/system/etc/handtracking/runtime/hollywood", str(tmp_path / "h")))
@@ -193,29 +192,27 @@ systemctl() {{ echo "$*" >> {reloads}; }}
     run = lambda: subprocess.run([sh, "-c", prelude + body + "\nv72_dropin\n"], capture_output=True,
                                  text=True, timeout=30)
 
-    r = run()
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert not reloads.exists()  # no v72 engine, no old copy: nothing changed
+    conf = tmp_path / "etc-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
 
-    old = tmp_path / "etc-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
-    old.parent.mkdir(parents=True)
-    old.write_text("[Service]\n")
-    r = run()
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert not old.exists()
-    assert reloads.read_text().splitlines() == ["daemon-reload"]
+    def boot(reloaded):
+        reloads.unlink(missing_ok=True)
+        r = run()
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (reloads.read_text().splitlines() if reloads.exists() else []) == ["daemon-reload"] * reloaded
+        assert not (conf.parent / "hands-v72.conf.new").exists()
 
+    boot(0)  # no v72 engine, no old copy: nothing changed
+    conf.parent.mkdir(parents=True)
+    conf.write_text("[Service]\n")
+    boot(1)  # an old copy goes
+    assert not conf.exists()
     (tmp_path / "on").write_text("")
-    r = run()
-    assert r.returncode == 0, r.stdout + r.stderr
-    new = tmp_path / "run-sd" / "android-trackingservice.service.d" / "hands-v72.conf"
-    assert "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so" in new.read_text()
-    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
-
-    r = run()  # same content: no reload
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert reloads.read_text().splitlines() == ["daemon-reload", "daemon-reload"]
-    assert not (new.parent / "hands-v72.conf.new").exists()
+    boot(1)
+    assert "BindReadOnlyPaths=/usr/local/lib/q1track/q1engines.so:/system/lib64/libtrackingengines.so" in conf.read_text()
+    boot(0)  # every boot after that
+    conf.write_text("")  # damaged, or another version's
+    boot(1)
+    boot(0)
 
 
 def test_audio_static_mixer_batched_into_one_amixer():
