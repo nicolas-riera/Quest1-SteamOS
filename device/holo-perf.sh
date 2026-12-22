@@ -319,13 +319,16 @@ echo 'kernel.core_pattern=|/usr/local/sbin/q1-core %P %s %t %e' > /etc/sysctl.d/
 # upload fails here): 68 asserts and 4 crashes, 57 MB, after 3.5 hours with Steam restarted often (2026-12-12). The
 # asserts go after 30 minutes; a crash's dump stays a day (vrcompositor's are sometimes the only record of a crash:
 # Steam's handler takes the signal before the kernel's core). Read them on the headset only.
+# SteamVR's logs are in memory too (/tmp/steamvr/logs, quest1-frame-settings): one over 8 MB is emptied. Its writer goes on
+# at its old place or at the end, either way without the memory of what was before.
 cat > /etc/systemd/system/q1-dumps-trim.service <<'EOF'
 [Unit]
-Description=Drop Steam's old minidumps from /tmp (memory)
+Description=Drop Steam's old minidumps and SteamVR's biggest logs from /tmp (memory)
 
 [Service]
 Type=oneshot
 ExecStart=-/usr/bin/find /tmp/dumps -maxdepth 1 -type f ( -name assert_*.dmp -mmin +30 -o -name crash_*.dmp -mmin +1440 ) -delete
+ExecStart=-/usr/bin/find /tmp/steamvr/logs -maxdepth 1 -type f -size +8M -exec truncate -s 0 {} +
 EOF
 cat > /etc/systemd/system/q1-dumps-trim.timer <<'EOF'
 [Unit]
