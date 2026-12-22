@@ -318,3 +318,25 @@ back at 2.2 s, as before. What is left is trackingservice's own start and the ca
 
 Measured in passing: with the panels off the cameras have no frame sync, so the position does not come back until the
 headset is put on (as before).
+
+## 2026-12-22 (later): the world no longer turns 2 s after the wake (issue #55)
+
+The head's position came back sooner that night (above), and the user, worn, saw the view tremble for a few seconds after a
+short sleep. Read 100 times a second in q1trackd's shared memory, headset still on a table: the engine's first poses are
+in a frame of its own, facing whatever way the headset faced as it started. ~2 s later it recognises the saved map and
+the head turns by 83 degrees and moves by 0.35 m within 40 ms. So each wake (and each boot) showed 2 s of a world that
+was not in its place, then a jump. Issue #55 ("the floor's direction seen adjusting") is this; Meta's system covers it
+with its loading screen.
+
+q1trackd now gives the head as not valid until the room is found in the engine's map, 3 s at most, at once without a saved
+room (`q1settle.h`, `test_settle.c`): the panels stay on the dark blue they already show from the wake to the first pose.
+The first picture comes at the same time as the jump did, in its place:
+
+| | First pose given, s after the button | Steps over 15 mm or 2 degrees |
+| --- | ---: | --- |
+| before | 4.0 | 5 within 40 ms at 6.2 s, up to 0.48 m and 30 degrees each |
+| now (3 wakes) | 6.3-6.9 | none |
+
+The trembling itself was not reproduced: the headset did not move. In the user's session Meta's tracker reported dark
+pictures and large corrections for ~20 s after that wake, and vrcompositor ran at 46-65 fps for the first 10 s, short of
+memory (docs/performance.md, "the headset stuttered while a stream started"). To be judged worn.

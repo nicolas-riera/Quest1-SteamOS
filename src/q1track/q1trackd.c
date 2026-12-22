@@ -40,6 +40,7 @@
 #include "q1track_shm.h"
 #include "q1_stick.h"
 #include "q1room.h"
+#include "q1settle.h"
 
 /* ---- bionic process start (crtbegin_dynamic without the NDK) ---- */
 struct structors {
@@ -502,6 +503,7 @@ static int do_serve(double hz)
 		}
 	}
 	int room_state = 0, tracking = 0, last_target = -1, unworn = 0;
+	struct settle settle = {0};
 	int64_t last_worn = 0;
 	fprintf(stderr, "q1trackd: room: %d reference anchors\n", room.nref);
 	float ipd = 0;
@@ -540,6 +542,14 @@ static int do_serve(double hz)
 				last_target = room.target;
 				last_maplog = t;
 			}
+		}
+		if (!settle.done) {
+			const int had = p.valid;
+			if (!settle_ready(&settle, p.valid, room.target != 0, room.have_world || room.nref > 0, t))
+				p.valid = 0; /* not yet in the room's frame: Monado shows its dark blue meanwhile */
+			else if (had)
+				maplog("q1trackd: head given %.1f s after its first pose (%s)", (t - settle.first_ns) * 1e-9,
+				       room.target ? "the room is found" : "the room is not found");
 		}
 		if (p.valid) {
 			float *v[4] = {p.angular_velocity, p.linear_velocity, p.angular_acceleration, p.linear_acceleration};

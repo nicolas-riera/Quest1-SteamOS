@@ -49,6 +49,7 @@ NATIVE = [
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1_stick.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_settle.c", "c", ["-std=gnu11"]),
     ("src/ovrstub/test_ovr_power.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1wmrhal_wait.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1engines_expo.c", "c", ["-std=gnu11", "-lm"]),
