@@ -470,6 +470,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,
 	return r;
 }
 
+static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout l,
+                                                             const VkAllocationCallbacks *alloc)
+{
+	if (rm_forget_layout(l))
+		device_of(device)->DestroyDescriptorSetLayout(device, l, alloc);
+}
+
 static bool qd_insets_pushed(void); // quest1_compat_pipelines.c
 struct qd_insets;
 

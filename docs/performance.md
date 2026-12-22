@@ -3,6 +3,22 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-22: a stream after a stream was slower each time
+
+The render pass merge (`src/vklayer-steamvr/quest1_rpmerge.c`) copies descriptor sets and looks their layouts up in a
+table of the last 256 made. vrcompositor makes ~25 layouts with each stream, and its frames go on with the ones it made
+first. After a few streams (465 layouts) those had been written over: no set could be copied, and every draw ended its
+render pass and began it again. Same boot, dashboard shown over a stream:
+
+| Merged passes in 5 s | Descriptor sets copied | Splits | vrcompositor |
+| ---: | ---: | ---: | --- |
+| 39600 (first stream) | 39600 | 0 | 71.8 fps, 8 ms from present to rendered |
+| 35900 (several streams later) | 544 | 34272 | 50-56 fps, 16-19 ms |
+
+Only a restart of SteamVR brought it back. `quest1_layouts.h` keeps every layout until it is destroyed, and one that a
+known set was made with even longer: a set may outlive its layout, its copy needs one (`test_layouts.c`). Seven streams in
+a row, then three with little memory left: 242 layouts, 0 splits, 70-72 fps.
+
 ## 2026-12-22: the GPU driver's idle pages given back; the size of memory pages, no lever
 
 **KGSL's page pools (`kernel/kgsl-pools.patch`).** The GPU driver keeps pools of pages for its buffers. Two of the four,

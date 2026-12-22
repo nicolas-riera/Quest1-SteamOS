@@ -174,6 +174,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	GET(GetImageSubresourceLayout);
 	GET(CreateGraphicsPipelines);
 	GET(CreateDescriptorSetLayout);
+	GET(DestroyDescriptorSetLayout);
 	GET(CreatePipelineLayout);
 	GET(DestroyPipeline);
 	GET(CreateRenderPass);
@@ -323,6 +324,7 @@ static PFN_vkVoidFunction device_intercept(const char *name)
 	I("vkDestroyFence", qd_DestroyFence)
 	I("vkCreateGraphicsPipelines", CreateGraphicsPipelines)
 	I("vkCreateDescriptorSetLayout", CreateDescriptorSetLayout)
+	I("vkDestroyDescriptorSetLayout", DestroyDescriptorSetLayout)
 	I("vkCreatePipelineLayout", CreatePipelineLayout)
 	I("vkDestroyPipeline", DestroyPipeline)
 	I("vkCreateRenderPass", CreateRenderPass)

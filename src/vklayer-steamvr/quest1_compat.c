@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "quest1_import_twin.h"
+#include "quest1_layouts.h"
 #include "quest1_logcap.h"
 #include "quest1_registry.h"
 #include "quest1_repeat.h"
@@ -248,6 +249,7 @@ struct device
 	PFN_vkGetImageSubresourceLayout GetImageSubresourceLayout;
 	PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
 	PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout;
+	PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
 	PFN_vkCreatePipelineLayout CreatePipelineLayout;
 	PFN_vkDestroyPipeline DestroyPipeline;
 	PFN_vkCreateRenderPass CreateRenderPass;
