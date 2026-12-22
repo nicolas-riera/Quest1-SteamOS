@@ -68,7 +68,8 @@ while :; do
 	# published immediately, and querying the bus name while upowerd enumerates devices would block it.
 	if [ $n -gt 0 ] && { [ $((n % 6)) -eq 1 ] || [ $st != "$last" ]; }; then
 		full=0 left=0
-		if [ -e /run/systemd/units/invocation:upower.service ]; then # it runs
+		# It runs: a link to an ID, not to a file, so -L (-e is always false: no time to full, "0h 0min", 2026-12-22).
+		if [ -L /run/systemd/units/invocation:upower.service ]; then
 			set -- $(busctl --timeout=1s get-property $U TimeToFull TimeToEmpty 2>/dev/null) # "x 0", "x 5400"
 			full=${2:-0} left=${4:-0}
 		fi
