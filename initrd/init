@@ -118,7 +118,9 @@ if [ "$MODE" = holo ]; then
 	phase discover
 	ROOT=
 	phase mount-start
-	if mount -t ext4 -o rw,noatime $UD /data; then
+	# lazytime: a file written to changes its date in memory only. With the date on the disk, a write to a log could wait for
+	# the journal, 425 ms in SteamVR's render thread with little memory left (2026-12-22, docs/performance.md)
+	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
 		phase userdata-mounted
 		if q1_select /data "$(cat /proc/cmdline)"; then
 			# full install (the PC installer): userdata holds the versions of the system (rootsel.sh), or is the root
@@ -127,7 +129,7 @@ if [ "$MODE" = holo ]; then
 			q1_mount /data "$Q1_ID" /newroot && ROOT=userdata
 			echo "$Q1_ID" > /run/quest1-root
 		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
-			&& { log "$(loopdio $LOOP 2>&1)"; mkdir -p /image; mount -t ext4 -o rw,noatime $LOOP /image; } \
+			&& { log "$(loopdio $LOOP 2>&1)"; mkdir -p /image; mount -t ext4 -o rw,noatime,lazytime $LOOP /image; } \
 			&& q1_select /image "$(cat /proc/cmdline)" && log "version $Q1_ID ($Q1_WHY)" \
 			&& q1_mount /image "$Q1_ID" /newroot; then
 			# dual boot: the system image in Android's userdata, which stays reachable as /userdata

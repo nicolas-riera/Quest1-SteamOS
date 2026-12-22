@@ -58,6 +58,8 @@ cat > /usr/local/sbin/quest1-frame-settings <<'EOF'
 import glob, json, os, shutil, sys
 
 P = "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"
+PATHS = "/home/steamos/.config/openvr/openvrpaths.vrpath"
+LOGS = "/tmp/steamvr/logs"
 FRAME = {
     "dashboard": {
         # power menu (Steam's VR UI shows Sleep / Restart / Shut down; SteamVR calls logind)
@@ -134,6 +136,28 @@ PORT = {
        ("frame_hmd", "frame_controller", "deckard", "oculus", "lighthouse", "htc", "indexcontroller")},
 }
 
+def logs_in_memory(paths, logs, owner):
+    """SteamVR's logs and its clients' (Steam's, vrlink's, ours) go to memory: vrcompositor's render thread writes some of
+    them itself, and on the disk one line waited 425 ms for the file system's journal with little memory left (2026-12-22,
+    docs/performance.md). ~2 MB; SteamVR's start drops those of the time before (quest1-steamvr.service)."""
+    for d in (os.path.dirname(logs), logs):
+        os.makedirs(d, exist_ok=True)
+        os.chown(d, owner.st_uid, owner.st_gid)
+    try:
+        with open(paths) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    if d.get("log") == [logs]:
+        return
+    d["log"] = [logs]
+    st = os.stat(paths)
+    with open(paths + ".tmp", "w", newline="\n") as f:
+        json.dump(d, f, indent="\t")
+    os.chown(paths + ".tmp", st.st_uid, st.st_gid)
+    os.replace(paths + ".tmp", paths)
+
+
 def main():
     if os.path.exists(P) and not os.path.exists(P + ".pre-frame"):
         shutil.copy2(P, P + ".pre-frame")
@@ -162,8 +186,9 @@ def main():
     for k in [k for k in s if "crash" in k.lower() or ("safemode" in k.lower() and k != "enableSafeMode")]:
         del s[k]
     d.setdefault("driver_quest1", {})["blocked_by_safe_mode"] = False
-    for f in glob.glob("/home/steamos/.local/share/Steam/logs/vrhw_*.vdf"):
+    for f in glob.glob("/home/steamos/.local/share/Steam/logs/vrhw_*.vdf") + glob.glob(LOGS + "/vrhw_*.vdf"):
         os.remove(f)
+    logs_in_memory(PATHS, LOGS, os.stat(os.path.dirname(P)))
     tmp = P + ".tmp"
     with open(tmp, "w", newline="\n") as f:
         json.dump(d, f, indent=3)
@@ -205,7 +230,7 @@ $ENV
 Environment=QUEST1_COMPAT_SPIRV=
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
 ExecStartPre=+/usr/local/sbin/quest1-frame-settings
-ExecStartPre=/bin/sh -c 'rm -f /home/steamos/.local/share/Steam/logs/vr*.txt'
+ExecStartPre=/bin/sh -c 'rm -f /home/steamos/.local/share/Steam/logs/vr*.txt /tmp/steamvr/logs/vr*.txt'
 # SteamVR's own qgl_config.txt (written above): the Adreno blob renders vrcompositor's passes straight to memory
 BindReadOnlyPaths=-/etc/quest1/qgl_config-steamvr.txt:/data/vendor/gpu/qgl_config.txt
 # what SteamVR's setcap'd launcher gives it on desktop Linux: vrcompositor's RenderThread and SignalThread run

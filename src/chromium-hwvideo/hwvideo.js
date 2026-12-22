@@ -8,7 +8,7 @@
 // hardware's are untouched. What the hardware decodes is asked of the browser itself (Media Capabilities,
 // powerEfficient), so a codec that gets a hardware decoder later is offered again without a change here. VP9 is the
 // exception: decoded in hardware, it still drops more frames than H.264 on YouTube's page with the panels on (2026-12-22:
-// 25-50 % against 12-39 % at 1080p60, docs/desktop.md), so YouTube stays on H.264 until that is solved.
+// 14-19 % against 2-3 % at 1080p60, docs/desktop.md), so YouTube stays on H.264 until that is solved.
 (() => {
   const softwareOnly = new Set(['vp8', 'vp9', 'av1']); // until the browser says otherwise
   const family = (type) => {
