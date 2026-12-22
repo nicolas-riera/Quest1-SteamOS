@@ -12,7 +12,9 @@
 //
 // So those draws go into buffers of their own: a set of one per eye for each swapchain image (the frame's own, so it
 // is never drawn into while Monado may still read it: with 3 sets, 1 frame in 7 found none free, as Monado may still
-// hold three images while a fourth renders), the eye render's size, made at the first such draw (~80 MB). Monado draws
+// hold three images while a fourth renders), the eye render's size, asked for at the first such draw (~80 MB) and made
+// by a thread; until they are there the overlay stays in the frame. Made by the render thread, they held a frame for
+// 442 ms with little memory left (user, worn, 2026-12-22, as the headset had just been put on). Monado draws
 // them over the re-projected frame with the lens only, and only over the part of the panel they cover (Q1D_FRAME's
 // hud and hud_rect).
 //
@@ -176,14 +178,14 @@ static bool qh_classify(VkCommandBuffer cb, int eye, float rect[4])
 	return true;
 }
 
-//! The buffers, made once (any thread: Vulkan objects of the device). False if they cannot be.
-static bool qh_make(struct qd_swapchain *sc)
+//! The thread that makes the buffers, once (Vulkan objects of the device, that nothing else uses before hud_made).
+static void *qh_make(void *arg)
 {
-	if (sc->hud_made)
-		return true;
-	if (sc->hud_failed)
-		return false;
-	sc->hud_failed = true;
+	struct qd_swapchain *sc = arg;
+	// born with the render thread's realtime priority
+	const struct sched_param normal = {.sched_priority = 0};
+	pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal);
+	pthread_setname_np(pthread_self(), "q1 hud buffers");
 	VkFormat formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
 	VkImageFormatListCreateInfo fl = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, 2, formats};
 	VkExternalMemoryImageCreateInfo emi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, &fl};
@@ -202,17 +204,32 @@ static bool qh_make(struct qd_swapchain *sc)
 			                       &sc->hud_fd[s][h], &sc->hud_stride_px[s][h], &sc->hud_ubwc[s][h]);
 			if (r != VK_SUCCESS) {
 				LOG("head-locked overlays: buffer %d/%d: %d: they stay in the frame\n", s, h, r);
-				return false;
+				return NULL;
 			}
 		}
 	pthread_mutex_lock(&sc->mutex);
 	sc->hud_made = true;
-	sc->hud_failed = false;
 	pthread_mutex_unlock(&sc->mutex);
 	LOG("head-locked overlays: drawn apart, %u x 2 buffers %ux%u (%s)\n",
 	    sc->count < Q1D_HUD_SETS ? sc->count : (uint32_t)Q1D_HUD_SETS, qs_scene_w, qs_scene_h,
 	    sc->hud_ubwc[0][0] ? "UBWC" : "linear");
-	return true;
+	return NULL;
+}
+
+//! Whether the buffers are there; asks for them the first time (render thread).
+static bool qh_ready(struct qd_swapchain *sc)
+{
+	pthread_mutex_lock(&sc->mutex);
+	const bool made = sc->hud_made;
+	if (!made && !sc->hud_failed && !sc->hud_thread_running) {
+		const int e = pthread_create(&sc->hud_thread, NULL, qh_make, sc);
+		sc->hud_thread_running = e == 0;
+		sc->hud_failed = e != 0;
+		if (e)
+			LOG("head-locked overlays: no thread to make their buffers (%d): they stay in the frame\n", e);
+	}
+	pthread_mutex_unlock(&sc->mutex);
+	return made;
 }
 
 //! Hands the buffers to Monado on socket fd. Call with sc->mutex held.
@@ -274,7 +291,7 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 	pthread_mutex_lock(&qs_twin_lock);
 	struct qd_swapchain *sc = qs_direct_scs[0];
 	pthread_mutex_unlock(&qs_twin_lock);
-	if (!sc || (uint32_t)idx >= sc->count || sc->mon_sock < 0 || !qh_make(sc)) {
+	if (!sc || (uint32_t)idx >= sc->count || sc->mon_sock < 0 || !qh_ready(sc)) {
 		qh_stat_fallbacks++;
 		return false;
 	}

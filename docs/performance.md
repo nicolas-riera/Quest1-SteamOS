@@ -60,6 +60,11 @@ When memory runs out all the same, q1-memguard ends Steam's web UI whole instead
 a stream goes on, Steam starts it again. A page ended alone made SteamVR 2.19.3 crash 5 times in ~26 (issue #12: this is a
 way to reproduce it).
 
+The layer held a picture too: the first head-locked overlay (the volume, a notification) had its 8 buffers, ~80 MB, made
+by vrcompositor's render thread, 442 ms in the worn session, just after the headset was put on. A thread makes them now
+(`qh_ready`, quest1_hud.c) and the overlay stays in the frame until they are there, ~40 ms later. Alternated, 420 MB
+available, a still overlay taken for a head-locked one by a test build: 54 and 236 ms held before, 24 ms at most now.
+
 Left: the first dashboard and controllers shown after a start of SteamVR hold a picture 270 ms, with memory to spare.
 
 ## 2026-12-22: a stream after a stream was slower each time

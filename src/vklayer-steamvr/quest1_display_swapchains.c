@@ -73,7 +73,9 @@ struct qd_swapchain
 	int hud_fd[Q1D_HUD_SETS][2];
 	uint32_t hud_stride_px[Q1D_HUD_SETS][2];
 	bool hud_ubwc[Q1D_HUD_SETS][2];
-	bool hud_made, hud_failed;
+	bool hud_made, hud_failed;     //!< under mutex
+	pthread_t hud_thread;          //!< makes them (qh_ready)
+	bool hud_thread_running;
 	struct qhr hud_dirty[Q1D_HUD_SETS][2]; //!< where each buffer holds anything (quest1_hud_rect.h)
 	bool hud_known[Q1D_HUD_SETS][2];
 	int hud_sent_sock;              //!< 1 + the Monado socket the buffers went to, 0 none
@@ -491,6 +493,8 @@ static void qd_destroy(struct qd_swapchain *sc)
 		qs_wake(sc);
 		pthread_join(sc->fence_thread, NULL);
 	}
+	if (sc->hud_thread_running)
+		pthread_join(sc->hud_thread, NULL);
 	for (uint32_t i = 0; i < QD_MAX_IMAGES; i++)
 		if (sc->fences[i])
 			sc->d->DestroyFence(sc->device, sc->fences[i], NULL);
