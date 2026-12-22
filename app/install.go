@@ -90,14 +90,24 @@ func (a *App) startInstaller() (*Agent, info, error) {
 	if err := ag.Wait(3 * time.Minute); err != nil {
 		return nil, in, errors.New("the installer did not come up on the USB network (is the USB NCM driver installed?)")
 	}
+	a.stopTunnels()
+	a.unlend = make(chan struct{})
 	for i := 0; i < 4; i++ {
-		go ag.Tunnel()
+		go ag.Tunnel(a.unlend)
 	}
 	if err := ag.Get("/info", &in); err != nil {
 		return nil, in, err
 	}
 	a.step("boot", "done")
 	return ag, in, nil
+}
+
+// stopTunnels ends the ones of the installer before: they dialled a headset that had left until the program ended.
+func (a *App) stopTunnels() {
+	if a.unlend != nil {
+		close(a.unlend)
+		a.unlend = nil
+	}
 }
 
 // waitCharge: the headset must not run out of battery while its storage is written: at least minBattery %, as at the
@@ -247,6 +257,7 @@ func (a *App) flash(ag *Agent, first bool) error {
 	a.dev.Fastboot(a.serial, "reboot")
 	a.step("flash", "done")
 	a.agent = nil
+	a.stopTunnels()
 	os.RemoveAll(a.big)
 	a.emit(map[string]any{"type": "done", "first": first})
 	return nil
@@ -382,12 +393,18 @@ func (g *Agent) Save(path, out string) error {
 
 // Tunnel lends the headset one outgoing connection at a time (installer/agent.py GET /tunnel): the headset
 // sends "host:port\n", we connect there, answer "OK\n" and copy bytes both ways. Only outgoing connections
-// from the PC, so no firewall prompt.
-func (g *Agent) Tunnel() {
+// from the PC, so no firewall prompt. Until stop is closed.
+func (g *Agent) Tunnel(stop <-chan struct{}) {
 	host := strings.TrimPrefix(g.base, "http://")
 	for {
+		wait := time.Duration(0)
 		if err := g.tunnelOnce(host); err != nil {
-			time.Sleep(time.Second)
+			wait = time.Second
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(wait):
 		}
 	}
 }

@@ -39,6 +39,7 @@ type App struct {
 	busy   bool
 	serial string
 	agent  *Agent               // the installer running on the headset (Connect)
+	unlend chan struct{}        // closed: the tunnels lent to the last installer stop (Agent.Tunnel)
 	latest string               // the published version's commit
 	sink   func(map[string]any) // tests: gets the events in place of the page
 }
