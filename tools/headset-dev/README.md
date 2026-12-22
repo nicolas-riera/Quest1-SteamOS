@@ -50,6 +50,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   recording: only with the wearer's go (docs/sleep.md, 2026-12-22).
 - `sharpchart.py make OUT.265`, `sharpchart.py compare A.ppm B.ppm`: a chart for the stream simulator, and how much of its detail two
   photographs of Monado's output have (docs/streaming.md, 2026-12-22, issue #140).
+- `horizon.py S [STEP]`: during a Steam Link VR stream, how long the PC allows from a picture's start to the moment it is to be seen
+  (64 ms on the table), second by second, read off the network. It rises when pictures come late (docs/streaming.md, 2026-12-22).
 - `decwait.py [S]`: during a Steam Link VR stream, how long each decoded picture waits before vrlink submits it, and the time between
   submits (docs/streaming.md, 2026-12-22).
 - `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.

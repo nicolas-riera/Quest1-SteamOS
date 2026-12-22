@@ -2902,6 +2902,51 @@ a real stream, 30 s: no late commit, no picture a period late, 359 decoded and 3
 In all since the morning, for a game: ~9 ms in vrlink, 3 at the tick, and the 14 ms that one picture in six took more. To be judged
 worn.
 
+## 2026-12-22: a picture that comes late made the next ones late too (issues #45, #161)
+
+Worn that evening, with the above: "better, but not ideal yet, and a few small lags". The PC's `vrlink_aftm` log of the last minute of
+that session, 4099 pictures, medians in ms:
+
+| Game | Encode | Send | Decode (with the 5 said on top) | Decoded to taken by vrlink | Taken to the light | In all |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 8.0 | 5.8 | 18.0 | 23 (14 to 33) | 27.7 | 87.7 |
+
+On the table the wait before vrlink takes a picture is 0.6 ms (5.6 without the 5 said on top), steady. Worn, it jumped by 7 to 14 ms
+every few seconds and went back slowly.
+
+**Why.** vrlink does not take the newest picture: each picture's header (05 02, data +0x100) holds the time the PC wants it seen,
+and vrlink takes the one nearest to the time it draws for (`vrlink` 0x38968). That time less the PC's own time of the picture (+0) is
+what the PC allows in all, 64 ms on the table: `tools/headset-dev/horizon.py` reads it off the network, second by second. The PC
+sets it by the end of each decoding that vrlink reports (above): one that ended later than allowed is added at once, and 2.7 ms a
+second are taken back. So one late picture makes all of the next ones late for seconds, and the next late one comes before that is
+over. A test build that received nothing for some ms every so often (a radio pause) gave the PC's log of the worn session, line
+for line (`THROTTLE EVENT: 14155`, `Bad link event: d=14.1 ms ... holdoff 1`), and what the PC allows went to 70-86 ms.
+
+**Now** the shim says no decoding ended later than 99 % of those of the last 8 s did (`quest1_late_decode.h`). A lasting change
+is said as it is within 6 pictures.
+
+| What the PC allows, ms, Beat Saber's menu over Wi-Fi | Before | Now |
+| --- | ---: | ---: |
+| no pause | 64 | 64 |
+| 30 ms without data every 4 s | 70-77 | 64-67 |
+| the same with the usual (median) and 3 ms as the limit: 50 ms every 4 s | 84-86 | 64 |
+| 25 ms every second | 71-77 | 64 |
+
+The price: a late picture that used to find room is now shown a period late, or not at all. On the log of the worn session,
+simulated, 81 ms allowed instead of 95 and 42 pictures a minute that miss their moment instead of 17; with 98 % 77 ms and 59, with
+the median and 3 ms 68 and 268. To be judged worn. In that log, of the 293 pictures more than 8 ms late, the network was the reason
+of 183, the PC's encoding of 89, the decoder of 20.
+
+Tried on the way:
+- the time in the header moved 14 or 28 ms earlier: vrlink shows the pictures sooner, but the PC goes on allowing as much (it
+  marks them "Mispredicted"), and places the head and the hands for a moment that late;
+- each picture acknowledged as decoded once received whole: no `THROTTLE EVENT` any more, but the PC allows as much more as before;
+- dropping a decoded picture (vrlink does it for one with an error flag) would not help: no picture waits behind another.
+- `tools/headset-dev/decwait.py` cannot tell a wait from the same wait and one period more: 13 ms there was 27.
+
+**Issue #161, 10 minutes** of Beat Saber's menu over Wi-Fi (before this change, panels on, nobody wearing it): 71.8 pictures a
+second, none a period late of ~43 000, 3 never shown; the PC counted 0 to 3 pictures late or mispredicted in each 15 s.
+
 ## 2026-12-22: the sharp centre lost its detail in our copy (issue #140)
 
 The PC sends each eye twice: the whole view, and its centre again in a view of its own, as large (the inset). Our layer made

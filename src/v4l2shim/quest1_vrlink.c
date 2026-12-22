@@ -50,6 +50,7 @@
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
 #include "quest1_decode_margin.h"
+#include "quest1_late_decode.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -1880,7 +1881,18 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 		if (m[1] == 0x0f && mlen >= 4) {
 			struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
 			clock_gettime(CLOCK_MONOTONIC_RAW, &t);
-			put32(m + 8, q1_decode_end(get32(m + 8), (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000)));
+			uint32_t end = q1_decode_end(get32(m + 8), (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000));
+			uint16_t pc = get16(m + 2); // the PC's number, put back above
+			const struct gframe *gf = &gate_frames[pc % GATE_FRAMES];
+			if (end != get32(m + 8) && gf->have_t && gf->pc == pc) {
+				static struct q1_late late;
+				static uint16_t last_pc;
+				static int32_t last_said;
+				if (pc != last_pc) // a picture is in several messages
+					last_said = q1_late_said(&late, (int32_t)(end - gf->t)), last_pc = pc;
+				end = gf->t + (uint32_t)last_said;
+			}
+			put32(m + 8, end);
 		}
 		// While a keyframe is awaited vrlink decodes nothing, so it acknowledges nothing, and the frames the gate drops
 		// stay in the PC's count of frames sent and not acknowledged (dTXQ, docs/streaming.md): above 5 its sender
