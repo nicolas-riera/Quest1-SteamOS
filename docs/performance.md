@@ -83,6 +83,20 @@ Only a restart of SteamVR brought it back. `quest1_layouts.h` keeps every layout
 known set was made with even longer: a set may outlive its layout, its copy needs one (`test_layouts.c`). Seven streams in
 a row, then three with little memory left: 242 layouts, 0 splits, 70-72 fps.
 
+## 2026-12-22: what the controllers cost, and other closed leads
+
+- **The two controllers drawn cost 0.7-0.8 ms of GPU a vsync**, not the ~2 ms noted before (issue #56): both held
+  connected, the model replaced by one with 64x64 textures, by a tiny one, by the real one, alternated on one boot. Two
+  thirds of it are the reads of their 2048x2048 textures, which have their mips, UBWC and 16x anisotropy already:
+  nothing to take there without a softer picture.
+- **kswapd on the big cores** (it may run on CPUs 0-3 only, with the tracking): no difference in two pairs of runs of the
+  stream's start with 460 MB locked.
+- **zram's compression.** 6000 pages of the web UIs, one big core, user space: zstd at its level 3 takes 58 us a page for
+  5.5x, 19 us to read back; level 1 50 us for 5.3x; lz4 15 us for 3.6x, 5 us back. lz4 would cost 70-100 MB of RAM for
+  what is swapped in an evening. Kept.
+- **YouTube without the copy out of the decoder's buffers** (a test driver that skips it): H.264 1080p60 dropped 30 and
+  24 % of its frames against 43 and 35 % with it. Most of the drops are elsewhere (GPU and big cores busy).
+
 ## 2026-12-22: the GPU driver's idle pages given back; the size of memory pages, no lever
 
 **KGSL's page pools (`kernel/kgsl-pools.patch`).** The GPU driver keeps pools of pages for its buffers. Two of the four,

@@ -709,3 +709,14 @@ and 2.3 / 10.0 % after, vrcompositor 71.6-71.9 either way. No kgsl fault or rese
 at the panels' rate, and a heavy WebGL page gets the GPU vrcompositor leaves (half its frame rate). A faster page
 needs vrcompositor's own GPU time lower (docs/performance.md, 2026-12-03: the dashboard's environment and its
 dim/reflection passes, all visible).
+
+## 2026-12-22: heavy loads held without an app ended (issue #17)
+
+With Steam, SteamVR and the dashboard running, panels on:
+
+- **Five YouTube tabs playing in Chromium**, 6 minutes, the tab shown changed all along: 331 MB available at the lowest,
+  no process ended by q1-memguard. Chromium's budget (`app.slice`, 768 MB before its pages are reclaimed) does it.
+- **Desktop mode**: its start takes MemAvailable from 973 to 492 MB with one picture in 72 missed now and then (70.8-71.8
+  fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
+  nothing swapped in 40 s.
+- Together with a stream it is still too much for 4 GB: not tried, and not asked for.
