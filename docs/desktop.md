@@ -473,10 +473,17 @@ of them, with 55 hidden and 55 shown again, 240p to 3840x2160, one that changes 
 Decoding alone, with the copy to the surfaces: 1080p at ~220 frames a second, 1440p at ~150, 2160p at ~73, for 3 to 4
 times less CPU than libavcodec's software decoder.
 
-In Chromium, Media Capabilities now calls VP9 power efficient, so our extension offers it to YouTube with no change.
-YouTube, panels off, 8 s each: 720p60 2.7 % dropped, 1440p60 1.5 %, 2160p60 5.1 %. With the panels on the page's drawing
-is what bounds the video (next section), not measured again with VP9. 2160p takes memory: 240 MB were available at the
-lowest, against ~530 at 1440p, and the panels cannot show more than 1440 lines.
+In Chromium, Media Capabilities now calls VP9 power efficient. YouTube, panels off, 8 s each: 720p60 2.7 % dropped,
+1440p60 1.5 %, 2160p60 5.1 %. 2160p takes memory: 240 MB were available at the lowest, against ~530 at 1440p, and the
+panels cannot show more than 1440 lines.
+
+**With the panels on, YouTube is worse in VP9 than in H.264**, so the extension keeps hiding VP9 from YouTube's pages
+(other sites get it). The same video at 1080p60 in one Chromium, the codecs alternated, dropped: VP9 43, 27, 50, 25 %,
+H.264 23, 20, 12, 39 %. A bare page that plays a local 1080p60 clip drops 1-3 % in VP9 and 0-1 % in H.264 (7 % once), so it is
+the load of YouTube's page that tells them apart. From packet to surface, VP9 takes about twice as long: 25 ms (median)
+against 13 on the bare page, up to 57 against 21-32 on YouTube's. The copy of each frame into its surface takes 2-3 ms
+on the bare page and 3-7 ms on YouTube's, in both codecs, on cores that are already full: letting venus write into the
+surfaces is the next thing to try.
 
 ### With the panels on (2026-12-05 evening)
 

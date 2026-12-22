@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Quest 1 hardware video",
   "version": "1.0",
-  "description": "Makes YouTube pick the codecs the headset decodes in hardware (H.264, VP9) over AV1, which it would decode in software.",
+  "description": "Makes YouTube pick the codecs the headset plays best (H.264, decoded in hardware) over VP9 and AV1.",
   "content_scripts": [
     {
       "matches": ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*"],
