@@ -29,6 +29,8 @@ After=android-gralloc.service android-configstore.service
 # 2026-12-20, the user comparing with a Frame's shutdown). Boot is unchanged: android-tracking-boot starts this stack
 # in one blocking transaction ordered before Monado already.
 After=android-sensors-hal.service android-trackingservice.service android-q1trackd.service
+# never given up: without it the panels stay black until a reboot (systemd's default: five starts in 10 s)
+StartLimitIntervalSec=0
 
 [Service]
 # the IPC socket must be connectable by steamos (SteamVR's driver_quest1 is an OpenXR client)

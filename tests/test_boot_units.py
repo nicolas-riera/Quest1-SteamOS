@@ -894,3 +894,22 @@ def test_vrserver_gets_its_weight_from_the_unit(tmp_path):
     command = post[0].split("'", 1)[1][:-1].replace("/proc/", "proc-")
     subprocess.run([sh, "-c", command.replace("/autogroup", "-autogroup")], cwd=tmp_path, check=True, env=dict(os.environ, MAINPID="42"))
     assert (tmp_path / "proc-42-autogroup").read_text().strip() == "-10"
+
+
+def test_what_the_picture_needs_is_never_given_up():
+    """systemd stops restarting a unit past its start limit, and the headset then stays black (SteamVR, Monado) or dark blue
+    (the tracking) until a reboot, as on 2026-12-22. No limit for these, and a pause between two starts."""
+    wanted = {
+        "holo-frame-mode.sh": ["system/quest1-steamvr.service", "system/quest1-frame-dashboard.service"],
+        "holo-monado.sh": ["system/monado.service"],
+        "holo-android-hals.sh": ["android-hwservicemanager.service", "android-$1.service"],
+        "holo-android-tracking.sh": ["android-$1.service"],
+    }
+    for script, units in wanted.items():
+        text = read(DEVICE / script)
+        for unit in units:
+            m = re.search(r"cat > \S*" + re.escape(unit) + r" <<'?EOF'?\n(.*?)\nEOF\n", text, re.S)
+            assert m, "%s: no %s" % (script, unit)
+            head, service = m.group(1).split("\n[Service]\n")
+            assert re.findall(r"^StartLimit\w+=.*$", head, re.M) == ["StartLimitIntervalSec=0"], unit
+            assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit

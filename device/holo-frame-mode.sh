@@ -195,8 +195,9 @@ Description=SteamVR (Frame mode: vrserver + vrcompositor with driver_quest1)
 Requires=monado.service
 Wants=steam.service quest1-vrsession.service quest1-frame-dashboard.service
 After=monado.service xvfb.service steam.service
-StartLimitIntervalSec=120
-StartLimitBurst=5
+# never given up: five starts in two minutes was the limit, and past it the headset stayed black until a reboot
+# (2026-12-22, Steam's shared memory broken by a crash: vrserver died at once, three times, then again with the next Steam)
+StartLimitIntervalSec=0
 
 [Service]
 User=steamos
@@ -351,8 +352,8 @@ Description=SteamVR dashboard process (Steam's VR UI as main panel), opened at s
 Requires=quest1-steamvr.service
 After=quest1-steamvr.service quest1-vrsession.service
 PartOf=quest1-steamvr.service
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# as SteamVR above: never given up
+StartLimitIntervalSec=0
 
 [Service]
 User=steamos

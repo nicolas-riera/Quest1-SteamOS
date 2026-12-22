@@ -506,3 +506,21 @@ The boot's other starts are not later (Monado 10.9-11.6 s, as before). The sound
 pulse sink (`GST_DEBUG=pulse:2` in q1splash-play, "Got underflow"); the one logged at the movie's end, 20 ms before
 its last frame, is the sound running out. q1splash's "late" count now starts at 1.5 movie frames (it was two). What
 only a person wearing it can judge: whether the movie now looks smooth.
+
+## 2026-12-22 What the picture needs is never given up
+
+20 Steam restarts in a row, played as a test, ended once with a headset that would have stayed black until a reboot. Two causes,
+one after the other:
+
+1. **Steam's shared memory left broken.** A client of Steam's (vrserver, that time) had crashed while it made one of its shared
+   segments. From then on whoever mapped that segment died of SIGBUS: Steam's web UI every 10 s, 11 times, always in
+   `CGamepadAPITask`, so no dashboard; vrserver as it started. The segment's file is there with a size of 0; only a new Steam
+   makes it again. `q1-core`, the kernel's core dump handler (`holo-perf.sh`), sees each of these deaths: at the third one of
+   Steam's or SteamVR's processes within 60 s it restarts Steam, once in 3 minutes at most.
+2. **systemd gave SteamVR up**: `quest1-steamvr.service` allowed five starts in two minutes, then stayed `failed`, with a healthy
+   Steam beside it. The same limit, or systemd's own (five in 10 s), was on the dashboard, on Monado and on Meta's tracking
+   services. None has one any more (`StartLimitIntervalSec=0`). Each waits between two starts, the Android services longer after
+   each failure (up to 20 s).
+
+Checked on the headset: vrserver killed seven times in a row, 2 s apart, SteamVR, the dashboard and Steam's page back within the
+30 s that followed; three SIGBUS sent to Steam's web UI, Steam restarted at the third by itself, its UI back.

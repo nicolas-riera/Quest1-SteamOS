@@ -283,6 +283,22 @@ umask 077
 D=/var/lib/q1-cores
 mkdir -p -m 700 $D
 log() { echo "q1-core: $4 (pid $1) signal $2: $5" > /dev/kmsg; }
+# Steam's shared memory broken: Steam's web UI and vrserver then die of SIGBUS (7) as they start, again and again, until
+# Steam itself starts anew (2026-12-22: 11 times, no dashboard, SteamVR down; a crash of one of its clients had left it so).
+# Three of Steam's or SteamVR's processes within 60 s: Steam is restarted, once in 3 minutes at most.
+steam_bus() { # PID SIGNAL RUNDIR
+	[ "$2" = 7 ] || return 0
+	case "$(readlink "${PROC:-/proc}/$1/exe")" in */Steam/* | /opt/steamvr/*) ;; *) return 0 ;; esac
+	now=$(date +%s)
+	echo "$now" >> "$3/q1-steam-bus"
+	[ "$(awk -v n="$now" 'n - $1 < 60' "$3/q1-steam-bus" | wc -l)" -ge 3 ] || return 0
+	[ $((now - $(cat "$3/q1-steam-bus.last" 2>/dev/null || echo 0))) -ge 180 ] || return 0
+	echo "$now" > "$3/q1-steam-bus.last"
+	rm -f "$3/q1-steam-bus"
+	echo "q1-core: Steam's shared memory is broken: Steam restarted" > "${KMSG:-/dev/kmsg}"
+	systemctl --no-block restart steam.service
+}
+steam_bus "$1" "$2" /run 2>/dev/null
 exec 9> $D/.lock
 if ! flock -n 9; then
 	log "$@" "dropped (another dump is being written)"; exit 0
