@@ -171,7 +171,7 @@ COMPONENTS = {
     "device-tests": dict(owns=["src/lsetest/", "src/mdptest/"], build="host", lang=C,
                          entries=[("src/lsetest/lsetest.c", [])], tests=[],
                          headset="they are device tests themselves"),
-    "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py"], headset="Steam's UI"),
+    "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py"], headset="every script runs on the headset only"),
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py"],

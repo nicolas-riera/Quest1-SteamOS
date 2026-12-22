@@ -801,3 +801,9 @@ port). Not checked: such a wake with headphones in.
 
 Also, q1qamd's mute at take-off (above, 2026-12-15): when it was restarted while the headset was off, it forgot the devices it
 had muted if PipeWire had not made them yet, and the sound stayed muted. It waits for them, 60 s at most.
+
+2026-12-22 (user, twice): the microphone was silent in every app until its volume was moved in Steam's quick settings, which
+showed it at full. The log of the boot: "unmuted sources []", and a second later "taken off: muted sources ['quest1-mic',
+'quest1-mic-aec']", without `quest1-mic-clean`, the one apps record. q1qamd had looked before WirePlumber gave that device the mute
+it had before the restart, then took it for the user's own, each time the headset was put on. For its first minute it now looks
+again, every 2 s, at what it had to bring back, once per device. `tests/test_unworn_mute.py`; not on the headset yet.

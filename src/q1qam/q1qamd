@@ -247,8 +247,17 @@ def pa_muted(kind, name):
     return out is not None and "yes" in out
 
 
+# The first minute, WirePlumber may still give a device the mute it had before the restart, after we looked at it. Seen
+# 2026-12-22: "unmuted sources []" at the boot, then quest1-mic-clean, the microphone apps use, was muted; taken for the
+# user's own mute from then on, it stayed so each time the headset was put on, until they moved its volume. So what was
+# to be brought back is looked at again during that minute, once per device.
+START_S = 60
+
+
 def mute_loop():
     started = time.monotonic()
+    late = {}  # {"source": names brought back in the first minute}
+    looked = started
     while True:
         try:
             unworn = os.path.exists(UNWORN)
@@ -261,7 +270,8 @@ def mute_loop():
                         names = pa_devices(kind)
                         if names is None:
                             continue
-                        done[kind] = [n for n in names if not pa_muted(kind, n)]
+                        again = late.pop(kind, ())
+                        done[kind] = [n for n in names if n in again or not pa_muted(kind, n)]
                         for n in done[kind]:
                             pactl("set-%s-mute" % kind, n, "1")
                         log("taken off: muted", kind + "s", done[kind])
@@ -270,9 +280,12 @@ def mute_loop():
                         names = pa_devices(kind)
                         if names is None:
                             continue
-                        if any(n not in names for n in done[kind]) and time.monotonic() - started < 60:
+                        if any(n not in names for n in done[kind]) and time.monotonic() - started < START_S:
                             continue  # taken off, then restarted: PipeWire may still be making its devices
-                        back = [n for n in done.pop(kind) if n in names and pa_muted(kind, n)]
+                        ours = done.pop(kind)
+                        back = [n for n in ours if n in names and pa_muted(kind, n)]
+                        if time.monotonic() - started < START_S:
+                            late[kind] = [n for n in ours if n not in back]
                         for n in back:
                             pactl("set-%s-mute" % kind, n, "0")
                         log("unmuted", kind + "s", back)
@@ -282,6 +295,17 @@ def mute_loop():
                         _json_save(MUTED_FILE, done)
                     else:
                         os.unlink(MUTED_FILE)
+            if late and time.monotonic() - looked >= 2:
+                looked = time.monotonic()
+                for kind in list(late):
+                    back = [n for n in late[kind] if pa_muted(kind, n)]
+                    for n in back:
+                        pactl("set-%s-mute" % kind, n, "0")
+                    late[kind] = [n for n in late[kind] if n not in back]
+                    if back:
+                        log("unmuted", kind + "s", back, "(muted again as PipeWire started)")
+                    if not late[kind] or looked - started >= START_S:
+                        del late[kind]
         except OSError as e:
             log("mute:", e)
         time.sleep(0.5)
