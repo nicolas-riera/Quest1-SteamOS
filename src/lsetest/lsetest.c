@@ -35,15 +35,35 @@ static void on_fault(int sig)
 	siglongjmp(back, sig);
 }
 
+// An address of the kernel's that is mapped: its first symbol. A fixed one proves nothing: the kernel's place and its
+// linear mapping's are random at each boot, and a hole in the mapping faults with or without the check.
+static void *kernel_symbol(void)
+{
+	unsigned long a = 0;
+	FILE *f = fopen("/proc/kallsyms", "r");
+
+	if (f) {
+		if (fscanf(f, "%lx", &a) != 1)
+			a = 0;
+		fclose(f);
+	}
+	return (void *)(a & ~15UL);
+}
+
 // The emulation runs in the kernel: an address of the kernel's must give SIGSEGV, as the instruction itself would, not
-// be read or written for the program (kernel/lse_emul.c, user_range). The first address of the linear mapping is mapped:
-// a kernel without the check reads it. The atomics, which write, are only tried once that read was refused.
+// be read or written for the program (kernel/lse_emul.c, user_range). The atomics, which write, are only tried once the
+// read was refused.
 static void kernel_addresses(void)
 {
-	void *k = (void *)0xffffffc000000000ULL;
+	void *k = kernel_symbol();
 	uint64_t o = 0;
 	int before = fails, sig;
 
+	if (!k) {
+		printf("FAIL kernel addresses: /proc/kallsyms gives none (run it as root)\n");
+		fails++;
+		return;
+	}
 	signal(SIGSEGV, on_fault);
 	if (!(sig = sigsetjmp(back, 1)))
 		asm volatile("ldapr %[o], [%[p]]" : [o] "=r"(o) : [p] "r"(k) : "memory");
