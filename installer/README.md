@@ -141,6 +141,10 @@ Lines for the app and Steam in the job's output: `@plan {"steps": {component: by
 `@step {"step", "status": "start"|"done"}` (`copy`, the components, `finish`), `@progress {"step", "done", "total"}`,
 `@result {"id", "commit", "slot", "boot"}`, `@error {"message"}`.
 
+Since 2026-12-22 a request that names a web page as its origin is refused (403): any page open in the PC's browser could have
+posted `/install` with the wipe accepted. A tunnel that does not answer within 45 s is dropped: after the cable was pulled and
+put back, the downloads waited for ever on the ones from before.
+
 ## By hand (Linux, WSL)
 
 ```sh

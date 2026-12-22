@@ -229,7 +229,10 @@ def proxy_client(c):
             return
         try:
             t.sendall(target.encode() + b"\n")
-            if t.recv(3) != b"OK\n":
+            t.settimeout(45)  # the PC gives up after 30 s; a cable pulled and put back leaves tunnels nobody answers
+            ok = t.recv(3)
+            t.settimeout(None)
+            if ok != b"OK\n":
                 c.sendall(b"HTTP/1.1 502 Unreachable\r\n\r\n")
                 return
             if line[0] == "CONNECT":
@@ -319,6 +322,8 @@ class H(BaseHTTPRequestHandler):
                 return f.read()
 
     def do_POST(self):
+        if self.headers.get("Origin"):  # a web page open on the PC: it could start a wipe. Our programs send none
+            return self.reply(403, {"error": "not for web pages"})
         u = urlparse(self.path)
         b = self.body()
         t = b.get("time")

@@ -672,6 +672,75 @@ def test_a_package_added_meanwhile_makes_the_update_start_again(world):
     assert "late-1" in world.boot().packages
 
 
+def test_a_package_added_while_the_update_is_made(world):
+    """Not at an interruption: during the run itself. The new version would come without it, and say nothing."""
+    import parts
+    ours = parts.Context.ours
+
+    def late(ctx, prog):
+        ours(ctx, prog)
+        write(os.path.join(ctx.sr.path(ctx.sr.current()), "usr/lib/quest1/pacman/local/late-1/desc"), "x")
+    parts.Context.ours = late
+    try:
+        assert world.make(2) == 1
+    finally:
+        parts.Context.ours = ours
+    assert "during the update" in read(world.tmp + "/log")
+    assert world.sr().get("try") == [] and world.boot().id == "1-a1a1a1a"
+    assert world.make(2) == 0, read(world.tmp + "/log")
+    assert "late-1" in world.boot().packages
+
+
+def test_an_install_without_network_can_go_on(tmp_path, monkeypatch):
+    """userdata is formatted, then the first download fails: the app must find an install to go on with there, Android is
+    gone and it can't start again from it."""
+    import update
+    w = World(tmp_path)
+    try:
+        def no_network(*a):
+            raise update.Error("no network")
+        monkeypatch.setattr(update, "get_manifest", no_network)
+        with pytest.raises(update.Error):
+            update.start(w.args(1, prebuilt=None, channel=None), fresh=True)
+        assert update.State(w.sr()).d.get("fresh") is True and w.sr().current() is None  # look(): "partial"
+        w.flash(1)
+        assert w.make(1, fresh=True) == 0, read(w.tmp + "/log")
+        assert w.boot().id == "1-a1a1a1a"
+    finally:
+        w.close()
+
+
+def test_an_update_started_again_gives_its_slot_again(world, monkeypatch):
+    """The PC was stopped before it wrote the boot image: started again, it is told the slot to write."""
+    import bootimg
+    import update
+    bootimg.PARTS = world.parts
+    assert world.make(2) == 0
+    got = []
+    monkeypatch.setattr(update, "event", lambda kind, **kw: got.append((kind, kw)))
+    update.start(world.args(2), fresh=False)
+    assert [(k, v["id"], v["slot"]) for k, v in got] == [("result", "2-a2a2a2a", "a")]
+
+
+def test_going_back_during_the_trial(world, monkeypatch):
+    """The version in use is still the one before: that one comes back, not the one before it, and the trial's end does
+    not keep the new one."""
+    import bootimg
+    import sysroot
+    import update
+    old = world.sr().current()
+    assert world.make(2) == 0
+    new = world.boot().id
+    assert new == "2-a2a2a2a" and world.slot("a") == "v2"
+    bootimg.PARTS = world.parts
+    monkeypatch.setattr(sysroot.Sysroot, "running", lambda self: new)
+    update.rollback(world.args(2))
+    assert world.sr().get("try") == [] and world.sr().current() == old and world.slot("a") == "v1"
+    update.keep(world.sr(), new)
+    assert world.sr().current() == old
+    assert world.boot().id == old
+
+
 def test_never_deletes_through_a_mount(world, tmp_path):
     import q1net
     import sysroot
