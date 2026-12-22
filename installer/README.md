@@ -235,6 +235,31 @@ should leave `/etc/quest1/log.conf` with `log=off`, the 15 `zz-quest1-log.conf` 
 `q1-log.path` enabled, so the first boot already keeps those services out of the journal; `--logs on` (closed
 testing) none of the drop-ins. The Go side (`installLogs` in `app/install.go`) was read, not compiled.
 
+### 2026-12-22: a headset starts what the installer makes
+
+The first start of a system made by this installer on a Quest 1, without flashing or wiping anything: the published test version
+(d64f0df) installed into a file on the development headset's storage, then started from there.
+
+- **The install**, by the headset, over Wi-Fi, Steam and SteamVR stopped: 7 min 20 s, no step by hand.
+- **First start:** 1 min 28 s (the swap file's 4 GB written on the way), no unit failed. Meta's parts come from the system's own
+  copy (`/usr/lib/quest1/meta`), not from the headset's Android partitions. Monado, SteamVR, Steam up; 71 fps; 5000 of 5000 head
+  samples with a position; the passthrough, and in it the Frame's setup assistant, on its controllers page, with the right
+  controller connected and shown.
+- **Wi-Fi** (a connection file put there by hand, not through the assistant): connected; `quest1-update check` answered. Steam
+  updated itself and started again.
+- **Second start:** 38 s, no unit failed; sound output, microphone and battery there.
+- **Found:** the clock began on the day systemd was built, in July, and every secure connection failed for ~30 s after the Wi-Fi
+  came. `install-image.sh` now leaves `/usr/lib/clock-epoch`, from which systemd starts it (checked: the second start). Steam's
+  client crashed once in Valve's `libaudio.so` during the first start and came back by itself (issue #24).
+
+**Not covered:** the flash of the boot partitions and the start by the headset's own bootloader (`fastboot boot` was used), the
+micro Linux and the app, the setup assistant beyond its first page, Steam's login, a stream, an update of that system.
+
+To do it again: `truncate -s 24G /data/steamos/fresh.img` on the headset (`/userdata/steamos` from SteamOS), `update.py fresh --device
+$(losetup -f --show ...)`, then `fastboot boot` of an image made by `tools/build-boot.sh image` from a copy of the tree whose
+`initrd/init` says `fresh.img` instead of `holo.img`. 9 GB of storage; the system in use is not touched. An ssh key goes into its
+`/root/.ssh` before the start.
+
 ## The app
 
 [`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its sequence is the one of

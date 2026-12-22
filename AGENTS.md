@@ -192,13 +192,14 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    for that install.** `quest1-update install` on an installed headset writes a boot partition too when the boot image
    changed: the same rule holds.
 
-Status (2026-12-22): **no headset has started a system that the installer or the updates as they are now made.** A
-headset has run a whole install and an update into a file on its storage (installer/README.md); otherwise they ran in WSL, against
-the app's code on Windows and in a virtual machine (docs/updates.md, "Tests", with what only the headset can tell). The
-development headset has never been flashed: it still boots the development layout, `/data/steamos/holo.img` inside
-Android's `userdata`, by `fastboot boot`. The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it
-booted, but the VR side did not start, because of things the development image had only by hand (installer/README.md,
-"History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
+Status (2026-12-22): **a headset has started a system made by the installer**: installed into a file on the development
+headset's storage and started from it with `fastboot boot`, everything up to the setup assistant in VR worked
+(installer/README.md, "a headset starts what the installer makes"). The flash, the micro Linux, the app, and an update of such a
+system have not run on a headset; they ran in WSL, against the app's code on Windows and in a virtual machine (docs/updates.md,
+"Tests", with what only the headset can tell). The development headset has never been flashed: it still boots the development
+layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
+The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
+start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
 root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.
 
 ### Test versions and releases are made on GitHub
@@ -232,8 +233,8 @@ the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot
 is no Quest 1 emulator), updates it to a made-up next version, in a virtual machine too (`tools/vm/scenarios.sh`), and updates
 the last release to it; then it deletes everything, nothing of Valve's or Meta's is uploaded or cached. It runs after each green
 `prebuilt` build of main, weekly, by hand, and on pushes to main that touch only the check's own files. The container's
-expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. In this form it has not run on GitHub yet
-(2026-12-22): read its first result before trusting it. Details: tools/ci/README.md.
+expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. It has run in this form on GitHub since
+2026-12-22, green. Details: tools/ci/README.md.
 
 ## 6. Verifying a change
 

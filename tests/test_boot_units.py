@@ -377,6 +377,11 @@ def test_swappiness_counts_for_every_cgroup():
     assert 100 < value <= limit
 
 
+def test_first_start_does_not_begin_in_the_past():
+    """A fresh install started on the day systemd was built: no secure connection for ~30 s after the Wi-Fi (2026-12-22)."""
+    assert re.search(r"^touch /usr/lib/clock-epoch$", read(DEVICE / "install-image.sh"), re.M)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):

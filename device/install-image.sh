@@ -120,6 +120,10 @@ sh holo-steam-session.sh install
 # fresh install went straight to Steam's login, which can't work offline (second outside install, 2026-11-21).
 # q1-oobe-done (holo-steam-session.sh) removes it once the setup is done, as the Frame's day-one update does.
 [ -e /home/steamos/.steam/registry.vdf ] || touch /etc/steamos-oobe-image
+# Nothing on a Quest 1 keeps the time of day for us, and a system that never had a network starts at the date systemd was
+# built, months ago: until the time comes over the network, every secure connection fails ("certificate is not yet valid"), for
+# ~30 s right after the Wi-Fi is set up (2026-12-22, a fresh install). systemd takes this file's date if it is later.
+touch /usr/lib/clock-epoch
 sh holo-frame-mode.sh install
 sh holo-passthrough.sh install
 sh holo-perf.sh
