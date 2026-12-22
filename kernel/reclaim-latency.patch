@@ -1,0 +1,38 @@
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -2570,8 +2570,14 @@
+ 			 * nr_to_reclaim pages to be reclaimed and it will
+ 			 * retry with decreasing priority if one round over the
+ 			 * whole hierarchy is not sufficient.
++			 *
++			 * Quest 1: direct reclaim too, as in Linux 6.11
++			 * (b82b530740b9): the next one goes on from the cgroup
++			 * where this one stopped. With ~60 cgroups, a thread
++			 * that needed one page walked them all, 100 to 700 ms
++			 * behind the others doing the same.
+ 			 */
+-			if (!global_reclaim(sc) &&
++			if (!current_is_kswapd() &&
+ 					sc->nr_reclaimed >= sc->nr_to_reclaim) {
+ 				mem_cgroup_iter_break(root, memcg);
+ 				break;
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -3096,6 +3096,17 @@
+ 		 * the tracking's) has to reclaim memory itself.
+ 		 */
+ 		alloc_flags |= ALLOC_HARDER | ALLOC_HIGH;
++	else if (!in_interrupt() && current->mm &&
++		 rwsem_is_contended(&current->mm->mmap_sem))
++		/*
++		 * Quest 1: a thread of this process waits for mmap_sem, which a
++		 * page fault holds while it gets its page: SteamVR's render
++		 * thread or the tracking's, stopped for up to 700 ms by a
++		 * loader thread reclaiming memory. Half of the min watermark
++		 * for it, so that the lock is let go at once; what is below
++		 * stays the realtime threads' own.
++		 */
++		alloc_flags |= ALLOC_HIGH;
+ 
+ 	if (likely(!(gfp_mask & __GFP_NOMEMALLOC))) {
+ 		if (gfp_mask & __GFP_MEMALLOC)

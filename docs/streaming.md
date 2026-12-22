@@ -515,7 +515,7 @@ init, most likely because of (a) no `/dev/video-dec0` (SVLCodecV4L2 CaptureSetup
 
 ### 2026-11-11: vrlink connects to the PC
 
-vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (the PC's side is `Steam/logs/driver_vrlink.txt`). In order, what stopped it:
+vrlink writes its own log, `~/.local/share/Steam/logs/vrlink.txt` (`/tmp/steamvr/logs/vrlink.txt` since 2026-12-22) (the PC's side is `Steam/logs/driver_vrlink.txt`). In order, what stopped it:
 1. `SVLCodecV4L2::InitializeDevice: Failed to get video device path [38]`: it finds its decoder with `popen("vrdevice_path video_decode")`, a
    Frame tool. `device/holo-steam-session.sh` installs a `/usr/local/bin/vrdevice_path` that knows `video_decode` and `video_encode` and
    fails for the rest (`model`, `imu_sync_clk`, ... as before, when it did not exist).

@@ -4,7 +4,8 @@
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
-#     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
+#     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
+#     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -85,6 +86,11 @@ kernel() {
 	# realtime threads (the displays', SteamVR's, the tracking's) may use more of the memory kept free before they
 	# have to reclaim some themselves
 	git -C kernel apply "$P/kernel/rt-reserve.patch"
+	# a thread that has to free memory stops once it has enough instead of walking every cgroup, and one that others of
+	# its process wait for (mmap_sem) takes from the reserve: SteamVR's render thread and the tracking's stood still for it
+	git -C kernel apply "$P/kernel/reclaim-latency.patch"
+	# ext4: no wait for the journal when memory is freed from an inode without pages (Linux 4.13, 3abb1a0fc287)
+	git -C kernel apply "$P/kernel/ext4-evict-nowait.patch"
 	# MDSS: a commit that skips validation (layers as validated before) takes its pipes over from the client that
 	# validated them, so that client's close no longer leaves a frame with no layers (black)
 	git -C kernel apply "$P/kernel/mdss-pipe-owner.patch"

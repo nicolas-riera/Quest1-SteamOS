@@ -39,6 +39,40 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
 
+## 2026-12-22: the picture and the tracking stopped behind a thread that freed memory
+
+The worst of what was seen worn that morning (the picture held for half a second and more, the tracking stopped, dark blue
+panels) happens with a stream and little memory left, as the controllers first appear. Made to happen without a PC: the stream
+simulator (`streamsim.cpp`), Steam and SteamVR restarted, memory locked by a test program until ~300 MB are available, the
+controllers connected and the dashboard's button pressed three times. A sampler noted the kernel stack of every thread of
+SteamVR, Monado and the tracking that stood still for over 40 ms, and what the others of its process were doing.
+
+Always the same chain. A page fault takes the process's `mmap_sem` and keeps it while the kernel finds a page. With no page free
+the thread frees memory itself. vrcompositor's `RenderModel::Loader` did so for up to 702 ms; its render thread, real-time, wanted
+the same lock (`mmap` or `mprotect`, from a `malloc`) and waited all that time. In trackingservice it was `Mapper`, with the camera
+threads (`IOTcam`, `IOTmotion`) behind it. Why it took so long:
+
+- **Linux 4.4 walks every cgroup before it stops**, ~60 here, also when it has long had what it needs. Linux 6.11 stops as soon
+  as there is enough, the next one going on from there. `kernel/reclaim-latency.patch` does the same.
+- **Nobody hurried the thread that held the lock.** The same patch lets a thread whose `mmap_sem` is waited for take a page from
+  the reserve, down to half of the min watermark; below it is for the real-time threads (`rt-reserve.patch`).
+- **Freeing a symbolic link's inode waited for ext4's journal**, so for the disk: 297 ms. Fixed in Linux 4.13;
+  `kernel/ext4-evict-nowait.patch` is that fix.
+
+And vrcompositor's render thread writes lines of SteamVR's logs itself: 425 ms once, for the journal again, to note the file's
+new date. SteamVR's logs are in memory now (`/tmp/steamvr/logs`, set in `openvrpaths.vrpath` by `quest1-frame-settings`), and the
+root and the userdata it is in are mounted with `lazytime`, which keeps such dates in memory.
+
+| the same run | before (9; the last 7 with the logs in memory) | after (4) |
+| --- | --- | --- |
+| tracking stopped | in 4 of them, up to 494 ms | none; longest gap 88 ms |
+| the picture held, worst of each run | 136, 193, 197, 241, 305, 424, 586, 603, 708 ms | 23, 30, 71, 120 ms |
+| the render thread stuck in the kernel | up to 702 ms | never over 40 ms |
+| frame rate | 64.8-67.5 fps | 66.9-71.5 |
+
+With less still (Steam restarted with 185-225 MB available): no process ended, no tracking stop, 204 MB at the least where the old
+kernel went down to 52-154.
+
 ## 2026-12-22: the poses 13 ms off for eight seconds, after each change of load
 
 Seen in eight wakes out of eight, 12-14 s after the button, with the headset still: vrcompositor's frames begin to reach the panels
@@ -81,8 +115,8 @@ own cost: two 2048x2048 textures with their mip levels (22.5 MB each, zeroed and
 
 Once, at the fifth SteamVR restart in a row and 300 MB available, the same moment went much worse: 904 ms held and the tracking
 stopped for 312 ms (dark blue), what was seen worn that morning. The render thread slept 706 ms in `mmap` and 370 ms in
-`mprotect`: another thread of vrcompositor most likely held the process's memory lock while it freed memory. Not seen again in
-the runs after it, two of them with memory as short.
+`mprotect`: another thread of vrcompositor held the process's memory lock while it freed memory (made to happen again and fixed
+later the same day, above).
 
 **Where that memory had gone.** Steam's browser process held 841 MB of GPU memory after 25 minutes. It does not grow with
 time: 30 minutes with a stream and 60 presses of the dashboard's button, 432 MB all along. It keeps 9 buffers of 3.93 MB, 35 MB,

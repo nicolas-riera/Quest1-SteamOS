@@ -21,6 +21,6 @@ for c, l in iv.items():
     out.append((tot, '%s: %.0f%% (%d batches >0.5ms/s, %.1f ms each incl. preemption)' % (names.get(c, 'ctx%d' % c), 100 * tot / span, len(big) * 1000 / span, sum(big) / F / max(len(big), 1))))
 print('\n'.join(t for _, t in sorted(out, reverse=True)))
 PY
-grep -h "frames/s" /home/steamos/.local/share/Steam/logs/vrserver.txt | tail -1 | sed 's/.*quest1: /SteamVR shown: /; s/ SteamVR frames.s shown.*/ fps/'
+grep -h "frames/s" /tmp/steamvr/logs/vrserver.txt | tail -1 | sed 's/.*quest1: /SteamVR shown: /; s/ SteamVR frames.s shown.*/ fps/'
 grep -h "display:" /tmp/vrserver.out | tail -1 | sed 's/.*display: /vrcompositor: /'
 journalctl -u monado --no-pager -n 1 | sed 's/.*mdp: /monado: /' | cut -c1-60

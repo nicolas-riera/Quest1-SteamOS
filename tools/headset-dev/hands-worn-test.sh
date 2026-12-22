@@ -26,6 +26,6 @@ off)
 	echo "hands: off" ;;
 log)
 	( journalctl -f -u android-q1handsd -n 20 --no-pager &
-	  tail -F /home/steamos/.local/share/Steam/logs/vrserver.txt 2>/dev/null | grep --line-buffered -a "quest1: .*hand" ) ;;
+	  tail -F /tmp/steamvr/logs/vrserver.txt 2>/dev/null | grep --line-buffered -a "quest1: .*hand" ) ;;
 *) echo "usage: $0 on|off|log" >&2; exit 2 ;;
 esac

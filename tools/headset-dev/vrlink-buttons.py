@@ -139,7 +139,7 @@ def run(hand, control):
 # vrlink's log (the "system flags" it sends the PC: 1 1 1 open, 0 0 0 closed), not asked from SteamVR: a new OpenVR
 # client (vrdash) opens the dashboard again. Both controllers stay connected for the whole run, as when held.
 def dashboard_open():
-    out = subprocess.run(["ssh", HOST, "grep VTE_DRIVER_SYSTEM_FLAGS /home/steamos/.local/share/Steam/logs/vrlink.txt"
+    out = subprocess.run(["ssh", HOST, "grep VTE_DRIVER_SYSTEM_FLAGS /tmp/steamvr/logs/vrlink.txt"
                           " | tail -1"], capture_output=True, text=True).stdout
     return not out.strip().endswith("0 0 0")
 

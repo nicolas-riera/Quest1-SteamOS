@@ -11,4 +11,4 @@ sleep 16
 sleep 5
 timeout 20 runuser -u steamos -- env XDG_RUNTIME_DIR=/run/user/1000 /tmp/vrmailbox vrcompositor_systemlayer '{"type":"set_camera_roomview_enabled_forsceneapps","enabled":true}' 1 2>&1 | grep -v "Info\]"
 sleep 3
-grep -i "roomview\|room view\|CTrackedCamera" /home/steamos/.local/share/Steam/logs/vrcompositor.txt | tail -5
+grep -i "roomview\|room view\|CTrackedCamera" /tmp/steamvr/logs/vrcompositor.txt | tail -5

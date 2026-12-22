@@ -5,7 +5,7 @@ since=$(date "+%H:%M:%S")
 timeout 20 runuser -u steamos -- env XDG_RUNTIME_DIR=/run/user/1000 /tmp/vrmailbox vrcompositor_systemlayer "{\"type\":\"set_camera_roomview_enabled\",\"enabled\":true}" 1 >/dev/null 2>&1
 sleep 8
 journalctl --since "$since" --no-pager -o cat | grep "quest1_compat\] \(failed\|graphics pipeline retried\)"
-grep -h "CTrackedCamera\|room view" /home/steamos/.local/share/Steam/logs/vrcompositor.txt | tail -3
+grep -h "CTrackedCamera\|room view" /tmp/steamvr/logs/vrcompositor.txt | tail -3
 ps -o pid,etimes -C vrcompositor
 rm -f /tmp/quest1-snap.ppm; runuser -u steamos -- touch /tmp/quest1-snap
 for i in $(seq 1 30); do [ -f /tmp/quest1-snap.ppm ] && break; sleep 0.5; done; sleep 1

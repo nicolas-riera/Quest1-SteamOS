@@ -343,6 +343,22 @@ def test_realtime_threads_reclaim_last():
                      r"ALLOC_HARDER \| ALLOC_HIGH;", patch, re.M | re.S)
 
 
+def test_a_thread_others_wait_for_frees_no_memory_first():
+    """SteamVR's render thread and the tracking's stood still for up to 708 ms behind a thread of their own process that held
+    mmap_sem in a page fault while it freed memory: every cgroup walked for one page, the ext4 journal waited for
+    (2026-12-22)."""
+    build = read(Path(ROOT) / "tools/build-boot.sh")
+    order = [build.index('kernel apply "$P/kernel/%s.patch"' % n) for n in ("rt-reserve", "reclaim-latency", "ext4-evict-nowait")]
+    assert order == sorted(order)  # the second is made on top of the first
+    patch = read(Path(ROOT) / "kernel/reclaim-latency.patch")
+    assert re.search(r"^-\s+if \(!global_reclaim\(sc\) &&\n\+\s+if \(!current_is_kswapd\(\) &&$", patch, re.M)
+    assert re.search(r"^\+\s+rwsem_is_contended\(&current->mm->mmap_sem\)\)$.*?^\+\s+alloc_flags \|= ALLOC_HIGH;$", patch, re.M | re.S)
+    assert re.search(r"^\+\s+inode->i_data\.nrpages\) \{$", read(Path(ROOT) / "kernel/ext4-evict-nowait.patch"), re.M)
+    # the root, and the userdata it is in: a file's date is no reason to wait for the journal either
+    mounts = re.findall(r"mount -t ext4 -o (\S+) \$(?:UD|LOOP) ", read(Path(ROOT) / "initrd/init"))
+    assert len(mounts) == 2 and all("lazytime" in m.split(",") for m in mounts)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):

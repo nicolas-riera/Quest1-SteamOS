@@ -117,13 +117,15 @@ if [ "$MODE" = holo ]; then
 	phase discover
 	ROOT=
 	phase mount-start
-	if mount -t ext4 -o rw,noatime $UD /data; then
+	# lazytime: a file written to changes its date in memory only. With the date on the disk, a write to a log could wait for
+	# the journal, 425 ms in SteamVR's render thread with little memory left (2026-12-22, docs/performance.md)
+	if mount -t ext4 -o rw,noatime,lazytime $UD /data; then
 		phase userdata-mounted
 		if [ -x /data/usr/lib/systemd/systemd ]; then
 			# full install (the PC installer): userdata is the SteamOS root file system itself
 			mount --move /data /newroot && ROOT=userdata
 		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
-			&& { log "$(loopdio $LOOP 2>&1)"; mount -t ext4 -o rw,noatime $LOOP /newroot; }; then
+			&& { log "$(loopdio $LOOP 2>&1)"; mount -t ext4 -o rw,noatime,lazytime $LOOP /newroot; }; then
 			# dual boot: the system image in Android's userdata, which stays reachable as /userdata
 			phase loop-mounted
 			mkdir -p /newroot/userdata
