@@ -34,10 +34,28 @@ write to `memory.high` was still reclaiming, CPUs 4-7 at 97-99 %. Changed:
 
 The sequence with 460 MB locked by a test program, as Steam's leak does, ran at 70.5-71.6 fps in four runs with this and
 71.2-71.6 in the one with the q1-memguard of before: the frame rate does not tell them apart. What changed is the second
-by second picture above, and what the PC's buttons wait for. Not judged worn yet.
+by second picture above, and what the PC's buttons wait for.
+
+Worn on the build of c592079 (a sleep, then Steam Link VR over Wi-Fi with the controllers, Beat Saber, 4 min): better than that
+morning (the user), 71.8 fps in the game. Its latency is still too high for Beat Saber (the next section).
 
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
+
+## 2026-12-22: one picture in six shown 14 ms late in a game (open, issue #161)
+
+From that worn session, Monado's reports every 2 s, 144 pictures each:
+
+| | Shown a period late | Came 4-6 ms after the tick | Came 12 ms or more after |
+| --- | ---: | ---: | ---: |
+| the minute after the wake, before and as the stream starts | 28-144 | 1-41 | 3-77 |
+| Steam Link VR, before the game (most reports) | 0-2 | 0-18 | 0-5 |
+| in the game, 84 s (all reports but two) | 18-38 | 16-59 | 16-26 |
+
+About 11 pictures a second, for as long as the game runs, and vrcompositor's frame rate says nothing of it. As many come early as
+late: single frames that take 5-6 ms too long, each followed by one that makes up for it. The queue (`quest1_frame_queue.h`) does
+what it is made for, showing each picture once; the frames' irregularity is what is to be found. Cause not known. The latency of
+the whole chain that day: docs/streaming.md, "Steam Link VR's latency, stage by stage".
 
 ## 2026-12-22: systemd reloaded itself at every boot
 

@@ -46,6 +46,8 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   is only seen this way (docs/streaming.md, 2026-12-22).
 - `boot-check.sh`: after a boot, when Steam's VR page came, what restarted or failed, the cameras' timeouts, the tracking, the
   Wi-Fi, and whether a bench's panels-on setting was left behind.
+- `wakerec.py DIR`, `wakean.py FILE`: the head pose for 25 s after each wake, and what trembles in it, second by second. A worn
+  recording: only with the wearer's go (docs/sleep.md, 2026-12-22).
 - `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with

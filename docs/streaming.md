@@ -2822,3 +2822,20 @@ The packets' buffers are 2 MB now for vrlink (`PACKET_MAX_VRLINK`): its pictures
 34 MB less: 482 MB available in the same stream, first picture and frame rate as before. Left as they are: the seven frame
 buffers nothing is decoded into (42 MB; they could share one, but which ones they are is vrlink's business, and a wrong guess
 is a broken picture), and other programs' packets, whose size follows their picture's.
+
+## 2026-12-22: Steam Link VR's latency, stage by stage (issue #45)
+
+From the PC's `vrlink_aftm` log of a worn session over Wi-Fi. The PC writes it around an event, not all the time: this one holds
+the first second and a half of the stream only, so **the latency in the game itself is not measured**. Medians, ms:
+
+| Game | Encode | Send | Decode | Decoded to taken by vrlink | Taken to the light | From the pose to the light |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.7 | 5.7 | 1.7 | 10.4 | 29.7 | 30.4 | 78.8 |
+
+The PC predicted 79.2 ms, so the pictures were shown when it expected them. The wait before vrlink takes a decoded picture is the
+part that varies: in two sessions of the night before (unworn) it went from 27 ms to 12-15 after 10 s of stream, and the whole from
+82 ms to 63-65, then back to 29 and 82 in one of them after 20 s. Why is not known. Next: that wait during a game, over
+10 minutes, and what makes it grow (issue #161's late pictures are not in these figures).
+
+Also in that session: for about a minute (13:15:10 to 13:16:10) the PC counted packets lost on the headset's side for 30 to 60 % of
+its pictures, and hardly any after it. Not looked into.
