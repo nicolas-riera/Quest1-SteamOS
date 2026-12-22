@@ -440,7 +440,7 @@ unfrozen, and `q1-chargesound` holds a kernel wake lock (`/sys/power/wake_lock`)
 
 - The file is never in the repository or its output: it is read in place from Meta's system partition
   (`/system/product/media/audio/ui/ChargingStarted.ogg`, mounted read-only by `holo-android-blobs`). The installer drops
-  `./system/product` from Meta's public OTA (`installer/meta-exclude.txt`) but `build_image.py` keeps this one file.
+  `./system/product` from Meta's public OTA (`installer/meta-exclude.txt`) but `sources.json` (`meta_ota.keep`) keeps this one file.
 - Setting: "Play a sound when the charger is plugged in" on the "Oculus Quest" SteamVR settings page
   (`/settings/driver_quest1/chargeSound`, on when absent). The service reads it from `steamvr.vrsettings`.
 

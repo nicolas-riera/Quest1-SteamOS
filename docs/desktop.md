@@ -57,7 +57,7 @@ Everything above is the same, except gamescope:
   portals; plasmashell never came up, a black desktop). The script starts Plasma with the system's environment
   (`q1desktop` keeps the Adreno's). Plasma's shell is then up ~10 s after the click.
 - The Frame's `steamdeck-kde-presets` is not in Holo's repositories: the installer copies its files out of the Frame
-  image (`installer/build_image.py`, frame step, by the package's own file list), except the Frame's
+  image (`installer/parts.py`, frame step, by the package's own file list), except the Frame's
   `steamos-nested-desktop` (ours is in `/usr/local/bin`, first in `PATH`). `device/holo-desktop.sh` sets the
   look-and-feel like `steamos-set-plasma-theme`.
 

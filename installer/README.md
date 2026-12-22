@@ -1,154 +1,168 @@
-# Installer (design, work in progress)
+# Installer
 
-A Windows app installs SteamOS on a Quest 1 from start to finish, and later updates it. Nothing from Meta or
-Valve is ever in this repository or in a release: the app downloads everything on the user's machine, from its
-owner's server, into `%TEMP%\quest1-steamos`, and deletes that folder when it is done.
+Installs SteamOS on a Quest 1 from a Windows PC (or Linux, by hand), and brings updates to a headset that cannot take them
+by itself. Nothing from Meta or Valve is ever in this repository, in a release or on the `prebuilt` branch: the headset
+downloads their parts from their owners' servers, every one checked against a hash pinned in
+[`sources.json`](sources.json). How the installed system is laid out, updated and brought back:
+[docs/updates.md](../docs/updates.md).
 
 ## What the user does
 
-1. Downloads `Quest1-SteamOS.exe` (about 20 MB, adb and fastboot included) from the GitHub releases and runs it.
-2. **Welcome page:** what the app does, what is needed (a Quest 1 on Android with developer mode and USB
-   debugging, an **unlocked bootloader** (how to unlock it), a USB cable, ~30 GB free on the PC: the scratch disk
-   (~20 GB at most) and the image; when the system drive lacks it, the user picks another drive (a drive list,
-   no folder: `X:\TEMP-STEAMOS-QUEST1`, else `%TEMP%\quest1-steamos`), deleted at the end (checked before
-   anything starts), a charged headset), and a "Start" button.
-3. **Checks** (the user plugs the headset in):
-   - `adb`: a Quest 1 (`ro.product.device` = `monterey`) on Meta's last build `49845030443200410` (the
-     bundled tracking stack comes from that build's OTA and must match the headset's firmware partitions,
-     which are not flashed); battery level.
-   - `adb reboot bootloader`, then `fastboot getvar unlocked` / `oem device-info`: bootloader unlocked,
-     current slot, partition table as expected (sizes of `userdata`, `boot_a`/`boot_b`...).
-   - `fastboot reboot` back to Android (the bootloader times out if left waiting).
-   - Anything wrong: the page says what and how to fix it, and stops there.
-4. **Warning page:** the headset will be wiped, Android and all its data are gone (how to go back to stock
-   is explained). The user has to accept.
-5. **Install, A to Z, no further action:** download, build on the headset, flash, first boot.
-6. Done: the headset boots SteamOS; `%TEMP%\quest1-steamos` is deleted.
+1. Downloads `Quest1-SteamOS.exe` (about 20 MB, adb and fastboot included) from the GitHub releases and runs it. It needs
+   300 MB free on the PC.
+2. **Install:** checks (a Quest 1 on Meta's last build `49845030443200410`, whose firmware the bundled tracking stack must
+   match, charged to 50 %, bootloader unlocked), then the warning: the headset will be wiped, Android and all its data are
+   gone. The user has to accept. Then nothing more to do until the headset starts SteamOS.
+3. **Update or repair:** for a headset that runs SteamOS (it normally updates itself, from Steam's settings) or whose
+   installation was interrupted. The user puts the headset in its boot menu (power + volume down); the app says what it
+   found and offers the update, the version before, or a new installation.
 
-The app bundles `adb.exe`/`fastboot.exe` (Google's platform-tools, as scrcpy does) and uses them, not the
-user's own. It needs no WSL and no other tool on the PC.
+## Design (2026-12-22)
 
-## How it works (no WSL)
+### What was wrong
 
-Windows cannot write an ext4 file system with Linux permissions, owners, symlinks and file capabilities,
-and the Holo rootfs is a `tar.zst`. So **the headset builds the image, the PC flashes it**: the app
-`fastboot boot`s a micro Linux (our kernel + an installer initramfs, in RAM only, nothing flashed), which
-brings up the USB network the project already uses (`192.168.77.1`, NCM/RNDIS; Windows has the drivers).
-The micro Linux downloads everything itself (`prepare.py`, through tunnels the app opens to it: the PC
-only makes outgoing connections, so no firewall prompt) and builds the system image with real tools (GNU tar
-with xattrs, zstd, e2fsprogs; the Frame image's btrfs is read by [`btrfsread.py`](btrfsread.py)). It works on a disk that is a file on the PC: a sparse file the app
-serves as a network block device (NBD) through one of the same tunnels, formatted and mounted by the headset
-with `discard` (what the build deletes is given back on the PC). **The headset's storage is never written
-before the final flash**, whatever its size (64 or 128 GB) and content, which also keeps later updates and a
-dual boot possible. The sparse image is streamed back to the PC, the app reboots the headset to its bootloader
-and flashes everything with fastboot. All partition writes are plain fastboot
-flashes from the PC, and the PC keeps the finished image: re-flashing or repairing needs no rebuild.
-(Recovery "sideload" cannot be used: it only takes OTA packages signed by Meta.)
+The first installer built the system on a **disk on the PC**: a 64 GB sparse file, served to the headset over USB as a
+network block device, then took the finished image back to the PC and flashed it. Reported by the project's owner: 60 GB
+used on the PC, up to 140 GB. Measured with that very code in WSL (its scratch disk a sparse file mounted with `discard`,
+as the headset did):
 
-1. **Download**, on the headset (or on a PC for development: [`prepare.py`](prepare.py), tested 2026-11-04, sources pinned in
-   [`sources.json`](sources.json), every file checked against a hash):
+| | |
+| --- | --- |
+| the scratch disk at its largest (packages being installed, the other downloads waiting) | 17.2 GB |
+| the scratch disk at the end, plus the image that comes back | 11.7 + 10.0 GB |
+| downloaded | 8.4 GB |
 
-   | What | From | Status |
-   | --- | --- | --- |
-   | Our files | this repository's source tree (a zip of the branch, not a release): scripts, configs; our arm64 binaries, the boot and installer images from its `prebuilt` branch, built and pushed by [`.github/workflows/prebuilt.yml`](../.github/workflows/prebuilt.yml) ([`tools/build-native.sh`](../tools/build-native.sh), [`tools/build-boot.sh`](../tools/build-boot.sh)) | scripts work; binaries: CI, first run pending |
-   | Holo packages | Holo's pacman repositories (public, the rootfs's snapshot): [`device/packages.txt`](../device/packages.txt) + dependencies, resolved like pacman does, each file checked against the repository database | works: 367 packages, 434 MB (temporary list, it will change) |
-   | SteamOS Holo core aarch64 | `holo-packages.steamos.cloud` (public), `system.rootfs.zst` (tar.zst), 385 MB | works |
-   | Steam client arm64 | Valve's client CDN, channel `steam_client_linuxarm64` (public): 35 zips, ~1 GB, staged as they are (the build unpacks them) | works |
-   | SteamVR arm64, GTK 2 | **the Steam Frame's recovery image** (alternative source, SteamVR 2.17.10), public: `steamframe-oobe-repair-20260922.5153644-0.3.0.img.bz2` on Valve's image server (linked from store.steampowered.com/steamos/download/?ver=steamframe), 4.07 GB. It ships `/opt/steamvr` (where the development headset's SteamVR comes from) and the GTK 2 libraries `steamui.so` needs (gone from Holo and Arch ARM). SteamVR has no other public arm64 download (app 250820's public depots are x86) | works: a GPT disk (512-byte sectors: esp, efi-A, rootfs-A, var-A, home); the build cuts `rootfs-A` (btrfs) out of the bz2 stream and copies from it. **Default source, `"frame_source": "ota"` in `sources.json` (the default now; `prepare.py --frame-source recovery` or `"frame_source": "recovery"` selects the 0.3.0 recovery image, SteamVR 2.17.10)**: Valve's public Steam Frame *update server* (`steamdeck-images.steamos.cloud/vr/<buildid>/`), newer than the recovery image (build 20261113.6134720 = version 0.5.9, SteamVR 2.19.3) and smaller to download (~3.65 GiB instead of ~7 GB). It has no full image, only a RAUC bundle (`.raucb`, a squashfs with the casync index `rootfs.img.caibx` and `manifest.raucm`) and a casync chunk store (`chunks.castr/<4 hex>/<id>.cacnk`, zstd, id = SHA-512/256 of the uncompressed chunk). `prepare.py` (standard library only, it cannot decompress zstd) downloads the bundle (pinned sha256) and every chunk of the build's `.chunks_details.json` (16 threads, retried, resumable, kept in `dl/frame-ota/`) into `stage/frame/`; the build ([`frame_ota.py`](frame_ota.py): squashfs and casync index read in Python, zstd through libzstd) rebuilds the 10 GiB rootfs as a sparse file, checking every chunk's hash, then the whole image against `manifest.raucm` and the `rootfs_sha256` pinned in `sources.json`, and reads it with `btrfsread.py` like the cut `rootfs-A` |
-   | Meta's tracking stack, GPU driver, firmware | Meta's last Quest 1 OTA (`q1_49845030443200410.zip`, files.cocaine.trade): `system`, `modem` (+ `boot` to restore stock) from its `payload.bin` | works: all three are **bit-identical** to a dump of a headset on that build |
-   | Hand tracking v72 | Meta's Quest 2 OTA of v72 (`q2_51272100125100150.zip`, same server, 1.07 GB, `sources.json` `hands_v72`): `system_ext` and `system` out of its `payload.bin` for a while, then only the tracking engine (`/lib64/libtrackingengines.so`, 39 MB, its sha256 pinned) and the hand models (`/system/etc/handtracking`, 33 files, 33 MB) out of them with [`ext4read.py`](ext4read.py) (ext4 in Python: `prepare.py` runs on Windows too) into `stage/hands/` with a `manifest.json` of their hashes | works (2026-12-05, on the PC: 34 files, identical to the same files read by `debugfs`); the engine is bit-identical to the one the community's Quest 1 port of v72 runs |
+That is with everything working. The ways from there to 60 and 140 GB, found but not traced to a given PC:
 
-   Meta: native Holo runs no Android framework, no Java, no app and no 32-bit process, so the build leaves
-   them out of the `system` tree ([`meta-exclude.txt`](meta-exclude.txt)): 577 MB kept of 1.9 GB (the
-   native 64-bit userspace, configs, firmware, the DSPs' code). To refine with a record of the files really
-   opened on the headset.
-   Before anything is downloaded, `prepare.py` checks the free space of the work folder's drive: what is
-   still to download + what is staged beyond the downloads + the image that comes back (12 GB), +15 %.
-2. **Check and boot the installer:** `adb reboot bootloader`, `fastboot boot installer.img`: the micro Linux
-   ([`micro-init`](micro-init), built by `tools/build-boot.sh installer`: our kernel + Alpine aarch64 with
-   python3, GNU tar, zstd, e2fsprogs; 36 MB, in RAM only) brings up the USB network and runs
-   [`agent.py`](agent.py) on `http://192.168.77.1:8077`. Its scratch space (`POST /scratch`) is the PC's
-   disk (NBD export `scratch`, kept between attempts so a retry resumes); nothing is written to the headset.
-3. **Build on the headset:** the app uploads the staged files (resumable: files already there with the same
-   sha256 are skipped), starts the build and shows its progress (on the headset, whose panels stay off, the power
-   LED blinks white and purple while the image builds, then stays green when it worked or red when it failed),
-   then downloads the sparse image (the LED's unit test, `installer/test_agent_led.py`, runs on any OS with fake
-   sysfs files, in `python3 -m pytest`)
-   ([`remote_build.py`](remote_build.py) is the reference client). [`build_image.py`](build_image.py)
-   creates an ext4 file system the size of `userdata` (no `metadata_csum`, mountable by kernel 4.4) in an
-   image file and fills it. `--logs on|off` (the agent's `/build` body `"logs"`, `remote_build.py --logs`) sets our
-   logs in the installed system: off by default and in the app's normal install (`app/install.go` `installLogs`), on
-   for a closed-testing install, whose testers send their logs (issue #116; the user changes it later with
-   `quest1-log` or SteamVR's "Oculus Quest" page):
+- a sparse file is only sparse where the file system can do it: anywhere else (FAT, exFAT) the 64 GB are taken at once
+  (measured on Windows with the app's own code: a 2 GB file, just opened, took 2 GB);
+- the scratch disk was kept after a failed attempt, to go on from it; a second attempt on another drive made a second one:
+  64 + 64 + the 10 GB image is 138 GB;
+- little was given back: what the build deleted *inside* the image it was making could not be (Meta's ext4 refuses to punch
+  holes, `fs/ext4/inode.c` b/28760453), and NTFS gives nothing back for a piece smaller than 64 KB (measured: half of
+  128 MB trimmed by 16 KB pieces freed nothing);
+- built by hand in WSL (the other documented way), everything lands in WSL's virtual disk, which never shrinks.
 
-   | Step | What |
-   | --- | --- |
-   | `format`, `holo` | the file system, Holo core unpacked with its xattrs (file capabilities) |
-   | `setup` | `device/native-setup.sh` in an arm64 chroot, full layout (`QUEST1_LAYOUT=full`: the root is `userdata`, swap file made at first boot) |
-   | `pkgs` | the Holo packages, pacman offline from the staged files |
-   | `frame` | `/opt/steamvr` and GTK 2 from the Frame's rootfs (`rootfs-A` cut out of the recovery image's bz2 stream, or rebuilt from the update server's chunks, whichever is in `stage/frame`), then `device/holo-steamvr.sh install` from outside (`ROOT=`: no python3 in Holo core) |
-   | `steam` | Valve's client zips unpacked into `~steamos/.local/share/Steam` |
-   | `meta` | Meta's trimmed `system` tree and the `modem` image in `/usr/lib/quest1/meta` (`device/holo-android-blobs.sh` mounts them) |
-   | `hands` | the v72 engine and hand models in `/usr/lib/quest1/hands-v72` (`lib64/`, `etc/handtracking/`), each checked against the manifest; skipped when nothing was staged. Nothing uses them yet: the port is open work (docs/hand-tracking.md) |
-   | `native` | our binaries (`native-arm64.tar.zst`), then [`device/install-image.sh`](../device/install-image.sh) in the chroot: the `steamos` user, the units set up by hand on the development headset, every `device/holo-*.sh install`, the SteamVR driver's registration |
-   | `ours`, `finish`, `sparse` | this repository in `/usr/lib/quest1/repo` and the version file, `e2fsck`, the Android sparse image (only the used blocks) |
+An update would have needed the same again, and `/home` with it.
 
-   Tested 2026-11-04 in WSL 2 (the arm64 chroot through qemu-user) on the files `prepare.py` staged.
-4. **Flash** from the PC (`adb`/`fastboot` reboot to the bootloader): `fastboot flash userdata` with the
-   sparse image (fastboot splits it to the bootloader's download size), our boot image to `boot_a` and
-   `boot_b`, `system_a`/`system_b` erased, slot `a` active. Cost of the round trip: ~8-10 GB back over
-   USB and as much free space on the PC, about 10 more minutes. **Never touched:** the boot chain and firmware
-   (`xbl`, `abl`, `tz`, `rpm`, `hyp`, `pmic`, `keymaster`, `cmnlib*`, `devcfg`, `ovrtz`, `modem`,
-   `bluetooth`...) and the per-device data (`persist`, `private` = the calibration the tracking reads,
-   `vision` = Meta's tracking maps, `misc`, `frp`, `devinfo`): none of them is in the OTA or can be rebuilt.
-   `initrd/init` mounts `userdata` as the root when it holds a system (`/usr/lib/systemd/systemd`), else
-   the development layout (`/data/steamos/holo.img` in Android's `userdata`).
-5. **Reboot** into SteamOS; the app deletes `%TEMP%\quest1-steamos`.
+### What it is now
 
-**Back to stock** (a button in the app): the OTA's `boot.img` and `system.img` to both slots, `userdata`
-wiped; the headset boots Meta's OS and can update itself.
+**The headset installs itself, in place.** `fastboot boot` loads a micro Linux (our kernel and Alpine, 35 MB, in RAM only),
+which formats `userdata` and installs straight into it. The PC gives power, a way to the internet, and flashes the boot
+image at the end.
 
-## Progress (for the app)
+- **One component at a time, nothing kept:** download, check, put in place, delete. Of the big images only the parts that
+  are needed are ever downloaded, and they never touch the storage as an image: the Steam Frame's 10 GiB root (btrfs) and
+  Meta's two OTAs (ext4 inside an A/B payload) are read **piece by piece from their servers**
+  ([`q1net.py`](q1net.py) `Pieces`), each piece checked against its hash before a byte of it is used.
+- **What is trusted:** the pins in `sources.json`. The Frame's bundle is pinned, its index holds each chunk's hash; the
+  sha256 of the OTAs' metadata is pinned, it holds each operation's hash (computed once from the whole OTAs, themselves
+  checked against their pinned hash); Holo's package databases are pinned, they hold each package's hash. A whole file is
+  downloaded under another name and gets its own once its hash is right. Only Steam's client is not pinned: it is Valve's
+  current one, checked against Valve's manifest over HTTPS, and it updates itself anyway.
+- **Interruptions:** each component is recorded when it is done and on the disk; the next run goes on after it, and inside
+  one after the last file or download (HTTP ranges). `userdata` is formatted again only when it holds no install in progress.
+- **Boot partitions last:** they are flashed by the PC once the system is complete. Until then a failed install leaves a
+  headset whose bootloader works: run the app again.
+- **Never touched:** the boot chain and firmware (`xbl`, `abl`, `tz`, `rpm`, `hyp`, `pmic`, `keymaster`, `cmnlib*`,
+  `devcfg`, `ovrtz`, `modem`, `bluetooth`...) and the per-device data (`persist`, `private` = the calibration the tracking
+  reads, `vision` = Meta's tracking maps, `misc`, `frp`, `devinfo`): none of them is in the OTA or can be rebuilt.
+  Written: `userdata`, `boot_a`, `boot_b`; `system_a`/`system_b` erased; slot `a` made active.
 
-`prepare.py` and `build_image.py` print a human log plus machine lines the app parses:
+### Measured (2026-12-22, WSL 2, a file the size of the 64 GB model's userdata)
 
-- `@space {"need": bytes, "free": bytes}`: the free-space check (prepare.py stops when it fails)
-- `@step {"step": name, "status": "start"|"done"}`: one per step (download: `repo prebuilt holo pkgs steam
-  frame meta hands`; on the headset: `upload`, then the build's `format holo setup pkgs frame steam meta hands
-  native ours finish sparse`, then `download`)
-- `@progress {"step": name, "done": n, "total": n}`: bytes of the step (downloaded, read, written), at most
-  twice a second, so each step gets its own bar.
+The app's own code on Windows (its tunnels), against the agent in the micro Linux's root (Alpine arm64 through qemu-user):
 
-## Updates
+| | Before | Now |
+| --- | --- | --- |
+| PC: storage while installing | 22 GB at best, 60-140 GB reported | 56 MB (installer and boot images), and the app itself (a 20 MB exe, adb and fastboot, the window's data) |
+| PC: storage for an update | the same again | the same 56 MB, or nothing (over Wi-Fi) |
+| Downloaded by an install | 8.4 GB | 2.9 GB: Holo 385 MB, packages 1065, SteamVR 592, Steam 565, Meta 229, hands 67, ours 35 |
+| Headset: storage at the end of an install | 9.0 GB | 8.7 GB, 2.1 GB of it Steam in `/home` |
+| Headset: most storage in use during the install | - | 8.75 GB |
+| Memory of the installer's process | - | 210 MB at most, with qemu-user's own |
 
-The user must not reinstall for each improvement. The system is split so that each part updates on its own:
+An update that only changes our scripts and boot image: 35 MB downloaded, 170 MB more on the headset, 2 min 15 s in all
+under emulation.
 
-- **Ours** (scripts, configs, binaries, Monado, the SteamVR driver, the Vulkan layer...): versioned as a
-  whole (`image-version` + a manifest of components with hashes, in the repository). The app (or the
-  headset itself, later) compares it with `/usr/lib/quest1/version` on the headset over the USB network
-  while SteamOS runs, pushes the changed components and runs their install scripts. A new kernel/initramfs
-  is written to `boot_a`/`boot_b` the same way.
-- **Steam** updates itself, as on a Steam Deck. **SteamVR** comes with a newer Frame image: the app offers it.
-- **Holo base:** a new Holo release means a rebuild of the root file system; `/home` (the Steam library,
-  settings) is kept on its own subvolume or partition so that a rebuild does not lose it. To decide.
+## The parts
+
+| File | What |
+| --- | --- |
+| [`update.py`](update.py) | `fresh` (format and install), `install` (update), `check`, `status`, `rollback`...: also the headset's `quest1-update` |
+| [`parts.py`](parts.py) | the components: what each one is made of and how it is put in place |
+| [`sysroot.py`](sysroot.py) | versions side by side: hard links, overlays, the isolated chroot, what is carried over |
+| [`bootimg.py`](bootimg.py) | the boot partitions, for updates |
+| [`q1net.py`](q1net.py), [`treecopy.py`](treecopy.py) | checked, resumable downloads; files out of an image in the order they lie in it |
+| [`frame_ota.py`](frame_ota.py), [`btrfsread.py`](btrfsread.py) | the Steam Frame's update (RAUC bundle, casync chunks) and its btrfs, read in Python |
+| [`payload.py`](payload.py), [`ext4read.py`](ext4read.py) | Meta's OTAs (A/B payload) and their ext4, read in Python |
+| [`micro-init`](micro-init), [`agent.py`](agent.py) | the micro Linux's init, and the small web server the app drives |
+| [`remote.py`](remote.py) | the PC's side without the app (Linux, WSL, tests) |
+| [`sources.json`](sources.json), [`meta-exclude.txt`](meta-exclude.txt), [`slim.txt`](slim.txt) | what is downloaded, with its hashes; what is left out of Meta's system and of Holo's packages |
+
+| Component | From | How |
+| --- | --- | --- |
+| `holo` | `system.rootfs.zst`, SteamOS Holo core aarch64, Valve's public package server | unpacked (first install only) |
+| `pkgs` | Holo's pacman repositories, same server: [`device/packages.txt`](../device/packages.txt) and dependencies | pacman says what it needs, offline install in a chroot |
+| `frame` | the Steam Frame's public update server: `/opt/steamvr` (SteamVR has no other public arm64 download: app 250820's public depots are x86), the GTK 2 libraries `steamui.so` needs (gone from Holo and Arch ARM), the desktop's look (`steamdeck-kde-presets`) | copied out of the 10 GiB root, without the Frame's own HMD driver |
+| `steam` | Valve's client CDN, channel `steam_client_linuxarm64` | the zips, unpacked as the client does (first install only) |
+| `meta` | Meta's last Quest 1 OTA, `system` without what native Holo never uses, and `modem`. Bit-identical to a headset on that build | copied out of the OTA; mounted by `device/holo-android-blobs.sh` |
+| `hands` | Meta's Quest 2 OTA of v72: the tracking engine and the hand models; the models converted for the Quest 1 | copied out of the OTA |
+| `ours` | the `prebuilt` branch: our arm64 binaries ([`tools/build-native.sh`](../tools/build-native.sh)) and source tree | unpacked, then `device/native-setup.sh`, `holo-steamvr.sh`, [`install-image.sh`](../device/install-image.sh) in a chroot |
+
+The scripts run in a chroot with its own processes, mounts, network and `/dev`, `/proc/sys` and `/sys` read-only
+(`sysroot.py` `ENTER`): during an update they run on a headset in use, and several of them reload udev, sysctl or a service.
+
+## On the wire
+
+The headset is `192.168.77.1` on the USB network, the agent listens on port 8077 (its commands are in
+[`agent.py`](agent.py)). It has no way out of its own, and the PC must not have to accept connections (firewall prompts):
+the PC keeps a few connections open **to** the agent, and each one carries one of the headset's downloads. On the headset
+the panels stay off; the power LED blinks white and purple while it works, then stays green or red.
+
+Lines for the app and Steam in the job's output: `@plan {"steps": {component: bytes}}`,
+`@step {"step", "status": "start"|"done"}` (`copy`, the components, `finish`), `@progress {"step", "done", "total"}`,
+`@result {"id", "commit", "slot", "boot"}`, `@error {"message"}`.
+
+## By hand (Linux, WSL)
+
+```sh
+fastboot boot installer.img                       # the prebuilt branch's, or tools/build-boot.sh installer
+python3 installer/remote.py status
+python3 installer/remote.py install --accept-wipe # wipes the headset; ends with boot.img
+fastboot reboot bootloader                        # (power + volume down)
+fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
+fastboot erase system_a && fastboot erase system_b && fastboot set_active a && fastboot reboot
+```
+
+Without a headset, into a file, as root (an x86 PC needs qemu-user binfmt for aarch64; `unshare`, GNU tar, zstd,
+e2fsprogs), which is also what the full image check does on GitHub ([tools/ci](../tools/ci/README.md)):
+
+```sh
+truncate -s 56092471296 userdata.raw && LOOP=$(losetup -f --show userdata.raw)
+python3 installer/update.py fresh --device $LOOP --accept-wipe [--tree . --prebuilt DIR --commit $(git rev-parse HEAD)]
+python3 installer/update.py install --device $LOOP --tree NEXT --prebuilt DIR --commit ... --parts DIR   # an update
+```
+
+`--tree` and `--prebuilt` take our sources and binaries from folders (`tools/build-native.sh`, `tools/build-boot.sh`)
+instead of the published ones.
+
+**Back to stock:** the OTA's `boot.img` and `system.img` to both slots, `userdata` wiped; the headset boots Meta's OS and can
+update itself. Not in the app yet.
 
 ## Releases (when the app ships)
 
-- `Quest1-SteamOS.exe` is the release asset; releases are normal releases (not prereleases), starting at
-  **0.0.1**.
-- The boot and installer images and our binaries are on the `prebuilt` branch (one commit, replaced by each
-  build, so the history does not grow with binaries), which the app downloads. Since 2026-12-15 the workflow
-  `.github/workflows/prebuilt.yml` builds and pushes them (on each push to `main` touching their sources, or by hand
-  from the Actions tab). Its first green run, 2026-12-15 (cb9409c), compared with the manual build of 2026-12-09:
-  the same kernel config, command line and initramfs file list, the arm64 archive with the same files plus the six
-  added since; not booted yet. By hand, still possible: `tools/build-boot.sh` (kernel, image, installer),
-  `tools/build-native.sh` in a Holo aarch64 root (WSL: a chroot of `system.rootfs.zst` through qemu-user, ~1 h on 16
-  cores), then `tools/publish-prebuilt.sh <dir with the three files>` makes the branch's single commit with its
-  `manifest.json`, and `git push --force <remote> prebuilt` publishes it. First made 2026-11-29 (native 5.8 MB,
-  boot 22 MB, installer 36 MB; the fresh boot image checked on the development headset, no host or user name
-  left in any of the three).
+- `Quest1-SteamOS.exe` is the release asset; releases are normal releases (not prereleases), starting at **0.0.1**.
+- The boot and installer images, our binaries and the source tree of the same commit are on the `prebuilt` branch (one
+  commit, replaced by each build, so the history does not grow with binaries), with their hashes in `manifest.json`.
+  `.github/workflows/prebuilt.yml` builds and pushes them. By hand: `tools/build-boot.sh` (kernel, image, installer),
+  `tools/build-native.sh` in a Holo aarch64 root, then `tools/publish-prebuilt.sh <dir with the three files>` and
+  `git push --force <remote> prebuilt`.
 
-## To check on the headset
+## History: the first installs (2026-11)
+
+These notes are about the first installer (`prepare.py`, `build_image.py`, replaced on 2026-12-22); what they found in the
+`device/` scripts still holds.
 
 Written from the scripts and docs only, the development headset being unplugged (2026-11-04): the
 `holo-android-blobs` and `fakelogd` units, the `steamos` user's groups (`device/install-image.sh`), the
@@ -204,9 +218,8 @@ testing) none of the drop-ins. The Go side (`installLogs` in `app/install.go`) w
 
 ## The app
 
-[`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its install
-sequence is the one [`remote_build.py`](remote_build.py) runs (the Python reference, used for the tests in
-WSL), plus the checks and the flash.
+[`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its sequence is the one of
+[`remote.py`](remote.py), plus the checks and the flash.
 
 ## Notes moved from the to-do list (2026-12-05)
 

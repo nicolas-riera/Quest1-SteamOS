@@ -426,16 +426,15 @@ either). Its pieces, compared with Meta's Quest 2 OTA of v72 (build 512721001251
   is the porter's own.
 
 None of it can be in this repository (AGENTS.md section 3). The installer now takes Meta's part from Meta's file, as
-it does for the Quest 1's system (installer/README.md): `prepare.py`'s `hands` step downloads the Quest 2 OTA
-(1.07 GB, sha256 pinned in `sources.json` `hands_v72`), cuts its `system_ext` and `system` partitions out of the
-payload for a while, and copies the engine and `etc/handtracking` out of them with `installer/ext4read.py` (ext4 read
-in Python: `prepare.py` also runs on Windows); the build's `hands` step puts them in `/usr/lib/quest1/hands-v72`,
-each file checked against the step's manifest. Checked on the PC: the 34 files are identical to the same files read
+it does for the Quest 1's system (installer/README.md): the `hands` component (`installer/parts.py`) reads the engine and
+`etc/handtracking` out of the Quest 2 OTA's `system_ext` and `system` partitions (pinned in `sources.json` `hands_v72`) with
+`installer/payload.py` and `installer/ext4read.py`, into `/usr/lib/quest1/hands-v72` with a manifest of their hashes (until
+2026-12-22 the whole 1.07 GB OTA was downloaded for it). Checked on the PC: the 34 files are identical to the same files read
 with `debugfs`, the engine to the port's.
 
 2026-12-08: the models converted for the Quest 1 come from the port's own module (`q1_ht72_models` v7, author
-q1-hands), hosted by this project's author (`sources.json` `hands_v72.q1_models`, sha256 pinned): `prepare.py`'s
-`hands` step takes from it only what the port changed or added, over the OTA's files: `detection/DETV62.bin/.json`,
+q1-hands), hosted by this project's author (`sources.json` `hands_v72.q1_models`, sha256 pinned): the
+`hands` component takes from it only what the port changed or added, over the OTA's files: `detection/DETV62.bin/.json`,
 `dpe/DPEV23-26MG.ptl`, `microgesture/MGV23-26MG.ptl` (all different from the OTA's) and
 `nimble_release_config_input.json` (new; the engine reads it when `persist.oculus.nrcversion` is `INPUT`). The
 zip's hollywood weights and `emm.ptl` are the OTA's, byte for byte. The port also copies the Quest 1's own JLP

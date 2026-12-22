@@ -1,0 +1,188 @@
+# Versions of the system: installs, updates, the way back
+
+How SteamOS sits on the headset's storage, how an update is made and started, and what happens when something goes wrong.
+Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own page is
+[installer/README.md](../installer/README.md).
+
+## What the user sees
+
+- **On the headset:** Steam's settings, System, "Check for updates", as on a Steam Deck; the update is made while the
+  headset is in use and starts at the next restart. In a terminal: `quest1-update check | install | status | rollback |
+  cancel`.
+- **From a PC:** the app's "Update or repair", for a headset that has no Wi-Fi, no longer starts, or runs the first
+  installer's system (which has no `quest1-update`).
+
+An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var` (Bluetooth pairings, Flatpak apps...),
+`/data` (the room, Meta's tracking maps), the packages the user installed, what was put by hand in `/usr/local` and `/opt`,
+and `/etc` by the rule below. If the new version does not start or does not run well, the one before comes back by itself.
+
+## The layout
+
+On `userdata` (one ext4 file system, as before):
+
+```
+/quest1/roots/<n>-<commit>/   a version: a whole root with its own /usr /opt /etc and package database
+/quest1/boot/default          the version to boot        previous   the one before it
+/quest1/boot/try              "<id> <starts left> <slot>": a new version on trial
+/quest1/boot/failed           a version that was not kept, and why      last   whose files are in the shared folders
+/quest1/update/               the work of the install or update in progress (deleted at its end)
+/home /root /var /data /srv   shared by all versions
+```
+
+`initrd/init` mounts `userdata`, `initrd/rootsel.sh` picks the version and puts its root together with bind mounts: the
+version's folder as `/`, the shared folders in it, the version's package database at `/var/lib/pacman`. The whole file
+system stays reachable at `/sysroot`.
+
+A version is made from the one in use by **hard links**: a file both have is stored once. Then it is only changed through
+an **overlay** (`installer/sysroot.py`), whose writes are moved in afterwards by renames. So the version in use is not
+touched by one byte while its successor is made, although pacman and our scripts rewrite files in place.
+
+### Why this design
+
+| Alternative | Why not |
+| --- | --- |
+| Replacing files in the running system, with a log to undo it | an undo that must run on a system that does not start, from an initramfs that has only busybox; every script and package hook would have to be undone too |
+| Two system partitions, as Android and SteamOS do | `system_a`/`_b` are 2.5 GB, a version is ~7 GB; repartitioning a headset is what this project never does |
+| btrfs snapshots | the first installer's headsets are ext4 and would have to be wiped; btrfs of a 4.4 kernel on the only storage |
+| A new image flashed from the PC | what this replaces: tens of GB on the PC, and `/home` in the way |
+| OSTree itself | same idea (hard links, a merged `/etc`, a new version at the next start), but it wants a read-only `/usr` and its own repository: `pacman -S` by the user would not work any more |
+
+What it costs: the folders of a second version (~100 MB with its package database), and what changed. What it does not
+give: protection from a program that rewrites a file of `/usr` in place outside of an update (both versions have that file).
+
+## An update, step by step
+
+`installer/update.py` (`quest1-update`):
+
+1. `manifest.json` of the `prebuilt` branch names a commit and the sha256 of its source tree, our binaries and boot image.
+   The tree is downloaded and checked, and **its own `update.py`** does the rest: the installed one may be too old to know
+   how its successor is made.
+2. Each component (`installer/parts.py`) has a key made of its pinned inputs; those whose key is the installed version's
+   are not touched. The room is checked before anything is written, and again by each component once it knows exactly what
+   it will write.
+3. The new version is made from the one in use, then each changed component is downloaded, checked, put in place and
+   forgotten, one after the other:
+   - **Holo:** `pacman -Su` offline in the new version, from the packages pacman itself asks for, with the user's own ones;
+   - **SteamVR, Meta's parts, hand tracking:** the files that are not there yet, read out of Valve's and Meta's images
+     without downloading the rest of them;
+   - **ours:** what the version before had from our scripts and binaries is taken out, the files our scripts had edited
+     are put back as their package had them, then the new version's scripts run. So nothing stale is left, and an edit
+     never piles up on an older one;
+   - **Steam** updates itself and is never touched.
+4. Its boot image is written to the slot in use, read back, **after** the other slot got the image that works. When the
+   boot image did not change, no partition is written. A slot that does not hold an image of ours is never written.
+5. `try` names it. At the next start the initramfs counts one of its three starts down and boots it.
+6. `quest1-update-confirm.service` keeps it once Meta's mounts, Monado, Steam and SteamVR have all run for a minute without
+   a restart. Both slots then hold its boot image, and the version before stays until the next update. If that does not
+   happen within 7 minutes, it says why in `boot/failed` and restarts into the version before.
+
+An interruption at any point (power cut, full disk, no network) leaves the version in use as it is; the next
+`install` goes on after the last finished component. It starts again from the top when a package was installed or removed
+in the meantime. When a package changes while a finished update waits for the restart, a pacman hook drops that update, and
+the next check offers it again.
+
+### `/etc`
+
+Every version has its own `/etc`, which starts as a copy of the one in use. The update knows what our scripts had written
+there (`usr/lib/quest1/ours.json`). For each file they write:
+
+- not changed by the user: the new one is taken;
+- changed by the user: **theirs stays**, the new one is put beside it as `<name>.q1new`;
+- removed by the user (`systemctl disable`...): it stays removed;
+- users, groups, `hosts`, `pacman.conf`...: our scripts add to what is there, so their result is taken;
+- a package's configuration file: pacman's own rule (`.pacnew`).
+
+`quest1-update status` lists the files concerned. What changes in `/etc`, `/usr/local` or `/opt` between the making of the
+version and its first start (a Wi-Fi network added before the restart) is carried over at that start
+(`quest1-carry.service`).
+
+A system of the first installer has no such record: a file of `/etc` that our scripts write is replaced there, and the old
+one is kept as `<name>.q1old`.
+
+### Files of ours outside the version
+
+A few of our files live in the shared folders (libraries in `/data/local/tmp`, the boot logo in `/var/cache`, defaults in
+the user's folder). A version keeps its own copies (`usr/lib/quest1/seed`), and `rootsel.sh` puts them in place when another
+version ran last, also on the way back. In `/home` and `/root` only what is missing, never over a file that is there.
+
+### When it does not start
+
+| What fails | What happens |
+| --- | --- |
+| The new system starts but does not run well | `confirm` restarts into the version before after 7 minutes |
+| It hangs or crashes before that | each restart uses up one of 3 starts, then the version before boots |
+| Its boot image does not start | the bootloader has to take the other slot (the image that works). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back. **Whether and when this bootloader changes slots by itself is not known**; the app's "Update or repair", or `fastboot set_active`, does it by hand |
+| The power goes while the boot image is written (a fraction of a second, only when it changed) | the other slot holds the working image; same way back |
+| The disk is full | nothing is started that does not fit. If the count of starts can't be written, the new version is not tried |
+
+`quest1-update rollback` goes back at any time to the version before, and again forward.
+
+## The first installer's system
+
+It is the version called `legacy`: `/usr`, `/etc`... at the top of the file system. An update makes the new version beside
+it, from it, and boots the new one on trial like any other; the old one stays where it is as the way back. The update after
+that removes its folders, but not one the user made at the top of the file system, which becomes a shared one. It has no
+`quest1-update` and its boot image does not know versions, so this first update is made by the app.
+
+The development layout (`/data/steamos/holo.img` in Android's userdata, started by `fastboot boot`) works the same way
+inside the image; its boot partitions hold Meta's image and are not written: the next `fastboot boot` has to use the
+version's own `boot.img`.
+
+## Publishing
+
+`.github/workflows/prebuilt.yml` publishes on each push to `main` that touches what a headset gets, `device/` included:
+the kernel and the binaries are only built again when their sources changed (`tools/ci/prebuilt_plan.py`). **Every such
+push is an update offered to every headset.** `/etc/quest1/update.conf` with `base=<URL>/` makes a headset take its updates
+from another place that holds the same files (a test branch).
+
+To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `installer/sources.json`.
+
+## Tests
+
+Nothing here has run on a headset yet (2026-12-22): it was in use for other work. What ran instead:
+
+1. **[`tests/test_update.py`](../tests/test_update.py)** (in the unit tests, as root on Linux; CI runs it): the real
+   machinery (overlays, chroots, hard links, `rootsel.sh` run by a shell) on a small made-up system: an install; an update
+   that keeps what a user did everywhere an update could break it, with the version in use unchanged by one byte; an install
+   and an update **killed at 40 points each**, killed again while they recover, then compared with an undisturbed run; a
+   version that does not start; a boot image that does not start; the way back and forth; a full disk, before and during;
+   a package installed meanwhile; a system of the first installer taken over; Meta's boot image never overwritten.
+2. **The real system in WSL** (x86, arm64 programs through qemu-user): the first installer's image was built with its own
+   code, the new one installed next to it, and the two compared file by file. Same contents, modes, owners and attributes,
+   but for the update's own files, the machine's id and keys, and what `slim.txt` leaves out. `tools/ci/image_tests.py`
+   passes on it.
+3. **The app's code on Windows** (`app/agent_test.go`) against the agent in the micro Linux's own root (Alpine, busybox):
+   a whole install through the app's tunnels, resumed once after a real failure, an update, a way back.
+   **Packages:** an update to a made-up next state of Holo's repositories: openssh, bluez and lsof replaced by it, a package
+   the user had installed kept, their `sshd_config` kept with the new one as `.pacnew`.
+4. **A virtual machine** ([`tools/vm/vm.py`](../tools/vm/vm.py)): the installed system on QEMU's arm64 board, with the
+   headset's kernel tree and patches (`tools/build-boot.sh vm`), our initramfs and a disk laid out as the headset's. It has
+   nothing of the headset's hardware, so SteamVR and Meta's services do not run, but it is Linux 4.4's ext4 and overlayfs,
+   our init, and systemd:
+   - **a system of the first installer taken over while it runs**: 4 min 30 s (emulated), 115 MB downloaded (most of it to
+     find that nothing of SteamVR's and Meta's had changed), the boot image written to the slot's partition and read back;
+   - the same with **the power cut four times** at random (during the SteamVR step twice, right after our scripts, and while
+     the version was finished): each time the journal was replayed, the old version started and the update went on; the result
+     and the old version are the same files as without the cuts;
+   - **a version that does not run well**: started by systemd, whose units need hardware that is not there; after 7 minutes
+     `quest1-update-confirm` gave up, wrote why, and restarted; everything was unmounted cleanly and the initramfs started
+     the old version;
+   - **a version that runs well** (that verdict given by hand): kept, the other slot's partition written too.
+   - **an install from the installer's own image**: its micro Linux, with 3.7 GB of memory as the headset, an empty disk, and
+     the app's code on Windows in front: 16 minutes (emulated). Then the first start (its files in the shared folders put in
+     place, the swap file made, systemd up to the end), and **an update by the installed `quest1-update` itself**, from a
+     folder published as the `prebuilt` branch is: 2 min 20 s, the boot image written.
+
+What only the headset can tell: the USB network and the storage under the micro Linux, the time it all takes, Steam's
+settings page with its helper, whether the bootloader changes slots by itself, and that a version that is kept really is a
+good one.
+
+To run the virtual machine:
+
+```sh
+tools/build-boot.sh vm work kernel-out                          # Image.vm
+python3 tools/vm/vm.py disk base.raw userdata.raw boot.img      # userdata.raw: installer/README.md, "By hand"
+python3 tools/vm/vm.py initrd rd.gz boot.img --tree .
+python3 tools/vm/vm.py run base.raw --kernel kernel-out/Image.vm --initrd rd.gz --log boot.log --timeout 600
+python3 tools/vm/vm.py cuts base.raw ... --job update.sh --share DIR --times 9    # the power cut at random moments
+```

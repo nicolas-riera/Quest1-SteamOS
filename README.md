@@ -124,9 +124,10 @@ Quest 3S:
 ## Safety
 
 - Everything boots with `fastboot boot`. Nothing in this project flashes, erases or
-  unlocks a partition yet. The planned installer's full mode will: it replaces Android, and
+  unlocks a partition yet. The installer in the works will: it replaces Android, and
   never touches the boot chain, the firmware or the headset's own calibration
-  ([installer/](installer/README.md)).
+  ([installer/](installer/README.md)). A system it installed updates itself, and writes a new boot
+  image only over its own ([docs/updates.md](docs/updates.md)).
 - The headset's own Android partitions are only mounted read-only.
 - The Linux system lives in a file on the data partition. A factory reset deletes it, and
   the headset is back to stock.

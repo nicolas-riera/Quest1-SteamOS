@@ -8,7 +8,8 @@ people and AI agents alike; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to se
 
 ```
 fastboot boot ─► Quest kernel 4.4 + initramfs (initrd/init)
-                   └─► mounts userdata, loop-mounts /data/steamos/holo.img, switch_root
+                   └─► mounts userdata, picks the version of the system to boot (rootsel.sh, docs/updates.md),
+                       or in the development layout loop-mounts /data/steamos/holo.img; switch_root
 SteamOS Holo (systemd) ─► the headset's own Android partitions, read-only:
                           firmware, GPU and SyncBoss libraries (run through libhybris)
   Meta's tracking service (cameras, IMU, controllers) ─► q1trackd ─► Monado
@@ -25,9 +26,9 @@ the headset they are used from its own partitions, mounted read-only.
 | Path | Contents |
 | --- | --- |
 | `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
-| `initrd/` | The initramfs: `init` (it also starts the boot logo), a display test, a reboot helper |
+| `initrd/` | The initramfs: `init` (it also starts the boot logo), `rootsel.sh` (which version of the system boots), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
-| `installer/` | The PC installer: sources, download step, build and flash plan |
+| `installer/` | Installs and updates, on the headset itself: sources, components, versions side by side; the micro Linux's agent and the PC's side |
 | `src/monado/` | The Monado patch: the Quest 1 driver and the display controller target |
 | `src/steamvr-quest1/` | The SteamVR driver: display, lens model, IPD, controllers, camera, dashboard tool |
 | `src/q1track/` | q1trackd: Meta's head and controller tracking into shared memory for Monado |
@@ -54,7 +55,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/frameid/`, `src/gamescopeid/`, `src/bionictls/` | Shims: the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
 | `src/mdptest/`, `src/vdectest/`, `src/lsetest/` | Tests of the display path, the video decoder and the kernel's LSE emulation |
 | `src/qbridge/` | An older experiment (Monado frames handed to Meta's runtime under Android), unused natively |
-| `tools/` | Build scripts (kernel, boot image, system image), helpers on the PC side; `tools/headset-dev/` debugging helpers; `tools/q1view/` the passthrough's room in 3D on the PC, with a free camera |
+| `tools/` | Build scripts (kernel, boot image, system image), helpers on the PC side; `tools/headset-dev/` debugging helpers; `tools/q1view/` the passthrough's room in 3D on the PC, with a free camera; `tools/vm/` the installed system started in QEMU |
 | `release/` | Boot scripts for development (`fastboot boot` only) |
 | `docs/` | Research notes, see below |
 | `recon/` | The stock headset's configuration (kernel config, properties, partitions) |
@@ -87,7 +88,8 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Streaming](streaming.md) | The hardware video decoder, Steam Link (2D and VR), the spectator stream, and how the stream's trembling was found and fixed |
 | [Desktop mode](desktop.md) | The Steam Frame's desktop as a SteamVR overlay, and the Remote Play spectator |
 | [Bluetooth](bluetooth.md) | The WCN3990's Bluetooth with BlueZ |
-| [Installer](../installer/README.md) | Download, build and flash from a PC |
+| [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
+| [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |
@@ -111,5 +113,5 @@ The parts that run on the headset (Monado, the SteamVR driver, the Vulkan layer)
 on the headset or cross-built in WSL. Their `build.sh` scripts and the `device/` scripts
 show how.
 
-The whole system image, from public downloads only, is described in [AGENTS.md](../AGENTS.md) ("Building the complete
-system image yourself") and [installer/README.md](../installer/README.md).
+Installing the whole system, from public downloads only, also into a file without a headset, is described in
+[installer/README.md](../installer/README.md) ("By hand").

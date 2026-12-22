@@ -133,6 +133,9 @@ Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus 
 
 ## Proposed build
 
+(2026-11 notes, superseded: the system is installed by [`installer/update.py`](../installer/README.md) on the headset itself,
+and updated by it, [updates.md](updates.md).)
+
 1. **Base image in CI.** GitHub's `ubuntu-24.04-arm` runners are arm64, so the Holo rootfs
    can run in a plain chroot or `systemd-nspawn` without emulation. Unpack
    `system.rootfs.zst` into an ext4 image (`tools/mkholo.sh`), run `native-setup.sh` and
@@ -145,6 +148,8 @@ Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus 
    GitHub's 2 GiB limit per release file. Splitting it is the fallback.
 
 ## Installing it without Android root
+
+(Superseded in the same way.)
 
 The boot image already mounts `userdata` read-write before `switch_root`. An "install"
 mode in `initrd/init` could do the rest without any Android tool:
