@@ -544,6 +544,10 @@ static void remote_reload(void)
 			c->connected = conn;
 			continue;
 		}
+		if (c->used) /* another controller paired for this hand: the last one's event sockets */
+			for (int i = 0; i < 2; i++)
+				if (c->evfd[i] >= 0)
+					close(c->evfd[i]);
 		memset(c, 0, sizeof(*c));
 		c->used = 1;
 		snprintf(c->sid, sizeof(c->sid), "%s", hex);
