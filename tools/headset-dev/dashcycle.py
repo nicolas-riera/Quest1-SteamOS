@@ -16,7 +16,7 @@ class WS:
                        f'Sec-WebSocket-Key: {k}\r\nSec-WebSocket-Version: 13\r\n\r\n'.encode())
         self.buf = b''
         while b'\r\n\r\n' not in self.buf:
-            self.buf += self.s.recv(4096)
+            self._more()
         self.buf = self.buf.split(b'\r\n\r\n', 1)[1]
         self.id = 0
 
@@ -25,9 +25,15 @@ class WS:
         h += bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack('>H', n)
         self.s.sendall(h + m + bytes(b ^ m[i % 4] for i, b in enumerate(d)))
 
+    def _more(self):
+        b = self.s.recv(65536)
+        if not b:
+            raise EOFError('closed by CEF')
+        self.buf += b
+
     def _n(self, n):
         while len(self.buf) < n:
-            self.buf += self.s.recv(65536)
+            self._more()
         r, self.buf = self.buf[:n], self.buf[n:]
         return r
 

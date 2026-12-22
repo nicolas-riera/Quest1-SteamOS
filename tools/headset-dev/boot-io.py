@@ -162,7 +162,15 @@ def main():
     emit({"kind": "start", "boot_id": boot_id(), "hz": hz, "interval": args.interval,
           "seconds": args.seconds, "start_uptime_s": uptime()})
 
-    prev_proc = {}
+    def counters(pid):
+        io, st = read_io(pid), read_stat(pid)
+        if io is None or st is None:
+            return None, None
+        return {"rchar": io.get("rchar", 0), "read_bytes": io.get("read_bytes", 0), "write_bytes": io.get("write_bytes", 0),
+                "minflt": st["minflt"], "majflt": st["majflt"], "blkio_ticks": st["blkio_ticks"]}, st
+
+    # what runs already: what it did before is not this window's
+    prev_proc = {pid: c for pid in os.listdir("/proc") if pid.isdigit() for c in [counters(pid)[0]] if c}
     prev_disk = read_disks()
     seen_paths = {}
     t_end = time.monotonic() + args.seconds
@@ -173,15 +181,9 @@ def main():
         procs = []
         active = []
         for pid in pids:
-            io = read_io(pid)
-            st = read_stat(pid)
-            if io is None or st is None:
+            cur, st = counters(pid)
+            if cur is None:
                 continue
-            cur = {
-                "rchar": io.get("rchar", 0), "read_bytes": io.get("read_bytes", 0),
-                "write_bytes": io.get("write_bytes", 0),
-                "minflt": st["minflt"], "majflt": st["majflt"], "blkio_ticks": st["blkio_ticks"],
-            }
             old = prev_proc.get(pid)
             prev_proc[pid] = cur
             if old is None:

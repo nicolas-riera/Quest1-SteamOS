@@ -6,13 +6,15 @@ C=$1; S=$2; shift 2
 T=/sys/kernel/debug/tracing
 [ -d $T ] || T=/sys/kernel/tracing
 mask=$(cat $T/tracing_cpumask)
+# also when it is interrupted: later traces would hold this CPU's events alone
+restore() { echo 0 > $T/tracing_on; echo > $T/set_event; echo $mask > $T/tracing_cpumask; }
+trap 'restore; exit 1' INT TERM HUP
 echo 0 > $T/tracing_on; echo > $T/trace
 printf '%x' $((1 << C)) > $T/tracing_cpumask
 echo sched:sched_switch > $T/set_event
 echo 1 > $T/tracing_on
 if [ $# -gt 0 ]; then timeout $((S + 30)) "$@"; else sleep $S; fi
-echo 0 > $T/tracing_on
-echo > $T/set_event; echo $mask > $T/tracing_cpumask
+restore
 cat $T/trace | python3 -c '
 import sys, re, collections
 run = collections.Counter(); last = None; t0 = t1 = None

@@ -6,7 +6,8 @@
 # requests and the long sleeps of Meta's and Monado's threads; at a stall of MS (default 15) or more it is stopped and
 # saved as OUTDIR/stall-<time>.txt (default /userdata/stallcatch: it survives a reboot), then starts again.
 # The instance's buffer is made smaller than the default, never larger (AGENTS.md section 2).
-import os, re, subprocess, sys, time
+import os, re, signal, subprocess, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # through the `finally` that takes the trace instance away
 
 T = '/sys/kernel/debug/tracing/instances/q1stall'
 EVENTS = ['sched/sched_blocked_reason', 'vmscan/mm_vmscan_direct_reclaim_begin', 'vmscan/mm_vmscan_direct_reclaim_end',

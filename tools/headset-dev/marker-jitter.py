@@ -20,7 +20,11 @@ def snap(path):
     except OSError:
         pass
     open("/tmp/quest1-snap", "w").close()
+    end = time.monotonic() + 10
     while os.path.exists("/tmp/quest1-snap"):  # the layer removes the trigger when it takes the frame
+        if time.monotonic() > end:
+            os.unlink("/tmp/quest1-snap")
+            sys.exit("no snapshot in 10 s: is SteamVR running, with the panels on?")
         time.sleep(0.0005)
     t = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     for _ in range(200):
@@ -43,14 +47,17 @@ def fake(s):
 
 
 os.makedirs(D, exist_ok=True)
-fake("0 0")
-time.sleep(1.5)
-snap(D + "/ref.ppm")
-fake("%s %s %s" % (amp, hz, pos))
-time.sleep(1.5)
-for _ in range(n):
-    t = snap(D + "/cur.ppm")
-    print(t, " ".join(shift(r) for r in regions), flush=True)
-fake("0 0")
-for f in ("ref.ppm", "cur.ppm"):
-    os.unlink(D + "/" + f)
+try:
+    fake("0 0")
+    time.sleep(1.5)
+    snap(D + "/ref.ppm")
+    fake("%s %s %s" % (amp, hz, pos))
+    time.sleep(1.5)
+    for _ in range(n):
+        t = snap(D + "/cur.ppm")
+        print(t, " ".join(shift(r) for r in regions), flush=True)
+finally:  # the head lies still again and no picture is left, whatever happened
+    fake("0 0")
+    for f in ("ref.ppm", "cur.ppm"):
+        if os.path.exists(D + "/" + f):
+            os.unlink(D + "/" + f)

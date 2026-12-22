@@ -11,7 +11,7 @@ for l in open('/tmp/gpu.trace'):
     if m: names[int(m.group(3))] = m.group(1).strip()
 F = 19.2e3
 span = (max(r for _, _, r in ev) - min(s for _, s, _ in ev)) / F
-# own GPU time: union of a context's batches minus the time other contexts' batches overlap them
+# the span of each batch, start to retire: what preempts it is counted in it too (gpuexcl.py takes that out)
 iv = collections.defaultdict(list)
 for c, s, r in ev: iv[c].append((s, r))
 out = []

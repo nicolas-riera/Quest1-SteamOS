@@ -7,6 +7,7 @@ or turns touched / pressed): the controller a game gets.
   QHOST=root@<the headset's Wi-Fi address> to reach the headset over Wi-Fi (default: USB, root@192.168.77.1)
 
 Exits 1 if a control does not show on the PC's controller as expected (docs/streaming.md item 14)."""
+import atexit
 import ctypes as C
 import os
 import subprocess
@@ -155,12 +156,15 @@ def close_dashboard():
     return not dashboard_open()
 
 
+wanted = [t for t in TESTS if len(sys.argv) < 2 or f"{t[0]} {t[1]}" in sys.argv[1:]]
+if not wanted:
+    sys.exit("no such control: " + ", ".join(sys.argv[1:]))
+# whatever ends the run, the made-up controllers go (they were connected for half an hour)
+atexit.register(press_file, "left connected 0\nright connected 0\n")
 press_file("left connected 1800\nright connected 1800\n")
 time.sleep(5)  # both on the PC (a new controller takes ~3 s)
 if not close_dashboard():
-    press_file("left connected 0\nright connected 0\n")
     sys.exit("the SteamVR dashboard stays open: nothing would reach the PC")
-wanted = [t for t in TESTS if len(sys.argv) < 2 or f"{t[0]} {t[1]}" in sys.argv[1:]]
 failed = 0
 for hand, control, comp, how in wanted:
     present, seen = run(hand, control)
@@ -177,7 +181,6 @@ for hand, control, comp, how in wanted:
     print(f"{'ok  ' if ok else 'FAIL'} {hand:5} {control:14} -> {got}" +
           ("" if ok else f"   (expected {comp} {how})" if comp else "   (expected nothing)"), flush=True)
 close_dashboard()
-press_file("left connected 0\nright connected 0\n")
 dll.VR_ShutdownInternal()
 print(f"{len(wanted) - failed}/{len(wanted)} as expected")
 sys.exit(1 if failed else 0)

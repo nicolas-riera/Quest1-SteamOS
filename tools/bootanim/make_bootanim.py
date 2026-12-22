@@ -200,7 +200,8 @@ def fit_ribbon(m_cov, col_ext):
 
 def main():
     logo_path, movie, out = sys.argv[1:4]
-    tmp = tempfile.mkdtemp(prefix="q1intro")
+    pictures = tempfile.TemporaryDirectory(prefix="q1intro")  # removed at the end: made from Meta's and Valve's
+    tmp = pictures.name
     fj = movie_frame(movie, JOIN, tmp)
 
     # the Meta logo at 1:1, centred (vr_bootanimation: logoDims = texture size / surface size)

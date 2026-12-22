@@ -169,7 +169,7 @@ def read_pictures(m, slot, step):
         if not ok or cid > 3 or cw != 640 or chh != 480:
             continue
         base = header_size + slot * slot_bytes + off
-        pics[cid] = b"".join(m[base + y * stride: base + y * stride + cw: step] for y in range(0, chh, step))
+        pics[cid] = b"".join(m[base + y * stride: base + y * stride + w * step: step] for y in range(0, h * step, step))
         present |= 1 << cid
     if u32(m, at) != s0 or s0 & 1:
         return None
@@ -220,7 +220,7 @@ def main(argv):
         depth_live = v is not None and v[0] and now - depth_at < 0.5
         if now - last_sent >= 1.0 / fps and (new_depth or (not depth_live and slots and now - ring_at < 0.2)):
             # the depth's own frame set when it is live (its pose and its pictures); else the newest pictures alone
-            capture = v[1] if depth_live else slots[0][0]
+            capture = v[1] if depth_live or not slots else slots[0][0]
             flags = DEPTH_VALID if depth_live else 0
             slot = next((i for c, i in slots if c == capture), None)
             if slot is None and slots:

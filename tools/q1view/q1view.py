@@ -215,6 +215,9 @@ def handler(state):
             self.wfile.write(body)
 
         def do_GET(self):
+            # the room's camera pictures: not for a web page whose own name was made to point here (DNS rebinding)
+            if self.headers.get("Host", "").rpartition(":")[0] not in ("127.0.0.1", "localhost"):
+                return self.send(403, b"")
             path, _, query = self.path.partition("?")
             q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
             if path == "/":

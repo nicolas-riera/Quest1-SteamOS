@@ -25,7 +25,7 @@ off)
 	$A/oculuspreferences --setc hand_tracking_enabled false | tail -1
 	echo "hands: off" ;;
 log)
-	( journalctl -f -u android-q1handsd -n 20 --no-pager &
+	( journalctl -f -u android-q1handsd -n 20 --no-pager & trap "kill $! 2>/dev/null" EXIT INT TERM
 	  tail -F /tmp/steamvr/logs/vrserver.txt 2>/dev/null | grep --line-buffered -a "quest1: .*hand" ) ;;
 *) echo "usage: $0 on|off|log" >&2; exit 2 ;;
 esac

@@ -22,12 +22,15 @@ def shift(xy):
 rep = os.environ.get("REPLAY")
 def replay(s):
     subprocess.run(["runuser", "-u", "steamos", "--", "sh", "-c", "echo %s > /tmp/q1-replay" % s if s else "rm -f /tmp/q1-replay"])
-fake("0 0"); replay(None); time.sleep(1.5); snap(D + "/ref.ppm")
-if rep: replay(rep)
-else: fake(os.environ.get("MOTION", "4 2"))
-t0 = time.monotonic(); time.sleep(0 if rep else 1.5)
-for _ in range(n):
-    snap(D + "/cur.ppm")
-    print(" ".join(shift(r) for r in regions) + (" %.2f" % (time.monotonic() - t0) if rep else ""), flush=True)
-fake("0 0"); replay(None)
-for f in ("ref.ppm", "cur.ppm"): os.unlink(D + "/" + f)
+try:
+    fake("0 0"); replay(None); time.sleep(1.5); snap(D + "/ref.ppm")
+    if rep: replay(rep)
+    else: fake(os.environ.get("MOTION", "4 2"))
+    t0 = time.monotonic(); time.sleep(0 if rep else 1.5)
+    for _ in range(n):
+        snap(D + "/cur.ppm")
+        print(" ".join(shift(r) for r in regions) + (" %.2f" % (time.monotonic() - t0) if rep else ""), flush=True)
+finally:  # the head lies still again and no picture is left, whatever happened (a snapshot that never came)
+    fake("0 0"); replay(None)
+    for f in ("ref.ppm", "cur.ppm"):
+        if os.path.exists(D + "/" + f): os.unlink(D + "/" + f)

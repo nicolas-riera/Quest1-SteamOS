@@ -64,6 +64,7 @@ def main():
     data_off = base + 20 + (4 if ver >= 2 else 0) + msize + sigsize
     bs = man.get(3, [4096])[0]
     os.makedirs(outdir, exist_ok=True)
+    bad = 0
     for p in man.get(13, []):
         part = pb(p)
         name = part[1][0].decode()
@@ -92,6 +93,9 @@ def main():
                     sys.exit("%s: unsupported op %d (delta OTA?)" % (name, t))
         hh = hashlib.sha256(open(os.path.join(outdir, name + ".img"), "rb").read()).digest()
         print("%-14s %10d %s" % (name, size, "OK" if hh == h else "HASH MISMATCH"))
+        bad += hh != h
+    if bad:
+        sys.exit("%d image(s) do not match their hash" % bad)
 
 
 if __name__ == "__main__":

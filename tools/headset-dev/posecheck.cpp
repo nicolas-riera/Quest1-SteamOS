@@ -16,18 +16,19 @@ int main()
 	if (e) { printf("init %d\n", e); return 1; }
 	for (int u = 0; u < 2; u++) {
 		vr::ETrackingUniverseOrigin uo = u ? vr::TrackingUniverseRawAndUncalibrated : vr::TrackingUniverseStanding;
-		double s[4] = {0}; int n = 0; vr::HmdMatrix34_t last{};
+		double s[5] = {0}; int n = 0; vr::HmdMatrix34_t last{}; // (the yaw by its sine and cosine: around 180 degrees its mean is not the angles')
 		for (int i = 0; i < 20; i++) {
 			vr::TrackedDevicePose_t p[1];
 			vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(uo, 0, p, 1);
 			if (p[0].bPoseIsValid) {
 				last = p[0].mDeviceToAbsoluteTracking;
 				for (int k = 0; k < 3; k++) s[k] += last.m[k][3];
-				s[3] += atan2(-last.m[2][0], last.m[2][2]) * 180 / M_PI; n++;
+				const double yaw = atan2(-last.m[2][0], last.m[2][2]);
+				s[3] += sin(yaw), s[4] += cos(yaw); n++;
 			}
 			usleep(50000);
 		}
-		if (n) printf("%s pos %+.4f %+.4f %+.4f yaw %+.2f (%d)\n", u ? "raw     " : "standing", s[0]/n, s[1]/n, s[2]/n, s[3]/n, n);
+		if (n) printf("%s pos %+.4f %+.4f %+.4f yaw %+.2f (%d)\n", u ? "raw     " : "standing", s[0]/n, s[1]/n, s[2]/n, atan2(s[3], s[4]) * 180 / M_PI, n);
 		else printf("%s no valid pose\n", u ? "raw" : "standing");
 	}
 	vr::HmdMatrix34_t z;

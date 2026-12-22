@@ -65,10 +65,13 @@ def recv(secs, port):
                     tot["keys_hit"] += 1
         return sec
 
+    give_up = time.time() + 60  # no sender: `end` is only set by its first packet
     while True:
         now = time.time()
         if end and now > end:
             break
+        if not end and now > give_up:
+            sys.exit("no packet in 60 s")
         try:
             d = s.recv(65536)
         except socket.timeout:
