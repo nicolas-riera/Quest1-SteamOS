@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""q1-steamui-patch: undoes two side effects of IN_GAMESCOPE in Steam's web UI (docs/frame-features.md).
+"""q1-steamui-patch: small fixes in Steam's web UI, two of them for side effects of IN_GAMESCOPE (docs/frame-features.md).
 
 The Performance tab of the quick menu, in VR, needs the web UI's IN_GAMESCOPE (src/gamescopeid). IN_GAMESCOPE also
 turns on the OverlayStore's "VR on SteamOS" path (sp.js, `get isVROnSteamOS(){return this.m_bVRMode&&IN_GAMESCOPE}`):
@@ -23,6 +23,12 @@ is saved (docs/rootfs-build.md, 2026-12-21). The Quest 1 has no 6 GHz radio and 
 wraps `SteamClient.System.Network.Device.Connect` and `SetOptions` in the SharedJSContext and drops that one
 protobuf field (the `wireless` submessage's `band_filter` when it is "no6"); the rest of the message is passed
 through byte for byte. Steam's files are not changed.
+
+The USB link to the PC (usb0, 192.168.77.1, no Internet) was in Steam's network list as "Wired connection 1",
+connected, so the first-run setup went past its network step without a network (issue #137, 2026-12-22). It is not
+NetworkManager's doing: usb0 is unmanaged there and has no profile, and Steam lists it all the same. Steam's store
+leaves out of its list, and of "connected to a network", every device whose `isLoopback` is true (an address in
+127.0.0.0/8): the patch makes that getter true for our link's own address too. Any other wired device stays listed.
 
 IN_GAMESCOPE also broke the VR keyboard in Steam's own pages (issue #6, 2026-12-05: keys did nothing in the
 library's search field; the desktop and SteamVR's other overlays were fine). Each key goes through sp.js's
@@ -149,6 +155,32 @@ PATCH = r'''(() => {
       state.push('net-error');
     }
   }
+  // The USB link to the PC is not a network (issue #137): for Steam's list and its "connected" it is a loopback, as lo.
+  // The entries' class is not exported: it is reached through an entry (lo is always one).
+  const net = window.SystemNetworkStore, aps = net?.m_mapNetworkAccessPoints;
+  const entry = aps && Array.from(aps.values())[0];
+  if (!entry) {
+    state.push('wait');
+  } else {
+    const proto = Object.getPrototypeOf(entry);
+    const get = Object.getOwnPropertyDescriptor(proto, 'isLoopback')?.get;
+    if (proto.__q1UsbLink) {
+      state.push('ok');
+    } else if (!get || !('IPv4Addresses' in proto)) {
+      state.push('usb-error');
+    } else {
+      const usb = (a) => a.IPv4Addresses.some((e) => e.ip >>> 0 === 0xc0a84d01);  // 192.168.77.1, holo-wifi.sh
+      Object.defineProperty(proto, 'isLoopback', {
+        configurable: true,
+        get() { return get.call(this) || usb(this); },
+      });
+      proto.__q1UsbLink = true;
+      // what Steam worked out before the patch: the pages that show the list, and "connected"
+      for (const a of aps.values()) if (usb(a)) a.m_DeviceInfo = { ...a.m_DeviceInfo };
+      if (typeof net.IsAnyDeviceConnected === 'function') net.m_bIsConnectedToANetwork = net.IsAnyDeviceConnected();
+      state.push('patched');
+    }
+  }
   return state.join(' ');
 })()'''
 
@@ -216,7 +248,7 @@ def main():
                 state = evaluate(t['webSocketDebuggerUrl'], PATCH)
         except (OSError, ValueError) as e:
             state = 'no Steam UI' if isinstance(e, (ConnectionError, urllib.error.URLError)) else 'error: %s' % e
-        if state != last and state != 'ok ok ok':
+        if state != last and set(str(state).split()) != {'ok'}:
             print('q1-steamui-patch: %s' % state, flush=True)
         last = state
         time.sleep(1 if state == 'no Steam UI' or 'wait' in str(state) else 5)

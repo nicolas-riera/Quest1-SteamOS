@@ -83,6 +83,14 @@ is in the **Advanced view**, in three groups:
   Bands" switch still sent "no6"; the hook now looks at the right argument, and copies the fields it keeps instead of
   encoding them again. Checked in the live client with recorders under the hook: the switch's own `SetBandFilter('no6')`
   gives `(int, message)`, "no6" gone from it and from a `Connect`; a network joined through the UI was not tried.
+- 2026-12-22 (issue #137): the USB link to the PC was a network for Steam. "Wired connection 1", connected, was in the
+  list, and with the Wi-Fi off Steam still said it was connected: the first-run setup went past its network step, then
+  could not sign in. NetworkManager is not the cause: usb0 is unmanaged (our `unmanaged-devices`, and udev's rule for USB
+  gadgets), there is no wired profile, and Steam lists it all the same. `no-auto-default=*`, usb0 unmanaged by name and
+  our file sorted last (PR #159), tried on the headset with the cable in, changed nothing in the list. With the cable out
+  the entry may not show, so test with it in. Steam's store ignores the devices whose `isLoopback` is true, in the list
+  and in "connected": `q1-steamui-patch` makes it true for 192.168.77.1 too. Checked on the headset, cable in: the entry
+  is gone; Wi-Fi off, "connected" is false (true before); Wi-Fi back, true. Not checked: the first-run setup itself.
 
 ## Performance overlay
 

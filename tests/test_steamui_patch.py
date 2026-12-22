@@ -55,7 +55,23 @@ const device = {
   Connect(s) { calls.push(['Connect', s]); return 'connect'; },
   SetOptions(id, s) { calls.push(['SetOptions', s, id]); return 'setoptions'; },
 };
+// Steam's network store and its entries, as steamui has them (SystemNetworkStore, 2026-12-22)
+class Entry {
+  constructor(type, state, ...ips) { this.m_DeviceInfo = { etype: type, estate: state, ip4: { addresses: ips.map((ip) => ({ ip })) } }; }
+  get IPv4Addresses() { return this.m_DeviceInfo?.ip4.addresses ?? []; }
+  get isLoopback() { for (let e of this.IPv4Addresses) if ((e.ip & 4278190080) == 2130706432) return !0; return !1; }
+  get isConnected() { return this.m_DeviceInfo.estate == 5; }
+}
+const store = {
+  m_mapNetworkAccessPoints: new Map(),
+  get accessPoints() { return Array.from(this.m_mapNetworkAccessPoints.values()).filter((e) => !e.isLoopback); },
+  IsAnyDeviceConnected() { return this.accessPoints.some((e) => e.isConnected); },
+};
+const entries = %s;
+for (const [k, ...e] of entries) store.m_mapNetworkAccessPoints.set(k, new Entry(...e));
+store.m_bIsConnectedToANetwork = store.IsAnyDeviceConnected();
 globalThis.window = {
+  SystemNetworkStore: store,
   overlayStore: new OverlayStore(),
   SteamClient: {
     Input: { ControllerKeyboardSendText(k) { return k; } },
@@ -74,15 +90,20 @@ const msgs = %s;
 // as steamui calls them: Connect(message), SetOptions(deviceId, message)
 for (const [name, fn, s] of msgs)
   out.push([name, fn === 'Connect' ? device.Connect(s) : device.SetOptions(3, s), ...calls[calls.length - 1].slice(1)]);
+out.push([[...store.m_mapNetworkAccessPoints].filter(([k, e]) => !e.isLoopback).map(([k]) => k), store.m_bIsConnectedToANetwork]);
 console.log(JSON.stringify(out));
 """
 
+# [name, type (1 wired, 2 Wi-Fi, 3 virtual), state (5 connected, 0 not present), addresses as the int32 Steam gives]
+LO = ["lo", 3, 5, 0x7F000001]
+USB = ["usb0", 1, 5, 0xC0A84D01 - (1 << 32)]
 
-def run(tmp_path, messages):
+
+def run(tmp_path, messages, entries=(LO, USB)):
     node = shutil.which("node")
     if not node:
         pytest.skip("no node")
-    script = HARNESS % (json.dumps(patch_text()), json.dumps(messages))
+    script = HARNESS % (json.dumps(entries), json.dumps(patch_text()), json.dumps(messages))
     (tmp_path / "harness.js").write_text(script, encoding="utf-8")
     r = subprocess.run([node, str(tmp_path / "harness.js")], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
@@ -105,8 +126,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched"
-    assert out[1] == "ok ok ok"
+    assert out[0] == "patched patched patched patched"
+    assert out[1] == "ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -114,3 +135,25 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
     assert base64.b64decode(out[5][2]) == big + ld(7, big)
     assert out[6][1] == "setoptions" and out[6][3] == 3
     assert base64.b64decode(out[6][2]) == ld(2, varint(1, 42) + varint(2, 1))
+
+
+def test_usb_link_is_not_a_network(tmp_path):
+    """#137: usb0 was "Wired connection 1", connected, and the first-run setup took it for a network."""
+    assert run(tmp_path, [])[-1] == [[], False]
+
+
+def test_real_networks_stay(tmp_path):
+    wifi = ["wifi", 2, 5, 0xC0A80105 - (1 << 32)]
+    dongle = ["dongle", 1, 5, 0xC0A84D02 - (1 << 32)]  # another wired device, even on the link's subnet
+    no_address = ["down", 1, 2]
+    assert run(tmp_path, [], [LO, USB, wifi, dongle, no_address])[-1] == [["wifi", "dongle", "down"], True]
+
+
+def test_waits_for_steam_to_list_the_devices(tmp_path):
+    assert run(tmp_path, [], [])[0].split()[-1] == "wait"
+
+
+def test_address_is_the_one_holo_wifi_gives():
+    script = (Path(ROOT) / "device" / "holo-wifi.sh").read_text(encoding="utf-8")
+    a, b, c, d = map(int, re.search(r"^Address=([\d.]+)/24$", script, re.M).group(1).split("."))
+    assert "0x%x" % (a << 24 | b << 16 | c << 8 | d) in patch_text()
