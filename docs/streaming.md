@@ -2725,3 +2725,22 @@ left moved to the GitHub issues on 2026-12-15.
   pstore record): not committed. Retry with the hang watch on (journal kept) before keeping it.
 - The PC's keyboard closing at once in VRChat over Steam Link VR (user, 2026-12-05): SteamVR's own problem on the
   PC (user, 2026-12-08), left out of the list.
+
+## 2026-12-22: "SteamVR must be restarted" at each start and end of a stream (issue #157)
+
+SteamVR's settings page raises that banner on `VREvent_Compositor_DisplayModeNotSupported`, among two other cases. An OpenVR
+client that logged every event during a stream saw it 0.7 s before vrlink's first scene and 10 s after its end, and
+vrcompositor's log says why:
+
+```
+Request to change refresh to 71.816925Hz (hmdsupport:0 graphicsdevicesupport:1)
+Dynamically setting display mode is not supported.
+...
+Request to change refresh to 90.000000Hz (hmdsupport:0 graphicsdevicesupport:1)
+```
+
+The panels never ran at 90 Hz: it is the default of `steamvr/preferredRefreshRate`, wanted whenever no VR app runs. Steam Link
+VR has a value of its own (`vrlink.client/preferredRefreshRate`, 71.82), so each start and end of a stream was a change of rate
+that our display cannot make. quest1-frame-settings writes the panels' rate in both before each start of SteamVR
+(`tests/test_frame_settings.py`). A stream started and stopped after that: no such event, no request in the log. The settings
+page itself was not looked at.

@@ -97,6 +97,13 @@ FRAME = {
         "recommendedResolutionMultiplierMin": 1.0,
         "recommendedResolutionMultiplierMax": 1.0,
         "showRecommendedResolutionPercentage": False,
+        # The panels' own rate. SteamVR's default is 90: it asked for 90 Hz whenever no VR app ran and for the rate
+        # Steam Link VR has for itself (below) as a stream started, and each time answered itself that the display mode
+        # cannot change, which put "SteamVR must be restarted" in its settings (issue #157). The two are the same now.
+        "preferredRefreshRate": 71.816925048828125,
+    },
+    "vrlink.client": {
+        "preferredRefreshRate": 71.816925048828125,  # as its first stream writes it, from driver_quest1's
     },
 }
 # The port's own choices (driver selection, Adreno 540 performance), set only where the key is absent:
