@@ -692,10 +692,11 @@ class Percent:
 
 
 def serve_request(a):
-    """Steam's page asked for a check or an install: run it, and tell how it goes in a file."""
+    """Steam's page asked for a check, an install or a channel: run it, and tell how it goes in a file."""
     with open(REQUEST) as f:
         op, me = (f.read().split() + ["", ""])[:2]
-    if op not in ("check", "install") or not re.fullmatch("[0-9-]+", me):
+    todo = {"check": ["check"], "install": ["install"], **{"channel-" + c: ["channel", c] for c in CHANNELS}}.get(op)
+    if not todo or not re.fullmatch("[0-9-]+", me):
         return
     pct, tell = Percent(), {"request": me, "op": op, "percent": 0}
 
@@ -704,7 +705,7 @@ def serve_request(a):
             json.dump(tell, f)
         os.replace(STATUS + ".new", STATUS)
     put_status()
-    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), op], stdout=subprocess.PIPE,
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__)] + todo, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, errors="replace")
     last = ""
     for l in p.stdout:

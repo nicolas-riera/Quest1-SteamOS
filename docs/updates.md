@@ -9,6 +9,8 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
 - **On the headset:** Steam's settings, System, "Check for updates", as on a Steam Deck; the update is made while the
   headset is in use and starts at the next restart. In a terminal: `quest1-update check | install | status | rollback |
   cancel`.
+- **Which versions it is offered:** the same page, the system's update channel. "Stable" is the releases, "Preview" the
+  version being tested (the last push to `main`). It is not the Steam client's own beta, a list of Valve's next to it.
 - **From a PC:** the app's "Update or repair", for a headset that has no Wi-Fi, no longer starts, or runs the first
   installer's system (which has no `quest1-update`).
 
@@ -40,7 +42,7 @@ that all versions share. That is why an update can be interrupted, and why going
 | 1 | `git push` to `main`: unit tests, the workflows' and the app's checks | `pr-checks.yml` |
 | 2 | What changed is built (kernel and boot images, arm64 binaries; the rest is taken from the test version), and the prerelease `test` gets the new files. A push that only changes `docs/` stops at 1 | `prebuilt.yml` |
 | 3 | The test version is tested as a whole: installed from scratch, checked, started in a container, updated; updated in a virtual machine with the headset's kernel, the power cut three times, then a version that does not run well, one that does, and the way back; and the last release installed, then updated to it. The verdict is written on the commit, with the hash of the files it is about | `full-image.yml` |
-| 4 | Someone runs it on a headset, worn: `quest1-update channel test`, then an update from Steam's settings | a headset |
+| 4 | Someone runs it on a headset, worn: "Preview" as the system's update channel in Steam's settings (or `quest1-update channel test`), then an update from there | a headset |
 | 5 | **Actions, "release", "Run workflow"**: the test version becomes a **draft** release: download buttons for the PC apps attached to it, first thing on the page, then the list of what changed. Refused while anything of 1 to 4 is missing or red | `release.yml` |
 | 6 | On the releases page, the draft's text, title and number can be edited; then **"Publish release"** | GitHub |
 | 7 | At once: was it published by a code owner, are these the tested files, do they download as a headset does it? If not, it is withdrawn | `release.yml` |
@@ -62,7 +64,11 @@ sources) and, once it is ready, the PC app `Quest1-SteamOS.exe` (the button's "a
 image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
 from its owner.
 
-A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [stable|test]`). An install from the test version
+A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [stable|test]`), or Steam's settings through
+`steamos-select-branch`). Until 2026-12-22 Steam's list had "stable" alone. The names there are Steam's: `rel` is its Stable
+(`stable` is a name it does not know, shown as it is), and the test version is `preview`, not `beta`, because Steam asks for
+`beta` by itself once its own client is on a beta. Checked in the Steam client on the headset: both names listed, Preview taken
+in 1.3 s and Stable again, `beta` changes nothing. The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
 (`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
 than what it has.
 

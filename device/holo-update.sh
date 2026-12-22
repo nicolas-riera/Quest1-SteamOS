@@ -2,7 +2,7 @@
 # Updates of the whole system, made on the headset itself (installer/update.py, docs/updates.md):
 #  - quest1-update, the command;
 #  - Steam's settings (System > Updates): Steam's helper steamos-update asks quest1-update.service, which runs as root,
-#    for a check or an install, and passes its progress on;
+#    for a check or an install, and passes its progress on; steamos-select-branch does the same for the channel;
 #  - quest1-update-confirm.service: a new version is kept once it runs well, else the one before it comes back;
 #  - quest1-carry.service: at a new version's first start, what changed in /etc since it was made (a Wi-Fi network added
 #    before the restart);
@@ -20,8 +20,8 @@ EOF
 chmod 755 /usr/local/sbin/quest1-update
 
 # --- Steam's settings ---------------------------------------------------------------------------------------------
-# Steam runs its helper as steamos. It can only ask for one of two things, by a word in a file: no argument, path or
-# address of its own reaches the root side
+# Steam runs its helpers as steamos. They can only ask for one of four things, by a word in a file: no argument, path or
+# address of their own reaches the root side
 cat > /etc/tmpfiles.d/quest1-update.conf <<'EOF'
 d /run/quest1-update 0755 root root -
 f /run/quest1-update/request 0644 steamos steamos -
@@ -75,7 +75,7 @@ try:
         f.write("%s %s\n" % (op, me))
 except OSError as e:
     sys.exit("steamos-update: %s" % e)
-t0, last = time.time(), None
+t0, last, asked = time.time(), None, time.time()
 while True:
     s = status()
     if s.get("request") == me:
@@ -92,10 +92,42 @@ while True:
     elif time.time() - t0 > 60:
         # the service does not answer: another request is being served, or the units are not there
         sys.exit(7 if op == "check" else "steamos-update: another update is in progress")
+    elif time.time() - asked > 3:
+        # systemd does not see a request written while the service is ending (a check right after a change of channel)
+        asked = time.time()
+        with open(D + "/request", "w") as f:
+            f.write("%s %s\n" % (op, me))
     time.sleep(0.5 if op == "check" else 1)
 EOF
 chmod 755 /usr/bin/steamos-polkit-helpers/steamos-update
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-update /usr/local/bin/steamos-update
+# Steam's "System Update Channel". It knows a few names (rel, beta, preview...); any other is shown only with its advanced
+# channels on, or while in use, and can be left but not come back to by that menu's "Stable", which asks for "rel". Our test
+# version is "preview", not "beta": Steam asks for "beta" by itself as soon as its own client is on a beta, and that must
+# not bring anyone the version of the last push (read in steamui, 2026-12-22)
+cat > /usr/bin/steamos-polkit-helpers/steamos-select-branch <<'EOF'
+#!/bin/sh
+# Quest 1 (holo-update.sh): the versions Steam's settings offer: rel = the releases, preview = the one being tested.
+# -l: the names, -c: the one in use, or a name to change to. Changing is for root: quest1-update.service does it
+D=/run/quest1-update
+now() { if grep -qE '^ *channel *= *test *$' /etc/quest1/update.conf 2>/dev/null; then echo preview; else echo rel; fi; }
+case "$1" in
+-l) printf 'rel\npreview\n'; exit 0 ;;
+-c) now; exit 0 ;;
+rel) to=stable ;;
+preview) to=test ;;
+*) exit 0 ;; # a channel we do not have: nothing changes
+esac
+i=0
+while [ "$(now)" != "$1" ]; do
+	[ $i -lt 60 ] || { echo "steamos-select-branch: no answer (another update in progress?)" >&2; exit 1; }
+	# asked again every 3 s: the service may have been ending as it was asked
+	[ $((i % 6)) != 0 ] || echo "channel-$to $$-$(date +%s)" > $D/request || exit 1
+	i=$((i + 1)); sleep 0.5
+done
+EOF
+chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
+ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
 
 # --- a new version's first starts -----------------------------------------------------------------------------------
 cat > $U/quest1-update-confirm.service <<'EOF'

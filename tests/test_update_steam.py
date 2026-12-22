@@ -15,12 +15,13 @@ SCRIPT = os.path.join(ROOT, "device", "holo-update.sh")
 posix = pytest.mark.skipif(sys.platform == "win32", reason="update.py is for Linux")
 
 
-def helper(tmp):
+def helper(tmp, name="steamos-update"):
     with open(SCRIPT, encoding="utf-8") as f:
         text = f.read()
-    body = re.search(r"steamos-update <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
-    p = tmp / "steamos-update"
-    p.write_text(body.replace("/run/quest1-update", str(tmp)), encoding="utf-8")
+    body = re.search(name + r" <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
+    p = tmp / name
+    p.write_text(body.replace("/run/quest1-update", str(tmp)).replace("/etc/quest1/update.conf", str(tmp / "update.conf")),
+                 encoding="utf-8", newline="\n")
     return str(p)
 
 
@@ -60,12 +61,54 @@ sys.exit(%d)
 
 
 @posix
-def test_only_a_check_or_an_install_can_be_asked_for(tmp_path, monkeypatch):
+def test_the_channel_from_steams_settings(tmp_path, monkeypatch):
+    """Steam's list of system channels had "stable" alone: the version being tested was out of its reach (2026-12-22)."""
+    import types
+    import update
+    conf, req = tmp_path / "update.conf", tmp_path / "request"
+    fake = tmp_path / "fake.py"  # update.py channel stable|test
+    fake.write_text("import sys\nassert sys.argv[1] == 'channel'\n"
+                    "open(%r, 'w').write('# which versions\\nchannel=%%s\\n' %% sys.argv[2])\n" % str(conf))
+    monkeypatch.setattr(update, "__file__", str(fake))
+    monkeypatch.setattr(update, "REQUEST", str(req))
+    monkeypatch.setattr(update, "STATUS", str(tmp_path / "status.json"))
+    sh = helper(tmp_path, "steamos-select-branch")
+
+    def ask(*a):
+        return subprocess.run(["sh", sh] + list(a), capture_output=True, text=True, timeout=60)
+
+    def change(name, lost=0):
+        def service():
+            for i in range(lost + 1):  # the first ones are not seen: asked again
+                while not req.exists() or not req.read_text().endswith("\n"):
+                    time.sleep(0.02)
+                if i < lost:
+                    req.unlink()
+            update.serve_request(types.SimpleNamespace())
+        t = threading.Thread(target=service, daemon=True)
+        t.start()
+        r = ask(name)
+        t.join(10)
+        req.unlink()
+        return r.returncode
+    # the names Steam knows (its client on the headset, 2026-12-22): "rel" is its "Stable", "stable" is unknown to it
+    assert ask("-l").stdout.split() == ["rel", "preview"]
+    assert ask("-c").stdout.split() == ["rel"]
+    assert change("preview") == 0 and ask("-c").stdout.split() == ["preview"]
+    assert change("rel", lost=1) == 0 and ask("-c").stdout.split() == ["rel"]
+    # Steam asks for "beta" by itself once its own client is on a beta; nothing is asked for what is already so either
+    for name in ("beta", "main", "rel", "stable", "x; reboot"):
+        assert ask(name).returncode == 0 and not req.exists()
+    assert ask("-c").stdout.split() == ["rel"]
+
+
+@posix
+def test_only_a_check_an_install_or_a_channel_can_be_asked_for(tmp_path, monkeypatch):
     import types
     import update
     monkeypatch.setattr(update, "REQUEST", str(tmp_path / "request"))
     monkeypatch.setattr(update, "STATUS", str(tmp_path / "status.json"))
-    for text in ("rollback 1-2\n", "install --top /tmp\n", "install 1;reboot\n", "\n"):
+    for text in ("rollback 1-2\n", "install --top /tmp\n", "install 1;reboot\n", "\n", "channel 1-2\n", "channel-beta 1-2\n"):
         (tmp_path / "request").write_text(text)
         update.serve_request(types.SimpleNamespace())
         assert not (tmp_path / "status.json").exists()

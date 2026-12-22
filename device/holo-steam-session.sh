@@ -451,20 +451,8 @@ systemctl enable q1-shmclean.timer
 mkdir -p /usr/share/quest1
 printf 'SM8650 (Oculus Quest vs1 as a Steam Frame)\0' > /usr/share/quest1/steam-dt-model
 
-# Steam's settings and the system's updates: its helper steamos-update is device/holo-update.sh's (updates of this project's
-# own, never Valve's image, which is for other hardware). The branch is stable and stays so. Steam's own client updates
-# are not affected.
-mkdir -p /usr/bin/steamos-polkit-helpers
-cat > /usr/bin/steamos-polkit-helpers/steamos-select-branch <<'EOF'
-#!/bin/sh
-# Quest 1 (holo-steam-session.sh): one branch, no change
-case "$1" in
--c | -l) echo stable ;;
-esac
-exit 0
-EOF
-chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
-ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
+# Steam's settings and the system's updates: its helpers steamos-update and steamos-select-branch are
+# device/holo-update.sh's (updates of this project's own, never Valve's image, which is for other hardware).
 
 # The Frame's first-boot setup (OOBE). Steam shows it only on a "factory image": /etc/steamos-oobe-image exists
 # (libtier0's Plat_IsSteamOS3FactoryImage; install-image.sh creates it on a fresh image). On a factory image the

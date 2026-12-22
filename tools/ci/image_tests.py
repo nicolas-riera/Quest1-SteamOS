@@ -409,6 +409,7 @@ REQUIRED = [
     ("usr/lib/quest1/boot.img", "file", "the version's own boot image"),
     ("usr/local/sbin/quest1-update", "exec", "updates (device/holo-update.sh)"),
     ("usr/bin/steamos-polkit-helpers/steamos-update", "exec", "Steam's settings: updates (device/holo-update.sh)"),
+    ("usr/bin/steamos-polkit-helpers/steamos-select-branch", "exec", "Steam's settings: the channel (device/holo-update.sh)"),
     ("sysroot/quest1/boot/default", "file", "the version that boots (installer/update.py)"),
     ("var/lib/pacman/local", "dir", "the version's package database (initrd/rootsel.sh)"),
     ("etc/quest1/log.conf", "file", "our logs switch (update.py --logs)"),
