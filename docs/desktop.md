@@ -764,3 +764,18 @@ service, its password file, x11vnc and LibVNCServer from the build. An update re
 itself, as anything our scripts made before and no longer make (`installer/parts.py`, `ours`).
 
 To look from a PC: `tools/headset-dev/snap.sh` (what the panels show), or over ssh a capture of the X display `:1`.
+
+## 2026-12-22: a laser that lies still sent 48 mouse moves a second
+
+The user, worn: YouTube at 720p60 was unusable in Chromium shown as an app. On the bench (panels on), the YouTube page lost
+5 to 6 % of the pictures, 12 % with the spectator view and the encoder running, where the same kind of clip on a bare page
+loses 0.4 % (3 % with them), with the GPU at 38 %. Neither the app's autogroup at nice -8 nor its GPU process at nice -8
+changed anything (12 % in all three, alternated). A trace of the page's main thread: 59 hit tests and 40 mouse moves a
+second. SteamVR sends a `VREvent_MouseMove` at each frame while the laser is on the overlay, moved or not, and q1apps and
+q1desktop made an X motion event of each: with nothing moving, the page got 48 `mousemove` a second, all on one pixel.
+
+`src/q1desktop/pointer_still.h`: a move goes out when it leaves the 2 pixels around the last one sent; a click goes to the
+laser's exact place first, and with a button held every new pixel counts. Alternated with the program before it, same video,
+7 s each: Chromium 125 and 134 % of a core before, 88 and 82 % now; pictures dropped 21 and 24 of 425 before, 11 and 15 now.
+YouTube's ambient light costs about 15 % of a core more; it is the page's own setting, left as it is. Not checked worn: small
+moves (sliders, text selection).
