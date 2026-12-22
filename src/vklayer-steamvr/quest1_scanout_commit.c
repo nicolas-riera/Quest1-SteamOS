@@ -127,6 +127,8 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	sc->app_owned[idx] = false;
 	sc->driver_owned[idx] = true; // until Monado's Q1D_RELEASE
 	bool ok = send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof(m);
+	if (ok)
+		qd_phase_ready(); // the next vblanks follow it (quest1_vblank_phase.h)
 	if (!ok) {
 		LOG("direct scanout: Monado is gone (%s): committing ourselves\n", strerror(errno));
 		close(sc->mon_sock);

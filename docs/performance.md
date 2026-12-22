@@ -34,10 +34,49 @@ write to `memory.high` was still reclaiming, CPUs 4-7 at 97-99 %. Changed:
 
 The sequence with 460 MB locked by a test program, as Steam's leak does, ran at 70.5-71.6 fps in four runs with this and
 71.2-71.6 in the one with the q1-memguard of before: the frame rate does not tell them apart. What changed is the second
-by second picture above, and what the PC's buttons wait for. Not judged worn yet.
+by second picture above, and what the PC's buttons wait for.
+
+Worn on the build of c592079 (a sleep, then Steam Link VR over Wi-Fi with the controllers, Beat Saber, 4 min): better than that
+morning (the user), 71.8 fps in the game. Its latency was still too high for Beat Saber (the next section).
 
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
+
+## 2026-12-22: vrcompositor ran at 74 Hz against panels at 71.8 (issue #161)
+
+From that worn session, Monado's reports every 2 s, 144 pictures each: in the game 18-38 were shown a refresh period (13.9 ms)
+late, as many came early as late, and in the minute after the wake most of them were late. The frame rate said nothing of it.
+
+**The cause.** vrcompositor times its frames with a thread that sleeps 97 % of a period, then waits for the next vblank
+(`vkWaitForFences` on a display event, 50 ms at most) and starts again from there. Meta's driver answers "timed out" at once for a
+fence nothing was submitted with yet, and our layer, which makes those fences, had been doing the same since November. So the
+thread never waited: a frame every 13.50 ms (97 % of 13.92), each 0.42 ms sooner against the panels, until vrcompositor noticed
+and lost one frame or waited 6 ms more; then again. Traced on the render thread, in a stream: 32 frames 13.5 ms apart, then
+17.8 and 22.6; without a stream, 13 of them, then 19.5. It was in everything vrcompositor shows, since the start. The PC of a
+stream followed: it made 74 pictures a second, and its guess of when each would be seen was wrong for nearly all of them.
+
+**Now:**
+- the layer's fence wait is a real one, answered at the tick (`qd_event_wait_pending`, quest1_display_vblank.c). Answered once the
+  GPU had come to the fence, behind the frames in flight, it was 60 fps;
+- the vblanks are put where the frames need them (`quest1_vblank_phase.h`). In step with the panels, but on the vsync itself,
+  a light frame (3.5 ms, a game in a stream) was ready right as Monado took the one before, and all of them waited a period more.
+  The layer moves the vblanks so that frames are ready 2.5 ms before Monado takes one, whatever they cost: earlier by up to
+  0.15 ms a frame when one comes too close, later fifteen times more slowly. `test_vblank_phase.c` runs it against a model of
+  vrcompositor from any start, at any load;
+- Monado lets go of a frame left waiting when the others come up to 0.6 ms before its tick (it was 1.4), and after 12 steady ones,
+  not 72: they no longer slide, and what is left, a single frame lost every ~10 s, put the whole second after it a period late.
+  That wait doubled with each frame lost soon after, up to a minute: 1.3 s at most now (simulated stream, dashboard closed: 45-103
+  pictures late of 144 -> 0).
+
+| Same boot, panels on, nobody wearing it | Before | Now |
+| --- | ---: | ---: |
+| Time between two frames, ms | 13.5, then 17.8 + 22.6 or 19.5 | 13.9 +- 0.3 |
+| Home, dashboard shown: pictures a period late, of 144 | 128-143, 19 once | 0, but for ~1 s after a frame is lost |
+| Beat Saber's menu in a stream: the same | 22-30 | 0 most of the time |
+| The PC's pictures "Mispredicted", of ~1100 in 15 s | 1050-1069 (worn that day) | 26-36 |
+| "NotDisplayed" | 36-40 | 3-6 |
+
+To judge worn: the latency in Beat Saber, and anything that moves in the dashboard.
 
 ## 2026-12-22: systemd reloaded itself at every boot
 

@@ -35,6 +35,7 @@ NATIVE = [
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_decode_margin.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
@@ -72,9 +73,11 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_tick_lead.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
 ]
 

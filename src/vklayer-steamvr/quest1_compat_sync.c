@@ -92,7 +92,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL WaitForFences(VkDevice device, uint32_t n,
 	ft("waitfences", n ? (int64_t)(uint64_t)fences[0] : 0);
 	bool client = timeout > 0 && timeout < 5000000000ull && caller_is_vrclient(__builtin_return_address(0));
 	VkResult r;
-	if (!client && timeout <= step && n == 1 && qd_event_wait_pending(d, fences[0], &r)) {
+	if (!client && timeout <= step && n == 1 && qd_event_wait_pending(d, fences[0], timeout, &r)) {
 		ft("waited", r);
 		return r;
 	}

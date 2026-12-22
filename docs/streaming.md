@@ -1935,7 +1935,7 @@ scales it out from the lens centre) is within 8 texels of it. Computed in every 
 "The spectator view composited by Monado" below). After 10 s without a composited frame the stream buffers are freed
 in the layer and in Monado (a `Q1D_BUFFER` of width 0), and made again at the next one.
 
-The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
+(Until 2026-12-22, "The sharp centre lost its detail in our copy" below.) The stream buffers hold only the rows the copy writes (`qmc_pack_make`, 2026-12-04 night): in the atlas, each inset's
 own view (1024 rows) holds just its tile (~530 rows), so the wide views and the tiles are packed one after the other,
 1024x3200 instead of 1024x4096 (3.5 MB less a buffer, 14 MB for four). Monado reads a stream buffer only through the
 coordinates sent with each frame, which the layer moves to the packed rows; the copy draws the frame shifted up into
@@ -2822,3 +2822,96 @@ The packets' buffers are 2 MB now for vrlink (`PACKET_MAX_VRLINK`): its pictures
 34 MB less: 482 MB available in the same stream, first picture and frame rate as before. Left as they are: the seven frame
 buffers nothing is decoded into (42 MB; they could share one, but which ones they are is vrlink's business, and a wrong guess
 is a broken picture), and other programs' packets, whose size follows their picture's.
+
+## 2026-12-22: Steam Link VR's latency, stage by stage (issue #45)
+
+From the PC's `vrlink_aftm` log of a worn session over Wi-Fi. The PC writes it around an event, not all the time: this one holds
+the first second and a half of the stream only, so **the latency in the game itself is not measured**. Medians, ms:
+
+| Game | Encode | Send | Decode | Decoded to taken by vrlink | Taken to the light | From the pose to the light |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.7 | 5.7 | 1.7 | 10.4 | 29.7 | 30.4 | 78.8 |
+
+The PC predicted 79.2 ms, so the pictures were shown when it expected them. The wait before vrlink takes a decoded picture is the
+part that varies: in two sessions of the night before (unworn) it went from 27 ms to 12-15 after 10 s of stream, and the whole from
+82 ms to 63-65, then back to 29 and 82 in one of them after 20 s. Why is not known. Next: that wait during a game, over
+10 minutes, and what makes it grow (issue #161's late pictures are not in these figures).
+
+Later that day: vrcompositor ran at 74 Hz against the panels' 71.8, and the PC with it. In step now, the PC's guess of when a
+picture is seen is right for 97 % of them instead of 4 % (docs/performance.md, "vrcompositor ran at 74 Hz").
+
+Also in that session: for about a minute (13:15:10 to 13:16:10) the PC counted packets lost on the headset's side for 30 to 60 % of
+its pictures, and hardly any after it. Not looked into.
+
+## 2026-12-22: a picture waited a whole period in vrlink (issue #45)
+
+With the pacing right (docs/performance.md, "vrcompositor ran at 74 Hz"), `tools/headset-dev/decwait.py` can follow, all through a
+stream and without the PC, how long each decoded picture waits before vrlink submits it: 14.7 ms, p10 11 and p90 17, in every
+sample over minutes of Beat Saber's menu. A picture decoded 17 ms before was not taken by the submit 3 ms after it: one was always
+waiting behind another.
+
+**Why.** The PC times its frames by what vrlink reports of each one. Which of the times it goes by was found by shifting them
+one at a time in a test build of our shim: when the decoding ended (message `04 0f`, +8) and when the picture will be seen (+20).
+The PC aims at a decoding that ends 0.8 ms before vrlink takes the picture. Venus takes 10 to 14 ms, not always the same, so
+half of the pictures came after that moment, and once one is behind, all are.
+
+**Now** the shim says that the decoding ended 5 ms later than it did (`quest1_decode_margin.h`, `test_decode_margin.c`): the PC sends
+each picture that much sooner, it is there in time, and the one shown is the newest.
+
+| Reported later by | Decoded to submitted, ms: p10 | p50 | p90 |
+| ---: | ---: | ---: | ---: |
+| 0 | 11 | 14.7 | 17 |
+| 2 ms | 1.0 | 3.1 | 6-20 |
+| 4 ms | 2.5 | 4.7 | 7.0 |
+| 5 ms | 3.5 | 5.6 | 7.9 |
+| 6 ms | 4.7 | 6.6 | 8.8 |
+
+So ~9 ms less from the head's movement to the picture. The pictures lost are as many as before (0-3 in 4 s), the PC's "NotDisplayed"
+and "Mispredicted" too; it counts "DecodeSlow" on every picture, a line in its log. The bitrate was 171-183 Mbit/s with and without.
+The time it will be seen is left alone: the PC's prediction is made with it.
+
+Not a lever: `vrlink.targetPhaseInFrame`, a setting vrlink reads on the headset (the point of the period where a picture should
+arrive). It moves the requests vrlink sends the PC, which the PC does not go by: at 0.1 and at 0.6, the same 14.7 ms.
+
+What was left between the submit and the light, ~28 ms: 2 ms until vrcompositor starts its frame, 4 to render it, 2.5 of margin,
+12.5 from Monado's tick to the vsync, then the panel's scan-out.
+
+**The tick, 9.5 ms before the vsync in a game** (`quest1_tick_lead.h`, later that day). 12.5 is what the warp needs with Steam's
+interface on the GPU (docs/performance.md, 2026-11-09). With the picture alone, no dashboard and nothing else over it, the GPU
+has our copy and the warp to do, one after the other now. Late commits in 8 s of simulated stream, dashboard closed: none with
+12.5, 10, 9, 8 and 7 ms, 188 with 6; open: none down to 9, 3 with 8. So 9.5 once the picture has been alone for a second, 12.5 again
+at the first frame with anything in it. Monado tells the layer (`q1d_vsync::lead_us`), whose frames follow. Beat Saber's menu over
+a real stream, 30 s: no late commit, no picture a period late, 359 decoded and 359 shown in 5 s.
+
+In all since the morning, for a game: ~9 ms in vrlink, 3 at the tick, and the 14 ms that one picture in six took more. To be judged
+worn.
+
+## 2026-12-22: the sharp centre lost its detail in our copy (issue #140)
+
+The PC sends each eye twice: the whole view, and its centre again in a view of its own, as large (the inset). Our layer made
+that inset smaller as it copied it, to 1.5 times its place in the whole view, with four taps to a pixel (2026-12-03). That was one
+texel a pixel for vrcompositor's eye buffers, which it was then drawn into. Since 2026-12-04 Monado reads the copy straight for the
+panels, and they show more:
+
+| Texels per unit of tangent (at the centre) | |
+| --- | ---: |
+| the panels | 943 |
+| the inset as the PC sends it, 48 degrees wide | 1223 |
+| the same, 69 degrees wide (the PC changes between the two) | 739 |
+| either one after our copy | 704, blurred |
+
+The copy is texel for texel now (`qcp_record`, quest1_modifier_record.c), the whole atlas in one draw. The shrinking pass, the tiles
+and the packing of the stream buffers around them are gone: a buffer is 4096 rows (3872 with a wide inset), and a change of the
+insets' places no longer makes the frames go through vrcompositor "until the buffers go".
+
+Photographs of Monado's output, the stream simulator showing a chart (`tools/headset-dev/sharpchart.py`): lines 2, 3 and 4 pixels
+apart, a grey patch before, all there now; 12-pixel text readable; the differences between neighbouring pixels at the centre 17.5
+-> 28.4 (right eye) and 16.5 -> 27.6. Placed as before, the dashboard shown or not. GPU, simulator, dashboard closed: Monado's
+warp 2.9 -> 3.0 ms, vrcompositor 3.1 -> 2.9 ms from present to rendered, the GPU 35-37 % busy in both.
+
+What is left of the difference with Virtual Desktop is outside of that centre: 470 texels there, set by the PC (1024 a view on
+its GPU).
+
+Not done: a sharper filter than the bilinear one where the picture is enlarged (twice, outside of the centre). The hardware's
+(`VK_IMG_filter_cubic`) is in Meta's driver but not offered for the Adreno 540; Catmull-Rom in the warp's shader is twelve more
+taps a pixel, ~1.6 ms of GPU by the cost of the three it has.

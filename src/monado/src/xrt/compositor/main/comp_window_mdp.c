@@ -36,6 +36,7 @@
 
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
+#include "quest1_tick_lead.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
@@ -120,7 +121,7 @@ android_dlsym(void *handle, const char *symbol);
 //! after ~vsync + 8 blocked in the kernel until the vsync after (up to 6.4 ms in MSMFB_ATOMIC_COMMIT). 12.5 (the tick
 //! ~1.4 ms after the vsync): none under the same Steam load; the warp extrapolates 2.5 ms further.
 //! "lead=<ms>" in /tmp/quest1-reproj sets it, 0 = right after the vsync (as before).
-#define MDP_TICK_LEAD_DEFAULT_MS 12.5f
+#define MDP_TICK_LEAD_DEFAULT_MS ((float)(Q1D_TICK_LEAD_NS / 1e6))
 //! Real-time priorities (SCHED_FIFO): the vsync thread (warp + commit) above everything else of the VR stack, the
 //! MDP's display thread ("mdss_fb0", FIFO 16 from the kernel) just below. That kernel thread takes each commit to
 //! the hardware before the vsync that latches it; behind vrcompositor's and Meta's real-time threads it took one
@@ -459,6 +460,8 @@ struct mdp_direct
 		float q[4];
 	} pred[16];
 	uint32_t pred_n;
+	bool alone;             //!< the frame shown last is Steam Link VR's picture and nothing else
+	uint32_t alone_n;       //!< for how many vsyncs (quest1_tick_lead.h)
 	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep)
 	int64_t commit_ioctl_ns; //!< how long the last MSMFB_ATOMIC_COMMIT took
 	//! This tick's warp (for the late-commit log): mesh build, submit-to-fence wait, GPU execution
@@ -571,7 +574,7 @@ struct vsync_pub
 };
 
 static void
-vsync_publish(struct vsync_pub *v, int64_t ts)
+vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
 {
 	if (v->page == NULL) {
 		if (v->failed) {
@@ -617,6 +620,7 @@ vsync_publish(struct vsync_pub *v, int64_t ts)
 	__atomic_store_n(&v->page->vsync_ns, ts, __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->period), __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->lead_us, (uint32_t)(lead_ns / 1000), __ATOMIC_RELAXED);
 	v->seq += 2;
 	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 }
@@ -645,6 +649,7 @@ vsync_thread_func(void *ptr)
 	struct mdp_target *t = ptr;
 	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
 	struct vsync_pub pub = {0};
+	int64_t lead_ns = Q1D_TICK_LEAD_NS;
 
 	// Each vsync this thread warps and commits the next image within one 13.9 ms period. As a normal
 	// thread under SteamVR's load (load average 10+) it was sometimes scheduled too late, and the panels
@@ -684,7 +689,11 @@ vsync_thread_func(void *ptr)
 
 		direct_handle_fences(t, p + 2, nfences);
 		if (ts > 0) {
-			vsync_publish(&pub, ts);
+			lead_ns = q1_tick_lead(&t->direct.alone_n, t->direct.alone);
+			if (t->direct.knobs.lead_ms != MDP_TICK_LEAD_DEFAULT_MS) {
+				lead_ns = (int64_t)(t->direct.knobs.lead_ms * 1e6);
+			}
+			vsync_publish(&pub, ts, lead_ns);
 		}
 		os_thread_helper_lock(&t->vsync_thread);
 		if (ts > 0) {
@@ -707,9 +716,8 @@ vsync_thread_func(void *ptr)
 		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
 		t->direct.tick_offset_ns = 0;
 		if (ts > 0 && t->direct.client_fd >= 0 && t->unblanked) {
-			float lead = t->direct.knobs.lead_ms;
-			if (lead > 0.0f && lead < 13.0f) {
-				int64_t wake = ts + MDP_PERIOD_NS - (int64_t)(lead * 1e6);
+			if (lead_ns > 0 && lead_ns < 13000000) {
+				int64_t wake = ts + MDP_PERIOD_NS - lead_ns;
 				if (wake > os_monotonic_get_ns()) {
 					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
 					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {

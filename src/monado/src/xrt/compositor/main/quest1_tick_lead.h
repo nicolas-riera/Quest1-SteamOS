@@ -1,0 +1,32 @@
+// Copyright 2026, Quest1-SteamOS contributors
+// SPDX-License-Identifier: BSL-1.0
+/*!
+ * @file
+ * @brief How long before a vsync Monado takes the newest frame, warps it and commits it (comp_window_mdp.c).
+ *
+ * 12.5 ms (Q1D_TICK_LEAD_NS) is what it takes with Steam's interface at work: its GPU batches, preempted only at their end, held
+ * the warp back by up to 8.7 ms (2026-11-09), and a commit in the last ~3.5 ms before the vsync waits for the next one. While a
+ * game streams with nothing over it, the GPU has the layer's copy of the picture and the warp to do, one after the other
+ * (quest1_vblank_phase.h): with the stream simulator no commit was late down to 7 ms, 188 in 8 s at 6 (2026-12-22). 9.5 then, and
+ * the picture and the head's pose are 3 ms fresher. Anything else in the frame, the dashboard, a controller's model, a
+ * notification, and it is 12.5 again at the next vsync; back to 9.5 after a second without.
+ *
+ * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
+ */
+#pragma once
+
+#include "quest1_direct_proto.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define Q1_TICK_LEAD_STREAM_NS 9500000
+#define Q1_TICK_LEAD_ALONE 72u
+
+//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them.
+static inline int64_t
+q1_tick_lead(uint32_t *n, bool alone)
+{
+	*n = alone ? (*n < Q1_TICK_LEAD_ALONE ? *n + 1 : *n) : 0;
+	return *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
+}

@@ -339,4 +339,13 @@ The first picture comes at the same time as the jump did, in its place:
 
 The trembling itself was not reproduced: the headset did not move. In the user's session Meta's tracker reported dark
 pictures and large corrections for ~20 s after that wake, and vrcompositor ran at 46-65 fps for the first 10 s, short of
-memory (docs/performance.md, "the headset stuttered while a stream started"). To be judged worn.
+memory (docs/performance.md, "the headset stuttered while a stream started").
+
+**Worn the same day** (68 s of standby on battery, 53 of them suspended, the headset put on at once): no trembling seen. The
+view jumped into its place after a few seconds, about as it does on Meta's system, which is fine (the user; issue #55
+closed). Recorded with `wakerec.py`: the head is given as valid 2.5 s after the end of standby; from then on what is left
+over a smooth motion is 0.001-0.04 degrees and under 0.1 mm on average, more when the head turns fast and no more in the
+first seconds than later. One wake only.
+
+In that recording's minute most frames were shown a refresh period late (docs/performance.md, "vrcompositor ran at 74 Hz"): what moves in
+the picture lags by 14 ms then, not the view itself.

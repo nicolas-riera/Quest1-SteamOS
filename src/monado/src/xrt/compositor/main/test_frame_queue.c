@@ -39,33 +39,33 @@ main(void)
 	// no queue: nothing is ever skipped
 	CHECK(run(&q, &waiting, 8, 20000) == -1);
 
-	// one late frame leaves a queue behind; the frames come as usual (6 to 10 ms after the tick): gone within a second
+	// one late frame leaves a queue behind; the frames come as usual: gone within a sixth of a second
 	waiting = true;
 	q1_frame_queue_came(&q, MS(13.5));
 	int t = run(&q, &waiting, 9, 1000);
-	CHECK(t > 0 && t <= 73);
+	CHECK(t > 0 && t <= 13);
 	CHECK(run(&q, &waiting, 9, 1000) == -1);
 
 	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
-	const double close[] = {0.3, 1.9, 12.6, 13.0};
+	const double close[] = {0.3, 1.9, 13.4, 13.8};
 	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
 		waiting = true;
 		CHECK(run(&q, &waiting, close[i], 10000) == -1);
 	}
-	// one such frame in 20 is enough
+	// one such frame in 10 is enough
 	for (int s = 0; s < 200; s++) {
-		q1_frame_queue_came(&q, MS(12.6));
-		CHECK(run(&q, &waiting, 9, 19) == -1);
+		q1_frame_queue_came(&q, MS(13.4));
+		CHECK(run(&q, &waiting, 9, 9) == -1);
 	}
-	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 after 12.5: gone within two seconds
+	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 too close to the tick: gone within a second
 	q = (struct q1_frame_queue){0};
 	waiting = true;
 	t = 0;
 	for (int i = 0; waiting && i < 1000; i++, t++) {
-		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.2 : 9 + i % 3));
+		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.6 : 9 + i % 3));
 		waiting = !q1_frame_queue_tick(&q, waiting);
 	}
-	CHECK(!waiting && t <= 144);
+	CHECK(!waiting && t <= 72);
 
 	// the queue comes back right after each skip: each wait is twice the last, up to the longest
 	q = (struct q1_frame_queue){0};
@@ -75,7 +75,7 @@ main(void)
 		q1_frame_queue_came(&q, MS(13.5));
 		t = run(&q, &waiting, 9, 10000);
 		CHECK(t >= last && t <= (int)Q1_QUEUE_STEADY_MAX + 1);
-		CHECK(i == 0 || i > 6 || t > last * 3 / 2);
+		CHECK(i == 0 || i > 3 || t > last * 3 / 2);
 		last = t;
 	}
 	CHECK(last > (int)Q1_QUEUE_STEADY_MAX / 2);
@@ -85,7 +85,7 @@ main(void)
 	waiting = true;
 	q1_frame_queue_came(&q, MS(13.5));
 	t = run(&q, &waiting, 9, 10000);
-	CHECK(t > 0 && t <= 73);
+	CHECK(t > 0 && t <= 13);
 
 	if (fails == 0) {
 		printf("ok\n");

@@ -3,9 +3,10 @@
 
 // --- vblank events (VK_EXT_display_control) ---------------------------------------------------------------
 // vrcompositor paces its frames on vkRegisterDisplayEventEXT fences and vkGetSwapchainCounterEXT. The
-// simulated display ticks on the panels' real vsync, which Monado publishes (struct q1d_vsync; driver_quest1's
-// GetTimeSinceLastVsync reads it too), and at the mode's rate on CLOCK_MONOTONIC when there is none (no Monado, panels
-// off); a thread signals the registered fences
+// simulated display ticks at the panels' real rate, which Monado publishes (struct q1d_vsync; driver_quest1's
+// GetTimeSinceLastVsync reads it too), a little before each vsync so that the frames are ready when Monado takes one
+// (quest1_vblank_phase.h), and at the mode's rate on CLOCK_MONOTONIC when there is none (no Monado, panels off); a
+// thread signals the registered fences
 // at every tick (an empty submission, the blob cannot signal a fence from the CPU otherwise). It signals the fence
 // once the GPU has done the work queued before it, often after the tick: tried on 2026-11-08, signalling the
 // fences from the CPU at the tick (the layer answering vkWaitForFences/vkGetFenceStatus on them) cut the
@@ -14,8 +15,9 @@
 
 //
 // The fences come from a small pool (2026-11-12, descriptor leak). vrcompositor's vblank thread registers two display
-// events a frame. The first it waits for at once: the blob answers VK_TIMEOUT immediately for a fence nothing has
-// been submitted with yet, and vrcompositor then never names that fence in a wait again. That it does not destroy it
+// events a frame. The first it waits for at once (50 ms at most): the blob answers VK_TIMEOUT immediately for a fence
+// nothing has been submitted with yet, and vrcompositor then never names that fence in a wait again. (Since 2026-12-22
+// that wait is a real one, qd_event_wait_pending: what follows is what happens when it runs out.) That it does not destroy it
 // either is inferred, not observed (frame trace of 2026-11-12: the blob never handed the address of such a fence out
 // again, 0 of 182, and did so for every other fence, 194 of 194; the unpatched layer did not see vkDestroyFence).
 // The tick below submits the abandoned fence all the same, and on this blob a fence submitted behind work in flight
@@ -156,18 +158,26 @@ static void qd_evpool_count(bool pooled)
 	qd_evstat.registered = qd_evstat.pooled = qd_evstat.abandoned = qd_evstat.destroyed = qd_evstat.aged = 0;
 }
 
-//! vkWaitForFences with a timeout of up to 100 ms on one fence. For a pool fence the tick has not submitted yet the
-//! answer is given here, under the lock the tick submits under, so that "timed out before the tick" and the slot's
-//! state cannot disagree (a slot wrongly left "held" would be lost, and with all 16 lost the leak is back).
-//! For n=1 and timeout <=100 ms, a pending pool fence is polled with timeout zero under the event lock; this is
-//! consistent with 20 reset-fence waits at 20 ms and 202 traced fast timeouts, but the trace records neither n nor
-//! timeout and does not prove equivalence for every call. The application then
-//! abandons the fence (see above): its slot is free once the tick has submitted it and it has signalled.
+//! Woken at each tick, under qd_event_mutex (CLOCK_MONOTONIC, qd_vblank_start)
+static pthread_cond_t qd_event_cond;
+
+//! vkWaitForFences with a timeout of up to 100 ms on one fence. For a pool fence the tick has not submitted yet, this is
+//! vrcompositor's vblank thread: it has slept 97 % of a period and now waits for the vblank itself, to start the next period
+//! from it. The blob answers VK_TIMEOUT at once, for want of a submission, and the layer did as it does until 2026-12-22:
+//! vrcompositor's frames came every 13.50 ms (97 % of 13.92), each 0.42 ms sooner against the panels, until it noticed, lost
+//! one or waited 6 ms more, and began again, in everything it shows (docs/performance.md). So it waits for the tick here, and
+//! is answered at the tick, not once the GPU has come to the fence's empty submission: that one waits behind the frames in
+//! flight (tried: 60 fps).
+//! A wait that does run out (no tick for that long): the application abandons the fence (see above), its slot is free once the
+//! tick has submitted it and it has signalled; the lock keeps "timed out before the tick" and the slot's state in agreement (a
+//! slot wrongly left "held" would be lost, and with all 16 lost the leak is back).
 //! false: not such a fence, the caller waits as before.
-static bool qd_event_wait_pending(struct device *d, VkFence fence, VkResult *r)
+static bool qd_event_wait_pending(struct device *d, VkFence fence, uint64_t timeout, VkResult *r)
 {
 	if (!atomic_load(&qd_evpool_slots))
 		return false;
+	uint64_t until = now_ns() + timeout;
+	struct timespec ts = {(time_t)(until / 1000000000ull), (long)(until % 1000000000ull)};
 	bool answered = false;
 	pthread_mutex_lock(&qd_event_mutex);
 	for (int i = 0; i < QD_EV_POOL; i++) {
@@ -175,8 +185,11 @@ static bool qd_event_wait_pending(struct device *d, VkFence fence, VkResult *r)
 		if (s->fence != fence || s->d != d)
 			continue;
 		if (s->pending) {
-			*r = d->WaitForFences(d->handle, 1, &fence, VK_TRUE, 0);
-			if (*r == VK_TIMEOUT && s->held) {
+			while (s->pending && s->fence == fence && timeout &&
+			       pthread_cond_timedwait(&qd_event_cond, &qd_event_mutex, &ts) != ETIMEDOUT)
+				;
+			*r = s->pending ? VK_TIMEOUT : VK_SUCCESS;
+			if (s->pending && s->held) {
 				s->held = false;
 				qd_evstat.abandoned++;
 			}
@@ -310,6 +323,24 @@ static uint32_t qd_measured_mhz(void)
 //! below Monado's vsync thread and the MDP's display kernel thread.
 #define qd_realtime q1_realtime
 
+//! The vblanks' offset to the panels' vsync (quest1_vblank_phase.h), -period < offset <= 0
+static _Atomic int64_t qd_phase_off;
+
+//! How long before each vsync Monado takes a frame now (q1d_vsync::lead_us).
+static int64_t qd_tick_lead(void)
+{
+	const uint32_t us = qd_vsync_page ? __atomic_load_n(&qd_vsync_page->lead_us, __ATOMIC_RELAXED) : 0;
+	return us > 5000 && us < 13900 ? us * 1000ll : Q1D_TICK_LEAD_NS;
+}
+
+//! A frame of vrcompositor's was just handed to Monado, rendered.
+static void qd_phase_ready(void)
+{
+	int64_t vs, per;
+	if (qd_real_vsync(&vs, &per))
+		atomic_store(&qd_phase_off, q1_phase_frame(atomic_load(&qd_phase_off), (int64_t)now_ns(), vs - qd_tick_lead(), per));
+}
+
 static void *qd_vblank_thread(void *arg)
 {
 	qd_realtime("display: the layer's vblank thread", Q1_RT_MAX);
@@ -320,8 +351,9 @@ static void *qd_vblank_thread(void *arg)
 		int64_t vs, per, next;
 		bool real = qd_real_vsync(&vs, &per);
 		if (real) {
-			// the first vsync of the panels at least half a period after the last tick
+			// the first vsync of the panels, less the offset, at least half a period after the last tick
 			period = per;
+			vs += atomic_load(&qd_phase_off);
 			int64_t from = last + per / 2;
 			next = vs + (from > vs ? (from - vs + per - 1) / per : 0) * per;
 		} else {
@@ -357,6 +389,7 @@ static void *qd_vblank_thread(void *arg)
 			}
 		}
 		qd_event_count = 0;
+		pthread_cond_broadcast(&qd_event_cond);
 		pthread_mutex_unlock(&qd_event_mutex);
 	}
 	return NULL;
@@ -365,6 +398,11 @@ static void *qd_vblank_thread(void *arg)
 static void qd_vblank_start(void)
 {
 	pthread_once(&qd_once, qd_init);
+	pthread_condattr_t ca;
+	pthread_condattr_init(&ca);
+	pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+	pthread_cond_init(&qd_event_cond, &ca);
+	pthread_condattr_destroy(&ca);
 	atomic_store(&qd_vblanks, now_ns() / qd_period_ns());
 	pthread_t t;
 	pthread_create(&t, NULL, qd_vblank_thread, NULL);

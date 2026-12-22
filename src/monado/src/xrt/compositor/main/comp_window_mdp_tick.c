@@ -160,6 +160,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			D->pend = -1;
 			D->stats.queued++;
 		}
+		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
 		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
 		memset(D->tick_st, 0, sizeof(D->tick_st));
 		D->tick_gpu_ms = 0;

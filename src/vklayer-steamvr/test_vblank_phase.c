@@ -1,0 +1,83 @@
+// Unit test of quest1_vblank_phase.h: a model of vrcompositor's frames (a start a fixed time after its vblank, a render time
+// with jitter) settles with its frames ready just before Monado's ticks, for any load, and follows a change of load.
+// Build: gcc -std=gnu11 -O2 test_vblank_phase.c -o test_vblank_phase
+#include "quest1_vblank_phase.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+#define PER 13923500ll
+#define MS(x) ((int64_t)((x) * 1e6))
+
+static int failed;
+#define CHECK(c, ...) \
+	do { \
+		if (!(c)) { \
+			failed++; \
+			printf("FAILED line %d: ", __LINE__); \
+			printf(__VA_ARGS__); \
+			printf("\n"); \
+		} \
+	} while (0)
+
+static double noise(void) { return (rand() % 2001 - 1000) / 1000.0; } // -1..1
+
+struct result
+{
+	int late;          // frames that a tick had to do without
+	double wait, step; // mean wait before the tick (ms), largest move of the vblank between two frames (ms)
+};
+
+//! n frames of `render` ms +- `jitter`, started `start` ms after their vblank; ticks 1.42 ms after each vsync
+static struct result run(int64_t *off, int n, double start, double render, double jitter)
+{
+	static int64_t vblank; // the last one
+	struct result r = {0};
+	int64_t last = *off;
+	int64_t slot = 0;
+	for (int i = 0; i < n; i++) {
+		// as the layer's vblank thread: the first one at least half a period after the last
+		int64_t from = vblank + PER / 2 - *off;
+		vblank = (from + PER - 1) / PER * PER + *off;
+		int64_t ready = vblank + MS(start + render + jitter * noise());
+		int64_t tick = MS(1.42);
+		int64_t taken = (ready - tick + PER - 1) / PER; // the tick that shows it
+		if (i && taken != slot + 1)
+			r.late++; // two in a period, or none
+		slot = taken;
+		r.wait += (tick + taken * PER - ready) / 1e6 / n;
+		*off = q1_phase_frame(*off, ready, tick, PER);
+		int64_t d = llabs(*off - last);
+		if (d > PER / 2)
+			d = PER - d; // round the period
+		if (d / 1e6 > r.step)
+			r.step = d / 1e6;
+		last = *off;
+	}
+	return r;
+}
+
+int main(void)
+{
+	// from anywhere, at any load: settled within 3 s, then no frame late and all of them ready 2 to 5 ms before the tick
+	for (double from = 0; from > -13.9; from -= 0.7)
+		for (double render = 1; render < 13; render += 1.3) {
+			int64_t off = MS(from);
+			run(&off, 216, 9.5, render, 0.8);
+			struct result r = run(&off, 720, 9.5, render, 0.8);
+			CHECK(r.late == 0, "from %.1f, %.1f ms: %d late", from, render, r.late);
+			CHECK(r.wait > 2 && r.wait < 5, "from %.1f, %.1f ms: ready %.2f ms before", from, render, r.wait);
+			CHECK(off <= 0 && off > -PER, "offset %lld", (long long)off);
+		}
+	// the dashboard opens over a game and closes: one crossing each time, never a vblank more than 3 % of a period sooner
+	int64_t off = 0;
+	run(&off, 720, 9.5, 1, 0.3);
+	struct result up = run(&off, 720, 9.5, 8.5, 1), down = run(&off, 720, 9.5, 1, 0.3);
+	CHECK(up.late <= 3 && down.late <= 3, "%d late as it opens, %d as it closes", up.late, down.late);
+	CHECK(up.step < 0.42 * 0.5 && down.step < 0.42 * 0.5, "moved by %.2f, %.2f ms", up.step, down.step);
+	// a single slow frame moves nothing much
+	int64_t before = off;
+	run(&off, 1, 9.5, 6, 0);
+	CHECK(llabs(off - before) <= Q1_PHASE_EARLIER_NS, "one slow frame: %lld", (long long)(off - before));
+	printf(failed ? "%d failed\n" : "ok\n", failed);
+	return failed != 0;
+}

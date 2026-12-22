@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..9dba959
+index 0000000..9443ed1
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1333 @@
+@@ -0,0 +1,1341 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -446,6 +446,7 @@ index 0000000..9dba959
 +
 +#include "quest1_cpu_floor.h"
 +#include "quest1_frame_queue.h"
++#include "quest1_tick_lead.h"
 +#include "quest1_pose_age.h"
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
@@ -530,7 +531,7 @@ index 0000000..9dba959
 +//! after ~vsync + 8 blocked in the kernel until the vsync after (up to 6.4 ms in MSMFB_ATOMIC_COMMIT). 12.5 (the tick
 +//! ~1.4 ms after the vsync): none under the same Steam load; the warp extrapolates 2.5 ms further.
 +//! "lead=<ms>" in /tmp/quest1-reproj sets it, 0 = right after the vsync (as before).
-+#define MDP_TICK_LEAD_DEFAULT_MS 12.5f
++#define MDP_TICK_LEAD_DEFAULT_MS ((float)(Q1D_TICK_LEAD_NS / 1e6))
 +//! Real-time priorities (SCHED_FIFO): the vsync thread (warp + commit) above everything else of the VR stack, the
 +//! MDP's display thread ("mdss_fb0", FIFO 16 from the kernel) just below. That kernel thread takes each commit to
 +//! the hardware before the vsync that latches it; behind vrcompositor's and Meta's real-time threads it took one
@@ -869,6 +870,8 @@ index 0000000..9dba959
 +		float q[4];
 +	} pred[16];
 +	uint32_t pred_n;
++	bool alone;             //!< the frame shown last is Steam Link VR's picture and nothing else
++	uint32_t alone_n;       //!< for how many vsyncs (quest1_tick_lead.h)
 +	int64_t tick_offset_ns; //!< how long after its vsync the vsync thread meant to tick (the lead's sleep)
 +	int64_t commit_ioctl_ns; //!< how long the last MSMFB_ATOMIC_COMMIT took
 +	//! This tick's warp (for the late-commit log): mesh build, submit-to-fence wait, GPU execution
@@ -981,7 +984,7 @@ index 0000000..9dba959
 +};
 +
 +static void
-+vsync_publish(struct vsync_pub *v, int64_t ts)
++vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
 +{
 +	if (v->page == NULL) {
 +		if (v->failed) {
@@ -1027,6 +1030,7 @@ index 0000000..9dba959
 +	__atomic_store_n(&v->page->vsync_ns, ts, __ATOMIC_RELAXED);
 +	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->period), __ATOMIC_RELAXED);
 +	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
++	__atomic_store_n(&v->page->lead_us, (uint32_t)(lead_ns / 1000), __ATOMIC_RELAXED);
 +	v->seq += 2;
 +	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 +}
@@ -1055,6 +1059,7 @@ index 0000000..9dba959
 +	struct mdp_target *t = ptr;
 +	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
 +	struct vsync_pub pub = {0};
++	int64_t lead_ns = Q1D_TICK_LEAD_NS;
 +
 +	// Each vsync this thread warps and commits the next image within one 13.9 ms period. As a normal
 +	// thread under SteamVR's load (load average 10+) it was sometimes scheduled too late, and the panels
@@ -1094,7 +1099,11 @@ index 0000000..9dba959
 +
 +		direct_handle_fences(t, p + 2, nfences);
 +		if (ts > 0) {
-+			vsync_publish(&pub, ts);
++			lead_ns = q1_tick_lead(&t->direct.alone_n, t->direct.alone);
++			if (t->direct.knobs.lead_ms != MDP_TICK_LEAD_DEFAULT_MS) {
++				lead_ns = (int64_t)(t->direct.knobs.lead_ms * 1e6);
++			}
++			vsync_publish(&pub, ts, lead_ns);
 +		}
 +		os_thread_helper_lock(&t->vsync_thread);
 +		if (ts > 0) {
@@ -1117,9 +1126,8 @@ index 0000000..9dba959
 +		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
 +		t->direct.tick_offset_ns = 0;
 +		if (ts > 0 && t->direct.client_fd >= 0 && t->unblanked) {
-+			float lead = t->direct.knobs.lead_ms;
-+			if (lead > 0.0f && lead < 13.0f) {
-+				int64_t wake = ts + MDP_PERIOD_NS - (int64_t)(lead * 1e6);
++			if (lead_ns > 0 && lead_ns < 13000000) {
++				int64_t wake = ts + MDP_PERIOD_NS - lead_ns;
 +				if (wake > os_monotonic_get_ns()) {
 +					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
 +					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
@@ -3700,10 +3708,10 @@ index 0000000..14c7ebe
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..f589c87
+index 0000000..8464e86
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,453 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3866,6 +3874,7 @@ index 0000000..f589c87
 +			D->pend = -1;
 +			D->stats.queued++;
 +		}
++		D->alone = D->latest_frame.stream.buf >= 0 && D->latest_frame.stream.empty && D->latest_frame.hud < 0;
 +		D->tick_mesh_ns = D->tick_wait_ns = D->commit_ioctl_ns = 0;
 +		memset(D->tick_st, 0, sizeof(D->tick_st));
 +		D->tick_gpu_ms = 0;
@@ -9562,10 +9571,10 @@ index 0000000..165d523
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..fadb597
+index 0000000..b8483f1
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -9600,11 +9609,15 @@ index 0000000..fadb597
 +//! 72 Hz grid of its own vrcompositor's frames drifted against Monado's tick and crossed it every ~5.5 s, and around
 +//! each crossing two frames came in one period and none in the next, a burst of jumps (2026-11-09).
 +#define Q1D_VSYNC_FILE "/run/monado/quest1_vsync"
++//! Monado takes the newest frame this long before the vsync that shows it (MDP_TICK_LEAD_DEFAULT_MS, comp_window_mdp.c, where
++//! the reason is), less while a stream's picture shows alone (q1d_vsync::lead_us): the layer has vrcompositor's frames ready
++//! just before (quest1_vblank_phase.h)
++#define Q1D_TICK_LEAD_NS 12500000
 +
 +struct q1d_vsync
 +{
 +	uint32_t seq;      //!< odd while Monado writes: read until two equal even values frame the copy
-+	uint32_t reserved;
++	uint32_t lead_us;  //!< Monado's ticks come this long before a vsync now (quest1_tick_lead.h; 0: Q1D_TICK_LEAD_NS)
 +	int64_t vsync_ns;  //!< the last vsync, CLOCK_MONOTONIC (the MDP's vsync_event timestamp)
 +	int64_t period_ns; //!< the measured period
 +	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
@@ -9665,10 +9678,10 @@ index 0000000..fadb597
 +#define Q1D_STREAM_BUFS 4
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
-index 0000000..a4391ce
+index 0000000..5424980
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_frame_queue.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,84 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -9682,13 +9695,17 @@ index 0000000..a4391ce
 + * 10 ms after the tick, where nothing needs a queue. The warp hides it from the view itself, not from what moves in it:
 + * the controllers, the laser, a stream's picture.
 + *
-+ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for about a
-+ * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
-+ * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
++ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for a sixth of
++ * a second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
++ * skip then waits twice as long (up to 1.3 s), back to the start after ten seconds without a queue.
 + *
-+ * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ends at 12.5 ms, not
-+ * 11: vrcompositor's frames come 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
++ * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ended at 12.5 ms, not
++ * 11: vrcompositor's frames came 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
 + * a sleep every frame stayed a period late for as long as it was watched (2026-12-22, in 2 of 5 wakes).
++ * 13.3 since that afternoon: the layer now holds the frames in place, ready 2.5 ms before the tick (quest1_vblank_phase.h).
++ * They no longer slide towards it, so one that comes close to it is in time and says nothing of the next. And 12 steady
++ * frames before a skip, not 72, 96 at most, not 4608: what is left are single frames lost, ~1 every 10 s in a stream, each
++ * of which put every frame of the next second a period late, of the next ten when a few had come together.
 + *
 + * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
 + */
@@ -9699,12 +9716,12 @@ index 0000000..a4391ce
 +
 +//! A frame that comes this long after a tick is far from it, and from the next one (13.9 ms after)
 +#define Q1_QUEUE_PHASE_MIN_NS 2000000LL
-+#define Q1_QUEUE_PHASE_MAX_NS 12500000LL
++#define Q1_QUEUE_PHASE_MAX_NS 13300000LL
 +//! Steady frames a frame outside of that takes back: more than one in 25, and the queue stays
 +#define Q1_QUEUE_STEADY_OUT 24u
 +//! Steady frames before a skip, at first and at most
-+#define Q1_QUEUE_STEADY_MIN 72u
-+#define Q1_QUEUE_STEADY_MAX (72u * 64u)
++#define Q1_QUEUE_STEADY_MIN 12u
++#define Q1_QUEUE_STEADY_MAX (12u * 8u)
 +//! Ticks without a queue after which the wait is short again
 +#define Q1_QUEUE_CALM (72u * 10u)
 +
@@ -10717,6 +10734,44 @@ index 0000000..e4fee49
 +	0x00000028,0x0000019e,0x000001a1,0x0003003e,0x000001a3,0x000001a2,0x0004003d,0x00000007,
 +	0x000001a4,0x000001a3,0x000200fe,0x000001a4,0x00010038,
 +};
+diff --git a/src/xrt/compositor/main/quest1_tick_lead.h b/src/xrt/compositor/main/quest1_tick_lead.h
+new file mode 100644
+index 0000000..b8b3263
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_tick_lead.h
+@@ -0,0 +1,32 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief How long before a vsync Monado takes the newest frame, warps it and commits it (comp_window_mdp.c).
++ *
++ * 12.5 ms (Q1D_TICK_LEAD_NS) is what it takes with Steam's interface at work: its GPU batches, preempted only at their end, held
++ * the warp back by up to 8.7 ms (2026-11-09), and a commit in the last ~3.5 ms before the vsync waits for the next one. While a
++ * game streams with nothing over it, the GPU has the layer's copy of the picture and the warp to do, one after the other
++ * (quest1_vblank_phase.h): with the stream simulator no commit was late down to 7 ms, 188 in 8 s at 6 (2026-12-22). 9.5 then, and
++ * the picture and the head's pose are 3 ms fresher. Anything else in the frame, the dashboard, a controller's model, a
++ * notification, and it is 12.5 again at the next vsync; back to 9.5 after a second without.
++ *
++ * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include "quest1_direct_proto.h"
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define Q1_TICK_LEAD_STREAM_NS 9500000
++#define Q1_TICK_LEAD_ALONE 72u
++
++//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them.
++static inline int64_t
++q1_tick_lead(uint32_t *n, bool alone)
++{
++	*n = alone ? (*n < Q1_TICK_LEAD_ALONE ? *n + 1 : *n) : 0;
++	return *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
++}
 diff --git a/src/xrt/compositor/main/quest1_warp_edge.h b/src/xrt/compositor/main/quest1_warp_edge.h
 new file mode 100644
 index 0000000..ed4f8f6
@@ -11099,7 +11154,7 @@ index 0000000..69e4fd5
 +};
 diff --git a/src/xrt/compositor/main/test_frame_queue.c b/src/xrt/compositor/main/test_frame_queue.c
 new file mode 100644
-index 0000000..c0d1bd1
+index 0000000..256e60c
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_frame_queue.c
 @@ -0,0 +1,94 @@
@@ -11144,33 +11199,33 @@ index 0000000..c0d1bd1
 +	// no queue: nothing is ever skipped
 +	CHECK(run(&q, &waiting, 8, 20000) == -1);
 +
-+	// one late frame leaves a queue behind; the frames come as usual (6 to 10 ms after the tick): gone within a second
++	// one late frame leaves a queue behind; the frames come as usual: gone within a sixth of a second
 +	waiting = true;
 +	q1_frame_queue_came(&q, MS(13.5));
 +	int t = run(&q, &waiting, 9, 1000);
-+	CHECK(t > 0 && t <= 73);
++	CHECK(t > 0 && t <= 13);
 +	CHECK(run(&q, &waiting, 9, 1000) == -1);
 +
 +	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
-+	const double close[] = {0.3, 1.9, 12.6, 13.0};
++	const double close[] = {0.3, 1.9, 13.4, 13.8};
 +	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
 +		waiting = true;
 +		CHECK(run(&q, &waiting, close[i], 10000) == -1);
 +	}
-+	// one such frame in 20 is enough
++	// one such frame in 10 is enough
 +	for (int s = 0; s < 200; s++) {
-+		q1_frame_queue_came(&q, MS(12.6));
-+		CHECK(run(&q, &waiting, 9, 19) == -1);
++		q1_frame_queue_came(&q, MS(13.4));
++		CHECK(run(&q, &waiting, 9, 9) == -1);
 +	}
-+	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 after 12.5: gone within two seconds
++	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 too close to the tick: gone within a second
 +	q = (struct q1_frame_queue){0};
 +	waiting = true;
 +	t = 0;
 +	for (int i = 0; waiting && i < 1000; i++, t++) {
-+		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.2 : 9 + i % 3));
++		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.6 : 9 + i % 3));
 +		waiting = !q1_frame_queue_tick(&q, waiting);
 +	}
-+	CHECK(!waiting && t <= 144);
++	CHECK(!waiting && t <= 72);
 +
 +	// the queue comes back right after each skip: each wait is twice the last, up to the longest
 +	q = (struct q1_frame_queue){0};
@@ -11180,7 +11235,7 @@ index 0000000..c0d1bd1
 +		q1_frame_queue_came(&q, MS(13.5));
 +		t = run(&q, &waiting, 9, 10000);
 +		CHECK(t >= last && t <= (int)Q1_QUEUE_STEADY_MAX + 1);
-+		CHECK(i == 0 || i > 6 || t > last * 3 / 2);
++		CHECK(i == 0 || i > 3 || t > last * 3 / 2);
 +		last = t;
 +	}
 +	CHECK(last > (int)Q1_QUEUE_STEADY_MAX / 2);
@@ -11190,7 +11245,7 @@ index 0000000..c0d1bd1
 +	waiting = true;
 +	q1_frame_queue_came(&q, MS(13.5));
 +	t = run(&q, &waiting, 9, 10000);
-+	CHECK(t > 0 && t <= 73);
++	CHECK(t > 0 && t <= 13);
 +
 +	if (fails == 0) {
 +		printf("ok\n");
@@ -11381,6 +11436,54 @@ index 0000000..9990768
 +	}
 +	printf("test_spect_map: largest difference %.2e of the buffer\n", worst);
 +	return worst < 1e-5f ? 0 : 1; // 1500-1664 texels: under 2 % of one
++}
+diff --git a/src/xrt/compositor/main/test_tick_lead.c b/src/xrt/compositor/main/test_tick_lead.c
+new file mode 100644
+index 0000000..f44030a
+--- /dev/null
++++ b/src/xrt/compositor/main/test_tick_lead.c
+@@ -0,0 +1,42 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// Unit test of quest1_tick_lead.h. Build: gcc -std=gnu11 -O2 test_tick_lead.c -o test_tick_lead
++#include "quest1_tick_lead.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c) \
++	do { \
++		if (!(c)) { \
++			fails++; \
++			printf("%s:%d: %s\n", __FILE__, __LINE__, #c); \
++		} \
++	} while (0)
++
++int
++main(void)
++{
++	uint32_t n = 0;
++	for (int i = 0; i < 1000; i++) {
++		CHECK(q1_tick_lead(&n, false) == Q1D_TICK_LEAD_NS);
++	}
++	for (int round = 0; round < 3; round++) {
++		// a second of the picture alone before it is shorter, and as long as it is alone
++		for (unsigned i = 1; i <= 5000; i++) {
++			CHECK(q1_tick_lead(&n, true) == (i < Q1_TICK_LEAD_ALONE ? Q1D_TICK_LEAD_NS : Q1_TICK_LEAD_STREAM_NS));
++		}
++		// anything over it: at once
++		CHECK(q1_tick_lead(&n, false) == Q1D_TICK_LEAD_NS);
++	}
++	// an overlay in one frame of ten: never shorter
++	for (int i = 0; i < 10000; i++) {
++		CHECK(q1_tick_lead(&n, i % 10 != 0) == Q1D_TICK_LEAD_NS);
++	}
++	// leaves the warp and a commit the time they need (~5 ms, then 3.5 ms before the vsync)
++	CHECK(Q1_TICK_LEAD_STREAM_NS >= 8500000 && Q1_TICK_LEAD_STREAM_NS < Q1D_TICK_LEAD_NS);
++	if (fails == 0) {
++		printf("ok\n");
++	}
++	return fails != 0;
 +}
 diff --git a/src/xrt/compositor/main/test_warp_edge.c b/src/xrt/compositor/main/test_warp_edge.c
 new file mode 100644
