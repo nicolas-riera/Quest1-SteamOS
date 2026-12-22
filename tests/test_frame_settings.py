@@ -43,3 +43,25 @@ def test_steamvr_logs_to_memory(root, tmp_path):
     scope["logs_in_memory"](str(paths), logs, os.stat(tmp_path))
     assert paths.read_text() == "not json"
     assert scope["LOGS"].startswith("/tmp/") and script.count("rm -f /home/steamos/.local/share/Steam/logs/vr*.txt %s/vr*.txt" % scope["LOGS"]) == 1
+
+
+def test_steamvr_logs_in_memory_have_a_limit(root, tmp_path):
+    """In memory since 2026-12-22: the timer that drops old minidumps empties a log that grew over 8 MB."""
+    import re
+    import shutil
+    import subprocess
+    import sys
+    import pytest
+    text = (Path(root) / "device/holo-perf.sh").read_text(encoding="utf-8")
+    line = re.search(r"^ExecStart=-/usr/bin/find (/tmp/steamvr/logs .*)$", text, re.M).group(1)
+    if sys.platform == "win32" or not shutil.which("truncate"):
+        pytest.skip("needs GNU find and truncate")
+    (tmp_path / "small.txt").write_bytes(b"x" * 1000)
+    with open(tmp_path / "big.txt", "wb") as big:
+        big.write(b"x" * (9 << 20))
+        big.flush()
+        subprocess.run(["find"] + line.replace("/tmp/steamvr/logs", str(tmp_path)).split(), check=True)
+        assert (tmp_path / "big.txt").stat().st_size == 0 and (tmp_path / "small.txt").stat().st_size == 1000
+        big.write(b"y")  # its writer goes on: a hole, not 9 MB
+        big.flush()
+        assert (tmp_path / "big.txt").stat().st_blocks * 512 < 1 << 20
