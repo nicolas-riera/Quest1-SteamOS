@@ -48,6 +48,25 @@ still overlay for a head-locked one: made, 14 s later freed, 80-100 MB more avai
 Found on the way: Monado's descriptor pool for these buffers holds one set of them, and what a freed buffer had taken never went
 back (4 a stream, 16 a volume, of 30). The Adreno driver had let it pass so far. They go back now.
 
+## 2026-12-22: thirteen programs a second, all day
+
+The kernel's `sched_process_exec` events, each traced back to the service it came from (Steam, SteamVR and a stream running):
+12.8 programs started a second, 2.9 of them by the test itself. A start costs a fork, an exec and its page faults on the
+big cores, next to what draws the picture, and with little memory left each one waits for some to be freed: these same
+services were at the top of the list of those that wait (below).
+
+| Service | Before, programs a second | What it did | Now |
+| --- | ---: | --- | --- |
+| q1-battery | 4.8 | `cat`, `grep`, `awk` each second for values used every 5 s; UPower asked every 5 s | the shell's `read`; UPower every 30 s and as the charger comes or goes |
+| q1anchord | 2.1 | `unshare`, `sh`, `mount`, `env`, `service` and `pidof` every 3 s to ask the engine which map it is in | asked every 15 s while the saved map tracks and the engine's log says nothing else; every 3 s otherwise |
+| q1-wifipower | 1.5 | `cat` twice every 2 s | `read` |
+| q1-pairing | 0.6 | `sh` and `pgrep` every 3 s to see SteamVR | the known process's name read in `/proc` |
+
+With them installed: 3.3 programs a second, 1.4 of them the test's.
+
+q1-hangwatch, realtime, read the state of ~1100 threads in one go every 5 s: 30-60 ms during which nothing else ran on its
+CPU. It pauses 3 ms every 48 files now.
+
 ## 2026-12-22: the display's own threads made to free memory
 
 With little memory left, Monado's vsync thread and the display's commit held pictures for 130 to 1800 ms, vsyncs missed,

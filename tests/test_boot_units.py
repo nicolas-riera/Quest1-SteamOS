@@ -453,7 +453,7 @@ def test_battery_publishes_before_upower(tmp_path):
     unit = unit_block(script, "quest1-battery.service")
     assert "After=upower.service" not in unit and "Wants=upower.service" in unit
     helper = unit_block(script, "q1-battery").replace("/sys/class/power_supply", "./power").replace("/run/vpower", "./out")
-    helper = helper.replace("sleep 1 &", "exit 0")
+    helper = helper.replace("sleep 5 &", "exit 0")
     for path, value in {"battery/capacity": 50, "battery/status": "Discharging",
                         "battery/charge_full": 3000000, "battery/current_now": 1000000,
                         "usb/online": 0, "dc/online": 0}.items():
@@ -466,6 +466,12 @@ def test_battery_publishes_before_upower(tmp_path):
     values = {f.name: f.read_text().strip() for f in (tmp_path / "out").iterdir()}
     assert values == dict(battery_percent="50", battery_status="Discharging", ac_status="Disconnected",
                           secs_until_battery_full="0", secs_until_shutdown_request="5400")
+    # a pass where nothing changed starts no program at all (2026-12-22: 24 every 5 s, most of what ran on the headset)
+    loop = helper[helper.index("while :"):].replace("exit 0", "break", 1)
+    before = helper[:helper.index("while :")].replace("mkdir -p", ": ")
+    none = "".join("%s() { echo $0 >> started; }\n" % c for c in ("cat", "grep", "awk", "mv", "sleep", "busctl", "systemctl"))
+    subprocess.run([sh_or_skip(), "-c", none + before + loop], cwd=tmp_path, check=True, timeout=4)
+    assert not (tmp_path / "started").exists()
 
 
 def test_splash_first_commit_waits_for_movie(tmp_path):

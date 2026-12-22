@@ -10,13 +10,14 @@ why. Every 5 s this reads /proc and writes to /dev/kmsg only when something is w
   - a real-time thread that used more than 80 % of a CPU over the last interval (a spinning RT thread starves the
     per-CPU kworkers of its CPU, and anything waiting for them hangs);
   - a heartbeat once a minute: load, available memory, swap in/out pages a second.
-It runs SCHED_FIFO 1 (above every normal thread, below the display, tracking and audio threads: a scan takes 30-60 ms)
+It runs SCHED_FIFO 1 (above every normal thread, below the display, tracking and audio threads: a scan takes 30-60 ms, in slices)
 with its memory locked, so it still runs when normal threads starve it or the disk stalls; it costs
 ~1 % of a CPU.
 """
 import ctypes, os, threading, time
 
 INTERVAL = 5.0
+SLICE, PAUSE = 48, 0.003  # a scan stops for PAUSE s every SLICE files (threads())
 HZ = os.sysconf("SC_CLK_TCK")
 
 libc = ctypes.CDLL(None, use_errno=True)
@@ -74,8 +75,9 @@ def threads():
     """The threads the checks look at: user threads in D, and real-time threads. A scan reads ~1070 stat files; kept
     as bytes, and only those threads parsed further (2026-12-05): 15.3 -> 11.7 ms of CPU a second with the headset idle
     (schedstat, 60 s each, same boot; 50 -> 28-31 ms a scan in a loop on a busy big core), time this
-    real-time thread takes from everything else at once every INTERVAL."""
-    out = {}
+    real-time thread takes from everything else at once every INTERVAL. In slices of ~1.5 ms since 2026-12-22: in one go,
+    whatever ran on its CPU (Steam's UI, SteamVR's normal threads) waited 30-60 ms, two to four frames."""
+    out, n = {}, 0
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
@@ -85,6 +87,9 @@ def threads():
         except OSError:
             continue
         for tid in tids:
+            n += 1
+            if n % SLICE == 0:
+                time.sleep(PAUSE)
             try:
                 fd = os.open(base + tid + "/stat", os.O_RDONLY)
                 try:
