@@ -1,10 +1,9 @@
-// quest1_modifier_record: each stream frame's copy and inset pass, recorded once (frames with black holes held back).
+// quest1_modifier_record: each stream frame's copy and inset pass, recorded once (the PC's black pictures left out).
 // Part of quest1_modifier.c (included by it, in this order: one translation unit).
 
-//! The share of NV12 image n's luma at black (512 samples spread over the frame), -1 if it is not mapped; which
-//! samples are black goes to mask, their luma to luma. Each sample's cache line is cleaned and invalidated first: the
-//! decoder wrote the frame behind the CPU's cache.
-static float qnv_dark(int n, uint64_t mask[8], uint8_t luma[512])
+//! NV12 image n's luma, 512 samples spread over the frame; false if it is not mapped. Each sample's cache line is cleaned
+//! and invalidated first: the decoder wrote the frame behind the CPU's cache.
+static bool qnv_luma(int n, uint8_t luma[Q1_BLACK_N])
 {
 	pthread_mutex_lock(&qdb_lock);
 	const uint8_t *y = qnv[n].map;
@@ -13,7 +12,7 @@ static float qnv_dark(int n, uint64_t mask[8], uint8_t luma[512])
 	pthread_mutex_unlock(&qdb_lock);
 	size_t pitch = (w + 127u) & ~(size_t)127u; // venus's rows
 	if (!y || !w || !h || pitch * h > len)
-		return -1;
+		return false;
 	enum { ROWS = 32, COLS = 16 };
 	const volatile uint8_t *at[ROWS * COLS];
 	for (unsigned r = 0; r < ROWS; r++)
@@ -24,30 +23,9 @@ static float qnv_dark(int n, uint64_t mask[8], uint8_t luma[512])
 		__asm__ volatile("dc civac, %0" ::"r"(at[i]) : "memory");
 	__asm__ volatile("dsb ish" ::: "memory");
 #endif
-	unsigned dark = 0;
-	memset(mask, 0, 8 * sizeof(uint64_t));
-	for (unsigned i = 0; i < ROWS * COLS; i++) {
+	for (unsigned i = 0; i < ROWS * COLS; i++)
 		luma[i] = *at[i];
-		if (luma[i] <= 28) { // video range: black is 16
-			dark++;
-			mask[i / 64] |= 1ull << (i % 64);
-		}
-	}
-	return (float)dark / (ROWS * COLS);
-}
-
-//! Whether the samples' luma is mostly one flat bright value (the PC's key green with the room view on).
-static bool qcp_flat_bright(const uint8_t luma[512])
-{
-	unsigned hist[256] = {0};
-	for (unsigned i = 0; i < 512; i++)
-		hist[luma[i]]++;
-	unsigned best = 0;
-	for (unsigned v = 100; v < 254; v++) {
-		unsigned n = hist[v - 2] + hist[v - 1] + hist[v] + hist[v + 1] + hist[v + 2];
-		best = n > best ? n : best;
-	}
-	return best >= (unsigned)(QCP_FLAT * 512);
+	return true;
 }
 
 //! Older pictures shown again (quest1_repeat.h), with qhold.lock
@@ -55,7 +33,7 @@ static struct q1_repeat qrep;
 static unsigned qrep_count;
 static uint64_t qrep_log_ns;
 
-//! Whether the frame of NV12 image nv12 has black holes (the decoded picture), to be left out (above).
+//! Whether the frame of NV12 image nv12 is one of the PC's black ones, to be left out (quest1_blackhold.h).
 static bool qcp_hold(VkImage nv12)
 {
 	pthread_mutex_lock(&qhold.lock);
@@ -65,23 +43,10 @@ static bool qcp_hold(VkImage nv12)
 		return held;
 	}
 	int n = qnv_find(nv12);
-	uint64_t mask[8];
-	uint8_t luma[512];
-	float dark = n >= 0 ? qnv_dark(n, mask, luma) : -1;
-	// A frame with black holes (2026-12-03 evening): QCP_FRESH_DARK of the samples black now that were not in the last
-	// picture, nearly all of them at the decoder's black (luma <= 18, video range 16). A dark scene (SteamVR's void, a
-	// game's night) has darks of 17-28 with noise, and one that stays dark has no fresh black: neither is held. The
-	// earlier rule (any frame 80 % dark) froze the stream for up to a second each time the room view went off, as the
-	// dark void came back (20:05, four runs of 23-109 frames held).
-	unsigned fresh = 0, pure = 0;
-	if (dark >= 0 && qhold.picture)
-		for (unsigned i = 0; i < 512; i++) {
-			bool d = mask[i / 64] >> (i % 64) & 1, was = qhold.pic_mask[i / 64] >> (i % 64) & 1;
-			fresh += d && !was;
-			pure += d && !was && luma[i] <= 18;
-		}
+	uint8_t luma[Q1_BLACK_N];
+	const bool read = n >= 0 && qnv_luma(n, luma);
 	uint64_t now = now_ns();
-	if (dark >= 0 && !q1_repeat_flat(luma, 512)) {
+	if (read && !q1_repeat_flat(luma, 512)) {
 		const int back = q1_repeat_push(&qrep, q1_repeat_sig(luma, 512));
 		if (back) {
 			qrep_count++;
@@ -95,53 +60,13 @@ static bool qcp_hold(VkImage nv12)
 			}
 		}
 	}
-	bool black = fresh >= QCP_FRESH_DARK && pure >= QCP_PURE_BLACK * fresh, held = false;
-	if (fresh >= QCP_FRESH_DARK && !black && qhold.run == 0) {
-		qhold.partly_moved++; // newly dark, not the decoder's black: shown (logged, to see what is left out of the rule)
-		if (now - qhold.moved_log_ns > 2000000000ull) {
-			time_t t = time(NULL);
-			struct tm tm;
-			localtime_r(&t, &tm);
-			LOG("stream: %02d:%02d:%02d a frame %.0f%% dark (%u samples newly, %u%% of them at the decoder's black): shown "
-			    "(%u so far)\n", tm.tm_hour, tm.tm_min, tm.tm_sec, dark * 100, fresh, 100 * pure / fresh, qhold.partly_moved);
-			qhold.moved_log_ns = now;
-		}
-	}
-	if (black) {
-		held = qhold.run < (qhold.pic_keyed ? QCP_HOLD_KEYED : QCP_HOLD_MAX) && qhold.picture &&
-		       now - qhold.picture < QCP_PICTURE_AGE_NS;
-		qhold.run++;
-		qhold.held += held;
-		qhold.held_partly += held && dark < 0.8f;
-		qhold.shown += !held;
-	} else {
-		if (qhold.run) {
-			qhold.runs++;
-			qhold.runs_long += qhold.run > 16;
-			if (qhold.run > 16) {
-				// the time of day of each long run, to match against a flash seen worn
-				time_t t = time(NULL);
-				struct tm tm;
-				localtime_r(&t, &tm);
-				LOG("stream: %02d:%02d:%02d a run of %d frames with black holes%s\n", tm.tm_hour, tm.tm_min,
-				    tm.tm_sec, qhold.run, qhold.run > QCP_HOLD_MAX ? " (its end was shown)" : ", held");
-			}
-		}
-		qhold.run = 0;
-		if (dark >= 0 && dark < 0.5f) {
-			qhold.picture = now;
-			memcpy(qhold.pic_mask, mask, sizeof(mask));
-			memcpy(qhold.pic_luma, luma, sizeof(luma));
-			qhold.pic_keyed = qcp_flat_bright(luma);
-		}
-	}
+	const bool held = read && q1_blackhold(&qhold.rule, luma, now);
 	qhold.last = nv12;
 	qhold.last_held = held;
-	if (qhold.held != qhold.logged && now - qhold.log_ns > 10000000000ull) {
-		LOG("stream: %u frames with black holes left out so far (%u partly black), in %u runs (%u over 16 frames); "
-		    "%u such frames shown\n",
-		    qhold.held, qhold.held_partly, qhold.runs, qhold.runs_long, qhold.shown);
-		qhold.logged = qhold.held;
+	if (qhold.rule.held != qhold.logged && now - qhold.log_ns > 10000000000ull) {
+		LOG("stream: %u black pictures of the PC left out so far, in %u runs (%u went on and were shown)\n", qhold.rule.held,
+		    qhold.rule.runs, qhold.rule.went_on);
+		qhold.logged = qhold.rule.held;
 		qhold.log_ns = now;
 	}
 	pthread_mutex_unlock(&qhold.lock);

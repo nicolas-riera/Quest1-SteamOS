@@ -45,6 +45,7 @@
 #include "quest1_layouts.h"
 #include "quest1_logcap.h"
 #include "quest1_registry.h"
+#include "quest1_blackhold.h"
 #include "quest1_repeat.h"
 
 #define LAYER_NAME "VK_LAYER_QUEST1_steamvr_compat"

@@ -722,48 +722,15 @@ static void qcp_forget(VkDevice device, VkImage nv12)
 	qcp_destroy(device_of(device), device, &c);
 }
 
-// The PC sends a black picture now and then: one frame (sometimes a few) with nothing but what its compositor draws
-// last, the chaperone, the controllers and the laser, on black, cut in and out with no fade. It is in the PC's own
-// mirror window (2026-11-12, 33 in 68 s of a capture; ~3% of the snapshots here, with or without the dashboard, the
-// headset's tracking steady as the PC saw it), so it is not made here. The output is one image (qcp_out_get): without
-// a copy it keeps the last picture, so a frame that is suddenly almost all black after a picture is not copied. A
-// black that lasts is the app's own (a fade, a loading screen) and goes through after QCP_HOLD_MAX frames.
-// 2026-12-03: 4 frames left most of them visible. A worn PCVR session (65 min, a game running on the PC) had 1006
-// runs: 717 of 1-4 frames, 227 of 5-16, 62 longer; the user saw black flashes covering the whole stream, mostly with
-// the headset's dashboard open and used. The PC's compositor logged at the same minutes "WaitForAcquire timed out;
-// rendering the next frame before the driver took the sync texture": the black is the PC's target overwritten
-// before vrlink's host took it. 16 frames (222 ms) holds 944 of the 1006 runs; a real cut to black shows 222 ms later.
-// 2026-12-03: still some flashes, "mostly with the dashboard open" (user, worn). The PC draws its dashboard after the
-// black, so such a frame can be well under 80 % black: a frame where QCP_FRESH_DARK of the 512 samples went black
-// since the last picture, and whose other samples are mostly as they were (the dashboard), counts as black too.
-// 2026-12-03 afternoon: still flashes of the whole stream (user, worn), and only 11 frames held in 5 minutes. Runs
-// longer than 16 frames (62 of the 1006 runs above) showed their end: the last picture now stays up to QCP_HOLD_MAX
-// frames (1 s; it is re-projected like any frame, so it stays in place), a game's own cut to black shows 1 s later.
-// Each run over 16 frames is logged with the time of day. Fresh black alone (without the rest unchanged) was tried
-// the same afternoon: turning the room view off froze the stream on the PC's key green for half a second (user),
-// the scene that came back after the green being darker; so the rest must still be as it was. Partly black frames
-// whose rest changed are logged with the time of day instead (the suspects if flashes are still seen).
-// 2026-12-03 evening: the 80 %-dark rule froze the stream on dark scenes: each time the room view went off, SteamVR's
-// dark void came back and was held up to a second (four runs of 23-109 frames in 6 s, user: "the stream freezes when
-// I turn the passthrough off"). A frame is now held only for fresh black holes (qcp_hold): QCP_FRESH_DARK of the
-// samples newly black, QCP_PURE_BLACK of those at the decoder's black (16), not a dark scene's 17-28 with its noise; the
-// rest of the picture may change (a frame 55-66 % black with the dashboard moving under the cursor was shown before).
-// A picture that is mostly one flat bright colour (the PC's key green with the room view on: QCP_FLAT of the samples
-// within 2 of one luma >= 100) is held QCP_HOLD_KEYED frames at most: as the room view goes off it is stale.
-enum { QCP_HOLD_MAX = 72, QCP_FRESH_DARK = 205 /* 40 % */, QCP_HOLD_KEYED = 4 };
-#define QCP_PURE_BLACK 0.95f
-#define QCP_FLAT 0.4f
-#define QCP_PICTURE_AGE_NS 1200000000ull // the last picture is not shown again after this
+// The PC sends a black picture now and then: quest1_blackhold.h. The output is one image (qcp_out_get): without a copy it
+// keeps the last picture, so such a picture is just not copied. What was tried before that rule: docs/streaming.md,
+// "Beat Saber froze with its lights".
 static struct
 {
 	pthread_mutex_t lock;
 	VkImage last; //!< the frame decided last (vrcompositor copies a frame again until there is a new one)
 	bool last_held;
-	int run;              //!< black frames in a row
-	uint64_t picture;     //!< when the last frame with a picture came
-	uint64_t pic_mask[8]; //!< its black samples (qnv_dark)
-	uint8_t pic_luma[512]; //!< its samples' luma
-	bool pic_keyed;        //!< it is mostly one flat bright colour (the PC's key green)
-	unsigned held, held_partly, shown, runs, runs_long, partly_moved, logged;
-	uint64_t log_ns, moved_log_ns;
+	struct q1_blackhold rule;
+	unsigned logged;
+	uint64_t log_ns;
 } qhold = {PTHREAD_MUTEX_INITIALIZER};

@@ -2902,6 +2902,28 @@ a real stream, 30 s: no late commit, no picture a period late, 359 decoded and 3
 In all since the morning, for a game: ~9 ms in vrlink, 3 at the tick, and the 14 ms that one picture in six took more. To be judged
 worn.
 
+## 2026-12-22: Beat Saber froze with its lights (issue #161)
+
+Worn, Beat Saber over Steam Link VR: "a lot of micro freezes, unplayable, mostly in the middle of a song". Every counter was
+good: 71.8 pictures a second to the panels, none a period late. The layer's log had it: "a run of 49 frames with black holes, held".
+
+**Why.** The PC's compositor sometimes sends a few black pictures ("WaitForAcquire timed out; rendering the next frame before the
+driver took the sync texture"), and since 2026-11-12 the layer leaves them out. By 2026-12-03 that rule held up to 72 pictures as
+soon as 40 % of 512 samples were newly at the decoder's black, next to the last picture with light in half of it. A song is that:
+the lights flash, the scene is dark again. A picture left out is re-projected like any other, so nothing counted it.
+
+| That session | |
+| --- | ---: |
+| runs held in the 9 minutes to 22:16 | 238 (920 pictures) |
+| of the second song's 24 s, in runs over 16 pictures alone | 2.9 s (7 runs) |
+| the PC's own "WaitForAcquire timed out" from the start of the game | 1, not in a song |
+
+**Now** (`quest1_blackhold.h`): only a picture black all over (98 % of the samples), after one that was not, and 4 pictures at
+most, which was 717 of the 1006 runs of 2026-12-03. What it no longer hides: the PC's longer black runs, and black ones with the
+dashboard drawn on them.
+
+Checked: `test_blackhold.c` (the glitch, 30 s of flashing lights, cuts to black). Not on the headset yet, nor worn.
+
 ## 2026-12-22: a picture that comes late made the next ones late too (issues #45, #161)
 
 Worn that evening, with the above: "better, but not ideal yet, and a few small lags". The PC's `vrlink_aftm` log of the last minute of

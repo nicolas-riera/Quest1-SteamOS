@@ -61,6 +61,7 @@ COMPONENTS = {
                          tests=["tests/test_vulkan_fences.py", "tests/test_layer_indices.py", "src/vklayer-steamvr/test_keep_view.c",
                                 "src/vklayer-steamvr/test_hud_rect.c",
                                 "src/vklayer-steamvr/test_registry.c", "src/vklayer-steamvr/test_repeat.c",
+                                "src/vklayer-steamvr/test_blackhold.c",
                                 "src/vklayer-steamvr/test_import_twin.c", "src/vklayer-steamvr/test_logcap.c",
                                 "src/vklayer-steamvr/test_gpu_ring.c", "src/vklayer-steamvr/test_sameupdate.c",
                                 "src/vklayer-steamvr/test_layouts.c", "src/vklayer-steamvr/test_vblank_phase.c",
