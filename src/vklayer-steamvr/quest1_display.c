@@ -22,6 +22,7 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 
 #include "quest1_display_proto.h"
 #include "quest1_direct_proto.h"
+#include "quest1_vblank_phase.h"
 
 #define QD_DISPLAY ((VkDisplayKHR)(uintptr_t)0x51d1500d)
 #define QD_MODE ((VkDisplayModeKHR)(uintptr_t)0x51d1500e)
@@ -106,6 +107,7 @@ static void qd_trace(const char *what)
 static pthread_once_t qd_once = PTHREAD_ONCE_INIT;
 
 static uint32_t qd_measured_mhz(void); // quest1_display_vblank.c
+static void qd_phase_ready(void);      // quest1_display_vblank.c
 
 static void qd_init(void)
 {

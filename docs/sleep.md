@@ -347,5 +347,5 @@ closed). Recorded with `wakerec.py`: the head is given as valid 2.5 s after the 
 over a smooth motion is 0.001-0.04 degrees and under 0.1 mm on average, more when the head turns fast and no more in the
 first seconds than later. One wake only.
 
-In that recording's minute most frames were shown a refresh period late (docs/performance.md, "one picture in six"): what moves in
+In that recording's minute most frames were shown a refresh period late (docs/performance.md, "vrcompositor ran at 74 Hz"): what moves in
 the picture lags by 14 ms then, not the view itself.

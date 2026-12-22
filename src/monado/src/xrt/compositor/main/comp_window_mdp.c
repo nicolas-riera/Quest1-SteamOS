@@ -120,7 +120,7 @@ android_dlsym(void *handle, const char *symbol);
 //! after ~vsync + 8 blocked in the kernel until the vsync after (up to 6.4 ms in MSMFB_ATOMIC_COMMIT). 12.5 (the tick
 //! ~1.4 ms after the vsync): none under the same Steam load; the warp extrapolates 2.5 ms further.
 //! "lead=<ms>" in /tmp/quest1-reproj sets it, 0 = right after the vsync (as before).
-#define MDP_TICK_LEAD_DEFAULT_MS 12.5f
+#define MDP_TICK_LEAD_DEFAULT_MS ((float)(Q1D_TICK_LEAD_NS / 1e6))
 //! Real-time priorities (SCHED_FIFO): the vsync thread (warp + commit) above everything else of the VR stack, the
 //! MDP's display thread ("mdss_fb0", FIFO 16 from the kernel) just below. That kernel thread takes each commit to
 //! the hardware before the vsync that latches it; behind vrcompositor's and Meta's real-time threads it took one

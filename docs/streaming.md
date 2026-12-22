@@ -2837,5 +2837,8 @@ part that varies: in two sessions of the night before (unworn) it went from 27 m
 82 ms to 63-65, then back to 29 and 82 in one of them after 20 s. Why is not known. Next: that wait during a game, over
 10 minutes, and what makes it grow (issue #161's late pictures are not in these figures).
 
+Later that day: vrcompositor ran at 74 Hz against the panels' 71.8, and the PC with it. In step now, the PC's guess of when a
+picture is seen is right for 97 % of them instead of 4 % (docs/performance.md, "vrcompositor ran at 74 Hz").
+
 Also in that session: for about a minute (13:15:10 to 13:16:10) the PC counted packets lost on the headset's side for 30 to 60 % of
 its pictures, and hardly any after it. Not looked into.

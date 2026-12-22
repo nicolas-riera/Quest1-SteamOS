@@ -15,9 +15,11 @@
  * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
  * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
  *
- * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ends at 12.5 ms, not
- * 11: vrcompositor's frames come 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
+ * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ended at 12.5 ms, not
+ * 11: vrcompositor's frames came 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
  * a sleep every frame stayed a period late for as long as it was watched (2026-12-22, in 2 of 5 wakes).
+ * 13.3 since that afternoon: the layer now holds the frames in place, ready 2.5 ms before the tick (quest1_vblank_phase.h).
+ * They no longer slide towards it, so one that comes close to it is in time and says nothing of the next.
  *
  * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
  */
@@ -28,7 +30,7 @@
 
 //! A frame that comes this long after a tick is far from it, and from the next one (13.9 ms after)
 #define Q1_QUEUE_PHASE_MIN_NS 2000000LL
-#define Q1_QUEUE_PHASE_MAX_NS 12500000LL
+#define Q1_QUEUE_PHASE_MAX_NS 13300000LL
 //! Steady frames a frame outside of that takes back: more than one in 25, and the queue stays
 #define Q1_QUEUE_STEADY_OUT 24u
 //! Steady frames before a skip, at first and at most

@@ -32,6 +32,9 @@ enum q1d_msg_type
 //! 72 Hz grid of its own vrcompositor's frames drifted against Monado's tick and crossed it every ~5.5 s, and around
 //! each crossing two frames came in one period and none in the next, a burst of jumps (2026-11-09).
 #define Q1D_VSYNC_FILE "/run/monado/quest1_vsync"
+//! Monado takes the newest frame this long before the vsync that shows it (MDP_TICK_LEAD_DEFAULT_MS, comp_window_mdp.c, where
+//! the reason is): the layer has vrcompositor's frames ready just before (quest1_vblank_phase.h)
+#define Q1D_TICK_LEAD_NS 12500000
 
 struct q1d_vsync
 {
