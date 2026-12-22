@@ -3,6 +3,43 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-22: the GPU driver's idle pages given back; the size of memory pages, no lever
+
+**KGSL's page pools (`kernel/kgsl-pools.patch`).** The GPU driver keeps pools of pages for its buffers. Two of the four,
+64 KB (16 MB) and 1 MB (32 MB), were filled at boot and never gave anything back: without `qcom,mempool-allocate` the
+driver's shrinker skips them. Only a buffer that asks for such an alignment takes from them, and the Vulkan driver asks
+for less: ~5 of the 48 MB were in use. The two others (4 and 8 KB) kept every freed page until memory ran short. Now the
+1 MB pool is gone from the device tree, 64 KB pages are taken when a buffer asks for them and given back like the others,
+and the pools keep 32 MB at most (`qcom,mempool-max-pages`, a limit the driver already had; live in
+`/sys/module/msm_kgsl_core/parameters/pool_max_pages`, 0 for none). Fresh boots, 100 s after the kernel's start, "kept"
+being the driver's memory that is in no buffer:
+
+| | Kept, MB | Kept after an app that took and freed 160 MB | MemAvailable after that app |
+| --- | ---: | ---: | ---: |
+| before | 126 | 224 | 986 |
+| now | 48 | 56 | 1181 |
+
+A texture test takes the same GPU time on both kernels. Steam's page animated (`pagebench.sh`, panels on, a fresh boot
+each, six runs): 26.9-29.1 fps, mean 27.7, against 26.9-29.4, mean 28.0. Three runs a boot are not enough for a difference
+of 5 %: a first round of three gave 27.8 against 29.3 for kernels that six runs could not tell apart.
+
+**Measured on a test kernel, not kept.** The GPU's page tables hold blocks of 4 KB or 2 MB, and Steam's and
+vrcompositor's textures are made of 4 and 8 KB pages. The test kernel gave buffers 2 MB pages, then 64 KB ones with the
+page table's contiguous bit (16 entries read as one, which this GPU honours), switched live, every process started again:
+
+- a compute shader that reads four 2048x2048 textures at random places: 53 -> 40 ms with 64 KB pages and the bit, 32 with
+  2 MB ones; reading them across their rows: 6.7 -> 3.5 ms;
+- the same place of eight textures read in step: 2.0 -> 4.0 ms (1 or 2 textures: no change, 4: +15 %). Likely the DRAM's
+  banks, all textures now starting at the same offset in one;
+- Steam's page animated, panels on, same boot, two to four runs a mode: 27.9-29.4 fps with all of it, 27.7-30.4 without;
+  GPU per vsync the same within the noise (vrcompositor and the layer 7.1 ms, Monado 2.4, Steam 3.5-3.8), ~100 MB more
+  memory in use. What is drawn here is read in order: the address translation does not limit it.
+- *Transparent huge pages* for the CPU (`always`, 72 MB of them in use): no gain seen (27.5-27.9 fps, 29.4-29.5
+  without; two runs each).
+- *The interrupt latency tracer* built in Meta's configuration: 0.03 % of the samples of a whole-system profile; SELinux 0.4 %.
+- *Texture compression:* vrcompositor's eye images already have it (10.28 MB each for 9.98 of pixels), and its
+  environment's textures are small.
+
 ## 2026-12-21 (late): the dashboard ~7 s sooner at the boot: the Wi-Fi's two waits, the largest files read ahead
 
 Seconds since the kernel's start, the same headset and network, nobody wearing it, cold boots by `fastboot boot`:

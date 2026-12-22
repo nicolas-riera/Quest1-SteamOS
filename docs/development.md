@@ -24,7 +24,7 @@ the headset they are used from its own partitions, mounted read-only.
 
 | Path | Contents |
 | --- | --- |
-| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION pool cap, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
+| `kernel/` | The kernel patches on top of Meta's published source (`quest1-kernel.patch` with the backports, plus Bluetooth, the fan curve, SteamVR's GPU upload rings allocated on first use, their idle memory given back (`kgsl-lazy.patch`), the loop device's worker kept out of I/O in reclaim (the freezes of the development layout under memory pressure), the ION and GPU driver pool caps, the display's pipe ownership, shorter boot speed tests, and smaller fixes), the config additions and the LSE atomics emulation |
 | `initrd/` | The initramfs: `init` (it also starts the boot logo), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | The PC installer: sources, download step, build and flash plan |

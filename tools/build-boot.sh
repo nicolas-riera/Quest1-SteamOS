@@ -4,7 +4,7 @@
 #     + kernel/loop-no-discard-on-ext4.patch + kernel/loop-worker-noio.patch + kernel/cgroup-events-frozen.patch
 #     + kernel/bt-wcn3990.patch + kernel/bt-rx-reserve.patch + kernel/kgsl-lazy.patch + kernel/lse_emul.c + kernel/lse-fast-undef.patch
 #     + kernel/devpts-ptmx-owner.patch + kernel/cpuinfo-blank-line.patch + kernel/fan-curve.patch + kernel/fan-standby.patch
-#     + kernel/ion-pool-cap.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
+#     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -80,6 +80,8 @@ kernel() {
 	# ION: the system heap keeps at most 16 MiB of freed pages per pool (it kept every freed page, 200-600 MB after
 	# stream sessions and SteamVR restarts, until the shrinker ran under pressure and the system swapped meanwhile)
 	git -C kernel apply "$P/kernel/ion-pool-cap.patch"
+	# KGSL: the GPU driver's page pools set 16 MB aside at boot instead of 64, and keep at most 32 MB of freed pages
+	git -C kernel apply "$P/kernel/kgsl-pools.patch"
 	# MDSS: a commit that skips validation (layers as validated before) takes its pipes over from the client that
 	# validated them, so that client's close no longer leaves a frame with no layers (black)
 	git -C kernel apply "$P/kernel/mdss-pipe-owner.patch"

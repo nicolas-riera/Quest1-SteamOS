@@ -320,6 +320,20 @@ def test_boot_probe_defers_only_legacy_work():
     assert not re.search(r"^-[^-].*(msleep|mutex_|cancel_work)", patch, re.M)
 
 
+def test_gpu_page_pools_hold_only_what_buffers_take():
+    """The GPU driver's pools of 64 KB and 1 MB pages held 48 MB since the boot that nothing gave back: they have no
+    qcom,mempool-allocate, so the shrinker skips them, and almost no buffer asks for such pages (2026-12-22)."""
+    build = read(Path(ROOT) / "tools/build-boot.sh")
+    assert "kernel apply \"$P/kernel/kgsl-pools.patch\"" in build
+    patch = read(Path(ROOT) / "kernel/kgsl-pools.patch")
+    assert re.findall(r"^-\s+qcom,mempool-page-size\s+= <(\d+)>", patch, re.M) == ["1048576"]
+    # 64 KB pages only when a buffer asks for them, and given back
+    assert re.search(r"^\+\s+qcom,mempool-reserved = <0>;\n\+\s+qcom,mempool-allocate;", patch, re.M)
+    cap = int(re.search(r"^\+\s+qcom,mempool-max-pages = <(\d+)>", patch, re.M)[1])
+    # in 4 KB pages, and above the 16 MB the two pools left set aside at boot (2048 of 4 KB, 1024 of 8 KB)
+    assert 2048 + 2 * 1024 < cap <= 32 * 256
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):
