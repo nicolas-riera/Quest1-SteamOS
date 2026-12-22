@@ -69,8 +69,8 @@ Everything above is the same, except gamescope:
   switches are explicitly false and quest1-frame-dashboard.service is inactive or failed (nothing would open the
   dashboard); an unreadable, partial or true setting, or a unit that is still up, keeps it (device/holo-desktop.sh,
   `q1-wait-dashboard`). Not yet measured on the headset.
-- Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
-  desktop and the dashboard then stall (see the Performance section of docs/todo.md).
+- Memory: Plasma with an app or two holds next to Steam and SteamVR since 2026-12-22 (end of this page). A stream as well
+  was not tried: 4 GB are short for it.
 - Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
   Chromium, which draws through Vulkan ("Chromium: the GPU and hardware video" below).
 - The keyboard types through the X keymap: characters missing from kwin's layout can't be typed.
@@ -719,4 +719,3 @@ With Steam, SteamVR and the dashboard running, panels on:
 - **Desktop mode**: its start takes MemAvailable from 973 to 492 MB with one picture in 72 missed now and then (70.8-71.8
   fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
   nothing swapped in 40 s.
-- Together with a stream it is still too much for 4 GB: not tried, and not asked for.
