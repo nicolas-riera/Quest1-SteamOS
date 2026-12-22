@@ -465,6 +465,7 @@ struct gbm_bo {
 	void *map;
 	union gbm_bo_handle handle;
 	void *user;
+	void (*destroy_user)(struct gbm_bo *, void *); // the program's, called as the buffer goes
 };
 
 struct gbm_import_fd_modifier_data {
@@ -702,6 +703,8 @@ EXPORT void gbm_bo_destroy(struct gbm_bo *b)
 			real(b);
 		return;
 	}
+	if (b->destroy_user)
+		b->destroy_user(b, b->user);
 	if (b->map)
 		munmap(b->map, b->size);
 	if (b->fd >= 0)
@@ -769,6 +772,7 @@ EXPORT void gbm_bo_set_user_data(struct gbm_bo *b, void *data, void (*destroy)(s
 		return;
 	}
 	b->user = data;
+	b->destroy_user = destroy;
 }
 
 EXPORT void *gbm_bo_get_user_data(struct gbm_bo *b)
