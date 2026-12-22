@@ -481,8 +481,11 @@ def background_idle():
 # is injected again (measured 2026-12-20: 469 -> 297 MB of GPU memory, the quick menu back 13 s later, games untouched).
 # So while nobody looks (background_idle() for LEAK_IDLE_S) and the browser holds too much, it is ended, at most once in
 # LEAK_EVERY_S. Fresh it holds ~300 MB.
-LEAK_GPU_MB, LEAK_TIGHT_GPU_MB, LEAK_TIGHT_AVAIL_MB = 700, 400, 400
-LEAK_IDLE_S, LEAK_EVERY_S = 120, 1800
+# 2026-12-22: 700 MB and two minutes were too late. A headset worn after a 12 s sleep still had 764 MB there and 500 MB
+# available: a stream's start then took 60 s of swapping, frames held up to 0.5 s and the tracking stopped once. The
+# next stream, after the browser's restart (~900 MB available), ran at 70-72 fps.
+LEAK_GPU_MB, LEAK_TIGHT_GPU_MB, LEAK_TIGHT_AVAIL_MB = 500, 400, 700
+LEAK_IDLE_S, LEAK_EVERY_S = 20, 1800
 
 
 def leak_decision(gpu_mb, avail_mb, idle_s, since_last_s):
@@ -517,7 +520,7 @@ def steam_browser():
 def leak_loop():
     idle_since, last = None, -LEAK_EVERY_S
     while True:
-        time.sleep(30)
+        time.sleep(10)
         try:
             now = time.monotonic()
             idle_since = (idle_since or now) if background_idle() else None

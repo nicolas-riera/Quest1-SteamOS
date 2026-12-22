@@ -3,6 +3,41 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-22: the headset stuttered while a stream started
+
+Worn, on that night's build, after a 12 s sleep: random jumps with the dashboard open, then everything slow while Steam
+Link VR connected: the controllers, the PC's buttons late, a freeze as they appeared, the tracking stopped (dark blue)
+for a moment. The logs of that session:
+
+- 507 MB available before the stream, 425 during it, with 9-16 MB/s written to zram and 9-15 read back, averaged over
+  a minute; load 21; Wi-Fi buffers refused (`NBUF alloc failed`, 75 times). Poses held 440-530 ms four times, 23 vsyncs
+  missed once, one `Meta tracking stopped`.
+- Steam's browser process held 764 MB of GPU memory (its leak; ~300 fresh), which cannot go to swap. q1qamd ends that
+  process when nobody looks, but only after two minutes, and past 700 MB: the bench of the hours before had kept the
+  headset "worn". It did so between that stream and the next one: 900 MB available, 70-72 fps, no hold over 40 ms.
+- The dashboard hides as a stream starts, and ten seconds later, in the middle of the start, q1-memguard compressed the
+  web UIs (the limit of 2026-12-21, below), SteamVR's included, which draws the PC's buttons.
+
+The sequence played again unworn (panels on, the dashboard, a real stream, the dashboard's button three times) shows it
+second by second: the UIs pushed out at up to 68 MB/s, then read back at 23 MB/s as the dashboard opened, while the
+write to `memory.high` was still reclaiming, CPUs 4-7 at 97-99 %. Changed:
+
+- **The web UIs are trimmed only when memory is short** (`q1_webtrim.h`): under 300 MB available, less than a stream
+  leaves, 30 s after the dashboard was hidden, 32 MB a second, with no limit left behind.
+- **SteamVR's web UI is protected again.** On this kernel a cgroup is protected only if it and every ancestor are under
+  their own `memory.low`; the `main` and `webui` subgroups of 2026-12-21 had 0, so the unit's 400 MB protected nothing.
+  And vrwebhelper is started by the first OpenVR client that needs it, q1apps half of the time: it then stayed in
+  quest1-apps.service. The subgroups have their own values now (the web UI's while the dashboard is shown) and
+  vrwebhelper is taken from both units.
+- **Steam's leaking browser is ended after 20 s unworn** instead of 120, from 500 MB instead of 700 (`q1qamd`).
+
+The sequence with 460 MB locked by a test program, as Steam's leak does, ran at 70.5-71.6 fps in four runs with this and
+71.2-71.6 in the one with the q1-memguard of before: the frame rate does not tell them apart. What changed is the second
+by second picture above, and what the PC's buttons wait for. Not judged worn yet.
+
+Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
+and back at 80 MB/s each way and the headset hardly answered for a minute.
+
 ## 2026-12-22: a stream after a stream was slower each time
 
 The render pass merge (`src/vklayer-steamvr/quest1_rpmerge.c`) copies descriptor sets and looks their layouts up in a
@@ -204,7 +239,7 @@ lowered to 450 MB: Steam's cgroup 841 -> 314 MB, MemAvailable 699 -> 1077 MB, zr
 dashboard opened again, the quick settings popup (`popuplat.py 796`, six clicks) came in 340-590 ms against 560-1070
 ms before (no slower), with 91 MB read back from zram, and 277 MB were still more available than before afterwards.
 
-As shipped (q1-memguard, `src/memguard/q1_webtrim.h`):
+As shipped (q1-memguard, `src/memguard/q1_webtrim.h`; since 2026-12-22 only when memory is short, see above):
 
 - steam.service and quest1-frame-dashboard.service delegate their cgroup (`Delegate=memory`, `DelegateSubgroup=main`):
   their processes run in `main` (and systemd's `.control` for ExecStartPre/Post, where the dashboard unit's

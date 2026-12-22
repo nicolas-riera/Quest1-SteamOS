@@ -60,8 +60,11 @@ def test_webtrim_units_delegate_their_cgroup(root):
     unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
     import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
-    units = re.findall(r'\{"([\w.-]+\.service)", "\w+", \d+\}', header)
+    rows = re.findall(r'\{"([\w.-]+\.service)", "\w+", (?:NULL|"[\w.-]+"), (\d+), (\d+), (\d+)\}', header)
+    units = [r[0] for r in rows]
     assert units == ["steam.service", "quest1-frame-dashboard.service"]
+    # the dashboard's subgroups keep the protection its unit has (MemoryLow=): a subgroup with 0 is not protected
+    assert all(int(v) > 0 for v in rows[1][2:]) and sum(map(int, rows[1][2:])) < 400
     scripts = "".join(p.read_text(encoding="utf-8") for p in (Path(root) / "device").glob("*.sh"))
     for unit in units:
         start = scripts.index("cat > /etc/systemd/system/%s <<" % unit)

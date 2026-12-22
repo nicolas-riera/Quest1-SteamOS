@@ -9,6 +9,21 @@
 // settings popup came in 340-590 ms (560-1070 ms before), with 91 MB read back from zram meanwhile, and 277 MB more
 // available than before after six clicks (docs/performance.md, "Steam's web UI in zram while the dashboard is hidden").
 //
+// 2026-12-22: that limit, set 10 s after each hiding, made a stream stutter as it started (user, worn). The dashboard
+// hides by itself then, and SteamVR's web UI draws the stream's buttons: 330 MB were compressed at up to 68 MB/s and
+// read back at 23 MB/s a few seconds later, CPUs 4-7 at 97-99 %; and the write that reclaims went on for seconds
+// after the dashboard was shown again, against the UI that read its pages back. So now it is done only when memory is
+// short (WEBTRIM_BELOW_MB, less than a stream leaves), after a longer time hidden, one small step at a time, and no
+// limit stays behind: a step under way when the dashboard is shown is the last one.
+//
+// The same day: the subgroups had also lost the dashboard's protection. Its unit has MemoryLow=400M, but on this 4.4
+// kernel a cgroup is protected only if it and all its ancestors are under their own memory.low, and "main" and "webui"
+// had 0: SteamVR's UI went to swap among the first. And vrwebhelper is started by whichever OpenVR client comes first:
+// q1apps, half of the time, in whose cgroup it then stayed. So the subgroups have a memory.low of their own (the web UI's
+// only while the dashboard is shown: hidden, it is what goes first), and vrwebhelper is looked for in
+// quest1-apps.service too. Steam's web UI has none, as before: with 450 MB kept for it and little memory left, all
+// the rest went to swap and back at 80 MB/s each way and the headset hardly answered for a minute.
+//
 // steam.service and quest1-frame-dashboard.service delegate their cgroup with their processes in a "main" subgroup
 // (Delegate=, DelegateSubgroup=main; their ExecStartPre/Post commands in ".control", where vrwebhelper starts, from the
 // dashboard unit's `vrdash show`); the games Steam starts stay there, never limited. The web processes go to a
@@ -22,22 +37,26 @@
 
 #define WEBTRIM_FLAG "/run/user/1000/quest1-dashboard-hidden"
 #define WEBTRIM_SLICE "/sys/fs/cgroup/system.slice/"
-// hidden this long first, so that a dashboard closed and opened again at once is not trimmed in between
-#define WEBTRIM_AFTER_S 10
-// while the usage stays over the limit, the limit is written again (that write is what reclaims) this often
-#define WEBTRIM_AGAIN_S 5
+// hidden this long first: a dashboard closed and opened again, or a stream that starts, is not trimmed in between
+#define WEBTRIM_AFTER_S 30
+// only while MemAvailable is under this (an everyday stream leaves 350-700 MB)
+#define WEBTRIM_BELOW_MB 300
+// what one step reclaims, one step a second at most
+#define WEBTRIM_STEP_MB 32
 
 struct webtrim_unit {
 	const char *unit; //!< its cgroup under WEBTRIM_SLICE
 	const char *exe;  //!< the web UI's program (basename of /proc/PID/exe)
-	long high_mb;     //!< memory.high of its webui cgroup while the dashboard is hidden
+	const char *also; //!< another unit's cgroup its processes can start in, or NULL
+	long keep_mb;     //!< what its webui cgroup keeps in memory when it is trimmed
+	long low_mb;      //!< the memory.low of its webui cgroup while the dashboard is shown
+	long main_low_mb; //!< and of its "main" one, always
 };
 
-// High enough to hold what a hidden UI still touches (its timers, a notification): the kernel reclaims past the
-// limit in batches and settled at 240 MB for Steam's web processes with a 450 MB limit (2026-12-21).
+// Enough for what a hidden UI still touches (its timers, a notification).
 static const struct webtrim_unit WEBTRIM_UNITS[] = {
-	{"steam.service", "steamwebhelper", 300},
-	{"quest1-frame-dashboard.service", "vrwebhelper", 200},
+	{"steam.service", "steamwebhelper", NULL, 300, 0, 0},
+	{"quest1-frame-dashboard.service", "vrwebhelper", "quest1-apps.service", 200, 300, 64},
 };
 
 //! Whether the program at path (a /proc/PID/exe link's target) is the web UI's: its file name, so that Steam's
@@ -50,10 +69,14 @@ static inline int webtrim_is_web(const char *path, const char *exe)
 	return !strncmp(base, exe, n) && (base[n] == 0 || !strcmp(base + n, " (deleted)"));
 }
 
-//! The memory.high value to write: the limit once the dashboard has been hidden WEBTRIM_AFTER_S seconds, else none.
-static inline long long webtrim_high(int hidden, double hidden_for_s, long high_mb)
+//! The memory.high (bytes) of the next step, which reclaims down to it, or -1 for none: the dashboard shown or hidden
+//! for too short a time, enough memory available, or a web UI already down to what it keeps.
+static inline long long webtrim_step(int hidden, double hidden_for_s, long avail_mb, long long used, long keep_mb)
 {
-	return hidden && hidden_for_s >= WEBTRIM_AFTER_S ? (long long)high_mb << 20 : -1;
+	const long long keep = (long long)keep_mb << 20, step = (long long)WEBTRIM_STEP_MB << 20;
+	if (!hidden || hidden_for_s < WEBTRIM_AFTER_S || avail_mb >= WEBTRIM_BELOW_MB || used <= keep)
+		return -1;
+	return used - step > keep ? used - step : keep;
 }
 
 #endif
