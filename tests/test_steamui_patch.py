@@ -70,7 +70,16 @@ const store = {
 const entries = %s;
 for (const [k, ...e] of entries) store.m_mapNetworkAccessPoints.set(k, new Entry(...e));
 store.m_bIsConnectedToANetwork = store.IsAnyDeviceConnected();
+// a message class as steamui generates them: the instance's toObject() goes through the class's
+class HmdSettings {
+  constructor(o) { this.o = o; }
+  static M() { return { fields: { display_brightness_user_value: {}, motion_smoothing_value: {} } }; }
+  static toObject(t, msg) { return { ...msg.o }; }
+  toObject(t = !1) { return HmdSettings.toObject(t, this); }
+}
+class Tabs { static M() { return { fields: { tabs: {} } }; } static toObject(t, msg) { return { tabs: 1 }; } }
 globalThis.window = {
+  VRPathProperties: [Tabs, HmdSettings],
   SystemNetworkStore: store,
   overlayStore: new OverlayStore(),
   SteamClient: {
@@ -91,6 +100,7 @@ const msgs = %s;
 for (const [name, fn, s] of msgs)
   out.push([name, fn === 'Connect' ? device.Connect(s) : device.SetOptions(3, s), ...calls[calls.length - 1].slice(1)]);
 out.push([[...store.m_mapNetworkAccessPoints].filter(([k, e]) => !e.isLoopback).map(([k]) => k), store.m_bIsConnectedToANetwork]);
+out.push(new HmdSettings({ display_brightness_user_value: 0.5, motion_smoothing_value: false }).toObject());
 console.log(JSON.stringify(out));
 """
 
@@ -126,8 +136,8 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
         ["setopts", "SetOptions", base64.b64encode(setopts).decode()],
     ]
     out = run(tmp_path, msgs)
-    assert out[0] == "patched patched patched patched"
-    assert out[1] == "ok ok ok ok"
+    assert out[0] == "patched patched patched patched patched"
+    assert out[1] == "ok ok ok ok ok"
     assert out[2][1] == "connect"
     assert base64.b64decode(out[2][2]) == varint(1, 7) + ld(2, varint(1, 42)) + string(4, "pw")
     assert base64.b64decode(out[3][2]) == connect_ok
@@ -139,18 +149,23 @@ def test_strips_no6_from_connect_and_setoptions(tmp_path):
 
 def test_usb_link_is_not_a_network(tmp_path):
     """#137: usb0 was "Wired connection 1", connected, and the first-run setup took it for a network."""
-    assert run(tmp_path, [])[-1] == [[], False]
+    assert run(tmp_path, [])[-2] == [[], False]
 
 
 def test_real_networks_stay(tmp_path):
     wifi = ["wifi", 2, 5, 0xC0A80105 - (1 << 32)]
     dongle = ["dongle", 1, 5, 0xC0A84D02 - (1 << 32)]  # another wired device, even on the link's subnet
     no_address = ["down", 1, 2]
-    assert run(tmp_path, [], [LO, USB, wifi, dongle, no_address])[-1] == [["wifi", "dongle", "down"], True]
+    assert run(tmp_path, [], [LO, USB, wifi, dongle, no_address])[-2] == [["wifi", "dongle", "down"], True]
 
 
 def test_waits_for_steam_to_list_the_devices(tmp_path):
-    assert run(tmp_path, [], [])[0].split()[-1] == "wait"
+    assert run(tmp_path, [], [])[0].split()[-2] == "wait"
+
+
+def test_motion_smoothing_switch_has_no_value(tmp_path):
+    """#59: the switch does nothing here; the quick menu draws it only when the message has the value."""
+    assert run(tmp_path, [])[-1] == {"display_brightness_user_value": 0.5}
 
 
 def test_address_is_the_one_holo_wifi_gives():
