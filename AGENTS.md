@@ -166,8 +166,7 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    network. Run it on a headset that already runs SteamOS (fastest), or in WSL 2 in a chroot of Holo's
    `system.rootfs.zst` through qemu-user binfmt (slow). On a headset, stop Steam and SteamVR first (memory), keep `W=` on
    `/userdata` (the root has ~3 GB free), and know that it touches the live system: it swaps its own libhybris into
-   `/opt/hybris` for the build (put back at the end), installs libvncserver into `/usr/local` and pacman build
-   dependencies.
+   `/opt/hybris` for the build (put back at the end) and installs pacman build dependencies.
 
    An install otherwise takes these files from the last release.
 3. **Try it without a headset**, into a file, as root on Linux (an x86 PC needs qemu-user binfmt for aarch64, `unshare`,

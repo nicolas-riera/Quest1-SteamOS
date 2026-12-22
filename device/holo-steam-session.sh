@@ -1,9 +1,8 @@
 #!/bin/sh
 # Steam session on the native Quest 1: the arm64 Steam client (Big Picture) on a virtual X server,
-# shown in the headset by xscreen (an OpenXR quad layer on Monado) and controllable from the PC over VNC.
+# shown in the headset by xscreen (an OpenXR quad layer on Monado).
 #   xvfb.service      Xvfb :1, 1280x720 (the Frame's gamescope screen), framebuffer exported as an XWD file in /run/xvfb
 #   steam.service     steam-q1 -gamepadui -steamos3 -steamdeck -steamframe -skipinitialbootstrap (Frame identity: ON_FRAME, Frame OOBE; docs/frame-mode.md) as steamos (restarts itself after client self-updates)
-#   x11vnc.service    VNC on port 5900 over USB (not the Wi-Fi), password in /etc/x11vnc/passwd
 #   steam-screen.service  shows the Steam screen in VR (xscreen); the Monado target keeps the
 #                     panels off while the proximity sensor says the headset is not worn
 # The webhelper's GPU process (Chromium) renders on the Adreno: ANGLE Vulkan through libhybris, with
@@ -590,23 +589,6 @@ ExecStopPost=-+/usr/local/sbin/q1-shmclean
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/x11vnc.service <<'EOF'
-[Unit]
-Description=VNC access to the Steam screen (:1)
-Requires=xvfb.service
-After=xvfb.service
-
-[Service]
-# From the USB cable and the headset itself only: the password is the same on every headset, and on the Wi-Fi anyone
-# could drive Steam with it. From elsewhere: ssh -L 5900:127.0.0.1:5900
-ExecStart=/usr/local/bin/x11vnc -display :1 -allow 127.0.0.1,192.168.77. -rfbauth /etc/x11vnc/passwd -forever -shared -rfbport 5900 -noxdamage -nowf -noscr
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
 cat > /usr/local/bin/steam-screen <<'EOF'
 #!/bin/sh
 # steam-screen [width m] [distance m] [timeout s]: show the Steam screen in the headset.
@@ -631,11 +613,11 @@ WantedBy=multi-user.target
 EOF
 
 # Steam lists the system's desktop entries in its "+" menu: hide the desktop tools that come with
-# the image or our x11vnc build (Avahi browsers, CMake, IBus preferences, X11VNC Server) and show
+# the image (Avahi browsers, CMake, IBus preferences) and show
 # nothing in the headset. Entries in /usr/local/share/applications take precedence over /usr/share
 # ones; Hidden=true removes them.
 mkdir -p /usr/local/share/applications
-for a in avahi-discover bssh bvnc cmake-gui org.freedesktop.IBus.Setup x11vnc; do
+for a in avahi-discover bssh bvnc cmake-gui org.freedesktop.IBus.Setup; do
 	printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$a" > /usr/local/share/applications/$a.desktop
 done
 
@@ -645,8 +627,5 @@ done
 mkdir -p /etc/environment.d
 echo DISPLAY=:1 > /etc/environment.d/quest1-display.conf
 
-mkdir -p /etc/x11vnc
-[ -f /etc/x11vnc/passwd ] || /usr/local/bin/x11vnc -storepasswd quest1 /etc/x11vnc/passwd
-chmod 600 /etc/x11vnc/passwd
 systemctl daemon-reload
-systemctl enable xvfb.service steam.service x11vnc.service steam-screen.service quest1-video-nodes.service
+systemctl enable xvfb.service steam.service steam-screen.service quest1-video-nodes.service

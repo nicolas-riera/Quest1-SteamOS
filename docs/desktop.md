@@ -753,9 +753,12 @@ With Steam, SteamVR and the dashboard running, panels on:
   fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
   nothing swapped in 40 s.
 
-## 2026-12-22: Steam's screen over VNC, from the USB cable only
+## 2026-12-22: no VNC server any more
 
-x11vnc listened on every network, with a password that is the same on every headset and written in this repository: anyone on
-the same Wi-Fi could see and drive Steam, signed in to its owner's account. `x11vnc.service` now answers the headset itself
-and the USB network (`-allow 127.0.0.1,192.168.77.`). From elsewhere: `ssh -L 5900:127.0.0.1:5900 root@<headset>`, then VNC to
-`localhost`. Test: `tests/test_steam_session.py`. Not checked on the headset yet.
+Since the first Steam session (October 2026) x11vnc showed Steam's 2D screen to a PC, a development tool that ran on every
+headset and listened on every network, with a password that is the same everywhere and written in this repository: anyone on
+the same Wi-Fi could see and drive Steam, signed in to its owner's account. Nothing used it any more, so it is gone: its
+service, its password file, x11vnc and LibVNCServer from the build. An update removes them from an installed headset by
+itself, as anything our scripts made before and no longer make (`installer/parts.py`, `ours`).
+
+To look from a PC: `tools/headset-dev/snap.sh` (what the panels show), or over ssh a capture of the X display `:1`.

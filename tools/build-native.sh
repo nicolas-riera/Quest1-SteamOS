@@ -12,7 +12,7 @@
 #   /opt/hybris        libhybris (+ android-headers) and libbionictls.so (src/bionictls)
 #   /opt/monado        Monado @ MONADO_COMMIT + src/monado/quest1-monado.patch
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
-#   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
+#   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr),
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      libquest1_texhold.so (src/texhold), libquest1_steamhold.so (src/steamhold),
 #                      dri/quest1_drv_video.so and libquest1_gbm.so (src/vaapi),
@@ -24,7 +24,7 @@
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
 #   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
-#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,x11vnc,q1-camoverlay,q1screencast,
+#   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1-camoverlay,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
 # To check against the development headset (built by hand there, recipe not recorded until now):
 #   the libhybris commit, Monado's CMake options, the vrcompositor shim (here the same build as Steam's).
@@ -36,8 +36,6 @@ HYBRIS=https://github.com/libhybris/libhybris;           HYBRIS_COMMIT=7079712a4
 AHEADERS=https://github.com/Halium/android-headers;     AHEADERS_COMMIT=217a38e92cc64a96b4d1ac7469f30827d84485d3 # halium-11.0
 MONADO=https://gitlab.freedesktop.org/monado/monado.git; MONADO_COMMIT=cfa6078b8d7f368fa5296f540a436d59833e496c
 OPENVR=https://github.com/ValveSoftware/openvr;          OPENVR_TAG=v2.15.6
-VNCSERVER=https://github.com/LibVNC/libvncserver;        VNCSERVER_TAG=LibVNCServer-0.9.15
-X11VNC=https://github.com/LibVNC/x11vnc;                 X11VNC_TAG=0.9.17
 # exFAT and NTFS drives through FUSE (Linux 4.4 has neither driver): release tarballs, checked
 EXFAT_VER=1.4.0; EXFAT=https://github.com/relan/exfat/releases/download/v$EXFAT_VER/fuse-exfat-$EXFAT_VER.tar.gz
 EXFAT_SHA256=a1cfedc55e0e7a12c184605aa0f0bf44b24a3fb272449b20b2c8bbe6edb3001e
@@ -294,20 +292,6 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_P
 ninja -C build -j$J >/dev/null
 DESTDIR=$D cmake --install build >/dev/null
 
-step x11vnc
-fetch $VNCSERVER $VNCSERVER_TAG $S/libvncserver
-cmake -S $S/libvncserver -B $S/libvncserver/build -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-	-DWITH_EXAMPLES=OFF -DWITH_TESTS=OFF -DWITH_GNUTLS=OFF -DWITH_GCRYPT=OFF >/dev/null
-make -C $S/libvncserver/build -j$J >/dev/null
-make -C $S/libvncserver/build install >/dev/null            # for x11vnc's build
-make -C $S/libvncserver/build install DESTDIR=$D >/dev/null
-fetch $X11VNC $X11VNC_TAG $S/x11vnc
-cd $S/x11vnc
-autoreconf -fi >/dev/null 2>&1
-PKG_CONFIG_PATH=/usr/local/lib/pkgconfig ./configure --prefix=/usr/local >/dev/null
-make -j$J >/dev/null
-install -m755 src/x11vnc $D/usr/local/bin/x11vnc
-
 step drives
 # USB drives in exFAT and NTFS (device/holo-desktop.sh links them as mount.exfat / mount.ntfs for udisks)
 fetch_tar $EXFAT $EXFAT_SHA256 $S/fuse-exfat
@@ -334,7 +318,7 @@ mkdir -p $D/usr/lib
 cat >$D/usr/lib/quest1-native.json <<EOF
 {"repo": "$(git -c safe.directory='*' -C "$R" rev-parse HEAD 2>/dev/null || echo unknown)",
  "libhybris": "$HYBRIS_COMMIT", "android-headers": "$AHEADERS_COMMIT", "monado": "$MONADO_COMMIT",
- "openvr": "$OPENVR_TAG", "libvncserver": "$VNCSERVER_TAG", "x11vnc": "$X11VNC_TAG",
+ "openvr": "$OPENVR_TAG",
  "fuse-exfat": "$EXFAT_VER", "ntfs-3g": "$NTFS3G_VER"}
 EOF
 mkdir -p "$(dirname "$OUT")"

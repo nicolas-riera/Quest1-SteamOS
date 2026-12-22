@@ -18,7 +18,6 @@ could install it. Offline notes: nothing here has been run yet.
 | Monado | `gitlab.freedesktop.org/monado/monado` @ `cfa6078` + `src/monado/quest1-monado.patch` | yes | built on the headset, `device/holo-monado.sh` |
 | Wi-Fi, memory | `device/holo-wifi.sh`, `device/holo-perf.sh` | yes | run on the headset |
 | Identity | `device/holo-identity.sh` (os-release says SteamOS, host name `oculus-quest`) | yes | run on the headset |
-| x11vnc | LibVNCServer 0.9.15 + x11vnc 0.9.17 | yes | built on the headset (`-DCMAKE_POLICY_VERSION_MINIMUM=3.5`) |
 | xscreen, Steam session | `src/xscreen`, `device/holo-steam-session.sh` | yes | built on the headset |
 | Vulkan shim and SteamVR layer | `src/vklayer-steamvr` | yes | cross-built in WSL |
 | SteamVR driver | `src/steamvr-quest1` | yes | cross-built in WSL |
@@ -139,7 +138,7 @@ and updated by it, [updates.md](updates.md).)
 1. **Base image in CI.** GitHub's `ubuntu-24.04-arm` runners are arm64, so the Holo rootfs
    can run in a plain chroot or `systemd-nspawn` without emulation. Unpack
    `system.rootfs.zst` into an ext4 image (`tools/mkholo.sh`), run `native-setup.sh` and
-   `firstboot.sh`, install the packages, then build libhybris, Monado, x11vnc, xscreen and
+   `firstboot.sh`, install the packages, then build libhybris, Monado, xscreen and
    our libraries inside it. Everything in that image is public.
 2. **What cannot be redistributed** (Steam client, SteamVR, gtk2) stays out. The image
    would boot to the 3DoF OpenXR runtime, Wi-Fi and SSH. The user then adds Steam and

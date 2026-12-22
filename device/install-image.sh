@@ -45,7 +45,7 @@ if ! getent passwd steamos >/dev/null; then
 fi
 
 # --- pieces installed by hand on the development headset ----------------------------------------------------
-# our prebuilt libraries (libvncserver for x11vnc, the GTK2 libs for SteamVR) live in /usr/local/lib, which
+# our prebuilt libraries and the GTK2 libs for SteamVR live in /usr/local/lib, which
 # Arch's loader does not search by default
 echo /usr/local/lib > /etc/ld.so.conf.d/usr-local.conf
 ldconfig
