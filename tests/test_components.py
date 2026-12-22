@@ -52,7 +52,8 @@ def test_build_native_files_have_a_component():
     with open(os.path.join(ROOT, "tools", "build-native.sh"), encoding="utf-8") as f:
         text = f.read()
     built = set(re.findall(r"\b([a-z0-9_-]+/[A-Za-z0-9_./-]+\.(?:c|cpp))\b", text))
-    orphans = [b for b in built if os.path.exists(os.path.join(ROOT, "src", b)) and owner("src/" + b) is None]
+    built = {b if b.startswith(("src/", "initrd/")) else "src/" + b for b in built}  # ("$R/src/..." and, from src, "...")
+    orphans = [b for b in built if os.path.exists(os.path.join(ROOT, b)) and owner(b) is None]
     assert not orphans, orphans
 
 

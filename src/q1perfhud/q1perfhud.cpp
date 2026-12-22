@@ -2,7 +2,7 @@
 // On the Steam Frame that setting drives mangoapp inside gamescope (Steam writes <Steam>/config/mangohud.conf and runs
 // `mangohudctl toggle reload_config`); neither exists here (gamescope needs Vulkan 1.3, docs/desktop.md), so this
 // reads the same file and draws the numbers itself. Levels follow mangohud's presets, which Steam asks for when the
-// client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-perfhud.sh sets them):
+// client runs with STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 (device/holo-frame-perf.sh sets them):
 //   0 hidden   1 FPS   2 + frame times, reprojection   3 + GPU/CPU load, clocks, temperatures   4 + RAM, battery, drops
 // Data: SteamVR's cumulative compositor stats (frames the application submitted, reprojected, GPU times) and the
 // kernel's own files (KGSL, cpufreq, thermal zones, /proc). Text is drawn with a 5x7 bitmap font into a small

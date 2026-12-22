@@ -1,6 +1,6 @@
 // q1-led: the Quest 1's power LED (the PMI8998 RGB LED, /sys/class/leds/{red,green,blue}) and its effects.
 //
-// A daemon owns the LED (`q1-led daemon`, quest1-led.service, device/holo-led.sh) and draws one effect, chosen in
+// A daemon owns the LED (`q1-led daemon`, quest1-led.service, device/holo-battery.sh) and draws one effect, chosen in
 // /etc/quest1/led.conf (key=value lines; `q1-led set key=value...` edits it, the daemon follows within 0.25 s). The
 // default effect is the headset's battery state as on the stock Quest 1 (what q1-battery did until 2026-12-04):
 // red under 10 % (charging too), orange charging, green full, white on battery, off in standby unless charging. The
