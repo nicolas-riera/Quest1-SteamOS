@@ -4,61 +4,63 @@
   Python syntax; shellcheck and pyflakes as warnings). Run by `.github/workflows/pr-checks.yml`; run it yourself before
   committing: `python3 tools/ci/pr_checks.py origin/main`.
 - `local-ci.sh` and `miniact.py`: run a workflow of `.github/workflows` on the PC before pushing, as GitHub would.
-- `image_tests.py`: the checks of a whole built image, run by `.github/workflows/full-image.yml` (below).
+- `image_tests.py`: the checks of a whole installed system, run by `.github/workflows/full-image.yml` (below).
 - `image_turn.py`: the first job of `full-image.yml`: a push that `prebuilt.yml` builds too leaves the image to the run
   that prebuilt's end starts. No run of main cancels another (2026-12-22): GitHub shows a cancelled run as a failed one.
   An image run waits for the one in progress; only a third one within its ~20 minutes takes the waiting one's place.
+- `prebuilt_plan.py`: the first job of `prebuilt.yml`, and a step of its last one: the branch is published again for every
+  change of what a headset gets (its updates come from there, docs/updates.md), but the kernel and the arm64 binaries are
+  built again only when a file they are built from changed since the published commit. The others are taken back from the
+  branch, checked against its manifest.
 
 ## The full image build (`full-image.yml`, `image_tests.py`)
 
-`.github/workflows/full-image.yml` builds the whole system image from scratch on GitHub's arm64 runner
-(`ubuntu-24.04-arm`, ~113 GB free once the usual folders are removed), exactly as AGENTS.md section 5 does it by hand,
-checks it, then deletes everything:
+`.github/workflows/full-image.yml` installs the whole system from scratch on GitHub's arm64 runner (`ubuntu-24.04-arm`),
+exactly as a user's headset does (`installer/update.py`), into a file the size of its `userdata`, checks it, updates it, checks
+it again, then deletes everything:
 
-1. this commit's tree is staged as `stage/repo.zip` and `stage/repo` (`git archive HEAD`), so the image is built from
-   the tested commit, not from GitHub's main; its version file names that commit;
-2. `installer/prepare.py --move` downloads and hash-checks the rest from each owner's server: Holo, Holo's packages,
-   Valve's arm64 Steam client, the Steam Frame's SteamVR, Meta's Quest 1 OTA, the v72 hand tracking files, and our
-   binaries and boot images from the `prebuilt` branch (about 10 GB). When that branch was built from another commit,
-   the run says so (a warning): the image then holds that commit's binaries;
-3. `image_tests.py bootimg` on the boot and installer images: the Android header and its SHA-1 id, an arm64 kernel
+1. our published binaries, boot and installer images are downloaded and checked. When the `prebuilt` branch was built from
+   the tested commit (after each prebuilt build), the install takes everything from it, as a user's does; else it takes the
+   checked-out sources with that branch's binaries, and the run says so (a warning);
+2. `image_tests.py bootimg` on the boot and installer images: the Android header and its SHA-1 id, an arm64 kernel
    with its device trees, the ramdisk (gzip'd newc cpio) and the paths it must hold, and `/init` parsed (`sh -n`) by the
    ramdisk's own busybox (the runner is arm64);
-4. `installer/build_image.py --consume` builds the image natively (its chroot steps need no qemu there);
-5. `image_tests.py static` (root): the raw image mounted read-only under a throwaway overlay; ext4 features that
-   kernel 4.4 mounts (no `metadata_csum`, no `orphan_file`), the size of `userdata`, a clean state, the sparse image's
-   header; what the install must leave (systemd, SteamVR and `steamvr-q1`, our driver and its registration, Monado,
-   libhybris, q1trackd, the layer, Meta's files, the v72 files, the repository and its version file, the Steam client,
-   the `steamos` user and its groups, the tracking and logs settings, GTK 2, the first-boot setup file); every enabled
-   unit link leads to a unit file; every `Exec*` program of the units in `/etc/systemd` exists and is executable (one on
-   a run-time mount, `/system`, `/run`..., is a warning); `ldd` in the image over our glibc ELF files in `/usr/local`,
-   `/opt/monado`, `/opt/quest1-steamvr`, `/opt/hybris` (bionic-linked ones are skipped: their libraries are Meta's,
-   found at run time; Valve's GTK 2 copies only warn); `pacman -Dk`;
-6. `image_tests.py boot` (root): the image's own systemd as PID 1 in `systemd-nspawn` (private network, the image under
-   a throwaway overlay), until the boot finishes or 15 minutes. It fails on core breakage only: a boot that does not
-   finish, a state other than `running`/`degraded`, journald, D-Bus or logind not active. Most of our units need the
-   headset (Meta's mounts, the modem, the panels, SyncBoss, the USB gadget) and fail there: they are listed in the
-   step summary with their journal in the log. `EXPECTED_FAILED` in `image_tests.py` is the allowlist of the seven
-   that fail there for want of hardware, taken from the first green run (2026-12-21, issue #119); a unit outside it
-   is a warning in the summary;
-7. the work folder (downloads, image, overlays) is deleted in an `always()` step, also after a failure or a cancel.
-   Nothing is uploaded or cached: no Meta or Valve file outlives the run.
+3. `update.py fresh` installs into the file through a loop device, natively (its chroot steps need no qemu there);
+4. `image_tests.py static` (root): the file mounted read-only under a throwaway overlay, and on it the root put together by
+   the boot image's own `rootsel.sh`; ext4 features that kernel 4.4 mounts (no `metadata_csum`, no `orphan_file`), the size
+   of `userdata`, a clean state; what the install must leave (systemd, SteamVR and `steamvr-q1`, our driver and its
+   registration, Monado, libhybris, q1trackd, the layer, Meta's files, the v72 files, the repository, the version's
+   description and boot image, the Steam client, the `steamos` user and its groups, the tracking and logs settings, GTK 2,
+   the first-boot setup file); every enabled unit link leads to a unit file; every `Exec*` program of the units in
+   `/etc/systemd` exists and is executable (one on a run-time mount, `/system`, `/run`..., is a warning); `ldd` in the root
+   over our glibc ELF files in `/usr/local`, `/opt/monado`, `/opt/quest1-steamvr`, `/opt/hybris` (bionic-linked ones are
+   skipped: their libraries are Meta's, found at run time; Valve's GTK 2 copies only warn); `pacman -Dk`;
+5. `image_tests.py boot` (root): the system's own systemd as PID 1 in `systemd-nspawn` (private network, under a throwaway
+   overlay), until the boot finishes or 15 minutes. It fails on core breakage only: a boot that does not finish, a state
+   other than `running`/`degraded`, journald, D-Bus or logind not active. Most of our units need the headset (Meta's mounts,
+   the modem, the panels, SyncBoss, the USB gadget) and fail there: they are listed in the step summary with their journal
+   in the log. `EXPECTED_FAILED` in `image_tests.py` is the allowlist of the seven that fail there for want of hardware,
+   taken from the first green run (2026-12-21, issue #119); a unit outside it is a warning in the summary;
+6. `update.py install` updates it to a made-up next version (a changed script), with files in place of the boot partitions,
+   and steps 4 and 5 run on the result, whose root must be the new version;
+7. the work folder is deleted in an `always()` step, also after a failure or a cancel. Nothing is uploaded or cached: no
+   Meta or Valve file outlives the run.
 
 There is no Quest 1 emulator: QEMU has no SDM835, Adreno 540, SyncBoss or camera model, and Meta's msm 4.4 kernel does
 not boot on its virt machine. The container boot checks the userspace (units, users, libraries, systemd's ordering) on
 the runner's kernel, not the hardware path: a flashed headset is still the only full test.
 
-Triggers: by hand (Actions tab), weekly (Mondays: Steam's client and Holo's packages move without a commit here),
-after each green `prebuilt` build of main (the commit it built), and on pushes to main that touch `installer/` or
-`device/` without going through `prebuilt.yml`. One run at a time, a newer one replaces the one in progress. It
-takes about 1.5-3 h (most of it the downloads and the build; not measured yet).
+Triggers: by hand (Actions tab), weekly (Mondays: Steam's client moves without a commit here), after each green `prebuilt`
+build of main (the commit it built), and on pushes to main that touch only this check's own files. One run at a time. The
+workflow as it is since 2026-12-22 has not run on GitHub yet: its commands ran in WSL (qemu-user), but for the container
+boots, whose place a virtual machine took (docs/updates.md, "Tests").
 
 The parsing parts of `image_tests.py` are tested by `tests/test_image_tests.py`; `bootimg` was run on the `prebuilt`
 branch's images of 2026-12-18 (in WSL, and through qemu-user for the ramdisks' busybox). The rest (mounts, chroot,
 ldd, pacman, the container boot) only runs on GitHub, and its first results are to be read before they are trusted.
-It can't run in `local-ci.sh`: the job is arm64 and downloads ~10 GB.
+It can't run in `local-ci.sh`: the job is arm64.
 
-First run (2026-12-18, run 50348928842, d1b135f): the downloads (~20 min) and the build's first steps went through, the
+First run, of the first installer (2026-12-18, run 50348928842, d1b135f): the downloads (~20 min) and the build's first steps went through, the
 boot and installer images passed. Three findings:
 - `device/install-image.sh` stopped in the `native` step, without a message: holo-audio.sh's `install_denoise` ended on
   `[ -f default-nodes ] && sed ...`; the file is not on a fresh image, the false test became the function's status and

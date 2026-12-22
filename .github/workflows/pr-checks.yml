@@ -47,7 +47,7 @@ jobs:
   unit-tests:
     name: unit tests (no headset)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -75,6 +75,11 @@ jobs:
         run: |
           python3 -m pip install --quiet --user --break-system-packages pytest
           python3 -m pytest
+
+      - name: "The versions of the system: installs, updates, interruptions (needs root: overlays, chroots)"
+        run: |
+          sudo apt-get install -y --no-install-recommends zstd e2fsprogs
+          sudo env "PYTHONPATH=$(python3 -m site --user-site)" python3 -m pytest tests/test_update.py
 
   unit-tests-portable:
     name: unit tests on macOS and Windows, Python 3.9

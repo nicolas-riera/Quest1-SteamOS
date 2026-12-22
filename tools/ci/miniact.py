@@ -10,7 +10,7 @@ workflows here use (github.event_name, github.event.*, github.sha, steps.<id>.ou
 GITHUB_ENV, GITHUB_WORKSPACE and GITHUB_ACTIONS=true. actions/checkout: for pull_request the checked-out commit is a merge of
 HEAD into BASE (as refs/pull/N/merge), shallow unless fetch-depth is 0. actions/cache: always a miss.
 actions/upload-artifact: copied to ~/artifacts. Any other `uses:` is reported and skipped. Jobs run one after the
-other, in the file's order (needs: is not followed: a job whose `if:` is false is skipped)."""
+other, in the file's order (a job whose `if:` is false is skipped, but one asked for by name)."""
 import argparse, os, re, shutil, subprocess, sys, time
 
 import yaml
@@ -116,12 +116,18 @@ def read_env_file(path):
     return out
 
 
+NEEDS = D()  # the jobs that ran: {name: {"result", "outputs"}}
+
+
 def run_job(name, job):
     ev = ({"pull_request": {"number": 1, "base": {"sha": A.base}, "head": {"sha": A.head}}}
           if A.event == "pull_request" else {"before": A.base})
     gh = D(event_name=A.event, sha=A.head, ref="refs/heads/main", workspace=WS, event=ev)
-    ctx = {"github": gh, "steps": D(), "runner": D(os="Linux", temp="/tmp"), "env": D()}
-    if job.get("if") is not None and not evaluate(str(job["if"]), ctx):
+    ctx = {"github": gh, "steps": D(), "runner": D(os="Linux", temp="/tmp"), "env": D(), "needs": NEEDS,
+           "cancelled": lambda: False}
+    # a job asked for by name runs even when the job that decides on it (prebuilt's plan) was not asked for
+    asked = name in A.jobs and "needs." in str(job.get("if"))
+    if job.get("if") is not None and not asked and not evaluate(str(job["if"]), ctx):
         print(f"=== job {name}: skipped (if: {job['if']})", flush=True)
         return True
     print(f"=== job {name}: {job.get('name', '')} ({job.get('runs-on')})", flush=True)
@@ -178,6 +184,7 @@ def run_job(name, job):
         if rc:
             print(f"=== job {name}: FAILED at {sname}", flush=True)
             return False
+    NEEDS[name] = {"result": "success", "outputs": {k: subst(str(v), ctx) for k, v in (job.get("outputs") or {}).items()}}
     print(f"=== job {name}: OK, {time.time() - t0:.0f} s", flush=True)
     return True
 
