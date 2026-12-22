@@ -2769,3 +2769,28 @@ had a headset boot yet, and PR #130 stays draft until one confirms them.
   a first install since.
 - **Dashboard opening** (`device/holo-frame-mode.sh`, `src/steamvr-quest1/vrdash.cpp`): the dashboard opens as
   soon as Steam's VR page has its overlay instead of a fixed 25 s (see [frame-mode.md](frame-mode.md#2026-12-19-the-dashboard-opens-when-steams-vr-page-is-there-ported-from-the-fork-2026-12-10)).
+
+## 2026-12-22: vrcompositor died when the GPU's page tables found no free page
+
+Worn, filming, with Chromium on Reddit (videos that start by themselves), Audacity, the desktop and the spectator stream:
+SteamVR died, and Steam's web helpers with it. It died again on the next bench. Both times, in the kernel's log:
+
+    RenderThread: page allocation failure: order:0, mode:0x2088020
+    kgsl: _iommu_map_sg_sync_pc: map sg err
+    Adreno-GSL: IOCTL_KGSL_GPUOBJ_ALLOC failed ... Allocation size: (39000 KB)
+
+The memory itself had been given; mapping it into the GPU's address space needs a few pages for the page tables, which the
+SMMU driver allocates under a spinlock: from the atomic reserve only, with no reclaim. The decoders' buffers of a few
+videos (58 MB each at 1088x1920 before the stream's size is known, then 38 MB) had emptied it, with 260 MB of file cache a
+zone still to reclaim. The refusal reaches the Adreno driver inside `vkCmdCopyBuffer` (the driver grows its own memory
+there), which reads a null pointer. Our layer is not on that path, so it cannot try again in its place.
+
+`kernel/kgsl-map-retry.patch`: when a mapping fails, kgsl allocates as many pages as its tables need where it may sleep (so
+with reclaim), gives them back, and maps again, up to 8 times. Nothing is left mapped by the failed try (`arm_smmu_map_sg`
+undoes it). Seen working in the user's next session: `kgsl: 39000 KB mapped on try 2, the atomic reserve was empty`, the
+same 39 MB, and SteamVR went on. Before that, 12 rounds of three videos opened and closed with the overlay shown and
+hidden, and 600 MB filled again and again during 39 MB GPU allocations (free memory down to 63 MB): no crash, no refusal,
+but single GPU allocations of up to 2.1 s, which is a freeze for whoever wears it: still open.
+
+A larger reserve (`vm.min_free_kbytes` 49152 to 81920) is not the fix: raising it on the running system came right before
+the second crash.
