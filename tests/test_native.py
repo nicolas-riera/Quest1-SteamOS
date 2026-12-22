@@ -37,6 +37,7 @@ NATIVE = [
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_decode_margin.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_encode_clock.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),

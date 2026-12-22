@@ -60,6 +60,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "quest1_encode_clock.h"
 #include "quest1_v4l2.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -140,6 +141,7 @@ struct enc {
 // this: the encoder's stage then takes that long and Steam feeds it at that rate (2026-11-10: 56 % of a core for
 // Steam's process down to 44 %, the PC's picture as smooth; Steam logs "Slow framerate ... (encode)", no more).
 #define ENC_MIN_PERIOD_NS (1000000000ull / 60)
+#define ENC_WAIT_MS 3000 // the longest wait for a bitstream (poll)
 
 static uint64_t now_ns(void)
 {
@@ -155,6 +157,8 @@ static void pace(struct enc *e)
 		usleep((useconds_t)((ENC_MIN_PERIOD_NS - (n - e->t_ret)) / 1000));
 	e->t_ret = now_ns();
 }
+
+static __thread struct q1_encode_clock enc_clock; // what Steam sees an encode take (quest1_encode_clock.h)
 
 static struct enc *encs[MAXDEV];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -721,6 +725,7 @@ static int qbuf(struct enc *e, struct v4l2_buffer *b)
 		else if (e->uv_len && e->uv_steam != e->uv_venus && !e->remap)
 			memmove(e->b[q][b->index].map + e->uv_venus, e->b[q][b->index].map + e->uv_steam, e->uv_len);
 		p.bytesused = e->frame;
+		q1_encode_queued(&enc_clock);
 	}
 	int r = sys_ioctl(e->fd, VIDIOC_QBUF, &d);
 	if (r < 0) {
@@ -817,6 +822,7 @@ static int dqbuf(struct enc *e, struct v4l2_buffer *b)
 		e->frames++;
 		e->bytes += n;
 		pace(e);
+		q1_encode_done(&enc_clock);
 	} else {
 		n = 0;
 	}
@@ -942,8 +948,33 @@ EXPORT int poll(struct pollfd *fds, nfds_t n, int timeout)
 	struct q1dec *d = n == 1 && fds && fds[0].fd >= 0 ? q1dec_find(fds[0].fd) : NULL;
 	if (d)
 		return q1dec_poll(d, fds, timeout);
+	// Steam waits 100 ms for a bitstream and gives the hardware encoder up for the whole stream when none came: with the
+	// memory full, one wait on the GPU or the storage is longer (2 s measured, 2026-12-22)
+	if (n == 1 && fds && fds[0].fd >= 0 && (fds[0].events & POLLIN) && timeout >= 50 && timeout < ENC_WAIT_MS &&
+	    find(fds[0].fd))
+		timeout = ENC_WAIT_MS;
 	struct timespec ts = {.tv_sec = timeout / 1000, .tv_nsec = (long)(timeout % 1000) * 1000000};
 	return ppoll(fds, n, timeout < 0 ? NULL : &ts, NULL);
+}
+
+// Steam's clock (quest1_encode_clock.h). libtier0 is not in the global scope: steamui.so brought it.
+EXPORT uint64_t Plat_RelativeTicks(void)
+{
+	static uint64_t (*real)(void);
+	static uint64_t hz;
+	uint64_t (*f)(void) = __atomic_load_n(&real, __ATOMIC_ACQUIRE);
+	if (!f) {
+		void *t = dlopen("libtier0_s.so", RTLD_LAZY | RTLD_NOLOAD);
+		uint64_t (*freq)(void) = NULL; // (a function, not a variable)
+		*(void **)&freq = t ? dlsym(t, "Plat_RelativeTickFrequency") : NULL;
+		*(void **)&f = t ? dlsym(t, "Plat_RelativeTicks") : NULL;
+		if (!f || f == Plat_RelativeTicks) // (never seen: its callers need the library)
+			return now_ns();
+		__atomic_store_n(&hz, freq ? freq() : 0, __ATOMIC_RELAXED);
+		__atomic_store_n(&real, f, __ATOMIC_RELEASE);
+		logf_("Steam's clock goes through here: a late encode does not end the hardware encoder");
+	}
+	return q1_encode_read(&enc_clock, f(), __atomic_load_n(&hz, __ATOMIC_RELAXED));
 }
 
 // epoll on the decoder: a SOURCE_CHANGE for the client is an eventfd of ours in its set (quest1_vdec.c)

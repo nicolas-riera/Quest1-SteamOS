@@ -2,14 +2,19 @@
 // (CGameStreamVideoStageV4L2, see quest1_v4l2.c), to check quest1_v4l2 on the venus encoder without Steam.
 //
 //   LD_PRELOAD=libquest1_v4l2.so venctest [-d /dev/video-enc0] [-c h264|hevc] [-s 1280x720] [-r 60] [-b kbit/s]
-//                                         [-n frames] [-k keyframe-at] [-o out.264]
+//                                         [-n frames] [-k keyframe-at] [-o out.264] [-S libtier0_s.so]
+//
+// -S: also Steam's rule for dropping the hardware encoder (quest1_encode_clock.h), on Steam's own clock and with its
+// 100 ms wait. 2026-12-22, 14 busy threads and venctest at nice 4 (44 ms a frame): 145 late of 150 and dropped at frame
+// 104 with the library before, none late with it.
 //
 // Per frame: moving bars (luma) over a chroma ramp, written with the S_FMT bytesperline and the UV plane right
 // under the S_FMT height, as Steam writes them. Reports encode latency (QBUF of the frame to DQBUF of its
 // bitstream) and checks that the first frame and the forced keyframe start with the sequence headers.
-// Build: gcc -std=gnu11 -O2 -Wall -o venctest venctest.c. Measured 2026-11-09, 1280x720 at 60 fps, 20 Mbit/s:
+// Build: gcc -std=gnu11 -O2 -Wall -o venctest venctest.c -ldl. Measured 2026-11-09, 1280x720 at 60 fps, 20 Mbit/s:
 // H.264 12 ms per frame (QBUF to bitstream), HEVC 9 ms; both decode cleanly in ffmpeg, colours and UV plane right.
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
@@ -59,7 +64,9 @@ int main(int argc, char **argv)
 	const char *dev = "/dev/video-enc0", *out = NULL;
 	int hevc = 0, fps = 60, kbps = 20000, frames = 300, key_at = 100;
 	unsigned w = 1280, h = 720;
-	for (int o; (o = getopt(argc, argv, "d:c:s:r:b:n:k:o:")) != -1;) {
+	uint64_t (*ticks)(void) = NULL, hz = 0;
+	int late = 0, count = 0, count_max = 0, dropped = -1;
+	for (int o; (o = getopt(argc, argv, "d:c:s:r:b:n:k:o:S:")) != -1;) {
 		switch (o) {
 		case 'd': dev = optarg; break;
 		case 'c': hevc = !strcmp(optarg, "hevc"); break;
@@ -69,6 +76,21 @@ int main(int argc, char **argv)
 		case 'n': frames = atoi(optarg); break;
 		case 'k': key_at = atoi(optarg); break;
 		case 'o': out = optarg; break;
+		case 'S': {
+			void *t = dlopen(optarg, RTLD_LAZY);
+			uint64_t (*f)(void) = NULL;
+			*(void **)&f = t ? dlsym(t, "Plat_RelativeTickFrequency") : NULL;
+			*(void **)&ticks = dlsym(RTLD_DEFAULT, "Plat_RelativeTicks"); // the preloaded library's, as steamui.so gets it
+			if (!ticks && t)
+				*(void **)&ticks = dlsym(t, "Plat_RelativeTicks");
+			if (!f || !ticks) {
+				fprintf(stderr, "venctest: no clock in %s\n", optarg);
+				return 2;
+			}
+			hz = f();
+			printf("Steam's clock: %.0f MHz\n", hz / 1e6);
+			break;
+		}
 		default: return 2;
 		}
 	}
@@ -157,6 +179,7 @@ int main(int argc, char **argv)
 			must(ioctl(fd, VIDIOC_DQBUF, &b), "DQBUF OUTPUT");
 			i = b.index;
 		}
+		uint64_t s0 = ticks ? ticks() : 0;
 		uint8_t *y = omap[i], *uv = omap[i] + stride * h; // Steam's layout
 		for (unsigned r = 0; r < h; r++)
 			for (unsigned c = 0; c < w; c++)
@@ -175,13 +198,22 @@ int main(int argc, char **argv)
 		double tq = now_ms();
 		must(ioctl(fd, VIDIOC_QBUF, &b), "QBUF OUTPUT");
 		struct pollfd pf = {.fd = fd, .events = POLLIN};
-		if (poll(&pf, 1, 1000) <= 0) {
-			fprintf(stderr, "venctest: frame %d: no bitstream after 1 s\n", n);
+		if (poll(&pf, 1, ticks ? 100 : 1000) <= 0) {
+			fprintf(stderr, "venctest: frame %d: no bitstream in time: Steam drops the encoder at once\n", n);
 			return 1;
 		}
 		struct v4l2_plane cp = {0};
 		struct v4l2_buffer cb = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, .memory = V4L2_MEMORY_MMAP, .m.planes = &cp, .length = 1};
 		must(ioctl(fd, VIDIOC_DQBUF, &cb), "DQBUF CAPTURE");
+		if (ticks) {
+			int l = ticks() >= s0 + hz * 3 / 100;
+			late += l;
+			count = l ? count + 5 : count > 0 ? count - 1 : 0;
+			if (count > count_max)
+				count_max = count;
+			if (count >= 500 && dropped < 0)
+				dropped = n;
+		}
 		double lat = now_ms() - tq;
 		lat_sum += lat;
 		if (lat > lat_max)
@@ -216,6 +248,9 @@ int main(int argc, char **argv)
 	       "%d keyframes%s\n",
 	       frames, el, frames * 1000.0 / el, lat_sum / frames, lat_max, bytes / 1024.0 / frames, keys,
 	       bad ? ", ERRORS" : "");
+	if (ticks)
+		printf("Steam's rule: %d late, counter up to %d of 500, %s%.0d\n", late, count_max,
+		       dropped < 0 ? "never dropped" : "dropped at frame ", dropped < 0 ? 0 : dropped);
 	t = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
 	ioctl(fd, VIDIOC_STREAMOFF, &t);
 	t = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;

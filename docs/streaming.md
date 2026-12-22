@@ -136,6 +136,22 @@ that long and Steam feeds it at that rate, with no delay added when the frames c
 "V4L2: Hardware encoding is too slow, disabling" did not come in 6 minutes of it. The user found the picture on the
 PC as good at 60. The encode is so not the main cost of the stream: the capture and Steam's composition are the rest.
 
+### The PC's picture turned green: Steam gave the hardware encoder up (2026-12-22)
+
+The user filmed through the spectator stream, with Chromium and other apps open: the PC's picture turned plain dark green,
+in two sessions, after 2 to 7 minutes. Steam's log: `V4L2: Hardware encoding is too slow, disabling`, for HEVC, then for
+H.264, then `Created encoder X264`. What `steamui.so` does: it times each encode (its copy, the wait and the dequeue)
+against 30 ms; a late one adds 5 to a counter, one in time takes 1 off, and at 500 the encoder is dropped for the stream.
+More than one late encode in six is enough. With the CPU full they took 16 to 57 ms. x264 then took 150 to 330 ms on the
+same CPU, and encoded Steam's own picture, which is empty here (Monado's frames go into venus's buffers): the green.
+
+`quest1_v4l2` now stands in front of the clock Steam reads (`Plat_RelativeTicks`): the one reading after a bitstream is at
+most 25 ms after the encode's start (`quest1_encode_clock.h`, `test_encode_clock.c`). It also waits up to 3 s for a
+bitstream where Steam gives up after 100 ms, which drops the encoder at once. Steam's own limiter still sees the late
+frames and lowers the rate. Measured with `venctest -S` (Steam's rule on Steam's clock, the real encoder, 14 busy threads):
+before, 145 encodes late of 150 and the encoder dropped at frame 104; now none late. Not seen yet: a stream to the PC under
+that load.
+
 ### The decoder: FFmpeg's v4l2m2m decoders on venus (2026-11-10)
 
 `src/v4l2shim/quest1_vdec.c`, in the same `libquest1_v4l2.so` behind the same hooks (ioctl, mmap, close), is the
