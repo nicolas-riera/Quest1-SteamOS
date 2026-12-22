@@ -83,8 +83,6 @@ NATIVE = [
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
-    # dlopen(), dlclose()
-    "src/steamhold/test_steamhold.c": "a shared library is closed while a thread is in it",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
@@ -104,6 +102,9 @@ LINUX_ONLY = {
     # gettid() (glibc; macOS has none: the macOS CI job failed to build it, 2026-12-21), mmap(), stat(): it includes
     # q1wmrhal.c whole
     "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal names its threads' ids with gettid() and maps shared memory",
+    # steamhold.c walks the loaded libraries with link.h, and the test reads /proc/self/maps (macOS has neither: its CI job
+    # failed to build it, 2026-12-22)
+    "src/steamhold/test_steamhold.c": "link.h and /proc/self/maps",
 }
 
 

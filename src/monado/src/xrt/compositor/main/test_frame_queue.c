@@ -1,91 +1,115 @@
-// Unit test of quest1_frame_queue.h: a frame left waiting by one late frame is skipped once the frames come steadily, and
-// ever more rarely when the queue keeps coming back.
+// Unit test of quest1_frame_queue.h: Monado's ticks over a model of vrcompositor's frames, some of which come after the tick they
+// were made for. Rare ones must not leave the frames after them late; when they are the rule, every frame is shown once.
 // Build: gcc -std=gnu11 -O2 test_frame_queue.c -o test_frame_queue
 #include "quest1_frame_queue.h"
 
 #include <stdio.h>
 
 static int fails;
-#define CHECK(c)                                                                                                       \
+#define CHECK(c, ...)                                                                                                  \
 	do {                                                                                                               \
 		if (!(c)) {                                                                                                    \
-			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
+			fprintf(stderr, "%s:%d: %s: ", __FILE__, __LINE__, #c);                                                    \
+			fprintf(stderr, __VA_ARGS__);                                                                              \
+			fputc('\n', stderr);                                                                                       \
 			fails++;                                                                                                   \
 		}                                                                                                              \
 	} while (0)
 
-#define MS(x) ((int64_t)((x)*1e6))
-
-//! Monado's side: a frame a period at `phase`, one waiting or not; returns the ticks until a skip, -1 none in `n`
-static int
-run(struct q1_frame_queue *q, bool *waiting, double phase, int n)
+//! The same numbers on every system (rand() is not)
+static uint32_t seed = 1;
+static uint32_t
+rnd(uint32_t n)
 {
-	for (int i = 0; i < n; i++) {
-		q1_frame_queue_came(q, MS(phase));
-		if (q1_frame_queue_tick(q, *waiting)) {
-			*waiting = false;
-			return i + 1;
+	seed = seed * 1664525u + 1013904223u;
+	return (uint32_t)(((uint64_t)seed * n) >> 32);
+}
+
+struct shown
+{
+	double late;  //!< frames shown a period after their tick, of 100
+	double steps; //!< irregular steps a second: a frame shown again, or one left out
+};
+
+//! n ticks; one frame in `every` comes after its tick (0: none), and with it up to `burst` more
+static struct shown
+run(struct q1_frame_queue *q, int n, uint32_t every, uint32_t burst)
+{
+	int have[2], count = 0, last = -1, late = 0, steps = 0;
+	uint32_t left = 0;
+	bool before = false; // the last frame was late
+	for (int k = 0; k < n; k++) {
+		if (left == 0 && every && rnd(every) == 0) {
+			left = 1 + (burst ? rnd(burst + 1) : 0);
 		}
+		const bool is_late = left > 0;
+		left -= is_late;
+		for (int f = before ? k - 1 : k; f <= (is_late ? k - 1 : k); f++) { // what comes before tick k
+			if (count == 2) {
+				have[0] = have[1]; // three in one period: the oldest is skipped
+				count = 1;
+			}
+			have[count++] = f;
+			q1_frame_queue_came(q);
+		}
+		before = is_late;
+		if (q1_frame_queue_tick(q, count == 2)) {
+			have[0] = have[1];
+			count = 1;
+		}
+		int now = last;
+		if (count) {
+			now = have[0];
+			have[0] = have[1];
+			count--;
+		}
+		steps += k > 0 && now != last + 1;
+		late += now < k;
+		last = now;
 	}
-	return -1;
+	return (struct shown){100.0 * late / n, steps * 72.0 / n};
 }
 
 int
 main(void)
 {
 	struct q1_frame_queue q = {0};
-	bool waiting = false;
+	const int n = 72 * 120;
 
-	// no queue: nothing is ever skipped
-	CHECK(run(&q, &waiting, 8, 20000) == -1);
+	// all of them in time
+	struct shown s = run(&q, n, 0, 0);
+	CHECK(s.late == 0 && s.steps == 0, "%.1f %% late, %.1f steps", s.late, s.steps);
 
-	// one late frame leaves a queue behind; the frames come as usual: gone within a sixth of a second
-	waiting = true;
-	q1_frame_queue_came(&q, MS(13.5));
-	int t = run(&q, &waiting, 9, 1000);
-	CHECK(t > 0 && t <= 13);
-	CHECK(run(&q, &waiting, 9, 1000) == -1);
+	// one late frame leaves nothing behind it
+	CHECK(!q1_frame_queue_tick(&q, false), "nothing waits");
+	q1_frame_queue_came(&q);
+	q1_frame_queue_came(&q);
+	CHECK(q1_frame_queue_tick(&q, true), "the older one stays");
 
-	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
-	const double close[] = {0.3, 1.9, 13.4, 13.8};
-	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
-		waiting = true;
-		CHECK(run(&q, &waiting, close[i], 10000) == -1);
+	// one in 280 (at rest), in 70, in 29 (worn, in a game): only those are late
+	const uint32_t every[] = {280, 70, 29};
+	for (int i = 0; i < 3; i++) {
+		q = (struct q1_frame_queue){0};
+		s = run(&q, n, every[i], 0);
+		CHECK(s.late < 250.0 / every[i], "one in %u: %.1f %% late", every[i], s.late);
 	}
-	// one such frame in 10 is enough
-	for (int s = 0; s < 200; s++) {
-		q1_frame_queue_came(&q, MS(13.4));
-		CHECK(run(&q, &waiting, 9, 9) == -1);
-	}
-	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 too close to the tick: gone within a second
+	// a few in a row now and then
 	q = (struct q1_frame_queue){0};
-	waiting = true;
-	t = 0;
-	for (int i = 0; waiting && i < 1000; i++, t++) {
-		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.6 : 9 + i % 3));
-		waiting = !q1_frame_queue_tick(&q, waiting);
-	}
-	CHECK(!waiting && t <= 72);
+	s = run(&q, n, 140, 3);
+	CHECK(s.late < 8, "bursts: %.1f %% late", s.late);
 
-	// the queue comes back right after each skip: each wait is twice the last, up to the longest
+	// every other one, one in four: the queue makes the motion regular
 	q = (struct q1_frame_queue){0};
-	int last = 0;
-	for (int i = 0; i < 12; i++) {
-		waiting = true;
-		q1_frame_queue_came(&q, MS(13.5));
-		t = run(&q, &waiting, 9, 10000);
-		CHECK(t >= last && t <= (int)Q1_QUEUE_STEADY_MAX + 1);
-		CHECK(i == 0 || i > 3 || t > last * 3 / 2);
-		last = t;
-	}
-	CHECK(last > (int)Q1_QUEUE_STEADY_MAX / 2);
+	(void)run(&q, 144, 2, 0);
+	s = run(&q, n, 2, 0);
+	CHECK(s.steps < 0.2, "every other one: %.1f steps", s.steps);
+	s = run(&q, n, 4, 0);
+	CHECK(s.steps < 1, "one in four: %.1f steps", s.steps);
 
-	// ten seconds without a queue: short again
-	CHECK(run(&q, &waiting, 9, (int)Q1_QUEUE_CALM + 1) == -1);
-	waiting = true;
-	q1_frame_queue_came(&q, MS(13.5));
-	t = run(&q, &waiting, 9, 10000);
-	CHECK(t > 0 && t <= 13);
+	// and it goes within three seconds once they come in time again
+	(void)run(&q, 216, 0, 0);
+	s = run(&q, n, 0, 0);
+	CHECK(s.late == 0, "in time again: %.1f %% late", s.late);
 
 	if (fails == 0) {
 		printf("ok\n");

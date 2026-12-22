@@ -396,7 +396,7 @@ struct mdp_direct
 	//! close to our tick, one can land just before it and the next just after the one after, two in a period and none
 	//! in the next. Showing only the newest skipped the first and showed the second twice: a jump each time, in bursts
 	//! (2026-11-09). A frame of delay instead, until vrcompositor misses a vsync and the queue empties without a
-	//! repeat, or until the frames come steadily again and the waiting one is skipped (quest1_frame_queue.h). At most
+	//! repeat, or until the waiting one is skipped, at once when late frames are rare (quest1_frame_queue.h). At most
 	//! one frame waits (a third one in a period skips the oldest). -1 none.
 	int pend;
 	struct q1_frame_queue queue;
