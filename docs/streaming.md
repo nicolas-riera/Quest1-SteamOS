@@ -2744,3 +2744,26 @@ VR has a value of its own (`vrlink.client/preferredRefreshRate`, 71.82), so each
 that our display cannot make. quest1-frame-settings writes the panels' rate in both before each start of SteamVR
 (`tests/test_frame_settings.py`). A stream started and stopped after that: no such event, no request in the log. The settings
 page itself was not looked at.
+
+## 2026-12-22: vrcompositor no longer crashes on what it deleted too early (issues #12, #38, #39)
+
+"The crash at a stream's end" (above) is a family: vrcompositor 2.19.3 goes on using the textures and the shared images of a
+dashboard overlay after it deleted them, when the overlay's client destroys it while the dashboard shows it. The clients of ours
+and Steam's stream client avoid the call; Steam's UI makes it itself when one of its pages dies.
+
+**A way to make it happen**: the dashboard shown, `kill -9` of Steam's largest UI renderer (`oom_score_adj` 300 or more) every
+8-9 s. 5 crashes in ~26, at three places: the deferred deletions (`free(): invalid pointer`, `+0x2ccf6c <- 0x2d9928`), a virtual
+call through a freed object (`+0x11a140`, three times) and once inside the GPU driver.
+
+**What `+0x11a140` does**, from the disassembly: the table of the resources shared with the clients (key -> `CSharedResourceEntry`)
+keeps an entry whose resource, a `CSharedImageLinux`, is gone, and asks it for a file descriptor: method 7, a `dup()` of the int at
++64, whose failure is logged with the name at +96 and handled by the caller.
+
+**The remedy** (`src/texhold`, preloaded into vrcompositor, whose binary is not changed): `operator delete` is wrapped, and these
+objects, destroyed and all, are kept a while before their memory goes back, their count at 0 for a texture, their descriptor at -1
+and their name null for a resource. They are recognised by their class's RTTI name, the textures by the instructions around the
+call; another build of vrcompositor without them gets the plain `operator delete`. 16384 of them are held, 4 MB at most.
+
+The same test with it: 45 rounds, 0 crashes, the same process all along, and 55 lines `Failed to create a new FD for resource 0x0`
+in vrcompositor.txt: the uses too many, turned into errors. A first version that kept the textures only still crashed at the 8th
+round.

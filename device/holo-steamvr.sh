@@ -61,6 +61,13 @@ edit("bin/linuxarm64/vrcompositor-launcher.sh", "QUEST1_STEAMVR_COMPAT", [
      "export QUEST1_STEAMVR_COMPAT=1\n"
      "export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"),
 ])
+edit("bin/linuxarm64/vrcompositor-launcher.sh", "libquest1_texhold", [
+    ("export QUEST1_STEAMVR_COMPAT=1", "after",
+     "# Quest 1: what vrcompositor deletes too early no longer crashes it (src/texhold)\n"
+     "if [ -e /usr/local/lib/libquest1_texhold.so ]; then\n"
+     "\texport LD_PRELOAD=${LD_PRELOAD:+$LD_PRELOAD:}/usr/local/lib/libquest1_texhold.so\n"
+     "fi"),
+])
 
 edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "QUEST1_STEAMVR_COMPAT", [
     ('cd "${SCRIPT_DIR}"', "after",
