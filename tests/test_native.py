@@ -71,6 +71,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),

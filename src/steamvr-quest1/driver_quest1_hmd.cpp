@@ -97,7 +97,7 @@ public:
 				std::this_thread::sleep_for(std::chrono::milliseconds(4));
 				if (tick % 128 == 0)
 					ReadDebugMode();
-				if (tick % 128 == 32)
+				if (tick % 32 == 0)
 					ReadPoseAge();
 				if (tick % 128 == 64)
 					UpdateIpd();
@@ -159,8 +159,9 @@ public:
 		fclose(f);
 	}
 
-	//! Monado writes "<sequence> <ms>" to /run/monado/quest1-pose-age every 2 s: how much later than the time their
-	//! pose was predicted for the new frames reached the panels, on average. Half of it goes into the prediction
+	//! Monado writes "<sequence> <ms>" to /run/monado/quest1-pose-age every 2 s, and at once when it is over 5 ms
+	//! (quest1_pose_age.h): how much later than the time their pose was predicted for the new frames reached the panels,
+	//! on average. Half of it goes into the prediction, all of it when it is that much: the frames slipped by a period
 	//! (the frames' path through vrcompositor, the layer and Monado's commit is longer than the 30 ms first assumed:
 	//! ~53 ms at 72 fps, 2026-11-07; the warp had to make up the rest, seen as distortion when the head turns).
 	void ReadPoseAge()
@@ -178,7 +179,7 @@ public:
 			return;
 		poseAgeSeq = seq;
 		double cur = (double)xr.predictNs / 1e6;
-		double next = std::min(90.0, std::max(20.0, cur + 0.5 * ms));
+		double next = std::min(90.0, std::max(20.0, cur + (fabs(ms) > 5 ? 1.0 : 0.5) * ms));
 		xr.predictNs = (uint64_t)(next * 1e6);
 		if (fabs(next - poseAgeLogged) >= 3) {
 			Log("pose prediction %.1f ms (frames reached the panels %.1f ms after their pose's time)\n", next,

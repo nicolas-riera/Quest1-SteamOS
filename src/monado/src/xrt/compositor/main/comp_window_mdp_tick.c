@@ -181,6 +181,10 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
 			st->age_ms_sum += age;
 			st->age_n++;
+			double report;
+			if (q1_pose_age_add(&D->pose_age, age, &report)) {
+				pose_age_tell(report);
+			}
 		}
 		if (want_warp && D->lens && (D->knobs.off || !D->latest_frame.pose_valid)) {
 			// undistorted images are never shown as they are: warp by the identity
@@ -438,10 +442,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 		        s->perr_over[2], s->perr_n);
 
-		if (s->age_n > 0) {
-			// for driver_quest1's pose prediction, written by the files thread
-			mdp_files.age_ms = s->age_ms_sum / s->age_n;
-			__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
+		double report;
+		if (q1_pose_age_slow(&D->pose_age, &report)) {
+			pose_age_tell(report);
 		}
 		*s = (struct mdp_direct_stats){.since_ns = now};
 	}

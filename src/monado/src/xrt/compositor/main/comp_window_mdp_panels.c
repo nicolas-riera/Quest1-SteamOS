@@ -171,6 +171,14 @@ read_text(const char *path, char *buf, size_t size, bool *exists)
 	}
 }
 
+//! For driver_quest1's pose prediction, written by the files thread
+static void
+pose_age_tell(double ms)
+{
+	mdp_files.age_ms = ms;
+	__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
+}
+
 static void
 mdp_files_poll(void)
 {

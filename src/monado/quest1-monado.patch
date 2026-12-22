@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..d74b6a8
+index 0000000..9dba959
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1331 @@
+@@ -0,0 +1,1333 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -446,6 +446,7 @@ index 0000000..d74b6a8
 +
 +#include "quest1_cpu_floor.h"
 +#include "quest1_frame_queue.h"
++#include "quest1_pose_age.h"
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
 +#include "quest1_warp_edge.h"
@@ -808,6 +809,7 @@ index 0000000..d74b6a8
 +	//! one frame waits (a third one in a period skips the oldest). -1 none.
 +	int pend;
 +	struct q1_frame_queue queue;
++	struct q1_pose_age pose_age; //!< what driver_quest1 is told of the frames' delay
 +	struct direct_frame pend_frame;
 +
 +	//! Commits that may still show an image: until their release fence signals
@@ -2314,10 +2316,10 @@ index 0000000..f5de0dd
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
 new file mode 100644
-index 0000000..53c5b3a
+index 0000000..289c51c
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,625 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2489,6 +2491,14 @@ index 0000000..53c5b3a
 +		fclose(f);
 +		buf[n] = 0;
 +	}
++}
++
++//! For driver_quest1's pose prediction, written by the files thread
++static void
++pose_age_tell(double ms)
++{
++	mdp_files.age_ms = ms;
++	__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
 +}
 +
 +static void
@@ -3690,10 +3700,10 @@ index 0000000..14c7ebe
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
 new file mode 100644
-index 0000000..5de9b49
+index 0000000..f589c87
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,452 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_tick.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3877,6 +3887,10 @@ index 0000000..5de9b49
 +			st->age_ms_max = st->age_n == 0 || age > st->age_ms_max ? age : st->age_ms_max;
 +			st->age_ms_sum += age;
 +			st->age_n++;
++			double report;
++			if (q1_pose_age_add(&D->pose_age, age, &report)) {
++				pose_age_tell(report);
++			}
 +		}
 +		if (want_warp && D->lens && (D->knobs.off || !D->latest_frame.pose_valid)) {
 +			// undistorted images are never shown as they are: warp by the identity
@@ -4134,10 +4148,9 @@ index 0000000..5de9b49
 +		        s->perr_n ? s->perr_sum / s->perr_n : 0.0, s->perr_max, s->perr_over[0], s->perr_over[1],
 +		        s->perr_over[2], s->perr_n);
 +
-+		if (s->age_n > 0) {
-+			// for driver_quest1's pose prediction, written by the files thread
-+			mdp_files.age_ms = s->age_ms_sum / s->age_n;
-+			__atomic_add_fetch(&mdp_files.age_seq, 1, __ATOMIC_RELEASE);
++		double report;
++		if (q1_pose_age_slow(&D->pose_age, &report)) {
++			pose_age_tell(report);
 +		}
 +		*s = (struct mdp_direct_stats){.since_ns = now};
 +	}
@@ -9652,10 +9665,10 @@ index 0000000..fadb597
 +#define Q1D_STREAM_BUFS 4
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
-index 0000000..e99c33b
+index 0000000..a4391ce
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_frame_queue.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,80 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -9669,9 +9682,13 @@ index 0000000..e99c33b
 + * 10 ms after the tick, where nothing needs a queue. The warp hides it from the view itself, not from what moves in it:
 + * the controllers, the laser, a stream's picture.
 + *
-+ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for a
++ * So the waiting frame is skipped once the frames have come steadily, far enough from both ticks around them, for about a
 + * second. Each skip costs one frame, and if frames come late again right after, the queue is worth its delay: the next
 + * skip then waits twice as long (up to about a minute), back to a second after ten seconds without a queue.
++ *
++ * A frame outside costs Q1_QUEUE_STEADY_OUT of the frames counted, not all of them, and the range ends at 12.5 ms, not
++ * 11: vrcompositor's frames come 10 +- 1 ms after the tick, so one in three was "late", 72 in a row never came, and after
++ * a sleep every frame stayed a period late for as long as it was watched (2026-12-22, in 2 of 5 wakes).
 + *
 + * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
 + */
@@ -9682,7 +9699,9 @@ index 0000000..e99c33b
 +
 +//! A frame that comes this long after a tick is far from it, and from the next one (13.9 ms after)
 +#define Q1_QUEUE_PHASE_MIN_NS 2000000LL
-+#define Q1_QUEUE_PHASE_MAX_NS 11000000LL
++#define Q1_QUEUE_PHASE_MAX_NS 12500000LL
++//! Steady frames a frame outside of that takes back: more than one in 25, and the queue stays
++#define Q1_QUEUE_STEADY_OUT 24u
 +//! Steady frames before a skip, at first and at most
 +#define Q1_QUEUE_STEADY_MIN 72u
 +#define Q1_QUEUE_STEADY_MAX (72u * 64u)
@@ -9691,7 +9710,7 @@ index 0000000..e99c33b
 +
 +struct q1_frame_queue
 +{
-+	uint32_t steady; //!< frames in a row that came well between two ticks
++	uint32_t steady; //!< since a frame waits: frames that came well between two ticks, less what the others took back
 +	uint32_t need;   //!< how many before the next skip (0: Q1_QUEUE_STEADY_MIN)
 +	uint32_t calm;   //!< ticks in a row without a frame waiting
 +};
@@ -9701,7 +9720,11 @@ index 0000000..e99c33b
 +q1_frame_queue_came(struct q1_frame_queue *q, int64_t phase_ns)
 +{
 +	const bool well = phase_ns >= Q1_QUEUE_PHASE_MIN_NS && phase_ns <= Q1_QUEUE_PHASE_MAX_NS;
-+	q->steady = well ? q->steady + 1 : 0;
++	if (well) {
++		q->steady++;
++	} else {
++		q->steady -= q->steady < Q1_QUEUE_STEADY_OUT ? q->steady : Q1_QUEUE_STEADY_OUT;
++	}
 +}
 +
 +//! A tick; `waiting`: two frames are there. Returns true when the older one is to be skipped
@@ -9712,6 +9735,7 @@ index 0000000..e99c33b
 +		q->need = Q1_QUEUE_STEADY_MIN;
 +	}
 +	if (!waiting) {
++		q->steady = 0; // counted while a frame waits only
 +		if (q->calm < Q1_QUEUE_CALM && ++q->calm == Q1_QUEUE_CALM) {
 +			q->need = Q1_QUEUE_STEADY_MIN;
 +		}
@@ -9822,6 +9846,91 @@ index 0000000..a2e5152
 +	}
 +	out[0] = (float)shift[view != 0][0] * Q1_DECENTER_PIXEL_M;
 +	out[1] = (float)shift[view != 0][1] * Q1_DECENTER_PIXEL_M;
++}
+diff --git a/src/xrt/compositor/main/quest1_pose_age.h b/src/xrt/compositor/main/quest1_pose_age.h
+new file mode 100644
+index 0000000..8f96077
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_pose_age.h
+@@ -0,0 +1,79 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief How far from the time their pose was predicted for the frames reach the panels, told to driver_quest1 at once
++ * when it changes by much (comp_window_mdp_tick.c).
++ *
++ * driver_quest1 predicts the head's pose that far ahead, and corrects itself by half of what Monado measured every 2 s.
++ * When the frames slip by a whole refresh period, as one late frame does about 13 s after each wake from a sleep, and slip
++ * back once the queue is skipped (quest1_frame_queue.h), the poses were 13 ms off, then 7, then 4: about 8 s, twice
++ * (2026-12-22, 5 wakes of 5). The warp turns the picture right all the same; what the head's movement shifts, and the
++ * controllers, were drawn for the wrong moment.
++ *
++ * So the average of Q1_AGE_FRAMES frames is reported as soon as it is over Q1_AGE_BIG_MS. The frames already on their way
++ * then, and those made before the driver has read it, still have the old prediction: Q1_AGE_IN_FLIGHT frames are left out
++ * of what follows, the 2 s average included.
++ *
++ * No Monado in here: test_pose_age.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define Q1_AGE_FRAMES 12u
++//! Within it are the frames' usual scatter (+-4 ms, much less averaged) and what the slow correction does well
++#define Q1_AGE_BIG_MS 5.0
++//! A frame further off than this is an odd one (the first ones after a wake: 50 to 300 ms), not a slip
++#define Q1_AGE_ODD_MS 30.0
++//! ~5 frames from the pose to the panels, up to 100 ms until the file is written, up to 128 until it is read
++#define Q1_AGE_IN_FLIGHT 24u
++
++struct q1_pose_age
++{
++	double sum, slow_sum;
++	uint32_t n, slow_n;
++	uint32_t skip; //!< frames still to leave out
++};
++
++//! A new frame reached the panels `ms` after its pose's time. Returns true with *report set when it must be told now
++static inline bool
++q1_pose_age_add(struct q1_pose_age *a, double ms, double *report)
++{
++	if (a->skip > 0) {
++		a->skip--;
++		return false;
++	}
++	a->slow_sum += ms;
++	a->slow_n++;
++	if (ms > Q1_AGE_ODD_MS || ms < -Q1_AGE_ODD_MS) {
++		return false;
++	}
++	a->sum += ms;
++	if (++a->n < Q1_AGE_FRAMES) {
++		return false;
++	}
++	const double avg = a->sum / a->n;
++	a->sum = 0;
++	a->n = 0;
++	if (avg < Q1_AGE_BIG_MS && avg > -Q1_AGE_BIG_MS) {
++		return false;
++	}
++	*report = avg;
++	*a = (struct q1_pose_age){.skip = Q1_AGE_IN_FLIGHT};
++	return true;
++}
++
++//! Every 2 s: the average of the frames since the last report. False when there were none
++static inline bool
++q1_pose_age_slow(struct q1_pose_age *a, double *report)
++{
++	const bool some = a->slow_n > 0;
++	if (some) {
++		*report = a->slow_sum / a->slow_n;
++	}
++	a->slow_sum = 0;
++	a->slow_n = 0;
++	return some;
 +}
 diff --git a/src/xrt/compositor/main/quest1_spect_map.h b/src/xrt/compositor/main/quest1_spect_map.h
 new file mode 100644
@@ -10990,10 +11099,10 @@ index 0000000..69e4fd5
 +};
 diff --git a/src/xrt/compositor/main/test_frame_queue.c b/src/xrt/compositor/main/test_frame_queue.c
 new file mode 100644
-index 0000000..d73826c
+index 0000000..c0d1bd1
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_frame_queue.c
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,94 @@
 +// Unit test of quest1_frame_queue.h: a frame left waiting by one late frame is skipped once the frames come steadily, and
 +// ever more rarely when the queue keeps coming back.
 +// Build: gcc -std=gnu11 -O2 test_frame_queue.c -o test_frame_queue
@@ -11043,16 +11152,25 @@ index 0000000..d73826c
 +	CHECK(run(&q, &waiting, 9, 1000) == -1);
 +
 +	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
-+	const double close[] = {0.3, 1.9, 11.2, 13.0};
++	const double close[] = {0.3, 1.9, 12.6, 13.0};
 +	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
 +		waiting = true;
 +		CHECK(run(&q, &waiting, close[i], 10000) == -1);
 +	}
-+	// one such frame a second is enough
-+	for (int s = 0; s < 60; s++) {
-+		q1_frame_queue_came(&q, MS(12.5));
-+		CHECK(run(&q, &waiting, 9, 70) == -1);
++	// one such frame in 20 is enough
++	for (int s = 0; s < 200; s++) {
++		q1_frame_queue_came(&q, MS(12.6));
++		CHECK(run(&q, &waiting, 9, 19) == -1);
 +	}
++	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 after 12.5: gone within two seconds
++	q = (struct q1_frame_queue){0};
++	waiting = true;
++	t = 0;
++	for (int i = 0; waiting && i < 1000; i++, t++) {
++		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.2 : 9 + i % 3));
++		waiting = !q1_frame_queue_tick(&q, waiting);
++	}
++	CHECK(!waiting && t <= 144);
 +
 +	// the queue comes back right after each skip: each wait is twice the last, up to the longest
 +	q = (struct q1_frame_queue){0};
@@ -11073,6 +11191,109 @@ index 0000000..d73826c
 +	q1_frame_queue_came(&q, MS(13.5));
 +	t = run(&q, &waiting, 9, 10000);
 +	CHECK(t > 0 && t <= 73);
++
++	if (fails == 0) {
++		printf("ok\n");
++	}
++	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/test_pose_age.c b/src/xrt/compositor/main/test_pose_age.c
+new file mode 100644
+index 0000000..6d1ec24
+--- /dev/null
++++ b/src/xrt/compositor/main/test_pose_age.c
+@@ -0,0 +1,97 @@
++// Unit test of quest1_pose_age.h with driver_quest1's side of it (ReadPoseAge): a slip of a whole period is made up for
++// at once and not twice, and the usual scatter tells the driver nothing sooner than every 2 s.
++// Build: gcc -std=gnu11 -O2 test_pose_age.c -o test_pose_age
++#include "quest1_pose_age.h"
++
++#include <stdio.h>
++
++static int fails;
++#define CHECK(c)                                                                                                       \
++	do {                                                                                                               \
++		if (!(c)) {                                                                                                    \
++			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c);                                                    \
++			fails++;                                                                                                   \
++		}                                                                                                              \
++	} while (0)
++
++#define PIPE 5 // frames from the pose to the panels
++
++struct world
++{
++	struct q1_pose_age a;
++	double path, predict; //!< ms: pose to panels, and what the driver predicts
++	double sent[64];      //!< the prediction each frame was made with
++	double told;          //!< on its way to the driver
++	int tick, arrives, fast;
++	double worst; //!< of the last run
++};
++
++//! `frames` ticks; `delay`: frames from Monado's report to the driver using it. Returns the ticks until the error stays small
++static int
++run(struct world *w, int frames, int delay)
++{
++	int settled = 0;
++	w->worst = 0;
++	for (int i = 0; i < frames; i++, w->tick++) {
++		if (w->arrives > 0 && --w->arrives == 0) {
++			// driver_quest1_hmd.cpp ReadPoseAge
++			w->predict += (w->told > 5 || w->told < -5 ? 1.0 : 0.5) * w->told;
++		}
++		w->sent[w->tick % 64] = w->predict;
++		const double scatter = (w->tick % 7) - 3;
++		const double age = w->path - w->sent[(w->tick + 64 - PIPE) % 64] + scatter;
++		double r;
++		bool tell = q1_pose_age_add(&w->a, age, &r);
++		w->fast += tell;
++		if (!tell && w->tick % 144 == 143) {
++			tell = q1_pose_age_slow(&w->a, &r);
++		}
++		if (tell) {
++			w->told = r;
++			w->arrives = delay;
++		}
++		const double err = age - scatter;
++		if (err > 2.5 || err < -2.5) {
++			settled = i + 1;
++		}
++		w->worst = err > w->worst ? err : -err > w->worst ? -err : w->worst;
++	}
++	return settled;
++}
++
++int
++main(void)
++{
++	for (int delay = 1; delay <= 17; delay += 4) { // 0 to 228 ms
++		struct world w = {.path = 53, .predict = 53};
++		for (int i = 0; i < 64; i++) {
++			w.sent[i] = 53;
++		}
++		// nothing happens: nothing is told early, nothing moves
++		CHECK(run(&w, 1440, delay) == 0 && w.fast == 0);
++
++		// the frames slip by a period, and back: half a second each, and never past it
++		for (int back = 0; back < 2; back++) {
++			w.path += back ? -13.9 : 13.9;
++			CHECK(run(&w, 20 * 72, delay) <= 40);
++			CHECK(w.worst < 14.5);
++			CHECK(w.predict > w.path - 1.5 && w.predict < w.path + 1.5);
++		}
++		CHECK(w.fast >= 2 && w.fast <= 4);
++	}
++
++	// the first frames after a wake, far too old: not a slip
++	struct q1_pose_age a = {0};
++	double r = 0;
++	for (int i = 0; i < 6; i++) {
++		CHECK(!q1_pose_age_add(&a, 310 - i * 50, &r));
++	}
++	for (int i = 0; i < 100; i++) {
++		CHECK(!q1_pose_age_add(&a, i % 7 - 3, &r));
++	}
 +
 +	if (fails == 0) {
 +		printf("ok\n");

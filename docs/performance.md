@@ -39,6 +39,27 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
 
+## 2026-12-22: the poses 13 ms off for eight seconds, after each change of load
+
+Seen in eight wakes out of eight, 12-14 s after the button, with the headset still: vrcompositor's frames begin to reach the panels
+a refresh period (13.9 ms) late. Two things then took long to settle, and a moving head sees both: the head's pose is predicted
+for the wrong moment (the warp makes up for the turn, not for what the movement shifts, nor for the controllers), and every frame
+is a period older.
+
+- **The prediction.** driver_quest1 corrected it by half of a 2 s average: 13 ms off, then 7, then 4, and the same again the
+  other way once the frames were back on time. Monado now tells it as soon as 12 frames in a row average over 5 ms, leaves out
+  those already on their way, and the driver takes such a report whole (`quest1_pose_age.h`, `test_pose_age.c`, which plays both
+  sides). Averages of the 2 s windows after the slip: 1.2-3.1 ms, then under 1 (was 9.6-13.0, 6.7-11.6, 3.1-6.7, 1.3-4.0).
+- **The queue.** The waiting frame is skipped after 72 steady frames, but steady meant "less than 11 ms after the tick, all
+  72 in a row", and vrcompositor's frames come at 10 +- 1 ms: in 2 wakes of 5 it never happened while they were recorded (24 s).
+  The limit is 12.5 ms now and an odd frame takes back 24 of those counted instead of all. In five wakes after that: back on
+  time 8 to 10 s after the slip, each time.
+
+What makes the frames slip is SteamVR's play area bounds, which fade in at that moment with the headset next to an edge of the
+area: 55 more render passes and 6.0 -> 8.0 ms of GPU a frame (the cost known from issue #105), so the frames cross Monado's
+tick. Any change of load of that size does the same. Whether this is the trembling seen worn after a wake is not known: it
+was not reproduced with the headset still.
+
 ## 2026-12-22: vrcompositor waited for vrserver, a normal process
 
 As the controllers first appear after a SteamVR start, vrcompositor's render thread loads their models itself: ~100 parts and

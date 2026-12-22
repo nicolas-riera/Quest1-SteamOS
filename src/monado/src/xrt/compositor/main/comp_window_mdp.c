@@ -36,6 +36,7 @@
 
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
+#include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
 #include "quest1_warp_edge.h"
@@ -398,6 +399,7 @@ struct mdp_direct
 	//! one frame waits (a third one in a period skips the oldest). -1 none.
 	int pend;
 	struct q1_frame_queue queue;
+	struct q1_pose_age pose_age; //!< what driver_quest1 is told of the frames' delay
 	struct direct_frame pend_frame;
 
 	//! Commits that may still show an image: until their release fence signals
