@@ -3,6 +3,32 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-22 (evening): one late frame made a streamed game late for a second
+
+Worn, some 40 s of Steam Link VR on that afternoon's build: "sharpness definitively better, performance still a bit average, the latency
+a bit too high". Monado's reports of that session: 40 to 138 pictures of 144 shown a period (13.9 ms) late, where the benches
+with nobody wearing the headset had 0.
+
+Cause: 2 to 5 frames of 144 came late there (a heavier GPU frame, 7-11 ms for the usual 4.5-5.8, makes vrcompositor miss its start; it lands
+4-6 ms after Monado's tick). One is enough to fill the queue (2026-12-21 below), and the rule of that afternoon emptied it only after 12
+steady frames, then up to 96. A model of the rule gives the same: with one late frame in 280 a third of all pictures were late,
+with one in 29, 97 %.
+
+Now the waiting frame is skipped at once while late frames are rare: less than one tick in ten without a new frame, as a mean over some
+two seconds (`quest1_frame_queue.h`, `test_frame_queue.c`). Beyond that the frames straddle the tick, and the queue stays:
+it is what makes the motion regular.
+
+| 48 s bench, simulated stream, panels on, same boot | Before | Now |
+| --- | ---: | ---: |
+| Dashboard used, no stream: pictures late, of 144 | 22.7 | 0.0 |
+| Stream alone | 0.2 | 0.0 |
+| Stream, dashboard used | 37.4 | 5.6 |
+| ... frames skipped a second | 0.21 | 2.21 |
+| ... late commits | 3 | 0 |
+
+The cost: each late frame now makes one irregular step (a picture held, then one skipped) instead of a second of latency.
+To judge worn. Fewer late frames at the source is the next step.
+
 ## 2026-12-22: the headset stuttered while a stream started
 
 Worn, on that night's build, after a 12 s sleep: random jumps with the dashboard open, then everything slow while Steam
