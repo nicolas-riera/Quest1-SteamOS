@@ -752,3 +752,10 @@ With Steam, SteamVR and the dashboard running, panels on:
 - **Desktop mode**: its start takes MemAvailable from 973 to 492 MB with one picture in 72 missed now and then (70.8-71.8
   fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
   nothing swapped in 40 s.
+
+## 2026-12-22: Steam's screen over VNC, from the USB cable only
+
+x11vnc listened on every network, with a password that is the same on every headset and written in this repository: anyone on
+the same Wi-Fi could see and drive Steam, signed in to its owner's account. `x11vnc.service` now answers the headset itself
+and the USB network (`-allow 127.0.0.1,192.168.77.`). From elsewhere: `ssh -L 5900:127.0.0.1:5900 root@<headset>`, then VNC to
+`localhost`. Test: `tests/test_steam_session.py`. Not checked on the headset yet.
