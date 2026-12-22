@@ -207,6 +207,7 @@ struct q1dec {
 #define SKIP_MAX 144 // packets given back while no stream start came: 2 s at 72 fps, then they all go to the driver
 #define LOW_LATENCY_FPS 90
 #define PACKET_MAX (4u << 20)
+#define PACKET_MAX_VRLINK (2u << 20) // its pictures are 73 to 130 KB, ~300 at the highest bitrate
 #define VENUS_MAX_SIDE 4096u
 #define EP_TAG 0x7131646563000000ull // our eventfd's data in a client's epoll set, | the decoder's slot
 
@@ -956,10 +957,12 @@ static int s_fmt(struct q1dec *e, struct v4l2_format *f, bool try)
 	d.fmt.pix_mp.num_planes = 1;
 	// A packet buffer: the driver wants 12 MB each whatever the stream (its largest picture, 3840x2160 * 3/2), and
 	// libavcodec asks for 16 of them. Limited to half a raw frame of this stream (what libavcodec itself asks for),
-	// and to 4 MB (vrlink's own largest frame; it says 1536x6144 and asks for 16).
+	// and to 4 MB. vrlink says 1536x6144, larger than venus decodes, and asks for 16: 2 MB each, 34 MB less for the
+	// whole of a stream (ours are 17), when ~430 MB are left to the headset (2026-12-22).
+	const uint32_t most = d.fmt.pix_mp.width > VENUS_MAX_SIDE || d.fmt.pix_mp.height > VENUS_MAX_SIDE ? PACKET_MAX_VRLINK : PACKET_MAX;
 	uint32_t limit = d.fmt.pix_mp.width * d.fmt.pix_mp.height * 3 / 4;
-	if (limit > PACKET_MAX)
-		limit = PACKET_MAX;
+	if (limit > most)
+		limit = most;
 	struct v4l2_control lc = {.id = CID_BUFFER_SIZE_LIMIT, .value = (int32_t)AL(limit < (1u << 19) ? 1u << 19 : limit, PAGE)};
 	if (d.fmt.pix_mp.width > VENUS_MAX_SIDE || d.fmt.pix_mp.height > VENUS_MAX_SIDE) {
 		// The firmware finds its resources sufficient at the first sequence only for the size given here: the size

@@ -2805,3 +2805,20 @@ the picture needs is never given up").
 On the headset, 40 Steam restarts in a row, 25 s apart, with SteamVR running: the same vrserver and the same vrcompositor from the
 first to the last, no tracking stop, 69.8-71.8 fps at the least. Before it, 20 stream starts and ends in a row on the same
 vrcompositor (issues #12, #38, #39).
+
+## 2026-12-22: what a stream takes in memory
+
+880 MB available before a stream on a headset just started, 430 during it. In ION (`ionc.py` counts the buffers by client):
+
+| | MB | |
+| --- | ---: | --- |
+| the decoder's references | 127 | 14 of 9.1 MB, TP10: the firmware's number |
+| vrlink's frame buffers | 96 | 16 of 6.0 MB in its texture set; the decoder fills 9 |
+| the packets | 68 | 17 of 4 MB |
+| Monado's stream pictures | 50 | 4 of 12.5 MB |
+| the firmware's own | 16 | |
+
+The packets' buffers are 2 MB now for vrlink (`PACKET_MAX_VRLINK`): its pictures are 73 to 130 KB, ~300 at the highest bitrate.
+34 MB less: 482 MB available in the same stream, first picture and frame rate as before. Left as they are: the seven frame
+buffers nothing is decoded into (42 MB; they could share one, but which ones they are is vrlink's business, and a wrong guess
+is a broken picture), and other programs' packets, whose size follows their picture's.
