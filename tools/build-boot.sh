@@ -18,6 +18,7 @@
 #        (CHARGER_TEST_OUT=<file> in the environment also writes the test image with androidboot.mode=charger forced)
 #        build-boot.sh installer <workdir> <kernel-out dir> <output.img>   (the installer's micro Linux:
 #            Alpine aarch64 + installer/agent.py, see installer/README.md; needs no arm64 machine)
+#        build-boot.sh vm <workdir> <kernel-out dir>          (Image.vm: the same kernel for QEMU's virt machine, tools/vm)
 set -eo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 STEP=$1; W=$(mkdir -p "$2" && cd "$2" && pwd); KO=$(mkdir -p "$3" && cd "$3" && pwd)
@@ -105,6 +106,16 @@ kernel() {
 	# build machine's user and host name into the published image (2026-11-29: a local build showed the PC's name)
 	export KBUILD_BUILD_USER=quest1 KBUILD_BUILD_HOST=quest1-steamos
 
+	if [ "$1" = vm ]; then
+		rm -rf out-vm && mkdir out-vm
+		make -C kernel O=$W/out-vm defconfig >/dev/null
+		cat "$P/kernel/steamos.config" "$P/kernel/vm.config" | tr -d '\r' >> out-vm/.config
+		make -C kernel O=$W/out-vm olddefconfig >/dev/null
+		make -C kernel O=$W/out-vm HOSTCFLAGS="-O2 -fcommon -w" -j"$(nproc)" Image > kernel-vm.log 2>&1 ||
+			{ grep -E 'error|Error' kernel-vm.log | head -20; exit 1; }
+		cp out-vm/arch/arm64/boot/Image "$KO/Image.vm"
+		return
+	fi
 	rm -rf out && mkdir out
 	{ tr -d '\r' < "$P/recon/kernel.config"; tr -d '\r' < "$P/kernel/steamos.config"
 	  echo 'CONFIG_SYSTEM_TRUSTED_KEYS=""'; } > out/.config
@@ -233,7 +244,8 @@ mkboot() { # ramdisk.gz output.img: the kernel and a ramdisk into a signed boot 
 
 case "$STEP" in
 kernel) kernel ;;
+vm) kernel vm ;;
 image) image "$(realpath -m "$4")" ;;
 installer) installer "$(realpath -m "$4")" ;;
-*) echo "usage: $0 kernel|image|installer <workdir> <kernel-out dir> [output.img]" >&2; exit 2 ;;
+*) echo "usage: $0 kernel|image|installer|vm <workdir> <kernel-out dir> [output.img]" >&2; exit 2 ;;
 esac

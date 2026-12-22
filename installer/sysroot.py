@@ -68,6 +68,11 @@ def mounts_under(path):
     return sorted(p for p in pts if p == path or p.startswith(path + "/"))
 
 
+def is_mount(path):
+    """os.path.ismount does not see a folder mounted elsewhere on its own file system, which is all we do."""
+    return os.path.realpath(path) in mounts_under(path)
+
+
 def rmtree(path):
     """path gone, whatever it is. Never through a mount: the work folder has the user's /home mounted in it at times."""
     if os.path.islink(path) or os.path.isfile(path):
@@ -338,7 +343,7 @@ class Sysroot:
                 v = f.read().strip()
         except OSError:
             return None
-        return v if os.path.ismount("/sysroot") and os.path.samefile("/sysroot", self.top) or v == LEGACY else None
+        return v if is_mount("/sysroot") and os.path.samefile("/sysroot", self.top) or v == LEGACY else None
 
     def new_id(self, commit):
         last = [int(v.split("-")[0]) for v in self.versions() if v != LEGACY]
@@ -399,7 +404,7 @@ class Sysroot:
         # pacman's database: its own copy
         rmtree(os.path.join(d, PACMAN))
         db = os.path.join(src, "var/lib/pacman") if old == LEGACY else os.path.join(src, PACMAN)
-        clone(db, os.path.join(d, PACMAN), link=False, skip=("sync", "db.lck"))
+        clone(db, os.path.join(d, PACMAN), link=False, skip=("db.lck",))
         put(os.path.join(d, OWN, "shared"), "\n".join(shared) + "\n")
         for f in (CARRY, SEED):
             rmtree(os.path.join(d, f))
@@ -506,7 +511,7 @@ class Sysroot:
             rmtree(sd)  # no longer a version from here on
             for n in SYSTEM:
                 p = self.p(n)
-                if os.path.lexists(p) and not os.path.ismount(p):
+                if os.path.lexists(p) and not is_mount(p):
                     rmtree(p)
             rmtree(self.p("var/lib/pacman/local"))
             rmtree(self.p(Q, "legacy-seed"))

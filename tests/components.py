@@ -31,6 +31,7 @@ COMPONENTS = {
                                   "installer/sources.json", "installer/meta-exclude.txt", "installer/slim.txt"], build=None,
                             tests=["tests/test_installer_parts.py", "tests/test_q1net.py"],
                             headset="an installed system that boots"),
+    "vm": dict(owns=["tools/vm/"], build=None, tests=["tests/test_vm.py"], headset=None),
     "installer-update": dict(owns=["installer/update.py", "installer/sysroot.py", "installer/bootimg.py", "initrd/rootsel.sh",
                                    "device/holo-update.sh"], build=None,
                              tests=["tests/test_update.py", "tests/test_update_steam.py"],

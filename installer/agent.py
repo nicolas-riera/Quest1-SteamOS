@@ -215,9 +215,10 @@ def proxy_client(c):
         line = head.split(b"\r\n", 1)[0].decode("latin-1").split()
         if line[0] == "CONNECT":
             target, rest = line[1], b""
-        else:  # plain http: absolute URI, forwarded as is
+        else:  # plain http: the server gets the path, some do not take a whole address
             u = urlparse(line[1])
-            target, rest = "%s:%d" % (u.hostname, u.port or 80), head
+            first = "%s %s %s" % (line[0], u.path + ("?" + u.query if u.query else "") or "/", line[2])
+            target, rest = "%s:%d" % (u.hostname, u.port or 80), first.encode("latin-1") + head[head.index(b"\r\n"):]
         with lock:
             lines.append("@tunnel " + json.dumps({"to": target}))
         try:

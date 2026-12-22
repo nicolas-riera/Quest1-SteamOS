@@ -1,8 +1,6 @@
 """A small web server for the download tests: files in memory, byte ranges, and faults on demand."""
 import http.server
 import threading
-from urllib.parse import urlsplit
-
 
 class Server:
     """files: {path: bytes}. cut: {path: [bytes to send before closing, ...]}, one per request. log: (path, Range)."""
@@ -19,7 +17,7 @@ class Server:
 
             def do_GET(self):
                 r = self.headers.get("Range")
-                path = urlsplit(self.path).path  # (through a proxy the whole address comes)
+                path = self.path
                 outer.log.append((path, r))
                 data = outer.files.get(path)
                 if data is None:

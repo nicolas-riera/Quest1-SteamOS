@@ -84,13 +84,13 @@ def mounted(a):
                 run("umount", "-l", t)
             os.rmdir(t)
         return
-    if os.path.ismount("/sysroot") and os.path.isdir("/sysroot/quest1"):
+    if sysroot.is_mount("/sysroot") and os.path.isdir("/sysroot/quest1"):
         yield Sysroot("/sysroot")
         return
     # a running system of the first installer: the root's own file system, without what is mounted on it
     t = "/run/quest1-top"
     os.makedirs(t, exist_ok=True)
-    if not os.path.ismount(t):
+    if not sysroot.is_mount(t):
         run("mount", "--bind", "/", t)
     try:
         yield Sysroot(t)
@@ -210,7 +210,7 @@ def start(a, fresh):
                     log("version %s is ready: it starts at the next restart" % sr.get("try")[0])
                     result(sr, sr.get("try")[0])
                     return
-                cancel(sr)
+                cancel(sr, a.no_boot)
             if sr.info(cur).get("commit") == man["commit"] and not a.again:
                 log("up to date (%s)" % man["commit"][:7])
                 sys.exit(UP_TO_DATE)
@@ -412,13 +412,13 @@ def previous(sr):
     return p if p and sr.valid(p) else None
 
 
-def cancel(sr):
+def cancel(sr, no_boot=False):
     """A new version that did not start is forgotten; the boot image of the version in use comes back."""
     t = sr.get("try")
     if t and sr.running() == t[0]:
         raise Error("version %s runs now: use rollback" % t[0])
     sr.unset("try")
-    if t:
+    if t and not no_boot:
         restore_boot(sr, t[2] if len(t) > 2 else "-")
 
 
@@ -437,13 +437,14 @@ CHECK_UNITS = ["holo-android-blobs.service", "monado.service", "steam.service", 
 
 
 def healthy():
-    """The units a usable headset needs, each running and not restarting: {unit: (state, restarts)}."""
+    """The units a usable headset needs, but those the user turned off: {unit: (state, restarts)}."""
     out = {}
     for u in CHECK_UNITS:
-        r = subprocess.run(["systemctl", "show", u, "-p", "LoadState", "-p", "ActiveState", "-p", "NRestarts"],
+        r = subprocess.run(["systemctl", "show", u, "-p", "UnitFileState", "-p", "LoadState", "-p", "ActiveState", "-p",
+                            "NRestarts"],
                            capture_output=True, text=True).stdout
         v = dict(l.split("=", 1) for l in r.splitlines() if "=" in l)
-        if v.get("LoadState") != "not-found":
+        if v.get("LoadState") == "loaded" and v.get("UnitFileState") != "disabled":
             out[u] = (v.get("ActiveState"), int(v.get("NRestarts") or 0))
     return out
 
@@ -506,8 +507,10 @@ def keep(sr, me):
 def rollback(a):
     with mounted(a) as sr, lock(sr):
         if waiting(sr):
-            cancel(sr)
+            slot = sr.get("try")[2:]
+            cancel(sr, a.no_boot)
             log("the new version is forgotten")
+            result(sr, sr.current(), slot[0] if slot and slot[0] != "-" else None)
             return
         cur, old = sr.current(), previous(sr)
         if not old:
@@ -675,7 +678,7 @@ def main():
             start(a, fresh=False)
         elif a.command == "cancel":
             with mounted(a) as sr, lock(sr):
-                cancel(sr)
+                cancel(sr, a.no_boot)
         else:
             {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
              "invalidate": invalidate, "serve-request": serve_request}[a.command](a)

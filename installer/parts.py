@@ -125,9 +125,9 @@ def offline_conf(text, slim):
 # files of /etc that our scripts and pacman's hooks edit or generate from what is there: their result is taken as it is,
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
-              "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
-# made once per headset: never removed to be made again
-ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections")
+              "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+# made once per headset, or chosen at the first install (the logs switch): never removed to be made again
+ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections", "quest1/log.conf")
 
 
 class Context:
@@ -293,10 +293,7 @@ class Context:
                 if f.startswith(gtk):
                     files["usr/local/lib/" + f] = child
             files.update(self.kde_presets(im))
-            for rel, node in files.items():
-                os.makedirs(os.path.join(self.dir, os.path.dirname(rel)), exist_ok=True)
-                im.copy(node, os.path.join(self.dir, rel))
-            self.placed("frame", files)
+            self.place("frame", files, im.copy)
         finally:
             r.close()
         os.remove(raucb)
@@ -333,13 +330,28 @@ class Context:
                 if os.path.relpath(p, dst) not in names:
                     rmtree(p)
 
-    def placed(self, name, files):
-        """The files a component puts among others: those of its version before that are no longer in it are removed."""
-        f = os.path.join(self.dir, OWN, "files-%s.json" % name)
-        if os.path.exists(f):
-            for rel in set(json.load(open(f))) - set(files):
+    def place(self, name, files, copy):
+        """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
+        longer in it are removed. In /etc, only over what it had put there, or our scripts had made of it: anything else is
+        the user's (or, with no record, a system of the first installer's, where they are in place)."""
+        f, ours = os.path.join(self.dir, OWN, "files-%s.json" % name), {}
+        had = json.load(open(f)) if os.path.exists(f) else {}
+        if os.path.exists(os.path.join(self.dir, OURS)):
+            rec = json.load(open(os.path.join(self.dir, OURS)))
+            ours = {**rec["created"], **rec["modified"]}
+
+        def free(rel):
+            now = signature(os.path.join(self.dir, rel))
+            return not rel.startswith("etc/") or now in (None, had.get(rel), ours.get(rel))
+        for rel in set(had) - set(files):
+            if free(rel):
                 rmtree(os.path.join(self.dir, rel))
-        sysroot.put(f, json.dumps(sorted(files)))
+        for rel, what in files.items():
+            if free(rel):
+                os.makedirs(os.path.join(self.dir, os.path.dirname(rel)), exist_ok=True)
+                copy(what, os.path.join(self.dir, rel))
+                had[rel] = signature(os.path.join(self.dir, rel)) if rel.startswith("etc/") else ""
+        sysroot.put(f, json.dumps({r: had.get(r, "") for r in sorted(files)}))
 
     def steam(self, prog):
         """Valve's client packages, unpacked into the user's folder. package/ is kept: the client checks it on start."""
@@ -498,22 +510,28 @@ class Context:
         the version before; a system of the first installer has no such record, and the user's cannot be told from ours
         there: the new file is taken and the old one kept beside it as <name>.q1old."""
         first = not self.fresh and not known
+        # as the version before had it, before any component of this one: that is what the user can have changed
+        try:
+            with open(os.path.join(self.dir, sysroot.CARRY)) as f:
+                before = json.load(f)["etc"]
+        except OSError:
+            before = {}
         for rel in sysroot.written(self.upper("etc")) if os.path.isdir(self.upper("etc")) else []:
             full = "etc/" + rel
             if rel in ETC_EDITED or rel.startswith(ETC_ONCE):
                 continue
             mine, new = signature(os.path.join(self.dir, full)), signature(self.upper(full))
-            if mine is None:
-                if full in known:  # removed by the user
+            if full in known and rel not in before and not self.fresh:
+                if mine is None:  # removed by the user
                     os.remove(self.upper(full))
                     self.notes.append("/%s stays removed" % full)
                 continue
-            if mine == new:
+            if mine is None or mine == new:
                 continue
             if first and mine.startswith("f"):
                 copy_one(os.path.join(self.dir, full), self.upper(full + ".q1old"))
                 self.notes.append("/%s was replaced, the old one is %s.q1old" % (full, os.path.basename(full)))
-            elif full in known and known[full] != mine:
+            elif full in known and before[rel] != known[full]:
                 if new.startswith("f"):
                     os.replace(self.upper(full), self.upper(full + ".q1new"))
                     self.notes.append("/%s is yours and stays; the new one is %s.q1new" % (full, os.path.basename(full)))
@@ -523,13 +541,10 @@ class Context:
     def record(self, rec):
         """What our scripts made and what they changed, for the next update; the originals of what they changed."""
         out = {"created": {}, "modified": {}}
-
-        def known(rel):  # what is there now is ours or the user's already, not the package's
-            return rel in rec["modified"]
         for rel in sysroot.written(self.upper()):
             etc = rel.startswith("etc/")
             if rel.startswith((OWN + "/", "usr/lib/quest1/")) or rel.endswith((".q1old", ".q1new")) or \
-                    (etc and rel[4:].startswith(ETC_ONCE)):
+                    (etc and (rel[4:].startswith(ETC_ONCE) or rel[4:] in ETC_EDITED)):
                 continue
             low, up = os.path.join(self.dir, rel), self.upper(rel)
             sig = signature(up)
@@ -537,14 +552,13 @@ class Context:
                 out["created"][rel] = sig if etc else ""
                 continue
             o = os.path.join(self.dir, PRISTINE, rel)
-            edited = etc and rel[4:] in ETC_EDITED
             if os.path.lexists(o) and signature(o) == sig:  # no longer changed by us
                 os.remove(o)
                 continue
             if sig == signature(low) and rel not in rec["modified"]:
                 continue
             out["modified"][rel] = sig
-            if not edited and not os.path.lexists(o) and not (etc and known(rel)):
+            if not os.path.lexists(o) and not (etc and rel in rec["modified"]):  # (else ours or the user's already)
                 t = self.upper(PRISTINE + "/" + rel)
                 os.makedirs(os.path.dirname(t), exist_ok=True)
                 copy_one(low, t)

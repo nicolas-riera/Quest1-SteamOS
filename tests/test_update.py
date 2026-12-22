@@ -75,12 +75,14 @@ cat > /etc/ours.conf <<X
 ours v$V
 X
 [ -e /etc/choice ] || echo default > /etc/choice
+mkdir -p /etc/quest1; [ -e /etc/quest1/log.conf ] || echo log=on > /etc/quest1/log.conf
 cat > /usr/lib/os-release <<X
 NAME=SteamOS v$V
 X
 [ -f /etc/daemon.orig ] || cp /etc/daemon.conf /etc/daemon.orig
 echo "ours v$V" >> /etc/daemon.conf
 echo "ours v$V" >> /etc/daemon2.conf
+grep -q edit /etc/xdg/look2 || echo "our edit" >> /etc/xdg/look2
 mkdir -p /etc/systemd/system/multi-user.target.wants /usr/local/sbin /data/local/tmp /var/cache/logo
 echo unit > /etc/systemd/system/a.service
 ln -sf /etc/systemd/system/a.service /etc/systemd/system/multi-user.target.wants/a.service
@@ -263,6 +265,9 @@ rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d
         def frame(self, prog):
             p = os.path.join(self.dir, "opt/steamvr/launcher.sh")
             write(p, "valve %d\n" % valve, 0o755)
+            files = {"etc/xdg/look%d" % n: "look %d of %d\n" % (n, valve) for n in (1, 2, 3)}
+            files["etc/xdg/only%d" % valve] = "x"
+            self.place("frame", files, lambda text, dst: write(dst, text))
 
         def steam(self, prog):
             write(self.sr.p("home/steamos/.local/share/Steam/steam.sh"), "steam")
@@ -326,6 +331,7 @@ def test_first_install(world):
     assert os.path.exists(world.path("home/steamos/.local/share/Steam/steam.sh"))
     assert os.listdir(world.root("home")) == []
     assert not os.path.exists(world.path("quest1/update"))
+    assert "log=off" in read(world.root("etc/quest1/log.conf"))
     assert read(world.root("usr/lib/os-release")) == "NAME=SteamOS v1\n"
 
 
@@ -339,6 +345,7 @@ def users_things(w):
     write(r("etc/hostname"), "my-quest\n")
     write(r("etc/choice"), "mine\n")
     write(r("etc/daemon2.conf"), "[General]\nours v1\nmine too\n")
+    write(r("etc/xdg/look3"), "my look\n")
     with open(r("etc/passwd"), "a") as f:
         f.write("me:x:1001:1001::/home/me:/bin/sh\n")
     os.remove(r("etc/systemd/system/multi-user.target.wants/a.service"))  # systemctl disable
@@ -357,6 +364,7 @@ def check_users_things(w, v):
     assert read(r("etc/hostname")) == "my-quest\n"
     assert read(r("etc/choice")) == "mine\n"
     assert read(r("etc/daemon2.conf")) == "[General]\nours v1\nmine too\n"
+    assert read(r("etc/xdg/look3")) == "my look\n"
     assert "me:x:1001" in read(r("etc/passwd")) and read(r("etc/passwd")).count("steamos:x:") == 1
     assert not os.path.lexists(r("etc/systemd/system/multi-user.target.wants/a.service"))
     assert read(r("usr/bin/mine")) == "a package of mine" and read(r("usr/local/bin/by-hand")) == "a script of mine"
@@ -387,9 +395,13 @@ def test_update_keeps_the_users_things_and_the_old_version(world):
     # our edit of SteamVR's file is made on Valve's new file, once
     assert read(r("opt/steamvr/launcher.sh")) == "valve 2\nquest1 edit v2\n"
     assert read(r("usr/lib/os-release")) == "NAME=SteamOS v2\n"
+    assert "log=off" in read(r("etc/quest1/log.conf"))  # chosen at the install, not our scripts' default
     # a file nobody touched is stored once
     assert os.path.samefile(r("usr/lib/systemd/systemd"), os.path.join(world.sr().path(old), "usr/lib/systemd/systemd"))
     assert read(r("etc/hostname.q1new")) == "oculus-quest\n"
+    # the files a component puts in /etc: the new ones, with our edit made again on them
+    assert read(r("etc/xdg/look1")) == "look 1 of 2\n" and read(r("etc/xdg/look2")) == "look 2 of 2\nour edit\n"
+    assert not os.path.exists(r("etc/xdg/only1")) and os.path.exists(r("etc/xdg/only2"))
     # a package's file of /etc that our scripts edit: again from the package's own
     assert read(r("etc/daemon.conf")) == "[General]\nours v2\n" and read(r("etc/daemon.orig")) == "[General]\n"
 
@@ -518,6 +530,10 @@ def test_a_system_of_the_first_installer_is_taken_over(world):
     world.keep(b.id)
     assert read(world.root("etc/hostname")) == "oculus-quest\n"  # (nothing told the user's from ours there)
     assert read(world.root("etc/hostname.q1old")) == "my-quest\n"
+    assert read(world.root("etc/xdg/look1")) == "look 1 of 1\n"
+    # a file only gets a copy when it really changed
+    old_copies = [n for r, _, fs in os.walk(world.root("etc")) for n in fs if n.endswith(".q1old")]
+    assert sorted(old_copies) == ["daemon.conf.q1old", "daemon2.conf.q1old", "hostname.q1old", "ours.conf.q1old", "usb0.conf.q1old"]
     assert "games-of-mine" in world.sr().shared(b.id) and b.packages == ["holo-1", "pkg-1"]
     # the next update removes the first installer's files, and only those
     assert world.make(3) == 0, read(world.tmp + "/log")
@@ -656,6 +672,7 @@ def test_never_deletes_through_a_mount(world, tmp_path):
     d = world.path("quest1/update/mnt/home")
     os.makedirs(d)
     subprocess.run(["mount", "--bind", world.path("home"), d], check=True)
+    assert sysroot.is_mount(d) and not sysroot.is_mount(world.path("home"))  # (os.path.ismount says no to both)
     with pytest.raises(q1net.Error):
         sysroot.rmtree(world.path("quest1/update"))
     assert os.path.exists(world.path("home/steamos/.local/share/Steam/steam.sh"))
