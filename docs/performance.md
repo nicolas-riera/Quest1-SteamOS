@@ -73,6 +73,9 @@ root and the userdata it is in are mounted with `lazytime`, which keeps such dat
 With less still (Steam restarted with 185-225 MB available): no process ended, no tracking stop, 204 MB at the least where the old
 kernel went down to 52-154.
 
+22 minutes of everything at once on that kernel (the simulated stream, YouTube at 1080p60 in Chromium, the dashboard's button every
+25 s, Steam restarted four times): 69.1-71.8 fps in each minute, no picture held over 38 ms, no tracking stop, nothing ended.
+
 ## 2026-12-22: the poses 13 ms off for eight seconds, after each change of load
 
 Seen in eight wakes out of eight, 12-14 s after the button, with the headset still: vrcompositor's frames begin to reach the panels
