@@ -1,15 +1,16 @@
-# Installs the whole system from scratch, as a user's headset does (installer/update.py), checks it, updates it, checks it
-# again, and keeps nothing:
-#  - the install goes into a file the size of the headset's userdata, on the arm64 runner, so its chroot steps run natively
-#    (no qemu). It downloads everything from its owner's servers: Holo and its packages, Valve's arm64 Steam client, the
-#    Steam Frame's SteamVR, Meta's tracking stack and the v72 hand tracking files, and our binaries, sources and boot
-#    images from the prebuilt branch. After a green prebuilt build this is exactly what a user gets; otherwise the
-#    checked-out commit's sources are taken with the published binaries;
-#  - an update to a made-up next version then runs the update path on the real system;
-#  - tools/ci/image_tests.py checks the boot images, the file system and its contents, and boots the userspace in
-#    systemd-nspawn (there is no Quest 1 emulator: see its docstring and tools/ci/README.md).
+# Tests the test version (prebuilt.yml) as headsets will get it, and keeps nothing:
+#  - image: a whole install into a file the size of the headset's userdata (installer/update.py), on the arm64 runner, so its
+#    chroot steps run natively. Everything is downloaded from its owner's servers: Holo and its packages, Valve's arm64 Steam
+#    client, the Steam Frame's SteamVR, Meta's tracking stack and hand tracking files, and our files. Then the checks of
+#    tools/ci/image_tests.py (the boot images, the contents, a boot of the userspace in systemd-nspawn), an update to a made-up
+#    next version, and the same checks on it;
+#  - image, last part: updates in a virtual machine with the headset's kernel (tools/vm/scenarios.sh): the power cut in the
+#    middle, a version that does not run well, one that is kept, the way back;
+#  - from-release: the last release installed, then updated to this version: what the headsets out there will do;
+#  - verdict: written on the commit, with the sha256 of the manifest that was tested. release.yml refuses a version without it.
+# There is no Quest 1 emulator: the panels, the tracking and SteamVR are only tested on a headset.
 # Nothing from Meta or Valve leaves the runner: no artifact, no cache; the work folder (the downloads and the system) is
-# deleted in the last step, also after a failure or a cancel.
+# deleted in each job's last step, also after a failure or a cancel.
 name: full-image
 
 on:
@@ -17,7 +18,7 @@ on:
   # weekly: Steam's client and Holo's packages move without a commit here
   schedule:
     - cron: '23 4 * * 1'
-  # after each prebuilt build of main: the binaries the installer downloads changed
+  # after each prebuilt build of main: the test version changed
   workflow_run:
     workflows: [prebuilt]
     types: [completed]
@@ -27,6 +28,7 @@ on:
     branches: [main]
     paths:
       - 'tools/ci/image_tests.py'
+      - 'tools/vm/**'
       - '.github/workflows/full-image.yml'
 
 permissions:
@@ -55,22 +57,58 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci/image_turn.py | tee -a "$GITHUB_OUTPUT"
 
-  image:
-    name: install from scratch, check, update, check
+  # Meta's kernel tree with our patches, for QEMU's board (tools/build-boot.sh vm); its toolchain runs on x86
+  vm-kernel:
+    name: the headset's kernel for the virtual machine
     needs: turn
     if: needs.turn.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: kernel-out/Image.vm
+          key: vm-kernel-${{ hashFiles('kernel/**', 'recon/kernel.config', 'tools/build-boot.sh') }}
+
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison flex libssl-dev device-tree-compiler cpio \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross curl git python3 unzip
+          tools/build-boot.sh vm "$RUNNER_TEMP/work" kernel-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vm-kernel
+          path: kernel-out/Image.vm
+          retention-days: 3
+
+  image:
+    name: install from scratch, update, virtual machine
+    needs: [turn, vm-kernel]
+    # (without its kernel the virtual machine's part fails, the rest is worth having)
+    if: ${{ !cancelled() && needs.turn.outputs.run == 'true' }}
     concurrency:
-      # one at a time (each downloads ~10 GB): a newer run waits for the one in progress, it does not cancel it
+      # one at a time (each downloads ~3 GB): a newer run waits for the one in progress, it does not cancel it
       group: full-image
       cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
+    outputs:
+      candidate: ${{ steps.ours.outputs.candidate }}
     env:
       Q1: /var/tmp/q1
       RAW: /var/tmp/q1/userdata.raw
-      PRE: /var/tmp/q1/prebuilt
+      PRE: /var/tmp/q1/ours
+      NEXT: /var/tmp/q1/next
       PARTS: /var/tmp/q1/parts
       TESTS: /var/tmp/q1/tests
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,35 +116,24 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
       - name: Free disk space, tools
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo apt-get update
-          # update.py: GNU tar, zstd and libzstd, e2fsprogs (mkfs.ext4 that knows orphan_file); image_tests.py:
-          # readelf (binutils), systemd-nspawn and machinectl (systemd-container)
-          sudo apt-get install -y --no-install-recommends zstd libzstd1 e2fsprogs tar binutils systemd-container jq
-          mkfs.ext4 -V
-          sudo mkdir -p "$Q1" && sudo chown "$(id -u):$(id -g)" "$Q1"
-          mkdir -p "$PRE" "$PARTS" "$TESTS"
-          uname -a; nproc; free -h; df -h /
+        run: tools/ci/arm_setup.sh "$Q1" qemu-system-arm qemu-utils gdisk
 
-      - name: Our published binaries
-        id: prebuilt
+      - name: The test version
+        id: ours
         run: |
-          BASE=$(jq -r .prebuilt.base installer/sources.json)
-          curl -fsSL --retry 5 -o "$PRE/manifest.json" "$BASE/manifest.json"
-          for f in native-arm64.tar.zst boot-native-holo.img installer.img; do
-            curl -fsSL --retry 5 -o "$PRE/$f" "$BASE/$f"
-            echo "$(jq -r ".files[\"$f\"].sha256" "$PRE/manifest.json")  $PRE/$f" | sha256sum -c -
-          done
-          PB=$(jq -r .commit "$PRE/manifest.json") HEAD=$(git rev-parse HEAD)
+          python3 tools/ci/releases.py fetch test "$Q1/test"
+          PB=$(jq -r .commit "$Q1/test/manifest.json") HEAD=$(git rev-parse HEAD)
           echo "### Whole system of $(git rev-parse --short HEAD) ($GITHUB_EVENT_NAME)" >> "$GITHUB_STEP_SUMMARY"
           if [ "$PB" = "$HEAD" ]; then
-            echo "args=" >> "$GITHUB_OUTPUT"  # as a headset: everything from the published manifest
+            mv "$Q1/test" "$PRE"
+            echo "candidate=$(sha256sum "$PRE/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           else
-            msg="the prebuilt branch was built from $PB, not from $HEAD: the system has this commit's sources and that one's binaries"
+            msg="the test version is $PB, not $HEAD: this commit's sources are tested with that one's binaries, and no verdict is given"
             echo "::warning::$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            echo "args=--tree $PWD --prebuilt $PRE --commit $HEAD" >> "$GITHUB_OUTPUT"
+            python3 tools/ci/releases.py pack "$Q1/test" "$PRE"
           fi
+          # served as the releases page would, without its caches
+          setsid nohup python3 -m http.server 8123 --bind 127.0.0.1 -d "$PRE" > "$Q1/http.log" 2>&1 &
 
       - name: Check the boot and installer images
         run: |
@@ -119,12 +146,12 @@ jobs:
 
       - name: Install (update.py fresh)
         id: install
-        if: ${{ !cancelled() && steps.prebuilt.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.ours.outcome == 'success' }}
         timeout-minutes: 180
         run: |
           truncate -s 56092471296 "$RAW"  # the 64 GB model's userdata, only what is written takes room
           LOOP=$(sudo losetup -f --show "$RAW")
-          sudo python3 installer/update.py fresh --device "$LOOP" --accept-wipe ${{ steps.prebuilt.outputs.args }} |
+          sudo python3 installer/update.py fresh --device "$LOOP" --accept-wipe --base http://127.0.0.1:8123/ |
             { grep -v '^@progress' || true; }
           sudo losetup -d "$LOOP"
           sync; echo "Storage used by the install: $(du -h "$RAW" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"; df -h /
@@ -142,39 +169,154 @@ jobs:
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
             --raw "$RAW" --work "$TESTS" --timeout 900
 
-      # a next version with a changed script and a changed boot image, as an update of the installed system
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        with:
+          name: vm-kernel
+          path: vm-kernel
+
+      # a next version with a changed script and a changed boot image: for the virtual machine, then for the update below
+      - name: Updates in the virtual machine (power cuts, a bad version, a good one, the way back)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 150
+        run: |
+          tools/ci/next_version.sh "$PRE" "$NEXT"
+          sudo env CUTS=3 tools/vm/scenarios.sh "$RAW" "$PRE" "$NEXT" vm-kernel/Image.vm "$Q1/vm" | tee "$Q1/vm.txt"
+          grep "^ok" "$Q1/vm.txt" >> "$GITHUB_STEP_SUMMARY"
+          sudo rm -rf "$Q1/vm"
+
       - name: Update it (update.py install)
         id: update
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         timeout-minutes: 60
         run: |
-          mkdir -p "$Q1/next" "$Q1/next-pre"
-          git archive HEAD | tar -x -C "$Q1/next"
-          echo 'echo updated > /etc/quest1/ci-update' >> "$Q1/next/device/holo-update.sh"
-          cp "$PRE/native-arm64.tar.zst" "$PRE/boot-native-holo.img" "$Q1/next-pre/"
-          for s in a b; do cp "$PRE/boot-native-holo.img" "$PARTS/boot_$s"; done
+          [ -f "$NEXT/manifest.json" ] || tools/ci/next_version.sh "$PRE" "$NEXT"
+          mkdir -p "$PARTS"; for s in a b; do cp "$PRE/boot-native-holo.img" "$PARTS/boot_$s"; done
+          setsid nohup python3 -m http.server 8125 --bind 127.0.0.1 -d "$NEXT" > "$Q1/http2.log" 2>&1 &
+          sleep 1
           LOOP=$(sudo losetup -f --show "$RAW"); BEFORE=$(du -B1 "$RAW" | cut -f1)
-          sudo python3 installer/update.py install --device "$LOOP" --tree "$Q1/next" --prebuilt "$Q1/next-pre" \
-            --commit "$(printf 'f%.0s' $(seq 40))" --parts "$PARTS" | { grep -v '^@progress' || true; }
+          sudo python3 installer/update.py install --device "$LOOP" --base http://127.0.0.1:8125/ --parts "$PARTS" |
+            { grep -v '^@progress' || true; }
           sudo python3 installer/update.py status --device "$LOOP" --parts "$PARTS" | tee -a "$GITHUB_STEP_SUMMARY"
           sudo losetup -d "$LOOP"; sync
           echo "Storage the update added: $(( ($(du -B1 "$RAW" | cut -f1) - BEFORE) / 1000000 )) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "version=2-$(jq -r '.commit[:7]' "$NEXT/manifest.json")" >> "$GITHUB_OUTPUT"
 
       - name: Check the updated system
         if: ${{ !cancelled() && steps.update.outcome == 'success' }}
         timeout-minutes: 30
         run: |
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" \
-            --version 2-fffffff
+            --version "${{ steps.update.outputs.version }}"
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
             --raw "$RAW" --work "$TESTS" --timeout 900
 
-      # Meta's and Valve's files and the image never outlive the run
       - name: Delete everything
         if: always()
+        run: tools/ci/clean_up.sh "$Q1"
+
+  from-release:
+    name: update from the last release
+    needs: turn
+    if: needs.turn.outputs.run == 'true'
+    concurrency:
+      group: full-image-from-release
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    env:
+      Q1: /var/tmp/q1rel
+      RAW: /var/tmp/q1rel/userdata.raw
+      PRE: /var/tmp/q1rel/ours
+      LAST: /var/tmp/q1rel/last
+      PARTS: /var/tmp/q1rel/parts
+      TESTS: /var/tmp/q1rel/tests
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: The last release and the test version
+        id: ours
         run: |
-          sudo machinectl terminate q1img 2>/dev/null || true
-          findmnt -rn -o TARGET | { grep "^$Q1" || true; } | sort -r | while read -r m; do sudo umount -l "$m" || true; done
-          sudo rm -rf "$Q1"
-          if [ -e "$Q1" ]; then echo "::error::$Q1 is still there"; exit 1; fi
-          echo "nothing left in $Q1"; df -h /
+          sudo mkdir -p "$Q1" && sudo chown "$(id -u):$(id -g)" "$Q1"
+          python3 tools/ci/releases.py fetch test "$PRE"
+          TAG=$(python3 tools/ci/releases.py last)
+          if [ -z "$TAG" ]; then
+            echo "No release yet: nothing to update from." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          python3 tools/ci/releases.py fetch "$TAG" "$LAST"
+          if cmp -s "$LAST/manifest.json" "$PRE/manifest.json"; then
+            echo "The test version is $TAG itself." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "### From $TAG to $(jq -r '.commit[:7]' "$PRE/manifest.json")" >> "$GITHUB_STEP_SUMMARY"
+          echo "from=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk space, tools
+        if: steps.ours.outputs.from != ''
+        run: tools/ci/arm_setup.sh "$Q1"
+
+      # with the installer of that release: what is on the headsets, not what it became since
+      - name: Install the last release
+        id: install
+        if: steps.ours.outputs.from != ''
+        timeout-minutes: 120
+        run: |
+          python3 -m zipfile -e "$LAST/tree.zip" "$Q1/old"
+          setsid nohup python3 -m http.server 8126 --bind 127.0.0.1 -d "$Q1" > "$Q1/http.log" 2>&1 &
+          sleep 1
+          truncate -s 56092471296 "$RAW"
+          LOOP=$(sudo losetup -f --show "$RAW")
+          sudo python3 "$Q1/old/repo/installer/update.py" fresh --device "$LOOP" --accept-wipe --base http://127.0.0.1:8126/last/ |
+            { grep -v '^@progress' || true; }
+          sudo losetup -d "$LOOP"; sync
+
+      - name: Update it to this version
+        id: update
+        if: steps.install.outcome == 'success'
+        timeout-minutes: 90
+        run: |
+          mkdir -p "$PARTS"; for s in a b; do cp "$LAST/boot-native-holo.img" "$PARTS/boot_$s"; done
+          LOOP=$(sudo losetup -f --show "$RAW")
+          sudo python3 "$Q1/old/repo/installer/update.py" install --device "$LOOP" --base http://127.0.0.1:8126/ours/ --parts "$PARTS" |
+            { grep -v '^@progress' || true; }
+          sudo python3 installer/update.py status --device "$LOOP" --parts "$PARTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo losetup -d "$LOOP"; sync
+
+      - name: Check the updated system
+        if: steps.update.outcome == 'success'
+        timeout-minutes: 45
+        run: |
+          V=2-$(jq -r '.commit[:7]' "$PRE/manifest.json")
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" --version "$V"
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot --raw "$RAW" --work "$TESTS" --timeout 900
+
+      - name: Delete everything
+        if: always()
+        run: tools/ci/clean_up.sh "$Q1"
+
+  verdict:
+    name: verdict on the test version
+    needs: [turn, vm-kernel, image, from-release]
+    # only on the very files that were tested as they are (image's "candidate")
+    if: ${{ !cancelled() && needs.image.outputs.candidate != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GOOD: ${{ needs.vm-kernel.result == 'success' && needs.image.result == 'success' && needs.from-release.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: |
+          python3 tools/ci/releases.py fetch test files
+          if [ "$(sha256sum files/manifest.json | cut -d' ' -f1)" != "${{ needs.image.outputs.candidate }}" ]; then
+            echo "A newer test version replaced the one that was tested: its own run gives its verdict."; exit 0
+          fi
+          python3 tools/ci/releases.py mark "$([ "$GOOD" = true ] && echo success || echo failure)" files \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          [ "$GOOD" = true ]

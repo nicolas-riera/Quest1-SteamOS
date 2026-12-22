@@ -120,6 +120,14 @@ def read_url(url, sha256=None, timeout=60):
     return data
 
 
+def landed(url):
+    """Where a page's redirections end (GitHub's releases/latest: the last release's own address)."""
+    def get():
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+            return r.geturl()
+    return retrying(url.rsplit("/", 1)[-1], get)
+
+
 def fetch(url, dest, sha256, size=None, prog=None):
     """url into dest, checked. dest already there with the right hash: nothing to do. What an earlier try left in
     dest.part is kept and the rest asked for with a range; a whole file with the wrong hash is downloaded once more from

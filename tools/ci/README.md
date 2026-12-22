@@ -8,10 +8,13 @@
 - `image_turn.py`: the first job of `full-image.yml`: a push that `prebuilt.yml` builds too leaves the image to the run
   that prebuilt's end starts. No run of main cancels another (2026-12-22): GitHub shows a cancelled run as a failed one.
   An image run waits for the one in progress; only a third one within its ~20 minutes takes the waiting one's place.
-- `prebuilt_plan.py`: the first job of `prebuilt.yml`, and a step of its last one: the branch is published again for every
-  change of what a headset gets (its updates come from there, docs/updates.md), but the kernel and the arm64 binaries are
-  built again only when a file they are built from changed since the published commit. The others are taken back from the
-  branch, checked against its manifest.
+- `prebuilt_plan.py`: the first job of `prebuilt.yml`: the test version is replaced for every change of what a headset gets, but
+  the kernel and the arm64 binaries are built again only when a file they are built from changed since the test version.
+- `releases.py`: the test version, the releases, the checks before and after one is published, and their withdrawal
+  (docs/updates.md, "From a push to a headset").
+- `sources_check.py`: `sources.yml`, every day: what `installer/sources.json` pins is still on its owner's server.
+- `next_version.sh`: a made-up version after a given one, to test an update.
+- `arm_setup.sh`, `clean_up.sh`: the first and last steps of `full-image.yml`'s jobs.
 
 ## The full image build (`full-image.yml`, `image_tests.py`)
 
@@ -19,9 +22,9 @@
 exactly as a user's headset does (`installer/update.py`), into a file the size of its `userdata`, checks it, updates it, checks
 it again, then deletes everything:
 
-1. our published binaries, boot and installer images are downloaded and checked. When the `prebuilt` branch was built from
-   the tested commit (after each prebuilt build), the install takes everything from it, as a user's does; else it takes the
-   checked-out sources with that branch's binaries, and the run says so (a warning);
+1. the test version's files are downloaded and checked, then served on the runner itself as the releases page would. When the
+   test version is not the tested commit (a push of this workflow alone), its binaries are used with the checked-out sources,
+   the run says so (a warning), and gives no verdict;
 2. `image_tests.py bootimg` on the boot and installer images: the Android header and its SHA-1 id, an arm64 kernel
    with its device trees, the ramdisk (gzip'd newc cpio) and the paths it must hold, and `/init` parsed (`sh -n`) by the
    ramdisk's own busybox (the runner is arm64);
@@ -43,8 +46,15 @@ it again, then deletes everything:
    taken from the first green run (2026-12-21, issue #119); a unit outside it is a warning in the summary;
 6. `update.py install` updates it to a made-up next version (a changed script), with files in place of the boot partitions,
    and steps 4 and 5 run on the result, whose root must be the new version;
-7. the work folder is deleted in an `always()` step, also after a failure or a cancel. Nothing is uploaded or cached: no
-   Meta or Valve file outlives the run.
+7. `tools/vm/scenarios.sh`: the installed system in QEMU with the headset's 4.4 kernel (job `vm-kernel`, kept in GitHub's cache
+   while `kernel/` does not change): an update with the power cut three times, then that version started by systemd, which
+   cannot run well there, so the one before must come back; then the same version kept, and rolled back;
+8. the work folder is deleted in an `always()` step, also after a failure or a cancel. Of the installed system nothing is
+   uploaded or cached: no Meta or Valve file outlives the run.
+
+Two more jobs: `from-release` installs the last release with that release's own installer and updates it to the test version
+(nothing to do before the first release), and `verdict` writes success or failure on the commit (status `whole-system`), with the
+sha256 of the manifest that was tested. `release.yml` refuses a version without it.
 
 There is no Quest 1 emulator: QEMU has no SDM835, Adreno 540, SyncBoss or camera model, and Meta's msm 4.4 kernel does
 not boot on its virt machine. The container boot checks the userspace (units, users, libraries, systemd's ordering) on

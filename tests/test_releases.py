@@ -1,0 +1,356 @@
+"""tools/ci/releases.py: what a push does, what a release needs, and what headsets are offered at every moment. GitHub is a
+stand-in in memory; the files, their manifest and the source tree are real."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from conftest import ROOT
+
+sys.path.insert(0, os.path.join(ROOT, "tools", "ci"))
+sys.path.insert(0, os.path.join(ROOT, "installer"))
+import releases  # noqa: E402
+from releases import Refused  # noqa: E402
+
+OWNERS = "# who\n* @Some-Owner  # and why\ndocs/ @org/team\n"
+
+
+class Hub:
+    """GitHub's releases, statuses and runs. die: the name of a call that fails."""
+
+    def __init__(self):
+        self.rel, self.states, self.runs, self.die, self.offered = {}, {}, {}, None, []
+
+    def _call(self, name):
+        if self.die == name:
+            raise OSError("gh %s: HTTP 502" % name)
+
+    def releases(self):
+        return [dict(tag=t, prerelease=r["kind"] == "prerelease", draft=r["kind"] == "draft", title=r["title"])
+                for t, r in reversed(list(self.rel.items()))]
+
+    def latest(self):
+        """What releases/latest leads to."""
+        full = [t for t, r in self.rel.items() if r["kind"] == "full"]
+        marked = [t for t in full if self.rel[t]["latest"]]
+        return (marked or full or [None])[-1]
+
+    def download(self, tag, name, folder):
+        self._call("download")
+        if tag not in self.rel or name not in self.rel[tag]["files"]:
+            raise OSError("no asset %s in %s" % (name, tag))
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(self.rel[tag]["files"][name])
+
+    def upload(self, tag, *paths):
+        for p in paths:
+            self._call("upload")
+            with open(p, "rb") as f:
+                self.rel[tag]["files"][os.path.basename(p)] = f.read()
+            if self.die == "second upload":
+                self.die = "upload"
+
+    def delete_asset(self, tag, name):
+        if self.rel[tag]["files"].pop(name, None) is None:
+            raise OSError("no asset")
+
+    def create(self, tag, commit, title, notes, kind):
+        assert tag not in self.rel
+        self.rel[tag] = dict(kind=kind, title=title, notes=notes, files={}, latest=False, commit=commit)
+
+    def edit(self, tag, *args):
+        self._call("edit")
+        r = self.rel[tag]
+        for i, a in enumerate(args):
+            if a == "--title":
+                r["title"] = args[i + 1]
+            elif a == "--prerelease":
+                r["kind"] = "prerelease"
+            elif a == "--latest":
+                for o in self.rel.values():
+                    o["latest"] = False
+                r["latest"] = True
+            elif a == "--latest=false":
+                r["latest"] = False
+
+    def press_publish(self, tag, **edits):
+        """The maintainer's click on the releases page, after editing the draft."""
+        self.rel[tag].update(edits, kind="full")
+        self.edit(tag, "--latest")
+
+    def delete(self, tag):
+        del self.rel[tag]
+
+    def verdict(self, commit):
+        return self.states.get(commit, (None, ""))
+
+    def unit_tests(self, commit):
+        return self.runs.get(commit)
+
+
+def git(d, *a):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=str(d), check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def w(tmp_path):
+    class World:
+        hub, repo, tmp = Hub(), tmp_path / "repo", tmp_path
+
+        def push(self, n, tested=True, unit="success"):
+            """A push that changes what headsets get, up to full-image.yml's verdict."""
+            (self.repo / "device").mkdir(parents=True, exist_ok=True)
+            (self.repo / "device" / "x.sh").write_bytes(b"echo %d\n" % n)
+            git(self.repo, "add", ".")
+            git(self.repo, "commit", "-qm", "change %s" % n)
+            files, out = tmp_path / ("files%s" % n), tmp_path / ("packed%s" % n)
+            files.mkdir()
+            for f in releases.BINARIES:
+                (files / f).write_bytes(("%s of %s" % (f, n)).encode())
+            man = releases.pack(str(files), str(out), "HEAD", str(self.repo))
+            releases.candidate(self.hub, str(out))
+            self.hub.runs[man["commit"]] = unit
+            if tested is not None:
+                self.hub.states[man["commit"]] = ("success" if tested else "failure",
+                                                  "manifest " + releases.sha256(str(out / "manifest.json")))
+            return man["commit"]
+
+        def draft(self, version="", tried=True, on_main=True, **kw):
+            return releases.draft(self.hub, version, tried, on_main=lambda c: on_main, notes=lambda c, before: "since %s" % before, **kw)
+
+        def accept(self, tag, who="some-owner"):
+            return releases.accept(self.hub, tag, who, on_main=lambda c: True, text=OWNERS)
+
+        def release(self, n):
+            c = self.push(n)
+            tag = self.draft()
+            self.hub.press_publish(tag)
+            self.accept(tag)
+            return tag, c
+    git(tmp_path, "init", "-q", str(tmp_path / "repo"))
+    git(tmp_path / "repo", "config", "core.autocrlf", "false")
+    return World()
+
+
+def test_a_push_never_reaches_a_headset(w):
+    w.push(1)
+    assert w.hub.latest() is None
+    tag, commit = w.release(2)
+    for n, how in ((3, {}), (4, dict(tested=False)), (5, dict(unit="failure"))):
+        w.push(n, **how)
+        assert w.hub.latest() == tag
+        assert json.loads(w.hub.rel[tag]["files"]["manifest.json"])["commit"] == commit
+    assert [t for t in w.hub.rel] == ["test", tag]  # one test version, always the same entry
+
+
+def test_the_test_version_holds_the_commits_sources(w, tmp_path):
+    import zipfile
+    c = w.push(1)
+    man = releases.fetch(w.hub, "test", str(tmp_path / "got"))
+    assert man["commit"] == c and set(man["files"]) == set(releases.FILES)
+    with zipfile.ZipFile(str(tmp_path / "got" / "tree.zip")) as z:
+        assert z.read("repo/device/x.sh") == b"echo 1\n"
+
+
+def test_a_draft_is_offered_to_nobody_and_can_be_edited(w):
+    c = w.push(1)
+    tag = w.draft()
+    r = w.hub.rel[tag]
+    assert (tag, r["kind"], r["commit"], r["notes"]) == ("v0.0.1", "draft", c, "since None") and w.hub.latest() is None
+    assert r["files"] == w.hub.rel["test"]["files"]  # the very files that were tested
+    w.push(2)  # the draft keeps its own
+    w.hub.press_publish(tag, title="First!", notes="what I wrote")
+    w.accept(tag)
+    assert w.hub.latest() == tag and w.hub.rel[tag]["notes"] == "what I wrote"
+    assert json.loads(w.hub.rel[tag]["files"]["manifest.json"])["commit"] == c
+
+
+@pytest.mark.parametrize("push, draft, why", [
+    (dict(tested=None), {}, "the whole system on .*no result yet"),
+    (dict(tested=False), {}, "the whole system on .*failure"),
+    (dict(unit="failure"), {}, "unit tests of .*failure"),
+    (dict(unit=None), {}, "unit tests of .*no result yet"),
+    ({}, dict(tried=False), "ran it on a headset"),
+    ({}, dict(on_main=False), "not on main"),
+    ({}, dict(version="1.0"), "not a version"),
+])
+def test_no_draft_without_every_check(w, push, draft, why):
+    w.push(1, **push)
+    with pytest.raises(Refused, match=why):
+        w.draft(**draft)
+    assert list(w.hub.rel) == ["test"]
+
+
+def test_a_verdict_is_for_the_files_that_were_tested(w):
+    c = w.push(1)
+    out = w.tmp / "again"
+    files = w.tmp / "files1"
+    (files / "installer.img").write_bytes(b"built again, a little different")
+    releases.pack(str(files), str(out), c, str(w.repo))
+    releases.candidate(w.hub, str(out))
+    with pytest.raises(Refused, match="other files than these"):
+        w.draft()
+
+
+def test_versions_go_up(w):
+    assert releases.next_version(["test", "v0.0.9", "v0.0.10", "x"]) == "v0.0.11"
+    assert releases.next_version(["v0.0.9"], "1.2.3") == releases.next_version(["v0.0.9"], "v1.2.3") == "v1.2.3"
+    with pytest.raises(Refused, match="not above"):
+        releases.next_version(["v0.2.0"], "0.1.9")
+    tag, _ = w.release(1)
+    with pytest.raises(Refused, match="released already"):
+        w.draft()
+    w.push(2)
+    assert w.draft("0.3.0") == "v0.3.0"
+    w.push(3)
+    with pytest.raises(Refused, match="a draft already.*v0.3.0"):
+        w.draft()
+
+
+def test_an_upload_that_fails_leaves_no_draft(w):
+    w.push(1)
+    for die in ("upload", "second upload"):
+        w.hub.die = die
+        with pytest.raises(OSError):
+            w.draft()
+        assert list(w.hub.rel) == ["test"]
+    w.hub.die = None
+    assert w.draft() == "v0.0.1"
+
+
+def test_a_push_that_stops_half_way_leaves_no_wrong_test_version(w):
+    """Its files without their manifest: nothing to install, nothing to keep binaries from; the next push repairs it."""
+    w.push(1)
+    w.hub.die = "second upload"
+    with pytest.raises(OSError):
+        w.push(2)
+    assert "manifest.json" not in w.hub.rel["test"]["files"]
+    w.hub.die = None
+    with pytest.raises(OSError):
+        w.draft()
+    c = w.push(3)
+    assert releases.fetch(w.hub, "test", str(w.tmp / "t"))["commit"] == c
+
+
+def test_what_someone_else_publishes_is_withdrawn(w):
+    good, _ = w.release(1)
+    w.push(2)
+    tag = w.draft()
+    w.hub.press_publish(tag)
+    with pytest.raises(Refused, match="code owner"):
+        w.accept(tag, "a-contributor")
+    assert w.hub.latest() == good and w.hub.rel[tag]["title"].endswith("(withdrawn)")
+
+
+@pytest.mark.parametrize("name, spoil, why", [
+    ("v0.0.2", lambda f: f.update({"installer.img": b"something else"}), "installer.img is not the file"),
+    ("v0.0.2", lambda f: f.update({"manifest.json": f["manifest.json"].replace(b"{", b"{ ", 1)}), "other files than these"),
+    ("v0.0.2", lambda f: f.clear(), "no asset"),
+    ("latest-and-greatest", lambda f: None, "not a version"),
+    ("v0.0.0", lambda f: None, "is below v0.0.1"),
+])
+def test_a_release_made_by_hand_is_checked_too(w, name, spoil, why):
+    good, _ = w.release(1)
+    w.push(2)
+    w.hub.create(name, "x", name, "", "draft")
+    w.hub.rel[name]["files"] = dict(w.hub.rel["test"]["files"])
+    spoil(w.hub.rel[name]["files"])
+    w.hub.press_publish(name)
+    with pytest.raises((Refused, OSError), match=why):
+        w.accept(name)
+    assert w.hub.latest() == good
+
+
+def test_withdraw(w):
+    a, _ = w.release(1)
+    b, _ = w.release(2)
+    assert w.hub.latest() == b
+    assert releases.withdraw(w.hub, b) == a and w.hub.latest() == a
+    with pytest.raises(Refused):
+        releases.withdraw(w.hub, b)
+    with pytest.raises(Refused):
+        releases.withdraw(w.hub, "test")
+    w.push(3)
+    assert w.draft() == "v0.0.3"  # a withdrawn number is not used again
+    assert releases.withdraw(w.hub, a) is None and w.hub.latest() is None
+
+
+def test_the_test_version_turned_into_a_release_is_withdrawn(w):
+    good, _ = w.release(1)
+    w.push(2)
+    w.hub.press_publish("test")
+    assert w.hub.latest() == "test"
+    with pytest.raises(Refused, match="not a version"):
+        w.accept("test")
+    assert w.hub.latest() == good
+    w.push(3)
+    assert w.hub.latest() == good and w.hub.rel["test"]["title"].startswith("Test version")
+
+
+def test_owners():
+    assert releases.owners(OWNERS) == {"some-owner"}
+    releases.owner("Some-Owner", OWNERS)
+    for who in ("", "team", "and", "someone"):
+        with pytest.raises(Refused):
+            releases.owner(who, OWNERS)
+    releases.owner("nicolas-riera")  # the repository's own file
+
+
+def test_keep_takes_back_what_was_not_built(w):
+    w.push(1)
+    d = w.tmp / "next"
+    d.mkdir()
+    (d / "installer.img").write_bytes(b"built again")
+    releases.keep(w.hub, str(d))
+    assert (d / "installer.img").read_bytes() == b"built again"
+    assert (d / "native-arm64.tar.zst").read_bytes() == b"native-arm64.tar.zst of 1"
+    w.hub.rel["test"]["files"]["boot-native-holo.img"] = b"damaged"
+    os.remove(str(d / "boot-native-holo.img"))
+    with pytest.raises(Refused, match="boot-native-holo.img"):
+        releases.keep(w.hub, str(d))
+
+
+# --- the headset's side ----------------------------------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform == "win32", reason="installer/update.py is Linux only")
+def test_which_version_a_headset_asks_for(tmp_path, monkeypatch):
+    import update
+    conf, seen = tmp_path / "update.conf", []
+    monkeypatch.setattr(update, "CONF", str(conf))
+    here = "https://github.com/nicolas-riera/Quest1-SteamOS/releases/"
+    where = [here + "tag/v1.2.3"]
+    monkeypatch.setattr(update, "landed", lambda u: seen.append(u) or where[0])
+    assert update.where() == (here + "download/v1.2.3/", "v1.2.3") and seen == [here + "latest"]
+    assert update.where(channel="test") == (here + "download/test/", "test")
+    assert update.where(base="http://x/y") == ("http://x/y/", None)
+    conf.write_text("# a comment=1\nchannel = test\n")
+    assert update.where()[1] == "test" and update.where(channel="stable")[1] == "v1.2.3"
+    conf.write_text("base=http://10.0.0.1/z/\n")
+    assert update.where() == ("http://10.0.0.1/z/", None)
+    conf.write_text("channel=nightly\n")
+    with pytest.raises(update.Error, match="nightly"):
+        update.where()
+    conf.unlink()
+    where[0] = here[:-1]  # GitHub's answer when nothing was released
+    with pytest.raises(update.Error, match="no version has been released"):
+        update.where()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell")
+def test_a_made_up_next_version(tmp_path):
+    if not shutil.which("git") or subprocess.run(["git", "-C", ROOT, "rev-parse"], capture_output=True).returncode:
+        pytest.skip("not a git checkout")
+    p = tmp_path / "packed"
+    p.mkdir()
+    for f in releases.BINARIES:
+        (p / f).write_bytes(b"ANDROID!".ljust(64, b"\1") + b"console=x".ljust(512, b"\0") + b"rest")
+    r = subprocess.run(["sh", os.path.join(ROOT, "tools/ci/next_version.sh"), str(p), str(tmp_path / "next")],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    man = releases.check(str(tmp_path / "next"))
+    assert man["commit"] == r.stdout.strip()
+    boot = (tmp_path / "next" / "boot-native-holo.img").read_bytes()
+    assert boot[64:80].rstrip(b"\0") == b"console=x q1ci=1" and boot[576:] == b"rest"

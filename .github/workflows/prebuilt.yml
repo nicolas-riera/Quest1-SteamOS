@@ -1,8 +1,8 @@
-# Rebuilds the `prebuilt` branch that installs and headsets' updates download from (installer/sources.json "prebuilt",
-# app/install.go): one orphan commit with native-arm64.tar.zst, boot-native-holo.img, installer.img, the commit's source
-# tree and manifest.json, made by tools/publish-prebuilt.sh. A push that changes what a headset gets publishes a new one;
-# the boot images and the binaries are built again only when their sources changed (tools/ci/prebuilt_plan.py). It replaces the manual run of the three build commands (AGENTS.md section 5).
-# Written 2026-12-15 without a first run: see the notes in AGENTS.md before trusting a green or red result.
+# Builds the test version of the system: the prerelease called "test" on the releases page, with native-arm64.tar.zst,
+# boot-native-holo.img, installer.img, the commit's source tree and manifest.json (tools/ci/releases.py). A push that changes
+# what a headset gets replaces it; the boot images and the binaries are built again only when their sources changed
+# (tools/ci/prebuilt_plan.py). Headsets are not offered it: full-image.yml tests it, then the maintainer releases it, unchanged,
+# with release.yml (docs/updates.md, "From a push to a headset").
 # On a pull request that touches the same paths it builds everything as a check and publishes nothing.
 name: prebuilt
 
@@ -21,7 +21,7 @@ on:
       - 'tools/build-boot.sh'
       - 'tools/build-native.sh'
       - 'tools/native-deps.txt'
-      - 'tools/publish-prebuilt.sh'
+      - 'tools/ci/releases.py'
       - 'tools/ci/prebuilt_plan.py'
       - '.github/workflows/prebuilt.yml'
   # the same builds check a pull request that touches them (nothing is published from a pull request)
@@ -37,7 +37,7 @@ on:
       - 'tools/build-boot.sh'
       - 'tools/build-native.sh'
       - 'tools/native-deps.txt'
-      - 'tools/publish-prebuilt.sh'
+      - 'tools/ci/releases.py'
       - 'tools/ci/prebuilt_plan.py'
       - '.github/workflows/prebuilt.yml'
 
@@ -65,6 +65,7 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/prebuilt_plan.py plan | tee -a "$GITHUB_OUTPUT"
 
   boot:
@@ -194,9 +195,9 @@ jobs:
           retention-days: 7
 
   publish:
-    name: publish the prebuilt branch
+    name: replace the test version
     needs: [plan, boot, native]
-    # a job that was not needed is skipped, not failed: its files are kept from the branch as it is
+    # a job that was not needed is skipped, not failed: its files are taken from the test version as it is
     if: >-
       !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' &&
       needs.boot.result != 'failure' && needs.native.result != 'failure'
@@ -204,6 +205,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -214,13 +217,10 @@ jobs:
           merge-multiple: true
 
       - name: What did not change
-        run: python3 tools/ci/prebuilt_plan.py keep files
+        run: python3 tools/ci/releases.py keep files
 
-      - run: ls -l files
+      - name: The version's files and their manifest
+        run: python3 tools/ci/releases.py pack files packed
 
-      - name: Make the branch and push it
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          tools/publish-prebuilt.sh files "$GITHUB_SHA"
-          git push --force origin prebuilt
+      - name: Replace the test version
+        run: python3 tools/ci/releases.py candidate packed

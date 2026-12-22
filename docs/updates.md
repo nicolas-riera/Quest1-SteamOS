@@ -18,13 +18,14 @@ and `/etc` by the rule below. If the new version does not start or does not run 
 
 ## In short
 
-Three things are easy to mix up:
+Four things are easy to mix up:
 
 | | What it is | Who runs it | How often |
 | --- | --- | --- | --- |
 | **The app** (`Quest1-SteamOS.exe`) | puts SteamOS on a headset that runs Meta's system | the user, on a PC | once |
 | **An update** (`quest1-update`) | brings an installed headset to the last published version | the headset itself, over Wi-Fi | when the user asks for it in Steam's settings |
-| **The `prebuilt` branch** | what both of them download of ours: the last published version | GitHub Actions writes it | at each push to `main` that changes what a headset gets |
+| **A release** (`v1.2.3`) | what both of them download of ours, on the [releases page](https://github.com/nicolas-riera/Quest1-SteamOS/releases) | a code owner publishes it | when a version is worth giving |
+| **The test version** (`test`) | the same files, of the last push: what the next release will be made of | GitHub Actions replaces it | at each push to `main` that changes what a headset gets |
 
 A **version** is a whole system in a folder of its own. An update does not change the system in use: it makes a second one
 beside it, sharing the files that are the same, and starts that one at the next restart. The user's files are in folders
@@ -32,29 +33,40 @@ that all versions share. That is why an update can be interrupted, and why going
 
 ### From a push to a headset
 
-1. **`git push` to `main`.** `pr-checks.yml` runs the unit tests. If the push touches `src/`, `kernel/`, `initrd/`, `device/`,
-   `installer/` or the build scripts, `prebuilt.yml` starts too. A push that only changes `docs/` publishes nothing.
-2. **`prebuilt.yml` builds** what changed: the kernel and boot images, our arm64 binaries. What did not change is taken
-   again from the branch, so a push of a `device/` script takes minutes.
-3. **It publishes**: the `prebuilt` branch is replaced by one commit with the boot image, the installer's image, the
-   binaries, the source tree of that commit and `manifest.json` (the commit, and the hash of each file). From here on, a
-   headset that looks for an update finds this one.
-4. **`full-image.yml` tests it**, after the publication: a whole install on GitHub's arm64 machine, checks, an update,
-   checks again.
-5. **On a headset**, "Check for updates" compares the commit in `manifest.json` with its own. "Install" makes the new
-   version while the headset is in use, and asks for a restart.
-6. **After the restart the new version is on trial.** It is kept once Meta's mounts, Monado, Steam and SteamVR have run for
-   a minute. If not, within 7 minutes, the headset restarts into the version before, by itself.
+**A push never reaches a headset.** It replaces the test version, which only the headsets set to it are offered.
 
-Two things follow, for whoever pushes:
+| | What happens | Where |
+| --- | --- | --- |
+| 1 | `git push` to `main`: unit tests, the workflows' and the app's checks | `pr-checks.yml` |
+| 2 | What changed is built (kernel and boot images, arm64 binaries; the rest is taken from the test version), and the prerelease `test` gets the new files. A push that only changes `docs/` stops at 1 | `prebuilt.yml` |
+| 3 | The test version is tested as a whole: installed from scratch, checked, started in a container, updated; updated in a virtual machine with the headset's kernel, the power cut three times, then a version that does not run well, one that does, and the way back; and the last release installed, then updated to it. The verdict is written on the commit, with the hash of the files it is about | `full-image.yml` |
+| 4 | Someone runs it on a headset, worn: `quest1-update channel test`, then an update from Steam's settings | a headset |
+| 5 | **Actions, "release", "Run workflow"**: the test version becomes a **draft** release, with the list of what changed. Refused while anything of 1 to 4 is missing or red | `release.yml` |
+| 6 | On the releases page, the draft's text, title and number can be edited; then **"Publish release"** | GitHub |
+| 7 | At once: was it published by a code owner, are these the tested files, do they download as a headset does it? If not, it is withdrawn | `release.yml` |
+| 8 | "Check for updates" finds it on every headset. The new version is made while the headset is in use, and is on trial after the restart: kept once Meta's mounts, Monado, Steam and SteamVR have run for a minute, else the headset goes back by itself within 7 minutes | the headset |
 
-- **A push is a release.** There is no other step and no test version: what is on `main` is what headsets are offered.
-- **The unit tests and the whole install do not hold the publication back** (steps 1 and 4 against step 3): a push that
-  breaks them is offered until the next one replaces it. What protects a headset then is the trial of step 6, which sees a
-  system that does not run, not one that runs badly.
+- **The released files are the tested ones**, byte for byte: nothing is built again between 3 and 7. A verdict names the sha256
+  of the version's manifest, which names the sha256 of every file.
+- **A release that turns out bad is withdrawn** with the same button ("withdraw"). The release before is offered again, also to
+  the headsets that took the bad one; `quest1-update rollback` is quicker there. A withdrawn release stays on the page as a
+  prerelease, and its number is not used again. Not covered: Holo's packages, when the two releases pin different ones, stay at
+  the newer state (pacman does not go down); the version before that the headset kept has its own.
+- **What GitHub cannot see** is why step 4 is there: it has no panels, tracking, GPU or SteamVR.
+- **Who:** the button and step 7 read `.github/CODEOWNERS`. That is no lock: anyone with write access to the repository can
+  change workflows and releases, so write access is only for who may release.
+- Every day `sources.yml` checks that what an install takes from Valve and Meta's mirror is still there.
 
-The app is not built by GitHub: `app/build.sh` makes it, and it is put in a GitHub release by hand. It holds no version of
-the system, it downloads the published one, so it only needs a new release when the app itself changes.
+A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
+sources) and, once it is ready, the PC app `Quest1-SteamOS.exe` (the button's "app" box builds and attaches it). There is no
+image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
+from its owner.
+
+A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [stable|test]`). An install from the test version
+(`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
+than what it has.
+
+Until the first release there is nothing to install or update to, except with `--channel test`.
 
 ## The layout
 
@@ -94,7 +106,7 @@ give: protection from a program that rewrites a file of `/usr` in place outside 
 
 `installer/update.py` (`quest1-update`):
 
-1. `manifest.json` of the `prebuilt` branch names a commit and the sha256 of its source tree, our binaries and boot image.
+1. `manifest.json` of the last release names a commit and the sha256 of its source tree, our binaries and boot image.
    The tree is downloaded and checked, and **its own `update.py`** does the rest: the installed one may be too old to know
    how its successor is made.
 2. Each component (`installer/parts.py`) has a key made of its pinned inputs; those whose key is the installed version's
@@ -168,12 +180,10 @@ The development layout (`/data/steamos/holo.img` in Android's userdata, started 
 inside the image; its boot partitions hold Meta's image and are not written: the next `fastboot boot` has to use the
 version's own `boot.img`.
 
-## Publishing
+## Another place to update from
 
-`.github/workflows/prebuilt.yml` publishes on each push to `main` that touches what a headset gets, `device/` included:
-the kernel and the binaries are only built again when their sources changed (`tools/ci/prebuilt_plan.py`). **Every such
-push is an update offered to every headset.** `/etc/quest1/update.conf` with `base=<URL>/` makes a headset take its updates
-from another place that holds the same files (a test branch).
+`base=<URL>/` in `/etc/quest1/update.conf`, or `--base`, takes the updates from any folder that holds a release's files
+(`tools/ci/releases.py pack` makes one).
 
 To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `installer/sources.json`.
 
@@ -211,7 +221,11 @@ Nothing here has run on a headset yet (2026-12-22): it was in use for other work
    - **an install from the installer's own image**: its micro Linux, with 3.7 GB of memory as the headset, an empty disk, and
      the app's code on Windows in front: 16 minutes (emulated). Then the first start (its files in the shared folders put in
      place, the swap file made, systemd up to the end), and **an update by the installed `quest1-update` itself**, from a
-     folder published as the `prebuilt` branch is: 2 min 20 s, the boot image written.
+     folder holding what a release does: 2 min 20 s, the boot image written.
+
+5. **On GitHub, for each test version** (`full-image.yml`, above), of which the virtual machine's part is
+   [`tools/vm/scenarios.sh`](../tools/vm/scenarios.sh). Written on 2026-12-22, not run yet: read its first results before
+   trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
 What only the headset can tell: the USB network and the storage under the micro Linux, the time it all takes, Steam's
 settings page with its helper, whether the bootloader changes slots by itself, and that a version that is kept really is a

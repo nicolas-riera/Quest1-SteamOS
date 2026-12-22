@@ -159,7 +159,7 @@ class Context:
         return os.path.join(self.tree, *p)
 
     def ours_file(self, name, prog=None):
-        """One of our binaries (the prebuilt branch's manifest), downloaded and checked, or the local one."""
+        """One of our binaries (the release's manifest), downloaded and checked, or the local one."""
         f = self.man["files"][name]
         if self.local:
             p = os.path.join(self.local, name)
@@ -507,6 +507,8 @@ class Context:
             self.stale = self.originals(m, rec)
             if self.fresh:
                 write_log_conf(m, self.logs)  # before holo-logs.sh, which keeps a setting already there
+                if self.man.get("channel") == "test":
+                    set_channel(m, "test")
             self.untar(native, m, prog, "--no-overwrite-dir")
             dev = "/run/q1src/device/"
             enter(m, "/bin/bash", "-e", dev + "native-setup.sh", tree=self.tree)
@@ -623,7 +625,7 @@ class Context:
         # (every file here is a new one renamed over the old: that one is the version in use's too)
         sysroot.put(os.path.join(own, "version"), json.dumps({"repo": {"ref": self.man["commit"]}, "built": built}))
         sysroot.put(os.path.join(own, "components.json"), json.dumps(
-            {"commit": self.man["commit"], "id": self.vid, "built": built, "components": keys,
+            {"commit": self.man["commit"], "release": self.man.get("release"), "id": self.vid, "built": built, "components": keys,
              "boot": self.man["files"]["boot-native-holo.img"]["sha256"], "notes": self.notes}, indent=1))
 
 
@@ -632,6 +634,13 @@ def with_close(f):
         f.close()
     except BrokenPipeError:
         pass
+
+
+def set_channel(root, name):
+    """The versions this headset is offered (installer/update.py where())."""
+    p = os.path.join(root, "etc/quest1/update.conf")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    sysroot.put(p, "# quest1-update channel stable|test: which versions of the system this headset is offered\nchannel=%s\n" % name)
 
 
 def write_log_conf(root, state):

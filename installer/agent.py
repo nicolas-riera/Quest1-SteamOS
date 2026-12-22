@@ -325,15 +325,15 @@ class H(BaseHTTPRequestHandler):
         if t and abs(time.time() - t) > 60:  # no clock at boot (1970): the servers' certificates would not be valid yet
             time.clock_settime(time.CLOCK_REALTIME, t)
         if u.path in ("/install", "/update", "/rollback", "/boot"):
-            name = u.path[1:]
+            name, test = u.path[1:], ["--channel", "test"] if b.get("channel") == "test" else []
             if name == "install":
                 if b.get("wipe") is not True:
                     return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "on" if b.get("logs") == "on" else "off")
+                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "on" if b.get("logs") == "on" else "off", *test)
             elif system.get("system") != "steamos":
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
-                ok = start_job(name, {"update": "install"}.get(name, name))
+                ok = start_job(name, {"update": "install"}.get(name, name), *test)
             if not ok:
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})

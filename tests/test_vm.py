@@ -54,3 +54,40 @@ def test_an_init_it_does_not_know_is_refused():
     for f in (vm.with_job, vm.with_network):
         with pytest.raises(SystemExit):
             f("nothing here")
+
+
+# --- tools/vm/scenarios.sh, its own logic: the machine is a stand-in that says what the real one's console would -------------
+FAKE = """import os, sys
+a = sys.argv
+if a[1] in ("run", "cuts"):
+    log = a[a.index("--log") + 1]
+    name = os.path.basename(log)[:-4]
+    with open(log, "w") as f:
+        f.write({"update": "UPDATE DONE", "trial": "holo-init: version 2-abcdef0 (try)", "after":
+                 "NOW IN 1-1111111\\nversion 2-abcdef0 was not kept: did not run well", "keep": "KEPT 2-abcdef0",
+                 "back": "NOW IN 2-abcdef0\\nGOING BACK", "back2": "NOW IN 1-1111111"}[name]
+                if name != os.environ.get("BROKEN") else "Kernel panic")
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs bash")
+@pytest.mark.parametrize("broken", ["", "update", "trial", "after", "keep", "back", "back2"])
+def test_the_scenarios_notice_what_goes_wrong(tmp_path, broken):
+    import shutil
+    import subprocess
+    d = tmp_path / "tools" / "vm"
+    d.mkdir(parents=True)
+    shutil.copy(os.path.join(ROOT, "tools/vm/scenarios.sh"), str(d))
+    (d / "vm.py").write_text(FAKE)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "qemu-img").write_text("#!/bin/sh\nexit 0\n")
+    (tmp_path / "bin" / "qemu-img").chmod(0o755)
+    (tmp_path / "next").mkdir()
+    (tmp_path / "next" / "manifest.json").write_text('{"commit": "abcdef0123"}')
+    r = subprocess.run(["bash", str(d / "scenarios.sh"), "raw", str(tmp_path), str(tmp_path / "next"), "k", str(tmp_path / "w")],
+                       capture_output=True, text=True, timeout=30,
+                       env=dict(os.environ, PATH="%s:%s" % (tmp_path / "bin", os.environ["PATH"]), PORT="0", BROKEN=broken))
+    if broken:
+        assert r.returncode == 1 and "FAILED %s:" % broken in r.stdout and "Kernel panic" in r.stdout
+    else:
+        assert r.returncode == 0 and "ALL SCENARIOS PASSED" in r.stdout and r.stdout.count("ok  ") == 8, r.stdout + r.stderr

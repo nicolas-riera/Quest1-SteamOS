@@ -123,7 +123,7 @@ The project is developed from a Windows PC with Git Bash and WSL (Debian), and a
 | V4L2 / vrlink shim | `src/v4l2shim` | on the headset: `gcc -std=gnu11 -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden` over `quest1_v4l2.c quest1_vdec.c quest1_streamclient.c quest1_vrlink.c -lpthread -lm` | `/usr/local/lib/libquest1_v4l2.so` |
 | Monado | `src/monado/quest1-monado.patch` on Monado `cfa6078` | on the headset | `/opt/monado` |
 | Tracking bridge | `src/q1track` (bionic-linked) | `src/q1track/build.sh` | `/usr/local/lib/q1track/q1trackd` |
-| Everything native at once | all of the above | `tools/build-native.sh` (in a Holo aarch64 root) | `prebuilt/native-arm64.tar.zst` for the installer |
+| Everything native at once | all of the above | `tools/build-native.sh` (in a Holo aarch64 root) | a release's `native-arm64.tar.zst`, for installs and updates |
 | System setup | `device/*.sh` | — | run on the headset; each script installs its units and files |
 
 Rules for installing on the headset:
@@ -169,7 +169,7 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    `/opt/hybris` for the build (put back at the end), installs libvncserver into `/usr/local` and pacman build
    dependencies.
 
-   An install otherwise takes these files from the `prebuilt` branch.
+   An install otherwise takes these files from the last release.
 3. **Try it without a headset**, into a file, as root on Linux (an x86 PC needs qemu-user binfmt for aarch64, `unshare`,
    GNU tar, zstd, e2fsprogs):
    ```sh
@@ -201,34 +201,39 @@ booted, but the VR side did not start, because of things the development image h
 "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
 root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.
 
-### The `prebuilt` branch is built by CI (2026-12-15)
+### Test versions and releases are made on GitHub
 
-**Every push to `main` that changes what a headset gets is an update offered to every installed headset.**
-`.github/workflows/prebuilt.yml` publishes the `prebuilt` branch they update from: on each push to `main` that touches
-`src/`, `kernel/`, `initrd/`, `device/`, `installer/` or the build scripts (its `paths` list), and by hand from the Actions
-tab (`workflow_dispatch`). Its jobs: what has to be built (`tools/ci/prebuilt_plan.py`: the kernel and the binaries only when
-a file they are built from changed), the boot and installer images (`tools/build-boot.sh`, ubuntu-24.04), the arm64 archive
-(`tools/build-native.sh` in a chroot of Holo's root, on the native arm64 runner, so no qemu), and a publish job that runs
-`tools/publish-prebuilt.sh` and force-pushes the branch.
+**A push to `main` never reaches a headset; a release does.** docs/updates.md, "From a push to a headset", has the whole path.
+
+- `.github/workflows/prebuilt.yml` replaces the **test version** (the prerelease `test`) on each push to `main` that touches
+  `src/`, `kernel/`, `initrd/`, `device/`, `installer/` or the build scripts (its `paths` list), and by hand from the Actions
+  tab. It builds what changed (`tools/ci/prebuilt_plan.py`): the boot and installer images (`tools/build-boot.sh`,
+  ubuntu-24.04), the arm64 archive (`tools/build-native.sh` in a chroot of Holo's root, on the native arm64 runner).
+- `full-image.yml` tests it and writes its verdict on the commit.
+- `release.yml` makes a **release** of the tested files, with checks before and after. **Releasing is a code owner's decision:
+  an agent never starts it, publishes a draft, or edits a release unless the user asks for that very release.**
+- All of it goes through `tools/ci/releases.py` (`tests/test_releases.py`).
+
 When a change adds a binary or a build step, put it in `build-native.sh` / `build-boot.sh` (the workflow runs them as
 they are); change the workflow only when the build environment changes (a new package the scripts need before they
-install anything, a new path whose change must trigger a build). `tools/publish-prebuilt.sh` stays usable by hand. The same builds run as checks on pull requests that touch those paths (no
+install anything, a new path whose change must trigger a build). The same builds run as checks on pull requests that touch those paths (no
 publish job then), next to `.github/workflows/pr-checks.yml`: `tools/ci/pr_checks.py` (section 3's rules on what a
 change adds: personal data, binaries, CRLF, shell and Python syntax) and the unit tests that need no headset. All are
 informative: they don't block a merge, the maintainer's review does (section 7, "`main` is the maintainer's"). Run `python3 tools/ci/pr_checks.py origin/main` before
 committing; a new host-runnable unit test goes into `tests/` (or next to its code as `test_*.py`; a native one is a line in
 `tests/test_native.py`), which pr-checks.yml's `unit-tests` job runs with `python3 -m pytest`.
 `tools/ci/local-ci.sh WORKFLOW [JOB...]` runs a workflow on the PC in a throwaway Ubuntu 24.04 (WSL), deleted after the run
-(tools/ci/README.md). It runs Linux jobs only: prebuilt's arm64 job and the publish job are checked on GitHub alone. The
+(tools/ci/README.md). It runs Linux jobs only: the arm64 jobs and what writes to GitHub are checked there alone. The
 first fully green prebuilt run (both builds and the publish) was on 2026-12-15 (cb9409c).
 
-`.github/workflows/full-image.yml` (issue #119) installs the whole system on GitHub's arm64 runner as a user's headset does
+`.github/workflows/full-image.yml` (issue #119) installs the test version on GitHub's arm64 runner as a user's headset does
 (`installer/update.py fresh`, into a file), checks it with `tools/ci/image_tests.py` (the boot images, the file system, what
 the install must leave, unit links and programs, `ldd`, `pacman -Dk`, and a boot of the userspace in `systemd-nspawn`: there
-is no Quest 1 emulator), updates it to a made-up next version and checks that too, then deletes everything; nothing is
-uploaded or cached. It runs by hand, weekly, after each green `prebuilt` build of main, and on pushes to main that touch only
-the check's own files. The container's expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. In this form
-it has not run on GitHub yet (2026-12-22): read its first result before trusting it. Details: tools/ci/README.md.
+is no Quest 1 emulator), updates it to a made-up next version, in a virtual machine too (`tools/vm/scenarios.sh`), and updates
+the last release to it; then it deletes everything, nothing of Valve's or Meta's is uploaded or cached. It runs after each green
+`prebuilt` build of main, weekly, by hand, and on pushes to main that touch only the check's own files. The container's
+expected failures (hardware units) are the allowlist `EXPECTED_FAILED`. In this form it has not run on GitHub yet
+(2026-12-22): read its first result before trusting it. Details: tools/ci/README.md.
 
 ## 6. Verifying a change
 

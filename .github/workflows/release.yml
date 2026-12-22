@@ -1,0 +1,157 @@
+# How a version reaches headsets. Only a code owner can do it.
+#  1. Actions tab, "release", "Run workflow", from main: the test version becomes a DRAFT release, the very files that were
+#     tested. Refused unless its unit tests and the test of the whole system (full-image.yml) are green and someone ran it on a
+#     headset. No headset sees a draft.
+#  2. On the releases page, the draft's text, title and number can be edited, then "Publish release".
+#  3. That starts the last job here: published by a code owner? the files that were tested? do they download as a headset does
+#     it? If not, the release is withdrawn at once. It holds for any release, however it was made.
+# "withdraw" (same button): the last release is no longer offered, the one before is again.
+# Every release has the same files, made by tools/ci/releases.py: manifest.json, native-arm64.tar.zst, boot-native-holo.img,
+# installer.img, tree.zip, and Quest1-SteamOS.exe once the PC app is ready ("app").
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [draft, withdraw]
+        default: draft
+      version:
+        description: "draft: its number, as 1.2.3 (empty: the last one + 0.0.1)"
+        type: string
+        default: ""
+      tried_on_a_headset:
+        description: "I ran this test version on a headset, worn (quest1-update channel test)"
+        type: boolean
+        default: false
+      app:
+        description: "draft: attach the PC app (Quest1-SteamOS.exe)"
+        type: boolean
+        default: false
+  release:
+    types: [released]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  allowed:
+    name: who, and from where
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run it from main, not from $GITHUB_REF"; exit 1; }
+          python3 tools/ci/releases.py owner "$ACTOR"
+
+  app:
+    name: the PC app
+    needs: allowed
+    if: inputs.action == 'draft' && inputs.app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: app/build.sh "${VERSION:-dev}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: app/Quest1-SteamOS.exe
+          retention-days: 3
+
+  draft:
+    name: the test version as a draft release
+    needs: [allowed, app]
+    if: ${{ !cancelled() && inputs.action == 'draft' && needs.allowed.result == 'success' && needs.app.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      TRIED: ${{ inputs.tried_on_a_headset }}
+      APP: ${{ inputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # is it on main, and the notes since the last release
+
+      - uses: actions/download-artifact@v4
+        if: inputs.app
+        with:
+          name: app
+          path: app-built
+
+      - run: |
+          args=(--version "$VERSION")
+          [ "$TRIED" != true ] || args+=(--tried-on-a-headset)
+          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe)
+          python3 tools/ci/releases.py draft "${args[@]}"
+          echo "The draft is on the [releases page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases): edit its text, then \"Publish release\"." >> "$GITHUB_STEP_SUMMARY"
+
+  withdraw:
+    name: withdraw the last release
+    needs: allowed
+    if: inputs.action == 'withdraw'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          TAG=$(python3 tools/ci/releases.py last)
+          [ -n "$TAG" ] || { echo "::error::there is no release to withdraw"; exit 1; }
+          python3 tools/ci/releases.py withdraw "$TAG"
+
+  published:
+    name: what was just published
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+      ACTOR: ${{ github.event.sender.login }}
+    steps:
+      # main's checks, not those of the released commit
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Published by a code owner, the files that were tested
+        run: python3 tools/ci/releases.py accept "$TAG" "$ACTOR"
+
+      - name: Download it as a headset does
+        id: verify
+        run: python3 tools/ci/releases.py verify "$TAG"
+
+      - name: Withdraw it, it does not download
+        if: ${{ failure() && steps.verify.outcome == 'failure' }}
+        run: python3 tools/ci/releases.py withdraw "$TAG"

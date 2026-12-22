@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""releases.py: the versions of the system on GitHub's releases page, which is where headsets install and update from
+(installer/update.py, docs/updates.md). Used by the workflows; needs `gh` with GH_TOKEN, and GITHUB_REPOSITORY.
+
+    releases.py pack FILES OUT [--commit C]   a version's folder: FILES' binaries, the commit's source tree, manifest.json
+    releases.py keep DIR                      the test version's binaries that DIR lacks, checked (nothing changed in them)
+    releases.py candidate DIR                 puts a packed folder in the test version (the prerelease "test")
+    releases.py fetch TAG DIR                 a version's files, checked
+    releases.py mark STATE DIR                GitHub's verdict on the packed folder DIR: success or failure
+    releases.py draft [--version V]           the test version as a draft release, unchanged, if nothing speaks against it: its
+                                              text, title and number can then be edited on GitHub, which publishes it
+    releases.py accept TAG LOGIN              a release that was just published: withdrawn if it is not what was tested, or if
+                                              LOGIN is not a code owner
+    releases.py withdraw TAG                  a release is no longer offered; the one before is again
+    releases.py last                          the last release's tag, or an empty line
+    releases.py owner LOGIN                   refuses anyone who is not in .github/CODEOWNERS
+    releases.py verify TAG                    what a headset sees: TAG is the last release and its files are whole
+
+A push only ever replaces the test version. A release is made by a code owner alone (.github/workflows/release.yml), out of
+the very files that were tested: the verdict names the sha256 of their manifest, which holds the sha256 of each file."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BINARIES = ("native-arm64.tar.zst", "boot-native-holo.img", "installer.img")
+FILES = BINARIES + ("tree.zip",)
+MANIFEST = "manifest.json"
+APP = "Quest1-SteamOS.exe"  # the PC app: attached to a release once it is ready (draft --app), not part of the manifest
+TEST = "test"
+VERDICT = "whole-system"    # the commit status that full-image.yml sets on a version it tested
+UNIT = "pr-checks.yml"
+WITHDRAWN = " (withdrawn)"
+
+
+class Refused(Exception):
+    pass
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", ROOT, *args], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+
+class GitHub:
+    """What is needed of `gh`. The tests put a stand-in in its place."""
+
+    def __init__(self, repo=None):
+        self.repo = repo or os.environ["GITHUB_REPOSITORY"]
+
+    def gh(self, *args):
+        r = subprocess.run(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+        if r.returncode:
+            raise OSError("gh %s: %s" % (" ".join(args[:3]), r.stderr.strip()[:400]))
+        return r.stdout
+
+    def releases(self):
+        """[{tag, prerelease, draft, title}], the newest first."""
+        out = self.gh("api", "--paginate", "repos/%s/releases?per_page=100" % self.repo, "--jq",
+                      ".[] | {tag: .tag_name, prerelease, draft, title: .name} | tojson")
+        return [json.loads(l) for l in out.splitlines() if l]
+
+    def download(self, tag, name, folder):
+        self.gh("release", "download", tag, "-R", self.repo, "-p", name, "-D", folder, "--clobber")
+
+    def upload(self, tag, *paths):
+        self.gh("release", "upload", tag, *paths, "-R", self.repo, "--clobber")
+
+    def delete_asset(self, tag, name):
+        self.gh("release", "delete-asset", tag, name, "-y", "-R", self.repo)
+
+    def create(self, tag, commit, title, notes, kind):
+        self.gh("release", "create", tag, "-R", self.repo, "--target", commit, "--title", title, "--notes", notes, "--" + kind)
+
+    def edit(self, tag, *args):
+        self.gh("release", "edit", tag, "-R", self.repo, *args)
+
+    def delete(self, tag):
+        self.gh("release", "delete", tag, "-y", "-R", self.repo)
+
+    def verdict(self, commit):
+        """(state, description) of the last whole-system test of this commit, or (None, "")."""
+        for s in json.loads(self.gh("api", "repos/%s/commits/%s/statuses?per_page=100" % (self.repo, commit))):
+            if s["context"] == VERDICT:  # the newest first
+                return s["state"], s["description"] or ""
+        return None, ""
+
+    def set_verdict(self, commit, state, description, url):
+        self.gh("api", "-X", "POST", "repos/%s/statuses/%s" % (self.repo, commit), "-f", "state=" + state, "-f",
+                "context=" + VERDICT, "-f", "description=" + description, *(["-f", "target_url=" + url] if url else []))
+
+    def unit_tests(self, commit):
+        """How the unit tests of the push of this commit ended: success, failure..., or None (not yet, or never)."""
+        runs = json.loads(self.gh("api", "repos/%s/actions/workflows/%s/runs?head_sha=%s&per_page=20" %
+                                  (self.repo, UNIT, commit)))["workflow_runs"]
+        runs = [r for r in runs if r["event"] != "pull_request"]
+        return runs[0]["conclusion"] if runs else None
+
+
+# --- a version's folder ----------------------------------------------------------------------------------------------
+def pack(files, out, commit="HEAD", root=ROOT):
+    """The commit's source tree and the binaries, with the manifest that names them all."""
+    commit = subprocess.run(["git", "-C", root, "rev-parse", commit + "^{commit}"], stdout=subprocess.PIPE,
+                            check=True).stdout.decode().strip()
+    os.makedirs(out, exist_ok=True)
+    for f in BINARIES:
+        shutil.copyfile(os.path.join(files, f), os.path.join(out, f))
+    subprocess.run(["git", "-C", root, "archive", "--format=zip", "--prefix=repo/", "-o",
+                    os.path.abspath(os.path.join(out, "tree.zip")), commit], check=True)
+    man = {"commit": commit, "files": {f: {"size": os.path.getsize(os.path.join(out, f)), "sha256": sha256(os.path.join(out, f))}
+                                       for f in FILES}}
+    with open(os.path.join(out, MANIFEST), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(man, f, indent=1)
+        f.write("\n")
+    return man
+
+
+def read_manifest(folder):
+    with open(os.path.join(folder, MANIFEST), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def check(folder, names=FILES):
+    """The folder's manifest, once each of these files is what it says."""
+    man = read_manifest(folder)
+    for f in names:
+        p, want = os.path.join(folder, f), man["files"][f]
+        if os.path.getsize(p) != want["size"] or sha256(p) != want["sha256"]:
+            raise Refused("%s is not the file its manifest names" % f)
+    return man
+
+
+def fetch(hub, tag, folder, names=FILES):
+    os.makedirs(folder, exist_ok=True)
+    for f in (MANIFEST, *names):
+        hub.download(tag, f, folder)
+    return check(folder, names)
+
+
+def keep(hub, folder):
+    """The binaries this run did not build, because nothing they are made from changed: those of the test version."""
+    missing = [f for f in BINARIES if not os.path.exists(os.path.join(folder, f))]
+    if not missing:
+        return
+    with tempfile.TemporaryDirectory() as t:
+        man = fetch(hub, TEST, t, missing)
+        os.makedirs(folder, exist_ok=True)
+        for f in missing:
+            shutil.move(os.path.join(t, f), os.path.join(folder, f))
+            print("kept from %s: %s" % (man["commit"][:7], f))
+
+
+TEST_NOTES = """The version being tested for the next release, replaced by each push to main that changes what a headset gets. \
+Headsets are not offered it, except those set to it (`quest1-update channel test`). It may not start.
+
+Built from %s."""
+
+
+def candidate(hub, folder):
+    """The test version's files are replaced. Its manifest goes first and comes back last: in between there is no test
+    version to find, rather than one whose files do not match."""
+    man = check(folder)
+    title, notes = "Test version (%s)" % man["commit"][:7], TEST_NOTES % man["commit"]
+    if not any(r["tag"] == TEST for r in hub.releases()):
+        hub.create(TEST, man["commit"], title, notes, "prerelease")
+    else:
+        try:
+            hub.delete_asset(TEST, MANIFEST)
+        except OSError as e:  # an earlier run stopped here
+            print(e, file=sys.stderr)
+    hub.upload(TEST, *[os.path.join(folder, f) for f in FILES])
+    hub.upload(TEST, os.path.join(folder, MANIFEST))
+    hub.edit(TEST, "--title", title, "--notes", notes, "--prerelease")
+    print("the test version is %s" % man["commit"][:7])
+
+
+# --- a release -------------------------------------------------------------------------------------------------------
+def numbers(tag):
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def next_version(tags, asked=""):
+    """The tag of the next release: the one asked for, if it is above all others, or the last one's third number + 1."""
+    last = max([n for n in map(numbers, tags) if n], default=None)
+    if not asked:
+        return "v0.0.1" if last is None else "v%d.%d.%d" % (last[0], last[1], last[2] + 1)
+    tag = "v" + asked.lstrip("v")
+    if numbers(tag) is None:
+        raise Refused("%s is not a version: 1.2.3" % asked)
+    if last and numbers(tag) <= last:
+        raise Refused("%s is not above the last one, v%d.%d.%d" % (tag, *last))
+    return tag
+
+
+def refusals(manifest_sha, commit, verdict, unit, on_main, tried, released):
+    """Everything that speaks against releasing the test version; nothing known counts as against."""
+    state, said = verdict
+    out = []
+    if not tried:
+        out.append("nobody says they ran it on a headset: what GitHub tests has no panels, tracking or SteamVR")
+    if not on_main:
+        out.append("%s is not on main" % commit[:7])
+    if unit != "success":
+        out.append("the unit tests of %s: %s" % (commit[:7], unit or "no result yet"))
+    if state != "success":
+        out.append("the test of the whole system on %s: %s" % (commit[:7], state or "no result yet"))
+    elif manifest_sha not in said:
+        out.append("the whole system was tested with other files than these")
+    if commit in released:
+        out.append("%s is released already: %s" % (commit[:7], released[commit]))
+    return out
+
+
+def notes_for(commit, before):
+    """The subjects of the commits since the last release."""
+    if not before:
+        return "First release, built from %s." % commit
+    subjects = git("log", "--no-merges", "--format=- %s", "%s..%s" % (before, commit)).splitlines()
+    more = ["- and %d more" % (len(subjects) - 100)] if len(subjects) > 100 else []
+    return "\n".join(["Since the last release:", "", *subjects[:100], *more, "", "Built from %s." % commit])
+
+
+def stable(hub):
+    """The releases headsets were offered, the newest first."""
+    rel = [r for r in hub.releases() if not r["draft"] and not r["prerelease"] and numbers(r["tag"])]
+    return sorted(rel, key=lambda r: numbers(r["tag"]), reverse=True)
+
+
+def is_on_main(commit):
+    return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", commit, "origin/main"]).returncode == 0
+
+
+def draft(hub, version="", tried=False, app=None, on_main=is_on_main, notes=notes_for):
+    all_ = hub.releases()
+    waiting = [r["tag"] for r in all_ if r["draft"]]
+    if waiting:
+        raise Refused("there is a draft already, publish it or delete it first: %s" % ", ".join(waiting))
+    tag = next_version([r["tag"] for r in all_], version)
+    with tempfile.TemporaryDirectory() as t:
+        man = fetch(hub, TEST, t)
+        commit, msha = man["commit"], sha256(os.path.join(t, MANIFEST))
+        released = {}
+        for r in stable(hub)[:1]:
+            with tempfile.TemporaryDirectory() as o:
+                hub.download(r["tag"], MANIFEST, o)
+                released[read_manifest(o)["commit"]] = r["tag"]
+        why = refusals(msha, commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit), tried, released)
+        if why:
+            raise Refused("\n".join(why))
+        hub.create(tag, commit, tag, notes(commit, next(iter(released), None)), "draft")
+        try:
+            hub.upload(tag, *[os.path.join(t, f) for f in (*FILES, MANIFEST)], *([app] if app else []))
+            with tempfile.TemporaryDirectory() as o:
+                fetch(hub, tag, o)
+                if sha256(os.path.join(o, MANIFEST)) != msha:
+                    raise Refused("the manifest changed on its way")
+        except Exception:
+            hub.delete(tag)
+            raise
+    print("%s is ready as a draft, from %s" % (tag, commit[:7]))
+    return tag
+
+
+def accept(hub, tag, login, on_main=is_on_main, text=None):
+    """After "Publish release" on GitHub, whoever pressed it and whatever they made: what headsets are offered is a tested
+    version, published by a code owner, above the ones before. Anything else is withdrawn."""
+    try:
+        owner(login, text)
+        if numbers(tag) is None:
+            raise Refused("%s is not a version: v1.2.3" % tag)
+        above = [r["tag"] for r in hub.releases() if r["tag"] != tag and numbers(r["tag"]) and numbers(r["tag"]) > numbers(tag)]
+        if above:
+            raise Refused("%s is below %s" % (tag, ", ".join(above)))
+        with tempfile.TemporaryDirectory() as t:
+            commit = fetch(hub, tag, t)["commit"]
+            why = refusals(sha256(os.path.join(t, MANIFEST)), commit, hub.verdict(commit), hub.unit_tests(commit), on_main(commit),
+                           True, {})
+            if why:
+                raise Refused("\n".join(why))
+        hub.edit(tag, "--latest")
+    except Exception:
+        withdraw(hub, tag)
+        raise
+    print("%s is what headsets are offered, from %s" % (tag, commit[:7]))
+
+
+def withdraw(hub, tag):
+    """tag is no longer offered. Headsets that have it are offered the one before; its files stay, to look into them."""
+    if tag not in [r["tag"] for r in hub.releases() if not r["draft"] and not r["prerelease"]]:
+        raise Refused("%s is not a release that headsets are offered" % tag)
+    left = [r["tag"] for r in stable(hub) if r["tag"] != tag]
+    if left:
+        hub.edit(left[0], "--latest")
+    hub.edit(tag, "--prerelease", "--latest=false", "--title", tag + WITHDRAWN)
+    print("%s is withdrawn; headsets are offered %s" % (tag, left[0] if left else "nothing"))
+    return left[0] if left else None
+
+
+def owners(text):
+    """The accounts named in a CODEOWNERS file (its teams are not looked into)."""
+    lines = [l.split("#")[0].split() for l in text.splitlines()]
+    return {w[1:].lower() for l in lines for w in l[1:] if w.startswith("@") and "/" not in w}
+
+
+def owner(login, text=None):
+    if text is None:
+        with open(os.path.join(ROOT, ".github", "CODEOWNERS"), encoding="utf-8") as f:
+            text = f.read()
+    if not login or login.lower() not in owners(text):
+        raise Refused("only a code owner releases or withdraws a version (.github/CODEOWNERS)")
+
+
+def verify(tag, tries=6, wait=10):
+    """From the outside, with the headsets' own code: no token, the public addresses."""
+    sys.path.insert(0, os.path.join(ROOT, "installer"))
+    import q1net
+    import update
+    for n in range(tries):
+        try:
+            man = update.get_manifest(channel="stable")
+            if man["release"] != tag:
+                raise q1net.Error("headsets are still offered %s" % man["release"])
+            with tempfile.TemporaryDirectory() as t:
+                for name, f in man["files"].items():
+                    os.remove(q1net.fetch(man["base"] + name, os.path.join(t, name), f["sha256"], f["size"]))
+            print("headsets are offered %s, %d files, all whole" % (tag, len(man["files"])))
+            return
+        except (q1net.Error, OSError) as e:
+            why = e
+            if n + 1 < tries:
+                print("%s: again in %d s" % (e, wait), file=sys.stderr)
+                time.sleep(wait)
+    raise Refused(str(why))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], epilog=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pack")
+    p.add_argument("files")
+    p.add_argument("out")
+    p.add_argument("--commit", default="HEAD")
+    p.add_argument("--root", default=ROOT, help="the repository the commit is in")
+    for n in ("keep", "candidate"):
+        sub.add_parser(n).add_argument("dir")
+    p = sub.add_parser("fetch")
+    p.add_argument("tag")
+    p.add_argument("dir")
+    p = sub.add_parser("mark")
+    p.add_argument("state", choices=("success", "failure"))
+    p.add_argument("dir")
+    p.add_argument("--url", default="")
+    p = sub.add_parser("draft")
+    p.add_argument("--version", default="")
+    p.add_argument("--tried-on-a-headset", action="store_true")
+    p.add_argument("--app", help="the PC app to attach")
+    p = sub.add_parser("accept")
+    p.add_argument("tag")
+    p.add_argument("login")
+    sub.add_parser("last")
+    sub.add_parser("owner").add_argument("login")
+    for n in ("withdraw", "verify"):
+        sub.add_parser(n).add_argument("tag")
+    a = ap.parse_args()
+    try:
+        if a.cmd == "pack":
+            print(json.dumps(pack(a.files, a.out, a.commit, a.root), indent=1))
+        elif a.cmd == "verify":
+            verify(a.tag)
+        elif a.cmd == "owner":
+            owner(a.login)
+        elif a.cmd == "last":
+            print("".join(r["tag"] for r in stable(GitHub())[:1]))
+        elif a.cmd == "keep":
+            keep(GitHub(), a.dir)
+        elif a.cmd == "candidate":
+            candidate(GitHub(), a.dir)
+        elif a.cmd == "fetch":
+            print(fetch(GitHub(), a.tag, a.dir)["commit"])
+        elif a.cmd == "mark":
+            GitHub().set_verdict(read_manifest(a.dir)["commit"], a.state,
+                                 "manifest " + sha256(os.path.join(a.dir, MANIFEST)), a.url)
+        elif a.cmd == "accept":
+            accept(GitHub(), a.tag, a.login)
+        elif a.cmd == "draft":
+            tag = draft(GitHub(), a.version, a.tried_on_a_headset, a.app)
+            if os.environ.get("GITHUB_OUTPUT"):
+                with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                    f.write("tag=%s\n" % tag)
+        else:
+            withdraw(GitHub(), a.tag)
+    except Refused as e:
+        for l in str(e).splitlines():
+            print("::error::" + l if os.environ.get("GITHUB_ACTIONS") else "refused: " + l, file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

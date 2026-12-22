@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks of a whole installed system, run by .github/workflows/full-image.yml after installer/update.py installed it.
 
-    image_tests.py bootimg IMG [--expect PATH ...]           an Android boot image (the prebuilt branch's boot and
+    image_tests.py bootimg IMG [--expect PATH ...]           an Android boot image (a version's boot and
                                                              installer images): header, id, kernel, ramdisk, /init
     image_tests.py static --raw RAW --work DIR               (root) the file system and what the install leaves in it
     image_tests.py boot --raw RAW --work DIR [--timeout S]   (root) the system's userspace booted in a container

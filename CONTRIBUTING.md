@@ -57,7 +57,8 @@ anything is merged; a push after the review asks for a new one.
 
 Each pull request gets automatic checks (`.github/workflows/pr-checks.yml`, informative): personal data, binaries, line
 endings and shell/Python syntax in what it adds, the unit tests that need no headset, and, when it touches the sources
-of the binaries, the full builds of `prebuilt.yml` (nothing is published from a pull request). They inform the review;
+of the binaries, the full builds of `prebuilt.yml` (nothing is published from a pull request). They also check the
+workflows and build the PC app. They inform the review;
 they don't replace it. Run the rules yourself
 before pushing: `python3 tools/ci/pr_checks.py origin/main`.
 

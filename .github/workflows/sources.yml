@@ -1,0 +1,22 @@
+# Every day: is everything an install downloads from Valve and Meta's mirror still there, and still the file that is pinned
+# (tools/ci/sources_check.py, a few MB)? A headset that installs or updates the day one of them is gone would stop half way.
+name: sources
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * *'
+  pull_request:
+    paths: ['installer/sources.json', 'tools/ci/sources_check.py', '.github/workflows/sources.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  sources:
+    name: what an install downloads is still there
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/ci/sources_check.py

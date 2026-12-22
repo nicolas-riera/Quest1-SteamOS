@@ -24,7 +24,7 @@ var uiHTML string
 var Version = "dev"
 
 const (
-	prebuiltBase = "https://raw.githubusercontent.com/nicolas-riera/Quest1-SteamOS/prebuilt/"
+	prebuiltBase = "https://github.com/nicolas-riera/Quest1-SteamOS/releases/latest/download/" // the last release's files
 	agentURL     = "http://192.168.77.1:8077"
 	metaBuild    = "49845030443200410" // the Meta build our bundled tracking stack comes from
 	minBattery   = 50

@@ -1,7 +1,7 @@
 # Installer
 
 Installs SteamOS on a Quest 1 from a Windows PC (or Linux, by hand), and brings updates to a headset that cannot take them
-by itself. Nothing from Meta or Valve is ever in this repository, in a release or on the `prebuilt` branch: the headset
+by itself. Nothing from Meta or Valve is ever in this repository or in a release: the headset
 downloads their parts from their owners' servers, every one checked against a hash pinned in
 [`sources.json`](sources.json). How the installed system is laid out, updated and brought back:
 [docs/updates.md](../docs/updates.md).
@@ -108,7 +108,7 @@ under emulation.
 | `steam` | Valve's client CDN, channel `steam_client_linuxarm64` | the zips, unpacked as the client does (first install only) |
 | `meta` | Meta's last Quest 1 OTA, `system` without what native Holo never uses, and `modem`. Bit-identical to a headset on that build | copied out of the OTA; mounted by `device/holo-android-blobs.sh` |
 | `hands` | Meta's Quest 2 OTA of v72: the tracking engine and the hand models; the models converted for the Quest 1 | copied out of the OTA |
-| `ours` | the `prebuilt` branch: our arm64 binaries ([`tools/build-native.sh`](../tools/build-native.sh)) and source tree | unpacked, then `device/native-setup.sh`, `holo-steamvr.sh`, [`install-image.sh`](../device/install-image.sh) in a chroot |
+| `ours` | the last release ([docs/updates.md](../docs/updates.md)): our arm64 binaries ([`tools/build-native.sh`](../tools/build-native.sh)) and source tree | unpacked, then `device/native-setup.sh`, `holo-steamvr.sh`, [`install-image.sh`](../device/install-image.sh) in a chroot |
 
 The scripts run in a chroot with its own processes, mounts, network and `/dev`, `/proc/sys` and `/sys` read-only
 (`sysroot.py` `ENTER`): during an update they run on a headset in use, and several of them reload udev, sysctl or a service.
@@ -127,7 +127,7 @@ Lines for the app and Steam in the job's output: `@plan {"steps": {component: by
 ## By hand (Linux, WSL)
 
 ```sh
-fastboot boot installer.img                       # the prebuilt branch's, or tools/build-boot.sh installer
+fastboot boot installer.img                       # the release's, or tools/build-boot.sh installer
 python3 installer/remote.py status
 python3 installer/remote.py install --accept-wipe # wipes the headset; ends with boot.img
 fastboot reboot bootloader                        # (power + volume down)
@@ -150,14 +150,12 @@ instead of the published ones.
 **Back to stock:** the OTA's `boot.img` and `system.img` to both slots, `userdata` wiped; the headset boots Meta's OS and can
 update itself. Not in the app yet.
 
-## Releases (when the app ships)
+## Releases
 
-- `Quest1-SteamOS.exe` is the release asset; releases are normal releases (not prereleases), starting at **0.0.1**.
-- The boot and installer images, our binaries and the source tree of the same commit are on the `prebuilt` branch (one
-  commit, replaced by each build, so the history does not grow with binaries), with their hashes in `manifest.json`.
-  `.github/workflows/prebuilt.yml` builds and pushes them. By hand: `tools/build-boot.sh` (kernel, image, installer),
-  `tools/build-native.sh` in a Holo aarch64 root, then `tools/publish-prebuilt.sh <dir with the three files>` and
-  `git push --force <remote> prebuilt`.
+Everything of ours that an install downloads is in a GitHub release, made by the release button out of a tested version: how, and
+what is in it: [docs/updates.md](../docs/updates.md), "From a push to a headset". The app (`Quest1-SteamOS.exe`) is attached to it
+once it is ready. By hand, without GitHub: `tools/build-boot.sh` (kernel, image, installer) and `tools/build-native.sh` in a Holo
+aarch64 root, then `tools/ci/releases.py pack DIR OUT`, and `--base` to install from OUT.
 
 ## History: the first installs (2026-11)
 

@@ -8,6 +8,7 @@ In the system in use:
     quest1-update status                   the versions, and what the last update did
     quest1-update rollback                 the version before, from the next restart
     quest1-update cancel                   forget a new version that has not started yet
+    quest1-update channel [stable|test]    which versions it is offered: the releases, or the one being tested
 and, run by its services: confirm, carry, invalidate, serve-request.
 
 From the outside:
@@ -24,11 +25,12 @@ import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, s
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bootimg, parts, q1net, sysroot  # noqa: E402
-from parts import FIRST_ONLY, ORDER, Context, unzip  # noqa: E402
-from q1net import Error, Progress, Remote, event, fetch, log, read_url  # noqa: E402
+from parts import FIRST_ONLY, ORDER, Context, set_channel, unzip  # noqa: E402
+from q1net import Error, Progress, Remote, event, fetch, landed, log, read_url  # noqa: E402
 from sysroot import LEGACY, OWN, Q, SEED, Sysroot, copy_one, put, rmtree, run, signature  # noqa: E402
 
-CONF = "/etc/quest1/update.conf"          # "base=URL": another place to take the updates from
+CONF = "/etc/quest1/update.conf"          # "channel=test", or "base=URL": another place to take the updates from
+CHANNELS = ("stable", "test")             # the last release, or the version being tested for the next one
 REQUEST = "/run/quest1-update/request"    # what Steam's page asks for (device/holo-update.sh), and the answer
 STATUS = "/run/quest1-update/status.json"
 UP_TO_DATE = 7                            # the exit status Steam's steamos-update uses
@@ -38,21 +40,47 @@ MKFS = ["mkfs.ext4", "-q", "-F", "-L", LABEL, "-m", "1", "-O", "^orphan_file,^me
 BASE_NEED = 600 << 20  # an update's own room: the new version's folders and databases, our files, the margin
 
 
-def base_url():
+def conf():
+    """What /etc/quest1/update.conf says: {"channel": "test"}, {"base": URL}, or nothing."""
+    d = {}
     with contextlib.suppress(OSError):
         with open(CONF) as f:
             for l in f:
-                if l.startswith("base="):
-                    return l[5:].strip().rstrip("/") + "/"
-    with open(os.path.join(HERE, "sources.json")) as f:
-        return json.load(f)["prebuilt"]["base"]
+                k, eq, v = l.partition("=")
+                if eq and not k.lstrip().startswith("#"):
+                    d[k.strip()] = v.strip()
+    return d
 
 
-def get_manifest(base):
+def where(base=None, channel=None):
+    """(the folder to download from, the release it is): this repository's last release, its test version ("test"), or any
+    folder that holds the same files. The release's own address, not "latest": one published in the middle of a download
+    would mix its files with those of the one before."""
+    c = conf()
+    base = base or (None if channel else c.get("base"))
+    if base:
+        return base.rstrip("/") + "/", None
+    channel = channel or c.get("channel") or "stable"
+    with open(os.path.join(HERE, "sources.json"), encoding="utf-8") as f:
+        repo = json.load(f)["releases"]["repo"].rstrip("/")
+    if channel == "test":
+        tag = "test"
+    elif channel == "stable":
+        m = re.search("/releases/tag/([^/?#]+)$", landed(repo + "/releases/latest"))
+        if not m:
+            raise Error("no version has been released yet")
+        tag = m.group(1)
+    else:
+        raise Error("%s: channel=%s is not one of %s" % (CONF, channel, ", ".join(CHANNELS)))
+    return "%s/releases/download/%s/" % (repo, tag), tag
+
+
+def get_manifest(base=None, channel=None):
+    base, release = where(base, channel)
     man = json.loads(read_url(base + "manifest.json"))
     if not re.fullmatch("[0-9a-f]{40}", man.get("commit", "")) or "tree.zip" not in man.get("files", {}):
         raise Error("%smanifest.json is not one this installer can use" % base)
-    man["base"] = base
+    man.update(base=base, release=release, channel=channel)
     return man
 
 
@@ -208,7 +236,7 @@ def start(a, fresh):
         if a.prebuilt:
             man = local_manifest(a.prebuilt, a.commit)
         else:
-            man = get_manifest(a.base or base_url())
+            man = get_manifest(a.base, a.channel)
         if not fresh:
             cur = sr.current()
             if not cur:
@@ -555,14 +583,28 @@ def rollback(a):
 
 def check(a):
     with mounted(a) as sr:
-        man = get_manifest(a.base or base_url())
+        man = get_manifest(a.base, a.channel)
         cur = sr.current()
         have = sr.info(cur).get("commit") if cur else None
         t = sr.get("try")
         new = have != man["commit"]
-        print(json.dumps({"installed": have, "available": man["commit"], "update": new,
+        print(json.dumps({"installed": have, "available": man["commit"], "release": man["release"], "update": new,
                           "ready": bool(t) and sr.info(t[0]).get("commit") == man["commit"]}))
         sys.exit(0 if new else UP_TO_DATE)
+
+
+def channel(a):
+    """Tells which versions this headset is offered, or changes it."""
+    if a.value:
+        if a.value not in CHANNELS:
+            raise Error("channel: %s" % " or ".join(CHANNELS))
+        if a.value == "stable":
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(CONF)
+        else:
+            set_channel("/", a.value)
+    c = conf()
+    print(c.get("base") or c.get("channel") or "stable")
 
 
 def boot(a):
@@ -671,11 +713,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__)
     ap.add_argument("command", choices=["check", "install", "status", "rollback", "cancel", "fresh", "build", "confirm", "carry",
-                                        "invalidate", "serve-request", "boot"])
+                                        "invalidate", "serve-request", "boot", "channel"])
+    ap.add_argument("value", nargs="?", help="channel: stable or test")
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
     ap.add_argument("--accept-wipe", action="store_true", help="fresh: everything on the device is erased")
     ap.add_argument("--logs", choices=("on", "off"), default="off", help="fresh: our logs (off; on for closed testing)")
+    ap.add_argument("--channel", choices=CHANNELS, help="take the last release (stable) or the version being tested; an "
+                    "install from the test channel stays on it")
     ap.add_argument("--base", help="where manifest.json and our binaries are")
     ap.add_argument("--tree", help="our source tree, instead of the published one")
     ap.add_argument("--prebuilt", help="a folder with our binaries, instead of the published ones")
@@ -713,7 +758,7 @@ def main():
                 cancel(sr, a.no_boot)
         else:
             {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
-             "invalidate": invalidate, "serve-request": serve_request, "boot": boot}[a.command](a)
+             "invalidate": invalidate, "serve-request": serve_request, "boot": boot, "channel": channel}[a.command](a)
     except Error as e:
         event("error", message=str(e))
         sys.exit("quest1-update: %s" % e)

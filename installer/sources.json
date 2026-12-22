@@ -91,8 +91,8 @@
     "hands": 80000000,
     "ours": 200000000
   },
-  "prebuilt": {
-    "comment": "Where updates come from: this repository's prebuilt branch. manifest.json names a commit and the sha256 of its source tree (tree.zip), of our arm64 binaries and of the boot and installer images, built from it by .github/workflows/prebuilt.yml.",
-    "base": "https://raw.githubusercontent.com/nicolas-riera/Quest1-SteamOS/prebuilt/"
+  "releases": {
+    "comment": "Where our own parts and the updates come from: this repository's GitHub releases. A release's manifest.json names a commit and the sha256 of its source tree (tree.zip), of our arm64 binaries and of the boot and installer images. The last release is the stable channel; the prerelease called test, replaced by .github/workflows/prebuilt.yml, is the test one (docs/updates.md).",
+    "repo": "https://github.com/nicolas-riera/Quest1-SteamOS"
   }
 }
