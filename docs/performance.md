@@ -2792,6 +2792,11 @@ same 39 MB, and SteamVR went on. Before that, 12 rounds of three videos opened a
 hidden, and 600 MB filled again and again during 39 MB GPU allocations (free memory down to 63 MB): no crash, no refusal,
 but single GPU allocations of up to 2.1 s, which is a freeze for whoever wears it: still open.
 
+Tried and dropped: smaller buffers while the decoder waits for the stream's size (`boot_capture`, `quest1_vdec.c`: 18 of the
+size the client announced, 58 MB for 1088x1920, none of which holds a picture for a browser). At 320x240 the first video in
+Chromium took venus down ("Core is in bad state", every packet buffer held), so the driver's CAPTURE format must not be
+smaller than the stream. Opening a 1080p clip takes 47 to 87 MB of memory at its worst as it is.
+
 A larger reserve (`vm.min_free_kbytes` 49152 to 81920) is not the fix: raising it on the running system came right before
 the second crash.
 
