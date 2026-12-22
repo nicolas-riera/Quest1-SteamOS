@@ -1492,6 +1492,18 @@ against a C reference with random values (1.2 million checks, 0 failures). Also:
 SIGBUS on an unaligned one, both delivered and survived; 4 threads × 200k `ldaddal` on one word; 4 threads under a
 `casal`/`swpal` lock. Steam, SteamVR and the dashboard ran normally on that kernel.
 
+### 2026-12-22: the program's address is checked
+
+Found by reading, in the review of the whole repository. The emulation takes the address from the program's register and
+makes the access itself, in the kernel, and nothing checked that address: an atomic instruction on a kernel address read
+and wrote the kernel's memory for any process, a sandboxed one included. `user_range()` (kernel/lse_emul.c) now
+refuses what is not the program's, before anything is read, as `copy_from_user` does: the program gets the SIGSEGV that the
+instruction itself would have given. A tagged pointer still works. The cost is one comparison a trap.
+
+`src/lsetest` tries each kind of instruction on the first address of the kernel's linear mapping, and a tagged pointer.
+`tests/test_lse_emul.py` checks that no emulated access comes before the check. The kernel's file compiles with the real
+kernel compiler. Not checked on the headset yet: boot the new kernel, run `lsetest` (it must say ALL OK), measure a trap again.
+
 ## 2026-11-30: software PAN off (`ARM64_SW_TTBR0_PAN`)
 
 What was left of a trap after the single window above was mostly software PAN again. The Kryo 280 has no hardware
