@@ -425,6 +425,24 @@ warp_memory_type(struct vk_bundle *vk, uint32_t bits, VkMemoryPropertyFlags want
 	return UINT32_MAX;
 }
 
+//! Call with D->lock held: true once the GPU has finished the last warp, waiting `wait_ns` at most. Until then its command
+//! buffer, sets and buffers are still in use: nothing of them may be recorded again, reused or freed.
+static bool
+warp_settle(struct mdp_target *t, int64_t wait_ns)
+{
+	struct direct_vk *V = &t->direct.vk;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	if (!V->pending) {
+		return true;
+	}
+	if (vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, (uint64_t)wait_ns) != VK_SUCCESS) {
+		return false;
+	}
+	vk->vkResetFences(vk->device, 1, &V->fence);
+	V->pending = false;
+	return true;
+}
+
 static void
 warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b)
 {
@@ -1111,6 +1129,7 @@ warp_free(struct mdp_target *t)
 		return;
 	}
 	spect_stop(t);
+	warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick)
 	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 		for (int h = 0; h < 2; h++) {
 			warp_free_buf_vk(vk, D->vk.dpool, &D->buf[i][h]);

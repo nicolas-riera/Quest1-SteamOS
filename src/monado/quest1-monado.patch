@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..9443ed1
+index 0000000..ec2d685
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1341 @@
+@@ -0,0 +1,1342 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -675,6 +675,7 @@ index 0000000..9443ed1
 +	VkCommandPool cpool;
 +	VkCommandBuffer cmd;
 +	VkFence fence;
++	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 +	VkQueryPool qp;
 +};
 +
@@ -1751,10 +1752,10 @@ index 0000000..9443ed1
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..f5de0dd
+index 0000000..0361706
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,572 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -1826,6 +1827,8 @@ index 0000000..f5de0dd
 +warp_free(struct mdp_target *t);
 +static void
 +warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
++static bool
++warp_settle(struct mdp_target *t, int64_t wait_ns);
 +
 +static void
 +spect_stop(struct mdp_target *t);
@@ -1926,6 +1929,7 @@ index 0000000..f5de0dd
 +				pthread_mutex_lock(&D->lock);
 +				struct direct_buf *b = &D->hud[m.index][m.half - 2];
 +				if (t->has_init_vulkan) {
++					warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 +					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 +				}
 +				if (b->ahb != NULL) {
@@ -1958,6 +1962,7 @@ index 0000000..f5de0dd
 +				pthread_mutex_lock(&D->lock);
 +				struct direct_buf *b = &D->stream[m.index];
 +				if (t->has_init_vulkan) {
++					warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 +					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 +				}
 +				if (b->ahb != NULL) {
@@ -1977,6 +1982,7 @@ index 0000000..f5de0dd
 +			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
 +			struct direct_buf *b = &D->stream[m.index];
 +			if (t->has_init_vulkan) {
++				warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
 +				warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 +			}
 +			if (b->ahb != NULL) {
@@ -2955,10 +2961,10 @@ index 0000000..289c51c
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
 new file mode 100644
-index 0000000..14c7ebe
+index 0000000..a74c043
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
-@@ -0,0 +1,747 @@
+@@ -0,0 +1,749 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_spect.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3697,12 +3703,14 @@ index 0000000..14c7ebe
 +		return;
 +	}
 +	if (S->submitted) {
-+		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, 100 * U_TIME_1MS_IN_NS);
++		vk->vkWaitForFences(vk->device, 1, &S->fence, VK_TRUE, U_TIME_1S_IN_NS);
 +		S->submitted = false;
 +		__atomic_store_n(&S->busy, 0, __ATOMIC_RELEASE); // never handed to the thread
 +	}
-+	for (int i = 0; i < 100 && __atomic_load_n(&S->busy, __ATOMIC_ACQUIRE); i++) {
-+		os_nanosleep(U_TIME_1MS_IN_NS); // the thread is copying it out
++	// The thread is copying it out: until it is done, however long (a normal thread, late when the headset swaps). It reads
++	// the mapping that spect_free takes away, and always clears busy.
++	while (__atomic_load_n(&S->busy, __ATOMIC_ACQUIRE)) {
++		os_nanosleep(U_TIME_1MS_IN_NS);
 +	}
 +	spect_free(t);
 +}
@@ -4167,10 +4175,10 @@ index 0000000..8464e86
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..9c1e109
+index 0000000..7062d11
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1225 @@
+@@ -0,0 +1,1244 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4596,6 +4604,24 @@ index 0000000..9c1e109
 +		}
 +	}
 +	return UINT32_MAX;
++}
++
++//! Call with D->lock held: true once the GPU has finished the last warp, waiting `wait_ns` at most. Until then its command
++//! buffer, sets and buffers are still in use: nothing of them may be recorded again, reused or freed.
++static bool
++warp_settle(struct mdp_target *t, int64_t wait_ns)
++{
++	struct direct_vk *V = &t->direct.vk;
++	struct vk_bundle *vk = &t->base.c->base.vk;
++	if (!V->pending) {
++		return true;
++	}
++	if (vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, (uint64_t)wait_ns) != VK_SUCCESS) {
++		return false;
++	}
++	vk->vkResetFences(vk->device, 1, &V->fence);
++	V->pending = false;
++	return true;
 +}
 +
 +static void
@@ -5284,6 +5310,7 @@ index 0000000..9c1e109
 +		return;
 +	}
 +	spect_stop(t);
++	warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick)
 +	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 +		for (int h = 0; h < 2; h++) {
 +			warp_free_buf_vk(vk, D->vk.dpool, &D->buf[i][h]);
@@ -5398,10 +5425,10 @@ index 0000000..9c1e109
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..63ed234
+index 0000000..2cd8225
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,375 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5463,6 +5490,9 @@ index 0000000..63ed234
 +	struct vk_bundle *vk = &t->base.c->base.vk;
 +	struct direct_vk *V = &D->vk;
 +	struct direct_buf *src = D->buf[D->latest];
++	if (!warp_settle(t, 0)) {
++		return false; // the GPU still has the last warp (logged below): the panels keep what they show
++	}
 +	for (int h = 0; h < 2; h++) {
 +		if (src[h].image == VK_NULL_HANDLE && !warp_import(t, &src[h], false)) {
 +			U_LOG_E("mdp: warp: cannot import the layer's buffer");
@@ -5716,12 +5746,12 @@ index 0000000..63ed234
 +		U_LOG_E("mdp: warp: vkQueueSubmit: %d", r);
 +		return false;
 +	}
-+	r = vk->vkWaitForFences(vk->device, 1, &V->fence, VK_TRUE, 50 * U_TIME_1MS_IN_NS);
-+	vk->vkResetFences(vk->device, 1, &V->fence);
++	V->pending = true;
++	bool done = warp_settle(t, 50 * U_TIME_1MS_IN_NS);
 +	D->tick_wait_ns = os_monotonic_get_ns() - tw0;
 +	D->stats.wait_ms_sum += (double)D->tick_wait_ns / 1e6;
-+	if (r != VK_SUCCESS) {
-+		U_LOG_E("mdp: warp: the GPU did not finish in 50 ms (%d)", r);
++	if (!done) {
++		U_LOG_E("mdp: warp: the GPU did not finish in 50 ms");
 +		return false;
 +	}
 +	uint64_t ts[2];
@@ -13089,10 +13119,10 @@ index 0000000..899204b
 +}
 diff --git a/src/xrt/drivers/quest1/quest1_hmd.c b/src/xrt/drivers/quest1/quest1_hmd.c
 new file mode 100644
-index 0000000..74171a7
+index 0000000..cbc8510
 --- /dev/null
 +++ b/src/xrt/drivers/quest1/quest1_hmd.c
-@@ -0,0 +1,1275 @@
+@@ -0,0 +1,1292 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -13205,7 +13235,7 @@ index 0000000..74171a7
 +	uint64_t id;
 +	uint64_t timestamp_us; // MCU clock, shared with the headset IMU
 +	uint32_t aux;
-+	float accel[3]; // m/s²
++	float accel[3]; // m/sÂ²
 +	float gyro[3];  // rad/s
 +	uint32_t pad;
 +};
@@ -13329,6 +13359,7 @@ index 0000000..74171a7
 +		struct os_thread_helper oth;
 +		const struct q1track_shm *shm; //!< NULL until q1trackd publishes
 +		struct q1track_shm *wshm;      //!< Same mapping, writable: only the haptic fields are written
++		struct os_mutex wshm_mutex;    //!< Held to use wshm on another thread, and to take the mapping away
 +		int64_t last_change_ns;        //!< Last time q1trackd's update counter moved
 +		int64_t ctl_last_ts[2];        //!< Last controller pose timestamps pushed
 +		uint64_t updates;              //!< Last update count read
@@ -13665,7 +13696,9 @@ index 0000000..74171a7
 +		return;
 +	}
 +	h->mt.shm = shm;
++	os_mutex_lock(&h->mt.wshm_mutex);
 +	h->mt.wshm = m;
++	os_mutex_unlock(&h->mt.wshm_mutex);
 +	h->mt.last_change_ns = os_monotonic_get_ns();
 +	h->mt.updates = 0;
 +	h->mt.update_ns = h->mt.period_ns = h->mt.period_new_ns = 0;
@@ -13895,8 +13928,10 @@ index 0000000..74171a7
 +controller_haptic_meta(void *data, bool left, float amplitude, int64_t duration_ns)
 +{
 +	struct quest1_hmd *h = data;
++	os_mutex_lock(&h->mt.wshm_mutex); // the Meta thread unmaps it when q1trackd stops publishing
 +	struct q1track_shm *m = h->mt.wshm;
 +	if (m == NULL) {
++		os_mutex_unlock(&h->mt.wshm_mutex);
 +		return;
 +	}
 +	int i = left ? 0 : 1;
@@ -13905,6 +13940,7 @@ index 0000000..74171a7
 +	m->haptic_until_ns[i] = now + (duration_ns > 0 ? duration_ns : 20 * U_TIME_1MS_IN_NS);
 +	__atomic_thread_fence(__ATOMIC_RELEASE);
 +	m->haptic_seq[i]++;
++	os_mutex_unlock(&h->mt.wshm_mutex);
 +}
 +
 +static void *
@@ -13952,10 +13988,19 @@ index 0000000..74171a7
 +				h->mt.last_change_ns = now;
 +			} else if (now - h->mt.last_change_ns > 2 * (int64_t)U_TIME_1S_IN_NS) {
 +				// q1trackd restarted (a new file): map it again
++				os_mutex_lock(&h->mt.wshm_mutex);
 +				munmap((void *)h->mt.shm, sizeof(struct q1track_shm));
 +				h->mt.shm = NULL;
 +				h->mt.wshm = NULL;
++				os_mutex_unlock(&h->mt.wshm_mutex);
 +				next_map = now;
++				// Its controllers with it: connected, they went on along their last velocity, further at each
++				// read. The next update connects them again.
++				for (int i = 0; i < 2; i++) {
++					if (h->ctrl[i] != NULL) {
++						quest1_controller_set_disconnected(h->ctrl[i]);
++					}
++				}
 +			}
 +		}
 +		// (also when q1trackd stops publishing, or is not running)
@@ -14117,6 +14162,7 @@ index 0000000..74171a7
 +	m_imu_3dof_close(&h->imu.fusion);
 +	m_relation_history_destroy(&h->history);
 +	os_mutex_destroy(&h->ctrl_mutex);
++	os_mutex_destroy(&h->mt.wshm_mutex);
 +	// The controller devices are destroyed by the system after the HMD (static_xdevs order).
 +	u_device_free(&h->base);
 +}
@@ -14274,6 +14320,7 @@ index 0000000..74171a7
 +	os_thread_helper_init(&h->input_thread);
 +	os_thread_helper_init(&h->mt.oth);
 +	os_mutex_init(&h->ctrl_mutex);
++	os_mutex_init(&h->mt.wshm_mutex);
 +	setup_display(h);
 +
 +	if (want_meta_tracking()) {

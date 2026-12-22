@@ -265,6 +265,7 @@ struct direct_vk
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;
 	VkFence fence;
+	bool pending; //!< submitted with `fence`, and not finished when last looked at (warp_settle)
 	VkQueryPool qp;
 };
 
