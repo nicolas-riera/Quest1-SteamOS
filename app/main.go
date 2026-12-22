@@ -1,8 +1,8 @@
 // Quest1-SteamOS installer: installs SteamOS on an Oculus Quest 1 from Windows, from start to finish.
 //
-// The PC only drives: adb/fastboot (bundled), the installer's micro Linux (fastboot-booted, nothing written)
-// downloads everything itself through tunnels this app opens over USB, builds the image, and the app flashes
-// it with fastboot. See installer/README.md for the whole design.
+// The PC only drives: adb/fastboot (bundled) start the installer's micro Linux in the headset's RAM, which downloads
+// everything itself through tunnels this app opens over USB and installs or updates the system on the headset's own
+// storage; the app flashes the boot image at the end. See installer/README.md for the whole design.
 package main
 
 import (
@@ -33,15 +33,22 @@ const (
 type App struct {
 	w      webview2.WebView
 	work   string // %TEMP%\quest1-steamos: adb/fastboot, the window's data
-	big    string // the scratch disk and images: %TEMP%\quest1-steamos\work, or X:\TEMP-STEAMOS-QUEST1
+	big    string // the installer and boot images: %TEMP%\quest1-steamos\work
 	dev    *Device
 	mu     sync.Mutex
 	busy   bool
 	serial string
+	agent  *Agent               // the installer running on the headset (Connect)
+	latest string               // the published version's commit
+	sink   func(map[string]any) // tests: gets the events in place of the page
 }
 
 // emit sends an event to the page: q1.on({type: ...}).
 func (a *App) emit(v map[string]any) {
+	if a.sink != nil {
+		a.sink(v)
+		return
+	}
 	b, _ := json.Marshal(v)
 	a.w.Dispatch(func() { a.w.Eval("q1.on(" + string(b) + ")") })
 }
@@ -95,9 +102,11 @@ func main() {
 	a.dev = dev
 	w.Bind("q1Version", func() string { return Version })
 	w.Bind("q1Check", func() { a.start("check", a.Check) })
-	w.Bind("q1Drives", a.Drives)
-	w.Bind("q1SetDrive", a.SetDrive)
 	w.Bind("q1Install", func() { a.start("install", a.Install) })
+	w.Bind("q1Connect", func() { a.start("connect", a.Connect) })
+	w.Bind("q1Update", func() { a.start("install", a.Update) })
+	w.Bind("q1Back", func() { a.start("install", a.Back) })
+	w.Bind("q1Resume", func() { a.start("install", a.Resume) })
 	w.Bind("q1Open", func(url string) { exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start() })
 	w.SetHtml(uiHTML)
 	w.Run()

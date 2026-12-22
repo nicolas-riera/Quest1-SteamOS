@@ -42,18 +42,31 @@
       <li>An <b>unlocked bootloader</b> (unlocking it wipes the headset):
         <a onclick="q1Open('https://github.com/nicolas-riera/Quest1-SteamOS')">see the project page</a>.</li>
       <li>A USB data cable, the headset charged to 50 % or more.</li>
-      <li>About 30 GB free on this PC while installing (another drive can be picked) and an internet connection
-        (about 7 GB to download). Everything is deleted at the end.</li>
+      <li>An internet connection (about DOWNLOAD_GB GB to download, straight to the headset). This PC needs 300 MB free.</li>
     </ul>
   </div>
   <div class="card">
     <h2 style="margin-top:0">What happens</h2>
     <p style="margin:0">The installer checks the headset, then downloads SteamOS and Steam from Valve, Meta's tracking
-    software from Meta's last update and this project's files, builds the system on the headset (it works on
-    files kept on this PC: nothing is written to the headset until the very end) and installs it.
-    Nothing from Valve or Meta is shipped with this program. It takes about an hour; keep the headset plugged in.</p>
+    software from Meta's last update and this project's files. The headset does that itself, on its own storage: this PC
+    gives it power and the internet. Nothing from Valve or Meta is shipped with this program. Keep the headset plugged
+    in; if something interrupts the installation, start this program again and it goes on.</p>
   </div>
-  <div class="row"><button onclick="show('checks'); q1Check()">Start</button></div>
+  <div class="row"><button onclick="show('checks'); q1Check()">Install SteamOS</button>
+    <button class="ghost" onclick="show('connect'); q1Connect()">Update or repair</button></div>
+</section>
+
+<section class="page" id="connect">
+  <h1>Update or repair</h1>
+  <p class="sub" id="csub">For a headset that already runs SteamOS (it can also update itself: Steam's settings, System),
+    or whose installation was interrupted.</p>
+  <div class="card" id="cwait">
+    <p style="margin:0">Turn the headset off, then hold <b>power</b> and <b>volume down</b> until its boot menu shows, and
+    plug it in. It is found by itself.</p>
+  </div>
+  <div class="card" id="cbars" style="display:none"></div>
+  <div class="card" id="cfound" style="display:none"><p style="margin:0" id="ctext"></p></div>
+  <div class="row" id="cbuttons"></div>
 </section>
 
 <section class="page" id="checks">
@@ -76,12 +89,12 @@
     never touched.</p>
   </div>
   <label><input type="checkbox" id="agree" onchange="go.disabled=!this.checked"> I understand that the headset will be wiped.</label>
-  <div class="row"><button id="go" disabled onclick="show('install'); q1Install()">Install SteamOS</button>
+  <div class="row"><button id="go" disabled onclick="work(wiped)">Install SteamOS</button>
     <button class="ghost" onclick="show('welcome')">Cancel</button></div>
 </section>
 
 <section class="page" id="install">
-  <h1 id="ititle">Installing</h1>
+  <h1 id="ititle">Working on the headset</h1>
   <p class="sub" id="isub">Keep the headset plugged in and this window open.</p>
   <div class="card" id="bars"></div>
   <details><summary class="detail">Details</summary><pre id="log"></pre></details>
@@ -90,21 +103,46 @@
 <script>
 const CHECKS = [["adb","Headset connected"],["model","Oculus Quest 1"],["build","Meta's last software"],
   ["battery","Battery"],["space","Space on this PC"],["bootloader","Bootloader unlocked"]];
-const GROUPS = [
-  ["Preparing", [["files","Installer files"],["boot","Starting the installer on the headset"],["scratch","Preparing the headset's storage"]]],
-  ["Downloading (on the headset)", [["dl:repo","Project files"],["dl:prebuilt","Project programs"],["dl:holo","SteamOS base"],
-    ["dl:pkgs","SteamOS packages"],["dl:steam","Steam"],["dl:frame","SteamVR (Steam Frame image)"],["dl:meta","Meta tracking software"],
-    ["dl:hands","Hand tracking (Quest 2 v72)"]]],
-  ["Building the system", [["build:format","File system"],["build:holo","SteamOS base"],["build:setup","Base setup"],
-    ["build:pkgs","Packages"],["build:frame","SteamVR"],["build:steam","Steam"],["build:meta","Tracking software"],["build:hands","Hand tracking"],
-    ["build:native","Quest 1 support"],["build:ours","Project files"],["build:finish","Checking"],["build:sparse","Packing"]]],
-  ["Installing", [["download","Copying the system to this PC"],["charge","Battery at 50 % or more"],["flash","Writing the system to the headset"],["cleanup","Cleaning up"]]]];
+const PREPARE = ["Preparing", [["files","Installer files"],["boot","Starting the installer on the headset"]]];
+const PARTS = [["copy","Copy of the installed version"],["holo","SteamOS"],["pkgs","SteamOS packages"],
+  ["frame","SteamVR (from the Steam Frame's update)"],["steam","Steam"],["meta","Meta's tracking software"],
+  ["hands","Hand tracking"],["ours","Quest 1 support"],["finish","Checking"]];
+let wiped = () => q1Install(), GROUPS = [
+  PREPARE, ["On the headset", [["charge","Battery at 50 % or more"], ...PARTS]],
+  ["Finishing", [["flash","Boot image"]]]];
 const $ = id => document.getElementById(id);
 const states = {};
 function checksDone() { return CHECKS.every(([id]) => states[id] === 'ok'); }
-function pickDrive(root) {
-  if (!root) return;
-  q1SetDrive(root).then(ok => { if (ok) { $('next').disabled = !checksDone(); } });
+function work(start) { show('install'); start(); }
+function drawBars(el, groups) {
+  el.innerHTML = groups.map(([g, items]) => `<div class="group">${g}</div>` + items.map(([id, t]) =>
+    `<div class="bar" id="b-${id}"><div class="lbl"><b>${t}</b><span></span></div>
+     <div class="track"><div class="fill"></div></div></div>`).join('')).join('');
+}
+function found(e) {
+  $('cwait').style.display = $('cbars').style.display = 'none';
+  $('cfound').style.display = '';
+  const b = [], add = (t, f, ghost) => b.push([t, f, ghost]), id = c => c ? c.slice(0, 7) : 'the first installer\'s';
+  if (e.system === 'steamos') {
+    const same = e.commit === e.latest;
+    $('ctext').textContent = `SteamOS is on this headset, version ${id(e.commit)}. ` + (same ? 'It is up to date.' :
+      `The current one is ${id(e.latest)}. An update keeps games, settings, Wi-Fi networks and installed programs.`);
+    if (!same) add('Update', () => work(q1Update));
+    if (e.previous) add('Go back to the version before', () => work(q1Back), true);
+    add('Erase and install again', () => { wiped = () => q1Resume(); show('warning'); }, true);
+  } else if (e.system === 'partial') {
+    $('ctext').textContent = 'The installation of SteamOS on this headset was interrupted. It goes on from there.';
+    add('Go on', () => work(q1Resume));
+  } else {
+    $('ctext').textContent = 'There is no SteamOS on this headset. Restart it into Android (hold the power button), then ' +
+      'choose "Install SteamOS" on the first page.';
+    add('Back', () => show('welcome'), true);
+  }
+  $('cbuttons').innerHTML = '';
+  b.forEach(([t, f, ghost]) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f;
+    if (ghost) x.className = 'ghost'; $('cbuttons').appendChild(x); });
+  drawBars($('cbars'), []); $('cbars').innerHTML = ''; buildBars();
+  ['files', 'boot'].forEach(s => bar(s).classList.add('done'));
 }
 function show(p) { document.querySelectorAll('.page').forEach(e => e.classList.toggle('on', e.id === p)); }
 function resetChecks() {
@@ -113,12 +151,8 @@ function resetChecks() {
   $('next').disabled = $('retry').disabled = true;
   for (const k in states) delete states[k];
 }
-function buildBars() {
-  $('bars').innerHTML = GROUPS.map(([g, items]) => `<div class="group">${g}</div>` + items.map(([id, t]) =>
-    `<div class="bar" id="b-${id.replace(':','_')}"><div class="lbl"><b>${t}</b><span></span></div>
-     <div class="track"><div class="fill"></div></div></div>`).join('')).join('');
-}
-function bar(step) { return $('b-' + String(step).replace(':','_')); }
+function buildBars() { drawBars($('bars'), GROUPS); }
+function bar(step) { return $('b-' + step); }
 function fmt(n) { return n > 1e9 ? (n/1e9).toFixed(2)+' GB' : n > 1e6 ? (n/1e6).toFixed(0)+' MB' : ''; }
 const q1 = { on(e) {
   if (e.type === 'check') {
@@ -127,20 +161,15 @@ const q1 = { on(e) {
     c.querySelector('.ico').textContent = {ok:'✓', fail:'✕', run:'…'}[e.state];
     c.querySelector('.detail').textContent = e.detail || '';
     states[e.id] = e.state;
-    if (e.drives && e.drives.length) {
-      const sel = document.createElement('select');
-      sel.innerHTML = '<option value="">Choose a drive</option>' + e.drives.map(d =>
-        `<option value="${d.root}">${d.root}  (${(d.free/1e9).toFixed(0)} GB free)</option>`).join('');
-      sel.onchange = () => pickDrive(sel.value);
-      c.querySelector('.detail').appendChild(document.createElement('br'));
-      c.querySelector('.detail').appendChild(sel);
-    } else if (e.drives) {
-      c.querySelector('.detail').textContent += ' No other drive has enough room: free some space and check again.';
-    }
     if ($('retry') && !$('retry').disabled) $('next').disabled = !checksDone();
   } else if (e.type === 'checks') {
     $('next').disabled = !checksDone(); $('retry').disabled = false;
+  } else if (e.type === 'found') { found(e);
+  } else if (e.type === 'plan') {  // only what this update changes gets a bar
+    PARTS.forEach(([id]) => { if (id !== 'finish' && id !== 'copy' && !(id in e.steps)) bar(id).style.display = 'none'; });
   } else if (e.type === 'step') {
+    if (e.step === 'files' && $('connect').classList.contains('on')) {
+      $('bars').innerHTML = ''; $('cbars').style.display = ''; drawBars($('cbars'), [PREPARE]); }
     const b = bar(e.step); if (!b) return;
     if (e.status === 'done') b.classList.add('done'); else b.querySelector('.fill').style.width = '2%';
   } else if (e.type === 'progress') {
@@ -152,10 +181,15 @@ const q1 = { on(e) {
     const l = $('log'); l.textContent += e.line + '\n'; l.scrollTop = l.scrollHeight;
   } else if (e.type === 'error') {
     if (e.phase === 'check') { $('retry').disabled = false; return; }
-    $('ititle').textContent = 'The installation stopped'; $('isub').textContent = e.message;
+    if (e.phase === 'connect') {
+      $('csub').textContent = e.message; $('csub').className = 'sub bad';
+      $('cbuttons').innerHTML = `<button onclick="show('welcome')">Back</button>`; return; }
+    $('ititle').textContent = 'The installation stopped';
+    $('isub').textContent = e.message + ' Start this program again to go on ("Update or repair" when the headset ' +
+      'no longer starts).';
     $('isub').className = 'sub bad';
   } else if (e.type === 'done') {
-    $('ititle').textContent = 'SteamOS is installed'; $('isub').textContent = 'The headset restarts into SteamOS. You can unplug it.';
+    $('ititle').textContent = e.first ? 'SteamOS is installed' : 'Done'; $('isub').textContent = 'The headset restarts into SteamOS. You can unplug it.';
   }
 }};
 resetChecks(); buildBars();

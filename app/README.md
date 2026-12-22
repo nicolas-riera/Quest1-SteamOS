@@ -6,19 +6,20 @@ adb and fastboot are embedded.
 
 | Page | What happens |
 | --- | --- |
-| Welcome | what is needed (Quest 1 on Meta's last build, USB debugging, unlocked bootloader, charge, PC space) |
-| Checks | adb: the headset, model (`monterey`), Meta build, battery; the PC's free space; bootloader (`fastboot getvar unlocked`, `userdata` size), then back to Android |
-| Warning | the wipe, accepted with a checkbox |
-| Install | one progress bar per step: installer files, micro Linux started (`fastboot boot`), scratch space, the headset's downloads (`prepare.py`), the build (`build_image.py`), image copied back, flash, cleanup |
+| Welcome | what is needed (Quest 1 on Meta's last build, USB debugging, unlocked bootloader, charge); two ways on: **Install SteamOS**, **Update or repair** |
+| Checks (install) | adb: the headset, model (`monterey`), Meta build, battery; 300 MB free on the PC; bootloader (`fastboot getvar unlocked`, `userdata` size), then back to Android |
+| Warning (install) | the wipe, accepted with a checkbox: the agent on the headset refuses to format without it |
+| Update or repair | the user puts the headset in its boot menu; the installer is started on it and says what it holds: a SteamOS to update, bring back to the version before or install again, or an install that was interrupted and goes on |
+| Work | one bar per part: installer started (`fastboot boot`), battery at 50 % or more, then the components the headset installs or updates, then the boot image |
 
-The PC never accepts a connection: the headset downloads through tunnels the app opens to it (`GET /tunnel`
-of [`installer/agent.py`](../installer/agent.py)), so there is no firewall prompt and nothing to set up. Its
-scratch space is a sparse file here, served through a tunnel as a network block device ([`nbd.go`](nbd.go)):
-the headset is only written by the final flash. About 30 GB on the PC while installing, in
-`%TEMP%\quest1-steamos\work`, or `X:\TEMP-STEAMOS-QUEST1` on a drive the user picks when the system drive is
-too full; deleted at the end (the scratch file as soon as the image is back).
+The headset does the work on its own storage ([installer/README.md](../installer/README.md)); the PC holds the installer
+image (35 MB) and the boot image (21 MB), deleted at the end. It never accepts a connection: the headset downloads through
+tunnels the app opens to it (`GET /tunnel` of [`installer/agent.py`](../installer/agent.py)), so there is no firewall prompt
+and nothing to set up. A cable that moves or a headset that answers late does not stop the work, which goes on there.
 
-Flashed partitions: `boot_a`, `boot_b`, `userdata`; `system_a`/`system_b` erased; slot `a`. Nothing else.
+Flashed at the end, by fastboot, with the boot image of the version the headset just made: an install writes `boot_a` and
+`boot_b`, erases `system_a`/`system_b` and makes slot `a` active; an update writes the slot in use only (the other one keeps
+the image that works until the new version has run well). Nothing else.
 
 ## Build
 
@@ -31,6 +32,6 @@ There is no CI: a release is built with this script and published by hand.
 
 ## Not done yet
 
-- Updates without reinstalling (see installer/README.md, "Updates"), back to stock.
-- Tested so far: the window and the pages; the install sequence only in parts (the agent and the build in
-  WSL, not on a headset).
+- Back to stock.
+- Tested so far: it compiles (Go 1.27.5, 2026-12-22), and its calls to the agent (tunnels, following a job, the boot image)
+  against the real agent (`app/agent_test.go`); not the window with a headset.
