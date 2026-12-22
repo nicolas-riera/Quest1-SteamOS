@@ -12,7 +12,8 @@ for a moment. The logs of that session:
 - 507 MB available before the stream, 425 during it, with 9-16 MB/s written to zram and 9-15 read back, averaged over
   a minute; load 21; Wi-Fi buffers refused (`NBUF alloc failed`, 75 times). Poses held 440-530 ms four times, 23 vsyncs
   missed once, one `Meta tracking stopped`.
-- Steam's browser process held 764 MB of GPU memory (its leak; ~300 fresh), which cannot go to swap. q1qamd ends that
+- Steam's browser process held 764 MB of GPU memory (~300 fresh; why: the next section), which
+  cannot go to swap. q1qamd ends that
   process when nobody looks, but only after two minutes, and past 700 MB: the bench of the hours before had kept the
   headset "worn". It did so between that stream and the next one: 900 MB available, 70-72 fps, no hold over 40 ms.
 - The dashboard hides as a stream starts, and ten seconds later, in the middle of the start, q1-memguard compressed the
@@ -37,6 +38,47 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
+
+## 2026-12-22: vrcompositor waited for vrserver, a normal process
+
+As the controllers first appear after a SteamVR start, vrcompositor's render thread loads their models itself: ~100 parts and
+files, and for each one a question to vrserver over their socket, answered before it goes on. With a stream and the dashboard
+open the three big cores left to normal threads are full (below), so vrserver, a normal process, was in line behind Steam and
+the web pages while a real-time thread waited for it. Traced call by call (`sched_switch`, `raw_syscalls`), SteamVR and
+Steam restarted before each run, the two alternated:
+
+| | the picture held | questions, in all | the longest |
+| --- | ---: | ---: | ---: |
+| before | 179, 193 ms | 213, 223 ms | 20, 24 ms |
+| vrserver's scheduling group at nice -10 | 85, 87 ms | 107, 81 ms | 39, 10 ms |
+
+The unit does it at each start (`ExecStartPost`, `/proc/PID/autogroup`; `holo-frame-mode.sh`). A `cpu` cgroup with a high weight
+gave the same, but a thread in one cannot be made real-time on this kernel (no `rt_runtime`), and vrserver has four. The weight
+holds for every question vrcompositor asks, not only these. With 330 MB available: 67 and 83 ms. What is left is the models'
+own cost: two 2048x2048 textures with their mip levels (22.5 MB each, zeroed and flushed by the kernel, ~15 ms) and their files.
+
+Once, at the fifth SteamVR restart in a row and 300 MB available, the same moment went much worse: 904 ms held and the tracking
+stopped for 312 ms (dark blue), what was seen worn that morning. The render thread slept 706 ms in `mmap` and 370 ms in
+`mprotect`: another thread of vrcompositor most likely held the process's memory lock while it freed memory. Not seen again in
+the runs after it, two of them with memory as short.
+
+**Where that memory had gone.** Steam's browser process held 841 MB of GPU memory after 25 minutes. It does not grow with
+time: 30 minutes with a stream and 60 presses of the dashboard's button, 432 MB all along. It keeps 9 buffers of 3.93 MB, 35 MB,
+at each restart of SteamVR (117 of them after ~13 restarts), and `kernel` in its KGSL folder counts vrclient's 256 MB upload
+ring, of which only the used part is there. So the 764 MB of the section above were those of a night of benches, which restart
+SteamVR all the time: a headset that was just started has ~400 MB more. **For a bench: restart Steam too** before comparing
+anything that memory changes.
+
+## 2026-12-22: Steam's popups during a stream: no lever found
+
+Steam's quick settings open in 0.65-0.7 s during a stream and 0.43 s without (`popuplat.py`, the same page and process). CPUs
+4-6 are then full: 57 % for the real-time threads (vrcompositor's render thread 51-55 % of a core, vrlink's two receiving threads
+47 %, its EventsThread 13 %, Monado's vsync 11 %), the rest shared by Steam's and SteamVR's pages; the GPU is 65-69 % busy and
+Steam's part of it is under 1 %. Tried live, alternated, no difference beyond the runs' spread: Steam's other threads on CPUs 4-7
+instead of 4-6; its IO and raster threads, then also its compositor threads, on the little cores with the least weight (half
+idle with the headset on a table, but worn they are the tracking's); SteamVR's web pages, which answer Steam's as a popup
+opens, at nice -10 or in a cgroup of the weight of Steam's UI. A pitfall: with another popup of the bar already open, a click
+closes one and opens the other, 1.4-3.5 s, which looked like the stream's fault for an hour.
 
 ## 2026-12-22: the buffers of the volume and the notifications given back
 

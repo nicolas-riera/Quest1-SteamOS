@@ -879,3 +879,18 @@ def test_installer_image_copies_the_modules_the_agent_imports():
         for mod in re.findall(r"(?m)^(?:import|from)\s+(\w+)", read(installer / name)):
             if (installer / (mod + ".py")).is_file():
                 todo.append(mod + ".py")
+
+
+def test_vrserver_gets_its_weight_from_the_unit(tmp_path):
+    """The unit is written by an unquoted heredoc: $MAINPID must reach systemd, and its command must write the weight of
+    the main process's own scheduling group (vrcompositor's real-time render thread waits for vrserver's answers)."""
+    sh = sh_or_skip()
+    text = read(DEVICE / "holo-frame-mode.sh")
+    start = text.index("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")
+    body = text[start:text.index("\nEOF\n", start) + 5].replace("/etc/systemd/system/quest1-steamvr.service", "unit")
+    subprocess.run([sh, "-c", body], cwd=tmp_path, check=True, env=dict(os.environ, ENV="", MAINPID="wrong"))
+    post = [l for l in (tmp_path / "unit").read_text().splitlines() if l.startswith("ExecStartPost=")]
+    assert len(post) == 1 and post[0].startswith("ExecStartPost=-+/bin/sh -c '") and post[0].endswith("'")
+    command = post[0].split("'", 1)[1][:-1].replace("/proc/", "proc-")
+    subprocess.run([sh, "-c", command.replace("/autogroup", "-autogroup")], cwd=tmp_path, check=True, env=dict(os.environ, MAINPID="42"))
+    assert (tmp_path / "proc-42-autogroup").read_text().strip() == "-10"

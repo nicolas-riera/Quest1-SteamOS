@@ -213,6 +213,12 @@ BindReadOnlyPaths=-/etc/quest1/qgl_config-steamvr.txt:/data/vendor/gpu/qgl_confi
 # GPU priority request: on Monado's kgsl ring, the warp could no longer preempt it.
 AmbientCapabilities=CAP_SYS_NICE
 ExecStart=/usr/local/bin/steamvr-q1 vrserver --keepalive
+# vrcompositor's render thread, real-time, asks vrserver questions and waits for each answer: ~100 when a controller
+# first appears (its parts, their files), during a frame. vrserver is a normal process, in line on the big cores behind
+# Steam and the stream. Its scheduling group (the kernel's autogroup, one a session: its own) gets the weight of nice
+# -10. First controllers during a stream with the dashboard open: the picture held 179 and 193 ms before, 85 and 87
+# after, the questions 213 and 223 ms in all before, 107 and 81 after (2026-12-22, docs/performance.md)
+ExecStartPost=-+/bin/sh -c 'echo -10 > /proc/\$MAINPID/autogroup'
 # vrcompositor, vrwebhelpers etc. are vrserver's children: stopping the unit stops all of SteamVR
 KillMode=control-group
 TimeoutStopSec=15
