@@ -745,3 +745,16 @@ On the 2026-12-18 worn boot the card was ready at 9.378 s, `q1splash-play: audio
 ready` at 9.771 s (during the earlier PipeWire restart, before the movie started), 270
 frames with 0 failed commits by 14.827 s, and the last frame held to the Monado handoff at
 20.543 s. The default sink was `quest1-output`; 0 units failed.
+
+## 2026-12-22: WirePlumber leaves the SoC's video nodes alone
+
+WirePlumber also watches cameras. At each boot, 10-12 s in, while the tracking's cameras power up, it opened every V4L2
+node of the SoC: the four camera sensors, the video decoder and encoder, the JPEG block and the display rotator. Each
+camera sensor logged kernel warnings with their stacks (`v4l2-ioctl.c:1039`, 27 a boot), and the JPEG block and the
+rotator were offered to apps as two cameras, "Unknown device (V4L2)". `holo-audio.sh` now writes
+`/etc/wireplumber/wireplumber.conf.d/50-quest1-video.conf`, which turns off the devices named after the SoC's own blocks
+(`platform-...qcom...`). A USB webcam comes through `a800000.ssusb` and does not match.
+
+Checked with one boot each, same boot image: 27 warnings -> 0, no video device left in `wpctl status`, the speakers, the
+microphone and its filters as before. Whether it is the camera power-up race of issue #21 is not known: that timeout was in
+neither boot. Not checked: a USB webcam plugged in.

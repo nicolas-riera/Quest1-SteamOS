@@ -4,6 +4,7 @@ quest1-standby runs `holo-audio start` again after each kernel suspend (the code
 not restart PipeWire: Steam's web helper never reconnects its audio, and Steam stayed silent after the first real
 suspend (2026-12-16). Only the call that makes the card (at boot) restarts PipeWire.
 """
+import re
 import shutil
 import subprocess
 import sys
@@ -50,3 +51,16 @@ def test_start_again_keeps_pipewire(tmp_path):
     assert any(c.startswith("amixer") for c in calls)  # the mixer is set up again
     assert any(c.startswith("alsaucm") for c in calls)
     assert not [c for c in calls if "restart" in c], calls
+
+
+def test_soc_video_nodes_are_not_cameras():
+    """WirePlumber opened the tracking cameras' sensors, the decoder and the rotator at each boot, and offered two of
+    them to apps as cameras (2026-12-22). A USB webcam must still get through."""
+    text = SOURCE.read_text(encoding="utf-8")
+    conf = re.search(r"50-quest1-video\.conf <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
+    rule = re.search(r'device\.name = "~([^"]+)"', conf).group(1)
+    # WirePlumber's own names (monitors/v4l2/name-device.lua), as on the headset
+    for name in ("platform-c900000.qcom_mdss_rotator", "platform-ca0c000.qcom_cci_oculus_camera_0",
+                 "platform-caa0000.qcom_jpeg", "platform-cc00000.qcom_vidc", "platform-cc00000.qcom_vidc.2"):
+        assert re.search(rule, "v4l2_device." + name), name
+    assert not re.search(rule, "v4l2_device.platform-a800000.ssusb-usb-0_1_1.0")

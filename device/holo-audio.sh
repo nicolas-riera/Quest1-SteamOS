@@ -433,6 +433,19 @@ monitor.alsa.rules = [
   }
 ]
 EOF
+	# WirePlumber's camera monitor opened every V4L2 node of the SoC while the cameras of the tracking power up: the four
+	# camera sensors, the video decoder and encoder, the JPEG block and the display rotator (27 kernel warnings with
+	# their stacks at each boot, 10-12 s), then offered the last two to apps as cameras (2026-12-22). None is one. A USB
+	# webcam (platform-a800000.ssusb-usb-...) does not match and still works.
+	cat > /etc/wireplumber/wireplumber.conf.d/50-quest1-video.conf <<'EOF'
+# Quest 1 (holo-audio.sh): the SoC's own V4L2 nodes are not cameras for apps
+monitor.v4l2.rules = [
+  {
+    matches = [ { device.name = "~v4l2_device.platform-.*qcom.*" } ]
+    actions = { update-props = { device.disabled = true } }
+  }
+]
+EOF
 	cat > /etc/pipewire/pipewire.conf.d/50-quest1-audio.conf <<'EOF'
 # Quest 1 (holo-audio.sh): speaker/headphone output and microphone on MultiMedia1 (hw:0,0)
 context.objects = [
