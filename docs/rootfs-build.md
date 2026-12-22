@@ -192,6 +192,9 @@ power key hold, unplug timer), then once SteamOS is flashed the real trigger (po
 2026-12-17, first check on the headset: the mode detection works, the headset charged (~247 mA, orange LED), but
 Meta's charger ran with the failing HIDL calls above — that is what led to the removal.
 
+2026-12-22: `/dev/fb0` appears a few seconds into this boot, after q1charger looked for it once: the panels were not turned
+off and the bootloader's picture could stay on them for the whole charge. It now tries for 10 s. Not checked on the headset.
+
 ### Direct handoff on plugged-in shutdown (2026-12-18)
 
 Powering off on USB used to start the hardware again just to reach charger mode. The wearer saw a
