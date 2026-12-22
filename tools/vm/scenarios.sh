@@ -20,7 +20,7 @@ over() { qemu-img create -q -f qcow2 -b "$1" -F "$2" "$3"; }
 # vm NAME DISK TIMEOUT [JOB] : one start; its console in WORK/NAME.log
 vm() {
 	local job=(); [ -z "${4:-}" ] || job=(--job "$4" --share "$W/share")
-	python3 "$HERE/vm.py" run "$2" --kernel "$KERNEL" --initrd "$W/rd.gz" --log "$W/$1.log" --timeout "$3" "${job[@]}" ||
+	python3 "$HERE/vm.py" run "$2" --kernel "$KERNEL" --initrd "$W/rd.gz" --log "$W/$1.log" --timeout "$3" ${job[@]+"${job[@]}"} ||
 		fail "$1: still running after $3 s"
 }
 fail() { echo "FAILED $1"; for l in "$W"/*.log; do echo "--- $l"; tail -n 40 "$l"; done; exit 1; }
