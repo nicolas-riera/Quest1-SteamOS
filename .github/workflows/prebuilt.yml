@@ -53,7 +53,8 @@ on:
 concurrency:
   # one run per pull request, and one for main: a pull request's build never cancels main's
   group: prebuilt-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # a pull request's new push replaces its old build; on main the newer build waits (a cancelled run shows as failed)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

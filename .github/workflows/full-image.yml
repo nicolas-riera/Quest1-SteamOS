@@ -39,13 +39,9 @@ on:
       - '!installer/micro-init'
       - '!device/q1-vrapi-extract.sh'
 
-concurrency:
-  # one at a time: a newer run replaces the one in progress (each downloads ~10 GB)
-  group: full-image
-  cancel-in-progress: true
-
 permissions:
   contents: read
+  actions: read  # turn: the prebuilt runs of this commit
 
 # `shell: bash` runs bash with -o pipefail; GitHub's default (bash -e) does not, and on the first run (2026-12-18)
 # build_image.py failed behind its `| grep -v @progress` while the step stayed green
@@ -54,12 +50,29 @@ defaults:
     shell: bash
 
 jobs:
+  # after prebuilt: only a green build of main (a pull request's build publishes nothing). After a push that prebuilt
+  # builds too: nothing, prebuilt's end starts this workflow again (a skipped job is green, a cancelled one is red)
+  turn:
+    name: this run's turn, or prebuilt's first
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.turn.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: turn
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/image_turn.py | tee -a "$GITHUB_OUTPUT"
+
   image:
     name: build the image from scratch and check it
-    # after prebuilt: only a green build of main (a pull request's build publishes nothing)
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    needs: turn
+    if: needs.turn.outputs.run == 'true'
+    concurrency:
+      # one at a time (each downloads ~10 GB): a newer run waits for the one in progress, it does not cancel it
+      group: full-image
+      cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     env:

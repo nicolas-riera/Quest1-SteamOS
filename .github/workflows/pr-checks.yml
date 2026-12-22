@@ -14,7 +14,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  # a pull request's new push replaces its old checks; each commit pushed to main keeps its own
+  group: pr-checks-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:

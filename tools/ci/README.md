@@ -5,6 +5,9 @@
   committing: `python3 tools/ci/pr_checks.py origin/main`.
 - `local-ci.sh` and `miniact.py`: run a workflow of `.github/workflows` on the PC before pushing, as GitHub would.
 - `image_tests.py`: the checks of a whole built image, run by `.github/workflows/full-image.yml` (below).
+- `image_turn.py`: the first job of `full-image.yml`: a push that `prebuilt.yml` builds too leaves the image to the run
+  that prebuilt's end starts. No run of main cancels another (2026-12-22): GitHub shows a cancelled run as a failed one.
+  An image run waits for the one in progress; only a third one within its ~20 minutes takes the waiting one's place.
 
 ## The full image build (`full-image.yml`, `image_tests.py`)
 

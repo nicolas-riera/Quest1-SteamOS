@@ -166,6 +166,8 @@ COMPONENTS = {
                    headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
     "bootanim": dict(owns=["tools/bootanim/"], build=None, tests=["tests/test_bootanim.py"],
                      headset="the boot animation (q1splash)"),
+    "image-turn": dict(owns=["tools/ci/image_turn.py"], build=None, tests=["tests/test_image_turn.py"],
+                       headset="nothing (GitHub's runs)"),
     "image-tests": dict(owns=["tools/ci/image_tests.py"], build=None, tests=["tests/test_image_tests.py"],
                         headset="the mounts, ldd, pacman and the container boot: on GitHub only (full-image.yml)"),
 }
