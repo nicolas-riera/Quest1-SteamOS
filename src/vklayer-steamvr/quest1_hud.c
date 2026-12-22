@@ -208,6 +208,7 @@ static void *qh_make(void *arg)
 			}
 		}
 	pthread_mutex_lock(&sc->mutex);
+	sc->hud_used_ns = now_ns();
 	sc->hud_made = true;
 	pthread_mutex_unlock(&sc->mutex);
 	LOG("head-locked overlays: drawn apart, %u x 2 buffers %ux%u (%s)\n",
@@ -254,6 +255,48 @@ static bool qh_send_locked(struct qd_swapchain *sc, int fd)
 		}
 	sc->hud_sent_sock = fd + 1;
 	return true;
+}
+
+//! No head-locked overlay for QH_IDLE_NS: the buffers go, here and in Monado (Q1D_BUFFER of width 0), ~80 MB; asked for
+//! again at the next one. Call with sc->mutex held, from qs_mon_present: no frame being recorded draws into them then
+//! (qh_before_draw comes first in a frame, on the same thread), no image has a frame that shows them, and the last draw
+//! into them is long done.
+#define QH_IDLE_NS 10000000000ull
+static void qh_release_idle_locked(struct qd_swapchain *sc)
+{
+	if (!sc->hud_made || now_ns() - sc->hud_used_ns < QH_IDLE_NS)
+		return;
+	for (uint32_t i = 0; i < sc->count; i++)
+		if (sc->hud_of[i])
+			return;
+	pthread_join(sc->hud_thread, NULL); // (done: it set hud_made)
+	sc->hud_thread_running = false;
+	for (int s = 0; s < Q1D_HUD_SETS; s++)
+		for (int h = 0; h < 2; h++) {
+			if (!sc->hud_image[s][h])
+				continue;
+			if (sc->hud_sent_sock == sc->mon_sock + 1) {
+				struct q1d_msg m;
+				memset(&m, 0, sizeof(m));
+				m.type = Q1D_BUFFER;
+				m.index = (uint32_t)s;
+				m.half = 2 + (uint32_t)h;
+				m.stream.buf = -1;
+				send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL);
+			}
+			qs_scene_twins_free(sc, sc->hud_image[s][h]);
+			sc->DestroyImage(sc->device, sc->hud_image[s][h], NULL);
+			sc->FreeMemory(sc->device, sc->hud_memory[s][h], NULL);
+			qs_ahb.release(sc->hud_ahb[s][h]);
+			sc->hud_image[s][h] = VK_NULL_HANDLE;
+			sc->hud_memory[s][h] = VK_NULL_HANDLE;
+			sc->hud_ahb[s][h] = NULL;
+			sc->hud_known[s][h] = false;
+			memset(&sc->hud_dirty[s][h], 0, sizeof(sc->hud_dirty[s][h]));
+		}
+	sc->hud_made = false;
+	sc->hud_sent_sock = 0;
+	LOG("head-locked overlays: none for %llu s: their buffers freed\n", QH_IDLE_NS / 1000000000ull);
 }
 
 //! The load variant of render pass rp (the one rpmerge continues with, else the clear-less one), or rp.
@@ -314,6 +357,7 @@ static bool qh_before_draw(VkCommandBuffer cb, uint32_t n)
 		r[3] = fmaxf(r[3], rect[3]);
 	}
 	sc->hud_of[idx] = ((uint32_t)set + 1) | (sc->hud_of[idx] & 0x300) | (1u << (8 + eye));
+	sc->hud_used_ns = now_ns();
 	pthread_mutex_unlock(&sc->mutex);
 
 	struct device *d = device_of(cb);

@@ -110,6 +110,22 @@ static int qs_reserve(struct qd_swapchain **out)
 	return r;
 }
 
+//! The twins that draw into gralloc buffer `half`, which goes: none of them is in use.
+static void qs_scene_twins_free(struct qd_swapchain *sc, VkImage half)
+{
+	pthread_mutex_lock(&qs_scene_lock);
+	for (unsigned i = 0; i < qs_nstwins;) {
+		if (qs_stwins[i].half != (uint64_t)half) {
+			i++;
+			continue;
+		}
+		((PFN_vkDestroyFramebuffer)sc->d->gdpa(sc->device, "vkDestroyFramebuffer"))(sc->device, (VkFramebuffer)qs_stwins[i].twin, NULL);
+		((PFN_vkDestroyImageView)sc->d->gdpa(sc->device, "vkDestroyImageView"))(sc->device, (VkImageView)qs_stwins[i].view, NULL);
+		qs_stwins[i] = qs_stwins[--qs_nstwins];
+	}
+	pthread_mutex_unlock(&qs_scene_lock);
+}
+
 //! Scene mode: the twin of scene framebuffer `fb` whose scene attachment is gralloc buffer `half` (made at first use).
 static VkFramebuffer qs_scene_twin(VkDevice device, VkFramebuffer fb, VkImage half)
 {

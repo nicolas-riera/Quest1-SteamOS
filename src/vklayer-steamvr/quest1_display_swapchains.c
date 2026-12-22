@@ -76,6 +76,7 @@ struct qd_swapchain
 	bool hud_made, hud_failed;     //!< under mutex
 	pthread_t hud_thread;          //!< makes them (qh_ready)
 	bool hud_thread_running;
+	uint64_t hud_used_ns;          //!< the last draw into them (qh_release_idle_locked)
 	struct qhr hud_dirty[Q1D_HUD_SETS][2]; //!< where each buffer holds anything (quest1_hud_rect.h)
 	bool hud_known[Q1D_HUD_SETS][2];
 	int hud_sent_sock;              //!< 1 + the Monado socket the buffers went to, 0 none

@@ -38,6 +38,16 @@ by second picture above, and what the PC's buttons wait for. Not judged worn yet
 Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
 and back at 80 MB/s each way and the headset hardly answered for a minute.
 
+## 2026-12-22: the buffers of the volume and the notifications given back
+
+The first overlay fixed to the head (the volume, a notification) has 8 buffers made for such overlays, ~80 MB, and they stayed
+until SteamVR stopped. They go now once no such overlay was drawn for 10 s, here and in Monado (a `Q1D_BUFFER` of width 0, as for
+the stream's pictures), and are asked for again at the next one, by a thread. Three times in a row with a test build that takes a
+still overlay for a head-locked one: made, 14 s later freed, 80-100 MB more available after each, 71.8 fps all along.
+
+Found on the way: Monado's descriptor pool for these buffers holds one set of them, and what a freed buffer had taken never went
+back (4 a stream, 16 a volume, of 30). The Adreno driver had let it pass so far. They go back now.
+
 ## 2026-12-22: the display's own threads made to free memory
 
 With little memory left, Monado's vsync thread and the display's commit held pictures for 130 to 1800 ms, vsyncs missed,

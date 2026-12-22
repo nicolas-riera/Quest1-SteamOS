@@ -1741,10 +1741,10 @@ index 0000000..d74b6a8
 +};
 diff --git a/src/xrt/compositor/main/comp_window_mdp_direct.c b/src/xrt/compositor/main/comp_window_mdp_direct.c
 new file mode 100644
-index 0000000..c31a1a3
+index 0000000..f5de0dd
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_direct.c
-@@ -0,0 +1,552 @@
+@@ -0,0 +1,567 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_direct.c: part of comp_window_mdp.c (included there, not built alone):
@@ -1815,7 +1815,7 @@ index 0000000..c31a1a3
 +static void
 +warp_free(struct mdp_target *t);
 +static void
-+warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b);
++warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
 +
 +static void
 +spect_stop(struct mdp_target *t);
@@ -1909,8 +1909,23 @@ index 0000000..c31a1a3
 +			continue;
 +		}
 +		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
-+			// the head-locked overlays' buffers, after the frames' ones (same size)
++			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
++			// freed it: no such overlay for a while), no handle follows
 +			AHardwareBuffer *ahb = NULL;
++			if (m.width == 0) {
++				pthread_mutex_lock(&D->lock);
++				struct direct_buf *b = &D->hud[m.index][m.half - 2];
++				if (t->has_init_vulkan) {
++					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
++				}
++				if (b->ahb != NULL) {
++					AHardwareBuffer_release(b->ahb);
++				}
++				*b = (struct direct_buf){0};
++				pthread_mutex_unlock(&D->lock);
++				U_LOG_W("mdp: head-locked overlays' buffer %u/%u released by the layer", m.index, m.half - 2);
++				continue;
++			}
 +			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
 +				U_LOG_E("mdp: cannot receive a buffer from the layer");
 +				direct_disconnect(t);
@@ -1933,7 +1948,7 @@ index 0000000..c31a1a3
 +				pthread_mutex_lock(&D->lock);
 +				struct direct_buf *b = &D->stream[m.index];
 +				if (t->has_init_vulkan) {
-+					warp_free_buf_vk(&t->base.c->base.vk, b);
++					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 +				}
 +				if (b->ahb != NULL) {
 +					AHardwareBuffer_release(b->ahb);
@@ -1952,7 +1967,7 @@ index 0000000..c31a1a3
 +			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
 +			struct direct_buf *b = &D->stream[m.index];
 +			if (t->has_init_vulkan) {
-+				warp_free_buf_vk(&t->base.c->base.vk, b);
++				warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 +			}
 +			if (b->ahb != NULL) {
 +				AHardwareBuffer_release(b->ahb);
@@ -4130,10 +4145,10 @@ index 0000000..5de9b49
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..8a7fc80
+index 0000000..9c1e109
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1217 @@
+@@ -0,0 +1,1225 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -4562,8 +4577,15 @@ index 0000000..8a7fc80
 +}
 +
 +static void
-+warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b)
++warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b)
 +{
++	// back to the pool (2026-12-22: they were not, and a stream or a volume shown took 4 to 16 of its 30 each time)
++	const VkDescriptorSet sets[2] = {b->set, b->combo};
++	if (sets[0] != VK_NULL_HANDLE || sets[1] != VK_NULL_HANDLE) { // (not one of vk_bundle's functions)
++		PFN_vkFreeDescriptorSets free_sets =
++		    (PFN_vkFreeDescriptorSets)vk->vkGetDeviceProcAddr(vk->device, "vkFreeDescriptorSets");
++		free_sets(vk->device, dpool, 2, sets); // null ones are ignored
++	}
 +	if (b->fb != VK_NULL_HANDLE) {
 +		vk->vkDestroyFramebuffer(vk->device, b->fb, NULL);
 +	}
@@ -4651,7 +4673,7 @@ index 0000000..8a7fc80
 +	};
 +	if (vk->vkAllocateMemory(vk->device, &mai, NULL, &b->mem) != VK_SUCCESS ||
 +	    vk->vkBindImageMemory(vk->device, b->image, b->mem, 0) != VK_SUCCESS) {
-+		warp_free_buf_vk(vk, b);
++		warp_free_buf_vk(vk, D->vk.dpool, b);
 +		return false;
 +	}
 +	VkImageViewCreateInfo vci = {
@@ -4670,7 +4692,7 @@ index 0000000..8a7fc80
 +		                                      VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_A};
 +	}
 +	if (vk->vkCreateImageView(vk->device, &vci, NULL, &b->view) != VK_SUCCESS) {
-+		warp_free_buf_vk(vk, b);
++		warp_free_buf_vk(vk, D->vk.dpool, b);
 +		return false;
 +	}
 +	if (output) {
@@ -4684,7 +4706,7 @@ index 0000000..8a7fc80
 +		    .layers = 1,
 +		};
 +		if (vk->vkCreateFramebuffer(vk->device, &fci, NULL, &b->fb) != VK_SUCCESS) {
-+			warp_free_buf_vk(vk, b);
++			warp_free_buf_vk(vk, D->vk.dpool, b);
 +			return false;
 +		}
 +	} else {
@@ -4695,7 +4717,7 @@ index 0000000..8a7fc80
 +		    .pSetLayouts = &D->vk.dsl,
 +		};
 +		if (vk->vkAllocateDescriptorSets(vk->device, &dai, &b->set) != VK_SUCCESS) {
-+			warp_free_buf_vk(vk, b);
++			warp_free_buf_vk(vk, D->vk.dpool, b);
 +			return false;
 +		}
 +		VkDescriptorImageInfo ii = {b->hud ? D->vk.hud_sampler : D->vk.sampler, b->view,
@@ -4993,6 +5015,7 @@ index 0000000..8a7fc80
 +	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
 +	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2 * 3};
 +	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
++	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
 +	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2,
 +	                                   .poolSizeCount = 1,
 +	                                   .pPoolSizes = &psz};
@@ -5241,21 +5264,21 @@ index 0000000..8a7fc80
 +	spect_stop(t);
 +	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 +		for (int h = 0; h < 2; h++) {
-+			warp_free_buf_vk(vk, &D->buf[i][h]);
++			warp_free_buf_vk(vk, D->vk.dpool, &D->buf[i][h]);
 +		}
 +	}
 +	for (int k = 0; k < Q1D_HUD_SETS; k++) {
 +		for (int h = 0; h < 2; h++) {
-+			warp_free_buf_vk(vk, &D->hud[k][h]);
++			warp_free_buf_vk(vk, D->vk.dpool, &D->hud[k][h]);
 +		}
 +	}
 +	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
-+		warp_free_buf_vk(vk, &D->stream[k]);
++		warp_free_buf_vk(vk, D->vk.dpool, &D->stream[k]);
 +	}
 +	for (int k = 0; k < WARP_OUT_SETS; k++) {
 +		for (int h = 0; h < 2; h++) {
 +			struct direct_buf *b = &D->out[k][h];
-+			warp_free_buf_vk(vk, b);
++			warp_free_buf_vk(vk, D->vk.dpool, b);
 +			if (b->ahb != NULL) {
 +				AHardwareBuffer_release(b->ahb);
 +			}

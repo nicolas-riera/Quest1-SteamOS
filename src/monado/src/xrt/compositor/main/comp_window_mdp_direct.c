@@ -68,7 +68,7 @@ direct_flush_commits(struct mdp_direct *D)
 static void
 warp_free(struct mdp_target *t);
 static void
-warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b);
+warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b);
 
 static void
 spect_stop(struct mdp_target *t);
@@ -162,8 +162,23 @@ direct_thread_func(void *ptr)
 			continue;
 		}
 		if (m.type == Q1D_BUFFER && (m.half == 2 || m.half == 3) && m.index < Q1D_HUD_SETS) {
-			// the head-locked overlays' buffers, after the frames' ones (same size)
+			// the head-locked overlays' buffers, after the frames' ones (same size); width 0: none any more (the layer
+			// freed it: no such overlay for a while), no handle follows
 			AHardwareBuffer *ahb = NULL;
+			if (m.width == 0) {
+				pthread_mutex_lock(&D->lock);
+				struct direct_buf *b = &D->hud[m.index][m.half - 2];
+				if (t->has_init_vulkan) {
+					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
+				}
+				if (b->ahb != NULL) {
+					AHardwareBuffer_release(b->ahb);
+				}
+				*b = (struct direct_buf){0};
+				pthread_mutex_unlock(&D->lock);
+				U_LOG_W("mdp: head-locked overlays' buffer %u/%u released by the layer", m.index, m.half - 2);
+				continue;
+			}
 			if (D->recv_handle(D->client_fd, &ahb) != 0 || ahb == NULL) {
 				U_LOG_E("mdp: cannot receive a buffer from the layer");
 				direct_disconnect(t);
@@ -186,7 +201,7 @@ direct_thread_func(void *ptr)
 				pthread_mutex_lock(&D->lock);
 				struct direct_buf *b = &D->stream[m.index];
 				if (t->has_init_vulkan) {
-					warp_free_buf_vk(&t->base.c->base.vk, b);
+					warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 				}
 				if (b->ahb != NULL) {
 					AHardwareBuffer_release(b->ahb);
@@ -205,7 +220,7 @@ direct_thread_func(void *ptr)
 			pthread_mutex_lock(&D->lock); // (the warp holds it while the GPU reads: its import can go)
 			struct direct_buf *b = &D->stream[m.index];
 			if (t->has_init_vulkan) {
-				warp_free_buf_vk(&t->base.c->base.vk, b);
+				warp_free_buf_vk(&t->base.c->base.vk, D->vk.dpool, b);
 			}
 			if (b->ahb != NULL) {
 				AHardwareBuffer_release(b->ahb);
