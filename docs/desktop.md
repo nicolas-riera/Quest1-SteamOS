@@ -271,6 +271,15 @@ dashboard like on the Frame.
   renderer found at the first upload; worn, Redout 2 streamed in theater mode, the window moved, the ring taken round
   5 times, no abort (user: "the theater mode patch works").
 
+### Windows that come back (2026-12-22)
+
+From the review of the whole repository, found by reading. An overlay's key was made from the window's id, and a parked
+overlay keeps its key: when its first window came back while another used the overlay, the new one could not be made (key
+in use) and the app was not shown. The keys are now numbers that are never used twice. The X server also gives the ids of a
+client that left to a later one: q1apps still took such an app for one of Steam's own windows and ignored it. A Steam client
+is now forgotten with its last window. Not checked on the headset yet: `tools/headset-dev/q1apps-menus.sh`, and Steam
+restarted with an app opened after it.
+
 ### Remote Play spectator (the VR view in the stream)
 
 On the Frame, a Remote Play stream from the headset shows what the wearer sees. Here the streamed screen is `:1`;

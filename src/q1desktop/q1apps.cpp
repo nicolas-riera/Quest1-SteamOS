@@ -728,7 +728,8 @@ static void app_create(Window group, XID client, Window w)
 		a.show_next = now_s() + 0.3;
 	} else {
 		char key[64];
-		snprintf(key, sizeof(key), "quest1.app.%lx", group);
+		static unsigned made; // not the window: a parked overlay keeps its key, and its first window may come back
+		snprintf(key, sizeof(key), "quest1.app.%u", made++);
 		a.key = key;
 		EVROverlayError oe = VROverlay()->CreateDashboardOverlay(a.key.c_str(), a.name.c_str(), &a.ov, &a.thumb);
 		if (oe != VROverlayError_None) {
@@ -845,6 +846,24 @@ static Window group_for(Window w, const Win &v)
 		XFree(kids);
 	}
 	return best != None ? best : w;
+}
+
+//! A window of one of Steam's X clients is gone. With its last one the client is forgotten: the X server gives the ids of
+//! a client that left to a later one, and an app that got them was ignored, under the cover.
+static void steam_window_gone(Window w)
+{
+	auto it = steam_clients.find(client_of(w));
+	if (it == steam_clients.end())
+		return;
+	Window r, p, *kids = nullptr;
+	unsigned n = 0;
+	bool left = !XQueryTree(dpy, root, &r, &p, &kids, &n);
+	for (unsigned i = 0; i < n && !left; i++)
+		left = kids[i] != w && client_of(kids[i]) == *it;
+	if (kids)
+		XFree(kids);
+	if (!left)
+		steam_clients.erase(it);
 }
 
 static void win_mapped(Window w)
@@ -1137,6 +1156,7 @@ int main()
 				break;
 			case DestroyNotify:
 				win_gone(e.xdestroywindow.window);
+				steam_window_gone(e.xdestroywindow.window);
 				break;
 			case ReparentNotify:
 				if (e.xreparent.parent != root)
