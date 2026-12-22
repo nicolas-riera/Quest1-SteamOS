@@ -2922,7 +2922,10 @@ the lights flash, the scene is dark again. A picture left out is re-projected li
 most, which was 717 of the 1006 runs of 2026-12-03. What it no longer hides: the PC's longer black runs, and black ones with the
 dashboard drawn on them.
 
-Checked: `test_blackhold.c` (the glitch, 30 s of flashing lights, cuts to black). Not on the headset yet, nor worn.
+Checked: `test_blackhold.c` (the glitch, 30 s of flashing lights, cuts to black), and on the headset on 2026-12-23 with the stream
+simulator: a dark scene with a moving lit part, bright lights for 14 pictures of every 44, and 2 all-black pictures every 180, 20 s
+through each layer on the same boot. Before, each dark part was held (runs of 29 and 30 pictures, 0.4 s, one after the other); now
+none, and the all-black pictures were left out. The rate was the same, 71 to 71.8 a second. Not judged worn yet.
 
 ## 2026-12-22: a picture that comes late made the next ones late too (issues #45, #161)
 
