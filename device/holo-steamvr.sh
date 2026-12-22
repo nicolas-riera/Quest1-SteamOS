@@ -182,6 +182,9 @@ export QUEST1_DISPLAY_SIZE=${QUEST1_DISPLAY_SIZE:-1836x1020}
 [ -f /etc/quest1-direct-nofull ] && export QUEST1_DIRECT_NO_FULL_PASS=1 # debug
 [ -f /etc/quest1-spirv-dump ] && export QUEST1_COMPAT_SPIRV=2 # debug
 prog=${1:-vrserver}; [ $# -gt 0 ] && shift
+# Steam ending no longer takes vrserver down with it (src/steamhold)
+[ "$prog" = vrserver ] && [ -e /usr/local/lib/libquest1_steamhold.so ] &&
+	export LD_PRELOAD=$LD_PRELOAD:/usr/local/lib/libquest1_steamhold.so
 # the "Oculus Quest" page of SteamVR's settings: vrserver reads its settings schema from VR_SETTINGSSCHEMA_FILE when
 # set (a path relative to its resources directory); this SteamVR's own schema with driver_quest1's section added, made
 # again at each start (SteamVR updates)

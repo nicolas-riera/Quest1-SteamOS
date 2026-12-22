@@ -2784,3 +2784,24 @@ call; another build of vrcompositor without them gets the plain `operator delete
 The same test with it: 45 rounds, 0 crashes, the same process all along, and 55 lines `Failed to create a new FD for resource 0x0`
 in vrcompositor.txt: the uses too many, turned into errors. A first version that kept the textures only still crashed at the 8th
 round.
+
+## 2026-12-22: SteamVR no longer ends when Steam does (vrserver)
+
+20 Steam restarts in a row with SteamVR running: at the last one vrserver died (signal 11), and vrcompositor, the dashboard and
+the rest with it. The dump, read on the headset: its main thread ran code of `steamclient.so`, called by
+`SteamAPI_ReleaseCurrentThreadMemory` (vrserver `+0x2cf024`, in its loop, after a look at a flag and with no lock), and that
+library was not mapped any more. `SteamAPI_Shutdown`, on vrserver's thread for Steam, clears its pointers and calls `dlclose`
+right away.
+
+The remedy is `src/steamhold`, preloaded into vrserver by `steamvr-q1`: before a `dlclose` of `steamclient.so` it waits 100 ms,
+in the thread that asked, so that a call that was under way returns first. Valve's binaries are not changed, every other library
+is closed as before. `test_steamhold.c` plays the two threads with a library of its own: it crashes with glibc's `dlclose`.
+
+**The wait has to be in the caller.** A first version returned at once and closed 3 s later from a thread. vrserver looks for the
+new Steam every 0.5 s: it got the old library again, with its old state, instead of a fresh copy, and one of Steam's worker
+threads crashed in it at the second restart. That crash is also what broke Steam's shared memory (docs/frame-mode.md, "What
+the picture needs is never given up").
+
+On the headset, 40 Steam restarts in a row, 25 s apart, with SteamVR running: the same vrserver and the same vrcompositor from the
+first to the last, no tracking stop, 69.8-71.8 fps at the least. Before it, 20 stream starts and ends in a row on the same
+vrcompositor (issues #12, #38, #39).

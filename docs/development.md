@@ -51,7 +51,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/btsdpmtu/` | bluetoothd reads service records with a large MTU: WMR controllers work right after pairing |
 | `src/q1denoise/` | The fan's noise filtered out of the microphone (a LADSPA plugin for PipeWire) |
 | `src/q1led/`, `src/q1black/` | The power LED and its effects; a black frame on the panels while Monado is stopped |
-| `src/frameid/`, `src/gamescopeid/`, `src/bionictls/`, `src/texhold/` | Shims: what vrcompositor deletes too early (texhold), the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
+| `src/frameid/`, `src/gamescopeid/`, `src/bionictls/`, `src/texhold/`, `src/steamhold/` | Shims: what vrcompositor deletes too early (texhold), Steam's library unloaded under vrserver (steamhold), the Steam client's Steam Frame checks, its gamescope check (quick menu tabs), Android's bionic TLS for libhybris |
 | `src/mdptest/`, `src/vdectest/`, `src/lsetest/` | Tests of the display path, the video decoder and the kernel's LSE emulation |
 | `src/qbridge/` | An older experiment (Monado frames handed to Meta's runtime under Android), unused natively |
 | `tools/` | Build scripts (kernel, boot image, system image), helpers on the PC side; `tools/headset-dev/` debugging helpers; `tools/q1view/` the passthrough's room in 3D on the PC, with a free camera |
