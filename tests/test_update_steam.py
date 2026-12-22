@@ -21,7 +21,7 @@ def helper(tmp, name="steamos-update"):
     body = re.search(name + r" <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
     p = tmp / name
     p.write_text(body.replace("/run/quest1-update", str(tmp)).replace("/etc/quest1/update.conf", str(tmp / "update.conf")),
-                 encoding="utf-8", newline="\n")
+                 encoding="utf-8")
     return str(p)
 
 
