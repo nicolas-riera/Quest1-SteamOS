@@ -64,3 +64,52 @@ def test_soc_video_nodes_are_not_cameras():
                  "platform-caa0000.qcom_jpeg", "platform-cc00000.qcom_vidc", "platform-cc00000.qcom_vidc.2"):
         assert re.search(rule, "v4l2_device." + name), name
     assert not re.search(rule, "v4l2_device.platform-a800000.ssusb-usb-0_1_1.0")
+
+
+@pytest.fixture
+def adsp(tmp_path, monkeypatch):
+    """quest1-jack's Adsp on a made-up DSP, with the commands it runs in .calls."""
+    pytest.importorskip("fcntl")  # not on Windows
+    code = re.search(r"/usr/local/bin/quest1-jack <<'EOF'\n(.*?)\nEOF\n", SOURCE.read_text(encoding="utf-8"), re.S).group(1)
+    mod = {"__name__": "quest1_jack"}
+    exec(compile(code, "quest1-jack", "exec"), mod)
+    for name, value in (("state", "ONLINE"), ("crash_count", "0"), ("pcm", "state: RUNNING")):
+        (tmp_path / name).write_text(value + "\n")
+    calls = []
+
+    def run(cmd, **_):
+        calls.append(" ".join(cmd[-3:]))
+        out = "[1.0] adsp subsystem failure reason: test.\n" if cmd == ["dmesg"] else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(mod["subprocess"], "run", run)
+    monkeypatch.setattr(mod["time"], "sleep", lambda s: None)
+    a = mod["Adsp"](str(tmp_path))
+    a.PCM, a.LOG = str(tmp_path / "pcm"), str(tmp_path / "log")
+    a.calls, a.dir = calls, tmp_path
+    return a
+
+
+def test_adsp_crash_closes_the_sound_and_opens_it_again(adsp):
+    """2026-12-22: PipeWire kept the PCM of a crashed ADSP and tried it 40 000 times a second for 7 minutes."""
+    assert not adsp.step() and not adsp.calls  # nothing to do while it runs
+    (adsp.dir / "crash_count").write_text("1\n")
+    (adsp.dir / "state").write_text("OFFLINING\n")
+    assert not adsp.step()
+    assert adsp.calls[0] == "suspend-sink quest1-output 1"  # first of all
+    assert "failure reason: test" in (adsp.dir / "log").read_text()
+    n = len(adsp.calls)
+    assert not adsp.step() and len(adsp.calls) == n  # still away: closed once
+    (adsp.dir / "state").write_text("ONLINE\n")
+    assert adsp.step()
+    assert "pacat --raw --device=quest1-output" in adsp.calls[n:]
+    assert not [c for c in adsp.calls if "systemctl" in c or "pipewire" in c]
+    n = len(adsp.calls)
+    assert not adsp.step() and len(adsp.calls) == n
+
+
+def test_adsp_back_before_it_was_seen_away(adsp):
+    """The reload takes under a second: only the count tells that it happened."""
+    (adsp.dir / "crash_count").write_text("1\n")
+    assert adsp.step()
+    assert adsp.calls[0] == "suspend-sink quest1-output 1" and adsp.calls[-1] == "pacat --raw --device=quest1-output"

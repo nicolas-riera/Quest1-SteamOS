@@ -342,11 +342,14 @@ install_jack() {
 	# switched the output on a plug any more (user, 2026-12-03: "neither jack works, whatever I plug, nothing
 	# happens"). The codec driver reports both jacks (left/right detect GPIOs) as SW_HEADPHONE_INSERT on its
 	# "... Headphone Jack" input device: this daemon applies `holo-audio output` on each change, and once at start.
+	# It also reopens the sound after a crash of the ADSP (class Adsp): one more daemon would cost its memory.
 	cat > /usr/local/bin/quest1-jack <<'EOF'
 #!/usr/bin/python3
-# Quest 1 3.5 mm jacks -> holo-audio output headphones|speaker (docs/audio.md).
+# Quest 1 3.5 mm jacks -> holo-audio output headphones|speaker, and the sound back after an ADSP crash (docs/audio.md).
 import fcntl
+import glob
 import os
+import select
 import struct
 import subprocess
 import sys
@@ -374,6 +377,96 @@ def apply(plugged, why):
     print(f"quest1-jack: {why}: {out}{' (' + r.stdout.strip() + ')' if r.stdout.strip() else ''}", flush=True)
 
 
+class Adsp:
+    """The audio DSP crashed: close the PCM at once, open it again when the DSP is back.
+
+    The kernel reloads a crashed ADSP by itself, but a PCM opened before gives an error at every call until it is closed.
+    PipeWire does not close it: its real-time thread tried again some 40 000 times a second, each try two lines in
+    the logs. On 2026-12-22 that lasted 7 minutes: SteamVR's locks ran out of time, Steam's web helper crashed, the picture
+    froze. Suspending the node closes the PCM; PipeWire itself stays, as Steam's sound never comes back after its restart.
+    """
+
+    NODES = (("sink", "quest1-output"), ("source", "quest1-mic"))
+    PCM = "/proc/asound/card0/pcm0p/sub0/status"
+    LOG, LOG_MAX = "/var/log/quest1-adsp.log", 65536
+
+    def __init__(self, base):
+        self.base = base
+        self.fd = os.open(base + "/state", os.O_RDONLY)  # the kernel wakes a poll() on it at each change
+        self.crashes, self.closed = self.count(), False
+
+    @staticmethod
+    def find():
+        for name in glob.glob("/sys/bus/msm_subsys/devices/*/name"):
+            with open(name) as f:
+                if f.read().strip() == "adsp":
+                    return os.path.dirname(name)
+        return None
+
+    def count(self):
+        with open(self.base + "/crash_count") as f:
+            return int(f.read())
+
+    def online(self):
+        return os.pread(self.fd, 64, 0).strip() == b"ONLINE"
+
+    @staticmethod
+    def user(*cmd, data=None):
+        try:
+            return subprocess.run(["runuser", "-u", "steamos", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000", *cmd],
+                                  input=data, capture_output=True, timeout=10).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+    def close(self):
+        return all([self.user("pactl", f"suspend-{kind}", node, "1") for kind, node in self.NODES])
+
+    def playing(self):
+        try:
+            with open(self.PCM) as f:
+                return "RUNNING" in f.read()
+        except OSError:
+            return False
+
+    def note(self):
+        """The DSP's own words, before the kernel log loses them; kept across a reboot."""
+        out = subprocess.run(["dmesg"], capture_output=True, text=True, errors="replace").stdout
+        why = [line for line in out.splitlines() if "adsp" in line and ("failure reason" in line or "SFR" in line)]
+        text = f"{time.strftime('%F %T')} ADSP crash {self.crashes}: {why[-1] if why else 'no reason in the kernel log'}"
+        print("quest1-jack: " + text, flush=True)
+        try:
+            if os.path.exists(self.LOG) and os.path.getsize(self.LOG) > self.LOG_MAX:
+                os.replace(self.LOG, self.LOG + ".1")
+            with open(self.LOG, "a") as f:
+                f.write(text + "\n")
+        except OSError:
+            pass
+
+    def step(self):
+        """One look at the DSP; True when the sound was reopened (the output's route has to be set again)."""
+        online, crashes = self.online(), self.count()
+        if crashes != self.crashes or not online:
+            if not self.closed:
+                self.closed = self.close()
+            if crashes != self.crashes:
+                self.crashes = crashes
+                self.closed = True  # even when pactl failed: the reopening below closes again
+                self.note()
+        if not self.closed or not online:
+            return False
+        subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, timeout=30)
+        for _ in range(5):
+            self.close()
+            # a node opens again when something plays, `suspend-sink 0` does nothing by itself: 0.1 s of silence
+            self.user("pacat", "--raw", "--device=quest1-output", data=bytes(19200))
+            if self.playing():
+                break
+            time.sleep(1)
+        print("quest1-jack: the sound is " + ("back" if self.playing() else "still off") + " after the ADSP's restart", flush=True)
+        self.closed = False
+        return True
+
+
 def main():
     path = find_device()
     while not path:  # the card registers once the ADSP runs (holo-audio start)
@@ -384,7 +477,19 @@ def main():
     fcntl.ioctl(fd, EVIOCGSW, sw)
     plugged = bool(sw[0] & (1 << SW_HEADPHONE_INSERT))
     apply(plugged, f"{path} at start")
+    base = Adsp.find()
+    adsp = Adsp(base) if base else None
+    p = select.poll()
+    p.register(fd, select.POLLIN)
+    if adsp:
+        p.register(adsp.fd, select.POLLPRI | select.POLLERR)
     while True:
+        # the 5 s: in case a change came without its wake-up
+        ready = dict(p.poll(5000 if adsp else None))
+        if adsp and adsp.step():
+            apply(plugged, "after the ADSP's restart")
+        if fd not in ready:
+            continue
         data = os.read(fd, EVENT.size * 64)
         for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _, _, etype, code, value = EVENT.unpack_from(data, off)

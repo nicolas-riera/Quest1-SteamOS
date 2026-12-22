@@ -758,3 +758,29 @@ rotator were offered to apps as two cameras, "Unknown device (V4L2)". `holo-audi
 Checked with one boot each, same boot image: 27 warnings -> 0, no video device left in `wpctl status`, the speakers, the
 microphone and its filters as before. Whether it is the camera power-up race of issue #21 is not known: that timeout was in
 neither boot. Not checked: a USB webcam plugged in.
+
+## 2026-12-22: a crash of the audio DSP no longer takes the headset down
+
+The headset lay on a table, charging, when the ADSP crashed (`crash_count` 1, the first one seen). What followed, from the logs:
+
+- 16:17:06: the kernel reloads the ADSP. Meta's trackingservice, whose vision code runs on it, stops on the lost connection
+  (`boltlib: hexagon HexagonPatchWarpSearch failed 104`, ECONNRESET) and systemd starts it again. With the panels off the
+  cameras have no frame sync, so they stay off until the headset is worn (src/ovrstub/ovr_power.h).
+- From then on PipeWire's output had a dead PCM: after an ADSP restart the kernel answers every call with ENETRESET until the
+  PCM is closed. PipeWire's real-time data thread (FIFO 88) prepared, wrote and started it again without a pause, some 40 000 times a
+  second with two lines of log each, for 7 minutes. systemd-journald and the kernel log took the rest.
+- 16:23:18: the headset is worn. Tracking is back after 2 s, the picture stutters, SteamVR's locks run out of time at 16:23:30
+  (`clearing futex due to timeout of (2000)ms`), Steam's web helper aborts in vrclient at 16:23:36, Steam's interface restarts.
+- The sound stayed off after that: the PCM sat in `PREPARED` with its pointers at 0.
+
+`quest1-jack` now also watches the ADSP (class `Adsp`, no new daemon): it sleeps in `poll()` on the subsystem's `state` in sysfs,
+which the kernel wakes at each change, and looks every 5 s in case a wake-up was missed. (`/proc/asound/card0/state` is made for
+this, but only Qualcomm's own codecs set it: it stays ONLINE with our CM7104.) When the DSP goes away it suspends the PipeWire nodes, which
+closes the PCM; when it is back it runs `holo-audio start` and plays 0.1 s of silence, which opens the node again
+(`pactl suspend-sink ... 0` does nothing by itself). PipeWire is not restarted: Steam's sound would not come back.
+The DSP's own reason for the crash goes to `/var/log/quest1-adsp.log`.
+
+Checked on the headset: the dead PCM of that crash was brought back by closing it (178 ms), without a restart of PipeWire or Steam.
+Then twice with a made-up DSP state and the real output: closed after 0.4 s, `RUNNING` again 0.8 s after the DSP's return. Not
+checked: a real second crash (nothing on this kernel can provoke one), so neither the kernel's wake-up. Why the ADSP crashed is not
+known: its reason had left the kernel log, flushed by the flood.
