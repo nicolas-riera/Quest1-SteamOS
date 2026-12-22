@@ -26,7 +26,7 @@ SteamVR runs on the headset itself. Head tracking, the panels, the controllers a
 Wi-Fi are driven natively.
 
 > **Status: experimental, for developers.** There is no release to install yet. A PC installer
-> is written but has not run on a headset ([installer/](installer/)): the headset downloads SteamOS
+> is written but no headset runs what it installs yet ([installer/](installer/)): the headset downloads SteamOS
 > and Steam from Valve's servers and what it needs of Meta's own Quest 1 update, and installs them
 > in place. Until it is tested this repository is a development log, not a product.
 

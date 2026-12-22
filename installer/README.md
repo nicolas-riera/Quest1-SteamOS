@@ -82,8 +82,25 @@ The app's own code on Windows (its tunnels), against the agent in the micro Linu
 | Headset: most storage in use during the install | - | 8.75 GB |
 | Memory of the installer's process | - | 210 MB at most, with qemu-user's own |
 
-An update that only changes our scripts and boot image: 35 MB downloaded, 170 MB more on the headset, 2 min 15 s in all
-under emulation.
+**How long it takes, on a Quest 1** (2026-12-22): the whole install run by the headset itself, into a file on its own storage, from
+a running SteamOS with SteamVR and Steam stopped, over Wi-Fi: **6 min 20 s**, of which 2.9 GB of downloads. `image_tests.py static`
+passes on it (but for the size of that test file).
+
+| Component | Time | Downloaded |
+| --- | ---: | ---: |
+| Holo | 22 s | 385 MB |
+| packages (569) | 157 s | 1065 MB |
+| SteamVR and the rest of the Frame's | 84 s | 592 MB |
+| Steam | 49 s | 565 MB |
+| Meta's system | 21 s | 229 MB |
+| hand tracking | 8 s | 67 MB |
+| ours | 33 s | (35 MB, here from a folder) |
+
+An update of our scripts and boot image, the same way: **34 s**. On a slower internet connection the downloads decide: 2.9 GB are
+8 minutes at 50 Mbit/s, 40 at 10. To come with the app: the start of the micro Linux and the flash of the boot images, about a
+minute. Not measured: the downloads through the app's tunnels over USB.
+
+An update that only changes our scripts and boot image, under emulation: 35 MB downloaded, 170 MB more on the headset, 2 min 15 s.
 
 ## The parts
 

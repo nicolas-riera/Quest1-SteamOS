@@ -193,7 +193,8 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    for that install.** `quest1-update install` on an installed headset writes a boot partition too when the boot image
    changed: the same rule holds.
 
-Status (2026-12-22): **the installer and the updates as they are now have not run on a headset.** They ran in WSL, against
+Status (2026-12-22): **no headset has started a system that the installer or the updates as they are now made.** A
+headset has run a whole install and an update into a file on its storage (installer/README.md); otherwise they ran in WSL, against
 the app's code on Windows and in a virtual machine (docs/updates.md, "Tests", with what only the headset can tell). The
 development headset has never been flashed: it still boots the development layout, `/data/steamos/holo.img` inside
 Android's `userdata`, by `fastboot boot`. The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it

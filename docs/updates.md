@@ -189,7 +189,9 @@ To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `
 
 ## Tests
 
-Nothing here has run on a headset yet (2026-12-22): it was in use for other work. What ran instead:
+On a headset (2026-12-22): a whole install and an update by `installer/update.py`, into a file on its storage, beside the system in
+use: 6 min 20 s and 34 s (installer/README.md). **No headset has started from the result yet**, and the micro Linux, the app and
+the boot partitions have not been tried on one. What ran before:
 
 1. **[`tests/test_update.py`](../tests/test_update.py)** (in the unit tests, as root on Linux; CI runs it): the real
    machinery (overlays, chroots, hard links, `rootsel.sh` run by a shell) on a small made-up system: an install; an update
