@@ -168,8 +168,10 @@ def test_pacman_db(xz):
 
 
 def test_offline_conf():
-    text = "[options]\nColor\nNoExtract = old\nCheckSpace\n\n[core]\nSigLevel = Optional\nInclude = /etc/pacman.d/mirrorlist\n"
-    out = parts.offline_conf(text, ["usr/lib/modules/*"])
+    text = "[options]\nColor\nNoExtract = old\nCheckSpace\n\n[core]\nSigLevel = Optional\nInclude = /etc/pacman.d/mirrorlist\n" \
+           "\n[mine]\nServer = https://example.org/$repo\n"
+    out = parts.offline_conf(text, ["usr/lib/modules/*"], ["core", "extra"])
+    assert "[core]" in out and "mine" not in out and "example.org" not in out
     assert out.startswith("[options]\nCacheDir = /run/q1pkgs/\nNoExtract = usr/lib/modules/*\nColor\n")
     assert "mirrorlist" not in out and "old" not in out and "CheckSpace" not in out and "SigLevel = Never" in out
 

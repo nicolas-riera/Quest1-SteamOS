@@ -16,6 +16,10 @@ class Error(Exception):
     """Something the user is told as it is."""
 
 
+class NoRoom(Error):
+    pass
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 

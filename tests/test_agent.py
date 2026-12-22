@@ -72,6 +72,7 @@ def test_update_only_where_there_is_a_system(ag):
         ag.json("POST", "/update", {})
     agent.system["system"] = "steamos"
     assert remote.follow(ag, "/update", {})["state"] == "done"
+    assert remote.follow(ag, "/boot", {})["result"]["boot"] and any("args boot --device" in l for l in agent.lines)
 
 
 def test_a_failure_says_why(ag):

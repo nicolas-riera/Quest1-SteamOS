@@ -13,6 +13,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
                                install; one that was interrupted goes on. "wipe" is the user's explicit yes
     POST /update               body {"time"}: update the SteamOS on userdata to the published version
     POST /rollback             body {"time"}: the version before is the one to boot
+    POST /boot                 nothing changes: "result" then names the boot image of the version in use
     GET  /boot.img             the boot image of the version the last job made (its slot is in "result")
     GET  /tunnel               (Upgrade) a connection the app lends for one download: we send "host:port\n",
                                the app connects there and answers "OK\n", then it carries the bytes
@@ -115,7 +116,7 @@ def led_blink(done):
     led_set(LED_DONE if state["rc"] in (0, 7) else LED_FAILED)  # 7: up to date already
 
 
-JOBS = ("install", "update", "rollback")
+JOBS = ("install", "update", "rollback", "boot")
 
 
 def run_job(name, cmd, env=None):
@@ -323,7 +324,7 @@ class H(BaseHTTPRequestHandler):
         t = b.get("time")
         if t and abs(time.time() - t) > 60:  # no clock at boot (1970): the servers' certificates would not be valid yet
             time.clock_settime(time.CLOCK_REALTIME, t)
-        if u.path in ("/install", "/update", "/rollback"):
+        if u.path in ("/install", "/update", "/rollback", "/boot"):
             name = u.path[1:]
             if name == "install":
                 if b.get("wipe") is not True:
@@ -332,7 +333,7 @@ class H(BaseHTTPRequestHandler):
             elif system.get("system") != "steamos":
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
-                ok = start_job(name, "install" if name == "update" else "rollback")
+                ok = start_job(name, {"update": "install"}.get(name, name))
             if not ok:
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})

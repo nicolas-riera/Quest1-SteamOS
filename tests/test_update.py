@@ -265,7 +265,7 @@ rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d
         def frame(self, prog):
             p = os.path.join(self.dir, "opt/steamvr/launcher.sh")
             write(p, "valve %d\n" % valve, 0o755)
-            files = {"etc/xdg/look%d" % n: "look %d of %d\n" % (n, valve) for n in (1, 2, 3)}
+            files = {"etc/xdg/look%d" % n: "look %d of %d\n" % (n, valve) for n in (1, 2, 3, 4)}
             files["etc/xdg/only%d" % valve] = "x"
             self.place("frame", files, lambda text, dst: write(dst, text))
 
@@ -294,15 +294,16 @@ def kill_at(n):
         setattr(os, name, wrap(getattr(os, name)))
 
 
-def tree(top):
-    """Everything under a folder, but times and the update's own notes of when and from what: to compare two results."""
+def tree(top, results=False):
+    """Everything under a folder but the files' times. results: to compare two runs, without the update's own notes of when
+    and from what."""
     import sysroot
     out = {}
     for r, dirs, files in os.walk(top):
         for n in dirs + files:
             p = os.path.join(r, n)
             rel = os.path.relpath(p, top)
-            if rel.endswith(("carry.json", ".complete", "quest1/version", "components.json")):
+            if results and rel.endswith(("carry.json", ".complete", "quest1/version", "components.json")):
                 out[rel] = "there"
                 continue
             st = os.lstat(p)
@@ -346,6 +347,7 @@ def users_things(w):
     write(r("etc/choice"), "mine\n")
     write(r("etc/daemon2.conf"), "[General]\nours v1\nmine too\n")
     write(r("etc/xdg/look3"), "my look\n")
+    os.remove(r("etc/xdg/look4"))
     with open(r("etc/passwd"), "a") as f:
         f.write("me:x:1001:1001::/home/me:/bin/sh\n")
     os.remove(r("etc/systemd/system/multi-user.target.wants/a.service"))  # systemctl disable
@@ -364,7 +366,7 @@ def check_users_things(w, v):
     assert read(r("etc/hostname")) == "my-quest\n"
     assert read(r("etc/choice")) == "mine\n"
     assert read(r("etc/daemon2.conf")) == "[General]\nours v1\nmine too\n"
-    assert read(r("etc/xdg/look3")) == "my look\n"
+    assert read(r("etc/xdg/look3")) == "my look\n" and not os.path.exists(r("etc/xdg/look4"))
     assert "me:x:1001" in read(r("etc/passwd")) and read(r("etc/passwd")).count("steamos:x:") == 1
     assert not os.path.lexists(r("etc/systemd/system/multi-user.target.wants/a.service"))
     assert read(r("usr/bin/mine")) == "a package of mine" and read(r("usr/local/bin/by-hand")) == "a script of mine"
@@ -581,7 +583,7 @@ def test_interrupted_anywhere(tmp_path, fresh):
                     sysroot.rmtree(w.path(x))
             w.flash(1)
         assert w.make(**kw) == 0, read(w.tmp + "/log")
-        want = tree(w.sr().path(new))
+        want = tree(w.sr().path(new), results=True)
         again()
         total = operations(w, **kw)
         again()
@@ -593,7 +595,7 @@ def test_interrupted_anywhere(tmp_path, fresh):
                 break
             assert rc == 99, read(w.tmp + "/log")
             if w.sr().get("try") or (fresh and w.sr().current()):  # it was finished, only the cleaning was left
-                assert tree(w.sr().path(new)) == want and w.boot().id == new
+                assert tree(w.sr().path(new), results=True) == want and w.boot().id == new
                 again()
                 continue
             if not fresh:
@@ -601,7 +603,7 @@ def test_interrupted_anywhere(tmp_path, fresh):
             # once more, killed again a little later: an interrupted recovery
             assert w.make(die=max(k // 2, 1), **kw) in (0, 99)
             assert w.make(**kw) == 0, read(w.tmp + "/log")
-            assert tree(w.sr().path(new)) == want, "killed at %d" % k
+            assert tree(w.sr().path(new), results=True) == want, "killed at %d" % k
             again()
     finally:
         w.close()
@@ -634,6 +636,7 @@ def test_not_enough_room(world):
     import update
     assert world.make(2, valve=2) == 1
     assert "not enough free space" in read(world.tmp + "/log")
+    assert world.sr().versions() == [old]  # nothing half made is left to take the little room there is
     assert world.boot().id == old and tree(world.sr().path(old)) == before
     os.remove(world.path("home/steamos/fill"))
     assert update.State(world.sr()).d.get("fresh") is not True
@@ -676,6 +679,43 @@ def test_never_deletes_through_a_mount(world, tmp_path):
     with pytest.raises(q1net.Error):
         sysroot.rmtree(world.path("quest1/update"))
     assert os.path.exists(world.path("home/steamos/.local/share/Steam/steam.sh"))
+
+
+def test_looking_at_a_disk_does_not_write_to_it(world, tmp_path):
+    """The micro Linux looks at userdata before the user accepted anything: Android's, with an unclean journal here."""
+    import hashlib
+
+    import update
+    img = str(tmp_path / "android.img")
+    with open(img, "wb") as f:
+        f.truncate(64 << 20)
+    subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "data", img], check=True)
+    d = tmp_path / "data"
+    d.mkdir()
+    subprocess.run(["mount", "-o", "loop", img, str(d)], check=True)
+    write(str(d / "media/photo"), "x")
+    subprocess.run(["sync"])
+    dirty = str(tmp_path / "dirty.img")
+    shutil.copyfile(img, dirty)
+    subprocess.run(["umount", str(d)], check=True)
+
+    def sha():
+        with open(dirty, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    loop = subprocess.run(["losetup", "-f", "--show", dirty], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        before = sha()
+        assert update.look(loop) == (None, {}) and not update.half_made(loop)
+        subprocess.run(["sync"])
+        assert sha() == before
+    finally:
+        subprocess.run(["losetup", "-d", loop])
+    loop = subprocess.run(["losetup", "-f", "--show", world.img], capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        kind, more = update.look(loop)
+        assert kind == "steamos" and more["version"] == world.sr().current()
+    finally:
+        subprocess.run(["losetup", "-d", loop])
 
 
 def test_metas_boot_image_is_never_overwritten(world):

@@ -16,7 +16,7 @@ import hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time,
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
-from q1net import Error, fetch, log, read_url, sha256_file
+from q1net import Error, NoRoom, fetch, log, read_url, sha256_file
 from sysroot import OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
 
 ORDER = ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"]
@@ -110,11 +110,14 @@ def pacman_db(raw):
     return out
 
 
-def offline_conf(text, slim):
+def offline_conf(text, slim, repos):
     """/etc/pacman.conf for a transaction from checked files alone: the repositories point nowhere, so a package that is
     not there stops it. Holo's repositories are unsigned (SigLevel Optional): pacman would want each package's .sig and
     download the package again to get it. Integrity: the databases are pinned in sources.json, each package was checked
-    against its database when downloaded, and pacman checks it again."""
+    against its database when downloaded, and pacman checks it again. A repository the user added is left out: its packages
+    stay as they are."""
+    parts = re.split(r"(?m)^(?=\[)", text)
+    text = "".join(p for p in parts if not p.startswith("[") or p[1:p.index("]")] in ["options", *repos])
     text = re.sub(r"(?m)^Include\s*=.*mirrorlist\s*$", "Server = file:///nonexistent", text)
     text = re.sub(r"(?m)^SigLevel\s*=.*$", "SigLevel = Never", text)
     text = re.sub(r"(?m)^(NoExtract|CacheDir|CheckSpace).*\n", "", text)
@@ -149,8 +152,8 @@ class Context:
         """Refuses before a component writes what does not fit, with a margin the running system keeps."""
         free = sysroot.free_space(self.sr.top)
         if free < need + MARGIN:
-            raise Error("not enough free space on the headset: %.1f GB needed, %.1f GB free" % ((need + MARGIN) / 1e9,
-                                                                                             free / 1e9))
+            raise NoRoom("not enough free space on the headset: %.1f GB needed, %.1f GB free" % ((need + MARGIN) / 1e9,
+                                                                                              free / 1e9))
 
     def t(self, *p):
         return os.path.join(self.tree, *p)
@@ -241,7 +244,7 @@ class Context:
                     f.write(raw)
             rmtree(os.path.join(m, sysroot.PACMAN, "db.lck"))
             with open(os.path.join(m, "etc", "pacman.conf")) as f:
-                conf = offline_conf(f.read(), self.slim)
+                conf = offline_conf(f.read(), self.slim, s["repos"])
             with open(os.path.join(m, "etc", "pacman-offline.conf"), "w") as f:
                 f.write(conf)
             os.makedirs(os.path.join(m, "run"), exist_ok=True)
@@ -330,6 +333,15 @@ class Context:
                 if os.path.relpath(p, dst) not in names:
                     rmtree(p)
 
+    def etc_before(self):
+        """{path in /etc: signature} as the version before had it when this one was made from it, before any component of
+        this one: what the user can have changed. Empty for a first install."""
+        try:
+            with open(os.path.join(self.dir, sysroot.CARRY)) as f:
+                return json.load(f)["etc"]
+        except OSError:
+            return {}
+
     def place(self, name, files, copy):
         """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
         longer in it are removed. In /etc, only over what it had put there, or our scripts had made of it: anything else is
@@ -340,9 +352,16 @@ class Context:
             rec = json.load(open(os.path.join(self.dir, OURS)))
             ours = {**rec["created"], **rec["modified"]}
 
+        before = self.etc_before()
+
         def free(rel):
-            now = signature(os.path.join(self.dir, rel))
-            return not rel.startswith("etc/") or now in (None, had.get(rel), ours.get(rel))
+            if self.fresh or not rel.startswith("etc/"):
+                return True
+            was = before.get(rel[4:])
+            if was is None:
+                return rel not in had and rel not in ours  # new, else removed by the user
+            # (changed since this version was made: by an interrupted run of this very step)
+            return was in (had.get(rel), ours.get(rel)) or was != signature(os.path.join(self.dir, rel))
         for rel in set(had) - set(files):
             if free(rel):
                 rmtree(os.path.join(self.dir, rel))
@@ -479,6 +498,7 @@ class Context:
         if os.path.exists(os.path.join(d, OURS)):
             rec = json.load(open(os.path.join(d, OURS)))
         known = {**rec["created"], **rec["modified"]}
+        self.stale = set()  # files whose saved original is no longer the one
         with self.sr.root(self.vid, layer=True) as m:
             for rel, sig in rec["created"].items():
                 p = os.path.join(m, rel)
@@ -488,8 +508,8 @@ class Context:
                 o = os.path.join(d, PRISTINE, rel)
                 if os.path.lexists(o) and signature(os.path.join(d, rel)) == sig:
                     copy_one(o, os.path.join(m, rel))
-                elif os.path.lexists(o):  # a package or SteamVR brought another file since (that one is the original
-                    os.remove(o)          # now), or the user changed it in /etc
+                else:  # a package or SteamVR brought another file since: that one is the original now
+                    self.stale.add(rel)
             if self.fresh:
                 write_log_conf(m, self.logs)  # before holo-logs.sh, which keeps a setting already there
             self.untar(native, m, prog, "--no-overwrite-dir")
@@ -510,12 +530,7 @@ class Context:
         the version before; a system of the first installer has no such record, and the user's cannot be told from ours
         there: the new file is taken and the old one kept beside it as <name>.q1old."""
         first = not self.fresh and not known
-        # as the version before had it, before any component of this one: that is what the user can have changed
-        try:
-            with open(os.path.join(self.dir, sysroot.CARRY)) as f:
-                before = json.load(f)["etc"]
-        except OSError:
-            before = {}
+        before = self.etc_before()
         for rel in sysroot.written(self.upper("etc")) if os.path.isdir(self.upper("etc")) else []:
             full = "etc/" + rel
             if rel in ETC_EDITED or rel.startswith(ETC_ONCE):
@@ -538,6 +553,10 @@ class Context:
                 else:
                     os.remove(self.upper(full))
 
+    def renewed(self, rel, rec):
+        """A file of /etc that a component of this version replaced: not what the version before had."""
+        return rel in self.stale and self.etc_before().get(rel[4:]) != signature(os.path.join(self.dir, rel))
+
     def record(self, rec):
         """What our scripts made and what they changed, for the next update; the originals of what they changed."""
         out = {"created": {}, "modified": {}}
@@ -552,13 +571,13 @@ class Context:
                 out["created"][rel] = sig if etc else ""
                 continue
             o = os.path.join(self.dir, PRISTINE, rel)
-            if os.path.lexists(o) and signature(o) == sig:  # no longer changed by us
-                os.remove(o)
-                continue
+            if rel in rec["modified"] and rel not in self.stale and os.path.lexists(o) and signature(o) == sig:
+                continue  # no longer changed by us
             if sig == signature(low) and rel not in rec["modified"]:
                 continue
             out["modified"][rel] = sig
-            if not os.path.lexists(o) and not (etc and rel in rec["modified"]):  # (else ours or the user's already)
+            # the original is saved once: what is there after that is ours already (or the user's, in /etc)
+            if rel not in rec["modified"] or (rel in self.stale and not etc) or (etc and self.renewed(rel, rec)):
                 t = self.upper(PRISTINE + "/" + rel)
                 os.makedirs(os.path.dirname(t), exist_ok=True)
                 copy_one(low, t)
@@ -590,8 +609,8 @@ class Context:
         sysroot.run("chown", "-R", "0:0", repo)
         copy_one(self.ours_file("boot-native-holo.img"), os.path.join(own, "boot.img"))
         built = time.strftime("%Y-%m-%dT%H:%M:%S")
-        with open(os.path.join(own, "version"), "w") as f:
-            json.dump({"repo": {"ref": self.man["commit"]}, "built": built}, f)
+        # (every file here is a new one renamed over the old: that one is the version in use's too)
+        sysroot.put(os.path.join(own, "version"), json.dumps({"repo": {"ref": self.man["commit"]}, "built": built}))
         sysroot.put(os.path.join(own, "components.json"), json.dumps(
             {"commit": self.man["commit"], "id": self.vid, "built": built, "components": keys,
              "boot": self.man["files"]["boot-native-holo.img"]["sha256"], "notes": self.notes}, indent=1))

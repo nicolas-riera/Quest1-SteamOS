@@ -14,6 +14,7 @@ From the outside:
     update.py fresh --device DEV --accept-wipe [--logs on|off]      format DEV and install
     update.py fresh --top DIR ...                                   the same into a mounted, empty file system
     update.py install --top DIR | --device DEV                      update a system that is not running
+    update.py boot --device DEV                                     tell which boot image it needs (@result)
 
 --tree DIR and --prebuilt DIR take our sources and binaries from folders instead of the published ones (development, CI).
 
@@ -142,34 +143,43 @@ def format_device(dev):
     run(*MKFS, dev)
 
 
-def half_made(dev):
+@contextlib.contextmanager
+def looked_at(dev):
+    """A look at a device: its Sysroot, or None when nothing of ours is on it. Android's userdata is not written to by
+    looking: it is first mounted read-only, its journal left alone; ours is then mounted for real."""
     t = tempfile.mkdtemp(prefix="quest1-look-")
-    if subprocess.run(["mount", "-t", "ext4", "-o", "noatime", dev, t], stderr=subprocess.DEVNULL).returncode:
-        os.rmdir(t)
-        return False
     try:
-        sr = Sysroot(t)
-        return State(sr).d.get("fresh") is True and sr.current() is None
+        for opts in ("ro,noload", "noatime"):
+            if subprocess.run(["mount", "-t", "ext4", "-o", opts, dev, t], stderr=subprocess.DEVNULL).returncode:
+                yield None
+                return
+            sr = Sysroot(t)
+            if opts == "noatime":
+                yield sr
+                return
+            ours = os.path.isdir(sr.p(Q)) or sr.valid(LEGACY)
+            run("umount", t)
+            if not ours:
+                yield None
+                return
     finally:
-        run("umount", t)
+        if sysroot.is_mount(t):
+            run("umount", t)
         os.rmdir(t)
+
+
+def half_made(dev):
+    with looked_at(dev) as sr:
+        return sr is not None and State(sr).d.get("fresh") is True and sr.current() is None
 
 
 def look(dev):
-    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None."""
-    t = tempfile.mkdtemp(prefix="quest1-look-")
-    if subprocess.run(["mount", "-t", "ext4", "-o", "noatime", dev, t], stderr=subprocess.DEVNULL).returncode:
-        os.rmdir(t)
-        return None, {}
-    try:
-        sr = Sysroot(t)
-        cur = sr.current()
+    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None; and the versions."""
+    with looked_at(dev) as sr:
+        cur = sr.current() if sr else None
         if cur:
             return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "previous": previous(sr)}
-        return ("partial" if State(sr).d.get("fresh") else None), {}
-    finally:
-        run("umount", t)
-        os.rmdir(t)
+        return ("partial" if sr and State(sr).d.get("fresh") else None), {}
 
 
 # --- making a version -----------------------------------------------------------------------------------------------
@@ -215,7 +225,7 @@ def start(a, fresh):
                 log("up to date (%s)" % man["commit"][:7])
                 sys.exit(UP_TO_DATE)
         room = sysroot.free_space(sr.top)
-        if room < BASE_NEED:
+        if room < (BASE_NEED if not State(sr).d.get("derived") else parts.MARGIN):
             raise Error("not enough free space on the headset: %.1f GB needed at least, %.1f GB free" %
                         (BASE_NEED / 1e9, room / 1e9))
         os.makedirs(sr.work, exist_ok=True)
@@ -261,9 +271,19 @@ def build(a):
     log("version %s%s: %s" % (vid, " from " + cur if cur else "", ", ".join(todo)))
     # what changes must fit beside what is there. The packages come first and pacman tells exactly what they need
     # (parts.py pkgs), before anything else is downloaded; a first installer's system has no keys, but most of it is there
-    ctx.later = BASE_NEED - parts.MARGIN + sum(ctx.src["sizes"][c] for c in todo
+    ctx.later = (0 if st.d.get("derived") else BASE_NEED - parts.MARGIN) + sum(ctx.src["sizes"][c] for c in todo
                                                        if c not in ["pkgs", "ours"] + st.d["done"] and (have or a.fresh))
-    ctx.room(ctx.later)
+    try:
+        ctx.room(ctx.later)
+        make(a, sr, st, ctx, keys, have, todo)
+    except q1net.NoRoom:  # not left there half made, taking the little room there is
+        if not a.fresh:
+            clean(sr)
+        raise
+
+
+def make(a, sr, st, ctx, keys, have, todo):
+    vid, cur = ctx.vid, st.d["from"]
     os.makedirs(ctx.dl, exist_ok=True)
     plan = {c: ctx.src["sizes"][c] if a.fresh or have else 1 for c in todo}
     event("plan", steps=plan)
@@ -542,6 +562,15 @@ def check(a):
         sys.exit(0 if new else UP_TO_DATE)
 
 
+def boot(a):
+    """The version in use, for a PC that writes its boot image again (an install whose end was missed, a broken slot)."""
+    with mounted(a) as sr:
+        v = sr.current()
+        if not v or boot_file(sr, v) is None:
+            raise Error("no version with a boot image here")
+        result(sr, v, bootimg.cmdline_slot() or "a")
+
+
 def status(a):
     with mounted(a) as sr:
         run_, cur, prev, t, f = sr.running(), sr.current(), previous(sr), sr.get("try"), sr.get("failed")
@@ -639,7 +668,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__)
     ap.add_argument("command", choices=["check", "install", "status", "rollback", "cancel", "fresh", "build", "confirm", "carry",
-                                        "invalidate", "serve-request"])
+                                        "invalidate", "serve-request", "boot"])
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
     ap.add_argument("--accept-wipe", action="store_true", help="fresh: everything on the device is erased")
@@ -681,7 +710,7 @@ def main():
                 cancel(sr, a.no_boot)
         else:
             {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
-             "invalidate": invalidate, "serve-request": serve_request}[a.command](a)
+             "invalidate": invalidate, "serve-request": serve_request, "boot": boot}[a.command](a)
     except Error as e:
         event("error", message=str(e))
         sys.exit("quest1-update: %s" % e)
