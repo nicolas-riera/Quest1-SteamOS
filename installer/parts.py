@@ -267,6 +267,9 @@ class Context:
             with ThreadPoolExecutor(6) as pool:
                 list(pool.map(one, todo))
             if todo:
+                # pacman must not take our edits for the user's: it would leave its new file aside (.pacnew). They are made
+                # again after ("ours")
+                self.originals(m, self.ours_record())
                 sysroot.put(names, "\n".join(d["NAME"][0] for d in todo) + "\n")
                 step = prog.total / 2 / len(todo)
 
@@ -346,11 +349,10 @@ class Context:
         """The files a component puts among others, {path: what copy() takes}: those of its version before that are no
         longer in it are removed. In /etc, only over what it had put there, or our scripts had made of it: anything else is
         the user's (or, with no record, a system of the first installer's, where they are in place)."""
-        f, ours = os.path.join(self.dir, OWN, "files-%s.json" % name), {}
+        f = os.path.join(self.dir, OWN, "files-%s.json" % name)
         had = json.load(open(f)) if os.path.exists(f) else {}
-        if os.path.exists(os.path.join(self.dir, OURS)):
-            rec = json.load(open(os.path.join(self.dir, OURS)))
-            ours = {**rec["created"], **rec["modified"]}
+        rec = self.ours_record()
+        ours = {**rec["created"], **rec["modified"]}
 
         before = self.etc_before()
 
@@ -494,22 +496,15 @@ class Context:
         d = self.dir
         native = self.ours_file("native-arm64.tar.zst")
         prog.total = os.path.getsize(native) * 3
-        rec = {"created": {}, "modified": {}}
-        if os.path.exists(os.path.join(d, OURS)):
-            rec = json.load(open(os.path.join(d, OURS)))
+        rec = self.ours_record()
         known = {**rec["created"], **rec["modified"]}
-        self.stale = set()  # files whose saved original is no longer the one
         with self.sr.root(self.vid, layer=True) as m:
             for rel, sig in rec["created"].items():
                 p = os.path.join(m, rel)
-                if os.path.lexists(p) and (not rel.startswith("etc/") or signature(p) == sig):
+                if os.path.lexists(p) and (not rel.startswith("etc/") or
+                                           (signature(p) == sig and not rel[4:].startswith(ETC_ONCE))):
                     os.remove(p)
-            for rel, sig in rec["modified"].items():
-                o = os.path.join(d, PRISTINE, rel)
-                if os.path.lexists(o) and signature(os.path.join(d, rel)) == sig:
-                    copy_one(o, os.path.join(m, rel))
-                else:  # a package or SteamVR brought another file since: that one is the original now
-                    self.stale.add(rel)
+            self.stale = self.originals(m, rec)
             if self.fresh:
                 write_log_conf(m, self.logs)  # before holo-logs.sh, which keeps a setting already there
             self.untar(native, m, prog, "--no-overwrite-dir")
@@ -521,6 +516,22 @@ class Context:
             self.fix_etc(known)
             self.record(rec)
         prog.add(prog.total // 3)
+
+    def ours_record(self):
+        f = os.path.join(self.dir, OURS)
+        return json.load(open(f)) if os.path.exists(f) else {"created": {}, "modified": {}}
+
+    def originals(self, m, rec):
+        """The files our scripts had edited, in the root m as their package had them. Returns those that are something else
+        by now: a package or SteamVR brought another file (that one is the original), or the user changed it."""
+        other = set()
+        for rel, sig in rec["modified"].items():
+            o = os.path.join(self.dir, PRISTINE, rel)
+            if os.path.lexists(o) and signature(os.path.join(self.dir, rel)) == sig:
+                copy_one(o, os.path.join(m, rel))
+            else:
+                other.add(rel)
+        return other
 
     def upper(self, rel=""):
         return os.path.join(self.sr.work, "up", "@", rel)

@@ -257,9 +257,11 @@ def fake_context(world, valve):
 
         def pkgs(self, prog):
             with self.sr.root(self.vid, layer=not self.fresh) as m:
+                self.originals(m, self.ours_record())
                 parts.enter(m, "/bin/sh", "-e", "-c", """
 rm -rf /var/lib/pacman/local/pkg-*; mkdir -p /var/lib/pacman/local/pkg-%d; echo x > /var/lib/pacman/local/pkg-%d/desc
 echo "NAME=Holo %d" > /usr/lib/os-release; echo 'lib %d' > /usr/lib/libpkg.so; rm -f /usr/lib/gone-in-2; [ %d != 1 ] || echo x > /usr/lib/gone-in-2
+grep -q "ours v" /etc/daemon.conf && echo SEEN > /usr/share/our-edit-was-there; echo "[General]" > /etc/daemon.conf
 rm -rf /usr/share/dir; mkdir -p /usr/share/dir; echo %d > /usr/share/dir/only-%d""" % ((valve,) * 7))
 
         def frame(self, prog):
@@ -404,7 +406,8 @@ def test_update_keeps_the_users_things_and_the_old_version(world):
     # the files a component puts in /etc: the new ones, with our edit made again on them
     assert read(r("etc/xdg/look1")) == "look 1 of 2\n" and read(r("etc/xdg/look2")) == "look 2 of 2\nour edit\n"
     assert not os.path.exists(r("etc/xdg/only1")) and os.path.exists(r("etc/xdg/only2"))
-    # a package's file of /etc that our scripts edit: again from the package's own
+    # a package's file of /etc that our scripts edit: again from the package's own, which it finds without our edit
+    assert not os.path.exists(r("usr/share/our-edit-was-there"))
     assert read(r("etc/daemon.conf")) == "[General]\nours v2\n" and read(r("etc/daemon.orig")) == "[General]\n"
 
 

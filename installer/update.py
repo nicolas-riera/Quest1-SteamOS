@@ -268,6 +268,8 @@ def build(a):
     keys = ctx.keys()
     have = sr.info(cur).get("components", {}) if cur else {}
     todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and have.get(c) != keys[c])]
+    if "pkgs" in todo and "ours" not in todo:  # our edits of the packages' files are made again
+        todo.append("ours")
     log("version %s%s: %s" % (vid, " from " + cur if cur else "", ", ".join(todo)))
     # what changes must fit beside what is there. The packages come first and pacman tells exactly what they need
     # (parts.py pkgs), before anything else is downloaded; a first installer's system has no keys, but most of it is there
