@@ -34,6 +34,17 @@ int main(void)
 	CHECK(!q1_tick_is_timer(0, timer_frame, 0, 0)); // another vrlink build: nothing matched
 	CHECK(!q1_tick_is_timer(helper_ret, timer_frame, 0, timer_ret));
 
+	// code is compared only inside a segment: nothing past its end is read, whatever another build looks like
+	static const char prog[] = "....code....";
+	const struct q1_seg seg[] = {{0, 2}, {4, 8}};
+	const uintptr_t at = (uintptr_t)prog;
+	CHECK(q1_code_is(at, seg, 2, 4, "code", 4));
+	CHECK(!q1_code_is(at, seg, 2, 4, "core", 4));
+	CHECK(!q1_code_is(at, seg, 2, 5, "ode.", 4)); // runs past the segment's end
+	CHECK(!q1_code_is(at, seg, 2, 0x1c5348, "gLimitMBPS", 11));
+	CHECK(!q1_code_is(at, seg, 2, 2, "..", 2)); // between two segments
+	CHECK(!q1_code_is(0, seg, 2, 4, "code", 4));
+
 	struct timespec ts = {.tv_sec = 10, .tv_nsec = 999500000L};
 	q1_tick_ahead(&ts, Q1_TICK_AHEAD_NS);
 	CHECK(ts.tv_sec == 11 && ts.tv_nsec == 500000L);

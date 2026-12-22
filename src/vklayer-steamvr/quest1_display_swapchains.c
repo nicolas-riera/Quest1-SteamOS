@@ -436,6 +436,9 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_CreateSwapchainKHR(VkDevice device, con
 	}
 	if (r != VK_SUCCESS) {
 		LOG("display swapchain creation failed: %d\n", r);
+		for (uint32_t i = 0; i < sc->count; i++)
+			if (fds[i] >= 0)
+				close(fds[i]);
 		qd_destroy(sc);
 		return r;
 	}

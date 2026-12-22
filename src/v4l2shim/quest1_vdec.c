@@ -770,7 +770,10 @@ static void *ev_loop(void *arg)
 			pump(e);
 			if (e->boot)
 				boot_recycle(e);
+			const bool stopped = e->dead;
 			pthread_mutex_unlock(&e->mu);
+			if (stopped)
+				usleep(100000); // pump() takes no more events from a dead decoder: one left in it would wake every poll
 		} else if (n > 0) {
 			usleep(5000); // the driver says POLLERR while a queue has no buffer: not an event
 		}
@@ -1113,8 +1116,15 @@ static int flush(struct q1dec *e, uint32_t queues)
 			logf_("no flush-done event after 2 s");
 			return -1;
 		}
+		if (pf.revents & POLLNVAL)
+			return -1;
+		if (!(pf.revents & POLLPRI)) {
+			usleep(2000); // POLLERR alone (a queue without a buffer): no event yet
+			continue;
+		}
+		// one event for each POLLPRI: a client may have opened the device blocking, and the next one would be waited for
 		struct v4l2_event ev;
-		while (!done && sys_ioctl(e->fd, VIDIOC_DQEVENT, &ev) == 0) {
+		if (sys_ioctl(e->fd, VIDIOC_DQEVENT, &ev) == 0) {
 			if (ev.type == EV_FLUSH_DONE) {
 				done = true;
 			} else if (ev.type == EV_SYS_ERROR || ev.type == EV_HW_UNSUPPORTED || ev.type == EV_HW_OVERLOAD) {

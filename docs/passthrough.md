@@ -266,8 +266,7 @@ while `camera.enableCamera` and `camera.roomView` > 0. So the 3D mode is the one
 - **Brightness**: the shader decodes Y' as full-range BT.601 then sRGB; the OV7251 values are linear, so ptprovider encodes them
   with the sRGB curve (they were shown about as L^2.2: too dark). The `_m9` tint 0.7 is vrcompositor's own fade (0x121604:
   0.7 under a condition, likely while the dashboard is open, as on the Frame), not a setting.
-- Test scripts on the headset: `pt-live.sh` (KEEP=1 PATTERN=0 ROOMVIEW=2), `pt-ubo.sh <n>` (gdb dump of the uniforms and the
-  3D flags +835/+836/+864, index count +772, camera of the eye), `pt-state.py` (prints/sets the shared state's bytes).
+- Test scripts on the headset: `pt-live.sh` (KEEP=1 PATTERN=0 ROOMVIEW=2), `pt-state.py` (prints/sets the shared state's bytes).
 
 - **Eye button**: the dashboard shows/enables it from `VRHTML.VROverlayInternal.HasCameraRoomViewCapability()`, which
   returns a byte of the compositor's shared state (vrclient 0x21bad8: +0x40000+2899) that vrcompositor fills from the HMD's
@@ -397,7 +396,8 @@ reference; shifts from layer snapshots by profile correlation, a band of the das
 User: "the passthrough view is far too low", the real controllers far from the virtual ones, in both the composite and
 the bottom-camera-only modes. A test pattern (`PT_PATTERN=5`: each pixel drawn at its direction under the camera model
 the record declares, lines every 10 degrees, the horizon in red) showed the red horizon ~35 degrees above the virtual
-world's, with either camera model: vrcompositor, not the cameras. Its uniforms (`/root/pt-ubo.sh`) gave `_m1` a
+world's, with either camera model: vrcompositor, not the cameras. Its uniforms (read with gdb, which AGENTS.md has since
+forbidden on vrcompositor) gave `_m1` a
 translation of -1.65 m: the head's height. Since the raw space has its origin on the floor (the anchored frame), the
 rotation-only +144 above makes X = G * P^-1 hold -t_P: the mesh sphere dropped by the head's height. And a pose with its
 true position gave, for a 10 degree pitch, 0.28 m (1.65 sin 10): the pivot about the floor measured on 2026-11-07.

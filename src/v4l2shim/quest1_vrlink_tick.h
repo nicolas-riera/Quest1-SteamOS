@@ -20,7 +20,9 @@
 #define QUEST1_VRLINK_TICK_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <time.h>
 
 #define Q1_TICK_AHEAD_NS 1000000L
@@ -31,6 +33,19 @@ static inline bool q1_tick_is_timer(uintptr_t ret, const uintptr_t *helper_frame
                                     uintptr_t timer_ret)
 {
 	return helper_ret && timer_ret && ret == helper_ret && helper_frame && helper_frame[1] == timer_ret;
+}
+
+// The bytes `want` at base + off, looked at only where one of the program's segments (offsets from base, end excluded)
+// holds them all: another vrlink build may be laid out differently, and must be left alone, not crash (2026-12-22).
+struct q1_seg {
+	uintptr_t from, to;
+};
+static inline bool q1_code_is(uintptr_t base, const struct q1_seg *seg, int nseg, uintptr_t off, const void *want, size_t n)
+{
+	for (int i = 0; base && i < nseg; i++)
+		if (off >= seg[i].from && off < seg[i].to && n <= seg[i].to - off)
+			return !memcmp((const void *)(base + off), want, n);
+	return false;
 }
 
 static inline void q1_tick_ahead(struct timespec *ts, long ns)

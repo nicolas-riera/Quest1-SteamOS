@@ -446,6 +446,9 @@ static void *import_plane(void *dpy, const int *attr)
 	get(GL_TEXTURE_BINDING_2D, &was);
 	create_mo(1, &mo);
 	import_fd(mo, (uint64_t)size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, dfd);
+	unsigned int refused = error();
+	if (refused)
+		close(dfd); // only an import that worked owns it
 	gen(1, &tex);
 	bind(GL_TEXTURE_2D, tex);
 	param(GL_TEXTURE_2D, GL_TEXTURE_TILING_EXT, GL_LINEAR_TILING_EXT);
@@ -453,6 +456,8 @@ static void *import_plane(void *dpy, const int *attr)
 	struct quest1_plane_offset plane = {QUEST1_STRUCTURE_TYPE_PLANE_OFFSET, NULL, (uint64_t)offset};
 	storage(GL_TEXTURE_2D, 1, fmt, (int)w, (int)h, mo, 0, 0, VK_USAGE_SAMPLED_COPY_DRAWN, &plane);
 	unsigned int err = error();
+	if (refused)
+		err = refused;
 	bind(GL_TEXTURE_2D, (unsigned int)was);
 	delete_mo(1, &mo); // the texture keeps the memory
 	void *img = NULL;

@@ -2012,11 +2012,24 @@ static bool pace_checked, pace_ok;
 static uintptr_t pace_base, pace_lock_ret; // vrlink's load address; the setter's return address from its lock
 static void *pace_seen, *pace_store; // the store the setter locked last; the one paced
 
+static struct q1_seg pace_seg[8]; // its readable segments
+static int pace_nseg;
+
 static int pace_phdr(struct dl_phdr_info *info, size_t size, void *data)
 {
 	(void)size, (void)data;
 	pace_base = (uintptr_t)info->dlpi_addr; // the first object: the program itself
+	for (int i = 0; i < info->dlpi_phnum && pace_nseg < 8; i++) {
+		const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+		if (p->p_type == PT_LOAD && (p->p_flags & PF_R))
+			pace_seg[pace_nseg++] = (struct q1_seg){p->p_vaddr, p->p_vaddr + p->p_memsz};
+	}
 	return 1;
+}
+
+static bool vrlink_has(uintptr_t off, const void *want, size_t n)
+{
+	return q1_code_is(pace_base, pace_seg, pace_nseg, off, want, n);
 }
 
 EXPORT int pthread_mutex_lock(pthread_mutex_t *m)
@@ -2066,8 +2079,7 @@ static void tick_check(uintptr_t base)
 {
 	static const uint32_t helper[] = {0xa9be7bfd, 0x52800080, 0x910003fd, 0x910043e1, 0x97ff7c40};
 	static const uint32_t timer[] = {0x97ff932f, 0xb9402681, 0x4b010001, 0x713e7c3f, 0x54fffb69};
-	bool ok = base && !memcmp((void *)(base + 0x3c850), helper, sizeof(helper)) &&
-	          !memcmp((void *)(base + 0x57b94), timer, sizeof(timer));
+	bool ok = vrlink_has(0x3c850, helper, sizeof(helper)) && vrlink_has(0x57b94, timer, sizeof(timer));
 	if (ok) {
 		__atomic_store_n(&tick_timer_ret, base + 0x57b98, __ATOMIC_RELAXED);
 		__atomic_store_n(&tick_helper_ret, base + 0x3c864, __ATOMIC_RELEASE);
@@ -2085,9 +2097,8 @@ static void pace_set(void)
 		// (SteamOS 0.5.9)
 		static const uint32_t setter[] = {0xa9b77bfd, 0x910003fd, 0xa9025bf5, 0xf0000ff5};
 		static const uint32_t lock[] = {0xaa1703e0, 0x97feeac4}; // mov x0, x23 (store + 0x180); bl pthread_mutex_lock
-		pace_ok = pace_base && !memcmp((void *)(pace_base + 0x619d0), setter, sizeof(setter)) &&
-		          !memcmp((void *)(pace_base + 0x61a0c), lock, sizeof(lock)) &&
-		          !memcmp((void *)(pace_base + 0x1c5348), "gLimitMBPS", 11);
+		pace_ok = vrlink_has(0x619d0, setter, sizeof(setter)) && vrlink_has(0x61a0c, lock, sizeof(lock)) &&
+		          vrlink_has(0x1c5348, "gLimitMBPS", 11);
 		if (pace_ok)
 			__atomic_store_n(&pace_lock_ret, pace_base + 0x61a14, __ATOMIC_RELAXED);
 		fprintf(stderr, "quest1_v4l2: vrlink: the PC's pacing: %s\n",

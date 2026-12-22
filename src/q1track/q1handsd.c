@@ -800,8 +800,8 @@ static int do_serve(double hz)
 		__atomic_thread_fence(__ATOMIC_RELEASE);
 		m->seq++;
 		/* the rate: hz while the system tracks hands; 30 Hz while the controllers are tracked and the hands mode may be
-		 * asked for (the request is seen within 33 ms; the cameras take 1-2 s); 2 Hz while the setting is off (nothing
-		 * reads the file then). 2026-12-04: 90 Hz all the time was ~0.8 % of a core with the setting off. */
+		 * asked for (the request is seen within 33 ms; the cameras take 1-2 s); 2 Hz while the setting is off (the SteamVR
+		 * driver still looks at who is connected, and allows for the gaps: listedAt). 2026-12-04: 90 Hz all the time was ~0.8 % of a core with the setting off. */
 		const double rate = w.hands_enabled ? hz : policy ? 30 : 2;
 		next += (int64_t)(1e9 / rate);
 		if (next < t)
