@@ -531,5 +531,6 @@ Checked on the headset: vrserver killed seven times in a row, 2 s apart, SteamVR
 `steamvr.vrsettings` left incomplete by a power cut made it fail every time. Such a file is now kept as
 `steamvr.vrsettings.bad`, and SteamVR starts from the defaults and our values; a log folder that cannot be prepared is
 only reported. It also runs as `steamos` instead of root: all it writes is that user's, and as root it followed any link a
-program of the user's put in its place. Tests: `tests/test_frame_settings.py`. Not checked on the headset yet: a start of
-SteamVR with the new unit.
+program of the user's put in its place. Tests: `tests/test_frame_settings.py`. On the headset
+(2026-12-22) SteamVR starts with the new unit, at two boots and after two restarts, its logs in memory as before. Not tried
+there: a file cut short.

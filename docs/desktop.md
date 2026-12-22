@@ -515,8 +515,10 @@ From the review of the whole repository:
   what it had made, and the decoder's thread no longer spins while its queue has no buffers yet (`POLLERR`).
 - `gbm_bo_set_user_data`'s destroy callback is called, as Mesa does; whoever counted on it leaked.
 
-Compiled, and the PPS checked by the unit test. Not checked on the headset yet: a 1080p60 H.264 and a VP9 video in Chromium,
-tabs opened and closed.
+The PPS is checked by the unit test. On the headset (2026-12-22, panels on), three made-up 1080p60 clips in Chromium, 9 s
+each, all decoded by venus: H.264 High with scaling lists 3 pictures dropped of 549, VP9 12 of 546, H.264 Baseline 9 of 547;
+picture 120 of the first two is the right one, whole. Eight tabs opened and closed over a playing one: no picture lost, no
+crash, every decoder closed.
 
 ### With the panels on (2026-12-05 evening)
 

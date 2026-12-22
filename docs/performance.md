@@ -1526,9 +1526,11 @@ and wrote the kernel's memory for any process, a sandboxed one included. `user_r
 refuses what is not the program's, before anything is read, as `copy_from_user` does: the program gets the SIGSEGV that the
 instruction itself would have given. A tagged pointer still works. The cost is one comparison a trap.
 
-`src/lsetest` tries each kind of instruction on the first address of the kernel's linear mapping, and a tagged pointer.
-`tests/test_lse_emul.py` checks that no emulated access comes before the check. The kernel's file compiles with the real
-kernel compiler. Not checked on the headset yet: boot the new kernel, run `lsetest` (it must say ALL OK), measure a trap again.
+`src/lsetest` tries each kind of instruction on a kernel address, and a tagged pointer. `tests/test_lse_emul.py` checks that
+no emulated access comes before the check. On the headset, as `steamos`: on the kernel before, `lsetest` reads the kernel's
+memory (`FAIL ldapr on a kernel address`); on the new one, ALL OK. A contended `ldaddal` costs 46-59 ns, as before. The test's
+first version said ALL OK on both: it took the first address of the linear mapping, which KASLR moves at each boot, so the
+access faulted by itself. It now takes the kernel's first symbol from `/proc/kallsyms`.
 
 ## 2026-11-30: software PAN off (`ARM64_SW_TTBR0_PAN`)
 

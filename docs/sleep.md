@@ -355,4 +355,6 @@ the picture lags by 14 ms then, not the view itself.
 `run_stack("sleep")` answers nothing when the stop fails or takes too long. That counted as "left running": the wake only sent
 SIGUSR1, and whatever part of the stack had been stopped stayed so, without tracking until a restart. The wake now does both
 in that case, the stack's own (which does nothing when nothing was stopped) and the signal. Found by reading; test:
-`tests/test_sleep.py`. Not checked on the headset yet.
+`tests/test_sleep.py`. On the headset (2026-12-22) the usual case is as before: asleep, woken by the button, the stack back,
+no unit failed. Not worn, the head has no position until the headset is put on (the cameras need the panels); then it
+came back in 2 s. The failed stop itself was not provoked there.

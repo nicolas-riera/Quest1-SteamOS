@@ -790,7 +790,9 @@ known: its reason had left the kernel log, flushed by the flood.
 After each sleep `holo-audio` sets the mixer up again, with the sound on the speakers, and `quest1-jack` only switches when
 the jack changes: headphones that stayed plugged in were silent, and the speakers played. The start now ends with a restart of
 `quest1-jack`, which reads the jack as it starts. At boot it has not run yet and nothing changes. Found by reading; test:
-`tests/test_holo_audio.py`. Not checked on the headset yet: a sleep and a wake with headphones in.
+`tests/test_holo_audio.py`. On the headset (2026-12-22): `holo-audio start` run by hand replaces `quest1-jack`, which reads the
+jack again, and the sound stays on. Only the wake from a kernel suspend calls it (not the awake standby, a PC on the USB
+port). Not checked: such a wake with headphones in.
 
 Also, q1qamd's mute at take-off (above, 2026-12-15): when it was restarted while the headset was off, it forgot the devices it
 had muted if PipeWire had not made them yet, and the sound stayed muted. It waits for them, 60 s at most.

@@ -448,5 +448,7 @@ From the review of the whole repository, found by reading; none was tied to a cr
 - **A modifier image's note** was dropped after `vkDestroyImage`: another thread's new image could have the same handle by
   then, and lost its own.
 
-Checked: the patch applies to a clean `cfa6078`, the layer and the driver files compile, the unit tests. Not checked on the
-headset yet: a stream with the spectator, started and stopped several times; q1trackd restarted with a controller in the hand.
+Checked: the patch applies to a clean `cfa6078`, the layer and the driver files compile, the unit tests. On the headset
+(2026-12-22, the simulated stream): the spectator started and stopped six times, 26.6 pictures a second and none black;
+q1trackd restarted twice with two simulated controllers, the head tracked again after 2.0 s each time; Monado the same
+process all along, no warp left unfinished. Not checked: a real controller in the hand.
