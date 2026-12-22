@@ -2829,3 +2829,30 @@ before it lets go. Left out: the exit-state changes of 4.4.255, which this tree 
 Correctness: 12 threads (3 real-time) taking one robust shared lock with lock, trylock and timeouts of 0 to 60 us under
 signals, the counter equal to the locks taken (2 runs, 300,000 each); 400 owners killed while holding it, each seen by the
 next. Not checked yet: a real stream, worn.
+
+## 2026-12-22: a page swapped out cost kswapd 260 us, 110 now (zstd's tables)
+
+What an app costs the others when memory is short is mostly the time to compress what makes room for it. With 560 MB locked and
+Chromium opening a news site, `ZSTD_compressBlock_doubleFast` was the first function of the kernel in a profile of the whole
+headset (2.7 % of all CPU time, idle and interrupts left out), nearly all of it in kswapd on CPUs 0-3, the tracking's.
+
+`crypto/zstd.c` asks zstd for its level 3 with a source size of 0, "unknown": the tables of a large file, 512 KB and 256 KB, for
+data of 4 KB. Nearly every look-up misses the caches, and what the programs had there goes. `kernel/zstd-page-params.patch`
+gives the size of a page: two tables of 16 KB, the same level. (The measurements of 2026-12-22 above, 58 us, were made with a
+library that picks its tables by the size itself: not what the kernel did.)
+
+The kernel's own `lib/zstd` built as a program, pages of the web UIs and SteamVR, every page read back and compared:
+
+| | us a page out, small core (kswapd's) | big core | ratio |
+| --- | ---: | ---: | ---: |
+| level 3, size unknown (before) | 245-284 | 96-103 | 4.54 |
+| level 3, a page (now) | 103-120 | 58-59 | 4.55 |
+| level 2, a page | | 50-53 | 4.48 |
+| level 1, a page | | 50-56 | 4.47 |
+
+(400 pages three times on CPU 2, 2500 pages four times on the big cores. A process started from ssh is moved to the big cores by
+`q1-cpuset`: a first "small core" column had measured those.) Reading back is the same, ~21 us on a big core.
+
+In the kernel, 10 MB of such pages written to a second zram device: 38 MB/s before, 62 now, and read back the same.
+
+Measured again on the way, no lever: kswapd on the big cores (two pairs of the same scenario, no difference).

@@ -785,6 +785,11 @@ Then twice with a made-up DSP state and the real output: closed after 0.4 s, `RU
 checked: a real second crash (nothing on this kernel can provoke one), so neither the kernel's wake-up. Why the ADSP crashed is not
 known: its reason had left the kernel log, flushed by the flood.
 
+**The second real crash, the same day at 19:36** (`Watchdog bite received from adsp!`, "SFR Init: wdog or kernel error suspected":
+the DSP hung, and says no more), panels on, two CPU benches running. The tracking service stopped and was back 5.5 s after the last
+head sample, by itself; SteamVR and Steam went on. PipeWire had its output, but nobody listened to it. What hangs the DSP is still
+not known.
+
 ## 2026-12-22: headphones plugged in during a sleep
 
 After each sleep `holo-audio` sets the mixer up again, with the sound on the speakers, and `quest1-jack` only switches when

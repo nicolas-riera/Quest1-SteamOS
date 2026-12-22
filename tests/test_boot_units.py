@@ -356,6 +356,15 @@ def test_a_thread_others_wait_for_frees_no_memory_first():
     assert len(mounts) == 2 and all("lazytime" in m.split(",") for m in mounts)
 
 
+def test_swap_compresses_a_page_with_tables_for_a_page():
+    """zstd was set up for data of unknown size: 768 KB of tables, 260 us of a small core for each page swapped out instead of
+    110, next to the tracking (2026-12-22)."""
+    assert 'kernel apply "$P/kernel/zstd-page-params.patch"' in read(Path(ROOT) / "tools/build-boot.sh")
+    patch = read(Path(ROOT) / "kernel/zstd-page-params.patch")
+    assert re.search(r"^-\treturn ZSTD_getParams\(ZSTD_DEF_LEVEL, 0, 0\);$", patch, re.M)
+    assert re.search(r"^\+\treturn ZSTD_getParams\(ZSTD_DEF_LEVEL, PAGE_SIZE, 0\);$", patch, re.M)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):

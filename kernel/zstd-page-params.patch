@@ -1,0 +1,19 @@
+--- a/crypto/zstd.c
++++ b/crypto/zstd.c
+@@ -34,7 +34,15 @@
+ 
+ static ZSTD_parameters zstd_params(void)
+ {
+-	return ZSTD_getParams(ZSTD_DEF_LEVEL, 0, 0);
++	/*
++	 * Quest 1: the only user is zram, which compresses one page at a time.
++	 * Without a size, the match finder gets the tables of a large file
++	 * (768 KB, nearly every look-up a cache miss, and the programs' data
++	 * thrown out of the caches by the reclaim); for a page they are 32 KB.
++	 * The same level; larger data still compresses, and what was
++	 * compressed before still reads back.
++	 */
++	return ZSTD_getParams(ZSTD_DEF_LEVEL, PAGE_SIZE, 0);
+ }
+ 
+ static int zstd_comp_init(struct zstd_ctx *ctx)
