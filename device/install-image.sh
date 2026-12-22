@@ -1,10 +1,10 @@
 #!/bin/sh
-# Install our whole system into a SteamOS image, from inside its chroot (installer/build_image.py, step "native"),
+# Install our whole system into a version of SteamOS, from inside its chroot (installer/parts.py, "ours"),
 # once Holo, the packages (device/packages.txt) and our prebuilt binaries (tools/build-native.sh) are in place:
 # the pieces no other script installs, then every device/holo-*.sh install, in dependency order. systemctl only
 # enables units here (it ignores start/restart in a chroot). Idempotent.
 # Usage (root, in the image's chroot): sh install-image.sh      (run from a copy of the repository's device/, with its
-# tools/ and src/ beside it: installer/build_image.py, IMAGE_REPO_DIRS)
+# tools/, src/ and installer/ beside it: the installer shows it the whole tree at /run/q1src)
 # The users and groups, the holo-android-blobs and fakelogd units below were set up by hand on the development headset
 # and are written here from reading it. On 2026-12-21 this script ran whole on that headset (live, not in a chroot),
 # which then booted with every unit up (docs/rootfs-build.md).
@@ -32,8 +32,8 @@ EOF
 fi
 
 # --- SSH -----------------------------------------------------------------------------------------------------
-# native-setup.sh (the setup step, before the pkgs step) could not enable sshd: openssh is installed by pkgs.
-# A freshly built image came up without SSH.
+# native-setup.sh once ran before the packages were installed and could not enable sshd: a freshly built image came up
+# without SSH.
 systemctl enable sshd.service
 
 # --- users: Android's network groups (paranoid network, firstboot.sh) and Steam's user ----------------------
@@ -85,7 +85,7 @@ WantedBy=multi-user.target
 EOF
 systemctl enable holo-android-blobs.service fakelogd.service
 # pacman keeps every package it downloads (1.2 GB on the development headset after a few installs, 2026-11-16):
-# here the system is updated from images, not from that cache, so it is emptied after each transaction
+# updates (holo-update.sh) do not use that cache, so it is emptied after each transaction
 mkdir -p /etc/pacman.d/hooks
 cat > /etc/pacman.d/hooks/zz-quest1-clean-cache.hook <<'EOF'
 [Trigger]
@@ -136,6 +136,7 @@ sh holo-desktop.sh install
 sh holo-flatpak-gpu.sh install
 sh holo-bootsplash.sh install
 sh holo-logs.sh install
+sh holo-update.sh install
 
 # --- the SteamVR driver: registered for steamos like `vrpathreg adddriver` does ------------------------------
 H=/home/steamos/.config/openvr

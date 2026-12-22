@@ -1,17 +1,15 @@
-"""The Steam Frame's rootfs rebuilt from Valve's public update server (installer/sources.json "steam_frame_ota").
+"""The Steam Frame's rootfs, read from Valve's public update server (installer/sources.json "steam_frame_ota").
 
 The server has no full image: a RAUC bundle (.raucb, a squashfs holding manifest.raucm and rootfs.img.caibx) and a
-casync chunk store (zstd-compressed chunks, the id of a chunk = SHA-512/256 of its uncompressed data). prepare.py
-downloads the bundle and the chunks; this module (run on the headset by build_image.py, Python + libzstd through
-btrfsread's ctypes helper) reads the two files out of the bundle and writes the 10 GiB rootfs image (btrfs) the
-chunks make up, as a sparse file. Every chunk and the whole image are checked.
-
-    python3 frame_ota.py FRAME_DIR OUT_IMAGE [ROOTFS_SHA256]
+casync chunk store (zstd-compressed chunks, the id of a chunk = SHA-512/256 of its uncompressed data). This module reads
+the two files out of the bundle (Python + libzstd through btrfsread's ctypes helper) and gives the 10 GiB rootfs (btrfs)
+as a reader that downloads a chunk when something in it is read: SteamVR and a few libraries are taken out of it, and
+nothing of the rest is downloaded or stored.
 """
-import hashlib, os, struct, sys, time
-from concurrent.futures import ThreadPoolExecutor
+import hashlib, struct
 
 import btrfsread
+from q1net import Pieces
 
 CA_FORMAT_INDEX = 0x96824d9c7b129ff9
 CA_FORMAT_TABLE = 0xe75b9e112f17417d
@@ -155,68 +153,29 @@ def parse_caibx(data):
     raise Error("casync index: table not terminated")
 
 
-def chunk_path(chunks, cid):
-    return os.path.join(chunks, cid[:4], cid + ".cacnk")
-
-
-def assemble(frame_dir, out, want_sha=None, delete=False, prog=None, workers=None):
-    """Rebuild the rootfs image from frame_dir (*.raucb + chunks/) into out, sparse. Returns (sha256, size,
-    manifest text). delete: remove each chunk after its last use."""
-    raucb = [f for f in os.listdir(frame_dir) if f.endswith(".raucb")][0]
-    text, caibx = read_bundle(os.path.join(frame_dir, raucb))
-    size = int(manifest_value(text, "image.rootfs", "size"))
-    man_sha = manifest_value(text, "image.rootfs", "sha256")
-    if want_sha and man_sha != want_sha:
-        raise Error("bundle's rootfs sha256 %s, pinned %s" % (man_sha, want_sha))
+def rootfs(src, raucb, net, threads=16, cache=128, ahead=64):
+    """The Frame's rootfs image as a reader (q1net.Pieces): its chunks are downloaded as they are read, each checked
+    against its id, which comes from the index in the bundle; raucb was checked against the sha256 pinned in
+    sources.json. Returns (reader, manifest text)."""
+    text, caibx = read_bundle(raucb)
+    size, sha = int(manifest_value(text, "image.rootfs", "size")), manifest_value(text, "image.rootfs", "sha256")
+    if sha != src["rootfs_sha256"]:
+        raise Error("the bundle's rootfs is %s, sources.json pins %s" % (sha, src["rootfs_sha256"]))
     items = parse_caibx(caibx)
     if items[-1][0] != size:
         raise Error("casync index covers %d bytes, manifest says %d" % (items[-1][0], size))
-    chunks = os.path.join(frame_dir, "chunks")
-    last = {cid: i for i, (_, cid) in enumerate(items)}
-    if prog:
-        prog.total = sum(os.path.getsize(chunk_path(chunks, c)) for _, c in items)  # a repeated chunk counts each time
-    starts = [0] + [e for e, _ in items[:-1]]
+    ends = [e for e, _ in items]
 
     def load(i):
-        cid, n = items[i][1], items[i][0] - starts[i]
-        with open(chunk_path(chunks, cid), "rb") as f:
-            raw = f.read()
-        data = btrfsread.zstd_decompress(raw, n)
-        if len(data) != n or hashlib.new("sha512_256", data).hexdigest() != cid:
-            raise Error("chunk %s is corrupt (%d bytes, expected %d)" % (cid, len(data), n))
-        return data, len(raw)
-
-    h = hashlib.sha256()
-    zero = bytes(1 << 20)
-    window = 64
-    with open(out, "wb") as o, ThreadPoolExecutor(workers or os.cpu_count() or 2) as pool:
-        for b in range(0, len(items), window):
-            idx = range(b, min(b + window, len(items)))
-            for i, (data, csize) in zip(idx, pool.map(load, idx)):
-                if data.count(0) == len(data):
-                    o.seek(len(data), 1)  # the empty chunk: a hole
-                    for k in range(0, len(data), len(zero)):
-                        h.update(zero[:min(len(zero), len(data) - k)])
-                else:
-                    o.write(data)
-                    h.update(data)
-                if prog:
-                    prog.add(csize)
-                cid = items[i][1]
-                if delete and last[cid] == i:
-                    os.remove(chunk_path(chunks, cid))
-        o.truncate(size)
-    got = h.hexdigest()
-    if got != man_sha:
-        raise Error("rebuilt image sha256 %s, manifest says %s" % (got, man_sha))
-    return got, size, text
-
-
-def main():
-    t = time.time()
-    sha, size, _ = assemble(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
-    print("%s %d bytes, %.0f s" % (sha, size, time.time() - t))
-
-
-if __name__ == "__main__":
-    main()
+        cid, n = items[i][1], ends[i] - (ends[i - 1] if i else 0)
+        for last in (False, True):
+            raw = net.get("%schunks.castr/%s/%s.cacnk" % (src["base"], cid[:4], cid))
+            try:
+                data = btrfsread.zstd_decompress(raw, n)
+            except btrfsread.Error:
+                data = b""
+            if len(data) == n and hashlib.new("sha512_256", data).hexdigest() == cid:
+                return data
+            if last:
+                raise Error("chunk %s is corrupt" % cid)
+    return Pieces(ends, load, threads=threads, cache=cache, ahead=ahead), text

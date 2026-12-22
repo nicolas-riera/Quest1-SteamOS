@@ -3,7 +3,7 @@
 #
 # The sound is Meta's own (ChargingStarted.ogg, played by their OS on the same event). It is never in this
 # repository nor in its output: it is read at run time from the headset's Meta system partition, mounted read-only
-# at /system by holo-android-blobs (installer builds: kept from Meta's public OTA by installer/build_image.py, the
+# at /system by holo-android-blobs (installer builds: kept from Meta's public OTA by installer/parts.py, the
 # rest of ./system/product is dropped). Without the file nothing plays.
 #
 # Event: the charger input (/sys/class/power_supply/{usb,dc}/online, the ones q1-battery reads) going from 0 to 1.

@@ -14,7 +14,7 @@
 #    Meta logo, kept by q1splash in /var/cache/q1splash/first.rgba) replaces the bootloader's last frame,
 #    until q1splash takes over (holo-panel-off.service blanked the panels there until 2026-12-05)
 set -e
-# the animation, beside this script in the repository (installer/build_image.py copies src/ next to device/)
+# the animation, beside this script in the repository (the installer shows the whole tree to the scripts, a version keeps src/ too)
 A=$(cd "$(dirname "$0")" && pwd)/../src/q1splash/quest1-boot_450x450.webm
 [ "$1" = install ] && { [ -f "$2/q1splash.c" ] || [ -x /usr/local/lib/q1splash/q1splash ]; } ||
 	{ echo "usage: $0 install <q1splash source dir>" >&2; exit 2; }

@@ -1,0 +1,599 @@
+"""What a version of the system is made of, and how each part gets into it (installer/update.py runs them).
+
+A component has a key made of its pinned inputs. A version records its components' keys (usr/lib/quest1/components.json);
+an update only does the components whose key changed. Each one downloads what it needs, checks it, puts it in place and
+forgets it before the next one starts.
+
+    holo    SteamOS Holo core aarch64 (first install only; later its packages are updated by the next one)
+    pkgs    Holo's packages: device/packages.txt with their dependencies, and every package installed, at the
+            repositories' pinned state
+    frame   SteamVR, GTK 2 and the desktop's look, from the Steam Frame's update server
+    steam   Valve's Steam client, in the user's folder (first install only: it updates itself)
+    meta    Meta's tracking stack, GPU driver and firmware, from Meta's Quest 1 OTA
+    hands   hand tracking v72, from Meta's Quest 2 OTA and the community's converted models
+    ours    our binaries, then every install script of this repository (device/), then the repository itself"""
+import hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+import btrfsread, ext4read, frame_ota, payload, sysroot
+from q1net import Error, fetch, log, read_url, sha256_file
+from sysroot import OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
+
+ORDER = ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"]
+FIRST_ONLY = ("holo", "steam")
+# raised when the way a component is put in place changes, so that installed systems get it again
+RECIPE = {"holo": 1, "pkgs": 1, "frame": 1, "steam": 1, "meta": 1, "hands": 1, "ours": 1}
+
+
+MARGIN = 400 << 20  # room left to the system in use while an update is made
+
+
+def text_lines(path):
+    with open(path) as f:
+        return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def words(path):
+    with open(path) as f:
+        return [w for l in f for w in l.split("#")[0].split()]
+
+
+def digest(*parts):
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def unzip(path, dst, strip=0, only=None):
+    """Extract a zip keeping the Unix modes and symlinks it stores. Entries made on Windows (Valve's client packages:
+    everything 666) get 755 when they are ELF files or scripts, 644 otherwise, as the client does. strip: leading path
+    components to drop."""
+    with zipfile.ZipFile(path) as f:
+        for m in f.infolist():
+            parts = m.filename.split("/")[strip:]
+            rel = "/".join(parts)
+            if not rel or (only and not only(rel)):
+                continue
+            if ".." in parts or rel.startswith("/"):
+                raise Error("%s: bad path %s" % (path, m.filename))
+            out = os.path.join(dst, rel)
+            mode = m.external_attr >> 16 if m.create_system == 3 else 0
+            if m.is_dir():
+                os.makedirs(out, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            if stat.S_ISLNK(mode):
+                rmtree(out)
+                os.symlink(f.read(m).decode(), out)
+                continue
+            with f.open(m) as a, open(out + ".q1new", "wb") as b:
+                shutil.copyfileobj(a, b, 1 << 20)
+            if not mode & 0o777:
+                with open(out + ".q1new", "rb") as b:
+                    magic = b.read(4)
+                mode = 0o755 if magic == b"\x7fELF" or magic[:2] == b"#!" else 0o644
+            os.chmod(out + ".q1new", mode & 0o777)
+            os.replace(out + ".q1new", out)
+
+
+def vdf(text):
+    """Valve KeyValues text (the client manifest) -> nested dicts."""
+    toks = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    stack, cur, key = [], {}, None
+    for s, brace in toks:
+        if brace == "{":
+            new = {}
+            cur[key] = new
+            stack.append(cur)
+            cur, key = new, None
+        elif brace == "}":
+            cur = stack.pop()
+        elif key is None:
+            key = s
+        else:
+            cur[key], key = s, None
+    return cur
+
+
+def pacman_db(raw):
+    """{package: its desc fields} of a repository's .db (a tar, xz or not, of name-version/desc)."""
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(lzma.decompress(raw) if raw[:6] == b"\xfd7zXZ\x00" else raw)) as t:
+        for m in t:
+            if m.name.endswith("/desc"):
+                d, key = {}, None
+                for line in t.extractfile(m).read().decode().splitlines():
+                    if line.startswith("%") and line.endswith("%"):
+                        key = line[1:-1]
+                        d[key] = []
+                    elif line and key:
+                        d[key].append(line)
+                out[d["NAME"][0]] = d
+    return out
+
+
+def offline_conf(text, slim):
+    """/etc/pacman.conf for a transaction from checked files alone: the repositories point nowhere, so a package that is
+    not there stops it. Holo's repositories are unsigned (SigLevel Optional): pacman would want each package's .sig and
+    download the package again to get it. Integrity: the databases are pinned in sources.json, each package was checked
+    against its database when downloaded, and pacman checks it again."""
+    text = re.sub(r"(?m)^Include\s*=.*mirrorlist\s*$", "Server = file:///nonexistent", text)
+    text = re.sub(r"(?m)^SigLevel\s*=.*$", "SigLevel = Never", text)
+    text = re.sub(r"(?m)^(NoExtract|CacheDir|CheckSpace).*\n", "", text)
+    extra = "CacheDir = /run/q1pkgs/\n" + "".join("NoExtract = %s\n" % p for p in slim)
+    return re.sub(r"(?m)^\[options\]\s*$", "[options]\n" + extra.rstrip("\n"), text, count=1)
+
+
+# files of /etc that our scripts and pacman's hooks edit or generate from what is there: their result is taken as it is,
+# also when the user changed the file (users added by hand are still in it)
+ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
+              "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+# made once per headset: never removed to be made again
+ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections")
+
+
+class Context:
+    """One install or update. tree: this version's source tree; pre: the prebuilt manifest's files; local: a folder with
+    our binaries to take instead of downloading them (development, CI)."""
+
+    def __init__(self, sr, vid, tree, manifest, net, fresh, logs="off", local=None, live=False):
+        self.sr, self.vid, self.tree, self.man, self.net = sr, vid, tree, manifest, net
+        self.fresh, self.logs, self.local, self.live = fresh, logs, local, live
+        with open(os.path.join(tree, "installer", "sources.json")) as f:
+            self.src = json.load(f)
+        self.dl = os.path.join(sr.work, "dl")
+        self.dir = sr.path(vid)
+        self.slim = text_lines(os.path.join(tree, "installer", "slim.txt"))
+        self.notes = []
+        self.later = 0  # room the components after the packages need
+
+    def room(self, need):
+        """Refuses before a component writes what does not fit, with a margin the running system keeps."""
+        free = sysroot.free_space(self.sr.top)
+        if free < need + MARGIN:
+            raise Error("not enough free space on the headset: %.1f GB needed, %.1f GB free" % ((need + MARGIN) / 1e9,
+                                                                                             free / 1e9))
+
+    def t(self, *p):
+        return os.path.join(self.tree, *p)
+
+    def ours_file(self, name, prog=None):
+        """One of our binaries (the prebuilt branch's manifest), downloaded and checked, or the local one."""
+        f = self.man["files"][name]
+        if self.local:
+            p = os.path.join(self.local, name)
+            if sha256_file(p) != f["sha256"]:
+                raise Error("%s does not match the manifest" % p)
+            return p
+        return fetch(self.man["base"] + name, os.path.join(self.dl, name), f["sha256"], f["size"], prog)
+
+    def keys(self):
+        s = self.src
+        k = {"holo": s["holo_rootfs"]["sha256"],
+             "pkgs": digest(s["holo_packages"]["db_sha256"], sorted(words(self.t("device", "packages.txt"))), self.slim),
+             "frame": s["steam_frame_ota"]["rootfs_sha256"],
+             "steam": s["steam_client"]["channel"],
+             "meta": digest(s["meta_ota"]["payload_sha256"], text_lines(self.t("installer", "meta-exclude.txt")),
+                            s["meta_ota"]["keep"]),
+             "hands": digest(s["hands_v72"]["payload_sha256"], s["hands_v72"]["files"], s["hands_v72"]["q1_models"]),
+             "ours": digest(self.man["commit"], self.man["files"]["native-arm64.tar.zst"]["sha256"])}
+        return {n: "%s-%d" % (k[n][:32], RECIPE[n]) for n in ORDER}
+
+    # --- components ------------------------------------------------------------------------------------------------
+    def holo(self, prog):
+        s = self.src["holo_rootfs"]
+        z = os.path.join(self.dl, "holo.tar.zst")
+        prog.total = s["size"] * 2
+        fetch(s["url"], z, s["sha256"], s["size"], prog)
+        d = self.sr.begin(self.vid)  # from the start: a half unpacked one is thrown away
+        self.untar(z, d, prog)
+        for p in self.slim:
+            self.drop(d, p)
+        # what the versions share goes to the top of the file system, pacman's database to the version's own folder
+        rmtree(os.path.join(d, sysroot.PACMAN))
+        os.makedirs(os.path.join(d, OWN), exist_ok=True)
+        os.replace(os.path.join(d, "var/lib/pacman"), os.path.join(d, sysroot.PACMAN))
+        for n in sysroot.SHARED:
+            top = self.sr.p(n)
+            for e in os.listdir(os.path.join(d, n)):
+                rmtree(os.path.join(top, e))
+                os.rename(os.path.join(d, n, e), os.path.join(top, e))
+            sysroot.copy_meta(os.path.join(d, n), top)
+        os.makedirs(self.sr.p("var/lib/pacman"), exist_ok=True)
+        os.sync()
+        os.remove(z)
+
+    @staticmethod
+    def untar(z, dst, prog, *opts):
+        """A checked .tar.zst into dst, with its attributes (file capabilities)."""
+        p = subprocess.Popen(["tar", "-xp", "--xattrs", "--xattrs-include=*", "--numeric-owner", *opts, "-C", dst],
+                             stdin=subprocess.PIPE)
+        z1 = subprocess.Popen(["zstd", "-dc", "-"], stdin=subprocess.PIPE, stdout=p.stdin)
+        p.stdin.close()
+        try:
+            with open(z, "rb") as f:
+                for b in iter(lambda: f.read(4 << 20), b""):
+                    z1.stdin.write(b)
+                    prog.add(len(b))
+        except BrokenPipeError:  # its status says why
+            pass
+        with_close(z1.stdin)
+        if z1.wait() or p.wait():
+            raise Error("unpacking %s failed" % os.path.basename(z))
+
+    @staticmethod
+    def drop(root, pattern):
+        import glob
+        for p in glob.glob(os.path.join(root, pattern)):
+            rmtree(p)
+
+    def pkgs(self, prog):
+        s = self.src["holo_packages"]
+        cache = os.path.join(self.sr.work, "pkgs")
+        names = os.path.join(cache, "names")  # what an interrupted run was installing
+        os.makedirs(cache, exist_ok=True)
+        dbs = {r: read_url(s["server"].format(repo=r) + r + ".db", s["db_sha256"][r]) for r in s["repos"]}
+        info = {(r, n): d for r in dbs for n, d in pacman_db(dbs[r]).items()}
+        want = words(self.t("device", "packages.txt"))
+        with self.sr.root(self.vid, layer=not self.fresh) as m:
+            sync = os.path.join(m, sysroot.PACMAN, "sync")
+            os.makedirs(sync, exist_ok=True)
+            for r, raw in dbs.items():
+                with open(os.path.join(sync, r + ".db"), "wb") as f:
+                    f.write(raw)
+            rmtree(os.path.join(m, sysroot.PACMAN, "db.lck"))
+            with open(os.path.join(m, "etc", "pacman.conf")) as f:
+                conf = offline_conf(f.read(), self.slim)
+            with open(os.path.join(m, "etc", "pacman-offline.conf"), "w") as f:
+                f.write(conf)
+            os.makedirs(os.path.join(m, "run"), exist_ok=True)
+            pac = ["pacman", "--config", "/etc/pacman-offline.conf", "--noconfirm"]
+            again = text_lines(names) if self.fresh and os.path.exists(names) else []
+            # asked of pacman itself: what is missing or older, with the user's own packages, replacements, providers
+            ask = pac + (["-Sp"] + again if again else ["-Sup", "--needed"] + want)
+            got = []
+            enter(m, *ask, "--print-format", "Q1PKG %r %n", tree=cache, at="q1pkgs",
+                  on_line=lambda l: got.append(l.split()[1:]) or True if l.startswith("Q1PKG ") else False)
+            todo = [info[(r, n)] | {"repo": r} for r, n in got]
+            log("Holo packages: %d to install or update, %.0f MB" % (len(todo), sum(int(d["CSIZE"][0]) for d in todo) / 1e6))
+            prog.total = max(sum(int(d["CSIZE"][0]) for d in todo) * 2, 1)
+            self.room(self.later + sum(int(d["CSIZE"][0]) + int(d["ISIZE"][0]) for d in todo))
+
+            def one(d):
+                fn = d["FILENAME"][0]
+                fetch(s["server"].format(repo=d["repo"]) + fn.replace(":", "%3A"), os.path.join(cache, fn),
+                      d["SHA256SUM"][0], int(d["CSIZE"][0]), prog)
+            with ThreadPoolExecutor(6) as pool:
+                list(pool.map(one, todo))
+            if todo:
+                sysroot.put(names, "\n".join(d["NAME"][0] for d in todo) + "\n")
+                step = prog.total / 2 / len(todo)
+
+                def on_line(line):  # "(12/367) installing foo"
+                    if re.match(r"\(\s*\d+/\d+\) (installing|upgrading|reinstalling)", line):
+                        prog.add(int(step))
+                # --overwrite: an interrupted run's files, and ours that a package brings now (ours are put back after).
+                # again: all of them once more, so that the hooks of the ones that were done run too
+                enter(m, *pac, "--noprogressbar", "--overwrite", "*",
+                      *(["-S"] + again if again else ["-Su", "--needed"] + want), tree=cache, at="q1pkgs", on_line=on_line)
+            os.remove(os.path.join(m, "etc", "pacman-offline.conf"))
+
+    def frame(self, prog):
+        s = self.src["steam_frame_ota"]
+        name = "deckard-%s-%s.raucb" % (s["buildid"], s["version"])
+        raucb = fetch(s["base"] + s["buildid"] + "/" + name, os.path.join(self.dl, name), s["raucb_sha256"])
+        r, text = frame_ota.rootfs(s, raucb, self.net, cache=32 if self.live else 128)
+        try:
+            im = btrfsread.Image(r)
+            log("Steam Frame %s: %s" % (s["version"], frame_ota.manifest_value(text, "update", "version")))
+            files = {}
+            self.tree_in(im.tree_entries(im.lookup("/opt/steamvr")), "opt/steamvr", r, prog,
+                         lambda p: any(p == x or p.startswith(x + "/") for x in s["steamvr_without"]))
+            gtk = ("libgtk-x11-2.0.so", "libgdk-x11-2.0.so", "libgailutil.so")
+            for n, child in im.children(im.lookup("/usr/lib")):
+                f = os.fsdecode(n)
+                if f.startswith(gtk):
+                    files["usr/local/lib/" + f] = child
+            files.update(self.kde_presets(im))
+            for rel, node in files.items():
+                os.makedirs(os.path.join(self.dir, os.path.dirname(rel)), exist_ok=True)
+                im.copy(node, os.path.join(self.dir, rel))
+            self.placed("frame", files)
+        finally:
+            r.close()
+        os.remove(raucb)
+
+    # the Frame's own copy is replaced by ours (device/steamos-nested-desktop in /usr/local/bin), it has no sddm, and the
+    # theme service only tells the Frame apart from the Deck: device/holo-desktop.sh does its job
+    KDE_SKIP = ("usr/bin/steamos-nested-desktop", "etc/sddm.conf.d/", "usr/lib/systemd/",
+                "usr/lib/steamos/steamos-set-plasma-theme")
+
+    def kde_presets(self, im):
+        """The Frame's desktop mode look and entries, package steamdeck-kde-presets (not in Holo's repositories), file by
+        file from its pacman file list: the Vapor look-and-feel (dark, SteamOS wallpaper, Steam Deck logo on the
+        launcher), the Steam desktop entries, and the NoDisplay entries in /usr/local/share/applications that keep
+        developer tools (Qt Designer, qv4l2...) out of Steam's "+" menu."""
+        db = im.lookup("/usr/lib/holo/pacmandb/local")
+        pkg = [c for n, c in im.children(db) if os.fsdecode(n).startswith("steamdeck-kde-presets-")]
+        if not pkg:
+            raise Error("steamdeck-kde-presets not in the Frame image")
+        files = [c for f, c in im.children(pkg[0]) if f == b"files"][0]
+        text = b"".join(d for _, d in im.extents(files)).decode()
+        listed = text.split("%FILES%\n", 1)[1].split("\n\n", 1)[0].split("\n")
+        return {r: im.lookup("/" + r) for r in listed if r and not r.endswith("/") and not r.startswith(self.KDE_SKIP)}
+
+    def tree_in(self, entries, rel, reader, prog, without=lambda p: False):
+        """A whole folder of the version (rel) made what the entries say: what has not changed stays, the rest goes."""
+        dst = os.path.join(self.dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        keep = [e for e in entries if not without(e.path)]
+        ext4read.copy_tree(keep, dst, reader, prog, room=self.room)
+        names = {e.path for e in keep}
+        for root, dirs, files in os.walk(dst, topdown=False):
+            for n in dirs + files:
+                p = os.path.join(root, n)
+                if os.path.relpath(p, dst) not in names:
+                    rmtree(p)
+
+    def placed(self, name, files):
+        """The files a component puts among others: those of its version before that are no longer in it are removed."""
+        f = os.path.join(self.dir, OWN, "files-%s.json" % name)
+        if os.path.exists(f):
+            for rel in set(json.load(open(f))) - set(files):
+                rmtree(os.path.join(self.dir, rel))
+        sysroot.put(f, json.dumps(sorted(files)))
+
+    def steam(self, prog):
+        """Valve's client packages, unpacked into the user's folder. package/ is kept: the client checks it on start."""
+        s = self.src["steam_client"]
+        text = read_url(s["cdn"] + s["channel"]).decode()
+        plat = next(iter(vdf(text).values()))
+        zips = {k: v for k, v in plat.items() if isinstance(v, dict) and "file" in v}
+        prog.total = sum(int(v["size"]) for v in zips.values()) * 2
+        log("Steam client %s version %s: %d packages, %.0f MB" % (s["channel"], plat.get("version"), len(zips), prog.total / 2e6))
+        home = self.sr.p("home", "steamos")
+        dst = os.path.join(home, ".local", "share", "Steam")
+        done = os.path.join(self.sr.work, "steam-done")
+        os.makedirs(os.path.join(dst, "package"), exist_ok=True)
+        had = text_lines(done) if os.path.exists(done) else []
+        for _, v in sorted(zips.items()):
+            z = os.path.join(dst, "package", v["file"])
+            fetch(s["cdn"] + v["file"], z, v["sha2"], int(v["size"]), prog)
+            if v["file"] not in had:
+                unzip(z, dst)
+                os.sync()
+                had.append(v["file"])
+                sysroot.put(done, "\n".join(had) + "\n")
+            prog.add(int(v["size"]))
+        with open(os.path.join(dst, "package", s["channel"] + ".manifest"), "w", newline="\n") as f:
+            f.write(text)
+        sysroot.run("chown", "-R", "1000:1000", home)
+
+    def meta(self, prog):
+        """Meta's system tree without what native Holo never runs (apps, Java, 32-bit, fonts...), and the modem image."""
+        s = self.src["meta_ota"]
+        pl = payload.Payload(s, self.net)
+        r, _, _ = pl.partition("system", cache=6 if self.live else 24, ahead=4 if self.live else 12)
+        try:
+            fs = ext4read.Ext4(r)
+            ex = text_lines(self.t("installer", "meta-exclude.txt"))
+            entries = {e.path: e for e in fs.tree("/", ex)}
+            for k in s["keep"]:  # files used in place, kept from folders left out
+                parts = k.split("/")
+                for i in range(1, len(parts)):  # their folders
+                    d = "/".join(parts[:i])
+                    if d not in entries:
+                        entries[d] = next(iter(fs.tree(d)))._replace(path=d)
+                entries[k] = next(iter(fs.tree(k)))._replace(path=k)
+            self.tree_in(sorted(entries.values(), key=lambda e: e.path), OWN + "/meta/system", r, prog)
+        finally:
+            r.close()
+        self.partition_file(pl, "modem", OWN + "/meta/modem.img")
+
+    def partition_file(self, pl, name, rel):
+        dst = os.path.join(self.dir, rel)
+        r, size, sha = pl.partition(name)
+        try:
+            if os.path.exists(dst) and sha256_file(dst) == sha:
+                return
+            h = hashlib.sha256()
+            r.plan([(0, size)])
+            with open(dst + ".q1new", "wb") as o:
+                for off in range(0, size, 4 << 20):
+                    b = r.read_at(off, min(4 << 20, size - off))
+                    h.update(b)
+                    o.write(b)
+            if h.hexdigest() != sha:
+                raise Error("%s: sha256 %s, the OTA says %s" % (name, h.hexdigest(), sha))
+            os.replace(dst + ".q1new", dst)
+        finally:
+            r.close()
+
+    def hands(self, prog):
+        """The Quest 2's tracking engine and hand models (v72), for the hand tracking (docs/hand-tracking.md), then the
+        models converted for the Quest 1 over them."""
+        s = self.src["hands_v72"]
+        dst = os.path.join(self.dir, OWN, "hands-v72")
+        if self.hands_there(s, dst):  # a system of the first installer, whose components have no keys
+            return
+        pl = payload.Payload(s, self.net)
+        rmtree(dst)
+        files = {}
+        for part in sorted({f["partition"] for f in s["files"]}):
+            r, _, _ = pl.partition(part, cache=6, ahead=4)
+            try:
+                fs = ext4read.Ext4(r)
+                for f in (f for f in s["files"] if f["partition"] == part):
+                    fs.copy(f["path"], os.path.join(dst, f["to"]), prog=prog)
+                    if f.get("sha256") and sha256_file(os.path.join(dst, f["to"])) != f["sha256"]:
+                        raise Error("hands: %s is not the expected file" % f["to"])
+            finally:
+                r.close()
+        mod = s["q1_models"]
+        mz = fetch(mod["url"], os.path.join(self.dl, os.path.basename(mod["url"])), mod["sha256"])
+        up = mod["from"].count("/")
+
+        def take(rel):
+            return any(rel == t or (t.endswith("/") and rel.startswith(t)) for t in mod["take"])
+        unzip(mz, os.path.join(dst, mod["to"]), strip=up, only=take)
+        os.remove(mz)
+        for root, dirs, names in os.walk(dst):
+            for n in dirs + names:
+                p = os.path.join(root, n)
+                os.chown(p, 0, 0, follow_symlinks=False)
+                os.chmod(p, 0o755 if n in dirs else 0o644)
+                if n in names:
+                    files[os.path.relpath(p, dst)] = sha256_file(p)
+        sysroot.put(os.path.join(dst, "manifest.json"), json.dumps({"build": s["post_build"], "files": files}, indent=1,
+                                                                   sort_keys=True))
+
+    def hands_there(self, s, dst):
+        """The first installer's files are these ones."""
+        try:
+            with open(os.path.join(dst, "manifest.json")) as f:
+                man = json.load(f)
+        except (OSError, ValueError):
+            return False
+        return man.get("build") == s["post_build"] and "hands" not in self.sr.info(self.vid).get("components", {}) and \
+            all(man["files"].get(f["to"]) == f["sha256"] for f in s["files"] if f.get("sha256")) and \
+            all(os.path.isfile(os.path.join(dst, f)) and sha256_file(os.path.join(dst, f)) == h for f, h in man["files"].items())
+
+    # --- ours ------------------------------------------------------------------------------------------------------
+    def ours(self, prog):
+        """Our binaries and scripts, on a clean ground: what the version before had from us is removed first (but not a
+        file of /etc the user changed), and what our scripts edited in a package's file is as the package had it."""
+        d = self.dir
+        native = self.ours_file("native-arm64.tar.zst")
+        prog.total = os.path.getsize(native) * 3
+        rec = {"created": {}, "modified": {}}
+        if os.path.exists(os.path.join(d, OURS)):
+            rec = json.load(open(os.path.join(d, OURS)))
+        known = {**rec["created"], **rec["modified"]}
+        with self.sr.root(self.vid, layer=True) as m:
+            for rel, sig in rec["created"].items():
+                p = os.path.join(m, rel)
+                if os.path.lexists(p) and (not rel.startswith("etc/") or signature(p) == sig):
+                    os.remove(p)
+            for rel, sig in rec["modified"].items():
+                o = os.path.join(d, PRISTINE, rel)
+                if os.path.lexists(o) and signature(os.path.join(d, rel)) == sig:
+                    copy_one(o, os.path.join(m, rel))
+                elif os.path.lexists(o):  # a package or SteamVR brought another file since (that one is the original
+                    os.remove(o)          # now), or the user changed it in /etc
+            if self.fresh:
+                write_log_conf(m, self.logs)  # before holo-logs.sh, which keeps a setting already there
+            self.untar(native, m, prog, "--no-overwrite-dir")
+            dev = "/run/q1src/device/"
+            enter(m, "/bin/bash", "-e", dev + "native-setup.sh", tree=self.tree)
+            enter(m, "/bin/sh", "-e", dev + "holo-steamvr.sh", "install", tree=self.tree)
+            prog.add(prog.total // 3)
+            enter(m, "/bin/sh", "-e", dev + "install-image.sh", tree=self.tree)
+            self.fix_etc(known)
+            self.record(rec)
+        prog.add(prog.total // 3)
+
+    def upper(self, rel=""):
+        return os.path.join(self.sr.work, "up", "@", rel)
+
+    def fix_etc(self, known):
+        """The user's files of /etc win over what our scripts wrote. known: {path: signature} of what they had written in
+        the version before; a system of the first installer has no such record, and the user's cannot be told from ours
+        there: the new file is taken and the old one kept beside it as <name>.q1old."""
+        first = not self.fresh and not known
+        for rel in sysroot.written(self.upper("etc")) if os.path.isdir(self.upper("etc")) else []:
+            full = "etc/" + rel
+            if rel in ETC_EDITED or rel.startswith(ETC_ONCE):
+                continue
+            mine, new = signature(os.path.join(self.dir, full)), signature(self.upper(full))
+            if mine is None:
+                if full in known:  # removed by the user
+                    os.remove(self.upper(full))
+                    self.notes.append("/%s stays removed" % full)
+                continue
+            if mine == new:
+                continue
+            if first and mine.startswith("f"):
+                copy_one(os.path.join(self.dir, full), self.upper(full + ".q1old"))
+                self.notes.append("/%s was replaced, the old one is %s.q1old" % (full, os.path.basename(full)))
+            elif full in known and known[full] != mine:
+                if new.startswith("f"):
+                    os.replace(self.upper(full), self.upper(full + ".q1new"))
+                    self.notes.append("/%s is yours and stays; the new one is %s.q1new" % (full, os.path.basename(full)))
+                else:
+                    os.remove(self.upper(full))
+
+    def record(self, rec):
+        """What our scripts made and what they changed, for the next update; the originals of what they changed."""
+        out = {"created": {}, "modified": {}}
+
+        def known(rel):  # what is there now is ours or the user's already, not the package's
+            return rel in rec["modified"]
+        for rel in sysroot.written(self.upper()):
+            etc = rel.startswith("etc/")
+            if rel.startswith((OWN + "/", "usr/lib/quest1/")) or rel.endswith((".q1old", ".q1new")) or \
+                    (etc and rel[4:].startswith(ETC_ONCE)):
+                continue
+            low, up = os.path.join(self.dir, rel), self.upper(rel)
+            sig = signature(up)
+            if not os.path.lexists(low) or rel in rec["created"]:
+                out["created"][rel] = sig if etc else ""
+                continue
+            o = os.path.join(self.dir, PRISTINE, rel)
+            edited = etc and rel[4:] in ETC_EDITED
+            if os.path.lexists(o) and signature(o) == sig:  # no longer changed by us
+                os.remove(o)
+                continue
+            if sig == signature(low) and rel not in rec["modified"]:
+                continue
+            out["modified"][rel] = sig
+            if not edited and not os.path.lexists(o) and not (etc and known(rel)):
+                t = self.upper(PRISTINE + "/" + rel)
+                os.makedirs(os.path.dirname(t), exist_ok=True)
+                copy_one(low, t)
+        # what the user changed or removed stays known as what we had written
+        for kind in ("created", "modified"):
+            for rel, sig in rec[kind].items():
+                if rel.startswith("etc/") and rel not in out["created"] and rel not in out["modified"] and \
+                        signature(os.path.join(self.dir, rel)) != sig:
+                    out[kind][rel] = sig
+        os.makedirs(self.upper(OWN), exist_ok=True)
+        with open(self.upper(OURS), "w") as f:
+            json.dump(out, f)
+
+    # the repository's folders a version keeps: what its scripts and its next update need
+    REPO = ("device", "installer", "tools", "src", "initrd", "AGENTS.md", "README.md", "LICENSE")
+
+    def finish(self, keys):
+        """The version's description, our repository and its boot image."""
+        own = os.path.join(self.dir, OWN)
+        repo = os.path.join(own, "repo")
+        rmtree(repo)
+        os.makedirs(repo)
+        for n in self.REPO:
+            s = self.t(n)
+            if os.path.isdir(s):
+                shutil.copytree(s, os.path.join(repo, n), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+            elif os.path.exists(s):
+                shutil.copy2(s, repo)
+        sysroot.run("chown", "-R", "0:0", repo)
+        copy_one(self.ours_file("boot-native-holo.img"), os.path.join(own, "boot.img"))
+        built = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with open(os.path.join(own, "version"), "w") as f:
+            json.dump({"repo": {"ref": self.man["commit"]}, "built": built}, f)
+        sysroot.put(os.path.join(own, "components.json"), json.dumps(
+            {"commit": self.man["commit"], "id": self.vid, "built": built, "components": keys,
+             "boot": self.man["files"]["boot-native-holo.img"]["sha256"], "notes": self.notes}, indent=1))
+
+
+def with_close(f):
+    try:
+        f.close()
+    except BrokenPipeError:
+        pass
+
+
+def write_log_conf(root, state):
+    """Our logs as the install chose them (issue #116, device/q1-log.py): off for the normal install, on for a
+    closed-testing one, whose testers send their logs. quest1-log, or SteamVR's "Oculus Quest" page, changes it later."""
+    conf = os.path.join(root, "etc", "quest1", "log.conf")
+    os.makedirs(os.path.dirname(conf), exist_ok=True)
+    with open(conf, "w", newline="\n") as f:
+        f.write("# quest1-log on|off: our logs (device/q1-log.py, issue #116); set by the install\nlog=%s\n" % state)

@@ -106,20 +106,20 @@ def test_the_install_chooses(tmp_path):
     import sys
     sys.path.insert(0, str(Path(ROOT) / "installer"))
     try:
-        build_image = importlib.import_module("build_image")
+        parts = importlib.import_module("parts")
     finally:
         sys.path.pop(0)
     root = tmp_path / "root"
-    build_image.write_log_conf(str(root), "off")
+    parts.write_log_conf(str(root), "off")
     spec = importlib.util.spec_from_file_location("q1_log_b", SOURCE)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.CONF = str(root / "etc" / "quest1" / "log.conf")
     assert mod.read_state() == "off"  # holo-logs.sh's apply then keeps it
-    build_image.write_log_conf(str(root), "on")
+    parts.write_log_conf(str(root), "on")
     assert mod.read_state() == "on"
     agent = (Path(ROOT) / "installer" / "agent.py").read_text(encoding="utf-8")
-    assert '"--logs", "on" if logs == "on" else "off"' in agent  # anything but "on" from the app: off
+    assert '"--logs", "on" if b.get("logs") == "on" else "off"' in agent  # anything but "on" from the app: off
     app = (Path(ROOT) / "app" / "install.go").read_text(encoding="utf-8")
     assert 'const installLogs = "off"' in app
 

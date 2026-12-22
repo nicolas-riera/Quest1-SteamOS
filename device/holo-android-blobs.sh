@@ -5,7 +5,7 @@
 set -e
 part() { echo /dev/$(grep -l "PARTNAME=$1\$" /sys/class/block/sd*/uevent | head -1 | cut -d/ -f5); }
 # Meta's files bundled in the SteamOS image (full install from the PC installer: no Android partitions left;
-# installer/build_image.py takes them from Meta's OTA: system as a directory without what native Holo never uses,
+# installer/parts.py takes them from Meta's OTA: system as a directory without what native Holo never uses,
 # installer/meta-exclude.txt, and the modem image), else the headset's own partitions (dual boot)
 M=/usr/lib/quest1/meta
 src() { if [ -f "$M/$1.img" ]; then echo "-o loop $M/$1.img"; else echo "$(part ${1}_a)"; fi; }

@@ -136,15 +136,8 @@ def test_dumpe2fs_and_features():
     assert info["Filesystem state"] == "clean" and info["Filesystem volume name"] == "steamos"
     assert int(info["Block count"]) * int(info["Block size"]) == it.USERDATA_BYTES
     assert it.bad_ext4_features(info["Filesystem features"].split()) == []
-    # what build_image.py turns off, and what newer e2fsprogs turn on by default
+    # what update.py turns off, and what newer e2fsprogs turn on by default
     assert it.bad_ext4_features(["has_journal", "metadata_csum", "orphan_file"]) == ["metadata_csum", "orphan_file"]
-
-
-def test_sparse_header():
-    hdr = struct.pack("<IHHHHIIII", 0xED26FF3A, 1, 0, 28, 12, 4096, it.USERDATA_BYTES // 4096, 7, 0)
-    assert it.parse_sparse_header(hdr) == (4096, it.USERDATA_BYTES // 4096, 7)
-    with pytest.raises(ValueError):
-        it.parse_sparse_header(b"\0" * 28)
 
 
 def test_unit_exec_paths():

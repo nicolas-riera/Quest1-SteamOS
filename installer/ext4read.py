@@ -1,12 +1,15 @@
-"""Read-only ext4, enough to copy files out of an Android partition image on any OS (prepare.py runs on Windows too,
-standard library only): the Quest 2 firmware's `system` and `system_ext`, whose hand tracking files the installer
-takes (sources.json "hands_v72"). Extents and the old block maps, linear and hashed directories (read linearly: the
-hash blocks look like empty entries), regular files, directories and symbolic links (kept as links). No journal
-replay (the images are made read-only), no inline data, no encryption: an image that uses them is refused.
+"""Read-only ext4, enough to copy files out of an Android partition image, a local file or one read piece by piece
+from Meta's server (payload.py): Meta's `system` (the tracking stack, the GPU driver) and the Quest 2 firmware's
+`system` and `system_ext` (hand tracking). Extents and the old block maps, linear and hashed directories (read
+linearly: the hash blocks look like empty entries), regular files, directories and symbolic links (kept as links). No
+journal replay (the images are made read-only), no inline data, no encryption: an image that uses them is refused.
 
     python3 ext4read.py IMAGE PATH DEST     copies PATH (a file or a tree) to DEST
 """
-import os, stat, struct, sys
+import fnmatch, os, stat, struct, sys
+
+from q1net import FileReader
+from treecopy import Entry, copy_tree
 
 SB_OFF = 1024
 EXT4_MAGIC = 0xEF53
@@ -20,8 +23,10 @@ class Error(Exception):
 
 
 class Ext4:
-    def __init__(self, path):
-        self.f = open(path, "rb")
+    def __init__(self, src):
+        """src: an image's path, or a reader (read_at, plan)"""
+        path = src if isinstance(src, str) else "image"
+        self.r = FileReader(src) if isinstance(src, str) else src
         sb = self.read_at(SB_OFF, 1024)
         if struct.unpack_from("<H", sb, 56)[0] != EXT4_MAGIC:
             raise Error("%s: not an ext2/3/4 file system" % path)
@@ -39,8 +44,7 @@ class Ext4:
         self.gdt = (self.first_data_block + 1) * self.bs
 
     def read_at(self, off, n):
-        self.f.seek(off)
-        d = self.f.read(n)
+        d = self.r.read_at(off, n)
         if len(d) != n:
             raise Error("short read at %d" % off)
         return d
@@ -57,7 +61,9 @@ class Ext4:
         size = struct.unpack_from("<I", raw, 4)[0] | (struct.unpack_from("<I", raw, 108)[0] << 32)
         flags, = struct.unpack_from("<I", raw, 32)
         mtime, = struct.unpack_from("<I", raw, 16)
-        return {"mode": mode, "size": size, "flags": flags, "iblock": raw[40:100], "mtime": mtime}
+        uid = struct.unpack_from("<H", raw, 2)[0] | struct.unpack_from("<H", raw, 120)[0] << 16
+        gid = struct.unpack_from("<H", raw, 24)[0] | struct.unpack_from("<H", raw, 122)[0] << 16
+        return {"mode": mode, "size": size, "flags": flags, "iblock": raw[40:100], "mtime": mtime, "uid": uid, "gid": gid}
 
     # the file's blocks: [(logical block, physical block or None for a hole/unwritten run, count)]
     def runs(self, ino):
@@ -150,41 +156,48 @@ class Ext4:
             num = hit[0]
         return num
 
-    def copy(self, path, dest):
-        """PATH (a file or a tree) to DEST; returns [(relative path, size)] of the files copied."""
-        done = []
-        self._copy(self.lookup(path), dest, "", done)
-        return done
+    def file_data(self, runs, size):
+        """(position, bytes) of a file's data, holes left out; pieces of at most 4 MB."""
+        for lblk, pblk, cnt in runs:
+            off, n = lblk * self.bs, cnt * self.bs
+            if pblk is None or off >= size:
+                continue
+            n = min(n, size - off)
+            for o in range(0, n, 4 << 20):
+                yield off + o, self.read_at(pblk * self.bs + o, min(4 << 20, n - o))
 
-    def _copy(self, num, dest, rel, done):
-        ino = self.inode(num)
-        m = ino["mode"]
-        if stat.S_ISDIR(m):
-            os.makedirs(dest, exist_ok=True)
-            for name, n in sorted(self.entries(ino)):
-                self._copy(n, os.path.join(dest, name), rel + "/" + name if rel else name, done)
-        elif stat.S_ISREG(m):
-            os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
-            with open(dest + ".part", "wb") as o:
-                o.write(self.data(ino))
-            os.replace(dest + ".part", dest)
-            os.chmod(dest, stat.S_IMODE(m) | 0o200)
-            os.utime(dest, (ino["mtime"], ino["mtime"]))
-            done.append((rel or os.path.basename(dest), ino["size"]))
-        elif stat.S_ISLNK(m):
-            target = self.data(ino).decode("utf-8", "surrogateescape")
-            if os.path.lexists(dest):
-                os.remove(dest)
-            try:
-                os.symlink(target, dest)
-            except OSError:  # (Windows without the right): written as a text file holding the target
-                with open(dest, "w") as o:
-                    o.write(target)
-        # devices, fifos, sockets: not in the trees we take
+    def tree(self, path, exclude=()):
+        """The Entry of PATH and of everything under it (treecopy.py). exclude: patterns on "./path/in/the/image", as
+        tar --exclude takes them (a "*" crosses folders; a folder left out takes its contents with it)."""
+        path = path.strip("/")
+
+        def out(rel):
+            return any(fnmatch.fnmatchcase("./" + rel, x) for x in exclude)
+
+        def walk(num, rel, under):
+            ino = self.inode(num)
+            m, target, runs = ino["mode"], None, []
+            if stat.S_ISLNK(m):
+                target = self.data(ino).decode("utf-8", "surrogateescape")
+            elif stat.S_ISREG(m):
+                runs = self.runs(ino)
+            real = [(p * self.bs, c * self.bs) for _, p, c in runs if p is not None]
+            yield Entry(under, m, ino["uid"], ino["gid"], ino["mtime"], ino["size"], target, (), real[0][0] if real else 0,
+                        real, lambda: self.file_data(runs, ino["size"]), None)
+            if stat.S_ISDIR(m):
+                for name, n in sorted(self.entries(ino)):
+                    r = rel + "/" + name if rel else name
+                    if not out(r):
+                        yield from walk(n, r, under + "/" + name if under else name)
+        yield from walk(self.lookup(path), path, "")
+
+    def copy(self, path, dest, exclude=(), prog=None):
+        """PATH (a file or a tree) to DEST, owners, modes and times kept; returns the number of files."""
+        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+        return copy_tree(self.tree(path, exclude), dest, self.r, prog)
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    for rel, size in Ext4(sys.argv[1]).copy(sys.argv[2], sys.argv[3]):
-        print("%10d %s" % (size, rel))
+    print("%d files" % Ext4(sys.argv[1]).copy(sys.argv[2], sys.argv[3]))

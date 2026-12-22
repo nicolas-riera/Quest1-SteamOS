@@ -12,7 +12,7 @@ Not switched, because something reads it to work: android-ovrstub's output (holo
 "client registered"), the map events fakelogd copies to /var/log/quest1-map.log for q1anchord (written to the file,
 not through the journal; 4 MB and one older copy), the sleep log (/userdata/quest1-sleep.log, ~64 kB at most).
 
-Who sets it: the install (installer/build_image.py --logs: off for the normal install, on for closed testing), this
+Who sets it: the install (installer/update.py fresh --logs: off for the normal install, on for closed testing), this
 command, and SteamVR's "Oculus Quest" page ("Logs"): the driver shows the setting there and writes a change to
 /tmp/quest1-logs, which q1-log.path (device/holo-logs.sh) hands to `quest1-log follow`.
 

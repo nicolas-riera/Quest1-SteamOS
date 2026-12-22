@@ -34,9 +34,8 @@ MAGISK=https://github.com/topjohnwu/Magisk/releases/download/v28.1/Magisk-v28.1.
 ALPINE=https://dl-cdn.alpinelinux.org/alpine/v3.24
 ALPINE_ROOTFS=alpine-minirootfs-3.24.3-aarch64.tar.gz
 ALPINE_SHA256=4d3f80afaebd447c5591a63a73bde380a149fe8b2d85488cafabb2ff97551f50
-# the micro Linux's tools: build_image.py needs python3, GNU tar (xattrs), zstd (also its libzstd, for
-# installer/btrfsread.py: the Frame image's btrfs), e2fsprogs; blkid for the scratch space; udhcpd/telnetd from
-# busybox-extras
+# the micro Linux's tools: update.py needs python3, GNU tar (xattrs), zstd (also its libzstd, for installer/btrfsread.py:
+# the Frame image's btrfs), e2fsprogs, blkid; udhcpd/telnetd from busybox-extras
 ALPINE_PKGS="python3 tar zstd e2fsprogs blkid busybox-extras"
 DEBIAN=https://deb.debian.org/debian
 # Meta's command line, plus rng_core.default_quality=700 (as tools/mknative.sh) and kpti=0. kpti=0: Meta's 4.4
@@ -128,6 +127,7 @@ image() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c"
 	echo holo > holo-mode
 	tr -d '\r' < "$P/initrd/init" > init
+	tr -d '\r' < "$P/initrd/rootsel.sh" > rootsel.sh
 	cat > spec <<-EOF
 	dir /dev 755 0 0
 	nod /dev/console 600 0 0 c 5 1
@@ -147,6 +147,7 @@ image() {
 	file /bin/loopdio $I/loopdio 755 0 0
 	file /bin/q1charger $I/q1charger 755 0 0
 	file /etc/holo-mode $I/holo-mode 644 0 0
+	file /rootsel.sh $I/rootsel.sh 644 0 0
 	file /init $I/init 755 0 0
 	EOF
 	"$KO/gen_init_cpio" spec | gzip -9n > ramdisk.gz
@@ -177,9 +178,9 @@ installer() {
 		-o -name ensurepip -o -name turtledemo \) -prune -exec rm -rf {} +
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o root/bin/rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -s -o root/bin/fbblank "$P/initrd/fbblank.c"
-	mkdir -p root/installer root/scratch
-	cp "$P/installer/agent.py" "$P/installer/build_image.py" "$P/installer/btrfsread.py" "$P/installer/frame_ota.py" \
-		"$P/installer/prepare.py" "$P/installer/sources.json" root/installer/
+	mkdir -p root/installer
+	(cd "$P/installer" && cp agent.py bootimg.py btrfsread.py ext4read.py frame_ota.py parts.py payload.py q1net.py \
+		sysroot.py treecopy.py update.py sources.json "$I/root/installer/")
 	# the init and its debug path (USB gadget, telnetd, serial shell) run on a static busybox, as in the native
 	# initramfs: nothing there depends on Alpine's musl; the console nodes the kernel opens before /dev is mounted
 	busybox_static; install -m755 bb/usr/bin/busybox root/bin/busybox-static

@@ -1,0 +1,688 @@
+#!/usr/bin/env python3
+"""Installs SteamOS on the headset's userdata, and updates it (docs/updates.md). Runs on the headset itself: in the
+system in use (as `quest1-update`), or in the micro Linux the PC app starts (installer/agent.py). Root, Linux.
+
+In the system in use:
+    quest1-update check                    is there an update? (exit status 0: yes, 7: no)
+    quest1-update install [--reboot]       make the new version beside the one in use; it starts at the next restart
+    quest1-update status                   the versions, and what the last update did
+    quest1-update rollback                 the version before, from the next restart
+    quest1-update cancel                   forget a new version that has not started yet
+and, run by its services: confirm, carry, invalidate, serve-request.
+
+From the outside:
+    update.py fresh --device DEV --accept-wipe [--logs on|off]      format DEV and install
+    update.py fresh --top DIR ...                                   the same into a mounted, empty file system
+    update.py install --top DIR | --device DEV                      update a system that is not running
+
+--tree DIR and --prebuilt DIR take our sources and binaries from folders instead of the published ones (development, CI).
+
+Progress for the app and Steam: lines "@step {json}", "@progress {json}", "@result {json}"; the rest is a log."""
+import argparse, contextlib, fcntl, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bootimg, parts, q1net, sysroot  # noqa: E402
+from parts import FIRST_ONLY, ORDER, Context, unzip  # noqa: E402
+from q1net import Error, Progress, Remote, event, fetch, log, read_url  # noqa: E402
+from sysroot import LEGACY, OWN, Q, SEED, Sysroot, copy_one, put, rmtree, run, signature  # noqa: E402
+
+CONF = "/etc/quest1/update.conf"          # "base=URL": another place to take the updates from
+REQUEST = "/run/quest1-update/request"    # what Steam's page asks for (device/holo-update.sh), and the answer
+STATUS = "/run/quest1-update/status.json"
+UP_TO_DATE = 7                            # the exit status Steam's steamos-update uses
+LABEL = "steamos"
+# as tools/ci/image_tests.py checks: nothing Linux 4.4 cannot mount
+MKFS = ["mkfs.ext4", "-q", "-F", "-L", LABEL, "-m", "1", "-O", "^orphan_file,^metadata_csum_seed,^metadata_csum"]
+BASE_NEED = 600 << 20  # an update's own room: the new version's folders and databases, our files, the margin
+
+
+def base_url():
+    with contextlib.suppress(OSError):
+        with open(CONF) as f:
+            for l in f:
+                if l.startswith("base="):
+                    return l[5:].strip().rstrip("/") + "/"
+    with open(os.path.join(HERE, "sources.json")) as f:
+        return json.load(f)["prebuilt"]["base"]
+
+
+def get_manifest(base):
+    man = json.loads(read_url(base + "manifest.json"))
+    if not re.fullmatch("[0-9a-f]{40}", man.get("commit", "")) or "tree.zip" not in man.get("files", {}):
+        raise Error("%smanifest.json is not one this installer can use" % base)
+    man["base"] = base
+    return man
+
+
+def local_manifest(folder, commit):
+    """The manifest of binaries built here."""
+    files = {}
+    for n in ("native-arm64.tar.zst", "boot-native-holo.img"):
+        p = os.path.join(folder, n)
+        files[n] = {"size": os.path.getsize(p), "sha256": q1net.sha256_file(p)}
+    return {"commit": commit, "files": files, "base": None}
+
+
+@contextlib.contextmanager
+def mounted(a):
+    """The file system that holds the versions, as a Sysroot."""
+    if a.top:
+        yield Sysroot(a.top)
+        return
+    if a.device:
+        t = tempfile.mkdtemp(prefix="quest1-top-")
+        run("mount", "-t", "ext4", "-o", "noatime", a.device, t)
+        try:
+            yield Sysroot(t)
+        finally:
+            for _ in range(20):
+                if subprocess.run(["umount", t], stderr=subprocess.DEVNULL).returncode == 0:
+                    break
+                time.sleep(0.5)
+            else:
+                run("umount", "-l", t)
+            os.rmdir(t)
+        return
+    if os.path.ismount("/sysroot") and os.path.isdir("/sysroot/quest1"):
+        yield Sysroot("/sysroot")
+        return
+    # a running system of the first installer: the root's own file system, without what is mounted on it
+    t = "/run/quest1-top"
+    os.makedirs(t, exist_ok=True)
+    if not os.path.ismount(t):
+        run("mount", "--bind", "/", t)
+    try:
+        yield Sysroot(t)
+    finally:
+        subprocess.run(["umount", t])
+
+
+@contextlib.contextmanager
+def lock(sr):
+    os.makedirs(sr.p(Q), exist_ok=True)
+    with open(sr.p(Q, "lock"), "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Error("an update is already in progress")
+        yield
+
+
+class State:
+    """The work in progress, on the disk: an interrupted install or update goes on where it stopped."""
+
+    def __init__(self, sr):
+        self.path = os.path.join(sr.work, "state.json")
+        try:
+            with open(self.path) as f:
+                self.d = json.load(f)
+        except (OSError, ValueError):
+            self.d = {}
+
+    def save(self, **kw):
+        self.d.update(kw)
+        os.sync()  # what it says is done must be on the disk first
+        put(self.path, json.dumps(self.d))
+
+
+def fingerprint(sr, vid):
+    """What is installed in a version: an update made from it is made again when a package was added since."""
+    db = os.path.join(sr.path(vid), "var/lib/pacman/local" if vid == LEGACY else sysroot.PACMAN + "/local")
+    return hashlib.sha256("\n".join(sorted(os.listdir(db))).encode()).hexdigest() if os.path.isdir(db) else ""
+
+
+def format_device(dev):
+    """DEV as an empty file system for the versions. A half made install on it is kept: it goes on."""
+    label = subprocess.run(["blkid", "-s", "LABEL", "-o", "value", dev], capture_output=True, text=True).stdout.strip()
+    if label == LABEL and half_made(dev):
+        log("going on with the install that was interrupted")
+        return
+    log("formatting", dev)
+    run(*MKFS, dev)
+
+
+def half_made(dev):
+    t = tempfile.mkdtemp(prefix="quest1-look-")
+    if subprocess.run(["mount", "-t", "ext4", "-o", "noatime", dev, t], stderr=subprocess.DEVNULL).returncode:
+        os.rmdir(t)
+        return False
+    try:
+        sr = Sysroot(t)
+        return State(sr).d.get("fresh") is True and sr.current() is None
+    finally:
+        run("umount", t)
+        os.rmdir(t)
+
+
+def look(dev):
+    """What userdata holds: "steamos", "partial" (an install that was interrupted), or None."""
+    t = tempfile.mkdtemp(prefix="quest1-look-")
+    if subprocess.run(["mount", "-t", "ext4", "-o", "noatime", dev, t], stderr=subprocess.DEVNULL).returncode:
+        os.rmdir(t)
+        return None, {}
+    try:
+        sr = Sysroot(t)
+        cur = sr.current()
+        if cur:
+            return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "previous": previous(sr)}
+        return ("partial" if State(sr).d.get("fresh") else None), {}
+    finally:
+        run("umount", t)
+        os.rmdir(t)
+
+
+# --- making a version -----------------------------------------------------------------------------------------------
+
+def get_tree(a, sr, man):
+    """Our source tree at the manifest's commit, checked, unpacked in the work folder."""
+    if a.tree:
+        return os.path.abspath(a.tree)
+    f = man["files"]["tree.zip"]
+    out = os.path.join(sr.work, "tree")
+    mark = os.path.join(out, ".sha256")
+    if not os.path.exists(mark) or open(mark).read() != f["sha256"]:
+        rmtree(out)
+        z = fetch(man["base"] + "tree.zip", os.path.join(sr.work, "dl", "tree.zip"), f["sha256"], f["size"])
+        unzip(z, out, strip=1)
+        os.sync()
+        put(mark, f["sha256"])
+        os.remove(z)
+    return out
+
+
+def start(a, fresh):
+    """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
+    old to know how its successor is made."""
+    with mounted(a) as sr, lock(sr):
+        if a.prebuilt:
+            man = local_manifest(a.prebuilt, a.commit)
+        else:
+            man = get_manifest(a.base or base_url())
+        if not fresh:
+            cur = sr.current()
+            if not cur:
+                raise Error("no SteamOS to update here")
+            if sr.running() not in (None, cur):
+                raise Error("this system runs from another version (%s): restart first" % sr.running())
+            if sr.get("try"):
+                if waiting(sr) and sr.info(sr.get("try")[0]).get("commit") == man["commit"] and not a.again:
+                    log("version %s is ready: it starts at the next restart" % sr.get("try")[0])
+                    result(sr, sr.get("try")[0])
+                    return
+                cancel(sr)
+            if sr.info(cur).get("commit") == man["commit"] and not a.again:
+                log("up to date (%s)" % man["commit"][:7])
+                sys.exit(UP_TO_DATE)
+        room = sysroot.free_space(sr.top)
+        if room < BASE_NEED:
+            raise Error("not enough free space on the headset: %.1f GB needed at least, %.1f GB free" %
+                        (BASE_NEED / 1e9, room / 1e9))
+        os.makedirs(sr.work, exist_ok=True)
+        tree = get_tree(a, sr, man)
+        mf = os.path.join(sr.work, "manifest.json")
+        put(mf, json.dumps(man))
+        # an installed version calls its successors' update.py this way: "build" and these options must stay understood
+        cmd = [sys.executable, os.path.join(tree, "installer", "update.py"), "build", "--top", sr.top, "--tree", tree,
+               "--manifest", mf, "--logs", a.logs]
+        cmd += ["--fresh"] if fresh else []
+        cmd += ["--prebuilt", os.path.abspath(a.prebuilt)] if a.prebuilt else []
+        cmd += ["--no-boot"] if a.no_boot else []
+        cmd += ["--parts", a.parts] if a.parts else []
+        cmd += ["--live"] if not (a.top or a.device) else []
+        p = subprocess.Popen(cmd)
+        for s in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(s, lambda n, f: p.send_signal(signal.SIGTERM))
+        rc = p.wait()
+        if rc:
+            sys.exit(rc)
+    if a.reboot:
+        run("systemctl", "reboot")
+
+
+def build(a):
+    """The new version, component by component, in the tree of that version (see start)."""
+    sr = Sysroot(a.top)
+    with open(a.manifest) as f:
+        man = json.load(f)
+    st, cur = State(sr), None if a.fresh else sr.current()
+    want = {"commit": man["commit"], "native": man["files"]["native-arm64.tar.zst"]["sha256"], "fresh": a.fresh,
+            "from": cur, "had": fingerprint(sr, cur) if cur else ""}
+    if any(st.d.get(k) != v for k, v in want.items()):
+        clean(sr)
+        vid = sr.new_id(man["commit"])
+        st.d = {}
+        st.save(id=vid, done=[], merge=None, **want)
+    vid = st.d["id"]
+    ctx = Context(sr, vid, a.tree, man, Remote(), a.fresh, a.logs, a.prebuilt, a.live)
+    keys = ctx.keys()
+    have = sr.info(cur).get("components", {}) if cur else {}
+    todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and have.get(c) != keys[c])]
+    log("version %s%s: %s" % (vid, " from " + cur if cur else "", ", ".join(todo)))
+    # what changes must fit beside what is there. The packages come first and pacman tells exactly what they need
+    # (parts.py pkgs), before anything else is downloaded; a first installer's system has no keys, but most of it is there
+    ctx.later = BASE_NEED - parts.MARGIN + sum(ctx.src["sizes"][c] for c in todo
+                                                       if c not in ["pkgs", "ours"] + st.d["done"] and (have or a.fresh))
+    ctx.room(ctx.later)
+    os.makedirs(ctx.dl, exist_ok=True)
+    plan = {c: ctx.src["sizes"][c] if a.fresh or have else 1 for c in todo}
+    event("plan", steps=plan)
+    if cur and not st.d.get("derived"):
+        event("step", step="copy", status="start")
+        sr.derive(cur, vid)
+        st.save(derived=True)
+        event("step", step="copy", status="done")
+    for c in todo:
+        if c in st.d["done"]:
+            continue
+        event("step", step=c, status="start")
+        t = 0
+        layered = c == "ours" or (c == "pkgs" and not a.fresh)
+        if st.d["merge"] != c:
+            log("==", c)
+            t, n, free = time.time(), q1net.METER.n, sysroot.free_space(sr.top)
+            getattr(ctx, c)(Progress(c))
+            if layered:
+                st.save(merge=c, notes=ctx.notes)
+        if layered:
+            sr.commit(vid)
+        st.save(done=st.d["done"] + [c], merge=None)
+        for x in ("pkgs", "up", "wk"):
+            rmtree(os.path.join(sr.work, x))
+        if t:
+            log("%s: %d s, %.0f MB downloaded, %.0f MB more used" % (c, time.time() - t, (q1net.METER.n - n) / 1e6,
+                                                                  (free - sysroot.free_space(sr.top)) / 1e6))
+        event("step", step=c, status="done")
+    event("step", step="finish", status="start")
+    for p in ctx.slim:
+        ctx.drop(ctx.dir, p)
+    ctx.notes = st.d.get("notes", [])
+    for n in ctx.notes:
+        log("note:", n)
+    ctx.finish({**have, **keys} if not a.fresh else keys)
+    if cur == LEGACY:
+        legacy_seed(sr, vid)
+    sr.complete(vid)
+    if a.fresh:
+        sr.set("default", vid)
+        slot = None
+    else:
+        slot = ready(sr, vid, cur, a.no_boot)
+    rmtree(sr.work)
+    event("step", step="finish", status="done")
+    result(sr, vid, slot)
+
+
+def result(sr, vid, slot=None):
+    """What the app needs to end the work: the boot image to flash (path from the top of the file system)."""
+    img = os.path.join(sr.path(vid), OWN, "boot.img")
+    event("result", id=vid, commit=sr.info(vid).get("commit"), slot=slot,
+          boot=os.path.relpath(img, sr.top) if os.path.exists(img) else None)
+
+
+def clean(sr):
+    """Everything an earlier install or update left, but the version in use. The one before it goes too: from here on the
+    way back is the version in use, and its room is needed."""
+    sr.unmount(sr.work)  # what an attempt that was killed left mounted
+    keep = {sr.current(), sr.running()}
+    for v in sr.versions():
+        if v not in keep:
+            log("removing version", v)
+            sr.remove(v)
+    if sr.get("previous") and sr.get("previous")[0] not in keep:
+        sr.unset("previous")
+    dl = os.path.join(sr.work, "dl")
+    if os.path.isdir(sr.work):
+        for n in os.listdir(sr.work):
+            if n not in ("dl", "tree", "manifest.json"):
+                rmtree(os.path.join(sr.work, n))
+    os.makedirs(dl, exist_ok=True)
+
+
+def legacy_seed(sr, vid):
+    """The first installer's own files in the shared folders, kept for a way back to it: the new version replaces them."""
+    seed, out = os.path.join(sr.path(vid), SEED), sr.p(Q, "legacy-seed")
+    rmtree(out)
+    for top in ("data", "var"):
+        for rel in sysroot.written(os.path.join(seed, top)) if os.path.isdir(os.path.join(seed, top)) else []:
+            p = sr.p(top, rel)
+            if os.path.lexists(p) and signature(p) != signature(os.path.join(seed, top, rel)):
+                sr.parents(sr.p(top), os.path.join(out, top), os.path.dirname(rel)) if os.path.isdir(
+                    os.path.join(out, top)) else os.makedirs(os.path.join(out, top))
+                sr.parents(sr.p(top), os.path.join(out, top), os.path.dirname(rel))
+                copy_one(p, os.path.join(out, top, rel))
+
+
+# --- starting it, keeping it or not ---------------------------------------------------------------------------------
+
+def boot_file(sr, vid):
+    with contextlib.suppress(OSError):
+        with open(os.path.join(sr.path(vid), OWN, "boot.img"), "rb") as f:
+            return f.read()
+    return None
+
+
+def ready(sr, vid, cur, no_boot):
+    """The new version is whole: its boot image goes to the slot in use (the other one keeps the image that works), and it
+    is started at the next restart, at most TRIES times until it confirms itself."""
+    slot, img = bootimg.cmdline_slot() or "a", boot_file(sr, vid)
+    written = None
+    if not no_boot:
+        part, other = bootimg.partition("boot_" + slot), bootimg.partition("boot_" + ("b" if slot == "a" else "a"))
+        if not part or not bootimg.is_ours(bootimg.read(part, 64 << 20)):
+            log("the boot partition does not hold our image (this system is started from a PC): start it next time with "
+                "the new version's own, %s/boot.img" % os.path.join(sr.path(vid), OWN))
+        elif not bootimg.holds(part, img):
+            battery_ok()
+            # the way back first: the other slot gets the image this system started with
+            now = boot_file(sr, cur) or bootimg.read(part)
+            if not other or not bootimg.is_ours(bootimg.read(other, 64 << 20)):
+                raise Error("the other boot partition does not hold a boot image of ours: nothing was changed")
+            bootimg.write(other, now)
+            bootimg.write(part, img)
+            written = slot
+    else:
+        written = slot
+    sr.unset("failed")
+    if not sr.get("default"):  # the first installer's system: named, so that it is what a failed trial goes back to
+        sr.set("default", cur)
+    sr.set("try", vid, sysroot.TRIES, written or "-")
+    log("version %s is ready: it starts at the next restart" % vid)
+    return written
+
+
+def battery_ok():
+    try:
+        with open("/sys/class/power_supply/battery/capacity") as f:
+            level = int(f.read())
+    except (OSError, ValueError):
+        return
+    if level < 15:
+        raise Error("battery at %d %%: charge the headset before the update writes its boot image" % level)
+
+
+def waiting(sr):
+    """A new version is ready and has not started yet."""
+    t = sr.get("try")
+    return bool(t) and sr.valid(t[0]) and sr.running() != t[0]
+
+
+def previous(sr):
+    p = (sr.get("previous") or [None])[0]
+    return p if p and sr.valid(p) else None
+
+
+def cancel(sr):
+    """A new version that did not start is forgotten; the boot image of the version in use comes back."""
+    t = sr.get("try")
+    if t and sr.running() == t[0]:
+        raise Error("version %s runs now: use rollback" % t[0])
+    sr.unset("try")
+    if t:
+        restore_boot(sr, t[2] if len(t) > 2 else "-")
+
+
+def restore_boot(sr, slot):
+    """The slot's boot image is the one of the version in use again."""
+    if slot not in ("a", "b") or not bootimg.partition("boot_" + slot):
+        return
+    img = boot_file(sr, sr.current())
+    if img is None:  # the first installer's system: its image is in the other slot (ready())
+        img = bootimg.read(bootimg.partition("boot_" + ("b" if slot == "a" else "a")))
+    if bootimg.is_ours(img):
+        bootimg.write(bootimg.partition("boot_" + slot), img)
+
+
+CHECK_UNITS = ["holo-android-blobs.service", "monado.service", "steam.service", "quest1-steamvr.service"]
+
+
+def healthy():
+    """The units a usable headset needs, each running and not restarting: {unit: (state, restarts)}."""
+    out = {}
+    for u in CHECK_UNITS:
+        r = subprocess.run(["systemctl", "show", u, "-p", "LoadState", "-p", "ActiveState", "-p", "NRestarts"],
+                           capture_output=True, text=True).stdout
+        v = dict(l.split("=", 1) for l in r.splitlines() if "=" in l)
+        if v.get("LoadState") != "not-found":
+            out[u] = (v.get("ActiveState"), int(v.get("NRestarts") or 0))
+    return out
+
+
+def confirm(a):
+    """At each start of a version on trial: kept once what a usable headset needs has run for a while, else back to the
+    one before. After a trial that failed: the boot image and the disk put in order."""
+    with mounted(a) as sr:
+        me, t = sr.running(), sr.get("try")
+        if not t or t[0] != me:
+            f = sr.get("failed")
+            if f and f[0] != me:
+                log("version %s was not kept: %s" % (f[0], " ".join(f[1:])))
+                with lock(sr):
+                    slot = bootimg.cmdline_slot()
+                    for s in ("a", "b"):  # both slots start this version again; the one in use last
+                        if s != slot:
+                            restore_boot(sr, s)
+                    if slot:
+                        restore_boot(sr, slot)
+                    if sr.valid(f[0]) and f[0] not in sr.get("default"):
+                        sr.remove(f[0])
+            return
+        since, last, end = None, None, time.time() + a.timeout
+        while time.time() < end:
+            now = healthy()
+            if all(s == "active" for s, _ in now.values()) and now == last:
+                since = since or time.time()
+                if time.time() - since >= a.steady:
+                    keep(sr, me)
+                    return
+            else:
+                since = None
+            last = now
+            time.sleep(min(5, a.steady))
+        why = "did not run well: " + ", ".join("%s %s (%d restarts)" % (u, s, n) for u, (s, n) in last.items())
+        log("version %s %s" % (me, why))
+        sr.set("failed", me, why)
+        sr.unset("try")
+        run("systemctl", "reboot")
+
+
+def keep(sr, me):
+    """The version on trial becomes the one in use; both slots now hold its boot image."""
+    with lock(sr):
+        old, t = sr.current(), sr.get("try")
+        if old and old != me:
+            sr.set("previous", old)
+        sr.set("default", me)
+        sr.unset("try")
+        img = boot_file(sr, me)
+        if t[2:] and t[2] in ("a", "b") and img:
+            for s in ("a", "b"):
+                p = bootimg.partition("boot_" + s)
+                if p and bootimg.is_ours(bootimg.read(p, 64 << 20)):
+                    bootimg.write(p, img)
+    log("version %s is kept" % me)
+
+
+def rollback(a):
+    with mounted(a) as sr, lock(sr):
+        if waiting(sr):
+            cancel(sr)
+            log("the new version is forgotten")
+            return
+        cur, old = sr.current(), previous(sr)
+        if not old:
+            raise Error("there is no version before this one")
+        slot = bootimg.cmdline_slot() or "a"
+        img = boot_file(sr, old)
+        if old == LEGACY and not a.no_boot:
+            img = None  # ours reads both layouts: it stays
+        sr.set("default", old)
+        sr.set("previous", cur)
+        sr.unset("try")
+        if img and not a.no_boot and bootimg.partition("boot_" + slot):
+            for s in ("b" if slot == "a" else "a", slot):
+                if bootimg.is_ours(bootimg.read(bootimg.partition("boot_" + s), 64 << 20)):
+                    bootimg.write(bootimg.partition("boot_" + s), img)
+        log("version %s starts at the next restart (now: %s)" % (old, cur))
+        result(sr, old, slot)
+
+
+def check(a):
+    with mounted(a) as sr:
+        man = get_manifest(a.base or base_url())
+        cur = sr.current()
+        have = sr.info(cur).get("commit") if cur else None
+        t = sr.get("try")
+        new = have != man["commit"]
+        print(json.dumps({"installed": have, "available": man["commit"], "update": new,
+                          "ready": bool(t) and sr.info(t[0]).get("commit") == man["commit"]}))
+        sys.exit(0 if new else UP_TO_DATE)
+
+
+def status(a):
+    with mounted(a) as sr:
+        run_, cur, prev, t, f = sr.running(), sr.current(), previous(sr), sr.get("try"), sr.get("failed")
+        for v in sr.versions():
+            i = sr.info(v)
+            what = [w for w, on in (("in use", v == cur), ("running", v == run_), ("before", v == prev),
+                                    ("on trial, %s starts left" % (t[1] if len(t) > 1 else "?"), t[:1] == [v]),
+                                    ("not finished", not sr.valid(v))) if on]
+            print("%-12s %s  %s" % (v, i.get("built", "(the first installer's)" if v == LEGACY else ""), ", ".join(what)))
+            if v == cur:
+                for n in i.get("notes", []):
+                    print("    " + n)
+        if f:
+            print("version %s was not kept: %s" % (f[0], " ".join(f[1:])))
+        print("free: %.1f GB" % (sysroot.free_space(sr.top) / 1e9))
+
+
+class Percent:
+    """One percentage out of the @plan, @step and @progress lines of an install or update."""
+
+    def __init__(self):
+        self.plan, self.done, self.now, self.part = {}, 0, None, 0.0
+
+    def line(self, l):
+        kind, _, js = l.partition(" ")
+        if kind not in ("@plan", "@step", "@progress"):
+            return False
+        d = json.loads(js)
+        if kind == "@plan":
+            small = max(sum(d["steps"].values()) // 50, 1)
+            self.plan = {c: max(n, small) for c, n in d["steps"].items()}
+        elif kind == "@progress" and d["step"] == self.now:
+            self.part = d["done"] / d["total"]
+        elif kind == "@step":
+            if d["status"] == "done":
+                self.done += self.plan.get(d["step"], 0)
+            self.now, self.part = d["step"] if d["status"] == "start" else None, 0.0
+        return True
+
+    def value(self):
+        total = sum(self.plan.values())
+        return round(100 * min(self.done + self.part * self.plan.get(self.now, 0), total) / total, 1) if total else 0.0
+
+
+def serve_request(a):
+    """Steam's page asked for a check or an install: run it, and tell how it goes in a file."""
+    with open(REQUEST) as f:
+        op, me = (f.read().split() + ["", ""])[:2]
+    if op not in ("check", "install") or not re.fullmatch("[0-9-]+", me):
+        return
+    pct, tell = Percent(), {"request": me, "op": op, "percent": 0}
+
+    def put_status():
+        with open(STATUS + ".new", "w") as f:
+            json.dump(tell, f)
+        os.replace(STATUS + ".new", STATUS)
+    put_status()
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), op], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, errors="replace")
+    last = ""
+    for l in p.stdout:
+        if pct.line(l):
+            if pct.value() != tell["percent"]:
+                tell["percent"] = pct.value()
+                put_status()
+            continue
+        print(l, end="", flush=True)
+        last = l.strip() if l.startswith("quest1-update:") else last
+    tell.update(rc=p.wait(), message=last)
+    put_status()
+
+
+def carry(a):
+    with mounted(a) as sr:
+        me = sr.running()
+        done = sr.carry(me) if me and me != LEGACY else []
+        for p in done:
+            log("from the version before:", p)
+        if any(p.startswith("etc/systemd/") for p in done):
+            subprocess.run(["systemctl", "--no-block", "daemon-reload"])
+
+
+def invalidate(a):
+    """After a package was installed or removed (a pacman hook): an update that waits for the restart does not have it."""
+    if not os.path.exists("/run/quest1-root"):
+        return  # in a version being made
+    with mounted(a) as sr:
+        if waiting(sr):
+            with lock(sr):
+                cancel(sr)
+            print("quest1-update: the update that waited for the restart was made before this change: it will be made again")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog=__doc__)
+    ap.add_argument("command", choices=["check", "install", "status", "rollback", "cancel", "fresh", "build", "confirm", "carry",
+                                        "invalidate", "serve-request"])
+    ap.add_argument("--top", help="the mounted file system that holds the versions")
+    ap.add_argument("--device", help="the block device that holds it")
+    ap.add_argument("--accept-wipe", action="store_true", help="fresh: everything on the device is erased")
+    ap.add_argument("--logs", choices=("on", "off"), default="off", help="fresh: our logs (off; on for closed testing)")
+    ap.add_argument("--base", help="where manifest.json and our binaries are")
+    ap.add_argument("--tree", help="our source tree, instead of the published one")
+    ap.add_argument("--prebuilt", help="a folder with our binaries, instead of the published ones")
+    ap.add_argument("--commit", default="0" * 40, help="with --prebuilt: the commit to record")
+    ap.add_argument("--again", action="store_true", help="install: also when this version is installed already")
+    ap.add_argument("--no-boot", action="store_true", help="leave the boot partitions to the PC")
+    ap.add_argument("--parts", help="tests: a folder with files boot_a and boot_b instead of the partitions")
+    ap.add_argument("--reboot", action="store_true", help="install: restart when it is ready")
+    ap.add_argument("--timeout", type=int, default=420, help="confirm: seconds to run well")
+    ap.add_argument("--steady", type=int, default=60, help="confirm: seconds in a row")
+    ap.add_argument("--manifest", help=argparse.SUPPRESS)
+    ap.add_argument("--fresh", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--live", action="store_true", help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    if os.geteuid():
+        sys.exit("run as root")
+    bootimg.PARTS = a.parts
+    try:
+        if a.command == "fresh":
+            if a.device:
+                if not a.accept_wipe:
+                    raise Error("this erases %s: --accept-wipe" % a.device)
+                format_device(a.device)
+            elif not a.top:
+                raise Error("fresh needs --device or --top")
+            else:
+                sr = Sysroot(a.top)
+                if sr.current():
+                    raise Error("%s already holds a system" % a.top)
+            start(a, fresh=True)
+        elif a.command == "install":
+            start(a, fresh=False)
+        elif a.command == "cancel":
+            with mounted(a) as sr, lock(sr):
+                cancel(sr)
+        else:
+            {"build": build, "check": check, "status": status, "rollback": rollback, "confirm": confirm, "carry": carry,
+             "invalidate": invalidate, "serve-request": serve_request}[a.command](a)
+    except Error as e:
+        event("error", message=str(e))
+        sys.exit("quest1-update: %s" % e)
+
+
+if __name__ == "__main__":
+    main()

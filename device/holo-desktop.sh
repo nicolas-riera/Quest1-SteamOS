@@ -1,6 +1,6 @@
 #!/bin/sh
 # Desktop mode, as on the Steam Frame: Steam's "+" menu entry "Desktop" (X-Steam-Special=Desktop, from the Frame's
-# steamdeck-kde-presets, copied out of the Frame image by installer/build_image.py with the rest of that package:
+# steamdeck-kde-presets, copied out of the Frame image by installer/parts.py with the rest of that package:
 # Vapor look-and-feel, SteamOS wallpapers, the NoDisplay entries that keep developer tools out of the "+" menu)
 # runs steamos-nested-desktop, a nested KDE Plasma (Wayland). docs/desktop.md.
 #  - /usr/local/bin/steamos-nested-desktop: the Frame's script, with q1desktop (built by tools/build-native.sh)

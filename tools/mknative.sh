@@ -12,6 +12,7 @@ aarch64-linux-gnu-gcc -static -O2 -Wall -o fbtest $P/initrd/fbtest.c
 aarch64-linux-gnu-gcc -static -O2 -Wall -o rb $P/initrd/rb.c
 echo $MODE > holo-mode
 tr -d '\r' < $P/initrd/init > init
+tr -d '\r' < $P/initrd/rootsel.sh > rootsel.sh
 cat > spec <<EOF
 dir /dev 755 0 0
 nod /dev/console 600 0 0 c 5 1
@@ -29,6 +30,7 @@ slink /bin/sh busybox 777 0 0
 file /bin/fbtest $W/fbtest 755 0 0
 file /bin/rb $W/rb 755 0 0
 file /etc/holo-mode $W/holo-mode 644 0 0
+file /rootsel.sh $W/rootsel.sh 644 0 0
 file /init $W/init 755 0 0
 EOF
 $O/usr/gen_init_cpio spec > ramdisk.cpio

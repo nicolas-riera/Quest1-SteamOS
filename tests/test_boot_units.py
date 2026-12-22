@@ -848,19 +848,24 @@ def test_sshd_enabled_after_openssh_is_installed():
 
 
 def test_installer_image_copies_the_modules_the_agent_imports():
-    # tools/build-boot.sh's installer.img holds installer/ for agent.py (the micro Linux): agent imports build_image,
-    # which imports btrfsread and frame_ota. Without frame_ota.py the agent crash-looped at import
-    # (ModuleNotFoundError: frame_ota) and the image could not build at all.
+    # tools/build-boot.sh's installer.img holds installer/ for agent.py (the micro Linux), which runs update.py and what
+    # it imports. A module left out made the agent crash-loop at import once (ModuleNotFoundError: frame_ota).
     boot = read(Path(ROOT) / "tools/build-boot.sh")
-    m = re.search(r'cp .*?\$P/installer/agent\.py.*?root/installer/', boot, re.S)
+    m = re.search(r'cp agent\.py.*?root/installer/', boot, re.S)
     assert m, "the installer image's cp line moved"
-    copy, installer, todo, seen = m.group(0), Path(ROOT) / "installer", ["agent.py", "build_image.py"], set()
+    copy, installer, todo, seen = m.group(0), Path(ROOT) / "installer", ["agent.py", "update.py", "sources.json"], set()
     while todo:
         name = todo.pop()
         if name in seen:
             continue
         seen.add(name)
         assert name in copy, f"installer/{name} is not copied into the installer image"
-        for mod in re.findall(r"(?m)^(?:import|from)\s+(\w+)", read(installer / name)):
+        if not name.endswith(".py"):
+            continue
+        text = read(installer / name)
+        mods = re.findall(r"(?m)^\s*from\s+(\w+)", text)
+        for names in re.findall(r"(?m)^\s*import\s+([\w, ]+)", text):
+            mods += re.findall(r"\w+", names)
+        for mod in mods:
             if (installer / (mod + ".py")).is_file():
                 todo.append(mod + ".py")

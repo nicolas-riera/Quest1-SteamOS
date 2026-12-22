@@ -1,55 +1,59 @@
 {
-  "comment": "Everything the installer fetches. Pinned hashes are checked; a null hash is computed and printed (pin it after review).",
-  "repo": {
-    "comment": "Our own files: the source tree of this repository at a ref (not a release).",
-    "zip_url": "https://codeload.github.com/nicolas-riera/Quest1-SteamOS/zip/refs/heads/{ref}",
-    "ref": "main"
-  },
+  "comment": "Everything the installer and the updates fetch (installer/parts.py). Every hash is pinned and checked, except Steam's client: it is Valve's current one, checked against Valve's own manifest, and updates itself.",
   "holo_rootfs": {
     "comment": "SteamOS Holo core for aarch64, Valve's public package server.",
     "url": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118.3/system.rootfs.zst",
-    "sha256": "7e3fb88454e1ac633b7488abb72d3ca0cc7d2578a38146fdd7d58b50fcbd60bf"
+    "sha256": "7e3fb88454e1ac633b7488abb72d3ca0cc7d2578a38146fdd7d58b50fcbd60bf",
+    "size": 384971555
   },
   "steam_client": {
-    "comment": "Steam client for linuxarm64 from Valve's public client CDN: the channel manifest lists zips (each with its sha256), unpacked into ~/.local/share/Steam like Steam's bootstrapper does.",
+    "comment": "Steam client for linuxarm64 from Valve's public client CDN: the channel manifest lists zips (each with its sha256), unpacked into ~/.local/share/Steam like Steam's bootstrapper does. First install only.",
     "cdn": "https://client-update.steamstatic.com/",
     "channel": "steam_client_linuxarm64"
   },
-  "steam_frame": {
-    "comment": "The Steam Frame's public recovery image (linked from store.steampowered.com/steamos/download/?ver=steamframe; '-latest' redirects to this versioned file): SteamVR arm64 (/opt/steamvr), GTK 2. Extracted by build_image.py (the rootfs is read with Linux tools). app 250820's public depots are x86 only.",
-    "url": "https://steamdeck-images.steamos.cloud/recovery/steamframe-oobe-repair-20260922.5153644-0.3.0.img.bz2",
-    "sha256": "3a4a077f1b1f40688ab3279affcb56776bd97c54db1573e7c65fc52a97106676"
-  },
-  "frame_source": "ota",
   "steam_frame_ota": {
-    "comment": "The other source of the same files, up to date and smaller (~3.7 GB instead of 7): Valve's public Steam Frame update server. It has no full image: a RAUC bundle (a squashfs holding the casync index of the rootfs) and a chunk store; the build rebuilds the 10 GiB rootfs from the chunks and checks it against rootfs_sha256. Used when \"frame_source\" is \"ota\" (the default since the move to SteamVR 2.19.3; \"recovery\" selects steam_frame above, SteamVR 2.17.10).",
+    "comment": "SteamVR arm64 (/opt/steamvr), GTK 2 and the desktop's look, from Valve's public Steam Frame update server (app 250820's public depots are x86 only). It has no full image: a RAUC bundle (a squashfs holding the casync index of the rootfs) and a chunk store. Only the chunks that hold these files are downloaded, each checked against its id in the index; the bundle is pinned by raucb_sha256. steamvr_without: folders of /opt/steamvr left out (drivers/cv is the Frame's own HMD driver, which aborts vrcompositor here, device/holo-steamvr.sh).",
     "base": "https://steamdeck-images.steamos.cloud/vr/",
     "buildid": "20261113.6134720",
     "version": "0.5.9",
     "steamvr": "2.19.3",
     "raucb_sha256": "1d8ffb2e450ce2284dc4c6272bb97c18e385d4f11078983aad307d1f553b4983",
-    "rootfs_sha256": "78faa0f093951e71496b2d0409f828690c4f824feffa70fe6640d7021923ec1b"
+    "rootfs_sha256": "78faa0f093951e71496b2d0409f828690c4f824feffa70fe6640d7021923ec1b",
+    "steamvr_without": [
+      "drivers/cv"
+    ]
   },
   "meta_ota": {
-    "comment": "Meta's last Quest 1 OTA (full A/B payload). Its system and modem images are bit-identical to a headset on this build (checked 2026-11-04 against a dump).",
+    "comment": "Meta's last Quest 1 OTA (full A/B payload). Its system and modem images are bit-identical to a headset on this build (checked 2026-11-04 against a dump). Read in place, part by part (installer/payload.py): payload_sha256 is the hash of the payload's metadata, which holds the hash of each part; it was computed from the whole file, checked against sha256 (2026-12-22). keep: files used in place from folders that meta-exclude.txt leaves out: the charging sound (device/holo-chargesound.sh) and VrDriver.apk, whose library gives the hand skeleton (device/q1-vrapi-extract.sh).",
     "url": "https://files.cocaine.trade/firmware/meta/Quest/q1_49845030443200410.zip",
     "sha256": "7c1f75ecd807b59d5215a67ff69e8e8c6da4b966eb08464d48e00d2d5a8b6aaa",
+    "size": 834407251,
+    "payload_sha256": "2af3e8a2d4173d5156aee9feee6a8c11d8cfe1dcdfb20c168d6f1f48a08a5048",
     "post_build": "oculus/vr_monterey/monterey:10/QQ3A.200805.001/49845030443200410:user/release-keys",
-    "partitions": [
-      "system",
-      "modem",
-      "boot"
+    "keep": [
+      "system/product/media/audio/ui/ChargingStarted.ogg",
+      "system/priv-app/VrDriver/VrDriver.apk"
     ]
   },
   "hands_v72": {
     "comment": "Hand tracking v72: Meta's last Quest 2 build of the tracking engine and its hand models (the Quest 2's own OTA, full A/B payload, same server as meta_ota). Only these files are taken (installer/ext4read.py), into /usr/lib/quest1/hands-v72. The engine is the one the community's Quest 1 port of v72 runs, unchanged (same sha256).",
     "url": "https://files.cocaine.trade/firmware/meta/Quest%202/q2_51272100125100150.zip",
     "sha256": "21263539989f1e5df19b38d8ad9c8378fe4b55a73f07284d61db26d6bdd5a1f7",
+    "size": 1074448071,
+    "payload_sha256": "c07492b3734f9285d2ecb7c6bf8bcda2af9af7d5c54a05cb3a92482f0fe2f6b2",
     "post_build": "oculus/hollywood/hollywood:12/SQ3A.220605.009.A1/51272100125100150:user/release-keys",
     "files": [
-      {"partition": "system_ext", "path": "/lib64/libtrackingengines.so", "to": "lib64/libtrackingengines.so",
-       "sha256": "1050c80f8f94a011c33dff10cbd11f3b224416d040e7b91f70251dd928e5e676"},
-      {"partition": "system", "path": "/system/etc/handtracking", "to": "etc/handtracking"}
+      {
+        "partition": "system_ext",
+        "path": "/lib64/libtrackingengines.so",
+        "to": "lib64/libtrackingengines.so",
+        "sha256": "1050c80f8f94a011c33dff10cbd11f3b224416d040e7b91f70251dd928e5e676"
+      },
+      {
+        "partition": "system",
+        "path": "/system/etc/handtracking",
+        "to": "etc/handtracking"
+      }
     ],
     "q1_models": {
       "comment": "The v72 hand models converted for the Quest 1's DSP by the community port (module q1_ht72_models v7, author q1-hands), hosted by this project's author. Only the files the port changed or added are taken, over the OTA's (the zip's other models are the same as the OTA's).",
@@ -57,25 +61,38 @@
       "sha256": "56409a3d7153ff83efdf0d06a0c60b49ca9417b4ef1e1702d611c0655581769f",
       "from": "system/etc/handtracking/",
       "to": "etc/handtracking/",
-      "take": ["runtime/detection/", "runtime/dpe/", "runtime/microgesture/", "runtime/nimble_release_config_input.json"]
+      "take": [
+        "runtime/detection/",
+        "runtime/dpe/",
+        "runtime/microgesture/",
+        "runtime/nimble_release_config_input.json"
+      ]
     }
   },
   "holo_packages": {
-    "comment": "Holo's pacman repositories (Valve's public package server, the snapshot the rootfs comes from): the packages of device/packages.txt with all their dependencies, installed offline by build_image.py. Each file is checked against the repository database's sha256.",
-    "server": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118/{repo}/os/aarch64/",
+    "comment": "Holo's pacman repositories (Valve's public package server): the packages of device/packages.txt with all their dependencies, and at an update every package installed. db_sha256 pins the repositories' state, and the databases hold each package's sha256. The snapshot is named with its revision: mash-20251118 alone is a redirect that Valve moves (it led to .3 on 2026-12-22).",
+    "server": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118.3/{repo}/os/aarch64/",
     "repos": [
       "core",
       "extra"
     ],
-    "list": "device/packages.txt"
+    "db_sha256": {
+      "core": "749c5120622a0218a83259e3d3e0d70383e7e29ff710f419f068024a29aa28e5",
+      "extra": "cca1ced1cf1eb64c4b507c64b968c7a696fd4f67a546e3f35403d56d6a8bbe05"
+    }
+  },
+  "sizes": {
+    "comment": "Bytes each component takes once installed (2026-12-22): for the check of the free space before an install or update, and the share of each one in the progress shown.",
+    "holo": 1200000000,
+    "pkgs": 3500000000,
+    "frame": 1100000000,
+    "steam": 2100000000,
+    "meta": 650000000,
+    "hands": 80000000,
+    "ours": 200000000
   },
   "prebuilt": {
-    "comment": "Our binaries, built from this repository (tools/build-native.sh, tools/build-boot.sh) and published on its prebuilt branch: manifest.json lists each file's sha256.",
-    "base": "https://raw.githubusercontent.com/nicolas-riera/Quest1-SteamOS/prebuilt/",
-    "files": [
-      "native-arm64.tar.zst",
-      "boot-native-holo.img",
-      "installer.img"
-    ]
+    "comment": "Where updates come from: this repository's prebuilt branch. manifest.json names a commit and the sha256 of its source tree (tree.zip), of our arm64 binaries and of the boot and installer images, built from it by .github/workflows/prebuilt.yml.",
+    "base": "https://raw.githubusercontent.com/nicolas-riera/Quest1-SteamOS/prebuilt/"
   }
 }

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build every arm64 binary of ours that the headset system runs, from public sources only, into one archive
-# (prebuilt/native-arm64.tar.zst) that the installer unpacks over the image (installer/build_image.py, step
+# (prebuilt/native-arm64.tar.zst) that the installer unpacks over the image (installer/parts.py, step
 # "native"). Nothing of Meta's or Valve's is needed or included: bionic-linked tools link against generated
 # stubs, SteamVR tools against the public OpenVR SDK.
 #

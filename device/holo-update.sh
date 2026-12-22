@@ -1,0 +1,157 @@
+#!/bin/sh
+# Updates of the whole system, made on the headset itself (installer/update.py, docs/updates.md):
+#  - quest1-update, the command;
+#  - Steam's settings (System > Updates): Steam's helper steamos-update asks quest1-update.service, which runs as root,
+#    for a check or an install, and passes its progress on;
+#  - quest1-update-confirm.service: a new version is kept once it runs well, else the one before it comes back;
+#  - quest1-carry.service: at a new version's first start, what changed in /etc since it was made (a Wi-Fi network added
+#    before the restart);
+#  - a pacman hook: a package installed while an update waits for the restart makes that update be made again.
+# Usage (root, on the headset or in the version being made): holo-update.sh install
+set -e
+[ "$1" = install ] || { echo "usage: $0 install" >&2; exit 2; }
+U=/etc/systemd/system
+
+cat > /usr/local/sbin/quest1-update <<'EOF'
+#!/bin/sh
+# Quest 1 (holo-update.sh): updates of the system, docs/updates.md
+exec /usr/bin/python3 /usr/lib/quest1/repo/installer/update.py "$@"
+EOF
+chmod 755 /usr/local/sbin/quest1-update
+
+# --- Steam's settings ---------------------------------------------------------------------------------------------
+# Steam runs its helper as steamos. It can only ask for one of two things, by a word in a file: no argument, path or
+# address of its own reaches the root side
+cat > /etc/tmpfiles.d/quest1-update.conf <<'EOF'
+d /run/quest1-update 0755 root root -
+f /run/quest1-update/request 0644 steamos steamos -
+EOF
+cat > $U/quest1-update.path <<'EOF'
+[Unit]
+Description=System updates asked for by Steam's settings
+
+[Path]
+PathChanged=/run/quest1-update/request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+# in the background of everything: the headset is in use meanwhile
+cat > $U/quest1-update.service <<'EOF'
+[Unit]
+Description=System update (quest1-update)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quest1-update serve-request
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+OOMScoreAdjust=800
+TimeoutStopSec=30
+EOF
+mkdir -p /usr/bin/steamos-polkit-helpers
+cat > /usr/bin/steamos-polkit-helpers/steamos-update <<'EOF'
+#!/usr/bin/python3
+"""Quest 1 (holo-update.sh): Steam's settings check for a system update ("check") or install it. Exit status as Valve's
+own: 0 there is one / it is ready for the restart, 7 up to date. Progress lines: "<percent>% <time left>"."""
+import json, os, sys, time
+
+D = "/run/quest1-update"
+op = "check" if "check" in sys.argv[1:] else "install"
+me = "%d-%d" % (os.getpid(), time.time())
+
+
+def status():
+    try:
+        with open(D + "/status.json") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+try:
+    with open(D + "/request", "w") as f:
+        f.write("%s %s\n" % (op, me))
+except OSError as e:
+    sys.exit("steamos-update: %s" % e)
+t0, last = time.time(), None
+while True:
+    s = status()
+    if s.get("request") == me:
+        if "rc" in s:
+            if s.get("message"):
+                print("steamos-update: " + s["message"], file=sys.stderr if s["rc"] else sys.stdout)
+            # offline is not an error to show: the next check will tell
+            sys.exit(7 if op == "check" and s["rc"] else s["rc"])
+        p = s.get("percent", 0)
+        if op == "install" and p != last:
+            left = int((time.time() - t0) * (100 - p) / p) if p else 0
+            print("%.2f%% %dm%02ds" % (p, left // 60, left % 60), flush=True)
+            last = p
+    elif time.time() - t0 > 60:
+        # the service does not answer: another request is being served, or the units are not there
+        sys.exit(7 if op == "check" else "steamos-update: another update is in progress")
+    time.sleep(0.5 if op == "check" else 1)
+EOF
+chmod 755 /usr/bin/steamos-polkit-helpers/steamos-update
+ln -sfn /usr/bin/steamos-polkit-helpers/steamos-update /usr/local/bin/steamos-update
+
+# --- a new version's first starts -----------------------------------------------------------------------------------
+cat > $U/quest1-update-confirm.service <<'EOF'
+[Unit]
+Description=Keep a new version of the system once it runs well, or go back to the one before
+ConditionPathExists=|/sysroot/quest1/boot/try
+ConditionPathExists=|/sysroot/quest1/boot/failed
+After=multi-user.target
+
+[Service]
+ExecStart=/usr/local/sbin/quest1-update confirm
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > $U/quest1-carry.service <<'EOF'
+[Unit]
+Description=Settings changed since this version of the system was made
+ConditionPathExists=/usr/lib/quest1/carry.json
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target systemd-tmpfiles-setup.service
+RequiresMountsFor=/sysroot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/quest1-update carry
+
+[Install]
+WantedBy=sysinit.target
+EOF
+
+# --- packages ------------------------------------------------------------------------------------------------------
+mkdir -p /etc/pacman.d/hooks
+cat > /etc/pacman.d/hooks/zz-quest1-update.hook <<'EOF'
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Checking the update that waits for the restart (Quest 1, holo-update.sh)
+When = PostTransaction
+Exec = /usr/local/sbin/quest1-update invalidate
+EOF
+# what this headset never uses is not installed by later package updates either (installer/slim.txt)
+S=$(dirname "$0")/../installer/slim.txt
+if [ -f "$S" ]; then
+	sed -i '/^# quest1 slim$/,/^# quest1 slim end$/d' /etc/pacman.conf
+	{ echo '# quest1 slim'; grep -v '^#' "$S" | sed '/^$/d; s/^/NoExtract = /'; echo '# quest1 slim end'; } > /run/q1slim
+	sed -i '/^\[options\]$/r /run/q1slim' /etc/pacman.conf
+	rm -f /run/q1slim
+fi
+
+systemctl daemon-reload
+systemctl enable quest1-update.path quest1-update-confirm.service quest1-carry.service
+echo "holo-update: installed"

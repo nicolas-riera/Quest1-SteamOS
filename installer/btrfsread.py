@@ -1,5 +1,5 @@
-"""Read-only btrfs, enough to copy files out of an image file: the Steam Frame's rootfs, which the headset's 4.4
-kernel cannot mount and which Alpine's `btrfs restore` reads wrong (small files fail: an inline extent's zstd
+"""Read-only btrfs, enough to copy files out of an image: the Steam Frame's rootfs, a local file or one read piece by
+piece from Valve's update server (frame_ota.py), which the headset's 4.4 kernel cannot mount and which Alpine's `btrfs restore` reads wrong (small files fail: an inline extent's zstd
 frame holds a whole zero-padded page, more than the extent's size; then "zstd frame incomplete"). Single-device
 images (SINGLE/DUP chunks), zstd and zlib compression; no checksum verification. Python only, plus the system's
 libzstd through ctypes. Checked against the kernel's own reading of the Frame image (same files, contents,
@@ -8,6 +8,9 @@ modes, owners, times, links).
     python3 btrfsread.py IMAGE /opt/steamvr DEST     copies the tree to DEST/opt/steamvr, as `cp -a` would
 """
 import bisect, ctypes, ctypes.util, os, stat, struct, sys, zlib
+
+from q1net import FileReader
+from treecopy import Entry, copy_tree
 
 SUPER, HDR, MAX = 0x10000, 0x65, (1 << 64) - 1
 KEY = struct.Struct("<QBQ")
@@ -68,8 +71,10 @@ def entries(data):
 
 
 class Image:
-    def __init__(self, path):
-        self.f = open(path, "rb")
+    def __init__(self, src):
+        """src: an image's path, or a reader (read_at, plan)"""
+        path = src if isinstance(src, str) else "image"
+        self.r = FileReader(src) if isinstance(src, str) else src
         sb = self.pread(SUPER, 4096)
         if sb[0x40:0x48] != b"_BHRfS_M":
             raise Error("%s: not btrfs" % path)
@@ -97,8 +102,7 @@ class Image:
         self.starts = sorted(self.chunks)
 
     def pread(self, off, n):
-        self.f.seek(off)
-        b = self.f.read(n)
+        b = self.r.read_at(off, n)
         if len(b) != n:
             raise Error("short read at %d" % off)
         return b
@@ -208,41 +212,45 @@ class Image:
                 for o in range(0, num, 8 << 20):
                     yield pos + o, self.read(bytenr + off + o, min(8 << 20, num - o))
 
-    def copy(self, node, dst, links=None):
-        """node to dst (dst must not exist), like `cp -a`: modes, owners, times, xattrs, symlinks, hard links,
-        holes."""
-        links = {} if links is None else links
+    def physical(self, logical):
+        i = bisect.bisect_right(self.starts, logical) - 1
+        return self.chunks[self.starts[i]][1] + logical - self.starts[i]
+
+    def ranges(self, node):
+        """[(offset, length)] in the image of a file's data (inline data has none)."""
+        tree, ino = node
+        out = []
+        for _, d in self.items(tree, (ino, EXTENT_DATA, 0), (ino, EXTENT_DATA, MAX)):
+            if d[20] == 1:
+                bytenr, disk_len, off, num = struct.unpack_from("<QQQQ", d, 21)
+                if bytenr:
+                    out.append((self.physical(bytenr), disk_len) if d[16] else (self.physical(bytenr + off), num))
+        return out
+
+    def tree_entries(self, node, rel=""):
+        """The Entry of a node and of everything under it (treecopy.py)."""
         st = self.inode(node)
-        mode = st["mode"]
-        if stat.S_ISDIR(mode):
-            os.mkdir(dst)
+        m = st["mode"]
+        target, ranges = None, []
+        if stat.S_ISLNK(m):
+            target = os.fsdecode(b"".join(b for _, b in self.extents(node))[:st["size"]])
+        elif stat.S_ISREG(m):
+            ranges = self.ranges(node)
+        yield Entry(rel, m, st["uid"], st["gid"], st["mtime"], st["size"], target, list(self.xattrs(node)),
+                    ranges[0][0] if ranges else 0, ranges, lambda: self.extents(node),
+                    node if st["nlink"] > 1 and not stat.S_ISDIR(m) else None)
+        if stat.S_ISDIR(m):
             for name, child in self.children(node):
-                self.copy(child, os.path.join(dst, os.fsdecode(name)), links)
-        elif node in links:
-            os.link(links[node], dst)
-            return
-        elif stat.S_ISLNK(mode):
-            os.symlink(b"".join(b for _, b in self.extents(node))[:st["size"]], dst)
-        elif stat.S_ISREG(mode):
-            with open(dst, "wb") as out:
-                for pos, data in self.extents(node):
-                    if data.count(0) != len(data):  # zeros stay holes
-                        out.seek(pos)
-                        out.write(data)
-                out.truncate(st["size"])
-        else:
-            return  # devices, fifos, sockets: none in what we copy
-        if st["nlink"] > 1 and not stat.S_ISDIR(mode):
-            links[node] = dst
-        os.lchown(dst, st["uid"], st["gid"])
-        for name, value in self.xattrs(node):
-            try:
-                os.setxattr(dst, name, value, follow_symlinks=False)
-            except OSError:
-                pass  # a namespace the target does not take
-        if not stat.S_ISLNK(mode):
-            os.chmod(dst, stat.S_IMODE(mode))
-        os.utime(dst, (st["atime"], st["mtime"]), follow_symlinks=False)
+                n = os.fsdecode(name)
+                yield from self.tree_entries(child, rel + "/" + n if rel else n)
+
+    def copy(self, node, dst, prog=None):
+        """node (a file or a tree) to dst, like `cp -a`: modes, owners, times, xattrs, symlinks, hard links, holes."""
+        return copy_tree(self.tree_entries(node), dst, self.r, prog)
+
+    def read_file(self, path):
+        node = self.lookup(path)
+        return b"".join(b for _, b in self.extents(node))[:self.inode(node)["size"]]
 
 
 def main():

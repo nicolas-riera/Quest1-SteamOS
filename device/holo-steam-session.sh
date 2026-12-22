@@ -452,16 +452,10 @@ systemctl enable q1-shmclean.timer
 mkdir -p /usr/share/quest1
 printf 'SM8650 (Oculus Quest vs1 as a Steam Frame)\0' > /usr/share/quest1/steam-dt-model
 
-# No system update from Steam (user, 2026-11-16): Steam's settings update the OS (and on a Frame its firmware), which
-# here would be Valve's image for other hardware. Steam's helpers (absent on Holo) answer "no update":
-# steamos-update's 7 is "up to date"; the branch is stable and stays so. Steam's own client updates are not affected.
+# Steam's settings and the system's updates: its helper steamos-update is device/holo-update.sh's (updates of this project's
+# own, never Valve's image, which is for other hardware). The branch is stable and stays so. Steam's own client updates
+# are not affected.
 mkdir -p /usr/bin/steamos-polkit-helpers
-cat > /usr/bin/steamos-polkit-helpers/steamos-update <<'EOF'
-#!/bin/sh
-# Quest 1 (holo-steam-session.sh): no OS update from Steam's settings
-echo "steamos-update: this system is updated from its own image, not by Steam"
-exit 7
-EOF
 cat > /usr/bin/steamos-polkit-helpers/steamos-select-branch <<'EOF'
 #!/bin/sh
 # Quest 1 (holo-steam-session.sh): one branch, no change
@@ -470,8 +464,7 @@ case "$1" in
 esac
 exit 0
 EOF
-chmod 755 /usr/bin/steamos-polkit-helpers/steamos-update /usr/bin/steamos-polkit-helpers/steamos-select-branch
-ln -sfn /usr/bin/steamos-polkit-helpers/steamos-update /usr/local/bin/steamos-update
+chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
 
 # The Frame's first-boot setup (OOBE). Steam shows it only on a "factory image": /etc/steamos-oobe-image exists

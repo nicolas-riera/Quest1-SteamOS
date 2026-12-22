@@ -16,6 +16,7 @@ mount -t tmpfs -o mode=755 tmpfs /run
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t configfs configfs /sys/kernel/config
 exec >/dev/kmsg 2>&1
+. /rootsel.sh
 log() { echo "holo-init: $*"; }
 # /proc moves into the real root before the final marker. Use the shell
 # builtin so logging early boot does not fork another busybox each time.
@@ -119,13 +120,19 @@ if [ "$MODE" = holo ]; then
 	phase mount-start
 	if mount -t ext4 -o rw,noatime $UD /data; then
 		phase userdata-mounted
-		if [ -x /data/usr/lib/systemd/systemd ]; then
-			# full install (the PC installer): userdata is the SteamOS root file system itself
-			mount --move /data /newroot && ROOT=userdata
+		if q1_select /data "$(cat /proc/cmdline)"; then
+			# full install (the PC installer): userdata holds the versions of the system (rootsel.sh), or is the root
+			# file system itself (the first installer)
+			log "version $Q1_ID ($Q1_WHY)"
+			q1_mount /data "$Q1_ID" /newroot && ROOT=userdata
+			echo "$Q1_ID" > /run/quest1-root
 		elif phase loop-start && LOOP=$(losetup -f) && losetup $LOOP /data/steamos/holo.img \
-			&& { log "$(loopdio $LOOP 2>&1)"; mount -t ext4 -o rw,noatime $LOOP /newroot; }; then
+			&& { log "$(loopdio $LOOP 2>&1)"; mkdir -p /image; mount -t ext4 -o rw,noatime $LOOP /image; } \
+			&& q1_select /image "$(cat /proc/cmdline)" && log "version $Q1_ID ($Q1_WHY)" \
+			&& q1_mount /image "$Q1_ID" /newroot; then
 			# dual boot: the system image in Android's userdata, which stays reachable as /userdata
 			phase loop-mounted
+			echo "$Q1_ID" > /run/quest1-root
 			mkdir -p /newroot/userdata
 			mount --move /data /newroot/userdata && ROOT=holo.img
 		fi

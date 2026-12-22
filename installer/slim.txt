@@ -1,0 +1,11 @@
+# What Holo's packages install and this headset never uses (issue #64). Shell patterns on paths from the root, as pacman's
+# NoExtract takes them: they are never unpacked, and /etc/pacman.conf keeps later package updates from bringing them back
+# (device/holo-update.sh). Sizes: 2026-12-22.
+#
+# The mainline kernel's modules: the headset runs our own 4.4 kernel, which has everything built in (119 MB).
+usr/lib/modules/*
+# Packages' documentation for developers, HTML and text that nothing on the system opens (145 + 11 MB). Man pages and
+# licences stay, and so do the headers: packages are built on the headset (tools/build-native.sh).
+usr/share/doc/*
+usr/share/gtk-doc/*
+usr/share/info/*

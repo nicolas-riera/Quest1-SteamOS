@@ -1,0 +1,239 @@
+"""The parts the installer takes out of Valve's and Meta's files: Meta's OTA read piece by piece (installer/payload.py),
+ext4 trees (ext4read.py, treecopy.py), Holo's package databases, Valve's manifests, zips (parts.py)."""
+import bz2
+import hashlib
+import io
+import json
+import lzma
+import os
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import zipfile
+
+import pytest
+
+import ext4read
+import parts
+import payload
+import q1net
+import sysroot
+from conftest import ROOT
+from httprange import Server
+
+BS = 4096
+
+
+# --- Meta's OTA -------------------------------------------------------------------------------------------------------
+
+def vint(n):
+    out = b""
+    while True:
+        out += bytes([n & 0x7F | (0x80 if n > 0x7F else 0)])
+        n >>= 7
+        if not n:
+            return out
+
+
+def field(n, v):
+    return vint(n << 3) + vint(v) if isinstance(v, int) else vint(n << 3 | 2) + vint(len(v)) + v
+
+
+def ota(partitions):
+    """A full A/B OTA: {partition: image}; its blocks as raw, bz2, xz and zero operations in turn. (zip, metadata sha256)"""
+    blob, man = b"", field(3, BS)
+    for name, img in partitions.items():
+        ops = b""
+        for k, off in enumerate(range(0, len(img), 4 * BS)):
+            piece = img[off:off + 4 * BS]
+            t = 6 if not any(piece) else (0, 1, 8)[k % 3]
+            ext = field(1, off // BS) + field(2, len(piece) // BS)
+            op = field(1, t)
+            if t != 6:
+                raw = {0: bytes, 1: bz2.compress, 8: lzma.compress}[t](piece)
+                op += field(2, len(blob)) + field(3, len(raw)) + field(8, hashlib.sha256(raw).digest())
+                blob += raw
+            ops += field(8, op + field(6, ext))
+        info = field(1, len(img)) + field(2, hashlib.sha256(img).digest())
+        man += field(13, field(1, name.encode()) + field(7, info) + ops)
+    meta = struct.pack(">4sQQI", b"CrAU", 2, len(man), 7) + man
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_STORED) as f:
+        f.writestr("META-INF/x", b"some bytes before")
+        f.writestr("payload.bin", meta + b"SIGNED." + blob)
+    return z.getvalue(), hashlib.sha256(meta).hexdigest()
+
+
+def image(n=64):
+    return b"".join(bytes(BS) if 8 <= i < 16 else bytes([i]) * BS for i in range(n))
+
+
+def test_an_ota_partition_is_read_without_the_rest():
+    z, meta = ota({"other": image(200), "system": image()})
+    with Server({"/ota.zip": z}) as s:
+        pl = payload.Payload({"url": s.url + "/ota.zip", "size": len(z), "payload_sha256": meta}, q1net.Remote())
+        r, size, sha = pl.partition("system")
+        n = len(s.log)
+        assert r.read_at(20 * BS + 5, 10) == image()[20 * BS + 5:20 * BS + 15]
+        assert len(s.log) == n + 1  # one operation
+        assert r.read_at(0, size) == image() and sha == hashlib.sha256(image()).hexdigest()
+        r.close()
+
+
+def test_a_changed_ota_is_refused(monkeypatch):
+    monkeypatch.setattr(q1net, "RETRY_WAIT", 0)
+    z, meta = ota({"system": image()})
+    with Server({"/ota.zip": z}) as s:
+        src = {"url": s.url + "/ota.zip", "size": len(z), "payload_sha256": meta}
+        with pytest.raises(q1net.Error, match="metadata"):
+            payload.Payload(dict(src, payload_sha256="0" * 64), q1net.Remote())
+        pl = payload.Payload(src, q1net.Remote())
+        at = z.index(b"SIGNED.") + 7  # the first operation's data
+        s.files["/ota.zip"] = z[:at] + b"X" + z[at + 1:]
+        r, _, _ = pl.partition("system")
+        with pytest.raises(q1net.Error, match="corrupt"):
+            r.read_at(0, 16 * BS)
+        r.close()
+
+
+# --- ext4 -------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def ext4(tmp_path):
+    if sys.platform != "linux" or not shutil.which("mkfs.ext4"):
+        pytest.skip("needs mkfs.ext4")
+    d = tmp_path / "src"
+    for rel, text in {"system/lib64/a.so": "a" * 100000, "system/lib/b.so": "b", "system/lib/rfsa/dsp.so": "dsp",
+                      "system/app/X/X.apk": "apk", "system/etc/deep/er/c.conf": "c"}.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_text(text)
+    os.symlink("lib64/a.so", d / "system/link")
+    os.chmod(d / "system/etc/deep/er/c.conf", 0o640)
+    os.utime(d / "system/lib64/a.so", (1500000000, 1500000000))
+    img = str(tmp_path / "x.img")
+    subprocess.run(["mkfs.ext4", "-q", "-d", str(d), img, "8M"], check=True)
+    return img, tmp_path
+
+
+class Counting(q1net.FileReader):
+    planned = 0
+
+    def plan(self, ranges):
+        self.planned = len(ranges)
+
+
+def test_an_ext4_tree_is_copied_with_the_patterns_of_meta_exclude(ext4):
+    img, tmp = ext4
+    r = Counting(img)
+    with open(os.path.join(ROOT, "installer", "meta-exclude.txt"), encoding="utf-8") as f:
+        ex = [l.strip() for l in f if l.strip() and l[0] != "#"]
+    out = str(tmp / "out")
+    os.mkdir(out)
+    ext4read.Ext4(r).copy("/", out, ex)
+    got = sorted(os.path.relpath(os.path.join(p, n), out) for p, _, fs in os.walk(out) for n in fs)
+    assert got == ["system/etc/deep/er/c.conf", "system/lib/rfsa/dsp.so", "system/lib64/a.so", "system/link"]
+    assert os.readlink(out + "/system/link") == "lib64/a.so"
+    st = os.stat(out + "/system/etc/deep/er/c.conf")
+    assert stat.S_IMODE(st.st_mode) == 0o640 and os.stat(out + "/system/lib64/a.so").st_mtime == 1500000000
+    # again after an interruption: only what is missing or not whole is read
+    with open(out + "/system/lib64/a.so", "r+") as f:
+        f.truncate(50)
+    os.remove(out + "/system/lib/rfsa/dsp.so")
+    ext4read.Ext4(r).copy("/", out, ex)
+    assert r.planned == 2 and os.path.getsize(out + "/system/lib64/a.so") == 100000
+
+
+# --- components ---------------------------------------------------------------------------------------------------------
+
+def test_vdf():
+    text = '"win" { "version" "123" "pkg" { "file" "a.zip" "size" "10" } "empty" { } }'
+    assert parts.vdf(text) == {"win": {"version": "123", "pkg": {"file": "a.zip", "size": "10"}, "empty": {}}}
+    assert parts.vdf(r'"k" "a \"b\" c"') == {"k": r'a \"b\" c'}
+
+
+@pytest.mark.parametrize("xz", [False, True])
+def test_pacman_db(xz):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w:xz" if xz else "w") as t:
+        d = b"%FILENAME%\na-1:2-1.pkg\n\n%NAME%\na\n\n%DEPENDS%\nb>=1\nc\n\n%SHA256SUM%\nabc\n"
+        i = tarfile.TarInfo("a-1:2-1/desc")
+        i.size = len(d)
+        t.addfile(i, io.BytesIO(d))
+    assert parts.pacman_db(b.getvalue()) == {"a": {"FILENAME": ["a-1:2-1.pkg"], "NAME": ["a"], "DEPENDS": ["b>=1", "c"],
+                                                        "SHA256SUM": ["abc"]}}
+
+
+def test_offline_conf():
+    text = "[options]\nColor\nNoExtract = old\nCheckSpace\n\n[core]\nSigLevel = Optional\nInclude = /etc/pacman.d/mirrorlist\n"
+    out = parts.offline_conf(text, ["usr/lib/modules/*"])
+    assert out.startswith("[options]\nCacheDir = /run/q1pkgs/\nNoExtract = usr/lib/modules/*\nColor\n")
+    assert "mirrorlist" not in out and "old" not in out and "CheckSpace" not in out and "SigLevel = Never" in out
+
+
+def test_unzip_modes_and_bad_paths(tmp_path):
+    z = tmp_path / "a.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        for name, data in (("top/prog", b"\x7fELF.."), ("top/run.sh", b"#!/bin/sh\n"), ("top/data", b"x")):
+            i = zipfile.ZipInfo(name)
+            i.create_system = 0
+            f.writestr(i, data)
+    parts.unzip(str(z), str(tmp_path / "o"), strip=1)
+    assert sorted(os.listdir(tmp_path / "o")) == ["data", "prog", "run.sh"]
+    if sys.platform != "win32":
+        assert [os.stat(tmp_path / "o" / n).st_mode & 0o777 for n in ("data", "prog", "run.sh")] == [0o644, 0o755, 0o755]
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("top/../../evil", b"x")
+    with pytest.raises(q1net.Error, match="bad path"):
+        parts.unzip(str(z), str(tmp_path / "o"), strip=1)
+
+
+def test_sources_are_all_pinned():
+    with open(os.path.join(ROOT, "installer", "sources.json"), encoding="utf-8") as f:
+        s = json.load(f)
+    hashes = [s["holo_rootfs"]["sha256"], s["steam_frame_ota"]["raucb_sha256"], s["steam_frame_ota"]["rootfs_sha256"],
+              s["meta_ota"]["payload_sha256"], s["hands_v72"]["payload_sha256"], s["hands_v72"]["q1_models"]["sha256"],
+              *s["holo_packages"]["db_sha256"].values()]
+    assert all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
+    assert set(s["holo_packages"]["db_sha256"]) == set(s["holo_packages"]["repos"])
+    # a snapshot's name without its revision is a redirect that Valve moves
+    assert re.search(r"/mash-\d+\.\d+/", s["holo_packages"]["server"])
+    assert all(s["sizes"][c] > 0 for c in parts.ORDER)
+
+
+def test_device_scripts_find_their_files():
+    """Every repository folder a device/ script reaches through "../" (holo-qam.sh: ../src/q1qam) is one a version keeps
+    (parts.py REPO): the scripts are also run by hand on the headset, from there."""
+    used = set()
+    for name in os.listdir(os.path.join(ROOT, "device")):
+        if name.endswith(".sh"):
+            with open(os.path.join(ROOT, "device", name), encoding="utf-8") as f:
+                for line in f:
+                    if not line.lstrip().startswith("#"):
+                        used.update(re.findall(r'(?:\$D|\$\(dirname "\$0"\)|\$\{D\})/\.\./([A-Za-z0-9_-]+)(?=[/"\s]|$)', line))
+    assert used, "the pattern no longer finds the device scripts' references"
+    assert not used - set(parts.Context.REPO)
+
+
+def test_every_component_has_a_recipe_and_a_step():
+    assert set(parts.RECIPE) == set(parts.ORDER)
+    assert all(callable(getattr(parts.Context, c)) for c in parts.ORDER)
+    assert all(os.path.exists(os.path.join(ROOT, n)) for n in parts.Context.REPO)
+
+
+def test_what_is_left_out_of_the_packages():
+    slim = parts.text_lines(os.path.join(ROOT, "installer", "slim.txt"))
+    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z/-]+/\*", p) for p in slim)
+    assert not [p for p in slim if "licenses" in p or "include" in p or "locale" in p]
+
+
+def test_signature(tmp_path):
+    p = tmp_path / "f"
+    assert sysroot.signature(str(p)) is None
+    p.write_text("x")
+    a = sysroot.signature(str(p))
+    p.write_text("y")
+    assert sysroot.signature(str(p)) != a and a.startswith("f")

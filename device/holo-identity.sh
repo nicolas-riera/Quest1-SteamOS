@@ -5,7 +5,8 @@
 # Usage (on the headset): holo-identity.sh install. The original os-release is kept in /root/os-release.holo.
 set -e
 [ "$1" = install ] || { echo "usage: $0 install" >&2; exit 1; }
-cp -n /etc/os-release /root/os-release.holo
+# (Holo's own again after an update brought another one: the copy follows it)
+grep -q '^NAME="SteamOS"' /etc/os-release || cp /etc/os-release /root/os-release.holo
 . /root/os-release.holo
 cat > /etc/os-release <<EOF2
 NAME="SteamOS"

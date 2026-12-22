@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Checks of a whole system image, run by .github/workflows/full-image.yml after installer/build_image.py.
+"""Checks of a whole installed system, run by .github/workflows/full-image.yml after installer/update.py installed it.
 
     image_tests.py bootimg IMG [--expect PATH ...]           an Android boot image (the prebuilt branch's boot and
                                                              installer images): header, id, kernel, ramdisk, /init
-    image_tests.py static --raw RAW --simg SIMG --work DIR   (root) the file system and what the install leaves in it
-    image_tests.py boot --raw RAW --work DIR [--timeout S]   (root) the image's userspace booted in a container
+    image_tests.py static --raw RAW --work DIR               (root) the file system and what the install leaves in it
+    image_tests.py boot --raw RAW --work DIR [--timeout S]   (root) the system's userspace booted in a container
 
-RAW is build_image.py's raw ext4 (scratch/userdata.raw, after its finish step), SIMG its sparse image. The image is
-never changed: it is mounted read-only under an overlay whose writable layer is a throwaway folder in DIR.
+RAW is a file the size of userdata, into which `update.py fresh --device` (a loop device) or an update installed. It is
+never changed: it is mounted read-only under an overlay whose writable layer is a throwaway folder in DIR, and the root
+is put together on that by the boot image's own selector (initrd/rootsel.sh), as the headset does.
 
 There is no Quest 1 emulator: QEMU has no SDM835, Adreno 540, SyncBoss or camera model, and Meta's msm 4.4 kernel does
 not boot on its virt machine. "boot" is the closest: the image's own systemd as PID 1 in systemd-nspawn on the arm64
@@ -23,8 +24,8 @@ import argparse, contextlib, gzip, hashlib, json, os, platform, re, shlex, shuti
 import tempfile, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "installer"))
-from build_image import USERDATA_BYTES  # noqa: E402 (the one place the partition size is written)
+ROOTSEL = os.path.join(HERE, "..", "..", "initrd", "rootsel.sh")
+USERDATA_BYTES = 56092471296  # Quest 1 userdata partition (GPT of the 64 GB model)
 
 # --- report --------------------------------------------------------------------------------------------------------
 
@@ -246,7 +247,7 @@ def cmd_bootimg(a):
 
 # --- the file system ----------------------------------------------------------------------------------------------
 
-# ext4 features Linux 4.4 mounts read-write. metadata_csum (and its seed) are left out on purpose: build_image.py
+# ext4 features Linux 4.4 mounts read-write. metadata_csum (and its seed) are left out on purpose: installer/update.py
 # turns them off for the headset's kernel. Anything else, e.g. orphan_file that newer e2fsprogs turn on by default,
 # is a failure: the headset could not mount its root.
 EXT4_FEATURES_44 = {"has_journal", "ext_attr", "resize_inode", "dir_index", "filetype", "extent", "extents", "flex_bg",
@@ -268,20 +269,7 @@ def bad_ext4_features(features):
     return sorted(set(features) - EXT4_FEATURES_44)
 
 
-SPARSE_HDR = struct.Struct("<IHHHHIIII")
-
-
-def parse_sparse_header(data):
-    """(block size, blocks, chunks) of an Android sparse image; ValueError when it is not one."""
-    if len(data) < SPARSE_HDR.size:
-        raise ValueError("too short")
-    magic, major, _, hdr, chdr, blk, nblk, nchunks, _ = SPARSE_HDR.unpack_from(data)
-    if magic != 0xED26FF3A or major != 1 or hdr < 28 or chdr < 12:
-        raise ValueError("no Android sparse image header")
-    return blk, nblk, nchunks
-
-
-def check_fs(r, raw, simg):
+def check_fs(r, raw):
     size = os.path.getsize(raw)
     (r.ok if size == USERDATA_BYTES else r.fail)("raw image size", "%d bytes, userdata is %d" % (size, USERDATA_BYTES))
     rc, out = run_text(["dumpe2fs", "-h", raw])
@@ -297,44 +285,47 @@ def check_fs(r, raw, simg):
         (r.ok if fs == USERDATA_BYTES else r.fail)("file system size", "%d bytes" % fs)
         st = info.get("Filesystem state", "?")
         (r.ok if st == "clean" else r.fail)("file system state", st)
-    try:
-        with open(simg, "rb") as f:
-            blk, nblk, nchunks = parse_sparse_header(f.read(SPARSE_HDR.size))
-        ssize = os.path.getsize(simg)
-        good = blk * nblk == USERDATA_BYTES and ssize < USERDATA_BYTES
-        (r.ok if good else r.fail)("sparse image", "%d chunks, %d blocks of %d bytes, %.2f GB to flash" %
-                                   (nchunks, nblk, blk, ssize / 1e9))
-    except (OSError, ValueError) as e:
-        r.fail("sparse image", str(e))
+    used = os.stat(raw).st_blocks * 512
+    r.ok("storage used", "%.2f GB written in all" % (used / 1e9))
 
 
 @contextlib.contextmanager
-def overlay(raw, work):
-    """The image read-only, under an overlay whose writable layer is a throwaway folder: the root the checks see."""
+def overlay(raw, work, version=None):
+    """The file system read-only, under an overlay whose writable layer is a throwaway folder, and on it the root of the
+    version that would boot, put together by initrd/rootsel.sh."""
     os.makedirs(work, exist_ok=True)
     base = tempfile.mkdtemp(prefix="q1img-", dir=work)
-    lower, upper, wk, merged = (os.path.join(base, n) for n in ("lower", "upper", "work", "root"))
-    for d in (lower, upper, wk, merged):
-        os.makedirs(d)
-    mounted = []
+    lower, upper, wk, top, root = (os.path.join(base, n) for n in ("lower", "upper", "work", "top", "root"))
+    # a mount can only be moved (rootsel.sh) out of one that is not shared
+    subprocess.run(["mount", "--bind", base, base], check=True)
+    subprocess.run(["mount", "--make-private", base], check=True)
     try:
+        for d in (lower, upper, wk, top, root):
+            os.makedirs(d)
         subprocess.run(["mount", "-o", "loop,ro,noload", raw, lower], check=True)
-        mounted.append(lower)
         subprocess.run(["mount", "-t", "overlay", "overlay", "-o",
-                        "lowerdir=%s,upperdir=%s,workdir=%s" % (lower, upper, wk), merged], check=True)
-        mounted.append(merged)
-        yield merged
+                        "lowerdir=%s,upperdir=%s,workdir=%s" % (lower, upper, wk), top], check=True)
+        out = subprocess.run(["sh", "-c", '. "$1"; q1_select "$2" "" || exit 1; echo "version $Q1_ID ($Q1_WHY)"; '
+                              'q1_mount "$2" "$Q1_ID" "$3"', "sh", ROOTSEL, top, root],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(out.stdout, end="", flush=True)
+        if out.returncode:
+            raise RuntimeError("no root could be put together: %s" % out.stdout)
+        if version and not out.stdout.startswith("version %s " % version):
+            raise RuntimeError("expected version %s: %s" % (version, out.stdout))
+        yield root
     finally:
-        for m in reversed(mounted):
-            if subprocess.run(["umount", m]).returncode:
-                subprocess.run(["umount", "-l", m])
-        if not any(os.path.ismount(m) for m in mounted):
+        if subprocess.run(["umount", "-R", base], stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(["umount", "-l", "-R", base])
+        with open("/proc/self/mountinfo") as f:
+            left = any(l.split()[4].startswith(base) for l in f)
+        if not left:
             shutil.rmtree(base, ignore_errors=True)
 
 
 @contextlib.contextmanager
 def chroot_mounts(root):
-    """/proc and /dev in the root for the commands run in it (as build_image.py's chroot does)."""
+    """/proc and /dev in the root for the commands run in it."""
     done = []
     try:
         for fs, d in (("proc", "proc"), ("devtmpfs", "dev")):
@@ -386,41 +377,47 @@ def is_exec_file(p):
     return p is not None and os.path.isfile(p) and bool(os.stat(p).st_mode & 0o111)
 
 
-# What the build must leave (installer/build_image.py's steps, device/install-image.sh and the device/ scripts it
+# What the install must leave (installer/parts.py's steps, device/install-image.sh and the device/ scripts it
 # runs, tools/build-native.sh's archive): (path, "file" | "dir" | "exec", where it comes from).
 REQUIRED = [
     ("usr/lib/systemd/systemd", "exec", "initrd/init boots userdata as the root when it holds it"),
-    ("usr/lib/os-release", "file", "Holo (step holo)"),
-    ("opt/steamvr/bin/linuxarm64", "dir", "the Steam Frame's SteamVR (step frame)"),
-    ("usr/local/bin/steamvr-q1", "exec", "device/holo-steamvr.sh (step frame)"),
-    ("opt/quest1-steamvr/quest1/driver.vrdrivermanifest", "file", "our SteamVR driver (step native)"),
-    ("opt/quest1-steamvr/quest1/bin/linuxarm64/driver_quest1.so", "file", "our SteamVR driver (step native)"),
-    ("opt/monado/bin/monado-service", "exec", "Monado (step native)"),
-    ("opt/monado/share/openxr/1/openxr_monado.json", "file", "Monado's OpenXR manifest (step native)"),
-    ("opt/hybris/lib", "dir", "libhybris (step native)"),
-    ("usr/local/lib/q1track/q1trackd", "exec", "the tracking bridge (step native)"),
-    ("usr/local/lib/libVkLayer_quest1_steamvr_compat.so", "file", "the Vulkan layer (step native)"),
+    ("usr/lib/os-release", "file", "Holo (component holo)"),
+    ("opt/steamvr/bin/linuxarm64", "dir", "the Steam Frame's SteamVR (component frame)"),
+    ("usr/local/bin/steamvr-q1", "exec", "device/holo-steamvr.sh (component frame)"),
+    ("opt/quest1-steamvr/quest1/driver.vrdrivermanifest", "file", "our SteamVR driver (component ours)"),
+    ("opt/quest1-steamvr/quest1/bin/linuxarm64/driver_quest1.so", "file", "our SteamVR driver (component ours)"),
+    ("opt/monado/bin/monado-service", "exec", "Monado (component ours)"),
+    ("opt/monado/share/openxr/1/openxr_monado.json", "file", "Monado's OpenXR manifest (component ours)"),
+    ("opt/hybris/lib", "dir", "libhybris (component ours)"),
+    ("usr/local/lib/q1track/q1trackd", "exec", "the tracking bridge (component ours)"),
+    ("usr/local/lib/libVkLayer_quest1_steamvr_compat.so", "file", "the Vulkan layer (component ours)"),
     ("usr/lib/quest1-native.json", "file", "the native archive's manifest"),
     ("usr/local/sbin/holo-android-blobs", "exec", "device/install-image.sh"),
     ("etc/systemd/system/holo-android-blobs.service", "file", "device/install-image.sh"),
     ("etc/systemd/system/fakelogd.service", "file", "device/install-image.sh"),
     ("etc/ld.so.conf.d/usr-local.conf", "file", "device/install-image.sh"),
     ("data/vendor/gpu/qgl_config.txt", "file", "device/install-image.sh"),
-    ("etc/systemd/system/quest1-swapfile.service", "file", "device/native-setup.sh, full layout (step setup)"),
-    ("usr/lib/quest1/meta/system", "dir", "Meta's system tree (step meta)"),
-    ("usr/lib/quest1/meta/modem.img", "file", "Meta's modem image (step meta)"),
-    ("usr/lib/quest1/hands-v72/manifest.json", "file", "hand tracking v72 (step hands)"),
-    ("usr/lib/quest1/repo/AGENTS.md", "file", "this repository (step ours)"),
-    ("usr/lib/quest1/version", "file", "the version file (step ours)"),
-    ("home/steamos/.local/share/Steam/package", "dir", "Valve's Steam client (step steam)"),
+    ("etc/systemd/system/quest1-swapfile.service", "file", "device/native-setup.sh, full layout (component ours)"),
+    ("usr/lib/quest1/meta/system", "dir", "Meta's system tree (component meta)"),
+    ("usr/lib/quest1/meta/modem.img", "file", "Meta's modem image (component meta)"),
+    ("usr/lib/quest1/hands-v72/manifest.json", "file", "hand tracking v72 (component hands)"),
+    ("usr/lib/quest1/repo/AGENTS.md", "file", "this repository (component ours)"),
+    ("usr/lib/quest1/version", "file", "the version file (component ours)"),
+    ("home/steamos/.local/share/Steam/package", "dir", "Valve's Steam client (component steam)"),
     ("home/steamos/.config/openvr/openvrpaths.vrpath", "file", "the driver's registration (device/install-image.sh)"),
-    ("etc/quest1/log.conf", "file", "our logs switch (build_image.py --logs)"),
+    ("usr/lib/quest1/components.json", "file", "what the version is made of (installer/parts.py)"),
+    ("usr/lib/quest1/boot.img", "file", "the version's own boot image"),
+    ("usr/local/sbin/quest1-update", "exec", "updates (device/holo-update.sh)"),
+    ("usr/bin/steamos-polkit-helpers/steamos-update", "exec", "Steam's settings: updates (device/holo-update.sh)"),
+    ("sysroot/quest1/boot/default", "file", "the version that boots (installer/update.py)"),
+    ("var/lib/pacman/local", "dir", "the version's package database (initrd/rootsel.sh)"),
+    ("etc/quest1/log.conf", "file", "our logs switch (update.py --logs)"),
 ]
 
 # lines a file of the image must hold: (path, regular expression, why)
 CONTENTS = [
     ("etc/quest1-tracking", r"^meta$", "Meta's 6DoF tracking from the first boot (device/install-image.sh)"),
-    ("etc/quest1/log.conf", r"^log=off$", "the install's default (build_image.py --logs off)"),
+    ("etc/quest1/log.conf", r"^log=off$", "the install's default (update.py --logs off)"),
     ("etc/ld.so.conf.d/usr-local.conf", r"^/usr/local/lib$", "our libraries' folder for the loader"),
 ]
 
@@ -628,7 +625,7 @@ def check_unit_execs(r, root):
 
 # our glibc programs and libraries (tools/build-native.sh's archive)
 LDD_DIRS = ["usr/local", "opt/monado", "opt/quest1-steamvr", "opt/hybris", "data/local/tmp"]
-# Valve's, copied from the Steam Frame into /usr/local/lib (step frame): reported, never a failure here
+# Valve's, copied from the Steam Frame into /usr/local/lib (component frame): reported, never a failure here
 VENDOR_PREFIXES = ("libgtk-x11-2.0.so", "libgdk-x11-2.0.so", "libgailutil.so")
 # what a process finds at run time beyond the loader's paths (holo-monado.sh sets it for Monado)
 LDD_ENV = [("opt/monado/", "LD_LIBRARY_PATH=/opt/hybris/lib"), ("opt/hybris/", "LD_LIBRARY_PATH=/opt/hybris/lib")]
@@ -709,8 +706,8 @@ def check_pacman(r, root):
 
 def cmd_static(a):
     r = Report("Image: file system and contents")
-    check_fs(r, a.raw, a.simg)
-    with overlay(a.raw, a.work) as root:
+    check_fs(r, a.raw)
+    with overlay(a.raw, a.work, a.version) as root:
         check_contents(r, root)
         check_unit_links(r, root)
         check_unit_execs(r, root)
@@ -864,8 +861,8 @@ def main():
     b.add_argument("--expect", action="append", default=[], help="a path the ramdisk must hold")
     s = sub.add_parser("static", help="(root) the file system and its contents")
     s.add_argument("--raw", required=True)
-    s.add_argument("--simg", required=True)
     s.add_argument("--work", required=True)
+    s.add_argument("--version", help="the version that must be the one to boot")
     o = sub.add_parser("boot", help="(root) the image booted in systemd-nspawn")
     o.add_argument("--raw", required=True)
     o.add_argument("--work", required=True)

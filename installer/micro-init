@@ -2,7 +2,7 @@
 # The installer's micro Linux (tools/build-boot.sh installer): fastboot-booted by the PC app, runs from RAM.
 # USB network as the native boot image (headset 192.168.77.1, the PC gets 192.168.77.2), then the installer
 # agent (installer/agent.py, http://192.168.77.1:8077), which the app drives. Nothing is mounted or written
-# here; the agent's scratch space is a disk on the PC (NBD). Debug: telnet 192.168.77.1, or the ACM serial.
+# here: the agent writes userdata only when it is asked to. Debug: telnet 192.168.77.1, or the ACM serial.
 # The debug path runs on Debian's static busybox, like initrd/init, before anything that can block: Alpine
 # (musl, python) is only for the agent, and the panels are switched off in the background.
 /bin/busybox-static mkdir -p /sbb && /bin/busybox-static --install -s /sbb
@@ -19,13 +19,12 @@ mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t configfs configfs /sys/kernel/config
 exec >/dev/kmsg 2>&1
 log() { echo "q1-installer: $*"; }
-# write back in small steps: the scratch disk is behind the USB cable, and gigabytes of dirty pages waiting for
-# it make every allocation wait (the agent stopped answering for over a minute)
+# write back in small steps: with gigabytes of dirty pages every allocation waits for the storage, the agent's too
 echo $((128 << 20)) > /proc/sys/vm/dirty_bytes
 echo $((32 << 20)) > /proc/sys/vm/dirty_background_bytes
-# memory kept free for the network's atomic allocations: with the default 7 MB, page cache filled the rest,
-# nbd0 got "page allocation failure", packets were lost (the agent silent for a minute) and at last the scratch
-# disk's connection broke (EHOSTUNREACH). extra_free_kbytes (Android kernels) makes kswapd start earlier.
+# memory kept free for the network's atomic allocations: with the default 7 MB, page cache filled the rest, "page
+# allocation failure", packets were lost and the agent was silent for a minute (seen when the work went through a disk on
+# the PC). extra_free_kbytes (Android kernels) makes kswapd start earlier.
 echo 65536 > /proc/sys/vm/min_free_kbytes
 [ -e /proc/sys/vm/extra_free_kbytes ] && echo 65536 > /proc/sys/vm/extra_free_kbytes
 log "init"
