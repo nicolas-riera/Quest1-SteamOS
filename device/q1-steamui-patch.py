@@ -30,6 +30,11 @@ NetworkManager's doing: usb0 is unmanaged there and has no profile, and Steam li
 leaves out of its list, and of "connected to a network", every device whose `isLoopback` is true (an address in
 127.0.0.0/8): the patch makes that getter true for our link's own address too. Any other wired device stays listed.
 
+The quick menu's Performance tab has a "Motion Smoothing" switch that does nothing here: SteamVR's motion smoothing is
+not ported to this headset (issue #59). The tab shows it when SteamVR's `hmd_settings` message has the field
+`motion_smoothing_value`, and SteamVR always fills it, whatever `steamvr/motionSmoothing` says. The patch takes the
+field out as Steam reads the message (its class is in `window.VRPathProperties`), so the switch is not drawn.
+
 IN_GAMESCOPE also broke the VR keyboard in Steam's own pages (issue #6, 2026-12-05: keys did nothing in the
 library's search field; the desktop and SteamVR's other overlays were fine). Each key goes through sp.js's
 `I(key)`: when the keyboard dispatches to SteamVR it sends `SteamClient.OpenVR.Keyboard.SendText`, unless
@@ -180,6 +185,25 @@ PATCH = r'''(() => {
       if (typeof net.IsAnyDeviceConnected === 'function') net.m_bIsConnectedToANetwork = net.IsAnyDeviceConnected();
       state.push('patched');
     }
+  }
+  // Motion smoothing is not ported: without its value the quick menu does not draw the switch (issue #59)
+  const props = window.VRPathProperties;
+  const hmd = props?.find((p) => typeof p.toObject === 'function' && p.M?.()?.fields?.motion_smoothing_value);
+  if (!props?.length) {
+    state.push('wait');
+  } else if (!hmd) {
+    state.push('no-motion-smoothing');
+  } else if (hmd.__q1NoMotionSmoothing) {
+    state.push('ok');
+  } else {
+    const orig = hmd.toObject;
+    hmd.toObject = function () {
+      const o = orig.apply(this, arguments);
+      if (o) delete o.motion_smoothing_value;
+      return o;
+    };
+    hmd.__q1NoMotionSmoothing = true;
+    state.push('patched');
   }
   return state.join(' ');
 })()'''

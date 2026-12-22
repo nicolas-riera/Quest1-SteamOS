@@ -30,7 +30,6 @@
 #define RM_SET_BUFS 8
 #define RM_HASH 256
 #define RM_SETS 4096
-#define RM_LAYOUTS 256
 #define RM_RPS 128
 #define RM_CBS 32
 #define RM_QSP 8 // stream pose snapshots in a command buffer (2 a frame here)
@@ -190,44 +189,24 @@ static void rm_buf_unknown(VkBuffer b, VkDeviceSize off, VkDeviceSize size)
 
 // --- descriptor set layouts and sets ----------------------------------------------------------------------------
 
-struct rm_layout
-{
-	VkDescriptorSetLayout l;
-	uint32_t n;
-	struct
-	{
-		uint32_t binding, count;
-		VkDescriptorType type;
-	} b[32];
-};
-static struct rm_layout rm_layouts[RM_LAYOUTS];
-static unsigned rm_nlayouts;
-
-//! Under rm_lock.
-static const struct rm_layout *rm_layout_find(VkDescriptorSetLayout l)
-{
-	for (unsigned i = 0; i < RM_LAYOUTS && i < rm_nlayouts; i++)
-		if (rm_layouts[i].l == l)
-			return &rm_layouts[i];
-	return NULL;
-}
+static struct ql_table rm_layouts; // quest1_layouts.h
 
 static void rm_note_layout(VkDescriptorSetLayout l, const VkDescriptorSetLayoutCreateInfo *ci)
 {
 	if (!rm_active())
 		return;
 	pthread_mutex_lock(&rm_lock);
-	struct rm_layout *e = (struct rm_layout *)rm_layout_find(l);
-	if (!e)
-		e = &rm_layouts[rm_nlayouts++ % RM_LAYOUTS];
-	memset(e, 0, sizeof(*e));
-	if (ci->bindingCount <= 32 && !ci->pNext) { // else unknown: its sets are never redirected
-		e->l = l;
+	struct ql_layout *e = NULL;
+	if (ci->bindingCount <= QL_BINDINGS && !ci->pNext)
+		e = ql_put(&rm_layouts, (uint64_t)l);
+	else // unknown: its sets are never redirected
+		ql_del(&rm_layouts, (uint64_t)l);
+	if (e) {
 		e->n = ci->bindingCount;
 		for (uint32_t i = 0; i < ci->bindingCount; i++) {
 			e->b[i].binding = ci->pBindings[i].binding;
 			e->b[i].count = ci->pBindings[i].descriptorCount;
-			e->b[i].type = ci->pBindings[i].descriptorType;
+			e->b[i].type = (int)ci->pBindings[i].descriptorType;
 		}
 	}
 	pthread_mutex_unlock(&rm_lock);
@@ -271,9 +250,27 @@ static void rm_note_sets(const VkDescriptorSetAllocateInfo *ai, const VkDescript
 		memset(e, 0, sizeof(*e));
 		e->s = sets[i];
 		e->l = ai->pSetLayouts[i];
-		e->bad = ai->pNext != NULL || !rm_layout_find(e->l);
+		e->bad = ai->pNext != NULL || !ql_find(&rm_layouts, (uint64_t)e->l);
 	}
 	pthread_mutex_unlock(&rm_lock);
+}
+
+//! vkDestroyDescriptorSetLayout: false to keep it. A set outlives its layout, and copying it needs one: a layout that a
+//! known set was made with is kept (a few dozen at most, small).
+static bool rm_forget_layout(VkDescriptorSetLayout l)
+{
+	if (!rm_active() || !l)
+		return true;
+	bool used = false;
+	pthread_mutex_lock(&rm_lock);
+	if (ql_find(&rm_layouts, (uint64_t)l)) {
+		for (unsigned i = 0; i < RM_SETS && !used; i++)
+			used = rm_sets[i].s && rm_sets[i].l == l;
+		if (!used)
+			ql_del(&rm_layouts, (uint64_t)l);
+	}
+	pthread_mutex_unlock(&rm_lock);
+	return !used;
 }
 
 static bool rm_buffer_type(VkDescriptorType t)
@@ -291,7 +288,7 @@ static void rm_note_writes(uint32_t nw, const VkWriteDescriptorSet *w, uint32_t 
 		struct rm_set *e = rm_set_find(w[i].dstSet, false);
 		if (!e || e->bad)
 			continue;
-		const struct rm_layout *l = rm_layout_find(e->l);
+		const struct ql_layout *l = ql_find(&rm_layouts, (uint64_t)e->l);
 		uint32_t count = 0;
 		for (uint32_t k = 0; l && k < l->n; k++)
 			if (l->b[k].binding == w[i].dstBinding)
@@ -777,10 +774,10 @@ static bool rm_redirect(struct rm_cb *c, unsigned i)
 	}
 	// what to copy and what to point elsewhere, read under the lock
 	struct rm_set e;
-	struct rm_layout l;
+	struct ql_layout l;
 	pthread_mutex_lock(&rm_lock);
 	const struct rm_set *pe = rm_set_find(s->orig, false);
-	const struct rm_layout *pl = pe ? rm_layout_find(pe->l) : NULL;
+	const struct ql_layout *pl = pe ? ql_find(&rm_layouts, (uint64_t)pe->l) : NULL;
 	if (pe)
 		e = *pe;
 	if (pl)
@@ -869,11 +866,11 @@ static void qsp_bind(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipelineLayou
 	RM_NEXT(PFN_vkCreateDescriptorPool, CreateDescriptorPool)
 	for (uint32_t i = 0; i < n; i++) {
 		struct rm_set e;
-		struct rm_layout l;
+		struct ql_layout l;
 		bool known = false;
 		pthread_mutex_lock(&rm_lock);
 		const struct rm_set *pe = rm_set_find(sets[i], false);
-		const struct rm_layout *ql = pe && !pe->bad ? rm_layout_find(pe->l) : NULL;
+		const struct ql_layout *ql = pe && !pe->bad ? ql_find(&rm_layouts, (uint64_t)pe->l) : NULL;
 		if (ql) {
 			e = *pe;
 			l = *ql;

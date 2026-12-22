@@ -295,8 +295,28 @@ static std::string Esc(const std::string &s)
 
 static bool VrServerUp()
 {
-	// exact process name: not a pattern that could match this command line
-	return system("pgrep -x vrserver >/dev/null 2>&1") == 0;
+	// The process found last time first: its name read in /proc, no program started for it (2026-12-22: a shell and pgrep
+	// every 3 s). pgrep only to find another one: exact process name, not a pattern that could match its command line.
+	static int pid = 0;
+	auto is = [](int p) {
+		char path[32], name[32] = "";
+		snprintf(path, sizeof(path), "/proc/%d/comm", p);
+		FILE *f = fopen(path, "r");
+		if (!f)
+			return false;
+		const bool ok = fgets(name, sizeof(name), f) && !strcmp(name, "vrserver\n");
+		fclose(f);
+		return ok;
+	};
+	if (pid && is(pid))
+		return true;
+	pid = 0;
+	if (FILE *f = popen("pgrep -x vrserver", "r")) {
+		if (fscanf(f, "%d", &pid) != 1)
+			pid = 0;
+		pclose(f);
+	}
+	return pid != 0;
 }
 
 struct Pairing

@@ -43,6 +43,7 @@
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
+#include "quest1_recv_batch.h"
 #include "quest1_vrlink_role.h"
 #include "quest1_vrlink_tick.h"
 #include "../steamvr-quest1/handviz_shm.h"
@@ -1911,7 +1912,8 @@ EXPORT ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockadd
 		ssize_t n = hold_take(fd, buf, len, from, fl);
 		if (n > 0)
 			return n;
-		n = real(fd, buf, len, flags, from, fl);
+		static __thread uint64_t last; // when this thread's last datagram came
+		n = recv_batched(real, &last, fd, buf, len, flags, from, fl);
 		if (n <= 0 || (size_t)n > len || vnum_in(fd, buf, (size_t)n, from, from && fl ? *fl : 0) == VN_PASS)
 			return n;
 	}

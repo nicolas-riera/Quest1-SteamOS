@@ -119,6 +119,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 	// Steam Link VR's picture composited by Monado (quest1_compose.c): its buffers go first, once
 	qmc_frame_locked(sc, idx, &m.stream);
 	// the frame's head-locked overlays drawn apart (quest1_hud.c): their buffers go first, once
+	qh_release_idle_locked(sc);
 	if (sc->hud_of[idx] && qh_send_locked(sc, sc->mon_sock)) {
 		m.hud = sc->hud_of[idx];
 		memcpy(m.hud_rect, sc->hud_rect[idx], sizeof(m.hud_rect));
@@ -353,21 +354,14 @@ static void qs_destroy(struct qd_swapchain *sc)
 			if (sc->hud_ahb[s][h])
 				qs_ahb.release(sc->hud_ahb[s][h]);
 	qs_twins_forget(sc);
-	pthread_mutex_lock(&qs_scene_lock);
-	for (unsigned i = 0; i < qs_nstwins;) {
-		bool mine = false;
-		for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)
-			mine |= qs_stwins[i].half == (uint64_t)sc->half_image[0][k] || qs_stwins[i].half == (uint64_t)sc->half_image[1][k];
-		for (int k = 0; k < Q1D_HUD_SETS; k++)
-			mine |= qs_stwins[i].half == (uint64_t)sc->hud_image[k][0] || qs_stwins[i].half == (uint64_t)sc->hud_image[k][1];
-		if (mine) {
-			((PFN_vkDestroyFramebuffer)sc->d->gdpa(sc->device, "vkDestroyFramebuffer"))(sc->device, (VkFramebuffer)qs_stwins[i].twin, NULL);
-			((PFN_vkDestroyImageView)sc->d->gdpa(sc->device, "vkDestroyImageView"))(sc->device, (VkImageView)qs_stwins[i].view, NULL);
-			qs_stwins[i] = qs_stwins[--qs_nstwins];
-		} else
-			i++;
-	}
-	pthread_mutex_unlock(&qs_scene_lock);
+	for (uint32_t k = 0; k < QD_MAX_IMAGES; k++)
+		for (int h = 0; h < 2; h++)
+			if (sc->half_image[h][k])
+				qs_scene_twins_free(sc, sc->half_image[h][k]);
+	for (int k = 0; k < Q1D_HUD_SETS; k++)
+		for (int h = 0; h < 2; h++)
+			if (sc->hud_image[k][h])
+				qs_scene_twins_free(sc, sc->hud_image[k][h]);
 	if (sc->mon_sock >= 0)
 		close(sc->mon_sock);
 	if (sc->wake_fd[0] >= 0) {

@@ -12,11 +12,16 @@ cat > $U/android-hwservicemanager.service <<'EOF'
 Description=Android hwservicemanager (HIDL registry)
 Requires=holo-android-blobs.service
 After=holo-android-blobs.service
+# never given up, a longer wait after each failure: Monado and the tracking need it
+StartLimitIntervalSec=0
 
 [Service]
 Environment=ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime
 ExecStart=/system/bin/hwservicemanager
 Restart=on-failure
+RestartSec=1
+RestartSteps=4
+RestartMaxDelaySec=20
 
 [Install]
 WantedBy=multi-user.target
@@ -28,6 +33,7 @@ cat > $U/android-$1.service <<EOF
 Description=Android HAL: $2
 Requires=android-hwservicemanager.service
 After=android-hwservicemanager.service
+StartLimitIntervalSec=0
 
 [Service]
 Environment=ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_RUNTIME_ROOT=/apex/com.android.runtime
@@ -36,6 +42,8 @@ ExecStartPre=/bin/sleep 0.5
 ExecStart=$3
 Restart=on-failure
 RestartSec=1
+RestartSteps=4
+RestartMaxDelaySec=20
 
 [Install]
 WantedBy=multi-user.target

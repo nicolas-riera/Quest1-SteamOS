@@ -426,8 +426,15 @@ warp_memory_type(struct vk_bundle *vk, uint32_t bits, VkMemoryPropertyFlags want
 }
 
 static void
-warp_free_buf_vk(struct vk_bundle *vk, struct direct_buf *b)
+warp_free_buf_vk(struct vk_bundle *vk, VkDescriptorPool dpool, struct direct_buf *b)
 {
+	// back to the pool (2026-12-22: they were not, and a stream or a volume shown took 4 to 16 of its 30 each time)
+	const VkDescriptorSet sets[2] = {b->set, b->combo};
+	if (sets[0] != VK_NULL_HANDLE || sets[1] != VK_NULL_HANDLE) { // (not one of vk_bundle's functions)
+		PFN_vkFreeDescriptorSets free_sets =
+		    (PFN_vkFreeDescriptorSets)vk->vkGetDeviceProcAddr(vk->device, "vkFreeDescriptorSets");
+		free_sets(vk->device, dpool, 2, sets); // null ones are ignored
+	}
 	if (b->fb != VK_NULL_HANDLE) {
 		vk->vkDestroyFramebuffer(vk->device, b->fb, NULL);
 	}
@@ -515,7 +522,7 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 	};
 	if (vk->vkAllocateMemory(vk->device, &mai, NULL, &b->mem) != VK_SUCCESS ||
 	    vk->vkBindImageMemory(vk->device, b->image, b->mem, 0) != VK_SUCCESS) {
-		warp_free_buf_vk(vk, b);
+		warp_free_buf_vk(vk, D->vk.dpool, b);
 		return false;
 	}
 	VkImageViewCreateInfo vci = {
@@ -534,7 +541,7 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 		                                      VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_A};
 	}
 	if (vk->vkCreateImageView(vk->device, &vci, NULL, &b->view) != VK_SUCCESS) {
-		warp_free_buf_vk(vk, b);
+		warp_free_buf_vk(vk, D->vk.dpool, b);
 		return false;
 	}
 	if (output) {
@@ -548,7 +555,7 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 		    .layers = 1,
 		};
 		if (vk->vkCreateFramebuffer(vk->device, &fci, NULL, &b->fb) != VK_SUCCESS) {
-			warp_free_buf_vk(vk, b);
+			warp_free_buf_vk(vk, D->vk.dpool, b);
 			return false;
 		}
 	} else {
@@ -559,7 +566,7 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 		    .pSetLayouts = &D->vk.dsl,
 		};
 		if (vk->vkAllocateDescriptorSets(vk->device, &dai, &b->set) != VK_SUCCESS) {
-			warp_free_buf_vk(vk, b);
+			warp_free_buf_vk(vk, D->vk.dpool, b);
 			return false;
 		}
 		VkDescriptorImageInfo ii = {b->hud ? D->vk.hud_sampler : D->vk.sampler, b->view,
@@ -857,6 +864,7 @@ warp_init(struct mdp_target *t)
 	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
 	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2 * 3};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
 	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2,
 	                                   .poolSizeCount = 1,
 	                                   .pPoolSizes = &psz};
@@ -1105,21 +1113,21 @@ warp_free(struct mdp_target *t)
 	spect_stop(t);
 	for (int i = 0; i < Q1D_MAX_IMAGES; i++) {
 		for (int h = 0; h < 2; h++) {
-			warp_free_buf_vk(vk, &D->buf[i][h]);
+			warp_free_buf_vk(vk, D->vk.dpool, &D->buf[i][h]);
 		}
 	}
 	for (int k = 0; k < Q1D_HUD_SETS; k++) {
 		for (int h = 0; h < 2; h++) {
-			warp_free_buf_vk(vk, &D->hud[k][h]);
+			warp_free_buf_vk(vk, D->vk.dpool, &D->hud[k][h]);
 		}
 	}
 	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
-		warp_free_buf_vk(vk, &D->stream[k]);
+		warp_free_buf_vk(vk, D->vk.dpool, &D->stream[k]);
 	}
 	for (int k = 0; k < WARP_OUT_SETS; k++) {
 		for (int h = 0; h < 2; h++) {
 			struct direct_buf *b = &D->out[k][h];
-			warp_free_buf_vk(vk, b);
+			warp_free_buf_vk(vk, D->vk.dpool, b);
 			if (b->ahb != NULL) {
 				AHardwareBuffer_release(b->ahb);
 			}

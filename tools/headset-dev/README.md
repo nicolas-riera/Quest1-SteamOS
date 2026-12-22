@@ -41,6 +41,12 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   (docs/wmr-controllers.md, "A bench for Meta's tracker"); `wmrrec info FILE` says what a recording holds and its gaps.
   The recording shows the room and holds a head motion: it stays on /userdata and is deleted after use, never copied
   off. Its test: `test_wmrrec.c` (tests/test_native.py).
+- `steam-restarts.sh N`, `stream-ends.sh N`: N Steam restarts, or N streams started and ended, in a row; a line after each says
+  what died (vrcompositor, vrserver, Monado, new core dumps), the least frame rate and the memory left. A crash of one in 20
+  is only seen this way (docs/streaming.md, 2026-12-22).
+- `boot-check.sh`: after a boot, when Steam's VR page came, what restarted or failed, the cameras' timeouts, the tracking, the
+  Wi-Fi, and whether a bench's panels-on setting was left behind.
+- `ionc.py`: the video and display buffers (ION) by client, size x count: where a stream's memory goes.
 - `bench.sh LABEL [SECONDS]`: shows the dashboard, then averages vrcompositor's fps (the layer's `display:` lines),
   its render thread CPU per frame and the GPU load. Meaningful only with the panels on (worn, or Monado with
   `QUEST1_IGNORE_PROX=1` through a volatile drop-in in /run, removed after) and the GPU governor Monado sets.

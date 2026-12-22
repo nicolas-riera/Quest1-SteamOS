@@ -56,9 +56,10 @@ cat > /usr/local/sbin/q1-wifipower <<'EOF2'
 #!/bin/sh
 D=wlan0 S=/sys/class/net/wlan0/statistics
 want=on cur= calm=0 tick=0 last=
-bytes() { echo $(( $(cat $S/rx_bytes 2>/dev/null || echo 0) + $(cat $S/tx_bytes 2>/dev/null || echo 0) )); }
 while :; do
-	now=$(bytes)
+	rx=0 tx=0 # the shell's own read: no program started but sleep (2026-12-22)
+	{ read -r rx <$S/rx_bytes; read -r tx <$S/tx_bytes; } 2>/dev/null
+	now=$((rx + tx))
 	if [ -n "$last" ] && [ "$now" -ge "$last" ]; then
 		rate=$(( (now - last) / 2 ))
 		if [ $rate -gt 1048576 ]; then

@@ -47,16 +47,25 @@ main(void)
 	CHECK(run(&q, &waiting, 9, 1000) == -1);
 
 	// frames close to a tick on either side: the queue is what keeps them from being skipped and repeated
-	const double close[] = {0.3, 1.9, 11.2, 13.0};
+	const double close[] = {0.3, 1.9, 12.6, 13.0};
 	for (unsigned i = 0; i < sizeof(close) / sizeof(close[0]); i++) {
 		waiting = true;
 		CHECK(run(&q, &waiting, close[i], 10000) == -1);
 	}
-	// one such frame a second is enough
-	for (int s = 0; s < 60; s++) {
-		q1_frame_queue_came(&q, MS(12.5));
-		CHECK(run(&q, &waiting, 9, 70) == -1);
+	// one such frame in 20 is enough
+	for (int s = 0; s < 200; s++) {
+		q1_frame_queue_came(&q, MS(12.6));
+		CHECK(run(&q, &waiting, 9, 19) == -1);
 	}
+	// what was measured after a wake: 10 +- 1 ms, and one frame in 72 after 12.5: gone within two seconds
+	q = (struct q1_frame_queue){0};
+	waiting = true;
+	t = 0;
+	for (int i = 0; waiting && i < 1000; i++, t++) {
+		q1_frame_queue_came(&q, MS(i % 72 == 71 ? 13.2 : 9 + i % 3));
+		waiting = !q1_frame_queue_tick(&q, waiting);
+	}
+	CHECK(!waiting && t <= 144);
 
 	// the queue comes back right after each skip: each wait is twice the last, up to the longest
 	q = (struct q1_frame_queue){0};

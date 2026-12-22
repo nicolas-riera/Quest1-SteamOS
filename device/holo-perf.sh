@@ -186,9 +186,25 @@ EOF
 mkdir -p /etc/systemd/system/system.slice.d
 printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/system/system.slice.d/quest1-memory.conf
 for u in quest1-steamvr:700M quest1-frame-dashboard:400M monado:150M android-trackingservice:150M \
-	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-camoverlay:64M q1-perfhud:16M; do
+	android-sensors-hal:64M android-q1trackd:32M android-ovrstub:16M q1-ptprovider:64M q1-camoverlay:64M q1-perfhud:16M \
+	systemd-journald:16M; do
 	mkdir -p /etc/systemd/system/${u%%:*}.service.d
 	printf '[Service]\nMemoryLow=%s\n' "${u#*:}" >/etc/systemd/system/${u%%:*}.service.d/quest1-memory.conf
+done
+# The sound too (2026-12-22): PipeWire and its Pulse server, 15 MB together, read 100000 pages back from zram over an
+# evening with little memory. They run in the user's session, so every cgroup above them needs its value as well (the
+# others in there have none and are not protected). And the journal above: Monado's and SteamVR's threads wait for it
+# when it does not read what they log.
+for d in user.slice user-.slice; do
+	mkdir -p /etc/systemd/system/$d.d
+	printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/system/$d.d/quest1-memory.conf
+done
+mkdir -p /etc/systemd/system/user@.service.d /etc/systemd/user/session.slice.d
+printf '[Service]\nMemoryLow=8G\n' >/etc/systemd/system/user@.service.d/quest1-memory.conf
+printf '[Slice]\nMemoryLow=8G\n' >/etc/systemd/user/session.slice.d/quest1-memory.conf
+for u in pipewire pipewire-pulse wireplumber; do
+	mkdir -p /etc/systemd/user/$u.service.d
+	printf '[Service]\nMemoryLow=24M\n' >/etc/systemd/user/$u.service.d/quest1-memory.conf
 done
 
 # The apps (Flatpak apps such as Chromium, in the user's app.slice) share a budget: over MemoryHigh their own pages
@@ -267,6 +283,22 @@ umask 077
 D=/var/lib/q1-cores
 mkdir -p -m 700 $D
 log() { echo "q1-core: $4 (pid $1) signal $2: $5" > /dev/kmsg; }
+# Steam's shared memory broken: Steam's web UI and vrserver then die of SIGBUS (7) as they start, again and again, until
+# Steam itself starts anew (2026-12-22: 11 times, no dashboard, SteamVR down; a crash of one of its clients had left it so).
+# Three of Steam's or SteamVR's processes within 60 s: Steam is restarted, once in 3 minutes at most.
+steam_bus() { # PID SIGNAL RUNDIR
+	[ "$2" = 7 ] || return 0
+	case "$(readlink "${PROC:-/proc}/$1/exe")" in */Steam/* | /opt/steamvr/*) ;; *) return 0 ;; esac
+	now=$(date +%s)
+	echo "$now" >> "$3/q1-steam-bus"
+	[ "$(awk -v n="$now" 'n - $1 < 60' "$3/q1-steam-bus" | wc -l)" -ge 3 ] || return 0
+	[ $((now - $(cat "$3/q1-steam-bus.last" 2>/dev/null || echo 0))) -ge 180 ] || return 0
+	echo "$now" > "$3/q1-steam-bus.last"
+	rm -f "$3/q1-steam-bus"
+	echo "q1-core: Steam's shared memory is broken: Steam restarted" > "${KMSG:-/dev/kmsg}"
+	systemctl --no-block restart steam.service
+}
+steam_bus "$1" "$2" /run 2>/dev/null
 exec 9> $D/.lock
 if ! flock -n 9; then
 	log "$@" "dropped (another dump is being written)"; exit 0

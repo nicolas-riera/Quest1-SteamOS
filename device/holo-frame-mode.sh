@@ -97,6 +97,13 @@ FRAME = {
         "recommendedResolutionMultiplierMin": 1.0,
         "recommendedResolutionMultiplierMax": 1.0,
         "showRecommendedResolutionPercentage": False,
+        # The panels' own rate. SteamVR's default is 90: it asked for 90 Hz whenever no VR app ran and for the rate
+        # Steam Link VR has for itself (below) as a stream started, and each time answered itself that the display mode
+        # cannot change, which put "SteamVR must be restarted" in its settings (issue #157). The two are the same now.
+        "preferredRefreshRate": 71.816925048828125,
+    },
+    "vrlink.client": {
+        "preferredRefreshRate": 71.816925048828125,  # as its first stream writes it, from driver_quest1's
     },
 }
 # The port's own choices (driver selection, Adreno 540 performance), set only where the key is absent:
@@ -188,8 +195,9 @@ Description=SteamVR (Frame mode: vrserver + vrcompositor with driver_quest1)
 Requires=monado.service
 Wants=steam.service quest1-vrsession.service quest1-frame-dashboard.service
 After=monado.service xvfb.service steam.service
-StartLimitIntervalSec=120
-StartLimitBurst=5
+# never given up: five starts in two minutes was the limit, and past it the headset stayed black until a reboot
+# (2026-12-22, Steam's shared memory broken by a crash: vrserver died at once, three times, then again with the next Steam)
+StartLimitIntervalSec=0
 
 [Service]
 User=steamos
@@ -206,6 +214,15 @@ BindReadOnlyPaths=-/etc/quest1/qgl_config-steamvr.txt:/data/vendor/gpu/qgl_confi
 # GPU priority request: on Monado's kgsl ring, the warp could no longer preempt it.
 AmbientCapabilities=CAP_SYS_NICE
 ExecStart=/usr/local/bin/steamvr-q1 vrserver --keepalive
+# vrcompositor's render thread, real-time, asks vrserver questions and waits for each answer: ~100 when a controller
+# first appears (its parts, their files), during a frame. vrserver is a normal process, in line on the big cores behind
+# Steam and the stream. Its scheduling group (the kernel's autogroup, one a session: its own) gets the weight of nice
+# -10. First controllers during a stream with the dashboard open: the picture held 179 and 193 ms before, 85 and 87
+# after, the questions 213 and 223 ms in all before, 107 and 81 after (2026-12-22, docs/performance.md).
+# Type=exec: the command runs once the process has its own session, and so its own group. With the default type it came
+# before that in one boot of four, and weighed systemd's group instead
+Type=exec
+ExecStartPost=-+/bin/sh -c 'echo -10 > /proc/\$MAINPID/autogroup'
 # vrcompositor, vrwebhelpers etc. are vrserver's children: stopping the unit stops all of SteamVR
 KillMode=control-group
 TimeoutStopSec=15
@@ -338,8 +355,8 @@ Description=SteamVR dashboard process (Steam's VR UI as main panel), opened at s
 Requires=quest1-steamvr.service
 After=quest1-steamvr.service quest1-vrsession.service
 PartOf=quest1-steamvr.service
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# as SteamVR above: never given up
+StartLimitIntervalSec=0
 
 [Service]
 User=steamos

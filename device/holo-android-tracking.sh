@@ -228,6 +228,8 @@ EOF
 Description=Quest 1 tracking: $2
 Requires=android-tracking-setup.service android-hwservicemanager.service
 After=android-tracking-setup.service android-hwservicemanager.service android-modem.service
+# never given up, a longer wait after each failure: without the tracking the panels stay dark blue until a reboot
+StartLimitIntervalSec=0
 $6
 
 [Service]
@@ -242,6 +244,8 @@ ExecStart=$5
 ExecStartPost=-+/usr/local/sbin/q1-cpuset quick %n
 Restart=on-failure
 RestartSec=2
+RestartSteps=4
+RestartMaxDelaySec=20
 # Android init gives services 32768+ fds (trackingservice needs >1024: EMFILE otherwise)
 LimitNOFILE=65536
 $4

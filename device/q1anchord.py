@@ -69,6 +69,7 @@ ROOM_ANCHOR_MAX = 8
 PERSIST_QUIET = 20.0  # tracking state and no bad map tracking this long before a map is persisted
 SAVED_URGENT_PERSIST = 300.0  # how long after a playspace save a persist may wait for a good tracking moment
 MAPDB_STAT_EVERY = 60.0
+ASK_EVERY = 5  # looks (3 s each) between two questions to the engine while nothing changes
 
 
 MAPLOG = '/var/log/quest1-map.log'  # shared with fakelogd (the engine's map events), outlives the boot
@@ -301,9 +302,16 @@ class Engine:
         return sum(w for _, w in self.bad) >= BAD_COUNT
 
 
-def engine_pid():
+def engine_pid(known=''):
+    if known and read('/proc/%s/comm' % known) == 'trackingservice':
+        return known  # still there: no program to start for it
     r = subprocess.run(['pidof', 'trackingservice'], capture_output=True, text=True)
     return r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else ''
+
+
+def steady(saved, cur, found, mstate, eng):
+    """The saved map is found and tracking, and nothing in the engine's log says it left it."""
+    return bool(saved) and cur == saved and found == saved and mstate == 'tracking' and not eng.lost and not eng.reloc
 
 
 def mapdb_stats():  # file count and bytes only, never contents
@@ -331,6 +339,7 @@ def main():
     eng, pid = Engine(), engine_pid()
     mstate, last_mstate, unfound_worn, last_stat, last_t, last_cur = 'unknown', '', 0.0, 0.0, time.time(), ''
     prev_cur = ''  # the current map at the last look
+    cur, asked = '', 0  # the engine's answer, and for how many looks it has served
     while True:
         try:
             if os.path.exists(CLEAR):
@@ -340,7 +349,7 @@ def main():
                 # persisted it 3 s after (2026-11-12), when it held a few views from one spot
                 worn_since = None
             now = time.time()
-            p = engine_pid()
+            p = engine_pid(pid)
             if p != pid:  # trackingservice restarted: a new session, the saved map has to be found again
                 pid, found, lost_logged, unfound_worn, prev_cur = p, '', '', 0.0, ''
                 handles.clear()
@@ -357,9 +366,14 @@ def main():
             chap_seen = m
             urgent = now < urgent_until
             saved = read(MAPUUID)
-            cur = string16(svc('call', 'TrackingEnvironment', '4'))
-            if cur.startswith('00000000-0000'):
-                cur = ''
+            # Asked through five programs (unshare, sh, mount, env, service). While the saved map is the current one and
+            # the engine's own log says nothing else, every fifth time is enough (2026-12-22: 2 programs a second).
+            if not (steady(saved, cur, found, mstate, eng) and asked < ASK_EVERY):
+                asked = 0
+                cur = string16(svc('call', 'TrackingEnvironment', '4'))
+                if cur.startswith('00000000-0000'):
+                    cur = ''
+            asked += 1
             s = mapdb_sig()
             # the engine rewrites every file of mapdb at once (deletes, then writes them again within a second): an
             # empty mapdb is a lost map only once it has stayed empty for a while (2026-11-07: one read during such a

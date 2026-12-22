@@ -12,9 +12,12 @@
 // VICTIM_MIN_MB). Apps are processes of flatpak apps (their exe under /app/: Chromium, Discover installs) and games
 // from Steam's library (their exe under a steamapps/ folder). An app's child processes go first (a Chromium tab is a
 // process of its own: one tab goes, not the browser), the app's own process only when no child is big enough.
-// With no app to end, the last resort is the biggest of Steam's UI renderers (2026-12-12): a steamwebhelper process
-// that Chromium itself marks as the one to end first (oom_score_adj 300 and more). Steam loads it again by itself:
-// its VR windows came back within 2 s, a Steam Link VR stream went on, and ~470 MB came back meanwhile. That day the
+// With no app to end, the last resort is Steam's web UI (2026-12-12), once one of its renderers, the steamwebhelper
+// processes that Chromium itself marks as the ones to end first (oom_score_adj 300 and more), is big enough. Its
+// browser process is ended, and everything it started goes with it: Steam starts it again by itself within 5 s, a Steam
+// Link VR stream goes on (68-71 fps meanwhile) and 860 MB come back at once. Until 2026-12-22 the renderer alone was
+// ended: the browser that stayed then destroyed the overlays of the dead page, and SteamVR 2.19.3 crashed on it 5 times
+// in ~26 with the dashboard shown (issue #12), 0 in 6 with the browser ended. On 2026-12-12 the
 // headset froze with Steam, SteamVR and a stream only: nothing was an app, so nothing was ended. Steam itself,
 // SteamVR, Monado, Meta's tracking, the desktop and the system are never ended: they are the headset.
 //
@@ -34,8 +37,8 @@
 // Its memory is locked (mlockall) and it runs at a real-time priority so that it still runs while everything else
 // waits for storage. What it does goes to the kernel log, which survives a reboot.
 //
-// It also puts Steam's and SteamVR's web UIs in a cgroup of their own and limits it while the dashboard is hidden, so
-// that the kernel compresses their memory into zram first (q1_webtrim.h, 2026-12-21).
+// It also puts Steam's and SteamVR's web UIs in a cgroup of their own and, when memory is short while the dashboard is
+// hidden, has the kernel compress their memory into zram first (q1_webtrim.h, 2026-12-21).
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -156,6 +159,25 @@ static int oom_adj(int pid)
 	return read_into(path, buf, sizeof(buf)) > 0 ? atoi(buf) : 0;
 }
 
+//! The browser process of a web UI's renderer: up the parents (the zygote) while they are steamwebhelpers.
+static int browser_of(int pid)
+{
+	static char status[4096];
+	for (int depth = 0; depth < 4; depth++) {
+		char path[64];
+		snprintf(path, sizeof(path), "/proc/%d/status", pid);
+		if (read_into(path, status, sizeof(status)) <= 0)
+			break;
+		const int parent = (int)field(status, "PPid:");
+		snprintf(path, sizeof(path), "/proc/%d/status", parent);
+		if (parent <= 1 || read_into(path, status, sizeof(status)) <= 0 ||
+		    strncmp(status, "Name:\tsteamwebhelper\n", 21))
+			break;
+		pid = parent;
+	}
+	return pid;
+}
+
 //! Scan /proc once: under pressure this runs at real-time priority. A smaller app child still wins
 //! over its browser, and any eligible app wins over Steam's UI renderer.
 static int pick_victim(long *mb, char *comm, size_t comm_size)
@@ -206,8 +228,10 @@ static int pick_victim(long *mb, char *comm, size_t comm_size)
 	}
 	if (d)
 		closedir(d);
-	if (best_priority == RENDERER)
-		snprintf(comm, comm_size, "steamwebhelper (Steam's UI renderer)");
+	if (best_priority == RENDERER) {
+		best = browser_of(best);
+		snprintf(comm, comm_size, "steamwebhelper (Steam's web UI)");
+	}
 	*mb = best_kb >> 10;
 	return best;
 }
@@ -222,17 +246,29 @@ static int write_str(const char *path, const char *s)
 	return n == (ssize_t)strlen(s) ? 0 : -1;
 }
 
-//! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, and its memory.high from the
-//! dashboard's state.
-static void webtrim(double t)
+//! Writes mb megabytes to a cgroup's memory.low unless it holds them already.
+static void set_low(const char *cgroup, long mb)
 {
-	static double hidden_since, reclaimed_at[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
+	char path[256], val[32];
+	snprintf(path, sizeof(path), "%s/memory.low", cgroup);
+	if (read_into(path, val, sizeof(val)) < 0 || atoll(val) == (long long)mb << 20)
+		return;
+	snprintf(val, sizeof(val), "%lld", (long long)mb << 20);
+	write_str(path, val);
+}
+
+//! Once a second (q1_webtrim.h): the web UIs' processes into their own cgroup, its protection while the dashboard is
+//! shown, and a step of its trimming if memory is short while it is hidden.
+static void webtrim(double t, long avail_mb)
+{
+	static double hidden_since;
+	static int trimming[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	static pid_t reclaimer[sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS)];
 	const int hidden = access(WEBTRIM_FLAG, F_OK) == 0;
 	hidden_since = hidden ? (hidden_since ? hidden_since : t) : 0;
 	for (size_t u = 0; u < sizeof(WEBTRIM_UNITS) / sizeof(*WEBTRIM_UNITS); u++) {
 		const struct webtrim_unit *w = &WEBTRIM_UNITS[u];
-		char base[128], path[192], procs[8192], val[64];
+		char base[128], path[192], procs[12288], val[64];
 		snprintf(base, sizeof(base), WEBTRIM_SLICE "%s", w->unit);
 		snprintf(path, sizeof(path), "%s/main/cgroup.procs", base);
 		long got = read_into(path, procs, sizeof(procs) / 2);
@@ -241,16 +277,22 @@ static void webtrim(double t)
 		// and those of its ExecStartPre/Post commands, which systemd keeps in ".control": vrwebhelper is started by
 		// the dashboard unit's `vrdash show`
 		snprintf(path, sizeof(path), "%s/.control/cgroup.procs", base);
-		if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
-			procs[got] = 0;
-		snprintf(path, sizeof(path), "%s/webui", base);
+		long more = read_into(path, procs + got, sizeof(procs) / 4);
+		got += more > 0 ? more : 0;
+		procs[got] = 0;
+		if (w->also) {
+			snprintf(path, sizeof(path), WEBTRIM_SLICE "%s/cgroup.procs", w->also);
+			if (read_into(path, procs + got, sizeof(procs) - (size_t)got) < 0)
+				procs[got] = 0;
+		}
+		snprintf(path, sizeof(path), "%s/%s", base, w->group);
 		if (mkdir(path, 0755) < 0 && errno != EEXIST)
 			continue;
 		// the memory controller for the subgroups: allowed since the unit's own cgroup holds no process (all in main)
 		snprintf(path, sizeof(path), "%s/cgroup.subtree_control", base);
 		if (read_into(path, val, sizeof(val)) < 0 || (!strstr(val, "memory") && write_str(path, "+memory") < 0))
 			continue;
-		snprintf(path, sizeof(path), "%s/webui/cgroup.procs", base);
+		snprintf(path, sizeof(path), "%s/%s/cgroup.procs", base, w->group);
 		for (char *pid = strtok(procs, "\n"); pid; pid = strtok(NULL, "\n")) {
 			char link[32], exe[512];
 			snprintf(link, sizeof(link), "/proc/%s/exe", pid);
@@ -261,38 +303,42 @@ static void webtrim(double t)
 			if (webtrim_is_web(exe, w->exe))
 				write_str(path, pid);
 		}
-		const long long high = webtrim_high(hidden, hidden ? t - hidden_since : 0, w->high_mb);
-		char high_path[192], cur[32];
-		snprintf(high_path, sizeof(high_path), "%s/webui/memory.high", base);
-		snprintf(path, sizeof(path), "%s/webui/memory.current", base);
-		if (read_into(high_path, val, sizeof(val)) < 0 || read_into(path, cur, sizeof(cur)) < 0)
+		snprintf(path, sizeof(path), "%s/%s", base, w->group);
+		set_low(path, hidden ? w->hidden_low_mb : w->low_mb);
+		snprintf(path, sizeof(path), "%s/main", base);
+		set_low(path, w->main_low_mb);
+		if (w->unit_low_mb)
+			set_low(base, w->unit_low_mb);
+		char high_path[192];
+		snprintf(high_path, sizeof(high_path), "%s/%s/memory.high", base, w->group);
+		snprintf(path, sizeof(path), "%s/%s/memory.current", base, w->group);
+		if (read_into(path, val, sizeof(val)) < 0)
 			continue;
-		const long long now = strncmp(val, "max", 3) ? atoll(val) : -1;
-		const long long used = atoll(cur);
 		if (reclaimer[u] > 0 && waitpid(reclaimer[u], NULL, WNOHANG) != 0)
 			reclaimer[u] = 0;
-		if (high < 0) {
-			// lifting it reclaims nothing: done here, at once
-			if (now >= 0 && write_str(high_path, "max") == 0)
-				say("%s: web UI limit lifted, the dashboard is shown (%lld MB)\n", w->unit, used >> 20);
+		if (reclaimer[u] > 0)
 			continue;
+		const long long used = atoll(val);
+		const long long high = webtrim_step(hidden, hidden ? t - hidden_since : 0, avail_mb, used, w->keep_mb);
+		if ((high >= 0) != trimming[u]) {
+			trimming[u] = high >= 0;
+			say("%s: web UI %s (%lld MB, %ld MB available)\n", w->unit,
+			    trimming[u] ? "trimmed, memory is short and the dashboard hidden" : "no longer trimmed", used >> 20,
+			    avail_mb);
 		}
-		// A write of memory.high under the usage reclaims down to it there and then, in the writer (2026-12-21: 244 MB
-		// in one write; 0.5 s of CPU for 44 MB of a UI in use), and later only the web UI's own allocations do; a
-		// hidden UI hardly allocates. So the write is made again while the usage stays over the limit, every
-		// WEBTRIM_AGAIN_S, by a child at a normal priority: this process is real time.
-		if (reclaimer[u] > 0 || (now == high && (used <= high + (16LL << 20) || t - reclaimed_at[u] < WEBTRIM_AGAIN_S)))
+		if (high < 0)
 			continue;
-		if (now != high)
-			say("%s: dashboard hidden, web UI limited to %ld MB (%lld MB now)\n", w->unit, w->high_mb, used >> 20);
-		reclaimed_at[u] = t;
+		// A write of memory.high under the usage reclaims down to it there and then, in the writer: a child at a
+		// normal priority, since this process is real time. The limit goes right after, so that the UI's own
+		// allocations are never held back.
 		const pid_t pid = fork();
 		if (pid == 0) {
 			const struct sched_param normal = {.sched_priority = 0};
 			sched_setscheduler(0, SCHED_OTHER, &normal);
 			setpriority(PRIO_PROCESS, 0, 10);
 			snprintf(val, sizeof(val), "%lld", high);
-			_exit(write_str(high_path, val) == 0 ? 0 : 1);
+			write_str(high_path, val);
+			_exit(write_str(high_path, "max") == 0 ? 0 : 1);
 		}
 		reclaimer[u] = pid > 0 ? pid : 0;
 	}
@@ -336,7 +382,7 @@ int main(void)
 		win_f[n % WINDOW] = faults;
 		n++;
 		if (n % 2 == 0)
-			webtrim(t);
+			webtrim(t, avail_mb);
 
 		low_since = avail_mb < LOW_MB ? (low_since ? low_since : t) : 0;
 		thrash_since = avail_mb < THRASH_MB ? (thrash_since ? thrash_since : t) : 0;

@@ -177,7 +177,7 @@ VLC is the exception (user, 2026-11-10: hardware with a software fallback): its 
 (`/usr/local/share/applications/vlc.desktop`), which looks at the file VLC is opened with (ffprobe) and adds
 `--avcodec-codec=h264_v4l2m2m` or `hevc_v4l2m2m` and the library when the video is 8-bit progressive H.264 or
 HEVC up to 4096x2304, and starts plain VLC otherwise. Checked: 8-bit H.264 (a `file://` URL with spaces) and HEVC
-on venus, 10-bit H.264 and VP9 in software. The choice is made once, at the start: another codec opened later in
+on venus, 10-bit H.264 and VP9 in software (VP9 hung on venus until 2026-12-22, docs/desktop.md). The choice is made once, at the start: another codec opened later in
 the same VLC plays in software (VLC ignores the name then), but a 10-bit stream of the same codec would not play.
 
 VLC again (2026-12-05, user: hardware decoding in VLC "worked very badly"). Three causes, measured on the user's
@@ -2725,3 +2725,100 @@ left moved to the GitHub issues on 2026-12-15.
   pstore record): not committed. Retry with the hang watch on (journal kept) before keeping it.
 - The PC's keyboard closing at once in VRChat over Steam Link VR (user, 2026-12-05): SteamVR's own problem on the
   PC (user, 2026-12-08), left out of the list.
+
+## 2026-12-22: "SteamVR must be restarted" at each start and end of a stream (issue #157)
+
+SteamVR's settings page raises that banner on `VREvent_Compositor_DisplayModeNotSupported`, among two other cases. An OpenVR
+client that logged every event during a stream saw it 0.7 s before vrlink's first scene and 10 s after its end, and
+vrcompositor's log says why:
+
+```
+Request to change refresh to 71.816925Hz (hmdsupport:0 graphicsdevicesupport:1)
+Dynamically setting display mode is not supported.
+...
+Request to change refresh to 90.000000Hz (hmdsupport:0 graphicsdevicesupport:1)
+```
+
+The panels never ran at 90 Hz: it is the default of `steamvr/preferredRefreshRate`, wanted whenever no VR app runs. Steam Link
+VR has a value of its own (`vrlink.client/preferredRefreshRate`, 71.82), so each start and end of a stream was a change of rate
+that our display cannot make. quest1-frame-settings writes the panels' rate in both before each start of SteamVR
+(`tests/test_frame_settings.py`). A stream started and stopped after that: no such event, no request in the log. The settings
+page itself was not looked at.
+
+## 2026-12-22: vrlink woken by each packet of the USB link
+
+With the cable in, a stream comes over both links. vrlink's two receiving threads take one datagram a call; over USB each of
+~5600 a second woke its thread by itself (7100 context switches a second), on the big cores that also draw the picture. Wi-Fi
+hands its packets over in the kernel's own batches. The shim's `recvfrom` now lets the rest of a burst gather for 0.25 ms once
+the queue is empty just after a datagram, before it waits (`quest1_recv_batch.h`, `test_recv_batch.c`); the first datagram
+after a pause wakes the thread at once, as before. Switched live during one stream, alternated, 8 s each:
+
+| | vrlink, % of a big core | USB thread | its switches a second | fps |
+| --- | --- | --- | --- | --- |
+| each packet | 58, 57, 57 | 22.1, 23.2, 23.4 % | 6706, 7136, 7156 | 71.7-71.8 |
+| 0.25 ms | 46, 47 | 13.0, 13.4 % | 3733, 3740 | 71.7-71.8 |
+| 0.4 ms (not kept) | 44 | 11.5 % | 2772 | 71.8 |
+
+No picture late or lost and no datagram dropped in any of them. Over Wi-Fi alone nothing changes (its thread: 16.3 against
+16.0 %). A packet can be handled 0.25 ms later than it could: not measured in the picture's latency.
+
+## 2026-12-22: vrcompositor no longer crashes on what it deleted too early (issues #12, #38, #39)
+
+"The crash at a stream's end" (above) is a family: vrcompositor 2.19.3 goes on using the textures and the shared images of a
+dashboard overlay after it deleted them, when the overlay's client destroys it while the dashboard shows it. The clients of ours
+and Steam's stream client avoid the call; Steam's UI makes it itself when one of its pages dies.
+
+**A way to make it happen**: the dashboard shown, `kill -9` of Steam's largest UI renderer (`oom_score_adj` 300 or more) every
+8-9 s. 5 crashes in ~26, at three places: the deferred deletions (`free(): invalid pointer`, `+0x2ccf6c <- 0x2d9928`), a virtual
+call through a freed object (`+0x11a140`, three times) and once inside the GPU driver.
+
+**What `+0x11a140` does**, from the disassembly: the table of the resources shared with the clients (key -> `CSharedResourceEntry`)
+keeps an entry whose resource, a `CSharedImageLinux`, is gone, and asks it for a file descriptor: method 7, a `dup()` of the int at
++64, whose failure is logged with the name at +96 and handled by the caller.
+
+**The remedy** (`src/texhold`, preloaded into vrcompositor, whose binary is not changed): `operator delete` is wrapped, and these
+objects, destroyed and all, are kept a while before their memory goes back, their count at 0 for a texture, their descriptor at -1
+and their name null for a resource. They are recognised by their class's RTTI name, the textures by the instructions around the
+call; another build of vrcompositor without them gets the plain `operator delete`. 16384 of them are held, 4 MB at most.
+
+The same test with it: 45 rounds, 0 crashes, the same process all along, and 55 lines `Failed to create a new FD for resource 0x0`
+in vrcompositor.txt: the uses too many, turned into errors. A first version that kept the textures only still crashed at the 8th
+round.
+
+## 2026-12-22: SteamVR no longer ends when Steam does (vrserver)
+
+20 Steam restarts in a row with SteamVR running: at the last one vrserver died (signal 11), and vrcompositor, the dashboard and
+the rest with it. The dump, read on the headset: its main thread ran code of `steamclient.so`, called by
+`SteamAPI_ReleaseCurrentThreadMemory` (vrserver `+0x2cf024`, in its loop, after a look at a flag and with no lock), and that
+library was not mapped any more. `SteamAPI_Shutdown`, on vrserver's thread for Steam, clears its pointers and calls `dlclose`
+right away.
+
+The remedy is `src/steamhold`, preloaded into vrserver by `steamvr-q1`: before a `dlclose` of `steamclient.so` it waits 100 ms,
+in the thread that asked, so that a call that was under way returns first. Valve's binaries are not changed, every other library
+is closed as before. `test_steamhold.c` plays the two threads with a library of its own: it crashes with glibc's `dlclose`.
+
+**The wait has to be in the caller.** A first version returned at once and closed 3 s later from a thread. vrserver looks for the
+new Steam every 0.5 s: it got the old library again, with its old state, instead of a fresh copy, and one of Steam's worker
+threads crashed in it at the second restart. That crash is also what broke Steam's shared memory (docs/frame-mode.md, "What
+the picture needs is never given up").
+
+On the headset, 40 Steam restarts in a row, 25 s apart, with SteamVR running: the same vrserver and the same vrcompositor from the
+first to the last, no tracking stop, 69.8-71.8 fps at the least. Before it, 20 stream starts and ends in a row on the same
+vrcompositor (issues #12, #38, #39).
+
+## 2026-12-22: what a stream takes in memory
+
+880 MB available before a stream on a headset just started, 430 during it. In ION (`ionc.py` counts the buffers by client):
+
+| | MB | |
+| --- | ---: | --- |
+| the decoder's references | 127 | 14 of 9.1 MB, TP10: the firmware's number |
+| vrlink's frame buffers | 96 | 16 of 6.0 MB in its texture set; the decoder fills 9 |
+| the packets | 68 | 17 of 4 MB |
+| Monado's stream pictures | 50 | 4 of 12.5 MB |
+| the firmware's own | 16 | |
+
+The packets' buffers are 2 MB now for vrlink (`PACKET_MAX_VRLINK`): its pictures are 73 to 130 KB, ~300 at the highest bitrate.
+34 MB less: 482 MB available in the same stream, first picture and frame rate as before. Left as they are: the seven frame
+buffers nothing is decoded into (42 MB; they could share one, but which ones they are is vrlink's business, and a wrong guess
+is a broken picture), and other programs' packets, whose size follows their picture's.

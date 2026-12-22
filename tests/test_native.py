@@ -23,6 +23,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_stereo_dense.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_camera_views.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_membrane.cpp", "c++", ["-std=gnu++17", "-O2"]),
+    ("src/vaapi/test_vp9.c", "c", ["-std=gnu11", "-O2"]),
     ("src/camtap/test_camera_surface.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/steamvr-quest1/test_roomview_mesh.cpp", "c++", ["-std=gnu++17", "-O2"]),
     ("src/camtap/test_roomview_gpu.cpp", "c++", ["-std=gnu++17", "-O2", "-ldl"] if os.name != "nt" else ["-std=gnu++17"]),
@@ -30,11 +31,13 @@ NATIVE = [
     ("src/camtap/test_roomview_seen.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
+    ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_pose_lead.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_gate_pool.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
@@ -48,6 +51,7 @@ NATIVE = [
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1_stick.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_settle.c", "c", ["-std=gnu11"]),
     ("src/ovrstub/test_ovr_power.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1wmrhal_wait.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1engines_expo.c", "c", ["-std=gnu11", "-lm"]),
@@ -68,17 +72,24 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_warp_jump.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_cpu_floor.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
+    ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
 ]
 
 # Tests of code that relies on POSIX behaviour Windows' C runtime lacks, skipped there (they run on Linux and macOS).
 POSIX_ONLY = {
+    # dlopen(), dlclose()
+    "src/steamhold/test_steamhold.c": "a shared library is closed while a thread is in it",
     # rename() over an existing file, line-buffered stdio (_IOLBF is full buffering on Windows), mkdtemp()
     "src/vklayer-steamvr/test_logcap.c": "the log cap renames over the older copy, POSIX rename semantics",
     # q1wmr_shm_map.h maps the shared memory (sys/mman.h)
     "src/q1wmr/test_q1wmr.cpp": "q1wmrd's shared memory is mapped with mmap",
     # threads, mmap(), mkdtemp()
     "tools/headset-dev/test_wmrrec.c": "the recorder maps the shared memory it records",
+    # a socket pair and threads
+    "src/v4l2shim/test_recv_batch.c": "the datagrams go through a Unix socket pair",
     # mkdtemp(), utime()
     "src/camtap/test_roomview_seen.cpp": "the flag files are made in a mkdtemp() folder",
     # O_CLOEXEC, mkdir() with a mode, mkdtemp()

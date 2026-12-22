@@ -334,6 +334,15 @@ def test_gpu_page_pools_hold_only_what_buffers_take():
     assert 2048 + 2 * 1024 < cap <= 32 * 256
 
 
+def test_realtime_threads_reclaim_last():
+    """Monado's vsync thread was made to reclaim memory itself, inside a 40-byte send() or the display's commit: the
+    panels held a picture for up to 1.8 s (2026-12-22)."""
+    assert "kernel apply \"$P/kernel/rt-reserve.patch\"" in read(Path(ROOT) / "tools/build-boot.sh")
+    patch = read(Path(ROOT) / "kernel/rt-reserve.patch")
+    assert re.search(r"rt_task\(current\).*?^-\s+alloc_flags \|= ALLOC_HARDER;.*?^\+\s+alloc_flags \|= "
+                     r"ALLOC_HARDER \| ALLOC_HIGH;", patch, re.M | re.S)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):
@@ -444,7 +453,7 @@ def test_battery_publishes_before_upower(tmp_path):
     unit = unit_block(script, "quest1-battery.service")
     assert "After=upower.service" not in unit and "Wants=upower.service" in unit
     helper = unit_block(script, "q1-battery").replace("/sys/class/power_supply", "./power").replace("/run/vpower", "./out")
-    helper = helper.replace("sleep 1 &", "exit 0")
+    helper = helper.replace("sleep 5 &", "exit 0")
     for path, value in {"battery/capacity": 50, "battery/status": "Discharging",
                         "battery/charge_full": 3000000, "battery/current_now": 1000000,
                         "usb/online": 0, "dc/online": 0}.items():
@@ -457,6 +466,12 @@ def test_battery_publishes_before_upower(tmp_path):
     values = {f.name: f.read_text().strip() for f in (tmp_path / "out").iterdir()}
     assert values == dict(battery_percent="50", battery_status="Discharging", ac_status="Disconnected",
                           secs_until_battery_full="0", secs_until_shutdown_request="5400")
+    # a pass where nothing changed starts no program at all (2026-12-22: 24 every 5 s, most of what ran on the headset)
+    loop = helper[helper.index("while :"):].replace("exit 0", "break", 1)
+    before = helper[:helper.index("while :")].replace("mkdir -p", ": ")
+    none = "".join("%s() { echo $0 >> started; }\n" % c for c in ("cat", "grep", "awk", "mv", "sleep", "busctl", "systemctl"))
+    subprocess.run([sh_or_skip(), "-c", none + before + loop], cwd=tmp_path, check=True, timeout=4)
+    assert not (tmp_path / "started").exists()
 
 
 def test_splash_first_commit_waits_for_movie(tmp_path):
@@ -869,3 +884,39 @@ def test_installer_image_copies_the_modules_the_agent_imports():
         for mod in mods:
             if (installer / (mod + ".py")).is_file():
                 todo.append(mod + ".py")
+
+
+def test_vrserver_gets_its_weight_from_the_unit(tmp_path):
+    """The unit is written by an unquoted heredoc: $MAINPID must reach systemd, and its command must write the weight of
+    the main process's own scheduling group (vrcompositor's real-time render thread waits for vrserver's answers)."""
+    sh = sh_or_skip()
+    text = read(DEVICE / "holo-frame-mode.sh")
+    start = text.index("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")
+    body = text[start:text.index("\nEOF\n", start) + 5].replace("/etc/systemd/system/quest1-steamvr.service", "unit")
+    subprocess.run([sh, "-c", body], cwd=tmp_path, check=True, env=dict(os.environ, ENV="", MAINPID="wrong"))
+    post = [l for l in (tmp_path / "unit").read_text().splitlines() if l.startswith("ExecStartPost=")]
+    # only then has the process its own session when ExecStartPost runs (missed in one boot of four)
+    assert "Type=exec" in (tmp_path / "unit").read_text().splitlines()
+    assert len(post) == 1 and post[0].startswith("ExecStartPost=-+/bin/sh -c '") and post[0].endswith("'")
+    command = post[0].split("'", 1)[1][:-1].replace("/proc/", "proc-")
+    subprocess.run([sh, "-c", command.replace("/autogroup", "-autogroup")], cwd=tmp_path, check=True, env=dict(os.environ, MAINPID="42"))
+    assert (tmp_path / "proc-42-autogroup").read_text().strip() == "-10"
+
+
+def test_what_the_picture_needs_is_never_given_up():
+    """systemd stops restarting a unit past its start limit, and the headset then stays black (SteamVR, Monado) or dark blue
+    (the tracking) until a reboot, as on 2026-12-22. No limit for these, and a pause between two starts."""
+    wanted = {
+        "holo-frame-mode.sh": ["system/quest1-steamvr.service", "system/quest1-frame-dashboard.service"],
+        "holo-monado.sh": ["system/monado.service"],
+        "holo-android-hals.sh": ["android-hwservicemanager.service", "android-$1.service"],
+        "holo-android-tracking.sh": ["android-$1.service"],
+    }
+    for script, units in wanted.items():
+        text = read(DEVICE / script)
+        for unit in units:
+            m = re.search(r"cat > \S*" + re.escape(unit) + r" <<'?EOF'?\n(.*?)\nEOF\n", text, re.S)
+            assert m, "%s: no %s" % (script, unit)
+            head, service = m.group(1).split("\n[Service]\n")
+            assert re.findall(r"^StartLimit\w+=.*$", head, re.M) == ["StartLimitIntervalSec=0"], unit
+            assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit

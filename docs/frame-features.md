@@ -7,7 +7,7 @@ and `steamclient.so` (arm64 client of 2026-11), and SteamVR's dashboard script. 
 
 State on the headset (user, 2026-11-17): the Performance tab shows in the quick menu (it needs the gamescope spoof
 below); the profile slider is hidden on purpose (the Quest 1 stays in its performance profile). Not yet checked worn:
-the manual GPU clock, the overlay. Motion smoothing shows but does nothing here (not ported).
+the manual GPU clock, the overlay. Motion smoothing is not ported: its switch is hidden (2026-12-22, below).
 
 On the Frame (`ON_FRAME`) the tab shows a "System profile" slider and a Basic/Advanced view toggle. Everything below
 is in the **Advanced view**, in three groups:
@@ -91,6 +91,9 @@ is in the **Advanced view**, in three groups:
   the entry may not show, so test with it in. Steam's store ignores the devices whose `isLoopback` is true, in the list
   and in "connected": `q1-steamui-patch` makes it true for 192.168.77.1 too. Checked on the headset, cable in: the entry
   is gone; Wi-Fi off, "connected" is false (true before); Wi-Fi back, true. Not checked: the first-run setup itself.
+- 2026-12-22 (issue #59): the quick menu's "Motion Smoothing" switch did nothing, SteamVR's motion smoothing not being ported
+  to this headset. The tab draws it when `motion_smoothing_value` is in SteamVR's `hmd_settings` message, which SteamVR
+  always fills. `q1-steamui-patch` takes that field out as Steam reads the message; the other settings are as before.
 
 ## Performance overlay
 

@@ -14,6 +14,7 @@
 #   /opt/quest1-steamvr/quest1   driver_quest1 (src/steamvr-quest1) and its resources
 #   /usr/local/lib     libVkLayer_quest1_steamvr_compat.so (src/vklayer-steamvr), libvncserver,
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
+#                      libquest1_texhold.so (src/texhold), libquest1_steamhold.so (src/steamhold),
 #                      dri/quest1_drv_video.so and libquest1_gbm.so (src/vaapi),
 #                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), qt6/plugins/ksystemstats (src/ksysgpu),
 #                      ladspa/quest1_denoise.so (src/q1denoise)
@@ -269,6 +270,10 @@ cd "$R/src/q1handviz"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1-handviz q1handviz.cpp $OVR -ldl
 # Plat_IsGamescope() true for the quick menu's Performance tab only (device/holo-frame-perf.sh)
 gcc -O2 -Wall -shared -fPIC -o $D/usr/local/lib/libquest1_gamescopeid.so "$R/src/gamescopeid/gamescopeid.c" -ldl
+# preloaded into vrcompositor: what it deletes too early no longer crashes it (device/holo-steamvr.sh)
+gcc -std=gnu11 -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o $D/usr/local/lib/libquest1_texhold.so "$R/src/texhold/texhold.c"
+# preloaded into vrserver: Steam ending no longer ends SteamVR (device/holo-steamvr.sh)
+gcc -std=gnu11 -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o $D/usr/local/lib/libquest1_steamhold.so "$R/src/steamhold/steamhold.c"
 # desktop mode: a nested Plasma's Xvfb as the SteamVR overlay gamescope would make (device/holo-desktop.sh)
 cd "$R/src/q1desktop"
 g++ -std=c++17 -O2 -Wall -o $D/usr/local/bin/q1desktop q1desktop.cpp $OVR -ldl -lX11 -lXdamage -lXtst

@@ -30,10 +30,10 @@ def test_memguard_one_scan(root, tmp_path, build_native):
         (task / "oom_score_adj").write_text(str(adj))
         (task / "status").write_text(f"Name:\t{name}\nPPid:\t{parent}\nVmRSS:\t{mb * 1024} kB\n")
 
-    def check(pid, mb=None):
+    def check(pid, mb=None, parents=0):
         result = subprocess.check_output([exe], cwd=tmp_path, text=True, timeout=5)
         selected, rss, reads = map(int, result.split())
-        assert reads == len(list(proc.iterdir()))
+        assert reads == len(list(proc.iterdir())) + parents
         assert selected == pid
         if mb is not None:
             assert rss == mb
@@ -45,7 +45,13 @@ def test_memguard_one_scan(root, tmp_path, build_native):
     check(-1)
     add(5, "steamwebhelper", 400, "/opt/steam/helper", adj=300)
     add(6, "steamwebhelper", 380, "/opt/steam/helper", adj=400)
-    check(5, 400)
+    check(5, 400, parents=1)  # one more read a parent, only once it is chosen
+    # the whole web UI goes, not one of its renderers: SteamVR crashes when a page dies alone (issue #12)
+    add(11, "steam", 90, "/opt/steam/steam")
+    add(12, "steamwebhelper", 90, "/opt/steam/helper", parent=11)
+    add(13, "steamwebhelper", 10, "/opt/steam/helper", parent=12)
+    add(14, "steamwebhelper", 450, "/opt/steam/helper", parent=13, adj=300)
+    check(12, 450, parents=6)
     add(7, "game", 200, "/library/steamapps/common/game")
     check(7, 200)
     add(8, "browser", 300, "/app/browser")
@@ -60,8 +66,12 @@ def test_webtrim_units_delegate_their_cgroup(root):
     unit's own cgroup holds processes and the memory controller can't be enabled for the "webui" subgroup."""
     import re
     header = (Path(root) / "src/memguard/q1_webtrim.h").read_text(encoding="utf-8")
-    units = re.findall(r'\{"([\w.-]+\.service)", "\w+", \d+\}', header)
-    assert units == ["steam.service", "quest1-frame-dashboard.service"]
+    rows = re.findall(r'^\t\{"([\w.-]+\.service)", "(\w+)", "\w+", (?:NULL|"[\w.-]+"), ([\d, ]+)\},', header, re.M)
+    units = sorted({r[0] for r in rows})
+    assert units == ["quest1-frame-dashboard.service", "steam.service"] and len(rows) == 3
+    # the dashboard's subgroups keep the protection its unit has (MemoryLow=): a subgroup with 0 is not protected
+    keep, low, hidden_low, main_low, unit_low = map(int, next(r for r in rows if r[0] == units[0])[2].split(", "))
+    assert low > 0 and main_low > 0 and low + main_low < 400 and hidden_low == 0 and unit_low == 0
     scripts = "".join(p.read_text(encoding="utf-8") for p in (Path(root) / "device").glob("*.sh"))
     for unit in units:
         start = scripts.index("cat > /etc/systemd/system/%s <<" % unit)

@@ -3,6 +3,193 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-22: the headset stuttered while a stream started
+
+Worn, on that night's build, after a 12 s sleep: random jumps with the dashboard open, then everything slow while Steam
+Link VR connected: the controllers, the PC's buttons late, a freeze as they appeared, the tracking stopped (dark blue)
+for a moment. The logs of that session:
+
+- 507 MB available before the stream, 425 during it, with 9-16 MB/s written to zram and 9-15 read back, averaged over
+  a minute; load 21; Wi-Fi buffers refused (`NBUF alloc failed`, 75 times). Poses held 440-530 ms four times, 23 vsyncs
+  missed once, one `Meta tracking stopped`.
+- Steam's browser process held 764 MB of GPU memory (~300 fresh; why: the next section), which
+  cannot go to swap. q1qamd ends that
+  process when nobody looks, but only after two minutes, and past 700 MB: the bench of the hours before had kept the
+  headset "worn". It did so between that stream and the next one: 900 MB available, 70-72 fps, no hold over 40 ms.
+- The dashboard hides as a stream starts, and ten seconds later, in the middle of the start, q1-memguard compressed the
+  web UIs (the limit of 2026-12-21, below), SteamVR's included, which draws the PC's buttons.
+
+The sequence played again unworn (panels on, the dashboard, a real stream, the dashboard's button three times) shows it
+second by second: the UIs pushed out at up to 68 MB/s, then read back at 23 MB/s as the dashboard opened, while the
+write to `memory.high` was still reclaiming, CPUs 4-7 at 97-99 %. Changed:
+
+- **The web UIs are trimmed only when memory is short** (`q1_webtrim.h`): under 300 MB available, less than a stream
+  leaves, 30 s after the dashboard was hidden, 32 MB a second, with no limit left behind.
+- **SteamVR's web UI is protected again.** On this kernel a cgroup is protected only if it and every ancestor are under
+  their own `memory.low`; the `main` and `webui` subgroups of 2026-12-21 had 0, so the unit's 400 MB protected nothing.
+  And vrwebhelper is started by the first OpenVR client that needs it, q1apps half of the time: it then stayed in
+  quest1-apps.service. The subgroups have their own values now (the web UI's while the dashboard is shown) and
+  vrwebhelper is taken from both units.
+- **Steam's leaking browser is ended after 20 s unworn** instead of 120, from 500 MB instead of 700 (`q1qamd`).
+
+The sequence with 460 MB locked by a test program, as Steam's leak does, ran at 70.5-71.6 fps in four runs with this and
+71.2-71.6 in the one with the q1-memguard of before: the frame rate does not tell them apart. What changed is the second
+by second picture above, and what the PC's buttons wait for. Not judged worn yet.
+
+Not kept: the same protection for Steam's web UI (450 MB). With 860 MB held by the test, everything else went to swap
+and back at 80 MB/s each way and the headset hardly answered for a minute.
+
+## 2026-12-22: the poses 13 ms off for eight seconds, after each change of load
+
+Seen in eight wakes out of eight, 12-14 s after the button, with the headset still: vrcompositor's frames begin to reach the panels
+a refresh period (13.9 ms) late. Two things then took long to settle, and a moving head sees both: the head's pose is predicted
+for the wrong moment (the warp makes up for the turn, not for what the movement shifts, nor for the controllers), and every frame
+is a period older.
+
+- **The prediction.** driver_quest1 corrected it by half of a 2 s average: 13 ms off, then 7, then 4, and the same again the
+  other way once the frames were back on time. Monado now tells it as soon as 12 frames in a row average over 5 ms, leaves out
+  those already on their way, and the driver takes such a report whole (`quest1_pose_age.h`, `test_pose_age.c`, which plays both
+  sides). Averages of the 2 s windows after the slip: 1.2-3.1 ms, then under 1 (was 9.6-13.0, 6.7-11.6, 3.1-6.7, 1.3-4.0).
+- **The queue.** The waiting frame is skipped after 72 steady frames, but steady meant "less than 11 ms after the tick, all
+  72 in a row", and vrcompositor's frames come at 10 +- 1 ms: in 2 wakes of 5 it never happened while they were recorded (24 s).
+  The limit is 12.5 ms now and an odd frame takes back 24 of those counted instead of all. In five wakes after that: back on
+  time 8 to 10 s after the slip, each time.
+
+What makes the frames slip is SteamVR's play area bounds, which fade in at that moment with the headset next to an edge of the
+area: 55 more render passes and 6.0 -> 8.0 ms of GPU a frame (the cost known from issue #105), so the frames cross Monado's
+tick. Any change of load of that size does the same. Whether this is the trembling seen worn after a wake is not known: it
+was not reproduced with the headset still.
+
+## 2026-12-22: vrcompositor waited for vrserver, a normal process
+
+As the controllers first appear after a SteamVR start, vrcompositor's render thread loads their models itself: ~100 parts and
+files, and for each one a question to vrserver over their socket, answered before it goes on. With a stream and the dashboard
+open the three big cores left to normal threads are full (below), so vrserver, a normal process, was in line behind Steam and
+the web pages while a real-time thread waited for it. Traced call by call (`sched_switch`, `raw_syscalls`), SteamVR and
+Steam restarted before each run, the two alternated:
+
+| | the picture held | questions, in all | the longest |
+| --- | ---: | ---: | ---: |
+| before | 179, 193 ms | 213, 223 ms | 20, 24 ms |
+| vrserver's scheduling group at nice -10 | 85, 87 ms | 107, 81 ms | 39, 10 ms |
+
+The unit does it at each start (`ExecStartPost`, `/proc/PID/autogroup`; `holo-frame-mode.sh`), with `Type=exec`: with systemd's
+default the command came before the process had its own group in one boot of four. A `cpu` cgroup with a high weight
+gave the same, but a thread in one cannot be made real-time on this kernel (no `rt_runtime`), and vrserver has four. The weight
+holds for every question vrcompositor asks, not only these. With 330 MB available: 67 and 83 ms. What is left is the models'
+own cost: two 2048x2048 textures with their mip levels (22.5 MB each, zeroed and flushed by the kernel, ~15 ms) and their files.
+
+Once, at the fifth SteamVR restart in a row and 300 MB available, the same moment went much worse: 904 ms held and the tracking
+stopped for 312 ms (dark blue), what was seen worn that morning. The render thread slept 706 ms in `mmap` and 370 ms in
+`mprotect`: another thread of vrcompositor most likely held the process's memory lock while it freed memory. Not seen again in
+the runs after it, two of them with memory as short.
+
+**Where that memory had gone.** Steam's browser process held 841 MB of GPU memory after 25 minutes. It does not grow with
+time: 30 minutes with a stream and 60 presses of the dashboard's button, 432 MB all along. It keeps 9 buffers of 3.93 MB, 35 MB,
+at each restart of SteamVR (117 of them after ~13 restarts), and `kernel` in its KGSL folder counts vrclient's 256 MB upload
+ring, of which only the used part is there. So the 764 MB of the section above were those of a night of benches, which restart
+SteamVR all the time: a headset that was just started has ~400 MB more. **For a bench: restart Steam too** before comparing
+anything that memory changes.
+
+## 2026-12-22: Steam's popups during a stream: no lever found
+
+Steam's quick settings open in 0.65-0.7 s during a stream and 0.43 s without (`popuplat.py`, the same page and process). CPUs
+4-6 are then full: 57 % for the real-time threads (vrcompositor's render thread 51-55 % of a core, vrlink's two receiving threads
+47 %, its EventsThread 13 %, Monado's vsync 11 %), the rest shared by Steam's and SteamVR's pages; the GPU is 65-69 % busy and
+Steam's part of it is under 1 %. Tried live, alternated, no difference beyond the runs' spread: Steam's other threads on CPUs 4-7
+instead of 4-6; its IO and raster threads, then also its compositor threads, on the little cores with the least weight (half
+idle with the headset on a table, but worn they are the tracking's); SteamVR's web pages, which answer Steam's as a popup
+opens, at nice -10 or in a cgroup of the weight of Steam's UI. A pitfall: with another popup of the bar already open, a click
+closes one and opens the other, 1.4-3.5 s, which looked like the stream's fault for an hour.
+
+## 2026-12-22: the buffers of the volume and the notifications given back
+
+The first overlay fixed to the head (the volume, a notification) has 8 buffers made for such overlays, ~80 MB, and they stayed
+until SteamVR stopped. They go now once no such overlay was drawn for 10 s, here and in Monado (a `Q1D_BUFFER` of width 0, as for
+the stream's pictures), and are asked for again at the next one, by a thread. Three times in a row with a test build that takes a
+still overlay for a head-locked one: made, 14 s later freed, 80-100 MB more available after each, 71.8 fps all along.
+
+Found on the way: Monado's descriptor pool for these buffers holds one set of them, and what a freed buffer had taken never went
+back (4 a stream, 16 a volume, of 30). The Adreno driver had let it pass so far. They go back now.
+
+## 2026-12-22: thirteen programs a second, all day
+
+The kernel's `sched_process_exec` events, each traced back to the service it came from (Steam, SteamVR and a stream running):
+12.8 programs started a second, 2.9 of them by the test itself. A start costs a fork, an exec and its page faults on the
+big cores, next to what draws the picture, and with little memory left each one waits for some to be freed: these same
+services were at the top of the list of those that wait (below).
+
+| Service | Before, programs a second | What it did | Now |
+| --- | ---: | --- | --- |
+| q1-battery | 4.8 | `cat`, `grep`, `awk` each second for values used every 5 s; UPower asked every 5 s | the shell's `read`; UPower every 30 s and as the charger comes or goes |
+| q1anchord | 2.1 | `unshare`, `sh`, `mount`, `env`, `service` and `pidof` every 3 s to ask the engine which map it is in | asked every 15 s while the saved map tracks and the engine's log says nothing else; every 3 s otherwise |
+| q1-wifipower | 1.5 | `cat` twice every 2 s | `read` |
+| q1-pairing | 0.6 | `sh` and `pgrep` every 3 s to see SteamVR | the known process's name read in `/proc` |
+
+With them installed: 3.3 programs a second, 1.4 of them the test's.
+
+q1-hangwatch, realtime, read the state of ~1100 threads in one go every 5 s: 30-60 ms during which nothing else ran on its
+CPU. It pauses 3 ms every 48 files now.
+
+## 2026-12-22: the display's own threads made to free memory
+
+With little memory left, Monado's vsync thread and the display's commit held pictures for 130 to 1800 ms, vsyncs missed,
+while everything the thread times (tick, mesh, GPU, commit) was on time: `late commit, done at vsync + 1807.44 ms: ... 6.86
+committed`. After the commit it only sends a 40-byte message to the layer (`MSG_DONTWAIT`): the kernel allocates it, and an
+allocation that finds memory under its watermark reclaims some first, in the thread that asked, whatever its priority. The
+reclaim's tracepoints show it (`Quest1 vsync`: 4 times in 60 s, 12.5 ms the longest, in a run with `commit ioctl` 11-13
+ms; Meta's threads up to 52 ms).
+
+Linux 4.4 already lets realtime threads go below the watermark by a quarter. `kernel/rt-reserve.patch` lets them down to
+3/8 of it (with `vm.min_free_kbytes` 48 MB, 18 MB stay for the reclaim itself): kswapd has started 96 MB earlier, and has
+time. With 460 MB locked, a stream started and the dashboard opened twice (three runs): no reclaim by a display or tracking
+thread, 71.0-71.7 fps, no picture held but as SteamVR itself starts.
+
+Kept from zram as well (`device/holo-perf.sh`, `q1_webtrim.h`): PipeWire and its Pulse server (15 MB that had been read back
+100000 times in an evening), the journal, that Monado's and SteamVR's threads wait for as they log, and Steam Link VR's
+client, now in a cgroup of its own. In the same runs 16-21 MB came back from swap, 83-234 before.
+
+When memory runs out all the same, q1-memguard ends Steam's web UI whole instead of one of its pages: 860 MB back at once,
+a stream goes on, Steam starts it again. A page ended alone made SteamVR 2.19.3 crash 5 times in ~26 (issue #12: this is a
+way to reproduce it).
+
+The layer held a picture too: the first head-locked overlay (the volume, a notification) had its 8 buffers, ~80 MB, made
+by vrcompositor's render thread, 442 ms in the worn session, just after the headset was put on. A thread makes them now
+(`qh_ready`, quest1_hud.c) and the overlay stays in the frame until they are there, ~40 ms later. Alternated, 420 MB
+available, a still overlay taken for a head-locked one by a test build: 54 and 236 ms held before, 24 ms at most now.
+
+Left: the first dashboard and controllers shown after a start of SteamVR hold a picture 270 ms, with memory to spare.
+
+## 2026-12-22: a stream after a stream was slower each time
+
+The render pass merge (`src/vklayer-steamvr/quest1_rpmerge.c`) copies descriptor sets and looks their layouts up in a
+table of the last 256 made. vrcompositor makes ~25 layouts with each stream, and its frames go on with the ones it made
+first. After a few streams (465 layouts) those had been written over: no set could be copied, and every draw ended its
+render pass and began it again. Same boot, dashboard shown over a stream:
+
+| Merged passes in 5 s | Descriptor sets copied | Splits | vrcompositor |
+| ---: | ---: | ---: | --- |
+| 39600 (first stream) | 39600 | 0 | 71.8 fps, 8 ms from present to rendered |
+| 35900 (several streams later) | 544 | 34272 | 50-56 fps, 16-19 ms |
+
+Only a restart of SteamVR brought it back. `quest1_layouts.h` keeps every layout until it is destroyed, and one that a
+known set was made with even longer: a set may outlive its layout, its copy needs one (`test_layouts.c`). Seven streams in
+a row, then three with little memory left: 242 layouts, 0 splits, 70-72 fps.
+
+## 2026-12-22: what the controllers cost, and other closed leads
+
+- **The two controllers drawn cost 0.7-0.8 ms of GPU a vsync**, not the ~2 ms noted before (issue #56): both held
+  connected, the model replaced by one with 64x64 textures, by a tiny one, by the real one, alternated on one boot. Two
+  thirds of it are the reads of their 2048x2048 textures, which have their mips, UBWC and 16x anisotropy already:
+  nothing to take there without a softer picture.
+- **kswapd on the big cores** (it may run on CPUs 0-3 only, with the tracking): no difference in two pairs of runs of the
+  stream's start with 460 MB locked.
+- **zram's compression.** 6000 pages of the web UIs, one big core, user space: zstd at its level 3 takes 58 us a page for
+  5.5x, 19 us to read back; level 1 50 us for 5.3x; lz4 15 us for 3.6x, 5 us back. lz4 would cost 70-100 MB of RAM for
+  what is swapped in an evening. Kept.
+- **YouTube without the copy out of the decoder's buffers** (a test driver that skips it): H.264 1080p60 dropped 30 and
+  24 % of its frames against 43 and 35 % with it. Most of the drops are elsewhere (GPU and big cores busy).
+
 ## 2026-12-22: the GPU driver's idle pages given back; the size of memory pages, no lever
 
 **KGSL's page pools (`kernel/kgsl-pools.patch`).** The GPU driver keeps pools of pages for its buffers. Two of the four,
@@ -188,7 +375,7 @@ lowered to 450 MB: Steam's cgroup 841 -> 314 MB, MemAvailable 699 -> 1077 MB, zr
 dashboard opened again, the quick settings popup (`popuplat.py 796`, six clicks) came in 340-590 ms against 560-1070
 ms before (no slower), with 91 MB read back from zram, and 277 MB were still more available than before afterwards.
 
-As shipped (q1-memguard, `src/memguard/q1_webtrim.h`):
+As shipped (q1-memguard, `src/memguard/q1_webtrim.h`; since 2026-12-22 only when memory is short, see above):
 
 - steam.service and quest1-frame-dashboard.service delegate their cgroup (`Delegate=memory`, `DelegateSubgroup=main`):
   their processes run in `main` (and systemd's `.control` for ExecStartPre/Post, where the dashboard unit's

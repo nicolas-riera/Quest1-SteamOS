@@ -61,6 +61,13 @@ edit("bin/linuxarm64/vrcompositor-launcher.sh", "QUEST1_STEAMVR_COMPAT", [
      "export QUEST1_STEAMVR_COMPAT=1\n"
      "export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"),
 ])
+edit("bin/linuxarm64/vrcompositor-launcher.sh", "libquest1_texhold", [
+    ("export QUEST1_STEAMVR_COMPAT=1", "after",
+     "# Quest 1: what vrcompositor deletes too early no longer crashes it (src/texhold)\n"
+     "if [ -e /usr/local/lib/libquest1_texhold.so ]; then\n"
+     "\texport LD_PRELOAD=${LD_PRELOAD:+$LD_PRELOAD:}/usr/local/lib/libquest1_texhold.so\n"
+     "fi"),
+])
 
 edit("bin/vrwebhelper/linuxarm64/vrwebhelper.sh", "QUEST1_STEAMVR_COMPAT", [
     ('cd "${SCRIPT_DIR}"', "after",
@@ -175,6 +182,9 @@ export QUEST1_DISPLAY_SIZE=${QUEST1_DISPLAY_SIZE:-1836x1020}
 [ -f /etc/quest1-direct-nofull ] && export QUEST1_DIRECT_NO_FULL_PASS=1 # debug
 [ -f /etc/quest1-spirv-dump ] && export QUEST1_COMPAT_SPIRV=2 # debug
 prog=${1:-vrserver}; [ $# -gt 0 ] && shift
+# Steam ending no longer takes vrserver down with it (src/steamhold)
+[ "$prog" = vrserver ] && [ -e /usr/local/lib/libquest1_steamhold.so ] &&
+	export LD_PRELOAD=$LD_PRELOAD:/usr/local/lib/libquest1_steamhold.so
 # the "Oculus Quest" page of SteamVR's settings: vrserver reads its settings schema from VR_SETTINGSSCHEMA_FILE when
 # set (a path relative to its resources directory); this SteamVR's own schema with driver_quest1's section added, made
 # again at each start (SteamVR updates)

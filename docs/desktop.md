@@ -69,8 +69,8 @@ Everything above is the same, except gamescope:
   switches are explicitly false and quest1-frame-dashboard.service is inactive or failed (nothing would open the
   dashboard); an unreadable, partial or true setting, or a unit that is still up, keeps it (device/holo-desktop.sh,
   `q1-wait-dashboard`). Not yet measured on the headset.
-- Memory: with Steam, SteamVR and the tracking running, Plasma and an app push the headset deep into swap; the
-  desktop and the dashboard then stall (see the Performance section of docs/todo.md).
+- Memory: Plasma with an app or two holds next to Steam and SteamVR since 2026-12-22 (end of this page). A stream as well
+  was not tried: 4 GB are short for it.
 - Everything in the desktop is drawn by llvmpipe (no GL driver for the Adreno outside libhybris), except the Flatpak
   Chromium, which draws through Vulkan ("Chromium: the GPU and hardware video" below).
 - The keyboard types through the X keymap: characters missing from kwin's layout can't be typed.
@@ -445,14 +445,45 @@ default `org.chromium.Chromium`, and a block of flags in Chromium's `chromium-fl
   With the cap raised to the panels' 72 Hz: 58.45 uploads a second for 58.8 presented, q1apps 56 % -> 34 % of a core.
   The overlay's picture was checked in a snapshot of the panels.
 - Limits:
-  - **4K60** isn't reachable: YouTube serves 4K only in VP9 and AV1. venus has a VP9 decoder that the VA driver
-    doesn't drive yet (hidden frames), and no AV1 decoder.
+  - Above 1080p YouTube has only VP9 and AV1. VP9 is on venus since 2026-12-22 (below); there is no AV1 decoder.
   - **Memory**: with Steam, SteamVR, the dashboard and Chromium (~400 MB) the headset is short of memory, and once
     it swaps YouTube's page stalls (the 8 % row above). This is the open memory item of docs/todo.md.
   - Only the Flatpak Chromium has been run this way. The VA-API driver serves any VA-API client, but none other has
     been tried.
   - The video passes through two CPU copies on its way to the overlay: the presentation into Xvfb
     (`quest1_wsi_x11.c`), then q1apps' capture. (Gone with the direct frames below.)
+
+### VP9 on venus (2026-12-22, issue #54)
+
+YouTube has nothing above 1080p in H.264, and other sites serve VP9 only. The VA-API driver now takes VP9 profile 0.
+VA-API gives the frames whole, so nothing is written back, but two things stood in the way:
+
+- **The firmware never gave a packet back.** Its VPx decoder calls the first key frame a sequence change with
+  "sufficient" resources. The kernel driver reports that as "insufficient" unless `CONTINUE_DATA_TRANSFER` is set, then
+  our shim set CAPTURE up again, the driver took the scratch buffers back, and the firmware waited for buffers for ever
+  (its own log, `msm_vidc/fw_level`: "VPx Decoder:Waiting for buffers to be set"). `libquest1_v4l2.so` now sets the
+  control for VP8 and VP9, and the client's CAPTURE is there before the first packet.
+- **Hidden frames** (`show_frame` 0, the encoder's future references). venus decodes them and gives nothing back,
+  while a VA-API program wants each in the surface it named: it shows that surface itself later, without asking. The
+  driver queues, right after a hidden frame, a one-byte `show_existing_frame` for a slot that the frame has just been
+  stored in (`src/vaapi/quest1_vp9.h`, `test_vp9.c`).
+
+Checked against FFmpeg's software decoder, every frame of eleven clips bit-identical: with no hidden frame, with 9 and 12
+of them, with 55 hidden and 55 shown again, 240p to 3840x2160, one that changes size twice, and H.264 as before.
+Decoding alone, with the copy to the surfaces: 1080p at ~220 frames a second, 1440p at ~150, 2160p at ~73, for 3 to 4
+times less CPU than libavcodec's software decoder.
+
+In Chromium, Media Capabilities now calls VP9 power efficient. YouTube, panels off, 8 s each: 720p60 2.7 % dropped,
+1440p60 1.5 %, 2160p60 5.1 %. 2160p takes memory: 240 MB were available at the lowest, against ~530 at 1440p, and the
+panels cannot show more than 1440 lines.
+
+**With the panels on, YouTube is worse in VP9 than in H.264**, so the extension keeps hiding VP9 from YouTube's pages
+(other sites get it). The same video at 1080p60 in one Chromium, the codecs alternated, dropped: VP9 43, 27, 50, 25 %,
+H.264 23, 20, 12, 39 %. A bare page that plays a local 1080p60 clip drops 1-3 % in VP9 and 0-1 % in H.264 (7 % once), so it is
+the load of YouTube's page that tells them apart. From packet to surface, VP9 takes about twice as long: 25 ms (median)
+against 13 on the bare page, up to 57 against 21-32 on YouTube's. The copy of each frame into its surface takes 2-3 ms
+on the bare page and 3-7 ms on YouTube's, in both codecs, on cores that are already full: letting venus write into the
+surfaces is the next thing to try.
 
 ### With the panels on (2026-12-05 evening)
 
@@ -678,3 +709,13 @@ and 2.3 / 10.0 % after, vrcompositor 71.6-71.9 either way. No kgsl fault or rese
 at the panels' rate, and a heavy WebGL page gets the GPU vrcompositor leaves (half its frame rate). A faster page
 needs vrcompositor's own GPU time lower (docs/performance.md, 2026-12-03: the dashboard's environment and its
 dim/reflection passes, all visible).
+
+## 2026-12-22: heavy loads held without an app ended (issue #17)
+
+With Steam, SteamVR and the dashboard running, panels on:
+
+- **Five YouTube tabs playing in Chromium**, 6 minutes, the tab shown changed all along: 331 MB available at the lowest,
+  no process ended by q1-memguard. Chromium's budget (`app.slice`, 768 MB before its pages are reclaimed) does it.
+- **Desktop mode**: its start takes MemAvailable from 973 to 492 MB with one picture in 72 missed now and then (70.8-71.8
+  fps), 73 MB pushed to zram, none held over 16 ms. With Dolphin and Konsole open in it: 71.8 fps, 614 MB at the lowest,
+  nothing swapped in 40 s.
