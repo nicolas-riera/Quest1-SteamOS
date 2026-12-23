@@ -1,0 +1,46 @@
+--- a/arch/arm64/boot/dts/oculus/dsi-panel-sdc-lightman-video.dtsi
++++ b/arch/arm64/boot/dts/oculus/dsi-panel-sdc-lightman-video.dtsi
+@@ -28,7 +28,10 @@
+ 		qcom,mdss-dsi-pan-enable-dynamic-fps;
+ 		qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_hfp";
+ 		qcom,mdss-dsi-min-refresh-rate = <60>;
+-		qcom,mdss-dsi-max-refresh-rate = <72>;
++		// quest1: 90 Hz can be asked for (fb0/dynamic_fps); 72 stays the rate the panels start at. The kernel makes
++		// it out of the horizontal front porch (250 -> 68, a line of 910 -> 728 pixel clocks), as it does 60 Hz: the
++		// DSI clock and the D-PHY timings below stay Meta's. AUO's panels have no dynamic rate, and get none here.
++		qcom,mdss-dsi-max-refresh-rate = <90>;
+ 		qcom,mdss-dsi-panel-framerate = <72>;
+ 		qcom,mdss-dsi-h-front-porch = <250>;
+ 		qcom,mdss-dsi-h-back-porch = <110>;
+--- a/drivers/video/fbdev/msm/mdss_dsi.c
++++ b/drivers/video/fbdev/msm/mdss_dsi.c
+@@ -4942,7 +4942,14 @@
+ 	/* default state of gpio is false */
+ 	ctrl_pdata->bklt_en_gpio_state = false;
+ 
++	/*
++	 * quest1: the MDP's clock and bandwidth are voted for this rate. A panel whose dynamic rate goes above the one it
++	 * starts at needs them for the highest: they are worked out again only when the layers change, not with the rate,
++	 * and at 90 Hz the 200 MHz voted for 72 give 1368 pixels in the time of a line of 1440 (an underrun on each).
++	 */
+ 	pinfo->panel_max_fps = mdss_panel_get_framerate(pinfo);
++	if (pinfo->dynamic_fps && pinfo->max_fps > pinfo->panel_max_fps)
++		pinfo->panel_max_fps = pinfo->max_fps;
+ 	pinfo->panel_max_vtotal = mdss_panel_get_vtotal(pinfo);
+ 
+ 	rc = mdss_dsi_parse_gpio_params(ctrl_pdev, ctrl_pdata);
+--- a/drivers/video/fbdev/msm/mdss_mdp_intf_video.c
++++ b/drivers/video/fbdev/msm/mdss_mdp_intf_video.c
+@@ -2531,7 +2531,11 @@
+ 
+ 	ATRACE_BEGIN(__func__);
+ 
+-	if (dfps == pinfo->mipi.frame_rate) {
++	/*
++	 * quest1: an input event (anything with multitouch axes: a touchpad, a gamepad's) wakes a panel from a lower
++	 * idle rate. It does not take one down from a higher rate somebody chose.
++	 */
++	if (dfps <= pinfo->mipi.frame_rate) {
+ 		pr_debug("%s: FPS is already %d\n",
+ 			__func__, dfps);
+ 		goto exit;

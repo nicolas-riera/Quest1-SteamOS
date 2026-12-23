@@ -24,8 +24,9 @@
 #define SPECT_FILE "/dev/shm/quest1-spectator"
 #define SPECT_W 1280
 #define SPECT_H 720
-// every second vsync at 72 Hz (36 a second): checked once a vsync, 1/30 s took three of them (24 a second)
-#define SPECT_PERIOD_NS (U_TIME_1S_IN_NS / 45)
+// every second vsync at 72 Hz (36 a second), every third at 90 (30): checked once a vsync, 1/30 s took three of them at 72
+// (24 a second), and 1/45 s two of them at 90, half more work for the GPU there than at 72
+#define SPECT_PERIOD_NS (U_TIME_1S_IN_NS / 40)
 #define SPECT_IDLE_NS (5 * (int64_t)U_TIME_1S_IN_NS)
 #define SPECT_MAGIC 0x32535051u // "QPS2" (NV12; "QPS1" was B,G,R,X)
 #define SPECT_HEADER 4096

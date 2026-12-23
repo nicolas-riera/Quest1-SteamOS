@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Als de headset slaapt, wordt hij wakker bij het opzetten, net als met de aan/uit-knop (nabijheidssensor tussen de lenzen). Uit: alleen de aan/uit-knop maakt hem wakker. Standaard aan.",
  "settings.logs.label": "Logboeken",
  "settings.logs.text": "De services van de headset en SteamVR houden logboeken bij die helpen de oorzaak van een probleem te vinden, elk met een maximale grootte zodat de opslag nooit vol raakt. Uit: er worden er geen bijgehouden. De wijziging geldt volledig bij de volgende start van de headset. Standaard aan.",
+ "video.refreshRateExperimental": "Experimenteel: {0}",
  "touch.left": "Linker Touch-controller",
  "touch.right": "Rechter Touch-controller",
  "touch.forget": "Vergeten",

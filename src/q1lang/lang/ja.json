@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "スリープ中にヘッドセットを装着すると、電源ボタンと同じようにスリープが解除されます（レンズ間の近接センサー）。オフ：電源ボタンでのみ解除します。デフォルトでオン。",
  "settings.logs.label": "ログ",
  "settings.logs.text": "ヘッドセットのサービスとSteamVRは、問題の原因を調べるためのログを記録します。サイズに上限があるのでストレージがいっぱいになることはありません。オフ：記録しません。変更はヘッドセットの次回起動時に完全に反映されます。デフォルトでオン。",
+ "video.refreshRateExperimental": "試験的: {0}",
  "touch.left": "左Touchコントローラー",
  "touch.right": "右Touchコントローラー",
  "touch.forget": "登録解除",

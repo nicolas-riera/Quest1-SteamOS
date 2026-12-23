@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Når headsettet er i dvale, vækkes det ved at tage det på, ligesom med tænd/sluk-knappen (nærhedssensoren mellem linserne). Fra: Kun tænd/sluk-knappen vækker det. Slået til som standard.",
  "settings.logs.label": "Logfiler",
  "settings.logs.text": "Headsettets tjenester og SteamVR fører logfiler, der hjælper med at finde årsagen til et problem, hver med en størrelsesgrænse, så lageret aldrig bliver fyldt. Fra: Der føres ingen. Ændringen slår helt igennem ved næste start af headsettet. Slået til som standard.",
+ "video.refreshRateExperimental": "Eksperimentelt: {0}",
  "touch.left": "Venstre Touch-controller",
  "touch.right": "Højre Touch-controller",
  "touch.forget": "Glem",

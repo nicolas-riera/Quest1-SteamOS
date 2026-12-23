@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Başlık uykudayken takmak, güç düğmesi gibi onu uyandırır (mercekler arasındaki yakınlık sensörü). Kapalı: yalnızca güç düğmesi uyandırır. Varsayılan olarak açık.",
  "settings.logs.label": "Günlükler",
  "settings.logs.text": "Başlığın hizmetleri ve SteamVR, bir sorunun nedenini bulmaya yardımcı olan günlükler tutar; her birinin boyut sınırı vardır, depolama asla dolmaz. Kapalı: hiç günlük tutulmaz. Değişiklik, başlığın bir sonraki açılışında tam olarak uygulanır. Varsayılan olarak açık.",
+ "video.refreshRateExperimental": "Deneysel: {0}",
  "touch.left": "Sol Touch kumanda",
  "touch.right": "Sağ Touch kumanda",
  "touch.forget": "Unut",

@@ -200,6 +200,7 @@ mdp_files_poll(void)
 	__atomic_store_n(&mdp_files.black_lift, strncmp(lift, "on", 2) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
+	refresh_poll();
 	static unsigned long written;
 	unsigned long seq = __atomic_load_n(&mdp_files.age_seq, __ATOMIC_ACQUIRE);
 	if (seq != written) {
@@ -517,6 +518,37 @@ panels_power_down_locked(struct mdp_target *t)
 	}
 	U_LOG_W("mdp: panels off (dark for %.0f s)", (double)(os_monotonic_get_ns() - t->dark_since_ns) / 1e9);
 	t->dark = false;
+}
+
+/*!
+ * The panels powered down and up again at once, for a refresh rate they only take then (fb0/power_on_fps, 104 Hz and back):
+ * ~0.5 s of black. No frame is committed meanwhile: this is the thread that commits them. An older one may still be on its
+ * way to the panels: it gets the time to arrive, as in set_panels_locked. Panels that are dark or off only have to be off,
+ * the next put-on powers them up. Call with vsync_thread's mutex held.
+ */
+static void
+panels_repower_locked(struct mdp_target *t)
+{
+	if (!t->unblanked) {
+		if (t->dark) {
+			panels_power_down_locked(t);
+		}
+		return;
+	}
+	const int64_t t0 = os_monotonic_get_ns();
+	os_nanosleep(60 * U_TIME_1MS_IN_NS);
+	if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_HSYNC_SUSPEND) < 0) {
+		U_LOG_E("mdp: FBIOBLANK powerdown: %s", strerror(errno));
+	}
+	if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_UNBLANK) < 0) {
+		U_LOG_E("mdp: FBIOBLANK unblank: %s", strerror(errno));
+	}
+	unsigned int vsync_on = 1;
+	ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &vsync_on);
+	set_brightness(t);
+	boost_display_kthread();
+	__atomic_store_n(&mdp_refresh.changed, 1, __ATOMIC_RELEASE); // the picture again at the next tick
+	U_LOG_W("mdp: panels powered down and up in %.0f ms", (double)(os_monotonic_get_ns() - t0) / 1e6);
 }
 
 //! QUEST1_IGNORE_PROX=1: no proximity sensor (benches), also not after a standby.

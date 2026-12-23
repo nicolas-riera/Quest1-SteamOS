@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Když headset spí, nasazení ho probudí stejně jako tlačítko napájení (senzor přiblížení mezi čočkami). Vypnuto: probudí ho jen tlačítko napájení. Ve výchozím nastavení zapnuto.",
  "settings.logs.label": "Protokoly",
  "settings.logs.text": "Služby headsetu a SteamVR vedou protokoly, které pomáhají najít příčinu potíží, každý s omezenou velikostí, takže úložiště nikdy nezaplní. Vypnuto: žádné se nevedou. Změna se plně projeví po příštím spuštění headsetu. Ve výchozím nastavení zapnuto.",
+ "video.refreshRateExperimental": "Experimentální: {0}",
  "touch.left": "Levý ovladač Touch",
  "touch.right": "Pravý ovladač Touch",
  "touch.forget": "Zapomenout",

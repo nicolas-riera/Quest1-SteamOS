@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Quando o visor está suspenso, colocá-lo reativa-o, como o botão de alimentação (sensor de proximidade entre as lentes). Desativado: só o botão de alimentação o reativa. Ativado por predefinição.",
  "settings.logs.label": "Registos",
  "settings.logs.text": "Os serviços do visor e o SteamVR mantêm registos que ajudam a encontrar a causa de um problema, cada um com um limite de tamanho para nunca encherem o armazenamento. Desativado: não é mantido nenhum. A alteração aplica-se por completo no próximo arranque do visor. Ativado por predefinição.",
+ "video.refreshRateExperimental": "Experimental: {0}",
  "touch.left": "Comando Touch esquerdo",
  "touch.right": "Comando Touch direito",
  "touch.forget": "Esquecer",

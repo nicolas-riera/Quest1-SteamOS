@@ -261,6 +261,7 @@ direct_thread_func(void *ptr)
 			pthread_mutex_lock(&D->lock);
 			D->held[m.index] = true;
 			D->stats.received++;
+			__atomic_store_n(&mdp_refresh.want, m.hz, __ATOMIC_RELAXED);
 			if (D->fresh && D->latest >= 0) {
 				// not on the panels yet: shown at the next tick, before this one (see pend)
 				if (D->pend >= 0 && D->last_tick_ns > 0) {

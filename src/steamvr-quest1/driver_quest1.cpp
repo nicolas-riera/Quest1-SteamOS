@@ -118,12 +118,8 @@ static double MonotonicSeconds()
 	return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
-//! The panels' real vsync from Monado's page (struct q1d_vsync): the last one (CLOCK_MONOTONIC ns), the period and the
-//! count. vrcompositor times its frames on GetTimeSinceLastVsync and Prop_DisplayFrequency_Float: with the OpenXR frame
-//! loop's wake-ups and 72 Hz it presented every 13.45 ms against the panels' 13.92 (71.82 Hz), its frames slid across
-//! Monado's tick and came two in a period, then none (2026-11-09). `fresh`: only a vsync of the last 0.5 s (the panels
-//! are on); otherwise the last one published, if any, for its period.
-static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fresh = true)
+//! Monado's page (struct q1d_vsync), null until there is one
+static const q1d_vsync *VsyncPage()
 {
 	static std::atomic<const q1d_vsync *> page{nullptr};
 	static std::atomic<double> tried{0.0};
@@ -131,23 +127,36 @@ static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fre
 	if (!pg) {
 		double t = MonotonicSeconds();
 		if (tried.load() != 0.0 && t - tried.load() < 1.0)
-			return false;
+			return nullptr;
 		tried = t;
 		int fd = open(Q1D_VSYNC_FILE, O_RDONLY | O_CLOEXEC);
 		if (fd < 0)
-			return false;
+			return nullptr;
 		struct stat st;
 		void *m = MAP_FAILED;
 		if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(q1d_vsync)) // smaller: SIGBUS on read
 			m = mmap(nullptr, sizeof(q1d_vsync), PROT_READ, MAP_SHARED, fd, 0);
 		close(fd);
 		if (m == MAP_FAILED)
-			return false;
+			return nullptr;
 		const q1d_vsync *expected = nullptr;
 		if (!page.compare_exchange_strong(expected, (const q1d_vsync *)m))
 			munmap(m, sizeof(q1d_vsync));
 		pg = page.load();
 	}
+	return pg;
+}
+
+//! The panels' real vsync from Monado's page (struct q1d_vsync): the last one (CLOCK_MONOTONIC ns), the period and the
+//! count. vrcompositor times its frames on GetTimeSinceLastVsync and Prop_DisplayFrequency_Float: with the OpenXR frame
+//! loop's wake-ups and 72 Hz it presented every 13.45 ms against the panels' 13.92 (71.82 Hz), its frames slid across
+//! Monado's tick and came two in a period, then none (2026-11-09). `fresh`: only a vsync of the last 0.5 s (the panels
+//! are on); otherwise the last one published, if any, for its period.
+static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fresh = true)
+{
+	const q1d_vsync *pg = VsyncPage();
+	if (!pg)
+		return false;
 	for (int i = 0; i < 200; i++) {
 		if (i >= 20) {
 			timespec ts{0, 10000};
@@ -162,7 +171,7 @@ static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fre
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (__atomic_load_n(&pg->seq, __ATOMIC_RELAXED) != s0)
 			continue;
-		if (v <= 0 || p < 12000000 || p > 16000000 || (fresh && MonotonicSeconds() - v * 1e-9 > 0.5))
+		if (v <= 0 || !q1d_period_ok(p) || (fresh && MonotonicSeconds() - v * 1e-9 > 0.5))
 			return false;
 		*vsync = v;
 		*period = p;
@@ -170,6 +179,54 @@ static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fre
 		return true;
 	}
 	return false;
+}
+
+//! The panels' refresh rates (docs/direct-scanout.md, "90 Hz"): 72 Hz without Monado's page
+struct PanelRate
+{
+	uint32_t hz = Q1D_HZ_BASE;              //!< the one they run at
+	uint32_t rates[Q1D_RATES] = {Q1D_HZ_BASE}; //!< those they take, 72 first; 0: no more
+	int64_t period = 0;                     //!< ns, measured
+	//! What `rate` really is, in Hz
+	float Hz(uint32_t rate) const { return q1d_rate_mhz(rate, period) / 1000.0f; }
+	uint32_t Count() const
+	{
+		uint32_t n = 0;
+		while (n < Q1D_RATES && rates[n])
+			n++;
+		return n;
+	}
+	bool Takes(uint32_t rate) const
+	{
+		for (uint32_t i = 0; i < Count(); i++)
+			if (rates[i] == rate)
+				return true;
+		return false;
+	}
+	//! The rate that `hz` is meant to be, 0: none of them. SteamVR's settings hold it as somebody wrote it: 89.77, or 90
+	uint32_t Meant(float hz) const
+	{
+		for (uint32_t i = 0; i < Count(); i++)
+			if (fabsf(rates[i] - hz) < 1)
+				return rates[i];
+		return 0;
+	}
+};
+
+static PanelRate ReadPanelRate()
+{
+	PanelRate r;
+	if (const q1d_vsync *pg = VsyncPage()) {
+		const uint32_t hz = __atomic_load_n(&pg->hz, __ATOMIC_RELAXED);
+		r.hz = hz ? hz : Q1D_HZ_BASE;
+		r.period = __atomic_load_n(&pg->period_ns, __ATOMIC_RELAXED);
+		if (__atomic_load_n(&pg->rates[0], __ATOMIC_RELAXED) == Q1D_HZ_BASE) // (an older Monado: something else)
+			for (int i = 1; i < Q1D_RATES; i++)
+				r.rates[i] = __atomic_load_n(&pg->rates[i], __ATOMIC_RELAXED);
+	}
+	if (!q1d_period_ok(r.period))
+		r.period = q1d_real_period_ns(r.hz);
+	return r;
 }
 
 // --- dynamically loaded OpenXR and Vulkan ------------------------------------------------------
@@ -399,7 +456,6 @@ public:
 	uint32_t OutputWidth() const { return outputWidth ? outputWidth : eyeWidth * 2; }
 	uint32_t OutputHeight() const { return outputHeight ? outputHeight : eyeHeight; }
 	uint32_t outputWidth = 0, outputHeight = 0;
-	float displayHz = 72.0f;
 	//! QUEST1_DIRECT_SCANOUT=1: vrcompositor distorts for the lenses itself and the Vulkan layer puts
 	//! its 2880x1600 output straight on the panels (quest1_scanout.c); Monado only tracks.
 	bool directScanout = false;
@@ -615,6 +671,8 @@ private:
 			}
 		}
 		PollLogsSetting();
+		if (hmd)
+			hmd->PollRate();
 		err = VRSettingsError_None;
 		if (!VRSettings()->GetBool("driver_quest1", "clearSpatialAnchors", &err) || err != VRSettingsError_None)
 			return;

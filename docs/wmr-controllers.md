@@ -1278,7 +1278,9 @@ Two faults of `HandFilter` (`wmr_fusion.h`), both ours:
 - **A search's fix kept the accelerometer bias learnt**, whatever it was: started again at the right place, the controller left at once.
   One over 2 m/s^2 is no longer kept.
 
-`test_wmr_track.cpp`, TestSound: fails with the filter as it was. Not worn yet.
+`test_wmr_track.cpp`, TestSound: fails with the filter as it was. Worn that night, 90 s: picked up from rest once each, neither flew
+away. The left one, which "drops as it changes camera" before, was followed in 83 to 92 % of the frame sets of the last 50 s (5 to 71 % before), out
+of sight once; the user no longer sees the fault. The gestures were not the same, so that the filter was its cause too is not proved.
 
 ### Tests, and what is not checked
 

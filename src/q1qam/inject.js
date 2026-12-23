@@ -143,13 +143,13 @@
       }
     } catch (e) { note('button:', e.message); }
     return { how: 'modules', React, jsx, jsxs: jsxRt.jsxs, Focusable: await get(mF[2]), Section, Row,
-      Button: mB ? await get(mB[1]) : null, Toggle, Slider, DialogButton, Ye: null, memos: [] };
+      Button: mB ? await get(mB[1]) : null, Toggle, Slider, DialogButton, Ye: null, memos: [], src };
   };
 
   try {
     const found = window.webpackChunksteamui ? findWebpack() : await findModules();
     if (typeof found === 'string') return found;
-    const { React, jsx, jsxs, Focusable, Section, Row, Button, Toggle, Slider, DialogButton, memos } = found;
+    const { React, jsx, jsxs, Focusable, Section, Row, Button, Toggle, Slider, DialogButton, memos, src } = found;
     let Ye = found.Ye; // the menu's component: known here (webpack), or when first seen rendered (modules)
     if (!React || !jsx || !Focusable || !Section || !Row) {
       return 'found QAM: yes (' + found.how + '), components missing: React ' + !!React + ', jsx ' + !!jsx + ', Focusable ' +
@@ -330,6 +330,63 @@
       if (k) Ye = f;
       return k;
     };
+    // ---- 4b. Steam's own refresh rate slider: the rates over 72 Hz are experimental (docs/direct-scanout.md, "104 Hz") ----
+    // The text under it is Steam's own "Warning: Experimental feature", which its client has in every language, and the rates.
+    // It shows with a rate over 72 in the slider, which is there only on panels that take one. The slider's component is not
+    // exported and sits a few components deep in the Performance tab: their names, from the slider up to the tab, are read from
+    // the module's text; a component whose own text draws one of them is on the way, and is given a wrapper that looks for
+    // the next in what it renders. Nothing found (another Steam): no text, the menu as it is.
+    const rateWay = [];
+    const RATE = /#QuickAccess_Tab_Perf_RefreshRate[`"]/;
+    const isRate = (text) => RATE.test(text) && text.includes('display_refresh_rates_available');
+    for (const m of (src || '').matchAll(/#QuickAccess_Tab_Perf_RefreshRate[`"]/g)) {
+      const at = src.lastIndexOf('function ', m.index);
+      const name = /^function ([\w$]+)\(/.exec(src.slice(at, at + 80));
+      if (name && isRate(src.slice(at, m.index + m[0].length))) rateWay.push(name[1]);
+    }
+    for (let k = 0; k < rateWay.length && rateWay.length < 6; k++) {
+      const m = new RegExp('jsxs?\\)\\(' + rateWay[k].replace(/\$/g, '\\$') + ',\\{').exec(src);
+      const at = m ? src.lastIndexOf('function ', m.index) : -1;
+      const name = at >= 0 && /^function ([\w$]+)\(/.exec(src.slice(at, at + 80));
+      if (name && !rateWay.includes(name[1])) rateWay.push(name[1]);
+    }
+    const experimental = (rates) => {
+      const id = '#Modal_ExternalDisplayControlConfirm_Title';
+      let text = '';
+      try { text = window.LocalizationManager.LocalizeString(id); } catch (e) { /* not there */ }
+      return (text && text !== id ? text : 'Warning: Experimental feature') + ' (' + rates.map((r) => r + ' Hz').join(', ') + ')';
+    };
+    const rateSeen = new Map(); // function -> its wrapper, or null: not on the way
+    const rateWrapper = (f) => {
+      if (typeof f !== 'function' || f.__q1qamOrig || !rateWay.length) return null;
+      let w = rateSeen.get(f);
+      if (w !== undefined) return w;
+      w = null;
+      let text = '';
+      try { text = Function.prototype.toString.call(f); } catch (e) { /* native */ }
+      if (isRate(text)) {
+        w = function Q1RefreshRate(props) {
+          const el = f(props);
+          try {
+            const rates = el && el.props && Array.isArray(el.props.rValues) ? el.props.rValues.filter((r) => r > 72) : [];
+            if (rates.length) return jsx(el.type, { ...el.props, description: experimental(rates) }, el.key || undefined);
+          } catch (e) { note('refresh rate:', e.message); }
+          return el;
+        };
+      } else if (!(f.prototype && f.prototype.isReactComponent) &&
+          rateWay.some((n) => text.includes('.jsx)(' + n + ',{') || text.includes('.jsxs)(' + n + ',{'))) {
+        w = function Q1RateWay(props) { const el = f(props); try { rateRetype(el, 0); } catch (e) { note('refresh rate:', e.message); } return el; };
+      }
+      if (w) w.__q1qamOrig = f;
+      rateSeen.set(f, w);
+      return w;
+    };
+    const rateRetype = (n, d) => {
+      if (!n || typeof n !== 'object' || d > 14) return;
+      if (Array.isArray(n)) { n.forEach((c) => rateRetype(c, d + 1)); return; }
+      const w = rateWrapper(n.type);
+      if (w) n.type = w; else if (n.props) rateRetype(n.props.children, d + 1);
+    };
     const W = function Q1QAMMenu(props) {
       const [, bump] = React.useState(0);
       const ret = Ye(props);
@@ -342,6 +399,7 @@
           if (own && !entry.titled) { entry.title = jsx(own.title.type, { locId: 'Oculus Quest' }); entry.titled = true; }
           tabs.push(entry); S.arrays.add(tabs); added = true;
           if (S.arrays.size > 8) S.arrays.delete(S.arrays.values().next().value); }  // (one per render: the old ones are not shown)
+        if (tabs && rateWay.length) for (const t of tabs) if (t && t.key !== KEY) rateRetype(t.panel, 0);
         if (!tabs) note('no tab list in the menu');
       } catch (e) { note('tab list:', e.message); }
       // the active tab is read before the list is patched: if ours is the saved one, draw again with it in the list
@@ -532,7 +590,7 @@
       for (const a of S.arrays) { const i = a.findIndex((t) => t && t.key === KEY); if (i >= 0) a.splice(i, 1); }
     };
     const fibers = S.rescan();
-    return 'found QAM: yes (' + found.how + '), memos ' + S.memos.length + ', menu ' + !!Ye + ', button ' + !!Button + ', led ui ' + haveLed + ', dialog button ' + !!DialogButton + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
+    return 'found QAM: yes (' + found.how + '), memos ' + S.memos.length + ', menu ' + !!Ye + ', button ' + !!Button + ', led ui ' + haveLed + ', dialog button ' + !!DialogButton + ', refresh rate ' + (rateWay.join('<') || 'no') + ', swapped ' + fibers + (S.notes.length ? ', ' + S.notes.join('; ') : '');
   } catch (e) {
     try { S.deinit && S.deinit(); } catch (e2) { /* nothing */ }
     return 'failed: ' + (e && e.message);

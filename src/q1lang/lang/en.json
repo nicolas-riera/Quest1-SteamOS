@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "While the headset sleeps, putting it on wakes it, as the power button does (the proximity sensor between the lenses). Off: only the power button wakes it. On by default.",
  "settings.logs.label": "Logs",
  "settings.logs.text": "The headset's services and SteamVR keep logs that help find the cause of a problem, each with a size cap, so they never fill the storage. Off: they keep none. Changing it applies fully at the next start of the headset. On by default.",
+ "video.refreshRateExperimental": "Experimental: {0}",
  "touch.left": "Left Touch controller",
  "touch.right": "Right Touch controller",
  "touch.forget": "Forget",

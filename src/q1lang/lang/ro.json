@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Când casca este în repaus, o trezești punând-o pe cap, ca și cu butonul de pornire (senzorul de proximitate dintre lentile). Dezactivat: doar butonul de pornire o trezește. Activat implicit.",
  "settings.logs.label": "Jurnale",
  "settings.logs.text": "Serviciile căștii și SteamVR țin jurnale care ajută la găsirea cauzei unei probleme, fiecare cu o limită de dimensiune, deci nu umplu niciodată stocarea. Dezactivat: nu se ține niciunul. Modificarea se aplică complet la următoarea pornire a căștii. Activat implicit.",
+ "video.refreshRateExperimental": "Experimental: {0}",
  "touch.left": "Controler Touch stânga",
  "touch.right": "Controler Touch dreapta",
  "touch.forget": "Uită",

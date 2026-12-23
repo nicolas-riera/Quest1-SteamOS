@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "头显休眠时，戴上即可唤醒，与按电源键相同（镜片之间的距离传感器）。关闭：只有电源键能唤醒。默认开启。",
  "settings.logs.label": "日志",
  "settings.logs.text": "头显的各项服务和 SteamVR 会记录有助于排查问题原因的日志，每个日志都有大小上限，不会占满存储空间。关闭：不记录任何日志。更改将在下次启动头显时完全生效。默认开启。",
+ "video.refreshRateExperimental": "实验性：{0}",
  "touch.left": "左侧 Touch 控制器",
  "touch.right": "右侧 Touch 控制器",
  "touch.forget": "移除",

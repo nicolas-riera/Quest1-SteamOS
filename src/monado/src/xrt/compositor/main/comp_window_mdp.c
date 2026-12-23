@@ -37,6 +37,7 @@
 #include "quest1_black_lift.h"
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
+#include "quest1_refresh.h"
 #include "quest1_tick_lead.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
@@ -86,7 +87,6 @@ android_dlsym(void *handle, const char *symbol);
 #define MDP_W 2880
 #define MDP_H 1600
 #define MDP_HALF (MDP_W / 2)
-#define MDP_PERIOD_NS (U_TIME_1S_IN_NS / 72)
 //! The head pose a commit is shown for, on Monado's pose clock: the vsync before the commit + this (the commit is
 //! latched at the next vsync, 13.9 ms later, and scanned out over the period after that: 21 ms to the middle of
 //! the panel on paper). History: worn on 2026-11-07, 21 ms deformed the dashboard while the head turned, 10 was
@@ -97,6 +97,8 @@ android_dlsym(void *handle, const char *symbol);
 //! 18 ms (not a user setting: the user wants it fixed, 2026-11-08); "delay=" in /tmp/quest1-reproj overrides it.
 //! 2026-11-08: replaced by the measured scan-out below; this is now the time of the panel's middle row (the pose
 //! age the driver's prediction follows, and the stats).
+//! 2026-12-23: these two and the scan-out below are shares of the period, the same lines at another rate: at 90 Hz they
+//! are 0.8 times that (mdp_of_period).
 #define MDP_DISPLAY_DELAY_DEFAULT_MS (MDP_SCAN_FIRST_MS + MDP_SCAN_MS / 2)
 //! The panels' scan-out, measured 2026-11-08 (fb0's mdp_line against its vsync_event, 3000 samples): 116 lines a
 //! millisecond (8.6 us a line), line 0 ~0.1 ms after the vsync, the 1600 rows in 13.75 ms. Both panels scan in step,
@@ -154,8 +156,8 @@ android_dlsym(void *handle, const char *symbol);
 //! Time the compositor gets between waking up and the vsync that shows its frame.
 #define MDP_RENDER_BUDGET_NS (15 * U_TIME_1MS_IN_NS)
 #define PRIV_FLAGS_UBWC_ALIGNED 0x08000000
-//! Frame period while the headset is not worn: apps keep running, slowly.
-#define MDP_IDLE_PERIOD_NS (MDP_PERIOD_NS * 8)
+//! Periods a frame while the headset is not worn: apps keep running, slowly.
+#define MDP_IDLE_PERIODS 8
 //! Panels taken off stay powered, showing black, this long before they are powered down (set_panels_locked). Powering
 //! them up takes mdss ~290-320 ms (FBIOBLANK unblank, the panels' power-on sequence; measured 2026-12-05 on every
 //! put-on), which the user saw as a delay; black on these OLED panels lights no pixel. In standby: powered down at once.
@@ -345,7 +347,7 @@ struct mdp_direct_stats
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
-	//! when the frames came, in 2 ms steps after the last tick (MDP_PERIOD_NS / 2 ms = 7 buckets): a frame that comes
+	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
 	uint32_t phase[7];
 	//! The warp's head prediction, checked once its time has passed (pred): how far the orientation it warped to was
@@ -435,6 +437,7 @@ struct mdp_direct
 	{
 		bool off;
 		float yaw_deg, thr_deg, delay_ms, scan_ms;
+		uint32_t hz; //!< the rate scan_ms and display_delay_ms are for
 		float display_delay_ms; //!< the effective display delay (setting, or the delay= knob)
 		float lead_ms;          //!< tick lead before the latching vsync (MDP_TICK_LEAD_DEFAULT_MS)
 		float rx_deg, ry_deg, rz_deg; //!< constant frame rotation R: delta' = conj(R) * delta * R
@@ -560,6 +563,7 @@ close_fd(int *fd)
 }
 
 
+#include "comp_window_mdp_refresh.c"
 #include "comp_window_mdp_panels.c"
 #include "comp_window_mdp_direct.c"
 #include "comp_window_mdp_warp.c"
@@ -580,17 +584,27 @@ struct vsync_pub
 	struct q1d_vsync *page; //!< NULL until mapped
 	bool failed;            //!< mapping it failed (logged once)
 	uint32_t seq;
-	int64_t prev;   //!< the previous vsync
-	double period;  //!< ns, averaged over ~64 periods
-	uint64_t count; //!< vsyncs so far (q1d_vsync::count)
+	struct q1_vsync_est est; //!< the rate and its period, as measured
+	uint64_t count;          //!< vsyncs so far (q1d_vsync::count)
 };
 
+//! The rates the panels take, as the files thread has them now
 static void
-vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
+vsync_page_rates(struct vsync_pub *v)
+{
+	for (int i = 0; i < Q1D_RATES; i++) {
+		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	}
+}
+
+//! Maps the page, if it is not yet, with the rates the panels take: driver_quest1 and the layer read those as SteamVR
+//! starts, maybe before the first vsync.
+static bool
+vsync_page(struct vsync_pub *v)
 {
 	if (v->page == NULL) {
 		if (v->failed) {
-			return;
+			return false;
 		}
 		// not unlinked when Monado stops: a layer that mapped it keeps reading the same page after a restart
 		int fd = open(Q1D_VSYNC_FILE, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -606,33 +620,41 @@ vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
 			U_LOG_E("mdp: cannot map %s: %s; vrcompositor's vblanks will not follow the panels", Q1D_VSYNC_FILE,
 			        strerror(errno));
 			v->failed = true;
-			return;
+			return false;
 		}
 		v->page = p;
 		v->seq = __atomic_load_n(&v->page->seq, __ATOMIC_RELAXED) & ~1u;
 		v->count = __atomic_load_n(&v->page->count, __ATOMIC_RELAXED); // goes on from the last run's
 		// the last run's estimate when there is one: driver_quest1 reads it at once for SteamVR's display frequency
-		int64_t last = __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED);
-		v->period = last > MDP_PERIOD_NS * 49 / 50 && last < MDP_PERIOD_NS * 51 / 50 ? (double)last : (double)MDP_PERIOD_NS;
+		q1_vsync_start(&v->est, __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED),
+		               __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED));
+		__atomic_store_n(&v->page->period_ns, (int64_t)v->est.period, __ATOMIC_RELAXED);
+		__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
+		vsync_page_rates(v);
 	}
-	if (v->prev > 0 && ts > v->prev) {
-		// one period, or a few when this thread missed some (a vsync event only keeps the last timestamp)
-		double d = (double)(ts - v->prev);
-		double k = round(d / v->period);
-		if (k >= 1.0 && k <= 4.0 && fabs(d / k - v->period) < v->period * 0.02) {
-			v->period += (d / k - v->period) / 64.0;
-		}
-		v->count += k >= 1.0 ? (uint64_t)k : 1;
-	} else if (v->prev == 0) {
-		v->count++;
+	return true;
+}
+
+static void
+vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
+{
+	if (!vsync_page(v)) {
+		return;
 	}
-	v->prev = ts;
+	const uint32_t hz = v->est.hz;
+	v->count += q1_vsync_add(&v->est, ts, mdp_refresh.r.rates);
+	if (v->est.hz != hz) {
+		U_LOG_W("mdp: refresh rate: the panels run at %.2f Hz", 1e9 / v->est.period);
+		__atomic_store_n(&mdp_refresh.hz, v->est.hz, __ATOMIC_RELAXED);
+	}
 	__atomic_store_n(&v->page->seq, v->seq + 1, __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 	__atomic_store_n(&v->page->vsync_ns, ts, __ATOMIC_RELAXED);
-	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->period), __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->period_ns, (int64_t)llround(v->est.period), __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->lead_us, (uint32_t)(lead_ns / 1000), __ATOMIC_RELAXED);
+	__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
+	vsync_page_rates(v);
 	v->seq += 2;
 	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 }
@@ -662,8 +684,9 @@ vsync_thread_func(void *ptr)
 	os_thread_helper_name(&t->vsync_thread, "Quest1 vsync");
 	struct vsync_pub pub = {0};
 	int64_t lead_ns = Q1D_TICK_LEAD_NS;
+	vsync_page(&pub);
 
-	// Each vsync this thread warps and commits the next image within one 13.9 ms period. As a normal
+	// Each vsync this thread warps and commits the next image within one period, 13.9 ms at 72 Hz. As a normal
 	// thread under SteamVR's load (load average 10+) it was sometimes scheduled too late, and the panels
 	// showed the previous image again for a vsync: a one-frame jump while the head turns. Real-time,
 	// on the big cores, above every other real-time thread of the VR stack (MDP_VSYNC_RT_PRIO): at 40 it
@@ -689,7 +712,7 @@ vsync_thread_func(void *ptr)
 		struct pollfd p[2 + 2 * DIRECT_COMMITS] = {{t->vsync_fd, POLLPRI | POLLERR, 0}, {t->prox_fd, POLLIN, 0}};
 		int nfences = direct_collect_fences(t, p + 2, 2 * DIRECT_COMMITS);
 		int64_t ts = 0;
-		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? 14 : 100) > 0 && p[0].revents != 0) {
+		if (poll(p, 2 + nfences, !t->unblanked && streaming_unworn() ? (int)(mdp_period_ns() / U_TIME_1MS_IN_NS) + 1 : 100) > 0 && p[0].revents != 0) {
 			lseek(t->vsync_fd, 0, SEEK_SET);
 			ssize_t n = read(t->vsync_fd, buf, sizeof(buf) - 1);
 			buf[n > 0 ? n : 0] = '\0';
@@ -701,7 +724,7 @@ vsync_thread_func(void *ptr)
 
 		direct_handle_fences(t, p + 2, nfences);
 		if (ts > 0) {
-			lead_ns = q1_tick_lead(&t->direct.alone_n, t->direct.alone);
+			lead_ns = q1_tick_lead(&t->direct.alone_n, t->direct.alone, mdp_period_ns());
 			if (t->direct.knobs.lead_ms != MDP_TICK_LEAD_DEFAULT_MS) {
 				lead_ns = (int64_t)(t->direct.knobs.lead_ms * 1e6);
 			}
@@ -711,6 +734,12 @@ vsync_thread_func(void *ptr)
 		if (ts > 0) {
 			t->last_vsync_ns = ts;
 		}
+		if (__atomic_load_n(&mdp_refresh.repower, __ATOMIC_ACQUIRE) != 0) {
+			panels_repower_locked(t);
+			__atomic_store_n(&mdp_refresh.repower, 0, __ATOMIC_RELEASE);
+		}
+		__atomic_store_n(&mdp_refresh.on, t->unblanked, __ATOMIC_RELAXED);
+		__atomic_store_n(&mdp_refresh.worn, t->worn, __ATOMIC_RELAXED);
 		if (t->prox_fd >= 0 && (p[1].revents & POLLIN)) {
 			read_prox_locked(t);
 		} else {
@@ -728,8 +757,9 @@ vsync_thread_func(void *ptr)
 		// tick a lead before the vsync that latches what is committed now (MDP_TICK_LEAD_DEFAULT_MS)
 		t->direct.tick_offset_ns = 0;
 		if (ts > 0 && t->direct.client_fd >= 0 && t->unblanked) {
-			if (lead_ns > 0 && lead_ns < 13000000) {
-				int64_t wake = ts + MDP_PERIOD_NS - lead_ns;
+			const int64_t period = mdp_period_ns();
+			if (lead_ns > 0 && lead_ns < period - 800000) {
+				int64_t wake = ts + period - lead_ns;
 				if (wake > os_monotonic_get_ns()) {
 					struct timespec w = {(time_t)(wake / U_TIME_1S_IN_NS), (long)(wake % U_TIME_1S_IN_NS)};
 					while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &w, NULL) == EINTR) {
@@ -1170,11 +1200,12 @@ target_calc_frame_pacing(struct comp_target *ct,
 		vsync = now;
 	}
 	// The panels stop sending vsyncs once off: the last one is extrapolated.
-	int64_t period = worn ? MDP_PERIOD_NS : MDP_IDLE_PERIOD_NS;
+	const int64_t vsync_period = mdp_period_ns();
+	int64_t period = worn ? vsync_period : vsync_period * MDP_IDLE_PERIODS;
 
 	// First vsync that leaves the compositor its render budget, and never the
 	// same one twice.
-	int64_t target = vsync + MDP_PERIOD_NS;
+	int64_t target = vsync + vsync_period;
 	while (target < now + MDP_RENDER_BUDGET_NS || target <= t->last_display_ns) {
 		target += period;
 	}
@@ -1185,7 +1216,7 @@ target_calc_frame_pacing(struct comp_target *ct,
 	*out_desired_present_time_ns = target;
 	*out_present_slop_ns = U_TIME_HALF_MS_IN_NS;
 	// The commit is latched at that vsync and scanned out during the next period.
-	*out_predicted_display_time_ns = target + MDP_PERIOD_NS / 2;
+	*out_predicted_display_time_ns = target + vsync_period / 2;
 }
 
 static void
@@ -1268,6 +1299,7 @@ factory_create_target(const struct comp_target_factory *ctf, struct comp_composi
 	}
 
 	load_panel_calibration();
+	refresh_init();
 	mdp_files_start();
 	struct mdp_target *t = U_TYPED_CALLOC(struct mdp_target);
 	t->fb_fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);

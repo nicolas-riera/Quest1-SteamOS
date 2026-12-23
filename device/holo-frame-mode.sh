@@ -99,7 +99,8 @@ FRAME = {
         "recommendedResolutionMultiplierMin": 1.0,
         "recommendedResolutionMultiplierMax": 1.0,
         "showRecommendedResolutionPercentage": False,
-        # The panels' own rate. SteamVR's default is 90: it asked for 90 Hz whenever no VR app ran and for the rate
+        # The panels' own rate, or another one they take when it was chosen (refresh_rate, below).
+        # SteamVR's default is 90: it asked for 90 Hz whenever no VR app ran and for the rate
         # Steam Link VR has for itself (below) as a stream started, and each time answered itself that the display mode
         # cannot change, which put "SteamVR must be restarted" in its settings (issue #157). The two are the same now.
         "preferredRefreshRate": 71.816925048828125,
@@ -145,6 +146,29 @@ FIRST = {
 }
 
 
+PANEL = "/sys/class/graphics/fb0/msm_fb_panel_info"
+TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): the last session ended before a rate had been worn for long
+
+
+def refresh_rate(chosen):
+    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if no
+    new rate ended the last session, else 72."""
+    try:
+        with open(PANEL) as f:
+            info = dict(line.strip().split("=", 1) for line in f if "=" in line)
+        names = []
+        if info.get("dyn_fps_en") == "1":
+            names = [90] * (int(info.get("max_fps", 0)) >= 90) + [104] * (info.get("power_on_fps") == "104")
+    except (OSError, ValueError):
+        names = []
+    if isinstance(chosen, (int, float)) and not os.path.exists(TRIAL):
+        for name in names:
+            if abs(chosen - name) < 1:
+                exact = name * 1000 / (13.924 * 72)  # q1d_real_period_ns: vrcompositor takes a rate within 0.1 Hz of it
+                return chosen if abs(chosen - exact) < 0.09 else round(exact, 3)
+    return FRAME["steamvr"]["preferredRefreshRate"]
+
+
 def logs_in_memory(paths, logs, owner):
     """SteamVR's logs and its clients' (Steam's, vrlink's, ours) go to memory: vrcompositor's render thread writes some of
     them itself, and on the disk one line waited 425 ms for the file system's journal with little memory left (2026-12-22,
@@ -186,8 +210,10 @@ def main():
     for sec, kv in list(PORT.items()) + (list(FIRST.items()) if new else []):
         for k, v in kv.items():
             d.setdefault(sec, {}).setdefault(k, v)
+    chosen = d.get("steamvr", {}).get("preferredRefreshRate")
     for sec, kv in FRAME.items():
         d.setdefault(sec, {}).update(kv)
+    d["steamvr"]["preferredRefreshRate"] = d["vrlink.client"]["preferredRefreshRate"] = refresh_rate(chosen)
     # with Monado's warp doing the lens distortion and its chromatic aberration (/etc/quest1-warp-lens),
     # vrcompositor's distortion pass is a copy: one sample per pixel instead of three
     try:

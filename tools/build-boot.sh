@@ -10,7 +10,7 @@
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
 #     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
-#     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
+#     + kernel/panel-90hz.patch + kernel/panel-104hz.patch + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
 # Nothing comes from a device dump: no Meta blob ends up in the image. Same result as
@@ -125,6 +125,10 @@ kernel() {
 	git -C kernel apply "$P/kernel/pidfd-exit-race.patch"
 	# a Bluetooth device that asks for encryption at the same moment as we do is not dropped (issue #60)
 	git -C kernel apply "$P/kernel/bt-encrypt-collision.patch"
+	# Samsung's panels can be asked for 90 Hz, with the display engine's clock voted for it; they start at 72 (issue #57)
+	git -C kernel apply "$P/kernel/panel-90hz.patch"
+	# ... and for 104, on a faster DSI clock that they take as they are powered up (issue #139)
+	git -C kernel apply "$P/kernel/panel-104hz.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile

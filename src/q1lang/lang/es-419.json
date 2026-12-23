@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Cuando el visor está en suspensión, ponérselo lo activa, igual que el botón de encendido (sensor de proximidad entre los lentes). Desactivado: solo lo activa el botón de encendido. Activado de forma predeterminada.",
  "settings.logs.label": "Registros",
  "settings.logs.text": "Los servicios del visor y SteamVR guardan registros que ayudan a encontrar la causa de un problema, cada uno con un tamaño máximo para no llenar nunca el almacenamiento. Desactivado: no se guarda ninguno. El cambio se aplica por completo en el siguiente arranque del visor. Activado de forma predeterminada.",
+ "video.refreshRateExperimental": "Experimental: {0}",
  "touch.left": "Control Touch izquierdo",
  "touch.right": "Control Touch derecho",
  "touch.forget": "Olvidar",

@@ -22,13 +22,18 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 
 #include "quest1_display_proto.h"
 #include "quest1_direct_proto.h"
+#include "quest1_rate.h"
 #include "quest1_vblank_phase.h"
 
 #define QD_DISPLAY ((VkDisplayKHR)(uintptr_t)0x51d1500d)
 #define QD_MODE ((VkDisplayModeKHR)(uintptr_t)0x51d1500e)
+#define QD_MODE_AT(i) ((VkDisplayModeKHR)((uintptr_t)QD_MODE + (i))) // the panels' other rates, where they take some (qd_rates)
 #define QD_NAME "Valve Corporation Quest1 (virtual)"
 
 static uint32_t qd_width = 2448, qd_height = 1360, qd_mhz = 72000;
+static struct q1_modes qd_modes;       //!< the modes after the first (quest1_rate.h); none: the panels take one rate
+static _Atomic uint32_t qd_want_hz; //!< the rate vrcompositor presents for, by its name, 0: it has not said
+static uint64_t qd_period_ns(void); // quest1_display_vblank.c
 //! How long a present waits for the driver to publish the next frame's pose (QD_POSED). If it returns before,
 //! vrcompositor may render that frame with the previous pose while Monado's warp re-projects it from the new one: a
 //! frame of head motion off, the whole image trembled (2026-11-09). 4 ms ran out 6-9 times a second with the
@@ -102,11 +107,12 @@ static void qd_trace(const char *what)
 		return;
 	uint64_t t = now_ns();
 	LOG("trace %-12s %8.3f ms (vblank phase %6.3f ms) tid %ld\n", what, (t % 1000000000ull) / 1e6,
-	    (t % (1000000000000ull / qd_mhz)) / 1e6, (long)syscall(SYS_gettid));
+	    (t % qd_period_ns()) / 1e6, (long)syscall(SYS_gettid));
 }
 static pthread_once_t qd_once = PTHREAD_ONCE_INIT;
 
-static uint32_t qd_measured_mhz(void); // quest1_display_vblank.c
+static uint32_t qd_rate_mhz(uint32_t hz); // quest1_display_vblank.c
+static void qd_read_modes(void);          // quest1_display_vblank.c
 static void qd_phase_ready(void);      // quest1_display_vblank.c
 
 static void qd_init(void)
@@ -119,12 +125,17 @@ static void qd_init(void)
 	// announces, vrcompositor tried to switch to it ("Request to change refresh to 71.819168Hz (hmdsupport:0
 	// graphicsdevicesupport:1)") and stayed at this mode's 72.00, so vrlink answered "still at 72.00 Hz" and the
 	// PC's frames slid across the panels' vsync (a whole period every ~5.5 s).
-	uint32_t m = qd_measured_mhz();
+	uint32_t m = qd_rate_mhz(Q1D_HZ_BASE);
 	if (m)
 		qd_mhz = m;
-	if ((s = getenv("QUEST1_DISPLAY_HZ")))
+	// Samsung's panels take other rates too: a mode each, which SteamVR's refresh rate setting chooses (quest1_rate.h)
+	qd_read_modes();
+	if ((s = getenv("QUEST1_DISPLAY_HZ"))) {
 		qd_mhz = (uint32_t)(atof(s) * 1000);
-	LOG("display: mode %ux%u @ %.3f Hz (%s)\n", qd_width, qd_height, qd_mhz / 1000.0, m ? "the panels' measured rate" : "nominal");
+		qd_modes.n = 1;
+	}
+	LOG("display: mode %ux%u @ %.3f Hz (%s), %u mode%s\n", qd_width, qd_height, qd_mhz / 1000.0, m ? "the panels' rate" : "nominal",
+	    qd_modes.n, qd_modes.n > 1 ? "s" : "");
 }
 
 // The rest, in this order (one translation unit with quest1_compat.c):

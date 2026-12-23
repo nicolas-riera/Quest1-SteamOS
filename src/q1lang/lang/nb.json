@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Når headsettet sover, vekkes det når du tar det på, akkurat som med av/på-knappen (nærhetssensoren mellom linsene). Av: bare av/på-knappen vekker det. På som standard.",
  "settings.logs.label": "Logger",
  "settings.logs.text": "Headsettets tjenester og SteamVR fører logger som hjelper med å finne årsaken til et problem, hver med en størrelsesgrense slik at lagringen aldri blir full. Av: ingen føres. Endringen gjelder fullt ut ved neste oppstart av headsettet. På som standard.",
+ "video.refreshRateExperimental": "Eksperimentelt: {0}",
  "touch.left": "Venstre Touch-kontroller",
  "touch.right": "Høyre Touch-kontroller",
  "touch.forget": "Glem",

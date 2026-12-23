@@ -11,6 +11,9 @@
  * the picture and the head's pose are 3 ms fresher. Anything else in the frame, the dashboard, a controller's model, a
  * notification, and it is 12.5 again at the next vsync; back to 9.5 after a second without.
  *
+ * At 90 Hz a period (11.1 ms) is shorter than that: the tick then comes Q1_TICK_AFTER_VSYNC_NS after the vsync before, about
+ * where 12.5 ms put it at 72, and the warp has what is left (docs/direct-scanout.md, "90 Hz").
+ *
  * No Monado in here: test_tick_lead.c checks it on the PC (tests/test_native.py).
  */
 #pragma once
@@ -22,11 +25,14 @@
 
 #define Q1_TICK_LEAD_STREAM_NS 9500000
 #define Q1_TICK_LEAD_ALONE 72u
+#define Q1_TICK_AFTER_VSYNC_NS 1200000
 
-//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them.
+//! At each vsync; `alone`: the frame shown last is a stream's picture and nothing else. `n` counts them. `period`: a vsync's.
 static inline int64_t
-q1_tick_lead(uint32_t *n, bool alone)
+q1_tick_lead(uint32_t *n, bool alone, int64_t period)
 {
 	*n = alone ? (*n < Q1_TICK_LEAD_ALONE ? *n + 1 : *n) : 0;
-	return *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
+	const int64_t lead = *n >= Q1_TICK_LEAD_ALONE ? Q1_TICK_LEAD_STREAM_NS : Q1D_TICK_LEAD_NS;
+	const int64_t most = period - Q1_TICK_AFTER_VSYNC_NS;
+	return lead < most ? lead : most;
 }

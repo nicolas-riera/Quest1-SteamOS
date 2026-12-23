@@ -159,7 +159,8 @@ quat_nlerp(const float *a, const float *b, float s, float *o)
 static void
 warp_read_knobs(struct mdp_direct *D, int64_t now)
 {
-	if (now - D->knobs.read_ns < 500 * U_TIME_1MS_IN_NS) {
+	const uint32_t hz = __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED);
+	if (now - D->knobs.read_ns < 500 * U_TIME_1MS_IN_NS && D->knobs.hz == hz) {
 		return;
 	}
 	char pb[sizeof(mdp_files.perf)], buf[sizeof(mdp_files.reproj)];
@@ -172,16 +173,17 @@ warp_read_knobs(struct mdp_direct *D, int64_t now)
 	reproj_exists = mdp_files.reproj_exists;
 	pthread_mutex_unlock(&mdp_files.lock);
 	D->knobs.read_ns = now;
+	D->knobs.hz = hz;
 	D->knobs.off = !MDP_WARP_DEFAULT_ON;
 	D->knobs.yaw_deg = 0;
 	// every fresh frame is warped: shown raw when within 0.2 deg (to save the warp's GPU time), the image jumped
 	// between warped and unwarped frames as the head moved a little (user, 2026-11-08: "micro-tremors at each heartbeat";
 	// gone with thr=0, A/B worn). Meta's timewarp never shows a frame unwarped either.
 	D->knobs.thr_deg = 0.0f;
-	D->knobs.scan_ms = MDP_SCAN_MS;
+	D->knobs.scan_ms = mdp_of_period(MDP_SCAN_MS);
 	D->knobs.delay_ms = 0;
 	D->knobs.lead_ms = MDP_TICK_LEAD_DEFAULT_MS;
-	D->knobs.display_delay_ms = MDP_DISPLAY_DELAY_DEFAULT_MS;
+	D->knobs.display_delay_ms = mdp_of_period(MDP_DISPLAY_DELAY_DEFAULT_MS);
 	D->knobs.sign = 0;
 	D->knobs.rx_deg = D->knobs.ry_deg = D->knobs.rz_deg = 0;
 	// perf knobs (not the re-projection ones): "early" answers the layer's present wait as soon as the frame is

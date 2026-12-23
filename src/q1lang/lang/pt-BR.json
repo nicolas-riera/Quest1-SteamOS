@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Quando o headset está em suspensão, colocá-lo o ativa, como o botão liga/desliga (sensor de proximidade entre as lentes). Desativado: só o botão liga/desliga o ativa. Ativado por padrão.",
  "settings.logs.label": "Registros",
  "settings.logs.text": "Os serviços do headset e o SteamVR mantêm registros que ajudam a encontrar a causa de um problema, cada um com limite de tamanho para nunca encher o armazenamento. Desativado: nenhum é mantido. A mudança vale por completo na próxima inicialização do headset. Ativado por padrão.",
+ "video.refreshRateExperimental": "Experimental: {0}",
  "touch.left": "Controle Touch esquerdo",
  "touch.right": "Controle Touch direito",
  "touch.forget": "Esquecer",

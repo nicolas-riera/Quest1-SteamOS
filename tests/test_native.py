@@ -55,6 +55,7 @@ NATIVE = [
     ("src/q1track/test_q1ctlpick.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
     ("src/v4l2shim/test_vrlink_caps.c", "c", ["-std=gnu11"]),
+    ("src/v4l2shim/test_vrlink_rates.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_registry.c", "c", ["-std=gnu11"]),
@@ -97,12 +98,14 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_tick_lead.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_refresh.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_rate.c", "c", ["-std=gnu11", "-lm"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
 ]
 

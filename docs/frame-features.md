@@ -139,5 +139,5 @@ covers it.
   `steamvr/performanceSteamOSManagerCustomProfile`, `powersaveSteamOSManagerCustomProfile` and
   `powersaveResolution`, `powersaveFovScale`, `powersaveFramesToThrottle`, `powersaveRefreshRate`; the dashboard's
   "System profile" slider appears when both names are set. Not set here (no profile slider, see above).
-- The "Refresh Rate" slider needs several rates from the driver (`Prop_DisplayAvailableFrameRates_Float_Array`); the
-  panels only run at 72 Hz.
+- The "Refresh Rate" slider needs several rates from the driver (`Prop_DisplayAvailableFrameRates_Float_Array`): Samsung's
+  panels give 72, 90 and 104 Hz (docs/direct-scanout.md, "90 Hz" and "104 Hz"), AUO's one.

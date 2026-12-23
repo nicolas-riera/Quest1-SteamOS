@@ -32,6 +32,7 @@
  "settings.wakeOnPutOn.text": "Ha a headset alszik, a felvétele felébreszti, ahogy a bekapcsológomb is (a lencsék közötti közelségérzékelő). Ki: csak a bekapcsológomb ébreszti fel. Alapból bekapcsolva.",
  "settings.logs.label": "Naplók",
  "settings.logs.text": "A headset szolgáltatásai és a SteamVR naplókat vezetnek, amelyek segítenek megtalálni a hibák okát; mindegyik méretkorlátos, így sosem telik meg a tárhely. Ki: nem készülnek naplók. A változás a headset következő indításakor lép teljesen érvénybe. Alapból bekapcsolva.",
+ "video.refreshRateExperimental": "Kísérleti: {0}",
  "touch.left": "Bal Touch kontroller",
  "touch.right": "Jobb Touch kontroller",
  "touch.forget": "Elfelejtés",
