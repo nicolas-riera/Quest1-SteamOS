@@ -1074,3 +1074,7 @@ now once per sample: 95 ms.
 **Skeletal Input reads back** (open since section 13): with no scene application, `skelcheck.cpp` gets both skeletons
 active, 31 bones, "full" tracking level, both motion ranges, and curl and splay summaries that follow the fingers. The empty
 answer of 2026-12-04 was the scene application's.
+
+**A short loss of the hand: left as it is.** While the hand is lost (under 0.3 s) the driver publishes nothing. Drawn on from its
+last samples instead, the simulator's "reach, tracking lost" came out the same (error 66.9 and 67.4 mm, 60.6 and 61.0 on other
+seeds), so the driver was not changed.
