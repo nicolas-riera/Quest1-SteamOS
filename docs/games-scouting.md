@@ -1,0 +1,181 @@
+# Games on the headset itself: scouting x86 (FEX, Proton) and Android (Lepton)
+
+2026-12-23, for whoever picks up [#69](https://github.com/nicolas-riera/Quest1-SteamOS/issues/69) (x86 games) and
+[#94](https://github.com/nicolas-riera/Quest1-SteamOS/issues/94) (Android games), both planned for after the first release.
+**Nothing here ran on the headset.** Each fact is marked:
+
+- **[P] proven**: run on the PC, in QEMU, on the headset's kernel source with our patches ("How it was tried", at the end);
+- **[R] read**: in a source, a configuration, a recorded file of the headset or a public project's notes;
+- **[G] guessed**: to be checked first.
+
+## In short
+
+| | Feasible? | What stands in the way |
+| --- | --- | --- |
+| Windows games (Proton) | **Yes for the CPU side: x86-64 and i386 Windows programs already run on the headset's kernel as it is [P].** | The GPU: Direct3D needs the DXVK-Sarek fork instead of Valve's DXVK, the Adreno 540 has no BC textures and no geometry shaders, and Proton's container must be given our Vulkan stack. |
+| x86 Linux games (FEX's Linux side) | Yes with three small kernel additions [P], but after Windows games: more work, fewer games. | Also an x86 graphics driver: Mesa's Turnip has no 5xx support, so FEX's Vulkan "thunks" to our own library. |
+| Android games (Lepton) | **The container side, yes: Android 11 starts on the headset's kernel [P], and so do rootless podman, its network and binder with one small kernel patch and two options off [P].** The Quest 2 port runs Open Brush at 72 fps on Linux 4.19 [R]. | The GPU inside the container (Lepton expects Turnip; here Meta's Android 10 driver under Android 11), then SteamVR's Android client on it, then memory. |
+
+Memory decides which titles, more than anything above: with the dashboard hidden, 1.08-1.23 GB are available
+([performance.md](performance.md), 2026-12-21).
+
+## #69: x86 games
+
+### Two ways, only one worth starting with
+
+On the Steam Frame a Windows game does **not** go through FEX's Linux emulator. Valve's Proton for arm64 is an arm64 program: Wine is
+native, and only the game's own code is translated, by FEX built as two Windows libraries (`libarm64ecfex.dll` for x86-64,
+`libwow64fex.dll` for i386) [R: Proton's `Makefile.in`, branch `proton_11.0`]. So there is no x86 root file system, no 32-bit ARM
+code, and Vulkan is called by native arm64 code: our own library can serve it. The Quest 2 port runs OneShot that way
+([its docs/PROTON.md](https://github.com/URFAVF3MBOY/quest2-steamos/blob/main/docs/PROTON.md)) [R].
+
+x86 **Linux** games do need FEX's Linux side (`FEXInterpreter`), an x86 root file system and an x86 graphics driver.
+
+### Requirements
+
+| Requirement | State on this headset | Evidence | Fix and size |
+| --- | --- | --- | --- |
+| **Proton: kernel** | **Enough as it is.** x86-64 and i386 test programs (4 threads, 400,000 interlocked increments, SSE2) give the right result | [P] Armada's Proton 11 (`v11.0-20261203-7`) on `Image.base`: 6 s each, emulated | none |
+| Proton: CPU instructions | Valve and Armada build it with `-march=armv8.2-a` [R]; the Kryo 280 is ARMv8.0. The missing atomics are emulated by our kernel (`kernel/lse_emul.c`) | [P] 150,000-190,000 traps for such a test program; [R] 5530 such instructions in DXVK-Sarek's `d3d9.dll`, 394 in `libarm64ecfex.dll` | works; costs ~140 ns each ([performance.md](performance.md)). A Proton built for `armv8-a` removes it: a flag and a build in Valve's SDK container |
+| Proton: 39-bit addresses | Wine looks for the real limit itself (`get_host_addr_space_limit`) [R] | [P] the tests above ran with 39 bits | none. A game that asks for fixed high addresses may still fail [G] |
+| Proton: features of the CPU | Wine reads the ID registers only when the kernel offers them (`HWCAP_CPUID`, Linux 4.11). Here it does not, so FEX believes there is no AES, CRC32 or SHA | [R] `ntdll/unix/system.c` | optional: the ID register patch below |
+| Proton: synchronisation | no ntsync, no `futex_waitv`: Wine's server does it | [P] "using server-side synchronization" | slower in games with many threads; no small fix |
+| **Steam's container** (pressure-vessel, Steam Linux Runtime 4 arm64, which Proton requires) | **Works as it is** | [P] `run -- sh` and a whole `proton waitforexitandrun` in it, exit code 0 | none for the CPU side |
+| ... with our GPU stack inside | Not there: the container must see `/opt/hybris`, `/system`, `/vendor`, `/apex` and our `libvulkan.so.1`; Android's property area belongs to root, which bionic refuses in a user namespace | [R] the same three problems were solved for Chromium's Flatpak sandbox ([desktop.md](desktop.md), `src/bionictls/bionicprops.c`) | first test outside the container (a tool manifest without `require_tool_appid`); then a launch wrapper. Small, then medium |
+| **Vulkan version** | 1.1.128. Valve's DXVK needs 1.3, VKD3D-Proton (Direct3D 12) too | [R] `recon/vulkaninfo_hybris.txt`; `DxvkVulkanApiVersion` in DXVK's `dxvk_instance.h` | **Direct3D 12: impossible.** Direct3D 8-11: DXVK-Sarek |
+| **DXVK version** | [DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek) (1.10.x kept alive, Vulkan 1.1): of its extensions only the surface and the swapchain are required, and what the GPU lacks is left off instead of refused. DXVK 1.10.3 itself demands geometry shaders, BC textures, `multiViewport`, `occlusionQueryPrecise`: all false here | [R] both sources against the recorded features | Armada's Proton holds Sarek and picks it by itself when the GPU has no Vulkan 1.3. **No build of ours needed for the first test** |
+| BC textures (DXT1-5, BC4-7) | `textureCompressionBC = false`. Nearly every 3D PC game ships them; Sarek reports them as unsupported, it does not decode them | [R] | decode in our Vulkan library, as [bionic-vulkan-wrapper](https://github.com/leegao/bionic-vulkan-wrapper) does for old Adreno drivers. To RGBA8 it is 4-8 times the memory (its author measured 2 GB against 700 MB with ETC2 for one game): **ETC2 is the only target that fits**. Large |
+| Geometry and tessellation shaders, stream output | absent from the GPU's driver | [R] | games that need them draw wrong or not at all. No fix |
+| OpenGL games | software only (llvmpipe): Zink did not start on this driver ([steam-gpu.md](steam-gpu.md)) | [R] | fine for a small 2D game, hopeless for 3D. WineD3D goes through OpenGL, so it is no way out either |
+| A flat game's window | Steam's X screen, shown as an overlay by `src/q1desktop`; our Vulkan library presents to X11 windows (`quest1_wsi_x11.c`) | [R] [desktop.md](desktop.md), [steam-gpu.md](steam-gpu.md) | likely works [G] |
+| Ruby games (RPG Maker XP/VX/Ace, OneShot) | close at once on every arm64 Proton: Ruby looks for x86 code in `_isatty` that Wine leaves out of its ARM64EC build | [R] still so in Valve's `dlls/msvcrt/file.c` | the Quest 2 port's `q2rubyfix` (17 bytes in Proton's `ucrtbase.dll`; MIT, credit it). It edits a file of Proton at run time: in a Proton **we or Armada** build, fix the source instead, so that AGENTS.md's "never patch Valve's binaries" holds |
+| **FEX's Linux side: ID registers** | FEX reads them first: illegal instruction | [P] SIGILL on `Image.base` | emulate the reads (Linux 4.11, 77c97b4ee212): 50 lines, no risk seen |
+| ... `MAP_FIXED_NOREPLACE` | 4.4 ignores the flag, so FEX takes the 39-bit address space for a larger one and stops (64-bit programs) | [P] | Linux 4.17's flag in `do_mmap`: 11 lines |
+| ... `openat2(RESOLVE_IN_ROOT)` | missing: programs load no library from the x86 root file system | [P] | on top of the kernel's own `file_open_root()`: 43 lines |
+| ... all three together | static and dynamic x86-64, static i386 programs run | [P] `uname -m` says `x86_64`, bash and coreutils work | each unaligned atomic then prints "Unhandled fault: alignment fault" in the kernel log: silence it too |
+| ... x86 root file system | the Frame's is 964 MB with Turnip, useless here. squashfs is in the kernel (LZ4, XZ, no zstd), EROFS is not | [R] | a plain folder will do |
+
+### Memory
+
+Python, Wine's services and the server took **~86 MB** on top of the container for a program that does nothing [P]. FEX's translated
+code comes on top (tens to hundreds of MB [G]). With ~1.1 GB available, a title should need **less than ~700 MB** in all: 2D and older
+Direct3D 9 games. `q1-memguard` must first count Wine's processes as applications ([performance.md](performance.md), 2026-12-21), or a
+hungry game ends Steam's interface, and SteamVR with it.
+
+### Plan
+
+1. **On the PC**: DXVK-Sarek's test programs, or a small Direct3D 9 one, on our Vulkan library with a layer that reports the Adreno's
+   features, to see what it asks for before the headset is touched. A test Proton with the Ruby fix in its source, built for `armv8-a`.
+2. **First headset test: a Windows console program**, no graphics: Armada's Proton unpacked on `/userdata`, `wine` started by hand as
+   `steamos`, SteamVR **stopped**. It confirms the results above on the real CPU. Read `/sys/module/lse_emul/parameters/count` around it.
+3. **Then one Direct3D 9 test program** (a triangle, then an uncompressed texture) outside the container, with our `libvulkan.so.1`
+   (`QUEST1_VKSHIM_WSI=1`). Before Steam: the memory guard's list.
+4. **One title**: a 2D one, small, without BC textures. OneShot (OpenGL, so on the CPU, plus the Ruby fix) is the one another port
+   has already proven; a Direct3D 9 2D game is the better proof of the GPU path.
+5. Steam's own launch: the tool in `compatibilitytools.d`, the GPU stack inside the container.
+6. Only then BC to ETC2, and the x86 Linux side with its three kernel additions.
+
+Risks: **memory first** (AGENTS.md, section 2: never start the first title next to a starting Steam or SteamVR, log
+`/proc/meminfo` to `/userdata`, a time limit on everything); a GPU hang from shaders this driver never saw, which takes SteamVR
+down; heat. VR games through Proton (its `vrclient` and `wineopenxr`) are a second project: not looked at.
+
+## #94: Android games through Lepton
+
+### What Lepton is, from its sources
+
+Valve publishes it: [frame-public/lepton](https://gitlab.steamos.cloud/frame-public/lepton) (read at v3.3.10; the scripts are MIT). What matters
+here [R]:
+
+- **Android 11** (API 30), arm64 only; an Android 14 image is in the same repository, so a later Lepton may switch.
+- Everything in the container runs as **one user** (`--userns=keep-id:uid=0,gid=0`), Android's `bpfloader` and `lmkd` are off.
+- `podman run --rootfs X:O`, two overlay volumes (`/data`, the app), **pasta** for the network. **No iptables, no nf_tables**: that
+  question of #94 is closed.
+- Each container mounts its **own binderfs** and falls back on nothing.
+- SteamVR's client for Android is `bin/androidarm64/vrclient.so` of the headset's SteamVR, mounted in and set as the OpenXR runtime.
+
+### Requirements
+
+| Requirement | State on this headset | Evidence | Fix and size |
+| --- | --- | --- | --- |
+| **podman, crun, conmon, pasta, catatonit** | not in the image | #94 | packages in `device/`. crun 1.21 and podman 5.4 run on 4.4 as they are [P] |
+| Namespaces, seccomp, capabilities | Lepton's own seccomp file, its capabilities and `--cgroupns=private` pass (there is no cgroup namespace before 4.6: crun goes on without) | [P] | none. The user's supplementary groups must stay (`--group-add keep-groups`, which Lepton passes): without group 3003 even `--network=none` fails |
+| cgroup v2 | memory and pids only; delegation works | [P] with `cgroup_manager = "cgroupfs"` | the user's systemd as manager is untried |
+| `--ulimit nice=20:20` | refused where the session has no nice limit | [P]; the cause of Armada's fix e555e5b3 [R] | `steam.service` has `LimitNICE=-10`, so it should pass here [G]; else drop the argument |
+| **Overlay mounts in a user namespace** (`--rootfs X:O`, `-v X:/data:O`) | refused: overlayfs allows it from 5.11, FUSE (fuse-overlayfs) from 4.18 | [P] both `EPERM` on `Image.base` | **FUSE in user namespaces**: Linux 4.18's idea on 4.4's code, 5 files, 35 lines added. With it both forms work, whiteouts included [P]. fuse-overlayfs must be the C version (1.x): 2.x needs `openat2` [R, Quest 2 port] |
+| ... without a kernel change | the overlay mounted by root beforehand and bound into the container works | [P] | a root helper: more code, and it does not solve the next line |
+| Android's storage (`/storage/emulated`) | with `CONFIG_SDCARD_FS=y`, Android 11 chooses sdcardfs, which a rootless container may not mount: its storage service aborts [R, Quest 2 port]. Without it Android uses FUSE, so the patch above again | [R] | `CONFIG_SDCARD_FS` off. To check: nothing of Meta's that we start needs it [G] |
+| **Network** (pasta) | refused: `CONFIG_ANDROID_PARANOID_NETWORK` wants the real root for any tunnel | [P]; group 3005 does not help [P] | the option off: pasta then works, a page fetched through it [P]. All programs may then open sockets, as on any Linux. `aid_inet` in `device/` becomes useless, not harmful |
+| **binder** | the driver has one context per device name, and takes the names from its `devices` parameter | [P] `binder.devices=binder,hwbinder,vndbinder,anbox-binder,anbox-hwbinder,anbox-vndbinder` **on the kernel's command line** makes them, no new kernel; a transaction between two processes of a rootless container goes through (protocol 8) | one word in `tools/build-boot.sh`'s `CMDLINE`, a udev rule, and the three nodes bound at `/dev/binderfs/`. **No binderfs backport needed**; the price is one Android app at a time. Meta's tracking keeps its own contexts |
+| ashmem / memfd | both there | [P] | Lepton uses ashmem when `/dev/ashmem` exists; Android 11 opens `/dev/ashmem<boot id>`, so bind it under that name too [R, Quest 2 port] |
+| **Android 11 on Linux 4.4** | **it starts and stays up**: Waydroid's LineageOS 18.1 (its public image, not Lepton's), as root, the three `anbox-*` nodes as its binder, `sys.boot_completed=1` after 150 s of emulation, the display service connected to a headless weston | [P] `Image.base`, no kernel change. [R] the OnePlus 5, same SoC and Linux 4.4, has LineageOS from 14.1 to 22.2; a Waydroid developer: no binderfs needed there ([waydroid#2](https://github.com/waydroid/waydroid/issues/2)) | none. Two things learnt: `lmkd` quits on this kernel (no killer driver, pressure files or memory cgroup v1 for it [G]) and takes the boot with it, but Lepton turns it off itself [R]; `/data` needs a file system with user attributes (ext4, not tmpfs), or its databases do not open |
+| BPF | none for cgroups on 4.4. Android 11 looks at the kernel's version itself and goes without below 4.9 (`BpfUtils.cpp`); an Android 14 image is another matter | [R]; [P] the start above | none for the Android 11 image |
+| `androidboot.mode` | Android's init reads `/proc/cmdline`: `charger` after a start by the USB cable means no boot | [R, Quest 2 port] | a copy of the line with `normal`, bound over it |
+| A Wayland compositor | Lepton always mounts one and its display service connects to it, VR games included. Steam runs on Xvfb here | [R] `mounting.sh` | a headless one just for it (weston or labwc). Small |
+| **GPU driver in the container** | Lepton's default is Turnip: no 5xx. `LEPTON_USE_QCOM_DRIVER=true` sets `vulkan=adreno`, OpenGL ES through ANGLE and the `qti-display` allocator | [R] | in the container: Meta's `vulkan.msm8998.so` and its libraries from `/vendor` (read-only binds, never copies), under the name `vulkan.adreno.so`. An Android 10 driver under Android 11 is a pairing Android supports (its own matrix still lists allocator 2.0 and mapper 2.1), but Lepton is built without the vendor library set (`BOARD_VNDK_RUNTIME_DISABLE`), so missing libraries are likely [G]. Medium |
+| ... its device node | Lepton binds `/dev/dri/renderD128` over `/dev/kgsl-3d0`: podman fails, there is no such node | [R] | bind the real `/dev/kgsl-3d0` and `/dev/ion` |
+| ... graphics memory | `qti-display` was changed by Valve to allocate from the msm DRM driver, which we do not have | [R] patch `1003-Replace-ION-with-MSM-DRM-GEM-buffers` | Meta's `gralloc.msm8998.so` (ION, allocator 2.0 and mapper 2.1, which Android 11 still accepts), or `qti-display` rebuilt without that patch. **The largest unknown** |
+| **SteamVR's client on that driver** | it shares images and timeline semaphores as file descriptors. The driver has no timeline semaphores and exports none | [R] [adreno-vk-extensions.md](adreno-vk-extensions.md); VRChat crashed on exactly this on the Quest 2 | our Vulkan layer built for Android (NDK) and put in through Lepton's own list of layers. Its shared counter in a memfd is the same idea as the Quest 2 port's. Large |
+| SteamVR's sockets | abstract Unix sockets: one network namespace each | [R, Quest 2 port] `q2vrrelay` mirrors them; before that it used the host's network | start with `--network=host`, which needs neither pasta nor a relay (Android then has no DNS). Later the relay |
+| `pidbridge` | a user service of the Frame, missing here | #94; not named in Lepton's scripts [R] | likely wanted by SteamVR or Steam, not by the container [G] |
+
+What **armada-os** does ([packages/lepton](https://github.com/armada-os/armada/tree/main/packages/lepton)) [R]: its own compatibility tool that
+copies only Lepton's scripts, links the rest of Valve's installation, and replaces single functions of the shell library (`podman()`,
+`setup_podman_mounts`, `setup_props`). Commit e555e5b3 (Lepton 3.3): drops the `nice` limit, rebuilds the display service for the new
+`lepton.active_app_id`, waits for it on a queue of its own, installs with `pm` instead of `adb`, links every file of Valve's (the `.acl`
+files matter, and `setfacl` must be installed). **That shape fits us exactly**: nothing of Valve's is edited, and each line above that
+says "bind" or "drop" is a few lines of shell in it.
+
+### Memory
+
+An idle Android 11 took **~400 MB** (3297 to ~2895 MB available) [P]: all of LineageOS, its launcher, its 32-bit side and software
+rendering, where Lepton is arm64 only and trimmed, but without any GPU buffer. With ~1.1 GB available, **~700 MB are left for the
+game** and its textures; Open Brush's own need is not known. On the Quest 2 (6 GB), VRChat leaves about 200 MB free [R]: it
+cannot fit here. Open Brush is the right first title.
+
+### Plan
+
+1. **On the PC**: the kernel changes as real patches with their tests (`tools/vm`), then Lepton's real image in the same
+   machine with `LEPTON_FORCE_SOFTWARE=true`, Valve's own switch to run it without a GPU (the image comes with Steam: from the
+   user's own installation, never into the repository). Waydroid's image proves the kernel already; this one proves the rootless form.
+2. **First headset test: the container alone.** SteamVR and Steam stopped, a boot image with the changes, podman with a busybox root,
+   then Lepton's `dev` context in software. Watch memory; a time limit on it.
+3. **The driver**: `vulkaninfo`-like program for Android in that container on Meta's driver, then an allocation through gralloc.
+4. `hello_xr` for Android against the running SteamVR (host network), with our layer. This is where semaphores and image sharing show.
+5. Open Brush, dashboard hidden.
+
+Risks: **memory** (an Android system beside SteamVR: this very launch froze the headset on 2026-12-15); services of Android at normal
+priority starving the tracking (the Quest 2 port runs them low, the game normal); a second user of Meta's GPU driver under
+another Android release; and a Lepton update that moves everything: check its version before applying each change, do nothing when
+it is unknown.
+
+## Kernel changes worth making, all optional until then
+
+None is needed by today's release. Sizes are of the experiment, not of a reviewed patch.
+
+| Change | For | Size | Safe? |
+| --- | --- | --- | --- |
+| `binder.devices=...` on the command line | Lepton | one word | yes: three more device nodes |
+| `CONFIG_ANDROID_PARANOID_NETWORK` off | Lepton (pasta) | config | yes for Linux programs; check Meta's tracking service still starts |
+| `CONFIG_SDCARD_FS` off | Lepton (storage) | config | likely; same check |
+| FUSE in user namespaces | Lepton (overlays, storage) | 5 files, +35/-19 | medium: any user may then mount FUSE. Needs a review next to 4.18's 8cb08329b080, 73f03c2b4b52 and 4ad769f3c346 (4.4 has no owner namespace on file systems) |
+| `MAP_FIXED_NOREPLACE` | FEX (Linux side); any recent program | 11 lines | yes: 4.17's own code |
+| ID register reads | FEX (Linux side); faster Proton | 50 lines | yes; must not announce the emulated atomics as real |
+| `openat2`, the subset FEX uses | FEX (Linux side) | 43 lines | risky if programs take it for the whole call: glibc and systemd probe it. Other `resolve` values must keep failing |
+
+## How it was tried
+
+The kernel of `tools/build-boot.sh vm` (Meta's 4.4.205 and all our patches) for QEMU 10's `virt` board, on a **Cortex-A72: ARMv8.0,
+no atomics, like the Kryo 280**, with the headset's own values for 39-bit addresses, namespaces, netfilter, binder, ashmem, paranoid
+network and SELinux (`Image.base`). ION, KGSL and everything of the SoC are absent: **no GPU result can come from here**. `Image.scout` adds the changes of the
+table above. Userspace: Debian 13 arm64 (podman 5.4.2, crun 1.21, pasta, fuse-overlayfs 1.x), FEX 2612.1 from its own archive
+(the ARMv8.0 build), Steam Linux Runtime 4 arm64 (4.0.20261209), Armada's Proton, Waydroid's LineageOS 18.1. Times are an emulator's: they say nothing about speed.
+
+- `Image.base`, as user 1000. Present: user, mount, pid, net, ipc and uts namespaces, `memfd_create`, `statx`, `pidfd_open`, `execveat`,
+  seccomp filters, ambient capabilities; proc, sysfs, tmpfs, devpts and mqueue mounts in a user namespace. Missing: `clone3`, `close_range`,
+  `openat2`, `faccessat2`, `pidfd_getfd`, `membarrier`, `userfaultfd`, `rseq`, `io_uring`, `futex_waitv`, `copy_file_range`, the new mount calls,
+  cgroup and time namespaces, seccomp's user notification. Missing ones that did not matter to crun, podman or Wine: all of them.
+- Proton's first start, making its prefix inside the container, had not finished after 10 minutes of emulation and was stopped; the
+  next start ran the test program to its end in 41 s, exit code 0. Not looked into.
+- Android was started as root, not in rootless podman: Waydroid's image needs its many users, Lepton's was changed not to.
+- Not tried: Lepton itself (it comes with Steam only), Android's storage through FUSE in a rootless container, any Direct3D or Vulkan
+  call, any game, anything on the Kryo.
