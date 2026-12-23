@@ -38,7 +38,7 @@ COMPONENTS = {
                                    "device/holo-update.sh"], build=None,
                              tests=["tests/test_update.py", "tests/test_update_steam.py"],
                              headset="an update from one release to the next, a version that does not start, the boot partitions"),
-    "app": dict(owns=["app/"], build="go", tests=[], headset="the flash, on a real Quest 1"),
+    "app": dict(owns=["app/"], build="cargo", tests=[], headset="an installation, a backup and a restore, on a real Quest 1"),
     # --- native code: the driver, the layer, Monado ------------------------------------------------------------
     "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
                            entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"]),
@@ -216,7 +216,7 @@ def owner(path):
 
 
 def gap_report():
-    rows, levels = [], {"host": 0, "sdk": 0, "holo": 0, "go": 0, None: 0}
+    rows, levels = [], {"host": 0, "sdk": 0, "holo": 0, "cargo": 0, None: 0}
     for name, c in sorted(COMPONENTS.items()):
         levels[c["build"]] += 1
         rows.append((name, c["build"] or "-", len(c["tests"]), c.get("headset") or ""))
@@ -227,7 +227,7 @@ def gap_report():
     out.append("")
     out.append("%d components: %d with a unit test, %d without" % (len(COMPONENTS), tested, len(COMPONENTS) - tested))
     out.append("compile check on a PC: %d host, %d with the public SDKs, %d Go; %d only in prebuilt.yml (Holo root);"
-               " %d nothing to build" % (levels["host"], levels["sdk"], levels["go"], levels["holo"], levels[None]))
+               " %d nothing to build" % (levels["host"], levels["sdk"], levels["cargo"], levels["holo"], levels[None]))
     return "\n".join(out)
 
 

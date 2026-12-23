@@ -74,8 +74,15 @@ pub fn scrub(text: &str) -> String {
             word.push(c);
             continue;
         }
-        let serial = word.len() == 14 && word.chars().any(|c| c.is_ascii_digit()) && word.chars().any(|c| c.is_ascii_uppercase()) && !word.chars().any(|c| c.is_ascii_lowercase());
-        if serial { out += &format!("…{}", &word[10..]) } else { out += &word }
+        let serial = word.len() == 14
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_uppercase())
+            && !word.chars().any(|c| c.is_ascii_lowercase());
+        if serial {
+            out += &format!("…{}", &word[10..])
+        } else {
+            out += &word
+        }
         word.clear();
         out.push(c);
     }

@@ -9,8 +9,8 @@ pub type Picture = SharedPixelBuffer<Rgba8Pixel>;
 
 /// Without Steam on the PC: games people play on such a headset or on SteamOS, VR and not.
 const FALLBACK: &[u32] = &[
-    620980, 546560, 438100, 450390, 617830, 823500, 1592190, 629730, 448280, 739630, 620, 400, 220, 413150, 367520, 1145360, 504230,
-    105600, 292030, 1245620, 1086940, 427520, 264710, 268910, 588650, 646570, 1794680, 548430, 782330, 753640, 322330, 227300,
+    620980, 546560, 438100, 450390, 617830, 823500, 1592190, 629730, 448280, 739630, 620, 400, 220, 413150, 367520, 1145360, 504230, 105600, 292030, 1245620,
+    1086940, 427520, 264710, 268910, 588650, 646570, 1794680, 548430, 782330, 753640, 322330, 227300,
 ];
 const COLUMNS: usize = 8;
 const WIDTH: u32 = 240;
@@ -35,7 +35,12 @@ pub fn steam(stop: &Stop) -> Vec<Picture> {
 /// Eight columns of the games that are on the headset (Android still runs on it).
 pub fn meta(serial: &str, stop: &Stop) -> Vec<Picture> {
     let list = tools::adb(serial, &["shell", "pm", "list", "packages", "-3"], 15).unwrap_or_default();
-    let mut names: Vec<String> = list.lines().filter_map(|l| l.trim().strip_prefix("package:")).filter(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))).map(str::to_string).collect();
+    let mut names: Vec<String> = list
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("package:"))
+        .filter(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+        .map(str::to_string)
+        .collect();
     shuffle(&mut names);
     names.truncate(48);
     let urls: Vec<_> = names.iter().map(|p| format!("https://raw.githubusercontent.com/basti564/LauncherIcons/main/oculus_square/{p}.jpg")).collect();
@@ -65,10 +70,12 @@ fn installed(steam: &Path) -> Vec<u32> {
 }
 
 fn vdf_values(text: &str, key: &str) -> Vec<String> {
-    text.lines().filter_map(|l| {
-        let mut p = l.trim().split('"');
-        (p.nth(1)? == key).then(|| p.nth(1).map(str::to_string)).flatten()
-    }).collect()
+    text.lines()
+        .filter_map(|l| {
+            let mut p = l.trim().split('"');
+            (p.nth(1)? == key).then(|| p.nth(1).map(str::to_string)).flatten()
+        })
+        .collect()
 }
 
 /// A cover Steam keeps on this PC: librarycache/<id>/library_600x900.jpg, or one folder deeper.
@@ -124,23 +131,29 @@ fn shuffle<T>(v: &mut [T]) {
 fn columns(files: &[Vec<u8>], tall: u32, wide: u32) -> Vec<Picture> {
     const GAP: u32 = 13;
     let height = WIDTH * tall / wide;
-    let covers: Vec<_> = files.iter().filter_map(|d| image::load_from_memory(d).ok()).map(|i| i.resize_to_fill(WIDTH, height, image::imageops::FilterType::Triangle).to_rgba8()).collect();
+    let covers: Vec<_> = files
+        .iter()
+        .filter_map(|d| image::load_from_memory(d).ok())
+        .map(|i| i.resize_to_fill(WIDTH, height, image::imageops::FilterType::Triangle).to_rgba8())
+        .collect();
     if covers.is_empty() {
         return Vec::new();
     }
     let rows = (1800 / (height + GAP) + 1) as usize;
-    (0..COLUMNS).map(|c| {
-        let mut p = Picture::new(WIDTH, rows as u32 * (height + GAP));
-        let out = p.make_mut_bytes();
-        for r in 0..rows {
-            // a cover comes back as late as their number allows, never beside itself
-            let cover = &covers[(r * COLUMNS + c + r / covers.len().max(1)) % covers.len()];
-            let at = (r as u32 * (height + GAP) * WIDTH * 4) as usize;
-            out[at..at + cover.len()].copy_from_slice(cover);
-            corners(&mut out[at..at + cover.len()], WIDTH as usize, height as usize, 10.0);
-        }
-        p
-    }).collect()
+    (0..COLUMNS)
+        .map(|c| {
+            let mut p = Picture::new(WIDTH, rows as u32 * (height + GAP));
+            let out = p.make_mut_bytes();
+            for r in 0..rows {
+                // a cover comes back as late as their number allows, never beside itself
+                let cover = &covers[(r * COLUMNS + c + r / covers.len().max(1)) % covers.len()];
+                let at = (r as u32 * (height + GAP) * WIDTH * 4) as usize;
+                out[at..at + cover.len()].copy_from_slice(cover);
+                corners(&mut out[at..at + cover.len()], WIDTH as usize, height as usize, 10.0);
+            }
+            p
+        })
+        .collect()
 }
 
 /// Rounded corners: the pixels outside of them become transparent.

@@ -1,37 +1,52 @@
-# Quest1-SteamOS.exe
+# The PC app
 
-The Windows app that installs SteamOS on a Quest 1 from start to finish ([installer/README.md](../installer/README.md)
-has the whole design). One file, about 20 MB: Go, the window is Edge WebView2 (part of Windows 10/11), Google's
-adb and fastboot are embedded.
+Installs SteamOS on an Oculus Quest and looks after it: one program for Windows (`Quest1-SteamOS.exe`) and one for Linux
+(`Quest1-SteamOS-x86_64.AppImage`, a window, and a command line when it is given a command). Rust; the window is made with
+[Slint](https://slint.dev), nothing of a browser. What it looks like and why: [docs/app.md](../docs/app.md). What it starts on the
+headset: [installer/README.md](../installer/README.md).
 
-| Page | What happens |
+## Where things are
+
+| | |
 | --- | --- |
-| Welcome | what is needed (Quest 1 on Meta's last build, USB debugging, unlocked bootloader, charge); two ways on: **Install SteamOS**, **Update or repair** |
-| Checks (install) | adb: the headset, model (`monterey`), Meta build, battery; 300 MB free on the PC; bootloader (`fastboot getvar unlocked`, `userdata` size), then back to Android |
-| Warning (install) | the wipe, accepted with a checkbox: the agent on the headset refuses to format without it |
-| Update or repair | the user puts the headset in its boot menu; the installer is started on it and says what it holds: a SteamOS to update, to bring back to the version before, whose boot image to write again, or to install from scratch; or an install that was interrupted and goes on |
-| Work | one bar per part: installer started (`fastboot boot`), battery at 50 % or more, then the components the headset installs or updates, then the boot image |
+| `ui/` | the pages (Slint): `theme.slint` holds every colour, `app.slint` what the program and the pages tell each other |
+| `lang/` | one JSON file per language |
+| `src/gui.rs` | the window: which page shows, what a button does |
+| `src/cli.rs` | the command line (Linux) |
+| `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, restore), `backup`, `headset` (one that runs SteamOS), `web` (the releases) |
+| `src/film.rs`, `src/covers.rs` | the two films of the first page (AV1), the games behind a long work |
+| `src/sys.rs` | what differs between Windows and Linux |
+| `examples/gallery.rs` | every page with made-up contents, as pictures: `cargo run --example gallery -- FOLDER 1280x800 en dark` |
 
-The headset does the work on its own storage ([installer/README.md](../installer/README.md)); the PC holds the installer
-image (35 MB) and the boot image (21 MB), deleted at the end. It never accepts a connection: the headset downloads through
-tunnels the app opens to it (`GET /tunnel` of [`installer/agent.py`](../installer/agent.py)), so there is no firewall prompt
-and nothing to set up. A cable that moves or a headset that answers late does not stop the work, which goes on there.
+## A new language
 
-Flashed at the end, by fastboot, with the boot image of the version the headset just made: an install writes `boot_a` and
-`boot_b`, erases `system_a`/`system_b` and makes slot `a` active; an update writes the slot in use only (the other one keeps
-the image that works until the new version has run well). Nothing else.
+Copy `lang/en.json` to `lang/<code>.json` (`de.json`, `pt-BR.json`), translate the values, set `language-name` and
+`language-code`. That is all: the build finds the file and the app offers it. What a language does not have shows in English.
+`cargo test` says when a key is unknown or a `{0}` is missing.
 
 ## Build
 
 ```sh
-app/build.sh [version]     # Linux/WSL, Go 1.27+: fetches platform-tools, writes app/Quest1-SteamOS.exe
+app/build.sh            # needs Rust, nasm, Python 3; Visual Studio's C++ tools on Windows; libfontconfig1-dev and pkg-config on Linux
+cargo test              # in app/
+cargo run               # a debug build, with the adb and fastboot build.sh fetched (app/build.sh tools)
 ```
 
-There is no CI: a release is built with this script and published by hand.
-`third_party/go-webview2` is a patched copy of the WebView2 binding (see its `PATCHED.md`).
+`Q1_INSTALLER=path/to/installer.img` makes the app start an installer built on the PC (`tools/build-boot.sh installer`) instead of the
+release's: for work on `installer/`.
 
-## Not done yet
+`build.sh` puts Google's adb and fastboot inside the program (pinned version, checked) and writes the licences of everything it is
+made of (`licences.py`), shown by the app's settings. Slint is used under its royalty-free licence, which asks for this:
 
-- Back to stock.
-- Tested so far: it compiles (Go 1.27.5, 2026-12-22), and its calls to the agent (tunnels, following a job, the boot image)
-  against the real agent (`app/agent_test.go`); not the window with a headset.
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
+
+GitHub builds and tests it on Windows and Linux for each change (`pr-checks.yml`), and attaches it to a release
+(`release.yml`, the box "app").
+
+## What it keeps on the PC
+
+- `%APPDATA%\Quest1-SteamOS` or `~/.config/quest1-steamos`: settings, an installation at work (to go on after a crash), and the
+  ssh key it uses for the headset.
+- `%LOCALAPPDATA%\Quest1-SteamOS` or `~/.cache/quest1-steamos`: adb, fastboot, the installer's image, its log (1 MB, serial
+  numbers cut to their end).
+- The backups, where the user wants them: by default `Documents/Quest1-SteamOS`.

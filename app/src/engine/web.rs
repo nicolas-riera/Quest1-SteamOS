@@ -204,7 +204,8 @@ mod tests {
 
     #[test]
     fn a_release_as_plain_text() {
-        let md = "[![Windows](https://x/y.svg)](https://x/app.exe)\r\n\r\n## News\n- **Faster** streaming, see [the page](https://a.b/c)\n\n\n* `x`\n<details>\n";
+        let md =
+            "[![Windows](https://x/y.svg)](https://x/app.exe)\r\n\r\n## News\n- **Faster** streaming, see [the page](https://a.b/c)\n\n\n* `x`\n<details>\n";
         assert_eq!(plain(md), "News\n•  Faster streaming, see the page\n\n•  x");
     }
 

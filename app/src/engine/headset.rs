@@ -44,15 +44,28 @@ fn dir() -> PathBuf {
     d
 }
 
+/// Windows' own, not another one of the PATH (Git's reads its options another way).
+fn openssh(name: &str) -> PathBuf {
+    let own = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\OpenSSH").join(format!("{name}.exe")));
+    own.filter(|p| cfg!(windows) && p.exists()).unwrap_or_else(|| name.into())
+}
+
 /// Windows and Linux both have OpenSSH. The headset's keys are looked up in a file of the app's own, under a name of ours: the user's
 /// ~/.ssh is neither read nor written.
 fn ssh(more: &[&str]) -> Command {
-    let mut c = Command::new("ssh");
+    let mut c = Command::new(openssh("ssh"));
     let known = dir().join("known_hosts").to_string_lossy().replace('\\', "/");
     c.args(["-F", "none", "-i"]).arg(dir().join("id_ed25519"));
     for o in [
-        "IdentitiesOnly=yes", "HostKeyAlias=quest1", &format!("UserKnownHostsFile=\"{known}\""), "GlobalKnownHostsFile=none",
-        "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ConnectTimeout=5", "ServerAliveInterval=5", "ServerAliveCountMax=3",
+        "IdentitiesOnly=yes",
+        "HostKeyAlias=quest1",
+        &format!("UserKnownHostsFile=\"{known}\""),
+        "GlobalKnownHostsFile=none",
+        "StrictHostKeyChecking=yes",
+        "UpdateHostKeys=no",
+        "ConnectTimeout=5",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
     ] {
         c.args(["-o", o]);
     }
@@ -64,7 +77,7 @@ fn ssh(more: &[&str]) -> Command {
 pub fn pair() -> Res<Value> {
     let key = dir().join("id_ed25519");
     if !key.exists() {
-        let o = sys::quiet("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "quest1-app", "-f"]).arg(&key).output().map_err(other)?;
+        let o = sys::quiet(openssh("ssh-keygen")).args(["-q", "-t", "ed25519", "-N", "", "-C", "quest1-app", "-f"]).arg(&key).output().map_err(other)?;
         if !o.status.success() {
             return Err(Fault::Other(String::from_utf8_lossy(&o.stderr).trim().into()));
         }
@@ -132,8 +145,17 @@ fn read_state(s: &str) -> Res<State> {
     let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| v[k].as_u64().unwrap_or(0);
     Ok(State {
-        battery: n("battery") as u32, charging: v["charging"] == true, used: n("used"), size: n("size"), version: t("version"), release: t("release"),
-        previous: t("previous"), previous_release: t("previous_release"), asleep: v["asleep"] == true, failed: t("failed"), next: t("next"),
+        battery: n("battery") as u32,
+        charging: v["charging"] == true,
+        used: n("used"),
+        size: n("size"),
+        version: t("version"),
+        release: t("release"),
+        previous: t("previous"),
+        previous_release: t("previous_release"),
+        asleep: v["asleep"] == true,
+        failed: t("failed"),
+        next: t("next"),
     })
 }
 
@@ -202,7 +224,13 @@ fn unmount(at: &str) -> bool {
 #[cfg(not(windows))]
 fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
     let url = format!("smb://{user}@{HOST}/{}", share.replace(' ', "%20"));
-    let mut c = Command::new("gio").args(["mount", &url]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| format!("gio: {e}"))?;
+    let mut c = Command::new("gio")
+        .args(["mount", &url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gio: {e}"))?;
     // it asks for the domain, then the password
     let _ = c.stdin.take().unwrap().write_all(format!("WORKGROUP\n{password}\n").as_bytes());
     let o = c.wait_with_output().map_err(|e| e.to_string())?;
@@ -233,11 +261,26 @@ pub fn open_shell() -> Res<()> {
     run("true")?;
     let c = ssh(&["-t"]);
     const TERMINALS: &[&[&str]] = &[
-        &["xdg-terminal-exec"], &["konsole", "-e"], &["gnome-terminal", "--"], &["kgx", "--"], &["ptyxis", "--"], &["xfce4-terminal", "-x"],
-        &["x-terminal-emulator", "-e"], &["xterm", "-e"],
+        &["xdg-terminal-exec"],
+        &["konsole", "-e"],
+        &["gnome-terminal", "--"],
+        &["kgx", "--"],
+        &["ptyxis", "--"],
+        &["xfce4-terminal", "-x"],
+        &["x-terminal-emulator", "-e"],
+        &["xterm", "-e"],
     ];
     for t in TERMINALS {
-        if Command::new(t[0]).args(&t[1..]).arg(c.get_program()).args(c.get_args()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+        if Command::new(t[0])
+            .args(&t[1..])
+            .arg(c.get_program())
+            .args(c.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
             return Ok(());
         }
     }
@@ -315,7 +358,10 @@ mod tests {
 
     #[test]
     fn its_state() {
-        let s = read_state(r#"{"battery": 82, "charging": true, "used": 41000000000, "size": 56000000000, "version": "2-abc", "release": "1.0.0", "asleep": false}"#).unwrap();
+        let s = read_state(
+            r#"{"battery": 82, "charging": true, "used": 41000000000, "size": 56000000000, "version": "2-abc", "release": "1.0.0", "asleep": false}"#,
+        )
+        .unwrap();
         assert_eq!((s.battery, s.charging, s.release.as_str(), s.previous.as_str()), (82, true, "1.0.0", ""));
         assert!(read_state("bash: quest1-pc: command not found").is_err());
     }

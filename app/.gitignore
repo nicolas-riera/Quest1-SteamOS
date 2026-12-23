@@ -1,4 +1,6 @@
 platform-tools/
+licences.txt
 target/
 *.exe
+*.AppImage
 *.zip

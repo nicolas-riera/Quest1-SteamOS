@@ -114,17 +114,24 @@ jobs:
           ./actionlint -color -shellcheck= -pyflakes=
 
   app:
-    name: the PC app (tests on Windows, the exe)
-    runs-on: windows-latest
-    timeout-minutes: 20
+    name: the PC app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: Swatinem/rust-cache@v2
         with:
-          go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
-      - run: sh app/build.sh ci
-      - run: cd app && go vet . && go test .
+          workspaces: app
+      - run: sh tools/ci/app-tools.sh
+      - run: sh app/build.sh
+      # the engine, the languages, the films; then every page drawn once (its own window, on Linux in a virtual screen)
+      - run: cd app && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
+      - if: runner.os == 'Linux'
+        run: cd app && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1400x900x24" cargo run --locked --example gallery -- pages 1280x800 en && test "$(ls pages | wc -l)" -ge 30

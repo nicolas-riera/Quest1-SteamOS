@@ -18,7 +18,8 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(target_os = "linux")]
-    if !args.is_empty() || std::env::args().next().is_some_and(|a| a.ends_with("q1steamos")) {
+    // (an AppImage keeps the name it was run by in ARGV0)
+    if !args.is_empty() || std::env::var("ARGV0").ok().or(std::env::args().next()).is_some_and(|a| a.ends_with("q1steamos")) {
         return q1app::cli::run(&args);
     }
     watch()
@@ -32,7 +33,9 @@ fn watch() -> ExitCode {
     for _ in 0..4 {
         let status = Command::new(&me).arg(WINDOW).status();
         match status {
-            Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() => return if s.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+            Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() => {
+                return if s.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+            }
             Err(_) => return ExitCode::FAILURE,
             _ => {
                 lang::choose(&settings::load().language);

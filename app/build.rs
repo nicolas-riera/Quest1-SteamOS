@@ -64,9 +64,23 @@ fn main() {
     }
     write_if_new(&out.join("tools.rs"), &(tools + "];\n"));
 
-    let config = slint_build::CompilerConfiguration::new()
-        .with_library_paths([("strings".to_string(), strings)].into())
-        .with_style("fluent".into());
+    println!("cargo:rerun-if-changed=licences.txt");
+    let licences = fs::read_to_string("licences.txt").unwrap_or_else(|_| "A development build: app/licences.py writes the licences.\n".into());
+    write_if_new(&out.join("licences.txt"), &licences);
+    if os == "windows" {
+        // the file's own icon and name, in the Explorer and the task bar
+        let version = env::var("Q1_VERSION").unwrap_or("0.0.0".into());
+        winresource::WindowsResource::new()
+            .set_icon("assets/icon.ico")
+            .set("ProductName", "Quest1-SteamOS")
+            .set("FileDescription", "Quest1-SteamOS")
+            .set("ProductVersion", &version)
+            .set("FileVersion", &version)
+            .compile()
+            .unwrap();
+    }
+
+    let config = slint_build::CompilerConfiguration::new().with_library_paths([("strings".to_string(), strings)].into()).with_style("fluent".into());
     slint_build::compile_with_config("ui/main.slint", config).unwrap();
 }
 

@@ -134,7 +134,11 @@ mod os {
 
     /// "22:41", in the PC's own time.
     pub fn local_time(unix: u64) -> String {
-        use windows_sys::Win32::{Foundation::{FILETIME, SYSTEMTIME}, Storage::FileSystem::FileTimeToLocalFileTime, System::Time::FileTimeToSystemTime};
+        use windows_sys::Win32::{
+            Foundation::{FILETIME, SYSTEMTIME},
+            Storage::FileSystem::FileTimeToLocalFileTime,
+            System::Time::FileTimeToSystemTime,
+        };
         let n = (unix + 11_644_473_600) * 10_000_000;
         let (mut l, mut s): (FILETIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
         let f = FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 };
@@ -161,12 +165,13 @@ mod os {
             return yes;
         }
         let store = env("SystemRoot").join(r"System32\DriverStore\FileRepository");
-        let yes = std::fs::read_dir(store).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("android_winusb.inf_")).any(|e| {
-            // (an .inf is ANSI or UTF-16: without its zeros, both read the same)
-            let t: Vec<u8> = std::fs::read(e.path().join("android_winusb.inf")).unwrap_or_default().into_iter().filter(|b| *b != 0).collect();
-            let t = String::from_utf8_lossy(&t).to_uppercase();
-            t.contains("VID_2833&PID_0186") && t.contains("VID_2833&PID_0081")
-        });
+        let yes =
+            std::fs::read_dir(store).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("android_winusb.inf_")).any(|e| {
+                // (an .inf is ANSI or UTF-16: without its zeros, both read the same)
+                let t: Vec<u8> = std::fs::read(e.path().join("android_winusb.inf")).unwrap_or_default().into_iter().filter(|b| *b != 0).collect();
+                let t = String::from_utf8_lossy(&t).to_uppercase();
+                t.contains("VID_2833&PID_0186") && t.contains("VID_2833&PID_0081")
+            });
         *last = Some((Instant::now(), yes));
         yes
     }
@@ -187,7 +192,10 @@ mod os {
         }
         told(0.85);
         // as an administrator: Windows' question comes from here
-        let script = format!("$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{}\" /install'; exit $p.ExitCode", inf.display());
+        let script = format!(
+            "$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{}\" /install'; exit $p.ExitCode",
+            inf.display()
+        );
         let s = quiet("powershell").args(["-NoProfile", "-Command", &script]).status().map_err(|e| e.to_string())?;
         // 259: it is there already; 3010: done, a restart of the PC would be welcome
         if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
@@ -283,7 +291,10 @@ mod os {
 
     pub fn steam_dir() -> Option<PathBuf> {
         let h = home();
-        [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"].iter().map(|d| h.join(d)).find(|p| p.join("steamapps").exists())
+        [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+            .iter()
+            .map(|d| h.join(d))
+            .find(|p| p.join("steamapps").exists())
     }
 
     pub fn local_time(unix: u64) -> String {

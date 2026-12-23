@@ -4,8 +4,8 @@
 - every test a component lists exists, and each native one is in tests/test_native.py;
 - every file tools/build-native.sh compiles belongs to a component;
 - each component that builds on a PC compiles (-fsyntax-only, the host's compiler): "host" ones on Linux, "sdk" ones
-  when Q1_SDK_DIR holds the public headers (openvr/headers, OpenXR-SDK/include, Vulkan-Headers/include), "go" when
-  Go is installed. Skipped, never failed, for what the PC lacks.
+  when Q1_SDK_DIR holds the public headers (openvr/headers, OpenXR-SDK/include, Vulkan-Headers/include), "cargo" when
+  Rust is installed. Skipped, never failed, for what the PC lacks.
 """
 import os
 import re
@@ -90,17 +90,11 @@ def test_compiles(name, entry, flags):
     assert r.returncode == 0, r.stderr[-3000:]
 
 
-def test_app_builds(tmp_path):
-    """The Windows app (app/) vets and builds for Windows on any PC with Go. build.sh fetches Google's platform-tools
-    into app/platform-tools (never committed) and the app embeds them: a copy of app/ gets an empty stand-in."""
-    go = shutil.which("go")
-    if not go:
-        pytest.skip("no Go")
-    app = tmp_path / "app"
-    shutil.copytree(os.path.join(ROOT, "app"), str(app), ignore=shutil.ignore_patterns("platform-tools", "*.exe"))
-    (app / "platform-tools").mkdir()
-    (app / "platform-tools" / "NOTICE.txt").write_text("stand-in for the test\n", encoding="utf-8")
-    env = dict(os.environ, GOOS="windows", GOARCH="amd64", CGO_ENABLED="0")
-    for cmd in (["vet", "./..."], ["build", "-o", str(tmp_path / "app.exe"), "."]):
-        r = subprocess.run([go, *cmd], cwd=str(app), capture_output=True, text=True, timeout=900, env=env)
-        assert r.returncode == 0, r.stderr[-3000:]
+def test_app_builds():
+    """The PC app's own tests (cargo test) where there is Rust: its engine, its languages, its films. pr-checks.yml runs them on
+    Windows and Linux; here a machine without Rust skips them."""
+    cargo = shutil.which("cargo")
+    if not cargo:
+        pytest.skip("no Rust")
+    r = subprocess.run([cargo, "test", "--locked", "--lib"], cwd=os.path.join(ROOT, "app"), capture_output=True, text=True, timeout=1800)
+    assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]

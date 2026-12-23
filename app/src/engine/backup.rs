@@ -403,7 +403,14 @@ mod tests {
     use std::sync::Arc;
 
     fn file(dir: &Path, cut: bool) -> PathBuf {
-        let h = Head { id: "x".into(), made: "2026-12-23".into(), slot: "a".into(), build: "b".into(), chunk: 4, parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }] };
+        let h = Head {
+            id: "x".into(),
+            made: "2026-12-23".into(),
+            slot: "a".into(),
+            build: "b".into(),
+            chunk: 4,
+            parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }],
+        };
         let p = dir.join("t.q1backup");
         let mut f = File::create(&p).unwrap();
         f.write_all(MAGIC).unwrap();

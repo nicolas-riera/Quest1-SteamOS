@@ -66,15 +66,29 @@ fn main() {
     let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true) };
     let bad = Facts { battery: Some(18), ..ok.clone() };
     let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
-        work::checks(f, Some(free), Some(net)).iter().map(|c| CheckLine {
-            name: t(&format!("check-{}", c.id)).into(), value: c.value.clone().into(), help: c.help.clone().into(), ok: c.ok == Some(true), busy: false,
-        }).collect()
+        work::checks(f, Some(free), Some(net))
+            .iter()
+            .map(|c| CheckLine {
+                name: t(&format!("check-{}", c.id)).into(),
+                value: c.value.clone().into(),
+                help: c.help.clone().into(),
+                ok: c.ok == Some(true),
+                busy: false,
+            })
+            .collect()
     };
     let device = |name: &str, gb: u32, end: &str, ok: bool| Device {
-        name: name.into(), detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-end", &[end])).into(),
-        state: t(if ok { "compatible" } else { "incompatible" }).into(), ok,
+        name: name.into(),
+        detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-end", &[end])).into(),
+        state: t(if ok { "compatible" } else { "incompatible" }).into(),
+        ok,
     };
-    a.set_devices(model(vec![device("Oculus Quest", 128, "4F2A", true), device("Oculus Quest", 64, "91C7", true), device("Meta Quest 2", 256, "08D3", false), device("Pixel 8", 128, "77B0", false)]));
+    a.set_devices(model(vec![
+        device("Oculus Quest", 128, "4F2A", true),
+        device("Oculus Quest", 64, "91C7", true),
+        device("Meta Quest 2", 256, "08D3", false),
+        device("Pixel 8", 128, "77B0", false),
+    ]));
     a.set_wrong_name(tf("wrong-text", &["Meta Quest 2"]).into());
     a.set_model(format!("128 {}", t("unit-gb")).into());
     a.set_battery(tf("charging", &["82"]).into());
@@ -85,14 +99,19 @@ fn main() {
     a.set_update_news("•  Le streaming depuis le PC est plus réactif.\n•  Les mains tremblent moins quand les doigts bougent vite.\n•  La batterie tient plus longtemps en veille.".into());
     a.set_update_back(tf("update-keeps", &["1.0"]).into());
     a.set_previous("0.9".into());
-    a.set_horizon_choices(model(vec![Choice { name: t("with-backup").into(), detail: format!("Oculus Quest 2026-12-23, {}", bytes(18_200_000_000)).into() }, Choice { name: t("as-new").into(), detail: "".into() }]));
+    a.set_horizon_choices(model(vec![
+        Choice { name: t("with-backup").into(), detail: format!("Oculus Quest 2026-12-23, {}", bytes(18_200_000_000)).into() },
+        Choice { name: t("as-new").into(), detail: "".into() },
+    ]));
 
     type Set = Box<dyn Fn(&App)>;
-    let step = |n: i32, v: f32, works: bool, failed: bool| move |a: &App| {
-        a.set_step(n);
-        a.set_step_value(v);
-        a.set_step_works(works);
-        a.set_step_failed(failed);
+    let step = |n: i32, v: f32, works: bool, failed: bool| {
+        move |a: &App| {
+            a.set_step(n);
+            a.set_step_value(v);
+            a.set_step_works(works);
+            a.set_step_failed(failed);
+        }
     };
     let home = |h: Headset, state: &'static str, message: String, next: &'static str| -> Set {
         Box::new(move |a: &App| {
@@ -107,80 +126,128 @@ fn main() {
     let good = checks(&ok, 1 << 40, true);
     let wrong = checks(&bad, 120_000_000, false);
     let pages: Vec<(&str, Page, Set)> = vec![
-        ("app-update", Page::AppUpdate, Box::new(move |a| {
-            step(0, 0.0, false, false)(a);
-            a.set_job_state(tf("app-update-get", &["1.1"]).into());
-            a.set_job_detail(tf("of", &[&bytes(6_300_000), &bytes(18_000_000)]).into());
-            a.set_job_value(0.35);
-            a.set_job_works(true);
-        })),
+        (
+            "app-update",
+            Page::AppUpdate,
+            Box::new(move |a| {
+                step(0, 0.0, false, false)(a);
+                a.set_job_state(tf("app-update-get", &["1.1"]).into());
+                a.set_job_detail(tf("of", &[&bytes(6_300_000), &bytes(18_000_000)]).into());
+                a.set_job_value(0.35);
+                a.set_job_works(true);
+            }),
+        ),
         ("welcome", Page::Welcome, Box::new(step(0, 0.0, false, false))),
-        ("driver", Page::Driver, Box::new(move |a| {
-            step(1, 0.1, false, false)(a);
-            a.set_job_state(t("driver-none").into());
-            a.set_job_detail("".into());
-            a.set_job_value(0.0);
-            a.set_job_works(false);
-        })),
+        (
+            "driver",
+            Page::Driver,
+            Box::new(move |a| {
+                step(1, 0.1, false, false)(a);
+                a.set_job_state(t("driver-none").into());
+                a.set_job_detail("".into());
+                a.set_job_value(0.0);
+                a.set_job_works(false);
+            }),
+        ),
         ("connect", Page::Connect, Box::new(step(1, 0.1, false, false))),
         ("choose", Page::Choose, Box::new(step(1, 0.35, false, false))),
         ("wrong", Page::Wrong, Box::new(step(1, 0.35, false, true))),
-        ("checks", Page::Checks, Box::new(move |a| {
-            step(1, 0.7, false, false)(a);
-            a.set_checks(model(good.clone()));
-            a.set_checks_ok(true);
-        })),
-        ("checks-failed", Page::Checks, Box::new(move |a| {
-            step(1, 0.7, false, true)(a);
-            a.set_checks(model(wrong.clone()));
-            a.set_checks_ok(false);
-        })),
+        (
+            "checks",
+            Page::Checks,
+            Box::new(move |a| {
+                step(1, 0.7, false, false)(a);
+                a.set_checks(model(good.clone()));
+                a.set_checks_ok(true);
+            }),
+        ),
+        (
+            "checks-failed",
+            Page::Checks,
+            Box::new(move |a| {
+                step(1, 0.7, false, true)(a);
+                a.set_checks(model(wrong.clone()));
+                a.set_checks_ok(false);
+            }),
+        ),
         ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
         ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
-        ("backing-up", Page::BackingUp, Box::new(move |a| {
-            step(2, 0.38, true, false)(a);
-            a.set_wall_opacity(0.3);
-        })),
-        ("backup-stopped", Page::BackupStopped, Box::new(move |a| {
-            step(2, 0.38, false, true)(a);
-            a.set_wall_opacity(0.0);
-            a.set_backup_why(tf("backup-full", &["Documents"]).into());
-            a.set_backup_help(tf("backup-full-help", &[&bytes(12_000_000_000)]).into());
-        })),
-        ("backup-unplugged", Page::BackupStopped, Box::new(move |a| {
-            a.set_backup_unplugged(true);
-            a.set_backup_why(t("backup-unplugged").into());
-            a.set_backup_help(t("backup-unplugged-help").into());
-        })),
-        ("confirm", Page::Confirm, Box::new(move |a| {
-            step(3, 0.6, false, false)(a);
-            a.set_backup_made(true);
-        })),
+        (
+            "backing-up",
+            Page::BackingUp,
+            Box::new(move |a| {
+                step(2, 0.38, true, false)(a);
+                a.set_wall_opacity(0.3);
+            }),
+        ),
+        (
+            "backup-stopped",
+            Page::BackupStopped,
+            Box::new(move |a| {
+                step(2, 0.38, false, true)(a);
+                a.set_wall_opacity(0.0);
+                a.set_backup_why(tf("backup-full", &["Documents"]).into());
+                a.set_backup_help(tf("backup-full-help", &[&bytes(12_000_000_000)]).into());
+            }),
+        ),
+        (
+            "backup-unplugged",
+            Page::BackupStopped,
+            Box::new(move |a| {
+                a.set_backup_unplugged(true);
+                a.set_backup_why(t("backup-unplugged").into());
+                a.set_backup_help(t("backup-unplugged-help").into());
+            }),
+        ),
+        (
+            "confirm",
+            Page::Confirm,
+            Box::new(move |a| {
+                step(3, 0.6, false, false)(a);
+                a.set_backup_made(true);
+            }),
+        ),
         ("confirm-without", Page::Confirm, Box::new(|a| a.set_backup_made(false))),
-        ("installing", Page::Installing, Box::new(move |a| {
-            step(4, 0.45, true, false)(a);
-            a.set_wall_opacity(0.3);
-            a.set_locked_open(true);
-        })),
-        ("stopped", Page::Stopped, Box::new(move |a| {
-            step(4, 0.45, false, true)(a);
-            a.set_parts(model(still.clone()));
-            a.set_wall_opacity(0.0);
-            a.set_locked_open(false);
-            a.set_remains("".into());
-            a.set_stop(Stop::Failed);
-            a.set_stop_why(tf("stopped-net", &["SteamVR"]).into());
-            a.set_stop_help(t("stopped-net-help").into());
-        })),
-        ("unplugged", Page::Stopped, Box::new(|a| {
-            a.set_stop(Stop::Unplugged);
-            a.set_stop_why("".into());
-            a.set_stop_help(t("unplugged-help").into());
-        })),
-        ("crashed", Page::Stopped, Box::new(|a| {
-            a.set_stop(Stop::Crashed);
-            a.set_stop_help(t("crashed-help").into());
-        })),
+        (
+            "installing",
+            Page::Installing,
+            Box::new(move |a| {
+                step(4, 0.45, true, false)(a);
+                a.set_wall_opacity(0.3);
+                a.set_locked_open(true);
+            }),
+        ),
+        (
+            "stopped",
+            Page::Stopped,
+            Box::new(move |a| {
+                step(4, 0.45, false, true)(a);
+                a.set_parts(model(still.clone()));
+                a.set_wall_opacity(0.0);
+                a.set_locked_open(false);
+                a.set_remains("".into());
+                a.set_stop(Stop::Failed);
+                a.set_stop_why(tf("stopped-net", &["SteamVR"]).into());
+                a.set_stop_help(t("stopped-net-help").into());
+            }),
+        ),
+        (
+            "unplugged",
+            Page::Stopped,
+            Box::new(|a| {
+                a.set_stop(Stop::Unplugged);
+                a.set_stop_why("".into());
+                a.set_stop_help(t("unplugged-help").into());
+            }),
+        ),
+        (
+            "crashed",
+            Page::Stopped,
+            Box::new(|a| {
+                a.set_stop(Stop::Crashed);
+                a.set_stop_help(t("crashed-help").into());
+            }),
+        ),
         ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
         ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
         ("headset-reverted", Page::Headset, home(Headset::Reverted, "state-usb", tf("reverted-help", &["1.1", "1.0"]), "")),
@@ -192,22 +259,30 @@ fn main() {
         ("help", Page::Help, Box::new(|_| {})),
         ("dead", Page::Dead, Box::new(|_| {})),
         ("horizon", Page::Horizon, Box::new(|_| {})),
-        ("operation", Page::Operation, Box::new(|a| {
-            let mut c = Course::new(work::REPAIR);
-            c.event(&Event::Start("system".into()));
-            c.event(&Event::Progress("system".into(), 1, 4));
-            a.set_parts(model(gui::parts(&c, true)));
-            a.set_step_name(t("op-system-files").into());
-            a.set_step_detail("".into());
-            a.set_operation_title(t("repairing").into());
-            a.set_remains(tf("remains", &["2"]).into());
-        })),
-        ("operation-done", Page::Operation, Box::new(|a| {
-            a.set_operation_title(t("repaired").into());
-            a.set_operation_end(t("repaired-end").into());
-            a.set_operation_button(t("to-headset").into());
-            a.set_operation_done(true);
-        })),
+        (
+            "operation",
+            Page::Operation,
+            Box::new(|a| {
+                let mut c = Course::new(work::REPAIR);
+                c.event(&Event::Start("system".into()));
+                c.event(&Event::Progress("system".into(), 1, 4));
+                a.set_parts(model(gui::parts(&c, true)));
+                a.set_step_name(t("op-system-files").into());
+                a.set_step_detail("".into());
+                a.set_operation_title(t("repairing").into());
+                a.set_remains(tf("remains", &["2"]).into());
+            }),
+        ),
+        (
+            "operation-done",
+            Page::Operation,
+            Box::new(|a| {
+                a.set_operation_title(t("repaired").into());
+                a.set_operation_end(t("repaired-end").into());
+                a.set_operation_button(t("to-headset").into());
+                a.set_operation_done(true);
+            }),
+        ),
         ("settings", Page::Headset, Box::new(|a| a.set_settings_open(true))),
     ];
     let weak = ui.as_weak();

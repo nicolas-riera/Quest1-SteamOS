@@ -1,4 +1,6 @@
 //! The PC app: installs SteamOS on an Oculus Quest and looks after it (docs/app.md).
+#[cfg(target_os = "linux")]
+pub mod cli;
 pub mod covers;
 pub mod engine;
 pub mod film;
@@ -18,8 +20,8 @@ pub const VERSION: &str = match option_env!("Q1_VERSION") {
     None => "dev",
 };
 
-/// The licences of what the app is made of (licences.txt, made by build.sh with cargo-about's list).
-pub const LICENCES: &str = include_str!("../assets/licences.txt");
+/// The licences of what the app is made of (licences.py, by build.sh).
+pub const LICENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/licences.txt"));
 
 /// Tells the program that it is the one with the window, watched by the one that started it (main.rs).
 pub const WINDOW: &str = "--window";

@@ -4,6 +4,28 @@ A small native program (Rust) that installs SteamOS on an Oculus Quest and looks
 Linux, with a command line version on Linux. It replaces the first app (Go and WebView2). What it drives on the headset is in
 [installer/README.md](../installer/README.md) and [updates.md](updates.md).
 
+How it is built and where its code is: [app/README.md](../app/README.md).
+
+## How it works
+
+- **Finding the headset.** adb and fastboot are asked once a second; the installer's micro Linux and SteamOS are looked for on the
+  USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
+- **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
+  so the headset restarts there for a moment. Every Meta build is accepted.
+- **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
+  (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
+  the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
+- **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
+  pass.
+- **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
+  on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
+  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells).
+- **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
+- **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
+  offers to go on.
+- **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
+- **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+
 ## The design (2026-12-23)
 
 Drawn before any code, page by page, by the project's owner and Claude. The mockup is in French, as it was made; the game covers in

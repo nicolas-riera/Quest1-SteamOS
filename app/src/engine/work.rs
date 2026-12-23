@@ -18,8 +18,18 @@ pub const DOWNLOAD: u64 = 2_900_000_000;
 
 /// The steps of an installation: name, seconds measured, what it downloads (MB). Their widths on the bar.
 pub const INSTALL: &[(&str, f64)] = &[
-    ("files", 10.0), ("boot", 20.0), ("holo", 22.0), ("pkgs", 157.0), ("frame", 84.0), ("steam", 49.0), ("meta", 21.0),
-    ("hands", 8.0), ("ours", 33.0), ("finish", 6.0), ("flash", 30.0), ("first", 88.0),
+    ("files", 10.0),
+    ("boot", 20.0),
+    ("holo", 22.0),
+    ("pkgs", 157.0),
+    ("frame", 84.0),
+    ("steam", 49.0),
+    ("meta", 21.0),
+    ("hands", 8.0),
+    ("ours", 33.0),
+    ("finish", 6.0),
+    ("flash", 30.0),
+    ("first", 88.0),
 ];
 pub const REPAIR: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("system", 60.0), ("flash", 30.0), ("first", 60.0)];
 
@@ -81,7 +91,13 @@ impl Course {
     }
 
     pub fn fill(&self, i: usize) -> f64 {
-        if i < self.at || self.ended { 1.0 } else if i == self.at { self.part } else { 0.0 }
+        if i < self.at || self.ended {
+            1.0
+        } else if i == self.at {
+            self.part
+        } else {
+            0.0
+        }
     }
 
     pub fn step(&self) -> &str {
@@ -164,11 +180,16 @@ impl Work {
         let tell = &self.tell;
         if agent.get("/info").is_err() {
             tell(Event::Start("files".into()));
-            let man = web::manifest(self.channel)?;
-            let f = &man["files"]["installer.img"];
-            let (size, sum) = (f["size"].as_u64().unwrap_or(0), f["sha256"].as_str().unwrap_or("").to_string());
-            let img = sys::cache_dir().join("installer.img");
-            web::download(&(self.channel.base() + "installer.img"), &img, &sum, &self.stop, |n| tell(Event::Progress("files".into(), n, size)))?;
+            // development: an installer built here (tools/build-boot.sh installer) in place of the release's (app/README.md)
+            let own = std::env::var_os("Q1_INSTALLER").map(std::path::PathBuf::from);
+            let img = own.clone().unwrap_or_else(|| sys::cache_dir().join("installer.img"));
+            if own.is_none() {
+                let man = web::manifest(self.channel)?;
+                let f = &man["files"]["installer.img"];
+                let (size, sum) = (f["size"].as_u64().unwrap_or(0), f["sha256"].as_str().unwrap_or("").to_string());
+                web::download(&(self.channel.base() + "installer.img"), &img, &sum, &self.stop, |n| tell(Event::Progress("files".into(), n, size)))?;
+            }
+            let size = std::fs::metadata(&img)?.len();
             tell(Event::Done("files".into()));
 
             tell(Event::Start("boot".into()));
@@ -191,23 +212,26 @@ impl Work {
         Ok(installer)
     }
 
-    /// The headset in its bootloader, wherever it is now: Android, SteamOS, or there already. Its serial number: one that runs
-    /// SteamOS only tells it there.
+    /// The headset in its bootloader, wherever it is now: Android, SteamOS, there already, or on its way to one of them. Its serial
+    /// number: one that runs SteamOS only tells it there.
     fn bootloader(&self) -> Res<String> {
-        if tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
-            let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
-        } else if headset::link() == headset::Link::On {
-            let _ = headset::run("systemctl --no-block reboot --reboot-argument=bootloader");
-        }
-        if !self.serial.is_empty() {
-            tools::wait_fastboot(&self.serial, 90, &self.stop)?;
-            return Ok(self.serial.clone());
-        }
-        let end = Instant::now() + Duration::from_secs(120);
+        let mine = |s: &String| if self.serial.is_empty() { tools::getvar(s, "product").as_deref() == Some(scan::PRODUCT) } else { *s == self.serial };
+        let end = Instant::now() + Duration::from_secs(180);
+        let mut asked: Option<Instant> = None;
         while Instant::now() < end {
-            // never another device: only what calls itself an Oculus Quest
-            if let Some(s) = tools::fastboot_devices().into_iter().find(|s| tools::getvar(s, "product").as_deref() == Some(scan::PRODUCT)) {
+            // never another device: only the one that was chosen, or what calls itself an Oculus Quest
+            if let Some(s) = tools::fastboot_devices().into_iter().find(mine) {
                 return Ok(s);
+            }
+            // asked again when it is still there after a while
+            if asked.is_none_or(|a| a.elapsed() > Duration::from_secs(40)) {
+                if !self.serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
+                    let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
+                    asked = Some(Instant::now());
+                } else if headset::link() == headset::Link::On {
+                    let _ = headset::run("systemctl --no-block reboot --reboot-argument=bootloader");
+                    asked = Some(Instant::now());
+                }
             }
             self.stop.sleep(700)?;
         }
@@ -270,10 +294,48 @@ impl Work {
         Ok(())
     }
 
+    /// The headset's factory calibration, kept on this PC before anything is written there: nothing touches it, but nobody could make it
+    /// again either. Once per headset, 32 MB.
+    fn keep_calibration(&self, agent: &Agent) {
+        let keep = || -> Res<()> {
+            let id = agent.get("/parts")?["id"].as_str().unwrap_or("headset").to_string();
+            let out = sys::config_dir().join(format!("calibration-{id}.img"));
+            if out.exists() {
+                return Ok(());
+            }
+            let mut image = Vec::new();
+            for n in 0..64 {
+                // (a piece: which blocks hold something, which are zeros, then the first ones' data. Neither: behind the end)
+                let p = agent.bytes(&format!("/chunk?part=persist&n={n}"))?;
+                let (maps, mut data) = p.split_at(256.min(p.len()));
+                if maps.iter().all(|b| *b == 0) {
+                    break;
+                }
+                for k in 0..1024 {
+                    let bit = |m: &[u8]| m[k / 8] >> (k % 8) & 1 == 1;
+                    if bit(&maps[..128]) {
+                        let (b, rest) = data.split_at(4096.min(data.len()));
+                        image.extend_from_slice(b);
+                        data = rest;
+                    } else if bit(&maps[128..]) {
+                        image.resize(image.len() + 4096, 0);
+                    }
+                }
+            }
+            let _ = agent.post("/copied", &json!({}));
+            Ok(std::fs::write(out, image)?)
+        };
+        match keep() {
+            Ok(()) => self.log("the headset's calibration is kept on this PC"),
+            Err(e) => self.log(format!("no copy of the calibration: {e}")),
+        }
+    }
+
     /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on.
     pub fn install(&self) -> Res<()> {
         let i = self.installer()?;
         self.charge(&i.agent)?;
+        self.keep_calibration(&i.agent);
         let logs = if self.logs { "on" } else { "off" };
         self.job(&i.agent, "/install", json!({"wipe": true, "logs": logs, "channel": self.channel.name()}))?;
         self.flash(&i.agent, true)?;
@@ -376,7 +438,13 @@ impl Work {
             let b = boot.to_string_lossy().into_owned();
             let c = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             if first {
-                todo = vec![c(&["flash", "boot_a", &b]), c(&["flash", "boot_b", &b]), c(&["erase", "system_a"]), c(&["erase", "system_b"]), c(&["set_active", "a"])];
+                todo = vec![
+                    c(&["flash", "boot_a", &b]),
+                    c(&["flash", "boot_b", &b]),
+                    c(&["erase", "system_a"]),
+                    c(&["erase", "system_b"]),
+                    c(&["set_active", "a"]),
+                ];
             } else if slot == "a" || slot == "b" {
                 todo = vec![c(&["flash", &format!("boot_{slot}"), &b])];
             }
@@ -446,6 +514,13 @@ pub struct Check {
 
 fn check(id: &'static str, ok: bool, value: String, help: String) -> Check {
     Check { id, value, help: if ok { String::new() } else { help }, ok: Some(ok) }
+}
+
+/// A headset that waits in the installer for nothing goes back to where it was.
+pub fn leave() {
+    if super::agent::answers() {
+        let _ = Agent::default().post("/reboot", &json!({"target": ""}));
+    }
 }
 
 /// What the checks need of the headset. The bootloader's part is read once: it takes a restart.

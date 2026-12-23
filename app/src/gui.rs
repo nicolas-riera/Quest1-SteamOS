@@ -42,7 +42,8 @@ struct State {
     build: String,
     free: Option<u64>,
     net: Option<bool>,
-    looking: bool, // the bootloader is being read: the headset comes and goes
+    looking: bool,
+    back_by: Option<Instant>, // its bootloader is being read: it leaves, and is not expected before this
     estimate: Option<u64>,
     backup: Option<PathBuf>,
 
@@ -201,7 +202,9 @@ impl State {
         a.set_step(step);
         a.set_step_value(value);
         a.set_step_works(matches!(self.page, Page::BackingUp | Page::Installing));
-        a.set_step_failed(matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped) || (self.page == Page::Checks && self.failing()));
+        a.set_step_failed(
+            matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped) || (self.page == Page::Checks && self.failing()),
+        );
         a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| *j != Job::Backup));
     }
 
@@ -242,6 +245,8 @@ impl State {
     // --- what is plugged in -----------------------------------------------------------------------------------------------------
 
     fn saw(&mut self, seen: scan::Seen) {
+        let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
+        let news = there(&self.seen) != there(&seen);
         self.seen = seen;
         match self.page {
             Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
@@ -249,7 +254,8 @@ impl State {
             Page::BackupStopped if self.unplugged && self.job.is_none() && self.here() => self.back_up(),
             Page::Stopped if self.unplugged && self.job.is_none() && (self.here() || self.seen.installer) => self.install(),
             Page::Headset | Page::Update | Page::Help => self.headset(),
-            Page::Dead if self.seen.steamos == headset::Link::On || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader) => {
+            // (only when that changes: the page can be read with a headset that runs)
+            Page::Dead if news && (self.seen.steamos == headset::Link::On || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
                 let to = if self.seen.steamos == headset::Link::On { Page::Headset } else { Page::Help };
                 self.turn(to, 0);
             }
@@ -334,7 +340,11 @@ impl State {
         let a = ui.global::<App>();
         let l = self.list();
         let rows = l.iter().map(|c| CheckLine {
-            name: t(&format!("check-{}", c.id)).into(), value: c.value.clone().into(), help: c.help.clone().into(), ok: c.ok == Some(true), busy: c.ok.is_none(),
+            name: t(&format!("check-{}", c.id)).into(),
+            value: c.value.clone().into(),
+            help: c.help.clone().into(),
+            ok: c.ok == Some(true),
+            busy: c.ok.is_none(),
         });
         a.set_checks(model(rows.collect()));
         a.set_checks_ok(l.iter().all(|c| c.ok == Some(true)));
@@ -347,12 +357,17 @@ impl State {
             return;
         }
         let Some(d) = self.pick.clone().and_then(|p| self.seen.devices.iter().find(|d| d.serial == p.serial).cloned()) else {
-            self.turn(Page::Connect, -1);
+            if self.back_by.is_none_or(|t| t < Instant::now()) {
+                self.turn(Page::Connect, -1);
+            }
             return;
         };
         self.pick = Some(d.clone());
         self.looking = true;
         let (peek, need) = (self.facts.unlocked.is_none(), self.estimate.is_none());
+        if peek {
+            self.back_by = Some(Instant::now() + Duration::from_secs(180));
+        }
         let stop = Stop::default();
         std::thread::spawn(move || {
             let online = std::thread::spawn(web::online);
@@ -418,7 +433,10 @@ impl State {
             return;
         }
         let Some(d) = self.pick.clone() else { return };
-        self.start(Job::Backup, &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)]);
+        self.start(
+            Job::Backup,
+            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
+        );
         self.turn(Page::BackingUp, 1);
         let (folder, build) = (self.settings.backups.clone(), self.build.clone());
         let in_android = d.mode == scan::Mode::Android;
@@ -450,7 +468,13 @@ impl State {
                 self.show_backup();
                 self.turn(Page::Confirm, 1);
             }
-            Err(Fault::Cancelled) => self.turn(Page::Backup, -1),
+            Err(Fault::Cancelled) => {
+                std::thread::spawn(work::leave);
+                self.back_by = Some(Instant::now() + Duration::from_secs(180));
+                if self.page == Page::BackingUp {
+                    self.turn(Page::Backup, -1);
+                }
+            }
             Err(e) => {
                 logs::line(&format!("backup: {e}"));
                 let folder = self.settings.backups.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -597,7 +621,8 @@ impl State {
         let dt = self.meter.2.elapsed().as_secs_f64();
         if dt >= 0.5 {
             let smooth = |old: f64, new: f64| if new == 0.0 && old < 2e3 { 0.0 } else { old * 0.5 + new * 0.5 };
-            self.meter = (out, back, Instant::now(), smooth(self.meter.3, (out - self.meter.0) as f64 / dt), smooth(self.meter.4, (back - self.meter.1) as f64 / dt));
+            self.meter =
+                (out, back, Instant::now(), smooth(self.meter.3, (out - self.meter.0) as f64 / dt), smooth(self.meter.4, (back - self.meter.1) as f64 / dt));
         }
         let (o, b) = (self.meter.3, self.meter.4);
         let ui = self.ui();
@@ -697,7 +722,9 @@ impl State {
         }
         let backup = self.picked_backup.clone();
         let steps: Vec<(&str, f64)> = match (job, &backup) {
-            (Job::Horizon, Some(_)) => vec![("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)],
+            (Job::Horizon, Some(_)) => {
+                vec![("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)]
+            }
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
             _ => work::REPAIR.to_vec(),
         };
@@ -772,7 +799,11 @@ impl State {
                 post(move |s| match r {
                     Ok(k) => {
                         s.settings.headset = Some(Known {
-                            storage: scan::model(k.size), battery: k.battery, used: k.used, version: name(&k.release, &k.version), seen: work::now(),
+                            storage: scan::model(k.size),
+                            battery: k.battery,
+                            used: k.used,
+                            version: name(&k.release, &k.version),
+                            seen: work::now(),
                         });
                         settings::save(&s.settings);
                         s.known = Some(k);
@@ -828,20 +859,32 @@ impl State {
         let gb = |n: u32| format!("{n} {}", t("unit-gb"));
         a.set_model(if storage > 0 { gb(storage) } else { String::new() }.into());
         let show = last.filter(|_| mode != Headset::Horizon);
-        a.set_battery(show.as_ref().filter(|l| l.battery > 0).map_or(String::new(), |l| if on && k.charging { tf("charging", &[&l.battery.to_string()]) } else { format!("{} %", l.battery) }).into());
+        a.set_battery(
+            show.as_ref()
+                .filter(|l| l.battery > 0)
+                .map_or(String::new(), |l| if on && k.charging { tf("charging", &[&l.battery.to_string()]) } else { format!("{} %", l.battery) })
+                .into(),
+        );
         a.set_battery_value(show.as_ref().map_or(0.0, |l| l.battery as f32 / 100.0));
         a.set_storage(show.as_ref().filter(|l| l.used > 0).map_or(String::new(), |l| tf("of", &[&bytes(l.used), &gb(l.storage)])).into());
         a.set_storage_value(show.as_ref().map_or(0.0, |l| l.used as f32 / (l.storage.max(1) as f32 * 1e9)));
-        a.set_system(match (&show, mode) {
-            (_, Headset::Horizon) => t("not-installed"),
-            (Some(l), _) if !l.version.is_empty() => tf("version", &[&l.version]),
-            _ => String::new(),
-        }.into());
+        a.set_system(
+            match (&show, mode) {
+                (_, Headset::Horizon) => t("not-installed"),
+                (Some(l), _) if !l.version.is_empty() => tf("version", &[&l.version]),
+                _ => String::new(),
+            }
+            .into(),
+        );
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && (web::later(&r.tag, &k.release) || (r.tag == "test" && !k.next.is_empty())));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.tag])).into());
         if let Some(r) = &self.release {
-            let title = if self.page == Page::Update { if r.title.is_empty() { format!("SteamOS {}", r.tag) } else { r.title.clone() } } else { tf("version-out", &[&r.tag]) };
+            let title = if self.page == Page::Update {
+                if r.title.is_empty() { format!("SteamOS {}", r.tag) } else { r.title.clone() }
+            } else {
+                tf("version-out", &[&r.tag])
+            };
             a.set_update_title(title.into());
             a.set_update_news(r.news.clone().into());
         }
@@ -881,11 +924,14 @@ impl State {
                 let a = ui.global::<App>();
                 a.set_job_value(v as f32);
                 a.set_job_detail(percent(v).into());
-                a.set_job_state(t(match step.as_str() {
-                    "copy" => "update-make",
-                    "finish" => "step-finish",
-                    _ => "update-get",
-                }).into());
+                a.set_job_state(
+                    t(match step.as_str() {
+                        "copy" => "update-make",
+                        "finish" => "step-finish",
+                        _ => "update-get",
+                    })
+                    .into(),
+                );
             });
         });
         std::thread::spawn(move || {
@@ -940,7 +986,7 @@ fn name(release: &str, version: &str) -> String {
     if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
 }
 
-fn step_name(n: &str) -> String {
+pub fn step_name(n: &str) -> String {
     let own = format!("step-{n}");
     let s = t(&own);
     if s != own {
@@ -1074,14 +1120,17 @@ fn wire(ui: &Main) {
         });
     });
     a.on_pick_folder(|| {
-        pick(|| rfd::FileDialog::new().pick_folder(), |s, p| {
-            s.settings.backups = p;
-            settings::save(&s.settings);
-            s.show_backup();
-            if s.page == Page::BackupStopped {
-                s.back_up();
-            }
-        });
+        pick(
+            || rfd::FileDialog::new().pick_folder(),
+            |s, p| {
+                s.settings.backups = p;
+                settings::save(&s.settings);
+                s.show_backup();
+                if s.page == Page::BackupStopped {
+                    s.back_up();
+                }
+            },
+        );
     });
     a.on_open_folder(|| {
         with(|s| sys::open(s.backup.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
@@ -1124,7 +1173,13 @@ fn wire(ui: &Main) {
                 s.choices();
             }
             let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
-            let way = if deep(p) { 1 } else if deep(s.page) || s.page == Page::Help { -1 } else { 1 };
+            let way = if deep(p) {
+                1
+            } else if deep(s.page) || s.page == Page::Help {
+                -1
+            } else {
+                1
+            };
             s.turn(p, way);
         });
     });
@@ -1201,13 +1256,16 @@ fn wire(ui: &Main) {
         });
     });
     a.on_pick_backup(|| {
-        pick(|| rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file(), |s, p| match backup::about(&p) {
-            Ok(_) => {
-                s.picked_backup = Some(p);
-                s.choices();
-            }
-            Err(e) => s.flash(e.to_string()),
-        });
+        pick(
+            || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file(),
+            |s, p| match backup::about(&p) {
+                Ok(_) => {
+                    s.picked_backup = Some(p);
+                    s.choices();
+                }
+                Err(e) => s.flash(e.to_string()),
+            },
+        );
     });
     a.on_to_horizon(|| {
         with(|s| {
@@ -1414,10 +1472,35 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let running = settings::running();
     STATE.with(|st| {
         *st.borrow_mut() = Some(State {
-            ui: ui.as_weak(), backup: s.last_backup.clone().filter(|p| running.is_some() && p.exists()), settings: s, page: Page::None, place: 0.0, risen: 0.0, front_b: false,
-            seen: Default::default(), pick: None, listed: Vec::new(), facts: Facts::default(), build: String::new(), free: None, net: None, looking: false,
-            estimate: None, job: None, course: Course::new(work::INSTALL), since: Instant::now(), log: Vec::new(), parts,
-            meter: (0, 0, Instant::now(), 0.0, 0.0), unplugged: false, wall: Stop::default(), known: None, asked: None, release: None, release_for: None,
+            ui: ui.as_weak(),
+            backup: s.last_backup.clone().filter(|p| running.is_some() && p.exists()),
+            settings: s,
+            page: Page::None,
+            place: 0.0,
+            risen: 0.0,
+            front_b: false,
+            seen: Default::default(),
+            pick: None,
+            listed: Vec::new(),
+            facts: Facts::default(),
+            build: String::new(),
+            free: None,
+            net: None,
+            looking: false,
+            back_by: None,
+            estimate: None,
+            job: None,
+            course: Course::new(work::INSTALL),
+            since: Instant::now(),
+            log: Vec::new(),
+            parts,
+            meter: (0, 0, Instant::now(), 0.0, 0.0),
+            unplugged: false,
+            wall: Stop::default(),
+            known: None,
+            asked: None,
+            release: None,
+            release_for: None,
             picked_backup: None,
         })
     });
@@ -1428,7 +1511,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         // it was installing when it ended: a crash, or the PC went off
         with(|s| {
             s.settings.test_versions = r.test;
-            s.pick = Some(scan::Device { serial: r.serial.clone(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
+            s.pick =
+                Some(scan::Device { serial: r.serial.clone(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
             s.course.event(&Event::Start(r.step.clone()));
             s.show_course();
             s.turn(Page::None, 0);
@@ -1460,6 +1544,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     slint::run_event_loop()?;
     headset::close_files();
+    if with(|s| s.job.is_none()).unwrap_or(false) && settings::running().is_none() {
+        work::leave();
+    }
     engine::tools::end();
     logs::line("closed");
     Ok(())
@@ -1536,7 +1623,15 @@ mod tests {
 
     #[test]
     fn every_step_has_a_name() {
-        for (n, _) in work::INSTALL.iter().chain(work::REPAIR).chain(&[("charge", 0.0), ("copy", 0.0), ("check", 0.0), ("erase", 0.0), ("data", 0.0), ("stock", 0.0), ("restart", 0.0)]) {
+        for (n, _) in work::INSTALL.iter().chain(work::REPAIR).chain(&[
+            ("charge", 0.0),
+            ("copy", 0.0),
+            ("check", 0.0),
+            ("erase", 0.0),
+            ("data", 0.0),
+            ("stock", 0.0),
+            ("restart", 0.0),
+        ]) {
             assert!(!step_name(n).starts_with("step-") && !step_name(n).starts_with("op-"), "{n}");
         }
     }
