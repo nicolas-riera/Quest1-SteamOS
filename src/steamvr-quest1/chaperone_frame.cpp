@@ -435,7 +435,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	// the eye height: in the saved frame, while the engine is in it, nowhere else (chaperone_anchor.h)
 	// (only above a floor that is one: the head put at a standing height would teach that height back)
 	if (worn && positionTracked && useStatic && !carried && mapTracking && (gate.saved || floorSet)) {
-		eyes.Update(head.position.y + baseY, now - eyesS);
+		eyes.Update(head.position.y + baseY, now - eyesS, OnHead());
 		if (now - eyesSavedS > 60)
 			SaveEyeHeight(now); // vrserver may end while the headset is worn
 	}

@@ -628,3 +628,7 @@ the dashboard to close, which is up through the whole first setup, and 18 s late
 - **A saved playspace is never touched**, by a guess either: `Gate` is shut with one, from the first read of
   `chaperone_info.vrchap` on, and during a room setup (`test_floor_height.cpp`). New: the file missing for a moment, as when it is written
   again, no longer counts as "nothing saved".
+- **The eye height was learnt from the table.** Checked after a restart with the owner's saved room: the chaperone file and
+  `floorBase` unchanged, and worn, the floor and the boundary exactly where they were. But `eyeHeight` had gone from 1.37 to 0.77 m: the
+  panels stay on for a minute after a start, which counted as worn. It places the head only in a room that is not recognized, whose
+  floor would then have been too high. It is learnt with the proximity sensor covered only now (`test_chaperone_anchor.cpp`).
