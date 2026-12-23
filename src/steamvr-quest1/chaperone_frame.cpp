@@ -2,11 +2,14 @@
 #include "chaperone_frame.h"
 #include "chaperone_anchor.h"
 #include "chaperone_show.h"
+#include "floor_height.h"
+#include "stereo_dense.h"
 #include "q1json.h"
 #include "../q1track/q1track_shm.h"
 
 #include <fcntl.h>
 #include <math.h>
+#include <cmath>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +48,14 @@ double settleEyes = 0;
 bool roomShown = true;   //!< the chaperone is visible (collisionBounds alpha as the user has it)
 bool restoredAlpha = false;
 chaperone::Show showRule;
+// The floor while no playspace is saved (floor_height.h). baseY: the height of the tracking's origin above the raw floor
+// while the frame is not moved (Moved(); else t[1] is it). It was always eyeHeight: on a fresh install the tracking
+// starts at the head, the floor was drawn there and the user stood in it.
+double baseY = 1.65, baseStored = NAN;
+floorheight::Gate gate;
+chaperone::Settle baseSettle;
+timespec savedMtime = {-1, 0};
+bool baseRead = false, placed = false, floorSet = false, floorFinished = false, dashboardUp = false, trackedNow = false;
 
 constexpr double kReanchorOffS = 20.0;
 constexpr double kStateStaleS = 15.0; //!< q1anchord rewrites map-state every 3 s: older = q1anchord is not running
@@ -55,6 +66,7 @@ constexpr double kStateStaleS = 15.0; //!< q1anchord rewrites map-state every 3 
 const char *kBounds = "collisionBounds", *kAlpha = "CollisionBoundsColorGammaA";
 const char *kOurs = "driver_quest1", *kSaved = "chaperoneAlphaSaved";
 const char *kEyes = "eyeHeight"; //!< metres above the room's floor, in kOurs
+const char *kBase = "floorBase"; //!< baseY, in kOurs: what a saved playspace was measured against
 
 void Log(const char *msg)
 {
@@ -160,6 +172,49 @@ void EndCarry(double now)
 	              : "quest1: the saved map tracks: back in the saved frame\n");
 }
 
+std::string ChaperonePath()
+{
+	const char *home = getenv("HOME");
+	return std::string(home ? home : "/home/steamos") + "/.local/share/Steam/config/chaperone_info.vrchap";
+}
+
+//! Once a second: whether a playspace is saved (floor_height.h), and the offset kept for the next start.
+void CheckSaved()
+{
+	if (!vr::VRSettings())
+		return;
+	vr::EVRSettingsError err = vr::VRSettingsError_None;
+	if (!baseRead) {
+		const double v = vr::VRSettings()->GetFloat(kOurs, kBase, &err);
+		if (err == vr::VRSettingsError_None && fabs(v) < 10)
+			baseStored = v;
+	}
+	// before the new state: the second a playspace is committed in still writes the offset it was drawn with
+	if (!gate.saved && (placed || floorSet) && !(fabs(baseY - baseStored) <= 0.005)) {
+		baseStored = baseY;
+		vr::VRSettings()->SetFloat(kOurs, kBase, (float)baseY, &err);
+	}
+	struct stat st = {};
+	const std::string path = ChaperonePath();
+	if (stat(path.c_str(), &st) != 0)
+		st.st_mtim = {0, 0};
+	if (baseRead && st.st_mtim.tv_sec == savedMtime.tv_sec && st.st_mtim.tv_nsec == savedMtime.tv_nsec)
+		return;
+	savedMtime = st.st_mtim;
+	q1json::Json root;
+	const bool saved = st.st_mtim.tv_sec != 0 && !(q1json::ParseJsonFile(path.c_str(), root) && floorheight::NothingSaved(root));
+	if (!baseRead && saved && !std::isnan(baseStored))
+		baseY = baseStored;
+	if (!baseRead || saved != gate.saved)
+		Log(saved ? "quest1 floor: a playspace is saved: the floor is its own\n"
+		          : "quest1 floor: no playspace saved: looking for the floor when the room view is shown\n");
+	// cleared again: looked for again, from the height there is
+	if (baseRead && !saved && gate.saved)
+		placed = true, floorSet = floorFinished = false;
+	baseRead = true;
+	gate.Saved(saved);
+}
+
 //! q1anchord (device/q1anchord.py) writes frame-state "static" once the saved map was the current one in this engine
 //! session (or no map is saved yet), "unknown" until then, "anchor" when a map is saved but a worn wait of two
 //! minutes found no relocalization. Meta's frame is used as is in static only. In unknown too until 2026-12-19, to wait
@@ -172,6 +227,7 @@ void CheckState(double now)
 		return;
 	stateCheckS = now;
 	RestoreAlphaOnce();
+	CheckSaved();
 	ShowRoom(MapTrusted(now));
 	char buf[16] = {};
 	FILE *f = fopen("/run/q1track/frame-state", "r");
@@ -196,9 +252,7 @@ void CheckState(double now)
 chaperone::Standing ReadStanding()
 {
 	chaperone::Standing s;
-	const char *home = getenv("HOME");
-	const std::string path = std::string(home ? home : "/home/steamos") +
-	                         "/.local/share/Steam/config/chaperone_info.vrchap";
+	const std::string path = ChaperonePath();
 	q1json::Json root;
 	if (!q1json::ParseJsonFile(path.c_str(), root))
 		return s;
@@ -260,6 +314,7 @@ void Quest1FrameInit(float h)
 {
 	std::lock_guard<std::mutex> l(mtx);
 	eyeHeight = h;
+	baseY = h;
 }
 
 void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
@@ -281,13 +336,16 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 		const chaperone::Anchor a = chaperone::CarryOver(lastRaw, lastRawHeading, pos, heading);
 		char msg[160];
 		snprintf(msg, sizeof(msg), "quest1: the tracking changed its frame: the room stays (the frame moved %.2f %.2f %.2f m, "
-		         "%.0f deg)\n", a.t[0] - (Moved() ? t[0] : 0), a.t[1] - (Moved() ? t[1] : eyeHeight),
+		         "%.0f deg)\n", a.t[0] - (Moved() ? t[0] : 0), a.t[1] - (Moved() ? t[1] : baseY),
 		         a.t[2] - (Moved() ? t[2] : 0), remainder(a.yaw - (Moved() ? yaw : 0), 2 * M_PI) * 180 / M_PI);
 		Log(msg);
 		yaw = a.yaw;
 		memcpy(t, a.t, sizeof(t));
 		if (useStatic)
 			carried = true;
+		// what was seen is in the old frame; a floor already used stays where the carry keeps it
+		gate.Stale();
+		floorFinished = floorFinished || floorSet;
 	}
 	bool worn = Worn();
 	if (worn) {
@@ -304,11 +362,33 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	}
 	wasWorn = worn;
 	lostOff = lostOff || (!worn && !positionTracked);
+	trackedNow = positionTracked;
 	if (worn && positionTracked && Moved())
 		t[1] += settle.Update(head.position.y + t[1], settleEyes, settleRoom, now - eyesS);
+	// no playspace, no floor seen yet: a standing height for the head, rather than wherever the tracking started
+	if (gate.Open() && worn && positionTracked && !Moved() && !floorSet) {
+		if (!placed) {
+			placed = true;
+			baseSettle.Start();
+			baseY = UserEyeHeight() - head.position.y;
+			Log("quest1 floor: not seen yet: the head put at a standing height\n");
+		}
+		baseY += baseSettle.Update(head.position.y + baseY, UserEyeHeight(), chaperone::Standing(), now - eyesS);
+	}
+	double to;
+	double &offset = Moved() ? t[1] : baseY;
+	if (gate.Take(offset, dashboardUp, worn, now, to)) {
+		char msg[120];
+		snprintf(msg, sizeof(msg), "quest1 floor: set: the view moved %+.2f m up\n", to - offset);
+		Log(msg);
+		offset = to;
+		floorSet = true;
+		settle.Stop(), baseSettle.Stop();
+	}
 	// the eye height: in the saved frame, while the engine is in it, nowhere else (chaperone_anchor.h)
-	if (worn && positionTracked && useStatic && !carried && mapTracking) {
-		eyes.Update(head.position.y + eyeHeight, now - eyesS);
+	// (only above a floor that is one: the head put at a standing height would teach that height back)
+	if (worn && positionTracked && useStatic && !carried && mapTracking && (gate.saved || floorSet)) {
+		eyes.Update(head.position.y + baseY, now - eyesS);
 		if (now - eyesSavedS > 60)
 			SaveEyeHeight(now); // vrserver may end while the headset is worn
 	}
@@ -316,7 +396,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	if (positionTracked) {
 		const double c = Moved() ? cos(yaw) : 1, n = Moved() ? sin(yaw) : 0;
 		lastRaw[0] = c * pos[0] + n * pos[2] + (Moved() ? t[0] : 0);
-		lastRaw[1] = pos[1] + (Moved() ? t[1] : eyeHeight);
+		lastRaw[1] = pos[1] + (Moved() ? t[1] : baseY);
 		lastRaw[2] = -n * pos[0] + c * pos[2] + (Moved() ? t[2] : 0);
 		haveRaw = true;
 	}
@@ -335,6 +415,9 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	memcpy(t, a.t, sizeof(t));
 	anchored = true;
 	reanchor = false;
+	// a frame the floor was not seen in
+	gate.Stale();
+	floorSet = floorFinished = false;
 	char msg[120];
 	snprintf(msg, sizeof(msg), "quest1: saved room not recognized: the head put at its centre, %.2f m up in the raw space\n",
 	         pos[1] + t[1]);
@@ -355,6 +438,57 @@ void Quest1FrameApply(vr::DriverPose_t &pose)
 			pose.vecWorldFromDriverTranslation[i] = t[i];
 	} else {
 		pose.vecWorldFromDriverTranslation[0] = pose.vecWorldFromDriverTranslation[2] = 0;
-		pose.vecWorldFromDriverTranslation[1] = eyeHeight;
+		pose.vecWorldFromDriverTranslation[1] = baseY;
 	}
+}
+
+void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
+{
+	// the finder is this thread's (the camera's): the lock is not held while it works, the pose thread wants it
+	static floorheight::Finder finder;
+	static unsigned generation = 0;
+	static double since = 0;
+	double pose[12];
+	for (int i = 0; i < 12; i++)
+		pose[i] = rawPose[i];
+	const double now = Now();
+	{
+		std::lock_guard<std::mutex> l(mtx);
+		if (generation != gate.generation)
+			finder.Reset(), generation = gate.generation, since = 0;
+		if (!gate.Open() || floorFinished || finder.Done() || !trackedNow || !Worn())
+			return;
+		pose[7] -= Moved() ? t[1] : baseY; // the tracking's own heights: ours move
+	}
+	if (since == 0)
+		since = now;
+	floorheight::Result r;
+	if (!finder.Add(pose, grid, r))
+		return;
+	std::lock_guard<std::mutex> l(mtx);
+	if (generation != gate.generation || !gate.Open())
+		return;
+	gate.Decide(-r.y, now);
+	char msg[200];
+	snprintf(msg, sizeof(msg), "quest1 floor: %s: %.2f m under the head at its highest, %.1f m2 seen, %d depth updates, %.0f s\n",
+	         r.refined ? "a lower floor showed" : "found", r.head, r.area, r.views, now - since);
+	Log(msg);
+}
+
+void Quest1FrameDashboard(bool up)
+{
+	std::lock_guard<std::mutex> l(mtx);
+	dashboardUp = up;
+}
+
+void Quest1FrameRoomSetup(bool committed)
+{
+	std::lock_guard<std::mutex> l(mtx);
+	if (committed) {
+		stateCheckS = 0;
+		return;
+	}
+	if (!gate.held && !gate.saved)
+		Log("quest1 floor: a room setup starts: the floor stays as it is\n");
+	gate.RoomSetup();
 }

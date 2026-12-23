@@ -471,3 +471,57 @@ Now the carry also ends as soon as q1trackd's anchors confirm the room (`chapero
 chaperone's, `RoomConfirmed`: anchors located, the correction within 5 cm and 2 degrees of them), looked at 10 times a
 second while a carry holds (`EndCarry` in `chaperone_frame.cpp`). `test_chaperone_anchor.cpp` replays the event's states.
 Checked worn the same day (user): the room right after a loss and a walk.
+
+## The floor found by the cameras (2026-12-23)
+
+On a fresh install nobody has set up a playspace: the default universe (standing = raw) leaves the floor wherever the
+raw space has it, and since 2026-12-02 that is where the tracking started (`STAGE` 1.6 m up plus 1.65 m of
+`QUEST1_EYE_HEIGHT` puts the raw floor 5 cm below the tracking's origin, about head height). The user stood in the
+floor through the whole first setup. `QUEST1_EYE_HEIGHT` alone can't fix it: it shifts a frame whose origin is anywhere.
+
+Only while no playspace is saved (the owner's rule), now:
+
+- **Saved or not** is read from `chaperone_info.vrchap` once a second (`floor_height.h` `NothingSaved`): every universe
+  with both zero poses the identity and no bounds, or the 1 x 1 m square that "Clear playspace" leaves. A floor height, a
+  recenter or bounds in any universe is "saved", and so is a file that can't be read. `VREvent_ChaperoneRoomSetupStarting`
+  stops the feature until SteamVR restarts, so the floor can't move under a setup in progress.
+- **Until the floor is seen**, the head is put at the user's last eye height (1.65 m) when first worn, following it for
+  6 s (`chaperone::Settle`).
+- **The floor** comes from the room view's dense stereo (`Quest1FrameFloorDepth`), so only while the room view is shown:
+  the setup is mostly done in passthrough, and nothing turns the depth on for this (nor with "passthrough depth" off).
+  `floorheight::Finder` takes the cells measured in that update (not carried or filled), keeps those whose surface is
+  within 35 degrees of level (from their neighbours in the grid), and counts them in 3 cm levels with the 0.2 m squares of
+  ground and the sides of the head they were seen on. Updates count only when the head has moved 4 cm or turned 6 degrees.
+- **The floor is the lowest level with a real extent.** From 1.35 m under the head: 0.8 m2 on 3 sides. Nearer (a seated
+  user's floor, but also where a standing user sees a desk or a bed): 2.4 m2 on 5 sides and 60 updates. Never under
+  0.65 m or over 2.15 m, never with more than a few points under it, and the same within 5 cm for 6 updates. A lower
+  floor that shows within 300 updates corrects it once; then nothing runs any more.
+- **Applied** as the driver's vertical offset (`Quest1FrameApply`), never a heading or a horizontal position, and nothing
+  is written to the chaperone: Steam still sees no playspace and its setup works as before. A move of 10 cm or more waits
+  for the dashboard to close or the headset to come off, 20 s at most. The offset is kept in
+  `driver_quest1/floorBase`: a playspace saved afterwards is measured against it, so later starts use it unchanged. A
+  playspace saved before this has no `floorBase` and keeps the 1.65 m it was drawn with.
+- The eye height is now learnt only above a floor that is one (saved or seen): learnt from the standing height the head
+  was put at, it would only teach that height back (the 2026-12-19 mistake again).
+
+Measured off the headset (nothing here has run on it):
+
+- `test_floor_height.cpp` (boxes ray cast into the grid's directions, made-up noise): floor within 1 cm standing in an
+  empty room, seated at a desk, at a desk or a bed looking around, with a rug and a step, with noise and wrong matches
+  under the floor, on a glossy floor, with the head on its side. With a floor never or hardly measured (plain lino), a
+  desk or a bed is not taken for it. A saved playspace, one saved in the middle and a room setup stop it.
+- `src/camtap/floor_eval.cpp` (rendered camera pictures through the real stereo, nominal calibration): eight positions,
+  all decided, **2.5 to 5.1 cm under the true floor** (about 2.5 % of the head height: the stereo reads slightly far on
+  these pictures). Not corrected: the headset's own calibration may differ.
+- Cost: 0.02 to 0.06 ms an update on a PC core (p99 0.12 ms), so under 1 ms on the headset; nothing once decided.
+
+Limits, and what only the headset can tell:
+
+- A seated user's floor needs looking around (5 of 8 sides): on a sofa, with the seat and backrest hiding it, it stays
+  undecided until they stand. Waiting is meant; the head stays at the standing height until then.
+- With no floor measured at all, a large surface seen on five sides and 2.4 m2, or one 1.35 m or more under a very
+  tall user's head, would be taken for it; the floor showing afterwards corrects it once.
+- Worn: how long it takes in the real room and what the log says ("quest1 floor:" in vrserver.txt); the floor's error
+  (touch the floor with a controller); whether the jump of the view bothers; whether vrserver sends
+  `RoomSetupStarting` to drivers and writes nothing of its own into the default universe (the log would say "a playspace
+  is saved" on a fresh install); what a real floor gives the stereo (dark, plain or shiny).
