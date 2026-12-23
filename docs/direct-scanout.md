@@ -497,3 +497,91 @@ a gray ramp in Mesa's software Vulkan, every variant: off exact, on as the C fun
 `tests/test_black_lift.py` (the setting's way to Monado); the patch applies to a clean `cfa6078` and `comp_window_mdp.c`
 compiles for arm64. **Not checked on the headset yet**: the GPU time on and off, how long the pipelines take, the
 snapshots, and, worn, whether the smearing goes and what the contrast loses.
+
+## 2026-12-23: 90 Hz on the panels that take it (#57)
+
+**State: written and tested on the PC, not yet run on the headset.** The kernel's patch builds into a boot image, Monado's part
+compiles for arm64, the layer, the driver and the vrlink shim build. What only the headset can say is at the end.
+
+### The panels: what is known, what is assumed
+
+Known, from Meta's kernel (device trees and mdss driver) and from the development headset at 72 Hz:
+
+- Two panel makers. Samsung's (`qcom,mdss_dsi_sdc_lightman_video`, "Dual Samsung video mode dsi panel", the development headset:
+  "vs1 pvt b (SDC)") has a dynamic refresh rate, 60 to 72 Hz. AUO's three device trees have none. The bootloader picks the
+  panel's node (`mdss_mdp.panel=` on the command line); at run time `fb0/msm_fb_panel_info` says `dyn_fps_en` and `max_fps`.
+- A line is 910 pixel clocks (480 of DSC-compressed picture, 70 + 110 of sync and back porch, 250 of front porch), a frame 1624
+  lines: 910 x 1624 x 72 = 106.4 MHz, 638 Mbit/s a lane. Read: `pclk0_clk_src` 106,403,308. The PLL spreads its clock
+  downwards by up to 0.5 %, 0.25 on average: that is why the panels run at 71.82 Hz, and it makes 90 Hz 89.77.
+- The kernel changes the rate **live**, with no blank: a write to `fb0/dynamic_fps` is taken after the next commit, in both
+  panels at the same vsync, by the front porch ("dfps_immediate_porch_mode_hfp"). Meta declared 60 Hz that way (a porch of 432).
+  90 Hz is the same arithmetic the other way: 250 -> **68**, a line of 728 pixel clocks. The DSI clock and the D-PHY timings
+  do not change.
+- The display engine's own clock does have to. It is voted for `panel_max_fps`, set once at 72: 176.8 MHz, and it runs at 200.
+  One line is 1440 pixels at one a clock, and 200 MHz x 6.84 us are 1368: an underrun on every line. The vote is worked out
+  again only when the layers change, not with the rate. So the patch votes for the highest rate from the start: 275 MHz, at the
+  voltage of 200 (`mdp_clk_src`: "LOW" from 171 to 275).
+
+Known from others, on their headsets, not ours: Samsung's panels run at 90 Hz (`Juspertinry/q1-modules`, 89.77 Hz measured on
+the vsync; `daniellopezq/Oculus-Quest-1-90Hz`: a minute of a PC stream at 90 of 90 frames, 38 C). They got there by the
+other way: the stock porches and the DSI clock at 133 MHz, which needs the panel powered down and up. `TheCez`'s kernel
+repository, the source named in the issue, is gone. The first of them found the panel's controller at its limit at ~6 us a line; 90 Hz is 6.84.
+
+**Assumed**: that the panel's controller also takes the short front porch. For the panel both ways are the same time a line and the same
+lines; the picture's part of a line takes as long as at 72 (4.5 us, 3.6 with the faster clock); only the pause between two lines is
+shorter than anybody is known to have tried: 2.3 us (4.0 at 72, 3.2 with the faster clock). If it does not, the way left is theirs, at the
+panels' power-on. Assumed too: that these panels, like other OLED ones, dim by the share of lines lit, so that a frame at 90 is lit
+0.8 of the time, 1.25 times as often, with the same light in all.
+
+What can go wrong for the panels: 90 Hz is outside what Meta declared. A pixel has a fifth less time to take its charge, which may
+show as a tint or uneven dark greys (the calibration is Meta's, at 72). Heat and wear: no measurement, here or elsewhere, beyond
+the temperature above. Nothing is written to the panel: 72 Hz is one write, or a power-off, away.
+
+### What changed
+
+- `kernel/panel-90hz.patch`: `max-refresh-rate` 90 on Samsung's node, the vote above, and an input event (any device with multitouch
+  axes, a touchpad or a gamepad's) no longer puts the panels back to their default rate, which would have undone 90 silently.
+- **Who decides.** SteamVR's own refresh rate setting (Video settings, Steam's quick menu), which shows with more than one rate in
+  `Prop_DisplayAvailableFrameRates_Float_Array`. vrcompositor (2.19.3, read) accepts a change while it runs if
+  `Prop_DisplaySupportsRuntimeFramerateChange_Bool` is set and the rate is within 0.1 Hz of one in that list; it makes no new
+  swapchain, it names another display mode at each present. The layer gives it two modes, reads the one it names
+  (`quest1_rate.h`) and says it to Monado with each frame; Monado writes it to the kernel. 72 stays the default.
+- **The way back** (`quest1_refresh.h`). Within 1.5 s the vsyncs must come at the rate asked for; 8 underruns within 10 s, or half a second
+  without the left panel's own frame signal, and Monado writes 72 and takes 90 off the offer; the driver puts SteamVR's setting
+  back. A panel that shows garbage gives none of these signs: so until the headset has been worn at 90 for 30 s, once, a file
+  says that it is on trial, and SteamVR starts at 72 when it finds it. A black headset is a hold of the power button away from 72.
+- **No 72 left** where the real rate belongs: Monado's period, its tick, the rows' lighting times (shares of the period), the layer's
+  vblanks and tick lead, the driver's vsync-to-photons time and idle loops. The period estimate follows a change within 3 vsyncs.
+  Left at 72 on purpose: the 2D stream client's display in name only (`quest1_streamdrm.c`) and the flat apps' upload cap
+  (`q1apps`), which is above the 60 fps they make.
+- **A stream** runs at the rate the headset is at when it starts. vrlink used to send the PC the whole list, and the PC takes the one
+  it prefers, 90 by default: it is told one rate now (`quest1_vrlink_rates.h`). `vrlink.client`'s own setting follows SteamVR's, except
+  while a stream runs.
+
+### What 11.1 ms leave
+
+From the GPU times measured before at 710 MHz, both processes, ms a frame. **Worked out, not measured at 90**:
+
+| scene | vrcompositor + warp | of 13.9 ms | of 11.1 ms |
+| --- | --- | --- | --- |
+| a streamed game, dashboard closed | 1.2 + 3.0 = 4.2 | 30 % | 38 % |
+| the room view alone | 4.7 + 2.6 = 7.3 | 52 % | 65 % |
+| the dashboard, nothing moving, no stream | 7.35 + 2.6 = 9.95 | 71 % | 89 % |
+| the dashboard over a stream | 7.0 + 4.7 = 11.7 | 84 % | **105 %** |
+| the room view under a keyed stream | 8.9 + 4.5 = 13.4 | 96 % | **120 %** |
+
+- A streamed game fits. The dashboard over it does not, whatever the CPU does: vrcompositor will miss frames there, and the warp
+  shows its last one again at the head's newest pose.
+- With the dashboard alone 1.2 ms a frame are left for Steam's pages instead of 3.9: a second then holds 40 % of the GPU time for them that it holds now.
+- The warp has less room too. A commit must be made 3.5 ms before the vsync (2026-11-09). At 72 Hz the tick comes 12.5 ms before it; at 90
+  that is before the vsync before, so it comes 9.9 ms ahead, and the warp has 6.4 ms from its start to the commit instead of 9.
+  It takes 3 to 4, but waited up to 8.7 behind Steam's batches: late commits are to be expected while Steam repaints.
+- venus decodes the stream: 117.8 fps flat out at 1024x4096 in 10 bits (2026-12-02), so 89.8 is 76 % of it, against 61. A picture takes
+  13 ms from packet to frame either way. **The size stays 1024.** At the same bitrate a picture has a fifth fewer bits.
+
+### To check on the headset
+
+1. `tools/headset-dev/hz90.py` on the new boot image alone: rate, the panel's signal, underruns. Then a look through the lenses.
+2. The cameras: SyncBoss times them on the panel's signal. 30 frames a second, and the head's and the controllers' tracking, at 90.
+3. SteamVR's setting, both ways, ten times; a stream at 90 for 30 minutes; vrcompositor's fps and Monado's late commits in the table's scenes.
+4. The power 72 Hz costs with the display engine at 275 MHz instead of 200.
