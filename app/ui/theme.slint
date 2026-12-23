@@ -9,6 +9,8 @@ export enum Look { system, dark, light }
 
 export global Theme {
     in property <Look> look;
+    // the system asks for less motion (src/sys.rs): Slint then runs no `animate`; whatever moves by the clock looks at this
+    in property <bool> still;
     // dark when the system says nothing
     out property <bool> dark: look == Look.dark || (look == Look.system && Palette.color-scheme != ColorScheme.light);
     out property <color> bg: dark ? #1b2838 : #e6edf5;

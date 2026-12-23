@@ -84,7 +84,9 @@ jobs:
       - name: "Every unit test and compile check (python3 -m pytest: tests/, installer/test_*.py, native tests)"
         run: |
           python3 -m pip install --quiet --user --break-system-packages pytest
-          python3 -m pytest
+          # (the app's tests are the job "the PC app"; here they failed for want of its libraries, and took the two jobs
+          # below past their 15 minutes: 2026-12-23, the first push with the Rust app)
+          python3 -m pytest --deselect tests/test_components.py::test_app_builds
 
       - name: "The versions of the system: installs, updates, interruptions (needs root: overlays, chroots)"
         run: |
@@ -106,7 +108,7 @@ jobs:
         with:
           python-version: "3.9"
       - run: python -m pip install pytest
-      - run: python -m pytest
+      - run: python -m pytest --deselect tests/test_components.py::test_app_builds
 
   workflows:
     if: inputs.only != 'mac'

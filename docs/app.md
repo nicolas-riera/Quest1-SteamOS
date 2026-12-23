@@ -34,7 +34,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   user's language is written in English (`Fault::english`), Windows' own errors too (`engine::plain`). The window lays the log out
   only while "Details" is open, five times a second at most.
 - **A version built on this PC** ("Dev (local)" and its commit) is offered beside the releases when there is one, for an installation
-  and, on the headset's page, for an update (app/README.md, "Installing what you built"). Nothing of it shows otherwise.
+  and, on the headset's page, for an update (app/README.md, "Installing what you built"), unless it is the one the headset
+  runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 
@@ -64,8 +65,14 @@ the JSON files of [`app/lang/`](../app/lang) ([app/README.md](../app/README.md),
 - One light blue button on a page: what comes next. Solid red only for what erases the headset.
 - What cannot be done is greyed out, without a sentence to explain it. No explanatory line under the titles.
 - A page that waits (for the headset, for a backup) goes on by itself.
-- Everything that changes is animated, at the display's rate, and an animation never makes a click wait. Off when the system asks
-  for reduced motion.
+- Everything that changes is animated, at the display's rate, and an animation never makes a click wait.
+- When the system asks for less motion (Windows' "Animation effects", macOS' "Reduce motion", GNOME's and KDE's own), nothing moves by
+  itself. Slint turns its `animate` off, by itself on Windows only, so `gui::still` tells it on every system; until 2026-12-23 that
+  was all, and what moves by the clock went on. Now the games stand still, the cable has no dots (the line that carries data takes
+  their colour), bars go where they are told at once and do not follow the LED's pulse, the busy ring pales and comes back instead of
+  turning, and no film plays unasked. It is looked at while the app is open too.
+- The cable's dots stay calm: six of them on their way at the most, 2.4 s at least from one end to the other. The first ones went by
+  data alone, 14 of them in 0.75 s, and were unpleasant to look at during an installation.
 - A bar made of parts is one bar: a part fills once the one before it is full. Its place and its colour follow what they are told by
   a damped spring (`Follow`, `ui/widgets.slint`), so that jumps many times a second make one smooth move.
 - Dark or light: the system's choice, live.
@@ -102,10 +109,14 @@ The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`
 The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
 under it shows the data that really goes through. The person's own Steam games scroll in the background.
 
-Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 26 of them (`tip-1`... in
+Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 27 of them (`tip-1`... in
 `app/lang`), in a random order, each there as long as it takes to read (`src/tips.rs`). The block is as tall as the longest, so that
 nothing moves, and a window too low for the whole page goes without it. Each tip says only what the pages of `docs/` show working:
 when a feature changes, so does its tip.
+
+The last one is an easter egg (the owner's idea): while the headset works for the app, a press of its power button turns the LED's fade
+into a rainbow, and the app's bar with it; another press brings the fade back, and the end is green or red as ever
+(`installer/agent.py`, `power_presses`).
 
 <img src="app-mockup/install-07-installing.webp" width="400" alt="Installing">
 <img src="app-mockup/install-07-installing-details.webp" width="400" alt="Installing, with the details">

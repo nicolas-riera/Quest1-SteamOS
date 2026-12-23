@@ -495,6 +495,13 @@ It did not happen again that day, so this is read from the logs, not measured.
   second, a moving head: 1.8 mm at most between two samples, 30 mm before.
 - **The next time leaves a trace**: `/var/log/quest1-map.log` has each absorbed step (one line a second at most) and counts the
   "slides", errors of 2 cm and more spread over 32 ms, which are not absorbed.
+- **The room never leans** (2026-12-23, evening). Seen worn: the headset put on, and the whole VR world tilted, until it came
+  right by itself. The log has it: two jumps absorbed as the headset was put on (3 mm and 2.4 degrees, then more), a correction of
+  8.7 degrees, most of it sideways, and 50 s before it was back to none, because it only moves while the map tracks. The engine's
+  frame is gravity-aligned whatever map it is in, so its idea of "down" is never to be corrected. The correction's lean is now cut to
+  2 degrees when a jump is absorbed and goes to none at 2 degrees a second, with or without a target, turning about the head; its
+  heading and place are absorbed as before. `q1room_test.c`, case 9: 8.7 degrees for good before, 1.9 at most and none within 1.5 s
+  now. Not yet seen worn.
 
 ## The floor found by the cameras (2026-12-23)
 
@@ -606,3 +613,22 @@ head, 0 % as many points under it". That is the floor, under someone on a chair.
 
 Not checked worn.
 
+### The third worn start: found, and never used (2026-12-23)
+
+"The horizon is straight, the floor still too low." The log: after 20 s worn, 1.8 m2 of floor 1.15 m under the head, nothing under
+it, on 2 sides ("seen on too few sides"); found after 171 s (1.30 m under the head), then not applied: a big move waited up to 20 s for
+the dashboard to close, which is up through the whole first setup, and 18 s later the room setup began and shut the gate.
+
+- **A guess comes first** (`Finder::Guess`): a level that lacks only ground, sides or views to be the floor (0.8 m2 and 2 sides are
+  there, 1 m to 2.15 m under the head, a peak, nothing under it, the same 6 updates in a row) is used at once, 10 cm under what is seen
+  (too low is hardly felt, too high is). The search goes on, another guess comes when the level moved by 12 cm, four at most, and the decided
+  floor replaces it. In the synthetic room of that report: after 17 views. A bed whose surroundings are never measured can be
+  guessed to be the floor, until something shows under it.
+- **The dashboard holds a move back 4 s**, not 20.
+- **A saved playspace is never touched**, by a guess either: `Gate` is shut with one, from the first read of
+  `chaperone_info.vrchap` on, and during a room setup (`test_floor_height.cpp`). New: the file missing for a moment, as when it is written
+  again, no longer counts as "nothing saved".
+- **The eye height was learnt from the table.** Checked after a restart with the owner's saved room: the chaperone file and
+  `floorBase` unchanged, and worn, the floor and the boundary exactly where they were. But `eyeHeight` had gone from 1.37 to 0.77 m: the
+  panels stay on for a minute after a start, which counted as worn. It places the head only in a room that is not recognized, whose
+  floor would then have been too high. It is learnt with the proximity sensor covered only now (`test_chaperone_anchor.cpp`).

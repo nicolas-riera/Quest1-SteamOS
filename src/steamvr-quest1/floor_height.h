@@ -63,7 +63,9 @@ inline bool NothingSaved(const q1json::Json &root)
 //! since the driver started: a setup measures against the floor there is, and saves it.
 struct Gate
 {
-	static constexpr double kSmall = 0.1, kWaitS = 20;
+	// 20 s until 2026-12-23: worn, the dashboard is up from the start to the end of a first setup, and 18 s after the floor
+	// was found the room setup began, which shuts this
+	static constexpr double kSmall = 0.1, kWaitS = 4;
 	bool saved = true;       //!< until the file is read
 	bool held = false;       //!< a room setup started
 	unsigned generation = 0; //!< goes up when what was measured before no longer counts
@@ -78,25 +80,28 @@ struct Gate
 	void Stale() { have_ = false, generation++; }
 	void RoomSetup() { held = true, Stale(); }
 	//! offset: what the driver's vertical offset should become
-	void Decide(double offset, double now)
+	//! guess: from a floor hardly seen yet (Result::guess): the search goes on
+	void Decide(double offset, double now, bool guess = false)
 	{
 		if (Open())
-			offset_ = offset, since_ = now, have_ = true;
+			offset_ = offset, since_ = now, have_ = true, guess_ = guess;
 	}
 	//! True once, when the decided offset is to be used now. A move of more than a few centimetres waits for the
 	//! dashboard to be closed or the headset to be off, kWaitS at most: its panels stay where they are in the room,
 	//! so they are seen to jump by as much.
-	bool Take(double current, bool dashboard, bool worn, double now, double &offset)
+	bool Take(double current, bool dashboard, bool worn, double now, double &offset, bool *guess = nullptr)
 	{
 		if (!have_ || !Open() || (dashboard && worn && fabs(offset_ - current) >= kSmall && now - since_ < kWaitS))
 			return false;
 		offset = offset_, have_ = false;
+		if (guess)
+			*guess = guess_;
 		return true;
 	}
 
 private:
 	double offset_ = 0, since_ = 0;
-	bool have_ = false;
+	bool have_ = false, guess_ = false;
 };
 
 //! The height of the tracking's origin above the raw floor (baseY) once a carry-over ends (chaperone_anchor.h): Meta's frame
@@ -162,6 +167,11 @@ constexpr int kStandingViews = 12, kSeatedViews = 60;    //!< updates with the h
 // nearer to a standing head than this; a bed is as far, but then the floor beside it shows under it.
 constexpr double kChairHead = 1.0;
 constexpr int kChairCells = 20, kChairSectors = 4, kChairViews = 30;
+// A first guess, used while the search goes on. Worn, 2026-12-23: after 20 s the floor was there, 1.8 m2 of it 1.15 m under
+// the head and nothing below, but on 2 sides; it took 171 s of looking around until it was decided (1.30 m), the head at a
+// standing height all that time. Put a little under what is seen: too low is hardly felt, too high is.
+constexpr int kGuessSectors = 2, kGuessViews = 14, kGuesses = 4;
+constexpr double kGuessUnder = 0.1, kGuessAgain = 0.12; //!< another one when the level seen moved by more
 constexpr double kRefineBy = 0.15; //!< a floor this much lower than the decided one corrects it, once
 constexpr int kRefineViews = 300;  //!< looked for this long after the decision, then nothing is done any more
 
@@ -189,6 +199,7 @@ struct Result
 	double area = 0; //!< square metres of it seen
 	int views = 0;
 	bool refined = false;
+	bool guess = false; //!< not decided yet: y is kGuessUnder under what is seen
 };
 
 class Finder
@@ -203,7 +214,7 @@ public:
 	//! One depth update. pose: row-major 3x4, device (x right, y up, -z forward) -> a gravity-aligned frame. grid:
 	//! Cols(), Rows(), Direction(i) (unit, device frame), Depth(i) (metres along it), Fresh(i) (measured now), Known(i)
 	//! (measured now or before, not made up).
-	//! True when a floor was decided or corrected: out says where.
+	//! True when a floor was decided, corrected or, before that, guessed (out.guess): out says where.
 	template <class Grid>
 	bool Add(const double pose[12], const Grid &grid, Result &out)
 	{
@@ -388,8 +399,10 @@ private:
 		// points are all there is (a floor hardly measured), every height has as much: 20 cm over the floor was taken
 		if (why_.reason == Why::kAgreeing && std::max(Points(level - 8), Points(level + 8)) * 5 > Points(level) * 3)
 			why_.reason = Why::kNoPeak;
-		if (why_.reason != Why::kAgreeing)
-			return Unsettle();
+		if (why_.reason != Why::kAgreeing) {
+			agreed_ = 0;
+			return !decided_ && Guess(y, n, level, cells[level], seen, under, out);
+		}
 		// and the same for a few updates in a row
 		if (!agreed_ || fabs(y - candidate_) > 0.05)
 			agreed_ = 0, candidate_ = y;
@@ -400,7 +413,7 @@ private:
 			if (!(y < floor_ - kRefineBy) || cells[level] * 2 < decidedCells_)
 				return false;
 		}
-		out.y = y, out.head = head, out.area = cells[level] * kCell * kCell, out.views = views_, out.refined = decided_;
+		out.y = y, out.head = head, out.area = cells[level] * kCell * kCell, out.views = views_, out.refined = decided_, out.guess = false;
 		floor_ = y, decidedAt_ = views_, decidedCells_ = cells[level];
 		if (decided_)
 			Stop();
@@ -408,7 +421,24 @@ private:
 		return true;
 	}
 
-	bool Unsettle() { return agreed_ = 0, false; }
+	bool Unsettle() { return agreed_ = guessAgreed_ = 0, false; }
+
+	//! A level that is no floor yet for want of ground, sides or views alone, as far under the head as a floor is
+	bool Guess(double y, uint32_t n, int level, int cells, int seen, uint32_t under, Result &out)
+	{
+		const double head = top_ - y;
+		if (guesses_ >= kGuesses || views_ < kGuessViews - 5 || cells < kStandingCells || seen < kGuessSectors || head < kChairHead ||
+		    head > kMaxHead || under > n / 200 || std::max(Points(level - 8), Points(level + 8)) * 5 > n * 3)
+			return guessAgreed_ = 0, false;
+		if (!guessAgreed_ || fabs(y - guessCandidate_) > 0.05)
+			guessAgreed_ = 0, guessCandidate_ = y;
+		if (++guessAgreed_ < 6 || (guesses_ && fabs(y - guessed_) < kGuessAgain))
+			return false;
+		guesses_++, guessed_ = y;
+		out = Result();
+		out.y = y - kGuessUnder, out.head = head + kGuessUnder, out.area = cells * kCell * kCell, out.views = views_, out.guess = true;
+		return true;
+	}
 
 	//! Points under a bin, down to the deepest a floor could be (a ceiling mirrored in the floor is deeper)
 	uint32_t Below(int bin, double deepest) const
@@ -427,8 +457,9 @@ private:
 	float sum_[kBins] = {};
 	uint32_t sectors_[kBins][8] = {}; //!< and where they were, from the head
 	double origin_[3] = {0, 0, 0}, lastHead_[3] = {0, 0, 0}, lastLook_[3] = {0, 0, 0}, top_ = 0;
-	double candidate_ = 0, floor_ = 0;
+	double candidate_ = 0, floor_ = 0, guessCandidate_ = 0, guessed_ = 0;
 	Why why_;
+	int guessAgreed_ = 0, guesses_ = 0;
 	int views_ = 0, agreed_ = 0, decidedAt_ = 0, decidedCells_ = 0;
 	bool decided_ = false, done_ = false;
 };

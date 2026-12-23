@@ -6,7 +6,7 @@ the LED's sysfs files are faked in a temporary folder, and the build job is a ch
 
     python3 installer/test_agent_led.py            (or: python3 -m unittest discover -s installer -p 'test_*.py')
 """
-import os, sys, tempfile, threading, time, unittest
+import io, os, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24,6 +24,7 @@ class LedTest(unittest.TestCase):
             os.makedirs(os.path.join(self.leds, ch))
             self.write(ch, "trigger", "battery-charging")
             self.write(ch, "brightness", "0")
+        agent.led_rainbow = False
         self.saved = (agent.LEDS, agent.LED_FADE_S, dict(agent.state))
         agent.LEDS = self.leds
         agent.LED_FADE_S = 0.2
@@ -103,6 +104,34 @@ class LedTest(unittest.TestCase):
         self.assertEqual(agent.led_colour(0), agent.LED_WHITE)
         self.assertEqual(agent.led_colour(0.5), agent.LED_BLUE)
         self.assertEqual(agent.led_colour(1.0), agent.LED_WHITE)
+
+    def press(self, *values):
+        pack = agent.EVENT.pack
+        agent.power_presses(io.BytesIO(b"".join(pack(0, 0, agent.EV_KEY, agent.KEY_POWER, v) + pack(0, 0, 0, 0, 0) for v in values)))
+
+    def test_the_power_button_turns_the_rainbow_on_and_off(self):
+        self.press(1, 0)
+        self.assertFalse(agent.led_rainbow)  # nothing fades: nothing to turn
+        done = threading.Event()
+        t = threading.Thread(target=agent.led_fade, args=(done,))
+        t.start()
+        self.wait_rgb(agent.LED_WHITE)
+        self.press(1, 2, 0)  # held for a moment, let go: one press
+        self.assertTrue(agent.led_rainbow)
+        end = time.monotonic() + 10
+        hues = lambda: {tuple(v > 35 for v in c) for c in self.seen if max(c) == agent.LED_TOP and min(c) == 0}  # noqa: E731
+        while len(hues()) < 6 and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertGreaterEqual(len(hues()), 6)  # red, yellow, green, cyan, blue, magenta
+        self.press(1, 0)
+        self.assertFalse(agent.led_rainbow)
+        self.wait_rgb(agent.LED_WHITE)
+        self.press(1)
+        agent.state["rc"] = 0
+        done.set()
+        t.join(5)
+        self.assertEqual(self.rgb(), agent.LED_DONE)  # the end is told as ever
+        self.assertEqual(agent.led_works, 0)
 
     def test_colours_scaled_to_top(self):
         for c in (agent.LED_WHITE, agent.LED_BLUE, agent.LED_DONE, agent.LED_FAILED):

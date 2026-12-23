@@ -134,19 +134,22 @@ int main()
 	{
 		EyeHeight e;
 		for (int i = 0; i < 9 * 72; i++)
-			e.Update(0.09, 1.0 / 72);
+			e.Update(0.09, 1.0 / 72, true);
 		CHECK("eye height: not before 10 s worn", e.AboveFloor(room) == 0);
 		for (int i = 0; i < 60 * 72; i++)
-			e.Update(0.09 + (i % 2 ? 0.05 : -0.05), 1.0 / 72);
+			e.Update(0.09 + (i % 2 ? 0.05 : -0.05), 1.0 / 72, true);
 		CHECK("eye height: sitting, 1.13 m", Near(e.AboveFloor(room), 1.129, 0.005));
 		for (int i = 0; i < 120 * 72; i++)
-			e.Update(0.61, 1.0 / 72);
+			e.Update(0.61, 1.0 / 72, true);
 		CHECK("eye height: then standing, 1.65 m", Near(e.AboveFloor(room), 1.65, 0.02));
 		for (int i = 0; i < 120 * 72; i++)
-			e.Update(1.65, 1.0 / 72);
+			e.Update(1.65, 1.0 / 72, true);
 		CHECK("eye height: 2.69 m is a wrong frame, not learnt", e.AboveFloor(room) == 0);
 		e.Reset();
-		e.Update(0.09, 3600);
+		for (int i = 0; i < 60 * 72; i++)
+			e.Update(-0.27, 1.0 / 72, false);
+		CHECK("eye height: a headset on the table, the panels still on, teaches nothing", e.AboveFloor(room) == 0);
+		e.Update(0.09, 3600, true);
 		CHECK("eye height: one pose after a gap is not a minute worn", e.AboveFloor(room) == 0);
 	}
 	return failed;

@@ -90,12 +90,15 @@ struct Hand
 	q1hand::Stillness still; //!< ... at this update
 	bool unseenPowered = false; //!< never seen by the cameras, but libossdk has its turn rate
 	q1hand::PutDown putDown, wmrPutDown;
-	double bridgeUntil = 0; //!< after the hands: shown where it was until the cameras have it again
+	double backUntil = 0;   //!< after the hands: connected, though the cameras do not have it again yet
+	bool backShown = false; //!< ... and drawn where it lies (hand_hold.h, ShowOnWayBack)
+	bool sensedMoving = false; //!< asleep for Meta's tracking, but libossdk hears it move
+	double nearAt = -10;    //!< this hand, not the device, was last seen near a controller that lies
 	int moveTicks = 0;
 	Vec lastCtrlPos;          //!< its last tracked position (OpenXR local space)
 	bool haveCtrlPos = false;
 	Vec restPos;              //!< where it was put down
-	bool haveRest = false;
+	bool haveRest = false, restSure = false; //!< known; and it lay there when last heard (hand_hold.h, PutDown::Lay)
 	HeldStill held;       //!< this hand, at a controller put down (hand_hold.h)
 	bool holding = false; //!< it holds it
 	DriverPose_t frozen{};    //!< its last pose in controllers mode, shown while it lies still in hands mode

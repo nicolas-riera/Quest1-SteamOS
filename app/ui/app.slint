@@ -14,6 +14,8 @@ export struct CheckLine { name: string, value: string, help: string, ok: bool, b
 export struct Choice { name: string, detail: string }
 
 export global App {
+    in property <bool> usb-out-on;     // data goes through the cable, to the headset and back
+    in property <bool> usb-in-on;
     in property <string> version;
     in property <bool> app-current: true;
     in property <bool> locked-open; // an installation runs: the window does not close

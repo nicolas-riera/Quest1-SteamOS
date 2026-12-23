@@ -129,6 +129,40 @@ int main(void)
 	ok = r.jumps == before && r.slides == slides;
 	fails += !ok;
 	printf("8. a head shaken, samples late: %d jumps, %d slides  %s\n", r.jumps - before, r.slides - slides, ok ? "ok" : "FAIL");
+	/* 9. the headset put on: the engine's frame steps by 2.4 then 6.3 degrees, mostly sideways, 20 cm aside, and no target
+	 * for 5 s (2026-12-23: the world leant by 8.7 degrees). The world leans by 2 degrees at the most, by none 1.5 s
+	 * later, and the head is shown where it was, heading included */
+	r.c = p_ident();
+	r.have_prev = 0, r.carry = 1;
+	struct pose7 lean1 = mk(1, 0, 0, 0), lean2 = mk(5, 0.2f, 0, 0), real = mk(-95, 0.3f, 1.2f, -1.0f), h9 = real;
+	float side1[4] = {0, 0, sinf(1.2f / 57.29578f), cosf(1.2f / 57.29578f)}, side2[4] = {0, 0, sinf(4.35f / 57.29578f), cosf(4.35f / 57.29578f)}, qq[4], id[4];
+	q_mul(side1, lean1.q, qq), memcpy(lean1.q, qq, sizeof(qq));
+	q_mul(side2, lean2.q, qq), memcpy(lean2.q, qq, sizeof(qq));
+	float most = 0, end = 0, moved = 0;
+	before = r.jumps;
+	memset(&s, 0, sizeof(s));
+	s.ok = 1;
+	for (int j = 0; j < AS_MAXANCH; j++)
+		s.a[j].handle = -1;
+	for (int i = 0; i < 2500; i++, t += 2000000) {
+		h9 = i < 100 ? real : i < 400 ? p_mul(lean1, real) : p_mul(lean2, real);
+		room_track(&r, h9.q, h9.p, zero, zero, 1, t);
+		if (i % 25 == 0)
+			room_update(&r, &s, h9.p, 0, t);
+		end = q_level(r.c.q, 180, id);
+		if (end > most)
+			most = end;
+		pub = p_mul(r.c, h9);
+		for (int k = 0; k < 3; k++)
+			if (fabsf(pub.p[k] - real.p[k]) > moved)
+				moved = fabsf(pub.p[k] - real.p[k]);
+		if (i == 1150 && end > 0.05f)
+			most = 99;
+	}
+	ok = r.jumps - before == 2 && most <= 2.01f && end < 0.05f && moved < 0.002f;
+	fails += !ok;
+	printf("9. put on, the frame straightened by the engine: leant %.2f deg at most, %.2f at the end, head moved %.1f mm, %d jumps  %s\n",
+	       most, end, moved * 1000, r.jumps - before, ok ? "ok" : "FAIL");
 	printf("%d jumps absorbed, %s\n", r.jumps, fails ? "FAILED" : "all ok");
 	return fails != 0;
 }

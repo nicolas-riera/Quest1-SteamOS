@@ -7,8 +7,8 @@
  * and q1handsd switches the system:
  * - to hands when both controllers are put down (hand_hold.h, PutDown: asleep, or their motion over the last two seconds
  *   says they lie, not that a hand holds them) with nothing pressed, pushed or touched for kQuietS. Each
- *   controller's last tracked position is kept as where it was put down; until a hand is seen in front of the user and
- *   away from those places (not holding a controller), the controllers stay shown where they lie (UpdateHand).
+ *   controller's last tracked position is kept as where it was put down; until a hand is seen in front of the user, and
+ *   both away from those places (hand_hold.h, MayTake), the controllers stay shown where they lie (UpdateHand).
  * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick) or turns
  *   faster than kPickupAngular for two updates in a row. In hands mode the controllers sleep: both come from
  *   libossdk through q1handsd, a touch as the start of a use (controller_events), never a level.
@@ -26,8 +26,8 @@ constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s)
 constexpr double kUnlistedS = 5.0;
 // the switch's log lines in one SteamVR session, at most
 constexpr int kSwitchLogs = 300;
-// after the hands, a controller not tracked again yet is shown where it was left for that long
-constexpr double kBridgeS = 3.0;
+// after the hands, a controller not tracked again yet stays connected for that long
+constexpr double kBackS = 3.0;
 
 void State::UpdateMode(double now)
 {
@@ -52,7 +52,8 @@ void State::UpdateMode(double now)
 			const Hand &c = hands[h];
 			int n = snprintf(line[h], sizeof(line[h]), "%s %s%s%s, rms %.3f mean %.3f rad/s, tilt %.2f deg%s, quiet %.1f s%s",
 			                 h ? "right" : "left",
-			                 c.ctrlAwake ? "awake" : c.unseenPowered ? "not seen yet" : "asleep",
+			                 c.ctrlAwake ? "awake" : c.unseenPowered ? "not seen yet"
+			                 : c.sensedMoving ? "out of sight, moving" : c.putDown.Lay() ? "asleep" : "lost while it moved",
 			                 c.touched ? ", touched: " : "", c.touchedWhat, c.still.rms, c.still.mean,
 			                 c.still.wanderDeg, !c.still.known ? " (no window)" : c.still.moving ? " (in a hand)" : "",
 			                 c.putDown.For(now), c.haveCtrlPos ? "" : ", no place");
@@ -73,7 +74,10 @@ void State::UpdateMode(double now)
 		manualHands = false;
 		for (Hand &c : hands) {
 			c.restPos = c.lastCtrlPos;
-			c.haveRest = c.haveCtrlPos;
+			// (a controller that left the list, dead batteries, may be anywhere)
+			c.haveRest = c.haveCtrlPos && !(c.unlistedSince && now - c.unlistedSince > kUnlistedS);
+			c.restSure = c.haveRest && c.putDown.Lay();
+			c.nearAt = -10;
 			c.everActive = false;
 			c.moveTicks = 0;
 			c.eventsBaseSet = false;
@@ -97,12 +101,14 @@ void State::UpdateMode(double now)
 			CLog("quest1: hands: %s: waiting for a controller to move before trying again\n",
 			     holding ? "a controller is held still" : "no hand was taken");
 		}
+		const bool taken = hands[0].everActive || hands[1].everActive;
 		for (Hand &x : hands) {
 			x.handActive = false;
 			x.putDown.Reset();
 			x.wmrPutDown.Reset();
 			x.motion.Reset();
-			x.bridgeUntil = x.haveFrozen ? now + kBridgeS : 0;
+			x.backUntil = now + kBackS;
+			x.backShown = ShowOnWayBack(x.haveFrozen, holding, taken, false);
 			x.seenTracked = false; // shown once the cameras track it again
 		}
 	};
@@ -169,7 +175,7 @@ void State::UpdateMode(double now)
 			// (a Touch controller whose place the WMR one has is not in use: it does not count)
 			const bool awake = (c.ctrlAwake || c.unseenPowered) && !c.replaced;
 			const bool q = c.putDown.Step(now, c.touched && !c.replaced, awake, c.haveCtrlPos, c.still, kQuietS,
-			                              kQuietAsleepS);
+			                              kQuietAsleepS, c.sensedMoving);
 			quiet = quiet && (c.replaced || q);
 			idle = idle && (c.replaced || (!c.touched && c.angSpeed < kPickupAngular));
 			// the WMR controller in use for this hand the same way (one put aside does not count)
@@ -314,6 +320,16 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.motion.Add(now, rate, nullptr);
 	}
 	hd.still = hd.motion.At(now);
+	// one that the cameras have seen and lost: libossdk may still hear it, in a hand out of their sight (hand_hold.h). By its
+	// tremor alone: a rate that stopped at some value says nothing.
+	if (!valid && hd.haveCtrlPos && handRead && hf.valid && hf.controllerConnected && hf.controllerAngVel >= 0) {
+		const double rate[3] = {hf.controllerAngVel, 0, 0};
+		hd.motion.Add(now, rate, nullptr);
+		hd.still = hd.motion.At(now);
+		hd.sensedMoving = hd.still.rms > kTremorRms;
+	} else {
+		hd.sensedMoving = false;
+	}
 	hd.listedKnown = handRead && hf.valid && hf.headValid;
 	if (!hd.listedKnown || hf.controllerConnected)
 		hd.unlistedSince = 0;
@@ -440,9 +456,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		palmC = {palmC.x + tx.x, palmC.y + tx.y, palmC.z + tx.z};
 	}
 	// A hand becomes this device the first time it is seen in front of the user (within 65 degrees of the view, 15 cm
-	// out at least) and away (12 cm) from where both controllers were put down: a hand still holding a controller
-	// does not take over. It stays the device while tracked; lost for 0.3 s it must qualify again.
+	// out at least) and away from where both controllers were put down (MayTake): a hand still holding a controller, or
+	// resting beside one, does not take over. It stays the device while tracked; lost for 0.3 s it must qualify again.
 	double toController = 1e3; // the palm to the nearest place where a controller was put down
+	double toLying = 1e3;      // ... of those known to be there
 	if (handSeen)
 		for (const Hand &c : hands)
 			for (int k = 0; k < 2; k++) { // the Touch one, the WMR one
@@ -450,7 +467,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 					continue;
 				const Vec &r = k ? c.wmrRestPos : c.restPos;
 				const Vec dv{palmC.x - r.x, palmC.y - r.y, palmC.z - r.z};
-				toController = std::min(toController, sqrt(Dot(dv, dv)));
+				const double m = sqrt(Dot(dv, dv));
+				toController = std::min(toController, m);
+				if (k || c.restSure)
+					toLying = std::min(toLying, m);
 			}
 	hd.holding = hd.held.Step(now, handsMode && handSeen, hd.handActive, toController);
 	if (handsMode && handSeen && !hd.handActive) {
@@ -459,13 +479,19 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		                            palmC.z - headAtHand.position.z});
 		double dist = sqrt(Dot(rel, rel));
 		bool front = rel.z < -0.15 && dist > 0 && -rel.z / dist > cos(65 * M_PI / 180);
-		const bool away = toController > kAtControllerM;
+		if (toLying <= kNearControllerM)
+			hd.nearAt = now;
+		const bool inUse = manualHands || hands[0].everActive || hands[1].everActive;
+		const bool otherNear = now - hands[!h].nearAt < 0.5;
+		const bool away = MayTake(toController, toLying, otherNear, inUse);
 		if (!(front && away)) {
 			static double whyAt[2];
 			if (now - whyAt[h] > 2) {
 				whyAt[h] = now;
 				CLog("quest1: hands: %s hand seen, not taken: %s (head frame %.2f %.2f %.2f m)\n", d->left ? "left" : "right",
-				     !front ? "not in front of the user" : "where a controller was put down", rel.x, rel.y, rel.z);
+				     !front ? "not in front of the user" : toController <= kAtControllerM ? "where a controller was put down"
+				     : toLying <= kNearControllerM ? "beside a controller" : "the other hand is beside a controller",
+				     rel.x, rel.y, rel.z);
 			}
 		}
 		if (front && away) {
@@ -1041,21 +1067,15 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	p.deviceIsConnected = !hd.replaced && (now - hd.lastValid < 1.0 || Simulated(h, now));
 	if (hd.replaced)
 		p.poseIsValid = false;
-	// Back from the hands, the controllers are asleep or searched for by the cameras: nothing at all was shown for a
-	// second (user, 2026-12-23: "everything disappears, then the controllers come back"). Until they are tracked again,
-	// each is where it was left.
-	if (now < hd.bridgeUntil && hd.haveFrozen && !hd.replaced) {
-		if (valid && p.poseIsValid) {
-			hd.bridgeUntil = 0; // tracked again
-		} else {
-			const DriverPose_t live = p;
+	// Back from the hands, the controllers are asleep or searched for by the cameras for a second: connected, not drawn (but
+	// for one that never went away for the user: hand_hold.h, ShowOnWayBack)
+	if (now < hd.backUntil && !hd.replaced) {
+		hd.backShown = ShowOnWayBack(hd.haveFrozen, hd.backShown, false, hd.touched || hd.angSpeed > kPickupAngular);
+		if (valid && p.poseIsValid)
+			hd.backUntil = 0; // tracked again
+		else if (hd.backShown)
 			p = hd.frozen;
-			if (valid) // it turns with the hand already, at the place it was left
-				p.qRotation = live.qRotation, p.qDriverFromHeadRotation = live.qDriverFromHeadRotation,
-				memcpy(p.vecDriverFromHeadTranslation, live.vecDriverFromHeadTranslation,
-				       sizeof(p.vecDriverFromHeadTranslation));
-			p.deviceIsConnected = true;
-		}
+		p.deviceIsConnected = true;
 	}
 	if (valid != hd.wasValid)
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", valid ? "tracking" : "lost");

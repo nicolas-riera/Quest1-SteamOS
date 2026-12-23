@@ -32,7 +32,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
-import argparse, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
+import argparse, colorsys, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -96,7 +96,10 @@ LED_TOP = 70
 LED_WHITE, LED_BLUE = (LED_TOP, LED_TOP, LED_TOP), (0, 20, LED_TOP)
 LED_DONE, LED_FAILED = (0, LED_TOP, 0), (LED_TOP, 0, 0)
 LED_FADE_S = 1.2   # white, blue and white again
+LED_RAINBOW_S = 3.0  # all the colours once: a press of the power button while the fade runs, for fun (another one: the fade)
 LED_TICK_S = 0.04  # 25 colours a second: smooth to the eye, three small writes each
+led_rainbow = False
+led_works = 0  # how many fades run: a press counts only then
 led_now = LED_WHITE  # what was written last: the app's bar shows it (GET /led)
 
 
@@ -122,19 +125,62 @@ def led_take():
 
 def led_colour(t):
     """The fade's colour t seconds after its start."""
+    if led_rainbow:
+        return tuple(round(LED_TOP * v) for v in colorsys.hsv_to_rgb(t / LED_RAINBOW_S % 1, 1, 1))
     k = 0.5 - 0.5 * math.cos(2 * math.pi * t / LED_FADE_S)
     return tuple(round(a + (b - a) * k) for a, b in zip(LED_WHITE, LED_BLUE))
 
 
 def led_fade(done):
     """From white to blue and back until done is set (the work's end), then steady: green if it worked, red if not."""
+    global led_works
     led_take()
     start = time.monotonic()
+    led_works += 1
     while True:
         led_set(led_colour(time.monotonic() - start))
         if done.wait(LED_TICK_S):
             break
+    led_works -= 1
     led_set(LED_DONE if state["rc"] in (0, 7) else LED_FAILED)  # 7: up to date already
+
+
+EVENT = struct.Struct("llHHi")  # struct input_event: two longs of time, type, code, value
+EV_KEY, KEY_POWER = 1, 116
+
+
+def power_key():
+    """The power button's input device (qpnp_pon), None on anything that has none."""
+    try:
+        for ev in sorted(os.listdir("/sys/class/input")):
+            if ev.startswith("event"):
+                with open("/sys/class/input/%s/device/name" % ev) as f:
+                    if f.read().strip() == "qpnp_pon":
+                        return "/dev/input/" + ev
+    except OSError:
+        pass
+    return None
+
+
+def power_presses(f):
+    """Each press of the power button turns the rainbow on or off, for as long as f gives events."""
+    global led_rainbow
+    while True:
+        e = f.read(EVENT.size)
+        if not e or len(e) < EVENT.size:
+            return
+        if EVENT.unpack(e)[2:] == (EV_KEY, KEY_POWER, 1) and led_works:
+            led_rainbow = not led_rainbow
+
+
+def power_watch():
+    path = power_key()
+    if path:
+        try:
+            with open(path, "rb", buffering=0) as f:
+                power_presses(f)
+        except OSError as e:
+            print("power button: %s" % e, flush=True)
 
 
 JOBS = ("install", "update", "rollback", "boot", "repair", "stock", "backup", "restore")
@@ -479,6 +525,7 @@ def main():
     B.Error = blocks.Error
     look()
     threading.Thread(target=proxy_server, daemon=True).start()
+    threading.Thread(target=power_watch, daemon=True).start()
     ThreadingHTTPServer((A.listen, A.port), H).serve_forever()
 
 
