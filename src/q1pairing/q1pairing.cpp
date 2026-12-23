@@ -13,10 +13,12 @@
 // Answer: {"type":"pairing_state","num_controller_slots":2,"is_pairing":b,
 //          "connected_controllers":[{"serial_number","role":"left"|"right"}],"paired_controllers":[{"serial_number"}]}
 //
+// A controller the HAL no longer has paired is left out (q1pair_list.h): the file keeps it.
+//
 // The pairing itself is behind class Backend, the only code that can change a controller's pairing:
 //   RealBackend    (the default since 2026-12-18, issue #58) runs the program in QUEST1_PAIR_CMD (default
 //                  /usr/local/libexec/q1-pair-hal) as
-//                      q1-pair-hal watch <seconds> | unpair <hex id>
+//                      q1-pair-hal watch <seconds> | unpair <hex id>    (and `paired`, the list)
 //                  That program (q1pairhal.c) asks the sensors HAL's IControllerManagementClient over hwbinder, in
 //                  short bursts only (q1pair_trigger.h: holding that client stops the controllers' input).
 //   DryRunBackend  with QUEST1_PAIR_DRYRUN=1: it only logs what it would do. QUEST1_PAIR_SIM=1 then fakes a controller
@@ -45,6 +47,7 @@
 #include <vector>
 
 #include "../steamvr-quest1/q1json.h"
+#include "q1pair_list.h"
 #include "q1pair_trigger.h"
 
 using namespace vr;
@@ -83,14 +86,6 @@ static void Log(const char *fmt, ...)
 	va_end(ap);
 }
 
-struct Ctl
-{
-	std::string hexId; //!< Meta's controller id: never printed (Log only says left/right)
-	bool left = false;
-	bool connected = false;
-	std::string Serial() const { return left ? "QUEST1-Touch-Left" : "QUEST1-Touch-Right"; }
-};
-
 static std::vector<Ctl> ReadControllers()
 {
 	std::vector<Ctl> v;
@@ -98,20 +93,61 @@ static std::vector<Ctl> ReadControllers()
 	if (!f)
 		return v;
 	char line[128];
-	while (fgets(line, sizeof(line), f)) {
-		char hex[32];
-		int sub, conn = 1;
-		if (sscanf(line, "%16s %d %d", hex, &sub, &conn) < 2 || strlen(hex) != 16 || (sub != 1 && sub != 2))
-			continue;
-		Ctl c;
-		c.hexId = hex;
-		c.left = sub == 1;
-		c.connected = conn != 0;
-		v.push_back(c);
-	}
+	Ctl c;
+	while (fgets(line, sizeof(line), f))
+		if (ParseController(line, c))
+			v.push_back(c);
 	fclose(f);
 	return v;
 }
+
+static const char *PairCmd()
+{
+	const char *e = getenv("QUEST1_PAIR_CMD");
+	return e && *e ? e : "/usr/local/libexec/q1-pair-hal";
+}
+
+//! What the sensors HAL has paired, asked again when the controller file changes and every 30 s (a controller can be
+//! forgotten from our quick menu tab too, src/q1qam). A read only call: the controllers' input is not stopped.
+class PairedList
+{
+public:
+	std::vector<Ctl> Filter(const std::vector<Ctl> &file)
+	{
+		struct stat st = {};
+		const long long changed =
+			stat(k_controllerFile, &st) == 0 ? st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : 0;
+		if (!file.empty() && (changed != mtime || Now() >= next)) {
+			mtime = changed;
+			next = Now() + 30.0;
+			Ask();
+		}
+		return StillPaired(file, known, ids);
+	}
+	void Forget() { next = 0; }
+
+private:
+	void Ask()
+	{
+		known = false;
+		FILE *p = popen((std::string(PairCmd()) + " paired 2>/dev/null").c_str(), "r");
+		if (!p)
+			return;
+		std::string out;
+		char b[256];
+		size_t n;
+		while ((n = fread(b, 1, sizeof(b), p)) > 0)
+			out.append(b, n);
+		known = pclose(p) == 0;
+		ids = ParsePaired(out);
+	}
+
+	std::set<std::string> ids;
+	bool known = false;
+	long long mtime = -1;
+	double next = 0;
+};
+static PairedList g_paired; //!< for Steam's page and for the bursts
 
 //! The only place where a controller's pairing can change.
 class Backend
@@ -193,26 +229,21 @@ public:
 	void Poll(std::vector<Ctl> &) override
 	{
 		ReadHelper();
-		std::vector<PairTrigger::Seen> seen;
-		for (auto &c : ReadControllers())
+		std::vector<PairTrigger::Seen> seen; // a forgotten controller leaves its place free
+		for (auto &c : g_paired.Filter(ReadControllers()))
 			seen.push_back({c.hexId, c.connected});
 		if (trig.Update(Now(), seen, windowOpen, child > 0))
 			StartBurst();
 	}
 	void Unpair(const Ctl &c) override
 	{
-		int rc = system((std::string(Cmd()) + " unpair " + c.hexId + " >/dev/null 2>&1").c_str());
+		int rc = system((std::string(PairCmd()) + " unpair " + c.hexId + " >/dev/null 2>&1").c_str());
 		Log("REAL: unpair the %s controller -> %d", c.left ? "left" : "right", rc);
 	}
 
 private:
 	static constexpr int k_burstSeconds = 12; //!< long enough to catch a controller whose buttons are being held
 
-	static const char *Cmd()
-	{
-		const char *e = getenv("QUEST1_PAIR_CMD");
-		return e && *e ? e : "/usr/local/libexec/q1-pair-hal";
-	}
 	void StartBurst()
 	{
 		int fds[2];
@@ -224,13 +255,13 @@ private:
 			dup2(fds[1], 1);
 			close(fds[0]);
 			close(fds[1]);
-			execl(Cmd(), Cmd(), "watch", sec.c_str(), (char *)nullptr);
+			execl(PairCmd(), PairCmd(), "watch", sec.c_str(), (char *)nullptr);
 			_exit(127);
 		}
 		close(fds[1]);
 		if (pid < 0) {
 			close(fds[0]);
-			Log("REAL: cannot start %s", Cmd());
+			Log("REAL: cannot start %s", PairCmd());
 			trig.BurstEnded(Now());
 			return;
 		}
@@ -266,6 +297,7 @@ private:
 			Log("REAL: burst ended (%d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
 			child = -1;
 			trig.BurstEnded(Now());
+			g_paired.Forget(); // it may have paired one again
 		}
 		if (out >= 0) {
 			close(out);
@@ -332,7 +364,7 @@ struct Pairing
 
 	std::vector<Ctl> All()
 	{
-		auto v = ReadControllers();
+		auto v = g_paired.Filter(ReadControllers());
 		for (auto &c : fake)
 			v.push_back(c);
 		return v;
@@ -408,12 +440,9 @@ struct Pairing
 			StopPairing(true);
 		} else if (type == "unpair_controller" || type == "unpair_all_controllers" ||
 			   type == "unpair_disconnected_controllers") {
-			for (auto &c : All()) {
-				bool match = type == "unpair_all_controllers" || (type == "unpair_controller" && c.Serial() == serial) ||
-					     (type == "unpair_disconnected_controllers" && !c.connected);
-				if (match)
-					be->Unpair(c);
-			}
+			for (auto &c : UnpairTargets(All(), type, serial))
+				be->Unpair(c);
+			g_paired.Forget();
 			SendState(true);
 		} else if (type == "identify_controller") {
 			// a buzz through the driver (controllers.cpp, PollRequests): it reads this file and unlinks it
