@@ -370,7 +370,7 @@ export component Confirm-page inherits Body {
     property <bool> agreed;
     Title { text: T.confirm; }
     if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
-    if !App.backup-made : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.back(); } } }
+    if !App.backup-made : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
     if root.wide : HorizontalLayout {
         spacing: 24px;
         Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }

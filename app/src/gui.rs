@@ -46,6 +46,7 @@ struct State {
     back_by: Option<Instant>, // its bootloader is being read: it leaves, and is not expected before this
     estimate: Option<u64>,
     backup: Option<PathBuf>,
+    again: bool, // SteamOS is on the headset, and installed again from the page Help
 
     job: Option<(Job, Stop)>,
     course: Course,
@@ -273,6 +274,13 @@ impl State {
     }
 
     fn connect(&mut self) {
+        if self.seen.steamos == headset::Link::On {
+            // it runs SteamOS already: nothing to install, its own page
+            self.settings.installed = true;
+            settings::save(&self.settings);
+            self.turn(Page::Headset, 1);
+            return;
+        }
         let ready: Vec<_> = self.seen.devices.iter().filter(|d| d.is_quest()).cloned().collect();
         let others: Vec<_> = self.seen.devices.iter().filter(|d| !d.product.is_empty() && !d.is_quest()).cloned().collect();
         let asking = self.seen.devices.iter().any(|d| d.mode == scan::Mode::Asking);
@@ -433,7 +441,9 @@ impl State {
         if self.job.is_some() {
             return;
         }
-        let Some(d) = self.pick.clone() else { return };
+        // (none was picked when one that runs SteamOS is installed again: it says who it is in its bootloader)
+        let any = scan::Device { serial: String::new(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
+        let d = self.pick.clone().unwrap_or(any);
         self.start(
             Job::Backup,
             &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
@@ -1045,6 +1055,7 @@ fn wire(ui: &Main) {
     a.on_start(|| {
         with(|s| {
             s.settings.installed = false;
+            s.again = false;
             s.pick = None;
             s.backup = None;
             s.turn(Page::Connect, 1);
@@ -1062,6 +1073,7 @@ fn wire(ui: &Main) {
         with(|s| {
             let to = match s.page {
                 Page::Backup => Page::Checks,
+                Page::Confirm if s.again => Page::Help,
                 Page::Confirm => Page::Backup,
                 Page::Locked | Page::Checks => Page::Connect,
                 _ => Page::Welcome,
@@ -1174,7 +1186,9 @@ fn wire(ui: &Main) {
                 s.choices();
             }
             let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
-            let way = if deep(p) {
+            let way = if p == Page::Backup {
+                -1
+            } else if deep(p) {
                 1
             } else if deep(s.page) || s.page == Page::Help {
                 -1
@@ -1251,6 +1265,7 @@ fn wire(ui: &Main) {
     a.on_reinstall(|| {
         with(|s| {
             s.backup = None;
+            s.again = true;
             s.show_backup();
             s.pick = s.quest().cloned();
             s.turn(Page::Confirm, 1);
@@ -1497,6 +1512,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             looking: false,
             back_by: None,
             estimate: None,
+            again: false,
             job: None,
             course: Course::new(work::INSTALL),
             since: Instant::now(),
