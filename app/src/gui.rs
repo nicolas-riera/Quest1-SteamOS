@@ -1490,8 +1490,10 @@ pub fn show_file() -> PathBuf {
 }
 
 /// Opens the window and stays until it is closed.
-pub fn run() -> Result<(), slint::PlatformError> {
-    slint::BackendSelector::new()
+pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
+    let selector = slint::BackendSelector::new();
+    let selector = if plain { selector.backend_name("winit".into()).renderer_name("software".into()) } else { selector };
+    selector
         .with_winit_window_attributes_hook(|a| {
             #[cfg(windows)]
             let a = {

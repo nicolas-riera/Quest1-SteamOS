@@ -22,7 +22,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells).
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
-  offers to go on.
+  offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
+  an old driver would otherwise show nothing at all (same pages; the film costs a third of a core).
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 

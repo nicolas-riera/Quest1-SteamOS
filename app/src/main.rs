@@ -3,12 +3,16 @@
 
 use q1app::{WINDOW, gui, lang, logs, settings, sys, update};
 use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
+
+/// The window drawn without the graphics card.
+const PLAIN: &str = "--plain";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(WINDOW) {
         std::panic::set_hook(Box::new(|i| logs::line(&format!("crash: {i}"))));
-        return match gui::run() {
+        return match gui::run(args.iter().any(|a| a == PLAIN)) {
             Ok(()) if update::AGAIN.load(std::sync::atomic::Ordering::Relaxed) => ExitCode::from(update::RESTART),
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -37,14 +41,18 @@ fn watch() -> ExitCode {
     }
     update::clean();
     let Ok(me) = std::env::current_exe() else { return ExitCode::FAILURE };
-    for _ in 0..4 {
-        let status = Command::new(&me).arg(WINDOW).status();
+    let mut plain = false;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let status = Command::new(&me).arg(WINDOW).args(plain.then_some(PLAIN)).status();
         match status {
             Ok(s) if s.code() == Some(update::RESTART as i32) => {
                 drop(lock);
                 update::restart();
                 return ExitCode::SUCCESS;
             }
+            // it ended as it opened: a graphics driver that cannot draw it (a virtual machine, a remote desktop, an old PC)
+            Ok(s) if !s.success() && !plain && start.elapsed() < Duration::from_secs(10) => plain = true,
             Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() => {
                 return if s.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
             }
