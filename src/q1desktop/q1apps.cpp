@@ -1131,6 +1131,7 @@ int main()
 	xi.dpy = dpy;
 	x_find_scratch(xi);
 	int xfd = ConnectionNumber(dpy);
+	bool seat = false; // the seat's devices, opened with the first app
 	for (;;) {
 		while (XPending(dpy)) {
 			XEvent e;
@@ -1183,8 +1184,12 @@ int main()
 			}
 			VREvent_t ev;
 			while (VROverlay()->PollNextOverlayEvent(a.ov, &ev, sizeof(ev))) {
+				if (ev.eventType == VREvent_MouseMove && !xi.phys.pointer.laser_move()) {
+					x_input_event(xi, ev, W, H); // a real mouse has the pointer: the laser moves nothing
+					continue;
+				}
 				if (ev.eventType == VREvent_MouseMove || ev.eventType == VREvent_MouseButtonDown ||
-				    ev.eventType == VREvent_KeyboardCharInput)
+				    ev.eventType == VREvent_FocusEnter || ev.eventType == VREvent_KeyboardCharInput)
 					bring_front(g);
 				if (ev.eventType == VREvent_MouseMove || ev.eventType == VREvent_MouseButtonDown ||
 				    ev.eventType == VREvent_MouseButtonUp || ev.eventType == VREvent_ScrollDiscrete)
@@ -1215,8 +1220,10 @@ int main()
 			// keyboard) took the focus from each other every loop: Chromium's text fields kept losing it, 27 changes
 			// a second while typing (2026-12-12, user; X focus polled on :1).
 			bool visible = VROverlay()->IsOverlayVisible(a.ov);
-			if (visible && !a.was_visible)
+			if (visible && !a.was_visible) {
 				bring_front(g);
+				xi.phys.take();
+			}
 			if (visible != a.was_visible)
 				DBG("\"%s\": %s\n", a.name.c_str(), visible ? "visible" : "hidden");
 			a.was_visible = visible;
@@ -1269,6 +1276,15 @@ int main()
 		}
 		for (Window g : done)
 			app_destroy(g);
+		// real mice and keyboards go to the app in front (the one the laser was on last, or shown last)
+		if (!seat && !apps.empty())
+			seat = xi.phys.open_seat() || true;
+		if (seat) {
+			auto f = apps.find(front);
+			bool there = f != apps.end() && f->second.ov != k_ulOverlayHandleInvalid && f->second.was_visible;
+			if (xi.phys.dispatch(dpy, W, H, xi.laser_x, xi.laser_y, there ? f->second.ov : k_ulOverlayHandleInvalid, there))
+				spect_input(t);
+		}
 		for (auto &p : parked) { // nobody reads a parked overlay's events
 			VREvent_t ev;
 			while (VROverlay()->PollNextOverlayEvent(p.ov, &ev, sizeof(ev))) {
@@ -1310,6 +1326,8 @@ int main()
 		p.push_back({xfd, POLLIN, 0});
 		if (lsock >= 0)
 			p.push_back({lsock, POLLIN, 0});
+		if (seat && !apps.empty())
+			p.push_back({xi.phys.fd(), POLLIN, 0});
 		for (auto &it : directs)
 			p.push_back({it.first, POLLIN, 0});
 		double wait = apps.empty() && !spect.on ? 0.5 : 0.016;
