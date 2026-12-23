@@ -273,6 +273,29 @@ def test_signature(tmp_path):
     assert sysroot.signature(str(p)) != a and a.startswith("f")
 
 
+def test_a_translated_name_is_not_a_change_of_the_users(tmp_path, monkeypatch):
+    sys.path.insert(0, os.path.join(ROOT, "src", "q1lang"))
+    import q1lang
+    c = parts.Context.__new__(parts.Context)
+    c.sr, c.dir, c.fresh, c.notes = type("S", (), {"work": str(tmp_path / "work")}), str(tmp_path / "v"), False, []
+    names = {"50-quest1-audio.conf": "quest1-mic", "51-quest1-mic-aec.conf": "quest1-mic-aec", "52-quest1-mic-denoise.conf": "x",
+             "60-own.conf": "x"}
+    text = 'node.name = "%s"\nnode.description = "Microphone"\nquantum = %d\n'
+    at = "etc/pipewire/pipewire.conf.d/"
+    for top in (tmp_path / "v", tmp_path / "work" / "up" / "@"):
+        os.makedirs(top / at)
+    for n, node in names.items():
+        (tmp_path / "v" / at / n).write_text(text % (node, 256))
+        (tmp_path / "work/up/@" / at / n).write_text(text % (node, 512))
+    known = {at + n: sysroot.signature(str(tmp_path / "v" / at / n)) for n in names}
+    q1lang.audio_names({"audio.mic": "Micro", "audio.micEcho": "Micro", "audio.micClean": "Micro"}, str(tmp_path / "v" / at))
+    (tmp_path / "v" / at / "60-own.conf").write_text("changed by hand")
+    assert "Micro\"" in (tmp_path / "v" / at / "50-quest1-audio.conf").read_text()
+    monkeypatch.setattr(c, "etc_before", lambda: {(at + n)[4:]: sysroot.signature(str(tmp_path / "v" / at / n)) for n in names})
+    c.fix_etc(known)
+    assert sorted(os.listdir(tmp_path / "work/up/@" / at)) == sorted([*names][:3] + ["60-own.conf.q1new"])
+
+
 def test_the_charge_screens_font_is_not_downloaded_twice(tmp_path, monkeypatch):
     c = object.__new__(parts.Context)
     c.dl, c.dir = str(tmp_path / "dl"), str(tmp_path / "version")

@@ -159,6 +159,10 @@ def damaged(lines, slim, ours):
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
               "subuid-", "subgid-", "ld.so.cache", "pacman.conf", "hosts", "machine-info", "udev/hwdb.bin", ".updated"}
+# ours, where the headset's own language is written into the names of the microphones at each start (src/q1lang, audio-names): not a
+# change of the user's
+ETC_NAMED = {"pipewire/pipewire.conf.d/50-quest1-audio.conf", "pipewire/pipewire.conf.d/51-quest1-mic-aec.conf",
+             "pipewire/pipewire.conf.d/52-quest1-mic-denoise.conf"}
 # made once per headset, or chosen at the first install (the logs switch): never removed to be made again
 ETC_ONCE = ("machine-id", "pacman.d/gnupg", "ssh", "NetworkManager/system-connections", "quest1/log.conf")
 
@@ -624,7 +628,7 @@ class Context:
         before = self.etc_before()
         for rel in sysroot.written(self.upper("etc")) if os.path.isdir(self.upper("etc")) else []:
             full = "etc/" + rel
-            if rel in ETC_EDITED or rel.startswith(ETC_ONCE):
+            if rel in ETC_EDITED or rel in ETC_NAMED or rel.startswith(ETC_ONCE):
                 continue
             mine, new = signature(os.path.join(self.dir, full)), signature(self.upper(full))
             if full in known and rel not in before and not self.fresh:
