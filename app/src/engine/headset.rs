@@ -315,6 +315,20 @@ pub fn rollback() -> Res<()> {
     restart()
 }
 
+/// To its bootloader. A system that has no `quest1-pc` (installed before 2026-12-23), or whose ssh does not start, takes it from the
+/// rescue shell of the cable (telnet, root).
+pub fn to_bootloader() {
+    const COMMAND: &str = "systemctl --no-block reboot --reboot-argument=bootloader";
+    if run(COMMAND).is_ok() {
+        return;
+    }
+    if let Ok(mut s) = TcpStream::connect_timeout(&format!("{HOST}:23").parse().unwrap(), Duration::from_secs(3)) {
+        std::thread::sleep(Duration::from_millis(500)); // its greeting first: what comes before the shell is lost
+        let _ = s.write_all(format!("{COMMAND}\n").as_bytes());
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
 pub fn restart() -> Res<()> {
     // the answer may not come: it is restarting
     let _ = run("systemctl --no-block reboot");

@@ -228,8 +228,8 @@ impl Work {
                 if !self.serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
                     let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
                     asked = Some(Instant::now());
-                } else if headset::link() == headset::Link::On {
-                    let _ = headset::run("systemctl --no-block reboot --reboot-argument=bootloader");
+                } else if headset::link() != headset::Link::Nothing {
+                    headset::to_bootloader();
                     asked = Some(Instant::now());
                 }
             }
