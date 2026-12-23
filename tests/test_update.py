@@ -452,6 +452,7 @@ def test_a_version_that_does_not_start(world):
     # its files in the shared folders went back too
     assert (b.id, b.tool, b.tap, b.logo) == (old, "tool v1", "tap v1", "logo v1")
     assert world.sr().get("failed")[0] == "2-a2a2a2a" and world.sr().get("try") == []
+    assert world.sr().get("tried") == ["2-a2a2a2a", "-"]  # made from a folder: no release
     assert world.boot().id == old
 
 
