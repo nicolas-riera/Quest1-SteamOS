@@ -1,0 +1,259 @@
+//! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [fr|en] [dark|light] [page...]`.
+//! To look at a change of the pages without a headset; nothing of the engine runs.
+use q1app::engine::Event;
+use q1app::engine::work::{self, Course, Facts};
+use q1app::lang::{self, bytes, t, tf};
+use q1app::ui::{App, CheckLine, Choice, Device, Headset, Main, Page, Stop};
+use q1app::{film, gui};
+use slint::{ComponentHandle, Image, ModelRc, VecModel};
+use std::time::Duration;
+
+fn model<X: Clone + 'static>(v: Vec<X>) -> ModelRc<X> {
+    ModelRc::new(VecModel::from(v))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let folder = std::path::PathBuf::from(args.first().expect("a folder"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (mut w, mut h, mut dark, mut only) = (1280, 800, 1, Vec::new());
+    lang::choose("fr");
+    for a in &args[1..] {
+        match a.as_str() {
+            "dark" => dark = 1,
+            "light" => dark = 2,
+            "fr" | "en" => lang::choose(a),
+            a => match a.split_once('x').map(|(x, y)| (x.parse(), y.parse())) {
+                Some((Ok(x), Ok(y))) => (w, h) = (x, y),
+                _ => only.push(a.to_string()),
+            },
+        }
+    }
+    let ui = Main::new().unwrap();
+    gui::speak(&ui);
+    gui::look(&ui, dark);
+    let a = ui.global::<App>();
+    a.set_version("1.0.0".into());
+    a.set_backup_dir("Documents\\Quest1-SteamOS".into());
+    a.set_backup_size(tf("at-most", &[&bytes(23_400_000_000)]).into());
+    a.set_backup_time(tf("minutes", &["7"]).into());
+    if let Some(f) = film::still(film::FILM, 5.0) {
+        a.set_clip(Image::from_rgba8(f));
+    }
+    a.set_wall(model((0..8).map(tiles).collect()));
+    ui.window().set_size(slint::PhysicalSize::new(w, h));
+    ui.show().unwrap();
+
+    let mut c = Course::new(work::INSTALL);
+    for (n, _) in &work::INSTALL[..4] {
+        c.event(&Event::Done(n.to_string()));
+    }
+    c.event(&Event::Start("frame".into()));
+    c.event(&Event::Progress("frame".into(), 212_000_000, 592_000_000));
+    a.set_parts(model(gui::parts(&c, true)));
+    let still = gui::parts(&c, false);
+    a.set_value(c.value() as f32);
+    a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+    a.set_remains(tf("remains", &["5"]).into());
+    a.set_step_name(t("step-frame").into());
+    a.set_step_detail(format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6)).into());
+    a.set_usb_out(lang::rate(7.1e6).into());
+    a.set_usb_in(lang::rate(1.4e5).into());
+    a.set_dots_out(2);
+    a.set_dots_in(1);
+    a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
+
+    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true) };
+    let bad = Facts { battery: Some(18), ..ok.clone() };
+    let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
+        work::checks(f, Some(free), Some(net)).iter().map(|c| CheckLine {
+            name: t(&format!("check-{}", c.id)).into(), value: c.value.clone().into(), help: c.help.clone().into(), ok: c.ok == Some(true), busy: false,
+        }).collect()
+    };
+    let device = |name: &str, gb: u32, end: &str, ok: bool| Device {
+        name: name.into(), detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-end", &[end])).into(),
+        state: t(if ok { "compatible" } else { "incompatible" }).into(), ok,
+    };
+    a.set_devices(model(vec![device("Oculus Quest", 128, "4F2A", true), device("Oculus Quest", 64, "91C7", true), device("Meta Quest 2", 256, "08D3", false), device("Pixel 8", 128, "77B0", false)]));
+    a.set_wrong_name(tf("wrong-text", &["Meta Quest 2"]).into());
+    a.set_model(format!("128 {}", t("unit-gb")).into());
+    a.set_battery(tf("charging", &["82"]).into());
+    a.set_battery_value(0.82);
+    a.set_storage(tf("of", &[&bytes(41_000_000_000), &format!("128 {}", t("unit-gb"))]).into());
+    a.set_storage_value(0.32);
+    a.set_system(tf("version", &["1.0"]).into());
+    a.set_update_news("•  Le streaming depuis le PC est plus réactif.\n•  Les mains tremblent moins quand les doigts bougent vite.\n•  La batterie tient plus longtemps en veille.".into());
+    a.set_update_back(tf("update-keeps", &["1.0"]).into());
+    a.set_previous("0.9".into());
+    a.set_horizon_choices(model(vec![Choice { name: t("with-backup").into(), detail: format!("Oculus Quest 2026-12-23, {}", bytes(18_200_000_000)).into() }, Choice { name: t("as-new").into(), detail: "".into() }]));
+
+    type Set = Box<dyn Fn(&App)>;
+    let step = |n: i32, v: f32, works: bool, failed: bool| move |a: &App| {
+        a.set_step(n);
+        a.set_step_value(v);
+        a.set_step_works(works);
+        a.set_step_failed(failed);
+    };
+    let home = |h: Headset, state: &'static str, message: String, next: &'static str| -> Set {
+        Box::new(move |a: &App| {
+            a.set_step(0);
+            a.set_headset(h);
+            a.set_headset_state(t(state).into());
+            a.set_message(message.clone().into());
+            a.set_system_next(if next.is_empty() { String::new() } else { tf("version-next", &[next]) }.into());
+            a.set_update_title(tf("version-out", &["1.1"]).into());
+        })
+    };
+    let good = checks(&ok, 1 << 40, true);
+    let wrong = checks(&bad, 120_000_000, false);
+    let pages: Vec<(&str, Page, Set)> = vec![
+        ("app-update", Page::AppUpdate, Box::new(move |a| {
+            step(0, 0.0, false, false)(a);
+            a.set_job_state(tf("app-update-get", &["1.1"]).into());
+            a.set_job_detail(tf("of", &[&bytes(6_300_000), &bytes(18_000_000)]).into());
+            a.set_job_value(0.35);
+            a.set_job_works(true);
+        })),
+        ("welcome", Page::Welcome, Box::new(step(0, 0.0, false, false))),
+        ("driver", Page::Driver, Box::new(move |a| {
+            step(1, 0.1, false, false)(a);
+            a.set_job_state(t("driver-none").into());
+            a.set_job_detail("".into());
+            a.set_job_value(0.0);
+            a.set_job_works(false);
+        })),
+        ("connect", Page::Connect, Box::new(step(1, 0.1, false, false))),
+        ("choose", Page::Choose, Box::new(step(1, 0.35, false, false))),
+        ("wrong", Page::Wrong, Box::new(step(1, 0.35, false, true))),
+        ("checks", Page::Checks, Box::new(move |a| {
+            step(1, 0.7, false, false)(a);
+            a.set_checks(model(good.clone()));
+            a.set_checks_ok(true);
+        })),
+        ("checks-failed", Page::Checks, Box::new(move |a| {
+            step(1, 0.7, false, true)(a);
+            a.set_checks(model(wrong.clone()));
+            a.set_checks_ok(false);
+        })),
+        ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
+        ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
+        ("backing-up", Page::BackingUp, Box::new(move |a| {
+            step(2, 0.38, true, false)(a);
+            a.set_wall_opacity(0.3);
+        })),
+        ("backup-stopped", Page::BackupStopped, Box::new(move |a| {
+            step(2, 0.38, false, true)(a);
+            a.set_wall_opacity(0.0);
+            a.set_backup_why(tf("backup-full", &["Documents"]).into());
+            a.set_backup_help(tf("backup-full-help", &[&bytes(12_000_000_000)]).into());
+        })),
+        ("backup-unplugged", Page::BackupStopped, Box::new(move |a| {
+            a.set_backup_unplugged(true);
+            a.set_backup_why(t("backup-unplugged").into());
+            a.set_backup_help(t("backup-unplugged-help").into());
+        })),
+        ("confirm", Page::Confirm, Box::new(move |a| {
+            step(3, 0.6, false, false)(a);
+            a.set_backup_made(true);
+        })),
+        ("confirm-without", Page::Confirm, Box::new(|a| a.set_backup_made(false))),
+        ("installing", Page::Installing, Box::new(move |a| {
+            step(4, 0.45, true, false)(a);
+            a.set_wall_opacity(0.3);
+            a.set_locked_open(true);
+        })),
+        ("stopped", Page::Stopped, Box::new(move |a| {
+            step(4, 0.45, false, true)(a);
+            a.set_parts(model(still.clone()));
+            a.set_wall_opacity(0.0);
+            a.set_locked_open(false);
+            a.set_remains("".into());
+            a.set_stop(Stop::Failed);
+            a.set_stop_why(tf("stopped-net", &["SteamVR"]).into());
+            a.set_stop_help(t("stopped-net-help").into());
+        })),
+        ("unplugged", Page::Stopped, Box::new(|a| {
+            a.set_stop(Stop::Unplugged);
+            a.set_stop_why("".into());
+            a.set_stop_help(t("unplugged-help").into());
+        })),
+        ("crashed", Page::Stopped, Box::new(|a| {
+            a.set_stop(Stop::Crashed);
+            a.set_stop_help(t("crashed-help").into());
+        })),
+        ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
+        ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
+        ("headset-reverted", Page::Headset, home(Headset::Reverted, "state-usb", tf("reverted-help", &["1.1", "1.0"]), "")),
+        ("headset-away", Page::Headset, home(Headset::Away, "state-away", tf("away-seen", &["22:41"]), "")),
+        ("headset-asleep", Page::Headset, home(Headset::Asleep, "state-asleep", t("asleep-help"), "")),
+        ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),
+        ("headset-horizon", Page::Headset, home(Headset::Horizon, "state-horizon", t("horizon-help"), "")),
+        ("update", Page::Update, Box::new(|a| a.set_update_title("SteamOS 1.1".into()))),
+        ("help", Page::Help, Box::new(|_| {})),
+        ("dead", Page::Dead, Box::new(|_| {})),
+        ("horizon", Page::Horizon, Box::new(|_| {})),
+        ("operation", Page::Operation, Box::new(|a| {
+            let mut c = Course::new(work::REPAIR);
+            c.event(&Event::Start("system".into()));
+            c.event(&Event::Progress("system".into(), 1, 4));
+            a.set_parts(model(gui::parts(&c, true)));
+            a.set_step_name(t("op-system-files").into());
+            a.set_step_detail("".into());
+            a.set_operation_title(t("repairing").into());
+            a.set_remains(tf("remains", &["2"]).into());
+        })),
+        ("operation-done", Page::Operation, Box::new(|a| {
+            a.set_operation_title(t("repaired").into());
+            a.set_operation_end(t("repaired-end").into());
+            a.set_operation_button(t("to-headset").into());
+            a.set_operation_done(true);
+        })),
+        ("settings", Page::Headset, Box::new(|a| a.set_settings_open(true))),
+    ];
+    let weak = ui.as_weak();
+    let mut at = 0;
+    let mut waited = false;
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(120), move || {
+        let ui = weak.unwrap();
+        // the pages before one that is asked for still set their part of the state
+        while let Some((n, p, set)) = pages.get(at) {
+            let wanted = only.is_empty() || only.iter().any(|o| o == n);
+            if !waited {
+                set(&ui.global::<App>());
+                if wanted {
+                    ui.set_page_a(*p);
+                    waited = true;
+                    let long = ui.global::<App>().get_wall_opacity() > 0.0;
+                    std::thread::sleep(Duration::from_millis(0));
+                    WAIT.with(|w| w.set(if long { 15 } else { 5 }));
+                    return;
+                }
+                at += 1;
+                continue;
+            }
+            if WAIT.with(|w| w.replace(w.get().saturating_sub(1))) > 0 {
+                return;
+            }
+            let s = ui.window().take_snapshot().unwrap();
+            image::save_buffer(folder.join(format!("{n}.png")), s.as_bytes(), s.width(), s.height(), image::ColorType::Rgba8).unwrap();
+            waited = false;
+            at += 1;
+        }
+        let _ = slint::quit_event_loop();
+    });
+    ui.run().unwrap();
+}
+
+thread_local!(static WAIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
+/// Plain tiles in place of covers.
+fn tiles(column: u32) -> Image {
+    const COLOURS: [u32; 7] = [0x5b7fa6, 0x7a5ba6, 0xa65b7f, 0xa67f5b, 0x5ba68a, 0x5b9aa6, 0x6a6fb0];
+    let mut p = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(60, 95 * 6);
+    for (i, px) in p.make_mut_slice().iter_mut().enumerate() {
+        let (y, c) = (i as u32 / 60, COLOURS[((i as u32 / 60 / 95 * 3 + column * 2) % 7) as usize]);
+        *px = slint::Rgba8Pixel { r: (c >> 16) as u8, g: (c >> 8) as u8, b: c as u8, a: if y % 95 < 90 { 255 } else { 0 } };
+    }
+    Image::from_rgba8(p)
+}

@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 include!(concat!(env!("OUT_DIR"), "/tools.rs"));
@@ -14,6 +15,7 @@ pub struct Tools {
     fastboot: PathBuf,
 }
 
+static STARTED: AtomicBool = AtomicBool::new(false);
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 /// The two programs, unpacked in the cache the first time.
@@ -93,7 +95,6 @@ pub fn fastboot(serial: &str, args: &[&str], secs: u64) -> Result<String, String
 
 /// (serial, state) of what adb sees: "device", "unauthorized", "offline"... Asked of its server, without a new process each time.
 pub fn adb_devices() -> Vec<(String, String)> {
-    static STARTED: OnceLock<()> = OnceLock::new();
     let ask = || -> std::io::Result<String> {
         let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], 5037).into(), Duration::from_millis(400))?;
         s.set_read_timeout(Some(Duration::from_secs(3)))?;
@@ -103,7 +104,7 @@ pub fn adb_devices() -> Vec<(String, String)> {
         Ok(t)
     };
     let answer = ask().or_else(|e| {
-        STARTED.get_or_init(|| {});
+        STARTED.store(true, Ordering::Relaxed);
         run(&tools().adb, &["start-server"], 15).map_err(|_| e)?;
         ask()
     });
@@ -120,6 +121,13 @@ pub fn fastboot_devices() -> Vec<String> {
 
 fn parse_fastboot(s: &str) -> Vec<String> {
     s.lines().filter_map(|l| l.split_once(char::is_whitespace)).filter(|(_, k)| k.trim() == "fastboot").map(|(s, _)| s.to_string()).collect()
+}
+
+/// adb's server is ours when we started it: it ends with the app.
+pub fn end() {
+    if STARTED.load(Ordering::Relaxed) {
+        let _ = run(&tools().adb, &["kill-server"], 5);
+    }
 }
 
 pub fn getprop(serial: &str, name: &str) -> String {

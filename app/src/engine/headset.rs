@@ -1,7 +1,7 @@
 //! A headset that runs SteamOS, over the USB cable (docs/pc-access.md): ssh with a key of the app's own, its files as a disk of the PC,
 //! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
 use super::web::Channel;
-use super::{Event, Fault, Res, Stop, Tell, other};
+use super::{Fault, Res, Stop, Tell, other};
 use crate::lang::tf;
 use crate::sys;
 use serde_json::Value;

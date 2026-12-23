@@ -172,12 +172,9 @@ impl Work {
             tell(Event::Done("files".into()));
 
             tell(Event::Start("boot".into()));
-            if tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
-                let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
-            }
-            tools::wait_fastboot(&self.serial, 90, &self.stop)?;
+            let serial = self.bootloader()?;
             super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
-            tools::must_fastboot(&self.serial, &["boot", &img.to_string_lossy()], 60)?;
+            tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
             let start = Instant::now();
             while agent.get("/info").is_err() {
                 let s = start.elapsed().as_secs();
@@ -192,6 +189,65 @@ impl Work {
         let installer = Installer { _tunnels: Tunnels::lend(&agent, 4), _led: Led::watch(agent.clone(), tell.clone()), agent };
         self.log("the installer runs on the headset");
         Ok(installer)
+    }
+
+    /// The headset in its bootloader, wherever it is now: Android, SteamOS, or there already. Its serial number: one that runs
+    /// SteamOS only tells it there.
+    fn bootloader(&self) -> Res<String> {
+        if tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
+            let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
+        } else if headset::link() == headset::Link::On {
+            let _ = headset::run("systemctl --no-block reboot --reboot-argument=bootloader");
+        }
+        if !self.serial.is_empty() {
+            tools::wait_fastboot(&self.serial, 90, &self.stop)?;
+            return Ok(self.serial.clone());
+        }
+        let end = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < end {
+            // never another device: only what calls itself an Oculus Quest
+            if let Some(s) = tools::fastboot_devices().into_iter().find(|s| tools::getvar(s, "product").as_deref() == Some(scan::PRODUCT)) {
+                return Ok(s);
+            }
+            self.stop.sleep(700)?;
+        }
+        Err(Fault::Other(t("err-fastboot")))
+    }
+
+    /// Once the installer said it goes back there.
+    fn back_in_bootloader(&self, agent: &Agent) -> Res<String> {
+        // the headset answers, then restarts
+        let _ = agent.post("/reboot", &json!({"target": "bootloader"}));
+        self.stop.sleep(2000)?;
+        self.bootloader()
+    }
+
+    /// The headset as it was when the backup was made: its data, and the very system they were made with.
+    pub fn restore(&self, path: &std::path::Path) -> Res<()> {
+        let i = self.installer()?;
+        self.charge(&i.agent)?;
+        let copy = super::backup::Copy { agent: &i.agent, tell: self.tell.clone(), stop: self.stop.clone() };
+        let head = copy.restore(path)?;
+        (self.tell)(Event::Start("restart".into()));
+        let serial = self.back_in_bootloader(&i.agent)?;
+        let slot = if head.slot == "b" { "b" } else { "a" };
+        tools::must_fastboot(&serial, &["set_active", slot], 30)?;
+        tools::must_fastboot(&serial, &["reboot"], 30)?;
+        (self.tell)(Event::Done("restart".into()));
+        Ok(())
+    }
+
+    /// Horizon OS as new: the headset takes Meta's last system from Meta's own server.
+    pub fn stock(&self) -> Res<()> {
+        let i = self.installer()?;
+        self.charge(&i.agent)?;
+        self.job(&i.agent, "/stock", json!({"wipe": true}))?;
+        (self.tell)(Event::Start("restart".into()));
+        let serial = self.back_in_bootloader(&i.agent)?;
+        tools::must_fastboot(&serial, &["set_active", "a"], 30)?;
+        tools::must_fastboot(&serial, &["reboot"], 30)?;
+        (self.tell)(Event::Done("restart".into()));
+        Ok(())
     }
 
     /// The headset must not run out of battery while its storage is written. It charges on the cable.
@@ -272,7 +328,7 @@ impl Work {
                         (self.tell)(Event::Lost(true));
                     }
                     // it restarted (its battery ran out, someone held its button): the installer is started on it again
-                    if lost && tools::fastboot_devices().contains(&self.serial) {
+                    if lost && !tools::fastboot_devices().is_empty() {
                         (self.tell)(Event::Lost(false));
                         return Err(Fault::Other(t("err-installer")));
                     }
@@ -327,18 +383,16 @@ impl Work {
         } else if first {
             return Err(Fault::Other("the headset made no boot image".into()));
         }
-        // the headset answers, then restarts
-        let _ = agent.post("/reboot", &json!({"target": "bootloader"}));
         let n = todo.len() as u64 + 2;
         tell(Event::Progress("flash".into(), 1, n));
-        tools::wait_fastboot(&self.serial, 120, &self.stop)?;
+        let serial = self.back_in_bootloader(agent)?;
         for (i, a) in todo.iter().enumerate() {
             let a: Vec<&str> = a.iter().map(String::as_str).collect();
             self.log(format!("fastboot {} {}", a[0], a[1]));
-            tools::must_fastboot(&self.serial, &a, 180)?;
+            tools::must_fastboot(&serial, &a, 180)?;
             tell(Event::Progress("flash".into(), i as u64 + 2, n));
         }
-        tools::must_fastboot(&self.serial, &["reboot"], 30)?;
+        tools::must_fastboot(&serial, &["reboot"], 30)?;
         tell(Event::Done("flash".into()));
         let _ = std::fs::remove_file(&boot);
         Ok(())

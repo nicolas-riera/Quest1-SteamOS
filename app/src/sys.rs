@@ -132,6 +132,67 @@ mod os {
         reg(r"HKCU\Software\Valve\Steam", "SteamPath").map(PathBuf::from).filter(|p| p.exists())
     }
 
+    /// "22:41", in the PC's own time.
+    pub fn local_time(unix: u64) -> String {
+        use windows_sys::Win32::{Foundation::{FILETIME, SYSTEMTIME}, Storage::FileSystem::FileTimeToLocalFileTime, System::Time::FileTimeToSystemTime};
+        let n = (unix + 11_644_473_600) * 10_000_000;
+        let (mut l, mut s): (FILETIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+        let f = FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 };
+        unsafe {
+            FileTimeToLocalFileTime(&f, &mut l);
+            FileTimeToSystemTime(&l, &mut s);
+        }
+        format!("{:02}:{:02}", s.wHour, s.wMinute)
+    }
+
+    // --- the headset's USB driver: Meta's own, taken from Meta. It is not ours to ship -----------------------------------------
+    const DRIVER: &str = "https://securecdn.oculus.com/binaries/download/?id=2987319634674616"; // "Oculus ADB Drivers 2.0"
+    const DRIVER_SHA256: &str = "0b075f305bfc50ccd0a145c3247781a82aed12382a63f53bc00f0efd74ad7927";
+
+    /// Windows has one that knows the headset, in Android and in its bootloader (checked once a minute at most).
+    pub fn has_driver() -> bool {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        if let Some((at, yes)) = *last
+            && (yes || at.elapsed() < Duration::from_secs(5))
+        {
+            return yes;
+        }
+        let store = env("SystemRoot").join(r"System32\DriverStore\FileRepository");
+        let yes = std::fs::read_dir(store).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("android_winusb.inf_")).any(|e| {
+            // (an .inf is ANSI or UTF-16: without its zeros, both read the same)
+            let t: Vec<u8> = std::fs::read(e.path().join("android_winusb.inf")).unwrap_or_default().into_iter().filter(|b| *b != 0).collect();
+            let t = String::from_utf8_lossy(&t).to_uppercase();
+            t.contains("VID_2833&PID_0186") && t.contains("VID_2833&PID_0081")
+        });
+        *last = Some((Instant::now(), yes));
+        yes
+    }
+
+    /// Fetched from Meta, checked, unpacked, handed to Windows, which asks the user itself.
+    pub fn install_driver(told: impl Fn(f32)) -> Result<(), String> {
+        let dir = cache_dir().join("driver");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let zip = dir.join("driver.zip");
+        crate::engine::web::download(DRIVER, &zip, DRIVER_SHA256, &Default::default(), |n| told(n as f32 / 8_677_774.0 * 0.75)).map_err(|e| e.to_string())?;
+        told(0.8);
+        // Windows' own tar reads zip files
+        let o = quiet(env("SystemRoot").join(r"System32\tar.exe")).arg("-xf").arg(&zip).arg("-C").arg(&dir).output().map_err(|e| e.to_string())?;
+        let inf = dir.join(r"oculus-go-adb-driver-2.0\usb_driver\android_winusb.inf");
+        if !o.status.success() || !inf.exists() {
+            return Err("the driver's archive could not be unpacked".into());
+        }
+        told(0.85);
+        // as an administrator: Windows' question comes from here
+        let script = format!("$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{}\" /install'; exit $p.ExitCode", inf.display());
+        let s = quiet("powershell").args(["-NoProfile", "-Command", &script]).status().map_err(|e| e.to_string())?;
+        // 259: it is there already; 3010: done, a restart of the PC would be welcome
+        if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
+    }
+
     pub fn notify(title: &str, text: &str) {
         use tauri_winrt_notification::Toast;
         let id = app_id();
@@ -223,6 +284,22 @@ mod os {
     pub fn steam_dir() -> Option<PathBuf> {
         let h = home();
         [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"].iter().map(|d| h.join(d)).find(|p| p.join("steamapps").exists())
+    }
+
+    pub fn local_time(unix: u64) -> String {
+        let t = unix as libc::time_t;
+        let mut s: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&t, &mut s) };
+        format!("{:02}:{:02}", s.tm_hour, s.tm_min)
+    }
+
+    /// Linux needs none: only the right to open the device, which the udev rules of adb's packages and systemd's own give.
+    pub fn has_driver() -> bool {
+        true
+    }
+
+    pub fn install_driver(_: impl Fn(f32)) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn notify(title: &str, text: &str) {

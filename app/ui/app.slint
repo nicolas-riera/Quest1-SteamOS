@@ -10,7 +10,7 @@ export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
 export enum Stop { failed, unplugged, crashed }
 
 export struct Device { name: string, detail: string, state: string, ok: bool }
-export struct Check-line { name: string, value: string, help: string, ok: bool, busy: bool }
+export struct CheckLine { name: string, value: string, help: string, ok: bool, busy: bool }
 export struct Choice { name: string, detail: string }
 
 export global App {
@@ -40,7 +40,7 @@ export global App {
     in property <[Device]> devices;
     in-out property <int> device-index;
     in property <string> wrong-name;
-    in property <[Check-line]> checks;
+    in property <[CheckLine]> checks;
     in property <bool> checks-ok;
 
     // --- the backup

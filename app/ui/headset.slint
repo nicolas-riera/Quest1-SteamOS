@@ -13,11 +13,27 @@ component Reading inherits VerticalLayout {
     horizontal-stretch: 1;
     preferred-width: 0px;
     min-width: 130px;
+    visible: root.value != "";
     alignment: start;
     Label { text: root.name; color: Theme.dim; }
     Label { text: root.value; font-size: 20px; font-weight: 600; }
     if part >= 0 : VerticalLayout { padding-top: 6px; Bar { value: root.part; } }
     if more != "" : Label { text: root.more; color: Theme.accent; }
+}
+
+component Battery-reading inherits Reading { name: T.battery; value: App.battery; part: App.battery-value; }
+
+component Storage-reading inherits Reading { name: T.storage; value: App.storage; part: App.storage-value; }
+
+component System-reading inherits Reading { name: "SteamOS"; value: App.system; more: App.system-next; }
+
+component State-label inherits Label {
+    text: App.headset-state;
+    font-weight: 600;
+    vertical-alignment: center;
+    color: App.headset == Headset.usb || App.headset == Headset.reverted ? Theme.good
+        : App.headset == Headset.away || App.headset == Headset.asleep || App.headset == Headset.other ? Theme.dim : Theme.warn;
+    animate color { duration: 300ms; }
 }
 
 component Line inherits Card {
@@ -45,6 +61,7 @@ export component Headset-page inherits Body {
     property <bool> on: App.headset == Headset.usb || App.headset == Headset.reverted;
     property <bool> wide: self.inner >= 640px;
     Rectangle {
+        vertical-stretch: 0;
         background: Theme.panel;
         border-radius: 6px;
         clip: true;
@@ -60,29 +77,31 @@ export component Headset-page inherits Body {
                         spacing: 20px;
                         Title { text: "Oculus Quest"; wrap: no-wrap; horizontal-stretch: 0; }
                         Label { text: App.model; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; horizontal-stretch: 0; }
-                        Label {
-                            text: App.headset-state;
-                            font-weight: 600;
-                            color: root.on ? Theme.good : App.headset == Headset.away || App.headset == Headset.asleep ? Theme.dim : Theme.warn;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            horizontal-stretch: 1;
-                            animate color { duration: 300ms; }
-                        }
+                        if root.wide : State-label { horizontal-alignment: right; horizontal-stretch: 1; }
                     }
-                    HorizontalLayout {
+                    if !root.wide : State-label { }
+                    if root.wide : HorizontalLayout {
                         spacing: 24px;
                         opacity: root.on ? 1 : 0.5;
                         animate opacity { duration: 300ms; }
-                        if App.battery != "" : Reading { name: T.battery; value: App.battery; part: App.battery-value; }
-                        if App.storage != "" : Reading { name: T.storage; value: App.storage; part: App.storage-value; }
-                        if App.system != "" : Reading { name: "SteamOS"; value: App.system; more: App.system-next; }
+                        Battery-reading { }
+                        Storage-reading { }
+                        System-reading { }
+                    }
+                    if !root.wide : VerticalLayout {
+                        spacing: 16px;
+                        opacity: root.on ? 1 : 0.5;
+                        animate opacity { duration: 300ms; }
+                        Battery-reading { }
+                        Storage-reading { }
+                        System-reading { }
                     }
                 }
             }
         }
     }
     if App.message != "" : Notice {
+        narrow: !root.wide;
         text: App.message;
         tint: App.headset == Headset.away || App.headset == Headset.asleep ? Theme.border : Theme.warn;
         spinning: App.headset == Headset.away || App.headset == Headset.asleep;
@@ -99,6 +118,7 @@ export component Headset-page inherits Body {
     }
     Line { title: T.files; enabled: root.on; Button { text: T.open-files; enabled: root.on && !App.disk-busy; clicked => { App.open-files(); } } }
     Line { title: T.terminal; enabled: root.on; Button { text: T.open-terminal; enabled: root.on; clicked => { App.open-shell(); } } }
+    Filler { }
 }
 
 component Link inherits Rectangle {
@@ -196,6 +216,7 @@ export component Help-page inherits Body {
     widest: 960px;
     Title { text: T.help; }
     Rectangle {
+        vertical-stretch: 0;
         background: Theme.panel;
         border-radius: 6px;
         clip: true;
@@ -220,6 +241,7 @@ export component Help-page inherits Body {
             }
         }
     }
+    Filler { }
 }
 
 export component Dead-page inherits Body {
@@ -238,6 +260,7 @@ export component Horizon-page inherits Body {
     gap: 16px;
     Title { text: T.to-horizon; }
     for c[i] in App.horizon-choices : Rectangle {
+        vertical-stretch: 0;
         property <bool> picked: App.horizon-index == i;
         background: picked || touch.has-hover ? Theme.hover : Theme.panel;
         border-radius: 6px;

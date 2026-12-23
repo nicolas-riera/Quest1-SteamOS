@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 export enum Kind { primary, secondary, danger }
 
 export component Label inherits Text {
+    vertical-stretch: 0;
     color: Theme.text;
     font-size: 16px;
     wrap: word-wrap;
@@ -94,6 +95,7 @@ export component Button {
 }
 
 export component Card inherits Rectangle {
+    vertical-stretch: 0;
     in property <length> pad: 24px;
     in property <length> gap: 12px;
     background: Theme.panel;
@@ -137,36 +139,53 @@ export component Busy inherits Rectangle {
 
 // a box with a coloured edge: something to read before going on
 export component Notice inherits Rectangle {
+    vertical-stretch: 0;
     in property <string> title;
     in property <string> text;
     in property <color> tint: Theme.warn;
     in property <bool> spinning;
+    in property <bool> narrow; // its buttons go under the text
     background: Theme.bg;
     border-radius: 6px;
     border-width: 1px;
     border-color: tint;
     animate border-color { duration: 300ms; }
-    HorizontalLayout {
+    GridLayout {
         padding: 20px;
         padding-left: 24px;
         padding-right: 24px;
         spacing: 16px;
-        if root.spinning : VerticalLayout {
-            alignment: center;
+        HorizontalLayout {
+            row: 0;
+            col: 0;
+            spacing: 16px;
+            horizontal-stretch: 1;
+            if root.spinning : VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Busy { }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                if root.title != "" : Label { text: root.title; font-weight: 600; color: root.tint; }
+                if root.text != "" : Label { text: root.text; }
+            }
+        }
+        HorizontalLayout {
+            row: root.narrow ? 1 : 0;
+            col: root.narrow ? 0 : 1;
+            alignment: root.narrow ? LayoutAlignment.start : LayoutAlignment.end;
             horizontal-stretch: 0;
-            Busy { }
+            spacing: 12px;
+            @children
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            if root.title != "" : Label { text: root.title; font-weight: 600; color: root.tint; }
-            if root.text != "" : Label { text: root.text; }
-        }
-        @children
     }
 }
 
 export component Waiting inherits HorizontalLayout {
+    vertical-stretch: 0;
     in property <string> text;
     spacing: 12px;
     alignment: start;
@@ -193,6 +212,7 @@ export component Shine inherits Rectangle {
 }
 
 export component Bar inherits Rectangle {
+    vertical-stretch: 0;
     in property <float> value; // 0..1
     in property <color> fill: Theme.accent;
     in property <bool> working;
@@ -220,6 +240,7 @@ export struct Part { weight: float, fill: float, working: bool }
 
 // one part per real step, as wide as the step is long
 export component PartsBar inherits Rectangle {
+    vertical-stretch: 0;
     in property <[Part]> parts;
     in property <float> total: 1; // the sum of the weights
     in property <color> fill: Theme.accent;

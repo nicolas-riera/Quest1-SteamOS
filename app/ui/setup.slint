@@ -86,7 +86,7 @@ export component Welcome-page inherits Rectangle {
     }
 }
 
-component Buttons inherits HorizontalLayout { spacing: 12px; alignment: space-between; }
+component Buttons inherits HorizontalLayout { spacing: 12px; alignment: space-between; vertical-stretch: 0; }
 
 export component Driver-page inherits Body {
     Title { text: T.driver-missing; }
@@ -107,6 +107,7 @@ export component Driver-page inherits Body {
 }
 
 export component Numbered inherits Rectangle {
+    vertical-stretch: 0;
     in property <int> number;
     in property <string> title;
     in property <string> text;
@@ -122,6 +123,7 @@ export component Numbered inherits Rectangle {
         Label { text: root.number; font-size: 24px; font-weight: 600; color: Theme.accent; horizontal-stretch: 0; wrap: no-wrap; }
         VerticalLayout {
             spacing: 2px;
+            horizontal-stretch: 1;
             Label { text: root.title; font-weight: 600; }
             Label { text: root.text; color: Theme.dim; }
         }
@@ -157,6 +159,7 @@ export component Choose-page inherits Body {
     gap: 16px;
     Title { text: T.choose; }
     for d[i] in App.devices : Rectangle {
+        vertical-stretch: 0;
         property <bool> picked: d.ok && App.device-index == i;
         background: picked || (touch.has-hover && d.ok) ? Theme.hover : Theme.panel;
         border-radius: 6px;
@@ -202,6 +205,7 @@ export component Wrong-page inherits Body {
 export component Checks-page inherits Body {
     Title { text: App.checks-ok ? T.checks-ok : T.checks-not; }
     Rectangle {
+        vertical-stretch: 0;
         background: Theme.panel;
         border-radius: 6px;
         VerticalLayout {
@@ -359,8 +363,8 @@ export component Confirm-page inherits Body {
     property <bool> wide: self.inner >= 640px;
     property <bool> agreed;
     Title { text: T.confirm; }
-    if App.backup-made : Notice { title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
-    if !App.backup-made : Notice { title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.back(); } } }
+    if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
+    if !App.backup-made : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.back(); } } }
     if root.wide : HorizontalLayout {
         spacing: 24px;
         Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }
@@ -407,6 +411,7 @@ component Dots inherits Rectangle {
 }
 
 component Cable inherits Rectangle {
+    vertical-stretch: 0;
     background: Theme.panel;
     border-radius: 6px;
     accessible-role: image;
@@ -435,6 +440,7 @@ component Cable inherits Rectangle {
 }
 
 component Details inherits Rectangle {
+    vertical-stretch: 0;
     property <bool> open;
     background: Theme.deep;
     border-radius: 6px;
