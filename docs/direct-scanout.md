@@ -500,8 +500,9 @@ snapshots, and, worn, whether the smearing goes and what the contrast loses.
 
 ## 2026-12-23: 90 Hz on the panels that take it (#57)
 
-**State: written and tested on the PC, not yet run on the headset.** The kernel's patch builds into a boot image, Monado's part
-compiles for arm64, the layer, the driver and the vrlink shim build. What only the headset can say is at the end.
+**State: runs on the development headset since that evening.** The panels alone: 89.775 Hz, the panel's own signal there, no
+underrun, the picture worn the same as at 72 to the user. In SteamVR: "72 and 90 offered", switched both ways several times by the
+user, 89.77 and 71.8 Hz measured each time. What is not measured yet is at the end.
 
 ### The panels: what is known, what is assumed
 
@@ -527,7 +528,7 @@ the vsync; `daniellopezq/Oculus-Quest-1-90Hz`: a minute of a PC stream at 90 of 
 other way: the stock porches and the DSI clock at 133 MHz, which needs the panel powered down and up. `TheCez`'s kernel
 repository, the source named in the issue, is gone. The first of them found the panel's controller at its limit at ~6 us a line; 90 Hz is 6.84.
 
-**Assumed**: that the panel's controller also takes the short front porch. For the panel both ways are the same time a line and the same
+**Assumed, and right on this headset's panels**: that the panel's controller also takes the short front porch. For the panel both ways are the same time a line and the same
 lines; the picture's part of a line takes as long as at 72 (4.5 us, 3.6 with the faster clock); only the pause between two lines is
 shorter than anybody is known to have tried: 2.3 us (4.0 at 72, 3.2 with the faster clock). If it does not, the way left is theirs, at the
 panels' power-on. Assumed too: that these panels, like other OLED ones, dim by the share of lines lit, so that a frame at 90 is lit
@@ -581,7 +582,72 @@ From the GPU times measured before at 710 MHz, both processes, ms a frame. **Wor
 
 ### To check on the headset
 
-1. `tools/headset-dev/hz90.py` on the new boot image alone: rate, the panel's signal, underruns. Then a look through the lenses.
-2. The cameras: SyncBoss times them on the panel's signal. 30 frames a second, and the head's and the controllers' tracking, at 90.
-3. SteamVR's setting, both ways, ten times; a stream at 90 for 30 minutes; vrcompositor's fps and Monado's late commits in the table's scenes.
-4. The power 72 Hz costs with the display engine at 275 MHz instead of 200.
+1. The cameras: SyncBoss times them on the panel's signal. 30 frames a second, and the head's and the controllers' tracking, at 90.
+2. A stream at 90 for 30 minutes; vrcompositor's fps and Monado's late commits in the table's scenes.
+3. The power 72 Hz costs with the display engine at 275 MHz instead of 200.
+
+## 2026-12-23: 104 Hz (#139), and the word "experimental"
+
+**State: written and tested on the PC, not yet run on the headset.**
+
+### What the panels need
+
+- **Not the way of 90 Hz.** At the clock the panels start with, a line at 104 Hz has 106.4 MHz / (1624 x 104) = 630 pixel clocks.
+  The picture takes 480 of them, the sync and the back porch 180: 660 without any front porch.
+- **So a faster DSI clock**: 133.1 MHz, 798.5 Mbit/s a lane, a line of 788 (a front porch of 128). Each part of it is known to work on Samsung's
+  panels, only not yet together: that clock is the one others run them at for 90 Hz; the pause between two lines, 2.32 us, is that
+  of our 90 Hz; the picture's part of a line, 3.61 us, is that of theirs. What is new is the whole line: **5.92 us**.
+- **The link's timings go with the clock.** By the kernel's own rules (mdss_dsi_phy.c, run on the PC) Meta's are out of the D-PHY's limits
+  at 798 Mbit/s: clk_zero 23 where 25 is the least, clk_trail 5 where 6 is. Times 1.25 and rounded up, all are within, and they are the
+  values of the public 90 Hz image (`TheCez/quest1-90hz-orangefox`, its device tree read, the image never run): `00 1d 08 07 2a 28 08
+  08 05 04 05 00`, pre 48, post 15.
+- **The panels have to be powered down and up for it.** This SoC's driver has no live change of the clock (the D-PHY revision is not
+  among those it knows for that), and both public projects find the panels torn or in false colours until that is done.
+- **No voltage changes.** Pixel clock 133 MHz (the lowest corner goes to 175), byte clock 99.8 (131), display engine 255 of its 275 MHz,
+  the same step as 90 Hz.
+
+### Who runs it, and what is not known
+
+- `Michy234/UnLinked` (GPL-3.0; nothing of it is used here) offers 72, 90 and 104 Hz for the Quest 1 in Meta's PC link, on "a 90/104 Hz
+  retimed boot image" handed out on a Discord; its headset module speaks of tracking that stays smooth at 104 and of streams locked there. So
+  people do play at it. The image itself, its clock and its porches are not public: ours are worked out as above.
+- `Juspertinry/q1-modules` (dtpatch.py) measured where the panel's controller gives up: "a floor of about 6us per line", so that fewer lines
+  are "the only way past ~104Hz". **104 is that edge, not a rate with room above it.**
+- Not known: whether every Samsung panel holds it, cold and warm; what it does to the colours, the dark greys and the panels' life (90 is already
+  outside what Meta declared); which rate SyncBoss's camera timing stops at. No source reports a damaged panel. None says it looked for one.
+
+### What changed
+
+- `kernel/panel-104hz.patch`: the second link in Samsung's node, and `fb0/power_on_fps`: 72 or 104, taken at the next power-up. While the
+  panels are on the fast link `fb0/dynamic_fps` answers EBUSY: its porches are worked out for the other clock, and "90" would have
+  been 112 Hz. A restart of the headset is always at 72.
+- Monado changes between the links itself (`panels_repower_locked`): half a second of black. It is the one that commits, and a commit to
+  panels being powered down wedges the driver. 90 from 104 goes through 72. Everything of the 90 Hz work that knew one other rate knows a
+  list now, each rate with its own trial (`/var/lib/q1-refresh/good-90`, `good-104`) and its own way out.
+- **What 9.6 ms leave.** The tick comes 8.4 ms before the vsync, so the warp has 4.9 ms until the commit (9 at 72); it takes 3 to 4. A
+  streamed game: 4.2 ms of GPU, 44 %. The room view alone 76 %. The dashboard alone, nothing moving: 9.95 ms, **103 %**: it does not hold,
+  with a stream less still. venus: 88 % of what it decodes flat out. Worked out, not measured.
+- **Steam's quick menu** writes the rate it shows, rounded: 90. vrcompositor takes a rate within 0.1 Hz of one in the list (89.77), so by its
+  code that slider changed nothing, while SteamVR's Video page, which writes the list's own value, did. SteamVR's page, through which both
+  go, now takes the rate of the list that rounds to it; the driver does the same to a setting written by anything else.
+
+### "Experimental"
+
+SteamVR 2.19.3 and Steam's client of the same day have no text that goes with a refresh rate: whatever the Frame says of its 144 Hz is not in
+them. The two places that offer the rates say it now, for those over 72 Hz only, so with panels that take one rate neither the choice nor
+the text is there:
+
+- Steam's quick menu, under its slider: Steam's own "Warning: Experimental feature" (`Modal_ExternalDisplayControlConfirm_Title`, in all its
+  languages) and the rates, by `src/q1qam/inject.js`;
+- SteamVR's Video page, under the buttons: "Experimental: 90 Hz, 104 Hz", a string `device/holo-steamvr.sh` adds to SteamVR's language files. Its
+  words are the key `settings.refreshRateExperimental.text` ("Experimental: {0}") of `src/q1lang/lang`, English where that is not there.
+
+### The test on the headset, in stages
+
+1. The boot image from RAM (`fastboot boot`). SteamVR and Monado stopped, `tools/headset-dev/hzrates.py 5 104`: 72, 104 and 72 for five seconds
+   each, a dim still picture. Go on only if it says ok: 103.74 Hz twice, no underrun.
+2. The same worn, `hzrates.py 10 104`, looking for tearing, false colours, flicker and a tint of the grey ramp. Then 60 s.
+3. Monado, the layer and the driver of this change; 104 from SteamVR's Video page and back, ten times, also by way of 90 and with the headset
+   taken off and put on in between.
+4. The tracking at 104: the cameras' frames a second, "stale frame sync" in the tracking service's log, the controllers.
+5. The panels warm, after half an hour of play: stage 2 again.

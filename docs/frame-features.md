@@ -140,4 +140,4 @@ covers it.
   `powersaveResolution`, `powersaveFovScale`, `powersaveFramesToThrottle`, `powersaveRefreshRate`; the dashboard's
   "System profile" slider appears when both names are set. Not set here (no profile slider, see above).
 - The "Refresh Rate" slider needs several rates from the driver (`Prop_DisplayAvailableFrameRates_Float_Array`): Samsung's
-  panels give two, 72 and 90 Hz (docs/direct-scanout.md, "90 Hz"), AUO's one.
+  panels give 72, 90 and 104 Hz (docs/direct-scanout.md, "90 Hz" and "104 Hz"), AUO's one.
