@@ -18,6 +18,20 @@ static inline int quest1_vrlink_role(const char *model, const char *serial)
 	return OTHER;
 }
 
+// What the PC is told for a Quest 2 controller (driver_quest1's model "Oculus Quest2 (...)",
+// steamvr-quest1/controller_kind.h) where it differs from the Quest 1 Touch of quest1_vrlink.c's table: model number
+// (1001) and render model (1003). Null for any other property or controller.
+static inline const char *quest1_vrlink_quest2(int prop, int role, const char *model)
+{
+	if ((role != LEFT && role != RIGHT) || !model || !strstr(model, "Quest2"))
+		return NULL;
+	if (prop == 1001)
+		return role == LEFT ? "Oculus Quest2 (Left Controller)" : "Oculus Quest2 (Right Controller)";
+	if (prop == 1003)
+		return role == LEFT ? "oculus_quest2_controller_left" : "oculus_quest2_controller_right";
+	return NULL;
+}
+
 // A WMR controller (driver_quest1's serial, QUEST1-WMR-Left / -Right).
 static inline int quest1_vrlink_is_wmr(const char *serial)
 {

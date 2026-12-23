@@ -244,6 +244,9 @@ def known_values():
             add("device", m[2])
     for line in read("/run/q1track/controllers").splitlines():
         add("controller", line.split(" ")[0])
+    # every controller ever connected, one that was replaced since included (the list above keeps the current ones)
+    for path in find("/data/vendor/misc/sensors/controllercal/*"):
+        add("controller", path.split("/")[-1])
     for line in read("/etc/passwd").splitlines():
         f = line.split(":")
         if len(f) > 4 and f[2].isdigit() and 1000 <= int(f[2]) < 60000:

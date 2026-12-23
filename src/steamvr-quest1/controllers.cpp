@@ -28,6 +28,7 @@
 #include "controllers.h"
 #include "battery.h"
 #include "chaperone_frame.h"
+#include "controller_kind.h"
 #include "hand_draw.h"
 #include "hand_pace.h"
 #include "hands.h"
@@ -194,8 +195,9 @@ enum PoseComp
 };
 const char *const kPoseCompPath[PC_COUNT] = {"/pose/tip", "/pose/openxr_aim", "/pose/openxr_grip", "/pose/handgrip"};
 
-//! the render model's pose of component c, left controller (the right one mirrors x)
-Xform ModelPose(int c, bool left)
+//! the render model's pose of component c, left controller (the right one mirrors x); the Quest 2's model has only
+//! its tip elsewhere (controller_kind.h)
+Xform ModelPose(int c, bool left, bool quest2 = false)
 {
 	static const struct
 	{
@@ -205,6 +207,10 @@ Xform ModelPose(int c, bool left)
 	                 {-39.4, {0.007, -0.03894766, 0.00949694}},
 	                 {20.6, {0.007, -0.00182941, 0.1019482}},
 	                 {5.037, {0.0, 0.003, 0.097}}};
+	if (c == PC_TIP) {
+		const q1kind::Tip tip = q1kind::LeftTip(quest2);
+		return {RotX(tip.rotX), {left ? tip.x : -tip.x, tip.y, tip.z}};
+	}
 	return {RotX(k[c].rotX), {left ? k[c].t.x : -k[c].t.x, k[c].t.y, k[c].t.z}};
 }
 
@@ -227,6 +233,19 @@ HmdMatrix34_t ToMatrix(const Xform &x)
 	return m;
 }
 
+//! a small text file's content, empty when it cannot be read
+std::string ReadSmall(const char *path)
+{
+	std::string s;
+	if (FILE *f = fopen(path, "r")) {
+		char buf[512];
+		size_t n = fread(buf, 1, sizeof(buf), f);
+		s.assign(buf, n);
+		fclose(f);
+	}
+	return s;
+}
+
 // --- the SteamVR device ---------------------------------------------------------------------------------
 
 class TouchController : public ITrackedDeviceServerDriver
@@ -242,23 +261,11 @@ public:
 		id = objectId;
 		container = VRProperties()->TrackedDeviceToPropertyContainer(id);
 		CVRPropertyHelpers *p = VRProperties();
-		p->SetStringProperty(container, Prop_ModelNumber_String,
-		                     left ? "Oculus Quest (Left Controller)" : "Oculus Quest (Right Controller)");
 		p->SetStringProperty(container, Prop_SerialNumber_String, Serial());
 		p->SetStringProperty(container, Prop_ManufacturerName_String, "Oculus");
 		p->SetStringProperty(container, Prop_TrackingSystemName_String, "quest1");
-		// QUEST1_CTRL_MODEL=none: no render model (performance tests); otherwise Oculus' own
-		// The right one is our copy when mkrendermodel.py made it: SteamVR's has the menu button's glyph on the
-		// Oculus button.
-		const char *model = getenv("QUEST1_CTRL_MODEL");
-		bool noModel = model && strcmp(model, "none") == 0;
-		struct stat st;
-		bool ours = !left && stat("/opt/quest1-steamvr/quest1/resources/rendermodels/quest1_controller_right/"
-		                          "quest1_controller_right.json", &st) == 0;
-		modelName = noModel ? "" : left ? "oculus_quest_controller_left"
-		            : ours ? "{quest1}quest1_controller_right" : "oculus_quest_controller_right";
 		handModel = false;
-		p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
+		ModelProperties();
 		p->SetStringProperty(container, Prop_RegisteredDeviceType_String,
 		                     left ? "quest1/QUEST1-Touch-Left" : "quest1/QUEST1-Touch-Right");
 		p->SetStringProperty(container, Prop_InputProfilePath_String, "{quest1}/input/quest1_touch_profile.json");
@@ -400,10 +407,40 @@ public:
 			return;
 		for (int c = 0; c < PC_COUNT; c++)
 			if (poseComp[c] != k_ulInvalidInputComponentHandle) {
-				HmdMatrix34_t m = ToMatrix(ModelPose(c, left));
+				HmdMatrix34_t m = ToMatrix(ModelPose(c, left, quest2));
 				VRDriverInput()->UpdatePoseComponent(poseComp[c], &m, 0);
 			}
 		pointerOnHand = false;
+	}
+	//! The name and the render model of the controller the hand holds
+	void ModelProperties()
+	{
+		CVRPropertyHelpers *p = VRProperties();
+		p->SetStringProperty(container, Prop_ModelNumber_String, q1kind::ModelNumber(quest2, left));
+		// QUEST1_CTRL_MODEL=none: no render model (performance tests); otherwise Oculus' own. The Quest 1's right one
+		// is our copy when mkrendermodel.py made it (SteamVR's has the menu button's glyph on the Oculus button;
+		// the Quest 2's has the logo).
+		const char *model = getenv("QUEST1_CTRL_MODEL");
+		bool noModel = model && strcmp(model, "none") == 0;
+		struct stat st;
+		bool ours = !left && !quest2 && stat("/opt/quest1-steamvr/quest1/resources/rendermodels/quest1_controller_right/"
+		                                     "quest1_controller_right.json", &st) == 0;
+		modelName = noModel ? "" : ours ? "{quest1}quest1_controller_right" : q1kind::RenderModel(quest2, left);
+		if (!handModel)
+			p->SetStringProperty(container, Prop_RenderModelName_String, modelName.c_str());
+	}
+	//! Update thread: the hand now holds a Quest 2 controller, or a Quest 1 one (the device and its serial stay)
+	void SetQuest2(bool q2)
+	{
+		if (q2 == quest2)
+			return;
+		quest2 = q2;
+		CLog("quest1: %s hand: Quest %d controller\n", left ? "left" : "right", q2 ? 2 : 1);
+		if (!activated)
+			return; // Activate reads it
+		ModelProperties();
+		if (!pointerOnHand)
+			ControllerPointer();
 	}
 	//! The render model: the controller's, or none while the tracked hand is the device (the hand has none)
 	void SetHandModel(bool handOnly)
@@ -455,6 +492,7 @@ public:
 	bool pointerOnHand = false; //!< update thread: tip and aim follow the tracked hand's pointer
 	std::string modelName;
 	bool handModel = false;
+	std::atomic<bool> quest2{false}; //!< SetQuest2
 
 private:
 	VRInputComponentHandle_t comp[C_COUNT] = {};
@@ -535,6 +573,13 @@ void State::Loop()
 
 		if (now >= profileAt) {
 			profileAt = now + 3.0;
+			// which controller each hand holds (an unknown one leaves the last)
+			const std::string list = ReadSmall("/run/q1track/controllers");
+			for (int h = 0; h < 2; h++) {
+				const int type = q1kind::HandType(list, h);
+				if (type != q1kind::UNKNOWN)
+					dev[h]->SetQuest2(type == q1kind::JEDI);
+			}
 			// log the interaction profile Monado picked for each hand
 			for (int h = 0; h < 2; h++) {
 				XrInteractionProfileState ps{XR_TYPE_INTERACTION_PROFILE_STATE};
