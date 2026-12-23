@@ -19,7 +19,7 @@
  "d-quick": "Suorituskyky-välilehti ja Oculus Quest -välilehti suoraan VR:ssä.",
  "d-screen": "Molemmat näytöt linssikorjauksella.",
  "d-sleep": "Näytöt sammuvat, kun otat lasit pois.",
- "d-sound": "Kaiuttimet ja kaikua poistava mikrofoni.",
+ "d-sound": "Kaiuttimet, Bluetooth-ääni, kaksi kuulokeliitäntää ja kaikua poistava mikrofoni.",
  "d-term": "SSH ja pääte niille, jotka haluavat.",
  "d-update": "Jos uusi versio ei käynnisty, se palaa edelliseen.",
  "desc": "Valven SteamOS suoraan ensimmäisessä Oculus Questissa, SteamVR itse laseissa. Testausvaiheessa.",

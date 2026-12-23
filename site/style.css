@@ -175,6 +175,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .tiles li { background: var(--panel); border-radius: 6px; padding: 22px 24px; }
 .tiles .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 14px; }
 .tiles h3, .need h3 { font-size: 18px; margin-bottom: 4px; }
+.tiles p { text-wrap: balance; }
 .tiles p, .need p { color: var(--dim); font-size: 15px; }
 .more { margin-top: 20px; font-weight: 600; }
 

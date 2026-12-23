@@ -19,7 +19,7 @@
  "d-quick": "Bir performans sekmesi ve bir Oculus Quest sekmesi, doğrudan VR'da.",
  "d-screen": "İki ekran da mercek düzeltmeli.",
  "d-sleep": "Çıkardığınızda ekranlar kapanır.",
- "d-sound": "Hoparlörler ve yankı engelleyen mikrofon.",
+ "d-sound": "Hoparlörler, Bluetooth ses, iki kulaklık girişi ve yankı engelleyen mikrofon.",
  "d-term": "İsteyenler için SSH ve terminal.",
  "d-update": "Yeni sürüm açılmazsa öncekine döner.",
  "desc": "Valve'ın SteamOS'u ilk Oculus Quest'te doğrudan çalışıyor, SteamVR da başlığın kendisinde. Test aşamasında.",

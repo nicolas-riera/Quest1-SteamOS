@@ -19,7 +19,7 @@
  "d-quick": "效能分頁和 Oculus Quest 分頁，在 VR 裡直接打開。",
  "d-screen": "兩片螢幕，含鏡片校正。",
  "d-sleep": "取下後螢幕熄滅。",
- "d-sound": "喇叭，以及具回音消除的麥克風。",
+ "d-sound": "喇叭、藍牙音訊、兩個耳機插孔，以及具回音消除的麥克風。",
  "d-term": "需要的人可以用 SSH 和終端機。",
  "d-update": "新版本無法啟動時，自動退回舊版。",
  "desc": "Valve 的 SteamOS 直接在初代 Oculus Quest 上執行，SteamVR 就在頭戴裝置本機運作。測試中。",
