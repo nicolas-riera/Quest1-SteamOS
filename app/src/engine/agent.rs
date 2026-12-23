@@ -1,0 +1,161 @@
+//! The installer on the headset (installer/agent.py, in the micro Linux) and the way out to the internet the app lends it.
+use super::{Fault, Res, other};
+use serde_json::Value;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+pub const ADDRESS: &str = "192.168.77.1:8077";
+
+/// Bytes that went through the cable, counted where they pass: the headset's downloads, the images, the backup.
+#[derive(Default)]
+pub struct Meter {
+    pub out: AtomicU64,
+    pub back: AtomicU64,
+}
+
+pub static CABLE: Meter = Meter { out: AtomicU64::new(0), back: AtomicU64::new(0) };
+
+pub fn answers() -> bool {
+    TcpStream::connect_timeout(&ADDRESS.parse().unwrap(), Duration::from_millis(300)).is_ok()
+}
+
+#[derive(Clone)]
+pub struct Agent {
+    address: SocketAddr,
+    http: ureq::Agent,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Agent::at(ADDRESS.parse().unwrap())
+    }
+}
+
+impl Agent {
+    pub fn at(address: SocketAddr) -> Agent {
+        let http = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(4)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .timeout_recv_body(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .proxy(None) // the cable, whatever the PC goes through for the internet
+            .build()
+            .into();
+        Agent { address, http }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    fn read(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, path: &str) -> Res<Vec<u8>> {
+        let mut r = r.map_err(|e| other(format!("{path}: {e}")))?;
+        let data = r.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| other(format!("{path}: {e}")))?;
+        CABLE.back.fetch_add(data.len() as u64, Ordering::Relaxed);
+        if r.status().as_u16() >= 300 {
+            let said = serde_json::from_slice::<Value>(&data).ok().and_then(|v| v["error"].as_str().map(str::to_string));
+            return Err(Fault::Other(said.unwrap_or_else(|| format!("{path}: {}", r.status()))));
+        }
+        Ok(data)
+    }
+
+    pub fn bytes(&self, path: &str) -> Res<Vec<u8>> {
+        Self::read(self.http.get(self.url(path)).call(), path)
+    }
+
+    pub fn get(&self, path: &str) -> Res<Value> {
+        serde_json::from_slice(&self.bytes(path)?).map_err(other)
+    }
+
+    pub fn post(&self, path: &str, body: &Value) -> Res<Value> {
+        let sent = body.to_string();
+        CABLE.out.fetch_add(sent.len() as u64, Ordering::Relaxed);
+        let r = self.http.post(self.url(path)).header("content-type", "application/json").send(sent);
+        serde_json::from_slice(&Self::read(r, path)?).map_err(other)
+    }
+
+    pub fn put(&self, path: &str, data: &[u8]) -> Res<Value> {
+        let r = self.http.put(self.url(path)).header("content-type", "application/octet-stream").send(data);
+        CABLE.out.fetch_add(data.len() as u64, Ordering::Relaxed);
+        serde_json::from_slice(&Self::read(r, path)?).map_err(other)
+    }
+}
+
+/// Connections lent to the headset for its downloads (GET /tunnel): it says "host:port\n", we connect there, answer "OK\n" and
+/// carry the bytes. Outgoing connections only, so the PC's firewall asks nothing. They end when this is dropped.
+pub struct Tunnels(Arc<AtomicBool>);
+
+impl Tunnels {
+    pub fn lend(agent: &Agent, n: usize) -> Tunnels {
+        let end = Arc::new(AtomicBool::new(false));
+        for _ in 0..n {
+            let (end, address) = (end.clone(), agent.address);
+            std::thread::spawn(move || {
+                while !end.load(Ordering::Relaxed) {
+                    if tunnel(address, &end).is_err() {
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            });
+        }
+        Tunnels(end)
+    }
+}
+
+impl Drop for Tunnels {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn line(s: &mut TcpStream, end: &AtomicBool) -> io::Result<String> {
+    let (mut out, mut b) = (Vec::new(), [0u8; 1]);
+    loop {
+        match s.read(&mut b) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) if b[0] == b'\n' => return String::from_utf8(out).map_err(|_| io::ErrorKind::InvalidData.into()),
+            Ok(_) if out.len() < 4096 => out.push(b[0]),
+            Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+            // idle until the headset needs it: wake up now and then to see whether it is over
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) && !end.load(Ordering::Relaxed) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn tunnel(address: SocketAddr, end: &AtomicBool) -> io::Result<()> {
+    let mut s = TcpStream::connect_timeout(&address, Duration::from_secs(10))?;
+    s.set_nodelay(true)?;
+    s.set_read_timeout(Some(Duration::from_millis(500)))?;
+    s.write_all(b"GET /tunnel HTTP/1.1\r\nHost: headset\r\nUpgrade: q1tunnel\r\nConnection: Upgrade\r\n\r\n")?;
+    if !line(&mut s, end)?.contains(" 101 ") {
+        return Err(io::ErrorKind::ConnectionRefused.into());
+    }
+    while line(&mut s, end)? != "\r" {}
+    let target = line(&mut s, end)?;
+    s.set_read_timeout(None)?;
+    let addresses = target.trim().to_socket_addrs().map(|a| a.collect::<Vec<_>>()).unwrap_or_default();
+    let Some(t) = addresses.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(15)).ok()) else {
+        return s.write_all(b"NO\n");
+    };
+    let _ = t.set_nodelay(true);
+    s.write_all(b"OK\n")?;
+    let (s2, t2) = (s.try_clone()?, t.try_clone()?);
+    std::thread::spawn(move || pump(s2, t2, &CABLE.back));
+    std::thread::spawn(move || pump(t, s, &CABLE.out));
+    Ok(())
+}
+
+fn pump(mut from: TcpStream, mut to: TcpStream, count: &AtomicU64) {
+    let mut b = vec![0u8; 1 << 16];
+    while let Ok(n @ 1..) = from.read(&mut b) {
+        if to.write_all(&b[..n]).is_err() {
+            break;
+        }
+        count.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    let _ = to.shutdown(Shutdown::Write);
+}

@@ -1,3 +1,4 @@
 platform-tools/
+target/
 *.exe
-pt.zip
+*.zip

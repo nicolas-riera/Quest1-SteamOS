@@ -1,0 +1,36 @@
+// The style guide (docs/app.md): every colour, size and duration comes from here.
+import { Palette } from "std-widgets.slint";
+import "../assets/fonts/Figtree-Regular.ttf";
+import "../assets/fonts/Figtree-Medium.ttf";
+import "../assets/fonts/Figtree-SemiBold.ttf";
+import "../assets/fonts/JetBrainsMono-Regular.ttf";
+
+export enum Look { system, dark, light }
+
+export global Theme {
+    in property <Look> look;
+    // dark when the system says nothing
+    out property <bool> dark: look == Look.dark || (look == Look.system && Palette.color-scheme != ColorScheme.light);
+    out property <color> bg: dark ? #1b2838 : #e6edf5;
+    out property <color> deep: dark ? #111a26 : #d3dfeb;
+    out property <color> track: dark ? #111a26 : #b9c8d8;
+    out property <color> panel: dark ? #24364b : #ffffff;
+    out property <color> hover: dark ? #2e4560 : #dce9f6;
+    out property <color> border: dark ? #46617f : #a3b7cb;
+    out property <color> outline: dark ? #6f8cab : #5b7896;
+    out property <color> accent: dark ? #5bb8ff : #0b66b2;
+    out property <color> accent-hover: dark ? #86caff : #084f8c;
+    out property <color> on-accent: dark ? #0c1622 : #ffffff;
+    out property <color> text: dark ? #e6edf4 : #14202d;
+    out property <color> dim: dark ? #a7b8ca : #43576c;
+    out property <color> good: dark ? #7ed492 : #1a7337;
+    out property <color> warn: dark ? #f2c14e : #855600;
+    out property <color> bad: dark ? #ff9486 : #b02e1d;
+    out property <color> danger: #c8402f;
+    out property <color> danger-hover: #b13626;
+    out property <string> mono: "JetBrains Mono";
+}
+
+export global Ease {
+    out property <easing> soft: cubic-bezier(0.2, 0.7, 0.2, 1);
+}

@@ -1,0 +1,231 @@
+//! What differs between Windows and Linux.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub use os::*;
+
+/// The settings' folder: %APPDATA%\Quest1-SteamOS, or ~/.config/quest1-steamos.
+pub fn config_dir() -> PathBuf {
+    dir(os::config_base())
+}
+
+/// adb, fastboot, the images of an installation, covers: nothing that matters if it goes.
+pub fn cache_dir() -> PathBuf {
+    dir(os::cache_base())
+}
+
+fn dir(base: PathBuf) -> PathBuf {
+    let d = base.join(if cfg!(windows) { "Quest1-SteamOS" } else { "quest1-steamos" });
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// A program run without a window of its own, and without this one's input.
+pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(program);
+    c.stdin(Stdio::null());
+    hide(&mut c);
+    c
+}
+
+/// The first folder of `path` that exists.
+fn existing(path: &Path) -> &Path {
+    path.ancestors().find(|p| p.exists()).unwrap_or(path)
+}
+
+#[cfg(windows)]
+mod os {
+    use super::*;
+    use std::os::windows::{ffi::OsStrExt, process::CommandExt};
+    use windows_sys::Win32::{
+        Globalization::GetUserDefaultLocaleName,
+        Storage::FileSystem::GetDiskFreeSpaceExW,
+        System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
+        UI::Shell::ShellExecuteW,
+    };
+
+    pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+        s.as_ref().encode_wide().chain([0]).collect()
+    }
+
+    fn env(name: &str) -> PathBuf {
+        std::env::var_os(name).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    }
+
+    pub fn config_base() -> PathBuf {
+        env("APPDATA")
+    }
+
+    pub fn cache_base() -> PathBuf {
+        env("LOCALAPPDATA")
+    }
+
+    pub fn documents() -> PathBuf {
+        // the user may have moved it (OneDrive, another disk)
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+        reg(key, "Personal").map(|v| PathBuf::from(expand(&v))).unwrap_or_else(|| env("USERPROFILE").join("Documents"))
+    }
+
+    fn expand(s: &str) -> String {
+        let mut out = String::new();
+        for (i, part) in s.split('%').enumerate() {
+            match (i % 2, std::env::var(part)) {
+                (1, Ok(v)) => out += &v,
+                _ => out += part,
+            }
+        }
+        out
+    }
+
+    /// A string of the registry.
+    pub fn reg(key: &str, name: &str) -> Option<String> {
+        let o = quiet("reg").args(["query", key, "/v", name]).output().ok()?;
+        let s = String::from_utf8_lossy(&o.stdout).into_owned();
+        let l = s.lines().find(|l| l.trim_start().starts_with(name))?;
+        let at = l.find("REG_")?;
+        Some(l[at..].split_once(char::is_whitespace)?.1.trim().to_string())
+    }
+
+    pub fn language() -> String {
+        let mut b = [0u16; 85];
+        let n = unsafe { GetUserDefaultLocaleName(b.as_mut_ptr(), b.len() as i32) };
+        String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize])
+    }
+
+    pub fn free_space(path: &Path) -> Option<u64> {
+        let mut free = 0u64;
+        let p = wide(existing(path));
+        let ok = unsafe { GetDiskFreeSpaceExW(p.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (ok != 0).then_some(free)
+    }
+
+    pub fn hide(c: &mut Command) {
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+
+    /// A folder, a file or an address, in the program the user has for it.
+    pub fn open(what: impl AsRef<std::ffi::OsStr>) {
+        let (w, verb) = (wide(what), wide("open"));
+        unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), w.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    }
+
+    /// The PC does not go to sleep while this lives (its screens may turn off). Windows ties it to the thread that asks.
+    pub struct Awake(std::sync::mpsc::Sender<()>);
+
+    pub fn keep_awake() -> Awake {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+            let _ = rx.recv();
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        });
+        Awake(tx)
+    }
+
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    pub fn steam_dir() -> Option<PathBuf> {
+        reg(r"HKCU\Software\Valve\Steam", "SteamPath").map(PathBuf::from).filter(|p| p.exists())
+    }
+
+    pub fn notify(title: &str, text: &str) {
+        use tauri_winrt_notification::Toast;
+        let id = app_id();
+        // a silent one: the sound is the user's own business
+        let _ = Toast::new(&id).title(title).text1(text).sound(None).show();
+    }
+
+    /// Windows shows a notification only from a name it knows: ours is written once, for this user.
+    fn app_id() -> String {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        const ID: &str = "Quest1-SteamOS";
+        ONCE.call_once(|| {
+            let icon = cache_dir().join("icon.png");
+            let _ = std::fs::write(&icon, include_bytes!("../assets/icon.png"));
+            let key = format!(r"HKCU\Software\Classes\AppUserModelId\{ID}");
+            for (n, v) in [("DisplayName", "Quest1-SteamOS"), ("IconUri", &icon.to_string_lossy())] {
+                let _ = quiet("reg").args(["add", &key, "/v", n, "/d", v, "/f"]).output();
+            }
+        });
+        ID.to_string()
+    }
+}
+
+#[cfg(not(windows))]
+mod os {
+    use super::*;
+
+    fn home() -> PathBuf {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    }
+
+    fn xdg(name: &str, or: &str) -> PathBuf {
+        std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(or))
+    }
+
+    pub fn config_base() -> PathBuf {
+        xdg("XDG_CONFIG_HOME", ".config")
+    }
+
+    pub fn cache_base() -> PathBuf {
+        xdg("XDG_CACHE_HOME", ".cache")
+    }
+
+    pub fn documents() -> PathBuf {
+        let o = quiet("xdg-user-dir").arg("DOCUMENTS").output().ok();
+        let d = o.map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim())).filter(|p| p.is_dir());
+        d.unwrap_or_else(home)
+    }
+
+    pub fn language() -> String {
+        ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty()).unwrap_or_default()
+    }
+
+    pub fn free_space(path: &Path) -> Option<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let p = std::ffi::CString::new(existing(path).as_os_str().as_bytes()).ok()?;
+        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        (unsafe { libc::statvfs(p.as_ptr(), &mut s) } == 0).then_some(s.f_bavail as u64 * s.f_frsize as u64)
+    }
+
+    pub fn hide(_: &mut Command) {}
+
+    pub fn open(what: impl AsRef<std::ffi::OsStr>) {
+        let _ = quiet("xdg-open").arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
+
+    /// systemd-inhibit holds the PC awake as long as its own command lives, which ends with our end of the pipe.
+    pub struct Awake(Option<std::process::Child>);
+
+    pub fn keep_awake() -> Awake {
+        let c = Command::new("systemd-inhibit")
+            .args(["--what=sleep:idle", "--who=Quest1-SteamOS", "--why=An Oculus Quest is being written", "cat"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        Awake(c.ok())
+    }
+
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            if let Some(mut c) = self.0.take() {
+                drop(c.stdin.take());
+                let _ = c.wait();
+            }
+        }
+    }
+
+    pub fn steam_dir() -> Option<PathBuf> {
+        let h = home();
+        [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"].iter().map(|d| h.join(d)).find(|p| p.join("steamapps").exists())
+    }
+
+    pub fn notify(title: &str, text: &str) {
+        let _ = quiet("notify-send").args(["-a", "Quest1-SteamOS", title, text]).status();
+    }
+}

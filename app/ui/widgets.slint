@@ -1,0 +1,399 @@
+import { Theme } from "theme.slint";
+
+export enum Kind { primary, secondary, danger }
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 16px;
+    wrap: word-wrap;
+}
+
+export component Title inherits Label {
+    font-size: 32px;
+    font-weight: 600;
+    accessible-role: AccessibleRole.text;
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.dim;
+    width: 20px;
+    height: 20px;
+    colorize: tint;
+}
+
+// A button of the style guide: 48 px high, tightens to 97 % under the finger.
+export component Button {
+    in property <string> text;
+    in property <Kind> kind: Kind.secondary;
+    in property <bool> enabled: true;
+    in property <bool> small;
+    callback clicked;
+    property <color> fill: !enabled ? (kind == Kind.secondary ? transparent : Theme.panel)
+        : kind == Kind.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : kind == Kind.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
+        : touch.has-hover ? Theme.hover : transparent;
+    height: small ? 44px : 48px;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    forward-focus: scope;
+    box := Rectangle {
+        border-radius: 6px;
+        background: root.fill;
+        border-width: root.kind == Kind.secondary ? 1px : 0px;
+        border-color: root.enabled ? Theme.outline : Theme.border;
+        transform-scale: touch.pressed && root.enabled ? 0.97 : 1;
+        animate background, border-color { duration: 150ms; easing: ease-out; }
+        animate transform-scale { duration: 150ms; easing: ease-out; }
+        row := HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            Text {
+                text: root.text;
+                font-size: 16px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: !root.enabled ? Theme.dim
+                    : root.kind == Kind.primary ? Theme.on-accent
+                    : root.kind == Kind.danger ? #ffffff : Theme.text;
+                opacity: root.enabled ? 1 : 0.7;
+            }
+        }
+    }
+    if scope.has-focus : Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-on-tab-navigation: true;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <length> pad: 24px;
+    in property <length> gap: 12px;
+    background: Theme.panel;
+    border-radius: 6px;
+    VerticalLayout {
+        padding: root.pad;
+        spacing: root.gap;
+        alignment: start;
+        @children
+    }
+}
+
+// the app waits for something
+export component Busy inherits Rectangle {
+    width: 20px;
+    height: 20px;
+    Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        stroke: Theme.border;
+        stroke-width: 2.5px;
+        MoveTo { x: 10; y: 2; }
+        ArcTo { x: 10; y: 18; radius-x: 8; radius-y: 8; sweep: true; }
+        ArcTo { x: 10; y: 2; radius-x: 8; radius-y: 8; sweep: true; }
+    }
+    Path {
+        width: 20px;
+        height: 20px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        stroke: Theme.accent;
+        stroke-width: 2.5px;
+        stroke-line-cap: round;
+        transform-rotation: mod(animation-tick() / 1ms, 1000) * 0.36deg;
+        MoveTo { x: 10; y: 2; }
+        ArcTo { x: 18; y: 10; radius-x: 8; radius-y: 8; sweep: true; }
+    }
+}
+
+// a box with a coloured edge: something to read before going on
+export component Notice inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <color> tint: Theme.warn;
+    in property <bool> spinning;
+    background: Theme.bg;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: tint;
+    animate border-color { duration: 300ms; }
+    HorizontalLayout {
+        padding: 20px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        if root.spinning : VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Busy { }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            if root.title != "" : Label { text: root.title; font-weight: 600; color: root.tint; }
+            if root.text != "" : Label { text: root.text; }
+        }
+        @children
+    }
+}
+
+export component Waiting inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 12px;
+    alignment: start;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+    VerticalLayout { alignment: center; Busy { } }
+    Label { text: root.text; vertical-alignment: center; wrap: no-wrap; }
+}
+
+// the light that runs along the part at work, and only there: it stops, the work has stopped
+export component Shine inherits Rectangle {
+    in property <bool> on;
+    in property <color> tint: Theme.dark ? #78c8fff2 : #ffffffbf;
+    clip: true;
+    border-radius: 4px;
+    visible: on;
+    Rectangle {
+        property <float> t: root.on ? mod(animation-tick() / 1ms, 2400) / 2400 : 0;
+        property <float> e: t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
+        x: root.width * (-0.4 + e * 1.4);
+        width: root.width * 0.4;
+        background: @linear-gradient(90deg, root.tint.with-alpha(0) 0%, root.tint 50%, root.tint.with-alpha(0) 100%);
+    }
+}
+
+export component Bar inherits Rectangle {
+    in property <float> value; // 0..1
+    in property <color> fill: Theme.accent;
+    in property <bool> working;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.track;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: round(value * 100);
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        height: 100%;
+        border-radius: 4px;
+        background: root.fill;
+        animate width { duration: 400ms; easing: linear; }
+        animate background { duration: 400ms; easing: ease-out; }
+        Shine { on: root.working; width: 100%; height: 100%; }
+    }
+}
+
+export struct Part { weight: float, fill: float, working: bool }
+
+// one part per real step, as wide as the step is long
+export component PartsBar inherits Rectangle {
+    in property <[Part]> parts;
+    in property <float> total: 1; // the sum of the weights
+    in property <color> fill: Theme.accent;
+    in property <length> thick: 16px;
+    in property <float> value;
+    height: thick;
+    accessible-role: progress-indicator;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: round(value * 100);
+    HorizontalLayout {
+        spacing: 4px;
+        for p in root.parts : Rectangle {
+            min-width: 8px;
+            preferred-width: 8px;
+            horizontal-stretch: p.weight;
+            border-radius: 4px;
+            background: Theme.track;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(p.fill, 0, 1);
+                height: 100%;
+                border-radius: 4px;
+                background: root.fill;
+                animate width { duration: 250ms; easing: linear; }
+                Shine { on: p.working; width: 100%; height: 100%; }
+            }
+        }
+    }
+}
+
+export component Check {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    min-height: 44px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-label: text;
+    accessible-action-default => { root.flip(); }
+    function flip() { root.checked = !root.checked; root.toggled(root.checked); }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 4px;
+                border-width: root.checked ? 0px : 1px;
+                border-color: Theme.outline;
+                background: root.checked ? Theme.accent : (touch.has-hover ? Theme.hover : Theme.deep);
+                animate background { duration: 150ms; easing: ease-out; }
+                Icon { source: @image-url("icons/check.svg"); tint: Theme.on-accent; width: 16px; height: 16px; opacity: root.checked ? 1 : 0; animate opacity { duration: 150ms; } }
+            }
+        }
+        if root.text != "" : Label { text: root.text; vertical-alignment: center; }
+    }
+    if scope.has-focus : Rectangle { x: -4px; width: parent.width + 8px; border-radius: 6px; border-width: 2px; border-color: Theme.text; }
+    scope := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: true;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) { root.flip(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.flip(); } }
+}
+
+export component Select {
+    in property <[string]> options;
+    in-out property <int> index;
+    in property <string> label;
+    callback chosen(int);
+    height: 44px;
+    min-width: 120px;
+    preferred-width: name.preferred-width + 60px;
+    horizontal-stretch: 0;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: options[index];
+    accessible-action-default => { list.show(); }
+    Rectangle {
+        border-radius: 6px;
+        background: touch.has-hover ? Theme.hover : Theme.deep;
+        border-width: 1px;
+        border-color: Theme.border;
+        animate background { duration: 150ms; easing: ease-out; }
+        name := Text { x: 16px; text: root.options[root.index]; color: Theme.text; font-size: 16px; font-weight: 600; vertical-alignment: center; height: 100%; }
+        Icon { x: parent.width - 28px; width: 12px; height: 12px; source: @image-url("icons/down.svg"); }
+    }
+    if scope.has-focus : Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 8px; border-width: 2px; border-color: Theme.text; }
+    scope := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: true;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) { list.show(); return accept; }
+            if (event.text == Key.DownArrow && root.index < root.options.length - 1) { root.index += 1; root.chosen(root.index); return accept; }
+            if (event.text == Key.UpArrow && root.index > 0) { root.index -= 1; root.chosen(root.index); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { list.show(); } }
+    list := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: col.preferred-height + 2px;
+        Rectangle {
+            background: Theme.deep;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            col := VerticalLayout {
+                padding: 1px;
+                for o[i] in root.options : Rectangle {
+                    height: 40px;
+                    border-radius: 5px;
+                    background: t.has-hover ? Theme.hover : transparent;
+                    Text { x: 15px; height: 100%; text: o; color: i == root.index ? Theme.accent : Theme.text; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+                    t := TouchArea { mouse-cursor: pointer; clicked => { root.index = i; root.chosen(i); } }
+                }
+            }
+        }
+    }
+}
+
+// A page's content: centred, never wider than `widest`, scrolling when the window is too low; `buttons` stay at the bottom.
+export component Body inherits Rectangle {
+    in property <length> widest: 1120px;
+    in property <length> gap: 24px;
+    in property <length> top: 32px;
+    out property <length> side: max(clamp(root.width * 5%, 20px, 64px), (root.width - root.widest) / 2 + clamp(root.width * 5%, 20px, 64px));
+    out property <length> inner: root.width - 2 * root.side;
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: max(self.height, col.preferred-height);
+        col := VerticalLayout {
+            width: root.width;
+            height: max(flick.height, self.preferred-height);
+            padding-left: root.side;
+            padding-right: root.side;
+            padding-top: root.top;
+            padding-bottom: 32px;
+            spacing: root.gap;
+            alignment: stretch;
+            @children
+        }
+    }
+    // the scroll bar: there when it is of use
+    if flick.content-height > flick.height + 1px : Rectangle {
+        x: root.width - 10px;
+        width: 10px;
+        Rectangle {
+            x: 2px;
+            width: 6px;
+            border-radius: 3px;
+            height: max(32px, parent.height * (flick.height / flick.content-height));
+            y: (parent.height - self.height) * (-flick.content-y / (flick.content-height - flick.height));
+            background: bar.has-hover || bar.pressed ? Theme.outline : Theme.border;
+            animate background { duration: 150ms; }
+        }
+        bar := TouchArea {
+            moved => {
+                flick.content-y = -clamp((self.mouse-y / self.height) * flick.content-height - flick.height / 2, 0px, flick.content-height - flick.height);
+            }
+        }
+    }
+}
+
+export component Filler inherits Rectangle { vertical-stretch: 1; min-height: 0px; }

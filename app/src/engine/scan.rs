@@ -1,0 +1,149 @@
+//! What is plugged into the PC, looked at all the time.
+use super::{agent, headset, tools};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Android, USB debugging allowed for this PC.
+    Android,
+    /// Android, which waits for the user's yes.
+    Asking,
+    Bootloader,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Device {
+    pub serial: String,
+    pub mode: Mode,
+    /// "monterey" for the Oculus Quest; "" when unknown.
+    pub product: String,
+    pub name: String,
+    /// 64 or 128; 0 when unknown.
+    pub storage: u32,
+}
+
+pub const PRODUCT: &str = "monterey";
+
+impl Device {
+    pub fn is_quest(&self) -> bool {
+        self.product == PRODUCT
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Seen {
+    pub devices: Vec<Device>,
+    /// The installer's micro Linux answers.
+    pub installer: bool,
+    /// SteamOS on the USB cable.
+    pub steamos: headset::Link,
+}
+
+/// What storage a headset was sold with, from the size of its userdata partition or of /data (bytes).
+pub fn model(size: u64) -> u32 {
+    match size {
+        0 => 0,
+        ..64_000_000_000 => 64,
+        ..128_000_000_000 => 128,
+        _ => (size / 1_000_000_000).next_power_of_two() as u32,
+    }
+}
+
+#[derive(Default)]
+pub struct Scanner {
+    known: HashMap<(String, Mode), Device>,
+}
+
+impl Scanner {
+    pub fn look(&mut self) -> Seen {
+        let (adb, fast) = std::thread::scope(|s| {
+            let f = s.spawn(tools::fastboot_devices);
+            (tools::adb_devices(), f.join().unwrap_or_default())
+        });
+        let mut devices = Vec::new();
+        for (serial, state) in adb {
+            match state.as_str() {
+                "device" => devices.push(self.ask(serial, Mode::Android)),
+                "unauthorized" => devices.push(Device { serial, mode: Mode::Asking, product: String::new(), name: String::new(), storage: 0 }),
+                _ => {}
+            }
+        }
+        for serial in fast {
+            devices.push(self.ask(serial, Mode::Bootloader));
+        }
+        self.known.retain(|k, _| devices.iter().any(|d| d.serial == k.0 && d.mode == k.1));
+        // a phone in the PC says nothing of the headset's network, so both are always asked
+        let installer = agent::answers();
+        Seen { devices, installer, steamos: if installer { headset::Link::Nothing } else { headset::link() } }
+    }
+
+    fn ask(&mut self, serial: String, mode: Mode) -> Device {
+        if let Some(d) = self.known.get(&(serial.clone(), mode)) {
+            return d.clone();
+        }
+        let d = match mode {
+            Mode::Bootloader => {
+                let product = tools::getvar(&serial, "product").unwrap_or_default();
+                let size = tools::getvar(&serial, "partition-size:userdata").and_then(|v| hex(&v)).unwrap_or(0);
+                Device { name: product.clone(), storage: if product == PRODUCT { model(size) } else { 0 }, product, serial, mode }
+            }
+            _ => {
+                let product = tools::getprop(&serial, "ro.product.device");
+                let name = tools::getprop(&serial, "ro.product.model");
+                let df = tools::adb(&serial, &["shell", "df", "-k", "/data"], 8).unwrap_or_default();
+                Device { product, name, storage: model(df_size(&df)), serial, mode }
+            }
+        };
+        // one that did not answer yet (it has just started) is asked again next time
+        if !d.product.is_empty() {
+            self.known.insert((d.serial.clone(), mode), d.clone());
+        }
+        d
+    }
+}
+
+pub fn hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+}
+
+fn df_size(df: &str) -> u64 {
+    df.lines().nth(1).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1024
+}
+
+/// The name people know a device by.
+pub fn title(d: &Device) -> String {
+    if d.is_quest() {
+        return "Oculus Quest".into();
+    }
+    match d.product.as_str() {
+        "pacific" => "Oculus Go".into(),
+        "hollywood" => "Meta Quest 2".into(),
+        "seacliff" => "Meta Quest Pro".into(),
+        "eureka" => "Meta Quest 3".into(),
+        "panther" if d.name.contains("Quest") => "Meta Quest 3S".into(),
+        _ if !d.name.is_empty() => d.name.clone(),
+        _ => crate::lang::t("android-device"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes() {
+        assert_eq!(model(56_092_471_296), 64);
+        assert_eq!(model(118_000_000_000), 128);
+        assert_eq!(model(0), 0);
+        assert_eq!(hex("0xD0F600000"), Some(0xD0F600000));
+        assert_eq!(df_size("Filesystem 1K-blocks Used\n/dev/block/dm-0 53776940 1 2 1% /data\n"), 53776940 * 1024);
+    }
+
+    #[test]
+    fn names() {
+        let d = |p: &str, n: &str| Device { serial: "x".into(), mode: Mode::Android, product: p.into(), name: n.into(), storage: 0 };
+        assert_eq!(title(&d("monterey", "Quest")), "Oculus Quest");
+        assert_eq!(title(&d("hollywood", "Quest 2")), "Meta Quest 2");
+        assert_eq!(title(&d("shiba", "Pixel 8")), "Pixel 8");
+    }
+}

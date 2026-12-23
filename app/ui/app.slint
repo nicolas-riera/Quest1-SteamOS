@@ -1,0 +1,155 @@
+// What the program tells the pages, and what the pages ask of it. src/gui.rs fills and answers.
+import { Part } from "widgets.slint";
+
+export enum Page {
+    none, app-update, welcome, driver, connect, choose, wrong, checks, locked,
+    backup, backing-up, backup-stopped, confirm, installing, stopped, done,
+    headset, update, help, dead, horizon, operation
+}
+export enum Headset { usb, reverted, away, asleep, bootloader, horizon, other }
+export enum Stop { failed, unplugged, crashed }
+
+export struct Device { name: string, detail: string, state: string, ok: bool }
+export struct Check-line { name: string, value: string, help: string, ok: bool, busy: bool }
+export struct Choice { name: string, detail: string }
+
+export global App {
+    in property <string> version;
+    in property <bool> app-current: true;
+    in property <bool> locked-open; // an installation runs: the window does not close
+    in property <bool> maximised;
+    in-out property <bool> settings-open;
+    in property <image> clip;       // the welcome page's film
+    in property <image> boot;       // the boot animation
+    in property <float> intro: 0;   // 1: the black start covers the window
+
+    // --- the way through the pages (src/gui.rs moves these)
+    in property <int> step: 1;            // 1..4, the four parts of an installation; 0: outside of it
+    in property <float> step-value: 0;
+    in property <bool> step-works;
+    in property <bool> step-failed;
+
+    // --- the app's own update, and the driver
+    in property <string> job-state;
+    in property <string> job-detail;
+    in property <float> job-value;
+    in property <bool> job-works;
+    in property <bool> job-done;
+
+    // --- the headset to install on
+    in property <[Device]> devices;
+    in-out property <int> device-index;
+    in property <string> wrong-name;
+    in property <[Check-line]> checks;
+    in property <bool> checks-ok;
+
+    // --- the backup
+    in property <string> backup-size;
+    in property <string> backup-time;
+    in property <string> backup-dir;
+    in property <bool> backup-made;
+    in property <bool> backup-unplugged;
+    in property <string> backup-why;
+    in property <string> backup-help;
+
+    // --- a long work: installation, backup, repair, return to Horizon OS
+    in property <[Part]> parts;
+    in property <float> value;
+    in property <string> percent;
+    in property <string> remains;
+    in property <string> step-name;
+    in property <string> step-detail;
+    in property <bool> led-live;
+    in property <color> led: #ffffff;
+    in property <string> usb-out;
+    in property <string> usb-in;
+    in property <int> dots-out;
+    in property <int> dots-in;
+    in property <string> log;
+    in property <Stop> stop;
+    in property <string> stop-why;
+    in property <string> stop-help;
+    in property <float> wall-opacity;
+    in property <[image]> wall;
+    in-out property <int> channel; // 0 stable, 1 test
+    in property <string> operation-title;
+    in property <string> operation-end;
+    in property <string> operation-button;
+    in property <bool> operation-done;
+
+    // --- the headset that runs SteamOS
+    in property <Headset> headset: Headset.away;
+    in property <string> headset-state;
+    in property <string> model;
+    in property <bool> known;            // its battery and storage were read, now or before
+    in property <string> battery;
+    in property <float> battery-value;
+    in property <string> storage;
+    in property <float> storage-value;
+    in property <string> system;
+    in property <string> system-next;    // "1.1 available"
+    in property <string> message;
+    in property <bool> disk-busy;
+    in property <string> update-title;
+    in property <string> update-news;
+    in property <string> update-back;    // the version it falls back to
+    in property <int> update-state;      // 0 offered, 1 at work, 2 ready
+    in property <string> previous;       // the version before, "" without one
+    in property <[Choice]> horizon-choices;
+    in-out property <int> horizon-index;
+    in property <string> flash;          // a line that appears for a while: "Report copied"
+
+    // --- settings
+    in property <[string]> languages;
+    in-out property <int> language;
+    in-out property <int> look;
+    in-out property <bool> logs: true;
+
+    callback start();
+    callback already();
+    callback back();
+    callback next();
+    callback skip-intro();
+    callback install-driver();
+    callback pick-device(int);
+    callback open-queststack();
+    callback check-again();
+    callback do-backup();
+    callback no-backup();
+    callback pick-folder();
+    callback open-folder();
+    callback cancel-backup();
+    callback retry-backup();
+    callback install();
+    callback resume();
+    callback copy-log();
+    callback open-logs();
+    callback copy-report();
+    callback fetch-logs();
+    callback go(Page);
+    callback open-files();
+    callback open-shell();
+    callback see-update();
+    callback do-update();
+    callback restart-headset();
+    callback open-release();
+    callback start-steamos();
+    callback repair();
+    callback rollback();
+    callback reinstall();
+    callback pick-backup();
+    callback to-horizon();
+    callback operation-close();
+    callback set-language(int);
+    callback set-look(int);
+    callback set-channel(int);
+    callback set-logs(bool);
+    callback open-github();
+    callback open-issue();
+    callback open-licences();
+    callback minimise();
+    callback maximise();
+    callback close();
+    callback drag();
+    callback resize(int); // 0..7: north, then clockwise
+}
