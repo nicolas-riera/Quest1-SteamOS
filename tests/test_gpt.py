@@ -121,3 +121,44 @@ def test_copies_that_differ(tmp_path):
     open(a[0], "wb").write(x)
     with pytest.raises(Error, match="differ"):
         gpt.mark("a", True, disk=a)
+
+
+def test_the_partitions_go_away_for_a_moment(tmp_path, monkeypatch):
+    """What udev does each time a program closes the disk it wrote to (2026-12-24: an update that found no boot_a)."""
+    disk = tmp_path / "devices" / "sde"
+    (disk / "queue").mkdir(parents=True)
+    (disk / "queue" / "logical_block_size").write_text("4096\n")
+    sys_ = tmp_path / "class"
+    sys_.mkdir()
+
+    def there(name, part):
+        (disk / part).mkdir()
+        (disk / part / "uevent").write_text("DEVTYPE=partition\nPARTNAME=%s\n" % name)
+        os.symlink(disk / part, sys_ / part, target_is_directory=True)
+    try:
+        there("abl_a", "sde4")
+    except OSError:
+        pytest.skip("no links here")
+    os.symlink(tmp_path / "gone", sys_ / "sde1")  # listed, and gone when it is read
+    monkeypatch.setattr(gpt, "SYS", str(sys_))
+    waits = []
+
+    def sleep(s):
+        waits.append(s)
+        if len(waits) == 3:
+            there("boot_a", "sde10")
+    monkeypatch.setattr(gpt.time, "sleep", sleep)
+    assert gpt.disk_of("boot_a") == ("/dev/sde", 4096) and len(waits) == 3
+    assert gpt.disk_of("nothing") == (None, 0) and sum(waits) < 5
+
+
+def test_the_disk_stays_open_once_written(tmp_path, monkeypatch):
+    """Closed, it would make the partitions go away while the update still needs them."""
+    d = make(tmp_path / "sde")
+    monkeypatch.setattr(gpt, "disk_of", lambda name: d)
+    monkeypatch.setattr(gpt, "_open", [])
+    assert gpt.mark("b", True) and gpt.mark("a", False)
+    assert gpt.slot_flags("a") == 0x3F and gpt.slot_flags("b") == 0x7A
+    assert len(gpt._open) == 2 and not any(f.closed for f in gpt._open)
+    for f in gpt._open:
+        f.close()

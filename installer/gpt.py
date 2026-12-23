@@ -10,13 +10,32 @@ control does (bootctrl.msm8998.so, read on 2026-12-23): `| 0x40` for a slot that
 priority) for one to try. The table lies on a disk that holds the bootloader's partitions too, so everything is checked first (both copies whole,
 the same, and as expected) and any doubt is an error with nothing written. The copy at the end of the disk is written and read back
 before the first one is touched: one of the two is whole at any moment, and a reader takes the one that is."""
-import glob, os, struct, zlib
+import os, struct, time, zlib
 
 from q1net import Error, log
 
 SIG = b"EFI PART"
 GOOD, UNBOOTABLE = 1 << 6, 1 << 7  # of the entry's attributes, bits 48 to 55: priority (2 bits), active, starts left (3), these two
 STARTS = 7
+SYS = "/sys/class/block"
+AGAIN = 12  # times a partition that is not there is looked for, a quarter of a second apart
+_open = []  # the disk, once it was written: kept open until this program ends (mark)
+
+
+def find(name):
+    """The folder in /sys/class/block of the partition with this name, None when there is none. A program that wrote to the disk and
+    closed it has udev read its partitions again: all of them are gone for a moment (`mark`), so one that is not there is looked for again."""
+    for i in range(AGAIN):
+        if i:
+            time.sleep(0.25)
+        for d in os.listdir(SYS):
+            try:
+                with open(os.path.join(SYS, d, "uevent")) as f:
+                    if "PARTNAME=%s\n" % name in f.read():
+                        return os.path.join(SYS, d)
+            except OSError:
+                pass  # gone since the list was made
+    return None
 
 
 def starts(flags):
@@ -108,13 +127,12 @@ class Table:
 
 def disk_of(name):
     """(the disk that holds this partition, its block size)."""
-    for u in glob.glob("/sys/class/block/*/uevent"):
-        with open(u) as f:
-            if "PARTNAME=%s\n" % name in f.read():
-                d = os.path.dirname(os.path.dirname(os.path.realpath(u)))
-                with open(os.path.join(d, "queue", "logical_block_size")) as b:
-                    return "/dev/" + os.path.basename(d), int(b.read())
-    return None, 0
+    p = find(name)
+    if not p:
+        return None, 0
+    d = os.path.dirname(os.path.realpath(p))
+    with open(os.path.join(d, "queue", "logical_block_size")) as b:
+        return "/dev/" + os.path.basename(d), int(b.read())
 
 
 def slot_flags(slot, disk=None):
@@ -132,11 +150,16 @@ def mark(slot, good, disk=None):
     path, block = disk or disk_of("boot_" + slot)
     if not path:
         return False
-    with open(path, "r+b", buffering=0) as f:
+    f = open(path, "r+b", buffering=0)
+    try:
         t = Table(f, block)
         old = t.flags("boot_" + slot)
         new = (old | GOOD if good else with_starts(old, STARTS) & ~GOOD) & ~UNBOOTABLE
         done = t.put("boot_" + slot, new)
+    finally:
+        # Closed, it makes udev read the disk's partitions again, and the next slot's was not there (2026-12-24, an update that ended
+        # half way). So the disk stays open until this program ends
+        (f.close if disk else lambda: _open.append(f))()
     if done:
         log("the bootloader is told that slot %s %s" % (slot, "runs well" if good else "is on trial, %d starts" % STARTS))
     return done
