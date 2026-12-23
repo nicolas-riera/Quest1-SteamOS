@@ -28,6 +28,10 @@ int main(void)
 	CHECK(!c.override && !strcmp(c.shown, "battery") && !strcmp(c.effect, "breathing"));
 	CHECK(from("override=1\n").override);
 	CHECK(!from("").override); // nothing is left of the file before
+	// the shutdown's fade: dark, full at 0.8 s, dark again, no step a person would see at 50 a second
+	CHECK(bye_level(0) < 0.01f && bye_level(0.8f) > 0.99f && bye_level(1.6f) < 0.01f);
+	for (int i = 0; i < 400; i++)
+		CHECK(fabsf(bye_level((i + 1) * 0.02f) - bye_level(i * 0.02f)) < 0.09f);
 	puts(bad ? "FAILED" : "ok");
 	return bad;
 }

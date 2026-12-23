@@ -109,3 +109,36 @@ job does this (not the downloads of `prepare`), and an agent without the LED's s
 skips the writes. Checked off the headset only: the agent's job run against fake sysfs files (blinks seen during a
 1.3 s job, green after exit 0, red after exit 3, triggers set to `none`, `prepare` left the LED alone). Not checked:
 the LED's driver in the installer's kernel and the colours on the headset.
+
+## 2026-12-23: white fade while the headset restarts or shuts down
+
+**What.** From the moment a shutdown or a restart is asked for, the LED fades white, 1.6 s a cycle at the stock
+brightness, until the power goes (the user). `override`, the effect and the brightness of `led.conf` do not change it, and
+it works with `quest1-led.service` disabled. Sleep and standby do not start it. **Not yet run on the headset.**
+
+**Why.** The daemon turned the LED off when systemd stopped it, early in the shutdown: nothing showed that the headset was
+still busy.
+
+**How** (`q1-led bye`, `quest1-led-bye.service`, `device/holo-battery.sh`):
+
+- Wanted by `poweroff`, `reboot` and `halt.target`, with `DefaultDependencies=no`: it starts with the first stop jobs,
+  not when the target is reached, and adds no wait. `Conflicts=` and `After=quest1-led.service`: the daemon has stopped,
+  and written its last value, before the fade starts.
+- No shutdown stops the unit (no `Conflicts=shutdown.target`).
+- systemd's last step (`systemd-shutdown`) kills every process left, except root's whose command line begins with `@`:
+  `ExecStart=@/usr/local/sbin/q1-led @q1-led bye`.
+- That step then remounts `/` read-only, or moves to `/run/initramfs`: the program locks its memory (`mlockall`), holds
+  no file of `/` open for writing (only the three LED files, in sysfs), and needs nothing more from the disk.
+- A shutdown with a charger plugged in ends in `q1charger`, whose LED shows the charge: the exitrd
+  (`device/q1-charge-poweroff.sh`) holds the fade with `SIGSTOP` (PID in `/run/q1-led-bye.pid`) while it runs, and lets
+  it go on if the charger gives up.
+- Once a second it writes `q1-led: bye N s` to the kernel log, unless `quest1-log off`: after a restart, pstore holds
+  the last lines.
+
+**Not covered.** `systemctl poweroff --force` and `reboot -f` start no unit. The hardware decides what the LED shows
+once the kernel cuts the power or resets; after a reset the bootloader lights it until our system's daemon runs.
+
+**Checked.** Off the headset only: the fade's curve (`test_q1led_conf.c`), and `tests/test_led_bye.py` (the unit, the
+program against fake LED files, the exitrd holding it). `systemd-analyze verify` accepts the unit. Pending on the
+headset: that it fades until the power goes, on a power off and on a restart, unplugged and plugged.
+

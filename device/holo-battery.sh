@@ -138,5 +138,22 @@ Nice=5
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable quest1-battery.service quest1-led.service
+# While the headset shuts down or restarts: white, fading in and out, until the power goes. It starts with the first of the stop
+# jobs (no default dependencies, so not held back until the target), after the daemon's last write, is never stopped by the
+# shutdown, and outlives systemd's last kill by its name ('@': q1led.c, bye_main)
+cat > /etc/systemd/system/quest1-led-bye.service <<'EOF'
+[Unit]
+Description=Power LED: shutting down
+DefaultDependencies=no
+Conflicts=quest1-led.service
+After=quest1-led.service
+
+[Service]
+ExecStart=@/usr/local/sbin/q1-led @q1-led bye
+SendSIGKILL=no
+
+[Install]
+WantedBy=poweroff.target reboot.target halt.target
+EOF
+systemctl enable quest1-battery.service quest1-led.service quest1-led-bye.service
 systemctl restart quest1-battery.service
