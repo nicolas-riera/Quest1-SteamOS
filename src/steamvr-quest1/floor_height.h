@@ -99,6 +99,13 @@ private:
 	bool have_ = false;
 };
 
+//! The height of the tracking's origin above the raw floor (baseY) once a carry-over ends (chaperone_anchor.h): Meta's frame
+//! is used as is again, `carried` being that height during the carry. With a saved playspace it goes back to the one the
+//! playspace was measured against. Without one there is nothing to go back to: baseY was measured in the engine's first,
+//! temporary frame, whose origin is elsewhere (at the head's height for one, on the floor for the other), and the head
+//! went up or down by the difference when the first map was saved, some 45 s into a first start.
+inline double BaseAfterCarry(bool saved, double base, double carried) { return saved ? base : carried; }
+
 //! The standing height a head is put at while no floor is seen: baseY, the height of the tracking's origin above the raw
 //! floor, follows a worn head until it is held up and still, then stays. First start, 2026-12-23: the height was taken
 //! from the very first pose, the headset not on the head yet (the "worn" test was the panels' flag alone, and the 6 s of
@@ -149,6 +156,12 @@ constexpr double kStandingHead = 1.35;
 constexpr int kStandingCells = 20, kStandingSectors = 3; // 0.8 m2
 constexpr int kSeatedCells = 60, kSeatedSectors = 5;     // 2.4 m2 (a 1.6 x 0.8 desk reads as 2), and all around: not only in front
 constexpr int kStandingViews = 12, kSeatedViews = 60;    //!< updates with the head elsewhere than at the last one
+// The height of someone on a chair, a sofa or a bed (its eyes are 1.05 to 1.3 m up), with nothing at all seen under: less
+// of it is enough. A worn first start (2026-12-23): 0.9 m2 on 4 sides after a minute, 1.15 m under the head, nothing
+// under it, and still "too little of it": the head stayed at a standing height, the floor half a metre too low. A desk is
+// nearer to a standing head than this; a bed is as far, but then the floor beside it shows under it.
+constexpr double kChairHead = 1.0;
+constexpr int kChairCells = 20, kChairSectors = 4, kChairViews = 30;
 constexpr double kRefineBy = 0.15; //!< a floor this much lower than the decided one corrects it, once
 constexpr int kRefineViews = 300;  //!< looked for this long after the decision, then nothing is done any more
 
@@ -188,7 +201,8 @@ public:
 	const Why &LastWhy() const { return why_; }
 
 	//! One depth update. pose: row-major 3x4, device (x right, y up, -z forward) -> a gravity-aligned frame. grid:
-	//! Cols(), Rows(), Direction(i) (unit, device frame), Depth(i) (metres along it), Fresh(i) (measured now).
+	//! Cols(), Rows(), Direction(i) (unit, device frame), Depth(i) (metres along it), Fresh(i) (measured now), Known(i)
+	//! (measured now or before, not made up).
 	//! True when a floor was decided or corrected: out says where.
 	template <class Grid>
 	bool Add(const double pose[12], const Grid &grid, Result &out)
@@ -235,8 +249,11 @@ private:
 	{
 		const int C = grid.Cols(), R = grid.Rows(), n = C * R;
 		points_.assign((size_t)n * 3, 0), ok_.assign(n, 0);
+		// only what this update measured counts; what an earlier one did tells which way the surface around it faces. In an
+		// evening's light a tenth of the cells or less are measured at a time (119 of 3072, worn, 2026-12-23), few of them
+		// neighbours
 		for (int i = 0; i < n; i++) {
-			if (!grid.Fresh(i))
+			if (!grid.Known(i))
 				continue;
 			const float z = grid.Depth(i);
 			if (!(z > 0.3f && z < 3.5f)) // farther, a disparity step is a hand's breadth
@@ -244,7 +261,7 @@ private:
 			const double *d = grid.Direction(i);
 			for (int r = 0; r < 3; r++)
 				points_[i * 3 + r] = (float)(pose[r * 4] * d[0] * z + pose[r * 4 + 1] * d[1] * z + pose[r * 4 + 2] * d[2] * z + pose[r * 4 + 3]);
-			ok_[i] = 1;
+			ok_[i] = grid.Fresh(i) ? 2 : 1;
 		}
 		// the surface through a cell, from the cells two away each way (one side is enough at an edge)
 		auto tangent = [&](int i, int back, int ahead, float t[3]) {
@@ -258,7 +275,7 @@ private:
 		for (int row = 0; row < R; row++)
 			for (int col = 0; col < C; col++) {
 				const int i = row * C + col;
-				if (!ok_[i])
+				if (ok_[i] != 2)
 					continue;
 				const float *p = &points_[i * 3];
 				if (p[1] > lastHead_[1] - 0.35)
@@ -360,11 +377,12 @@ private:
 		// something seen under it (25 cm and more: nearer is the noise of the level itself): the floor is down there
 		const uint32_t under = Below(level - kHalf - 6, deepest);
 		why_.area = cells[level] * kCell * kCell, why_.head = head, why_.sides = seen, why_.below = (double)under / n;
-		why_.reason = head < kMinHead || head > kMaxHead                  ? Why::kHeadHeight
-		              : under > std::max(30u, n / 12)                     ? Why::kSomethingBelow
-		              : cells[level] < (standing ? kStandingCells : kSeatedCells) ? Why::kTooSmall
-		              : seen < (standing ? kStandingSectors : kSeatedSectors)     ? Why::kFewSides
-		              : views_ < (standing ? kStandingViews : kSeatedViews)       ? Why::kSeatedViews
+		const bool chair = !standing && head >= kChairHead && under <= n / 200;
+		why_.reason = head < kMinHead || head > kMaxHead ? Why::kHeadHeight
+		              : under > std::max(30u, n / 12)    ? Why::kSomethingBelow
+		              : cells[level] < (standing ? kStandingCells : chair ? kChairCells : kSeatedCells) ? Why::kTooSmall
+		              : seen < (standing ? kStandingSectors : chair ? kChairSectors : kSeatedSectors)   ? Why::kFewSides
+		              : views_ < (standing ? kStandingViews : chair ? kChairViews : kSeatedViews)       ? Why::kSeatedViews
 		                                                                          : Why::kAgreeing;
 		// a floor is a peak: a quarter of a metre over and under it there is far less. Where walls' and furniture's noisy
 		// points are all there is (a floor hardly measured), every height has as much: 20 cm over the floor was taken

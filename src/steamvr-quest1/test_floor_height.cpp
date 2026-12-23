@@ -39,6 +39,7 @@ struct World
 	std::vector<Box> boxes;
 	double noise = 0.012;  //!< range noise, as a share of the range per metre
 	double measured = 0.5; //!< share of the cells with a depth
+	double carried = 0;    //!< share of those without one now that had one before
 	double wrong = 0.01;   //!< share of those at any distance
 	double under = 0;      //!< share of those farther than what is there: under the floor
 	double gloss = 0;      //!< share of the floor's cells that see what it mirrors
@@ -86,7 +87,7 @@ struct Grid
 	static constexpr int C = 64, R = 48;
 	double dirs[C * R][3];
 	float depth[C * R];
-	bool fresh[C * R];
+	bool fresh[C * R], known[C * R];
 	Grid()
 	{
 		for (int r = 0; r < R; r++)
@@ -101,6 +102,7 @@ struct Grid
 	const double *Direction(int i) const { return dirs[i]; }
 	float Depth(int i) const { return depth[i]; }
 	bool Fresh(int i) const { return fresh[i]; }
+	bool Known(int i) const { return known[i]; }
 };
 
 // yaw: degrees to the left of -z; pitch: degrees, down negative
@@ -157,6 +159,7 @@ struct User
 					z2 = t * (1.15 + 0.7 * rng.U());
 				g.depth[i] = (float)z2;
 				g.fresh[i] = rng.U() < w.measured && z2 > 0.25 && !(floor && rng.U() < w.plain);
+				g.known[i] = g.fresh[i] || (w.carried > 0 && z2 > 0.25 && rng.U() < w.carried);
 			}
 			if (finder.Add(pose, g, found))
 				decisions++;
@@ -356,6 +359,21 @@ int main()
 		User s(w, f2);
 		s.Watch(0, 1.2, 0, {-180, -15}, {180, -65}, 500);
 		NotWrong("a glossy floor, seated", s, 5);
+	}
+	{ // the owner's first start (2026-12-23): on a chair, little of the floor measured in the evening's light
+		World w;
+		w.measured = 0.05, w.carried = 0.35;
+		w.boxes = {Block(0, -0.65, 1.4, 0.7, 0.74, 0.70), Block(0, 0.05, 0.5, 0.5, 0.48)};
+		floorheight::Finder f;
+		User u(w, f);
+		u.Watch(0, 1.15, 0, {-100, -5}, {100, -60}, 60);
+		printf("  %s, %.1f m2, %d sides, head %.2f\n", f.LastWhy().Text(), f.LastWhy().area, f.LastWhy().sides, f.LastWhy().head);
+		Right("on a chair, 5 % of the depth measured, a minute", u, 5);
+	}
+	{ // a first start: placed in the engine's temporary frame, then the map is saved and its frame is used
+		const double temporary = 1.65 - 0.05, saved = 1.65 - 1.45; // the tracking's origin above the floor in each
+		CHECK("no playspace: the head stays at its height", floorheight::BaseAfterCarry(false, temporary, saved) == saved);
+		CHECK("a saved playspace: back to what it was measured against", floorheight::BaseAfterCarry(true, temporary, saved) == temporary);
 	}
 	{ // a head sideways: the grid's rows stand upright, walls must still be no floor
 		World w;

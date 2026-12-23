@@ -586,3 +586,23 @@ height set in the driver's first pose, 4 s before "proximity: worn", and no "que
 
 Not checked: anything on the headset.
 
+### The second worn start: seated, the floor half a metre too low (2026-12-23)
+
+Reported worn, again a new installation: "spawned super high". This time the log says why (the start after it, the headset on the
+head): "none after 60 s worn: 343 depth updates, 58 counted: too little of it seen; best level 0.9 m2 on 4 sides, 1.15 m under the
+head, 0 % as many points under it". That is the floor, under someone on a chair. The head stayed at a standing 1.65 m.
+
+- **On a chair, less of it is enough**: from 1 m under the head, with nothing seen under it, 0.8 m2 on 4 sides and 30 updates (2.4 m2
+  on 5 sides and 60 before). A desk is nearer than that to a standing head; a bed is as far, but the floor beside it then shows
+  under it. The rooms of `test_floor_height.cpp` that must not decide (a desk or a bed with the floor unseen or hardly seen)
+  still don't.
+- **Few cells are measured in an evening's light** (119 of 3072 in an update, 418 later), and fewer have measured neighbours to tell
+  which way the surface faces. The neighbours measured by earlier updates now tell it too (`StereoDense::Known`); only what the update
+  measured is counted. On a chair with 5 % of the cells measured: undecided after a minute before, found after 35 updates now,
+  1.3 cm off.
+- **Meta's frame changes in the middle of a first start**, when the first map is saved: the driver carries the room over
+  (`chaperone_frame.cpp`), then went back to a height measured in the engine's first frame, whose origin is elsewhere. Without a
+  saved playspace the height of the carry is now kept (`BaseAfterCarry`). Found by reading the code, not seen in a log.
+
+Not checked worn.
+

@@ -204,6 +204,8 @@ public:
 	uint8_t CellSource(int cell) const { return src_[cell]; }
 	//! measured by the last Update: not carried from an earlier one, not filled in
 	bool Fresh(int cell) const { return (src_[cell] == kMeasured || src_[cell] == kFused) && age_[cell] == 0; }
+	//! measured, by the last Update or an earlier one: not filled in, not the floor's guess
+	bool Known(int cell) const { return src_[cell] == kMeasured || src_[cell] == kFused; }
 	void ResetHistory();
 
 	struct Stats { int measured = 0, fused = 0, floor = 0, filled = 0, held = 0, confirmed = 0; };

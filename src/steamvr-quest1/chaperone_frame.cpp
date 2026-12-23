@@ -60,6 +60,7 @@ unsigned floorUpdates = 0;            //!< depth updates it was given
 double floorWornS = 0;                //!< worn without a floor
 int floorReports = 0;
 timespec savedMtime = {-1, 0};
+bool wasMoved = false; //!< Moved() at the end of the last pose
 bool baseRead = false, placed = false, floorSet = false, floorFinished = false, dashboardUp = false, trackedNow = false;
 
 constexpr double kReanchorOffS = 20.0;
@@ -352,6 +353,16 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	double now = Now();
 	CheckState(now);
 	EndCarry(now);
+	if (wasMoved && !Moved() && baseRead) {
+		const double base = floorheight::BaseAfterCarry(gate.saved, baseY, t[1]);
+		if (fabs(base - baseY) > 0.01) {
+			char msg[120];
+			snprintf(msg, sizeof(msg), "quest1 floor: Meta's frame again: its origin %.2f m above the floor, not %.2f\n", base, baseY);
+			Log(msg);
+		}
+		baseY = base;
+	}
+	wasMoved = Moved();
 	// where the head looks on the floor plane, also when looking up or down (then the up vector points forward /
 	// backward)
 	double f[3], u[3];
@@ -372,6 +383,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 		memcpy(t, a.t, sizeof(t));
 		if (useStatic)
 			carried = true;
+		wasMoved = Moved();
 		// what was seen is in the old frame; a floor already used stays where the carry keeps it
 		gate.Stale();
 		floorFinished = floorFinished || floorSet;
@@ -445,6 +457,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	memcpy(t, a.t, sizeof(t));
 	anchored = true;
 	reanchor = false;
+	wasMoved = Moved();
 	// a frame the floor was not seen in
 	gate.Stale();
 	floorSet = floorFinished = false;
