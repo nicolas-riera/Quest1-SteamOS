@@ -16,23 +16,9 @@ public:
 		VRProperties()->SetStringProperty(c, Prop_ManufacturerName_String, "Oculus");
 		VRProperties()->SetStringProperty(c, Prop_TrackingSystemName_String, "quest1");
 		VRProperties()->SetStringProperty(c, Prop_DriverVersion_String, "0.2");
-		{
-			// the panels' measured rate (71.82 Hz) when Monado has published it (RealVsync)
-			int64_t v, p;
-			uint64_t n;
-			float hz = RealVsync(&v, &p, &n, false) ? (float)(1e9 / (double)p) : xr.displayHz;
-			Log("quest1: display frequency %.3f Hz\n", hz);
-			VRProperties()->SetFloatProperty(c, Prop_DisplayFrequency_Float, hz);
-			// the one rate the panels run at: Steam Link VR (vrlink) sends this list to the PC, which activates
-			// no headset until it has a rate in it ("No available client display frequencies")
-			VRProperties()->SetProperty(c, Prop_DisplayAvailableFrameRates_Float_Array, &hz, sizeof(hz),
-			                            k_unFloatPropertyTag);
-		}
+		SetRates(c);
 		VRProperties()->SetFloatProperty(c, Prop_UserIpdMeters_Float, xr.ipd);
 		VRProperties()->SetFloatProperty(c, Prop_UserHeadToEyeDepthMeters_Float, 0.0f);
-		// Monado wakes the frame thread ~15 ms before the vsync that latches the frame, which is
-		// shown half a period later.
-		VRProperties()->SetFloatProperty(c, Prop_SecondsFromVsyncToPhotons_Float, 0.022f);
 		VRProperties()->SetUint64Property(c, Prop_CurrentUniverseId_Uint64, 2);
 		// No Prop_DriverProvidedChaperoneJson_String / Path_String: when a driver sets either, vrserver marks the
 		// chaperone as the driver's and never writes chaperone_info.vrchap (CVRChaperoneServer: "Failed to presiste
@@ -414,6 +400,76 @@ public:
 			xr.Present(info->backbufferTextureHandle);
 	}
 	void WaitForPresent() override { xr.WaitForPresent(); }
+	//! The rates the panels take and the one they run at. Steam Link VR (vrlink) sends the list to the PC, which activates no
+	//! headset until it has a rate in it ("No available client display frequencies"). With two, SteamVR shows its refresh rate
+	//! setting, and vrcompositor changes the rate while it runs (Prop_DisplaySupportsRuntimeFramerateChange_Bool); the layer
+	//! passes it on to Monado.
+	void SetRates(PropertyContainerHandle_t c)
+	{
+		rate = ReadPanelRate();
+		float hz[2] = {rate.Hz(Q1D_HZ_BASE), rate.high ? rate.Hz(rate.high) : 0};
+		Log("quest1: display frequency %.3f Hz%s\n", rate.Hz(rate.hz), rate.high ? ", 72 and 90 offered" : "");
+		VRProperties()->SetFloatProperty(c, Prop_DisplayFrequency_Float, rate.Hz(rate.hz));
+		VRProperties()->SetProperty(c, Prop_DisplayAvailableFrameRates_Float_Array, hz,
+		                            (rate.high ? 2 : 1) * sizeof(float), k_unFloatPropertyTag);
+		if (rate.high) {
+			VRProperties()->SetBoolProperty(c, Prop_DisplaySupportsMultipleFramerates_Bool, true);
+			VRProperties()->SetBoolProperty(c, Prop_DisplaySupportsRuntimeFramerateChange_Bool, true);
+		}
+		SetPhotonTime(c);
+	}
+
+	//! Monado wakes the frame thread ~15 ms before the vsync that latches the frame, which is shown half a period later: 22 ms
+	//! at 72 Hz, a share of the period
+	void SetPhotonTime(PropertyContainerHandle_t c)
+	{
+		VRProperties()->SetFloatProperty(c, Prop_SecondsFromVsyncToPhotons_Float,
+		                                 0.022f * rate.period / q1d_real_period_ns(Q1D_HZ_BASE));
+	}
+
+	//! Steam Link VR has a rate setting of its own (vrlink.client), which its first stream writes and no page of the headset
+	//! shows. It follows SteamVR's, so that a stream does not take the panels to another rate than the one chosen. Not while one
+	//! runs: the PC makes its pictures for the rate it was told at the start.
+	void FollowRate()
+	{
+		struct stat st;
+		if (stat("/tmp/quest1-streaming", &st) == 0 && time(nullptr) - st.st_mtime < 3)
+			return;
+		EVRSettingsError err = VRSettingsError_None;
+		const float hz = VRSettings()->GetFloat("steamvr", "preferredRefreshRate", &err);
+		if (err != VRSettingsError_None || hz < 60 || hz > 100)
+			return;
+		if (fabsf(VRSettings()->GetFloat("vrlink.client", "preferredRefreshRate", &err) - hz) > 0.5f)
+			VRSettings()->SetFloat("vrlink.client", "preferredRefreshRate", hz, &err);
+	}
+
+	//! Twice a second: the panels run at another rate now, or 90 Hz did not hold and Monado went back to 72. SteamVR then goes
+	//! back too, by its own setting, and offers 90 no more until it starts again.
+	void PollRate()
+	{
+		if (id == k_unTrackedDeviceIndexInvalid)
+			return;
+		const PanelRate now = ReadPanelRate(), was = rate;
+		const PropertyContainerHandle_t c = VRProperties()->TrackedDeviceToPropertyContainer(id);
+		rate = now;
+		rate.high = was.high && now.high ? was.high : 0;
+		if (now.hz != was.hz) {
+			SetPhotonTime(c);
+			Log("quest1: the panels run at %.3f Hz\n", rate.Hz(rate.hz));
+		}
+		if (rate.high)
+			FollowRate();
+		if (was.high && !now.high) {
+			float base = rate.Hz(Q1D_HZ_BASE);
+			EVRSettingsError err = VRSettingsError_None;
+			VRSettings()->SetFloat("steamvr", "preferredRefreshRate", base, &err);
+			VRSettings()->SetFloat("vrlink.client", "preferredRefreshRate", base, &err);
+			VRProperties()->SetProperty(c, Prop_DisplayAvailableFrameRates_Float_Array, &base, sizeof(base),
+			                            k_unFloatPropertyTag);
+			Log("quest1: %u Hz did not hold: back to 72\n", was.high);
+		}
+	}
+
 	bool GetTimeSinceLastVsync(float *seconds, uint64_t *counter) override
 	{
 		return xr.TimeSinceLastVsync(seconds, counter);
@@ -422,6 +478,7 @@ public:
 private:
 	XrBackend &xr;
 	uint32_t id = k_unTrackedDeviceIndexInvalid;
+	PanelRate rate; //!< as last told to SteamVR (`high`: still offered)
 	VRInputComponentHandle_t proximity = k_ulInvalidInputComponentHandle; //!< /proximity (worn)
 	int proximitySent = -1;
 	std::mutex poseMutex;

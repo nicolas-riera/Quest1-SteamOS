@@ -200,6 +200,7 @@ mdp_files_poll(void)
 	__atomic_store_n(&mdp_files.black_lift, strncmp(lift, "on", 2) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
+	refresh_poll();
 	static unsigned long written;
 	unsigned long seq = __atomic_load_n(&mdp_files.age_seq, __ATOMIC_ACQUIRE);
 	if (seq != written) {

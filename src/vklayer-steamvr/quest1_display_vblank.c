@@ -249,7 +249,11 @@ static void qd_events_device_gone(struct device *d)
 static pthread_once_t qd_vblank_once = PTHREAD_ONCE_INIT;
 static _Atomic uint64_t qd_vblanks; //!< vblanks so far (vkGetSwapchainCounterEXT)
 
-static uint64_t qd_period_ns(void) { return 1000000000000ull / qd_mhz; }
+//! Without the panels' vsyncs: the period of the rate vrcompositor presents for
+static uint64_t qd_period_ns(void)
+{
+	return 1000000000000ull / (qd_high_mhz && atomic_load(&qd_want_hz) == Q1D_HZ_HIGH ? qd_high_mhz : qd_mhz);
+}
 
 static uint64_t qd_vblank_count(void) { return atomic_load(&qd_vblanks); }
 
@@ -291,7 +295,7 @@ static bool qd_real_vsync(int64_t *vsync, int64_t *period)
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
 		if (__atomic_load_n(&qd_vsync_page->seq, __ATOMIC_RELAXED) != s0)
 			continue;
-		if (v <= 0 || p < 12000000 || p > 16000000 || (int64_t)now_ns() - v > 500000000)
+		if (v <= 0 || !q1d_period_ok(p) || (int64_t)now_ns() - v > 500000000)
 			return false;
 		*vsync = v;
 		*period = p;
@@ -300,19 +304,27 @@ static bool qd_real_vsync(int64_t *vsync, int64_t *period)
 	return false;
 }
 
-//! The panels' measured rate in mHz from Monado's page, also while they are off (the last period it published), 0
-//! when there is none.
-static uint32_t qd_measured_mhz(void)
+static bool qd_vsync_mapped(void)
 {
 	int64_t v, p;
 	if (!qd_vsync_page)
-		(void)qd_real_vsync(&v, &p); // maps the page
-	if (!qd_vsync_page)
+		(void)qd_real_vsync(&v, &p); // maps it
+	return qd_vsync_page != NULL;
+}
+
+//! What the panels' rate `hz` really is, in mHz, from Monado's page: measured when they run at it, also while they are off
+//! (the last period it published). 0 when there is no page.
+static uint32_t qd_rate_mhz(uint32_t hz)
+{
+	if (!qd_vsync_mapped())
 		return 0;
-	p = __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED);
-	if (p < 12000000 || p > 16000000)
-		return 0;
-	return (uint32_t)((1000000000000ull + (uint64_t)p / 2) / (uint64_t)p);
+	return q1d_rate_mhz(hz, __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED));
+}
+
+//! The rate the panels take besides 72 Hz, 0: none
+static uint32_t qd_high_hz(void)
+{
+	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->high, __ATOMIC_RELAXED) : 0;
 }
 
 //! The calling thread made realtime if it is not already (SteamVR runs with CAP_SYS_NICE, as on desktop Linux).
@@ -344,7 +356,7 @@ static void qd_phase_ready(void)
 static void *qd_vblank_thread(void *arg)
 {
 	qd_realtime("display: the layer's vblank thread", Q1_RT_MAX);
-	int64_t period = (int64_t)qd_period_ns();
+	int64_t period;
 	int64_t last = (int64_t)now_ns();
 	bool locked = false;
 	for (;;) {
@@ -357,6 +369,7 @@ static void *qd_vblank_thread(void *arg)
 			int64_t from = last + per / 2;
 			next = vs + (from > vs ? (from - vs + per - 1) / per : 0) * per;
 		} else {
+			period = (int64_t)qd_period_ns();
 			next = last + period;
 		}
 		if (real != locked) {

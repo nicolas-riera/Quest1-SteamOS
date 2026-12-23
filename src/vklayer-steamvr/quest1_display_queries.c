@@ -69,6 +69,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_GetDisplayPlaneSupportedDisplaysKHR(VkP
 	return VK_SUCCESS;
 }
 
+static void qd_mode(uint32_t i, VkDisplayModePropertiesKHR *p)
+{
+	p->displayMode = i ? QD_MODE_HIGH : QD_MODE;
+	p->parameters.visibleRegion = (VkExtent2D){qd_width, qd_height};
+	p->parameters.refreshRate = i ? qd_high_mhz : qd_mhz;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL qd_GetDisplayModePropertiesKHR(VkPhysicalDevice pd, VkDisplayKHR display,
                                                                    uint32_t *count, VkDisplayModePropertiesKHR *props)
 {
@@ -77,17 +84,16 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_GetDisplayModePropertiesKHR(VkPhysicalD
 		*count = 0;
 		return VK_SUCCESS;
 	}
+	const uint32_t n = qd_high_mhz ? 2 : 1;
 	if (!props) {
-		*count = 1;
+		*count = n;
 		return VK_SUCCESS;
 	}
-	if (*count < 1)
-		return VK_INCOMPLETE;
-	*count = 1;
-	props->displayMode = QD_MODE;
-	props->parameters.visibleRegion = (VkExtent2D){qd_width, qd_height};
-	props->parameters.refreshRate = qd_mhz;
-	return VK_SUCCESS;
+	if (*count > n)
+		*count = n;
+	for (uint32_t i = 0; i < *count; i++)
+		qd_mode(i, &props[i]);
+	return *count < n ? VK_INCOMPLETE : VK_SUCCESS;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL qd_GetDisplayModeProperties2KHR(VkPhysicalDevice pd, VkDisplayKHR display,
@@ -95,14 +101,20 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_GetDisplayModeProperties2KHR(VkPhysical
 {
 	if (!props)
 		return qd_GetDisplayModePropertiesKHR(pd, display, count, NULL);
-	return qd_GetDisplayModePropertiesKHR(pd, display, count, &props->displayModeProperties);
+	VkDisplayModePropertiesKHR p[2]; // (the caller's are further apart)
+	uint32_t n = *count < 2 ? *count : 2;
+	VkResult r = qd_GetDisplayModePropertiesKHR(pd, display, &n, p);
+	for (uint32_t i = 0; i < n; i++)
+		props[i].displayModeProperties = p[i];
+	*count = n;
+	return r;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL qd_CreateDisplayModeKHR(VkPhysicalDevice pd, VkDisplayKHR display,
                                                             const VkDisplayModeCreateInfoKHR *ci,
                                                             const VkAllocationCallbacks *alloc, VkDisplayModeKHR *mode)
 {
-	*mode = QD_MODE;
+	*mode = qd_high_mhz && ci->parameters.refreshRate > (qd_mhz + qd_high_mhz) / 2 ? QD_MODE_HIGH : QD_MODE;
 	return VK_SUCCESS;
 }
 
