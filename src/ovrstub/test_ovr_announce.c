@@ -26,6 +26,16 @@ int main(void)
 	ovr_announce_due(0, &seen, &waited);
 	CHECK("not at the first sight of a file that is being written", !ovr_announce_due(1, &seen, &waited));
 	CHECK("a file that goes starts again", !ovr_announce_due(0, &seen, &waited) && seen == 0);
+
+	/* two paired for the left hand, both ways round, and one for the right */
+	const struct ovr_ctl l[] = {{"a2", 1, 1}, {"d4", 1, 0}, {"59", 2, 1}}, r[] = {{"d4", 1, 0}, {"59", 2, 0}, {"a2", 1, 1}};
+	CHECK("the connected one of two", ovr_pick(l, 3, 1, "") == 0 && ovr_pick(r, 3, 1, "") == 2);
+	CHECK("whatever was there before", ovr_pick(l, 3, 1, "d4") == 0 && ovr_pick(l, 3, 1, "a2") == 0);
+	CHECK("the other hand has its own", ovr_pick(l, 3, 2, "") == 2 && ovr_pick(r, 3, 2, "59") == 1);
+	const struct ovr_ctl on[] = {{"a2", 1, 1}, {"d4", 1, 1}}, off[] = {{"a2", 2, 0}, {"d4", 2, 0}};
+	CHECK("both connected, or none: it stays", ovr_pick(on, 2, 1, "a2") == 0 && ovr_pick(on, 2, 1, "d4") == 1 &&
+	                                               ovr_pick(off, 2, 2, "a2") == 0 && ovr_pick(off, 2, 2, "d4") == 1);
+	CHECK("no controller for the hand", ovr_pick(off, 2, 1, "") == -1 && ovr_pick(off, 0, 2, "") == -1);
 	if (!fails)
 		printf("ok\n");
 	return fails != 0;

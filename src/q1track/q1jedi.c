@@ -23,6 +23,44 @@
 static uint64_t g_table[3];
 static uint8_t g_entry[Q1JEDI_ENTRY_SIZE] __attribute__((aligned(16)));
 static int (*g_up_to_date)(void *dev);
+static uint64_t g_callbacks[4];
+static int (*g_keep)(uint8_t *state, uint32_t type, const uint8_t *data);
+static void (*g_touches)(uint8_t *record, void *h, const uint8_t *state, void *dev);
+static void (*g_process)(void *h, void *dev, const uint8_t *packet, const uint8_t *, const uint8_t *, uint32_t, const void *);
+static void (*g_lcon)(void *h, void *dev, const uint8_t *packet, uint32_t len);
+
+/* the touch chunk of each controller, whole: LCON's decoder keeps its first byte only. By the address of the decoder's state for it */
+static struct { const uint8_t *state; uint32_t raw; int there; } g_touch[4];
+
+static int keep(uint8_t *state, uint32_t type, const uint8_t *data)
+{
+	const uint32_t n = (data[-2] | data[-1] << 8) >> 5 & 0x7f; /* the chunk's header comes before it */
+	if ((type & 31) == Q1JEDI_CHUNK_TOUCH)
+		for (int i = 0; i < 4; i++)
+			if (!g_touch[i].state || g_touch[i].state == state) {
+				g_touch[i].state = state;
+				g_touch[i].raw = data[0] | (n > 1 ? data[1] << 8 : 0);
+				g_touch[i].there = n > 1;
+				break;
+			}
+	return g_keep(state, type, data);
+}
+
+static void touches(uint8_t *record, void *h, const uint8_t *state, void *dev)
+{
+	g_touches(record, h, state, dev);
+	for (int i = 0; i < 4; i++)
+		if (g_touch[i].state == state && g_touch[i].there)
+			q1jedi_touches(record, g_touch[i].raw);
+}
+
+static void notify(void *h, void *dev, const uint8_t *packet, uint32_t len)
+{
+	if (q1jedi_whole(len))
+		g_process(h, dev, packet, packet + 0x13, packet + 0x17, len - 0x13, g_callbacks);
+	else
+		g_lcon(h, dev, packet, len);
+}
 
 static int up_to_date(void *dev)
 {
@@ -89,7 +127,13 @@ __attribute__((constructor)) static void start(void)
 		return; /* nothing written */
 	}
 	g_up_to_date = (int (*)(void *))(uintptr_t)tramp;
-	q1jedi_patch(base, tramp, (uint64_t)(uintptr_t)up_to_date, g_table, g_entry, "q1-no-firmware.bin");
+	memcpy(g_callbacks, base + Q1JEDI_CALLBACKS, sizeof(g_callbacks));
+	g_callbacks[1] = (uint64_t)(uintptr_t)keep, g_callbacks[3] = (uint64_t)(uintptr_t)touches;
+	g_keep = (int (*)(uint8_t *, uint32_t, const uint8_t *))(uintptr_t)(base + Q1JEDI_KEEP);
+	g_touches = (void (*)(uint8_t *, void *, const uint8_t *, void *))(uintptr_t)(base + Q1JEDI_TOUCHES);
+	g_process = (void (*)(void *, void *, const uint8_t *, const uint8_t *, const uint8_t *, uint32_t, const void *))(uintptr_t)(base + Q1JEDI_PROCESS);
+	g_lcon = (void (*)(void *, void *, const uint8_t *, uint32_t))(uintptr_t)(base + Q1JEDI_LCON_NOTIFY);
+	q1jedi_patch(base, tramp, (uint64_t)(uintptr_t)up_to_date, g_table, g_entry, "q1-no-firmware.bin", (uint64_t)(uintptr_t)notify);
 	flush(tramp, 32);
 	mprotect(tramp, 4096, PROT_READ | PROT_EXEC);
 	flush(base + Q1JEDI_UP_TO_DATE, 16);

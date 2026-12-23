@@ -19,3 +19,28 @@ static inline int ovr_announce_due(int there, int *seen, int *waited)
 		*seen = 0;
 	return ++*waited >= OVR_CAL_WAIT_S;
 }
+
+/* A line of /run/q1track/controllers (fakelogd): "<id> <1 left|2 right> <1 connected|0 not> ..." */
+struct ovr_ctl {
+	char id[17];
+	int sub, conn;
+};
+
+/* The controller of a hand, among the lines: -1 without one. Two can be paired for one hand (a Quest 2 controller beside the Quest 1
+ * one, 2026-12-23: Steam pairs the new one and unpairs nothing). Each line then threw the other out, once a second, and neither was
+ * ever announced. The connected one is it; with both or none connected the one there is already, else the last. */
+static inline int ovr_pick(const struct ovr_ctl *l, int n, int sub, const char *current)
+{
+	int best = -1, rank = -1;
+	for (int i = 0; i < n; i++) {
+		if (l[i].sub != sub)
+			continue;
+		const char *a = l[i].id, *b = current;
+		while (*a && *a == *b)
+			a++, b++;
+		const int r = (l[i].conn ? 2 : 0) + (*a == *b);
+		if (r >= rank)
+			best = i, rank = r;
+	}
+	return best;
+}
