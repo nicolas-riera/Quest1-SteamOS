@@ -513,7 +513,7 @@ ls /opt/steamvr/resources/rendermodels/ | grep quest2   # oculus_quest2_controll
 
 ## 10. Quest 3 Touch Plus controllers: can they work? (2026-12-23, issue #78)
 
-Status: **not tried; most likely stopped at the pairing, by the Quest 1's SyncBoss firmware.** Everything below was read off the
+Status: **tried on 2026-12-23: the pairing is refused** ("The pairing, tried", at the end of this section). What follows was read off the
 headset, in Meta's files (the Quest 1's OTA, the Quest 2's v72 OTA, as `installer/sources.json` pins them) and in
 [Noculus-VR/TouchPlus-on-Quest-1](https://github.com/Noculus-VR/TouchPlus-on-Quest-1) (a patched Quest 1 `libsyncboss.so` and a probe
 script, November 2026, "only limited pairing has been achieved"; nothing of it is in this repository). [R] = read, [G] = guess.
@@ -676,3 +676,20 @@ Each step: what it changes, how to undo it, what says yes. Stop at the first no.
    grep -i -E "calibration|unsupported|controller"`. Yes: no refusal; then worn, the position near the edges of the view and close to
    the face. No: (b) needs a fallback (above).
 6. SteamVR and Steam Link VR: the Quest 3 model in the hand, then on the PC.
+
+### The pairing, tried (2026-12-23)
+
+Steps 0, 2 and 3 on the development headset, with a retail right Touch Plus. Step 0: both sums, both render models; the owner's Quest 1 and
+Quest 2 calibration files have the keys the Quest 3's have (`LedOnTime`, `Lensing`, `ModelPoints`), so the format would not have been the
+obstacle. Step 2: libq1jedi with the Touch Plus entry (a third in the table; Meta's decoder copies a fixed size for each chunk, so a
+longer touch chunk overflows nothing): head tracking and the other controllers as before.
+
+- The scan finds it at once, with the entry in.
+- `pair`: `Failed to pair with device with fw status -1`, 0.1 s after the command. **Three times out of three**, the last two from a
+  clean list. The SyncBoss adds it to its own list all the same (4 paired, not connected), which is what "limited pairing" looks like
+  from the host.
+- The controller goes on blinking in pairing mode: for it, nothing was agreed. It never connects.
+
+So the Touch Plus does not take the exchange the Quest 1's SyncBoss offers, and that exchange is in the SyncBoss's firmware, which this
+project does not write. Closed on the host's side. The entry was unpaired and the previous library put back. The code for the entry is
+not in the tree: it would let Steam's page list a controller that cannot work.
