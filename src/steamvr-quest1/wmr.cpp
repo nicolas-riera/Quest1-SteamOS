@@ -1229,6 +1229,7 @@ void Loop()
 	static q1wmr_controller read[2]; // ReadSlot's
 	uint32_t imuSeen[2] = {};
 	double speed[2] = {};
+	static q1hand::Motion motion[2]; // every IMU sample, for the hands / controllers switch
 	Quest1WmrIn last[2]; // what Quest1WmrRead gives, kept through a time put aside (its place where it was put down)
 	StandInWriter standIn;
 	while (g_running) {
@@ -1301,7 +1302,7 @@ void Loop()
 					if (wasLive[h] && !ignored)
 						g_epoch[h]++;
 					if (!wasLive[h])
-						last[h] = Quest1WmrIn(), imuSeen[h] = s.imu_count, speed[h] = 0;
+						last[h] = Quest1WmrIn(), imuSeen[h] = s.imu_count, speed[h] = 0, motion[h].Reset();
 					else
 						WLog("quest1: WMR %s controller %s\n", h ? "right" : "left",
 						     ignored ? "put aside: not in SteamVR, its LEDs at their lowest" : "in use again");
@@ -1323,13 +1324,20 @@ void Loop()
 					double sum = 0;
 					int n = 0;
 					for (; k != s.imu_count; k++, n++) {
-						const float *g = s.imu[k % Q1WMR_IMU_RING].gyro;
+						const q1wmr_imu_sample &m = s.imu[k % Q1WMR_IMU_RING];
+						const float *g = m.gyro;
 						sum += sqrt((double)g[0] * g[0] + (double)g[1] * g[1] + (double)g[2] * g[2]);
+						// the world's up in the controller's axes (q: w, x, y, z, controller to world)
+						const double w = m.q[0], x = m.q[1], y = m.q[2], z = m.q[3];
+						const double rate[3] = {g[0], g[1], g[2]},
+						             up[3] = {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)};
+						motion[h].Add(m.time_ns * 1e-9, rate, up);
 					}
 					imuSeen[h] = s.imu_count;
 					if (n)
 						speed[h] = sum / n;
 					in.angSpeed = s.asleep ? 0 : speed[h];
+					in.still = motion[h].At(NowNs() * 1e-9);
 				}
 				if (hold[h] && !in.what)
 					hold[h] = false;

@@ -80,14 +80,17 @@ struct Hand
 	bool wmrActive = false; //!< it is there and the one in use for its place (whatever the hands mode)
 	WmrHotswap hot;
 	const char *wmrWhatBefore = nullptr; //!< what was pressed on it at the last update (the hands mode's end: a new press)
-	double wmrQuietSince = 0;
 	int wmrMoveTicks = 0;
 	Vec wmrRestPos; //!< where it was put down
 	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
 	double handsReadAt = -1e9; //!< the last update q1handsd's shared memory was read
 	double angSpeed = 0;      //!< rad/s
-	double quietSince = 0;
+	q1hand::Motion motion; //!< what its motion says (hand_hold.h)
+	q1hand::Stillness still; //!< ... at this update
+	bool unseenPowered = false; //!< never seen by the cameras, but libossdk has its turn rate
+	q1hand::PutDown putDown, wmrPutDown;
+	double bridgeUntil = 0; //!< after the hands: shown where it was until the cameras have it again
 	int moveTicks = 0;
 	Vec lastCtrlPos;          //!< its last tracked position (OpenXR local space)
 	bool haveCtrlPos = false;
@@ -126,6 +129,10 @@ struct State
 	//! putting them down after the switch brought them back)
 	bool manualHands = false;
 	double handsCooldownUntil = 0;
+	//! the switch's log lines (UpdateMode): how many, and what was last said of a controller that only its motion keeps
+	int switchLogs = 0;
+	bool heldSaid = false;
+	double heldSaidAt = -1e9;
 	bool wmrBefore = false; //!< a WMR controller was connected at the last UpdateMode (wmr_mode.h)
 	//! with no controller listed by libossdk the hands mode is taken whatever the auto switch says (user,
 	//! 2026-12-08: dead batteries must not leave the headset without a pointer); once per loss: re-armed when a
