@@ -34,6 +34,8 @@
  "steamos-version": "Version de SteamOS",
  "backup-folder": "Dossier des sauvegardes",
  "app-logs": "Journaux de l'appli",
+ "first-start": "Premier démarrage",
+ "see-again": "Revoir",
  "up-to-date": "À jour",
  "report-problem": "Signaler un problème",
  "licences": "Licences",

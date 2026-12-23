@@ -24,6 +24,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
   an old driver would otherwise show nothing at all (same pages; the film costs a third of a core).
+- **The first start** is the headset's boot animation, small on black, with its sound at half its volume, then the welcome page, whose film starts once the animation has
+  faded out. The settings show it again (not while something runs).
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 
@@ -118,4 +120,4 @@ under it shows the data that really goes through. The person's own Steam games s
 ### The list of features and the icon
 
 <img src="app-mockup/features.webp" width="400" alt="The list the design started from">
-<img src="app-mockup/icon.webp" width="400" alt="Three proposals for the icon; A was taken">
+<img src="app-mockup/icon.webp" width="400" alt="Three proposals for the icon; the one taken mixes A and B (app/assets/icon.svg)">

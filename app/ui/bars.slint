@@ -82,15 +82,18 @@ export component Steps inherits Rectangle {
 component Tab inherits Rectangle {
     in property <string> text;
     in property <bool> here;
+    in property <bool> enabled: true;
     callback clicked;
+    opacity: root.enabled || root.here ? 1 : 0.4;
     width: name.preferred-width + 8px;
     accessible-role: tab;
     accessible-label: text;
     accessible-item-selected: here;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
     name := Label { text: root.text; font-weight: 600; wrap: no-wrap; height: 100%; vertical-alignment: center; color: root.here || touch.has-hover ? Theme.text : Theme.dim; animate color { duration: 150ms; } }
     Rectangle { y: parent.height - 3px; height: 3px; background: root.here ? Theme.accent : transparent; animate background { duration: 150ms; } }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component Tabs inherits Rectangle {
@@ -102,8 +105,8 @@ export component Tabs inherits Rectangle {
         padding-left: clamp(root.width * 5%, 20px, 64px);
         spacing: 28px;
         alignment: start;
-        Tab { text: T.tab-headset; here: !root.help; clicked => { App.go(Page.headset); } }
-        Tab { text: T.tab-help; here: root.help; clicked => { App.go(Page.help); } }
+        Tab { text: T.tab-headset; here: !root.help; enabled: !App.at-work; clicked => { App.go(Page.headset); } }
+        Tab { text: T.tab-help; here: root.help; enabled: !App.at-work; clicked => { App.go(Page.help); } }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hover; }
 }
@@ -179,6 +182,7 @@ export component Settings inherits Rectangle {
                                 Button { small: true; text: T.change; clicked => { App.pick-folder(); } }
                             }
                             Row { name: T.app-logs; Check { checked <=> App.logs; toggled(v) => { App.set-logs(v); } } }
+                            Row { name: T.first-start; Button { small: true; text: T.see-again; enabled: !App.at-work; clicked => { App.see-first-start(); } } }
                         }
                     }
                     Rectangle {

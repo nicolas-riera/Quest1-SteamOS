@@ -153,7 +153,7 @@ export component Main inherits Window {
         opacity: App.intro;
         animate opacity { duration: 900ms; easing: ease; }
         TouchArea { clicked => { App.skip-intro(); } }
-        Image { width: min(450px, min(root.width, root.height) * 0.7); height: self.width; source: App.boot; }
+        Image { width: min(240px, min(root.width, root.height) * 0.4); height: self.width; source: App.boot; }
     }
     Settings { y: 44px; height: root.height - 44px; }
     Title-bar { y: 0; }

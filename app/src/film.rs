@@ -1,4 +1,4 @@
-//! The two films of the first page, silent: AV1 in the simplest container (IVF), decoded here so that nothing has to be installed.
+//! The two films of the first page: AV1 in the simplest container (IVF), decoded here so that nothing has to be installed.
 use re_rav1d::dav1d::{Decoder, Error, Picture, PlanarImageComponent as C, Settings};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 use std::time::{Duration, Instant};

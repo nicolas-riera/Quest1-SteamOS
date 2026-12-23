@@ -5,13 +5,13 @@ use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, t, tf};
 use crate::settings::{self, Known, Running, Settings};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, logs, sys};
+use crate::{covers, film, logs, sound, sys};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -149,6 +149,19 @@ impl State {
     // --- pages ---------------------------------------------------------------------------------------------------------------
 
     /// way: 1 forward, -1 back, 0 something nobody asked for (it fades in where the page was).
+    fn film_plays(&self) {
+        let plays = self.page == Page::Welcome && !INTRO.load(Ordering::Relaxed);
+        WELCOME.store(plays, Ordering::Relaxed);
+        if plays {
+            welcome_film(&self.ui());
+        }
+    }
+
+    /// Something runs, or waits for an answer, that another page would hide.
+    fn at_work(&self) -> bool {
+        self.job.is_some() || matches!(self.page, Page::AppUpdate | Page::Stopped | Page::Installing)
+    }
+
     fn turn(&mut self, to: Page, way: i32) {
         if to == self.page {
             return;
@@ -207,6 +220,7 @@ impl State {
         a.set_step_failed(
             matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped) || (self.page == Page::Checks && self.failing()),
         );
+        a.set_at_work(self.at_work());
         a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| *j != Job::Backup));
     }
 
@@ -1191,6 +1205,10 @@ fn wire(ui: &Main) {
     });
     a.on_go(|p| {
         with(|s| {
+            // (the headset's page offered to start SteamOS in the middle of a restore, 2026-12-23)
+            if s.at_work() {
+                return;
+            }
             if p == Page::Horizon {
                 s.choices();
             }
@@ -1249,6 +1267,9 @@ fn wire(ui: &Main) {
     });
     a.on_start_steamos(|| {
         with(|s| {
+            if s.at_work() {
+                return;
+            }
             if s.seen.installer {
                 s.restarting = Some(Instant::now());
                 std::thread::spawn(work::leave);
@@ -1352,6 +1373,17 @@ fn wire(ui: &Main) {
             logs::enable(on);
         });
     });
+    a.on_see_first_start(|| {
+        with(|s| {
+            if s.at_work() {
+                return;
+            }
+            let ui = s.ui();
+            ui.global::<App>().set_settings_open(false);
+            intro(&ui);
+            s.turn(Page::Welcome, 0);
+        });
+    });
     a.on_open_github(|| sys::open(web::REPO));
     a.on_open_issue(|| sys::open(format!("{}/issues/new/choose", web::REPO)));
     a.on_open_licences(|| {
@@ -1442,47 +1474,66 @@ fn install_driver() {
     });
 }
 
-/// The boot animation, once, then the welcome fades in with its film.
+/// The boot animation with its sound, then the welcome fades in; its film starts once the animation is out of sight.
 fn intro(ui: &Main) {
-    static SKIP: AtomicBool = AtomicBool::new(false);
+    if INTRO.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    SKIP.store(false, Ordering::Relaxed);
+    WELCOME.store(false, Ordering::Relaxed);
+    if let Some(f) = film::still(film::FILM, 0.0) {
+        ui.global::<App>().set_clip(Image::from_rgba8(f));
+    }
+    ui.global::<App>().set_boot(Image::default()); // (not the last picture of the time before)
     ui.global::<App>().set_intro(1.0);
     ui.global::<App>().on_skip_intro(|| SKIP.store(true, Ordering::Relaxed));
     let w = ui.as_weak();
     std::thread::spawn(move || {
+        let wav = sound::boot();
+        let mut heard = None;
         film::play(film::BOOT, false, |f| {
+            heard.get_or_insert_with(|| sound::play(wav));
             let _ = w.upgrade_in_event_loop(|ui| ui.global::<App>().set_boot(Image::from_rgba8(f)));
             !SKIP.load(Ordering::Relaxed)
         });
-        let _ = w.upgrade_in_event_loop(|ui| ui.global::<App>().set_intro(0.0));
+        if let Some(h) = heard.filter(|_| SKIP.load(Ordering::Relaxed)) {
+            h.stop();
+        }
+        let _ = w.upgrade_in_event_loop(|ui| {
+            ui.global::<App>().set_intro(0.0);
+            slint::Timer::single_shot(FADE, || {
+                INTRO.store(false, Ordering::Relaxed);
+                with(|s| s.film_plays());
+            });
+        });
     });
 }
+/// main.slint's fade of the animation, and a little.
+const FADE: Duration = Duration::from_millis(950);
+static INTRO: AtomicBool = AtomicBool::new(false);
+static SKIP: AtomicBool = AtomicBool::new(false);
 
-/// The film of the welcome page plays as long as the page shows.
+/// The film of the welcome page plays as long as the page shows, from its start each time.
 fn welcome_film(ui: &Main) {
-    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static ONCE: std::sync::Once = std::sync::Once::new();
     let w = ui.as_weak();
-    std::thread::spawn(move || {
-        loop {
+    ONCE.call_once(|| {
+        std::thread::spawn(move || loop {
+            while !WELCOME.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
             film::play(film::FILM, true, |f| {
-                FRAMES.fetch_add(1, Ordering::Relaxed);
-                let seen = Arc::new(AtomicBool::new(true));
-                let mine = seen.clone();
                 let _ = w.upgrade_in_event_loop(move |ui| {
-                    let here = with(|s| s.page == Page::Welcome).unwrap_or(true);
-                    mine.store(here, Ordering::Relaxed);
-                    if here {
+                    if with(|s| s.page == Page::Welcome).unwrap_or(true) {
                         ui.global::<App>().set_clip(Image::from_rgba8(f));
                     }
                 });
                 WELCOME.load(Ordering::Relaxed)
             });
-            while !WELCOME.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(200));
-            }
-        }
+        });
     });
 }
-static WELCOME: AtomicBool = AtomicBool::new(true);
+static WELCOME: AtomicBool = AtomicBool::new(false);
 
 /// Written by a second start of the app (main.rs): this one's window comes to the front.
 pub fn show_file() -> PathBuf {
@@ -1591,16 +1642,13 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             });
         }
         with(|s| {
-            WELCOME.store(s.page == Page::Welcome, Ordering::Relaxed);
+            s.film_plays();
             if s.job.is_some() {
                 s.show_course();
             }
         });
     });
     ui.show()?;
-    if first && settings::running().is_none() {
-        welcome_film(&ui);
-    }
     slint::run_event_loop()?;
     headset::close_files();
     // (a backup can be left in the middle: the headset goes back to where it was, and the copy goes on another time)
@@ -1637,6 +1685,7 @@ fn update_first(first: bool) {
         post(move |s| {
             let ui = s.ui();
             let a = ui.global::<App>();
+            SKIP.store(true, Ordering::Relaxed);
             a.set_intro(0.0);
             a.set_app_current(false);
             a.set_job_state(tf("app-update-get", &[&tag]).into());

@@ -107,6 +107,7 @@ export global App {
     in-out property <int> language;
     in-out property <int> look;
     in-out property <bool> logs: true;
+    in property <bool> at-work;          // a page that must not be left: no tabs, no first start
 
     callback start();
     callback already();
@@ -148,6 +149,7 @@ export global App {
     callback set-look(int);
     callback set-channel(int);
     callback set-logs(bool);
+    callback see-first-start();
     callback open-github();
     callback open-issue();
     callback open-licences();

@@ -8,6 +8,7 @@ pub mod gui;
 pub mod lang;
 pub mod logs;
 pub mod settings;
+pub mod sound;
 pub mod sys;
 pub mod update;
 pub mod ui {
