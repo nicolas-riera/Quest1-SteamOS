@@ -184,11 +184,33 @@ static bool RealVsync(int64_t *vsync, int64_t *period, uint64_t *count, bool fre
 //! The panels' refresh rates (docs/direct-scanout.md, "90 Hz"): 72 Hz without Monado's page
 struct PanelRate
 {
-	uint32_t hz = Q1D_HZ_BASE; //!< the one they run at
-	uint32_t high = 0;         //!< the other one they take, 0: none
-	int64_t period = 0;        //!< ns, measured
+	uint32_t hz = Q1D_HZ_BASE;              //!< the one they run at
+	uint32_t rates[Q1D_RATES] = {Q1D_HZ_BASE}; //!< those they take, 72 first; 0: no more
+	int64_t period = 0;                     //!< ns, measured
 	//! What `rate` really is, in Hz
 	float Hz(uint32_t rate) const { return q1d_rate_mhz(rate, period) / 1000.0f; }
+	uint32_t Count() const
+	{
+		uint32_t n = 0;
+		while (n < Q1D_RATES && rates[n])
+			n++;
+		return n;
+	}
+	bool Takes(uint32_t rate) const
+	{
+		for (uint32_t i = 0; i < Count(); i++)
+			if (rates[i] == rate)
+				return true;
+		return false;
+	}
+	//! The rate that `hz` is meant to be, 0: none of them. SteamVR's settings hold it as somebody wrote it: 89.77, or 90
+	uint32_t Meant(float hz) const
+	{
+		for (uint32_t i = 0; i < Count(); i++)
+			if (fabsf(rates[i] - hz) < 1)
+				return rates[i];
+		return 0;
+	}
 };
 
 static PanelRate ReadPanelRate()
@@ -197,8 +219,10 @@ static PanelRate ReadPanelRate()
 	if (const q1d_vsync *pg = VsyncPage()) {
 		const uint32_t hz = __atomic_load_n(&pg->hz, __ATOMIC_RELAXED);
 		r.hz = hz ? hz : Q1D_HZ_BASE;
-		r.high = __atomic_load_n(&pg->high, __ATOMIC_RELAXED);
 		r.period = __atomic_load_n(&pg->period_ns, __ATOMIC_RELAXED);
+		if (__atomic_load_n(&pg->rates[0], __ATOMIC_RELAXED) == Q1D_HZ_BASE) // (an older Monado: something else)
+			for (int i = 1; i < Q1D_RATES; i++)
+				r.rates[i] = __atomic_load_n(&pg->rates[i], __ATOMIC_RELAXED);
 	}
 	if (!q1d_period_ok(r.period))
 		r.period = q1d_real_period_ns(r.hz);

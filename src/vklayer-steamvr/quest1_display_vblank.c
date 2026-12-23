@@ -252,7 +252,11 @@ static _Atomic uint64_t qd_vblanks; //!< vblanks so far (vkGetSwapchainCounterEX
 //! Without the panels' vsyncs: the period of the rate vrcompositor presents for
 static uint64_t qd_period_ns(void)
 {
-	return 1000000000000ull / (qd_high_mhz && atomic_load(&qd_want_hz) == Q1D_HZ_HIGH ? qd_high_mhz : qd_mhz);
+	const uint32_t want = atomic_load(&qd_want_hz);
+	for (uint32_t i = 1; i < qd_modes.n; i++)
+		if (qd_modes.hz[i] == want)
+			return 1000000000000ull / qd_modes.mhz[i];
+	return 1000000000000ull / qd_mhz;
 }
 
 static uint64_t qd_vblank_count(void) { return atomic_load(&qd_vblanks); }
@@ -321,10 +325,17 @@ static uint32_t qd_rate_mhz(uint32_t hz)
 	return q1d_rate_mhz(hz, __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED));
 }
 
-//! The rate the panels take besides 72 Hz, 0: none
-static uint32_t qd_high_hz(void)
+//! The display's modes: the rates the panels take (q1d_vsync::rates)
+static void qd_read_modes(void)
 {
-	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->high, __ATOMIC_RELAXED) : 0;
+	uint32_t hz[Q1D_RATES] = {0};
+	int64_t period = 0;
+	if (qd_vsync_mapped()) {
+		for (int i = 0; i < Q1D_RATES; i++)
+			hz[i] = __atomic_load_n(&qd_vsync_page->rates[i], __ATOMIC_RELAXED);
+		period = __atomic_load_n(&qd_vsync_page->period_ns, __ATOMIC_RELAXED);
+	}
+	q1_modes_make(&qd_modes, hz, period);
 }
 
 //! The calling thread made realtime if it is not already (SteamVR runs with CAP_SYS_NICE, as on desktop Linux).

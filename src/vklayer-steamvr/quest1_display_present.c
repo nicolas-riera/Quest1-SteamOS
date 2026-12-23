@@ -125,7 +125,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL qd_QueuePresentKHR(VkQueue queue, const Vk
 	ft("present", 0);
 	const uint64_t mode = q1_present_mode(pi->pNext);
 	if (mode)
-		atomic_store(&qd_want_hz, mode == (uint64_t)QD_MODE_HIGH ? qd_high_hz() : Q1D_HZ_BASE);
+		atomic_store(&qd_want_hz, q1_modes_hz(&qd_modes, mode - (uint64_t)QD_MODE));
 	VkResult result = VK_SUCCESS;
 	bool waited = false;
 	for (uint32_t s = 0; s < pi->swapchainCount; s++) {

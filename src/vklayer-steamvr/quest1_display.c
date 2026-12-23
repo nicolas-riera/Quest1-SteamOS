@@ -22,16 +22,17 @@ typedef struct AHardwareBuffer AHardwareBuffer;
 
 #include "quest1_display_proto.h"
 #include "quest1_direct_proto.h"
+#include "quest1_rate.h"
 #include "quest1_vblank_phase.h"
 
 #define QD_DISPLAY ((VkDisplayKHR)(uintptr_t)0x51d1500d)
 #define QD_MODE ((VkDisplayModeKHR)(uintptr_t)0x51d1500e)
-#define QD_MODE_HIGH ((VkDisplayModeKHR)(uintptr_t)0x51d1500f) // the panels' other rate, where they take one (90 Hz)
+#define QD_MODE_AT(i) ((VkDisplayModeKHR)((uintptr_t)QD_MODE + (i))) // the panels' other rates, where they take some (qd_rates)
 #define QD_NAME "Valve Corporation Quest1 (virtual)"
 
 static uint32_t qd_width = 2448, qd_height = 1360, qd_mhz = 72000;
-static uint32_t qd_high_mhz;       //!< the second mode's rate, 0: the panels take one only
-static _Atomic uint32_t qd_want_hz; //!< the rate vrcompositor presents for (72, 90), 0: it has not said (quest1_rate.h)
+static struct q1_modes qd_modes;       //!< the modes after the first (quest1_rate.h); none: the panels take one rate
+static _Atomic uint32_t qd_want_hz; //!< the rate vrcompositor presents for, by its name, 0: it has not said
 static uint64_t qd_period_ns(void); // quest1_display_vblank.c
 //! How long a present waits for the driver to publish the next frame's pose (QD_POSED). If it returns before,
 //! vrcompositor may render that frame with the previous pose while Monado's warp re-projects it from the new one: a
@@ -111,7 +112,7 @@ static void qd_trace(const char *what)
 static pthread_once_t qd_once = PTHREAD_ONCE_INIT;
 
 static uint32_t qd_rate_mhz(uint32_t hz); // quest1_display_vblank.c
-static uint32_t qd_high_hz(void);         // quest1_display_vblank.c
+static void qd_read_modes(void);          // quest1_display_vblank.c
 static void qd_phase_ready(void);      // quest1_display_vblank.c
 
 static void qd_init(void)
@@ -127,19 +128,17 @@ static void qd_init(void)
 	uint32_t m = qd_rate_mhz(Q1D_HZ_BASE);
 	if (m)
 		qd_mhz = m;
-	// Samsung's panels take 90 Hz too: a second mode, which SteamVR's refresh rate setting chooses (quest1_rate.h)
-	if (qd_high_hz())
-		qd_high_mhz = qd_rate_mhz(qd_high_hz());
+	// Samsung's panels take other rates too: a mode each, which SteamVR's refresh rate setting chooses (quest1_rate.h)
+	qd_read_modes();
 	if ((s = getenv("QUEST1_DISPLAY_HZ"))) {
 		qd_mhz = (uint32_t)(atof(s) * 1000);
-		qd_high_mhz = 0;
+		qd_modes.n = 1;
 	}
-	LOG("display: mode %ux%u @ %.3f Hz (%s)%s\n", qd_width, qd_height, qd_mhz / 1000.0, m ? "the panels' rate" : "nominal",
-	    qd_high_mhz ? ", and 90" : "");
+	LOG("display: mode %ux%u @ %.3f Hz (%s), %u mode%s\n", qd_width, qd_height, qd_mhz / 1000.0, m ? "the panels' rate" : "nominal",
+	    qd_modes.n, qd_modes.n > 1 ? "s" : "");
 }
 
 // The rest, in this order (one translation unit with quest1_compat.c):
-#include "quest1_rate.h"
 #include "quest1_display_queries.c"
 #include "quest1_display_surfaces.c"
 #include "quest1_hud_rect.h"

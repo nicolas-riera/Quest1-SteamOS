@@ -37,21 +37,21 @@ enum q1d_msg_type
 //! just before (quest1_vblank_phase.h)
 #define Q1D_TICK_LEAD_NS 12500000
 
-//! The panels' rates, as they are named: the one they start at, and the one Samsung's take too (quest1_refresh.h)
+//! The rate the panels start at, by its name. Samsung's take others (quest1_refresh.h): the list is q1d_vsync::rates
 #define Q1D_HZ_BASE 72u
-#define Q1D_HZ_HIGH 90u
-//! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any rate made from the same
-//! clock (the DSI PLL spreads it downwards by up to 0.5 %)
+#define Q1D_RATES 4
+//! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any other rate (the DSI PLL
+//! spreads its clock downwards by up to 0.5 %)
 static inline int64_t
 q1d_real_period_ns(uint32_t hz)
 {
 	return 13924000ll * Q1D_HZ_BASE / hz;
 }
-//! A period the panels can have: q1d_vsync::period_ns is anything else before Monado's first vsync
+//! A period the panels can have, 104 Hz (9.64 ms) to 72: q1d_vsync::period_ns is anything else before Monado's first vsync
 static inline int
 q1d_period_ok(int64_t period_ns)
 {
-	return period_ns > 10000000 && period_ns < 16000000;
+	return period_ns > 9000000 && period_ns < 16000000;
 }
 //! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
 //! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
@@ -72,8 +72,10 @@ struct q1d_vsync
 	int64_t vsync_ns;  //!< the last vsync, CLOCK_MONOTONIC (the MDP's vsync_event timestamp)
 	int64_t period_ns; //!< the measured period
 	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
-	uint32_t hz;       //!< the rate the panels run at (Q1D_HZ_BASE, Q1D_HZ_HIGH; 0: an older Monado)
-	uint32_t high;     //!< the other rate they can be asked for (q1d_msg::hz), 0: none
+	uint32_t hz;       //!< the rate the panels run at, by its name (0: an older Monado)
+	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
+	//! taken away
+	uint32_t rates[Q1D_RATES];
 };
 
 struct q1d_msg
@@ -122,7 +124,7 @@ struct q1d_msg
 			float tile[4];   //!< the inset, made smaller, in the buffer
 		} half[2];
 	} stream;
-	//! Q1D_FRAME: the refresh rate vrcompositor presents for (Q1D_HZ_BASE or Q1D_HZ_HIGH), 0: it did not say
+	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
 	uint32_t hz;
 };
 

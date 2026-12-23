@@ -9,6 +9,9 @@
 // No Vulkan calls in here: test_rate.c checks it on the PC.
 #pragma once
 #include <stdint.h>
+#include <string.h>
+
+#include "quest1_direct_proto.h"
 
 #define Q1_STYPE_PRESENT_MODE 1000002102u
 
@@ -26,4 +29,41 @@ static inline uint64_t q1_present_mode(const void *chain)
 		if (p->sType == Q1_STYPE_PRESENT_MODE)
 			return p->mode;
 	return 0;
+}
+
+//! The display's modes, one for each rate the panels take. The first is 72 Hz, and there without any word from Monado.
+struct q1_modes
+{
+	uint32_t n;
+	uint32_t hz[Q1D_RATES];  //!< by name
+	uint32_t mhz[Q1D_RATES]; //!< as they are, in mHz
+};
+
+//! `rates` and `period_ns` as in Monado's page (struct q1d_vsync); an older Monado has no list, or something else there
+static inline void q1_modes_make(struct q1_modes *m, const uint32_t rates[Q1D_RATES], int64_t period_ns)
+{
+	memset(m, 0, sizeof(*m));
+	m->hz[0] = Q1D_HZ_BASE;
+	m->mhz[0] = q1d_rate_mhz(Q1D_HZ_BASE, period_ns);
+	m->n = 1;
+	if (rates[0] != Q1D_HZ_BASE)
+		return;
+	for (int i = 1; i < Q1D_RATES && rates[i] > m->hz[m->n - 1] && q1d_period_ok(q1d_real_period_ns(rates[i])); i++) {
+		m->hz[m->n] = rates[i];
+		m->mhz[m->n++] = q1d_rate_mhz(rates[i], period_ns);
+	}
+}
+
+//! The rate of the mode a present names, by its place in the list; 0: not one of ours
+static inline uint32_t q1_modes_hz(const struct q1_modes *m, uint64_t i) { return i < m->n ? m->hz[i] : 0; }
+
+static inline uint32_t q1_modes_nearest(const struct q1_modes *m, uint32_t mhz)
+{
+	uint32_t best = 0, off = UINT32_MAX;
+	for (uint32_t i = 0; i < m->n; i++) {
+		const uint32_t d = mhz > m->mhz[i] ? mhz - m->mhz[i] : m->mhz[i] - mhz;
+		if (d < off)
+			off = d, best = i;
+	}
+	return best;
 }

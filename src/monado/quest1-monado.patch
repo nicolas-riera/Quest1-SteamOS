@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..60146cb
+index 0000000..3ed4516
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1372 @@
+@@ -0,0 +1,1385 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -757,7 +757,7 @@ index 0000000..60146cb
 +	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 +	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 +	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
-+	//! when the frames came, in 2 ms steps after the last tick (7 buckets, 6 of them at 90 Hz): a frame that comes
++	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 +	//! right after a tick waits a whole period, two in the same period lose the first
 +	uint32_t phase[7];
 +	//! The warp's head prediction, checked once its time has passed (pred): how far the orientation it warped to was
@@ -998,6 +998,15 @@ index 0000000..60146cb
 +	uint64_t count;          //!< vsyncs so far (q1d_vsync::count)
 +};
 +
++//! The rates the panels take, as the files thread has them now
++static void
++vsync_page_rates(struct vsync_pub *v)
++{
++	for (int i = 0; i < Q1D_RATES; i++) {
++		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++	}
++}
++
 +//! Maps the page, if it is not yet, with the rates the panels take: driver_quest1 and the layer read those as SteamVR
 +//! starts, maybe before the first vsync.
 +static bool
@@ -1031,7 +1040,7 @@ index 0000000..60146cb
 +		               __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED));
 +		__atomic_store_n(&v->page->period_ns, (int64_t)v->est.period, __ATOMIC_RELAXED);
 +		__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
-+		__atomic_store_n(&v->page->high, __atomic_load_n(&mdp_refresh.high, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++		vsync_page_rates(v);
 +	}
 +	return true;
 +}
@@ -1043,7 +1052,7 @@ index 0000000..60146cb
 +		return;
 +	}
 +	const uint32_t hz = v->est.hz;
-+	v->count += q1_vsync_add(&v->est, ts);
++	v->count += q1_vsync_add(&v->est, ts, mdp_refresh.r.rates);
 +	if (v->est.hz != hz) {
 +		U_LOG_W("mdp: refresh rate: the panels run at %.2f Hz", 1e9 / v->est.period);
 +		__atomic_store_n(&mdp_refresh.hz, v->est.hz, __ATOMIC_RELAXED);
@@ -1055,7 +1064,7 @@ index 0000000..60146cb
 +	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
 +	__atomic_store_n(&v->page->lead_us, (uint32_t)(lead_ns / 1000), __ATOMIC_RELAXED);
 +	__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
-+	__atomic_store_n(&v->page->high, __atomic_load_n(&mdp_refresh.high, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
++	vsync_page_rates(v);
 +	v->seq += 2;
 +	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 +}
@@ -1134,6 +1143,10 @@ index 0000000..60146cb
 +		os_thread_helper_lock(&t->vsync_thread);
 +		if (ts > 0) {
 +			t->last_vsync_ns = ts;
++		}
++		if (__atomic_load_n(&mdp_refresh.repower, __ATOMIC_ACQUIRE) != 0) {
++			panels_repower_locked(t);
++			__atomic_store_n(&mdp_refresh.repower, 0, __ATOMIC_RELEASE);
 +		}
 +		__atomic_store_n(&mdp_refresh.on, t->unblanked, __ATOMIC_RELAXED);
 +		__atomic_store_n(&mdp_refresh.worn, t->worn, __ATOMIC_RELAXED);
@@ -2361,10 +2374,10 @@ index 0000000..caf32c6
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
 new file mode 100644
-index 0000000..500f50b
+index 0000000..d095ed4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,662 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_panels.c: part of comp_window_mdp.c (included there, not built alone):
@@ -2887,6 +2900,37 @@ index 0000000..500f50b
 +	t->dark = false;
 +}
 +
++/*!
++ * The panels powered down and up again at once, for a refresh rate they only take then (fb0/power_on_fps, 104 Hz and back):
++ * ~0.5 s of black. No frame is committed meanwhile: this is the thread that commits them. An older one may still be on its
++ * way to the panels: it gets the time to arrive, as in set_panels_locked. Panels that are dark or off only have to be off,
++ * the next put-on powers them up. Call with vsync_thread's mutex held.
++ */
++static void
++panels_repower_locked(struct mdp_target *t)
++{
++	if (!t->unblanked) {
++		if (t->dark) {
++			panels_power_down_locked(t);
++		}
++		return;
++	}
++	const int64_t t0 = os_monotonic_get_ns();
++	os_nanosleep(60 * U_TIME_1MS_IN_NS);
++	if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_HSYNC_SUSPEND) < 0) {
++		U_LOG_E("mdp: FBIOBLANK powerdown: %s", strerror(errno));
++	}
++	if (ioctl(t->fb_fd, FBIOBLANK, FB_BLANK_UNBLANK) < 0) {
++		U_LOG_E("mdp: FBIOBLANK unblank: %s", strerror(errno));
++	}
++	unsigned int vsync_on = 1;
++	ioctl(t->fb_fd, MSMFB_OVERLAY_VSYNC_CTRL, &vsync_on);
++	set_brightness(t);
++	boost_display_kthread();
++	__atomic_store_n(&mdp_refresh.changed, 1, __ATOMIC_RELEASE); // the picture again at the next tick
++	U_LOG_W("mdp: panels powered down and up in %.0f ms", (double)(os_monotonic_get_ns() - t0) / 1e6);
++}
++
 +//! QUEST1_IGNORE_PROX=1: no proximity sensor (benches), also not after a standby.
 +static bool
 +prox_ignored(void)
@@ -2998,10 +3042,10 @@ index 0000000..500f50b
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_refresh.c b/src/xrt/compositor/main/comp_window_mdp_refresh.c
 new file mode 100644
-index 0000000..b595bfe
+index 0000000..8107318
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_refresh.c
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,184 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_refresh.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3010,27 +3054,30 @@ index 0000000..b595bfe
 +/*
 + * vrcompositor's layer says with each frame which rate vrcompositor presents for (q1d_msg::hz, from the display mode
 + * SteamVR's refresh rate setting chose). The files thread writes it to the kernel: that write waits for the display
-+ * engine's lock, which a change of rate holds for a vsync or two, so the vsync thread never does it. The vsync thread
-+ * measures the period and everything it times follows mdp_period_ns().
++ * engine's lock, which a change of rate holds for a vsync or two, so the vsync thread never does it. 104 Hz needs the
++ * panels powered down and up, which only the vsync thread may do (it is the one that commits: a commit to panels being
++ * powered down wedges mdss): panels_repower_locked. The vsync thread measures the period, and everything it times follows
++ * mdp_period_ns().
 + */
 +#define MDP_FB_SYSFS "/sys/class/graphics/fb0/"
 +#define MDP_STAT "/sys/kernel/debug/mdp/stat"
 +#define MDP_PANEL_TE "/sys/bus/spi/devices/spi12.0/control/te_timestamp" //!< CLOCK_MONOTONIC ns
 +#define MDP_REFRESH_DIR "/var/lib/q1-refresh"
-+//! There while the panels are on trial at 90 Hz (quest1_refresh.h); quest1-frame-settings starts SteamVR at 72 then
++//! There while the panels are on trial at a rate (quest1_refresh.h), which it names; quest1-frame-settings starts SteamVR at 72 then
 +#define MDP_REFRESH_TRIAL MDP_REFRESH_DIR "/trial"
-+//! There once this headset has been worn at 90 Hz
-+#define MDP_REFRESH_GOOD MDP_REFRESH_DIR "/good"
++//! There once this headset has been worn at the rate in its name
++#define MDP_REFRESH_GOOD MDP_REFRESH_DIR "/good-%u"
 +
 +static struct
 +{
 +	struct q1_refresh r; //!< the files thread's
 +	uint32_t want;       //!< by vrcompositor's layer (atomic)
 +	uint32_t hz;         //!< measured by the vsync thread (atomic)
-+	uint32_t high;       //!< the other rate the panels take, 0: none (atomic)
++	uint32_t rates[Q1D_RATES]; //!< the rates the panels take, 72 first, without those that failed (atomic)
 +	int on, worn;        //!< the panels are lit; the headset is worn (atomic)
 +	int changed;         //!< written to the kernel, which takes it after the next commit: one is needed (atomic)
-+} mdp_refresh = {.hz = Q1D_HZ_BASE};
++	int repower;         //!< the vsync thread is to power the panels down and up (atomic, back to 0 once it has)
++} mdp_refresh = {.hz = Q1D_HZ_BASE, .rates = {Q1D_HZ_BASE}};
 +
 +//! A period of the rate the panels run at, by its name (13.9 ms at 72 Hz, 11.1 at 90)
 +static int64_t
@@ -3060,11 +3107,13 @@ index 0000000..b595bfe
 +
 +//! On the disk at once: what follows may be a hard power-off
 +static void
-+refresh_mark(const char *path)
++refresh_mark(const char *path, uint32_t hz)
 +{
 +	mkdir(MDP_REFRESH_DIR, 0755);
++	char v[8];
++	const int n = snprintf(v, sizeof(v), "%u\n", hz);
 +	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-+	if (fd < 0 || fsync(fd) != 0) {
++	if (fd < 0 || write(fd, v, (size_t)n) != n || fsync(fd) != 0) {
 +		U_LOG_W("mdp: refresh rate: cannot write %s: %s", path, strerror(errno));
 +	}
 +	close_fd(&fd);
@@ -3076,18 +3125,60 @@ index 0000000..b595bfe
 +}
 +
 +static void
++refresh_good_path(char path[64], uint32_t hz)
++{
++	snprintf(path, 64, MDP_REFRESH_GOOD, hz);
++}
++
++static bool
++refresh_write(const char *file, uint32_t hz)
++{
++	char v[8];
++	const int n = snprintf(v, sizeof(v), "%u", hz);
++	int fd = open(file, O_WRONLY | O_CLOEXEC);
++	const bool ok = fd >= 0 && write(fd, v, (size_t)n) == n;
++	U_LOG_W("mdp: refresh rate: %u Hz asked for (%s)%s%s", hz, strrchr(file, '/') + 1, ok ? "" : ": ",
++	        ok ? "" : strerror(errno));
++	close_fd(&fd);
++	return ok;
++}
++
++//! For SteamVR's side, with the vsyncs: the rates left
++static void
++refresh_offer(const struct q1_refresh *r)
++{
++	uint32_t k = 0;
++	for (uint32_t i = 0; i < r->n; i++) {
++		if ((r->failed & 1u << i) == 0) {
++			__atomic_store_n(&mdp_refresh.rates[k++], r->rates[i], __ATOMIC_RELAXED);
++		}
++	}
++	for (; k < Q1D_RATES; k++) {
++		__atomic_store_n(&mdp_refresh.rates[k], 0, __ATOMIC_RELAXED);
++	}
++}
++
++static void
 +refresh_init(void)
 +{
-+	char b[2048];
-+	refresh_read(MDP_FB_SYSFS "msm_fb_panel_info", b, sizeof(b));
-+	const uint32_t high = q1_refresh_high(b);
-+	// the panels keep their rate when Monado starts again (empty while they are off)
++	char info[2048], b[64], path[64];
++	refresh_read(MDP_FB_SYSFS "msm_fb_panel_info", info, sizeof(info));
++	// the panels keep their rate when Monado starts again. dynamic_fps says nothing while they are off: then the one they will
++	// come up with
 +	refresh_read(MDP_FB_SYSFS "dynamic_fps", b, sizeof(b));
-+	const uint32_t now = high != 0 && (uint32_t)atoi(b) == high ? high : Q1D_HZ_BASE;
-+	q1_refresh_start(&mdp_refresh.r, high, now, access(MDP_REFRESH_GOOD, F_OK) == 0);
-+	__atomic_store_n(&mdp_refresh.high, high, __ATOMIC_RELAXED);
-+	__atomic_store_n(&mdp_refresh.hz, now, __ATOMIC_RELAXED);
-+	U_LOG_W("mdp: refresh rate: %u Hz now, %s", now, high ? "90 can be asked for" : "the panels take no other");
++	if (atoi(b) <= 0) {
++		refresh_read(MDP_FB_SYSFS "power_on_fps", b, sizeof(b));
++	}
++	struct q1_refresh *r = &mdp_refresh.r;
++	q1_refresh_start(r, info, (uint32_t)atoi(b), 0);
++	for (uint32_t i = 1; i < r->n; i++) {
++		refresh_good_path(path, r->rates[i]);
++		r->trusted |= access(path, F_OK) == 0 ? 1u << i : 0;
++	}
++	refresh_offer(r);
++	__atomic_store_n(&mdp_refresh.hz, q1_refresh_hz(r), __ATOMIC_RELAXED);
++	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
++	        r->rates[0], r->rates[1], r->rates[2]);
 +}
 +
 +//! Ten times a second, on the files thread.
@@ -3095,45 +3186,48 @@ index 0000000..b595bfe
 +refresh_poll(void)
 +{
 +	struct q1_refresh *r = &mdp_refresh.r;
-+	if (r->high == 0) {
++	if (r->n < 2) {
 +		return;
 +	}
 +	int64_t underruns = -1;
-+	char b[2048];
++	char b[2048], path[64];
 +	refresh_read(MDP_PANEL_TE, b, sizeof(b));
 +	const int64_t te = strtoll(b, NULL, 10);
-+	if (r->asked == r->high) {
++	if (r->now != 0) {
 +		refresh_read(MDP_STAT, b, sizeof(b));
 +		underruns = q1_refresh_underruns(b);
 +	}
 +	const int64_t now = os_monotonic_get_ns();
-+	const uint32_t hz = __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED);
-+	const int todo = q1_refresh_step(r, now, __atomic_load_n(&mdp_refresh.want, __ATOMIC_RELAXED), hz,
-+	                                 __atomic_load_n(&mdp_refresh.on, __ATOMIC_RELAXED) != 0,
++	const uint32_t hz = __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED), was = q1_refresh_hz(r);
++	// (being powered down and up is being off)
++	const bool on = __atomic_load_n(&mdp_refresh.repower, __ATOMIC_ACQUIRE) == 0 &&
++	                __atomic_load_n(&mdp_refresh.on, __ATOMIC_RELAXED) != 0;
++	const int todo = q1_refresh_step(r, now, __atomic_load_n(&mdp_refresh.want, __ATOMIC_RELAXED), hz, on,
 +	                                 __atomic_load_n(&mdp_refresh.worn, __ATOMIC_RELAXED) != 0, underruns, te);
-+	if (todo & Q1_REFRESH_TRIED) {
-+		refresh_mark(MDP_REFRESH_TRIAL);
++	if (todo & Q1_REFRESH_TRIAL) {
++		refresh_mark(MDP_REFRESH_TRIAL, q1_refresh_hz(r));
 +	}
 +	if (todo & Q1_REFRESH_FAIL) {
 +		U_LOG_E("mdp: refresh rate: %u Hz does not hold (the vsyncs come at %u Hz, %lld underruns, the panel's own signal %lld ms "
 +		        "ago): back to 72",
-+		        r->high, hz, (long long)underruns, (long long)((now - te) / U_TIME_1MS_IN_NS));
-+		unlink(MDP_REFRESH_GOOD);
-+		__atomic_store_n(&mdp_refresh.high, 0, __ATOMIC_RELAXED); // told to SteamVR's side with the vsyncs
++		        was, hz, (long long)underruns, (long long)((now - te) / U_TIME_1MS_IN_NS));
++		refresh_good_path(path, was);
++		unlink(path);
++		refresh_offer(r);
 +	}
 +	if (todo & Q1_REFRESH_WRITE) {
-+		char v[8];
-+		const int n = snprintf(v, sizeof(v), "%u", r->asked);
-+		int fd = open(MDP_FB_SYSFS "dynamic_fps", O_WRONLY | O_CLOEXEC);
-+		const bool ok = fd >= 0 && write(fd, v, (size_t)n) == n;
-+		U_LOG_W("mdp: refresh rate: %s Hz asked for%s%s", v, ok ? "" : ": ", ok ? "" : strerror(errno));
-+		close_fd(&fd);
++		refresh_write(MDP_FB_SYSFS "dynamic_fps", q1_refresh_hz(r));
 +		__atomic_store_n(&mdp_refresh.changed, 1, __ATOMIC_RELEASE);
 +	}
++	if (todo & Q1_REFRESH_POWER) {
++		refresh_write(MDP_FB_SYSFS "power_on_fps", q1_refresh_hz(r));
++		__atomic_store_n(&mdp_refresh.repower, 1, __ATOMIC_RELEASE);
++	}
 +	if (todo & Q1_REFRESH_TRUST) {
-+		refresh_mark(MDP_REFRESH_GOOD);
++		refresh_good_path(path, q1_refresh_hz(r));
++		refresh_mark(path, q1_refresh_hz(r));
 +		unlink(MDP_REFRESH_TRIAL);
-+		U_LOG_W("mdp: refresh rate: %u Hz kept", r->high);
++		U_LOG_W("mdp: refresh rate: %u Hz kept", q1_refresh_hz(r));
 +	}
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
@@ -10068,10 +10162,10 @@ index 0000000..8eb2e62
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..5f7162e
+index 0000000..1b6edc4
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,135 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -10111,21 +10205,21 @@ index 0000000..5f7162e
 +//! just before (quest1_vblank_phase.h)
 +#define Q1D_TICK_LEAD_NS 12500000
 +
-+//! The panels' rates, as they are named: the one they start at, and the one Samsung's take too (quest1_refresh.h)
++//! The rate the panels start at, by its name. Samsung's take others (quest1_refresh.h): the list is q1d_vsync::rates
 +#define Q1D_HZ_BASE 72u
-+#define Q1D_HZ_HIGH 90u
-+//! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any rate made from the same
-+//! clock (the DSI PLL spreads it downwards by up to 0.5 %)
++#define Q1D_RATES 4
++//! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any other rate (the DSI PLL
++//! spreads its clock downwards by up to 0.5 %)
 +static inline int64_t
 +q1d_real_period_ns(uint32_t hz)
 +{
 +	return 13924000ll * Q1D_HZ_BASE / hz;
 +}
-+//! A period the panels can have: q1d_vsync::period_ns is anything else before Monado's first vsync
++//! A period the panels can have, 104 Hz (9.64 ms) to 72: q1d_vsync::period_ns is anything else before Monado's first vsync
 +static inline int
 +q1d_period_ok(int64_t period_ns)
 +{
-+	return period_ns > 10000000 && period_ns < 16000000;
++	return period_ns > 9000000 && period_ns < 16000000;
 +}
 +//! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
 +//! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
@@ -10146,8 +10240,10 @@ index 0000000..5f7162e
 +	int64_t vsync_ns;  //!< the last vsync, CLOCK_MONOTONIC (the MDP's vsync_event timestamp)
 +	int64_t period_ns; //!< the measured period
 +	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
-+	uint32_t hz;       //!< the rate the panels run at (Q1D_HZ_BASE, Q1D_HZ_HIGH; 0: an older Monado)
-+	uint32_t high;     //!< the other rate they can be asked for (q1d_msg::hz), 0: none
++	uint32_t hz;       //!< the rate the panels run at, by its name (0: an older Monado)
++	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
++	//! taken away
++	uint32_t rates[Q1D_RATES];
 +};
 +
 +struct q1d_msg
@@ -10196,7 +10292,7 @@ index 0000000..5f7162e
 +			float tile[4];   //!< the inset, made smaller, in the buffer
 +		} half[2];
 +	} stream;
-+	//! Q1D_FRAME: the refresh rate vrcompositor presents for (Q1D_HZ_BASE or Q1D_HZ_HIGH), 0: it did not say
++	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
 +	uint32_t hz;
 +};
 +
@@ -10452,24 +10548,27 @@ index 0000000..8f96077
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..7b5b85f
+index 0000000..4079d40
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,310 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
 + * @file
 + * @brief The panels' refresh rate: which ones they take, which one they run at, and the way back when one fails
-+ * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz").
++ * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz").
 + *
-+ * The panels start at 72 Hz. With kernel/panel-90hz.patch Samsung's panels take 90 too; AUO's do not, and the kernel then
-+ * says so (fb0/msm_fb_panel_info). A rate is written to fb0/dynamic_fps and taken by the display engine after the next
-+ * commit, without a blank. What tells whether it went well: the vsyncs' period, measured, the display engine's count of
-+ * underruns, and the left panel's own frame signal (its TE pin, which SyncBoss times the cameras on; the kernel keeps the
-+ * last one's time). None of them sees a panel that shows garbage, so 90 Hz is on trial until somebody has worn the headset at it for
-+ * half a minute, once and for all on that headset. The trial is a file: found at SteamVR's start, the last session ended
-+ * there (a hold of the power button, most likely), and SteamVR starts at 72 again (quest1-frame-settings).
++ * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 90 and 104 too; AUO's do
++ * not, and the kernel then says so (fb0/msm_fb_panel_info). 72 and 90 share a DSI clock: the rate is written to
++ * fb0/dynamic_fps and taken by the display engine after the next commit, without a blank. 104 is on a faster clock, its
++ * "link", which the panels take only as they are powered up: fb0/power_on_fps, then off and on, half a second of black.
++ *
++ * What tells whether a rate went well: the vsyncs' period, measured, the display engine's count of underruns, and the left
++ * panel's own frame signal (its TE pin, which SyncBoss times the cameras on; the kernel keeps the last one's time). None of
++ * them sees a panel that shows garbage, so each rate is on trial until somebody has worn the headset at it for half a
++ * minute, once and for all on that headset. The trial is a file: found at SteamVR's start, the last session ended there (a
++ * hold of the power button, most likely), and SteamVR starts at 72 again (quest1-frame-settings).
 + *
 + * No Monado in here: test_refresh.c checks it on the PC (tests/test_native.py).
 + */
@@ -10482,12 +10581,38 @@ index 0000000..7b5b85f
 +#include <stdlib.h>
 +#include <string.h>
 +
-+//! What the kernel says it can do (fb0/msm_fb_panel_info: "key=value" lines): Q1D_HZ_HIGH or, without it, 0
 +static inline uint32_t
-+q1_refresh_high(const char *panel_info)
++q1_refresh_info(const char *panel_info, const char *key)
 +{
-+	const char *dyn = strstr(panel_info, "dyn_fps_en="), *max = strstr(panel_info, "max_fps=");
-+	return dyn != NULL && atoi(dyn + 11) == 1 && max != NULL && atoi(max + 8) >= (int)Q1D_HZ_HIGH ? Q1D_HZ_HIGH : 0;
++	const size_t n = strlen(key);
++	for (const char *p = panel_info; p != NULL && *p != 0; p = strchr(p, '\n'), p = p != NULL ? p + 1 : NULL) {
++		if (strncmp(p, key, n) == 0 && p[n] == '=') {
++			return (uint32_t)strtoul(p + n + 1, NULL, 10);
++		}
++	}
++	return 0;
++}
++
++//! What the kernel says it can do (fb0/msm_fb_panel_info: "key=value" lines). `link`: the rates' links (0 the one the panels
++//! start with, 1 the faster). Returns how many rates, 72 the first.
++static inline uint32_t
++q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t link[Q1D_RATES])
++{
++	uint32_t n = 0;
++	memset(rates, 0, sizeof(rates[0]) * Q1D_RATES);
++	memset(link, 0, sizeof(link[0]) * Q1D_RATES);
++	rates[n++] = Q1D_HZ_BASE;
++	if (q1_refresh_info(panel_info, "dyn_fps_en") != 1) {
++		return n;
++	}
++	if (q1_refresh_info(panel_info, "max_fps") >= 90) {
++		rates[n++] = 90;
++	}
++	if (q1_refresh_info(panel_info, "power_on_fps") == 104) {
++		link[n] = 1;
++		rates[n++] = 104;
++	}
++	return n;
 +}
 +
 +//! Both panels' underruns so far, from the display engine's "stat" file ("... underrun: 00000003"). -1: not there
@@ -10506,16 +10631,23 @@ index 0000000..7b5b85f
 + * The vsyncs' period.
 + */
 +
-+//! So many periods in a row of the other rate, and it is the rate now
++//! So many periods in a row of another rate, and it is the rate now
 +#define Q1_VSYNC_OTHER 3
 +
 +struct q1_vsync_est
 +{
-+	uint32_t hz;    //!< the rate the panels run at, as measured
-+	double period;  //!< ns, averaged over ~64 periods
-+	int64_t prev;   //!< the previous vsync
-+	uint32_t other; //!< periods in a row that were the other rate's
++	uint32_t hz;       //!< the rate the panels run at, as measured
++	double period;     //!< ns, averaged over ~64 periods
++	int64_t prev;      //!< the previous vsync
++	uint32_t other;    //!< periods in a row that were another rate's,
++	uint32_t other_hz; //!< ... this one's
 +};
++
++static inline bool
++q1_vsync_near(double d, double period)
++{
++	return d > period * 0.98 && d < period * 1.02;
++}
 +
 +static inline void
 +q1_vsync_start(struct q1_vsync_est *e, uint32_t hz, int64_t last_period)
@@ -10523,15 +10655,15 @@ index 0000000..7b5b85f
 +	const double real = (double)q1d_real_period_ns(hz);
 +	*e = (struct q1_vsync_est){.hz = hz, .period = real};
 +	// the last run's estimate when it is this rate's
-+	if (last_period > real * 0.98 && last_period < real * 1.02) {
++	if (q1_vsync_near((double)last_period, real)) {
 +		e->period = (double)last_period;
 +	}
 +}
 +
-+//! A vsync at `ts`. Returns how many there were since the last one (the thread may have missed some: an event only keeps the
-+//! last timestamp).
++//! A vsync at `ts`. `rates`: those the panels can run at. Returns how many vsyncs there were since the last one (the thread may
++//! have missed some: an event only keeps the last timestamp).
 +static inline uint32_t
-+q1_vsync_add(struct q1_vsync_est *e, int64_t ts)
++q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES])
 +{
 +	const int64_t prev = e->prev;
 +	e->prev = ts;
@@ -10539,18 +10671,21 @@ index 0000000..7b5b85f
 +		return prev <= 0 ? 1 : 0;
 +	}
 +	const double d = (double)(ts - prev);
-+	// One period of the other rate? Only single ones count: four at 72 are five at 90
-+	const uint32_t hz2 = e->hz == Q1D_HZ_HIGH ? Q1D_HZ_BASE : Q1D_HZ_HIGH;
-+	const double p2 = (double)q1d_real_period_ns(hz2);
-+	if (d > p2 * 0.98 && d < p2 * 1.02) {
-+		if (++e->other >= Q1_VSYNC_OTHER) {
-+			q1_vsync_start(e, hz2, (int64_t)d);
++	// One period of another rate? Only single ones count: four at 72 are five at 90
++	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
++		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
++			continue;
++		}
++		e->other = rates[i] == e->other_hz ? e->other + 1 : 1;
++		e->other_hz = rates[i];
++		if (e->other >= Q1_VSYNC_OTHER) {
++			q1_vsync_start(e, rates[i], (int64_t)d);
 +			e->prev = ts;
 +		}
 +		return 1;
 +	}
 +	const uint32_t k = (uint32_t)(d / e->period + 0.5);
-+	if (k >= 1 && k <= 4 && d / k > e->period * 0.98 && d / k < e->period * 1.02) {
++	if (k >= 1 && k <= 4 && q1_vsync_near(d / k, e->period)) {
 +		e->period += (d / k - e->period) / 64.0;
 +		if (k == 1) {
 +			e->other = 0;
@@ -10563,7 +10698,7 @@ index 0000000..7b5b85f
 + * The change of rate.
 + */
 +
-+//! The kernel takes the rate after the next commit: the measured one must be there by then
++//! The kernel takes a rate after the next commit, or as the panels are powered up: the measured one must be there by then
 +#define Q1_REFRESH_SETTLE_NS 1500000000ll
 +//! Underruns are looked at from here on (the change itself may cost one)
 +#define Q1_REFRESH_GRACE_NS 300000000ll
@@ -10577,40 +10712,79 @@ index 0000000..7b5b85f
 +
 +struct q1_refresh
 +{
-+	uint32_t high;      //!< the other rate the panels take, 0: none
-+	uint32_t asked;     //!< the rate last written to the kernel
-+	int64_t asked_ns;   //!< when; the time with the panels off does not count
-+	int64_t last_ns;    //!< the last call
-+	int64_t on_ns;      //!< when the panels were lit, 0: they are not
-+	int64_t worn_ns;    //!< worn at `high`, in all
-+	int64_t underruns;  //!< the count at underruns_ns, -1: not taken yet
++	uint32_t rates[Q1D_RATES]; //!< the rates the panels take, 72 first
++	uint32_t link[Q1D_RATES];  //!< their links
++	uint32_t n;
++	uint32_t trusted; //!< bits: worn for Q1_REFRESH_TRUST_NS, on this headset
++	uint32_t failed;  //!< bits: did not hold, not again until Monado starts anew
++	uint32_t now;     //!< the rate last written to the kernel (an index)
++	int64_t asked_ns; //!< when; the time with the panels off does not count
++	int64_t last_ns;  //!< the last call
++	int64_t on_ns;    //!< when the panels were lit, 0: they are not
++	int64_t worn_ns[Q1D_RATES]; //!< worn at each, in all
++	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 +	int64_t underruns_ns;
-+	bool te;            //!< the panel's frame signal was seen at 72 Hz: its absence means something
-+	bool settled;       //!< the panels were measured at `asked`
-+	bool trusted;       //!< `high` has been worn for Q1_REFRESH_TRUST_NS, on this headset
-+	bool failed;        //!< `high` did not hold: not again until Monado starts anew
++	uint32_t again; //!< how often `now` had to be written again
++	bool te;      //!< the panel's frame signal was seen at 72 Hz: its absence means something
++	bool settled; //!< the panels were measured at `now`
 +};
 +
 +enum q1_refresh_do
 +{
 +	Q1_REFRESH_NOTHING = 0,
-+	Q1_REFRESH_WRITE = 1, //!< write `asked` to the kernel
-+	Q1_REFRESH_TRIED = 2, //!< first make the file that says `high` is on trial (with Q1_REFRESH_WRITE)
-+	Q1_REFRESH_TRUST = 4, //!< remove that file, and remember that `high` is good
-+	Q1_REFRESH_FAIL = 8,  //!< `high` does not hold: the panels go back to 72 (with Q1_REFRESH_WRITE)
++	Q1_REFRESH_WRITE = 1,  //!< write the rate `now` to dynamic_fps
++	Q1_REFRESH_POWER = 2,  //!< write it to power_on_fps instead, and power the panels down and up
++	Q1_REFRESH_TRIAL = 4,  //!< first make the file that says it is on trial
++	Q1_REFRESH_TRUST = 8,  //!< remove that file, and remember that the rate is good
++	Q1_REFRESH_FAIL = 16,  //!< the rate they were at does not hold (`failed`): the panels go back to 72
 +};
 +
-+static inline void
-+q1_refresh_start(struct q1_refresh *r, uint32_t high, uint32_t now_hz, bool trusted)
++static inline uint32_t
++q1_refresh_hz(const struct q1_refresh *r)
 +{
-+	*r = (struct q1_refresh){.high = high, .asked = now_hz, .underruns = -1, .settled = true, .trusted = trusted};
++	return r->rates[r->now];
++}
++
++static inline int
++q1_refresh_index(const struct q1_refresh *r, uint32_t hz)
++{
++	for (uint32_t i = 0; i < r->n; i++) {
++		if (r->rates[i] == hz) {
++			return (int)i;
++		}
++	}
++	return -1;
++}
++
++//! `trusted`: bits of the rates known to be good on this headset
++static inline void
++q1_refresh_start(struct q1_refresh *r, const char *panel_info, uint32_t now_hz, uint32_t trusted)
++{
++	*r = (struct q1_refresh){.trusted = trusted, .underruns = -1, .settled = true};
++	r->n = q1_refresh_rates(panel_info, r->rates, r->link);
++	const int i = q1_refresh_index(r, now_hz);
++	r->now = i > 0 ? (uint32_t)i : 0;
++}
++
++//! Goes towards the rate `to`: the next write, one link's rate at a time (90 is reached from 104 by 72's power-up).
++static inline int
++q1_refresh_go(struct q1_refresh *r, int64_t now, uint32_t to)
++{
++	const bool power = r->link[to] != r->link[r->now];
++	r->now = power && r->link[to] == 0 ? 0 : to;
++	r->asked_ns = now;
++	r->settled = false;
++	r->underruns = -1;
++	r->again = 0;
++	return (power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE) |
++	       (r->now != 0 && (r->trusted & 1u << r->now) == 0 ? Q1_REFRESH_TRIAL : 0);
 +}
 +
 +/*!
 + * Called ~10 times a second. `want`: the rate asked for (0: none), `measured`: the one the vsyncs show, `on`: the panels
-+ * are lit (nothing is written otherwise: the kernel would forget it, and there is no vsync to measure), `worn`: somebody
-+ * looks at them, `underruns`: the display engine's count (-1: unknown), `te`: the time of the panel's last frame signal (0:
-+ * unknown). Returns what to do (enum q1_refresh_do).
++ * are lit (nothing is written otherwise: there is no vsync to measure), `worn`: somebody looks at them, `underruns`: the
++ * display engine's count (-1: unknown), `te`: the time of the panel's last frame signal (0: unknown). Returns what to do
++ * (enum q1_refresh_do).
 + */
 +static inline int
 +q1_refresh_step(struct q1_refresh *r,
@@ -10633,58 +10807,57 @@ index 0000000..7b5b85f
 +	if (r->on_ns == 0) {
 +		r->on_ns = now;
 +	}
-+	if (want != Q1D_HZ_BASE && (r->high == 0 || want != r->high || r->failed)) {
-+		want = want == 0 && !r->failed ? r->asked : Q1D_HZ_BASE;
-+	}
-+	if (want != r->asked) {
-+		r->asked = want;
-+		r->asked_ns = now;
-+		r->settled = false;
-+		r->underruns = -1;
-+		return Q1_REFRESH_WRITE | (want == r->high && !r->trusted ? Q1_REFRESH_TRIED : 0);
-+	}
 +	const int64_t since = now - r->asked_ns, lit = now - r->on_ns;
-+	bool bad = false;
-+	if (r->asked == Q1D_HZ_BASE && since > Q1_REFRESH_SETTLE_NS) {
-+		r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
-+	}
-+	if (measured == r->asked) {
++	// nobody says: the rate stays; one the panels do not take, or that did not hold: 72
++	const int asked = q1_refresh_index(r, want);
++	const uint32_t to = want == 0 ? r->now : asked < 0 || (r->failed & 1u << asked) != 0 ? 0 : (uint32_t)asked;
++	if (measured == q1_refresh_hz(r)) {
 +		r->settled = true;
-+	} else if (since > Q1_REFRESH_SETTLE_NS) {
-+		if (r->settled || r->asked == Q1D_HZ_BASE) {
-+			// it was there and something took it away, or the way back did not take: once more
-+			r->asked_ns = now;
-+			r->settled = false;
-+			r->underruns = -1;
-+			return Q1_REFRESH_WRITE;
-+		}
-+		bad = true;
 +	}
-+	if (r->asked == Q1D_HZ_BASE) {
-+		return Q1_REFRESH_NOTHING;
-+	}
-+	if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
-+		if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
++	bool bad = false;
++	if (!r->settled || measured != q1_refresh_hz(r)) {
++		if (since > Q1_REFRESH_SETTLE_NS && lit > Q1_REFRESH_SETTLE_NS) {
++			if (r->settled || r->now == 0) {
++				// it was there and something took it away, or the way back did not take: once more; 72 the one way and
++				// then the other (it is refused live on the faster link, and a power-up changes nothing within a link)
++				const bool power = r->link[r->now] != 0 || (r->now == 0 && (r->again++ & 1) != 0);
++				r->asked_ns = now;
++				r->settled = false;
++				r->underruns = -1;
++				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
++			}
 +			bad = true;
 +		}
-+		if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {
-+			r->underruns = underruns;
-+			r->underruns_ns = now;
++	}
++	if (r->now == 0) {
++		if (since > Q1_REFRESH_SETTLE_NS) {
++			r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
++		}
++	} else {
++		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
++			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
++				bad = true;
++			}
++			if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {
++				r->underruns = underruns;
++				r->underruns_ns = now;
++			}
++		}
++		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
++			bad = true;
 +		}
 +	}
-+	if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
-+		bad = true;
-+	}
 +	if (bad) {
-+		r->failed = true;
-+		r->trusted = false;
-+		r->asked = Q1D_HZ_BASE;
-+		r->asked_ns = now;
-+		r->settled = false;
-+		return Q1_REFRESH_WRITE | Q1_REFRESH_FAIL;
++		r->failed |= 1u << r->now;
++		r->trusted &= ~(1u << r->now);
++		return q1_refresh_go(r, now, 0) | Q1_REFRESH_FAIL;
 +	}
-+	if (worn && r->settled && !r->trusted && (r->worn_ns += dt) >= Q1_REFRESH_TRUST_NS) {
-+		r->trusted = true;
++	if (to != r->now && (r->settled || since > Q1_REFRESH_SETTLE_NS)) {
++		return q1_refresh_go(r, now, to);
++	}
++	if (r->now != 0 && worn && r->settled && (r->trusted & 1u << r->now) == 0 &&
++	    (r->worn_ns[r->now] += dt) >= Q1_REFRESH_TRUST_NS) {
++		r->trusted |= 1u << r->now;
 +		return Q1_REFRESH_TRUST;
 +	}
 +	return Q1_REFRESH_NOTHING;
@@ -12826,14 +12999,14 @@ index 0000000..6d1ec24
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..2128d63
+index 0000000..fc9b777
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,360 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
-+// back to 72 when 90 does not hold. Build: gcc -std=gnu11 -O2 test_refresh.c -o test_refresh
++// back to 72 when a rate does not hold. Build: gcc -std=gnu11 -O2 test_refresh.c -o test_refresh -lm
 +#include "quest1_refresh.h"
 +
 +#include <math.h>
@@ -12849,6 +13022,11 @@ index 0000000..2128d63
 +	} while (0)
 +
 +#define MS 1000000ll
++//! msm_fb_panel_info, cut: Samsung's panels with both patches, with the first, with none, and AUO's
++#define BOTH "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\npower_on_fps=104\n"
++#define ONLY90 "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
++#define META "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
++#define AUO "pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=72\nmax_fps=72\npanel_name=Dual AUO\ndyn_bitclk_en=0\npower_on_fps=0\n"
 +
 +//! A headset: its panels, the kernel's side of the rate, and quest1_refresh's
 +struct sim
@@ -12857,13 +13035,14 @@ index 0000000..2128d63
 +	int64_t now, applied_ns;
 +	uint32_t kernel, panels; //!< the rate written, the one they run at
 +	bool stuck;              //!< the kernel takes no rate
-+	int underruns_step;      //!< underruns every 100 ms at 90
++	uint32_t bad_hz;         //!< the rate that goes wrong:
++	int underruns_step;      //!< ... underruns every 100 ms,
++	bool dark;               //!< ... or the panel stops
 +	int64_t underruns;
-+	bool no_te;    //!< the kernel gives no time for the panel's frame signal
-+	bool dark;     //!< the panel stops at 90
++	bool no_te; //!< the kernel gives no time for the panel's frame signal
 +	int64_t te;
-+	int writes;
-+	bool tried; //!< the file is there
++	int writes, powers;
++	bool trial; //!< the file is there
 +	bool failed;
 +};
 +
@@ -12875,229 +13054,299 @@ index 0000000..2128d63
 +		if (on && !s->stuck && s->now - s->applied_ns >= 100 * MS) {
 +			s->panels = s->kernel;
 +		}
-+		if (on && s->panels == Q1D_HZ_HIGH) {
++		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
++		if (on && wrong) {
 +			s->underruns += s->underruns_step;
 +		}
-+		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && s->panels == Q1D_HZ_HIGH)) {
++		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 +			s->te = s->now - 5 * MS;
 +		}
-+		const int d = q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
-+		if (d & Q1_REFRESH_TRIED) {
-+			CHECK(d & Q1_REFRESH_WRITE);
-+			CHECK(s->r.asked == Q1D_HZ_HIGH);
-+			s->tried = true;
-+		}
-+		if (d & Q1_REFRESH_WRITE) {
++		const uint32_t before = s->kernel;
++		const int d =
++		    q1_refresh_step(&s->r, s->now, want, s->panels, on, worn, s->underruns, s->no_te ? 0 : s->te);
++		const uint32_t hz = q1_refresh_hz(&s->r);
++		if (d != 0) {
 +			CHECK(on);
-+			CHECK(s->r.asked == Q1D_HZ_BASE || s->tried || s->r.trusted);
-+			s->kernel = s->r.asked;
++			CHECK((d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER)) != (Q1_REFRESH_WRITE | Q1_REFRESH_POWER));
++		}
++		if (d & Q1_REFRESH_TRIAL) {
++			CHECK(d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER));
++			CHECK(hz != Q1D_HZ_BASE);
++			s->trial = true;
++		}
++		if (d & (Q1_REFRESH_WRITE | Q1_REFRESH_POWER)) {
++			CHECK(hz == Q1D_HZ_BASE || s->trial || (s->r.trusted & 1u << s->r.now) != 0);
++			if (d & Q1_REFRESH_WRITE) {
++				// the kernel refuses it on the faster link, and never takes 104 live
++				CHECK(hz != 104);
++				if (before != 104) {
++					s->kernel = hz;
++				}
++				s->writes++;
++			} else {
++				CHECK(hz == 104 || hz == Q1D_HZ_BASE); // the two a power-up can bring
++				s->kernel = hz;
++				s->powers++;
++			}
 +			s->applied_ns = s->now;
-+			s->writes++;
 +		}
 +		if (d & Q1_REFRESH_FAIL) {
++			CHECK(hz == Q1D_HZ_BASE);
 +			s->failed = true;
 +		}
 +		if (d & Q1_REFRESH_TRUST) {
-+			s->tried = false;
++			s->trial = false;
 +		}
 +	}
 +}
 +
 +static struct sim
-+headset(uint32_t high)
++headset(const char *info)
 +{
 +	struct sim s = {.now = 1000 * MS, .kernel = Q1D_HZ_BASE, .panels = Q1D_HZ_BASE};
-+	q1_refresh_start(&s.r, high, Q1D_HZ_BASE, false);
++	q1_refresh_start(&s.r, info, Q1D_HZ_BASE, 0);
 +	return s;
 +}
 +
 +static void
 +test_panels(void)
 +{
-+	// the development headset's file, with and without the kernel's patch, and AUO's panels
-+	CHECK(q1_refresh_high("pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\n") == Q1D_HZ_HIGH);
-+	CHECK(q1_refresh_high("pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung\n") == 0);
-+	CHECK(q1_refresh_high("pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=72\nmax_fps=72\npanel_name=Dual AUO\n") == 0);
-+	CHECK(q1_refresh_high("dyn_fps_en=0\nmax_fps=90\n") == 0);
-+	CHECK(q1_refresh_high("") == 0);
++	uint32_t r[Q1D_RATES], l[Q1D_RATES];
++	CHECK(q1_refresh_rates(BOTH, r, l) == 3 && r[0] == 72 && r[1] == 90 && r[2] == 104 && r[3] == 0);
++	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 1);
++	CHECK(q1_refresh_rates(ONLY90, r, l) == 2 && r[1] == 90 && r[2] == 0);
++	CHECK(q1_refresh_rates(META, r, l) == 1 && r[0] == 72 && r[1] == 0);
++	CHECK(q1_refresh_rates(AUO, r, l) == 1);
++	CHECK(q1_refresh_rates("dyn_fps_en=0\nmax_fps=90\npower_on_fps=104\n", r, l) == 1);
++	CHECK(q1_refresh_rates("", r, l) == 1);
 +	CHECK(q1_refresh_underruns("mdp:\nintf3: play: 00000000 \tvsync: 00045940 \tunderrun: 00000003\nuser_bl: 00000000\n"
 +	                           "intf2: play: 00000000 \tvsync: 00000000 \tunderrun: 00000014\n") == 17);
 +	CHECK(q1_refresh_underruns("mdp:\n") == -1);
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(72) - 71.82) < 0.01);
-+	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.77) < 0.01); // as others measured it
-+	CHECK(q1d_period_ok(q1d_real_period_ns(72)) && q1d_period_ok(q1d_real_period_ns(90)) && !q1d_period_ok(0));
++	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.775) < 0.01); // measured 2026-12-23
++	CHECK(fabs(1e9 / (double)q1d_real_period_ns(104) - 103.74) < 0.01);
++	for (int i = 0; i < 3; i++) {
++		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 90, 104}[i])));
++	}
++	CHECK(!q1d_period_ok(0));
 +}
 +
 +static void
 +test_change(void)
 +{
 +	// nothing asked: nothing done, for ever
-+	struct sim s = headset(Q1D_HZ_HIGH);
++	struct sim s = headset(BOTH);
 +	run(&s, 0, true, true, 60000 * MS);
-+	run(&s, Q1D_HZ_BASE, true, true, 60000 * MS);
-+	CHECK(s.writes == 0 && !s.tried);
-+	// 90 and back
-+	run(&s, Q1D_HZ_HIGH, true, true, 1000 * MS);
-+	CHECK(s.panels == Q1D_HZ_HIGH && s.writes == 1 && s.tried);
-+	run(&s, Q1D_HZ_BASE, true, true, 1000 * MS);
-+	CHECK(s.panels == Q1D_HZ_BASE && s.writes == 2);
-+	CHECK(s.tried); // worn at 90 for a second only: still on trial
-+	run(&s, Q1D_HZ_HIGH, true, true, 20000 * MS);
-+	CHECK(s.tried);
-+	run(&s, Q1D_HZ_HIGH, true, false, 60000 * MS); // on a table it proves nothing
-+	CHECK(s.tried);
-+	run(&s, Q1D_HZ_HIGH, true, true, 12000 * MS);
-+	CHECK(!s.tried && s.writes == 3);
-+	run(&s, Q1D_HZ_BASE, true, true, 1000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 1000 * MS);
-+	CHECK(!s.tried && s.panels == Q1D_HZ_HIGH && !s.failed);
-+	// known to be good from an earlier start: no trial
-+	struct sim known = headset(Q1D_HZ_HIGH);
-+	q1_refresh_start(&known.r, Q1D_HZ_HIGH, Q1D_HZ_BASE, true);
-+	run(&known, Q1D_HZ_HIGH, true, true, 1000 * MS);
-+	CHECK(!known.tried && known.panels == Q1D_HZ_HIGH);
++	run(&s, 72, true, true, 60000 * MS);
++	CHECK(s.writes == 0 && s.powers == 0 && !s.trial);
++	// 90 and back: live, never a power-up
++	run(&s, 90, true, true, 1000 * MS);
++	CHECK(s.panels == 90 && s.writes == 1 && s.trial);
++	run(&s, 72, true, true, 1000 * MS);
++	CHECK(s.panels == 72 && s.writes == 2);
++	CHECK(s.trial); // worn at 90 for a second only: still on trial
++	run(&s, 90, true, true, 20000 * MS);
++	CHECK(s.trial);
++	run(&s, 90, true, false, 60000 * MS); // on a table it proves nothing
++	CHECK(s.trial);
++	run(&s, 90, true, true, 12000 * MS);
++	CHECK(!s.trial && s.writes == 3 && s.powers == 0);
++	// 104: a power-up, on trial by itself whatever is known of 90
++	run(&s, 104, true, true, 2000 * MS);
++	CHECK(s.panels == 104 && s.powers == 1 && s.writes == 3 && s.trial);
++	// back to 90: 72's power-up, then live
++	run(&s, 90, true, true, 3000 * MS);
++	CHECK(s.panels == 90 && s.powers == 2 && s.writes == 4);
++	run(&s, 104, true, true, 35000 * MS);
++	CHECK(s.panels == 104 && s.powers == 3 && !s.trial);
++	run(&s, 72, true, true, 2000 * MS);
++	CHECK(s.panels == 72 && s.powers == 4 && s.writes == 4 && !s.failed);
 +	// a client that does not say (an older layer) changes nothing
++	run(&s, 90, true, true, 2000 * MS);
 +	run(&s, 0, true, true, 5000 * MS);
-+	CHECK(s.panels == Q1D_HZ_HIGH && s.writes == 5);
++	CHECK(s.panels == 90 && s.writes == 5);
++	// known to be good from an earlier start, 90 (bit 1) and not 104: a trial for 104 only
++	s = headset(BOTH);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
++	run(&s, 90, true, true, 1000 * MS);
++	CHECK(!s.trial && s.panels == 90);
++	run(&s, 104, true, true, 3000 * MS);
++	CHECK(s.trial && s.panels == 104);
++	// Monado started anew over panels at 104: they stay there
++	s = headset(BOTH);
++	s.kernel = s.panels = 104;
++	q1_refresh_start(&s.r, BOTH, 104, 0);
++	run(&s, 104, true, true, 10000 * MS);
++	CHECK(s.panels == 104 && s.writes + s.powers == 0);
++	// the wearer goes up and down as fast as the menu lets them
++	s = headset(BOTH);
++	for (int i = 0; i < 40; i++) {
++		run(&s, (uint32_t[]){72, 104, 90, 104, 90}[i % 5], true, true, (100 + i * 70 % 900) * MS);
++	}
++	run(&s, 90, true, true, 6000 * MS);
++	CHECK(!s.failed && s.panels == 90);
 +}
 +
 +static void
 +test_not_offered(void)
 +{
-+	struct sim s = headset(0);
-+	run(&s, Q1D_HZ_HIGH, true, true, 60000 * MS);
-+	CHECK(s.writes == 0 && s.panels == Q1D_HZ_BASE);
-+	// a rate nobody declared
-+	s = headset(Q1D_HZ_HIGH);
-+	run(&s, 120, true, true, 60000 * MS);
-+	CHECK(s.writes == 0 && s.panels == Q1D_HZ_BASE);
++	const char *infos[] = {META, AUO, ""};
++	for (int i = 0; i < 3; i++) {
++		struct sim s = headset(infos[i]);
++		run(&s, 90, true, true, 60000 * MS);
++		run(&s, 104, true, true, 60000 * MS);
++		CHECK(s.writes + s.powers == 0 && s.panels == 72);
++	}
++	struct sim s = headset(ONLY90);
++	run(&s, 104, true, true, 60000 * MS);
++	CHECK(s.writes + s.powers == 0 && s.panels == 72);
++	run(&s, 120, true, true, 60000 * MS); // a rate nobody declared
++	CHECK(s.writes + s.powers == 0);
 +}
 +
 +static void
 +test_off(void)
 +{
 +	// the panels off: nothing is written until they are lit, and the time does not count against the rate
-+	struct sim s = headset(Q1D_HZ_HIGH);
-+	run(&s, Q1D_HZ_HIGH, false, false, 60000 * MS);
-+	CHECK(s.writes == 0);
-+	run(&s, Q1D_HZ_HIGH, true, true, 200 * MS);
-+	CHECK(s.writes == 1);
-+	s.applied_ns = s.now + 3600000 * MS; // taken off before the kernel took it
-+	run(&s, Q1D_HZ_HIGH, false, false, 3600000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 5000 * MS);
-+	CHECK(s.panels == Q1D_HZ_HIGH && !s.failed && s.writes == 1);
++	for (int i = 0; i < 2; i++) {
++		const uint32_t hz = i ? 104 : 90;
++		struct sim s = headset(BOTH);
++		run(&s, hz, false, false, 60000 * MS);
++		CHECK(s.writes + s.powers == 0);
++		run(&s, hz, true, true, 200 * MS);
++		CHECK(s.writes + s.powers == 1);
++		s.applied_ns = s.now + 3600000 * MS; // taken off before the kernel took it
++		run(&s, hz, false, false, 3600000 * MS);
++		run(&s, hz, true, true, 5000 * MS);
++		CHECK(s.panels == hz && !s.failed && s.writes + s.powers == 1);
++		// taken off and put on again: the pause of the panel's signal is no failure
++		run(&s, 72, true, true, 5000 * MS);
++		run(&s, hz, true, true, 5000 * MS);
++		run(&s, hz, false, false, 60000 * MS);
++		run(&s, hz, true, true, 5000 * MS);
++		CHECK(!s.failed && s.panels == hz);
++	}
 +}
 +
 +static void
 +test_failures(void)
 +{
-+	// the kernel does not take it
-+	struct sim s = headset(Q1D_HZ_HIGH);
-+	s.stuck = true;
-+	run(&s, Q1D_HZ_HIGH, true, true, 10000 * MS);
-+	CHECK(s.failed && s.kernel == Q1D_HZ_BASE && s.tried);
-+	// the display engine cannot feed them: back within a second, and not again however long it is asked for
-+	s = headset(Q1D_HZ_HIGH);
-+	s.underruns_step = 9;
-+	run(&s, Q1D_HZ_HIGH, true, true, 1000 * MS);
-+	CHECK(s.failed && s.panels == Q1D_HZ_BASE);
-+	run(&s, Q1D_HZ_HIGH, true, true, 600000 * MS);
-+	CHECK(s.panels == Q1D_HZ_BASE && s.writes == 2);
-+	run(&s, 0, true, true, 10000 * MS);
-+	CHECK(s.panels == Q1D_HZ_BASE && s.writes == 2);
-+	// the panel no longer runs, though the display engine is content: back within a second or so
-+	s = headset(Q1D_HZ_HIGH);
-+	s.dark = true;
-+	run(&s, Q1D_HZ_BASE, true, true, 3000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 1500 * MS);
-+	CHECK(s.failed && s.panels == Q1D_HZ_BASE);
-+	// where its signal is not to be had, it says nothing
-+	s = headset(Q1D_HZ_HIGH);
-+	s.no_te = true;
-+	run(&s, Q1D_HZ_BASE, true, true, 3000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 60000 * MS);
-+	CHECK(!s.failed && s.panels == Q1D_HZ_HIGH);
-+	// taken off and put on again: the signal's pause is no failure
-+	s = headset(Q1D_HZ_HIGH);
-+	run(&s, Q1D_HZ_BASE, true, true, 3000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 5000 * MS);
-+	run(&s, Q1D_HZ_HIGH, false, false, 60000 * MS);
-+	run(&s, Q1D_HZ_HIGH, true, true, 5000 * MS);
-+	CHECK(!s.failed && s.panels == Q1D_HZ_HIGH);
-+	// one underrun now and then is no failure
-+	s = headset(Q1D_HZ_HIGH);
-+	for (int i = 0; i < 360; i++) {
-+		s.underruns++;
-+		run(&s, Q1D_HZ_HIGH, true, true, 10000 * MS);
++	for (int i = 0; i < 2; i++) {
++		const uint32_t hz = i ? 104 : 90, other = i ? 90 : 104;
++		// the kernel does not take it
++		struct sim s = headset(BOTH);
++		s.stuck = true;
++		run(&s, hz, true, true, 10000 * MS);
++		CHECK(s.failed && s.kernel == 72 && s.trial);
++		// the display engine cannot feed them: back within a second, and not again however long it is asked for
++		s = headset(BOTH);
++		s.bad_hz = hz;
++		s.underruns_step = 9;
++		run(&s, hz, true, true, 1200 * MS);
++		CHECK(s.failed && s.panels == 72);
++		run(&s, hz, true, true, 600000 * MS);
++		CHECK(s.panels == 72 && s.writes + s.powers == 2);
++		run(&s, 0, true, true, 10000 * MS);
++		CHECK(s.panels == 72 && s.writes + s.powers == 2);
++		// ... which says nothing of the other rate
++		s.failed = false;
++		run(&s, other, true, true, 40000 * MS);
++		CHECK(!s.failed && s.panels == other);
++		// the panel no longer runs, though the display engine is content: back within a second or so
++		s = headset(BOTH);
++		s.bad_hz = hz;
++		s.dark = true;
++		run(&s, 72, true, true, 3000 * MS);
++		run(&s, hz, true, true, 1700 * MS);
++		CHECK(s.failed && s.panels == 72);
++		// where its signal is not to be had, it says nothing
++		s = headset(BOTH);
++		s.no_te = true;
++		run(&s, 72, true, true, 3000 * MS);
++		run(&s, hz, true, true, 60000 * MS);
++		CHECK(!s.failed && s.panels == hz);
++		// one underrun now and then is no failure
++		s = headset(BOTH);
++		for (int k = 0; k < 360; k++) {
++			s.underruns++;
++			run(&s, hz, true, true, 10000 * MS);
++		}
++		CHECK(!s.failed && s.panels == hz);
++		// something puts the panels back to 72: asked again; once it does not take it any more, 72
++		s.kernel = s.panels = 72;
++		run(&s, hz, true, true, 3000 * MS);
++		CHECK(s.panels == hz && !s.failed);
++		s.panels = 72;
++		s.stuck = true;
++		run(&s, hz, true, true, 10000 * MS);
++		CHECK(s.failed && q1_refresh_hz(&s.r) == 72);
++		// the way back does not take at first: insisted on
++		s = headset(BOTH);
++		run(&s, hz, true, true, 1000 * MS);
++		s.stuck = true;
++		run(&s, 72, true, true, 8000 * MS);
++		CHECK(s.panels == hz);
++		s.stuck = false;
++		run(&s, 72, true, true, 4000 * MS);
++		CHECK(s.panels == 72 && !s.failed);
 +	}
-+	CHECK(!s.failed && s.panels == Q1D_HZ_HIGH);
-+	// something puts the panels back to 72: asked again; once it does not take it any more, 72
-+	s.kernel = s.panels = Q1D_HZ_BASE;
-+	run(&s, Q1D_HZ_HIGH, true, true, 3000 * MS);
-+	CHECK(s.panels == Q1D_HZ_HIGH && !s.failed);
-+	s.panels = Q1D_HZ_BASE;
-+	s.stuck = true;
-+	run(&s, Q1D_HZ_HIGH, true, true, 10000 * MS);
-+	CHECK(s.failed && s.r.asked == Q1D_HZ_BASE);
-+	// the way back does not take at first: insisted on
-+	s = headset(Q1D_HZ_HIGH);
-+	run(&s, Q1D_HZ_HIGH, true, true, 1000 * MS);
-+	s.stuck = true;
-+	run(&s, Q1D_HZ_BASE, true, true, 4000 * MS);
-+	CHECK(s.panels == Q1D_HZ_HIGH);
-+	s.stuck = false;
-+	run(&s, Q1D_HZ_BASE, true, true, 2000 * MS);
-+	CHECK(s.panels == Q1D_HZ_BASE && !s.failed);
++	// something else brought the panels up at 104 while 72 is wanted: a live write is refused there, the power-up is not
++	struct sim s = headset(BOTH);
++	s.kernel = s.panels = 104;
++	run(&s, 72, true, true, 8000 * MS);
++	CHECK(s.panels == 72 && s.powers >= 1);
 +}
 +
 +static void
 +test_period(void)
 +{
++	const uint32_t rates[Q1D_RATES] = {72, 90, 104};
 +	struct q1_vsync_est e;
-+	q1_vsync_start(&e, Q1D_HZ_BASE, 0);
++	q1_vsync_start(&e, 72, 0);
 +	uint64_t count = 0;
 +	int64_t ts = 5000 * MS;
 +	unsigned seed = 7;
-+	const double real[2] = {13924000.0, 11139200.0};
 +	double t = (double)ts;
 +	uint64_t made = 0;
-+	for (int half = 0; half < 4; half++) {
++	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 72};
++	for (int part = 0; part < 7; part++) {
++		const double real = 13924000.0 * 72 / order[part];
 +		for (int i = 0; i < 2000; i++) {
 +			// the thread misses some, and a timestamp is off by up to 60 us; never within the change itself
-+			t += real[half & 1];
++			t += real;
 +			made++;
 +			seed = seed * 1664525u + 1013904223u;
 +			if (i > 10 && (seed >> 16) % 50 == 0) {
 +				continue;
 +			}
 +			ts = (int64_t)t + (int64_t)((seed >> 8) % 120000) - 60000;
-+			count += q1_vsync_add(&e, ts);
++			count += q1_vsync_add(&e, ts, rates);
 +			if (i > Q1_VSYNC_OTHER) {
-+				CHECK(e.hz == (half & 1 ? Q1D_HZ_HIGH : Q1D_HZ_BASE));
-+				CHECK(fabs(e.period - real[half & 1]) < real[half & 1] * 0.01);
++				CHECK(e.hz == order[part]);
++				CHECK(fabs(e.period - real) < real * 0.012);
 +			}
 +		}
-+		CHECK(fabs(e.period - real[half & 1]) < real[half & 1] * 0.001);
++		CHECK(fabs(e.period - real) < real * 0.001);
 +	}
-+	CHECK(count + 5 >= made && count <= made + 5);
++	CHECK(count + 10 >= made && count <= made + 10);
 +	// four periods at 72 take as long as five at 90: no change of rate
-+	q1_vsync_start(&e, Q1D_HZ_BASE, 13925000);
++	q1_vsync_start(&e, 72, 13925000);
 +	CHECK(e.period == 13925000);
 +	ts = 1000 * MS;
-+	q1_vsync_add(&e, ts);
++	q1_vsync_add(&e, ts, rates);
 +	for (int i = 0; i < 20; i++) {
-+		CHECK(q1_vsync_add(&e, ts += 4 * 13924000) == 4);
++		CHECK(q1_vsync_add(&e, ts += 4 * 13924000, rates) == 4);
 +	}
-+	CHECK(e.hz == Q1D_HZ_BASE);
-+	// the last run's estimate of the other rate is not taken
-+	q1_vsync_start(&e, Q1D_HZ_HIGH, 13925000);
-+	CHECK(e.period == (double)q1d_real_period_ns(Q1D_HZ_HIGH));
++	CHECK(e.hz == 72);
++	// the last run's estimate of another rate is not taken
++	q1_vsync_start(&e, 90, 13925000);
++	CHECK(e.period == (double)q1d_real_period_ns(90));
 +	// the panels off for a minute
 +	ts += 60000 * MS;
-+	q1_vsync_start(&e, Q1D_HZ_BASE, 0);
-+	q1_vsync_add(&e, 1000 * MS);
-+	q1_vsync_add(&e, ts);
-+	CHECK(e.hz == Q1D_HZ_BASE && e.period == (double)q1d_real_period_ns(Q1D_HZ_BASE));
++	q1_vsync_start(&e, 72, 0);
++	q1_vsync_add(&e, 1000 * MS, rates);
++	q1_vsync_add(&e, ts, rates);
++	CHECK(e.hz == 72 && e.period == (double)q1d_real_period_ns(72));
 +}
 +
 +int

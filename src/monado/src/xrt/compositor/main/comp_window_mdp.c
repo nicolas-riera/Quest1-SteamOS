@@ -347,7 +347,7 @@ struct mdp_direct_stats
 	uint32_t superseded; //!< frames replaced by a newer one before a tick took them: never on the panels
 	uint32_t queued;     //!< ticks that showed `pend`, a frame a newer one had come after
 	uint32_t caught_up;  //!< of the superseded: `pend` skipped so that the frames after it are not late (queue)
-	//! when the frames came, in 2 ms steps after the last tick (7 buckets, 6 of them at 90 Hz): a frame that comes
+	//! when the frames came, in 2 ms steps after the last tick (7 buckets; fewer are used at the higher rates): a frame that comes
 	//! right after a tick waits a whole period, two in the same period lose the first
 	uint32_t phase[7];
 	//! The warp's head prediction, checked once its time has passed (pred): how far the orientation it warped to was
@@ -588,6 +588,15 @@ struct vsync_pub
 	uint64_t count;          //!< vsyncs so far (q1d_vsync::count)
 };
 
+//! The rates the panels take, as the files thread has them now
+static void
+vsync_page_rates(struct vsync_pub *v)
+{
+	for (int i = 0; i < Q1D_RATES; i++) {
+		__atomic_store_n(&v->page->rates[i], __atomic_load_n(&mdp_refresh.rates[i], __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	}
+}
+
 //! Maps the page, if it is not yet, with the rates the panels take: driver_quest1 and the layer read those as SteamVR
 //! starts, maybe before the first vsync.
 static bool
@@ -621,7 +630,7 @@ vsync_page(struct vsync_pub *v)
 		               __atomic_load_n(&v->page->period_ns, __ATOMIC_RELAXED));
 		__atomic_store_n(&v->page->period_ns, (int64_t)v->est.period, __ATOMIC_RELAXED);
 		__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
-		__atomic_store_n(&v->page->high, __atomic_load_n(&mdp_refresh.high, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+		vsync_page_rates(v);
 	}
 	return true;
 }
@@ -633,7 +642,7 @@ vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
 		return;
 	}
 	const uint32_t hz = v->est.hz;
-	v->count += q1_vsync_add(&v->est, ts);
+	v->count += q1_vsync_add(&v->est, ts, mdp_refresh.r.rates);
 	if (v->est.hz != hz) {
 		U_LOG_W("mdp: refresh rate: the panels run at %.2f Hz", 1e9 / v->est.period);
 		__atomic_store_n(&mdp_refresh.hz, v->est.hz, __ATOMIC_RELAXED);
@@ -645,7 +654,7 @@ vsync_publish(struct vsync_pub *v, int64_t ts, int64_t lead_ns)
 	__atomic_store_n(&v->page->count, v->count, __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->lead_us, (uint32_t)(lead_ns / 1000), __ATOMIC_RELAXED);
 	__atomic_store_n(&v->page->hz, v->est.hz, __ATOMIC_RELAXED);
-	__atomic_store_n(&v->page->high, __atomic_load_n(&mdp_refresh.high, __ATOMIC_RELAXED), __ATOMIC_RELAXED);
+	vsync_page_rates(v);
 	v->seq += 2;
 	__atomic_store_n(&v->page->seq, v->seq, __ATOMIC_RELEASE);
 }
@@ -724,6 +733,10 @@ vsync_thread_func(void *ptr)
 		os_thread_helper_lock(&t->vsync_thread);
 		if (ts > 0) {
 			t->last_vsync_ns = ts;
+		}
+		if (__atomic_load_n(&mdp_refresh.repower, __ATOMIC_ACQUIRE) != 0) {
+			panels_repower_locked(t);
+			__atomic_store_n(&mdp_refresh.repower, 0, __ATOMIC_RELEASE);
 		}
 		__atomic_store_n(&mdp_refresh.on, t->unblanked, __ATOMIC_RELAXED);
 		__atomic_store_n(&mdp_refresh.worn, t->worn, __ATOMIC_RELAXED);
