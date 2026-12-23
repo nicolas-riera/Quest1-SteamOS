@@ -202,6 +202,8 @@ public:
 	const double *Direction(int cell) const { return &dirs_[cell * 3]; }
 	enum Source : uint8_t { kNone = 0, kMeasured = 1, kFused = 2, kFloor = 3, kFilled = 4 };
 	uint8_t CellSource(int cell) const { return src_[cell]; }
+	//! measured by the last Update: not carried from an earlier one, not filled in
+	bool Fresh(int cell) const { return (src_[cell] == kMeasured || src_[cell] == kFused) && age_[cell] == 0; }
 	void ResetHistory();
 
 	struct Stats { int measured = 0, fused = 0, floor = 0, filled = 0, held = 0, confirmed = 0; };
