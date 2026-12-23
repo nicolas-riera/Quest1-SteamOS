@@ -43,6 +43,14 @@ echo "NCM+ACM" > configs/c.1/strings/0x409/configuration
 echo 500 > configs/c.1/MaxPower
 ln -s functions/ncm.usb0 configs/c.1/
 ln -s functions/acm.GS0 configs/c.1/
+# Windows 10's network driver takes only a device that says so (kernel/ncm-os-desc.patch, issue #165); Windows 11 takes any.
+# Windows asks a device for this once per revision, so the revision is not the one it knows
+if [ -e functions/ncm.usb0/os_desc ]; then
+	echo 0x0101 > bcdDevice
+	echo WINNCM > functions/ncm.usb0/os_desc/interface.ncm/compatible_id
+	echo 0xcd > os_desc/b_vendor_code; echo MSFT100 > os_desc/qw_sign; echo 1 > os_desc/use
+	ln -s configs/c.1 os_desc
+fi
 UDC=$(ls /sys/class/udc | head -1)
 echo "$UDC" > UDC && log "gadget on $UDC" || log "gadget bind FAILED"
 cd /

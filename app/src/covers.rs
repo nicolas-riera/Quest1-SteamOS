@@ -3,6 +3,7 @@
 use crate::engine::{Stop, tools, web};
 use crate::sys;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub type Picture = SharedPixelBuffer<Rgba8Pixel>;
@@ -20,6 +21,8 @@ pub fn steam(stop: &Stop) -> Vec<Picture> {
     let mut own: Vec<Vec<u8>> = Vec::new();
     if let Some(dir) = sys::steam_dir() {
         let mut games = installed(&dir);
+        let types = types(&dir, &games);
+        games.retain(|g| types.get(g).is_none_or(|t| t == "game"));
         shuffle(&mut games);
         own = games.iter().filter_map(|g| local(&dir, *g)).take(48).collect();
     }
@@ -69,6 +72,71 @@ fn installed(steam: &Path) -> Vec<u32> {
     out
 }
 
+/// What each app is, by Steam's own list ("game", "tool", "application"...): appcache/appinfo/appinfo_*.vdf. Its layout is Valve's
+/// and may change: whatever it does not understand is left out.
+fn types(steam: &Path, wanted: &[u32]) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    for e in std::fs::read_dir(steam.join("appcache/appinfo")).into_iter().flatten().flatten() {
+        if e.path().extension().is_some_and(|x| x == "vdf")
+            && let Ok(b) = std::fs::read(e.path())
+        {
+            read_types(&b, wanted, &mut out);
+        }
+    }
+    out
+}
+
+/// A header of 44 bytes, a directory of 80 bytes an app (id, offset, size...), the names of the keys, then a hash of 20 bytes and binary
+/// key-values for each app.
+fn read_types(b: &[u8], wanted: &[u32], out: &mut HashMap<u32, String>) -> Option<()> {
+    let u = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
+    if u(0)? != 0x0756_442a {
+        return None;
+    }
+    let (n, directory, names) = (u(16)?, u(20)?, u(28)?);
+    let text = b.get(44 + directory..44 + directory + names)?;
+    let keys: Vec<&[u8]> = text.split(|c| *c == 0).collect();
+    let id = |name: &str| keys.iter().position(|k| *k == name.as_bytes());
+    let (common, kind) = (id("common")?, id("type")?);
+    for i in 0..n {
+        let (app, at) = (u(44 + 80 * i)? as u32, u(48 + 80 * i)?);
+        if wanted.contains(&app)
+            && let Some(t) = find_type(b, 44 + directory + names + at + 20, common, kind)
+        {
+            out.insert(app, t.to_lowercase());
+        }
+    }
+    Some(())
+}
+
+/// The "type" of the block "common", wherever that one is.
+fn find_type(b: &[u8], mut at: usize, common: usize, kind: usize) -> Option<String> {
+    let mut path = Vec::new();
+    loop {
+        let k = *b.get(at)?;
+        at += 1;
+        if k == 8 {
+            path.pop()?;
+            continue;
+        }
+        let key = u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize;
+        at += 4;
+        match k {
+            0 => path.push(key),
+            1 => {
+                let end = at + b.get(at..)?.iter().position(|c| *c == 0)?;
+                if key == kind && path.last() == Some(&common) {
+                    return Some(String::from_utf8_lossy(&b[at..end]).into_owned());
+                }
+                at = end + 1;
+            }
+            2 => at += 4,
+            7 | 10 => at += 8,
+            _ => return None,
+        }
+    }
+}
+
 fn vdf_values(text: &str, key: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| {
@@ -81,7 +149,9 @@ fn vdf_values(text: &str, key: &str) -> Vec<String> {
 /// A cover Steam keeps on this PC: librarycache/<id>/library_600x900.jpg, or one folder deeper.
 fn local(steam: &Path, id: u32) -> Option<Vec<u8>> {
     let dir = steam.join(format!("appcache/librarycache/{id}"));
-    let good = |p: &Path| p.file_name().is_some_and(|n| ["library_600x900.jpg", "library_capsule.jpg"].iter().any(|g| n == *g));
+    let good = |p: &Path| {
+        p.file_name().map(|n| n.to_string_lossy()).is_some_and(|n| n == "library_600x900.jpg" || (n.starts_with("library_capsule") && n.ends_with(".jpg")))
+    };
     let mut folders = vec![dir];
     while let Some(d) = folders.pop() {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
@@ -179,6 +249,23 @@ mod tests {
     fn steams_files() {
         let t = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Games\"\n\t}\n}";
         assert_eq!(vdf_values(t, "path"), ["C:\\\\Games"]);
+    }
+
+    #[test]
+    fn what_an_app_is() {
+        let mut b = vec![0u8; 44 + 80];
+        let names = b"appinfo\0common\0type\0name\0";
+        for (at, v) in [(0, 0x0756_442au32), (16, 1), (20, 80), (24, 4), (28, names.len() as u32), (44, 620), (48, 0)] {
+            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b.extend(names);
+        b.extend([7; 20]);
+        // appinfo { common { name "x", type "Tool" } }
+        b.extend(b"\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0x\0\x01\x02\0\0\0Tool\0\x08\x08");
+        let mut out = HashMap::new();
+        read_types(&b, &[620], &mut out).unwrap();
+        assert_eq!(out[&620], "tool");
+        assert!(read_types(b"something else, of another version", &[620], &mut out).is_none());
     }
 
     #[test]
