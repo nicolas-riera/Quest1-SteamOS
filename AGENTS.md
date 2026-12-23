@@ -153,8 +153,8 @@ Rules for installing on the headset:
 
 Since 2026-12-22 the headset installs and updates **itself, in place**: no system image is built or flashed any more, and
 the PC needs 300 MB. [installer/README.md](installer/README.md) has the design and the measurements,
-[docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The Windows
-app (`app/`) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
+[docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The PC
+app (`app/`, Rust, Windows and Linux) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
 `installer/sources.json`; no Meta or Valve file is in the repository.
 
 1. **Boot image and installer image** (x86_64 Debian/Ubuntu or WSL 2, packages listed at the top of
@@ -180,7 +180,7 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    ```
    Without `--tree` and `--prebuilt` it takes the published sources and binaries. `update.py install` then makes an update
    of it, and `tools/vm/vm.py` starts the result in QEMU with the headset's kernel (docs/updates.md, "Tests").
-4. **Install on a headset**, as the app does (`app/install.go`):
+4. **Install on a headset**, as the app does (`app/src/engine/work.rs`):
    ```sh
    fastboot boot out/installer.img
    python3 installer/remote.py install --accept-wipe    # wipes the headset; ends with boot.img

@@ -120,8 +120,8 @@ next two minutes, and vrcompositor's 6.8 MB file moved to `.1` at its first line
 Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus Quest" page.
 - The install: on for every install (the user, 2026-12-23; until then off for the normal one). `--logs off`
   (`installer/update.py fresh`, `remote.py install`) writes `log=off` to `/etc/quest1/log.conf` before the install
-  scripts run (`holo-logs.sh` keeps a setting already there); the app's install sends on (`installLogs`,
-  `app/install.go`). An update keeps the headset's setting, so a system installed with off stays off.
+  scripts run (`holo-logs.sh` keeps a setting already there); the app's install sends on
+  (`app/src/engine/work.rs`). An update keeps the headset's setting, so a system installed with off stays off.
 - The page: a "Logs" toggle. The driver shows the system's setting there, read again at each settings poll (twice a
   second), so `quest1-log` on the command line shows on the page too; a change on the page goes to `/tmp/quest1-logs`
   (user steamos), which `q1-log.path` hands to `quest1-log follow` (root: only "on" or "off" is taken).

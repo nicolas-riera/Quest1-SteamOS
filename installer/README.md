@@ -1,6 +1,6 @@
 # Installer
 
-Installs SteamOS on a Quest 1 from a Windows PC (or Linux, by hand), and brings updates to a headset that cannot take them
+Installs SteamOS on an Oculus Quest from a Windows or Linux PC, and brings updates to a headset that cannot take them
 by itself. Nothing from Meta or Valve is ever in this repository or in a release: the headset
 downloads their parts from their owners' servers, every one checked against a hash pinned in
 [`sources.json`](sources.json). How the installed system is laid out, updated and brought back:
@@ -8,14 +8,13 @@ downloads their parts from their owners' servers, every one checked against a ha
 
 ## What the user does
 
-1. Downloads `Quest1-SteamOS.exe` (about 20 MB, adb and fastboot included) from the GitHub releases and runs it. It needs
-   300 MB free on the PC.
-2. **Install:** checks (a Quest 1 on Meta's last build `49845030443200410`, whose firmware the bundled tracking stack must
-   match, charged to 50 %, bootloader unlocked), then the warning: the headset will be wiped, Android and all its data are
-   gone. The user has to accept. Then nothing more to do until the headset starts SteamOS.
-3. **Update or repair:** for a headset that runs SteamOS (it normally updates itself, from Steam's settings) or whose
-   installation was interrupted. The user puts the headset in its boot menu (power + volume down); the app says what it
-   found and offers the update, the version before, or a new installation.
+Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows or Linux:
+
+1. **Install:** the checks (an Oculus Quest on any Meta build, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
+   internet), a backup if the user wants one, then the warning: the headset will be erased. Then nothing more to do until the
+   headset starts SteamOS. An installation that was cut goes on from where it was.
+2. **Later:** the headset updates itself, from Steam's settings; the app can do it too, repair SteamOS, go back to the version
+   before, or bring Horizon OS back (the backup, or as new).
 
 ## Design (2026-12-22)
 
@@ -269,8 +268,9 @@ $(losetup -f --show ...)`, then `fastboot boot` of an image made by `tools/build
 
 ## The app
 
-[`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its sequence is the one of
-[`remote.py`](remote.py), plus the checks and the flash.
+[`app/`](../app/README.md): Rust, a window on Windows and Linux, a command line on Linux ([docs/app.md](../docs/app.md)). Its
+sequence is the one of [`remote.py`](remote.py), plus the checks, the backup and the flash. It replaced a first app in Go on
+2026-12-23.
 
 ## Notes moved from the to-do list (2026-12-05)
 

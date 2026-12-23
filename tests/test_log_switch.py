@@ -120,8 +120,9 @@ def test_the_install_chooses(tmp_path):
     assert mod.read_state() == "on"
     agent = (Path(ROOT) / "installer" / "agent.py").read_text(encoding="utf-8")
     assert '"--logs", "off" if b.get("logs") == "off" else "on"' in agent  # anything but "off" from the app: on
-    app = (Path(ROOT) / "app" / "install.go").read_text(encoding="utf-8")
-    assert 'const installLogs = "on"' in app
+    for name in ("gui.rs", "cli.rs"):
+        app = (Path(ROOT) / "app" / "src" / name).read_text(encoding="utf-8")
+        assert "logs: true, tell" in app and "logs: false" not in app, name
     for name in ("update.py", "remote.py"):
         text = (Path(ROOT) / "installer" / name).read_text(encoding="utf-8")
         assert re.search(r'"--logs", choices=\("on", "off"\), default="on"', text), name
