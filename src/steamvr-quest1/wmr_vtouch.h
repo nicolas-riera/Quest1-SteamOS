@@ -56,7 +56,10 @@ inline void Draw(const Pose &P, const std::vector<Led> &leds, const std::vector<
 
 //! Meta's pose of the stand-in against the body pose it was drawn at: Meta's tracker gives the pose of some frame of its
 //! model (its origin, or its IMU), fixed to the drawn one. Learnt while both are known (X = P_drawn^-1 P_meta, smoothed),
-//! used to take Meta's pose back to the WMR controller's body when ours has none.
+//! used to take Meta's place for it back to the WMR controller's body when ours has none. Its place only: the turn stays
+//! the IMU's (the same samples Meta's tracker is given), from our last fix on. Until 2026-12-23 it was Meta's turn through
+//! the learnt one, but Meta's tracker can take the drawn LEDs the wrong way round: worn that day the learnt turn was 177
+//! degrees (4 to 13 in truth), and out of sight the controller pointed backwards as soon as Meta's tracker had it right.
 class Link
 {
 public:
@@ -78,23 +81,17 @@ public:
 		spread = std::max(spread, (t - T).Norm());
 	}
 	bool Known() const { return n >= 10; }
-	//! the body from Meta's pose
-	Pose Body(const Pose &meta) const
-	{
-		Pose b;
-		b.R = meta.R * R.T();
-		b.p = meta.p - b.R * T;
-		return b;
-	}
+	//! the body's place from Meta's pose, the body turned as our IMU has it
+	V3 Place(const Pose &meta, const M3 &body) const { return meta.p - body * T; }
 	//! how far Meta's pose is from ours now, through the link (m): how well it follows the drawn LEDs
-	double Off(const Pose &drawn, const Pose &meta) const { return Known() ? (Body(meta).p - drawn.p).Norm() : -1; }
+	double Off(const Pose &drawn, const Pose &meta) const { return Known() ? (Place(meta, drawn.R) - drawn.p).Norm() : -1; }
 	void Reset() { n = 0, spread = 0, R = M3(), T = V3(); }
 	double TranslationM() const { return T.Norm(); }
 	double RotationDeg() const { return q1opt::Log(R).Norm() * 180 / M_PI; }
 	int Samples() const { return n; }
 
 private:
-	M3 R;
+	M3 R; //!< for the log only
 	V3 T;
 	int n = 0;
 	double spread = 0;

@@ -1143,6 +1143,18 @@ Worn, two reports:
   `ListedWithoutQ1handsd` (`wmr_mode.h`) keeps the last answer while q1handsd was read less than 5 s ago. Test:
   `test_wmr_mode.cpp`.
 
+## A lost controller's turn is the IMU's (2026-12-23)
+
+Worn: "when it loses the tracking, its rotation goes wrong." Out of sight, the turn was Meta's, put back on the controller by
+the link learnt while both trackers had it (above, "Meta's prediction for a lost WMR controller"; 4 to 13 degrees in truth).
+The driver's log of that minute has the link at 168.5, then 176.6 degrees, for 15 s of carrying on: Meta's tracker had taken the drawn LEDs the wrong
+way round, the link learnt it, and once Meta's tracker let go of it the controller was shown pointing backwards.
+
+The turn is now our filter's in all cases: the IMU's from our last fix on, the same samples that Meta's tracker is given. There
+is no step at a loss. Meta's prediction gives the place alone, as the user asked on 2026-12-20, and the link's offset is applied with
+our turn, so a turned pose of Meta's does not move it either. The learnt turn stays in the log line, to see when Meta's tracker has
+it wrong. Test: `test_wmr_vtouch.cpp` (the link learnt at 177 degrees, then Meta's pose right again).
+
 ## The shared memory between q1wmrd and the driver (2026-12-22)
 
 From the review of the whole repository, found by reading:

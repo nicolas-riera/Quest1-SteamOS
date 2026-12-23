@@ -1003,14 +1003,11 @@ public:
 			d->Publish(p);
 			return;
 		}
-		const q1opt::Pose body = byMeta ? link.Body(meta) : q1opt::Pose();
-		if (byMeta)
-			rot = body.R;
-		else if (known)
+		if (known) // out of sight too: the IMU's turn from the last fix on, never Meta's (wmr_vtouch.h, Link)
 			rot = e.pose.R;
 		const int source = sure ? q1vt::Shown::kOurs : byMeta ? q1vt::Shown::kMeta : q1vt::Shown::kHeld;
 		static const char *const kSource[3] = {"followed", "out of sight, carried on by Meta's tracker", "out of sight, held"};
-		const q1opt::V3 from = sure ? e.pose.p : byMeta ? body.p : place;
+		const q1opt::V3 from = sure ? e.pose.p : byMeta ? link.Place(meta, rot) : place;
 		// how far the new source has it from where it was shown, and how fresh Meta's sight of it is (2026-12-21)
 		if (shown.Ever() && source != shown.By())
 			WLog("quest1: WMR %s controller: %s, %.0f mm from where it was shown (Meta's tracker saw it %.1f s ago)\n",
