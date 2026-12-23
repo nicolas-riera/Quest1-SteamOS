@@ -22,6 +22,7 @@
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 
+#include "quest1_readback.h"
 #include "quest1_wsi.h"
 
 #include <dlfcn.h>
@@ -550,6 +551,150 @@ static VkImage rb_image(VkDevice d, VkFormat fmt, uint32_t w, uint32_t h)
 	return img;
 }
 
+// One step less since 2026-12-23: the blit goes into a linear image laid over the buffer's own memory, when its rows fall
+// where the copy would put them. 1920x1088, alone on the GPU: 3.0 -> 0.95 ms, the same bytes; a frame of Steam's page 13.8 ->
+// 11.3 ms (docs/steam-gpu.md). The driver
+// does not list the cached memory type for a linear image, but takes it, and the pixels are right after the invalidate
+// that ANGLE does for that memory anyway. The image lives until the application frees the memory, when the GPU is done with it.
+static bool mem_cache_on(void); // vkFreeMemory is ours only with the cache
+#define RD_MAX 16
+static struct rd_image {
+	VkDevice dev;
+	VkDeviceMemory mem;
+	VkDeviceSize off;
+	VkFormat fmt;
+	uint32_t w, h;
+	VkImage img;
+} rd_tab[RD_MAX];
+#define RD_BUFS 4096
+static struct {
+	uint64_t buf; //!< 0: slot free
+	VkDeviceMemory mem;
+	VkDeviceSize off;
+} rd_bufs[RD_BUFS];
+#define RD_MEMS 4096
+static struct {
+	uint64_t mem; //!< 0: slot free
+	VkDeviceSize size;
+} rd_mems[RD_MEMS]; // the host-visible allocations' sizes come with vkAllocateMemory (mc_AllocateMemory)
+
+static PFN_vkBindBufferMemory rd_real_bind;
+static PFN_vkBindBufferMemory2 rd_real_bind2;
+
+// Both tables only remember: a slot taken by another handle just means the two-step readback for the first.
+static void rd_bound(VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
+{
+	pthread_mutex_lock(&nm_lock);
+	const uint32_t s = nm_hash((VkImage)b) % RD_BUFS;
+	rd_bufs[s] = (__typeof__(rd_bufs[0])){(uint64_t)b, m, off};
+	pthread_mutex_unlock(&nm_lock);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL rd_BindBufferMemory(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize off)
+{
+	const VkResult r = rd_real_bind(d, b, m, off);
+	if (r == VK_SUCCESS)
+		rd_bound(b, m, off);
+	return r;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL rd_BindBufferMemory2(VkDevice d, uint32_t n, const VkBindBufferMemoryInfo *bi)
+{
+	const VkResult r = rd_real_bind2(d, n, bi);
+	if (r == VK_SUCCESS)
+		for (uint32_t i = 0; i < n; i++)
+			rd_bound(bi[i].buffer, bi[i].memory, bi[i].memoryOffset);
+	return r;
+}
+
+static void rd_memory(VkDeviceMemory m, VkDeviceSize size) //!< an allocation made (size) or handed out again
+{
+	pthread_mutex_lock(&nm_lock);
+	const uint32_t s = nm_hash((VkImage)m) % RD_MEMS;
+	rd_mems[s].mem = (uint64_t)m;
+	rd_mems[s].size = size;
+	pthread_mutex_unlock(&nm_lock);
+}
+
+//! The images over memory the application frees (m), or all of the device's (m VK_NULL_HANDLE)
+static void rd_forget(VkDevice d, VkDeviceMemory m)
+{
+	pthread_mutex_lock(&nm_lock);
+	for (int k = 0; k < RD_MAX; k++)
+		if (rd_tab[k].img != VK_NULL_HANDLE && rd_tab[k].dev == d && (m == VK_NULL_HANDLE || rd_tab[k].mem == m)) {
+			real_destroy_image(d, rd_tab[k].img, NULL);
+			rd_tab[k].img = VK_NULL_HANDLE;
+		}
+	const uint32_t s = nm_hash((VkImage)m) % RD_MEMS;
+	if (m != VK_NULL_HANDLE && rd_mems[s].mem == (uint64_t)m)
+		rd_mems[s].mem = 0;
+	pthread_mutex_unlock(&nm_lock);
+}
+
+//! The linear image over the buffer's memory for this copy, VK_NULL_HANDLE if it can't be one (lock held).
+static VkImage rd_image(const struct nm_entry *e, VkBuffer dst, const VkBufferImageCopy *r)
+{
+	const uint32_t s = nm_hash((VkImage)dst) % RD_BUFS;
+	if (!mem_cache_on() || rd_bufs[s].buf != (uint64_t)dst)
+		return VK_NULL_HANDLE;
+	const VkDeviceMemory mem = rd_bufs[s].mem;
+	const uint32_t ms = nm_hash((VkImage)mem) % RD_MEMS;
+	if (rd_mems[ms].mem != (uint64_t)mem ||
+	    (e->fmt != VK_FORMAT_B8G8R8A8_UNORM && e->fmt != VK_FORMAT_R8G8B8A8_UNORM))
+		return VK_NULL_HANDLE;
+	const struct q1_readback q = {r->imageExtent.width, r->imageExtent.height, r->bufferRowLength, r->bufferImageHeight,
+	                              rd_bufs[s].off + r->bufferOffset, rd_mems[ms].size};
+	int slot = -1;
+	for (int k = 0; k < RD_MAX; k++) {
+		if (rd_tab[k].img == VK_NULL_HANDLE)
+			slot = k;
+		else if (rd_tab[k].dev == e->dev && rd_tab[k].mem == mem && rd_tab[k].off == q.offset && rd_tab[k].fmt == e->fmt &&
+		         rd_tab[k].w == q.w && rd_tab[k].h == q.h)
+			return rd_tab[k].img;
+	}
+	PFN_vkGetImageMemoryRequirements reqs =
+	    (PFN_vkGetImageMemoryRequirements)down_gdpa(e->dev, "vkGetImageMemoryRequirements");
+	PFN_vkGetImageSubresourceLayout layout =
+	    (PFN_vkGetImageSubresourceLayout)down_gdpa(e->dev, "vkGetImageSubresourceLayout");
+	PFN_vkBindImageMemory bind = (PFN_vkBindImageMemory)down_gdpa(e->dev, "vkBindImageMemory");
+	if (slot < 0 || !reqs || !layout || !bind)
+		return VK_NULL_HANDLE;
+	const VkImageCreateInfo ci = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = e->fmt,
+		.extent = {q.w, q.h, 1},
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_LINEAR,
+		.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	};
+	VkImage img;
+	if (real_create_image(e->dev, &ci, NULL, &img) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	VkMemoryRequirements mr;
+	VkSubresourceLayout l;
+	reqs(e->dev, img, &mr);
+	layout(e->dev, img, &(VkImageSubresource){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}, &l);
+	const bool fits = !l.offset && q1_readback_direct(&q, l.rowPitch, mr.size, mr.alignment);
+	static bool said[2];
+	if (!said[fits]) {
+		said[fits] = true;
+		fprintf(stderr, "quest1_vkshim[%d]: readback %ux%u row %u at %llu of %llu: %s\n", (int)getpid(), q.w, q.h,
+		        q.row_length, (unsigned long long)q.offset, (unsigned long long)q.memory_size,
+		        fits ? "straight into the buffer" : "in two steps");
+	}
+	if (!fits || bind(e->dev, img, mem, q.offset) != VK_SUCCESS) {
+		real_destroy_image(e->dev, img, NULL);
+		return VK_NULL_HANDLE;
+	}
+	rd_tab[slot] = (struct rd_image){e->dev, mem, q.offset, e->fmt, q.w, q.h, img};
+	return img;
+}
+
 static VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBufferNoMutable(VkCommandBuffer cb, VkImage src, VkImageLayout layout,
                                                                VkBuffer dst, uint32_t n, const VkBufferImageCopy *r)
 {
@@ -558,21 +703,42 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBufferNoMutable(VkCommandBuffer 
 	int s = nm_find(src);
 	if (s >= 0)
 		e = nm_tab[s];
-	VkImage st = VK_NULL_HANDLE;
+	VkImage st = VK_NULL_HANDLE, direct = VK_NULL_HANDLE;
 	if (s >= 0 && e.w && (uint64_t)e.w * e.h >= RB_MIN_PIXELS && n >= 1 && n <= 4) {
 		bool ok = true;
 		for (uint32_t k = 0; k < n; k++)
 			ok &= r[k].imageSubresource.aspectMask == VK_IMAGE_ASPECT_COLOR_BIT && r[k].imageSubresource.mipLevel == 0 &&
 			      r[k].imageSubresource.baseArrayLayer == 0 && r[k].imageSubresource.layerCount == 1;
-		if (ok)
+		if (ok && n == 1 && r[0].imageExtent.depth == 1)
+			direct = rd_image(&e, dst, r);
+		if (ok && !direct)
 			st = rb_image(e.dev, e.fmt, e.w, e.h);
 	}
 	pthread_mutex_unlock(&nm_lock);
 	static PFN_vkCmdPipelineBarrier barrier;
 	static PFN_vkCmdBlitImage copy;
-	if (st && (!barrier || !copy)) {
+	if ((st || direct) && (!barrier || !copy)) {
 		barrier = (PFN_vkCmdPipelineBarrier)down_gdpa(e.dev, "vkCmdPipelineBarrier");
 		copy = (PFN_vkCmdBlitImage)down_gdpa(e.dev, "vkCmdBlitImage");
+	}
+	if (direct && barrier && copy) {
+		const VkImageMemoryBarrier b = {
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = direct,
+			.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+		};
+		barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+		const VkOffset3D o = r[0].imageOffset;
+		const int32_t w = (int32_t)r[0].imageExtent.width, h = (int32_t)r[0].imageExtent.height;
+		const VkImageBlit c = {r[0].imageSubresource, {o, {o.x + w, o.y + h, 1}},
+		                       {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {w, h, 1}}};
+		copy(cb, src, layout, direct, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c, VK_FILTER_NEAREST);
+		return; // the application's own barrier makes the memory's writes visible to the host
 	}
 	if (!st || !barrier || !copy) {
 		real_copy_image_to_buffer(cb, src, layout, dst, n, r);
@@ -625,6 +791,14 @@ static PFN_vkVoidFunction no_mutable_proc(const char *name, PFN_vkVoidFunction n
 	if (strcmp(name, "vkCreateImageView") == 0) {
 		real_create_image_view = (PFN_vkCreateImageView)next;
 		return (PFN_vkVoidFunction)CreateImageViewNoMutable;
+	}
+	if (strcmp(name, "vkBindBufferMemory") == 0) {
+		rd_real_bind = (PFN_vkBindBufferMemory)next;
+		return (PFN_vkVoidFunction)rd_BindBufferMemory;
+	}
+	if (strcmp(name, "vkBindBufferMemory2") == 0 || strcmp(name, "vkBindBufferMemory2KHR") == 0) {
+		rd_real_bind2 = (PFN_vkBindBufferMemory2)next;
+		return (PFN_vkVoidFunction)rd_BindBufferMemory2;
 	}
 	if (strcmp(name, "vkCmdCopyImageToBuffer") == 0) {
 		real_copy_image_to_buffer = (PFN_vkCmdCopyImageToBuffer)next;
@@ -742,8 +916,12 @@ static void *mc_thread(void *arg)
 static VKAPI_ATTR VkResult VKAPI_CALL mc_AllocateMemory(VkDevice d, const VkMemoryAllocateInfo *ai,
                                                         const VkAllocationCallbacks *alloc, VkDeviceMemory *out)
 {
-	if (ai->pNext || alloc || ai->allocationSize < MC_MIN)
-		return mc_real_alloc(d, ai, alloc, out);
+	if (ai->pNext || alloc || ai->allocationSize < MC_MIN) {
+		const VkResult r = mc_real_alloc(d, ai, alloc, out);
+		if (r == VK_SUCCESS && ai->allocationSize >= MC_MIN)
+			rd_memory(*out, ai->allocationSize);
+		return r;
+	}
 	pthread_mutex_lock(&mc_lock);
 	for (uint32_t i = 0; i < MC_SLOTS; i++) {
 		struct mc_entry *e = &mc_tab[i];
@@ -753,6 +931,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc_AllocateMemory(VkDevice d, const VkMemo
 			mc_cached_bytes -= e->size;
 			*out = e->m;
 			pthread_mutex_unlock(&mc_lock);
+			rd_memory(*out, ai->allocationSize);
 			return VK_SUCCESS;
 		}
 	}
@@ -764,12 +943,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL mc_AllocateMemory(VkDevice d, const VkMemo
 		if (e)
 			*e = (struct mc_entry){*out, d, ai->allocationSize, ai->memoryTypeIndex, false, false, 0};
 		pthread_mutex_unlock(&mc_lock);
+		rd_memory(*out, ai->allocationSize);
 	}
 	return r;
 }
 
 static VKAPI_ATTR void VKAPI_CALL mc_FreeMemory(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks *alloc)
 {
+	if (m != VK_NULL_HANDLE && real_destroy_image)
+		rd_forget(d, m); // before it can be handed out again
 	if (m == VK_NULL_HANDLE || alloc) {
 		mc_real_free(d, m, alloc);
 		return;
@@ -864,6 +1046,8 @@ void shim_device_destroyed(VkDevice device)
 		}
 	}
 	pthread_mutex_unlock(&mc_lock);
+	if (real_destroy_image)
+		rd_forget(device, VK_NULL_HANDLE);
 	pthread_mutex_lock(&nm_lock);
 	PFN_vkFreeMemory free_mem = (PFN_vkFreeMemory)down_gdpa(device, "vkFreeMemory");
 	for (int k = 0; k < rb_n;) {

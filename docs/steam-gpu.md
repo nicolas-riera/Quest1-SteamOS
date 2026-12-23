@@ -11,6 +11,40 @@ GL implementation parts: (gl=egl-angle,angle=vulkan)
 GL_RENDERER: ANGLE (Qualcomm, Vulkan 1.1.128 (Adreno (TM) 540 (0x05040001)), Qualcomm Technologies Inc. Adreno Vulkan Driver-512.555.0)
 ```
 
+## 2026-12-23: a page's frame read back straight into its buffer: 13.8 -> 11.3 ms of GPU
+
+While SteamVR runs, each frame of Steam's page is read back by the GPU process for the browser. Since 2026-12-03 the shim did it
+in two steps, a blit into an uncompressed image it kept, then a copy of that into the buffer. The blit now goes into a linear image
+laid over the buffer's own memory (`rd_image`, quest1_vkshim.c), when the rows of both fall on the same bytes
+(`quest1_readback.h`, `test_readback_direct.c`); in any other case the two steps stay, as for the bar's 450 pixel wide pages.
+The driver does not list the cached memory type for a linear image, but takes it.
+
+Alone on the GPU (a test program, 1920x1088, 20 copies a way, twice): 3.0 ms in two steps, 0.95 ms straight; the driver's own copy
+3.1. In Steam, panels on at brightness 2, nobody wearing the headset, both ways alternated in one session by a test build:
+
+| | two steps | straight |
+| --- | ---: | ---: |
+| GPU time of a page frame, a box animated (medians of 6 one-second kgsl traces a way) | 13.81 ms (13.07-14.47) | 11.33 (11.03-12.47) |
+| page frames a second in those (GPU 98-100 % busy) | 21.2 | 23.8 |
+| `uibench.py`, frames a second: pointer to another tile (18) | 18.8 | 21.3 |
+| wheel down / up (6 each) | 21.7 / 23.1 | 25.4 / 26.3 |
+| quick settings opened / closed (6 each) | 16.4 / 15.8 | 16.8 / 18.5 |
+| last frame of these, ms | 1062, 1466 / 2185, 1365 / 1589 | 1052, 1403 / 2080, 1309 / 1548 |
+| vrcompositor, fps | 71.5 | 71.5 |
+
+So the movement is smoother (+13 to +17 % for the pointer and the wheel); an answer does not come much sooner: that is Steam's
+JavaScript. Same pixels: on the still page at three scroll positions, 0 of 3450 cells of the frames uploaded differ (a hash of every
+4th pixel of every 4th row). Installed, 5.5 minutes of the same actions: no crash, the GPU process between 277 and 328 MB of GPU
+memory, the browser's at 418-422 MB after its first 90 s. Not looked at by anyone wearing the headset, and not tried with the Flatpak
+Chromium, which has the same shim.
+
+- **The GPU page faults at `5CF978A00` come all the time Steam's page moves**, not only after a restart as written below: 28 in 42
+  actions in two steps, 24 in 42 straight, 2 at each turn of the wheel upwards. Harmless as far as seen.
+- **Next: the frame's last pass.** After the readback each frame draws the whole page once more, 1920x1080 in RGBA (2.1 of the
+  frame's 15.2 Mpixels), into an image of its own that no barrier hands to a reader: likely the "screen" of Chromium's off-screen output,
+  which is never shown. A first rule, "drawn whole 60 times in a row and never read", left out other targets (1920x1088) one of
+  which was then read: an old picture for a frame. Not kept. That one image has to be recognised for sure.
+
 ## 2026-12-20: black after the Steam logo while the GPU node was still inaccessible
 
 On an installed Quest 1, the boot journal recorded 40 Adreno errors opening `/dev/kgsl-3d0` (permission
