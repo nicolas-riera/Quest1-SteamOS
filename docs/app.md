@@ -21,7 +21,7 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
-  on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
+  on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
   finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
