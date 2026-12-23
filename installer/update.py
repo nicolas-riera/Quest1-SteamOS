@@ -233,9 +233,24 @@ def get_tree(a, sr, man):
     return out
 
 
+def check_storage(device):
+    """A repair begins under the files: nothing else ever checks the headset's file system (Android does it at each start), and what a
+    failing storage or a power cut left wrong there only grows. From the micro Linux only: nothing of it may be in use."""
+    r = subprocess.run(["e2fsck", "-f", "-y", device], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    said = [l for l in r.stdout.splitlines() if l.strip() and not re.match(r"e2fsck |Pass \d|Restarting", l)]
+    if r.returncode & ~3:  # 1: corrected, 2: corrected, "restart"
+        raise Error("the headset's file system cannot be repaired: %s" % " / ".join(said[-3:]))
+    if r.returncode:
+        for l in said[:40]:
+            log("storage: %s" % l)
+    log("storage: %s" % ("errors were corrected" if r.returncode else "no error"))
+
+
 def start(a, fresh):
     """Finds what to install and hands over to the update.py of that very version: the one that is installed may be too
     old to know how its successor is made."""
+    if a.whole and a.device and not a.top:
+        check_storage(a.device)
     with mounted(a) as sr, lock(sr):
         if fresh and not State(sr).d.get("fresh"):
             # Before anything that can fail (the network): Android is gone already, and without this the PC's app finds

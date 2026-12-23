@@ -358,6 +358,30 @@ OnUnitActiveSec=15min
 WantedBy=timers.target
 EOF
 
+# the storage's free blocks (q1-trim.sh says when and why); it looks every 10 minutes whether nobody wears the headset
+install -m 755 "$(dirname "$0")/q1-trim.sh" /usr/local/sbin/q1-trim.new && mv /usr/local/sbin/q1-trim.new /usr/local/sbin/q1-trim
+cat > /etc/systemd/system/q1-trim.service <<'EOF'
+[Unit]
+Description=Tell the storage its free blocks, every 3 days while nobody wears the headset
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/q1-trim
+Nice=19
+IOSchedulingClass=idle
+EOF
+cat > /etc/systemd/system/q1-trim.timer <<'EOF'
+[Unit]
+Description=Look whether the storage's free blocks can be told now
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # TZ set for every service. With TZ unset, glibc's localtime() frees and strdup()s its copy of the zone name and stats
 # /etc/localtime at every call (tzset_internal); with TZ set and unchanged it returns at once. That malloc is what
 # turned a vrcompositor crash into a hang (2026-12-12, 18:07): glibc found the heap corrupted and aborted with an arena
@@ -370,8 +394,8 @@ printf '[Manager]\nDefaultEnvironment=TZ=:/etc/localtime\n' > /etc/systemd/syste
 
 systemctl daemon-reload
 systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service \
-	quest1-prefetch.service q1-dumps-trim.timer
-systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer
+	quest1-prefetch.service q1-dumps-trim.timer q1-trim.timer
+systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer q1-trim.timer
 [ -x /usr/local/sbin/q1-memguard ] && systemctl restart q1-memguard.service
 sysctl -q --system || true
 echo "holo-perf: zram swap on, sshd protected (restart sshd to apply: systemctl restart sshd)"

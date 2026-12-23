@@ -196,6 +196,15 @@ The boot before is in it only through what is on disk (map, sleep, ADSP, stall r
 journal would need `Storage=persistent`: the whole journal written to flash, at least the 10 MB per 6 hours it grew by
 here, against none now. Not done.
 
+## The storage's free blocks (2026-12-23)
+
+Android tells the flash which blocks are free (`fstrim`) while a headset charges; SteamOS never did (`fstrim.timer` is off in Holo), so
+the storage kept copying around what games and old versions had left, and writing gets slower over the months. `q1-trim`
+(`device/q1-trim.sh`, set up by `holo-perf.sh`) does it every 3 days, only while nobody wears the headset (`/tmp/quest1-unworn`), one GB
+at a time; put on in the middle, it goes on later. Measured on the 64 GB model, 33 of 52 GB in use: 3.7 s for all of it, 50 ms for most
+GBs, 405 ms for the longest. Not `fstrim.timer`: it is due once a week at midnight, and what it missed asleep it does right after the
+start, when the headset is put on.
+
 ## Proposed build
 
 (2026-11 notes, superseded: the system is installed by [`installer/update.py`](../installer/README.md) on the headset itself,

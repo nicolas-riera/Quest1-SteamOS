@@ -213,6 +213,9 @@ SteamVR, Meta's system, the hands' and our files are taken again from their sour
 `pacman -Qkk`, and those with a file that is gone or changed are installed again. What the update keeps, a repair keeps, `/etc` by the
 same rule. The version then starts on trial, as any other. On the headset: 3 min 6 s, 190 MB downloaded.
 
+From the micro Linux it begins with the file system itself (`e2fsck -f -y`): nothing else checks it. Added after that run, not timed on
+the headset yet.
+
 ## The first installer's system
 
 It is the version called `legacy`: `/usr`, `/etc`... at the top of the file system. An update makes the new version beside

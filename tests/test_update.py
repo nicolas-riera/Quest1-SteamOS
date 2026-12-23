@@ -432,6 +432,25 @@ def test_a_repair_makes_every_component_again(world):
     assert read(w.path("home/steamos/save")) == "game"
 
 
+def test_a_repair_begins_with_the_file_system(tmp_path, capsys):
+    import q1net
+    import update
+    img = tmp_path / "disk.img"
+    with open(img, "wb") as f:
+        f.truncate(64 << 20)
+    subprocess.run([*update.MKFS, str(img)], check=True)
+    update.check_storage(str(img))
+    assert "no error" in capsys.readouterr().out
+    subprocess.run(["debugfs", "-w", "-R", "clri <2>", str(img)], check=True, capture_output=True)  # the root folder's inode is gone
+    update.check_storage(str(img))
+    assert "errors were corrected" in capsys.readouterr().out
+    update.check_storage(str(img))
+    assert "no error" in capsys.readouterr().out
+    img.write_bytes(bytes(64 << 20))
+    with pytest.raises(q1net.Error, match="cannot be repaired"):
+        update.check_storage(str(img))
+
+
 def test_our_edits_start_from_the_original_when_only_ours_changes(world):
     assert world.make(2) == 0, read(world.tmp + "/log")
     world.boot()
