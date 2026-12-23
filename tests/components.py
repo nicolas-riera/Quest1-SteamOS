@@ -139,7 +139,7 @@ COMPONENTS = {
                      tests=["tests/test_memguard.py", "src/memguard/test_webtrim.c"],
                      headset="memory pressure; the web UIs' limit while the dashboard is hidden"),
     "q1denoise": dict(owns=["src/q1denoise/"], build="host", lang=C,
-                      entries=[("src/q1denoise/quest1_denoise.c", ["-std=gnu11"])], tests=[],
+                      entries=[("src/q1denoise/quest1_denoise.c", ["-std=gnu11"])], tests=["src/q1denoise/test_denoise.c"],
                       headset="the microphone (ask before any sound)"),
     "q1led": dict(owns=["src/q1led/"], build="host", lang=C, entries=[("src/q1led/q1led.c", ["-std=gnu11"])],
                   tests=[], headset="the LED's colours"),

@@ -130,3 +130,18 @@ def test_adsp_back_before_it_was_seen_away(adsp):
     (adsp.dir / "crash_count").write_text("1\n")
     assert adsp.step()
     assert adsp.calls[0] == "suspend-sink quest1-output 1" and adsp.calls[-1] == "pacat --raw --device=quest1-output"
+
+
+def test_periods_of_the_card_and_the_echo_canceller_agree():
+    # one quantum for the output, the microphone and WebRTC's 480-sample blocks (crackle at 1024, 2026-11-17), and as much
+    # sound ahead of the ADSP as with the 960-sample periods (docs/audio.md, 2026-12-23)
+    text = SOURCE.read_text(encoding="utf-8")
+    conf = text[text.index("pipewire.conf.d/50-quest1-audio.conf <<'EOF'"):]
+    conf = conf[:conf.index("\nEOF\n")]
+    sink, source = conf.split("factory.name = api.alsa.pcm.source")
+    period = [int(re.search(r"api\.alsa\.period-size = (\d+)", c).group(1)) for c in (sink, source)]
+    assert period[0] == period[1] and period[0] % 480 == 0
+    assert re.search(r"node\.latency = %d/48000" % period[0], text)
+    headroom = int(re.search(r"api\.alsa\.headroom = (\d+)", sink).group(1))
+    assert period[0] + headroom >= 960
+    assert "headroom" not in source

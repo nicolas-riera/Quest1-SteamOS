@@ -9,8 +9,11 @@
  * microphone open. WebRTC's noise suppressor was tried before and turned off (2026-12-08): it cut 9-21 % of the
  * voice's 20 ms frames by over 6 dB. This is a plain short-time spectral filter made for a steady noise:
  *
- *   - 512-sample frames (10.7 ms at 48 kHz), half overlapping, square-root Hann windows in and out (they add up
- *     to one), so a gain of 1 gives back the input exactly, 512 samples late;
+ *   - 512-sample frames (10.7 ms at 48 kHz), one every 128, seen through a window that rises slowly and falls over the
+ *     last 128 samples; only the last 256 samples of each frame are given out, through a window of their own (the two
+ *     windows' product adds up to one), so a gain of 1 gives back the input exactly, 256 samples (5.3 ms) late. Until
+ *     2026-12-23 the frames were half overlapping and given out whole, 512 samples late: the same frequencies told
+ *     apart, for 5.3 ms more of a voice's latency (issue #15);
  *   - the noise's power per frequency learnt all the time with the speech presence probability estimator of
  *     Gerkmann and Hendriks (2012): a frame where speech is likely changes the estimate little, so it follows the
  *     fan when it speeds up or slows down, and starts from the first frames heard;
@@ -29,8 +32,10 @@
 #include <string.h>
 
 #define N 512        /* frame */
-#define H (N / 2)    /* hop */
+#define H (N / 4)    /* hop */
+#define S (2 * H)    /* the end of a frame that is given out */
 #define K (N / 2 + 1) /* bins */
+#define FIRST (4 * N / H) /* frames, 43 ms: the noise's first estimate */
 #ifndef DN_SPEECH_SNR
 #define DN_SPEECH_SNR 6.3f     /* a frame 8 dB over the noise (150 Hz-4 kHz) is speech */
 #endif
@@ -40,9 +45,11 @@
 
 struct dn {
 	float rate;
-	float win[N];          /* sqrt Hann (periodic) */
+	float win[N];          /* the frame's window */
+	float wout[S];         /* its end's, on the way out */
+	float wr[N / 2], wi[N / 2]; /* the transform's roots of one */
 	float in[N];           /* the last N input samples */
-	float ola[N];          /* overlap-add of the frames' outputs */
+	float ola[S];          /* overlap-add of the frames' outputs */
 	float outq[H];         /* samples ready to give out */
 	unsigned fill, outpos; /* new samples in in[] since the last frame; read position in outq */
 	float re[N], im[N];
@@ -60,7 +67,7 @@ struct dn {
 	const float *p_red;
 };
 
-static void fft(float *re, float *im, int inv)
+static void fft(const struct dn *d, float *re, float *im, int inv)
 {
 	for (unsigned i = 1, j = 0; i < N; i++) {
 		unsigned bit = N >> 1;
@@ -73,18 +80,13 @@ static void fft(float *re, float *im, int inv)
 		}
 	}
 	for (unsigned len = 2; len <= N; len <<= 1) {
-		double a = (inv ? 2 : -2) * M_PI / len;
-		float wr = (float)cos(a), wi = (float)sin(a);
 		for (unsigned i = 0; i < N; i += len) {
-			float cr = 1, ci = 0;
 			for (unsigned k = 0; k < len / 2; k++) {
 				unsigned p = i + k, q = p + len / 2;
+				float cr = d->wr[k * (N / len)], ci = inv ? -d->wi[k * (N / len)] : d->wi[k * (N / len)];
 				float tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr;
 				re[q] = re[p] - tr; im[q] = im[p] - ti;
 				re[p] += tr; im[p] += ti;
-				float nr = cr * wr - ci * wi;
-				ci = cr * wi + ci * wr;
-				cr = nr;
 			}
 		}
 	}
@@ -109,7 +111,14 @@ static void dn_init(struct dn *d, float rate)
 	memset(d, 0, sizeof *d);
 	d->rate = rate;
 	for (unsigned i = 0; i < N; i++)
-		d->win[i] = sqrtf(0.5f - 0.5f * cosf(2 * (float)M_PI * i / N));
+		d->win[i] = i < N - H ? sqrtf(0.5f - 0.5f * cosf((float)M_PI * i / (N - H)))
+		                      : sqrtf(0.5f + 0.5f * cosf((float)M_PI * (i - (N - H)) / H));
+	for (unsigned i = 0; i < S; i++)
+		d->wout[i] = i < H ? (0.5f - 0.5f * cosf((float)M_PI * i / H)) / d->win[N - S + i] : d->win[N - S + i];
+	for (unsigned i = 0; i < N / 2; i++) {
+		d->wr[i] = (float)cos(2 * M_PI * i / N);
+		d->wi[i] = (float)-sin(2 * M_PI * i / N);
+	}
 	d->reduction_db = 18;
 	d->gmin = powf(10, -18 / 20.f);
 	dn_reset(d);
@@ -123,20 +132,21 @@ static void dn_frame(struct dn *d)
 	const float a_dd = powf(0.98f, hop_ms / 16.f);    /* decision-directed */
 	const float xi_h1 = 31.62f;                       /* 15 dB: the SNR assumed when speech is present */
 	const float g_h1 = xi_h1 / (1 + xi_h1);
+	const float a_pbar = powf(0.9f, hop_ms / 5.333f); /* speech presence, smoothed */
 	const float xi_min = 0.00316f;                    /* -25 dB */
 
 	for (unsigned i = 0; i < N; i++) {
 		d->re[i] = d->in[i] * d->win[i];
 		d->im[i] = 0;
 	}
-	fft(d->re, d->im, 0);
+	fft(d, d->re, d->im, 0);
 
 	unsigned f = d->frames++;
 	/* Is someone talking in this frame? The power over the noise's, 150 Hz-4 kHz: 8 dB over counts (6 dB also
 	 * took the fan's own swells, +3-5 dB over 20 ms, for speech, 4 % of its frames: 0.3 % at 8 dB). A voice
 	 * holds the floor high (little taken anywhere in the frame) for 150 ms after it, so the words, their starts
 	 * and ends keep their spectrum whole; between words the floor goes down to the reduction asked. */
-	if (f >= 8) {
+	if (f >= FIRST) {
 		unsigned k0 = (unsigned)(150.f * N / d->rate), k1 = (unsigned)(4000.f * N / d->rate);
 		float sp = 0, sn = 0;
 		for (unsigned k = k0; k <= k1 && k < K; k++) {
@@ -159,7 +169,7 @@ static void dn_frame(struct dn *d)
 	for (unsigned k = 0; k < K; k++) {
 		float P = d->re[k] * d->re[k] + d->im[k] * d->im[k];
 		float g;
-		if (f < 8) {
+		if (f < FIRST) {
 			/* the first 43 ms: take what is heard as the noise, pass it through */
 			d->lambda[k] = f ? d->lambda[k] + (P - d->lambda[k]) / (f + 1) : P;
 			d->prev[k] = P;
@@ -169,7 +179,7 @@ static void dn_frame(struct dn *d)
 			float gamma = P / lam;
 			/* speech presence probability, then the noise estimate (Gerkmann & Hendriks) */
 			float pr = 1.f / (1.f + (1 + xi_h1) * expf(-gamma * g_h1));
-			d->pbar[k] = 0.9f * d->pbar[k] + 0.1f * pr;
+			d->pbar[k] = a_pbar * d->pbar[k] + (1 - a_pbar) * pr;
 			if (d->pbar[k] > 0.99f && pr > 0.99f)
 				pr = 0.99f;
 			d->lambda[k] = a_noise * lam + (1 - a_noise) * ((1 - pr) * P + pr * lam);
@@ -190,13 +200,13 @@ static void dn_frame(struct dn *d)
 			d->im[N - k] = -d->im[k];
 		}
 	}
-	fft(d->re, d->im, 1);
+	fft(d, d->re, d->im, 1);
 
-	for (unsigned i = 0; i < N; i++)
-		d->ola[i] += d->re[i] / N * d->win[i];
+	for (unsigned i = 0; i < S; i++)
+		d->ola[i] += d->re[N - S + i] / N * d->wout[i];
 	memcpy(d->outq, d->ola, sizeof d->outq);
-	memmove(d->ola, d->ola + H, (N - H) * sizeof *d->ola);
-	memset(d->ola + N - H, 0, H * sizeof *d->ola);
+	memmove(d->ola, d->ola + H, (S - H) * sizeof *d->ola);
+	memset(d->ola + S - H, 0, H * sizeof *d->ola);
 	d->outpos = 0;
 }
 
