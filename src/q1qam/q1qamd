@@ -24,6 +24,7 @@ SETTINGS = [os.path.expanduser("~/.local/share/Steam/config/steamvr.vrsettings")
 DEFAULTS = os.environ.get("Q1QAM_DEFAULTS", "/opt/quest1-steamvr/quest1/resources/settings/default.vrsettings")
 RUNDIR = os.environ.get("RUNTIME_DIRECTORY", "/run/q1qam")
 ICON = os.environ.get("Q1QAM_ICON", "/usr/local/share/q1qam/icon.png")
+Q1LANG = os.environ.get("Q1QAM_LANG", "/usr/local/lib/q1lang")
 TOKEN = secrets.token_hex(16)
 
 
@@ -485,8 +486,23 @@ def icon_uri():
         return ""
 
 
+def menu_words():
+    """(the headset's language by Steam's registry, the tab's words in every other language than English). The script
+    asks Steam for the language itself; the registry's is its fallback. ("english", {}) without src/q1lang: English."""
+    try:
+        sys.path.insert(0, Q1LANG)
+        import q1lang
+        keys = ("qam.", "color.", "effect.")
+        return q1lang.steam_language(), {name: {k: v for k, v in q1lang.words(name).items() if k.startswith(keys)}
+                                         for name, code in q1lang.STEAM.items() if code != "en"}
+    except Exception as e:
+        log("no words, the tab is in English:", e)
+        return "english", {}
+
+
 def script():
-    cfg = json.dumps({"port": PORT, "token": TOKEN, "icon": icon_uri()})
+    lang, words = menu_words()
+    cfg = json.dumps({"port": PORT, "token": TOKEN, "icon": icon_uri(), "lang": lang, "words": words})
     return "window.__q1qamConfig=%s;\n%s" % (cfg, open(os.path.join(HERE, "inject.js")).read())
 
 
