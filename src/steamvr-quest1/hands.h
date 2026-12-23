@@ -11,16 +11,28 @@ namespace q1hands {
 
 constexpr int kBones = 31; // OpenVR's hand skeleton, eBone_Count
 
-struct Frame
+//! What changes from one update of q1handsd to the next, with or without a new sample
+struct FrameNow
 {
 	bool valid = false;   //!< q1handsd is running and fresh
 	bool handsMode = false; //!< the system is in hand tracking mode (the controller constellation is off)
-	bool tracked = false; //!< this hand has a pose
-	int64_t sampleNs = 0; //!< CLOCK_MONOTONIC time of the hand sample
 	int64_t headNs = 0;   //!< CLOCK_MONOTONIC time of headRot/headPos (q1handsd's read, newer than the sample)
 	bool headValid = false;
 	double headRot[4] = {1, 0, 0, 0}; //!< w, x, y, z; the head at headNs, in libossdk's tracking space
 	double headPos[3] = {};
+	bool controllerInHand = false; //!< libossdk's own detection for this hand's controller
+	bool controllerConnected = false;
+	//! this hand's controller read from libossdk directly (in hands mode OpenXR reports a sleeping controller as
+	//! disconnected with nothing pressed): how many uses started (a press or touch beginning, trigger or grip pulled,
+	//! libossdk's "in hand"), and how fast it turns (-1 no pose)
+	uint32_t controllerEvents = 0;
+	double controllerAngVel = -1;
+};
+
+struct Frame : FrameNow
+{
+	bool tracked = false; //!< this hand has a pose
+	int64_t sampleNs = 0; //!< CLOCK_MONOTONIC time of the hand sample
 	//! the skeleton's frame (wrist; fingers' model space as in SteamVR's hand skeleton), tracking space
 	double rot[4] = {1, 0, 0, 0}; //!< w, x, y, z
 	double pos[3] = {};
@@ -42,13 +54,6 @@ struct Frame
 	double joints[24][3] = {}; //!< Meta's 24 joints in the skeleton frame (wrist at the origin), meters
 	double palmDev[3] = {};    //!< out of the palm, in the skeleton frame
 	double pinchDist = 1;      //!< thumb tip to index tip, meters
-	bool controllerInHand = false; //!< libossdk's own detection for this hand's controller
-	bool controllerConnected = false;
-	//! this hand's controller read from libossdk directly (in hands mode OpenXR reports a sleeping controller as
-	//! disconnected with nothing pressed): how many uses started (a press or touch beginning, trigger or grip pulled,
-	//! libossdk's "in hand"), and how fast it turns (-1 no pose)
-	uint32_t controllerEvents = 0;
-	double controllerAngVel = -1;
 };
 
 //! The newest sample of hand `h` (0 left, 1 right).
