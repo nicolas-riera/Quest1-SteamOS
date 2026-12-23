@@ -117,3 +117,41 @@ Not tested: Steam's page itself (needs the user's Steam UI).
 1. Copy `q1pairing` to the headset, run as steamos with `QUEST1_PAIR_DRYRUN=1 QUEST1_PAIR_SIM=1`, open Steam Settings > Controllers >
    Add a new controller (SteamVR must be running, Frame identity): expect "Searching..." and the simulated controller after 4 s.
 2. Check /tmp log shows `request: start_pairing` on page open and `stop_pairing` on leaving. Only then consider the real helper.
+
+## The controllers in Steam's settings (2026-12-23, issue #167)
+Why no Touch controller was ever listed under Settings > Controller, read from Steam's UI bundles and `steamclient.so`
+/ `vrclient.so` (copies on the PC, deleted afterwards; nothing patched) [V = read in the code, not run]:
+* The page lists **Steam Input's** gamepads, not the pairing state of `frame_controller_pairing`. Nothing our pairing
+  service answers can add an entry [V].
+* On a Steam Frame the entry is one virtual gamepad for both controllers, "Steam Frame Controllers"
+  (`controller_steamframe_pair`, type 21), made by the client (`hiddevicesteamvr.cpp`) only when the controller of a
+  hand has `Prop_ControllerType_String` `roy`, `roy_k2v3` or `frame_controller` [V]. Ours say `oculus_touch`.
+* With that pad the page's own left and right Identify and Forget would use our `pairing_state` and serials [V].
+* The pad's input does not need Valve's missing driver: `vrclient.so` fills it (`IVRSteamPrivate_032`) from the
+  device's input paths. It reads X and Y on the **right** controller only, as the Frame has them: a Touch pad would
+  have no left X / Y, and no d-pad, view or bumpers [V].
+
+Not done, and why:
+* Saying `frame_controller` in the driver: the controller type is what games' bindings are chosen by, so every Touch
+  binding would be lost.
+* Saying it to the Steam client alone (a preloaded shim over its SteamVR interfaces): not tried. It would give Steam a
+  new gamepad in games, without left X / Y. That is a choice for the maintainer, not a side effect of a settings list.
+
+What Steam's "Add a new controller" page does allow: Identify and Forget for each **connected** controller, "Forget
+all" and "Disconnect all" (the last does nothing here, see "Install"). It never shows a paired controller that is
+off, and never asks to forget only the disconnected ones.
+
+So the list is in our quick menu tab ("Oculus Quest", docs/steam-quick-menu.md): one block per paired controller with
+its side, whether it is connected, its charge, **Identify** (connected ones: the driver's buzz) and **Forget** (a second
+press confirms; `q1-pair-hal unpair`, which stops both controllers' input for about a second). Two controllers paired
+for one hand are both listed, with "Quest 1" / "Quest 2" when the controller file has the type. Controller ids stay in
+q1qamd. There are no other settings: nothing else in Steam's controller page would have an effect on these.
+
+Two faults found on the way, fixed in q1pairing:
+* Both controllers of a hand have the same serial for Steam, so its Forget unpaired both. Now only the connected one
+  (both only if neither is).
+* `/run/q1track/controllers` keeps a forgotten controller (fakelogd only adds what the HAL logs), so it stayed listed.
+  Now what `q1-pair-hal paired` no longer names is left out, in Steam's page and in the tab.
+
+Checked: unit tests (test_pair_list.cpp, tests/test_q1qam_controllers.py). **Not checked on the headset**: the tab's
+section as drawn, the buzz, a real Forget, and the HAL's `paired` answer after one.

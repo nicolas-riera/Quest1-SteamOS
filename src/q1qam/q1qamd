@@ -3,7 +3,7 @@
 #  - the injector: follows Steam's CEF debug port (127.0.0.1:8080, Steam's own, on while Steam's
 #    .cef-enable-remote-debugging file exists), finds the Steam UI's JS context (SharedJSContext) and runs inject.js in
 #    it, again after a UI reload or a Steam restart. It never creates or closes a target.
-#  - a small HTTP service on 127.0.0.1 only, that the injected panel talks to: GET /state, POST /hands, GET/POST /led (the power LED). Every request
+#  - a small HTTP service on 127.0.0.1 only, that the injected panel talks to: GET /state, POST /hands, GET/POST /controllers, GET/POST /led (the power LED). Every request
 #    needs the token, random at each start, which only the injected script (and root/steamos on the headset, in
 #    $RUNTIME_DIRECTORY/token) gets.
 # Runs as user steamos (the request file in /tmp must be owned by steamos: /tmp has protected_regular).
@@ -12,7 +12,7 @@
 # /tmp/quest1-hands-mode ("off", "controllers" or "hands").
 # Stdlib only. The WebSocket client is written here (the headset has no websocket package); the same idea as
 # tools/headset-dev/cdp2.py.
-import base64, http.server, json, os, re, secrets, select, socket, struct, subprocess, sys, threading, time, urllib.request
+import base64, hashlib, http.server, json, os, re, secrets, select, socket, struct, subprocess, sys, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CDP = ("127.0.0.1", 8080)
@@ -90,6 +90,97 @@ def request_mode(mode):
         f.write(mode)
     os.replace(tmp, REQ_FILE)
     return True
+
+
+# ---- the Touch controllers (docs/controller-pairing.md) ----
+# Steam's Settings > Controller lists no Touch controller, so our tab does: side, connected, charge, identify, forget.
+# The list is the sensors HAL's as fakelogd writes it ("<id> <1 left|2 right> <connected> [type: 2 Quest 1, 4 Quest 2]"
+# a line), the charge "<first 8 hex of the id> <percent>". The ids stay here: the panel gets a key made with the token.
+# Forget is q1-pair-hal's unpair (as q1-pairing does for Steam's page); the file keeps a forgotten controller, so only
+# what `q1-pair-hal paired` still names is shown. Identify is the driver's buzz (controllers.cpp, PollRequests).
+CTL_FILE, CTL_BATTERY = "/run/q1track/controllers", "/run/q1track/ctlbattery"
+IDENTIFY = "/run/q1pairing/identify"
+PAIR_HAL = os.environ.get("QUEST1_PAIR_CMD") or "/usr/local/libexec/q1-pair-hal"
+MODELS = {"2": "Quest 1", "4": "Quest 2"}
+PAIRED_S = 30
+_paired = {"mtime": None, "until": 0.0, "ids": None}
+_forget_lock = threading.Lock()
+
+
+def pair_hal(*args):
+    """Its output, None when it failed or is not there."""
+    try:
+        r = subprocess.run([PAIR_HAL] + list(args), capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def paired_ids():
+    """The ids the HAL has paired (None: it did not answer), asked when the list changes, and every PAIRED_S."""
+    try:
+        m = os.stat(CTL_FILE).st_mtime_ns
+    except OSError:
+        return None
+    if m != _paired["mtime"] or time.monotonic() >= _paired["until"]:
+        out = pair_hal("paired")
+        ids = None if out is None else {l.lower() for l in out.split() if re.fullmatch(r"[0-9a-fA-F]{16}", l)}
+        _paired.update(mtime=m, until=time.monotonic() + PAIRED_S, ids=ids)
+    return _paired["ids"]
+
+
+def _lines(path):
+    try:
+        with open(path) as f:
+            return [l.split() for l in f]
+    except OSError:
+        return []
+
+
+def controller_list():
+    """The paired controllers, left before right, with their ids (not for the panel: see controllers())."""
+    ids = paired_ids()
+    charge = {p[0]: int(p[1]) for p in _lines(CTL_BATTERY) if len(p) == 2 and p[1].isdigit()}
+    out = []
+    for p in _lines(CTL_FILE):
+        if len(p) < 2 or not re.fullmatch(r"[0-9a-fA-F]{16}", p[0]) or p[1] not in ("1", "2"):
+            continue
+        if ids is not None and p[0].lower() not in ids:
+            continue
+        connected = len(p) < 3 or p[2] != "0"
+        out.append({"id": p[0], "hand": "left" if p[1] == "1" else "right", "connected": connected,
+                    # the last level stays in the file once a controller is off
+                    "battery": charge.get(p[0][:8]) if connected else None,
+                    "model": MODELS.get(p[3]) if len(p) > 3 else None,
+                    "key": hashlib.sha256((TOKEN + p[0]).encode()).hexdigest()[:12]})
+    return sorted(out, key=lambda c: (c["hand"] != "left", not c["connected"], c["id"]))
+
+
+def controllers():
+    identify = os.path.isdir(os.path.dirname(IDENTIFY))
+    return [dict({k: v for k, v in c.items() if k != "id"}, identify=identify and c["connected"]) for c in controller_list()]
+
+
+def controller_do(req):
+    c = next((c for c in controller_list() if c["key"] == req.get("key")), None)
+    if not c:
+        return False
+    if req.get("do") == "identify" and c["connected"]:
+        try:
+            tmp = "%s.%d.tmp" % (IDENTIFY, os.getpid())
+            with open(tmp, "w") as f:
+                f.write(c["hand"])
+            os.replace(tmp, IDENTIFY)
+        except OSError:
+            return False
+        return True
+    if req.get("do") == "forget":
+        with _forget_lock:
+            ok = pair_hal("unpair", c["id"]) is not None
+            _paired["until"] = 0.0
+        log("forget the %s controller: %s" % (c["hand"], "done" if ok else "failed"))
+        return ok
+    return False
 
 
 # ---- the power LED (src/q1led, docs/power-led.md) ----
@@ -356,7 +447,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self._authed():
-            if self.path == "/state":
+            if self.path == "/controllers":
+                self._send(200, json.dumps(controllers()).encode())
+            elif self.path == "/state":
                 self._send(200, json.dumps(state()).encode())
             elif self.path == "/led/color":
                 self._send(200, json.dumps({"color": led_color()}).encode())
@@ -368,13 +461,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._authed():
             return
-        if self.path not in ("/hands", "/led"):
+        if self.path not in ("/hands", "/led", "/controllers"):
             return self._send(404, b"{}")
         try:
             n = min(int(self.headers.get("Content-Length", "0")), 1024)
             body = json.loads(self.rfile.read(n))
             if self.path == "/led":
                 return self._send(200, json.dumps({"ok": led_set(body) if isinstance(body, dict) else False}).encode())
+            if self.path == "/controllers":
+                return self._send(200, json.dumps({"ok": controller_do(body) if isinstance(body, dict) else False}).encode())
             mode = body.get("mode")
         except (ValueError, AttributeError):
             return self._send(400, b"{}")
