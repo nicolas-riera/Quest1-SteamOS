@@ -163,6 +163,16 @@ def test_the_test_version_holds_the_commits_sources(w, tmp_path):
         assert z.read("repo/device/x.sh") == b"echo 1\n"
 
 
+def test_headsets_do_not_download_what_only_a_pc_uses():
+    """The website came with 9 MB more for each installation and update (2026-12-23)."""
+    if not os.path.exists(os.path.join(ROOT, ".git")):
+        pytest.skip("not a git checkout")
+    out = subprocess.run(["git", "ls-files", "--", ".", *releases.NOT_FOR_HEADSETS], cwd=releases.ROOT, capture_output=True,
+                         text=True, check=True).stdout.split("\n")
+    assert "device/install-image.sh" in out and "installer/update.py" in out
+    assert not [f for f in out if f.startswith(("site/", "app/", "docs/app-mockup/"))]
+
+
 def test_a_draft_is_offered_to_nobody_and_can_be_edited(w):
     c = w.push(1)
     tag = w.draft()
