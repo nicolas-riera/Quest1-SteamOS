@@ -43,6 +43,8 @@ fn main() {
     a.set_wall(model((0..8).map(tiles).collect()));
     a.set_wall_gap(5.0 / 60.0);
     ui.window().set_size(slint::PhysicalSize::new(w, h));
+    // (out of the screen: it takes its pictures by itself, and must not come before what one is doing)
+    ui.window().set_position(slint::LogicalPosition::new(-6000.0, 0.0));
     ui.show().unwrap();
 
     let mut c = Course::new(work::INSTALL);
@@ -60,8 +62,6 @@ fn main() {
     a.set_step_detail(format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6)).into());
     a.set_usb_out(lang::rate(7.1e6).into());
     a.set_usb_in(lang::rate(1.4e5).into());
-    a.set_dots_out(2);
-    a.set_dots_in(1);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
     let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true) };
@@ -232,6 +232,9 @@ fn main() {
                 a.set_installs(0);
                 a.set_wall_opacity(0.3);
                 a.set_locked_open(true);
+                // slow ones, all leaving now: spread along the cable once the picture is taken
+                a.set_dots_out(model(vec![3400, 4300, 5400, 7600, 12000]));
+                a.set_dots_in(model(vec![4200, 8000]));
                 // the longest tip of the language: the one that needs the most room
                 let tips = lang::tips();
                 a.set_tip((0..tips.len()).max_by_key(|i| tips[*i].chars().count()).unwrap_or(0) as i32);

@@ -4,6 +4,7 @@ pub mod cli;
 pub mod covers;
 pub mod engine;
 pub mod film;
+pub mod flow;
 pub mod gui;
 pub mod lang;
 pub mod logs;

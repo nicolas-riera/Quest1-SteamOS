@@ -70,8 +70,8 @@ export global App {
     in property <color> led: #ffffff;
     in property <string> usb-out;
     in property <string> usb-in;
-    in property <int> dots-out;
-    in property <int> dots-in;
+    in property <[duration]> dots-out;
+    in property <[duration]> dots-in;
     in property <string> log; // only while details-open: src/gui.rs, show_log
     in-out property <bool> details-open;
     callback read-log();

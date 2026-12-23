@@ -16,7 +16,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
-  pass.
+  pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
+  1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash

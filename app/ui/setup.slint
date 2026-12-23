@@ -408,30 +408,26 @@ export component Confirm-page inherits Body {
     }
 }
 
-// The USB cable, live: a dot that moves is real data, more of it more dots, always at the same speed.
+// The USB cable, live: a dot is real data on its way (src/flow.rs). It comes out of one end, speeds up, slows down and goes
+// into the other.
 component Dots inherits Rectangle {
-    in property <int> count;
+    in property <[duration]> going; // how long each takes
     in property <bool> back;
     in property <color> tint;
     in property <length> size;
-    in property <int> slots;
-    // 1 until the last dot has faded out: they move on while they fade, and nothing is redrawn once they are gone
-    property <float> alive: count > 0 ? 1 : 0;
-    animate alive { duration: 450ms; }
-    property <float> t: count > 0 || alive > 0 ? mod(animation-tick() / 1ms, 1100) / 1100 : 0;
-    clip: true;
-    for i in floor(root.width / 96px) + 3 : Rectangle {
-        for s in root.slots : Rectangle {
-            property <length> at: (i - 1) * 96px + s * (96px / root.slots);
-            x: root.back ? at + 96px - root.t * 96px : at + root.t * 96px;
-            width: root.size;
-            height: root.size;
-            border-radius: root.size / 2;
-            background: root.tint;
-            // evenly spread whatever their number: slots 0, 3, 1, 4, 2, 5 in turn
-            opacity: (root.slots == 6 ? (s < 3 ? s * 2 : s * 2 - 5) : s) < root.count ? 1 : 0;
-            animate opacity { duration: 400ms; easing: ease-out; }
-        }
+    for takes in root.going : Rectangle {
+        property <float> at;
+        property <float> grown: min(1, at * 16, (1 - at) * 16);
+        // slow, fast, slow, but never so slow that the next one touches it: a quarter of the way goes at an even speed
+        property <float> way: at / 4 + at * at * at * (at * (at * 6 - 15) + 10) * 0.75;
+        property <float> along: root.back ? 1 - way : way;
+        animate at { duration: takes; easing: linear; }
+        init => { self.at = 1; }
+        x: root.size / 2 + (root.width - root.size) * along - self.width / 2;
+        width: root.size * grown;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.tint;
     }
 }
 
@@ -445,8 +441,8 @@ component Cable inherits Rectangle {
         padding: 16px;
         padding-left: 24px;
         padding-right: 24px;
-        spacing: 16px;
-        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Icon { source: @image-url("icons/pc.svg"); width: 36px; height: 32px; tint: Theme.text; } Label { text: "PC"; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } } }
+        spacing: 8px; // the pictures at the ends of the lines: what the dots come out of
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Label { text: "PC"; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } Icon { source: @image-url("icons/pc.svg"); width: 36px; height: 32px; tint: Theme.text; } } }
         VerticalLayout {
             horizontal-stretch: 1;
             Label { text: App.usb-out + " →"; font-size: 14px; color: Theme.dim; wrap: no-wrap; }
@@ -455,12 +451,12 @@ component Cable inherits Rectangle {
                 clip: true;
                 Rectangle { y: 8px; height: 2px; background: Theme.border; }
                 Rectangle { y: 19px; height: 2px; background: Theme.border; }
-                Dots { x: 0; y: 5px; width: 100%; height: 8px; size: 8px; slots: 6; count: App.dots-out; tint: Theme.accent; }
-                Dots { x: 0; y: 17.5px; width: 100%; height: 5px; size: 5px; slots: 3; count: App.dots-in; back: true; tint: Theme.dim; }
+                Dots { x: 0; y: 5px; width: 100%; height: 8px; size: 8px; going: App.dots-out; tint: Theme.accent; }
+                Dots { x: 0; y: 17.5px; width: 100%; height: 5px; size: 5px; going: App.dots-in; back: true; tint: Theme.dim; }
             }
             Label { text: "← " + App.usb-in; font-size: 14px; color: Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
         }
-        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Label { text: T.headset-short; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } Icon { source: @image-url("icons/headset.svg"); width: 40px; height: 32px; tint: Theme.text; } } }
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Icon { source: @image-url("icons/headset.svg"); width: 40px; height: 32px; tint: Theme.text; } Label { text: T.headset-short; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } } }
     }
 }
 

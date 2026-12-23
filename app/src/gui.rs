@@ -5,7 +5,7 @@ use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, logs, sound, sys, tips};
+use crate::{covers, film, flow, logs, sound, sys, tips};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
@@ -55,6 +55,10 @@ struct State {
     log: Vec<String>,
     parts: Rc<VecModel<Part>>,
     meter: (u64, u64, Instant, f64, f64),
+    /// The cable's dots, to the headset and back: when they leave and arrive, and what the page shows of them.
+    dots: [(flow::Flow, Rc<VecModel<i64>>); 2],
+    dots_next: slint::Timer,
+    opened: Instant,
     unplugged: bool,
     wall: Stop,
     tips: tips::Deck,
@@ -775,11 +779,34 @@ impl State {
         let a = ui.global::<App>();
         a.set_usb_out(lang::rate(o).into());
         a.set_usb_in(lang::rate(b).into());
-        a.set_dots_out(if o < 500.0 { 0 } else { (o / 4e6).round().clamp(1.0, 6.0) as i32 });
-        a.set_dots_in(if b < 500.0 { 0 } else { (b / 4e6).round().clamp(1.0, 3.0) as i32 });
+        self.dots();
         if o > 1e5 && self.course.total > 1_000_000 && !self.course.ended && self.page == Page::Installing {
             let d = tf("of", &[&bytes(self.course.done), &bytes(self.course.total)]);
             a.set_step_detail(format!("{d} · {}", lang::rate(o)).into());
+        }
+    }
+
+    /// The cable's dots leave and arrive. Nothing runs for them on another page, nor when nothing goes through.
+    fn dots(&mut self) {
+        let shown = self.page == Page::Installing;
+        let now = self.opened.elapsed().as_secs_f64();
+        let mut next: Option<f64> = None;
+        for ((flow, model), rate) in self.dots.iter_mut().zip([self.meter.3, self.meter.4]) {
+            let rate = if shown { rate } else { 0.0 };
+            let (arrived, new) = flow.step(now, rate);
+            for _ in 0..arrived {
+                model.remove(0);
+            }
+            if let Some(takes) = new {
+                model.push((takes * 1e3) as i64);
+            }
+            next = [next, flow.next(rate)].into_iter().flatten().reduce(f64::min);
+        }
+        match next {
+            Some(t) => self.dots_next.start(slint::TimerMode::SingleShot, Duration::from_secs_f64((t - now).clamp(0.005, 5.0)), || {
+                with(|s| s.dots());
+            }),
+            None => self.dots_next.stop(),
         }
     }
 
@@ -1796,6 +1823,9 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_installs(if dev { 2 } else { s.test_versions as i32 });
     let parts = Rc::new(VecModel::default());
     a.set_parts(ModelRc::from(parts.clone()));
+    let dots: [(flow::Flow, Rc<VecModel<i64>>); 2] = Default::default();
+    a.set_dots_out(ModelRc::from(dots[0].1.clone()));
+    a.set_dots_in(ModelRc::from(dots[1].1.clone()));
     let first = !s.installed;
     let running = settings::running();
     STATE.with(|st| {
@@ -1825,6 +1855,9 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             log: Vec::new(),
             parts,
             meter: (0, 0, Instant::now(), 0.0, 0.0),
+            dots,
+            dots_next: slint::Timer::default(),
+            opened: Instant::now(),
             unplugged: false,
             wall: Stop::default(),
             tips: Default::default(),
