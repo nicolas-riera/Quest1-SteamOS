@@ -2046,7 +2046,14 @@ fn update_first(first: bool) {
             return;
         }
         let tag = r.tag.clone();
+        // GitHub may answer half a minute later: something may run on the headset by then, and the app would end under it
+        let (say, may) = std::sync::mpsc::channel();
         post(move |s| {
+            let busy = s.at_work() || s.looking || s.ui().global::<App>().get_update_state() == 1;
+            let _ = say.send(!busy);
+            if busy {
+                return;
+            }
             let ui = s.ui();
             let a = ui.global::<App>();
             SKIP.store(true, Ordering::Relaxed);
@@ -2056,6 +2063,9 @@ fn update_first(first: bool) {
             a.set_job_works(true);
             s.turn(Page::AppUpdate, 0);
         });
+        if !may.recv().unwrap_or(false) {
+            return;
+        }
         let done = crate::update::replace(&r, |d, all| {
             post(move |s| {
                 let ui = s.ui();
