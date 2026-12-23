@@ -273,6 +273,7 @@ def test_signature(tmp_path):
     assert sysroot.signature(str(p)) != a and a.startswith("f")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the headset's paths")
 def test_a_translated_name_is_not_a_change_of_the_users(tmp_path, monkeypatch):
     sys.path.insert(0, os.path.join(ROOT, "src", "q1lang"))
     import q1lang
