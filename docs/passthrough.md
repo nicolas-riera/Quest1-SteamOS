@@ -1068,7 +1068,9 @@ With weak texture, beside the arm is worse because the arm is now found: a room 
 right 30 % of the pixels -> 16 to 28 %). Smoothing the pictures before the matching (more pixels matched, most of them wrong). A piece
 accepted in the last picture needing less proof in this one (no difference). The top pair for the top cameras at every picture while
 something near is there (the matching costs 40 to 65 % more, the arm 0.04 degree better). Closing small gaps between near things, the mean
-of a cell's points instead of the nearest (no difference, or worse). The surface's margin at one cell everywhere, which was the best for
+of a cell's points instead of the nearest (no difference, or worse). Moving the surface that is kept from the last picture with the head,
+and not only turning it (a still arm 0.13 degree off instead of 0.19 as the head sways, nothing else changed, the surface 15 % dearer). The
+surface's margin at one cell everywhere, which was the best for
 the room, put the fingers of a well textured hand further off than before (2.37 for 1.72): the depth misses fingers that move, and only
 the margin covers them.
 
