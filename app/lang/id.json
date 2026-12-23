@@ -30,6 +30,7 @@
  "channel-stable": "Stabil",
  "channel-test": "Uji coba",
  "channel-test-one": "Uji coba",
+ "channel-dev": "Dev (lokal)",
  "stable-advised": "Stabil (disarankan)",
  "steamos-version": "Versi SteamOS",
  "backup-folder": "Folder cadangan",

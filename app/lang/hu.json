@@ -30,6 +30,7 @@
  "channel-stable": "Stabil",
  "channel-test": "Teszt",
  "channel-test-one": "Teszt",
+ "channel-dev": "Dev (helyi)",
  "stable-advised": "Stabil (ajánlott)",
  "steamos-version": "SteamOS-verzió",
  "backup-folder": "Mentések mappája",

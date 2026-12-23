@@ -393,7 +393,12 @@ export component Confirm-page inherits Body {
         spacing: 16px;
         alignment: start;
         Label { text: T.steamos-version; vertical-alignment: center; wrap: no-wrap; }
-        Select { label: T.steamos-version; options: [T.stable-advised, T.channel-test-one]; index <=> App.channel; chosen(i) => { App.set-channel(i); } }
+        Select {
+            label: T.steamos-version;
+            options: App.local == "" ? [T.stable-advised, T.channel-test-one] : [T.stable-advised, T.channel-test-one, T.channel-dev + " " + App.local];
+            index <=> App.installs;
+            chosen(i) => { App.set-installs(i); }
+        }
     }
     HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.backup-made || App.again ? T.agree : T.agree-lost; checked <=> root.agreed; } }
     Filler { }

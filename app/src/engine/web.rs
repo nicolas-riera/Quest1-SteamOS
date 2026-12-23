@@ -3,7 +3,7 @@ use super::{Fault, Res, Stop};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -14,18 +14,43 @@ const API: &str = "https://api.github.com/repos/nicolas-riera/Quest1-SteamOS";
 pub enum Channel {
     Stable,
     Test,
+    /// The version built on this PC (local()).
+    Local,
 }
 
 impl Channel {
     pub fn name(self) -> &'static str {
-        if self == Channel::Test { "test" } else { "stable" }
+        match self {
+            Channel::Stable => "stable",
+            Channel::Test => "test",
+            Channel::Local => "local", // (the installer takes what its own update.conf says: tools/build-boot.sh, BASE)
+        }
     }
     pub fn base(self) -> String {
         match self {
-            Channel::Stable => format!("{REPO}/releases/latest/download/"),
+            Channel::Stable | Channel::Local => format!("{REPO}/releases/latest/download/"),
             Channel::Test => format!("{REPO}/releases/download/test/"),
         }
     }
+}
+
+/// Development: the installer built on this PC and its version, the commit in the manifest.json beside it, "dev" without one. It is
+/// Q1_INSTALLER, or out/installer.img of the repository this program was built in (app/README.md).
+pub fn local() -> Option<(PathBuf, String)> {
+    let own = std::env::var_os("Q1_INSTALLER").map(PathBuf::from).filter(|p| p.is_file());
+    let img = own.or_else(|| built_beside(&std::env::current_exe().ok()?))?;
+    let name = local_name(&img);
+    Some((img, name))
+}
+
+fn built_beside(me: &Path) -> Option<PathBuf> {
+    let repo = me.ancestors().skip(1).find(|d| d.join("tools/build-boot.sh").is_file())?;
+    Some(repo.join("out/installer.img")).filter(|p| p.is_file())
+}
+
+fn local_name(img: &Path) -> String {
+    let man = std::fs::read(img.with_file_name("manifest.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    man.as_ref().and_then(|m| m["commit"].as_str()?.get(..7)).unwrap_or("dev").to_string()
 }
 
 static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
@@ -151,7 +176,7 @@ impl Release {
 
 pub fn release(channel: Channel) -> Res<Release> {
     let v = json(&match channel {
-        Channel::Stable => format!("{API}/releases/latest"),
+        Channel::Stable | Channel::Local => format!("{API}/releases/latest"),
         Channel::Test => format!("{API}/releases/tags/test"),
     })?;
     Ok(read_release(&v))
@@ -234,6 +259,25 @@ mod tests {
         assert!(!later("1.0.0", "1.0.0"));
         assert!(!later("test", "1.0.0"));
         assert!(!later("1.0.0", "dev"));
+    }
+
+    #[test]
+    fn an_installer_built_here_says_its_version() {
+        let d = std::env::temp_dir().join(format!("q1-local-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let img = d.join("installer-here.img");
+        assert_eq!(local_name(&img), "dev");
+        std::fs::write(d.join("manifest.json"), r#"{"commit": "0123456789abcdef"}"#).unwrap();
+        assert_eq!(local_name(&img), "0123456");
+        // out/installer.img of the repository the program is in, and of nothing else
+        let me = d.join("app/Quest1-SteamOS.exe");
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        std::fs::write(d.join("out/installer.img"), "x").unwrap();
+        assert_eq!(built_beside(&me), None);
+        std::fs::create_dir_all(d.join("tools")).unwrap();
+        std::fs::write(d.join("tools/build-boot.sh"), "x").unwrap();
+        assert_eq!(built_beside(&me), Some(d.join("out/installer.img")));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

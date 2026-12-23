@@ -30,6 +30,7 @@
  "channel-stable": "安定版",
  "channel-test": "テスト版",
  "channel-test-one": "テスト版",
+ "channel-dev": "Dev (ローカル)",
  "stable-advised": "安定版（推奨）",
  "steamos-version": "SteamOSのバージョン",
  "backup-folder": "バックアップ先",

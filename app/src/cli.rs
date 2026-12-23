@@ -47,6 +47,8 @@ struct Options {
     close: bool,
     report: bool,
     yes: bool,
+    /// A release, though there is a version built on this PC.
+    release: bool,
     rest: Vec<String>,
 }
 
@@ -60,7 +62,11 @@ pub fn run(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--" => o.rest.extend(it.by_ref()),
             "--lang" => language = it.next().unwrap_or_default(), // (for this once: it is not kept)
-            "--channel" => set.test_versions = it.next().as_deref() == Some("test"),
+            "--channel" => {
+                let c = it.next();
+                set.test_versions = c.as_deref() == Some("test");
+                o.release = c.as_deref() != Some("dev");
+            }
             "--device" => o.device = it.next(),
             "--to" => o.to = it.next().map(Into::into),
             "--backup" => o.backup = it.next().map(Into::into),
@@ -141,7 +147,7 @@ fn help() {
         }
         println!();
     }
-    println!("{}  --lang CODE   --channel stable|test   --device 4F2A   --json   --help", bold(&t("cli-options")));
+    println!("{}  --lang CODE   --channel stable|test|dev   --device 4F2A   --json   --help", bold(&t("cli-options")));
 }
 
 /// The program is made the last one before anything else, as the window's; it goes on by itself in the new one.
@@ -182,6 +188,11 @@ struct Cli {
 impl Cli {
     fn channel(&self) -> web::Channel {
         if self.set.test_versions { web::Channel::Test } else { web::Channel::Stable }
+    }
+
+    /// The version an installation takes: the one built on this PC when there is one.
+    fn installs(&self) -> web::Channel {
+        if !self.o.release && web::local().is_some() { web::Channel::Local } else { self.channel() }
     }
 
     fn agree(&self, question: &str) -> engine::Res<()> {
@@ -296,7 +307,7 @@ impl Cli {
         });
         let b = bar.clone();
         let tell: Tell = Arc::new(move |e| b.event(e));
-        (Work { serial: serial.into(), channel: self.channel(), logs: true, tell, stop: Stop::default() }, bar)
+        (Work { serial: serial.into(), channel: self.installs(), logs: true, tell, stop: Stop::default() }, bar)
     }
 
     // --- installing -----------------------------------------------------------------------------------------------------------------
@@ -325,7 +336,10 @@ impl Cli {
         row(&t("part-backup"), if kept.is_some() { good(&t("cli-done-checked")) } else { bad(&t("cli-none-lost")) });
         row(&bad(&t("erased")), t("erased-text"));
         row(&good(&t("kept")), t("kept-text"));
-        row(&t("steamos-version"), self.channel().name().into());
+        row(&t("steamos-version"), match self.installs() {
+            web::Channel::Local => format!("{} {}", t("channel-dev"), web::local().map_or(String::new(), |l| l.1)),
+            c => c.name().into(),
+        });
         println!();
         self.erase()?;
         self.go(&d.serial, f.storage, kept)
@@ -334,13 +348,14 @@ impl Cli {
     fn resume(&mut self) -> engine::Res<()> {
         let r = settings::running().ok_or_else(|| Fault::Told("cli-no-resume", Vec::new()))?;
         self.set.test_versions = r.test;
+        self.o.release = !r.dev;
         self.go(&r.serial, 0, r.backup)
     }
 
     fn go(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));
-        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, step: "files".into(), percent: 0, backup: kept }));
+        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept }));
         // Ctrl+C would leave a headset half written: it is told so instead
         unsafe { libc::signal(libc::SIGINT, no_stop as *const () as libc::sighandler_t) };
         let _awake = sys::keep_awake();

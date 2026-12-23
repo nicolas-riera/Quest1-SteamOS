@@ -30,6 +30,7 @@
  "channel-stable": "Стабилни",
  "channel-test": "Тестови",
  "channel-test-one": "Тестова",
+ "channel-dev": "Dev (локална)",
  "stable-advised": "Стабилна (препоръчана)",
  "steamos-version": "Версия на SteamOS",
  "backup-folder": "Папка за копия",

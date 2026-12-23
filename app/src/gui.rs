@@ -29,6 +29,7 @@ enum Job {
 struct State {
     ui: Weak<Main>,
     settings: Settings,
+    dev: bool, // the version built on this PC is the one to install
     page: Page,
     // the two views that take turns (ui/main.slint)
     place: f32,
@@ -177,8 +178,21 @@ impl State {
         self.ui.upgrade().expect("the window lives as long as its thread")
     }
 
+    /// The versions an installed headset is offered.
     fn channel(&self) -> web::Channel {
         if self.settings.test_versions { web::Channel::Test } else { web::Channel::Stable }
+    }
+
+    /// The version an installation takes.
+    fn installs(&self) -> web::Channel {
+        if self.dev { web::Channel::Local } else { self.channel() }
+    }
+
+    fn show_channel(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_channel(self.settings.test_versions as i32);
+        a.set_installs(if self.dev { 2 } else { self.settings.test_versions as i32 });
     }
 
     // --- pages ---------------------------------------------------------------------------------------------------------------
@@ -627,7 +641,7 @@ impl State {
             }
         });
         let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
-        Work { serial, channel: self.channel(), logs: true, tell, stop }
+        Work { serial, channel: self.installs(), logs: true, tell, stop }
     }
 
     fn led(&self, c: Option<[u8; 3]>) {
@@ -670,6 +684,7 @@ impl State {
         let r = Running {
             serial: self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default(),
             test: self.settings.test_versions,
+            dev: self.dev,
             step: self.course.step().into(),
             percent: (self.course.value() * 100.0) as u32,
             backup: self.backup.clone(),
@@ -1491,6 +1506,17 @@ fn wire(ui: &Main) {
         with(|s| {
             s.settings.test_versions = i == 1;
             settings::save(&s.settings);
+            s.show_channel();
+        });
+    });
+    a.on_set_installs(|i| {
+        with(|s| {
+            s.dev = i == 2;
+            if !s.dev {
+                s.settings.test_versions = i == 1;
+                settings::save(&s.settings);
+            }
+            s.show_channel();
         });
     });
     a.on_set_logs(|on| {
@@ -1741,6 +1767,10 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_look(s.look);
     a.set_logs(s.logs);
     a.set_channel(s.test_versions as i32);
+    let local = web::local();
+    let dev = local.is_some();
+    a.set_local(local.map_or(String::new(), |l| l.1).into());
+    a.set_installs(if dev { 2 } else { s.test_versions as i32 });
     let parts = Rc::new(VecModel::default());
     a.set_parts(ModelRc::from(parts.clone()));
     let first = !s.installed;
@@ -1748,6 +1778,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     STATE.with(|st| {
         *st.borrow_mut() = Some(State {
             ui: ui.as_weak(),
+            dev,
             backup: s.last_backup.clone().filter(|p| running.is_some() && backup::there(p)),
             settings: s,
             page: Page::None,
@@ -1790,6 +1821,8 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
         // it was installing when it ended: a crash, or the PC went off
         with(|s| {
             s.settings.test_versions = r.test;
+            s.dev = r.dev;
+            s.show_channel();
             s.pick =
                 Some(scan::Device { serial: r.serial.clone(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
             s.course.event(&Event::Start(r.step.clone()));

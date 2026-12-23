@@ -30,6 +30,7 @@
  "channel-stable": "Stabile",
  "channel-test": "De test",
  "channel-test-one": "Test",
+ "channel-dev": "Dev (locală)",
  "stable-advised": "Stabilă (recomandată)",
  "steamos-version": "Versiunea SteamOS",
  "backup-folder": "Dosarul de backup",

@@ -30,6 +30,7 @@
  "channel-stable": "Ổn định",
  "channel-test": "Thử nghiệm",
  "channel-test-one": "Thử nghiệm",
+ "channel-dev": "Dev (cục bộ)",
  "stable-advised": "Ổn định (khuyên dùng)",
  "steamos-version": "Phiên bản SteamOS",
  "backup-folder": "Thư mục sao lưu",

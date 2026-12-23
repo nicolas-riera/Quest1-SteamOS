@@ -30,6 +30,7 @@
  "channel-stable": "Stabila",
  "channel-test": "Test",
  "channel-test-one": "Test",
+ "channel-dev": "Dev (lokal)",
  "stable-advised": "Stabil (rekommenderas)",
  "steamos-version": "SteamOS-version",
  "backup-folder": "Mapp för kopior",

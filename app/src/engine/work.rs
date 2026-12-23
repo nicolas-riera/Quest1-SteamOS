@@ -203,8 +203,7 @@ impl Work {
         let tell = &self.tell;
         if agent.get("/info").is_err() {
             tell(Event::Start("files".into()));
-            // development: an installer built here (tools/build-boot.sh installer) in place of the release's (app/README.md)
-            let own = std::env::var_os("Q1_INSTALLER").map(std::path::PathBuf::from);
+            let own = if self.channel == Channel::Local { web::local().map(|l| l.0) } else { None };
             let img = own.clone().unwrap_or_else(|| sys::cache_dir().join("installer.img"));
             if own.is_none() {
                 let man = web::manifest(self.channel)?;

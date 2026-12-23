@@ -30,6 +30,7 @@
  "channel-stable": "Stabilní",
  "channel-test": "Testovací",
  "channel-test-one": "Testovací",
+ "channel-dev": "Dev (místní)",
  "stable-advised": "Stabilní (doporučená)",
  "steamos-version": "Verze SteamOS",
  "backup-folder": "Složka záloh",

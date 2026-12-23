@@ -48,8 +48,25 @@ cargo test              # in app/
 cargo run               # a debug build, with the adb and fastboot build.sh fetched (app/build.sh tools)
 ```
 
-`Q1_INSTALLER=path/to/installer.img` makes the app start an installer built on the PC (`tools/build-boot.sh installer`) instead of the
-release's: for work on `installer/`.
+### Installing what you built
+
+When the app finds an installer built on the PC, the page that asks before erasing offers a third version beside Stable and Test, "Dev
+(local)" with its commit, chosen already. It looks for `out/installer.img` in the repository the program was built in, or for the file
+that `Q1_INSTALLER` names. The commit is read from the `manifest.json` beside the image ("dev" without one). Stable and Test always
+take the releases on GitHub.
+
+Such an installer takes the system's files from the last release, unless it is built with `BASE`, the address of a folder made by
+`releases.py pack`. From the repository's root, with `out/` holding `boot-native-holo.img` and `native-arm64.tar.zst` (AGENTS.md,
+"Building and installing the complete system yourself"):
+
+```sh
+BASE=http://127.0.0.1:8123/ tools/build-boot.sh installer work kernel-out out/installer.img   # Linux or WSL
+python3 tools/ci/releases.py pack out served      # the last commit: its files, manifest.json and tree.zip
+cp served/manifest.json out/                      # its commit, for the app
+python3 -m http.server 8123 --bind 127.0.0.1 --directory served
+```
+
+The headset reaches that address through the app, so nothing else is needed on the network.
 
 `build.sh` puts Google's adb and fastboot inside the program (pinned version, checked) and writes the licences of everything it is
 made of (`licences.py`), shown by the app's settings. Slint is used under its royalty-free licence, which asks for this:
