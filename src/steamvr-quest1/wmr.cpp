@@ -428,19 +428,16 @@ struct TouchSeen
 #define Q1TOUCH_CAL_DIR "/data/vendor/misc/sensors/controllercal"
 #endif
 
-//! Each hand's Touch controller's LED model (wmr_touchleds.h), read again when the controller changes (the optical and
-//! the poses' threads): the one in the room (kept out of the WMR tracker's blobs), and the Quest 1 one a WMR controller
-//! stands in for (drawn for Meta's tracker), another one when a Quest 2 controller is paired on that hand too
+//! Each hand's real Touch controller's LED model (wmr_touchleds.h), read again when the controller changes: its LEDs are kept out
+//! of the WMR tracker's blobs. The optical thread's.
 class TouchModels
 {
 public:
-	enum Which { kReal = 0, kStoodInFor = 1 };
 	//! the model's LEDs in the pose's frame as frame f has it; empty when not known
-	std::vector<q1opt::Led> Leds(int h, q1touch::Frame f, Which w)
+	std::vector<q1opt::Led> Leds(int h, q1touch::Frame f)
 	{
-		std::lock_guard<std::mutex> l(m);
 		Refresh();
-		return leds[w][h][f];
+		return leds[h][f];
 	}
 
 private:
@@ -463,28 +460,25 @@ private:
 			return;
 		readAt = now;
 		const std::string list = Read(Q1TOUCH_LIST_PATH);
-		for (int k = 0; k < 4; k++) {
-			const int h = k & 1, w = k >> 1;
-			const uint64_t want = q1touch::HandId(list, h, w == kStoodInFor);
-			if (want == id[w][h])
+		for (int h = 0; h < 2; h++) {
+			const uint64_t want = q1touch::HandId(list, h);
+			if (want == id[h])
 				continue;
-			id[w][h] = want;
+			id[h] = want;
 			q1touch::Model m;
 			char path[160];
 			snprintf(path, sizeof(path), Q1TOUCH_CAL_DIR "/%016llx", (unsigned long long)want);
 			const bool ok = want && q1touch::Parse(Read(path), m);
 			for (int f = 0; f < q1touch::kFrames; f++)
-				leds[w][h][f] = ok ? q1touch::Leds(m, (q1touch::Frame)f) : std::vector<q1opt::Led>();
-			WLog("quest1: WMR tracking: %s Touch controller's model%s: %s, %zu LEDs\n", h ? "right" : "left",
-			     w == kStoodInFor ? " for the stand-in" : "",
+				leds[h][f] = ok ? q1touch::Leds(m, (q1touch::Frame)f) : std::vector<q1opt::Led>();
+			WLog("quest1: WMR tracking: %s Touch controller's model: %s, %zu LEDs\n", h ? "right" : "left",
 			     !want ? "no controller" : ok ? "read" : "not readable, its place kept out", m.pos.size());
 		}
 	}
-	std::mutex m;
 	double readAt = -10;
-	uint64_t id[2][2] = {};
-	std::vector<q1opt::Led> leds[2][2][q1touch::kFrames];
-} g_touchModels;
+	uint64_t id[2] = {};
+	std::vector<q1opt::Led> leds[2][q1touch::kFrames];
+};
 
 //! The optical thread's fixes, for the update thread's own copy of each filter: a search can take 20 ms, and the poses
 //! must go on meanwhile
@@ -640,7 +634,7 @@ void OpticalLoop()
 	std::vector<q1blobs::Blob> blobs;
 	std::vector<q1opt::View> views;
 	q1opt::Tracker tracker;
-	TouchModels &touchModels = g_touchModels;
+	TouchModels touchModels;
 	constexpr double kTouchPx = 4; // Meta's pose at the capture, interpolated: a few pixels
 	q1wmrleds::Brightness bright[2];
 	q1wmrleds::Phase phase[2];
@@ -773,7 +767,7 @@ void OpticalLoop()
 			int seen[q1touch::kFrames] = {}, hit[q1touch::kFrames] = {}, best = -1;
 			std::vector<q1opt::Led> models[q1touch::kFrames];
 			for (int f = 0; f < q1touch::kFrames; f++)
-				models[f] = touchModels.Leds(h, (q1touch::Frame)f, TouchModels::kReal);
+				models[f] = touchModels.Leds(h, (q1touch::Frame)f);
 			for (int f = 0; f < q1touch::kFrames; f++) {
 				const std::vector<q1opt::Led> &l = models[f];
 				if (l.empty())
@@ -977,7 +971,7 @@ public:
 		const bool known = filter.Predict(NowNs(), e);
 		// The IMU carries it while it is sure of it (about 0.4 s in motion). Then, given to Meta's tracking as its hand's
 		// Touch controller (wmr_vtouch.h), it is where Meta's tracker has it: Meta's own prediction of a controller out
-		// of sight (user, 2026-12-20). Without (no Touch controller paired on that hand: no place in Meta's tracking), it
+		// of sight (user, 2026-12-20). Without (Meta's tracking has another controller for that hand, or none yet), it
 		// is held where it was, its orientation still the IMU's, as Windows does. (From 2026-12-20 evening to that night
 		// it was kept with the head by a model of ours, wmr_lost.h: not Meta's, the user refused it.)
 		const bool sure = known && e.posSigma < kSureM;
@@ -1117,7 +1111,8 @@ public:
 		End();
 		munmap(m, sizeof(*m));
 	}
-	//! on: each hand's WMR controller stands in for its Touch controller; its LEDs are drawn for the captures to come
+	//! on: each hand's WMR controller is our Touch controller for Meta's tracking (q1vtouch_model.h), its LEDs drawn for the captures
+	//! to come
 	void Write(const bool on[2], Shown shown[2])
 	{
 		if (!m && !Open())
@@ -1127,10 +1122,6 @@ public:
 			calibAt = now + 10;
 			calibrated = LoadCameras(cams, camOk);
 		}
-		std::vector<q1opt::Led> leds[2];
-		for (int h = 0; h < 2; h++)
-			if (on[h])
-				leds[h] = g_touchModels.Leds(h, q1touch::kAsIs, TouchModels::kStoodInFor); // the model as Meta's tracker has it
 		int64_t times[3];
 		int n;
 		{
@@ -1159,7 +1150,7 @@ public:
 			}
 			for (int h = 0; h < 2; h++) {
 				q1opt::Pose P;
-				if (on[h] && !leds[h].empty() && shown[h].At(times[k], P))
+				if (on[h] && shown[h].At(times[k], P))
 					q1vt::Draw(P, leds[h], views, camIndex, kFacing, set);
 			}
 			made++;
@@ -1183,7 +1174,7 @@ public:
 	}
 
 private:
-	static constexpr double kFacing = 0.34; // 70 degrees: the calibration's LEDs are seen within 85, fully within 80
+	const double kFacing = cos(Q1VTOUCH_DRAWN_DEG * M_PI / 180); // until 2026-12-23 within 70 degrees, for a real one's model
 	bool Open()
 	{
 		const double now = Now();
@@ -1221,6 +1212,7 @@ private:
 		m->update_ns = NowNs();
 		__atomic_store_n(&m->seq, (m->seq | 1) + 1, __ATOMIC_SEQ_CST);
 	}
+	const std::vector<q1opt::Led> leds[2] = {q1touch::VtouchLeds(0), q1touch::VtouchLeds(1)}; //!< as Meta's tracker has them
 	q1vtouch_shm *m = nullptr;
 	double openAt = 0, calibAt = 0;
 	bool calibrated = false;
@@ -1362,7 +1354,7 @@ void Loop()
 					Update(d, s, now, true); // the battery
 				}
 				last[h] = in;
-				// a stand-in for its hand's Touch controller in Meta's tracking while in use in its place (wmr_vtouch.h)
+				// a Touch controller for Meta's tracking while it has its hand (wmr_vtouch.h)
 				standInOn[h] = !ignored && g_replaces[h];
 				std::lock_guard<std::mutex> l(g_in.m);
 				g_in.in[h] = in;

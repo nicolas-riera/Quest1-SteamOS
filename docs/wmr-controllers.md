@@ -37,7 +37,8 @@ written from Monado's code and are untested.
     and inode); measured: the right controller back in SteamVR 6 s after `systemctl restart q1-wmr`.
 - `src/steamvr-quest1/mkwmrmodel.py`: the render models (below); `tests/test_mkwmrmodel.py`.
 - `src/q1track/q1wmrhal.c` (`libq1wmrhal.so`, preloaded into Meta's sensors HAL): the CONTROLLER frames exposed for the WMR
-  LEDs while a WMR controller is awake, nothing else since 2026-12-20; `test_q1wmrhal.c`.
+  LEDs while a WMR controller is awake, and the Touch controller of our own that it is for Meta's tracking ("A Touch controller of our
+  own for Meta's tracking", below); `test_q1wmrhal.c`, `tests/test_vtouch_hal.py`.
 - `src/steamvr-quest1/wmr_leds.h`: the LEDs' brightness from what the cameras see (below); `test_wmr_leds.cpp`.
 - `tools/headset-dev/wmr_sandbox.cpp`: wmr.cpp as it is between a simulated SteamVR, q1wmrd and camtap, on the PC.
 - The order of the tracking sections below is that of the work: our first tracker (2026-12-18 to 19, removed), Meta's
@@ -1072,6 +1073,15 @@ Five things went wrong on the headset, each fixed and in a test:
 | hidden, the controller was "held", not carried on by Meta | unworn, the controllers' update gives Meta's pose 10 times a second; a pose 0.1 s old reset the link | the link learns from Meta's fresh poses only (20 ms), is forgotten when Meta lets the controller go or says nothing for 1 s, and Meta's pose is used up to 0.25 s old (wmr_sandbox's `standin10`: 63 mm off before, 4 mm now) |
 | after the hotswap from the real Touch controller, Meta's pose 0.26 to 1.3 m off | Meta's tracker went on from where the real one was and never found the drawn LEDs | the Touch controller is listed disconnected for 0.5 s as a stand-in begins: Meta's tracker starts it over (`q1wmr_hal_vt_step`) |
 
+**No pose of Meta's after a restart of its stack (2026-12-23, found with the made-up Touch controller; every controller had it).** The HAL
+listed ours, its calibration was asked for, 500 IMU records a second went in, and Meta's tracker had 0 poses: each `onStatus` of ovrstub
+ended in `BR_DEAD_REPLY`. trackingservice finds ovrstub's `OVRRemoteService` as it starts, registers its callback there, then puts a
+service of its own under the same name ("ALREADY REGISTERED, OVERRIDE"), for libossdk. When it ends, the name is gone with it: the next
+trackingservice found nobody, and was told of no controller until the headset restarted. ovrstub registers its own again half a second
+after trackingservice's end (`ovr_remote_gone`). Worn, two restarts of the stack in a row: the callback registered each time. Then the WMR
+controller, with no Touch controller on: 812 poses of Meta's in 10 s, 324 to 490 seen by the cameras, 11 mm (median) from ours, carried on
+for 4.9 to 5.7 s of each 10 s.
+
 A restart of Meta's stack with nobody wearing the headset can leave the cameras without frame sync ("stale frame sync",
 "Frame marked invalid by frame time stamper") until the panels come on (hand-tracking.md, 2026-12-02); that was not these
 libraries: putting the headset on for a few seconds brought the head back each time.
@@ -1180,6 +1190,83 @@ that second the driver's filter fell, and so did the Touch controller it stands 
   not given to Meta's prediction. The log says how far Meta's prediction took it at each change.
 
 Tests: `test_q1wmr.cpp`, `test_wmr_vtouch.cpp`. Worn: "the sleep is good".
+
+## A Touch controller of our own for Meta's tracking (2026-12-23)
+
+Until now a WMR controller borrowed its hand's real Quest 1 Touch controller for Meta's tracking: its id, information, IMU calibration
+and LED model. So Meta's prediction needed one: none for somebody with WMR controllers only, none after a restart until the real one had
+been switched on (what was known of it was in `/dev/shm`), and with a Quest 2 one paired on the same hand the models got mixed up. The
+user: it must work without any Touch controller, and nothing but Meta's tracking service may see it.
+
+**One made-up controller a hand** (`src/q1wmr/q1vtouch_model.h`): an id, a ring of 15 LEDs of our own on which no part looks like another
+nor like the other hand's, and a calibration whose IMU is the identity. Nothing of Meta's or of a real controller is in it.
+
+| Piece | What it does |
+| --- | --- |
+| `q1wmrhal` (sensors HAL) | While the driver says the hand is on: adds it to libsyncboss' list, answers for its calibration and its LEDs, gives the WMR controller's IMU as its records. It is listed disconnected first, until the HAL has been given that list, 0.5 s at least. Once listed it stays, disconnected when off, until the HAL restarts |
+| The hand's real ones (Quest 1, Quest 2) | Listed as not connected, their motion dropped. Their buttons go on, as ours'. A Quest 1 one is put to sleep, as before |
+| `/dev/shm/quest1-vtouch-hal` | What `q1wmrhal` tells the driver: when ours was listed, whether a real one is connected, when one was pressed |
+| `driver_quest1` | Draws its LEDs, for a WMR controller alone too. A hand has a Touch controller when the HAL knows a real one, whatever libossdk lists. Ours is no device in SteamVR, nor a kind of controller |
+| `fakelogd`, `ovrstub` | It is in `/run/q1track/controllers` for `ovrstub` to announce it, beside the real ones; `q1pairing` (Steam's page, our settings page) and the driver leave it out |
+
+- **A lone WMR controller keeps its hand.** libossdk lists ours as a Touch controller: taken for a real one, that is "a Touch and a WMR
+  controller of one side", and the WMR one goes to SteamVR's other hand. Hence the HAL's word, also for the 10 s in which libossdk may still
+  have ours after it went.
+- **The hotswap no longer needs Meta's tracker.** `q1trackd` holds a controller's buttons back until Meta's cameras have tracked it once:
+  with ours not found, a press on the real one was lost. The HAL sees the press itself and says so.
+- **What Meta's tracker expects is drawn.** The calibration says that a LED shows within 85 degrees, fully within 80; the driver drew
+  them within 70. In `wmr_sandbox` 15.7 % of the LEDs Meta's tracker expects were missing, 1.0 % now. Told of more LEDs than show, its
+  matching runs out of time (2026-12-20, above).
+- **One Touch and one WMR controller of the same side, nothing on the other:** a hand each, as before; the real one has the place in
+  Meta's tracking, and a lost WMR controller is held.
+
+Read in the sensors HAL's code, for the made-up one: it asks for a calibration at each list as long as its cache file is not there (8 bytes
+of length, then the text, 8192 bytes at most); a connected controller without an expected firmware version aborts it; what it logs as
+"revision", which `fakelogd` takes for connected, is the entry's `desc`.
+
+### Why Meta's tracker may not lock on, and what starts it over (read in `libtrackingengines`)
+
+On 2026-12-23, 22:12 to 22:21, the right LEDs were drawn and Meta's tracker still did not follow: its attitude 25 degrees off gravity for
+25 s with the controller still, the samples right, its accelerometer bias about 1.5 m/s^2.
+
+- A controller's object lives in the engine by its id until the service ends. **Disconnected in the list, it is deactivated, and both
+  its filters start anew**, attitude and 6DoF, the same calls as when it is made. Asleep does not do that.
+- A gap in the IMU resets the attitude filter alone: partly over a first limit, wholly over a second. Over 1 s the 6DoF filter only asks for a
+  new start, which waits for a pose from the matching.
+- **Such a new start keeps what the filter had learnt, the accelerometer bias included**, after a lost track or a "Too large
+  Mahalanobis distance". It is dropped after "Flyaway detected" only, or with the last vision update over 5 s old.
+
+So a bias learnt from the wrong LEDs, or from the false free fall at each sleep, could outlast both fixes until the service or the hand's
+stand-in started again. That fits what was seen; it is not proved, and 1.5 m/s^2 alone makes 9 degrees, not 25. Ours starts with a
+disconnection, under an id no spoilt filter has.
+
+What else could keep it from locking on: LEDs expected and not drawn (above); the WMR controller's own LEDs, 32 of them, in the same
+frames right where ours are drawn, saturated when close ("Anomalous blob size detected" drops all matches). If it happens again, those are to
+be painted over in `camtap` before ours are drawn: the driver knows where they are.
+
+### The controller's clock known to 5 ms instead of 2 (looked at, not changed)
+
+`TimeSync` run on a simulated link with the queues measured on 2026-12-20 (reports 9 ms more when polled fast, packets 3): connected while
+already polled fast, the offset is really 3.0 ms off, 1.5 with half the queue, 0.0 after a rest or a slow start. About half of what the
+error is above its best: at 5 ms the samples are dated some 1.5 to 2 ms late or early, a degree in a fast turn. That alone does not explain
+the drops the user saw.
+
+The cameras measure it: the flash phase the driver finds ("flash at" in the "WMR tracking" line) moves by the same amount. To do
+before any change: compare it in a start at 5 ms and one at 2 ms. If it moves with the error, `q1wmrd` can take the difference off the
+samples' dates (`led_phase_us` is in its shared memory already).
+
+### Tests, and what is not checked
+
+- `tests/test_vtouch_hal.py`: `libq1wmrhal` and `libq1jedi` preloaded as on the headset, over a made-up libsyncboss, HAL and `ovrstub`. No Touch
+  controller at all; a Quest 1 and a Quest 2 one of the same hand, either order, on or off, and a press on them; a restart with an
+  older calibration in the cache; a busy HAL; an unpair that must not reach the radio.
+- `test_wmr_mode.cpp`: the driver's decision in a loop with what the HAL and libossdk list. A lone WMR controller keeps its hand, off and on.
+- `test_wmr_touchleds.cpp`: the calibration read back is the ring drawn. `wmr_sandbox standin`, without any Touch controller's file: drawn
+  0.15 px from the truth's, 7 of 15 LEDs in the best camera, out of sight 3 mm off.
+- `test_pair_list.cpp`, `test_controller_kind.cpp`, `test_fakelogd_controllers.py`: absent from the lists shown.
+
+Worn: to be checked. On the headset nothing of it has run yet. In particular a controller that Meta's software never had paired was never
+listed there: on 2026-12-19 and 20 both hands had a real one, whose id was used.
 
 ## The shared memory between q1wmrd and the driver (2026-12-22)
 

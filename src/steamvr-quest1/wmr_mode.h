@@ -18,10 +18,11 @@ inline bool WmrRearmsNoController(bool touchListed, bool wmr) { return touchList
 
 //! Whether a connected WMR controller takes the place of the Touch controller of its hand (2026-12-20, user: the right WMR
 //! controller replaces the right Touch one, the left the left; but with a single Touch controller connected and the WMR
-//! one of the same side, both must work). So only when the other hand has a controller already, of either kind.
-inline bool WmrReplacesTouch(bool wmrThisHand, bool touchOtherHand, bool wmrOtherHand)
+//! one of the same side, both must work). So when the other hand has a controller already, of either kind, or when there is no
+//! Touch controller on this hand at all (2026-12-23: the WMR one then has the hand's place in Meta's tracking too).
+inline bool WmrReplacesTouch(bool wmrThisHand, bool touchThisHand, bool touchOtherHand, bool wmrOtherHand)
 {
-	return wmrThisHand && (touchOtherHand || wmrOtherHand);
+	return wmrThisHand && (!touchThisHand || touchOtherHand || wmrOtherHand);
 }
 
 //! Whether a Touch controller counts as listed at an update where q1handsd's shared memory could not be read (a copy
@@ -34,6 +35,40 @@ inline bool ListedWithoutQ1handsd(bool before, double sinceReadS, double sinceVa
 {
 	return sinceReadS < unlistedS ? before : sinceValidS < unlistedS;
 }
+
+//! Whether libossdk's list has a Touch controller of the user's on this hand. While a WMR controller stands in, the one it lists is
+//! the one we make up (ours; q1vtouch_model.h), for some seconds after too, and the sensors HAL alone knows of a real one
+//! (hal: 1 connected, 0 not, -1 not known).
+inline bool RealTouchListed(bool ossdk, bool ours, int hal) { return ours ? hal == 1 : ossdk; }
+
+//! Whether a hand has a Touch controller (Hand::listed): listed, or less than unlistedS ago. A controller asleep on the table is
+//! still connected. Not from the time it is first missed: with hand tracking off q1handsd writes twice a second, 200 ms of each
+//! half second go unread, and a controller that was not there counted as listed for ever.
+class TouchListed
+{
+public:
+	//! Once per update. read: q1handsd's memory was read; answers: Meta's service answers it; known: with the head tracked (else
+	//! its list says nothing); real: RealTouchListed; none: the sensors HAL says that no real one is connected; validS: since
+	//! its last valid pose
+	bool Step(double now, bool read, bool answers, bool known, bool real, bool none, double validS, double unlistedS)
+	{
+		if (read && answers)
+			readAt = now;
+		if (known) {
+			// before the first list: there, not to give a WMR controller the other hand while libossdk starts
+			if (real || (!at && !none))
+				at = now;
+			listed = at && now - at < unlistedS;
+		} else if (!read) { // one unread update changes nothing
+			listed = ListedWithoutQ1handsd(listed, now - readAt, validS, unlistedS);
+		}
+		return listed;
+	}
+
+private:
+	double at = 0, readAt = -1e9;
+	bool listed = false;
+};
 
 //! Two controllers of one side and none of the other: SteamVR has one right hand and one left, the WMR one takes the
 //! free one.

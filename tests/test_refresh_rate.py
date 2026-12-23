@@ -171,7 +171,7 @@ def test_the_text_in_the_headsets_languages(video_page, tmp_path):
     lang = tmp_path / "q1lang"
     (lang / "lang").mkdir(parents=True)
     (lang / "q1lang.py").write_text('STEAM = {"english": "en", "french": "fr", "koreana": "ko"}\n', encoding="utf-8")
-    key = "settings.refreshRateExperimental.text"
+    key = "video.refreshRateExperimental"
     (lang / "lang/fr.json").write_text(json.dumps({key: "Exp\u00e9rimental : {0}"}), encoding="utf-8")
     (lang / "lang/ko.json").write_text("{}", encoding="utf-8")
     video_page.install()
@@ -180,6 +180,17 @@ def test_the_text_in_the_headsets_languages(video_page, tmp_path):
     got = {n: json.loads((video_page.dir / ("localization/vrmonitor_%s.json" % n)).read_text(encoding="utf-8"))[token]
            for n in ("english", "french", "korean")}
     assert got == {"english": "Experimental: %1$s", "french": "Exp\u00e9rimental : %1$s", "korean": "Experimental: %1$s"}
+
+
+def test_the_words_are_in_every_language(root, video_page):
+    en = json.loads(Path(root, "src/q1lang/lang/en.json").read_text(encoding="utf-8"))
+    script = Path(root, "device/holo-steamvr.sh").read_text(encoding="utf-8")
+    assert 'ENGLISH = "video.refreshRateExperimental", "Settings_Video_RefreshRate_Quest1Experimental", "%s"' % \
+        en["video.refreshRateExperimental"] in script
+    video_page.install(Path(root, "src/q1lang"))
+    ko = json.loads((video_page.dir / "localization/vrmonitor_korean.json").read_text(encoding="utf-8"))  # Steam says koreana
+    assert ko["Settings_Video_RefreshRate_Quest1Experimental"] == \
+        json.loads(Path(root, "src/q1lang/lang/ko.json").read_text(encoding="utf-8"))["video.refreshRateExperimental"].replace("{0}", "%1$s")
 
 
 def test_another_steamvr_keeps_its_page(video_page):

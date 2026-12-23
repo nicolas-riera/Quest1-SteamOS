@@ -8,7 +8,9 @@
 
 static void *fake_sym(const char *name);
 #define REAL_SYM(name) fake_sym(name)
-#define PAD_INFO_PATH "/nonexistent/q1wmrhal-test-pads"
+#define Q1VTHAL_SHM_PATH "/nonexistent/q1wmrhal-test-hal"
+#define Q1WMR_SHM_PATH "/nonexistent/q1wmrhal-test-wmr"
+#define Q1VTOUCH_SHM_PATH "/nonexistent/q1wmrhal-test-vtouch"
 #define CAL_CACHE "/nonexistent/q1wmrhal-test-cal/%016llx"
 static int logged;
 #define LOG(...) (logged++)

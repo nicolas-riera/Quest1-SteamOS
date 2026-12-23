@@ -36,6 +36,8 @@
 #include "handviz_shm.h"
 #include "../q1track/q1hands_wake.h"
 #include "../q1track/q1track_shm.h"
+#include "../q1wmr/q1vtouch_hal_shm.h"
+#include "../q1wmr/q1vtouch_model.h"
 #include "quest1_hmd_pose.h"
 #include "wmr.h"
 #include "wmr_mode.h"
@@ -248,10 +250,8 @@ std::string ReadSmall(const char *path)
 	return s;
 }
 
-//! Update thread: the LED model Meta's service tracks a hand's controller with now, from q1trackd's file: 0 without one, and
-//! without q1trackd (or with one of before 2026-12-23, which says 0). A new file at each start of q1trackd (rename): looked at
-//! every second.
-unsigned TrackedLedModel(int hand, double now)
+//! Update thread: q1trackd's file, null without q1trackd. A new file at each start of it (rename): looked at every second.
+const q1track_shm *Tracked(double now)
 {
 	static const q1track_shm *shm = nullptr;
 	static ino_t ino = 0;
@@ -277,8 +277,52 @@ unsigned TrackedLedModel(int hand, double now)
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	if (!shm || shm->magic != Q1TRACK_MAGIC || shm->version != Q1TRACK_VERSION ||
 	    ts.tv_sec * 1000000000ll + ts.tv_nsec - __atomic_load_n(&shm->update_ns, __ATOMIC_ACQUIRE) > 1000000000ll)
-		return 0;
-	return __atomic_load_n(&shm->controller[hand].type, __ATOMIC_ACQUIRE);
+		return nullptr;
+	return shm;
+}
+//! The LED model Meta's service tracks a hand's controller with now: 0 without one (and with a q1trackd of before 2026-12-23)
+unsigned TrackedLedModel(int hand, double now)
+{
+	const q1track_shm *t = Tracked(now);
+	return t ? __atomic_load_n(&t->controller[hand].type, __ATOMIC_ACQUIRE) : 0;
+}
+
+//! Whose controller it is: 1 the Touch controller we make up for Meta's tracking (q1vtouch_model.h), 0 a real one, -1 there is none
+int TrackedOurs(int hand, double now)
+{
+	const q1track_shm *t = Tracked(now);
+	return t ? q1vtouch_tracked(__atomic_load_n(&t->controller[hand].id, __ATOMIC_ACQUIRE)) : -1;
+}
+
+//! Update thread: what q1wmrhal says of the Touch controllers it makes up for Meta's tracking (q1vtouch_hal_shm.h), null when it never
+//! said anything. The file stays the same over the HAL's restarts (looked for every second until it is there, then every 5 s).
+const q1vthal_shm *HalSaid(double now)
+{
+	static const q1vthal_shm *map = nullptr;
+	static ino_t ino = 0;
+	static double lookAt = 0;
+	static q1vthal_shm last;
+	static bool have = false;
+	if (now >= lookAt) {
+		lookAt = now + (map ? 5.0 : 1.0);
+		struct stat st;
+		const int fd = open(Q1VTHAL_SHM_PATH, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(q1vthal_shm) && (!map || st.st_ino != ino)) {
+				void *m = mmap(nullptr, sizeof(q1vthal_shm), PROT_READ, MAP_SHARED, fd, 0);
+				if (m != MAP_FAILED) {
+					if (map)
+						munmap((void *)map, sizeof(*map));
+					map = (const q1vthal_shm *)m, ino = st.st_ino;
+				}
+			}
+			close(fd);
+		}
+	}
+	q1vthal_shm s;
+	if (q1vthal_read(map, &s))
+		last = s, have = true;
+	return have ? &last : nullptr;
 }
 
 // --- the SteamVR device ---------------------------------------------------------------------------------

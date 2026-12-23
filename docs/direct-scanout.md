@@ -640,7 +640,7 @@ the text is there:
 - Steam's quick menu, under its slider: Steam's own "Warning: Experimental feature" (`Modal_ExternalDisplayControlConfirm_Title`, in all its
   languages) and the rates, by `src/q1qam/inject.js`;
 - SteamVR's Video page, under the buttons: "Experimental: 90 Hz, 104 Hz", a string `device/holo-steamvr.sh` adds to SteamVR's language files. Its
-  words are the key `settings.refreshRateExperimental.text` ("Experimental: {0}") of `src/q1lang/lang`, English where that is not there.
+  words are the key `video.refreshRateExperimental` ("Experimental: {0}") of `src/q1lang/lang`, English where that is not there.
 
 ### The test on the headset, in stages
 

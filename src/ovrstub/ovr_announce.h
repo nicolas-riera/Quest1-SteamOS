@@ -44,3 +44,16 @@ static inline int ovr_pick(const struct ovr_ctl *l, int n, int sub, const char *
 	}
 	return best;
 }
+
+/* A client of vrpowermanager died. trackingservice finds ovrstub's OVRRemoteService as it starts, registers its callback there, and then
+ * puts a service of its own under the same name ("ALREADY REGISTERED, OVERRIDE"), for libossdk. When it ends the name is gone with it:
+ * the next one found nobody, and no controller was announced to it until the headset was restarted: no pose of Meta's for any (2026-12-23,
+ * worn: BR_DEAD_REPLY at each onStatus). So ovrstub registers its own again, once servicemanager has dropped the dead one's (its notice
+ * of the death takes away whatever has the name) and long before a new trackingservice looks (2 s at the least).
+ * `died`: the client's pid, `remote`: who had registered the callback, 0 nobody. */
+#define OVR_REMOTE_BACK_LOOKS 5
+
+static inline int ovr_remote_gone(int died, int remote)
+{
+	return !remote || died == remote;
+}

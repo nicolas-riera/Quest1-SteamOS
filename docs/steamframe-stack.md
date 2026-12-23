@@ -237,8 +237,8 @@ left moved to the GitHub issues on 2026-12-15.
   x86 `_isatty` code Ruby looks for back into Proton's `ucrtbase.dll` on a game's first start (its docs/PROTON.md).
 - Other controllers: Windows Mixed Reality, Quest 2 (github.com/Juspertinry/q2ctrl-module).
 - Quest 3 controllers (Touch Plus): github.com/Noculus-VR/TouchPlus-on-Quest-1 (user, 2026-11-13) pairs them with the
-  Quest 1 by patching `libsyncboss.so` (no MCU or firmware change). Not finished: wait until it is, then see what our
-  stack (q1trackd, libossdk) needs.
+  Quest 1 by patching `libsyncboss.so` (no MCU or firmware change). Not finished. What it would take, and why the Quest 1's
+  SyncBoss firmware most likely stops it at the pairing: docs/controllers-native.md section 10 (2026-12-23, issue #78).
 
 - Dual boot with a boot selector in the headset (very low priority).
 - Valve's Steam Frame kernel (7.2) instead of Meta's 4.4, once the port is stable (user, 2026-11-18). Context:

@@ -2,6 +2,7 @@
 #include "controller_kind.h"
 
 #include <cassert>
+#include <cstring>
 
 using namespace q1kind;
 
@@ -19,6 +20,10 @@ int main()
 		assert(HandType("aa" + s + "0 4\nbb" + s + "0 2\n", h) == UNKNOWN); // both off: as it was
 		assert(HandType("aa" + s + "0 4\nbb" + s + "0 4\n", h) == JEDI);
 	}
+	// the Touch controller made up for a WMR one (q1vtouch_model.h), a Quest 1 one to Meta's service, is not the user's
+	assert(HandType("51574d5200000001 1 1 2\naa 1 0 4\n", 0) == JEDI && HandType("51574d5200000002 2 1 2\n", 1) == UNKNOWN);
+	assert(q1vtouch_tracked(Q1VTOUCH_ID(0)) == 1 && q1vtouch_tracked(0x59aa) == 0 && q1vtouch_tracked(0) == -1);
+
 	// no controller on a hand, a list without types (a fakelogd of before), a type not known
 	assert(HandType("", 0) == UNKNOWN && HandType("0123456789abcdef 1 1 4\n", 1) == UNKNOWN);
 	assert(HandType("0123456789abcdef 1 1\n", 0) == UNKNOWN);
@@ -52,6 +57,24 @@ int main()
 			assert((strstr(RenderModel(q2, left), "quest2") != nullptr) == (q2 != 0));
 		}
 	assert(LeftTip(false).rotX == -39.4 && LeftTip(true).rotX == -37.4);
+
+	// a Quest 3 controller (device type 11), left and right, beside the others
+	const std::string q3 = "0123456789abcdef 1 1 11\nfedcba9876543210 2 1 11\n";
+	assert(HandType(q3, 0) == TOUCHPLUS && HandType(q3, 1) == TOUCHPLUS);
+	assert(HandType("aa 1 0 11\nbb 1 1 2\n", 0) == LCON && HandType("aa 2 1 11\nbb 2 0 4\n", 1) == TOUCHPLUS);
+	assert(HandType("aa 1 0 11\nbb 1 0 4\n", 0) == UNKNOWN); // both off, of two kinds
+	assert(KindOf(TOUCHPLUS) == QUEST3 && KindOf(JEDI) == QUEST2 && KindOf(LCON) == QUEST1 && KindOf(UNKNOWN) == QUEST1);
+	for (int left = 0; left < 2; left++) {
+		assert(strstr(ModelNumber(QUEST3, left), left ? "Left" : "Right") && strstr(ModelNumber(QUEST3, left), "Quest 3"));
+		assert(!strcmp(RenderModel(QUEST3, left), left ? "oculus_quest_plus_controller_left" : "oculus_quest_plus_controller_right"));
+		// the bool forms give what they gave
+		for (int q2 = 0; q2 < 2; q2++) {
+			assert(!strcmp(ModelNumber(q2 != 0, left), ModelNumber(q2 ? QUEST2 : QUEST1, left)));
+			assert(!strcmp(RenderModel(q2 != 0, left), RenderModel(q2 ? QUEST2 : QUEST1, left)));
+		}
+	}
+	const Tip t3 = LeftTip(QUEST3), t2 = LeftTip(QUEST2);
+	assert(t3.rotX == t2.rotX && t3.x == t2.x && t3.y == t2.y && t3.z == t2.z && LeftTip(QUEST1).rotX == -39.4);
 	puts("controller_kind: ok");
 	return 0;
 }

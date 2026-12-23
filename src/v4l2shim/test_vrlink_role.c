@@ -20,12 +20,19 @@ int main(void)
 	// a Quest 2 controller (driver_quest1's model): its own name and render model to the PC, left and right
 	const char *q2l = "Oculus Quest2 (Left Controller)", *q2r = "Oculus Quest2 (Right Controller)";
 	CHECK(quest1_vrlink_role(q2l, "x") == LEFT && quest1_vrlink_role(q2r, "x") == RIGHT);
-	CHECK(!strcmp(quest1_vrlink_quest2(1001, LEFT, q2l), q2l) && !strcmp(quest1_vrlink_quest2(1001, RIGHT, q2r), q2r));
-	CHECK(!strcmp(quest1_vrlink_quest2(1003, LEFT, q2l), "oculus_quest2_controller_left"));
-	CHECK(!strcmp(quest1_vrlink_quest2(1003, RIGHT, q2r), "oculus_quest2_controller_right"));
+	CHECK(!strcmp(quest1_vrlink_kind(1001, LEFT, q2l), q2l) && !strcmp(quest1_vrlink_kind(1001, RIGHT, q2r), q2r));
+	CHECK(!strcmp(quest1_vrlink_kind(1003, LEFT, q2l), "oculus_quest2_controller_left"));
+	CHECK(!strcmp(quest1_vrlink_kind(1003, RIGHT, q2r), "oculus_quest2_controller_right"));
 	// a Quest 1 one, another property, the headset, a model not read: the table's
-	CHECK(!quest1_vrlink_quest2(1003, LEFT, "Oculus Quest (Left Controller)") && !quest1_vrlink_quest2(1002, LEFT, q2l));
-	CHECK(!quest1_vrlink_quest2(1001, HMD, q2l) && !quest1_vrlink_quest2(1001, LEFT, NULL));
+	CHECK(!quest1_vrlink_kind(1003, LEFT, "Oculus Quest (Left Controller)") && !quest1_vrlink_kind(1002, LEFT, q2l));
+	CHECK(!quest1_vrlink_kind(1001, HMD, q2l) && !quest1_vrlink_kind(1001, LEFT, NULL));
+	// a Quest 3 one: its own name and the Quest 3's render model, left and right
+	const char *q3l = "Meta Quest 3 (Left Controller)", *q3r = "Meta Quest 3 (Right Controller)";
+	CHECK(quest1_vrlink_role(q3l, "x") == LEFT && quest1_vrlink_role(q3r, "x") == RIGHT);
+	CHECK(!strcmp(quest1_vrlink_kind(1001, LEFT, q3l), q3l) && !strcmp(quest1_vrlink_kind(1001, RIGHT, q3r), q3r));
+	CHECK(!strcmp(quest1_vrlink_kind(1003, LEFT, q3l), "oculus_quest_plus_controller_left"));
+	CHECK(!strcmp(quest1_vrlink_kind(1003, RIGHT, q3r), "oculus_quest_plus_controller_right"));
+	CHECK(!quest1_vrlink_kind(1002, RIGHT, q3r) && !quest1_vrlink_kind(1003, OTHER, q3r));
 	// 2026-12-20: the WMR controllers were OTHER, so vrlink gave the PC no identity for them
 	CHECK(quest1_vrlink_role("WindowsMR: 0x045E/0x065B", "QUEST1-WMR-Left") == LEFT);
 	CHECK(quest1_vrlink_role("WindowsMR: 0x045E/0x066A", "QUEST1-WMR-Right") == RIGHT);

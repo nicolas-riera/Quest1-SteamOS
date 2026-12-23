@@ -72,8 +72,8 @@ struct Hand
 	//! libossdk has not listed this controller since then, with the head tracked (0: listed, or not known: right
 	//! after trackingservice starts, the list is empty while the head is not tracked yet)
 	double unlistedSince = 0;
-	double listedAt = 0;   //!< the last update where libossdk listed it (the first one read at the earliest)
-	bool listed = false;   //!< libossdk lists it, or did less than kUnlistedS ago; the last known while not known
+	TouchListed touchListed;
+	bool listed = false;   //!< there is one, or was less than kUnlistedS ago; the last known while not known (wmr_mode.h)
 	bool replaced = false; //!< by the WMR controller of this hand
 	//! the WMR controller of this hand, when there is one (wmr.h), and which of the two is in use when both are there
 	//! (wmr_mode.h, WmrHotswap)
@@ -84,7 +84,6 @@ struct Hand
 	Vec wmrRestPos; //!< where it was put down
 	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
-	double handsReadAt = -1e9; //!< the last update q1handsd's shared memory was read
 	double angSpeed = 0;      //!< rad/s
 	q1hand::Motion motion; //!< what its motion says (hand_hold.h)
 	q1hand::Stillness still; //!< ... at this update

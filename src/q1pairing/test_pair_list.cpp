@@ -37,6 +37,10 @@ int main()
 	CHECK(StillPaired(file, false, ids).size() == 2);             // no answer: the file as it is
 	CHECK(StillPaired(file, true, Serials()).empty());               // the HAL has none left
 
+	// the Touch controllers made up for Meta's tracking (q1vtouch_model.h) are in no list of ours, whatever the case
+	CHECK(Read({"51574d5200000001 1 1 2", "51574D5200000002 2 1 2", "5157000000000001 1 0 2"}).size() == 1);
+	CHECK(ParsePaired("51574d5200000001 WMR-LEFT\n51574d5200000002 -\naaaaaaaaaaaaaaaa -\n").size() == 1);
+
 	// two left controllers, one connected: Forget on the page means that one
 	auto two = Read({"1111111111111111 1 0 2", "2222222222222222 1 1 4", "3333333333333333 2 1 2"});
 	auto t = UnpairTargets(two, "unpair_controller", "QUEST1-Touch-Left");

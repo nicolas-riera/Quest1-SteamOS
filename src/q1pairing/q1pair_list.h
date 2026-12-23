@@ -2,9 +2,12 @@
 // the sensors HAL still has paired, and which ones a request to forget means. No I/O here (test_pair_list.cpp).
 #pragma once
 
+#include "../q1wmr/q1vtouch_model.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -19,12 +22,17 @@ struct Ctl
 	std::string Serial() const { return left ? "QUEST1-Touch-Left" : "QUEST1-Touch-Right"; }
 };
 
+//! The Touch controller a WMR one is for Meta's tracking (q1vtouch_model.h): in the HAL's lists, but nobody's controller. Not
+//! shown, not counted, never asked to be forgotten.
+inline bool MadeUp(const std::string &hexId) { return q1vtouch_is_id(strtoull(hexId.c_str(), nullptr, 16)); }
+
 //! One "<16 hex id> <1 left | 2 right> [<1 connected | 0 not yet> [<type>]]" line of the controller file.
 inline bool ParseController(const char *line, Ctl &c)
 {
 	char hex[32];
 	int sub, conn = 1, type = 0;
-	if (sscanf(line, "%16s %d %d %d", hex, &sub, &conn, &type) < 2 || strlen(hex) != 16 || (sub != 1 && sub != 2))
+	if (sscanf(line, "%16s %d %d %d", hex, &sub, &conn, &type) < 2 || strlen(hex) != 16 || (sub != 1 && sub != 2) ||
+	    MadeUp(hex))
 		return false;
 	c.hexId = hex;
 	c.left = sub == 1;
@@ -62,7 +70,7 @@ inline Serials ParsePaired(const std::string &out)
 			continue;
 		}
 		const std::string id = line.substr(0, line.find(' '));
-		if (id.size() == 16 && id.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+		if (id.size() == 16 && id.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos && !MadeUp(id)) {
 			const std::string serial = line.size() > 17 ? line.substr(17) : "";
 			ids[LowerHex(id)] = IsSerial(serial) ? serial : "";
 		}

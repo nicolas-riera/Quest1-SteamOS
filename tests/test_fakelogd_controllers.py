@@ -42,3 +42,18 @@ def test_replaced_once_the_new_one_connects():
         controller(LINE % (Q1L, 2, 1, "0x08"))
         controller(LINE % (Q2L, 4, 1, "0x08"))
     assert out[-1] == "%s 1 1 2\n%s 2 1 2\n%s 1 1 4\n" % (Q1L, Q1R, Q2L)
+
+
+def test_the_made_up_one_beside_the_real_ones():
+    """The Touch controller a WMR one is for Meta's tracking (q1vtouch_model.h): it takes no real one's line, nor a real one its."""
+    model = (Path(ROOT) / "src" / "q1wmr" / "q1vtouch_model.h").read_text(encoding="utf-8")
+    base = int(re.search(r"Q1VTOUCH_ID_BASE (0x[0-9a-f]+)ull", model).group(1), 16)
+    ours = "%016x" % (base + 1)
+    controller, out = load()
+    controller(LINE % (Q1L, 2, 1, "0x08"))
+    controller(LINE % (ours, 2, 1, ""))
+    controller(LINE % (Q1L, 2, 1, ""))
+    controller(LINE % (ours, 2, 1, "0x08"))  # connected for the first time
+    assert out[-1] == "%s 1 0 2\n%s 1 1 2\n" % (Q1L, ours)
+    controller(LINE % (Q2L, 4, 1, "0x08"))  # a real one's first connection takes the other real one's line alone
+    assert out[-1] == "%s 1 1 4\n%s 1 1 2\n" % (Q2L, ours)

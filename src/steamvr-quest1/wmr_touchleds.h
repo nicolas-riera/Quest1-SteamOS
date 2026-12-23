@@ -10,6 +10,7 @@
 // Pure logic: test_wmr_touchleds.cpp.
 #pragma once
 
+#include "../q1wmr/q1vtouch_model.h"
 #include "wmr_optical.h"
 
 #include <cmath>
@@ -85,20 +86,18 @@ inline bool Parse(const std::string &text, Model &m)
 
 //! /run/q1track/controllers (device/fakelogd.py): one line a controller, "<id, hex> <subtype: 1 left, 2 right> <connected>
 //! <type: 2 Quest 1, 4 Quest 2>", several a hand at times (a Quest 1 and a Quest 2 one). The id of the hand's connected
-//! controller, else of its first; 0 when there is none. quest1: of its Quest 1 controllers only, the one a WMR controller
-//! stands in for (q1wmrhal). The hand's first line was taken until 2026-12-23: with a Quest 2 controller paired too, even
-//! off, its LEDs were drawn for a tracker that looked for the Quest 1 one's (docs/wmr-controllers.md, "The stand-in drawn
-//! with the wrong model").
-inline uint64_t HandId(const std::string &text, int hand, bool quest1)
+//! controller, else of its first; 0 when there is none. The real ones: the Touch controller we make up for Meta's tracking
+//! (q1vtouch_model.h) is in no room, the cameras never see its LEDs.
+inline uint64_t HandId(const std::string &text, int hand)
 {
 	const char *p = text.c_str();
 	uint64_t off = 0;
 	while (*p) {
 		unsigned long long id = 0;
-		int sub = 0, on = 0, type = 2;
+		int sub = 0, on = 0;
 		const char *nl = strchr(p, '\n');
 		const std::string line = nl ? std::string(p, nl) : std::string(p);
-		if (sscanf(line.c_str(), "%llx %d %d %d", &id, &sub, &on, &type) >= 3 && sub == hand + 1 && (!quest1 || type == 2)) {
+		if (sscanf(line.c_str(), "%llx %d %d", &id, &sub, &on) == 3 && sub == hand + 1 && !q1vtouch_is_id(id)) {
 			if (on)
 				return id;
 			if (!off)
@@ -109,6 +108,20 @@ inline uint64_t HandId(const std::string &text, int hand, bool quest1)
 		p = nl + 1;
 	}
 	return off;
+}
+
+//! The LEDs of the Touch controller we make up for Meta's tracking, in its model's frame: the WMR controller's body
+inline std::vector<Led> VtouchLeds(int hand)
+{
+	std::vector<Led> v;
+	for (int i = 0; i < Q1VTOUCH_LEDS; i++) {
+		float p[3], n[3];
+		q1vtouch_led(hand, i, p, n);
+		Led l;
+		l.pos = V3(p[0], p[1], p[2]), l.normal = V3(n[0], n[1], n[2]).Unit();
+		v.push_back(l);
+	}
+	return v;
 }
 
 //! Where the model's points are taken from, until one is known (it is chosen from what the cameras see: Frames):

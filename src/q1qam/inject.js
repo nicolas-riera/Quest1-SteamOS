@@ -157,6 +157,16 @@
     }
     const haveLed = !!(Toggle && Slider);
 
+    // our words in Steam's language (src/q1lang, from q1qamd), English where there are none. Steam reloads this
+    // context when its language changes, and q1qamd injects again.
+    let lang = CFG.lang;
+    try {
+      lang = (await Promise.race([window.SteamClient.Settings.GetCurrentLanguage(),
+        new Promise((done) => setTimeout(done, 2000))])) || lang;
+    } catch (e) { /* not there: the registry's */ }
+    const words = (CFG.words && CFG.words[lang]) || {};
+    const t = (key, english) => words[key] || english;
+
     // ---- 3. the local service ----
     const api = (method, path, body) => fetch('http://127.0.0.1:' + CFG.port + path, {
       method, headers: { 'X-Q1QAM-Auth': CFG.token, 'Content-Type': 'application/json' },
@@ -201,15 +211,17 @@
         }).catch(() => setBusy(false));
         api('POST', '/hands', { mode: want }).then(() => setTimeout(wait, 250)).catch(() => setBusy(false));
       };
-      const label = hands ? 'Switch to Controllers' : 'Switch to Hand Tracking';
+      const label = hands ? t('qam.toControllers', 'Switch to Controllers') : t('qam.toHands', 'Switch to Hand Tracking');
       const btn = DialogButton
         ? jsx(DialogButton, { onClick: toggle, disabled: busy, children: label })
         : jsx(Focusable, { focusable: true, onActivate: toggle, style: { padding: '8px 12px' }, children: label });
       return jsx(Section, { children: jsx(Row, { children: btn }) });
     };
     // The power LED (docs/power-led.md): the toggle, and the effect with the settings it has, from what q1qamd lists.
-    const PRESETS = [['Red', 'ff0000'], ['Orange', 'ff4600'], ['Yellow', 'ffc800'], ['Green', '00ff00'], ['Cyan', '00ffff'],
-      ['Blue', '0000ff'], ['Purple', '8000ff'], ['Magenta', 'ff00ff'], ['Pink', 'ff3070'], ['Warm white', 'ff8030'], ['White', 'ffffff']];
+    const PRESETS = [['red', 'Red', 'ff0000'], ['orange', 'Orange', 'ff4600'], ['yellow', 'Yellow', 'ffc800'], ['green', 'Green', '00ff00'],
+      ['cyan', 'Cyan', '00ffff'], ['blue', 'Blue', '0000ff'], ['purple', 'Purple', '8000ff'], ['magenta', 'Magenta', 'ff00ff'],
+      ['pink', 'Pink', 'ff3070'], ['warmWhite', 'Warm white', 'ff8030'], ['white', 'White', 'ffffff']]
+      .map(([k, english, hex]) => [t('color.' + k, english), hex]);
     const DEFAULT_COLORS = ['ff0000', '00ff00', '0000ff'];
         const sl = (key, props) => jsx(Boundary, { name: 'slider ' + key, children: jsx(Slider, props) }, key);
     const LedPanel = () => {
@@ -239,12 +251,12 @@
       }, []);
       if (!led) return null;
       const fx = led.effects.find((e) => e.name === led.effect) || {};
-      const rows = [jsx(Row, { children: jsx(Boundary, { name: 'toggle', children: jsx(Toggle, { label: 'Override Power LED', checked: led.override,
-        description: 'Off: the LED shows the battery. On: the effect below.', bottomSeparator: 'none',
+      const rows = [jsx(Row, { children: jsx(Boundary, { name: 'toggle', children: jsx(Toggle, { label: t('qam.ledOverride', 'Override Power LED'), checked: led.override,
+        description: t('qam.ledOverrideText', 'Off: the LED shows the battery. On: the effect below.'), bottomSeparator: 'none',
         onChange: (v) => send({ override: v ? 1 : 0 }, true) }) }) }, 'ov')];
       rows.splice(1, 0, jsx(Row, { children: jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' }, children: [
         jsx('div', { style: { width: '14px', height: '14px', borderRadius: '7px', background: '#' + dot, border: '1px solid #8a8a8a' } }),
-        jsx('div', { style: { fontSize: '13px', opacity: 0.8 }, children: 'Power LED now' })] }) }, 'dot'));
+        jsx('div', { style: { fontSize: '13px', opacity: 0.8 }, children: t('qam.ledNow', 'Power LED now') })] }) }, 'dot'));
       // choices are Steam's slider with the option names as its value text (its dropdown needs a context of its own)
       const pick = (key, label, opts, cur, onPick) => {
         const i = Math.max(0, opts.findIndex((o) => o.data === cur));
@@ -252,21 +264,22 @@
           layout: 'below', bottomSeparator: 'none', onChange: (v) => { if (opts[v] && opts[v].data !== cur) onPick(opts[v].data); } });
       };
       if (led.override) {
-        rows.push(pick('fx', 'Effect', led.effects.map((e) => ({ data: e.name, label: e.name.replace(/_/g, ' ') })), led.effect, (d) => send({ effect: d })));
+        rows.push(pick('fx', t('qam.effect', 'Effect'), led.effects.map((e) => ({ data: e.name, label: t('effect.' + e.name, e.name.replace(/_/g, ' ')) })),
+          led.effect, (d) => send({ effect: d })));
         for (let i = 0; i < (fx.colors || 0); i++) {
           const cur = led.colors[i] || '';
           const opts = PRESETS.map(([n, h]) => ({ data: h, label: n }));
           if (cur && !PRESETS.some(([, h]) => h === cur)) opts.push({ data: cur, label: '#' + cur });
-          if (!cur) opts.unshift({ data: '', label: 'Effect default' });
-          rows.push(pick('c' + i, fx.colors > 1 ? 'Colour ' + (i + 1) : 'Colour', opts, cur,
+          if (!cur) opts.unshift({ data: '', label: t('qam.effectDefault', 'Effect default') });
+          rows.push(pick('c' + i, fx.colors > 1 ? t('qam.colourN', 'Colour {0}').replace('{0}', i + 1) : t('qam.colour', 'Colour'), opts, cur,
             (d) => { if (d) send({ colors: Array.from({ length: fx.colors }, (_, j) => (j === i ? d : led.colors[j] || DEFAULT_COLORS[j])) }); }));
         }
-        if (fx.source) rows.push(pick('src', 'Load of', [{ data: 'gpu', label: 'GPU' }, { data: 'cpu', label: 'CPU' }], led.source, (d) => send({ source: d })));
-        if (fx.speed) rows.push(sl('sp', { label: 'Speed', value: led.speed, min: 0.25, max: 4, step: 0.25, showValue: true, valueSuffix: 'x',
+        if (fx.source) rows.push(pick('src', t('qam.loadOf', 'Load of'), [{ data: 'gpu', label: 'GPU' }, { data: 'cpu', label: 'CPU' }], led.source, (d) => send({ source: d })));
+        if (fx.speed) rows.push(sl('sp', { label: t('qam.speed', 'Speed'), value: led.speed, min: 0.25, max: 4, step: 0.25, showValue: true, valueSuffix: 'x',
           layout: 'below', bottomSeparator: 'none', onChange: (v) => send({ speed: v }) }));
-        if (fx.floor) rows.push(sl('fl', { label: 'Dimmest level', value: Math.round(led.floor * 100), min: 0, max: 100, step: 5, showValue: true, valueSuffix: '%',
+        if (fx.floor) rows.push(sl('fl', { label: t('qam.dimmest', 'Dimmest level'), value: Math.round(led.floor * 100), min: 0, max: 100, step: 5, showValue: true, valueSuffix: '%',
           layout: 'below', bottomSeparator: 'none', onChange: (v) => send({ floor: v / 100 }) }));
-        if (led.effect !== 'off') rows.push(sl('br', { label: 'Brightness', value: Math.round(led.brightness * 100), min: 1, max: 100, step: 1, showValue: true, valueSuffix: '%',
+        if (led.effect !== 'off') rows.push(sl('br', { label: t('qam.brightness', 'Brightness'), value: Math.round(led.brightness * 100), min: 1, max: 100, step: 1, showValue: true, valueSuffix: '%',
           layout: 'below', bottomSeparator: 'none', onChange: (v) => send({ brightness: v / 100 }) }));
       }
       return jsxs(Section, { children: rows });

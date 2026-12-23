@@ -116,6 +116,9 @@ export DISPLAY=:$n
 # SteamVR's init, seconds) ended it, and the desktop with it: every launch died this way and only a lucky
 # click got through. It starts with the signal ignored, its handler replaces that.
 trap '' USR1
+# the overlay's name in the headset's language (src/q1lang)
+Q1D_NAME=${Q1D_NAME:-$(python3 /usr/local/lib/q1lang/q1lang.py get desktop.name 2>/dev/null)}
+Q1D_NAME=${Q1D_NAME:-Desktop} \
 LD_PRELOAD=/opt/hybris/lib/libbionictls.so \
 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib \
 QUEST1_STEAMVR_COMPAT=1 \

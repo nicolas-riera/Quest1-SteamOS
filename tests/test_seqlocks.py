@@ -10,7 +10,7 @@ FENCE = "__atomic_thread_fence("
 # file: how many times it reads such data (each: the number, the data, a fence, the number again)
 READERS = {
     "src/steamvr-quest1/camera.cpp": 2, "src/steamvr-quest1/wmr.cpp": 2, "src/steamvr-quest1/driver_quest1.cpp": 1,
-    "src/q1wmr/q1wmrd.cpp": 1, "src/q1wmr/q1vtouch_shm.h": 1, "src/q1track/q1wmrhal.h": 1,
+    "src/q1wmr/q1wmrd.cpp": 1, "src/q1wmr/q1vtouch_shm.h": 1, "src/q1wmr/q1vtouch_hal_shm.h": 1, "src/q1track/q1wmrhal.h": 1,
     "src/q1track/q1engines_head.c": 1, "src/camtap/ptprovider.cpp": 3, "src/camtap/camoverlay.cpp": 1,
     "src/camtap/q1_trackedcam_shim.cpp": 1, "src/camtap/camtap.c": 1,
     "src/monado/src/xrt/drivers/quest1/quest1_hmd.c": 1,
@@ -29,7 +29,7 @@ def test_readers_fence_before_the_second_look(root, path):
 
 def test_writers_fence_after_making_the_number_odd(root):
     for path, count in (("src/steamvr-quest1/camera.cpp", 2), ("src/steamvr-quest1/wmr.cpp", 1),
-                        ("src/steamvr-quest1/driver_quest1_hmd.cpp", 1), ("src/q1wmr/q1wmrd.cpp", 1)):
+                        ("src/steamvr-quest1/driver_quest1_hmd.cpp", 1), ("src/q1wmr/q1wmrd.cpp", 1), ("src/q1track/q1wmrhal.c", 1)):
         lines = (Path(root) / path).read_text(encoding="utf-8").splitlines()
         odd = [i for i, l in enumerate(lines) if re.search(r"__atomic_store_n\(&\S*seq, [^;]*(\| 1|\+ 1), .*\);", l)
                and FENCE in lines[i + 1]]

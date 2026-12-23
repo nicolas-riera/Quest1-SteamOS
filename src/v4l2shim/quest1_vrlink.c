@@ -137,13 +137,13 @@ static uint32_t string_prop(void *self, uint32_t dev, int prop, char *buf, uint3
 		if (idents[i].prop != prop)
 			continue;
 		const char *v = idents[i].v[role];
-		if (prop == 1001 || prop == 1003) { // a Quest 2 controller in that hand now (they can be swapped)
+		if (prop == 1001 || prop == 1003) { // a Quest 2 or 3 controller in that hand now (they can be swapped)
 			char model[128] = "";
 			int e = 0;
 			real_string(self, dev, 1001, model, sizeof(model), &e);
-			const char *q2 = quest1_vrlink_quest2(prop, role, e ? NULL : model);
-			if (q2)
-				v = q2;
+			const char *kind = quest1_vrlink_kind(prop, role, e ? NULL : model);
+			if (kind)
+				v = kind;
 		}
 		uint32_t n = (uint32_t)strlen(v) + 1;
 		if (err)

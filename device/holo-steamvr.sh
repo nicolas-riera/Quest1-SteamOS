@@ -16,6 +16,7 @@
 #    page (src/steamvr-quest1/touch_controllers.js)
 #  - the dashboard's Video page: a text under the refresh rates that are experimental, and a rate given by its name (90, as
 #    Steam's quick menu does) taken for the panels' own (89.77); the text is a string of SteamVR's own language files
+#  - /usr/local/lib/q1lang: our words in every language (src/q1lang); steamvr-q1 writes that page in the headset's
 #  - drivers/oculus/resources/icons/oculus_touch_{left,right}.svg, missing from the Frame's SteamVR: the pictures of
 #    the binding and Test Controller pages (the one exception to "nothing of Valve's", AGENTS.md section 3)
 # Usage (root): holo-steamvr.sh install [steamvr dir, default $ROOT/opt/steamvr]
@@ -164,8 +165,8 @@ c, e, r = m.group(1), m.group(2), m.group(4)
 js = (BEGIN + 'case"heading":%s=%s.createElement(%s.Fragment,{key:%s.name},%s.first?null:%s.createElement("hr",null),'
       '%s.createElement("div",{className:"SettingsItem"},%s.createElement("div",{className:"Label Title"},%s.label)));break;'
       % (c, e, e, r, r, e, e, e, r) +
-      'case"touch_controllers":%s=%s.createElement(window.q1touch||(window.q1touch=(%s)(%s)),{key:%s.name});break;'
-      % (c, e, component, e, r) + END)
+      'case"touch_controllers":%s=%s.createElement(window.q1touch||(window.q1touch=(%s)(%s)),{key:%s.name,words:%s.words});break;'
+      % (c, e, component, e, r, r) + END)
 new = new[:m.start()] + js + new[m.start():]
 if new == s:
     print("already done: the headings and the Touch controllers' list")
@@ -181,7 +182,7 @@ PY
 # shows a button for each (Samsung's panels; with one rate, AUO's, it shows none and neither text nor list). Two edits, each in
 # its place once, and made anew when this runs again:
 #  - under the buttons, for those over 72 Hz, a text of ours: a string of SteamVR's language files, so that it is in the
-#    language SteamVR shows. Its words are "settings.refreshRateExperimental.text" of src/q1lang/lang (docs/headset-languages.md),
+#    language SteamVR shows. Its words are "video.refreshRateExperimental" of src/q1lang/lang (docs/headset-languages.md),
 #    or these, in English, where that is not there;
 #  - Steam's quick menu writes the rate it shows, rounded (90): vrcompositor takes one within 0.1 Hz of the list only (89.77), and
 #    did nothing. The page, through which it goes, takes the one of the list that rounds to it.
@@ -189,7 +190,7 @@ PY
 python3 - "$R" "$(dirname "$0")/../src/q1lang" <<'PY'
 import glob, json, os, re, sys
 D = os.path.join(sys.argv[1], "resources/webinterface/dashboard")
-KEY, TOKEN, ENGLISH = "settings.refreshRateExperimental.text", "Settings_Video_RefreshRate_Quest1Experimental", "Experimental: {0}"
+KEY, TOKEN, ENGLISH = "video.refreshRateExperimental", "Settings_Video_RefreshRate_Quest1Experimental", "Experimental: {0}"
 MARK = "/*quest1 rates*/"
 I = r"[\w$]+"
 page = re.compile(r"(" + I + r")\|\|((" + I + r")\.createElement\(" + I + r"\." + I + r",\{name:[^{}]{1,40},onChange:(\w+)=>(" + I + r")\.p\.setRefreshRateValue\(\4\),"
@@ -274,6 +275,11 @@ else:
             count += 1
     print("the refresh rates' text: %d of SteamVR's language files written" % count)
 PY
+# our words in the headset's language (src/q1lang, docs/headset-languages.md): the settings page, the desktop's name
+L=$(dirname "$0")/../src/q1lang
+install -d -m 755 "$ROOT/usr/local/lib/q1lang/lang"
+install -m 644 "$L/q1lang.py" "$ROOT/usr/local/lib/q1lang/q1lang.py"
+install -m 644 "$L"/lang/*.json "$ROOT/usr/local/lib/q1lang/lang/"
 
 # steamvr-q1: how every SteamVR program is started here (quest1-steamvr, -vrsession and -frame-dashboard units)
 mkdir -p "$ROOT/usr/local/bin"
@@ -324,7 +330,13 @@ if [ "$prog" = vrserver ]; then
 import json, os, sys
 res = os.path.realpath(sys.argv[1])
 schema = json.load(open(os.path.join(res, "settingsschema.vrsettings")))
-ours = json.load(open(sys.argv[2]))
+ours = json.load(open(sys.argv[2], encoding="utf-8"))
+try:  # in the headset's language (src/q1lang); English, as the file is written, when that is not there
+    sys.path.insert(0, "/usr/local/lib/q1lang")
+    import q1lang
+    ours = q1lang.translate_settings(ours)
+except Exception as e:
+    print("steamvr-q1: settings page in English: %s" % e, file=sys.stderr)
 schema = [s for s in schema if s.get("controller") != ours["controller"]]
 at = next((i for i, s in enumerate(schema) if s.get("controller") == "startupshutdown_settings"), len(schema))
 schema.insert(at, ours)

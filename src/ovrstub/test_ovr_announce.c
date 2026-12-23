@@ -36,6 +36,10 @@ int main(void)
 	CHECK("both connected, or none: it stays", ovr_pick(on, 2, 1, "a2") == 0 && ovr_pick(on, 2, 1, "d4") == 1 &&
 	                                               ovr_pick(off, 2, 2, "a2") == 0 && ovr_pick(off, 2, 2, "d4") == 1);
 	CHECK("no controller for the hand", ovr_pick(off, 2, 1, "") == -1 && ovr_pick(off, 0, 2, "") == -1);
+
+	CHECK("trackingservice ended: its OVRRemoteService with it", ovr_remote_gone(2410, 2410));
+	CHECK("one that had not found ours either", ovr_remote_gone(7408, 0));
+	CHECK("another client's end: trackingservice's own stays", !ovr_remote_gone(2300, 2410));
 	if (!fails)
 		printf("ok\n");
 	return fails != 0;
