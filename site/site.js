@@ -1,4 +1,4 @@
-// The page works without this file: it only adds motion, the tabs of the app's window and the dark/light button.
+// The page works without this file (in English): it adds the other languages, motion, the covers, the tabs and the theme button.
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -43,6 +43,46 @@
       mark.classList.add('lit');
     };
   }
+
+  // the language: English is in the page, another one is one file (lang/<code>.json) and the app's pictures in it
+  var english = null, words = {}, menu = document.getElementById('lang');
+  var names = { en: 'English', bg: 'Български', cs: 'Čeština', da: 'Dansk', de: 'Deutsch', el: 'Ελληνικά', es: 'Español (España)',
+    'es-419': 'Español (Latinoamérica)', fi: 'Suomi', fr: 'Français', hu: 'Magyar', id: 'Bahasa Indonesia', it: 'Italiano',
+    ja: '日本語', ko: '한국어', nb: 'Norsk', nl: 'Nederlands', pl: 'Polski', 'pt': 'Português (Portugal)', 'pt-BR': 'Português (Brasil)',
+    ro: 'Română', ru: 'Русский', sv: 'Svenska', th: 'ไทย', tr: 'Türkçe', uk: 'Українська', vi: 'Tiếng Việt', 'zh-CN': '简体中文', 'zh-TW': '繁體中文' };
+  var marks = [['data-i', null], ['data-i-alt', 'alt'], ['data-i-aria', 'aria-label'], ['data-i-content', 'content']];
+  function apply(lang, table) {
+    marks.forEach(function (m, n) {
+      all('[' + m[0] + ']').forEach(function (node) {
+        var key = node.getAttribute(m[0]), kept = 'en' + n;
+        if (node[kept] === undefined) node[kept] = m[1] ? node.getAttribute(m[1]) : node.textContent;
+        var text = table[key] || node[kept];
+        if (m[1]) node.setAttribute(m[1], text); else node.textContent = text;
+      });
+    });
+    all('[data-app]').forEach(function (img) {
+      var path = 'assets/app/' + lang + '/' + img.dataset.app;
+      img.previousElementSibling.srcset = path + '-s.webp';
+      img.src = path + '.webp';
+    });
+    root.lang = lang;
+    root.classList.remove('i18n-wait');
+    spy();
+    toTab(tabs[picked]);
+  }
+  function speak(lang) {
+    if (lang === 'en') { apply('en', {}); return; }
+    fetch('lang/' + lang + '.json').then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (table) { if (menu.value === lang) apply(lang, table); })
+      .catch(function () { root.classList.remove('i18n-wait'); });
+  }
+  window.Q1.langs.forEach(function (code) { menu.add(new Option(names[code], code)); });
+  menu.value = root.dataset.lang;
+  menu.hidden = false;
+  menu.addEventListener('change', function () {
+    try { localStorage.setItem('q1-lang', menu.value); } catch (e) { /* not kept */ }
+    speak(menu.value);
+  });
 
   // the header: the underline is under the section being read
   var nav = document.querySelector('.links'), links = all('a', nav), toNav = glider(nav), current = null;
@@ -92,39 +132,49 @@
     pick(to, true);
   });
 
-  // the installation's bar, only while it is on screen
-  var parts = all('[data-parts] .track'), weights = parts.map(function (p) { return parseFloat(p.style.flex) || 1; });
-  var total = weights.reduce(function (a, b) { return a + b; }, 0);
-  var names = ["The installer's files", 'Starting the installer', 'Getting ready', 'SteamOS', 'SteamOS packages', 'SteamVR', 'Steam',
-    'Headset and controller tracking', 'Hand tracking', 'Fitting it to the Oculus Quest', 'Checking', 'Boot image'];
-  var percent = document.querySelector('[data-percent]'), remains = document.querySelector('[data-remains]'), step = document.querySelector('[data-step]');
-  var value = 0.45, ticking = 0;
-  function show() {
-    var from = 0, working = 0;
-    parts.forEach(function (p, i) {
-      var v = Math.max(0, Math.min(1, (value * total - from) / weights[i]));
-      p.firstElementChild.style.width = v * 100 + '%';
-      var here = v > 0 && v < 1;
-      p.classList.toggle('working', here);
-      if (here) working = i;
-      from += weights[i];
-    });
-    percent.textContent = Math.floor(value * 100) + ' %';
-    var left = Math.ceil(8 * (1 - value));
-    remains.textContent = left > 1 ? 'About ' + left + ' minutes left' : 'About a minute left';
-    step.textContent = names[working];
+  // the film starts by itself; with reduced motion only its poster shows
+  var film = document.querySelector('.film video');
+  function play() {
+    if (calm.matches) { film.removeAttribute('autoplay'); film.pause(); return; }
+    var p = film.play();
+    if (p) p.catch(function () { /* refused: the poster stays */ });
   }
-  show();
+  film.muted = true;
+  if (calm.matches) play();
+  film.addEventListener('canplay', function () { if (seen) play(); });
+
+  // the games behind the first screen: real covers from Steam, as the app shows them, VR or not; the drawn tile stays
+  // under a cover that does not come
+  var games = [620980, 546560, 438100, 450390, 617830, 823500, 1592190, 629730, 448280, 739630, 620, 400, 220, 413150,
+    367520, 1145360, 504230, 105600, 292030, 1245620, 1086940, 427520, 264710, 268910, 588650, 646570, 1794680, 548430,
+    782330, 753640, 322330, 227300];
+  for (var g = games.length - 1; g > 0; g--) { var h = Math.floor(Math.random() * (g + 1)), k = games[g]; games[g] = games[h]; games[h] = k; }
+  var narrow = matchMedia('(max-width: 860px)').matches;
+  games = games.slice(0, narrow ? 10 : 24);
+  all('.wall .col').slice(0, narrow ? 5 : 8).forEach(function (col, c) {
+    all('i', col).forEach(function (tile, r) {
+      var img = new Image();
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.loading = 'lazy';
+      img.onload = function () { img.classList.add('in'); };
+      img.onerror = function () { img.remove(); };
+      img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + games[(c * 3 + r % 5) % games.length] + '/library_600x900.jpg';
+      tile.appendChild(img);
+    });
+  });
 
   if (!('IntersectionObserver' in window)) { all('.reveal').forEach(function (n) { n.classList.add('in'); }); return; }
 
   new IntersectionObserver(function (entries) {
     seen = entries[0].isIntersecting;
+    if (seen) play(); else film.pause();
+  }).observe(film);
+
+  new IntersectionObserver(function (entries) {
     clearInterval(turn);
-    clearInterval(ticking);
-    if (!seen || calm.matches) return;
-    ticking = setInterval(function () { value = value >= 0.995 ? 0.02 : value + 0.004; show(); }, 300);
-    if (!touched) turn = setInterval(function () {
+    if (!entries[0].isIntersecting || calm.matches || touched) return;
+    turn = setInterval(function () {
       if (!list.parentElement.matches(':hover, :focus-within')) pick(picked + 1);
     }, 5000);
   }, { threshold: 0.4 }).observe(document.querySelector('.showcase'));
@@ -146,5 +196,7 @@
   new IntersectionObserver(function (entries) { panel.classList.toggle('still', !entries[0].isIntersecting); }).observe(panel);
 
   addEventListener('resize', function () { spy(); toTab(tabs[picked]); });
+
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { spy(); toTab(tabs[picked]); });
+  if (root.dataset.lang !== 'en') speak(root.dataset.lang);
 })();
