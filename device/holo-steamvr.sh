@@ -12,6 +12,8 @@
 #    and /etc/quest1-warp-lens defaults
 #  - the right controller's render model with the Oculus logo on its Oculus button (src/steamvr-quest1/mkrendermodel.py,
 #    into driver_quest1's resources)
+#  - the dashboard's settings renderer: a button, headings and the Touch controllers' list, for our "Oculus Quest"
+#    page (src/steamvr-quest1/touch_controllers.js)
 #  - drivers/oculus/resources/icons/oculus_touch_{left,right}.svg, missing from the Frame's SteamVR: the pictures of
 #    the binding and Test Controller pages (the one exception to "nothing of Valve's", AGENTS.md section 3)
 # Usage (root): holo-steamvr.sh install [steamvr dir, default $ROOT/opt/steamvr]
@@ -20,7 +22,9 @@ set -e
 [ "$1" = install ] || { echo "usage: $0 install [steamvr dir]" >&2; exit 1; }
 R=${2:-$ROOT/opt/steamvr}
 [ -x "$R/bin/linuxarm64/vrserver" ] || { echo "no SteamVR in $R" >&2; exit 1; }
-python3 - "$R" <<'PY'
+T=$(dirname "$0")/../src/steamvr-quest1/touch_controllers.js
+[ -f "$T" ] || { echo "no $T" >&2; exit 1; }
+python3 - "$R" "$T" <<'PY'
 import json, os, sys
 R = sys.argv[1]
 
@@ -143,6 +147,32 @@ else:
     s = s[:m.start()] + js + s[m.start():]
     open(p, "w", encoding="utf-8", newline="").write(s)
     print("edited:", os.path.relpath(p, R))
+
+# Two more controls for that page (issue #167). "heading": a line, except above the first one ("first"), and a title, as
+# SteamVR's own pages have them (hr, then div.SettingsItem > div.Label.Title); its schema has no control for it, and a
+# setting's "group" only filters the camera page. "touch_controllers": touch_controllers.js, a function of the page's
+# React. Both stand between two marks, so that running this again puts the present ones in the place of older ones. A
+# renderer without our cases (this edit not made, or SteamVR's files replaced) draws an unknown control as an empty div:
+# the page only lacks the titles and the rows.
+BEGIN, END = "/*quest1 page*/", "/*quest1 page end*/"
+component = open(sys.argv[2], encoding="utf-8").read().strip()
+new = re.sub(re.escape(BEGIN) + ".*?" + re.escape(END), "", s, flags=re.S)
+m = pat.search(new)
+c, e, r = m.group(1), m.group(2), m.group(4)
+js = (BEGIN + 'case"heading":%s=%s.createElement(%s.Fragment,{key:%s.name},%s.first?null:%s.createElement("hr",null),'
+      '%s.createElement("div",{className:"SettingsItem"},%s.createElement("div",{className:"Label Title"},%s.label)));break;'
+      % (c, e, e, r, r, e, e, e, r) +
+      'case"touch_controllers":%s=%s.createElement(window.q1touch||(window.q1touch=(%s)(%s)),{key:%s.name});break;'
+      % (c, e, component, e, r) + END)
+new = new[:m.start()] + js + new[m.start():]
+if new == s:
+    print("already done: the headings and the Touch controllers' list")
+else:
+    st = os.stat(p)
+    open(p + ".new", "w", encoding="utf-8", newline="").write(new)
+    os.chmod(p + ".new", st.st_mode)
+    os.replace(p + ".new", p)
+    print("edited:", os.path.relpath(p, R), "(the headings and the Touch controllers' list)")
 PY
 
 # steamvr-q1: how every SteamVR program is started here (quest1-steamvr, -vrsession and -frame-dashboard units)

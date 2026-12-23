@@ -39,7 +39,7 @@ Wi-Fi are driven natively.
 | Display | Both panels at 72 Hz with lens correction and re-projection, brightness from SteamVR ([direct-scanout](docs/direct-scanout.md)) |
 | Lenses | The physical IPD slider |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
-| Touch controllers | 6DoF, buttons, sticks, vibration |
+| Touch controllers | 6DoF, buttons, sticks, vibration; each one with its charge and serial number, and Forget, in the VR settings |
 | Cameras | Head and controller tracking, hand tracking, the room view (passthrough); mains frequency 50/60 Hz |
 | Speakers and microphone | Speakers, microphone with echo cancellation, volume buttons ([audio](docs/audio.md)) |
 | Proximity sensor | Panels off when the headset is taken off |
@@ -59,7 +59,7 @@ Wi-Fi are driven natively.
 | Hand tracking | Hands, pinch to click, laser, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
-| Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the paired controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
+| Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
