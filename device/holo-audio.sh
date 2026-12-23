@@ -393,6 +393,7 @@ class Adsp:
     NODES = (("sink", "quest1-output"), ("source", "quest1-mic"))
     PCM = "/proc/asound/card0/pcm0p/sub0/status"
     LOG, LOG_MAX = "/var/log/quest1-adsp.log", 65536
+    LOG_CONF = "/etc/quest1/log.conf"
 
     def __init__(self, base):
         self.base = base
@@ -432,12 +433,27 @@ class Adsp:
         except OSError:
             return False
 
+    def logs_on(self):
+        """False with `quest1-log off` (device/q1-log.py, which reads the file the same way)."""
+        on = True
+        try:
+            with open(self.LOG_CONF) as f:
+                for line in f:
+                    key, sep, value = line.strip().partition("=")
+                    if sep and key.strip() == "log":
+                        on = value.split()[:1] != ["off"]
+        except OSError:
+            pass
+        return on
+
     def note(self):
         """The DSP's own words, before the kernel log loses them; kept across a reboot."""
         out = subprocess.run(["dmesg"], capture_output=True, text=True, errors="replace").stdout
         why = [line for line in out.splitlines() if "adsp" in line and ("failure reason" in line or "SFR" in line)]
         text = f"{time.strftime('%F %T')} ADSP crash {self.crashes}: {why[-1] if why else 'no reason in the kernel log'}"
         print("quest1-jack: " + text, flush=True)
+        if not self.logs_on():
+            return
         try:
             if os.path.exists(self.LOG) and os.path.getsize(self.LOG) > self.LOG_MAX:
                 os.replace(self.LOG, self.LOG + ".1")

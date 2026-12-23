@@ -103,6 +103,7 @@ def adsp(tmp_path, monkeypatch):
     monkeypatch.setattr(mod["time"], "sleep", lambda s: None)
     a = mod["Adsp"](str(tmp_path))
     a.PCM, a.LOG = str(tmp_path / "pcm"), str(tmp_path / "log")
+    a.LOG_CONF = str(tmp_path / "log.conf")  # none: logs on
     a.calls, a.dir = calls, tmp_path
     return a
 
@@ -130,3 +131,11 @@ def test_adsp_back_before_it_was_seen_away(adsp):
     (adsp.dir / "crash_count").write_text("1\n")
     assert adsp.step()
     assert adsp.calls[0] == "suspend-sink quest1-output 1" and adsp.calls[-1] == "pacat --raw --device=quest1-output"
+
+
+def test_adsp_crash_not_written_with_the_logs_off(adsp):
+    """quest1-log off: the sound still comes back, and nothing goes to /var/log."""
+    (adsp.dir / "log.conf").write_text("# set by the install\nlog = off\n")
+    (adsp.dir / "crash_count").write_text("1\n")
+    assert adsp.step() and adsp.calls[-1] == "pacat --raw --device=quest1-output"
+    assert not (adsp.dir / "log").exists()

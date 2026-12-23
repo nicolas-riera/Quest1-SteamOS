@@ -106,7 +106,7 @@ Development logs had piled up on `/userdata` (memory, stream and night logs of p
 (the layer's logs of test programs): deleted, and AGENTS.md section 6 now asks to delete them at the end of the work.
 
 One switch, `quest1-log on|off|status` (`device/q1-log.py`, installed by `device/holo-logs.sh`, its setting in
-`/etc/quest1/log.conf`, on by default). Off: the 15 services we start that write to the journal (fakelogd, Monado,
+`/etc/quest1/log.conf`, on by default). Off: the 15 loudest services we start (every one since 2026-12-23, below: fakelogd, Monado,
 SteamVR, q1handsd, Steam and the shims in its programs, q1trackd, the room view's provider and the others, listed in
 `q1-log.py` with their volume) get a `LogLevelMax=notice` drop-in, which keeps every plain output line out of the
 journal from their next start, and the layer logs nothing from the next program start. A journal-wide
@@ -129,6 +129,29 @@ Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus 
   off within the poll (SteamVR then drops the key from `steamvr.vrsettings`, off being the default); "on" written to
   `/tmp/quest1-logs` as steamos: the setting on, its 15 drop-ins removed, the page on again. A click on the page
   itself is still to be checked worn.
+
+### What the switch missed (2026-12-23)
+
+Every place our code writes a log was listed from the source and compared with the headset after 6 hours of a boot.
+
+- **60 services were not switched**: `q1-log.py` named the 15 loudest of one boot. `android-sensors-hal` wrote 39 300
+  journal lines in 6 hours, more than any other (fakelogd 29 700, Monado 20 300), and went on with the logs off.
+  `UNITS` now names every service the install writes or overrides, and `EXEMPT` the two left out, with why
+  (android-ovrstub, q1screencast, a user unit). `tests/test_log_switch.py` reads the install scripts and fails when a
+  new service is in neither.
+- **Core dumps** (`q1-core`): written whatever the setting, though they hold a process's memory. None with the logs
+  off; the restart of Steam on broken shared memory stays.
+- **The ADSP crash log** (`/var/log/quest1-adsp.log`): not written with the logs off.
+
+Still written with the logs off, on purpose: the map events (q1anchord reads them), the sleep log, android-ovrstub's
+output. Still not switched: the stall records of the stream (`~steamos/.local/share/quest1/stalls`, src/v4l2shim), the
+daemons of the modem stage (`/run/android-modem`, all empty on the headset), Steam's and SteamVR's own logs and
+minidumps (Valve's).
+
+The journal holds personal data when the logs are on (MAC addresses, the Wi-Fi network's name, serial numbers, Steam
+IDs, from the system, Meta's services and Steam): anything that sends logs off the headset has to strip them.
+
+Checked by the unit tests only, not yet on a headset: the drop-ins take effect at the next boot after an install.
 
 ## Proposed build
 

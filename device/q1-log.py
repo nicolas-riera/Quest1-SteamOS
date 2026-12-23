@@ -4,9 +4,10 @@
 on (with no setting; the normal install sets off): our services write to the journal (volatile: in RAM, 64 MB at most, device/native-setup.sh), the
 Vulkan layer to /tmp/quest1-compat-<program>.log (1 MB, then one older copy: src/vklayer-steamvr/quest1_logcap.h).
 
-off: those services' output no longer reaches the journal (a LogLevelMax=notice drop-in each: lines below notice go,
+off: our services' output no longer reaches the journal (a LogLevelMax=notice drop-in each: lines below notice go,
 which is all of a plain stdout or stderr line), and the layer logs nothing. A drop-in takes effect when its service
-starts again (the next boot); the layer reads the setting when a program starts.
+starts again (the next boot); the layer reads the setting when a program starts. No core dump is written either
+(q1-core, device/holo-perf.sh: a process's memory), nor the ADSP crash log (/var/log/quest1-adsp.log, holo-audio.sh).
 
 Not switched, because something reads it to work: android-ovrstub's output (holo-android-tracking.sh waits for its
 "client registered"), the map events fakelogd copies to /var/log/quest1-map.log for q1anchord (written to the file,
@@ -31,27 +32,28 @@ UNITS_DIR = "/etc/systemd/system"
 DROPIN = "zz-quest1-log.conf"
 DROPIN_TEXT = "# quest1-log off (device/q1-log.py, issue #116)\n[Service]\nLogLevelMax=notice\n"
 
-# The services we start whose output goes to the journal, by its volume in one boot of a day (2026-12-18, lines):
-# fakelogd 47 600 (Meta's Android logs), monado 29 300, quest1-steamvr 17 600 (SteamVR and our driver),
-# android-q1handsd 8 300, steam 4 700 (Steam and our shims in its programs), android-q1trackd 3 800, q1-ptprovider
-# 2 800, quest1-frame-dashboard 790, android-q1anchord 550, q1-handviz 480, android-trackingservice 220, q1-pairing 180,
-# q1-qam 90, quest1-aecgate 40, q1-steamui-patch 20. Not android-ovrstub (see above), nor the system's own services.
-UNITS = (
-    "fakelogd.service",
-    "monado.service",
-    "quest1-steamvr.service",
-    "android-q1handsd.service",
-    "steam.service",
-    "android-q1trackd.service",
-    "q1-ptprovider.service",
-    "quest1-frame-dashboard.service",
-    "android-q1anchord.service",
-    "q1-handviz.service",
-    "android-trackingservice.service",
-    "q1-pairing.service",
-    "q1-qam.service",
-    "quest1-aecgate.service",
-    "q1-steamui-patch.service",
+# Every service we install or override: its output goes to the journal, so it follows the switch. A new one goes here or
+# in EXEMPT, or tests/test_log_switch.py fails. 2026-12-23: the list was the 15 loudest of one boot, and 60 others wrote
+# on with the logs off, android-sensors-hal among them, by then the loudest of all (39 300 lines in 6 hours; fakelogd
+# 29 700, monado 20 300).
+UNITS = tuple(name + ".service" for name in """
+    android-adsprpcd android-ashmemd android-calibration android-cameramuxmode android-configstore android-gralloc
+    android-hwservicemanager android-iad android-modem android-modem-prep android-modem-rpc android-modem-wifi
+    android-power-hal android-q1anchord android-q1anchord-restore android-q1hands-prep android-q1handsd android-q1trackd
+    android-runtimeipcbroker android-sensors-hal android-settingsserver android-telemetry-hal android-tracking-boot
+    android-tracking-setup android-trackingservice android-vrfocus
+    fakelogd holo-android-blobs holo-audio monado steam steam-screen systemd-suspend xvfb
+    q1-camoverlay q1-cpuset q1-cpuset-quick q1-dumps-trim q1-handviz q1-hangwatch q1-log q1-mains q1-memguard
+    q1-oobe-done q1-pairing q1-perfhud q1-ptprovider q1-qam q1-shmclean q1-steamos-manager q1-steamui-patch
+    q1-wifikeys q1-wifipower q1-wmr
+    quest1-aecgate quest1-apps quest1-battery quest1-bluetooth quest1-bootlogo quest1-bootsplash quest1-carry
+    quest1-charge-poweroff quest1-chargesound quest1-cpufreq quest1-frame-dashboard quest1-io quest1-jack quest1-led
+    quest1-powerbutton quest1-prefetch quest1-radios quest1-steamvr quest1-swapfile quest1-update quest1-update-confirm
+    quest1-video-nodes quest1-volkeys quest1-vrsession quest1-zram
+""".split())
+EXEMPT = (
+    "android-ovrstub.service",  # holo-android-tracking.sh waits for its "client registered" line
+    "q1screencast.service",     # the session's unit (user journal), a few lines
 )
 
 

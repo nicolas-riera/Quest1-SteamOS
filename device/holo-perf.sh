@@ -279,15 +279,15 @@ EOF2
 # know, and PID 1 never accepts a connection on /run/systemd/coredump here either ("Failed to send coredump datagram:
 # Connection refused", the socket's NAccepted 0): every crash was lost, those at a Steam Link VR stream's end on
 # 2026-11-17 included. q1-core writes them itself, compressed, one at a time (another crash meanwhile is only logged),
-# the last 4 kept, none when less than 1.5 GB would stay free. They hold the process's memory (tokens, connection IDs):
+# the last 4 kept, none when less than 1.5 GB would stay free or with `quest1-log off`. They hold the process's memory (tokens, connection IDs):
 # read them on the headset (gdb), never copy them into the repository.
 cat > /usr/local/sbin/q1-core <<'EOF'
 #!/bin/sh
 # q1-core PID SIGNAL TIME COMM: the core on stdin (kernel.core_pattern)
 umask 077
-D=/var/lib/q1-cores
+D=${CORES:-/var/lib/q1-cores}
 mkdir -p -m 700 $D
-log() { echo "q1-core: $4 (pid $1) signal $2: $5" > /dev/kmsg; }
+log() { echo "q1-core: $4 (pid $1) signal $2: $5" > "${KMSG:-/dev/kmsg}"; }
 # Steam's shared memory broken: Steam's web UI and vrserver then die of SIGBUS (7) as they start, again and again, until
 # Steam itself starts anew (2026-12-22: 11 times, no dashboard, SteamVR down; a crash of one of its clients had left it so).
 # Three of Steam's or SteamVR's processes within 60 s: Steam is restarted, once in 3 minutes at most.
@@ -303,7 +303,12 @@ steam_bus() { # PID SIGNAL RUNDIR
 	echo "q1-core: Steam's shared memory is broken: Steam restarted" > "${KMSG:-/dev/kmsg}"
 	systemctl --no-block restart steam.service
 }
-steam_bus "$1" "$2" /run 2>/dev/null
+steam_bus "$1" "$2" "${RUNDIR:-/run}" 2>/dev/null
+# `quest1-log off` (device/q1-log.py): no core written, it is the process's memory
+if awk -F= '{ sub(/\r$/, ""); gsub(/^[ \t]+|[ \t]+$/, "", $1) } $1 == "log" && NF > 1 { split($2, w, " "); off = w[1] == "off" }
+	END { exit !off }' "${CONF:-/etc/quest1/log.conf}" 2>/dev/null; then
+	log "$@" "dropped (quest1-log off)"; exit 0
+fi
 exec 9> $D/.lock
 if ! flock -n 9; then
 	log "$@" "dropped (another dump is being written)"; exit 0
