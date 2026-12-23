@@ -59,7 +59,7 @@ struct State {
 
     known: Option<headset::State>,
     restarting: Option<Instant>, // the app restarted it
-    asked: Option<Instant>, // when the headset's state was last asked for
+    asked: Option<Instant>,      // when the headset's state was last asked for
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
     picked_backup: Option<PathBuf>,
@@ -853,6 +853,8 @@ impl State {
             (headset::Link::Starting, _) => Headset::Other,
             (_, None) if self.restarting.is_some_and(|a| a.elapsed() < Duration::from_secs(120)) => Headset::Other,
             (_, Some(scan::Mode::Bootloader)) => Headset::Bootloader,
+            // (left there by a work that did not end)
+            (_, None) if self.seen.installer => Headset::Bootloader,
             (_, Some(_)) => Headset::Horizon,
             _ => Headset::Away,
         };
@@ -861,7 +863,7 @@ impl State {
             Headset::Usb => ("state-usb", String::new()),
             Headset::Reverted => ("state-usb", tf("reverted-help", &[&k.failed, &name(&k.release, &k.version)])),
             Headset::Asleep => ("state-asleep", t("asleep-help")),
-            Headset::Bootloader => ("state-bootloader", t("bootloader-help")),
+            Headset::Bootloader => (if self.seen.installer { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),
             Headset::Horizon => ("state-horizon", t("horizon-help")),
             Headset::Other => ("state-starting", String::new()),
             _ => ("state-away", last.as_ref().filter(|l| l.seen > 0).map_or(t("away-help"), |l| tf("away-seen", &[&sys::local_time(l.seen)]))),
@@ -1247,7 +1249,10 @@ fn wire(ui: &Main) {
     });
     a.on_start_steamos(|| {
         with(|s| {
-            if let Some(d) = s.quest().cloned() {
+            if s.seen.installer {
+                s.restarting = Some(Instant::now());
+                std::thread::spawn(work::leave);
+            } else if let Some(d) = s.quest().cloned() {
                 s.restarting = Some(Instant::now());
                 std::thread::spawn(move || engine::tools::fastboot(&d.serial, &["reboot"], 20));
             }

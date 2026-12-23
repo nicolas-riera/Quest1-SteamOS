@@ -286,6 +286,8 @@ def proxy_client(c):
                 c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
             else:
                 t.sendall(rest)
+            for x in (c, t):  # an answer in two parts would wait for the first one's acknowledgement
+                x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             splice(c, t)
         finally:
             done.set()

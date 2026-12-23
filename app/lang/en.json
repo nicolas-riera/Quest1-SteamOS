@@ -192,6 +192,7 @@
  "state-away": "Not connected",
  "state-asleep": "Asleep",
  "state-bootloader": "In the bootloader",
+ "state-installer": "In the installer",
  "state-horizon": "Running Horizon OS",
  "state-starting": "Starting",
  "away-help": "Turn it on and plug it in over USB.",

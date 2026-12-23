@@ -192,6 +192,7 @@
  "state-away": "Pas connecté",
  "state-asleep": "En veille",
  "state-bootloader": "Dans le bootloader",
+ "state-installer": "Dans l'installateur",
  "state-horizon": "Sous Horizon OS",
  "state-starting": "Démarre",
  "away-help": "Allume-le et branche-le en USB.",
