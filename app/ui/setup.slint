@@ -415,7 +415,10 @@ component Dots inherits Rectangle {
     in property <color> tint;
     in property <length> size;
     in property <int> slots;
-    property <float> t: count > 0 ? mod(animation-tick() / 1ms, 1100) / 1100 : 0;
+    // 1 until the last dot has faded out: they move on while they fade, and nothing is redrawn once they are gone
+    property <float> alive: count > 0 ? 1 : 0;
+    animate alive { duration: 450ms; }
+    property <float> t: count > 0 || alive > 0 ? mod(animation-tick() / 1ms, 1100) / 1100 : 0;
     clip: true;
     for i in floor(root.width / 96px) + 3 : Rectangle {
         for s in root.slots : Rectangle {
