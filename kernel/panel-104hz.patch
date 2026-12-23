@@ -1,0 +1,239 @@
+--- a/arch/arm64/boot/dts/oculus/dsi-panel-sdc-lightman-video.dtsi
++++ b/arch/arm64/boot/dts/oculus/dsi-panel-sdc-lightman-video.dtsi
+@@ -33,6 +33,16 @@
+ 		// DSI clock and the D-PHY timings below stay Meta's. AUO's panels have no dynamic rate, and get none here.
+ 		qcom,mdss-dsi-max-refresh-rate = <90>;
+ 		qcom,mdss-dsi-panel-framerate = <72>;
++		// quest1: 104 Hz needs a faster DSI clock, which the panels only take as they are powered up (fb0/power_on_fps):
++		// a line of 788 pixel clocks at 133.1 MHz, 5.92 us. The link's timings are Meta's below, times 1.25 and rounded
++		// up, as others run these panels at that clock (docs/direct-scanout.md, "104 Hz").
++		quest1,fast-link-framerate = <104>;
++		quest1,fast-link-h-front-porch = <128>;
++		quest1,fast-link-timings = [
++			00 1d 08 07 2a 28 08 08 05 04 05 00
++		];
++		quest1,fast-link-t-clk-post = <0x0f>;
++		quest1,fast-link-t-clk-pre = <0x30>;
+ 		qcom,mdss-dsi-h-front-porch = <250>;
+ 		qcom,mdss-dsi-h-back-porch = <110>;
+ 		qcom,mdss-dsi-h-pulse-width = <70>;
+--- a/drivers/video/fbdev/msm/mdss_dsi.c
++++ b/drivers/video/fbdev/msm/mdss_dsi.c
+@@ -4875,6 +4875,39 @@
+ 	}
+ }
+ 
++/*
++ * quest1: the link the panel starts with, and the faster one its node may have. All of the latter or nothing: a clock
++ * without the timings that go with it is out of the D-PHY's limits.
++ */
++static void mdss_dsi_parse_fast_link(struct device_node *np,
++	struct mdss_panel_info *pinfo)
++{
++	struct mdss_panel_link *own = &pinfo->link[0], fast = {0};
++	const char *timing;
++	u32 pre, post;
++	int len;
++
++	own->fps = mdss_panel_get_framerate(pinfo);
++	own->h_front_porch = pinfo->lcdc.h_front_porch;
++	memcpy(own->timing, pinfo->mipi.dsi_phy_db.timing, sizeof(own->timing));
++	own->t_clk_pre = pinfo->mipi.t_clk_pre;
++	own->t_clk_post = pinfo->mipi.t_clk_post;
++
++	timing = of_get_property(np, "quest1,fast-link-timings", &len);
++	if (!timing || len != sizeof(fast.timing) ||
++	    of_property_read_u32(np, "quest1,fast-link-framerate", &fast.fps) ||
++	    of_property_read_u32(np, "quest1,fast-link-h-front-porch", &fast.h_front_porch) ||
++	    of_property_read_u32(np, "quest1,fast-link-t-clk-pre", &pre) ||
++	    of_property_read_u32(np, "quest1,fast-link-t-clk-post", &post) ||
++	    pre > 0x3f || post > 0x3f)
++		return;
++	memcpy(fast.timing, timing, sizeof(fast.timing));
++	fast.t_clk_pre = pre;
++	fast.t_clk_post = post;
++	pinfo->link[1] = fast;
++	pr_info("%s: %u Hz at a power-up\n", __func__, fast.fps);
++}
++
+ int dsi_panel_device_register(struct platform_device *ctrl_pdev,
+ 	struct device_node *pan_node, struct mdss_dsi_ctrl_pdata *ctrl_pdata)
+ {
+@@ -4950,6 +4983,9 @@
+ 	pinfo->panel_max_fps = mdss_panel_get_framerate(pinfo);
+ 	if (pinfo->dynamic_fps && pinfo->max_fps > pinfo->panel_max_fps)
+ 		pinfo->panel_max_fps = pinfo->max_fps;
++	mdss_dsi_parse_fast_link(pan_node, pinfo);
++	if (pinfo->link[1].fps > pinfo->panel_max_fps)
++		pinfo->panel_max_fps = pinfo->link[1].fps;
+ 	pinfo->panel_max_vtotal = mdss_panel_get_vtotal(pinfo);
+ 
+ 	rc = mdss_dsi_parse_gpio_params(ctrl_pdev, ctrl_pdata);
+--- a/drivers/video/fbdev/msm/mdss_fb.c
++++ b/drivers/video/fbdev/msm/mdss_fb.c
+@@ -612,7 +612,8 @@
+ 			"red_chromaticity_x=%d\nred_chromaticity_y=%d\n"
+ 			"green_chromaticity_x=%d\ngreen_chromaticity_y=%d\n"
+ 			"blue_chromaticity_x=%d\nblue_chromaticity_y=%d\n"
+-			"panel_orientation=%d\ndyn_bitclk_en=%d\n",
++			"panel_orientation=%d\ndyn_bitclk_en=%d\n"
++			"power_on_fps=%u\n",
+ 			pinfo->partial_update_enabled,
+ 			pinfo->roi_alignment.xstart_pix_align,
+ 			pinfo->roi_alignment.width_pix_align,
+@@ -638,7 +639,8 @@
+ 			pinfo->hdr_properties.display_primaries[5],
+ 			pinfo->hdr_properties.display_primaries[6],
+ 			pinfo->hdr_properties.display_primaries[7],
+-			pinfo->panel_orientation, pinfo->dynamic_bitclk);
++			pinfo->panel_orientation, pinfo->dynamic_bitclk,
++			pinfo->link[1].fps);
+ 
+ 	return ret;
+ }
+@@ -1854,6 +1856,39 @@
+ 	}
+ }
+ 
++/*
++ * quest1: the panel is about to be powered up: with the link asked for (power_on_fps). Everything that follows, the
++ * display engine's timings, the DSI clock and the D-PHY's timings, is made from the panel's info as it is now.
++ */
++static void mdss_fb_apply_link(struct msm_fb_data_type *mfd)
++{
++	struct mdss_panel_data *pdata = dev_get_platdata(&mfd->pdev->dev);
++	struct mdss_panel_data *pd;
++
++	if (!pdata || pdata->panel_info.link_next == pdata->panel_info.link_now)
++		return;
++
++	for (pd = pdata; pd; pd = pd->next) {
++		struct mdss_panel_info *pinfo = &pd->panel_info;
++		struct mdss_panel_link *link;
++
++		pinfo->link_now = pdata->panel_info.link_next;
++		pinfo->link_next = pinfo->link_now;
++		link = &pinfo->link[pinfo->link_now];
++		pinfo->mipi.frame_rate = link->fps;
++		pinfo->current_fps = link->fps;
++		pinfo->new_fps = link->fps;
++		pinfo->lcdc.h_front_porch = link->h_front_porch;
++		memcpy(pinfo->mipi.dsi_phy_db.timing, link->timing, sizeof(link->timing));
++		pinfo->mipi.t_clk_pre = link->t_clk_pre;
++		pinfo->mipi.t_clk_post = link->t_clk_post;
++	}
++	mdss_panelinfo_to_fb_var(mfd->panel_info, &mfd->fbi->var);
++	/* the DSI controllers work their clocks out again as the link comes up */
++	mdss_fb_send_panel_event(mfd, MDSS_EVENT_CHECK_PARAMS, mfd->panel_info);
++	pr_info("fb%d: powered up at %u Hz\n", mfd->index, pdata->panel_info.mipi.frame_rate);
++}
++
+ static int mdss_fb_blank_blank(struct msm_fb_data_type *mfd,
+ 	int req_power_state)
+ {
+@@ -1938,6 +1973,9 @@
+ 		return 0;
+ 	}
+ 
++	if (mdss_panel_is_power_off(cur_power_state))
++		mdss_fb_apply_link(mfd);
++
+ 	if (mfd->mdp.on_fnc) {
+ 		struct mdss_panel_info *panel_info = mfd->panel_info;
+ 		struct fb_var_screeninfo *var = &mfd->fbi->var;
+--- a/drivers/video/fbdev/msm/mdss_mdp_overlay.c
++++ b/drivers/video/fbdev/msm/mdss_mdp_overlay.c
+@@ -3643,6 +3643,13 @@
+ 		return count;
+ 	}
+ 
++	/*
++	 * quest1: the porches of the live rates are for the clock the panel starts with. On the faster one they would give
++	 * another, higher rate than the one asked for: only a power-up leaves it (power_on_fps).
++	 */
++	if (pdata->panel_info.link_now)
++		return -EBUSY;
++
+ 	if (data.hfp > DFPS_DATA_MAX_HFP || data.hbp > DFPS_DATA_MAX_HBP ||
+ 		data.hpw > DFPS_DATA_MAX_HPW || data.fps > DFPS_DATA_MAX_FPS ||
+ 		data.clk_rate > DFPS_DATA_MAX_CLK_RATE){
+@@ -3663,8 +3670,50 @@
+ static DEVICE_ATTR(dynamic_fps, S_IRUGO | S_IWUSR, dynamic_fps_sysfs_rda_dfps,
+ 	dynamic_fps_sysfs_wta_dfps);
+ 
++/*
++ * quest1: the rate the panel comes up with at its next power-up: the one it starts with, or the faster link's
++ * (msm_fb_panel_info: power_on_fps). Taken by mdss_fb_apply_link.
++ */
++static ssize_t power_on_fps_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	struct fb_info *fbi = dev_get_drvdata(dev);
++	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)fbi->par;
++	struct mdss_panel_data *pdata = dev_get_platdata(&mfd->pdev->dev);
++
++	if (!pdata)
++		return -ENODEV;
++	return snprintf(buf, PAGE_SIZE, "%u\n",
++		pdata->panel_info.link[pdata->panel_info.link_next].fps);
++}
++
++static ssize_t power_on_fps_store(struct device *dev,
++	struct device_attribute *attr, const char *buf, size_t count)
++{
++	struct fb_info *fbi = dev_get_drvdata(dev);
++	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)fbi->par;
++	struct mdss_panel_data *pdata = dev_get_platdata(&mfd->pdev->dev);
++	u32 fps, i;
++
++	if (!pdata)
++		return -ENODEV;
++	if (kstrtou32(buf, 10, &fps) || !fps)
++		return -EINVAL;
++	for (i = 0; i < 2; i++)
++		if (pdata->panel_info.link[i].fps == fps)
++			break;
++	if (i == 2)
++		return -EINVAL;
++	pdata->panel_info.link_next = i;
++	return count;
++}
++
++static DEVICE_ATTR(power_on_fps, S_IRUGO | S_IWUSR, power_on_fps_show,
++	power_on_fps_store);
++
+ static struct attribute *dynamic_fps_fs_attrs[] = {
+ 	&dev_attr_dynamic_fps.attr,
++	&dev_attr_power_on_fps.attr,
+ 	NULL,
+ };
+ static struct attribute_group dynamic_fps_fs_attrs_group = {
+--- a/drivers/video/fbdev/msm/mdss_panel.h
++++ b/drivers/video/fbdev/msm/mdss_panel.h
+@@ -779,6 +779,15 @@
+ 	u32 blackness_level;
+ };
+ 
++/* quest1: a DSI clock, by the rate it gives with this front porch, and the link's timings at it */
++struct mdss_panel_link {
++	u32 fps;
++	u32 h_front_porch;
++	char timing[12];
++	char t_clk_pre;
++	char t_clk_post;
++};
++
+ struct mdss_panel_info {
+ 	u32 xres;
+ 	u32 yres;
+@@ -842,6 +851,10 @@
+ 	u32 mode_sel_state;
+ 	u32 min_fps;
+ 	u32 max_fps;
++	/* quest1: [0] the device tree's own link, [1] a faster one (fps 0: none), taken as the panel is powered up */
++	struct mdss_panel_link link[2];
++	u32 link_now;
++	u32 link_next;
+ 	u32 prg_fet;
+ 	struct mdss_panel_roi_alignment roi_alignment;
+ 
