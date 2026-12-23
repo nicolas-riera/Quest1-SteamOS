@@ -7,7 +7,7 @@
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
-#     + kernel/swappiness-cgroup2.patch
+#     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -112,6 +112,9 @@ kernel() {
 	git -C kernel apply "$P/kernel/zstd-page-params.patch"
 	# vm.swappiness counts for every cgroup (they had kept 60, from before systemd sets it), and may go up to 200
 	git -C kernel apply "$P/kernel/swappiness-cgroup2.patch"
+	# the third camera PHY, shared by two cameras, is powered down when the camera process goes with its cameras on (it
+	# stayed on until the next reboot, and kept the SoC out of its lowest mode in every sleep)
+	git -C kernel apply "$P/kernel/camera-csiphy-release.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile

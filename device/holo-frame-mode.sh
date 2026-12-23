@@ -493,11 +493,20 @@ SETTING = "/etc/quest1-sleep"
 LOCK = "/run/quest1-sleep.lock"
 WAKEUP_SOURCES = "/sys/kernel/debug/wakeup_sources"
 SUSPEND_STATS = "/sys/kernel/debug/suspend_stats"
+RPM_STATS = "/sys/kernel/debug/rpm_stats"
 PSY = "/sys/class/power_supply"
 RTC = "/sys/class/rtc/rtc0"
+RTC_DEV = "/dev/rtc0"
+RTC_WKALRM = struct.Struct("<BB2x9i") # struct rtc_wkalrm: enabled, pending, struct rtc_time
+RTC_WKALM_SET = 0x4028700F # _IOW('p', 0x0f, struct rtc_wkalrm)
+PCMS = ("/proc/asound/card0/pcm0p/sub0/status", "/proc/asound/card0/pcm0c/sub0/status") # PipeWire's (holo-audio.sh)
+PCM_DEVS = ("/dev/snd/pcmC0D0p", "/dev/snd/pcmC0D0c")
+PCM_MODE, PCM_SHUT = 0o660, 0o600 # root:audio, as udev makes them; shut to PipeWire's user
+SOUND_NODES = (("sink", "quest1-output"), ("source", "quest1-mic"))
 SETTLE = 3.0 # panels off and tracking asleep before the first suspend
 RETRY = 10.0 # light standby between suspend attempts when something holds the system awake
 SOON = 1.0 # ... when the kernel refused for a wakeup that was pending: it is gone in a moment
+SOON_TRIES = 10 # ... and for as many tries when something else than the USB port is held (the MCU's, 2 s after its stop)
 PRESS_WAIT = 1.0 # the press that woke the kernel is delivered this long after resume at the latest
 PRESS_QUICK = 0.3 # ... after a wakeup whose name says it was something else (a wrong guess costs one more press)
 STORM = (20, 60.0) # this many non-button wakeups within this many seconds: wait RETRY before the next suspend
@@ -636,6 +645,10 @@ def suspend_stats():
         out[name] = m.group(1) if m else "?"
     return out
 
+def soc_low():
+    # milliseconds the whole SoC has spent in its lowest modes (vlow, vmin) since the boot, counted by its power manager
+    return sum(int(ms) for ms in re.findall(r"actual last sleep\(msec\):\s*(\d+)", read(RPM_STATS)))
+
 def suspend():
     # (result, irq): result is True once the kernel has suspended and resumed, False if it refused (wakeup pending,
     # a driver failed to suspend, tasks failed to freeze)
@@ -677,17 +690,27 @@ def fan_standby(on):
         except OSError:
             pass
 
+def rtc_alarm(epoch):
+    # The RTC's wake alarm at `epoch`, or none (0), through /dev/rtc0. Not sysfs: this PMIC driver (qpnp-rtc.c) registers
+    # its clock before it says that it can wake the system, and sysfs then has no wakealarm file. The first version wrote
+    # that file: no alarm was ever set, and none of the 53 sleeps in the log until 2026-12-23 was woken by one. The battery
+    # was read, and the Wi-Fi turned off, only when something else happened to wake the system.
+    tm = time.gmtime(epoch)
+    data = RTC_WKALRM.pack(1 if epoch else 0, 0, tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday, tm.tm_mon - 1,
+                           tm.tm_year - 1900, 0, 0, 0)
+    fd = os.open(RTC_DEV, os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, RTC_WKALM_SET, data)
+    finally:
+        os.close(fd)
+
 def set_alarm(seconds):
     # the RTC's wake alarm, `seconds` from now; returns the epoch it will fire at, None when there is none
-    path = f"{RTC}/wakealarm"
     now = read_int(f"{RTC}/since_epoch", 0)
-    if not os.path.exists(path) or not now:
+    if not now:
         return None
     try:
-        with open(path, "w") as f:
-            f.write("0")
-        with open(path, "w") as f:
-            f.write(str(now + seconds))
+        rtc_alarm(now + seconds)
     except OSError as e:
         say(f"no RTC alarm: {e.strerror}")
         return None
@@ -695,10 +718,58 @@ def set_alarm(seconds):
 
 def clear_alarm():
     try:
-        with open(f"{RTC}/wakealarm", "w") as f:
-            f.write("0")
+        rtc_alarm(0)
     except OSError:
         pass
+
+def as_user(*cmd, data=None):
+    # a client of the user's sound server, which stays awake (KEEP_USER_UNITS)
+    try:
+        return subprocess.run(["setpriv", "--reuid=1000", "--regid=1000", "--groups=995", "--", "env",
+                               "HOME=/home/steamos", "XDG_RUNTIME_DIR=/run/user/1000", *cmd],
+                              input=data, capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+def sound_open():
+    return any(read(p, "closed") != "closed" for p in PCMS)
+
+def sound_nodes(suspended):
+    for kind, node in SOUND_NODES:
+        as_user("pactl", f"suspend-{kind}", node, "1" if suspended else "0")
+
+def sound_close():
+    # The sound card's PCMs closed before a suspend. The output runs all the time (silence between sounds, docs/audio.md),
+    # and the kernel leaves it running in a suspend (its links have ignore_suspend): the audio DSP went on playing
+    # nothing, its clocks kept the SoC's crystal on, and the SoC never reached its lowest modes (#102, 2026-12-23).
+    # Their devices are shut to PipeWire's user first: with a game's sound or a microphone in use, PipeWire opens a node
+    # that was suspended again at once. The streams wait for the wake. True: sound_back() must follow.
+    if not all(os.path.exists(d) for d in PCM_DEVS):
+        return False
+    for dev in PCM_DEVS:
+        os.chmod(dev, PCM_SHUT)
+    if sound_open():
+        sound_nodes(True)
+        end = boottime() + 1.0
+        while sound_open() and boottime() < end:
+            time.sleep(0.05)
+        if sound_open():
+            say("audio: the output did not close, the audio DSP stays awake")
+    return True
+
+def sound_back():
+    # open again: `suspend-sink 0` alone does nothing before something plays, so 0.1 s of silence (as quest1-jack does)
+    for dev in PCM_DEVS:
+        if os.path.exists(dev):
+            os.chmod(dev, PCM_MODE)
+    for _ in range(3):
+        sound_nodes(False)
+        as_user("pacat", "--raw", "--device=quest1-output", data=bytes(19200))
+        if sound_open():
+            return True
+        time.sleep(0.5)
+    say("audio: the output did not open again")
+    return False
 
 def battery_low(cfg, low_start=False, asleep=0.0):
     # the RTC check: powers off (and returns True) at lowbat % or less when not charging. Put to sleep already at that
@@ -1102,15 +1173,20 @@ def audio_back():
         say("audio: the codec's mixer does not answer after 15 s")
     names = ["EQ Switch", "Speaker Switch", "Headphone Switch", "Mic Switch", "Headphone Volume", "Speaker Volume",
              "MIC Volume", "EQ Pre Gain"] + [f"EQ Band {i}" for i in range(1, 20)]
+    sound_back() # before the switches of the speakers and the headphones are written again
     nudge(card, names)
     r = subprocess.run(["/usr/local/sbin/holo-audio", "start"], capture_output=True, text=True, timeout=60)
     say(f"audio: holo-audio start {'ok' if r.returncode == 0 else 'failed: ' + (r.stdout + r.stderr).strip()[-200:]}")
 
-def audio_worker():
+def audio_worker(audio):
     try:
-        audio_back()
+        # "sound": closed for a suspend that the kernel then refused, the codec was not reset
+        if audio == "audio":
+            audio_back()
     except (OSError, subprocess.SubprocessError) as e:
         say(f"audio: {e}")
+    if audio == "sound" or not sound_open():
+        sound_back()
 
 def wake_worker(audio, stack):
     # after resume, detached (systemd-run) so that the panels do not wait for it. Each step on its own: sound failing
@@ -1118,7 +1194,7 @@ def wake_worker(audio, stack):
     # sound in a thread beside the stack: one after the other, the tracking came back ~3 s later (2026-12-16).
     with open(LOCK, "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        sound = threading.Thread(target=audio_worker) if audio else None
+        sound = threading.Thread(target=audio_worker, args=(audio,)) if audio else None
         if sound:
             sound.start()
         if stack:
@@ -1129,7 +1205,7 @@ def wake_worker(audio, stack):
 
 def spawn_wake(audio, stack):
     cmd = [sys.argv[0] if sys.argv and sys.argv[0] else "/usr/local/sbin/quest1-standby", "--wake"]
-    cmd += ["audio" if audio else "-", "stack" if stack else "-"]
+    cmd += [audio or "-", "stack" if stack else "-"]
     r = subprocess.run(["systemd-run", "--no-block", "--collect", f"--unit=quest1-sleep-wake-{int(time.time())}"] + cmd,
                        capture_output=True, text=True)
     if r.returncode != 0:
@@ -1193,7 +1269,7 @@ def main():
         f.write(f"{int(time.time())}\n")
     say("sleeping until the power button is pressed" + (" (kernel suspend)" if cfg["deep"] else " (awake standby)"))
     elapsed = lambda: boottime() - t0 # the sleep's length, time suspended included
-    stack_stopped = suspended = low_battery = frozen = False
+    stack_stopped = suspended = low_battery = frozen = sound_closed = False
     stack_known = True
     can_suspend = False
     by = None
@@ -1213,6 +1289,8 @@ def main():
     next_try = 0.0
     next_check = None
     held_logged = None
+    held_tries = 0
+    low0 = soc_low()
     try:
         tracking("SIGUSR2")
         # the panels go off and SteamVR settles in its standby first; a press meanwhile wakes at once
@@ -1291,7 +1369,9 @@ def main():
                     if held != held_logged:
                         say(f"awake standby, wakeup sources held: {' '.join(held)}")
                         held_logged = held
-                    next_try = now + RETRY
+                    held_tries += 1
+                    usb = any("usb" in name for name in held)
+                    next_try = now + (RETRY if usb or held_tries > SOON_TRIES else SOON)
                 elif len(recent) >= STORM[0]:
                     say(f"{len(recent)} wakeups in {int(STORM[1])} s, waiting {int(RETRY)} s: {other_irqs}")
                     recent = []
@@ -1304,6 +1384,8 @@ def main():
                     if w: # pressed or put on while the stack was being stopped
                         by = w
                         break
+                    # each time: the charging sound may have opened it since the last suspend
+                    sound_closed = sound_close() or sound_closed
                     alarm = set_alarm(max(1, int(to_timer + 0.999))) if to_timer is not None else None
                     if alarm is None:
                         clear_alarm()
@@ -1355,8 +1437,8 @@ def main():
             finally:
                 os.unlink(FLAG)
         if not low_battery:
-            if suspended or stack_stopped:
-                spawn_wake(suspended, stack_stopped)
+            if suspended or sound_closed or stack_stopped:
+                spawn_wake("audio" if suspended else "sound" if sound_closed else None, stack_stopped)
             if not (stack_stopped and stack_known):
                 tracking("SIGUSR1") # the stack was left running: it only needs RUNNING back
         if prox:
@@ -1383,6 +1465,7 @@ def main():
                + (f", charge {d / 1000:+.1f} mAh = {d / 1000 / (wall / 3600):+.1f} mA mean" if d is not None and wall > 60
                   else "")
                + (", charging" if b1["charging"] else "") + (", stack stopped" if stack_stopped else "")
+               + (f", SoC at its lowest {(soc_low() - low0) / 1000:.0f} s" if suspended else "")
                + (f", wifi {wifi}" if wifi else "") + (", POWER OFF (battery)" if low_battery else "")
                + f", deep={cfg['deep']}")
     return 0
@@ -1396,7 +1479,9 @@ if __name__ == "__main__":
             f.write("" if sys.argv[1] == "--enable" else "awake\n")
         sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] == "--wake":
-        sys.exit(wake_worker(sys.argv[2] == "audio", sys.argv[3] == "stack"))
+        sys.exit(wake_worker(sys.argv[2] if sys.argv[2] in ("audio", "sound") else None, sys.argv[3] == "stack"))
+    if len(sys.argv) > 1 and sys.argv[1] == "--sound-back": # q1-chargesound, while asleep
+        sys.exit(0 if sound_back() else 1)
     if len(sys.argv) > 1 and sys.argv[1] == "--radios-back":
         sys.exit(radios_back())
     sys.exit(main())
@@ -1427,6 +1512,8 @@ TimeoutStartSec=infinity
 ExecStopPost=/bin/rm -f /run/quest1-standby
 # ... nor leave the user's apps frozen (quest1-standby's freezer)
 ExecStopPost=-/bin/sh -c 'echo THAWED > /run/q1freeze/standby/freezer.state'
+# ... nor the sound card shut to PipeWire (sound_close)
+ExecStopPost=-/bin/chmod 0660 /dev/snd/pcmC0D0p /dev/snd/pcmC0D0c
 EOF
 
 # a stuck shutdown (seen once natively: loop-mounted root) ends in a forced reboot/power off
