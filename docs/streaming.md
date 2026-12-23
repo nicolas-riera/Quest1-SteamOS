@@ -3035,3 +3035,29 @@ its GPU).
 Not done: a sharper filter than the bilinear one where the picture is enlarged (twice, outside of the centre). The hardware's
 (`VK_IMG_filter_cubic`) is in Meta's driver but not offered for the Adreno 540; Catmull-Rom in the warp's shader is twelve more
 taps a pixel, ~1.6 ms of GPU by the cost of the three it has.
+
+## 2026-12-23: the PC's keyboard closes at once while a game runs (issue #86)
+
+Seen worn in VRChat and Beat Saber: SteamVR's keyboard on the PC, opened from its dashboard, is gone after 30-40 ms.
+
+**Made again on the table**: a small program on the PC opens the keyboard for an overlay of its own (`ShowKeyboardForOverlay`)
+and listens to SteamVR's events, `lagvr` being the game.
+
+| On the PC (SteamVR 2.19.7) | The keyboard |
+| --- | --- |
+| our stream, no game | stays |
+| our stream, a game | closed after 12 to 28 ms, every time |
+| the same, the PC's add-ons ended one after the other | the same |
+| SteamVR's null driver instead of our headset, a game | stays |
+| the same with a copy of that PC's settings and its add-ons | stays |
+| our stream, a game, `dashboard/disableUnifiedDashboard_2` true on the headset | stays |
+
+**Why.** To a client that says it is a Steam Frame (ours does, "Deckard"), the PC gives its dashboard up: it joins the headset's
+(`eVRLinkDashboardMode` `SteamVRClientUnified`), and what the laser points at comes from the headset. SteamVR's
+library closes the keyboard when the focus goes from the overlay to something else. With a game the focus goes back to the game
+one frame later; without one there is nothing for it to go to. So neither the PC nor its add-ons; whether a Steam Frame does it too
+is not known (one user of it has never seen it).
+
+**Now** a toggle on the "Oculus Quest" page, "Keep the PC's dashboard apart during a stream", off by default: SteamVR's own key above,
+read at the start of a stream. The mode is then `SteamVRClientLegacyDual`, the PC's dashboard in its picture as with other headsets.
+Not checked worn: which dashboard the Menu and Oculus buttons open then, and the PC's dashboard with the room view on.
