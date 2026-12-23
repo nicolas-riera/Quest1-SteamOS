@@ -10,6 +10,9 @@ from urllib.parse import urlsplit
 
 UA = {"User-Agent": "Quest1-SteamOS-installer"}
 RETRIES, RETRY_WAIT = 5, 3
+# A connection without a byte for that long is given up, and the download goes on over another one. It was 120 s: in the two first
+# installations of a real headset (2026-12-23) 3 connections of 1138 went silent, and each time everything else waited 2 minutes.
+SILENCE, SILENCES = 20, 15
 
 
 class Error(Exception):
@@ -97,15 +100,16 @@ def transient(e):
     return True
 
 
-def retrying(what, fn):
-    for attempt in range(1, RETRIES + 1):
+def retrying(what, fn, tries=0):
+    tries = tries or RETRIES
+    for attempt in range(1, tries + 1):
         try:
             return fn()
         except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are OSErrors, IncompleteRead is not
-            if not transient(e) or attempt == RETRIES:
+            if not transient(e) or attempt == tries:
                 raise Error("%s: %s: %s" % (what, type(e).__name__, e))
             log("retry", what, "(%s: %s)" % (type(e).__name__, e))
-            time.sleep(RETRY_WAIT * attempt)
+            time.sleep(RETRY_WAIT * min(attempt, 5))
 
 
 def read_url(url, sha256=None, timeout=60):
@@ -155,7 +159,7 @@ def fetch(url, dest, sha256, size=None, prog=None):
                 return
             h = dict(UA, **({"Range": "bytes=%d-" % have} if have else {}))
             try:
-                r = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120)
+                r = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=SILENCE)
             except urllib.error.HTTPError as e:
                 if e.code == 416 and have:  # the whole file is there already (its size was not known)
                     return
@@ -176,7 +180,7 @@ def fetch(url, dest, sha256, size=None, prog=None):
                 if want and got < int(want):
                     raise OSError("the connection closed after %d of %s bytes" % (got, want))
 
-        retrying(os.path.basename(dest), get)
+        retrying(os.path.basename(dest), get, SILENCES)
         got = sha256_file(tmp)
         if got == sha256:
             os.replace(tmp, dest)

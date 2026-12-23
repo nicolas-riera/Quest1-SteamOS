@@ -16,20 +16,20 @@ pub const ROOM: u64 = 300_000_000;
 /// What an installation downloads.
 pub const DOWNLOAD: u64 = 2_900_000_000;
 
-/// The steps of an installation: name, seconds measured, what it downloads (MB). Their widths on the bar.
+/// The steps of an installation: name, seconds measured on the headset (2026-12-23). Their widths on the bar.
 pub const INSTALL: &[(&str, f64)] = &[
-    ("files", 10.0),
-    ("boot", 20.0),
-    ("holo", 22.0),
-    ("pkgs", 157.0),
-    ("frame", 84.0),
-    ("steam", 49.0),
-    ("meta", 21.0),
-    ("hands", 8.0),
-    ("ours", 33.0),
-    ("finish", 6.0),
-    ("flash", 30.0),
-    ("first", 88.0),
+    ("files", 5.0),
+    ("boot", 45.0),
+    ("holo", 21.0),
+    ("pkgs", 120.0),
+    ("frame", 80.0),
+    ("steam", 36.0),
+    ("meta", 19.0),
+    ("hands", 6.0),
+    ("ours", 26.0),
+    ("finish", 4.0),
+    ("flash", 70.0),
+    ("first", 48.0),
 ];
 /// Measured on the headset, 2026-12-23.
 pub const REPAIR: &[(&str, f64)] = &[

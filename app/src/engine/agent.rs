@@ -1,10 +1,11 @@
 //! The installer on the headset (installer/agent.py, in the micro Linux) and the way out to the internet the app lends it.
 use super::{Fault, Res, other};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const ADDRESS: &str = "192.168.77.1:8077";
@@ -86,32 +87,37 @@ impl Agent {
 
 /// Connections lent to the headset for its downloads (GET /tunnel): it says "host:port\n", we connect there, answer "OK\n" and
 /// carry the bytes. Outgoing connections only, so the PC's firewall asks nothing. They end when this is dropped.
-pub struct Tunnels(Arc<AtomicBool>);
+pub struct Tunnels(Arc<Mutex<Option<Waiting>>>);
+
+/// The tunnels that wait for the headset, to be closed at the end. None: it is over.
+type Waiting = HashMap<u64, TcpStream>;
 
 impl Tunnels {
     pub fn lend(agent: &Agent, n: usize) -> Tunnels {
-        let end = Arc::new(AtomicBool::new(false));
+        let waiting = Arc::new(Mutex::new(Some(Waiting::new())));
         for _ in 0..n {
-            let (end, address) = (end.clone(), agent.address);
+            let (waiting, address) = (waiting.clone(), agent.address);
             std::thread::spawn(move || {
-                while !end.load(Ordering::Relaxed) {
-                    if tunnel(address, &end).is_err() {
+                while waiting.lock().unwrap().is_some() {
+                    if tunnel(address, &waiting).is_err() {
                         std::thread::sleep(Duration::from_secs(1));
                     }
                 }
             });
         }
-        Tunnels(end)
+        Tunnels(waiting)
     }
 }
 
 impl Drop for Tunnels {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+        for (_, s) in self.0.lock().unwrap().take().into_iter().flatten() {
+            let _ = s.shutdown(Shutdown::Both);
+        }
     }
 }
 
-fn line(s: &mut TcpStream, end: &AtomicBool) -> io::Result<String> {
+fn line(s: &mut TcpStream) -> io::Result<String> {
     let (mut out, mut b) = (Vec::new(), [0u8; 1]);
     loop {
         match s.read(&mut b) {
@@ -119,24 +125,27 @@ fn line(s: &mut TcpStream, end: &AtomicBool) -> io::Result<String> {
             Ok(_) if b[0] == b'\n' => return String::from_utf8(out).map_err(|_| io::ErrorKind::InvalidData.into()),
             Ok(_) if out.len() < 4096 => out.push(b[0]),
             Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
-            // idle until the headset needs it: wake up now and then to see whether it is over
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) && !end.load(Ordering::Relaxed) => {}
             Err(e) => return Err(e),
         }
     }
 }
 
-fn tunnel(address: SocketAddr, end: &AtomicBool) -> io::Result<()> {
+fn tunnel(address: SocketAddr, waiting: &Mutex<Option<Waiting>>) -> io::Result<()> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
     let mut s = TcpStream::connect_timeout(&address, Duration::from_secs(10))?;
     s.set_nodelay(true)?;
-    s.set_read_timeout(Some(Duration::from_millis(500)))?;
-    s.write_all(b"GET /tunnel HTTP/1.1\r\nHost: headset\r\nUpgrade: q1tunnel\r\nConnection: Upgrade\r\n\r\n")?;
-    if !line(&mut s, end)?.contains(" 101 ") {
-        return Err(io::ErrorKind::ConnectionRefused.into());
+    // It waits here until the headset needs it, without a time limit: Windows may lose what arrives as a read times out. The end of
+    // the work closes it.
+    let me = LAST.fetch_add(1, Ordering::Relaxed);
+    match waiting.lock().unwrap().as_mut() {
+        Some(w) => w.insert(me, s.try_clone()?),
+        None => return Ok(()),
+    };
+    let target = asked(&mut s);
+    if let Some(w) = waiting.lock().unwrap().as_mut() {
+        w.remove(&me);
     }
-    while line(&mut s, end)? != "\r" {}
-    let target = line(&mut s, end)?;
-    s.set_read_timeout(None)?;
+    let target = target?;
     let addresses = target.trim().to_socket_addrs().map(|a| a.collect::<Vec<_>>()).unwrap_or_default();
     let Some(t) = addresses.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(15)).ok()) else {
         return s.write_all(b"NO\n");
@@ -147,6 +156,16 @@ fn tunnel(address: SocketAddr, end: &AtomicBool) -> io::Result<()> {
     std::thread::spawn(move || pump(s2, t2, &CABLE.back));
     std::thread::spawn(move || pump(t, s, &CABLE.out));
     Ok(())
+}
+
+/// Offers the connection to the headset; what it wants to be connected to, once it wants something.
+fn asked(s: &mut TcpStream) -> io::Result<String> {
+    s.write_all(b"GET /tunnel HTTP/1.1\r\nHost: headset\r\nUpgrade: q1tunnel\r\nConnection: Upgrade\r\n\r\n")?;
+    if !line(s)?.contains(" 101 ") {
+        return Err(io::ErrorKind::ConnectionRefused.into());
+    }
+    while line(s)? != "\r" {}
+    line(s)
 }
 
 fn pump(mut from: TcpStream, mut to: TcpStream, count: &AtomicU64) {

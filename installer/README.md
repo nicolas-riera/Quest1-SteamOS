@@ -174,8 +174,9 @@ update itself. The headset does it itself from the micro Linux (`POST /stock`, `
 **A backup** (2026-12-23, issue #162): `blocks.py` gives the PC what an installation changes (`boot_a/b`, `system_a/b`, `userdata`'s
 blocks in use, the active slot) in pieces of 4 MB, and takes them back, each read again from the storage after it was written. The
 PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash. Checked with files in place of the partitions, by
-the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files. Not yet on a
-headset; whether Android opens its encrypted data again after a wipe is still to be seen.
+the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files; and on a headset,
+whose Android opened its encrypted data again after two wipes ("the whole life of a headset", below). A restore that was cut in the
+middle was started again from its beginning.
 
 ## Releases
 
@@ -279,6 +280,7 @@ clicks. The first time that a system of this installer starts from the headset's
 | Update, made in the running system | 45 s | boot image written to the slot in use, new kernel started, kept after its 2 minutes on trial |
 | Back to the version before | 43 s | |
 | Repair | 3 min 6 s | |
+| The backup put back | 24 min | 38 GB written at 30 MB/s, the same cable's limit in that direction, after 43 s to check the file. Android started, opened its encrypted storage (`sys.user.0.ce_available` is true, `/sdcard` as it was) and still accepted the PC's adb key |
 | Back to Horizon OS as new | 75 s of writing | both images' hashes are Meta's; its start was not looked at (no adb on a new Horizon OS: it takes a person) |
 
 - **The repair** was given a system with a program deleted (konsole), one emptied (`bluetoothctl`) and a file of SteamVR's gone, and
@@ -288,7 +290,11 @@ clicks. The first time that a system of this installer starts from the headset's
 - **SteamVR's step** took 638 s, against 84 s on 2026-12-22. It reads 36000 small pieces, and Valve's server takes up to 0.8 s for one
   that nobody asked for lately (`X-Cache: TCP_MISS`); the same pieces asked for again came at 18 to 26 MB/s through the same cable
   and the same proxy. 64 connections and 256 pieces asked for ahead, in place of 16 and 64, bring a piece every 4.7 ms instead of
-  33.7 (128 connections: 45 ms). By that measure the step should take about 3 minutes; no whole installation was run with it yet.
+  33.7 (128 connections: 45 ms). The second installation did the step in **46 s** (some of the pieces were still at hand there).
+- **The second installation**, with that, 16 connections for Holo's packages in place of 6 (the server gives about 1 MB/s to each) and
+  Steam's packages downloaded while the one before is unpacked: **8 min 24 s**, 2 of them lost to two connections that went silent
+  (one in the first installation); a silent connection is given up after 20 s now, not 120. Why they go silent is not known: 3200
+  downloads through the same code to WSL had none. No failed unit, 500 of 500 samples with a position, hands and Android's tracking up.
 - **Found by the first start:** `q1handsd` and `q1trackd` of the prebuilt archive did not start (no hands, no tracking of Android's
   own): gcc 15 calls `__aarch64_ldadd4_rel` for atomics, which Meta's bionic does not have. `-mno-outline-atomics`, and
   `tools/build-native.sh` now stops when a bionic program needs a symbol of that kind.
