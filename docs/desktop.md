@@ -779,3 +779,24 @@ laser's exact place first, and with a button held every new pixel counts. Altern
 7 s each: Chromium 125 and 134 % of a core before, 88 and 82 % now; pictures dropped 21 and 24 of 425 before, 11 and 15 now.
 YouTube's ambient light costs about 15 % of a core more; it is the page's own setting, left as it is. Not checked worn: small
 moves (sliders, text selection).
+
+## 2026-12-23: what a page of YouTube waits for (issues #43, #47)
+
+The user: YouTube is still too slow. Chromium 157, 1080p60 playing, the dashboard shown, panels on. The video itself: 0.5 to 4.8 % of
+the frames dropped over 6 to 12 s. The page is what stops: opening another video freezes it for 0.5 to 2.6 s at a time,
+scrolling down into new content for 0.3 to 0.8 s (the video and the scrolling go on, they have threads of their own).
+
+In those freezes the page's main thread runs 84 to 98 % of the time on a big core at 2.3 GHz: not memory, not the GPU, not a wait
+for a CPU. A trace of 8 s after a click: ~4.5 s in YouTube's script, 0.45 in styles, 0.2 in layout, 0.25 in garbage collection.
+
+V8's flags do not help, a click on another video, medians of 4, one start of the browser each:
+
+| | Long tasks | Longest freeze | Heap |
+| --- | ---: | ---: | ---: |
+| as installed | 2.8 s | 1.2 s | 174 MB |
+| `--always-sparkplug` | 3.5 s | 1.5 s | 215 MB |
+| `--no-lazy-feedback-allocation` | 3.4 s | 1.4 s | 188 MB |
+
+So what is left there is YouTube's own code on this processor. The holes that `act.py` and `hidetr.py` count in vrcompositor's frames
+are not all real: they look for the wake-up of a thread that may be awake already. Monado's `frames received` is the count to
+trust (1 to 4 pictures of 144 lost as the dashboard closes, not 0.4 s of holes).
