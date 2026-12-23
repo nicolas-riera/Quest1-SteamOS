@@ -3,7 +3,7 @@
 #    chroot steps run natively. Everything is downloaded from its owner's servers: Holo and its packages, Valve's arm64 Steam
 #    client, the Steam Frame's SteamVR, Meta's tracking stack and hand tracking files, and our files. Then the checks of
 #    tools/ci/image_tests.py (the boot images, the contents, a boot of the userspace in systemd-nspawn), an update to a made-up
-#    next version, and the same checks on it;
+#    next version, and the same checks on it; then a repair of it with files deleted (tools/ci/repair_check.sh);
 #  - image, last part: updates in a virtual machine with the headset's kernel (tools/vm/scenarios.sh): the power cut in the
 #    middle, a version that does not run well, one that is kept, the way back;
 #  - from-release: the last release installed, then updated to this version: what the headsets out there will do;
@@ -28,6 +28,7 @@ on:
     branches: [main]
     paths:
       - 'tools/ci/image_tests.py'
+      - 'tools/ci/repair_check.sh'
       - 'tools/vm/**'
       - '.github/workflows/full-image.yml'
 
@@ -210,6 +211,15 @@ jobs:
             --version "${{ steps.update.outputs.version }}"
           sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py boot \
             --raw "$RAW" --work "$TESTS" --timeout 900
+
+      - name: Damage it, repair it (update.py install --again --whole)
+        if: ${{ !cancelled() && steps.update.outcome == 'success' }}
+        timeout-minutes: 60
+        run: |
+          sudo tools/ci/repair_check.sh "$RAW" http://127.0.0.1:8125/ "$PARTS" | tee "$Q1/repair.txt"
+          grep "^ok" "$Q1/repair.txt" >> "$GITHUB_STEP_SUMMARY"
+          sudo env "GITHUB_STEP_SUMMARY=$GITHUB_STEP_SUMMARY" python3 tools/ci/image_tests.py static --raw "$RAW" --work "$TESTS" \
+            --version "${{ steps.update.outputs.version }}"
 
       - name: Delete everything
         if: always()

@@ -37,7 +37,7 @@ fi
 systemctl enable sshd.service
 
 # --- users: Android's network groups (paranoid network, firstboot.sh) and Steam's user ----------------------
-sh "$D/firstboot.sh" || true   # its last line probes the network: no network during the build
+sh "$D/firstboot.sh"
 for g in render video audio input wheel; do getent group $g >/dev/null || groupadd -r $g; done
 if ! getent passwd steamos >/dev/null; then
 	useradd -m -u 1000 -U -G wheel,video,audio,input,render,aid_inet,aid_net_raw -s /bin/bash steamos
