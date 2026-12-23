@@ -35,6 +35,8 @@ adsp_subsys() {
 
 start() {
 	mkdir -p $L
+	# the microphones' names in the headset's language (src/q1lang): before PipeWire reads them
+	python3 /usr/local/lib/q1lang/q1lang.py audio-names || true
 	fresh=
 	if [ -z "$(card_index)" ]; then
 		fresh=1
