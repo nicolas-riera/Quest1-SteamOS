@@ -3,15 +3,19 @@
 # vrsettings.py page [SECONDS] [--rounds N]       the same, and what its page does (frames painted, their time, the
 #                                                 messages it gets, input to paint), over Chromium's debugging port
 # vrsettings.py page [SECONDS] --filter           A/B: as it is, then with vrfilter.js on the page's sockets, N times
+#                              --style CSS        A/B: with that style rule in the page
+#                              --cmd OFF ON       A/B: two shell commands, run as root (the first again at the end)
+#                              --camera           opens the camera test first, closes it at the end (the VR settings
+#                                                 must be open)
 #
 # Runs on the headset, as root, next to cdplib.py and vrfilter.js. Measures what is on screen: open the page to measure
 # first (Test Controller, the camera test, a plain settings page) and do the same thing on it in both halves of an A/B
 # (--press gives it a repeatable input through the driver's simulated presses).
 # `page` needs vrwebhelper's debugging port: as user steamos `touch /tmp/q1-webdebug`, then a new dashboard
 # (`quest1-frame restart`); afterwards remove the file and restart again. It changes nothing else, writes nothing to
-# disk (the trace holds page URLs) and takes the filter off again when it ends, or 10 s after its time limit.
+# disk (the trace holds page URLs) and takes the filter or the style off again when it ends, or 10 s after its time limit.
 # docs/performance.md, 2026-12-23.
-import argparse, json, os, select, signal, sys, threading, time, urllib.request
+import argparse, json, os, select, signal, subprocess, sys, threading, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdplib  # noqa: E402
@@ -20,10 +24,39 @@ PORT = 9333
 PRESS = '/tmp/quest1-ctrl-press'
 
 
+def hard_limit(seconds):
+    """Ends this program after `seconds`, through its `finally`; those get 20 s more, then the kernel ends it."""
+    def late(*_):
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(20)
+        sys.exit('time limit')
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `finally` runs under `timeout`
+    signal.signal(signal.SIGALRM, late)
+    signal.alarm(int(seconds))
+
+
+def undo(*steps):
+    """Runs each step, also when one before it failed (the page or its port may be gone)."""
+    for step in steps:
+        try:
+            step()
+        except (OSError, EOFError, ValueError, subprocess.SubprocessError) as e:
+            print('undo: %s' % e, file=sys.stderr)
+
+
+def turns(names, i):
+    """The variants in the order of round i: it turns from round to round, so that a drift does not favour one."""
+    return names if i % 2 == 0 else names[::-1]
+
+
 # ---- /proc: CPU and the wait for a CPU, per role -------------------------------------------------------------------
 
 def role(comm, threads):
-    """What a vrwebhelper process is, by its threads' names (the zygote's children keep its command line)."""
+    """What a vrwebhelper process is, by its threads' names (the zygote's children keep its command line). Steam's:
+    "steam ..."; its browser process is known by its command line only (read_threads)."""
+    if comm == 'steamwebhelper':
+        return 'steam gpu' if 'VizCompositorTh' in threads else 'steam renderer' if 'Compositor' in threads else 'steam other'
     if comm != 'vrwebhelper':
         return comm
     if 'VRWebHelperFram' in threads:
@@ -43,13 +76,19 @@ def read_threads():
             continue
         try:
             comm = open('/proc/%s/comm' % p).read().strip()
-            if comm not in ('vrwebhelper', 'vrserver', 'vrcompositor', 'monado-service', 'q1-ptprovider'):
+            if comm not in ('vrwebhelper', 'steamwebhelper', 'vrserver', 'vrcompositor', 'monado-service', 'q1-ptprovider'):
                 continue
             tids = os.listdir('/proc/%s/task' % p)
             names = {t: open('/proc/%s/task/%s/comm' % (p, t)).read().strip() for t in tids}
         except OSError:
             continue
         r = role(comm, set(names.values()))
+        if r == 'steam other':
+            try:
+                if b'--type=' not in open('/proc/%s/cmdline' % p, 'rb').read():
+                    r = 'steam browser'
+            except OSError:
+                continue
         for t in tids:
             try:
                 run, wait = open('/proc/%s/task/%s/schedstat' % (p, t)).read().split()[:2]
@@ -145,12 +184,12 @@ def pump(sockets, secs):
 class Page:
     def __init__(self, match):
         version = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json/version' % PORT, timeout=5))
-        self.browser = cdplib.WS(version['webSocketDebuggerUrl'], PORT)
+        self.browser = cdplib.WS(version['webSocketDebuggerUrl'], PORT, 15)
         pages = json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % PORT, timeout=5))
         found = [p for p in pages if p.get('type') == 'page' and match in p.get('url', '')]
         if not found:
             sys.exit('no page "%s": %s' % (match, ', '.join(sorted(p.get('title', '?') for p in pages))))
-        self.page = cdplib.WS(found[0]['webSocketDebuggerUrl'], PORT)
+        self.page = cdplib.WS(found[0]['webSocketDebuggerUrl'], PORT, 15)
         self.frames, self.trace, self.traced = [], [], False
         self.page.on_event = self.on_page
         self.browser.on_event = self.on_browser
@@ -206,6 +245,40 @@ class Page:
             print('  renderer %s: %.0f ms/s' % (k, 1e3 * (m1.get(k, 0) - m0.get(k, 0)) / took))
         print('  layouts %.0f/s' % ((m1.get('LayoutCount', 0) - m0.get('LayoutCount', 0)) / took))
         print_cpu(before, after, took)
+
+    def style(self, css, limit):
+        """That rule in the page, for `limit` seconds at most ('' takes it off)."""
+        self.page.ev('(()=>{document.getElementById("q1bench")?.remove();const css=%s;if(!css)return;'
+                     'const e=document.createElement("style");e.id="q1bench";e.textContent=css;document.head.append(e);'
+                     'setTimeout(()=>e.remove(),%d)})()' % (json.dumps(css), limit * 1000))
+
+    def camera(self, on):
+        """Opens the camera test from the VR settings, or closes it and goes back to the page there was."""
+        if not on:
+            self.page.ev('(()=>{document.querySelector(".CameraTest .Subsection.Bottom .ButtonControl")?.click();'
+                         'setTimeout(()=>window.q1back?.click(),500)})()')
+            return
+        r = self.page.ev('''(async () => {
+            const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+            const start = () => document.querySelector('.CameraTestSettingsItem .ButtonControl');
+            if (!document.querySelector('.SettingsMain')) return 'the VR settings are not open';
+            window.q1back = document.querySelector('.SettingsSidebarButton.Active');
+            for (const b of start() ? [] : document.querySelectorAll('.SettingsSidebarButton')) {
+                b.click();
+                await wait(400);
+                if (start()) break;
+            }
+            if (!start()) { window.q1back?.click(); return 'no camera test in the VR settings'; }
+            start().click();
+            for (let i = 0; i < 50; i++) {
+                await wait(100);
+                if (document.querySelector('.CameraTest img')?.naturalWidth) return 'ok';
+            }
+            return 'no picture in the camera test';
+        })()''')
+        if r != 'ok':
+            self.camera(False)
+            sys.exit(r)
 
     # The filter on every socket of the page: its own "message" listener replaced by the filter around it, and put
     # back by off(), or by the page itself after `limit` seconds (a bench that was killed).
@@ -282,15 +355,17 @@ def main():
     ap.add_argument('what', choices=['cpu', 'page'])
     ap.add_argument('seconds', nargs='?', type=float, default=15)
     ap.add_argument('--rounds', type=int, default=1)
-    ap.add_argument('--filter', action='store_true')
+    ab = ap.add_mutually_exclusive_group()
+    ab.add_argument('--filter', action='store_true')
+    ab.add_argument('--style', metavar='CSS')
+    ab.add_argument('--cmd', nargs=2, metavar=('OFF', 'ON'))
+    ap.add_argument('--camera', action='store_true')
     ap.add_argument('--press', action='store_true', help='simulated stick and trigger (no game running)')
     ap.add_argument('--match', default='systemui', help='part of the page\'s URL (default systemui)')
     a = ap.parse_args()
     secs, rounds = min(a.seconds, 60), max(1, min(a.rounds, 5))
-    limit = rounds * (2 if a.filter else 1) * (secs + 20) + 20
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `finally` runs under `timeout`
-    signal.signal(signal.SIGALRM, lambda *_: sys.exit('time limit'))
-    signal.alarm(int(limit))
+    names = ['as it is', 'filtered' if a.filter else 'styled' if a.style else 'command'] if a.filter or a.style or a.cmd else ['as it is']
+    hard_limit(rounds * len(names) * (secs + 20) + 30)
     stop = threading.Event()
     presser = threading.Thread(target=presses, args=(stop,), daemon=True) if a.press else None
     page = None
@@ -304,21 +379,30 @@ def main():
             return
         page = Page(a.match)
         page.about()
+        if a.camera:
+            page.camera(True)
         for i in range(rounds):
-            # the order turns from round to round
-            for filtered in ([False, True] if i % 2 == 0 else [True, False]) if a.filter else [False]:
-                if filtered:
-                    n = page.filter_on(secs + 10)
-                    print('round %d, filtered (%d sockets):' % (i + 1, n))
-                else:
-                    print('round %d, as it is:' % (i + 1))
+            for name in turns(names, i):
+                note = ''
+                if a.cmd:
+                    subprocess.run(['sh', '-c', a.cmd[name == 'command']], check=True, timeout=15)
+                elif name == 'filtered':
+                    note = ' (%d sockets)' % page.filter_on(secs + 10)
+                elif name == 'styled':
+                    page.style(a.style, secs + 10)
+                print('round %d, %s%s:' % (i + 1, name, note))
                 pump([page.page, page.browser], 2)
                 page.measure(secs)
                 page.filter_off()
+                if a.style:
+                    page.style('', 0)
     finally:
-        if page:
-            page.filter_off()
         stop.set()
+        steps = [lambda: subprocess.run(['sh', '-c', a.cmd[0]], timeout=15)] if a.cmd else []
+        if page:
+            steps += [page.filter_off] + ([lambda: page.style('', 0)] if a.style else [])
+            steps += [lambda: page.camera(False)] if a.camera else []
+        undo(*steps)
         if presser:
             presser.join(1)
 
