@@ -1,0 +1,25 @@
+usb: gadget: u_ether: the host's MAC address in capitals, for Windows 10
+
+The CDC specification asks for capital letters in the string that gives the PC its address. The UsbNcm.sys of Windows 10 reads
+zeros from the first byte with a small letter on: with 1e:... the card was 00-00-00-00-00-00, and the headset's DHCP server
+answers no such card (issue #165, seen in a Windows 10 virtual machine, 2026-12-23). Windows 11 takes both.
+From Linux 6.4 (3c0f4f09c063, "usb: gadget: u_ether: Fix host MAC address case").
+
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -1129,12 +1129,15 @@
+ int gether_get_host_addr_cdc(struct net_device *net, char *host_addr, int len)
+ {
+ 	struct eth_dev *dev;
++	char *p;
+ 
+ 	if (len < 13)
+ 		return -EINVAL;
+ 
+ 	dev = netdev_priv(net);
+ 	snprintf(host_addr, len, "%pm", dev->host_mac);
++	for (p = host_addr; *p; p++)
++		*p = toupper(*p);
+ 
+ 	return strlen(host_addr);
+ }

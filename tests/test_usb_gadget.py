@@ -21,7 +21,8 @@ def block(name):
 
 def test_both_images_do_the_same():
     assert block(INITS[0]) == block(INITS[1])
-    assert "ncm-os-desc.patch" in open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    build = open("%s/tools/build-boot.sh" % ROOT, encoding="utf-8").read()
+    assert "ncm-os-desc.patch" in build and "ncm-mac-case.patch" in build
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("sh"), reason="needs a POSIX sh and links")
