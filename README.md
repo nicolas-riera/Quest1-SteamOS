@@ -25,10 +25,10 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-> **Status: experimental, for developers.** There is no release to install yet. A PC installer
-> is written but no headset runs what it installs yet ([installer/](installer/)): the headset downloads SteamOS
-> and Steam from Valve's servers and what it needs of Meta's own Quest 1 update, and installs them
-> in place. Until it is tested this repository is a development log, not a product.
+> **Status: experimental.** There is no release to install yet; the first one is planned before 2027. The PC app installs
+> SteamOS on the development headset in about 8 minutes, and puts its backup of Horizon OS back ([installer/](installer/)):
+> the headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update, and installs
+> them in place. It has been tried on one headset, a 64 GB model; until others have, take this repository as a development log.
 
 ## What works
 
@@ -47,7 +47,7 @@ Wi-Fi are driven natively.
 | Cooling | CPU scaling and fan curve |
 | Video decoder | Hardware H.264 and HEVC (FFmpeg, VLC, Chromium, Steam Link) |
 | Wi-Fi | Yes |
-| Bluetooth | Works; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
+| Bluetooth | Works, the sign-in from Steam's phone app too; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
 | USB-C | Charging, network and serial console to a PC, USB drives |
 
 ### Software
@@ -76,7 +76,7 @@ Wi-Fi are driven natively.
 
 ## The PC app
 
-One program for Windows and Linux that installs SteamOS on the headset and looks after it: a backup of the headset before it is
+One program for Windows and Linux (and macOS, which nobody has tried yet) that installs SteamOS on the headset and looks after it: a backup of the headset before it is
 erased, its files as a disk of the PC, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
 
 ## For developers
