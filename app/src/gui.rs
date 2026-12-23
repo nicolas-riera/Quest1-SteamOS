@@ -1723,6 +1723,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             }
         });
     });
+    headset::watch_files();
     ui.show()?;
     slint::run_event_loop()?;
     headset::close_files();

@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const HOST: &str = "192.168.77.1";
@@ -164,6 +165,7 @@ pub fn open_files() -> Res<()> {
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Told("err-disk", vec![e]))?;
     sys::open(at);
+    watch_files();
     Ok(())
 }
 
@@ -171,10 +173,32 @@ fn mounted() -> PathBuf {
     dir().join("mounted")
 }
 
+/// The disk goes with the headset: the cable is out, it sleeps or it is off. Left there, each look at it holds the file explorer up
+/// for as long as Windows tries (the user, 2026-12-23). A disk that an app of before left behind goes the same way.
+pub fn watch_files() {
+    static WATCHES: AtomicBool = AtomicBool::new(false);
+    if !mounted().exists() || WATCHES.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut missed = 0;
+        while let Ok(at) = std::fs::read_to_string(mounted()) {
+            // (three in a row: a busy headset may be late once)
+            missed = if link() == Link::On { 0 } else { missed + 1 };
+            if missed >= 3 && unmount(at.trim(), true) {
+                let _ = std::fs::remove_file(mounted());
+                crate::logs::line("the headset is gone: its disk too");
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        WATCHES.store(false, Ordering::Relaxed);
+    });
+}
+
 /// The disk goes, and the headset's port is closed. Nothing is left there.
 pub fn close_files() {
     let Ok(at) = std::fs::read_to_string(mounted()) else { return };
-    if unmount(at.trim()) {
+    if unmount(at.trim(), link() != Link::On) {
         let _ = std::fs::remove_file(mounted());
         let _ = run("quest1-pc share close");
     }
@@ -222,10 +246,10 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn unmount(at: &str) -> bool {
+fn unmount(at: &str, gone: bool) -> bool {
     use windows_sys::Win32::NetworkManagement::WNet::WNetCancelConnection2W;
-    // not forced: 2401 is a file that is open on it, 2250 a drive that is gone already
-    matches!(unsafe { WNetCancelConnection2W(sys::wide(at.trim_end_matches('\\')).as_ptr(), 0, 0) }, 0 | 2250)
+    // forced only without a headset: 2401 is a file that is open on it, 2250 a drive that is gone already
+    matches!(unsafe { WNetCancelConnection2W(sys::wide(at.trim_end_matches('\\')).as_ptr(), 0, gone as i32) }, 0 | 2250)
 }
 
 #[cfg(not(windows))]
@@ -250,8 +274,8 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn unmount(at: &str) -> bool {
-    sys::quiet("gio").args(["mount", "-u", at]).output().is_ok_and(|o| o.status.success())
+fn unmount(at: &str, gone: bool) -> bool {
+    sys::quiet("gio").args(["mount", if gone { "-uf" } else { "-u" }, at]).output().is_ok_and(|o| o.status.success())
 }
 
 /// A terminal of the PC, in the headset.
