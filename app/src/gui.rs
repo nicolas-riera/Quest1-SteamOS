@@ -641,8 +641,8 @@ impl State {
         let a = ui.global::<App>();
         a.set_usb_out(lang::rate(o).into());
         a.set_usb_in(lang::rate(b).into());
-        a.set_dots_out(if o < 1.0 { 0 } else { (o / 4e6).round().clamp(1.0, 6.0) as i32 });
-        a.set_dots_in(if b < 1.0 { 0 } else { (b / 4e6).round().clamp(1.0, 3.0) as i32 });
+        a.set_dots_out(if o < 500.0 { 0 } else { (o / 4e6).round().clamp(1.0, 6.0) as i32 });
+        a.set_dots_in(if b < 500.0 { 0 } else { (b / 4e6).round().clamp(1.0, 3.0) as i32 });
         if o > 1e5 && self.course.total > 1_000_000 && !self.course.ended && self.page == Page::Installing {
             let d = tf("of", &[&bytes(self.course.done), &bytes(self.course.total)]);
             a.set_step_detail(format!("{d} · {}", lang::rate(o)).into());

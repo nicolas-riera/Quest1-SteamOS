@@ -488,7 +488,9 @@ impl Work {
 /// A line of the headset's work, as an event. What only its own log needs is left out.
 pub fn parse(l: &str) -> Option<Event> {
     let Some((kind, js)) = l.split_once(' ').filter(|(k, _)| k.starts_with('@')) else {
-        return (!l.trim().is_empty()).then(|| Event::Log(l.to_string()));
+        // pacman's advice on hundreds of packages is not for this log
+        let chatter = l.starts_with("    ") || l.starts_with("Optional dependencies for ") || l.starts_with("warning: dependency cycle");
+        return (!l.trim().is_empty() && !chatter).then(|| Event::Log(l.chars().take(300).collect()));
     };
     let v: Value = serde_json::from_str(js).ok()?;
     let step = v["step"].as_str().unwrap_or("").to_string();
@@ -603,6 +605,8 @@ mod tests {
         assert_eq!(parse(r#"@progress {"step": "ours", "done": 1, "total": 2}"#), Some(Event::Progress("ours".into(), 1, 2)));
         assert_eq!(parse("a line"), Some(Event::Log("a line".into())));
         assert_eq!(parse(r#"@tunnel {"to": "x"}"#), None);
+        assert_eq!(parse("Optional dependencies for vlc"), None);
+        assert_eq!(parse(&"x".repeat(9000)), Some(Event::Log("x".repeat(300))));
     }
 
     #[test]
