@@ -10,6 +10,10 @@ namespace q1hand
 
 //! A hand seen at a controller: its palm this close to where the controller was put down.
 constexpr double kAtControllerM = 0.12;
+//! A hand this close to a controller that lies is near it: it does not become the device, and neither does the other hand.
+//! 2026-12-23 (user): the hands beside the controllers, not touching them, still switched to the hands (12 cm until then).
+//! Nothing is seen of the watch: the controllers are drawn where they lie, and the hands come once both are away.
+constexpr double kNearControllerM = 0.25;
 //! ... for this long, with holes of up to kHoldGapS in the hand's tracking (a hand around a controller is often lost).
 constexpr double kHoldS = 0.4, kHoldGapS = 0.25;
 //! A controller awake that no camera has seen yet: held still this long before it counts as put down.
@@ -153,34 +157,53 @@ public:
 	}
 };
 
+//! Whether a hand may become the device. inUse: the hands are in use already, or were asked for from the quick menu: only a
+//! hand right at a controller is left out then, it may work beside one on the table. nearM: from the controllers known to
+//! lie where they were last seen; atM: from any controller's last place. otherNear: the other hand is near one.
+inline bool MayTake(double atM, double nearM, bool otherNear, bool inUse)
+{
+	return atM > kAtControllerM && (inUse || (nearM > kNearControllerM && !otherNear));
+}
+
 //! How long a controller must have been quiet to count as put down. 2026-12-23 (user): at the start, one controller and one
 //! hand. The controllers were in the hands, not moving, and had not been seen by the cameras yet: with no place known for
 //! them, the hand that held one was taken as a hand.
-inline double QuietNeeded(bool awake, bool placeKnown, double awakeS, double asleepS)
+//! Asleep, it says nothing, and that alone is no rest: Meta's tracking drops a controller that a hand holds out of the
+//! cameras' sight as well. Worn, 2026-12-23: three switches to the hands 1.5 s after a controller turning at 0.1 to
+//! 1.1 rad/s was lost. So asleepS holds for one that lay when it was last heard (or was never heard), kUnseenQuietS else.
+inline double QuietNeeded(bool awake, bool placeKnown, bool lay, double awakeS, double asleepS)
 {
-	return !awake ? asleepS : placeKnown ? awakeS : kUnseenQuietS;
+	return awake ? (placeKnown ? awakeS : kUnseenQuietS) : lay ? asleepS : kUnseenQuietS;
 }
 
 //! Whether one controller is put down, for the switch to the hands: nothing on it for QuietNeeded, and, while it reports
 //! its motion, a whole window that says it lies (the window holds the putting down itself for kWindowS, so the hands come
 //! about that long after). awake false: it reports nothing (asleep, off, dead batteries). One never seen by the cameras
-//! counts its quiet from its last motion too.
+//! counts its quiet from its last motion too, and so does one asleep that libossdk still hears moving (sensedMoving).
 class PutDown
 {
 	double since = 0;
+	bool lay = true, wasAwake = false;
 
 public:
-	void Reset() { since = 0; }
+	//! Back in use: whatever comes next, it was not lying
+	void Reset() { since = 0, lay = false, wasAwake = false; }
+	//! It lay still when it was last heard: where it was last seen is where it is
+	bool Lay() const { return lay; }
 	//! How long it has been quiet
 	double For(double now) const { return since ? now - since : 0; }
 	bool Step(double now, bool touched, bool awake, bool placeKnown, const Stillness &m, double awakeS,
-	          double asleepS)
+	          double asleepS, bool sensedMoving = false)
 	{
-		if (touched || (awake && !placeKnown && m.moving))
+		if (awake || touched)
+			lay = !touched && m.known && !m.moving;
+		// lost while it moved: its quiet, which a hand's motion did not end, starts here
+		if (touched || (awake ? !placeKnown && m.moving : sensedMoving || (wasAwake && !lay)))
 			since = 0;
 		else if (!since)
 			since = now;
-		return since && now - since >= QuietNeeded(awake, placeKnown, awakeS, asleepS) &&
+		wasAwake = awake;
+		return since && now - since >= QuietNeeded(awake, placeKnown, lay, awakeS, asleepS) &&
 		       (!awake || (m.known && !m.moving));
 	}
 };
@@ -191,6 +214,15 @@ public:
 inline bool ShowPutDown(bool havePose, bool leftHandTaken, bool rightHandTaken, bool manual)
 {
 	return havePose && !leftHandTaken && !rightHandTaken && !manual;
+}
+
+//! Whether a controller is still drawn where it lies on the way back to the controllers, until the cameras have it again.
+//! 2026-12-23 (user): "for a second I see the controllers frozen at their last known place": they are not to be seen
+//! before they are back. The one exception never left: a try that a hand near the controllers ended, no hand having been
+//! taken; nothing changed for the user, so nothing may blink. Moved or touched, it is no longer there.
+inline bool ShowOnWayBack(bool havePose, bool endedByNearHand, bool handTaken, bool touchedOrMoved)
+{
+	return havePose && endedByNearHand && !handTaken && !touchedOrMoved;
 }
 
 } // namespace q1hand

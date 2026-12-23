@@ -193,6 +193,65 @@ static void TestPutDown()
 	CHECK(again > 10 && again < 14);
 }
 
+//! A controller in a hand, lost by the cameras after 4 s: when it counts as put down after that; -1: never in 20 s.
+//! heard: seconds that libossdk still hears it move
+static double LostAfter(const Signal &g, double heard, bool back = false)
+{
+	Motion m;
+	PutDown d;
+	if (back) // the controllers are back in use, this one not awake yet
+		d.Reset();
+	for (double t = 0; t < 24; t += 1.0 / 90) {
+		const bool awake = t < 4 && !back;
+		if (awake)
+			Feed(m, g, 100 + t, 100 + t + 0.001, 90);
+		if (d.Step(100 + t, false, awake, true, m.At(100 + t), 2.0, 1.5, !awake && t < 4 + heard) && t >= 4)
+			return t - 4;
+	}
+	return -1;
+}
+
+static void TestLost()
+{
+	Signal held;
+	held.tremor = 0.04, held.sway = 1.0;
+	// worn, 2026-12-23: 1.5 s after a controller in a hand left the cameras' sight, the hands came
+	const double out = LostAfter(held, 0), heard = LostAfter(held, 5);
+	CHECK(out >= kUnseenQuietS && out < kUnseenQuietS + 0.1);
+	CHECK(heard >= 5 + kUnseenQuietS && heard < 5.1 + kUnseenQuietS);
+	// one that lay there and went to sleep: put down already
+	CHECK(LostAfter(Signal(), 0) >= 0 && LostAfter(Signal(), 0) < 0.1);
+	// back from the hands and not heard of yet: in a hand
+	const double b = LostAfter(held, -4, true);
+	CHECK(b > kUnseenQuietS - 4.1 && b < kUnseenQuietS - 3.9);
+	PutDown d;
+	CHECK(d.Lay());
+	d.Reset();
+	CHECK(!d.Lay());
+}
+
+static void TestTake()
+{
+	// both hands away from the controllers
+	CHECK(MayTake(0.5, 0.5, false, false));
+	// one beside them, not touching: neither hand
+	CHECK(!MayTake(0.2, 0.2, false, false) && !MayTake(0.6, 0.6, true, false));
+	// a place that is not sure any more keeps only a hand right at it
+	CHECK(MayTake(0.2, 1e3, false, false) && !MayTake(0.1, 1e3, false, false));
+	// the hands in use, or asked for from the quick menu: beside a controller they stay hands
+	CHECK(MayTake(0.2, 0.2, true, true) && !MayTake(0.1, 0.1, false, true));
+}
+
+static void TestWayBack()
+{
+	// 2026-12-23 (user): the controllers are not to be seen at their last place while the cameras look for them
+	CHECK(!ShowOnWayBack(true, false, true, false) && !ShowOnWayBack(true, false, false, false));
+	CHECK(!ShowOnWayBack(true, true, true, false));
+	// never gone: a hand near them ended the try before any hand was taken
+	CHECK(ShowOnWayBack(true, true, false, false));
+	CHECK(!ShowOnWayBack(true, true, false, true) && !ShowOnWayBack(false, true, false, false));
+}
+
 int main()
 {
 	TestMotion();
@@ -219,9 +278,13 @@ int main()
 	// a hand in use already works above the controller on the table
 	CHECK(Until(yes, yes, at) < 0);
 	// at the start: awake and not seen by the cameras yet, it may be in a hand; seen, or asleep, as before
-	CHECK(QuietNeeded(true, false, 2.0, 1.5) == kUnseenQuietS);
-	CHECK(QuietNeeded(true, true, 2.0, 1.5) == 2.0);
-	CHECK(QuietNeeded(false, false, 2.0, 1.5) == 1.5);
+	CHECK(QuietNeeded(true, false, true, 2.0, 1.5) == kUnseenQuietS);
+	CHECK(QuietNeeded(true, true, true, 2.0, 1.5) == 2.0);
+	CHECK(QuietNeeded(false, false, true, 2.0, 1.5) == 1.5);
+	CHECK(QuietNeeded(false, true, false, 2.0, 1.5) == kUnseenQuietS);
+	TestLost();
+	TestTake();
+	TestWayBack();
 	if (!fails)
 		printf("ok\n");
 	return fails != 0;
