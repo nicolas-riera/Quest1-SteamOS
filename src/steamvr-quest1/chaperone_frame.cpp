@@ -204,8 +204,13 @@ void CheckSaved()
 	}
 	struct stat st = {};
 	const std::string path = ChaperonePath();
-	if (stat(path.c_str(), &st) != 0)
+	if (stat(path.c_str(), &st) != 0) {
+		// a file that goes away for a moment while it is written again: what was saved stays saved ("Clear playspace"
+		// writes one), and nothing may move the floor
+		if (baseRead && gate.saved)
+			return;
 		st.st_mtim = {0, 0};
+	}
 	if (baseRead && st.st_mtim.tv_sec == savedMtime.tv_sec && st.st_mtim.tv_nsec == savedMtime.tv_nsec)
 		return;
 	savedMtime = st.st_mtim;
@@ -418,12 +423,13 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 		ReportNoFloor(now - eyesS);
 	double to;
 	double &offset = Moved() ? t[1] : baseY;
-	if (gate.Take(offset, dashboardUp, worn, now, to)) {
+	bool guess = false;
+	if (gate.Take(offset, dashboardUp, worn, now, to, &guess)) {
 		char msg[120];
-		snprintf(msg, sizeof(msg), "quest1 floor: set: the view moved %+.2f m up\n", to - offset);
+		snprintf(msg, sizeof(msg), "quest1 floor: %s: the view moved %+.2f m up\n", guess ? "guessed" : "set", to - offset);
 		Log(msg);
 		offset = to;
-		floorSet = true;
+		floorSet = !guess; // a guess: looked for on
 		settle.Stop(), standing.Stop();
 	}
 	// the eye height: in the saved frame, while the engine is in it, nowhere else (chaperone_anchor.h)
@@ -517,10 +523,10 @@ void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
 	floorUpdates++, floorWhy = finder.LastWhy();
 	if (!found || generation != gate.generation || !gate.Open())
 		return;
-	gate.Decide(-r.y, now);
+	gate.Decide(-r.y, now, r.guess);
 	char msg[200];
 	snprintf(msg, sizeof(msg), "quest1 floor: %s: %.2f m under the head at its highest, %.1f m2 seen, %d depth updates, %.0f s\n",
-	         r.refined ? "a lower floor showed" : "found", r.head, r.area, r.views, now - since);
+	         r.guess ? "not sure yet, a guess" : r.refined ? "a lower floor showed" : "found", r.head, r.area, r.views, now - since);
 	Log(msg);
 }
 

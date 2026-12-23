@@ -119,6 +119,8 @@ struct User
 	Grid g;
 	floorheight::Result found;
 	int decisions = 0, updates = 0;
+	floorheight::Result guess; //!< the first one before a decision, and how many
+	int guesses = 0, guessedAt = 0;
 	double offset = 0; //!< the tracking's origin above the floor: the finder sees the head without it
 
 	User(const World &w, floorheight::Finder &f) : w(w), finder(f) {}
@@ -161,8 +163,15 @@ struct User
 				g.fresh[i] = rng.U() < w.measured && z2 > 0.25 && !(floor && rng.U() < w.plain);
 				g.known[i] = g.fresh[i] || (w.carried > 0 && z2 > 0.25 && rng.U() < w.carried);
 			}
-			if (finder.Add(pose, g, found))
-				decisions++;
+			floorheight::Result r = found;
+			if (finder.Add(pose, g, r)) {
+				if (r.guess) {
+					CHECK("no guess once decided", !decisions);
+					guess = r, guessedAt = guesses++ ? guessedAt : r.views;
+				} else {
+					found = r, decisions++;
+				}
+			}
 		}
 	}
 	double ErrorCm() const { return (found.y + offset) * 100; }
@@ -370,6 +379,31 @@ int main()
 		printf("  %s, %.1f m2, %d sides, head %.2f\n", f.LastWhy().Text(), f.LastWhy().area, f.LastWhy().sides, f.LastWhy().head);
 		Right("on a chair, 5 % of the depth measured, a minute", u, 5);
 	}
+	{ // the third one: on a chair, looking ahead only, the floor on 2 sides for three minutes
+		World w;
+		w.measured = 0.05, w.carried = 0.35;
+		w.boxes = {Block(0.9, -1.2, 0.8, 0.5, 0.74, 0.70), Block(0, 0.05, 0.5, 0.5, 0.48)};
+		floorheight::Finder f;
+		User u(w, f);
+		u.Watch(0, 1.25, 0, {-10, -5}, {40, -60}, 60);
+		printf("  %s, %.1f m2, %d sides; %d guesses, the last %+.1f cm, the first after %d views\n", f.LastWhy().Text(), f.LastWhy().area,
+		       f.LastWhy().sides, u.guesses, (u.guess.y + u.offset) * 100, u.guessedAt);
+		CHECK("on a chair, looking ahead: a guess within seconds, a little under the floor",
+		      u.guesses >= 1 && u.guessedAt <= 30 && u.guess.y < 0 && u.guess.y > -0.2);
+		CHECK("before it is decided", !u.decisions || u.guessedAt < u.found.views);
+		u.Watch(0, 1.25, 0, {-180, -10}, {180, -65}, 120);
+		Right("then looking around", u, 5);
+	}
+	{ // a desk is never guessed to be the floor: too near the head, or the floor shows under it
+		World w;
+		w.boxes = {Block(0, -0.6, 1.6, 0.8, 0.75, 0.71)};
+		floorheight::Finder f, f2;
+		User standing(w, f), seated(w, f2);
+		standing.Watch(0, 1.65, 0, {-60, -15}, {60, -65}, 60);
+		CHECK("standing at a desk: no guess off the floor", !standing.guesses || fabs(standing.guess.y) < 0.2);
+		seated.Watch(0, 1.18, 0, {-60, -10}, {60, -65}, 60);
+		CHECK("seated at a desk: no guess off the floor", !seated.guesses || fabs(seated.guess.y) < 0.2);
+	}
 	{ // a first start: placed in the engine's temporary frame, then the map is saved and its frame is used
 		const double temporary = 1.65 - 0.05, saved = 1.65 - 1.45; // the tracking's origin above the floor in each
 		CHECK("no playspace: the head stays at its height", floorheight::BaseAfterCarry(false, temporary, saved) == saved);
@@ -445,14 +479,23 @@ int main()
 		gate.Decide(1.55, 200);
 		CHECK("a small one does not wait", gate.Take(1.5, true, true, 200, to));
 		gate.Decide(2, 300);
-		CHECK("nor a big one for ever", gate.Take(1, true, true, 321, to));
+		CHECK("nor a big one for ever", gate.Take(1, true, true, 304.5, to));
+		bool guess = false;
+		gate.Decide(2, 350, true);
+		CHECK("a guess is told from a decision", gate.Take(2, false, true, 350, to, &guess) && guess);
+		gate.Decide(2, 360);
+		CHECK("and a decision from a guess", gate.Take(2, false, true, 360, to, &guess) && !guess);
 		const unsigned before = gate.generation;
 		gate.Decide(1, 400);
 		gate.Saved(true);
 		CHECK("a playspace saved in the middle: the decided height is dropped", !gate.Take(2, false, true, 401, to));
 		CHECK("and what was measured with it", gate.generation != before);
+		for (int i = 0; i < 100; i++) { // 2026-12-23 (user): the height is not to be set again over a chaperone already made
+			gate.Decide(-0.5 + 0.01 * i, 402 + i, i % 2);
+			CHECK("a guess or a floor seen with a playspace saved: nothing moves", !gate.Take(2, false, i % 3 != 0, 402 + i, to));
+		}
 		gate.Saved(false);
-		CHECK("cleared again: open", gate.Open());
+		CHECK("cleared again: open", gate.Open() && !gate.Take(2, false, true, 503, to));
 		gate.Decide(1, 500);
 		gate.Stale();
 		CHECK("a floor seen in another frame of the tracking is dropped", !gate.Take(0, false, true, 500, to));
