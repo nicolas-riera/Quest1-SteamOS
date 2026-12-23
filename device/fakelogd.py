@@ -10,7 +10,7 @@
 # And the paired controllers: the sensors HAL logs "Syncboss input <16 hex> hardware type N, subtype
 # 1|2, revision <rev>" for each, the revision empty until the controller is connected; they go to
 # /run/q1track/controllers, "<id> <1 left|2 right> <1 connected|0 not yet> <type: 2 Quest 1, 4 Quest 2>" per line, one
-# controller a hand (another one that connects for it takes the place), for driver_quest1, q1-pairing and ovrstub's
+# controller a hand (another one that connects for it takes the place; a made-up one, below, beside it), for driver_quest1, q1-pairing and ovrstub's
 # OVRRemoteService stand-in, without which trackingservice reports no controller. ovrstub announces a controller
 # once it is connected: trackingservice ignores every announcement after a first one it could not act on.
 #
@@ -116,6 +116,9 @@ CTL = '/run/q1track/controllers'
 input_re = re.compile(r'Syncboss input ([0-9a-f]{16}) hardware type (\d+), subtype ([12]), revision ?(\S*)')
 ctls = {}  # id -> (subtype, connected, type)
 connected_before = set()  # the ids seen connected
+# The Touch controllers q1wmrhal makes up for the WMR ones (src/q1wmr/q1vtouch_model.h): listed for ovrstub, beside the hand's real
+# ones, never in their place nor they in its; whoever shows controllers to the user leaves them out.
+MADE_UP = '51574d52'
 
 
 def write_atomic(path, lines):
@@ -140,7 +143,7 @@ def controller(msg):
         # listed, instead of each line throwing the other out.
         if v[1] and cid not in connected_before:
             connected_before.add(cid)
-            for k in [k for k, o in ctls.items() if k != cid and o[0] == sub]:
+            for k in [k for k, o in ctls.items() if k != cid and o[0] == sub and not (k.startswith(MADE_UP) or cid.startswith(MADE_UP))]:
                 del ctls[k]
         ctls[cid] = v
         write_atomic(CTL, sorted('%s %s %d %d\n' % (k, s, c, t) for k, (s, c, t) in ctls.items()))

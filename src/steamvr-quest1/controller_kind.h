@@ -2,7 +2,10 @@
 // of it (issue #77, docs/controllers-native.md section 9). Both are SteamVR's "oculus_touch" type with the same
 // inputs; the name, the render model and the pointer's place on it differ.
 #pragma once
+#include "../q1wmr/q1vtouch_model.h"
+
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -13,7 +16,8 @@ enum { UNKNOWN = 0, LCON = 2, JEDI = 4 }; //!< the sensors HAL's device types (l
 //! /run/q1track/controllers, "<id> <1 left | 2 right> <connected> <device type>" a line (device/fakelogd.py, which
 //! may list several of a hand): the type of the hand's connected one. Without one connected the last named, when all of the
 //! hand's are of one type; UNKNOWN when they are not, when there is none or the file has no types. The first line was taken
-//! until 2026-12-23: with a Quest 2 controller off and the Quest 1 one in the hand, a Quest 2 one was shown.
+//! until 2026-12-23: with a Quest 2 controller off and the Quest 1 one in the hand, a Quest 2 one was shown. The one we make up for
+//! Meta's tracking (q1vtouch_model.h) is no controller of the user's.
 inline int HandType(const std::string &text, int hand)
 {
 	const char *p = text.c_str();
@@ -25,7 +29,7 @@ inline int HandType(const std::string &text, int hand)
 		const char *nl = strchr(p, '\n');
 		const std::string line = nl ? std::string(p, nl) : std::string(p);
 		if (sscanf(line.c_str(), "%31s %d %d %d", id, &sub, &on, &type) == 4 && sub == hand + 1 &&
-		    (type == LCON || type == JEDI)) {
+		    (type == LCON || type == JEDI) && !q1vtouch_is_id(strtoull(id, nullptr, 16))) {
 			if (on)
 				return type;
 			mixed = mixed || (off != UNKNOWN && off != type);
