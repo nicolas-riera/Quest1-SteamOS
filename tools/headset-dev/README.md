@@ -284,6 +284,10 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
 - `vrlink-buttons.py [CONTROL ...]` (on the PC, `python -P`, during a Steam Link VR session, ssh to the headset):
   presses each Touch control with driver_quest1's simulated press and checks what the PC's SteamVR draws of the
   controller (its render model components); exits 1 on a mismatch (docs/streaming.md item 14).
+- `hand-record.py record|flat|play` and `hand-replay.cpp` (as root): the hands q1handsd publishes, recorded worn; the same
+  recording through the driver's drawing off line (how much the drawn hand trembles, how late it is, for one version of
+  `hand_draw.h` or another), or back into q1handsd's memory for the installed driver. A recording is somebody's motion: it
+  stays on the headset, only figures leave it, and it is deleted when its work is done (docs/hand-tracking.md, 2026-12-23).
 - `pilock.c` (`gcc -O2 -pthread`, as root): the longest time a real-time thread takes to give back a priority-inheriting
   lock that normal threads want, with the CPUs busy: 24 ms on the kernel before `kernel/futex-pi-livelock.patch`, 0.13 ms
   after (docs/performance.md, 2026-12-22). Run it after any change to the kernel's futex or rtmutex code.

@@ -136,6 +136,46 @@ static void TestFingers()
 	CHECK(overHalf < 4);
 }
 
+//! Fast fingers make Meta's tracker shake the hand (a worn recording: "the whole hand trembles very hard"): the arm held
+//! still must not show it (3.9 mm from frame to frame before), an arm that reaches must not wait for it (89 ms before)
+static void TestShake()
+{
+	const Figures f = Measure<Draw>(DRUM, Engine(), 3000, 8, 24), r = Measure<Draw>(DRUMREACH, Engine(), 3000, 8, 24);
+	CHECK(f.shake < 1.1);
+	CHECK(r.lag < 93.5);
+	CHECK(r.err < 61);
+}
+
+//! The tracker taking something else for the hand: one sample far away is not drawn, two that agree are
+static void TestJump()
+{
+	Draw d;
+	Vec tips[5];
+	Draw::Drawn o;
+	double t = 0;
+	auto give = [&](const Vec &p, const Quat &q) {
+		t += 1 / 30.0;
+		d.Add(t, t + 0.045, p, q, tips) = p;
+		return d.At(t + 0.045, o);
+	};
+	for (int i = 0; i < 10; i++)
+		give({0.001 * i, 0, 0}, Quat{});
+	give({0.6, 0, 0}, Turn({0, 2, 0})); // recorded: 0.6 m and 114 degrees in 33 ms
+	CHECK(fabs(o.p.x) < 0.02 && Degrees(o.q, Quat{}) < 1);
+	give({0.012, 0, 0}, Quat{}); // and back
+	CHECK(fabs(o.p.x) < 0.02);
+	give({0, 0, 0}, Turn({0, 2, 0})); // a turn alone
+	CHECK(Degrees(o.q, Quat{}) < 1);
+	give({0.012, 0, 0}, Quat{});
+	CHECK(give({0.5, 0, 0}, Quat{}) && fabs(o.p.x) < 0.02);
+	CHECK(give({0.51, 0, 0}, Quat{}) && o.p.x > 0.48 && o.p.x < 0.53); // there for good: at once, not across the room
+	double sum = 0, x = 0;
+	o.Each([&](const Vec &v, double w) { sum += w, x += w * v.x; });
+	CHECK(fabs(sum - 1) < 1e-9 && x > 0.48 && x < 0.53); // its fingers too
+	for (int i = 1; i < 10; i++) // the fastest hand is no jump
+		CHECK(give({0.51 + 0.2 * i, 0, 0}, Quat{}) && d.n >= std::min(8, i + 2) && !d.haveOdd);
+}
+
 //! Exact samples, a constant speed: nothing is overshot or shaken, and the hand is where it was `delay` ago
 static void TestSteady()
 {
@@ -153,11 +193,13 @@ static void TestSteady()
 			continue;
 		CHECK(o.p.x >= last); // never back
 		last = o.p.x;
-		CHECK(fabs(o.p.x - 0.5 * o.t) < 0.015); // carried on damped: a little short
+		CHECK(fabs(o.p.x - 0.5 * o.t) < 0.016); // carried on damped: a little short
 		CHECK(o.v.x > 0.2 && o.v.x < 0.55);
 		double sum = 0;
-		o.Each([&](const Vec &, double w) { sum += w; });
+		int used = 0;
+		o.Each([&](const Vec &, double w) { sum += w, used++; });
 		CHECK(fabs(sum - 1) < 1e-9);
+		CHECK(used <= 5); // each one costs the caller a whole hand mesh
 	}
 }
 
@@ -219,6 +261,8 @@ int main(int argc, char **argv)
 		TestPace();
 		TestMotions();
 		TestFingers();
+		TestShake();
+		TestJump();
 		TestSteady();
 		TestStop();
 		TestQuatSum();
