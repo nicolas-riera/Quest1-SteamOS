@@ -77,7 +77,7 @@ public:
 		float hard = 60;         //!< and a measurement: enough to stay what it is. With 4, a finger, a vertex wide, was averaged with the wall
 		                         //!< measured on both its sides (fingers off by 1.0 degree in passthrough_sim's pop, 0.6 with this; 2026-12-23)
 		float soft = 20;         //!< or one beside a line of the picture
-		int passes = 3;
+		int passes = 2;          //!< of the membrane, per level (3 until 2026-12-23: no difference since a measurement keeps its value)
 		float keep = 0.5f;       //!< the share of the last value kept while a vertex changes by less than
 		float keepMax = 0.12f;   //!< this (1 / m): noise; more is something that moved
 		float same = 0.15f;      //!< two inverse distances this close (relative) are the same surface
@@ -130,28 +130,66 @@ public:
 					if (j >= 0 && to[j] < 0)
 						to[j] = to[i], queue.push_back(j);
 			}
+			w.exact.clear(), w.between.clear();
+			for (int i = 0; i < kVerts; i++) {
+				const int x = i % kCols, y = i / kCols, x0 = x & ~1, y0 = y & ~1, x1 = std::min(kCols - 1, x0 + 2), y1 = std::min(kRows - 1, y0 + 2);
+				const Between b{i, {y0 * kCols + x0, y0 * kCols + x1, y1 * kCols + x0, y1 * kCols + x1}, (x - x0) * 0.5f, (y - y0) * 0.5f};
+				if (w.at[i] == -2)
+					continue;
+				if ((x == x0 && y == y0) || w.at[b.k[0]] == -2 || w.at[b.k[1]] == -2 || w.at[b.k[2]] == -2 || w.at[b.k[3]] == -2)
+					w.exact.push_back(i);
+				else
+					w.between.push_back(b);
+			}
 			w.like.clear();
 			for (int i = 0; i < kVerts; i++)
 				if (w.at[i] == -2 && to[i] >= 0)
 					w.like.push_back({i, to[i]});
 		}
+		// where each cell of the grid is seen, for a few inverse distances from 0 to kCellNear, by the likelier camera of its side and by the
+		// other one: the bottom cameras look 40 degrees down
+		cellAt_.resize((size_t)gp_.cols * gp_.rows * 2);
+		for (int i = 0; i < gp_.cols * gp_.rows; i++) {
+			const double az = (gp_.azMinDeg + (gp_.azMaxDeg - gp_.azMinDeg) * (i % gp_.cols + 0.5) / gp_.cols) * M_PI / 180;
+			const double el = (gp_.elMaxDeg - (gp_.elMaxDeg - gp_.elMinDeg) * (i / gp_.cols + 0.5) / gp_.rows) * M_PI / 180;
+			for (int which = 0; which < 2; which++) {
+				Place &q = cellAt_[i * 2 + which];
+				q.side = (az < 0 ? 0 : 1) + ((el < -0.2) == (which == 0) ? 0 : 2);
+				for (int k = 0; k < kNodes; k++) {
+					const double d = (kNodes - 1) / (kCellNear * std::max(1e-3, (double)k)), p[3] = {sin(az) * cos(el) * d, sin(el) * d, -cos(az) * cos(el) * d};
+					double x, y;
+					const bool in = view_[q.side].project(p, x, y) && x >= 0 && y >= 0 && x < 640 && y < 480;
+					q.x[k] = in ? (int16_t)(x * 32) : -1, q.y[k] = in ? (int16_t)(y * 32) : -1;
+				}
+			}
+		}
 		configured_ = true;
-		// the points of a bottom camera's picture, two to a vertex each way, that its top camera can see when near: the others are
-		// not tried (Carry)
+		// The points of a bottom camera's picture, two to a vertex each way, that its top camera can see when near (Carry), and where it
+		// sees them for a few inverse distances: between those the place in its picture is a straight line to a third of a pixel. The
+		// lens's model for every point, every picture, was a quarter of this class's time (2026-12-23)
 		for (int s = 0; s < 2; s++) {
 			const View &b = view_[s];
 			View &top = view_[s + 2];
 			top.from.clear();
 			for (int i = 0; i < 4 * kVerts; i++) {
-				const float *d = &b.dir[((i / (2 * kCols) / 2) * kCols + i % (2 * kCols) / 2) * 3];
+				const int c = (i % (2 * kCols)) / 2, r = i / (2 * kCols) / 2, v = r * kCols + c;
+				const float *a = &b.dir[v * 3], *q = i % 2 && c + 1 < kCols ? a + 3 : a, *e = i / (2 * kCols) % 2 && r + 1 < kRows ? a + kCols * 3 : a;
+				if (a[0] * a[0] + a[1] * a[1] + a[2] * a[2] < 0.5f)
+					continue;
+				Seen n;
+				n.vertex = v;
 				bool sees = false;
-				for (double z : {0.25, 1 / (double)params_.nearInverse}) {
-					const double p[3] = {b.pos[0] + d[0] * z, b.pos[1] + d[1] * z, b.pos[2] + d[2] * z};
+				for (int k = 0; k < 3; k++)
+					n.dir[k] = (q[k] + e[k]) * 0.5f;
+				for (int k = 0; k < kNodes; k++) {
+					const double inv = Node(k), p[3] = {b.pos[0] + n.dir[0] / inv, b.pos[1] + n.dir[1] / inv, b.pos[2] + n.dir[2] / inv};
 					double px, py;
-					sees = sees || (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0.5f && top.project(p, px, py) && px >= 0 && py >= 0 && px < 640 && py < 480);
+					const bool in = top.project(p, px, py) && px >= 0 && py >= 0 && px < 640 && py < 480;
+					n.x[k] = in ? (int16_t)(px * 32) : -1, n.y[k] = in ? (int16_t)(py * 32) : -1;
+					sees = sees || in;
 				}
 				if (sees)
-					top.from.push_back(i);
+					top.from.push_back(n);
 			}
 		}
 	}
@@ -161,30 +199,30 @@ public:
 	//! Update), in the camera of its side that sees it farthest from its edge. img: the raw pictures, by camera id
 	void CellGrays(const uint8_t *const byId[4], const float *grid, float *out) const
 	{
-		for (int r = 0; r < gp_.rows; r++)
-			for (int c = 0; c < gp_.cols; c++) {
-				const double az = (gp_.azMinDeg + (gp_.azMaxDeg - gp_.azMinDeg) * (c + 0.5) / gp_.cols) * M_PI / 180;
-				const double el = (gp_.elMaxDeg - (gp_.elMaxDeg - gp_.elMinDeg) * (r + 0.5) / gp_.rows) * M_PI / 180, d = grid[r * gp_.cols + c];
-				const double p[3] = {sin(az) * cos(el) * d, sin(el) * d, -cos(az) * cos(el) * d};
-				double best = 0;
-				float &o = out[r * gp_.cols + c];
-				o = 0;
-				for (int k = 0; k < 2 && best < 60; k++) { // the likelier of the two first: the bottom cameras look 40 degrees down
-					const int s = (az < 0 ? 0 : 1) + ((el < -0.2) == (k == 0) ? 0 : 2);
-					double x, y;
-					if (!byId[view_[s].id] || !view_[s].project(p, x, y))
-						continue;
-					const double in = std::min(std::min(std::min(x, 639 - x), std::min(y, 479 - y)), 320 - hypot(x - 320, y - 240));
-					if (in <= std::max(4.0, best))
-						continue;
-					best = in;
-					int sum = 0;
-					for (int v = -4; v < 4; v++)
-						for (int u = -4; u < 4; u++)
-							sum += byId[view_[s].id][((int)y + v) * 640 + (int)x + u];
-					o = sqrtf(sum / (64 * 255.0f));
-				}
+		const float per = (kNodes - 1) / kCellNear;
+		for (int i = 0, n = gp_.cols * gp_.rows; i < n; i++) {
+			const float at = std::min(kNodes - 1.001f, per / grid[i]);
+			const int k = (int)at;
+			const float f = at - k;
+			float best = 0;
+			out[i] = 0;
+			for (int which = 0; which < 2 && best < 60; which++) { // the likelier of the two first
+				const Place &q = cellAt_[i * 2 + which];
+				const uint8_t *img = byId[view_[q.side].id];
+				if (!img || q.x[k] < 0 || q.x[k + 1] < 0)
+					continue;
+				const float x = (q.x[k] + (q.x[k + 1] - q.x[k]) * f) * (1 / 32.0f), y = (q.y[k] + (q.y[k + 1] - q.y[k]) * f) * (1 / 32.0f);
+				const float in = std::min(std::min(std::min(x, 639 - x), std::min(y, 479 - y)), 320 - sqrtf((x - 320) * (x - 320) + (y - 240) * (y - 240)));
+				if (in <= std::max(4.0f, best))
+					continue;
+				best = in;
+				int sum = 0;
+				for (int v = -4; v < 4; v++)
+					for (int u = -4; u < 4; u++)
+						sum += img[((int)y + v) * 640 + (int)x + u];
+				out[i] = sqrtf(sum / (64 * 255.0f));
 			}
+		}
 	}
 
 	//! The rig's newest disparities and the grid (its cells' depths; gridFromHead: row-major 3x4, this frame set's head frame ->
@@ -197,10 +235,15 @@ public:
 		const uint8_t *img[4];
 		for (int s = 0; s < 4; s++)
 			img[s] = byId[view_[s].id];
+		if (gridMoved) {
+			grid_.resize((size_t)gp_.cols * gp_.rows);
+			for (size_t i = 0; i < grid_.size(); i++)
+				grid_[i] = 1 / grid[i];
+		}
 		for (int s = 0; s < 4; s++) {
 			View &w = view_[s];
 			if (gridMoved)
-				Base(grid, known, gridFromHead, w);
+				Base(known, gridFromHead, w);
 			w.value.assign(kVerts, 0); // 0: nothing measured there
 			if (s < 2) {
 				Measured(rig, s ? rig.DisparityRight() : rig.Disparity(), s ? rig.HintRight() : rig.HintLeft(), w);
@@ -208,9 +251,9 @@ public:
 					if (w.at[i] >= 0)
 						w.value[i] = w.disp[w.at[i]] * w.scale[i];
 				Confirm(w, moving);
-				Lay(w, img[s]);
+				Lay(w, img[s] ? s ? rig.HalfRight() : rig.HalfLeft() : nullptr, true);
 			} else if (Carry(view_[s - 2], w)) {
-				Lay(w, img[s]);
+				Lay(w, img[s], false);
 			} else { // nothing near carried into it: the membrane would give the grid's distance back (2026-12-17: a fifth of the work)
 				w.sum = w.base;
 			}
@@ -243,6 +286,26 @@ public:
 
 private:
 	static constexpr double kWide = 78; //!< degrees: the eyes' pictures show ~62, plus the parallax of the nearest points
+	static const int kNodes = 5;
+	//! the k-th inverse distance of Seen's places, from nearInverse to the nearest there is (8 per metre)
+	float Node(int k) const { return params_.nearInverse + (8 - params_.nearInverse) * k / (kNodes - 1); }
+	struct Seen //!< a point of a bottom camera's picture, in the top camera of its side
+	{
+		int32_t vertex; //!< the bottom vertex whose distance it has
+		float dir[3];   //!< its direction from the bottom camera
+		int16_t x[kNodes], y[kNodes]; //!< where the top camera sees it at each Node, in 1/32 pixel; -1: outside
+	};
+	static constexpr float kCellNear = 4; //!< 1 / m: the grid's cells are 25 cm away at least
+	struct Place //!< where a camera sees a cell of the grid, at kNodes inverse distances, in 1/32 pixel; -1: outside
+	{
+		int16_t side, x[kNodes], y[kNodes];
+	};
+	std::vector<Place> cellAt_; //!< two a cell (CellGrays)
+	struct Between //!< a vertex between four others (Base)
+	{
+		int32_t at, k[4];
+		float fx, fy;
+	};
 	struct View
 	{
 		int id = -1;
@@ -256,15 +319,18 @@ private:
 		std::vector<float> scale; //!< disparity (1/16 pixel) -> inverse distance, there
 		std::vector<uint16_t> disp; //!< the camera's disparity picture
 		std::vector<std::pair<int32_t, int32_t>> like; //!< the vertices not needed, and the ones they copy
-		std::vector<int32_t> from;  //!< top cameras: the bottom picture's points they may see
+		std::vector<int32_t> exact;   //!< the vertices that Base finds on the grid's surface,
+		std::vector<Between> between; //!< and those that it puts between them
+		std::vector<Seen> from;     //!< top cameras: the bottom picture's points they may see
 		std::vector<float> before, held; //!< the picture before's measurements, the last confirmed ones,
 		std::vector<uint8_t> age;        //!< and how many pictures ago that was
 		std::vector<float> value, sum, inv; //!< per vertex: measured (0 = not), laid over the grid, kept
 		std::vector<uint16_t> out;
 	} view_[4];
-	std::vector<uint16_t> raw_, mid_;
-	std::vector<float> row_, splat_;
-	std::vector<int32_t> alike_, seen_;
+	std::vector<uint16_t> raw_, mid_, zeros_;
+	std::vector<float> row_, splat_, grid_; //!< grid_: the grid's cells, inverse distances
+	std::vector<int32_t> alike_, seen_, todo_;
+	std::vector<float> ray_; //!< FromGrid's: positions, places in the grid
 	Membrane membrane_;
 	Params params_;
 	StereoDense::Params gp_;
@@ -280,7 +346,7 @@ private:
 	void Measured(const StereoDenseRig &rig, const uint16_t *disp, const uint16_t *hint, View &w)
 	{
 		const int W = rig.Width(), H = rig.Height(), n = W * H;
-		raw_.resize(n), w.disp.resize(n);
+		raw_.resize(n), w.disp.resize(n), zeros_.resize(2 * W);
 		for (int i = 0; i < n; i++)
 			raw_[i] = disp[i] ? disp[i] : hint[i];
 		mid_ = raw_;
@@ -293,15 +359,20 @@ private:
 				Sort2(p0, p3), Sort2(p5, p8), Sort2(p4, p7), Sort2(p3, p6), Sort2(p1, p4), Sort2(p2, p5), Sort2(p4, p7), Sort2(p4, p2), Sort2(p6, p4), Sort2(p4, p2);
 				o[x] = p4;
 			}
-			for (int x = 1; x + 1 < W; x++) { // with unknown pixels (0) around: the known ones' median, if they are most of them
-				const int zeros = !a[x - 1] + !a[x] + !a[x + 1] + !b[x - 1] + !b[x] + !b[x + 1] + !c[x - 1] + !c[x] + !c[x + 1];
-				if (!zeros)
-					continue;
-				uint16_t p[9] = {a[x - 1], a[x], a[x + 1], b[x - 1], b[x], b[x + 1], c[x - 1], c[x], c[x + 1]};
-				if (zeros < 5)
+			// with unknown pixels (0) around: the known ones' median, if they are most of them
+			uint16_t *zeros = zeros_.data();
+			for (int x = 0; x < W; x++)
+				zeros[x] = (uint16_t)((a[x] == 0) + (b[x] == 0) + (c[x] == 0));
+			for (int x = 1; x + 1 < W; x++)
+				zeros[W + x] = (uint16_t)(zeros[x - 1] + zeros[x] + zeros[x + 1]);
+			for (int x = 1; x + 1 < W; x++)
+				o[x] = zeros[W + x] < 5 ? o[x] : 0;
+			for (int x = 1; x + 1 < W; x++)
+				if (const int z = zeros[W + x]; z && z < 5) {
+					uint16_t p[9] = {a[x - 1], a[x], a[x + 1], b[x - 1], b[x], b[x + 1], c[x - 1], c[x], c[x + 1]};
 					std::sort(p, p + 9);
-				o[x] = zeros < 5 ? p[zeros + (9 - zeros) / 2] : 0;
-			}
+					o[x] = p[z + (9 - z) / 2];
+				}
 		}
 		w.disp = mid_;
 	}
@@ -347,11 +418,12 @@ private:
 	// w.sum: what is measured, and between that a membrane that tears where the camera's picture changes: a bare wall has nothing
 	// to measure, and beside a raised hand it took the hand's distance, up to the picture's top; now it gets the distance of
 	// the wall it is a part of. With nothing measured around, the grid's. From coarse to fine, a few passes each.
-	void Lay(View &w, const uint8_t *img)
+	// img: the camera's picture (half: the pair's half-size one of it, a quarter of the reading)
+	void Lay(View &w, const uint8_t *img, bool half)
 	{
 		if (!membrane_.Configured())
 			membrane_.Configure(kCols, kRows);
-		Grays(w, img);
+		Grays(w, img, half);
 		float *v = membrane_.Value(), *n = membrane_.Weight();
 		membrane_.Links(row_.data(), params_.line, params_.leak);
 		for (int i = 0; i < kVerts; i++) {
@@ -364,12 +436,15 @@ private:
 	}
 
 	// row_: the root of the gray level at each vertex (the mean of the 8 x 8 pixels around), past the lens's light as the nearest
-	void Grays(const View &w, const uint8_t *img)
+	void Grays(const View &w, const uint8_t *img, bool half)
 	{
 		row_.assign(kVerts, 0);
 		if (!img)
 			return;
-		VertexGrays(img, row_.data());
+		if (half)
+			VertexGrays<2>(img, row_.data());
+		else
+			VertexGrays<1>(img, row_.data());
 		for (float &g : row_)
 			g = sqrtf(g * (1 / 255.0f));
 		for (const auto &l : w.like)
@@ -378,27 +453,14 @@ private:
 
 	// w.base: the grid's distance at each vertex. Exactly every other vertex each way, between them the mean of the inverse distances
 	// around: the grid's cells are 2.2 degrees, the vertices 2.4 (this was a sixth of the work, 2026-12-17)
-	void Base(const float *grid, const uint8_t *known, const float *m, View &w)
+	void Base(const uint8_t *known, const float *m, View &w)
 	{
-		for (int y = 0; y < kRows; y += 2)
-			for (int x = 0; x < kCols; x += 2)
-				if (w.at[y * kCols + x] != -2)
-					FromGrid(grid, known, m, w, y * kCols + x), w.base[y * kCols + x] = 1 / w.range[y * kCols + x];
-		for (int y = 0; y < kRows; y++)
-			for (int x = (y & 1) ? 0 : 1; x < kCols; x += (y & 1) ? 1 : 2) {
-				const int i = y * kCols + x, x0 = x & ~1, y0 = y & ~1, x1 = std::min(kCols - 1, x0 + 2), y1 = std::min(kRows - 1, y0 + 2);
-				if (w.at[i] == -2)
-					continue;
-				const int k[4] = {y0 * kCols + x0, y0 * kCols + x1, y1 * kCols + x0, y1 * kCols + x1};
-				if (w.at[k[0]] == -2 || w.at[k[1]] == -2 || w.at[k[2]] == -2 || w.at[k[3]] == -2) {
-					FromGrid(grid, known, m, w, i), w.base[i] = 1 / w.range[i];
-					continue;
-				}
-				const float fx = (x - x0) * 0.5f, fy = (y - y0) * 0.5f;
-				w.base[i] = (w.base[k[0]] * (1 - fx) + w.base[k[1]] * fx) * (1 - fy) + (w.base[k[2]] * (1 - fx) + w.base[k[3]] * fx) * fy;
-				w.range[i] = 1 / w.base[i];
-				w.known[i] = w.known[k[(fy > 0.5f ? 2 : 0) + (fx > 0.5f ? 1 : 0)]];
-			}
+		FromGrid(known, m, w, w.exact);
+		for (const Between &b : w.between) {
+			const float *v = w.base.data();
+			w.base[b.at] = (v[b.k[0]] * (1 - b.fx) + v[b.k[1]] * b.fx) * (1 - b.fy) + (v[b.k[2]] * (1 - b.fx) + v[b.k[3]] * b.fx) * b.fy;
+			w.known[b.at] = w.known[b.k[(b.fy > 0.5f ? 2 : 0) + (b.fx > 0.5f ? 1 : 0)]];
+		}
 	}
 
 	// w.value: the near points of a bottom camera, where the top camera of its side sees them; false: none
@@ -406,22 +468,20 @@ private:
 	{
 		bool any = false;
 		splat_.assign(kVerts, 0);
-		for (int32_t i : w.from) { // a point every 4 raw pixels, between the vertices
-			const int c = (i % (2 * kCols)) / 2, r = i / (2 * kCols) / 2, v = r * kCols + c;
-			const float inv = from.value[v];
+		const float per = (kNodes - 1) / (8 - params_.nearInverse), off[3] = {from.pos[0] - w.pos[0], from.pos[1] - w.pos[1], from.pos[2] - w.pos[2]};
+		for (const Seen &n : w.from) { // a point every 4 raw pixels, between the vertices
+			const float inv = from.value[n.vertex];
 			if (inv < params_.nearInverse)
 				continue;
-			const float *a = &from.dir[v * 3], *b = i % 2 && c + 1 < kCols ? a + 3 : a, *e = i / (2 * kCols) % 2 && r + 1 < kRows ? a + kCols * 3 : a;
-			double p[3];
-			for (int k = 0; k < 3; k++)
-				p[k] = from.pos[k] + (b[k] + e[k]) * 0.5f / inv;
-			double px, py;
-			if (!w.project(p, px, py) || px < 0 || py < 0)
+			const float at = (inv - params_.nearInverse) * per;
+			const int k = std::min(kNodes - 2, (int)at);
+			if (n.x[k] < 0 || n.x[k + 1] < 0)
 				continue;
-			const int vx = (int)(px / kStep + 0.5), vy = (int)(py / kStep + 0.5);
+			const float f = std::min(1.0f, at - k), px = (n.x[k] + (n.x[k + 1] - n.x[k]) * f) * (1 / 32.0f), py = (n.y[k] + (n.y[k + 1] - n.y[k]) * f) * (1 / 32.0f);
+			const int vx = (int)(px * (1.0f / kStep) + 0.5f), vy = (int)(py * (1.0f / kStep) + 0.5f);
 			if (vx >= kCols || vy >= kRows)
 				continue;
-			const float q[3] = {(float)p[0] - w.pos[0], (float)p[1] - w.pos[1], (float)p[2] - w.pos[2]};
+			const float z = 1 / inv, q[3] = {off[0] + n.dir[0] * z, off[1] + n.dir[1] * z, off[2] + n.dir[2] * z};
 			float &o = splat_[vy * kCols + vx];
 			o = std::max(o, 1 / sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]));
 			any = true;
@@ -441,29 +501,45 @@ private:
 		return true;
 	}
 
-	// the distance along a vertex's ray to the grid's surface, from the last one on
-	void FromGrid(const float *grid, const uint8_t *known, const float *m, View &w, int i)
+	// the distances along the vertices' rays to the grid's surface, from the last ones on: a step, and another one where that was a large
+	// one. The arithmetic in loops of its own, so that it runs four at a time (a quarter of this class's time one by one, 2026-12-23)
+	void FromGrid(const uint8_t *known, const float *m, View &w, const std::vector<int32_t> &which)
 	{
-		const float *d = &w.dir[i * 3];
-		for (int step = 0; step < 2; step++) {
-			float p[3], r = w.range[i];
-			for (int k = 0; k < 3; k++)
-				p[k] = w.pos[k] + d[k] * r;
-			if (m) {
-				const float q[3] = {p[0], p[1], p[2]};
-				for (int k = 0; k < 3; k++)
-					p[k] = m[k * 4] * q[0] + m[k * 4 + 1] * q[1] + m[k * 4 + 2] * q[2] + m[k * 4 + 3];
+		static const float same[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+		m = m ? m : same;
+		const float deg = (float)(180 / M_PI), perCol = (float)(deg * gp_.cols / (gp_.azMaxDeg - gp_.azMinDeg)), perRow = (float)(deg * gp_.rows / (gp_.elMaxDeg - gp_.elMinDeg));
+		const float left = (float)(gp_.azMinDeg / deg), top = (float)(gp_.elMaxDeg / deg);
+		// the camera in the grid's frame
+		const float o0 = m[0] * w.pos[0] + m[1] * w.pos[1] + m[2] * w.pos[2] + m[3], o1 = m[4] * w.pos[0] + m[5] * w.pos[1] + m[6] * w.pos[2] + m[7];
+		const float o2 = m[8] * w.pos[0] + m[9] * w.pos[1] + m[10] * w.pos[2] + m[11];
+		todo_ = which;
+		for (int step = 0; step < 2 && !todo_.empty(); step++) {
+			const int n = (int)todo_.size();
+			ray_.resize((size_t)n * 7);
+			float *x = ray_.data(), *y = x + n, *z = y + n, *r = z + n, *gx = r + n, *gy = gx + n, *len = gy + n;
+			for (int k = 0; k < n; k++) {
+				const float *d = &w.dir[todo_[k] * 3];
+				x[k] = d[0], y[k] = d[1], z[k] = d[2], r[k] = w.range[todo_[k]];
 			}
-			const float h = p[0] * p[0] + p[2] * p[2], len = sqrtf(h + p[1] * p[1]);
-			const float deg = (float)(180 / M_PI), az = FastAtan2(p[0], -p[2]) * deg, el = FastAtan2(p[1], sqrtf(h)) * deg;
-			const float gx = (float)((az - gp_.azMinDeg) / (gp_.azMaxDeg - gp_.azMinDeg) * gp_.cols - 0.5);
-			const float gy = (float)((gp_.elMaxDeg - el) / (gp_.elMaxDeg - gp_.elMinDeg) * gp_.rows - 0.5);
-			const float to = q1cam_depth_at(grid, gp_.cols, gp_.rows, gx, gy);
-			w.range[i] = std::max(0.15f, std::min(30.0f, r + to - len));
-			const int c = (int)lroundf(gx), q = (int)lroundf(gy);
-			w.known[i] = known && c >= 0 && q >= 0 && c < gp_.cols && q < gp_.rows && known[q * gp_.cols + c];
-			if (fabsf(to - len) < 0.03f * len)
-				break;
+			const float m0 = m[0], m1 = m[1], m2 = m[2], m4 = m[4], m5 = m[5], m6 = m[6], m8 = m[8], m9 = m[9], m10 = m[10];
+#pragma GCC ivdep // (seven parts of one array)
+			for (int k = 0; k < n; k++) {
+				const float a = x[k] * r[k], b = y[k] * r[k], c = z[k] * r[k];
+				const float px = o0 + m0 * a + m1 * b + m2 * c, py = o1 + m4 * a + m5 * b + m6 * c, pz = o2 + m8 * a + m9 * b + m10 * c;
+				const float h = px * px + pz * pz;
+				len[k] = sqrtf(h + py * py);
+				gx[k] = (FastAtan2(px, -pz) - left) * perCol - 0.5f, gy[k] = (top - FastAtan2(py, sqrtf(h))) * perRow - 0.5f;
+			}
+			int far = 0;
+			for (int k = 0; k < n; k++) {
+				const int i = todo_[k], c = (int)(gx[k] + 1.5f) - 1, q = (int)(gy[k] + 1.5f) - 1; // rounded, from -1 up
+				const float to = 1 / q1cam_inverse_at(grid_.data(), gp_.cols, gp_.rows, gx[k], gy[k]);
+				w.range[i] = std::max(0.15f, std::min(30.0f, r[k] + to - len[k])), w.base[i] = 1 / w.range[i];
+				w.known[i] = known && c >= 0 && q >= 0 && c < gp_.cols && q < gp_.rows && known[q * gp_.cols + c];
+				if (fabsf(to - len[k]) >= 0.03f * len[k])
+					todo_[far++] = i;
+			}
+			todo_.resize(far);
 		}
 	}
 };

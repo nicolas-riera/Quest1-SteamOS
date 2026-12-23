@@ -68,13 +68,21 @@ public:
 			Level &b = levels_[k];
 			for (std::vector<float> *v : {&b.v, &b.n, &b.gx, &b.gy})
 				std::fill(v->begin(), v->end(), 0.0f);
-			for (int y = 0; y < a.h; y++)
-				for (int x = 0; x < a.w; x++) {
-					const int i = y * a.w + x, j = y / 2 * b.w + x / 2;
-					b.v[j] += a.v[i], b.n[j] += a.n[i];
-					// the two fine links across the line between two coarse cells
-					b.gx[j] += x & 1 ? 0.5f * a.gx[i] : 0, b.gy[j] += y & 1 ? 0.5f * a.gy[i] : 0;
-				}
+			for (int y = 0; y < a.h; y++) { // two cells of a row at a time, without a branch: it runs four at a time then
+				const float *v = &a.v[y * a.w], *n = &a.n[y * a.w], *gx = &a.gx[y * a.w], *gy = &a.gy[y * a.w];
+				float *bv = &b.v[y / 2 * b.w], *bn = &b.n[y / 2 * b.w], *bx = &b.gx[y / 2 * b.w], *by = &b.gy[y / 2 * b.w];
+				const int half = a.w / 2, last = a.w - 1;
+				for (int x = 0; x < half; x++)
+					bv[x] += v[2 * x] + v[2 * x + 1];
+				for (int x = 0; x < half; x++)
+					bn[x] += n[2 * x] + n[2 * x + 1];
+				for (int x = 0; x < half; x++) // the two fine links across the line between two coarse cells
+					bx[x] += 0.5f * gx[2 * x + 1];
+				for (int x = 0; (y & 1) && x < half; x++)
+					by[x] += 0.5f * (gy[2 * x] + gy[2 * x + 1]);
+				if (a.w & 1)
+					bv[half] += v[last], bn[half] += n[last], by[half] += y & 1 ? 0.5f * gy[last] : 0;
+			}
 		}
 		for (int k = top; k >= 0; k--) {
 			Level &a = levels_[k];
@@ -83,9 +91,14 @@ public:
 					a.x[i] = a.v[i] / a.n[i];
 			} else {
 				const Level &c = levels_[k + 1];
-				for (int y = 0; y < a.h; y++)
-					for (int x = 0; x < a.w; x++)
-						a.x[y * a.w + x] = c.x[y / 2 * c.w + x / 2];
+				for (int y = 0; y < a.h; y++) {
+					const float *from = &c.x[y / 2 * c.w];
+					float *to = &a.x[y * a.w];
+					for (int x = 0; x < a.w / 2; x++)
+						to[2 * x] = from[x], to[2 * x + 1] = from[x];
+					if (a.w & 1)
+						to[a.w - 1] = from[a.w / 2];
+				}
 			}
 			Whole(a);
 			for (int pass = 0; pass < passes; pass++)

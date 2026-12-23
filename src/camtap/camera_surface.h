@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <vector>
 
 #include "../steamvr-quest1/fast_atan2.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
@@ -62,6 +63,22 @@ public:
 				// distance (the vertices are 80 % of the work)
 				if (dir_[c][i][2] > -0.12f)
 					dir_[c][i][0] = dir_[c][i][1] = dir_[c][i][2] = 0;
+			}
+		}
+		for (int c = 0; c < 4; c++) {
+			const auto drawn = [&](int i) { return dir_[c][i][0] != 0 || dir_[c][i][1] != 0 || dir_[c][i][2] != 0; };
+			splat_[c].clear(), exact_[c].clear(), between_[c].clear();
+			for (int i = 0; i < kVerts; i++) {
+				const int x = i % kCols, y = i / kCols, x0 = x & ~1, y0 = y & ~1, x1 = std::min(kCols - 1, x0 + 2), y1 = std::min(kRows - 1, y0 + 2);
+				const bool even = x == x0 && y == y0;
+				if (drawn(i) && (even || c % 2 == 0)) // (the top cameras, 1 and 3, every other vertex each way: theirs is the coarse grid's depth)
+					splat_[c].push_back(i);
+				const Between b{i, {y0 * kCols + x0, y0 * kCols + x1, y1 * kCols + x0, y1 * kCols + x1}, (x - x0) * 0.5f, (y - y0) * 0.5f};
+				if (even || !(drawn(b.k[0]) && drawn(b.k[1]) && drawn(b.k[2]) && drawn(b.k[3]))) {
+					if (drawn(i))
+						exact_[c].push_back(i);
+				} else
+					between_[c].push_back(b);
 			}
 		}
 		for (int y = 0; y < kSize; y++) // each cell's direction, for Turn
@@ -139,7 +156,11 @@ private:
 	static float Sample(const float *map, const float d[3])
 	{
 		float x, y;
-		Cell(d, x, y);
+		Cell(d[0], d[1], d[2], x, y);
+		return Value(map, x, y);
+	}
+	static float Value(const float *map, float x, float y)
+	{
 		x = std::max(0.0f, std::min(kSize - 1.001f, x)), y = std::max(0.0f, std::min(kSize - 1.001f, y));
 		const int ix = (int)x, iy = (int)y;
 		const float fx = x - ix, fy = y - iy, *k = &map[iy * kSize + ix];
@@ -149,14 +170,23 @@ private:
 	float dir_[4][kVerts][3], pos_[4][3], range_[4][kVerts], cell_[kSize * kSize][3];
 	float z_[kSize * kSize], t_[kSize * kSize], u_[kSize * kSize], n_[kSize * kSize], w_[kSize * kSize], base_[kSize * kSize], kept_[kSize * kSize] = {};
 	uint16_t out_[4][kVerts], last_[4][kVerts];
+	struct Between //!< a vertex between four others (Cast)
+	{
+		int at, k[4];
+		float fx, fy;
+	};
+	std::vector<int> splat_[4], exact_[4]; //!< each camera's vertices that go into the surface, and those that Cast finds on it
+	std::vector<Between> between_[4];
+	int todo_[kVerts];
+	float ax_[kVerts], ay_[kVerts], az_[kVerts], r_[kVerts], len_[kVerts], cx_[kSize * kSize], cy_[kSize * kSize];
 	bool had_[4] = {}, settled_ = false;
 	bool first_ = true;
 
 	// a direction from the head -> its cell (x right, y down), continuous
-	static void Cell(const float d[3], float &x, float &y)
+	static void Cell(float dx, float dy, float dz, float &x, float &y)
 	{
-		const float side = sqrtf(d[0] * d[0] + d[1] * d[1]), th = FastAtan2(side, -d[2]), k = side > 1e-6f ? th / side / kCell : 0;
-		x = (kSize - 1) * 0.5f + d[0] * k, y = (kSize - 1) * 0.5f - d[1] * k;
+		const float side = sqrtf(dx * dx + dy * dy), k = FastAtan2(side, -dz) / (side + 1e-9f) * (1 / kCell);
+		x = (kSize - 1) * 0.5f + dx * k, y = (kSize - 1) * 0.5f - dy * k;
 	}
 
 	// z_: the nearest of what the cameras see in each cell; the cells that none sees from what is around
@@ -171,19 +201,25 @@ private:
 				memcpy(t_, z_, sizeof(z_));
 			if (!vertex[c])
 				continue;
-			for (int i = 0; i < kVerts; i++) {
-				const float *d = dir_[c][i];
-				if (!vertex[c][i] || (d[0] == 0 && d[1] == 0 && d[2] == 0) || (k >= 2 && ((i % kCols) & 1 || (i / kCols) & 1)))
-					continue; // (the top cameras every other vertex each way: theirs is the coarse grid's depth)
-				const float r = Q1CAM_VIEW_SCALE / vertex[c][i], q[3] = {pos_[c][0] + d[0] * r, pos_[c][1] + d[1] * r, pos_[c][2] + d[2] * r};
-				const float p[3] = {m ? m[0] * q[0] + m[1] * q[1] + m[2] * q[2] : q[0], m ? m[3] * q[0] + m[4] * q[1] + m[5] * q[2] : q[1],
-				                    m ? m[6] * q[0] + m[7] * q[1] + m[8] * q[2] : q[2]};
-				const float len = sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-				float x, y;
-				Cell(p, x, y);
-				const int ix = (int)(x + 0.5f), iy = (int)(y + 0.5f);
-				if (ix >= 0 && iy >= 0 && ix < kSize && iy < kSize && (k < 2 || !Near(ix, iy)))
-					z_[iy * kSize + ix] = std::max(z_[iy * kSize + ix], 1 / len);
+			// the arithmetic in a loop of its own, so that it runs four at a time (the vertices one by one were two thirds of this class's time,
+			// 2026-12-23)
+			static const float same[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+			const float *t = m ? m : same;
+			const int n = (int)splat_[c].size();
+			for (int i = 0; i < n; i++) {
+				const int v = splat_[c][i];
+				const float r = Q1CAM_VIEW_SCALE / std::max<uint16_t>(1, vertex[c][v]); // (0, not there: 8 km away)
+				ax_[i] = pos_[c][0] + dir_[c][v][0] * r, ay_[i] = pos_[c][1] + dir_[c][v][1] * r, az_[i] = pos_[c][2] + dir_[c][v][2] * r;
+			}
+			for (int i = 0; i < n; i++) {
+				const float x = t[0] * ax_[i] + t[1] * ay_[i] + t[2] * az_[i], y = t[3] * ax_[i] + t[4] * ay_[i] + t[5] * az_[i], z = t[6] * ax_[i] + t[7] * ay_[i] + t[8] * az_[i];
+				len_[i] = 1 / sqrtf(x * x + y * y + z * z);
+				Cell(x, y, z, cx_[i], cy_[i]);
+			}
+			for (int i = 0; i < n; i++) {
+				const int ix = (int)(cx_[i] + 0.5f), iy = (int)(cy_[i] + 0.5f);
+				if (vertex[c][splat_[c][i]] && ix >= 0 && iy >= 0 && ix < kSize && iy < kSize && (k < 2 || !Near(ix, iy)))
+					z_[iy * kSize + ix] = std::max(z_[iy * kSize + ix], len_[i]);
 			}
 		}
 		// the gaps between the cameras' vertices: the mean of what is around, twice (sums over 3 x 3, a row and a column at a time)
@@ -271,14 +307,15 @@ private:
 	// kept_ (and z_, the depth it goes to, unless that is new) in the last picture's head frame -> this one's
 	void Turn(const float *m, bool depthToo = true)
 	{
+		for (int i = 0; i < kSize * kSize; i++) {
+			const float *d = cell_[i];
+			Cell(m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[3] * d[0] + m[4] * d[1] + m[5] * d[2], m[6] * d[0] + m[7] * d[1] + m[8] * d[2], cx_[i], cy_[i]);
+		}
 		for (float *map : {kept_, depthToo ? z_ : nullptr}) {
 			if (!map)
 				continue;
-			for (int i = 0; i < kSize * kSize; i++) {
-				const float *d = cell_[i];
-				const float e[3] = {m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[3] * d[0] + m[4] * d[1] + m[5] * d[2], m[6] * d[0] + m[7] * d[1] + m[8] * d[2]};
-				t_[i] = Sample(map, e);
-			}
+			for (int i = 0; i < kSize * kSize; i++)
+				t_[i] = Value(map, cx_[i], cy_[i]);
 			memcpy(map, t_, sizeof(t_));
 		}
 	}
@@ -288,39 +325,33 @@ private:
 	// were 2 ms of the 4 a picture on the headset)
 	void Cast(int c)
 	{
-		for (int y = 0; y < kRows; y += 2)
-			for (int x = 0; x < kCols; x += 2)
-				Exact(c, y * kCols + x);
-		for (int y = 0; y < kRows; y++)
-			for (int x = (y & 1) ? 0 : 1; x < kCols; x += (y & 1) ? 1 : 2) {
-				const int i = y * kCols + x, x0 = x & ~1, y0 = y & ~1, x1 = std::min(kCols - 1, x0 + 2), y1 = std::min(kRows - 1, y0 + 2);
-				const int k[4] = {y0 * kCols + x0, y0 * kCols + x1, y1 * kCols + x0, y1 * kCols + x1};
-				bool all = true;
-				for (int j : k)
-					all = all && !(dir_[c][j][0] == 0 && dir_[c][j][1] == 0 && dir_[c][j][2] == 0);
-				if (!all) {
-					Exact(c, i);
-					continue;
-				}
-				const float fx = (x - x0) * 0.5f, fy = (y - y0) * 0.5f;
-				const float v = (out_[c][k[0]] * (1 - fx) + out_[c][k[1]] * fx) * (1 - fy) + (out_[c][k[2]] * (1 - fx) + out_[c][k[3]] * fx) * fy;
-				out_[c][i] = (uint16_t)(v + 0.5f);
+		int n = (int)exact_[c].size();
+		std::copy(exact_[c].begin(), exact_[c].end(), todo_);
+		for (int it = 0; it < 3 && n; it++) { // from where it met it the last time: mostly one step
+			for (int i = 0; i < n; i++) {
+				const int v = todo_[i];
+				r_[i] = range_[c][v], ax_[i] = dir_[c][v][0], ay_[i] = dir_[c][v][1], az_[i] = dir_[c][v][2];
 			}
-	}
-	void Exact(int c, int i)
-	{
-		const float *d = dir_[c][i];
-		float &r = range_[c][i];
-		if (d[0] == 0 && d[1] == 0 && d[2] == 0)
-			return;
-		for (int it = 0; it < 3; it++) { // from where it met it the last time: mostly one step
-			const float p[3] = {pos_[c][0] + d[0] * r, pos_[c][1] + d[1] * r, pos_[c][2] + d[2] * r};
-			const float len = sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), to = 1 / std::max(At(p), 1 / 30.0f) - len;
-			r = std::max(0.1f, std::min(30.0f, r + to));
-			if (fabsf(to) < 0.02f * len)
-				break;
+			const float px = pos_[c][0], py = pos_[c][1], pz = pos_[c][2];
+			for (int i = 0; i < n; i++) {
+				const float x = px + ax_[i] * r_[i], y = py + ay_[i] * r_[i], z = pz + az_[i] * r_[i];
+				len_[i] = sqrtf(x * x + y * y + z * z);
+				Cell(x, y, z, cx_[i], cy_[i]);
+			}
+			int far = 0;
+			for (int i = 0; i < n; i++) {
+				const int v = todo_[i];
+				const float to = 1 / std::max(Value(kept_, cx_[i], cy_[i]), 1 / 30.0f) - len_[i], r = std::max(0.1f, std::min(30.0f, r_[i] + to));
+				range_[c][v] = r, out_[c][v] = (uint16_t)std::min(65535.0f, Q1CAM_VIEW_SCALE / r + 0.5f);
+				if (fabsf(to) >= 0.02f * len_[i])
+					todo_[far++] = v;
+			}
+			n = far;
 		}
-		out_[c][i] = (uint16_t)std::min(65535.0f, Q1CAM_VIEW_SCALE / r + 0.5f);
+		for (const Between &b : between_[c]) {
+			const uint16_t *o = out_[c];
+			out_[c][b.at] = (uint16_t)((o[b.k[0]] * (1 - b.fx) + o[b.k[1]] * b.fx) * (1 - b.fy) + (o[b.k[2]] * (1 - b.fx) + o[b.k[3]] * b.fx) * b.fy + 0.5f);
+		}
 	}
 
 	// each value -> the most (or the least) within r cells each way
