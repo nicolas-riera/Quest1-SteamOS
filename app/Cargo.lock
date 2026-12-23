@@ -3720,6 +3720,7 @@ name = "quest1-steamos"
 version = "0.0.0"
 dependencies = [
  "arboard",
+ "i-slint-backend-winit",
  "image",
  "lewton",
  "libc",

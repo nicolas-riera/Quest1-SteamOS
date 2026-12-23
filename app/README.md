@@ -1,7 +1,8 @@
 # The PC app
 
-Installs SteamOS on an Oculus Quest and looks after it: one program for Windows (`Quest1-SteamOS.exe`) and one for Linux
-(`Quest1-SteamOS-x86_64.AppImage`, a window, and a command line when it is given a command). Rust; the window is made with
+Installs SteamOS on an Oculus Quest and looks after it: one program for Windows (`Quest1-SteamOS.exe`), one for Linux
+(`Quest1-SteamOS-x86_64.AppImage`, a window, and a command line when it is given a command) and one for macOS
+(`Quest1-SteamOS.dmg`, Apple silicon and Intel; [not tried on a Mac](#macos) by anyone yet). Rust; the window is made with
 [Slint](https://slint.dev), nothing of a browser. What it looks like and why: [docs/app.md](../docs/app.md). What it starts on the
 headset: [installer/README.md](../installer/README.md).
 
@@ -15,7 +16,7 @@ headset: [installer/README.md](../installer/README.md).
 | `src/cli.rs` | the command line (Linux) |
 | `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, restore), `backup`, `headset` (one that runs SteamOS), `web` (the releases) |
 | `src/film.rs`, `src/sound.rs`, `src/covers.rs` | the two films of the first page (AV1), the boot animation's sound (Vorbis), the games behind a long work |
-| `src/sys.rs` | what differs between Windows and Linux |
+| `src/sys.rs` | what differs between Windows, Linux and macOS |
 | `examples/lend.rs` | lends an installer its way to the internet, for measurements |
 | `examples/gallery.rs` | every page with made-up contents, as pictures: `cargo run --example gallery -- FOLDER 1280x800 en dark` |
 
@@ -28,7 +29,8 @@ Copy `lang/en.json` to `lang/<code>.json` (`de.json`, `pt-BR.json`), translate t
 ## Build
 
 ```sh
-app/build.sh            # needs Rust, nasm, Python 3; Visual Studio's C++ tools on Windows; libfontconfig1-dev and pkg-config on Linux
+app/build.sh            # needs Rust, nasm, Python 3; Visual Studio's C++ tools on Windows; libfontconfig1-dev and pkg-config on Linux;
+                        # Xcode's command line tools and `rustup target add aarch64-apple-darwin x86_64-apple-darwin` on macOS
 cargo test              # in app/
 cargo run               # a debug build, with the adb and fastboot build.sh fetched (app/build.sh tools)
 ```
@@ -41,13 +43,26 @@ made of (`licences.py`), shown by the app's settings. Slint is used under its ro
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg)](https://slint.dev)
 
-GitHub builds and tests it on Windows and Linux for each change (`pr-checks.yml`), and attaches it to a release
+GitHub builds and tests it on Windows, Linux and macOS for each change (`pr-checks.yml`), and attaches it to a release
 (`release.yml`, the box "app").
+
+## macOS
+
+Nobody on the project has a Mac. What GitHub's machines show: it builds, its tests pass, its pages are drawn, and the bundle
+starts and stays (`tools/ci/mac-smoke.sh`). The run keeps the pictures (`app-macos-pictures`) and the app (`app-macos`). To run
+that job alone: Actions, "pr-checks", "Run workflow", only: mac.
+
+**Not tried: anything with a headset** (adb, fastboot, its network over USB, its disk, a terminal in it, the app's own update).
+
+The app is signed ad hoc, without Apple's paid certificate, so macOS refuses the first start. Open `Quest1-SteamOS.dmg`, drag the
+app to Applications, open it once (macOS says it can't check it), then System Settings, "Privacy & Security", "Open Anyway". An
+app left where it was downloaded can't update itself. macOS may also ask for the local network (that is the headset's USB cable)
+and for the Documents folder (the backups).
 
 ## What it keeps on the PC
 
-- `%APPDATA%\Quest1-SteamOS` or `~/.config/quest1-steamos`: settings, an installation at work (to go on after a crash), and the
+- `%APPDATA%\Quest1-SteamOS`, `~/.config/quest1-steamos` or `~/Library/Application Support/Quest1-SteamOS`: settings, an installation at work (to go on after a crash), and the
   ssh key it uses for the headset.
-- `%LOCALAPPDATA%\Quest1-SteamOS` or `~/.cache/quest1-steamos`: adb, fastboot, the installer's image, its log (1 MB, serial
+- `%LOCALAPPDATA%\Quest1-SteamOS`, `~/.cache/quest1-steamos` or `~/Library/Caches/Quest1-SteamOS`: adb, fastboot, the installer's image, its log (1 MB, serial
   numbers cut to their end).
 - The backups, where the user wants them: by default `Documents/Quest1-SteamOS`.

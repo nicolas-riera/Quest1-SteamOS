@@ -1508,6 +1508,8 @@ fn wire(ui: &Main) {
             });
         }
     });
+    #[cfg(target_os = "macos")]
+    mac_keys(ui);
     // Alt+F4, the task bar: not in the middle of an installation
     let w = ui.as_weak();
     ui.window().on_close_requested(move || {
@@ -1517,6 +1519,31 @@ fn wire(ui: &Main) {
             let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         }
+    });
+}
+
+/// The app has no menu bar on macOS (sys::select_backend): Command+Q and Command+W close as the window's button does, Command+M
+/// minimises.
+#[cfg(target_os = "macos")]
+fn mac_keys(ui: &Main) {
+    use slint::winit_030::{EventResult, winit::event::ElementState, winit::event::WindowEvent, winit::keyboard::Key};
+    let w = ui.as_weak();
+    let command = std::cell::Cell::new(false);
+    ui.window().on_winit_window_event(move |_, e| {
+        match e {
+            WindowEvent::ModifiersChanged(m) => command.set(m.state().super_key()),
+            WindowEvent::KeyboardInput { event, .. } if command.get() && event.state == ElementState::Pressed => {
+                let Some(ui) = w.upgrade() else { return EventResult::Propagate };
+                match &event.logical_key {
+                    Key::Character(c) if c == "q" || c == "w" => ui.global::<App>().invoke_close(),
+                    Key::Character(c) if c == "m" => ui.global::<App>().invoke_minimise(),
+                    _ => return EventResult::Propagate,
+                }
+                return EventResult::PreventDefault;
+            }
+            _ => {}
+        }
+        EventResult::Propagate
     });
 }
 
@@ -1615,18 +1642,23 @@ pub fn show_file() -> PathBuf {
 
 /// Opens the window and stays until it is closed.
 pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
-    let selector = slint::BackendSelector::new();
-    let selector = if plain { selector.backend_name("winit".into()).renderer_name("software".into()) } else { selector };
-    selector
-        .with_winit_window_attributes_hook(|a| {
-            #[cfg(windows)]
-            let a = {
-                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
-                a.with_undecorated_shadow(true)
-            };
-            a
-        })
-        .select()?;
+    #[cfg(target_os = "macos")]
+    sys::select_backend(plain)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let selector = slint::BackendSelector::new();
+        let selector = if plain { selector.backend_name("winit".into()).renderer_name("software".into()) } else { selector };
+        selector
+            .with_winit_window_attributes_hook(|a| {
+                #[cfg(windows)]
+                let a = {
+                    use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+                    a.with_undecorated_shadow(true)
+                };
+                a
+            })
+            .select()?;
+    }
     let s = settings::load();
     lang::choose(&s.language);
     logs::enable(s.logs);
