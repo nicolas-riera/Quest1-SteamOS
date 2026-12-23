@@ -79,6 +79,9 @@ These are hard rules. Do not break them to "try something quickly".
   A third, approved by the user on 2026-12-21: the boot animation `src/q1splash/quest1-boot_450x450.webm`, our own
   movie made by `tools/bootanim/make_bootanim.py` from Meta's boot logo and the Steam Frame's startup movie (its end
   and its sound are the Frame's). Its source pictures stay out of the repository.
+
+  A fourth, approved by the user on 2026-12-23: Meta's product picture of the headset, in the PC app (`app/assets/quest.webp`) and in
+  the pictures of its mockup (`docs/app-mockup/`).
 - **Never patch Valve's or Meta's binaries.** Reading and disassembling them to understand behaviour is fine;
   the fix goes into our own code (the Vulkan layer, the driver, `LD_PRELOAD` shims, settings files).
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi

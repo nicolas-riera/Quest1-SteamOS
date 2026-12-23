@@ -1,0 +1,98 @@
+# The PC app
+
+A small native program (Rust) that installs SteamOS on an Oculus Quest and looks after it once it is installed: Windows and
+Linux, with a command line version on Linux. It replaces the first app (Go and WebView2). What it drives on the headset is in
+[installer/README.md](../installer/README.md) and [updates.md](updates.md).
+
+## The design (2026-12-23)
+
+Drawn before any code, page by page, by the project's owner and Claude. The mockup is in French, as it was made; the game covers in
+the background of two pages are replaced by plain tiles here. The app itself speaks French and English, and any other language
+once its JSON file is in [`app/lang/`](../app/lang).
+
+### Rules
+
+- One light blue button on a page: what comes next. Solid red only for what erases the headset.
+- What cannot be done is greyed out, without a sentence to explain it. No explanatory line under the titles.
+- A page that waits (for the headset, for a backup) goes on by itself.
+- Everything that changes is animated, at the display's rate, and an animation never makes a click wait. Off when the system asks
+  for reduced motion.
+- Dark or light: the system's choice, live.
+- Smallest window 480 x 600, landscape or portrait; everything scrolls when it is too low.
+- It is the owner's headset: the app warns, it does not lock anything.
+- USB only. Nothing runs on the headset for the app while the app is not used.
+
+<img src="app-mockup/style-guide-dark.webp" width="400" alt="Style guide, dark theme">
+<img src="app-mockup/style-guide-light.webp" width="400" alt="Style guide, light theme">
+
+### Installing
+
+The app updates itself first, then goes through four parts: headset, backup, confirmation, installation.
+
+<img src="app-mockup/install-00-app-update.webp" width="400" alt="The app updates itself">
+<img src="app-mockup/install-01-welcome.webp" width="400" alt="Welcome">
+<img src="app-mockup/install-02-usb-driver.webp" width="400" alt="The USB driver is missing (Windows)">
+<img src="app-mockup/install-02-connect.webp" width="400" alt="Connect the headset">
+<img src="app-mockup/install-02-several-devices.webp" width="400" alt="Several devices">
+<img src="app-mockup/install-02-another-device.webp" width="400" alt="Not an Oculus Quest">
+<img src="app-mockup/install-03-checks.webp" width="400" alt="The checks">
+<img src="app-mockup/install-03-checks-failed.webp" width="400" alt="A check fails">
+<img src="app-mockup/install-03-bootloader-locked.webp" width="400" alt="Locked bootloader">
+
+The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`, `system_b` and the active slot (issue #162).
+
+<img src="app-mockup/install-04-backup.webp" width="400" alt="The offer">
+<img src="app-mockup/install-05-backup-running.webp" width="400" alt="The backup runs">
+<img src="app-mockup/install-05-backup-no-room.webp" width="400" alt="No room left">
+<img src="app-mockup/install-05-backup-unplugged.webp" width="400" alt="Unplugged during the backup">
+<img src="app-mockup/install-06-confirm.webp" width="400" alt="Confirmation, with a backup">
+<img src="app-mockup/install-06-confirm-no-backup.webp" width="400" alt="Confirmation, without one">
+
+The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
+under it shows the data that really goes through. The person's own Steam games scroll in the background.
+
+<img src="app-mockup/install-07-installing.webp" width="400" alt="Installing">
+<img src="app-mockup/install-07-installing-details.webp" width="400" alt="Installing, with the details">
+<img src="app-mockup/install-07-stopped.webp" width="400" alt="Stopped">
+<img src="app-mockup/install-07-unplugged.webp" width="400" alt="Unplugged">
+<img src="app-mockup/install-07-after-a-crash.webp" width="400" alt="After a crash of the app">
+<img src="app-mockup/install-07-notifications.webp" width="400" alt="Notifications">
+<img src="app-mockup/install-08-done.webp" width="400" alt="Done">
+
+### Once SteamOS is on the headset
+
+<img src="app-mockup/headset-usb.webp" width="400" alt="My headset">
+<img src="app-mockup/headset-after-a-failed-update.webp" width="400" alt="After an update that did not start">
+<img src="app-mockup/headset-not-connected.webp" width="400" alt="Not connected">
+<img src="app-mockup/headset-asleep.webp" width="400" alt="Asleep">
+<img src="app-mockup/headset-bootloader.webp" width="400" alt="In its bootloader">
+<img src="app-mockup/headset-horizon-os.webp" width="400" alt="Under Horizon OS">
+<img src="app-mockup/headset-files.webp" width="400" alt="Its files, as a disk of the PC">
+<img src="app-mockup/headset-update.webp" width="400" alt="An update">
+<img src="app-mockup/help.webp" width="400" alt="Help">
+<img src="app-mockup/help-does-not-start.webp" width="400" alt="It does not start any more">
+<img src="app-mockup/help-repair.webp" width="400" alt="Repairing">
+<img src="app-mockup/help-repaired.webp" width="400" alt="Repaired">
+<img src="app-mockup/help-back-to-horizon-os.webp" width="400" alt="Back to Horizon OS">
+<img src="app-mockup/help-horizon-os-running.webp" width="400" alt="On its way back">
+<img src="app-mockup/help-horizon-os-done.webp" width="400" alt="Horizon OS is back">
+<img src="app-mockup/settings.webp" width="400" alt="Settings, over any page">
+
+### On the command line (Linux)
+
+<img src="app-mockup/cli-01-commands.webp" width="400" alt="Commands">
+<img src="app-mockup/cli-02-devices.webp" width="400" alt="Devices">
+<img src="app-mockup/cli-03-checks.webp" width="400" alt="Checks">
+<img src="app-mockup/cli-04-backup.webp" width="400" alt="Backup">
+<img src="app-mockup/cli-05-install.webp" width="400" alt="Installation">
+<img src="app-mockup/cli-06-blocked.webp" width="400" alt="When it stops">
+<img src="app-mockup/cli-07-status.webp" width="400" alt="Status">
+<img src="app-mockup/cli-08-update.webp" width="400" alt="Update">
+<img src="app-mockup/cli-09-help.webp" width="400" alt="Repair and return to Horizon OS">
+<img src="app-mockup/cli-10-files.webp" width="400" alt="Files and terminal">
+<img src="app-mockup/cli-11-failures.webp" width="400" alt="What can go wrong">
+
+### The list of features and the icon
+
+<img src="app-mockup/features.webp" width="400" alt="The list the design started from">
+<img src="app-mockup/icon.webp" width="400" alt="Three proposals for the icon; A was taken">
