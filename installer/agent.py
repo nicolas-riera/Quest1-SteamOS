@@ -21,7 +21,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     GET  /boot.img             the boot image of the version the last job made (its slot is in "result")
     GET  /led                  {"rgb": [r, g, b]}: the power LED, as it is right now
     GET  /parts                what a backup holds: {"id": this headset (a hash), "slot", "chunk", "parts": [{"name", "size",
-                               "used"}]}; GET /chunk?part=NAME&n=N is one piece of it (installer/blocks.py)
+                               "used"}], "mark": another one once Android ran}; GET /chunk?part=NAME&n=N is one piece of it (installer/blocks.py)
     POST /restore              body {"wipe": true}: userdata is emptied; then PUT /chunk?part=NAME&n=N for each piece, and
                                then
                                POST /copied (a backup's end is told so too)

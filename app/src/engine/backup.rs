@@ -64,6 +64,9 @@ pub struct Head {
     pub build: String,
     pub chunk: u64,
     pub parts: Vec<Part>,
+    /// What userdata's file system said of itself (installer/blocks.py): another one after each start of the headset. "" before it did.
+    #[serde(default)]
+    pub mark: String,
 }
 
 impl Head {
@@ -266,9 +269,9 @@ pub struct Copy<'a> {
 }
 
 impl Copy<'_> {
-    /// Asks until it is answered: a cable that was pulled is waited for. An answer that says no is a no.
+    /// Asks until it is answered: a cable that was pulled is waited for. An answer that says no, six times in a row, is a no.
     fn patient<T>(&self, lost: &AtomicBool, f: impl Fn() -> Res<T>) -> Res<T> {
-        let mut tries = 0;
+        let (mut tries, mut noes) = (0, 0);
         loop {
             self.stop.check()?;
             let e = match f() {
@@ -281,7 +284,7 @@ impl Copy<'_> {
                 Err(e) => e,
             };
             tries += 1;
-            if self.agent.get("/info").is_ok() && tries > 5 {
+            if refused(&mut noes, self.agent.get("/info").is_ok()) {
                 return Err(e);
             }
             if tries == 3 && !lost.swap(true, Ordering::Relaxed) {
@@ -309,6 +312,7 @@ impl Copy<'_> {
             build: build.into(),
             chunk: v["chunk"].as_u64().ok_or_else(|| other("no chunk"))?,
             parts: serde_json::from_value(v["parts"].clone()).map_err(other)?,
+            mark: v["mark"].as_str().unwrap_or("").into(),
         };
         if h.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>() != PARTS {
             return Err(Fault::Other("the headset does not have the partitions of an Oculus Quest".into()));
@@ -319,7 +323,7 @@ impl Copy<'_> {
         // one that was cut goes on, if nothing was written on the headset since
         let mut at = 0;
         if let Ok((old, from)) = head(&mut f)
-            && (&old.id, &old.slot, &old.parts, old.chunk) == (&h.id, &h.slot, &h.parts, h.chunk)
+            && (&old.id, &old.slot, &old.parts, old.chunk, &old.mark) == (&h.id, &h.slot, &h.parts, h.chunk, &h.mark)
         {
             h = old;
             at = walk(&mut f, from, |r, _| {
@@ -381,21 +385,24 @@ impl Copy<'_> {
                 });
             }
         });
-        let mut f = file.into_inner().unwrap().into_inner().map_err(|e| Fault::from(e.into_error()))?;
-        if let Some(e) = failed.into_inner().unwrap() {
-            // what is there stays, for the next try
-            return Err(match e {
-                Fault::Room(0) => Fault::Room(total.saturating_sub(done.load(Ordering::Relaxed)) + (64 << 20)),
-                e => e,
-            });
-        }
+        // what is there stays, for the next try. (A full disk refuses the last bytes too: how much is missing is said all the same)
+        let end = file.into_inner().unwrap().into_inner().map_err(|e| Fault::from(e.into_error()));
+        let mut f = failed.into_inner().unwrap().map_or(end, Err).map_err(|e| match e {
+            Fault::Room(0) => Fault::Room(total.saturating_sub(done.load(Ordering::Relaxed)) + (64 << 20)),
+            e => e,
+        })?;
         f.write_all(&Record { kind: 2, part: 0, enc: 0, n: h.chunks().len() as u32, stored: 0, raw: 0, sha: [0; 32] }.write())?;
         f.sync_all()?;
         drop(f);
         let _ = self.agent.post("/copied", &json!({}));
         (self.tell)(Event::Done("copy".into()));
         (self.tell)(Event::Start("check".into()));
-        check(&part, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all)))?;
+        let sound = check(&part, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all)));
+        if matches!(sound, Err(Fault::Told("backup-damaged", _))) {
+            // the next try would go on with the piece that is wrong, and end here again
+            let _ = std::fs::remove_file(&part);
+        }
+        sound?;
         (self.tell)(Event::Done("check".into()));
         let out = free_name(folder, &h.made);
         std::fs::rename(&part, &out)?;
@@ -466,6 +473,12 @@ impl Copy<'_> {
         self.agent.post("/copied", &json!({}))?;
         Ok(h)
     }
+}
+
+/// After a request that failed: is it the headset that says no? `answers`: it is there, and is asked something else.
+fn refused(noes: &mut u32, answers: bool) -> bool {
+    *noes = if answers { *noes + 1 } else { 0 };
+    *noes > 5
 }
 
 fn piece(f: &mut File, r: &Record, at: u64) -> Res<Vec<u8>> {
@@ -546,6 +559,7 @@ mod tests {
             build: "b".into(),
             chunk: 4,
             parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }],
+            mark: String::new(),
         };
         let p = dir.join("t.q1backup");
         let mut f = File::create(&p).unwrap();
@@ -638,6 +652,65 @@ mod tests {
         let d = std::env::temp_dir().join(format!("q1app-test-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A headset of five partitions, one piece each, whose userdata says `mark`; the pieces it was asked for.
+    fn headset(mark: &str) -> (Agent, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let parts: Vec<_> = PARTS.iter().map(|n| json!({"name": n, "size": 1000, "used": 1000})).collect();
+        let about = json!({"id": "x", "slot": "a", "chunk": 1000, "parts": parts, "mark": mark}).to_string();
+        let log = asked.clone();
+        let agent = crate::engine::agent::fake(move |what, _| match what {
+            "GET /parts" => (200, about.clone().into()),
+            w if w.starts_with("GET /chunk") => {
+                log.lock().unwrap().push(w.to_string());
+                (200, vec![7; 1000])
+            }
+            _ => (200, b"{}".to_vec()),
+        });
+        (agent, asked)
+    }
+
+    #[test]
+    fn a_copy_that_was_cut_goes_on_or_not() {
+        let d = folder("cut-copy");
+        let save = |mark: &str| {
+            let (agent, asked) = headset(mark);
+            let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save_to(&d, "b");
+            (r, asked.lock().unwrap().len())
+        };
+        let cut = |bad: bool| {
+            // the file as it is when the app ends after three pieces, one of them never written by the PC's disk
+            let p = save("one").0.unwrap();
+            let mut b = std::fs::read(&p).unwrap();
+            let start = MAGIC.len() + b[MAGIC.len()..].iter().position(|c| *c == b'\n').unwrap() + 1;
+            let one = (b.len() - RECORD - start) / 5;
+            b.truncate(start + 3 * one);
+            if bad {
+                b[start + 2 * one - 1] ^= 1;
+            }
+            std::fs::remove_file(p).unwrap();
+            std::fs::write(d.join("x.q1backup.part"), b).unwrap();
+        };
+        cut(false);
+        let (r, asked) = save("one");
+        assert_eq!((r.is_ok(), asked), (true, 2), "three of the five are there");
+        cut(false);
+        let (r, asked) = save("two");
+        assert_eq!((r.is_ok(), asked), (true, 5), "Android ran since: nothing of before is of the same moment");
+        cut(true);
+        assert!(matches!(save("one").0, Err(Fault::Told("backup-damaged", _))));
+        let (r, asked) = save("one");
+        assert_eq!((r.is_ok(), asked), (true, 5), "the wrong piece does not stay there for ever");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_cable_that_comes_back_is_no_refusal() {
+        let mut noes = 0;
+        assert!(!(0..20).any(|_| refused(&mut noes, false)), "pulled for a minute");
+        assert!(!refused(&mut noes, true), "it was put back between the request and the question");
+        assert!(!(0..4).any(|_| refused(&mut noes, true)) && refused(&mut noes, true));
     }
 
     #[test]

@@ -178,3 +178,29 @@ fn pump(mut from: TcpStream, mut to: TcpStream, count: &AtomicU64) {
     }
     let _ = to.shutdown(Shutdown::Write);
 }
+
+/// An installer for the tests: `answer(method and path, body)` gives the status and the body.
+#[cfg(test)]
+pub fn fake(mut answer: impl FnMut(&str, &[u8]) -> (u16, Vec<u8>) + Send + 'static) -> Agent {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = Agent::at(l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let (mut b, mut one) = (Vec::new(), [0; 4096]);
+            while let Ok(n @ 1..) = c.read(&mut one) {
+                b.extend_from_slice(&one[..n]);
+                let Some(at) = b.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&b[..at]).to_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0);
+                if b.len() - at - 4 >= len {
+                    let first = String::from_utf8_lossy(&b[..at]).into_owned();
+                    let (code, said) = answer(&first.split_whitespace().take(2).collect::<Vec<_>>().join(" "), &b[at + 4..]);
+                    let _ = write!(c, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", said.len());
+                    let _ = c.write_all(&said);
+                    break;
+                }
+            }
+        }
+    });
+    agent
+}

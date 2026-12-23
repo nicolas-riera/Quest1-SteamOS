@@ -711,46 +711,22 @@ mod tests {
     }
 
     /// A headset's installer whose last job was `job`, now `state`: what it was asked with POST comes back.
-    fn agent(job: &'static str, state: &'static str) -> (Agent, Arc<std::sync::Mutex<Vec<String>>>) {
-        use std::io::{Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = l.local_addr().unwrap();
+    fn agent(job: &str, state: &str) -> (Agent, Arc<std::sync::Mutex<Vec<String>>>) {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let log = asked.clone();
-        std::thread::spawn(move || {
-            let mut now = (job.to_string(), state.to_string());
-            for mut c in l.incoming().flatten() {
-                let mut b = Vec::new();
-                let mut one = [0; 1024];
-                let head = loop {
-                    match c.read(&mut one) {
-                        Ok(n @ 1..) => b.extend_from_slice(&one[..n]),
-                        _ => break String::new(),
-                    }
-                    let t = String::from_utf8_lossy(&b).to_string();
-                    let Some((h, body)) = t.split_once("\r\n\r\n") else { continue };
-                    let len = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
-                    if body.len() >= len {
-                        break h.to_string();
-                    }
-                };
-                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
-                let mut code = "200 OK";
-                if head.starts_with("POST") {
-                    log.lock().unwrap().push(path.clone());
-                    if path == "/copied" {
-                        now.1 = "done".into();
-                    } else if now.1 == "copying" {
-                        code = "409 Conflict";
-                    } else {
-                        now = (path[1..].into(), "done".into());
-                    }
+        let (log, mut now) = (asked.clone(), (job.to_string(), state.to_string()));
+        let agent = crate::engine::agent::fake(move |what, _| {
+            let mut code = 200;
+            if let Some(path) = what.strip_prefix("POST ") {
+                log.lock().unwrap().push(path.to_string());
+                match path {
+                    "/copied" => now.1 = "done".into(),
+                    _ if now.1 == "copying" => code = 409,
+                    _ => now = (path[1..].into(), "done".into()),
                 }
-                let said = json!({"job": now.0, "state": now.1, "total": 0, "next": 0, "lines": [], "result": {"by": now.0}}).to_string();
-                let _ = write!(c, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len());
             }
+            (code, json!({"job": now.0, "state": now.1, "total": 0, "next": 0, "lines": [], "result": {"by": now.0}}).to_string().into_bytes())
         });
-        (Agent::at(at), asked)
+        (agent, asked)
     }
 
     #[test]
