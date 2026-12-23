@@ -5,9 +5,9 @@ use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, logs, sound, sys};
+use crate::{covers, film, logs, sound, sys, tips};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,6 +57,8 @@ struct State {
     meter: (u64, u64, Instant, f64, f64),
     unplugged: bool,
     wall: Stop,
+    tips: tips::Deck,
+    tip_next: slint::Timer,
 
     known: Option<headset::State>,
     restarting: Option<Instant>, // the app restarted it
@@ -121,6 +123,7 @@ fn fonts(code: &str) {
 pub fn speak(ui: &Main) {
     fonts(lang::code());
     lang::fill(&ui.global::<T>(), t);
+    ui.global::<App>().set_tips(model(lang::tips().into_iter().map(SharedString::from).collect()));
     ui.global::<App>().set_languages(model(languages()));
 }
 
@@ -252,6 +255,7 @@ impl State {
         logs::line(&format!("page {to:?}"));
         self.bars();
         self.walls();
+        self.tips();
         if matches!(to, Page::Headset | Page::Update | Page::Help) {
             self.asked = None;
             self.headset();
@@ -277,6 +281,24 @@ impl State {
     fn walls(&self) {
         let on = matches!(self.page, Page::BackingUp | Page::Installing);
         self.ui().global::<App>().set_wall_opacity(if on { 0.3 } else { 0.0 });
+    }
+
+    /// The installing page's tips take their turns. Nothing runs for them on any other page.
+    fn tips(&mut self) {
+        if self.page != Page::Installing {
+            self.tip_next.stop();
+            return;
+        }
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let all = a.get_tips();
+        let n = self.tips.next(all.row_count());
+        a.set_tip(n as i32);
+        let stays = tips::duration(&all.row_data(n).unwrap_or_default());
+        // (and the time of the fade, ui/setup.slint: Tips)
+        self.tip_next.start(slint::TimerMode::SingleShot, stays + Duration::from_millis(600), || {
+            with(|s| s.tips());
+        });
     }
 
     fn cover(&mut self, get: impl FnOnce(&Stop) -> Vec<covers::Picture> + Send + 'static) {
@@ -1804,6 +1826,8 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             meter: (0, 0, Instant::now(), 0.0, 0.0),
             unplugged: false,
             wall: Stop::default(),
+            tips: Default::default(),
+            tip_next: Default::default(),
             known: None,
             restarting: None,
             asked: None,

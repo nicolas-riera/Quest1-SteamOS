@@ -186,7 +186,7 @@ fn fetch(urls: &[String], stop: &Stop) -> Vec<Vec<u8>> {
     out.into_inner().unwrap()
 }
 
-fn shuffle<T>(v: &mut [T]) {
+pub(crate) fn shuffle<T>(v: &mut [T]) {
     use std::hash::{BuildHasher, Hasher};
     let mut x = std::collections::hash_map::RandomState::new().build_hasher().finish() | 1;
     for i in (1..v.len()).rev() {

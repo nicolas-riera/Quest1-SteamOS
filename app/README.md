@@ -16,6 +16,7 @@ headset: [installer/README.md](../installer/README.md).
 | `src/cli.rs` | the command line (Linux) |
 | `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, restore), `backup`, `headset` (one that runs SteamOS), `web` (the releases) |
 | `src/film.rs`, `src/sound.rs`, `src/covers.rs` | the two films of the first page (AV1), the boot animation's sound (Vorbis), the games behind a long work |
+| `src/tips.rs` | the tips shown while an installation runs: their order, how long each stays |
 | `src/sys.rs` | what differs between Windows, Linux and macOS |
 | `examples/lend.rs` | lends an installer its way to the internet, for measurements |
 | `examples/gallery.rs` | every page with made-up contents, as pictures: `cargo run --example gallery -- FOLDER 1280x800 en dark` |

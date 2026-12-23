@@ -231,6 +231,9 @@ fn main() {
                 a.set_installs(0);
                 a.set_wall_opacity(0.3);
                 a.set_locked_open(true);
+                // the longest tip of the language: the one that needs the most room
+                let tips = lang::tips();
+                a.set_tip((0..tips.len()).max_by_key(|i| tips[*i].chars().count()).unwrap_or(0) as i32);
             }),
         ),
         (

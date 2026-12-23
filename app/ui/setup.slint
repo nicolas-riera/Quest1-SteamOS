@@ -507,11 +507,48 @@ component Details inherits Rectangle {
     }
 }
 
+// What one can do once SteamOS is there, one tip after another. All of them are laid on one another, the others unseen:
+// the block is as tall as the longest of them at this width, and nothing under it moves when they change.
+component Tips inherits Rectangle {
+    vertical-stretch: 0;
+    background: Theme.panel;
+    border-radius: 6px;
+    accessible-role: text;
+    accessible-label: T.tip + ": " + App.tips[App.tip];
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        Label { text: T.tip; font-weight: 600; color: Theme.accent; vertical-alignment: center; wrap: no-wrap; horizontal-stretch: 0; accessible-role: none; }
+        GridLayout {
+            horizontal-stretch: 1;
+            for words[i] in App.tips : Label {
+                property <bool> now: i == App.tip;
+                row: 0;
+                col: 0;
+                text: words;
+                vertical-alignment: center;
+                accessible-role: none;
+                // the one before goes, then this one comes
+                opacity: now ? 1 : 0;
+                animate opacity { duration: 300ms; delay: now ? 300ms : 0ms; easing: ease-in-out; }
+            }
+        }
+    }
+}
+
 export component Installing-page inherits Body {
     gap: 16px;
-    Work-card { title: T.installing; fill: App.led-live ? App.led : Theme.accent; }
-    Cable { }
-    Notice { title: T.do-not-unplug; text: T.screens-off; }
+    work := Work-card { title: T.installing; fill: App.led-live ? App.led : Theme.accent; }
+    cable := Cable { }
+    VerticalLayout {
+        // (a window too low for the whole page goes without the tips; the details, opened, scroll as before)
+        property <bool> room: root.height >= work.preferred-height + cable.preferred-height + tips.preferred-height + unplug.preferred-height + 48px + 4 * root.gap + root.top + 32px;
+        spacing: room ? root.gap : 0px;
+        tips := Tips { visible: parent.room; height: parent.room ? self.preferred-height : 0px; }
+        unplug := Notice { title: T.do-not-unplug; text: T.screens-off; }
+    }
     Details { }
     Filler { }
 }

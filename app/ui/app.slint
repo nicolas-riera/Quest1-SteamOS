@@ -86,6 +86,10 @@ export global App {
     in property <string> operation-button;
     in property <bool> operation-done;
 
+    // --- the installing page's tips (src/tips.rs)
+    in property <[string]> tips;
+    in property <int> tip;
+
     // --- the headset that runs SteamOS
     in property <Headset> headset: Headset.away;
     in property <string> headset-state;
