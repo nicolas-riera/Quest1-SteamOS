@@ -9,3 +9,10 @@ usr/lib/modules/*
 usr/share/doc/*
 usr/share/gtk-doc/*
 usr/share/info/*
+# GObject's descriptions for building other languages' bindings, XML; what programs load is /usr/lib/girepository-1.0
+# (87 MB, 2026-12-23).
+usr/share/gir-1.0/*
+# gcc-libs' runtimes for programs built with gccgo and gdc: no package here needs them, neither compiler is there (88 MB).
+usr/lib/libgo.so*
+usr/lib/libgphobos.so*
+usr/lib/libgdruntime.so*

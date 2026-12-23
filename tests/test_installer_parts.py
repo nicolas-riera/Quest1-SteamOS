@@ -228,8 +228,11 @@ def test_every_component_has_a_recipe_and_a_step():
 
 def test_what_is_left_out_of_the_packages():
     slim = parts.text_lines(os.path.join(ROOT, "installer", "slim.txt"))
-    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z/-]+/\*", p) for p in slim)
+    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z0-9./-]+/\*|usr/lib/lib[a-z]+\.so\*", p) for p in slim)
     assert not [p for p in slim if "licenses" in p or "include" in p or "locale" in p]
+    # SteamVR's: what a tool or a tracking system this headset does not have needs, never a driver or a controller of ours
+    without = json.load(open(os.path.join(ROOT, "installer", "sources.json"), encoding="utf-8"))["steam_frame_ota"]["steamvr_without"]
+    assert all(re.match(r"drivers/cv$|tools/|resources/rendermodels/(lh_|lighthouse_|rift_camera)", p) for p in without)
 
 
 def test_signature(tmp_path):
