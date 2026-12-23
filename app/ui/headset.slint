@@ -234,7 +234,7 @@ export component Help-page inherits Body {
         FlexboxLayout {
             spacing: 12px;
             alignment: space-between;
-            Label { text: T.logs; font-size: 20px; font-weight: 600; wrap: no-wrap; }
+            Label { text: T.logs; font-size: 20px; font-weight: 600; wrap: no-wrap; vertical-alignment: center; min-height: 48px; }
             HorizontalLayout {
                 spacing: 12px;
                 Button { text: T.copy-report-short; clicked => { App.copy-report(); } }

@@ -139,6 +139,7 @@
  "step-files": "The installer's files",
  "step-boot": "Starting the installer",
  "step-charge": "Charging the battery",
+ "step-prep": "Getting ready",
  "step-holo": "SteamOS",
  "step-pkgs": "SteamOS packages",
  "step-frame": "SteamVR",

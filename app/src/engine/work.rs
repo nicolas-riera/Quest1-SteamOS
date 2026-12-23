@@ -35,6 +35,7 @@ pub const INSTALL: &[(&str, f64)] = &[
 pub const REPAIR: &[(&str, f64)] = &[
     ("files", 10.0),
     ("boot", 20.0),
+    ("prep", 19.0),
     ("pkgs", 47.0),
     ("frame", 50.0),
     ("meta", 11.0),
@@ -230,6 +231,7 @@ impl Work {
             tell(Event::Done("boot".into()));
         }
         let installer = Installer { _tunnels: Tunnels::lend(&agent, 4), _led: Led::watch(agent.clone(), tell.clone()), agent };
+        (self.tell)(Event::Done("boot".into())); // (it may have run already)
         self.log("the installer runs on the headset");
         Ok(installer)
     }
@@ -511,7 +513,8 @@ pub fn parse(l: &str) -> Option<Event> {
         return (!l.trim().is_empty() && !chatter).then(|| Event::Log(l.chars().take(300).collect()));
     };
     let v: Value = serde_json::from_str(js).ok()?;
-    let step = v["step"].as_str().unwrap_or("").to_string();
+    // (its "copy" is the new version, made from the one in use: not the copy of a backup)
+    let step = v["step"].as_str().map_or("", |s| if s == "copy" { "prep" } else { s }).to_string();
     match kind {
         "@step" if v["status"] == "start" => Some(Event::Start(step)),
         "@step" => Some(Event::Done(step)),

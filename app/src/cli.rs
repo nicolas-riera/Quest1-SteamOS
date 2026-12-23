@@ -513,7 +513,7 @@ impl Cli {
         println!("{}\n", tf("update-keeps", &[&name]));
         self.agree(&t("cli-update-now"))?;
         let (w, bar) =
-            self.work("", &[("copy", 1.0), ("pkgs", 10.0), ("frame", 6.0), ("meta", 2.0), ("hands", 1.0), ("ours", 3.0), ("finish", 1.0)], copy_name);
+            self.work("", &[("prep", 1.0), ("pkgs", 10.0), ("frame", 6.0), ("meta", 2.0), ("hands", 1.0), ("ours", 3.0), ("finish", 1.0)], copy_name);
         let r2 = headset::update(self.channel(), w.tell.clone(), Stop::default());
         bar.end(r2.is_ok());
         r2?;

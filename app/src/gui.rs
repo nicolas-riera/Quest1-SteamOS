@@ -927,7 +927,7 @@ impl State {
             if let Event::Plan(p) = &e {
                 // the components that changed, each as long as it is big; copying and checking take their share
                 let sum: f64 = p.iter().map(|x| x.1).sum::<f64>().max(1.0);
-                let mut s = vec![("copy".to_string(), sum * 0.1)];
+                let mut s = vec![("prep".to_string(), sum * 0.1)];
                 s.extend(p.iter().map(|(n, w)| (n.clone(), w.max(sum * 0.02))));
                 s.push(("finish".into(), sum * 0.1));
                 c.steps = s;
@@ -941,7 +941,7 @@ impl State {
                 a.set_job_detail(percent(v).into());
                 a.set_job_state(
                     t(match step.as_str() {
-                        "copy" => "update-make",
+                        "prep" => "update-make",
                         "finish" => "step-finish",
                         _ => "update-get",
                     })
