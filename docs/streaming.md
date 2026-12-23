@@ -2861,6 +2861,10 @@ its pictures, and hardly any after it. Not looked into.
 
 ## 2026-12-22: a picture waited a whole period in vrlink (issue #45)
 
+**Wrong, found on 2026-12-23** ("Every picture waited a period more", below): `decwait.py` cannot tell a wait from the same wait
+and one period more. Every "decoded to submitted" of this section but the first line of the table is 13.9 ms more than written:
+the 5 ms made the pictures later, not sooner. Kept as it was written.
+
 With the pacing right (docs/performance.md, "vrcompositor ran at 74 Hz"), `tools/headset-dev/decwait.py` can follow, all through a
 stream and without the PC, how long each decoded picture waits before vrlink submits it: 14.7 ms, p10 11 and p90 17, in every
 sample over minutes of Beat Saber's menu. A picture decoded 17 ms before was not taken by the submit 3 ms after it: one was always
@@ -3068,3 +3072,45 @@ asked for there in the PC's programs, so the headset has nothing more to do for 
 Checked worn (2026-12-23, over a game): the PC's log shows 36 in the headset's list at each connection, the keyboard stays
 open, and the controllers work in the game once the dashboard is closed. A toggle that kept the PC's dashboard apart, made the
 same night, is gone: the joined dashboard is what the Frame is about.
+
+## 2026-12-23: every picture waited a period more (issue #45)
+
+**What the PC does**, read in its driver (`driver_vrlink` 2.19.7, 0x1809f2a70). vrlink reports for each picture when its decoding
+ended, when it took it and when it is seen. Over the pictures of the last 3 s, the PC computes the wait of each, from the end of
+its decoding to vrlink taking it, and moves the start of the next ones so that:
+
+- all but one in 200 wait 2 ms or more;
+- **the median wait is one whole period or more** (and four at most), however steady the pictures are.
+
+It gives more time at once and takes 38 us a picture back (2.7 ms a second); 7 periods, 97.5 ms, is the most it gives in all. It
+has two other settings (half a period, three periods), which nothing in it selects.
+
+So a picture waited 13.9 ms where a steady stream needs 2 to 5. And 18.9 since 2026-12-22, when the shim began to say that each
+decoding ended 5 ms later than it did.
+
+**Checked on the logs of the worn sessions**: that rule, fed with what each picture took, gives back what the PC did.
+
+| The PC's log (`vrlink_aftm`), start of the game's picture to the light, median, ms | Logged | Simulated |
+| --- | ---: | ---: |
+| 00:30, steady | 74.2 | 74.2 |
+| 01:11, late pictures now and then | 77.8 | 77.6 |
+| 01:56, Beat Saber | 75.0 | 74.6 |
+
+And with it the table of 2026-12-22 is a straight line: 0, 2, 4, 5 and 6 ms said on top gave 13.9 + 0.8, 2.8, 4.8, 5.6 and 6.6.
+
+**Now** the shim says each decoding ended *sooner* than it did, by what the PC's period has too much (`quest1_decode_said.h`,
+`test_decode_said.c`, which holds the PC's rule). What the pictures need is measured as they come: how much later than the usual
+one the latest of a hundred is, over 8 s, and 6.5 ms. When they are so uneven that they need more than the period, up to 5 ms are
+said on top, as before. If a PC does not keep to that rule, the shim sees the pictures wait less than intended, and takes less off.
+
+**A pause of over 200 ms no longer counts as another session.** It made the shim forget what is usual and tell the 300 ms as they
+were, and the PC gave its most, 97.5 ms, for 9 s (twice in a minute of the 01:11 log). A pause is now told as the latest of a
+hundred, and the pictures that wait behind it count once.
+
+| Simulated on the same logs | Before: ms, mean | Late, a minute | Now: ms, mean | Late, a minute |
+| --- | ---: | ---: | ---: | ---: |
+| 00:30, steady | 74.3 | 0 | 64.5 | 1 |
+| 01:11 | 82.9 | 8 | 75.7 | 18 |
+| 01:56 | 79.2 | 41 | 73.7 | 48 |
+
+A late picture is one that misses its moment: the one before is shown again, turned with the head.

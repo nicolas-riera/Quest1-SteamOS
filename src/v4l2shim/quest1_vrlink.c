@@ -50,8 +50,7 @@
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
-#include "quest1_decode_margin.h"
-#include "quest1_late_decode.h"
+#include "quest1_decode_said.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -634,6 +633,7 @@ static struct gframe
 	uint16_t by_sock[2], late_sock[2];
 	bool short_rel, cut;
 	uint32_t t, toff; // the PC's time in its header, the offset added to it once handed on
+	uint32_t end; // when its decoding ended, by vrlink's clock; 0: not known, or vrlink took it since
 	uint64_t first_ns, last_ns;
 	int head, tail; // its held datagrams, oldest first (gate_held indices, -1: none)
 	uint32_t bits[GATE_MAXPKT / 32];
@@ -1821,6 +1821,44 @@ static size_t hands_add_locked(unsigned char *d, size_t len, size_t cap, uint64_
 	return len;
 }
 
+// The end of the last decoding in a 04 0f message (+8, of the picture at +2, the PC's number here), said as the PC should hear
+// it: the PC times the next pictures by it (quest1_decode_said.h). With vnum_lock held.
+static void said_when(unsigned char *m, unsigned mlen)
+{
+	static struct q1_said s;
+	static uint16_t last_pc;
+	static int32_t last_said, last_early;
+	if (mlen < 4)
+		return;
+	struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
+	clock_gettime(CLOCK_MONOTONIC_RAW, &t);
+	const uint32_t now = (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000), end = get32(m + 8);
+	uint16_t pc = get16(m + 2);
+	struct gframe *g = &gate_frames[pc % GATE_FRAMES];
+	if (q1_said_is_end(end, now)) {
+		uint32_t said = end - (uint32_t)last_early;
+		if (g->have_t && g->pc == pc) {
+			if (pc != last_pc) { // a picture is in several messages
+				last_said = q1_said_took(&s, (int32_t)(end - g->t));
+				last_early = q1_said_early(&s);
+				last_pc = pc;
+				g->end = end;
+			}
+			said = g->t + (uint32_t)last_said;
+		}
+		put32(m + 8, said ? said : 1);
+	}
+	if (mlen < 24)
+		return;
+	pc = get16(m + 24); // the picture vrlink took last, and when
+	g = &gate_frames[pc % GATE_FRAMES];
+	const uint32_t taken = get32(m + 28);
+	if (g->pc == pc && g->end && q1_said_is_end(taken, now)) {
+		q1_said_waited(&s, (int32_t)(taken - g->end));
+		g->end = 0;
+	}
+}
+
 // A datagram vrlink sends: returns buf, or copy with its video numbers the PC's and the hands (*lenp: its length).
 static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy, size_t cap)
 {
@@ -1878,23 +1916,8 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 		for (unsigned i = 0; i < nf; i++)
 			if (f[i] + 2 <= 8 + mlen)
 				put16(m + f[i], vnum_to_pc(get16(m + f[i])));
-		// when its last picture was decoded: the PC times the next ones by it
-		if (m[1] == 0x0f && mlen >= 4) {
-			struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
-			clock_gettime(CLOCK_MONOTONIC_RAW, &t);
-			uint32_t end = q1_decode_end(get32(m + 8), (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000));
-			uint16_t pc = get16(m + 2); // the PC's number, put back above
-			const struct gframe *gf = &gate_frames[pc % GATE_FRAMES];
-			if (end != get32(m + 8) && gf->have_t && gf->pc == pc) {
-				static struct q1_late late;
-				static uint16_t last_pc;
-				static int32_t last_said;
-				if (pc != last_pc) // a picture is in several messages
-					last_said = q1_late_said(&late, (int32_t)(end - gf->t)), last_pc = pc;
-				end = gf->t + (uint32_t)last_said;
-			}
-			put32(m + 8, end);
-		}
+		if (m[1] == 0x0f)
+			said_when(m, mlen);
 		// While a keyframe is awaited vrlink decodes nothing, so it acknowledges nothing, and the frames the gate drops
 		// stay in the PC's count of frames sent and not acknowledged (dTXQ, docs/streaming.md): above 5 its sender
 		// throttles up to 300 ms and cuts its rate each time (x0.14 after 310 ms, floor x0.004), and the rate climbs
