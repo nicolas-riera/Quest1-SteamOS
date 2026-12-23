@@ -13,7 +13,8 @@
  * What tells whether a rate went well: the vsyncs' period, measured, the display engine's count of underruns, and the left
  * panel's own frame signal (its TE pin, which SyncBoss times the cameras on; the kernel keeps the last one's time). None of
  * them sees a panel that shows garbage, so each rate is on trial until somebody has worn the headset at it for half a
- * minute, once and for all on that headset. The trial is a file: found at SteamVR's start, the last session ended there (a
+ * minute, once and for all on that headset. The underruns are looked at in 72 too: panels that came up wrong are powered down and up
+ * again (Q1_REFRESH_RESET). The trial is a file: found at SteamVR's start, the last session ended there (a
  * hold of the power button, most likely), and SteamVR starts at 72 again (quest1-frame-settings).
  *
  * No Monado in here: test_refresh.c checks it on the PC (tests/test_native.py).
@@ -151,6 +152,13 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 //! So many within Q1_REFRESH_UNDERRUN_NS, and the display engine cannot feed the panels at that rate
 #define Q1_REFRESH_UNDERRUNS 8
 #define Q1_REFRESH_UNDERRUN_NS 10000000000ll
+//! The display engine starved for good, whatever the rate: so many within Q1_REFRESH_FLOOD_NS. The panels come up like that now and then:
+//! 104 to 72, worn, 2026-12-23: the right one in coloured lines, 357 underruns in less than 0.5 s, right again after the next power-up.
+#define Q1_REFRESH_FLOOD 30
+#define Q1_REFRESH_FLOOD_NS 500000000ll
+//! Then they are powered down and up again, half a second of black: so many times at most in Q1_REFRESH_RESET_NS
+#define Q1_REFRESH_RESETS 3
+#define Q1_REFRESH_RESET_NS 60000000000ll
 //! A panel that has given no frame signal for that long no longer runs
 #define Q1_REFRESH_TE_NS 500000000ll
 //! Worn that long at a rate, it is one the wearer can see something at
@@ -171,6 +179,8 @@ struct q1_refresh
 	int64_t underruns;          //!< the count at underruns_ns, -1: not taken yet
 	int64_t underruns_ns;
 	uint32_t again; //!< how often `now` had to be written again
+	uint32_t resets;  //!< how often the panels were powered down and up for underruns
+	int64_t reset_ns; //!< the first of those times
 	bool te;      //!< the panel's frame signal was seen at 72 Hz: its absence means something
 	bool settled; //!< the panels were measured at `now`
 };
@@ -183,6 +193,7 @@ enum q1_refresh_do
 	Q1_REFRESH_TRIAL = 4,  //!< first make the file that says it is on trial
 	Q1_REFRESH_TRUST = 8,  //!< remove that file, and remember that the rate is good
 	Q1_REFRESH_FAIL = 16,  //!< the rate they were at does not hold (`failed`): the panels go back to 72
+	Q1_REFRESH_RESET = 32, //!< with Q1_REFRESH_POWER: they came up wrong, the rate is not blamed
 };
 
 static inline uint32_t
@@ -224,6 +235,28 @@ q1_refresh_go(struct q1_refresh *r, int64_t now, uint32_t to)
 	r->again = 0;
 	return (power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE) |
 	       (r->now != 0 && (r->trusted & 1u << r->now) == 0 ? Q1_REFRESH_TRIAL : 0);
+}
+
+//! The panels down and up again at the rate they are at (from 90 at 72: 90 is live, and asked for again after it), if that was
+//! not done too often of late. 0: it was.
+static inline int
+q1_refresh_reset(struct q1_refresh *r, int64_t now)
+{
+	if (r->resets == 0 || now - r->reset_ns > Q1_REFRESH_RESET_NS) {
+		r->resets = 0;
+		r->reset_ns = now;
+	}
+	if (r->resets >= Q1_REFRESH_RESETS) {
+		return Q1_REFRESH_NOTHING;
+	}
+	r->resets++;
+	if (r->link[r->now] == 0) {
+		r->now = 0;
+	}
+	r->asked_ns = now;
+	r->settled = false;
+	r->underruns = -1;
+	return Q1_REFRESH_POWER | Q1_REFRESH_RESET;
 }
 
 /*!
@@ -279,9 +312,26 @@ q1_refresh_step(struct q1_refresh *r,
 		if (since > Q1_REFRESH_SETTLE_NS) {
 			r->te = te > 0 && now - te < Q1_REFRESH_TE_NS / 5;
 		}
+		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
+			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_FLOOD) {
+				const int todo = q1_refresh_reset(r, now);
+				if (todo != Q1_REFRESH_NOTHING) {
+					return todo;
+				}
+			}
+			if (r->underruns < 0 || now - r->underruns_ns >= Q1_REFRESH_FLOOD_NS) {
+				r->underruns = underruns;
+				r->underruns_ns = now;
+			}
+		}
 	} else {
 		if (since > Q1_REFRESH_GRACE_NS && lit > Q1_REFRESH_GRACE_NS && underruns >= 0) {
 			if (r->underruns >= 0 && underruns - r->underruns >= Q1_REFRESH_UNDERRUNS) {
+				// a rate this headset was worn at: the panels may have come up wrong, that first
+				const int todo = (r->trusted & 1u << r->now) != 0 ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
+				if (todo != Q1_REFRESH_NOTHING) {
+					return todo;
+				}
 				bad = true;
 			}
 			if (r->underruns < 0 || now - r->underruns_ns > Q1_REFRESH_UNDERRUN_NS) {

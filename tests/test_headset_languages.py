@@ -169,7 +169,7 @@ def test_the_quick_menu_gets_them(monkeypatch, tmp_path):
     lang, words = runpy.run_path(str(Path(ROOT, "src/q1qam/q1qamd")))["menu_words"]()
     assert lang in q1lang.STEAM or lang == "english"
     assert words["french"]["qam.speed"] == load("fr")["qam.speed"] and "english" not in words
-    assert set(words["german"]) == {k for k in EN if k.startswith(("qam.", "color.", "effect."))}
+    assert set(words["german"]) == {k for k in EN if k.startswith(("qam.", "color.", "effect.", "video.refreshRate"))}
 
 
 def test_the_microphones_names(tmp_path):

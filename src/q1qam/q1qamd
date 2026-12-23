@@ -492,7 +492,7 @@ def menu_words():
     try:
         sys.path.insert(0, Q1LANG)
         import q1lang
-        keys = ("qam.", "color.", "effect.")
+        keys = ("qam.", "color.", "effect.", "video.refreshRate")
         return q1lang.steam_language(), {name: {k: v for k, v in q1lang.words(name).items() if k.startswith(keys)}
                                          for name, code in q1lang.STEAM.items() if code != "en"}
     except Exception as e:

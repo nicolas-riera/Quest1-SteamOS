@@ -151,7 +151,7 @@ def test_the_video_page_says_which_rates_are_experimental(video_page, tmp_path):
     page = (video_page.dir / "page.js").read_text(encoding="utf-8")
     assert (video_page.dir / "page.js.orig").read_text(encoding="utf-8") == PAGE
     strings = json.loads((video_page.dir / "localization/vrmonitor_french.json").read_text(encoding="utf-8"))
-    assert strings["Settings_Video_RefreshRate_Quest1Experimental"] == "Experimental: %1$s" and strings["Other"] == '\u00e9 "x"'
+    assert strings["Settings_Video_RefreshRate_Quest1Experimental"] == "%1$s is experimental." and strings["Other"] == '\u00e9 "x"'
     out = video_page.install()  # again: nothing twice
     assert "already done" in out and (video_page.dir / "page.js").read_text(encoding="utf-8") == page
     if not node:
@@ -161,7 +161,8 @@ def test_the_video_page_says_which_rates_are_experimental(video_page, tmp_path):
     r = subprocess.run([node, str(test), "-", json.dumps(strings)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     got = json.loads(r.stdout)
-    assert got["out"] == {"1": "", "2": "Experimental: 90 Hz", "3": "Experimental: 90 Hz, 104 Hz"}
+    assert got["out"] == {"1": "", "2": "90 Hz is experimental.",
+                          "3": "90 Hz is experimental. 104 Hz is very experimental: display problems may occur."}
     # a rate by its name is the panels' own, when they have it (Steam's quick menu writes 90)
     assert got["set"] == [71.82, 90, 104, 89.77, 71.82, 89.77, 104, 89.77, 71.82, 89.77, 103.74, 89.77, 90]
 
@@ -172,25 +173,28 @@ def test_the_text_in_the_headsets_languages(video_page, tmp_path):
     (lang / "lang").mkdir(parents=True)
     (lang / "q1lang.py").write_text('STEAM = {"english": "en", "french": "fr", "koreana": "ko"}\n', encoding="utf-8")
     key = "video.refreshRateExperimental"
-    (lang / "lang/fr.json").write_text(json.dumps({key: "Exp\u00e9rimental : {0}"}), encoding="utf-8")
+    (lang / "lang/fr.json").write_text(json.dumps({key: "Le {0}, un essai."}), encoding="utf-8")
     (lang / "lang/ko.json").write_text("{}", encoding="utf-8")
     video_page.install()
     video_page.install(lang)  # after an update that brings the words
     token = "Settings_Video_RefreshRate_Quest1Experimental"
     got = {n: json.loads((video_page.dir / ("localization/vrmonitor_%s.json" % n)).read_text(encoding="utf-8"))[token]
            for n in ("english", "french", "korean")}
-    assert got == {"english": "Experimental: %1$s", "french": "Exp\u00e9rimental : %1$s", "korean": "Experimental: %1$s"}
+    assert got == {"english": "%1$s is experimental.", "french": "Le %1$s, un essai.", "korean": "%1$s is experimental."}
 
 
 def test_the_words_are_in_every_language(root, video_page):
     en = json.loads(Path(root, "src/q1lang/lang/en.json").read_text(encoding="utf-8"))
     script = Path(root, "device/holo-steamvr.sh").read_text(encoding="utf-8")
-    assert 'ENGLISH = "video.refreshRateExperimental", "Settings_Video_RefreshRate_Quest1Experimental", "%s"' % \
-        en["video.refreshRateExperimental"] in script
+    menu = Path(root, "src/q1qam/inject.js").read_text(encoding="utf-8")
+    keys = ("video.refreshRateExperimental", "video.refreshRateVeryExperimental")
+    for key in keys:
+        assert '"%s"' % en[key] in script and "t('%s', '%s')" % (key, en[key]) in menu
     video_page.install(Path(root, "src/q1lang"))
     ko = json.loads((video_page.dir / "localization/vrmonitor_korean.json").read_text(encoding="utf-8"))  # Steam says koreana
-    assert ko["Settings_Video_RefreshRate_Quest1Experimental"] == \
-        json.loads(Path(root, "src/q1lang/lang/ko.json").read_text(encoding="utf-8"))["video.refreshRateExperimental"].replace("{0}", "%1$s")
+    ours = json.loads(Path(root, "src/q1lang/lang/ko.json").read_text(encoding="utf-8"))
+    for key, token in zip(keys, ("Settings_Video_RefreshRate_Quest1Experimental", "Settings_Video_RefreshRate_Quest1VeryExperimental")):
+        assert ko[token] == ours[key].replace("{0}", "%1$s")
 
 
 def test_another_steamvr_keeps_its_page(video_page):

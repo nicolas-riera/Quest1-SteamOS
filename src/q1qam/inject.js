@@ -331,7 +331,7 @@
       return k;
     };
     // ---- 4b. Steam's own refresh rate slider: the rates over 72 Hz are experimental (docs/direct-scanout.md, "104 Hz") ----
-    // The text under it is Steam's own "Warning: Experimental feature", which its client has in every language, and the rates.
+    // The text under it is the one of SteamVR's Video page (device/holo-steamvr.sh), in our words.
     // It shows with a rate over 72 in the slider, which is there only on panels that take one. The slider's component is not
     // exported and sits a few components deep in the Performance tab: their names, from the slider up to the tab, are read from
     // the module's text; a component whose own text draws one of them is on the way, and is given a wrapper that looks for
@@ -350,12 +350,9 @@
       const name = at >= 0 && /^function ([\w$]+)\(/.exec(src.slice(at, at + 80));
       if (name && !rateWay.includes(name[1])) rateWay.push(name[1]);
     }
-    const experimental = (rates) => {
-      const id = '#Modal_ExternalDisplayControlConfirm_Title';
-      let text = '';
-      try { text = window.LocalizationManager.LocalizeString(id); } catch (e) { /* not there */ }
-      return (text && text !== id ? text : 'Warning: Experimental feature') + ' (' + rates.map((r) => r + ' Hz').join(', ') + ')';
-    };
+    const experimental = (rates) => rates.map((r) => (r > 90
+      ? t('video.refreshRateVeryExperimental', '{0} is very experimental: display problems may occur.')
+      : t('video.refreshRateExperimental', '{0} is experimental.')).replace('{0}', r + ' Hz')).join(' ');
     const rateSeen = new Map(); // function -> its wrapper, or null: not on the way
     const rateWrapper = (f) => {
       if (typeof f !== 'function' || f.__q1qamOrig || !rateWay.length) return null;

@@ -164,7 +164,7 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
-  // the refresh rate slider, components deep in the Performance tab: Steam's own warning under it, for rates over 72 only
+  // the refresh rate slider, components deep in the Performance tab: our text under it, for rates over 72 only
   const rateSrc = qamSrc + [
     'function Deck(e){return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:o})}',
     'function J$n(e){let t=eL(sk)??{},i=t?.display_refresh_rates_available?.map(e=>e);return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:i})}',
@@ -181,7 +181,7 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
     const menu = live.menu;
     const root = { type: menu, child: null, sibling: null, return: null };
     const out = String(await run({ ...all, [QAM]: rateSrc }, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }, {
-      window: { __q1qamConfig: { port: 1, token: 't', icon: '' }, ...(words ? { LocalizationManager: { LocalizeString: words } } : {}) },
+      window: { __q1qamConfig: { port: 1, token: 't', icon: '', ...(words ? { lang: 'french', words: { french: words } } : {}) } },
       document: { getElementById: () => ({ __reactContainer$1: root }) } }));
     check(out.includes('refresh rate J$n<Tdi<Pdi<Fdi'), 'the way to the slider: ' + out);
     const draw = (n) => { // renders to the slider's props
@@ -195,10 +195,10 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
     check(first && again && first.description === again.description && first.rValues.length === rates.length, 'the slider drawn');
     return first && first.description;
   };
-  check(await quickMenu([72, 90, 104], (id) => id === '#Modal_ExternalDisplayControlConfirm_Title' ? 'Attention : essai' : undefined) ===
-    'Attention : essai (90 Hz, 104 Hz)', 'the warning in the language of Steam');
-  check(await quickMenu([72, 90], () => undefined) === 'Warning: Experimental feature (90 Hz)', 'a Steam without the word');
-  check(await quickMenu([72, 90, 104]) === 'Warning: Experimental feature (90 Hz, 104 Hz)', 'no localisation at all');
+  check(await quickMenu([72, 90, 104], { 'video.refreshRateExperimental': '{0}, essai.', 'video.refreshRateVeryExperimental': '{0}, attention.' }) ===
+    '90 Hz, essai. 104 Hz, attention.', 'the text in the language of Steam');
+  check(await quickMenu([72, 90], {}) === '90 Hz is experimental.', 'a language without the words, and 90 alone');
+  check(await quickMenu([72, 90, 104]) === '90 Hz is experimental. 104 Hz is very experimental: display problems may occur.', 'no words at all');
   check(await quickMenu([72]) === undefined, 'panels that take 72 only: no text');
 
   // Section local to the module, Row from a factory: they must resolve, or the script says which is missing

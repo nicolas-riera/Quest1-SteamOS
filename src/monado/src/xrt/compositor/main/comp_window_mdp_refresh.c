@@ -141,14 +141,11 @@ refresh_poll(void)
 	if (r->n < 2) {
 		return;
 	}
-	int64_t underruns = -1;
 	char b[2048], path[64];
 	refresh_read(MDP_PANEL_TE, b, sizeof(b));
 	const int64_t te = strtoll(b, NULL, 10);
-	if (r->now != 0) {
-		refresh_read(MDP_STAT, b, sizeof(b));
-		underruns = q1_refresh_underruns(b);
-	}
+	refresh_read(MDP_STAT, b, sizeof(b));
+	const int64_t underruns = q1_refresh_underruns(b);
 	const int64_t now = os_monotonic_get_ns();
 	const uint32_t hz = __atomic_load_n(&mdp_refresh.hz, __ATOMIC_RELAXED), was = q1_refresh_hz(r);
 	// (being powered down and up is being off)
@@ -166,6 +163,10 @@ refresh_poll(void)
 		refresh_good_path(path, was);
 		unlink(path);
 		refresh_offer(r);
+	}
+	if (todo & Q1_REFRESH_RESET) {
+		U_LOG_E("mdp: refresh rate: the panels came up wrong at %u Hz (%lld underruns in all): down and up again, time %u", was,
+		        (long long)underruns, r->resets);
 	}
 	if (todo & Q1_REFRESH_WRITE) {
 		refresh_write(MDP_FB_SYSFS "dynamic_fps", q1_refresh_hz(r));

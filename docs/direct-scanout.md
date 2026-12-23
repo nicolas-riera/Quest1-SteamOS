@@ -637,10 +637,12 @@ SteamVR 2.19.3 and Steam's client of the same day have no text that goes with a 
 them. The two places that offer the rates say it now, for those over 72 Hz only, so with panels that take one rate neither the choice nor
 the text is there:
 
-- Steam's quick menu, under its slider: Steam's own "Warning: Experimental feature" (`Modal_ExternalDisplayControlConfirm_Title`, in all its
-  languages) and the rates, by `src/q1qam/inject.js`;
-- SteamVR's Video page, under the buttons: "Experimental: 90 Hz, 104 Hz", a string `device/holo-steamvr.sh` adds to SteamVR's language files. Its
-  words are the key `video.refreshRateExperimental` ("Experimental: {0}") of `src/q1lang/lang`, English where that is not there.
+- SteamVR's Video page, under the buttons, as two strings `device/holo-steamvr.sh` adds to SteamVR's language files;
+- Steam's quick menu, under its slider, by `src/q1qam/inject.js`.
+
+Both say "90 Hz is experimental. 104 Hz is very experimental: display problems may occur." (the user's words after the panels came up wrong out of
+104, below), each sentence for a rate the panels take. The words are `video.refreshRateExperimental` and `video.refreshRateVeryExperimental` of
+`src/q1lang/lang`, in the 29 languages, English where one has none.
 
 ### The test on the headset, in stages
 
@@ -660,3 +662,15 @@ the text is there:
 - **SteamVR does not fill it:** in the one steady 2 s logged at 104, in the menu, Monado showed 103.2 pictures a second and got 87.8 from
   vrcompositor. At 90 it got 89.8 (vrcompositor's own line, for minutes).
 - Not done: step 2 (the still picture looked at), long runs at 104, with warm panels, heat, battery, a stream.
+
+**Out of 104, the panels come up wrong now and then** (the same evening, worn). 104 to 72 at 23:50:04: "the right screen completely broken,
+coloured lines"; 104 to 90 at 23:55:06 the same. Both times the rate and the left panel's signal were as they should be, and the display engine
+starved: 357 and 596 underruns in less than half a second. The next power-ups were right (104, then 72). In between SteamVR lost its 90 Hz button:
+the underruns were only looked at above 72, so 90, live on the same power-up, got the blame.
+
+- It is on the SoC's side, underruns, and nothing says that a panel is at fault. **Why it starts like that is not known.** Not reproduced with the
+  panels alone (24 round trips 104 to 72, no underrun), nor by the user in SteamVR just after (5 more, none).
+- So it is found and undone (`quest1_refresh.h`, `Q1_REFRESH_RESET`): 30 underruns within half a second at 72, or 8 at a rate this headset was
+  worn at, and the panels are powered down and up again, three times a minute at most. Only then is a rate given up. In the logs both cases
+  would have been found in under a second. `test_refresh.c`, test_came_up_wrong. **Not yet seen to work on the headset**: it takes the fault.
+- 104 costs half a second of black each way, on purpose; 72 and 90 change without.

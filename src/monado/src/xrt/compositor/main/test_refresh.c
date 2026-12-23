@@ -34,6 +34,8 @@ struct sim
 	int underruns_step;      //!< ... underruns every 100 ms,
 	bool dark;               //!< ... or the panel stops
 	int64_t underruns;
+	int wrong;  //!< so many power-ups go wrong: 90 underruns every 100 ms, at any rate, until the next one
+	int resets;
 	bool no_te; //!< the kernel gives no time for the panel's frame signal
 	int64_t te;
 	int writes, powers;
@@ -52,6 +54,9 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
 		if (on && wrong) {
 			s->underruns += s->underruns_step;
+		}
+		if (on && s->wrong > 0) {
+			s->underruns += 90;
 		}
 		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 			s->te = s->now - 5 * MS;
@@ -82,6 +87,8 @@ run(struct sim *s, uint32_t want, bool on, bool worn, int64_t ns)
 				CHECK(hz == 104 || hz == Q1D_HZ_BASE); // the two a power-up can bring
 				s->kernel = hz;
 				s->powers++;
+				s->wrong -= s->wrong > 0;
+				s->resets += (d & Q1_REFRESH_RESET) != 0;
 			}
 			s->applied_ns = s->now;
 		}
@@ -292,6 +299,59 @@ test_failures(void)
 	CHECK(s.panels == 72 && s.powers >= 1);
 }
 
+//! Panels that came up wrong (104 to 72, worn, 2026-12-23): powered down and up again by themselves, and no rate blamed for it
+static void
+test_came_up_wrong(void)
+{
+	// at 72: right again within a second
+	struct sim s = headset(BOTH);
+	run(&s, 72, true, true, 5000 * MS);
+	s.wrong = 1;
+	run(&s, 72, true, true, 1000 * MS);
+	CHECK(s.wrong == 0 && s.resets == 1 && !s.failed);
+	run(&s, 72, true, true, 60000 * MS);
+	CHECK(s.powers == 1 && s.writes == 0 && s.panels == 72);
+	// on the way from 104 to 90, both known to be good: 90 it is in the end, and still offered
+	for (int late = 0; late < 2; late++) {
+		s = headset(BOTH);
+		q1_refresh_start(&s.r, BOTH, 72, 1u << 1 | 1u << 2);
+		run(&s, 104, true, true, 5000 * MS);
+		s.wrong = 2; // the power-up to 72 ends one and begins another
+		run(&s, late ? 72 : 90, true, true, 200 * MS);
+		run(&s, 90, true, true, 5000 * MS);
+		CHECK(s.wrong == 0 && s.resets == 1 && !s.failed && s.panels == 90 && s.r.failed == 0);
+	}
+	// at 104
+	s = headset(BOTH);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
+	run(&s, 104, true, true, 5000 * MS);
+	s.wrong = 1;
+	run(&s, 104, true, true, 3000 * MS);
+	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
+	// it does not help: three times a minute, no more
+	s = headset(BOTH);
+	s.wrong = 1000;
+	run(&s, 72, true, true, 55000 * MS);
+	CHECK(s.resets == 3 && s.powers == 3);
+	run(&s, 72, true, true, 60000 * MS);
+	CHECK(s.resets == 6);
+	// a rate worn before that no longer holds: tried again, then given up, and 72 is left alone
+	s = headset(BOTH);
+	q1_refresh_start(&s.r, BOTH, 72, 1u << 1);
+	s.bad_hz = 90;
+	s.underruns_step = 9;
+	run(&s, 90, true, true, 20000 * MS);
+	CHECK(s.failed && s.panels == 72 && s.resets == 3);
+	run(&s, 90, true, true, 300000 * MS);
+	CHECK(s.panels == 72 && s.resets == 3);
+	// an underrun now and then at 72 is no reason
+	s = headset(BOTH);
+	s.bad_hz = 72;
+	s.underruns_step = 3;
+	run(&s, 72, true, true, 60000 * MS);
+	CHECK(s.powers == 0);
+}
+
 static void
 test_period(void)
 {
@@ -352,6 +412,7 @@ main(void)
 	test_not_offered();
 	test_off();
 	test_failures();
+	test_came_up_wrong();
 	test_period();
 	if (fails == 0) {
 		printf("ok\n");

@@ -182,15 +182,20 @@ PY
 # shows a button for each (Samsung's panels; with one rate, AUO's, it shows none and neither text nor list). Two edits, each in
 # its place once, and made anew when this runs again:
 #  - under the buttons, for those over 72 Hz, a text of ours: a string of SteamVR's language files, so that it is in the
-#    language SteamVR shows. Its words are "video.refreshRateExperimental" of src/q1lang/lang (docs/headset-languages.md),
-#    or these, in English, where that is not there;
+#    language SteamVR shows, one for 90 Hz and one for what is over it. Their words are "video.refreshRateExperimental" and
+#    "...VeryExperimental" of src/q1lang/lang (docs/headset-languages.md), or these, in English, where those are not there;
 #  - Steam's quick menu writes the rate it shows, rounded (90): vrcompositor takes one within 0.1 Hz of the list only (89.77), and
 #    did nothing. The page, through which it goes, takes the one of the list that rounds to it.
 # A SteamVR with other code keeps its page as it is: said, and no reason to stop.
 python3 - "$R" "$(dirname "$0")/../src/q1lang" <<'PY'
 import glob, json, os, re, sys
 D = os.path.join(sys.argv[1], "resources/webinterface/dashboard")
-KEY, TOKEN, ENGLISH = "video.refreshRateExperimental", "Settings_Video_RefreshRate_Quest1Experimental", "Experimental: {0}"
+TEXTS = {  # SteamVR's string: (ours, English)
+    "Settings_Video_RefreshRate_Quest1Experimental": ("video.refreshRateExperimental", "{0} is experimental."),
+    "Settings_Video_RefreshRate_Quest1VeryExperimental": ("video.refreshRateVeryExperimental",
+                                                          "{0} is very experimental: display problems may occur."),
+}
+TOKEN, VERY = TEXTS
 MARK = "/*quest1 rates*/"
 I = r"[\w$]+"
 page = re.compile(r"(" + I + r")\|\|((" + I + r")\.createElement\(" + I + r"\." + I + r",\{name:[^{}]{1,40},onChange:(\w+)=>(" + I + r")\.p\.setRefreshRateValue\(\4\),"
@@ -208,7 +213,7 @@ def write(path, text):
 
 
 def words():
-    """SteamVR's name of each language -> the text in it."""
+    """SteamVR's name of each language -> our words in it."""
     try:
         sys.path.insert(0, sys.argv[2])
         sys.dont_write_bytecode = True
@@ -220,8 +225,8 @@ def words():
     for steam, code in names.items():
         try:
             with open(os.path.join(sys.argv[2], "lang", code + ".json"), encoding="utf-8") as f:
-                out[steam] = json.load(f)[KEY]
-        except (OSError, ValueError, KeyError):
+                out[steam] = json.load(f)
+        except (OSError, ValueError):
             pass
     return out
 
@@ -239,8 +244,8 @@ else:
         e, react, store, text = m.group(1), m.group(3), m.group(5), m.group(6)
         rates = "%s.p.refreshRatesAvailable.map(Math.round).filter(q=>q>72)" % store
         new = ('%s||%s%s.createElement(%s.Fragment,null,%s,%s.length>0&&%s.createElement("div",{className:"SettingsItem"},'
-               '%s.createElement("div",{className:"SettingsItemValueInfo Left"},%s("#%s",%s.map(q=>q+" Hz").join(", ")))))}'
-               % (e, MARK, react, react, m.group(2), rates, react, react, text, TOKEN, rates))
+               '%s.createElement("div",{className:"SettingsItemValueInfo Left"},%s.map(q=>%s(q>90?"#%s":"#%s",q+" Hz")).join(" "))))}'
+               % (e, MARK, react, react, m.group(2), rates, react, react, rates, text, VERY, TOKEN))
         s = s[:m.start()] + new + s[m.end():]
         v = n.group(1)
         s = setter.sub(lambda k: k.group(0) + "/*quest1*/%s=(this.refreshRatesAvailable||[]).find(q=>Math.round(q)==Math.round(%s))||%s;"
@@ -260,13 +265,14 @@ else:
         s = open(p, encoding="utf-8", newline="").read()
         name = os.path.basename(p)[len("vrmonitor_"):-len(".json")]
         # SteamVR's strings number their arguments: %1$s
-        line = "%s: %s" % (json.dumps(TOKEN), json.dumps(ours.get(name, ENGLISH).replace("{0}", "%1$s"), ensure_ascii=False))
-        new = re.sub(r',\s*"%s": "(?:[^"\\]|\\.)*"' % TOKEN, "", s)
+        line = ",\n\t".join("%s: %s" % (json.dumps(token), json.dumps(ours.get(name, {}).get(key, english).replace("{0}", "%1$s"),
+                                                                     ensure_ascii=False)) for token, (key, english) in TEXTS.items())
+        new = re.sub(r',\s*"(?:%s)": "(?:[^"\\]|\\.)*"' % "|".join(TEXTS), "", s)
         end = new.rstrip().rfind("}")
         body = new[:end].rstrip()
         new = body + ("" if body.endswith("{") else ",") + "\n\t" + line + "\n" + new[end:]
         try:
-            assert json.loads(new)[TOKEN]
+            assert all(json.loads(new)[token] for token in TEXTS)
         except (ValueError, AssertionError, KeyError):
             print("the refresh rates' text: %s left as it is" % os.path.basename(p), file=sys.stderr)
             continue
