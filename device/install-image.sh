@@ -124,6 +124,9 @@ sh holo-steam-session.sh install
 # built, months ago: until the time comes over the network, every secure connection fails ("certificate is not yet valid"), for
 # ~30 s right after the Wi-Fi is set up (2026-12-22, a fresh install). systemd takes this file's date if it is later.
 touch /usr/lib/clock-epoch
+# Holo's root comes with a hardware database compiled in /etc, which makes the first start compile it again: 14 s, udev and all that waits
+# for a disk held up (2026-12-23). The packages keep a whole one in /usr. One is only made in /etc for rules somebody adds there.
+rm -f /etc/udev/hwdb.bin
 sh holo-frame-mode.sh install
 sh holo-passthrough.sh install
 sh holo-perf.sh
