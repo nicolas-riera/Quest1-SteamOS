@@ -6,7 +6,8 @@ start; until 2026-12-23 SteamOS did not, and an installed headset stopped at its
 slot back when a new boot image does not start.
 
 What is changed is those bits of one entry and the sums over them, nothing else, in both copies of the table, as Android's own boot
-control does. The table lies on a disk that holds the bootloader's partitions too, so everything is checked first (both copies whole,
+control does (bootctrl.msm8998.so, read on 2026-12-23): `| 0x40` for a slot that runs well, 0x3F (7 starts, active, the highest
+priority) for one to try. The table lies on a disk that holds the bootloader's partitions too, so everything is checked first (both copies whole,
 the same, and as expected) and any doubt is an error with nothing written. The copy at the end of the disk is written and read back
 before the first one is touched: one of the two is whole at any moment, and a reader takes the one that is."""
 import glob, os, struct, zlib
@@ -125,17 +126,17 @@ def slot_flags(slot, disk=None):
         return Table(f, block).flags("boot_" + slot)
 
 
-def mark(slot, good, left=STARTS, disk=None):
-    """boot_<slot>'s system runs well (no count any more: one bit, the count stays as it is, as Android leaves it), or it has `left`
-    starts to say so before the other slot is taken."""
+def mark(slot, good, disk=None):
+    """boot_<slot>'s system runs well (no count any more: one bit, the count stays as it is, as Android leaves it), or it has 7
+    starts to say so before the other slot is taken, as after Android's own update."""
     path, block = disk or disk_of("boot_" + slot)
     if not path:
         return False
     with open(path, "r+b", buffering=0) as f:
         t = Table(f, block)
         old = t.flags("boot_" + slot)
-        new = (old | GOOD if good else with_starts(old, left) & ~GOOD) & ~UNBOOTABLE
+        new = (old | GOOD if good else with_starts(old, STARTS) & ~GOOD) & ~UNBOOTABLE
         done = t.put("boot_" + slot, new)
     if done:
-        log("the bootloader is told that slot %s %s" % (slot, "runs well" if good else "is on trial, %d starts" % left))
+        log("the bootloader is told that slot %s %s" % (slot, "runs well" if good else "is on trial, %d starts" % STARTS))
     return done

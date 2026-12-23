@@ -813,16 +813,20 @@ def test_the_bootloader_knows_which_slot_runs_well(world, monkeypatch, tmp_path)
         assert start()
         update.confirm(here)
     assert flags("a") & gpt.GOOD and not flags("b") & gpt.GOOD and gpt.starts(flags("b")) == 7
+    with open(disk[0], "r+b", buffering=0) as d:  # a count that only ran is left alone, as Android leaves it
+        gpt.Table(d, 4096).put("boot_b", 0x22)
+    update.confirm(here)
+    assert flags("b") == 0x22
 
     # a new boot image: on trial, the slot with the image that works is good
     assert world.make(2) == 0
-    assert gpt.starts(flags("a")) == bootimg.TRIAL and not flags("a") & gpt.GOOD and flags("b") & gpt.GOOD
+    assert gpt.starts(flags("a")) == gpt.STARTS and not flags("a") & gpt.GOOD and flags("b") & gpt.GOOD
     # ...that does not start at all: the bootloader itself comes back to the other slot, whose system puts everything in order
-    assert [start() for _ in range(bootimg.TRIAL + 1)] == [True] * bootimg.TRIAL + [False]
+    assert [start() for _ in range(gpt.STARTS + 1)] == [True] * gpt.STARTS + [False]
     assert slot == ["b"] and start() and world.boot(slot="b").id == "1-a1a1a1a"
     update.confirm(here)
     assert (world.slot("a"), world.slot("b")) == ("v1", "v1") and flags("b") & gpt.GOOD
-    assert gpt.starts(flags("a")) == 7 and not flags("a") & gpt.UNBOOTABLE
+    assert flags("a") == 0x3F  # as Android's boot control makes a slot active again
 
     # ...and one that runs well is kept, on both slots
     assert world.make(2) == 0

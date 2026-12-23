@@ -64,8 +64,8 @@ def test_a_slot_that_runs_well(tmp_path, block):
 
 def test_a_slot_on_trial_and_one_that_was_given_up(tmp_path):
     d = make(tmp_path / "sde", flags={"boot_a": 0x7F, "boot_b": 0x82})
-    gpt.mark("a", False, 5, disk=d)
-    assert gpt.slot_flags("a", d) == 0x2F  # priority and "active" as they were, 5 starts, not good
+    gpt.mark("a", False, disk=d)
+    assert gpt.slot_flags("a", d) == 0x3F  # what Android writes for a slot to try
     gpt.mark("b", True, disk=d)
     assert gpt.slot_flags("b", d) == 0x42
 

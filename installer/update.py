@@ -460,7 +460,7 @@ def ready(sr, vid, cur, no_boot):
             bootimg.write(other, now)
             # before the image: what is cut in the middle must not be a slot that is said to run well
             bootimg.tell("b" if slot == "a" else "a", True)
-            bootimg.tell(slot, False, bootimg.TRIAL)
+            bootimg.tell(slot, False)
             bootimg.write(part, img)
             written = slot
     else:

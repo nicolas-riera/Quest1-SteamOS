@@ -181,7 +181,7 @@ version ran last, also on the way back. In `/home` and `/root` only what is miss
 | --- | --- |
 | The new system starts but does not run well | `confirm` restarts into the version before after 7 minutes |
 | It hangs or crashes before that | each restart uses up one of 3 starts, then the version before boots |
-| Its boot image does not start | the bootloader takes the other slot (the image that works) after 5 starts (below). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back |
+| Its boot image does not start | the bootloader takes the other slot (the image that works) after 7 starts (below). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back |
 | The power goes while the boot image is written (a fraction of a second, only when it changed) | the other slot holds the working image; same way back |
 | The disk is full | nothing is started that does not fit. If the count of starts can't be written, the new version is not tried |
 
@@ -195,15 +195,18 @@ bootloader takes the other slot, and when that one is at 0 too nothing starts an
 load/authenticate boot image: Load Error"). Android says it at each start. **SteamOS did not until 2026-12-23**: an installed headset
 stopped at its 7th start, and every headset would have ended in the bootloader menu after 14.
 
-- `quest1-update confirm` says it for the slot in use at the first start that is no trial (`installer/gpt.py`; written once), and
-  gives the other slot its 7 starts again when it lost some.
-- An update with a new boot image takes it back for the slot it writes, with 5 starts: this is what makes the bootloader come back
+Every value we write is one that Android writes itself, read in its boot control library (`bootctrl.msm8998.so`, 2026-12-23):
+`| 0x40` for a slot that runs well (its count stays), `0x3F` for a slot to try (7 starts, active, the highest priority).
+
+- `quest1-update confirm` says it for the slot in use at the first start that is no trial (`installer/gpt.py`; written once). The
+  other slot is only touched when the bootloader gave it up: its image is put in order, then it is made active again.
+- An update with a new boot image takes it back for the slot it writes, with 7 starts: this is what makes the bootloader come back
   by itself from an image that does not start. The slot that keeps the image that works is marked good first.
 - The app fills a count up that is about to run out (`set_active` of the same slot) before it starts anything from the bootloader.
 
 The table is on the disk that holds the bootloader's own partitions (`sde`), so `gpt.py` checks both of its copies first and writes
-nothing on any doubt, changes one byte of the entry and the sums, and writes and reads back the spare copy before the first one. The
-bootloader itself writes the same bytes at each start that it counts.
+nothing on any doubt, changes one byte of the entry and the sums, and writes and reads back the spare copy before the first one
+(Android writes the first one first; the result is the same). The bootloader itself writes the same bytes at each start that it counts.
 
 ### A repair
 

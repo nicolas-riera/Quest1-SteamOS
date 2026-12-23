@@ -7,7 +7,6 @@ import gpt
 from q1net import Error, log
 
 PARTS = None  # tests: a folder with files boot_a and boot_b in place of the partitions, and `gpt` in place of their disk
-TRIAL = 5  # the starts a new boot image gets before the bootloader takes the other slot. More than a version's own TRIES
 
 
 def cmdline_slot():
@@ -35,13 +34,13 @@ def _disk():
     return (os.path.join(PARTS, "gpt"), 4096) if PARTS else None
 
 
-def tell(slot, good, left=gpt.STARTS):
+def tell(slot, good):
     """The bootloader's count of a slot's starts (gpt.py). What goes wrong here must not stop an update: the headset still starts, the
     PC app fills the count up."""
     if slot not in ("a", "b") or PARTS and not os.path.exists(_disk()[0]):
         return
     try:
-        gpt.mark(slot, good, left, _disk())
+        gpt.mark(slot, good, _disk())
     except (Error, OSError) as e:
         log("the bootloader's count of slot %s stays as it is: %s" % (slot, e))
 
@@ -61,8 +60,8 @@ def runs_well(slot):
     if not flags[slot] & gpt.GOOD and ours and is_ours(read(ours, 64 << 20)):
         tell(slot, True)
     other = "b" if slot == "a" else "a"
-    if not flags[other] & gpt.GOOD and (flags[other] & gpt.UNBOOTABLE or gpt.starts(flags[other]) < gpt.STARTS):
-        tell(other, False)  # it can be needed again
+    if not flags[other] & gpt.GOOD and (flags[other] & gpt.UNBOOTABLE or not gpt.starts(flags[other])):
+        tell(other, False)  # the bootloader gave it up; it holds an image that works again (confirm). A count that only ran is left
 
 
 def read(path, n=None):
