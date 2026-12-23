@@ -3,6 +3,28 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-23: Steam's VR UI timed action by action; two scheduler leads closed
+
+Measured from the input to the frames that show it, as uploaded into the page's overlay (`tools/headset-dev/uibench.py`), panels on
+at brightness 2, nobody wearing the headset, Steam up for 20 minutes, medians:
+
+| | first frame, ms | last, ms | frames a second between them | big cores busy |
+| --- | ---: | ---: | ---: | ---: |
+| the pointer to another tile (12) | 176 | 890 | 22.4 | 48 % |
+| the wheel, down / up (4 each) | 125 / 83 | 1752 / 2388 | 22.5 / 23.0 | 67 / 73 % |
+| quick settings opened / closed (4 each) | 58 / 180 | 1324 / 733 | 19.9 / 50.8 | 68 / 50 % |
+
+vrcompositor 71.6 fps meanwhile. The renderer's main thread waits 5-33 ms for a CPU in all, and the big cores have room: what is left
+is the page's own work and its frames on the GPU.
+
+- **Threads put behind a busy one while a big core was idle** (`sched_cluster_wake_up_idle` 1 for CPUs 4-7 and
+  `sched_select_prev_cpu_us` 0). The kernel's HMP placement breaks ties in favour of the CPU a thread had, busy or not: in 0.6 s of
+  scrolling, 62 of 1108 wake-ups it searched a CPU for went so, 2 of 950 with the setting. No difference beyond the runs' spread
+  in the table above (hover 22.4 / 22.2 fps, wheel 22.5 / 22.4 and 23.0 / 23.0, quick settings 19.9 / 20.0). Not kept.
+- **`HRTICK`** (time slices ended by a precise timer instead of the 10 ms tick), switched on live in
+  `/sys/kernel/debug/sched_features`: vrserver's ThreadWatchdog aborted 1-2 s later and SteamVR restarted. One occurrence, the cause
+  not proven, nothing measured. Do not switch it on.
+
 ## 2026-12-22 (evening): one late frame made a streamed game late for a second
 
 Worn, some 40 s of Steam Link VR on that afternoon's build: "sharpness definitively better, performance still a bit average, the latency
