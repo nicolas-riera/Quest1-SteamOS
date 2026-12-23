@@ -19,7 +19,7 @@
  "d-quick": "En flik för prestanda och en för Oculus Quest, direkt i VR.",
  "d-screen": "Båda skärmarna, med linskorrigering.",
  "d-sleep": "Skärmarna släcks när du tar av det.",
- "d-sound": "Högtalare och mikrofon med ekosläckning.",
+ "d-sound": "Högtalare, Bluetooth-ljud, två hörlursuttag och mikrofon med ekosläckning.",
  "d-term": "SSH och terminal, för den som vill.",
  "d-update": "Startar inte en ny version går den tillbaka.",
  "desc": "Valves SteamOS direkt på den första Oculus Quest, med SteamVR i själva headsetet. Under testning.",

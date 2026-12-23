@@ -19,7 +19,7 @@
  "d-quick": "En fane til ydeevne og en fane til Oculus Quest, direkte i VR.",
  "d-screen": "Begge skærme, med linsekorrektion.",
  "d-sleep": "Skærmene slukker, når du tager det af.",
- "d-sound": "Højttalere og mikrofon med ekkoannullering.",
+ "d-sound": "Højttalere, Bluetooth-lyd, to jackstik og mikrofon med ekkoannullering.",
  "d-term": "SSH og terminal, til dem der vil.",
  "d-update": "Starter en ny version ikke, går den tilbage.",
  "desc": "Valves SteamOS direkte på den første Oculus Quest, med SteamVR på selve headsettet. Under test.",

@@ -19,7 +19,7 @@
  "d-quick": "Teljesítmény lap és Oculus Quest lap, közvetlenül VR-ben.",
  "d-screen": "Mindkét kijelző, lencsekorrekcióval.",
  "d-sleep": "A kijelzők kikapcsolnak, ha leveszed.",
- "d-sound": "Hangszórók és visszhangszűrős mikrofon.",
+ "d-sound": "Hangszórók, Bluetooth-hang, két jack-aljzat és visszhangszűrős mikrofon.",
  "d-term": "SSH és terminál annak, aki kéri.",
  "d-update": "Ha egy új verzió nem indul el, visszaáll az előzőre.",
  "desc": "A Valve SteamOS-e natívan az első Oculus Questen, SteamVR-rel magán a headseten. Tesztelés alatt.",
