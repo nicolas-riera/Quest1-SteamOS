@@ -118,7 +118,7 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
         Err(e) => {
-            logs::line(&format!("{command}: {e}"));
+            logs::line(&format!("{command}: {}", e.english()));
             eprintln!("{}", bad(&said(&e)));
             ExitCode::from(1)
         }
@@ -271,7 +271,7 @@ impl Cli {
             }
             if f.unlocked == Some(false) {
                 println!("{}\n{}\n{}", warn(&t("locked-warning")), t("cli-queststack"), blue("https://github.com/starseed12345/QuestStack"));
-                return Err(Fault::Other(t("locked")));
+                return Err(Fault::Told("locked", Vec::new()));
             }
             if l.iter().all(|c| c.ok == Some(true)) {
                 println!("{}", bold(&t("checks-ok")));
@@ -332,7 +332,7 @@ impl Cli {
     }
 
     fn resume(&mut self) -> engine::Res<()> {
-        let r = settings::running().ok_or_else(|| Fault::Other(t("cli-no-resume")))?;
+        let r = settings::running().ok_or_else(|| Fault::Told("cli-no-resume", Vec::new()))?;
         self.set.test_versions = r.test;
         self.go(&r.serial, 0, r.backup)
     }
@@ -403,7 +403,7 @@ impl Cli {
     }
 
     fn restore(&mut self) -> engine::Res<()> {
-        let p = self.o.rest.first().map(PathBuf::from).or(self.o.backup.clone()).ok_or_else(|| Fault::Other(t("cli-need-file")))?;
+        let p = self.o.rest.first().map(PathBuf::from).or(self.o.backup.clone()).ok_or_else(|| Fault::Told("cli-need-file", Vec::new()))?;
         self.o.backup = Some(p);
         self.stock()
     }
@@ -475,7 +475,7 @@ impl Cli {
     }
 
     fn there(&self) -> engine::Res<()> {
-        if headset::link() == headset::Link::On { Ok(()) } else { Err(Fault::Other(t("cli-no-headset"))) }
+        if headset::link() == headset::Link::On { Ok(()) } else { Err(Fault::Told("cli-no-headset", Vec::new())) }
     }
 
     fn files(&self) -> engine::Res<()> {

@@ -1,6 +1,5 @@
 //! The project's files on GitHub: the last release, or the version being tested.
 use super::{Fault, Res, Stop};
-use crate::lang::{t, tf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -40,8 +39,8 @@ static HTTP: LazyLock<ureq::Agent> = LazyLock::new(|| {
 
 fn fault(e: ureq::Error) -> Fault {
     match e {
-        ureq::Error::StatusCode(404) => Fault::Other(t("err-no-release")),
-        e => Fault::Net(e.to_string()),
+        ureq::Error::StatusCode(404) => Fault::Told("err-no-release", Vec::new()),
+        e => Fault::Net(super::plain(&e)),
     }
 }
 
@@ -52,12 +51,12 @@ pub fn online() -> bool {
 
 pub fn json(url: &str) -> Res<Value> {
     let mut r = HTTP.get(url).config().timeout_global(Some(Duration::from_secs(30))).build().call().map_err(fault)?;
-    r.body_mut().read_json().map_err(|e| Fault::Net(e.to_string()))
+    r.body_mut().read_json().map_err(|e| Fault::Net(super::plain(&e)))
 }
 
 pub fn small(url: &str, most: u64) -> Res<Vec<u8>> {
     let mut r = HTTP.get(url).config().timeout_global(Some(Duration::from_secs(30))).build().call().map_err(fault)?;
-    r.body_mut().with_config().limit(most).read_to_vec().map_err(|e| Fault::Net(e.to_string()))
+    r.body_mut().with_config().limit(most).read_to_vec().map_err(|e| Fault::Net(super::plain(&e)))
 }
 
 pub fn manifest(channel: Channel) -> Res<Value> {
@@ -93,7 +92,7 @@ pub fn download(url: &str, out: &Path, want: &str, stop: &Stop, mut told: impl F
         match one(url, &part, stop, &mut told) {
             Ok(got) if got == want => return Ok(std::fs::rename(&part, out)?),
             Ok(got) => {
-                last = Fault::Other(tf("err-net-files", &[&format!("sha256 {got}, {want} expected")]));
+                last = Fault::Told("err-net-files", vec![format!("sha256 {got}, {want} expected")]);
                 if attempt > 0 {
                     break; // twice the same wrong file: it is what the server has
                 }
@@ -113,7 +112,7 @@ fn one(url: &str, part: &Path, stop: &Stop, told: &mut impl FnMut(u64)) -> Res<S
     let (mut h, mut b, mut n) = (Sha256::new(), vec![0; 1 << 17], 0u64);
     loop {
         stop.check()?;
-        let k = from.read(&mut b).map_err(|e| Fault::Net(e.to_string()))?;
+        let k = from.read(&mut b).map_err(|e| Fault::Net(super::plain(&e)))?;
         if k == 0 {
             to.sync_all()?;
             return Ok(hex(&h.finalize()));

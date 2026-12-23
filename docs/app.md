@@ -19,13 +19,17 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   pass.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
-  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells).
+  anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
+  finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
   an old driver would otherwise show nothing at all (same pages; the film costs a third of a core).
 - **The first start** is the headset's boot animation, small on black, with its sound at half its volume, then the welcome page, whose film starts once the animation has
   faded out. The settings show it again (not while something runs).
+- **The logs are in English**, whatever the app or the PC speaks: they are for whoever helps. An error that the window shows in the
+  user's language is written in English (`Fault::english`), Windows' own errors too (`engine::plain`). The window lays the log out
+  only while "Details" is open, five times a second at most.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 
@@ -42,6 +46,8 @@ once its JSON file is in [`app/lang/`](../app/lang).
 - A page that waits (for the headset, for a backup) goes on by itself.
 - Everything that changes is animated, at the display's rate, and an animation never makes a click wait. Off when the system asks
   for reduced motion.
+- A bar made of parts is one bar: a part fills once the one before it is full. Its place and its colour follow what they are told by
+  a damped spring (`Follow`, `ui/widgets.slint`), so that jumps many times a second make one smooth move.
 - Dark or light: the system's choice, live.
 - Smallest window 480 x 600, landscape or portrait; everything scrolls when it is too low.
 - It is the owner's headset: the app warns, it does not lock anything.

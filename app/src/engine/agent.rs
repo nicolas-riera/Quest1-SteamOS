@@ -53,8 +53,8 @@ impl Agent {
     }
 
     fn read(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>, path: &str) -> Res<Vec<u8>> {
-        let mut r = r.map_err(|e| other(format!("{path}: {e}")))?;
-        let data = r.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| other(format!("{path}: {e}")))?;
+        let mut r = r.map_err(|e| other(format!("{path}: {}", super::plain(&e))))?;
+        let data = r.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| other(format!("{path}: {}", super::plain(&e))))?;
         CABLE.back.fetch_add(data.len() as u64, Ordering::Relaxed);
         if r.status().as_u16() >= 300 {
             let said = serde_json::from_slice::<Value>(&data).ok().and_then(|v| v["error"].as_str().map(str::to_string));

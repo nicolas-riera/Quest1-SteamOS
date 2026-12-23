@@ -49,7 +49,7 @@ pub fn tools() -> &'static Tools {
 fn run(bin: &PathBuf, args: &[&str], secs: u64) -> Result<String, String> {
     use std::process::Stdio;
     let mut c = sys::quiet(bin);
-    let mut child = c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {e}", bin.display()))?;
+    let mut child = c.args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("{}: {}", bin.display(), super::plain(&e)))?;
     let (mut o, mut e) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let (tx, rx) = std::sync::mpsc::channel();
     let tx2 = tx.clone();
@@ -168,7 +168,7 @@ pub fn wait_fastboot(serial: &str, secs: u64, stop: &super::Stop) -> Res<()> {
         }
         stop.sleep(700)?;
     }
-    Err(Fault::Other(crate::lang::t("err-fastboot")))
+    Err(Fault::Told("err-fastboot", Vec::new()))
 }
 
 pub fn must_fastboot(serial: &str, args: &[&str], secs: u64) -> Res<String> {

@@ -150,7 +150,7 @@ export component Notice inherits Rectangle {
     border-radius: 6px;
     border-width: 1px;
     border-color: tint;
-    animate border-color { duration: 300ms; }
+    animate border-color { duration: 300ms; easing: ease-in-out; }
     FlexboxLayout {
         padding: 20px;
         padding-left: 24px;
@@ -212,38 +212,89 @@ export component Shine inherits Rectangle {
     }
 }
 
-export component Bar inherits Rectangle {
-    vertical-stretch: 0;
+// A value that eases to the one asked for, and keeps its speed when that one moves again: a target that jumps many times a second
+// gives one smooth move (2026-12-23: each `animate` started afresh, bars and the LED's colour stuttered).
+export component Follow inherits Rectangle {
+    in property <float> value;
+    in property <float> pace: 7; // per second
+    out property <float> at;
+    property <float> speed;
+    property <duration> last;
+    property <bool> moving: abs(value - at) > 0.0005 || abs(speed) > 0.005;
+    property <duration> now: moving ? animation-tick() : 0ms;
+    width: 0px;
+    height: 0px;
+    function step(dt: float) {
+        // a critically damped spring, exact for any length of time
+        root.go(dt, root.at - root.value, exp(-root.pace * dt));
+    }
+    function go(dt: float, off: float, e: float) {
+        root.at = root.value + (off + (root.speed + root.pace * off) * dt) * e;
+        root.speed = (root.speed - root.pace * (root.speed + root.pace * off) * dt) * e;
+    }
+    init => { root.at = root.value; }
+    changed now => {
+        if (root.now == 0ms) {
+            root.at = root.value;
+            root.speed = 0;
+        } else {
+            root.step(root.last == 0ms ? 0.016 : clamp((root.now - root.last) / 1s, 0, 0.1));
+        }
+        root.last = root.now;
+    }
+}
+
+// the same for a colour
+component Follow-colour inherits Rectangle {
+    in property <color> value;
+    out property <color> at: Colors.rgb(255 * r.at, 255 * g.at, 255 * b.at);
+    width: 0px;
+    height: 0px;
+    r := Follow { value: root.value.red / 255; }
+    g := Follow { value: root.value.green / 255; }
+    b := Follow { value: root.value.blue / 255; }
+}
+
+// a bar as it is told, nothing moves by itself
+export component Track inherits Rectangle {
     in property <float> value; // 0..1
     in property <color> fill: Theme.accent;
     in property <bool> working;
-    height: 8px;
     border-radius: 4px;
     background: Theme.track;
     clip: true;
-    accessible-role: progress-indicator;
-    accessible-value-minimum: 0;
-    accessible-value-maximum: 100;
-    accessible-value: round(value * 100);
     Rectangle {
         x: 0;
         width: parent.width * clamp(root.value, 0, 1);
         height: 100%;
         border-radius: 4px;
         background: root.fill;
-        animate width { duration: 400ms; easing: linear; }
-        animate background { duration: 400ms; easing: ease-out; }
         Shine { on: root.working; width: 100%; height: 100%; }
     }
 }
 
-export struct Part { weight: float, fill: float, working: bool }
+export component Bar inherits Rectangle {
+    vertical-stretch: 0;
+    in property <float> value; // 0..1
+    in property <color> fill: Theme.accent;
+    in property <bool> working;
+    height: 8px;
+    accessible-role: progress-indicator;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: round(value * 100);
+    place := Follow { value: root.value; }
+    tint := Follow-colour { value: root.fill; }
+    Track { width: 100%; height: 100%; value: place.at; fill: tint.at; working: root.working; }
+}
 
-// one part per real step, as wide as the step is long
+// where it starts and how long it is, in parts of the whole
+export struct Part { start: float, weight: float, working: bool }
+
+// One part per real step, as wide as the step is long. They are one bar: a part fills once the one before it is full.
 export component PartsBar inherits Rectangle {
     vertical-stretch: 0;
     in property <[Part]> parts;
-    in property <float> total: 1; // the sum of the weights
     in property <color> fill: Theme.accent;
     in property <length> thick: 16px;
     in property <float> value;
@@ -252,24 +303,17 @@ export component PartsBar inherits Rectangle {
     accessible-value-minimum: 0;
     accessible-value-maximum: 100;
     accessible-value: round(value * 100);
+    place := Follow { value: root.value; }
+    tint := Follow-colour { value: root.fill; }
     HorizontalLayout {
         spacing: 4px;
-        for p in root.parts : Rectangle {
+        for p in root.parts : Track {
             min-width: 8px;
             preferred-width: 8px;
             horizontal-stretch: p.weight;
-            border-radius: 4px;
-            background: Theme.track;
-            clip: true;
-            Rectangle {
-                x: 0;
-                width: parent.width * clamp(p.fill, 0, 1);
-                height: 100%;
-                border-radius: 4px;
-                background: root.fill;
-                animate width { duration: 250ms; easing: linear; }
-                Shine { on: p.working; width: 100%; height: 100%; }
-            }
+            value: (place.at - p.start) / max(0.0001, p.weight);
+            fill: tint.at;
+            working: p.working;
         }
     }
 }
@@ -298,7 +342,7 @@ export component Check {
                 border-color: Theme.outline;
                 background: root.checked ? Theme.accent : (touch.has-hover ? Theme.hover : Theme.deep);
                 animate background { duration: 150ms; easing: ease-out; }
-                Icon { source: @image-url("icons/check.svg"); tint: Theme.on-accent; width: 16px; height: 16px; opacity: root.checked ? 1 : 0; animate opacity { duration: 150ms; } }
+                Icon { source: @image-url("icons/check.svg"); tint: Theme.on-accent; width: 16px; height: 16px; opacity: root.checked ? 1 : 0; animate opacity { duration: 150ms; easing: ease-in-out; } }
             }
         }
         if root.text != "" : Label { text: root.text; vertical-alignment: center; }
@@ -408,7 +452,7 @@ export component Body inherits Rectangle {
             height: max(32px, parent.height * (flick.height / flick.content-height));
             y: (parent.height - self.height) * (-flick.content-y / (flick.content-height - flick.height));
             background: bar.has-hover || bar.pressed ? Theme.outline : Theme.border;
-            animate background { duration: 150ms; }
+            animate background { duration: 150ms; easing: ease-in-out; }
         }
         bar := TouchArea {
             moved => {

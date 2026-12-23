@@ -173,6 +173,14 @@ fn main() {
         ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
         ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
         (
+            "backup-there",
+            Page::Backup,
+            Box::new(move |a| {
+                step(2, 0.1, false, false)(a);
+                a.set_backup_found("Oculus Quest 2026-12-23, 17 Go".into());
+            }),
+        ),
+        (
             "backing-up",
             Page::BackingUp,
             Box::new(move |a| {
@@ -301,7 +309,7 @@ fn main() {
                     waited = true;
                     let long = ui.global::<App>().get_wall_opacity() > 0.0;
                     std::thread::sleep(Duration::from_millis(0));
-                    WAIT.with(|w| w.set(if long { 15 } else { 5 }));
+                    WAIT.with(|w| w.set(if long { 24 } else { 5 }));
                     return;
                 }
                 at += 1;

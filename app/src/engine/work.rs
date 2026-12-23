@@ -224,7 +224,7 @@ impl Work {
             while agent.get("/info").is_err() {
                 let s = start.elapsed().as_secs();
                 if s > 150 {
-                    return Err(Fault::Other(t("err-installer")));
+                    return Err(Fault::Told("err-installer", Vec::new()));
                 }
                 tell(Event::Progress("boot".into(), s.min(19), 20));
                 self.stop.sleep(800)?;
@@ -260,7 +260,7 @@ impl Work {
             }
             self.stop.sleep(700)?;
         }
-        Err(Fault::Other(t("err-fastboot")))
+        Err(Fault::Told("err-fastboot", Vec::new()))
     }
 
     /// Once the installer said it goes back there.
@@ -415,7 +415,7 @@ impl Work {
                     // it restarted (its battery ran out, someone held its button): the installer is started on it again
                     if lost && !tools::fastboot_devices().is_empty() {
                         (self.tell)(Event::Lost(false));
-                        return Err(Fault::Other(t("err-installer")));
+                        return Err(Fault::Told("err-installer", Vec::new()));
                     }
                     self.stop.sleep(1000)?;
                     continue;
@@ -498,7 +498,7 @@ impl Work {
             }
             let s = start.elapsed().as_secs();
             if s > 420 {
-                return Err(Fault::Other(t("err-first-start")));
+                return Err(Fault::Told("err-first-start", Vec::new()));
             }
             (self.tell)(Event::Progress("first".into(), s.min(85), 88));
             self.stop.sleep(1500)?;
@@ -581,7 +581,7 @@ pub fn unlocked(d: &scan::Device, stop: &Stop) -> Res<bool> {
         tools::adb(&d.serial, &["reboot", "bootloader"], 20).map_err(other)?;
         tools::wait_fastboot(&d.serial, 90, stop)?;
     }
-    let u = tools::getvar(&d.serial, "unlocked").ok_or_else(|| Fault::Other(t("bootloader-lost")))? == "yes";
+    let u = tools::getvar(&d.serial, "unlocked").ok_or_else(|| Fault::Told("bootloader-lost", Vec::new()))? == "yes";
     if d.mode == scan::Mode::Android {
         tools::must_fastboot(&d.serial, &["reboot"], 30)?;
     }

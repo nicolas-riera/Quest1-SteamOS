@@ -6,7 +6,6 @@
 //! headset, so a backup only makes sense on the headset it came from, and Horizon OS comes back with the very system it had.
 use super::agent::Agent;
 use super::{Event, Fault, Res, Stop, Tell, other, scan, tools};
-use crate::lang::{t, tf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -125,7 +124,7 @@ fn head(f: &mut impl Read) -> Res<(Head, u64)> {
 }
 
 fn damaged(what: &str) -> Fault {
-    Fault::Other(tf("backup-damaged", &[what]))
+    Fault::Told("backup-damaged", vec![what.into()])
 }
 
 /// The records of a file one after the other: calls `each(record, position of its data)`, tells whether the end is there, and where
@@ -159,9 +158,27 @@ pub fn about(path: &Path) -> Res<Head> {
     let (h, at) = head(&mut f)?;
     f.seek(SeekFrom::Start(at))?;
     if !walk(&mut f, at, |_, _| {})?.0 {
-        return Err(Fault::Other(t("backup-unfinished")));
+        return Err(Fault::Told("backup-unfinished", Vec::new()));
     }
     Ok(h)
+}
+
+/// The last whole backup of this headset: in `folder`, or the one made last, wherever it is.
+pub fn found(serial: &str, folder: &Path, last: Option<&Path>) -> Option<(PathBuf, Head)> {
+    let id = ident(serial)?;
+    let mine = |p: PathBuf| about(&p).ok().filter(|h| h.id == id).map(|h| (p, h));
+    let there = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    there
+        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
+        .chain(last.map(Path::to_path_buf))
+        .filter_map(mine)
+        .max_by_key(|(p, h)| (h.made.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()))
+}
+
+/// Which headset, as its installer says it (installer/blocks.py, ident).
+fn ident(serial: &str) -> Option<String> {
+    let h = Sha256::digest(format!("quest1-backup:{serial}"));
+    (!serial.is_empty()).then(|| h[..8].iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub struct Copy<'a> {
@@ -193,7 +210,7 @@ impl Copy<'_> {
                 (self.tell)(Event::Lost(true));
             }
             if tries > 3 && !tools::fastboot_devices().is_empty() {
-                return Err(Fault::Other(t("err-installer")));
+                return Err(Fault::Told("err-installer", Vec::new()));
             }
             self.stop.sleep(1000)?;
         }
@@ -308,12 +325,12 @@ impl Copy<'_> {
         let h = about(path)?;
         let v = self.agent.get("/parts")?;
         if v["id"].as_str() != Some(&h.id) {
-            return Err(Fault::Other(t("backup-other-headset")));
+            return Err(Fault::Told("backup-other-headset", Vec::new()));
         }
         let now: Vec<Part> = serde_json::from_value(v["parts"].clone()).map_err(other)?;
         let same = now.len() == h.parts.len() && now.iter().zip(&h.parts).all(|(a, b)| (&a.name, a.size) == (&b.name, b.size));
         if !same || v["chunk"].as_u64() != Some(h.chunk) {
-            return Err(Fault::Other(t("backup-other-headset")));
+            return Err(Fault::Told("backup-other-headset", Vec::new()));
         }
         (self.tell)(Event::Start("check".into()));
         check(path, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all)))?;
@@ -387,7 +404,7 @@ pub fn check(path: &Path, stop: &Stop, told: impl Fn(u64, u64) + Sync) -> Res<He
     f.seek(SeekFrom::Start(at))?;
     let mut records = Vec::new();
     if !walk(&mut f, at, |r, p| records.push((Record { ..*r }, p)))?.0 {
-        return Err(Fault::Other(t("backup-unfinished")));
+        return Err(Fault::Told("backup-unfinished", Vec::new()));
     }
     let want: HashSet<_> = h.chunks().into_iter().collect();
     let have: HashSet<_> = records.iter().map(|(r, _)| (r.part as usize, r.n)).collect();
@@ -464,6 +481,29 @@ mod tests {
         p
     }
 
+    #[test]
+    fn the_backup_a_headset_has_already() {
+        let d = folder("found");
+        assert_eq!(ident("1ABC").unwrap(), "96254f676ae0a12e");
+        let put = |name: &str, serial: &str, cut: bool| {
+            let p = d.join(name);
+            let text = std::fs::read(file(&d, cut)).unwrap();
+            let at = text.windows(8).position(|w| w == b"\"id\":\"x\"").unwrap();
+            let id = format!("\"id\":\"{}\"", ident(serial).unwrap());
+            std::fs::write(&p, [&text[..at], id.as_bytes(), &text[at + 8..]].concat()).unwrap();
+            std::fs::remove_file(d.join("t.q1backup")).unwrap();
+            p
+        };
+        put("other.q1backup", "another", false);
+        put("cut.q1backup", "1ABC", true);
+        assert!(found("1ABC", &d, None).is_none());
+        let p = put("mine.q1backup", "1ABC", false);
+        assert_eq!(found("1ABC", &d, None).unwrap().0, p);
+        assert_eq!(found("1ABC", Path::new("nowhere"), Some(&p)).unwrap().0, p);
+        assert!(found("", &d, Some(&p)).is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     fn folder(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("q1app-test-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -487,7 +527,7 @@ mod tests {
     #[test]
     fn a_cut_file_says_so() {
         let d = folder("cut");
-        assert_eq!(about(&file(&d, true)), Err(Fault::Other(t("backup-unfinished"))));
+        assert_eq!(about(&file(&d, true)), Err(Fault::Told("backup-unfinished", Vec::new())));
         std::fs::remove_dir_all(d).unwrap();
     }
 

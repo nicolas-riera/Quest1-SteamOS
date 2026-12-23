@@ -36,7 +36,15 @@ pub fn t(key: &str) -> String {
 
 /// t with {0}, {1}... replaced.
 pub fn tf(key: &str, args: &[&str]) -> String {
-    let mut s = t(key);
+    put(t(key), args)
+}
+
+/// The same in English, whatever the app speaks: for the logs, which someone else reads.
+pub fn en(key: &str, args: &[&str]) -> String {
+    put(ALL[index("en")].1.get(key).cloned().unwrap_or_else(|| key.to_string()), args)
+}
+
+fn put(mut s: String, args: &[&str]) -> String {
     for (i, a) in args.iter().enumerate() {
         s = s.replace(&format!("{{{i}}}"), a);
     }

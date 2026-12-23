@@ -33,7 +33,7 @@ component State-label inherits Label {
     vertical-alignment: center;
     color: App.headset == Headset.usb || App.headset == Headset.reverted ? Theme.good
         : App.headset == Headset.away || App.headset == Headset.asleep || App.headset == Headset.other ? Theme.dim : Theme.warn;
-    animate color { duration: 300ms; }
+    animate color { duration: 300ms; easing: ease-in-out; }
 }
 
 component Line inherits Card {
@@ -83,7 +83,7 @@ export component Headset-page inherits Body {
                     if root.wide : HorizontalLayout {
                         spacing: 24px;
                         opacity: root.on ? 1 : 0.5;
-                        animate opacity { duration: 300ms; }
+                        animate opacity { duration: 300ms; easing: ease-in-out; }
                         Battery-reading { }
                         Storage-reading { }
                         System-reading { }
@@ -91,7 +91,7 @@ export component Headset-page inherits Body {
                     if !root.wide : VerticalLayout {
                         spacing: 16px;
                         opacity: root.on ? 1 : 0.5;
-                        animate opacity { duration: 300ms; }
+                        animate opacity { duration: 300ms; easing: ease-in-out; }
                         Battery-reading { }
                         Storage-reading { }
                         System-reading { }
@@ -173,7 +173,7 @@ component Help-row inherits Rectangle {
         Rectangle {
             min-height: 64px;
             background: touch.has-hover && root.enabled ? Theme.hover : transparent;
-            animate background { duration: 150ms; }
+            animate background { duration: 150ms; easing: ease-in-out; }
             accessible-role: button;
             accessible-label: name + ", " + fate;
             accessible-enabled: root.enabled;

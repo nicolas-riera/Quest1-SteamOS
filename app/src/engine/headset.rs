@@ -2,7 +2,6 @@
 //! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
 use super::web::Channel;
 use super::{Fault, Res, Stop, Tell, other};
-use crate::lang::tf;
 use crate::sys;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
@@ -163,7 +162,7 @@ fn read_state(s: &str) -> Res<State> {
 pub fn open_files() -> Res<()> {
     let v: Value = serde_json::from_str(&run("quest1-pc share open")?).map_err(other)?;
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-    let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Other(tf("err-disk", &[&e])))?;
+    let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Told("err-disk", vec![e]))?;
     sys::open(at);
     Ok(())
 }
@@ -215,7 +214,7 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
                 85 | 1202 => break, // the letter is taken after all (a remembered drive)
                 // for some 20 s after the cable was out, Windows still thinks that nobody is there
                 53 | 64 | 1203 if tries < 12 => std::thread::sleep(Duration::from_secs(2)),
-                e => return Err(std::io::Error::from_raw_os_error(e as i32).to_string()),
+                e => return Err(super::plain(&std::io::Error::from_raw_os_error(e as i32))),
             }
         }
     }
@@ -238,10 +237,10 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("gio: {e}"))?;
+        .map_err(|e| format!("gio: {}", super::plain(&e)))?;
     // it asks for the domain, then the password
     let _ = c.stdin.take().unwrap().write_all(format!("WORKGROUP\n{password}\n").as_bytes());
-    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    let o = c.wait_with_output().map_err(|e| super::plain(&e))?;
     let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
     if !o.status.success() && !said.contains("already mounted") {
         return Err(said);

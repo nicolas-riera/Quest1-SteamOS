@@ -191,12 +191,12 @@ mod os {
     pub fn install_driver(told: impl Fn(f32)) -> Result<(), String> {
         let dir = cache_dir().join("driver");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| crate::engine::plain(&e))?;
         let zip = dir.join("driver.zip");
-        crate::engine::web::download(DRIVER, &zip, DRIVER_SHA256, &Default::default(), |n| told(n as f32 / 8_677_774.0 * 0.75)).map_err(|e| e.to_string())?;
+        crate::engine::web::download(DRIVER, &zip, DRIVER_SHA256, &Default::default(), |n| told(n as f32 / 8_677_774.0 * 0.75)).map_err(|e| e.english())?;
         told(0.8);
         // Windows' own tar reads zip files
-        let o = quiet(env("SystemRoot").join(r"System32\tar.exe")).arg("-xf").arg(&zip).arg("-C").arg(&dir).output().map_err(|e| e.to_string())?;
+        let o = quiet(env("SystemRoot").join(r"System32\tar.exe")).arg("-xf").arg(&zip).arg("-C").arg(&dir).output().map_err(|e| crate::engine::plain(&e))?;
         let inf = dir.join(r"oculus-go-adb-driver-2.0\usb_driver\android_winusb.inf");
         if !o.status.success() || !inf.exists() {
             return Err("the driver's archive could not be unpacked".into());
@@ -207,7 +207,7 @@ mod os {
             "$p = Start-Process pnputil -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '/add-driver \"{}\" /install'; exit $p.ExitCode",
             inf.display()
         );
-        let s = quiet("powershell").args(["-NoProfile", "-Command", &script]).status().map_err(|e| e.to_string())?;
+        let s = quiet("powershell").args(["-NoProfile", "-Command", &script]).status().map_err(|e| crate::engine::plain(&e))?;
         // 259: it is there already; 3010: done, a restart of the PC would be welcome
         if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
     }
@@ -337,7 +337,7 @@ mod os {
             "echo '{}' > /etc/udev/rules.d/70-oculus-quest.rules && udevadm control --reload && udevadm trigger --subsystem-match=usb --action=add",
             RULE.replace("\\\"", "\"")
         );
-        let s = quiet("pkexec").args(["sh", "-c", &script]).status().map_err(|e| format!("pkexec: {e}"))?;
+        let s = quiet("pkexec").args(["sh", "-c", &script]).status().map_err(|e| format!("pkexec: {}", crate::engine::plain(&e)))?;
         if s.success() { Ok(()) } else { Err(format!("pkexec: {s}")) }
     }
 

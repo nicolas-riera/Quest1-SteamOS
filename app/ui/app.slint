@@ -50,6 +50,7 @@ export global App {
     in property <string> backup-time;
     in property <string> backup-dir;
     in property <bool> backup-made;
+    in property <string> backup-found;   // one of this headset that the PC has already, "" without one
     in property <bool> backup-unplugged;
     in property <string> backup-why;
     in property <string> backup-help;
@@ -67,7 +68,9 @@ export global App {
     in property <string> usb-in;
     in property <int> dots-out;
     in property <int> dots-in;
-    in property <string> log;
+    in property <string> log; // only while details-open: src/gui.rs, show_log
+    in-out property <bool> details-open;
+    callback read-log();
     in property <Stop> stop;
     in property <string> stop-why;
     in property <string> stop-help;
@@ -121,6 +124,7 @@ export global App {
     callback check-again();
     callback do-backup();
     callback no-backup();
+    callback use-backup();
     callback pick-folder();
     callback open-folder();
     callback cancel-backup();

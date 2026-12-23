@@ -2,14 +2,14 @@
 //! window's thread; the works run on their own and come back through `post`.
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
-use crate::lang::{self, bytes, t, tf};
+use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
 use crate::{covers, film, logs, sound, sys};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,6 +62,9 @@ struct State {
     asked: Option<Instant>,      // when the headset's state was last asked for
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
+    /// One of this headset that the PC has already.
+    found: Option<PathBuf>,
+    log_due: bool,
     picked_backup: Option<PathBuf>,
 }
 
@@ -121,7 +124,14 @@ fn stage(p: Page, value: f32) -> (i32, f32) {
 
 /// The parts of a bar.
 pub fn parts(c: &Course, works: bool) -> Vec<Part> {
-    (0..c.steps.len()).map(|i| Part { weight: c.steps[i].1 as f32, fill: c.fill(i) as f32, working: works && !c.ended && i == c.at }).collect()
+    let sum: f64 = c.steps.iter().map(|s| s.1).sum();
+    let mut start = 0.0;
+    let part = |(i, s): (usize, &(String, f64))| {
+        let p = Part { start: start as f32, weight: (s.1 / sum) as f32, working: works && !c.ended && i == c.at };
+        start += s.1 / sum;
+        p
+    };
+    c.steps.iter().enumerate().map(part).collect()
 }
 
 fn percent(v: f64) -> String {
@@ -234,6 +244,7 @@ impl State {
         self.wall.stop();
         self.wall = Stop::default();
         let stop = self.wall.clone();
+        self.ui().global::<App>().set_wall(model(Vec::new()));
         std::thread::spawn(move || {
             let w = get(&stop);
             if stop.check().is_ok() && !w.is_empty() {
@@ -334,7 +345,8 @@ impl State {
     }
 
     fn take(&mut self, d: scan::Device) {
-        if self.pick.as_ref().is_none_or(|p| p.serial != d.serial) {
+        let new = self.pick.as_ref().is_none_or(|p| p.serial != d.serial);
+        if new {
             self.facts = Facts::default();
             self.build.clear();
             self.estimate = None;
@@ -342,6 +354,9 @@ impl State {
         self.facts.storage = d.storage.max(self.facts.storage);
         logs::line(&format!("headset {} GB, {:?}", d.storage, d.mode));
         self.pick = Some(d);
+        if new {
+            self.look_back();
+        }
         self.net = None;
         self.listed.clear();
         self.show_checks();
@@ -453,6 +468,23 @@ impl State {
         a.set_backup_made(self.backup.is_some());
     }
 
+    /// Is there a backup of this headset already? Its page says so.
+    fn look_back(&mut self) {
+        self.found = None;
+        self.ui().global::<App>().set_backup_found("".into());
+        let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+        let (folder, last) = (self.settings.backups.clone(), self.settings.last_backup.clone());
+        std::thread::spawn(move || {
+            let Some((p, _)) = backup::found(&serial, &folder, last.as_deref()) else { return };
+            post(move |s| {
+                if s.pick.as_ref().is_some_and(|d| d.serial == serial) {
+                    s.ui().global::<App>().set_backup_found(told(&p).into());
+                    s.found = Some(p);
+                }
+            });
+        });
+    }
+
     fn back_up(&mut self) {
         if self.job.is_some() {
             return;
@@ -464,6 +496,7 @@ impl State {
             Job::Backup,
             &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
         );
+        self.ui().global::<App>().set_wall(model(Vec::new()));
         self.turn(Page::BackingUp, 1);
         let (folder, build) = (self.settings.backups.clone(), self.build.clone());
         let in_android = d.mode == scan::Mode::Android;
@@ -493,6 +526,7 @@ impl State {
                 settings::save(&self.settings);
                 self.backup = Some(p);
                 self.show_backup();
+                self.look_back();
                 self.turn(Page::Confirm, 1);
             }
             Err(Fault::Cancelled) => {
@@ -503,7 +537,7 @@ impl State {
                 }
             }
             Err(e) => {
-                logs::line(&format!("backup: {e}"));
+                logs::line(&format!("backup: {}", e.english()));
                 let folder = self.settings.backups.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let (why, help) = match &e {
                     Fault::Room(n) => (tf("backup-full", &[&folder]), tf("backup-full-help", &[&bytes(*n)])),
@@ -585,8 +619,8 @@ impl State {
         match &e {
             Event::Lost(lost) => return self.lost(*lost),
             Event::Log(l) => self.note(l.clone()),
-            Event::Start(n) => self.note(step_name(n)),
-            Event::Done(n) => self.note(tf("line-done", &[&step_name(n)])),
+            Event::Start(n) => self.note(en(&step_key(n), &[])),
+            Event::Done(n) => self.note(en("line-done", &[&en(&step_key(n), &[])])),
             _ => {}
         }
         let before = self.course.at;
@@ -614,7 +648,20 @@ impl State {
         if self.log.len() > 400 {
             self.log.drain(..100);
         }
-        self.ui().global::<App>().set_log(self.log.join("\n").into());
+        // A whole layout of the text for each line stops the window's moves: packages come a hundred a second (2026-12-23).
+        if !self.log_due && self.ui().global::<App>().get_details_open() {
+            self.log_due = true;
+            slint::Timer::single_shot(Duration::from_millis(200), || {
+                with(|s| s.show_log());
+            });
+        }
+    }
+
+    fn show_log(&mut self) {
+        self.log_due = false;
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_log(if a.get_details_open() { self.log.join("\n").into() } else { "".into() });
     }
 
     fn show_course(&mut self) {
@@ -669,7 +716,7 @@ impl State {
         let job = self.job.as_ref().map(|j| j.0);
         self.show_course();
         if lost {
-            self.note(t("unplugged"));
+            self.note(en("unplugged", &[]));
             sys::notify(&t("unplugged"), &t("note-unplugged"));
             match job {
                 Some(Job::Backup) => self.backup_stopped(true, t("backup-unplugged"), t("backup-unplugged-help")),
@@ -727,8 +774,8 @@ impl State {
             }
             Err(e) => {
                 let step = step_name(self.course.step());
-                self.note(tf("line-stopped", &[&step]));
-                self.note(e.to_string());
+                self.note(en("line-stopped", &[&en(&step_key(self.course.step()), &[])]));
+                self.note(e.english());
                 let (why, help, note) = match &e {
                     Fault::Net(_) => (tf("stopped-net", &[&step]), t("stopped-net-help"), t("note-net")),
                     e => (e.to_string(), t("stopped-help"), t("note-stopped")),
@@ -805,7 +852,7 @@ impl State {
                 self.turn(Page::Operation, 0);
             }
             Err(e) => {
-                logs::line(&format!("{job:?}: {e}"));
+                logs::line(&format!("{job:?}: {}", e.english()));
                 self.flash(tf("op-stopped", &[&e.to_string()]));
                 self.turn(if job == Job::Horizon { Page::Horizon } else { Page::Help }, -1);
             }
@@ -835,7 +882,7 @@ impl State {
                         s.known = Some(k);
                         s.show_headset();
                     }
-                    Err(e) => logs::line(&format!("state: {e}")),
+                    Err(e) => logs::line(&format!("state: {}", e.english())),
                 });
             });
         }
@@ -989,15 +1036,19 @@ impl State {
         let a = ui.global::<App>();
         let mut v = Vec::new();
         if let Some(p) = &backup {
-            let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-            let made = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            v.push(Choice { name: t("with-backup").into(), detail: format!("{made}, {}", bytes(size)).into() });
+            v.push(Choice { name: t("with-backup").into(), detail: told(p).into() });
         }
         v.push(Choice { name: t("as-new").into(), detail: "".into() });
         a.set_horizon_choices(model(v));
         a.set_horizon_index(0);
         self.picked_backup = backup;
     }
+}
+
+/// A backup, by its name and size.
+fn told(p: &Path) -> String {
+    let size = std::fs::metadata(p).map_or(0, |m| m.len());
+    format!("{}, {}", p.file_stem().unwrap_or_default().to_string_lossy(), bytes(size))
 }
 
 fn row(d: &scan::Device) -> Device {
@@ -1016,12 +1067,16 @@ pub fn name(release: &str, version: &str) -> String {
 }
 
 pub fn step_name(n: &str) -> String {
+    t(&step_key(n))
+}
+
+/// Its string.
+fn step_key(n: &str) -> String {
     let own = format!("step-{n}");
-    let s = t(&own);
-    if s != own {
-        return s;
+    if t(&own) != own {
+        return own;
     }
-    t(match n {
+    match n {
         "copy" => "backup-copy",
         "check" => "backup-check",
         "erase" => "op-erase",
@@ -1030,7 +1085,8 @@ pub fn step_name(n: &str) -> String {
         "stock" => "op-stock",
         "data" => "op-data",
         _ => "op-restart",
-    })
+    }
+    .into()
 }
 
 /// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
@@ -1140,6 +1196,17 @@ fn wire(ui: &Main) {
             if let Some((_, stop)) = s.job.take() {
                 stop.stop();
             }
+            s.backup = None;
+            s.show_backup();
+            s.turn(Page::Confirm, 1);
+        });
+    });
+    a.on_use_backup(|| {
+        with(|s| {
+            let Some(p) = s.found.clone() else { return };
+            s.settings.last_backup = Some(p.clone());
+            settings::save(&s.settings);
+            s.backup = Some(p);
             s.show_backup();
             s.turn(Page::Confirm, 1);
         });
@@ -1158,6 +1225,7 @@ fn wire(ui: &Main) {
                 s.settings.backups = p;
                 settings::save(&s.settings);
                 s.show_backup();
+                s.look_back();
                 if s.page == Page::BackupStopped {
                     s.back_up();
                 }
@@ -1172,6 +1240,9 @@ fn wire(ui: &Main) {
     });
     a.on_resume(|| {
         with(State::install);
+    });
+    a.on_read_log(|| {
+        with(|s| s.show_log());
     });
     a.on_copy_log(|| {
         with(|s| {
@@ -1232,7 +1303,7 @@ fn wire(ui: &Main) {
             post(move |s| {
                 s.ui().global::<App>().set_disk_busy(false);
                 if let Err(e) = r {
-                    logs::line(&format!("files: {e}"));
+                    logs::line(&format!("files: {}", e.english()));
                     s.flash(e.to_string());
                 }
             });
@@ -1518,18 +1589,20 @@ fn welcome_film(ui: &Main) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let w = ui.as_weak();
     ONCE.call_once(|| {
-        std::thread::spawn(move || loop {
-            while !WELCOME.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            film::play(film::FILM, true, |f| {
-                let _ = w.upgrade_in_event_loop(move |ui| {
-                    if with(|s| s.page == Page::Welcome).unwrap_or(true) {
-                        ui.global::<App>().set_clip(Image::from_rgba8(f));
-                    }
+        std::thread::spawn(move || {
+            loop {
+                while !WELCOME.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                film::play(film::FILM, true, |f| {
+                    let _ = w.upgrade_in_event_loop(move |ui| {
+                        if with(|s| s.page == Page::Welcome).unwrap_or(true) {
+                            ui.global::<App>().set_clip(Image::from_rgba8(f));
+                        }
+                    });
+                    WELCOME.load(Ordering::Relaxed)
                 });
-                WELCOME.load(Ordering::Relaxed)
-            });
+            }
         });
     });
 }
@@ -1605,6 +1678,8 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             release: None,
             release_for: None,
             picked_backup: None,
+            found: None,
+            log_due: false,
         })
     });
     wire(&ui);
@@ -1710,7 +1785,7 @@ fn update_first(first: bool) {
                 });
             }
             Err(e) => {
-                logs::line(&format!("app update: {e}"));
+                logs::line(&format!("app update: {}", e.english()));
                 post(open);
             }
         }

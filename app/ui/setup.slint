@@ -157,7 +157,7 @@ export component Dot inherits VerticalLayout {
         border-radius: 10px;
         border-width: 1.5px;
         border-color: root.on ? Theme.accent : root.enabled ? Theme.outline : Theme.border;
-        Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; opacity: root.on ? 1 : 0; animate opacity { duration: 150ms; } }
+        Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; opacity: root.on ? 1 : 0; animate opacity { duration: 150ms; easing: ease-in-out; } }
     }
 }
 
@@ -301,6 +301,13 @@ component No inherits Card {
 export component Backup-page inherits Body {
     property <bool> wide: self.inner >= 720px;
     Title { text: T.backup; }
+    if App.backup-found != "" : Notice {
+        narrow: !root.wide;
+        title: T.backup-there;
+        text: App.backup-found;
+        tint: Theme.good;
+        Button { text: T.backup-use; clicked => { App.use-backup(); } }
+    }
     if root.wide : HorizontalLayout { spacing: 24px; Yes { width: (root.inner - 24px) / 2; } No { width: (root.inner - 24px) / 2; } }
     if !root.wide : Yes { }
     if !root.wide : No { }
@@ -447,7 +454,8 @@ component Cable inherits Rectangle {
 
 component Details inherits Rectangle {
     vertical-stretch: 0;
-    property <bool> open;
+    property <bool> open <=> App.details-open;
+    function turn() { root.open = !root.open; App.read-log(); }
     background: Theme.deep;
     border-radius: 6px;
     VerticalLayout {
@@ -458,10 +466,10 @@ component Details inherits Rectangle {
             accessible-role: button;
             accessible-label: T.details;
             accessible-expanded: root.open;
-            accessible-action-default => { root.open = !root.open; }
+            accessible-action-default => { root.turn(); }
             Icon { x: 0; width: 12px; height: 12px; source: @image-url("icons/right.svg"); transform-rotation: root.open ? 90deg : 0deg; animate transform-rotation { duration: 200ms; easing: ease-out; } }
             Label { x: 20px; text: T.details; font-weight: 600; vertical-alignment: center; height: 100%; }
-            TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
+            TouchArea { mouse-cursor: pointer; clicked => { root.turn(); } }
         }
         Rectangle {
             height: root.open ? 252px : 0px;
