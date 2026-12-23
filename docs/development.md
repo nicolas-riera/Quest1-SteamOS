@@ -29,6 +29,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `initrd/` | The initramfs: `init` (it also starts the boot logo), `rootsel.sh` (which version of the system boots), a display test, a reboot helper |
 | `device/` | Install scripts run on the headset: Android blobs, HALs, Wi-Fi, Monado, Steam session, SteamVR edits, passthrough, audio, power, identity, memory tuning |
 | `installer/` | Installs and updates, on the headset itself: sources, components, versions side by side; the micro Linux's agent and the PC's side |
+| `app/` | The PC app (Rust, Slint): installs SteamOS and looks after the headset, on Windows, Linux and macOS ([app/README.md](../app/README.md)) |
 | `src/monado/` | The Monado patch: the Quest 1 driver and the display controller target |
 | `src/steamvr-quest1/` | The SteamVR driver: display, lens model, IPD, controllers, camera, dashboard tool |
 | `src/q1track/` | q1trackd: Meta's head and controller tracking into shared memory for Monado |
@@ -48,6 +49,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
 | `src/ksysgpu/` | The Adreno 540 in KDE's System Monitor |
 | `src/memguard/`, `src/memtrim/` | Memory: ends the biggest app (Steam's UI renderer as the last resort) before the system freezes; Steam's UI gives freed heap back |
+| `src/q1pmclient/` | Stand-in for Android's peripheral manager for Meta's `cnss-daemon`: the Wi-Fi comes 5 s sooner at boot |
 | `src/q1wmr/` | q1wmrd: Windows Mixed Reality motion controllers over Bluetooth (inputs, IMU, haptics, battery) for the SteamVR driver |
 | `src/btsdpmtu/` | bluetoothd reads service records with a large MTU: WMR controllers work right after pairing |
 | `src/q1denoise/` | The fan's noise filtered out of the microphone (a LADSPA plugin for PipeWire) |
@@ -92,7 +94,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
 | [The headset from its PC](pc-access.md) | Its files as a disk in the PC's explorer and a terminal in it, over the USB cable: what the PC app calls |
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
-| [PC app](app.md) | The program for Windows and Linux that installs SteamOS and looks after the headset: its design, page by page |
+| [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |
