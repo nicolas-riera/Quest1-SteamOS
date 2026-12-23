@@ -314,7 +314,9 @@ code: 39 s, no boot image written, kept after its two minutes on trial, started 
 
 **2026-12-23, a fourth time**, by the app's own code with nobody at the PC, which gave the headset the version built there itself: 7 min 27 s.
 First start: both controllers, the hands, Steam started once, no failed unit, nothing crashed. `systemd-hwdb-update` took 14 s of it,
-for a database the packages already hold: Holo's own copy in `/etc` is removed at the installation now.
+for a database the packages already hold: Holo's own copy in `/etc` is removed at the installation now (a first start replayed: the
+tracking ready at 12 s instead of 32). Eight starts of SteamVR and Steam in the welcome after it, panels on: 70 to 72 fps each time, Steam
+started once, nothing crashed.
 
 **2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
 the phone sign-in over Bluetooth included, and Steam Link VR worked.
