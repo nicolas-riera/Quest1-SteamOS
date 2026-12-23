@@ -4,6 +4,7 @@ pub mod agent;
 pub mod backup;
 pub mod headset;
 pub mod scan;
+pub mod serve;
 pub mod tools;
 pub mod web;
 pub mod work;

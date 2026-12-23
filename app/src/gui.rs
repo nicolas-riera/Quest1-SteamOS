@@ -69,6 +69,9 @@ struct State {
     asked: Option<Instant>,      // when the headset's state was last asked for
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
+    /// Development: the version built on this PC (web::pack), and whether the page Update shows that one.
+    built: Option<String>,
+    of_built: bool,
     /// One of this headset that the PC has already.
     found: Option<PathBuf>,
     log_due: bool,
@@ -968,6 +971,8 @@ impl State {
             self.asked = Some(Instant::now());
             std::thread::spawn(|| {
                 let r = headset::state();
+                let built = web::pack().map(|p| p.name);
+                post(move |s| s.built = built);
                 post(move |s| match r {
                     Ok(k) => {
                         s.settings.headset = Some(Known {
@@ -1054,7 +1059,12 @@ impl State {
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
-        if let Some(r) = &self.release {
+        a.set_built(self.built.as_ref().filter(|_| on).map_or(String::new(), |b| format!("{} {b}", t("channel-dev"))).into());
+        a.set_update_built(self.of_built);
+        if self.of_built && self.page == Page::Update {
+            a.set_update_title(format!("SteamOS {}", self.next_name()).into());
+            a.set_update_news("".into());
+        } else if let Some(r) = &self.release {
             let title = if self.page == Page::Update {
                 if r.title.is_empty() || r.tag == "test" { format!("SteamOS {}", r.name()) } else { r.title.clone() }
             } else {
@@ -1073,6 +1083,14 @@ impl State {
         strings.set_rollback_do(if previous.is_empty() { t("rollback") } else { tf("rollback-do", &[&previous]) }.into());
     }
 
+    /// What the page Update puts on the headset, as people call it.
+    fn next_name(&self) -> String {
+        match &self.built {
+            Some(b) if self.of_built => format!("{} {b}", t("channel-dev")),
+            _ => self.release.as_ref().map(|r| r.name()).unwrap_or_default(),
+        }
+    }
+
     fn do_update(&mut self) {
         let ui = self.ui();
         let a = ui.global::<App>();
@@ -1080,7 +1098,8 @@ impl State {
         a.set_job_state(t("update-get").into());
         a.set_job_value(0.0);
         a.set_job_detail("0 %".into());
-        let channel = self.channel();
+        let channel = if self.of_built { web::Channel::Local } else { self.channel() };
+        let name = self.next_name();
         let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
         let tell: Tell = Arc::new(move |e| {
             let mut c = bar.lock().unwrap();
@@ -1117,8 +1136,7 @@ impl State {
                 match r {
                     Ok(()) => {
                         a.set_update_state(2);
-                        let tag = s.release.as_ref().map(|r| r.name()).unwrap_or_default();
-                        a.set_update_back(tf("update-next", &[&tag]).into());
+                        a.set_update_back(tf("update-next", &[&name]).into());
                     }
                     Err(e) => {
                         a.set_update_state(0);
@@ -1436,8 +1454,12 @@ fn wire(ui: &Main) {
             }
         });
     });
-    a.on_see_update(|| {
+    a.on_see_update(|built| {
         with(|s| {
+            // (one that is at work, or ready, is the one to see)
+            if s.ui().global::<App>().get_update_state() == 0 {
+                s.of_built = built;
+            }
             s.turn(Page::Update, 1);
             s.show_headset();
         });
@@ -1867,6 +1889,8 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             asked: None,
             release: None,
             release_for: None,
+            built: None,
+            of_built: false,
             picked_backup: None,
             found: None,
             log_due: false,

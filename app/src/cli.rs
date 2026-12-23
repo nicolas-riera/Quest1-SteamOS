@@ -49,6 +49,8 @@ struct Options {
     yes: bool,
     /// A release, though there is a version built on this PC.
     release: bool,
+    /// The one built on this PC, asked for.
+    dev: bool,
     rest: Vec<String>,
 }
 
@@ -65,7 +67,8 @@ pub fn run(args: &[String]) -> ExitCode {
             "--channel" => {
                 let c = it.next();
                 set.test_versions = c.as_deref() == Some("test");
-                o.release = c.as_deref() != Some("dev");
+                o.dev = c.as_deref() == Some("dev");
+                o.release = !o.dev;
             }
             "--device" => o.device = it.next(),
             "--to" => o.to = it.next().map(Into::into),
@@ -518,21 +521,30 @@ impl Cli {
     fn update(&self) -> engine::Res<()> {
         self.there()?;
         let k = headset::state()?;
-        let r = web::release(self.channel())?;
-        if !web::offers(&r, &k.release, &k.version) {
-            println!("{}", t("cli-current"));
-            return Ok(());
-        }
-        println!("{}\n{}\n", bold(&r.title), r.news);
+        // (a version built here only when it is asked for: the headset of someone who builds may well follow the releases)
+        let (channel, next) = if self.o.dev {
+            let built = web::pack().ok_or(Fault::Other("no version built on this PC: tools/pack-local.py makes one".into()))?;
+            let next = format!("{} {}", t("channel-dev"), built.name);
+            println!("{}\n", bold(&next));
+            (web::Channel::Local, next)
+        } else {
+            let r = web::release(self.channel())?;
+            if !web::offers(&r, &k.release, &k.version) {
+                println!("{}", t("cli-current"));
+                return Ok(());
+            }
+            println!("{}\n{}\n", bold(&r.title), r.news);
+            (self.channel(), r.name())
+        };
         let name = crate::gui::name(&k.release, &k.version);
         println!("{}\n", tf("update-keeps", &[&name]));
         self.agree(&t("cli-update-now"))?;
         let (w, bar) =
             self.work("", &[("prep", 1.0), ("pkgs", 10.0), ("frame", 6.0), ("meta", 2.0), ("hands", 1.0), ("ours", 3.0), ("finish", 1.0)], copy_name);
-        let r2 = headset::update(self.channel(), w.tell.clone(), Stop::default());
+        let r2 = headset::update(channel, w.tell.clone(), Stop::default());
         bar.end(r2.is_ok());
         r2?;
-        println!("{} {} {}", good("✓"), good(&t("update-ready")), tf("update-next", &[&r.name()]));
+        println!("{} {} {}", good("✓"), good(&t("update-ready")), tf("update-next", &[&next]));
         if self.agree(&t("cli-restart-now")).is_ok() {
             headset::restart()?;
         }

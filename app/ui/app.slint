@@ -109,6 +109,8 @@ export global App {
     in property <string> update-news;
     in property <string> update-back;    // the version it falls back to
     in property <int> update-state;      // 0 offered, 1 at work, 2 ready
+    in property <bool> update-built;     // it is the version built on this PC, not a release
+    in property <string> built;          // that version, "" without one or without a headset
     in property <string> previous;       // the version before, "" without one
     in property <[Choice]> horizon-choices;
     in property <bool> horizon-ready: true;   // false while the backups are looked for
@@ -148,7 +150,7 @@ export global App {
     callback go(Page);
     callback open-files();
     callback open-shell();
-    callback see-update();
+    callback see-update(bool);           // (the one built on this PC?)
     callback do-update();
     callback restart-headset();
     callback open-release();

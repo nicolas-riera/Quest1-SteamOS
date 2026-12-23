@@ -135,8 +135,8 @@ Rules for installing on the headset:
   library being loaded while it is half written crashes its process.
 - The `device/` scripts are the source of truth. A change made by hand on the headset must end up in a `device/`
   script or a `src/` tree, or it is missing on every installed headset.
-- **Restarts go through the shared lock**: `sh /root/q1restart.sh <who> "<what>" <command...>` (from
-  `device/q1restart.sh`), logged in `/run/q1-restarts.log`. It waits while `/run/q1-user-testing` exists (someone
+- **Restarts go through the shared lock**: `sh /root/q1restart.sh <who> "<what>" <command...>` (copy
+  `device/q1restart.sh` there: an installation does not), logged in `/run/q1-restarts.log`. It waits while `/run/q1-user-testing` exists (someone
   is wearing the headset) or while another worker holds a quiet window (`/run/q1-quiet`).
 - What to restart:
   - layer or driver change → SteamVR only: `quest1-frame restart` (from `device/holo-frame-mode.sh`;
@@ -148,6 +148,47 @@ Rules for installing on the headset:
 - Flag files that the layer or the driver read in `/tmp` must be created **as `steamos`**
   (`runuser -u steamos -- touch ...`): `/tmp` has `protected_regular`, so root-owned files there can't be written
   by Steam's processes, and a root-owned snapshot trigger once made the driver write 5.6 MB every frame.
+
+### Trying what you changed, with the app
+
+The quickest way from a change to a headset that has it as a user would, and the one that finds what a hand-copied file hides.
+The headset runs SteamOS, on the USB cable:
+
+```sh
+python3 tools/pack-local.py     # out/local: the working copy (what is not committed too), and the binaries
+app/build.sh                    # once: the app, in app/ (or `cargo run` in app/)
+```
+
+- `pack-local.py` takes the binaries that `out/` holds (`boot-native-holo.img`, `native-arm64.tar.zst`, `installer.img`: next section)
+  and the others from the published test version. **A change of `device/` or of `installer/update.py` needs no build at all**; one of
+  `src/` needs `native-arm64.tar.zst`, one of `kernel/` or `initrd/` the boot image, one of the micro Linux the installer's image.
+- The app (the one built in the repository, or any with `Q1_LOCAL` naming the folder) then shows **"Dev (local)" and the commit**:
+  - on the headset's page, with "Update": the headset makes that version beside the one in use and starts it at the next restart. It
+    goes back by itself if that one does not run well, or by "Go back" on the page Help. The user's files, games and account stay;
+  - on the page before an installation, chosen already, beside Stable and Test: this one wipes the headset (or its SteamOS).
+- Without a window, on Linux: `q1steamos update --channel dev`.
+- Nothing of it shows without such a folder, and a headset updated this way keeps its own channel (`quest1-update channel`).
+
+It writes the boot partition when the boot image changed: the rule at the end of the next section holds. For a quick look at one
+library, copying it to the headset is still faster (above); what you keep has to work through this path too.
+
+**A fresh installation is not an update.** Its first start is slow, has no map of the room, no calibration files, no playspace and Steam's
+welcome, and each of these has shown faults that nothing else did (2026-12-23: a controller dead, no hands, the floor too low, the
+picture drawn wrong). [installer/README.md](installer/README.md) says how to replay a first start without wiping the headset again.
+
+### The PC app
+
+`app/` (Rust, Slint; [app/README.md](app/README.md) has its files, its build and the command line, [docs/app.md](docs/app.md) what it
+does and why, page by page). What a change there needs:
+
+- **Look at it**: `cargo run --example gallery -- FOLDER 1280x800 en dark [page...]` makes pictures of the pages with made-up contents, no
+  headset, no window on the screen. In 480x600 too, and in a long language (German) and Thai or Japanese.
+- **Words**: every string is a key of `app/lang/en.json`, in all 29 files (`cargo test` compares them). No sentence that
+  explains a title, no warning that talks down to the user. The logs are in English whatever the language.
+- **A feature of the headset** that comes, changes or goes: its tip (`tip-1`... in `app/lang`, shown during an installation) and the
+  website (`site/`, all languages; `site/assets/app` holds the gallery's pictures).
+- The engine (`app/src/engine`) knows no window: `gui.rs` and `cli.rs` both drive it. Its counterpart on the headset is
+  `installer/agent.py` during an installation and `quest1-pc` / `quest1-update` over ssh afterwards ([docs/pc-access.md](docs/pc-access.md)).
 
 ### Building and installing the complete system yourself
 
@@ -172,7 +213,7 @@ for users. The installer is in testing, not public yet. Everything comes from pu
    `/userdata` (the root has ~3 GB free), and know that it touches the live system: it swaps its own libhybris into
    `/opt/hybris` for the build (put back at the end) and installs pacman build dependencies.
 
-   An install otherwise takes these files from the last release.
+   What you do not build comes from the published test version (`tools/pack-local.py`).
 3. **Try it without a headset**, into a file, as root on Linux (an x86 PC needs qemu-user binfmt for aarch64, `unshare`,
    GNU tar, zstd, e2fsprogs):
    ```sh
@@ -181,7 +222,7 @@ for users. The installer is in testing, not public yet. Everything comes from pu
    ```
    Without `--tree` and `--prebuilt` it takes the published sources and binaries. `update.py install` then makes an update
    of it, and `tools/vm/vm.py` starts the result in QEMU with the headset's kernel (docs/updates.md, "Tests").
-4. **Install on a headset**, as the app does (`app/src/engine/work.rs`):
+4. **Install on a headset**: with the app (above), or by hand what it does (`app/src/engine/work.rs`):
    ```sh
    fastboot boot out/installer.img
    python3 installer/remote.py install --accept-wipe    # wipes the headset; ends with boot.img
@@ -200,9 +241,9 @@ Status (2026-12-23): **the whole path has run on the development headset, with t
 headset's own bootloader, update, way back, repair, and the backup put back (installer/README.md, "the whole life of a headset, with
 the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Linux and macOS are still to be tried; on a clean Windows 10 (a
 virtual machine) the headset's USB network comes up by itself, the app has not run there. The owner has since installed it with the app
-on Windows 11 in 8 min 22 s, gone through the whole first setup (the phone sign-in over Bluetooth included), and Steam Link VR worked.
-Between such tests
-it boots the development layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
+on Windows 11 three times (8 to 9 min), gone through the first setup (the phone sign-in over Bluetooth included), and Steam Link VR
+worked. **The development headset now runs that installation**, started by its own bootloader; the older development layout
+(`/data/steamos/holo.img` inside Android's `userdata`, started by `fastboot boot`) is what older pages describe.
 The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
 start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
 root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.

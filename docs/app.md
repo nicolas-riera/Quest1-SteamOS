@@ -33,6 +33,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **The logs are in English**, whatever the app or the PC speaks: they are for whoever helps. An error that the window shows in the
   user's language is written in English (`Fault::english`), Windows' own errors too (`engine::plain`). The window lays the log out
   only while "Details" is open, five times a second at most.
+- **A version built on this PC** ("Dev (local)" and its commit) is offered beside the releases when there is one, for an installation
+  and, on the headset's page, for an update (app/README.md, "Installing what you built"). Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 

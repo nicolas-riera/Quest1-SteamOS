@@ -122,6 +122,7 @@ fn main() {
             a.set_message(message.clone().into());
             a.set_system_next(if next.is_empty() { String::new() } else { tf("version-next", &[next]) }.into());
             a.set_update_title(tf("version-out", &["1.1"]).into());
+            a.set_built("".into());
         })
     };
     let good = checks(&ok, 1 << 40, true);
@@ -273,12 +274,29 @@ fn main() {
         ),
         ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
         ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
+        (
+            "headset-built",
+            Page::Headset,
+            Box::new(|a| {
+                a.set_system_next("".into());
+                a.set_built(format!("{} 2378d5e", t("channel-dev")).into());
+            }),
+        ),
         ("headset-reverted", Page::Headset, home(Headset::Reverted, "state-usb", tf("reverted-help", &["1.1", "1.0"]), "1.1")),
         ("headset-away", Page::Headset, home(Headset::Away, "state-away", tf("away-seen", &["22:41"]), "")),
         ("headset-asleep", Page::Headset, home(Headset::Asleep, "state-asleep", t("asleep-help"), "")),
         ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),
         ("headset-horizon", Page::Headset, home(Headset::Horizon, "state-horizon", t("horizon-help"), "")),
         ("update", Page::Update, Box::new(|a| a.set_update_title("SteamOS 1.1".into()))),
+        (
+            "update-built",
+            Page::Update,
+            Box::new(|a| {
+                a.set_update_built(true);
+                a.set_update_news("".into());
+                a.set_update_title(format!("SteamOS {} 2378d5e", t("channel-dev")).into());
+            }),
+        ),
         ("help", Page::Help, Box::new(|_| {})),
         ("dead", Page::Dead, Box::new(|_| {})),
         ("horizon", Page::Horizon, Box::new(|_| {})),

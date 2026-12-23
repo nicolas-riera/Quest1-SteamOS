@@ -348,7 +348,13 @@ pub fn shell_here(command: &[String]) -> Res<i32> {
 
 /// The new version made beside the one in use, while the headset goes on being used. It starts at the next restart.
 pub fn update(channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
-    follow(&format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), tell, stop)
+    if channel == Channel::Local {
+        let pack = super::web::pack().ok_or(Fault::Other("no version built on this PC".into()))?;
+        let files = pack.serve()?;
+        // through this very connection, and the headset's channel stays as it is. (--again: also over the same commit)
+        return follow(&format!("quest1-update install --again --base {}", files.base()), Some(files.port), tell, stop);
+    }
+    follow(&format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), None, tell, stop)
 }
 
 pub fn rollback() -> Res<()> {
@@ -376,9 +382,15 @@ pub fn restart() -> Res<()> {
     Ok(())
 }
 
-fn follow(command: &str, tell: Tell, stop: Stop) -> Res<()> {
+/// `port`: one of this PC that the headset reaches as its own while the command runs.
+fn follow(command: &str, port: Option<u16>, tell: Tell, stop: Stop) -> Res<()> {
     run("true")?;
-    let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
+    let lent = port.map(|p| format!("127.0.0.1:{p}:127.0.0.1:{p}"));
+    let mut more = vec!["-T", "-o", "BatchMode=yes"];
+    if let Some(l) = &lent {
+        more.extend(["-o", "ExitOnForwardFailure=yes", "-R", l]);
+    }
+    let mut c = ssh(&more);
     sys::hide(&mut c);
     let mut child = c.arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
     let mut why = String::new();

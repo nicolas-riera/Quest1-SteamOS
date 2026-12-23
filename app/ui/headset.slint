@@ -107,14 +107,18 @@ export component Headset-page inherits Body {
         spinning: App.headset == Headset.away || App.headset == Headset.asleep;
         if App.headset == Headset.away : Button { text: T.dead-short; clicked => { App.go(Page.dead); } }
         if App.headset == Headset.reverted : Button { text: T.copy-report-short; clicked => { App.copy-report(); } }
-        if App.headset == Headset.reverted && App.system-next != "" : Button { text: T.retry; kind: Kind.primary; clicked => { App.see-update(); } }
+        if App.headset == Headset.reverted && App.system-next != "" : Button { text: T.retry; kind: Kind.primary; clicked => { App.see-update(false); } }
         if App.headset == Headset.bootloader : Button { text: T.repair; clicked => { App.go(Page.help); } }
         if App.headset == Headset.bootloader : Button { text: T.start-steamos; kind: Kind.primary; clicked => { App.start-steamos(); } }
         if App.headset == Headset.horizon : Button { text: T.install-steamos; kind: Kind.primary; clicked => { App.start(); } }
     }
     if App.headset == Headset.usb && App.system-next != "" : Line {
         title: App.update-title;
-        Button { text: T.see-news; kind: Kind.primary; clicked => { App.see-update(); } }
+        Button { text: T.see-news; kind: Kind.primary; clicked => { App.see-update(false); } }
+    }
+    if App.headset == Headset.usb && App.built != "" : Line {
+        title: App.built;
+        Button { text: T.do-update; clicked => { App.see-update(true); } }
     }
     Line { title: T.files; enabled: root.on; Button { text: T.open-files; enabled: root.on && !App.disk-busy; clicked => { App.open-files(); } } }
     Line { title: T.terminal; enabled: root.on; Button { text: T.open-terminal; enabled: root.on; clicked => { App.open-shell(); } } }
@@ -136,9 +140,9 @@ export component Update-page inherits Body {
     HorizontalLayout {
         spacing: 24px;
         Title { text: App.update-title; horizontal-stretch: 1; }
-        Link { text: T.see-release; clicked => { App.open-release(); } }
+        if !App.update-built : Link { text: T.see-release; clicked => { App.open-release(); } }
     }
-    Card { Label { text: App.update-news; } }
+    if App.update-news != "" : Card { Label { text: App.update-news; } }
     if App.update-state == 0 : Notice { text: App.update-back; tint: Theme.border; }
     if App.update-state == 1 : Card {
         HorizontalLayout { Label { text: App.job-state; font-weight: 600; horizontal-stretch: 1; } Label { text: App.job-detail; color: Theme.dim; wrap: no-wrap; } }

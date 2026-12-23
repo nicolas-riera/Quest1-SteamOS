@@ -17,6 +17,7 @@ headset: [installer/README.md](../installer/README.md).
 | `src/engine/` | what is done to a headset, without any window: `scan` (what is plugged in), `tools` (adb and fastboot), `agent` (the installer on the headset, and the internet lent to it), `work` (install, repair, go back, restore), `backup`, `headset` (one that runs SteamOS), `web` (the releases) |
 | `src/film.rs`, `src/sound.rs`, `src/covers.rs` | the two films of the first page (AV1), the boot animation's sound (Vorbis), the games behind a long work |
 | `src/tips.rs` | the tips shown while an installation runs: their order, how long each stays |
+| `src/engine/serve.rs` | a version built on this PC, given to the headset |
 | `src/flow.rs` | the dots of the cable while an installation runs: when each leaves, how long it takes |
 | `src/sys.rs` | what differs between Windows, Linux and macOS |
 | `examples/lend.rs` | lends an installer its way to the internet, for measurements |
@@ -52,23 +53,24 @@ cargo run               # a debug build, with the adb and fastboot build.sh fetc
 
 ### Installing what you built
 
-When the app finds an installer built on the PC, the page that asks before erasing offers a third version beside Stable and Test, "Dev
-(local)" with its commit, chosen already. It looks for `out/installer.img` in the repository the program was built in, or for the file
-that `Q1_INSTALLER` names. The commit is read from the `manifest.json` beside the image ("dev" without one). Stable and Test always
-take the releases on GitHub.
-
-Such an installer takes the system's files from the last release, unless it is built with `BASE`, the address of a folder made by
-`releases.py pack`. From the repository's root, with `out/` holding `boot-native-holo.img` and `native-arm64.tar.zst` (AGENTS.md,
-"Building and installing the complete system yourself"):
-
 ```sh
-BASE=http://127.0.0.1:8123/ tools/build-boot.sh installer work kernel-out out/installer.img   # Linux or WSL
-python3 tools/ci/releases.py pack out served      # the last commit: its files, manifest.json and tree.zip
-cp served/manifest.json out/                      # its commit, for the app
-python3 -m http.server 8123 --bind 127.0.0.1 --directory served
+python3 tools/pack-local.py       # from the repository's root: a whole version in out/local
 ```
 
-The headset reaches that address through the app, so nothing else is needed on the network.
+It is the working copy as it is now, with the binaries that `out/` holds and the others from the published test version (AGENTS.md,
+"Trying what you changed, with the app"). While the app finds one, it offers "Dev (local)" and its commit:
+
+- on the headset's page, when SteamOS answers there: "Update" puts it beside the version in use, over the USB cable. Same page, same way
+  back as an update from GitHub; the headset's channel does not change;
+- on the page that asks before erasing, beside Stable and Test, chosen already.
+
+It looks in `out/local` of the repository the program was built in, or in the folder that `Q1_LOCAL` names, and takes it once every
+file is as big as its `manifest.json` says. The app gives the files to the headset itself (`src/engine/serve.rs`): to this PC alone,
+those the manifest names and no other. The headset reads them through the ssh connection of the update, or the connections it is lent
+during an installation, so nothing is needed on the network.
+
+An installer alone, `out/installer.img` or the file `Q1_INSTALLER` names, is offered for an installation only. It takes the system's
+files from the last release, or from the address it was built with (`BASE=... tools/build-boot.sh installer`).
 
 `build.sh` puts Google's adb and fastboot inside the program (pinned version, checked) and writes the licences of everything it is
 made of (`licences.py`), shown by the app's settings. Slint is used under its royalty-free licence, which asks for this:

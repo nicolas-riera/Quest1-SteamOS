@@ -195,6 +195,7 @@ COMPONENTS = {
     "q1view": dict(owns=["tools/q1view/"], build=None, tests=["tests/test_q1view.py"],
                    headset="the depth and pictures of a worn headset, and how the room looks in the viewer"),
     # the project's web page and what writes its language pages (issue #90)
+    "pack-local": dict(owns=["tools/pack-local.py"], build=None, tests=["tests/test_pack_local.py"], headset=None),
     "site": dict(owns=["site/", "tools/site_build.py"], build=None, tests=["tests/test_site.py"], headset=None),
     "bootanim": dict(owns=["tools/bootanim/"], build=None, tests=["tests/test_bootanim.py"],
                      headset="the boot animation (q1splash)"),

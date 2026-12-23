@@ -242,6 +242,13 @@ version's own `boot.img`.
 `base=<URL>/` in `/etc/quest1/update.conf`, or `--base`, takes the updates from any folder that holds a release's files
 (`tools/ci/releases.py pack` makes one).
 
+**A version built on a PC, over the USB cable** (2026-12-23): `tools/pack-local.py` makes the folder out of the working copy, and the PC
+app offers it on the headset's page (app/README.md, "Installing what you built"). The app gives the files at an address of the PC's
+own (127.0.0.1), lends that port to the headset for as long as its ssh connection lasts (`ssh -R`), and runs `quest1-update install
+--again --base` with it. All the rest is an update like any other: made beside the version in use, on trial at the next restart, given up
+if it does not run well. An installation gets the same address from the app (`"base"` in `POST /install`, installer/agent.py), which only
+takes 127.0.0.1 there.
+
 To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `installer/sources.json`.
 
 ## Tests
