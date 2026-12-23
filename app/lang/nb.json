@@ -74,6 +74,7 @@
  "checks-look": "Sjekker headsettet",
  "checks-wait": "Vi fortsetter når alt er i orden",
  "check-model": "Modell",
+ "check-rates": "Oppdateringsfrekvens",
  "check-battery": "Batteri",
  "check-bootloader": "Bootloader",
  "check-room": "Plass på PC-en",

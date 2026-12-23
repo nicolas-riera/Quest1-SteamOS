@@ -74,6 +74,7 @@
  "checks-look": "正在检查头显",
  "checks-wait": "问题全部解决后即可继续",
  "check-model": "型号",
+ "check-rates": "刷新率",
  "check-battery": "电量",
  "check-bootloader": "引导加载程序",
  "check-room": "电脑可用空间",

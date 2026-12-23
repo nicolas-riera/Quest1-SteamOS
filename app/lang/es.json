@@ -74,6 +74,7 @@
  "checks-look": "Comprobando tu visor",
  "checks-wait": "Seguimos en cuanto esté todo resuelto",
  "check-model": "Modelo",
+ "check-rates": "Frecuencia de actualización",
  "check-battery": "Batería",
  "check-bootloader": "Bootloader",
  "check-room": "Espacio en este PC",

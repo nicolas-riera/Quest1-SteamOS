@@ -566,6 +566,8 @@ pub struct Facts {
     pub storage: u32,
     pub battery: Option<u32>,
     pub unlocked: Option<bool>,
+    /// What the panels take, in Hz; empty: not known.
+    pub rates: &'static [u32],
 }
 
 pub fn battery(d: &scan::Device) -> Option<u32> {
@@ -588,6 +590,20 @@ fn volts(v: u32) -> u32 {
     T.windows(2).find(|w| mv < w[1].0).map_or(100, |w| if mv <= w[0].0 { w[0].1 } else { w[0].1 + (mv - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0) })
 }
 
+/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 90 and 104 Hz too (docs/direct-scanout.md).
+pub fn rates(d: &scan::Device) -> &'static [u32] {
+    if d.mode == scan::Mode::Android { rates_of(&tools::getprop(&d.serial, "ro.boot.panel_type")) } else { &[] }
+}
+
+/// Meta's own init.monterey.rc says which is which: "SDC panels" and "AUO panels".
+fn rates_of(panel: &str) -> &'static [u32] {
+    match panel.trim() {
+        "1TJ350" => &[72, 90, 104],
+        "1HC350" => &[72],
+        _ => &[],
+    }
+}
+
 /// Is the bootloader unlocked? Android does not say it for sure: the headset goes to its bootloader for a moment, and back.
 pub fn unlocked(d: &scan::Device, stop: &Stop) -> Res<bool> {
     if d.mode == scan::Mode::Android {
@@ -605,7 +621,7 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
     use crate::lang::bytes;
     let busy = |id| Check { id, value: String::new(), help: String::new(), ok: None };
     let model = if f.storage > 0 { format!("Oculus Quest, {} {}", f.storage, t("unit-gb")) } else { "Oculus Quest".into() };
-    vec![
+    let mut l = vec![
         check("model", true, model, String::new()),
         match f.unlocked {
             None => Check { value: t("bootloader-look"), ..busy("bootloader") },
@@ -627,7 +643,12 @@ pub fn checks(f: &Facts, free: Option<u64>, net: Option<bool>) -> Vec<Check> {
             Some(true) => check("net", true, tf("net-ok", &[&bytes(DOWNLOAD)]), String::new()),
             Some(false) => check("net", false, t("net-none"), t("net-help")),
         },
-    ]
+    ];
+    if !f.rates.is_empty() {
+        let hz: Vec<_> = f.rates.iter().map(u32::to_string).collect();
+        l.insert(1, check("rates", true, format!("{} Hz", hz.join(", ")), String::new()));
+    }
+    l
 }
 
 #[cfg(test)]
@@ -674,8 +695,16 @@ mod tests {
     }
 
     #[test]
+    fn the_panels_rates() {
+        let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
+        assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
+        assert_eq!(line("1HC350").unwrap().value, "72 Hz");
+        assert_eq!(line(""), None); // not known: nothing is said
+    }
+
+    #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true) };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72] };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));

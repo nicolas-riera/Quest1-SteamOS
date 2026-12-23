@@ -74,6 +74,7 @@
  "checks-look": "ヘッドセットを確認中",
  "checks-wait": "すべて整ったら次に進みます",
  "check-model": "モデル",
+ "check-rates": "リフレッシュレート",
  "check-battery": "バッテリー",
  "check-bootloader": "ブートローダー",
  "check-room": "PCの空き容量",

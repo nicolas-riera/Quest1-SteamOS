@@ -74,6 +74,7 @@
  "checks-look": "Kontrola headsetu",
  "checks-wait": "Budeme pokračovat, jakmile bude vše v pořádku",
  "check-model": "Model",
+ "check-rates": "Obnovovací frekvence",
  "check-battery": "Baterie",
  "check-bootloader": "Bootloader",
  "check-room": "Místo v PC",

@@ -74,6 +74,7 @@
  "checks-look": "Проверка гарнитуры",
  "checks-wait": "Продолжим, как только всё будет в порядке",
  "check-model": "Модель",
+ "check-rates": "Частота обновления",
  "check-battery": "Аккумулятор",
  "check-bootloader": "Загрузчик",
  "check-room": "Место на ПК",

@@ -74,6 +74,7 @@
  "checks-look": "正在檢查頭戴裝置",
  "checks-wait": "一切處理好後就會繼續",
  "check-model": "型號",
+ "check-rates": "更新頻率",
  "check-battery": "電量",
  "check-bootloader": "啟動載入程式",
  "check-room": "電腦可用空間",
