@@ -25,10 +25,10 @@
 SteamVR runs on the headset itself. Head tracking, the panels, the controllers and the
 Wi-Fi are driven natively.
 
-> **Status: experimental.** There is no release to install yet; the first one is planned before 2027. The PC app installs
-> SteamOS on the development headset in about 8 minutes, and puts its backup of Horizon OS back ([installer/](installer/)):
-> the headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update, and installs
-> them in place. It has been tried on one headset, a 64 GB model; until others have, take this repository as a development log.
+> **Status: in testing.** The installer is not public yet, but it is coming soon. It is a program for the PC: it backs the
+> headset up, installs SteamOS on it in about 8 minutes, and can put Horizon OS back as it was ([installer/](installer/)).
+> The headset downloads SteamOS and Steam from Valve's servers and what it needs of Meta's own Quest 1 update. So far this
+> has run on one headset, a 64 GB model.
 
 ## What works
 
