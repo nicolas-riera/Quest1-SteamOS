@@ -27,6 +27,7 @@ import secrets
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 
@@ -61,9 +62,8 @@ SMB_CONF = """[global]
 	load printers = no
 	printcap name = /dev/null
 	disable spoolss = yes
-	# a PC that left: its connection ends, and smbd with it. Idle with nothing open: after 5 min (Windows reconnects by itself)
+	# a PC that left: its connection ends, and smbd with it (one that does nothing: serve_each)
 	socket options = TCP_NODELAY SO_KEEPALIVE TCP_KEEPIDLE=60 TCP_KEEPINTVL=15 TCP_KEEPCNT=4
-	deadtime = 5
 	server multi channel support = no
 	# the headset writes the same files: the PC must not answer from what it remembers of them
 	smb2 leases = no
@@ -316,36 +316,61 @@ def shell(conn):
     os.execv("/run/holo-init/busybox", ["busybox", "telnetd", "-i", "-l", "/run/holo-init/sh"])
 
 
-def serve_each(listener, start, linger=10):
+def silent_for(conn):
+    """Seconds since anything went either way: tcp_info's last_data_sent and last_data_recv."""
+    v = struct.unpack("4I", conn.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 60)[44:60])
+    return min(v[0], v[2]) / 1000
+
+
+def has_file_open(pid):
+    """A file of the disk, not a folder: Windows keeps the root of a drive open as long as the drive is there."""
+    for fd in glob.glob("/proc/%d/fd/*" % pid):
+        try:
+            if os.readlink(fd).startswith(ROOT + "/") and not os.path.isdir(fd):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def serve_each(listener, start, linger=10, idle=None):
     """A process per connection, until none is left; systemd listens again then. (Its own Accept=yes needs SO_COOKIE: kernel
-    4.12.)"""
+    4.12.) idle: a connection silent for that many seconds, with no file open, is ended; Windows makes a new one at the next
+    use of the drive."""
     awake, woken = socket.socketpair()
     awake.setblocking(False)
     signal.set_wakeup_fd(awake.fileno())
     signal.signal(signal.SIGCHLD, lambda *_: None)
-    children = set()
+    children = {}
     while True:
-        ready, _, _ = select.select([listener, woken], [], [], None if children else linger)
-        if not ready:
+        ready, _, _ = select.select([listener, woken], [], [], (idle and idle / 5) if children else linger)
+        if not ready and not children:
             return
         if woken in ready:
             woken.recv(4096)
-            children = {p for p in children if os.waitpid(p, os.WNOHANG)[0] == 0}
+        for pid, conn in list(children.items()):
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                children.pop(pid).close()
+            elif idle and silent_for(conn) > idle and not has_file_open(pid):
+                os.kill(pid, signal.SIGTERM)
         if listener in ready:
             conn, _ = listener.accept()
-            if len(children) < 8:
-                pid = os.fork()
-                if pid == 0:
-                    try:
-                        signal.set_wakeup_fd(-1)
-                        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-                        # an smbd that ends sends SIGTERM to its whole group: not to the other connections, nor to us
-                        os.setsid()
-                        start(conn)
-                    finally:
-                        os._exit(1)
-                children.add(pid)
-            conn.close()
+            if len(children) >= 8:
+                conn.close()
+                continue
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    signal.set_wakeup_fd(-1)
+                    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                    # an smbd that ends sends SIGTERM to its whole group: not to the other connections, nor to us
+                    os.setsid()
+                    for c in children.values():
+                        c.close()
+                    start(conn)
+                finally:
+                    os._exit(1)
+            children[pid] = conn
 
 
 def serve_pair(listener, linger=3, answer=pair):
@@ -407,7 +432,7 @@ def main(a):
         change_key(key, a[1] == "add")
     elif len(a) == 2 and a[0] == "serve" and a[1] in ("pair", "share", "shell"):
         # (StandardInput=socket: the listening socket)
-        {"pair": serve_pair, "share": lambda s: serve_each(s, smbd), "shell": lambda s: serve_each(s, shell)}[a[1]](
+        {"pair": serve_pair, "share": lambda s: serve_each(s, smbd, idle=300), "shell": lambda s: serve_each(s, shell)}[a[1]](
             socket.socket(fileno=os.dup(0)))
     elif len(a) == 2 and a[0] == "share" and a[1] in ("open", "close", "status"):
         print(json.dumps({"open": share_open, "close": share_close, "status": share_status}[a[1]]()))

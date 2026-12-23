@@ -114,6 +114,37 @@ def test_a_process_per_connection_and_none_without(listener):
         time.sleep(0.1)
 
 
+@pytest.mark.skipif(not hasattr(socket, "TCP_INFO") or not hasattr(os, "fork") or not os.path.isdir("/proc/self/fd"), reason="Linux")
+def test_an_idle_connection_ends_but_not_with_a_file_open(listener, tmp_path, monkeypatch):
+    monkeypatch.setattr(pc, "ROOT", str(tmp_path))
+    (tmp_path / "file").write_text("x")
+
+    def start(conn):
+        what = conn.recv(1)
+        kept = os.open(str(tmp_path / "file") if what == b"f" else str(tmp_path), os.O_RDONLY)
+        conn.sendall(b"open\n")
+        conn.recv(1)
+        os.close(kept)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            pc.serve_each(listener, start, linger=1, idle=1)
+        finally:
+            os._exit(1)
+    try:
+        with socket.create_connection(listener.getsockname()) as film, socket.create_connection(listener.getsockname()) as drive:
+            film.sendall(b"f")
+            drive.sendall(b"d")
+            assert film.recv(9) and drive.recv(9)
+            drive.settimeout(10)
+            assert drive.recv(1) == b""  # ended
+            assert not select.select([film], [], [], 1)[0]
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
 def test_authorized_keys_keep_the_others(tmp_path):
     f = tmp_path / "ssh" / "authorized_keys"
     other = "# mine\n" + 'from="192.168.77.1" ' + key(b"o", "other") + "\n"
