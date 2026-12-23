@@ -25,7 +25,7 @@ Four things are easy to mix up:
 
 | | What it is | Who runs it | How often |
 | --- | --- | --- | --- |
-| **The app** (`Quest1-SteamOS.exe`) | puts SteamOS on a headset that runs Meta's system | the user, on a PC | once |
+| **The app** (`Quest1-SteamOS.exe` on Windows) | puts SteamOS on a headset that runs Meta's system | the user, on a PC | once |
 | **An update** (`quest1-update`) | brings an installed headset to the last published version | the headset itself, over Wi-Fi | when the user asks for it in Steam's settings |
 | **A release** (`v1.2.3`) | what both of them download of ours, on the [releases page](https://github.com/nicolas-riera/Quest1-SteamOS/releases) | a code owner publishes it | when a version is worth giving |
 | **The test version** (`test`) | the same files, of the last push: what the next release will be made of | GitHub Actions replaces it | at each push to `main` that changes what a headset gets |
@@ -61,7 +61,8 @@ that all versions share. That is why an update can be interrupted, and why going
 - Every day `sources.yml` checks that what an install takes from Valve and Meta's mirror is still there.
 
 A release holds `manifest.json`, `native-arm64.tar.zst`, `boot-native-holo.img`, `installer.img`, `tree.zip` (the commit's
-sources) and, once it is ready, the PC app `Quest1-SteamOS.exe` (the button's "app" box builds and attaches it). There is no
+sources) and, once it is ready, the PC app: `Quest1-SteamOS.exe`, `Quest1-SteamOS-x86_64.AppImage` and `Quest1-SteamOS.dmg`
+(the button's "app" box builds and attaches them). There is no
 image of the whole system in it and there cannot be: it would hold Valve's and Meta's software, which each headset downloads
 from its owner.
 

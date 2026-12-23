@@ -154,7 +154,8 @@ Rules for installing on the headset:
 Since 2026-12-22 the headset installs and updates **itself, in place**: no system image is built or flashed any more, and
 the PC needs 300 MB. [installer/README.md](installer/README.md) has the design and the measurements,
 [docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The PC
-app (`app/`, Rust, Windows and Linux) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
+app (`app/`, Rust, Windows, Linux and macOS; built by `app/build.sh`, the macOS build never tried on a Mac) runs the same steps
+for users. The installer is in testing, not public yet. Everything comes from public downloads, each checked against a hash pinned in
 `installer/sources.json`; no Meta or Valve file is in the repository.
 
 1. **Boot image and installer image** (x86_64 Debian/Ubuntu or WSL 2, packages listed at the top of
@@ -197,7 +198,8 @@ app (`app/`, Rust, Windows and Linux) runs the same steps for users. Everything 
 
 Status (2026-12-23): **the whole path has run on the development headset, with the app**: backup, installation, start by the
 headset's own bootloader, update, way back, repair, and the backup put back (installer/README.md, "the whole life of a headset, with
-the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Windows 10 and Linux are still to be tried. Between such tests
+the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Windows 10, Linux and macOS are still to be tried. The owner has since installed it with the app on Windows 11
+in 8 min 22 s, gone through the whole first setup (the phone sign-in over Bluetooth included), and Steam Link VR worked. Between such tests
 it boots the development layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
 The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
 start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
