@@ -209,7 +209,7 @@ export component Wrong-page inherits Body {
 }
 
 export component Checks-page inherits Body {
-    Title { text: App.checks-ok ? T.checks-ok : T.checks-not; }
+    Title { text: App.checks-ok ? T.checks-ok : App.checks-busy ? T.checks-look : T.checks-not; }
     Rectangle {
         vertical-stretch: 0;
         background: Theme.panel;
@@ -241,7 +241,7 @@ export component Checks-page inherits Body {
             }
         }
     }
-    if !App.checks-ok : Waiting { text: T.checks-wait; }
+    if !App.checks-ok && !App.checks-busy : Waiting { text: T.checks-wait; }
     Filler { }
     Buttons {
         Button { text: T.back; clicked => { App.back(); } }
@@ -334,7 +334,7 @@ export component Backing-up-page inherits Body {
     Work-card { title: T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
     Notice { title: T.do-not-unplug; }
     Filler { }
-    Buttons { Button { text: T.cancel; clicked => { App.cancel-backup(); } } }
+    Buttons { Button { text: T.cancel; solid: true; clicked => { App.cancel-backup(); } } }
 }
 
 export component Backup-stopped-page inherits Body {

@@ -43,6 +43,7 @@ export global App {
     in property <string> wrong-name;
     in property <[CheckLine]> checks;
     in property <bool> checks-ok;
+    in property <bool> checks-busy;      // nothing is wrong so far, something is still being looked at
 
     // --- the backup
     in property <string> backup-size;

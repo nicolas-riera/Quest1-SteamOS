@@ -22,8 +22,9 @@ const MAGIC: &[u8] = b"Q1BACKUP1\n";
 pub const PARTS: &[&str] = &["boot_a", "boot_b", "system_a", "system_b", "userdata"];
 pub const EXTENSION: &str = "q1backup";
 const WORKERS: usize = 3;
-/// Bytes a second through the cable, for the time told before it starts.
-pub const SPEED: u64 = 60_000_000;
+/// Bytes a second through the cable, for the time told before it starts: 40 MB/s measured on a USB 2 port (2026-12-23), where the port
+/// is the limit.
+pub const SPEED: u64 = 40_000_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Part {

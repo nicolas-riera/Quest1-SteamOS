@@ -28,11 +28,12 @@ export component Button {
     in property <Kind> kind: Kind.secondary;
     in property <bool> enabled: true;
     in property <bool> small;
+    in property <bool> solid; // over the covers
     callback clicked;
     property <color> fill: !enabled ? (kind == Kind.secondary ? transparent : Theme.panel)
         : kind == Kind.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
         : kind == Kind.danger ? (touch.has-hover ? Theme.danger-hover : Theme.danger)
-        : touch.has-hover ? Theme.hover : transparent;
+        : touch.has-hover ? Theme.hover : solid ? Theme.bg : transparent;
     height: small ? 44px : 48px;
     min-width: row.min-width;
     preferred-width: row.preferred-width;

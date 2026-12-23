@@ -357,6 +357,7 @@ impl State {
         });
         a.set_checks(model(rows.collect()));
         a.set_checks_ok(l.iter().all(|c| c.ok == Some(true)));
+        a.set_checks_busy(l.iter().any(|c| c.ok.is_none()) && !self.failing());
         self.bars();
     }
 
@@ -569,7 +570,7 @@ impl State {
         match &e {
             Event::Lost(lost) => return self.lost(*lost),
             Event::Log(l) => self.note(l.clone()),
-            Event::Start(n) => self.note(t(&format!("step-{n}"))),
+            Event::Start(n) => self.note(step_name(n)),
             Event::Done(n) => self.note(tf("line-done", &[&step_name(n)])),
             _ => {}
         }
@@ -1020,12 +1021,12 @@ pub fn shown(c: [u8; 3]) -> [u8; 3] {
     if top < 1.0 { [0x24, 0x36, 0x4b] } else { c.map(|v| (v as f32 * 255.0 / top) as u8) }
 }
 
-/// A folder as people read it: "Documents\Quest1-SteamOS".
+/// A folder as people read it: "Documents\Quest1-SteamOS", or the whole of it when it is somewhere else.
 fn short(p: &std::path::Path) -> String {
     let home = sys::documents();
-    match (p.strip_prefix(home.parent().unwrap_or(&home)), p.to_string_lossy()) {
-        (Ok(s), _) => s.to_string_lossy().into_owned(),
-        (_, all) => all.into_owned(),
+    match p.strip_prefix(&home) {
+        Ok(rest) => std::path::Path::new(home.file_name().unwrap_or_default()).join(rest).to_string_lossy().trim_end_matches(['\\', '/']).to_string(),
+        Err(_) => p.to_string_lossy().into_owned(),
     }
 }
 
