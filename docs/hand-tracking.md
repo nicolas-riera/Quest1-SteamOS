@@ -1078,3 +1078,33 @@ answer of 2026-12-04 was the scene application's.
 **A short loss of the hand: left as it is.** While the hand is lost (under 0.3 s) the driver publishes nothing. Drawn on from its
 last samples instead, the simulator's "reach, tracking lost" came out the same (error 66.9 and 67.4 mm, 60.6 and 61.0 on other
 seeds), so the driver was not changed.
+
+## 2026-12-23 The hands asked for and never there; a hand on a controller
+
+**The first start after the owner's reinstallation had no hand at all**, with hand tracking on by default. `q1handsd` had asked for
+the hands five times in four minutes (`hand_tracking_enabled -> true`), trackingservice never followed: the camera mode stayed
+`default`, the v72 engine was never started (`v72 hands: start` missing), while the head and the right controller worked. The next start
+was fine. The change of the preference did not reach trackingservice; why is not known:
+
+| Replayed on the headset | The hands |
+| --- | --- |
+| without the preferences' database | come |
+| trackingservice started 0, 0.2, 0.4, 0.6, 0.8, 1, 1.5 and 2.5 s after a new database's settingsserver | come, 8 of 8 |
+| left controller dead (docs/controllers-native.md, "Announced once its calibration is there") | come |
+| `/data` as after an installation, the hand engine's drop-in written during the start (systemd reloads) | come |
+| the same with udev 20 s late | come |
+
+Found on the way: settingsserver refuses the key for up to 2.6 s after it starts (`[hand_tracking_enabled ] has wrong type`), and
+`q1handsd` did not look at the answer.
+
+So `q1handsd` looks at the result (`src/q1track/q1hands_asked.h`): the hands asked for, the head tracked, and no hands mode after
+1.5 s: asked again (off, then on); after three times, `holo-android-tracking restart`, twice in a boot at most. The whole stack and not
+trackingservice alone: with that one alone the room view stayed black at times (seen by the owner). Checked on the headset with an `oculuspreferences`
+that answers "stored" and does nothing: asked again after 1.5 s, the stack started again after 6 s, the hands there 11 s after they were
+asked for; with a fault that stays, two restarts and no more.
+
+**A hand on a controller that lies still.** The hands came while a controller was held without moving (the Windows Mixed Reality ones
+have no touch sensors, so nothing says that they are held). `src/steamvr-quest1/hand_hold.h`: a hand seen for 0.4 s within 12 cm of where a
+controller was put down holds it: back to the controllers, and no new try before one moves. And a controller that is awake but was
+never seen by the cameras has no known place, as in the first seconds of a session: 10 s of rest instead of 2 before the hands. This is
+a first step: the hands are only seen once their mode began, so the controllers go away for a moment. Not checked worn.

@@ -2947,5 +2947,7 @@ Measured on the headset: 4 processes, each with 60 children that end at the same
 One child at a time, the old kernel missed 1 end in 140 000: rare on an idle headset, enough at the start, where hundreds of programs end
 together. Anything else that systemd starts could be hit the same way (a oneshot that never finishes).
 
-Also: `sys-subsystem-net-devices-usb0.device` now has `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
+(Replaced the same day: at the first start of an installation udev came to usb0 after 24 s, and the 10 s gave the sockets up for good. The
+device unit starts them now and nothing waits for them, docs/pc-access.md.)
+Also: `sys-subsystem-net-devices-usb0.device` had `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
 never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.
