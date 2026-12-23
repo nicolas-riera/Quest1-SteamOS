@@ -490,3 +490,125 @@ ls /opt/steamvr/resources/rendermodels/ | grep quest2   # oculus_quest2_controll
 5. The Quest 1 right controller at the same time; then hands, and a WMR controller if one is at hand, swapping while
    running.
 6. Steam Link VR: the PC's SteamVR shows a Quest 2 controller on the left and the buttons work.
+
+## 10. Quest 3 Touch Plus controllers: can they work? (2026-12-23, issue #78)
+
+Status: **not tried; most likely stopped at the pairing, by the Quest 1's SyncBoss firmware.** Everything below was read off the
+headset, in Meta's files (the Quest 1's OTA, the Quest 2's v72 OTA, as `installer/sources.json` pins them) and in
+[Noculus-VR/TouchPlus-on-Quest-1](https://github.com/Noculus-VR/TouchPlus-on-Quest-1) (a patched Quest 1 `libsyncboss.so` and a probe
+script, November 2026, "only limited pairing has been achieved"; nothing of it is in this repository). [R] = read, [G] = guess.
+
+### Which controller it is to Meta's software
+
+* A retail Touch Plus advertises radio hardware byte **0x17** (23) to a Quest 1 [R, Noculus' probe script: its patched builds map
+  type 23].
+* The Quest 1's `libsyncboss.so` (built 2022-10-27, v2.28.0) knows one controller, LCON (0x11); its type names stop at Raven (8);
+  nothing in it names 0x17 [R].
+* The Quest 2's last `libsyncboss.so` (v72, built 2025-01-16) has an entry for 0x17: device type 11, "Ruby PRQ", files
+  `ruby_prq_archive.bin` and the elk/deerfly firmware of two chips; 0x16 is "Ruby" (type 6), 0x23 "Coulee" (type 10), 0x15 "Starlet"
+  (type 5) [R]. v72's tracking engine calls Ruby PRQ the final Ruby device type (`constellation.device_type.rubyprq_as_final_device_type`)
+  [R]. So **Touch Plus = Ruby PRQ** [G, strong]. Starlet, with SLAM strings in the tracking engines and a Wi-Fi component in its
+  version file, looks like the Touch Pro [G].
+* Every field of the Ruby PRQ entry that the Quest 1's library reads is the Jedi's (side codes 0 left 1 right, pairing mode 1, IR LED
+  flag 1), except the type, the files and the radio decoder [R]. So the q1jedi way (a copy of LCON's entry with another hardware byte,
+  the Jedi's device type 4 for the HAL and `trackingservice`, as Noculus does) is what the Quest 1's library can take.
+
+### (a) The radio: pairing first, and it is the wall
+
+* On the Quest 1 **the pairing is done by the SyncBoss MCU** (nRF52), on one command from the host (`0xca`: the advertised type, a
+  zero, and a "secure" byte). The host's `input_pair` always sends that byte 0: the Quest 1's build has the secure path compiled out
+  ("Device type 0x%x supports secure pairing but host does not", then "Using legacy pairing") [R].
+* The Quest 1's MCU firmware (`/vendor/firmware/syncboss.bin`, built 2022-10-27, nRF SDK 12, sha1 `464ab56f...`) has no ECDH code; its
+  one string on it is "Secure pairing not supported" [R].
+* The Quest 2's v72 MCU firmware has ECDH pairing (`ecdh_pairing.c`, per-device keys, "ECDH failed - falling back on global key"),
+  and the v72 `libsyncboss` refuses to pair any type whose entry is not ECDH-capable: there is no legacy path left on that side [R].
+* Noculus' third build "treats a non-zero firmware status in the pair reply as success": the Quest 1's MCU got as far as the device
+  management connection to a Touch Plus, then the pairing step answered an error [R, their script's own notes; the status value is
+  not published].
+* So: the Touch Plus most likely refuses (or half-does) the legacy pairing the Quest 1's MCU offers [G]. **If it does, nothing on the
+  host can change it**: the exchange runs inside the MCU's firmware, and writing that firmware is out (AGENTS.md section 2). The pairing
+  attempt of the test plan (step 3) settles it.
+
+If it pairs, what follows is small [R, the v72 library's "crystal" decoder (Ruby) against its "rainier" one (Jedi) and the Quest 1's
+own processor]:
+
+* battery (chunk 0), IMU (1, 18 bytes), stick (2), trigger and grip (3), buttons (4), state (6) and chunks 8, 9, 11 have the Jedi's
+  sizes; their meaning is taken to be the same [G];
+* the touch chunk (5) is 4 bytes; bits 0-4 the touches of A/X, B/Y, stick, **thumb rest, trigger** (bits 3 and 4 the other way round
+  from a Jedi), bits 5-9 their proximity as a Jedi's, bits 10-11 a sixth pair the Quest 1's record has no field for; bytes 2-3 two
+  analog values only later records carry. `q1tp_touches` (`src/q1track/q1touchplus.h`) decodes it;
+* chunks 7 and 10 are unknown to crystal, 14, 15 and 17-21 are new: the Quest 1's processor logs an unknown chunk (rate-limited) and
+  goes on with the packet [R], so they cost nothing;
+* the firmware version check must answer "up to date" (a mismatch drops all the controller's data) and every firmware update stays
+  refused: q1jedi already patches the update out for every controller and refuses `syncboss_input_update_firmware`, the only firmware
+  function the sensors HAL imports (its `syncboss_internal_*_force_*_update` exports are imported by nothing) [R]; the entry's
+  firmware names point to no file;
+* haptics (register 0x97) and the IMU scales (register `imu_config`) are taken to be the same registers [G].
+
+### (b) The position
+
+* The IR LEDs are synchronised by the same radio mechanism as the Jedi's (the 60 Hz flag in the buttons chunk, the host setting the
+  LED period on a shutter mismatch), and the entry's IR LED flag is the Jedi's [R]. Whether the Quest 1's cameras see them well: not
+  known [G].
+* The LED model is per controller, in its factory calibration (8168 bytes for a Touch Plus, Noculus), which the HAL reads over the
+  radio into `controllercal/` [R for the path, G for the content]. The Quest 1's tracking engine names `CONTROLLER_RUBY_LEFT/RIGHT`
+  but has no Ruby PRQ and no Ruby model; v72's engine has both, with an 8-point Ruby LED model built in [R]. Whether the Quest 1's
+  `trackingservice`, told "Jedi", takes a Ruby calibration: not known. If it refuses it, the controller gets no pose and no buttons
+  in Meta mode, as at the first start without calibration files (section 4) [G].
+* Fallbacks if Meta's tracker refuses: 3DoF from the controller's IMU (Monado's IMU mode, which would need this library preloaded),
+  or our own WMR tracker fed with the LED model from the calibration file. Both are real work; neither is started.
+
+### (c) SteamVR
+
+* SteamVR's files (an arm64 build with the Frame's drivers, read on the PC; step 0 checks the headset's) have
+  `oculus_quest_plus_controller_left/right`, whose aim, grip, hand grip and tip are the Quest 2 model's [R].
+  No SteamVR file names a Quest 3 model number; "Meta Quest 3 (Left Controller)" is a guess [G].
+* Done, tested for both hands: `controller_kind.h` (device type 11 = a Quest 3 controller: model number, render model, tip) and Steam
+  Link VR's `quest1_vrlink_kind` (what the PC is told).
+* Left for the integration: `controllers.cpp` to take `q1kind::KindOf(HandType(...))` where it takes `type == JEDI` now; the list
+  (`/run/q1track/controllers`, fakelogd) and q1trackd's per-pose type to carry 11 for a Touch Plus, which needs libq1jedi to say which
+  connected controller has radio byte 0x17 (the HAL's own log line will say type 4).
+
+### What libq1jedi needs for it (not done until step 3 passes)
+
+`src/q1track/q1touchplus.h` has the logic, with its unit test: the entry (`q1tp_entry`), the table `{LCON, Jedi, Touch Plus, NULL}`
+(`q1tp_table`, written last), the version check skipped for both (`q1tp_skip_version_check`), the touches by radio type
+(`q1tp_decode_touches`). In `q1jedi.c`: a 4-slot table and a second entry, `up_to_date()` through `q1tp_skip_version_check`, and
+`touches()` through `q1tp_decode_touches` with the radio type at `dev+16`. The all-or-nothing check stays `q1jedi_check`: same library,
+same bytes. It waits because with the entry in, Steam's "Add controllers" page would pair a Touch Plus held in pairing mode
+(`q1-pair-hal watch` pairs the first one it finds), which takes it from its Quest 3 (step 3).
+
+### Test plan, least risky first
+
+Each step: what it changes, how to undo it, what says yes. Stop at the first no. No step writes a firmware, anywhere.
+
+0. **Read only** (nothing changes). On the headset:
+   ```
+   sha1sum /android/system/vendor/lib64/libsyncboss.so      # 85a1788113f1faff2af91cd204f9d59a01e1040a
+   sha1sum /android/system/vendor/firmware/syncboss.bin     # 464ab56fbdcb24cf7c89ca4cbea800483093b7e9
+   ls /opt/steamvr/resources/rendermodels/ | grep quest_plus # oculus_quest_plus_controller_left, _right
+   journalctl -u android-sensors-hal -b | grep -i -m5 "version"
+   ```
+   Yes: both sums, both models. A different `syncboss.bin` means the MCU may run another firmware: stop and read it first.
+1. **Advertisement only**, no pairing. One Touch Plus in pairing mode (left: Menu + Y, right: Meta + B, until the LED blinks [G: the
+   Quest 2's buttons]), then `/usr/local/libexec/q1-pair-hal scan --raw` and
+   `journalctl -u android-sensors-hal --since -2min | grep -i -E "hardware type|advert"`. It holds the HAL's management client: the
+   Quest 1 controllers drop and come back in ~1 s (docs/controller-pairing.md). Undo: none needed; let the Touch Plus time out.
+   Yes: one advertiser listed (type 0, as the stock library has no entry for it) and "Unexpected pulsar hardware type received: 23".
+   Do not write its address anywhere.
+2. **Install the entry** (a build of libq1jedi with the integration above), reboot, pair nothing. Yes: "Quest 2 controllers known"
+   and a Touch Plus line in the HAL's journal, head tracking and the Quest 1/Quest 2 controllers as before. Undo: put the previous
+   `libq1jedi.so` back (or remove it) and reboot.
+3. **The pairing**, the step that decides (a). It writes the MCU's pairing list and the Touch Plus's bond: **the Touch Plus will need
+   pairing again with the Quest 3.** Touch Plus in pairing mode, `q1-pair-hal scan` (one id), `q1-pair-hal pair <id>`, then
+   `journalctl -u android-sensors-hal --since -2min | grep -E "pairing|fw status|status"`.
+   Yes: "Using legacy pairing.", result 0, no "fw status", then a connection ("hardware type 4") a few seconds later. No: "Failed to
+   pair with device with fw status N": write N in this section, stop; (a) is then closed unless Meta's MCU firmware changes, which
+   this project will not do. Undo: `q1-pair-hal unpair <id>` if it was added, re-pair the Touch Plus on the Quest 3.
+4. **The data** (if 3 passed), not worn: buttons, touches (thumb rest and trigger in particular), stick, trigger, grip, battery, a
+   vibration, in SteamVR's Test Controller page and the HAL's journal ("Unknown chunk type" lines are expected and harmless). The IMU
+   at rest: no drift in Monado's 3DoF.
+5. **Meta's tracking**: `ls -l /data/vendor/misc/sensors/controllercal/` (a new ~8 KB file), `journalctl -u android-trackingservice |
+   grep -i -E "calibration|unsupported|controller"`. Yes: no refusal; then worn, the position near the edges of the view and close to
+   the face. No: (b) needs a fallback (above).
+6. SteamVR and Steam Link VR: the Quest 3 model in the hand, then on the PC.
