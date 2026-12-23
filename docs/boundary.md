@@ -495,6 +495,13 @@ It did not happen again that day, so this is read from the logs, not measured.
   second, a moving head: 1.8 mm at most between two samples, 30 mm before.
 - **The next time leaves a trace**: `/var/log/quest1-map.log` has each absorbed step (one line a second at most) and counts the
   "slides", errors of 2 cm and more spread over 32 ms, which are not absorbed.
+- **The room never leans** (2026-12-23, evening). Seen worn: the headset put on, and the whole VR world tilted, until it came
+  right by itself. The log has it: two jumps absorbed as the headset was put on (3 mm and 2.4 degrees, then more), a correction of
+  8.7 degrees, most of it sideways, and 50 s before it was back to none, because it only moves while the map tracks. The engine's
+  frame is gravity-aligned whatever map it is in, so its idea of "down" is never to be corrected. The correction's lean is now cut to
+  2 degrees when a jump is absorbed and goes to none at 2 degrees a second, with or without a target, turning about the head; its
+  heading and place are absorbed as before. `q1room_test.c`, case 9: 8.7 degrees for good before, 1.9 at most and none within 1.5 s
+  now. Not yet seen worn.
 
 ## The floor found by the cameras (2026-12-23)
 

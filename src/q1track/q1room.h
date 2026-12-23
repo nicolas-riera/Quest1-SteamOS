@@ -25,6 +25,11 @@
  * engine's odometry), until anchors or the saved map give the target again; then C slews (or snaps) to it. After a
  * gap in tracking (standby, cameras covered) nothing is carried: the head may have moved meanwhile.
  *
+ * E is gravity-aligned in every context, so C is a heading and a place, never a slope. Until 2026-12-23 a jump was
+ * absorbed whole: at the headset being put on, two "jumps" of a few degrees went into C, and the whole VR world leant by
+ * up to 8.7 degrees for 50 s. The slope of C is now held under ROOM_TILT_DEG (enough to hide two submaps that
+ * disagree a little) and always goes back to none, target or not; it turns about the head, which stays where it is.
+ *
  * Pose7 = quaternion x,y,z,w then position x,y,z (OVR::Pose<float> layout).
  */
 #pragma once
@@ -313,6 +318,43 @@ static void room_world_changed(struct room *r, const uint8_t *world, int have)
 #define ROOM_SLIDE_M 0.02f
 #define ROOM_GAP_NS 100000000LL   /* samples further apart than this are not compared */
 #define ROOM_LOST_NS 1000000000LL /* position untracked this long: continuity is lost */
+#define ROOM_TILT_DEG 2.0f        /* the most C may lean, for the time it takes to straighten at ROOM_SLEW_DEG_S */
+
+/* q split as (lean) * (heading about y): the lean in degrees, and in `o` q with its lean cut to `max_deg` */
+static float q_level(const float *q, float max_deg, float *o)
+{
+	float yaw[4] = {0, q[1], 0, q[3]}, inv[4], lean[4];
+	q_norm(yaw);
+	inv[0] = 0, inv[1] = -yaw[1], inv[2] = 0, inv[3] = yaw[3];
+	q_mul(q, inv, lean);
+	const float s = sqrtf(lean[0] * lean[0] + lean[1] * lean[1] + lean[2] * lean[2]);
+	const float a = 2 * atan2f(s, fabsf(lean[3])), max = max_deg / 57.29578f;
+	if (a <= max || s < 1e-7f) {
+		memcpy(o, q, 4 * sizeof(float));
+		return a * 57.29578f;
+	}
+	const float k = (lean[3] < 0 ? -1.f : 1.f) * sinf(max / 2) / s;
+	for (int i = 0; i < 3; i++)
+		lean[i] *= k;
+	lean[3] = cosf(max / 2);
+	q_mul(lean, yaw, o);
+	q_norm(o);
+	return a * 57.29578f;
+}
+
+/* C leaning by `max_deg` at the most, the head (at `head` in E) shown where it was. Returns 1 when C changed. */
+static int c_level(struct pose7 *c, const float *head, float max_deg)
+{
+	float q[4], was[3], is[3];
+	if (q_level(c->q, max_deg, q) <= max_deg)
+		return 0;
+	q_rot(c->q, head, was);
+	q_rot(q, head, is);
+	for (int i = 0; i < 3; i++)
+		c->p[i] += was[i] - is[i];
+	memcpy(c->q, q, sizeof(q));
+	return 1;
+}
 
 /*
  * Every published head sample, before C is applied: absorbs the engine's frame jumps while the room is carried.
@@ -347,6 +389,7 @@ static int room_track(struct room *r, const float *q, const float *p, const floa
 			memcpy(h.q, q, sizeof(h.q));
 			memcpy(h.p, p, sizeof(h.p));
 			r->c = p_mul(r->c, p_mul(pred, p_inv(h)));
+			c_level(&r->c, p, ROOM_TILT_DEG);
 			r->jumps++;
 			r->jump_m = dm, r->jump_deg = da > 0 ? da : 0;
 			jumped = 1;
@@ -390,8 +433,11 @@ static int room_update(struct room *r, const struct eng_state *s, const float *h
 		dt = 1;
 	r->used = 0;
 	r->target = 0;
+	/* C straightens whatever is known of the room: which way is down never depends on it */
+	float level[4], lean = q_level(r->c.q, 180, level);
+	int straightened = lean > 0.01f && c_level(&r->c, head, fmaxf(0, lean - ROOM_SLEW_DEG_S * dt));
 	if (!s->ok || s->reloc) /* while the engine relocalizes its frame is about to change: keep C */
-		return 0;
+		return straightened;
 
 	/* target: weighted blend of the per-anchor corrections C_i = T_room_anchor * inverse(T_E_anchor) */
 	float qs[4] = {0, 0, 0, 0}, ps[3] = {0, 0, 0}, wsum = 0, qref[4] = {0, 0, 0, 1};
@@ -422,12 +468,13 @@ static int room_update(struct room *r, const struct eng_state *s, const float *h
 		q_norm(tgt.q);
 		for (int k = 0; k < 3; k++)
 			tgt.p[k] = ps[k] / wsum;
+		c_level(&tgt, head, 0);
 		r->target = 1;
 	} else if (tracking) {
 		tgt = p_ident(); /* no anchor located, but the saved map tracks: the room is its frame as is */
 		r->target = 2;
 	} else {
-		return 0; /* nothing known: C holds (and room_track carries the room through frame jumps) */
+		return straightened; /* nothing known: C holds (and room_track carries the room through frame jumps) */
 	}
 	r->used = n;
 	r->carry = 1;
@@ -466,7 +513,7 @@ static int room_update(struct room *r, const struct eng_state *s, const float *h
 		return 1;
 	}
 	if (dm < 1e-4f && dd < 0.01f)
-		return 0;
+		return straightened;
 	float fm = dm > 0 ? fminf(1.f, ROOM_SLEW_M_S * dt / dm) : 1.f;
 	float fd = dd > 0 ? fminf(1.f, ROOM_SLEW_DEG_S * dt / dd) : 1.f;
 	float f = fminf(fm, fd); /* neither limit is exceeded */
