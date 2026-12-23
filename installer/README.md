@@ -266,6 +266,28 @@ $(losetup -f --show ...)`, then `fastboot boot` of an image made by `tools/build
 `initrd/init` says `fresh.img` instead of `holo.img`. 9 GB of storage; the system in use is not touched. An ssh key goes into its
 `/root/.ssh` before the start.
 
+### 2026-12-23: the whole life of a headset, with the app
+
+The app on a Windows 11 PC, the development headset (64 GB) on a USB 2 port, its bootloader unlocked, nothing done by hand but the
+clicks. The first time that a system of this installer starts from the headset's own bootloader.
+
+| | Time | |
+| --- | ---: | --- |
+| Backup | 18 min, checked in 2 | 41 GB read at 40-45 MB/s (the cable's limit), a file of 17.3 GB |
+| Installation (test version 20e3696) | 20 min 24 s | 2.9 GB downloaded through the PC; SteamVR's step took 638 s of it (below) |
+| First start | 88 s | no failed unit, 71.3 fps, 4995 of 4995 head samples with a position, the Frame's setup assistant in VR |
+| Update, made in the running system | 45 s | boot image written to the slot in use, new kernel started, kept after its 2 minutes on trial |
+| Back to the version before | 43 s | |
+| Repair | 3 min 6 s | |
+
+- **The repair** was given a system with a program deleted (konsole), one emptied (`bluetoothctl`) and a file of SteamVR's gone, and
+  a file in `/home`. The first run left konsole missing: `pacman -Qkk` writes its warnings to stderr and its summaries, buffered, to
+  stdout, and in one pipe a warning can stand in the middle of a line (`harfbuzz: 68 total filewarning: konsole: ...`), where it was
+  not looked for. The second run found it, and nothing else; the user's file was kept.
+- **Found by the first start:** `q1handsd` and `q1trackd` of the prebuilt archive did not start (no hands, no tracking of Android's
+  own): gcc 15 calls `__aarch64_ldadd4_rel` for atomics, which Meta's bionic does not have. `-mno-outline-atomics`, and
+  `tools/build-native.sh` now stops when a bionic program needs a symbol of that kind.
+
 ## The app
 
 [`app/`](../app/README.md): Rust, a window on Windows and Linux, a command line on Linux ([docs/app.md](../docs/app.md)). Its

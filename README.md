@@ -128,15 +128,12 @@ Quest 3S:
 
 ## Safety
 
-- Everything boots with `fastboot boot`. Nothing in this project flashes, erases or
-  unlocks a partition yet. The installer in the works will: it replaces Android, and
-  never touches the boot chain, the firmware or the headset's own calibration
-  ([installer/](installer/README.md)). A system it installed updates itself, and writes a new boot
-  image only over its own ([docs/updates.md](docs/updates.md)).
-- The headset's own Android partitions are only mounted read-only.
-- The Linux system lives in a file on the data partition. A factory reset deletes it, and
-  the headset is back to stock.
-- Back up your headset's partitions before experimenting anyway.
+- The installer replaces Android: it erases the headset's data and its two system partitions, and writes its boot image. It never
+  touches the boot chain, the firmware or the headset's own calibration ([installer/](installer/README.md)).
+- Before that, the app offers a backup, which it can put back later. Without one, it brings back Horizon OS as new.
+- An installed system updates itself, and goes back to the version before when a new one does not start
+  ([docs/updates.md](docs/updates.md)).
+- For development, `fastboot boot` starts everything from memory and writes nothing.
 
 ## Legal
 

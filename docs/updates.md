@@ -207,10 +207,9 @@ To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `
 
 ## Tests
 
-On a headset (2026-12-22): a whole install and an update by `installer/update.py`, into a file on its storage, beside the system in
-use: 6 min 20 s and 34 s (installer/README.md). The headset has started from such an install,
-with everything working (installer/README.md, "a headset starts what the installer makes"), not from an update yet; the micro Linux,
-the app and the boot partitions have not been tried on one. What ran before:
+On a headset, with the app (2026-12-23, installer/README.md, "the whole life of a headset, with the app"): an installation, two
+updates from the running system (45 s each; the boot image written to the slot in use, the new version kept by itself after its two
+minutes on trial), a way back (43 s) and a repair (3 min 6 s). What ran before:
 
 1. **[`tests/test_update.py`](../tests/test_update.py)** (in the unit tests, as root on Linux; CI runs it): the real
    machinery (overlays, chroots, hard links, `rootsel.sh` run by a shell) on a small made-up system: an install; an update
@@ -248,9 +247,8 @@ the app and the boot partitions have not been tried on one. What ran before:
    [`tools/vm/scenarios.sh`](../tools/vm/scenarios.sh). Written on 2026-12-22, not run yet: read its first results before
    trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
-What only the headset can tell: the USB network and the storage under the micro Linux, the time it all takes, Steam's
-settings page with its helper, whether the bootloader changes slots by itself, and that a version that is kept really is a
-good one.
+Still to be seen on a headset: Steam's settings page with its helper on an installed system, a version that does not start, and
+whether the bootloader changes slots by itself.
 
 To run the virtual machine:
 

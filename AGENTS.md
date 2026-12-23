@@ -195,12 +195,10 @@ app (`app/`, Rust, Windows and Linux) runs the same steps for users. Everything 
    for that install.** `quest1-update install` on an installed headset writes a boot partition too when the boot image
    changed: the same rule holds.
 
-Status (2026-12-22): **a headset has started a system made by the installer**: installed into a file on the development
-headset's storage and started from it with `fastboot boot`, everything up to the setup assistant in VR worked
-(installer/README.md, "a headset starts what the installer makes"). The flash, the micro Linux, the app, and an update of such a
-system have not run on a headset; they ran in WSL, against the app's code on Windows and in a virtual machine (docs/updates.md,
-"Tests", with what only the headset can tell). The development headset has never been flashed: it still boots the development
-layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
+Status (2026-12-23): **the whole path has run on the development headset, with the app**: backup, installation, start by the
+headset's own bootloader, update, way back, repair, and the backup put back (installer/README.md, "the whole life of a headset, with
+the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Windows 10 and Linux are still to be tried. Between such tests
+it boots the development layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
 The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
 start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
 root (`/system`, `/vendor`, files in `/etc`) must be made by a `device/` script, which `device/install-image.sh` runs.
