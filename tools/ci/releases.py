@@ -33,6 +33,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BINARIES = ("native-arm64.tar.zst", "boot-native-holo.img", "installer.img")
 FILES = BINARIES + ("tree.zip",)
 MANIFEST = "manifest.json"
+# the PC app and the pictures of its mockup: 5 MB of the 11 of a tree that each headset downloads
+NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup")
 # the PC app, attached to a release once it is ready (draft --app FILE, by these names), not part of the manifest. The first
 # lines of a release's text are a button for each one attached: nobody has to look for it in the list of files at the end
 APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux", "E95420"),
@@ -126,7 +128,7 @@ def pack(files, out, commit="HEAD", root=ROOT):
     for f in BINARIES:
         shutil.copyfile(os.path.join(files, f), os.path.join(out, f))
     subprocess.run(["git", "-C", root, "archive", "--format=zip", "--prefix=repo/", "-o",
-                    os.path.abspath(os.path.join(out, "tree.zip")), commit], check=True)
+                    os.path.abspath(os.path.join(out, "tree.zip")), commit, "--", ".", *NOT_FOR_HEADSETS], check=True)
     man = {"commit": commit, "files": {f: {"size": os.path.getsize(os.path.join(out, f)), "sha256": sha256(os.path.join(out, f))}
                                        for f in FILES}}
     with open(os.path.join(out, MANIFEST), "w", encoding="utf-8", newline="\n") as f:
