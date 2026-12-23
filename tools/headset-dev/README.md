@@ -97,6 +97,9 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   Steam's tree, no real stream running. Measured 2026-12-03 (GPU at 710 MHz, panels off): vrcompositor 11.9-12.1
   ms a frame in six windows, where a real stream gave 10.0 or 11.5 depending on the PC's frame rate. Its stream holds no
   key colour, so `keyed` does not run Monado's keyed composite: measure that with a real stream (2026-12-05).
+- `latepics.py SECONDS [STEP]` (with `horizon.py`): during a stream, its latency as the PC times it and its late pictures with how
+  long each lasted, together: what any change to the stream's timing is judged by (2026-12-23). `decwait.py` cannot tell a wait
+  from the same wait and one period more: not to be used for that.
 - `udpburst.py`: the headset's Wi-Fi receive path under a stream's bursts without Steam: `send HOST` on the PC sends
   frames at 72 Hz (`UB_FPS`) as bursts with a keyframe each second (`UB_FRAME`, `UB_KEY` datagrams of 1400 bytes),
   with frame-rate hiccups if asked (`UB_HITCH="S:MS"`), `recv` on the headset (`chrt -f 40`, as vrlink) counts each

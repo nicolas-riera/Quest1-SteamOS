@@ -94,66 +94,64 @@ int main(void)
 		a += s.sorted[k], b += s.ring[k];
 	CHECK(a == b);
 
-	// as it is until there is enough to tell; then earlier by what the PC's period has too much
+	// 20 s of the long way; then the latest of the last minute, and a little
 	memset(&s, 0, sizeof(s));
-	for (int i = 0; i < Q1_SAID_MIN; i++)
-		CHECK(q1_said_took(&s, 25000) == 25000);
-	CHECK(q1_said_took(&s, 25000) == 25000 - (T - Q1_SAID_SPARE_US));
-	CHECK(q1_said_took(&s, 60000) == 25000 - (T - Q1_SAID_SPARE_US)); // one late alone is not told
-	// a lasting change is said within 8 pictures
-	for (int i = 0; i < 2 * Q1_SAID_N; i++)
+	for (int i = 0; i < Q1_SAID_FIRST_S * Q1_SAID_SECOND; i++)
+		CHECK(q1_said_took(&s, 25000) == 30000);
+	CHECK(q1_said_took(&s, 25000) == 25000 - (T - Q1_SAID_SHORTEST_US));
+	// a later one: the PC hears at once, twice, of the time it has to give, then of a longer wait, for a minute
+	CHECK(q1_said_took(&s, 31000) == 25000 + 6000 + Q1_SAID_SPARE_US - 2000);
+	CHECK(q1_said_took(&s, 25000) == 25000 + 6000 + Q1_SAID_SPARE_US - 2000);
+	for (int i = 0; i < 59 * Q1_SAID_SECOND; i++)
+		CHECK(q1_said_took(&s, 25000) == 25000 - (T - 6000 - Q1_SAID_SPARE_US));
+	for (int i = 0; i < 2 * Q1_SAID_SECOND; i++)
 		q1_said_took(&s, 25000);
-	int k = 0;
-	while (k < 100 && q1_said_took(&s, 33000) < 33000 - (T - Q1_SAID_SPARE_US))
-		k++;
-	CHECK(k > 2 && k < 8);
+	CHECK(q1_said_took(&s, 25000) == 25000 - (T - Q1_SAID_SHORTEST_US));
+	// one that only the long wait catches: the long way, one late alone not told
+	CHECK(q1_said_took(&s, 25000 + 17800) == 30000);
+	CHECK(q1_said_took(&s, 25000) == 30000);
+	// and one that even that misses changes nothing
+	for (int i = 0; i < 61 * Q1_SAID_SECOND; i++)
+		q1_said_took(&s, 25000);
+	CHECK(s.wait == Q1_SAID_SHORTEST_US);
+	q1_said_took(&s, 25000 + 40000);
+	CHECK(s.wait == Q1_SAID_SHORTEST_US);
 
-	// a pause of 300 ms (2026-12-23, worn: told as it was, the PC gave its most for 9 s): not told
-	for (int i = 0; i < 2 * Q1_SAID_N; i++)
-		q1_said_took(&s, 25000);
-	for (int i = 0; i < 20; i++)
-		CHECK(q1_said_took(&s, 325000 - i * T) < 25000);
-	// the PC's clock changed, or another session: within half a second, across the wrap of the 32-bit times too
-	int32_t to[] = {25000 + 900000, -2000000000, 2000000000};
-	for (int c = 0; c < 3; c++) {
-		for (int i = 0; i < Q1_SAID_FAR_N; i++)
-			q1_said_took(&s, to[c]);
-		CHECK(q1_said_took(&s, to[c]) == to[c]);
-		for (int i = 0; i < Q1_SAID_N; i++)
-			q1_said_took(&s, to[c]);
-	}
+	// another session, or the PC's clock set, across the wrap of the 32-bit times too: from the start, as it is
+	CHECK(q1_said_took(&s, 25000 + 900000) == 25000 + 900000 + 5000);
+	CHECK(q1_said_took(&s, -2000000000) == -2000000000 + 5000);
+	CHECK(q1_said_took(&s, 2000000000) == 2000000000 + 5000);
 
 	// a message that is not the one we know, after an update of SteamVR
 	CHECK(q1_said_is_end(1000000 - 2000, 1000000) && q1_said_is_end(0xfffff000u, 0x200u));
 	CHECK(!q1_said_is_end(0, 1000000) && !q1_said_is_end(1000001, 1000000) && !q1_said_is_end(1, 1000000));
 	CHECK(!q1_said_is_end(0x3f800000u, 1000000));
 
-	// the PC. Steady pictures: its rule makes them wait 13.9 ms, 18.9 as the shim was; 7 now, and none is missed
+	// the PC. Steady pictures: its rule makes them wait 13.9 ms, 18.9 as the shim was; 4 now, and none is missed
 	struct result was = stream(0, 2000, 0, 0, 1), asis = stream(2, 2000, 0, 0, 1), now = stream(1, 2000, 0, 0, 1);
 	printf("steady: given %.1f, %.1f as it is, now %.1f ms; missed %d, now %d\n", was.given, asis.given, now.given,
 	       was.missed, now.missed);
 	CHECK(was.given - was.needed > 18.5 && was.given - was.needed < 19.5);
 	CHECK(asis.given - asis.needed > 13.5 && asis.given - asis.needed < 14.5);
-	CHECK(now.given < was.given - 10);
+	CHECK(now.given < was.given - 13);
 	CHECK(!was.missed && !now.missed);
-	// a pause of 30 ms every 4 s, of 300 ms every 20: sooner still, and only the late pictures miss
-	was = stream(0, 3000, 288, 30000, 1), now = stream(1, 3000, 288, 30000, 1);
-	printf("pauses of 30 ms: given %.1f, now %.1f ms; missed %d, now %d\n", was.given, now.given, was.missed, now.missed);
-	CHECK(now.given < was.given - 10);
-	CHECK(now.missed <= was.missed + 2 * 72 * 45 / 288);
-	now = stream(1, 3000, 1440, 300000, 1);
-	printf("pauses of 300 ms: now %.1f ms, %.1f at most\n", now.given, now.most / 1000.);
-	CHECK(now.most < now.given * 1000 + 6000);
-	// uneven pictures: never more time than before
+	// one 8 ms late every 10 s: caught, and still sooner than it was
+	was = stream(0, 2000, 720, 8000, 1), now = stream(1, 2000, 720, 8000, 1);
+	printf("8 ms late now and then: given %.1f, now %.1f ms; missed %d, now %d\n", was.given, now.given, was.missed, now.missed);
+	CHECK(now.given < was.given - 7);
+	CHECK(!was.missed && !now.missed);
+	// 17 ms late: it takes the wait it had, and no more pictures miss than did
+	was = stream(0, 2000, 720, 16000, 1), now = stream(1, 2000, 720, 16000, 1);
+	printf("16 ms late now and then: given %.1f, now %.1f ms; missed %d, now %d\n", was.given, now.given, was.missed, now.missed);
+	CHECK(now.given < was.given + 1 && now.missed <= was.missed);
+	// uneven all along: never later than it was, none missed
 	was = stream(0, 14000, 0, 0, 1), now = stream(1, 14000, 0, 0, 1);
 	printf("uneven: given %.1f, now %.1f ms; missed %d, now %d\n", was.given, now.given, was.missed, now.missed);
-	CHECK(now.given <= was.given && now.missed <= was.missed + 1);
-	// a PC that lets the usual picture wait half a period only, or as little as the late ones allow: still not missed
-	for (double least = 0.5; least >= 0; least -= 0.5) {
-		now = stream(1, 2000, 0, 0, least);
-		printf("a PC with %.1f period: now %.1f ms, missed %d\n", least, now.given, now.missed);
-		CHECK(now.missed <= 2 && now.given - now.needed < 10);
-	}
+	CHECK(now.given <= was.given && now.missed <= was.missed);
+	// a PC whose usual picture waits half a period only: the long way, and none is missed
+	now = stream(1, 2000, 0, 0, 0.5);
+	printf("a PC with half a period: now %.1f ms, missed %d\n", now.given, now.missed);
+	CHECK(!now.missed);
 	printf(failed ? "%d failed\n" : "ok\n", failed);
 	return failed != 0;
 }

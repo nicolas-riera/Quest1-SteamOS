@@ -3098,19 +3098,25 @@ decoding ended 5 ms later than it did.
 
 And with it the table of 2026-12-22 is a straight line: 0, 2, 4, 5 and 6 ms said on top gave 13.9 + 0.8, 2.8, 4.8, 5.6 and 6.6.
 
-**Now** the shim says each decoding ended *sooner* than it did, by what the PC's period has too much (`quest1_decode_said.h`,
-`test_decode_said.c`, which holds the PC's rule). What the pictures need is measured as they come: how much later than the usual
-one the latest of a hundred is, over 8 s, and 6.5 ms. When they are so uneven that they need more than the period, up to 5 ms are
-said on top, as before. If a PC does not keep to that rule, the shim sees the pictures wait less than intended, and takes less off.
+**Now** the stream itself chooses between two waits (`quest1_decode_said.h`; `test_decode_said.c` holds the PC's rule):
 
-**A pause of over 200 ms no longer counts as another session.** It made the shim forget what is usual and tell the 300 ms as they
-were, and the PC gave its most, 97.5 ms, for 9 s (twice in a minute of the 01:11 log). A pause is now told as the latest of a
-hundred, and the pictures that wait behind it count once.
+- **the long one, 18.9 ms, exactly as it was**, for a stream whose pictures come unevenly;
+- **a short one** for a steady stream: what the latest picture of the last minute needed, and 1.5 ms (4 ms at least). The shim says
+  that each decoding ended *sooner* than it did, by what the PC's period has too much. A picture later than that one makes the
+  wait grow at once, for a minute. If it needed the long wait, the long one it is.
 
-| Simulated on the same logs | Before: ms, mean | Late, a minute | Now: ms, mean | Late, a minute |
-| --- | ---: | ---: | ---: | ---: |
-| 00:30, steady | 74.3 | 0 | 64.5 | 1 |
-| 01:11 | 82.9 | 8 | 75.7 | 18 |
-| 01:56 | 79.2 | 41 | 73.7 | 48 |
+A stream begins with 20 s of the long wait, and again after a pause of over 200 ms. If a PC does not keep to the rule above, the shim
+sees the pictures wait less than intended, and goes back to the long wait until the stream ends.
+
+| Simulated on the logs, start of the game's picture to the light | Before: ms, median | Late, a minute | Longest run | Now: ms, median | Late, a minute | Longest run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 00:30:26, steady, played four times | 74.2 | 0 | 0 | 68.1 | 0.4 | 1 |
+| 00:30:38, steady, the same | 74.3 | 0 | 0 | 66.8 | 0 | 0 |
+| 01:11, uneven | 77.6 | 14.9 | 5 | 77.5 | 14.9 | 5 |
+| 01:56, uneven | 75.1 | 36.5 | 10 | 75.1 | 36.5 | 10 |
+| three logs of November, very uneven | 81.2 | 94 | 29 | 81.2 | 94 | 29 |
 
 A late picture is one that misses its moment: the one before is shown again, turned with the head.
+
+A first form (4fd6e5a) went for the latest of a hundred over 8 s and 6.5 ms, uneven or not: 64 ms on the steady logs, but 1 to 10
+more late pictures a minute. Not kept: the small freezes are what made the user stop playing.

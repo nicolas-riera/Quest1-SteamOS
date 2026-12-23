@@ -146,3 +146,12 @@ def test_page_and_driver_agree():
     assert 'FROM_PAGE = "/tmp/quest1-logs"' in SOURCE.read_text(encoding="utf-8")
     units = (Path(ROOT) / "device" / "holo-logs.sh").read_text(encoding="utf-8")
     assert "PathChanged=/tmp/quest1-logs" in units and "systemctl enable q1-log.path" in units
+
+
+def test_stall_records_follow_the_switch():
+    # vrlink's stall records (~/.local/share/quest1/stalls) went on being written with the logs off (2026-12-23)
+    c = (Path(ROOT) / "src" / "v4l2shim" / "quest1_vrlink.c").read_text(encoding="utf-8")
+    start = c[c.index("static void rec_start(void)"):]
+    start = start[:start.index("\n}\n")]
+    assert start.index("q1_log_enabled(Q1_LOG_CONF)") < start.index("pthread_create")
+    assert c.count("rec_thread,") == 1

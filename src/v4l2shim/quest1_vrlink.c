@@ -50,6 +50,7 @@
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
+#include "../vklayer-steamvr/quest1_logcap.h" // quest1-log off: no stall records
 #include "quest1_decode_said.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -1827,7 +1828,7 @@ static void said_when(unsigned char *m, unsigned mlen)
 {
 	static struct q1_said s;
 	static uint16_t last_pc;
-	static int32_t last_said, last_early;
+	static int32_t last_said, last_off; // of the last picture: what was said it took, and that less what it took
 	if (mlen < 4)
 		return;
 	struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
@@ -1836,11 +1837,16 @@ static void said_when(unsigned char *m, unsigned mlen)
 	uint16_t pc = get16(m + 2);
 	struct gframe *g = &gate_frames[pc % GATE_FRAMES];
 	if (q1_said_is_end(end, now)) {
-		uint32_t said = end - (uint32_t)last_early;
+		uint32_t said = end + (uint32_t)last_off;
 		if (g->have_t && g->pc == pc) {
 			if (pc != last_pc) { // a picture is in several messages
-				last_said = q1_said_took(&s, (int32_t)(end - g->t));
-				last_early = q1_said_early(&s);
+				const int32_t was = s.wait, took = (int32_t)(end - g->t);
+				last_said = q1_said_took(&s, took);
+				last_off = last_said - took;
+				static unsigned told;
+				if ((was >= Q1_SAID_LONG_US) != (s.wait >= Q1_SAID_LONG_US) && told++ < 100)
+					fprintf(stderr, "quest1_v4l2: vrlink: the pictures wait %.1f ms (%s)\n", s.wait / 1000.,
+					        s.wait < Q1_SAID_LONG_US ? "a steady stream" : s.other ? "this PC keeps another rule" : "an uneven stream");
 				last_pc = pc;
 				g->end = end;
 			}
@@ -2660,7 +2666,7 @@ static void *rec_thread(void *arg)
 __attribute__((constructor)) static void rec_start(void)
 {
 	pthread_t t;
-	if (is_vrlink() && pthread_create(&t, NULL, rec_thread, NULL) == 0) {
+	if (is_vrlink() && q1_log_enabled(Q1_LOG_CONF) && pthread_create(&t, NULL, rec_thread, NULL) == 0) {
 		pthread_setname_np(t, "q1stallrec");
 		pthread_detach(t);
 	}
