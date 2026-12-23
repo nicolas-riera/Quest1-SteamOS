@@ -9,14 +9,32 @@ static ALL: LazyLock<Vec<(&str, Strings)>> = LazyLock::new(|| LANGS.iter().map(|
 static NOW: LazyLock<RwLock<usize>> = LazyLock::new(|| RwLock::new(index("en")));
 
 fn index(code: &str) -> usize {
-    let short = code.split(['-', '_', '.']).next().unwrap_or("").to_lowercase();
+    // "pt_BR.UTF-8", "zh-Hant-HK", "es-MX", "nn_NO@euro"
+    let code = code.split(['.', '@']).next().unwrap_or("").replace('_', "-").to_lowercase();
+    let mut parts = code.split('-');
+    let short = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    let has = |p: &[&str]| rest.iter().any(|r| p.contains(r));
     let find = |c: &str| ALL.iter().position(|(k, _)| k.eq_ignore_ascii_case(c));
-    find(&code.replace('_', "-")).or_else(|| find(&short)).or_else(|| find("en")).unwrap()
+    let wanted = match short {
+        // the writing, not the country, chooses the file: Hong Kong and Macao write as Taiwan does
+        "zh" if has(&["hant"]) || (!has(&["hans"]) && has(&["tw", "hk", "mo"])) => "zh-TW",
+        "zh" => "zh-CN",
+        "es" if rest.is_empty() || has(&["es"]) => "es",
+        "es" => "es-419",
+        "pt" if has(&["br"]) => "pt-BR",
+        "no" | "nn" => "nb",
+        short => short,
+    };
+    find(wanted).or_else(|| find("en")).unwrap()
 }
 
 /// (code, the language's own name), in the order of the choices.
 pub fn all() -> Vec<(String, String)> {
-    ALL.iter().map(|(c, s)| (c.to_string(), s.get("language-name").cloned().unwrap_or(c.to_string()))).collect()
+    let mut all: Vec<_> = ALL.iter().map(|(c, s)| (c.to_string(), s.get("language-name").cloned().unwrap_or(c.to_string()))).collect();
+    // by name, as one reads a list: Latin, then Greek, Cyrillic, Thai and the East Asian ones ("Č" with "C")
+    all.sort_by_cached_key(|(_, name)| name.to_lowercase().replace('č', "c"));
+    all
 }
 
 /// "" is the system's language.
@@ -86,9 +104,13 @@ mod tests {
                 assert_eq!(holes(v), holes(e), "{code}: {k}: not the same {{0}} as in English");
                 assert!(!v.is_empty(), "{code}: {k} is empty");
             }
+            let missing: Vec<_> = en.keys().filter(|k| !s.contains_key(*k)).collect();
+            assert!(missing.is_empty(), "{code}: not translated: {missing:?}");
+            // what is typed is compared in lower case
+            for k in ["cli-word", "cli-yes"] {
+                assert_eq!(s[k], s[k].to_lowercase(), "{code}: {k}");
+            }
         }
-        // the two languages the project writes itself have everything
-        assert_eq!(ALL[index("fr")].1.len(), en.len());
     }
 
     #[test]
@@ -96,5 +118,15 @@ mod tests {
         assert_eq!(ALL[index("fr_FR.UTF-8")].0, "fr");
         assert_eq!(ALL[index("fr-CA")].0, "fr");
         assert_eq!(ALL[index("xx")].0, "en");
+        assert_eq!(ALL[index("C")].0, "en");
+        for (system, file) in [
+            ("zh-CN", "zh-CN"), ("zh_SG.UTF-8", "zh-CN"), ("zh-Hans", "zh-CN"), ("zh-Hans-HK", "zh-CN"), ("zh", "zh-CN"),
+            ("zh_TW.UTF-8", "zh-TW"), ("zh-HK", "zh-TW"), ("zh-MO", "zh-TW"), ("zh-Hant", "zh-TW"), ("zh-Hant-CN", "zh-TW"),
+            ("pt-PT", "pt"), ("pt_AO", "pt"), ("pt_BR.UTF-8", "pt-BR"),
+            ("es-ES", "es"), ("es", "es"), ("es_ES@euro", "es"), ("es-MX", "es-419"), ("es_AR.UTF-8", "es-419"), ("es-419", "es-419"), ("es-US", "es-419"),
+            ("nb-NO", "nb"), ("nn_NO.UTF-8", "nb"), ("no", "nb"), ("de_CH", "de"), ("ja_JP.eucJP", "ja"),
+        ] {
+            assert_eq!(ALL[index(system)].0, file, "{system}");
+        }
     }
 }

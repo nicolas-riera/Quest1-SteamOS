@@ -141,7 +141,7 @@ fn help() {
         }
         println!();
     }
-    println!("{}  --lang fr|en   --channel stable|test   --device 4F2A   --json   --help", bold(&t("cli-options")));
+    println!("{}  --lang CODE   --channel stable|test   --device 4F2A   --json   --help", bold(&t("cli-options")));
 }
 
 /// The program is made the last one before anything else, as the window's; it goes on by itself in the new one.
@@ -350,7 +350,7 @@ impl Cli {
         bar.end(r.is_ok());
         if let Err(e) = r {
             if matches!(e, Fault::Net(_)) {
-                println!("{}", t("note-net").split('.').next().unwrap_or_default());
+                println!("{}", t("note-net").split(['.', '。']).next().unwrap_or_default());
             }
             println!("{}", t("cli-try-resume"));
             return Err(e);
