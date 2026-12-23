@@ -1,6 +1,7 @@
 //! What the app remembers: %APPDATA%\Quest1-SteamOS\settings.json, or ~/.config/quest1-steamos/settings.json.
 use crate::sys;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -66,10 +67,16 @@ fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_slice(&std::fs::read(sys::config_dir().join(name)).ok()?).ok()
 }
 
-fn write<T: Serialize>(name: &str, v: &T) {
+/// `sure`: on the disk before it takes the place of the other. A PC that loses its power left an empty file, and no way back to the
+/// installation it was for. (Not for the settings, saved four times a minute on the window's thread.)
+fn write<T: Serialize>(name: &str, v: &T, sure: bool) {
     let p = sys::config_dir().join(name);
     let new = p.with_extension("new");
-    if std::fs::write(&new, serde_json::to_vec_pretty(v).unwrap()).is_ok() {
+    let whole = |mut f: std::fs::File| {
+        f.write_all(&serde_json::to_vec_pretty(v).unwrap())?;
+        if sure { f.sync_all() } else { Ok(()) }
+    };
+    if std::fs::File::create(&new).and_then(whole).is_ok() {
         let _ = std::fs::rename(new, p);
     }
 }
@@ -79,7 +86,7 @@ pub fn load() -> Settings {
 }
 
 pub fn save(s: &Settings) {
-    write("settings.json", s);
+    write("settings.json", s, false);
 }
 
 pub fn running() -> Option<Running> {
@@ -92,7 +99,7 @@ static RUNNING: Mutex<()> = Mutex::new(());
 pub fn begun() {
     let _one = RUNNING.lock().unwrap();
     if let Some(r) = running() {
-        write("installation.json", &Running { begun: true, ..r });
+        write("installation.json", &Running { begun: true, ..r }, true);
     }
 }
 
@@ -100,7 +107,7 @@ pub fn begun() {
 pub fn set_running(r: Option<&Running>) {
     let _one = RUNNING.lock().unwrap();
     match r {
-        Some(r) => write("installation.json", &Running { begun: r.begun || running().is_some_and(|b| b.begun), ..r.clone() }),
+        Some(r) => write("installation.json", &Running { begun: r.begun || running().is_some_and(|b| b.begun), ..r.clone() }, true),
         None => {
             let _ = std::fs::remove_file(sys::config_dir().join("installation.json"));
         }
