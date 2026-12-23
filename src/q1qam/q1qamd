@@ -21,6 +21,7 @@ ORIGIN = "https://steamloopback.host"
 REQ_FILE, MODE_FILE = "/tmp/quest1-hands-request", "/tmp/quest1-hands-mode"
 SETTINGS = [os.path.expanduser("~/.local/share/Steam/config/steamvr.vrsettings"),
             "/home/steamos/.local/share/Steam/config/steamvr.vrsettings"]
+DEFAULTS = os.environ.get("Q1QAM_DEFAULTS", "/opt/quest1-steamvr/quest1/resources/settings/default.vrsettings")
 RUNDIR = os.environ.get("RUNTIME_DIRECTORY", "/run/q1qam")
 ICON = os.environ.get("Q1QAM_ICON", "/usr/local/share/q1qam/icon.png")
 TOKEN = secrets.token_hex(16)
@@ -32,9 +33,28 @@ def log(*a):
 
 # ---- state the panel shows ----
 _cache = {"mtime": None, "path": None, "data": {}}
+_defaults = {"mtime": None, "data": {}}
+
+
+def defaults():
+    """The driver's own values. SteamVR writes a setting only once it is another one: since hand tracking is on by default
+    (2026-12-23) the file says nothing of it, which was read as off, and the button was missing."""
+    try:
+        m = os.stat(DEFAULTS).st_mtime
+        if _defaults["mtime"] != m:
+            with open(DEFAULTS) as f:
+                _defaults.update(mtime=m, data=json.load(f).get("driver_quest1", {}))
+    except (OSError, ValueError):
+        pass
+    return _defaults["data"]
 
 
 def settings():
+    """The driver's settings: the user's, over the default ones."""
+    return {**defaults(), **user_settings()}
+
+
+def user_settings():
     for p in SETTINGS:
         try:
             m = os.stat(p).st_mtime
@@ -57,7 +77,7 @@ def state():
         mode = "off"
     if mode not in ("off", "controllers", "hands"):
         mode = "off"
-    return {"mode": mode, "handTracking": bool(s.get("handTracking", False)) or os.path.exists("/etc/quest1-hands"),
+    return {"mode": mode, "handTracking": bool(s.get("handTracking", True)) or os.path.exists("/etc/quest1-hands"),
             "handAutoSwitch": bool(s.get("handAutoSwitch", True))}
 
 
