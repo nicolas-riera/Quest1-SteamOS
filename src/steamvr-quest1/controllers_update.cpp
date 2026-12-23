@@ -422,7 +422,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.ptrPos = OneEuro();
 			hd.ptrDir = OneEuro();
 			hd.lastSampleNs = 0;
-			hd.nhist = 0;
+			hd.draw.Reset();
 			CLog("quest1: %s hand tracked: the hand is the device\n", d->left ? "left" : "right");
 		}
 	}
@@ -433,7 +433,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.haveHandVel = false;
 		hd.handVel = hd.handAngVel = Vec{};
 		hd.lastHandT = 0;
-		hd.nhist = 0;
+		hd.draw.Reset();
 		hd.pinchDown = false;
 		hd.pinchKind = PK_NONE;
 		CLog("quest1: %s hand lost\n", d->left ? "left" : "right");
@@ -614,7 +614,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			hd.linkTip = tipInRaw;
 
 			// the skeleton and the mesh: drawn below, between two samples as the wrist; the first sample as it is
-			if (hd.nhist < 1) {
+			if (hd.draw.n < 1) {
 				const Xform root = Inverse(hd.handDfh);
 				vr::VRBoneTransform_t bones[q1hands::kBones];
 				memcpy(bones, hf.bones, sizeof(bones));
@@ -650,25 +650,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				hd.lastHandPos = pw;
 				hd.lastHandRot = qs;
 				hd.lastHandT = ts;
-				if (hd.nhist == 8) {
-					memmove(hd.hist, hd.hist + 1, sizeof(hd.hist[0]) * 7);
-					hd.nhist = 7;
-				}
-				// The wrist held while the hand is still (HandStill), before it is drawn between two samples
-				// (2026-12-09). Worn, with the hands still, the samples step 0.4-0.8 mm and 0.2-0.3 degrees: drawn
-				// between raw samples (~22 a second) the hand shook at ~10 Hz, and SteamVR's prediction with each
-				// segment's velocity added 30-40 % to it (user: "the hands still shake"). The user's rule: "on when
-				// the hands don't move, off as soon as they move, to keep it responsive". Replayed from the worn
-				// recordings: a point 12 cm off the wrist moves 0.25 mm frame to frame with the hands still instead
-				// of 0.93; at the start of a move the drawn wrist is at most 2.3 mm (median; p90 3.2) behind the
-				// unfiltered one, during moves 1.3 mm rms. (A first one-euro, its speed smoothed at 1 Hz, held the
-				// hand 20 mm behind at the start of moves: "the release is too slow, a lot of latency".)
-				const double fdt = hd.nhist > 0 ? ts - hd.hist[hd.nhist - 1].t : 0;
-				Vec pf;
-				Quat qf;
-				hd.histStill.Step(pw, qs, fdt, pf, qf);
-				Hand::HandSample &ns = hd.hist[hd.nhist++];
-				ns.t = ts, ns.seen = now, ns.p = pf, ns.q = qf, ns.dfh = hd.handDfh;
+				Vec tips[5]; // Meta's joints 19 (thumb) to 23
+				for (int f = 0; f < 5; f++)
+					tips[f] = {hf.joints[19 + f][0], hf.joints[19 + f][1], hf.joints[19 + f][2]};
+				Hand::Fingers &ns = hd.draw.Add(ts, now, pw, qs, tips);
+				ns.dfh = hd.handDfh;
 				memcpy(ns.bones, hf.bones, sizeof(ns.bones));
 				for (int j = 0; j < 24; j++)
 					for (int c = 0; c < 3; c++)
@@ -679,82 +665,63 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			}
 		}
 
-		// Drawn between two samples (2026-12-08). The samples come 20-30 a second, 60-90 ms old when first seen with
-		// the v72 engine (40-55 with the Quest 1's), at irregular times (33 or 67 ms apart): carried to the display
-		// time with velocities from them, the hand jumped at each sample ("not fluid, it has to be 72 fps", user).
-		// Replayed from a worn recording (44 s, slow and fast moves): drawn interpolated 110 ms behind, the error
-		// against the samples' own smoothed path was the same as carried forward (106 vs 103 mm rms, fast moves) and
-		// the frame-to-frame change of velocity 4 times smaller (1.0 vs 3.9 m/s rms). The delay follows the samples'
-		// age when first seen (the largest of the last 8, +15 ms, 30-140 ms), changing slowly; past the newest sample
-		// the last segment's motion carries it at most 50 ms.
 		Vec po = pw, vo = hd.handVel, wo = hd.handAngVel;
 		Quat qo = qs;
 		Xform dfhI = hd.handDfh;
-		if (hd.nhist >= 2) {
-			double age = 0;
-			for (int k = 0; k < hd.nhist; k++)
-				age = std::max(age, hd.hist[k].seen - hd.hist[k].t);
-			const double want = std::min(0.14, std::max(0.03, age + 0.015));
-			hd.interpDelay += std::max(-0.0005, std::min(0.002, want - hd.interpDelay));
-			const double tr = now - hd.interpDelay;
-			int k = 1;
-			while (k < hd.nhist - 1 && hd.hist[k].t < tr)
-				k++;
-			const Hand::HandSample &a = hd.hist[k - 1], &b = hd.hist[k];
-			const double span = std::max(1e-3, b.t - a.t);
-			double f = (tr - a.t) / span;
-			f = std::max(0.0, std::min(f, 1.0 + 0.05 / span));
-			po = {a.p.x + f * (b.p.x - a.p.x), a.p.y + f * (b.p.y - a.p.y), a.p.z + f * (b.p.z - a.p.z)};
-			vo = {(b.p.x - a.p.x) / span, (b.p.y - a.p.y) / span, (b.p.z - a.p.z) / span};
-			Quat bq = b.q;
-			if (a.q.w * bq.w + a.q.x * bq.x + a.q.y * bq.y + a.q.z * bq.z < 0)
-				bq = {-bq.w, -bq.x, -bq.y, -bq.z};
-			const Quat dr = Mul(bq, Conj(a.q)); // the world-frame turn from a to b
-			const double sn = sqrt(dr.x * dr.x + dr.y * dr.y + dr.z * dr.z), ang = 2 * atan2(sn, dr.w);
-			const Vec ax = sn > 1e-9 ? Vec{dr.x / sn, dr.y / sn, dr.z / sn} : Vec{1, 0, 0};
-			const double hf2 = 0.5 * ang * f;
-			qo = Mul(Quat{cos(hf2), ax.x * sin(hf2), ax.y * sin(hf2), ax.z * sin(hf2)}, a.q);
-			wo = ang / span < 15 ? Vec{ax.x * ang / span, ax.y * ang / span, ax.z * ang / span} : Vec{};
-			// The fingers between the same two samples, at every update (2026-12-08): changed only with each sample,
-			// 20-30 a second, they moved in steps while the wrist moved smoothly (worn: "the hand moves are fluid, not
-			// the fingers"), and the mesh was drawn with the newest fingers on a wrist ~100 ms older. Not carried past
-			// the newest sample. Bone rotations nlerped (a sample's step is a few degrees), the mesh's skinning lerped.
+		HandDraw<Hand::Fingers>::Drawn dr;
+		const bool drawn = hd.draw.At(now, dr); // false with the first sample alone
+		if (drawn) {
+			po = dr.p, qo = dr.q, vo = dr.v, wo = dr.w;
+			// The fingers, at every update as the wrist (2026-12-08): changed only with each sample, 20-30 a second, they
+			// moved in steps while the wrist moved smoothly (worn: "the hand moves are fluid, not the fingers"), and the
+			// mesh was drawn with the newest fingers on a wrist ~100 ms older. Everything is the samples' weighted sum, the
+			// rotations normalized after it (a sample's step is a few degrees).
 			{
-				const float g = (float)std::min(f, 1.0), g0 = 1.0f - g;
-				dfhI = {NLerp(a.dfh.r, b.dfh.r, g), Lerp(a.dfh.t, b.dfh.t, g)};
+				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
+				q1hands::Frame &fi = vf[h];
+				memset(fi.joints, 0, sizeof(fi.joints));
+				memset(fi.skin, 0, sizeof(fi.skin));
+				memset(fi.palmDev, 0, sizeof(fi.palmDev));
+				vr::VRBoneTransform_t bones[q1hands::kBones] = {};
+				QuatSum turn[q1hands::kBones], dfhR;
+				Vec dfhT;
+				dr.Each([&](const Hand::Fingers &x, double w) {
+					const float g = (float)w;
+					dfhR.Add(x.dfh.r, w);
+					dfhT = {dfhT.x + w * x.dfh.t.x, dfhT.y + w * x.dfh.t.y, dfhT.z + w * x.dfh.t.z};
+					for (int j = 0; j < q1hands::kBones; j++) {
+						for (int c = 0; c < 4; c++)
+							bones[j].position.v[c] += g * x.bones[j].position.v[c];
+						const vr::HmdQuaternionf_t &q = x.bones[j].orientation;
+						turn[j].Add({q.w, q.x, q.y, q.z}, w);
+					}
+					for (int j = 0; j < 24; j++) {
+						for (int c = 0; c < 3; c++)
+							fi.joints[j][c] += w * x.joints[j][c];
+						for (int c = 0; c < 12; c++)
+							fi.skin[j][c] += g * x.skin[j][c];
+					}
+					for (int c = 0; c < 3; c++)
+						fi.palmDev[c] += w * x.palmDev[c];
+				});
+				dfhI = {dfhR.Get(), dfhT};
 				const Xform root = Inverse(dfhI);
-				vr::VRBoneTransform_t bones[q1hands::kBones];
 				for (int j = 0; j < q1hands::kBones; j++) {
-					const vr::VRBoneTransform_t &x = a.bones[j], &y = b.bones[j];
-					for (int c = 0; c < 4; c++)
-						bones[j].position.v[c] = g0 * x.position.v[c] + g * y.position.v[c];
-					const Quat qa{x.orientation.w, x.orientation.x, x.orientation.y, x.orientation.z},
-					    qb{y.orientation.w, y.orientation.x, y.orientation.y, y.orientation.z};
-					const Quat qi = NLerp(qa, qb, g);
-					bones[j].orientation = {(float)qi.w, (float)qi.x, (float)qi.y, (float)qi.z};
+					const Quat q = turn[j].Get();
+					bones[j].orientation = {(float)q.w, (float)q.x, (float)q.y, (float)q.z};
 				}
 				SetRootBone(bones[0], root);
 				d->UpdateSkeleton(bones);
 				// Steam Link VR's hand message: the same bones as SteamVR's skeleton (the PC draws them on the pose
 				// of this device it gets with them)
-				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd), (uint32_t)(tr * 1e6));
-				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
-				q1hands::Frame &fi = vf[h];
-				for (int j = 0; j < 24; j++)
-					for (int c = 0; c < 3; c++)
-						fi.joints[j][c] = g0 * a.joints[j][c] + g * b.joints[j][c];
-				for (int j = 0; j < 24; j++)
-					for (int c = 0; c < 12; c++)
-						fi.skin[j][c] = g0 * a.skin[j][c] + g * b.skin[j][c];
-				for (int c = 0; c < 3; c++)
-					fi.palmDev[c] = g0 * a.palmDev[c] + g * b.palmDev[c];
-				fi.sampleNs = (int64_t)(tr * 1e9); // a new picture for q1handviz at each update
+				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd), (uint32_t)(now * 1e6));
+				fi.sampleNs = (int64_t)(now * 1e9); // a new picture for q1handviz at each update
 				PublishViz(h, &fi, &hd, root.r, root.t);
 			}
-			if (now - hd.interpLogAt > 10) {
-				hd.interpLogAt = now;
-				CLog("quest1: hands: %s drawn %.0f ms behind (samples %.0f ms old when first seen, at most)\n",
-				     d->left ? "left" : "right", hd.interpDelay * 1e3, age * 1e3);
+			if (now - hd.drawLogAt > 10) {
+				hd.drawLogAt = now;
+				CLog("quest1: hands: %s drawn %.0f ms behind, its fingers %.0f (samples %.0f ms old when first seen)\n",
+				     d->left ? "left" : "right", hd.draw.wrist.delay * 1e3, hd.draw.finger.delay * 1e3, hd.draw.age * 1e3);
 			}
 		}
 		DriverPose_t p{};
@@ -778,7 +745,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		p.vecAngularVelocity[1] = wl.y * vsc;
 		p.vecAngularVelocity[2] = wl.z * vsc;
 		// interpolated: the pose is now's; else the sample's own time
-		p.poseTimeOffset = hd.nhist >= 2 ? 0.0 : -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
+		p.poseTimeOffset = drawn ? 0.0 : -std::min(0.1, std::max(0.0, now - hf.sampleNs * 1e-9));
 		p.poseIsValid = true;
 		p.result = TrackingResult_Running_OK;
 		p.willDriftInYaw = false;
