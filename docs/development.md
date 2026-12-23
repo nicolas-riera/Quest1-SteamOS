@@ -44,6 +44,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each window in a SteamVR overlay of its own, as on the Steam Frame; q1desktop: the desktop mode; both take the laser, SteamVR's keyboard, and real mice and keyboards (`phys_input.h`) |
 | `src/q1qam/` | The "Oculus Quest" tab of Steam's quick menu (injected into Steam's UI) |
 | `src/q1handviz/` | Meta's tracked hands drawn in SteamVR with Meta's hand mesh |
+| `src/q1lang/` | Our words on the headset in every language of Steam, one JSON each |
 | `src/q1pairing/` | The backend of Steam's "Add controllers" page |
 | `src/q1perfhud/` | Steam's performance overlay as a head-locked SteamVR overlay |
 | `src/rpspectator/`, `src/q1screencast/` | Steam's "share your view" stream fed with the headset's view; the ScreenCast portal for Steam's X screen |
@@ -82,6 +83,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Display path](direct-scanout.md) | From SteamVR's frames to the panels, and the 72 Hz re-projection |
 | [Steam Frame mode](frame-mode.md) | Booting into Steam's VR shell like the Steam Frame, the boot logo and animation |
 | [Steam Frame features](frame-features.md) | The Steam Frame's Performance tab in Steam's quick menu, and how each item reaches the Quest |
+| [Languages](headset-languages.md) | What we show on the headset, in the headset's language |
 | [Audio](audio.md) | Speakers, microphone and volume buttons without Android |
 | [Power LED](power-led.md) | The power LED and its effects (q1-led): battery colours by default, RGB-tool effects for later |
 | [6DoF](tracking-6dof.md) | Running Meta's tracking service natively |

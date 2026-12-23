@@ -25,6 +25,10 @@ install -m 755 $S/q1qamd $L/q1qamd
 install -m 644 $S/inject.js $L/inject.js
 install -m 755 $S/mkicon.py $L/mkicon.py
 install -m 644 $D/../src/steamvr-quest1/mkrendermodel.py $L/mkrendermodel.py
+# the tab's words (src/q1lang, also installed by holo-steamvr.sh)
+install -d -m 755 /usr/local/lib/q1lang/lang
+install -m 644 $D/../src/q1lang/q1lang.py /usr/local/lib/q1lang/q1lang.py
+install -m 644 $D/../src/q1lang/lang/*.json /usr/local/lib/q1lang/lang/
 
 # the tab's power LED settings: q1qamd (as steamos) runs `sudo -n q1-led set k=v ...`, and nothing else as root
 # (approved by the user, 2026-12-04). q1-led set takes only its known keys, one line each (src/q1led/q1led.c).
