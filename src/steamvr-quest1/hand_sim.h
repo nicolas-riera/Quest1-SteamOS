@@ -8,6 +8,8 @@
 // minimum-jerk moves with uneven braking).
 #pragma once
 
+#include "hand_pace.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -24,7 +26,8 @@ using q1hand::Rotate;
 using q1hand::Vec;
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kDriver = 1 / 88.0;   //!< the driver's loop: a sleep of 1/90 s and its work
+constexpr double kDriver = 1 / 88.0;   //!< the driver's loop, not woken: a sleep of 1/90 s and its work
+constexpr double kWork = kDriver - 1 / 90.0;
 constexpr double kDisplay = 1 / 72.0;
 constexpr double kVelScale = 0.5;      //!< the driver's scale of the velocities SteamVR predicts with (State::velocities)
 constexpr double kLever = 0.12;        //!< the point looked at, off the wrist (section 20's)
@@ -229,6 +232,8 @@ struct Engine
 	double moveNoise = 0.002;                 //!< more with speed, as a time error (s): 2 mm per axis at 1 m/s (assumed)
 	double fingerNoise = 0.0016;              //!< rad: 0.13 degrees from one to the next
 	double predict = 0.035;                   //!< from vrcompositor's read of the poses to the panel (assumed)
+	//! a new sample wakes q1handsd, then the driver (q1hands_wake.h, 2026-12-23); false: each looks 90 times a second
+	bool wake = true;
 	bool lost = false;                        //!< the tracking goes away for 0.1-0.6 s now and then
 };
 struct Seen
@@ -266,7 +271,8 @@ inline std::vector<Seen> Samples(const Truth &tr, const Engine &e, Rand &r)
 		s.h.q = Mul(Turn(driftA + r.N3(e.stillTurn * big + e.moveNoise * w)), h.q);
 		s.tip = Tip(h.curl + e.fingerNoise * r.N() + e.moveNoise * curlRate * r.N());
 		ready = std::max(ready, t + e.ageBase - e.ageSpread * log(1 - r.U()) * 1.3 + 0.004 * r.U());
-		s.ready = phase + ceil((ready - phase) * 90) / 90; // q1handsd's 90 updates a second
+		const double woken = ready + 0.0003 * r.U(0.5, 1.5); // the same random numbers either way: the same samples
+		s.ready = e.wake ? woken : phase + ceil((ready - phase) * 90) / 90;
 		if (!out.empty() && out.back().ready >= s.ready)
 			out.back() = s; // only the newest is kept
 		else
@@ -290,6 +296,7 @@ struct Run
 	std::vector<Frame> f;
 	double meanDelay = 0; //!< `delay` of the drawing
 	std::vector<double> ages, gaps;
+	double updates = 0; //!< the driver's, a second
 };
 
 //! A sample given to the drawing; one that takes no fingertips (before 2026-12-23) can be measured too.
@@ -306,7 +313,7 @@ Vec &Give(Draw &d, const Seen &s, double now, long)
 }
 
 template <class Draw>
-Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand &r)
+Run Play(const Truth &tr, const std::vector<Seen> &samples, const Engine &e, Rand &r)
 {
 	Run out;
 	Draw d;
@@ -322,14 +329,18 @@ Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand
 	const double end = tr.at.size() * Truth::kStep;
 	double t = r.U(0, kDriver), read = 0.5 + r.U(0, kDisplay);
 	const Seen *cur = nullptr;
-	for (; t < end - 0.05; t += kDriver * r.U(0.95, 1.05)) {
+	q1hand::HandPace pace;
+	pace.due = t;
+	long updates = 0;
+	for (; t < end - 0.05;) {
 		for (; read < t; read += kDisplay) { // vrcompositor's read of the newest pose, and SteamVR's prediction of it
-			const double show = read + predict, h = (show - now.t) * kVelScale;
+			const double show = read + e.predict, h = (show - now.t) * kVelScale;
 			const Quat q = Mul(now.q, Turn(now.w * h));
 			const Vec p = now.p + now.v * h;
 			out.f.push_back({show, now.ok, p + Rotate(q, {0, 0, -kLever}), p + Rotate(q, now.tip), now.tip, q});
 		}
 		bool fresh = false;
+		updates++;
 		while (next < samples.size() && samples[next].ready <= t)
 			cur = &samples[next++], fresh = true;
 		if (cur && t - cur->t < 0.25) { // hands.cpp: not used once 250 ms old
@@ -354,7 +365,16 @@ Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand
 			d.Reset();
 			now.ok = false;
 		}
+		if (!e.wake) {
+			t += kDriver * r.U(0.95, 1.05);
+			continue;
+		}
+		const double done = t + kWork, due = std::max(done, pace.due), at = next < samples.size() ? samples[next].ready : end;
+		const bool woken = std::max(at, done) < due;
+		t = (woken ? std::max(at, done) : due) + 0.0002 * r.U(0.5, 1.5);
+		pace.Ran(t, woken);
 	}
+	out.updates = updates / end;
 	out.meanDelay = nDelay ? sumDelay / nDelay : 0;
 	return out;
 }
@@ -375,6 +395,7 @@ struct Figures
 	double jerk = 0;      //!< m/s rms: the change of velocity from frame to frame, more than the hand's own (moving)
 	double jump = 0;      //!< mm: the 99.9th percentile of the change of the step from one frame to the next
 	double delay = 0;     //!< ms, of the drawing
+	double updates = 0;   //!< the driver's, a second
 };
 
 inline double Quantile(std::vector<double> v, double q)
@@ -387,7 +408,7 @@ inline double Quantile(std::vector<double> v, double q)
 
 struct Meter
 {
-	double errSum = 0, turnSum = 0, shakeSum = 0, jerkSum = 0, delaySum = 0;
+	double errSum = 0, turnSum = 0, shakeSum = 0, jerkSum = 0, delaySum = 0, updateSum = 0;
 	long nMove = 0, nStill = 0, nJerk = 0, runs = 0;
 	std::vector<double> shift, tipShift; //!< the squared error for each shift, 0-250 ms
 	std::vector<double> overs, tipOvers, jumps;
@@ -398,7 +419,7 @@ struct Meter
 
 	void Add(const Truth &tr, const Run &run)
 	{
-		delaySum += run.meanDelay, runs++;
+		delaySum += run.meanDelay, updateSum += run.updates, runs++;
 		const std::vector<Frame> &f = run.f;
 		const double end = tr.at.size() * Truth::kStep;
 		for (size_t i = 2; i < f.size() && f[i].t < end - 0.3; i++) {
@@ -501,6 +522,7 @@ struct Meter
 		o.jerk = nJerk ? sqrt(std::max(0.0, jerkSum / nJerk)) : 0;
 		o.jump = Quantile(jumps, 0.999);
 		o.delay = delaySum / std::max(1l, runs) * 1000;
+		o.updates = updateSum / std::max(1l, runs);
 		return o;
 	}
 };
@@ -516,7 +538,7 @@ Figures Measure(int m, Engine e, uint64_t firstSeed, int seeds, double secs, std
 		Rand r((firstSeed + s) * 100 + m);
 		const Truth tr = Move(m, secs, r);
 		const std::vector<Seen> in = Samples(tr, e, r);
-		const Run run = Play<Draw>(tr, in, e.predict, r);
+		const Run run = Play<Draw>(tr, in, e, r);
 		meter.Add(tr, run);
 		if (ages)
 			ages->insert(ages->end(), run.ages.begin(), run.ages.end());

@@ -128,6 +128,8 @@ static int engine_open(struct engine *e, const char *path, int v2)
  */
 #include "q1engines_head.c" /* the head pose the v72 hand tracker asks for */
 
+#include "q1hands_wake.h" /* each hand result announced to q1handsd */
+
 typedef void (*pose_cb)(void *ctx, const void *pose, const void *extra);
 
 struct hands {
@@ -140,6 +142,11 @@ struct hands {
 	int64_t age_min[2];   /* the freshest frame set's age at its arrival, this window and the last (ns) */
 	unsigned window, behind; /* frame sets in this window; frame sets skipped in a row */
 	double age_sum;       /* ages of the frame sets given to the engine since the last log (ms) */
+	int64_t given_mo;     /* the exposure of the frame set given last (CLOCK_MONOTONIC ns), 0 not known */
+	double out_sum, told_sum; /* its age when the engine's result came, and once trackingservice had it, summed (ms) */
+	unsigned long out_n;
+	struct q1hands_wake *wake;
+	int64_t wake_tried;
 };
 
 #define VCALL(obj, off, type) ((type)(*(void **)((*(char **)(obj)) + (off))))
@@ -172,6 +179,21 @@ static long h_zero(void) { return 0; }
 static void h_nothing(void) {}
 static void *h_consumer(struct hands *h) { return &h->vt_cons; }
 
+/* trackingservice has a new hand result: q1handsd reads it now instead of up to 11 ms later (q1hands_wake.h). q1handsd
+ * makes the file, after trackingservice started: looked for every 2 s until it is there. */
+static void h_announce(struct hands *h)
+{
+	const int64_t now = q1hands_wake_now();
+	if (!h->wake && now - h->wake_tried > 2000000000LL) {
+		h->wake_tried = now;
+		h->wake = q1hands_wake_map(Q1HANDS_WAKE_PATH, 1);
+		if (h->wake)
+			say("v72 hands: results announced in %s, from %d", Q1HANDS_WAKE_PATH, (int)h->wake->results);
+	}
+	if (h->wake)
+		q1hands_wake_signal(&h->wake->results);
+}
+
 /* The pose callback, through here to log what the first hands look like: the Quest 1's engine scales three floats of
  * each hand record (+20, +24, +28 of the 544 bytes at +8 and +552) by 0.001 before its callback; whether the v72 one
  * gives the same units is checked on these lines. */
@@ -186,9 +208,16 @@ static void h_pose(void *self, const void *pose, const void *extra)
 		        *(const unsigned *)(p + 8), *(const unsigned *)(p + 552), a[0], a[1], a[2], b[0], b[1], b[2],
 		        *(const int *)((const char *)extra + 56));
 	}
+	const int64_t mo = __atomic_load_n(&h->given_mo, __ATOMIC_RELAXED), out = q1hands_wake_now();
 	pose_cb fn = h->pose_fn;
 	if (fn)
 		fn(h->pose_ctx, pose, extra);
+	h_announce(h);
+	if (mo > 0) {
+		h->out_sum += (out - mo) * 1e-6;
+		h->told_sum += (q1hands_wake_now() - mo) * 1e-6;
+		h->out_n++;
+	}
 }
 static void h_set_pose(struct hands *h, pose_cb fn, void *ctx)
 {
@@ -339,6 +368,7 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 	}
 	for (size_t i = 0; i < n; i++)
 		c_frame(v4 + 136 * i, items + 112 * i);
+	__atomic_store_n(&h->given_mo, *(const int64_t *)(items + 48), __ATOMIC_RELAXED);
 	VCALL(h->cons4, 64, void (*)(void *, const void *, size_t))(h->cons4, v4, n);
 	expo_frames(items, n); /* the hands' camera exposure (q1engines_expo.c) */
 	if (v4 != &local[0][0])
@@ -363,7 +393,11 @@ static void c_consume(struct hands *h, const unsigned char *items, size_t n)
 		fprintf(stderr, "q1engines: v72 hands: %lu frame sets of %zu frames in, %lu pose callbacks out, %lu stale ones "
 		        "skipped; given at %.1f ms from their exposure on average\n", k, n, h->poses, h->skipped,
 		        k > 1 ? h->age_sum / 1000 : h->age_sum);
-		h->age_sum = 0;
+		if (h->out_n)
+			fprintf(stderr, "q1engines: v72 hands: results %.1f ms from the exposure out of the engine, %.1f given to "
+			        "trackingservice\n", h->out_sum / h->out_n, h->told_sum / h->out_n);
+		h->age_sum = h->out_sum = h->told_sum = 0;
+		h->out_n = 0;
 	}
 }
 
