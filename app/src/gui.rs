@@ -597,6 +597,7 @@ impl State {
         let (folder, build) = (self.settings.backups.clone(), self.build.clone());
         let in_android = d.mode == scan::Mode::Android;
         let work = self.work(d.serial.clone());
+        let mine = work.stop.clone();
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             // the headset's own games, asked for while Android still runs on it
@@ -609,7 +610,12 @@ impl State {
                 });
             }
             let r = work.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &build));
-            post(move |s| s.backed_up(r));
+            // (one that was given up for an installation ends seconds later: it is nobody's any more)
+            post(move |s| {
+                if s.job.as_ref().is_some_and(|j| j.1.is(&mine)) {
+                    s.backed_up(r);
+                }
+            });
         });
     }
 
@@ -671,7 +677,12 @@ impl State {
 
     /// The engine's side of the job that was just started: what happens there comes back here.
     fn work(&self, serial: String) -> Work {
-        let tell: Tell = Arc::new(|e| {
+        let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
+        let mine = stop.clone();
+        let tell: Tell = Arc::new(move |e| {
+            if mine.check().is_err() && !matches!(e, Event::Led(_)) {
+                return; // what a work that was told to stop still says is not the next one's
+            }
             // progress and the LED come many times a second: only the last of them matters
             static LED: Mutex<Option<Option<[u8; 3]>>> = Mutex::new(None);
             static LAST: Mutex<Option<Event>> = Mutex::new(None);
@@ -696,7 +707,6 @@ impl State {
                 e => post(move |s| s.event(e)),
             }
         });
-        let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
         Work { serial, channel: self.installs(), logs: true, tell, stop }
     }
 

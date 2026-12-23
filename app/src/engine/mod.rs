@@ -98,6 +98,10 @@ impl Stop {
     pub fn stop(&self) {
         self.0.store(true, Ordering::Relaxed);
     }
+    /// The same work's, not only one that says the same.
+    pub fn is(&self, other: &Stop) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
     pub fn check(&self) -> Res<()> {
         if self.0.load(Ordering::Relaxed) { Err(Fault::Cancelled) } else { Ok(()) }
     }
