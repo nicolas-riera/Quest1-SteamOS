@@ -11,6 +11,13 @@
     if (lang === 'pt') return rest === 'BR' ? 'pt-BR' : 'pt';
     return langs.indexOf(lang) >= 0 ? lang : null;
   }
+  // #top is the very top, on a reload too (the browser would put the page back where it was)
+  if (location.hash === '#top') {
+    history.scrollRestoration = 'manual';
+    history.replaceState(null, '', location.pathname + location.search);
+    scrollTo(0, 0);
+  } else if (history.scrollRestoration) history.scrollRestoration = location.hash ? 'manual' : 'auto';
+  // with a section in the address, a reload goes to the section again (site.js, settle)
   var theme = null, lang = null;
   try { theme = localStorage.getItem('q1-theme'); lang = localStorage.getItem('q1-lang'); } catch (e) { /* private window */ }
   var asked = /[?&]lang=([\w-]+)/.exec(location.search);

@@ -59,12 +59,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .btn.small { min-height: 38px; padding: 4px 16px; }
 
 /* top bar, as the app's title bar */
-.bar { position: sticky; top: 0; z-index: 10; height: 60px; display: flex; align-items: center; gap: 16px; padding: 0 var(--side); background: var(--deep); transition: background-color .3s; }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 600; white-space: nowrap; }
-.links { position: relative; display: flex; align-self: stretch; gap: 26px; margin-inline: auto; }
-.tools { display: flex; align-items: center; gap: 10px; }
+/* the links are centred on the page, whatever is left and right of them */
+.bar { position: sticky; top: 0; z-index: 10; height: 60px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; padding: 0 var(--side); background: var(--deep); transition: background-color .3s; }
+.brand { grid-column: 1; justify-self: start; display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 600; white-space: nowrap; }
+.links { position: relative; display: flex; align-self: stretch; gap: 26px; grid-column: 2; }
+.bar.tight .links { visibility: hidden; }
+.tools { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 10px; }
+/* our own chevron, as far from the edge as the text is on the other side */
+.select { position: relative; display: flex; }
+.select::after { content: ""; position: absolute; right: 15px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
 .sprite { position: absolute; width: 0; height: 0; }
-#lang { height: 40px; max-width: 11em; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); color: var(--text); font: 600 15px var(--font); cursor: pointer; }
+#lang { -webkit-appearance: none; appearance: none; height: 40px; max-width: 12em; padding: 0 38px 0 14px; text-overflow: ellipsis; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); color: var(--text); font: 600 15px var(--font); cursor: pointer; }
 .links a { display: flex; align-items: center; color: var(--dim); text-decoration: none; font-weight: 600; font-size: 15px; white-space: nowrap; transition: color .15s; }
 .links a:hover, .links a.here { color: var(--text); }
 .glide { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); pointer-events: none; opacity: 0; transition: opacity .15s; }
@@ -155,9 +160,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 @keyframes look { 0%, 100% { transform: translateX(-140px); } 50% { transform: translateX(140px); } }
 @keyframes dash { to { stroke-dashoffset: -28; } }
 
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; margin-top: 16px; }
-.tiles li, .need li { background: var(--panel); border-radius: 6px; padding: 22px 24px; }
-.tiles .ic, .need .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 14px; }
+/* four, two or one a row: eight tiles, four chips and four steps never leave one alone */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.tiles li { background: var(--panel); border-radius: 6px; padding: 22px 24px; }
+.tiles .ic { width: 30px; height: 30px; color: var(--accent); margin-bottom: 14px; }
 .tiles h3, .need h3 { font-size: 18px; margin-bottom: 4px; }
 .tiles p, .need p { color: var(--dim); font-size: 15px; }
 .more { margin-top: 20px; font-weight: 600; }
@@ -167,12 +173,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .tabs button:hover, .tabs button[aria-selected="true"] { color: var(--text); }
 .tabs button:focus-visible { outline-offset: -3px; }
 /* the four are laid in the same place */
-.screens { display: grid; max-width: 1040px; margin: 0 auto; }
+.screens { display: grid; max-width: 1040px; margin: 0 auto; overflow: clip; }
 .screen { grid-area: 1 / 1; min-width: 0; visibility: hidden; opacity: 0; transform: translateX(24px); transition: opacity .3s var(--ease), transform .4s var(--ease), visibility .4s; }
 .screen.on { visibility: visible; opacity: 1; transform: none; }
 .screen picture, .screen img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); }
-.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
-.chips li { border: 1px solid var(--border); border-radius: 6px; padding: 10px 16px; font-size: 15px; font-weight: 600; }
+.chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 24px; text-align: center; }
+.chips li { display: grid; place-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 10px 16px; font-size: 15px; font-weight: 600; }
 .chips small { display: block; font-weight: 400; color: var(--dim); }
 
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -180,8 +186,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .steps li > span { display: block; color: var(--accent); font-size: 40px; font-weight: 600; line-height: 1; margin-bottom: 16px; }
 .steps p { color: var(--dim); margin-top: 6px; font-size: 16px; }
 .need { margin-top: 40px; text-align: center; }
-.need ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 16px 0; }
-.need li { display: flex; align-items: center; gap: 10px; background: var(--panel); border-radius: 6px; padding: 12px 18px; font-weight: 600; font-size: 15px; }
+/* a list, as the app's checks: one a line, each icon level with its words */
+.need ul { max-width: 460px; margin: 16px auto; background: var(--panel); border-radius: 6px; text-align: start; }
+.need li { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 10px 20px; font-weight: 600; font-size: 16px; }
+.need li + li { border-top: 1px solid var(--border); }
 .need .ic { color: var(--accent); }
 .need p { color: var(--dim); font-size: 15px; }
 .honest { margin: 40px auto 0; max-width: 780px; border: 1px solid var(--warn); border-radius: 6px; padding: 20px 24px; }
@@ -207,13 +215,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .get h2 { margin-bottom: 24px; }
 .get > p:last-child { margin-top: 24px; color: var(--dim); }
 
+/* the contributors: bubbles placed by site.js, floating a little */
+.people { position: relative; }
+.people li { position: absolute; }
+.people a { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; color: var(--text); text-decoration: none; font-weight: 600; font-size: 14px; animation: float var(--time) ease-in-out var(--delay) infinite alternate; }
+.people img { display: block; border-radius: 50%; background: var(--panel); border: 2px solid var(--border); transition: transform .3s var(--ease), border-color .15s; }
+.people a:hover img, .people a:focus-visible img { transform: scale(1.08); border-color: var(--accent); }
+.people span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes float { from { transform: translateY(-4px); } to { transform: translateY(4px); } }
+
 footer { max-width: 1200px; margin: 0 auto; padding: 72px var(--side) 40px; color: var(--dim); font-size: 14px; }
 footer p + p { margin-top: 12px; }
 
 @media (max-width: 1100px) {
+  .bar { display: flex; }
   .links { display: none; }
   .tools { margin-left: auto; }
-  .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .steps, .tiles, .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 860px) {
   .feature, .feature.flip { grid-template-columns: minmax(0, 1fr); }
@@ -226,13 +244,12 @@ footer p + p { margin-top: 12px; }
   .brand span { display: none; }
   .gh { display: none; }
   .hero .btn { width: 100%; }
-  .steps { grid-template-columns: minmax(0, 1fr); }
+  .steps, .tiles, .chips { grid-template-columns: minmax(0, 1fr); }
   /* all four in view, two by two */
   .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; border-bottom: 0; }
   .tabs .glide { display: none; }
   .tabs button { height: auto; min-height: 44px; border-bottom: 3px solid var(--hover); }
   .tabs button[aria-selected="true"] { border-bottom-color: var(--accent); }
-  .need ul { flex-direction: column; align-items: stretch; }
   .tiles li { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 16px; padding: 18px; }
   .tiles .ic { grid-row: span 2; margin: 0; }
   .badge { font-size: 14px; }
