@@ -87,7 +87,7 @@ COMPONENTS = {
                      entries=[("src/v4l2shim/quest1_v4l2.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_streamdrm.c", ["-std=gnu11"]),
                               ("src/v4l2shim/quest1_vlcfix.c", ["-std=gnu11"])],
-                     tests=["src/v4l2shim/test_decode_said.c",
+                     tests=["src/v4l2shim/test_decode_said.c", "src/v4l2shim/test_late_start.c",
                             "src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_gate_pool.c",
                             "src/v4l2shim/test_vrlink_tick.c", "src/v4l2shim/test_vrlink_role.c",
                             "src/v4l2shim/test_vrlink_caps.c",

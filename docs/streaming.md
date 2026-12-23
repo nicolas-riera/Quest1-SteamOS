@@ -3131,6 +3131,51 @@ In a real stream the same night (Wi-Fi, panels on, nobody wearing it, `lagvr` at
 So the wait is a trade, not a gift, and small freezes are what made the user stop playing. The gains to look for are those that cost no
 late picture. The shim says what it said before (`quest1_decode_said.h`, `test_decode_said.c`, which holds the PC's rule).
 
+## 2026-12-23: vrlink took its pictures a period too early (issue #45)
+
+SteamVR starts an app's frame long before it needs the app's picture: a game has to render in between. vrlink renders nothing.
+It took a picture as its frame began and submitted it at once, and vrcompositor copied it **14.8 ms later**, 14.2 to 15.4 in a
+real stream (each picture's submit and copy written down by a recording build of the layer). It can take it later, and so take
+a newer one.
+
+**How late a submit is still shown**, first with the stream simulator, the submit held back in steps, ~1100 pictures each: at
+every step up to 6 ms, the longest tried, at most one was never shown.
+
+**Where to wait.** As `WaitGetPoses` returns, vrlink reads the time, asks SteamVR when its frame will be seen
+(`IVRClientInternal_XXX` slot 60, `vrlink` 0x38d4c), then takes the picture made for that moment. Waiting before that call, it
+draws for the vsync after: 61.2 ms became 76.2. Waiting after it, nothing changed at first (62.1): vrlink tells the PC the time
+before the wait as the one when it took the picture. Told the real one, the PC starts its next pictures that much later.
+
+**In one real stream**, the two ways alternated every 40 s in random order (Wi-Fi, `lagvr` at 72 fps with moving noise, panels
+on), so that what the PC and the radio do falls on both:
+
+| | As it was | 6 ms later | 9 ms later |
+| --- | ---: | ---: | ---: |
+| From the game's start to the light, ms | 61.2 | 56.7 | 54.2 |
+| From vrlink's submit to vrcompositor's copy, ms | 14.8 | 8.6 | 5.6 |
+| Skipped submits a minute | 2.6 | 0.3 | 0.3 |
+
+Over the 10 pairs: 5.85 ms sooner (95 % between 5.1 and 6.6), late pictures 0.2 -> 0 a minute. The last three pairs were with
+the headset's dashboard open over the stream: the same. The late pictures have the room they had: they are taken later too.
+
+**Now** the layer says how long after its submit each picture was copied (`q1_poses`), and the shim waits by what leaves 5.5 ms
+of it (`quest1_late_start.h`, `test_late_start.c`), 10 ms at most, moving by 0.03 ms a picture. No wait with another vrlink (its
+code is checked), nor with a layer that does not say it. The journal has "takes its pictures N ms later than it would", once
+a minute.
+
+Not checked yet: the build itself, without the recording and its switch, in a clean run. The only one so far was with the panels
+off (Monado then ticks by a 14 ms poll): the wait went to 5.9 ms, 62.0 ms became 57.9, no late picture.
+
+**Monado's tick closer to the vsync: no.** Late commits in a simulated stream, 36 to 60 s for each value, a warp of 4.45 ms of
+GPU:
+
+| ms before the vsync | 12.5 (its own then) | 8.5 | 8 | 7.5 | 7 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CPUs free | 0 | 83 | 353 | 1802 | 2721 |
+| ten busy loops | 0 | 22 | 213 | 791 | 1447 |
+
+Two hours before, with a warp of 3.85 ms, none was late in 28 s down to 7.5: half a minute of a light scene proves nothing.
+
 ## 2026-12-23: Steam's 2D stream client crashed as it put its window away
 
 A dump of `streaming_client` of 01:06. Its main thread called `SDL_SetWindowIcon` with no icon, just after
