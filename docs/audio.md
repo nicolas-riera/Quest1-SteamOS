@@ -806,4 +806,5 @@ had muted if PipeWire had not made them yet, and the sound stayed muted. It wait
 showed it at full. The log of the boot: "unmuted sources []", and a second later "taken off: muted sources ['quest1-mic',
 'quest1-mic-aec']", without `quest1-mic-clean`, the one apps record. q1qamd had looked before WirePlumber gave that device the mute
 it had before the restart, then took it for the user's own, each time the headset was put on. For its first minute it now looks
-again, every 2 s, at what it had to bring back, once per device. `tests/test_unworn_mute.py`; not on the headset yet.
+again, every 2 s, at what it had to bring back, once per device (`tests/test_unworn_mute.py`). On the headset since 2026-12-23:
+PipeWire, WirePlumber and q1qamd restarted at once, the three sources are open; the race itself did not come back there.

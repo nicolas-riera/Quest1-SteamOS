@@ -310,3 +310,10 @@ Checked on the headset: `found QAM: yes (modules), menu true, button true, led u
 and the user saw the tab again with its controls. Test: `src/q1qam/test_inject.js` (run by
 `tests/test_q1qam_inject.py`, needs Node.js). It runs the real `inject.js` in a vm against made-up chunks of the same
 shapes, nothing of Valve's. It fails with the old script ("Cannot read properties of undefined (reading 'push')").
+
+## The tab a minute late after a Steam start (2026-12-23)
+
+At 2 of 5 Steam starts in the log the first try came while Steam's UI was still loading: "found QAM: no (module, 45 chunks)", of ~60.
+q1qamd then waited a minute before the next one (a try reads 16 MB, and after a Steam update that moved something it would never
+succeed). Now it looks at the number of chunks loaded, which costs nothing: more of them, it tries again within 10 s; the same, once
+a minute as before (`inject_due`, `tests/test_q1qam_retry.py`).

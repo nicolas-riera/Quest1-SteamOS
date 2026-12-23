@@ -2927,6 +2927,40 @@ simulator: a dark scene with a moving lit part, bright lights for 14 pictures of
 through each layer on the same boot. Before, each dark part was held (runs of 29 and 30 pictures, 0.4 s, one after the other); now
 none, and the all-black pictures were left out. The rate was the same, 71 to 71.8 a second. Not judged worn yet.
 
+**VRChat too.** The same evening, a crowded instance, "big lags, short, still there". Between 22:26 and 00:01 the same rule held the
+picture 0.25 to 1 s at a time (23:26:11, 23:34:28, 23:47:39, 23:55:14), more than anything else in either log. What the PC's log has
+for these 95 minutes, with nothing of ours running on the PC:
+
+| | |
+| --- | --- |
+| pictures some 14 ms late ("Bad link event", d under 20 ms) | two a minute at first, one every two or three minutes in the last hour |
+| held 110 ms or more | 3: 23:18:49 (the PC changed the size of the views, 1024 to 704), 23:38:38, 23:40:30 |
+
+A `THROTTLE EVENT` is not the length of a freeze: 313 ms at 23:38:38 for a picture 139 ms late. The acknowledgements are not its
+cause either: vrlink repeats the last one every 3.5 ms, and with the headset's datagrams left out for 60, 100 and 150 ms the PC held
+14, 56 and 97 ms, then went on at once. (Cutting them with iptables gives three holds of 306 ms in a row, but `sendto` then fails, which
+a radio pause does not do.)
+
+**"Small trembling of the stream only, it comes and goes"** (23:56): the game went from 72 to 52-55 pictures a second, the PC's
+"AppSlow", and the headset stayed at 71.8. A picture shown twice is turned with the head, not moved with it, so what is near steps.
+Nothing in place for that: the stream has no depth.
+
+## 2026-12-23: what is left in the latency, worn (issue #45)
+
+The PC's log of a minute of that session, 4064 pictures, one shown late. Medians, ms:
+
+| Game and encoding | Sending | Decoding | Decoded to taken by vrlink | Taken to the light | In all |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 9.0 | 6.5 | 12 | 19 | 27.7 | 73.3 |
+
+- **The wait before vrlink takes a picture** follows the latest ones, not the usual one: 5 ms of margin, the rest for the 3 % whose
+  encoding took 4 to 8 ms more on the PC (a loaded GPU). Simulated on this log, 3 ms of margin instead of 5 is 2 ms sooner for 22
+  missed pictures a minute instead of 9. On a real stream, 2 ms: 61 instead of 64 with a light game, 67 instead of 69-70 with the
+  PC's GPU at 97 %. Too little for what it costs: left at 5.
+- **The sending** is our own limit, 350 Mbit/s (above, "The PC's sending paced from the headset"). The Wi-Fi carries 431 for a
+  picture, so at most 1 ms to win, against the pauses it cured.
+- `decwait.py` is wrong as soon as pictures come irregularly (a loaded game): use the PC's log.
+
 ## 2026-12-22: a picture that comes late made the next ones late too (issues #45, #161)
 
 Worn that evening, with the above: "better, but not ideal yet, and a few small lags". The PC's `vrlink_aftm` log of the last minute of
