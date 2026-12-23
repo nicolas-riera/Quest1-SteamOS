@@ -379,3 +379,110 @@ the head when its controller sleeps, so the buttons can be tested with no one we
 for that long (0 ends it), across later presses. Each hand's controls hold their presses separately (2026-12-06): a
 file with only `right b` leaves a `right stick-x -1 600` written before held, so a stick can stay pushed while a button
 is pressed again and again (the stream stall test with a game's menu opened and closed while turning).
+
+## 9. Quest 2 Touch controllers (2026-12-23, issue #77)
+
+Status: **the left one works, worn by the owner on 2026-12-23** (render model, tracking, buttons, Steam Link VR). The
+right one goes through the same code and the unit tests cover both sides, but the owner has none: **never tried**. [R] below =
+read in the binaries or in other people's code, [G] = guess.
+
+### What Meta's Quest 1 software needs (read, after github.com/Juspertinry/q2ctrl-module)
+
+The module is for Meta's Android with Magisk. It replaces two libraries with patched copies and sets one property; it
+flashes **no** controller or SyncBoss firmware (it blocks the controller update). Nothing of it is in this repository.
+
+* `libsyncboss.so` (stock sha1 `85a17881…`) knows one controller, LCON (radio hardware byte 0x11, device type 2) [R].
+  A Quest 2 controller advertises 0x14 and is refused ("Unexpected pulsar hardware type"). The code for it is there
+  (types 4 "Jedi", IR LED configuration, extra registers), only its type table entry is missing [R]. Its firmware is not
+  LCON's, so its data would be dropped, and the library could try to write the entry's firmware (LCON's) into it [R].
+* `trackingservice` refuses a Jedi controller on a Quest 1 ("Controller … is of unsupported type, ignore.") unless
+  `persist.ovr.tracking.freepair` is set [R].
+* `libtrackingutils.so` `getControllerModel` picks the LED model from the controller type: 4000 for LCON, 6000 for Jedi
+  [R]. The module gives its Quest 2 controllers 7001, by address. Which of the two is right for a retail one is not
+  known here; 7001 is taken on the module's word [G].
+
+### What we do: `src/q1track/q1jedi.c` (libq1jedi)
+
+A bionic library preloaded into the sensors HAL and into `trackingservice` (`device/holo-android-tracking.sh`,
+`holo-wmr.sh`, `holo-passthrough.sh`). Meta's files are not changed.
+
+* Sensors HAL: after checking the type table, the LCON entry and the first instructions of both functions, it adds a
+  Jedi entry (a copy of LCON's), answers "firmware up to date" for a Jedi and makes every controller firmware update
+  fail. If anything differs it changes nothing and Quest 2 controllers stay unknown, as before.
+* Firmware updates are also refused by the existing guards (`persist.ovr.skipctrlfwupdate=1`, the firmware archives
+  hidden from the HAL; the Quest 1's system has no `jedi_archive.bin`), and the library refuses
+  `syncboss_input_update_firmware` itself.
+* `trackingservice`: it defines `getControllerModel` (7001 for a Jedi, Meta's answer for anything else), and the
+  tracking property area gets `persist.ovr.tracking.freepair=1`.
+
+Around it:
+
+* `fakelogd` adds the device type to `/run/q1track/controllers`, and keeps one controller a hand (the one that connected
+  last): before, a replaced controller stayed listed until a reboot.
+* The thumb rest: a Jedi sends its touches in two bytes, bits 0-4 the touches (A/X, B/Y, stick, trigger, thumb rest), 5-9
+  the proximity in the same order (seen on the wire: `21 00`, `20 02`, `21 02`), where LCON sends one. `q1jedi_touches`
+  decodes them; Monado, the driver and vrlink already knew the thumb rest.
+* `driver_quest1` (`controller_kind.h`): a hand holding a Quest 2 controller keeps its device (serial, `oculus_touch`
+  type, input profile, bindings) and gets the model number "Oculus Quest2 (… Controller)" [G: the name], SteamVR's own
+  `oculus_quest2_controller_left/right` render model and that model's tip. Its aim and grip poses are the same as the
+  Quest 1 model's [R]. The binding pages keep the `oculus_touch` pictures.
+* Steam Link VR (`quest1_vrlink_role.h`): the PC is told the Quest 2 name and render model for that hand.
+* A WMR controller never stands in for a Quest 2 one in Meta's tracking (`q1wmrhal` takes type 2 only): with a Quest 2
+  controller in a hand, a lost WMR controller of that hand has no Meta prediction.
+
+### Limits and unknowns
+
+* Meta mode only (the default). In IMU mode Monado loads `libsyncboss` itself, without this library.
+* Pointing direction: the IMU mounting of `controllers.cpp` (and a saved calibration) was made on a Quest 1 controller;
+  a Quest 2 one may point off by some degrees [G]. The calibration is per hand, not per kind.
+* `ovrstub` still tells `trackingservice` controller model 2; the left Jedi is tracked all the same.
+
+### A Quest 1 and a Quest 2 controller for the same hand
+
+Both can stay paired, and both can be on. Meta's service takes one controller a hand, the first that connects, and holds on
+to it; with two on, the first version showed neither, or the Quest 1 controller drawn as a Quest 2 one (worn, 2026-12-23). So:
+
+* **The last one a button was pressed on is the one in use** (`src/q1track/q1ctlpick.h`; the owner's rule: between two
+  controllers a button only, never a touch or a motion). A trigger or a grip pulled half way is a press. The one in use must
+  have been left alone for 0.5 s, the other for 0.3 s before its press, and 1.5 s pass between two changes.
+* `libq1jedi`, in the sensors HAL, reports the other one as off and keeps its records back. It stands between the HAL and
+  `libsyncboss` for the list, the wait for a change and the stream. The wait asks for the list through the library's exported
+  name, so **the list is picked from once, there**: picked from twice, the controller put aside read as really off, and its
+  button did nothing (the first version, worn).
+* `ovrstub` announces one controller a hand (`ovr_pick`), and tells `trackingservice` that the hand's controller left before
+  it announces the next: without that the service kept the first one.
+* `driver_quest1` takes the kind from the controller that is connected (`HandType`), not from the first line of the list.
+
+Changing the battery from one to the other works too, about 6 s, without a restart.
+
+### Test plan (left Quest 2 controller)
+
+Read only, before installing (any of these differing means: stop):
+
+```
+sha1sum /android/system/vendor/lib64/libsyncboss.so     # 85a1788113f1faff2af91cd204f9d59a01e1040a
+sha1sum /android/system/lib64/libtrackingutils.so       # 1ee35835de7cba4ad25407bef6612ad21a63b365
+ls /android/system/vendor/firmware/ | grep archive      # lcon_archive.bin only
+ls /opt/steamvr/resources/rendermodels/ | grep quest2   # oculus_quest2_controller_left, _right
+/usr/local/libexec/q1-pair-hal paired                   # the Quest 1 controllers, with their ids
+```
+
+1. Install, reboot, pair nothing. `journalctl -u android-sensors-hal | grep q1jedi` says "Quest 2 controllers known to
+   libsyncboss", head tracking works and both Quest 1 controllers work as before.
+   Back: `rm /data/local/tmp/libq1jedi.so`, reboot (everything that preloads it skips a missing file). The same if the
+   sensors HAL does not start.
+2. Pairing. It writes the SyncBoss MCU's pairing list and the controller's bond: the Quest 2 controller will then need
+   pairing again with its Quest 2. It is the call Steam's "Add controllers" page makes (docs/controller-pairing.md).
+   `q1-pair-hal unpair <Quest 1 left id>`; hold Menu + Y on the Quest 2 controller until its LED blinks;
+   `q1-pair-hal scan` (one id); `q1-pair-hal pair <id>` (result 0).
+   Back: `q1-pair-hal unpair <id>`, then pair the Quest 1 left controller again the same way.
+3. `journalctl -u android-sensors-hal | grep "hardware type 4"`; `cat /run/q1track/controllers` ends the line with 4;
+   no "unsupported type" in `journalctl -u android-trackingservice`; `ls /data/vendor/misc/sensors/controllercal/`
+   has the id (about 8 KB).
+4. Worn, in SteamVR: the left hand shows a Quest 2 controller; it follows the hand in position and rotation, also near
+   the edges of the view and close to the face (jumps or drift there would point at the LED model); the laser leaves it
+   straight ahead; X, Y, Menu, trigger, grip, stick and its click, the touches, a vibration (Test Controller page) and
+   the battery level.
+5. The Quest 1 right controller at the same time; then hands, and a WMR controller if one is at hand, swapping while
+   running.
+6. Steam Link VR: the PC's SteamVR shows a Quest 2 controller on the left and the buttons work.

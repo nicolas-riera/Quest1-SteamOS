@@ -9,7 +9,8 @@
 #
 # And the paired controllers: the sensors HAL logs "Syncboss input <16 hex> hardware type N, subtype
 # 1|2, revision <rev>" for each, the revision empty until the controller is connected; they go to
-# /run/q1track/controllers, "<id> <1 left|2 right> <1 connected|0 not yet>" per line, for ovrstub's
+# /run/q1track/controllers, "<id> <1 left|2 right> <1 connected|0 not yet> <type: 2 Quest 1, 4 Quest 2>" per line, one
+# controller a hand (another one that connects for it takes the place), for driver_quest1, q1-pairing and ovrstub's
 # OVRRemoteService stand-in, without which trackingservice reports no controller. ovrstub announces a controller
 # once it is connected: trackingservice ignores every announcement after a first one it could not act on.
 #
@@ -112,8 +113,9 @@ ctl_re = re.compile(r'Syncboss input|stateChangeNotifierFunc|preparePairedContro
                     r'handleDevice(Connected|Disconnected)')
 
 CTL = '/run/q1track/controllers'
-input_re = re.compile(r'Syncboss input ([0-9a-f]{16}) hardware type \d+, subtype ([12]), revision ?(\S*)')
-ctls = {}  # id -> (subtype, connected)
+input_re = re.compile(r'Syncboss input ([0-9a-f]{16}) hardware type (\d+), subtype ([12]), revision ?(\S*)')
+ctls = {}  # id -> (subtype, connected, type)
+connected_before = set()  # the ids seen connected
 
 
 def write_atomic(path, lines):
@@ -130,10 +132,18 @@ def controller(msg):
     m = input_re.search(msg)
     if not m:
         return
-    v = (m.group(2), 1 if m.group(3) else 0)
-    if ctls.get(m.group(1)) != v:
-        ctls[m.group(1)] = v
-        write_atomic(CTL, sorted('%s %s %d\n' % (k, sub, c) for k, (sub, c) in ctls.items()))
+    cid, kind, sub = m.group(1), int(m.group(2)), m.group(3)
+    v = (sub, 1 if m.group(4) else 0, kind)
+    if ctls.get(cid) != v:
+        # a controller unpaired since (a Quest 1 one replaced by a Quest 2 one) is never logged again: a controller's
+        # first connection for a hand takes its place. Only the first: two still paired for one hand then both stay
+        # listed, instead of each line throwing the other out.
+        if v[1] and cid not in connected_before:
+            connected_before.add(cid)
+            for k in [k for k, o in ctls.items() if k != cid and o[0] == sub]:
+                del ctls[k]
+        ctls[cid] = v
+        write_atomic(CTL, sorted('%s %s %d %d\n' % (k, s, c, t) for k, (s, c, t) in ctls.items()))
 
 
 def battery(msg):

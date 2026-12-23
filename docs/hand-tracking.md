@@ -53,7 +53,7 @@ trackingservice --libossdk--> q1handsd (bionic) --/run/q1track/hands--> driver_q
 
 `/tmp/quest1-hands` (SteamVR setting) or `/etc/quest1-hands`: `off` (default, preference never touched), `auto`, `hands`. In `auto`
 driver_quest1 decides and q1handsd sets `hand_tracking_enabled` as it asks (since 2026-12-02, section 10): hands once
-both controllers lie still and untouched for 1.5 s, controllers the moment one is touched or picked up. Switching the
+both controllers lie still and untouched for 1.5 s, controllers the moment one is touched or a button pressed (not when it only moves, section "The way back"). Switching the
 cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the tracked hands.
 
 ### The switch: SteamVR settings, Oculus Quest page
@@ -62,7 +62,7 @@ cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the 
 and q1handsd follows it (the file replaces `/etc/quest1-hands` as the normal switch; that one stays as a debug override,
 `hands` = hands only). There is **no "Multimodal (hands + controllers)" toggle on purpose**: Quest 1's camera mux has no
 mode with hand and controller frames at once (section 2), and the multimodal preference changes nothing. The
-setting that does exist already gives the nearest thing, hands when the controllers are down and controllers when picked up.
+setting that does exist already gives the nearest thing, hands when the controllers are down and controllers when touched.
 
 ## 5. SteamVR side (driver_quest1)
 
@@ -1186,5 +1186,11 @@ The owner, with the version of that day:
    heard (or was never heard); lost while it moved, or not heard of since the controllers came back, it takes 10 s, counted from the
    last tremor libossdk hears of it, if it still hears it (`PutDown`).
 
-`test_hand_hold.cpp` has each. The figures' log lines now say "lost while it moved" or "out of sight, moving". Not known: whether
+**The way back: a touch or a button** (the owner, the same evening: "hands to controllers: a touch or a button; between two
+controllers: a button only"). Turning a controller faster than 0.5 rad/s for two updates brought the controllers back until then,
+so a knock on the table did too, and a WMR controller, which has no touch sensors, came back when it was picked up: it now needs a
+button. A hand held at a controller (`HeldStill`) still ends a try, but only while no hand has been taken: the controllers are the
+ones shown then. Between a Quest 1 and a Quest 2 controller: docs/controllers-native.md, section 9.
+
+`test_hand_hold.cpp` has each fault of the list. The figures' log lines now say "lost while it moved" or "out of sight, moving". Not known: whether
 libossdk goes on hearing a controller out of the cameras' sight (the 10 s do not need it).

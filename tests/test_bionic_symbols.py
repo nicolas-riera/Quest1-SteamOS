@@ -12,7 +12,7 @@ import pytest
 from conftest import ROOT
 
 SOURCES = ["src/q1track/q1trackd.c", "src/q1track/q1handsd.c", "src/q1track/q1engines.c", "src/q1track/q1hexagon.c",
-           "src/q1track/q1wmrhal.c", "src/camtap/camtap.c"]
+           "src/q1track/q1wmrhal.c", "src/q1track/q1jedi.c", "src/camtap/camtap.c"]
 # gcc's helpers for atomics (-moutline-atomics, its default); errno (bionic: __errno), scanf/strtol as glibc's headers rename them, fortified functions of glibc only
 GLIBC_ONLY = re.compile(r"^(__aarch64_\w+|__errno_location|__isoc\d+_\w+|__xstat\w*|__fxstat\w*|__printf_chk|__fprintf_chk|"
                         r"__snprintf_chk|__sprintf_chk|fcntl64|open64|mmap64|fstat64|stat64)$")

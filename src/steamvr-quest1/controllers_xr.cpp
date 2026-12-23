@@ -80,7 +80,6 @@ struct Hand
 	bool wmrActive = false; //!< it is there and the one in use for its place (whatever the hands mode)
 	WmrHotswap hot;
 	const char *wmrWhatBefore = nullptr; //!< what was pressed on it at the last update (the hands mode's end: a new press)
-	int wmrMoveTicks = 0;
 	Vec wmrRestPos; //!< where it was put down
 	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
@@ -94,7 +93,6 @@ struct Hand
 	bool backShown = false; //!< ... and drawn where it lies (hand_hold.h, ShowOnWayBack)
 	bool sensedMoving = false; //!< asleep for Meta's tracking, but libossdk hears it move
 	double nearAt = -10;    //!< this hand, not the device, was last seen near a controller that lies
-	int moveTicks = 0;
 	Vec lastCtrlPos;          //!< its last tracked position (OpenXR local space)
 	bool haveCtrlPos = false;
 	Vec restPos;              //!< where it was put down

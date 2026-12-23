@@ -16,7 +16,8 @@ mkdir -p /etc/systemd/system/android-trackingservice.service.d
 cat > /etc/systemd/system/android-trackingservice.service.d/camtap.conf <<EOT
 [Service]
 ExecStart=
-ExecStart=/usr/bin/env LD_PRELOAD=/data/local/tmp/libq1camtap.so /system/bin/trackingservice
+# with libq1jedi (Quest 2 controllers, src/q1track/q1jedi.c)
+ExecStart=/bin/sh -c 'P=; for L in /data/local/tmp/libq1camtap.so /data/local/tmp/libq1jedi.so; do [ -s \$\$L ] && P=\$\$P:\$\$L; done; if [ -n "\$\$P" ]; then set -- LD_PRELOAD=\$\${P#:}; fi; exec /usr/bin/env "\$\$@" /system/bin/trackingservice' sh
 SyslogIdentifier=trackingservice
 EOT
 cat > /etc/systemd/system/q1-camoverlay.service <<EOT

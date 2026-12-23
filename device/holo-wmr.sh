@@ -46,7 +46,8 @@ cat > /etc/systemd/system/android-sensors-hal.service.d/zz-wmrhal.conf <<'UNIT'
 [Service]
 BindReadOnlyPaths=-/data/local/tmp/libq1wmrhal.so:/odm/lib64/libq1wmrhal.so
 ExecStart=
-ExecStart=/bin/sh -c 'L=/odm/lib64/libq1wmrhal.so; if [ -s $$L ]; then set -- LD_PRELOAD=$$L; fi; exec /usr/bin/env "$$@" /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service' sh
+# with libq1jedi (Quest 2 controllers, bound by holo-android-tracking.sh), whose preload this start replaces
+ExecStart=/bin/sh -c 'P=; for L in /odm/lib64/libq1wmrhal.so /odm/lib64/libq1jedi.so; do [ -s $$L ] && P=$$P:$$L; done; if [ -n "$$P" ]; then set -- LD_PRELOAD=$${P#:}; fi; exec /usr/bin/env "$$@" /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service' sh
 SyslogIdentifier=sensors-hal
 UNIT
 
