@@ -159,6 +159,9 @@ class Panels:
             self.mem[:stride * height] = picture(width, height, stride, (red // 8, green // 8, blue // 8))
         struct.pack_into("II", self.var, 16, 0, 0)  # the first picture of the buffer
         self.show()
+        if hz != 104:
+            # a live rate outlives a power-down: SteamVR's 90 was still there, and "72" measured 89.8 (2026-12-23)
+            write(FB + "dynamic_fps", 72)
         fcntl.ioctl(self.fd, VSYNC_CTRL, struct.pack("I", 1))
         write(BACKLIGHT, 254)
         write(BACKLIGHT, 255)  # mdss leaves its own default after a power-up
