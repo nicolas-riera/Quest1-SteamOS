@@ -26,6 +26,8 @@ COMPONENTS = {
                                   "installer/test_agent_led.py"], build=None,
                             tests=["installer/test_agent_led.py", "tests/test_agent.py"],
                             headset="the micro Linux, the LED, the USB network"),
+    "installer-blocks": dict(owns=["installer/blocks.py"], build=None, tests=["tests/test_installer_blocks.py"],
+                             headset="a backup, a restore and the return to stock (docs/app.md)"),
     "installer-parts": dict(owns=["installer/parts.py", "installer/ext4read.py", "installer/btrfsread.py",
                                   "installer/frame_ota.py", "installer/payload.py", "installer/treecopy.py", "installer/q1net.py",
                                   "installer/sources.json", "installer/meta-exclude.txt", "installer/slim.txt"], build=None,

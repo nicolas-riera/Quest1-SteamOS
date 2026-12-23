@@ -22,7 +22,7 @@ from httprange import Server
 @pytest.fixture
 def ag(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "LEDS", str(tmp_path))
-    monkeypatch.setattr(agent, "LED_BLINK_S", 0.02)
+    monkeypatch.setattr(agent, "LED_FADE_S", 0.2)
     monkeypatch.setattr(agent, "A", argparse.Namespace(userdata=str(tmp_path / "disk"), tunnel=True, args=""))
     (tmp_path / "disk").write_bytes(b"\0" * 4096)
     monkeypatch.setattr(agent, "mem_total", lambda: 1)

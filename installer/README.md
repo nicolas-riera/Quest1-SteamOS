@@ -169,7 +169,14 @@ python3 installer/update.py install --device $LOOP --tree NEXT --prebuilt DIR --
 instead of the published ones.
 
 **Back to stock:** the OTA's `boot.img` and `system.img` to both slots, `userdata` wiped; the headset boots Meta's OS and can
-update itself. Not in the app yet.
+update itself. The headset does it itself from the micro Linux (`POST /stock`, `blocks.py stock`): Meta's `fstab.monterey` has
+`formattable` for `/data`, so Android formats a `userdata` that starts with zeros.
+
+**A backup** (2026-12-23, issue #162): `blocks.py` gives the PC what an installation changes (`boot_a/b`, `system_a/b`, `userdata`'s
+blocks in use, the active slot) in pieces of 4 MB, and takes them back, each read again from the storage after it was written. The
+PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash. Checked with files in place of the partitions, by
+the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files. Not yet on a
+headset; whether Android opens its encrypted data again after a wipe is still to be seen.
 
 ## Releases
 

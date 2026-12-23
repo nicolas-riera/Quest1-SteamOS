@@ -275,6 +275,7 @@ impl Copy<'_> {
         f.write_all(&Record { kind: 2, part: 0, enc: 0, n: h.chunks().len() as u32, stored: 0, raw: 0, sha: [0; 32] }.write())?;
         f.sync_all()?;
         drop(f);
+        let _ = self.agent.post("/copied", &json!({}));
         (self.tell)(Event::Done("copy".into()));
         (self.tell)(Event::Start("check".into()));
         check(&part, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all)))?;
@@ -344,7 +345,7 @@ impl Copy<'_> {
             }
             (self.tell)(Event::Done(step.into()));
         }
-        self.agent.post("/restored", &json!({}))?;
+        self.agent.post("/copied", &json!({}))?;
         Ok(h)
     }
 }
