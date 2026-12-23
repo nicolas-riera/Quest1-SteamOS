@@ -51,6 +51,9 @@ struct q1_poses
 	//! fds may take the old ones' numbers at other indices, so what the layer learnt of each image is learnt again.
 	//! After fd[] so that the other side of an older build reads the rest as before.
 	uint32_t fd_gen;
+	//! Written by the layer: how many new pictures it has copied, and how long after its submit the last one was, us. vrlink takes
+	//! its pictures later by it (quest1_late_start.h). After fd_gen, for the same reason.
+	uint32_t copied, copied_us;
 };
 
 // Each submit's views (struct q1_views' eyes, wide and inset), at the index of its entry in q1_poses: the layer draws

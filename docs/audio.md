@@ -810,3 +810,38 @@ showed it at full. The log of the boot: "unmuted sources []", and a second later
 it had before the restart, then took it for the user's own, each time the headset was put on. For its first minute it now looks
 again, every 2 s, at what it had to bring back, once per device (`tests/test_unworn_mute.py`). On the headset since 2026-12-23:
 PipeWire, WirePlumber and q1qamd restarted at once, the three sources are open; the race itself did not come back there.
+
+## 2026-12-23: 5 ms less between a voice and the application, 10 more to try (issue #15)
+
+**Where the microphone's delay is, on the headset**, timed with clicks sent through copies of the filters in a PipeWire client of its
+own (`tools/headset-dev/micprobe.c`, `micprobe.sh`: digital all the way, no speaker and no microphone):
+
+| | Before, ms | Now, ms | With the shorter periods |
+| --- | ---: | ---: | ---: |
+| the card's period: a voice waits for its end | 20 | 20 | 10 |
+| the echo canceller (WebRTC's block, 480 samples) | 9.1 | 9.1 | 9.1 |
+| the fan's filter (`q1denoise`) | 10.7 | 5.3 | 5.3 |
+| in all | 39.8 | 34.4 | 24.4 |
+
+Then Steam Link VR: vrlink sends the samples as they are (no codec), with a parity packet every two, and the PC's driver holds
+them in a buffer made for 50 ms (`CAudioJitterBuffer`, read in it; only the PC sets it). Of the 107-167 ms PC -> headset -> PC of
+2026-11-30, that is about half.
+
+- **The fan's filter** looks at the same 512-sample frames, but every 128, through a window that falls over the last 128 samples, and
+  gives out their last 256 only. Same quality on a synthetic voice over the fan's level of noise (-18, -28 and -34 dBFS): 20 ms
+  frames cut by over 6 dB 0, 0 and 0.4 % (the same before), signal to noise 21.4, 16.4 and 12.1 dB (21.5, 16.6, 12.4), the pauses at
+  -61.6 dBFS (-61.7). It takes 1.5 times the CPU it did (timed on a PC). `test_denoise.c`.
+- **Periods of 480 samples: ready, not in place.** For the card's output and microphone (960 since 2026-11-17), with 480 of headroom on
+  the output: as much sound stays ahead of the ADSP as before. On the headset, sinks muted, the microphone read and thrown away: no error in 10 s,
+  then none in 9 s with ten busy loops on the eight cores (one in each with 960), one resync at the start, PipeWire's CPU 457 ticks
+  against 438. Without the headroom, two more errors: not kept.
+- `mic-check.sh` counted PipeWire's status lines (`max_resync`) as resyncs: fixed.
+
+They change the output too, so they wait for the user's ear: does the sound crackle with Steam at work? To try them on the headset,
+as root (then restart Steam, its sound does not come back by itself):
+
+```sh
+cd /etc/pipewire/pipewire.conf.d && sed -i 's/period-size = 960/period-size = 480/; s/period-num = 4/period-num = 8/; s/^\( *\)api.alsa.disable-mmap = true/&\n\1api.alsa.headroom = 480/' 50-quest1-audio.conf && sed -i 's#node.latency = 960/48000#node.latency = 480/48000#' 51-quest1-mic-aec.conf && runuser -u steamos -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user restart pipewire pipewire-pulse wireplumber
+```
+
+`holo-audio install` puts the usual ones back.

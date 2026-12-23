@@ -50,8 +50,9 @@
 #include "../steamvr-quest1/handviz_shm.h"
 #include "../steamvr-quest1/quest1_hmd_pose.h"
 #include "../vklayer-steamvr/quest1_views.h"
-#include "quest1_decode_margin.h"
-#include "quest1_late_decode.h"
+#include "../vklayer-steamvr/quest1_logcap.h" // quest1-log off: no stall records
+#include "quest1_decode_said.h"
+#include "quest1_late_start.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -1821,6 +1822,41 @@ static size_t hands_add_locked(unsigned char *d, size_t len, size_t cap, uint64_
 	return len;
 }
 
+// The end of the last decoding in a 04 0f message (+8, of the picture at +2, the PC's number here), said as the PC should hear
+// it: the PC times the next pictures by it (quest1_decode_said.h). With vnum_lock held.
+static void said_when(unsigned char *m, unsigned mlen)
+{
+	static struct q1_said s;
+	static uint16_t last_pc;
+	static int32_t last_said;
+	if (mlen < 4)
+		return;
+	struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
+	clock_gettime(CLOCK_MONOTONIC_RAW, &t);
+	const uint32_t end = get32(m + 8);
+	if (!q1_said_is_end(end, (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000)))
+		return;
+	const uint16_t pc = get16(m + 2);
+	const struct gframe *g = &gate_frames[pc % GATE_FRAMES];
+	uint32_t said = end + Q1_SAID_LATER_US;
+	if (g->have_t && g->pc == pc) {
+		if (pc != last_pc) // a picture is in several messages
+			last_said = q1_said_took(&s, (int32_t)(end - g->t)), last_pc = pc;
+		said = g->t + (uint32_t)last_said;
+	}
+	put32(m + 8, said ? said : 1);
+}
+
+// When vrlink took its last picture (04 0f, +28): vrlink says when its frame began, before its wait (seen_at).
+static int32_t start_waited; // how long its last frame waited, us (quest1_late_start.h)
+
+static void taken_when(unsigned char *m, unsigned mlen)
+{
+	const int32_t us = __atomic_load_n(&start_waited, __ATOMIC_RELAXED);
+	if (us && mlen >= 24 && get32(m + 28))
+		put32(m + 28, get32(m + 28) + (uint32_t)us);
+}
+
 // A datagram vrlink sends: returns buf, or copy with its video numbers the PC's and the hands (*lenp: its length).
 static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy, size_t cap)
 {
@@ -1878,23 +1914,8 @@ static const void *dgram_out(const void *buf, size_t *lenp, unsigned char *copy,
 		for (unsigned i = 0; i < nf; i++)
 			if (f[i] + 2 <= 8 + mlen)
 				put16(m + f[i], vnum_to_pc(get16(m + f[i])));
-		// when its last picture was decoded: the PC times the next ones by it
-		if (m[1] == 0x0f && mlen >= 4) {
-			struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
-			clock_gettime(CLOCK_MONOTONIC_RAW, &t);
-			uint32_t end = q1_decode_end(get32(m + 8), (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000));
-			uint16_t pc = get16(m + 2); // the PC's number, put back above
-			const struct gframe *gf = &gate_frames[pc % GATE_FRAMES];
-			if (end != get32(m + 8) && gf->have_t && gf->pc == pc) {
-				static struct q1_late late;
-				static uint16_t last_pc;
-				static int32_t last_said;
-				if (pc != last_pc) // a picture is in several messages
-					last_said = q1_late_said(&late, (int32_t)(end - gf->t)), last_pc = pc;
-				end = gf->t + (uint32_t)last_said;
-			}
-			put32(m + 8, end);
-		}
+		if (m[1] == 0x0f)
+			said_when(m, mlen), taken_when(m, mlen);
 		// While a keyframe is awaited vrlink decodes nothing, so it acknowledges nothing, and the frames the gate drops
 		// stay in the PC's count of frames sent and not acknowledged (dTXQ, docs/streaming.md): above 5 its sender
 		// throttles up to 300 ms and cuts its rate each time (x0.14 after 310 ms, floor x0.004), and the rate climbs
@@ -2059,6 +2080,8 @@ EXPORT int pthread_mutex_lock(pthread_mutex_t *m)
 // timer's two reads can't end the stream (quest1_vrlink_tick.h, issue #8). Both return addresses are set once vrlink's
 // code is checked (tick_check), from its watcher thread; until then, and in every other program, nothing changes.
 static uintptr_t tick_helper_ret, tick_timer_ret;
+// The return address of its frame's call that says when it will be seen (seen_at): 0, another vrlink, left alone
+static uintptr_t start_ret;
 
 EXPORT int clock_gettime(clockid_t id, struct timespec *ts)
 {
@@ -2099,6 +2122,12 @@ static void tick_check(uintptr_t base)
 	}
 	fprintf(stderr, "quest1_v4l2: vrlink: the retransmission timer's clock: %s\n",
 	        ok ? "vrlink's timer found" : "not this vrlink build, left alone");
+	// its frame's call of slot 60: ldr x2, [x2]; ldr x2, [x2, #480]; blr x2 (seen_at)
+	static const uint32_t frame[] = {0xf9400042, 0xf940f042, 0xd63f0040};
+	ok = vrlink_has(0x38d44, frame, sizeof(frame));
+	if (ok)
+		__atomic_store_n(&start_ret, base + 0x38d50, __ATOMIC_RELEASE);
+	fprintf(stderr, "quest1_v4l2: vrlink: its frame's start: %s\n", ok ? "found" : "not this vrlink build, left alone");
 }
 
 static void pace_set(void)
@@ -2255,11 +2284,13 @@ static void publish_views(const struct q1_views *nv)
 // After an eye's offset: its VRTextureWithPose_t's head pose (HmdMatrix34_t, row-major)
 enum { EYE_POSE = 16 };
 
+static struct q1_poses *poses_shm; // made by the first picture's publish_pose
+
 //! Each picture's head pose, for vrcompositor's layer (quest1_views.h q1_poses, quest1_modifier_pose.c): published
 //! before the submit reaches vrcompositor, with the time and the picture's views (vw: none if NULL).
 static void publish_pose(const void *eye, int32_t frame, uint64_t now, const struct q1_views *vw)
 {
-	static struct q1_poses *p;
+	struct q1_poses *p = poses_shm;
 	static struct q1_picture_views *pv;
 	static bool tried;
 	if (!p && !tried) {
@@ -2269,7 +2300,7 @@ static void publish_pose(const void *eye, int32_t frame, uint64_t now, const str
 		              ? mmap(NULL, sizeof(*p), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
 		if (fd >= 0)
 			close(fd);
-		p = m == MAP_FAILED ? NULL : m;
+		poses_shm = p = m == MAP_FAILED ? NULL : m;
 		fprintf(stderr, "quest1_v4l2: vrlink: each picture's pose for vrcompositor in %s: %s\n", Q1_POSES_PATH,
 		        p ? "ok" : strerror(errno));
 		fd = open(Q1_PICTURE_VIEWS_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -2637,7 +2668,7 @@ static void *rec_thread(void *arg)
 __attribute__((constructor)) static void rec_start(void)
 {
 	pthread_t t;
-	if (is_vrlink() && pthread_create(&t, NULL, rec_thread, NULL) == 0) {
+	if (is_vrlink() && q1_log_enabled(Q1_LOG_CONF) && pthread_create(&t, NULL, rec_thread, NULL) == 0) {
 		pthread_setname_np(t, "q1stallrec");
 		pthread_detach(t);
 	}
@@ -3028,6 +3059,43 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	return r;
 }
 
+// vrlink's frame (2.19.3, 0x38be0): WaitGetPoses returns, vrlink reads the time, asks IVRClientInternal_XXX slot 60 when its frame
+// will be seen (0x38d4c), then takes the picture made for that moment and submits it at once. vrcompositor needs it much
+// later: vrlink waits here, once it knows which vsync it draws for (waiting before, it draws for the next one), and takes a
+// newer picture (quest1_late_start.h).
+#define SLOT_SEEN_AT 60
+typedef uint64_t (*seen_at_t)(void *self, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e);
+static seen_at_t real_seen_at;
+
+static uint64_t seen_at(void *self, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e)
+{
+	const uint64_t r = real_seen_at(self, a, b, c, d, e);
+	const uintptr_t ret = __atomic_load_n(&start_ret, __ATOMIC_ACQUIRE);
+	if (!ret || (uintptr_t)__builtin_return_address(0) != ret)
+		return r;
+	static struct q1_start s; // vrlink's frame thread only
+	static uint32_t heard;
+	const struct q1_poses *p = poses_shm;
+	const uint32_t n = p ? __atomic_load_n(&p->copied, __ATOMIC_ACQUIRE) : 0;
+	const uint64_t now = vnum_ns();
+	static uint64_t heard_ns;
+	if (n != heard) {
+		heard = n, heard_ns = now;
+		q1_start_copied(&s, __atomic_load_n(&p->copied_us, __ATOMIC_RELAXED));
+	} else if (now - heard_ns > 1000000000ull && s.n) {
+		memset(&s, 0, sizeof(s)); // no picture copied for a second: from the start
+	}
+	if (s.wait_us)
+		nanosleep(&(struct timespec){0, s.wait_us * 1000l}, NULL);
+	__atomic_store_n(&start_waited, s.wait_us, __ATOMIC_RELAXED);
+	static uint64_t told;
+	if (now - told > 60000000000ull) {
+		told = now;
+		fprintf(stderr, "quest1_v4l2: vrlink: takes its pictures %.1f ms later than it would\n", s.wait_us / 1000.);
+	}
+	return r;
+}
+
 // IVRClientInternal_XXX slot 51 (vrlink 2.19.3 0x29128 and 0x29144, just before it sends the two lists to the PC): one
 // of the four lists of capabilities (quest1_vrlink_caps.h).
 #define SLOT_CAPS 51
@@ -3050,7 +3118,7 @@ static void patch_client(void *client)
 	if (*obj == client_vtable_copy + 2)
 		return;
 	void **vt = *obj;
-	void **copy = copy_vtable(client, client_vtable_copy, SLOT_CAPS);
+	void **copy = copy_vtable(client, client_vtable_copy, SLOT_SEEN_AT);
 	if (!copy) {
 		fprintf(stderr, "quest1_v4l2: vrlink: IVRClientInternal's vtable not found in the mappings: frames left alone\n");
 		return;
@@ -3061,6 +3129,8 @@ static void patch_client(void *client)
 	copy[SLOT_RAW_POSE] = (void *)raw_pose;
 	real_caps = (caps_t)vt[SLOT_CAPS];
 	copy[SLOT_CAPS] = (void *)client_caps;
+	real_seen_at = (seen_at_t)vt[SLOT_SEEN_AT];
+	copy[SLOT_SEEN_AT] = (void *)seen_at;
 	*obj = copy;
 	fprintf(stderr, "quest1_v4l2: vrlink: each frame goes first in its texture set; the head's pose from driver_quest1\n");
 }

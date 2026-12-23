@@ -164,6 +164,17 @@ static void qsp_paired(int kind, float dist)
 static bool qsp_poses_fd;  //!< the shim publishes vrlink's frame buffers' fds (fd[] in q1_poses)
 static bool qsp_poses_gen; //!< and counts their changes (fd_gen)
 
+//! A new picture was copied `ns` after its submit: vrlink takes its next ones later by it (src/v4l2shim/quest1_late_start.h).
+static void qsp_copied(const struct q1_poses *p, uint64_t ns)
+{
+	// qsp_poses maps it to write. Whatever the file's size when it was mapped (an older shim's, before an update): the whole of it
+	// is in one page, which the mapping has anyway
+	struct q1_poses *w = (struct q1_poses *)p;
+	_Static_assert(sizeof(*w) <= 4096, "q1_poses in one page");
+	__atomic_store_n(&w->copied_us, (uint32_t)(ns / 1000), __ATOMIC_RELAXED);
+	__atomic_fetch_add(&w->copied, 1, __ATOMIC_RELEASE);
+}
+
 static const struct q1_poses *qsp_poses(void)
 {
 	static _Atomic(const struct q1_poses *) p;
@@ -173,13 +184,13 @@ static const struct q1_poses *qsp_poses(void)
 	if (m || t - atomic_load(&tried_ns) < 1000000000ull)
 		return m;
 	atomic_store(&tried_ns, t);
-	int fd = open(Q1_POSES_PATH, O_RDONLY | O_CLOEXEC);
+	int fd = open(Q1_POSES_PATH, O_RDWR | O_CLOEXEC); // (written: qsp_copied)
 	struct stat st;
 	const size_t old_size = offsetof(struct q1_poses, fd); // a shim without the frame buffers' fds
 	void *v = fd >= 0 && fstat(fd, &st) == 0 && st.st_size >= (off_t)old_size
-	              ? mmap(NULL, sizeof(*m), PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+	              ? mmap(NULL, sizeof(*m), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
 	qsp_poses_fd = v != MAP_FAILED && st.st_size >= (off_t)offsetof(struct q1_poses, fd_gen);
-	qsp_poses_gen = v != MAP_FAILED && st.st_size >= (off_t)sizeof(*m);
+	qsp_poses_gen = v != MAP_FAILED && st.st_size >= (off_t)offsetof(struct q1_poses, copied);
 	if (fd >= 0)
 		close(fd);
 	if (v == MAP_FAILED)
@@ -535,6 +546,7 @@ static void qsp_picture(VkCommandBuffer cb, VkImage image, bool fresh)
 			qsp_older_check(e[pick].t, e[pick].pose, known >= 0 && pick < ne && e[pick].frame == known, t);
 			memcpy(last, e[pick].pose, sizeof(last));
 			have = true;
+			qsp_copied(p, t - e[pick].t);
 			// its views too, from the same submit (quest1_modifier_copy.c, qcp_set_picture_views)
 			struct q1_views v;
 			qcp_set_picture_views(qsp_views_entry(n, e[pick].k, &v) ? &v : NULL);

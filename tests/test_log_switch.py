@@ -175,3 +175,12 @@ def test_pairing_logs_no_serial():
     text = (Path(ROOT) / "src" / "q1pairing" / "q1pairing.cpp").read_text(encoding="utf-8")
     logged = [l for l in text.splitlines() if re.search(r"\bLog\(", l) and re.search(r"serial\.c_str|Serial\(\)", l)]
     assert logged == []
+
+
+def test_stall_records_follow_the_switch():
+    # vrlink's stall records (~/.local/share/quest1/stalls) went on being written with the logs off (2026-12-23)
+    c = (Path(ROOT) / "src" / "v4l2shim" / "quest1_vrlink.c").read_text(encoding="utf-8")
+    start = c[c.index("static void rec_start(void)"):]
+    start = start[:start.index("\n}\n")]
+    assert start.index("q1_log_enabled(Q1_LOG_CONF)") < start.index("pthread_create")
+    assert c.count("rec_thread,") == 1

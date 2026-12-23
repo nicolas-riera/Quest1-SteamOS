@@ -25,5 +25,5 @@ set -- "$@" $(err)
 L=$(journalctl -b _UID=1000 --since "-$((n + 1))s" --no-pager -o cat)
 wait
 echo "quantum $4; in ${n} s: errors output +$(($5 - $1)), mic +$(($6 - $2)), echo-cancelled +$(($7 - $3));" \
-	"in 3 s of debug log: $(echo "$L" | grep -c "resync") resyncs, $(echo "$L" | grep -c "ringbuffer xrun") ring buffer xruns"
+	"in 3 s of debug log: $(echo "$L" | grep -c ", resync") resyncs, $(echo "$L" | grep -c "ringbuffer xrun") ring buffer xruns"
 echo "MIC Volume: $(amixer -c 0 cget name='MIC Volume' | sed -n 's/.*: values=//p') (23 = 0 dB)"

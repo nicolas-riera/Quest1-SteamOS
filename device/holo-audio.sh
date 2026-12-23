@@ -588,6 +588,8 @@ context.objects = [
       api.alsa.disable-tsched = true
       # 960 (20 ms), not 1024: the period is the graph's quantum, and the microphone's echo canceller works in
       # blocks of 480; with 1024 it dropped 64 samples of the voice every cycle (crackle, 2026-11-17)
+      # (480 with 480 of api.alsa.headroom takes 10 ms off the microphone, no error under load: waits for an ear,
+      # docs/audio.md 2026-12-23)
       api.alsa.period-size = 960
       api.alsa.period-num = 4
       # the output and the microphone run on the same codec clock: one clock name, so that PipeWire does not
