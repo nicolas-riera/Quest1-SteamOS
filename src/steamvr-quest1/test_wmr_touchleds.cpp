@@ -46,10 +46,10 @@ int main()
 	}
 	// q1trackd's list: the hand's id
 	{
-		const std::string list = "52be495ffcdfb659 2 1\necab30565b0d12d4 1 1\n";
-		CHECK(HandId(list, 0) == 0xecab30565b0d12d4ull);
-		CHECK(HandId(list, 1) == 0x52be495ffcdfb659ull);
-		CHECK(HandId("ecab30565b0d12d4 1 1\n", 1) == 0);
+		const std::string list = "2222222222222222 2 1\n1111111111111111 1 1\n";
+		CHECK(HandId(list, 0) == 0x1111111111111111ull);
+		CHECK(HandId(list, 1) == 0x2222222222222222ull);
+		CHECK(HandId("1111111111111111 1 1\n", 1) == 0);
 		CHECK(HandId("", 0) == 0 && HandId("garbage\n", 0) == 0);
 		CHECK(HandId("aa 1 0 4\nbb 1 1 2\n", 0) == 0xbb); // the connected one is the one in the room
 		CHECK(HandId("aa 1 1 4\nbb 1 0 2\n", 0) == 0xaa);
