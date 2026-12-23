@@ -28,6 +28,9 @@
 }
 
 * { box-sizing: border-box; }
+/* no scroll anchoring: with the first screen's entrance moving, Chrome anchored to it and a reload landed 26 to 58 px
+   down the page */
+html { overflow-anchor: none; }
 html { scroll-behavior: smooth; scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 17px/1.55 var(--font); overflow-x: clip; transition: background-color .3s ease-in-out, color .3s ease-in-out; }
 h1, h2, h3, p, ul, ol, figure { margin: 0; }
@@ -40,7 +43,7 @@ h1, h2, h3, p, ul, ol, figure { margin: 0; }
 :root:is(:lang(th), :lang(ja), :lang(ko), :lang(zh)) :is(h1, h2, h3) { letter-spacing: normal; line-height: 1.3; }
 :root:lang(ko) body { word-break: keep-all; }
 h2, h3, summary, .btn { overflow-wrap: anywhere; }
-.i18n-wait body { visibility: hidden; }
+
 ul, ol { padding: 0; list-style: none; }
 h1, h2, h3 { font-weight: 600; line-height: 1.12; text-wrap: balance; }
 h2 { font-size: clamp(30px, 4.4vw, 46px); margin-bottom: 32px; letter-spacing: -.01em; }
@@ -65,11 +68,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .links { position: relative; display: flex; align-self: stretch; gap: 26px; grid-column: 2; }
 .bar.tight .links { visibility: hidden; }
 .tools { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 10px; }
-/* our own chevron, as far from the edge as the text is on the other side */
-.select { position: relative; display: flex; }
-.select::after { content: ""; position: absolute; right: 15px; top: 50%; width: 7px; height: 7px; margin-top: -6px; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+/* the drawn icons, kept out of the page: without this the hidden set took 157 px above the header */
 .sprite { position: absolute; width: 0; height: 0; }
-#lang { -webkit-appearance: none; appearance: none; height: 40px; max-width: 12em; padding: 0 38px 0 14px; text-overflow: ellipsis; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); color: var(--text); font: 600 15px var(--font); cursor: pointer; }
+/* the languages: a button that opens the list of links; its chevron as far from the edge as the name on the other side */
+.lang summary { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px 0 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); font-weight: 600; font-size: 15px; white-space: nowrap; list-style: none; cursor: pointer; }
+.lang summary::-webkit-details-marker { display: none; }
+.lang summary::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.lang[open] summary::after { margin-top: 3px; transform: rotate(225deg); }
+.lang > div { position: absolute; top: 54px; right: var(--side); width: min(440px, calc(100vw - 2 * var(--side))); max-height: min(70vh, 520px); overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+.lang a { display: flex; align-items: center; min-height: 40px; padding: 4px 10px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 15px; font-weight: 500; }
+.lang a:hover { background: var(--hover); }
+.lang a[aria-current] { color: var(--accent); font-weight: 600; }
+.lang a:focus-visible { outline-offset: -2px; }
 .links a { display: flex; align-items: center; color: var(--dim); text-decoration: none; font-weight: 600; font-size: 15px; white-space: nowrap; transition: color .15s; }
 .links a:hover, .links a.here { color: var(--text); }
 .glide { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); pointer-events: none; opacity: 0; transition: opacity .15s; }
@@ -124,7 +134,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .feature.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); }
 .feature.flip .words { order: 2; }
 .feature h3 { font-size: clamp(30px, 3.8vw, 48px); margin: 8px 0 16px; letter-spacing: -.01em; hyphens: auto; }
-.feature .words p:last-child { color: var(--dim); font-size: clamp(17px, 1.7vw, 20px); }
+.feature .words p:last-child { text-wrap: pretty; color: var(--dim); font-size: clamp(17px, 1.7vw, 20px); }
 .kicker { color: var(--accent); font-weight: 600; font-size: 15px; }
 .visual { position: relative; min-width: 0; }
 .shot { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--deep); }
@@ -196,11 +206,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .honest h3 { color: var(--warn); font-size: 18px; margin-bottom: 6px; }
 .honest p + p { color: var(--dim); font-size: 15px; margin-top: 6px; }
 
-.faq { background: var(--panel); border-radius: 6px; }
+.faq { background: var(--panel); border-radius: 6px; overflow: hidden; }
 .faq details + details { border-top: 1px solid var(--border); }
-.faq summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px 24px; font-weight: 600; cursor: pointer; list-style: none; border-radius: 6px; transition: background-color .15s; }
+.faq details { transition: background-color .15s; }
+.faq details:hover { background: var(--hover); }
+.faq summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px 24px; font-weight: 600; cursor: pointer; list-style: none; }
 .faq summary::-webkit-details-marker { display: none; }
-.faq summary:hover { background: var(--hover); }
 .faq summary:focus-visible { outline-offset: -3px; }
 .faq summary::after { content: ""; flex: none; width: 9px; height: 9px; border: solid var(--dim); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); transition: transform .3s var(--ease); }
 .faq details[open] summary::after { transform: translateY(2px) rotate(225deg); }

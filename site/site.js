@@ -1,4 +1,4 @@
-// The page works without this file (in English): it adds the other languages, motion, the covers, the tabs and the theme button.
+// The page works without this file (in English): it adds motion, the covers, the tabs and the theme button.
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -44,49 +44,22 @@
     };
   }
 
-  // the language: English is in the page, another one is one file (lang/<code>.json) and the app's pictures in it
-  var english = null, words = {}, menu = document.getElementById('lang');
-  var names = { en: 'English', bg: 'Български', cs: 'Čeština', da: 'Dansk', de: 'Deutsch', el: 'Ελληνικά', es: 'Español (España)',
-    'es-419': 'Español (Latinoamérica)', fi: 'Suomi', fr: 'Français', hu: 'Magyar', id: 'Bahasa Indonesia', it: 'Italiano',
-    ja: '日本語', ko: '한국어', nb: 'Norsk', nl: 'Nederlands', pl: 'Polski', 'pt': 'Português (Portugal)', 'pt-BR': 'Português (Brasil)',
-    ro: 'Română', ru: 'Русский', sv: 'Svenska', th: 'ไทย', tr: 'Türkçe', uk: 'Українська', vi: 'Tiếng Việt', 'zh-CN': '简体中文', 'zh-TW': '繁體中文' };
-  var marks = [['data-i', null], ['data-i-alt', 'alt'], ['data-i-aria', 'aria-label'], ['data-i-content', 'content']];
-  function apply(lang, table) {
-    marks.forEach(function (m, n) {
-      all('[' + m[0] + ']').forEach(function (node) {
-        var key = node.getAttribute(m[0]), kept = 'en' + n;
-        if (node[kept] === undefined) node[kept] = m[1] ? node.getAttribute(m[1]) : node.textContent;
-        var text = table[key] || node[kept];
-        if (m[1]) node.setAttribute(m[1], text); else node.textContent = text;
-      });
-    });
-    all('[data-app]').forEach(function (img) {
-      var path = 'assets/app/' + lang + '/' + img.dataset.app;
-      img.previousElementSibling.srcset = path + '-s.webp';
-      img.src = path + '.webp';
-    });
-    root.lang = lang;
-    root.classList.remove('i18n-wait');
-    fit();
-    spy();
-    toTab(tabs[picked]);
-    settle();
-  }
-  function speak(lang) {
-    if (lang === 'en') { apply('en', {}); return; }
-    fetch('lang/' + lang + '.json').then(function (r) { if (!r.ok) throw 0; return r.json(); })
-      .then(function (table) { if (menu.value === lang) apply(lang, table); })
-      .catch(function () { root.classList.remove('i18n-wait'); });
-  }
-  window.Q1.langs.forEach(function (code) { menu.add(new Option(names[code], code)); });
-  menu.value = root.dataset.lang;
-  menu.hidden = false;
-  menu.addEventListener('change', function () {
-    try { localStorage.setItem('q1-lang', menu.value); } catch (e) { /* not kept */ }
-    speak(menu.value);
+  // the languages are links to their pages (they work without this script): the choice is kept, and the menu closes
+  var menu = document.querySelector('details.lang');
+  menu.addEventListener('click', function (e) {
+    var a = e.target.closest('a');
+    if (!a) return;
+    try { localStorage.setItem('q1-lang', a.dataset.lang); } catch (err) { /* not kept */ }
+    if (location.hash) a.hash = location.hash;
+  });
+  addEventListener('click', function (e) { if (!menu.contains(e.target)) menu.open = false; });
+  menu.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !menu.open) return;
+    menu.open = false;
+    menu.querySelector('summary').focus();
   });
 
-  // A link to a section lands under the bar, and stays there when the words of another language move it.
+  // A link to a section lands under the bar, and stays there when fonts or pictures move it.
   var moved = false;
   ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (type) { addEventListener(type, function () { moved = true; }, { passive: true }); });
   function settle() {
@@ -291,5 +264,4 @@
   addEventListener('load', settle);
 
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { fit(); spy(); toTab(tabs[picked]); settle(); });
-  if (root.dataset.lang !== 'en') speak(root.dataset.lang);
 })();

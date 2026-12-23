@@ -1,5 +1,5 @@
-// Before the page is drawn: the viewer's dark or light and language. Without a choice, the system's theme and the browser's
-// language (English when the site does not have it).
+// Before the page is drawn: the viewer's dark or light (the system's without a choice) and, from the English page, the way to
+// the page in their language.
 (function () {
   var root = document.documentElement;
   var langs = ['en', 'bg', 'cs', 'da', 'de', 'el', 'es', 'es-419', 'fi', 'fr', 'hu', 'id', 'it', 'ja', 'ko', 'nb', 'nl', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'vi', 'zh-CN', 'zh-TW'];
@@ -18,17 +18,17 @@
     scrollTo(0, 0);
   } else if (history.scrollRestoration) history.scrollRestoration = location.hash ? 'manual' : 'auto';
   // with a section in the address, a reload goes to the section again (site.js, settle)
-  var theme = null, lang = null;
-  try { theme = localStorage.getItem('q1-theme'); lang = localStorage.getItem('q1-lang'); } catch (e) { /* private window */ }
-  var asked = /[?&]lang=([\w-]+)/.exec(location.search);
-  if (asked) lang = asked[1];
-  if (langs.indexOf(lang) < 0) lang = (navigator.languages || [navigator.language]).map(match).filter(Boolean)[0] || 'en';
+  // the way a reload comes back is kept with the page as it is left
+  addEventListener('pagehide', function () { history.scrollRestoration = location.hash ? 'manual' : 'auto'; });
+  var theme = null, chosen = null;
+  try { theme = localStorage.getItem('q1-theme'); chosen = localStorage.getItem('q1-lang'); } catch (e) { /* private window */ }
   if (theme === 'dark' || theme === 'light') root.dataset.theme = theme;
   root.classList.add('js');
-  root.dataset.lang = lang;
-  window.Q1 = { langs: langs };
-  if (lang !== 'en') {
-    root.classList.add('i18n-wait'); // no flash of English; shown anyway if the words are slow to come
-    setTimeout(function () { root.classList.remove('i18n-wait'); }, 1500);
+  // Each language has its own page. The English one sends a reader whose language has one to it, unless they chose
+  // another in the menu (English too).
+  if (root.lang === 'en') {
+    var asked = /[?&]lang=([\w-]+)/.exec(location.search);
+    var want = (asked && asked[1]) || chosen || (navigator.languages || [navigator.language]).map(match).filter(Boolean)[0];
+    if (want && want !== 'en' && langs.indexOf(want) >= 0) location.replace(want + '/' + location.hash);
   }
 })();
