@@ -1,0 +1,91 @@
+//! What the app remembers: %APPDATA%\Quest1-SteamOS\settings.json, or ~/.config/quest1-steamos/settings.json.
+use crate::sys;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// "" follows the system.
+    pub language: String,
+    /// 0 the system's, 1 dark, 2 light.
+    pub look: i32,
+    pub test_versions: bool,
+    pub backups: PathBuf,
+    pub logs: bool,
+    /// The welcome was seen and SteamOS is on a headset: the app opens on it.
+    pub installed: bool,
+    pub last_backup: Option<PathBuf>,
+    /// The headset as it was last seen.
+    pub headset: Option<Known>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Known {
+    pub storage: u32,
+    pub battery: u32,
+    pub used: u64,
+    pub version: String,
+    /// Unix time.
+    pub seen: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: String::new(),
+            look: 0,
+            test_versions: false,
+            backups: sys::documents().join("Quest1-SteamOS"),
+            logs: true,
+            installed: false,
+            last_backup: None,
+            headset: None,
+        }
+    }
+}
+
+/// An installation at work, on the disk so that the app finds it again after a crash or a restart of the PC.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Running {
+    pub serial: String,
+    pub test: bool,
+    pub step: String,
+    pub percent: u32,
+    pub backup: Option<PathBuf>,
+}
+
+fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(sys::config_dir().join(name)).ok()?).ok()
+}
+
+fn write<T: Serialize>(name: &str, v: &T) {
+    let p = sys::config_dir().join(name);
+    let new = p.with_extension("new");
+    if std::fs::write(&new, serde_json::to_vec_pretty(v).unwrap()).is_ok() {
+        let _ = std::fs::rename(new, p);
+    }
+}
+
+pub fn load() -> Settings {
+    read("settings.json").unwrap_or_default()
+}
+
+pub fn save(s: &Settings) {
+    write("settings.json", s);
+}
+
+pub fn running() -> Option<Running> {
+    read("installation.json")
+}
+
+pub fn set_running(r: Option<&Running>) {
+    match r {
+        Some(r) => write("installation.json", r),
+        None => {
+            let _ = std::fs::remove_file(sys::config_dir().join("installation.json"));
+        }
+    }
+}

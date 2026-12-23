@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       app:
-        description: "draft: attach the PC app (Quest1-SteamOS.exe)"
+        description: "draft: attach the PC app (Windows and Linux)"
         type: boolean
         default: false
   release:
@@ -55,25 +55,46 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run it from main, not from $GITHUB_REF"; exit 1; }
           python3 tools/ci/releases.py owner "$ACTOR"
 
-  app:
-    name: the PC app
+  # the number the draft will have: the app holds it, to know when a later one is out
+  number:
     needs: allowed
     if: inputs.action == 'draft' && inputs.app
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.n.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
+      - id: n
+        run: echo "version=$(python3 tools/ci/releases.py next --version "$VERSION")" >> "$GITHUB_OUTPUT"
+
+  app:
+    name: the PC app (${{ matrix.os }})
+    needs: number
+    strategy:
+      matrix:
+        # the older Ubuntu: its C library's age is the oldest system the Linux app runs on
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tools/ci/app-tools.sh
       - env:
-          VERSION: ${{ inputs.version }}
-        run: app/build.sh "${VERSION:-dev}"
+          VERSION: ${{ needs.number.outputs.version }}
+        run: sh app/build.sh "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: app
-          path: app/Quest1-SteamOS.exe
+          name: app-${{ matrix.os }}
+          path: |
+            app/Quest1-SteamOS.exe
+            app/Quest1-SteamOS-x86_64.AppImage
           retention-days: 3
 
   draft:
@@ -99,13 +120,14 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.app
         with:
-          name: app
+          pattern: app-*
+          merge-multiple: true
           path: app-built
 
       - run: |
           args=(--version "$VERSION")
           [ "$TRIED" != true ] || args+=(--tried-on-a-headset)
-          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe)
+          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe --app app-built/Quest1-SteamOS-x86_64.AppImage)
           python3 tools/ci/releases.py draft "${args[@]}"
           echo "The draft is on the [releases page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases): edit its text, then \"Publish release\"." >> "$GITHUB_STEP_SUMMARY"
 

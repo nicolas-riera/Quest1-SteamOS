@@ -90,6 +90,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Bluetooth](bluetooth.md) | The WCN3990's Bluetooth with BlueZ |
 | [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
+| [PC app](app.md) | The program for Windows and Linux that installs SteamOS and looks after the headset: its design, page by page |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |
 | [Performance](performance.md) | Where the frame time goes, what was measured and tried |
 | [Issues](https://github.com/nicolas-riera/Quest1-SteamOS/issues) | What is left to do, one GitHub issue per item (done work moves to the pages above; until 2026-12-15 this was `docs/todo.md`). To open one, pick a template; [CONTRIBUTING.md](../CONTRIBUTING.md) says how to work on one |

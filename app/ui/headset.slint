@@ -1,0 +1,294 @@
+// Once SteamOS is on the headset: its state, its files, updates, help.
+import { Theme, Ease } from "theme.slint";
+import { App, Page, Headset } from "app.slint";
+import { Label, Title, Icon, Button, Kind, Card, Notice, Busy, Waiting, Bar, Check, Body, Filler } from "widgets.slint";
+import { Numbered, Dot } from "setup.slint";
+import { T } from "@strings";
+
+component Reading inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <float> part: -1;
+    in property <string> more;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 130px;
+    visible: root.value != "";
+    alignment: start;
+    Label { text: root.name; color: Theme.dim; }
+    Label { text: root.value; font-size: 20px; font-weight: 600; }
+    if part >= 0 : VerticalLayout { padding-top: 6px; Bar { value: root.part; } }
+    if more != "" : Label { text: root.more; color: Theme.accent; }
+}
+
+component Battery-reading inherits Reading { name: T.battery; value: App.battery; part: App.battery-value; }
+
+component Storage-reading inherits Reading { name: T.storage; value: App.storage; part: App.storage-value; }
+
+component System-reading inherits Reading { name: "SteamOS"; value: App.system; more: App.system-next; }
+
+component State-label inherits Label {
+    text: App.headset-state;
+    font-weight: 600;
+    vertical-alignment: center;
+    color: App.headset == Headset.usb || App.headset == Headset.reverted ? Theme.good
+        : App.headset == Headset.away || App.headset == Headset.asleep || App.headset == Headset.other ? Theme.dim : Theme.warn;
+    animate color { duration: 300ms; }
+}
+
+component Line inherits Card {
+    in property <string> title;
+    in property <bool> enabled: true;
+    pad: 20px;
+    HorizontalLayout {
+        spacing: 24px;
+        Label { text: root.title; font-size: 20px; font-weight: 600; color: root.enabled ? Theme.text : Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+        HorizontalLayout { alignment: end; spacing: 12px; @children }
+    }
+}
+
+component Picture inherits Image {
+    source: @image-url("../assets/quest.webp");
+    width: 200px;
+    height: 145px;
+    image-fit: contain;
+    opacity: App.headset == Headset.away ? 0.35 : 1;
+    animate opacity { duration: 300ms; easing: ease-out; }
+    accessible-role: none;
+}
+
+export component Headset-page inherits Body {
+    property <bool> on: App.headset == Headset.usb || App.headset == Headset.reverted;
+    property <bool> wide: self.inner >= 640px;
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.panel;
+        border-radius: 6px;
+        clip: true;
+        VerticalLayout {
+            if !root.wide : HorizontalLayout { alignment: center; padding-top: 24px; Picture { } }
+            HorizontalLayout {
+                if root.wide : VerticalLayout { alignment: center; padding-left: 32px; Picture { } }
+                VerticalLayout {
+                    padding: 32px;
+                    spacing: 20px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 20px;
+                        Title { text: "Oculus Quest"; wrap: no-wrap; horizontal-stretch: 0; }
+                        Label { text: App.model; color: Theme.dim; vertical-alignment: center; wrap: no-wrap; horizontal-stretch: 0; }
+                        if root.wide : State-label { horizontal-alignment: right; horizontal-stretch: 1; }
+                    }
+                    if !root.wide : State-label { }
+                    if root.wide : HorizontalLayout {
+                        spacing: 24px;
+                        opacity: root.on ? 1 : 0.5;
+                        animate opacity { duration: 300ms; }
+                        Battery-reading { }
+                        Storage-reading { }
+                        System-reading { }
+                    }
+                    if !root.wide : VerticalLayout {
+                        spacing: 16px;
+                        opacity: root.on ? 1 : 0.5;
+                        animate opacity { duration: 300ms; }
+                        Battery-reading { }
+                        Storage-reading { }
+                        System-reading { }
+                    }
+                }
+            }
+        }
+    }
+    if App.message != "" : Notice {
+        narrow: !root.wide;
+        text: App.message;
+        tint: App.headset == Headset.away || App.headset == Headset.asleep ? Theme.border : Theme.warn;
+        spinning: App.headset == Headset.away || App.headset == Headset.asleep;
+        if App.headset == Headset.away : Button { text: T.dead-short; clicked => { App.go(Page.dead); } }
+        if App.headset == Headset.reverted : Button { text: T.copy-report-short; clicked => { App.copy-report(); } }
+        if App.headset == Headset.reverted : Button { text: T.retry; kind: Kind.primary; clicked => { App.see-update(); } }
+        if App.headset == Headset.bootloader : Button { text: T.repair; clicked => { App.go(Page.help); } }
+        if App.headset == Headset.bootloader : Button { text: T.start-steamos; kind: Kind.primary; clicked => { App.start-steamos(); } }
+        if App.headset == Headset.horizon : Button { text: T.install-steamos; kind: Kind.primary; clicked => { App.start(); } }
+    }
+    if App.headset == Headset.usb && App.system-next != "" : Line {
+        title: App.update-title;
+        Button { text: T.see-news; kind: Kind.primary; clicked => { App.see-update(); } }
+    }
+    Line { title: T.files; enabled: root.on; Button { text: T.open-files; enabled: root.on && !App.disk-busy; clicked => { App.open-files(); } } }
+    Line { title: T.terminal; enabled: root.on; Button { text: T.open-terminal; enabled: root.on; clicked => { App.open-shell(); } } }
+    Filler { }
+}
+
+component Link inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout { Label { text: root.text; color: touch.has-hover ? Theme.accent-hover : Theme.accent; wrap: no-wrap; vertical-alignment: center; } }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Update-page inherits Body {
+    HorizontalLayout {
+        spacing: 24px;
+        Title { text: App.update-title; horizontal-stretch: 1; }
+        Link { text: T.see-release; clicked => { App.open-release(); } }
+    }
+    Card { Label { text: App.update-news; } }
+    if App.update-state == 0 : Notice { text: App.update-back; tint: Theme.border; }
+    if App.update-state == 1 : Card {
+        HorizontalLayout { Label { text: App.job-state; font-weight: 600; horizontal-stretch: 1; } Label { text: App.job-detail; color: Theme.dim; wrap: no-wrap; } }
+        Bar { value: App.job-value; working: true; }
+        Label { text: T.keep-using; }
+    }
+    if App.update-state == 2 : Notice { title: T.update-ready; text: App.update-back; tint: Theme.good; }
+    Filler { }
+    HorizontalLayout {
+        alignment: space-between;
+        Button { text: T.back; clicked => { App.go(Page.headset); } }
+        if App.update-state == 0 : Button { text: T.do-update; kind: Kind.primary; clicked => { App.do-update(); } }
+        if App.update-state == 2 : Button { text: T.restart-headset; kind: Kind.primary; clicked => { App.restart-headset(); } }
+    }
+}
+
+component Help-row inherits Rectangle {
+    in property <string> name;
+    in property <string> fate;
+    in property <bool> keeps;
+    in property <bool> first;
+    in property <bool> enabled: true;
+    in property <bool> folds;
+    in property <string> effect;
+    in property <string> action;
+    in-out property <bool> open;
+    callback clicked;
+    callback acted;
+    VerticalLayout {
+        if !root.first : Rectangle { height: 1px; background: Theme.border; }
+        Rectangle {
+            min-height: 64px;
+            background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+            animate background { duration: 150ms; }
+            accessible-role: button;
+            accessible-label: name + ", " + fate;
+            accessible-enabled: root.enabled;
+            accessible-action-default => { root.press(); }
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 16px;
+                opacity: root.enabled ? 1 : 0.5;
+                Label { text: root.name; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Label { text: root.fate; color: root.keeps ? Theme.good : Theme.bad; vertical-alignment: center; horizontal-alignment: right; }
+                VerticalLayout { alignment: center; Icon { width: 12px; height: 12px; source: @image-url("icons/right.svg"); transform-rotation: root.folds && root.open ? 90deg : 0deg; animate transform-rotation { duration: 200ms; easing: ease-out; } } }
+            }
+            touch := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { root.press(); } }
+        }
+        if root.folds : Rectangle {
+            height: root.open ? more.preferred-height : 0px;
+            opacity: root.open ? 1 : 0;
+            clip: true;
+            animate height { duration: 300ms; easing: Ease.soft; }
+            animate opacity { duration: 300ms; easing: ease-out; }
+            more := HorizontalLayout {
+                y: 0;
+                height: self.preferred-height;
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 8px;
+                padding-bottom: 20px;
+                spacing: 16px;
+                Label { text: root.effect; vertical-alignment: center; horizontal-stretch: 1; }
+                HorizontalLayout { alignment: end; Button { text: root.action; kind: Kind.primary; enabled: root.open; clicked => { root.acted(); } } }
+            }
+        }
+    }
+    function press() { if (root.folds) { root.open = !root.open; } else { root.clicked(); } }
+}
+
+export component Help-page inherits Body {
+    property <int> open: -1;
+    widest: 960px;
+    Title { text: T.help; }
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.panel;
+        border-radius: 6px;
+        clip: true;
+        VerticalLayout {
+            Help-row { first: true; name: T.dead; clicked => { App.go(Page.dead); } }
+            Help-row { name: T.repair-steamos; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; acted => { App.repair(); } }
+            Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != ""; effect: T.rollback-effect; action: T.rollback-do; acted => { App.rollback(); } }
+            Help-row { name: T.reinstall; fate: T.erases; clicked => { App.reinstall(); } }
+            Help-row { name: T.to-horizon; fate: T.erases; clicked => { App.go(Page.horizon); } }
+        }
+    }
+    Card {
+        pad: 20px;
+        FlexboxLayout {
+            spacing: 12px;
+            alignment: space-between;
+            Label { text: T.logs; font-size: 20px; font-weight: 600; wrap: no-wrap; }
+            HorizontalLayout {
+                spacing: 12px;
+                Button { text: T.copy-report-short; clicked => { App.copy-report(); } }
+                Button { text: T.fetch-logs; clicked => { App.fetch-logs(); } }
+            }
+        }
+    }
+    Filler { }
+}
+
+export component Dead-page inherits Body {
+    gap: 16px;
+    Title { text: T.dead; }
+    Numbered { number: 1; title: T.dead-1; text: T.dead-1-text; }
+    Numbered { number: 2; title: T.dead-2; text: T.dead-2-text; }
+    Numbered { number: 3; title: T.dead-3; text: T.dead-3-text; }
+    Waiting { text: T.waiting-headset; }
+    Filler { }
+    HorizontalLayout { alignment: start; Button { text: T.back; clicked => { App.go(Page.help); } } }
+}
+
+export component Horizon-page inherits Body {
+    property <bool> agreed;
+    gap: 16px;
+    Title { text: T.to-horizon; }
+    for c[i] in App.horizon-choices : Rectangle {
+        vertical-stretch: 0;
+        property <bool> picked: App.horizon-index == i;
+        background: picked || touch.has-hover ? Theme.hover : Theme.panel;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: picked ? Theme.accent : Theme.border;
+        animate background, border-color { duration: 150ms; easing: ease-out; }
+        accessible-role: radio-button;
+        accessible-checked: picked;
+        accessible-label: c.name + ", " + c.detail;
+        accessible-action-default => { App.horizon-index = i; }
+        HorizontalLayout {
+            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 16px;
+            Dot { on: picked; }
+            Label { text: c.name; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+            Label { text: c.detail; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { App.horizon-index = i; } }
+    }
+    HorizontalLayout { alignment: start; Button { text: T.pick-backup; clicked => { App.pick-backup(); } } }
+    Notice { title: T.confirm; text: T.horizon-warning; tint: Theme.bad; }
+    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: T.agree-lost; checked <=> root.agreed; } }
+    Filler { }
+    HorizontalLayout {
+        alignment: space-between;
+        Button { text: T.back; clicked => { App.go(Page.help); } }
+        Button { text: T.erase-horizon; kind: Kind.danger; enabled: root.agreed; clicked => { App.to-horizon(); } }
+    }
+}
