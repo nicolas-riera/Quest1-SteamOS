@@ -861,7 +861,7 @@ impl State {
         a.set_headset(mode);
         let (state, message) = match mode {
             Headset::Usb => ("state-usb", String::new()),
-            Headset::Reverted => ("state-usb", tf("reverted-help", &[&k.failed, &name(&k.release, &k.version)])),
+            Headset::Reverted => ("state-usb", tf("reverted-help", &[&name("", &k.failed), &name(&k.release, &k.version)])),
             Headset::Asleep => ("state-asleep", t("asleep-help")),
             Headset::Bootloader => (if self.seen.installer { "state-installer" } else { "state-bootloader" }, t("bootloader-help")),
             Headset::Horizon => ("state-horizon", t("horizon-help")),
@@ -997,7 +997,7 @@ fn row(d: &scan::Device) -> Device {
 }
 
 /// A version as people know it: its release's number, else the short name of what it was built from.
-fn name(release: &str, version: &str) -> String {
+pub fn name(release: &str, version: &str) -> String {
     if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
 }
 

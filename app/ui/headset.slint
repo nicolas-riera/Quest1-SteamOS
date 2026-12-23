@@ -107,7 +107,7 @@ export component Headset-page inherits Body {
         spinning: App.headset == Headset.away || App.headset == Headset.asleep;
         if App.headset == Headset.away : Button { text: T.dead-short; clicked => { App.go(Page.dead); } }
         if App.headset == Headset.reverted : Button { text: T.copy-report-short; clicked => { App.copy-report(); } }
-        if App.headset == Headset.reverted : Button { text: T.retry; kind: Kind.primary; clicked => { App.see-update(); } }
+        if App.headset == Headset.reverted && App.system-next != "" : Button { text: T.retry; kind: Kind.primary; clicked => { App.see-update(); } }
         if App.headset == Headset.bootloader : Button { text: T.repair; clicked => { App.go(Page.help); } }
         if App.headset == Headset.bootloader : Button { text: T.start-steamos; kind: Kind.primary; clicked => { App.start-steamos(); } }
         if App.headset == Headset.horizon : Button { text: T.install-steamos; kind: Kind.primary; clicked => { App.start(); } }

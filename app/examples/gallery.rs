@@ -250,7 +250,7 @@ fn main() {
         ),
         ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
         ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
-        ("headset-reverted", Page::Headset, home(Headset::Reverted, "state-usb", tf("reverted-help", &["1.1", "1.0"]), "")),
+        ("headset-reverted", Page::Headset, home(Headset::Reverted, "state-usb", tf("reverted-help", &["1.1", "1.0"]), "1.1")),
         ("headset-away", Page::Headset, home(Headset::Away, "state-away", tf("away-seen", &["22:41"]), "")),
         ("headset-asleep", Page::Headset, home(Headset::Asleep, "state-asleep", t("asleep-help"), "")),
         ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),

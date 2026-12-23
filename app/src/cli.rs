@@ -453,7 +453,7 @@ impl Cli {
             );
             return Ok(());
         };
-        let name = if k.release.is_empty() { k.version.clone() } else { k.release.clone() };
+        let name = crate::gui::name(&k.release, &k.version);
         let next = web::release(self.channel()).ok().filter(|r| web::offers(r, &k.release, &k.version)).map(|r| r.name());
         println!("  {:<11} {}", bold(&t("battery")), if k.charging { tf("charging", &[&k.battery.to_string()]) } else { format!("{} %", k.battery) });
         println!("  {:<11} {}", bold(&t("storage")), tf("of", &[&bytes(k.used), &format!("{storage} {}", t("unit-gb"))]));
@@ -464,7 +464,7 @@ impl Cli {
             next.as_ref().map_or(String::new(), |n| format!(", {}", blue(&tf("version-next", &[n]))))
         );
         if !k.failed.is_empty() {
-            println!("\n{}", warn(&tf("reverted-help", &[&k.failed, &name])));
+            println!("\n{}", warn(&tf("reverted-help", &[&crate::gui::name("", &k.failed), &name])));
         }
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
@@ -504,12 +504,12 @@ impl Cli {
         self.there()?;
         let k = headset::state()?;
         let r = web::release(self.channel())?;
-        if self.channel() == web::Channel::Stable && !web::later(&r.tag, &k.release) && !k.release.is_empty() {
+        if !web::offers(&r, &k.release, &k.version) {
             println!("{}", t("cli-current"));
             return Ok(());
         }
         println!("{}\n{}\n", bold(&r.title), r.news);
-        let name = if k.release.is_empty() { k.version } else { k.release };
+        let name = crate::gui::name(&k.release, &k.version);
         println!("{}\n", tf("update-keeps", &[&name]));
         self.agree(&t("cli-update-now"))?;
         let (w, bar) =
@@ -530,7 +530,7 @@ impl Cli {
         if k.previous.is_empty() {
             return Err(Fault::Other("there is no version before this one".into()));
         }
-        self.agree(&tf("rollback-effect", &[if k.previous_release.is_empty() { &k.previous } else { &k.previous_release }]))?;
+        self.agree(&tf("rollback-effect", &[&crate::gui::name(&k.previous_release, &k.previous)]))?;
         headset::rollback()
     }
 

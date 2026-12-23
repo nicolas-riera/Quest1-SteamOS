@@ -187,6 +187,14 @@ version ran last, also on the way back. In `/home` and `/root` only what is miss
 
 `quest1-update rollback` goes back at any time to the version before, and again forward.
 
+### A repair
+
+The app's "Repair SteamOS" (`update.py install --again --whole`, from the micro Linux; it runs in the system in use too) makes the
+release in use once more, as a version of its own: an update skips the components whose key did not change, a repair makes them all.
+SteamVR, Meta's system, the hands' and our files are taken again from their sources and compared; the packages are checked with
+`pacman -Qkk`, and those with a file that is gone or changed are installed again. What the update keeps, a repair keeps, `/etc` by the
+same rule. The version then starts on trial, as any other. On the headset: 3 min 6 s, 190 MB downloaded.
+
 ## The first installer's system
 
 It is the version called `legacy`: `/usr`, `/etc`... at the top of the file system. An update makes the new version beside
@@ -209,7 +217,10 @@ To move Holo, SteamVR or Meta's parts to a newer version, change their pins in `
 
 On a headset, with the app (2026-12-23, installer/README.md, "the whole life of a headset, with the app"): an installation, two
 updates from the running system (45 s each; the boot image written to the slot in use, the new version kept by itself after its two
-minutes on trial), a way back (43 s) and a repair (3 min 6 s). What ran before:
+minutes on trial), a way back (43 s) and a repair (3 min 6 s). A version that cannot start, its systemd replaced by a program that
+ends at once: three kernel panics, and the version before runs again 2 min 40 s after the restart, by itself; the app says so. A version
+whose Monado is missing: it starts, is given up after 7 minutes, and the version before is back 7 min 50 s after the restart, with the
+reason ("monado.service activating (185 restarts)"). What ran before:
 
 1. **[`tests/test_update.py`](../tests/test_update.py)** (in the unit tests, as root on Linux; CI runs it): the real
    machinery (overlays, chroots, hard links, `rootsel.sh` run by a shell) on a small made-up system: an install; an update
@@ -247,8 +258,8 @@ minutes on trial), a way back (43 s) and a repair (3 min 6 s). What ran before:
    [`tools/vm/scenarios.sh`](../tools/vm/scenarios.sh). Written on 2026-12-22, not run yet: read its first results before
    trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
-Still to be seen on a headset: Steam's settings page with its helper on an installed system, a version that does not start, and
-whether the bootloader changes slots by itself.
+Still to be seen on a headset: Steam's settings page with its helper on an installed system, and whether the bootloader changes slots
+by itself when a boot image does not start.
 
 To run the virtual machine:
 
