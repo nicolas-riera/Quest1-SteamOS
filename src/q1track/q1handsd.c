@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "q1hands_shm.h"
+#include "q1hands_asked.h"
 #include "q1hands_wake.h"
 #include "../steamvr-quest1/handviz_shm.h"
 
@@ -452,6 +453,42 @@ static void set_hands_pref(int on)
 	fprintf(stderr, "q1handsd: hand_tracking_enabled -> %s\n", on ? "true" : "false");
 }
 
+/* The hands asked for and not taken up (q1hands_asked.h). The count is on the tmpfs: a repair restarts this program too. */
+#define REPAIRS_PATH "/run/q1track/hands-repairs"
+static int repairs_done(void)
+{
+	int n = 0;
+	FILE *f = fopen(REPAIRS_PATH, "r");
+	if (f) {
+		const int c = fgetc(f); /* one digit (no fscanf: glibc's header names one that bionic lacks) */
+		n = c >= '0' && c <= '9' ? c - '0' : 0;
+		fclose(f);
+	}
+	return n;
+}
+
+static void ask_again(struct q1hands_asked *a, enum q1hands_asked_do what)
+{
+	if (what == Q1HANDS_REPAIR) {
+		FILE *f = fopen(REPAIRS_PATH, "w");
+		if (f) {
+			fprintf(f, "%d\n", a->repairs);
+			fclose(f);
+		}
+		fprintf(stderr, "q1handsd: the hands were asked for %d times and did not come: the tracking is started again\n",
+			Q1HANDS_ASKS + 1);
+		/* the whole stack: trackingservice alone leaves the cameras' readers without pictures */
+		system("/usr/bin/systemd-run -q --collect --unit=q1-hands-repair /usr/local/sbin/holo-android-tracking restart "
+		       ">/dev/null 2>&1 &");
+		return;
+	}
+	if (a->asks == 1)
+		fprintf(stderr, "q1handsd: the hands do not come: asked for again\n");
+	/* off, then on: the same value again would be no change */
+	system("(/system/bin/oculuspreferences --setc hand_tracking_enabled false; "
+	       "/system/bin/oculuspreferences --setc hand_tracking_enabled true) >/dev/null 2>&1 &");
+}
+
 static int read_policy(void) /* 0 off, 1 auto, 2 hands */
 {
 	/* /tmp/quest1-hands: the SteamVR setting (driver_quest1), "auto" or "off"; /etc/quest1-hands: a fixed override
@@ -687,6 +724,7 @@ static int do_serve(double hz)
 
 	int64_t next = now_ns(), last_policy = 0, last_switch = 0, last_log = 0;
 	int policy = 0, use_ctl = 0;
+	struct q1hands_asked asked = {0, 0, repairs_done()};
 	uint32_t last_status[2] = {~0u, ~0u}, last_tracked[2] = {2, 2};
 	int64_t last_sample[2] = {0, 0};
 	int new_samples[2] = {0, 0};
@@ -756,6 +794,10 @@ static int do_serve(double hz)
 				last_switch = t;
 			}
 		}
+		const enum q1hands_asked_do todo = q1hands_asked_step(&asked, t, policy && pref_hands == 1, w.hands_enabled != 0,
+								      w.head_valid != 0);
+		if (todo != Q1HANDS_FINE)
+			ask_again(&asked, todo);
 
 		for (int h = 0; h < 2; h++)
 			if (w.hand[h].status != last_status[h] || w.hand[h].tracked != last_tracked[h]) {

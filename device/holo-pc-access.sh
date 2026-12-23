@@ -55,7 +55,7 @@ BindToDevice=usb0
 FreeBind=yes
 
 [Install]
-WantedBy=sockets.target
+WantedBy=sys-subsystem-net-devices-usb0.device
 E
 cat > $U/quest1-pair.service <<'E'
 [Unit]
@@ -92,7 +92,7 @@ BindToDevice=usb0
 FreeBind=yes
 
 [Install]
-WantedBy=sockets.target
+WantedBy=sys-subsystem-net-devices-usb0.device
 E
 cat > $U/quest1-usb-shell.service <<'E'
 [Unit]
@@ -105,13 +105,12 @@ StandardOutput=journal
 StandardError=journal
 E
 
-# BindToDevice= makes these sockets wait for usb0's device unit, sockets.target waits for them, and everything for that one. When
-# the unit did not come, the start waited the default 90 s (docs/performance.md, 2026-12-23): 10 s are plenty, it comes in under 1
-mkdir -p $U/sys-subsystem-net-devices-usb0.device.d
-cat > $U/sys-subsystem-net-devices-usb0.device.d/quest1.conf <<'E'
-[Unit]
-JobRunningTimeoutSec=10s
-E
+# The cable's sockets are started by usb0's device unit, whenever it comes, and nothing waits for them. Wanted by sockets.target,
+# BindToDevice= made that target wait for the device, and the whole start with it: 90 s when it did not come (docs/performance.md,
+# 2026-12-23). With a limit of 10 s instead, they were given up at the first start of a new installation, where udev came to usb0
+# after 24 s: no pairing, and the PC app said that the headset does not answer until the next start.
+rm -f $U/sockets.target.wants/quest1-pair.socket $U/sockets.target.wants/quest1-usb-shell.socket
+rm -rf $U/sys-subsystem-net-devices-usb0.device.d
 
 systemctl daemon-reload
 systemctl enable quest1-pair.socket quest1-usb-shell.socket
