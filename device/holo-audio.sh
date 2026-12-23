@@ -572,6 +572,15 @@ monitor.v4l2.rules = [
   }
 ]
 EOF
+	cat > /etc/wireplumber/wireplumber.conf.d/50-quest1-bluetooth.conf <<'EOF'
+# Quest 1 (holo-audio.sh): WirePlumber gives Bluetooth audio to the user of the active seat only, and nobody has one here: Steam is
+# a system service. A headphone or a speaker paired, then nothing played on it (2026-12-23).
+wireplumber.profiles = {
+  main = {
+    monitor.bluez.seat-monitoring = disabled
+  }
+}
+EOF
 	cat > /etc/pipewire/pipewire.conf.d/50-quest1-audio.conf <<'EOF'
 # Quest 1 (holo-audio.sh): speaker/headphone output and microphone on MultiMedia1 (hw:0,0)
 context.objects = [

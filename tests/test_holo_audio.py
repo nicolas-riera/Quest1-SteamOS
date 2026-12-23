@@ -69,6 +69,16 @@ def test_start_from_quest1_jack_does_not_restart_it(tmp_path):
     assert not [c for c in run_start(tmp_path, QUEST1_JACK="1") if "restart" in c]
 
 
+def test_bluetooth_audio_without_a_seat():
+    """WirePlumber waits for its user to have the active seat before it offers Bluetooth audio; Steam is a system service, so it
+    never did, and a paired speaker stayed silent (2026-12-23)."""
+    text = SOURCE.read_text(encoding="utf-8")
+    conf = re.search(r"50-quest1-bluetooth\.conf <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
+    lines = [line for line in conf.splitlines() if not line.startswith("#")]
+    assert " ".join(" ".join(lines).split()) == \
+        "wireplumber.profiles = { main = { monitor.bluez.seat-monitoring = disabled } }"
+
+
 def test_soc_video_nodes_are_not_cameras():
     """WirePlumber opened the tracking cameras' sensors, the decoder and the rotator at each boot, and offered two of
     them to apps as cameras (2026-12-22). A USB webcam must still get through."""

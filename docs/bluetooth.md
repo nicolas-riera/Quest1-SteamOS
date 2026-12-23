@@ -119,6 +119,21 @@ writes `/etc/udev/rules.d/99-quest1-gamepads.rules`: joystick event nodes and th
 Valve, 8BitDo and Microsoft pads go to the `input` group (steamos is in it), 0660; the WMR controllers' hidraw nodes
 stay root's (q1wmrd reads them). Checked: the DualSense worked right after a new pairing (user).
 
+## Bluetooth audio (2026-12-23, issue #60)
+
+A Google Nest Hub paired from Steam's settings, then nothing: no sound output, and the Nest Hub did not see that anything had
+connected. The adapter offered no audio profile at all (`bluetoothctl show`: neither Audio Source nor Hands-Free). WirePlumber
+registers them, and its Bluetooth monitor waits for its user to have the active seat (`monitor.bluez.seat-monitoring`, through
+logind). Steam is a system service here, its user has no seat, so the monitor never loaded.
+
+`device/holo-audio.sh` turns that wait off (`/etc/wireplumber/wireplumber.conf.d/50-quest1-bluetooth.conf`, WirePlumber's own setting
+for it). Checked on the headset: the profiles are there (A2DP with SBC, AAC, aptX, LDAC, Opus; HFP) as soon as WirePlumber starts,
+and the Nest Hub got a sound output that ran 8 s on the first try. What ended it is not known yet.
+
+`hci0 ACL packet for unknown connection handle 3804` fills the kernel's log while Bluetooth works: 3804 is 0xEDC, probably the
+handle Qualcomm's chips send their own debug log on (Linux's later hci_qca.c sets such packets aside). It takes nothing from the
+connections.
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until
