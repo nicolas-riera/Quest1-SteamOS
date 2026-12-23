@@ -634,7 +634,6 @@ static struct gframe
 	uint16_t by_sock[2], late_sock[2];
 	bool short_rel, cut;
 	uint32_t t, toff; // the PC's time in its header, the offset added to it once handed on
-	uint32_t end; // when its decoding ended, by vrlink's clock; 0: not known, or vrlink took it since
 	uint64_t first_ns, last_ns;
 	int head, tail; // its held datagrams, oldest first (gate_held indices, -1: none)
 	uint32_t bits[GATE_MAXPKT / 32];
@@ -1828,41 +1827,23 @@ static void said_when(unsigned char *m, unsigned mlen)
 {
 	static struct q1_said s;
 	static uint16_t last_pc;
-	static int32_t last_said, last_off; // of the last picture: what was said it took, and that less what it took
+	static int32_t last_said;
 	if (mlen < 4)
 		return;
 	struct timespec t; // vrlink's clock (quest1_vrlink_tick.h)
 	clock_gettime(CLOCK_MONOTONIC_RAW, &t);
-	const uint32_t now = (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000), end = get32(m + 8);
-	uint16_t pc = get16(m + 2);
-	struct gframe *g = &gate_frames[pc % GATE_FRAMES];
-	if (q1_said_is_end(end, now)) {
-		uint32_t said = end + (uint32_t)last_off;
-		if (g->have_t && g->pc == pc) {
-			if (pc != last_pc) { // a picture is in several messages
-				const int32_t was = s.wait, took = (int32_t)(end - g->t);
-				last_said = q1_said_took(&s, took);
-				last_off = last_said - took;
-				static unsigned told;
-				if ((was >= Q1_SAID_LONG_US) != (s.wait >= Q1_SAID_LONG_US) && told++ < 100)
-					fprintf(stderr, "quest1_v4l2: vrlink: the pictures wait %.1f ms (%s)\n", s.wait / 1000.,
-					        s.wait < Q1_SAID_LONG_US ? "a steady stream" : s.other ? "this PC keeps another rule" : "an uneven stream");
-				last_pc = pc;
-				g->end = end;
-			}
-			said = g->t + (uint32_t)last_said;
-		}
-		put32(m + 8, said ? said : 1);
-	}
-	if (mlen < 24)
+	const uint32_t end = get32(m + 8);
+	if (!q1_said_is_end(end, (uint32_t)(t.tv_sec * 1000000ull + (uint64_t)t.tv_nsec / 1000)))
 		return;
-	pc = get16(m + 24); // the picture vrlink took last, and when
-	g = &gate_frames[pc % GATE_FRAMES];
-	const uint32_t taken = get32(m + 28);
-	if (g->pc == pc && g->end && q1_said_is_end(taken, now)) {
-		q1_said_waited(&s, (int32_t)(taken - g->end));
-		g->end = 0;
+	const uint16_t pc = get16(m + 2);
+	const struct gframe *g = &gate_frames[pc % GATE_FRAMES];
+	uint32_t said = end + Q1_SAID_LATER_US;
+	if (g->have_t && g->pc == pc) {
+		if (pc != last_pc) // a picture is in several messages
+			last_said = q1_said_took(&s, (int32_t)(end - g->t)), last_pc = pc;
+		said = g->t + (uint32_t)last_said;
 	}
+	put32(m + 8, said ? said : 1);
 }
 
 // A datagram vrlink sends: returns buf, or copy with its video numbers the PC's and the hands (*lenp: its length).

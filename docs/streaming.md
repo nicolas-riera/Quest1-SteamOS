@@ -3098,28 +3098,38 @@ decoding ended 5 ms later than it did.
 
 And with it the table of 2026-12-22 is a straight line: 0, 2, 4, 5 and 6 ms said on top gave 13.9 + 0.8, 2.8, 4.8, 5.6 and 6.6.
 
-**Now** the stream itself chooses between two waits (`quest1_decode_said.h`; `test_decode_said.c` holds the PC's rule):
+**A shorter wait: tried, and not kept as it is.** Said to have ended *sooner* than it did, a decoding makes the PC give less time.
+The rule tried (d8a906e): the usual picture waits what the latest one of the last minute needed and 1.5 ms, and the
+18.9 ms of before as soon as one of that minute needed that. On the PC's logs of the worn sessions it was 6 to 7 ms sooner in the
+steady ones, with no more late pictures in any. Those logs were luckier than most minutes are.
 
-- **the long one, 18.9 ms, exactly as it was**, for a stream whose pictures come unevenly;
-- **a short one** for a steady stream: what the latest picture of the last minute needed, and 1.5 ms (4 ms at least). The shim says
-  that each decoding ended *sooner* than it did, by what the PC's period has too much. A picture later than that one makes the
-  wait grow at once, for a minute. If it needed the long wait, the long one it is.
+In a real stream the same night (Wi-Fi, panels on, nobody wearing it, `lagvr` at 72 fps with moving noise), one boot, one scene:
 
-A stream begins with 20 s of the long wait, and again after a pause of over 200 ms. If a PC does not keep to the rule above, the shim
-sees the pictures wait less than intended, and goes back to the long wait until the stream ends.
+| | From the game's start to the light, median, ms | Late pictures a minute | Longest run |
+| --- | ---: | ---: | ---: |
+| as it was, 04:29 | 61.1 | 1.8 | 1 |
+| shorter, 04:34 | 60.7 | 45 | 12 |
+| as it was, 04:39 | 63.6 | 1.1 | 2 |
+| shorter, 04:44 | 57.7 | 2.4 | 2 |
+| as it was, 04:50 | 63.8 | 12.6 | 18 |
 
-| Simulated on the logs, start of the game's picture to the light | Before: ms, median | Late, a minute | Longest run | Now: ms, median | Late, a minute | Longest run |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 00:30:26, steady, played four times | 74.2 | 0 | 0 | 68.1 | 0.4 | 1 |
-| 00:30:38, steady, the same | 74.3 | 0 | 0 | 66.8 | 0 | 0 |
-| 01:11, uneven | 77.6 | 14.9 | 5 | 77.5 | 14.9 | 5 |
-| 01:56, uneven | 75.1 | 36.5 | 10 | 75.1 | 36.5 | 10 |
-| three logs of November, very uneven | 81.2 | 94 | 29 | 81.2 | 94 | 29 |
+- It does what was meant: 50.5 ms instead of 61 for a minute at a time, while the stream is steady.
+- The two bad runs had bursts from outside the shim (the PC was in use: slow app frames, a link throttle, packets lost), one on
+  each side, so whole runs do not compare. Two rules have to alternate inside one stream.
+- Every picture's time was recorded in two of the runs, 9 minutes in all. 99 % come within 5 to 6 ms of the usual one, and the late ones
+  come in bursts, 10 to 20 ms late, a few times a minute. The PC's rule simulated on the recording of 04:44 gives the 2.4 late a minute
+  that were counted. On these recordings **each millisecond less costs 0.3 to 0.5 late pictures a minute, whatever the
+  shape of the rule**: a fixed margin of 3.5, 2, 1 or 0 ms, the latest of 15 s to 3 minutes, one or two given up.
 
-A late picture is one that misses its moment: the one before is shown again, turned with the head.
+| Simulated on the two recordings | Mean, ms | Late a minute |
+| --- | ---: | ---: |
+| as it was: 5 ms on top | 73.7, 73.6 | 1.9, 1.2 |
+| 2 ms on top | 70.7, 70.6 | 3.3, 1.4 |
+| nothing on top | 68.7, 68.6 | 4.5, 2.1 |
+| the rule tried | 70.6, 68.7 | 3.5, 2.8 |
 
-A first form (4fd6e5a) went for the latest of a hundred over 8 s and 6.5 ms, uneven or not: 64 ms on the steady logs, but 1 to 10
-more late pictures a minute. Not kept: the small freezes are what made the user stop playing.
+So the wait is a trade, not a gift, and small freezes are what made the user stop playing. The gains to look for are those that cost no
+late picture. The shim says what it said before (`quest1_decode_said.h`, `test_decode_said.c`, which holds the PC's rule).
 
 ## 2026-12-23: Steam's 2D stream client crashed as it put its window away
 
