@@ -20,7 +20,7 @@ CELL = F(0.034)
 class Params:
     speck, reach = 1, 2
     edge, within, steepest = F(0.4), F(1.67), F(0.4)
-    nearer, farther, calm, small, large, room = F(0.85), F(0.5), F(0.25), F(0.05), F(0.25), F(1 / 3.0)
+    nearer, farther, calm, small, large, room = F(0.85), F(0.5), F(0.12), F(0.1), F(0.4), F(1 / 3.0)
 
 
 def fast_atan2(y, x):

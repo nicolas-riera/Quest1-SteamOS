@@ -17,6 +17,10 @@
 //                                           is misplaced and by how much, what swims from a picture to the next, how soon a thing
 //                                           that comes is there, and each stage's time. Two more scenes for it: pop (an arm is there from
 //                                           one picture to the next, then gone) and look (the head turns fast, a still arm over the desk)
+//   passthrough_sim <folder> 5              the headset's own cameras: frame sets that tools/headset-dev/camrec.py kept in its RAM, the head
+//                                           still. There is no truth, so: how much is measured, what moves from a picture to the next, and
+//                                           how alike two cameras' pictures of the same thing are when one is taken through the surface to
+//                                           the other (Replay). On the headset, with its calibration; numbers only
 // Calibration: QUEST1_CAMERA_CALIB (camera_calibration_v2.json); without it, NominalCalibration's. SIM_CACHE=<dir>: the rendered
 // cameras are kept there for the next run (300 MB a scene). Build (WSL): see build_test.sh.
 #include <stdio.h>
@@ -807,6 +811,26 @@ struct Sums
 	}
 };
 
+//! The provider's surface, set up as RoomviewGpu does it
+static std::unique_ptr<HeadSurface> MakeSurface(const Cameras &cams)
+{
+	auto surface = std::make_unique<HeadSurface>();
+	static float dirs[4][CameraViews::kVerts][3];
+	float pos[4][3];
+	const float(*d[4])[3] = {dirs[0], dirs[1], dirs[2], dirs[3]};
+	for (int c = 0; c < 4; c++) {
+		pos[c][0] = (float)cams.c[c].t[0], pos[c][1] = (float)cams.c[c].t[1], pos[c][2] = (float)cams.c[c].t[2];
+		for (int i = 0; i < CameraViews::kVerts; i++) {
+			double r[3];
+			const bool ok = cams.Ray(c, i % CameraViews::kCols * 8, i / CameraViews::kCols * 8, r);
+			for (int k = 0; k < 3; k++)
+				dirs[c][i][k] = ok ? (float)r[k] : 0;
+		}
+	}
+	surface->Configure(d, pos);
+	return surface;
+}
+
 static void Measure(const Cameras &cams, const std::string &scene, Sums &total)
 {
 	const double noise = EnvNum("SIM_NOISE", 5);
@@ -816,22 +840,7 @@ static void Measure(const Cameras &cams, const std::string &scene, Sums &total)
 	if (!drv->Init(cams))
 		return;
 	static const int kC = CameraViews::kCols, kR = CameraViews::kRows, kV = CameraViews::kVerts;
-	auto surface = std::make_unique<HeadSurface>();
-	{ // as RoomviewGpu sets it up
-		static float dirs[4][CameraViews::kVerts][3];
-		float pos[4][3];
-		const float(*d[4])[3] = {dirs[0], dirs[1], dirs[2], dirs[3]};
-		for (int c = 0; c < 4; c++) {
-			pos[c][0] = (float)cams.c[c].t[0], pos[c][1] = (float)cams.c[c].t[1], pos[c][2] = (float)cams.c[c].t[2];
-			for (int i = 0; i < kV; i++) {
-				double r[3];
-				const bool ok = cams.Ray(c, i % kC * 8, i / kC * 8, r);
-				for (int k = 0; k < 3; k++)
-					dirs[c][i][k] = ok ? (float)r[k] : 0;
-			}
-		}
-		surface->Configure(d, pos);
-	}
+	auto surface = MakeSurface(cams);
 	auto share = [&](int c, double x, double y) { // roomview_warp_share.glsl
 		const double e = std::min({x, y, 640 - x, 480 - y, 320 - hypot(x - cams.c[c].cx, y - cams.c[c].cy)});
 		return std::max(0.0, std::min(1.0, (e - 4) / 40));
@@ -1009,6 +1018,97 @@ static void Measure(const Cameras &cams, const std::string &scene, Sums &total)
 	total.Join(sums);
 }
 
+// ---- the headset's own cameras --------------------------------------------------------------------------------------------
+
+//! How alike (correlation) two cameras' pictures are over 7 x 7 points, 4 raw pixels apart, around camera c's pixel (X, Y), when they are
+//! taken to camera o at the inverse distance z; -2: not seen by both, or nothing there to compare
+static double Alike(const Cameras &cams, const std::vector<uint8_t> img[4], int c, int o, int X, int Y, double z)
+{
+	auto level = [](const std::vector<uint8_t> &p, double x, double y) { // of 2 x 2 points, each between its pixels
+		double sum = 0;
+		for (int k = 0; k < 4; k++) {
+			const double u = x + (k & 1) * 2 - 1, v = y + (k >> 1) * 2 - 1;
+			const int ix = (int)u, iy = (int)v;
+			const uint8_t *q = &p[iy * 640 + ix];
+			sum += (q[0] * (1 - (u - ix)) + q[1] * (u - ix)) * (1 - (v - iy)) + (q[640] * (1 - (u - ix)) + q[641] * (u - ix)) * (v - iy);
+		}
+		return sum / 4;
+	};
+	double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+	const int n = 49;
+	for (int v = -12; v <= 12; v += 4)
+		for (int u = -12; u <= 12; u += 4) {
+			const V3 r = cams.dir[c][(Y + v) * 640 + X + u];
+			double px, py;
+			if ((r.x == 0 && r.y == 0 && r.z == 0) || cams.See(o, cams.Pos(c) + r * (1 / z), px, py) <= 0 || hypot(px - 320, py - 240) > 300 ||
+			    px < 2 || py < 2 || px > 636 || py > 476)
+				return -2;
+			const double g = level(img[c], X + u, Y + v), h = level(img[o], px, py);
+			a += g, b += h, aa += g * g, bb += h * h, ab += g * h;
+		}
+	const double va = aa / n - a * a / n / n, vb = bb / n - b * b / n / n;
+	return va < 36 || vb < 36 ? -2 : (ab / n - a * b / n / n) / sqrt(va * vb); // (6 gray levels: less is the sensors' noise)
+}
+
+static int Replay(const Cameras &cams, const std::string &folder)
+{
+	static const int kC = CameraViews::kCols, kV = CameraViews::kVerts;
+	auto drv = std::make_unique<Driver>();
+	if (!drv->Init(cams))
+		return 1;
+	auto surface = MakeSurface(cams);
+	std::vector<uint8_t> img[4];
+	std::vector<uint16_t> was[4];
+	Sums::Mean moves, near, alike[2]; // of the bottom pair, of a bottom and a top camera
+	double matched[2] = {}, pixels[2] = {};
+	int k = 0;
+	for (;; k++) {
+		char name[400];
+		snprintf(name, sizeof(name), "%s/%03d.raw", folder.c_str(), k);
+		FILE *f = fopen(name, "rb");
+		if (!f)
+			break;
+		bool whole = true;
+		for (auto &i : img)
+			i.resize(640 * 480), whole = whole && fread(i.data(), 1, i.size(), f) == i.size();
+		fclose(f);
+		if (!whole)
+			break;
+		drv->Depth(img, Pose(), k / 28.0, false);
+		const uint16_t *inv[4] = {drv->views.Vertices(0), drv->views.Vertices(1), drv->views.Vertices(2), drv->views.Vertices(3)};
+		surface->Build(inv, nullptr);
+		for (int c = 0; c < 4; c++) {
+			const uint16_t *v = surface->Vertices(c);
+			for (int i = 0; k > 8 && i < kV; i++) {
+				const int x = i % kC * 8, y = i / kC * 8;
+				if (hypot(x - 320, y - 240) > 300 || cams.dir[c][std::min(479, y) * 640 + std::min(639, x)].z > -0.5)
+					continue;
+				const double z = v[i] / Q1CAM_VIEW_SCALE;
+				moves.Add(fabs(z - was[c][i] / Q1CAM_VIEW_SCALE) * 0.07 * kDeg, 1, 0.25), near.Add(z, 1, 2);
+				if (k % 6 == 3 && (i % kC) % 2 == 0 && (i / kC) % 2 == 0 && x >= 14 && y >= 14 && x <= 625 && y <= 465)
+					for (int o = 0; o < 4; o++) {
+						const int kind = o % 2 != c % 2 ? 1 : c % 2 == 0 && o != c ? 0 : -1;
+						const double a = kind < 0 ? -2 : Alike(cams, img, c, o, x, y, z);
+						if (a > -2)
+							alike[kind].Add(a, 1, 0.8);
+					}
+			}
+			was[c].assign(v, v + kV);
+		}
+		const StereoDenseRig::Stats &b = drv->bottom.LastStats(), &t = drv->top.LastStats();
+		matched[0] += b.matched, pixels[0] += b.pixels, matched[1] += t.matched, pixels[1] += t.pixels;
+	}
+	if (k < 10) {
+		fprintf(stderr, "%s: %d frame sets, at least 10 are needed\n", folder.c_str(), k);
+		return 1;
+	}
+	printf("%d frame sets | measured: bottom pair %.1f %%, top %.1f %% | moves %.3f degrees a picture (%.1f %% over .25) | nearer than 50 cm %.1f %% | "
+	       "alike through the surface: bottom pair %.3f (%.1f %% over .8), bottom and top %.3f (%.1f %%)\n",
+	       k, 100 * matched[0] / std::max(1.0, pixels[0]), 100 * matched[1] / std::max(1.0, pixels[1]), moves.Of(), moves.Bad(), near.Bad(), alike[0].Of(),
+	       alike[0].Bad(), alike[1].Of(), alike[1].Bad());
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	Cameras cams;
@@ -1019,6 +1119,8 @@ int main(int argc, char **argv)
 	}
 	const std::string which = argc > 1 ? argv[1] : "all";
 	const int model = argc > 2 ? atoi(argv[2]) : 3;
+	if (model == 5)
+		return Replay(cams, which);
 	Gpu gpu;
 	if (model == 3 && !gpu.Init(cams))
 		return 1;

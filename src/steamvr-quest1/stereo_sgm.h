@@ -6,12 +6,13 @@
 // p2 for a jump, cheaper where the picture has an edge), so a surface takes the depth its textured parts agree on and an
 // object keeps its outline. Numbers: docs/passthrough.md, "Semi-global matching".
 //
-// Cost: a census transform (is the neighbour darker than the centre by more than `censusMargin`, the 8 neighbours: no exposure
-// difference matters, flat noise gives no bits), Hamming distance, summed over 3x3 pixels. Until 2026-12-23 it was the 24 of a 5x5
-// window: with the sum that made 7 x 7 pixels, 8 degrees by 16, wider than a forearm. The 8 match as many pixels (49 of 100 of the
-// room against 50, 34 of the arm against 33, passthrough_sim's scenes) and are a third of the work.
+// Cost: a census transform (is the neighbour darker than the centre by more than `censusMargin`, 24 neighbours of a 5x5
+// window: no exposure difference matters, flat noise gives no bits), Hamming distance, summed over 3x3 pixels.
 // Paths: from the left, the right, above and both upper diagonals: all that one pass from top to bottom can see. The
 // three from below would need the whole cost volume in memory (1.2 MB) and a second pass, for 1 % more good pixels.
+// The two cameras see different sides: a left pixel past the right one's picture at every disparity has the same cost for all of them, and
+// a path that comes through such pixels brings nothing. Each row is worked on only where that is not so (Spans): about half of it
+// (2026-12-23).
 // The disparity is the innermost loop, 16 at a time. The NEON and the plain versions give the same bits
 // (test_stereo_sgm.cpp checks them against a direct implementation).
 #pragma once
@@ -33,24 +34,26 @@ class SgmMatcher
 public:
 	struct Params
 	{
-		int censusMargin = 2; //!< gray levels: the two pictures' noise is ~1.2 each once rectified. With 1 it made bits on bare surfaces, and an arm's
-		                      //!< pieces were dropped for not fitting (Params::fitSmall in stereo_dense.h; 2026-12-23)
-		int p1 = 8, p2 = 80;  //!< one-step and jump penalties, in units of 4/27 of a census bit (p2 <= 80: 16-bit keys below)
-		int p2min = 15;       //!< the jump's price at a strong picture edge (14 and 30 until 2026-12-23: a forearm took the hand's distance)
+		int censusMargin = 2; //!< gray levels. With 1 (until 2026-12-23) the sensors' noise made bits on bare skin, and an arm's pieces were dropped
+		                      //!< for not fitting
+		int p1 = 14, p2 = 80; //!< one-step and jump penalties, in units of 4/9 of a census bit (p2 <= 80: 16-bit keys below)
+		int p2min = 30;       //!< the jump's price at a strong picture edge
 		int p2slope = 7;      //!< and how much it falls per gray step between the two pixels
 		float uniqueness = 0.05f; //!< (second best - best) / best must reach this, the second one outside +-1 step
 		int margin = 15;          //!< and their difference this
 		int lrTolerance = 1;      //!< left-right consistency, in disparity steps
 	};
-	static const int kNeutral = 10; //!< census distance (3 a bit) where one of the two cameras sees nothing
+	static const int kNeutral = 10; //!< census distance where one of the two cameras sees nothing
+	static const int kPlain = kNeutral * 9 / 4; //!< and its cost
 
 	//! D (disparities 0 .. D-1) is rounded up to a multiple of 16, at most 64
 	void Configure(const Params &p, int W, int H, int D)
 	{
 		p_ = p, W_ = W, H_ = H, K_ = std::max(1, std::min(4, (D + 15) / 16)), D_ = K_ * 16;
 		for (int i = 0; i < 2; i++)
-			census_[i].assign((size_t)W * H, 0);
-		mirror_.assign(W + D_ + 32, 0), seen_.assign(W + D_ + 32, 0);
+			census_[i].assign((size_t)3 * W * H, 0);
+		for (int i = 0; i < 4; i++)
+			pr_[i].assign(W + D_ + 32, 0);
 		raw_.assign((size_t)3 * W * D_, 0), col_.assign((size_t)(W + 2) * D_, 0), cost_.assign((size_t)W * D_, 0);
 		for (int i = 0; i < kPaths; i++)
 			path_[i].assign((size_t)(W + 2) * Cell() + 16, 255), pathMin_[i].assign(W + 2, 0), jump_[i].assign(W, 0);
@@ -60,11 +63,12 @@ public:
 
 	//! left/right: W x H; inL/inR: nonzero where the camera sees the pixel. disp: Q4 disparity, 0 = none (left and right
 	//! disagree); conf: 1..255, 0 = a guess: little texture, the paths carried it here from around; own: how badly the two
-	//! pictures fit there by themselves, whatever the paths say (census distance over 3x3 pixels, 27 / 4 per bit a pixel differs by all over)
+	//! pictures fit there by themselves, whatever the paths say (census distance over 3x3 pixels, 4 per bit and pixel / 9)
 	void Run(const uint8_t *left, const uint8_t *right, const uint8_t *inL, const uint8_t *inR, uint16_t *disp, uint8_t *conf, uint8_t *own)
 	{
 		own_ = own;
 		Census(left, census_[0].data()), Census(right, census_[1].data());
+		Spans(inL, inR);
 		switch (K_) {
 		case 1: Rows<1>(left, inL, inR, disp, conf); break;
 		case 2: Rows<2>(left, inL, inR, disp, conf); break;
@@ -83,14 +87,55 @@ private:
 	enum { kUp, kUpRight, kUpLeftA, kUpLeftB, kLine, kPaths };
 	std::vector<uint8_t> path_[kPaths], pathMin_[kPaths];
 	std::vector<uint8_t> jump_[kPaths]; // the jump's price per pixel: kUp, kUpRight, kUpLeftA, kLine (from x - 1)
-	std::vector<uint8_t> census_[2];    // 8 bits a pixel
-	std::vector<uint8_t> mirror_, seen_; // the right row mirrored: its census, and 255 where the camera sees something
+	std::vector<uint8_t> census_[2];    // three planes of 8 bits
+	std::vector<uint8_t> pr_[4];        // the right row mirrored: three census planes and the "seen" mask
 	std::vector<uint8_t> raw_;          // census distances of the last three rows
 	std::vector<uint8_t> col_, cost_;   // their sum, and that over three columns / 4
 	std::vector<uint16_t> sum_;         // all paths, per pixel and disparity
 	std::vector<uint16_t> key_, rKey_;  // the winner per left / right pixel: sum * 64 + disparity (sums stay below 1024)
 	std::vector<uint16_t> sec_;         // the lowest sum outside +-1 step of the winner
 	uint8_t *own_ = nullptr;            // Run's output
+
+	struct Span
+	{
+		int from, to; //!< empty: from == to
+	};
+	std::vector<Span> span_, seen_, need_; // per row: the pixels worked on, those with a partner, those whose census distances are needed
+	Span written_[kPaths] = {};            // where each path's cells are not all zero
+
+	// The pixels of each row whose cost is not the same for every disparity: one with a partner within a pixel of it (the 3 x 3 sum), first
+	// to last
+	void Spans(const uint8_t *inL, const uint8_t *inR)
+	{
+		seen_.assign(H_, {0, 0}), span_.assign(H_, {0, 0}), need_.assign(H_, {0, 0});
+		for (int y = 0; y < H_; y++) {
+			const uint8_t *l = inL + (size_t)y * W_, *r = inR + (size_t)y * W_;
+			for (int x = 0, last = -D_; x < W_; x++) { // last: the nearest pixel to the left that the right camera sees
+				last = r[x] ? x : last;
+				if (l[x] && x - last < D_)
+					seen_[y] = {seen_[y].to ? seen_[y].from : x, x + 1};
+			}
+		}
+		auto around = [&](const std::vector<Span> &of, std::vector<Span> &to) {
+			for (int y = 0; y < H_; y++)
+				for (int k = std::max(0, y - 1); k <= std::min(H_ - 1, y + 1); k++)
+					if (of[k].from < of[k].to) {
+						const Span a = {std::max(0, of[k].from - 1), std::min(W_, of[k].to + 1)};
+						to[y] = to[y].from < to[y].to ? Span{std::min(to[y].from, a.from), std::max(to[y].to, a.to)} : a;
+					}
+		};
+		around(seen_, span_), around(span_, need_);
+	}
+	// path i now has row span s: what it had outside is zero again
+	void Written(int i, Span s)
+	{
+		const Span was = written_[i];
+		written_[i] = s;
+		if (s.from >= s.to)
+			ClearCells(i, was.from, was.to);
+		else
+			ClearCells(i, was.from, std::min(was.to, s.from)), ClearCells(i, std::max(was.from, s.to), was.to);
+	}
 
 	uint8_t *PathCell(int i, int x) { return &path_[i][(size_t)(x + 1) * Cell() + 16]; }
 	void ClearCells(int i, int from, int to)
@@ -100,27 +145,33 @@ private:
 	}
 	size_t Cell() const { return (size_t)D_ + 16; }
 
-	void Census(const uint8_t *img, uint8_t *o) const
+	void Census(const uint8_t *img, uint8_t *planes) const
 	{
-		static const int8_t off[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+		static const int8_t off[24][2] = {{-2, -2}, {-1, -2}, {0, -2}, {1, -2}, {2, -2}, {-2, -1}, {-1, -1}, {0, -1},
+		                                  {1, -1},  {2, -1},  {-2, 0}, {-1, 0}, {1, 0},  {2, 0},   {-2, 1},  {-1, 1},
+		                                  {0, 1},   {1, 1},   {2, 1},  {-2, 2}, {-1, 2}, {0, 2},   {1, 2},   {2, 2}};
 		const int W = W_, H = H_;
 		const uint8_t m = (uint8_t)p_.censusMargin;
-		std::vector<uint8_t> pad((size_t)3 * (W + 2)), lim(W);
-		for (int y = 0; y < H; y++, o += W) {
-			// the three rows of the window, the picture's edge repeated
-			for (int k = 0; k < 3; k++) {
-				const uint8_t *s = img + (size_t)std::max(0, std::min(H - 1, y + k - 1)) * W;
-				uint8_t *d = &pad[(size_t)k * (W + 2)];
-				memcpy(d + 1, s, W), d[0] = s[0], d[W + 1] = s[W - 1];
+		std::vector<uint8_t> pad((size_t)5 * (W + 4)), lim(W);
+		for (int y = 0; y < H; y++) {
+			// the five rows of the window, the picture's edge repeated
+			for (int k = 0; k < 5; k++) {
+				const uint8_t *s = img + (size_t)std::max(0, std::min(H - 1, y + k - 2)) * W;
+				uint8_t *d = &pad[(size_t)k * (W + 4)];
+				memcpy(d + 2, s, W), d[0] = d[1] = s[0], d[W + 2] = d[W + 3] = s[W - 1];
 			}
 			const uint8_t *c = img + (size_t)y * W;
 			for (int x = 0; x < W; x++)
 				lim[x] = c[x] > m ? c[x] - m : 0; // darker by more than the margin: n < c - margin
-			memset(o, 0, W);
-			for (int b = 0; b < 8; b++) {
-				const uint8_t *n = &pad[(size_t)(off[b][1] + 1) * (W + 2) + 1 + off[b][0]], *l = lim.data();
-				for (int x = 0; x < W; x++)
-					o[x] |= (uint8_t)((n[x] < l[x]) << b);
+			for (int p = 0; p < 3; p++) {
+				uint8_t *o = planes + ((size_t)p * H + y) * W;
+				memset(o, 0, W);
+				for (int b = 0; b < 8; b++) {
+					const int8_t *q = off[p * 8 + b];
+					const uint8_t *n = &pad[(size_t)(q[1] + 2) * (W + 4) + 2 + q[0]], *l = lim.data();
+					for (int x = 0; x < W; x++)
+						o[x] |= (uint8_t)((n[x] < l[x]) << b);
+				}
 			}
 		}
 	}
@@ -130,23 +181,37 @@ private:
 	void RawRow(int y, const uint8_t *inL, const uint8_t *inR, uint8_t *out)
 	{
 		const int W = W_, D = K * 16;
-		const uint8_t *cl = &census_[0][(size_t)y * W], *cr = &census_[1][(size_t)y * W];
-		for (int x = 0; x < W; x++) // past the left edge (index W and up) nothing is seen: stays 0
-			mirror_[W - 1 - x] = cr[x], seen_[W - 1 - x] = inR[(size_t)y * W + x] ? 255 : 0;
-		for (int x = 0; x < W; x++) {
+		const Span at_ = need_[y];
+		const uint8_t *cl[3];
+		for (int p = 0; p < 3; p++) {
+			cl[p] = &census_[0][((size_t)p * H_ + y) * W];
+			const uint8_t *s = &census_[1][((size_t)p * H_ + y) * W];
+			for (int x = 0; x < W; x++)
+				pr_[p][W - 1 - x] = s[x];
+		}
+		for (int x = 0; x < W; x++)
+			pr_[3][W - 1 - x] = inR[(size_t)y * W + x] ? 255 : 0; // past the left edge (index W and up): stays 0
+		for (int x = at_.from; x < at_.to; x++) {
 			uint8_t *o = out + (size_t)x * D;
 			if (!inL[(size_t)y * W + x]) {
 				memset(o, kNeutral, D);
 				continue;
 			}
-			const uint8_t *m = &mirror_[W - 1 - x], *seen = &seen_[W - 1 - x];
+			const int at = W - 1 - x;
 #if SGM_NEON
-			const uint8x16_t a = vdupq_n_u8(cl[x]), nt = vdupq_n_u8(kNeutral), three = vdupq_n_u8(3);
-			for (int k = 0; k < K; k++)
-				vst1q_u8(o + k * 16, vbslq_u8(vld1q_u8(seen + k * 16), vmulq_u8(vcntq_u8(veorq_u8(a, vld1q_u8(m + k * 16))), three), nt));
+			const uint8x16_t a = vdupq_n_u8(cl[0][x]), b = vdupq_n_u8(cl[1][x]), c = vdupq_n_u8(cl[2][x]), nt = vdupq_n_u8(kNeutral);
+			for (int k = 0; k < K; k++) {
+				const int i = at + k * 16;
+				uint8x16_t s = vaddq_u8(vaddq_u8(vcntq_u8(veorq_u8(a, vld1q_u8(&pr_[0][i]))), vcntq_u8(veorq_u8(b, vld1q_u8(&pr_[1][i])))),
+				                        vcntq_u8(veorq_u8(c, vld1q_u8(&pr_[2][i]))));
+				vst1q_u8(o + k * 16, vbslq_u8(vld1q_u8(&pr_[3][i]), s, nt));
+			}
 #else
-			for (int d = 0; d < D; d++)
-				o[d] = seen[d] ? (uint8_t)(3 * __builtin_popcount(cl[x] ^ m[d])) : (uint8_t)kNeutral;
+			for (int d = 0; d < D; d++) {
+				const int i = at + d;
+				const uint32_t v = (uint32_t)(cl[0][x] ^ pr_[0][i]) << 16 | (uint32_t)(cl[1][x] ^ pr_[1][i]) << 8 | (uint32_t)(cl[2][x] ^ pr_[2][i]);
+				o[d] = pr_[3][i] ? (uint8_t)__builtin_popcount(v) : (uint8_t)kNeutral;
+			}
 #endif
 		}
 	}
@@ -229,6 +294,7 @@ private:
 		if (H > 1)
 			RawRow<K>(1, inL, inR, &raw_[(size_t)W * D]);
 		for (int y = 0; y < H; y++) {
+			const Span at = span_[y];
 			// the 3x3 sum of the census distances (the picture's edge repeated), / 4
 			if (y > 0 && y + 1 < H)
 				RawRow<K>(y + 1, inL, inR, &raw_[(size_t)((y + 1) % 3) * W * D]);
@@ -236,11 +302,15 @@ private:
 				const uint8_t *a = &raw_[(size_t)(std::max(0, y - 1) % 3) * W * D], *b = &raw_[(size_t)(y % 3) * W * D],
 				              *c = &raw_[(size_t)(std::min(H - 1, y + 1) % 3) * W * D];
 				uint8_t *s = &col_[D];
-				for (int i = 0, n = W * D; i < n; i++)
+				const int first = std::max(0, at.from - 1), end = std::min(W, at.to + 1);
+				for (int i = first * D, n = end * D; i < n; i++)
 					s[i] = (uint8_t)(a[i] + b[i] + c[i]);
-				memcpy(&col_[0], s, D), memcpy(&col_[(size_t)(W + 1) * D], &col_[(size_t)W * D], D);
+				if (first == 0)
+					memcpy(&col_[0], s, D);
+				if (end == W)
+					memcpy(&col_[(size_t)(W + 1) * D], &col_[(size_t)W * D], D);
 				uint8_t *o = cost_.data();
-				for (int i = 0, n = W * D; i < n; i++)
+				for (int i = at.from * D, n = at.to * D; i < n; i++)
 					o[i] = (uint8_t)((uint8_t)(s[i - D] + s[i] + s[i + D]) >> 2);
 			}
 			const uint8_t *img = left + (size_t)y * W, *up = y ? img - W : img;
@@ -250,10 +320,11 @@ private:
 			Jumps(img + 1, img, W - 1, &jump_[kLine][1]);
 			if (y == 0)
 				for (int i = 0; i < kPaths; i++)
-					ClearCells(i, -1, W + 1);
+					ClearCells(i, -1, W + 1), written_[i] = {0, 0};
 			// left to right: the path along the row and the three from the row above
 			const int ul = kUpLeftA + (y & 1), ulPrev = kUpLeftA + (~y & 1);
-			for (int x = 0; x < W; x++) {
+			ClearCells(kLine, at.from - 1, at.from), ClearCells(kLine, at.to, at.to + 1); // (the path along the row starts at its ends)
+			for (int x = at.from; x < at.to; x++) {
 				const uint8_t *const prev[4] = {PathCell(kUp, x), PathCell(kUpRight, x + 1), PathCell(ulPrev, x - 1), PathCell(kLine, x - 1)};
 				const uint8_t *const pmin[4] = {&pathMin_[kUp][x + 1], &pathMin_[kUpRight][x + 2], &pathMin_[ulPrev][x], &pathMin_[kLine][x]};
 				const uint8_t *const jump[4] = {&jump_[kUp][x], &jump_[kUpRight][x], &jump_[kUpLeftA][x], &jump_[kLine][x]};
@@ -262,9 +333,16 @@ private:
 				Step<K, 4>(&cost_[(size_t)x * D], prev, pmin, jump, out, omin, &sum_[(size_t)x * D]);
 			}
 			// right to left: the last path, then the sums are complete and the winners are taken
-			std::fill(rKey_.begin(), rKey_.end(), (uint16_t)0xFFFF);
+			for (int i : {(int)kUp, (int)kUpRight, ul})
+				Written(i, at);
+			// a right pixel's winner may be a left one outside the span, whose cost is the same for all disparities: kPlain on each of the five
+			// paths, and the first such disparity
+			for (int x = 0; x < W; x++) {
+				const int d = x < at.from || x >= at.to ? 0 : at.to - x;
+				rKey_[W - 1 - x] = d < D && x + d < W ? (uint16_t)(5 * kPlain << 6 | d) : (uint16_t)0xFFFF;
+			}
 			uint8_t flat = (uint8_t)p_.p2;
-			for (int x = W - 1; x >= 0; x--) {
+			for (int x = at.to - 1; x >= at.from; x--) {
 				const uint8_t *const prev[1] = {PathCell(kLine, x + 1)}, *const pmin[1] = {&pathMin_[kLine][x + 2]};
 				const uint8_t *const jump[1] = {x + 1 < W ? &jump_[kLine][x + 1] : &flat};
 				uint8_t *const out[1] = {PathCell(kLine, x)}, *const omin[1] = {&pathMin_[kLine][x + 1]};
@@ -274,7 +352,7 @@ private:
 			const uint8_t *il = inL + (size_t)y * W, *ir = inR + (size_t)y * W;
 			uint16_t *od = disp + (size_t)y * W;
 			uint8_t *oc = conf + (size_t)y * W;
-			for (int x = 0; x < W; x++) {
+			for (int x = at.from; x < at.to; x++) {
 				const int d = key_[x] & 63, b = key_[x] >> 6, diff = sec_[x] - b;
 				if (!il[x] || x - d < 0 || !ir[x - d] || abs((int)(rKey_[W - 1 - x + d] & 63) - d) > p_.lrTolerance)
 					continue;

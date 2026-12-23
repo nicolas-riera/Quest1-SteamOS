@@ -74,9 +74,9 @@ public:
 		float leak = 0.03f;     //!< what still passes there
 		float pull = 0.2f;       //!< how much the grid's distance counts where nothing is measured
 		float pullKnown = 1.5f;  //!< and where the grid has it from a measurement, now or a moment ago
-		float hard = 60;         //!< and a measurement: enough to stay what it is. With 4, a finger, a vertex wide, was averaged with the wall
-		                         //!< measured on both its sides (fingers off by 1.0 degree in passthrough_sim's pop, 0.6 with this; 2026-12-23)
-		float soft = 20;         //!< or one beside a line of the picture
+		float hard = 15;         //!< and a measurement. With 4, a finger, a vertex wide, was averaged with the wall measured on both its sides;
+		                         //!< with 60 the real cameras' wrong matches showed (passthrough_sim, models 4 and 5; 2026-12-23)
+		float soft = 3;          //!< or one beside a line of the picture
 		int passes = 2;          //!< of the membrane, per level (3 until 2026-12-23: no difference since a measurement keeps its value)
 		float keep = 0.5f;       //!< the share of the last value kept while a vertex changes by less than
 		float keepMax = 0.12f;   //!< this (1 / m): noise; more is something that moved

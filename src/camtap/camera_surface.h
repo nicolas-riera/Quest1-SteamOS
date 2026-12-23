@@ -46,8 +46,9 @@ public:
 		                       //!< 9 cm up (1 / its distance a radian), so a desk stays as it is
 		float nearer = 0.85f;  //!< the share of a change taken each picture, when something comes nearer
 		float farther = 0.5f;  //!< and when it goes (0.25 until 2026-12-23: a hand taken away was seen for four pictures more),
-		float calm = 0.25f;    //!< but of a small change, either way, this much: it is the depth's noise. Small: under
-		float small = 0.05f, large = 0.25f; //!< the first of these (relative); from the second on it is something that moved
+		float calm = 0.12f;    //!< but of a small change, either way, this much: it is the depth's noise. Small: under
+		float small = 0.1f, large = 0.4f; //!< the first of these (relative); from the second on it is something that moved. (With 0.25, 0.05 and
+		                       //!< 0.25 the real cameras' picture moved twice as much with the head still, for nothing; 2026-12-23)
 		float room = 1 / 3.0f; //!< where no camera says anything (1 / m)
 	};
 
