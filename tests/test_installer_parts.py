@@ -271,3 +271,34 @@ def test_signature(tmp_path):
     a = sysroot.signature(str(p))
     p.write_text("y")
     assert sysroot.signature(str(p)) != a and a.startswith("f")
+
+
+def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):
+    """Downloaded ahead of the one that is unpacked; one that cannot be had stops the step, and the next run takes up from there."""
+    monkeypatch.setattr(sysroot, "run", lambda *a, **k: None)
+    monkeypatch.setattr(os, "sync", lambda: None, raising=False)
+    files, text = {}, '"arm"\n{\n"version" "5"\n'
+    for n in range(8):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            z.writestr("dir/file%d" % n, b"%d" % n * 5000)
+        files["/p%d.zip" % n] = b.getvalue()
+        text += '"p%d"\n{\n"file" "p%d.zip"\n"size" "%d"\n"sha2" "%s"\n}\n' % (n, n, len(b.getvalue()),
+                                                                              hashlib.sha256(b.getvalue()).hexdigest())
+    files["/chan"] = (text + "}\n").encode()
+    missing = files.pop("/p5.zip")
+    c = parts.Context.__new__(parts.Context)
+    c.sr = type("Sr", (), {"work": str(tmp_path / "work"), "p": lambda self, *a: str(tmp_path.joinpath(*a))})()
+    (tmp_path / "work").mkdir()
+    steam = tmp_path / "home" / "steamos" / ".local" / "share" / "Steam"
+    with Server(files) as s:
+        c.src = {"steam_client": {"cdn": s.url + "/", "channel": "chan"}}
+        with pytest.raises(q1net.Error):
+            c.steam(q1net.Progress("steam"))
+        assert (steam / "dir" / "file4").exists() and not (steam / "dir" / "file6").exists()
+        s.files["/p5.zip"], s.log[:] = missing, []
+        prog = q1net.Progress("steam")
+        c.steam(prog)
+        assert "/p5.zip" in [p for p, _ in s.log] and "/p0.zip" not in [p for p, _ in s.log]
+    assert [(steam / "dir" / ("file%d" % n)).read_bytes() for n in range(8)] == [b"%d" % n * 5000 for n in range(8)]
+    assert prog.done == prog.total and (steam / "package" / "chan.manifest").exists()

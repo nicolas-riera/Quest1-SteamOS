@@ -306,7 +306,9 @@ class Context:
                 fn = d["FILENAME"][0]
                 fetch(s["server"].format(repo=d["repo"]) + fn.replace(":", "%3A"), os.path.join(cache, fn),
                       d["SHA256SUM"][0], int(d["CSIZE"][0]), prog)
-            with ThreadPoolExecutor(6) as pool:
+            # Valve's package server gives about 1 MB/s to each connection (2026-12-23: 6 of them 6 MB/s, 16 17 MB/s, 32 33 MB/s, the
+            # whole of the cable). A system in use keeps the network for what it is used for.
+            with ThreadPoolExecutor(6 if self.live else 16) as pool:
                 list(pool.map(one, todo))
             if todo:
                 # pacman must not take our edits for the user's: it would leave its new file aside (.pacnew). They are made
@@ -436,15 +438,22 @@ class Context:
         done = os.path.join(self.sr.work, "steam-done")
         os.makedirs(os.path.join(dst, "package"), exist_ok=True)
         had = text_lines(done) if os.path.exists(done) else []
-        for _, v in sorted(zips.items()):
-            z = os.path.join(dst, "package", v["file"])
-            fetch(s["cdn"] + v["file"], z, v["sha2"], int(v["size"]), prog)
-            if v["file"] not in had:
-                unzip(z, dst)
-                os.sync()
-                had.append(v["file"])
-                sysroot.put(done, "\n".join(had) + "\n")
-            prog.add(int(v["size"]))
+        zips = [v for _, v in sorted(zips.items())]
+        with ThreadPoolExecutor(4) as pool:  # the next ones come while one is unpacked: they are kept anyway
+            came = [pool.submit(fetch, s["cdn"] + v["file"], os.path.join(dst, "package", v["file"]), v["sha2"], int(v["size"]), prog)
+                    for v in zips]
+            try:
+                for v, f in zip(zips, came):
+                    z = f.result()
+                    if v["file"] not in had:
+                        unzip(z, dst)
+                        os.sync()
+                        had.append(v["file"])
+                        sysroot.put(done, "\n".join(had) + "\n")
+                    prog.add(int(v["size"]))
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
         with open(os.path.join(dst, "package", s["channel"] + ".manifest"), "w", newline="\n") as f:
             f.write(text)
         sysroot.run("chown", "-R", "1000:1000", home)
