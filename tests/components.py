@@ -149,7 +149,7 @@ COMPONENTS = {
                       entries=[("src/q1denoise/quest1_denoise.c", ["-std=gnu11"])], tests=["src/q1denoise/test_denoise.c"],
                       headset="the microphone (ask before any sound)"),
     "q1led": dict(owns=["src/q1led/"], build="host", lang=C, entries=[("src/q1led/q1led.c", ["-std=gnu11"])],
-                  tests=["test_q1led_conf"], headset="the LED's colours"),
+                  tests=["src/q1led/test_q1led_conf.c"], headset="the LED's colours"),
     "q1black": dict(owns=["src/q1black/"], build="host", lang=C,
                     entries=[("src/q1black/q1black.c", ["-Isrc/monado/src/xrt/compositor/main/msm"])],
                     tests=[], headset="the panels (burn-in rules)"),
