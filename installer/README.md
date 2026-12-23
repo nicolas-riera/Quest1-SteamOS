@@ -1,6 +1,6 @@
 # Installer
 
-Installs SteamOS on an Oculus Quest from a Windows or Linux PC, and brings updates to a headset that cannot take them
+Installs SteamOS on an Oculus Quest from a Windows or Linux PC (a Mac too, never tried on one), and brings updates to a headset that cannot take them
 by itself. Nothing from Meta or Valve is ever in this repository or in a release: the headset
 downloads their parts from their owners' servers, every one checked against a hash pinned in
 [`sources.json`](sources.json). How the installed system is laid out, updated and brought back:
@@ -8,7 +8,8 @@ downloads their parts from their owners' servers, every one checked against a ha
 
 ## What the user does
 
-Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows or Linux:
+Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows, Linux or macOS
+(macOS never tried on a real Mac). The installer is in testing: it is not public yet.
 
 1. **Install:** the checks (an Oculus Quest on any Meta build, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
    internet), a backup if the user wants one, then the warning: the headset will be erased. Then nothing more to do until the
@@ -182,7 +183,7 @@ middle was started again from its beginning.
 
 Everything of ours that an install downloads is in a GitHub release, made by the release button out of a tested version: how, and
 what is in it: [docs/updates.md](../docs/updates.md), "From a push to a headset". The app (`Quest1-SteamOS.exe`) is attached to it
-once it is ready. By hand, without GitHub: `tools/build-boot.sh` (kernel, image, installer) and `tools/build-native.sh` in a Holo
+once it is ready (`Quest1-SteamOS-x86_64.AppImage` and `Quest1-SteamOS.dmg` too). By hand, without GitHub: `tools/build-boot.sh` (kernel, image, installer) and `tools/build-native.sh` in a Holo
 aarch64 root, then `tools/ci/releases.py pack DIR OUT`, and `--base` to install from OUT.
 
 ## History: the first installs (2026-11)
@@ -299,9 +300,12 @@ clicks. The first time that a system of this installer starts from the headset's
   own): gcc 15 calls `__aarch64_ldadd4_rel` for atomics, which Meta's bionic does not have. `-mno-outline-atomics`, and
   `tools/build-native.sh` now stops when a bionic program needs a symbol of that kind.
 
+**2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
+the phone sign-in over Bluetooth included, and Steam Link VR worked.
+
 ## The app
 
-[`app/`](../app/README.md): Rust, a window on Windows and Linux, a command line on Linux ([docs/app.md](../docs/app.md)). Its
+[`app/`](../app/README.md): Rust, a window on Windows, Linux and macOS (the macOS build, made in CI, was never tried on a Mac), a command line on Linux ([docs/app.md](../docs/app.md)). Its
 sequence is the one of [`remote.py`](remote.py), plus the checks, the backup and the flash. It replaced a first app in Go on
 2026-12-23.
 
