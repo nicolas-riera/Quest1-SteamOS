@@ -301,7 +301,7 @@ component No inherits Card {
 export component Backup-page inherits Body {
     property <bool> wide: self.inner >= 720px;
     Title { text: T.backup; }
-    if root.wide : HorizontalLayout { spacing: 24px; Yes { horizontal-stretch: 1; preferred-width: 0px; } No { horizontal-stretch: 1; preferred-width: 0px; } }
+    if root.wide : HorizontalLayout { spacing: 24px; Yes { width: (root.inner - 24px) / 2; } No { width: (root.inner - 24px) / 2; } }
     if !root.wide : Yes { }
     if !root.wide : No { }
     Filler { }

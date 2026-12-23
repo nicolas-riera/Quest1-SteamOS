@@ -454,7 +454,7 @@ impl Cli {
             return Ok(());
         };
         let name = if k.release.is_empty() { k.version.clone() } else { k.release.clone() };
-        let next = web::release(self.channel()).ok().filter(|r| web::later(&r.tag, &k.release)).map(|r| r.tag);
+        let next = web::release(self.channel()).ok().filter(|r| web::offers(r, &k.release, &k.version)).map(|r| r.name());
         println!("  {:<11} {}", bold(&t("battery")), if k.charging { tf("charging", &[&k.battery.to_string()]) } else { format!("{} %", k.battery) });
         println!("  {:<11} {}", bold(&t("storage")), tf("of", &[&bytes(k.used), &format!("{storage} {}", t("unit-gb"))]));
         println!(
@@ -517,7 +517,7 @@ impl Cli {
         let r2 = headset::update(self.channel(), w.tell.clone(), Stop::default());
         bar.end(r2.is_ok());
         r2?;
-        println!("{} {} {}", good("✓"), good(&t("update-ready")), tf("update-next", &[&r.tag]));
+        println!("{} {} {}", good("✓"), good(&t("update-ready")), tf("update-next", &[&r.name()]));
         if self.agree(&t("cli-restart-now")).is_ok() {
             headset::restart()?;
         }

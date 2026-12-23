@@ -188,7 +188,20 @@ warning: gcc-libs: /usr/lib/libstdc++.so.6 (Symlink path mismatch)
 warning: gtk3: /usr/share/a b/c d (No such file or directory)
 """.splitlines()
     bad = parts.damaged(said, ["usr/share/man/*"], {"usr/lib/systemd/system/ours.service"})
-    assert bad == {"bash": ["/usr/bin/bash"] * 2, "gcc-libs": ["/usr/lib/libstdc++.so.6"], "gtk3": ["/usr/share/a b/c d"]}
+    assert bad == {"bash": ["/usr/bin/bash"], "gcc-libs": ["/usr/lib/libstdc++.so.6"], "gtk3": ["/usr/share/a b/c d"]}
+
+
+def test_a_warning_in_the_middle_of_a_line():
+    """As the headset said it on 2026-12-23: the deleted konsole was missed, and samba and VLC were installed again for nothing."""
+    said = """harfbuzz: 68 total filewarning: konsole: /usr/bin/konsole (No such file or directory)
+s, 0 altered files
+warning: libvlc: /usr/lib/vlc/plugins/plugins.dat (Size mismatch)
+warning: samba: /usr/lib/python3.13/site-packages/samba (No such file or directory)
+warning: samba: /usr/share/samba (No such file or directory)
+warning: samba: /var/lib/samba/private (No such file or directory)
+""".splitlines()
+    slim = ["usr/lib/python3*/site-packages/samba/*", "usr/share/samba/*"]
+    assert parts.damaged(said, slim, set()) == {"konsole": ["/usr/bin/konsole"]}
 
 
 def test_unzip_modes_and_bad_paths(tmp_path):

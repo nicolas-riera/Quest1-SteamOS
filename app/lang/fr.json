@@ -194,7 +194,7 @@
  "state-horizon": "Sous Horizon OS",
  "state-starting": "Démarre",
  "away-help": "Allume-le et branche-le en USB.",
- "away-seen": "Allume-le et branche-le en USB. Vu la dernière fois à {0}.",
+ "away-seen": "Allume-le et branche-le en USB. Vu la dernière fois : {0}.",
  "asleep-help": "Appuie sur son bouton power pour le réveiller.",
  "bootloader-help": "SteamOS n'est pas démarré.",
  "horizon-help": "SteamOS n'est pas installé sur ce casque.",

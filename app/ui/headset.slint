@@ -164,8 +164,9 @@ component Help-row inherits Rectangle {
     in property <bool> folds;
     in property <string> effect;
     in property <string> action;
-    in-out property <bool> open;
+    in property <bool> open;
     callback clicked;
+    callback fold;
     callback acted;
     VerticalLayout {
         if !root.first : Rectangle { height: 1px; background: Theme.border; }
@@ -208,11 +209,11 @@ component Help-row inherits Rectangle {
             }
         }
     }
-    function press() { if (root.folds) { root.open = !root.open; } else { root.clicked(); } }
+    function press() { if (root.folds) { root.fold(); } else { root.clicked(); } }
 }
 
 export component Help-page inherits Body {
-    property <int> open: -1;
+    property <int> open;  // the row that is unfolded, one at a time
     widest: 960px;
     Title { text: T.help; }
     Rectangle {
@@ -222,8 +223,8 @@ export component Help-page inherits Body {
         clip: true;
         VerticalLayout {
             Help-row { first: true; name: T.dead; clicked => { App.go(Page.dead); } }
-            Help-row { name: T.repair-steamos; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; acted => { App.repair(); } }
-            Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != ""; effect: T.rollback-effect; action: T.rollback-do; acted => { App.rollback(); } }
+            Help-row { name: T.repair-steamos; fate: T.keeps-data; keeps: true; folds: true; effect: T.repair-effect; action: T.repair; open: root.open == 1; fold => { root.open = root.open == 1 ? 0 : 1; } acted => { App.repair(); } }
+            Help-row { name: T.rollback; fate: T.keeps-data; keeps: true; folds: true; enabled: App.previous != ""; effect: T.rollback-effect; action: T.rollback-do; open: root.open == 2; fold => { root.open = root.open == 2 ? 0 : 2; } acted => { App.rollback(); } }
             Help-row { name: T.reinstall; fate: T.erases; clicked => { App.reinstall(); } }
             Help-row { name: T.to-horizon; fate: T.erases; clicked => { App.go(Page.horizon); } }
         }
@@ -237,7 +238,7 @@ export component Help-page inherits Body {
             HorizontalLayout {
                 spacing: 12px;
                 Button { text: T.copy-report-short; clicked => { App.copy-report(); } }
-                Button { text: T.fetch-logs; clicked => { App.fetch-logs(); } }
+                Button { text: T.fetch-logs; enabled: !App.logs-busy; clicked => { App.fetch-logs(); } }
             }
         }
     }

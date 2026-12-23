@@ -31,7 +31,29 @@ pub const INSTALL: &[(&str, f64)] = &[
     ("flash", 30.0),
     ("first", 88.0),
 ];
-pub const REPAIR: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("system", 60.0), ("flash", 30.0), ("first", 60.0)];
+/// Measured on the headset, 2026-12-23.
+pub const REPAIR: &[(&str, f64)] = &[
+    ("files", 10.0),
+    ("boot", 20.0),
+    ("pkgs", 47.0),
+    ("frame", 50.0),
+    ("meta", 11.0),
+    ("hands", 7.0),
+    ("ours", 21.0),
+    ("finish", 4.0),
+    ("flash", 12.0),
+    ("first", 30.0),
+];
+/// Back to the version before, on a headset that does not start.
+pub const ROLLBACK: &[(&str, f64)] = &[("files", 10.0), ("boot", 20.0), ("sysfiles", 5.0), ("flash", 10.0), ("first", 30.0)];
+
+/// Where the boot image goes: a new system's (Android's is erased, half a minute a slot), both slots, or the one in use.
+#[derive(Clone, Copy, PartialEq)]
+enum Flash {
+    New,
+    Both,
+    Slot,
+}
 
 /// Where a work is: what the bars show. Fed with the events, it knows nothing of a window.
 #[derive(Debug, Clone)]
@@ -338,7 +360,7 @@ impl Work {
         self.keep_calibration(&i.agent);
         let logs = if self.logs { "on" } else { "off" };
         self.job(&i.agent, "/install", json!({"wipe": true, "logs": logs, "channel": self.channel.name()}))?;
-        self.flash(&i.agent, true)?;
+        self.flash(&i.agent, Flash::New)?;
         drop(i);
         self.first_start()
     }
@@ -347,10 +369,8 @@ impl Work {
     pub fn repair(&self) -> Res<()> {
         let i = self.installer()?;
         self.charge(&i.agent)?;
-        (self.tell)(Event::Start("system".into()));
         self.job(&i.agent, "/repair", json!({"channel": self.channel.name()}))?;
-        (self.tell)(Event::Done("system".into()));
-        self.flash(&i.agent, true)?;
+        self.flash(&i.agent, Flash::Both)?;
         drop(i);
         self.first_start()
     }
@@ -358,10 +378,10 @@ impl Work {
     /// A headset that does not start, back to the version before (one that starts does it itself: headset.rs).
     pub fn rollback(&self) -> Res<()> {
         let i = self.installer()?;
-        (self.tell)(Event::Start("system".into()));
+        (self.tell)(Event::Start("sysfiles".into()));
         self.job(&i.agent, "/rollback", json!({}))?;
-        (self.tell)(Event::Done("system".into()));
-        self.flash(&i.agent, false)?;
+        (self.tell)(Event::Done("sysfiles".into()));
+        self.flash(&i.agent, Flash::Slot)?;
         drop(i);
         self.first_start()
     }
@@ -426,7 +446,7 @@ impl Work {
 
     /// The boot image of the version the headset made, taken from it. First: both slots, and Meta's system goes. Otherwise the slot
     /// in use alone: the other one keeps the image that works.
-    fn flash(&self, agent: &Agent, first: bool) -> Res<()> {
+    fn flash(&self, agent: &Agent, what: Flash) -> Res<()> {
         let tell = &self.tell;
         tell(Event::Start("flash".into()));
         let info = agent.get("/info")?;
@@ -437,18 +457,16 @@ impl Work {
             std::fs::write(&boot, agent.bytes("/boot.img")?)?;
             let b = boot.to_string_lossy().into_owned();
             let c = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-            if first {
-                todo = vec![
-                    c(&["flash", "boot_a", &b]),
-                    c(&["flash", "boot_b", &b]),
-                    c(&["erase", "system_a"]),
-                    c(&["erase", "system_b"]),
-                    c(&["set_active", "a"]),
-                ];
+            if what != Flash::Slot {
+                todo = vec![c(&["flash", "boot_a", &b]), c(&["flash", "boot_b", &b])];
+                if what == Flash::New {
+                    todo.extend([c(&["erase", "system_a"]), c(&["erase", "system_b"])]);
+                }
+                todo.push(c(&["set_active", "a"]));
             } else if slot == "a" || slot == "b" {
                 todo = vec![c(&["flash", &format!("boot_{slot}"), &b])];
             }
-        } else if first {
+        } else if what != Flash::Slot {
             return Err(Fault::Other("the headset made no boot image".into()));
         }
         let n = todo.len() as u64 + 2;

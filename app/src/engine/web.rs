@@ -136,6 +136,20 @@ pub struct Release {
     pub app: Option<(String, u64, String)>,
 }
 
+impl Release {
+    /// What people call it: its number, or the commit the test version was built from ("Test version (20e3696)").
+    pub fn name(&self) -> String {
+        match self.commit() {
+            c if self.tag == "test" && !c.is_empty() => c.into(),
+            _ => self.tag.clone(),
+        }
+    }
+
+    fn commit(&self) -> &str {
+        self.title.rsplit_once('(').map_or("", |(_, c)| c.trim_end_matches(')')).get(..7).unwrap_or("")
+    }
+}
+
 pub fn release(channel: Channel) -> Res<Release> {
     let v = json(&match channel {
         Channel::Stable => format!("{API}/releases/latest"),
@@ -189,6 +203,16 @@ fn plain(md: &str) -> String {
     out.join("\n").trim().to_string()
 }
 
+/// Has the headset something else than this release? A release has a number above its own; the test version, which has none, says the
+/// commit it was built from ("Test version (20e3696)"), and a headset's version ends with its own ("2-20e3696").
+pub fn offers(r: &Release, release: &str, version: &str) -> bool {
+    if r.tag != "test" {
+        return release.is_empty() || later(&r.tag, release);
+    }
+    let commit = r.commit();
+    !commit.is_empty() && !version.is_empty() && !version.ends_with(commit)
+}
+
 /// Is `there` a later version than `here`? A build that is no release ("dev") never has a later one.
 pub fn later(there: &str, here: &str) -> bool {
     let n = |s: &str| s.split('.').map(|p| p.parse::<u32>().ok()).collect::<Option<Vec<_>>>();
@@ -205,6 +229,17 @@ mod tests {
         assert!(!later("1.0.0", "1.0.0"));
         assert!(!later("test", "1.0.0"));
         assert!(!later("1.0.0", "dev"));
+    }
+
+    #[test]
+    fn what_a_headset_is_offered() {
+        let of = |tag: &str, title: &str| Release { tag: tag.into(), title: title.into(), ..Default::default() };
+        let test = of("test", "Test version (20e3696)");
+        assert!(offers(&test, "", "1-abcdef0") && !offers(&test, "", "2-20e3696") && !offers(&test, "", ""));
+        assert!(offers(&of("1.1.0", ""), "1.0.0", "3-abcdef0") && !offers(&of("1.0.0", ""), "1.0.0", "3-abcdef0"));
+        assert!(offers(&of("1.0.0", ""), "", "3-abcdef0"), "from a test version to a release");
+        assert_eq!((test.name(), of("1.1.0", "SteamOS (b)").name()), ("20e3696".into(), "1.1.0".into()));
+        assert_eq!(of("test", "Test version").name(), "test");
     }
 
     #[test]

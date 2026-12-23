@@ -130,16 +130,28 @@ def offline_conf(text, slim, repos):
 DAMAGED = re.compile(r"warning: ([^\s:]+): /(.+) \((No such file or directory|Size mismatch|Symlink path mismatch|File type mismatch|"
                      r"(?:SHA256|MD5) checksum mismatch)\)")
 
+# a package's file that its own hook writes again: always "changed"
+GENERATED = {"usr/lib/vlc/plugins/plugins.dat"}
+
 
 def damaged(lines, slim, ours):
     """The packages with a file that is gone or changed, from pacman's own check. Not those we left out (slim.txt) nor those our scripts
-    make or edit (`ours`: their paths)."""
+    make or edit (`ours`: their paths), nor /var, which is the headset's and no part of a version.
+
+    A warning can stand in the middle of a line: pacman writes them to stderr and its summaries, buffered, to stdout, and both end
+    in one pipe ("harfbuzz: 68 total filewarning: konsole: ..."). On 2026-12-23 a deleted konsole was missed that way."""
     import fnmatch
     out = {}
     for l in lines:
-        m = DAMAGED.match(l)
-        if m and m.group(2) not in ours and not any(fnmatch.fnmatchcase(m.group(2), p) for p in slim):
-            out.setdefault(m.group(1), []).append("/" + m.group(2))
+        m = DAMAGED.search(l)
+        if not m:
+            continue
+        rel = m.group(2)
+        if rel in ours or rel.startswith("var/") or rel in GENERATED or \
+                any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel + "/", p) for p in slim):
+            continue
+        if "/" + rel not in out.setdefault(m.group(1), []):  # (its size and its sum: one file)
+            out[m.group(1)].append("/" + rel)
     return out
 
 

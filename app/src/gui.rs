@@ -58,6 +58,7 @@ struct State {
     wall: Stop,
 
     known: Option<headset::State>,
+    restarting: Option<Instant>, // the app restarted it
     asked: Option<Instant>, // when the headset's state was last asked for
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
@@ -738,6 +739,7 @@ impl State {
                 vec![("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)]
             }
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
+            (Job::Rollback, _) => work::ROLLBACK.to_vec(),
             _ => work::REPAIR.to_vec(),
         };
         self.start(job, &steps);
@@ -851,6 +853,7 @@ impl State {
             (headset::Link::On, _) if !k.failed.is_empty() => Headset::Reverted,
             (headset::Link::On, _) => Headset::Usb,
             (headset::Link::Starting, _) => Headset::Other,
+            (_, None) if self.restarting.is_some_and(|a| a.elapsed() < Duration::from_secs(120)) => Headset::Other,
             (_, Some(scan::Mode::Bootloader)) => Headset::Bootloader,
             (_, Some(_)) => Headset::Horizon,
             _ => Headset::Away,
@@ -889,13 +892,13 @@ impl State {
             .into(),
         );
         // what is newer than what it has
-        let next = self.release.as_ref().filter(|r| on && (web::later(&r.tag, &k.release) || (r.tag == "test" && !k.next.is_empty())));
-        a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.tag])).into());
+        let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
+        a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
         if let Some(r) = &self.release {
             let title = if self.page == Page::Update {
-                if r.title.is_empty() { format!("SteamOS {}", r.tag) } else { r.title.clone() }
+                if r.title.is_empty() || r.tag == "test" { format!("SteamOS {}", r.name()) } else { r.title.clone() }
             } else {
-                tf("version-out", &[&r.tag])
+                tf("version-out", &[&r.name()])
             };
             a.set_update_title(title.into());
             a.set_update_news(r.news.clone().into());
@@ -954,7 +957,7 @@ impl State {
                 match r {
                     Ok(()) => {
                         a.set_update_state(2);
-                        let tag = s.release.as_ref().map(|r| r.tag.clone()).unwrap_or_default();
+                        let tag = s.release.as_ref().map(|r| r.name()).unwrap_or_default();
                         a.set_update_back(tf("update-next", &[&tag]).into());
                     }
                     Err(e) => {
@@ -1009,6 +1012,7 @@ pub fn step_name(n: &str) -> String {
         "check" => "backup-check",
         "erase" => "op-erase",
         "system" => "op-system",
+        "sysfiles" => "op-system-files",
         "stock" => "op-stock",
         "data" => "op-data",
         _ => "op-restart",
@@ -1169,15 +1173,19 @@ fn wire(ui: &Main) {
         });
     });
     a.on_fetch_logs(|| {
+        with(|s| s.ui().global::<App>().set_logs_busy(true));
         std::thread::spawn(|| {
             let folder = sys::documents();
             let r = headset::logs(&folder);
-            post(move |s| match r {
-                Ok(p) => {
-                    s.flash(tf("logs-got", &[&short(p.parent().unwrap_or(&p))]));
-                    sys::open(p.parent().unwrap_or(&p));
+            post(move |s| {
+                s.ui().global::<App>().set_logs_busy(false);
+                match r {
+                    Ok(p) => {
+                        s.flash(tf("logs-got", &[&short(p.parent().unwrap_or(&p))]));
+                        sys::open(p.parent().unwrap_or(&p));
+                    }
+                    Err(e) => s.flash(tf("err-ssh", &[&e.to_string()])),
                 }
-                Err(e) => s.flash(tf("err-ssh", &[&e.to_string()])),
             });
         });
     });
@@ -1231,6 +1239,7 @@ fn wire(ui: &Main) {
     a.on_restart_headset(|| {
         std::thread::spawn(headset::restart);
         with(|s| {
+            s.restarting = Some(Instant::now());
             s.ui().global::<App>().set_update_state(0);
             s.turn(Page::Headset, -1);
         });
@@ -1241,6 +1250,7 @@ fn wire(ui: &Main) {
     a.on_start_steamos(|| {
         with(|s| {
             if let Some(d) = s.quest().cloned() {
+                s.restarting = Some(Instant::now());
                 std::thread::spawn(move || engine::tools::fastboot(&d.serial, &["reboot"], 20));
             }
         });
@@ -1254,7 +1264,10 @@ fn wire(ui: &Main) {
                 std::thread::spawn(|| {
                     let r = headset::rollback();
                     post(move |s| match r {
-                        Ok(()) => s.turn(Page::Headset, -1),
+                        Ok(()) => {
+                            s.restarting = Some(Instant::now());
+                            s.turn(Page::Headset, -1);
+                        }
                         Err(e) => s.flash(tf("op-stopped", &[&e.to_string()])),
                     });
                 });
@@ -1528,6 +1541,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             unplugged: false,
             wall: Stop::default(),
             known: None,
+            restarting: None,
             asked: None,
             release: None,
             release_for: None,

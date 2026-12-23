@@ -194,7 +194,7 @@
  "state-horizon": "Running Horizon OS",
  "state-starting": "Starting",
  "away-help": "Turn it on and plug it in over USB.",
- "away-seen": "Turn it on and plug it in over USB. Last seen at {0}.",
+ "away-seen": "Turn it on and plug it in over USB. Last seen: {0}.",
  "asleep-help": "Press its power button to wake it up.",
  "bootloader-help": "SteamOS is not started.",
  "horizon-help": "SteamOS is not installed on this headset.",

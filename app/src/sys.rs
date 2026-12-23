@@ -9,6 +9,16 @@ pub fn config_dir() -> PathBuf {
     dir(os::config_base())
 }
 
+/// A moment as people say it: the time of today, or the day with it.
+pub fn local_time(unix: u64) -> String {
+    let now = local_stamp(crate::engine::work::now());
+    let then = local_stamp(unix);
+    match (then.split_once(' '), now.split_once(' ')) {
+        (Some((a, time)), Some((b, _))) if a == b => time.into(),
+        _ => then,
+    }
+}
+
 /// adb, fastboot, the images of an installation, covers: nothing that matters if it goes.
 pub fn cache_dir() -> PathBuf {
     dir(os::cache_base())
@@ -133,7 +143,8 @@ mod os {
     }
 
     /// "22:41", in the PC's own time.
-    pub fn local_time(unix: u64) -> String {
+    /// "2026-12-23 09:41", in the PC's own time.
+    pub fn local_stamp(unix: u64) -> String {
         use windows_sys::Win32::{
             Foundation::{FILETIME, SYSTEMTIME},
             Storage::FileSystem::FileTimeToLocalFileTime,
@@ -146,7 +157,7 @@ mod os {
             FileTimeToLocalFileTime(&f, &mut l);
             FileTimeToSystemTime(&l, &mut s);
         }
-        format!("{:02}:{:02}", s.wHour, s.wMinute)
+        format!("{}-{:02}-{:02} {:02}:{:02}", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute)
     }
 
     // --- the headset's USB driver: Meta's own, taken from Meta. It is not ours to ship -----------------------------------------
@@ -301,11 +312,12 @@ mod os {
             .find(|p| p.join("steamapps").exists())
     }
 
-    pub fn local_time(unix: u64) -> String {
+    /// "2026-12-23 09:41", in the PC's own time.
+    pub fn local_stamp(unix: u64) -> String {
         let t = unix as libc::time_t;
         let mut s: libc::tm = unsafe { std::mem::zeroed() };
         unsafe { libc::localtime_r(&t, &mut s) };
-        format!("{:02}:{:02}", s.tm_hour, s.tm_min)
+        format!("{}-{:02}-{:02} {:02}:{:02}", s.tm_year + 1900, s.tm_mon + 1, s.tm_mday, s.tm_hour, s.tm_min)
     }
 
     /// Linux needs none: only the right to open the device, which the udev rules of adb's packages and systemd's own give.

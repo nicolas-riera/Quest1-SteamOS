@@ -369,7 +369,7 @@ pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
         return Err(Fault::Other(String::from_utf8_lossy(&o.stderr).trim().into()));
     }
     std::fs::create_dir_all(folder)?;
-    let p = folder.join(format!("quest1-logs-{}.tar.gz", crate::logs::clock().replace([' ', ':'], "-")));
+    let p = folder.join(format!("quest1-logs-{}.tar.gz", sys::local_stamp(crate::engine::work::now()).replace([' ', ':'], "-")));
     std::fs::write(&p, o.stdout)?;
     Ok(p)
 }
