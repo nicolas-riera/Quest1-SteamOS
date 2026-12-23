@@ -474,6 +474,9 @@ to it; with two on, the first version showed neither, or the Quest 1 controller 
   the list alone, read every 3 s: the new controller showed as the old one for a second, or the old one as the new one before
   it went (worn). `q1trackd` looks for a new device ten times a second instead of two.
 
+Worn, the last version, seven changes in a row (the headset's log): the model changes 0.1 to 0.4 s after the press, at the moment
+the old controller is let go of, and the new one is tracked 0.1 to 0.8 s later. The owner: "perfect, everything goes perfectly well".
+
 Changing the battery from one to the other works too, about 6 s, without a restart.
 
 ### Test plan (left Quest 2 controller; done on 2026-12-23, for whoever has a right one: the same steps)

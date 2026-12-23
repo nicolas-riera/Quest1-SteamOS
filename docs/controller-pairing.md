@@ -153,5 +153,6 @@ Two faults found on the way, fixed in q1pairing:
 * `/run/q1track/controllers` keeps a forgotten controller (fakelogd only adds what the HAL logs), so it stayed listed.
   Now what `q1-pair-hal paired` no longer names is left out, in Steam's page and in the tab.
 
-Checked: unit tests (test_pair_list.cpp, tests/test_q1qam_controllers.py). **Not checked on the headset**: the tab's
+Checked: unit tests (test_pair_list.cpp, tests/test_q1qam_controllers.py). **Not checked on the headset** (installed there since
+the evening of 2026-12-23): the tab's
 section as drawn, the buzz, a real Forget, and the HAL's `paired` answer after one.
