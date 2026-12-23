@@ -105,6 +105,14 @@ StandardOutput=journal
 StandardError=journal
 E
 
+# BindToDevice= makes these sockets wait for usb0's device unit, sockets.target waits for them, and everything for that one. When
+# the unit did not come, the start waited the default 90 s (docs/performance.md, 2026-12-23): 10 s are plenty, it comes in under 1
+mkdir -p $U/sys-subsystem-net-devices-usb0.device.d
+cat > $U/sys-subsystem-net-devices-usb0.device.d/quest1.conf <<'E'
+[Unit]
+JobRunningTimeoutSec=10s
+E
+
 systemctl daemon-reload
 systemctl enable quest1-pair.socket quest1-usb-shell.socket
 echo "holo-pc-access: installed"

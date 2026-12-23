@@ -172,6 +172,12 @@ def test_the_cable_only(name):
     assert "BindToDevice=usb0" in u and re.search(r"^ListenStream=192\.168\.77\.1:\d+$", u, re.M)
 
 
+def test_the_start_does_not_wait_long_for_the_cable():
+    # BindToDevice= waits for usb0's device unit, and the whole start for these sockets: 90 s by default (2026-12-23)
+    m = re.search(r"^JobRunningTimeoutSec=(\d+)s$", unit("sys-subsystem-net-devices-usb0.device.d/quest1.conf"), re.M)
+    assert m and int(m[1]) <= 15
+
+
 def test_the_share_is_closed_until_asked_for():
     enabled = re.search(r"^systemctl enable (.*)$", SCRIPT, re.M).group(1)
     assert "quest1-share" not in enabled and "[Install]" not in unit("quest1-share.socket")

@@ -974,9 +974,22 @@ def test_a_boot_oneshot_remains_active():
 
 
 def test_no_udev_rule_waits_for_systemd_at_the_start():
-    """systemd-run from a rule hangs 90 s when its event comes before systemd answers, and the start waits for udev (2026-12-23)."""
+    """A rule's systemd-run can come before systemd answers; at the start there is nothing to play anyway (2026-12-23)."""
     for p in sorted(DEVICE.glob("*.sh")):
         for line in read(p).splitlines():
             if "RUN+=" in line and "systemd-run" in line and not line.lstrip().startswith("#"):
                 assert 'TEST=="/run/q1-charge-online"' in line, "%s: %s" % (p.name, line)
     assert "/run/q1-charge-online" in read(DEVICE / "holo-chargesound.sh").split("ExecStart=/usr/local/sbin/q1-chargesound init")[0]
+
+
+def test_kernel_never_loses_the_end_of_a_program():
+    """The pidfd backport wakes who waits from do_notify_parent(): exit_state must be set before (2026-12-23, starts of 96 s)."""
+    p = read(Path(ROOT) / "kernel/pidfd-exit-race.patch")
+    assert p.index("+\ttsk->exit_state = EXIT_ZOMBIE;") < p.index("-\ttsk->exit_state = autoreap ?")
+    assert 'apply "$P/kernel/pidfd-exit-race.patch"' in read(Path(ROOT) / "tools/build-boot.sh")
+
+
+def test_kernel_has_its_own_name():
+    config = re.findall(r'^CONFIG_LOCALVERSION="(.*)"$', read(Path(ROOT) / "kernel/steamos.config"), re.M)
+    assert config == ["-monterey-proteus"]
+    assert re.search(r"^\s*export LOCALVERSION=$", read(Path(ROOT) / "tools/build-boot.sh"), re.M)   # no "+" at its end

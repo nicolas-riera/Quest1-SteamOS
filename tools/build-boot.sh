@@ -9,7 +9,7 @@
 #     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
-#     + kernel/ncm-mac-case.patch
+#     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -121,6 +121,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/ncm-os-desc.patch"
 	# ... and the PC's address there in capitals: that driver reads zeros otherwise, and gets no answer by DHCP
 	git -C kernel apply "$P/kernel/ncm-mac-case.patch"
+	# the end of a program is never missed by who waits on its pidfd (systemd): one start in two took 90 s more
+	git -C kernel apply "$P/kernel/pidfd-exit-race.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile
@@ -136,6 +138,8 @@ kernel() {
 	# the kernel's version string ("Linux version ... (user@host)", /proc/version, uname) would otherwise carry the
 	# build machine's user and host name into the published image (2026-11-29: a local build showed the PC's name)
 	export KBUILD_BUILD_USER=quest1 KBUILD_BUILD_HOST=quest1-steamos
+	# set, even to nothing: no "+" after the name (kernel/steamos.config, CONFIG_LOCALVERSION) for a tree with patches
+	export LOCALVERSION=
 
 	if [ "$1" = vm ]; then
 		rm -rf out-vm && mkdir out-vm

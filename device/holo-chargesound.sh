@@ -77,8 +77,8 @@ ExecStart=/usr/local/sbin/q1-chargesound init
 WantedBy=multi-user.target
 EOF
 # udev kills long RUN programs (the sound): they go through systemd-run
-# Not before quest1-chargesound.service has written the state: with the cable in at the start, the supply's first event came before
-# systemd answers, systemd-run waited its 90 s, systemd-udev-settle for it, and the whole start for that (2 starts of 6, 2026-12-23)
+# Not before quest1-chargesound.service has written the state: with the cable in at the start, the supply's first event can come
+# before systemd answers, and there is nothing to play yet
 cat > /etc/udev/rules.d/90-quest1-chargesound.rules <<'EOF'
 SUBSYSTEM=="power_supply", KERNEL=="usb|dc", ACTION=="change", TEST=="/run/q1-charge-online", RUN+="/usr/bin/systemd-run --no-block --quiet --collect --nice=10 /usr/local/sbin/q1-chargesound"
 EOF

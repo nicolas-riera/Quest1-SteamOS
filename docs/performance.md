@@ -2923,3 +2923,29 @@ The freezes are no fewer: the longest, 4-6 s as the page loads, is one script of
 for less than `kernel.sched_migration_cost_ns` does not look. 500 -> 50 us, alternated three times (spectator view, encoder, 300 MB
 locked, page scrolled for 11 s): Chromium's compositor waited 17.3 % of the time -> 13.3, its GPU process's 9.3 -> 7.3; the page's
 own rate 57 -> 66 a second. The small cores, which look for work too, are 3 points busier (48 -> 51 %).
+
+## 2026-12-23: about one start in two lost a minute and a half (the end of a program, missed)
+
+On a fresh install SteamOS answered after 11 s or after 96 s, at random. In the journal of a slow start, udev's programs of the first
+seconds (`systemd-sysctl` for usb0, `v4l_id`) never ended for udev, then at 93.0 s
+`sys-subsystem-net-devices-usb0.device ... start failed with result 'timeout'`, and only then `Reached target Socket Units`,
+`Basic System` and all the rest. The chain: a udev worker waits for its program → usb0's device unit never comes →
+`quest1-usb-shell.socket` waits for it (`BindToDevice=` implies it) → `sockets.target` → everything.
+
+**The cause is in our kernel.** systemd and udev wait for their programs with a pidfd, which 4.4 does not have: it is our backport
+(`kernel/backport_syscalls.py`). A task that ends wakes who polls its pidfd from `do_notify_parent()`, and 4.4 writes `exit_state`
+after that. A poller on another CPU could look in between, find the task alive, and sleep for good. Linux had this bug too and
+fixed it in 5.3 (b191d6491be6); `kernel/pidfd-exit-race.patch` is that fix.
+
+Measured on the headset: 4 processes, each with 60 children that end at the same moment, polled by epoll on their pidfds, for 30-40 s.
+
+| Kernel | Children | Ends missed |
+| --- | --- | --- |
+| before | 23 760 | 135 |
+| with the fix | 30 840 | 0 |
+
+One child at a time, the old kernel missed 1 end in 140 000: rare on an idle headset, enough at the start, where hundreds of programs end
+together. Anything else that systemd starts could be hit the same way (a oneshot that never finishes).
+
+Also: `sys-subsystem-net-devices-usb0.device` now has `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
+never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.

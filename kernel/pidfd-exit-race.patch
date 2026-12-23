@@ -1,0 +1,32 @@
+exit: mark a task as dead before its pidfd waiters are woken
+
+Our pidfd backport (kernel/backport_syscalls.py) wakes the pollers from do_notify_parent(), and 4.4 sets exit_state only after it:
+a poller on another CPU could look in between, see a living task and go back to sleep for good. systemd waits for its programs
+that way. At the start of the headset a udev worker lost the end of its systemd-sysctl for usb0, the device unit never came,
+and what needs it (quest1-usb-shell.socket, so sockets.target, so everything) waited for the 90 s timeout: about one start in two
+took a minute and a half (2026-12-23).
+From Linux 5.3 (b191d6491be6, "pidfd: fix a poll race when setting exit_state").
+
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -610,6 +610,7 @@
+ 	write_lock_irq(&tasklist_lock);
+ 	forget_original_parent(tsk, &dead);
+ 
++	tsk->exit_state = EXIT_ZOMBIE;
+ 	if (group_dead)
+ 		kill_orphaned_pgrp(tsk->group_leader, NULL);
+ 
+@@ -626,9 +627,10 @@
+ 		autoreap = true;
+ 	}
+ 
+-	tsk->exit_state = autoreap ? EXIT_DEAD : EXIT_ZOMBIE;
+-	if (tsk->exit_state == EXIT_DEAD)
++	if (autoreap) {
++		tsk->exit_state = EXIT_DEAD;
+ 		list_add(&tsk->ptrace_entry, &dead);
++	}
+ 
+ 	/* mt-exec, de_thread() is waiting for group leader */
+ 	if (unlikely(tsk->signal->notify_count < 0))
