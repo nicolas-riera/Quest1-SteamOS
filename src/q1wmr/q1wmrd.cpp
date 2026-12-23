@@ -461,12 +461,13 @@ struct Controller
 					    hand ? "right" : "left", reports / 30.0, trains, acked, err * 1e-6, clock.Drift());
 				trains = acked = reports = 0, statAt = now;
 			}
+			const bool off = SensorsOff(in); // no motion to read: it lies where it was, turned as it was
 			double acc[3], gyro[3];
 			Calibrate(cfg.imu.acc, in.acc, kAccScale, acc);
 			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);
 			// the controller's own clock (100 ns ticks) for the step; the host's when it looks wrong
 			double dt = (uint32_t)(in.ticks - lastTicks) * 1e-7;
-			if (samples && rest.Update(dt) != asleep) {
+			if (samples && rest.Update(dt, off) != asleep) {
 				asleep = !asleep;
 				Log("q1wmrd: %s controller %s", hand ? "right" : "left", asleep ? "at rest" : "awake");
 			}
@@ -474,10 +475,12 @@ struct Controller
 				dt = samples && now > lastNs ? std::min((now - lastNs) * 1e-9, 0.1) : 0.0;
 			lastTicks = in.ticks;
 			lastNs = now;
-			fusion.Update(gyro, acc, dt);
+			if (!off)
+				fusion.Update(gyro, acc, dt);
 			samples++;
 			double w[3];
-			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
+			const double on = off ? 0 : 1;
+			const double g[3] = {on * (gyro[0] - fusion.bias[0]), on * (gyro[1] - fusion.bias[1]), on * (gyro[2] - fusion.bias[2])};
 			fusion.ToWorld(g, w);
 			// the acceleration without gravity, for driver_quest1's filter (wmr_fusion.h)
 			const double an = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
@@ -486,6 +489,8 @@ struct Controller
 			double la[3];
 			fusion.ToWorld(acc, la);
 			la[1] -= gravity;
+			if (off)
+				la[0] = la[1] = la[2] = 0;
 			// the sample's own time: the controller's clock, not the report's arrival
 			int64_t sampleNs = now;
 			if (clock.LastSampleNs(now, sampleNs))

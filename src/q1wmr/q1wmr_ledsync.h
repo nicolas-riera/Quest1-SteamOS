@@ -270,14 +270,17 @@ private:
 
 //! A controller left still rests by itself: its firmware sends a sample every 50 ms, turns the LEDs off and ignores the
 //! flash trains until it is moved (2026-12-19). Awake its samples are 5 ms apart, 25 ms at most when the chip polls it
-//! seldom. At rest after 20 slow ones in a row (1 s), awake at the first fast one.
+//! seldom. At rest at the first one with the sensors off (q1wmr_proto.h, SensorsOff) or after 20 slow ones in a row (1 s),
+//! awake at the first fast one with them on.
 class RestDetector
 {
 public:
 	//! the time between the last two samples, the controller's clock
-	bool Update(double stepS)
+	bool Update(double stepS, bool sensorsOff)
 	{
-		if (stepS < 0.040)
+		if (sensorsOff)
+			slow = 20;
+		else if (stepS < 0.040)
 			slow = 0;
 		else if (stepS < 0.5 && slow < 20)
 			slow++;

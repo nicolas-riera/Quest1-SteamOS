@@ -176,6 +176,14 @@ inline bool ParseInput(uint32_t kind, const uint8_t *b, int n, Input *in)
 	return true;
 }
 
+//! The controller rests: its firmware switched its motion sensors off, and its reports carry six zeros (read on a reference
+//! controller, 2026-12-23). Taken for samples, "no gravity" is a free fall: SteamVR's controller fell 48 cm in the 0.27 s before
+//! it was held, and Meta's tracker, given the same, flew away with its Touch controller. Sensors that work are never all at 0.
+inline bool SensorsOff(const Input &in)
+{
+	return !in.acc[0] && !in.acc[1] && !in.acc[2] && !in.gyro[0] && !in.gyro[1] && !in.gyro[2];
+}
+
 // --- IMU calibration (the configuration's InertialSensors) -------------------------------------------------------
 
 struct SensorCal
