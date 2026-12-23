@@ -83,22 +83,32 @@ inline bool Parse(const std::string &text, Model &m)
 	return m.pos.size() >= 4;
 }
 
-//! /run/q1track/controllers (q1trackd): one line a controller, "<id, hex> <subtype: 1 left, 2 right> <connected>". The
-//! id of the hand's controller, 0 when there is none.
-inline uint64_t HandId(const std::string &text, int hand)
+//! /run/q1track/controllers (device/fakelogd.py): one line a controller, "<id, hex> <subtype: 1 left, 2 right> <connected>
+//! <type: 2 Quest 1, 4 Quest 2>", several a hand at times (a Quest 1 and a Quest 2 one). The id of the hand's connected
+//! controller, else of its first; 0 when there is none. quest1: of its Quest 1 controllers only, the one a WMR controller
+//! stands in for (q1wmrhal). The hand's first line was taken until 2026-12-23: with a Quest 2 controller paired too, even
+//! off, its LEDs were drawn for a tracker that looked for the Quest 1 one's (docs/wmr-controllers.md, "The stand-in drawn
+//! with the wrong model").
+inline uint64_t HandId(const std::string &text, int hand, bool quest1)
 {
 	const char *p = text.c_str();
+	uint64_t off = 0;
 	while (*p) {
 		unsigned long long id = 0;
-		int sub = 0, on = 0, used = 0;
-		if (sscanf(p, "%llx %d %d%n", &id, &sub, &on, &used) == 3 && sub == hand + 1)
-			return id;
+		int sub = 0, on = 0, type = 2;
 		const char *nl = strchr(p, '\n');
+		const std::string line = nl ? std::string(p, nl) : std::string(p);
+		if (sscanf(line.c_str(), "%llx %d %d %d", &id, &sub, &on, &type) >= 3 && sub == hand + 1 && (!quest1 || type == 2)) {
+			if (on)
+				return id;
+			if (!off)
+				off = id;
+		}
 		if (!nl)
 			break;
 		p = nl + 1;
 	}
-	return 0;
+	return off;
 }
 
 //! Where the model's points are taken from, until one is known (it is chosen from what the cameras see: Frames):

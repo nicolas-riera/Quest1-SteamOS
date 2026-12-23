@@ -8,7 +8,7 @@
 (async () => {
   'use strict';
   const CFG = window.__q1qamConfig || {};
-  const VERSION = 2;
+  const VERSION = 3;
   const KEY = 100; // not in Steam's tab enum (0..8)
   try { window.__q1qam && window.__q1qam.deinit && window.__q1qam.deinit(); } catch (e) { /* the old one is gone */ }
   const S = { v: VERSION, arrays: new Set(), memos: [], notes: [] };

@@ -35,6 +35,7 @@
 #include "hands.h"
 #include "handviz_shm.h"
 #include "../q1track/q1hands_wake.h"
+#include "../q1track/q1track_shm.h"
 #include "quest1_hmd_pose.h"
 #include "wmr.h"
 #include "wmr_mode.h"
@@ -245,6 +246,39 @@ std::string ReadSmall(const char *path)
 		fclose(f);
 	}
 	return s;
+}
+
+//! Update thread: the LED model Meta's service tracks a hand's controller with now, from q1trackd's file: 0 without one, and
+//! without q1trackd (or with one of before 2026-12-23, which says 0). A new file at each start of q1trackd (rename): looked at
+//! every second.
+unsigned TrackedLedModel(int hand, double now)
+{
+	static const q1track_shm *shm = nullptr;
+	static ino_t ino = 0;
+	static double lookAt = 0;
+	if (now >= lookAt) {
+		lookAt = now + 1.0;
+		struct stat st;
+		if (shm && (stat(Q1TRACK_SHM_PATH, &st) != 0 || st.st_ino != ino)) {
+			munmap((void *)shm, sizeof(*shm));
+			shm = nullptr;
+		}
+		const int fd = shm ? -1 : open(Q1TRACK_SHM_PATH, O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			if (fstat(fd, &st) == 0 && (size_t)st.st_size >= sizeof(q1track_shm)) {
+				void *m = mmap(nullptr, sizeof(q1track_shm), PROT_READ, MAP_SHARED, fd, 0);
+				if (m != MAP_FAILED)
+					shm = (const q1track_shm *)m, ino = st.st_ino;
+			}
+			close(fd);
+		}
+	}
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	if (!shm || shm->magic != Q1TRACK_MAGIC || shm->version != Q1TRACK_VERSION ||
+	    ts.tv_sec * 1000000000ll + ts.tv_nsec - __atomic_load_n(&shm->update_ns, __ATOMIC_ACQUIRE) > 1000000000ll)
+		return 0;
+	return __atomic_load_n(&shm->controller[hand].type, __ATOMIC_ACQUIRE);
 }
 
 // --- the SteamVR device ---------------------------------------------------------------------------------
@@ -572,15 +606,10 @@ void State::Loop()
 			CLog("quest1: controllers: input %s (xrSyncActions %d)\n", focused ? "focused" : "not focused", (int)r);
 		wasFocused = focused;
 
+		UpdateKinds(now);
+
 		if (now >= profileAt) {
 			profileAt = now + 3.0;
-			// which controller each hand holds (an unknown one leaves the last)
-			const std::string list = ReadSmall("/run/q1track/controllers");
-			for (int h = 0; h < 2; h++) {
-				const int type = q1kind::HandType(list, h);
-				if (type != q1kind::UNKNOWN)
-					dev[h]->SetQuest2(type == q1kind::JEDI);
-			}
 			// log the interaction profile Monado picked for each hand
 			for (int h = 0; h < 2; h++) {
 				XrInteractionProfileState ps{XR_TYPE_INTERACTION_PROFILE_STATE};

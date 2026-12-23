@@ -117,3 +117,85 @@ Not tested: Steam's page itself (needs the user's Steam UI).
 1. Copy `q1pairing` to the headset, run as steamos with `QUEST1_PAIR_DRYRUN=1 QUEST1_PAIR_SIM=1`, open Steam Settings > Controllers >
    Add a new controller (SteamVR must be running, Frame identity): expect "Searching..." and the simulated controller after 4 s.
 2. Check /tmp log shows `request: start_pairing` on page open and `stop_pairing` on leaving. Only then consider the real helper.
+
+## The controllers in Steam's settings (2026-12-23, issue #167)
+Why no Touch controller was ever listed under Settings > Controller, read from Steam's UI bundles and `steamclient.so`
+/ `vrclient.so` (copies on the PC, deleted afterwards; nothing patched) [V = read in the code, not run]:
+* The page lists **Steam Input's** gamepads, not the pairing state of `frame_controller_pairing`. Nothing our pairing
+  service answers can add an entry [V].
+* On a Steam Frame the entry is one virtual gamepad for both controllers, "Steam Frame Controllers"
+  (`controller_steamframe_pair`, type 21), made by the client (`hiddevicesteamvr.cpp`) only when the controller of a
+  hand has `Prop_ControllerType_String` `roy`, `roy_k2v3` or `frame_controller` [V]. Ours say `oculus_touch`.
+* With that pad the page's own left and right Identify and Forget would use our `pairing_state` and serials [V].
+* The pad's input does not need Valve's missing driver: `vrclient.so` fills it (`IVRSteamPrivate_032`) from the
+  device's input paths. It reads X and Y on the **right** controller only, as the Frame has them: a Touch pad would
+  have no left X / Y, and no d-pad, view or bumpers [V].
+
+Not done, and why:
+* Saying `frame_controller` in the driver: the controller type is what games' bindings are chosen by, so every Touch
+  binding would be lost.
+* Saying it to the Steam client alone (a preloaded shim over its SteamVR interfaces): not tried. It would give Steam a
+  new gamepad in games, without left X / Y. That is a choice for the maintainer, not a side effect of a settings list.
+
+What Steam's "Add a new controller" page does allow: Identify and Forget for each **connected** controller, "Forget
+all" and "Disconnect all" (the last does nothing here, see "Install"). It never shows a paired controller that is
+off, and never asks to forget only the disconnected ones.
+
+So the list is ours. It was in our quick menu tab for some hours; the owner wanted it in the VR settings (next section).
+
+Two faults found on the way, fixed in q1pairing:
+* Both controllers of a hand have the same serial for Steam, so its Forget unpaired both. Now only the connected one
+  (both only if neither is).
+* `/run/q1track/controllers` keeps a forgotten controller (fakelogd only adds what the HAL logs), so it stayed listed.
+  Now what `q1-pair-hal paired` no longer names is left out, in Steam's page and in ours.
+
+Checked: unit tests (test_pair_list.cpp). **Not checked on the headset**: the buzz, a real Forget, and the HAL's `paired`
+answer after one.
+
+## The controllers on the "Oculus Quest" page (2026-12-23, issue #167)
+The owner: in the VR settings, "Oculus Quest", not in the quick menu; each Touch by itself, its serial number, and little
+else than unpairing it. So SteamVR's "Oculus Quest" page starts with one row for each paired controller: its hand
+("Quest 1" / "Quest 2" too when a hand has two), connected or not, the charge of a connected one, its serial number, and
+**Forget**, which a second press confirms like the page's "Clear". The quick menu's block and q1qamd's `/controllers` are gone.
+
+**The page.** SteamVR's schema has no control for a live list, so `holo-steamvr.sh` adds one, `"touch_controllers"`, to
+the dashboard's settings renderer, as it does for `"button"` (docs/boundary.md). The code is
+`src/steamvr-quest1/touch_controllers.js`. With a SteamVR update:
+* the place in the renderer is found by the shape of its "label" case, whose minified names are read there. A renderer of
+  another shape stops the script before anything is written;
+* a renderer without our case (its file replaced by an update) draws an unknown control as an empty div [V]: the page
+  only lacks the rows. An error in our component takes the rows away, not the page (an error boundary);
+* the script can run again: the control stands between two marks and the present one replaces an older one;
+* the file keeps its URL, and `vrwebhelper` has a cache on disk. The entry has an ETag made of the file's time and size and no
+  lifetime [V], so an edited file is read at the next SteamVR start.
+
+**The way to q1-pairing.** SteamVR's mailboxes, on the web socket its own pages use (`ws://127.0.0.1:27062`): the page opens
+a mailbox and sends `touch_controllers {returnAddress}` to `frame_controller_pairing` every 2 s, only while it is open and
+visible, or `forget_touch_controller {returnAddress, key}`. No driver change, no HTTP service, nothing in the settings file.
+A key is a number after a random word made at each start of q1-pairing: the ids stay in it, and a page left open over a
+restart can't forget another controller.
+
+**The serial number** [V, masked reads of the three controllers paired here, two Quest 1 and one Quest 2]:
+* The HAL's `getPairedControllers` record (448 bytes) has it at +0x18, 14 characters, libsyncboss's `assembly_sn`; empty
+  while the controller is off. `q1-pair-hal paired --serial` prints it.
+* The calibration file (`/data/vendor/misc/sensors/controllercal/<id>`) of the Quest 2 controller has it in
+  `TrackedObject.SerialNumber`; those of the Quest 1 ones have none.
+* So q1-pairing keeps what the HAL gave in `~/.local/state/q1pairing/serials` (0600), for paired controllers only: a
+  forgotten one's goes away. A Quest 1 controller not connected since then has no serial number on the page yet.
+* Not compared with the label printed in a controller's battery compartment.
+* It is personal data. It is in the answer to the page and in that file only, never in a log. The web socket listens on
+  127.0.0.1, and refuses the pages of other sites (a connection with another `Origin`, or none, is closed) [V].
+
+**The page's groups.** The owner: too many settings there, separate them. Five titles: Controllers and hands, Sound, Picture,
+Tracking, System. The schema can't ask for a title either (`group` only filters the camera page), so `"heading"` is a third
+control, drawn as SteamVR's own pages do: `hr`, then `div.SettingsItem > div.Label.Title`. No setting's key, default or text changed.
+
+Checked:
+* On the headset, unworn, a build of q1-pairing run from `/tmp` with its own mailbox names, made-up controllers and a made-up
+  `QUEST1_PAIR_CMD`: list in 0.1 s; Forget unpaired the one named and no other; an unknown key did nothing; a serial number
+  stayed when its controller went off; none in SteamVR's logs, Steam's or the journal. The real `paired --serial`, masked.
+* On the PC, SteamVR 2.19.3's own settings page with these edits, in a browser against a made-up vrserver: the groups, the rows,
+  Confirm, a Forget, and the mailbox closed when the page is left.
+* Unit tests: test_pair_list.cpp, test_touch_controllers.js and tests/test_settings_page.py (every setting in one group).
+
+**Not checked**: the page in the headset, the laser on its buttons, and a real Forget.

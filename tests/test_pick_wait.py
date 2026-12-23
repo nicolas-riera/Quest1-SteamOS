@@ -10,8 +10,9 @@ SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="LD_PRELOAD and gettid() as on the headset")
-@pytest.mark.parametrize("preload", [["q1wmrhal", "q1jedi"], ["q1jedi"]], ids=["both", "q1jedi alone"])
-def test_a_press_reaches_the_hal(tmp_path, preload):
+@pytest.mark.parametrize("preload,side", [(["q1wmrhal", "q1jedi"], "left"), (["q1wmrhal", "q1jedi"], "right"), (["q1jedi"], "left")],
+                         ids=["both, left", "both, right", "q1jedi alone"])
+def test_a_press_reaches_the_hal(tmp_path, preload, side):
     cc = shutil.which("gcc") or shutil.which("cc")
     if not cc:
         pytest.skip("no C compiler")
@@ -26,5 +27,5 @@ def test_a_press_reaches_the_hal(tmp_path, preload):
         build("lib%s.so" % name, os.path.join(SRC, name + ".c"), "-shared", "-fPIC", "-ldl", "-lpthread")
     build("hal", source, "-rdynamic", "-L", str(tmp_path), "-lsyncboss", "-lpthread")
     env = dict(os.environ, LD_LIBRARY_PATH=str(tmp_path), LD_PRELOAD=":".join(str(tmp_path / ("lib%s.so" % n)) for n in preload))
-    r = subprocess.run([str(tmp_path / "hal")], env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([str(tmp_path / "hal")] + (["right"] if side == "right" else []), env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr[-2000:]

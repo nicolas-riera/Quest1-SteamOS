@@ -30,7 +30,7 @@
  "f2-p": "VR 或 2D 都可以，由頭戴裝置的影像晶片解碼。電腦的選單會併入頭戴裝置的選單，和 Steam Frame 一樣。",
  "f2-t": "串流電腦遊戲",
  "f3-k": "雙手與控制器",
- "f3-p": "Touch 控制器支援完整追蹤與震動。也可以空手操作：指向、捏合、點擊。Windows Mixed Reality 控制器也能用，包括 HP Reverb G2 和 Samsung Odyssey。",
+ "f3-p": "Touch 控制器支援完整追蹤與震動。也可以空手操作：指向、捏合、點擊。Quest 2 和 Windows Mixed Reality 控制器也能用，包括 HP Reverb G2 和 Samsung Odyssey。",
  "f3-t": "用控制器，或只用雙手",
  "f4-k": "房間畫面",
  "f4-p": "Steam Frame 的房間畫面，串流時也能用。用 SteamVR 的房間設定來設定地板和邊界。",

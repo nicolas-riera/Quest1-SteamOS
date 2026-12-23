@@ -18,7 +18,7 @@ int syncboss_wait_on_stream_data_exclusive(void *h, uint32_t timeout_ms, uint8_t
 #ifdef FAKE_LIB
 
 uint32_t fake_gen = 48;
-int fake_q2_on = 1, fake_lists;
+int fake_q2_on = 1, fake_lists, fake_side = 1;
 uint64_t fake_id;
 int fake_button;
 
@@ -32,7 +32,7 @@ static void entry(uint8_t *e, uint64_t id, uint32_t side, uint32_t type, int on)
 int syncboss_input_enumerate(void *h, uint8_t *info, int *count, uint32_t *generation)
 {
 	__atomic_add_fetch(&fake_lists, 1, __ATOMIC_RELAXED);
-	entry(info, 0x59, 2, 2, 1), entry(info + INFO, 0xd4, 1, 2, 1), entry(info + 2 * INFO, 0xa2, 1, 4, fake_q2_on);
+	entry(info, 0x59, 3 - fake_side, 2, 1), entry(info + INFO, 0xd4, fake_side, 2, 1), entry(info + 2 * INFO, 0xa2, fake_side, 4, fake_q2_on);
 	*count = 3;
 	if (generation)
 		*generation = fake_gen;
@@ -64,7 +64,7 @@ int syncboss_wait_on_stream_data_exclusive(void *h, uint32_t timeout_ms, uint8_t
 #else
 
 extern uint32_t fake_gen;
-extern int fake_q2_on, fake_button, fake_lists;
+extern int fake_q2_on, fake_button, fake_lists, fake_side;
 extern uint64_t fake_id;
 
 /* the libraries' clock, moved on by the test between two presses (1.5 s must pass) */
@@ -76,8 +76,8 @@ int clock_gettime(clockid_t c, struct timespec *t)
 	return r;
 }
 
-static uint64_t left;    /* the HAL's left controller */
-static int changes, two; /* lists that came as a change; lists with two left ones, ever */
+static uint64_t left;    /* the HAL's controller of the hand (the left one, or the right one with an argument) */
+static int changes, two; /* lists that came as a change; lists with two of that hand, ever */
 
 static void take(const uint8_t *info, int n)
 {
@@ -85,7 +85,7 @@ static void take(const uint8_t *info, int n)
 	uint32_t side;
 	for (int i = 0; i < n; i++) {
 		memcpy(&id, info + i * INFO, 8), memcpy(&side, info + i * INFO + 16, 4);
-		if (side == 1 && info[i * INFO + 8])
+		if (side == (uint32_t)fake_side && info[i * INFO + 8])
 			two += l != 0, l = id;
 	}
 	__atomic_store_n(&left, l, __ATOMIC_RELEASE);
@@ -120,10 +120,12 @@ static int is_left(uint64_t id, int ms)
 	return left == id;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	pthread_t t;
 	int fails = 0;
+	fake_side = argc > 1 ? 2 : 1;
+	(void)argv;
 	pthread_create(&t, 0, hal, 0);
 	if (!is_left(0xd4, 1000))
 		fails++, printf("FAILED: the first one on is in use\n");
@@ -146,7 +148,7 @@ int main(void)
 	if (left != 0xd4 || changes != c + 2)
 		fails++, printf("FAILED: the other one off and on: %d changes, left %llx\n", changes - c, (unsigned long long)left);
 	if (two)
-		fails++, printf("FAILED: two left controllers at once\n");
+		fails++, printf("FAILED: two controllers of the hand at once\n");
 	printf("%s\n", fails ? "FAILED" : "ok");
 	fflush(stdout);
 	_exit(fails != 0);

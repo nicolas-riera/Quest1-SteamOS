@@ -170,6 +170,35 @@ private:
 	bool have = false;
 };
 
+//! How many packets (reports 0x03 and 0x05) may be on their way to the controller: the reports say which one reached it
+//! last ([40], see TimeSync). While the headset looks for Bluetooth devices (Steam's Bluetooth page is open) the chip has
+//! little time for the link, and at 290 packets a second they filled the socket's queue within seconds: BlueZ then took the
+//! controller away (2026-12-23, docs/bluetooth.md, "A controller lost while the headset looks for others"). A packet that
+//! waits that long is of no use anyway: its flash is over.
+class SendWindow
+{
+public:
+	static constexpr int kMost = 32;                //!< in normal use 5 to 10 are
+	static constexpr int64_t kProbeNs = 125000000;  //!< one goes out this often all the same, so that a wrong count ends
+	//! may the packet with this counter be sent now?
+	bool Ready(uint8_t counter, int64_t nowNs) const
+	{
+		return !seen || (uint8_t)(counter - 1 - reached) < kMost || nowNs - lastSent >= kProbeNs;
+	}
+	void Sent(int64_t nowNs) { lastSent = nowNs; }
+	//! an input report (45 bytes) arrived
+	void Report(const uint8_t *b)
+	{
+		if (b[39] >> 6 == 1)
+			seen = true, reached = b[40];
+	}
+
+private:
+	bool seen = false; //!< this controller says what reached it
+	uint8_t reached = 0;
+	int64_t lastSent = 0;
+};
+
 //! SAFETY: the LEDs are visible light, and light that pulses 3 times a second and more can set off a photosensitive
 //! epileptic seizure. On 2026-12-20 the driver went through every brightness while a controller was lost, 2 to 3 times a
 //! second: it pulsed strongly (seen by the user, stopped at once). So whatever is asked, what is sent goes through here: up
@@ -241,14 +270,17 @@ private:
 
 //! A controller left still rests by itself: its firmware sends a sample every 50 ms, turns the LEDs off and ignores the
 //! flash trains until it is moved (2026-12-19). Awake its samples are 5 ms apart, 25 ms at most when the chip polls it
-//! seldom. At rest after 20 slow ones in a row (1 s), awake at the first fast one.
+//! seldom. At rest at the first one with the sensors off (q1wmr_proto.h, SensorsOff) or after 20 slow ones in a row (1 s),
+//! awake at the first fast one with them on.
 class RestDetector
 {
 public:
 	//! the time between the last two samples, the controller's clock
-	bool Update(double stepS)
+	bool Update(double stepS, bool sensorsOff)
 	{
-		if (stepS < 0.040)
+		if (sensorsOff)
+			slow = 20;
+		else if (stepS < 0.040)
 			slow = 0;
 		else if (stepS < 0.5 && slow < 20)
 			slow++;

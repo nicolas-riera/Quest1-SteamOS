@@ -14,6 +14,7 @@ uninstall)
 	systemctl disable --now q1-pairing.service 2>/dev/null || true
 	rm -f /etc/systemd/system/q1-pairing.service /etc/systemd/system/quest1-steamvr.service.wants/q1-pairing.service \
 		/usr/local/libexec/q1-pair-hal
+	rm -rf /home/steamos/.local/state/q1pairing # the controllers' serial numbers it remembers
 	systemctl daemon-reload
 	exit 0 ;;
 *) echo "usage: $0 install|uninstall" >&2; exit 2 ;;

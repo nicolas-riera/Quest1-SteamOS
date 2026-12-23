@@ -21,6 +21,7 @@ struct Hand
 	bool systemWasDown = false;
 	double lastValid = -10;
 	bool wasValid = false;
+	q1kind::Shown kind; //!< which controller it is, the Quest 1's or the Quest 2's
 	//! Meta mode: the cameras have tracked it since the head's position was last lost (else it is searching)
 	bool seenTracked = false;
 	Vec lastUp{0, 1, 0}; //!< world up in the IMU frame, for the calibration
@@ -184,6 +185,7 @@ struct State
 	void PollPress();
 
 	void Loop();
+	void UpdateKinds(double now);
 	void UpdateHand(int h, double now, const XrPosef &head, bool headValid, bool headTracked);
 	void UpdateMode(double now);
 	void ReadKnobs();

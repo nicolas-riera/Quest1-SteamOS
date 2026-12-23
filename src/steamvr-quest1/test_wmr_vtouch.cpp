@@ -85,8 +85,7 @@ int main()
 		d.R = q1opt::Exp(V3(1.0, -0.5, 0.3)), d.p = V3(-0.2, 1.0, -0.3);
 		Pose m;
 		m.R = d.R * X.R, m.p = d.p + d.R * X.p;
-		const Pose b = link.Body(m);
-		CHECK((b.p - d.p).Norm() < 0.001 && q1opt::AngleBetween(b.R, d.R) < 0.005);
+		CHECK((link.Place(m, d.R) - d.p).Norm() < 0.001);
 		CHECK(link.Off(d, m) < 0.001);
 		// Meta's tracker on something else (40 cm away): not learnt
 		const int n = link.Samples();
@@ -96,6 +95,26 @@ int main()
 		CHECK(link.Samples() == n);
 		link.Reset();
 		CHECK(!link.Known() && link.Samples() == 0);
+	}
+
+	// Meta's tracker had the stand-in the wrong way round while the link was learnt (177 degrees, worn 2026-12-23), then
+	// lets go of that while ours has lost it: the place still follows, whatever Meta's turn says
+	{
+		Link link;
+		const V3 T(0.004, -0.006, 0.02);
+		const M3 flipped = q1opt::RotY(177 * M_PI / 180);
+		Pose d, m;
+		for (int i = 0; i < 60; i++) {
+			d.R = q1opt::Exp(V3(0.3 * sin(i * 0.1), 0.7 * cos(i * 0.07), 0.2)), d.p = V3(0.1 * sin(i * 0.05), 1.2, -0.4);
+			m.R = d.R * flipped, m.p = d.p + d.R * T;
+			link.Learn(d, m);
+		}
+		CHECK(link.Known() && link.RotationDeg() > 170);
+		for (int i = 0; i < 60; i++) {
+			d.R = q1opt::Exp(V3(0, 0.05 * i, 0.2)), d.p = V3(-0.2, 1.0 + 0.002 * i, -0.3);
+			m.R = i < 20 ? d.R * flipped : d.R, m.p = d.p + d.R * T;
+			CHECK((link.Place(m, d.R) - d.p).Norm() < 0.001);
+		}
 	}
 
 	// the coming captures: the period followed (25 frames a second here), the last and the next two
@@ -132,10 +151,28 @@ int main()
 		for (int i = 0; i < 36; i++, t += 1.0 / 72)
 			sh.Step(Shown::kOurs, ours, t);
 		CHECK((sh.At() - ours).Norm() < 0.001); // then ours within half a second
-		Shown held; // held where ours had it: fades in the same way
-		held.Step(Shown::kOurs, V3(0, 1, 0), 1);
-		held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.0 + 1.0 / 72);
-		CHECK((held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.5) - V3(0.02, 1, 0)).Norm() < 0.001);
+	}
+	// put down out of sight, it goes to sleep (2026-12-23, worn): it stays where it is shown, though Meta's prediction had
+	// taken it 30 cm from where ours saw it last, and though Meta's tracker still moves it for a while
+	{
+		Shown sh;
+		CHECK(sh.Of(true, false, true, true) == Shown::kOurs); // asleep from the start: placed first
+		const V3 last(0, 1, 0), meta(0.4, 1, 0);
+		sh.Step(Shown::kOurs, last, 1);
+		CHECK(sh.Of(false, true, false, false) == Shown::kMeta);
+		sh.Step(Shown::kMeta, meta, 1.1);
+		const V3 down = sh.Step(Shown::kMeta, meta + V3(0, -0.3, 0), 1.2);
+		CHECK((down - V3(0, 0.7, 0)).Norm() < 1e-9);
+		CHECK(sh.Of(false, true, false, true) == Shown::kHeld); // still: not Meta's any more
+		CHECK(sh.Of(true, true, true, true) == Shown::kHeld);   // asleep, nothing moves it
+		for (int i = 0; i < 100; i++)
+			CHECK((sh.Step(Shown::kHeld, last, 1.3 + i * 0.011) - down).Norm() < 1e-9);
+		CHECK((sh.Step(Shown::kMeta, V3(1, 1, 1), 2.5) - down).Norm() < 1e-9); // taken again out of sight: from there
+		CHECK((sh.Step(Shown::kOurs, last, 2.511) - down).Norm() < 0.06);      // seen again: a fade, no jump
+	}
+	{
+		Shown held; // held before it was ever shown: where it is said to be
+		CHECK((held.Step(Shown::kHeld, V3(0.02, 1, 0), 1) - V3(0.02, 1, 0)).Norm() < 1e-9);
 	}
 	printf(fails ? "test_wmr_vtouch: %d failure(s)\n" : "test_wmr_vtouch: ok\n", fails);
 	return fails ? 1 : 0;

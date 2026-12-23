@@ -43,6 +43,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -116,7 +117,7 @@ static int no_sched; /* --no-sched: log setThreadPolicy, do not apply it */
 static int bfd = -1;
 static volatile sig_atomic_t sig_state; /* pending power state from a signal, 0 = none */
 static int then_state; /* --then N: one second after the first client registers, broadcast state N */
-static volatile sig_atomic_t then_pending, tick;
+static volatile sig_atomic_t then_pending, tick, look; /* tick: once a second; look: 10 times */
 static int remote_model = 2; /* RemoteStatus model field, --model N */
 static int power_state = 1;             /* 1 RUNNING, 2 STANDBY, 3 SLEEP */
 static int running_owed;                /* ovr_power.h */
@@ -606,11 +607,14 @@ static int calibration_there(const struct rctl *c)
 	return stat(path, &st) == 0 && st.st_size > 0;
 }
 
-static void remote_announce(void)
+/* at_once: between two ticks, only a controller never announced and whose calibration is there (a hand's other one, just taken) */
+static void remote_announce(int at_once)
 {
 	if (!remote_cb || power_state == 3)
 		return;
 	for (int i = 0; i < 2; i++) {
+		if (at_once && (rctl[i].announced || rctl[i].cal_wait || !calibration_there(&rctl[i])))
+			continue;
 		/* trackingservice only takes a controller the sensors HAL already reports connected, and only
 		 * on the first onStatus: when that one comes while the HAL has not connected it yet ("Failed to get
 		 * PairedControllerInfo"), it ignores every later one, and the controller never comes (2026-11-09,
@@ -646,6 +650,19 @@ static void remote_announce(void)
 		logf_("OVRRemoteService: onStatus(handedness %d, the %s controller) -> callback handle %u", hand,
 		      rctl[i].type == 0 ? "left" : "right", remote_cb);
 	}
+}
+
+/* The list changed since the last look: a hand's other controller is in use after a button on it (q1ctlpick.h), and up to a second went
+ * by before trackingservice was told (2026-12-23) */
+static int remote_changed(void)
+{
+	static struct timespec at;
+	static ino_t ino;
+	struct stat st;
+	if (stat(CTL_FILE, &st) || (st.st_ino == ino && st.st_mtim.tv_sec == at.tv_sec && st.st_mtim.tv_nsec == at.tv_nsec))
+		return 0;
+	at = st.st_mtim, ino = st.st_ino;
+	return 1;
 }
 
 static void remote_drain(void)
@@ -806,6 +823,14 @@ static int loop(int want_reply, int32_t *reply_status)
 		bwr.read_buffer = (uintptr_t)rbuf;
 		if (ioctl(bfd, BINDER_WRITE_READ, &bwr) < 0) {
 			if (errno == EINTR) {
+				if (look && !want_reply) {
+					look = 0;
+					if (!tick && remote_changed()) {
+						remote_reload();
+						if (!then_pending)
+							remote_announce(1);
+					}
+				}
 				if (tick && !want_reply) {
 					tick = 0;
 					remote_reload();
@@ -817,7 +842,7 @@ static int loop(int want_reply, int32_t *reply_status)
 						then_pending = 1;
 					}
 					if (!then_pending)
-						remote_announce();
+						remote_announce(0);
 				}
 				if (sig_state && !want_reply) {
 					power_state = sig_state;
@@ -949,6 +974,11 @@ static int loop(int want_reply, int32_t *reply_status)
 static void on_signal(int sig)
 {
 	if (sig == SIGALRM) {
+		static int looks;
+		look = 1;
+		if (++looks < 10)
+			return;
+		looks = 0;
 		tick = 1;
 		if (then_pending) {
 			then_pending = 0;
@@ -956,7 +986,6 @@ static void on_signal(int sig)
 		}
 		if (restart_ticks && --restart_ticks == 0)
 			restart_back = 1;
-		alarm(1);
 		return;
 	}
 	if (sig == SIGWINCH) {
@@ -1032,7 +1061,7 @@ int main(int argc, char **argv)
 	sigaction(SIGHUP, &sa, NULL);
 	sigaction(SIGWINCH, &sa, NULL);
 	sigaction(SIGALRM, &sa, NULL);
-	alarm(1);
+	setitimer(ITIMER_REAL, &(struct itimerval){{0, 100000}, {0, 100000}}, NULL);
 
 	uint32_t enter = BC_ENTER_LOOPER;
 	bwrite(&enter, 4);
