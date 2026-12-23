@@ -66,6 +66,9 @@ public:
 	const uint16_t *Disparity() const { return disp_.data(); }
 	//! 0..255 per pixel, 0 where Disparity() is 0
 	const uint8_t *Confidence() const { return conf_.data(); }
+	//! the pictures of the last Compute at half their size (every 2 x 2 pixels' mean)
+	const uint8_t *HalfLeft() const { return hl_.data(); }
+	const uint8_t *HalfRight() const { return hr_.data(); }
 	const uint8_t *RectifiedLeft() const { return rl_.data(); }
 	const uint8_t *RectifiedRight() const { return rr_.data(); }
 

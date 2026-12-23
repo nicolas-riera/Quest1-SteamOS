@@ -52,6 +52,27 @@ static V3 DevDir(const CamModel &c, V3 d) // raw camera direction -> device fram
 	        c.R[2][0] * d.x + c.R[2][1] * d.y + c.R[2][2] * d.z};
 }
 
+//! Four cameras placed as the Quest 1's, near enough, for a PC without a headset's calibration: the lens is camcalib.h's typical one,
+//! and the directions were fitted (2026-12-23) to what docs/passthrough.md says of the coverage: a bottom camera ends 21 degrees
+//! past straight ahead towards the other eye at eye level, 64 at 30 degrees down, and 36 to 40 degrees up; a side's two together end at
+//! 46 at eye level. No headset's own numbers.
+static void NominalCalibration(std::vector<CamModel> &cams)
+{
+	for (CamModel &c : cams) {
+		const bool right = c.id >= 2, top = c.id & 1;
+		const double s = right ? -1 : 1, deg = M_PI / 180, yaw = s * 30 * deg, pitch = (top ? 5 : -35) * deg, roll = s * (top ? 15 : 75) * deg;
+		const double cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll);
+		// the raw camera's axes (x right, y down, z ahead), rolled, then pitched up and turned out, in the device frame
+		const double axis[3][3] = {{cr, -sr, 0}, {-sr, -cr, 0}, {0, 0, -1}};
+		for (int k = 0; k < 3; k++) {
+			const double x = axis[k][0], y = axis[k][1] * cp - axis[k][2] * sp, z = axis[k][1] * sp + axis[k][2] * cp;
+			c.R[0][k] = cy * x + sy * z, c.R[1][k] = y, c.R[2][k] = -sy * x + cy * z;
+		}
+		c.t[0] = -s * (top ? 0.065 : 0.055), c.t[1] = top ? 0.03 : -0.03, c.t[2] = -0.06;
+		c.calibrated = true, c.rot = UprightRotation(c);
+	}
+}
+
 // ---- synthetic world -----------------------------------------------------------------------------------------------
 
 struct Pose // device -> world

@@ -18,8 +18,9 @@ CELL = F(0.034)
 
 
 class Params:
-    speck, margin, ramp = 1, 1, 4
-    nearer, farther, room, edge = F(0.7), F(0.25), F(1 / 3.0), F(0.4)
+    speck, reach = 1, 2
+    edge, within, steepest = F(0.4), F(2), F(0.4)
+    nearer, farther, calm, small, large, room = F(0.85), F(0.5), F(0.12), F(0.1), F(0.4), F(1 / 3.0)
 
 
 def fast_atan2(y, x):
@@ -85,6 +86,41 @@ def _mean(z, r):
     t = sum(p[:, j:j + SIZE] for j in range(2 * r + 1)) * k
     p = np.pad(t, ((r, r), (0, 0)), mode="edge")
     return (sum(p[j:j + SIZE] * k for j in range(2 * r + 1))).reshape(-1).astype(F)
+
+
+def _sides(b):
+    """per cell of a row, the nearer of its two neighbours (at the ends, itself)"""
+    return np.maximum(np.concatenate((b[:1], b[:-1])), np.concatenate((b[1:], b[-1:])))
+
+
+def _rejoin(z, most):
+    """what is left after the opening grows back to `most` as far as it is joined to it: a sweep down, one up"""
+    g, m = z.reshape(SIZE, SIZE).copy(), most.reshape(SIZE, SIZE)
+    for k in range(2 * SIZE):
+        y, b = (k, k - 1) if k < SIZE else (2 * SIZE - 1 - k, 2 * SIZE - k)
+        if 0 <= b < SIZE:
+            g[y] = np.maximum(g[y], np.minimum(m[y], np.maximum(g[b], _sides(g[b]))))
+        if np.array_equal(g[y], m[y]):
+            continue
+        o, lim = g[y].tolist(), m[y].tolist()
+        for x in range(1, SIZE):
+            o[x] = max(o[x], min(lim[x], o[x - 1]))
+        for x in range(SIZE - 2, -1, -1):
+            o[x] = max(o[x], min(lim[x], o[x + 1]))
+        g[y] = o
+    return g.reshape(-1)
+
+
+def _slope(z, d):
+    """z raised to where it falls by at most d a cell from anything nearer: the same two sweeps"""
+    g, down = z.reshape(SIZE, SIZE).copy(), np.arange(SIZE, dtype=F) * F(d)
+    for k in range(2 * SIZE):
+        y, b = (k, k - 1) if k < SIZE else (2 * SIZE - 1 - k, 2 * SIZE - k)
+        if 0 <= b < SIZE:
+            g[y] = np.maximum(g[y], np.maximum(g[b] - F(d), _sides(g[b]) - F(1.41421356) * F(d)))
+        g[y] = np.maximum(g[y], np.maximum.accumulate(g[y] + down) - down)
+        g[y] = np.maximum(g[y], (np.maximum.accumulate((g[y] + down[::-1])[::-1]) - down)[::-1])
+    return g.reshape(-1)
 
 
 def _fill_line(o, room=None):
@@ -172,14 +208,15 @@ class HeadSurface:
                 self.last[c] = np.array(vertex[c], np.uint16)
         self._splat(vertex, frm)
         p = self.p
-        self.z = _extreme(self.z, p.speck, False)
-        self.z = _extreme(self.z, p.speck, True)
-        base = self.z.copy()
-        self.z = _extreme(self.z, p.margin + p.ramp, True)
-        a = (p.ramp + 1) // 2
-        self.z = _mean(_mean(self.z, a), p.ramp - a)
+        base = self.z
+        self.z = _rejoin(_extreme(_extreme(self.z, p.speck, False), p.speck, True), base)
+        base = self.z
+        self.z = _extreme(self.z, 1, True)
         w = np.clip((self.z / base - 1 - p.edge) / p.edge, F(0), F(1))
         self.z = (base + w * (self.z - base)).astype(F)
+        if p.reach > 0:
+            self.z = np.maximum(self.z, _extreme(np.where(self.z > p.within, self.z, F(0)).astype(F), p.reach, True))
+        self.z = _mean(_slope(self.z, p.steepest), 1)
         if turned:
             self._turn(turn, False)
         self._follow()
@@ -232,7 +269,9 @@ class HeadSurface:
         if self.first:
             self.kept = self.kept + d
         else:
-            self.kept = (self.kept + d * np.where(d > 0, self.p.nearer, self.p.farther)).astype(F)
+            p = self.p
+            moved = np.clip((np.abs(d) / np.maximum(self.z, self.kept) - p.small) / (p.large - p.small), F(0), F(1))
+            self.kept = (self.kept + d * (p.calm + (np.where(d > 0, p.nearer, p.farther) - p.calm) * moved)).astype(F)
         most = float(np.max(np.abs(d) / self.z))
         self.settled = self.first or most < 0.01
         self.first = False

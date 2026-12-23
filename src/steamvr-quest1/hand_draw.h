@@ -116,9 +116,28 @@ struct OneEuro
 //! hand's speed is the larger of its position's and its rotation's (12 cm off the wrist), each from the raw samples
 //! (smoothed at 8 Hz: the engine's noise back and forth cancels) or from how far the new sample is from the held pose
 //! (in 30 ms). Under 0.08 m/s the pose follows at 0.5 Hz; above, 100 Hz more per m/s.
+//!
+//! With fast fingers Meta's tracker shakes the whole hand: 4-6 mm 12 cm off the wrist, up to 10, back and forth at about
+//! 5 Hz (2026-12-23, a worn recording; its confidence does not say so). That is 0.1-0.3 m/s, taken for a move of the arm. An
+//! arm's move goes somewhere, the shake comes back: Moving() takes from the speed what the fingers may have put in it,
+//! but not below the speed at which the hand got away from where it was 0.2 s before.
 struct HandStill
 {
+	//! m/s of the wrist's speed that may be shake, per m/s of the fingertips over kCalm; at most kShakeMost
+	static constexpr double kShake = 0.6, kCalm = 0.1, kShakeMost = 0.8;
+	static constexpr double kFade = 0.25; //!< s: the shake goes on that long after the fingers
+	static constexpr double kBack = 0.22; //!< s, one swing of the shake
+	static constexpr double kAway = 0.95; //!< how much of the speed away counts
+	static constexpr double kSoft = 0.6;  //!< how gently the hand is let go, per m/s of shake
 	bool init = false;
+	double shake = 0, away = 0; //!< m/s
+	struct
+	{
+		double age;
+		Vec p;
+		Quat q;
+	} past[8];
+	int npast = 0;
 	Vec p, v, lastP;
 	Quat q, lastQ;
 	Vec w;
@@ -131,10 +150,16 @@ struct HandStill
 		return sn > 1e-9 ? Vec{d.x / sn * ang / dt, d.y / sn * ang / dt, d.z / sn * ang / dt} : Vec{0, 0, 0};
 	}
 	static double Len(const Vec &a) { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
-	void Step(const Vec &np, const Quat &nq, double dt, Vec &op, Quat &oq)
+	//! A speed of the wrist without what the fingers may have put in it
+	double Moving(double speed) const { return std::max(speed - shake, std::min(speed, away)); }
+	//! `fingers`: the fastest fingertip's speed in the wrist's frame, m/s
+	void Step(const Vec &np, const Quat &nq, double dt, double fingers, Vec &op, Quat &oq)
 	{
 		if (!init || dt <= 0) {
 			init = true;
+			npast = 1;
+			past[0] = {0, np, nq};
+			shake = away = 0;
 			p = lastP = np, q = lastQ = nq;
 			v = w = {0, 0, 0};
 			op = p, oq = q;
@@ -146,12 +171,33 @@ struct HandStill
 		v = {v.x + ad * (rv.x - v.x), v.y + ad * (rv.y - v.y), v.z + ad * (rv.z - v.z)};
 		w = {w.x + ad * (rw.x - w.x), w.y + ad * (rw.y - w.y), w.z + ad * (rw.z - w.z)};
 		const Vec off{np.x - p.x, np.y - p.y, np.z - p.z};
+		shake = std::max(std::min(kShakeMost, kShake * std::max(0.0, fingers - kCalm)), shake * exp(-dt / kFade));
+		Away(np, nq, dt, kLever);
 		const double speed = std::max({Len(v), Len(w) * kLever, Len(off) / kGap, Len(TurnRate(q, nq, kGap)) * kLever});
-		const double a = OneEuro::Alpha(dt, 0.5 + 100.0 * std::max(0.0, speed - 0.08));
+		// let go gently while the fingers shake it: at once, each swing over the limit would be a jump
+		const double over = std::max(0.0, Moving(speed) - 0.08), soft = kSoft * shake;
+		const double a = OneEuro::Alpha(dt, 0.5 + 100.0 * over * (over > 0 ? over / (over + soft) : 0));
 		p = {p.x + a * off.x, p.y + a * off.y, p.z + a * off.z};
 		q = NLerp(q, nq, a);
 		lastP = np, lastQ = nq;
 		op = p, oq = q;
+	}
+
+private:
+	void Away(const Vec &np, const Quat &nq, double dt, double lever)
+	{
+		int from = -1; // the sample nearest kBack ago
+		for (int k = 0; k < npast; k++) {
+			past[k].age += dt;
+			if (from < 0 || fabs(past[k].age - kBack) < fabs(past[from].age - kBack))
+				from = k;
+		}
+		const Vec d{np.x - past[from].p.x, np.y - past[from].p.y, np.z - past[from].p.z};
+		const double t = std::max(kBack, past[from].age); // just begun: over the whole time all the same
+		away = kAway * std::max(Len(d) / t, Len(TurnRate(past[from].q, nq, t)) * lever);
+		if (npast == 8)
+			std::move(past + 1, past + 8, past), npast--;
+		past[npast++] = {0, np, nq};
 	}
 };
 
@@ -173,7 +219,8 @@ struct HandStill
 //!
 //! Before (2026-12-08): the wrist between two samples 15 ms behind the oldest age of the last 8, at most 50 ms past the
 //! newest one with the last segment's motion, the fingers never past it. In the simulator the panels then show, on
-//! average, the newest sample as it was: 116 ms behind the hand; now 99.
+//! average, the newest sample as it was: 116 ms behind the hand; then 99, and 88 with the samples used as they come
+//! (hand_pace.h).
 template <class D>
 struct HandDraw
 {
@@ -183,16 +230,24 @@ struct HandDraw
 	static constexpr double kSlow = 0.08, kFast = 0.4; //!< m/s: slow under the first (HandStill's), fast over the second
 	static constexpr double kDelayRate = 1.0; //!< s of delay a second, at most
 	//! s: a motion is carried on this far at most, whatever the time. The fingers less: a fist closes on something
-	static constexpr double kDampWrist = 0.075, kDampFingers = 0.04;
-	static constexpr double kGain = 0.7;    //!< how much of a measured speeding up is believed
-	static constexpr double kBrake = 1.8;   //!< the same for a slowing down: it is measured ~50 ms late and grows
+	static constexpr double kDampWrist = 0.075, kDampFingers = 0.055;
+	static constexpr double kGain = 0.7; //!< how much of a measured speeding up is believed
+	//! the same for a slowing down: it is measured ~50 ms late and grows. The fingers stop shorter than an arm
+	static constexpr double kBrakeWrist = 1.8, kBrakeFingers = 4.0;
+	//! s: between the two last samples, usually (33 ms). Further apart (one or two missing), the fingers' mean speed is
+	//! older and says less: carried on that much less. Not the wrist: it cost as much lag as it saved overshoot
+	static constexpr double kUsual = 0.05;
+	//! m/s and rad/s: faster is no hand but the tracker taking something else for it (recorded: 0.6 m and 114 degrees from
+	//! one sample to the next, and back). Such a sample waits for the next one to agree with it
+	static constexpr double kJump = 8, kJumpTurn = 40;
 	static constexpr double kBlend = 0.026; //!< s, the time constant of a correction
 
 	//! One of the two: the wrist (three points 12 cm off it, world), the fingers (their tips, wrist's frame)
 	struct Track
 	{
 		int points;
-		double damp;
+		double damp, brake;
+		double usual; //!< s, the samples' distance up to which their speed is believed whole
 		double delay = 0.08;
 		double speed = 0;           //!< m/s
 		double off[kKeep] = {};     //!< the weights' correction left at offAt
@@ -227,13 +282,16 @@ struct HandDraw
 	};
 	Sample hist[kKeep];
 	int n = 0;
+	Sample odd; //!< a sample too far from the last one, waiting
+	bool haveOdd = false;
 	HandStill still;
-	Track wrist{3, kDampWrist}, finger{kTips, kDampFingers};
+	Track wrist{3, kDampWrist, kBrakeWrist, 1}, finger{kTips, kDampFingers, kBrakeFingers, kUsual};
 	double age = 0.06; //!< the samples' age when first seen, smoothed
 
 	void Reset()
 	{
 		n = 0;
+		haveOdd = false;
 		for (Track *k : {&wrist, &finger})
 			std::fill(k->off, k->off + kKeep, 0.0);
 	}
@@ -241,55 +299,18 @@ struct HandDraw
 	//! returns its D, to be filled.
 	D &Add(double t, double now, const Vec &p, const Quat &q, const Vec tips[kTips])
 	{
-		double was[2][kKeep];
-		Track *const tr[2] = {&wrist, &finger};
-		const bool had = n >= 2;
-		for (int k = 0; had && k < 2; k++)
-			Weights(*tr[k], now, was[k], nullptr);
-		if (n == kKeep) { // the oldest one goes; a weight left on it (none in practice) to the next
-			std::move(hist + 1, hist + kKeep, hist);
-			n--;
-			for (double *w : {was[0], was[1]}) {
-				w[1] += w[0];
-				std::move(w + 1, w + kKeep, w);
-				w[kKeep - 1] = 0;
-			}
+		if (n > 0 && haveOdd && Apart(odd.p, odd.q, p, q) < Apart(rawP, rawQ, p, q) && !Jumped(odd.t, odd.p, odd.q, t, p, q)) {
+			// two that agree: the hand is there. From them alone, not on a line from the old place
+			Reset();
+			Push(odd.t, now, odd.p, odd.q, odd.tips) = odd.d;
+		} else if (n > 0 && Jumped(rawT, rawP, rawQ, t, p, q)) {
+			haveOdd = true;
+			odd.t = t, odd.p = p, odd.q = q;
+			std::copy(tips, tips + kTips, odd.tips);
+			return odd.d;
 		}
-		const double dt = n > 0 ? t - hist[n - 1].t : 0;
-		Sample &s = hist[n++];
-		// The wrist held while the hand is still (HandStill), before it is drawn (2026-12-09). Worn, with the hands still,
-		// the samples step 0.4-0.8 mm and 0.2-0.3 degrees: drawn between raw samples (~22 a second) the hand shook at
-		// ~10 Hz, and SteamVR's prediction with each segment's velocity added 30-40 % to it (user: "the hands still
-		// shake"). The user's rule: "on when the hands don't move, off as soon as they move, to keep it responsive".
-		// Replayed from the worn recordings: a point 12 cm off the wrist moves 0.25 mm frame to frame with the hands still
-		// instead of 0.93; at the start of a move the drawn wrist is at most 2.3 mm (median; p90 3.2) behind the
-		// unfiltered one, during moves 1.3 mm rms. (A first one-euro, its speed smoothed at 1 Hz, held the hand 20 mm
-		// behind at the start of moves: "the release is too slow, a lot of latency".)
-		still.Step(p, q, dt, s.p, s.q);
-		s.t = t;
-		for (int k = 0; k < 3; k++) {
-			const Vec l = Rotate(s.q, {k == 0 ? 0.12 : 0, k == 1 ? 0.12 : 0, k == 2 ? 0.12 : 0});
-			s.wrist[k] = {s.p.x + l.x, s.p.y + l.y, s.p.z + l.z};
-		}
-		std::copy(tips, tips + kTips, s.tips);
-		age = n == 1 ? now - t : age + 0.1 * (now - t - age);
-		wrist.speed = n == 1 ? 0 : std::max(HandStill::Len(still.v), HandStill::Len(still.w) * 0.12);
-		finger.speed = 0;
-		for (int k = 0; n > 1 && k < kTips; k++) {
-			const Vec &a = hist[n - 2].tips[k], &b = s.tips[k];
-			finger.speed = std::max(finger.speed, HandStill::Len({b.x - a.x, b.y - a.y, b.z - a.z}) / std::max(1e-3, dt));
-		}
-		for (int k = 0; k < 2; k++) {
-			std::fill(tr[k]->off, tr[k]->off + kKeep, 0.0);
-			tr[k]->offAt = now;
-			if (!had)
-				continue;
-			double w[kKeep];
-			Weights(*tr[k], now, w, nullptr);
-			for (int j = 0; j < kKeep; j++)
-				tr[k]->off[j] = was[k][j] - w[j];
-		}
-		return s.d;
+		haveOdd = false;
+		return Push(t, now, p, q, tips);
 	}
 
 	//! The hand at `now`; false with fewer than two samples.
@@ -327,6 +348,78 @@ struct HandDraw
 	}
 
 private:
+	double rawT = 0; //!< the last sample taken, before HandStill
+	Vec rawP;
+	Quat rawQ;
+	static double Apart(const Vec &p0, const Quat &q0, const Vec &p, const Quat &q) // m, the turn 12 cm off the wrist
+	{
+		return HandStill::Len({p.x - p0.x, p.y - p0.y, p.z - p0.z}) + 0.12 * HandStill::Len(HandStill::TurnRate(q0, q, 1));
+	}
+	static bool Jumped(double t0, const Vec &p0, const Quat &q0, double t, const Vec &p, const Quat &q)
+	{
+		const double dt = std::max(1e-3, t - t0);
+		return HandStill::Len({p.x - p0.x, p.y - p0.y, p.z - p0.z}) > kJump * dt ||
+		       HandStill::Len(HandStill::TurnRate(q0, q, dt)) > kJumpTurn;
+	}
+	D &Push(double t, double now, const Vec &p, const Quat &q, const Vec tips[kTips])
+	{
+		double was[2][kKeep];
+		Track *const tr[2] = {&wrist, &finger};
+		const bool had = n >= 2;
+		for (int k = 0; had && k < 2; k++)
+			Weights(*tr[k], now, was[k], nullptr);
+		if (n == kKeep) { // the oldest one goes; a weight left on it (none in practice) to the next
+			std::move(hist + 1, hist + kKeep, hist);
+			n--;
+			for (double *w : {was[0], was[1]}) {
+				w[1] += w[0];
+				std::move(w + 1, w + kKeep, w);
+				w[kKeep - 1] = 0;
+			}
+		}
+		const double dt = n > 0 ? t - hist[n - 1].t : 0;
+		Sample &s = hist[n++];
+		// The wrist held while the hand is still (HandStill), before it is drawn (2026-12-09). Worn, with the hands still,
+		// the samples step 0.4-0.8 mm and 0.2-0.3 degrees: drawn between raw samples (~22 a second) the hand shook at
+		// ~10 Hz, and SteamVR's prediction with each segment's velocity added 30-40 % to it (user: "the hands still
+		// shake"). The user's rule: "on when the hands don't move, off as soon as they move, to keep it responsive".
+		// Replayed from the worn recordings: a point 12 cm off the wrist moves 0.25 mm frame to frame with the hands still
+		// instead of 0.93; at the start of a move the drawn wrist is at most 2.3 mm (median; p90 3.2) behind the
+		// unfiltered one, during moves 1.3 mm rms. (A first one-euro, its speed smoothed at 1 Hz, held the hand 20 mm
+		// behind at the start of moves: "the release is too slow, a lot of latency".)
+		std::copy(tips, tips + kTips, s.tips);
+		finger.speed = 0;
+		for (int k = 0; n > 1 && k < kTips; k++) {
+			const Vec &a = hist[n - 2].tips[k], &b = s.tips[k];
+			finger.speed = std::max(finger.speed, HandStill::Len({b.x - a.x, b.y - a.y, b.z - a.z}) / std::max(1e-3, dt));
+		}
+		still.Step(p, q, dt, finger.speed, s.p, s.q);
+		s.t = rawT = t, rawP = p, rawQ = q;
+		for (int k = 0; k < 3; k++) {
+			const Vec l = Rotate(s.q, {k == 0 ? 0.12 : 0, k == 1 ? 0.12 : 0, k == 2 ? 0.12 : 0});
+			s.wrist[k] = {s.p.x + l.x, s.p.y + l.y, s.p.z + l.z};
+		}
+		age = n == 1 ? now - t : age + 0.1 * (now - t - age);
+		wrist.speed = n == 1 ? 0 : still.Moving(std::max(HandStill::Len(still.v), HandStill::Len(still.w) * 0.12));
+		for (int k = 0; k < 2; k++) {
+			std::fill(tr[k]->off, tr[k]->off + kKeep, 0.0);
+			tr[k]->offAt = now;
+			if (!had)
+				continue;
+			double w[kKeep];
+			Weights(*tr[k], now, w, nullptr);
+			double *off = tr[k]->off;
+			for (int j = 0; j < kKeep; j++)
+				off[j] = was[k][j] - w[j];
+			// what is left of old corrections, nothing to see, to the sample after: the caller sums the mesh and the
+			// skeleton of 4 or 5 samples instead of 8 (2026-12-23: 14 % of the driver's loop)
+			for (int j = 0; j < n - 1; j++)
+				if (fabs(off[j]) < 0.003)
+					off[j + 1] += off[j], off[j] = 0;
+		}
+		return s.d;
+	}
+
 	//! The samples' weights for what the track draws at `now`, and their rates (1/s, without the correction's: SteamVR
 	//! would carry that on too)
 	void Weights(const Track &tr, double now, double *w, double *dw) const
@@ -346,8 +439,9 @@ private:
 		if (f > 1) { // past the newest sample
 			double go, speed;
 			Carry(tr, at - hist[m].t, span, go, speed);
-			const double moves = std::min(1.0, tr.speed / kSlow); // hardly moving, it is the noise that would be carried on
-			go *= moves, speed *= moves;
+			// hardly moving, it is the noise that would be carried on
+			const double trust = std::min(1.0, tr.speed / kSlow) * std::min(1.0, tr.usual / span);
+			go *= trust, speed *= trust;
 			f = 1 + go / span, rate = speed / span;
 		}
 		w[k - 1] += 1 - f, w[k] += f;
@@ -373,7 +467,7 @@ private:
 			if (change > 0) {
 				v = 1 + std::min(0.5, kGain * change * span / (span + before));
 			} else {
-				a = kBrake * change / (0.5 * (span + before));
+				a = tr.brake * change / (0.5 * (span + before));
 				v = std::max(0.0, 1 + 0.5 * a * span);
 			}
 		}

@@ -13,10 +13,20 @@
 //                                           models: 1 the provider until 2026-12-17 (camtap's CPU composite), 3 each eye's own
 //                                           picture, by the provider's GPU code (roomview_gpu.h; Mesa's software Vulkan does):
 //                                           gray levels only
-// Calibration: QUEST1_CAMERA_CALIB (camera_calibration_v2.json). Build (WSL): see build_test.sh.
+//                                           4 no picture: the surface that the provider draws them on against the truth (Measure): what
+//                                           is misplaced and by how much, what swims from a picture to the next, how soon a thing
+//                                           that comes is there, and each stage's time. Two more scenes for it: pop (an arm is there from
+//                                           one picture to the next, then gone) and look (the head turns fast, a still arm over the desk)
+//   passthrough_sim <folder> 5              the headset's own cameras: frame sets that tools/headset-dev/camrec.py kept in its RAM, the head
+//                                           still. There is no truth, so: how much is measured, what moves from a picture to the next, and
+//                                           how alike two cameras' pictures of the same thing are when one is taken through the surface to
+//                                           the other (Replay). On the headset, with its calibration; numbers only
+// Calibration: QUEST1_CAMERA_CALIB (camera_calibration_v2.json); without it, NominalCalibration's. SIM_CACHE=<dir>: the rendered
+// cameras are kept there for the next run (300 MB a scene). Build (WSL): see build_test.sh.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 #include <functional>
@@ -40,6 +50,13 @@ static V3 InvRot(const Pose &p, V3 v) // world -> device
 }
 static double EnvNum(const char *n, double d) { return getenv(n) ? atof(getenv(n)) : d; }
 
+static double ThreadMs()
+{
+	timespec ts;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+	return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
 // ---- the cameras ---------------------------------------------------------------------------------------------------
 
 struct Cameras
@@ -53,7 +70,10 @@ struct Cameras
 		c.resize(4);
 		for (int i = 0; i < 4; i++)
 			c[i].id = i;
-		LoadCalibration(c);
+		if (getenv("QUEST1_CAMERA_CALIB"))
+			LoadCalibration(c);
+		else
+			NominalCalibration(c);
 		for (int i = 0; i < 4; i++) {
 			if (!c[i].calibrated)
 				return false;
@@ -176,6 +196,7 @@ struct Driver
 	double lastT = -1, easeT = 0;
 	int turn = 0;
 	std::vector<uint8_t> known; //!< the grid's cells that are measured
+	double msPair = 0, msViews = 0; //!< the last Depth's: this thread's time for the bottom pair, for the cameras' views
 	bool Init(const Cameras &cams)
 	{
 		auto rig = [&](StereoDenseRig &r, int l, int q, int w) {
@@ -221,7 +242,9 @@ struct Driver
 		// as camera.cpp's DenseStep: the cameras' views of every frame set, with the grid of one before; then every third time the
 		// grid, with the top pair every sixth
 		const uint8_t *im[4] = {img[0].data(), img[1].data(), img[2].data(), img[3].data()};
+		const double t0 = ThreadMs();
 		bottom.Compute(im[0], im[2], 640);
+		const double t1 = ThreadMs();
 		if (!grid.ok)
 			grid.ok = true, grid.pose = head, grid.depth.assign(p.cols * p.rows, (float)p.defaultDepthM);
 		const double cosStep = (head.R[0] * last.R[0] + head.R[1] * last.R[1] + head.R[2] * last.R[2] + head.R[3] * last.R[3] + head.R[4] * last.R[4] +
@@ -232,6 +255,7 @@ struct Driver
 			from[c] = (float)v.x, from[4 + c] = (float)v.y, from[8 + c] = (float)v.z;
 		}
 		views.Update(bottom, im, grid.depth.data(), known.empty() ? nullptr : known.data(), from, true, cosStep < cos(0.5 / kDeg) || Len(head.t - last.t) > 0.02);
+		msPair = t1 - t0, msViews = ThreadMs() - t1;
 		last = head;
 		if (turn++ % 3 == 0 || both) {
 			const bool doTop = turn % 6 == 1 || both;
@@ -518,6 +542,12 @@ static World At(const std::string &scene, double t)
 		w.sc.handPos = {0.04 + 0.06 * s, -0.10 + 0.03 * c, -0.50};
 		w.head = Yawed(2 + 4 * s, -14 + 3 * c, {0.03 * s, 0.01 * c, 0.02 * c});
 	}
+	if (scene == "pop" && (t < 0.65 || t > 1.35))
+		w.sc.arm.clear();
+	if (scene == "look") {
+		w.sc.office = true, w.sc.handPos = {0.10, -0.17, -0.42};
+		w.head = Yawed(22 * s, -25 + 4 * c, {0.04 * s, 0.01 * c, 0.02 * c}); // 70 degrees a second at its fastest
+	}
 	if (scene == "head" || scene == "room")
 		w.head = YawPose(12 * s, {0.10 * s, 0.02 * c, 0.04 * c});
 	return w;
@@ -734,6 +764,351 @@ static void Play(const Cameras &cams, const std::string &scene, int model, Gpu *
 	fflush(stdout);
 }
 
+// ---- the depth alone ----------------------------------------------------------------------------------------------------
+
+//! Means over what an eye sees, weighted by how much of each camera's picture it sees (model 4)
+struct Sums
+{
+	struct Mean
+	{
+		double sum = 0, bad = 0, w = 0;
+		std::vector<float> all;
+		void Add(double v, double weight, double limit) { sum += v * weight, bad += v > limit ? weight : 0, w += weight, all.push_back((float)v); }
+		double Of() const { return w > 0 ? sum / w : 0; }
+		double Bad() const { return w > 0 ? 100 * bad / w : 0; }
+	};
+	// off: degrees off its place as the eye sees it, on the arm, within 6 degrees of it, elsewhere; swim: how much that changed since the
+	// picture before; seam: how far apart two cameras put the same point where both show it
+	Mean off[3], swim[2], seam;
+	Mean fingers; //!< off, of the arm's points that are the fingers'
+	// how much of what the eye's own bottom camera shows is torn: neighbouring vertices drawn over 2.5 times as far apart as that camera sees
+	// them, or the wrong way round. A surface that follows the depth exactly does it at every edge, and there the depth is off by a vertex:
+	// pieces of a hand on the wall (2026-12-17)
+	Mean torn;
+	double ms[4] = {}; // bottom pair, views, top pair and grid, surface
+	int frames = 0, comes = -1, goes = -1;
+	void Join(const Sums &o)
+	{
+		auto add = [](Mean &a, const Mean &b) { a.sum += b.sum, a.bad += b.bad, a.w += b.w, a.all.insert(a.all.end(), b.all.begin(), b.all.end()); };
+		for (int i = 0; i < 3; i++)
+			add(off[i], o.off[i]);
+		add(swim[0], o.swim[0]), add(swim[1], o.swim[1]), add(seam, o.seam), add(torn, o.torn), add(fingers, o.fingers);
+		for (int i = 0; i < 4; i++)
+			ms[i] += o.ms[i];
+		frames += o.frames, comes = std::max(comes, o.comes), goes = std::max(goes, o.goes);
+	}
+	void Print(const char *name)
+	{
+		printf("%-8s arm %.2f (%4.1f%% over 1) | beside it %.2f (%4.1f%%) | rest %.2f (%4.1f%%) | swim arm %.3f (%4.1f%% over .25) room %.3f (%4.1f%%) | seams %.2f (%4.1f%%)",
+		       name, off[0].Of(), off[0].Bad(), off[1].Of(), off[1].Bad(), off[2].Of(), off[2].Bad(), swim[0].Of(), swim[0].Bad(), swim[1].Of(), swim[1].Bad(),
+		       seam.Of(), seam.Bad());
+		printf(" | fingers %.2f (%4.1f%%)", fingers.Of(), fingers.Bad());
+		printf(" | torn %.2f%%", torn.Bad());
+		printf(" | ms %.2f pair %.2f views %.2f grid %.2f surface", ms[0] / frames, ms[1] / frames, ms[2] / frames, ms[3] / frames);
+		if (comes >= 0)
+			printf(" | there after %d pictures, gone after %d", comes, goes);
+		printf("\n"), fflush(stdout);
+	}
+};
+
+//! The provider's surface, set up as RoomviewGpu does it
+static std::unique_ptr<HeadSurface> MakeSurface(const Cameras &cams)
+{
+	auto surface = std::make_unique<HeadSurface>();
+	static float dirs[4][CameraViews::kVerts][3];
+	float pos[4][3];
+	const float(*d[4])[3] = {dirs[0], dirs[1], dirs[2], dirs[3]};
+	for (int c = 0; c < 4; c++) {
+		pos[c][0] = (float)cams.c[c].t[0], pos[c][1] = (float)cams.c[c].t[1], pos[c][2] = (float)cams.c[c].t[2];
+		for (int i = 0; i < CameraViews::kVerts; i++) {
+			double r[3];
+			const bool ok = cams.Ray(c, i % CameraViews::kCols * 8, i / CameraViews::kCols * 8, r);
+			for (int k = 0; k < 3; k++)
+				dirs[c][i][k] = ok ? (float)r[k] : 0;
+		}
+	}
+	surface->Configure(d, pos);
+	return surface;
+}
+
+static void Measure(const Cameras &cams, const std::string &scene, Sums &total)
+{
+	const double noise = EnvNum("SIM_NOISE", 5);
+	const int frames = (int)(EnvNum("SIM_SECONDS", 2.2) * 30);
+	const char *cache = getenv("SIM_CACHE");
+	auto drv = std::make_unique<Driver>();
+	if (!drv->Init(cams))
+		return;
+	static const int kC = CameraViews::kCols, kR = CameraViews::kRows, kV = CameraViews::kVerts;
+	auto surface = MakeSurface(cams);
+	auto share = [&](int c, double x, double y) { // roomview_warp_share.glsl
+		const double e = std::min({x, y, 640 - x, 480 - y, 320 - hypot(x - cams.c[c].cx, y - cams.c[c].cy)});
+		return std::max(0.0, std::min(1.0, (e - 4) / 40));
+	};
+	// points of the room, and of the arm (relative to handPos), that are followed from picture to picture
+	struct Point
+	{
+		V3 p;
+		bool arm;
+		V3 was[2];
+		bool had[2] = {false, false};
+	};
+	std::vector<Point> points;
+	{
+		World w = At(scene, scene == "pop" ? 1.0 : 0.0), bare = w;
+		bare.sc.arm.clear();
+		for (double el = -66; el <= 50; el += 2)
+			for (double az = -74; az <= 74; az += 2) {
+				const V3 d = w.head.Rot({sin(az / kDeg) * cos(el / kDeg), sin(el / kDeg), -cos(az / kDeg) * cos(el / kDeg)});
+				points.push_back({bare.sc.Cast(w.head.t, d).p, false});
+			}
+		for (double el = -66; el <= 30; el += 0.7)
+			for (double az = -40; az <= 40; az += 0.7) {
+				const V3 d = w.head.Rot({sin(az / kDeg) * cos(el / kDeg), sin(el / kDeg), -cos(az / kDeg) * cos(el / kDeg)});
+				const Hit h = w.sc.Cast(w.head.t, d);
+				if (h.obj == 11)
+					points.push_back({h.p - w.sc.handPos, true});
+			}
+	}
+	Sums sums;
+	Pose last;
+	std::vector<uint8_t> img[4];
+	int came = -1, went = -1; // the picture in which the arm came or went (pop)
+	for (int k = 0; k < frames; k++) {
+		const World w = At(scene, k / 30.0);
+		char name[300];
+		FILE *f = nullptr;
+		snprintf(name, sizeof(name), "%s/%s-%g-%02d.raw", cache ? cache : "", scene.c_str(), noise, k);
+		if (cache && (f = fopen(name, "rb"))) {
+			for (auto &i : img)
+				i.resize(640 * 480), k += fread(i.data(), 1, i.size(), f) != i.size() ? 1000 : 0;
+			fclose(f);
+		} else {
+			cams.Render(w.sc, w.head, noise, (uint32_t)k, img);
+			if (cache && (f = fopen(name, "wb"))) {
+				for (auto &i : img)
+					fwrite(i.data(), 1, i.size(), f);
+				fclose(f);
+			}
+		}
+		const double t0 = ThreadMs();
+		drv->Depth(img, w.head, k / 30.0, false);
+		const double t1 = ThreadMs();
+		float turn[9];
+		for (int i = 0; i < 3; i++)
+			for (int j = 0; j < 3; j++)
+				turn[i * 3 + j] = (float)(last.R[i] * w.head.R[j] + last.R[3 + i] * w.head.R[3 + j] + last.R[6 + i] * w.head.R[6 + j]);
+		last = w.head;
+		const uint16_t *inv[4] = {drv->views.Vertices(0), drv->views.Vertices(1), drv->views.Vertices(2), drv->views.Vertices(3)};
+		surface->Build(inv, k ? turn : nullptr);
+		sums.ms[0] += drv->msPair, sums.ms[1] += drv->msViews, sums.ms[2] += t1 - t0 - drv->msPair - drv->msViews, sums.ms[3] += ThreadMs() - t1, sums.frames++;
+		if (k < 10 && scene != "pop")
+			continue;
+		// where camera c's picture has the point P (device frame), and where the eye is shown it; how much of it, before the others
+		auto shown = [&](int c, V3 P, V3 &at) {
+			double x, y;
+			if (cams.See(c, P, x, y) <= 0)
+				return 0.0;
+			const double s = share(c, x, y);
+			if (s <= 0)
+				return 0.0;
+			const uint16_t *v = surface->Vertices(c);
+			const double gx = std::min(kC - 1.001, (x + 0.5) / 8), gy = std::min(kR - 1.001, (y + 0.5) / 8);
+			const int ix = (int)gx, iy = (int)gy;
+			const double fx = gx - ix, fy = gy - iy;
+			const uint16_t *q = v + iy * kC + ix;
+			const double z = ((q[0] * (1 - fx) + q[1] * fx) * (1 - fy) + (q[kC] * (1 - fx) + q[kC + 1] * fx) * fy) / Q1CAM_VIEW_SCALE;
+			at = cams.Pos(c) + Unit(P - cams.Pos(c)) * (1 / z);
+			return s;
+		};
+		for (int c = 0; c < 4 && k >= 10; c += 2) {
+			const V3 eye = {c ? 0.0315 : -0.0315, 0, 0};
+			static std::vector<V3> ray(kV), at(kV);
+			for (int i = 0; i < kV; i++) {
+				double r[3];
+				ray[i] = cams.Ray(c, i % kC * 8, i / kC * 8, r) && share(c, i % kC * 8, i / kC * 8) > 0 && r[2] < -cos(55 / kDeg) ? V3{r[0], r[1], r[2]} : V3{};
+				at[i] = Unit(cams.Pos(c) + ray[i] * (Q1CAM_VIEW_SCALE / surface->Vertices(c)[i]) - eye);
+			}
+			for (int i = 0; i < kV - kC; i++)
+				for (int j : {i + 1, i + kC})
+					if (i % kC + 1 < kC && Dot(ray[i], ray[i]) > 0.5 && Dot(ray[j], ray[j]) > 0.5) {
+						const V3 a = ray[j] - ray[i], b = at[j] - at[i];
+						const double ratio = Dot(a, b) / Dot(a, a);
+						sums.torn.Add(ratio < 0 || Len(b) > 2.5 * Len(a), 1, 0.5);
+					}
+		}
+		// which of the points around are beside the arm: by the arm's own points as the head sees them
+		std::vector<V3> armDirs;
+		if (!w.sc.arm.empty())
+			for (size_t i = 0; i < points.size(); i += points[i].arm ? 7 : 1)
+				if (points[i].arm)
+					armDirs.push_back(Unit(InvRot(w.head, points[i].p + w.sc.handPos - w.head.t)));
+		double armOk = 0, armAll = 0, roomOk = 0, roomAll = 0;
+		for (Point &q : points) {
+			if (q.arm && w.sc.arm.empty())
+				continue;
+			const V3 world = q.arm ? q.p + w.sc.handPos : q.p, P = InvRot(w.head, world - w.head.t), D = Unit(P);
+			auto sees = [&](V3 from) { // nothing in front of it
+				const V3 o = w.head.Apply(from), d = world - o;
+				return w.sc.Cast(o, Unit(d)).t > Len(d) - 0.004;
+			};
+			bool beside = false;
+			for (const V3 &a : armDirs)
+				beside = beside || (!q.arm && Dot(a, D) > cos(6 / kDeg));
+			for (int e = 0; e < 2; e++) {
+				const V3 eye = {e ? 0.0315 : -0.0315, 0, 0};
+				const V3 d = Unit(P - eye);
+				const bool in = d.z < -cos(50 / kDeg) && sees(eye);
+				const bool had = q.had[e];
+				q.had[e] = false;
+				if (!in)
+					continue;
+				int order[4];
+				EyeOrder(e, order);
+				double left = 1, most[2] = {0, 0};
+				V3 err, two[2];
+				for (int n = 0; n < 4; n++) {
+					V3 at;
+					const double s = shown(order[n], P, at);
+					if (s <= 0 || !sees(cams.Pos(order[n])))
+						continue;
+					const V3 off = Unit(at - eye) - d;
+					if (n < 2 || left > 0.05)
+						for (int m = 0; m < 2; m++)
+							if (most[m] <= 0) {
+								most[m] = std::min(s, left), two[m] = off;
+								break;
+							}
+					err = err + off * (s * left), left *= 1 - s;
+				}
+				if (left > 0.5) // no camera shows it: a hole, not the depth's
+					continue;
+				err = w.head.Rot(err * (1 / (1 - left)));
+				const double off = Len(err) * kDeg, moved = Len(err - q.was[e]) * kDeg;
+				if (q.arm)
+					armAll++, armOk += off < 1;
+				else if (beside || scene == "pop")
+					roomAll++, roomOk += off < 1.5;
+				if (k >= 10) {
+					sums.off[q.arm ? 0 : beside ? 1 : 2].Add(off, 1, 1);
+					if (q.arm && q.p.y > 0.055)
+						sums.fingers.Add(off, 1, 1);
+					if (had && scene != "pop" && !beside)
+						sums.swim[q.arm ? 0 : 1].Add(moved, 1, 0.25);
+					if (!q.arm && !beside && most[1] > 0.15)
+						sums.seam.Add(Len(two[0] - two[1]) * kDeg, 1, 0.5);
+				}
+				q.was[e] = err, q.had[e] = true;
+			}
+		}
+		if (scene == "pop") {
+			if (!w.sc.arm.empty() && came < 0)
+				came = k;
+			if (w.sc.arm.empty() && came >= 0 && went < 0)
+				went = k;
+			if (came >= 0 && went < 0 && sums.comes < 0 && armOk > 0.8 * armAll)
+				sums.comes = k - came;
+			if (went >= 0 && sums.goes < 0 && roomOk > 0.95 * roomAll)
+				sums.goes = k - went;
+			if (getenv("SIM_POP"))
+				printf("  %d: arm %.0f %%, room %.0f %%\n", k, 100 * armOk / std::max(1.0, armAll), 100 * roomOk / std::max(1.0, roomAll));
+		}
+	}
+	sums.Print(scene.c_str());
+	total.Join(sums);
+}
+
+// ---- the headset's own cameras --------------------------------------------------------------------------------------------
+
+//! How alike (correlation) two cameras' pictures are over 7 x 7 points, 4 raw pixels apart, around camera c's pixel (X, Y), when they are
+//! taken to camera o at the inverse distance z; -2: not seen by both, or nothing there to compare
+static double Alike(const Cameras &cams, const std::vector<uint8_t> img[4], int c, int o, int X, int Y, double z)
+{
+	auto level = [](const std::vector<uint8_t> &p, double x, double y) { // of 2 x 2 points, each between its pixels
+		double sum = 0;
+		for (int k = 0; k < 4; k++) {
+			const double u = x + (k & 1) * 2 - 1, v = y + (k >> 1) * 2 - 1;
+			const int ix = (int)u, iy = (int)v;
+			const uint8_t *q = &p[iy * 640 + ix];
+			sum += (q[0] * (1 - (u - ix)) + q[1] * (u - ix)) * (1 - (v - iy)) + (q[640] * (1 - (u - ix)) + q[641] * (u - ix)) * (v - iy);
+		}
+		return sum / 4;
+	};
+	double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+	const int n = 49;
+	for (int v = -12; v <= 12; v += 4)
+		for (int u = -12; u <= 12; u += 4) {
+			const V3 r = cams.dir[c][(Y + v) * 640 + X + u];
+			double px, py;
+			if ((r.x == 0 && r.y == 0 && r.z == 0) || cams.See(o, cams.Pos(c) + r * (1 / z), px, py) <= 0 || hypot(px - 320, py - 240) > 300 ||
+			    px < 2 || py < 2 || px > 636 || py > 476)
+				return -2;
+			const double g = level(img[c], X + u, Y + v), h = level(img[o], px, py);
+			a += g, b += h, aa += g * g, bb += h * h, ab += g * h;
+		}
+	const double va = aa / n - a * a / n / n, vb = bb / n - b * b / n / n;
+	return va < 36 || vb < 36 ? -2 : (ab / n - a * b / n / n) / sqrt(va * vb); // (6 gray levels: less is the sensors' noise)
+}
+
+static int Replay(const Cameras &cams, const std::string &folder)
+{
+	static const int kC = CameraViews::kCols, kV = CameraViews::kVerts;
+	auto drv = std::make_unique<Driver>();
+	if (!drv->Init(cams))
+		return 1;
+	auto surface = MakeSurface(cams);
+	std::vector<uint8_t> img[4];
+	std::vector<uint16_t> was[4];
+	Sums::Mean moves, near, alike[2]; // of the bottom pair, of a bottom and a top camera
+	double matched[2] = {}, pixels[2] = {};
+	int k = 0;
+	for (;; k++) {
+		char name[400];
+		snprintf(name, sizeof(name), "%s/%03d.raw", folder.c_str(), k);
+		FILE *f = fopen(name, "rb");
+		if (!f)
+			break;
+		bool whole = true;
+		for (auto &i : img)
+			i.resize(640 * 480), whole = whole && fread(i.data(), 1, i.size(), f) == i.size();
+		fclose(f);
+		if (!whole)
+			break;
+		drv->Depth(img, Pose(), k / 28.0, false);
+		const uint16_t *inv[4] = {drv->views.Vertices(0), drv->views.Vertices(1), drv->views.Vertices(2), drv->views.Vertices(3)};
+		surface->Build(inv, nullptr);
+		for (int c = 0; c < 4; c++) {
+			const uint16_t *v = surface->Vertices(c);
+			for (int i = 0; k > 8 && i < kV; i++) {
+				const int x = i % kC * 8, y = i / kC * 8;
+				if (hypot(x - 320, y - 240) > 300 || cams.dir[c][std::min(479, y) * 640 + std::min(639, x)].z > -0.5)
+					continue;
+				const double z = v[i] / Q1CAM_VIEW_SCALE;
+				moves.Add(fabs(z - was[c][i] / Q1CAM_VIEW_SCALE) * 0.07 * kDeg, 1, 0.25), near.Add(z, 1, 2);
+				if (k % 6 == 3 && (i % kC) % 2 == 0 && (i / kC) % 2 == 0 && x >= 14 && y >= 14 && x <= 625 && y <= 465)
+					for (int o = 0; o < 4; o++) {
+						const int kind = o % 2 != c % 2 ? 1 : c % 2 == 0 && o != c ? 0 : -1;
+						const double a = kind < 0 ? -2 : Alike(cams, img, c, o, x, y, z);
+						if (a > -2)
+							alike[kind].Add(a, 1, 0.8);
+					}
+			}
+			was[c].assign(v, v + kV);
+		}
+		const StereoDenseRig::Stats &b = drv->bottom.LastStats(), &t = drv->top.LastStats();
+		matched[0] += b.matched, pixels[0] += b.pixels, matched[1] += t.matched, pixels[1] += t.pixels;
+	}
+	if (k < 10) {
+		fprintf(stderr, "%s: %d frame sets, at least 10 are needed\n", folder.c_str(), k);
+		return 1;
+	}
+	printf("%d frame sets | measured: bottom pair %.1f %%, top %.1f %% | moves %.3f degrees a picture (%.1f %% over .25) | nearer than 50 cm %.1f %% | "
+	       "alike through the surface: bottom pair %.3f (%.1f %% over .8), bottom and top %.3f (%.1f %%)\n",
+	       k, 100 * matched[0] / std::max(1.0, pixels[0]), 100 * matched[1] / std::max(1.0, pixels[1]), moves.Of(), moves.Bad(), near.Bad(), alike[0].Of(),
+	       alike[0].Bad(), alike[1].Of(), alike[1].Bad());
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	Cameras cams;
@@ -744,11 +1119,19 @@ int main(int argc, char **argv)
 	}
 	const std::string which = argc > 1 ? argv[1] : "all";
 	const int model = argc > 2 ? atoi(argv[2]) : 3;
+	if (model == 5)
+		return Replay(cams, which);
 	Gpu gpu;
 	if (model == 3 && !gpu.Init(cams))
 		return 1;
 	for (const char *s : {"wave", "high", "reach", "head", "room", "table", "desk", "sleeve", "stretch"})
-		if (which == "all" || which.find(s) != std::string::npos)
+		if (model != 4 && (which == "all" || which.find(s) != std::string::npos))
 			Play(cams, s, model, &gpu);
+	Sums all;
+	for (const char *s : {"wave", "high", "reach", "head", "room", "table", "desk", "sleeve", "stretch", "pop", "look"})
+		if (model == 4 && (which == "all" || which.find(s) != std::string::npos))
+			Measure(cams, s, all);
+	if (model == 4)
+		all.Print("ALL");
 	return 0;
 }

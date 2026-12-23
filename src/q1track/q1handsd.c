@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "q1hands_shm.h"
+#include "q1hands_wake.h"
 #include "../steamvr-quest1/handviz_shm.h"
 
 /* ---- bionic process start (crtbegin_dynamic without the NDK), as in q1trackd.c ---- */
@@ -673,6 +674,14 @@ static int do_serve(double hz)
 			viz = vp;
 		close(vfd);
 	}
+	/* each hand result announced by the engine library, each new sample to driver_quest1 (q1hands_wake.h) */
+	struct q1hands_wake *wake = q1hands_wake_make(Q1HANDS_WAKE_PATH);
+	if (!wake)
+		fprintf(stderr, "q1handsd: no %s: samples looked for at %.0f Hz\n", Q1HANDS_WAKE_PATH, hz);
+	uint32_t results = wake ? __atomic_load_n(&wake->results, __ATOMIC_ACQUIRE) : 0;
+	int woken = 0, woken_n = 0, late_n = 0, updates_n = 0;
+	int64_t announced = 0; /* the last result that brought a new sample */
+	int64_t raw_seen[2] = {0, 0};
 	rename(Q1HANDS_SHM_PATH ".tmp", Q1HANDS_SHM_PATH);
 	fprintf(stderr, "q1handsd: publishing at %.0f Hz in %s\n", hz, Q1HANDS_SHM_PATH);
 
@@ -685,7 +694,8 @@ static int do_serve(double hz)
 	memcpy(&w, m, sizeof(w));
 	while (!stop) {
 		int64_t t = now_ns();
-		if (t - last_policy > 1000000000LL) {
+		const int policy_read = t - last_policy > 1000000000LL;
+		if (policy_read) {
 			int p = read_policy();
 			if (p != policy)
 				fprintf(stderr, "q1handsd: policy %d\n", p);
@@ -694,7 +704,21 @@ static int do_serve(double hz)
 		}
 		get_head(t, &w);
 		get_hands(&w);
-		if (t == last_policy) /* once a second: the cap may have changed */
+		/* announced from trackingservice's callback, once it returned: the state should be there [I]; if it is not, a
+		 * moment later (at most 3 ms, then the next update as before) */
+		for (int k = 0; woken && k < 3 && w.hand[0].sample_ns == raw_seen[0] && w.hand[1].sample_ns == raw_seen[1]; k++) {
+			late_n += k == 0;
+			sleep_until(now_ns() + 1000000);
+			t = now_ns();
+			get_head(t, &w);
+			get_hands(&w);
+		}
+		const int fresh = w.hand[0].sample_ns != raw_seen[0] || w.hand[1].sample_ns != raw_seen[1];
+		raw_seen[0] = w.hand[0].sample_ns, raw_seen[1] = w.hand[1].sample_ns;
+		if (woken && fresh)
+			announced = t;
+		woken_n += woken, updates_n++;
+		if (policy_read) /* once a second: the cap may have changed */
 			little_floor(w.hands_enabled != 0);
 		w.mode = w.hands_enabled ? Q1HANDS_MODE_HANDS : Q1HANDS_MODE_CONTROLLERS;
 		int use[2];
@@ -760,6 +784,10 @@ static int do_serve(double hz)
 				w.controller_connected[1], w.controller_in_hand[0], w.controller_in_hand[1], w.hand[0].tracked,
 				w.hand[0].status, (t - w.hand[0].sample_ns) / 1e6, new_samples[0] / secs, w.hand[1].tracked,
 				w.hand[1].status, (t - w.hand[1].sample_ns) / 1e6, new_samples[1] / secs);
+			if (w.hands_enabled)
+				fprintf(stderr, "q1handsd: %.1f updates/s, %.1f of them for a result announced, %.1f not there yet\n",
+					updates_n / secs, woken_n / secs, late_n / secs);
+			woken_n = late_n = updates_n = 0;
 			new_samples[0] = new_samples[1] = 0;
 			if (w.hands_enabled)
 				for (int h = 0; h < 2; h++) {
@@ -799,10 +827,21 @@ static int do_serve(double hz)
 		memcpy((char *)m + OFF, (char *)&w + OFF, sizeof(w) - OFF);
 		__atomic_thread_fence(__ATOMIC_RELEASE);
 		m->seq++;
+		if (wake && fresh && (w.hand[0].tracked || w.hand[1].tracked))
+			q1hands_wake_signal(&wake->samples);
 		/* the rate: hz while the system tracks hands; 30 Hz while the controllers are tracked and the hands mode may be
 		 * asked for (the request is seen within 33 ms; the cameras take 1-2 s); 2 Hz while the setting is off (the SteamVR
 		 * driver still looks at who is connected, and allows for the gaps: listedAt). 2026-12-04: 90 Hz all the time was ~0.8 % of a core with the setting off. */
 		const double rate = w.hands_enabled ? hz : policy ? 30 : 2;
+		/* 2026-12-23: with the results announced, an update for each (~30 a second) and one every 40 ms at least */
+		if (wake && w.hands_enabled) {
+			const int64_t now = now_ns();
+			next = t + q1hands_wake_period(now, announced, (int64_t)(1e9 / rate));
+			woken = q1hands_wake_wait(&wake->results, results, next);
+			results = __atomic_load_n(&wake->results, __ATOMIC_ACQUIRE);
+			continue;
+		}
+		woken = 0;
 		next += (int64_t)(1e9 / rate);
 		if (next < t)
 			next = t;

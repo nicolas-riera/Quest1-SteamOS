@@ -102,14 +102,44 @@ int main()
 	Check(step < (1 / 0.33f - 1 / 1.43f) / 2, "no tear, no jump");
 	Check(inv(s.Vertices(0), 50 * W + 10) < 1, "a wrong match is no thing");
 
-	// the hand leaves: it goes slower than it came, so that a moving hand keeps its distance
+	// a finger, one vertex wide and 8 long, on that hand: as thin as a wrong match, and not dropped as one (2026-12-23)
+	scene(0.16f, 0.4f, false, true);
+	int top = 0;
+	for (int y = H - 1; y >= 0; y--)
+		if (v[0][y * W + W / 2] > 3 * Q1CAM_VIEW_SCALE / 1.5f)
+			top = y;
+	for (int y = top - 8; y < top; y++)
+		v[0][y * W + W / 2] = v[0][top * W + W / 2];
+	s.Reset(), s.Build(in, nullptr);
+	printf("  a finger's tip: %.2f / m, its hand %.2f\n", inv(s.Vertices(0), (top - 7) * W + W / 2), inv(s.Vertices(0), (top + 2) * W + W / 2));
+	Check(inv(s.Vertices(0), (top - 7) * W + W / 2) > 2.5f, "a finger is on its hand's distance to its tip");
+
+	// a box a metre away, half a metre in front of the wall: the wall is where it is two or three cells beside it. Until 2026-12-23 what
+	// is near was made 5 cells wider and smoothed over 4 each way, however near it was: 16 degrees of the room bent beside anything
+	scene(0.4f, 1.0f, false, true);
+	s.Reset(), s.Build(in, nullptr);
+	int beside = 0;
+	for (int x = W / 2; x < W && !beside; x++)
+		if (v[0][(H / 2) * W + x] < 0.85f * Q1CAM_VIEW_SCALE)
+			beside = x;
+	const float wall = inv(s.Vertices(0), (H / 2) * W + beside + 4), wants = inv(v[0].data(), (H / 2) * W + beside + 4);
+	printf("  the wall 4 vertices beside a box: %.3f / m for %.3f\n", wall, wants);
+	Check(wall < 1.05f * wants, "the wall beside something at a metre stays in its place");
+
+	// the hand leaves: it goes a bit slower than it came, so that a moving hand keeps its distance
+	scene(0.16f, 0.4f, false, true);
+	s.Reset(), s.Build(in, nullptr);
 	scene(0, 0, false, true);
 	s.Build(in, nullptr);
 	const int mid = (H / 2) * W + W / 2;
 	const float left = inv(s.Vertices(0), mid);
+	for (int k = 0; k < 2; k++)
+		s.Build(in, nullptr);
+	const float soon = inv(s.Vertices(0), mid);
 	for (int k = 0; k < 30; k++)
 		s.Build(in, nullptr);
-	Check(left > 1.5f && inv(s.Vertices(0), mid) < 0.75f, "it goes slowly, and it does go");
+	printf("  the hand gone: %.2f / m, then %.2f two pictures later, then %.2f\n", left, soon, inv(s.Vertices(0), mid));
+	Check(left > 1.3f && soon < 1.05f && inv(s.Vertices(0), mid) < 0.75f, "it does not go at once, but in three pictures it is gone");
 
 	// the head turns by 30 degrees with the room still: the surface turns with it, the room stays where it is
 	scene(0.16f, 0.4f, false, true);

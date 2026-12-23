@@ -867,7 +867,7 @@ handle that; to be measured worn before changing it.
 ## 2026-12-23 The hand simulator, a drawing that runs ahead of the samples
 
 User (issue #71): the hands are too smoothed, they lag. No worn recording was possible, so the drawing was worked on off
-the headset. Nothing in this section has been seen on the headset yet.
+the headset. Worn later that day (user): "much more reactive, I confirm".
 
 **The simulator** (`src/steamvr-quest1/hand_sim.h`, run by `test_hand_draw.cpp`). Known hand motions, sampled as the v72
 engine does, go through the driver's own code (`hand_draw.h`, taken out of the driver for this) at the driver's rate, then
@@ -942,3 +942,135 @@ samples' age: a millisecond off that is a millisecond off the hand, with no gues
 still, then only its fingers moving; (2) reach and stop dead, wave, then close the fist: does the hand or do the fingers go
 past the stop and come back? The driver's log says every 10 s "drawn N ms behind, its fingers N (samples N ms old when
 first seen)": about 75 with a still hand, less while it moves.
+
+## 2026-12-23 Woken by each sample, fingers that stop where they stop
+
+The new drawing was worn: "much more reactive, I confirm". Next: the age of the samples, then the fingers' overshoot. As
+above, worked on in the simulator, then installed on the headset the same night (7d88c8d): q1handsd made 30 updates a
+second, 24-30 of them for a result announced, 0-1 "not there yet", so the hand state is there when trackingservice's callback
+returns. Worn (user): "it works really well, except when I move my fingers fast, the whole hand trembles very hard": next
+section.
+
+**Woken by each sample** (`src/q1track/q1hands_wake.h`). A hand result waited for two loops in series, q1handsd's and
+the driver's, each looking 90 times a second: ~11 ms. Now each step wakes the next, through two futex counters in
+`/run/q1track/hands-wake`:
+
+- trackingservice -> q1handsd: our engine library already stands in the v72 engine's pose callback (`h_pose`); once
+  trackingservice's own callback has returned, it counts the result and wakes q1handsd. If the hand state
+  cannot be read yet, q1handsd looks again up to three times, 1 ms apart, and its log says how often ("not there yet").
+- q1handsd -> driver: each new sample of a tracked hand, once published. The driver's loop then runs at once
+  (`hand_pace.h`).
+
+Cost. A futex was tried for the head's poses on 2026-12-05 and dropped: 500 wakes a second cost more than the polls.
+Here there are 20-30. q1handsd makes ~30 updates a second instead of 90 (one per result, one every 40 ms at least, so a
+press on a controller or the driver's mode request is seen within 40 ms instead of 11). The driver's loop has its own
+rate at 76 a second instead of 90 in the hands mode, plus the samples; one that comes close before an update stands for
+it: 88 a second in the simulator, as before. In controllers mode, with nobody wearing the headset (10 a second) and with
+hand tracking off, nothing changes.
+
+If something is missing or dies: every wait has an end time, so a dead writer gives back the old loops (q1handsd at 90
+Hz when no result was announced for 0.3 s, the driver at 76). Meta's own Quest 1 engine announces nothing: q1handsd
+polls, and still wakes the driver. The file is kept over a restart of q1handsd, so the maps stay good.
+`test_q1hands_wake.c` kills a writer, breaks the futex and sends signals.
+
+Found on the way: glibc's `errno` is a function bionic does not have, and `build-native.sh` links against stubs of
+whatever is asked for, so using it would build, and trackingservice would not start. `tests/test_bionic_symbols.py` now
+checks the programs built that way.
+
+**The fingers' stop.** A finger brakes faster than an arm: the measured slowing down counts four times (1.8 for the
+wrist), and when a sample is missing between the two last ones their speed is believed less, in proportion to the gap.
+The same two rules on the wrist were tried and left out: they took as much lag as they saved overshoot.
+
+Seeds not used for the tuning (5000), the same samples for both, before -> after (the simulator draws its random numbers
+in another order since this change, so "before" is not quite the table above's "after"):
+
+| Motion | Lag (ms) | Error (mm) | Past a stop (mm) | Change of velocity (m/s) |
+| --- | --- | --- | --- | --- |
+| slow drift | 132 -> 122 | 9.1 -> 8.4 | 0 | 0.073 -> 0.070 |
+| reach | 98 -> 88 | 58 -> 52 | 0.9 -> 0.8 | 0.47 -> 0.43 |
+| wave | 102 -> 91 | 92 -> 84 | 21 -> 22 | 0.87 -> 0.82 |
+| swing, hard stops | 97 -> 87 | 129 -> 117 | 21 -> 21 | 1.05 -> 1.05 |
+| wrist turn | 99 -> 89 | 39 -> 36 | 5.6 -> 5.7 | 0.38 -> 0.35 |
+| reach and grab | 99 -> 89 | 48 -> 43 | 9.8 -> 11 | 0.40 -> 0.39 |
+| reach, tracking lost | 122 -> 113 | 85 -> 81 | 2.3 -> 2.1 | 0.59 -> 0.57 |
+| shapeless gestures | 106 -> 96 | 55 -> 51 | 21 -> 20 | 0.54 -> 0.52 |
+| fingers, pinch | 118 -> 107 | | 1.7 -> 1.0 | 0.37 -> 0.35 |
+| fingers, pinch, 15 samples a second | 136 -> 128 | | 5.8 -> 3.0 | 0.44 -> 0.41 |
+
+Still hand: 0.16 mm both. On the seeds the fingers were compared on (3000, 10 runs) the overshoot went from 2.4 to 0.7
+mm, and from 6.7 to 2.9 at 15 samples a second, for 0.5 ms less and 1.7 ms more lag. The wrist at 15 samples a second
+gains the same 7-10 ms from the wake but its overshoot stays (swing 53 -> 52 mm, wave 40): nothing found takes it down
+without lag.
+
+**Where the rest of a sample's age goes.** From the figures above and in section 20, not measured again: the cameras'
+frames reach the engine ~37 ms after their exposure when nothing waits before it; the engine took ~30 ms per frame set,
+less since the little cores' floor; then the two polls. Out of our hands or already done: the exposure and the cameras'
+readout (Meta's HAL), a frame set waiting behind the engine (skipped since 2026-12-08), libossdk's pose prediction (not
+used: section 13). Our own exposure measurement and logs run after the engine, not before. To know instead of guessing,
+q1engines now logs, every 1,000 frame sets, the age at which results come "out of the engine" and are "given to
+trackingservice", next to the age at which frame sets go in.
+
+The one lead left there was the engine's thread (HandCam) on a big core, as the community port does (section 15): measured in
+the next section, no gain.
+
+## 2026-12-23 Fast fingers no longer shake the hand
+
+User, worn, with the two sections above installed: "it works really well, except when I move my fingers fast, the whole hand
+trembles very hard".
+
+**The cause is in Meta's samples.** A 90 s recording of real hands (kept on the headset, deleted since) shows the wrist
+going back and forth at about 5 Hz while the fingers move fast and the arm does not: 12 cm off the wrist, 4-6 mm off its
+smooth path (median) with the fingertips over 1 m/s, 8-11 at the 90th percentile, 1-1.4 with the fingers still. Meta's
+confidence stays at 0.98-0.99. That is 0.1-0.3 m/s, over HandStill's 0.08: the drawing took it for a move of the arm, let
+the hand go and carried the motion on. The fingers do not explain it well enough to subtract it: a linear fit on the
+fingertips takes away 40 % of it on the half of the recording it was made on, 2-7 % on the other half.
+
+**The fix** (`HandStill`, `hand_draw.h`). An arm's move goes somewhere, the shake comes back. From the wrist's speed is
+taken what the fingers may have put in it (0.6 m/s per m/s of the fingertips, 0.8 at most, fading in 0.25 s), but never
+below the speed at which the hand got away from where it was 0.22 s before. Under the limit the hand is held, and it is let
+go more gently while the fingers shake it.
+
+**Samples that are not the hand.** The recording also has the hand 0.3-0.6 m away and turned by 77-114 degrees from one
+sample to the next, and back: the tracker took something else for it. Over 8 m/s or 40 rad/s a sample now waits for the next
+one to agree with it, and two that agree put the hand there at once instead of drawing it across the room.
+
+**The same recording through the drawing of the section above and the new one** (`tools/headset-dev/hand-replay.cpp`;
+trembling is what the drawn points 12 cm off the wrist have over ~3 Hz, before -> after):
+
+| | Trembling, median (mm) | 90th percentile (mm) | Change of velocity, 90th pct. (m/s) | Lag (ms) |
+| --- | --- | --- | --- | --- |
+| arm slow, fingers fast | 1.78 -> 0.26 | 4.8 -> 1.5 | 0.43 -> 0.11 | 115 -> 171 (held) |
+| arm slow, fingers moving | 0.71 -> 0.41 | 2.3 -> 2.4 | 0.21 -> 0.21 | 115 -> 134 |
+| arm slow, fingers still | 0.34 -> 0.29 | 1.3 -> 1.3 | 0.12 -> 0.13 | 130 -> 147 |
+| arm 0.1-0.3 m/s, fingers fast | 2.6 -> 2.1 | 7.8 -> 8.0 | 0.63 -> 0.62 | 108 -> 118 |
+| arm over 0.3 m/s, fingers slow | 6.3 -> 6.4 | 17 -> 17 | 1.46 -> 1.50 | 103 -> 103 |
+| arm over 0.3 m/s, fingers fast | 8.1 -> 8.5 | 25 -> 24 (99th: 169 -> 87) | 2.03 -> 2.01 | 104 -> 106 |
+
+The cost is in the slow moves of the arm: they come 10-20 ms later, more
+with fast fingers. The distance to the hand's
+smooth path does not grow there (11.5 -> 9.7 mm with fast fingers, 6.8 -> 7.9 with moving ones). No true path is known: the
+reference is the samples smoothed from both sides, so it holds a part of the shake.
+
+**In the simulator** two motions have this shake (`Engine::shake`, set on the recording's figures): the hand still, fingers
+fast, 3.9 -> 0.7 mm from frame to frame; a reach with fast fingers, 3.9 -> 0.8 mm for 2-3 ms more lag. The motions without
+fingers are the same to the digit. `TestShake` and `TestJump` fail without the change.
+
+**The engine's thread on a big core: no gain.** Hands mode, panels on, no hand in view (nobody there), 70 s each, twice:
+from the frame set given to the engine to its result, 14.0 and 14.4 ms on the little cores, 11.9 and 16.1 on CPUs 4-6.
+HandCam's own CPU is 5-6 of those ms, the rest waits for the DSP. Monado did not show 7 pictures with it on the little cores
+and 25 on the big ones. Left where it is. With hands in view the engine took longer (up to ~37 ms, the engine's log of the
+worn session), so the DSP is the wall; a worn A/B would tell the rest.
+
+**The samples' time wanders when nobody wears the headset.** The same log has the frame sets "given" 5 to 50 ms after their
+exposure, sliding by 1-5 ms every 33 s once the headset was put down, 11 ms with the panels on. 5 ms is less than the
+cameras need, so it is the time stamp that slides (Meta's HAL ties its clock to the panels' TE, docs/tracking-ipc.md 7), not
+the pictures. The drawing follows the samples' usual age and does not care; a figure of latency taken from these stamps with
+the panels off means nothing.
+
+**Cost.** The recorded hands played into the installed driver (`hand-record.py play`): its loop took 103 ms of CPU a second
+with two hands, 46 in controllers mode. The joints, bones and mesh of a sample were worked out at each of its 88 updates,
+now once per sample: 95 ms.
+
+**Skeletal Input reads back** (open since section 13): with no scene application, `skelcheck.cpp` gets both skeletons
+active, 31 bones, "full" tracking level, both motion ranges, and curl and splay summaries that follow the fingers. The empty
+answer of 2026-12-04 was the scene application's.

@@ -57,24 +57,34 @@ struct Direct
 							n += raw[(std::max(0, std::min(H - 1, y + b)) * W + std::max(0, std::min(W - 1, x + a))) * D + d];
 					cost[(y * W + x) * D + d] = n / 4;
 				}
+		// a row's span: first to last pixel whose cost is not the same for all disparities, with what is within a pixel of it; paths start anew
+		// where they come from outside it
+		std::vector<int> from(H, W), to(H, 0);
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++)
+				for (int d = 0; d < D; d++)
+					if (x - d >= 0 && il[y * W + x] && ir[y * W + x - d])
+						for (int b = std::max(0, y - 1); b <= std::min(H - 1, y + 1); b++)
+							from[b] = std::min(from[b], std::max(0, x - 1)), to[b] = std::max(to[b], std::min(W, x + 2));
+		auto outside = [&](int x, int y) { return x < from[y] || x >= to[y]; };
 		const int dir[5][2] = {{1, 0}, {-1, 0}, {0, 1}, {1, 1}, {-1, 1}};
 		for (const int *q : dir) {
 			std::vector<int> path(raw.size()), low((size_t)W * H);
 			for (int y = 0; y < H; y++)
 				for (int n = 0; n < W; n++) {
-					const int x = q[0] < 0 ? W - 1 - n : n, px = x - q[0], py = y - q[1], at = y * W + x, from = py * W + px;
-					const bool start = px < 0 || px >= W || py < 0;
-					const int jump = start ? 0 : std::max(p.p2min, p.p2 - p.p2slope * abs(l[at] - l[from]));
+					const int x = q[0] < 0 ? W - 1 - n : n, px = x - q[0], py = y - q[1], at = y * W + x, before = py * W + px;
+					const bool start = px < 0 || px >= W || py < 0 || outside(x, y) || outside(px, py);
+					const int jump = start ? 0 : std::max(p.p2min, p.p2 - p.p2slope * abs(l[at] - l[before]));
 					low[at] = 1 << 20;
 					for (int d = 0; d < D; d++) {
 						int v = 0;
 						if (!start) {
-							v = std::min(path[from * D + d], low[from] + jump);
+							v = std::min(path[before * D + d], low[before] + jump);
 							if (d > 0)
-								v = std::min(v, path[from * D + d - 1] + p.p1);
+								v = std::min(v, path[before * D + d - 1] + p.p1);
 							if (d < D - 1)
-								v = std::min(v, path[from * D + d + 1] + p.p1);
-							v -= low[from];
+								v = std::min(v, path[before * D + d + 1] + p.p1);
+							v -= low[before];
 						}
 						path[at * D + d] = v + cost[at * D + d], low[at] = std::min(low[at], path[at * D + d]);
 						sum[at * D + d] += path[at * D + d];

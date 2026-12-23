@@ -350,6 +350,21 @@ bool Read(int h, Frame *f)
 	if (now - hd.sample_ns > 250000000LL)
 		return why("sample older than 250 ms");
 	double scale = c.hand_scale > 0.5f && c.hand_scale < 1.8f ? c.hand_scale : 1.0;
+	// The joints, the bones and the mesh of a sample once (2026-12-23): worked out at each of the driver's 88 updates a
+	// second for 20-30 samples
+	static struct
+	{
+		int64_t sampleNs = 0;
+		uint32_t writer = 0;
+		double scale = 0;
+		Frame f;
+	} done[2];
+	if (done[h].sampleNs == hd.sample_ns && done[h].writer == c.writer_pid && done[h].scale == scale) {
+		const FrameNow light = *f;
+		*f = done[h].f;
+		static_cast<FrameNow &>(*f) = light;
+		return true;
+	}
 	HandPose hp;
 	if (!Pose(c, h, scale, &hp))
 		return why("no pose from the joints");
@@ -479,6 +494,8 @@ bool Read(int h, Frame *f)
 	}
 	f->pinchDist = hp.pinchDist;
 	f->tracked = true;
+	done[h].f = *f;
+	done[h].sampleNs = hd.sample_ns, done[h].writer = c.writer_pid, done[h].scale = scale;
 	return true;
 }
 
