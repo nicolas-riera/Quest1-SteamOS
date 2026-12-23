@@ -9,10 +9,11 @@
  *   says they lie, not that a hand holds them) with nothing pressed, pushed or touched for kQuietS. Each
  *   controller's last tracked position is kept as where it was put down; until a hand is seen in front of the user, and
  *   both away from those places (hand_hold.h, MayTake), the controllers stay shown where they lie (UpdateHand).
- * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick) or turns
- *   faster than kPickupAngular for two updates in a row. In hands mode the controllers sleep: both come from
- *   libossdk through q1handsd, a touch as the start of a use (controller_events), never a level.
- *   And when a hand stays where a controller was put down: it holds it (hand_hold.h).
+ * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick), never on a
+ *   motion alone (user, 2026-12-23: "a touch or a button"). In hands mode the controllers sleep: it comes from libossdk
+ *   through q1handsd, as the start of a use (controller_events), never a level.
+ *   A try also ends when a hand stays where a controller was put down (it holds it, hand_hold.h), but only while no hand
+ *   has become a device: the controllers are still the ones shown then, so nothing switches for the user.
  * - a try that ends without any hand having become a device is not made again before a controller moves (user,
  *   2026-12-02: holding a controller still, the mode went back and forth every second).
  */
@@ -20,7 +21,7 @@
 // down for sure.
 constexpr double kQuietS = 2.0;        // awake
 constexpr double kQuietAsleepS = 1.5;
-constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s)
+constexpr double kPickupAngular = 0.5; // rad/s (~30 deg/s): in use, for the way to the hands
 // No controller listed by libossdk for that long (with the head tracked): the hands, auto switch or not. libossdk
 // lists a controller while it is powered and paired; one with dead batteries leaves the list.
 constexpr double kUnlistedS = 5.0;
@@ -79,11 +80,9 @@ void State::UpdateMode(double now)
 			c.restSure = c.haveRest && c.putDown.Lay();
 			c.nearAt = -10;
 			c.everActive = false;
-			c.moveTicks = 0;
 			c.eventsBaseSet = false;
 			c.wmrRestPos = {c.wmr.place[0], c.wmr.place[1], c.wmr.place[2]};
 			c.wmrHaveRest = c.wmrActive && c.wmr.havePlace;
-			c.wmrMoveTicks = 0;
 			c.held.Reset();
 			c.holding = false;
 		}
@@ -113,8 +112,7 @@ void State::UpdateMode(double now)
 		}
 	};
 	// The Windows Mixed Reality controllers (wmr.cpp) take part as the Touch ones: put down (the firmware's rest, or
-	// still) they let the hands come, a new press on one (or, with the automatic switch, picking it up) brings the
-	// controllers back, and one that connects too (wmr_mode.h). Until 2026-12-20 none could be connected for the hands to
+	// still) they let the hands come, a new press on one brings the controllers back, and one that connects too (wmr_mode.h). Until 2026-12-20 none could be connected for the hands to
 	// come automatically, and from the quick menu they stayed, in 3DoF, while the hands came (user).
 	const bool wmr = Quest1WmrConnected();
 	auto wmrPressed = [&](const Hand &c) { return c.wmr.connected && c.wmr.what && !c.wmrWhatBefore; };
@@ -222,17 +220,16 @@ void State::UpdateMode(double now)
 	} else {
 		for (int h = 0; h < 2; h++) {
 			Hand &c = hands[h];
-			c.moveTicks = c.ctrlAwake && c.angSpeed > kPickupAngular ? c.moveTicks + 1 : 0;
-			c.wmrMoveTicks = c.wmr.connected && !c.wmr.asleep && c.wmr.angSpeed > kPickupAngular ? c.wmrMoveTicks + 1 : 0;
-			if (c.touched || c.moveTicks >= 2) {
-				toControllers(h, c.touched ? c.touchedWhat : "picked up");
+			// a touch or a button, never a motion alone (user, 2026-12-23): a knock on the table is no use of a controller
+			if (c.touched) {
+				toControllers(h, c.touchedWhat);
 				break;
 			}
-			if (wmrPressed(c) || c.wmrMoveTicks >= 2) {
-				toControllers(h, wmrPressed(c) ? c.wmr.what : "WMR controller picked up");
+			if (wmrPressed(c)) {
+				toControllers(h, c.wmr.what);
 				break;
 			}
-			if (c.holding) {
+			if (c.holding && !hands[0].everActive && !hands[1].everActive) {
 				toControllers(-1, h ? "the right hand holds a controller" : "the left hand holds a controller", true);
 				break;
 			}

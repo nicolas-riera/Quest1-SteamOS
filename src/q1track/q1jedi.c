@@ -201,11 +201,8 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *h, uint32_t
 		r = real(h, generation, step, info, count);
 		timeout_ms -= step;
 	} while (r == -110 && timeout_ms);
-	if (!r) {
-		pthread_mutex_lock(&g_pick_lock);
-		q1pick_list(&g_pick, info, *count, now_us());
-		pthread_mutex_unlock(&g_pick_lock);
-	}
+	/* its list came through syncboss_input_enumerate above (the library calls it by its exported name). Picked from once more, the
+	 * controllers put aside counted as off, and a press on them did nothing (worn, 2026-12-23) */
 	return r;
 }
 

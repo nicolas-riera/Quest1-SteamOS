@@ -382,9 +382,9 @@ is pressed again and again (the stream stall test with a game's menu opened and 
 
 ## 9. Quest 2 Touch controllers (2026-12-23, issue #77)
 
-Status: **written and unit-tested off the headset, never run on one.** No Quest 2 controller has been paired with this
-port. [R] below = read in the binaries or in other people's code, [G] = guess. The owner has a left Quest 2 controller
-only: the right one goes through the same code (the unit tests cover both sides) but will not be checked for real.
+Status: **the left one works, worn by the owner on 2026-12-23** (render model, tracking, buttons, Steam Link VR). The
+right one goes through the same code and the unit tests cover both sides, but the owner has none: **never tried**. [R] below =
+read in the binaries or in other people's code, [G] = guess.
 
 ### What Meta's Quest 1 software needs (read, after github.com/Juspertinry/q2ctrl-module)
 
@@ -419,6 +419,9 @@ Around it:
 
 * `fakelogd` adds the device type to `/run/q1track/controllers`, and keeps one controller a hand (the one that connected
   last): before, a replaced controller stayed listed until a reboot.
+* The thumb rest: a Jedi sends its touches in two bytes, bits 0-4 the touches (A/X, B/Y, stick, trigger, thumb rest), 5-9
+  the proximity in the same order (seen on the wire: `21 00`, `20 02`, `21 02`), where LCON sends one. `q1jedi_touches`
+  decodes them; Monado, the driver and vrlink already knew the thumb rest.
 * `driver_quest1` (`controller_kind.h`): a hand holding a Quest 2 controller keeps its device (serial, `oculus_touch`
   type, input profile, bindings) and gets the model number "Oculus Quest2 (… Controller)" [G: the name], SteamVR's own
   `oculus_quest2_controller_left/right` render model and that model's tip. Its aim and grip poses are the same as the
@@ -430,12 +433,27 @@ Around it:
 ### Limits and unknowns
 
 * Meta mode only (the default). In IMU mode Monado loads `libsyncboss` itself, without this library.
-* **One controller a hand.** Meta's Android unpairs the old one when it pairs another; our pairing does not [R]. Unpair
-  the Quest 1 controller of that hand before pairing a Quest 2 one.
-* Thumb rest touch: LCON's decoding never sets it and the Jedi entry uses LCON's, so probably no thumb rest [G].
 * Pointing direction: the IMU mounting of `controllers.cpp` (and a saved calibration) was made on a Quest 1 controller;
   a Quest 2 one may point off by some degrees [G]. The calibration is per hand, not per kind.
-* `ovrstub` still tells `trackingservice` controller model 2; whether that matters for a Jedi is not known [G].
+* `ovrstub` still tells `trackingservice` controller model 2; the left Jedi is tracked all the same.
+
+### A Quest 1 and a Quest 2 controller for the same hand
+
+Both can stay paired, and both can be on. Meta's service takes one controller a hand, the first that connects, and holds on
+to it; with two on, the first version showed neither, or the Quest 1 controller drawn as a Quest 2 one (worn, 2026-12-23). So:
+
+* **The last one a button was pressed on is the one in use** (`src/q1track/q1ctlpick.h`; the owner's rule: between two
+  controllers a button only, never a touch or a motion). A trigger or a grip pulled half way is a press. The one in use must
+  have been left alone for 0.5 s, the other for 0.3 s before its press, and 1.5 s pass between two changes.
+* `libq1jedi`, in the sensors HAL, reports the other one as off and keeps its records back. It stands between the HAL and
+  `libsyncboss` for the list, the wait for a change and the stream. The wait asks for the list through the library's exported
+  name, so **the list is picked from once, there**: picked from twice, the controller put aside read as really off, and its
+  button did nothing (the first version, worn).
+* `ovrstub` announces one controller a hand (`ovr_pick`), and tells `trackingservice` that the hand's controller left before
+  it announces the next: without that the service kept the first one.
+* `driver_quest1` takes the kind from the controller that is connected (`HandType`), not from the first line of the list.
+
+Changing the battery from one to the other works too, about 6 s, without a restart.
 
 ### Test plan (left Quest 2 controller)
 

@@ -48,6 +48,10 @@ static void hand(int side)
 	CHECK("a press may change it", q1pick_choice(&p));
 	CHECK("what it sends is not passed on", !record(&p, q1, 0, 1, 20, &changed) && !changed);
 	CHECK("what the others send is", record(&p, q2, 0, 1, 20, &changed) && record(&p, far, 1, 1, 20, &changed) && !changed);
+	/* a list is picked from once: the same one given again would say that the other is off, and its press would be nothing */
+	entry(0, q1, side, 2, 1), entry(1, q2, side, 4, 1), entry(2, far, other, 2, 1);
+	q1pick_list(&p, info[0], 3, 20500000);
+	CHECK("still both on, to the one that picks", q1pick_choice(&p) && q1pick_find(&p, q1)->on);
 	/* the trigger touched, then pulled */
 	CHECK("a light pull is no press", !record(&p, q1, 0, 0.7f, 21, &changed) && !changed);
 	CHECK("a pull is", record(&p, q1, 0, 0.3f, 22, &changed) && changed);
