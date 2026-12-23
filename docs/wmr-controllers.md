@@ -1073,6 +1073,15 @@ Five things went wrong on the headset, each fixed and in a test:
 | hidden, the controller was "held", not carried on by Meta | unworn, the controllers' update gives Meta's pose 10 times a second; a pose 0.1 s old reset the link | the link learns from Meta's fresh poses only (20 ms), is forgotten when Meta lets the controller go or says nothing for 1 s, and Meta's pose is used up to 0.25 s old (wmr_sandbox's `standin10`: 63 mm off before, 4 mm now) |
 | after the hotswap from the real Touch controller, Meta's pose 0.26 to 1.3 m off | Meta's tracker went on from where the real one was and never found the drawn LEDs | the Touch controller is listed disconnected for 0.5 s as a stand-in begins: Meta's tracker starts it over (`q1wmr_hal_vt_step`) |
 
+**No pose of Meta's after a restart of its stack (2026-12-23, found with the made-up Touch controller; every controller had it).** The HAL
+listed ours, its calibration was asked for, 500 IMU records a second went in, and Meta's tracker had 0 poses: each `onStatus` of ovrstub
+ended in `BR_DEAD_REPLY`. trackingservice finds ovrstub's `OVRRemoteService` as it starts, registers its callback there, then puts a
+service of its own under the same name ("ALREADY REGISTERED, OVERRIDE"), for libossdk. When it ends, the name is gone with it: the next
+trackingservice found nobody, and was told of no controller until the headset restarted. ovrstub registers its own again half a second
+after trackingservice's end (`ovr_remote_gone`). Worn, two restarts of the stack in a row: the callback registered each time. Then the WMR
+controller, with no Touch controller on: 812 poses of Meta's in 10 s, 324 to 490 seen by the cameras, 11 mm (median) from ours, carried on
+for 4.9 to 5.7 s of each 10 s.
+
 A restart of Meta's stack with nobody wearing the headset can leave the cameras without frame sync ("stale frame sync",
 "Frame marked invalid by frame time stamper") until the panels come on (hand-tracking.md, 2026-12-02); that was not these
 libraries: putting the headset on for a few seconds brought the head back each time.

@@ -132,7 +132,7 @@ static int restart_to, restart_phase; /* phase 1: in SLEEP, 2: in RUNNING on the
 #define MAXCLIENTS 32
 static struct client {
 	uint32_t handle;
-	int used, notified;
+	int used, notified, pid;
 } clients[MAXCLIENTS];
 
 static void logf_(const char *fmt, ...)
@@ -342,7 +342,7 @@ static void notify_all(void)
 			notify_client(i);
 }
 
-static void add_client(uint32_t handle)
+static void add_client(uint32_t handle, int pid)
 {
 	int i, freeslot = -1;
 	for (i = 0; i < MAXCLIENTS; i++) {
@@ -360,6 +360,7 @@ static void add_client(uint32_t handle)
 	clients[freeslot].handle = handle;
 	clients[freeslot].used = 1;
 	clients[freeslot].notified = 0;
+	clients[freeslot].pid = pid;
 	/* keep the remote node alive after the transaction buffer is freed, and hear about its death */
 	bc_handle(BC_INCREFS, handle);
 	bc_handle(BC_ACQUIRE, handle);
@@ -513,6 +514,8 @@ static struct rctl {
 	int evfd[2];
 } rctl[2];
 static uint32_t remote_cb; /* IRemoteServiceStatusCallback handle, 0 = none */
+static int remote_pid;     /* who registered it: trackingservice */
+static int remote_back;    /* looks (10 a second) until OVRRemoteService is registered again, 0 = none (ovr_remote_gone) */
 
 static void p_status(struct parcel *p, const struct rctl *c, int state)
 {
@@ -727,6 +730,7 @@ static void remote_txn(const struct binder_transaction_data *t, struct rd *r, st
 			bc_handle(BC_INCREFS, h);
 			bc_handle(BC_ACQUIRE, h);
 			remote_cb = h;
+			remote_pid = t->sender_pid;
 			/* a new trackingservice (restarted): it has none of the controllers yet */
 			for (int i = 0; i < 2; i++)
 				rctl[i].announced = rctl[i].fd_given = rctl[i].ticks = 0;
@@ -787,7 +791,7 @@ static void handle_txn(const struct binder_transaction_data *t)
 			int ok;
 			uint32_t h = first_handle(t, &ok);
 			if (ok)
-				add_client(h);
+				add_client(h, t->sender_pid);
 			else
 				logf_("vrpowermanager: registerClient without a binder");
 		} else if (s && s->kind == K_REMOTE) {
@@ -812,6 +816,32 @@ static void handle_txn(const struct binder_transaction_data *t)
 			notify_client(i);
 }
 
+static int loop(int want_reply, int32_t *reply_status);
+
+static int add_service(int i)
+{
+	struct parcel p = {0};
+	p_token(&p, "android.os.IServiceManager");
+	p_str16(&p, svcs[i].name);
+	p_binder(&p, (uintptr_t)(i + 1));
+	p_i32(&p, 1); /* allowIsolated */
+	p_i32(&p, 8); /* DUMP_FLAG_PRIORITY_DEFAULT */
+	int32_t st = -1;
+	if (bc_txn(BC_TRANSACTION, 0, SVC_MGR_ADD_SERVICE, TF_ACCEPT_FDS, &p) < 0 || loop(1, &st) < 0 || st != 0) {
+		logf_("addService(%s) failed (status %d)", svcs[i].name, st);
+		return 0;
+	}
+	return 1;
+}
+
+/* For the next trackingservice (ovr_remote_gone) */
+static void remote_register(void)
+{
+	for (int i = 0; i < NSVC; i++)
+		if (svcs[i].kind == K_REMOTE && svcs[i].enabled && add_service(i))
+			logf_("OVRRemoteService: registered again, trackingservice's own ended with it");
+}
+
 /* Process incoming commands. With want_reply, return after BR_REPLY (0) or a failure (-1). */
 static int loop(int want_reply, int32_t *reply_status)
 {
@@ -825,6 +855,8 @@ static int loop(int want_reply, int32_t *reply_status)
 			if (errno == EINTR) {
 				if (look && !want_reply) {
 					look = 0;
+					if (remote_back && --remote_back == 0)
+						remote_register();
 					if (!tick && remote_changed()) {
 						remote_reload();
 						if (!then_pending)
@@ -949,6 +981,9 @@ static int loop(int want_reply, int32_t *reply_status)
 					binder_uintptr_t cookie;
 				} w = {BC_DEAD_BINDER_DONE, cookie};
 				bwrite(&w, sizeof(w));
+				if (cookie >= 1 && cookie <= MAXCLIENTS && clients[cookie - 1].used &&
+				    ovr_remote_gone(clients[cookie - 1].pid, remote_pid))
+					remote_cb = 0, remote_pid = 0, remote_back = OVR_REMOTE_BACK_LOOKS;
 				drop_client((int)cookie - 1, "client died");
 				break;
 			}
@@ -1072,18 +1107,8 @@ int main(int argc, char **argv)
 				   in_list(extra, svcs[i].name)) && !in_list(skip, svcs[i].name);
 		if (!svcs[i].enabled)
 			continue;
-		struct parcel p = {0};
-		p_token(&p, "android.os.IServiceManager");
-		p_str16(&p, svcs[i].name);
-		p_binder(&p, (uintptr_t)(i + 1));
-		p_i32(&p, 1); /* allowIsolated */
-		p_i32(&p, 8); /* DUMP_FLAG_PRIORITY_DEFAULT */
-		int32_t st = -1;
-		if (bc_txn(BC_TRANSACTION, 0, SVC_MGR_ADD_SERVICE, TF_ACCEPT_FDS, &p) < 0 ||
-		    loop(1, &st) < 0 || st != 0) {
-			logf_("addService(%s) failed (status %d)", svcs[i].name, st);
+		if (!add_service(i))
 			continue;
-		}
 		nreg++;
 		if (verbose)
 			logf_("registered %s (%s)", svcs[i].name, svcs[i].desc);
