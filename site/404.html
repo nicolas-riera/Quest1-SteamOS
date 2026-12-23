@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Page not found</title>
+<script>
+// GitHub Pages serves this for an address with nothing at it. Each language had its own page once (/fr/): the one page
+// is asked for that language.
+(function () {
+  var langs = ['bg', 'cs', 'da', 'de', 'el', 'es', 'es-419', 'fi', 'fr', 'hu', 'id', 'it', 'ja', 'ko', 'nb', 'nl', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'vi', 'zh-CN', 'zh-TW'];
+  var old = /^(.*\/)([^\/]+)\/?$/.exec(location.pathname.replace(/\/index\.html$/, '/'));
+  if (old && langs.indexOf(old[2]) >= 0) location.replace(old[1] + '?lang=' + old[2] + location.hash);
+})();
+</script>
+</head>
+<body>
+<p>Page not found. <a href="/Quest1-SteamOS/">Quest1-SteamOS</a></p>
+</body>
+</html>

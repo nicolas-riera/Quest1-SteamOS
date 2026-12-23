@@ -1,13 +1,13 @@
-// Every page of the site in a real browser (tests/test_site.py): each picture must have a size, the film must have data,
+// The site's page in each language in a real browser (tests/test_site.py): each picture must have a size, the film must have data,
 // the fonts must load and nothing may answer an error. Nothing outside the machine is asked (covers, contributors).
-//   node site_browser.mjs <chrome> <base address> <page>...
+//   node site_browser.mjs <chrome> <base address> <language>...
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 if (typeof WebSocket === 'undefined') process.exit(77);
-const [chrome, base, ...pages] = process.argv.slice(2);
+const [chrome, base, ...languages] = process.argv.slice(2);
 const profile = mkdtempSync(join(tmpdir(), 'q1site-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox', '--remote-debugging-port=0',
@@ -39,14 +39,15 @@ try {
   await send('Network.enable');
   for (const width of [1280, 390]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 600 });
-    for (const page of pages) {
-      at = `${page} at ${width}px`;
-      // the English page stays English when asked so
-      await send('Page.navigate', { url: base + page + '?lang=en' });
+    for (const lang of languages) {
+      at = `${lang} at ${width}px`;
+      await send('Page.navigate', { url: base + '?lang=' + lang });
       await sleep(150);
       const bad = await evaluate(`(async () => {
         await new Promise((r) => (document.readyState === 'complete' ? r() : addEventListener('load', r)));
         const bad = [];
+        for (let i = 0; i < 100 && document.documentElement.lang !== '${lang}'; i++) await new Promise((r) => setTimeout(r, 100));
+        if (document.documentElement.lang !== '${lang}') bad.push('the words did not come');
         for (const img of document.querySelectorAll('img')) {
           if (img.closest('.wall, .people')) continue;
           img.loading = 'eager';
@@ -95,5 +96,5 @@ try {
   await sleep(500);
   try { rmSync(profile, { recursive: true, force: true }); } catch (e) { /* the browser still holds it */ }
 }
-console.log(failures.join('\n') || `${pages.length} pages fine`);
+console.log(failures.join('\n') || `${languages.length} languages fine`);
 process.exit(failures.length ? 1 : 0);
