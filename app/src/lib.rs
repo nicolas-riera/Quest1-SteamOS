@@ -21,7 +21,9 @@ pub const VERSION: &str = match option_env!("Q1_VERSION") {
 };
 
 /// The licences of what the app is made of (licences.py, by build.sh).
-pub const LICENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/licences.txt"));
+pub fn licences() -> Vec<u8> {
+    zstd::decode_all(&include_bytes!(concat!(env!("OUT_DIR"), "/licences.zst"))[..]).unwrap_or_default()
+}
 
 /// Tells the program that it is the one with the window, watched by the one that started it (main.rs).
 pub const WINDOW: &str = "--window";

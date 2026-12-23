@@ -53,11 +53,16 @@ fn main() {
     // Google's adb and fastboot for this system, when build.sh fetched them
     println!("cargo:rerun-if-changed=platform-tools");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    let mut tools = String::from("static FILES: &[(&str, &[u8])] = &[\n");
+    // (compressed: a third of their size) name, size, data
+    let mut tools = String::from("static FILES: &[(&str, usize, &[u8])] = &[\n");
     let mut found: Vec<_> = fs::read_dir(root.join("platform-tools").join(&os)).into_iter().flatten().map(|e| e.unwrap().path()).collect();
     found.sort();
     for p in &found {
-        tools += &format!("    ({:?}, include_bytes!({:?})),\n", p.file_name().unwrap().to_str().unwrap(), p.to_str().unwrap());
+        let name = p.file_name().unwrap().to_str().unwrap();
+        let data = fs::read(p).unwrap();
+        let small = out.join(format!("{name}.zst"));
+        fs::write(&small, zstd::bulk::compress(&data, 19).unwrap()).unwrap();
+        tools += &format!("    ({name:?}, {}, include_bytes!({:?})),\n", data.len(), small.to_str().unwrap());
     }
     if found.is_empty() {
         println!("cargo:warning=no platform-tools/{os}: the program will use the adb and fastboot of the PATH (app/build.sh fetches them)");
@@ -66,7 +71,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=licences.txt");
     let licences = fs::read_to_string("licences.txt").unwrap_or_else(|_| "A development build: app/licences.py writes the licences.\n".into());
-    write_if_new(&out.join("licences.txt"), &licences);
+    fs::write(out.join("licences.zst"), zstd::bulk::compress(licences.as_bytes(), 19).unwrap()).unwrap();
     if os == "windows" {
         // the file's own icon and name, in the Explorer and the task bar
         let version = env::var("Q1_VERSION").unwrap_or("0.0.0".into());

@@ -1336,7 +1336,7 @@ fn wire(ui: &Main) {
     a.on_open_issue(|| sys::open(format!("{}/issues/new/choose", web::REPO)));
     a.on_open_licences(|| {
         let p = sys::cache_dir().join("licences.txt");
-        if std::fs::write(&p, crate::LICENCES).is_ok() {
+        if std::fs::write(&p, crate::licences()).is_ok() {
             sys::open(p);
         }
     });

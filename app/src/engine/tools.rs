@@ -24,12 +24,13 @@ pub fn tools() -> &'static Tools {
     T.get_or_init(|| {
         let dir = sys::cache_dir().join("platform-tools");
         let _ = std::fs::create_dir_all(&dir);
-        for (name, data) in FILES {
+        for (name, size, data) in FILES {
             let p = dir.join(name);
-            if std::fs::metadata(&p).is_ok_and(|m| m.len() == data.len() as u64) {
+            if std::fs::metadata(&p).is_ok_and(|m| m.len() == *size as u64) {
                 continue;
             }
             let new = dir.join(format!("{name}.new"));
+            let Ok(data) = zstd::decode_all(*data) else { continue };
             let _ = std::fs::write(&new, data);
             #[cfg(unix)]
             {
