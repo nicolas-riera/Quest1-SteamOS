@@ -470,7 +470,7 @@ impl Copy<'_> {
             }
             (self.tell)(Event::Done(step.into()));
         }
-        self.agent.post("/copied", &json!({}))?;
+        self.patient(&lost, || self.agent.post("/copied", &json!({})))?;
         Ok(h)
     }
 }
