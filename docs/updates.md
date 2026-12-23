@@ -215,6 +215,20 @@ On the owner's own installation (2026-12-23) the byte of `boot_a` went 0x3F, ...
 `quest1-update-confirm.service` started only with a version on trial. It starts each time now; run by hand there it wrote 0x67 in both
 copies of the table (0x40 set, the count left at 4), as Android's own boot control does.
 
+**A boot image that does not start, tried on the headset (2026-12-24).** An update made on purpose of a boot image whose system only
+restarts, installed as any other (`tools/pack-local.py`, then the app's own update). Slot `a` was put on trial with 7 starts, `b` said to run
+well; the headset restarted by itself seven times, the bootloader took `b`, and SteamOS answered on the USB network **2 min 35 s** after the
+restart. It started the version in use, named the failed one ("has a boot image that does not start"), wrote the right image back to `a` (the
+same sum as before the test), gave it 7 starts again and removed the failed version. Nobody touched the headset. A slot whose image is so
+broken that the kernel hangs instead of restarting was not tried: that one needs the power button, once a start.
+
+**What the same test found first: an update could stop half way.** Its first run ended with "No such file or directory:
+/sys/class/block/sde1/uevent" just after the first slot was marked. A program that closes a disk it wrote to makes udev read the disk's
+partitions again, and all of them are gone for a moment (the kernel's log shows it), `boot_a` too, which the update looks for next. Nothing
+was written wrong: it stopped with both slots good. Now the disk stays open until the update ends, a partition that is not there is looked
+for again for 3 s (`gpt.py`), and udev is told not to watch the headset's own disks (`61-quest1-disk.rules`, device/holo-android-blobs.sh:
+no reading after such a write any more). `tests/test_gpt.py` has both.
+
 ### A repair
 
 The app's "Repair SteamOS" (`update.py install --again --whole`, from the micro Linux; it runs in the system in use too) makes the

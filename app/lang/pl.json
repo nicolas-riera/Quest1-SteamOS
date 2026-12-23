@@ -74,6 +74,7 @@
  "checks-look": "Sprawdzanie gogli",
  "checks-wait": "Ruszamy dalej, gdy wszystko będzie w porządku",
  "check-model": "Model",
+ "check-rates": "Częstotliwość odświeżania",
  "check-battery": "Bateria",
  "check-bootloader": "Bootloader",
  "check-room": "Miejsce na PC",

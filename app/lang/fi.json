@@ -74,6 +74,7 @@
  "checks-look": "Laseja tarkistetaan",
  "checks-wait": "Jatkamme, kun kaikki on kunnossa",
  "check-model": "Malli",
+ "check-rates": "Virkistystaajuus",
  "check-battery": "Akku",
  "check-bootloader": "Bootloader",
  "check-room": "Tilaa koneella",

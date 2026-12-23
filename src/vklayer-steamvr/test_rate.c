@@ -12,7 +12,8 @@ static int fails;
 int main(void)
 {
 	// as 2.19.3 chains it: the mode first, then the present's id
-	struct { uint32_t sType; const void *pNext; uint32_t n; const uint64_t *ids; } id = {1000294000u, NULL, 1, NULL};
+	// (of the same type here: with two types gcc -O2 may move the writes past the reads, and one build in GitHub's CI crashed)
+	struct q1_present_mode_info id = {1000294000u, NULL, 1};
 	struct q1_present_mode_info mode = {Q1_STYPE_PRESENT_MODE, &id, 0x51d1500f};
 	CHECK(q1_present_mode(&mode) == 0x51d1500f);
 	mode.pNext = NULL;

@@ -74,6 +74,7 @@
  "checks-look": "헤드셋 확인 중",
  "checks-wait": "모두 해결되면 바로 넘어갑니다",
  "check-model": "모델",
+ "check-rates": "화면 주사율",
  "check-battery": "배터리",
  "check-bootloader": "부트로더",
  "check-room": "PC 저장 공간",

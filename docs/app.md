@@ -12,6 +12,9 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   USB network (`192.168.77.1`, ports 8077 and 22). An Oculus Quest among other devices is taken without a question.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
   so the headset restarts there for a moment. Every Meta build is accepted.
+- **The refresh rates** the panels take are one of the checks' lines, "72, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
+  panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
+  `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.

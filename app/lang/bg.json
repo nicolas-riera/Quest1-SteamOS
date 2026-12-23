@@ -74,6 +74,7 @@
  "checks-look": "Проверка на хедсета",
  "checks-wait": "Продължаваме, щом всичко се оправи",
  "check-model": "Модел",
+ "check-rates": "Честота на опресняване",
  "check-battery": "Батерия",
  "check-bootloader": "Bootloader",
  "check-room": "Място на компютъра",

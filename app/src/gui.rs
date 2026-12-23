@@ -513,6 +513,7 @@ impl State {
             let battery = work::battery(&d);
             let size = if need { backup::estimate(&d) } else { None };
             let build = if peek { engine::tools::getprop(&d.serial, "ro.build.fingerprint") } else { String::new() };
+            let rates = if peek { work::rates(&d) } else { &[] };
             let net = online.join().ok();
             post(move |s| {
                 s.free = free;
@@ -521,6 +522,9 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
+                if !rates.is_empty() {
+                    s.facts.rates = rates;
+                }
                 s.estimate = size.or(s.estimate);
                 if !build.is_empty() {
                     s.build = build;

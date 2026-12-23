@@ -74,6 +74,7 @@
  "checks-look": "Vérification du casque",
  "checks-wait": "On continue dès que tout est réglé",
  "check-model": "Modèle",
+ "check-rates": "Fréquence d'affichage",
  "check-battery": "Batterie",
  "check-bootloader": "Bootloader",
  "check-room": "Place sur ce PC",

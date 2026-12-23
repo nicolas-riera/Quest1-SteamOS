@@ -1,7 +1,7 @@
 """The headset's boot partitions, for updates (installer/update.py). Only boot_a and boot_b are ever written, and only
 when they already hold an image of ours: a headset that still has Meta's boot image (the development layout, started with
 `fastboot boot`) is never touched."""
-import glob, gzip, hashlib, os, struct, zlib
+import gzip, hashlib, os, struct, zlib
 
 import gpt
 from q1net import Error, log
@@ -23,11 +23,8 @@ def cmdline_slot():
 def partition(name):
     if PARTS:
         return os.path.join(PARTS, name)
-    for u in glob.glob("/sys/class/block/*/uevent"):
-        with open(u) as f:
-            if "PARTNAME=%s\n" % name in f.read():
-                return "/dev/" + u.split("/")[4]
-    return None
+    p = gpt.find(name)
+    return "/dev/" + os.path.basename(p) if p else None
 
 
 def _disk():

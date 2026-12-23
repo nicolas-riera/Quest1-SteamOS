@@ -74,6 +74,7 @@
  "checks-look": "กำลัง​ตรวจ​สอบ​เฮด​เซ็ต",
  "checks-wait": "จะ​ไป​ต่อ​เมื่อ​ทุก​อย่าง​เรียบร้อย",
  "check-model": "รุ่น",
+ "check-rates": "อัตรารีเฟรช",
  "check-battery": "แบตเตอรี่",
  "check-bootloader": "บูต​โหลด​เด​อร์",
  "check-room": "พื้นที่​บน PC นี้",

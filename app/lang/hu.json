@@ -74,6 +74,7 @@
  "checks-look": "A headset ellenőrzése",
  "checks-wait": "Folytatjuk, amint minden rendben",
  "check-model": "Modell",
+ "check-rates": "Képfrissítési gyakoriság",
  "check-battery": "Akkumulátor",
  "check-bootloader": "Bootloader",
  "check-room": "Hely a PC-n",

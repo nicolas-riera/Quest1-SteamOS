@@ -74,6 +74,7 @@
  "checks-look": "Başlık denetleniyor",
  "checks-wait": "Her şey tamam olunca devam edeceğiz",
  "check-model": "Model",
+ "check-rates": "Yenileme hızı",
  "check-battery": "Pil",
  "check-bootloader": "Önyükleyici",
  "check-room": "Bilgisayarda yer",

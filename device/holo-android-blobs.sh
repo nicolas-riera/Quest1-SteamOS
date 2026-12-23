@@ -40,12 +40,15 @@ echo -n /run/fw > /sys/module/firmware_class/parameters/path
 # A file missing there: the kernel asks user space for it (FW_LOADER_USER_HELPER_FALLBACK) and nobody has it. Without
 # ueventd nobody answered either, and each such request lasted the whole timeout: the modem, whose optional debug policy
 # (msadp) is an empty file, started 2 s late at each boot, the Wi-Fi with it. udev answers "no" at once (2026-12-21).
-R=/etc/udev/rules.d/60-quest1-firmware.rules
-L='SUBSYSTEM=="firmware", ACTION=="add", ATTR{loading}="-1"'
-if [ "$(cat $R 2>/dev/null)" != "$L" ]; then
-	echo "$L" > $R
+rule() { # name, its one line
+	[ "$(cat /etc/udev/rules.d/$1 2>/dev/null)" = "$2" ] && return
+	echo "$2" > /etc/udev/rules.d/$1
 	udevadm control --reload 2>/dev/null || true
-fi
+}
+rule 60-quest1-firmware.rules 'SUBSYSTEM=="firmware", ACTION=="add", ATTR{loading}="-1"'
+# udev reads a disk's partitions again when a program that wrote to the disk closes it, and all of them go away for a moment: on the
+# headset's own storage only our updates write there (installer/gpt.py), a few bits of a table whose partitions stay the same (2026-12-24)
+rule 61-quest1-disk.rules 'SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", DEVPATH=="*.ufshc/*", OPTIONS+="nowatch"'
 echo 2 > /sys/class/firmware/timeout   # (before udev runs)
 
 # HAL selection normally comes from ro.hardware/ro.board.platform: point the defaults at the Qualcomm HALs

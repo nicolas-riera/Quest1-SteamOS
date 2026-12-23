@@ -74,6 +74,7 @@
  "checks-look": "Headset wird geprüft",
  "checks-wait": "Es geht weiter, sobald alles passt",
  "check-model": "Modell",
+ "check-rates": "Bildwiederholrate",
  "check-battery": "Akku",
  "check-bootloader": "Bootloader",
  "check-room": "Platz auf dem PC",
