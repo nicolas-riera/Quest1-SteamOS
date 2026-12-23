@@ -183,13 +183,17 @@ pub fn close_files() {
 
 #[cfg(windows)]
 fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
-    use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W};
+    use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W, WNetGetConnectionW};
     use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
     let remote = format!(r"\\{HOST}\{share}");
-    if let Ok(at) = std::fs::read_to_string(mounted())
-        && std::path::Path::new(at.trim()).exists()
-    {
-        return Ok(at.trim().to_string());
+    // open already, by us or by the user's own hand: that one
+    for c in 'D'..='Z' {
+        let (mut name, mut n) = ([0u16; 260], 260u32);
+        let known = unsafe { WNetGetConnectionW(sys::wide(format!("{c}:")).as_ptr(), name.as_mut_ptr(), &mut n) } == 0;
+        let name = String::from_utf16_lossy(&name);
+        if known && name.trim_end_matches('\0').eq_ignore_ascii_case(&remote) && std::path::Path::new(&format!("{c}:\\")).exists() {
+            return Ok(format!("{c}:\\"));
+        }
     }
     let used = unsafe { GetLogicalDrives() };
     for c in "QRSTUVWXYZPONMLKJIHGFE".chars() {
