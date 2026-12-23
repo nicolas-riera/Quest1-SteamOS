@@ -394,6 +394,10 @@ impl State {
         self.ui().global::<App>().set_usb_denied(self.seen.devices.iter().any(|d| d.mode == scan::Mode::Denied));
         match ready.len() {
             0 if others.is_empty() || asking => {
+                if self.seen.installer && self.job.is_none() {
+                    // a backup that was cancelled as the headset started, or whose app ended: nothing else brings it back
+                    std::thread::spawn(work::leave_idle);
+                }
                 let lost = !sys::has_driver() && self.seen.devices.is_empty();
                 if self.page != Page::Driver && !(lost && self.page == Page::Connect) {
                     self.turn(Page::Connect, 0);

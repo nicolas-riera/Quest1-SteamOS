@@ -267,6 +267,10 @@ impl Work {
                 if !self.serial.is_empty() && tools::adb_devices().iter().any(|(s, st)| *s == self.serial && st == "device") {
                     let _ = tools::adb(&self.serial, &["reboot", "bootloader"], 20);
                     asked = Some(Instant::now());
+                } else if super::agent::answers() {
+                    // the cable was out as the installer was told to restart
+                    let _ = Agent::default().post("/reboot", &json!({"target": "bootloader"}));
+                    asked = Some(Instant::now());
                 } else if headset::link() != headset::Link::Nothing {
                     headset::to_bootloader();
                     asked = Some(Instant::now());
@@ -602,6 +606,26 @@ pub fn leave() {
     }
 }
 
+/// The same for one found there, that no work of this app is waiting for. One that is half installed or half restored stays: what it
+/// would start is not whole.
+pub fn leave_idle() {
+    static ONE: AtomicBool = AtomicBool::new(false);
+    if ONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let agent = Agent::default();
+    if agent.get("/info").is_ok_and(|i| idle(&i)) {
+        crate::logs::line("a headset waits in the installer for nothing: it restarts");
+        let _ = agent.post("/reboot", &json!({"target": ""}));
+    }
+    ONE.store(false, Ordering::Relaxed);
+}
+
+/// (a copy that another program makes says "copying")
+fn idle(info: &Value) -> bool {
+    info["system"] != "partial" && (info["job"].is_null() || info["job"] == "backup" && info["state"] == "done")
+}
+
 /// What the checks need of the headset. The bootloader's part is read once: it takes a restart.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
@@ -741,6 +765,24 @@ mod tests {
         assert_eq!(ask("rollback", "failed"), ["/rollback"]);
         assert_eq!(ask("repair", "done"), ["/rollback"]);
         assert_eq!(ask("backup", "copying"), ["/copied", "/rollback"]);
+    }
+
+    #[test]
+    fn never_another_headset() {
+        let quest = |_: &str| Some(scan::PRODUCT.to_string());
+        let (a, b) = ("A".to_string(), "B".to_string());
+        assert!(mine("A", &[], &a, quest) && !mine("A", &[], &b, quest));
+        let others = [b.clone()];
+        assert!(mine("", &others, &a, quest) && !mine("", &others, &b, quest), "B waited in its bootloader before A came there");
+        assert!(!mine("", &[], &a, |_| Some("hollywood".into())) && !mine("", &[], &a, |_| None));
+    }
+
+    #[test]
+    fn a_headset_left_in_the_installer() {
+        let info = |system: Option<&str>, job: Option<&str>, state: &str| idle(&json!({"system": system, "job": job, "state": state}));
+        assert!(info(None, None, "idle") && info(None, Some("backup"), "done") && info(Some("steamos"), None, "idle"));
+        assert!(!info(None, Some("backup"), "copying"), "the command line makes one");
+        assert!(!info(Some("partial"), None, "idle") && !info(None, Some("restore"), "done") && !info(None, Some("stock"), "failed"));
     }
 
     #[test]

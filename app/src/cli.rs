@@ -401,6 +401,8 @@ impl Cli {
                 Ok(p)
             }
             Err(e) => {
+                // the headset is still in the installer, where neither adb nor fastboot would find it again
+                work::leave();
                 println!("{}", t("nothing-changed"));
                 if matches!(e, Fault::Room(_)) {
                     println!("{}", t("cli-other-folder"));
