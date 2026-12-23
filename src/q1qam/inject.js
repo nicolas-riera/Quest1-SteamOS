@@ -8,7 +8,7 @@
 (async () => {
   'use strict';
   const CFG = window.__q1qamConfig || {};
-  const VERSION = 2;
+  const VERSION = 3;
   const KEY = 100; // not in Steam's tab enum (0..8)
   try { window.__q1qam && window.__q1qam.deinit && window.__q1qam.deinit(); } catch (e) { /* the old one is gone */ }
   const S = { v: VERSION, arrays: new Set(), memos: [], notes: [] };
@@ -207,6 +207,45 @@
         : jsx(Focusable, { focusable: true, onActivate: toggle, style: { padding: '8px 12px' }, children: label });
       return jsx(Section, { children: jsx(Row, { children: btn }) });
     };
+    // The paired Touch controllers (docs/controller-pairing.md): Steam's own settings page lists none of them.
+    const ControllersPanel = () => {
+      const [list, setList] = React.useState([]);
+      const [armed, setArmed] = React.useState(''); // the controller whose Forget was pressed once
+      const last = React.useRef('[]');
+      const disarm = React.useRef(null);
+      const refresh = React.useCallback(() => api('GET', '/controllers').then((r) => {
+        const j = r.ok && Array.isArray(r.j) ? r.j : [];
+        const k = JSON.stringify(j);
+        if (k !== last.current) { last.current = k; setList(j); }
+      }).catch(() => {}), []);
+      React.useEffect(() => {
+        refresh();
+        const t = setInterval(refresh, 2000);
+        return () => { clearInterval(t); clearTimeout(disarm.current); };
+      }, [refresh]);
+      if (!list.length) return null;
+      const act = (c, what) => api('POST', '/controllers', { key: c.key, do: what }).then(refresh).catch(() => {});
+      const forget = (c) => {
+        clearTimeout(disarm.current);
+        if (armed === c.key) { setArmed(''); act(c, 'forget'); return; }
+        setArmed(c.key);
+        disarm.current = setTimeout(() => setArmed(''), 4000);
+      };
+      const button = (key, label, onClick) => (DialogButton
+        ? jsx(DialogButton, { onClick, style: { flex: 1, minWidth: 0 }, children: label }, key)
+        : jsx(Focusable, { focusable: true, onActivate: onClick, style: { flex: 1, padding: '8px 12px' }, children: label }, key));
+      return jsx(Section, { children: list.map((c) => {
+        const twin = list.some((o) => o !== c && o.hand === c.hand);
+        const name = (c.hand === 'left' ? 'Left' : 'Right') + ' controller' + (twin && c.model ? ' (' + c.model + ')' : '');
+        const state = !c.connected ? 'Not connected' : c.battery === null ? 'Connected' : 'Connected, ' + c.battery + ' %';
+        return jsx(Row, { children: jsxs('div', { style: { width: '100%' }, children: [
+          jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }, children: [
+            jsx('div', { children: name }), jsx('div', { style: { opacity: 0.7 }, children: state })] }),
+          jsxs(Focusable, { style: { display: 'flex', gap: '8px' }, 'flow-children': 'row', children: [
+            c.identify ? button('id', 'Identify', () => act(c, 'identify')) : null,
+            button('forget', armed === c.key ? 'Confirm' : 'Forget', () => forget(c))] })] }) }, c.key);
+      }) });
+    };
     // The power LED (docs/power-led.md): the toggle, and the effect with the settings it has, from what q1qamd lists.
     const PRESETS = [['Red', 'ff0000'], ['Orange', 'ff4600'], ['Yellow', 'ffc800'], ['Green', '00ff00'], ['Cyan', '00ffff'],
       ['Blue', '0000ff'], ['Purple', '8000ff'], ['Magenta', 'ff00ff'], ['Pink', 'ff3070'], ['Warm white', 'ff8030'], ['White', 'ffffff']];
@@ -280,6 +319,7 @@
     const entry = {
       key: KEY, strTitle: 'Oculus Quest', title: jsx('div', { children: 'Oculus Quest' }),
       tab: jsx(Boundary, { children: icon }), panel: jsx(Boundary, { children: jsxs(React.Fragment, { children: [jsx(Panel, {}, 'hands'),
+        jsx(Boundary, { name: 'controllers', children: jsx(ControllersPanel, {}) }, 'controllers'),
         haveLed ? jsx(Boundary, { children: jsx(LedPanel, {}) }, 'led') : null] }) }),
       vrPopupSize: 'fit-content', vrLocation: 'quick-access-menu',
     };

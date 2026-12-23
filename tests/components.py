@@ -107,7 +107,7 @@ COMPONENTS = {
     "vaapi": dict(owns=["src/vaapi/"], build="holo", tests=["src/vaapi/test_vp9.c", "tests/test_vaapi.py"], headset="hardware video decode"),
     "xscreen": dict(owns=["src/xscreen/"], build="sdk", tests=[], headset="the desktop screen in VR"),
     "q1handviz": dict(owns=["src/q1handviz/"], build="sdk", tests=[], headset="hand tracking"),
-    "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=["src/q1pairing/test_pair_trigger.cpp"],
+    "q1pairing": dict(owns=["src/q1pairing/"], build="sdk", tests=["src/q1pairing/test_pair_trigger.cpp", "src/q1pairing/test_pair_list.cpp"],
                       headset="controllers (never pair from a test)"),
     "q1-pair-hal": dict(owns=["src/q1pairing/q1pairhal.c", "src/q1pairing/q1hidl.h", "src/q1pairing/test_q1hidl.c"],
                         build="host", lang=C, entries=[("src/q1pairing/q1pairhal.c", ["-std=gnu11"])],
@@ -186,6 +186,7 @@ COMPONENTS = {
                          entries=[("src/lsetest/lsetest.c", [])], tests=[],
                          headset="they are device tests themselves"),
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py", "tests/test_q1qam_settings.py",
+                                                                                   "tests/test_q1qam_controllers.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
