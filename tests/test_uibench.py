@@ -8,6 +8,15 @@ uibench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(uibench)
 
 
+def test_what_it_needs_is_in_the_repository():
+    # 2026-12-23: it was committed without cdplib.py, which was on the development headset only
+    here = os.path.join(ROOT, "tools/headset-dev")
+    for name in ("cdplib.py", "popuplat.py"):
+        assert os.path.exists(os.path.join(here, name)), name
+    src = open(os.path.join(here, "cdplib.py"), encoding="utf-8").read()
+    assert "def pages(" in src and "class WS" in src
+
+
 def line(t, cells, tex=7):
     """A line of the probe: a frame uploaded at t (1 ms) whose cells hold these values, 0 elsewhere"""
     return "%.2f %.2f %d 1920 1080 %s" % (t - 1, t, tex, "".join("%04x" % cells.get(i, 0) for i in range(uibench.CELLS)))
