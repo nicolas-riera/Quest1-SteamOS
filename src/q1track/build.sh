@@ -7,13 +7,13 @@ set -e
 cd "$(dirname "$0")"
 B=/apex/com.android.runtime/lib64/bionic
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
-	-fPIE -pie -nostdlib -nostartfiles -fno-stack-protector -U_FORTIFY_SOURCE \
+	-fPIE -pie -mno-outline-atomics -nostdlib -nostartfiles -fno-stack-protector -U_FORTIFY_SOURCE \
 	-Wl,--dynamic-linker=/system/bin/linker64 -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o q1trackd q1trackd.c $B/libc.so $B/libdl.so $B/libm.so
 ls -la q1trackd
 # q1engines: libtrackingengines.so for trackingservice (q1engines.c), install as /usr/local/lib/q1track/q1engines.so
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
-	-fPIC -shared -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
+	-fPIC -shared -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-Wl,-soname,libtrackingengines.so -Wl,-z,global -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o q1engines.so q1engines.c $B/libc.so $B/libdl.so $B/libm.so
 ls -la q1engines.so
@@ -22,7 +22,7 @@ ls -la q1engines.so
 # are the same in both versions are found there through this library's handle) and on what Meta's depends on.
 S=/android/system/lib64
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
-	-fPIC -shared -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
+	-fPIC -shared -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-Wl,-soname,libq1hexagon72.so -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined -Wl,--no-as-needed \
 	-o q1hexagon.so q1hexagon.c $S/libhexagon.so $S/liblog.so $S/libadsprpc_system.so $B/libc.so $B/libdl.so
 ls -la q1hexagon.so

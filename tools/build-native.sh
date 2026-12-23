@@ -177,8 +177,8 @@ gcc -O2 -o $D/usr/local/bin/xscreen xscreen/xscreen.c xscreen/gamepad.c -lopenxr
 # bionic tools: linked against stubs of bionic's libc.so/libdl.so (the symbols they import; data objects are
 # FILE pointers, 8 bytes as in bionic), resolved by Meta's real ones at run time
 B=$W/bionic; mkdir -p $B
-gcc -std=gnu11 -O2 -fPIE -fno-stack-protector -U_FORTIFY_SOURCE -c -o $B/q1trackd.o q1track/q1trackd.c
-gcc -std=gnu11 -O2 -fPIE -fno-stack-protector -U_FORTIFY_SOURCE -c -o $B/q1handsd.o q1track/q1handsd.c
+gcc -std=gnu11 -O2 -fPIE -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -c -o $B/q1trackd.o q1track/q1trackd.c
+gcc -std=gnu11 -O2 -fPIE -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -c -o $B/q1handsd.o q1track/q1handsd.c
 gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-c -o $B/camtap.o camtap/camtap.c
 gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
@@ -191,6 +191,9 @@ done
 # libc.so fails at start ("cannot locate symbol", first outside install, 2026-11-21; src/q1track/build.sh, the
 # headset's own recipe, links bionic's libm.so too). Which symbols are libm's: those glibc's libm exports.
 nm -u $B/q1trackd.o $B/q1handsd.o $B/camtap.o $B/q1wmrhal.o $B/q1engines.o $B/q1hexagon.o | awk 'NF==2{print $2}' | sort -u > $B/syms
+# The stubs would hide it: gcc's own helpers for atomics are not in bionic, and the program would not start (q1handsd, 2026-12-23:
+# no hands, and the tracking's start counted as failed; found by the first update of a real installed headset)
+if grep '^__aarch64_' $B/syms; then echo "compiled without -mno-outline-atomics (above)" >&2; exit 1; fi
 nm -D --defined-only /usr/lib/libm.so.6 | awk '{sub(/@.*/, "", $3); print $3}' | sort -u > $B/libm-exports
 grep -Fxf $B/libm-exports $B/syms > $B/msyms || true
 { grep -E '^(stdin|stdout|stderr|environ)$' $B/syms | sed 's/.*/void *&;/'
@@ -210,7 +213,7 @@ install -D -m 755 ../device/q1-vrapi-extract.sh $D/usr/local/sbin/q1-vrapi-extra
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o $D/data/local/tmp/libq1camtap.so $B/camtap.o $BL
 # preloaded into Meta's cnss-daemon, so that the Wi-Fi does not start 5 s late (device/holo-android-modem.sh)
-gcc -std=gnu11 -O2 -Wall -Wextra -fPIC -fno-stack-protector -shared -nostdlib -o $D/data/local/tmp/libq1pmclient.so \
+gcc -std=gnu11 -O2 -Wall -Wextra -fPIC -mno-outline-atomics -fno-stack-protector -shared -nostdlib -o $D/data/local/tmp/libq1pmclient.so \
 	q1pmclient/quest1_pmclient.c
 # the CONTROLLER frames' exposure for the WMR controllers (device/holo-wmr.sh preloads it into the sensors HAL); libgcc for the helpers
 # gcc may call (bionic's libc does not export them)
