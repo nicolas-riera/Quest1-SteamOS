@@ -971,3 +971,12 @@ def test_a_boot_oneshot_remains_active():
     early = {n: t for n, t in units.items() if re.search(r"^WantedBy=.*(sysinit|basic)\.target", t, re.M) and "Type=oneshot" in t}
     assert "holo-perf.sh: quest1-cpufreq.service" in early
     assert not [n for n, t in early.items() if not re.search(r"^RemainAfterExit=(yes|true)$", t, re.M)]
+
+
+def test_no_udev_rule_waits_for_systemd_at_the_start():
+    """systemd-run from a rule hangs 90 s when its event comes before systemd answers, and the start waits for udev (2026-12-23)."""
+    for p in sorted(DEVICE.glob("*.sh")):
+        for line in read(p).splitlines():
+            if "RUN+=" in line and "systemd-run" in line and not line.lstrip().startswith("#"):
+                assert 'TEST=="/run/q1-charge-online"' in line, "%s: %s" % (p.name, line)
+    assert "/run/q1-charge-online" in read(DEVICE / "holo-chargesound.sh").split("ExecStart=/usr/local/sbin/q1-chargesound init")[0]
