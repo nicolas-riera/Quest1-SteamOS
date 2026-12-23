@@ -180,24 +180,36 @@ class Blocks:
         if name not in PARTS or not self.writable:
             raise Error("%s is not to be written" % name)
         dev = self.dev(name)
+        if len(body) < 2 * MAP:
+            raise Error("%s: a piece is too short" % name)
         full, zero, at = body[:MAP], body[MAP:2 * MAP], 2 * MAP
-        size, runs = size_of(dev), []  # [(offset, bytes)]
-        for k in range(CHUNK // BLOCK):
+        size, start = size_of(dev), n * CHUNK
+        runs, last = [], -1  # [(offset, [bytes])], where the last one ends
+        body = memoryview(body)
+        k = 0
+        while k < CHUNK // BLOCK:
+            # as many blocks at once as are of one kind: one by one, a piece took a tenth of a second of the headset's Python, and a
+            # restore went at 34 MB/s with the cable and the storage idle (2026-12-23)
             has, nul = full[k >> 3] >> (k & 7) & 1, zero[k >> 3] >> (k & 7) & 1
+            first = k
+            while k < CHUNK // BLOCK and (full[k >> 3] >> (k & 7) & 1, zero[k >> 3] >> (k & 7) & 1) == (has, nul):
+                same = (255 if has else 0, 255 if nul else 0)
+                k += 8 if not k & 7 and (full[k >> 3], zero[k >> 3]) == same else 1
             if not has and not nul:
                 continue
-            off = n * CHUNK + k * BLOCK
-            ln = min(BLOCK, size - off)
-            if ln <= 0:
+            off = start + first * BLOCK
+            if start + (k - 1) * BLOCK >= size:
                 raise Error("%s: a piece behind its end" % name)
+            ln = min((k - first) * BLOCK, size - off)
             b = body[at:at + ln] if has else bytes(ln)
             at += ln if has else 0
             if len(b) != ln:
                 raise Error("%s: a piece is too short" % name)
-            if runs and runs[-1][0] + sum(map(len, runs[-1][1])) == off:
+            if last == off:
                 runs[-1][1].append(b)
             else:
                 runs.append((off, [b]))
+            last = off + ln
         if at != len(body):
             raise Error("%s: a piece is too long" % name)
         with open(dev, "r+b", buffering=0) as f:

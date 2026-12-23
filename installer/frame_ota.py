@@ -153,7 +153,7 @@ def parse_caibx(data):
     raise Error("casync index: table not terminated")
 
 
-def rootfs(src, raucb, net, threads=16, cache=128, ahead=64):
+def rootfs(src, raucb, net, threads=16, cache=128, ahead=64, procs=0):
     """The Frame's rootfs image as a reader (q1net.Pieces): its chunks are downloaded as they are read, each checked
     against its id, which comes from the index in the bundle; raucb was checked against the sha256 pinned in
     sources.json. Returns (reader, manifest text)."""
@@ -178,4 +178,4 @@ def rootfs(src, raucb, net, threads=16, cache=128, ahead=64):
                 return data
             if last:
                 raise Error("chunk %s is corrupt" % cid)
-    return Pieces(ends, load, threads=threads, cache=cache, ahead=ahead), text
+    return Pieces(ends, load, threads=threads, cache=cache, ahead=ahead, procs=procs), text

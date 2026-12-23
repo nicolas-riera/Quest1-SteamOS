@@ -331,7 +331,8 @@ class Context:
         s = self.src["steam_frame_ota"]
         name = "deckard-%s-%s.raucb" % (s["buildid"], s["version"])
         raucb = fetch(s["base"] + s["buildid"] + "/" + name, os.path.join(self.dl, name), s["raucb_sha256"])
-        r, text = frame_ota.rootfs(s, raucb, self.net, cache=32 if self.live else 128)
+        # (a system in use keeps its memory and its processors: an update reads few pieces)
+        r, text = frame_ota.rootfs(s, raucb, self.net, **({"cache": 32} if self.live else {"cache": 256, "ahead": 96, "procs": 16}))
         try:
             im = btrfsread.Image(r)
             log("Steam Frame %s: %s" % (s["version"], frame_ota.manifest_value(text, "update", "version")))

@@ -564,12 +564,11 @@ impl Cli {
         self.erase()?;
         let serial = self.serial();
         let _awake = sys::keep_awake();
-        let steps: &[(&str, f64)] = if from.is_some() {
-            &[("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)]
-        } else {
-            &[("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)]
+        let steps = match &from {
+            Some(p) => backup::steps(p),
+            None => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
         };
-        let (w, bar) = self.work(&serial, steps, copy_name);
+        let (w, bar) = self.work(&serial, &steps, copy_name);
         let r = match &from {
             Some(p) => w.restore(p),
             None => w.stock(),

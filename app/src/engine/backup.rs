@@ -26,6 +26,22 @@ const WORKERS: usize = 3;
 /// is the limit.
 pub const SPEED: u64 = 40_000_000;
 
+/// The steps of putting a backup back, each as long as what it has to read or write. The PC reads its file at some 600 MB/s.
+pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
+    let size = std::fs::metadata(path).map_or(0, |m| m.len());
+    let used = |data: bool| about(path).map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
+    let time = |bytes: u64, speed: u64| (bytes / speed) as f64 + 1.0;
+    vec![
+        ("files", 5.0),
+        ("boot", 45.0),
+        ("check", time(size, 600_000_000)),
+        ("erase", 3.0),
+        ("system", time(used(false), SPEED)),
+        ("data", time(used(true), SPEED)),
+        ("restart", 20.0),
+    ]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     pub name: String,
@@ -363,7 +379,7 @@ fn piece(f: &mut File, r: &Record, at: u64) -> Res<Vec<u8>> {
 }
 
 /// Reads the whole file again: every piece is there, once, and is what was read on the headset.
-pub fn check(path: &Path, stop: &Stop, mut told: impl FnMut(u64, u64)) -> Res<Head> {
+pub fn check(path: &Path, stop: &Stop, told: impl Fn(u64, u64) + Sync) -> Res<Head> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     let (h, at) = head(&mut f)?;
@@ -377,12 +393,30 @@ pub fn check(path: &Path, stop: &Stop, mut told: impl FnMut(u64, u64)) -> Res<He
     if want != have || have.len() != records.len() {
         return Err(damaged("pieces"));
     }
-    for (r, p) in &records {
-        stop.check()?;
-        piece(&mut f, r, *p)?;
-        told(*p, len);
-    }
-    Ok(h)
+    // (hashing is what takes long: one thread went at 190 MB/s)
+    let (next, done, bad) = (AtomicUsize::new(0), AtomicU64::new(0), Mutex::new(None));
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS {
+            s.spawn(|| {
+                let work = || -> Res<()> {
+                    let mut f = File::open(path)?;
+                    while let Some((r, p)) = records.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if bad.lock().unwrap().is_some() {
+                            break;
+                        }
+                        stop.check()?;
+                        piece(&mut f, r, *p)?;
+                        told(done.fetch_add(r.stored as u64, Ordering::Relaxed) + r.stored as u64, len);
+                    }
+                    Ok(())
+                };
+                if let Err(e) = work() {
+                    bad.lock().unwrap().get_or_insert(e);
+                }
+            });
+        }
+    });
+    bad.into_inner().unwrap().map_or(Ok(h), Err)
 }
 
 /// "Oculus Quest 2026-12-23.q1backup", or with a number when there is one already.

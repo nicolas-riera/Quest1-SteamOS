@@ -139,3 +139,42 @@ def test_a_piece_that_does_not_check_stops_the_read():
     with pytest.raises(q1net.Error, match="corrupt"):
         p.read_at(0, 5)
     p.close()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_pieces_loaded_by_processes_of_their_own():
+    """The same bytes, zeros and errors as with threads; each process has its own connections, and what it downloads is counted here."""
+    size, n = 7001, 60
+    parts = [hashlib.sha256(b"%d" % i).digest() * 300 for i in range(n)]
+    parts = [p[:size] for p in parts]
+    with Server({"/f": b"".join(parts)}) as s:
+        net = q1net.Remote()
+        net.get(s.url + "/f", 0, 10)  # a connection of the parent's, which the workers must not use
+
+        def load(i):
+            if i == 5:
+                return None
+            if i == 50:
+                raise q1net.Error("chunk 50 is corrupt")
+            return net.get(s.url + "/f", i * size, size)
+        before = q1net.METER.n
+        p = q1net.Pieces([size * (i + 1) for i in range(n)], load, ahead=12, cache=20, procs=4)
+        want = b"".join(bytes(size) if i == 5 else parts[i] for i in range(50))
+        p.plan([(0, size * 50)])
+        assert b"".join(p.read_at(o, 5000) for o in range(0, 350000, 5000)) == want[:350000]
+        assert q1net.METER.n - before >= 48 * size
+        with pytest.raises(q1net.Error, match="chunk 50 is corrupt"):
+            p.read_at(size * 50, 10)
+        pids = list(p.workers.pids)
+        p.close()
+        for pid in pids:
+            with pytest.raises(OSError):
+                os.kill(pid, 0)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_worker_that_dies_is_an_error_not_a_wait():
+    p = q1net.Pieces([10, 20], lambda i: os._exit(1), procs=1)
+    with pytest.raises(q1net.Error, match="process ended"):
+        p.read_at(0, 5)
+    p.close()

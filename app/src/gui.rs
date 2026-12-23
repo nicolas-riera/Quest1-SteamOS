@@ -735,9 +735,7 @@ impl State {
         }
         let backup = self.picked_backup.clone();
         let steps: Vec<(&str, f64)> = match (job, &backup) {
-            (Job::Horizon, Some(_)) => {
-                vec![("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)]
-            }
+            (Job::Horizon, Some(b)) => engine::backup::steps(b),
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
             (Job::Rollback, _) => work::ROLLBACK.to_vec(),
             _ => work::REPAIR.to_vec(),
