@@ -93,6 +93,8 @@ struct Hand
 	bool haveCtrlPos = false;
 	Vec restPos;              //!< where it was put down
 	bool haveRest = false;
+	HeldStill held;       //!< this hand, at a controller put down (hand_hold.h)
+	bool holding = false; //!< it holds it
 	DriverPose_t frozen{};    //!< its last pose in controllers mode, shown while it lies still in hands mode
 	bool haveFrozen = false;
 	float curl[5] = {};      //!< the controller hand's fingers, smoothed

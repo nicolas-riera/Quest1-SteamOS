@@ -12,6 +12,7 @@
  * - back to controllers as soon as one is touched (any capacitive sensor, button, trigger, grip or stick) or turns
  *   faster than kPickupAngular for two updates in a row. In hands mode the controllers sleep: both come from
  *   libossdk through q1handsd, a touch as the start of a use (controller_events), never a level.
+ *   And when a hand stays where a controller was put down: it holds it (hand_hold.h).
  * - a try that ends without any hand having become a device is not made again before a controller moves (user,
  *   2026-12-02: holding a controller still, the mode went back and forth every second).
  */
@@ -52,20 +53,23 @@ void State::UpdateMode(double now)
 			c.wmrRestPos = {c.wmr.place[0], c.wmr.place[1], c.wmr.place[2]};
 			c.wmrHaveRest = c.wmrActive && c.wmr.havePlace;
 			c.wmrMoveTicks = 0;
+			c.held.Reset();
+			c.holding = false;
 		}
 		CLog("quest1: hands: %s (left %s, right %s): hands\n", why, hands[0].ctrlAwake ? "awake" : "asleep",
 		     hands[1].ctrlAwake ? "awake" : "asleep");
 	};
-	auto toControllers = [&](int h, const char *why) {
+	auto toControllers = [&](int h, const char *why, bool holding = false) {
 		wantHands = false;
 		manualHands = false;
 		wantChangedAt = now;
 		CLog("quest1: hands: %s%s: controllers\n", h < 0 ? "" : h ? "right controller " : "left controller ", why);
 		// a try in which no hand became a device: none again before a controller moves (user, 2026-12-02: a
 		// controller held still went back and forth every second)
-		if (autoSwitch && !hands[0].everActive && !hands[1].everActive) {
+		if (autoSwitch && (holding || (!hands[0].everActive && !hands[1].everActive))) {
 			handsArmed = false;
-			CLog("quest1: hands: no hand was taken: waiting for a controller to move before trying again\n");
+			CLog("quest1: hands: %s: waiting for a controller to move before trying again\n",
+			     holding ? "a controller is held still" : "no hand was taken");
 		}
 		for (Hand &x : hands) {
 			x.handActive = false;
@@ -139,7 +143,7 @@ void State::UpdateMode(double now)
 				c.quietSince = 0;
 			else if (!c.quietSince)
 				c.quietSince = now;
-			quiet = quiet && c.quietSince > 0 && now - c.quietSince > (c.ctrlAwake ? kQuietS : kQuietAsleepS);
+			quiet = quiet && c.quietSince > 0 && now - c.quietSince > QuietNeeded(c.ctrlAwake && !c.replaced, c.haveCtrlPos, kQuietS, kQuietAsleepS);
 			// the WMR controller in use for this hand the same way (one put aside does not count)
 			if (c.wmrActive) {
 				const bool wq = !c.wmr.what && (c.wmr.asleep || c.wmr.angSpeed < kQuietAngular);
@@ -147,7 +151,7 @@ void State::UpdateMode(double now)
 					c.wmrQuietSince = 0;
 				else if (!c.wmrQuietSince)
 					c.wmrQuietSince = now;
-				quiet = quiet && c.wmrQuietSince > 0 && now - c.wmrQuietSince > (c.wmr.asleep ? kQuietAsleepS : kQuietS);
+				quiet = quiet && c.wmrQuietSince > 0 && now - c.wmrQuietSince > QuietNeeded(!c.wmr.asleep, c.wmr.havePlace, kQuietS, kQuietAsleepS);
 			} else {
 				c.wmrQuietSince = 0;
 			}
@@ -188,6 +192,10 @@ void State::UpdateMode(double now)
 			}
 			if (wmrPressed(c) || c.wmrMoveTicks >= 2) {
 				toControllers(h, wmrPressed(c) ? c.wmr.what : "WMR controller picked up");
+				break;
+			}
+			if (c.holding) {
+				toControllers(-1, h ? "the right hand holds a controller" : "the left hand holds a controller", true);
 				break;
 			}
 		}
@@ -388,23 +396,24 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	// A hand becomes this device the first time it is seen in front of the user (within 65 degrees of the view, 15 cm
 	// out at least) and away (12 cm) from where both controllers were put down: a hand still holding a controller
 	// does not take over. It stays the device while tracked; lost for 0.3 s it must qualify again.
+	double toController = 1e3; // the palm to the nearest place where a controller was put down
+	if (handSeen)
+		for (const Hand &c : hands)
+			for (int k = 0; k < 2; k++) { // the Touch one, the WMR one
+				if (!(k ? c.wmrHaveRest : c.haveRest))
+					continue;
+				const Vec &r = k ? c.wmrRestPos : c.restPos;
+				const Vec dv{palmC.x - r.x, palmC.y - r.y, palmC.z - r.z};
+				toController = std::min(toController, sqrt(Dot(dv, dv)));
+			}
+	hd.holding = hd.held.Step(now, handsMode && handSeen, hd.handActive, toController);
 	if (handsMode && handSeen && !hd.handActive) {
 		Quat qh{headAtHand.orientation.w, headAtHand.orientation.x, headAtHand.orientation.y, headAtHand.orientation.z};
 		Vec rel = Rotate(Conj(qh), {palmC.x - headAtHand.position.x, palmC.y - headAtHand.position.y,
 		                            palmC.z - headAtHand.position.z});
 		double dist = sqrt(Dot(rel, rel));
 		bool front = rel.z < -0.15 && dist > 0 && -rel.z / dist > cos(65 * M_PI / 180);
-		bool away = true;
-		for (const Hand &c : hands) {
-			if (c.haveRest) {
-				Vec dv{palmC.x - c.restPos.x, palmC.y - c.restPos.y, palmC.z - c.restPos.z};
-				away = away && Dot(dv, dv) > 0.12 * 0.12;
-			}
-			if (c.wmrHaveRest) { // and the WMR ones
-				Vec dv{palmC.x - c.wmrRestPos.x, palmC.y - c.wmrRestPos.y, palmC.z - c.wmrRestPos.z};
-				away = away && Dot(dv, dv) > 0.12 * 0.12;
-			}
-		}
+		const bool away = toController > kAtControllerM;
 		if (!(front && away)) {
 			static double whyAt[2];
 			if (now - whyAt[h] > 2) {

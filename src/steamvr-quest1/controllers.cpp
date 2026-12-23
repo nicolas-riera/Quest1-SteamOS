@@ -29,6 +29,7 @@
 #include "battery.h"
 #include "chaperone_frame.h"
 #include "hand_draw.h"
+#include "hand_hold.h"
 #include "hand_pace.h"
 #include "hands.h"
 #include "handviz_shm.h"
