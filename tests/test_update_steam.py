@@ -138,9 +138,12 @@ def test_percent():
 def test_units():
     with open(SCRIPT, encoding="utf-8") as f:
         text = f.read()
-    # the trial's judge starts after the system is up, and only when there is something to judge
-    c = text.split("quest1-update-confirm.service <<'EOF'")[1].split("EOF")[0]
-    assert "After=multi-user.target" in c and "ConditionPathExists=|/sysroot/quest1/boot/try" in c
+    # the trial's judge starts after the system is up, at every start: it also tells the bootloader that this one runs. With the
+    # condition of a trial a new installation never said so, and would have stopped after its 7th start (read from the owner's
+    # headset, 2026-12-23; test_update.py calls the command itself and could not see it)
+    c = text.split("quest1-update-confirm.service <<'EOF'")[1].split("\nEOF")[0]
+    assert "After=multi-user.target" in c and "WantedBy=multi-user.target" in c
+    assert [l for l in c.splitlines() if l.startswith(("Condition", "Assert"))] == ["ConditionPathIsDirectory=/sysroot/quest1/boot"]
     # settings are carried over before anything reads them
     c = text.split("quest1-carry.service <<'EOF'")[1].split("EOF")[0]
     assert "Before=sysinit.target" in c and "DefaultDependencies=no" in c

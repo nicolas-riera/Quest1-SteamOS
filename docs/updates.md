@@ -210,6 +210,10 @@ The table is on the disk that holds the bootloader's own partitions (`sde`), so 
 nothing on any doubt, changes one byte of the entry and the sums, and writes and reads back the spare copy before the first one
 (Android writes the first one first; the result is the same). The bootloader itself writes the same bytes at each start that it counts.
 
+On the owner's own installation (2026-12-23) the byte of `boot_a` went 0x3F, ... 0x27 in three starts: nothing had said "runs well".
+`quest1-update-confirm.service` started only with a version on trial. It starts each time now; run by hand there it wrote 0x67 in both
+copies of the table (0x40 set, the count left at 4), as Android's own boot control does.
+
 ### A repair
 
 The app's "Repair SteamOS" (`update.py install --again --whole`, from the micro Linux; it runs in the system in use too) makes the

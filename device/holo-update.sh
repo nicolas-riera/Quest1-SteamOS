@@ -137,11 +137,12 @@ chmod 755 /usr/bin/steamos-polkit-helpers/steamos-select-branch
 ln -sfn /usr/bin/steamos-polkit-helpers/steamos-select-branch /usr/local/bin/steamos-select-branch
 
 # --- a new version's first starts -----------------------------------------------------------------------------------
+# At every start, not only for a version on trial: it also tells the bootloader that this one runs, without which a headset stops
+# starting after 7 times. With the condition that a trial be there a new installation never said so (issue #166, 2026-12-23)
 cat > $U/quest1-update-confirm.service <<'EOF'
 [Unit]
 Description=Keep a new version of the system once it runs well, or go back to the one before
-ConditionPathExists=|/sysroot/quest1/boot/try
-ConditionPathExists=|/sysroot/quest1/boot/failed
+ConditionPathIsDirectory=/sysroot/quest1/boot
 After=multi-user.target
 
 [Service]
