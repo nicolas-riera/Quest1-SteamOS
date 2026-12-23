@@ -1,5 +1,5 @@
-// Before the page is drawn: the viewer's dark or light (the system's without a choice) and, from the English page, the way to
-// the page in their language.
+// Before the page is drawn: the viewer's dark or light (the system's without a choice) and language. The page is in English;
+// another language is hidden until site.js has put its words in.
 (function () {
   var root = document.documentElement;
   var langs = ['en', 'bg', 'cs', 'da', 'de', 'el', 'es', 'es-419', 'fi', 'fr', 'hu', 'id', 'it', 'ja', 'ko', 'nb', 'nl', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sv', 'th', 'tr', 'uk', 'vi', 'zh-CN', 'zh-TW'];
@@ -24,11 +24,19 @@
   try { theme = localStorage.getItem('q1-theme'); chosen = localStorage.getItem('q1-lang'); } catch (e) { /* private window */ }
   if (theme === 'dark' || theme === 'light') root.dataset.theme = theme;
   root.classList.add('js');
-  // Each language has its own page. The English one sends a reader whose language has one to it, unless they chose
-  // another in the menu (English too).
-  if (root.lang === 'en') {
-    var asked = /[?&]lang=([\w-]+)/.exec(location.search);
-    var want = (asked && asked[1]) || chosen || (navigator.languages || [navigator.language]).map(match).filter(Boolean)[0];
-    if (want && want !== 'en' && langs.indexOf(want) >= 0) location.replace(want + '/' + location.hash);
+  // The language: ?lang=xx (kept, then taken out of the address), else the one chosen before, else the browser's, else
+  // English. 404.html sends the old address of a language (/fr/) here that way.
+  var asked = /[?&]lang=([^&]*)/.exec(location.search), lang;
+  if (asked) {
+    lang = match(asked[1]) || 'en';
+    if (match(asked[1])) { try { localStorage.setItem('q1-lang', lang); } catch (e) { /* not kept */ } }
+    var others = location.search.slice(1).split('&').filter(function (p) { return p.indexOf('lang=') !== 0; }).join('&');
+    history.replaceState(null, '', location.pathname + (others ? '?' + others : '') + location.hash);
+  } else if (langs.indexOf(chosen) >= 0) lang = chosen;
+  else lang = (navigator.languages || [navigator.language]).map(match).filter(Boolean)[0] || 'en';
+  root.dataset.lang = lang;
+  if (lang !== 'en') {
+    root.classList.add('i18n-wait'); // no flash of English; shown anyway if the words are slow to come
+    setTimeout(function () { root.classList.remove('i18n-wait'); }, 1500);
   }
 })();

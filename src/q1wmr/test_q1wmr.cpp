@@ -490,22 +490,79 @@ static void TestRest()
 	bool rest = false;
 	// used, the chip polling it every 5 or 25 ms, with a few reports lost in a row
 	for (int i = 0; i < 1000; i++)
-		rest = rest || r.Update(i % 100 < 3 ? 0.070 : i % 2 ? 0.025 : 0.005);
+		rest = rest || r.Update(i % 100 < 3 ? 0.070 : i % 2 ? 0.025 : 0.005, false);
 	CHECK(!rest);
 	// put down: 50 ms a sample, at rest after a second
 	for (int i = 0; i < 19; i++)
-		CHECK(!r.Update(0.050));
-	CHECK(r.Update(0.050));
-	CHECK(r.Update(0.050));
+		CHECK(!r.Update(0.050, false));
+	CHECK(r.Update(0.050, false));
+	CHECK(r.Update(0.050, false));
 	// the clock's wrap or a pause says nothing
-	CHECK(r.Update(400.0));
+	CHECK(r.Update(400.0, false));
 	// picked up
-	CHECK(!r.Update(0.005));
-	CHECK(!r.Update(0.050));
+	CHECK(!r.Update(0.005, false));
+	CHECK(!r.Update(0.050, false));
+	// its sensors off: at rest at once, and still so while they are, however fast the reports
+	CHECK(r.Update(0.005, true) && r.Update(0.050, true));
+	CHECK(r.Update(0.050, false)); // on again, not used yet
+	CHECK(!r.Update(0.005, false));
+	// the report of a controller at rest: the six 24-bit values at 0, the rest as ever
+	uint8_t rep[45] = {0x01, 0x00, 0x04, 0xb8, 0x84, 0x00, 0xff, 0xff, 0x77};
+	q1wmr::Input in;
+	CHECK(q1wmr::ParseInput(Q1WMR_KIND_REFERENCE, rep, 45, &in) && q1wmr::SensorsOff(in));
+	for (int at : {9, 14, 17, 20, 28}) { // any of them, any of its bytes
+		rep[at] = 1;
+		CHECK(q1wmr::ParseInput(Q1WMR_KIND_REFERENCE, rep, 45, &in) && !q1wmr::SensorsOff(in));
+		rep[at] = 0;
+	}
+	rep[18] = 0x11; // the temperature is no motion
+	CHECK(q1wmr::ParseInput(Q1WMR_KIND_REFERENCE, rep, 45, &in) && q1wmr::SensorsOff(in));
+}
+
+//! A link that carries 40 packets a second for 5 s (the headset looks for devices) while 290 are wanted: without a limit
+//! over a thousand wait at the end (the socket holds a few hundred); then the link is back and everything goes out again.
+static void TestSendWindow()
+{
+	for (const bool limited : {false, true}) {
+		q1wmr::SendWindow window;
+		uint8_t counter = 200, reached = 77; // the controller's count from an earlier connection: wrong at first
+		std::vector<uint8_t> queue;
+		size_t most = 0;
+		int sentAfter = 0;
+		double carried = 0;
+		for (int ms = 0; ms < 12000; ms++) {
+			const int64_t t = 1000000000ll + ms * 1000000ll;
+			const bool searching = ms >= 5000 && ms < 10000;
+			if (ms * 29 % 100 < 29 && (!limited || window.Ready(counter, t))) {
+				window.Sent(t);
+				queue.push_back(counter++);
+				sentAfter += ms >= 11000;
+			}
+			for (carried = std::min(carried + (searching ? 0.04 : 1.0), 2.0); carried >= 1 && !queue.empty(); carried--)
+				reached = queue.front(), queue.erase(queue.begin());
+			if (ms % 5 == 0) {
+				uint8_t b[45] = {0x01};
+				b[39] = 0x53, b[40] = reached;
+				window.Report(b);
+			}
+			most = std::max(most, queue.size());
+		}
+		CHECK(limited ? most <= 40 : most > 1000);
+		CHECK(!limited || sentAfter > 280);
+	}
+	// a controller that never says what reached it is not held back
+	q1wmr::SendWindow window;
+	uint8_t b[45] = {0x01};
+	for (int i = 0; i < 300; i++) {
+		CHECK(window.Ready((uint8_t)i, i));
+		window.Sent(i);
+		window.Report(b);
+	}
 }
 
 int main()
 {
+	TestSendWindow();
 	TestRest();
 	TestKinds();
 	TestFirmware();

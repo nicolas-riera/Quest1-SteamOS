@@ -8,7 +8,13 @@ Linux)
 	sudo apt-get install -y -q nasm libfontconfig1-dev pkg-config xvfb libgl1-mesa-dri libxkbcommon-x11-0 >/dev/null
 	;;
 Darwin)
-	brew install --quiet nasm
+	# (2026-12-23: a machine could not resolve Homebrew's host for three minutes, and the whole job failed)
+	n=0
+	until brew install --quiet nasm; do
+		n=$((n + 1))
+		[ $n -lt 5 ] || exit 1
+		sleep 60
+	done
 	rustup target add aarch64-apple-darwin x86_64-apple-darwin
 	;;
 *)

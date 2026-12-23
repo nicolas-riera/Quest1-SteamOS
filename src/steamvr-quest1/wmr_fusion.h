@@ -204,6 +204,8 @@ public:
 	int64_t LastFix() const { return lastFix; }
 	//! put down or held still for a while: it is where it was
 	bool Resting() const { return n && At(n - 1).in.t - lastMotion > 1000000000; }
+	//! no motion for 0.3 s
+	bool Still() const { return n && At(n - 1).still; }
 	int64_t LastSample() const { return n ? At(n - 1).in.t : 0; }
 	void Reset()
 	{

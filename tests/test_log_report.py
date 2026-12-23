@@ -75,6 +75,8 @@ def m(tmp_path):
         "[wifi]\nssid=Maison Dupont 5G\n[wifi-security]\npsk=correcthorsebattery\n# CONFIGFILE\n")
     put("/var/lib/bluetooth/AA_BB/" + BTMAC + "/info", "[General]\nName=Casque de Jean\n")
     put("/run/q1track/controllers", "9f3a1c77d2b4e801 1 1\n")
+    # a controller replaced since: only its calibration file is left
+    put("/data/vendor/misc/sensors/controllercal/4b2e9d10aa557c33", "{}")
     steam = "/home/steamos/.local/share/Steam"
     put(steam + "/config/loginusers.vdf", '"AccountName"\t"jeandupont42"\n"PersonaName"\t"Jean le Magnifique"\n')
     put(steam + "/config/config.vdf", '"hostname"\t"DESKTOP-JEAN"\n')
@@ -181,3 +183,8 @@ def test_the_command_writes_a_new_file_of_its_own(m, tmp_path, capsys):
     assert m.main(["quest1-log", "report", str(tmp_path)]) == 0
     path = Path(capsys.readouterr().out.strip())
     assert path.parent == tmp_path and tarfile.is_tarfile(path)
+
+
+def test_a_replaced_controller_is_scrubbed(m):
+    m.put("/var/log/quest1-map.log", "controller 4b2e9d10aa557c33 gone\n")
+    assert "4b2e9d10aa557c33" not in "".join(build(m).values())

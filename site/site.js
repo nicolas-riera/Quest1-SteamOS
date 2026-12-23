@@ -1,4 +1,5 @@
-// The page works without this file (in English): it adds motion, the covers, the tabs and the theme button.
+// The page works without this file (in English): it adds the other languages, motion, the covers, the tabs and the theme
+// button.
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -44,13 +45,65 @@
     };
   }
 
-  // the languages are links to their pages (they work without this script): the choice is kept, and the menu closes
-  var menu = document.querySelector('details.lang');
+  // The languages: English is in the page, another one is one file (lang/<code>.json) and the app's pictures in it.
+  var menu = document.querySelector('details.lang'), choices = all('a[data-lang]', menu);
+  var marks = [['data-i', null], ['data-i-alt', 'alt'], ['data-i-aria', 'aria-label'], ['data-i-content', 'content']];
+  var english = marks.map(function (m) {
+    return all('[' + m[0] + ']').map(function (node) {
+      return { node: node, key: node.getAttribute(m[0]), name: m[1], text: m[1] ? node.getAttribute(m[1]) : node.textContent };
+    });
+  });
+  var wanted = root.dataset.lang;
+  function apply(lang, table) {
+    // what the reader is looking at stays where it is, though the texts above change their height
+    var held = scrollY > 0 && all('main [data-i], main section, footer').filter(function (n) {
+      return n.offsetParent && n.getBoundingClientRect().top >= 0;
+    })[0];
+    var before = held && held.getBoundingClientRect().top;
+    root.style.overflowAnchor = 'none';
+    english.forEach(function (list) {
+      list.forEach(function (w) {
+        var text = table[w.key] || w.text;
+        if (w.name) w.node.setAttribute(w.name, text); else w.node.textContent = text;
+      });
+    });
+    all('img[data-app]').forEach(function (img) {
+      var path = 'assets/app/' + lang + '/' + img.dataset.app;
+      img.previousElementSibling.setAttribute('srcset', path + '-s.webp');
+      img.setAttribute('src', path + '.webp');
+    });
+    root.lang = lang;
+    var name = '';
+    choices.forEach(function (a) {
+      if (a.dataset.lang !== lang) { a.removeAttribute('aria-current'); return; }
+      a.setAttribute('aria-current', 'true');
+      name = a.textContent;
+    });
+    menu.querySelector('summary span').textContent = name;
+    menu.querySelector('summary').setAttribute('aria-label', (table.language || 'Language') + ': ' + name);
+    if (held) scrollBy({ top: held.getBoundingClientRect().top - before, behavior: 'instant' });
+    requestAnimationFrame(function () { root.style.overflowAnchor = ''; });
+    root.classList.remove('i18n-wait');
+    fit();
+    spy();
+    toTab(tabs[picked]);
+    settle();
+  }
+  function speak(lang) {
+    wanted = lang;
+    if (lang === 'en') { apply(lang, {}); return; }
+    fetch('lang/' + lang + '.json').then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (table) { if (wanted === lang) apply(lang, table); })
+      .catch(function () { root.classList.remove('i18n-wait'); });
+  }
   menu.addEventListener('click', function (e) {
     var a = e.target.closest('a');
-    if (!a) return;
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return; // a new tab or window reads ?lang=
+    e.preventDefault();
     try { localStorage.setItem('q1-lang', a.dataset.lang); } catch (err) { /* not kept */ }
-    if (location.hash) a.hash = location.hash;
+    menu.open = false;
+    menu.querySelector('summary').focus({ preventScroll: true });
+    speak(a.dataset.lang);
   });
   addEventListener('click', function (e) { if (!menu.contains(e.target)) menu.open = false; });
   menu.addEventListener('keydown', function (e) {
@@ -262,6 +315,7 @@
 
   addEventListener('resize', function () { fit(); spy(); toTab(tabs[picked]); });
   addEventListener('load', settle);
+  if (wanted !== 'en') speak(wanted);
 
   (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { fit(); spy(); toTab(tabs[picked]); settle(); });
 })();

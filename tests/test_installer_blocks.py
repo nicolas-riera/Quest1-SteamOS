@@ -10,7 +10,8 @@ import pytest
 import blocks
 import bootimg
 
-pytestmark = pytest.mark.skipif(not hasattr(os, "pread") or not shutil.which("mke2fs"), reason="needs Linux and e2fsprogs")
+pytestmark = pytest.mark.skipif(not hasattr(os, "pread") or not shutil.which("mke2fs") or not shutil.which("e2fsck"),
+                                reason="needs Linux and e2fsprogs")
 MB = 1 << 20
 
 

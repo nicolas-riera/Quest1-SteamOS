@@ -30,7 +30,7 @@
  "f2-p": "VR이나 2D로, 헤드셋의 영상 칩이 디코딩합니다. Steam Frame처럼 PC 메뉴가 헤드셋 메뉴에 합쳐집니다.",
  "f2-t": "PC 게임 스트리밍",
  "f3-k": "손과 컨트롤러",
- "f3-p": "완전한 추적과 진동을 지원하는 Touch 컨트롤러. 맨손이라면 가리키고, 집고, 클릭하세요. HP Reverb G2, Samsung Odyssey를 비롯한 Windows Mixed Reality 컨트롤러도 작동합니다.",
+ "f3-p": "완전한 추적과 진동을 지원하는 Touch 컨트롤러. 맨손이라면 가리키고, 집고, 클릭하세요. HP Reverb G2, Samsung Odyssey를 비롯한 Windows Mixed Reality 컨트롤러와 Quest 2 컨트롤러도 작동합니다.",
  "f3-t": "컨트롤러로, 또는 맨손으로",
  "f4-k": "방 보기",
  "f4-p": "스트리밍 중에도 쓸 수 있는 Steam Frame의 방 보기. 바닥과 경계는 SteamVR 룸 설정으로 정합니다.",

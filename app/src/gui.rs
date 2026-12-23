@@ -1078,7 +1078,9 @@ impl State {
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
-        a.set_built(self.built.as_ref().filter(|_| on).map_or(String::new(), |b| format!("{} {b}", t("channel-dev"))).into());
+        // (not the one it runs already)
+        let built = self.built.as_ref().filter(|b| on && !runs(&k.version, b));
+        a.set_built(built.map_or(String::new(), |b| format!("{} {b}", t("channel-dev"))).into());
         a.set_update_built(self.of_built);
         if self.of_built && self.page == Page::Update {
             a.set_update_title(format!("SteamOS {}", self.next_name()).into());
@@ -1220,6 +1222,11 @@ fn row(d: &scan::Device) -> Device {
 /// A version as people know it: its release's number, else the short name of what it was built from.
 pub fn name(release: &str, version: &str) -> String {
     if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
+}
+
+/// Whether the headset's version is this commit, as short as everywhere: "3-a52196b" is a52196b.
+fn runs(version: &str, commit: &str) -> bool {
+    !commit.is_empty() && name("", version) == commit
 }
 
 pub fn step_name(n: &str) -> String {
@@ -2048,6 +2055,14 @@ fn update_first(first: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_it_runs_is_no_update() {
+        assert!(runs("1-a52196b", "a52196b"));
+        assert!(runs("a52196bffe11", "a52196b"));
+        assert!(!runs("1-a52196b", "11248f9"));
+        assert!(!runs("", "11248f9") && !runs("", ""));
+    }
 
     #[test]
     fn small_words() {

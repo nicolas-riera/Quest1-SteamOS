@@ -56,7 +56,10 @@ inline void Draw(const Pose &P, const std::vector<Led> &leds, const std::vector<
 
 //! Meta's pose of the stand-in against the body pose it was drawn at: Meta's tracker gives the pose of some frame of its
 //! model (its origin, or its IMU), fixed to the drawn one. Learnt while both are known (X = P_drawn^-1 P_meta, smoothed),
-//! used to take Meta's pose back to the WMR controller's body when ours has none.
+//! used to take Meta's place for it back to the WMR controller's body when ours has none. Its place only: the turn stays
+//! the IMU's (the same samples Meta's tracker is given), from our last fix on. Until 2026-12-23 it was Meta's turn through
+//! the learnt one: drawn with the wrong model (wmr_touchleds.h, HandId), the stand-in was taken the wrong way round, the
+//! learnt turn was 177 degrees (4 to 13 in truth) and out of sight the controller pointed backwards.
 class Link
 {
 public:
@@ -78,23 +81,17 @@ public:
 		spread = std::max(spread, (t - T).Norm());
 	}
 	bool Known() const { return n >= 10; }
-	//! the body from Meta's pose
-	Pose Body(const Pose &meta) const
-	{
-		Pose b;
-		b.R = meta.R * R.T();
-		b.p = meta.p - b.R * T;
-		return b;
-	}
+	//! the body's place from Meta's pose, the body turned as our IMU has it
+	V3 Place(const Pose &meta, const M3 &body) const { return meta.p - body * T; }
 	//! how far Meta's pose is from ours now, through the link (m): how well it follows the drawn LEDs
-	double Off(const Pose &drawn, const Pose &meta) const { return Known() ? (Body(meta).p - drawn.p).Norm() : -1; }
+	double Off(const Pose &drawn, const Pose &meta) const { return Known() ? (Place(meta, drawn.R) - drawn.p).Norm() : -1; }
 	void Reset() { n = 0, spread = 0, R = M3(), T = V3(); }
 	double TranslationM() const { return T.Norm(); }
 	double RotationDeg() const { return q1opt::Log(R).Norm() * 180 / M_PI; }
 	int Samples() const { return n; }
 
 private:
-	M3 R;
+	M3 R; //!< for the log only
 	V3 T;
 	int n = 0;
 	double spread = 0;
@@ -103,7 +100,9 @@ private:
 //! Where the controller is shown as its source changes: ours (followed), Meta's (out of sight, carried on by Meta's
 //! tracker) or held. At a change the shown place is kept: the difference between the old source and the new one is
 //! added to the new one. Meta's prediction keeps it all the time it carries the controller, so the controller stays where
-//! ours lost it and moves only as Meta's tracker moves it; at the other changes it fades in kFadeS. Until 2026-12-21 it
+//! ours lost it and moves only as Meta's tracker moves it. Held, it stays where it is shown, wherever Meta's prediction
+//! had taken it: until 2026-12-23 it faded back to where ours had it last, 26 to 36 cm away in the log of that evening.
+//! Found again, it fades to ours in kFadeS. Until 2026-12-21 it
 //! faded at every change, and in 60 ms the controller went to Meta's own place for it, wherever Meta's tracker had it:
 //! worn that day, it went in and out of sight and "teleports to a random place each time it loses the tracking; it must
 //! stay where it lost it" (user). In 10 s of that, Meta's tracker had seen the controller in 55 of its 781 poses.
@@ -111,9 +110,23 @@ class Shown
 {
 public:
 	enum Source { kOurs = 0, kMeta = 1, kHeld = 2 };
-	//! from: where the source has it now; returns where it is shown
+	//! Which source has it. sure: our tracker is; meta: Meta's has a pose for it; asleep: at rest, its LEDs off (q1wmrd);
+	//! still: no motion for 0.3 s. A controller that lies still is where it is: put down, its firmware turns the LEDs off
+	//! before a second is over and q1wmrd says asleep a second after that; Meta's tracker moved it in between (worn,
+	//! 2026-12-23: "it teleports lower as it goes to sleep"; with still at 1 s, again, in the 0.45 s left).
+	int Of(bool sure, bool meta, bool asleep, bool still) const
+	{
+		if (asleep && ever)
+			return kHeld;
+		return sure ? kOurs : meta && !still ? kMeta : kHeld;
+	}
+	//! from: where the source has it now (held, before it was ever shown: where to); returns where it is shown
 	V3 Step(int source, const V3 &from, double now)
 	{
+		if (ever && source == kHeld) {
+			by = source, last = now;
+			return at;
+		}
 		if (ever && source != by)
 			jump = at - from;
 		if (source != kMeta)

@@ -367,6 +367,7 @@ struct Controller
 		int64_t hapticEnd = 0; // when the running vibration stops (0: none)
 		// the LEDs on the CONTROLLER exposures, while the driver asks (led_pulse)
 		q1wmr::TimeSync clock;
+		q1wmr::SendWindow window; // the packets on their way
 		q1wmr::Exposures exposures;
 		q1wmr::LedLevel brightness; // SAFETY: no pulsing light, see there
 		CtlRing ring;
@@ -392,11 +393,13 @@ struct Controller
 				uint64_t us;
 				int64_t off, unsure = INT64_MAX;
 				clock.Offset(t, off, &unsure);
-				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
+				if (!asleep && next && next != lastSentFor && window.Ready(cmdCounter, t) &&
+				    clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					brightness.Lit();
 					const int lit = brightness.Next((int)std::min(pulse, 399u), t);
 					clock.Sent(cmdCounter, NowNs());
+					window.Sent(NowNs());
 					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, lit, us,
 					                        unsure < kClockSureNs ? kLedWidthUs : kLedWidthUnsureUs);
 					trains++;
@@ -412,9 +415,11 @@ struct Controller
 			}
 			// the time sync (report 0x05, Monado's keepalive): also what makes the chip fetch the next report
 			const bool fast = pulse && !asleep && NowNs() - lastFrames < 500000000;
-			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000)) {
+			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000) &&
+			    window.Ready(cmdCounter, NowNs())) {
 				const uint8_t k[2] = {0x05, cmdCounter};
 				clock.Sent(cmdCounter++, NowNs());
+				window.Sent(NowNs());
 				if (write(fd, k, sizeof(k)) < 0)
 					break;
 				lastKeepalive = NowNs();
@@ -445,6 +450,7 @@ struct Controller
 				continue;
 			const int64_t now = NowNs();
 			clock.Report(buf, now);
+			window.Report(buf);
 			reports++;
 			if ((buf[39] >> 4 & 3) != lastTrain)
 				lastTrain = buf[39] >> 4 & 3, acked++;
@@ -455,12 +461,13 @@ struct Controller
 					    hand ? "right" : "left", reports / 30.0, trains, acked, err * 1e-6, clock.Drift());
 				trains = acked = reports = 0, statAt = now;
 			}
+			const bool off = SensorsOff(in); // no motion to read: it lies where it was, turned as it was
 			double acc[3], gyro[3];
 			Calibrate(cfg.imu.acc, in.acc, kAccScale, acc);
 			Calibrate(cfg.imu.gyro, in.gyro, kGyroScale, gyro);
 			// the controller's own clock (100 ns ticks) for the step; the host's when it looks wrong
 			double dt = (uint32_t)(in.ticks - lastTicks) * 1e-7;
-			if (samples && rest.Update(dt) != asleep) {
+			if (samples && rest.Update(dt, off) != asleep) {
 				asleep = !asleep;
 				Log("q1wmrd: %s controller %s", hand ? "right" : "left", asleep ? "at rest" : "awake");
 			}
@@ -468,10 +475,12 @@ struct Controller
 				dt = samples && now > lastNs ? std::min((now - lastNs) * 1e-9, 0.1) : 0.0;
 			lastTicks = in.ticks;
 			lastNs = now;
-			fusion.Update(gyro, acc, dt);
+			if (!off)
+				fusion.Update(gyro, acc, dt);
 			samples++;
 			double w[3];
-			const double g[3] = {gyro[0] - fusion.bias[0], gyro[1] - fusion.bias[1], gyro[2] - fusion.bias[2]};
+			const double on = off ? 0 : 1;
+			const double g[3] = {on * (gyro[0] - fusion.bias[0]), on * (gyro[1] - fusion.bias[1]), on * (gyro[2] - fusion.bias[2])};
 			fusion.ToWorld(g, w);
 			// the acceleration without gravity, for driver_quest1's filter (wmr_fusion.h)
 			const double an = sqrt(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
@@ -480,6 +489,8 @@ struct Controller
 			double la[3];
 			fusion.ToWorld(acc, la);
 			la[1] -= gravity;
+			if (off)
+				la[0] = la[1] = la[2] = 0;
 			// the sample's own time: the controller's clock, not the report's arrival
 			int64_t sampleNs = now;
 			if (clock.LastSampleNs(now, sampleNs))

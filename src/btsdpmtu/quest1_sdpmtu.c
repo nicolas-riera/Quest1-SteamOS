@@ -8,8 +8,13 @@
 // went on with a controller that no longer answered. Windows asks for a larger MTU and gets the 981 bytes in one
 // answer (HCI capture of a Windows pairing); with an MTU of 1024 the controller answered in one part 3 times of 3.
 // BlueZ has the same thing as a flag (SDP_LARGE_MTU, 65535), which its service browse does not use.
+//
+// And a HID output report that finds the link's queue full is dropped (2026-12-23, "A controller lost while the headset
+// looks for others"): BlueZ takes the whole device away for it (uhid_disconnect) but leaves its connection up, so the
+// controller stayed "connected" and dead until it was turned off. A flash, a rumble or a light that is lost is nothing.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <sys/socket.h>
 
 #include "quest1_sdpmtu.h"
@@ -18,6 +23,7 @@
 #define Q1_L2CAP_OPTIONS 0x01
 
 typedef int (*connect_fn)(int, const struct sockaddr *, socklen_t);
+typedef ssize_t (*writev_fn)(int, const struct iovec *, int);
 
 __attribute__((visibility("default"))) int connect(int fd, const struct sockaddr *addr, socklen_t len)
 {
@@ -35,4 +41,21 @@ __attribute__((visibility("default"))) int connect(int fd, const struct sockaddr
 			setsockopt(fd, Q1_SOL_L2CAP, Q1_L2CAP_OPTIONS, opts, ol);
 	}
 	return real(fd, addr, len);
+}
+
+__attribute__((visibility("default"))) ssize_t writev(int fd, const struct iovec *iov, int parts)
+{
+	static writev_fn real;
+	if (!real)
+		real = (writev_fn)dlsym(RTLD_NEXT, "writev");
+	const ssize_t n = real(fd, iov, parts);
+	if (n >= 0 || errno != EAGAIN || !q1_is_hid_output(iov, parts))
+		return n;
+	int domain = -1;
+	socklen_t dl = sizeof(domain);
+	if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &dl) != 0 || domain != Q1_AF_BLUETOOTH) {
+		errno = EAGAIN;
+		return n;
+	}
+	return (ssize_t)(iov[0].iov_len + iov[1].iov_len);
 }

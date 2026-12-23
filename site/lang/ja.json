@@ -30,7 +30,7 @@
  "f2-p": "VRでも2Dでも、ヘッドセットの映像チップでデコード。Steam Frameと同じく、PCのメニューが本体のメニューに統合されます。",
  "f2-t": "PCゲームをストリーミング",
  "f3-k": "手とコントローラー",
- "f3-p": "Touchコントローラーは完全なトラッキングと振動に対応。素手なら、指して、つまんで、クリック。HP Reverb G2やSamsung Odysseyなど、Windows Mixed Realityのコントローラーも使えます。",
+ "f3-p": "Touchコントローラーは完全なトラッキングと振動に対応。素手なら、指して、つまんで、クリック。HP Reverb G2やSamsung Odysseyなど、Quest 2やWindows Mixed Realityのコントローラーも使えます。",
  "f3-t": "コントローラーでも、素手でも",
  "f4-k": "部屋の映像",
  "f4-p": "Steam Frameのルームビューはストリーミング中も使えます。床と境界はSteamVRのルームセットアップで設定します。",

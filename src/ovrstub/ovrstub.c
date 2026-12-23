@@ -43,6 +43,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -116,7 +117,7 @@ static int no_sched; /* --no-sched: log setThreadPolicy, do not apply it */
 static int bfd = -1;
 static volatile sig_atomic_t sig_state; /* pending power state from a signal, 0 = none */
 static int then_state; /* --then N: one second after the first client registers, broadcast state N */
-static volatile sig_atomic_t then_pending, tick;
+static volatile sig_atomic_t then_pending, tick, look; /* tick: once a second; look: 10 times */
 static int remote_model = 2; /* RemoteStatus model field, --model N */
 static int power_state = 1;             /* 1 RUNNING, 2 STANDBY, 3 SLEEP */
 static int running_owed;                /* ovr_power.h */
@@ -513,7 +514,7 @@ static struct rctl {
 } rctl[2];
 static uint32_t remote_cb; /* IRemoteServiceStatusCallback handle, 0 = none */
 
-static void p_status(struct parcel *p, const struct rctl *c)
+static void p_status(struct parcel *p, const struct rctl *c, int state)
 {
 	p_i32(p, 1); /* parcelable present */
 	p_str16(p, c->sid);  /* device id */
@@ -522,11 +523,28 @@ static void p_status(struct parcel *p, const struct rctl *c)
 	p_str16(p, "unknown"); /* serial */
 	p_raw(p, &(double){0.0}, 8);
 	p_i32(p, 100); /* battery % */
-	p_i32(p, 3);   /* state: connected, active */
+	p_i32(p, state); /* 3: connected, active */
 	p_i32(p, 0);   /* error list: empty */
 	p_i32(p, remote_model);
 	p_i32(p, 1);   /* tracking: none (the tracker reports its own) */
 	p_i32(p, 0);   /* brightness */
+}
+
+/* Another controller for a hand that trackingservice has one for: it keeps the first and ignores every onStatus after it, but a status
+ * that is not "connected" (0-2, 5, 6) makes it let go of the hand's device, and the next onStatus then takes the controller of that
+ * hand the sensors HAL has connected (read in its onStatus, 2026-12-23: a Quest 1 controller put back in place of a Quest 2 one,
+ * battery and all, connected and never showed). */
+static void remote_let_go(const struct rctl *c)
+{
+	if (!remote_cb || !c->announced)
+		return;
+	const int hand = c->type == 0 ? 1 : 0;
+	struct parcel p = {0};
+	p_token(&p, "oculus.internal.remote.IRemoteServiceStatusCallback");
+	p_i32(&p, hand);
+	p_status(&p, c, 2);
+	bc_txn(BC_TRANSACTION, remote_cb, 1, TF_ONE_WAY, &p);
+	logf_("OVRRemoteService: onStatus(handedness %d, the %s controller let go)", hand, c->type == 0 ? "left" : "right");
 }
 
 static void remote_reload(void)
@@ -535,12 +553,25 @@ static void remote_reload(void)
 	char line[128];
 	if (!f)
 		return;
-	while (fgets(line, sizeof(line), f)) {
+	struct ovr_ctl got[8];
+	int n = 0;
+	while (n < 8 && fgets(line, sizeof(line), f)) {
 		char hex[32];
 		int sub, conn = 1; /* no third field (older fakelogd): connected */
 		if (sscanf(line, "%16s %d %d", hex, &sub, &conn) < 2 || strlen(hex) != 16 || (sub != 1 && sub != 2))
 			continue;
+		memcpy(got[n].id, hex, 17);
+		got[n].sub = sub, got[n].conn = conn;
+		n++;
+	}
+	fclose(f);
+	for (int sub = 1; sub <= 2; sub++) {
 		struct rctl *c = &rctl[sub - 1];
+		const int k = ovr_pick(got, n, sub, c->used ? c->sid : "");
+		if (k < 0)
+			continue;
+		const char *hex = got[k].id;
+		const int conn = got[k].conn;
 		if (c->used && !strcmp(c->sid, hex)) {
 			if (c->connected != conn)
 				logf_("OVRRemoteService: controller %s (%s) %s", hex, sub == 1 ? "left" : "right",
@@ -548,10 +579,12 @@ static void remote_reload(void)
 			c->connected = conn;
 			continue;
 		}
-		if (c->used) /* another controller paired for this hand: the last one's event sockets */
+		if (c->used) { /* another controller paired for this hand: the last one's event sockets */
+			remote_let_go(c);
 			for (int i = 0; i < 2; i++)
 				if (c->evfd[i] >= 0)
 					close(c->evfd[i]);
+		}
 		memset(c, 0, sizeof(*c));
 		c->used = 1;
 		snprintf(c->sid, sizeof(c->sid), "%s", hex);
@@ -563,7 +596,6 @@ static void remote_reload(void)
 		logf_("OVRRemoteService: controller %s (%s)%s", hex, sub == 1 ? "left" : "right",
 		      conn ? "" : ", not connected yet");
 	}
-	fclose(f);
 }
 
 /* The controller's factory calibration, as the sensors HAL keeps it once read over the radio. */
@@ -575,11 +607,14 @@ static int calibration_there(const struct rctl *c)
 	return stat(path, &st) == 0 && st.st_size > 0;
 }
 
-static void remote_announce(void)
+/* at_once: between two ticks, only a controller never announced and whose calibration is there (a hand's other one, just taken) */
+static void remote_announce(int at_once)
 {
 	if (!remote_cb || power_state == 3)
 		return;
 	for (int i = 0; i < 2; i++) {
+		if (at_once && (rctl[i].announced || rctl[i].cal_wait || !calibration_there(&rctl[i])))
+			continue;
 		/* trackingservice only takes a controller the sensors HAL already reports connected, and only
 		 * on the first onStatus: when that one comes while the HAL has not connected it yet ("Failed to get
 		 * PairedControllerInfo"), it ignores every later one, and the controller never comes (2026-11-09,
@@ -609,12 +644,25 @@ static void remote_announce(void)
 		struct parcel p = {0};
 		p_token(&p, "oculus.internal.remote.IRemoteServiceStatusCallback");
 		p_i32(&p, hand);
-		p_status(&p, &rctl[i]);
+		p_status(&p, &rctl[i], 3);
 		bc_txn(BC_TRANSACTION, remote_cb, 1, TF_ONE_WAY, &p);
 		rctl[i].announced = 1;
 		logf_("OVRRemoteService: onStatus(handedness %d, the %s controller) -> callback handle %u", hand,
 		      rctl[i].type == 0 ? "left" : "right", remote_cb);
 	}
+}
+
+/* The list changed since the last look: a hand's other controller is in use after a button on it (q1ctlpick.h), and up to a second went
+ * by before trackingservice was told (2026-12-23) */
+static int remote_changed(void)
+{
+	static struct timespec at;
+	static ino_t ino;
+	struct stat st;
+	if (stat(CTL_FILE, &st) || (st.st_ino == ino && st.st_mtim.tv_sec == at.tv_sec && st.st_mtim.tv_nsec == at.tv_nsec))
+		return 0;
+	at = st.st_mtim, ino = st.st_ino;
+	return 1;
 }
 
 static void remote_drain(void)
@@ -648,7 +696,7 @@ static void remote_txn(const struct binder_transaction_data *t, struct rd *r, st
 	case 3: { /* getPairedDeviceStatus(int) -> RemoteStatus */
 		int ty = r_i32(r);
 		if (ty >= 0 && ty < 2 && rctl[ty].used)
-			p_status(reply, &rctl[ty]);
+			p_status(reply, &rctl[ty], 3);
 		else
 			p_i32(reply, 0);
 		logf_("OVRRemoteService: getPairedDeviceStatus(%d) -> %s", ty, ty >= 0 && ty < 2 && rctl[ty].used ? "status" : "none");
@@ -775,6 +823,14 @@ static int loop(int want_reply, int32_t *reply_status)
 		bwr.read_buffer = (uintptr_t)rbuf;
 		if (ioctl(bfd, BINDER_WRITE_READ, &bwr) < 0) {
 			if (errno == EINTR) {
+				if (look && !want_reply) {
+					look = 0;
+					if (!tick && remote_changed()) {
+						remote_reload();
+						if (!then_pending)
+							remote_announce(1);
+					}
+				}
 				if (tick && !want_reply) {
 					tick = 0;
 					remote_reload();
@@ -786,7 +842,7 @@ static int loop(int want_reply, int32_t *reply_status)
 						then_pending = 1;
 					}
 					if (!then_pending)
-						remote_announce();
+						remote_announce(0);
 				}
 				if (sig_state && !want_reply) {
 					power_state = sig_state;
@@ -918,6 +974,11 @@ static int loop(int want_reply, int32_t *reply_status)
 static void on_signal(int sig)
 {
 	if (sig == SIGALRM) {
+		static int looks;
+		look = 1;
+		if (++looks < 10)
+			return;
+		looks = 0;
 		tick = 1;
 		if (then_pending) {
 			then_pending = 0;
@@ -925,7 +986,6 @@ static void on_signal(int sig)
 		}
 		if (restart_ticks && --restart_ticks == 0)
 			restart_back = 1;
-		alarm(1);
 		return;
 	}
 	if (sig == SIGWINCH) {
@@ -1001,7 +1061,7 @@ int main(int argc, char **argv)
 	sigaction(SIGHUP, &sa, NULL);
 	sigaction(SIGWINCH, &sa, NULL);
 	sigaction(SIGALRM, &sa, NULL);
-	alarm(1);
+	setitimer(ITIMER_REAL, &(struct itimerval){{0, 100000}, {0, 100000}}, NULL);
 
 	uint32_t enter = BC_ENTER_LOOPER;
 	bwrite(&enter, 4);

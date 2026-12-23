@@ -21,6 +21,7 @@ struct Hand
 	bool systemWasDown = false;
 	double lastValid = -10;
 	bool wasValid = false;
+	q1kind::Shown kind; //!< which controller it is, the Quest 1's or the Quest 2's
 	//! Meta mode: the cameras have tracked it since the head's position was last lost (else it is searching)
 	bool seenTracked = false;
 	Vec lastUp{0, 1, 0}; //!< world up in the IMU frame, for the calibration
@@ -80,7 +81,6 @@ struct Hand
 	bool wmrActive = false; //!< it is there and the one in use for its place (whatever the hands mode)
 	WmrHotswap hot;
 	const char *wmrWhatBefore = nullptr; //!< what was pressed on it at the last update (the hands mode's end: a new press)
-	int wmrMoveTicks = 0;
 	Vec wmrRestPos; //!< where it was put down
 	bool wmrHaveRest = false;
 	bool listedKnown = false; //!< q1handsd was read with the head tracked at the last update
@@ -90,12 +90,14 @@ struct Hand
 	q1hand::Stillness still; //!< ... at this update
 	bool unseenPowered = false; //!< never seen by the cameras, but libossdk has its turn rate
 	q1hand::PutDown putDown, wmrPutDown;
-	double bridgeUntil = 0; //!< after the hands: shown where it was until the cameras have it again
-	int moveTicks = 0;
+	double backUntil = 0;   //!< after the hands: connected, though the cameras do not have it again yet
+	bool backShown = false; //!< ... and drawn where it lies (hand_hold.h, ShowOnWayBack)
+	bool sensedMoving = false; //!< asleep for Meta's tracking, but libossdk hears it move
+	double nearAt = -10;    //!< this hand, not the device, was last seen near a controller that lies
 	Vec lastCtrlPos;          //!< its last tracked position (OpenXR local space)
 	bool haveCtrlPos = false;
 	Vec restPos;              //!< where it was put down
-	bool haveRest = false;
+	bool haveRest = false, restSure = false; //!< known; and it lay there when last heard (hand_hold.h, PutDown::Lay)
 	HeldStill held;       //!< this hand, at a controller put down (hand_hold.h)
 	bool holding = false; //!< it holds it
 	DriverPose_t frozen{};    //!< its last pose in controllers mode, shown while it lies still in hands mode
@@ -183,6 +185,7 @@ struct State
 	void PollPress();
 
 	void Loop();
+	void UpdateKinds(double now);
 	void UpdateHand(int h, double now, const XrPosef &head, bool headValid, bool headTracked);
 	void UpdateMode(double now);
 	void ReadKnobs();

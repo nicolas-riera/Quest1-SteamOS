@@ -53,7 +53,7 @@ trackingservice --libossdk--> q1handsd (bionic) --/run/q1track/hands--> driver_q
 
 `/tmp/quest1-hands` (SteamVR setting) or `/etc/quest1-hands`: `off` (default, preference never touched), `auto`, `hands`. In `auto`
 driver_quest1 decides and q1handsd sets `hand_tracking_enabled` as it asks (since 2026-12-02, section 10): hands once
-both controllers lie still and untouched for 1.5 s, controllers the moment one is touched or picked up. Switching the
+both controllers lie still and untouched for 1.5 s, controllers the moment one is touched or a button pressed (not when it only moves, section "The way back"). Switching the
 cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the tracked hands.
 
 ### The switch: SteamVR settings, Oculus Quest page
@@ -62,7 +62,7 @@ cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the 
 and q1handsd follows it (the file replaces `/etc/quest1-hands` as the normal switch; that one stays as a debug override,
 `hands` = hands only). There is **no "Multimodal (hands + controllers)" toggle on purpose**: Quest 1's camera mux has no
 mode with hand and controller frames at once (section 2), and the multimodal preference changes nothing. The
-setting that does exist already gives the nearest thing, hands when the controllers are down and controllers when picked up.
+setting that does exist already gives the nearest thing, hands when the controllers are down and controllers when touched.
 
 ## 5. SteamVR side (driver_quest1)
 
@@ -1156,8 +1156,7 @@ place a controller was put down brings the controllers back, once). It does swit
 - A controller put down was shown, still, until *its own* side had a hand: with one hand seen first, a hand and the other
   side's controller were there together. Both controllers now go with the first hand taken (`ShowPutDown`).
 - Back from the hands, a controller has no pose while it wakes and no tracked position until the cameras find it, and was
-  not shown at all. It is now shown where it was left (turning with the hand once awake) until it is tracked, 3 s at most
-  (`kBridgeS`). One never tracked has no such place and appears when the cameras find it.
+  not shown at all. It was then shown where it was left until tracked again, for a few hours: see the next section.
 - The held, never seen controller above, which sent the headset to the hands.
 
 **Logs** (vrserver.txt, 300 lines a session at most): `quest1: hands: to the hands, ...`, `... not to the hands, ...`
@@ -1167,3 +1166,31 @@ quiet time and whether they have a place.
 **Only a worn test can tell:** whether the thresholds separate a held controller from a lying one (Touch and WMR: on the
 thigh, the sofa, arm supported), whether a WMR controller held still ever rests by itself, whether a desk typed on still
 lets the hands come, and whether the controllers shown after the hands are where the hands pick them up.
+
+## 2026-12-23 (evening) The switch, worn: three faults
+
+The owner, with the version of that day:
+
+1. **"Back from the hands, for a second I see the controllers frozen at their last known place."** The bridge of the section
+   above did that, on purpose. It is gone: on the way back a controller stays connected and is not drawn until the cameras have it
+   again (`ShowOnWayBack`; the log of that session: 0.9 to 1.4 s, 0.7 s of it the preference and Meta's service, the rest the
+   search). It is still drawn where it lies after a try that a hand at a controller ended, no hand having been taken: nothing
+   changed for the user then, so nothing may blink. A touch or a motion ends that too.
+2. **"My hands beside the controllers, not touching them, still switch to the hands."** A hand was taken from 12 cm on. Now
+   (`MayTake`), while no hand is in use, neither is taken as long as one is within 25 cm of a controller that lies there. The
+   controllers stay drawn where they lie, and the hands come once both are away. With the hands in use, or asked for from the quick
+   menu, the 12 cm hold as before (one works beside a controller on the desk). The 25 cm count only from a controller that lay
+   still when it was last heard: the last place of one lost while it moved is no place to keep hands away from.
+3. **Hands while a controller was held** (the log, three times: a controller turning at 0.1 to 1.1 rad/s, lost by the cameras, "put
+   down" 1.5 s later). No pose was taken for sleep, and sleep for rest. Now 1.5 s hold only for one that lay still when it was last
+   heard (or was never heard); lost while it moved, or not heard of since the controllers came back, it takes 10 s, counted from the
+   last tremor libossdk hears of it, if it still hears it (`PutDown`).
+
+**The way back: a touch or a button** (the owner, the same evening: "hands to controllers: a touch or a button; between two
+controllers: a button only"). Turning a controller faster than 0.5 rad/s for two updates brought the controllers back until then,
+so a knock on the table did too, and a WMR controller, which has no touch sensors, came back when it was picked up: it now needs a
+button. A hand held at a controller (`HeldStill`) still ends a try, but only while no hand has been taken: the controllers are the
+ones shown then. Between a Quest 1 and a Quest 2 controller: docs/controllers-native.md, section 9.
+
+`test_hand_hold.cpp` has each fault of the list. The figures' log lines now say "lost while it moved" or "out of sight, moving". Not known: whether
+libossdk goes on hearing a controller out of the cameras' sight (the 10 s do not need it).

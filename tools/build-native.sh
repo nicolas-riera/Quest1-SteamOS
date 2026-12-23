@@ -22,7 +22,7 @@
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
 #   /usr/local/lib/quest1-vk, quest1-vk-steam   the Vulkan shim (vrcompositor; Steam's webhelper + vkredirect)
-#   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
+#   /usr/local/lib/q1track/q1trackd, /data/local/tmp/{libq1camtap,libq1wmrhal,libq1jedi,libq1pmclient}.so   bionic tools (src/q1track, src/camtap, src/q1pmclient)
 #   /usr/local/lib/q1track/q1engines.so, q1hexagon.so                   the v72 hands (src/q1track)
 #   /usr/local/lib/q1splash/q1splash, /usr/local/bin/{ovrstub,q1black,xscreen,q1-camoverlay,q1screencast,
 #   q1-ptprovider,q1-perfhud,q1-pairing,vrdash,q1desktop,q1apps}, /usr/local/libexec/q1-pair-hal (src/q1pairing), /usr/local/libexec/q1wmrd (src/q1wmr)
@@ -183,6 +183,8 @@ gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SO
 	-c -o $B/camtap.o camtap/camtap.c
 gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-c -o $B/q1wmrhal.o q1track/q1wmrhal.c
+gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
+	-c -o $B/q1jedi.o q1track/q1jedi.c
 for o in q1engines q1hexagon; do # trackingservice's engine library, the v72 engine's libhexagon.so (hand-tracking.md 17)
 	gcc -std=gnu11 -O2 -fPIC -mno-outline-atomics -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 		-c -o $B/$o.o q1track/$o.c
@@ -190,7 +192,7 @@ done
 # Math functions go to a libm.so stub: bionic's libc does not export them, so a binary that looks for sqrtf in
 # libc.so fails at start ("cannot locate symbol", first outside install, 2026-11-21; src/q1track/build.sh, the
 # headset's own recipe, links bionic's libm.so too). Which symbols are libm's: those glibc's libm exports.
-nm -u $B/q1trackd.o $B/q1handsd.o $B/camtap.o $B/q1wmrhal.o $B/q1engines.o $B/q1hexagon.o | awk 'NF==2{print $2}' | sort -u > $B/syms
+nm -u $B/q1trackd.o $B/q1handsd.o $B/camtap.o $B/q1wmrhal.o $B/q1jedi.o $B/q1engines.o $B/q1hexagon.o | awk 'NF==2{print $2}' | sort -u > $B/syms
 # The stubs would hide it: gcc's own helpers for atomics are not in bionic, and the program would not start (q1handsd, 2026-12-23:
 # no hands, and the tracking's start counted as failed; found by the first update of a real installed headset)
 if grep '^__aarch64_' $B/syms; then echo "compiled without -mno-outline-atomics (above)" >&2; exit 1; fi
@@ -219,6 +221,9 @@ gcc -std=gnu11 -O2 -Wall -Wextra -fPIC -mno-outline-atomics -fno-stack-protector
 # gcc may call (bionic's libc does not export them)
 gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
 	-o $D/data/local/tmp/libq1wmrhal.so $B/q1wmrhal.o $BL $(gcc -print-libgcc-file-name)
+# Quest 2 controllers (device/holo-android-tracking.sh preloads it into the sensors HAL and trackingservice)
+gcc -shared -nostdlib -Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
+	-o $D/data/local/tmp/libq1jedi.so $B/q1jedi.o $BL
 # q1engines: in the global group (-z global, see q1engines.c); q1hexagon: Meta's libhexagon.so and what it needs as
 # dependencies (empty stubs here: q1hexagon reaches them by dlsym only)
 gcc -shared -nostdlib -Wl,-soname,libtrackingengines.so -Wl,-z,global -Wl,-z,now -Wl,--no-undefined \

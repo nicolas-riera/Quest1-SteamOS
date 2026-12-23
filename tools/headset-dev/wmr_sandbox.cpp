@@ -341,9 +341,18 @@ static void CameraLoop(q1wmr_shm *shm, double t0, int lamps)
 		fprintf(calf, "}}}");
 		fclose(calf);
 	}
+	if (FILE *q2 = g_mode == 4 ? fopen("/dev/shm/00000000000000a2", "w") : nullptr) {
+		fprintf(q2, "{\"TrackedObject\":{\"ImuPosition\":[0,0,0],\"ModelPoints\":{");
+		for (size_t i = 0; i < touch.size(); i++) // the ring turned half a turn about y
+			fprintf(q2, "%s\"Point%zu\":[%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,70.0,50.0,0.0]", i ? "," : "", i, -touch[i].pos.x,
+			        touch[i].pos.y, -touch[i].pos.z, -touch[i].normal.x, touch[i].normal.y, -touch[i].normal.z);
+		fprintf(q2, "}}}");
+		fclose(q2);
+	}
 	if (FILE *f = touchMode() || g_mode == 4 ? fopen(Q1TOUCH_LIST_PATH, "w") : nullptr) {
-		// standin: the same model for both hands (the file of each id: the same one)
-		fprintf(f, g_mode == 4 ? "00000000000000a1 2 1\n00000000000000a1 1 1\n" : "00000000000000a1 2 1\n");
+		// standin: the same model for both hands (the file of each id: the same one), and before it a Quest 2 controller of
+		// the left hand, off, with another model: the headset's list on 2026-12-23, whose LEDs were drawn
+		fprintf(f, g_mode == 4 ? "00000000000000a2 1 0 4\n00000000000000a1 2 1 2\n00000000000000a1 1 1 2\n" : "00000000000000a1 2 1\n");
 		fclose(f);
 	}
 	std::mt19937 g(2);
@@ -605,7 +614,7 @@ int main(int argc, char **argv)
 		g_stop = true;
 		imu.join(), cam.join();
 		unlink(Q1CAM_CTL_RING_PATH), unlink(Q1CAM_CTL_RING_PATH ".want"), unlink(Q1WMR_SHM_PATH);
-		unlink(Q1TOUCH_LIST_PATH), unlink("/dev/shm/00000000000000a1"), unlink(Q1VTOUCH_SHM_PATH);
+		unlink(Q1TOUCH_LIST_PATH), unlink("/dev/shm/00000000000000a1"), unlink("/dev/shm/00000000000000a2"), unlink(Q1VTOUCH_SHM_PATH);
 		return fails ? 1 : 0;
 	}
 	for (int h = 0; h < 2; h++)

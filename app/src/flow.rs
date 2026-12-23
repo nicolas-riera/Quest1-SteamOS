@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn no_dot_passes_another_when_the_rate_jumps() {
         let mut flow = Flow::default();
-        let (all, _) = run(&mut flow, 0.0, 30.0, |t| if (t as u64) % 3 == 0 { 95e6 } else { 1e3 });
+        let (all, _) = run(&mut flow, 0.0, 30.0, |t| if (t as u64).is_multiple_of(3) { 95e6 } else { 1e3 });
         assert!(all.len() > 20);
         for w in all.windows(2) {
             assert!(w[1].0 > w[0].0 && w[1].1 > w[0].1, "{w:?}");

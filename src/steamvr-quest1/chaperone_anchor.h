@@ -138,9 +138,11 @@ class EyeHeight
 {
 public:
 	void Reset() { mean = worn = 0; }
-	void Update(double rawY, double dt)
+	//! onHead: the proximity sensor's word, not the panels': after a start they stay on for a minute, and the headset on the
+	//! table taught its height (0.77 m in place of 1.37, 2026-12-23)
+	void Update(double rawY, double dt, bool onHead)
 	{
-		if (!(dt > 0))
+		if (!(dt > 0) || !onHead)
 			return;
 		if (dt > 0.5)
 			dt = 0.5; // a gap in the poses counts for little

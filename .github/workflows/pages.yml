@@ -1,12 +1,11 @@
 # The project's web page (site/, plain files, nothing to build) to GitHub Pages (issue #90).
-# Manual only: nothing is published until the maintainer chooses "GitHub Actions" in Settings, Pages, and runs it.
-# To publish at each change afterwards, add under `on:`
-#   push:
-#     branches: [main]
-#     paths: ['site/**']
+# Runs at each push to main that changes the page, and by hand. It needs "GitHub Actions" chosen in Settings, Pages.
 name: pages
 
 on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

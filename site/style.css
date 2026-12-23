@@ -71,6 +71,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
 /* the drawn icons, kept out of the page: without this the hidden set took 157 px above the header */
 .sprite { position: absolute; width: 0; height: 0; }
 /* the languages: a button that opens the list of links; its chevron as far from the edge as the name on the other side */
+/* the other languages need the script; its first words hide until they are there */
+html:not(.js) .lang { display: none; }
+.i18n-wait body { visibility: hidden; }
 .lang summary { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px 0 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--deep); font-weight: 600; font-size: 15px; white-space: nowrap; list-style: none; cursor: pointer; }
 .lang summary::-webkit-details-marker { display: none; }
 .lang summary::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); }

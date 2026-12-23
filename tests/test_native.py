@@ -38,6 +38,7 @@ NATIVE = [
     ("src/q1led/test_q1led_conf.c", "c", ["-std=gnu11", "-lm"]),
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
+    ("src/btsdpmtu/test_hid_output.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
     ("src/rpspectator/test_wrap_list.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_decode_said.c", "c", ["-std=gnu11"]),
@@ -49,6 +50,9 @@ NATIVE = [
     ("src/v4l2shim/test_recv_batch.c", "c", ["-std=gnu11", "-D_GNU_SOURCE", "-pthread"]),
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1jedi.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1ctlpick.c", "c", ["-std=gnu11"]),
+    ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
     ("src/v4l2shim/test_vrlink_caps.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_rates.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
@@ -61,6 +65,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_logcap.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_q1hidl.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),
+    ("src/q1pairing/test_pair_list.cpp", "c++", ["-std=c++17"]),
     ("src/q1wmr/test_q1wmr.cpp", "c++", ["-std=c++17"]),
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1_stick.c", "c", ["-std=gnu11"]),
@@ -121,6 +126,8 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    # SO_DOMAIN, SOCK_NONBLOCK; it includes quest1_sdpmtu.c whole
+    "src/btsdpmtu/test_hid_output.c": "it replaces glibc's writev in bluetoothd",
     # futexes
     "src/q1track/test_q1hands_wake.c": "the hands' samples are announced with a futex",
     "src/smblinks/test_smblinks.c": "it replaces glibc's fstatat",
@@ -130,6 +137,8 @@ LINUX_ONLY = {
     # steamhold.c walks the loaded libraries with link.h, and the test reads /proc/self/maps (macOS has neither: its CI job
     # failed to build it, 2026-12-22)
     "src/steamhold/test_steamhold.c": "link.h and /proc/self/maps",
+    # it includes q1led.c whole: pipe2(), st_mtim, grp.h
+    "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
 }
 
 

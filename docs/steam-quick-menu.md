@@ -317,3 +317,15 @@ At 2 of 5 Steam starts in the log the first try came while Steam's UI was still 
 q1qamd then waited a minute before the next one (a try reads 16 MB, and after a Steam update that moved something it would never
 succeed). Now it looks at the number of chunks loaded, which costs nothing: more of them, it tries again within 10 s; the same, once
 a minute as before (`inject_due`, `tests/test_q1qam_retry.py`).
+
+## The button missing with the automatic switch off (2026-12-23)
+
+"Switch to Hand Tracking" shows while hand tracking is on and its automatic switch off. Hand tracking being on by default since that
+day, SteamVR no longer writes `handTracking` to `steamvr.vrsettings` (it writes what differs from the driver's
+`default.vrsettings`), and q1qamd read a missing setting as off. It now reads the driver's defaults under the user's file
+(`tests/test_q1qam_settings.py`).
+
+## The controllers' block, for some hours (2026-12-23, issue #167)
+The paired Touch controllers were listed under the hands button, served by q1qamd's `/controllers`. Removed the same day: the
+owner wants them in the VR settings, on the "Oculus Quest" page (docs/controller-pairing.md, "The controllers on the "Oculus
+Quest" page").

@@ -130,7 +130,7 @@ setup() {
 		-s ro.hardware=monterey -s ro.boot.hardware=monterey -s ro.board.platform=msm8998 \
 		-s hwservicemanager.ready=true -s service.sf.present_timestamp=0 \
 		-s ro.boot.slot_suffix=_a -s sys.boot_completed=1 \
-		-s persist.ovr.skipctrlfwupdate=1 $(v72_on && echo -s persist.oculus.nrcversion=INPUT) 		-s vendor.syncbosshal.fw_update_complete=true \
+		-s persist.ovr.skipctrlfwupdate=1 $([ -s /data/local/tmp/libq1jedi.so ] && echo -s persist.ovr.tracking.freepair=1) $(v72_on && echo -s persist.oculus.nrcversion=INPUT) 		-s vendor.syncbosshal.fw_update_complete=true \
 		/android/system/build.prop /android/system/vendor/build.prop \
 		/android/system/vendor/default.prop /android/system/product/build.prop \
 		/android/system/etc/prop.default /android/default.prop
@@ -298,12 +298,16 @@ BindReadOnlyPaths=$R/powerhint.json:/system/vendor/etc/powerhint.json" \
 		/system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-iad "$W"
 	# The sensors HAL runs as root (Android: system + SYS_NICE) so it can open /dev/syncboss*,
 	# the camera nodes and /dev/ion without changing their permissions for everyone.
+	# Quest 2 controllers (src/q1track/q1jedi.c), preloaded here and into trackingservice. Only a non-empty file: bionic does
+	# not start a program that preloads an empty one. From /odm/lib64 for the HAL, whose linker namespace loads from there.
+	J="/bin/sh -c 'L=/odm/lib64/libq1jedi.so; if [ -s \$\$L ]; then set -- LD_PRELOAD=\$\$L; fi; exec /usr/bin/env \"\$\$@\" /system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service' sh"
 	unit sensors-hal "sensors HAL (SyncBoss IMU/controllers/cameras owner)" root \
-		"InaccessiblePaths=-/system/vendor/firmware/lcon_archive.bin -/system/vendor/firmware/lcon-downgrade.bin
+		"BindReadOnlyPaths=-/data/local/tmp/libq1jedi.so:/odm/lib64/libq1jedi.so
+InaccessiblePaths=-/system/vendor/firmware/lcon_archive.bin -/system/vendor/firmware/lcon-downgrade.bin -/system/vendor/firmware/jedi_archive.bin
 ExecStartPre=/usr/local/sbin/holo-android-tracking sb-free
 # never re-grab SyncBoss automatically
 Restart=no" \
-		/system/vendor/bin/hw/vendor.oculus.hardware.sensors@1.0-service "$W"
+		"$J" "$W"
 	# everything below needs the sensors HAL (ICameraProvider etc.): bound to it, so they can
 	# only run while it runs, and stop with it (Android: "onrestart restart ...")
 	H="Requires=android-sensors-hal.service
@@ -321,8 +325,8 @@ SupplementaryGroups=aid_inet render
 AmbientCapabilities=CAP_SYS_NICE
 IOSchedulingClass=realtime
 IOSchedulingPriority=4
-InaccessiblePaths=-/system/vendor/firmware/lcon_archive.bin -/system/vendor/firmware/lcon-downgrade.bin" \
-		/system/bin/trackingservice "$W android-settingsserver.service android-vrfocus.service android-iad.service android-telemetry-hal.service android-power-hal.service android-ashmemd.service
+InaccessiblePaths=-/system/vendor/firmware/lcon_archive.bin -/system/vendor/firmware/lcon-downgrade.bin -/system/vendor/firmware/jedi_archive.bin" \
+		"/bin/sh -c 'L=/data/local/tmp/libq1jedi.so; if [ -s \$\$L ]; then set -- LD_PRELOAD=\$\$L; fi; exec /usr/bin/env \"\$\$@\" /system/bin/trackingservice' sh" "$W android-settingsserver.service android-vrfocus.service android-iad.service android-telemetry-hal.service android-power-hal.service android-ashmemd.service
 Wants=android-settingsserver.service android-vrfocus.service android-iad.service android-telemetry-hal.service android-power-hal.service android-ashmemd.service
 Wants=android-cameramuxmode.service android-calibration.service
 Wants=android-runtimeipcbroker.service android-q1anchord-restore.service
