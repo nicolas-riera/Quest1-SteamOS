@@ -49,6 +49,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../q1wmr/q1vtouch_hal_shm.h"
 #include "../q1wmr/q1vtouch_shm.h"
 #include "../q1wmr/q1wmr_shm.h"
 #include "../steamvr-quest1/quest1_camera_ring.h"
@@ -213,7 +214,9 @@ struct shared_file {
 static struct shared_file wmr_file = {.path = Q1WMR_SHM_PATH, .size = sizeof(struct q1wmr_shm), .magic = Q1WMR_SHM_MAGIC,
 				     .version = Q1WMR_SHM_VERSION},
 			  vt_file = {.path = Q1VTOUCH_SHM_PATH, .size = sizeof(struct q1vtouch_shm), .magic = Q1VTOUCH_MAGIC,
-				     .version = Q1VTOUCH_VERSION};
+				     .version = Q1VTOUCH_VERSION},
+			  hal_file = {.path = Q1VTHAL_SHM_PATH, .size = sizeof(struct q1vthal_shm), .magic = Q1VTHAL_MAGIC,
+				      .version = Q1VTHAL_VERSION};
 
 static const void *shared_map(struct shared_file *f, int64_t now)
 {
@@ -260,6 +263,13 @@ static int vt_copy(struct q1vtouch_shm *out, int64_t now)
 	return 0;
 }
 
+/* No real Touch controller is connected: nothing in the camera's picture is for Meta's tracker (q1vtouch_base) */
+static int vt_alone(int64_t now)
+{
+	struct q1vthal_shm s;
+	return q1vthal_read(shared_map(&hal_file, now), &s) && q1vthal_real(&s, 0, now) == 0 && q1vthal_real(&s, 1, now) == 0;
+}
+
 static int64_t controller_capture(const uint8_t *f, unsigned count)
 {
 	for (unsigned i = 0; i < count && i < 16; i++) {
@@ -299,16 +309,17 @@ static void vt_hold(int64_t capture, const struct q1vtouch_shm *vt)
 static uint8_t *vt_buf;
 static uint64_t vt_buf_fs[VT_SETS];
 static unsigned vt_next;
-static unsigned vt_drawn, vt_frames;
+static unsigned vt_drawn, vt_dark, vt_frames;
 
-/* Meta's engines get the frames with the virtual Touch controllers' LEDs drawn (q1vtouch_shm.h) */
+/* Meta's engines get the frames with the virtual Touch controllers' LEDs drawn (q1vtouch_shm.h), and nothing else without a real one */
 static void vt_draw(void *span, const uint8_t *f, unsigned count, const struct q1vtouch_shm *vt, int64_t capture)
 {
 	const struct q1vtouch_set *set = q1vtouch_find(vt, capture);
 	static uint64_t counted; /* frame sets counted once, whichever engines get them */
 	if (*(const uint64_t *)f != counted)
 		counted = *(const uint64_t *)f, vt_frames++;
-	if (!set)
+	const int alone = vt_alone(now_ns(CLOCK_MONOTONIC));
+	if (!set && !alone)
 		return;
 	if (!vt_buf) {
 		void *p = mmap(NULL, (size_t)VT_SETS * 4 * 640 * 480, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -333,12 +344,13 @@ static void vt_draw(void *span, const uint8_t *f, unsigned count, const struct q
 			continue;
 		uint8_t *b = vt_buf + ((size_t)k * 4 + cam) * 640 * 480;
 		if (fresh) {
-			memcpy(b, px, 640 * 480);
+			q1vtouch_base(b, px, 640 * 480, alone);
 			q1vtouch_draw(set, (int)cam, b, 640, 480, 640);
 		}
 		*(uint8_t **)(id + 104) = b;
 	}
-	vt_drawn += fresh;
+	vt_drawn += fresh && set;
+	vt_dark += fresh && alone;
 }
 
 /* the original constructor, then a copy of the HEADSET or CONTROLLER pixels */
@@ -467,9 +479,9 @@ void tap_ctor(void *self, size_t n, void *span, const void *fs, const void *map)
 		const int64_t now = now_ns(CLOCK_MONOTONIC);
 		if (now - said > 10000000000ll) {
 			if (said)
-				fprintf(stderr, "camtap: virtual Touch controllers: %u of %u CONTROLLER frame sets drawn in 10 s\n", vt_drawn,
-				        vt_frames);
-			said = now, vt_drawn = vt_frames = 0;
+				fprintf(stderr, "camtap: virtual Touch controllers: %u of %u CONTROLLER frame sets drawn in 10 s, %u with "
+				        "nothing else in them\n", vt_drawn, vt_frames, vt_dark);
+			said = now, vt_drawn = vt_dark = vt_frames = 0;
 		}
 		__atomic_store_n(&vt_lock, 0, __ATOMIC_RELEASE);
 	}

@@ -101,6 +101,19 @@ static inline int q1vtouch_on(const struct q1vtouch_shm *s, int hand, int64_t no
 	       hand >= 0 && hand < 2 && s->on[hand];
 }
 
+/* What our LEDs are drawn on: the camera's picture (n bytes), or with no real Touch controller on (alone) a dark one. The WMR controller's
+ * own 32 LEDs are in the camera's: Meta's tracker saw them beside ours, and out of ours' sight, where nothing is drawn so that it
+ * predicts, it put the Touch controller's ring on them and went on "tracking": the controller moved against its own IMU, up to 0.9 m
+ * away as it went from one camera to the next (worn, 2026-12-23: "I accelerate and it does not, it struggles to catch up"). */
+#define Q1VTOUCH_DARK 4
+static inline void q1vtouch_base(uint8_t *out, const uint8_t *camera, size_t n, int alone)
+{
+	if (alone)
+		memset(out, Q1VTOUCH_DARK, n);
+	else
+		memcpy(out, camera, n);
+}
+
 /* Draws the set's spots of camera cam into a w x h 8-bit picture (added, clamped at 255) */
 static inline void q1vtouch_draw(const struct q1vtouch_set *set, int cam, uint8_t *px, int w, int h, int stride)
 {

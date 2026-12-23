@@ -90,6 +90,17 @@ int main(void)
 	q1vtouch_draw(s0, 1, &px[0][0], 640, 480, 640); // another camera's: none
 	q1vtouch_draw(s0, 7, &px[0][0], 640, 480, 640);
 	assert(px[200][100] == before);
+
+	// what they are drawn on: with a real Touch controller on, the camera's picture; without, none of the WMR controller's own LEDs
+	static uint8_t cam[480][640], out[480][640];
+	memset(cam, 10, sizeof(cam));
+	cam[240][320] = 255;
+	q1vtouch_base(&out[0][0], &cam[0][0], sizeof(cam), 0);
+	assert(out[240][320] == 255 && out[0][0] == 10);
+	q1vtouch_base(&out[0][0], &cam[0][0], sizeof(cam), 1);
+	assert(out[240][320] == Q1VTOUCH_DARK && out[0][0] == Q1VTOUCH_DARK && out[479][639] == Q1VTOUCH_DARK);
+	q1vtouch_draw(NULL, 2, &out[0][0], 640, 480, 640); // out of our sight: nothing for Meta's tracker to follow
+	assert(out[240][320] == Q1VTOUCH_DARK);
 	puts("test_camtap_pick: ok");
 	return 0;
 }
