@@ -382,6 +382,11 @@ def test_first_start_does_not_begin_in_the_past():
     assert re.search(r"^touch /usr/lib/clock-epoch$", read(DEVICE / "install-image.sh"), re.M)
 
 
+def test_the_first_start_does_not_compile_the_hardware_database_again():
+    # systemd-hwdb-update.service runs when /etc/udev/hwdb.bin is there and /etc was never updated: 14 s of a first start (2026-12-23)
+    assert re.search(r"^rm -f /etc/udev/hwdb\.bin$", read(DEVICE / "install-image.sh"), re.M)
+
+
 def test_kernel_keeps_tracing_and_function_symbols():
     options = {}
     for path in ("recon/kernel.config", "kernel/steamos.config"):
