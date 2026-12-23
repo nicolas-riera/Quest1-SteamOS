@@ -15,7 +15,8 @@ headset for them while the app does not use them (the user, 2026-12-23).
 
 - **The disk is SMB** (Samba): Windows and the Linux desktops open it by themselves, with a drive letter on Windows. The app asks for
   it over ssh (`quest1-pc share open`); until then the port is closed. systemd listens, and starts `quest1-pc serve share` at the first
-  connection: one smbd per connection, and it ends 10 s after the last one. `share close` ends everything and forgets the password.
+  connection: one smbd per connection, and it ends 10 s after the last one. A connection that did nothing for 5 to 6 minutes and has no
+  file open is ended too; Windows makes a new one when the drive is used again. `share close` ends everything and forgets the password.
 - **No question to the user.** The headset makes a password for this boot, in memory only, and hands it to the app over ssh.
   Windows 11 refuses a share without one, and wants signed packets: both are its defaults, no setting of the PC is changed.
 - **At its root**, `home`, `system` (the running system), `storage` (the whole `userdata`) and each other partition with a file
@@ -108,6 +109,10 @@ On the development headset, Steam and SteamVR running, from Windows 11 (26300) o
   the headset had changed it was still the old one. Off. Signing costs nothing (the same numbers without it).
 - **smbd sends SIGTERM to its whole process group when it ends**: the connection of before the cable was out ended 2 minutes later and
   took the new one with it. Each one has a group of its own now; a file written during that time goes on.
+- **Samba's own `deadtime` never ends an idle drive**: Windows keeps the drive's root open as long as the letter exists (seen with
+  `smbstatus`: 7 minutes without a byte, still connected with a `deadtime` of 5). `quest1-pc` looks at the connection's own clock
+  (TCP_INFO) and at the files smbd has open: ended 6 minutes after the last use, the letter still there, the next listing in 0.1 s.
+  Tried from Windows with the same Samba on a PC.
 - **systemd's `Accept=yes` does not work on this kernel** (ENOPROTOOPT: it wants SO_COOKIE, kernel 4.12): the connection is dropped
   without a word in the journal. `quest1-pc serve` accepts them itself.
 
