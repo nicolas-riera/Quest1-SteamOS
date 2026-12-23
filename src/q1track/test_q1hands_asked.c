@@ -42,6 +42,17 @@ int main(void)
 	s = run(&a, 60, -1, 0);
 	CHECK("no head tracking (asleep, not started): nothing to tell", s.asks == 0 && s.repairs == 0);
 	CHECK("not asked for: nothing", q1hands_asked_step(&a, 9000 * MS, 0, 0, 1) == Q1HANDS_FINE && !a.since);
+	int64_t since = 0;
+	int again = 0, normal = 0;
+	for (int64_t t = 0; t < 4000; t += 33)
+		again += q1hands_left_on(&since, (20000 + t) * MS, 1, 1);
+	CHECK("given up but still there: said again every 1.5 s", again == 2);
+	since = 0;
+	for (int64_t t = 0; t < 4000; t += 33)
+		normal += q1hands_left_on(&since, (30000 + t) * MS, 1, t < 600);
+	for (int64_t t = 0; t < 4000; t += 33)
+		normal += q1hands_left_on(&since, (40000 + t) * MS, 0, 1);
+	CHECK("gone in 0.6 s, or asked for: nothing", normal == 0);
 	if (!fails)
 		printf("ok\n");
 	return fails != 0;

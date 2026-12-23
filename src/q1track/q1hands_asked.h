@@ -24,6 +24,23 @@ struct q1hands_asked {
 	int repairs; /* in this boot: the caller keeps it over its own restart */
 };
 
+/* The hands given up while they were being asked for again: that is two programs one after the other in the background, off
+ * then on, and the "off" of who takes a controller in between can end before their "on". Meta's tracking then keeps to the
+ * hands and leaves the controllers alone. So off and still there after 1.5 s: true, off is to be said again. */
+static inline int q1hands_left_on(int64_t *since, int64_t now, int off, int there)
+{
+	if (!off || !there) {
+		*since = 0;
+		return 0;
+	}
+	if (!*since)
+		*since = now;
+	if (now - *since < Q1HANDS_ASK_AGAIN_NS)
+		return 0;
+	*since = now;
+	return 1;
+}
+
 /* At each update. `there`: libossdk says hands; `tracked`: the head is tracked, without that nothing can be told. */
 static inline enum q1hands_asked_do q1hands_asked_step(struct q1hands_asked *a, int64_t now, int asked, int there, int tracked)
 {
