@@ -325,7 +325,7 @@ day, SteamVR no longer writes `handTracking` to `steamvr.vrsettings` (it writes 
 `default.vrsettings`), and q1qamd read a missing setting as off. It now reads the driver's defaults under the user's file
 (`tests/test_q1qam_settings.py`).
 
-## The controllers' block (2026-12-23, issue #167)
-Under the hands button: the paired Touch controllers, with Identify and Forget, because Steam's controller settings list
-none (docs/controller-pairing.md, "The controllers in Steam's settings"). q1qamd serves `GET/POST /controllers`. Not
-yet seen on the headset.
+## The controllers' block, for some hours (2026-12-23, issue #167)
+The paired Touch controllers were listed under the hands button, served by q1qamd's `/controllers`. Removed the same day: the
+owner wants them in the VR settings, on the "Oculus Quest" page (docs/controller-pairing.md, "The controllers on the "Oculus
+Quest" page").

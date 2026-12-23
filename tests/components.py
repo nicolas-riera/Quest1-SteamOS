@@ -57,6 +57,7 @@ COMPONENTS = {
                                   "src/steamvr-quest1/test_wmr_pad.cpp", "src/steamvr-quest1/test_wmr_touchleds.cpp",
                                   "src/steamvr-quest1/test_hand_draw.cpp",
                                   "src/steamvr-quest1/test_controller_kind.cpp",
+                                  "tests/test_settings_page.py",
                                   "tests/test_mkwmrmodel.py"],
                            headset="tracking, display timing, the lens placement"),
     "vulkan-layer": dict(owns=["src/vklayer-steamvr/"], build="sdk", lang=C,
@@ -187,7 +188,6 @@ COMPONENTS = {
                          entries=[("src/lsetest/lsetest.c", [])], tests=[],
                          headset="they are device tests themselves"),
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py", "tests/test_q1qam_settings.py",
-                                                                                   "tests/test_q1qam_controllers.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
     "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
