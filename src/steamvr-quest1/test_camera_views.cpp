@@ -15,7 +15,8 @@ static int failed;
 		failed += !ok; \
 	} while (0)
 
-static const double kF = 200, kCard = 0.5, kWall = 3, kHalf = 0.08; // pixels, metres
+static const double kF = 200, kCard = 0.5, kWall = 3; // pixels, metres
+static double kHalf = 0.08; // the card's half width
 static const double kPos[4][3] = {{-0.055, 0, 0}, {-0.055, 0.07, 0}, {0.055, 0, 0}, {0.055, 0.07, 0}}; // by id: bottom left, top left, ...
 static uint32_t Hash(int x, int y) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
 static double Texture(double x, double y)
@@ -118,5 +119,17 @@ int main()
 	for (int i = 0; i < 6; i++)
 		s.Frame(9);
 	CHECK("the card leaves: no ghost", s.Right(0, 9, false) > 0.97 && s.Right(1, 9, false) > 0.97);
+	// the card gone, the wall that it hid is measured in the very next picture: not one more picture at the card's distance, though it
+	// was not there to be seen in the picture before (2026-12-23). A wide one: near its outline the wall was seen before
+	kHalf = 0.16;
+	for (int i = 0; i < 4; i++)
+		s.Frame(0);
+	s.Frame(9);
+	int back = 0, was = 0;
+	for (int i = 0; i < CameraViews::kVerts; i++)
+		if (OnCard(0, i % CameraViews::kCols * 8, i / CameraViews::kCols * 8, 0, 0.08))
+			was++, back += s.views.Vertices(0)[i] < Q1CAM_VIEW_SCALE; // over a metre
+	printf("  where the card was: %d of %d vertices let go of it\n", back, was);
+	CHECK("what it hid is back at once", back > was * 8 / 10);
 	return failed ? 1 : 0;
 }

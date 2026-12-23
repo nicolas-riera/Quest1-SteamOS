@@ -74,8 +74,9 @@ public:
 		float leak = 0.03f;     //!< what still passes there
 		float pull = 0.2f;       //!< how much the grid's distance counts where nothing is measured
 		float pullKnown = 1.5f;  //!< and where the grid has it from a measurement, now or a moment ago
-		float hard = 4;          //!< and a measurement,
-		float soft = 0.3f;      //!< or one beside a line of the picture
+		float hard = 60;         //!< and a measurement: enough to stay what it is. With 4, a finger, a vertex wide, was averaged with the wall
+		                         //!< measured on both its sides (fingers off by 1.0 degree in passthrough_sim's pop, 0.6 with this; 2026-12-23)
+		float soft = 20;         //!< or one beside a line of the picture
 		int passes = 3;
 		float keep = 0.5f;       //!< the share of the last value kept while a vertex changes by less than
 		float keepMax = 0.12f;   //!< this (1 / m): noise; more is something that moved
@@ -316,7 +317,10 @@ private:
 		Like(row_, row_, 1, 1, alike_), Like(row_, w.before, params_.reach, 2, seen_);
 		const int hold = moving ? 0 : params_.hold;
 		for (int i = 0; i < kVerts; i++) {
-			const bool ok = (row_[i] > 0) & (alike_[i] >= params_.alike) & (seen_[i] > 0);
+			// what a thing hid until now was not there in the picture before, and its own old distance is no reason to wait (2026-12-23:
+			// a hand taken away stayed for up to `hold` pictures)
+			const bool shown = (w.age[i] <= hold) & (row_[i] < w.held[i] * (1 - params_.same));
+			const bool ok = (row_[i] > 0) & (alike_[i] >= params_.alike) & ((seen_[i] > 0) | shown);
 			w.age[i] = ok ? 0 : (uint8_t)std::min(255, w.age[i] + 1);
 			w.held[i] = ok ? row_[i] : w.held[i];
 			w.value[i] = w.age[i] <= hold ? w.held[i] : 0;
