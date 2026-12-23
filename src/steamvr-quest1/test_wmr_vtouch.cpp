@@ -151,10 +151,28 @@ int main()
 		for (int i = 0; i < 36; i++, t += 1.0 / 72)
 			sh.Step(Shown::kOurs, ours, t);
 		CHECK((sh.At() - ours).Norm() < 0.001); // then ours within half a second
-		Shown held; // held where ours had it: fades in the same way
-		held.Step(Shown::kOurs, V3(0, 1, 0), 1);
-		held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.0 + 1.0 / 72);
-		CHECK((held.Step(Shown::kHeld, V3(0.02, 1, 0), 1.5) - V3(0.02, 1, 0)).Norm() < 0.001);
+	}
+	// put down out of sight, it goes to sleep (2026-12-23, worn): it stays where it is shown, though Meta's prediction had
+	// taken it 30 cm from where ours saw it last, and though Meta's tracker still moves it for a while
+	{
+		Shown sh;
+		CHECK(sh.Of(true, false, true, true) == Shown::kOurs); // asleep from the start: placed first
+		const V3 last(0, 1, 0), meta(0.4, 1, 0);
+		sh.Step(Shown::kOurs, last, 1);
+		CHECK(sh.Of(false, true, false, false) == Shown::kMeta);
+		sh.Step(Shown::kMeta, meta, 1.1);
+		const V3 down = sh.Step(Shown::kMeta, meta + V3(0, -0.3, 0), 1.2);
+		CHECK((down - V3(0, 0.7, 0)).Norm() < 1e-9);
+		CHECK(sh.Of(false, true, false, true) == Shown::kHeld); // still: not Meta's any more
+		CHECK(sh.Of(true, true, true, true) == Shown::kHeld);   // asleep, nothing moves it
+		for (int i = 0; i < 100; i++)
+			CHECK((sh.Step(Shown::kHeld, last, 1.3 + i * 0.011) - down).Norm() < 1e-9);
+		CHECK((sh.Step(Shown::kMeta, V3(1, 1, 1), 2.5) - down).Norm() < 1e-9); // taken again out of sight: from there
+		CHECK((sh.Step(Shown::kOurs, last, 2.511) - down).Norm() < 0.06);      // seen again: a fade, no jump
+	}
+	{
+		Shown held; // held before it was ever shown: where it is said to be
+		CHECK((held.Step(Shown::kHeld, V3(0.02, 1, 0), 1) - V3(0.02, 1, 0)).Norm() < 1e-9);
 	}
 	printf(fails ? "test_wmr_vtouch: %d failure(s)\n" : "test_wmr_vtouch: ok\n", fails);
 	return fails ? 1 : 0;

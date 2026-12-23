@@ -1155,6 +1155,17 @@ is no step at a loss. Meta's prediction gives the place alone, as the user asked
 our turn, so a turned pose of Meta's does not move it either. The learnt turn stays in the log line, to see when Meta's tracker has
 it wrong. Test: `test_wmr_vtouch.cpp` (the link learnt at 177 degrees, then Meta's pose right again).
 
+## A controller at rest stays where it is (2026-12-23)
+
+Worn, "for a while now": as it goes to sleep, a WMR controller teleports lower instead of staying in place. Two steps in the log:
+
+- As it went to rest out of sight, Meta's prediction had it for another 0.4 to 0.5 s. Its Touch controller is then at rest too, without an
+  IMU, and Meta's tracker goes on moving it.
+- Then Meta's tracker let it go, and "held" meant back to where our tracker saw it last: 263, 322 and 356 mm away in that evening's log.
+
+Now a controller that lies still for a second is not given to Meta's prediction, one at rest is held whatever the trackers say, and held means
+where it is shown (`q1vt::Shown::Of`, `Step`). Seen again, it fades to our tracker's place as before. Test: `test_wmr_vtouch.cpp`.
+
 ## The shared memory between q1wmrd and the driver (2026-12-22)
 
 From the review of the whole repository, found by reading:

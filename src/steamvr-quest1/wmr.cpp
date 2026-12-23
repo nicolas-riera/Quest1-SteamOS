@@ -997,17 +997,17 @@ public:
 			if (Quest1WmrRead(!d->hand, other) && other.havePlace) // is it on the other hand's controller?
 				rawOther.push_back((meta.p - q1opt::V3(other.place[0], other.place[1], other.place[2])).Norm());
 		}
-		const bool byMeta = !sure && metaValid && link.Known();
-		if (!sure && !placed && !byMeta) { // not placed yet since it connected: no place to give
+		const int source = shown.Of(sure, metaValid && link.Known(), s.asleep, filter.Resting());
+		const bool byMeta = source == q1vt::Shown::kMeta, ours = source == q1vt::Shown::kOurs;
+		if (!ours && !placed && !byMeta) { // not placed yet since it connected: no place to give
 			p.result = TrackingResult_Running_OutOfRange;
 			d->Publish(p);
 			return;
 		}
 		if (known) // out of sight too: the IMU's turn from the last fix on, never Meta's (wmr_vtouch.h, Link)
 			rot = e.pose.R;
-		const int source = sure ? q1vt::Shown::kOurs : byMeta ? q1vt::Shown::kMeta : q1vt::Shown::kHeld;
 		static const char *const kSource[3] = {"followed", "out of sight, carried on by Meta's tracker", "out of sight, held"};
-		const q1opt::V3 from = sure ? e.pose.p : byMeta ? link.Place(meta, rot) : place;
+		const q1opt::V3 from = ours ? e.pose.p : byMeta ? link.Place(meta, rot) : shown.Ever() ? shown.At() : place;
 		// how far the new source has it from where it was shown, and how fresh Meta's sight of it is (2026-12-21)
 		if (shown.Ever() && source != shown.By())
 			WLog("quest1: WMR %s controller: %s, %.0f mm from where it was shown (Meta's tracker saw it %.1f s ago)\n",
@@ -1015,10 +1015,10 @@ public:
 			     metaSeenAt > 0 ? now - metaSeenAt : -1.0);
 		else if (!shown.Ever())
 			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", kSource[source]);
-		const q1opt::V3 at = shown.Step(source, from, now); // where it was lost, while Meta's tracker carries it
+		const q1opt::V3 at = shown.Step(source, from, now); // from where it was lost, while Meta's tracker carries it
 		placed = true;
 		byMetaS += byMeta ? now - lastStep : 0;
-		if (!sure && !byMeta) // out of sight and not carried on by Meta's tracker: why
+		if (!ours && !byMeta) // out of sight, or at rest, and not carried on by Meta's tracker: why
 			(metaValid ? noLinkS : metaLostS) += now - lastStep;
 		lastStep = now;
 		if (sure)
@@ -1061,7 +1061,7 @@ public:
 			const double w[3] = {e.gyro.x, e.gyro.y, e.gyro.z}, v[3] = {e.velocity.x, e.velocity.y, e.velocity.z};
 			for (int i = 0; i < 3; i++) {
 				p.vecAngularVelocity[i] = kVelocities * w[i];
-				p.vecVelocity[i] = sure ? kVelocities * v[i] : 0; // Meta's pose is now's: no velocity of ours on it
+				p.vecVelocity[i] = ours ? kVelocities * v[i] : 0; // Meta's pose is now's: no velocity of ours on it
 			}
 		}
 		p.poseIsValid = true;
