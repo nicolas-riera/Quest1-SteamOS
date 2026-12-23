@@ -99,6 +99,47 @@ private:
 	bool have_ = false;
 };
 
+//! The standing height a head is put at while no floor is seen: baseY, the height of the tracking's origin above the raw
+//! floor, follows a worn head until it is held up and still, then stays. First start, 2026-12-23: the height was taken
+//! from the very first pose, the headset not on the head yet (the "worn" test was the panels' flag alone, and the 6 s of
+//! following were used up by that first call's time step): a floor as much too low as the head rose afterwards.
+class StandingHeight
+{
+public:
+	//! Every head pose. worn: really on a head (the proximity sensor) with its position tracked. headY: the head in the
+	//! tracking's frame. True when baseY was set.
+	bool Update(bool worn, double headY, double eyeHeight, double now, double &baseY)
+	{
+		const double dt = now - at_;
+		at_ = now;
+		if (done_)
+			return false;
+		if (!worn) {
+			since_ = 0; // put down before it settled: taken again at the next put-on
+			return false;
+		}
+		const double to = eyeHeight - headY;
+		if (since_ == 0) {
+			since_ = stillSince_ = now, low_ = high_ = headY, baseY = to;
+			return true;
+		}
+		low_ = std::min(low_, headY), high_ = std::max(high_, headY);
+		if (high_ - low_ > kStillM)
+			stillSince_ = now, low_ = high_ = headY;
+		baseY += (to - baseY) * (1 - exp(-std::min(std::max(dt, 0.0), 0.5) / kFollowS));
+		done_ = (now - since_ >= kMinS && now - stillSince_ >= kStillS) || now - since_ >= kMaxS;
+		return true;
+	}
+	bool Placed() const { return since_ != 0; }
+	//! the height in use is another one now (a floor seen): nothing is followed any more
+	void Stop() { done_ = true; }
+
+private:
+	static constexpr double kFollowS = 0.5, kStillM = 0.05, kStillS = 2, kMinS = 4, kMaxS = 30;
+	double at_ = 0, since_ = 0, stillSince_ = 0, low_ = 0, high_ = 0;
+	bool done_ = false;
+};
+
 // The head above the floor: from someone sitting on the ground to a tall person standing on their toes
 constexpr double kMinHead = 0.65, kMaxHead = 2.15;
 // From this up, only the floor is that far below a head (beds, seats and tables are 0.4 m and more: a standing user
@@ -110,6 +151,23 @@ constexpr int kSeatedCells = 60, kSeatedSectors = 5;     // 2.4 m2 (a 1.6 x 0.8 
 constexpr int kStandingViews = 12, kSeatedViews = 60;    //!< updates with the head elsewhere than at the last one
 constexpr double kRefineBy = 0.15; //!< a floor this much lower than the decided one corrects it, once
 constexpr int kRefineViews = 300;  //!< looked for this long after the decision, then nothing is done any more
+
+//! Why there is no floor yet (chaperone_frame.cpp writes it in the log)
+struct Why
+{
+	enum Reason { kFewViews, kNoLevel, kHeadHeight, kSomethingBelow, kTooSmall, kFewSides, kSeatedViews, kNoPeak, kAgreeing, kFound };
+	Reason reason = kFewViews;
+	int views = 0, sides = 0;
+	double area = 0, head = 0, below = 0; //!< of the best level: square metres, head above it, points under it / on it
+	const char *Text() const
+	{
+		static const char *const text[] = {"too few views, the head still", "no level wide enough", "the head too near or too far above it",
+		                                   "something seen under it", "too little of it seen", "seen on too few sides",
+		                                   "too few views to call it a floor this near the head",
+		                                   "no height stands out (noise, or a floor hardly seen)", "not the same for long enough", "found"};
+		return text[reason];
+	}
+};
 
 struct Result
 {
@@ -127,6 +185,7 @@ public:
 	void Reset() { *this = Finder(); }
 	//! Nothing more will be decided (decided and past the time for a second look, or refined)
 	bool Done() const { return done_; }
+	const Why &LastWhy() const { return why_; }
 
 	//! One depth update. pose: row-major 3x4, device (x right, y up, -z forward) -> a gravity-aligned frame. grid:
 	//! Cols(), Rows(), Direction(i) (unit, device frame), Depth(i) (metres along it), Fresh(i) (measured now).
@@ -161,6 +220,7 @@ public:
 private:
 	static constexpr double kBin = 0.03, kBelow = 2.9, kCell = 0.2;
 	static constexpr int kBins = 116, kSide = 32; // heights from 2.9 m under the first head to 0.6 over it; 6.4 m of ground
+	static constexpr double kReadsFar = 0.01; //!< of the head's height above the floor
 	static constexpr int kHalf = 2;               //!< a level is 2 * kHalf + 1 bins, 15 cm: a rug and the floor are one
 
 	bool Stop()
@@ -245,6 +305,8 @@ private:
 
 	bool Decide(Result &out)
 	{
+		why_ = Why();
+		why_.views = views_;
 		if (views_ < kStandingViews)
 			return false;
 		// every level's extent, then the lowest that has one
@@ -258,11 +320,17 @@ private:
 		for (int b = 0; b < kBins && level < 0; b++) {
 			if (cells[b] < kStandingCells || height(b) < deepest)
 				continue;
-			// its densest part: the lowest window that passes is only the noise under it
+			// its densest part: the lowest window that passes is only the noise under it. Climbed until nothing 9 cm
+			// further up is denser: with a real stereo's noise, after some hundreds of views, 0.8 m2 of the tail showed
+			// 20 cm and more under the floor, and the floor was taken there (27 cm too low) or refused for good
 			int best = b;
-			for (int k = b + 1; k <= std::min(kBins - 1, b + 5); k++)
-				if (Points(k) > Points(best))
-					best = k;
+			for (bool climbing = true; climbing;) {
+				climbing = false;
+				const int from = best;
+				for (int k = from + 1; k <= std::min(kBins - 1, from + 3); k++)
+					if (Points(k) > Points(best))
+						best = k, climbing = true;
+			}
 			// little ground next to much more higher up: a reflection in a glossy floor, or wrong matches
 			const int most = *std::max_element(cells + best, cells + kBins);
 			if (cells[best] * 10 < most * 3 && Below(best + 2 * kHalf + 1, deepest) * 10 < Points(best) * 10)
@@ -270,8 +338,11 @@ private:
 			else
 				level = best;
 		}
-		if (level < 0)
+		if (level < 0) {
+			why_.reason = Why::kNoLevel;
+			why_.area = *std::max_element(cells, cells + kBins) * kCell * kCell;
 			return Unsettle();
+		}
 		double sum = 0;
 		uint32_t n = 0, sides[8] = {};
 		for (int b = std::max(0, level - kHalf); b <= std::min(kBins - 1, level + kHalf); b++) {
@@ -279,21 +350,34 @@ private:
 			for (int k = 0; k < 8; k++)
 				sides[k] += sectors_[b][k];
 		}
-		const double y = sum / n, head = top_ - y;
+		// the depth reads far: 2.5 to 3.9 cm under the floor for a head 1.55 m above it (floor_eval, 2026-12-23). Only 1 cm
+		// and a half of it is taken back: a floor a little low is not felt, one too high is
+		const double raw = sum / n, y = raw + kReadsFar * (top_ - raw), head = top_ - y;
 		const bool standing = head >= kStandingHead;
 		int seen = 0;
 		for (int k = 0; k < 8; k++)
 			seen += sides[k] > std::max(10u, n / 30); // a few stray points are no side
-		// something seen under it: the floor is down there, not here
-		const bool below = Below(level - kHalf - 3, deepest) > std::max(30u, n / 12);
-		if (head < kMinHead || head > kMaxHead || below || cells[level] < (standing ? kStandingCells : kSeatedCells) ||
-		    seen < (standing ? kStandingSectors : kSeatedSectors) || views_ < (standing ? kStandingViews : kSeatedViews))
+		// something seen under it (25 cm and more: nearer is the noise of the level itself): the floor is down there
+		const uint32_t under = Below(level - kHalf - 6, deepest);
+		why_.area = cells[level] * kCell * kCell, why_.head = head, why_.sides = seen, why_.below = (double)under / n;
+		why_.reason = head < kMinHead || head > kMaxHead                  ? Why::kHeadHeight
+		              : under > std::max(30u, n / 12)                     ? Why::kSomethingBelow
+		              : cells[level] < (standing ? kStandingCells : kSeatedCells) ? Why::kTooSmall
+		              : seen < (standing ? kStandingSectors : kSeatedSectors)     ? Why::kFewSides
+		              : views_ < (standing ? kStandingViews : kSeatedViews)       ? Why::kSeatedViews
+		                                                                          : Why::kAgreeing;
+		// a floor is a peak: a quarter of a metre over and under it there is far less. Where walls' and furniture's noisy
+		// points are all there is (a floor hardly measured), every height has as much: 20 cm over the floor was taken
+		if (why_.reason == Why::kAgreeing && std::max(Points(level - 8), Points(level + 8)) * 5 > Points(level) * 3)
+			why_.reason = Why::kNoPeak;
+		if (why_.reason != Why::kAgreeing)
 			return Unsettle();
 		// and the same for a few updates in a row
 		if (!agreed_ || fabs(y - candidate_) > 0.05)
 			agreed_ = 0, candidate_ = y;
 		if (++agreed_ < 6)
 			return false;
+		why_.reason = Why::kFound;
 		if (decided_) {
 			if (!(y < floor_ - kRefineBy) || cells[level] * 2 < decidedCells_)
 				return false;
@@ -326,6 +410,7 @@ private:
 	uint32_t sectors_[kBins][8] = {}; //!< and where they were, from the head
 	double origin_[3] = {0, 0, 0}, lastHead_[3] = {0, 0, 0}, lastLook_[3] = {0, 0, 0}, top_ = 0;
 	double candidate_ = 0, floor_ = 0;
+	Why why_;
 	int views_ = 0, agreed_ = 0, decidedAt_ = 0, decidedCells_ = 0;
 	bool decided_ = false, done_ = false;
 };
