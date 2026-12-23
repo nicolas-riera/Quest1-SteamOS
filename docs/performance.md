@@ -3,6 +3,49 @@
 Where the frame time goes and what was tried. Current numbers and the direct scanout path:
 docs/direct-scanout.md; Steam's UI: docs/steam-gpu.md.
 
+## 2026-12-23: SteamVR's settings slow, most on Test Controller and the camera test (read, not yet measured)
+
+User: VR Settings are slow for such a simple page, and lag on "Test Controller" and on the camera test. Read in the
+page's code (dashboard `chunk~8012d0c89.js` of SteamVR; the snippets named here are the same in the headset's 2.19.3)
+and in the running processes. Nothing was benchmarked: the headset was in use.
+
+**The page is drawn on the CPU.** `vrwebhelper` runs with `-forceOnPaint=cpu` (vrclient starts it so) and its
+compositor process (the one with `VizCompositorThread`) maps no GPU library and no KGSL memory: raster and composite
+are software. The browser process then copies each painted frame into a Vulkan image for the overlay
+(`CCefClientVk`, `vkCmdCopyBufferToImage`). Steam's GL swizzle fix (below, 2026-12-03) does not apply to it. So every
+repaint costs CPU, and what repaints often lags. Not checked: why the GPU is off (`disable-gpu` is a switch the
+binary can add itself), which `vrsettings.py page` prints as the GPU feature status.
+
+**Test Controller.** The page asks for the input state of every device and gets `update_component_states` messages on
+its websocket to vrserver. Each widget calls `setState` for each value it is given, equal or not (`x` and `y` are two
+renders), and `componentDidUpdate` then reads the layout twice (`getBoundingClientRect`) and rewrites the three SVG
+attributes of its leader line. Not known: how often vrserver sends, and whether it repeats unchanged values.
+
+**Camera test.** Every 100 ms the page calls `GetCameraTestFrame`: our shim (`libq1trackedcam.so`) makes the 256x192
+picture, vrwebhelper PNG-encodes it into a data URL, the page decodes it, scales it up and repaints in software, under
+a modal that dims the page behind it with a CSS filter. Ten pictures a second is Valve's rate. The shim's own part
+(1.2 million pixels read a picture) is small beside this as far as reading says; not timed. Opening the Camera page
+also turns the room view on when `VRHTML.IsSteamFrame()` says yes (printed by the bench).
+
+**Ruled out, read in our code:**
+- The driver does not send unchanged inputs: booleans and scalars only on change (`Set`), the hand skeleton only when
+  a finger's curl moves by 0.01, battery and IPD properties only on change. A stick at rest reads its exact centre.
+- vrwebhelper's `nice 15` (5 from the unit, 10 from `vrwebhelper.sh`) costs nothing against other services: its
+  processes are alone in their autogroup, and nice only orders threads inside one.
+- No endless animation or backdrop filter in the settings pages' style sheets (spinners and the streaming notice
+  aside).
+
+**Prepared, to measure.** `tools/headset-dev/vrsettings.py` (CPU and wait per thread; frames, OnPaint, messages,
+message-to-paint latency, layout and script time) and `vrfilter.js`, a filter for the page's message listener that
+leaves out unchanged values (all again every 0.5 s) and hands the rest over once a frame, without hiding a press
+shorter than a frame. It is test-only: keeping it needs a service holding vrwebhelper's debugging port open, worth
+it only if the A/B shows the gain. The bench's `page` flow was run on the PC against headless Edge and a made-up
+mailbox server (not the headset, not CEF, so no OnPaint): the filter attached to the live socket, the page got 12
+messages a second instead of 90 and did 11 layouts a second instead of 87, and both came back when it was taken off.
+Those figures are the made-up traffic's, not a gain. Other leads, by what the numbers say: the GPU for vrwebhelper (it would compete
+with Steam's pages on a GPU that is already the limit), the renderer's main thread on CPU 7 as Steam's
+(`q1-cpuset`) if it waits for a CPU.
+
 ## 2026-12-23: Steam's VR UI timed action by action; two scheduler leads closed
 
 Measured from the input to the frames that show it, as uploaded into the page's overlay (`tools/headset-dev/uibench.py`), panels on
