@@ -72,7 +72,7 @@ Wi-Fi are driven natively.
 | Part | State |
 | --- | --- |
 | Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
-| Quest 2 controllers | 6DoF, buttons and thumb rest, with their own model in SteamVR, also over Steam Link; next to the Quest 1's, the last one a button was pressed on is the one in use. Tried with a left one; the right one goes through the same code and has not been tried ([controllers-native](docs/controllers-native.md)) |
+| Quest 2 controllers | 6DoF, buttons and thumb rest, with their own model in SteamVR, also over Steam Link; next to the Quest 1's, the last one a button was pressed on is the one in use. ([controllers-native](docs/controllers-native.md)) |
 | Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers over Bluetooth, two at once or next to a Touch controller: 6DoF tracked by the headset's cameras, also over Steam Link ([wmr-controllers](docs/wmr-controllers.md)) |
 
 ## The PC app
