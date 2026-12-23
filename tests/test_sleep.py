@@ -413,6 +413,14 @@ def test_panels_before_the_radios(tmp_path):
     assert seen and not any(seen.values()), seen
 
 
+def test_kernel_powers_the_shared_camera_phy_down():
+    """Meta's stack stopped or crashed with the cameras on: two of the four share a PHY, one release left its clocks and the
+    SoC's crystal on in every sleep until the next reboot (2026-12-23)."""
+    assert 'kernel apply "$P/kernel/camera-csiphy-release.patch"' in (Path(ROOT) / "tools/build-boot.sh").read_text(encoding="utf-8")
+    patch = (Path(ROOT) / "kernel/camera-csiphy-release.patch").read_text(encoding="utf-8")
+    assert "+\t\t} while (!rc && csiphy_dev->ref_count);\n" in patch
+
+
 def test_nudge_writes_the_values_back():
     """The nudge after a wake writes another value, then the control's own values back (amixer cget's "  : values="
     line, not the channel count of the line before: "Speaker Volume" was left at 2,0, the sound quiet, 2026-12-16)."""
