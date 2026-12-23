@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <mutex>
 #include <string>
 
@@ -53,11 +54,18 @@ chaperone::Show showRule;
 // starts at the head, the floor was drawn there and the user stood in it.
 double baseY = 1.65, baseStored = NAN;
 floorheight::Gate gate;
-chaperone::Settle baseSettle;
+floorheight::StandingHeight standing; //!< the head's height before a floor is seen
+floorheight::Why floorWhy;            //!< the finder's last answer, for the log
+unsigned floorUpdates = 0;            //!< depth updates it was given
+double floorWornS = 0;                //!< worn without a floor
+int floorReports = 0;
 timespec savedMtime = {-1, 0};
+bool wasMoved = false; //!< Moved() at the end of the last pose
 bool baseRead = false, placed = false, floorSet = false, floorFinished = false, dashboardUp = false, trackedNow = false;
 
 constexpr double kReanchorOffS = 20.0;
+//! After this many updates (some minutes), the depth is no longer computed for the floor alone, the room view not shown
+constexpr unsigned kFloorUpdatesMax = 3000;
 constexpr double kStateStaleS = 15.0; //!< q1anchord rewrites map-state every 3 s: older = q1anchord is not running
 
 // SteamVR draws the chaperone (the boundary walls) from collisionBounds settings. To hide it while Meta's frame can't
@@ -210,7 +218,7 @@ void CheckSaved()
 		          : "quest1 floor: no playspace saved: looking for the floor when the room view is shown\n");
 	// cleared again: looked for again, from the height there is
 	if (baseRead && !saved && gate.saved)
-		placed = true, floorSet = floorFinished = false;
+		placed = true, floorSet = floorFinished = false, standing.Stop();
 	baseRead = true;
 	gate.Saved(saved);
 }
@@ -299,6 +307,28 @@ bool Moved() { return useStatic ? carried : anchored; }
 //! Panels off = headset not worn (Monado creates the file before blanking, removes it at unblank).
 bool Worn() { return access("/tmp/quest1-panels-off", F_OK) != 0; }
 
+//! Really on a head: the panels' flag alone is absent before the panels were ever off (a first start: the headset still
+//! on the table or in the hands, 2026-12-23), so the proximity sensor's too (Monado keeps it while uncovered).
+bool OnHead() { return Worn() && access("/tmp/quest1-unworn", F_OK) != 0; }
+
+//! Why there is no floor, a few times per start at most: after 20 s, 1, 3 and 10 minutes worn without one
+void ReportNoFloor(double dt)
+{
+	static const double at[] = {20, 60, 180, 600};
+	floorWornS += dt > 0 ? std::min(dt, 0.5) : 0;
+	if (floorReports >= 4 || floorWornS < at[floorReports])
+		return;
+	floorReports++;
+	char msg[280];
+	if (!floorUpdates)
+		snprintf(msg, sizeof(msg), "quest1 floor: none after %.0f s worn: no depth update (room view depth off, or no camera pictures)\n", floorWornS);
+	else
+		snprintf(msg, sizeof(msg), "quest1 floor: none after %.0f s worn: %u depth updates, %d counted (head moved): %s; best level %.1f m2 "
+		         "on %d sides, %.2f m under the head, %.0f %% as many points under it\n",
+		         floorWornS, floorUpdates, floorWhy.views, floorWhy.Text(), floorWhy.area, floorWhy.sides, floorWhy.head, 100 * floorWhy.below);
+	Log(msg);
+}
+
 void Rot(const XrQuaternionf &q, double x, double y, double z, double out[3])
 {
 	// v + 2w(u x v) + 2 u x (u x v)
@@ -323,6 +353,16 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	double now = Now();
 	CheckState(now);
 	EndCarry(now);
+	if (wasMoved && !Moved() && baseRead) {
+		const double base = floorheight::BaseAfterCarry(gate.saved, baseY, t[1]);
+		if (fabs(base - baseY) > 0.01) {
+			char msg[120];
+			snprintf(msg, sizeof(msg), "quest1 floor: Meta's frame again: its origin %.2f m above the floor, not %.2f\n", base, baseY);
+			Log(msg);
+		}
+		baseY = base;
+	}
+	wasMoved = Moved();
 	// where the head looks on the floor plane, also when looking up or down (then the up vector points forward /
 	// backward)
 	double f[3], u[3];
@@ -343,6 +383,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 		memcpy(t, a.t, sizeof(t));
 		if (useStatic)
 			carried = true;
+		wasMoved = Moved();
 		// what was seen is in the old frame; a floor already used stays where the carry keeps it
 		gate.Stale();
 		floorFinished = floorFinished || floorSet;
@@ -366,15 +407,15 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	if (worn && positionTracked && Moved())
 		t[1] += settle.Update(head.position.y + t[1], settleEyes, settleRoom, now - eyesS);
 	// no playspace, no floor seen yet: a standing height for the head, rather than wherever the tracking started
-	if (gate.Open() && worn && positionTracked && !Moved() && !floorSet) {
-		if (!placed) {
+	if (gate.Open() && !Moved() && !floorSet) {
+		const bool onHead = OnHead();
+		if ((!onHead || positionTracked) && standing.Update(onHead, head.position.y, UserEyeHeight(), now, baseY) && !placed) {
 			placed = true;
-			baseSettle.Start();
-			baseY = UserEyeHeight() - head.position.y;
 			Log("quest1 floor: not seen yet: the head put at a standing height\n");
 		}
-		baseY += baseSettle.Update(head.position.y + baseY, UserEyeHeight(), chaperone::Standing(), now - eyesS);
 	}
+	if (gate.Open() && !floorSet && OnHead())
+		ReportNoFloor(now - eyesS);
 	double to;
 	double &offset = Moved() ? t[1] : baseY;
 	if (gate.Take(offset, dashboardUp, worn, now, to)) {
@@ -383,7 +424,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 		Log(msg);
 		offset = to;
 		floorSet = true;
-		settle.Stop(), baseSettle.Stop();
+		settle.Stop(), standing.Stop();
 	}
 	// the eye height: in the saved frame, while the engine is in it, nowhere else (chaperone_anchor.h)
 	// (only above a floor that is one: the head put at a standing height would teach that height back)
@@ -402,7 +443,8 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	}
 	lastRawHeading = heading + (Moved() ? yaw : 0);
 	const bool known = useStatic ? !carried || !reanchor : anchored && !reanchor;
-	if (known || !positionTracked || !worn || access("/tmp/quest1-no-anchor", F_OK) == 0)
+	// (with no playspace saved, only on a head that is really there: StandingHeight's reason, floor_height.h)
+	if (known || !positionTracked || !worn || (gate.Open() && !OnHead()) || access("/tmp/quest1-no-anchor", F_OK) == 0)
 		return;
 
 	if (hx * hx + hz * hz < 1e-4)
@@ -415,6 +457,7 @@ void Quest1FrameUpdate(const XrPosef &head, bool positionTracked)
 	memcpy(t, a.t, sizeof(t));
 	anchored = true;
 	reanchor = false;
+	wasMoved = Moved();
 	// a frame the floor was not seen in
 	gate.Stale();
 	floorSet = floorFinished = false;
@@ -442,6 +485,12 @@ void Quest1FrameApply(vr::DriverPose_t &pose)
 	}
 }
 
+bool Quest1FrameFloorWanted()
+{
+	std::lock_guard<std::mutex> l(mtx);
+	return gate.Open() && !floorSet && !floorFinished && trackedNow && floorUpdates < kFloorUpdatesMax && OnHead();
+}
+
 void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
 {
 	// the finder is this thread's (the camera's): the lock is not held while it works, the pose thread wants it
@@ -456,17 +505,17 @@ void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid)
 		std::lock_guard<std::mutex> l(mtx);
 		if (generation != gate.generation)
 			finder.Reset(), generation = gate.generation, since = 0;
-		if (!gate.Open() || floorFinished || finder.Done() || !trackedNow || !Worn())
+		if (!gate.Open() || floorFinished || finder.Done() || !trackedNow || !OnHead())
 			return;
 		pose[7] -= Moved() ? t[1] : baseY; // the tracking's own heights: ours move
 	}
 	if (since == 0)
 		since = now;
 	floorheight::Result r;
-	if (!finder.Add(pose, grid, r))
-		return;
+	const bool found = finder.Add(pose, grid, r);
 	std::lock_guard<std::mutex> l(mtx);
-	if (generation != gate.generation || !gate.Open())
+	floorUpdates++, floorWhy = finder.LastWhy();
+	if (!found || generation != gate.generation || !gate.Open())
 		return;
 	gate.Decide(-r.y, now);
 	char msg[200];

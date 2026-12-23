@@ -29,6 +29,11 @@ headset for them while the app does not use them (the user, 2026-12-23).
   back. No question, no password, nothing to do at install time, and the same again for a second PC or after a new installation. Whoever
   holds the cable was root already, by the serial console and the rescue shell.
 
+- **The sockets start with `usb0`**, whenever it comes (`WantedBy=sys-subsystem-net-devices-usb0.device`), and the start never waits for
+  them. `BindToDevice=` makes a socket wait for the device: wanted by `sockets.target`, they held the whole start for 90 s, then,
+  with a limit of 10 s, they were given up at the first start of an installation, where `usb0` came at 24 s: the app said that the headset does
+  not answer. Checked with udev 20 s late: both sockets listen at 25.8 and 27.4 s.
+
 ### Partitions
 
 Each smbd runs in a mount namespace of its own, where the disk's root is put together: no other program sees these

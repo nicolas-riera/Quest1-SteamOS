@@ -42,11 +42,13 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/android/binder.h>
 
+#include "ovr_announce.h"
 #include "ovr_power.h"
 
 #define PACK(a, b, c, d) (((a) << 24) | ((b) << 16) | ((c) << 8) | (d))
@@ -496,6 +498,7 @@ static void set_thread_policy(pid_t caller, struct rd *r)
  * these calls and announcing controllers through the status callback comes from the Quest 2 port
  * (github.com/URFAVF3MBOY/quest2-steamos); this is an independent implementation. */
 #define CTL_FILE "/run/q1track/controllers"
+#define CAL_FILE "/data/vendor/misc/sensors/controllercal/%s"
 static struct rctl {
 	int used;
 	char sid[20];
@@ -505,6 +508,7 @@ static struct rctl {
 	int announced;
 	int fd_given; /* trackingservice asked for its event fd (getDeviceEventFd): it has the controller */
 	int ticks;    /* seconds since the last onStatus */
+	int cal_seen, cal_wait; /* seconds its calibration has been there, and was waited for (ovr_announce.h) */
 	int evfd[2];
 } rctl[2];
 static uint32_t remote_cb; /* IRemoteServiceStatusCallback handle, 0 = none */
@@ -562,6 +566,15 @@ static void remote_reload(void)
 	fclose(f);
 }
 
+/* The controller's factory calibration, as the sensors HAL keeps it once read over the radio. */
+static int calibration_there(const struct rctl *c)
+{
+	char path[96];
+	struct stat st;
+	snprintf(path, sizeof(path), CAL_FILE, c->sid);
+	return stat(path, &st) == 0 && st.st_size > 0;
+}
+
 static void remote_announce(void)
 {
 	if (!remote_cb || power_state == 3)
@@ -577,6 +590,14 @@ static void remote_announce(void)
 		 * is valid". */
 		if (!rctl[i].used || !rctl[i].connected)
 			continue;
+		if (!rctl[i].announced) {
+			if (!ovr_announce_due(calibration_there(&rctl[i]), &rctl[i].cal_seen, &rctl[i].cal_wait))
+				continue;
+			if (rctl[i].cal_wait)
+				logf_("OVRRemoteService: the %s controller's calibration %s after %d s", rctl[i].type == 0 ? "left" : "right",
+				      rctl[i].cal_seen ? "came" : "did not come", rctl[i].cal_wait);
+			rctl[i].cal_wait = 0;
+		}
 		if (rctl[i].announced && (rctl[i].fd_given || ++rctl[i].ticks < 3))
 			continue;
 		rctl[i].ticks = 0;

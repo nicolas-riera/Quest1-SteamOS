@@ -35,17 +35,59 @@ impl Channel {
 }
 
 /// Development: the installer built on this PC and its version, the commit in the manifest.json beside it, "dev" without one. It is
-/// Q1_INSTALLER, or out/installer.img of the repository this program was built in (app/README.md).
+/// Q1_INSTALLER, the one of a whole version (pack()), or out/installer.img of the repository this program was built in (app/README.md).
 pub fn local() -> Option<(PathBuf, String)> {
     let own = std::env::var_os("Q1_INSTALLER").map(PathBuf::from).filter(|p| p.is_file());
-    let img = own.or_else(|| built_beside(&std::env::current_exe().ok()?))?;
+    let img = own.or_else(|| pack().map(|p| p.dir.join("installer.img"))).or_else(|| Some(out()?.join("installer.img")).filter(|p| p.is_file()))?;
     let name = local_name(&img);
     Some((img, name))
 }
 
-fn built_beside(me: &Path) -> Option<PathBuf> {
-    let repo = me.ancestors().skip(1).find(|d| d.join("tools/build-boot.sh").is_file())?;
-    Some(repo.join("out/installer.img")).filter(|p| p.is_file())
+/// Development: a whole version built on this PC, a folder with the files of a release.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pack {
+    pub dir: PathBuf,
+    /// Its commit, as short as everywhere.
+    pub name: String,
+    pub files: Vec<String>,
+}
+
+/// The one that tools/pack-local.py made in the repository this program was built in (out/local), or the folder Q1_LOCAL names.
+pub fn pack() -> Option<Pack> {
+    match std::env::var_os("Q1_LOCAL") {
+        Some(d) => read_pack(Path::new(&d)),
+        None => read_pack(&out()?.join("local")),
+    }
+}
+
+/// None when one of its files is missing or is not as big as the manifest says: it is being made.
+fn read_pack(dir: &Path) -> Option<Pack> {
+    let man: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    let name = man["commit"].as_str()?.get(..7)?.to_string();
+    let mut files = vec!["manifest.json".to_string()];
+    for (f, about) in man["files"].as_object()? {
+        if std::fs::metadata(dir.join(f)).ok()?.len() != about["size"].as_u64()? {
+            return None;
+        }
+        files.push(f.clone());
+    }
+    ["installer.img", "tree.zip"].iter().all(|n| files.iter().any(|f| f == n)).then(|| Pack { dir: dir.to_path_buf(), name, files })
+}
+
+impl Pack {
+    /// At an address, as long as what this gives is kept.
+    pub fn serve(&self) -> Res<super::serve::Server> {
+        super::serve::Server::start(&self.dir, self.files.clone()).map_err(super::other)
+    }
+}
+
+/// The folder "out" of the repository this program was built in.
+fn out() -> Option<PathBuf> {
+    out_beside(&std::env::current_exe().ok()?)
+}
+
+fn out_beside(me: &Path) -> Option<PathBuf> {
+    Some(me.ancestors().skip(1).find(|d| d.join("tools/build-boot.sh").is_file())?.join("out"))
 }
 
 fn local_name(img: &Path) -> String {
@@ -272,11 +314,29 @@ mod tests {
         // out/installer.img of the repository the program is in, and of nothing else
         let me = d.join("app/Quest1-SteamOS.exe");
         std::fs::create_dir_all(d.join("out")).unwrap();
-        std::fs::write(d.join("out/installer.img"), "x").unwrap();
-        assert_eq!(built_beside(&me), None);
+        assert_eq!(out_beside(&me), None);
         std::fs::create_dir_all(d.join("tools")).unwrap();
         std::fs::write(d.join("tools/build-boot.sh"), "x").unwrap();
-        assert_eq!(built_beside(&me), Some(d.join("out/installer.img")));
+        assert_eq!(out_beside(&me), Some(d.join("out")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_version_built_here_is_offered_once_it_is_whole() {
+        let d = std::env::temp_dir().join(format!("q1-pack-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(read_pack(&d), None);
+        let man = r#"{"commit": "0123456789abcdef", "files": {"installer.img": {"size": 3}, "tree.zip": {"size": 2}}}"#;
+        std::fs::write(d.join("manifest.json"), man).unwrap();
+        std::fs::write(d.join("installer.img"), "abc").unwrap();
+        assert_eq!(read_pack(&d), None, "tree.zip is missing");
+        std::fs::write(d.join("tree.zip"), "a").unwrap();
+        assert_eq!(read_pack(&d), None, "tree.zip is being written");
+        std::fs::write(d.join("tree.zip"), "ab").unwrap();
+        let p = read_pack(&d).unwrap();
+        assert_eq!((p.name.as_str(), p.files.len()), ("0123456", 3));
+        std::fs::write(d.join("manifest.json"), r#"{"commit": "0123456789abcdef", "files": {"tree.zip": {"size": 2}}}"#).unwrap();
+        assert_eq!(read_pack(&d), None, "no installer in it");
         std::fs::remove_dir_all(d).unwrap();
     }
 

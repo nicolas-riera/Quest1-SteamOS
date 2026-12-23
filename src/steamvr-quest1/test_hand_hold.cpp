@@ -1,0 +1,228 @@
+// Unit test of hand_hold.h: a controller held still is not one that was put down, whether a hand is seen at it or its own
+// motion says so.
+// g++ -std=c++17 test_hand_hold.cpp && ./a.out
+#include <cmath>
+#include <cstdio>
+#include <initializer_list>
+
+#include "hand_hold.h"
+
+using namespace q1hand;
+
+static int fails = 0;
+#define CHECK(c)                                                                                                       \
+	do {                                                                                                           \
+		if (!(c)) {                                                                                            \
+			printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                             \
+			fails++;                                                                                       \
+		}                                                                                                      \
+	} while (0)
+
+//! Seconds until the hand counts as holding, -1 if it does not within 3 s: seen(t), device(t), distance(t)
+template <class S, class D, class M> static double Until(S seen, D device, M metres)
+{
+	HeldStill h;
+	for (int i = 0; i < 270; i++) {
+		const double t = i / 90.0;
+		if (h.Step(100 + t, seen(t), device(t), metres(t)))
+			return t;
+	}
+	return -1;
+}
+
+// --- synthetic controllers ------------------------------------------------------------------------------------
+// No recording of a held or lying controller was there (2026-12-23). Where the numbers come from: a controller on a
+// table turns at 0.00-0.01 rad/s and one held still at ~0.05 (vrserver logs, 2026-12-02; docs/hand-tracking.md 12);
+// physiological tremor is 6-12 Hz and a held hand's posture drifts by about a degree (the usual figures, not
+// measured here); a WMR gyroscope's left-over bias is up to 0.04 rad/s (docs/wmr-controllers.md).
+
+struct Signal
+{
+	double tremor = 0;    // rad/s, amplitude at 8 Hz
+	double sway = 0;      // degrees of tilt, at 0.4 Hz
+	double shake = 0;     // rad/s, amplitude at shakeHz: the table, not a hand
+	double shakeHz = 50;
+	double knock = 0;     // rad/s, 20 ms every 180 ms: typing
+	double noise = 0.005; // rad/s, each axis
+	double bias = 0;      // rad/s, about the vertical and one other axis
+	double turn = 0;      // rad/s about the vertical
+};
+
+static unsigned seed = 1;
+static double Noise() // -1..1
+{
+	seed = seed * 1103515245u + 12345u;
+	return (int)(seed >> 16 & 0x7fff) / 16383.5 - 1;
+}
+
+static void Feed(Motion &m, const Signal &g, double from, double to, double hz, bool tilt = true)
+{
+	const double pi = 3.14159265358979323846;
+	for (double t = from; t < to; t += 1 / hz) {
+		const double a = g.sway * pi / 180 * sin(2 * pi * 0.4 * t) - g.tremor / (2 * pi * 8) * cos(2 * pi * 8 * t) -
+		                 g.shake / (2 * pi * g.shakeHz) * cos(2 * pi * g.shakeHz * t) + 0.3;
+		const double da = g.sway * pi / 180 * 2 * pi * 0.4 * cos(2 * pi * 0.4 * t) + g.tremor * sin(2 * pi * 8 * t) +
+		                  g.shake * sin(2 * pi * g.shakeHz * t) + (fmod(t, 0.18) < 0.02 ? g.knock : 0);
+		const double w[3] = {da + g.noise * Noise(),
+		                     g.bias + g.turn + 0.7 * g.tremor * sin(2 * pi * 9.3 * t) + g.noise * Noise(),
+		                     g.bias + g.noise * Noise()};
+		const double up[3] = {0, cos(a), sin(a)};
+		m.Add(t, w, tilt ? up : nullptr);
+	}
+}
+
+static Stillness Of(const Signal &g, double hz, bool tilt = true)
+{
+	Motion m;
+	Feed(m, g, 100, 104, hz, tilt);
+	return m.At(104);
+}
+
+static bool Lies(const Signal &g, double hz, bool tilt = true)
+{
+	const Stillness s = Of(g, hz, tilt);
+	return s.known && !s.moving;
+}
+
+//! When one controller counts as put down, fed at 90 updates a second; -1: never in 20 s
+static double PutDownAfter(const Signal &g, bool touched, bool awake, bool placeKnown)
+{
+	Motion m;
+	PutDown d;
+	for (double t = 100; t < 120; t += 1.0 / 90) {
+		if (awake)
+			Feed(m, g, t, t + 0.001, 90);
+		if (d.Step(t, touched, awake, placeKnown, m.At(t), 2.0, 1.5))
+			return t - 100;
+	}
+	return -1;
+}
+
+static void TestMotion()
+{
+	const Signal table{};
+	Signal held;
+	held.tremor = 0.04, held.sway = 1.0;
+	for (double hz : {90.0, 200.0}) { // a Touch controller at the driver's rate, a WMR one at its IMU's
+		CHECK(Lies(table, hz));
+		CHECK(!Lies(held, hz));
+		CHECK(Of(held, hz).known);
+		// a shaking table: a fan, a subwoofer, typing
+		Signal fan = table, sub = table, typing = table;
+		fan.shake = 0.15;
+		sub.shake = 0.1, sub.shakeHz = 30;
+		typing.knock = 0.3;
+		CHECK(Lies(fan, hz));
+		CHECK(Lies(sub, hz));
+		CHECK(Lies(typing, hz));
+		// on a thigh or a sofa with the hand around it: less of both
+		Signal thigh;
+		thigh.tremor = 0.03, thigh.sway = 0.35;
+		CHECK(!Lies(thigh, hz));
+		// a hand so steady that it hardly trembles still does not keep one tilt
+		Signal steady;
+		steady.tremor = 0.005, steady.sway = 1.0;
+		CHECK(!Lies(steady, hz));
+		// a WMR gyroscope's bias on a table is no motion
+		Signal biased = table;
+		biased.bias = 0.04;
+		CHECK(Lies(biased, hz));
+		// turned steadily about the vertical, which the tilt does not see
+		Signal turning = table;
+		turning.turn = 0.3;
+		CHECK(!Lies(turning, hz));
+	}
+	// a WMR controller at rest: a sample every 50 ms
+	CHECK(Of(table, 20).known && Lies(table, 20));
+	// without a tilt (libossdk's turn rate alone, a controller the cameras have not seen)
+	CHECK(Lies(table, 90, false));
+	CHECK(!Lies(held, 90, false));
+	// not a whole window yet, or old samples only: nothing is known
+	Motion m;
+	Feed(m, table, 100, 101, 90);
+	CHECK(!m.At(101).known);
+	Feed(m, table, 101, 103, 90);
+	CHECK(m.At(103).known);
+	CHECK(!m.At(106).known);
+	m.Reset();
+	CHECK(!m.At(103).known);
+}
+
+static void TestPutDown()
+{
+	const Signal table{};
+	Signal held;
+	held.tremor = 0.04, held.sway = 1.0;
+	Signal fan = table;
+	fan.shake = 0.15;
+	// on a table, shaking or not: within a few seconds
+	const double t = PutDownAfter(table, false, true, true), v = PutDownAfter(fan, false, true, true);
+	CHECK(t >= 2.0 && t < 2.3);
+	CHECK(v >= 2.0 && v < 2.3);
+	// held still, or touched: never
+	CHECK(PutDownAfter(held, false, true, true) < 0);
+	CHECK(PutDownAfter(table, true, true, true) < 0);
+	// asleep, off, dead batteries: as before, at once
+	const double a = PutDownAfter(table, false, false, true);
+	CHECK(a >= 1.5 && a < 1.6);
+	CHECK(PutDownAfter(table, false, false, false) < 1.6);
+	// awake and never seen by the cameras: kUnseenQuietS, and never while held
+	const double u = PutDownAfter(table, false, true, false);
+	CHECK(u >= kUnseenQuietS && u < kUnseenQuietS + 2.1);
+	CHECK(PutDownAfter(held, false, true, false) < 0);
+	// one controller only (the other off): the one there decides
+	CHECK(PutDownAfter(held, false, true, true) < 0 && PutDownAfter(table, false, false, false) >= 0);
+	// picked up: the hands are not for it from the first updates on; put down again: after the window
+	Motion m;
+	PutDown d;
+	double putAt = -1, again = -1;
+	for (double s = 0; s < 20; s += 1.0 / 90) {
+		const bool inHand = s >= 6 && s < 10;
+		Feed(m, inHand ? held : table, 100 + s, 100 + s + 0.001, 90);
+		const bool q = d.Step(100 + s, false, true, true, m.At(100 + s), 2.0, 1.5);
+		if (q && putAt < 0)
+			putAt = s;
+		if (inHand && s > 7)
+			CHECK(!q);
+		if (!q && s >= 10)
+			again = -1;
+		else if (s >= 10 && again < 0)
+			again = s;
+	}
+	CHECK(putAt > 0 && putAt < 2.5);
+	CHECK(again > 10 && again < 14);
+}
+
+int main()
+{
+	TestMotion();
+	TestPutDown();
+	// the controllers left shown while the hands come: both go with the first hand taken
+	CHECK(ShowPutDown(true, false, false, false));
+	CHECK(!ShowPutDown(true, true, false, false) && !ShowPutDown(true, false, true, false));
+	CHECK(!ShowPutDown(false, false, false, false) && !ShowPutDown(true, false, false, true));
+	auto yes = [](double) { return true; };
+	auto no = [](double) { return false; };
+	auto at = [](double) { return 0.05; };
+	const double held = Until(yes, no, at);
+	CHECK(held >= kHoldS && held < kHoldS + 0.05);
+	// away from it, or never seen
+	CHECK(Until(yes, no, [](double) { return 0.30; }) < 0);
+	CHECK(Until(no, no, at) < 0);
+	// passing over it on the way to something else
+	CHECK(Until(yes, no, [](double t) { return t < 0.3 ? 0.08 : 0.4; }) < 0);
+	// the hand's tracking has holes around a controller
+	const double holes = Until([](double t) { return (int)(t * 90) % 18 < 6; }, no, at);
+	CHECK(holes >= kHoldS && holes < 0.8);
+	// but two sights a second apart are not a hold
+	CHECK(Until([](double t) { return (int)(t * 90) % 90 < 3; }, no, at) < 0);
+	// a hand in use already works above the controller on the table
+	CHECK(Until(yes, yes, at) < 0);
+	// at the start: awake and not seen by the cameras yet, it may be in a hand; seen, or asleep, as before
+	CHECK(QuietNeeded(true, false, 2.0, 1.5) == kUnseenQuietS);
+	CHECK(QuietNeeded(true, true, 2.0, 1.5) == 2.0);
+	CHECK(QuietNeeded(false, false, 2.0, 1.5) == 1.5);
+	if (!fails)
+		printf("ok\n");
+	return fails != 0;
+}

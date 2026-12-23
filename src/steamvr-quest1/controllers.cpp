@@ -30,6 +30,7 @@
 #include "chaperone_frame.h"
 #include "controller_kind.h"
 #include "hand_draw.h"
+#include "hand_hold.h"
 #include "hand_pace.h"
 #include "hands.h"
 #include "handviz_shm.h"

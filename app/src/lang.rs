@@ -52,6 +52,11 @@ pub fn t(key: &str) -> String {
     now.get(key).or_else(|| ALL[index("en")].1.get(key)).cloned().unwrap_or_else(|| key.to_string())
 }
 
+/// The installing page's tips: "tip-1", "tip-2"... as far as English goes.
+pub fn tips() -> Vec<String> {
+    (1..).map(|n| format!("tip-{n}")).take_while(|k| ALL[index("en")].1.contains_key(k)).map(|k| t(&k)).collect()
+}
+
 /// t with {0}, {1}... replaced.
 pub fn tf(key: &str, args: &[&str]) -> String {
     put(t(key), args)
@@ -109,6 +114,20 @@ mod tests {
             // what is typed is compared in lower case
             for k in ["cli-word", "cli-yes"] {
                 assert_eq!(s[k], s[k].to_lowercase(), "{code}: {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_language_has_the_tips() {
+        let en = &ALL[index("en")].1;
+        let count = en.keys().filter(|k| k.starts_with("tip-")).count();
+        assert!(count >= 20);
+        // numbered without a gap: the first missing number would end the list
+        assert_eq!(tips().len(), count);
+        for (code, s) in ALL.iter() {
+            for n in 1..=count {
+                assert!(s.contains_key(&format!("tip-{n}")), "{code}: tip-{n}");
             }
         }
     }

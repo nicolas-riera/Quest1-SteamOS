@@ -70,8 +70,8 @@ export global App {
     in property <color> led: #ffffff;
     in property <string> usb-out;
     in property <string> usb-in;
-    in property <int> dots-out;
-    in property <int> dots-in;
+    in property <[duration]> dots-out;
+    in property <[duration]> dots-in;
     in property <string> log; // only while details-open: src/gui.rs, show_log
     in-out property <bool> details-open;
     callback read-log();
@@ -80,11 +80,16 @@ export global App {
     in property <string> stop-help;
     in property <float> wall-opacity;
     in property <[image]> wall;
+    in property <float> wall-gap; // between two covers, in widths of one
     in-out property <int> channel; // 0 stable, 1 test
     in property <string> operation-title;
     in property <string> operation-end;
     in property <string> operation-button;
     in property <bool> operation-done;
+
+    // --- the installing page's tips (src/tips.rs)
+    in property <[string]> tips;
+    in property <int> tip;
 
     // --- the headset that runs SteamOS
     in property <Headset> headset: Headset.away;
@@ -104,6 +109,8 @@ export global App {
     in property <string> update-news;
     in property <string> update-back;    // the version it falls back to
     in property <int> update-state;      // 0 offered, 1 at work, 2 ready
+    in property <bool> update-built;     // it is the version built on this PC, not a release
+    in property <string> built;          // that version, "" without one or without a headset
     in property <string> previous;       // the version before, "" without one
     in property <[Choice]> horizon-choices;
     in property <bool> horizon-ready: true;   // false while the backups are looked for
@@ -143,7 +150,7 @@ export global App {
     callback go(Page);
     callback open-files();
     callback open-shell();
-    callback see-update();
+    callback see-update(bool);           // (the one built on this PC?)
     callback do-update();
     callback restart-headset();
     callback open-release();

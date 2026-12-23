@@ -172,10 +172,12 @@ def test_the_cable_only(name):
     assert "BindToDevice=usb0" in u and re.search(r"^ListenStream=192\.168\.77\.1:\d+$", u, re.M)
 
 
-def test_the_start_does_not_wait_long_for_the_cable():
-    # BindToDevice= waits for usb0's device unit, and the whole start for these sockets: 90 s by default (2026-12-23)
-    m = re.search(r"^JobRunningTimeoutSec=(\d+)s$", unit("sys-subsystem-net-devices-usb0.device.d/quest1.conf"), re.M)
-    assert m and int(m[1]) <= 15
+@pytest.mark.parametrize("name", ["quest1-pair.socket", "quest1-usb-shell.socket"])
+def test_the_start_does_not_wait_for_the_cable(name):
+    # BindToDevice= waits for usb0's device unit. Wanted by sockets.target, the whole start waited with it (90 s, 2026-12-23), or
+    # gave the socket up for good when usb0 came late (the first start of an installation): the device starts them instead
+    assert re.findall(r"^WantedBy=(.*)$", unit(name), re.M) == ["sys-subsystem-net-devices-usb0.device"]
+    assert "JobRunningTimeoutSec" not in SCRIPT
 
 
 def test_the_share_is_closed_until_asked_for():

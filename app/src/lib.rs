@@ -4,12 +4,14 @@ pub mod cli;
 pub mod covers;
 pub mod engine;
 pub mod film;
+pub mod flow;
 pub mod gui;
 pub mod lang;
 pub mod logs;
 pub mod settings;
 pub mod sound;
 pub mod sys;
+pub mod tips;
 pub mod update;
 pub mod ui {
     slint::include_modules!();

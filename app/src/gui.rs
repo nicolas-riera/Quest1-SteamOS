@@ -5,9 +5,9 @@ use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
 use crate::lang::{self, bytes, en, t, tf};
 use crate::settings::{self, Known, Running, Settings};
 use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
-use crate::{covers, film, logs, sound, sys};
+use crate::{covers, film, flow, logs, sound, sys, tips};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -55,14 +55,24 @@ struct State {
     log: Vec<String>,
     parts: Rc<VecModel<Part>>,
     meter: (u64, u64, Instant, f64, f64),
+    /// The cable's dots, to the headset and back: when they leave and arrive, and what the page shows of them.
+    dots: [(flow::Flow, Rc<VecModel<i64>>); 2],
+    dots_next: slint::Timer,
+    opened: Instant,
     unplugged: bool,
     wall: Stop,
+    tips: tips::Deck,
+    tip_next: slint::Timer,
 
     known: Option<headset::State>,
     restarting: Option<Instant>, // the app restarted it
     asked: Option<Instant>,      // when the headset's state was last asked for
+    asking: bool,                // ... and it has not answered yet
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
+    /// Development: the version built on this PC (web::pack), and whether the page Update shows that one.
+    built: Option<String>,
+    of_built: bool,
     /// One of this headset that the PC has already.
     found: Option<PathBuf>,
     log_due: bool,
@@ -121,6 +131,7 @@ fn fonts(code: &str) {
 pub fn speak(ui: &Main) {
     fonts(lang::code());
     lang::fill(&ui.global::<T>(), t);
+    ui.global::<App>().set_tips(model(lang::tips().into_iter().map(SharedString::from).collect()));
     ui.global::<App>().set_languages(model(languages()));
 }
 
@@ -252,6 +263,7 @@ impl State {
         logs::line(&format!("page {to:?}"));
         self.bars();
         self.walls();
+        self.tips();
         if matches!(to, Page::Headset | Page::Update | Page::Help) {
             self.asked = None;
             self.headset();
@@ -277,6 +289,24 @@ impl State {
     fn walls(&self) {
         let on = matches!(self.page, Page::BackingUp | Page::Installing);
         self.ui().global::<App>().set_wall_opacity(if on { 0.3 } else { 0.0 });
+    }
+
+    /// The installing page's tips take their turns. Nothing runs for them on any other page.
+    fn tips(&mut self) {
+        if self.page != Page::Installing {
+            self.tip_next.stop();
+            return;
+        }
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let all = a.get_tips();
+        let n = self.tips.next(all.row_count());
+        a.set_tip(n as i32);
+        let stays = tips::duration(&all.row_data(n).unwrap_or_default());
+        // (and the time of the fade, ui/setup.slint: Tips)
+        self.tip_next.start(slint::TimerMode::SingleShot, stays + Duration::from_millis(600), || {
+            with(|s| s.tips());
+        });
     }
 
     fn cover(&mut self, get: impl FnOnce(&Stop) -> Vec<covers::Picture> + Send + 'static) {
@@ -313,6 +343,9 @@ impl State {
     fn saw(&mut self, seen: scan::Seen) {
         let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
         let news = there(&self.seen) != there(&seen);
+        if self.seen.steamos != headset::Link::On {
+            self.asked = None; // what it is once it answers again is not what it was: asked at once
+        }
         self.seen = seen;
         match self.page {
             Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
@@ -753,11 +786,34 @@ impl State {
         let a = ui.global::<App>();
         a.set_usb_out(lang::rate(o).into());
         a.set_usb_in(lang::rate(b).into());
-        a.set_dots_out(if o < 500.0 { 0 } else { (o / 4e6).round().clamp(1.0, 6.0) as i32 });
-        a.set_dots_in(if b < 500.0 { 0 } else { (b / 4e6).round().clamp(1.0, 3.0) as i32 });
+        self.dots();
         if o > 1e5 && self.course.total > 1_000_000 && !self.course.ended && self.page == Page::Installing {
             let d = tf("of", &[&bytes(self.course.done), &bytes(self.course.total)]);
             a.set_step_detail(format!("{d} · {}", lang::rate(o)).into());
+        }
+    }
+
+    /// The cable's dots leave and arrive. Nothing runs for them on another page, nor when nothing goes through.
+    fn dots(&mut self) {
+        let shown = self.page == Page::Installing;
+        let now = self.opened.elapsed().as_secs_f64();
+        let mut next: Option<f64> = None;
+        for ((flow, model), rate) in self.dots.iter_mut().zip([self.meter.3, self.meter.4]) {
+            let rate = if shown { rate } else { 0.0 };
+            let (arrived, new) = flow.step(now, rate);
+            for _ in 0..arrived {
+                model.remove(0);
+            }
+            if let Some(takes) = new {
+                model.push((takes * 1e3) as i64);
+            }
+            next = [next, flow.next(rate)].into_iter().flatten().reduce(f64::min);
+        }
+        match next {
+            Some(t) => self.dots_next.start(slint::TimerMode::SingleShot, Duration::from_secs_f64((t - now).clamp(0.005, 5.0)), || {
+                with(|s| s.dots());
+            }),
+            None => self.dots_next.stop(),
         }
     }
 
@@ -915,10 +971,16 @@ impl State {
     fn headset(&mut self) {
         let on = self.seen.steamos == headset::Link::On;
         // its battery and storage, now and then: each look is a short ssh command there
-        if on && self.asked.is_none_or(|a| a.elapsed() > Duration::from_secs(15)) {
+        if on && !self.asking && self.asked.is_none_or(|a| a.elapsed() > headset::look_again(self.known.as_ref())) {
             self.asked = Some(Instant::now());
+            self.asking = true;
             std::thread::spawn(|| {
                 let r = headset::state();
+                let built = web::pack().map(|p| p.name);
+                post(move |s| {
+                    s.asking = false;
+                    s.built = built;
+                });
                 post(move |s| match r {
                     Ok(k) => {
                         s.settings.headset = Some(Known {
@@ -1005,7 +1067,12 @@ impl State {
         // what is newer than what it has
         let next = self.release.as_ref().filter(|r| on && !k.version.is_empty() && web::offers(r, &k.release, &k.version));
         a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.name()])).into());
-        if let Some(r) = &self.release {
+        a.set_built(self.built.as_ref().filter(|_| on).map_or(String::new(), |b| format!("{} {b}", t("channel-dev"))).into());
+        a.set_update_built(self.of_built);
+        if self.of_built && self.page == Page::Update {
+            a.set_update_title(format!("SteamOS {}", self.next_name()).into());
+            a.set_update_news("".into());
+        } else if let Some(r) = &self.release {
             let title = if self.page == Page::Update {
                 if r.title.is_empty() || r.tag == "test" { format!("SteamOS {}", r.name()) } else { r.title.clone() }
             } else {
@@ -1024,6 +1091,14 @@ impl State {
         strings.set_rollback_do(if previous.is_empty() { t("rollback") } else { tf("rollback-do", &[&previous]) }.into());
     }
 
+    /// What the page Update puts on the headset, as people call it.
+    fn next_name(&self) -> String {
+        match &self.built {
+            Some(b) if self.of_built => format!("{} {b}", t("channel-dev")),
+            _ => self.release.as_ref().map(|r| r.name()).unwrap_or_default(),
+        }
+    }
+
     fn do_update(&mut self) {
         let ui = self.ui();
         let a = ui.global::<App>();
@@ -1031,7 +1106,8 @@ impl State {
         a.set_job_state(t("update-get").into());
         a.set_job_value(0.0);
         a.set_job_detail("0 %".into());
-        let channel = self.channel();
+        let channel = if self.of_built { web::Channel::Local } else { self.channel() };
+        let name = self.next_name();
         let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
         let tell: Tell = Arc::new(move |e| {
             let mut c = bar.lock().unwrap();
@@ -1068,8 +1144,7 @@ impl State {
                 match r {
                     Ok(()) => {
                         a.set_update_state(2);
-                        let tag = s.release.as_ref().map(|r| r.name()).unwrap_or_default();
-                        a.set_update_back(tf("update-next", &[&tag]).into());
+                        a.set_update_back(tf("update-next", &[&name]).into());
                     }
                     Err(e) => {
                         a.set_update_state(0);
@@ -1387,8 +1462,12 @@ fn wire(ui: &Main) {
             }
         });
     });
-    a.on_see_update(|| {
+    a.on_see_update(|built| {
         with(|s| {
+            // (one that is at work, or ready, is the one to see)
+            if s.ui().global::<App>().get_update_state() == 0 {
+                s.of_built = built;
+            }
             s.turn(Page::Update, 1);
             s.show_headset();
         });
@@ -1763,6 +1842,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     look(&ui, s.look);
     let a = ui.global::<App>();
     a.set_version(crate::VERSION.into());
+    a.set_wall_gap(crate::covers::gap());
     a.set_language(lang::all().iter().position(|l| l.0 == s.language).map_or(0, |i| i as i32 + 1));
     a.set_look(s.look);
     a.set_logs(s.logs);
@@ -1773,6 +1853,9 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     a.set_installs(if dev { 2 } else { s.test_versions as i32 });
     let parts = Rc::new(VecModel::default());
     a.set_parts(ModelRc::from(parts.clone()));
+    let dots: [(flow::Flow, Rc<VecModel<i64>>); 2] = Default::default();
+    a.set_dots_out(ModelRc::from(dots[0].1.clone()));
+    a.set_dots_in(ModelRc::from(dots[1].1.clone()));
     let first = !s.installed;
     let running = settings::running();
     STATE.with(|st| {
@@ -1802,13 +1885,21 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             log: Vec::new(),
             parts,
             meter: (0, 0, Instant::now(), 0.0, 0.0),
+            dots,
+            dots_next: slint::Timer::default(),
+            opened: Instant::now(),
             unplugged: false,
             wall: Stop::default(),
+            tips: Default::default(),
+            tip_next: Default::default(),
             known: None,
             restarting: None,
             asked: None,
+            asking: false,
             release: None,
             release_for: None,
+            built: None,
+            of_built: false,
             picked_backup: None,
             found: None,
             log_due: false,

@@ -186,7 +186,7 @@ fn fetch(urls: &[String], stop: &Stop) -> Vec<Vec<u8>> {
     out.into_inner().unwrap()
 }
 
-fn shuffle<T>(v: &mut [T]) {
+pub(crate) fn shuffle<T>(v: &mut [T]) {
     use std::hash::{BuildHasher, Hasher};
     let mut x = std::collections::hash_map::RandomState::new().build_hasher().finish() | 1;
     for i in (1..v.len()).rev() {
@@ -197,9 +197,16 @@ fn shuffle<T>(v: &mut [T]) {
     }
 }
 
+/// Between two covers, below and beside.
+const GAP: u32 = 13;
+
+/// The same in widths of a cover, for the columns' places on the page (main.slint, Wall).
+pub fn gap() -> f32 {
+    GAP as f32 / WIDTH as f32
+}
+
 /// The covers laid out in columns that loop: each a picture `WIDTH` wide, a gap under each cover.
 fn columns(files: &[Vec<u8>], tall: u32, wide: u32) -> Vec<Picture> {
-    const GAP: u32 = 13;
     let height = WIDTH * tall / wide;
     let covers: Vec<_> = files
         .iter()

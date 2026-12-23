@@ -8,6 +8,7 @@ tools/magisk/
 src/qbridge/third_party/
 
 # Build outputs
+/out/
 *.o
 *.so
 *.so.*

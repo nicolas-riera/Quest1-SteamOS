@@ -16,7 +16,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
-  pass.
+  pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
+  1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.
 - **A backup** is one file: a header, then pieces of 4 MB, each compressed and with its own hash, then an end. A copy that was cut goes
   on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
@@ -32,6 +33,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **The logs are in English**, whatever the app or the PC speaks: they are for whoever helps. An error that the window shows in the
   user's language is written in English (`Fault::english`), Windows' own errors too (`engine::plain`). The window lays the log out
   only while "Details" is open, five times a second at most.
+- **A version built on this PC** ("Dev (local)" and its commit) is offered beside the releases when there is one, for an installation
+  and, on the headset's page, for an update (app/README.md, "Installing what you built"). Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
 
@@ -98,6 +101,11 @@ The backup is optional: `userdata`'s used blocks, `boot_a`, `boot_b`, `system_a`
 
 The bar has the installer's twelve real steps, as wide as they are long, and the colour of the headset's LED, read from it. The cable
 under it shows the data that really goes through. The person's own Steam games scroll in the background.
+
+Between the cable and the warning, a tip about what the headset does once SteamOS is on it (2026-12-23): 26 of them (`tip-1`... in
+`app/lang`), in a random order, each there as long as it takes to read (`src/tips.rs`). The block is as tall as the longest, so that
+nothing moves, and a window too low for the whole page goes without it. Each tip says only what the pages of `docs/` show working:
+when a feature changes, so does its tip.
 
 <img src="app-mockup/install-07-installing.webp" width="400" alt="Installing">
 <img src="app-mockup/install-07-installing-details.webp" width="400" alt="Installing, with the details">

@@ -39,6 +39,9 @@ def write_lf(path, text):
         f.write(text)
 
 
+LOGGED_IN = '"users"\n{\n\t"1"\n\t{\n\t\t"AccountName"\t\t"someone"\n\t}\n}\n'
+
+
 def script_for(tmp_path, min_ms=250, login_ms=400, max_ms=1200):
     text = SOURCE.read_text(encoding="utf-8")
     body = text.split("cat > /usr/local/sbin/quest1-wait-steam <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
@@ -47,6 +50,11 @@ def script_for(tmp_path, min_ms=250, login_ms=400, max_ms=1200):
     body = body.replace("MIN_MS=8000", "MIN_MS=%d" % min_ms)
     body = body.replace("LOGIN_MS=5000", "LOGIN_MS=%d" % login_ms)
     body = body.replace("MAX_MS=20000", "MAX_MS=%d" % max_ms)
+    users = tmp_path / "loginusers.vdf"
+    if not users.exists():
+        users.write_text(LOGGED_IN)
+    assert "USERS=/home/steamos/.local/share/Steam/config/loginusers.vdf\n" in body
+    body = body.replace("USERS=/home/steamos/.local/share/Steam/config/loginusers.vdf", "USERS=%s" % users)
     p = tmp_path / "quest1-wait-steam"
     write_lf(p, body)
     return p
@@ -238,19 +246,34 @@ def test_the_first_boot_setup_does_not_wait_for_steam(tmp_path):
     assert 0.2 < time.monotonic() - t0 < 3
 
 
+@pytest.mark.parametrize("users", [None, '"users"\n{\n}\n'])
+def test_nor_does_a_later_start_without_a_login(tmp_path, users):
+    """The setup restarts the headset before the login, the file of the first boot gone: Steam quit once again (2026-12-23)."""
+    sh_or_skip()
+    linux_or_skip()
+    script = script_for(tmp_path, min_ms=250, max_ms=9000)
+    (tmp_path / "loginusers.vdf").unlink()
+    if users is not None:
+        (tmp_path / "loginusers.vdf").write_text(users)
+    t0 = time.monotonic()
+    assert run_script(script, fake_systemctl(tmp_path, "@%d" % time.time())).wait(timeout=5) == 0
+    assert 0.2 < time.monotonic() - t0 < 3
+
+
 def test_steam_waits_for_steamvr_during_the_setup(tmp_path):
     sh = sh_or_skip()
     text = (Path(ROOT) / "device" / "holo-steam-session.sh").read_text(encoding="utf-8")
     steam = text.split("cat > /usr/local/bin/steam-q1 <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
-    start = steam.index("if [ -e /etc/steamos-oobe-image ]")
+    start = steam.index("users=/home/steamos/.local/share/Steam/config/loginusers.vdf\n")
     wait = steam[start:steam.index("\nfi\n", start) + 4]
     assert start < steam.index("$S/steamrtarm64/steam \"${args[@]}\"")
-    # SteamVR is there at the third look; without the setup nothing is waited for
-    for setup, looks in ((True, 3), (False, 0)):
-        f = tmp_path / ("setup-%s" % setup)
+    # SteamVR is there at the third look; with a login and without the setup nothing is waited for
+    for setup, login, looks in ((True, False, 3), (False, False, 3), (True, True, 3), (False, True, 0)):
+        f, u, count = (tmp_path / ("%s-%s-%s" % (n, setup, login)) for n in ("setup", "users", "count"))
         f.write_text("") if setup else None
-        count = tmp_path / ("count-%s" % setup)
+        u.write_text(LOGGED_IN) if login else None
         fake = 'pgrep() { echo >> "%s"; [ "$(wc -l < "%s")" -ge 3 ]; }\nsleep() { :; }\n' % (count.as_posix(), count.as_posix())
-        r = subprocess.run([sh, "-c", fake + wait.replace("/etc/steamos-oobe-image", f.as_posix())], timeout=10)
+        r = subprocess.run([sh, "-c", fake + wait.replace("/etc/steamos-oobe-image", f.as_posix())
+                            .replace("/home/steamos/.local/share/Steam/config/loginusers.vdf", u.as_posix())], timeout=10)
         assert r.returncode == 0
         assert (len(count.read_text().splitlines()) if count.exists() else 0) == looks

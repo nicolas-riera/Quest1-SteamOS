@@ -10,7 +10,9 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
                                 "previous", "job", "state", "rc", "error", "result"}
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
-                               install; one that was interrupted goes on. "wipe" is the user's explicit yes
+                               install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
+                               /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version
+                               built on the PC, which serves it there
     POST /update               body {"time"}: update the SteamOS on userdata to the published version
     POST /rollback             body {"time"}: the version before is the one to boot
     POST /repair               body {"time"}: the version in use made again, all of it, the user's files kept
@@ -30,7 +32,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
-import argparse, json, math, os, queue, shlex, socket, subprocess, sys, threading, time
+import argparse, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -428,17 +430,19 @@ class H(BaseHTTPRequestHandler):
             copy_end()
             return self.reply(200, {"ok": True})
         if u.path in ("/install", "/update", "/rollback", "/boot", "/repair", "/stock"):
-            name, test = u.path[1:], ["--channel", "test"] if b.get("channel") == "test" else []
+            name, source = u.path[1:], ["--channel", "test"] if b.get("channel") == "test" else []
+            if re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}/", str(b.get("base", ""))):  # a version built on the PC, which serves it
+                source = ["--base", b["base"]]
             if name == "install":
                 if b.get("wipe") is not True:
                     return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *test)
+                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *source)
             elif name == "stock":
                 ok = start_job(name, "stock", "--accept-wipe", program="blocks.py")
             elif system.get("system") != "steamos":
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
-                ok = start_job(name, *{"update": ["install"], "repair": ["install", "--again", "--whole"]}.get(name, [name]), *test)
+                ok = start_job(name, *{"update": ["install"], "repair": ["install", "--again", "--whole"]}.get(name, [name]), *source)
             if not ok:
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})

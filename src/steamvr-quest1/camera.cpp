@@ -1367,6 +1367,7 @@ private:
 		}
 		return shown;
 	}
+	int64_t floorDepthNs = 0;
 	int64_t shownCheckedAt = 0;
 	bool shown = true;
 
@@ -1631,7 +1632,8 @@ private:
 	 * pictures), then each camera's view of them. Then, for what they do not see and for the mesh: the grid, every third time,
 	 * with the top pair (walls, ceiling) every sixth. img: cameras 0, 2, 1, 3 (bottom left/right, top left/right).
 	 */
-	bool DenseStep(const std::vector<SrcImage> &img, int64_t cap, const float pose[12], bool havePose)
+	//! floorOnly: the room view is not shown, the grid is wanted for the floor alone (chaperone_frame.h)
+	bool DenseStep(const std::vector<SrcImage> &img, int64_t cap, const float pose[12], bool havePose, bool floorOnly)
 	{
 		if (!denseBottom.Compute(img[0].data, img[1].data, img[0].stride))
 			return false;
@@ -1662,9 +1664,10 @@ private:
 		for (size_t i = 0; i < 4 && i < img.size(); i++)
 			byId[ids[i]] = img[i].stride == 640 ? img[i].data : nullptr;
 		views.Update(denseBottom, byId, grid.data(), gridKnown.empty() ? nullptr : gridKnown.data(), known ? m : nullptr, turned, stepDeg > 0.5 || stepMetres > 0.02);
-		PublishViews(true, cap);
+		if (!floorOnly)
+			PublishViews(true, cap);
 		gridTurn++;
-		const bool gridDue = !lastDepthCapNs || gridTurn % 3 == 0;
+		const bool gridDue = floorOnly || !lastDepthCapNs || gridTurn % 3 == 0;
 		if (!gridDue || !havePose)
 			return true;
 		const bool doTop = denseTopOk && img[2].data && img[3].data && img[2].stride == img[3].stride && (gridTurn % 6 == 0 || !lastDepthCapNs);
@@ -1762,9 +1765,14 @@ private:
 						CLog("quest1 camera: passthrough depth on\n");
 				}
 				const bool shownNow = RoomviewShown();
-				if (!ring || !want || !shownNow ||
+				// while no playspace is saved and no floor is seen, 5 times a second also with the room view hidden
+				const bool floorOnly = denseOn && ring && want && !shownNow && MonoNs() - floorDepthNs >= 200000000LL && Quest1FrameFloorWanted();
+				if (floorOnly)
+					floorDepthNs = MonoNs();
+				const bool take = shownNow || floorOnly;
+				if (!ring || !want || !take ||
 				    !ring->Acquire(denseOn ? std::vector<int>{0, 2, 1, 3} : std::vector<int>{0, 2}, img, cap, 100)) {
-					if (!ring || !want || !shownNow) { // the mesh (sphere or last depth) follows the head
+					if (!ring || !want || !take) { // the mesh (sphere or last depth) follows the head
 						usleep(33000);
 						// Hidden, 4 times a second: nobody draws the mesh, and vrserver announces each of a publish's
 						// shared resource writes to every OpenVR client (event 114, ~15 clients: 180 a second each at
@@ -1783,7 +1791,7 @@ private:
 				}
 				if (denseOn) {
 					// 5 times a second while the pictures do not change: then what is there holds
-					bool due = img.size() == 4 && (++frameSets >= 6 || !lastDepthCapNs);
+					bool due = img.size() == 4 && (++frameSets >= 6 || !lastDepthCapNs || floorOnly);
 					if (!due && img.size() == 4) {
 						const bool a = changeBottom.Update(img[0].data, img[0].w, img[0].h, img[0].stride);
 						const bool b = img[2].data && changeTop.Update(img[2].data, img[2].w, img[2].h, img[2].stride);
@@ -1797,10 +1805,10 @@ private:
 					frameSets = 0;
 					const int64_t t0 = MonoNs(), depthBefore = lastDepthCapNs;
 					const double cpu0 = ThreadCpuMs();
-					const bool havePose = MeshPose(cap, true, meshPose), ok = DenseStep(img, cap, meshPose, havePose);
+					const bool havePose = MeshPose(cap, true, meshPose), ok = DenseStep(img, cap, meshPose, havePose, floorOnly);
 					if (!ring->Done() || !ok)
 						continue; // torn frame set
-					if (lastDepthCapNs != depthBefore) {
+					if (lastDepthCapNs != depthBefore && !floorOnly) {
 						PublishMesh(++meshId, false, meshPose);
 						LogMeshStats("D", meshId, cap, true, meshPose);
 					}

@@ -984,8 +984,9 @@ and for a hotswap: with both controllers of one hand there, a press on the one p
 - **The hands mode:** both kinds of controller are put aside and the hand is the Touch device of its side (as before).
   A WMR controller ends it as a Touch one: with the manual switch a new press (a press already held when the hands came
   does not count), with the automatic one also picking it up (over 0.5 rad/s for two updates). It lets the hands come
-  automatically once put down: the firmware's rest (its reports slow down) for 1.5 s, or under 0.03 rad/s with nothing
-  pressed for 2 s, as the Touch controllers. Its last tracked place counts as where a controller was put down, so the hand
+  automatically once put down: the firmware's rest (its reports slow down) for 1.5 s, or two seconds of IMU samples that
+  say it lies, not that a hand holds it, with nothing pressed (docs/hand-tracking.md, 2026-12-23; until then under
+  0.03 rad/s for 2 s), as the Touch controllers. Its last tracked place counts as where a controller was put down, so the hand
   that holds it is not taken. One that connects brings the controllers back, as before.
 - **The hotswap** (`WmrHotswap`, wmr_mode.h): only where a WMR controller takes the place of its side's Touch one (the other
   hand has a controller). A press of a button, or the trigger or grip pulled halfway, on the one put aside takes it: not a

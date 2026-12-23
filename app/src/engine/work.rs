@@ -154,6 +154,8 @@ pub fn now() -> u64 {
 /// An installer that runs on the headset, with its way out to the internet.
 pub struct Installer {
     pub agent: Agent,
+    /// A whole version built on this PC, for the headset to take (web::pack).
+    files: Option<super::serve::Server>,
     _tunnels: Tunnels,
     _led: Led,
 }
@@ -182,6 +184,17 @@ impl Led {
             tell(Event::Led(None));
         });
         Led(end)
+    }
+}
+
+impl Installer {
+    /// Where the headset takes the system from, added to what is asked of it.
+    fn from(&self, channel: Channel, mut body: Value) -> Value {
+        body["channel"] = json!(channel.name());
+        if let Some(f) = &self.files {
+            body["base"] = json!(f.base());
+        }
+        body
     }
 }
 
@@ -230,7 +243,8 @@ impl Work {
             }
             tell(Event::Done("boot".into()));
         }
-        let installer = Installer { _tunnels: Tunnels::lend(&agent, 4), _led: Led::watch(agent.clone(), tell.clone()), agent };
+        let files = if self.channel == Channel::Local { web::pack().map(|p| p.serve()).transpose()? } else { None };
+        let installer = Installer { files, _tunnels: Tunnels::lend(&agent, 4), _led: Led::watch(agent.clone(), tell.clone()), agent };
         (self.tell)(Event::Done("boot".into())); // (it may have run already)
         self.log("the installer runs on the headset");
         Ok(installer)
@@ -361,7 +375,7 @@ impl Work {
         self.charge(&i.agent)?;
         self.keep_calibration(&i.agent);
         let logs = if self.logs { "on" } else { "off" };
-        self.job(&i.agent, "/install", json!({"wipe": true, "logs": logs, "channel": self.channel.name()}))?;
+        self.job(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})))?;
         self.flash(&i.agent, Flash::New)?;
         drop(i);
         self.first_start()
@@ -371,7 +385,7 @@ impl Work {
     pub fn repair(&self) -> Res<()> {
         let i = self.installer()?;
         self.charge(&i.agent)?;
-        self.job(&i.agent, "/repair", json!({"channel": self.channel.name()}))?;
+        self.job(&i.agent, "/repair", i.from(self.channel, json!({})))?;
         self.flash(&i.agent, Flash::Both)?;
         drop(i);
         self.first_start()

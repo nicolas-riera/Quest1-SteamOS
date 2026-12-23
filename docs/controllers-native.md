@@ -200,6 +200,17 @@ struct sb_ctrl_input {
   stopped, the controller in pairing mode, and its id from
   `syncboss_input_enumerate_advertising_devices`. Leave it to Android or `pairing_ctl`.
 
+### Announced once its calibration is there (2026-12-23)
+
+The sensors HAL reads a controller's factory calibration over the radio about a second after it connected, and keeps it in
+`/data/vendor/misc/sensors/controllercal/<id>`. trackingservice looks for it once, at the first `onStatus` that `ovrstub` sends. At the
+first start of a new installation there is no file yet: the left controller, announced at 36.26 s, was refused at 36.38 s ("Could not load
+factory calibration for controller") and its file came at 37.3 s. In SteamVR it stayed without a pose or a button for the whole start,
+with its LED on, battery out and in included. The right one, announced at 37.26 s, worked.
+
+`ovrstub` waits for the file now (`src/ovrstub/ovr_announce.h`), 20 s at most. Checked on the headset without the files: with a stub that announces
+at once, the right controller, then the left one in another start, dead as above; with the fix, both work, announced 2 s after they connected.
+
 ## 5. Time base
 
 * The headset IMU (record 0) and the controller records (3, 8) are in µs. The HAL wraps every

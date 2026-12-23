@@ -39,6 +39,7 @@ struct World
 	std::vector<Box> boxes;
 	double noise = 0.012;  //!< range noise, as a share of the range per metre
 	double measured = 0.5; //!< share of the cells with a depth
+	double carried = 0;    //!< share of those without one now that had one before
 	double wrong = 0.01;   //!< share of those at any distance
 	double under = 0;      //!< share of those farther than what is there: under the floor
 	double gloss = 0;      //!< share of the floor's cells that see what it mirrors
@@ -86,7 +87,7 @@ struct Grid
 	static constexpr int C = 64, R = 48;
 	double dirs[C * R][3];
 	float depth[C * R];
-	bool fresh[C * R];
+	bool fresh[C * R], known[C * R];
 	Grid()
 	{
 		for (int r = 0; r < R; r++)
@@ -101,6 +102,7 @@ struct Grid
 	const double *Direction(int i) const { return dirs[i]; }
 	float Depth(int i) const { return depth[i]; }
 	bool Fresh(int i) const { return fresh[i]; }
+	bool Known(int i) const { return known[i]; }
 };
 
 // yaw: degrees to the left of -z; pitch: degrees, down negative
@@ -157,6 +159,7 @@ struct User
 					z2 = t * (1.15 + 0.7 * rng.U());
 				g.depth[i] = (float)z2;
 				g.fresh[i] = rng.U() < w.measured && z2 > 0.25 && !(floor && rng.U() < w.plain);
+				g.known[i] = g.fresh[i] || (w.carried > 0 && z2 > 0.25 && rng.U() < w.carried);
 			}
 			if (finder.Add(pose, g, found))
 				decisions++;
@@ -278,6 +281,72 @@ int main()
 		u.Watch(0, 1.65, 0, {-90, -10}, {90, -60}, 200);
 		Right("noisy depth, wrong matches under the floor", u, 6);
 	}
+	{ // minutes of a noisy depth, as a worn first setup: the tail of the noise under the floor showed as wide as a floor
+		for (double noise : {0.025, 0.04, 0.06}) {
+			World w;
+			w.noise = noise, w.wrong = 0.06;
+			floorheight::Finder f;
+			User u(w, f);
+			u.Watch(0, 1.65, 0, {-60, -5}, {60, -55}, 1500);
+			char what[80];
+			snprintf(what, sizeof(what), "a long look, noise %.3f: not taken under the floor", noise);
+			NotWrong(what, u, 4);
+			if (noise < 0.05)
+				CHECK("and decided", u.decisions);
+		}
+		World w;
+		w.noise = 0.025, w.plain = 0.9;
+		w.boxes = {Block(0, -0.6, 1.6, 0.8, 0.75, 0.71)};
+		floorheight::Finder f;
+		User u(w, f);
+		u.Watch(0, 1.65, 0, {-20, -35}, {20, -65}, 600);
+		u.Watch(0, 1.65, 0, {-180, -20}, {180, -60}, 900);
+		NotWrong("a long look at a desk, noisy, the floor hardly seen", u, 10);
+	}
+	{ // why there is no floor yet, for the log
+		World w;
+		w.plain = 1;
+		floorheight::Finder f;
+		User u(w, f);
+		u.Watch(0, 1.65, 0, {-180, -20}, {180, -60}, 100);
+		printf("  %s, %.1f m2\n", f.LastWhy().Text(), f.LastWhy().area);
+		CHECK("a floor never measured: no level wide enough", f.LastWhy().reason == floorheight::Why::kNoLevel);
+		w.boxes = {Block(0, -1.35, 2.0, 1.6, 0.50)};
+		floorheight::Finder g;
+		User v(w, g);
+		v.Watch(0, 1.65, 0, {-25, -30}, {25, -55}, 100);
+		printf("  %s, %.1f m2, %d sides, head %.2f\n", g.LastWhy().Text(), g.LastWhy().area, g.LastWhy().sides, g.LastWhy().head);
+		CHECK("a bed looked at from one side, the floor unseen: the reason says so, with its size",
+		      !v.decisions && g.LastWhy().reason > floorheight::Why::kNoLevel && g.LastWhy().area > 0);
+	}
+	{ // the standing height before a floor is seen (first start, 2026-12-23: taken from a headset not yet on the head)
+		floorheight::StandingHeight s;
+		double base = 1.65;
+		double now = 40;
+		auto run = [&](double seconds, bool worn, double from, double to) {
+			for (double t = 0; t < seconds; t += 0.014, now += 0.014)
+				s.Update(worn, from + (to - from) * t / seconds, 1.65, now, base);
+		};
+		run(4, false, 0.6, 0.6); // on the table
+		CHECK("a headset not worn places nothing", !s.Placed() && base == 1.65);
+		run(1.5, true, 0.9, 1.6); // lifted onto the head
+		run(8, true, 1.6, 1.6);
+		printf("  the head %.2f m above the floor\n", base + 1.6);
+		CHECK("the worn, still head is at the eye height", fabs(base + 1.6 - 1.65) < 0.02);
+		const double kept = base;
+		run(20, true, 1.1, 1.1); // sits down
+		CHECK("then it stays", base == kept);
+		floorheight::StandingHeight q;
+		s = q, base = 1.65;
+		run(1, true, 0.6, 0.6);
+		run(1, false, 0.6, 0.6); // put down again before it settled
+		run(10, true, 1.6, 1.6);
+		CHECK("put down before it settled: taken again", fabs(base + 1.6 - 1.65) < 0.02);
+		s = q;
+		for (int i = 0; i < 4000; i++, now += 0.014) // a head never still
+			s.Update(true, 1.6 + 0.05 * (i % 140 < 70), 1.65, now, base);
+		CHECK("a head never still: followed 30 s, no longer", !s.Update(true, 0.5, 1.65, now, base));
+	}
 	{
 		World w;
 		w.gloss = 0.2;
@@ -290,6 +359,21 @@ int main()
 		User s(w, f2);
 		s.Watch(0, 1.2, 0, {-180, -15}, {180, -65}, 500);
 		NotWrong("a glossy floor, seated", s, 5);
+	}
+	{ // the owner's first start (2026-12-23): on a chair, little of the floor measured in the evening's light
+		World w;
+		w.measured = 0.05, w.carried = 0.35;
+		w.boxes = {Block(0, -0.65, 1.4, 0.7, 0.74, 0.70), Block(0, 0.05, 0.5, 0.5, 0.48)};
+		floorheight::Finder f;
+		User u(w, f);
+		u.Watch(0, 1.15, 0, {-100, -5}, {100, -60}, 60);
+		printf("  %s, %.1f m2, %d sides, head %.2f\n", f.LastWhy().Text(), f.LastWhy().area, f.LastWhy().sides, f.LastWhy().head);
+		Right("on a chair, 5 % of the depth measured, a minute", u, 5);
+	}
+	{ // a first start: placed in the engine's temporary frame, then the map is saved and its frame is used
+		const double temporary = 1.65 - 0.05, saved = 1.65 - 1.45; // the tracking's origin above the floor in each
+		CHECK("no playspace: the head stays at its height", floorheight::BaseAfterCarry(false, temporary, saved) == saved);
+		CHECK("a saved playspace: back to what it was measured against", floorheight::BaseAfterCarry(true, temporary, saved) == temporary);
 	}
 	{ // a head sideways: the grid's rows stand upright, walls must still be no floor
 		World w;

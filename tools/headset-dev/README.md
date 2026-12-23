@@ -41,6 +41,10 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   (docs/wmr-controllers.md, "A bench for Meta's tracker"); `wmrrec info FILE` says what a recording holds and its gaps.
   The recording shows the room and holds a head motion: it stays on /userdata and is deleted after use, never copied
   off. Its test: `test_wmrrec.c` (tests/test_native.py).
+- `stillrec.cpp` (`aarch64-linux-gnu-g++ -std=c++17 -O2 -static`, run on the headset): `stillrec record SECONDS OUT.csv`
+  records the controllers' turn rate and tilt (at most 120 s, read only, nothing in the session changes); `stillrec stats
+  OUT.csv` says each second what "put down or in a hand" makes of them (`src/steamvr-quest1/hand_hold.h`,
+  docs/hand-tracking.md, 2026-12-23). A recording is motion data: it stays out of the repository.
 - `steam-restarts.sh N`, `stream-ends.sh N`: N Steam restarts, or N streams started and ended, in a row; a line after each says
   what died (vrcompositor, vrserver, Monado, new core dumps), the least frame rate and the memory left. A crash of one in 20
   is only seen this way (docs/streaming.md, 2026-12-22).

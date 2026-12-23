@@ -549,3 +549,60 @@ Limits, and what only the headset can tell:
   (touch the floor with a controller); whether the jump of the view bothers; whether vrserver sends
   `RoomSetupStarting` to drivers and writes nothing of its own into the default universe (the log would say "a playspace
   is saved" on a fresh install); what a real floor gives the stereo (dark, plain or shiny).
+
+### The first worn start: the floor too low (2026-12-23)
+
+Reported worn, first setup in SteamVR's Aurora, no playspace saved: the floor was too low. The log showed the standing
+height set in the driver's first pose, 4 s before "proximity: worn", and no "quest1 floor:" line from the finder in 3 min
+40 s worn, with the dense depth running at 30 updates/s.
+
+- **The height was taken from a headset not on the head.** `Worn()` only tests `/tmp/quest1-panels-off`, which is not
+  there before the panels were ever turned off; and the 6 s of following (`Settle`) were used up by that first call,
+  whose time step was the whole uptime. The height the headset had on a table became the standing height. Reproduced by
+  running the previous `chaperone_frame.cpp` against a made-up SteamVR (4 s on a table 0.7 m low, then worn): the head
+  ended 2.35 m above the floor instead of 1.65. Now `floorheight::StandingHeight` takes it only with the proximity
+  sensor covered (`/tmp/quest1-unworn` absent) and follows until the head has been still within 5 cm for 2 s (4 s at
+  least, 30 s at most). The same run ends at 1.65 m. The finder and the anchored placement without a playspace wait for
+  the sensor too.
+- **Why the finder took no floor is not known**: nothing said it. The "0 floor" of the depth's log line is another thing
+  (the stereo's optional floor prior, off). What can be shown off the headset is that the finder broke with a noisier
+  depth than it was tuned on: after many updates the tail of the noise under the floor showed 0.8 m2 wide, and was taken
+  as the floor (range noise 4 % per metre: 7 cm too low; 6 %: 25 cm) or refused for good. Now the level is climbed to its
+  densest height, "something under it" counts from 25 cm down, and a height must stand out from those 24 cm over and
+  under it. Same scenes: -0.4 cm at 4 %, undecided at 6 %. A noisy depth with the floor hardly measured (10 % of its
+  cells) stays undecided as before; without the last rule it was taken 20 cm too high.
+- **Precision.** 1 % of the head height is taken back from the stereo's far reading. `test_floor_height.cpp`: usual rooms
+  +1.3 to +2.7 cm (made-up depth with no bias, so the correction shows as such). `floor_eval` (rendered pictures, real
+  stereo): eight positions 1.1 to 2.3 cm under the true floor (2.5 to 5.1 before). With little floor measured (30 % of its cells) and noisy depth: up to +5 cm. The headset's
+  real bias is not known.
+- **The room view hidden**: while the floor is looked for, on a worn head, the camera computes the grid 5 times a second
+  anyway (no mesh, no eye views), 3000 updates at most, some minutes. Nothing once a floor is found or with a playspace.
+- **The log** says why there is no floor, after 20 s, 1, 3 and 10 minutes worn without one, 4 lines at most: depth updates
+  given and counted, the rule that refused, the best level's size, sides, depth under the head and points under it.
+- **Seated, the floor never seen**: the head is put at the last eye height (1.65 m by default), so a seated user's floor
+  is drawn about 0.5 m too low (the safe side). The head's lowest positions bound nothing; a controller held under the
+  drawn floor would only say it is lower still. Standing up does not move it; the finder does. A user taller than the
+  assumed height, never seen a floor, has it too high by the difference.
+
+Not checked: anything on the headset.
+
+### The second worn start: seated, the floor half a metre too low (2026-12-23)
+
+Reported worn, again a new installation: "spawned super high". This time the log says why (the start after it, the headset on the
+head): "none after 60 s worn: 343 depth updates, 58 counted: too little of it seen; best level 0.9 m2 on 4 sides, 1.15 m under the
+head, 0 % as many points under it". That is the floor, under someone on a chair. The head stayed at a standing 1.65 m.
+
+- **On a chair, less of it is enough**: from 1 m under the head, with nothing seen under it, 0.8 m2 on 4 sides and 30 updates (2.4 m2
+  on 5 sides and 60 before). A desk is nearer than that to a standing head; a bed is as far, but the floor beside it then shows
+  under it. The rooms of `test_floor_height.cpp` that must not decide (a desk or a bed with the floor unseen or hardly seen)
+  still don't.
+- **Few cells are measured in an evening's light** (119 of 3072 in an update, 418 later), and fewer have measured neighbours to tell
+  which way the surface faces. The neighbours measured by earlier updates now tell it too (`StereoDense::Known`); only what the update
+  measured is counted. On a chair with 5 % of the cells measured: undecided after a minute before, found after 35 updates now,
+  1.3 cm off.
+- **Meta's frame changes in the middle of a first start**, when the first map is saved: the driver carries the room over
+  (`chaperone_frame.cpp`), then went back to a height measured in the engine's first frame, whose origin is elsewhere. Without a
+  saved playspace the height of the carry is now kept (`BaseAfterCarry`). Found by reading the code, not seen in a log.
+
+Not checked worn.
+

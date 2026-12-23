@@ -16,6 +16,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 		    (void *)bi->framebuffer, bi->renderArea.offset.x, bi->renderArea.offset.y, bi->renderArea.extent.width,
 		    bi->renderArea.extent.height, bi->clearValueCount);
 	const VkRect2D a = bi->renderArea;
+	VkRenderPassBeginInfo as_meant = *bi;
+	as_meant.renderPass = rm_meant(bi);
+	bi = &as_meant;
 	qs_ts_begin_pass(cb, &a, (uint64_t)bi->renderPass);
 	bool eye_pass = a.extent.width == QS_PANEL_W && a.extent.height == QS_PANEL_H && a.offset.y == 0 &&
 	                (a.offset.x == 0 || a.offset.x == QS_PANEL_W);
@@ -435,6 +438,44 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdCopyImage(VkCommandBuffer cb, VkImage s,
 	next(cb, s, sl, d, dl, n, r);
 }
 
+//! The 4x system layer resolves each eye into the image its distortion pass reads. In scene mode the eye has 1 sample
+//! (quest1_single.h). Until 2026-12-23 the resolve went on as asked, and the copy it stands for was not noted: whenever
+//! no buffer of Monado's was free, the distortion pass ran into one, for Monado to distort it once more.
+static VKAPI_ATTR void VKAPI_CALL qs_CmdResolveImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d,
+                                                    VkImageLayout dl, uint32_t n, const VkImageResolve *r)
+{
+	QS_TRACE_NEXT(PFN_vkCmdResolveImage, "vkCmdResolveImage")
+	rm_flush(cb);
+	uint32_t sh = 0, sw = 0;
+	if (qs_scene_on) {
+		pthread_mutex_lock(&qs_scene_lock);
+		sw = qs_scene_img_size((uint64_t)d, &sh);
+		pthread_mutex_unlock(&qs_scene_lock);
+	}
+	pthread_mutex_lock(&qs_cbst_lock);
+	typeof(qs_cbst[0]) *e = sw ? qs_cbst_get(cb, true) : NULL;
+	const enum qs_single_resolve what = qs_single_resolve(e != NULL, e && e->in_run && e->redirect);
+	if (what == QS_RESOLVE_COPY)
+		e->scene = (uint64_t)d, e->w = sw, e->h = sh; // (as qs_CmdPipelineBarrier notes the 1-sample layer's)
+	pthread_mutex_unlock(&qs_cbst_lock);
+	if (qs_trace_left > 0 && qs_trace_left--)
+		LOG("trace: cb %p ResolveImage %p -> %p: %s\n", (void *)cb, (void *)s, (void *)d,
+		    what == QS_RESOLVE ? "resolved" : what == QS_RESOLVE_DROP ? "dropped" : "copied");
+	if (what == QS_RESOLVE_DROP)
+		return;
+	if (what == QS_RESOLVE) {
+		next(cb, s, sl, d, dl, n, r);
+		return;
+	}
+	static PFN_vkCmdCopyImage copy;
+	if (!copy)
+		copy = (PFN_vkCmdCopyImage)device_of(cb)->gdpa(device_of(cb)->handle, "vkCmdCopyImage");
+	for (uint32_t i = 0; i < n; i++) {
+		const VkImageCopy c = {r[i].srcSubresource, r[i].srcOffset, r[i].dstSubresource, r[i].dstOffset, r[i].extent};
+		copy(cb, s, sl, d, dl, 1, &c);
+	}
+}
+
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBlitImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d,
                                                  VkImageLayout dl, uint32_t n, const VkImageBlit *r, VkFilter f)
 {
@@ -501,6 +542,7 @@ static PFN_vkVoidFunction qs_trace_proc(const char *name)
 	T(CmdPipelineBarrier)
 	T(CmdCopyBufferToImage)
 	T(CmdCopyImage)
+	T(CmdResolveImage)
 	T(CmdBlitImage)
 	T(CmdBindDescriptorSets)
 	T(CmdPushConstants)

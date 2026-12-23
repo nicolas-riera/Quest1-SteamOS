@@ -71,10 +71,11 @@ fi
 # first in the list, so its pthread_create wrapper comes before the others'
 [ -f /usr/local/lib/libquest1_memtrim.so ] &&
 	export LD_PRELOAD=/usr/local/lib/libquest1_memtrim.so${LD_PRELOAD:+:$LD_PRELOAD}
-# The first-boot setup: Steam starts once SteamVR is up. The other way round SteamVR connects in the middle of its start, which has no
+# Nobody logged in, the first-boot setup and the starts after it until the login: Steam starts once SteamVR is up. The other way round SteamVR connects in the middle of its start, which has no
 # end that shows without a login: Steam quit and came back, and its welcome movie played twice, the first time over the
 # boot animation (a fresh install, 2026-12-23; #156 is the same with a login).
-if [ -e /etc/steamos-oobe-image ] && ! pgrep -x vrcompositor >/dev/null; then
+users=/home/steamos/.local/share/Steam/config/loginusers.vdf
+if { [ -e /etc/steamos-oobe-image ] || ! grep -qs '"AccountName"' "$users"; } && ! pgrep -x vrcompositor >/dev/null; then
 	n=0
 	while [ $n -lt 60 ] && ! pgrep -x vrcompositor >/dev/null; do sleep 0.5; n=$((n + 1)); done
 	sleep 1

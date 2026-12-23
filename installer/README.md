@@ -300,6 +300,18 @@ clicks. The first time that a system of this installer starts from the headset's
   own): gcc 15 calls `__aarch64_ldadd4_rel` for atomics, which Meta's bionic does not have. `-mno-outline-atomics`, and
   `tools/build-native.sh` now stops when a bionic program needs a symbol of that kind.
 
+**2026-12-23, by the owner, a second time**, a version built on the PC: 7 min 42 s from the click to the last page. Its first start had no left
+controller, no hand and no answer to the app, a second start had them all: three faults that only a first start shows, corrected the same
+day (docs/controllers-native.md, "Announced once its calibration is there", docs/hand-tracking.md, docs/pc-access.md). **Check a first start, not
+only an installation.** To replay one without installing: stop the tracking, remove `/data/oculus`, `/data/vendor`, `/data/misc/tracking`,
+`/data/quest1` and `/etc/systemd/system/android-trackingservice.service.d/hands-v72.conf`, restart.
+
+**2026-12-23, by the owner, a third time**, with those corrected: 9 min 4 s, the app and the headset paired within 31 s of its first
+start. Both controllers and the hands were there. Two more faults of a first start: the floor half a metre too low for someone on a
+chair (docs/boundary.md), and in Steam's welcome a picture drawn wrong in every way at 32 fps (docs/performance.md, "A first start with
+everything drawn wrong"). Corrected the same evening, then put on that headset as an update over the USB cable from the app's own
+code: 39 s, no boot image written, kept after its two minutes on trial, started once as a first start and once as usual.
+
 **2026-12-23, by the owner:** SteamOS installed with the app on Windows 11 in 8 min 22 s, then the whole first setup gone through,
 the phone sign-in over Bluetooth included, and Steam Link VR worked.
 

@@ -68,6 +68,14 @@ def test_install_passes_its_output_and_result_on(ag, capsys):
     assert '@progress {"step": "ours", "done": 1, "total": 2}' in out
 
 
+def test_a_version_built_on_the_pc_comes_from_the_pc_alone(ag, capsys):
+    remote.follow(ag, "/install", {"wipe": True, "channel": "local", "base": "http://127.0.0.1:8123/"})
+    assert "args fresh --accept-wipe --logs on --base http://127.0.0.1:8123/ --device" in capsys.readouterr().out
+    for base in ("http://example.com/", "http://127.0.0.1:80/x", "http://127.0.0.1:80/\n--tree", "--tree", 5, None):
+        remote.follow(ag, "/repair", {"base": base})
+        assert "args install --again --whole --device" in capsys.readouterr().out
+
+
 def test_update_only_where_there_is_a_system(ag):
     agent.system["system"] = None
     with pytest.raises(RuntimeError, match="409"):
