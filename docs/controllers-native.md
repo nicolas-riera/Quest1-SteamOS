@@ -427,8 +427,8 @@ Around it:
   `oculus_quest2_controller_left/right` render model and that model's tip. Its aim and grip poses are the same as the
   Quest 1 model's [R]. The binding pages keep the `oculus_touch` pictures.
 * Steam Link VR (`quest1_vrlink_role.h`): the PC is told the Quest 2 name and render model for that hand.
-* A WMR controller never stands in for a Quest 2 one in Meta's tracking (`q1wmrhal` takes type 2 only): with a Quest 2
-  controller in a hand, a lost WMR controller of that hand has no Meta prediction.
+* A WMR controller has Meta's prediction with either kind paired, or none: it is a Touch controller of our own for Meta's tracking
+  (docs/wmr-controllers.md, "A Touch controller of our own for Meta's tracking").
 
 ### Limits and unknowns
 
