@@ -1143,28 +1143,43 @@ Worn, two reports:
   `ListedWithoutQ1handsd` (`wmr_mode.h`) keeps the last answer while q1handsd was read less than 5 s ago. Test:
   `test_wmr_mode.cpp`.
 
-## A lost controller's turn is the IMU's (2026-12-23)
+## The stand-in drawn with the wrong model (2026-12-23)
 
-Worn: "when it loses the tracking, its rotation goes wrong." Out of sight, the turn was Meta's, put back on the controller by
-the link learnt while both trackers had it (above, "Meta's prediction for a lost WMR controller"; 4 to 13 degrees in truth).
-The driver's log of that minute has the link at 168.5, then 176.6 degrees, for 15 s of carrying on: Meta's tracker had taken the drawn LEDs the wrong
-way round, the link learnt it, and once Meta's tracker let go of it the controller was shown pointing backwards.
+Worn, two reports: "when it loses the tracking, its rotation goes wrong", then "Meta's prediction is gone, it flies away and then only
+turns in place". The log had the link learnt at 168.5 and 176.6 degrees (4 to 13 in truth), and Meta's pose of the stand-in up to 1.5 m off.
 
-The turn is now our filter's in all cases: the IMU's from our last fix on, the same samples that Meta's tracker is given. There
-is no step at a loss. Meta's prediction gives the place alone, as the user asked on 2026-12-20, and the link's offset is applied with
-our turn, so a turned pose of Meta's does not move it either. The learnt turn stays in the log line, to see when Meta's tracker has
-it wrong. Test: `test_wmr_vtouch.cpp` (the link learnt at 177 degrees, then Meta's pose right again).
+The cause was ours, and came with the Quest 2 controllers. A WMR controller stands in for its hand's **Quest 1** Touch controller, but the
+driver drew the LEDs of the hand's **first** controller in `/run/q1track/controllers`. With a Quest 2 controller paired on that hand too,
+even off, it was that one: Meta's tracker looked for one model in the picture of another, took it the wrong way round or not at all, and
+predicted from that.
+
+- `q1touch::HandId` (`wmr_touchleds.h`) now has two answers: the Quest 1 controller stood in for (drawn for Meta's tracker), and the
+  connected one, of either type (its LEDs kept out of the WMR tracker's blobs).
+- What each side sees does not change: SteamVR a WMR controller (reference or G2), Meta's tracker and vrlink a Quest 1 Touch one.
+- Checked in `wmr_sandbox`'s `standin` mode, with a Quest 2 controller off and listed first: spots 38.3 px from the truth's before (95 %),
+  0.55 px now. Test: `test_wmr_touchleds.cpp`. Worn: to be checked.
+
+Before the cause was known the turn out of sight was made our filter's own: the IMU's from our last fix on, the same samples that Meta's
+tracker is given, with no step at a loss. That stays; Meta's prediction gives the place alone. The learnt turn stays in the log line: far from
+4 to 13 degrees, Meta's tracker has the wrong model again. Test: `test_wmr_vtouch.cpp`.
 
 ## A controller at rest stays where it is (2026-12-23)
 
-Worn, "for a while now": as it goes to sleep, a WMR controller teleports lower instead of staying in place. Two steps in the log:
+Worn, "for a while now": as it goes to sleep, a WMR controller teleports lower instead of staying in place. The driver's log showed only what
+came after; the place SteamVR had for it, written every 10 ms, showed the fault: still at 1.453 m, then a fall that gained 10 m/s in each
+second, 0.98 m and 1.55 m/s down 0.27 s later, and then a turn of half a degree a second for as long as it slept.
 
-- As it went to rest out of sight, Meta's prediction had it for another 0.4 to 0.5 s. Its Touch controller is then at rest too, without an
-  IMU, and Meta's tracker goes on moving it.
-- Then Meta's tracker let it go, and "held" meant back to where our tracker saw it last: 263, 322 and 356 mm away in that evening's log.
+**A controller at rest switches its motion sensors off, and its reports go on with six zeros.** `q1wmrd` took them for samples: no gravity is
+a free fall, and a gyroscope at 0 less its learnt bias is a slow turn. `q1wmrd` said "at rest" only after 20 slow reports, a second later. In
+that second the driver's filter fell, and so did the Touch controller it stands in for, in Meta's tracker.
 
-Now a controller that lies still for a second is not given to Meta's prediction, one at rest is held whatever the trackers say, and held means
-where it is shown (`q1vt::Shown::Of`, `Step`). Seen again, it fades to our tracker's place as before. Test: `test_wmr_vtouch.cpp`.
+- `SensorsOff` (`q1wmr_proto.h`): all six at 0. The controller is at rest at that report, and lies where it was, turned as it was: no turn, no
+  acceleration, nothing for the orientation filter. Meta's tracker gets no more records, as from a Touch controller put down.
+- Before the cause was known the driver was changed too, and keeps it (`q1vt::Shown`): held means where the controller is shown, not where our
+  tracker saw it last (263 to 356 mm away in that evening's log); at rest it is held whatever the trackers say; without motion for 0.3 s it is
+  not given to Meta's prediction. The log says how far Meta's prediction took it at each change.
+
+Tests: `test_q1wmr.cpp`, `test_wmr_vtouch.cpp`. Worn: "the sleep is good".
 
 ## The shared memory between q1wmrd and the driver (2026-12-22)
 

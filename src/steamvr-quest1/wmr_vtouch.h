@@ -58,8 +58,8 @@ inline void Draw(const Pose &P, const std::vector<Led> &leds, const std::vector<
 //! model (its origin, or its IMU), fixed to the drawn one. Learnt while both are known (X = P_drawn^-1 P_meta, smoothed),
 //! used to take Meta's place for it back to the WMR controller's body when ours has none. Its place only: the turn stays
 //! the IMU's (the same samples Meta's tracker is given), from our last fix on. Until 2026-12-23 it was Meta's turn through
-//! the learnt one, but Meta's tracker can take the drawn LEDs the wrong way round: worn that day the learnt turn was 177
-//! degrees (4 to 13 in truth), and out of sight the controller pointed backwards as soon as Meta's tracker had it right.
+//! the learnt one: drawn with the wrong model (wmr_touchleds.h, HandId), the stand-in was taken the wrong way round, the
+//! learnt turn was 177 degrees (4 to 13 in truth) and out of sight the controller pointed backwards.
 class Link
 {
 public:
@@ -111,9 +111,9 @@ class Shown
 public:
 	enum Source { kOurs = 0, kMeta = 1, kHeld = 2 };
 	//! Which source has it. sure: our tracker is; meta: Meta's has a pose for it; asleep: at rest, its LEDs off (q1wmrd);
-	//! still: no motion for a second. A controller that lies still is where it is: Meta's tracker, its Touch controller
-	//! then at rest without an IMU, still moved it for half a second (worn, 2026-12-23: "it teleports lower as it goes to
-	//! sleep").
+	//! still: no motion for 0.3 s. A controller that lies still is where it is: put down, its firmware turns the LEDs off
+	//! before a second is over and q1wmrd says asleep a second after that; Meta's tracker moved it in between (worn,
+	//! 2026-12-23: "it teleports lower as it goes to sleep"; with still at 1 s, again, in the 0.45 s left).
 	int Of(bool sure, bool meta, bool asleep, bool still) const
 	{
 		if (asleep && ever)

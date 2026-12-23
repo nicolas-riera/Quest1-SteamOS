@@ -429,16 +429,18 @@ struct TouchSeen
 #endif
 
 //! Each hand's Touch controller's LED model (wmr_touchleds.h), read again when the controller changes (the optical and
-//! the poses' threads)
+//! the poses' threads): the one in the room (kept out of the WMR tracker's blobs), and the Quest 1 one a WMR controller
+//! stands in for (drawn for Meta's tracker), another one when a Quest 2 controller is paired on that hand too
 class TouchModels
 {
 public:
+	enum Which { kReal = 0, kStoodInFor = 1 };
 	//! the model's LEDs in the pose's frame as frame f has it; empty when not known
-	std::vector<q1opt::Led> Leds(int h, q1touch::Frame f)
+	std::vector<q1opt::Led> Leds(int h, q1touch::Frame f, Which w)
 	{
 		std::lock_guard<std::mutex> l(m);
 		Refresh();
-		return leds[h][f];
+		return leds[w][h][f];
 	}
 
 private:
@@ -461,27 +463,27 @@ private:
 			return;
 		readAt = now;
 		const std::string list = Read(Q1TOUCH_LIST_PATH);
-		for (int h = 0; h < 2; h++) {
-			const uint64_t want = q1touch::HandId(list, h);
-			if (want == id[h])
+		for (int k = 0; k < 4; k++) {
+			const int h = k & 1, w = k >> 1;
+			const uint64_t want = q1touch::HandId(list, h, w == kStoodInFor);
+			if (want == id[w][h])
 				continue;
-			id[h] = want;
+			id[w][h] = want;
 			q1touch::Model m;
 			char path[160];
 			snprintf(path, sizeof(path), Q1TOUCH_CAL_DIR "/%016llx", (unsigned long long)want);
 			const bool ok = want && q1touch::Parse(Read(path), m);
 			for (int f = 0; f < q1touch::kFrames; f++)
-				leds[h][f] = ok ? q1touch::Leds(m, (q1touch::Frame)f) : std::vector<q1opt::Led>();
-			WLog("quest1: WMR tracking: %s Touch controller's model: %s\n", h ? "right" : "left",
-			     !want ? "no controller" : ok ? "read" : "not readable, its place kept out");
-			if (ok)
-				WLog("quest1: WMR tracking: %s Touch controller: %zu LEDs\n", h ? "right" : "left", m.pos.size());
+				leds[w][h][f] = ok ? q1touch::Leds(m, (q1touch::Frame)f) : std::vector<q1opt::Led>();
+			WLog("quest1: WMR tracking: %s Touch controller's model%s: %s, %zu LEDs\n", h ? "right" : "left",
+			     w == kStoodInFor ? " for the stand-in" : "",
+			     !want ? "no controller" : ok ? "read" : "not readable, its place kept out", m.pos.size());
 		}
 	}
 	std::mutex m;
 	double readAt = -10;
-	uint64_t id[2] = {};
-	std::vector<q1opt::Led> leds[2][q1touch::kFrames];
+	uint64_t id[2][2] = {};
+	std::vector<q1opt::Led> leds[2][2][q1touch::kFrames];
 } g_touchModels;
 
 //! The optical thread's fixes, for the update thread's own copy of each filter: a search can take 20 ms, and the poses
@@ -771,7 +773,7 @@ void OpticalLoop()
 			int seen[q1touch::kFrames] = {}, hit[q1touch::kFrames] = {}, best = -1;
 			std::vector<q1opt::Led> models[q1touch::kFrames];
 			for (int f = 0; f < q1touch::kFrames; f++)
-				models[f] = touchModels.Leds(h, (q1touch::Frame)f);
+				models[f] = touchModels.Leds(h, (q1touch::Frame)f, TouchModels::kReal);
 			for (int f = 0; f < q1touch::kFrames; f++) {
 				const std::vector<q1opt::Led> &l = models[f];
 				if (l.empty())
@@ -997,7 +999,7 @@ public:
 			if (Quest1WmrRead(!d->hand, other) && other.havePlace) // is it on the other hand's controller?
 				rawOther.push_back((meta.p - q1opt::V3(other.place[0], other.place[1], other.place[2])).Norm());
 		}
-		const int source = shown.Of(sure, metaValid && link.Known(), s.asleep, filter.Resting());
+		const int source = shown.Of(sure, metaValid && link.Known(), s.asleep, filter.Still());
 		const bool byMeta = source == q1vt::Shown::kMeta, ours = source == q1vt::Shown::kOurs;
 		if (!ours && !placed && !byMeta) { // not placed yet since it connected: no place to give
 			p.result = TrackingResult_Running_OutOfRange;
@@ -1009,10 +1011,14 @@ public:
 		static const char *const kSource[3] = {"followed", "out of sight, carried on by Meta's tracker", "out of sight, held"};
 		const q1opt::V3 from = ours ? e.pose.p : byMeta ? link.Place(meta, rot) : shown.Ever() ? shown.At() : place;
 		// how far the new source has it from where it was shown, and how fresh Meta's sight of it is (2026-12-21)
-		if (shown.Ever() && source != shown.By())
-			WLog("quest1: WMR %s controller: %s, %.0f mm from where it was shown (Meta's tracker saw it %.1f s ago)\n",
+		// and, after Meta's, how far it took it (2026-12-23: down, as the controller went to sleep)
+		if (shown.Ever() && source != shown.By()) {
+			WLog("quest1: WMR %s controller: %s, %.0f mm from where it was shown (Meta's tracker saw it %.1f s ago)%s\n",
 			     d->hand ? "right" : "left", kSource[source], (shown.At() - from).Norm() * 1e3,
-			     metaSeenAt > 0 ? now - metaSeenAt : -1.0);
+			     metaSeenAt > 0 ? now - metaSeenAt : -1.0,
+			     shown.By() == q1vt::Shown::kMeta ? Moved(shown.At() - lostAt).c_str() : "");
+			lostAt = shown.At();
+		}
 		else if (!shown.Ever())
 			WLog("quest1: WMR %s controller: %s\n", d->hand ? "right" : "left", kSource[source]);
 		const q1opt::V3 at = shown.Step(source, from, now); // from where it was lost, while Meta's tracker carries it
@@ -1070,6 +1076,12 @@ public:
 	}
 
 private:
+	static std::string Moved(const q1opt::V3 &d)
+	{
+		char b[80];
+		snprintf(b, sizeof(b), "; carried on by %.0f mm, %.0f mm up", d.Norm() * 1e3, d.y * 1e3);
+		return b;
+	}
 	static constexpr double kSureM = 0.06, kVelocities = 0.5;
 	static q1opt::Quat ToQuat(const q1opt::M3 &r)
 	{
@@ -1081,6 +1093,7 @@ private:
 	ImuFeed feed;
 	q1opt::M3 rot;
 	q1opt::V3 place, velocity;
+	q1opt::V3 lostAt; //!< where it was shown at the last change of source
 	q1vt::Shown shown;
 	q1vt::Link link;
 	std::vector<double> off; //!< Meta's pose from ours, through the link, since the last log line
@@ -1117,7 +1130,7 @@ public:
 		std::vector<q1opt::Led> leds[2];
 		for (int h = 0; h < 2; h++)
 			if (on[h])
-				leds[h] = g_touchModels.Leds(h, q1touch::kAsIs); // the model as Meta's tracker has it
+				leds[h] = g_touchModels.Leds(h, q1touch::kAsIs, TouchModels::kStoodInFor); // the model as Meta's tracker has it
 		int64_t times[3];
 		int n;
 		{
