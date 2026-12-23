@@ -867,7 +867,7 @@ handle that; to be measured worn before changing it.
 ## 2026-12-23 The hand simulator, a drawing that runs ahead of the samples
 
 User (issue #71): the hands are too smoothed, they lag. No worn recording was possible, so the drawing was worked on off
-the headset. Nothing in this section has been seen on the headset yet.
+the headset. Worn later that day (user): "much more reactive, I confirm".
 
 **The simulator** (`src/steamvr-quest1/hand_sim.h`, run by `test_hand_draw.cpp`). Known hand motions, sampled as the v72
 engine does, go through the driver's own code (`hand_draw.h`, taken out of the driver for this) at the driver's rate, then
@@ -942,3 +942,74 @@ samples' age: a millisecond off that is a millisecond off the hand, with no gues
 still, then only its fingers moving; (2) reach and stop dead, wave, then close the fist: does the hand or do the fingers go
 past the stop and come back? The driver's log says every 10 s "drawn N ms behind, its fingers N (samples N ms old when
 first seen)": about 75 with a still hand, less while it moves.
+
+## 2026-12-23 Woken by each sample, fingers that stop where they stop
+
+The new drawing was worn: "much more reactive, I confirm". Next: the age of the samples, then the fingers' overshoot. As
+above, worked on in the simulator; **nothing in this section has run on the headset yet**.
+
+**Woken by each sample** (`src/q1track/q1hands_wake.h`). A hand result waited for two loops in series, q1handsd's and
+the driver's, each looking 90 times a second: ~11 ms. Now each step wakes the next, through two futex counters in
+`/run/q1track/hands-wake`:
+
+- trackingservice -> q1handsd: our engine library already stands in the v72 engine's pose callback (`h_pose`); once
+  trackingservice's own callback has returned, it counts the result and wakes q1handsd. That the hand state can be read by
+  then is inferred, not checked: q1handsd looks again up to three times, 1 ms apart, and its log says how often ("not there
+  yet").
+- q1handsd -> driver: each new sample of a tracked hand, once published. The driver's loop then runs at once
+  (`hand_pace.h`).
+
+Cost. A futex was tried for the head's poses on 2026-12-05 and dropped: 500 wakes a second cost more than the polls.
+Here there are 20-30. q1handsd makes ~30 updates a second instead of 90 (one per result, one every 40 ms at least, so a
+press on a controller or the driver's mode request is seen within 40 ms instead of 11). The driver's loop has its own
+rate at 76 a second instead of 90 in the hands mode, plus the samples; one that comes close before an update stands for
+it: 88 a second in the simulator, as before. In controllers mode, with nobody wearing the headset (10 a second) and with
+hand tracking off, nothing changes. To be measured on the headset.
+
+If something is missing or dies: every wait has an end time, so a dead writer gives back the old loops (q1handsd at 90
+Hz when no result was announced for 0.3 s, the driver at 76). Meta's own Quest 1 engine announces nothing: q1handsd
+polls, and still wakes the driver. The file is kept over a restart of q1handsd, so the maps stay good.
+`test_q1hands_wake.c` kills a writer, breaks the futex and sends signals.
+
+Found on the way: glibc's `errno` is a function bionic does not have, and `build-native.sh` links against stubs of
+whatever is asked for, so using it would build, and trackingservice would not start. `tests/test_bionic_symbols.py` now
+checks the programs built that way.
+
+**The fingers' stop.** A finger brakes faster than an arm: the measured slowing down counts four times (1.8 for the
+wrist), and when a sample is missing between the two last ones their speed is believed less, in proportion to the gap.
+The same two rules on the wrist were tried and left out: they took as much lag as they saved overshoot.
+
+Seeds not used for the tuning (5000), the same samples for both, before -> after (the simulator draws its random numbers
+in another order since this change, so "before" is not quite the table above's "after"):
+
+| Motion | Lag (ms) | Error (mm) | Past a stop (mm) | Change of velocity (m/s) |
+| --- | --- | --- | --- | --- |
+| slow drift | 132 -> 122 | 9.1 -> 8.4 | 0 | 0.073 -> 0.070 |
+| reach | 98 -> 88 | 58 -> 52 | 0.9 -> 0.8 | 0.47 -> 0.43 |
+| wave | 102 -> 91 | 92 -> 84 | 21 -> 22 | 0.87 -> 0.82 |
+| swing, hard stops | 97 -> 87 | 129 -> 117 | 21 -> 21 | 1.05 -> 1.05 |
+| wrist turn | 99 -> 89 | 39 -> 36 | 5.6 -> 5.7 | 0.38 -> 0.35 |
+| reach and grab | 99 -> 89 | 48 -> 43 | 9.8 -> 11 | 0.40 -> 0.39 |
+| reach, tracking lost | 122 -> 113 | 85 -> 81 | 2.3 -> 2.1 | 0.59 -> 0.57 |
+| shapeless gestures | 106 -> 96 | 55 -> 51 | 21 -> 20 | 0.54 -> 0.52 |
+| fingers, pinch | 118 -> 107 | | 1.7 -> 1.0 | 0.37 -> 0.35 |
+| fingers, pinch, 15 samples a second | 136 -> 128 | | 5.8 -> 3.0 | 0.44 -> 0.41 |
+
+Still hand: 0.16 mm both. On the seeds the fingers were compared on (3000, 10 runs) the overshoot went from 2.4 to 0.7
+mm, and from 6.7 to 2.9 at 15 samples a second, for 0.5 ms less and 1.7 ms more lag. The wrist at 15 samples a second
+gains the same 7-10 ms from the wake but its overshoot stays (swing 53 -> 52 mm, wave 40): nothing found takes it down
+without lag.
+
+**Where the rest of a sample's age goes.** From the figures above and in section 20, not measured again: the cameras'
+frames reach the engine ~37 ms after their exposure when nothing waits before it; the engine took ~30 ms per frame set,
+less since the little cores' floor; then the two polls. Out of our hands or already done: the exposure and the cameras'
+readout (Meta's HAL), a frame set waiting behind the engine (skipped since 2026-12-08), libossdk's pose prediction (not
+used: section 13). Our own exposure measurement and logs run after the engine, not before. To know instead of guessing,
+q1engines now logs, every 1,000 frame sets, the age at which results come "out of the engine" and are "given to
+trackingservice", next to the age at which frame sets go in.
+
+The one lead left there: the engine's thread (HandCam, ~40 % of a little core) on a big core, as the community port does
+(section 15). It would shorten the engine's share, and with it the frame sets skipped: at 29 samples a second instead of
+21 the simulator gives 6-8 ms less lag on top, and half the wave's overshoot. It takes a big core's time from SteamVR,
+so it is for a measurement first, by hand: the thread's id into `/run/q1cpuset/rest/tasks`, and back into
+`tracking/tasks`.

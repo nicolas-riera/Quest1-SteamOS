@@ -173,7 +173,8 @@ struct HandStill
 //!
 //! Before (2026-12-08): the wrist between two samples 15 ms behind the oldest age of the last 8, at most 50 ms past the
 //! newest one with the last segment's motion, the fingers never past it. In the simulator the panels then show, on
-//! average, the newest sample as it was: 116 ms behind the hand; now 99.
+//! average, the newest sample as it was: 116 ms behind the hand; then 99, and 88 with the samples used as they come
+//! (hand_pace.h).
 template <class D>
 struct HandDraw
 {
@@ -183,16 +184,21 @@ struct HandDraw
 	static constexpr double kSlow = 0.08, kFast = 0.4; //!< m/s: slow under the first (HandStill's), fast over the second
 	static constexpr double kDelayRate = 1.0; //!< s of delay a second, at most
 	//! s: a motion is carried on this far at most, whatever the time. The fingers less: a fist closes on something
-	static constexpr double kDampWrist = 0.075, kDampFingers = 0.04;
-	static constexpr double kGain = 0.7;    //!< how much of a measured speeding up is believed
-	static constexpr double kBrake = 1.8;   //!< the same for a slowing down: it is measured ~50 ms late and grows
+	static constexpr double kDampWrist = 0.075, kDampFingers = 0.055;
+	static constexpr double kGain = 0.7; //!< how much of a measured speeding up is believed
+	//! the same for a slowing down: it is measured ~50 ms late and grows. The fingers stop shorter than an arm
+	static constexpr double kBrakeWrist = 1.8, kBrakeFingers = 4.0;
+	//! s: between the two last samples, usually (33 ms). Further apart (one or two missing), the fingers' mean speed is
+	//! older and says less: carried on that much less. Not the wrist: it cost as much lag as it saved overshoot
+	static constexpr double kUsual = 0.05;
 	static constexpr double kBlend = 0.026; //!< s, the time constant of a correction
 
 	//! One of the two: the wrist (three points 12 cm off it, world), the fingers (their tips, wrist's frame)
 	struct Track
 	{
 		int points;
-		double damp;
+		double damp, brake;
+		double usual; //!< s, the samples' distance up to which their speed is believed whole
 		double delay = 0.08;
 		double speed = 0;           //!< m/s
 		double off[kKeep] = {};     //!< the weights' correction left at offAt
@@ -228,7 +234,7 @@ struct HandDraw
 	Sample hist[kKeep];
 	int n = 0;
 	HandStill still;
-	Track wrist{3, kDampWrist}, finger{kTips, kDampFingers};
+	Track wrist{3, kDampWrist, kBrakeWrist, 1}, finger{kTips, kDampFingers, kBrakeFingers, kUsual};
 	double age = 0.06; //!< the samples' age when first seen, smoothed
 
 	void Reset()
@@ -346,8 +352,9 @@ private:
 		if (f > 1) { // past the newest sample
 			double go, speed;
 			Carry(tr, at - hist[m].t, span, go, speed);
-			const double moves = std::min(1.0, tr.speed / kSlow); // hardly moving, it is the noise that would be carried on
-			go *= moves, speed *= moves;
+			// hardly moving, it is the noise that would be carried on
+			const double trust = std::min(1.0, tr.speed / kSlow) * std::min(1.0, tr.usual / span);
+			go *= trust, speed *= trust;
 			f = 1 + go / span, rate = speed / span;
 		}
 		w[k - 1] += 1 - f, w[k] += f;
@@ -373,7 +380,7 @@ private:
 			if (change > 0) {
 				v = 1 + std::min(0.5, kGain * change * span / (span + before));
 			} else {
-				a = kBrake * change / (0.5 * (span + before));
+				a = tr.brake * change / (0.5 * (span + before));
 				v = std::max(0.0, 1 + 0.5 * a * span);
 			}
 		}

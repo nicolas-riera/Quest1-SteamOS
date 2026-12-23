@@ -121,6 +121,21 @@ static void TestMotions()
 	CHECK(Measure<Draw>(PINCH, Engine(), 5000, 4, 30).shake < 2.1);
 }
 
+//! A finger that stops: no further than 1.5 mm past it, 4 with half the samples missing (2.4 and 6.7 before)
+static void TestFingers()
+{
+	Engine half;
+	half.drop = half.dropAgain = 0.5;
+	double lag = 0, over = 0, overHalf = 0;
+	for (int m : {PINCH, GRAB}) {
+		const Figures f = Measure<Draw>(m, Engine(), 3000, 10, 24), h = Measure<Draw>(m, half, 3000, 10, 24);
+		lag += f.tipLag / 2, over += f.tipOver / 2, overHalf += h.tipOver / 2;
+	}
+	CHECK(lag < 113);
+	CHECK(over < 1.5);
+	CHECK(overHalf < 4);
+}
+
 //! Exact samples, a constant speed: nothing is overshot or shaken, and the hand is where it was `delay` ago
 static void TestSteady()
 {
@@ -203,6 +218,7 @@ int main(int argc, char **argv)
 		TestSamples();
 		TestPace();
 		TestMotions();
+		TestFingers();
 		TestSteady();
 		TestStop();
 		TestQuatSum();
