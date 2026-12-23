@@ -568,6 +568,18 @@ the limit, which only reclaims. For FEX/Lepton games: q1-memguard has to know th
 executable is FEX's or Lepton's, not under `steamapps/`), or a game that runs the memory out ends Steam's renderer
 instead, and with it vrcompositor.
 
+## 2026-12-23: the same exit at the very first start, and a welcome movie that played twice
+
+On a fresh install the owner heard the setup's movie over the boot animation, then saw it again. Steam had started twice
+(`NRestarts=1`): at 31 s, quit at 57 s, and at 58.5 s. Nobody is logged in during the first-boot setup, so neither line
+that `quest1-wait-steam` looks for is ever written: it gave up after its 20 s, vrcmd started vrcompositor, and `Connected to
+Steam, calling StartVRDashboard` (12:49:16.9) made Steam quit 1.8 s later, as in #156. No wait is long enough: that start
+of Steam's ends with the login. The second start stays because SteamVR is up before it.
+
+So while `/etc/steamos-oobe-image` exists, SteamVR does not wait for Steam and Steam (`steam-q1`) waits for vrcompositor, 30 s
+at most. From the next start on, with a login, everything is as before. `tests/test_vrsession_wait.py`; to be checked on
+the next fresh install.
+
 ## 2026-12-21: Steam's exit at every boot was q1-handviz starting vrcompositor (#156)
 
 Steam's first start quit cleanly at every boot (`NRestarts=1`, 8 boots on 2026-12-21) although vrcmd waits for

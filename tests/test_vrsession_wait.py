@@ -221,3 +221,36 @@ def test_steamvr_clients_start_after_the_steam_wait():
             continue
         after = " ".join(l.split("=", 1)[1] for l in head.splitlines() if l.startswith("After="))
         assert "quest1-vrsession.service" in after.split(), "%s starts before Steam's startup is over" % name
+
+
+def test_the_first_boot_setup_does_not_wait_for_steam(tmp_path):
+    """Nobody is logged in: neither line comes, the wait ran out and SteamVR met Steam in the middle of its start (2026-12-23)."""
+    sh_or_skip()
+    linux_or_skip()
+    setup = tmp_path / "steamos-oobe-image"
+    setup.write_text("")
+    script = script_for(tmp_path, min_ms=250, max_ms=9000)
+    text = script.read_text(encoding="utf-8")
+    assert "SETUP=/etc/steamos-oobe-image\n" in text
+    write_lf(script, text.replace("SETUP=/etc/steamos-oobe-image", "SETUP=%s" % setup))
+    t0 = time.monotonic()
+    assert run_script(script, fake_systemctl(tmp_path, "@%d" % time.time())).wait(timeout=5) == 0
+    assert 0.2 < time.monotonic() - t0 < 3
+
+
+def test_steam_waits_for_steamvr_during_the_setup(tmp_path):
+    sh = sh_or_skip()
+    text = (Path(ROOT) / "device" / "holo-steam-session.sh").read_text(encoding="utf-8")
+    steam = text.split("cat > /usr/local/bin/steam-q1 <<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0]
+    start = steam.index("if [ -e /etc/steamos-oobe-image ]")
+    wait = steam[start:steam.index("\nfi\n", start) + 4]
+    assert start < steam.index("$S/steamrtarm64/steam \"${args[@]}\"")
+    # SteamVR is there at the third look; without the setup nothing is waited for
+    for setup, looks in ((True, 3), (False, 0)):
+        f = tmp_path / ("setup-%s" % setup)
+        f.write_text("") if setup else None
+        count = tmp_path / ("count-%s" % setup)
+        fake = 'pgrep() { echo >> "%s"; [ "$(wc -l < "%s")" -ge 3 ]; }\nsleep() { :; }\n' % (count.as_posix(), count.as_posix())
+        r = subprocess.run([sh, "-c", fake + wait.replace("/etc/steamos-oobe-image", f.as_posix())], timeout=10)
+        assert r.returncode == 0
+        assert (len(count.read_text().splitlines()) if count.exists() else 0) == looks

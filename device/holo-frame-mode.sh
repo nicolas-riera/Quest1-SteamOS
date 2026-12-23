@@ -297,6 +297,8 @@ MARK='^\[[0-9-]* [0-9:]*\] System startup time: [0-9]'
 MIN_MS=8000
 LOGIN_MS=5000
 MAX_MS=20000
+# The first-boot setup: nobody is logged in and neither line ever comes. Steam waits for SteamVR there (steam-q1).
+SETUP=/etc/steamos-oobe-image
 # Steam can correct the wall clock during boot. Only log timestamps use it.
 now_ms() {
 	read -r up rest < /proc/uptime
@@ -309,6 +311,7 @@ t0=$(now_ms)
 steam_start=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value steam.service 2>/dev/null)
 steam_start=${steam_start#@}
 case "$steam_start" in ''|*[!0-9]*) steam_start= ;; esac
+[ -e "$SETUP" ] && steam_start=
 # The last line of log $1 with mark $2 is of this run of Steam. (The end of the
 # log only: they grow to 8 MB, and Steam may create, truncate or rotate them.)
 of_this_run() {
