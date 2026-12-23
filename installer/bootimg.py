@@ -3,9 +3,11 @@ when they already hold an image of ours: a headset that still has Meta's boot im
 `fastboot boot`) is never touched."""
 import glob, gzip, hashlib, os, struct, zlib
 
+import gpt
 from q1net import Error, log
 
-PARTS = None  # tests: a folder with files boot_a and boot_b in place of the partitions
+PARTS = None  # tests: a folder with files boot_a and boot_b in place of the partitions, and `gpt` in place of their disk
+TRIAL = 5  # the starts a new boot image gets before the bootloader takes the other slot. More than a version's own TRIES
 
 
 def cmdline_slot():
@@ -27,6 +29,40 @@ def partition(name):
             if "PARTNAME=%s\n" % name in f.read():
                 return "/dev/" + u.split("/")[4]
     return None
+
+
+def _disk():
+    return (os.path.join(PARTS, "gpt"), 4096) if PARTS else None
+
+
+def tell(slot, good, left=gpt.STARTS):
+    """The bootloader's count of a slot's starts (gpt.py). What goes wrong here must not stop an update: the headset still starts, the
+    PC app fills the count up."""
+    if slot not in ("a", "b") or PARTS and not os.path.exists(_disk()[0]):
+        return
+    try:
+        gpt.mark(slot, good, left, _disk())
+    except (Error, OSError) as e:
+        log("the bootloader's count of slot %s stays as it is: %s" % (slot, e))
+
+
+def runs_well(slot):
+    """Said at each start that is no trial: written once, then there is nothing to change."""
+    if slot not in ("a", "b") or PARTS and not os.path.exists(_disk()[0]):
+        return
+    try:
+        flags = {s: gpt.slot_flags(s, _disk()) for s in ("a", "b")}
+    except (Error, OSError) as e:
+        log("the bootloader's count is not readable: %s" % e)
+        return
+    if None in flags.values():
+        return
+    ours = partition("boot_" + slot)
+    if not flags[slot] & gpt.GOOD and ours and is_ours(read(ours, 64 << 20)):
+        tell(slot, True)
+    other = "b" if slot == "a" else "a"
+    if not flags[other] & gpt.GOOD and (flags[other] & gpt.UNBOOTABLE or gpt.starts(flags[other]) < gpt.STARTS):
+        tell(other, False)  # it can be needed again
 
 
 def read(path, n=None):

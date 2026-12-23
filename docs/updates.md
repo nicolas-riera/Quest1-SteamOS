@@ -181,11 +181,29 @@ version ran last, also on the way back. In `/home` and `/root` only what is miss
 | --- | --- |
 | The new system starts but does not run well | `confirm` restarts into the version before after 7 minutes |
 | It hangs or crashes before that | each restart uses up one of 3 starts, then the version before boots |
-| Its boot image does not start | the bootloader has to take the other slot (the image that works). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back. **Whether and when this bootloader changes slots by itself is not known**; the app's repair, or `fastboot set_active`, does it by hand |
+| Its boot image does not start | the bootloader takes the other slot (the image that works) after 5 starts (below). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back |
 | The power goes while the boot image is written (a fraction of a second, only when it changed) | the other slot holds the working image; same way back |
 | The disk is full | nothing is started that does not fit. If the count of starts can't be written, the new version is not tried |
 
 `quest1-update rollback` goes back at any time to the version before, and again forward.
+
+### The bootloader's count of starts
+
+The partition table holds eight bits for each slot in the entries of `boot_a` and `boot_b`: priority, active, starts left (7 after
+`fastboot set_active`), "runs well", "does not start". Every start of a slot that never said "runs well" takes one off; at 0 the
+bootloader takes the other slot, and when that one is at 0 too nothing starts any more, not even `fastboot boot` ("Failed to
+load/authenticate boot image: Load Error"). Android says it at each start. **SteamOS did not until 2026-12-23**: an installed headset
+stopped at its 7th start, and every headset would have ended in the bootloader menu after 14.
+
+- `quest1-update confirm` says it for the slot in use at the first start that is no trial (`installer/gpt.py`; written once), and
+  gives the other slot its 7 starts again when it lost some.
+- An update with a new boot image takes it back for the slot it writes, with 5 starts: this is what makes the bootloader come back
+  by itself from an image that does not start. The slot that keeps the image that works is marked good first.
+- The app fills a count up that is about to run out (`set_active` of the same slot) before it starts anything from the bootloader.
+
+The table is on the disk that holds the bootloader's own partitions (`sde`), so `gpt.py` checks both of its copies first and writes
+nothing on any doubt, changes one byte of the entry and the sums, and writes and reads back the spare copy before the first one. The
+bootloader itself writes the same bytes at each start that it counts.
 
 ### A repair
 
@@ -258,8 +276,9 @@ reason ("monado.service activating (185 restarts)"). What ran before:
    [`tools/vm/scenarios.sh`](../tools/vm/scenarios.sh). Written on 2026-12-22, not run yet: read its first results before
    trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
-Still to be seen on a headset: Steam's settings page with its helper on an installed system, and whether the bootloader changes slots
-by itself when a boot image does not start.
+Still to be seen on a headset: Steam's settings page with its helper on an installed system, and the mark in the partition table
+(tried on a copy of the headset's own table, with the same result as Android's) with the bootloader's way back from a boot image that
+does not start.
 
 To run the virtual machine:
 

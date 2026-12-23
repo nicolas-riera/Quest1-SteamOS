@@ -1254,7 +1254,10 @@ fn wire(ui: &Main) {
                 std::thread::spawn(work::leave);
             } else if let Some(d) = s.quest().cloned() {
                 s.restarting = Some(Instant::now());
-                std::thread::spawn(move || engine::tools::fastboot(&d.serial, &["reboot"], 20));
+                std::thread::spawn(move || {
+                    engine::tools::refill_starts(&d.serial);
+                    let _ = engine::tools::fastboot(&d.serial, &["reboot"], 20);
+                });
             }
         });
     });

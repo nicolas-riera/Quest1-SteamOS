@@ -763,6 +763,55 @@ def test_going_back_during_the_trial(world, monkeypatch):
     assert world.boot().id == old
 
 
+def test_the_bootloader_knows_which_slot_runs_well(world, monkeypatch, tmp_path):
+    """Its count of starts (gpt.py), as an installed headset has it: 7 for each slot after the PC's set_active, less one at each start.
+    Without a word from us the 7th start of a headset was its last (2026-12-23)."""
+    from pathlib import Path
+
+    import bootimg
+    import gpt
+    import test_gpt
+    import update
+    slot = ["a"]
+    monkeypatch.setattr(bootimg, "PARTS", world.parts)
+    monkeypatch.setattr(bootimg, "cmdline_slot", lambda: slot[0])
+    disk = test_gpt.make(Path(world.parts) / "gpt", flags={"boot_a": 0x3F, "boot_b": 0x3A})
+    flags = lambda s: gpt.slot_flags(s, disk)
+
+    def start():
+        """The bootloader's part of a start: False when it gives the slot up and takes the other one."""
+        name, f = "boot_" + slot[0], flags(slot[0])
+        with open(disk[0], "r+b", buffering=0) as d:
+            if not f & gpt.GOOD:
+                if not gpt.starts(f):
+                    gpt.Table(d, 4096).put(name, f | gpt.UNBOOTABLE)
+                    slot[0] = "b" if slot[0] == "a" else "a"
+                    return False
+                gpt.Table(d, 4096).put(name, gpt.with_starts(f, gpt.starts(f) - 1))
+        return True
+    here = world.args(1, timeout=0, steady=0)
+    for _ in range(20):
+        assert start()
+        update.confirm(here)
+    assert flags("a") & gpt.GOOD and not flags("b") & gpt.GOOD and gpt.starts(flags("b")) == 7
+
+    # a new boot image: on trial, the slot with the image that works is good
+    assert world.make(2) == 0
+    assert gpt.starts(flags("a")) == bootimg.TRIAL and not flags("a") & gpt.GOOD and flags("b") & gpt.GOOD
+    # ...that does not start at all: the bootloader itself comes back to the other slot, whose system puts everything in order
+    assert [start() for _ in range(bootimg.TRIAL + 1)] == [True] * bootimg.TRIAL + [False]
+    assert slot == ["b"] and start() and world.boot(slot="b").id == "1-a1a1a1a"
+    update.confirm(here)
+    assert (world.slot("a"), world.slot("b")) == ("v1", "v1") and flags("b") & gpt.GOOD
+    assert gpt.starts(flags("a")) == 7 and not flags("a") & gpt.UNBOOTABLE
+
+    # ...and one that runs well is kept, on both slots
+    assert world.make(2) == 0
+    assert start()
+    world.keep(world.boot(slot="b").id)
+    assert flags("a") & gpt.GOOD and flags("b") & gpt.GOOD and world.slot("a") == "v2"
+
+
 def test_never_deletes_through_a_mount(world, tmp_path):
     import q1net
     import sysroot

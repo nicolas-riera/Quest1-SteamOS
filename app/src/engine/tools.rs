@@ -144,6 +144,22 @@ fn parse_getvar(out: &str, name: &str) -> Option<String> {
     out.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(':')).map(|v| v.trim().to_string())
 }
 
+/// The bootloader counts down the starts of a slot whose system never said that it runs well: 7, then it takes the other slot, and
+/// at the end nothing starts any more, not even an image from memory ("Load Error", 2026-12-23). The count is filled up again, for the
+/// same slot, when it is about to run out.
+pub fn refill_starts(serial: &str) {
+    let Some(slot) = getvar(serial, "current-slot").map(|s| s.trim_start_matches('_').to_string()).filter(|s| s == "a" || s == "b") else { return };
+    let var = |n: &str| getvar(serial, &format!("{n}:{slot}")).unwrap_or_default();
+    if runs_out(&var("slot-successful"), &var("slot-retry-count"), &var("slot-unbootable")) {
+        crate::logs::line(&format!("slot {slot} has no starts left: set_active {slot}"));
+        let _ = fastboot(serial, &["set_active", &slot], 20);
+    }
+}
+
+fn runs_out(successful: &str, left: &str, unbootable: &str) -> bool {
+    unbootable == "yes" || successful == "no" && left.parse().is_ok_and(|n: u32| n < 3)
+}
+
 pub fn wait_fastboot(serial: &str, secs: u64, stop: &super::Stop) -> Res<()> {
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
@@ -170,5 +186,11 @@ mod tests {
         assert_eq!(parse_getvar("unlocked: yes\nFinished. Total time: 0.001s", "unlocked").as_deref(), Some("yes"));
         assert_eq!(parse_getvar("partition-size:userdata:  0xD15C00000\n", "partition-size:userdata").as_deref(), Some("0xD15C00000"));
         assert_eq!(parse_getvar("getvar:unlocked FAILED", "unlocked"), None);
+    }
+
+    #[test]
+    fn a_slot_without_starts_left() {
+        assert!(runs_out("no", "0", "no") && runs_out("no", "2", "no") && runs_out("no", "0", "yes"));
+        assert!(!runs_out("no", "7", "no") && !runs_out("yes", "0", "no") && !runs_out("", "", ""), "Android's, a full one, one that does not say");
     }
 }

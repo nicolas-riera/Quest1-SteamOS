@@ -443,6 +443,9 @@ def ready(sr, vid, cur, no_boot):
             if not other or not bootimg.is_ours(bootimg.read(other, 64 << 20)):
                 raise Error("the other boot partition does not hold a boot image of ours: nothing was changed")
             bootimg.write(other, now)
+            # before the image: what is cut in the middle must not be a slot that is said to run well
+            bootimg.tell("b" if slot == "a" else "a", True)
+            bootimg.tell(slot, False, bootimg.TRIAL)
             bootimg.write(part, img)
             written = slot
     else:
@@ -491,6 +494,8 @@ def cancel(sr, no_boot=False):
     sr.unset("try")
     if t and not no_boot:
         restore_boot(sr, t[2] if len(t) > 2 else "-")
+        if len(t) > 2:
+            bootimg.tell(t[2], True)
 
 
 def restore_boot(sr, slot):
@@ -538,6 +543,7 @@ def confirm(a):
                         restore_boot(sr, slot)
                     if sr.valid(f[0]) and f[0] not in sr.get("default"):
                         sr.remove(f[0])
+            bootimg.runs_well(bootimg.cmdline_slot())
             return
         # the monotonic clock: the network sets the wall clock during this very start, and a sleep is not counted
         since, last, end = None, None, time.monotonic() + a.timeout
@@ -550,6 +556,7 @@ def confirm(a):
                 since = since or time.monotonic()
                 if time.monotonic() - since >= a.steady:
                     keep(sr, me)
+                    bootimg.runs_well(bootimg.cmdline_slot())
                     return
             else:
                 since = None
@@ -578,6 +585,7 @@ def keep(sr, me):
                 p = bootimg.partition("boot_" + s)
                 if p and bootimg.is_ours(bootimg.read(p, 64 << 20)):
                     bootimg.write(p, img)
+                    bootimg.tell(s, True)
     log("version %s is kept" % me)
 
 
@@ -594,6 +602,7 @@ def rollback(a):
             sr.unset("try")
             if not a.no_boot:
                 restore_boot(sr, slot)
+                bootimg.tell(slot, True)
             log("version %s starts at the next restart (now: %s)" % (sr.current(), sr.running()))
             result(sr, sr.current(), slot)
             return

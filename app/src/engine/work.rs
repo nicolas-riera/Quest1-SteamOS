@@ -218,6 +218,7 @@ impl Work {
             tell(Event::Start("boot".into()));
             let serial = self.bootloader()?;
             super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
+            tools::refill_starts(&serial);
             tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
             let start = Instant::now();
             while agent.get("/info").is_err() {
