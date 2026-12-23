@@ -139,6 +139,8 @@ still busy.
 once the kernel cuts the power or resets; after a reset the bootloader lights it until our system's daemon runs.
 
 **Checked.** Off the headset only: the fade's curve (`test_q1led_conf.c`), and `tests/test_led_bye.py` (the unit, the
-program against fake LED files, the exitrd holding it). `systemd-analyze verify` accepts the unit. Pending on the
-headset: that it fades until the power goes, on a power off and on a restart, unplugged and plugged.
+program against fake LED files, the exitrd holding it). `systemd-analyze verify` accepts the unit. On the headset, a restart
+with the cable in: the owner saw it fade until the PC lost the USB device; in pstore systemd-shutdown leaves it out of its last kill,
+still remounts `/` read-only, and `reboot: Restarting system` follows 0.08 s after that; no journal recovery at the next start.
+Pending: a power off, unplugged and plugged.
 

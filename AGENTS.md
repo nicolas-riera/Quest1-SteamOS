@@ -198,8 +198,10 @@ for users. The installer is in testing, not public yet. Everything comes from pu
 
 Status (2026-12-23): **the whole path has run on the development headset, with the app**: backup, installation, start by the
 headset's own bootloader, update, way back, repair, and the backup put back (installer/README.md, "the whole life of a headset, with
-the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Windows 10, Linux and macOS are still to be tried. The owner has since installed it with the app on Windows 11
-in 8 min 22 s, gone through the whole first setup (the phone sign-in over Bluetooth included), and Steam Link VR worked. Between such tests
+the app"). It is one headset, on one Windows 11 PC: the 128 GB model, Linux and macOS are still to be tried; on a clean Windows 10 (a
+virtual machine) the headset's USB network comes up by itself, the app has not run there. The owner has since installed it with the app
+on Windows 11 in 8 min 22 s, gone through the whole first setup (the phone sign-in over Bluetooth included), and Steam Link VR worked.
+Between such tests
 it boots the development layout, `/data/steamos/holo.img` inside Android's `userdata`, by `fastboot boot`.
 The first installer's sequence ran on someone else's Quest 1 (2026-11-21): it booted, but the VR side did not
 start, because of things the development image had only by hand (installer/README.md, "History"). So a change that works on the development headset can still fail on a fresh install: anything it needs at the
