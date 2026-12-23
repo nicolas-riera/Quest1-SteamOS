@@ -918,11 +918,11 @@ impl State {
 
     // --- repair, the version before, Horizon OS ------------------------------------------------------------------------------------
 
-    fn operate(&mut self, job: Job) {
+    /// `backup`: for the way back to Horizon OS, None is as new.
+    fn operate(&mut self, job: Job, backup: Option<PathBuf>) {
         if self.job.is_some() {
             return;
         }
-        let backup = self.picked_backup.clone();
         let steps: Vec<(&str, f64)> = match (job, &backup) {
             (Job::Horizon, Some(b)) => engine::backup::steps(b),
             (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
@@ -940,8 +940,8 @@ impl State {
         a.set_operation_title(t(title).into());
         a.set_operation_done(false);
         self.turn(Page::Operation, 1);
-        let serial = self.quest().map(|d| d.serial.clone()).unwrap_or_default();
-        let work = self.work(serial);
+        let work = self.work(self.seen.serial());
+        let kept = backup.is_some();
         std::thread::spawn(move || {
             let _awake = sys::keep_awake();
             let r = match (job, backup) {
@@ -950,11 +950,11 @@ impl State {
                 (_, Some(b)) => work.restore(&b),
                 _ => work.stock(),
             };
-            post(move |s| s.operated(job, r));
+            post(move |s| s.operated(job, kept, r));
         });
     }
 
-    fn operated(&mut self, job: Job, r: engine::Res<()>) {
+    fn operated(&mut self, job: Job, kept: bool, r: engine::Res<()>) {
         self.job = None;
         let ui = self.ui();
         let a = ui.global::<App>();
@@ -964,7 +964,7 @@ impl State {
                 let (title, end, button) = match job {
                     Job::Repair => ("repaired", "repaired-end", "to-headset"),
                     Job::Rollback => ("rolled-back", "repaired-end", "to-headset"),
-                    _ if self.picked_backup.is_some() => ("horizon-back", "horizon-back-end", "finish"),
+                    _ if kept => ("horizon-back", "horizon-back-end", "finish"),
                     _ => ("horizon-back", "horizon-new-end", "finish"),
                 };
                 a.set_operation_title(t(title).into());
@@ -1538,7 +1538,7 @@ fn wire(ui: &Main) {
         });
     });
     a.on_repair(|| {
-        with(|s| s.operate(Job::Repair));
+        with(|s| s.operate(Job::Repair, None));
     });
     a.on_rollback(|| {
         with(|s| {
@@ -1554,7 +1554,7 @@ fn wire(ui: &Main) {
                     });
                 });
             } else {
-                s.operate(Job::Rollback);
+                s.operate(Job::Rollback, None);
             }
         });
     });
@@ -1582,10 +1582,9 @@ fn wire(ui: &Main) {
     a.on_to_horizon(|| {
         with(|s| {
             let i = s.ui().global::<App>().get_horizon_index();
-            if s.picked_backup.is_some() && i == 1 {
-                s.picked_backup = None;
-            }
-            s.operate(Job::Horizon);
+            // (what the page offers stays as it is: it is there again if this fails)
+            let backup = s.picked_backup.clone().filter(|_| i != 1);
+            s.operate(Job::Horizon, backup);
         });
     });
     a.on_operation_close(|| {
