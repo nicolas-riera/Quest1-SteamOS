@@ -241,6 +241,17 @@ def test_the_apps_are_the_first_thing_on_the_page(w):
     assert w.hub.rel[w.draft()]["notes"].startswith("since")  # no app, no button
 
 
+def test_each_app_is_built_attached_and_looked_for_under_one_name():
+    def read(*p):
+        with open(os.path.join(os.path.dirname(__file__), "..", *p), encoding="utf-8") as f:
+            return f.read()
+
+    build, web, flow = read("app", "build.sh"), read("app", "src", "engine", "web.rs"), read(".github", "workflows", "release.yml")
+    for name in releases.APPS:
+        assert name in build and '"%s"' % name in web, name
+        assert "app/%s\n" % name in flow and "--app app-built/%s" % name in flow, name
+
+
 def test_an_upload_that_fails_leaves_no_draft(w):
     w.push(1)
     for die in ("upload", "second upload"):
