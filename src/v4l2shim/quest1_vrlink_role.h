@@ -18,17 +18,25 @@ static inline int quest1_vrlink_role(const char *model, const char *serial)
 	return OTHER;
 }
 
-// What the PC is told for a Quest 2 controller (driver_quest1's model "Oculus Quest2 (...)",
-// steamvr-quest1/controller_kind.h) where it differs from the Quest 1 Touch of quest1_vrlink.c's table: model number
-// (1001) and render model (1003). Null for any other property or controller.
-static inline const char *quest1_vrlink_quest2(int prop, int role, const char *model)
+// What the PC is told for a Quest 2 or a Quest 3 controller (driver_quest1's model "Oculus Quest2 (...)" or "Meta Quest 3
+// (...)", steamvr-quest1/controller_kind.h) where it differs from the Quest 1 Touch of quest1_vrlink.c's table: model
+// number (1001) and render model (1003). Null for any other property or controller.
+static inline const char *quest1_vrlink_kind(int prop, int role, const char *model)
 {
-	if ((role != LEFT && role != RIGHT) || !model || !strstr(model, "Quest2"))
+	if ((role != LEFT && role != RIGHT) || !model)
 		return NULL;
-	if (prop == 1001)
-		return role == LEFT ? "Oculus Quest2 (Left Controller)" : "Oculus Quest2 (Right Controller)";
-	if (prop == 1003)
-		return role == LEFT ? "oculus_quest2_controller_left" : "oculus_quest2_controller_right";
+	const int left = role == LEFT;
+	if (strstr(model, "Quest2")) {
+		if (prop == 1001)
+			return left ? "Oculus Quest2 (Left Controller)" : "Oculus Quest2 (Right Controller)";
+		if (prop == 1003)
+			return left ? "oculus_quest2_controller_left" : "oculus_quest2_controller_right";
+	} else if (strstr(model, "Quest 3")) {
+		if (prop == 1001)
+			return left ? "Meta Quest 3 (Left Controller)" : "Meta Quest 3 (Right Controller)";
+		if (prop == 1003)
+			return left ? "oculus_quest_plus_controller_left" : "oculus_quest_plus_controller_right";
+	}
 	return NULL;
 }
 
