@@ -97,20 +97,20 @@ pub fn languages() -> Vec<SharedString> {
 /// Every other script comes from the system's own fallback.
 fn fonts(code: &str) {
     use slint::fontique_012::{fontique, shared_collection};
-    // (language, Windows' font, the usual one on Linux, the scripts it speaks for)
-    const EAST: [(&str, &str, &str, &[&str]); 4] = [
-        ("ja", "Yu Gothic UI", "Noto Sans CJK JP", &["Hani", "Hira", "Kana"]),
-        ("zh-CN", "Microsoft YaHei UI", "Noto Sans CJK SC", &["Hani", "Bopo"]),
-        ("zh-TW", "Microsoft JhengHei UI", "Noto Sans CJK TC", &["Hani", "Bopo"]),
-        ("ko", "Malgun Gothic", "Noto Sans CJK KR", &["Hani", "Hang"]),
+    // (language, Windows' font, macOS', the usual one on Linux, the scripts it speaks for)
+    const EAST: [(&str, [&str; 3], &[&str]); 4] = [
+        ("ja", ["Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP"], &["Hani", "Hira", "Kana"]),
+        ("zh-CN", ["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"], &["Hani", "Bopo"]),
+        ("zh-TW", ["Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC"], &["Hani", "Bopo"]),
+        ("ko", ["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR"], &["Hani", "Hang"]),
     ];
     let Some(own) = EAST.iter().find(|e| e.0 == code) else { return };
     let mut all = shared_collection();
-    let families: Vec<_> = std::iter::once(own).chain(&EAST).flat_map(|e| [e.1, e.2]).filter_map(|n| all.family_id(n)).collect();
+    let families: Vec<_> = std::iter::once(own).chain(&EAST).flat_map(|e| e.1).filter_map(|n| all.family_id(n)).collect();
     if families.is_empty() {
         return;
     }
-    for script in own.3 {
+    for script in own.2 {
         let script = fontique::Script::from_bytes(script.as_bytes().try_into().unwrap());
         all.set_fallbacks(fontique::FallbackKey::new(script, None), families.iter().copied());
     }

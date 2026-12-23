@@ -63,14 +63,21 @@ export component Steps inherits Rectangle {
             min-width: 0px;
             preferred-width: 0px;
             spacing: 8px;
-            Label {
-                text: name;
-                font-size: 15px;
-                wrap: no-wrap;
-                font-weight: here ? 600 : 500;
-                color: !here ? Theme.dim : App.step-failed ? Theme.bad : Theme.text;
-                opacity: root.narrow && !here ? 0 : 1;
-                animate color { duration: 300ms; easing: ease-in-out; }
+            Rectangle {
+                height: title.preferred-height;
+                // in a narrow window only this step's name shows: a long one takes its neighbours' room, inside the margins
+                title := Label {
+                    x: root.narrow ? min(0px, root.width - root.side - parent.absolute-position.x - self.width) : 0px;
+                    y: 0;
+                    width: root.narrow ? max(parent.width, self.preferred-width) : parent.width;
+                    text: name;
+                    font-size: 15px;
+                    wrap: no-wrap;
+                    font-weight: here ? 600 : 500;
+                    color: !here ? Theme.dim : App.step-failed ? Theme.bad : Theme.text;
+                    opacity: root.narrow && !here ? 0 : 1;
+                    animate color { duration: 300ms; easing: ease-in-out; }
+                }
             }
             Track {
                 height: 8px;

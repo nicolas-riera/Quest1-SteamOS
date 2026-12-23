@@ -236,7 +236,8 @@ export component Checks-page inherits Body {
                         Label { text: c.name; font-weight: 600; }
                         if c.help != "" : Label { text: c.help; }
                     }
-                    Label { text: c.value; color: c.ok || c.busy ? Theme.dim : Theme.bad; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
+                    // (Japanese and Chinese may wrap anywhere: without a floor a long help squeezes the value into a column of characters)
+                    Label { min-width: min(self.preferred-width, root.inner * 0.35); text: c.value; color: c.ok || c.busy ? Theme.dim : Theme.bad; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
                 }
             }
         }

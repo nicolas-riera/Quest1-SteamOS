@@ -33,6 +33,9 @@ an AI and nobody of the project reads them: corrections are welcome**, as an iss
 Arabic is written from right to left, and Slint 1.19 cannot mirror a window: texts would stay on the left, pages and bars would
 run the wrong way, and a sentence that starts with "SteamOS" would be put in the wrong order.
 
+Thai writes its words without spaces and Slint does not find them: `th.json` holds zero-width spaces (U+200B) between words,
+where a line may break.
+
 Figtree only has Latin letters: the other writings come from the system's fonts (on Linux, `fonts-noto-core` and
 `fonts-noto-cjk` or the like must be installed, as they are on a desktop made for them).
 
