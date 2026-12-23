@@ -9,6 +9,7 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some(WINDOW) {
         std::panic::set_hook(Box::new(|i| logs::line(&format!("crash: {i}"))));
         return match gui::run() {
+            Ok(()) if update::AGAIN.load(std::sync::atomic::Ordering::Relaxed) => ExitCode::from(update::RESTART),
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 logs::line(&format!("no window: {e}"));
@@ -28,11 +29,22 @@ fn main() -> ExitCode {
 /// This small process only waits for the one with the window. If that one ends by a crash in the middle of an installation, it is
 /// started again and says so; the installation goes on from where it was.
 fn watch() -> ExitCode {
+    // one at a time: two of them would write the same headset. A second start brings the first one's window to the front
+    let Ok(lock) = std::fs::File::create(sys::cache_dir().join("open.lock")) else { return ExitCode::FAILURE };
+    if lock.try_lock().is_err() {
+        let _ = std::fs::write(gui::show_file(), "");
+        return ExitCode::SUCCESS;
+    }
     update::clean();
     let Ok(me) = std::env::current_exe() else { return ExitCode::FAILURE };
     for _ in 0..4 {
         let status = Command::new(&me).arg(WINDOW).status();
         match status {
+            Ok(s) if s.code() == Some(update::RESTART as i32) => {
+                drop(lock);
+                update::restart();
+                return ExitCode::SUCCESS;
+            }
             Ok(s) if s.success() || s.code() == Some(2) || settings::running().is_none() => {
                 return if s.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
             }

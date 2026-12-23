@@ -92,7 +92,12 @@ pub fn download(url: &str, out: &Path, want: &str, stop: &Stop, mut told: impl F
         }
         match one(url, &part, stop, &mut told) {
             Ok(got) if got == want => return Ok(std::fs::rename(&part, out)?),
-            Ok(got) => last = Fault::Other(tf("err-net-files", &[&format!("sha256 {got}, {want} expected")])),
+            Ok(got) => {
+                last = Fault::Other(tf("err-net-files", &[&format!("sha256 {got}, {want} expected")]));
+                if attempt > 0 {
+                    break; // twice the same wrong file: it is what the server has
+                }
+            }
             Err(Fault::Net(e)) => last = Fault::Net(e),
             Err(e) => return Err(e),
         }

@@ -1464,6 +1464,11 @@ fn welcome_film(ui: &Main) {
 }
 static WELCOME: AtomicBool = AtomicBool::new(true);
 
+/// Written by a second start of the app (main.rs): this one's window comes to the front.
+pub fn show_file() -> PathBuf {
+    sys::cache_dir().join("show")
+}
+
 /// Opens the window and stays until it is closed.
 pub fn run() -> Result<(), slint::PlatformError> {
     slint::BackendSelector::new()
@@ -1555,6 +1560,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
     let tick = slint::Timer::default();
     tick.start(slint::TimerMode::Repeated, Duration::from_millis(500), || {
+        if std::fs::remove_file(show_file()).is_ok() {
+            with(|s| {
+                let ui = s.ui();
+                ui.window().set_minimized(false);
+                ui.window().with_winit_window(|w| w.focus_window());
+            });
+        }
         with(|s| {
             WELCOME.store(s.page == Page::Welcome, Ordering::Relaxed);
             if s.job.is_some() {
@@ -1568,7 +1580,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     }
     slint::run_event_loop()?;
     headset::close_files();
-    if with(|s| s.job.is_none()).unwrap_or(false) && settings::running().is_none() {
+    // (a backup can be left in the middle: the headset goes back to where it was, and the copy goes on another time)
+    if with(|s| s.job.as_ref().is_none_or(|j| j.0 == Job::Backup)).unwrap_or(false) && settings::running().is_none() {
         work::leave();
     }
     engine::tools::end();
@@ -1619,7 +1632,7 @@ fn update_first(first: bool) {
             Ok(()) => {
                 post(|s| s.ui().global::<App>().set_job_state(t("app-update-restart").into()));
                 std::thread::sleep(Duration::from_millis(600));
-                crate::update::restart();
+                crate::update::AGAIN.store(true, Ordering::Relaxed);
                 let _ = slint::invoke_from_event_loop(|| {
                     let _ = slint::quit_event_loop();
                 });
