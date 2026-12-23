@@ -580,6 +580,10 @@ So while `/etc/steamos-oobe-image` exists, SteamVR does not wait for Steam and S
 at most. From the next start on, with a login, everything is as before. `tests/test_vrsession_wait.py`; to be checked on
 the next fresh install.
 
+The same evening, on the owner's third installation: Steam's welcome restarts the headset **before** the login, and
+`q1-oobe-done` removes that file then. Each start until the login had the old order again (`NRestarts=1`, Steam gone at 33 s, 1 to
+2 s after `StartVRDashboard`). What counts is whether someone is logged in: both waits now look at Steam's `loginusers.vdf` too.
+
 ## 2026-12-21: Steam's exit at every boot was q1-handviz starting vrcompositor (#156)
 
 Steam's first start quit cleanly at every boot (`NRestarts=1`, 8 boots on 2026-12-21) although vrcmd waits for
