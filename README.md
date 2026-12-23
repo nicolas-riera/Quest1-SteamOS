@@ -1,5 +1,6 @@
 # SteamOS on the Oculus Quest
 
+[![Discord: Monterey Club](https://img.shields.io/badge/Discord-Monterey%20Club-5865f2?logo=discord&logoColor=white)](https://discord.gg/YsuQsVcck8)
 [![Device: Oculus Quest](https://img.shields.io/badge/device-Oculus%20Quest-1c1e20)](#what-works)
 [![SteamOS Holo arm64](https://img.shields.io/badge/SteamOS-Holo%20arm64-1a5fff?logo=steam&logoColor=white)](docs/rootfs-build.md)
 [![SteamOS 0.5.9](https://img.shields.io/badge/SteamOS-0.5.9-1a9fff?logo=steam&logoColor=white)](installer/sources.json)
