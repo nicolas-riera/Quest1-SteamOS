@@ -589,20 +589,11 @@ private:
 		// Steam's quick menu set it, Prop_DisplaySupportsAnalogGain_Bool shows them)
 		SettingToFile("steamvr", "analogGain", 100.0f, 2.0f, 100.0f, "/tmp/quest1-brightness", writtenBrightness,
 		              "display brightness %.0f %% (backlight)");
-		{ // Meta's hand tracking: q1handsd follows /tmp/quest1-hands ("auto" or "off"; docs/hand-tracking.md)
-			err = VRSettingsError_None;
-			bool on = VRSettings()->GetBool("driver_quest1", "handTracking", &err) && err == VRSettingsError_None;
-			if ((int)on != writtenHands) {
-				if (FILE *f = fopen("/tmp/quest1-hands.tmp", "w")) {
-					fputs(on ? "auto\n" : "off\n", f);
-					fclose(f);
-					chmod("/tmp/quest1-hands.tmp", 0644);
-					rename("/tmp/quest1-hands.tmp", "/tmp/quest1-hands");
-					writtenHands = on;
-					Log("quest1: settings: hand tracking %s\n", on ? "on" : "off");
-				}
-			}
-		}
+		// Meta's hand tracking: q1handsd follows /tmp/quest1-hands ("auto" or "off"; docs/hand-tracking.md)
+		ToggleToFile("handTracking", "/tmp/quest1-hands", "auto\n", writtenHands, "hand tracking");
+		// black shown as the lowest level the panels keep lit: Monado's warp follows /tmp/quest1-black-lift ("on" or
+		// "off"; quest1_black_lift.h, docs/direct-scanout.md)
+		ToggleToFile("reduceBlackSmear", "/tmp/quest1-black-lift", "on\n", writtenBlackLift, "black smearing reduced:");
 		{ // the cameras' mains frequency: q1-mains (device/q1-mains.py) follows /tmp/quest1-mains ("auto", "50", "60")
 			int hz = MainsSetting();
 			if (hz != writtenMains) {
@@ -653,6 +644,27 @@ private:
 			shownLogs = on;
 			Log("quest1: settings: logs %s\n", on ? "on" : "off");
 		}
+	}
+
+	//! A driver_quest1 toggle for another process: `on` or "off" written to `path` (atomically) when it changes. A toggle
+	//! that cannot be read is off.
+	void ToggleToFile(const char *key, const char *path, const char *on, int &written, const char *what)
+	{
+		EVRSettingsError err = VRSettingsError_None;
+		const bool v = VRSettings()->GetBool("driver_quest1", key, &err) && err == VRSettingsError_None;
+		if ((int)v == written)
+			return;
+		const std::string tmp = std::string(path) + ".tmp";
+		FILE *f = fopen(tmp.c_str(), "w");
+		if (!f)
+			return;
+		fputs(v ? on : "off\n", f);
+		fclose(f);
+		chmod(tmp.c_str(), 0644);
+		if (rename(tmp.c_str(), path) != 0)
+			return;
+		written = v;
+		Log("quest1: settings: %s %s\n", what, v ? "on" : "off");
 	}
 
 	//! A float setting for another process: written to `path` (atomically) when it changes.
@@ -739,6 +751,7 @@ private:
 	std::chrono::steady_clock::time_point nextSettingsPoll{};
 	float writtenBrightness = -1.0f;
 	int writtenHands = -1;
+	int writtenBlackLift = -1;
 	int writtenMains = -1;
 	int systemLogs = -1, shownLogs = -1; // /etc/quest1/log.conf's state as last read; the page's as last seen
 };

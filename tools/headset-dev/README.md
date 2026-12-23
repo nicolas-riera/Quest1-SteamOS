@@ -199,6 +199,9 @@ Stream picture placement (docs/streaming.md, "Measuring where the stream's frame
   `/tmp/q1-replay` "S" replays a recorded head (`/tmp/q1hd/headrec.txt`, lines "t qx qy qz qw wx wy wz" of Meta's
   poses, angular rate in the head frame) at Monado's input, its motion scaled by S, so the prediction runs on real
   data. The recording is the user's: keep it local.
+- `black-lift-level.patch` (test only, to the headset's Monado tree): with "Reduce black smearing" on,
+  `echo "on 6" > /tmp/quest1-black-lift` (as steamos) sets the level black is lifted to, of 255, live: to find worn the
+  lowest one that does not smear (docs/direct-scanout.md, 2026-12-23).
 - `pcmarker.py [DOWN_M] [SIDE_M]` (on the PC, `python -P`, during a Steam Link VR session): q1marker's twin on the
   PC side, a world-locked overlay of the PC's SteamVR (another pattern), 1.5 m ahead of the head as the PC sees it,
   DOWN_M (0.85) below and SIDE_M (0.5) to the right: the PC draws it into the stream, next to q1marker 0.85. Stop it

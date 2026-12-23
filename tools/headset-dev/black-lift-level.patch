@@ -1,0 +1,39 @@
+Test only, never commit it applied: the level of "Reduce black smearing" (src/monado, quest1_black_lift.h) chosen live, to
+find worn the lowest one that does not smear. With the toggle on, as steamos: echo "on 6" > /tmp/quest1-black-lift (a level
+of 255; "on" alone: Q1_BLACK_LIFT_CODE). Switch the toggle off and on to give the file back to the driver.
+Apply in a Monado tree with src/monado/quest1-monado.patch applied: patch -p1 < black-lift-level.patch
+diff --git a/src/xrt/compositor/main/comp_window_mdp_panels.c b/src/xrt/compositor/main/comp_window_mdp_panels.c
+index 12a0f93..9ffb383 100755
+--- a/src/xrt/compositor/main/comp_window_mdp_panels.c
++++ b/src/xrt/compositor/main/comp_window_mdp_panels.c
+@@ -150,6 +150,7 @@ static struct
+ 	int standby;           //!< MDP_STANDBY exists (atomic)
+ 	int brightness_x100;   //!< the brightness setting * 100 (atomic)
+ 	int black_lift;        //!< MDP_BLACK_LIFT_FILE says "on" (atomic)
++	int black_code_x10;    //!< TEST: "on <level of 255>" instead of Q1_BLACK_LIFT_CODE
+ 	int snap;              //!< the snapshot trigger exists (atomic)
+ 	int spect;             //!< SPECT_TRIGGER exists (atomic)
+ 	unsigned long age_seq; //!< pose age for driver_quest1: the vsync thread sets age_ms, then bumps this
+@@ -197,6 +198,9 @@ mdp_files_poll(void)
+ 	__atomic_store_n(&mdp_files.standby, access(MDP_STANDBY, F_OK) == 0, __ATOMIC_RELAXED);
+ 	__atomic_store_n(&mdp_files.brightness_x100, (int)(brightness_from_file() * 100.0f + 0.5f), __ATOMIC_RELAXED);
+ 	read_text(MDP_BLACK_LIFT_FILE, lift, sizeof(lift), NULL);
++	float code = Q1_BLACK_LIFT_CODE; // TEST
++	sscanf(lift, "on %f", &code);
++	__atomic_store_n(&mdp_files.black_code_x10, (int)(code * 10.0f + 0.5f), __ATOMIC_RELAXED);
+ 	__atomic_store_n(&mdp_files.black_lift, strncmp(lift, "on", 2) == 0, __ATOMIC_RELAXED);
+ 	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
+ 	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
+diff --git a/src/xrt/compositor/main/comp_window_mdp_tick.c b/src/xrt/compositor/main/comp_window_mdp_tick.c
+index a9b7ff0..be00db0 100755
+--- a/src/xrt/compositor/main/comp_window_mdp_tick.c
++++ b/src/xrt/compositor/main/comp_window_mdp_tick.c
+@@ -173,6 +173,8 @@ direct_tick(struct mdp_target *t, int64_t vsync)
+ 		// the lift of the darkest levels switched, or the brightness it follows changed: shown at once too, head still or not
+ 		// (brightness_set: what apply_pcc last gave the panels, from this thread)
+ 		D->lift = D->lens ? q1_black_lift(__atomic_load_n(&mdp_files.black_lift, __ATOMIC_RELAXED) != 0, brightness_set) : 0;
++		D->lift *= (float)__atomic_load_n(&mdp_files.black_code_x10, __ATOMIC_RELAXED) / 10.0f / Q1_BLACK_LIFT_CODE; // TEST
++		D->lift = D->lift > 1.0f / Q1_BLACK_KNEE ? 1.0f / Q1_BLACK_KNEE : D->lift;
+ 		if (D->lift != D->lift_shown && !D->lost_now) {
+ 			D->need_refresh = true;
+ 		}

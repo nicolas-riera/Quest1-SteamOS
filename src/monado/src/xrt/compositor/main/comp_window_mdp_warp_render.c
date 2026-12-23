@@ -62,6 +62,10 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	if (!warp_settle(t, 0)) {
 		return false; // the GPU still has the last warp (logged below): the panels keep what they show
 	}
+	// the darkest levels lifted (quest1_black_lift.h), or the pipelines without a trace of it
+	const bool lifted = D->lift > 0 && warp_lift_ready(t);
+	const struct warp_pipes *P = &V->pipes[lifted];
+	const float lift[2] = {lifted ? D->lift : 0.0f, lifted ? q1_black_lift_inv_knee(D->lift) : 0.0f};
 	for (int h = 0; h < 2; h++) {
 		if (src[h].image == VK_NULL_HANDLE && !warp_import(t, &src[h], false)) {
 			U_LOG_E("mdp: warp: cannot import the layer's buffer");
@@ -69,7 +73,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		}
 	}
 	// the frame's head-locked overlays, if the layer drew them apart
-	struct direct_buf *hud = D->latest_frame.hud >= 0 && V->hud_pipe != VK_NULL_HANDLE ? D->hud[D->latest_frame.hud] : NULL;
+	struct direct_buf *hud = D->latest_frame.hud >= 0 && P->hud != VK_NULL_HANDLE ? D->hud[D->latest_frame.hud] : NULL;
 	uint32_t hud_halves = D->latest_frame.hud_halves;
 	for (int h = 0; hud != NULL && h < 2; h++) {
 		if (!(hud_halves & (1u << h))) {
@@ -104,7 +108,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 	// distortion pass did before (2026-12-04)
 	const struct q1d_stream *st = &D->latest_frame.stream;
 	struct direct_buf *pic = NULL;
-	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && V->comp_pipe[0][0] != VK_NULL_HANDLE) {
+	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && P->comp[0][0] != VK_NULL_HANDLE) {
 		pic = &D->stream[st->buf];
 		if (pic->ahb == NULL || (pic->image == VK_NULL_HANDLE && !warp_import(t, pic, false))) {
 			static int logged;
@@ -153,7 +157,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		static uint8_t imask[WARP_NV];
 		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
 		V->ninner[h] = 0;
-		if (pic != NULL && (st->empty ? V->comp_pipe[keyed][3] : V->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
+		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
 			const struct q1d_stream_half *sh = &st->half[h];
 			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
@@ -227,7 +231,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 		// of a spectator session) took the warp from 4.35 to 7.3 ms a vsync, Monado below 72 fresh frames a second
 		// (2026-12-16). The HUD pass of a frame without a picture cannot do it: it reads the frame alone.
 		const int cvar = st->empty ? 2 : 0;
-		VkPipeline cpipe = pic != NULL ? V->comp_pipe[keyed][cvar] : VK_NULL_HANDLE;
+		VkPipeline cpipe = pic != NULL ? P->comp[keyed][cvar] : VK_NULL_HANDLE;
 		if (cpipe != VK_NULL_HANDLE) {
 			// the frame (the overlays), the picture under them, the head-locked overlays over them: one pass
 			VkDescriptorImageInfo ci[3] = {
@@ -243,7 +247,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			    .key = {st->key_lo, st->key_hi, st->key_min, (float)st->key},
 			    .scale = {st->scale[0], st->scale[1], st->scale[2], !st->srgb ? 0.0f : st->trivial ? 2.0f : 1.0f},
 			    .post = {st->post[0], st->post[1], st->post[2], st->floor_},
-			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), 0.0f, 0.0f},
+			    .fsize = {(float)(src[h].w ? src[h].w : D->in_w), (float)(src[h].w ? src[h].h : D->in_h), lift[0], lift[1]},
 			};
 			memcpy(pc.inside, sh->inside, sizeof(pc.inside));
 			memcpy(pc.place, sh->place, sizeof(pc.place));
@@ -257,7 +261,7 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
 			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				                      st->empty ? V->comp_pipe[keyed][3] : V->comp_inner[keyed][0]);
+				                      st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]);
 				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 			}
@@ -265,13 +269,13 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 				vk->vkCmdDrawIndexed(cmd, V->ncull[h] - V->ninner[h], 1, V->ninner[h], 0, 0);
 			}
 			VkRect2D csc;
-			VkPipeline hpipe = V->comp_pipe[keyed][1];
+			VkPipeline hpipe = P->comp[keyed][1];
 			if (hud_h && hpipe != VK_NULL_HANDLE &&
 			    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &csc)) {
 				vk->vkCmdSetScissor(cmd, 0, 1, &csc);
 				// (an empty frame with head-locked overlays: its buffer holds what the eye's pass cleared it to)
-				if (V->ninner[h] > 0 && V->comp_inner[keyed][1] != VK_NULL_HANDLE) {
-					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->comp_inner[keyed][1]);
+				if (V->ninner[h] > 0 && P->comp_inner[keyed][1] != VK_NULL_HANDLE) {
+					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp_inner[keyed][1]);
 					vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
 					vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hpipe);
 					if (V->ncull[h] > V->ninner[h]) {
@@ -285,16 +289,22 @@ warp_render(struct mdp_target *t, int o, const float *delta_top, const float *de
 			vk->vkCmdEndRenderPass(cmd);
 			continue;
 		}
-		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pipe);
+		vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->warp);
 		vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->pl, 0, 1, &src[h].set, 0, NULL);
+		if (lifted) {
+			vk->vkCmdPushConstants(cmd, V->pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lift), lift);
+		}
 		vk->vkCmdBindVertexBuffers(cmd, 0, 1, &V->vbuf, &off);
 		vk->vkCmdDrawIndexed(cmd, V->ncull[h], 1, 0, 0, 0);
 		VkRect2D hsc;
 		if (hud != NULL && (hud_halves & (1u << h)) &&
 		    warp_hud_scissor(D, V->hud_cpu + h * mesh_floats, D->latest_frame.hud_rect[h], &hsc)) {
 			vk->vkCmdSetScissor(cmd, 0, 1, &hsc);
-			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pipe);
+			vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->hud);
 			vk->vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, V->hud_pl, 0, 1, &hud[h].combo, 0, NULL);
+			if (lifted) {
+				vk->vkCmdPushConstants(cmd, V->hud_pl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lift), lift);
+			}
 			VkDeviceSize hoff[2] = {off, (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float)};
 			VkBuffer hbufs[2] = {V->vbuf, V->vbuf};
 			vk->vkCmdBindVertexBuffers(cmd, 0, 2, hbufs, hoff);
