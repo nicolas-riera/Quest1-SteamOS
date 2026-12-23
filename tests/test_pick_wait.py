@@ -24,7 +24,8 @@ def test_a_press_reaches_the_hal(tmp_path, preload, side):
 
     build("libsyncboss.so", source, "-DFAKE_LIB", "-shared", "-fPIC")
     for name in preload:
-        build("lib%s.so" % name, os.path.join(SRC, name + ".c"), "-shared", "-fPIC", "-ldl", "-lpthread")
+        build("lib%s.so" % name, os.path.join(SRC, name + ".c"), "-shared", "-fPIC", "-ldl", "-lpthread", "-lm",
+              '-DQ1VTHAL_SHM_PATH="%s"' % (tmp_path / "vtouch-hal"))  # q1wmrhal makes that file: not in the PC's /dev/shm
     build("hal", source, "-rdynamic", "-L", str(tmp_path), "-lsyncboss", "-lpthread")
     env = dict(os.environ, LD_LIBRARY_PATH=str(tmp_path), LD_PRELOAD=":".join(str(tmp_path / ("lib%s.so" % n)) for n in preload))
     r = subprocess.run([str(tmp_path / "hal")] + (["right"] if side == "right" else []), env=env, capture_output=True, text=True, timeout=60)

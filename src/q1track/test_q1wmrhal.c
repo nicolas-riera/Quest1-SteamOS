@@ -1,7 +1,8 @@
 /* test_q1wmrhal.c: q1wmrhal.h, when the CONTROLLER frames are exposed for the WMR controllers, and a WMR controller's
- * samples as the records of the Touch controller it stands in for (its IMU calibration, the feed, the clock). Exits 0 when every check
+ * samples as the records of the Touch controller it is for Meta's tracking (the feed, the clock, the list). Exits 0 when every check
  * passes. gcc -std=gnu11 -o /tmp/t test_q1wmrhal.c && /tmp/t */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "q1wmrhal.h"
@@ -136,69 +137,83 @@ static void test_clock(void)
 }
 
 
-/* a Touch controller's IMU calibration as the HAL keeps it, and the records that give a reading in the model's frame */
-static void test_imucal(void)
+/* The list Meta's software gets: ours, the real ones of its hand as not connected, never more than there is room for */
+static void test_list(void)
 {
-	const char cal[] = "\x02\x01{\"TrackedObject\":{\"AccCalibration\":[0.9987,0.0285,-0.018,-0.0192,0.0001,-0.9985,"
-	                   "-0.0284,0.997,0.0025,-0.1239,0.0305,-0.0077],\"GyroCalibration\":[0.0073,-0.9956,-0.0275,0.0142,0.0281,"
-	                   "-0.9965,0.9964,0.005,0.0198,-0.0008,0.0017,-0.0093],\"ModelPoints\":{}}}";
-	struct q1wmr_imucal c;
-	CHECK(q1wmr_hal_imucal(cal, sizeof(cal) - 1, &c) && c.have);
-	CHECK(fabs(c.m[0][5] + 0.9985) < 1e-9 && fabs(c.b[0][0] + 0.1239) < 1e-9 && fabs(c.b[1][2] + 0.0093) < 1e-9);
-	for (int k = 0; k < 2; k++) {
-		const float model[3] = {0.3f, -9.7f, 1.2f};
-		float raw[3];
-		q1wmr_hal_to_raw(&c, k, model, raw);
-		for (int i = 0; i < 3; i++) { /* Meta's tracker: model = M raw + b */
-			const double back = c.m[k][3 * i] * raw[0] + c.m[k][3 * i + 1] * raw[1] + c.m[k][3 * i + 2] * raw[2] + c.b[k][i];
-			CHECK(fabs(back - model[i]) < 1e-4);
-		}
-	}
-	/* the first one's accelerometer is turned 90 degrees about x: the model's -y (gravity, at rest) is the chip's z */
-	const float down[3] = {0, -9.80665f, 0};
-	float raw[3];
-	q1wmr_hal_to_raw(&c, 0, down, raw);
-	CHECK(fabs(raw[2] - 9.8) < 0.3 && fabs(raw[0]) < 0.5 && fabs(raw[1]) < 0.5);
-	/* missing or not invertible: none */
-	CHECK(!q1wmr_hal_imucal("{\"AccCalibration\":[1,0,0,0,1,0,0,0,1,0,0,0]}", 44, &c) && !c.have);
-	const char flat[] = "\"AccCalibration\":[0,0,0,0,0,0,0,0,0,0,0,0],\"GyroCalibration\":[1,0,0,0,1,0,0,0,1,0,0,0]";
-	CHECK(!q1wmr_hal_imucal(flat, sizeof(flat) - 1, &c));
-	/* without one, the readings as they are */
-	struct q1wmr_imucal none = {0};
-	q1wmr_hal_to_raw(&none, 0, down, raw);
-	CHECK(raw[1] == down[1]);
+	struct sb_device d[6];
+	struct q1wmr_ours o[2] = {{0}};
+	int full[2];
+	memset(d, 0, sizeof(d));
+	d[0] = (struct sb_device){.id = 0x11, .connected = 1, .type = SB_LCON, .subtype = 1, .desc = "0x08", .fw_expected = "1", .battery_percent = 80};
+	d[1] = (struct sb_device){.id = 0x22, .connected = 1, .type = SB_JEDI, .subtype = 2, .desc = "0x08"};
+	d[2] = (struct sb_device){.id = 0x33, .type = SB_JEDI, .subtype = 1};
+	struct sb_device was[6];
+	memcpy(was, d, sizeof(d));
+	CHECK(q1wmr_hal_list(d, 3, 6, o, full) == 3 && !memcmp(was, d, sizeof(d)) && !full[0] && !full[1]); /* none: as it was */
+	o[0].on = o[0].gone = 1;
+	CHECK(q1wmr_hal_list(d, 3, 6, o, full) == 4 && o[0].listed);
+	CHECK(d[0].id == 0x11 && !d[0].connected && !d[0].desc[0] && !d[0].fw_expected[0] && d[0].type == SB_LCON && d[0].subtype == 1);
+	CHECK(!memcmp(&was[1], &d[1], sizeof(d[1])) && d[2].id == 0x33); /* the other hand's: untouched */
+	CHECK(d[3].id == Q1VTOUCH_ID(0) && !d[3].connected && !d[3].desc[0] && d[3].type == SB_LCON && d[3].subtype == 1);
+	memcpy(d, was, sizeof(d));
+	o[0].gone = 0, o[0].asleep = 1;
+	CHECK(q1wmr_hal_list(d, 3, 6, o, full) == 4 && d[3].connected && d[3].asleep && d[3].fw_up_to_date);
+	/* what Meta's software aborts without */
+	CHECK(d[3].serial[0] && d[3].pcb_serial[0] && d[3].desc[0] && d[3].fw_expected[0] && !strcmp(d[3].fw_version, d[3].fw_expected));
+	CHECK(d[3].accel_scale > 0 && d[3].gyro_scale > 0 && d[3].gyro_range == 2000);
+	memcpy(d, was, sizeof(d));
+	o[0].on = 0; /* off: it stays in the list, the real one is itself again */
+	CHECK(q1wmr_hal_list(d, 3, 6, o, full) == 4 && !d[3].connected && !memcmp(was, d, 3 * sizeof(d[0])));
+	memcpy(d, was, sizeof(d));
+	o[1].on = 1;
+	CHECK(q1wmr_hal_list(d, 3, 4, o, full) == 4 && !full[0] && full[1] && !o[1].listed); /* room for one */
+	CHECK(q1wmr_hal_list(d, 4, 4, o, full) == 4 && full[0] && full[1]);
+	const struct sb_device other = {.id = 5, .type = 6, .subtype = 1}, none = {.id = 5, .type = 2, .subtype = 4};
+	CHECK(q1wmr_hal_hand(&other) == -1 && q1wmr_hal_hand(&none) == -1);
 }
 
-/* A Touch controller listed without its information (not awake since libsyncboss started) is listed connected for a
- * stand-in with the cache's, and not at all without (Meta's HAL aborted on it, 2026-12-20) */
-static void test_info(void)
+/* the model: two controllers, each with its calibration, and the HAL's cache file of it */
+static void test_model(void)
 {
-	struct sb_device cache[4];
-	memset(cache, 0, sizeof(cache));
-	struct sb_device full = {.id = 0x1234, .connected = 1, .type = 2, .subtype = 1, .accel_scale = 2, .battery_percent = 80};
-	strcpy(full.fw_version, "1.2"), strcpy(full.fw_expected, "1.2"), strcpy(full.serial, "S");
-	struct sb_device bare = {.id = 0x1234, .type = 2, .subtype = 1, .battery_percent = 50};
-	CHECK(q1wmr_hal_info_full(&full) && !q1wmr_hal_info_full(&bare));
-	CHECK(!q1wmr_hal_info_keep(cache, 4, &bare) && !q1wmr_hal_info_of(cache, 4, 0x1234));
-	struct sb_device d = bare; /* nothing known: left as it is */
-	CHECK(!q1wmr_hal_info_list(&d, q1wmr_hal_info_of(cache, 4, d.id), 0) && !d.connected);
-	CHECK(q1wmr_hal_info_keep(cache, 4, &full) && !q1wmr_hal_info_keep(cache, 4, &full)); /* kept once */
-	full.connected = 0, full.battery_percent = 10; /* only its state changed: the cache did not */
-	CHECK(!q1wmr_hal_info_keep(cache, 4, &full));
-	const struct sb_device *k = q1wmr_hal_info_of(cache, 4, 0x1234);
-	CHECK(k && !k->connected && !strcmp(k->fw_expected, "1.2") && cache[1].id == 0);
-	CHECK(q1wmr_hal_info_list(&d, k, 1));
-	CHECK(d.connected && d.asleep && !strcmp(d.fw_expected, "1.2") && !strcmp(d.serial, "S") && d.accel_scale == 2);
-	CHECK(d.battery_percent == 50); /* the list's own battery */
-	struct sb_device other = bare; /* another controller's information is never given */
-	other.id = 0x99;
-	CHECK(!q1wmr_hal_info_list(&other, k, 0) && !other.connected);
-	struct sb_device listed = full; /* libsyncboss has it: its own kept */
-	strcpy(listed.fw_version, "1.3");
-	CHECK(q1wmr_hal_info_list(&listed, k, 0) && listed.connected && !listed.asleep && !strcmp(listed.fw_version, "1.3"));
-	struct sb_device second = full; /* another one goes to an empty slot */
-	second.id = 0x5678;
-	CHECK(q1wmr_hal_info_keep(cache, 4, &second) && cache[1].id == 0x5678 && cache[0].id == 0x1234);
+	char a[8192], b[8192], f[8200];
+	const size_t n = q1vtouch_calibration(0, a, sizeof(a)), m = q1vtouch_calibration(1, b, sizeof(b));
+	CHECK(n > 1000 && m > 1000 && n < sizeof(a) && (n != m || memcmp(a, b, n)));
+	CHECK(!q1vtouch_calibration(0, a, n) && !q1vtouch_calibration(0, a, 0) && q1vtouch_calibration(0, a, n + 1) == n);
+	CHECK(Q1VTOUCH_ID(0) != Q1VTOUCH_ID(1) && q1vtouch_is_id(Q1VTOUCH_ID(0)) && q1vtouch_is_id(Q1VTOUCH_ID(1)));
+	CHECK(!q1vtouch_is_id(0) && !q1vtouch_is_id(Q1VTOUCH_ID_BASE) && !q1vtouch_is_id(Q1VTOUCH_ID(1) + 1));
+	const uint64_t len = n;
+	memcpy(f, &len, 8), memcpy(f + 8, a, n);
+	CHECK(q1wmr_hal_cached(f, n + 8, a, n) && !q1wmr_hal_cached(f, n + 7, a, n) && !q1wmr_hal_cached(f, 4, a, n));
+	CHECK(!q1wmr_hal_cached(f, n + 8, b, n));
+	/* no part of the ring like another: put on itself or on the other hand's turned any other way (in steps of 3 degrees about its
+	 * axis, and flipped), few LEDs fall near one that faces the same way */
+	int most = 0;
+	for (int hand = 0; hand < 2; hand++)
+		for (int flip = 0; flip < 2; flip++)
+			for (int turn = 0; turn < 120; turn++) {
+				if (!hand && !flip && (turn < 4 || turn > 116))
+					continue; /* itself, in its place */
+				const float t = turn * 3 * 0.017453293f;
+				int hit = 0;
+				for (int i = 0; i < Q1VTOUCH_LEDS; i++) {
+					float p[3], u[3], q[3], v[3], r[3], w[3];
+					q1vtouch_led(hand, i, p, u);
+					p[1] -= 0.03f;
+					if (flip)
+						p[1] = -p[1], p[2] = -p[2], u[1] = -u[1], u[2] = -u[2];
+					r[0] = p[0] * cosf(t) - p[1] * sinf(t), r[1] = p[0] * sinf(t) + p[1] * cosf(t), r[2] = p[2];
+					w[0] = u[0] * cosf(t) - u[1] * sinf(t), w[1] = u[0] * sinf(t) + u[1] * cosf(t), w[2] = u[2];
+					for (int k = 0, near = 0; k < Q1VTOUCH_LEDS && !near; k++) {
+						q1vtouch_led(0, k, q, v);
+						q[1] -= 0.03f;
+						const float dx = q[0] - r[0], dy = q[1] - r[1], dz = q[2] - r[2];
+						near = dx * dx + dy * dy + dz * dz < 9e-6f && v[0] * w[0] + v[1] * w[1] + v[2] * w[2] > 0.7f;
+						hit += near;
+					}
+				}
+				most = hit > most ? hit : most;
+			}
+	CHECK(most <= 5);
 }
 
 /* A stand-in's off held 0.5 s, and its Touch controller listed disconnected for 0.5 s as it begins */
@@ -209,6 +224,8 @@ static void test_vt_step(void)
 	CHECK(!q1wmr_hal_vt_step(&v, 1, t) && !v.on);               /* nothing yet */
 	CHECK(q1wmr_hal_vt_step(&v, 0, t) && v.on && v.gone_until == t + Q1WMR_HAL_GONE_NS); /* begins: listed disconnected */
 	CHECK(!q1wmr_hal_vt_step(&v, 0, t + s / 4) && v.gone_until); /* still */
+	CHECK(!q1wmr_hal_vt_step(&v, 0, t + s / 2) && v.gone_until); /* the HAL has not been given that list yet */
+	v.shown = 1;
 	CHECK(q1wmr_hal_vt_step(&v, 0, t + s / 2) && v.on && !v.gone_until); /* listed again: told */
 	CHECK(!q1wmr_hal_vt_step(&v, 0, t + s));
 	CHECK(!q1wmr_hal_vt_step(&v, 1, t + 2 * s) && v.on);        /* the driver's off a moment: held */
@@ -216,7 +233,7 @@ static void test_vt_step(void)
 	CHECK(!q1wmr_hal_vt_step(&v, 0, t + 2 * s + s / 3) && v.on && !v.off_since && !v.gone_until); /* back: never told */
 	CHECK(!q1wmr_hal_vt_step(&v, 2, t + 3 * s) && v.on);
 	CHECK(q1wmr_hal_vt_step(&v, 2, t + 3 * s + s / 2) && !v.on && !v.gone_until); /* 0.5 s: off */
-	CHECK(q1wmr_hal_vt_step(&v, 0, t + 4 * s) && v.on && v.gone_until == t + 4 * s + Q1WMR_HAL_GONE_NS); /* again */
+	CHECK(q1wmr_hal_vt_step(&v, 0, t + 4 * s) && v.on && v.gone_until == t + 4 * s + Q1WMR_HAL_GONE_NS && !v.shown); /* again */
 	CHECK(!q1wmr_hal_vt_step(&v, 1, t + 4 * s + s / 10) && v.on); /* off before listed again: still held */
 }
 
@@ -248,8 +265,8 @@ int main(void)
 	test_accel();
 	test_feed();
 	test_clock();
-	test_imucal();
-	test_info();
+	test_list();
+	test_model();
 	test_vt_step();
 	if (!fails)
 		printf("q1wmrhal: all checks passed\n");

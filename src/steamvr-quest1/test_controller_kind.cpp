@@ -20,6 +20,10 @@ int main()
 		assert(HandType("aa" + s + "0 4\nbb" + s + "0 2\n", h) == UNKNOWN); // both off: as it was
 		assert(HandType("aa" + s + "0 4\nbb" + s + "0 4\n", h) == JEDI);
 	}
+	// the Touch controller made up for a WMR one (q1vtouch_model.h), a Quest 1 one to Meta's service, is not the user's
+	assert(HandType("51574d5200000001 1 1 2\naa 1 0 4\n", 0) == JEDI && HandType("51574d5200000002 2 1 2\n", 1) == UNKNOWN);
+	assert(q1vtouch_tracked(Q1VTOUCH_ID(0)) == 1 && q1vtouch_tracked(0x59aa) == 0 && q1vtouch_tracked(0) == -1);
+
 	// no controller on a hand, a list without types (a fakelogd of before), a type not known
 	assert(HandType("", 0) == UNKNOWN && HandType("0123456789abcdef 1 1 4\n", 1) == UNKNOWN);
 	assert(HandType("0123456789abcdef 1 1\n", 0) == UNKNOWN);

@@ -1,11 +1,11 @@
 /*
- * q1vtouch_shm.h: a WMR controller given to Meta's tracking as the Touch controller of its hand, so that Meta's own
- * tracker carries it on when ours loses it (docs/wmr-controllers.md, "Meta's prediction for a lost WMR controller").
+ * q1vtouch_shm.h: a WMR controller given to Meta's tracking as a Touch controller of our own (q1vtouch_model.h), so that Meta's
+ * own tracker carries it on when ours loses it (docs/wmr-controllers.md, "Meta's prediction for a lost WMR controller").
  *
  * driver_quest1 (wmr.cpp) writes it, two of Meta's processes read it:
- * - q1wmrhal (the sensors HAL) lists the hand's Touch controller as connected and awake while `on`, under its own id and
- *   with its own calibration, and gives the WMR controller's IMU samples as that controller's, in its IMU's axes;
- * - camtap (trackingservice) draws, into the CONTROLLER frames Meta's tracker gets, the Touch controller's LEDs where the
+ * - q1wmrhal (the sensors HAL) lists that Touch controller while `on`, gives its calibration, and the WMR controller's IMU
+ *   samples as its own;
+ * - camtap (trackingservice) draws, into the CONTROLLER frames Meta's tracker gets, its LEDs where the
  *   driver's tracker has the WMR controller at that capture: Meta's tracker follows a Touch controller there. When the
  *   driver loses the controller nothing is drawn, and Meta's tracker goes on with it as with a Touch controller out of
  *   the cameras' sight; the driver then gives Meta's pose to SteamVR.
@@ -49,7 +49,7 @@ struct q1vtouch_shm {
 	volatile uint32_t seq;
 	uint32_t writer_pid;
 	int64_t update_ns;          /* the writer's last write */
-	uint32_t on[2];             /* this hand's WMR controller is Meta's Touch controller of the hand */
+	uint32_t on[2];             /* this hand's WMR controller is our Touch controller for Meta's tracking */
 	uint32_t pad;
 	struct q1vtouch_set set[Q1VTOUCH_SETS]; /* the coming captures, newest last written at set_count - 1 */
 	uint32_t set_count;

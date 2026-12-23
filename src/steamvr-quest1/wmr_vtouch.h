@@ -1,11 +1,11 @@
-// wmr_vtouch.h: a WMR controller in use given to Meta's tracking as the Touch controller of its hand (q1vtouch_shm.h,
+// wmr_vtouch.h: a WMR controller in use given to Meta's tracking as a Touch controller of our own (q1vtouch_model.h, q1vtouch_shm.h,
 // docs/wmr-controllers.md "Meta's prediction for a lost WMR controller"): the LEDs drawn for Meta's tracker where ours has
 // the controller, and Meta's pose of it taken back when ours loses it.
 //
 // The user (2026-12-20): a lost WMR controller must be carried on by Meta's own tracking, as a Touch controller is ("make
 // it pass for a Touch and use its prediction"), not by a model of ours. So while our tracker sees the controller, the
-// Touch controller's model (its calibration's LEDs) is drawn on the WMR controller's body frame into the CONTROLLER frames
-// Meta's tracker gets, its IMU given as that Touch controller's (q1wmrhal); Meta's tracker follows a Touch controller
+// made-up Touch controller's model (its calibration's LEDs) is drawn on the WMR controller's body frame into the CONTROLLER frames
+// Meta's tracker gets, its IMU given as that controller's (q1wmrhal); Meta's tracker follows a Touch controller
 // there. When ours loses it, nothing is drawn, and Meta's tracker goes on as for a Touch controller out of the cameras'
 // sight: that pose is the one SteamVR gets.
 //
