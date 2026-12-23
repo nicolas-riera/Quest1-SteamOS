@@ -133,6 +133,7 @@
  "open-folder": "Åpne mappen",
  "erased": "Slettes",
  "erased-text": "Horizon OS, appene dine, spillene dine, lagringsfilene deres og Meta-kontoen din på dette headsettet. Når det er startet, kan det ikke angres.",
+ "erased-steamos": "SteamOS, appene dine, spillene dine, lagringsfilene deres og Steam-kontoen din på dette headsettet. Når det er startet, kan det ikke angres.",
  "kept": "Røres aldri",
  "kept-text": "Bootloaderen, headsettets interne komponenter og fabrikkinnstillingene.",
  "agree": "Jeg forstår at alt på headsettet blir slettet",

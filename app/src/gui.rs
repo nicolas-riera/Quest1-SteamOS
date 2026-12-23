@@ -491,6 +491,7 @@ impl State {
         a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])).into());
         a.set_backup_dir(short(&self.settings.backups).into());
         a.set_backup_made(self.backup.is_some());
+        a.set_again(self.again);
     }
 
     /// Is there a backup of this headset already? Its page says so.
@@ -1065,9 +1066,10 @@ impl State {
     }
 
     fn choices(&mut self) {
-        let backup = self.picked_backup.clone().or(self.settings.last_backup.clone()).filter(|p| backup::there(p));
+        let backup = self.picked_backup.clone().filter(|p| backup::there(p));
         let ui = self.ui();
         let a = ui.global::<App>();
+        a.set_horizon_ready(true);
         let mut v = Vec::new();
         if let Some(p) = &backup {
             v.push(Choice { name: t("with-backup").into(), detail: told(p).into() });
@@ -1076,6 +1078,25 @@ impl State {
         a.set_horizon_choices(model(v));
         a.set_horizon_index(0);
         self.picked_backup = backup;
+    }
+
+    /// The page Horizon OS opens: the last backup in the folder of the backups, or where the last one was made (it was looked for
+    /// there only, and one moved to another drive was not offered, 2026-12-23).
+    fn look_for_choices(&mut self) {
+        self.picked_backup = None;
+        self.choices();
+        self.ui().global::<App>().set_horizon_ready(false);
+        let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+        let (folder, last) = (self.settings.backups.clone(), self.settings.last_backup.clone());
+        std::thread::spawn(move || {
+            let p = backup::latest(serial, folder, last);
+            post(move |s| {
+                if s.picked_backup.is_none() {
+                    s.picked_backup = p;
+                    s.choices();
+                }
+            });
+        });
     }
 }
 
@@ -1167,6 +1188,7 @@ fn wire(ui: &Main) {
             s.again = false;
             s.pick = None;
             s.backup = None;
+            s.show_backup();
             s.turn(Page::Connect, 1);
             s.connect();
         });
@@ -1315,7 +1337,7 @@ fn wire(ui: &Main) {
                 return;
             }
             if p == Page::Horizon {
-                s.choices();
+                s.look_for_choices();
             }
             let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
             let way = if p == Page::Backup {

@@ -133,6 +133,7 @@
  "open-folder": "Mappa megnyitása",
  "erased": "Törlődik",
  "erased-text": "A Horizon OS, az appjaid, a játékaid, azok mentései és a Meta-fiókod ezen a headseten. Ha elindult, nem vonható vissza.",
+ "erased-steamos": "A SteamOS, az appjaid, a játékaid, azok mentései és a Steam-fiókod ezen a headseten. Ha elindult, nem vonható vissza.",
  "kept": "Érintetlen marad",
  "kept-text": "A bootloader, a headset belső alkatrészei és gyári beállításai.",
  "agree": "Megértettem, hogy a headseten minden törlődik",

@@ -133,6 +133,7 @@
  "open-folder": "Abrir la carpeta",
  "erased": "Se borra",
  "erased-text": "Horizon OS, tus apps, tus juegos, sus partidas guardadas y tu cuenta de Meta en este visor. Una vez iniciado, no se puede deshacer.",
+ "erased-steamos": "SteamOS, tus apps, tus juegos, sus partidas guardadas y tu cuenta de Steam en este visor. Una vez iniciado, no se puede deshacer.",
  "kept": "No se toca",
  "kept-text": "El bootloader, los componentes internos del visor y su configuración de fábrica.",
  "agree": "Entiendo que se borrará todo lo que hay en el visor",

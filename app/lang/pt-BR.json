@@ -133,6 +133,7 @@
  "open-folder": "Abrir a pasta",
  "erased": "Será apagado",
  "erased-text": "Horizon OS, seus apps, seus jogos, os saves deles e sua conta Meta neste headset. Depois de iniciado, não dá para desfazer.",
+ "erased-steamos": "SteamOS, seus apps, seus jogos, os saves deles e sua conta Steam neste headset. Depois de iniciado, não dá para desfazer.",
  "kept": "Fica intacto",
  "kept-text": "O bootloader, os componentes internos do headset e as configurações de fábrica.",
  "agree": "Entendo que tudo no headset será apagado",

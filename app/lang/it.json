@@ -133,6 +133,7 @@
  "open-folder": "Apri la cartella",
  "erased": "Cancellato",
  "erased-text": "Horizon OS, le tue app, i tuoi giochi, i salvataggi e il tuo account Meta su questo visore. Una volta avviato, non si può annullare.",
+ "erased-steamos": "SteamOS, le tue app, i tuoi giochi, i salvataggi e il tuo account Steam su questo visore. Una volta avviato, non si può annullare.",
  "kept": "Mai toccato",
  "kept-text": "Il bootloader, i componenti interni del visore e le impostazioni di fabbrica.",
  "agree": "Ho capito che tutto sul visore sarà cancellato",

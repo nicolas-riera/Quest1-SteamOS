@@ -133,6 +133,7 @@
  "open-folder": "Öppna mappen",
  "erased": "Raderas",
  "erased-text": "Horizon OS, dina appar, dina spel, deras sparfiler och ditt Meta-konto på det här headsetet. När det väl har startat kan det inte ångras.",
+ "erased-steamos": "SteamOS, dina appar, dina spel, deras sparfiler och ditt Steam-konto på det här headsetet. När det väl har startat kan det inte ångras.",
  "kept": "Rörs aldrig",
  "kept-text": "Bootloadern, headsetets interna komponenter och fabriksinställningar.",
  "agree": "Jag förstår att allt på headsetet raderas",

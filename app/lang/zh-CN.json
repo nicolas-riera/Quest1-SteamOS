@@ -133,6 +133,7 @@
  "open-folder": "打开文件夹",
  "erased": "将被删除",
  "erased-text": "Horizon OS、你的应用、游戏及其存档，以及这台头显上的 Meta 账户。一旦开始便无法撤销。",
+ "erased-steamos": "SteamOS、你的应用、游戏及其存档，以及这台头显上的 Steam 账户。一旦开始便无法撤销。",
  "kept": "不会改动",
  "kept-text": "引导加载程序、头显内部组件和出厂设置。",
  "agree": "我明白头显中的所有内容将被删除",

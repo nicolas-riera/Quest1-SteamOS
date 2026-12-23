@@ -50,6 +50,7 @@ export global App {
     in property <string> backup-time;
     in property <string> backup-dir;
     in property <bool> backup-made;
+    in property <bool> again;   // SteamOS is on the headset already: there is no backup to speak of
     in property <string> backup-found;   // one of this headset that the PC has already, "" without one
     in property <bool> backup-unplugged;
     in property <string> backup-why;
@@ -103,6 +104,7 @@ export global App {
     in property <int> update-state;      // 0 offered, 1 at work, 2 ready
     in property <string> previous;       // the version before, "" without one
     in property <[Choice]> horizon-choices;
+    in property <bool> horizon-ready: true;   // false while the backups are looked for
     in-out property <int> horizon-index;
     in property <string> flash;          // a line that appears for a while: "Report copied"
 

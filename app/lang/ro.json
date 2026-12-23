@@ -133,6 +133,7 @@
  "open-folder": "Deschide dosarul",
  "erased": "Se șterge",
  "erased-text": "Horizon OS, aplicațiile, jocurile, salvările lor și contul tău Meta de pe această cască. Odată pornit, nu se mai poate anula.",
+ "erased-steamos": "SteamOS, aplicațiile, jocurile, salvările lor și contul tău Steam de pe această cască. Odată pornit, nu se mai poate anula.",
  "kept": "Neatins",
  "kept-text": "Bootloaderul, componentele interne ale căștii și setările din fabrică.",
  "agree": "Înțeleg că tot ce e pe cască va fi șters",
