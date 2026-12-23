@@ -53,7 +53,7 @@ def test_a_slot_that_runs_well(tmp_path, block):
     assert gpt.slot_flags("a", d) == 0x37 and gpt.starts(0x37) == 6
     assert gpt.mark("a", True, disk=d) is True
     after = open(d[0], "rb").read()
-    assert gpt.slot_flags("a", d) == 0x7F and gpt.slot_flags("b", d) == 0x3A
+    assert gpt.slot_flags("a", d) == 0x77 and gpt.slot_flags("b", d) == 0x3A  # what Android makes of 0x37 on the headset
     # one byte of one entry, twice, and the two sums of each header
     changed = [i for i in range(len(before)) if before[i] != after[i]]
     headers = [i for i in changed if i // block in (1, 399)]
@@ -67,7 +67,7 @@ def test_a_slot_on_trial_and_one_that_was_given_up(tmp_path):
     gpt.mark("a", False, 5, disk=d)
     assert gpt.slot_flags("a", d) == 0x2F  # priority and "active" as they were, 5 starts, not good
     gpt.mark("b", True, disk=d)
-    assert gpt.slot_flags("b", d) == 0x7A
+    assert gpt.slot_flags("b", d) == 0x42
 
 
 @pytest.mark.parametrize("cut", range(5))
@@ -89,7 +89,7 @@ def test_the_power_goes_in_the_middle(tmp_path, monkeypatch, cut):
         gpt.mark("a", True, disk=d)
     copies = [whole(*d, 1, 399), whole(*d, 399, 1)]
     assert any(copies)
-    assert {c["entries"][7 * 128 + 54] for c in copies if c} <= {0x37, 0x7F}
+    assert {c["entries"][7 * 128 + 54] for c in copies if c} <= {0x37, 0x77}
 
 
 @pytest.mark.parametrize("at", ["entries", "header", "spare entries", "spare header", "size", "two"])

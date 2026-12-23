@@ -277,7 +277,7 @@ reason ("monado.service activating (185 restarts)"). What ran before:
    trusting them. The releases themselves: `tests/test_releases.py`, with a stand-in for GitHub.
 
 Still to be seen on a headset: Steam's settings page with its helper on an installed system, and the mark in the partition table
-(tried on a copy of the headset's own table, with the same result as Android's) with the bootloader's way back from a boot image that
+(on a copy of the headset's own table it writes, byte for byte, what Android wrote at its next start) with the bootloader's way back from a boot image that
 does not start.
 
 To run the virtual machine:

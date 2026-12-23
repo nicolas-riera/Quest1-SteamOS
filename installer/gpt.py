@@ -126,14 +126,15 @@ def slot_flags(slot, disk=None):
 
 
 def mark(slot, good, left=STARTS, disk=None):
-    """boot_<slot>'s system runs well (no count any more), or it has `left` starts to say so before the other slot is taken."""
+    """boot_<slot>'s system runs well (no count any more: one bit, the count stays as it is, as Android leaves it), or it has `left`
+    starts to say so before the other slot is taken."""
     path, block = disk or disk_of("boot_" + slot)
     if not path:
         return False
     with open(path, "r+b", buffering=0) as f:
         t = Table(f, block)
         old = t.flags("boot_" + slot)
-        new = with_starts(old, left) & ~(GOOD | UNBOOTABLE) | (GOOD if good else 0)
+        new = (old | GOOD if good else with_starts(old, left) & ~GOOD) & ~UNBOOTABLE
         done = t.put("boot_" + slot, new)
     if done:
         log("the bootloader is told that slot %s %s" % (slot, "runs well" if good else "is on trial, %d starts" % left))
