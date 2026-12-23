@@ -1962,6 +1962,32 @@ vrcompositor's 4x colour/depth images, render passes and pipelines 1-sample (que
 the eyes render straight into Monado's 1-sample buffers, and the distortion pass that used to resolve the samples is
 gone. Before, scene mode ran at 9 fps there with the controllers drawn wrong.
 
+### A first start with everything drawn wrong (2026-12-23, issue #115)
+
+Worn, the first start of a new installation, in Steam's welcome (the 4x system layer over the aurora): the view shifted, the
+lens distortion wrong, everything trembled and jumped between two places, the hands flat, the controllers' trigger and
+grip over everything, the dashboard black. SteamVR went from 72 to 47 fps, then 32, its pictures 50 to 90 ms late. The
+tracking had lost nothing (5000 poses of 5000).
+
+The layer's traces, taken in that state (`/tmp/quest1-rptrace`, `/tmp/quest1-gputime`): 19 render passes an eye, one an
+object, 30 ms of GPU a frame, none merged (`quest1_rpmerge.c`), and each cleared the depth. vrcompositor begins those passes
+with no clear value, which Vulkan does not allow with a clear: it means to go on from the pass before, and took the wrong
+render pass out of those it keeps. Which one depends on something in the first start: seven starts since, with the same
+layer and Steam at the same page, took the right one. Hence issue #115, seen "while Steam loads and in room setup" and gone by itself.
+
+- **A clear with no value loads** (`rm_meant`, `quest1_single.h`). With the fault put in by a test build (every loading pass made to
+  clear the depth), panels on, Steam's welcome: the old layer merged nothing and showed 47 to 61 fps, with the dashboard's
+  panels missing from the picture; the new one 71.5 fps, 2300 to 5300 passes merged in 5 s, the picture whole.
+- **The distortion applied twice.** In 4x, vrcompositor resolves the eye into the image its distortion pass reads. Scene mode's eyes
+  have 1 sample, and the layer did not follow that resolve: when no buffer of Monado's was free, the distortion pass ran into
+  one and Monado distorted it once more. The resolve is now left out when the eye is in Monado's buffer, and followed otherwise.
+- **A free buffer is waited for** (`qs_reserve`, 60 ms at most) when the first eye begins, as vrcompositor's own acquire did a moment
+  later. The copy it saves makes the GPU driver allocate and free tens of megabytes: with every other frame copied, 25 fps
+  and three quarters of a core in the kernel. With the GPU overloaded on purpose (the fault above, not corrected): 53 to 65 fps,
+  no copy, no distortion pass.
+
+Checked with the headset on a table; not worn yet.
+
 ## 2026-11-08 (evening): vrcompositor's render thread realtime
 
 vrcompositor asks for realtime priority for its RenderThread and SignalThread ("Error establishing real-time priority",

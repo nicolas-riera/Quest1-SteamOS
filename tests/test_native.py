@@ -56,6 +56,7 @@ NATIVE = [
     ("src/vklayer-steamvr/test_blackhold.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_repeat.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_import_twin.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_single.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_logcap.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_q1hidl.c", "c", ["-std=gnu11"]),
     ("src/q1pairing/test_pair_trigger.cpp", "c++", ["-std=c++17"]),

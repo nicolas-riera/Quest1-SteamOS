@@ -81,7 +81,11 @@ static VkRenderPass qs_rp_load_variant(VkRenderPass rp)
 	return load;
 }
 
-//! Scene mode: the index the next acquire of the direct swapchain returns, -1 if none is free now.
+//! Scene mode: the index the next acquire of the direct swapchain returns, -1 if none gets free. It is waited for, as that
+//! acquire would a moment later: an eye drawn into vrcompositor's own image has to be copied (qs_scene_copy), and the GPU
+//! driver allocates and frees tens of megabytes for that every time. A GPU that was late got slower still: with every other
+//! frame copied, 25 frames a second and three quarters of a core in the kernel (2026-12-23).
+#define QS_RESERVE_WAIT_NS 60000000ull
 static void qmc_reserved(int idx); // quest1_compose.c
 
 static int qs_reserve(struct qd_swapchain **out)
@@ -94,10 +98,22 @@ static int qs_reserve(struct qd_swapchain **out)
 		return -1;
 	pthread_mutex_lock(&sc->mutex);
 	int r = sc->reserved1 ? (int)sc->reserved1 - 1 : -1;
-	for (uint32_t k = 0; k < sc->count && r < 0; k++) {
-		uint32_t i = (sc->next + k) % sc->count;
-		if (!sc->app_owned[i] && !sc->driver_owned[i])
-			r = (int)i;
+	struct timespec end;
+	clock_gettime(CLOCK_REALTIME, &end); // (the condition's clock)
+	const uint64_t ns = (uint64_t)end.tv_nsec + QS_RESERVE_WAIT_NS;
+	end.tv_sec += (time_t)(ns / 1000000000ull);
+	end.tv_nsec = (long)(ns % 1000000000ull);
+	for (bool waited = false; r < 0 && !waited;) {
+		for (uint32_t k = 0; k < sc->count && r < 0; k++) {
+			uint32_t i = (sc->next + k) % sc->count;
+			if (!sc->app_owned[i] && !sc->driver_owned[i])
+				r = (int)i;
+		}
+		if (r < 0) {
+			const uint64_t t0 = now_ns();
+			waited = pthread_cond_timedwait(&sc->cond, &sc->mutex, &end) == ETIMEDOUT;
+			qd_stats.acquire += now_ns() - t0;
+		}
 	}
 	const bool fresh = r >= 0 && !sc->reserved1;
 	if (fresh)

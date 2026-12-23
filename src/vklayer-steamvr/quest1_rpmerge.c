@@ -359,6 +359,17 @@ static const struct rm_rp *rm_rp_find(VkRenderPass rp)
 	return NULL;
 }
 
+//! Under rm_lock.
+static void rm_rp_put(const struct rm_rp *e)
+{
+	struct rm_rp *slot = (struct rm_rp *)rm_rp_find(e->rp);
+	if (!slot)
+		slot = (struct rm_rp *)rm_rp_find(VK_NULL_HANDLE); // one that was forgotten
+	if (!slot)
+		slot = &rm_rps[rm_nrps++ % RM_RPS]; // (an evicted variant is leaked: vrcompositor makes a few dozen)
+	*slot = *e;
+}
+
 static void rm_note_rp(struct device *d, VkRenderPass rp, const VkRenderPassCreateInfo *ci)
 {
 	if (!rm_active() || ci->pNext || ci->subpassCount != 1 || ci->attachmentCount == 0 || ci->attachmentCount > 4)
@@ -388,10 +399,13 @@ static void rm_note_rp(struct device *d, VkRenderPass rp, const VkRenderPassCrea
 			e.load = VK_NULL_HANDLE;
 	}
 	pthread_mutex_lock(&rm_lock);
-	struct rm_rp *slot = (struct rm_rp *)rm_rp_find(rp);
-	if (!slot)
-		slot = &rm_rps[rm_nrps++ % RM_RPS]; // (an evicted variant is leaked: vrcompositor makes a few dozen)
-	*slot = e;
+	rm_rp_put(&e);
+	if (e.load && e.load != rp) { // it may be begun in its place (rm_meant)
+		struct rm_rp l = e;
+		l.rp = e.load;
+		memcpy(l.att, load, sizeof(load));
+		rm_rp_put(&l);
+	}
 	pthread_mutex_unlock(&rm_lock);
 }
 
@@ -404,11 +418,33 @@ static void rm_forget_rp(struct device *d, VkRenderPass rp)
 	VkRenderPass load = e && e->load != rp ? e->load : VK_NULL_HANDLE;
 	if (e)
 		memset(e, 0, sizeof(*e));
+	struct rm_rp *l = load ? (struct rm_rp *)rm_rp_find(load) : NULL;
+	if (l)
+		memset(l, 0, sizeof(*l));
 	pthread_mutex_unlock(&rm_lock);
 	if (load) {
 		PFN_vkDestroyRenderPass destroy = (PFN_vkDestroyRenderPass)d->gdpa(d->handle, "vkDestroyRenderPass");
 		destroy(d->handle, load, NULL);
 	}
+}
+
+//! The render pass that `bi` means to begin: its own, or the one that loads everything when it clears something with no
+//! value for it (quest1_single.h).
+static VkRenderPass rm_meant(const VkRenderPassBeginInfo *bi)
+{
+	VkRenderPass meant = bi->renderPass;
+	bool clears[4] = {false};
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_rp *e = rm_rp_find(bi->renderPass);
+	for (uint32_t i = 0; e && i < e->n; i++)
+		clears[i] = e->att[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR;
+	if (e && e->load && qs_clear_without_value(clears, e->n, bi->clearValueCount))
+		meant = e->load;
+	pthread_mutex_unlock(&rm_lock);
+	static int logged;
+	if (meant != bi->renderPass && !logged++)
+		LOG("render pass %p clears with no value given: it loads instead (logged once)\n", (void *)bi->renderPass);
+	return meant;
 }
 
 //! Whether `b` can continue the open pass `a`: it loads what `a` stores, into the same layouts.
@@ -1075,10 +1111,6 @@ RM_FLUSH_HOOK(CmdClearDepthStencilImage,
               (VkCommandBuffer cb, VkImage i, VkImageLayout l, const VkClearDepthStencilValue *v, uint32_t n,
                const VkImageSubresourceRange *r),
               (cb, i, l, v, n, r))
-RM_FLUSH_HOOK(CmdResolveImage,
-              (VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n,
-               const VkImageResolve *r),
-              (cb, s, sl, d, dl, n, r))
 RM_FLUSH_HOOK(CmdDispatchIndirect, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o), (cb, b, o))
 RM_FLUSH_HOOK(CmdResetQueryPool, (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n), (cb, p, f, n))
 RM_FLUSH_HOOK_WRITES(CmdCopyQueryPoolResults,
@@ -1149,7 +1181,6 @@ static PFN_vkVoidFunction rm_proc(const char *name)
 	R(CmdCopyImageToBuffer)
 	R(CmdClearColorImage)
 	R(CmdClearDepthStencilImage)
-	R(CmdResolveImage)
 	R(CmdDispatchIndirect)
 	R(CmdResetQueryPool)
 	R(CmdCopyQueryPoolResults)

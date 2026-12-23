@@ -89,6 +89,7 @@ static bool qs_enabled(void)
 // The buffers are made with the display, before vrcompositor creates its render targets: their size is the one seen
 // last time (QS_SCENE_SIZE_FILE, written when a distortion pass reads a scene image of another size: SteamVR's render
 // resolution changed; until vrcompositor starts again the eye renders are copied, as when no index was free).
+#include "quest1_single.h"
 #define QS_SCENE_SIZE_FILE ".cache/quest1-scene-size" // in $HOME
 static uint32_t qs_scene_w, qs_scene_h; // 0: off
 static bool qs_scene_on;                // asked for (qs_scene_w may still be 0: size unknown)
