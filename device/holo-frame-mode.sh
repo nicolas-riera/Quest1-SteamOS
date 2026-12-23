@@ -99,7 +99,7 @@ FRAME = {
         "recommendedResolutionMultiplierMin": 1.0,
         "recommendedResolutionMultiplierMax": 1.0,
         "showRecommendedResolutionPercentage": False,
-        # The panels' own rate, or the other one they take when it was chosen (refresh_rate, below).
+        # The panels' own rate, or another one they take when it was chosen (refresh_rate, below).
         # SteamVR's default is 90: it asked for 90 Hz whenever no VR app ran and for the rate
         # Steam Link VR has for itself (below) as a stream started, and each time answered itself that the display mode
         # cannot change, which put "SteamVR must be restarted" in its settings (issue #157). The two are the same now.
@@ -147,20 +147,25 @@ FIRST = {
 
 
 PANEL = "/sys/class/graphics/fb0/msm_fb_panel_info"
-TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): the last session ended before 90 Hz had been worn for long
+TRIAL = "/var/lib/q1-refresh/trial"  # Monado's (quest1_refresh.h): the last session ended before a rate had been worn for long
 
 
 def refresh_rate(chosen):
-    """The rate SteamVR and its streams start at: 90 Hz if it was chosen (SteamVR's refresh rate setting), if the panels take
-    it and if it did not end the last session, else 72."""
+    """The rate SteamVR and its streams start at: the one chosen (SteamVR's refresh rate setting) if the panels take it and if no
+    new rate ended the last session, else 72."""
     try:
         with open(PANEL) as f:
             info = dict(line.strip().split("=", 1) for line in f if "=" in line)
-        high = info.get("dyn_fps_en") == "1" and int(info.get("max_fps", 0)) >= 90
+        names = []
+        if info.get("dyn_fps_en") == "1":
+            names = [90] * (int(info.get("max_fps", 0)) >= 90) + [104] * (info.get("power_on_fps") == "104")
     except (OSError, ValueError):
-        high = False
-    if high and isinstance(chosen, (int, float)) and 89 < chosen < 91 and not os.path.exists(TRIAL):
-        return chosen if abs(chosen - 89.773) < 0.1 else 89.773  # vrcompositor takes a rate within 0.1 Hz of the panels'
+        names = []
+    if isinstance(chosen, (int, float)) and not os.path.exists(TRIAL):
+        for name in names:
+            if abs(chosen - name) < 1:
+                exact = name * 1000 / (13.924 * 72)  # q1d_real_period_ns: vrcompositor takes a rate within 0.1 Hz of it
+                return chosen if abs(chosen - exact) < 0.09 else round(exact, 3)
     return FRAME["steamvr"]["preferredRefreshRate"]
 
 

@@ -164,6 +164,43 @@ const check = (ok, what) => { if (!ok) { console.error('FAILED: ' + what); fails
   delete window.g_PopupManager;
   check(!q.idleBackground(true), 'absent popup manager');
 
+  // the refresh rate slider, components deep in the Performance tab: Steam's own warning under it, for rates over 72 only
+  const rateSrc = qamSrc + [
+    'function Deck(e){return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:o})}',
+    'function J$n(e){let t=eL(sk)??{},i=t?.display_refresh_rates_available?.map(e=>e);return(0,Y.jsx)(ipn,{label:A(`#QuickAccess_Tab_Perf_RefreshRate`),rValues:i})}',
+    'function Tdi(e){return(0,Y.jsxs)(Y.Fragment,{children:[(0,Y.jsx)(iC,{children:(0,Y.jsx)(J$n,{})})]})}',
+    'function Pdi(){return(0,Y.jsx)(Y.Fragment,{children:(0,Y.jsx)(Tdi,{})})}',
+    'function Fdi(){return x?(0,Y.jsx)(Pdi,{}):null}',
+    'function Tabs(){return[{key:4,panel:(0,Y.jsx)(Fdi,{})}]}',
+  ].join('\n');
+  const quickMenu = async (rates, words) => {
+    // the live functions, with the same text as in the module
+    const w = { Y: jsxRt, ipn: 'slider', iC: 'row', A: (t) => t, sk: 0, x: true, eL: () => ({ display_refresh_rates_available: rates }) };
+    const names = Object.keys(w), live = new Function(...names, rateSrc.slice(rateSrc.indexOf('function J$n')) +
+      '\nreturn{menu:function Menu(e){return(0,Y.jsxs)(`div`,{id:`QuickAccess-Menu`,tabs:Tabs()})}}')(...names.map((n) => w[n]));
+    const menu = live.menu;
+    const root = { type: menu, child: null, sibling: null, return: null };
+    const out = String(await run({ ...all, [QAM]: rateSrc }, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }, {
+      window: { __q1qamConfig: { port: 1, token: 't', icon: '' }, ...(words ? { LocalizationManager: { LocalizeString: words } } : {}) },
+      document: { getElementById: () => ({ __reactContainer$1: root }) } }));
+    check(out.includes('refresh rate J$n<Tdi<Pdi<Fdi'), 'the way to the slider: ' + out);
+    const draw = (n) => { // renders to the slider's props
+      if (!n || typeof n !== 'object') return null;
+      if (Array.isArray(n)) { for (const c of n) { const r = draw(c); if (r) return r; } return null; }
+      if (n.type === 'slider') return n.props;
+      if (typeof n.type === 'function') return draw(n.type(n.props));
+      return n.props ? draw(n.props.tabs ? n.props.tabs.map((t) => t.panel) : n.props.children) : null;
+    };
+    const first = draw({ type: root.type, props: {} }), again = draw({ type: root.type, props: {} });
+    check(first && again && first.description === again.description && first.rValues.length === rates.length, 'the slider drawn');
+    return first && first.description;
+  };
+  check(await quickMenu([72, 90, 104], (id) => id === '#Modal_ExternalDisplayControlConfirm_Title' ? 'Attention : essai' : undefined) ===
+    'Attention : essai (90 Hz, 104 Hz)', 'the warning in the language of Steam');
+  check(await quickMenu([72, 90], () => undefined) === 'Warning: Experimental feature (90 Hz)', 'a Steam without the word');
+  check(await quickMenu([72, 90, 104]) === 'Warning: Experimental feature (90 Hz, 104 Hz)', 'no localisation at all');
+  check(await quickMenu([72]) === undefined, 'panels that take 72 only: no text');
+
   // Section local to the module, Row from a factory: they must resolve, or the script says which is missing
   const noRow = qamSrc.replace('var iC=due(o_t);', 'var iC=zz;');
   const out2 = String(await run({ [QAM]: noRow, [LIB]: '', [DLG]: '' }, { [QAM]: {}, [LIB]: libNs, [DLG]: dlgNs }));

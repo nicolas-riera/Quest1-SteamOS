@@ -14,6 +14,8 @@
 #    into driver_quest1's resources)
 #  - the dashboard's settings renderer: a button, headings and the Touch controllers' list, for our "Oculus Quest"
 #    page (src/steamvr-quest1/touch_controllers.js)
+#  - the dashboard's Video page: a text under the refresh rates that are experimental, and a rate given by its name (90, as
+#    Steam's quick menu does) taken for the panels' own (89.77); the text is a string of SteamVR's own language files
 #  - drivers/oculus/resources/icons/oculus_touch_{left,right}.svg, missing from the Frame's SteamVR: the pictures of
 #    the binding and Test Controller pages (the one exception to "nothing of Valve's", AGENTS.md section 3)
 # Usage (root): holo-steamvr.sh install [steamvr dir, default $ROOT/opt/steamvr]
@@ -173,6 +175,104 @@ else:
     os.chmod(p + ".new", st.st_mode)
     os.replace(p + ".new", p)
     print("edited:", os.path.relpath(p, R), "(the headings and the Touch controllers' list)")
+PY
+
+# The refresh rate on SteamVR's Video page (docs/direct-scanout.md, "104 Hz"). With several rates in the driver's list the page
+# shows a button for each (Samsung's panels; with one rate, AUO's, it shows none and neither text nor list). Two edits, each in
+# its place once, and made anew when this runs again:
+#  - under the buttons, for those over 72 Hz, a text of ours: a string of SteamVR's language files, so that it is in the
+#    language SteamVR shows. Its words are "settings.refreshRateExperimental.text" of src/q1lang/lang (docs/headset-languages.md),
+#    or these, in English, where that is not there;
+#  - Steam's quick menu writes the rate it shows, rounded (90): vrcompositor takes one within 0.1 Hz of the list only (89.77), and
+#    did nothing. The page, through which it goes, takes the one of the list that rounds to it.
+# A SteamVR with other code keeps its page as it is: said, and no reason to stop.
+python3 - "$R" "$(dirname "$0")/../src/q1lang" <<'PY'
+import glob, json, os, re, sys
+D = os.path.join(sys.argv[1], "resources/webinterface/dashboard")
+KEY, TOKEN, ENGLISH = "settings.refreshRateExperimental.text", "Settings_Video_RefreshRate_Quest1Experimental", "Experimental: {0}"
+MARK = "/*quest1 rates*/"
+I = r"[\w$]+"
+page = re.compile(r"(" + I + r")\|\|((" + I + r")\.createElement\(" + I + r"\." + I + r",\{name:[^{}]{1,40},onChange:(\w+)=>(" + I + r")\.p\.setRefreshRateValue\(\4\),"
+                  r"comparator:[^{}]{1,80},label:(\(0," + I + r"\." + I + r"\))\(\"#Settings_Video_RefreshRate_Label_Hz\"\),"
+                  r"items:\5\.p\.refreshRatesAvailable\.map\(.{1,80}?\)\}\))\}")
+setter = re.compile(r"setRefreshRateValue\((\w+)\)\{(?!/\*)")
+
+
+def write(path, text):
+    st = os.stat(path)
+    with open(path + ".new", "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.chmod(path + ".new", st.st_mode)
+    os.replace(path + ".new", path)
+
+
+def words():
+    """SteamVR's name of each language -> the text in it."""
+    try:
+        sys.path.insert(0, sys.argv[2])
+        sys.dont_write_bytecode = True
+        import q1lang
+        names = dict(q1lang.STEAM, korean="ko")
+    except Exception:
+        return {}
+    out = {}
+    for steam, code in names.items():
+        try:
+            with open(os.path.join(sys.argv[2], "lang", code + ".json"), encoding="utf-8") as f:
+                out[steam] = json.load(f)[KEY]
+        except (OSError, ValueError, KeyError):
+            pass
+    return out
+
+
+hits = [p for p in glob.glob(os.path.join(D, "*.js")) if "setRefreshRateValue(" in open(p, encoding="utf-8").read()]
+done = [p for p in hits if MARK in open(p, encoding="utf-8").read()]
+if done:
+    print("already done: the refresh rates' text")
+else:
+    for p in hits:
+        s = open(p, encoding="utf-8", newline="").read()
+        m, n = page.search(s), setter.search(s)
+        if not m or not n:
+            continue
+        e, react, store, text = m.group(1), m.group(3), m.group(5), m.group(6)
+        rates = "%s.p.refreshRatesAvailable.map(Math.round).filter(q=>q>72)" % store
+        new = ('%s||%s%s.createElement(%s.Fragment,null,%s,%s.length>0&&%s.createElement("div",{className:"SettingsItem"},'
+               '%s.createElement("div",{className:"SettingsItemValueInfo Left"},%s("#%s",%s.map(q=>q+" Hz").join(", ")))))}'
+               % (e, MARK, react, react, m.group(2), rates, react, react, text, TOKEN, rates))
+        s = s[:m.start()] + new + s[m.end():]
+        v = n.group(1)
+        s = setter.sub(lambda k: k.group(0) + "/*quest1*/%s=(this.refreshRatesAvailable||[]).find(q=>Math.round(q)==Math.round(%s))||%s;"
+                       % (v, v, v), s, count=1)
+        if not os.path.exists(p + ".orig"):
+            with open(p, "rb") as a, open(p + ".orig", "wb") as b:
+                b.write(a.read())
+        write(p, s)
+        print("edited:", os.path.basename(p), "(the refresh rates' text)")
+        done = [p]
+        break
+if not done:
+    print("the refresh rates' text: not this SteamVR's code, its page left as it is", file=sys.stderr)
+else:
+    ours, count = words(), 0
+    for p in sorted(glob.glob(os.path.join(D, "localization/vrmonitor_*.json"))):
+        s = open(p, encoding="utf-8", newline="").read()
+        name = os.path.basename(p)[len("vrmonitor_"):-len(".json")]
+        # SteamVR's strings number their arguments: %1$s
+        line = "%s: %s" % (json.dumps(TOKEN), json.dumps(ours.get(name, ENGLISH).replace("{0}", "%1$s"), ensure_ascii=False))
+        new = re.sub(r',\s*"%s": "(?:[^"\\]|\\.)*"' % TOKEN, "", s)
+        end = new.rstrip().rfind("}")
+        body = new[:end].rstrip()
+        new = body + ("" if body.endswith("{") else ",") + "\n\t" + line + "\n" + new[end:]
+        try:
+            assert json.loads(new)[TOKEN]
+        except (ValueError, AssertionError, KeyError):
+            print("the refresh rates' text: %s left as it is" % os.path.basename(p), file=sys.stderr)
+            continue
+        if new != s:
+            write(p, new)
+            count += 1
+    print("the refresh rates' text: %d of SteamVR's language files written" % count)
 PY
 
 # steamvr-q1: how every SteamVR program is started here (quest1-steamvr, -vrsession and -frame-dashboard units)
