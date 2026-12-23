@@ -1,11 +1,15 @@
 #!/bin/sh
-# What app/build.sh needs beside what GitHub's machines have (Rust, Python): the assembler of the film decoder, and on Linux the
-# fonts' library and a virtual screen.
+# What app/build.sh needs beside what GitHub's machines have (Rust, Python): the assembler of the film decoder, on Linux the
+# fonts' library and a virtual screen, on macOS the Intel target (the machine is Apple silicon).
 set -e
 case "$(uname -s)" in
 Linux)
 	sudo apt-get update -q >/dev/null
 	sudo apt-get install -y -q nasm libfontconfig1-dev pkg-config xvfb libgl1-mesa-dri libxkbcommon-x11-0 >/dev/null
+	;;
+Darwin)
+	brew install --quiet nasm
+	rustup target add aarch64-apple-darwin x86_64-apple-darwin
 	;;
 *)
 	curl -fsSL --retry 5 -o nasm.zip https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip
