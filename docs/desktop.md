@@ -816,6 +816,9 @@ last, owns the devices (`$XDG_RUNTIME_DIR/q1-mouse-owner`), and gives them up wh
 The headset's power and volume keys and its controllers are left out.
 
 Checked on the headset with a made-up mouse and keyboard (uinput) on an X display of their own: moves, left and right buttons, wheel, a
-letter; a volume key gave nothing; a Shift still held went up when the overlay was hidden. Left: the mouse worn, whether SteamVR
-draws the cursor with no laser on the overlay, and the keyboard's layout (US on the apps' display; Plasma has its own setting).
-Steam's own menus take the laser only.
+letter; a volume key gave nothing; a Shift still held went up when the overlay was hidden. The owner then used the Bluetooth mouse worn:
+it works. Left: a real keyboard, and its layout (US on the apps' display; Plasma has its own setting).
+
+Steam's own menus and the dashboard take the laser only. The Frame's software reads the same way: only gamescope opens the mice, for
+its own windows; neither vrserver nor vrcompositor (2.19.3) has any code for them, and the menus are overlays of Steam's, not windows of
+gamescope's. Read, not seen on a Frame.
