@@ -11,6 +11,14 @@ int main()
 	assert(HandType(mixed, 0) == JEDI && HandType(mixed, 1) == LCON);
 	const std::string other = "0123456789abcdef 2 0 4\nfedcba9876543210 1 1 2\n"; // the other way round
 	assert(HandType(other, 0) == LCON && HandType(other, 1) == JEDI);
+	// two paired for one hand, whichever comes first: the connected one (worn, 2026-12-23)
+	for (int h = 0; h < 2; h++) {
+		const std::string s = h ? " 2 " : " 1 ", o = h ? " 1 " : " 2 ";
+		assert(HandType("aa" + s + "0 4\nbb" + s + "1 2\ncc" + o + "1 4\n", h) == LCON);
+		assert(HandType("aa" + s + "1 4\nbb" + s + "0 2\ncc" + o + "1 2\n", h) == JEDI);
+		assert(HandType("aa" + s + "0 4\nbb" + s + "0 2\n", h) == UNKNOWN); // both off: as it was
+		assert(HandType("aa" + s + "0 4\nbb" + s + "0 4\n", h) == JEDI);
+	}
 	// no controller on a hand, a list without types (a fakelogd of before), a type not known
 	assert(HandType("", 0) == UNKNOWN && HandType("0123456789abcdef 1 1 4\n", 1) == UNKNOWN);
 	assert(HandType("0123456789abcdef 1 1\n", 0) == UNKNOWN);

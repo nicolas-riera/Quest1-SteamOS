@@ -2,7 +2,8 @@
  * libq1jedi: Quest 2 Touch controllers on the Quest 1's tracking (issue #77, docs/controllers-native.md section 9).
  * A bionic library, preloaded into two of Meta's processes; it changes them in memory and nothing on disk.
  *  - sensors HAL: libsyncboss is taught the Jedi controller and can no longer update a controller's firmware
- *    (q1jedi.h, all or nothing);
+ *    (q1jedi.h, all or nothing), and the HAL is told of one controller a hand, the last one a button was pressed on
+ *    (q1ctlpick.h), whatever its kind;
  *  - trackingservice: a Jedi controller gets the Quest 2's LED model (getControllerModel, imported from
  *    libtrackingutils, so this definition comes first).
  * Built by tools/build-native.sh and src/q1track/build.sh.
@@ -12,9 +13,12 @@
 #include <link.h>
 #include <stdio.h>
 #include <string.h>
+#include <pthread.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "q1ctlpick.h"
 #include "q1jedi.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -142,6 +146,88 @@ __attribute__((constructor)) static void start(void)
 	protect(base, Q1JEDI_UPDATE, PROT_READ | PROT_EXEC);
 	protect(base, Q1JEDI_TABLE_SLOT, PROT_READ);
 	LOG("Quest 2 controllers known to libsyncboss; controller firmware updates refused\n");
+}
+
+/* --- one controller a hand (q1ctlpick.h): the three functions the HAL reads the controllers with, all it calls of that kind --- */
+static struct q1pick g_pick;
+static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_pick_changed;
+
+static int64_t now_us(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static void *next(void **f, const char *name)
+{
+	if (!__atomic_load_n(f, __ATOMIC_ACQUIRE))
+		__atomic_store_n(f, dlsym(RTLD_NEXT, name), __ATOMIC_RELEASE);
+	return *f;
+}
+
+EXPORT int syncboss_input_enumerate(void *h, uint8_t *info, int *count, uint32_t *generation)
+{
+	static void *f;
+	int (*real)(void *, uint8_t *, int *, uint32_t *) = (int (*)(void *, uint8_t *, int *, uint32_t *))next(&f, "syncboss_input_enumerate");
+	const int r = real(h, info, count, generation);
+	if (!r) {
+		pthread_mutex_lock(&g_pick_lock);
+		q1pick_list(&g_pick, info, *count, now_us());
+		pthread_mutex_unlock(&g_pick_lock);
+	}
+	return r;
+}
+
+EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *h, uint32_t *generation, uint32_t timeout_ms, uint8_t *info, int *count)
+{
+	static void *f;
+	int (*real)(void *, uint32_t *, uint32_t, uint8_t *, int *) = (int (*)(void *, uint32_t *, uint32_t, uint8_t *, int *))next(
+	    &f, "syncboss_input_wait_for_device_change_and_enumerate");
+	const int room = *count;
+	int r;
+	do {
+		/* with two controllers for one hand a press may change the list too: looked at 10 times a second then */
+		pthread_mutex_lock(&g_pick_lock);
+		const int choice = q1pick_choice(&g_pick);
+		pthread_mutex_unlock(&g_pick_lock);
+		const uint32_t step = choice && timeout_ms > 100 ? 100 : timeout_ms;
+		if (__atomic_exchange_n(&g_pick_changed, 0, __ATOMIC_ACQ_REL)) {
+			*count = room;
+			return syncboss_input_enumerate(h, info, count, generation);
+		}
+		*count = room;
+		r = real(h, generation, step, info, count);
+		timeout_ms -= step;
+	} while (r == -110 && timeout_ms);
+	if (!r) {
+		pthread_mutex_lock(&g_pick_lock);
+		q1pick_list(&g_pick, info, *count, now_us());
+		pthread_mutex_unlock(&g_pick_lock);
+	}
+	return r;
+}
+
+EXPORT int syncboss_wait_on_stream_data_exclusive(void *h, uint32_t timeout_ms, uint8_t *record)
+{
+	static void *f;
+	int (*real)(void *, uint32_t, uint8_t *) = (int (*)(void *, uint32_t, uint8_t *))next(&f, "syncboss_wait_on_stream_data_exclusive");
+	for (;;) {
+		const int r = real(h, timeout_ms, record);
+		if (r)
+			return r;
+		int changed = 0;
+		pthread_mutex_lock(&g_pick_lock);
+		const int pass = q1pick_record(&g_pick, q1pick_u32(record + 8), record + 16, now_us(), &changed);
+		pthread_mutex_unlock(&g_pick_lock);
+		if (changed) {
+			__atomic_store_n(&g_pick_changed, 1, __ATOMIC_RELEASE);
+			LOG("a button of the hand's other controller: it is in use now\n");
+		}
+		if (pass)
+			return 0;
+	}
 }
 
 /* the HAL imports it: refused here too, whether or not the library could be patched */

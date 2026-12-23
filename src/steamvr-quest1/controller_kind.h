@@ -11,23 +11,31 @@ namespace q1kind {
 enum { UNKNOWN = 0, LCON = 2, JEDI = 4 }; //!< the sensors HAL's device types (libsyncboss)
 
 //! /run/q1track/controllers, "<id> <1 left | 2 right> <connected> <device type>" a line (device/fakelogd.py, which
-//! keeps one controller a hand): the type of the hand's, UNKNOWN when there is none or the file has no types
+//! may list several of a hand): the type of the hand's connected one. Without one connected the last named, when all of the
+//! hand's are of one type; UNKNOWN when they are not, when there is none or the file has no types. The first line was taken
+//! until 2026-12-23: with a Quest 2 controller off and the Quest 1 one in the hand, a Quest 2 one was shown.
 inline int HandType(const std::string &text, int hand)
 {
 	const char *p = text.c_str();
+	int off = UNKNOWN;
+	bool mixed = false;
 	while (*p) {
 		char id[32];
 		int sub = 0, on = 0, type = UNKNOWN;
 		const char *nl = strchr(p, '\n');
 		const std::string line = nl ? std::string(p, nl) : std::string(p);
 		if (sscanf(line.c_str(), "%31s %d %d %d", id, &sub, &on, &type) == 4 && sub == hand + 1 &&
-		    (type == LCON || type == JEDI))
-			return type;
+		    (type == LCON || type == JEDI)) {
+			if (on)
+				return type;
+			mixed = mixed || (off != UNKNOWN && off != type);
+			off = type;
+		}
 		if (!nl)
 			break;
 		p = nl + 1;
 	}
-	return UNKNOWN;
+	return mixed ? UNKNOWN : off;
 }
 
 //! The model number; "Left" / "Right" in it is how vrlink's shim tells the hands (quest1_vrlink_role.h). The Quest
