@@ -31,7 +31,12 @@ if [ "$1" = poweroff ] && /bin/busybox umount -l /oldroot; then
 	for policy in /sys/devices/system/cpu/cpufreq/policy*; do
 		[ ! -w "$policy/scaling_governor" ] || echo powersave > "$policy/scaling_governor"
 	done
+	# The shutdown's white fade (q1-led bye) would paint over the charge's colour: held while the charger runs
+	bye=
+	[ ! -r /run/q1-led-bye.pid ] || read -r bye < /run/q1-led-bye.pid
+	[ -z "$bye" ] || kill -STOP "$bye"
 	/bin/q1charger --handoff
+	[ -z "$bye" ] || kill -CONT "$bye" # it gave up: the fade goes on until the power off
 fi
 echo "q1charger: falling back to $1"
 while :; do

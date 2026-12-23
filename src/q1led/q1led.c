@@ -27,16 +27,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "../vklayer-steamvr/quest1_logcap.h" // q1_log_enabled: quest1-log's switch
+
 #define CONF "/etc/quest1/led.conf"
 #define LEDS "/sys/class/leds"
 #define PSY "/sys/class/power_supply"
 #define STANDBY "/run/quest1-standby"
+#define BYE_PID "/run/q1-led-bye.pid"
 #define STOCK_BRIGHTNESS 0.2745f // Meta's light HAL scales each channel by 70/255
 #define MAX_COLORS 8
 
@@ -587,6 +591,9 @@ static int to255(float x, float bright) { return (int)lrintf(clampf(x, 0, 1) * b
 
 // --- daemon ---------------------------------------------------------------------------------------------------------
 
+//! The light t seconds after a shutdown began: up and down in 1.6 s, dark at the ends
+static float bye_level(float t) { return perc(ease(1 - fabsf(fmodf(t, 1.6f) / 0.8f - 1)), 0); }
+
 static volatile sig_atomic_t quit;
 static void on_signal(int s) { quit = s; }
 
@@ -710,6 +717,35 @@ static int daemon_main(void)
 	return 0;
 }
 
+//! White, fading in and out, from the moment a shutdown or a restart is asked for until the power goes (the user, 2026-12-23).
+//! systemd's last step ends every process but those of root whose name begins with '@' (quest1-led-bye.service gives it): this
+//! one is still there when the kernel powers off. Its memory is locked and it holds no file of the disk, whose file systems are
+//! being unmounted. The charger's exitrd holds it by BYE_PID (device/q1-charge-poweroff.sh). A line a second in the kernel
+//! log says it is still there (pstore keeps it over a restart), unless quest1-log is off.
+static _Noreturn void bye_main(void)
+{
+	signal(SIGTERM, SIG_IGN), signal(SIGHUP, SIG_IGN), signal(SIGINT, SIG_IGN);
+	mlockall(MCL_CURRENT | MCL_FUTURE);
+	led_open();
+	const int pid = open(BYE_PID, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (pid >= 0) {
+		dprintf(pid, "%d\n", (int)getpid());
+		close(pid);
+	}
+	const int kmsg = q1_log_enabled(Q1_LOG_CONF) ? open("/dev/kmsg", O_WRONLY | O_CLOEXEC) : -1;
+	int said = -1;
+	const double t0 = now_s();
+	for (;;) {
+		const float t = (float)(now_s() - t0);
+		const int v = to255(bye_level(t), STOCK_BRIGHTNESS);
+		led_set(v, v, v);
+		if (kmsg >= 0 && (int)t > said)
+			dprintf(kmsg, "q1-led: bye %d s\n", said = (int)t);
+		struct timespec sl = {0, 20000000};
+		nanosleep(&sl, NULL);
+	}
+}
+
 // --- command line ---------------------------------------------------------------------------------------------------
 
 static const char *effects[] = {
@@ -745,6 +781,7 @@ static int usage(void)
 	        "       q1-led set key=value...    change " CONF " (the daemon follows)\n"
 	        "       q1-led get                 print it\n"
 	        "       q1-led list                the effects\n"
+	        "       q1-led bye                 white, fading in and out, until the power goes (quest1-led-bye.service)\n"
 	        "keys: override (0: battery colours, the effect below is kept), effect, color(s) (RRGGBB or a name, comma-separated), speed (1), brightness (0..1, %.4f as stock),\n"
 	        "      floor (0..1), alerts (1: red under 10 %% on battery), standby (battery | off | effect), source (gpu | cpu)\n",
 	        STOCK_BRIGHTNESS);
@@ -826,6 +863,8 @@ int main(int argc, char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "daemon"))
 		return daemon_main();
+	if (argc >= 2 && !strcmp(argv[1], "bye"))
+		bye_main();
 	if (argc >= 3 && !strcmp(argv[1], "set"))
 		return set_main(argc - 2, argv + 2);
 	if (argc == 2 && !strcmp(argv[1], "get")) {
