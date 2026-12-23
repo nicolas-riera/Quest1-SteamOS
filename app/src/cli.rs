@@ -566,7 +566,7 @@ impl Cli {
         let _awake = sys::keep_awake();
         let steps = match &from {
             Some(p) => backup::steps(p),
-            None => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
+            None => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
         };
         let (w, bar) = self.work(&serial, &steps, copy_name);
         let r = match &from {

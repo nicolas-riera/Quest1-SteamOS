@@ -26,7 +26,8 @@ const WORKERS: usize = 3;
 /// is the limit.
 pub const SPEED: u64 = 40_000_000;
 
-/// The steps of putting a backup back, each as long as what it has to read or write. The PC reads its file at some 600 MB/s.
+/// The steps of putting a backup back, each as long as what it has to read or write: the PC's file at 400 MB/s, and 30 MB/s to the
+/// headset, where that same port is the limit again.
 pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     let used = |data: bool| about(path).map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
@@ -34,10 +35,10 @@ pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
     vec![
         ("files", 5.0),
         ("boot", 45.0),
-        ("check", time(size, 600_000_000)),
+        ("check", time(size, 400_000_000)),
         ("erase", 3.0),
-        ("system", time(used(false), SPEED)),
-        ("data", time(used(true), SPEED)),
+        ("system", time(used(false), 30_000_000)),
+        ("data", time(used(true), 30_000_000)),
         ("restart", 20.0),
     ]
 }

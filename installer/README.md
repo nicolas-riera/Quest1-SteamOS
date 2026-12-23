@@ -279,11 +279,16 @@ clicks. The first time that a system of this installer starts from the headset's
 | Update, made in the running system | 45 s | boot image written to the slot in use, new kernel started, kept after its 2 minutes on trial |
 | Back to the version before | 43 s | |
 | Repair | 3 min 6 s | |
+| Back to Horizon OS as new | 75 s of writing | both images' hashes are Meta's; its start was not looked at (no adb on a new Horizon OS: it takes a person) |
 
 - **The repair** was given a system with a program deleted (konsole), one emptied (`bluetoothctl`) and a file of SteamVR's gone, and
   a file in `/home`. The first run left konsole missing: `pacman -Qkk` writes its warnings to stderr and its summaries, buffered, to
   stdout, and in one pipe a warning can stand in the middle of a line (`harfbuzz: 68 total filewarning: konsole: ...`), where it was
   not looked for. The second run found it, and nothing else; the user's file was kept.
+- **SteamVR's step** took 638 s, against 84 s on 2026-12-22. It reads 36000 small pieces, and Valve's server takes up to 0.8 s for one
+  that nobody asked for lately (`X-Cache: TCP_MISS`); the same pieces asked for again came at 18 to 26 MB/s through the same cable
+  and the same proxy. 64 connections and 256 pieces asked for ahead, in place of 16 and 64, bring a piece every 4.7 ms instead of
+  33.7 (128 connections: 45 ms). By that measure the step should take about 3 minutes; no whole installation was run with it yet.
 - **Found by the first start:** `q1handsd` and `q1trackd` of the prebuilt archive did not start (no hands, no tracking of Android's
   own): gcc 15 calls `__aarch64_ldadd4_rel` for atomics, which Meta's bionic does not have. `-mno-outline-atomics`, and
   `tools/build-native.sh` now stops when a bionic program needs a symbol of that kind.
