@@ -2,6 +2,7 @@
 use crate::sys;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +58,8 @@ pub struct Running {
     pub step: String,
     pub percent: u32,
     pub backup: Option<PathBuf>,
+    /// The headset took the order to erase itself: a whole SteamOS found there later is the one this installation made.
+    pub begun: bool,
 }
 
 fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
@@ -83,9 +86,21 @@ pub fn running() -> Option<Running> {
     read("installation.json")
 }
 
+/// (the window's thread writes it at each step, the work's thread once: neither undoes the other)
+static RUNNING: Mutex<()> = Mutex::new(());
+
+pub fn begun() {
+    let _one = RUNNING.lock().unwrap();
+    if let Some(r) = running() {
+        write("installation.json", &Running { begun: true, ..r });
+    }
+}
+
+/// None: no installation, or a new one that the user has just accepted.
 pub fn set_running(r: Option<&Running>) {
+    let _one = RUNNING.lock().unwrap();
     match r {
-        Some(r) => write("installation.json", r),
+        Some(r) => write("installation.json", &Running { begun: r.begun || running().is_some_and(|b| b.begun), ..r.clone() }),
         None => {
             let _ = std::fs::remove_file(sys::config_dir().join("installation.json"));
         }

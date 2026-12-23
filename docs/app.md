@@ -15,6 +15,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux
   (`fastboot boot`, in memory only), lends the headset connections to the internet, follows the work and flashes the boot image. If
   the cable is pulled, the work goes on there and the app waits; if the app ends, it finds the installation again at its next start.
+  An installation that had ended without the app seeing it (a first start that took too long, a PC that went off) is not made again:
+  "Resume" finds SteamOS running, or on the headset, and only does what was left (`work.rs`, `made`).
 - **The bar's colour** is the headset's LED, read 12 times a second (`GET /led`). **The cable's dots** are bytes counted where they
   pass: each dot leaves one end, speeds up, slows down and goes into the other, and more data is more dots and faster ones, from
   1 kB/s to 100 MB/s (`src/flow.rs`). Those on their way when the data stops still arrive.

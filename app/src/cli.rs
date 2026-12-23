@@ -345,6 +345,7 @@ impl Cli {
         });
         println!();
         self.erase()?;
+        settings::set_running(None);
         self.go(&d.serial, f.storage, kept)
     }
 
@@ -358,7 +359,7 @@ impl Cli {
     fn go(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>) -> engine::Res<()> {
         title(4, "part-install");
         println!("{} {}\n", warn(&t("do-not-unplug")), t("screens-off"));
-        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept }));
+        settings::set_running(Some(&Running { serial: serial.into(), test: self.set.test_versions, dev: self.installs() == web::Channel::Local, step: "files".into(), percent: 0, backup: kept, begun: false }));
         // Ctrl+C would leave a headset half written: it is told so instead
         unsafe { libc::signal(libc::SIGINT, no_stop as *const () as libc::sighandler_t) };
         let _awake = sys::keep_awake();

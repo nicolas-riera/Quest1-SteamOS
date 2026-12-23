@@ -730,6 +730,7 @@ impl State {
             step: self.course.step().into(),
             percent: (self.course.value() * 100.0) as u32,
             backup: self.backup.clone(),
+            begun: false, // (what the engine said of it stays)
         };
         settings::set_running(Some(&r));
     }
@@ -1400,7 +1401,12 @@ fn wire(ui: &Main) {
         with(|s| sys::open(s.backup.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
     });
     a.on_install(|| {
-        with(State::install);
+        with(|s| {
+            if s.job.is_none() {
+                settings::set_running(None); // the user's yes is for a new one, whatever was there
+                s.install();
+            }
+        });
     });
     a.on_resume(|| {
         with(State::install);

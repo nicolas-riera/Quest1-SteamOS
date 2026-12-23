@@ -369,13 +369,23 @@ impl Work {
         }
     }
 
-    /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on.
+    /// The whole of an installation, once the user accepted that the headset is erased. One that was interrupted goes on; one that had
+    /// ended there, seen by nobody (the first start took too long, the PC went off), is never made again over what the user did since.
     pub fn install(&self) -> Res<()> {
+        let begun = crate::settings::running().is_some_and(|r| r.begun);
+        if begun && headset::link() == headset::Link::On {
+            return self.first_start();
+        }
         let i = self.installer()?;
         self.charge(&i.agent)?;
-        self.keep_calibration(&i.agent);
-        let logs = if self.logs { "on" } else { "off" };
-        self.job(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})))?;
+        if made(begun, &i.agent.get("/info")?) {
+            self.log("SteamOS is on the headset already: its boot image only");
+            self.job(&i.agent, "/boot", json!({}))?;
+        } else {
+            self.keep_calibration(&i.agent);
+            let logs = if self.logs { "on" } else { "off" };
+            self.job_then(&i.agent, "/install", i.from(self.channel, json!({"wipe": true, "logs": logs})), crate::settings::begun)?;
+        }
         self.flash(&i.agent, Flash::New)?;
         drop(i);
         self.first_start()
@@ -404,15 +414,27 @@ impl Work {
 
     /// Starts a job on the headset, or takes the one that runs, and follows it to its end. The work goes on there whatever happens
     /// to the cable, so a headset that does not answer is waited for as long as it takes.
-    pub fn job(&self, agent: &Agent, path: &str, mut body: Value) -> Res<Value> {
+    pub fn job(&self, agent: &Agent, path: &str, body: Value) -> Res<Value> {
+        self.job_then(agent, path, body, || {})
+    }
+
+    /// `taken`: called once the headset has accepted the job.
+    fn job_then(&self, agent: &Agent, path: &str, mut body: Value, taken: impl FnOnce()) -> Res<Value> {
         body["time"] = json!(now());
         let name = &path[1..];
         let ev = agent.get("/events?from=0")?;
         let mut n = 0;
-        if ev["state"] != "running" || ev["job"] != name {
+        // one that is done is not done twice: the headset restarts at the end of a work, so its boot image was not written yet (a
+        // second rollback went back to the version that does not start)
+        if ev["job"] != name || ev["state"] != "running" && ev["state"] != "done" {
+            if ev["state"] == "copying" {
+                // a backup that was given up: the headset waits half a minute for its next piece, and refuses everything meanwhile
+                agent.post("/copied", &json!({}))?;
+            }
             n = ev["total"].as_u64().unwrap_or(0);
             agent.post(path, &body)?;
         }
+        taken();
         let (mut lost, mut misses) = (false, 0);
         loop {
             self.stop.check()?;
@@ -517,6 +539,12 @@ impl Work {
             self.stop.sleep(1500)?;
         }
     }
+}
+
+/// Is the SteamOS on the headset the one that this installation made? One that is being installed again still says "steamos" until it
+/// is erased (`begun`), and while the new one is made.
+fn made(begun: bool, info: &Value) -> bool {
+    begun && info["system"] == "steamos" && info["state"] != "running"
 }
 
 /// A line of the headset's work, as an event. What only its own log needs is left out.
@@ -642,6 +670,72 @@ mod tests {
         assert_eq!(parse(r#"@tunnel {"to": "x"}"#), None);
         assert_eq!(parse("Optional dependencies for vlc"), None);
         assert_eq!(parse(&"x".repeat(9000)), Some(Event::Log("x".repeat(300))));
+    }
+
+    /// A headset's installer whose last job was `job`, now `state`: what it was asked with POST comes back.
+    fn agent(job: &'static str, state: &'static str) -> (Agent, Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            let mut now = (job.to_string(), state.to_string());
+            for mut c in l.incoming().flatten() {
+                let mut b = Vec::new();
+                let mut one = [0; 1024];
+                let head = loop {
+                    match c.read(&mut one) {
+                        Ok(n @ 1..) => b.extend_from_slice(&one[..n]),
+                        _ => break String::new(),
+                    }
+                    let t = String::from_utf8_lossy(&b).to_string();
+                    let Some((h, body)) = t.split_once("\r\n\r\n") else { continue };
+                    let len = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
+                    if body.len() >= len {
+                        break h.to_string();
+                    }
+                };
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let mut code = "200 OK";
+                if head.starts_with("POST") {
+                    log.lock().unwrap().push(path.clone());
+                    if path == "/copied" {
+                        now.1 = "done".into();
+                    } else if now.1 == "copying" {
+                        code = "409 Conflict";
+                    } else {
+                        now = (path[1..].into(), "done".into());
+                    }
+                }
+                let said = json!({"job": now.0, "state": now.1, "total": 0, "next": 0, "lines": [], "result": {"by": now.0}}).to_string();
+                let _ = write!(c, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}", said.len());
+            }
+        });
+        (Agent::at(at), asked)
+    }
+
+    #[test]
+    fn a_job_is_asked_for_once() {
+        let w = Work { serial: String::new(), channel: Channel::Stable, logs: true, tell: Arc::new(|_| {}), stop: Stop::default() };
+        let ask = |job, state| {
+            let (a, asked) = agent(job, state);
+            assert_eq!(w.job(&a, "/rollback", json!({})).unwrap()["by"], "rollback");
+            asked.lock().unwrap().clone()
+        };
+        assert!(ask("rollback", "done").is_empty(), "its boot image is what is missing");
+        assert_eq!(ask("rollback", "failed"), ["/rollback"]);
+        assert_eq!(ask("repair", "done"), ["/rollback"]);
+        assert_eq!(ask("backup", "copying"), ["/copied", "/rollback"]);
+    }
+
+    #[test]
+    fn an_installation_that_had_ended_is_not_made_again() {
+        let info = |system: Option<&str>, state: &str| json!({"system": system, "state": state});
+        assert!(made(true, &info(Some("steamos"), "idle")) && made(true, &info(Some("steamos"), "done")));
+        assert!(!made(false, &info(Some("steamos"), "idle")), "installed again: the old one goes");
+        assert!(!made(true, &info(Some("partial"), "failed")) && !made(true, &info(None, "idle")));
+        assert!(!made(true, &info(Some("steamos"), "running")), "the old one, being replaced: it is followed");
     }
 
     #[test]
