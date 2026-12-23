@@ -147,6 +147,32 @@ the kernel's log ("encryption collision 1, once more"), and became the default o
 handle Qualcomm's chips send their own debug log on (Linux's later hci_qca.c sets such packets aside). It takes nothing from the
 connections.
 
+## A controller lost while the headset looks for others (2026-12-23)
+
+The symptom (user): a WMR controller paired from Steam's Bluetooth page ran, then went after 8 to 10 s. BlueZ still said
+connected, there was no hidraw node any more, and nothing brought it back but turning the controller off and on; with the page
+still open it went again 10 s later.
+
+The cause is two things that meet. Steam's page looks for devices for as long as it is open (an LE scan, then an inquiry of 5 s,
+over and over), and the chip has little time left for the links. q1wmrd sends a tracked controller about 290 small packets a
+second (a time sync every 5 ms, docs/wmr-controllers.md, and a flash train for each exposure): the socket's queue was full within
+seconds. And BlueZ, when one output report finds the queue full (`hidp_send_message() BT socket write error: Resource temporarily
+unavailable`), takes the HID device away (`hidp_send_output`, `uhid_disconnect`) but leaves its connection up: "connected", and
+dead. Any pad that gets many reports (rumble, lights) can meet the second half.
+
+The fix, one for each half:
+
+- q1wmrd counts the packets on their way: the reports name the last one that reached the controller. Above 32 it waits
+  (`SendWindow`, `src/q1wmr/q1wmr_ledsync.h`; 5 to 10 is usual). A flash that waits longer than that is over anyway.
+- `libquest1_sdpmtu.so`, already in bluetoothd, wraps `writev()`: a HID output report that finds the queue full is dropped and
+  said sent. Only for output reports on a Bluetooth socket; a link that is really gone still says so.
+
+Tests: `TestSendWindow` in `src/q1wmr/test_q1wmr.cpp` (a slow link for 5 s: over 1,000 packets waited without the count),
+`src/btsdpmtu/test_hid_output.c` (the library whole, over a full socket).
+
+On the headset, with the page open and looking: the controller stays (user, worn). It follows less smoothly while the page is
+open, as the search has the radio.
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until

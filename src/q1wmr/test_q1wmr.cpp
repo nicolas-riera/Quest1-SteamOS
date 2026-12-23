@@ -504,8 +504,50 @@ static void TestRest()
 	CHECK(!r.Update(0.050));
 }
 
+//! A link that carries 40 packets a second for 5 s (the headset looks for devices) while 290 are wanted: without a limit
+//! over a thousand wait at the end (the socket holds a few hundred); then the link is back and everything goes out again.
+static void TestSendWindow()
+{
+	for (const bool limited : {false, true}) {
+		q1wmr::SendWindow window;
+		uint8_t counter = 200, reached = 77; // the controller's count from an earlier connection: wrong at first
+		std::vector<uint8_t> queue;
+		size_t most = 0;
+		int sentAfter = 0;
+		double carried = 0;
+		for (int ms = 0; ms < 12000; ms++) {
+			const int64_t t = 1000000000ll + ms * 1000000ll;
+			const bool searching = ms >= 5000 && ms < 10000;
+			if (ms * 29 % 100 < 29 && (!limited || window.Ready(counter, t))) {
+				window.Sent(t);
+				queue.push_back(counter++);
+				sentAfter += ms >= 11000;
+			}
+			for (carried = std::min(carried + (searching ? 0.04 : 1.0), 2.0); carried >= 1 && !queue.empty(); carried--)
+				reached = queue.front(), queue.erase(queue.begin());
+			if (ms % 5 == 0) {
+				uint8_t b[45] = {0x01};
+				b[39] = 0x53, b[40] = reached;
+				window.Report(b);
+			}
+			most = std::max(most, queue.size());
+		}
+		CHECK(limited ? most <= 40 : most > 1000);
+		CHECK(!limited || sentAfter > 280);
+	}
+	// a controller that never says what reached it is not held back
+	q1wmr::SendWindow window;
+	uint8_t b[45] = {0x01};
+	for (int i = 0; i < 300; i++) {
+		CHECK(window.Ready((uint8_t)i, i));
+		window.Sent(i);
+		window.Report(b);
+	}
+}
+
 int main()
 {
+	TestSendWindow();
 	TestRest();
 	TestKinds();
 	TestFirmware();

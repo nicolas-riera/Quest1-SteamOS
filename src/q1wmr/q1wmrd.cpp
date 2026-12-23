@@ -367,6 +367,7 @@ struct Controller
 		int64_t hapticEnd = 0; // when the running vibration stops (0: none)
 		// the LEDs on the CONTROLLER exposures, while the driver asks (led_pulse)
 		q1wmr::TimeSync clock;
+		q1wmr::SendWindow window; // the packets on their way
 		q1wmr::Exposures exposures;
 		q1wmr::LedLevel brightness; // SAFETY: no pulsing light, see there
 		CtlRing ring;
@@ -392,11 +393,13 @@ struct Controller
 				uint64_t us;
 				int64_t off, unsure = INT64_MAX;
 				clock.Offset(t, off, &unsure);
-				if (!asleep && next && next != lastSentFor && clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
+				if (!asleep && next && next != lastSentFor && window.Ready(cmdCounter, t) &&
+				    clock.ToDeviceUs(next + (int64_t)offsetUs * 1000, t, us)) {
 					uint8_t pkt[12];
 					brightness.Lit();
 					const int lit = brightness.Next((int)std::min(pulse, 399u), t);
 					clock.Sent(cmdCounter, NowNs());
+					window.Sent(NowNs());
 					q1wmr::LedControlPacket(pkt, cmdCounter++, syncCounter, lit, us,
 					                        unsure < kClockSureNs ? kLedWidthUs : kLedWidthUnsureUs);
 					trains++;
@@ -412,9 +415,11 @@ struct Controller
 			}
 			// the time sync (report 0x05, Monado's keepalive): also what makes the chip fetch the next report
 			const bool fast = pulse && !asleep && NowNs() - lastFrames < 500000000;
-			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000)) {
+			if (pulse && NowNs() - lastKeepalive > (fast ? kPollNs - 500000 : 125000000) &&
+			    window.Ready(cmdCounter, NowNs())) {
 				const uint8_t k[2] = {0x05, cmdCounter};
 				clock.Sent(cmdCounter++, NowNs());
+				window.Sent(NowNs());
 				if (write(fd, k, sizeof(k)) < 0)
 					break;
 				lastKeepalive = NowNs();
@@ -445,6 +450,7 @@ struct Controller
 				continue;
 			const int64_t now = NowNs();
 			clock.Report(buf, now);
+			window.Report(buf);
 			reports++;
 			if ((buf[39] >> 4 & 3) != lastTrain)
 				lastTrain = buf[39] >> 4 & 3, acked++;

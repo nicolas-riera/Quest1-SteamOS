@@ -1,9 +1,13 @@
 // quest1_sdpmtu: bluetoothd's SDP client channels with a large receive MTU (docs/bluetooth.md, "SDP and the WMR
-// controllers").
+// controllers"), and its HID output reports dropped when the link is behind ("A controller lost while the headset looks
+// for others").
 #pragma once
 
 #include <stdint.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/uio.h>
+#endif
 
 #define Q1_AF_BLUETOOTH 31
 #define Q1_BTPROTO_L2CAP 0
@@ -34,3 +38,12 @@ static inline int q1_raise_imtu(uint8_t opts[12], uint16_t want)
 	opts[3] = (uint8_t)(want >> 8);
 	return 1;
 }
+
+#ifndef _WIN32
+//! An output report on a HID device's interrupt channel, as BlueZ writes it (profiles/input/device.c,
+//! hidp_send_message): the header alone in the first part, DATA | OUTPUT.
+static inline int q1_is_hid_output(const struct iovec *iov, int parts)
+{
+	return parts == 2 && iov[0].iov_len == 1 && *(const uint8_t *)iov[0].iov_base == 0xa2;
+}
+#endif
