@@ -4,7 +4,7 @@
 Rule: nothing that was not checked is ever used. fetch() writes to <dest>.part and only gives the file its name once its
 sha256 is the wanted one; Pieces (below) hands out a piece of a big remote file only after its own hash was checked.
 Interrupted downloads go on where they stopped (HTTP ranges), within a run and in the next one."""
-import collections, hashlib, http.client, json, os, queue, socket, struct, threading, time, urllib.error, urllib.request
+import collections, hashlib, http.client, json, os, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -191,11 +191,9 @@ class Remote:
     """Byte ranges of files on a server, over connections that stay open (one per thread): thousands of small reads."""
 
     def __init__(self):
-        self.local, self.pid = threading.local(), os.getpid()
+        self.local = threading.local()
 
     def _conn(self, u):
-        if self.pid != os.getpid():  # a worker (below): the connections are its parent's
-            self.local, self.pid = threading.local(), os.getpid()
         c = getattr(self.local, "conns", None)
         if c is None:
             c = self.local.conns = {}
@@ -245,91 +243,15 @@ class Remote:
         return retrying(url.rsplit("/", 1)[-1], once)
 
 
-class Workers:
-    """load(i) run in n processes instead of this one's threads. A piece costs far more Python (a request, its headers, two layers
-    of checks) than network: 36000 pieces of the Frame's image came at 0.9 MB/s on the headset (2026-12-23, 638 s of a
-    20 minute install), its other seven cores idle, because threads of one Python run one at a time.
-
-    Made before any thread starts one (a fork takes the calling thread only, and the locks as they are)."""
-
-    def __init__(self, load, n):
-        self.free, self.socks, self.pids = queue.Queue(), [], []
-        for _ in range(n):
-            ours, its = socket.socketpair()
-            pid = os.fork()
-            if not pid:
-                try:
-                    ours.close()
-                    for s in self.socks:  # or the end of this process would not be seen by the others
-                        s.close()
-                    self._serve(its, load)
-                finally:
-                    os._exit(0)
-            its.close()
-            self.socks.append(ours)
-            self.pids.append(pid)
-            self.free.put(ours)
-
-    @staticmethod
-    def _read(s, n):
-        b, at = bytearray(n), 0
-        while at < n:
-            got = s.recv_into(memoryview(b)[at:])
-            if not got:
-                raise EOFError
-            at += got
-        return bytes(b)
-
-    def _serve(self, s, load):
-        while True:
-            try:
-                i, = struct.unpack("<Q", self._read(s, 8))
-            except (EOFError, OSError):
-                return
-            before = METER.n
-            try:
-                data = load(i)
-                kind = 1 if data is None else 0
-            except Exception as e:
-                kind, data = 2, str(e).encode()
-            data = data or b""
-            s.sendall(struct.pack("<BQQ", kind, len(data), METER.n - before) + data)
-
-    def __call__(self, i):
-        s = self.free.get()
-        try:
-            s.sendall(struct.pack("<Q", i))
-            kind, n, came = struct.unpack("<BQQ", self._read(s, 17))
-            data = self._read(s, n)
-        except (EOFError, OSError):
-            raise Error("a download process ended (not enough memory?)") from None
-        finally:
-            self.free.put(s)
-        METER.add(came)
-        if kind == 2:
-            raise Error(data.decode(errors="replace"))
-        return None if kind else data
-
-    def close(self):
-        for s in self.socks:
-            s.close()
-        for p in self.pids:
-            os.waitpid(p, 0)
-        self.socks, self.pids = [], []
-
-
 class Pieces:
     """A big file (a disk image) made of pieces that are downloaded, checked and unpacked one by one, as they are read.
     Only the pieces a read needs are ever fetched, and nothing goes to the disk: the Frame's 10 GiB rootfs and Meta's
     2 GB system partition used to be rebuilt whole next to the system being installed.
 
-    ends: the offset where each piece ends; load(i): piece i's bytes, checked, or None for zeros. procs: that many processes do it."""
+    ends: the offset where each piece ends; load(i): piece i's bytes, checked, or None for zeros."""
 
-    def __init__(self, ends, load, threads=8, ahead=24, cache=32, procs=0):
+    def __init__(self, ends, load, threads=8, ahead=24, cache=32):
         import bisect
-        self.workers = Workers(load, procs) if procs and hasattr(os, "fork") else None
-        if self.workers:
-            load, threads = self.workers, procs
         self.bisect = bisect.bisect_right
         self.ends, self.load, self.ahead, self.cap = ends, load, ahead, cache
         self.size = ends[-1] if ends else 0
@@ -339,8 +261,6 @@ class Pieces:
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)
-        if self.workers:
-            self.workers.close()
 
     def start(self, i):
         return self.ends[i - 1] if i else 0

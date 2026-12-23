@@ -299,7 +299,7 @@ def proxy_server():
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind(PROXY)
-    s.listen(16)
+    s.listen(128)
     while True:
         c, _ = s.accept()
         threading.Thread(target=proxy_client, args=(c,), daemon=True).start()

@@ -331,8 +331,11 @@ class Context:
         s = self.src["steam_frame_ota"]
         name = "deckard-%s-%s.raucb" % (s["buildid"], s["version"])
         raucb = fetch(s["base"] + s["buildid"] + "/" + name, os.path.join(self.dl, name), s["raucb_sha256"])
-        # (a system in use keeps its memory and its processors: an update reads few pieces)
-        r, text = frame_ota.rootfs(s, raucb, self.net, **({"cache": 32} if self.live else {"cache": 256, "ahead": 96, "procs": 16}))
+        # Valve's server takes up to 0.8 s for a piece that nobody asked for lately, at any speed of the line: many are asked for at
+        # once. On the headset (2026-12-23), a piece came every 34 ms with 16 connections, 10 with 64, 4 with 64 and 256 asked for
+        # ahead, 45 with 128. A system in use keeps its memory.
+        r, text = frame_ota.rootfs(s, raucb, self.net, **({"threads": 32, "ahead": 96, "cache": 32} if self.live else
+                                                          {"threads": 64, "ahead": 256, "cache": 512}))
         try:
             im = btrfsread.Image(r)
             log("Steam Frame %s: %s" % (s["version"], frame_ota.manifest_value(text, "update", "version")))
