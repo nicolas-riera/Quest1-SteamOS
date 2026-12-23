@@ -130,6 +130,8 @@ COMPONENTS = {
                     entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])],
                     tests=["src/memtrim/test_holder_code.c"],
                     headset="Steam's memory use"),
+    "smblinks": dict(owns=["src/smblinks/"], build="host", lang=C, entries=[("src/smblinks/smblinks.c", ["-std=gnu11"])],
+                     tests=["src/smblinks/test_smblinks.c"], headset="nothing: tried against Samba on a PC (docs/pc-access.md)"),
     "q1pmclient": dict(owns=["src/q1pmclient/"], build="host", lang=C,
                        entries=[("src/q1pmclient/quest1_pmclient.c", ["-std=gnu11"])],
                        tests=["tests/test_boot_units.py"], headset="wlan0's time at boot (Meta's cnss-daemon)"),
@@ -182,7 +184,7 @@ COMPONENTS = {
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
-    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py"], headset="every script runs on the headset only"),
+    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
     "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_boot_investigations.py",
