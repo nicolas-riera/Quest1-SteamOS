@@ -58,7 +58,7 @@ cameras takes ~1-2 s, as on Meta's OS. In hand mode the Touch devices carry the 
 
 ### The switch: SteamVR settings, Oculus Quest page
 
-"Hand tracking" (`driver_quest1/handTracking`, off by default): the driver writes `auto` or `off` to `/tmp/quest1-hands`
+"Hand tracking" (`driver_quest1/handTracking`, on by default since 2026-12-23): the driver writes `auto` or `off` to `/tmp/quest1-hands`
 and q1handsd follows it (the file replaces `/etc/quest1-hands` as the normal switch; that one stays as a debug override,
 `hands` = hands only). There is **no "Multimodal (hands + controllers)" toggle on purpose**: Quest 1's camera mux has no
 mode with hand and controller frames at once (section 2), and the multimodal preference changes nothing. The

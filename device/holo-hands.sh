@@ -1,8 +1,8 @@
 #!/bin/sh
 # Hand tracking extras (docs/hand-tracking.md): q1-handviz.service, Meta's hand meshes and the floating Menu/Oculus
 # button drawn as SteamVR overlays on tracked hands (src/q1handviz, built by tools/build-native.sh as
-# /usr/local/bin/q1-handviz). Meta's hand daemon (android-q1handsd) is in holo-android-tracking.sh. Hands stay off until
-# the "Hand tracking" setting (SteamVR settings, Oculus Quest) or /etc/quest1-hands turns them on.
+# /usr/local/bin/q1-handviz). Meta's hand daemon (android-q1handsd) is in holo-android-tracking.sh. Hands are on by default;
+# the "Hand tracking" setting (SteamVR settings, Oculus Quest) turns them off.
 # Usage: holo-hands.sh install|uninstall
 set -e
 case "$1" in
