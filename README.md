@@ -76,7 +76,7 @@ Wi-Fi are driven natively.
 
 ## The PC app
 
-One program for Windows and Linux (and macOS, which nobody has tried yet) that installs SteamOS on the headset and looks after it: a backup of the headset before it is
+One program for Windows, Linux and macOS (macOS still to be tried on a real Mac) that installs SteamOS on the headset and looks after it: a backup of the headset before it is
 erased, its files as a disk of the PC, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
 
 ## For developers
