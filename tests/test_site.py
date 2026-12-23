@@ -218,6 +218,8 @@ def _chrome():
 
 
 @pytest.mark.skipif(not (_chrome() and shutil.which("node")), reason="needs Chrome and Node (22 or later)")
+@pytest.mark.skipif(bool(os.environ.get("CI")) and not sys.platform.startswith("linux"),
+                    reason="Chrome on GitHub's macOS and Windows machines takes over 10 minutes for it; Linux's does it")
 def test_every_picture_shows_in_a_browser(served):
     """tests/site_browser.mjs opens each language's page in Chrome: no picture without a size, no film or font that fails."""
     done = subprocess.run(["node", str(ROOT / "tests" / "site_browser.mjs"), _chrome(), served, *page_names().values()],

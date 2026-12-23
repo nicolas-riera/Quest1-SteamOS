@@ -23,7 +23,7 @@ int main(void) { int s[4] = {0, 0, 64, 64}; setbuf(stdout, NULL);
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("gcc"), reason="needs Linux and gcc")
+@pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"), reason="needs Linux and gcc")
 def test_no_icon_does_not_reach_sdl(tmp_path):
     (tmp_path / "sdl.c").write_text(SDL)
     (tmp_path / "client.c").write_text(CLIENT)

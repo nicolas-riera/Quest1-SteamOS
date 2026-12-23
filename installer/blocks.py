@@ -231,7 +231,8 @@ def put_runs(f, runs, what):
                 done += os.pwrite(fd, b[done:], off + done)
         os.fsync(fd)
         for off, b in runs:  # from the storage, not from memory
-            os.posix_fadvise(fd, off, len(b), os.POSIX_FADV_DONTNEED)
+            if hasattr(os, "posix_fadvise"):  # (macOS, for the tests, has none)
+                os.posix_fadvise(fd, off, len(b), os.POSIX_FADV_DONTNEED)
         if all(os.pread(fd, len(b), off) == b for off, b in runs):
             return
     raise Error("%s does not read back what was written" % what)
