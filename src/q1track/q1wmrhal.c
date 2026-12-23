@@ -38,7 +38,9 @@
 #include "q1wmrhal.h"
 
 #define EXPORT __attribute__((visibility("default")))
+#ifndef LOG /* test_q1wmrhal_wait.c counts the lines */
 #define LOG(...) fprintf(stderr, "q1wmrhal: " __VA_ARGS__)
+#endif
 #ifndef REAL_SYM /* test_q1wmrhal_wait.c gives its own libsyncboss */
 #define REAL_SYM(name) dlsym(RTLD_NEXT, name)
 #endif
@@ -95,7 +97,13 @@ static int exposure_set(void *hal, int wide)
 	if (wide)
 		q1wmr_hal_exposure(&e, Q1WMR_HAL_EXPOSURE_US, Q1WMR_HAL_GAIN16);
 	const int r = real(hal, &e);
-	LOG("CONTROLLER frames: %u us, gain %.1f (%d)\n", e.cam[0].us, e.cam[0].gain16 / 16.0, r);
+	/* the HAL asks about twice a second and its own exposure wanders: a line when ours takes over or leaves, or the
+	 * result changes (2026-12-23: 39 315 lines in 6 h, all the sensors HAL wrote) */
+	static int logged_wide = -1, logged_r;
+	if (wide != logged_wide || r != logged_r) {
+		logged_wide = wide, logged_r = r;
+		LOG("CONTROLLER frames: %u us, gain %.1f (%d)\n", e.cam[0].us, e.cam[0].gain16 / 16.0, r);
+	}
 	__atomic_store_n(&g_exp_wide, wide, __ATOMIC_RELEASE);
 	return r;
 }

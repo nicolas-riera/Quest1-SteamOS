@@ -334,7 +334,7 @@ class H(BaseHTTPRequestHandler):
             if name == "install":
                 if b.get("wipe") is not True:
                     return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "on" if b.get("logs") == "on" else "off", *test)
+                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *test)
             elif system.get("system") != "steamos":
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:

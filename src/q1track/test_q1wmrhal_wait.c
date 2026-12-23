@@ -10,6 +10,8 @@ static void *fake_sym(const char *name);
 #define REAL_SYM(name) fake_sym(name)
 #define PAD_INFO_PATH "/nonexistent/q1wmrhal-test-pads"
 #define CAL_CACHE "/nonexistent/q1wmrhal-test-cal/%016llx"
+static int logged;
+#define LOG(...) (logged++)
 #include "q1wmrhal.c"
 
 static int fails;
@@ -44,8 +46,15 @@ static int lib_wait(void *hal, uint32_t *gen, uint32_t timeout_ms, struct sb_dev
 	return syncboss_input_enumerate(hal, out, count, gen); /* through the PLT: the preloaded one */
 }
 
+static int lib_exposure(void *hal, const struct sb_exposure *e)
+{
+	return 0;
+}
+
 static void *fake_sym(const char *name)
 {
+	if (!strcmp(name, "syncboss_camera_set_controller_exposure_gain_tag"))
+		return (void *)lib_exposure;
 	if (!strcmp(name, "syncboss_input_enumerate"))
 		return (void *)lib_enumerate;
 	if (!strcmp(name, "syncboss_input_wait_for_device_change_and_enumerate"))
@@ -98,6 +107,16 @@ int main(void)
 	/* a call of the HAL itself, outside the wait: our part added */
 	count = 8;
 	CHECK(syncboss_input_enumerate(NULL, out, &count, &gen) == 0 && gen == lib_gen + (73u << VGEN_SHIFT), "gen %u", gen);
+
+	/* the HAL asks for an exposure again and again: one line, not one a call */
+	struct sb_exposure e;
+	memset(&e, 0, sizeof(e));
+	logged = 0;
+	for (int i = 0; i < 100; i++) {
+		e.cam[0].us = (uint16_t)(100 + i);
+		CHECK(syncboss_camera_set_controller_exposure_gain_tag(NULL, &e) == 0, "exposure failed");
+	}
+	CHECK(logged == 1, "%d lines for 100 exposures", logged);
 
 	printf("%s\n", fails ? "FAILED" : "all passed");
 	return fails != 0;

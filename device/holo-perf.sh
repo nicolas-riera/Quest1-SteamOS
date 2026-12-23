@@ -279,7 +279,7 @@ EOF2
 # know, and PID 1 never accepts a connection on /run/systemd/coredump here either ("Failed to send coredump datagram:
 # Connection refused", the socket's NAccepted 0): every crash was lost, those at a Steam Link VR stream's end on
 # 2026-11-17 included. q1-core writes them itself, compressed, one at a time (another crash meanwhile is only logged),
-# the last 4 kept, none when less than 1.5 GB would stay free or with `quest1-log off`. They hold the process's memory (tokens, connection IDs):
+# the last 4 kept (256 MB in all), none when less than 1.5 GB would stay free or with `quest1-log off`. They hold the process's memory (tokens, connection IDs):
 # read them on the headset (gdb), never copy them into the repository.
 cat > /usr/local/sbin/q1-core <<'EOF'
 #!/bin/sh
@@ -319,6 +319,12 @@ fi
 ls -1t $D/core.* 2>/dev/null | tail -n +4 | xargs -r rm -f
 F=$D/core.$4.$1.$3.zst
 head -c 4294967296 | nice -n 10 zstd -q -1 -o "$F" && log "$@" "$F" || { rm -f "$F"; log "$@" "write failed"; }
+# 256 MB for all of them together, the newest first (the four of one day held 42 MB, 2026-12-23)
+total=0
+for f in $(ls -1t $D/core.* 2>/dev/null); do
+	total=$((total + $(stat -c %s "$f")))
+	[ $total -le ${CORES_MAX:-268435456} ] || rm -f "$f"
+done
 exit 0
 EOF
 chmod 755 /usr/local/sbin/q1-core

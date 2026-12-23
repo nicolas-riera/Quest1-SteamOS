@@ -119,9 +119,13 @@ def test_the_install_chooses(tmp_path):
     parts.write_log_conf(str(root), "on")
     assert mod.read_state() == "on"
     agent = (Path(ROOT) / "installer" / "agent.py").read_text(encoding="utf-8")
-    assert '"--logs", "on" if b.get("logs") == "on" else "off"' in agent  # anything but "on" from the app: off
+    assert '"--logs", "off" if b.get("logs") == "off" else "on"' in agent  # anything but "off" from the app: on
     app = (Path(ROOT) / "app" / "install.go").read_text(encoding="utf-8")
-    assert 'const installLogs = "off"' in app
+    assert 'const installLogs = "on"' in app
+    for name in ("update.py", "remote.py"):
+        text = (Path(ROOT) / "installer" / name).read_text(encoding="utf-8")
+        assert re.search(r'"--logs", choices=\("on", "off"\), default="on"', text), name
+    assert 'logs="on"' in (Path(ROOT) / "installer" / "parts.py").read_text(encoding="utf-8")
 
 
 def _walk(node):
@@ -140,7 +144,7 @@ def test_page_and_driver_agree():
     schema = json.loads((res / "quest1_settingsschema.json").read_text(encoding="utf-8"))
     assert "/settings/driver_quest1/logs" in [n.get("name") for n in _walk(schema)]
     defaults = json.loads((res / "default.vrsettings").read_text(encoding="utf-8"))
-    assert defaults["driver_quest1"]["logs"] is False
+    assert defaults["driver_quest1"]["logs"] is True
     driver = (Path(ROOT) / "src" / "steamvr-quest1" / "driver_quest1.cpp").read_text(encoding="utf-8")
     assert '"/tmp/quest1-logs"' in driver
     assert 'FROM_PAGE = "/tmp/quest1-logs"' in SOURCE.read_text(encoding="utf-8")
@@ -164,3 +168,9 @@ def test_every_service_we_install_follows_the_switch(m):
     assert {"monado.service", "android-sensors-hal.service", "android-gralloc.service", "q1-wmr.service"} <= units
     assert sorted(units - set(m.UNITS) - set(m.EXEMPT)) == []
     assert not set(m.UNITS) & set(m.EXEMPT)
+
+
+def test_pairing_logs_no_serial():
+    text = (Path(ROOT) / "src" / "q1pairing" / "q1pairing.cpp").read_text(encoding="utf-8")
+    logged = [l for l in text.splitlines() if re.search(r"\bLog\(", l) and re.search(r"serial\.c_str|Serial\(\)", l)]
+    assert logged == []

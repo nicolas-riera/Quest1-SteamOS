@@ -137,7 +137,7 @@ class Context:
     """One install or update. tree: this version's source tree; pre: the prebuilt manifest's files; local: a folder with
     our binaries to take instead of downloading them (development, CI)."""
 
-    def __init__(self, sr, vid, tree, manifest, net, fresh, logs="off", local=None, live=False):
+    def __init__(self, sr, vid, tree, manifest, net, fresh, logs="on", local=None, live=False):
         self.sr, self.vid, self.tree, self.man, self.net = sr, vid, tree, manifest, net
         self.fresh, self.logs, self.local, self.live = fresh, logs, local, live
         with open(os.path.join(tree, "installer", "sources.json")) as f:
@@ -644,8 +644,8 @@ def set_channel(root, name):
 
 
 def write_log_conf(root, state):
-    """Our logs as the install chose them (issue #116, device/q1-log.py): off for the normal install, on for a
-    closed-testing one, whose testers send their logs. quest1-log, or SteamVR's "Oculus Quest" page, changes it later."""
+    """Our logs as the install chose them (issue #116, device/q1-log.py): on for every install (the user, 2026-12-23),
+    off only when asked. quest1-log, or SteamVR's "Oculus Quest" page, changes it later."""
     conf = os.path.join(root, "etc", "quest1", "log.conf")
     os.makedirs(os.path.dirname(conf), exist_ok=True)
     with open(conf, "w", newline="\n") as f:

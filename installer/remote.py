@@ -134,7 +134,7 @@ def main():
     ap.add_argument("command", choices=["status", "install", "update", "rollback", "boot"])
     ap.add_argument("--agent", default="http://192.168.77.1:8077")
     ap.add_argument("--accept-wipe", action="store_true", help="install: everything on the headset is erased")
-    ap.add_argument("--logs", choices=("on", "off"), default="off", help="install: our logs (on for closed testing)")
+    ap.add_argument("--logs", choices=("on", "off"), default="on", help="install: our logs (on unless asked off)")
     ap.add_argument("--channel", choices=("stable", "test"), default="stable", help="the last release, or the version being tested")
     ap.add_argument("--boot", default="boot.img", help="where the boot image to flash goes")
     a = ap.parse_args()

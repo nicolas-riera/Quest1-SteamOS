@@ -20,10 +20,9 @@ import (
 	"unsafe"
 )
 
-// Our logs in the installed system (issue #116, device/q1-log.py): off for this, the normal install; a closed-testing
-// build of the app (issue #75) sets them on, so that testers can send them. The user can change it later on SteamVR's
-// "Oculus Quest" settings page.
-const installLogs = "off"
+// Our logs in the installed system (issue #116, device/q1-log.py): on for every install (the user, 2026-12-23); the
+// headset's "Oculus Quest" page or `quest1-log off` turns them off.
+const installLogs = "on"
 
 // room needed on the PC: adb and fastboot, the installer image (~35 MB), the boot image (~21 MB), the window's data. The
 // headset downloads and installs on its own storage.

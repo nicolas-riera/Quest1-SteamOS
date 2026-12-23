@@ -418,7 +418,7 @@ REQUIRED = [
 # lines a file of the image must hold: (path, regular expression, why)
 CONTENTS = [
     ("etc/quest1-tracking", r"^meta$", "Meta's 6DoF tracking from the first boot (device/install-image.sh)"),
-    ("etc/quest1/log.conf", r"^log=off$", "the install's default (update.py --logs off)"),
+    ("etc/quest1/log.conf", r"^log=on$", "the install's default (update.py --logs on)"),
     ("etc/ld.so.conf.d/usr-local.conf", r"^/usr/local/lib$", "our libraries' folder for the loader"),
 ]
 

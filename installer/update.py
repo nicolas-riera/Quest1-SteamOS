@@ -750,7 +750,7 @@ def main():
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
     ap.add_argument("--accept-wipe", action="store_true", help="fresh: everything on the device is erased")
-    ap.add_argument("--logs", choices=("on", "off"), default="off", help="fresh: our logs (off; on for closed testing)")
+    ap.add_argument("--logs", choices=("on", "off"), default="on", help="fresh: our logs (on unless asked off)")
     ap.add_argument("--channel", choices=CHANNELS, help="take the last release (stable) or the version being tested; an "
                     "install from the test channel stays on it")
     ap.add_argument("--base", help="where manifest.json and our binaries are")

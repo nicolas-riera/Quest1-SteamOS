@@ -69,3 +69,20 @@ def test_no_core_with_the_logs_off(tmp_path, conf, written):
     # a full disk under the test drops it too: only then may a wanted core be missing
     if "low disk" not in (tmp_path / "kmsg").read_text():
         assert len(cores) == written
+
+
+@pytest.mark.skipif(not shutil.which("zstd") or not shutil.which("flock"), reason="needs zstd and flock")
+def test_cores_bounded_in_bytes(tmp_path):
+    text = open(os.path.join(ROOT, "device/holo-perf.sh"), encoding="utf-8").read()
+    script = re.search(r"^cat > /usr/local/sbin/q1-core <<'EOF'\n(.*?)^EOF$", text, re.S | re.M).group(1)
+    (tmp_path / "q1-core").write_text(script)
+    cores = tmp_path / "cores"
+    cores.mkdir()
+    old = cores / "core.old.1.1.zst"
+    old.write_bytes(b"x" * 1000)
+    os.utime(old, (1, 1))
+    env = dict(os.environ, CORES=str(cores), CONF=str(tmp_path / "none"), KMSG=str(tmp_path / "kmsg"),
+               RUNDIR=str(tmp_path), PROC=str(tmp_path / "proc"), CORES_MAX="500")
+    subprocess.run(["sh", str(tmp_path / "q1-core"), "42", "11", "1000", "vrserver"], input=b"memory", env=env, check=True)
+    if "low disk" not in (tmp_path / "kmsg").read_text():
+        assert [p.name for p in cores.glob("core.*")] == ["core.vrserver.42.1000.zst"]
