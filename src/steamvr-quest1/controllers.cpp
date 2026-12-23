@@ -28,6 +28,7 @@
 #include "controllers.h"
 #include "battery.h"
 #include "chaperone_frame.h"
+#include "hand_draw.h"
 #include "hands.h"
 #include "handviz_shm.h"
 #include "quest1_hmd_pose.h"
@@ -66,64 +67,9 @@ static void CLog(const char *fmt, ...)
 	VRDriverLog()->Log(buf);
 }
 
-// --- small rigid-transform helpers ---------------------------------------------------------------------
-
 namespace {
 
-struct Quat
-{
-	double w = 1, x = 0, y = 0, z = 0;
-};
-struct Vec
-{
-	double x = 0, y = 0, z = 0;
-};
-struct Xform
-{
-	Quat r;
-	Vec t;
-};
-
-Quat Mul(const Quat &a, const Quat &b)
-{
-	return {a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-	        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w};
-}
-Quat Conj(const Quat &q) { return {q.w, -q.x, -q.y, -q.z}; }
-Vec Rotate(const Quat &q, const Vec &v)
-{
-	// v + 2w(u x v) + 2u x (u x v)
-	Vec u{q.x, q.y, q.z};
-	Vec c{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
-	Vec cc{u.y * c.z - u.z * c.y, u.z * c.x - u.x * c.z, u.x * c.y - u.y * c.x};
-	return {v.x + 2 * (q.w * c.x + cc.x), v.y + 2 * (q.w * c.y + cc.y), v.z + 2 * (q.w * c.z + cc.z)};
-}
-Quat RotX(double deg)
-{
-	double h = deg * M_PI / 360.0;
-	return {cos(h), sin(h), 0, 0};
-}
-Xform Compose(const Xform &a, const Xform &b)
-{
-	Vec t = Rotate(a.r, b.t);
-	return {Mul(a.r, b.r), {t.x + a.t.x, t.y + a.t.y, t.z + a.t.z}};
-}
-Xform Inverse(const Xform &a)
-{
-	Quat c = Conj(a.r);
-	Vec t = Rotate(c, a.t);
-	return {c, {-t.x, -t.y, -t.z}};
-}
-Vec Lerp(const Vec &a, const Vec &b, double f) { return {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z)}; }
-//! normalized linear interpolation, the shorter way: close to a slerp for the few degrees between two hand samples
-Quat NLerp(const Quat &a, Quat b, double f)
-{
-	if (a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z < 0)
-		b = {-b.w, -b.x, -b.y, -b.z};
-	Quat q{a.w + f * (b.w - a.w), a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), a.z + f * (b.z - a.z)};
-	const double n = sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
-	return n > 1e-9 ? Quat{q.w / n, q.x / n, q.y / n, q.z / n} : a;
-}
+using namespace q1hand; // the rigid-transform helpers (hand_draw.h)
 
 double MonoSeconds()
 {
