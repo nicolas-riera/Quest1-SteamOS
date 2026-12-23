@@ -134,7 +134,7 @@ def unit(name):
     return re.search(r"cat > \$U/%s <<'E'\n(.*?)\nE\n" % re.escape(name), SCRIPT, re.S).group(1)
 
 
-@pytest.mark.parametrize("name", ["quest1-share.socket", "quest1-pair.socket"])
+@pytest.mark.parametrize("name", ["quest1-share.socket", "quest1-pair.socket", "quest1-usb-shell.socket"])
 def test_the_cable_only(name):
     # an address is not enough: Linux takes a connection to usb0's address that comes in by the Wi-Fi
     u = unit(name)

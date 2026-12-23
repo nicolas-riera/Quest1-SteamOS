@@ -6,7 +6,7 @@
     quest1-pc key add "ssh-..."       lets the owner of that key in (root, by ssh); key remove "ssh-...", key list
     quest1-pc share open              its files, as a disk of the PC: JSON with the share's name, user and password
     quest1-pc share close | status
-    quest1-pc serve pair | share      (the services, started by systemd's sockets on the USB cable)
+    quest1-pc serve pair | share | shell      (the services, started by systemd's sockets on the USB cable)
 
 A PC that has no key yet sends one line to port 8078, its public key (or nothing), and gets one line back: info.
 
@@ -309,6 +309,13 @@ def smbd(conn):
     os.execve("/usr/bin/smbd", ["smbd", "--configfile=" + CONF], dict(os.environ, LD_PRELOAD=LINKS))
 
 
+def shell(conn):
+    """The rescue shell: the initramfs's busybox."""
+    for fd in (0, 1, 2):
+        os.dup2(conn.fileno(), fd)
+    os.execv("/run/holo-init/busybox", ["busybox", "telnetd", "-i", "-l", "/run/holo-init/sh"])
+
+
 def serve_each(listener, start, linger=10):
     """A process per connection, until none is left; systemd listens again then. (Its own Accept=yes needs SO_COOKIE: kernel
     4.12.)"""
@@ -398,9 +405,9 @@ def main(a):
         if not key:
             sys.exit("quest1-pc: not a public key")
         change_key(key, a[1] == "add")
-    elif len(a) == 2 and a[0] == "serve" and a[1] in ("pair", "share"):
+    elif len(a) == 2 and a[0] == "serve" and a[1] in ("pair", "share", "shell"):
         # (StandardInput=socket: the listening socket)
-        {"pair": serve_pair, "share": lambda s: serve_each(s, smbd)}[a[1]](
+        {"pair": serve_pair, "share": lambda s: serve_each(s, smbd), "shell": lambda s: serve_each(s, shell)}[a[1]](
             socket.socket(fileno=os.dup(0)))
     elif len(a) == 2 and a[0] == "share" and a[1] in ("open", "close", "status"):
         print(json.dumps({"open": share_open, "close": share_close, "status": share_status}[a[1]]()))

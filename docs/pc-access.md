@@ -111,6 +111,14 @@ On the development headset, Steam and SteamVR running, from Windows 11 (26300) o
 - **systemd's `Accept=yes` does not work on this kernel** (ENOPROTOOPT: it wants SO_COOKIE, kernel 4.12): the connection is dropped
   without a word in the journal. `quest1-pc serve` accepts them itself.
 
+### The rescue shell was open to the Wi-Fi
+
+The initramfs leaves a telnet daemon on 192.168.77.1:23, root without a password. Bound to an address and not to an interface, it answered
+from any network the headset is on: from a made-up second network (a network namespace with a route to 192.168.77.1), `id -u` gave
+0. Somebody on the same Wi-Fi only had to add that route. `quest1-usb-shell.socket` takes its place on `usb0` once systemd is up;
+from the same made-up network it is refused now, like the other ports. Between the start of the Wi-Fi's network and that socket nothing
+was measured, but sockets start before NetworkManager.
+
 ## Why not USB MTP
 
 What a phone does. No network, no password, no package of 13 MB. Not built, for what it cannot do:
