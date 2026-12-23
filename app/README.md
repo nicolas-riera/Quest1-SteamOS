@@ -23,8 +23,21 @@ headset: [installer/README.md](../installer/README.md).
 ## A new language
 
 Copy `lang/en.json` to `lang/<code>.json` (`de.json`, `pt-BR.json`), translate the values, set `language-name` and
-`language-code`. That is all: the build finds the file and the app offers it. What a language does not have shows in English.
-`cargo test` says when a key is unknown or a `{0}` is missing.
+`language-code`. That is all: the build finds the file and the app offers it. `cargo test` says when a key is unknown or not
+translated, or a `{0}` is missing. A system language that needs more than its two letters to find its file (Chinese, the two
+Spanish and Portuguese, Norwegian) is in `src/lang.rs`.
+
+The app speaks the languages of Steam but Arabic. English and French are written by the project; **the others were translated by
+an AI and nobody of the project reads them: corrections are welcome**, as an issue or a change of the JSON file.
+
+Arabic is written from right to left, and Slint 1.19 cannot mirror a window: texts would stay on the left, pages and bars would
+run the wrong way, and a sentence that starts with "SteamOS" would be put in the wrong order.
+
+Thai writes its words without spaces and Slint does not find them: `th.json` holds zero-width spaces (U+200B) between words,
+where a line may break.
+
+Figtree only has Latin letters: the other writings come from the system's fonts (on Linux, `fonts-noto-core` and
+`fonts-noto-cjk` or the like must be installed, as they are on a desktop made for them).
 
 ## Build
 

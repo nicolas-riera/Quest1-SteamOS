@@ -53,8 +53,8 @@ in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and no
 ## The design (2026-12-23)
 
 Drawn before any code, page by page, by the project's owner and Claude. The mockup is in French, as it was made; the game covers in
-the background of two pages are replaced by plain tiles here. The app itself speaks French and English, and any other language
-once its JSON file is in [`app/lang/`](../app/lang).
+the background of two pages are replaced by plain tiles here. The app itself speaks the languages of Steam but Arabic, from
+the JSON files of [`app/lang/`](../app/lang) ([app/README.md](../app/README.md), "A new language").
 
 ### Rules
 

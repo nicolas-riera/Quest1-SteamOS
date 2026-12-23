@@ -393,25 +393,50 @@ export component Select {
         }
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { list.show(); } }
+    // no taller than eight names: the languages are many, the smallest window 600 px high
     list := PopupWindow {
         x: 0;
         y: root.height + 4px;
-        width: root.width;
-        height: col.preferred-height + 2px;
+        width: max(root.width, col.preferred-width + 2px);
+        height: min(col.preferred-height, 320px) + 2px;
+        // a click in the list's margin or a drag of its bar must not close it
+        close-policy: PopupClosePolicy.close-on-click-outside;
         Rectangle {
             background: Theme.deep;
             border-radius: 6px;
             border-width: 1px;
             border-color: Theme.border;
-            col := VerticalLayout {
-                padding: 1px;
-                for o[i] in root.options : Rectangle {
-                    height: 40px;
-                    border-radius: 5px;
-                    background: t.has-hover ? Theme.hover : transparent;
-                    Text { x: 15px; height: 100%; text: o; color: i == root.index ? Theme.accent : Theme.text; font-size: 16px; font-weight: 600; vertical-alignment: center; }
-                    t := TouchArea { mouse-cursor: pointer; clicked => { root.index = i; root.chosen(i); } }
+            flick := Flickable {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-width: self.width;
+                content-height: col.preferred-height;
+                // the choice in force is in sight when the list opens
+                init => { self.content-y = -clamp(root.index * 40px - self.height / 2 + 20px, 0px, max(0px, col.preferred-height - self.height)); }
+                col := VerticalLayout {
+                    width: flick.width;
+                    for o[i] in root.options : Rectangle {
+                        height: 40px;
+                        border-radius: 5px;
+                        background: t.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 15px;
+                            padding-right: 20px;
+                            Text { text: o; color: i == root.index ? Theme.accent : Theme.text; font-size: 16px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        t := TouchArea { mouse-cursor: pointer; clicked => { root.index = i; root.chosen(i); list.close(); } }
+                    }
                 }
+            }
+            if flick.content-height > flick.height + 1px : Rectangle {
+                x: parent.width - 8px;
+                width: 4px;
+                border-radius: 2px;
+                height: max(32px, flick.height * (flick.height / flick.content-height));
+                y: 1px + (flick.height - self.height) * (-flick.content-y / (flick.content-height - flick.height));
+                background: Theme.outline;
             }
         }
     }

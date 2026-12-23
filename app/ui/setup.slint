@@ -236,7 +236,8 @@ export component Checks-page inherits Body {
                         Label { text: c.name; font-weight: 600; }
                         if c.help != "" : Label { text: c.help; }
                     }
-                    Label { text: c.value; color: c.ok || c.busy ? Theme.dim : Theme.bad; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
+                    // (Japanese and Chinese may wrap anywhere: without a floor a long help squeezes the value into a column of characters)
+                    Label { min-width: min(self.preferred-width, root.inner * 0.35); text: c.value; color: c.ok || c.busy ? Theme.dim : Theme.bad; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
                 }
             }
         }
@@ -264,25 +265,28 @@ export component Locked-page inherits Body {
     }
 }
 
-component Fact inherits HorizontalLayout {
-    in property <string> name;
-    in property <string> value;
-    spacing: 16px;
-    Label { text: root.name; color: Theme.dim; width: 80px; }
-    Label { text: root.value; wrap: word-wrap; horizontal-stretch: 1; }
-}
-
 component Yes inherits Card {
     border-width: 1px;
     border-color: Theme.accent;
     gap: 16px;
     Label { text: T.backup-yes; font-size: 20px; font-weight: 600; }
     Label { text: T.backup-yes-text; }
-    VerticalLayout {
-        spacing: 8px;
-        Fact { name: T.size; value: App.backup-size; }
-        Fact { name: T.duration; value: App.backup-time; }
-        Fact { name: T.folder; value: App.backup-dir; }
+    // the names' column is as wide as the longest of them
+    GridLayout {
+        spacing-horizontal: 16px;
+        spacing-vertical: 8px;
+        Row {
+            Label { text: T.size; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+            Label { text: App.backup-size; horizontal-stretch: 1; }
+        }
+        Row {
+            Label { text: T.duration; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+            Label { text: App.backup-time; horizontal-stretch: 1; }
+        }
+        Row {
+            Label { text: T.folder; color: Theme.dim; min-width: 80px; horizontal-stretch: 0; wrap: no-wrap; }
+            Label { text: App.backup-dir; horizontal-stretch: 1; }
+        }
     }
     FlexboxLayout {
         spacing: 12px;

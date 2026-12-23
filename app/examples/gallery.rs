@@ -1,4 +1,4 @@
-//! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [fr|en] [dark|light] [page...]`.
+//! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [page...]`.
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
 use q1app::engine::work::{self, Course, Facts};
@@ -22,7 +22,7 @@ fn main() {
         match a.as_str() {
             "dark" => dark = 1,
             "light" => dark = 2,
-            "fr" | "en" => lang::choose(a),
+            a if lang::all().iter().any(|l| l.0 == a) => lang::choose(a),
             a => match a.split_once('x').map(|(x, y)| (x.parse(), y.parse())) {
                 Some((Ok(x), Ok(y))) => (w, h) = (x, y),
                 _ => only.push(a.to_string()),

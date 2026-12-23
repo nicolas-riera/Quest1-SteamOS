@@ -92,8 +92,33 @@ pub fn languages() -> Vec<SharedString> {
     std::iter::once(t("language-system")).chain(lang::all().into_iter().map(|l| l.1)).map(Into::into).collect()
 }
 
+/// Chinese, Japanese and Korean share their characters but draw many differently, and Slint does not tell the system which
+/// of them is shown: the system's font for the chosen one is put first, the others after it for the names in the language menu.
+/// Every other script comes from the system's own fallback.
+fn fonts(code: &str) {
+    use slint::fontique_012::{fontique, shared_collection};
+    // (language, Windows' font, macOS', the usual one on Linux, the scripts it speaks for)
+    const EAST: [(&str, [&str; 3], &[&str]); 4] = [
+        ("ja", ["Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP"], &["Hani", "Hira", "Kana"]),
+        ("zh-CN", ["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"], &["Hani", "Bopo"]),
+        ("zh-TW", ["Microsoft JhengHei UI", "PingFang TC", "Noto Sans CJK TC"], &["Hani", "Bopo"]),
+        ("ko", ["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR"], &["Hani", "Hang"]),
+    ];
+    let Some(own) = EAST.iter().find(|e| e.0 == code) else { return };
+    let mut all = shared_collection();
+    let families: Vec<_> = std::iter::once(own).chain(&EAST).flat_map(|e| e.1).filter_map(|n| all.family_id(n)).collect();
+    if families.is_empty() {
+        return;
+    }
+    for script in own.2 {
+        let script = fontique::Script::from_bytes(script.as_bytes().try_into().unwrap());
+        all.set_fallbacks(fontique::FallbackKey::new(script, None), families.iter().copied());
+    }
+}
+
 /// Every string of the pages, in the language chosen.
 pub fn speak(ui: &Main) {
+    fonts(lang::code());
     lang::fill(&ui.global::<T>(), t);
     ui.global::<App>().set_languages(model(languages()));
 }
