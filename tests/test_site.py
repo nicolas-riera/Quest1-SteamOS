@@ -1,5 +1,5 @@
 """The web page (site/, issue #90): plain files, no broken local link, one outside server (Steam's covers) and no other,
-and every language with every string, on a page of its own that a search engine can read."""
+and one page that changes its language by script, with every string in every language."""
 import functools
 import html.parser
 import http.server
@@ -35,25 +35,15 @@ def languages():
     return [code for code in re.findall(r"'([^']+)'", listed) if code != "en"]
 
 
-def page_names():
-    return {"en": "index.html", **{code: f"{code}/index.html" for code in languages()}}
-
-
-def test_the_language_pages_and_the_sitemap_are_up_to_date():
-    done = subprocess.run([sys.executable, str(ROOT / "tools" / "site_build.py"), "--check"], capture_output=True)
-    assert done.returncode == 0, done.stdout.decode() + done.stderr.decode()
-
-
-def test_what_the_pages_load_is_their_own():
+def test_what_the_page_loads_is_its_own():
     """Links to other sites are fine; what the browser fetches by itself is local, but for those two."""
-    for code, name in page_names().items():
-        page_text, folder = text(name), (SITE / name).parent
-        loaded = re.findall(r'<(?:script|img|source|video|audio|iframe)\b[^>]*?\s(?:src|poster|srcset)="([^"]+)"', page_text)
-        loaded += re.findall(r'<link rel="(?:stylesheet|icon|preload)"[^>]*?\shref="([^"]+)"', page_text)
-        assert loaded, code
-        for ref in loaded:
-            assert not ref.startswith(("http:", "https:", "//", "data:")), ref
-            assert (folder / ref).is_file(), (code, ref)
+    page = text("index.html")
+    loaded = re.findall(r'<(?:script|img|source|video|audio|iframe)\b[^>]*?\s(?:src|poster|srcset)="([^"]+)"', page)
+    loaded += re.findall(r'<link rel="(?:stylesheet|icon|preload)"[^>]*?\shref="([^"]+)"', page)
+    assert loaded
+    for ref in loaded:
+        assert not ref.startswith(("http:", "https:", "//", "data:")), ref
+        assert (SITE / ref).is_file(), ref
     for ref in re.findall(r'url\(["\']?([^"\')]+)', text("style.css")):
         assert (SITE / ref).is_file(), ref
     for script in ("site.js", "theme.js", "people.js"):
@@ -64,20 +54,35 @@ def test_what_the_pages_load_is_their_own():
 
 
 def test_local_links_and_anchors_exist():
-    for code, name in page_names().items():
-        page_text, folder = text(name), (SITE / name).parent
-        ids = re.findall(r'\sid="([^"]+)"', page_text)
-        assert len(ids) == len(set(ids)), "an id is used twice"
-        assert "top" not in ids  # #top is the browser's own name for the top of a page
-        for ref in re.findall(r'<a\b[^>]*?\shref="([^"]+)"', page_text):
-            if ref.startswith("#"):
-                assert ref == "#top" or ref[1:] in ids, (code, ref)
-            elif not ref.startswith("https:"):
-                assert (folder / ref).exists(), (code, ref)
+    page = text("index.html")
+    ids = re.findall(r'\sid="([^"]+)"', page)
+    assert len(ids) == len(set(ids)), "an id is used twice"
+    assert "top" not in ids  # #top is the browser's own name for the top of a page
+    for ref in re.findall(r'<a\b[^>]*?\shref="([^"]+)"', page):
+        if ref.startswith("#"):
+            assert ref == "#top" or ref[1:] in ids, ref
+        elif not ref.startswith(("https:", "?lang=")):
+            assert (SITE / ref).exists(), ref
+
+
+def test_nothing_is_left_of_the_pages_per_language():
+    for code in languages() + ["en"]:
+        assert not (SITE / code).exists(), code
+    assert sorted(p.name for p in SITE.glob("*.html")) == ["404.html", "index.html"]
+    assert 'rel="alternate"' not in text("index.html")
+    assert not (ROOT / "tools" / "site_build.py").exists()
+
+
+def test_the_menu_and_the_old_addresses_have_every_language():
+    menu = re.findall(r'<a href="\?lang=([\w-]+)" lang="([\w-]+)" data-lang="([\w-]+)"', text("index.html"))
+    assert all(a == b == c for a, b, c in menu)
+    assert [code for code, _, _ in menu] == ["en"] + languages()
+    listed = re.search(r"var langs = \[([^\]]+)\]", text("404.html")).group(1)
+    assert re.findall(r"'([^']+)'", listed) == languages()
 
 
 def test_every_language_has_every_string():
-    keys = set(re.findall(MARKS, text("index.html"))) | {"language"}  # the menu's name, written by site_build.py
+    keys = set(re.findall(MARKS, text("index.html"))) | {"language"}  # the menu's name, asked for by site.js
     assert sorted(languages()) == sorted(p.stem for p in (SITE / "lang").glob("*.json"))
     for code in languages():
         table = json.loads(text(f"lang/{code}.json"))
@@ -94,46 +99,93 @@ def test_no_placeholder_is_lost():
 
 
 def test_the_app_pictures_are_there_in_every_language():
-    for code, name in page_names().items():
-        pages = re.findall(r'data-app="([^"]+)"', text(name))
-        assert pages
+    pages = re.findall(r'data-app="([^"]+)"', text("index.html"))
+    assert pages
+    for code in ["en"] + languages():
         for page in pages:
             for file in (page, page + "-s"):  # the window of a PC, and a narrow one for phones
-                assert f"assets/app/{code}/{file}.webp" in text(name), (code, file)
                 assert (SITE / f"assets/app/{code}/{file}.webp").is_file(), (code, file)
 
 
 def test_what_a_search_engine_reads():
-    names = page_names()
-    urls, alternates, titles = {}, {}, {}
-    for code, name in names.items():
-        page = text(name)
-        assert f'<html lang="{code}">' in page
-        assert "noindex" not in page
-        assert len(re.findall(r"<h1\b", page)) == 1, code
-        assert all(re.search(r'\salt="', img) for img in re.findall(r"<img\b[^>]*>", page)), code
-        urls[code] = re.findall(r'<link rel="canonical" href="([^"]+)">', page)
-        assert len(urls[code]) == 1, code
-        urls[code] = urls[code][0]
-        alternates[code] = dict(re.findall(r'<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">', page))
-        titles[code] = (re.search(r"<title[^>]*>([^<]+)</title>", page)[1],
-                        re.search(r'<meta name="description"[^>]*content="([^"]+)"', page)[1])
-        for wanted in ("og:title", "og:description", "og:url", "og:image", "twitter:card"):
-            assert f'"{wanted}"' in page, (code, wanted)
-        data = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', page)[1])
-        assert data["url"] == urls[code] and data["inLanguage"] == code
-    base = urls["en"]
+    page = text("index.html")
+    assert '<html lang="en">' in page
+    assert "noindex" not in page
+    assert len(re.findall(r"<h1\b", page)) == 1
+    assert all(re.search(r'\salt="', img) for img in re.findall(r"<img\b[^>]*>", page))
+    urls = re.findall(r'<link rel="canonical" href="([^"]+)">', page)
+    assert len(urls) == 1
+    base = urls[0]
     assert base.startswith("https://") and base.endswith("/")
-    assert urls == {code: base if code == "en" else f"{base}{code}/" for code in names}
-    for code in names:  # every page names every page, itself included, and English for the rest
-        assert alternates[code] == {**urls, "x-default": base}, code
-    assert len(set(titles.values())) > len(names) // 2  # translated, not copied
+    for wanted in ("og:title", "og:description", "og:url", "og:image", "twitter:card"):
+        assert f'"{wanted}"' in page, wanted
+    assert f'<meta property="og:url" content="{base}">' in page
+    data = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', page)[1])
+    assert data["url"] == base and data["inLanguage"] == "en"
     assert (SITE / "assets" / "og.jpg").is_file()
     sitemap = xml.etree.ElementTree.parse(SITE / "sitemap.xml").getroot()
-    space = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9", "x": "http://www.w3.org/1999/xhtml"}
-    listed = {u.find("s:loc", space).text: {a.get("hreflang"): a.get("href") for a in u.findall("x:link", space)}
-              for u in sitemap.findall("s:url", space)}
-    assert listed == {urls[code]: {**urls, "x-default": base} for code in names}
+    assert [loc.text for loc in sitemap.iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")] == [base]
+
+
+# theme.js with a made-up browser: what it picks, what it keeps, what it leaves in the address
+_THEME = """
+const [file, cases] = [process.argv[1], JSON.parse(process.argv[2])];
+const source = require('fs').readFileSync(file, 'utf8');
+console.log(JSON.stringify(cases.map((c) => {
+  const store = c.stored ? { 'q1-lang': c.stored } : {};
+  const root = { lang: 'en', dataset: {}, classList: { add() {}, remove() {} } };
+  let address = null;
+  const storage = { getItem: (k) => { if (c.private) throw 0; return store[k] || null; },
+                    setItem: (k, v) => { if (c.private) throw 0; store[k] = v; } };
+  new Function('document', 'navigator', 'localStorage', 'location', 'history', 'addEventListener', 'setTimeout', 'scrollTo', source)(
+    { documentElement: root }, { languages: c.browser || [] }, storage,
+    { search: c.search || '', hash: c.hash || '', pathname: '/Quest1-SteamOS/' },
+    { replaceState: (a, b, url) => { address = url; } }, () => {}, () => {}, () => {});
+  return { lang: root.dataset.lang, kept: store['q1-lang'] || null, address };
+})));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no Node to run theme.js")
+def test_which_language_is_picked():
+    def browser(*tags):
+        return {"browser": list(tags)}
+
+    cases = [(browser(tag), want) for tag, want in (
+        ("fr-FR", "fr"), ("de", "de"), ("es-ES", "es"), ("es", "es"), ("es-MX", "es-419"), ("es-419", "es-419"),
+        ("pt-BR", "pt-BR"), ("pt-PT", "pt"), ("zh", "zh-CN"), ("zh-Hans-CN", "zh-CN"), ("zh-TW", "zh-TW"),
+        ("zh-Hant", "zh-TW"), ("zh-HK", "zh-TW"), ("nb-NO", "nb"), ("no", "nb"), ("nn-NO", "nb"), ("ja-JP", "ja"),
+        ("xx", "en"), ("en-US", "en"))]
+    cases += [(browser("xx", "de-AT"), "de"), ({}, "en"), ({"stored": "ja", "browser": ["fr"]}, "ja"),
+              ({"stored": "en", "browser": ["fr"]}, "en"), ({"stored": "zz", "browser": ["fr"]}, "fr"),
+              ({"private": True, "browser": ["fr"]}, "fr"), ({"search": "?lang=de", "stored": "ja"}, "de"),
+              ({"search": "?lang=zz", "stored": "ja", "browser": ["fr"]}, "en"),
+              ({"search": "?a=1&lang=zh-TW&b=2", "hash": "#faq"}, "zh-TW")]
+    done = subprocess.run(["node", "-e", _THEME, str(SITE / "theme.js"), json.dumps([c for c, _ in cases])],
+                          capture_output=True, check=True)
+    got = json.loads(done.stdout)
+    for (case, want), result in zip(cases, got):
+        assert result["lang"] == want, case
+    assert got[-3] == {"lang": "de", "kept": "de", "address": "/Quest1-SteamOS/"}
+    assert got[-2] == {"lang": "en", "kept": "ja", "address": "/Quest1-SteamOS/"}
+    assert got[-1]["address"] == "/Quest1-SteamOS/?a=1&b=2#faq"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no Node to run 404.html")
+def test_old_addresses_lead_to_the_page():
+    code = """
+const script = require('fs').readFileSync(process.argv[1], 'utf8').split('<script>')[1].split('</script>')[0];
+console.log(JSON.stringify(JSON.parse(process.argv[2]).map((pathname) => {
+  let to = null;
+  new Function('location', script)({ pathname, hash: '#faq', replace: (url) => { to = url; } });
+  return to;
+})));
+"""
+    old = [f"/Quest1-SteamOS/{c}/" for c in languages()]
+    others = ["/Quest1-SteamOS/fr", "/Quest1-SteamOS/pt-BR/index.html", "/Quest1-SteamOS/nothing/", "/Quest1-SteamOS/fr/x.png"]
+    done = subprocess.run(["node", "-e", code, str(SITE / "404.html"), json.dumps(old + others)], capture_output=True, check=True)
+    assert json.loads(done.stdout) == [f"/Quest1-SteamOS/?lang={c}#faq" for c in languages()] + [
+        "/Quest1-SteamOS/?lang=fr#faq", "/Quest1-SteamOS/?lang=pt-BR#faq", None, None]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="no Node to run people.js")
@@ -182,8 +234,8 @@ def served():
             server.shutdown()
 
 
-def test_every_page_gets_everything_it_points_at(served):
-    """Each language's page over HTTP: every picture, film, font, script and link answers 200 with something in it."""
+def test_the_page_gets_everything_it_points_at(served):
+    """The page over HTTP: every picture, film, font, script, link and language file answers 200 with something in it."""
     seen = {}
 
     def fetch(url):
@@ -194,16 +246,17 @@ def test_every_page_gets_everything_it_points_at(served):
 
     fonts = [served + ref for ref in re.findall(r'url\(["\']?([^"\')]+)', text("style.css"))]
     assert fonts
-    for code, name in page_names().items():
-        page = served + name
-        parser = _Refs()
-        parser.feed(fetch(page)[1].decode("utf-8"))
-        assert parser.found, code
-        for url in [urllib.parse.urljoin(page, ref) for ref in parser.found] + fonts:
-            status, body = fetch(url)
-            assert status == 200 and body, (code, url)
-            if url.endswith(".webp"):
-                assert body[:4] == b"RIFF" and body[8:12] == b"WEBP", (code, url)
+    parser = _Refs()
+    parser.feed(fetch(served)[1].decode("utf-8"))
+    assert parser.found
+    spoken = [served + f"lang/{code}.json" for code in languages()]
+    shots = [served + f"assets/app/{code}/{page}{size}.webp" for code in languages()
+             for page in re.findall(r'data-app="([^"]+)"', text("index.html")) for size in ("", "-s")]
+    for url in [urllib.parse.urljoin(served, ref) for ref in parser.found] + fonts + spoken + shots:
+        status, body = fetch(url)
+        assert status == 200 and body, url
+        if url.endswith(".webp"):
+            assert body[:4] == b"RIFF" and body[8:12] == b"WEBP", url
 
 
 def _chrome():
@@ -221,8 +274,9 @@ def _chrome():
 @pytest.mark.skipif(bool(os.environ.get("CI")) and not sys.platform.startswith("linux"),
                     reason="Chrome on GitHub's macOS and Windows machines takes over 10 minutes for it; Linux's does it")
 def test_every_picture_shows_in_a_browser(served):
-    """tests/site_browser.mjs opens each language's page in Chrome: no picture without a size, no film or font that fails."""
-    done = subprocess.run(["node", str(ROOT / "tests" / "site_browser.mjs"), _chrome(), served, *page_names().values()],
+    """tests/site_browser.mjs opens the page in each language in Chrome: no picture without a size, no film or font that
+    fails."""
+    done = subprocess.run(["node", str(ROOT / "tests" / "site_browser.mjs"), _chrome(), served, "en", *languages()],
                           capture_output=True, timeout=600)
     if done.returncode == 77:
         pytest.skip("this Node has no WebSocket")
