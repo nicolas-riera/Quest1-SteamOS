@@ -26,24 +26,24 @@ struct Direct
 
 	int Census(const Img &a, int x, int y, int k) const
 	{
-		const int i = k < 12 ? k : k + 1, xx = std::max(0, std::min(W - 1, x + i % 5 - 2)), yy = std::max(0, std::min(H - 1, y + i / 5 - 2));
+		const int i = k < 4 ? k : k + 1, xx = std::max(0, std::min(W - 1, x + i % 3 - 1)), yy = std::max(0, std::min(H - 1, y + i / 3 - 1));
 		return a[yy * W + xx] + p.censusMargin < a[y * W + x];
 	}
 	void Run(const Img &l, const Img &r, const Img &il, const Img &ir, std::vector<uint16_t> &disp, Img &conf)
 	{
-		std::vector<int> cl((size_t)W * H * 24), cr(cl.size()), raw((size_t)W * H * D);
+		std::vector<int> cl((size_t)W * H * 8), cr(cl.size()), raw((size_t)W * H * D);
 		for (int y = 0; y < H; y++)
 			for (int x = 0; x < W; x++)
-				for (int k = 0; k < 24; k++)
-					cl[(y * W + x) * 24 + k] = Census(l, x, y, k), cr[(y * W + x) * 24 + k] = Census(r, x, y, k);
+				for (int k = 0; k < 8; k++)
+					cl[(y * W + x) * 8 + k] = Census(l, x, y, k), cr[(y * W + x) * 8 + k] = Census(r, x, y, k);
 		for (int y = 0; y < H; y++)
 			for (int x = 0; x < W; x++)
 				for (int d = 0; d < D; d++) {
 					int n = SgmMatcher::kNeutral;
 					if (x - d >= 0 && il[y * W + x] && ir[y * W + x - d]) {
 						n = 0;
-						for (int k = 0; k < 24; k++)
-							n += cl[(y * W + x) * 24 + k] != cr[(y * W + x - d) * 24 + k];
+						for (int k = 0; k < 8; k++)
+							n += 3 * (cl[(y * W + x) * 8 + k] != cr[(y * W + x - d) * 8 + k]);
 					}
 					raw[(y * W + x) * D + d] = n;
 				}
@@ -140,7 +140,7 @@ int main()
 		Direct ref;
 		ref.W = 40 + Rand() % 60, ref.H = 20 + Rand() % 30, ref.D = 16 * (1 + c % 4);
 		if (c >= 8)
-			ref.p.censusMargin = 2, ref.p.p1 = 9, ref.p.p2 = 60, ref.p.p2min = 20, ref.p.p2slope = 3, ref.p.margin = 0;
+			ref.p.censusMargin = 1, ref.p.p1 = 9, ref.p.p2 = 60, ref.p.p2min = 20, ref.p.p2slope = 3, ref.p.margin = 0;
 		Img l, r, il, ir, confA, confB((size_t)ref.W * ref.H), own((size_t)ref.W * ref.H);
 		std::vector<uint16_t> a, b((size_t)ref.W * ref.H);
 		SgmMatcher m;
@@ -185,6 +185,33 @@ int main()
 		CHECK("the square in front has its own depth", squareOk > square * 9 / 10);
 		CHECK("the two pictures fit there: under a census bit a pixel", misfit < square * 9 / 4);
 		CHECK("where there is no texture, nothing wrong is claimed", flatWrong == 0);
+	}
+	{ // (2728 of 3744 with the 5x5 census and the prices until 2026-12-23) a forearm: 9 pixels wide, 8 pixels nearer than the wall at the top and 24 at the bottom, little texture, both pictures' noise
+		const int W = 128, H = 60;
+		Img tex((size_t)(W + 64) * H), l((size_t)W * H), r(l), in((size_t)W * H, 255), conf(l), own(l);
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W + 64; x++)
+				tex[y * (W + 64) + x] = (uint8_t)(Rand() % 24);
+		int right = 0, all = 0;
+		for (int turn = 0; turn < 8; turn++) {
+			auto arm = [&](int x, int y, int shift) { const int u = x + shift - 60 - y / 8; return u >= 0 && u < 9 ? 128 + tex[y * (W + 64) + 100 + u] / 6 : -1; };
+			for (int y = 0; y < H; y++)
+				for (int x = 0; x < W; x++) {
+					const int d = 10 + y * 16 / H, a = arm(x, y, 0), b = arm(x, y, d);
+					l[y * W + x] = (uint8_t)((a >= 0 ? a : 100 + tex[y * (W + 64) + x]) + Rand() % 4);
+					r[y * W + x] = (uint8_t)((b >= 0 ? b : 100 + tex[y * (W + 64) + x + 2]) + Rand() % 4);
+				}
+			SgmMatcher m;
+			m.Configure(SgmMatcher::Params(), W, H, 48);
+			std::vector<uint16_t> d((size_t)W * H);
+			m.Run(l.data(), r.data(), in.data(), in.data(), d.data(), conf.data(), own.data());
+			for (int y = 4; y < H - 4; y++)
+				for (int x = 0; x < W; x++)
+					if (arm(x, y, 0) >= 0)
+						all++, right += abs(d[y * W + x] - (10 + y * 16 / H) * 16) <= 16;
+		}
+		printf("a slanted forearm: %d of %d pixels right\n", right, all);
+		CHECK("a slanted forearm is matched as it goes", right > all * 85 / 100);
 	}
 	return failed ? 1 : 0;
 }
