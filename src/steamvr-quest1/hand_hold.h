@@ -2,6 +2,9 @@
 // (controllers_update.cpp). Nothing here but the decision: tested by test_hand_hold.cpp.
 #pragma once
 
+#include <math.h>
+#include <stdint.h>
+
 namespace q1hand
 {
 
@@ -35,12 +38,159 @@ public:
 	}
 };
 
+//! A controller's motion over the last kWindowS: whether it lies somewhere or a hand holds it. 2026-12-23 (user: the
+//! headset must not switch to the hands when nothing is touched but a hand is on a controller, the Windows Mixed Reality
+//! ones having no touch sensors; and the controllers must not be switched off to look): the hands mode cannot be asked
+//! first, so the controller's own IMU has to say it. A threshold on each sample (under 0.03 rad/s for 2 s until then) let a
+//! controller held steady pass (~0.05 rad/s, not at every sample), and a table that shakes never pass. A hand is never
+//! still: it trembles (6-12 Hz) and it does not keep one tilt. A table that shakes turns the controller as fast, but
+//! brings it back to the same tilt. So the samples are averaged over kBinS (which takes out a fan's 30-100 Hz), and:
+//! - the tilt (the up direction in the controller's frame, which a gyroscope's bias does not move) wandering over kWander
+//!   is a hand;
+//! - a tremor (RMS of the turn rate around its mean) with a tilt that wanders at all (kTremorWander) is one too;
+//! - without a tilt (a controller Meta's cameras have not seen yet: only libossdk's turn rate), the tremor alone.
+//! The thresholds rest on two figures (a controller on a table turns at 0.00-0.01 rad/s, held still at ~0.05) and on
+//! synthetic signals (test_hand_hold.cpp), not on recordings: to check worn (docs/hand-tracking.md).
+constexpr double kBinS = 0.04;
+constexpr double kWindowS = 2.0;
+constexpr double kTremorRms = 0.015;     //!< rad/s
+constexpr double kTremorWanderDeg = 0.15; //!< with a tremor
+constexpr double kWanderDeg = 0.6;        //!< alone
+constexpr double kTurnMean = 0.1;         //!< rad/s: it turns steadily (a WMR gyroscope's bias left over is under 0.04)
+constexpr double kNoTiltMean = 0.03;      //!< rad/s, the mean turn rate without a tilt
+
+struct Stillness
+{
+	bool known = false;  //!< kWindowS of samples are there
+	bool moving = false; //!< a hand, by the figures below
+	double rms = 0;      //!< rad/s, the turn rate around its mean
+	double mean = 0;     //!< rad/s, the mean turn (the rate's magnitude without a tilt)
+	double wanderDeg = 0; //!< the tilt's furthest from its mean; 0 without a tilt
+};
+
+class Motion
+{
+	static constexpr int kBins = 64, kUsed = (int)(kWindowS / kBinS);
+	struct Bin
+	{
+		int64_t id = -1;
+		int n = 0, tilts = 0;
+		double w[3] = {}, up[3] = {};
+	} bin[kBins];
+
+public:
+	void Reset()
+	{
+		for (Bin &b : bin)
+			b = Bin();
+	}
+	//! t: seconds; w: rad/s, any one frame; up: the world's up in the controller's frame, or null when not known
+	void Add(double t, const double w[3], const double *up)
+	{
+		const int64_t id = (int64_t)floor(t / kBinS);
+		Bin &b = bin[id % kBins];
+		if (b.id != id)
+			b = Bin(), b.id = id;
+		b.n++;
+		for (int k = 0; k < 3; k++)
+			b.w[k] += w[k];
+		if (up) {
+			b.tilts++;
+			for (int k = 0; k < 3; k++)
+				b.up[k] += up[k];
+		}
+	}
+	Stillness At(double now) const
+	{
+		Stillness s;
+		const int64_t at = (int64_t)floor(now / kBinS);
+		auto in = [&](const Bin &b) { return b.n && b.id > at - kUsed && b.id <= at + 2; };
+		int n = 0, tilts = 0;
+		int64_t first = at;
+		double w[3] = {}, up[3] = {};
+		for (const Bin &b : bin) {
+			if (!in(b))
+				continue;
+			n++;
+			first = b.id < first ? b.id : first;
+			for (int k = 0; k < 3; k++)
+				w[k] += b.w[k] / b.n;
+			if (b.tilts) {
+				tilts++;
+				for (int k = 0; k < 3; k++)
+					up[k] += b.up[k] / b.tilts;
+			}
+		}
+		if (!n)
+			return s;
+		// a WMR controller at rest sends 20 samples a second: half of the bins is enough
+		s.known = n >= kUsed / 2 && (at - first) * kBinS > 0.9 * kWindowS;
+		for (int k = 0; k < 3; k++)
+			w[k] /= n;
+		s.mean = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+		const double len = sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+		const bool tilt = tilts >= n / 2 && len > 0;
+		double sq = 0;
+		for (const Bin &b : bin) {
+			if (!in(b))
+				continue;
+			for (int k = 0; k < 3; k++) {
+				const double d = b.w[k] / b.n - w[k];
+				sq += d * d;
+			}
+			if (tilt && b.tilts) {
+				const double l = sqrt(b.up[0] * b.up[0] + b.up[1] * b.up[1] + b.up[2] * b.up[2]);
+				const double c = l > 0 ? (b.up[0] * up[0] + b.up[1] * up[1] + b.up[2] * up[2]) / (l * len) : 1;
+				const double a = acos(c > 1 ? 1 : c < -1 ? -1 : c) * 180 / 3.14159265358979323846;
+				s.wanderDeg = a > s.wanderDeg ? a : s.wanderDeg;
+			}
+		}
+		s.rms = sqrt(sq / n);
+		s.moving = tilt ? s.mean > kTurnMean || s.wanderDeg > kWanderDeg ||
+		                      (s.rms > kTremorRms && s.wanderDeg > kTremorWanderDeg)
+		                : s.mean > kNoTiltMean || s.rms > kTremorRms;
+		return s;
+	}
+};
+
 //! How long a controller must have been quiet to count as put down. 2026-12-23 (user): at the start, one controller and one
 //! hand. The controllers were in the hands, not moving, and had not been seen by the cameras yet: with no place known for
 //! them, the hand that held one was taken as a hand.
 inline double QuietNeeded(bool awake, bool placeKnown, double awakeS, double asleepS)
 {
 	return !awake ? asleepS : placeKnown ? awakeS : kUnseenQuietS;
+}
+
+//! Whether one controller is put down, for the switch to the hands: nothing on it for QuietNeeded, and, while it reports
+//! its motion, a whole window that says it lies (the window holds the putting down itself for kWindowS, so the hands come
+//! about that long after). awake false: it reports nothing (asleep, off, dead batteries). One never seen by the cameras
+//! counts its quiet from its last motion too.
+class PutDown
+{
+	double since = 0;
+
+public:
+	void Reset() { since = 0; }
+	//! How long it has been quiet
+	double For(double now) const { return since ? now - since : 0; }
+	bool Step(double now, bool touched, bool awake, bool placeKnown, const Stillness &m, double awakeS,
+	          double asleepS)
+	{
+		if (touched || (awake && !placeKnown && m.moving))
+			since = 0;
+		else if (!since)
+			since = now;
+		return since && now - since >= QuietNeeded(awake, placeKnown, awakeS, asleepS) &&
+		       (!awake || (m.known && !m.moving));
+	}
+};
+
+//! Whether a controller put down is still shown where it lies while the hands come: until either hand has been taken,
+//! and not when the hands were asked for. The change is for both hands together. 2026-12-23 (user): one hand and one
+//! controller at once at the start (the other controller stayed until its own hand was seen).
+inline bool ShowPutDown(bool havePose, bool leftHandTaken, bool rightHandTaken, bool manual)
+{
+	return havePose && !leftHandTaken && !rightHandTaken && !manual;
 }
 
 } // namespace q1hand

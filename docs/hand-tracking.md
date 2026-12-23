@@ -1078,3 +1078,62 @@ answer of 2026-12-04 was the scene application's.
 **A short loss of the hand: left as it is.** While the hand is lost (under 0.3 s) the driver publishes nothing. Drawn on from its
 last samples instead, the simulator's "reach, tracking lost" came out the same (error 66.9 and 67.4 mm, 60.6 and 61.0 on other
 seeds), so the driver was not changed.
+
+## 2026-12-23 The switch: a controller held still is not one put down
+
+**Why.** User: the headset must not switch to the hands when the controllers are put down and nothing is touched, but a
+hand is at a controller (mostly the Windows Mixed Reality ones, which have no touch sensors); and the controllers must not
+be switched off to look. Also: "at the start, sometimes a single controller and a single hand, and touching the controllers
+makes everything disappear, then brings back the controllers".
+
+**What looks.** Before the hands mode the cameras give no hands (section 2), so three ways were looked at:
+
+- *The controller's own motion* (taken). WMR: every IMU sample from q1wmrd (gyroscope with its bias removed, orientation).
+  Touch: Meta's turn rate and orientation through libossdk, Monado and OpenXR, at the driver's 90 Hz; libossdk gives no
+  rawer IMU.
+- *The HEADSET pictures of the default mode* (not taken). The cameras are monochrome, so there is no skin colour to look
+  for; telling a hand from a sofa around a controller would take a model, or motion between pictures with the head's own
+  taken out. Neither is small.
+- *Meta's hand engine fed HEADSET frames* (not taken). It runs inside trackingservice, which starts and feeds it by its
+  own states (sections 16-17): a second consumer of another frame type is a heavy, risky change.
+
+**The decision** (`hand_hold.h`, `Motion`): the last 2 s, averaged over 40 ms (which takes out a fan's 30-100 Hz). In a
+hand when any of these:
+
+| Figure | Over | Why |
+| --- | --- | --- |
+| Tilt's furthest from its mean | 0.6 deg | a hand does not keep one tilt; a gyroscope's bias does not move it |
+| RMS of the turn rate around its mean, with a tilt over 0.15 deg | 0.015 rad/s | tremor; a shaking table turns the controller as fast but brings it back to the same tilt |
+| Mean turn rate | 0.1 rad/s | turned steadily about the vertical, which the tilt does not see |
+
+A controller Meta's cameras have not seen since SteamVR started has no pose in OpenXR (q1trackd, `liveness`), so it read
+as asleep and the hands came after 1.5 s even while it was held: its turn rate is now read from q1handsd (libossdk, no
+tilt: mean over 0.03 or RMS over 0.015), and 10 s of rest are asked, as for one awake and never seen. One libossdk has no
+pose for (asleep, off, dead batteries) is put down after 1.5 s as before. The rest is unchanged: a press or a touch, the
+2 s, the way back (a touch, or 0.5 rad/s twice), no new try before a controller moves.
+
+**The figures are not measured.** No recording of a held or lying controller existed (the WMR recordings of this area are
+camera and tracker replays). The thresholds rest on two logged figures (on a table 0.00-0.01 rad/s, held still ~0.05,
+section 12) and on the usual figures of hand tremor; `test_hand_hold.cpp` checks them on synthetic signals (table, fan,
+subwoofer, typing, bias, thigh, held, picked up, asleep, never seen). `tools/headset-dev/stillrec.cpp` records real ones.
+
+**What this cannot see:** a hand that rests beside a controller, or on it without moving it, and a controller held braced
+so firmly that its tilt stays within 0.15 deg. For those the check after the switch stays (`HeldStill`: a hand seen at the
+place a controller was put down brings the controllers back, once). It does switch the controllers off for a moment.
+
+**The start** ("one hand and one controller", "everything disappears"):
+
+- A controller put down was shown, still, until *its own* side had a hand: with one hand seen first, a hand and the other
+  side's controller were there together. Both controllers now go with the first hand taken (`ShowPutDown`).
+- Back from the hands, a controller has no pose while it wakes and no tracked position until the cameras find it, and was
+  not shown at all. It is now shown where it was left (turning with the hand once awake) until it is tracked, 3 s at most
+  (`kBridgeS`). One never tracked has no such place and appears when the cameras find it.
+- The held, never seen controller above, which sent the headset to the hands.
+
+**Logs** (vrserver.txt, 300 lines a session at most): `quest1: hands: to the hands, ...`, `... not to the hands, ...`
+(a controller moves as in a hand, or every 30 s while the hands do not come), each with both controllers' RMS, mean, tilt,
+quiet time and whether they have a place.
+
+**Only a worn test can tell:** whether the thresholds separate a held controller from a lying one (Touch and WMR: on the
+thigh, the sofa, arm supported), whether a WMR controller held still ever rests by itself, whether a desk typed on still
+lets the hands come, and whether the controllers shown after the hands are where the hands pick them up.

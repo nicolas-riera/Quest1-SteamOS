@@ -6,6 +6,8 @@
 
 #include <openvr_driver.h>
 
+#include "hand_hold.h"
+
 #include <cstdint>
 #include <functional>
 
@@ -36,6 +38,7 @@ struct Quest1WmrIn
 	bool button = false;        //!< a button pressed, or the trigger or the grip pulled halfway (the hotswap's press)
 	const char *what = nullptr; //!< what is pressed, pushed or touched (it ends the hands mode); null: nothing
 	double angSpeed = 0;        //!< rad/s, from its IMU
+	q1hand::Stillness still;    //!< what its IMU says of the last two seconds: put down, or in a hand (hand_hold.h)
 	bool havePlace = false;     //!< its last sure position is known (OpenXR local space)
 	double place[3] = {};
 };
