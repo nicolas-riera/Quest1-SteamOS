@@ -22,7 +22,7 @@ through libhybris.
 
 The display path, in one line: SteamVR's vrcompositor → our Vulkan layer (`src/vklayer-steamvr`) → our SteamVR
 driver (`src/steamvr-quest1`) → OpenXR → Monado with our patch (`src/monado`) → the display controller (MDSS),
-with a 72 Hz rotational re-projection. Tracking: Meta's tracking service → `q1trackd` (`src/q1track`) → shared
+with a rotational re-projection at the panels' rate (72 Hz; 90 and 104 Hz on Samsung's panels). Tracking: Meta's tracking service → `q1trackd` (`src/q1track`) → shared
 memory → Monado. Streaming: venus V4L2 decoder → `src/v4l2shim` (preloaded into Steam's clients and vrlink).
 
 ## 2. Safety rules (the headset is real hardware, and there is only one)
