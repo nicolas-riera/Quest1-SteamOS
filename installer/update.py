@@ -304,6 +304,7 @@ def build(a):
         st.save(id=vid, done=[], merge=None, **want)
     vid = st.d["id"]
     ctx = Context(sr, vid, a.tree, man, Remote(), a.fresh, a.logs, a.prebuilt, a.live)
+    ctx.whole = a.whole
     keys = ctx.keys()
     have = sr.info(cur).get("components", {}) if cur else {}
     todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and (a.whole or have.get(c) != keys[c]))]

@@ -12,7 +12,7 @@ forgets it before the next one starts.
     meta    Meta's tracking stack, GPU driver and firmware, from Meta's Quest 1 OTA
     hands   hand tracking v72, from Meta's Quest 2 OTA and the community's converted models
     ours    our binaries, then every install script of this repository (device/), then the repository itself"""
-import hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
+import contextlib, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
@@ -125,6 +125,24 @@ def offline_conf(text, slim, repos):
     return re.sub(r"(?m)^\[options\]\s*$", "[options]\n" + extra.rstrip("\n"), text, count=1)
 
 
+# what `pacman -Qkk` says of a file that is not the package's any more (another date or owner is no damage; "backup file: ..." is a
+# configuration someone may have changed)
+DAMAGED = re.compile(r"warning: ([^\s:]+): /(.+) \((No such file or directory|Size mismatch|Symlink path mismatch|File type mismatch|"
+                     r"(?:SHA256|MD5) checksum mismatch)\)")
+
+
+def damaged(lines, slim, ours):
+    """The packages with a file that is gone or changed, from pacman's own check. Not those we left out (slim.txt) nor those our scripts
+    make or edit (`ours`: their paths)."""
+    import fnmatch
+    out = {}
+    for l in lines:
+        m = DAMAGED.match(l)
+        if m and m.group(2) not in ours and not any(fnmatch.fnmatchcase(m.group(2), p) for p in slim):
+            out.setdefault(m.group(1), []).append("/" + m.group(2))
+    return out
+
+
 # files of /etc that our scripts and pacman's hooks edit or generate from what is there: their result is taken as it is,
 # also when the user changed the file (users added by hand are still in it)
 ETC_EDITED = {"passwd", "group", "shadow", "gshadow", "subuid", "subgid", "passwd-", "group-", "shadow-", "gshadow-",
@@ -147,6 +165,7 @@ class Context:
         self.slim = text_lines(os.path.join(tree, "installer", "slim.txt"))
         self.notes = []
         self.later = 0  # room the components after the packages need
+        self.whole = False  # a repair: the packages' own files are looked at too
 
     def room(self, need):
         """Refuses before a component writes what does not fit, with a margin the running system keeps."""
@@ -256,6 +275,17 @@ class Context:
             enter(m, *ask, "--print-format", "Q1PKG %r %n", tree=cache, at="q1pkgs",
                   on_line=lambda l: got.append(l.split()[1:]) or True if l.startswith("Q1PKG ") else False)
             todo = [info[(r, n)] | {"repo": r} for r, n in got]
+            repair = []
+            if self.whole:
+                rec, said = self.ours_record(), []
+                with contextlib.suppress(Error):  # (its exit status only says that it found something)
+                    enter(m, *pac, "-Qkk", on_line=lambda l: said.append(l) or True)
+                bad = damaged(said, self.slim, {*rec["created"], *rec["modified"]})
+                known = {n: (r, n) for r, n in reversed(info)}  # (the first repository that has it, as pacman)
+                repair = sorted(n for n in bad if n in known and n not in {n for _, n in got})
+                for n in repair:
+                    log("damaged: %s (%s)" % (n, ", ".join(bad[n][:3]) + ("..." if len(bad[n]) > 3 else "")))
+                todo += [info[known[n]] | {"repo": known[n][0]} for n in repair]
             log("Holo packages: %d to install or update, %.0f MB" % (len(todo), sum(int(d["CSIZE"][0]) for d in todo) / 1e6))
             prog.total = max(sum(int(d["CSIZE"][0]) for d in todo) * 2, 1)
             self.room(self.later + sum(int(d["CSIZE"][0]) + int(d["ISIZE"][0]) for d in todo))
@@ -278,8 +308,11 @@ class Context:
                         prog.add(int(step))
                 # --overwrite: an interrupted run's files, and ours that a package brings now (ours are put back after).
                 # again: all of them once more, so that the hooks of the ones that were done run too
-                enter(m, *pac, "--noprogressbar", "--overwrite", "*",
-                      *(["-S"] + again if again else ["-Su", "--needed"] + want), tree=cache, at="q1pkgs", on_line=on_line)
+                if again or got:
+                    enter(m, *pac, "--noprogressbar", "--overwrite", "*",
+                          *(["-S"] + again if again else ["-Su", "--needed"] + want), tree=cache, at="q1pkgs", on_line=on_line)
+                if repair:  # not with --needed: they are there, in the right version
+                    enter(m, *pac, "--noprogressbar", "--overwrite", "*", "-S", *repair, tree=cache, at="q1pkgs", on_line=on_line)
             os.remove(os.path.join(m, "etc", "pacman-offline.conf"))
 
     def frame(self, prog):
