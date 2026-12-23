@@ -84,6 +84,11 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   shows it, the frames a second between them, and each process's CPU. The probe hashes a 32x18 grid of every frame uploaded, so
   the focused tile's pulse is not taken for an answer. Settings are compared on one boot, their order turning from round to
   round. `hover`, `scroll` and `quick` repeat well; `tab` and `page` do not yet. docs/performance.md, 2026-12-23.
+- `vrsettings.py cpu|page [SECONDS] [--rounds N] [--filter] [--press]` with `vrfilter.js`: SteamVR's settings pages (Test
+  Controller, camera test...): CPU and the wait for a CPU per thread of the web UI, and over its debugging port (9333,
+  `touch /tmp/q1-webdebug` and a new dashboard) frames painted, OnPaint, component messages and how many values repeat,
+  message-to-paint latency, script and layout time. `--filter` A/Bs the message filter on the live page. Copy it,
+  `cdplib.py` and `vrfilter.js` into one folder on the headset. docs/performance.md, 2026-12-23.
 - `cdplib.py`: Steam's pages and a small client of Chromium's debugging protocol, used by `uibench.py`; copy it next to it.
 - `upload-probe-memtrim.patch`: a test build of src/memtrim that logs each upload of Steam's browser process into an
   overlay texture (time, size) to /tmp/q1upl.log while /tmp/q1-upl exists (both made as steamos). Restart Steam after
