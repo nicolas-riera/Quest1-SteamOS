@@ -81,7 +81,7 @@ These are hard rules. Do not break them to "try something quickly".
   and its sound are the Frame's). Its source pictures stay out of the repository.
 
   A fourth, approved by the user on 2026-12-23: Meta's product picture of the headset, in the PC app (`app/assets/quest.webp`) and in
-  the pictures of its mockup (`docs/app-mockup/`).
+  the pictures of its mockup (`docs/app-mockup/`), and so in the website's screenshots of the app (`site/assets/app/`), nowhere else on the site.
 - **Never patch Valve's or Meta's binaries.** Reading and disassembling them to understand behaviour is fine;
   the fix goes into our own code (the Vulkan layer, the driver, `LD_PRELOAD` shims, settings files).
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi

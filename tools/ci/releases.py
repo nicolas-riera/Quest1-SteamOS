@@ -33,8 +33,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 BINARIES = ("native-arm64.tar.zst", "boot-native-holo.img", "installer.img")
 FILES = BINARIES + ("tree.zip",)
 MANIFEST = "manifest.json"
-# the PC app and the pictures of its mockup: 5 MB of the 11 of a tree that each headset downloads
-NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup")
+# the PC app, the pictures of its mockup and the website: 14 MB of the 20 of a tree that each headset downloads
+NOT_FOR_HEADSETS = (":(exclude)app", ":(exclude)docs/app-mockup", ":(exclude)site")
 # the PC app, attached to a release once it is ready (draft --app FILE, by these names), not part of the manifest. The first
 # lines of a release's text are a button for each one attached: nobody has to look for it in the list of files at the end
 APPS = {"Quest1-SteamOS.exe": ("Windows", "0078D4"), "Quest1-SteamOS-x86_64.AppImage": ("Linux", "E95420"),

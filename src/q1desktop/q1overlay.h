@@ -27,6 +27,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "phys_input.h"
 #include "pointer_still.h"
 
 using namespace vr;
@@ -563,6 +564,7 @@ struct XInput {
 	KeyCode scratch = 0; // a keycode without keysyms, remapped for characters the keymap lacks
 	PointerStill still;       // the moves that go out (pointer_still.h)
 	int laser_x = 0, laser_y = 0; // the laser now
+	PhysInput phys;          // real mice and keyboards
 };
 
 static void x_find_scratch(XInput &xi)
@@ -656,6 +658,8 @@ static bool x_input_event(XInput &xi, const VREvent_t &ev, uint32_t width, uint3
 		mx = std::max(0, std::min((int)width - 1, mx));
 		my = std::max(0, std::min((int)height - 1, my));
 		xi.laser_x = mx, xi.laser_y = my;
+		if (!xi.phys.pointer.laser_move())
+			return true;
 		if (xi.still.move(mx, my)) {
 			XTestFakeMotionEvent(xi.dpy, -1, mx, my, 0);
 			XFlush(xi.dpy);
@@ -666,8 +670,14 @@ static bool x_input_event(XInput &xi, const VREvent_t &ev, uint32_t width, uint3
 	case VREvent_MouseButtonUp: {
 		unsigned b = ev.data.mouse.button == VRMouseButton_Right ? 3
 			   : ev.data.mouse.button == VRMouseButton_Middle ? 2 : 1;
+		xi.phys.take();
+		bool click = xi.phys.pointer.laser_button(b, ev.eventType == VREvent_MouseButtonDown);
 		if (xi.still.move(xi.laser_x, xi.laser_y, true)) // the click lands where the laser is
 			XTestFakeMotionEvent(xi.dpy, -1, xi.laser_x, xi.laser_y, 0);
+		if (!click) { // it only took the pointer back from the mouse
+			XFlush(xi.dpy);
+			return true;
+		}
 		xi.still.button(b, ev.eventType == VREvent_MouseButtonDown);
 		x_button(xi, b, ev.eventType == VREvent_MouseButtonDown);
 		return true;
@@ -686,6 +696,10 @@ static bool x_input_event(XInput &xi, const VREvent_t &ev, uint32_t width, uint3
 		}
 		return true;
 	}
+	case VREvent_FocusEnter:
+		xi.phys.take();
+		xi.phys.pointer.laser_enter();
+		return true;
 	case VREvent_KeyboardCharInput:
 		x_type(xi, ev.data.keyboard.cNewInput, sizeof(ev.data.keyboard.cNewInput));
 		return true;

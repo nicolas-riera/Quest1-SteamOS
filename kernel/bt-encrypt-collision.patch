@@ -1,0 +1,97 @@
+bluetooth: a collision of two encryption requests no longer drops the link
+
+After a pairing both sides may ask for encryption at the same moment. The chip then answers one of the requests with LMP Error
+Transaction Collision (0x23), and 4.4 took it for a failed encryption and disconnected: a Google Nest Hub paired from the headset lost
+its connection 0.5 s later, before its services were read ("error updating services: Protocol error", 2026-12-23, seen with btmon).
+Android's stack waits and asks again; so does this: the other side's request usually goes through meanwhile, else ours is sent once
+more 250 ms later, three times at most.
+
+--- a/include/net/bluetooth/hci_core.h
++++ b/include/net/bluetooth/hci_core.h
+@@ -473,6 +473,8 @@
+ 	struct delayed_work disc_work;
+ 	struct delayed_work auto_accept_work;
+ 	struct delayed_work idle_work;
++	struct delayed_work enc_again_work;
++	__u8		enc_collisions;
+ 	struct delayed_work le_conn_timeout;
+ 	struct work_struct  le_scan_cleanup;
+ 
+--- a/net/bluetooth/hci_conn.c
++++ b/net/bluetooth/hci_conn.c
+@@ -463,6 +463,24 @@
+ 		     &conn->dst);
+ }
+ 
++/* hci_encrypt_change_evt: both sides asked for encryption at once, and the
++ * other side's request did not go through either.
++ */
++static void hci_conn_encrypt_again(struct work_struct *work)
++{
++	struct hci_conn *conn = container_of(work, struct hci_conn,
++					     enc_again_work.work);
++	struct hci_cp_set_conn_encrypt cp;
++
++	if (test_bit(HCI_CONN_ENCRYPT, &conn->flags) ||
++	    (conn->state != BT_CONFIG && conn->state != BT_CONNECTED))
++		return;
++
++	cp.handle  = cpu_to_le16(conn->handle);
++	cp.encrypt = 0x01;
++	hci_send_cmd(conn->hdev, HCI_OP_SET_CONN_ENCRYPT, sizeof(cp), &cp);
++}
++
+ static void le_conn_timeout(struct work_struct *work)
+ {
+ 	struct hci_conn *conn = container_of(work, struct hci_conn,
+@@ -545,6 +563,7 @@
+ 
+ 	INIT_DELAYED_WORK(&conn->disc_work, hci_conn_timeout);
+ 	INIT_DELAYED_WORK(&conn->auto_accept_work, hci_conn_auto_accept);
++	INIT_DELAYED_WORK(&conn->enc_again_work, hci_conn_encrypt_again);
+ 	INIT_DELAYED_WORK(&conn->idle_work, hci_conn_idle);
+ 	INIT_DELAYED_WORK(&conn->le_conn_timeout, le_conn_timeout);
+ 	INIT_WORK(&conn->le_scan_cleanup, le_scan_cleanup);
+@@ -570,6 +589,7 @@
+ 
+ 	cancel_delayed_work_sync(&conn->disc_work);
+ 	cancel_delayed_work_sync(&conn->auto_accept_work);
++	cancel_delayed_work_sync(&conn->enc_again_work);
+ 	cancel_delayed_work_sync(&conn->idle_work);
+ 
+ 	if (conn->type == ACL_LINK) {
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -2584,7 +2584,32 @@
+ 	if (!conn)
+ 		goto unlock;
+ 
++	/* Both sides asked for encryption at once (LMP Error Transaction
++	 * Collision, Different Transaction Collision): the link is fine, and the
++	 * other side's request usually goes through right after. Ask again if it
++	 * did not, three times at most, instead of dropping the link.
++	 */
++	if ((ev->status == 0x23 || ev->status == 0x2a) &&
++	    conn->type == ACL_LINK &&
++	    (conn->state == BT_CONFIG || conn->state == BT_CONNECTED)) {
++		if (test_bit(HCI_CONN_ENCRYPT, &conn->flags)) {
++			clear_bit(HCI_CONN_ENCRYPT_PEND, &conn->flags);
++			goto unlock;
++		}
++		if (conn->enc_collisions < 3) {
++			conn->enc_collisions++;
++			BT_INFO("%s encryption collision %u, once more",
++				hdev->name, conn->enc_collisions);
++			set_bit(HCI_CONN_ENCRYPT_PEND, &conn->flags);
++			queue_delayed_work(hdev->workqueue,
++					   &conn->enc_again_work,
++					   msecs_to_jiffies(250));
++			goto unlock;
++		}
++	}
++
+ 	if (!ev->status) {
++		conn->enc_collisions = 0;
+ 		if (ev->encrypt) {
+ 			/* Encryption implies authentication */
+ 			set_bit(HCI_CONN_AUTH, &conn->flags);

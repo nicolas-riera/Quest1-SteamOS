@@ -133,6 +133,7 @@
  "open-folder": "Avaa kansio",
  "erased": "Poistetaan",
  "erased-text": "Horizon OS, sovelluksesi, pelisi, niiden tallennukset ja Meta-tilisi näissä laseissa. Kun poisto on alkanut, sitä ei voi perua.",
+ "erased-steamos": "SteamOS, sovelluksesi, pelisi, niiden tallennukset ja Steam-tilisi näissä laseissa. Kun poisto on alkanut, sitä ei voi perua.",
  "kept": "Ei kosketa",
  "kept-text": "Bootloader, lasien sisäiset komponentit ja tehdasasetukset.",
  "agree": "Ymmärrän, että kaikki laseissa oleva poistetaan",

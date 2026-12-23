@@ -989,6 +989,17 @@ def test_kernel_never_loses_the_end_of_a_program():
     assert 'apply "$P/kernel/pidfd-exit-race.patch"' in read(Path(ROOT) / "tools/build-boot.sh")
 
 
+def test_kernel_keeps_a_link_whose_encryption_requests_collided():
+    """A device that asks for encryption at the same moment as we do was dropped 0.5 s after its pairing (2026-12-23, a Nest Hub)."""
+    p = read(Path(ROOT) / "kernel/bt-encrypt-collision.patch")
+    added = "\n".join(line[1:] for line in p.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    assert "ev->status == 0x23 || ev->status == 0x2a" in added and "conn->enc_collisions < 3" in added
+    # the work ends with its connection, and takes no lock hci_conn_del holds while it waits for it
+    assert "cancel_delayed_work_sync(&conn->enc_again_work);" in added and "hci_dev_lock" not in added
+    build = read(Path(ROOT) / "tools/build-boot.sh")
+    assert build.index('apply "$P/kernel/bt-wcn3990.patch"') < build.index('apply "$P/kernel/bt-encrypt-collision.patch"')
+
+
 def test_kernel_has_its_own_name():
     config = re.findall(r'^CONFIG_LOCALVERSION="(.*)"$', read(Path(ROOT) / "kernel/steamos.config"), re.M)
     assert config == ["-monterey-proteus"]

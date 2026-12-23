@@ -119,6 +119,34 @@ writes `/etc/udev/rules.d/99-quest1-gamepads.rules`: joystick event nodes and th
 Valve, 8BitDo and Microsoft pads go to the `input` group (steamos is in it), 0660; the WMR controllers' hidraw nodes
 stay root's (q1wmrd reads them). Checked: the DualSense worked right after a new pairing (user).
 
+## Bluetooth audio (2026-12-23, issue #60)
+
+A Google Nest Hub paired from Steam's settings, then nothing: no sound output, and the Nest Hub did not see that anything had
+connected. The adapter offered no audio profile at all (`bluetoothctl show`: neither Audio Source nor Hands-Free). WirePlumber
+registers them, and its Bluetooth monitor waits for its user to have the active seat (`monitor.bluez.seat-monitoring`, through
+logind). Steam is a system service here, its user has no seat, so the monitor never loaded.
+
+`device/holo-audio.sh` turns that wait off (`/etc/wireplumber/wireplumber.conf.d/50-quest1-bluetooth.conf`, WirePlumber's own setting
+for it). Checked on the headset: the profiles are there (A2DP with SBC, AAC, aptX, LDAC, Opus; HFP) as soon as WirePlumber starts,
+and the Nest Hub played the headset's sound until the owner unpaired it.
+
+**It was not the default output.** `quest1-output` has priority 2000, WirePlumber gives a Bluetooth output 1010, so Steam's automatic
+choice stayed on the headset. Bluetooth outputs now get 2600 and USB ones 2500; the microphone stays the headset's (a Bluetooth one
+would bring the sound down to telephone quality). USB sound cards were off altogether: the rule that keeps WirePlumber away from the
+SoC's card (docs/audio.md) named every card. They are let back in by their own name. Not checked: no USB card at hand.
+
+**Pairing it again failed**, each time, 0.5 s after the pairing itself had succeeded. In btmon: both sides ask for encryption as soon
+as the link is authenticated, the chip answers ours with LMP Error Transaction Collision (0x23), and Linux 4.4 takes it for a failed
+encryption and disconnects. Android's stack waits and asks again. `kernel/bt-encrypt-collision.patch` does the same: the link is kept, and our
+request sent again 250 ms later if the other side's did not go through, three times at most.
+
+Checked on the headset the same day, with that kernel started from RAM: the Nest Hub paired again and connected, with one collision in
+the kernel's log ("encryption collision 1, once more"), and became the default output by itself (AAC).
+
+`hci0 ACL packet for unknown connection handle 3804` fills the kernel's log while Bluetooth works: 3804 is 0xEDC, probably the
+handle Qualcomm's chips send their own debug log on (Linux's later hci_qca.c sets such packets aside). It takes nothing from the
+connections.
+
 ## Notes moved from the to-do list (2026-11-08): Hardware
 
 History of measurements, fixes and open points as they were written in docs/todo.md (the to-do list until

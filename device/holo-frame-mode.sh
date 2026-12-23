@@ -1582,7 +1582,12 @@ def woke_at():
 
 def steam(url):
     print(f"quest1-powerbutton: {url}", flush=True)
-    subprocess.Popen(["/usr/bin/steam", "-ifrunning", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # (holo-steam-session.sh's command, not /usr/bin/steam: an installed headset has none, and every press ended this service,
+    # 2026-12-23)
+    try:
+        subprocess.Popen(["/usr/local/bin/steam", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        print(f"quest1-powerbutton: {e}", flush=True)
 
 def idle_settings():
     # Steam's "sleep after" setting, on battery and on the charger (config.vdf, "system" section; seconds, 0 = never;

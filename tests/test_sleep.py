@@ -584,6 +584,22 @@ def powerbutton():
     return ns
 
 
+def test_the_power_button_calls_a_command_we_install():
+    """It called /usr/bin/steam, which only the development headset had: on an installed one each press ended the service and
+    nothing slept (2026-12-23). A Steam that cannot be called must not end it either."""
+    ns = powerbutton()
+    calls = []
+    ns["subprocess"] = Mock(Popen=lambda args, **k: calls.append(args))
+    ns["steam"]("steam://shortpowerpress")
+    [(command, url)] = calls
+    assert url == "steam://shortpowerpress"
+    session = (SOURCE.parent / "holo-steam-session.sh").read_text(encoding="utf-8")
+    assert f"cat > {command} <<" in session and f"chmod 755 {command}\n" in session
+    assert "-ifrunning" in session.split(f"cat > {command} <<", 1)[1].split("\nEOF", 1)[0]
+    ns["subprocess"] = Mock(Popen=Mock(side_effect=FileNotFoundError))
+    ns["steam"]("steam://shortpowerpress")
+
+
 def test_autosleep_after_steams_time_off_the_head():
     """Steam's "sleep after" setting, counted from when the headset was taken off: Steam's own timer counts its
     logind session's idle time, and Steam runs in none here, so it never fired (2026-12-16)."""

@@ -381,13 +381,13 @@ export component Confirm-page inherits Body {
     property <bool> agreed;
     Title { text: T.confirm; }
     if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
-    if !App.backup-made : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
+    if !App.backup-made && !App.again : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
     if root.wide : HorizontalLayout {
         spacing: 24px;
-        Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }
+        Fate { title: T.erased; text: App.again ? T.erased-steamos : T.erased-text; tint: Theme.bad; }
         Fate { title: T.kept; text: T.kept-text; tint: Theme.good; }
     }
-    if !root.wide : Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }
+    if !root.wide : Fate { title: T.erased; text: App.again ? T.erased-steamos : T.erased-text; tint: Theme.bad; }
     if !root.wide : Fate { title: T.kept; text: T.kept-text; tint: Theme.good; }
     HorizontalLayout {
         spacing: 16px;
@@ -395,7 +395,7 @@ export component Confirm-page inherits Body {
         Label { text: T.steamos-version; vertical-alignment: center; wrap: no-wrap; }
         Select { label: T.steamos-version; options: [T.stable-advised, T.channel-test-one]; index <=> App.channel; chosen(i) => { App.set-channel(i); } }
     }
-    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.backup-made ? T.agree : T.agree-lost; checked <=> root.agreed; } }
+    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.backup-made || App.again ? T.agree : T.agree-lost; checked <=> root.agreed; } }
     Filler { }
     Buttons {
         Button { text: T.back; clicked => { App.back(); } }

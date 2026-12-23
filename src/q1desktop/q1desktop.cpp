@@ -6,7 +6,7 @@
 //    only the changed rows are copied (alpha forced opaque) into a Vulkan image given to SetOverlayTexture.
 //    Nothing is copied while the dashboard is hidden or the screen is idle.
 //  - input: the dashboard laser (overlay mouse events), the trackpad/stick scroll and the SteamVR keyboard
-//    (control bar keyboard button) become XTest events on that Xvfb.
+//    (control bar keyboard button) become XTest events on that Xvfb, and so do real mice and keyboards (phys_input.h).
 // Usage (as steamos, SteamVR running): DISPLAY=:2 q1desktop <xwd file>
 // Env: Q1D_KEY (valve.plasma.desktopmode), Q1D_NAME (Desktop), Q1D_WIDTH (overlay width in m, 2.67 like the
 // Frame), Q1D_ICON (dashboard thumbnail, png), Q1D_HZ (max uploads per second, 60), Q1D_SHOW=0 (don't open
@@ -107,6 +107,8 @@ int main(int argc, char **argv)
 	uint32_t dirty0 = fb.height, dirty1 = 0;
 	double last = 0;
 	int xfd = ConnectionNumber(xi.dpy);
+	xi.phys.open_seat();
+	bool was_visible = false;
 	unsigned uploads = 0;
 	double stat_t = now_s(), up_s = 0, set_s = 0, rows = 0;
 	for (;;) {
@@ -154,7 +156,12 @@ int main(int argc, char **argv)
 		}
 
 		double t = now_s();
-		if (dirty1 > dirty0 && t - last >= min_dt && VROverlay()->IsOverlayVisible(ov)) {
+		bool visible = VROverlay()->IsOverlayVisible(ov);
+		if (visible && !was_visible)
+			xi.phys.take();
+		was_visible = visible;
+		xi.phys.dispatch(xi.dpy, fb.width, fb.height, xi.laser_x, xi.laser_y, ov, visible);
+		if (dirty1 > dirty0 && t - last >= min_dt && visible) {
 			rows += dirty1 - dirty0;
 			if (upload(g, surf, fb.pixels, fb.stride, dirty0, dirty1)) {
 				double t1 = now_s();
@@ -177,7 +184,7 @@ int main(int argc, char **argv)
 		}
 
 		// sleep until X has something or the next upload slot (overlay events are polled at least at 60 Hz)
-		pollfd p = {xfd, POLLIN, 0};
-		poll(&p, 1, 16);
+		pollfd p[] = {{xfd, POLLIN, 0}, {xi.phys.fd(), POLLIN, 0}}; // (poll leaves out a negative fd)
+		poll(p, 2, 16);
 	}
 }

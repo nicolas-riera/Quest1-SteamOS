@@ -290,6 +290,6 @@ export component Horizon-page inherits Body {
     HorizontalLayout {
         alignment: space-between;
         Button { text: T.back; clicked => { App.go(Page.help); } }
-        Button { text: T.erase-horizon; kind: Kind.danger; enabled: root.agreed; clicked => { App.to-horizon(); } }
+        Button { text: T.erase-horizon; kind: Kind.danger; enabled: root.agreed && App.horizon-ready; clicked => { App.to-horizon(); } }
     }
 }

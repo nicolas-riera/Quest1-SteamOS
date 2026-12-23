@@ -473,3 +473,17 @@ suspend`. From a unit on the headset that puts all of it back, never from ssh: t
 The first suspend also came 10 s late in every sleep, awake at ~450 mA: the MCU holds the system for 2 s after its stack
 stopped, and the next try was 10 s away. It is 1 s now, for the first ten tries; a USB port held is still tried every 10 s.
 The sleep log's line now says `SoC at its lowest N s`: a sleep that misses it shows at once.
+
+## 2026-12-23: the power button did nothing on an installed headset
+
+The owner, on a headset installed by the app: a short press no longer put it to sleep, holding the button no longer opened the
+power menu. `quest1-powerbutton` called `/usr/bin/steam`, which only the development image had: Holo's arm64 repositories have no
+such command, so each press ended the service with `FileNotFoundError` (systemd started it again 2 s later). Steam's automatic
+sleep goes through the same call, so it was dead too.
+
+`device/holo-steam-session.sh` now installs `/usr/local/bin/steam`: it runs the client's own program with `-ifrunning`, which hands
+the link to the Steam that runs (70 ms) and never starts a second one. `steamos-add-to-steam`, Valve's own script, calls `steam` by its
+name and finds it too. The service no longer ends when the call fails.
+
+Checked on that headset: a press of 1.4 s written to the button's input device opened Steam's power menu (read in its web UI), and
+the service did not restart. The owner's own short press then put it to sleep.

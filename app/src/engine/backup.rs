@@ -213,12 +213,42 @@ fn patient_piece(path: &Path, f: &Mutex<File>, gone: &AtomicBool, tell: &Tell, s
 pub fn found(serial: &str, folder: &Path, last: Option<&Path>) -> Option<(PathBuf, Head)> {
     let id = ident(serial)?;
     let mine = |p: PathBuf| about(&p).ok().filter(|h| h.id == id).map(|h| (p, h));
-    let there = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
-    there
-        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
+    files(folder)
+        .into_iter()
         .chain(last.map(Path::to_path_buf))
         .filter_map(mine)
         .max_by_key(|(p, h)| (h.made.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()))
+}
+
+/// The last backup by what each file says of itself first, to be offered: in `folder`, or `last`. `serial`: "" when the headset cannot
+/// say it (one that runs SteamOS); whose it is and whether it is whole is checked before anything is written (Copy::restore). A place
+/// that does not answer holds nobody for more than 8 s.
+pub fn latest(serial: String, folder: PathBuf, last: Option<PathBuf>) -> Option<PathBuf> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let id = ident(&serial);
+    for list in [Box::new(move || files(&folder)) as Box<dyn FnOnce() -> Vec<PathBuf> + Send>, Box::new(move || last.into_iter().collect())] {
+        let (tell, id) = (tell.clone(), id.clone());
+        std::thread::spawn(move || {
+            for p in list() {
+                if let Some((h, _)) = File::open(&p).ok().and_then(|mut f| head(&mut f).ok()).filter(|(h, _)| id.as_ref().is_none_or(|i| *i == h.id)) {
+                    let _ = tell.send((h.made, p));
+                }
+            }
+        });
+    }
+    drop(tell);
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    let mut best = None;
+    while let Ok(b) = told.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+        best = best.max(Some(b));
+    }
+    best.map(|b| b.1)
+}
+
+/// The backups in a folder.
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    all.filter(|p| p.extension().is_some_and(|e| e == EXTENSION)).collect()
 }
 
 /// Which headset, as its installer says it (installer/blocks.py, ident).
@@ -594,6 +624,11 @@ mod tests {
         assert_eq!(found("1ABC", &d, None).unwrap().0, p);
         assert_eq!(found("1ABC", Path::new("nowhere"), Some(&p)).unwrap().0, p);
         assert!(found("", &d, Some(&p)).is_none());
+        // to be offered: by its first lines only, and any headset's when this one runs SteamOS, which does not say its serial number
+        let ask = |serial: &str, folder: &Path, last: Option<&Path>| latest(serial.into(), folder.into(), last.map(Path::to_path_buf));
+        assert_eq!(ask("1ABC", Path::new("nowhere"), Some(&p)), Some(p.clone()));
+        assert!(ask("1ABC", &d, Some(Path::new("moved.q1backup"))).is_some_and(|f| f.starts_with(&d)));
+        assert!(ask("", &d, None).is_some() && ask("nobody", &d, None).is_none() && ask("", Path::new("nowhere"), None).is_none());
         std::fs::remove_dir_all(d).unwrap();
     }
 

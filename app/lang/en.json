@@ -133,6 +133,7 @@
  "open-folder": "Open the folder",
  "erased": "Erased",
  "erased-text": "Horizon OS, your apps, your games, their saves and your Meta account on this headset. Once started, it cannot be undone.",
+ "erased-steamos": "SteamOS, your apps, your games, their saves and your Steam account on this headset. Once started, it cannot be undone.",
  "kept": "Never touched",
  "kept-text": "The bootloader, the headset's internal components and its factory settings.",
  "agree": "I understand that everything on the headset will be erased",

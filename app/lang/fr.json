@@ -133,6 +133,7 @@
  "open-folder": "Ouvrir le dossier",
  "erased": "Effacé",
  "erased-text": "Horizon OS, tes applis, tes jeux, leurs sauvegardes et ton compte Meta sur ce casque. Une fois lancé, on ne peut plus annuler.",
+ "erased-steamos": "SteamOS, tes applis, tes jeux, leurs sauvegardes et ton compte Steam sur ce casque. Une fois lancé, on ne peut plus annuler.",
  "kept": "Jamais touché",
  "kept-text": "Le bootloader, les composants internes du casque et ses réglages d'usine.",
  "agree": "J'ai compris que tout ce qui est sur le casque sera effacé",

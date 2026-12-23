@@ -41,7 +41,7 @@ the headset they are used from its own partitions, mounted read-only.
 | `src/vaapi/`, `src/chromium-hwvideo/` | VA-API on the video decoder, with the GBM and DRI3 that Chromium needs for it on X11; YouTube kept on H.264 |
 | `src/xscreen/`, `src/qcam/`, `src/sbimu/`, `src/sbinput/` | Steam screen in VR, camera capture, IMU and controller tests |
 | `src/q1splash/` | The boot logo (q1logo), the boot animation player (q1splash), drawn straight on the panels, and the boot animation itself (`quest1-boot_450x450.webm`, made by `tools/bootanim/`) |
-| `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each window in a SteamVR overlay of its own, as on the Steam Frame |
+| `src/q1desktop/` | q1apps: the apps Steam starts from its "+" menu, each window in a SteamVR overlay of its own, as on the Steam Frame; q1desktop: the desktop mode; both take the laser, SteamVR's keyboard, and real mice and keyboards (`phys_input.h`) |
 | `src/q1qam/` | The "Oculus Quest" tab of Steam's quick menu (injected into Steam's UI) |
 | `src/q1handviz/` | Meta's tracked hands drawn in SteamVR with Meta's hand mesh |
 | `src/q1pairing/` | The backend of Steam's "Add controllers" page |

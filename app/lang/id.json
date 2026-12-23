@@ -133,6 +133,7 @@
  "open-folder": "Buka folder",
  "erased": "Dihapus",
  "erased-text": "Horizon OS, aplikasi, game, data simpanannya, dan akun Meta di headset ini. Setelah dimulai, tidak bisa dibatalkan.",
+ "erased-steamos": "SteamOS, aplikasi, game, data simpanannya, dan akun Steam di headset ini. Setelah dimulai, tidak bisa dibatalkan.",
  "kept": "Tidak disentuh",
  "kept-text": "Bootloader, komponen internal headset, dan pengaturan pabriknya.",
  "agree": "Aku paham semua isi headset akan dihapus",

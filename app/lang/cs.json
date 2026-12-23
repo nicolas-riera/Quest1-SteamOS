@@ -133,6 +133,7 @@
  "open-folder": "Otevřít složku",
  "erased": "Smaže se",
  "erased-text": "Horizon OS, vaše aplikace, hry, jejich uložené pozice a váš účet Meta v tomto headsetu. Po spuštění to nejde vrátit.",
+ "erased-steamos": "SteamOS, vaše aplikace, hry, jejich uložené pozice a váš účet Steam v tomto headsetu. Po spuštění to nejde vrátit.",
  "kept": "Nedotčeno",
  "kept-text": "Bootloader, vnitřní součásti headsetu a jeho tovární nastavení.",
  "agree": "Rozumím, že vše v headsetu bude smazáno",

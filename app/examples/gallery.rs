@@ -216,11 +216,13 @@ fn main() {
             }),
         ),
         ("confirm-without", Page::Confirm, Box::new(|a| a.set_backup_made(false))),
+        ("confirm-again", Page::Confirm, Box::new(|a| a.set_again(true))),
         (
             "installing",
             Page::Installing,
             Box::new(move |a| {
                 step(4, 0.45, true, false)(a);
+                a.set_again(false);
                 a.set_wall_opacity(0.3);
                 a.set_locked_open(true);
             }),

@@ -49,7 +49,9 @@ export component Steps inherits Rectangle {
     background: Theme.bg;
     property <length> side: clamp(root.width * 5%, 20px, 64px);
     property <bool> narrow: root.width < 560px;
-    // the four are one bar
+    // SteamOS again, on a headset that has it: its last two parts only
+    property <int> skipped: App.again ? 2 : 0;
+    // they are one bar
     way := Follow { value: App.step - 1 + App.step-value; }
     HorizontalLayout {
         padding-left: root.side;
@@ -57,8 +59,9 @@ export component Steps inherits Rectangle {
         padding-top: 12px;
         padding-bottom: 16px;
         spacing: 6px;
-        for name[i] in [T.part-headset, T.part-backup, T.part-confirm, T.part-install] : VerticalLayout {
-            property <bool> here: i + 1 == App.step;
+        for name[i] in App.again ? [T.part-confirm, T.part-install] : [T.part-headset, T.part-backup, T.part-confirm, T.part-install] : VerticalLayout {
+            property <int> part: i + root.skipped;
+            property <bool> here: part + 1 == App.step;
             horizontal-stretch: 1;
             min-width: 0px;
             preferred-width: 0px;
@@ -83,8 +86,8 @@ export component Steps inherits Rectangle {
                 height: 8px;
                 accessible-role: progress-indicator;
                 accessible-label: name;
-                accessible-value: round((i + 1 < App.step ? 1 : here ? App.step-value : 0) * 100);
-                value: way.at - i;
+                accessible-value: round((part + 1 < App.step ? 1 : here ? App.step-value : 0) * 100);
+                value: way.at - part;
                 fill: here && App.step-failed ? Theme.bad : Theme.accent;
                 animate fill { duration: 400ms; easing: ease-in-out; }
                 working: here && App.step-works;

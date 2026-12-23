@@ -69,6 +69,44 @@ def test_start_from_quest1_jack_does_not_restart_it(tmp_path):
     assert not [c for c in run_start(tmp_path, QUEST1_JACK="1") if "restart" in c]
 
 
+def test_bluetooth_audio_without_a_seat():
+    """WirePlumber waits for its user to have the active seat before it offers Bluetooth audio; Steam is a system service, so it
+    never did, and a paired speaker stayed silent (2026-12-23)."""
+    text = SOURCE.read_text(encoding="utf-8")
+    conf = re.search(r"50-quest1-bluetooth\.conf <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
+    lines = [line for line in conf.splitlines() if not line.startswith("#")]
+    assert " ".join(" ".join(lines).split()).startswith(
+        "wireplumber.profiles = { main = { monitor.bluez.seat-monitoring = disabled } }")
+
+
+def rules(conf):
+    """[(property, pattern, {property: value})] of a WirePlumber configuration, in its order: a later one wins."""
+    found = re.findall(r'matches = \[ \{ ([\w.]+) = "~([^"]+)" \} \]\s*actions = \{ update-props = \{ ([\w.-]+) = (\S+) \} \}', conf)
+    return [(prop, pattern, {k: v}) for prop, pattern, k, v in found]
+
+
+def after_rules(conf, prop, name):
+    out = {}
+    for p, pattern, props in rules(conf):
+        if p == prop and re.search(pattern, name):
+            out.update(props)
+    return out
+
+
+def test_what_is_connected_becomes_the_output():
+    """A Bluetooth speaker or a USB headset passes before the headset's own output (2000): the owner had to choose the speaker by
+    hand (2026-12-23). The headset's own card must never be probed (an oops at the start), and a USB one was off with it."""
+    text = SOURCE.read_text(encoding="utf-8")
+    own = int(re.search(r'node\.name = "?quest1-output"?.*?priority\.session = (\d+)', text, re.S)[1])
+    audio, bluetooth = (re.search(r"wireplumber\.conf\.d/50-quest1-%s\.conf <<'EOF'\n(.*?)\nEOF\n" % n, text, re.S)[1]
+                        for n in ("audio", "bluetooth"))
+    assert int(after_rules(bluetooth, "node.name", "bluez_output.00_00_00_00_00_00.1")["priority.session"]) > own
+    assert not after_rules(bluetooth, "node.name", "bluez_input.00_00_00_00_00_00.0")   # the microphone stays the headset's
+    assert after_rules(audio, "device.name", "alsa_card.platform-soc_sound-9335")["device.disabled"] == "true"
+    assert after_rules(audio, "device.name", "alsa_card.usb-Some_DAC-00")["device.disabled"] == "false"
+    assert int(after_rules(audio, "node.name", "alsa_output.usb-Some_DAC-00.analog-stereo")["priority.session"]) > own
+
+
 def test_soc_video_nodes_are_not_cameras():
     """WirePlumber opened the tracking cameras' sensors, the decoder and the rotator at each boot, and offered two of
     them to apps as cameras (2026-12-22). A USB webcam must still get through."""

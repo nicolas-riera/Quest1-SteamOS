@@ -133,6 +133,7 @@
  "open-folder": "Mở thư mục",
  "erased": "Bị xóa",
  "erased-text": "Horizon OS, ứng dụng, game, dữ liệu lưu và tài khoản Meta trên kính này. Đã bắt đầu thì không thể hoàn tác.",
+ "erased-steamos": "SteamOS, ứng dụng, game, dữ liệu lưu và tài khoản Steam trên kính này. Đã bắt đầu thì không thể hoàn tác.",
  "kept": "Không đụng đến",
  "kept-text": "Bootloader, linh kiện bên trong kính và cài đặt gốc của nhà máy.",
  "agree": "Tôi hiểu rằng mọi thứ trên kính sẽ bị xóa",

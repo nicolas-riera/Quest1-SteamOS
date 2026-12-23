@@ -47,7 +47,7 @@ Wi-Fi are driven natively.
 | Cooling | CPU scaling and fan curve |
 | Video decoder | Hardware H.264 and HEVC (FFmpeg, VLC, Chromium, Steam Link) |
 | Wi-Fi | Yes |
-| Bluetooth | Works, the sign-in from Steam's phone app too; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
+| Bluetooth | Sound to headphones and speakers, mice and keyboards on the desktop and in apps, the sign-in from Steam's phone app; not tested in depth yet ([bluetooth](docs/bluetooth.md)) |
 | USB-C | Charging, network and serial console to a PC, USB drives |
 
 ### Software

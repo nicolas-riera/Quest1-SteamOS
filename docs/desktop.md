@@ -800,3 +800,25 @@ V8's flags do not help, a click on another video, medians of 4, one start of the
 So what is left there is YouTube's own code on this processor. The holes that `act.py` and `hidetr.py` count in vrcompositor's frames
 are not all real: they look for the wake-up of a thread that may be awake already. Monado's `frames received` is the count to
 trust (1 to 4 pictures of 144 lost as the dashboard closes, not 0.4 s of holes).
+
+## 2026-12-23: real mice and keyboards
+
+A Bluetooth mouse connected and did nothing, in the desktop mode either (the owner). The kernel had it (`/dev/input/event5`); nobody
+read it: q1desktop and q1apps turned only the laser and SteamVR's keyboard into X input.
+
+On the Steam Frame it is gamescope's work (3.16.17, `--vr-session-manager`, src/LibInputHandler.cpp and src/Backends/OpenVRBackend.cpp): it opens the
+seat with libinput, without logind, gives the moves, buttons, wheel and keys to the window the laser was on last, and has SteamVR draw
+the cursor there (`SetOverlayCursorPositionOverride`). A move of the mouse takes the pointer from the laser; the laser gets it back by
+coming onto the overlay again or by a press, which is then no click.
+
+`src/q1desktop/phys_input.h` does the same for both programs. Between the two, the one whose overlay had the laser last, or was shown
+last, owns the devices (`$XDG_RUNTIME_DIR/q1-mouse-owner`), and gives them up when nothing of it is visible; what was held then goes up.
+The headset's power and volume keys and its controllers are left out.
+
+Checked on the headset with a made-up mouse and keyboard (uinput) on an X display of their own: moves, left and right buttons, wheel, a
+letter; a volume key gave nothing; a Shift still held went up when the overlay was hidden. The owner then used the Bluetooth mouse worn:
+it works. Left: a real keyboard, and its layout (US on the apps' display; Plasma has its own setting).
+
+Steam's own menus and the dashboard take the laser only. The Frame's software reads the same way: only gamescope opens the mice, for
+its own windows; neither vrserver nor vrcompositor (2.19.3) has any code for them, and the menus are overlays of Steam's, not windows of
+gamescope's. Read, not seen on a Frame.

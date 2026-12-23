@@ -98,6 +98,16 @@ while :; do
 done
 EOF
 chmod 755 /usr/local/bin/steam-q1
+# The `steam` command: hands a steam:// link to the Steam that runs, as SteamOS's own does. Holo has no such command for arm64
+# (only its x86 `steam` package brings one), and what calls it (the power button, steamos-add-to-steam) did nothing on an installed
+# headset (2026-12-23). -ifrunning: it never starts a second Steam, steam.service is the one that starts it.
+cat > /usr/local/bin/steam <<'EOF'
+#!/bin/sh
+S=$HOME/.local/share/Steam
+export LD_LIBRARY_PATH="$S/steamrtarm64"
+exec "$S/steamrtarm64/steam" -ifrunning "$@"
+EOF
+chmod 755 /usr/local/bin/steam
 install -m 755 "$(dirname "$0")/q1-steam-update.sh" /usr/local/bin/q1-steam-update
 
 # --- webhelper GPU process on the Adreno ----------------------------------------------------------

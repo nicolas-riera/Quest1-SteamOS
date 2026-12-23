@@ -2,6 +2,6 @@
 base-devel git cmake meson ninja pkgconf autoconf automake libtool python python-mako
 eigen glslang shaderc vulkan-headers vulkan-icd-loader openxr hidapi libdrm wayland wayland-protocols libbsd
 libx11 libxcb libxext libxtst libxdamage libxrandr libxfixes libxinerama libxcomposite libjpeg-turbo libpng openssl zlib libva
-libpipewire libpulse sdl2-compat zstd
+libpipewire libpulse sdl2-compat zstd libinput
 qt6-base kcoreaddons libksysguard
 fuse3
