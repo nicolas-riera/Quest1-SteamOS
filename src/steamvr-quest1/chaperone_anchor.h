@@ -118,6 +118,7 @@ class Settle
 {
 public:
 	void Start() { left = kSettleS; }
+	void Stop() { left = 0; }
 	//! What to add to the frame's height; rawY: the head in the raw space
 	double Update(double rawY, double eyeHeight, const Standing &s, double dt)
 	{

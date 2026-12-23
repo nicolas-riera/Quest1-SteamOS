@@ -11,10 +11,15 @@
 //   space, until the saved map is back. Put on again after at least 20 s off, during which the tracking was lost: at the
 //   room's centre again.
 // In 3DoF mode (position never tracked) nothing is anchored: y = eye height.
+// While no playspace is saved (floor_height.h NothingSaved), the floor is not known either: the head is put at a standing
+// height when first worn, then the floor the room view's depth shows is used (docs/boundary.md "The floor found by the
+// cameras"). Only heights move. A saved playspace is measured against the offset there was, which is kept from then on.
 #pragma once
 
 #include <openvr_driver.h>
 #include <openxr/openxr.h>
+
+class StereoDense;
 
 //! Eye height above the floor in the raw space (1.65 m, QUEST1_EYE_HEIGHT).
 void Quest1FrameInit(float eyeHeight);
@@ -22,3 +27,10 @@ void Quest1FrameInit(float eyeHeight);
 void Quest1FrameUpdate(const XrPosef &head, bool positionTracked);
 //! Sets qWorldFromDriverRotation and vecWorldFromDriverTranslation of a pose in the local space.
 void Quest1FrameApply(vr::DriverPose_t &pose);
+//! Each depth update of the room view (camera.cpp): the grid just computed and the head's raw pose at its capture
+//! (row-major 3x4). Returns at once when the floor is not being looked for.
+void Quest1FrameFloorDepth(const float rawPose[12], const StereoDense &grid);
+//! SteamVR's events: the dashboard is up (a move of the floor waits for it a little), a room setup starts (the floor
+//! stays as it is from then on), a playspace was committed (the file is read at once).
+void Quest1FrameDashboard(bool up);
+void Quest1FrameRoomSetup(bool committed);
