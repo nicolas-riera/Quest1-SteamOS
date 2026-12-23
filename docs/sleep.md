@@ -165,6 +165,9 @@ Wi-Fi is on, an ssh session wakes it about once a second: measure the drain with
 
 ## Why the SoC never reaches vlow/vmin (2026-12-16, compared with Horizon OS)
 
+**Corrected on 2026-12-23** (last section): the SLPI and the SPSS are not what holds it. What was measured here stands, the
+conclusion drawn from it does not.
+
 During a suspend the application CPUs go into XO shutdown (APSS in `rpm_master_stats`), the modem and the ADSP too,
 but the whole SoC never reaches its lowest modes (`rpm_stats` vlow and vmin, count 0): the RPM needs every master to
 vote the XO off, and two never do.
@@ -358,3 +361,56 @@ in that case, the stack's own (which does nothing when nothing was stopped) and 
 `tests/test_sleep.py`. On the headset (2026-12-22) the usual case is as before: asleep, woken by the button, the stack back,
 no unit failed. Not worn, the head has no position until the headset is put on (the cameras need the panels); then it
 came back in 2 s. The failed stop itself was not provoked there.
+
+## 2026-12-23: the SLPI and the SPSS do not hold the XO (issue #102)
+
+The section of 2026-12-16 blamed the two masters that never shut down. That was an inference from `active_cores 0x1` and
+`xo_count 0`. The RPM's own firmware says otherwise. Read on the PC, in Meta's `rpm.img` (`RPM.BF.1.7-00129`, the version
+the modem partition's `ver_info.txt` names too); nothing was run on the headset.
+
+**What the firmware does** (addresses in the RPM's own memory map):
+
+- Its idle routine (0x1073c) goes to deep sleep only when the state of one resource, `/xo/cxo`, is 0. It reads no
+  master's status. vlow is counted there with the XO off, whatever the rails do; vmin when the rails can go to retention too.
+- Only two kinds of client exist on `/xo/cxo`: a master, made at that master's first request for the clock (`clk0` 0; the
+  adapter, 0xa6b0 and 0xb2c0), and the RPM's clock driver, `ClockRPM` (0x129b4), which votes as long as one of its clock
+  domains is on (0x1146c, 0x112d8; domains with flag 0x200 are left out). In practice, taken from what these clocks are and
+  not traced domain by domain: while any master still votes for a bus (snoc, cnoc, bimc, aggre...).
+- At its start the RPM votes the XO for the application CPUs only (0x25282: `clk0` 0, master 0). A master that never
+  started has sent nothing, so it has no client and no vote.
+- `active_cores` is set by the master's power-up interrupt (0xb000). `xo_count` counts the times a master took its vote back
+  (0xe740): 0 is what a master that never voted shows, as well as one that never let go. Only the next counter tells them apart.
+- "client votes" of `rpm_stats` is the history of those votes (0x107c8): a byte per state, the newest lowest, bit 0 APSS,
+  1 MPSS, 2 ADSP, 3 SLPI, 4 TZ, 5 SPSS, and 0x80 when a client that is no master votes: `ClockRPM`.
+
+The two routines were then run from the image in an emulator (Unicorn; the clock, the interrupt mask and the wake-up time
+were stubs): five masters (not TZ) voting one by one give the bits above and their history; `ClockRPM` alone gives 0x80; with
+`/xo/cxo` at 1 the idle routine halts with the XO on, at 0 it takes the deep sleep path. What the headset still has to
+confirm: bits 3 and 5 of "client votes" are 0 there (`socsleep.py now`, below).
+
+**So what holds it is one of**: a bus clock still voted for the sleep (by the kernel or by another master), the modem or the
+ADSP not letting go at the same time as the application CPUs (each does at some time, which is all that was measured), or TZ.
+Which one is not known yet: "client votes" was never written down.
+
+**Starting the SLPI or the SPSS would not help**, and is not worth its risk. It adds a voter to the XO where there is none. For
+whoever wants them for another reason:
+
+- SLPI: enabling `qcom,ssc@5c00000` alone is wrong. Meta also disabled its memory (`vs1-reserved-memory.dtsi`, `&pil_slpi_mem`),
+  so the loader would take 15 MB of ordinary kernel memory (`pil_alloc_region`, `dma_alloc_attrs` without a region) and
+  TrustZone would then lock them under the kernel. The layout still has the hole it had, 0x8bb00000-0x8ca00000, exactly the
+  image's 15 MB. The firmware for this chip is `slpi_v2.*` (`msm8998-v2.dtsi`), on the partition beside `slpi_v1.*`.
+- SPSS: its loader is enabled and its 7 MB are reserved in Meta's kernel; only the firmware's name is missing (`spss2p`).
+- Both images carry the same Oculus signature, HW_ID and OEM_ID as `adsp.mdt`: they should authenticate.
+
+**To measure**: `tools/headset-dev/socsleep.py` (`tests/test_socsleep.py`). `now` reads who votes, awake. `sleep` waits for real
+suspends and says for each who held the XO, how long each master gave it up, and which bus clocks the kernel still voted for the
+sleep, with their users (the kernel's own `clk/debug_suspend`, put back after). Not run on the headset yet.
+
+| It says | Then |
+| --- | --- |
+| held by: bus clocks, and a clock is listed | our kernel's vote: the listed user must drop it in its suspend |
+| held by: bus clocks, none listed | another master's bus vote: look at how long the modem and the ADSP gave the XO up |
+| held by: ADSP | the audio path: a stream or a clock of the audio DSP left open in the sleep |
+| held by: MPSS | the modem; it can't be stopped, so what it is asked to do in the sleep is all there is to change |
+| held by: SLPI or SPSS | something did vote for them, and the reading above misses it |
+| reached vlow/vmin | it depends on the sleep: compare with one that does not |
