@@ -373,7 +373,10 @@ impl Work {
                 }
             }
             let _ = agent.post("/copied", &json!({}));
-            Ok(std::fs::write(out, image)?)
+            // (under another name until it is whole: a half of it would never be made again)
+            let new = out.with_extension("part");
+            std::fs::write(&new, image)?;
+            Ok(std::fs::rename(new, out)?)
         };
         match keep() {
             Ok(()) => self.log("the headset's calibration is kept on this PC"),
