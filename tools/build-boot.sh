@@ -226,7 +226,8 @@ installer() {
 		-o -name ensurepip -o -name turtledemo \) -prune -exec rm -rf {} +
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o root/bin/rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -s -o root/bin/fbblank "$P/initrd/fbblank.c"
-	mkdir -p root/installer
+	mkdir -p root/installer root/etc/quest1
+	[ -z "${BASE:-}" ] || echo "base=$BASE" > root/etc/quest1/update.conf  # another place for the system's files (app/README.md)
 	(cd "$P/installer" && cp agent.py blocks.py bootimg.py btrfsread.py ext4read.py frame_ota.py gpt.py parts.py payload.py q1net.py \
 		sysroot.py treecopy.py update.py sources.json "$I/root/installer/")
 	# the init and its debug path (USB gadget, telnetd, serial shell) run on a static busybox, as in the native

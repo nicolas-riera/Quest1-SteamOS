@@ -216,13 +216,19 @@ fn main() {
             }),
         ),
         ("confirm-without", Page::Confirm, Box::new(|a| a.set_backup_made(false))),
-        ("confirm-again", Page::Confirm, Box::new(|a| a.set_again(true))),
+        ("confirm-again", Page::Confirm, Box::new(|a| {
+            a.set_again(true);
+            a.set_local("2378d5e".into());
+            a.set_installs(2);
+        })),
         (
             "installing",
             Page::Installing,
             Box::new(move |a| {
                 step(4, 0.45, true, false)(a);
                 a.set_again(false);
+                a.set_local("".into());
+                a.set_installs(0);
                 a.set_wall_opacity(0.3);
                 a.set_locked_open(true);
             }),

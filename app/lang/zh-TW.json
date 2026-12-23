@@ -30,6 +30,7 @@
  "channel-stable": "穩定版",
  "channel-test": "測試版",
  "channel-test-one": "測試版",
+ "channel-dev": "Dev (本機)",
  "stable-advised": "穩定版（建議）",
  "steamos-version": "SteamOS 版本",
  "backup-folder": "備份資料夾",

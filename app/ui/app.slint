@@ -50,6 +50,8 @@ export global App {
     in property <string> backup-time;
     in property <string> backup-dir;
     in property <bool> backup-made;
+    in property <string> local;  // the version built on this PC, "" without one
+    in-out property <int> installs;      // what an installation takes: 0 stable, 1 test, 2 the one built here
     in property <bool> again;   // SteamOS is on the headset already: there is no backup to speak of
     in property <string> backup-found;   // one of this headset that the PC has already, "" without one
     in property <bool> backup-unplugged;
@@ -155,6 +157,7 @@ export global App {
     callback set-language(int);
     callback set-look(int);
     callback set-channel(int);
+    callback set-installs(int);
     callback set-logs(bool);
     callback see-first-start();
     callback open-github();

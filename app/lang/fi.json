@@ -30,6 +30,7 @@
  "channel-stable": "Vakaat",
  "channel-test": "Testi",
  "channel-test-one": "Testi",
+ "channel-dev": "Dev (paikallinen)",
  "stable-advised": "Vakaa (suositus)",
  "steamos-version": "SteamOS-versio",
  "backup-folder": "Varmuuskopiokansio",

@@ -52,6 +52,8 @@ impl Default for Settings {
 pub struct Running {
     pub serial: String,
     pub test: bool,
+    /// The version built on this PC (web::local).
+    pub dev: bool,
     pub step: String,
     pub percent: u32,
     pub backup: Option<PathBuf>,

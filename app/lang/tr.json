@@ -30,6 +30,7 @@
  "channel-stable": "Kararlı",
  "channel-test": "Test",
  "channel-test-one": "Test",
+ "channel-dev": "Dev (yerel)",
  "stable-advised": "Kararlı (önerilen)",
  "steamos-version": "SteamOS sürümü",
  "backup-folder": "Yedek klasörü",

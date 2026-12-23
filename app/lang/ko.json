@@ -30,6 +30,7 @@
  "channel-stable": "안정",
  "channel-test": "테스트",
  "channel-test-one": "테스트",
+ "channel-dev": "Dev (로컬)",
  "stable-advised": "안정 (권장)",
  "steamos-version": "SteamOS 버전",
  "backup-folder": "백업 폴더",
