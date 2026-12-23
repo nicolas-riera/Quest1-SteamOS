@@ -490,7 +490,7 @@ static int do_serve(double hz)
 	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0)
 		fprintf(stderr, "q1trackd: SCHED_FIFO 52 refused\n");
 	int64_t next = now_ns(), last_log = 0, last_ipd = 0, last_dev = 0, last_battery = 0, last_room = 0, last_world = 0;
-	int64_t last_maplog = 0;
+	int64_t last_maplog = 0, last_jump = 0;
 	uint64_t valid = 0, n = 0;
 	static struct room room;
 	static struct eng_state est;
@@ -522,9 +522,12 @@ static int do_serve(double hz)
 			tracking = map_tracking();
 		}
 		if (p.valid && room_track(&room, p.orientation, p.position, p.linear_velocity, p.angular_velocity,
-					  (p.status & Q1TRACK_POS_TRACKED) != 0, t))
+					  (p.status & Q1TRACK_POS_TRACKED) != 0, t) &&
+		    t - last_jump > 1000000000LL) { /* one line a second: between two submaps they come in bursts */
+			last_jump = t;
 			maplog("q1trackd: room: the engine's frame jumped %.0f mm %.1f deg: absorbed, the room stays (jump %d)",
 			       room.jump_m * 1000, room.jump_deg, room.jumps);
+		}
 		if (t - last_room > 50000000LL) { /* anchors of the engine, 20 Hz */
 			last_room = t;
 			read_engine_state(&est);
@@ -535,10 +538,10 @@ static int do_serve(double hz)
 			if ((room.target != last_target && t - last_maplog > 5000000000LL) || t - last_maplog > 60000000000LL) {
 				static const float id[4] = {0, 0, 0, 1};
 				maplog("q1trackd: room: %s, %d/%d anchors, C %.0f mm %.1f deg, target %.0f mm %.2f deg away, "
-				       "%d jumps absorbed", room.target == 1 ? "anchors" : room.target == 2 ? "saved map's frame" :
+				       "%d jumps absorbed, %d slides", room.target == 1 ? "anchors" : room.target == 2 ? "saved map's frame" :
 				       room.carry ? "carried" : "held", room.used, room.nref,
 				       sqrtf(room.c.p[0] * room.c.p[0] + room.c.p[1] * room.c.p[1] + room.c.p[2] * room.c.p[2]) * 1000,
-				       q_angle_deg(room.c.q, id), room.err_m * 1000, room.err_deg, room.jumps);
+				       q_angle_deg(room.c.q, id), room.err_m * 1000, room.err_deg, room.jumps, room.slides);
 				last_target = room.target;
 				last_maplog = t;
 			}

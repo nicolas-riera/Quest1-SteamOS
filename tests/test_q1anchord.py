@@ -32,3 +32,13 @@ def test_engine_pid_starts_no_program_while_it_runs(anchord, monkeypatch):
     assert engine_pid("42") == "42" and not ran
     names.clear()  # it went, or its number is another program's
     assert engine_pid("42") == "43" and len(ran) == 1
+
+
+def test_only_a_playspace_someone_drew_saves_the_map_at_once(anchord):
+    """SteamVR writes its default at an installation's first start: the map of a headset on a table was saved then, and the room
+    built on it (2026-12-23)."""
+    drawn = anchord["saved_by_the_user"]
+    assert drawn(1.0, 2.0, True)
+    assert not drawn(None, 2.0, True)   # its first writing
+    assert not drawn(1.0, 2.0, False)   # nobody in the headset
+    assert not drawn(2.0, 2.0, True) and not drawn(2.0, None, True)

@@ -161,6 +161,7 @@ static void parse_anchor_states(const uint8_t *b, struct eng_state *s)
 #define MAP_STATE "/run/q1track/map-state" /* q1anchord: "tracking" = the saved map (or none yet) tracks well */
 #define ROOM_MAGIC 0x32524d51u /* "QMR2": references in E (the first version's "QMR1" ones were in the world anchor's frame) */
 
+#define ROOM_SLOW 16 /* samples: 32 ms */
 struct room_ref {
 	uint8_t uuid[16];
 	struct pose7 t_room_anchor;
@@ -182,6 +183,9 @@ struct room {
 	float prev_v[3], prev_w; /* its linear velocity and angular speed (rad/s) */
 	int64_t prev_ns, lost_ns;
 	int have_prev, carry;    /* carry: the room was right and tracking stayed continuous since: frame jumps are absorbed */
+	float slow[ROOM_SLOW][3]; /* what the last samples were off, for a step spread over several */
+	int slow_at, slow_n;
+	int slides;              /* those of 2 cm and more, not absorbed (counted for the log) */
 	int jumps;               /* absorbed since start */
 	float jump_m, jump_deg;  /* the last one */
 };
@@ -299,9 +303,14 @@ static void room_world_changed(struct room *r, const uint8_t *world, int have)
 #define ROOM_TRUST_M 0.05f
 #define ROOM_TRUST_DEG 2.0f
 /* Frame jumps (room_track): a head pose this far from the previous one advanced by its velocity, 2 ms later, is the
- * engine changing its frame (a head does not move 5 cm or turn 4 degrees beyond its own speed in 2 ms). */
-#define ROOM_JUMP_M 0.05f
-#define ROOM_JUMP_DEG 4.0f
+ * engine changing its frame, or going from one of its submaps to another that does not agree with it. 5 cm and 4 degrees
+ * until 2026-12-23: a room with two submaps then showed the view going back and forth between two places, for seconds, with
+ * no jump counted. What a head can do by itself in the time between two samples comes on top (30 m/s2, 100 rad/s2). */
+#define ROOM_JUMP_M 0.015f
+#define ROOM_JUMP_DEG 1.0f
+#define ROOM_HEAD_M_S2 30.0f
+#define ROOM_HEAD_RAD_S2 100.0f
+#define ROOM_SLIDE_M 0.02f
 #define ROOM_GAP_NS 100000000LL   /* samples further apart than this are not compared */
 #define ROOM_LOST_NS 1000000000LL /* position untracked this long: continuity is lost */
 
@@ -330,7 +339,9 @@ static int room_track(struct room *r, const float *q, const float *p, const floa
 		float dp[3] = {p[0] - pred.p[0], p[1] - pred.p[1], p[2] - pred.p[2]};
 		float dm = sqrtf(dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2]);
 		float da = q_angle_deg(q, r->prev.q) - r->prev_w * dt * 57.29578f;
-		if (r->carry && (dm > ROOM_JUMP_M || da > ROOM_JUMP_DEG)) {
+		const float jm = ROOM_JUMP_M + 0.5f * ROOM_HEAD_M_S2 * dt * dt;
+		const float jd = ROOM_JUMP_DEG + 0.5f * ROOM_HEAD_RAD_S2 * dt * dt * 57.29578f;
+		if (r->carry && (dm > jm || da > jd)) {
 			/* C' * H_new = C * H_pred: the published pose goes on as if the frame had not changed */
 			struct pose7 h;
 			memcpy(h.q, q, sizeof(h.q));
@@ -339,7 +350,24 @@ static int room_track(struct room *r, const float *q, const float *p, const floa
 			r->jumps++;
 			r->jump_m = dm, r->jump_deg = da > 0 ? da : 0;
 			jumped = 1;
+			r->slow_n = 0;
+		} else {
+			/* the same error again and again, for 32 ms: a step the engine spread out */
+			memcpy(r->slow[r->slow_at], dp, sizeof(dp));
+			r->slow_at = (r->slow_at + 1) % ROOM_SLOW;
+			if (r->slow_n < ROOM_SLOW)
+				r->slow_n++;
+			float s[3] = {0, 0, 0};
+			for (int k = 0; k < r->slow_n; k++)
+				for (int i = 0; i < 3; i++)
+					s[i] += r->slow[k][i];
+			if (r->slow_n == ROOM_SLOW && s[0] * s[0] + s[1] * s[1] + s[2] * s[2] > ROOM_SLIDE_M * ROOM_SLIDE_M) {
+				r->slides++;
+				r->slow_n = 0;
+			}
 		}
+	} else {
+		r->slow_n = 0;
 	}
 	memcpy(r->prev.q, q, sizeof(r->prev.q));
 	memcpy(r->prev.p, p, sizeof(r->prev.p));

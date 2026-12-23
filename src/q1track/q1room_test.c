@@ -85,6 +85,50 @@ int main(void)
 		struct pose7 want = k == 4 ? p_mul(J2, head) : head; /* after a gap the room follows the engine until a target */
 		check(ph[k].name, pub, want, 0.005f, 0.5f);
 	}
+	fails += r.jumps != 2;
+	/* 7. two submaps 3 cm and 1.5 degrees apart, the engine going from one to the other five times a second, while the head
+	 * moves as a head does (2026-12-23). What is shown must never step: 3 mm between two samples 2 ms apart at the most */
+	struct pose7 G = mk(1.5f, 0.03f, 0.0f, 0.0f), last = pub;
+	float step = 0, away = 0;
+	int before = r.jumps, slides = r.slides;
+	for (int i = 0; i < 500 * 6; i++, t += 2000000) {
+		float a = i * 0.002f, v[3] = {0.9f * cosf(3 * a), 0.2f * cosf(5 * a), 0}, w[3] = {0, 2 * cosf(4 * a), 0};
+		struct pose7 h = mk(-95 + 28.6f * sinf(4 * a), 0.3f * sinf(3 * a), 0.04f * sinf(5 * a), -1.0f), real = h;
+		if (i / 100 % 2)
+			h = p_mul(G, h);
+		room_track(&r, h.q, h.p, v, w, 1, t);
+		if (i % 25 == 0) {
+			s.a[0].odo = i / 100 % 2 ? p_mul(G, anchor) : anchor;
+			room_update(&r, &s, h.p, 1, t);
+		}
+		pub = p_mul(r.c, h);
+		float d = 0, e = 0;
+		for (int k = 0; k < 3; k++)
+			d += (pub.p[k] - last.p[k]) * (pub.p[k] - last.p[k]), e += (pub.p[k] - real.p[k]) * (pub.p[k] - real.p[k]);
+		if (i > 1 && sqrtf(d) > step)
+			step = sqrtf(d);
+		if (i > 500 && sqrtf(e) > away)
+			away = sqrtf(e);
+		last = pub;
+	}
+	int ok = step < 0.003f && away < 0.02f && r.jumps - before >= 25;
+	fails += !ok;
+	printf("7. between two submaps: %.1f mm at most a sample, %.0f mm from the truth, %d absorbed  %s\n", step * 1000, away * 1000,
+	       r.jumps - before, ok ? "ok" : "FAIL");
+	/* 8. a head shaken hard with samples that come late (28 ms) is no jump */
+	before = r.jumps;
+	int64_t t0 = t += 5000000;
+	for (int i = 0; i < 2000; i++) {
+		float a = (t - t0) * 1e-9f, v[3] = {1.2f * cosf(12 * a), 0, 0}, w[3] = {0, 8 * cosf(12 * a), 0};
+		struct pose7 h = mk(-95 + 38.2f * sinf(12 * a), 0.1f * sinf(12 * a), 0, -1.0f);
+		if (i == 0)
+			r.have_prev = 0;
+		room_track(&r, h.q, h.p, v, w, 1, t);
+		t += i % 50 == 0 ? 28000000 : 2000000;
+	}
+	ok = r.jumps == before && r.slides == slides;
+	fails += !ok;
+	printf("8. a head shaken, samples late: %d jumps, %d slides  %s\n", r.jumps - before, r.slides - slides, ok ? "ok" : "FAIL");
 	printf("%d jumps absorbed, %s\n", r.jumps, fails ? "FAILED" : "all ok");
 	return fails != 0;
 }

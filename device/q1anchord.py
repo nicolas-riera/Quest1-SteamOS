@@ -53,6 +53,7 @@ MAPSTATE = '/run/q1track/map-state'
 UTCOFFSET = '/run/q1track/utc-offset'
 CLEAR = '/tmp/quest1-clear-map'
 PANELS_OFF = '/tmp/quest1-panels-off'
+UNWORN = '/tmp/quest1-unworn'
 CHAP = '/home/steamos/.local/share/Steam/config/chaperone_info.vrchap'
 WORN_BEFORE_PERSIST = 45.0
 MAPDB = '/vision/insideout/mapdb'
@@ -169,6 +170,13 @@ def chap_mtime():  # vrserver rewrites the chaperone file when a playspace is co
         return os.stat(CHAP).st_mtime
     except OSError:
         return None
+
+
+def saved_by_the_user(before, m, worn):
+    """The chaperone file changed: is it a playspace that someone drew? Not its first writing, SteamVR's own default at the first
+    start of an installation, nor one with nobody in the headset: a map seen from the table was saved then, seven key frames, and
+    the whole room was built on it (2026-12-23: the view jumped between two places)."""
+    return m is not None and before is not None and m != before and worn
 
 
 def forget():
@@ -358,7 +366,8 @@ def main():
                 log('q1anchord: tracking engine restarted: the saved map has to be found again')
             eng.feed(now)
             m = chap_mtime()
-            if m is not None and m != chap_seen:
+            worn = not os.path.exists(PANELS_OFF) and not os.path.exists(UNWORN)
+            if saved_by_the_user(chap_seen, m, worn):
                 log('q1anchord: playspace saved by SteamVR: saving the map now')
                 urgent_until = now + SAVED_URGENT
                 urgent_persist = now + SAVED_URGENT_PERSIST
@@ -394,7 +403,6 @@ def main():
             if saved and cur == saved and prev_cur == saved:
                 found = saved
             prev_cur = cur
-            worn = not os.path.exists(PANELS_OFF)
             if saved and cur and cur != saved and found != saved and worn:
                 unfound_worn += now - last_t
             if not saved or found == saved:
@@ -441,7 +449,7 @@ def main():
                 write_atomic(STATE, state)
                 log('q1anchord: frame state %s (current map %s, saved %s)' % (state, cur or '-', saved or '-'))
                 last = state
-            if not os.path.exists(PANELS_OFF):
+            if worn:
                 worn_since = worn_since or now
             else:
                 worn_since = None

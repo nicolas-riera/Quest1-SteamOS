@@ -471,3 +471,27 @@ Now the carry also ends as soon as q1trackd's anchors confirm the room (`chapero
 chaperone's, `RoomConfirmed`: anchors located, the correction within 5 cm and 2 degrees of them), looked at 10 times a
 second while a carry holds (`EndCarry` in `chaperone_frame.cpp`). `test_chaperone_anchor.cpp` replays the event's states.
 Checked worn the same day (user): the room right after a loss and a walk.
+
+## 2026-12-23: the view jumped between two places after the playspace was drawn, on a fresh install
+
+The owner, on the first fresh install made with the app: right after the boundary was drawn the view kept going back and forth
+between two places for some seconds, then again now and then. The logs of that boot:
+
+- the tracked head never stepped by 5 cm or more in one sample (0 jumps absorbed), and the room's correction stayed within
+  5 mm: neither the anchors nor SteamVR's playspace moved (one `StandingZeroPoseReset`, at the save);
+- the engine had opened a second submap 12 s before the save, while the user walked the boundary, and from then on lost the map
+  tracking of the first one in bursts (`map tracking failed @ Submap id = 0`, 11 to 17 lines each), at the save and three times
+  later. That first submap was a map of seven key frames seen by the headset on the table.
+
+So most likely the engine went from one submap to the other, a few centimetres apart: too little for `room_track`'s threshold.
+It did not happen again that day, so this is read from the logs, not measured.
+
+- **The map from the table.** `q1anchord` saves the map 45 s after the headset is put on, or at once when the user saves a
+  playspace. It took the first writing of `chaperone_info.vrchap`, SteamVR's own default at the first start, for that. Now only
+  a file that existed and changed while the headset is worn counts (`saved_by_the_user`), and "worn" looks at the proximity
+  sensor's flag, not only at the panels'.
+- **Steps of 1.5 cm or 1 degree are absorbed** (5 cm and 4 degrees before), plus what a head can do between two samples, and the
+  room then goes back to its place at 2 cm/s. `q1room_test.c` has the case: two submaps 3 cm and 1.5 degrees apart, five changes a
+  second, a moving head: 1.8 mm at most between two samples, 30 mm before.
+- **The next time leaves a trace**: `/var/log/quest1-map.log` has each absorbed step (one line a second at most) and counts the
+  "slides", errors of 2 cm and more spread over 32 ms, which are not absorbed.
