@@ -149,11 +149,13 @@ export component Main inherits Window {
         words := Label { text: App.flash; wrap: no-wrap; font-weight: 600; }
     }
 
-    if App.intro > 0.001 : Rectangle {
+    // (the black stays until its own fade has ended: App.intro is 0 as soon as the fade begins)
+    property <float> dark: App.intro;
+    animate dark { duration: App.intro > 0 ? 0ms : 900ms; easing: ease; }
+    if root.dark > 0.001 : Rectangle {
         background: #000000;
-        opacity: App.intro;
-        animate opacity { duration: 900ms; easing: ease; }
-        TouchArea { clicked => { App.skip-intro(); } }
+        opacity: root.dark;
+        TouchArea { enabled: App.intro > 0; clicked => { App.skip-intro(); } }
         Image { width: min(240px, min(root.width, root.height) * 0.4); height: self.width; source: App.boot; }
     }
     Settings { y: 44px; height: root.height - 44px; }

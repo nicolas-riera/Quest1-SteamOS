@@ -1606,7 +1606,7 @@ fn install_driver() {
     });
 }
 
-/// The boot animation with its sound, then the welcome fades in; its film starts once the animation is out of sight.
+/// The boot animation with its sound, then the welcome fades in; its film starts with the fade, so that it moves as it appears.
 fn intro(ui: &Main) {
     if INTRO.swap(true, Ordering::Relaxed) {
         return;
@@ -1620,8 +1620,13 @@ fn intro(ui: &Main) {
     ui.global::<App>().set_intro(1.0);
     ui.global::<App>().on_skip_intro(|| SKIP.store(true, Ordering::Relaxed));
     let w = ui.as_weak();
+    let (drawn, seen) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let wav = sound::boot();
+        // The first picture and the sound wait for the window to draw at its pace: at the app's start that takes 0.5 s more, and
+        // the animation was seen, and heard, from its middle (2026-12-23).
+        let _ = w.upgrade_in_event_loop(move |_| fluid(drawn, Instant::now(), 0));
+        let _ = seen.recv();
         let mut heard = None;
         film::play(film::BOOT, false, |f| {
             heard.get_or_insert_with(|| sound::play(wav));
@@ -1633,15 +1638,23 @@ fn intro(ui: &Main) {
         }
         let _ = w.upgrade_in_event_loop(|ui| {
             ui.global::<App>().set_intro(0.0);
-            slint::Timer::single_shot(FADE, || {
-                INTRO.store(false, Ordering::Relaxed);
-                with(|s| s.film_plays());
-            });
+            INTRO.store(false, Ordering::Relaxed);
+            with(|s| s.film_plays());
         });
     });
 }
-/// main.slint's fade of the animation, and a little.
-const FADE: Duration = Duration::from_millis(950);
+/// Tells `drawn` once three timers in a row came on time (the event loop is held while the window opens), 2 s after `from` at most.
+fn fluid(drawn: std::sync::mpsc::Sender<()>, from: Instant, on_time: u32) {
+    if on_time == 3 || from.elapsed() > Duration::from_secs(2) {
+        let _ = drawn.send(());
+        return;
+    }
+    let asked = Instant::now();
+    slint::Timer::single_shot(Duration::from_millis(16), move || {
+        let late = asked.elapsed() > Duration::from_millis(40);
+        fluid(drawn, from, if late { 0 } else { on_time + 1 });
+    });
+}
 static INTRO: AtomicBool = AtomicBool::new(false);
 static SKIP: AtomicBool = AtomicBool::new(false);
 
