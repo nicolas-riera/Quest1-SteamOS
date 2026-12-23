@@ -3120,3 +3120,11 @@ A late picture is one that misses its moment: the one before is shown again, tur
 
 A first form (4fd6e5a) went for the latest of a hundred over 8 s and 6.5 ms, uneven or not: 64 ms on the steady logs, but 1 to 10
 more late pictures a minute. Not kept: the small freezes are what made the user stop playing.
+
+## 2026-12-23: Steam's 2D stream client crashed as it put its window away
+
+A dump of `streaming_client` of 01:06. Its main thread called `SDL_SetWindowIcon` with no icon, just after
+`SDL_SetWindowMouseGrab`, and SDL's OpenVR video driver (3.4.0, Steam's) reads the icon's size without looking whether there is
+one: a read at address 8. None of our libraries is in that stack. The shim, preloaded into that client, now answers that one
+call itself (`quest1_streamclient.c`): the overlay keeps its icon. `tests/test_stream_icon.py` plays the two with a stand-in for
+SDL; not seen again in a real 2D stream yet.

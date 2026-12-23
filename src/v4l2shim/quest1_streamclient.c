@@ -24,6 +24,8 @@
 // path, as for the stream client. QUEST1_STEAM_BROWSER_ANGLE=0 in steam.service's environment keeps llvmpipe.
 // Its GPU work then runs next to vrcompositor's, not on the low ring of Steam's GPU process (quest1_compat_device.c).
 #define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
 #include <libgen.h>
 #include <stdbool.h>
 #include <limits.h>
@@ -101,4 +103,21 @@ __attribute__((constructor)) static void quest1_streamclient_init(int argc, char
 	fprintf(stderr, "quest1_v4l2: %s: OpenGL from ANGLE (%s)\n", who, lib);
 	execv(exe, argv);
 	fprintf(stderr, "quest1_v4l2: %s: could not start again\n", who);
+}
+
+// The client takes its window's icon away (SDL_SetWindowIcon with none, right after it let go of the mouse), and SDL's
+// OpenVR video driver reads the icon's size without looking whether there is one: SIGSEGV on the client's main thread
+// (2026-12-23 01:06, a 2D stream; read in the core dump, SDL 3.4.0 as Steam ships it). A dashboard overlay without a new icon
+// keeps the one it has, so that call does nothing here. Every other call, and every other program's, goes to SDL.
+__attribute__((visibility("default"))) bool SDL_SetWindowIcon(void *window, void *icon)
+{
+	if (!icon && !strcmp(program_invocation_short_name, "streaming_client"))
+		return true;
+	bool (*real)(void *, void *);
+	*(void **)&real = dlsym(RTLD_NEXT, "SDL_SetWindowIcon");
+	if (!real) { // SDL opened by the program itself, out of the usual search
+		void *sdl = dlopen("libSDL3.so.0", RTLD_LAZY | RTLD_NOLOAD);
+		*(void **)&real = sdl ? dlsym(sdl, "SDL_SetWindowIcon") : NULL;
+	}
+	return real && real(window, icon);
 }
