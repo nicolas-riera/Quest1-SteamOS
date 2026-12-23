@@ -127,6 +127,8 @@ LINUX_ONLY = {
     # steamhold.c walks the loaded libraries with link.h, and the test reads /proc/self/maps (macOS has neither: its CI job
     # failed to build it, 2026-12-22)
     "src/steamhold/test_steamhold.c": "link.h and /proc/self/maps",
+    # it includes q1led.c whole: pipe2(), st_mtim, grp.h
+    "src/q1led/test_q1led_conf.c": "the LED's program is Linux's",
 }
 
 
