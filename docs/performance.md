@@ -1677,6 +1677,8 @@ the tsens zones at 74-85 C (0.1 C units, e.g. 848), load average 13-15, and thre
   init sets `interactive`; nothing did here, so all 8 cores ran at 1.9 / 2.3 GHz all the time.
   `quest1-cpufreq.service` (device/holo-perf.sh) sets `interactive` with the values of Qualcomm's msm8998 init
   script (hispeed 1248 / 1574 MHz at 90 % load, target loads up to 95 %).
+  2026-12-23: a fresh install listed it as failed. The values were set, but the unit did not remain active, so each
+  unit that started ran it again until systemd's limit; `quest1-io.service` and `quest1-carry.service` were alike.
 - **Telemetry HAL.** `vendor.oculus.hardware.telemetry@1.0-service` forwards events to Android's Java
   TelemetryService (ovrstub's stand-in here). Once one could not go ("could not send
   'oculus_mobile_remote_device_battery' to the telemetry service", "Failed to flush all events!") it retried with no

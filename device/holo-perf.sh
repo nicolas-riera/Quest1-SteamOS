@@ -107,6 +107,7 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/local/sbin/quest1-io
 
 [Install]
@@ -178,6 +179,7 @@ After=systemd-modules-load.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/local/sbin/quest1-cpufreq
 
 [Install]
@@ -395,7 +397,8 @@ printf '[Manager]\nDefaultEnvironment=TZ=:/etc/localtime\n' > /etc/systemd/syste
 systemctl daemon-reload
 systemctl enable quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service \
 	quest1-prefetch.service q1-dumps-trim.timer q1-trim.timer
-systemctl start quest1-zram.service q1-hangwatch.service quest1-io.service quest1-cpufreq.service q1-dumps-trim.timer q1-trim.timer
+systemctl start quest1-zram.service q1-hangwatch.service q1-dumps-trim.timer q1-trim.timer
+systemctl restart quest1-io.service quest1-cpufreq.service
 [ -x /usr/local/sbin/q1-memguard ] && systemctl restart q1-memguard.service
 sysctl -q --system || true
 echo "holo-perf: zram swap on, sshd protected (restart sshd to apply: systemctl restart sshd)"

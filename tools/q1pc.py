@@ -54,7 +54,7 @@ class Headset:
 
     def run(self, host, *cmd):
         r = subprocess.run(self.ssh_args(host, "-T", "-o", "BatchMode=yes") + list(cmd), stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, creationflags=NO_WINDOW)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
         if r.returncode:
             raise RuntimeError(r.stderr.strip() or "ssh: %d" % r.returncode)
         return r.stdout
@@ -155,7 +155,7 @@ def win_unmount(letter):
 def gio_mount(host, share):
     url = "smb://%s@%s/%s" % (share["user"], host, share["share"].replace(" ", "%20"))
     # asks for the domain, then the password
-    r = subprocess.run(["gio", "mount", url], input="WORKGROUP\n%s\n" % share["password"], capture_output=True, text=True)
+    r = subprocess.run(["gio", "mount", url], input="WORKGROUP\n%s\n" % share["password"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode and "already mounted" not in r.stderr:
         raise RuntimeError(r.stderr.strip())
     return url

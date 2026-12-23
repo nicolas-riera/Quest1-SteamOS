@@ -959,3 +959,15 @@ def test_what_the_picture_needs_is_never_given_up():
             head, service = m.group(1).split("\n[Service]\n")
             assert re.findall(r"^StartLimit\w+=.*$", head, re.M) == ["StartLimitIntervalSec=0"], unit
             assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit
+
+
+def test_a_boot_oneshot_remains_active():
+    """Each unit that starts asks for sysinit.target again, and so for what that one wants: a oneshot that did not remain active
+    ran again each time, until systemd gave up on it (quest1-cpufreq "failed" on a fresh install, 2026-12-23)."""
+    units = {}
+    for p in sorted(DEVICE.glob("*.sh")):
+        for m in re.finditer(r"(\S+\.service) <<\s*'?(\w+)'?\n(.*?)\n\2\n", read(p), re.S):
+            units[p.name + ": " + m[1].rsplit("/", 1)[-1]] = m[3]
+    early = {n: t for n, t in units.items() if re.search(r"^WantedBy=.*(sysinit|basic)\.target", t, re.M) and "Type=oneshot" in t}
+    assert "holo-perf.sh: quest1-cpufreq.service" in early
+    assert not [n for n, t in early.items() if not re.search(r"^RemainAfterExit=(yes|true)$", t, re.M)]

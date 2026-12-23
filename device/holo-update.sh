@@ -154,6 +154,7 @@ RequiresMountsFor=/sysroot
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/local/sbin/quest1-update carry
 
 [Install]
