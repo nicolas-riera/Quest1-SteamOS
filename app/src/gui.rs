@@ -1293,7 +1293,7 @@ fn short(p: &std::path::Path) -> String {
 }
 
 /// A folder or a file the user picks, in the system's own window.
-fn pick(what: impl FnOnce() -> Option<PathBuf> + Send + 'static, then: impl FnOnce(&mut State, PathBuf) + Send + 'static) {
+fn pick<X: Send + 'static>(what: impl FnOnce() -> Option<X> + Send + 'static, then: impl FnOnce(&mut State, X) + Send + 'static) {
     std::thread::spawn(move || {
         if let Some(p) = what() {
             post(move |s| then(s, p));
@@ -1583,8 +1583,9 @@ fn wire(ui: &Main) {
     });
     a.on_pick_backup(|| {
         pick(
-            || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file(),
-            |s, p| match backup::about(&p) {
+            // (looked at here, not on the window's thread: it goes through the whole file, 15,000 places of a disk)
+            || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file().map(|p| (backup::about(&p), p)),
+            |s, (about, p)| match about {
                 Ok(_) => {
                     s.picked_backup = Some(p);
                     s.choices();

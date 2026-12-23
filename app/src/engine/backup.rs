@@ -30,7 +30,9 @@ pub const SPEED: u64 = 40_000_000;
 /// headset, where that same port is the limit again.
 pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
-    let used = |data: bool| about(path).map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
+    // (its first line only: the window's thread asks)
+    let first = File::open(path).ok().and_then(|mut f| head(&mut f).ok()).map(|h| h.0);
+    let used = |data: bool| first.as_ref().map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
     let time = |bytes: u64, speed: u64| (bytes / speed) as f64 + 1.0;
     vec![
         ("files", 5.0),
