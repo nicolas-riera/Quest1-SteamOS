@@ -17,6 +17,11 @@ at brightness 2, nobody wearing the headset, Steam up for 20 minutes, medians:
 vrcompositor 71.6 fps meanwhile. The renderer's main thread waits 5-33 ms for a CPU in all, and the big cores have room: what is left
 is the page's own work and its frames on the GPU.
 
+That it is the GPU was measured that night: 98-100 % busy while the page moves. A frame of the page takes 11.3 ms of it instead of 13.8
+since then (docs/steam-gpu.md, 2026-12-23).
+
+- **`lsof` at Steam's start.** Steam's page waits 0.5-1.5 s for its local web socket (`webhelper_js.txt`, "Client transport") while the
+  client runs `lsof` on it twice: 110 ms a call, and a program that looks for these sockets alone took 115-122. Not the cause.
 - **Threads put behind a busy one while a big core was idle** (`sched_cluster_wake_up_idle` 1 for CPUs 4-7 and
   `sched_select_prev_cpu_us` 0). The kernel's HMP placement breaks ties in favour of the CPU a thread had, busy or not: in 0.6 s of
   scrolling, 62 of 1108 wake-ups it searched a CPU for went so, 2 of 950 with the setting. No difference beyond the runs' spread
