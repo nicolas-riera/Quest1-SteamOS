@@ -138,7 +138,10 @@ SoC's card (docs/audio.md) named every card. They are let back in by their own n
 **Pairing it again failed**, each time, 0.5 s after the pairing itself had succeeded. In btmon: both sides ask for encryption as soon
 as the link is authenticated, the chip answers ours with LMP Error Transaction Collision (0x23), and Linux 4.4 takes it for a failed
 encryption and disconnects. Android's stack waits and asks again. `kernel/bt-encrypt-collision.patch` does the same: the link is kept, and our
-request sent again 250 ms later if the other side's did not go through, three times at most. Still to be seen on the headset.
+request sent again 250 ms later if the other side's did not go through, three times at most.
+
+Checked on the headset the same day, with that kernel started from RAM: the Nest Hub paired again and connected, with one collision in
+the kernel's log ("encryption collision 1, once more"), and became the default output by itself (AAC).
 
 `hci0 ACL packet for unknown connection handle 3804` fills the kernel's log while Bluetooth works: 3804 is 0xEDC, probably the
 handle Qualcomm's chips send their own debug log on (Linux's later hci_qca.c sets such packets aside). It takes nothing from the

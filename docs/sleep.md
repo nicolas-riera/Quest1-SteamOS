@@ -486,4 +486,4 @@ the link to the Steam that runs (70 ms) and never starts a second one. `steamos-
 name and finds it too. The service no longer ends when the call fails.
 
 Checked on that headset: a press of 1.4 s written to the button's input device opened Steam's power menu (read in its web UI), and
-the service did not restart. The short press takes the same path; the sleep itself is still to be seen there.
+the service did not restart. The owner's own short press then put it to sleep.
