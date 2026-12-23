@@ -131,7 +131,7 @@ def test_sleep_by_default(tmp_path):
     line = w.run(tmp_path)
     assert w.suspends == 2
     assert "button 1 prox 0 rtc 0 other 1" in line and "stack stopped" in line and "deep=True" in line, line
-    w.m["spawn_wake"].assert_called_once_with(True, True)
+    w.m["spawn_wake"].assert_called_once_with("audio", True)
     w.m["bt_restore"].assert_called_once_with(["hci0"])
     w.m["thaw_user"].assert_called_once()
     w.m["wifi_off"].assert_not_called() # 100 s: still the connected stage
@@ -265,7 +265,7 @@ def test_wake_by_putting_it_on(tmp_path):
     w = World([(50, "prox")])
     line = w.run(tmp_path)
     assert "prox 1" in line, line
-    w.m["spawn_wake"].assert_called_once_with(True, True)
+    w.m["spawn_wake"].assert_called_once_with("audio", True)
     # the setting off: no handle on the sensor, the button only
     w = World([(50, "prox"), (80, "button")], prox=False)
     line = w.run(tmp_path)
@@ -387,7 +387,7 @@ def test_wake_worker(tmp_path):
     stack_started = threading.Event()
     ns["audio_back"] = lambda: order.append("audio with the stack" if stack_started.wait(5) else "audio alone")
     ns["run_stack"] = lambda verb: stack_started.set() or order.append(verb) or "ok"
-    assert ns["wake_worker"](True, True) == 0
+    assert ns["wake_worker"]("audio", True) == 0
     assert sorted(order) == ["audio with the stack", "wake"], order
     # a failing audio step must not keep the stack from starting
     order.clear()
@@ -395,7 +395,7 @@ def test_wake_worker(tmp_path):
     def broken():
         raise OSError("no holo-audio")
     ns["audio_back"] = broken
-    assert ns["wake_worker"](True, True) == 0
+    assert ns["wake_worker"]("audio", True) == 0
     assert order == ["wake"], order
 
 
@@ -411,6 +411,93 @@ def test_panels_before_the_radios(tmp_path):
     w.run(tmp_path)
     assert seen.pop("thaw_user") is True  # thawed while still asleep
     assert seen and not any(seen.values()), seen
+
+
+def test_rtc_alarm_goes_through_the_device():
+    """sysfs has no wakealarm file with this PMIC's driver: the alarms were never set, and no sleep was ever woken for its
+    battery check (53 sleeps, 2026-12-23). The clock runs from 1970 on this headset, its date is of no use."""
+    ns = load()
+    calls = []
+    ns["fcntl"] = Mock(ioctl=lambda fd, req, data: calls.append((req, data)))
+    ns["read_int"] = lambda path, default=0: 73395237 # 1972-04-29 11:33:57
+    with patch.object(os, "open", return_value=5) as opened, patch.object(os, "close"):
+        assert ns["set_alarm"](64) == 73395301
+        ns["clear_alarm"]()
+    assert opened.call_args.args[0] == "/dev/rtc0"
+    assert [req for req, _ in calls] == [0x4028700F] * 2 # RTC_WKALM_SET, a 40 byte struct
+    on, off = (ns["struct"].unpack("<BB2x9i", data) for _, data in calls)
+    assert on[:8] == (1, 0, 1, 35, 11, 29, 3, 72) and off[0] == 0, (on, off)
+
+
+def test_sound_closed_for_the_suspend(tmp_path):
+    """The output, always running, kept the audio DSP and the SoC's crystal awake in every sleep (#102): closed before each
+    suspend (the charging sound opens it again), and open again after the wake."""
+    log = []
+    w = World([(10, "smp2p"), (100, "button")])
+    is_open = [True]
+    w.ns["sound_open"] = lambda: is_open[0]
+
+    def as_user(*cmd, data=None):
+        log.append(cmd[:3])
+        if cmd[0] == "pactl" and cmd[1:] == ("suspend-sink", "quest1-output", "1"):
+            is_open[0] = False
+        if cmd[0] == "pacat":
+            is_open[0] = True
+        return True
+    w.ns["as_user"] = as_user
+    kernel = w.ns["suspend"]
+
+    def suspend():
+        log.append("suspend")
+        assert not is_open[0]
+        is_open[0] = w.suspends == 0 # the charging sound, after the first one
+        return kernel()
+    w.ns["suspend"] = suspend
+    w.run(tmp_path)
+    close = [("pactl", "suspend-sink", "quest1-output"), ("pactl", "suspend-source", "quest1-mic")]
+    assert log == close + ["suspend"] + close + ["suspend"], log
+    log.clear()
+    w.ns["sound_back"]()
+    assert is_open[0] and log[-1][0] == "pacat"
+    # a suspend that the kernel refused, then the button: the codec was not reset, the sound is only opened again
+    w = World([(5, "button")])
+    w.ns.update(sound_close=lambda: True, suspend=lambda: (False, None))
+    w.run(tmp_path)
+    w.m["spawn_wake"].assert_called_once_with("sound", True)
+    w.ns.update(LOCK=str(tmp_path / "lock"), run_stack=Mock(return_value="ok"), sound_back=Mock(), audio_back=Mock())
+    w.ns["wake_worker"]("sound", True)
+    w.ns["sound_back"].assert_called_once()
+    w.ns["audio_back"].assert_not_called()
+
+
+def test_a_moment_held_is_tried_again_soon(tmp_path):
+    """The MCU holds the system 2 s after its stack stopped: the next try came 10 s later, awake at 450 mA."""
+    w = World([(100, "button")])
+    tried = []
+    w.ns["held_wakeup_sources"] = lambda: tried.append(w.t) or (["spi12.0"] if w.t < 5 else [])
+    w.run(tmp_path)
+    assert w.suspends == 1 and tried[-1] <= 6, tried
+    # held for good: every 10 s after the first ones
+    w = World([(500, "button")])
+    tried.clear()
+    w.ns["held_wakeup_sources"] = lambda: tried.append(w.t) or ["spi12.0"]
+    w.run(tmp_path)
+    assert w.suspends == 0 and len(tried) < 65, len(tried)
+
+
+def test_log_says_how_long_the_soc_slept(tmp_path):
+    """The lowest modes of the whole SoC (#102), from the RPM's counters, in the sleep log: a sleep that misses them shows."""
+    stats = tmp_path / "rpm_stats"
+    text = ("RPM Mode:vlow\n\t count:0\ntime in last mode(msec):0\ntime since last mode(sec):1\n"
+            "actual last sleep(msec):0\nclient votes: 0x01030103\n\nRPM Mode:vmin\n\t count:16\n"
+            "time in last mode(msec):0\ntime since last mode(sec):0\nactual last sleep(msec):%d\nclient votes: 0x0\n")
+    stats.write_text(text % 1000)
+    w = World([(100, "button")])
+    w.ns["RPM_STATS"] = str(stats)
+    kernel = w.ns["suspend"]
+    w.ns["suspend"] = lambda: stats.write_text(text % 42000) and kernel()
+    line = w.run(tmp_path)
+    assert "SoC at its lowest 41 s" in line, line
 
 
 def test_kernel_powers_the_shared_camera_phy_down():
@@ -544,10 +631,10 @@ def test_a_stack_that_answered_nothing_is_woken_both_ways(tmp_path):
     w = World([(100, "button")], stack=None)
     w.run(tmp_path)
     assert w.suspends == 0
-    w.m["spawn_wake"].assert_called_once_with(False, True)
+    w.m["spawn_wake"].assert_called_once_with(None, True)
     assert "SIGUSR1" in [c.args[0] for c in w.m["tracking"].call_args_list]
     # stopped for sure: the stack's own wake only
     w = World([(100, "button")])
     w.run(tmp_path)
-    w.m["spawn_wake"].assert_called_once_with(True, True)
+    w.m["spawn_wake"].assert_called_once_with("audio", True)
     assert "SIGUSR1" not in [c.args[0] for c in w.m["tracking"].call_args_list]
