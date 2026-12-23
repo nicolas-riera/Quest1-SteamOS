@@ -108,10 +108,12 @@ def test_a_new_installation_shows_the_room(root, tmp_path):
     scope["main"]()
     d = json.loads(p.read_text())
     assert (d["camera"]["roomView"], d["camera"]["roomViewStyle"]) == (2, 4)
-    del d["camera"]["roomView"]
+    assert d["steamvr"]["forceFadeOnBadTracking"] is False  # no flash of SteamVR's grey as it starts
+    del d["camera"]["roomView"], d["steamvr"]["forceFadeOnBadTracking"]
     p.write_text(json.dumps(d))
     scope["main"]()
-    assert "roomView" not in json.loads(p.read_text())["camera"]
+    d = json.loads(p.read_text())
+    assert "roomView" not in d["camera"] and "forceFadeOnBadTracking" not in d["steamvr"]
 
 
 def test_steam_can_set_the_time_zone_and_the_name(root):

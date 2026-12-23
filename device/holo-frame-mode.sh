@@ -137,7 +137,12 @@ PORT = {
 }
 
 # What a new installation starts with, written once: a value put back to SteamVR's default leaves the file, and must not come back
-FIRST = {"camera": {"roomView": 2, "roomViewStyle": 4}}  # the room view on, opaque video (the user, 2026-12-23)
+FIRST = {
+    "camera": {"roomView": 2, "roomViewStyle": 4},  # the room view on, opaque video (the user, 2026-12-23)
+    # SteamVR's default hides everything behind its grey when the tracking is not sure (a flash of grey as it starts): the user had it
+    # off on the first installation, by hand, and it was back with the new one (2026-12-23)
+    "steamvr": {"forceFadeOnBadTracking": False},
+}
 
 
 def logs_in_memory(paths, logs, owner):
