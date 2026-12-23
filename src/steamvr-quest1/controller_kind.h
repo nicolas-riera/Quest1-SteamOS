@@ -38,6 +38,34 @@ inline int HandType(const std::string &text, int hand)
 	return mixed ? UNKNOWN : off;
 }
 
+//! The type by the LED model Meta's tracking service tracks a controller with (q1track_shm.h, q1jedi.h); UNKNOWN for none
+inline int TypeOfTracked(unsigned ledModel)
+{
+	return ledModel == 7001 || ledModel == 6000 ? JEDI : ledModel == 4000 ? LCON : UNKNOWN;
+}
+
+//! Which one a hand shows. Worn, 2026-12-23, a button pressed on the hand's other controller: "the Quest 1 one disappears, the
+//! Quest 2 one shows as a Quest 1 one for a second", or the Quest 1 one turned into a Quest 2 one before it went: the kind came from
+//! fakelogd's list, read every 3 s, the place from Meta's service, which changes controllers in its own time. So the kind
+//! goes with the place: it is the tracked controller's; with none tracked (between the two) the listed one's, the one to come.
+//! And nothing is drawn for kModelS after a change, the time SteamVR takes to change the model.
+constexpr double kModelS = 0.25;
+struct Shown
+{
+	int type = LCON;
+	double changedAt = -10;
+	//! true when it changed
+	bool Step(double now, int tracked, int listed)
+	{
+		const int t = tracked != UNKNOWN ? tracked : listed;
+		if (t == UNKNOWN || t == type)
+			return false;
+		type = t, changedAt = now;
+		return true;
+	}
+	bool Drawn(double now) const { return now - changedAt >= kModelS; }
+};
+
 //! The model number; "Left" / "Right" in it is how vrlink's shim tells the hands (quest1_vrlink_role.h). The Quest
 //! 2's is the name PC games list it under (not read from a Quest 2 here).
 inline const char *ModelNumber(bool quest2, bool left)

@@ -27,6 +27,24 @@ int main()
 	assert(HandType("0123456789abcdef 2 1 4", 1) == JEDI);
 	assert(HandType("0123456789abcdef 1 1\n4\n", 0) == UNKNOWN);
 
+	// the kind goes with the place: a button on the hand's other controller, both ways (worn, 2026-12-23)
+	assert(TypeOfTracked(4000) == LCON && TypeOfTracked(7001) == JEDI && TypeOfTracked(0) == UNKNOWN);
+	for (int from = LCON; from <= JEDI; from += JEDI - LCON) {
+		const int to = LCON + JEDI - from;
+		Shown s;
+		s.type = from;
+		// the list says the new one at once, the old one is still tracked: nothing changes
+		assert(!s.Step(10.0, from, to) && s.type == from && s.Drawn(10.0));
+		// between the two: the one to come, before it has a place; then drawn once SteamVR has its model
+		assert(s.Step(10.5, UNKNOWN, to) && s.type == to && !s.Drawn(10.6));
+		assert(!s.Step(10.7, to, to) && !s.Drawn(10.7) && s.Drawn(10.76));
+		// no gap seen, or a list that comes late: with the place, and never drawn as the other
+		s.type = from;
+		assert(!s.Step(20.0, UNKNOWN, from) && s.Step(20.1, to, from) && s.type == to && !s.Drawn(20.2) && s.Drawn(20.4));
+		// none tracked, none listed: as it was
+		assert(!s.Step(30.0, UNKNOWN, UNKNOWN) && s.type == to && s.Drawn(30.0));
+	}
+
 	for (int left = 0; left < 2; left++)
 		for (int q2 = 0; q2 < 2; q2++) {
 			assert(strstr(ModelNumber(q2, left), left ? "Left" : "Right"));
