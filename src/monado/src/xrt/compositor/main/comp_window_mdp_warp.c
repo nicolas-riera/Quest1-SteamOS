@@ -612,7 +612,8 @@ struct warp_compose_push
 	float key[4];   //!< transparent up to, opaque from, opacity floor, key colour
 	float scale[4]; //!< in linear light; w: 0 linear picture, 1 sRGB, 2 sRGB and no colour work (q1d_stream's trivial)
 	float post[4];  //!< after the encoding; w: the floor
-	float fsize[4]; //!< the frame's buffer: width, height (an empty frame: where its sampler's border shows)
+	float fsize[4]; //!< the frame's buffer: width, height (an empty frame: where its sampler's border shows); the lift of
+	                //!< the darkest levels and 1 / its knee (quest1_black_lift.h)
 };
 
 //! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
@@ -727,10 +728,10 @@ warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
 	return lo;
 }
 
-//! Call with D->lock held, from warp_init (lens mode): the pipelines that put Steam Link VR's picture under the frame
-//! (quest1_compose_spv.h), made like the warp's (`base`). Without them the layer's frames are shown as they come.
-static void
-warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base)
+//! Call with D->lock held, from warp_init (lens mode): what puts Steam Link VR's picture under the frame
+//! (quest1_compose_spv.h) but the pipelines (warp_compose_pipes). False without it.
+static bool
+warp_compose_init(struct mdp_target *t)
 {
 	struct mdp_direct *D = &t->direct;
 	struct vk_bundle *vk = &t->base.c->base.vk;
@@ -752,15 +753,9 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 	    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 	    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
 	};
-	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = sizeof(q1_compose_vert_spv), .pCode = q1_compose_vert_spv};
-	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = sizeof(q1_compose_frag_spv), .pCode = q1_compose_frag_spv};
-	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
 	if (vk->vkCreateDescriptorSetLayout(vk->device, &dslci, NULL, &V->comp_dsl) != VK_SUCCESS ||
 	    vk->vkCreateSampler(vk->device, &sci, NULL, &V->comp_sampler) != VK_SUCCESS) {
-		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (descriptors)");
-		return;
+		return false;
 	}
 	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
 	                                   .pSetLayouts = &V->comp_dsl, .pushConstantRangeCount = 1,
@@ -768,14 +763,28 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 	VkDescriptorSetLayout dsls[2] = {V->comp_dsl, V->comp_dsl};
 	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 	                                   .descriptorPool = V->dpool, .descriptorSetCount = 2, .pSetLayouts = dsls};
-	if (vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->comp_pl) != VK_SUCCESS ||
-	    vk->vkAllocateDescriptorSets(vk->device, &dai, V->comp_set) != VK_SUCCESS ||
-	    vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs) != VK_SUCCESS ||
+	return vk->vkAllocateDescriptorSets(vk->device, &dai, V->comp_set) == VK_SUCCESS &&
+	       vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->comp_pl) == VK_SUCCESS;
+}
+
+//! Call with D->lock held: the pipelines that put Steam Link VR's picture under the frame, made like the warp's (`base`).
+//! `lift`: with the darkest levels lifted.
+static void
+warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base, bool lift, struct warp_pipes *P)
+{
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &t->direct.vk;
+	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_compose_vert_spv), .pCode = q1_compose_vert_spv};
+	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_compose_frag_spv), .pCode = q1_compose_frag_spv};
+	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+	if (vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs) != VK_SUCCESS ||
 	    vk->vkCreateShaderModule(vk->device, &fsci, NULL, &fs) != VK_SUCCESS) {
 		if (vs != VK_NULL_HANDLE) {
 			vk->vkDestroyShaderModule(vk->device, vs, NULL);
 		}
-		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (layout, shaders)");
+		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (shaders)");
 		return;
 	}
 	// the frame's mesh (binding 0, as the warp's), the picture's (1) and the head-locked overlays' (2): their three
@@ -792,13 +801,14 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[4] = {{0, 0, sizeof(VkBool32)},
+	VkSpecializationMapEntry me[5] = {{0, 0, sizeof(VkBool32)},
 	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
-	                                  {3, 3 * sizeof(VkBool32), sizeof(VkBool32)}};
+	                                  {3, 3 * sizeof(VkBool32), sizeof(VkBool32)},
+	                                  {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}};
 	for (int k = 0; k < 8; k++) {
-		VkBool32 sv[4] = {(VkBool32)(k / 4), (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3)};
-		VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+		VkBool32 sv[5] = {(VkBool32)(k / 4), (VkBool32)(k % 4 == 1), (VkBool32)(k % 4 >= 2), (VkBool32)(k % 4 == 3), lift};
+		VkSpecializationInfo si = {5, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -807,14 +817,14 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		gpci.pStages = st;
 		gpci.pVertexInputState = &vi;
 		gpci.layout = V->comp_pl;
-		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_pipe[k / 4][k % 4]) !=
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp[k / 4][k % 4]) !=
 		    VK_SUCCESS) {
-			V->comp_pipe[k / 4][k % 4] = VK_NULL_HANDLE;
+			P->comp[k / 4][k % 4] = VK_NULL_HANDLE;
 		}
 	}
 	for (int k = 0; k < 4; k++) {
-		VkBool32 sv[4] = {(VkBool32)(k / 2), (VkBool32)(k % 2), VK_FALSE, VK_TRUE};
-		VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+		VkBool32 sv[5] = {(VkBool32)(k / 2), (VkBool32)(k % 2), VK_FALSE, VK_TRUE, lift};
+		VkSpecializationInfo si = {5, me, sizeof(sv), sv};
 		VkPipelineShaderStageCreateInfo st[2] = {
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
 		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
@@ -823,16 +833,194 @@ warp_compose_init(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *base
 		gpci.pStages = st;
 		gpci.pVertexInputState = &vi;
 		gpci.layout = V->comp_pl;
-		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->comp_inner[k / 2][k % 2]) !=
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_inner[k / 2][k % 2]) !=
 		    VK_SUCCESS) {
-			V->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
+			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
 	vk->vkDestroyShaderModule(vk->device, fs, NULL);
-	if (V->comp_pipe[0][0] == VK_NULL_HANDLE) {
+	if (P->comp[0][0] == VK_NULL_HANDLE) {
 		U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (pipelines)");
 	}
+}
+
+//! Call with D->lock held: the warp's pipelines into V->pipes[lift], `lift`: with the darkest levels lifted
+//! (quest1_black_lift.h; lens mode only). False without the frame's own; the others may be missing (null).
+static bool
+warp_make_pipes(struct mdp_target *t, bool lift)
+{
+	struct mdp_direct *D = &t->direct;
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	struct direct_vk *V = &D->vk;
+	struct warp_pipes *P = &V->pipes[lift];
+	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_warp_vert_spv), .pCode = q1_warp_vert_spv};
+	// three samples (one per channel) only when the warp does the lens' chromatic aberration
+	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = D->lens ? sizeof(q1_warp_frag_spv) : sizeof(q1_warp_frag1_spv),
+	                                 .pCode = D->lens ? q1_warp_frag_spv : q1_warp_frag1_spv};
+	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+	if (vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs) != VK_SUCCESS ||
+	    vk->vkCreateShaderModule(vk->device, &fsci, NULL, &fs) != VK_SUCCESS) {
+		if (vs != VK_NULL_HANDLE) {
+			vk->vkDestroyShaderModule(vk->device, vs, NULL);
+		}
+		U_LOG_E("mdp: warp: shaders failed");
+		return false;
+	}
+	const VkBool32 lift_value = lift;
+	const VkSpecializationMapEntry lift_entry = {4, 0, sizeof(VkBool32)}; // LIFT
+	const VkSpecializationInfo lift_info = {1, &lift_entry, sizeof(lift_value), &lift_value};
+	const VkSpecializationInfo *spec = D->lens ? &lift_info : NULL; // (q1_warp_frag1_spv has none)
+	VkPipelineShaderStageCreateInfo stages[2] = {
+	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", spec},
+	};
+	VkVertexInputBindingDescription vb = {0, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
+	VkVertexInputAttributeDescription va[4] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+	                                           {1, 0, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
+	                                           {2, 0, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
+	                                           {3, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}};
+	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+	                                           .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vb,
+	                                           .vertexAttributeDescriptionCount = 4, .pVertexAttributeDescriptions = va};
+	VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+	                                             .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+	VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+	                                        .viewportCount = 1, .scissorCount = 1};
+	VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+	                                             .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE,
+	                                             .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1.0f};
+	VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+	                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+	VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = 0xf};
+	VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+	                                          .attachmentCount = 1, .pAttachments = &cba};
+	VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+	VkPipelineDynamicStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+	                                       .dynamicStateCount = 2, .pDynamicStates = dyn};
+	VkGraphicsPipelineCreateInfo gpci = {
+	    .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+	    .stageCount = 2,
+	    .pStages = stages,
+	    .pVertexInputState = &vi,
+	    .pInputAssemblyState = &ia,
+	    .pViewportState = &vp,
+	    .pRasterizationState = &rs,
+	    .pMultisampleState = &ms,
+	    .pColorBlendState = &cb,
+	    .pDynamicState = &ds,
+	    .layout = V->pl,
+	    .renderPass = V->rp,
+	};
+	VkResult r = vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->warp);
+	vk->vkDestroyShaderModule(vk->device, vs, NULL);
+	vk->vkDestroyShaderModule(vk->device, fs, NULL);
+	if (r != VK_SUCCESS) {
+		P->warp = VK_NULL_HANDLE;
+		U_LOG_E("mdp: warp: vkCreateGraphicsPipelines: %d", r);
+		return false;
+	}
+	if (!D->lens) {
+		return true;
+	}
+	if (V->hud_pl != VK_NULL_HANDLE) {
+		VkShaderModuleCreateInfo hvsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		                                  .codeSize = sizeof(q1_warp_hudc_vert_spv), .pCode = q1_warp_hudc_vert_spv};
+		VkShaderModuleCreateInfo hfsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+		                                  .codeSize = sizeof(q1_warp_hudc_frag_spv), .pCode = q1_warp_hudc_frag_spv};
+		VkShaderModule hvs = VK_NULL_HANDLE, hfs = VK_NULL_HANDLE;
+		// the frame's mesh (binding 0, as the warp's) and the overlays' (binding 1: its three texture coordinates)
+		VkVertexInputBindingDescription hvb[2] = {{0, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
+		                                          {1, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX}};
+		VkVertexInputAttributeDescription hva[7] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+		                                            {1, 0, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
+		                                            {2, 0, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
+		                                            {3, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)},
+		                                            {4, 1, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
+		                                            {5, 1, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
+		                                            {6, 1, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}};
+		VkPipelineVertexInputStateCreateInfo hvi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+		                                            .vertexBindingDescriptionCount = 2, .pVertexBindingDescriptions = hvb,
+		                                            .vertexAttributeDescriptionCount = 7, .pVertexAttributeDescriptions = hva};
+		VkPipelineShaderStageCreateInfo hstages[2] = {stages[0], stages[1]};
+		VkGraphicsPipelineCreateInfo hgpci = gpci;
+		hgpci.pStages = hstages;
+		hgpci.pVertexInputState = &hvi;
+		hgpci.layout = V->hud_pl;
+		if (vk->vkCreateShaderModule(vk->device, &hvsci, NULL, &hvs) == VK_SUCCESS &&
+		    vk->vkCreateShaderModule(vk->device, &hfsci, NULL, &hfs) == VK_SUCCESS) {
+			hstages[0].module = hvs;
+			hstages[1].module = hfs;
+			if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &hgpci, NULL, &P->hud) != VK_SUCCESS) {
+				P->hud = VK_NULL_HANDLE;
+			}
+		}
+		if (hvs != VK_NULL_HANDLE) {
+			vk->vkDestroyShaderModule(vk->device, hvs, NULL);
+		}
+		if (hfs != VK_NULL_HANDLE) {
+			vk->vkDestroyShaderModule(vk->device, hfs, NULL);
+		}
+	}
+	if (P->hud == VK_NULL_HANDLE) {
+		U_LOG_E("mdp: warp: no pipeline for the head-locked overlays: they stay in the frame");
+	}
+	if (V->comp_pl != VK_NULL_HANDLE) {
+		warp_compose_pipes(t, &gpci, lift, P);
+	}
+	return true;
+}
+
+static void
+warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
+{
+	VkPipeline *all[2 + 8 + 4] = {&P->warp, &P->hud};
+	for (int k = 0; k < 8; k++) {
+		all[2 + k] = &P->comp[k / 4][k % 4];
+	}
+	for (int k = 0; k < 4; k++) {
+		all[10 + k] = &P->comp_inner[k / 2][k % 2];
+	}
+	for (int k = 0; k < 14; k++) {
+		if (*all[k] != VK_NULL_HANDLE) {
+			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
+		}
+		*all[k] = VK_NULL_HANDLE;
+	}
+}
+
+//! Call with D->lock held, from warp_render: whether the pipelines that lift the darkest levels are there. Made when first
+//! asked for: who leaves the setting off has neither their memory nor their compilation, and switching it on may hold
+//! the picture for a moment, once. All of them or none: part of the pictures lifted would be worse than none.
+static bool
+warp_lift_ready(struct mdp_target *t)
+{
+	struct direct_vk *V = &t->direct.vk;
+	if (V->lift_made || V->lift_failed) {
+		return V->lift_made;
+	}
+	int64_t t0 = os_monotonic_get_ns();
+	const struct warp_pipes *off = &V->pipes[0];
+	struct warp_pipes *on = &V->pipes[1];
+	bool ok = warp_make_pipes(t, true) && (off->hud == VK_NULL_HANDLE || on->hud != VK_NULL_HANDLE);
+	for (int k = 0; k < 8; k++) {
+		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
+	}
+	for (int k = 0; k < 4; k++) {
+		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
+	}
+	V->lift_made = ok;
+	V->lift_failed = !ok;
+	if (!ok) {
+		warp_free_pipes(&t->base.c->base.vk, on);
+		U_LOG_E("mdp: warp: no pipelines to lift the darkest levels: they stay as they are");
+		return false;
+	}
+	U_LOG_W("mdp: warp: the darkest levels can be lifted (pipelines made in %.0f ms)",
+	        (double)(os_monotonic_get_ns() - t0) / 1e6);
+	return true;
 }
 
 static bool
@@ -896,66 +1084,17 @@ warp_init(struct mdp_target *t)
 		U_LOG_E("mdp: warp: render pass, sampler or descriptors failed");
 		return false;
 	}
+	// the push constant: the lift of the darkest levels (only the lifted pipelines read it, only they are given it)
+	const VkPushConstantRange lift_range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 2 * sizeof(float)};
 	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
-	                                   .pSetLayouts = &V->dsl};
-	VkShaderModuleCreateInfo vsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = sizeof(q1_warp_vert_spv), .pCode = q1_warp_vert_spv};
-	// three samples (one per channel) only when the warp does the lens' chromatic aberration
-	warp_lens_setup(t);
-	VkShaderModuleCreateInfo fsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-	                                 .codeSize = D->lens ? sizeof(q1_warp_frag_spv) : sizeof(q1_warp_frag1_spv),
-	                                 .pCode = D->lens ? q1_warp_frag_spv : q1_warp_frag1_spv};
-	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
-	if (vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->pl) != VK_SUCCESS ||
-	    vk->vkCreateShaderModule(vk->device, &vsci, NULL, &vs) != VK_SUCCESS ||
-	    vk->vkCreateShaderModule(vk->device, &fsci, NULL, &fs) != VK_SUCCESS) {
-		U_LOG_E("mdp: warp: pipeline layout or shaders failed");
+	                                   .pSetLayouts = &V->dsl, .pushConstantRangeCount = 1,
+	                                   .pPushConstantRanges = &lift_range};
+	if (vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->pl) != VK_SUCCESS) {
+		U_LOG_E("mdp: warp: pipeline layout failed");
 		return false;
 	}
-	VkPipelineShaderStageCreateInfo stages[2] = {
-	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
-	    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", NULL},
-	};
-	VkVertexInputBindingDescription vb = {0, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX};
-	VkVertexInputAttributeDescription va[4] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
-	                                           {1, 0, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
-	                                           {2, 0, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
-	                                           {3, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}};
-	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-	                                           .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &vb,
-	                                           .vertexAttributeDescriptionCount = 4, .pVertexAttributeDescriptions = va};
-	VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-	                                             .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-	VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-	                                        .viewportCount = 1, .scissorCount = 1};
-	VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-	                                             .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE,
-	                                             .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1.0f};
-	VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-	                                           .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-	VkPipelineColorBlendAttachmentState cba = {.colorWriteMask = 0xf};
-	VkPipelineColorBlendStateCreateInfo cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-	                                          .attachmentCount = 1, .pAttachments = &cba};
-	VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-	VkPipelineDynamicStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-	                                       .dynamicStateCount = 2, .pDynamicStates = dyn};
-	VkGraphicsPipelineCreateInfo gpci = {
-	    .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-	    .stageCount = 2,
-	    .pStages = stages,
-	    .pVertexInputState = &vi,
-	    .pInputAssemblyState = &ia,
-	    .pViewportState = &vp,
-	    .pRasterizationState = &rs,
-	    .pMultisampleState = &ms,
-	    .pColorBlendState = &cb,
-	    .pDynamicState = &ds,
-	    .layout = V->pl,
-	    .renderPass = V->rp,
-	};
-	VkResult r = vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &V->pipe);
-	vk->vkDestroyShaderModule(vk->device, fs, NULL);
-	if (r == VK_SUCCESS && D->lens) {
+	warp_lens_setup(t);
+	if (D->lens) {
 		// the head-locked overlays (lens mode only: they come with the eye renders), with the frame, per channel
 		VkDescriptorSetLayoutBinding hb[2] = {
 		    {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL},
@@ -963,56 +1102,17 @@ warp_init(struct mdp_target *t)
 		};
 		VkDescriptorSetLayoutCreateInfo hdslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 		                                          .bindingCount = 2, .pBindings = hb};
-		VkShaderModuleCreateInfo hvsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-		                                  .codeSize = sizeof(q1_warp_hudc_vert_spv), .pCode = q1_warp_hudc_vert_spv};
-		VkShaderModuleCreateInfo hfsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-		                                  .codeSize = sizeof(q1_warp_hudc_frag_spv), .pCode = q1_warp_hudc_frag_spv};
-		VkShaderModule hvs = VK_NULL_HANDLE, hfs = VK_NULL_HANDLE;
-		// the frame's mesh (binding 0, as the warp's) and the overlays' (binding 1: its three texture coordinates)
-		VkVertexInputBindingDescription hvb[2] = {{0, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX},
-		                                          {1, WARP_VTX_FLOATS * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX}};
-		VkVertexInputAttributeDescription hva[7] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
-		                                            {1, 0, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
-		                                            {2, 0, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
-		                                            {3, 0, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)},
-		                                            {4, 1, VK_FORMAT_R32G32_SFLOAT, 2 * sizeof(float)},
-		                                            {5, 1, VK_FORMAT_R32G32_SFLOAT, 4 * sizeof(float)},
-		                                            {6, 1, VK_FORMAT_R32G32_SFLOAT, 6 * sizeof(float)}};
-		VkPipelineVertexInputStateCreateInfo hvi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-		                                            .vertexBindingDescriptionCount = 2, .pVertexBindingDescriptions = hvb,
-		                                            .vertexAttributeDescriptionCount = 7, .pVertexAttributeDescriptions = hva};
-		VkPipelineShaderStageCreateInfo hstages[2] = {stages[0], stages[1]};
-		VkGraphicsPipelineCreateInfo hgpci = gpci;
-		hgpci.pStages = hstages;
-		hgpci.pVertexInputState = &hvi;
 		if (vk->vkCreateDescriptorSetLayout(vk->device, &hdslci, NULL, &V->hud_dsl) == VK_SUCCESS) {
-			VkPipelineLayoutCreateInfo hplci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-			                                    .setLayoutCount = 1, .pSetLayouts = &V->hud_dsl};
-			if (vk->vkCreatePipelineLayout(vk->device, &hplci, NULL, &V->hud_pl) == VK_SUCCESS &&
-			    vk->vkCreateShaderModule(vk->device, &hvsci, NULL, &hvs) == VK_SUCCESS &&
-			    vk->vkCreateShaderModule(vk->device, &hfsci, NULL, &hfs) == VK_SUCCESS) {
-				hstages[0].module = hvs;
-				hstages[1].module = hfs;
-				hgpci.layout = V->hud_pl;
-				if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &hgpci, NULL, &V->hud_pipe) != VK_SUCCESS) {
-					V->hud_pipe = VK_NULL_HANDLE;
-				}
+			plci.pSetLayouts = &V->hud_dsl;
+			if (vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->hud_pl) != VK_SUCCESS) {
+				V->hud_pl = VK_NULL_HANDLE;
 			}
 		}
-		if (hvs != VK_NULL_HANDLE) {
-			vk->vkDestroyShaderModule(vk->device, hvs, NULL);
+		if (!warp_compose_init(t)) {
+			U_LOG_E("mdp: warp: no composition of Steam Link VR's picture (layout, descriptors)");
 		}
-		if (hfs != VK_NULL_HANDLE) {
-			vk->vkDestroyShaderModule(vk->device, hfs, NULL);
-		}
-		if (V->hud_pipe == VK_NULL_HANDLE) {
-			U_LOG_E("mdp: warp: no pipeline for the head-locked overlays: they stay in the frame");
-		}
-		warp_compose_init(t, &gpci);
 	}
-	vk->vkDestroyShaderModule(vk->device, vs, NULL);
-	if (r != VK_SUCCESS) {
-		U_LOG_E("mdp: warp: vkCreateGraphicsPipelines: %d", r);
+	if (!warp_make_pipes(t, false)) {
 		return false;
 	}
 
@@ -1166,17 +1266,11 @@ warp_free(struct mdp_target *t)
 	if (V->qp != VK_NULL_HANDLE) vk->vkDestroyQueryPool(vk->device, V->qp, NULL);
 	if (V->fence != VK_NULL_HANDLE) vk->vkDestroyFence(vk->device, V->fence, NULL);
 	if (V->cpool != VK_NULL_HANDLE) vk->vkDestroyCommandPool(vk->device, V->cpool, NULL);
-	if (V->pipe != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->pipe, NULL);
-	if (V->hud_pipe != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->hud_pipe, NULL);
+	warp_free_pipes(vk, &V->pipes[0]);
+	warp_free_pipes(vk, &V->pipes[1]);
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
-	for (int k = 0; k < 8; k++) {
-		if (V->comp_pipe[k / 4][k % 4] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_pipe[k / 4][k % 4], NULL);
-	}
-	for (int k = 0; k < 4; k++) {
-		if (V->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE) vk->vkDestroyPipeline(vk->device, V->comp_inner[k / 2][k % 2], NULL);
-	}
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
 	if (V->comp_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->comp_sampler, NULL);

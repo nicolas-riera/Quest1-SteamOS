@@ -34,6 +34,7 @@
 #include "main/comp_window.h"
 #include "main/comp_compositor.h"
 
+#include "quest1_black_lift.h"
 #include "quest1_cpu_floor.h"
 #include "quest1_frame_queue.h"
 #include "quest1_tick_lead.h"
@@ -224,6 +225,19 @@ struct direct_buf
 //! A stale frame is not warped again while its delta moved less than this since the last warp (0.4 px)
 #define WARP_SKIP_DEG 0.03f
 
+//! The warp's pipelines (warp_make_pipes): as the frames are, or with the darkest levels lifted (quest1_black_lift.h)
+struct warp_pipes
+{
+	VkPipeline warp; //!< the frame alone
+	VkPipeline hud;  //!< head-locked overlays over the re-projected frame (warp_render)
+	//! Steam Link VR's picture under the frame (warp_render), by [chroma key][0, 1 head-locked overlays, 2 an empty
+	//! frame, 3 its inner cells (warp_split_inner)]
+	VkPipeline comp[2][4];
+	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
+	//! key][head-locked overlays]
+	VkPipeline comp_inner[2][2];
+};
+
 //! Objects of the warp pass (see warp_init).
 struct direct_vk
 {
@@ -232,8 +246,8 @@ struct direct_vk
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl;
 	VkPipelineLayout pl;
-	VkPipeline pipe;
-	VkPipeline hud_pipe;    //!< head-locked overlays over the re-projected frame (warp_render)
+	struct warp_pipes pipes[2]; //!< [1]: the darkest levels lifted, made when first asked for (warp_lift_ready)
+	bool lift_made, lift_failed;
 	VkDescriptorSetLayout hud_dsl; //!< the frame and its head-locked overlays
 	VkPipelineLayout hud_pl;
 	VkSampler hud_sampler;  //!< transparent border
@@ -241,13 +255,8 @@ struct direct_vk
 	//! The same meshes in plain memory, for warp_hud_scissor: the vertex buffer's mapping is write-combined, and
 	//! reading them there took 5-7 ms of CPU a vsync (the warp then missed its vsync about once in four, 2026-11-13)
 	float *hud_cpu;
-	//! Steam Link VR's picture under the frame (warp_render): pipelines by [chroma key][0, 1 head-locked overlays, 2 an
-	//! empty frame, 3 its inner cells (warp_split_inner)], one set per half (the frame, the picture, the head-locked
+	//! Steam Link VR's picture under the frame (warp_render): one set per half (the frame, the picture, the head-locked
 	//! overlays: written for each warp, which waits for the GPU)
-	VkPipeline comp_pipe[2][4];
-	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [chroma
-	//! key][head-locked overlays]
-	VkPipeline comp_inner[2][2];
 	VkDescriptorSetLayout comp_dsl;
 	VkPipelineLayout comp_pl;
 	VkDescriptorSet comp_set[2];
@@ -391,6 +400,8 @@ struct mdp_direct
 	bool need_refresh; //!< the panels came back on: show the latest frame again
 	bool lost_now;     //!< the head is not tracked at this tick: commits show MDP_LOST_COLOR (head_lost)
 	bool lost_shown;   //!< ... and the panels show it
+	float lift;        //!< the lift of the darkest levels for this tick (q1_black_lift), 0 none
+	float lift_shown;  //!< ... and of the warp on the panels
 
 	//! A frame not on the panels yet when a newer one came (`latest` was still fresh): the next tick shows it, the one
 	//! after shows the newer one. vrcompositor needs ~13.2 ms of a 13.9 ms period for a frame: when its frames come

@@ -46,6 +46,12 @@
 			"text": "The passthrough view takes its depth from the headset's own cameras (stereo matching), so near objects, hands and walls sit where they really are. Off: the view is drawn on a fixed sphere around you (on by default; applies within a second)."
 		},
 		{
+			"name": "/settings/driver_quest1/reduceBlackSmear",
+			"control": "toggle",
+			"label": "Reduce black smearing",
+			"text": "Dark areas leave less of a trail when you move your head: black is shown as a very dark gray, because the panels' pixels are slow to light up from fully off. Blacks are less deep. Off by default; applies within a second."
+		},
+		{
 			"name": "/settings/driver_quest1/mainsFrequency",
 			"control": "select",
 			"label": "Mains frequency (tracking cameras)",

@@ -79,6 +79,8 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_frame_queue.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_tick_lead.c", "c", ["-std=gnu11"]),
     ("src/monado/src/xrt/compositor/main/test_pose_age.c", "c", ["-std=gnu11"]),
+    ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
+    ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
@@ -131,7 +133,7 @@ def test_native(source, lang, flags, tmp_path):
                         str(exe), path, *libs], capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     env = None
-    if source == "src/camtap/test_roomview_gpu.cpp":
+    if source in ("src/camtap/test_roomview_gpu.cpp", "src/monado/src/xrt/compositor/main/test_lift_shaders.c"):
         # an OS with a Vulkan loader may expose a hardware ICD that cannot run the offscreen test (the RTX 4070
         # here failed vkWaitForFences with VK_ERROR_INITIALIZATION_FAILED): use Mesa's software Vulkan when the
         # host installs it, unless the caller picked an ICD (the test says "skipped" when there is none)

@@ -9,6 +9,7 @@
 		"muteMicUnworn": false,
 		"muteSoundUnworn": false,
 		"passthroughDepth": true,
+		"reduceBlackSmear": false,
 		"mainsFrequency": 0,
 		"wakeOnPutOn": true,
 		"logs": false

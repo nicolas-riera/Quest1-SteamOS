@@ -170,6 +170,12 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		if (D->lost_now != D->lost_shown) {
 			D->need_refresh = true;
 		}
+		// the lift of the darkest levels switched, or the brightness it follows changed: shown at once too, head still or not
+		// (brightness_set: what apply_pcc last gave the panels, from this thread)
+		D->lift = D->lens ? q1_black_lift(__atomic_load_n(&mdp_files.black_lift, __ATOMIC_RELAXED) != 0, brightness_set) : 0;
+		if (D->lift != D->lift_shown && !D->lost_now) {
+			D->need_refresh = true;
+		}
 		bool commit_raw = D->fresh || D->need_refresh;
 		bool warped = false;
 		bool want_warp = !D->lost_now && (D->lens || !D->knobs.off) && D->buf[D->latest][1].ahb != NULL;
@@ -366,6 +372,7 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 		} else if (D->lost_now) {
 			// (a failed commit is tried again at the next tick)
 		} else if (warped) {
+			D->lift_shown = D->lift;
 			direct_ack_early(D);
 			D->fresh = false;
 			D->need_refresh = false;

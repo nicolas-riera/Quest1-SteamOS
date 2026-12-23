@@ -452,3 +452,48 @@ Checked: the patch applies to a clean `cfa6078`, the layer and the driver files 
 (2026-12-22, the simulated stream): the spectator started and stopped six times, 26.6 pictures a second and none black;
 q1trackd restarted twice with two simulated controllers, the head tracked again after 2.0 s each time; Monado the same
 process all along, no warp left unfinished. Not checked: a real controller in the hand.
+
+## 2026-12-23: "Reduce black smearing", black shown as the lowest lit level (#61)
+
+An OLED pixel that is fully off takes longer to light than one just above it, so dark areas leave a trail when the head
+moves. A toggle on SteamVR's "Oculus Quest" page (`driver_quest1/reduceBlackSmear`, **off by default**) lifts the
+picture's blacks to a level at which the pixels stay lit.
+
+**The level is a start value, not a measurement.** `Q1_BLACK_LIFT_CODE` (`quest1_black_lift.h`) is 13 of 255, gamma-encoded,
+~0.14 cd/m2 on these panels (98 cd/m2 white, gamma 2.2). No public source found gives the Quest 1's lowest lit level. The
+13 is Meta's advice for apps (developers.meta.com/vr/design/display: levels under 13 are not told apart), which that page
+gives for its **LCD** headsets; for OLED it is only a safe upper guess. A 2016 comment on the Rift CV1 and the Vive (Hacker
+News, not documentation) says their runtimes stop "one notch" above zero, so the right level is probably lower. To
+find it, worn: `tools/headset-dev/black-lift-level.patch` sets it live.
+
+**The curve**: `c + lift * max(0, 1 - c / knee)^2`, knee = 4 lifts. Black becomes 13, 26 becomes 29, everything from 52 up is
+unchanged to the bit. The slope goes from 0.5 at black to 1 at the knee without a step, and neighbouring 8-bit levels never
+end up two apart, so it adds no banding.
+
+**Where**: in the last stage that writes the panels, Monado's warp, so SteamVR, a stream, the dashboard and the passthrough
+are all covered by one function. The warp's buffers hold gamma-encoded values (UNORM views, no sRGB conversion), and the
+display engine multiplies them by the brightness (`apply_pcc`, `b^(1/2.2)`) afterwards. The lift is divided by that gain,
+otherwise 20 % of brightness would bring 13 down to 6: the panels get 13 at any brightness. Not done in the display
+engine, which would cost no GPU: its PCC is a polynomial whose constant term lifts the whole range (mid-tones too), and
+like its lookup tables it cannot tell the picture from the panel's corners.
+
+- **Off** costs nothing: the lift is a specialization constant (`LIFT`, id 4) of the warp's shaders, false in the pipelines
+  used then. With their constants folded (`spirv-opt`), the frame's shader, the head-locked overlays' and all 16 variants of
+  the stream's are instruction for instruction those of before.
+- **On** uses a second set of pipelines, made when it is first switched on (14 at most; the log says how long it took).
+  The picture may hold for that moment.
+- **Black stays black** outside the picture (the panel's corners beyond the eye's render: cells that are not drawn, and in
+  the cells across its edge a test of the pixel's place), when the panels go dark or off, and in the boot animation: none
+  of these come from the warp's shaders. What lies in the render but behind the lens' rim is lifted with the picture: the
+  warp does not know where the rim is (SteamVR's hidden area is empty, docs/performance.md).
+- A change is shown at once, head still or not (`lift_shown`), and so is the brightness it follows.
+
+Not covered: OpenXR apps shown by Monado's own compositor without SteamVR, the layer's fallback without Monado, and the
+warp without its lens mode (`/etc/quest1-warp-lens` 0). The spectator's picture and SteamVR's screenshots are taken
+before the lift and do not change.
+
+Checked on the PC: `test_black_lift.c` (the curve at every brightness, the edge), `test_lift_shaders.c` (the committed SPIR-V on
+a gray ramp in Mesa's software Vulkan, every variant: off exact, on as the C function, black beyond the render),
+`tests/test_black_lift.py` (the setting's way to Monado); the patch applies to a clean `cfa6078` and `comp_window_mdp.c`
+compiles for arm64. **Not checked on the headset yet**: the GPU time on and off, how long the pipelines take, the
+snapshots, and, worn, whether the smearing goes and what the contrast loses.

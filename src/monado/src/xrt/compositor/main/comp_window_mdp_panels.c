@@ -22,6 +22,8 @@
  * need a GPU pass on every frame, which frames shown without re-projection don't get.
  */
 #define MDP_BRIGHTNESS_FILE "/tmp/quest1-brightness"
+//! "on" to lift the darkest levels (quest1_black_lift.h), written by driver_quest1 from its setting reduceBlackSmear
+#define MDP_BLACK_LIFT_FILE "/tmp/quest1-black-lift"
 #define MDP_CALIB_DIR "/persist/calibration/display"
 #define MDP_PCC_ONE 32768.0f //!< PCC coefficient for a gain of 1 (MDSS v1.7)
 
@@ -147,6 +149,7 @@ static struct
 	bool reproj_exists;
 	int standby;           //!< MDP_STANDBY exists (atomic)
 	int brightness_x100;   //!< the brightness setting * 100 (atomic)
+	int black_lift;        //!< MDP_BLACK_LIFT_FILE says "on" (atomic)
 	int snap;              //!< the snapshot trigger exists (atomic)
 	int spect;             //!< SPECT_TRIGGER exists (atomic)
 	unsigned long age_seq; //!< pose age for driver_quest1: the vsync thread sets age_ms, then bumps this
@@ -182,7 +185,7 @@ pose_age_tell(double ms)
 static void
 mdp_files_poll(void)
 {
-	char perf[sizeof(mdp_files.perf)], reproj[sizeof(mdp_files.reproj)];
+	char perf[sizeof(mdp_files.perf)], reproj[sizeof(mdp_files.reproj)], lift[8];
 	bool reproj_exists;
 	read_text("/tmp/quest1-perf", perf, sizeof(perf), NULL);
 	read_text("/tmp/quest1-reproj", reproj, sizeof(reproj), &reproj_exists);
@@ -193,6 +196,8 @@ mdp_files_poll(void)
 	pthread_mutex_unlock(&mdp_files.lock);
 	__atomic_store_n(&mdp_files.standby, access(MDP_STANDBY, F_OK) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.brightness_x100, (int)(brightness_from_file() * 100.0f + 0.5f), __ATOMIC_RELAXED);
+	read_text(MDP_BLACK_LIFT_FILE, lift, sizeof(lift), NULL);
+	__atomic_store_n(&mdp_files.black_lift, strncmp(lift, "on", 2) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.snap, access(MDP_SNAP_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&mdp_files.spect, access(SPECT_TRIGGER, F_OK) == 0, __ATOMIC_RELAXED);
 	static unsigned long written;
