@@ -139,3 +139,15 @@ def test_a_piece_that_does_not_check_stops_the_read():
     with pytest.raises(q1net.Error, match="corrupt"):
         p.read_at(0, 5)
     p.close()
+
+
+def test_the_next_address_when_one_has_no_such_file(tmp_path):
+    """The hand models' two hosts (sources.json): one that is gone, or that answers a page of its own instead of the file."""
+    page = b"<html>too many downloads</html>"
+    with Server({"/f": DATA, "/page": page}) as s:
+        for first in ("/gone", "/page"):
+            f = tmp_path / first[1:]
+            q1net.fetch_any([s.url + first, s.url + "/f"], str(f), sha(DATA))
+            assert f.read_bytes() == DATA
+        with pytest.raises(q1net.Error, match="sha256"):
+            q1net.fetch_any([s.url + "/gone", s.url + "/page"], str(tmp_path / "no"), sha(DATA))

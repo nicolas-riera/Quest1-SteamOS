@@ -17,3 +17,6 @@ aarch64-linux-gnu-g++ -std=c++17 -O2 -I/root/openvr-sdk/headers -o dense_eval de
 # a Vulkan driver (Debian: mesa-vulkan-drivers)
 g++ -std=gnu++17 -O2 -fopenmp -I/root/openvr-sdk/headers -I/root/Vulkan-Headers/include -o passthrough_sim passthrough_sim.cpp \
 	../steamvr-quest1/stereo_dense.cpp -ldl
+# floor_eval (the floor finder on rendered pictures through the real stereo; in WSL, x86; a few minutes)
+g++ -std=gnu++17 -O3 -fno-math-errno -fno-trapping-math -I/root/openvr-sdk/headers -o floor_eval floor_eval.cpp \
+	../steamvr-quest1/stereo_dense.cpp

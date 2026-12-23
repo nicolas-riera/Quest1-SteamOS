@@ -15,6 +15,7 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
 const MAGIC: &[u8] = b"Q1BACKUP1\n";
 /// What an installation writes, and so what a backup must hold. Nothing else is ever restored.
@@ -163,6 +164,51 @@ pub fn about(path: &Path) -> Res<Head> {
     Ok(h)
 }
 
+/// Does this file or folder answer? A drive that was pulled, or a network share that is gone, can hold who asks for half a minute.
+pub fn there(p: &Path) -> bool {
+    let (tell, told) = std::sync::mpsc::channel();
+    let p = p.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tell.send(p.exists());
+    });
+    told.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
+
+/// What went wrong with a file, said as what it is when its place is gone.
+fn away(place: &Path, e: Fault) -> Fault {
+    if matches!(e, Fault::Other(_)) && !there(place) { Fault::Told("backup-away", Vec::new()) } else { e }
+}
+
+/// A piece of the backup, however long its drive or its network share is gone: the headset is half written, so nothing gives up here.
+/// One that is there and wrong is read three times.
+fn patient_piece(path: &Path, f: &Mutex<File>, gone: &AtomicBool, tell: &Tell, stop: &Stop, (r, at): (&Record, u64)) -> Res<Vec<u8>> {
+    let mut bad = 0;
+    loop {
+        let e = match piece(&mut f.lock().unwrap(), r, at) {
+            Ok(d) => {
+                if gone.swap(false, Ordering::Relaxed) {
+                    tell(Event::Away(false));
+                }
+                return Ok(d);
+            }
+            Err(e) => e,
+        };
+        bad += matches!(e, Fault::Told(..)) as u32;
+        if bad >= 3 {
+            return Err(e);
+        }
+        if bad == 0 && !gone.swap(true, Ordering::Relaxed) {
+            tell(Event::Log(format!("the backup does not answer: {}", e.english())));
+            tell(Event::Away(true));
+        }
+        stop.sleep(1000)?;
+        // (what was open does not come back with the drive)
+        if let Ok(new) = File::open(path) {
+            *f.lock().unwrap() = new;
+        }
+    }
+}
+
 /// The last whole backup of this headset: in `folder`, or the one made last, wherever it is.
 pub fn found(serial: &str, folder: &Path, last: Option<&Path>) -> Option<(PathBuf, Head)> {
     let id = ident(serial)?;
@@ -218,6 +264,10 @@ impl Copy<'_> {
 
     /// The backup, into `folder`. It is read again and checked before it gets its name.
     pub fn save(&self, folder: &Path, build: &str) -> Res<PathBuf> {
+        self.save_to(folder, build).map_err(|e| away(folder, e))
+    }
+
+    fn save_to(&self, folder: &Path, build: &str) -> Res<PathBuf> {
         std::fs::create_dir_all(folder)?;
         let v = self.agent.get("/parts")?;
         let mut h = Head {
@@ -322,7 +372,7 @@ impl Copy<'_> {
 
     /// Puts a backup back on the headset it came from. The file is checked whole before anything is written.
     pub fn restore(&self, path: &Path) -> Res<Head> {
-        let h = about(path)?;
+        let h = about(path).map_err(|e| away(path, e))?;
         let v = self.agent.get("/parts")?;
         if v["id"].as_str() != Some(&h.id) {
             return Err(Fault::Told("backup-other-headset", Vec::new()));
@@ -333,20 +383,21 @@ impl Copy<'_> {
             return Err(Fault::Told("backup-other-headset", Vec::new()));
         }
         (self.tell)(Event::Start("check".into()));
-        check(path, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all)))?;
+        check(path, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all))).map_err(|e| away(path, e))?;
         (self.tell)(Event::Done("check".into()));
-        (self.tell)(Event::Start("erase".into()));
-        self.agent.post("/restore", &json!({"wipe": true}))?;
-        (self.tell)(Event::Done("erase".into()));
-
+        // everything that is asked of the file is known before the headset is erased, but the pieces themselves
         let mut records = Vec::new();
         let mut f = File::open(path)?;
         let at = head(&mut f)?.1;
         f.seek(SeekFrom::Start(at))?;
         walk(&mut f, at, |r, p| records.push((Record { ..*r }, p)))?;
+        (self.tell)(Event::Start("erase".into()));
+        self.agent.post("/restore", &json!({"wipe": true}))?;
+        (self.tell)(Event::Done("erase".into()));
+
         // the system first, then the data: two parts of the bar
         let sizes = |data: bool| records.iter().filter(|(r, _)| (h.parts[r.part as usize].name == "userdata") == data).map(|(r, _)| r.raw as u64).sum::<u64>();
-        let (file, lost) = (Mutex::new(f), AtomicBool::new(false));
+        let (file, lost, gone) = (Mutex::new(f), AtomicBool::new(false), AtomicBool::new(false));
         for (step, data) in [("system", false), ("data", true)] {
             let total = sizes(data).max(1);
             (self.tell)(Event::Start(step.into()));
@@ -361,7 +412,7 @@ impl Copy<'_> {
                                 if failed.lock().unwrap().is_some() {
                                     break;
                                 }
-                                let raw = piece(&mut file.lock().unwrap(), r, *p)?;
+                                let raw = patient_piece(path, &file, &gone, &self.tell, &self.stop, (r, *p))?;
                                 let to = format!("/chunk?part={}&n={}", h.parts[r.part as usize].name, r.n);
                                 self.patient(&lost, || self.agent.put(&to, &raw))?;
                                 let d = done.fetch_add(raw.len() as u64, Ordering::Relaxed) + raw.len() as u64;
@@ -479,6 +530,48 @@ mod tests {
             f.write_all(&Record { kind: 2, part: 0, enc: 0, n: 3, stored: 0, raw: 0, sha: [0; 32] }.write()).unwrap();
         }
         p
+    }
+
+    #[test]
+    fn a_backup_whose_drive_is_gone_for_a_while() {
+        let d = folder("away");
+        let path = file(&d, false);
+        let mut f = File::open(&path).unwrap();
+        let at = head(&mut f).unwrap().1;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        let mut records = Vec::new();
+        walk(&mut f, at, |r, p| records.push((Record { ..*r }, p))).unwrap();
+        let want = piece(&mut f, &records[0].0, records[0].1).unwrap();
+        // a file that can no longer be read (opened for writing only), its name gone too; it comes back a second later
+        let dead = Mutex::new(File::create(d.join("dead")).unwrap());
+        let hidden = d.join("hidden");
+        std::fs::rename(&path, &hidden).unwrap();
+        assert!(!there(&path) && there(&hidden));
+        assert_eq!(away(&path, other("x")), Fault::Told("backup-away", Vec::new()));
+        assert_eq!(away(&hidden, other("x")), other("x"));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let (s, gone) = (said.clone(), AtomicBool::new(false));
+        let tell: Tell = Arc::new(move |e| {
+            if let Event::Away(a) = e {
+                s.lock().unwrap().push(a)
+            }
+        });
+        let (from, to) = (hidden.clone(), path.clone());
+        let back = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1300));
+            std::fs::rename(from, to).unwrap();
+        });
+        let got = patient_piece(&path, &dead, &gone, &tell, &Stop::default(), (&records[0].0, records[0].1)).unwrap();
+        back.join().unwrap();
+        assert_eq!(got, want);
+        assert_eq!(*said.lock().unwrap(), [true, false]);
+        // asked to stop meanwhile, it stops
+        let stop = Stop::default();
+        stop.stop();
+        *dead.lock().unwrap() = File::create(d.join("dead")).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(patient_piece(&path, &dead, &gone, &tell, &stop, (&records[0].0, records[0].1)), Err(Fault::Cancelled));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

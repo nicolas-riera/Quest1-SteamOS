@@ -1,10 +1,10 @@
-//! What differs between Windows and Linux.
+//! What differs between Windows, Linux and macOS.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub use os::*;
 
-/// The settings' folder: %APPDATA%\Quest1-SteamOS, or ~/.config/quest1-steamos.
+/// The settings' folder: %APPDATA%\Quest1-SteamOS, ~/.config/quest1-steamos, or ~/Library/Application Support/Quest1-SteamOS.
 pub fn config_dir() -> PathBuf {
     dir(os::config_base())
 }
@@ -25,7 +25,7 @@ pub fn cache_dir() -> PathBuf {
 }
 
 fn dir(base: PathBuf) -> PathBuf {
-    let d = base.join(if cfg!(windows) { "Quest1-SteamOS" } else { "quest1-steamos" });
+    let d = base.join(if cfg!(any(windows, target_os = "macos")) { "Quest1-SteamOS" } else { "quest1-steamos" });
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -36,6 +36,14 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c.stdin(Stdio::null());
     hide(&mut c);
     c
+}
+
+/// A shell script that runs this program with these arguments, each taken as it is (macOS' Terminal opens such a file).
+#[cfg(any(target_os = "macos", test))]
+fn shell_script(command: &Command) -> String {
+    let quoted = |s: &std::ffi::OsStr| format!("'{}'", s.to_string_lossy().replace('\'', r"'\''"));
+    let words: Vec<_> = std::iter::once(command.get_program()).chain(command.get_args()).map(quoted).collect();
+    format!("#!/bin/sh\nexec {}\n", words.join(" "))
 }
 
 /// The first folder of `path` that exists.
@@ -239,13 +247,48 @@ mod os {
     }
 }
 
-#[cfg(not(windows))]
-mod os {
+/// What Linux and macOS share.
+#[cfg(unix)]
+mod unix {
     use super::*;
 
-    fn home() -> PathBuf {
+    pub fn home() -> PathBuf {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
     }
+
+    pub fn free_space(path: &Path) -> Option<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let p = std::ffi::CString::new(existing(path).as_os_str().as_bytes()).ok()?;
+        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        // (the two are not of the same width on every system)
+        #[allow(clippy::unnecessary_cast)]
+        (unsafe { libc::statvfs(p.as_ptr(), &mut s) } == 0).then_some(s.f_bavail as u64 * s.f_frsize as u64)
+    }
+
+    pub fn hide(_: &mut Command) {}
+
+    /// "2026-12-23 09:41", in the PC's own time.
+    pub fn local_stamp(unix: u64) -> String {
+        let t = unix as libc::time_t;
+        let mut s: libc::tm = unsafe { std::mem::zeroed() };
+        unsafe { libc::localtime_r(&t, &mut s) };
+        format!("{}-{:02}-{:02} {:02}:{:02}", s.tm_year + 1900, s.tm_mon + 1, s.tm_mday, s.tm_hour, s.tm_min)
+    }
+
+    /// Only Windows needs a driver for the headset.
+    pub fn has_driver() -> bool {
+        true
+    }
+
+    pub fn install_driver(_: impl Fn(f32)) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+mod os {
+    use super::*;
+    pub use super::unix::*;
 
     fn xdg(name: &str, or: &str) -> PathBuf {
         std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(or))
@@ -268,15 +311,6 @@ mod os {
     pub fn language() -> String {
         ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty()).unwrap_or_default()
     }
-
-    pub fn free_space(path: &Path) -> Option<u64> {
-        use std::os::unix::ffi::OsStrExt;
-        let p = std::ffi::CString::new(existing(path).as_os_str().as_bytes()).ok()?;
-        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        (unsafe { libc::statvfs(p.as_ptr(), &mut s) } == 0).then_some(s.f_bavail as u64 * s.f_frsize as u64)
-    }
-
-    pub fn hide(_: &mut Command) {}
 
     pub fn open(what: impl AsRef<std::ffi::OsStr>) {
         let _ = quiet("xdg-open").arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
@@ -312,23 +346,6 @@ mod os {
             .find(|p| p.join("steamapps").exists())
     }
 
-    /// "2026-12-23 09:41", in the PC's own time.
-    pub fn local_stamp(unix: u64) -> String {
-        let t = unix as libc::time_t;
-        let mut s: libc::tm = unsafe { std::mem::zeroed() };
-        unsafe { libc::localtime_r(&t, &mut s) };
-        format!("{}-{:02}-{:02} {:02}:{:02}", s.tm_year + 1900, s.tm_mon + 1, s.tm_mday, s.tm_hour, s.tm_min)
-    }
-
-    /// Linux needs none: only the right to open the device, which the udev rules of adb's packages and systemd's own give.
-    pub fn has_driver() -> bool {
-        true
-    }
-
-    pub fn install_driver(_: impl Fn(f32)) -> Result<(), String> {
-        Ok(())
-    }
-
     /// The right to open the headset over USB, for whoever sits at this PC (`uaccess`): one udev rule, written as an administrator.
     /// Most distributions have such a rule for Android devices already.
     pub fn allow_usb() -> Result<(), String> {
@@ -341,7 +358,151 @@ mod os {
         if s.success() { Ok(()) } else { Err(format!("pkexec: {s}")) }
     }
 
+    /// What plays a WAV file, the first that is there.
+    pub const PLAYERS: &[&str] = &["pw-play", "paplay", "aplay"];
+
     pub fn notify(title: &str, text: &str) {
         let _ = quiet("notify-send").args(["-a", "Quest1-SteamOS", title, text]).status();
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod os {
+    use super::*;
+    pub use super::unix::*;
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    pub fn config_base() -> PathBuf {
+        home().join("Library/Application Support")
+    }
+
+    pub fn cache_base() -> PathBuf {
+        home().join("Library/Caches")
+    }
+
+    pub fn documents() -> PathBuf {
+        home().join("Documents")
+    }
+
+    /// "fr_FR". (A program started from the Finder has no LANG.)
+    pub fn language() -> String {
+        let o = quiet("defaults").args(["read", "-g", "AppleLocale"]).output().ok();
+        o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    }
+
+    pub fn open(what: impl AsRef<std::ffi::OsStr>) {
+        let _ = quiet("open").arg(what).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    }
+
+    /// caffeinate holds the Mac awake until it is ended, or until this process is gone.
+    pub struct Awake(Option<std::process::Child>);
+
+    pub fn keep_awake() -> Awake {
+        Awake(quiet("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok())
+    }
+
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            if let Some(mut c) = self.0.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+
+    pub fn steam_dir() -> Option<PathBuf> {
+        Some(home().join("Library/Application Support/Steam")).filter(|p| p.join("steamapps").exists())
+    }
+
+    /// macOS asks for no right to open a USB device.
+    pub fn allow_usb() -> Result<(), String> {
+        Ok(())
+    }
+
+    /// What plays a WAV file.
+    pub const PLAYERS: &[&str] = &["afplay"];
+
+    pub fn notify(title: &str, text: &str) {
+        // the two are arguments of the script, never a part of it
+        let _ = quiet("osascript")
+            .args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, text])
+            .output();
+    }
+
+    /// A share of the headset, mounted by macOS itself: where it is. The password goes by the environment, which other users cannot
+    /// read, never by the command line.
+    pub fn mount_share(url: &str, user: &str, password: &str) -> Result<String, String> {
+        const SCRIPT: &str = r#"POSIX path of (mount volume (system attribute "Q1_URL") as user name (system attribute "Q1_USER") with password (system attribute "Q1_PASSWORD"))"#;
+        let o = quiet("osascript")
+            .args(["-e", SCRIPT])
+            .envs([("Q1_URL", url), ("Q1_USER", user), ("Q1_PASSWORD", password)])
+            .output()
+            .map_err(|e| crate::engine::plain(&e))?;
+        if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().into()) }
+    }
+
+    /// Forced only when the headset is gone, else a file open on it keeps it. One that is gone already is fine.
+    pub fn unmount_share(at: &str, gone: bool) -> bool {
+        let args: &[&str] = if gone { &["unmount", "force", at] } else { &["unmount", at] };
+        quiet("diskutil").args(args).output().is_ok_and(|o| o.status.success()) || !Path::new(at).exists()
+    }
+
+    /// This command in a window of Terminal. (A file it opens, not AppleScript: that would ask for the right to drive Terminal.)
+    pub fn terminal(command: &Command) -> std::io::Result<()> {
+        let file = cache_dir().join("headset.command");
+        std::fs::write(&file, shell_script(command))?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700))?;
+        let s = quiet("open").args(["-a", "Terminal"]).arg(&file).status()?;
+        if s.success() { Ok(()) } else { Err(std::io::Error::other(format!("open: {s}"))) }
+    }
+
+    /// The app in this disk image takes the place of the bundle `app`, in one exchange. The one that was there stays beside it,
+    /// as .old, until the next start.
+    pub fn install_bundle(image: &Path, app: &Path) -> std::io::Result<()> {
+        let run = |program: &str, args: &[&std::ffi::OsStr]| -> std::io::Result<()> {
+            let o = quiet(program).args(args).output()?;
+            if o.status.success() { Ok(()) } else { Err(std::io::Error::other(format!("{program}: {}", String::from_utf8_lossy(&o.stderr).trim()))) }
+        };
+        let (mounted, staged) = (cache_dir().join("update"), app.with_extension("old"));
+        let _ = std::fs::remove_dir_all(&staged);
+        run("hdiutil", &["attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), mounted.as_ref(), image.as_ref()])?;
+        // ditto keeps the signature and the rights
+        let copied = run("ditto", &[mounted.join("Quest1-SteamOS.app").as_ref(), staged.as_ref()]);
+        let _ = run("hdiutil", &["detach".as_ref(), mounted.as_ref()]);
+        let _ = std::fs::remove_file(image);
+        let swapped = copied.and_then(|()| {
+            let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+            let (a, b) = (c(&staged)?, c(app)?);
+            match unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            }
+        });
+        if swapped.is_err() {
+            let _ = std::fs::remove_dir_all(&staged);
+        }
+        swapped
+    }
+
+    /// Slint's backend without the menu bar it would make: that one's "Quit" ends the process at once, in the middle of an
+    /// installation too. Without it Command+Q comes to the window as a key (gui.rs).
+    pub fn select_backend(plain: bool) -> Result<(), slint::PlatformError> {
+        let mut b = i_slint_backend_winit::Backend::builder().with_default_menu_bar(false);
+        if plain {
+            b = b.with_renderer_name("software");
+        }
+        slint::platform::set_platform(Box::new(b.build()?)).map_err(|e| slint::PlatformError::Other(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_takes_each_argument_as_it_is() {
+        let mut c = Command::new("ssh");
+        c.args(["-o", "UserKnownHostsFile \"/a b/hosts\"", "it's $HOME"]);
+        assert_eq!(shell_script(&c), "#!/bin/sh\nexec 'ssh' '-o' 'UserKnownHostsFile \"/a b/hosts\"' 'it'\\''s $HOME'\n");
     }
 }

@@ -1,7 +1,7 @@
 # The PC app
 
-A small native program (Rust) that installs SteamOS on an Oculus Quest and looks after it once it is installed: Windows and
-Linux, with a command line version on Linux. It replaces the first app (Go and WebView2). What it drives on the headset is in
+A small native program (Rust) that installs SteamOS on an Oculus Quest and looks after it once it is installed: Windows,
+Linux (with a command line version) and macOS. It replaces the first app (Go and WebView2). What it drives on the headset is in
 [installer/README.md](../installer/README.md) and [updates.md](updates.md).
 
 How it is built and where its code is: [app/README.md](../app/README.md).
@@ -21,6 +21,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
   finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+- **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
+  next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or
@@ -32,6 +34,21 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   only while "Details" is open, five times a second at most.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+
+## macOS (2026-12-23)
+
+The same pages in a frameless window. What differs is in `app/src/sys.rs`; what a person does to open it, and what GitHub checks,
+in [app/README.md](../app/README.md#macos). **Nothing was tried on a Mac, and nothing with a headset.**
+
+- **One bundle for Apple silicon and Intel** (`lipo`), in a disk image. The app updates itself by exchanging the whole bundle
+  (`renamex_np`); the old one goes at the next start.
+- **No menu bar.** Slint's has a "Quit" that ends the process at once, in the middle of an installation too, so Command+Q,
+  Command+W and Command+M are read from the keys. "Quit" from the Dock and a logout still end it without asking; the next start
+  offers to go on, as after a crash.
+- **Resizing by the edges** is left to macOS: the window library can't start it there. To check on a Mac.
+- **The headset's network** is CDC-NCM, which macOS drives itself. The headset gives the Mac `192.168.77.2` by DHCP, without a
+  router, so the Mac's internet should stay where it is. Untested: no Mac has had a headset plugged in.
+- **The process that watches** is the one macOS starts; it shows no icon of its own (`LSUIElement`), the window's process does.
 
 ## The design (2026-12-23)
 

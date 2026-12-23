@@ -561,8 +561,12 @@ public:
 	{
 		VREvent_t e;
 		while (VRServerDriverHost()->PollNextEvent(&e, sizeof(e))) {
-			if (e.eventType == VREvent_DashboardActivated || e.eventType == VREvent_DashboardDeactivated)
+			if (e.eventType == VREvent_DashboardActivated || e.eventType == VREvent_DashboardDeactivated) {
 				DashboardHidden(e.eventType == VREvent_DashboardDeactivated);
+				Quest1FrameDashboard(e.eventType == VREvent_DashboardActivated);
+			}
+			if (e.eventType == VREvent_ChaperoneRoomSetupStarting || e.eventType == VREvent_ChaperoneRoomSetupCommitted)
+				Quest1FrameRoomSetup(e.eventType == VREvent_ChaperoneRoomSetupCommitted);
 			controllers.OnEvent(e);
 			wmr.OnEvent(e);
 		}

@@ -558,6 +558,7 @@ export component Operation-page inherits Body {
     gap: 16px;
     Title { text: App.operation-title; }
     if !App.operation-done : Work-card { }
+    if !App.operation-done && App.backup-away : Notice { title: T.backup-away; text: T.backup-away-wait; tint: Theme.warn; spinning: true; }
     if !App.operation-done : Notice { title: T.do-not-unplug; }
     if App.operation-done : Notice { text: App.operation-end; tint: Theme.good; }
     Filler { }

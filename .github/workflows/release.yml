@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       app:
-        description: "draft: attach the PC app (Windows and Linux)"
+        description: "draft: attach the PC app (Windows, Linux and macOS)"
         type: boolean
         default: false
   release:
@@ -77,9 +77,9 @@ jobs:
     strategy:
       matrix:
         # the older Ubuntu: its C library's age is the oldest system the Linux app runs on
-        os: [windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -95,6 +95,7 @@ jobs:
           path: |
             app/Quest1-SteamOS.exe
             app/Quest1-SteamOS-x86_64.AppImage
+            app/Quest1-SteamOS.dmg
           retention-days: 3
 
   draft:
@@ -127,7 +128,7 @@ jobs:
       - run: |
           args=(--version "$VERSION")
           [ "$TRIED" != true ] || args+=(--tried-on-a-headset)
-          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe --app app-built/Quest1-SteamOS-x86_64.AppImage)
+          [ "$APP" != true ] || args+=(--app app-built/Quest1-SteamOS.exe --app app-built/Quest1-SteamOS-x86_64.AppImage --app app-built/Quest1-SteamOS.dmg)
           python3 tools/ci/releases.py draft "${args[@]}"
           echo "The draft is on the [releases page]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases): edit its text, then \"Publish release\"." >> "$GITHUB_STEP_SUMMARY"
 

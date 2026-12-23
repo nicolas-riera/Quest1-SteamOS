@@ -3,12 +3,26 @@ use crate::engine::web::{self, Release};
 use crate::engine::{Res, Stop, other};
 use std::path::{Path, PathBuf};
 
-/// The file to replace: an AppImage runs from a mounted copy of itself, and tells where it really is.
-fn own() -> std::io::Result<PathBuf> {
+/// The program that runs: an AppImage runs from a mounted copy of itself, and tells where it really is.
+fn program() -> std::io::Result<PathBuf> {
     match std::env::var_os("APPIMAGE") {
         Some(p) => Ok(p.into()),
         None => std::env::current_exe(),
     }
+}
+
+/// What a new version takes the place of: that program, or on macOS the whole bundle around it.
+fn own() -> std::io::Result<PathBuf> {
+    let p = program()?;
+    #[cfg(target_os = "macos")]
+    let p = bundle_of(&p).unwrap_or(p);
+    Ok(p)
+}
+
+/// X.app of X.app/Contents/MacOS/program.
+#[cfg(any(target_os = "macos", test))]
+fn bundle_of(program: &Path) -> Option<PathBuf> {
+    program.ancestors().nth(3).filter(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf)
 }
 
 /// Fetches the release's app beside this one and takes its place. The old one stays as .old until the next start: Windows does not
@@ -21,6 +35,11 @@ fn replace_at(me: &Path, r: &Release, told: impl Fn(u64, u64)) -> Res<()> {
     let (url, size, sum) = r.app.clone().ok_or_else(|| other("no app in this release"))?;
     let new = me.with_extension("new");
     web::download(&url, &new, &sum, &Stop::default(), |d| told(d, size))?;
+    // (macOS: what came is a disk image with the bundle in it)
+    #[cfg(target_os = "macos")]
+    if me.is_dir() {
+        return Ok(crate::sys::install_bundle(&new, me)?);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -42,7 +61,7 @@ pub const RESTART: u8 = 77;
 pub static AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn restart() {
-    if let Ok(me) = own() {
+    if let Ok(me) = program() {
         let _ = std::process::Command::new(me).args(std::env::args_os().skip(1).filter(|a| a != crate::WINDOW)).spawn();
     }
 }
@@ -50,7 +69,13 @@ pub fn restart() {
 /// What the last update left.
 pub fn clean() {
     if let Ok(me) = own() {
-        let _ = std::fs::remove_file(me.with_extension("old"));
+        let old = me.with_extension("old");
+        // a bundle is a folder: only where it was one that got replaced
+        if cfg!(target_os = "macos") && me.is_dir() {
+            let _ = std::fs::remove_dir_all(old);
+        } else {
+            let _ = std::fs::remove_file(old);
+        }
     }
 }
 
@@ -73,6 +98,13 @@ mod tests {
             }
         });
         url
+    }
+
+    #[test]
+    fn a_bundle_is_replaced_whole() {
+        let app = Path::new("/Applications/Quest1-SteamOS.app");
+        assert_eq!(bundle_of(&app.join("Contents/MacOS/quest1-steamos")).as_deref(), Some(app));
+        assert_eq!(bundle_of(Path::new("/opt/build/target/debug/quest1-steamos")), None);
     }
 
     #[test]

@@ -3,7 +3,8 @@
 #    shellcheck and pyflakes as warnings), its messages as annotations on the PR's files;
 #  - unit tests and compile checks that run without a headset (python3 -m pytest, tests/README.md): on Linux with the
 #    public SDK headers, and on macOS and Windows;
-#  - the workflows (actionlint) and the PC app (built and tested on Windows).
+#  - the workflows (actionlint) and the PC app (built and tested on Windows, Linux and macOS; on macOS its bundle is also
+#    started, and a picture of the screen kept: nobody here has a Mac). "Run workflow" with "only: mac" runs that job alone.
 # The builds of the binaries and boot images run in prebuilt.yml, which also runs on pull requests that touch them
 # (without publishing). All of this is free on a public repository's GitHub-hosted runners.
 name: pr-checks
@@ -13,6 +14,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "What to run"
+        type: choice
+        options: [all, mac]
+        default: all
 
 concurrency:
   # a pull request's new push replaces its old checks; each commit pushed to main keeps its own
@@ -24,6 +31,7 @@ permissions:
 
 jobs:
   rules:
+    if: inputs.only != 'mac'
     name: repository rules (personal data, binaries, line endings, syntax)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -46,6 +54,7 @@ jobs:
           python3 tools/ci/pr_checks.py "$BASE" HEAD
 
   unit-tests:
+    if: inputs.only != 'mac'
     name: unit tests (no headset)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -83,6 +92,7 @@ jobs:
           sudo env "PYTHONPATH=$(python3 -m site --user-site)" python3 -m pytest tests/test_update.py
 
   unit-tests-portable:
+    if: inputs.only != 'mac'
     name: unit tests on macOS and Windows, Python 3.9
     strategy:
       fail-fast: false
@@ -99,6 +109,7 @@ jobs:
       - run: python -m pytest
 
   workflows:
+    if: inputs.only != 'mac'
     name: the workflows themselves (actionlint)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -118,9 +129,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-22.04]
+        os: ${{ fromJSON(inputs.only == 'mac' && '["macos-latest"]' || '["windows-latest","ubuntu-22.04","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -135,3 +146,24 @@ jobs:
       - run: cd app && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings
       - if: runner.os == 'Linux'
         run: cd app && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1400x900x24" cargo run --locked --example gallery -- pages 1280x800 en && test "$(ls pages | wc -l)" -ge 30
+      # macOS has a screen of its own; the pages are kept for a person to look at
+      - if: runner.os == 'macOS'
+        run: cd app && cargo run --locked --example gallery -- pages 1280x800 en && test "$(ls pages | wc -l)" -ge 30
+      - name: Start the bundle and take a picture of the screen
+        if: runner.os == 'macOS'
+        run: sh tools/ci/mac-smoke.sh app/Quest1-SteamOS.dmg smoke
+      # the pages, the screen, and the app itself for whoever has a Mac
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-pictures
+          path: |
+            app/pages
+            smoke
+          retention-days: 14
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos
+          path: app/Quest1-SteamOS.dmg
+          retention-days: 14

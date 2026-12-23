@@ -157,7 +157,13 @@ pub fn release(channel: Channel) -> Res<Release> {
     Ok(read_release(&v))
 }
 
-pub const APP_FILE: &str = if cfg!(windows) { "Quest1-SteamOS.exe" } else { "Quest1-SteamOS-x86_64.AppImage" };
+pub const APP_FILE: &str = if cfg!(windows) {
+    "Quest1-SteamOS.exe"
+} else if cfg!(target_os = "macos") {
+    "Quest1-SteamOS.dmg"
+} else {
+    "Quest1-SteamOS-x86_64.AppImage"
+};
 
 fn read_release(v: &Value) -> Release {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();

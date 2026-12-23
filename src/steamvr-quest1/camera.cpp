@@ -25,6 +25,7 @@
 
 #include "camera.h"
 #include "camera_views.h"
+#include "chaperone_frame.h"
 #include "q1json.h"
 #include "quest1_camera_ring.h"
 #include "roomview_mesh.h"
@@ -1686,6 +1687,7 @@ private:
 		views.CellGrays(byId, grid.data(), grays.data());
 		dense.SetGrays(grays.data());
 		dense.Update(lastDepthCapNs && cap > lastDepthCapNs ? (cap - lastDepthCapNs) * 1e-9 : 0.1);
+		Quest1FrameFloorDepth(pose, dense); // while no playspace is saved (chaperone_frame.h)
 		gridKnown.resize(grays.size());
 		for (size_t i = 0; i < grays.size(); i++)
 			gridKnown[i] = dense.CellSource((int)i) == StereoDense::kMeasured || dense.CellSource((int)i) == StereoDense::kFused;
