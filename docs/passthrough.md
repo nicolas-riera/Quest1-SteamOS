@@ -1036,43 +1036,63 @@ the true depth put in after each stage, it says which stage costs what:
 So the matcher was the arm's limit, and the surface everything else's: made 10 degrees wider around anything near and smoothed over 8, it
 put the room off by nearly a degree even with a perfect depth.
 
+**The simulator alone chose wrong.** A version tuned on it (a 3 x 3 census, low prices for a change of distance, quicker timing) had the arm
+0.87 degree off instead of 1.89. On the headset's own cameras it measured less than the version it was to replace, and the picture of a
+still room moved more. `passthrough_sim FOLDER 5` was written then: frame sets recorded into the headset's RAM (`tools/headset-dev/camrec.py`,
+deleted at once), one version of the code or another on the same pictures, and as there is no truth, how alike two cameras' pictures are
+when one is taken through the surface to the other. What is kept is what holds on both.
+
 **What changed.**
 
-- The matcher (`stereo_sgm.h`): a census of the 8 neighbours instead of 24. With the 3 x 3 sum the old window was 8 degrees by 16, wider
-  than a forearm. It matches as many pixels for a third of that stage's work. Lower prices for a change of distance (8 and 15 instead of
-  14 and 30): a forearm that comes towards the head had the hand's distance all along. Two gray levels of margin instead of one: noise
-  made bits on bare skin, and the arm's pieces were dropped for not fitting. On bare walls with a shading 0.05 to 0.12 % of the pixels
-  are falsely measured, 0.14 to 0.95 % before.
+- The matcher (`stereo_sgm.h`): two gray levels of margin in the census instead of one (noise made bits on bare skin, and an arm's pieces
+  were dropped for not fitting), and lower prices (10 and 20 instead of 14 and 30). On bare walls with a shading, 0.10 to 0.15 % of the
+  pixels are falsely measured, 0.14 to 0.95 % before.
+- The matcher works on each row only where a left pixel has a partner on the right: elsewhere the cost is the same for every distance. A
+  third less time, the same bits as the direct implementation of the test.
 - The cameras' views (`camera_views.h`): what a hand hid is believed at once when the hand goes (it was "not there in the picture before",
-  and the hand's distance was held for three pictures). A measurement keeps its value in the membrane: a finger was averaged with the wall
-  measured on both its sides.
-- The surface (`camera_surface.h`): a cell of margin around near things, two more within 60 cm, and from there as steep as it can be
-  without folding (0.4 / m a cell). A desk is never that steep and stays as it is. The opening against wrong matches took fingers too;
-  what is joined to a hand grows back. In time, large changes go through at 0.85 (coming) and 0.5 (going) a picture instead of 0.7 and
-  0.25, small ones (noise) at 0.25.
+  and the hand's distance was held for three pictures). A measurement keeps its value better in the membrane.
+- The surface (`camera_surface.h`): a cell of margin around near things, two more within 50 cm, and from there as steep as it can be
+  without folding (0.4 / m a cell). The opening against wrong matches took fingers too; what is joined to a hand grows back. Large changes
+  go through at 0.85 (coming) and 0.5 (going) a picture instead of 0.7 and 0.25, changes of up to a tenth (noise) at 0.12.
+- Tables instead of the lens's model for each point, and the arithmetic four at a time.
+- The census was done one pixel at a time by the headset's own compiler, which builds the releases (perf: 31 % of the depth's time), and
+  sixteen at a time by the PC's. Measure a native build, on the headset.
 
-| Degrees off, all scenes | Weak texture: before | now | Normal texture: before | now |
+| Simulated, degrees off, all scenes | Weak texture: before | now | Normal texture: before | now |
 | --- | --- | --- | --- | --- |
-| The arm | 1.89 | 0.87 | 1.26 | 0.94 |
-| Its fingers | 2.83 | 1.51 | 1.72 | 1.68 |
-| Beside it (within 6 degrees) | 2.14 | 2.90 | 2.78 | 2.78 |
-| The rest of the room | 1.08 | 1.04 | 1.12 | 0.93 |
-| Seams between cameras | 2.07 | 2.04 | 2.06 | 1.96 |
-| Swim a picture: the arm, the room | 0.27, 0.078 | 0.18, 0.096 | 0.23, 0.088 | 0.22, 0.088 |
+| The arm | 1.89 | 1.03 | 1.26 | 1.13 |
+| Its fingers | 2.83 | 1.60 | 1.72 | **1.88** |
+| Beside it (within 6 degrees) | 2.14 | **2.74** | 2.78 | 2.58 |
+| The rest of the room | 1.08 | 0.99 | 1.12 | 0.89 |
+| Seams between cameras | 2.07 | 2.00 | 2.06 | 1.92 |
+| Swim a picture: the arm, the room | 0.27, 0.078 | 0.19, 0.081 | 0.23, 0.088 | 0.21, 0.076 |
 | Pictures until an arm that appears is there | 13 | 1 | 2 | 1 |
 | and until the room is back once it goes | 4 | 1 | 5 | 1 |
 
-With weak texture, beside the arm is worse because the arm is now found: a room that did not know of the arm did not bend beside it.
+In bold what is worse. Fingers with a normal texture: mostly the arm stretched over the desk, whose hand is at 50 cm, where the margin
+begins (0.24 -> 0.96). Beside the arm with a weak one: the arm is found now, and the room bends beside it.
 
-**Tried and dropped.** The gray levels' difference in the matching cost (the lenses' shading makes the cameras differ by a factor: arm
-right 30 % of the pixels -> 16 to 28 %). Smoothing the pictures before the matching (more pixels matched, most of them wrong). A piece
-accepted in the last picture needing less proof in this one (no difference). The top pair for the top cameras at every picture while
-something near is there (the matching costs 40 to 65 % more, the arm 0.04 degree better). Closing small gaps between near things, the mean
-of a cell's points instead of the nearest (no difference, or worse). Moving the surface that is kept from the last picture with the head,
-and not only turning it (a still arm 0.13 degree off instead of 0.19 as the head sways, nothing else changed, the surface 15 % dearer). The
-surface's margin at one cell everywhere, which was the best for
-the room, put the fingers of a well textured hand further off than before (2.37 for 1.72): the depth misses fingers that move, and only
-the margin covers them.
+| On the headset | Before | Now |
+| --- | --- | --- |
+| Its own cameras, a still room, three recordings: the surface moves, degrees a picture | 0.069 | 0.049 |
+| Alike through the surface: the bottom pair; a bottom and a top camera | 0.353; 0.352 | 0.367; 0.385 |
+| Pixels measured: the bottom pair; the top one | 12.8 %; 31.9 % | 11.9 %; 29.3 % |
+| Live, panels on: CPU a depth | 14.0 ms | 12.1 ms |
+| Live: from the start of a depth to its end | 15.2 ms | 13.3 ms |
+| Live: q1-ptprovider, of a core; vrcompositor | 24 %; 71.8 fps | 23 %; 71.8 fps |
+| Alone on a big core at 2.3 GHz: a depth; the surface | 9.7; 2.5 ms | 7.2; 2.3 ms |
+
+Live the gain is half of what it is alone: the thread waits for memory there. Not checked: worn, a real hand (nothing was in front of the
+cameras in the recordings), and the GPU's time.
+
+**Tried and dropped.** The 3 x 3 census (above). The gray levels' difference in the matching cost (the lenses' shading makes the cameras
+differ by a factor: arm right 30 % of the pixels -> 16 to 28 %). Smoothing the pictures before the matching (more pixels matched, most of
+them wrong). A looser misfit limit (two unrelated pictures matched on 288 pixels, 0 now). A piece accepted in the last picture needing
+less proof in this one (no difference). The top pair for the top cameras at every picture while something near is there (the matching costs
+40 to 65 % more, the arm 0.04 degree better). Closing small gaps between near things, the mean of a cell's points instead of the nearest
+(no difference, or worse). Moving the surface that is kept from the last picture with the head, and not only turning it (a still arm 0.13
+degree off instead of 0.19, nothing else changed, the surface 15 % dearer). No margin at all within reach: the best on the real room, but
+the depth misses fingers that move, and only the margin covers them.
 
 ## The camera test (2026-11-17)
 

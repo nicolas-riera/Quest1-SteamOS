@@ -36,8 +36,8 @@ public:
 	{
 		int censusMargin = 2; //!< gray levels. With 1 (until 2026-12-23) the sensors' noise made bits on bare skin, and an arm's pieces were dropped
 		                      //!< for not fitting
-		int p1 = 14, p2 = 80; //!< one-step and jump penalties, in units of 4/9 of a census bit (p2 <= 80: 16-bit keys below)
-		int p2min = 30;       //!< the jump's price at a strong picture edge
+		int p1 = 10, p2 = 80; //!< one-step and jump penalties, in units of 4/9 of a census bit (p2 <= 80: 16-bit keys below)
+		int p2min = 20;       //!< the jump's price at a strong picture edge (14 and 30 until 2026-12-23: a forearm kept the hand's distance)
 		int p2slope = 7;      //!< and how much it falls per gray step between the two pixels
 		float uniqueness = 0.05f; //!< (second best - best) / best must reach this, the second one outside +-1 step
 		int margin = 15;          //!< and their difference this
@@ -145,6 +145,16 @@ private:
 	}
 	size_t Cell() const { return (size_t)D_ + 16; }
 
+	// Bit b of each o: whether n is under l there. On its own and with __restrict: written in place, the headset's own compiler, which
+	// builds the releases, read the offsets again for every pixel in case o was over them, and did one pixel at a time. That was 31 % of
+	// the depth's time there, and nothing in a bench built on the PC (perf on the headset, 2026-12-23)
+	static __attribute__((noinline)) void Darker(const uint8_t *__restrict n, const uint8_t *__restrict l, int W, int b, uint8_t *__restrict o)
+	{
+		const uint8_t bit = (uint8_t)(1 << b);
+		for (int x = 0; x < W; x++)
+			o[x] |= (uint8_t)(n[x] < l[x] ? bit : 0);
+	}
+
 	void Census(const uint8_t *img, uint8_t *planes) const
 	{
 		static const int8_t off[24][2] = {{-2, -2}, {-1, -2}, {0, -2}, {1, -2}, {2, -2}, {-2, -1}, {-1, -1}, {0, -1},
@@ -168,9 +178,7 @@ private:
 				memset(o, 0, W);
 				for (int b = 0; b < 8; b++) {
 					const int8_t *q = off[p * 8 + b];
-					const uint8_t *n = &pad[(size_t)(q[1] + 2) * (W + 4) + 2 + q[0]], *l = lim.data();
-					for (int x = 0; x < W; x++)
-						o[x] |= (uint8_t)((n[x] < l[x]) << b);
+					Darker(&pad[(size_t)(q[1] + 2) * (W + 4) + 2 + q[0]], lim.data(), W, b, o);
 				}
 			}
 		}

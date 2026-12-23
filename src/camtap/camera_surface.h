@@ -36,7 +36,8 @@ public:
 		float edge = 0.4f;     //!< a cell beside one this much nearer (relative) gets its distance, fully from twice that: the depth's outline
 		                       //!< may be a cell inside the thing's. A surface seen aslant does not come nearer by that much in a cell
 		int reach = 2;         //!< things within arm's length get that many cells more: a moving finger is often not measured, and it lies then
-		float within = 1.67f;  //!< on the hand's distance all the same. Nearer than this (1 / m)
+		float within = 2;      //!< on the hand's distance all the same. Nearer than this (1 / m): from 60 cm on, a room's own furniture got it too
+		                       //!< (passthrough_sim, model 5, 2026-12-23)
 		float steepest = 0.4f; //!< and from there it goes over to what is behind by at most this much (1 / m) a cell. A camera b metres beside the
 		                       //!< eye sees a point b times its inverse distance off (radians): where that changes faster than the direction
 		                       //!< does, the surface folds over itself, and two neighbours are drawn the wrong way round. The other side's
