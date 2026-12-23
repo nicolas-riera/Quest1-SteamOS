@@ -8,6 +8,8 @@
 // minimum-jerk moves with uneven braking).
 #pragma once
 
+#include "hand_pace.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -24,7 +26,8 @@ using q1hand::Rotate;
 using q1hand::Vec;
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kDriver = 1 / 88.0;   //!< the driver's loop: a sleep of 1/90 s and its work
+constexpr double kDriver = 1 / 88.0;   //!< the driver's loop, not woken: a sleep of 1/90 s and its work
+constexpr double kWork = kDriver - 1 / 90.0;
 constexpr double kDisplay = 1 / 72.0;
 constexpr double kVelScale = 0.5;      //!< the driver's scale of the velocities SteamVR predicts with (State::velocities)
 constexpr double kLever = 0.12;        //!< the point looked at, off the wrist (section 20's)
@@ -65,11 +68,11 @@ struct Rand
 
 // --- the hand's true motion -----------------------------------------------------------------------------------------
 
-enum Motion { STILL, DRIFT, REACH, WAVE, SWING, TURN, PINCH, GRAB, LOST, GESTURE, MOTIONS };
+enum Motion { STILL, DRIFT, REACH, WAVE, SWING, TURN, PINCH, GRAB, LOST, GESTURE, DRUM, DRUMREACH, MOTIONS };
 inline const char *Name(int m)
 {
 	static const char *const n[] = {"still", "slow drift", "reach", "wave", "swing", "wrist turn", "pinch, wrist still",
-	                                "reach and grab", "reach, lost", "gestures"};
+	                                "reach and grab", "reach, lost", "gestures", "fast fingers", "fast f., reach"};
 	return n[m];
 }
 
@@ -136,15 +139,15 @@ inline Truth Move(int m, double secs, Rand &r)
 				p[i] = fp, a[i] = fa;
 		}
 	};
-	auto fingers = [&](double hold) {
+	auto fingers = [&](double hold, double tMin = 0.18, double tMax = 0.4) {
 		double from = 0.1;
 		for (int i = 0; i < n;) {
 			const double to = from < 0.7 ? r.U(1.1, 1.7) : r.U(0, 0.3);
-			const int len = (int)(r.U(0.18, 0.4) / Truth::kStep);
+			const int len = (int)(r.U(tMin, tMax) / Truth::kStep);
 			for (int k = 0; k < len && i < n; k++, i++)
 				c[i] = from + (to - from) * MinJerk((k + 1.0) / len, 1);
 			from = to;
-			for (int k = (int)(r.U(0.05, hold) / Truth::kStep); k > 0 && i < n; k--, i++)
+			for (int k = (int)(r.U(std::min(0.05, hold), hold) / Truth::kStep); k > 0 && i < n; k--, i++)
 				c[i] = from;
 		}
 	};
@@ -156,6 +159,8 @@ inline Truth Move(int m, double secs, Rand &r)
 	case SWING: moves(0.3, 0.6, 0.3, 0.5, 0.5, 1.4, 0, 0.25, 0.85, 1.4, 0.6); break; // hard stops and turn-backs
 	case TURN: moves(0, 0.03, 0.3, 0.7, 0.8, 1.8, 0.1, 0.5, 0.8, 1.2, 0.3); break;
 	case PINCH: fingers(0.35); break;
+	case DRUM: fingers(0.03, 0.09, 0.16); break;
+	case DRUMREACH: moves(0.2, 0.5, 0.45, 0.9, 0.2, 0.8, 0.2, 0.8, 0.75, 1, 0.2); fingers(0.03, 0.09, 0.16); break;
 	case WAVE: {
 		const Vec d = r.Dir(), ax = r.Dir();
 		double ph = 0, f = 1.6, amp = 0.11;
@@ -227,15 +232,21 @@ struct Engine
 	//! (`tail`, the log's spread): what a still hand drawn between the raw samples shook in section 20 needs it
 	double still = 0.0002, stillTurn = 0.0015, tail = 0.85;
 	double moveNoise = 0.002;                 //!< more with speed, as a time error (s): 2 mm per axis at 1 m/s (assumed)
+	//! fast fingers shake the whole hand (a worn recording, 2026-12-23): back and forth at ~5 Hz, 12 cm off the wrist 4-6 mm
+	//! (median) and up to 10 with the fingertips over 1 m/s, 2.6-3.9 at 0.5-1. mm per m/s, in the position and the same
+	//! again by the turn. Only in the motions made for it (DRUM, DRUMREACH)
+	double shake = 0;
 	double fingerNoise = 0.0016;              //!< rad: 0.13 degrees from one to the next
 	double predict = 0.035;                   //!< from vrcompositor's read of the poses to the panel (assumed)
+	//! a new sample wakes q1handsd, then the driver (q1hands_wake.h, 2026-12-23); false: each looks 90 times a second
+	bool wake = true;
 	bool lost = false;                        //!< the tracking goes away for 0.1-0.6 s now and then
 };
 struct Seen
 {
 	double t, ready; //!< its exposure, when q1handsd has it
 	Pose h;
-	Vec tip;
+	Vec tips[5]; //!< the fingertips in the wrist's frame (the simulator's five are one)
 };
 
 inline std::vector<Seen> Samples(const Truth &tr, const Engine &e, Rand &r)
@@ -244,7 +255,8 @@ inline std::vector<Seen> Samples(const Truth &tr, const Engine &e, Rand &r)
 	const double end = tr.at.size() * Truth::kStep;
 	bool dropped = false;
 	double lostUntil = -1, nextLost = e.lost ? r.U(2, 4) : 1e9, ready = 0;
-	Vec driftP, driftA;
+	Vec driftP, driftA, shake[2], shakeV[2]; // the shake: two swings, position and turn, driven by noise
+	double lastT = 0;
 	const double phase = r.U(0, 1 / 90.0);
 	for (double t = 0.05 + r.U(0, 0.03); t < end - 0.01; t += 1 / 30.0) {
 		if (t > nextLost)
@@ -262,11 +274,22 @@ inline std::vector<Seen> Samples(const Truth &tr, const Engine &e, Rand &r)
 		const double act = std::min(1.0, curlRate / 3);
 		driftP = driftP * 0.94 + r.N3(0.0022 * act), driftA = driftA * 0.94 + r.N3(0.027 * act);
 		const double big = exp(e.tail * r.N());
-		s.h.p = h.p + driftP + r.N3(e.still * big + e.moveNoise * Len(v));
-		s.h.q = Mul(Turn(driftA + r.N3(e.stillTurn * big + e.moveNoise * w)), h.q);
-		s.tip = Tip(h.curl + e.fingerNoise * r.N() + e.moveNoise * curlRate * r.N());
+		if (e.shake > 0) {
+			const double tip = 0.08 * curlRate, w0 = 2 * kPi * 5;
+			for (int k = 0; k < 2; k++) {
+				for (double u = lastT; u < t; u += 0.002) {
+					shakeV[k] = shakeV[k] + (shake[k] * (-w0 * w0) - shakeV[k] * 14) * 0.002 + r.N3(tip * e.shake * 7.4);
+					shake[k] = shake[k] + shakeV[k] * 0.002;
+				}
+			}
+			lastT = t;
+		}
+		s.h.p = h.p + driftP + shake[0] + r.N3(e.still * big + e.moveNoise * Len(v));
+		s.h.q = Mul(Turn(driftA + shake[1] * (1 / kLever) + r.N3(e.stillTurn * big + e.moveNoise * w)), h.q);
+		std::fill(s.tips, s.tips + 5, Tip(h.curl + e.fingerNoise * r.N() + e.moveNoise * curlRate * r.N()));
 		ready = std::max(ready, t + e.ageBase - e.ageSpread * log(1 - r.U()) * 1.3 + 0.004 * r.U());
-		s.ready = phase + ceil((ready - phase) * 90) / 90; // q1handsd's 90 updates a second
+		const double woken = ready + 0.0003 * r.U(0.5, 1.5); // the same random numbers either way: the same samples
+		s.ready = e.wake ? woken : phase + ceil((ready - phase) * 90) / 90;
 		if (!out.empty() && out.back().ready >= s.ready)
 			out.back() = s; // only the newest is kept
 		else
@@ -290,14 +313,14 @@ struct Run
 	std::vector<Frame> f;
 	double meanDelay = 0; //!< `delay` of the drawing
 	std::vector<double> ages, gaps;
+	double updates = 0; //!< the driver's, a second
 };
 
 //! A sample given to the drawing; one that takes no fingertips (before 2026-12-23) can be measured too.
 template <class Draw>
-auto Give(Draw &d, const Seen &s, double now, int) -> decltype(d.Add(s.t, now, s.h.p, s.h.q, &s.tip))
+auto Give(Draw &d, const Seen &s, double now, int) -> decltype(d.Add(s.t, now, s.h.p, s.h.q, s.tips))
 {
-	const Vec tips[5] = {s.tip, s.tip, s.tip, s.tip, s.tip};
-	return d.Add(s.t, now, s.h.p, s.h.q, tips);
+	return d.Add(s.t, now, s.h.p, s.h.q, s.tips);
 }
 template <class Draw>
 Vec &Give(Draw &d, const Seen &s, double now, long)
@@ -306,7 +329,7 @@ Vec &Give(Draw &d, const Seen &s, double now, long)
 }
 
 template <class Draw>
-Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand &r)
+Run Play(double end, const std::vector<Seen> &samples, const Engine &e, Rand &r)
 {
 	Run out;
 	Draw d;
@@ -319,17 +342,20 @@ Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand
 	} now{}, last{};
 	double seenAt = -1, sumDelay = 0;
 	size_t next = 0, nDelay = 0;
-	const double end = tr.at.size() * Truth::kStep;
 	double t = r.U(0, kDriver), read = 0.5 + r.U(0, kDisplay);
 	const Seen *cur = nullptr;
-	for (; t < end - 0.05; t += kDriver * r.U(0.95, 1.05)) {
+	q1hand::HandPace pace;
+	pace.due = t;
+	long updates = 0;
+	for (; t < end - 0.05;) {
 		for (; read < t; read += kDisplay) { // vrcompositor's read of the newest pose, and SteamVR's prediction of it
-			const double show = read + predict, h = (show - now.t) * kVelScale;
+			const double show = read + e.predict, h = (show - now.t) * kVelScale;
 			const Quat q = Mul(now.q, Turn(now.w * h));
 			const Vec p = now.p + now.v * h;
 			out.f.push_back({show, now.ok, p + Rotate(q, {0, 0, -kLever}), p + Rotate(q, now.tip), now.tip, q});
 		}
 		bool fresh = false;
+		updates++;
 		while (next < samples.size() && samples[next].ready <= t)
 			cur = &samples[next++], fresh = true;
 		if (cur && t - cur->t < 0.25) { // hands.cpp: not used once 250 ms old
@@ -339,7 +365,7 @@ Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand
 					out.gaps.push_back(cur->t - last.t);
 				last.t = cur->t;
 				out.ages.push_back(t - cur->t);
-				Give(d, *cur, t, 0) = cur->tip;
+				Give(d, *cur, t, 0) = cur->tips[1];
 			}
 			typename Draw::Drawn o;
 			if (d.At(t, o)) {
@@ -348,13 +374,22 @@ Run Play(const Truth &tr, const std::vector<Seen> &samples, double predict, Rand
 				now = {t, true, o.p, o.v, Rotate(Conj(o.q), o.w), tip, o.q};
 				sumDelay += t - o.t, nDelay++;
 			} else {
-				now = {t, false, cur->h.p, {}, {}, cur->tip, cur->h.q};
+				now = {t, false, cur->h.p, {}, {}, cur->tips[1], cur->h.q};
 			}
 		} else if (t - seenAt > 0.3) {
 			d.Reset();
 			now.ok = false;
 		}
+		if (!e.wake) {
+			t += kDriver * r.U(0.95, 1.05);
+			continue;
+		}
+		const double done = t + kWork, due = std::max(done, pace.due), at = next < samples.size() ? samples[next].ready : end;
+		const bool woken = std::max(at, done) < due;
+		t = (woken ? std::max(at, done) : due) + 0.0002 * r.U(0.5, 1.5);
+		pace.Ran(t, woken);
 	}
+	out.updates = updates / end;
 	out.meanDelay = nDelay ? sumDelay / nDelay : 0;
 	return out;
 }
@@ -375,6 +410,7 @@ struct Figures
 	double jerk = 0;      //!< m/s rms: the change of velocity from frame to frame, more than the hand's own (moving)
 	double jump = 0;      //!< mm: the 99.9th percentile of the change of the step from one frame to the next
 	double delay = 0;     //!< ms, of the drawing
+	double updates = 0;   //!< the driver's, a second
 };
 
 inline double Quantile(std::vector<double> v, double q)
@@ -387,7 +423,7 @@ inline double Quantile(std::vector<double> v, double q)
 
 struct Meter
 {
-	double errSum = 0, turnSum = 0, shakeSum = 0, jerkSum = 0, delaySum = 0;
+	double errSum = 0, turnSum = 0, shakeSum = 0, jerkSum = 0, delaySum = 0, updateSum = 0;
 	long nMove = 0, nStill = 0, nJerk = 0, runs = 0;
 	std::vector<double> shift, tipShift; //!< the squared error for each shift, 0-250 ms
 	std::vector<double> overs, tipOvers, jumps;
@@ -398,7 +434,7 @@ struct Meter
 
 	void Add(const Truth &tr, const Run &run)
 	{
-		delaySum += run.meanDelay, runs++;
+		delaySum += run.meanDelay, updateSum += run.updates, runs++;
 		const std::vector<Frame> &f = run.f;
 		const double end = tr.at.size() * Truth::kStep;
 		for (size_t i = 2; i < f.size() && f[i].t < end - 0.3; i++) {
@@ -501,6 +537,7 @@ struct Meter
 		o.jerk = nJerk ? sqrt(std::max(0.0, jerkSum / nJerk)) : 0;
 		o.jump = Quantile(jumps, 0.999);
 		o.delay = delaySum / std::max(1l, runs) * 1000;
+		o.updates = updateSum / std::max(1l, runs);
 		return o;
 	}
 };
@@ -512,11 +549,13 @@ Figures Measure(int m, Engine e, uint64_t firstSeed, int seeds, double secs, std
 {
 	Meter meter;
 	e.lost = m == LOST;
+	if (m == DRUM || m == DRUMREACH)
+		e.shake = 0.0025;
 	for (int s = 0; s < seeds; s++) {
 		Rand r((firstSeed + s) * 100 + m);
 		const Truth tr = Move(m, secs, r);
 		const std::vector<Seen> in = Samples(tr, e, r);
-		const Run run = Play<Draw>(tr, in, e.predict, r);
+		const Run run = Play<Draw>(secs, in, e, r);
 		meter.Add(tr, run);
 		if (ages)
 			ages->insert(ages->end(), run.ages.begin(), run.ages.end());

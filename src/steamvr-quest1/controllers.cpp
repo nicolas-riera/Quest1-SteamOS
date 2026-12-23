@@ -29,8 +29,10 @@
 #include "battery.h"
 #include "chaperone_frame.h"
 #include "hand_draw.h"
+#include "hand_pace.h"
 #include "hands.h"
 #include "handviz_shm.h"
+#include "../q1track/q1hands_wake.h"
 #include "quest1_hmd_pose.h"
 #include "wmr.h"
 #include "wmr_mode.h"
@@ -483,8 +485,29 @@ void State::Loop()
 	// removes the file at once and the next tick, at most 0.1 s later, is back at full rate.
 	const auto unwornPeriod = std::max(period, std::chrono::microseconds(100000));
 	double knobsAt = 0, calibAt = 0, pressAt = 0, profileAt = 0;
+	// The hands mode: woken by each new hand sample (2026-12-23, docs/hand-tracking.md "Woken by each sample"; looked for
+	// at 90 Hz here and in q1handsd, a sample was ~11 ms older when used). Without q1handsd's file, or with nobody
+	// counting in it, the loop runs at its own rate: every wait ends when the next update is due.
+	const q1hands_wake *wake = nullptr;
+	uint32_t samples = 0;
+	double wakeTried = 0;
+	HandPace pace;
 	for (bool unworn = false; running;) {
-		std::this_thread::sleep_for(unworn ? unwornPeriod : period);
+		const bool hands = wantHands && systemHands && !unworn;
+		if (hands && !wake && MonoSeconds() - wakeTried > 1) {
+			wakeTried = MonoSeconds();
+			if ((wake = q1hands_wake_map(Q1HANDS_WAKE_PATH, 0))) {
+				samples = __atomic_load_n(&wake->samples, __ATOMIC_ACQUIRE);
+				CLog("quest1: hands: woken by each sample (%s)\n", Q1HANDS_WAKE_PATH);
+			}
+		}
+		if (hands && wake) {
+			const bool woken = q1hands_wake_wait(&wake->samples, samples, (int64_t)(pace.due * 1e9));
+			samples = __atomic_load_n(&wake->samples, __ATOMIC_ACQUIRE);
+			pace.Ran(MonoSeconds(), woken);
+		} else {
+			std::this_thread::sleep_for(unworn ? unwornPeriod : period);
+		}
 		unworn = access("/tmp/quest1-unworn", F_OK) == 0;
 		double now = MonoSeconds();
 		if (now >= knobsAt) {

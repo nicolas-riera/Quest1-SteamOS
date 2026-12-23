@@ -58,6 +58,7 @@ NATIVE = [
     ("src/q1track/test_q1wmrhal.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1_stick.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_settle.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1hands_wake.c", "c", ["-std=gnu11"]),
     ("src/ovrstub/test_ovr_power.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1wmrhal_wait.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1engines_expo.c", "c", ["-std=gnu11", "-lm"]),
@@ -107,6 +108,8 @@ POSIX_ONLY = {
 
 # Tests of code that calls Linux-only functions, skipped on Windows and macOS.
 LINUX_ONLY = {
+    # futexes
+    "src/q1track/test_q1hands_wake.c": "the hands' samples are announced with a futex",
     # gettid() (glibc; macOS has none: the macOS CI job failed to build it, 2026-12-21), mmap(), stat(): it includes
     # q1wmrhal.c whole
     "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal names its threads' ids with gettid() and maps shared memory",
