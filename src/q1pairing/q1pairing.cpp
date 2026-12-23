@@ -15,6 +15,13 @@
 //
 // A controller the HAL no longer has paired is left out (q1pair_list.h): the file keeps it.
 //
+// And for the "Oculus Quest" page of SteamVR's settings (src/steamvr-quest1/touch_controllers.js), which names each
+// controller by a key of ours, never its id or serial, and gives the mailbox to answer:
+//   touch_controllers {returnAddress} | forget_touch_controller {returnAddress, key}
+// Answer to both: {"type":"touch_controllers","controllers":[{"key","hand","connected","battery","model","serial"}]}
+// The real serial number (class SerialBook) is personal data: it goes in that answer only, which stays on the headset
+// (vrserver's web socket listens on 127.0.0.1 and refuses other sites' pages), and never in the log.
+//
 // The pairing itself is behind class Backend, the only code that can change a controller's pairing:
 //   RealBackend    (the default since 2026-12-18, issue #58) runs the program in QUEST1_PAIR_CMD (default
 //                  /usr/local/libexec/q1-pair-hal) as
@@ -65,6 +72,8 @@ public:
 static const char *k_requestMailbox = "frame_controller_pairing";
 static const char *k_stateMailbox = "web_steam_mailbox";
 static const char *k_controllerFile = "/run/q1track/controllers";
+static const char *k_chargeFile = "/run/q1track/ctlbattery";
+static const char *k_calibrationDir = "/data/vendor/misc/sensors/controllercal/"; //!< one file a controller, by its id
 static const int k_slots = 2;
 
 static volatile sig_atomic_t g_quit;
@@ -107,8 +116,8 @@ static const char *PairCmd()
 	return e && *e ? e : "/usr/local/libexec/q1-pair-hal";
 }
 
-//! What the sensors HAL has paired, asked again when the controller file changes and every 30 s (a controller can be
-//! forgotten from our quick menu tab too, src/q1qam). A read only call: the controllers' input is not stopped.
+//! What the sensors HAL has paired, asked again when the controller file changes and every 30 s (something
+//! else can use q1-pair-hal). A read only call: the controllers' input is not stopped.
 class PairedList
 {
 public:
@@ -125,12 +134,15 @@ public:
 		return StillPaired(file, known, ids);
 	}
 	void Forget() { next = 0; }
+	//! The paired ones, with the serial numbers the HAL gives (connected controllers only). Empty while it is not known.
+	const Serials &Ids() const { return ids; }
+	bool Known() const { return known; }
 
 private:
 	void Ask()
 	{
 		known = false;
-		FILE *p = popen((std::string(PairCmd()) + " paired 2>/dev/null").c_str(), "r");
+		FILE *p = popen((std::string(PairCmd()) + " paired --serial 2>/dev/null").c_str(), "r");
 		if (!p)
 			return;
 		std::string out;
@@ -142,12 +154,84 @@ private:
 		ids = ParsePaired(out);
 	}
 
-	std::set<std::string> ids;
+	Serials ids;
 	bool known = false;
 	long long mtime = -1;
 	double next = 0;
 };
 static PairedList g_paired; //!< for Steam's page and for the bursts
+
+static std::string ReadAll(const std::string &path, size_t most)
+{
+	std::string text;
+	if (FILE *f = fopen(path.c_str(), "r")) {
+		char b[4096];
+		size_t n;
+		while (text.size() < most && (n = fread(b, 1, sizeof(b), f)) > 0)
+			text.append(b, n);
+		fclose(f);
+	}
+	return text;
+}
+
+//! The controllers' serial numbers, for our settings page. The HAL has one only while its controller is connected; a
+//! Quest 2 controller's calibration file has it too, a Quest 1 one's does not. So what the HAL gave is kept, for the paired
+//! ones only, in a file of this user alone (0600).
+class SerialBook
+{
+public:
+	Serials Of(const std::vector<Ctl> &shown, const PairedList &paired)
+	{
+		if (!read) {
+			read = true;
+			book = ParsePaired(ReadAll(Path(), 65536));
+		}
+		if (paired.Known()) {
+			const Serials now = Remember(book, paired.Ids());
+			if (now != book) {
+				book = now;
+				Write();
+			}
+		}
+		Serials all = book;
+		for (auto &c : shown) {
+			std::string &serial = all[LowerHex(c.hexId)];
+			if (serial.empty()) // (a calibration file is ~8 KB)
+				serial = CalibrationSerial(ReadAll(k_calibrationDir + LowerHex(c.hexId), 65536));
+		}
+		return all;
+	}
+
+private:
+	static std::string Dir()
+	{
+		const char *home = getenv("HOME");
+		return std::string(home && *home ? home : "/home/steamos") + "/.local/state/q1pairing";
+	}
+	static std::string Path() { return Dir() + "/serials"; }
+	void Write()
+	{
+		const std::string dir = Dir(), tmp = Path() + ".tmp";
+		for (size_t at = dir.find('/', 1);; at = dir.find('/', at + 1)) {
+			mkdir(dir.substr(0, at).c_str(), 0700);
+			if (at == std::string::npos)
+				break;
+		}
+		const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		if (fd < 0)
+			return;
+		std::string text;
+		for (auto &s : book)
+			text += s.first + " " + s.second + "\n";
+		const bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size();
+		if (close(fd) != 0 || !ok || rename(tmp.c_str(), Path().c_str()) != 0)
+			unlink(tmp.c_str());
+	}
+
+	Serials book;
+	bool read = false;
+};
+static SerialBook g_serials;
 
 //! The only place where a controller's pairing can change.
 class Backend
@@ -313,6 +397,34 @@ private:
 	std::string pending;
 };
 
+static std::map<std::string, int> ReadCharge()
+{
+	std::map<std::string, int> charge;
+	if (FILE *f = fopen(k_chargeFile, "r")) {
+		char line[64];
+		while (fgets(line, sizeof(line), f))
+			ParseCharge(line, charge);
+		fclose(f);
+	}
+	return charge;
+}
+
+static Keys &PageKeys()
+{
+	static Keys keys = [] {
+		unsigned r[2] = {(unsigned)getpid(), (unsigned)time(nullptr)};
+		if (FILE *f = fopen("/dev/urandom", "r")) {
+			if (fread(r, sizeof(r), 1, f) != 1)
+				r[0] ^= 1;
+			fclose(f);
+		}
+		char word[24];
+		snprintf(word, sizeof(word), "%08x%08x", r[0], r[1]);
+		return Keys(word);
+	}();
+	return keys;
+}
+
 static std::string Esc(const std::string &s)
 {
 	std::string o;
@@ -372,11 +484,7 @@ struct Pairing
 
 	std::string StateJson()
 	{
-		auto v = All();
-		// during a burst the HAL has both controllers' input stopped but reports it only once the burst ends: say so
-		if (be && be->InputStopped())
-			for (auto &c : v)
-				c.connected = false;
+		const auto v = Shown();
 		std::string s = "{\"type\":\"pairing_state\",\"num_controller_slots\":" + std::to_string(k_slots) +
 				",\"is_pairing\":" + (pairing ? "true" : "false") + ",\"connected_controllers\":[";
 		bool first = true;
@@ -394,6 +502,41 @@ struct Pairing
 			first = false;
 		}
 		return s + "]}";
+	}
+
+	//! During a burst the HAL has both controllers' input stopped but reports it only once the burst ends: say so.
+	std::vector<Ctl> Shown()
+	{
+		auto v = All();
+		if (be && be->InputStopped())
+			for (auto &c : v)
+				c.connected = false;
+		return v;
+	}
+
+	//! Our own settings page: the list, after forgetting the one it names. Asked every 2 s while that page is open: only
+	//! a forget is logged.
+	void AnswerPage(const std::string &type, const std::string &key, const std::string &address)
+	{
+		if (!PlainMailbox(address))
+			return;
+		if (type == "forget_touch_controller") {
+			for (auto &c : All())
+				if (PageKeys().Of(c) == key) {
+					Log("request: %s", type.c_str());
+					be->Unpair(c);
+					g_paired.Forget();
+					SendState(true);
+					break;
+				}
+		}
+		const auto shown = Shown();
+		const Serials serials = g_serials.Of(shown, g_paired);
+		// (one just connected may not have its serial number in the HAL's list yet: asked again at the page's next look)
+		for (auto &c : shown)
+			if (c.connected && serials.at(LowerHex(c.hexId)).empty())
+				g_paired.Forget();
+		mb->SendMessage(handle, address.c_str(), TouchControllersJson(shown, ReadCharge(), serials, PageKeys()).c_str());
 	}
 
 	void SendState(bool force)
@@ -418,10 +561,13 @@ struct Pairing
 			Log("unreadable message: %.120s", msg.c_str());
 			return;
 		}
-		const q1json::Json *t = j.Get("type");
-		const std::string type = t && t->type == q1json::Json::Str ? t->str : "";
-		const q1json::Json *sn = j.Get("serial_number");
-		const std::string serial = sn && sn->type == q1json::Json::Str ? sn->str : "";
+		auto text = [&j](const char *name) {
+			const q1json::Json *v = j.Get(name);
+			return v && v->type == q1json::Json::Str ? v->str : std::string();
+		};
+		const std::string type = text("type"), serial = text("serial_number");
+		if (type == "touch_controllers" || type == "forget_touch_controller")
+			return AnswerPage(type, text("key"), text("returnAddress"));
 		Log("request: %s", type.c_str()); // never the serial: logs are on for everybody and get sent for help
 		if (type == "update_pairing_state") {
 			SendState(true);

@@ -3,7 +3,9 @@
 //   q1-pair-hal scan           one 16-hex id per controller advertising in pairing mode (none: no output)
 //   q1-pair-hal pair <hex id>  pair that controller; exit 0 when the HAL says so
 //   q1-pair-hal unpair <hex id>
-//   q1-pair-hal paired         the paired controllers, read only (with --raw: the HAL's records in hex)
+//   q1-pair-hal paired         the paired controllers, read only (with --raw: the HAL's records in hex; with
+//                              --serial: each id, then its serial number, "-" when the HAL has none: it knows it
+//                              only while the controller is connected. Personal data: never log it)
 //   q1-pair-hal watch <s>      a burst for Steam's page: for at most s seconds (or until SIGTERM) look for a
 //                              controller in pairing mode every 0.5 s, pair the first one found, and stop; one line
 //                              per attempt ("pair: result N").
@@ -59,6 +61,9 @@ _Static_assert(Q1_BUF_HAS_PARENT == BINDER_BUFFER_FLAG_HAS_PARENT, "HAS_PARENT")
 #define ADV_SIZE 48
 #define ADV_ADDR 8
 #define PAIRED_SIZE 448
+// PairedControllerInfo: +8 address, +0x18 serial number (char[16], libsyncboss's assembly_sn; seen 2026-12-23)
+#define PAIRED_SERIAL 0x18
+enum { LIST_IDS, LIST_RAW, LIST_SERIAL };
 
 static int bfd = -1;
 
@@ -232,7 +237,7 @@ static void describe(const struct q1_reply *r, int32_t status)
 
 // getAdvertisingControllers / getPairedControllers: print each element, or with ids, keep their addresses there
 // (at most *count; *count becomes the number kept)
-static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, int raw, uint64_t *ids, int *count)
+static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, int what, uint64_t *ids, int *count)
 {
 	int max = ids ? *count : 0;
 	if (ids)
@@ -254,14 +259,18 @@ static int list(uint32_t handle, const char *desc, uint32_t code, size_t elem, i
 		if (ids) {
 			if (*count < max)
 				memcpy(&ids[(*count)++], x + ADV_ADDR, 8);
-		} else if (raw) {
+		} else if (what == LIST_RAW) {
 			for (size_t k = 0; k < elem; k++)
 				printf("%02x%s", x[k], (k + 1) % 32 == 0 || k + 1 == elem ? "\n" : "");
 			printf("\n");
 		} else {
 			uint64_t addr;
 			memcpy(&addr, x + ADV_ADDR, 8);
-			printf("%016llx\n", (unsigned long long)addr);
+			char serial[17] = "";
+			if (what == LIST_SERIAL && elem == PAIRED_SIZE)
+				memcpy(serial, x + PAIRED_SERIAL, 16);
+			printf("%016llx%s%s\n", (unsigned long long)addr, what == LIST_SERIAL ? " " : "",
+			       what != LIST_SERIAL ? "" : *serial ? serial : "-");
 		}
 	}
 	free_buffer(buf);
@@ -345,7 +354,7 @@ static void on_term(int sig)
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw] | watch <seconds>\n");
+	fprintf(stderr, "usage: q1-pair-hal scan | pair <hex id> | unpair <hex id> | paired [--raw | --serial] | watch <seconds>\n");
 	return 3;
 }
 
@@ -388,7 +397,9 @@ int main(int argc, char **argv)
 	if (!prov)
 		return 2;
 	if (!strcmp(cmd, "paired"))
-		return list(prov, PROVIDER_DESC, 1, PAIRED_SIZE, argc > 2 && !strcmp(argv[2], "--raw"), NULL, NULL);
+		return list(prov, PROVIDER_DESC, 1, PAIRED_SIZE,
+			    argc < 3 ? LIST_IDS : !strcmp(argv[2], "--raw") ? LIST_RAW : !strcmp(argv[2], "--serial") ? LIST_SERIAL : LIST_IDS,
+			    NULL, NULL);
 	// SIGTERM (Steam's page closed) ends the burst through dispose(), not in the middle of a call
 	struct sigaction sa;
 	memset(&sa, 0, sizeof(sa));
@@ -400,7 +411,7 @@ int main(int argc, char **argv)
 		return 2;
 	int rc;
 	if (!strcmp(cmd, "scan"))
-		rc = list(mgmt, MGMT_DESC, 2, ADV_SIZE, argc > 2 && !strcmp(argv[2], "--raw"), NULL, NULL);
+		rc = list(mgmt, MGMT_DESC, 2, ADV_SIZE, argc > 2 && !strcmp(argv[2], "--raw") ? LIST_RAW : LIST_IDS, NULL, NULL);
 	else if (!strcmp(cmd, "watch"))
 		rc = watch(mgmt, atoi(argv[2]));
 	else
