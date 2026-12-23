@@ -557,6 +557,16 @@ monitor.alsa.rules = [
     matches = [ { device.name = "~alsa_card.*" } ]
     actions = { update-props = { device.disabled = true } }
   }
+  # ... but a USB headset or sound card is wanted (2026-12-23), and becomes the output when it is plugged in, as on SteamOS: above
+  # quest1-output's 2000. By its name, so that the headset's own card can never be probed by mistake.
+  {
+    matches = [ { device.name = "~alsa_card.usb-.*" } ]
+    actions = { update-props = { device.disabled = false } }
+  }
+  {
+    matches = [ { node.name = "~alsa_output.usb-.*" } ]
+    actions = { update-props = { priority.session = 2500 } }
+  }
 ]
 EOF
 	# WirePlumber's camera monitor opened every V4L2 node of the SoC while the cameras of the tracking power up: the four
@@ -580,6 +590,14 @@ wireplumber.profiles = {
     monitor.bluez.seat-monitoring = disabled
   }
 }
+# What someone connects becomes the output by itself, as on SteamOS: above quest1-output's 2000 (WirePlumber gives them ~1000). The
+# microphone stays the headset's: a Bluetooth one would bring the sound down to telephone quality.
+monitor.bluez.rules = [
+  {
+    matches = [ { node.name = "~bluez_output.*" } ]
+    actions = { update-props = { priority.session = 2600 } }
+  }
+]
 EOF
 	cat > /etc/pipewire/pipewire.conf.d/50-quest1-audio.conf <<'EOF'
 # Quest 1 (holo-audio.sh): speaker/headphone output and microphone on MultiMedia1 (hw:0,0)

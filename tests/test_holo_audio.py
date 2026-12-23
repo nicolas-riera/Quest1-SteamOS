@@ -75,8 +75,36 @@ def test_bluetooth_audio_without_a_seat():
     text = SOURCE.read_text(encoding="utf-8")
     conf = re.search(r"50-quest1-bluetooth\.conf <<'EOF'\n(.*?)\nEOF\n", text, re.S).group(1)
     lines = [line for line in conf.splitlines() if not line.startswith("#")]
-    assert " ".join(" ".join(lines).split()) == \
-        "wireplumber.profiles = { main = { monitor.bluez.seat-monitoring = disabled } }"
+    assert " ".join(" ".join(lines).split()).startswith(
+        "wireplumber.profiles = { main = { monitor.bluez.seat-monitoring = disabled } }")
+
+
+def rules(conf):
+    """[(property, pattern, {property: value})] of a WirePlumber configuration, in its order: a later one wins."""
+    found = re.findall(r'matches = \[ \{ ([\w.]+) = "~([^"]+)" \} \]\s*actions = \{ update-props = \{ ([\w.-]+) = (\S+) \} \}', conf)
+    return [(prop, pattern, {k: v}) for prop, pattern, k, v in found]
+
+
+def after_rules(conf, prop, name):
+    out = {}
+    for p, pattern, props in rules(conf):
+        if p == prop and re.search(pattern, name):
+            out.update(props)
+    return out
+
+
+def test_what_is_connected_becomes_the_output():
+    """A Bluetooth speaker or a USB headset passes before the headset's own output (2000): the owner had to choose the speaker by
+    hand (2026-12-23). The headset's own card must never be probed (an oops at the start), and a USB one was off with it."""
+    text = SOURCE.read_text(encoding="utf-8")
+    own = int(re.search(r'node\.name = "?quest1-output"?.*?priority\.session = (\d+)', text, re.S)[1])
+    audio, bluetooth = (re.search(r"wireplumber\.conf\.d/50-quest1-%s\.conf <<'EOF'\n(.*?)\nEOF\n" % n, text, re.S)[1]
+                        for n in ("audio", "bluetooth"))
+    assert int(after_rules(bluetooth, "node.name", "bluez_output.00_00_00_00_00_00.1")["priority.session"]) > own
+    assert not after_rules(bluetooth, "node.name", "bluez_input.00_00_00_00_00_00.0")   # the microphone stays the headset's
+    assert after_rules(audio, "device.name", "alsa_card.platform-soc_sound-9335")["device.disabled"] == "true"
+    assert after_rules(audio, "device.name", "alsa_card.usb-Some_DAC-00")["device.disabled"] == "false"
+    assert int(after_rules(audio, "node.name", "alsa_output.usb-Some_DAC-00.analog-stereo")["priority.session"]) > own
 
 
 def test_soc_video_nodes_are_not_cameras():
