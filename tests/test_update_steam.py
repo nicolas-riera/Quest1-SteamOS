@@ -92,12 +92,18 @@ def test_the_channel_from_steams_settings(tmp_path, monkeypatch):
         req.unlink()
         return r.returncode
     # the names Steam knows (its client on the headset, 2026-12-22): "rel" is its "Stable", "stable" is unknown to it
-    assert ask("-l").stdout.split() == ["rel", "preview"]
+    assert ask("-l").stdout.split() == ["rel", "beta", "preview"]
     assert ask("-c").stdout.split() == ["rel"]
     assert change("preview") == 0 and ask("-c").stdout.split() == ["preview"]
     assert change("rel", lost=1) == 0 and ask("-c").stdout.split() == ["rel"]
-    # Steam asks for "beta" by itself once its own client is on a beta; nothing is asked for what is already so either
-    for name in ("beta", "main", "rel", "stable", "x; reboot"):
+    # Steam asks for "beta" by itself once its own client is on a beta, and its menu shows no choice until it gets it: a name for
+    # the releases (2026-12-23)
+    assert change("beta") == 0 and ask("-c").stdout.split() == ["beta"]
+    monkeypatch.setattr(update, "CONF", str(conf))
+    monkeypatch.setattr(update, "landed", lambda url: url.replace("/latest", "/tag/v9"))
+    assert update.where()[1] == "v9"
+    assert change("rel") == 0 and ask("-c").stdout.split() == ["rel"]
+    for name in ("main", "rel", "stable", "x; reboot"):
         assert ask(name).returncode == 0 and not req.exists()
     assert ask("-c").stdout.split() == ["rel"]
 
@@ -108,7 +114,7 @@ def test_only_a_check_an_install_or_a_channel_can_be_asked_for(tmp_path, monkeyp
     import update
     monkeypatch.setattr(update, "REQUEST", str(tmp_path / "request"))
     monkeypatch.setattr(update, "STATUS", str(tmp_path / "status.json"))
-    for text in ("rollback 1-2\n", "install --top /tmp\n", "install 1;reboot\n", "\n", "channel 1-2\n", "channel-beta 1-2\n"):
+    for text in ("rollback 1-2\n", "install --top /tmp\n", "install 1;reboot\n", "\n", "channel 1-2\n", "channel-main 1-2\n"):
         (tmp_path / "request").write_text(text)
         update.serve_request(types.SimpleNamespace())
         assert not (tmp_path / "status.json").exists()

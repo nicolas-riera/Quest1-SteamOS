@@ -34,3 +34,10 @@ sed -i 's/\bholo-quest\b/oculus-quest/g' /etc/hosts
 # window showed (2026-12-20). /etc/localtime is enough (checked 2026-12-20 with /etc/timezone removed). No /etc/timezone:
 # timedated rewrites /etc/localtime only, so a copy written once would go stale when the user picks a zone.
 [ -e /etc/localtime ] || ln -sf ../usr/share/zoneinfo/UTC /etc/localtime
+# The two helpers of SteamOS with which Steam sets them (its setup, its settings). Without the first the zone picked in the setup
+# was lost ("SetTimezone: failed to set timezone", a fresh install, 2026-12-23). Steam's user may ask timedated and hostnamed for
+# it: 50-quest1-power.rules (holo-frame-mode.sh)
+mkdir -p /usr/bin/steamos-polkit-helpers
+printf '#!/bin/sh\n# Quest 1 (holo-identity.sh)\nexec /usr/bin/timedatectl set-timezone "$1"\n' > /usr/bin/steamos-polkit-helpers/steamos-set-timezone
+printf '#!/bin/sh\n# Quest 1 (holo-identity.sh)\nexec /usr/bin/hostnamectl set-hostname "$1"\n' > /usr/bin/steamos-polkit-helpers/steamos-set-hostname
+chmod 755 /usr/bin/steamos-polkit-helpers/steamos-set-timezone /usr/bin/steamos-polkit-helpers/steamos-set-hostname

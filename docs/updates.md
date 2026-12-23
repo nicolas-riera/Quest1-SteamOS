@@ -10,7 +10,8 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
   headset is in use and starts at the next restart. In a terminal: `quest1-update check | install | status | rollback |
   cancel`.
 - **Which versions it is offered:** the same page, the system's update channel. "Stable" is the releases, "Preview" the
-  version being tested (the last push to `main`). It is not the Steam client's own beta, a list of Valve's next to it.
+  version being tested (the last push to `main`). "Beta" is the releases too, with the Steam client's beta: that menu of Steam's
+  sets the system and the client together (Stable: both stable; Beta and Preview: the client's beta).
 - **From a PC:** the app's pages "My headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
   installer's system (which has no `quest1-update`).
 
@@ -68,7 +69,8 @@ A headset's channel is in `/etc/quest1/update.conf` (`quest1-update channel [sta
 `steamos-select-branch`). Until 2026-12-22 Steam's list had "stable" alone. The names there are Steam's: `rel` is its Stable
 (`stable` is a name it does not know, shown as it is), and the test version is `preview`, not `beta`, because Steam asks for
 `beta` by itself once its own client is on a beta. Checked in the Steam client on the headset: both names listed, Preview taken
-in 1.3 s and Stable again, `beta` changes nothing. The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
+in 1.3 s and Stable again. Since 2026-12-23 `beta` is kept as a name of its own for the releases: Steam's simple menu always has it, and
+showed no choice at all while the client was on a beta and the system said `rel`. The development layout has no `quest1-update`, so nothing to choose there. An install from the test version
 (`installer/remote.py install --channel test`) stays on it. Set back to `stable`, a headset is offered the last release, older
 than what it has.
 

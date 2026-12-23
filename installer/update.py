@@ -31,6 +31,7 @@ from sysroot import LEGACY, OWN, Q, SEED, Sysroot, copy_one, put, rmtree, run, s
 
 CONF = "/etc/quest1/update.conf"          # "channel=test", or "base=URL": another place to take the updates from
 CHANNELS = ("stable", "test")             # the last release, or the version being tested for the next one
+KEPT = CHANNELS + ("beta",)               # "beta": the releases too, under the name that Steam's menu needs (holo-update.sh)
 REQUEST = "/run/quest1-update/request"    # what Steam's page asks for (device/holo-update.sh), and the answer
 STATUS = "/run/quest1-update/status.json"
 UP_TO_DATE = 7                            # the exit status Steam's steamos-update uses
@@ -61,6 +62,7 @@ def where(base=None, channel=None):
     if base:
         return base.rstrip("/") + "/", None
     channel = channel or c.get("channel") or "stable"
+    channel = "stable" if channel == "beta" else channel
     with open(os.path.join(HERE, "sources.json"), encoding="utf-8") as f:
         repo = json.load(f)["releases"]["repo"].rstrip("/")
     if channel == "test":
@@ -654,8 +656,8 @@ def check(a):
 def channel(a):
     """Tells which versions this headset is offered, or changes it."""
     if a.value:
-        if a.value not in CHANNELS:
-            raise Error("channel: %s" % " or ".join(CHANNELS))
+        if a.value not in KEPT:
+            raise Error("channel: %s" % " or ".join(KEPT))
         if a.value == "stable":
             with contextlib.suppress(FileNotFoundError):
                 os.remove(CONF)
@@ -722,7 +724,7 @@ def serve_request(a):
     """Steam's page asked for a check, an install or a channel: run it, and tell how it goes in a file."""
     with open(REQUEST) as f:
         op, me = (f.read().split() + ["", ""])[:2]
-    todo = {"check": ["check"], "install": ["install"], **{"channel-" + c: ["channel", c] for c in CHANNELS}}.get(op)
+    todo = {"check": ["check"], "install": ["install"], **{"channel-" + c: ["channel", c] for c in KEPT}}.get(op)
     if not todo or not re.fullmatch("[0-9-]+", me):
         return
     pct, tell = Percent(), {"request": me, "op": op, "percent": 0}

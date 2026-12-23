@@ -33,6 +33,7 @@ NATIVE = [
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
     ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),
+    ("src/q1led/test_q1led_conf.c", "c", ["-std=gnu11", "-lm"]),
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),

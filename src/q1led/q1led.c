@@ -50,7 +50,7 @@ struct rgb
 struct conf
 {
 	char effect[32];
-	bool override;    // 0: the battery effect shows whatever `effect` holds (the choice is kept); default 1
+	bool override;    // false: the battery colours, `effect` is kept. Not in the file: true for an effect other than them
 	char shown[32];   // the effect drawn: effect, or battery while override is off
 	struct rgb colors[MAX_COLORS];
 	int ncolors;
@@ -66,7 +66,6 @@ static void conf_defaults(struct conf *c)
 {
 	memset(c, 0, sizeof(*c));
 	strcpy(c->effect, "battery");
-	c->override = true;
 	c->colors[0] = (struct rgb){1, 1, 1};
 	c->ncolors = 0; // none given: each effect's own
 	c->speed = 1;
@@ -107,6 +106,8 @@ static bool parse_color(const char *s, struct rgb *out)
 
 static float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
 
+static bool override_given; // the file has the key (conf_load)
+
 static void conf_line(struct conf *c, char *line)
 {
 	char *eq = strchr(line, '=');
@@ -124,8 +125,10 @@ static void conf_line(struct conf *c, char *line)
 		*--e = 0;
 	if (!strcmp(k, "effect"))
 		snprintf(c->effect, sizeof(c->effect), "%s", v);
-	else if (!strcmp(k, "override"))
+	else if (!strcmp(k, "override")) {
 		c->override = strcmp(v, "0") && strcasecmp(v, "off") && strcasecmp(v, "false");
+		override_given = true;
+	}
 	else if (!strcmp(k, "color") || !strcmp(k, "colors")) {
 		c->ncolors = 0;
 		for (char *t = strtok(v, ", "); t && c->ncolors < MAX_COLORS; t = strtok(NULL, ", "))
@@ -148,6 +151,7 @@ static void conf_line(struct conf *c, char *line)
 static void conf_load(struct conf *c, const char *path)
 {
 	conf_defaults(c);
+	override_given = false;
 	FILE *f = fopen(path, "r");
 	if (f) {
 		char line[512];
@@ -155,6 +159,9 @@ static void conf_load(struct conf *c, const char *path)
 			conf_line(c, line);
 		fclose(f);
 	}
+	// off until someone turns it on: the quick menu showed it on after a fresh install (the user, 2026-12-23)
+	if (!override_given)
+		c->override = strcmp(c->effect, "battery") != 0;
 	snprintf(c->shown, sizeof(c->shown), "%s", c->override ? c->effect : "battery");
 }
 

@@ -89,3 +89,36 @@ def test_settings_cut_short_do_not_keep_steamvr_from_starting(root, tmp_path):
     settings.write_text('{"steamvr": {"overlayMips": 3}}')
     scope["main"]()
     assert json.loads(settings.read_text())["steamvr"]["overlayMips"] == 3  # the user's own value stays
+
+
+def test_a_new_installation_shows_the_room(root, tmp_path):
+    """On, opaque video, but only the first time: SteamVR leaves out of its file a value that is its own default, so a room view
+    turned off must not come back at the next start (2026-12-23)."""
+    import json
+    import os
+    import types
+    script = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    start = script.index("cat > /usr/local/sbin/quest1-frame-settings <<")
+    scope = {"__name__": "quest1_frame_settings"}
+    exec(compile(script[script.index("\n", start) + 1:script.index("\nEOF\n", start)], "quest1-frame-settings", "exec"), scope)
+    if not hasattr(os, "chown"):
+        scope["os"] = types.SimpleNamespace(**{k: getattr(os, k) for k in dir(os)}, chown=lambda *a: None)
+    p = tmp_path / "steamvr.vrsettings"
+    scope.update(P=str(p), LOGS=str(tmp_path / "logs"), PATHS=str(tmp_path / "none"))
+    scope["main"]()
+    d = json.loads(p.read_text())
+    assert (d["camera"]["roomView"], d["camera"]["roomViewStyle"]) == (2, 4)
+    del d["camera"]["roomView"]
+    p.write_text(json.dumps(d))
+    scope["main"]()
+    assert "roomView" not in json.loads(p.read_text())["camera"]
+
+
+def test_steam_can_set_the_time_zone_and_the_name(root):
+    """Steam calls SteamOS's helpers for them: without the first, the zone picked in the setup was lost (2026-12-23)."""
+    text = (Path(root) / "device/holo-identity.sh").read_text(encoding="utf-8")
+    rules = (Path(root) / "device/holo-frame-mode.sh").read_text(encoding="utf-8")
+    for tool, verb, bus in (("timedatectl", "set-timezone", "timedate1"), ("hostnamectl", "set-hostname", "hostname1")):
+        assert 'exec /usr/bin/%s %s "$1"' % (tool, verb) in text
+        assert "> /usr/bin/steamos-polkit-helpers/steamos-%s\n" % verb in text
+        assert bus in rules

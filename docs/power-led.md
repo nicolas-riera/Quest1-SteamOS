@@ -17,7 +17,8 @@ daemon follows a change within 0.25 s.
   charging.
 - Always above the effect (unless `alerts=0` / `standby=effect`): the low-battery red, and standby (`/run/quest1-standby`).
 
-**Keys.** `effect`; `color` / `colors` (one key: names or `RRGGBB`, comma-separated, up to 8); `speed` (multiplier,
+**Keys.** `override` (0: the battery colours, the effect is kept for later; without the key it is on only for an effect other than
+`battery`, so a fresh install shows it off: it said on until 2026-12-23); `effect`; `color` / `colors` (one key: names or `RRGGBB`, comma-separated, up to 8); `speed` (multiplier,
 default 1); `brightness` (0..1, default 0.2745); `floor` (lowest level of the fading effects, 0..1); `alerts` (1);
 `standby` (`battery` | `off` | `effect`); `source` (`gpu` | `cpu`, for `load`).
 

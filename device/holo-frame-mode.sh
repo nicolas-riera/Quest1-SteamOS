@@ -136,6 +136,10 @@ PORT = {
        ("frame_hmd", "frame_controller", "deckard", "oculus", "lighthouse", "htc", "indexcontroller")},
 }
 
+# What a new installation starts with, written once: a value put back to SteamVR's default leaves the file, and must not come back
+FIRST = {"camera": {"roomView": 2, "roomViewStyle": 4}}  # the room view on, opaque video (the user, 2026-12-23)
+
+
 def logs_in_memory(paths, logs, owner):
     """SteamVR's logs and its clients' (Steam's, vrlink's, ours) go to memory: vrcompositor's render thread writes some of
     them itself, and on the disk one line waited 425 ms for the file system's journal with little memory left (2026-12-22,
@@ -173,7 +177,8 @@ def main():
         print("quest1-frame-settings: %s: %s: kept as .bad, starting from the defaults" % (P, e), file=sys.stderr)
         os.replace(P, P + ".bad")
         d = {}
-    for sec, kv in PORT.items():
+    new = "driver_quest1" not in d
+    for sec, kv in list(PORT.items()) + (list(FIRST.items()) if new else []):
         for k, v in kv.items():
             d.setdefault(sec, {}).setdefault(k, v)
     for sec, kv in FRAME.items():

@@ -104,17 +104,24 @@ ln -sfn /usr/bin/steamos-polkit-helpers/steamos-update /usr/local/bin/steamos-up
 # Steam's "System Update Channel". It knows a few names (rel, beta, preview...); any other is shown only with its advanced
 # channels on, or while in use, and can be left but not come back to by that menu's "Stable", which asks for "rel". Our test
 # version is "preview", not "beta": Steam asks for "beta" by itself as soon as its own client is on a beta, and that must
-# not bring anyone the version of the last push (read in steamui, 2026-12-22)
+# not bring anyone the version of the last push (read in steamui, 2026-12-22). Without its advanced channels the menu is always
+# Stable, Beta and Preview, each for the system and the client at once, and shows nothing while the pair is none of them: so
+# "beta" is kept as the name in use, and gives our releases (2026-12-23)
 cat > /usr/bin/steamos-polkit-helpers/steamos-select-branch <<'EOF'
 #!/bin/sh
-# Quest 1 (holo-update.sh): the versions Steam's settings offer: rel = the releases, preview = the one being tested.
+# Quest 1 (holo-update.sh): the versions Steam's settings offer: rel and beta = the releases, preview = the one being tested.
 # -l: the names, -c: the one in use, or a name to change to. Changing is for root: quest1-update.service does it
 D=/run/quest1-update
-now() { if grep -qE '^ *channel *= *test *$' /etc/quest1/update.conf 2>/dev/null; then echo preview; else echo rel; fi; }
+now() {
+	case "$(sed -n 's/^ *channel *= *\([a-z]*\) *$/\1/p' /etc/quest1/update.conf 2>/dev/null | tail -n 1)" in
+	test) echo preview ;; beta) echo beta ;; *) echo rel ;;
+	esac
+}
 case "$1" in
--l) printf 'rel\npreview\n'; exit 0 ;;
+-l) printf 'rel\nbeta\npreview\n'; exit 0 ;;
 -c) now; exit 0 ;;
 rel) to=stable ;;
+beta) to=beta ;;
 preview) to=test ;;
 *) exit 0 ;; # a channel we do not have: nothing changes
 esac
