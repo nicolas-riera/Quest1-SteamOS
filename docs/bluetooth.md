@@ -128,7 +128,17 @@ logind). Steam is a system service here, its user has no seat, so the monitor ne
 
 `device/holo-audio.sh` turns that wait off (`/etc/wireplumber/wireplumber.conf.d/50-quest1-bluetooth.conf`, WirePlumber's own setting
 for it). Checked on the headset: the profiles are there (A2DP with SBC, AAC, aptX, LDAC, Opus; HFP) as soon as WirePlumber starts,
-and the Nest Hub got a sound output that ran 8 s on the first try. What ended it is not known yet.
+and the Nest Hub played the headset's sound until the owner unpaired it.
+
+**It was not the default output.** `quest1-output` has priority 2000, WirePlumber gives a Bluetooth output 1010, so Steam's automatic
+choice stayed on the headset. Bluetooth outputs now get 2600 and USB ones 2500; the microphone stays the headset's (a Bluetooth one
+would bring the sound down to telephone quality). USB sound cards were off altogether: the rule that keeps WirePlumber away from the
+SoC's card (docs/audio.md) named every card. They are let back in by their own name. Not checked: no USB card at hand.
+
+**Pairing it again failed**, each time, 0.5 s after the pairing itself had succeeded. In btmon: both sides ask for encryption as soon
+as the link is authenticated, the chip answers ours with LMP Error Transaction Collision (0x23), and Linux 4.4 takes it for a failed
+encryption and disconnects. Android's stack waits and asks again. `kernel/bt-encrypt-collision.patch` does the same: the link is kept, and our
+request sent again 250 ms later if the other side's did not go through, three times at most. Still to be seen on the headset.
 
 `hci0 ACL packet for unknown connection handle 3804` fills the kernel's log while Bluetooth works: 3804 is 0xEDC, probably the
 handle Qualcomm's chips send their own debug log on (Linux's later hci_qca.c sets such packets aside). It takes nothing from the

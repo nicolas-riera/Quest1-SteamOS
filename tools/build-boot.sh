@@ -9,7 +9,7 @@
 #     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
 #     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
 #     + kernel/ncm-os-desc.patch
-#     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch
+#     + kernel/ncm-mac-case.patch + kernel/pidfd-exit-race.patch + kernel/bt-encrypt-collision.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -123,6 +123,8 @@ kernel() {
 	git -C kernel apply "$P/kernel/ncm-mac-case.patch"
 	# the end of a program is never missed by who waits on its pidfd (systemd): one start in two took 90 s more
 	git -C kernel apply "$P/kernel/pidfd-exit-race.patch"
+	# a Bluetooth device that asks for encryption at the same moment as we do is not dropped (issue #60)
+	git -C kernel apply "$P/kernel/bt-encrypt-collision.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile
