@@ -228,7 +228,8 @@ impl Work {
             tell(Event::Done("files".into()));
 
             tell(Event::Start("boot".into()));
-            let serial = self.bootloader()?;
+            let there = self.others();
+            let serial = self.bootloader(if headset::link() == headset::Link::Nothing { Vec::new() } else { there })?;
             super::agent::CABLE.out.fetch_add(size, Ordering::Relaxed);
             tools::refill_starts(&serial);
             tools::must_fastboot(&serial, &["boot", &img.to_string_lossy()], 60)?;
@@ -252,8 +253,8 @@ impl Work {
 
     /// The headset in its bootloader, wherever it is now: Android, SteamOS, there already, or on its way to one of them. Its serial
     /// number: one that runs SteamOS only tells it there.
-    fn bootloader(&self) -> Res<String> {
-        let mine = |s: &String| if self.serial.is_empty() { tools::getvar(s, "product").as_deref() == Some(scan::PRODUCT) } else { *s == self.serial };
+    fn bootloader(&self, others: Vec<String>) -> Res<String> {
+        let mine = |s: &String| mine(&self.serial, &others, s, |s| tools::getvar(s, "product"));
         let end = Instant::now() + Duration::from_secs(180);
         let mut asked: Option<Instant> = None;
         while Instant::now() < end {
@@ -278,10 +279,17 @@ impl Work {
 
     /// Once the installer said it goes back there.
     fn back_in_bootloader(&self, agent: &Agent) -> Res<String> {
+        let others = self.others();
         // the headset answers, then restarts
         let _ = agent.post("/reboot", &json!({"target": "bootloader"}));
         self.stop.sleep(2000)?;
-        self.bootloader()
+        self.bootloader(others)
+    }
+
+    /// The headsets that are in their bootloader while this one is known to be somewhere else, when its number is not known: none of
+    /// them is it, and one of them would be written in its place.
+    fn others(&self) -> Vec<String> {
+        if self.serial.is_empty() { tools::fastboot_devices() } else { Vec::new() }
     }
 
     /// The headset as it was when the backup was made: its data, and the very system they were made with.
@@ -448,7 +456,7 @@ impl Work {
                         (self.tell)(Event::Lost(true));
                     }
                     // it restarted (its battery ran out, someone held its button): the installer is started on it again
-                    if lost && !tools::fastboot_devices().is_empty() {
+                    if lost && tools::fastboot_devices().iter().any(|s| self.serial.is_empty() || *s == self.serial) {
                         (self.tell)(Event::Lost(false));
                         return Err(Fault::Told("err-installer", Vec::new()));
                     }
@@ -539,6 +547,12 @@ impl Work {
             self.stop.sleep(1500)?;
         }
     }
+}
+
+/// Is `s`, a device in its bootloader, the headset to work on? The one that was chosen, or without a number what calls itself an
+/// Oculus Quest and was not there before.
+fn mine(serial: &str, others: &[String], s: &String, product: impl Fn(&str) -> Option<String>) -> bool {
+    if serial.is_empty() { !others.contains(s) && product(s).as_deref() == Some(scan::PRODUCT) } else { s == serial }
 }
 
 /// Is the SteamOS on the headset the one that this installation made? One that is being installed again still says "steamos" until it

@@ -577,7 +577,7 @@ impl Cli {
 
     /// The headset's serial number when it says one now; one that runs SteamOS tells it in its bootloader.
     fn serial(&self) -> String {
-        scan::Scanner::default().look().devices.into_iter().find(|d| d.is_quest()).map(|d| d.serial).unwrap_or_default()
+        scan::Scanner::default().look().serial()
     }
 
     fn stock(&mut self) -> engine::Res<()> {

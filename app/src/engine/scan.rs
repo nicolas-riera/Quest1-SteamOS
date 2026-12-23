@@ -41,6 +41,17 @@ pub struct Seen {
     pub steamos: headset::Link,
 }
 
+impl Seen {
+    /// The headset in hand, "" when it does not say its number: one that runs SteamOS or the installer. Another one, plugged in beside it
+    /// under Android, is not the one that is shown.
+    pub fn serial(&self) -> String {
+        if self.installer || self.steamos != headset::Link::Nothing {
+            return String::new();
+        }
+        self.devices.iter().find(|d| d.is_quest()).map(|d| d.serial.clone()).unwrap_or_default()
+    }
+}
+
 /// What storage a headset was sold with, from the size of its userdata partition or of /data (bytes).
 pub fn model(size: u64) -> u32 {
     match size {
@@ -142,6 +153,16 @@ mod tests {
         assert_eq!(model(0), 0);
         assert_eq!(hex("0xD0F600000"), Some(0xD0F600000));
         assert_eq!(df_size("Filesystem 1K-blocks Used\n/dev/block/dm-0 53776940 1 2 1% /data\n"), 53776940 * 1024);
+    }
+
+    #[test]
+    fn the_headset_in_hand() {
+        let quest = Device { serial: "A".into(), mode: Mode::Android, product: PRODUCT.into(), name: "Quest".into(), storage: 64 };
+        let phone = Device { serial: "P".into(), product: "shiba".into(), ..quest.clone() };
+        let seen = |steamos, installer| Seen { devices: vec![phone.clone(), quest.clone()], installer, steamos };
+        assert_eq!(seen(headset::Link::Nothing, false).serial(), "A");
+        assert_eq!(seen(headset::Link::On, false).serial(), "", "the page shows the one with SteamOS: A is not to be erased");
+        assert_eq!(seen(headset::Link::Nothing, true).serial(), "");
     }
 
     #[test]

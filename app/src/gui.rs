@@ -491,6 +491,10 @@ impl State {
         }
         let stop = Stop::default();
         std::thread::spawn(move || {
+            let of = d.serial.clone();
+            // (another one may have been taken meanwhile: what this one says is not its own)
+            let same = move |s: &State| s.pick.as_ref().is_some_and(|p| p.serial == of);
+            let still = same.clone();
             let online = std::thread::spawn(web::online);
             let free = sys::free_space(&sys::cache_dir());
             let battery = work::battery(&d);
@@ -500,6 +504,9 @@ impl State {
             post(move |s| {
                 s.free = free;
                 s.net = net;
+                if !same(s) {
+                    return;
+                }
                 s.facts.battery = battery.or(s.facts.battery);
                 s.estimate = size.or(s.estimate);
                 if !build.is_empty() {
@@ -513,6 +520,9 @@ impl State {
             let unlocked = if peek { work::unlocked(&d, &stop).ok() } else { None };
             post(move |s| {
                 s.looking = false;
+                if !still(s) {
+                    return;
+                }
                 s.facts.unlocked = unlocked.or(s.facts.unlocked);
                 if s.page != Page::Checks {
                     return;
@@ -1553,7 +1563,7 @@ fn wire(ui: &Main) {
             s.backup = None;
             s.again = true;
             s.show_backup();
-            s.pick = s.quest().cloned();
+            s.pick = s.quest().filter(|d| d.serial == s.seen.serial()).cloned();
             s.turn(Page::Confirm, 1);
         });
     });
