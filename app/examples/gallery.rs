@@ -1,4 +1,4 @@
-//! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [page...]`.
+//! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [still] [page...]`.
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
 use q1app::engine::work::{self, Course, Facts};
@@ -17,11 +17,13 @@ fn main() {
     let folder = std::path::PathBuf::from(args.first().expect("a folder"));
     std::fs::create_dir_all(&folder).unwrap();
     let (mut w, mut h, mut dark, mut only) = (1280, 800, 1, Vec::new());
+    let mut less = false;
     lang::choose("fr");
     for a in &args[1..] {
         match a.as_str() {
             "dark" => dark = 1,
             "light" => dark = 2,
+            "still" => less = true,
             a if lang::all().iter().any(|l| l.0 == a) => lang::choose(a),
             a => match a.split_once('x').map(|(x, y)| (x.parse(), y.parse())) {
                 Some((Ok(x), Ok(y))) => (w, h) = (x, y),
@@ -32,6 +34,7 @@ fn main() {
     let ui = Main::new().unwrap();
     gui::speak(&ui);
     gui::look(&ui, dark);
+    gui::still(&ui, less);
     let a = ui.global::<App>();
     a.set_version("1.0.0".into());
     a.set_backup_dir("Documents\\Quest1-SteamOS".into());
@@ -62,6 +65,8 @@ fn main() {
     a.set_step_detail(format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6)).into());
     a.set_usb_out(lang::rate(7.1e6).into());
     a.set_usb_in(lang::rate(1.4e5).into());
+    a.set_usb_out_on(true);
+    a.set_usb_in_on(true);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
     let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true) };
@@ -234,8 +239,10 @@ fn main() {
                 a.set_wall_opacity(0.3);
                 a.set_locked_open(true);
                 // slow ones, all leaving now: spread along the cable once the picture is taken
-                a.set_dots_out(model(vec![3400, 4300, 5400, 7600, 12000]));
-                a.set_dots_in(model(vec![4200, 8000]));
+                if !less {
+                    a.set_dots_out(model(vec![3400, 4300, 5400, 7600, 12000]));
+                    a.set_dots_in(model(vec![4200, 8000]));
+                }
                 // the longest tip of the language: the one that needs the most room
                 let tips = lang::tips();
                 a.set_tip((0..tips.len()).max_by_key(|i| tips[*i].chars().count()).unwrap_or(0) as i32);

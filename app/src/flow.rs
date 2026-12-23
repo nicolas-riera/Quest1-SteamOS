@@ -1,8 +1,9 @@
-//! The cable's dots: each one leaves one end and arrives at the other. More data, more of them and faster.
+//! The cable's dots: each one leaves one end and arrives at the other. More data, more of them and faster, within what the eye
+//! can rest on: at 30 MB/s twelve dots crossed in 0.9 s each, which was unpleasant to have on the screen (2026-12-23).
 use std::collections::VecDeque;
 
 /// Under this (bytes a second) nothing leaves.
-const QUIET: f64 = 500.0;
+pub const QUIET: f64 = 500.0;
 
 /// 0 at 1 kB/s and less, 1 at 100 MB/s and more: a cable goes from one to the other, so each tenfold counts the same.
 fn strength(rate: f64) -> f64 {
@@ -11,13 +12,12 @@ fn strength(rate: f64) -> f64 {
 
 /// Seconds from one end to the other.
 fn takes(rate: f64) -> f64 {
-    2.6 - 1.85 * strength(rate)
+    3.6 - 1.2 * strength(rate)
 }
 
-/// Seconds from one dot to the next: at the most, 14 of them on their way, which still are 14 dots where they are slowest
-/// (ui/setup.slint).
+/// Seconds from one dot to the next: six of them on their way at the most.
 fn apart(rate: f64) -> f64 {
-    1.3 * (0.055f64 / 1.3).powf(strength(rate))
+    1.8 * (0.4f64 / 1.8).powf(strength(rate))
 }
 
 /// One way of the cable. Times are seconds of any clock.
@@ -82,10 +82,19 @@ mod tests {
         for w in seen.windows(2) {
             assert!(w[1].0 >= w[0].0 && w[1].1 <= w[0].1, "{seen:?}");
         }
-        assert!(seen[4].0 > 10 * seen[0].0 && seen[4].1 < 0.5 * seen[0].1, "{seen:?}");
-        // tens of megabytes a second are told apart too
-        assert!(seen[5].0 as f64 > 1.25 * seen[4].0 as f64, "{seen:?}");
+        assert!(seen[4].0 > 3 * seen[0].0 && seen[4].1 < 0.75 * seen[0].1, "{seen:?}");
+        assert!(seen[5].0 > seen[4].0, "{seen:?}");
         assert_eq!(at(1e12), at(1e8));
+    }
+
+    #[test]
+    fn the_most_data_is_still_calm() {
+        // no more than six on their way, 2 s at least from one end to the other, never three a second
+        for rate in [7e6, 30e6, 1e9] {
+            let mut flow = Flow::default();
+            let (all, there) = run(&mut flow, 0.0, 20.0, |_| rate);
+            assert!(there <= 6 && all.len() < 60 && all.iter().all(|(a, b)| b - a >= 2.0), "{rate}: {there} {}", all.len());
+        }
     }
 
     #[test]

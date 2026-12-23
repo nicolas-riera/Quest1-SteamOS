@@ -50,7 +50,7 @@ component Wall inherits Rectangle {
         for picture[i] in App.wall : Rectangle {
             property <length> tall: root-column * picture.height / max(1, picture.width);
             property <length> root-column: parent.column;
-            property <length> ran: mod(animation-tick() / 1ms * 0.015, max(1, tall / 1px)) * 1px;
+            property <length> ran: Theme.still ? 0px : mod(animation-tick() / 1ms * 0.015, max(1, tall / 1px)) * 1px;
             property <int> copies: ceil(parent.height / max(1px, tall)) + 1;
             x: i * parent.w / 8;
             width: root-column;

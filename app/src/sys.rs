@@ -39,6 +39,30 @@ pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 /// A shell script that runs this program with these arguments, each taken as it is (macOS' Terminal opens such a file).
+/// The system is set to show less motion: "Animation effects" on Windows, "Reduce motion" on macOS, the desktop's setting on Linux.
+pub fn less_motion() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+        let mut animated = 1i32;
+        let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animated).cast(), 0) };
+        read != 0 && animated == 0
+    }
+    #[cfg(not(windows))]
+    {
+        let says = |program: &str, args: &[&str]| {
+            quiet(program).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+        };
+        if cfg!(target_os = "macos") {
+            says("defaults", &["read", "com.apple.universalaccess", "reduceMotion"]) == "1"
+        } else {
+            // GNOME's and the desktops that follow it, then KDE's (its speed set to "instant")
+            says("gsettings", &["get", "org.gnome.desktop.interface", "enable-animations"]) == "false"
+                || says("kreadconfig6", &["--group", "KDE", "--key", "AnimationDurationFactor"]) == "0"
+        }
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn shell_script(command: &Command) -> String {
     let quoted = |s: &std::ffi::OsStr| format!("'{}'", s.to_string_lossy().replace('\'', r"'\''"));

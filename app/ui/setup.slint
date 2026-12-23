@@ -408,8 +408,8 @@ export component Confirm-page inherits Body {
     }
 }
 
-// The USB cable, live: a dot is real data on its way (src/flow.rs). It comes out of one end, speeds up, slows down and goes
-// into the other.
+// The USB cable, live: a dot is real data on its way (src/flow.rs). It comes out of one end, speeds up a little, slows down and
+// goes into the other. When the system asks for less motion there are none: the line that carries data takes their colour.
 component Dots inherits Rectangle {
     in property <[duration]> going; // how long each takes
     in property <bool> back;
@@ -417,9 +417,9 @@ component Dots inherits Rectangle {
     in property <length> size;
     for takes in root.going : Rectangle {
         property <float> at;
-        property <float> grown: min(1, at * 16, (1 - at) * 16);
-        // slow, fast, slow, but never so slow that the next one touches it: a quarter of the way goes at an even speed
-        property <float> way: at / 4 + at * at * at * (at * (at * 6 - 15) + 10) * 0.75;
+        property <float> grown: min(1, at * 8, (1 - at) * 8);
+        // half of the way goes at an even speed: a quarter faster than that in the middle, no more
+        property <float> way: at / 2 + at * at * (3 - 2 * at) / 2;
         property <float> along: root.back ? 1 - way : way;
         animate at { duration: takes; easing: linear; }
         init => { self.at = 1; }
@@ -428,6 +428,7 @@ component Dots inherits Rectangle {
         height: self.width;
         border-radius: self.width / 2;
         background: root.tint;
+        opacity: self.grown * 0.8;
     }
 }
 
@@ -449,10 +450,10 @@ component Cable inherits Rectangle {
             Rectangle {
                 height: 28px;
                 clip: true;
-                Rectangle { y: 8px; height: 2px; background: Theme.border; }
-                Rectangle { y: 19px; height: 2px; background: Theme.border; }
-                Dots { x: 0; y: 5px; width: 100%; height: 8px; size: 8px; going: App.dots-out; tint: Theme.accent; }
-                Dots { x: 0; y: 17.5px; width: 100%; height: 5px; size: 5px; going: App.dots-in; back: true; tint: Theme.dim; }
+                Rectangle { y: 8px; height: 2px; background: Theme.still && App.usb-out-on ? Theme.accent : Theme.border; }
+                Rectangle { y: 19px; height: 2px; background: Theme.still && App.usb-in-on ? Theme.dim : Theme.border; }
+                Dots { x: 0; y: 6px; width: 100%; height: 6px; size: 6px; going: App.dots-out; tint: Theme.accent; }
+                Dots { x: 0; y: 18px; width: 100%; height: 4px; size: 4px; going: App.dots-in; back: true; tint: Theme.dim; }
             }
             Label { text: "← " + App.usb-in; font-size: 14px; color: Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
         }

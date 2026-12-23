@@ -132,7 +132,9 @@ export component Busy inherits Rectangle {
         stroke: Theme.accent;
         stroke-width: 2.5px;
         stroke-line-cap: round;
-        transform-rotation: mod(animation-tick() / 1ms, 1000) * 0.36deg;
+        // (without motion it only pales and comes back, slowly)
+        transform-rotation: Theme.still ? 0deg : mod(animation-tick() / 1ms, 1000) * 0.36deg;
+        opacity: Theme.still ? 0.65 + 0.35 * sin(mod(animation-tick() / 1ms, 3000) * 0.12deg) : 1;
         MoveTo { x: 10; y: 2; }
         ArcTo { x: 18; y: 10; radius-x: 8; radius-y: 8; sweep: true; }
     }
@@ -202,9 +204,9 @@ export component Shine inherits Rectangle {
     in property <color> tint: Theme.dark ? #78c8fff2 : #ffffffbf;
     clip: true;
     border-radius: 4px;
-    visible: on;
+    visible: on && !Theme.still;
     Rectangle {
-        property <float> t: root.on ? mod(animation-tick() / 1ms, 2400) / 2400 : 0;
+        property <float> t: root.visible ? mod(animation-tick() / 1ms, 2400) / 2400 : 0;
         property <float> e: t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
         x: root.width * (-0.4 + e * 1.4);
         width: root.width * 0.4;
@@ -217,25 +219,26 @@ export component Shine inherits Rectangle {
 export component Follow inherits Rectangle {
     in property <float> value;
     in property <float> pace: 7; // per second
-    out property <float> at;
+    out property <float> at: Theme.still ? value : eased;
+    property <float> eased;
     property <float> speed;
     property <duration> last;
-    property <bool> moving: abs(value - at) > 0.0005 || abs(speed) > 0.005;
+    property <bool> moving: !Theme.still && (abs(value - eased) > 0.0005 || abs(speed) > 0.005);
     property <duration> now: moving ? animation-tick() : 0ms;
     width: 0px;
     height: 0px;
     function step(dt: float) {
         // a critically damped spring, exact for any length of time
-        root.go(dt, root.at - root.value, exp(-root.pace * dt));
+        root.go(dt, root.eased - root.value, exp(-root.pace * dt));
     }
     function go(dt: float, off: float, e: float) {
-        root.at = root.value + (off + (root.speed + root.pace * off) * dt) * e;
+        root.eased = root.value + (off + (root.speed + root.pace * off) * dt) * e;
         root.speed = (root.speed - root.pace * (root.speed + root.pace * off) * dt) * e;
     }
-    init => { root.at = root.value; }
+    init => { root.eased = root.value; }
     changed now => {
         if (root.now == 0ms) {
-            root.at = root.value;
+            root.eased = root.value;
             root.speed = 0;
         } else {
             root.step(root.last == 0ms ? 0.016 : clamp((root.now - root.last) / 1s, 0, 0.1));

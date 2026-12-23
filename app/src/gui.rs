@@ -135,6 +135,15 @@ pub fn speak(ui: &Main) {
     ui.global::<App>().set_languages(model(languages()));
 }
 
+/// The system asks for less motion: nothing moves by itself then. Slint knows of it on Windows only, so it is told.
+pub fn still(ui: &Main, on: bool) {
+    STILL.store(on, Ordering::Relaxed);
+    ui.global::<Theme>().set_still(on);
+    use i_slint_core::{MotionPreference, with_existing_context};
+    let _ = with_existing_context(|c| c.set_motion_preference(if on { MotionPreference::Reduced } else { MotionPreference::NoPreference }));
+}
+static STILL: AtomicBool = AtomicBool::new(false);
+
 pub fn look(ui: &Main, n: i32) {
     ui.global::<Theme>().set_look(match n {
         1 => Look::Dark,
@@ -210,7 +219,7 @@ impl State {
 
     /// way: 1 forward, -1 back, 0 something nobody asked for (it fades in where the page was).
     fn film_plays(&self) {
-        let plays = self.page == Page::Welcome && !INTRO.load(Ordering::Relaxed);
+        let plays = self.page == Page::Welcome && !INTRO.load(Ordering::Relaxed) && !STILL.load(Ordering::Relaxed);
         WELCOME.store(plays, Ordering::Relaxed);
         if plays {
             welcome_film(&self.ui());
@@ -680,7 +689,7 @@ impl State {
     fn led(&self, c: Option<[u8; 3]>) {
         let ui = self.ui();
         let a = ui.global::<App>();
-        a.set_led_live(c.is_some());
+        a.set_led_live(c.is_some() && !STILL.load(Ordering::Relaxed)); // (its colours pulse)
         if let Some(c) = c {
             let [r, g, b] = shown(c);
             a.set_led(slint::Color::from_rgb_u8(r, g, b));
@@ -786,6 +795,8 @@ impl State {
         let a = ui.global::<App>();
         a.set_usb_out(lang::rate(o).into());
         a.set_usb_in(lang::rate(b).into());
+        a.set_usb_out_on(o >= flow::QUIET);
+        a.set_usb_in_on(b >= flow::QUIET);
         self.dots();
         if o > 1e5 && self.course.total > 1_000_000 && !self.course.ended && self.page == Page::Installing {
             let d = tf("of", &[&bytes(self.course.done), &bytes(self.course.total)]);
@@ -795,7 +806,7 @@ impl State {
 
     /// The cable's dots leave and arrive. Nothing runs for them on another page, nor when nothing goes through.
     fn dots(&mut self) {
-        let shown = self.page == Page::Installing;
+        let shown = self.page == Page::Installing && !STILL.load(Ordering::Relaxed);
         let now = self.opened.elapsed().as_secs_f64();
         let mut next: Option<f64> = None;
         for ((flow, model), rate) in self.dots.iter_mut().zip([self.meter.3, self.meter.4]) {
@@ -1840,6 +1851,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     let ui = Main::new()?;
     speak(&ui);
     look(&ui, s.look);
+    still(&ui, sys::less_motion());
     let a = ui.global::<App>();
     a.set_version(crate::VERSION.into());
     a.set_wall_gap(crate::covers::gap());
@@ -1948,6 +1960,16 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             }
         });
     });
+    // (it can be switched while the app is open; asking is free on Windows, a process elsewhere)
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(if cfg!(windows) { 1 } else { 10 }));
+            let on = sys::less_motion();
+            if on != STILL.load(Ordering::Relaxed) {
+                post(move |s| still(&s.ui(), on));
+            }
+        }
+    });
     headset::watch_files();
     ui.show()?;
     slint::run_event_loop()?;
@@ -1971,7 +1993,12 @@ fn update_first(first: bool) {
         }
     };
     with(open);
-    if first {
+    if first && STILL.load(Ordering::Relaxed) {
+        // no film plays unasked: a picture of it stands there (the button in the settings still shows the animation)
+        if let Some(f) = film::still(film::FILM, 5.0) {
+            with(|s| s.ui().global::<App>().set_clip(Image::from_rgba8(f)));
+        }
+    } else if first {
         with(|s| intro(&s.ui()));
     }
     if crate::VERSION == "dev" {

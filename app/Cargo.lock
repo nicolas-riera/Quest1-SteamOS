@@ -3721,6 +3721,7 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "i-slint-backend-winit",
+ "i-slint-core",
  "image",
  "lewton",
  "libc",
