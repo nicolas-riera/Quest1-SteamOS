@@ -91,6 +91,7 @@ COMPONENTS = {
                      tests=["src/v4l2shim/test_decode_margin.c", "src/v4l2shim/test_late_decode.c",
                             "src/v4l2shim/test_pose_lead.c", "src/v4l2shim/test_gate_pool.c",
                             "src/v4l2shim/test_vrlink_tick.c", "src/v4l2shim/test_vrlink_role.c",
+                            "src/v4l2shim/test_vrlink_caps.c",
                             "src/v4l2shim/test_recv_batch.c", "src/v4l2shim/test_encode_clock.c",
                             "tests/test_decoder_cache.py"], headset="venus decoding, a Steam Link stream"),
     "camtap": dict(owns=["src/camtap/"], build="sdk", tests=["src/camtap/test_roomview_sync.cpp", "src/camtap/test_roomview_gpu.cpp",

@@ -3052,12 +3052,19 @@ and listens to SteamVR's events, `lagvr` being the game.
 | the same with a copy of that PC's settings and its add-ons | stays |
 | our stream, a game, `dashboard/disableUnifiedDashboard_2` true on the headset | stays |
 
-**Why.** To a client that says it is a Steam Frame (ours does, "Deckard"), the PC gives its dashboard up: it joins the headset's
-(`eVRLinkDashboardMode` `SteamVRClientUnified`), and what the laser points at comes from the headset. SteamVR's
-library closes the keyboard when the focus goes from the overlay to something else. With a game the focus goes back to the game
-one frame later; without one there is nothing for it to go to. So neither the PC nor its add-ons; whether a Steam Frame does it too
-is not known (one user of it has never seen it).
+**Why.** The two SteamVRs of a stream exchange a 64-bit list of capabilities; each keeps the numbers both have. To a client
+that says it is a Steam Frame (ours does, "Deckard"), the PC gives its dashboard up: it joins the headset's
+(`eVRLinkDashboardMode` `SteamVRClientUnified`). In that mode, while a game runs, the PC's vrcompositor (2.19.7) looks at
+number 36: without it, it takes the input focus from every overlay at every frame, and SteamVR's library closes a keyboard
+whose overlay loses the focus. The PC's list has 36 (`[Capabilities] Changed` in its `vrwebhelper_systemui.txt`), the
+headset's SteamVR 2.19.3 does not. Valve's next systems for the Frame come with 2.19.7 (0.5.12, in beta on 2026-12-14).
+Neither the PC nor its add-ons are at fault.
 
-**Now** a toggle on the "Oculus Quest" page, "Keep the PC's dashboard apart during a stream", off by default: SteamVR's own key above,
-read at the start of a stream. The mode is then `SteamVRClientLegacyDual`, the PC's dashboard in its picture as with other headsets.
-Not checked worn: which dashboard the Menu and Oculus buttons open then, and the PC's dashboard with the room view on.
+**Now** our library in vrlink adds 36 to the headset's own list as vrlink reads it to send it (`quest1_vrlink_caps.h`,
+IVRClientInternal's slot 51). The dashboard stays joined. The list is left as it is when it does not look like one (another
+SteamVR may have something else in that slot), and nothing changes with a SteamVR that has 36 already. The number is only
+asked for there in the PC's programs, so the headset has nothing more to do for it.
+
+Checked worn (2026-12-23, over a game): the PC's log shows 36 in the headset's list at each connection, the keyboard stays
+open, and the controllers work in the game once the dashboard is closed. A toggle that kept the PC's dashboard apart, made the
+same night, is gone: the joined dashboard is what the Frame is about.

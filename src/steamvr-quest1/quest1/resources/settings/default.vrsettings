@@ -13,8 +13,5 @@
 		"mainsFrequency": 0,
 		"wakeOnPutOn": true,
 		"logs": false
-	},
-	"dashboard": {
-		"disableUnifiedDashboard_2": false
 	}
 }
