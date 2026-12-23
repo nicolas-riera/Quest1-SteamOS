@@ -570,13 +570,12 @@ context.objects = [
       # the msm PCM only moves its pointer at period boundaries: PipeWire's timer-based
       # scheduling then underruns all the time (audible stutter), so use period interrupts
       api.alsa.disable-tsched = true
-      # 480 (10 ms): the period is the graph's quantum, and the microphone's echo canceller works in blocks of 480;
-      # with 1024 it dropped 64 samples of the voice every cycle (crackle, 2026-11-17). 960 until 2026-12-23: a voice
-      # waited 10 ms more for its period to end (issue #15). The headroom keeps as much sound ahead of the ADSP as the
-      # 960 did, so that a late PipeWire is no more heard than before
-      api.alsa.period-size = 480
-      api.alsa.period-num = 8
-      api.alsa.headroom = 480
+      # 960 (20 ms), not 1024: the period is the graph's quantum, and the microphone's echo canceller works in
+      # blocks of 480; with 1024 it dropped 64 samples of the voice every cycle (crackle, 2026-11-17)
+      # (480 with 480 of api.alsa.headroom takes 10 ms off the microphone, no error under load: waits for an ear,
+      # docs/audio.md 2026-12-23)
+      api.alsa.period-size = 960
+      api.alsa.period-num = 4
       # the output and the microphone run on the same codec clock: one clock name, so that PipeWire does not
       # rate-match the microphone to the output (with two names it resynced the capture at every cycle)
       clock.name = "api.alsa.0"
@@ -608,8 +607,8 @@ context.objects = [
       media.class = "Audio/Source"
       api.alsa.path = "hw:0,0"
       api.alsa.disable-tsched = true
-      api.alsa.period-size = 480
-      api.alsa.period-num = 8
+      api.alsa.period-size = 960
+      api.alsa.period-num = 4
       clock.name = "api.alsa.0"
       audio.format = "S16LE"
       audio.rate = 48000
@@ -641,8 +640,9 @@ context.modules = [
     args = {
       library.name = aec/libspa-aec-webrtc
       monitor.mode = true
-      # the graph's quantum (the output's period), one block of WebRTC's
-      node.latency = 480/48000
+      # the graph's quantum (the output's period): WebRTC works in 480-sample blocks, the module turns
+      # 960 of them per cycle into its output
+      node.latency = 960/48000
       capture.props = {
         node.name = "quest1-mic-aec-capture"
         target.object = "quest1-mic"

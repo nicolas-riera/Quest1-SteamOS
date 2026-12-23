@@ -101,7 +101,7 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   long each lasted, together: what any change to the stream's timing is judged by (2026-12-23). `decwait.py` cannot tell a wait
   from the same wait and one period more: not to be used for that.
 - `micprobe.c`, `micprobe.sh QUANTUM [SECONDS]`: how long the microphone's filters hold a voice, with clicks through copies of them
-  (no speaker, no microphone; the live ones are left alone). 2026-12-23: 39.8 ms before the application, then 24.4.
+  (no speaker, no microphone; the live ones are left alone). 2026-12-23: 39.8 ms before the application, then 34.4.
 - `udpburst.py`: the headset's Wi-Fi receive path under a stream's bursts without Steam: `send HOST` on the PC sends
   frames at 72 Hz (`UB_FPS`) as bursts with a keyframe each second (`UB_FRAME`, `UB_KEY` datagrams of 1400 bytes),
   with frame-rate hiccups if asked (`UB_HITCH="S:MS"`), `recv` on the headset (`chrt -f 40`, as vrlink) counts each

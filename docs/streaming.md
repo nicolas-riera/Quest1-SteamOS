@@ -3163,8 +3163,16 @@ of it (`quest1_late_start.h`, `test_late_start.c`), 10 ms at most, moving by 0.0
 code is checked), nor with a layer that does not say it. The journal has "takes its pictures N ms later than it would", once
 a minute.
 
-Not checked yet: the build itself, without the recording and its switch, in a clean run. The only one so far was with the panels
-off (Monado then ticks by a 14 ms poll): the wait went to 5.9 ms, 62.0 ms became 57.9, no late picture.
+**The build itself**, without the recording and its switch, in one SteamVR session, panels on, the dashboard open over the stream
+for the second half of the first run. The wait went to 8 ms by itself in two minutes:
+
+| | New, 4 min | The shim before it, 75 s |
+| --- | ---: | ---: |
+| From the game's start to the light, ms | 54.9 | 63.7 |
+| Late pictures | 0 | 0 |
+| Skipped submits | 1 | 14 |
+
+To judge worn.
 
 **Monado's tick closer to the vsync: no.** Late commits in a simulated stream, 36 to 60 s for each value, a warp of 4.45 ms of
 GPU:
