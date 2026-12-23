@@ -65,7 +65,7 @@ mod os {
             return Playing(None);
         }
         let with = |p: &str| Command::new(p).arg(&f).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
-        Playing(["pw-play", "paplay", "aplay"].into_iter().find_map(with))
+        Playing(crate::sys::PLAYERS.iter().copied().find_map(with))
     }
 
     impl Playing {

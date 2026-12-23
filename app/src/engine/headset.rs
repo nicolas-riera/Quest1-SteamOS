@@ -49,7 +49,7 @@ fn openssh(name: &str) -> PathBuf {
     own.filter(|p| cfg!(windows) && p.exists()).unwrap_or_else(|| name.into())
 }
 
-/// Windows and Linux both have OpenSSH. The headset's keys are looked up in a file of the app's own, under a name of ours: the user's
+/// Windows, Linux and macOS all have OpenSSH. The headset's keys are looked up in a file of the app's own, under a name of ours: the user's
 /// ~/.ssh is neither read nor written.
 fn ssh(more: &[&str]) -> Command {
     let mut c = Command::new(openssh("ssh"));
@@ -228,7 +228,25 @@ fn unmount(at: &str) -> bool {
     matches!(unsafe { WNetCancelConnection2W(sys::wide(at.trim_end_matches('\\')).as_ptr(), 0, 0) }, 0 | 2250)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
+    let at = sys::mount_share(&format!("smb://{HOST}/{}", share.replace(' ', "%20")), user, password)?;
+    let _ = std::fs::write(mounted(), &at);
+    Ok(at)
+}
+
+#[cfg(target_os = "macos")]
+fn unmount(at: &str) -> bool {
+    sys::unmount_share(at)
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_shell() -> Res<()> {
+    run("true")?;
+    sys::terminal(&ssh(&["-t"])).map_err(other)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
     let url = format!("smb://{user}@{HOST}/{}", share.replace(' ', "%20"));
     let mut c = Command::new("gio")
@@ -249,7 +267,7 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
     Ok(url)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn unmount(at: &str) -> bool {
     sys::quiet("gio").args(["mount", "-u", at]).output().is_ok_and(|o| o.status.success())
 }
@@ -263,7 +281,7 @@ pub fn open_shell() -> Res<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_shell() -> Res<()> {
     run("true")?;
     let c = ssh(&["-t"]);
