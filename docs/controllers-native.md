@@ -449,6 +449,10 @@ to it; with two on, the first version showed neither, or the Quest 1 controller 
   `libsyncboss` for the list, the wait for a change and the stream. The wait asks for the list through the library's exported
   name, so **the list is picked from once, there**: picked from twice, the controller put aside read as really off, and its
   button did nothing (the first version, worn).
+* A change made by a press gets a **part of its own in the list's generation**. `libq1wmrhal` waits through this library and takes an
+  answer with the same generation for a wait whose time is up (libsyncboss answers so): of the owner's first four presses, one
+  reached Meta's service; the controller let go of disappeared and the new one "came only sometimes".
+  `tests/test_pick_wait.py` runs both libraries as they are preloaded, over a made-up libsyncboss: 20 presses, 20 changes.
 * `ovrstub` announces one controller a hand (`ovr_pick`), and tells `trackingservice` that the hand's controller left before
   it announces the next: without that the service kept the first one.
 * `driver_quest1` takes the kind from the controller that is connected (`HandType`), not from the first line of the list.

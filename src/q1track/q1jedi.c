@@ -151,7 +151,16 @@ __attribute__((constructor)) static void start(void)
 /* --- one controller a hand (q1ctlpick.h): the three functions the HAL reads the controllers with, all it calls of that kind --- */
 static struct q1pick g_pick;
 static pthread_mutex_t g_pick_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_pick_changed;
+/* Changes of the one in use, part of the list's generation from this bit on. Callers (libq1wmrhal, which is loaded before this library
+ * and waits through it, and the HAL) take an answer with the generation they had for a wait whose time is up, and drop it: libsyncboss
+ * answers so. 2026-12-23: without a part of ours three changes of four never reached Meta's service (worn: the controller let go of
+ * disappeared, the new one came only sometimes). */
+#define PICK_GEN_SHIFT 20
+static uint32_t g_pick_gen;
+/* the thread inside libsyncboss's wait for us, which makes its list through syncboss_input_enumerate below (it calls it by its exported
+ * name): picked from once, by the wait. Picked from twice, a controller put aside read as off and its button did nothing (worn) */
+static int g_waiting, g_wait_listed;
+static pthread_t g_waiter;
 
 static int64_t now_us(void)
 {
@@ -172,9 +181,15 @@ EXPORT int syncboss_input_enumerate(void *h, uint8_t *info, int *count, uint32_t
 	static void *f;
 	int (*real)(void *, uint8_t *, int *, uint32_t *) = (int (*)(void *, uint8_t *, int *, uint32_t *))next(&f, "syncboss_input_enumerate");
 	const int r = real(h, info, count, generation);
+	if (__atomic_load_n(&g_waiting, __ATOMIC_ACQUIRE) && pthread_equal(g_waiter, pthread_self())) {
+		g_wait_listed = !r;
+		return r;
+	}
 	if (!r) {
 		pthread_mutex_lock(&g_pick_lock);
 		q1pick_list(&g_pick, info, *count, now_us());
+		if (generation)
+			*generation += g_pick_gen << PICK_GEN_SHIFT;
 		pthread_mutex_unlock(&g_pick_lock);
 	}
 	return r;
@@ -186,24 +201,34 @@ EXPORT int syncboss_input_wait_for_device_change_and_enumerate(void *h, uint32_t
 	int (*real)(void *, uint32_t *, uint32_t, uint8_t *, int *) = (int (*)(void *, uint32_t *, uint32_t, uint8_t *, int *))next(
 	    &f, "syncboss_input_wait_for_device_change_and_enumerate");
 	const int room = *count;
-	int r;
-	do {
-		/* with two controllers for one hand a press may change the list too: looked at 10 times a second then */
+	const uint32_t had = *generation, theirs = had & ((1u << PICK_GEN_SHIFT) - 1);
+	for (;;) {
 		pthread_mutex_lock(&g_pick_lock);
 		const int choice = q1pick_choice(&g_pick);
+		const uint32_t ours = g_pick_gen << PICK_GEN_SHIFT;
 		pthread_mutex_unlock(&g_pick_lock);
-		const uint32_t step = choice && timeout_ms > 100 ? 100 : timeout_ms;
-		if (__atomic_exchange_n(&g_pick_changed, 0, __ATOMIC_ACQ_REL)) {
-			*count = room;
-			return syncboss_input_enumerate(h, info, count, generation);
-		}
 		*count = room;
-		r = real(h, generation, step, info, count);
+		if (had - theirs != ours)
+			return syncboss_input_enumerate(h, info, count, generation);
+		/* with two controllers for one hand a press may change the list too: looked at 20 times a second then */
+		const uint32_t step = choice && timeout_ms > 50 ? 50 : timeout_ms;
+		uint32_t g = theirs;
+		g_waiter = pthread_self(), g_wait_listed = 0;
+		__atomic_store_n(&g_waiting, 1, __ATOMIC_RELEASE);
+		const int r = real(h, &g, step, info, count);
+		__atomic_store_n(&g_waiting, 0, __ATOMIC_RELEASE);
 		timeout_ms -= step;
-	} while (r == -110 && timeout_ms);
-	/* its list came through syncboss_input_enumerate above (the library calls it by its exported name). Picked from once more, the
-	 * controllers put aside counted as off, and a press on them did nothing (worn, 2026-12-23) */
-	return r;
+		/* its time up is -110 or 0 with the same generation */
+		if ((r == -110 || (!r && g == theirs)) && timeout_ms)
+			continue;
+		if (!r && g_wait_listed) {
+			pthread_mutex_lock(&g_pick_lock);
+			q1pick_list(&g_pick, info, *count, now_us());
+			pthread_mutex_unlock(&g_pick_lock);
+		}
+		*generation = g + ours; /* a press since then: the next wait returns at once */
+		return r;
+	}
 }
 
 EXPORT int syncboss_wait_on_stream_data_exclusive(void *h, uint32_t timeout_ms, uint8_t *record)
@@ -217,11 +242,10 @@ EXPORT int syncboss_wait_on_stream_data_exclusive(void *h, uint32_t timeout_ms, 
 		int changed = 0;
 		pthread_mutex_lock(&g_pick_lock);
 		const int pass = q1pick_record(&g_pick, q1pick_u32(record + 8), record + 16, now_us(), &changed);
+		g_pick_gen += (uint32_t)changed;
 		pthread_mutex_unlock(&g_pick_lock);
-		if (changed) {
-			__atomic_store_n(&g_pick_changed, 1, __ATOMIC_RELEASE);
+		if (changed)
 			LOG("a button of the hand's other controller: it is in use now\n");
-		}
 		if (pass)
 			return 0;
 	}
