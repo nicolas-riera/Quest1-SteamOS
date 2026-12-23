@@ -1,6 +1,7 @@
 // Unit test of wmr_touchleds.h: a Touch controller's LED model read from its calibration, its poses at a capture, and
 // the blobs on its LEDs kept out.
 // g++ -std=c++17 test_wmr_touchleds.cpp && ./a.out
+#include <algorithm>
 #include <cstdio>
 
 #include "wmr_touchleds.h"
@@ -46,23 +47,38 @@ int main()
 	// q1trackd's list: the hand's id
 	{
 		const std::string list = "52be495ffcdfb659 2 1\necab30565b0d12d4 1 1\n";
-		for (int k = 0; k < 2; k++) {
-			CHECK(HandId(list, 0, k) == 0xecab30565b0d12d4ull);
-			CHECK(HandId(list, 1, k) == 0x52be495ffcdfb659ull);
-			CHECK(HandId("ecab30565b0d12d4 1 1\n", 1, k) == 0);
-			CHECK(HandId("", 0, k) == 0 && HandId("garbage\n", 0, k) == 0);
-		}
+		CHECK(HandId(list, 0) == 0xecab30565b0d12d4ull);
+		CHECK(HandId(list, 1) == 0x52be495ffcdfb659ull);
+		CHECK(HandId("ecab30565b0d12d4 1 1\n", 1) == 0);
+		CHECK(HandId("", 0) == 0 && HandId("garbage\n", 0) == 0);
+		CHECK(HandId("aa 1 0 4\nbb 1 1 2\n", 0) == 0xbb); // the connected one is the one in the room
+		CHECK(HandId("aa 1 1 4\nbb 1 0 2\n", 0) == 0xaa);
+		// the one made up for Meta's tracking (q1vtouch_model.h) is in no room, connected or not
+		CHECK(HandId("51574d5200000001 1 1 2\naa 1 0 4\n", 0) == 0xaa);
+		CHECK(HandId("aa 2 0 2\n51574d5200000002 2 1 2\n", 1) == 0xaa);
+		CHECK(HandId("51574d5200000001 1 1 2\n51574d5200000002 2 1 2\n", 0) == 0);
 	}
-	// a Quest 2 controller (type 4) paired on the same hand, listed first (worn, 2026-12-23: a WMR controller stood in for the
-	// Quest 1 one with the Quest 2 one's LEDs, and Meta's tracker took it the wrong way round)
-	{
-		CHECK(HandId("aa 1 0 4\nbb 1 1 2\ncc 2 0 2\n", 0, true) == 0xbb);
-		CHECK(HandId("aa 1 0 4\nbb 1 1 2\n", 0, false) == 0xbb); // the connected one is the one in the room
-		CHECK(HandId("aa 1 1 4\nbb 1 0 2\n", 0, true) == 0xbb);
-		CHECK(HandId("aa 1 1 4\nbb 1 0 2\n", 0, false) == 0xaa);
-		CHECK(HandId("aa 1 0 4\nbb 1 0 2\n", 0, true) == 0xbb);
-		CHECK(HandId("aa 1 0 2\nbb 1 1 2\n", 0, true) == 0xbb); // two Quest 1 ones
-		CHECK(HandId("aa 1 1 4\n", 0, true) == 0); // none to stand in for
+	// what Meta's tracker is told of the made-up one (its calibration) is what is drawn for it
+	for (int h = 0; h < 2; h++) {
+		std::string cal(8192, 0);
+		cal.resize(q1vtouch_calibration(h, &cal[0], cal.size()));
+		Model m;
+		CHECK(Parse(std::string("\x01\x02\x00", 3) + cal, m));
+		const std::vector<Led> told = Leds(m, kAsIs), imu = Leds(m, kAsIsFromImu), drawn = VtouchLeds(h);
+		CHECK(told.size() == Q1VTOUCH_LEDS && drawn.size() == Q1VTOUCH_LEDS);
+		for (size_t i = 0; i < told.size() && i < drawn.size(); i++) {
+			CHECK((told[i].pos - drawn[i].pos).Norm() < 2e-6 && told[i].normal.Dot(drawn[i].normal) > 1 - 1e-8);
+			CHECK((imu[i].pos - drawn[i].pos).Norm() < 2e-6); // from its IMU: the WMR controller's body, the same place
+		}
+		// the text is whole: as many braces closed as opened, its two IMU matrices the identity
+		CHECK(std::count(cal.begin(), cal.end(), '{') == std::count(cal.begin(), cal.end(), '}') && cal.back() == '}');
+		for (const char *k : {"\"AccCalibration\"", "\"GyroCalibration\""}) {
+			double v[12];
+			const size_t at = cal.find(k);
+			CHECK(at != std::string::npos && Numbers(cal.c_str() + cal.find('[', at), v, 12) == 12);
+			for (int i = 0; i < 12; i++)
+				CHECK(v[i] == (i < 9 && i % 4 == 0 ? 1 : 0));
+		}
 	}
 	// the pose at a capture: between two samples, the newest a little after it, none too late or in a long gap
 	{

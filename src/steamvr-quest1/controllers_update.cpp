@@ -288,9 +288,16 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	loc.next = &vel;
 	const bool valid = XR_SUCCEEDED(cxrLocateSpace(grip[h], xr.local, xr.now(), &loc)) &&
 	                   (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
-	hd.ctrlAwake = valid;
+	// The controller Meta's service has for this hand may be the one we make up for a WMR controller (q1vtouch_model.h): never a
+	// Touch controller of the user's, neither here nor for the few updates it stays after it went.
+	const int64_t nowNs = MonoNs();
+	const q1vthal_shm *hal = HalSaid(now);
+	const int whose = TrackedOurs(h, now);
+	const bool made = whose > 0 || (whose < 0 && q1vthal_shown(hal, h, nowNs));
+	const bool seen = valid && !made;
+	hd.ctrlAwake = seen;
 	hd.angSpeed = 0;
-	if (valid && (vel.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)) {
+	if (seen && (vel.velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)) {
 		const XrVector3f &w = vel.angularVelocity;
 		hd.angSpeed = sqrt(w.x * w.x + w.y * w.y + w.z * w.z);
 		// and over the last seconds, with its tilt (yaw does not move it): put down, or in a hand (hand_hold.h)
@@ -306,11 +313,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	const bool handRead = q1hands::Read(h, &hf);
 	if (handRead && hf.valid)
 		systemHands = hf.handsMode;
-	if (handRead && hf.valid)
-		hd.handsReadAt = now;
+	const int halReal = q1vthal_real(hal, h, nowNs);
+	const bool touchThere = RealTouchListed(hf.controllerConnected, whose > 0 || q1vthal_ours(hal, h, nowNs), halReal);
 	// A controller Meta's cameras have not seen since SteamVR started has no pose in OpenXR (q1trackd, liveness), so it
 	// read as asleep, and one held still went to the hands after 1.5 s. libossdk still says how fast it turns.
-	hd.unseenPowered = !valid && !hd.haveCtrlPos && handRead && hf.valid && hf.controllerConnected &&
+	hd.unseenPowered = !seen && !hd.haveCtrlPos && handRead && hf.valid && touchThere && !made &&
 	                   hf.controllerAngVel >= 0;
 	if (hd.unseenPowered) {
 		const double rate[3] = {hf.controllerAngVel, 0, 0};
@@ -319,7 +326,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	hd.still = hd.motion.At(now);
 	// one that the cameras have seen and lost: libossdk may still hear it, in a hand out of their sight (hand_hold.h). By its
 	// tremor alone: a rate that stopped at some value says nothing.
-	if (!valid && hd.haveCtrlPos && handRead && hf.valid && hf.controllerConnected && hf.controllerAngVel >= 0) {
+	if (!seen && hd.haveCtrlPos && handRead && hf.valid && touchThere && !made && hf.controllerAngVel >= 0) {
 		const double rate[3] = {hf.controllerAngVel, 0, 0};
 		hd.motion.Add(now, rate, nullptr);
 		hd.still = hd.motion.At(now);
@@ -328,19 +335,12 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		hd.sensedMoving = false;
 	}
 	hd.listedKnown = handRead && hf.valid && hf.headValid;
-	if (!hd.listedKnown || hf.controllerConnected)
+	if (!hd.listedKnown || touchThere)
 		hd.unlistedSince = 0;
 	else if (!hd.unlistedSince)
 		hd.unlistedSince = now;
-	// A WMR controller's place, below: a Touch controller asleep on the table is still connected. Not from unlistedSince,
-	// which each unread update clears: with hand tracking off q1handsd writes twice a second, 200 ms of each half second go
-	// unread, and a controller that was not there counted as listed for ever.
-	if (hd.listedKnown) {
-		if (hf.controllerConnected || !hd.listedAt)
-			hd.listedAt = now;
-		hd.listed = now - hd.listedAt < kUnlistedS;
-	} else if (!handRead) // one unread update changes nothing (wmr_mode.h)
-		hd.listed = ListedWithoutQ1handsd(hd.listed, now - hd.handsReadAt, now - hd.lastValid, kUnlistedS);
+	// for a WMR controller's place, below
+	hd.listed = hd.touchListed.Step(now, handRead, hf.valid, hd.listedKnown, touchThere, halReal == 0, now - hd.lastValid, kUnlistedS);
 	const bool handSeen = handRead && hf.tracked && hf.headValid && headValid;
 	const bool handsMode = wantHands; // what we asked for: the controllers lie still
 	bool ossdkPress = false;          // a press or a touch on this Touch controller asleep in the hands mode
@@ -369,11 +369,11 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	const bool wmrHere = Quest1WmrRead(h, hd.wmr), wmrThere = Quest1WmrConnected(!h);
 	auto sim = [&](Comp c, float atLeast) { return d->forced[c] && d->forcedValue[c] >= atLeast; }; // simulated presses
 	const bool touchButton = bSystem > 0 || bPrimary > 0 || bSecondary > 0 || trigger0 >= 0.5f || squeeze >= 0.5f ||
-	                         bStick > 0 || ossdkPress || sim(C_SYSTEM_CLICK, 0.5f) || sim(C_PRIMARY_CLICK, 0.5f) ||
+	                         bStick > 0 || ossdkPress || q1vthal_down(hal, h, nowNs) || sim(C_SYSTEM_CLICK, 0.5f) || sim(C_PRIMARY_CLICK, 0.5f) ||
 	                         sim(C_SECONDARY_CLICK, 0.5f) || sim(C_STICK_CLICK, 0.5f) || sim(C_TRIGGER_VALUE, 0.5f) ||
 	                         sim(C_GRIP_VALUE, 0.5f);
 	const bool wmrInUse = hd.hot.Step(now, hd.listed, wmrHere, touchButton, hd.wmr.button);
-	const bool shared = WmrReplacesTouch(wmrHere, hands[!h].listed, wmrThere);
+	const bool shared = WmrReplacesTouch(wmrHere, hd.listed, hands[!h].listed, wmrThere);
 	if (hd.hot.Switched())
 		CLog("quest1: %s hand: the %s controller is in use (pressed)\n", d->left ? "left" : "right",
 		     wmrInUse ? "WMR" : "Touch");
@@ -385,7 +385,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", replaced ? "replaced by the WMR one" : "back");
 	hd.replaced = replaced;
 	// the Touch controller taken by a press: that press is not the game's (WmrHotswap::Swallow)
-	d->muted = replaced || (shared && !wmrInUse && hd.hot.Swallow());
+	d->muted = replaced || (made && !handsMode) || (shared && !wmrInUse && hd.hot.Swallow());
 	Quest1WmrSetReplaces(h, replaced);
 	if (!hd.wmrActive)
 		hd.wmrHaveRest = false;
@@ -866,7 +866,8 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	p.qRotation.w = 1;
 	p.qDriverFromHeadRotation.w = 1;
 	if (valid) {
-		hd.lastValid = now;
+		if (!made)
+			hd.lastValid = now;
 		Quat imu{loc.pose.orientation.w, loc.pose.orientation.x, loc.pose.orientation.y, loc.pose.orientation.z};
 		// debug: /tmp/quest1-ctl-fix (read every second, meta mode): bits 1/2/4 negate the orientation's x/y/z
 		// (turns that axis's rotation the other way), 8/16/32 turn the controller frame by 180 deg about
@@ -949,7 +950,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			Vec forearm = Rotate(aim, {0, 0, -0.30});
 			pos = {hp.x + elbow.x + forearm.x, hp.y + elbow.y + forearm.y, hp.z + elbow.z + forearm.z};
 		}
-		if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) { // where it is put down, for the hands mode
+		if (!made && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT)) { // where it is put down, for the hands mode
 			hd.lastCtrlPos = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
 			hd.haveCtrlPos = true;
 			// its LEDs flash in the WMR controllers' camera frames too (wmr.cpp keeps them out)
@@ -959,7 +960,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			if (!hd.replaced) // else Meta's tracking may have taken the WMR controller for it: never in the way
 				Quest1WmrTouchSeen(h, tp, tq);
 		}
-		if (hd.replaced) { // the WMR controller stands in for it in Meta's tracking: Meta's pose of that one (wmr_vtouch.h)
+		if (hd.replaced && whose > 0) { // Meta's pose of the Touch controller the WMR one is for it (wmr_vtouch.h)
 			const double sp[3] = {loc.pose.position.x, loc.pose.position.y, loc.pose.position.z};
 			const double sq[4] = {loc.pose.orientation.w, loc.pose.orientation.x, loc.pose.orientation.y,
 			                      loc.pose.orientation.z};
@@ -1022,7 +1023,7 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		if (MetaTracking()) {
 			if (!headTracked)
 				hd.seenTracked = false;
-			else if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT)
+			else if (!made && (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT))
 				hd.seenTracked = true;
 			if (headTracked && !hd.seenTracked) {
 				p.poseIsValid = false;
@@ -1061,12 +1062,12 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 	}
 	p.willDriftInYaw = !MetaTracking();
 	// asleep controllers stop reporting: show them as off after a second without a pose
-	p.deviceIsConnected = !hd.replaced && (now - hd.lastValid < 1.0 || Simulated(h, now));
-	if (hd.replaced)
+	p.deviceIsConnected = !hd.replaced && ((!made && now - hd.lastValid < 1.0) || Simulated(h, now));
+	if (hd.replaced || (made && !Simulated(h, now)))
 		p.poseIsValid = false;
 	// Back from the hands, the controllers are asleep or searched for by the cameras for a second: connected, not drawn (but
 	// for one that never went away for the user: hand_hold.h, ShowOnWayBack)
-	if (now < hd.backUntil && !hd.replaced) {
+	if (now < hd.backUntil && !hd.replaced && !made) {
 		hd.backShown = ShowOnWayBack(hd.haveFrozen, hd.backShown, false, hd.touched || hd.angSpeed > kPickupAngular);
 		if (valid && p.poseIsValid)
 			hd.backUntil = 0; // tracked again
@@ -1074,9 +1075,9 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 			p = hd.frozen;
 		p.deviceIsConnected = true;
 	}
-	if (valid != hd.wasValid)
-		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", valid ? "tracking" : "lost");
-	hd.wasValid = valid;
+	if (seen != hd.wasValid)
+		CLog("quest1: %s controller %s\n", d->left ? "left" : "right", seen ? "tracking" : "lost");
+	hd.wasValid = seen;
 	{ // the controller's hand: fingers curled by the trigger and grip, the thumb by what it touches
 		bool thumb = tPrimary > 0 || tSecondary > 0 || tStick > 0 || tThumbrest > 0;
 		const float target[5] = {thumb ? 0.5f : 0.0f, trigger, squeeze, squeeze, squeeze};
@@ -1111,7 +1112,9 @@ void State::UpdateKinds(double now)
 {
 	static std::string list;
 	static double listAt = 0;
-	const int tracked[2] = {q1kind::TypeOfTracked(TrackedLedModel(0, now)), q1kind::TypeOfTracked(TrackedLedModel(1, now))};
+	int tracked[2];
+	for (int h = 0; h < 2; h++) // the one we make up for a WMR controller has the Quest 1's LED model: it says nothing of the user's
+		tracked[h] = TrackedOurs(h, now) > 0 ? q1kind::UNKNOWN : q1kind::TypeOfTracked(TrackedLedModel(h, now));
 	if (now >= listAt && (tracked[0] == q1kind::UNKNOWN || tracked[1] == q1kind::UNKNOWN)) {
 		listAt = now + 0.1;
 		list = ReadSmall("/run/q1track/controllers");
