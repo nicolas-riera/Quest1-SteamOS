@@ -74,6 +74,11 @@ Wi-Fi are driven natively.
 | Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
 | Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers over Bluetooth, two at once or next to a Touch controller: 6DoF tracked by the headset's cameras, also over Steam Link ([wmr-controllers](docs/wmr-controllers.md)) |
 
+## The PC app
+
+One program for Windows and Linux that installs SteamOS on the headset and looks after it: a backup of the headset before it is
+erased, its files as a disk of the PC, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
+
 ## For developers
 
 How the system is put together, the repository layout, the engineering notes of each area and how to build:
