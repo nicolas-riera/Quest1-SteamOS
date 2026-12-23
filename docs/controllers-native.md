@@ -382,9 +382,9 @@ is pressed again and again (the stream stall test with a game's menu opened and 
 
 ## 9. Quest 2 Touch controllers (2026-12-23, issue #77)
 
-Status: **the left one works, worn by the owner on 2026-12-23** (render model, tracking, buttons, Steam Link VR). The
-right one goes through the same code and the unit tests cover both sides, but the owner has none: **never tried**. [R] below =
-read in the binaries or in other people's code, [G] = guess.
+Status: **the left one works, worn by the owner on 2026-12-23** (render model, tracking, buttons, thumb rest, Steam Link VR, and
+taking turns with the Quest 1 one of the same hand). The right one was **never tried**, the owner has none; what says that it works is in
+"The right controller" below. [R] below = read in the binaries or in other people's code, [G] = guess.
 
 ### What Meta's Quest 1 software needs (read, after github.com/Juspertinry/q2ctrl-module)
 
@@ -398,8 +398,8 @@ flashes **no** controller or SyncBoss firmware (it blocks the controller update)
 * `trackingservice` refuses a Jedi controller on a Quest 1 ("Controller … is of unsupported type, ignore.") unless
   `persist.ovr.tracking.freepair` is set [R].
 * `libtrackingutils.so` `getControllerModel` picks the LED model from the controller type: 4000 for LCON, 6000 for Jedi
-  [R]. The module gives its Quest 2 controllers 7001, by address. Which of the two is right for a retail one is not
-  known here; 7001 is taken on the module's word [G].
+  [R]. The module gives its Quest 2 controllers 7001, by address; so do we, and the left one is tracked with it. The LEDs'
+  places do not come from this number: see "The right controller".
 
 ### What we do: `src/q1track/q1jedi.c` (libq1jedi)
 
@@ -437,6 +437,19 @@ Around it:
   a Quest 2 one may point off by some degrees [G]. The calibration is per hand, not per kind.
 * `ovrstub` still tells `trackingservice` controller model 2; the left Jedi is tracked all the same.
 
+### The right controller (looked at on 2026-12-23, none to try)
+
+Each step a controller goes through, and what in it depends on the side:
+
+| Step | The side | Checked |
+| --- | --- | --- |
+| Radio, `libsyncboss` | One table entry for both hands, as LCON's; the side is a field the controller gives (`subtype` 1 or 2) | Read; the Quest 1's two controllers share their entry the same way |
+| LED model, `trackingservice` | None: the engine has no table for 7001 (the number is nowhere in it). The 15 LEDs' places and normals (`ModelPoints`) are in the factory calibration each controller sends | Read on the headset: the left Quest 2 controller's file has them, and the Quest 1 pair's are each other's mirror |
+| Handedness, `libtrackingutils` | Two bits of the HAL's record, whatever the type | Read |
+| One controller a hand, the change by a button | By side | Unit tests, both sides (`test_q1ctlpick.c`, `tests/test_pick_wait.py`) |
+| Buttons, touches | Same bits: A and B where the left one has X and Y | Read; unit test |
+| Name, render model, pointer | `oculus_quest2_controller_right` is in SteamVR, its poses the left one's mirrored, as the driver has them | Read on the headset; unit test |
+
 ### A Quest 1 and a Quest 2 controller for the same hand
 
 Both can stay paired, and both can be on. Meta's service takes one controller a hand, the first that connects, and holds on
@@ -463,7 +476,7 @@ to it; with two on, the first version showed neither, or the Quest 1 controller 
 
 Changing the battery from one to the other works too, about 6 s, without a restart.
 
-### Test plan (left Quest 2 controller)
+### Test plan (left Quest 2 controller; done on 2026-12-23, for whoever has a right one: the same steps)
 
 Read only, before installing (any of these differing means: stop):
 

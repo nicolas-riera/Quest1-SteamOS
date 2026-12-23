@@ -59,7 +59,7 @@ Wi-Fi are driven natively.
 | Hand tracking | Hands, pinch to click, laser, with Meta's v72 hand tracking from the Quest 2's public update ([hand-tracking](docs/hand-tracking.md)) |
 | Passthrough | The Steam Frame's room view, also during a stream ([passthrough](docs/passthrough.md)) |
 | Playspace | Floor height, boundary, SteamVR's room setup ([boundary](docs/boundary.md)) |
-| Quick menu | Performance tab and an Oculus Quest tab ([steam-quick-menu](docs/steam-quick-menu.md)) |
+| Quick menu | Performance tab and an Oculus Quest tab (hands or controllers, the paired controllers, the power LED) ([steam-quick-menu](docs/steam-quick-menu.md)) |
 | Memory | Steam, SteamVR and a stream in 4 GB, with a guard that ends the biggest app before the system freezes ([performance](docs/performance.md)) |
 | Steam Link | PC games streamed in 2D and in VR, decoded in hardware ([streaming](docs/streaming.md)) |
 | Web browser | Chromium with hardware H.264 (YouTube up to 1080p60) |
@@ -72,6 +72,7 @@ Wi-Fi are driven natively.
 | Part | State |
 | --- | --- |
 | Power LED colours | Any colour and effects, from the quick menu's Oculus Quest tab ([power-led](docs/power-led.md)) |
+| Quest 2 controllers | 6DoF, buttons and thumb rest, with their own model in SteamVR, also over Steam Link; next to the Quest 1's, the last one a button was pressed on is the one in use. Tried with a left one; the right one goes through the same code and has not been tried ([controllers-native](docs/controllers-native.md)) |
 | Windows Mixed Reality controllers | Reference, Samsung Odyssey and HP Reverb G2 controllers over Bluetooth, two at once or next to a Touch controller: 6DoF tracked by the headset's cameras, also over Steam Link ([wmr-controllers](docs/wmr-controllers.md)) |
 
 ## The PC app
