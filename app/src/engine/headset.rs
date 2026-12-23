@@ -136,6 +136,12 @@ pub struct State {
     pub next: String,
 }
 
+/// How long what is known of it holds. A headset that sleeps is woken up because the page says so: the page must see it then, not up to
+/// a quarter of a minute later (the owner changed the page and came back for that, 2026-12-23).
+pub fn look_again(known: Option<&State>) -> Duration {
+    Duration::from_secs(if known.is_some_and(|k| k.asleep) { 2 } else { 15 })
+}
+
 pub fn state() -> Res<State> {
     read_state(&run("quest1-pc state")?)
 }
@@ -439,5 +445,7 @@ mod tests {
         .unwrap();
         assert_eq!((s.battery, s.charging, s.release.as_str(), s.previous.as_str()), (82, true, "1.0.0", ""));
         assert!(read_state("bash: quest1-pc: command not found").is_err());
+        let asleep = State { asleep: true, ..s.clone() };
+        assert!(look_again(Some(&asleep)).as_secs() <= 3 && look_again(Some(&s)) > look_again(Some(&asleep)) && look_again(None) == look_again(Some(&s)));
     }
 }

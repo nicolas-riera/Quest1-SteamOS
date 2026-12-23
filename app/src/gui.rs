@@ -67,6 +67,7 @@ struct State {
     known: Option<headset::State>,
     restarting: Option<Instant>, // the app restarted it
     asked: Option<Instant>,      // when the headset's state was last asked for
+    asking: bool,                // ... and it has not answered yet
     release: Option<web::Release>,
     release_for: Option<(web::Channel, Instant)>,
     /// Development: the version built on this PC (web::pack), and whether the page Update shows that one.
@@ -342,6 +343,9 @@ impl State {
     fn saw(&mut self, seen: scan::Seen) {
         let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
         let news = there(&self.seen) != there(&seen);
+        if self.seen.steamos != headset::Link::On {
+            self.asked = None; // what it is once it answers again is not what it was: asked at once
+        }
         self.seen = seen;
         match self.page {
             Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
@@ -967,12 +971,16 @@ impl State {
     fn headset(&mut self) {
         let on = self.seen.steamos == headset::Link::On;
         // its battery and storage, now and then: each look is a short ssh command there
-        if on && self.asked.is_none_or(|a| a.elapsed() > Duration::from_secs(15)) {
+        if on && !self.asking && self.asked.is_none_or(|a| a.elapsed() > headset::look_again(self.known.as_ref())) {
             self.asked = Some(Instant::now());
+            self.asking = true;
             std::thread::spawn(|| {
                 let r = headset::state();
                 let built = web::pack().map(|p| p.name);
-                post(move |s| s.built = built);
+                post(move |s| {
+                    s.asking = false;
+                    s.built = built;
+                });
                 post(move |s| match r {
                     Ok(k) => {
                         s.settings.headset = Some(Known {
@@ -1887,6 +1895,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
             known: None,
             restarting: None,
             asked: None,
+            asking: false,
             release: None,
             release_for: None,
             built: None,
