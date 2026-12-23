@@ -1244,6 +1244,15 @@ What else could keep it from locking on: LEDs expected and not drawn (above); th
 frames right where ours are drawn, saturated when close ("Anomalous blob size detected" drops all matches). If it happens again, those are to
 be painted over in `camtap` before ours are drawn: the driver knows where they are.
 
+**Done the same evening, worn with WMR controllers only:** with no real Touch controller on, `camtap` gives Meta's tracker a dark
+picture with our LEDs alone (`q1vtouch_base`): 250 of 250 frame sets, no "Anomalous blob size detected" since. Meta's place for the
+controllers was then 0.2 to 15 mm from ours (median of 10 s, both in sight). A real Touch controller on, for the other hand say, still
+leaves the camera's picture as it is, the WMR controller's LEDs included.
+
+**With one controller only, Meta's tracker does not carry it on as with two** (the user, worn, the same evening): "no prediction" for an
+hour of tries with the left one alone, there at once with both on. A single Touch controller does the same on Meta's own system, says the
+user, so nothing is made up for it.
+
 ### The controller's clock known to 5 ms instead of 2 (looked at, not changed)
 
 `TimeSync` run on a simulated link with the queues measured on 2026-12-20 (reports 9 ms more when polled fast, packets 3): connected while
@@ -1254,6 +1263,22 @@ the drops the user saw.
 The cameras measure it: the flash phase the driver finds ("flash at" in the "WMR tracking" line) moves by the same amount. To do
 before any change: compare it in a start at 5 ms and one at 2 ms. If it moves with the error, `q1wmrd` can take the difference off the
 samples' dates (`led_phase_us` is in its shared memory already).
+
+### A controller that flew away to infinity (2026-12-23)
+
+Worn: "the right one flies away to infinity". The driver's log: put down at 23:35:24, picked up six seconds later, "followed, 1.6e20 mm
+from where it was shown", then found by the search and lost again 30 times a second for 75 s, its Meta's place unused all that time.
+
+Two faults of `HandFilter` (`wmr_fusion.h`), both ours:
+
+- **Its covariance blocks went unsymmetric by rounding**, and that part grew at each update, fastest at rest. Reproduced on the PC with
+  random runs (moved, at rest, silent, seen or not): in 1 of about 360 a variance went negative or the place left for good. The blocks are
+  made symmetric again after each step: none in 30,000 runs, the error while followed unchanged (10.7 mm against 10.8, on those
+  runs' noise).
+- **A search's fix kept the accelerometer bias learnt**, whatever it was: started again at the right place, the controller left at once.
+  One over 2 m/s^2 is no longer kept.
+
+`test_wmr_track.cpp`, TestSound: fails with the filter as it was. Not worn yet.
 
 ### Tests, and what is not checked
 

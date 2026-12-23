@@ -50,6 +50,8 @@ inline M3 Sum(const M3 &a, const M3 &b, double sb = 1)
 			r.m[i][j] = a.m[i][j] + b.m[i][j] * sb;
 	return r;
 }
+//! a covariance block as it must be: what rounding makes unsymmetric grows at each update (HandFilter, Sound)
+inline M3 Symmetric(const M3 &a) { return Scaled(Sum(a, a.T()), 0.5); }
 inline M3 Inverse(const M3 &a)
 {
 	const V3 c0(a.m[0][0], a.m[1][0], a.m[2][0]), c1(a.m[0][1], a.m[1][1], a.m[2][1]), c2(a.m[0][2], a.m[1][2], a.m[2][2]);
@@ -172,7 +174,8 @@ public:
 			const bool had = s.started;
 			const V3 b = s.b;
 			s = State();
-			s.started = true, s.p = r.pose.p, s.b = had ? b : V3();
+			// the bias learnt is kept, unless it cannot be one: from it the controller would leave again at once
+			s.started = true, s.p = r.pose.p, s.b = had && b.Norm() < kMostBias ? b : V3();
 			s.pp = R, s.vv = Scaled(M3(), 1.0), s.bb = Scaled(M3(), 0.09);
 		} else {
 			const M3 Si = Inverse(Sum(s.pp, R)), Kp = s.pp * Si, Kv = s.pv.T() * Si, Kb = s.pb.T() * Si;
@@ -182,6 +185,7 @@ public:
 			s.vv = Sum(s.vv, Kv * pv, -1), s.vb = Sum(s.vb, Kv * pb, -1), s.bb = Sum(s.bb, Kb * pb, -1);
 			s.pp = Sum(pp, Kp * pp, -1), s.pv = Sum(pv, Kp * pv, -1), s.pb = Sum(pb, Kp * pb, -1);
 		}
+		s.pp = Symmetric(s.pp), s.vv = Symmetric(s.vv), s.bb = Symmetric(s.bb);
 		s.oriented = true;
 		s.C = r.pose.R * imu.T(); // the fix was refined from the filter's orientation: it is the filter's, improved
 		s.tilt = std::max(0.002, sqrt((r.cov[0][0] + r.cov[2][2]) / 2));
@@ -227,6 +231,7 @@ private:
 		State s; //!< after this sample
 		bool still = false; //!< no motion for 0.3 s before it
 	};
+	static constexpr double kMostBias = 2; //!< m/s^2: the accelerometer's scale and a tilt of 5 degrees make 1
 	static constexpr double kRestGyro = 0.12, kRestAcc = 0.5; //!< rad/s, m/s^2: a hand holding it still stays under
 
 	static M3 FixCov(const Result &r)
@@ -272,6 +277,7 @@ private:
 			s.pp = Sum(s.pp, Kp * pv.T(), -1), s.pb = Sum(s.pb, Kp * vb, -1), s.bb = Sum(s.bb, Kb * vb, -1);
 			s.pv = Sum(pv, Kp * vv, -1), s.vb = Sum(vb, Kv * vb, -1), s.vv = Sum(vv, Kv * vv, -1);
 		}
+		s.pp = Symmetric(s.pp), s.vv = Symmetric(s.vv), s.bb = Symmetric(s.bb);
 	}
 
 	//! the newest sample at or before t, -1 if none is kept

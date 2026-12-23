@@ -255,9 +255,68 @@ static void TestKthByCount()
 	CHECK(same);
 }
 
+//! The filter stays sound whatever it goes through: moved, put down, silent, seen and not. Its covariance blocks went unsymmetric by
+//! rounding, that grew, mostly at rest: 1 run of these in 360 ended with a negative variance or the controller at 1e17 m (worn,
+//! 2026-12-23: the right one "flies away to infinity" as it was picked up)
+static void TestSound()
+{
+	int bad = 0;
+	for (uint32_t run = 0; run < 1500; run++) {
+		uint64_t x = run * 2654435761u + 1;
+		auto U = [&](double a, double b) {
+			x = x * 6364136223846793005ull + 1442695040888963407ull;
+			return a + (b - a) * (double)(x >> 40) / (double)(1 << 24);
+		};
+		auto G = [&](double s) { return s * (U(-1, 1) + U(-1, 1) + U(-1, 1)); };
+		HandFilter f;
+		const V3 p(0, 0, -0.5), bias(G(0.3), G(0.3), G(0.3));
+		const double slow = run % 2 ? 0.05 : 0.005;
+		int64_t t = 1000000000, nextFix = 0;
+		bool seen = false, sound = true;
+		for (int seg = 0; seg < 10 && sound; seg++) {
+			const int mode = (int)U(0, 4); // in motion, at rest, silent, in motion out of sight
+			if (mode == 2)
+				t += (int64_t)(U(0.05, 8) * 1e9);
+			const int64_t end = t + (int64_t)((mode == 0 ? U(1, 6) : mode == 1 ? U(0.3, 10) : mode == 3 ? U(0.2, 2) : 0) * 1e9);
+			const bool fixes = mode == 0 || (mode == 1 && U(0, 1) < 0.3), rest = mode == 1;
+			while (t < end && sound) {
+				t += (int64_t)((rest && U(0, 1) < 0.5 ? slow : 0.005) * 1e9);
+				ImuSample s;
+				s.t = t, s.acc = bias + V3(G(rest ? 0.03 : 3), G(rest ? 0.03 : 3), G(rest ? 0.03 : 3));
+				s.gyro = V3(G(rest ? 0.01 : 1.5), G(rest ? 0.01 : 1.5), 0);
+				f.Imu(s);
+				if (fixes && t > nextFix) {
+					nextFix = t + 40000000;
+					Result r{};
+					r.pose.p = p + V3(G(0.002), G(0.002), G(0.004));
+					double a[6][6];
+					for (auto &row : a)
+						for (double &v : row)
+							v = G(1);
+					const double scale = pow(10, U(-4, -2));
+					for (int i = 0; i < 6; i++)
+						for (int j = 0; j < 6; j++) {
+							r.cov[i][j] = 0;
+							for (int k = 0; k < 6; k++)
+								r.cov[i][j] += a[i][k] * a[j][k] * scale * scale;
+						}
+					f.Correct(t - (int64_t)(U(0.015, 0.06) * 1e9), r, !seen || U(0, 1) < 0.02);
+					seen = true;
+				}
+				Estimate e;
+				if (seen && f.Predict(t, e))
+					sound = e.posSigma >= 0 && e.posSigma < 1e4 && e.velocity.Norm() < 1000;
+			}
+		}
+		bad += !sound;
+	}
+	CHECK(bad == 0);
+}
+
 int main()
 {
 	TestKthByCount();
+	TestSound();
 	Cameras();
 	TestBlobs();
 	V3 lamps[40];
