@@ -6,9 +6,9 @@
 
 #include <math.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
+#include "../q1wmr/q1vtouch_model.h"
 #include "../q1wmr/q1wmr_shm.h"
 
 /* syncboss_camera_set_controller_exposure_gain_tag()'s argument: one entry a camera */
@@ -22,7 +22,7 @@ struct sb_exposure {
 struct sb_device {
 	uint64_t id;
 	uint8_t connected, asleep, fw_up_to_date, pad;
-	uint32_t type, subtype; /* 2: a Touch controller; 1 left, 2 right */
+	uint32_t type, subtype; /* SB_LCON, SB_JEDI; 1 left, 2 right */
 	char desc[64], serial[16], pcb_serial[16], fw_version[64], fw_expected[64], imu_info[64];
 	float accel_scale, gyro_scale;
 	uint32_t gyro_range;
@@ -36,7 +36,7 @@ struct sb_record {
 	uint32_t type, pad;
 	uint8_t data[96];
 };
-enum { SB_REC_HEADSET_IMU = 0, SB_REC_CTRL_IMU = 3, SB_REC_CTRL_INPUT = 8, SB_REC_CTRL_LOSS = 20, SB_REC_CTRL_ADC = 24 };
+enum { SB_REC_HEADSET_IMU = 0, SB_REC_CTRL_IMU = 3, SB_REC_CTRL_INPUT = 8, SB_REC_CTRL_11 = 11, SB_REC_CTRL_LOSS = 20, SB_REC_CTRL_ADC = 24 };
 
 struct sb_imu {
 	uint64_t id, ts_us;
@@ -89,7 +89,7 @@ static inline void q1wmr_hal_exposure(struct sb_exposure *e, int us, int gain16)
 	}
 }
 
-/* ---- a WMR controller as Meta's Touch controller of its hand (src/q1wmr/q1vtouch_shm.h), from 2026-12-20 night. The
+/* ---- a WMR controller as a Touch controller of Meta's tracking (src/q1wmr/q1vtouch_shm.h), from 2026-12-20 night. The
  * parts below were this library's from 2026-12-19 to 2026-12-20 (commit 03d96b9), when Meta's tracker followed the WMR
  * controllers on their own LED model; they were tested then on the replay bench and worn. ---- */
 
@@ -211,162 +211,112 @@ static inline int q1wmr_feed_next(struct q1wmr_feed *f, const struct q1wmr_contr
 	}
 }
 
+/* ---- the made-up Touch controller a WMR one is for Meta's tracking (src/q1wmr/q1vtouch_model.h, 2026-12-23). Until then a WMR
+ * controller took the id, the information, the IMU calibration and the LED model of its hand's real Quest 1 one: none was
+ * there for somebody without Touch controllers, nor after a restart until the real one had been switched on, and with a Quest 2
+ * one paired too the wrong LEDs were drawn. ---- */
+
+enum { SB_LCON = 2, SB_JEDI = 4 }; /* sb_device::type: a Quest 1 and a Quest 2 Touch controller */
+
+/* The hand of a Touch controller's entry, -1 for anything else */
+static inline int q1wmr_hal_hand(const struct sb_device *d)
+{
+	return (d->type == SB_LCON || d->type == SB_JEDI) && (d->subtype == 1 || d->subtype == 2) ? (int)d->subtype - 1 : -1;
+}
+
+/* Something is pressed: a button, or the trigger or the grip pulled at least halfway (the same rule as q1ctlpick.h) */
+static inline int q1wmr_hal_down(const struct sb_input *d)
+{
+	return d->btn[0] || d->btn[1] || d->btn[2] || d->btn[3] || d->grip_raw <= 0.5f || d->trigger_raw <= 0.5f;
+}
+
+/* An entry as libsyncboss gives a paired controller that is not connected: its id, its type and its side (q1ctlpick.h) */
+static inline void q1wmr_hal_off(struct sb_device *d)
+{
+	const struct sb_device k = {.id = d->id, .type = d->type, .subtype = d->subtype};
+	*d = k;
+}
+
 /*
- * A Touch controller's IMU calibration, from the calibration the sensors HAL keeps for it (its "AccCalibration" and
- * "GyroCalibration": 12 numbers each, a 3 x 3 matrix by rows then a bias; read 2026-12-20: both Touch controllers' are
- * axis swaps within 2 degrees, the biases 0.1 m/s^2 and 0.02 rad/s at most). Meta's tracker takes what a record says
- * through it into the model's frame: model = M raw + b. A WMR controller standing in for it gives its samples in the
- * model's frame (q1vtouch_shm.h: the model is drawn on the WMR controller's body frame), so the records carry
- * raw = M^-1 (model - b).
+ * Ours, as libsyncboss would list it. Connected, Meta's software wants: the versions (its sensors HAL aborts without the expected
+ * one, "Fragmented controller info", and drops the entry when the version is "(unknown)"; two that differ ask for an update) and
+ * a serial number (trackingservice aborts without: "Serial number is unexpectedly empty"). The scales are a Touch
+ * controller's. desc is what the HAL logs as "revision", which fakelogd takes for connected.
  */
-struct q1wmr_imucal {
-	double m[2][9], b[2][3]; /* [0] the accelerometer's, [1] the gyroscope's */
-	double inv[2][9];
-	int have;
-};
-
-/* 12 numbers after key in text, 0 when they are not there */
-static inline int q1wmr_hal_numbers(const char *text, size_t len, const char *key, double out[12])
+static inline void q1wmr_hal_device(struct sb_device *d, int hand, int connected, int asleep)
 {
-	const size_t kl = strlen(key);
-	for (size_t i = 0; i + kl < len; i++) {
-		if (memcmp(text + i, key, kl))
-			continue;
-		const char *p = memchr(text + i, '[', len - i);
-		if (!p)
-			return 0;
-		p++;
-		int k = 0;
-		while (k < 12 && p < text + len && *p != ']') {
-			char *e;
-			const double v = strtod(p, &e);
-			if (e == p) {
-				p++;
-				continue;
-			}
-			out[k++] = v;
-			p = e;
-		}
-		return k == 12;
-	}
-	return 0;
-}
-
-static inline int q1wmr_hal_invert3(const double m[9], double out[9])
-{
-	const double det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
-	if (fabs(det) < 1e-6)
-		return 0;
-	out[0] = (m[4] * m[8] - m[5] * m[7]) / det, out[1] = (m[2] * m[7] - m[1] * m[8]) / det, out[2] = (m[1] * m[5] - m[2] * m[4]) / det;
-	out[3] = (m[5] * m[6] - m[3] * m[8]) / det, out[4] = (m[0] * m[8] - m[2] * m[6]) / det, out[5] = (m[2] * m[3] - m[0] * m[5]) / det;
-	out[6] = (m[3] * m[7] - m[4] * m[6]) / det, out[7] = (m[1] * m[6] - m[0] * m[7]) / det, out[8] = (m[0] * m[4] - m[1] * m[3]) / det;
-	return 1;
-}
-
-/* Reads both from a calibration (the HAL's cache file: a few bytes, then the JSON). 0 when one is missing. */
-static inline int q1wmr_hal_imucal(const char *text, size_t len, struct q1wmr_imucal *c)
-{
-	memset(c, 0, sizeof(*c));
-	const char *keys[2] = {"\"AccCalibration\"", "\"GyroCalibration\""};
-	for (int k = 0; k < 2; k++) {
-		double v[12];
-		if (!q1wmr_hal_numbers(text, len, keys[k], v))
-			return 0;
-		memcpy(c->m[k], v, sizeof(c->m[k]));
-		memcpy(c->b[k], v + 9, sizeof(c->b[k]));
-		if (!q1wmr_hal_invert3(c->m[k], c->inv[k]))
-			return 0;
-	}
-	c->have = 1;
-	return 1;
-}
-
-/* What a record says for a reading in the model's frame (k: 0 the accelerometer, 1 the gyroscope) */
-static inline void q1wmr_hal_to_raw(const struct q1wmr_imucal *c, int k, const float model[3], float raw[3])
-{
-	if (!c->have) {
-		memcpy(raw, model, 3 * sizeof(float));
+	memset(d, 0, sizeof(*d));
+	d->id = Q1VTOUCH_ID(hand);
+	d->type = SB_LCON;
+	d->subtype = (uint32_t)hand + 1;
+	if (!connected)
 		return;
+	d->connected = d->fw_up_to_date = 1;
+	d->asleep = (uint8_t)(asleep != 0);
+	strcpy(d->desc, "0x08");
+	strcpy(d->serial, hand ? "WMR-RIGHT" : "WMR-LEFT");
+	strcpy(d->pcb_serial, hand ? "WMR-RIGHT" : "WMR-LEFT");
+	strcpy(d->fw_version, "1.17.2"); /* the Touch firmware this libsyncboss expects */
+	strcpy(d->fw_expected, "1.17.2");
+	d->accel_scale = 1.0f / 2048;
+	d->gyro_scale = 2000.0f / 32768;
+	d->gyro_range = 2000;
+	d->battery_percent = 100.0;
+}
+
+/*
+ * libsyncboss' list (n entries, room for cap) as Meta's software gets it: ours on the hands it is on (gone: listed
+ * disconnected for now), the real ones of those hands as not connected. listed: ours has been in the list, and stays in it,
+ * disconnected, until the HAL restarts (a paired controller does not vanish). Returns how many; full: there is no room for a
+ * hand's, whether it is on or not.
+ */
+struct q1wmr_ours {
+	int on, gone, asleep, listed;
+};
+static inline int q1wmr_hal_list(struct sb_device *out, int n, int cap, struct q1wmr_ours o[2], int full[2])
+{
+	for (int i = 0; i < n; i++) {
+		const int h = q1wmr_hal_hand(&out[i]);
+		if (h >= 0 && o[h].on && out[i].connected)
+			q1wmr_hal_off(&out[i]);
 	}
-	const double d[3] = {model[0] - c->b[k][0], model[1] - c->b[k][1], model[2] - c->b[k][2]};
-	const double *n = c->inv[k];
-	for (int i = 0; i < 3; i++)
-		raw[i] = (float)(n[3 * i] * d[0] + n[3 * i + 1] * d[1] + n[3 * i + 2] * d[2]);
-}
-
-/* A Touch controller's information as libsyncboss lists it (versions, serials, IMU scales), kept for a stand-in. A Touch
- * controller not seen awake since libsyncboss started is listed with those fields empty, and listed connected so, Meta's
- * sensors HAL aborts ("Fragmented controller info ...; expected fw version empty"). 2026-12-20: Meta's stack restarted
- * while the WMR controllers stood in for Touch controllers put to sleep, the HAL aborted at once, and the cameras stayed
- * without frame sync until a sleep and wake of the stack. */
-static inline int q1wmr_hal_info_full(const struct sb_device *d)
-{
-	return d->id && d->type == 2 && d->fw_version[0] && d->fw_expected[0];
-}
-
-/* Keeps d's information in cache (n slots: its own, else an empty one, else the first); 1 when the cache changed */
-static inline int q1wmr_hal_info_keep(struct sb_device *cache, int n, const struct sb_device *d)
-{
-	if (!q1wmr_hal_info_full(d))
-		return 0;
-	int slot = -1;
-	for (int i = 0; i < n && slot < 0; i++)
-		if (cache[i].id == d->id)
-			slot = i;
-	for (int i = 0; i < n && slot < 0; i++)
-		if (!cache[i].id)
-			slot = i;
-	if (slot < 0)
-		slot = 0;
-	struct sb_device k = *d;
-	k.connected = k.asleep = 0, k.battery_percent = 0; /* the state is the list's, not the cache's */
-	if (!memcmp(&cache[slot], &k, sizeof(k)))
-		return 0;
-	cache[slot] = k;
-	return 1;
-}
-
-/* The cache's information for id, or 0 */
-static inline const struct sb_device *q1wmr_hal_info_of(const struct sb_device *cache, int n, uint64_t id)
-{
-	for (int i = 0; i < n; i++)
-		if (id && cache[i].id == id && q1wmr_hal_info_full(&cache[i]))
-			return &cache[i];
-	return 0;
-}
-
-/* d listed as the stand-in's Touch controller: connected, at rest as asleep says, its information from the cache when
- * libsyncboss has none; 0 (d untouched) without any */
-static inline int q1wmr_hal_info_list(struct sb_device *d, const struct sb_device *info, int asleep)
-{
-	if (!q1wmr_hal_info_full(d)) {
-		if (!info || info->id != d->id)
-			return 0;
-		const uint8_t connected = d->connected;
-		const double battery = d->battery_percent;
-		*d = *info;
-		d->connected = connected, d->battery_percent = battery;
+	for (int h = 0; h < 2; h++) {
+		full[h] = n >= cap;
+		if (full[h] || (!o[h].on && !o[h].listed))
+			continue;
+		q1wmr_hal_device(&out[n++], h, o[h].on && !o[h].gone, o[h].asleep);
+		o[h].listed = 1;
 	}
-	d->connected = 1;
-	d->asleep = (uint8_t)asleep;
-	return 1;
+	return n;
+}
+
+/* The HAL's cache file of a controller's calibration: the length in 8 bytes, little endian, then the text (read in its code, which
+ * asks the controller for it at each list as long as the file is not there). 1 when it holds exactly text. */
+static inline int q1wmr_hal_cached(const char *file, size_t n, const char *text, size_t len)
+{
+	uint64_t l = 0;
+	for (int i = 0; n >= 8 && i < 8; i++)
+		l |= (uint64_t)(uint8_t)file[i] << (8 * i);
+	return n == len + 8 && l == len && !memcmp(file + 8, text, len);
 }
 
 /* A hand's stand-in as Meta's software is told of it (q1wmrhal's vt_update) */
 struct q1wmr_vt {
-	int on;             /* the WMR controller stands in for the hand's Touch controller */
+	int on;             /* the WMR controller stands in */
 	int64_t off_since;  /* since when it would be off, 0: it would not */
-	int64_t gone_until; /* the Touch controller listed disconnected until then, as the stand-in begins; 0: listed */
+	int64_t gone_until; /* ours listed disconnected until then at least, as the stand-in begins; 0: listed */
+	int shown;          /* the HAL's device thread was given a list with it disconnected since the stand-in began */
 };
 #define Q1WMR_HAL_OFF_NS 500000000ll  /* off once it has wanted to be for this long */
 #define Q1WMR_HAL_GONE_NS 500000000ll /* listed disconnected for this long as it begins */
 
 /* One look at a hand: why is 0 when everything a stand-in needs is there. 1 when what Meta's software is told changed.
- * - Off once it has wanted to be for 0.5 s: each time Meta's tracker gets the Touch controller back it starts it over,
+ * - Off once it has wanted to be for 0.5 s: each time Meta's tracker gets the controller back it starts it over,
  *   so a moment's gap must not cost that (2026-12-20: one hand went off and on again every few seconds in use).
- * - Listed disconnected for 0.5 s as it begins: Meta's tracker then starts that Touch controller over and looks for it in
- *   the frames. 2026-12-20: after the hotswap from the real one, it went on from where the real one was, 0.26 to 1.3 m
- *   from the WMR one, and never found the drawn LEDs. */
+ * - Listed disconnected for 0.5 s as it begins: Meta's tracker then starts that controller over and looks for it in
+ *   the frames (its engine keeps a controller's filters by id until its service ends; a disconnection is what makes them
+ *   anew, a sleep does not: read in libtrackingengines, 2026-12-23). And until the HAL has been given that list: one busy
+ *   for those 0.5 s never saw the disconnection (2026-12-20, 03d96b9's sandbox). */
 static inline int q1wmr_hal_vt_step(struct q1wmr_vt *v, int why, int64_t now)
 {
 	if (!why || !v->on)
@@ -376,11 +326,11 @@ static inline int q1wmr_hal_vt_step(struct q1wmr_vt *v, int why, int64_t now)
 	const int on = !why || (v->on && now - v->off_since < Q1WMR_HAL_OFF_NS);
 	int told = on != v->on;
 	if (on && !v->on)
-		v->gone_until = now + Q1WMR_HAL_GONE_NS;
+		v->gone_until = now + Q1WMR_HAL_GONE_NS, v->shown = 0;
 	if (!on)
 		v->gone_until = 0;
 	v->on = on;
-	if (v->gone_until && now >= v->gone_until) /* listed again, connected */
+	if (v->gone_until && v->shown && now >= v->gone_until) /* listed again, connected */
 		v->gone_until = 0, told = 1;
 	return told;
 }

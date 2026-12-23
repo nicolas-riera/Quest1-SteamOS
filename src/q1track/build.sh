@@ -31,7 +31,7 @@ ls -la q1hexagon.so
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 	-shared -fPIC -mno-outline-atomics -nostdlib -fno-stack-protector -U_FORTIFY_SOURCE -fvisibility=hidden \
 	-Wl,-z,now -Wl,--no-undefined -Wl,--allow-shlib-undefined \
-	-o libq1wmrhal.so q1wmrhal.c $B/libc.so $B/libdl.so -lgcc
+	-o libq1wmrhal.so q1wmrhal.c $B/libc.so $B/libdl.so $B/libm.so -lgcc
 ls -la libq1wmrhal.so
 # q1jedi: Quest 2 controllers (q1jedi.c), install as /data/local/tmp/libq1jedi.so (device/holo-android-tracking.sh
 # preloads it into the sensors HAL and trackingservice)

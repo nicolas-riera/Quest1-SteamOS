@@ -86,7 +86,7 @@ COMPONENTS = {
                           "src/monado/src/xrt/compositor/main/test_lift_shaders.c", "tests/test_black_lift.py"],
                    headset="the warp, late commits, 72 Hz (Monado builds on the headset)"),
     "q1track": dict(owns=["src/q1track/"], build="holo",
-                    tests=["src/q1track/q1room_test.c", "src/q1track/test_q1wmrhal.c", "src/q1track/test_q1jedi.c", "src/q1track/test_q1ctlpick.c", "tests/test_pick_wait.py", "src/q1track/test_q1wmrhal_wait.c",
+                    tests=["src/q1track/q1room_test.c", "src/q1track/test_q1wmrhal.c", "src/q1track/test_q1jedi.c", "src/q1track/test_q1ctlpick.c", "tests/test_pick_wait.py", "tests/test_vtouch_hal.py", "src/q1track/test_q1wmrhal_wait.c",
                            "src/q1track/test_q1engines_expo.c", "src/q1track/test_q1_stick.c",
                            "src/q1track/test_settle.c", "src/q1track/test_q1hands_wake.c", "src/q1track/test_q1hands_asked.c",
                            "tests/test_bionic_symbols.py"],
