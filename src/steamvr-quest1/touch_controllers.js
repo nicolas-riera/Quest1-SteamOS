@@ -12,6 +12,9 @@
   const h = React.createElement;
   const SOCKET = 'ws://127.0.0.1:27062', SERVICE = 'frame_controller_pairing';
   let opened = 0;
+  // the rows' words in English; the schema item brings the headset's language's (src/q1lang, docs/headset-languages.md)
+  const ENGLISH = { left: 'Left Touch controller', right: 'Right Touch controller', forget: 'Forget', confirm: 'Confirm',
+    connected: 'Connected', connectedBattery: 'Connected, {0} %', notConnected: 'Not connected', serial: 'Serial number {0}' };
 
   // the list as it is now, and the request to forget one
   const connect = (onList) => {
@@ -47,7 +50,8 @@
     };
   };
 
-  const Rows = () => {
+  const Rows = ({ words }) => {
+    const w = { ...ENGLISH, ...words };
     const [list, setList] = React.useState([]);
     const [pressed, setPressed] = React.useState(null); // {key, sent}: Forget pressed once, then confirmed
     const link = React.useRef(null), last = React.useRef('[]'), timer = React.useRef(null);
@@ -70,14 +74,14 @@
     return h(React.Fragment, null, list.map((c) => {
       // two controllers of one hand: which is which
       const twin = c.model && list.some((o) => o !== c && o.hand === c.hand);
-      const name = (c.hand === 'left' ? 'Left' : 'Right') + ' Touch controller' + (twin ? ' (' + c.model + ')' : '');
-      const state = (!c.connected ? 'Not connected' : typeof c.battery === 'number' ? 'Connected, ' + c.battery + ' %' : 'Connected') +
-        (typeof c.serial === 'string' ? ' \u00b7 Serial number ' + c.serial : '');
+      const name = (c.hand === 'left' ? w.left : w.right) + (twin ? ' (' + c.model + ')' : '');
+      const state = (!c.connected ? w.notConnected : typeof c.battery === 'number' ? w.connectedBattery.replace('{0}', c.battery) : w.connected) +
+        (typeof c.serial === 'string' ? ' \u00b7 ' + w.serial.replace('{0}', c.serial) : '');
       const mine = now && now.key === c.key;
       return h('div', { key: c.key, className: 'SettingsItem' },
         h('div', { className: 'Label' }, name),
         h('div', { className: 'SubsectionStem' },
-          h('div', { className: 'ButtonControl', onClick: () => press(c.key) }, !mine ? 'Forget' : now.sent ? '...' : 'Confirm')),
+          h('div', { className: 'ButtonControl', onClick: () => press(c.key) }, !mine ? w.forget : now.sent ? '...' : w.confirm)),
         h('div', { className: 'SettingsExplainer' }, state));
     }));
   };
@@ -85,6 +89,6 @@
   return class Quest1TouchControllers extends React.Component {
     constructor(props) { super(props); this.state = { failed: false }; }
     static getDerivedStateFromError() { return { failed: true }; }
-    render() { return this.state.failed ? null : h(Rows); }
+    render() { return this.state.failed ? null : h(Rows, { words: this.props.words }); }
   };
 }

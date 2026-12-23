@@ -14,6 +14,7 @@
 #    into driver_quest1's resources)
 #  - the dashboard's settings renderer: a button, headings and the Touch controllers' list, for our "Oculus Quest"
 #    page (src/steamvr-quest1/touch_controllers.js)
+#  - /usr/local/lib/q1lang: our words in every language (src/q1lang); steamvr-q1 writes that page in the headset's
 #  - drivers/oculus/resources/icons/oculus_touch_{left,right}.svg, missing from the Frame's SteamVR: the pictures of
 #    the binding and Test Controller pages (the one exception to "nothing of Valve's", AGENTS.md section 3)
 # Usage (root): holo-steamvr.sh install [steamvr dir, default $ROOT/opt/steamvr]
@@ -162,8 +163,8 @@ c, e, r = m.group(1), m.group(2), m.group(4)
 js = (BEGIN + 'case"heading":%s=%s.createElement(%s.Fragment,{key:%s.name},%s.first?null:%s.createElement("hr",null),'
       '%s.createElement("div",{className:"SettingsItem"},%s.createElement("div",{className:"Label Title"},%s.label)));break;'
       % (c, e, e, r, r, e, e, e, r) +
-      'case"touch_controllers":%s=%s.createElement(window.q1touch||(window.q1touch=(%s)(%s)),{key:%s.name});break;'
-      % (c, e, component, e, r) + END)
+      'case"touch_controllers":%s=%s.createElement(window.q1touch||(window.q1touch=(%s)(%s)),{key:%s.name,words:%s.words});break;'
+      % (c, e, component, e, r, r) + END)
 new = new[:m.start()] + js + new[m.start():]
 if new == s:
     print("already done: the headings and the Touch controllers' list")
@@ -174,6 +175,12 @@ else:
     os.replace(p + ".new", p)
     print("edited:", os.path.relpath(p, R), "(the headings and the Touch controllers' list)")
 PY
+
+# our words in the headset's language (src/q1lang, docs/headset-languages.md): the settings page, the desktop's name
+L=$(dirname "$0")/../src/q1lang
+install -d -m 755 "$ROOT/usr/local/lib/q1lang/lang"
+install -m 644 "$L/q1lang.py" "$ROOT/usr/local/lib/q1lang/q1lang.py"
+install -m 644 "$L"/lang/*.json "$ROOT/usr/local/lib/q1lang/lang/"
 
 # steamvr-q1: how every SteamVR program is started here (quest1-steamvr, -vrsession and -frame-dashboard units)
 mkdir -p "$ROOT/usr/local/bin"
@@ -224,7 +231,13 @@ if [ "$prog" = vrserver ]; then
 import json, os, sys
 res = os.path.realpath(sys.argv[1])
 schema = json.load(open(os.path.join(res, "settingsschema.vrsettings")))
-ours = json.load(open(sys.argv[2]))
+ours = json.load(open(sys.argv[2], encoding="utf-8"))
+try:  # in the headset's language (src/q1lang); English, as the file is written, when that is not there
+    sys.path.insert(0, "/usr/local/lib/q1lang")
+    import q1lang
+    ours = q1lang.translate_settings(ours)
+except Exception as e:
+    print("steamvr-q1: settings page in English: %s" % e, file=sys.stderr)
 schema = [s for s in schema if s.get("controller") != ours["controller"]]
 at = next((i for i, s in enumerate(schema) if s.get("controller") == "startupshutdown_settings"), len(schema))
 schema.insert(at, ours)
