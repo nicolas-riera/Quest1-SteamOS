@@ -226,7 +226,7 @@ def test_sources_are_all_pinned():
         s = json.load(f)
     hashes = [s["holo_rootfs"]["sha256"], s["steam_frame_ota"]["raucb_sha256"], s["steam_frame_ota"]["rootfs_sha256"],
               s["meta_ota"]["payload_sha256"], s["hands_v72"]["payload_sha256"], s["hands_v72"]["q1_models"]["sha256"],
-              *s["holo_packages"]["db_sha256"].values()]
+              s["charger_font"]["sha256"], *s["holo_packages"]["db_sha256"].values()]
     assert all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
     assert set(s["holo_packages"]["db_sha256"]) == set(s["holo_packages"]["repos"])
     # a snapshot's name without its revision is a redirect that Valve moves

@@ -352,7 +352,7 @@ def test_a_thread_others_wait_for_frees_no_memory_first():
     assert re.search(r"^\+\s+rwsem_is_contended\(&current->mm->mmap_sem\)\)$.*?^\+\s+alloc_flags \|= ALLOC_HIGH;$", patch, re.M | re.S)
     assert re.search(r"^\+\s+inode->i_data\.nrpages\) \{$", read(Path(ROOT) / "kernel/ext4-evict-nowait.patch"), re.M)
     # the root, and the userdata it is in: a file's date is no reason to wait for the journal either
-    mounts = re.findall(r"mount -t ext4 -o (\S+) \$(?:UD|LOOP) ", read(Path(ROOT) / "initrd/init"))
+    mounts = re.findall(r"mount -t ext4 -o (rw\S*) \$(?:UD|LOOP) ", read(Path(ROOT) / "initrd/init"))
     assert len(mounts) == 2 and all("lazytime" in m.split(",") for m in mounts)
 
 

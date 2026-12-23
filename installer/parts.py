@@ -555,6 +555,7 @@ class Context:
         d = self.dir
         native = self.ours_file("native-arm64.tar.zst")
         prog.total = os.path.getsize(native) * 3
+        font = self.charger_font()
         rec = self.ours_record()
         known = {**rec["created"], **rec["modified"]}
         with self.sr.root(self.vid, layer=True) as m:
@@ -569,6 +570,9 @@ class Context:
                 if self.man.get("channel") == "test":
                     set_channel(m, "test")
             self.untar(native, m, prog, "--no-overwrite-dir")
+            if font:
+                os.makedirs(os.path.join(m, "usr/lib/quest1"), exist_ok=True)
+                shutil.copyfile(font, os.path.join(m, "usr/lib/quest1/charger.ttf"))
             dev = "/run/q1src/device/"
             enter(m, "/bin/bash", "-e", dev + "native-setup.sh", tree=self.tree)
             enter(m, "/bin/sh", "-e", dev + "holo-steamvr.sh", "install", tree=self.tree)
@@ -577,6 +581,16 @@ class Context:
             self.fix_etc(known)
             self.record(rec)
         prog.add(prog.total // 3)
+
+    def charger_font(self):
+        """The charge screen's font, or None: q1charger has digits of its own, so its server never stops an install."""
+        s = self.src["charger_font"]
+        try:
+            return fetch_any([s["url"]] + s["mirrors"], os.path.join(self.dl, "charger.ttf"), s["sha256"], s["size"])
+        except NoRoom:
+            raise
+        except (Error, OSError) as e:
+            log("the charge screen's font: %s; without it" % e)
 
     def ours_record(self):
         f = os.path.join(self.dir, OURS)

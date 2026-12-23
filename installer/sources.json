@@ -76,6 +76,13 @@
       ]
     }
   },
+  "charger_font": {
+    "comment": "The font of the charge's level while the headset is off (initrd/q1charger.c): SteamOS's own, from the server of Steam's web pages. The files inside Steam's client and SteamVR are not plain fonts. An install goes on without it.",
+    "url": "https://store.fastly.steamstatic.com/public/shared/fonts/MotivaSans-Medium.ttf?v=4.015",
+    "mirrors": ["https://store.akamai.steamstatic.com/public/shared/fonts/MotivaSans-Medium.ttf?v=4.015"],
+    "sha256": "045b433f94502cfa873a39e72d616c73ec1b4c567b7ee0f847f442651683791f",
+    "size": 124048
+  },
   "holo_packages": {
     "comment": "Holo's pacman repositories (Valve's public package server): the packages of device/packages.txt with all their dependencies, and at an update every package installed. db_sha256 pins the repositories' state, and the databases hold each package's sha256. The snapshot is named with its revision: mash-20251118 alone is a redirect that Valve moves (it led to .3 on 2026-12-22).",
     "server": "https://holo-packages.steamos.cloud/holo-core-aarch64-preview/mash-20251118.3/{repo}/os/aarch64/",

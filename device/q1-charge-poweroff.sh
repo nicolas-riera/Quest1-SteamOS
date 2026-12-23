@@ -14,6 +14,8 @@ if [ "${1:-}" = stage ]; then
 	install -m755 "$busybox" "$dir/bin/busybox"
 	ln -s busybox "$dir/bin/sh"
 	install -m755 "$charger" "$dir/bin/q1charger"
+	# the picture's font (installer/parts.py), without which q1charger draws its own digits
+	[ ! -f /usr/lib/quest1/charger.ttf ] || install -m644 /usr/lib/quest1/charger.ttf "$dir/q1charger.ttf"
 	install -m755 "$0" "$dir/shutdown"
 	mv -T "$dir" /run/initramfs
 	exit 0

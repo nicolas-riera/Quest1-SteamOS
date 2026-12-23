@@ -170,7 +170,7 @@ image() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o fbtest "$P/initrd/fbtest.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o loopdio "$P/initrd/loopdio.c"
-	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c"
+	aarch64-linux-gnu-gcc -static -O2 -Wall -o q1charger "$P/initrd/q1charger.c" -lm
 	echo holo > holo-mode
 	tr -d '\r' < "$P/initrd/init" > init
 	tr -d '\r' < "$P/initrd/rootsel.sh" > rootsel.sh

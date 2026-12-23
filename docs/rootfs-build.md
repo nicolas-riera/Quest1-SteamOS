@@ -245,8 +245,8 @@ With the headset off and a charger plugged in, the bootloader starts the boot im
 on the kernel command line (Meta's OS then only shows its battery screen). The PMIC charges on its own (kernel
 drivers), so SteamOS must not start. `initrd/init` looks for ` androidboot.mode=charger ` right after the USB gadget
 and the telnet/serial shell are up (so debugging works), MODE=holo only, and runs `charger_mode`, which switches
-CPUs 1-7 off, mounts nothing, never touches /persist, and runs `initrd/q1charger.c` (static) in a restart loop:
-panels off, power LED from the battery state (colours as `device/holo-battery.sh`: red under 10 %, orange charging,
+CPUs 1-7 off, never touches /persist, and runs `initrd/q1charger.c` (static) in a restart loop:
+the level on the panels for 10 s (below), power LED from the battery state (colours as `device/holo-battery.sh`: red under 10 %, orange charging,
 green full or 98 %+), power key (qpnp_pon, KEY_POWER) held 2 s reboots normally, 10 s unplugged powers off
 (cancelled when replugged). Logs to the kernel log.
 
@@ -268,6 +268,28 @@ Meta's charger ran with the failing HIDL calls above — that is what led to the
 
 2026-12-22: `/dev/fb0` appears a few seconds into this boot, after q1charger looked for it once: the panels were not turned
 off and the bootloader's picture could stay on them for the whole charge. It now tries for 10 s. Not checked on the headset.
+
+### The level on the panels, and the LED at the unplug (2026-12-23)
+
+Until then the panels stayed off all along, and the LED went red for the ten seconds between the unplug and the power off
+(not charging, not full: the colour of a fault). The owner took both for faults.
+
+- **The picture**: SteamOS's status bar, the percentage and the battery, in its own proportions (16 px text, 5 px of space, a
+  battery 22 px high in its CSS), 4 of our pixels for one of its (8 was too big worn). Green, pink from 20 % down, a bolt
+  while charging, a tick once full. Shown for 10 s at the start, at each press of the power key and when the cable comes
+  back, then the panels go off. Each time it is up to 8 pixels away from its last place, alike for both eyes.
+- **The font** is SteamOS's, Motiva Sans Medium, a commercial one: not in the repository. The installer downloads it from
+  the server of Steam's web pages (`installer/sources.json`, `charger_font`) into `/usr/lib/quest1/charger.ttf`; the
+  files of the same name in SteamVR are not plain fonts. `q1charger` reads the eleven glyphs itself. Charger mode copies
+  the file to RAM from `userdata`, mounted read-only without replaying its journal and let go at once; the plugged-in
+  shutdown takes it along with the program. Without it (an older installation, the development image) `q1charger` draws
+  digits of its own: an install or a start never fails for it.
+- **The LED** goes off as soon as the cable is out, and so does the picture.
+
+Checked on the headset in charger mode after a real power off (`androidboot.mode=charger`), the program replaced in RAM: the
+owner saw the picture and chose its size; 0.65 s to take the panels over, then the fade. Off the headset:
+`tests/test_charger_mode.py` (the picture, the font, a broken font, the shift, the LED at the unplug). Not checked there yet:
+the font read from `userdata`, the plugged-in shutdown.
 
 ### Direct handoff on plugged-in shutdown (2026-12-18)
 

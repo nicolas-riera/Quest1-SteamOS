@@ -9,8 +9,10 @@ power supplies, input devices and a framebuffer, with no access to the host's re
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -68,7 +70,10 @@ def test_charger_path_never_writes_nor_boots():
     body = function_body(text, "charger_mode")
     code = "\n".join(l for l in body.split("\n") if not l.lstrip().startswith("#"))
     assert "switch_root" not in code
-    assert "mount" not in code                        # nothing is mounted at all now (Meta's tree is gone)
+    # userdata is only read, for the picture's font, its journal left alone, and let go before the charger runs
+    assert [l.strip() for l in code.split("\n") if "mount" in l] == [
+        "if mount -t ext4 -o ro,noload $UD /data 2>/dev/null; then", "umount /data"]
+    assert code.index("umount /data") < code.index("/bin/q1charger")
     assert "/persist" not in body
     # the test comes before the root is switched to, so a charger boot never starts SteamOS
     assert text.index('*" androidboot.mode=charger "*)') < text.index("exec switch_root")
@@ -115,7 +120,7 @@ def test_check_power_sources_and_key(tmp_path, build_native):
     source = source.replace('"/dev/', '"fake/').replace('"/sys/', '"fake/')
     start, end = source.index("static void sys_reboot"), source.index("int main(")
     source = source[:start] + "static void sys_reboot(int cmd) { exit(99); }\n" + source[end:]
-    binary = build_native(source, lang="c")
+    binary = build_native(source, lang="c", flags=("-lm",))
     for supply in ("usb", "dc", "pc_port", "battery"):
         path = tmp_path / "supplies" / supply
         path.mkdir(parents=True)
@@ -179,14 +184,14 @@ def test_stage_in_ram_only_when_ready(tmp_path):
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux framebuffer ioctls")
 def test_handoff_only_blanks_panel(build_native):
     source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
-    panel = source[source.index("static int panels_off"):source.index("// power LED")]
+    panel = source[source.index("static int panels_off"):source.index("// --- the picture")]
     code = r"""
 #include <linux/fb.h>
 #include <sys/mman.h>
 #include <string.h>
 #include <unistd.h>
 #include <assert.h>
-static int result, calls;
+static int result, calls, fb;
 #define say(...) ((void)0)
 #define open(path, flags) 42
 #define ioctl(fd, op, arg) fake_ioctl(fd, op, (long)(arg))
@@ -235,3 +240,178 @@ fake_charger() { echo "charger $*" >> calls; return 1; }
     subprocess.run([shell("sh"), "-c", mocks + body, "shutdown", action, "--timeout=1s"],
                    check=True, cwd=tmp_path, env=dict(os.environ, DETACH=detach), timeout=2)
     assert (tmp_path / "calls").read_text().splitlines() == expected
+
+
+# --- the picture and the LED (2026-12-23: the user took dark panels and a red LED after the unplug for faults) ---------
+
+DRAW = r"""
+int main(int argc, char **argv) {
+    load_font();
+    draw_level(atoi(argv[1]), atoi(argv[2]));
+    fwrite(pic, 1, sizeof pic, stdout);
+    return argc > 3;
+}
+"""
+
+
+def picture(build_native, tmp_path, level, state, font=None):
+    """The charger's picture as rows of (r, g, b); font: the bytes of the file it finds, None for no file."""
+    source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
+    source = source.replace("int main(int argc", "static __attribute__((unused)) int charger_main(int argc")
+    source = source.replace('#define FONT "/q1charger.ttf"', '#define FONT "font.ttf"')
+    f = tmp_path / "font.ttf"
+    f.unlink(missing_ok=True)
+    if font is not None:
+        f.write_bytes(font)
+    binary = build_native(source + DRAW, lang="c", flags=("-lm", "-fsanitize=address,undefined"))
+    raw = subprocess.run([binary, str(level), str(state)], cwd=tmp_path, check=True, timeout=20, capture_output=True).stdout
+    w, h = 320, 76
+    assert len(raw) == w * h * 3
+    return [[tuple(raw[(y * w + x) * 3:(y * w + x) * 3 + 3]) for x in range(w)] for y in range(h)]
+
+
+def count(pic, rgb):
+    return sum(px == rgb for row in pic for px in row)
+
+
+GREEN, PINK, WHITE = (0x59, 0xbf, 0x40), (0xe0, 0x1d, 0x79), (255, 255, 255)
+IDLE, CHARGING, FULL = 0, 1, 2
+linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux charger uses Linux headers")
+
+
+@linux
+def test_picture_shows_the_level(build_native, tmp_path):
+    half, most = (count(picture(build_native, tmp_path, n, IDLE), GREEN) for n in (45, 90))
+    assert half and 1.9 < most / half < 2.1
+    low = picture(build_native, tmp_path, 20, IDLE)
+    assert count(low, PINK) and not count(low, GREEN)
+    # a bolt while charging, over the fill
+    assert count(picture(build_native, tmp_path, 90, CHARGING), GREEN) < most
+    # what is left of the battery is the text, there without a font too
+    assert sum(px == WHITE for row in low for px in row[:140]) > 200
+
+
+def one_glyph_font(cut=None):
+    """A font whose every glyph is a box, 100 to 550 wide and 0 to 700 high, as the tables q1charger reads."""
+    glyph = struct.pack(">hhhhh", 1, 100, 0, 550, 700) + struct.pack(">HH", 3, 0) + bytes([1] * 4) + \
+        struct.pack(">hhhh", 100, 0, 450, 0) + struct.pack(">hhhh", 0, 700, 0, -700)
+    n = 800
+    glyph += bytes(-len(glyph) % 4)
+    tables = {b"glyf": glyph * n, b"head": bytes(50) + struct.pack(">hh", 1, 0),
+              b"loca": b"".join(struct.pack(">L", i * len(glyph)) for i in range(n + 1)),
+              b"maxp": struct.pack(">LH", 0x10000, n)}
+    out, at = struct.pack(">LHHHH", 0x10000, len(tables), 0, 0, 0), 12 + 16 * len(tables)
+    body = b""
+    for tag, data in tables.items():
+        out += tag + struct.pack(">LLL", 0, at + len(body), len(data))
+        body += data + bytes(-len(data) % 4)
+    return (out + body)[:cut]
+
+
+@linux
+def test_picture_uses_the_font_or_does_without(build_native, tmp_path):
+    drawn = picture(build_native, tmp_path, 45, IDLE)
+    boxes = picture(build_native, tmp_path, 45, IDLE, one_glyph_font())
+    assert boxes != drawn
+    # two digits and the sign, each a box of 450 x 700 units at 64 pixels for 1000
+    white = sum(px == WHITE for row in boxes for px in row[:140])
+    assert 0.85 < white / (3 * 450 * 700 * .064 ** 2) < 1.02
+    # a file that is not a font, or was cut short: our own digits, and no read outside of it (the sanitizers would say)
+    for bad in (b"", b"<html>301 Moved</html>", bytes(range(256)) * 40, one_glyph_font(300)):
+        assert picture(build_native, tmp_path, 45, IDLE, bad) == drawn
+
+
+@linux
+def test_picture_moves_a_little_each_time(build_native):
+    """On both panels alike, never where it was the time before, and all of it inside the panels."""
+    source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
+    source = source.replace("int main(int argc", "static __attribute__((unused)) int charger_main(int argc")
+    source = source.replace("ioctl(fb,", "fake_ioctl(").replace("static int fb = -1;", """static int fb = -1;
+static int fake_ioctl(int op, ...) { (void)op; return 0; }""")
+    source += r"""
+int main(void) {
+    memset(pic, 200, sizeof pic);
+    fb_v.xres = 2 * PANEL_W, fb_v.yres = fb_v.yres_virtual = PANEL_H;
+    fb_v.green.offset = 8, fb_v.blue.offset = 16;
+    fb_f.line_length = 2 * PANEL_W * 4, fb_f.smem_len = 2 * PANEL_W * 4 * PANEL_H;
+    fb_mem = malloc(fb_f.smem_len);
+    for (int n = 0; n < 40; n++) {
+        int at[2][4];
+        memset(fb_mem, 0, fb_f.smem_len);
+        shift_picture();
+        commit(1, 1);
+        for (int e = 0; e < 2; e++) {
+            int *a = at[e], lit_px = 0;
+            a[0] = a[1] = 9999, a[2] = a[3] = -1;
+            for (int y = 0; y < PANEL_H; y++)
+                for (int x = 0; x < PANEL_W; x++)
+                    if (((uint32_t *)fb_mem)[y * 2 * PANEL_W + e * PANEL_W + x] & 0xffffff) {
+                        lit_px++;
+                        if (x < a[0]) a[0] = x;
+                        if (y < a[1]) a[1] = y;
+                        if (x > a[2]) a[2] = x;
+                        if (y > a[3]) a[3] = y;
+                    }
+            if (lit_px != PIC_W * PIC_H)
+                return 1;
+        }
+        printf("%d %d %d %d\n", at[0][0], at[0][1], at[1][0], at[1][1]);
+    }
+}
+"""
+    out = subprocess.run([build_native(source, lang="c", flags=("-lm",))], check=True, capture_output=True, text=True,
+                         timeout=20).stdout
+    places = [tuple(map(int, line.split())) for line in out.splitlines()]
+    assert len(places) == 40
+    assert len({right - left for left, _, right, _ in places}) == 1  # one depth
+    assert all(y == y2 for _, y, _, y2 in places)
+    assert all(a != b for a, b in zip(places, places[1:]))
+    for axis in (0, 1):
+        got = [p[axis] for p in places]
+        assert 6 <= max(got) - min(got) <= 16
+
+
+@linux
+def test_led_goes_off_with_the_cable(build_native, tmp_path):
+    source = read(os.path.join(ROOT, "initrd", "q1charger.c"))
+    for a, b in (('"/sys/class/power_supply"', '"supplies"'), ('"/sys/class/leds"', '"leds"'), ('"/dev/', '"fake/'),
+                 ("i < 100 && fd < 0", "i < 1 && fd < 0"), ("#define UNPLUG_MS 10000", "#define UNPLUG_MS 1500"),
+                 ("open(path, O_WRONLY)", "open(path, O_WRONLY | O_TRUNC)")):  # a file keeps what is not written over
+        assert a in source, a
+        source = source.replace(a, b)
+    assert '"/dev/' not in source and '"/sys/' not in source
+    start, end = source.index("static void sys_reboot"), source.index("int main(")
+    source = source[:start] + "static void sys_reboot(int cmd) { exit(cmd == (int)LINUX_REBOOT_CMD_POWER_OFF ? 42 : 43); }\n" + \
+        source[end:]
+    binary = build_native(source, lang="c", flags=("-lm",))
+    for path, text in (("supplies/battery/status", "Charging"), ("supplies/battery/capacity", "50"),
+                       ("supplies/usb/online", "1"), ("leds/red/brightness", ""), ("leds/green/brightness", ""),
+                       ("leds/blue/brightness", "")):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+
+    def leds():
+        # (-1: caught between the cut and the write)
+        return [int((tmp_path / "leds" / c / "brightness").read_text() or -1) for c in ("red", "green", "blue")]
+
+    def wait(want):
+        for _ in range(60):
+            if leds() == want:
+                return True
+            time.sleep(.05)
+        return False
+
+    p = subprocess.Popen([binary], cwd=tmp_path)
+    try:
+        assert wait([70, 19, 0]), leds()
+        (tmp_path / "supplies/battery/status").write_text("Discharging")
+        (tmp_path / "supplies/usb/online").write_text("0")
+        seen = set()
+        while p.poll() is None:
+            seen.add(tuple(leds()))
+            time.sleep(.02)
+        assert not any(red == 70 and green == 0 for red, green, _ in seen), seen  # never a fault's red
+        assert leds() == [0, 0, 0]
+        assert p.returncode == 42
+    finally:
+        p.kill()

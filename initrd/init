@@ -48,9 +48,9 @@ phase start
 
 # --- charger mode ---------------------------------------------------------------
 # The bootloader starts this image with androidboot.mode=charger when the headset is off and a charger gets
-# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: only q1charger runs (panels
-# off, LED colour from the battery state, power key reboots, 10 s after an unplug it powers off). Never
-# switch_root, nothing mounted, /persist never touched. The debug path (gadget, telnet, serial) is already up
+# plugged in. The PMIC charges by itself (kernel drivers), so the OS must not start: only q1charger runs (the level on
+# the panels for 10 s and at each press of the power key, LED colour from the battery state, power key held: reboot, 10 s
+# after an unplug it powers off). Never switch_root, /persist never touched; userdata is only read, for a moment. The debug path (gadget, telnet, serial) is already up
 # when this runs. Meta's own charger was removed (2026-12-17 measured on the headset: its HIDL calls failed at
 # every poll, binder transaction failed 29189/-22 ~1950 times, and its battery screen never drew; the user
 # wants only our own charger).
@@ -58,7 +58,16 @@ charger_mode() {
 	log "charger mode"
 	# one CPU is enough for q1charger: less heat and current while it just waits and the PMIC charges
 	for n in 1 2 3 4 5 6 7; do echo 0 > /sys/devices/system/cpu/cpu$n/online; done 2>/dev/null
-	# q1charger: panels off, the LED shows the charge state, the power key reboots, off 10 s after an unplug.
+	# the picture's font, from the installed system (installer/parts.py): read-only, without replaying the journal, and
+	# let go before the headset can be unplugged. Without it q1charger draws its own digits
+	UD=/dev/$(grep -l PARTNAME=userdata /sys/class/block/sd*/uevent 2>/dev/null | head -1 | cut -d/ -f5)
+	if mount -t ext4 -o ro,noload $UD /data 2>/dev/null; then
+		for f in /data/quest1/roots/*/usr/lib/quest1/charger.ttf; do
+			[ -f "$f" ] && cp "$f" /q1charger.ttf && break
+		done
+		umount /data
+	fi
+	# q1charger: the level on the panels, the LED shows the charge state, the power key reboots, off 10 s after an unplug.
 	# restarted if it ever dies, so the headset never idles without a way to reboot
 	while :; do /bin/q1charger; log "q1charger exited with $?"; sleep 1; done
 }
