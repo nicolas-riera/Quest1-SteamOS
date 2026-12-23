@@ -3,9 +3,10 @@
 //
 // Soft: the depth is 2 degrees a vertex and often wrong by a vertex or two at the edge of things; fingers are thinner than that.
 // Whatever cuts the cameras' pictures along such a depth makes holes in hands and leaves pieces of them on the desk (user, worn, three
-// times, 2026-12-17; docs/passthrough.md, "One soft surface"). So nothing is cut. Near things are made wider than they are: the
+// times, 2026-12-17; docs/passthrough.md, "One soft surface"). So nothing is cut. Near things are made a cell wider than they are: the
 // picture of a hand lies whole, with a margin, on a part of the surface that has the hand's distance, and goes over to what is behind
-// it around that. What a wrong depth does then is to bend the room a bit beside a hand, not to break the hand.
+// it around that, as steeply as it can without folding. What a wrong depth does then is to bend the room a bit beside a hand, not to
+// break the hand.
 //
 // One: each eye's picture is made of the four cameras, and two of their seams cross the middle of it (the bottom cameras look out and
 // down, the top ones up). With a soft surface of each camera's own, two cameras put a thing at two places there, and as the head
@@ -30,18 +31,23 @@ public:
 	static constexpr float kCell = 0.034f;     //!< radians a cell (as a camera's vertex), equidistant around straight ahead (-z)
 	struct Params
 	{
-		int speck = 1;         //!< a near thing at most twice this many cells wide is a wrong match, not a thing
-		int margin = 1;        //!< cells around a near thing that get its distance too: the depth's outline may be that much inside
-		int ramp = 4;          //!< and then twice this many to go over to the distance behind it: a camera 8 cm from the eye sees a hand 30 cm
-		                       //!< away 9 degrees off the wall behind it, and a steeper surface folds over itself
-		float nearer = 0.7f;   //!< the share of a change taken each picture, when something comes nearer
-		float farther = 0.25f; //!< and when it goes: what is seen of a moving hand keeps the hand's distance, and the depth's noise is not seen
+		int speck = 1;         //!< a near thing at most twice this many cells wide, and joined to nothing wider, is a wrong match, not a thing
+		float edge = 0.4f;     //!< a cell beside one this much nearer (relative) gets its distance, fully from twice that: the depth's outline
+		                       //!< may be a cell inside the thing's. A surface seen aslant does not come nearer by that much in a cell
+		int reach = 2;         //!< things within arm's length get that many cells more: a moving finger is often not measured, and it lies then
+		float within = 1.67f;  //!< on the hand's distance all the same. Nearer than this (1 / m)
+		float steepest = 0.4f; //!< and from there it goes over to what is behind by at most this much (1 / m) a cell. A camera b metres beside the
+		                       //!< eye sees a point b times its inverse distance off (radians): where that changes faster than the direction
+		                       //!< does, the surface folds over itself, and two neighbours are drawn the wrong way round. The other side's
+		                       //!< cameras are 9 cm from an eye, its own 4: this is just past it for the first, half way for the second.
+		                       //!< Until 2026-12-23 everything near was 5 cells wider, then smoothed over 4 each way, whatever its distance: that
+		                       //!< alone put the room 0.9 degrees off with a perfect depth (passthrough_sim, model 4; docs/passthrough.md). A real surface is never as steep as this from
+		                       //!< 9 cm up (1 / its distance a radian), so a desk stays as it is
+		float nearer = 0.85f;  //!< the share of a change taken each picture, when something comes nearer
+		float farther = 0.5f;  //!< and when it goes (0.25 until 2026-12-23: a hand taken away was seen for four pictures more),
+		float calm = 0.25f;    //!< but of a small change, either way, this much: it is the depth's noise. Small: under
+		float small = 0.05f, large = 0.25f; //!< the first of these (relative); from the second on it is something that moved
 		float room = 1 / 3.0f; //!< where no camera says anything (1 / m)
-		float edge = 0.4f;     //!< the widened surface is taken where it is this much nearer (relative) than the depth, fully from twice that:
-		                       //!< beside a near thing (a hand is 2 to 4 times nearer than the wall). Elsewhere the depth as it is: widened
-		                       //!< everywhere, a desk seen aslant came nearer by its slope over 5 cells, two cameras put it at two places,
-		                       //!< and at their seams the picture jumped as the head turned. A surface seen at 75 degrees changes by 40 %
-		                       //!< over 5 cells
 	};
 
 	//! dir: each camera's kVerts unit directions (device frame, x right, y up, -z ahead; 0 0 0: not drawn); pos: their centres
@@ -99,15 +105,25 @@ public:
 			if ((had_[c] = vertex[c] != nullptr))
 				memcpy(last_[c], vertex[c], sizeof(last_[c]));
 		Splat(vertex, from);
+		memcpy(base_, z_, sizeof(z_)); // no lone specks; a finger is as thin as one, but it is on a hand
 		Extreme<false>(p_.speck), Extreme<true>(p_.speck);
-		memcpy(base_, z_, sizeof(z_));
-		Extreme<true>(p_.margin + p_.ramp);
-		const int a = (p_.ramp + 1) / 2; // two means, together as wide as the ramp: smooth at both ends
-		Mean(a), Mean(p_.ramp - a);
-		for (int i = 0; i < kSize * kSize; i++) { // the widened surface beside near things, going over to the depth as it is
+		Rejoin(base_);
+		memcpy(base_, z_, sizeof(z_)); // a cell around near things
+		Extreme<true>(1);
+		for (int i = 0; i < kSize * kSize; i++) {
 			const float w = std::max(0.0f, std::min(1.0f, (z_[i] / base_[i] - 1 - p_.edge) / p_.edge));
 			z_[i] = base_[i] + w * (z_[i] - base_[i]);
 		}
+		if (p_.reach > 0) {
+			memcpy(base_, z_, sizeof(z_));
+			for (float &v : z_)
+				v = v > p_.within ? v : 0;
+			Extreme<true>(p_.reach);
+			for (int i = 0; i < kSize * kSize; i++)
+				z_[i] = std::max(z_[i], base_[i]);
+		}
+		Slope(p_.steepest);
+		Mean(1);
 		if (turned)
 			Turn(turn, false);
 		Follow();
@@ -241,8 +257,9 @@ private:
 	{
 		float most = 0;
 		for (int i = 0; i < kSize * kSize; i++) {
-			const float d = z_[i] - kept_[i];
-			kept_[i] += first_ ? d : d * (d > 0 ? p_.nearer : p_.farther);
+			const float d = z_[i] - kept_[i], much = fabsf(d) / std::max(z_[i], kept_[i]);
+			const float moved = std::max(0.0f, std::min(1.0f, (much - p_.small) / (p_.large - p_.small)));
+			kept_[i] += first_ ? d : d * (p_.calm + ((d > 0 ? p_.nearer : p_.farther) - p_.calm) * moved);
 			most = std::max(most, fabsf(d) / z_[i]);
 		}
 		settled_ = first_ || most < 0.01f;
@@ -324,6 +341,49 @@ private:
 				for (int x = 0; x < kSize; x++)
 					z_[y * kSize + x] = of(b[x], of(a[x], c[x]));
 			}
+		}
+	}
+
+	// What is left of z_ after the opening grows back to what it was before it (all), as far as it is joined to it: one sweep down and
+	// one up, each row from the one before and along itself
+	void Rejoin(const float *all)
+	{
+		for (int k = 0; k < 2 * kSize; k++) {
+			const int y = k < kSize ? k : 2 * kSize - 1 - k, from = k < kSize ? y - 1 : y + 1;
+			float *z = &z_[y * kSize];
+			const float *most = &all[y * kSize];
+			if (from >= 0 && from < kSize) {
+				const float *b = &z_[from * kSize];
+				for (int x = 0; x < kSize; x++) {
+					const float side = std::max(b[std::max(0, x - 1)], b[std::min(kSize - 1, x + 1)]);
+					z[x] = std::max(z[x], std::min(most[x], std::max(b[x], side)));
+				}
+			}
+			for (int x = 1; x < kSize; x++)
+				z[x] = std::max(z[x], std::min(most[x], z[x - 1]));
+			for (int x = kSize - 2; x >= 0; x--)
+				z[x] = std::max(z[x], std::min(most[x], z[x + 1]));
+		}
+	}
+
+	// z_ raised to where it falls by at most g a cell from anything nearer (1.41 g across a corner): the same two sweeps
+	void Slope(float g)
+	{
+		const float corner = 1.41421356f * g;
+		for (int k = 0; k < 2 * kSize; k++) {
+			const int y = k < kSize ? k : 2 * kSize - 1 - k, from = k < kSize ? y - 1 : y + 1;
+			float *z = &z_[y * kSize];
+			if (from >= 0 && from < kSize) {
+				const float *b = &z_[from * kSize];
+				for (int x = 0; x < kSize; x++) {
+					const float side = std::max(b[std::max(0, x - 1)], b[std::min(kSize - 1, x + 1)]);
+					z[x] = std::max(z[x], std::max(b[x] - g, side - corner));
+				}
+			}
+			for (int x = 1; x < kSize; x++)
+				z[x] = std::max(z[x], z[x - 1] - g);
+			for (int x = kSize - 2; x >= 0; x--)
+				z[x] = std::max(z[x], z[x + 1] - g);
 		}
 	}
 
