@@ -16,7 +16,7 @@ import contextlib, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, ta
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
-from q1net import Error, NoRoom, fetch, log, read_url, sha256_file
+from q1net import Error, NoRoom, fetch, fetch_any, log, read_url, sha256_file
 from sysroot import OURS, OWN, PRISTINE, copy_one, enter, rmtree, signature
 
 ORDER = ["holo", "pkgs", "frame", "steam", "meta", "hands", "ours"]
@@ -207,7 +207,8 @@ class Context:
              "steam": s["steam_client"]["channel"],
              "meta": digest(s["meta_ota"]["payload_sha256"], text_lines(self.t("installer", "meta-exclude.txt")),
                             s["meta_ota"]["keep"]),
-             "hands": digest(s["hands_v72"]["payload_sha256"], s["hands_v72"]["files"], s["hands_v72"]["q1_models"]),
+             "hands": digest(s["hands_v72"]["payload_sha256"], s["hands_v72"]["files"],  # (what is taken, not where from)
+                             {k: s["hands_v72"]["q1_models"][k] for k in ("sha256", "from", "to", "take")}),
              "ours": digest(self.man["commit"], self.man["files"]["native-arm64.tar.zst"]["sha256"])}
         return {n: "%s-%d" % (k[n][:32], RECIPE[n]) for n in ORDER}
 
@@ -519,7 +520,7 @@ class Context:
             finally:
                 r.close()
         mod = s["q1_models"]
-        mz = fetch(mod["url"], os.path.join(self.dl, os.path.basename(mod["url"])), mod["sha256"])
+        mz = fetch_any([mod["url"]] + mod.get("mirrors", []), os.path.join(self.dl, "q1_models.zip"), mod["sha256"])
         up = mod["from"].count("/")
 
         def take(rel):

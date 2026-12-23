@@ -191,6 +191,19 @@ def fetch(url, dest, sha256, size=None, prog=None):
     raise Error("%s: sha256 %s, expected %s" % (url, got, sha256))
 
 
+def fetch_any(urls, *a, **k):
+    """fetch from the first of these addresses that has the file: a host may go, or answer something else once it was asked too often."""
+    for i, u in enumerate(urls):
+        try:
+            return fetch(u, *a, **k)
+        except NoRoom:
+            raise
+        except (Error, OSError) as e:
+            if i + 1 == len(urls):
+                raise
+            log("%s: %s; from the next address" % (urlsplit(u).netloc, e))
+
+
 class Remote:
     """Byte ranges of files on a server, over connections that stay open (one per thread): thousands of small reads."""
 

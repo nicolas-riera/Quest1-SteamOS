@@ -63,7 +63,8 @@
     ],
     "q1_models": {
       "comment": "The v72 hand models converted for the Quest 1's DSP by the community port (module q1_ht72_models v7, author q1-hands), hosted by this project's author. Only the files the port changed or added are taken, over the OTA's (the zip's other models are the same as the OTA's).",
-      "url": "https://nicalay2.fr/depot/Outils/q1_ht72_models.zip",
+      "url": "https://drive.usercontent.google.com/download?id=1T-mAUfK_NhE1W7fPcAo1PuJkiWysFfUa&export=download&confirm=t",
+   "mirrors": ["https://nicalay2.fr/depot/Outils/q1_ht72_models.zip"],
       "sha256": "56409a3d7153ff83efdf0d06a0c60b49ca9417b4ef1e1702d611c0655581769f",
       "from": "system/etc/handtracking/",
       "to": "etc/handtracking/",

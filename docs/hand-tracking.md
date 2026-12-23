@@ -433,7 +433,7 @@ it does for the Quest 1's system (installer/README.md): the `hands` component (`
 with `debugfs`, the engine to the port's.
 
 2026-12-08: the models converted for the Quest 1 come from the port's own module (`q1_ht72_models` v7, author
-q1-hands), hosted by this project's author (`sources.json` `hands_v72.q1_models`, sha256 pinned): the
+q1-hands), hosted by this project's author (`sources.json` `hands_v72.q1_models`, sha256 pinned, two addresses since 2026-12-23): the
 `hands` component takes from it only what the port changed or added, over the OTA's files: `detection/DETV62.bin/.json`,
 `dpe/DPEV23-26MG.ptl`, `microgesture/MGV23-26MG.ptl` (all different from the OTA's) and
 `nimble_release_config_input.json` (new; the engine reads it when `persist.oculus.nrcversion` is `INPUT`). The
