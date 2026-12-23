@@ -41,6 +41,7 @@ fn main() {
         a.set_clip(Image::from_rgba8(f));
     }
     a.set_wall(model((0..8).map(tiles).collect()));
+    a.set_wall_gap(5.0 / 60.0);
     ui.window().set_size(slint::PhysicalSize::new(w, h));
     ui.show().unwrap();
 

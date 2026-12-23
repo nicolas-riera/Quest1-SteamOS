@@ -42,7 +42,8 @@ component Wall inherits Rectangle {
     animate opacity { duration: 2500ms; easing: ease-in-out; }
     if App.wall.length > 0 && (App.wall-opacity > 0 || root.opacity > 0.001) : Rectangle {
         property <length> w: max(root.width * 1.3, 1680px);
-        property <length> column: w / 8 * 0.989;
+        // the same space beside a column as under each of its covers (covers.rs, GAP and WIDTH)
+        property <length> column: w / 8 / (1 + App.wall-gap);
         width: w;
         height: root.height * 1.8;
         transform-rotation: -12deg;

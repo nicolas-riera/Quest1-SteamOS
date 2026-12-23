@@ -1785,6 +1785,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     look(&ui, s.look);
     let a = ui.global::<App>();
     a.set_version(crate::VERSION.into());
+    a.set_wall_gap(crate::covers::gap());
     a.set_language(lang::all().iter().position(|l| l.0 == s.language).map_or(0, |i| i as i32 + 1));
     a.set_look(s.look);
     a.set_logs(s.logs);
