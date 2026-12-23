@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "quest1_direct_proto.h"
+#include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 
 #define Q1_STYPE_PRESENT_MODE 1000002102u
 

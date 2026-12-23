@@ -1,10 +1,9 @@
 // Unit test of quest1_rate.h: the display mode vrcompositor names at each present, and the panels' rates as they are told to it.
-// Build: gcc -std=gnu11 -O2 test_rate.c -o test_rate -I../monado/src/xrt/compositor/main
+// Build: gcc -std=gnu11 -O2 test_rate.c -o test_rate
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
 #include "quest1_rate.h"
 
 static int fails;
