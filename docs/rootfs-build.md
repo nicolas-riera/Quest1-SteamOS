@@ -187,6 +187,11 @@ hands' poses) and whole units (sshd, NetworkManager, wpa_supplicant and others; 
 failures). A name that is in none of the files read and follows no pattern, as a neighbour's network in a driver's
 line, can still pass: the person sending it can open it first. `tests/test_log_report.py`.
 
+Run on the headset from a temporary folder (nothing installed, 9 hours after a boot): 16 s, 400 KB of archive for 6 MB
+of text. None of the 28 values the headset knows, nor of 13 taken from other places (NetworkManager, BlueZ, Steam's
+connection log), nor an address, a Steam ID, the serial or a position was in it (the only dotted numbers are Chrome's
+version). The journal part (4 MB) went back 55 minutes there, fakelogd's repeats still in it.
+
 The boot before is in it only through what is on disk (map, sleep, ADSP, stall records, core names, pstore). Its
 journal would need `Storage=persistent`: the whole journal written to flash, at least the 10 MB per 6 hours it grew by
 here, against none now. Not done.
