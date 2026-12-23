@@ -21,6 +21,8 @@ pub enum Event {
     Log(String),
     /// The headset does not answer any more (true), or does again (false).
     Lost(bool),
+    /// The backup's drive or network share does not answer any more (true), or does again (false).
+    Away(bool),
     /// The colour of the headset's LED, read from it; None when nothing there can tell.
     Led(Option<[u8; 3]>),
 }

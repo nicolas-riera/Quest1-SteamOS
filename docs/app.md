@@ -21,6 +21,8 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   on after its last whole piece. The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The same hash
   finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+- **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
+  next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)).
 - **A small process watches** the one with the window: a crash in the middle of an installation starts it again, on the page that
   offers to go on. One that ends as it opens is started again drawn without the graphics card: a virtual machine, a remote desktop or

@@ -626,6 +626,7 @@ impl Bar {
             Event::Log(l) => logs::line(l),
             Event::Lost(true) => self.say(&warn(&format!("{}. {}", t("unplugged"), t("waiting-headset")))),
             Event::Lost(false) => self.say(&good(&t("cli-recognised"))),
+            Event::Away(true) => self.say(&warn(&format!("{}. {}", t("backup-away"), t("backup-away-wait")))),
             e => self.c.lock().unwrap().event(e),
         }
         self.draw(false);

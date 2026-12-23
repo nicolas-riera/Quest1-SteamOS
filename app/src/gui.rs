@@ -541,6 +541,7 @@ impl State {
                 let folder = self.settings.backups.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let (why, help) = match &e {
                     Fault::Room(n) => (tf("backup-full", &[&folder]), tf("backup-full-help", &[&bytes(*n)])),
+                    Fault::Told("backup-away", _) => (e.to_string(), t("backup-away-help")),
                     e => (e.to_string(), String::new()),
                 };
                 self.backup_stopped(false, why, help);
@@ -566,6 +567,7 @@ impl State {
         self.since = Instant::now();
         self.log.clear();
         self.unplugged = false;
+        self.ui().global::<App>().set_backup_away(false);
         self.parts.set_vec(parts(&self.course, true));
         logs::line(&format!("{job:?} starts"));
         self.show_course();
@@ -618,6 +620,13 @@ impl State {
         }
         match &e {
             Event::Lost(lost) => return self.lost(*lost),
+            Event::Away(away) => {
+                self.ui().global::<App>().set_backup_away(*away);
+                if *away {
+                    sys::notify(&t("backup-away"), &t("backup-away-wait"));
+                }
+                return;
+            }
             Event::Log(l) => self.note(l.clone()),
             Event::Start(n) => self.note(en(&step_key(n), &[])),
             Event::Done(n) => self.note(en("line-done", &[&en(&step_key(n), &[])])),
@@ -1031,7 +1040,7 @@ impl State {
     }
 
     fn choices(&mut self) {
-        let backup = self.picked_backup.clone().or(self.settings.last_backup.clone()).filter(|p| p.exists());
+        let backup = self.picked_backup.clone().or(self.settings.last_backup.clone()).filter(|p| backup::there(p));
         let ui = self.ui();
         let a = ui.global::<App>();
         let mut v = Vec::new();
@@ -1679,7 +1688,7 @@ pub fn run(plain: bool) -> Result<(), slint::PlatformError> {
     STATE.with(|st| {
         *st.borrow_mut() = Some(State {
             ui: ui.as_weak(),
-            backup: s.last_backup.clone().filter(|p| running.is_some() && p.exists()),
+            backup: s.last_backup.clone().filter(|p| running.is_some() && backup::there(p)),
             settings: s,
             page: Page::None,
             place: 0.0,
