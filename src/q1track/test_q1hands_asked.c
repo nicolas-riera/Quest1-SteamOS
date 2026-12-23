@@ -12,9 +12,11 @@ struct seen { int asks, repairs; int64_t repaired_at; };
 /* `secs` of updates at 30 Hz; the hands are there from `there_ms` on (-1: never) */
 static struct seen run(struct q1hands_asked *a, int secs, int there_ms, int tracked)
 {
+	static int64_t start = 1000; /* the clock goes on from one run to the next */
 	struct seen s = {0, 0, -1};
+	start += 1000000;
 	for (int64_t t = 0; t < secs * 1000LL; t += 33) {
-		enum q1hands_asked_do d = q1hands_asked_step(a, (1000 + t) * MS, 1, there_ms >= 0 && t >= there_ms, tracked);
+		enum q1hands_asked_do d = q1hands_asked_step(a, (start + t) * MS, 1, there_ms >= 0 && t >= there_ms, tracked);
 		s.asks += d == Q1HANDS_ASK_AGAIN;
 		if (d == Q1HANDS_REPAIR && s.repairs++ == 0)
 			s.repaired_at = t;
