@@ -569,6 +569,46 @@ own processor]:
   (`/run/q1track/controllers`, fakelogd) and q1trackd's per-pose type to carry 11 for a Touch Plus, which needs libq1jedi to say which
   connected controller has radio byte 0x17 (the HAL's own log line will say type 4).
 
+### What the Quest 3's own image says (2026-12-23)
+
+Read off the headset in the Quest 3's last full OTA (`eureka`, Android 14, build 53145330037100520, security patch 2026-10-08), a
+third party's download given by the owner, kept outside the repository. It looks genuine: the payload's metadata and file hashes match
+`payload_properties.txt`, and the metadata signature checks against the zip's own OTA certificate (Meta Platforms,
+`stinson_AOSP_releasekey`); there is no independent copy of that certificate to compare with, so this proves consistency, not origin.
+Nothing of it is in the repository; the values below are described, and code would read them on the headset at run time.
+
+* **Pairing: no change.** The Quest 3's `libsyncboss` pairs every type by ECDH only ("does not support ECDH pairing" otherwise; the
+  advertisement carries an ECDH flag), and knows Jedi, Starlet, Ruby, Ruby PRQ, Coulee, four Caldera variants and some sync devices,
+  no LCON [R]. Its SyncBoss firmware (built 2026-12-05) does the ECDH exchange itself and falls back on a "global key" when ECDH fails
+  [R]: so a non-ECDH mode still exists in the protocol, which is the only door the Quest 1's firmware has. Whether a Touch Plus walks
+  through it is what step 3 shows; Noculus' result says it did not [G].
+* **The LED model number.** `trackingservice`'s `OVR::Sensors::ControllerType` is, in order, LCON, JEDI, STARLET, PEN, RUBY, RAVEN,
+  RUBYPRQ, BARISTA, COULEE, CALDERA_BARISTA, RUBYSE, COBALT, RUBYBE, RUBY3; its `getControllerModel` table gives RUBY and **RUBYPRQ
+  8000** (RUBYSE and RUBYBE 8001, RUBY3 8003, LCON 4000, JEDI 6000, STARLET and RAVEN 7001, PEN none) [R]. The Quest 1's own table
+  (`libtrackingutils.so`) is the first six of these, same numbers: **it knows RUBY = 8000, not RUBYPRQ** (type 6 is "unsupported")
+  [R]. So a Touch Plus told "Jedi" gets 8000 by its address, as q1jedi gives a Jedi 7001 (`q1tp_controller_model`).
+* **The calibration the controller carries.** As on the Quest 1, the HAL reads an opaque blob from the controller
+  (`syncboss_input_get_calibration_data`), keeps it in `controllercal/` and the tracking engine decodes it [R]. The Quest 3's engine
+  has Ruby calibrations built in for tests, a JSON with the IMU's accelerometer and gyroscope calibration (a 3x3 matrix and an
+  offset each), the IMU's position, a lens model and the LED model: **8 LEDs per hand** (7 within about 3 cm on the face, one about
+  8 cm away under the handle), each a position, a normal and two more numbers (cone angles? [G]) [R; G that retail units carry the same layout]. The
+  IMU's axes are a quarter turn about x from the controller's, the other hand also mirrored [R in those files]. The engine can also
+  use built-in nominal ("CAD") LED and IMU models instead (`use_led_cad_calibration`) [R].
+* **Does the Quest 1's engine decode it?** Its decoder parses JSON calibrations with the same IMU keys (`TrackedObject`,
+  `AccCalibration`, `GyroCalibration`, `ImuPosition`), names `CONTROLLER_RUBY_LEFT/RIGHT`, but has none of the lens or model-point
+  keys the Ruby files use, no Ruby PRQ and no CAD models [R]. So it most likely reads the IMU part and fails on the LEDs
+  ("invalid_led_data_size" exists for that) [G]. One read-only look at the owner's own Quest 1 and Quest 2 calibration files would tell
+  which LED key they use (test plan, step 0).
+* **LED timing.** The host sets the controllers' LED on-time at run time from the cameras' exposure (the Quest 3 caps it at what the
+  headset allows); the Quest 1's library and `trackingservice` have the same control ("dynamic LED ontime") [R]. The Quest 1's
+  cameras' exposure and the LED period would have to match for the blobs to show; not known [G].
+* **What the Quest 3 itself runs for it is a hybrid**, out of reach here: `trackingservice.cfg` selects the Ruby pipeline
+  (`nice_constellation = "ruby"`), whose engine fuses LED blobs (classic and CNN-detected) with hand tracking and learned models
+  stored per headset (`/odm/etc/input_tracking/runtime/eureka/ruby/`: a blob detector, direct pose regression, extended-volume pose
+  regression, an IMU-only tracker per hand), run on the XR2 Gen 2's NPU. The Quest 1's engine has no Ruby pipeline, its NPU is not
+  that one, and its four cameras are not the Quest 3's. What stays possible is plain constellation: Meta's Quest 1 engine if it takes
+  the LED model, else our WMR tracker fed with the 8-LED model read from the controller's own calibration at run time.
+
 ### What libq1jedi needs for it (not done until step 3 passes)
 
 `src/q1track/q1touchplus.h` has the logic, with its unit test: the entry (`q1tp_entry`), the table `{LCON, Jedi, Touch Plus, NULL}`
@@ -590,6 +630,10 @@ Each step: what it changes, how to undo it, what says yes. Stop at the first no.
    journalctl -u android-sensors-hal -b | grep -i -m5 "version"
    ```
    Yes: both sums, both models. A different `syncboss.bin` means the MCU may run another firmware: stop and read it first.
+   Then, for the LED model's format, the owner's own Quest 1 / Quest 2 calibration files, sizes and keys only (no id printed):
+   ```
+   for f in /data/vendor/misc/sensors/controllercal/*; do echo "$(stat -c %s "$f") $(head -c 1 "$f" | od -An -c) $(grep -a -o -E '"[A-Za-z]*(Point|Led|LED|Lens|Model)[A-Za-z]*"' "$f" | sort -u | tr '\n' ' ')"; done
+   ```
 1. **Advertisement only**, no pairing. One Touch Plus in pairing mode (left: Menu + Y, right: Meta + B, until the LED blinks [G: the
    Quest 2's buttons]), then `/usr/local/libexec/q1-pair-hal scan --raw` and
    `journalctl -u android-sensors-hal --since -2min | grep -i -E "hardware type|advert"`. It holds the HAL's management client: the

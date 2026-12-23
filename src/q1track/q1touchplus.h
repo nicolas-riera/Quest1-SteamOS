@@ -23,7 +23,23 @@
 
 #define Q1TP_HW 0x17                   // Ruby PRQ: the radio hardware byte of a retail Touch Plus
 #define Q1TP_TYPE_AS Q1JEDI_TYPE_JEDI  // the device type the sensors HAL and trackingservice are told
-#define Q1TP_LIST_TYPE 11              // libsyncboss' own type for it in later builds: what /run/q1track/controllers says
+#define Q1TP_LIST_TYPE 11              // what /run/q1track/controllers says: the Quest 2 v72 library's type for it (the Quest 3's
+                                       // own library numbers it 10; the number is ours to choose, kept as the first one read)
+
+// trackingservice's side, read in the Quest 3's last image (build 53145330037100520, 2026-12-23): OVR::Sensors::ControllerType
+// 6 is RUBYPRQ there, and its getControllerModel table gives it LED model 8000, as it gives RUBY (type 4). The Quest 1's
+// table stops at type 5 (it knows RUBY, 8000, not RUBYPRQ): told "Jedi" (type 1), a Touch Plus is to get 8000 by its
+// address, as q1jedi.c gives a Jedi 7001. Whether the Quest 1's engine can use that model: docs, section 10.
+#define Q1TP_CONTROLLER_TYPE_Q3 6
+#define Q1TP_CONTROLLER_TYPE_RUBY 4
+#define Q1TP_LED_MODEL 8000
+
+// The LED model trackingservice is given for a controller told "Jedi" (type 1): 8000 when its address is a Touch Plus's,
+// 0 for "not ours to answer" (q1jedi.c then answers as before).
+static inline int q1tp_controller_model(int controller_type, int is_touchplus)
+{
+	return controller_type == Q1JEDI_CONTROLLER_TYPE && is_touchplus ? Q1TP_LED_MODEL : 0;
+}
 
 // a device's radio type: byte 0 is 1 (a controller), byte 1 its hardware, byte 2 its side
 static inline int q1tp_is_touchplus(uint32_t pulsar_type)

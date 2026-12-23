@@ -82,6 +82,10 @@ int main(void)
 		for (int f = 20; f < 30; f++)
 			assert(rec[f] == 0xee);
 	}
+	// trackingservice's LED model: 8000 for a Touch Plus told "Jedi", nothing of ours for anything else
+	assert(q1tp_controller_model(Q1JEDI_CONTROLLER_TYPE, 1) == 8000);
+	assert(!q1tp_controller_model(Q1JEDI_CONTROLLER_TYPE, 0) && !q1tp_controller_model(0, 1));
+	assert(!q1tp_controller_model(Q1TP_CONTROLLER_TYPE_RUBY, 1)); // a real RUBY type gets Meta's own answer
 	puts("q1touchplus: ok");
 	return 0;
 }
