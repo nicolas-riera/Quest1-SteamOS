@@ -44,6 +44,7 @@
 #include "quest1_gate_pool.h"
 #include "quest1_pose_lead.h"
 #include "quest1_recv_batch.h"
+#include "quest1_vrlink_caps.h"
 #include "quest1_vrlink_role.h"
 #include "quest1_vrlink_tick.h"
 #include "../steamvr-quest1/handviz_shm.h"
@@ -3027,13 +3028,29 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	return r;
 }
 
+// IVRClientInternal_XXX slot 51 (vrlink 2.19.3 0x29128 and 0x29144, just before it sends the two lists to the PC): one
+// of the four lists of capabilities (quest1_vrlink_caps.h).
+#define SLOT_CAPS 51
+typedef uint64_t (*caps_t)(void *self, int list);
+static caps_t real_caps;
+
+static uint64_t client_caps(void *self, int list)
+{
+	uint64_t caps = real_caps(self, list), told = q1_caps_told(list, caps);
+	static _Atomic int logged;
+	if (list == Q1_CAPS_OWN && !logged++)
+		fprintf(stderr, "quest1_v4l2: vrlink: SteamVR's capabilities %#llx, told to the PC as %#llx\n",
+		        (unsigned long long)caps, (unsigned long long)told);
+	return told;
+}
+
 static void patch_client(void *client)
 {
 	void ***obj = client;
 	if (*obj == client_vtable_copy + 2)
 		return;
 	void **vt = *obj;
-	void **copy = copy_vtable(client, client_vtable_copy, SLOT_SUBMIT_SET);
+	void **copy = copy_vtable(client, client_vtable_copy, SLOT_CAPS);
 	if (!copy) {
 		fprintf(stderr, "quest1_v4l2: vrlink: IVRClientInternal's vtable not found in the mappings: frames left alone\n");
 		return;
@@ -3042,6 +3059,8 @@ static void patch_client(void *client)
 	copy[SLOT_SUBMIT_SET] = (void *)submit_set;
 	real_raw_pose = (raw_pose_t)vt[SLOT_RAW_POSE];
 	copy[SLOT_RAW_POSE] = (void *)raw_pose;
+	real_caps = (caps_t)vt[SLOT_CAPS];
+	copy[SLOT_CAPS] = (void *)client_caps;
 	*obj = copy;
 	fprintf(stderr, "quest1_v4l2: vrlink: each frame goes first in its texture set; the head's pose from driver_quest1\n");
 }

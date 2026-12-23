@@ -52,12 +52,6 @@
 			"text": "Dark areas leave less of a trail when you move your head: black is shown as a very dark gray, because the panels' pixels are slow to light up from fully off. Blacks are less deep. Off by default; applies within a second."
 		},
 		{
-			"name": "/settings/dashboard/disableUnifiedDashboard_2",
-			"control": "toggle",
-			"label": "Keep the PC's dashboard apart during a stream",
-			"text": "During a Steam Link VR stream the PC's dashboard is part of the headset's own, and SteamVR then closes the PC's keyboard at once while a game runs. On: the PC has its own dashboard, as with other headsets, and its keyboard stays open. Applies from the next stream. Off by default."
-		},
-		{
 			"name": "/settings/driver_quest1/mainsFrequency",
 			"control": "select",
 			"label": "Mains frequency (tracking cameras)",
