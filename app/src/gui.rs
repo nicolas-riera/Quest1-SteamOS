@@ -396,7 +396,16 @@ impl State {
             0 if others.is_empty() || asking => {
                 if self.seen.installer && self.job.is_none() {
                     // a backup that was cancelled as the headset started, or whose app ended: nothing else brings it back
-                    std::thread::spawn(work::leave_idle);
+                    std::thread::spawn(|| {
+                        if work::leave_idle() {
+                            // half an installation or a restore, which this PC knows nothing of: the headset's page has what can be done
+                            post(|s| {
+                                if s.page == Page::Connect && s.job.is_none() {
+                                    s.turn(Page::Headset, 1);
+                                }
+                            });
+                        }
+                    });
                 }
                 let lost = !sys::has_driver() && self.seen.devices.is_empty();
                 if self.page != Page::Driver && !(lost && self.page == Page::Connect) {

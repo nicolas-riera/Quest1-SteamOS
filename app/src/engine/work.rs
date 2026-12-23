@@ -610,23 +610,29 @@ pub fn leave() {
 }
 
 /// The same for one found there, that no work of this app is waiting for. One that is half installed or half restored stays: what it
-/// would start is not whole.
-pub fn leave_idle() {
+/// would start is not whole. True for such a one, that its owner has to decide about.
+pub fn leave_idle() -> bool {
     static ONE: AtomicBool = AtomicBool::new(false);
     if ONE.swap(true, Ordering::Relaxed) {
-        return;
+        return false;
     }
     let agent = Agent::default();
-    if agent.get("/info").is_ok_and(|i| idle(&i)) {
+    let info = agent.get("/info").unwrap_or_default();
+    if idle(&info) {
         crate::logs::line("a headset waits in the installer for nothing: it restarts");
         let _ = agent.post("/reboot", &json!({"target": ""}));
     }
     ONE.store(false, Ordering::Relaxed);
+    unfinished(&info)
 }
 
 /// (a copy that another program makes says "copying")
 fn idle(info: &Value) -> bool {
-    info["system"] != "partial" && (info["job"].is_null() || info["job"] == "backup" && info["state"] == "done")
+    info["agent"].is_number() && info["system"] != "partial" && (info["job"].is_null() || info["job"] == "backup" && info["state"] == "done")
+}
+
+fn unfinished(info: &Value) -> bool {
+    info["agent"].is_number() && !idle(info) && info["job"] != "backup"
 }
 
 /// What the checks need of the headset. The bootloader's part is read once: it takes a restart.
@@ -758,7 +764,11 @@ mod tests {
 
     #[test]
     fn a_headset_left_in_the_installer() {
-        let info = |system: Option<&str>, job: Option<&str>, state: &str| idle(&json!({"system": system, "job": job, "state": state}));
+        let of = |system: Option<&str>, job: Option<&str>, state: &str| json!({"agent": 2, "system": system, "job": job, "state": state});
+        let info = |system: Option<&str>, job: Option<&str>, state: &str| idle(&of(system, job, state));
+        assert!(unfinished(&of(Some("partial"), None, "idle")) && unfinished(&of(None, Some("restore"), "copying")));
+        assert!(!unfinished(&of(None, Some("backup"), "copying")) && !unfinished(&of(None, None, "idle")));
+        assert!(!unfinished(&Value::Null) && !idle(&Value::Null), "it did not answer");
         assert!(info(None, None, "idle") && info(None, Some("backup"), "done") && info(Some("steamos"), None, "idle"));
         assert!(!info(None, Some("backup"), "copying"), "the command line makes one");
         assert!(!info(Some("partial"), None, "idle") && !info(None, Some("restore"), "done") && !info(None, Some("stock"), "failed"));
