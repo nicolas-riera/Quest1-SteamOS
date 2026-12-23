@@ -585,8 +585,13 @@ class Context:
     def charger_font(self):
         """The charge screen's font, or None: q1charger has digits of its own, so its server never stops an install."""
         s = self.src["charger_font"]
+        dest, has = os.path.join(self.dl, "charger.ttf"), os.path.join(self.dir, "usr/lib/quest1/charger.ttf")
         try:
-            return fetch_any([s["url"]] + s["mirrors"], os.path.join(self.dl, "charger.ttf"), s["sha256"], s["size"])
+            # the version before had it: an update over the USB cable needs no Wi-Fi then (it waited for this file alone, 2026-12-23)
+            if os.path.isfile(has) and sha256_file(has) == s["sha256"]:
+                shutil.copyfile(has, dest)
+                return dest
+            return fetch_any([s["url"]] + s["mirrors"], dest, s["sha256"], s["size"])
         except NoRoom:
             raise
         except (Error, OSError) as e:

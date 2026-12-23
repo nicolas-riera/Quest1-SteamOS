@@ -273,6 +273,22 @@ def test_signature(tmp_path):
     assert sysroot.signature(str(p)) != a and a.startswith("f")
 
 
+def test_the_charge_screens_font_is_not_downloaded_twice(tmp_path, monkeypatch):
+    c = object.__new__(parts.Context)
+    c.dl, c.dir = str(tmp_path / "dl"), str(tmp_path / "version")
+    font = tmp_path / "version" / "usr" / "lib" / "quest1" / "charger.ttf"
+    font.parent.mkdir(parents=True)
+    (tmp_path / "dl").mkdir()
+    font.write_bytes(b"font")
+    c.src = {"charger_font": {"url": "u", "mirrors": [], "size": 4, "sha256": hashlib.sha256(b"font").hexdigest()}}
+    asked = []
+    monkeypatch.setattr(parts, "fetch_any", lambda urls, dest, *a: asked.append(urls) or dest)
+    assert open(c.charger_font(), "rb").read() == b"font" and not asked
+    font.write_bytes(b"another")  # a new one is asked for: downloaded
+    c.charger_font()
+    assert asked == [["u"]]
+
+
 def test_steams_packages_and_an_interruption(tmp_path, monkeypatch):
     """Downloaded ahead of the one that is unpacked; one that cannot be had stops the step, and the next run takes up from there."""
     monkeypatch.setattr(sysroot, "run", lambda *a, **k: None)
