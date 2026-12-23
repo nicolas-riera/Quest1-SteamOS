@@ -50,6 +50,7 @@ NATIVE = [
     ("src/v4l2shim/test_vrlink_tick.c", "c", ["-std=gnu11"]),
     ("src/v4l2shim/test_vrlink_role.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1jedi.c", "c", ["-std=gnu11"]),
+    ("src/q1track/test_q1touchplus.c", "c", ["-std=gnu11"]),
     ("src/q1track/test_q1ctlpick.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
     ("src/v4l2shim/test_vrlink_caps.c", "c", ["-std=gnu11"]),
