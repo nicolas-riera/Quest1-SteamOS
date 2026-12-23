@@ -390,7 +390,7 @@ struct Pairing
 		const std::string type = t && t->type == q1json::Json::Str ? t->str : "";
 		const q1json::Json *sn = j.Get("serial_number");
 		const std::string serial = sn && sn->type == q1json::Json::Str ? sn->str : "";
-		Log("request: %s%s%s", type.c_str(), serial.empty() ? "" : " ", serial.c_str());
+		Log("request: %s", type.c_str()); // never the serial: logs are on for everybody and get sent for help
 		if (type == "update_pairing_state") {
 			SendState(true);
 		} else if (type == "start_pairing") {

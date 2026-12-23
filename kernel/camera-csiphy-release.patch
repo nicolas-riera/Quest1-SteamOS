@@ -1,0 +1,22 @@
+--- a/drivers/media/platform/msm/camera_v2/sensor/csiphy/msm_csiphy.c
++++ b/drivers/media/platform/msm/camera_v2/sensor/csiphy/msm_csiphy.c
+@@ -1593,9 +1593,18 @@
+ 		rc = msm_csiphy_cmd(csiphy_dev, arg);
+ 		break;
+ 	case VIDIOC_MSM_CSIPHY_RELEASE:
+-	case MSM_SD_SHUTDOWN:
+ 		rc = msm_csiphy_release(csiphy_dev, arg);
+ 		break;
++	case MSM_SD_SHUTDOWN:
++		/*
++		 * Quest1-SteamOS: the camera process is gone. Two cameras share the third PHY: one release left it to the
++		 * other one, which no longer existed, with its clocks and the SoC's crystal on until the next reboot, in
++		 * every sleep too (2026-12-23). Drop all the references.
++		 */
++		do {
++			rc = msm_csiphy_release(csiphy_dev, arg);
++		} while (!rc && csiphy_dev->ref_count);
++		break;
+ 	case MSM_SD_NOTIFY_FREEZE:
+ 		if (!csiphy_dev || !csiphy_dev->ctrl_reg ||
+ 				!csiphy_dev->ref_count)

@@ -51,3 +51,38 @@ def test_other_crashes_do_not_count(crash):
         assert crash(t, exe="/usr/bin/plasmashell") == []
     for t in (2000, 2070, 2140, 2210):  # far apart
         assert crash(t) == []
+
+
+@pytest.mark.skipif(not shutil.which("zstd") or not shutil.which("flock"), reason="needs zstd and flock")
+@pytest.mark.parametrize("conf,written", [(None, 1), ("log=on\n", 1), ("log=off\n", 0), (" log = off\r\n", 0),
+                                          ("log=offline\n", 1), ("log=off\nlog=on\n", 1)])
+def test_no_core_with_the_logs_off(tmp_path, conf, written):
+    text = open(os.path.join(ROOT, "device/holo-perf.sh"), encoding="utf-8").read()
+    script = re.search(r"^cat > /usr/local/sbin/q1-core <<'EOF'\n(.*?)^EOF$", text, re.S | re.M).group(1)
+    (tmp_path / "q1-core").write_text(script)
+    if conf is not None:
+        (tmp_path / "log.conf").write_bytes(conf.encode())
+    env = dict(os.environ, CORES=str(tmp_path / "cores"), CONF=str(tmp_path / "log.conf"), KMSG=str(tmp_path / "kmsg"),
+               RUNDIR=str(tmp_path), PROC=str(tmp_path / "proc"))
+    subprocess.run(["sh", str(tmp_path / "q1-core"), "42", "11", "1000", "vrserver"], input=b"memory", env=env, check=True)
+    cores = list((tmp_path / "cores").glob("core.*"))
+    # a full disk under the test drops it too: only then may a wanted core be missing
+    if "low disk" not in (tmp_path / "kmsg").read_text():
+        assert len(cores) == written
+
+
+@pytest.mark.skipif(not shutil.which("zstd") or not shutil.which("flock"), reason="needs zstd and flock")
+def test_cores_bounded_in_bytes(tmp_path):
+    text = open(os.path.join(ROOT, "device/holo-perf.sh"), encoding="utf-8").read()
+    script = re.search(r"^cat > /usr/local/sbin/q1-core <<'EOF'\n(.*?)^EOF$", text, re.S | re.M).group(1)
+    (tmp_path / "q1-core").write_text(script)
+    cores = tmp_path / "cores"
+    cores.mkdir()
+    old = cores / "core.old.1.1.zst"
+    old.write_bytes(b"x" * 1000)
+    os.utime(old, (1, 1))
+    env = dict(os.environ, CORES=str(cores), CONF=str(tmp_path / "none"), KMSG=str(tmp_path / "kmsg"),
+               RUNDIR=str(tmp_path), PROC=str(tmp_path / "proc"), CORES_MAX="500")
+    subprocess.run(["sh", str(tmp_path / "q1-core"), "42", "11", "1000", "vrserver"], input=b"memory", env=env, check=True)
+    if "low disk" not in (tmp_path / "kmsg").read_text():
+        assert [p.name for p in cores.glob("core.*")] == ["core.vrserver.42.1000.zst"]

@@ -278,6 +278,7 @@ def start(a, fresh):
         cmd += ["--no-boot"] if a.no_boot else []
         cmd += ["--parts", a.parts] if a.parts else []
         cmd += ["--live"] if not (a.top or a.device) else []
+        cmd += ["--whole"] if a.whole else []
         p = subprocess.Popen(cmd)
         for s in (signal.SIGTERM, signal.SIGINT):
             signal.signal(s, lambda n, f: p.send_signal(signal.SIGTERM))
@@ -295,7 +296,7 @@ def build(a):
         man = json.load(f)
     st, cur = State(sr), None if a.fresh else sr.current()
     want = {"commit": man["commit"], "native": man["files"]["native-arm64.tar.zst"]["sha256"], "fresh": a.fresh,
-            "from": cur, "had": fingerprint(sr, cur) if cur else ""}
+            "from": cur, "had": fingerprint(sr, cur) if cur else "", **({"whole": True} if a.whole else {})}
     if any(st.d.get(k) != v for k, v in want.items()):
         clean(sr)
         vid = sr.new_id(man["commit"])
@@ -303,9 +304,10 @@ def build(a):
         st.save(id=vid, done=[], merge=None, **want)
     vid = st.d["id"]
     ctx = Context(sr, vid, a.tree, man, Remote(), a.fresh, a.logs, a.prebuilt, a.live)
+    ctx.whole = a.whole
     keys = ctx.keys()
     have = sr.info(cur).get("components", {}) if cur else {}
-    todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and have.get(c) != keys[c])]
+    todo = [c for c in ORDER if a.fresh or (c not in FIRST_ONLY and (a.whole or have.get(c) != keys[c]))]
     if "pkgs" in todo and "ours" not in todo:  # our edits of the packages' files are made again
         todo.append("ours")
     log("version %s%s: %s" % (vid, " from " + cur if cur else "", ", ".join(todo)))
@@ -448,6 +450,7 @@ def ready(sr, vid, cur, no_boot):
     sr.unset("failed")
     if not sr.get("default"):  # the first installer's system: named, so that it is what a failed trial goes back to
         sr.set("default", cur)
+    sr.set("tried", vid, sr.info(vid).get("release") or "-")  # its release, for when it was not kept and is gone (quest1-pc state)
     sr.set("try", vid, sysroot.TRIES, written or "-")
     log("version %s is ready: it starts at the next restart" % vid)
     return written
@@ -750,7 +753,7 @@ def main():
     ap.add_argument("--top", help="the mounted file system that holds the versions")
     ap.add_argument("--device", help="the block device that holds it")
     ap.add_argument("--accept-wipe", action="store_true", help="fresh: everything on the device is erased")
-    ap.add_argument("--logs", choices=("on", "off"), default="off", help="fresh: our logs (off; on for closed testing)")
+    ap.add_argument("--logs", choices=("on", "off"), default="on", help="fresh: our logs (on unless asked off)")
     ap.add_argument("--channel", choices=CHANNELS, help="take the last release (stable) or the version being tested; an "
                     "install from the test channel stays on it")
     ap.add_argument("--base", help="where manifest.json and our binaries are")
@@ -758,6 +761,8 @@ def main():
     ap.add_argument("--prebuilt", help="a folder with our binaries, instead of the published ones")
     ap.add_argument("--commit", default="0" * 40, help="with --prebuilt: the commit to record")
     ap.add_argument("--again", action="store_true", help="install: also when this version is installed already")
+    ap.add_argument("--whole", action="store_true", help="install: every component is made again, not only those that changed "
+                    "(a repair, with --again)")
     ap.add_argument("--no-boot", action="store_true", help="leave the boot partitions to the PC")
     ap.add_argument("--parts", help="tests: a folder with files boot_a and boot_b instead of the partitions")
     ap.add_argument("--reboot", action="store_true", help="install: restart when it is ready")

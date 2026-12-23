@@ -11,7 +11,7 @@ Issues #51 (updates), #13 (a fresh install), #64 (its size). The installer's own
   cancel`.
 - **Which versions it is offered:** the same page, the system's update channel. "Stable" is the releases, "Preview" the
   version being tested (the last push to `main`). It is not the Steam client's own beta, a list of Valve's next to it.
-- **From a PC:** the app's "Update or repair", for a headset that has no Wi-Fi, no longer starts, or runs the first
+- **From a PC:** the app's pages "My headset" and "Help", for a headset that has no Wi-Fi, no longer starts, or runs the first
   installer's system (which has no `quest1-update`).
 
 An update keeps `/home` (games, saves, Steam's login, settings), `/root`, `/var` (Bluetooth pairings, Flatpak apps...),
@@ -181,7 +181,7 @@ version ran last, also on the way back. In `/home` and `/root` only what is miss
 | --- | --- |
 | The new system starts but does not run well | `confirm` restarts into the version before after 7 minutes |
 | It hangs or crashes before that | each restart uses up one of 3 starts, then the version before boots |
-| Its boot image does not start | the bootloader has to take the other slot (the image that works). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back. **Whether and when this bootloader changes slots by itself is not known**; the app's "Update or repair", or `fastboot set_active`, does it by hand |
+| Its boot image does not start | the bootloader has to take the other slot (the image that works). The initramfs then sees that it runs from the other slot, does not try the new version, and the old one puts its image back. **Whether and when this bootloader changes slots by itself is not known**; the app's repair, or `fastboot set_active`, does it by hand |
 | The power goes while the boot image is written (a fraction of a second, only when it changed) | the other slot holds the working image; same way back |
 | The disk is full | nothing is started that does not fit. If the count of starts can't be written, the new version is not tried |
 
@@ -222,7 +222,7 @@ the app and the boot partitions have not been tried on one. What ran before:
    code, the new one installed next to it, and the two compared file by file. Same contents, modes, owners and attributes,
    but for the update's own files, the machine's id and keys, and what `slim.txt` leaves out. `tools/ci/image_tests.py`
    passes on it.
-3. **The app's code on Windows** (`app/agent_test.go`) against the agent in the micro Linux's own root (Alpine, busybox):
+3. **The app's code on Windows** (the first app's, in Go) against the agent in the micro Linux's own root (Alpine, busybox):
    a whole install through the app's tunnels, resumed once after a real failure, an update, a way back.
    **Packages:** an update to a made-up next state of Holo's repositories: openssh, bluez and lsof replaced by it, a package
    the user had installed kept, their `sshd_config` kept with the new one as `.pacnew`.

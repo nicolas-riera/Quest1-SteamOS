@@ -74,6 +74,13 @@ before a full `quest1-frame restart` (restarting the dashboard alone loses Steam
   580 playspace, 372 launch an app; the popup must be closed first) and reports per click when the popup was drawn,
   when it reached its overlay (with the upload probe below), each window's DOM changes, and the run / run-queue wait of
   Steam's UI renderer main and compositor threads (schedstat). docs/performance.md, 2026-12-15.
+- `uibench.py ROUNDS [NAME=COMMAND...] [SCENARIO...]` with `uibench-probe.patch` (a test build of src/memtrim: bind mount it over
+  the installed library, restart Steam, `umount -l` it before the restart that ends the bench): what a person does in Steam's VR
+  UI (the pointer to another tile, the wheel, quick settings...), and per action the time to the first and the last frame that
+  shows it, the frames a second between them, and each process's CPU. The probe hashes a 32x18 grid of every frame uploaded, so
+  the focused tile's pulse is not taken for an answer. Settings are compared on one boot, their order turning from round to
+  round. `hover`, `scroll` and `quick` repeat well; `tab` and `page` do not yet. docs/performance.md, 2026-12-23.
+- `cdplib.py`: Steam's pages and a small client of Chromium's debugging protocol, used by `uibench.py`; copy it next to it.
 - `upload-probe-memtrim.patch`: a test build of src/memtrim that logs each upload of Steam's browser process into an
   overlay texture (time, size) to /tmp/q1upl.log while /tmp/q1-upl exists (both made as steamos). Restart Steam after
   installing it, and put the committed build back after.

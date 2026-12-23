@@ -16,3 +16,8 @@ usr/share/gir-1.0/*
 usr/lib/libgo.so*
 usr/lib/libgphobos.so*
 usr/lib/libgdruntime.so*
+# Samba's domain controller (its Python side, Active Directory's schemas) and its test programs: the headset only serves its files
+# to one PC (device/holo-pc-access.sh). 60 of samba's 73 MB, 2026-12-23.
+usr/lib/python3*/site-packages/samba/*
+usr/share/samba/*
+usr/bin/smbtorture

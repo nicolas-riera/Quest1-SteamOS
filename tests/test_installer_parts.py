@@ -176,6 +176,21 @@ def test_offline_conf():
     assert "mirrorlist" not in out and "old" not in out and "CheckSpace" not in out and "SigLevel = Never" in out
 
 
+def test_packages_with_a_damaged_file():
+    said = """warning: bash: /usr/bin/bash (Size mismatch)
+warning: bash: /usr/bin/bash (SHA256 checksum mismatch)
+warning: bash: /etc/skel/.bashrc (Modification time mismatch)
+bash: 159 total files, 2 altered files
+backup file: filesystem: /etc/fstab (Size mismatch)
+warning: glibc: /usr/share/man/man1/ldd.1 (No such file or directory)
+warning: systemd: /usr/lib/systemd/system/ours.service (Size mismatch)
+warning: gcc-libs: /usr/lib/libstdc++.so.6 (Symlink path mismatch)
+warning: gtk3: /usr/share/a b/c d (No such file or directory)
+""".splitlines()
+    bad = parts.damaged(said, ["usr/share/man/*"], {"usr/lib/systemd/system/ours.service"})
+    assert bad == {"bash": ["/usr/bin/bash"] * 2, "gcc-libs": ["/usr/lib/libstdc++.so.6"], "gtk3": ["/usr/share/a b/c d"]}
+
+
 def test_unzip_modes_and_bad_paths(tmp_path):
     z = tmp_path / "a.zip"
     with zipfile.ZipFile(z, "w") as f:
@@ -228,7 +243,8 @@ def test_every_component_has_a_recipe_and_a_step():
 
 def test_what_is_left_out_of_the_packages():
     slim = parts.text_lines(os.path.join(ROOT, "installer", "slim.txt"))
-    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z0-9./-]+/\*|usr/lib/lib[a-z]+\.so\*", p) for p in slim)
+    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z0-9./-]+/\*|usr/lib/lib[a-z]+\.so\*|"
+                                                           r"usr/lib/python3\*/site-packages/samba/\*|usr/bin/smbtorture", p) for p in slim)
     assert not [p for p in slim if "licenses" in p or "include" in p or "locale" in p]
     # SteamVR's: what a tool or a tracking system this headset does not have needs, never a driver or a controller of ours
     without = json.load(open(os.path.join(ROOT, "installer", "sources.json"), encoding="utf-8"))["steam_frame_ota"]["steamvr_without"]

@@ -52,6 +52,8 @@ for f in /system/product/media/audio/ui/ChargingStarted.ogg /android/system/prod
 	[ -f $f ] || continue
 	# no suspend while it plays (asleep, quest1-standby sees it among the wakeup sources); it expires by itself
 	echo "q1-chargesound 20000000000" > /sys/power/wake_lock 2>/dev/null || true
+	# asleep, quest1-standby has closed the sound card; it closes it again before the next suspend
+	[ -e /run/quest1-standby ] && /usr/local/sbin/quest1-standby --sound-back
 	setpriv --reuid=1000 --regid=1000 --groups=995 -- env HOME=/home/steamos XDG_RUNTIME_DIR=/run/user/1000 \
 		timeout -k 2 15 pw-play $f # -k: pw-play takes SIGTERM and may still not exit
 	echo q1-chargesound > /sys/power/wake_unlock 2>/dev/null || true

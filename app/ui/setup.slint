@@ -1,0 +1,554 @@
+// The way to an installation: welcome, headset, backup, confirmation, installation.
+import { Theme, Ease } from "theme.slint";
+import { App, Page, Stop } from "app.slint";
+import { Label, Title, Icon, Button, Kind, Card, Notice, Busy, Waiting, Bar, PartsBar, Check, Select, Body, Filler } from "widgets.slint";
+import { T } from "@strings";
+
+export component App-update-page inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: min(520px, root.width - 40px);
+                spacing: 16px;
+                Title { text: T.app-update; }
+                HorizontalLayout {
+                    Label { text: App.job-state; font-weight: 600; horizontal-stretch: 1; }
+                    Label { text: App.job-detail; color: Theme.dim; wrap: no-wrap; }
+                }
+                Bar { value: App.job-value; working: App.job-works; }
+            }
+        }
+    }
+}
+
+component Film inherits VerticalLayout {
+    alignment: center;
+    Rectangle {
+        height: root.width * 9 / 16;
+        border-radius: 6px;
+        clip: true;
+        background: Theme.deep;
+        accessible-role: image;
+        accessible-label: T.film;
+        Image { width: 100%; height: 100%; source: App.clip; image-fit: cover; }
+    }
+}
+
+component Words inherits VerticalLayout {
+    in property <bool> small;
+    spacing: 24px;
+    Label { text: T.welcome; font-size: root.small ? 36px : 48px; font-weight: 600; }
+    Label { text: T.welcome-text; font-size: 18px; color: Theme.dim; }
+    FlexboxLayout {
+        spacing: 12px;
+        Button { text: T.start; kind: Kind.primary; clicked => { App.start(); } }
+        Button { text: T.already; clicked => { App.already(); } }
+    }
+}
+
+export component Welcome-page inherits Rectangle {
+    property <bool> wide: self.width >= 900px && self.width > self.height * 0.9;
+    property <length> side: clamp(root.width * 5%, 20px, 64px);
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: max(self.height, col.preferred-height);
+        col := VerticalLayout {
+            width: root.width;
+            height: max(flick.height, self.preferred-height);
+            padding: root.side;
+            padding-bottom: 24px;
+            spacing: 24px;
+            Filler { }
+            if root.wide : HorizontalLayout {
+                spacing: 48px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    Words { }
+                }
+                Film { width: root.width * 0.44; }
+            }
+            if !root.wide : Film { preferred-height: self.width * 9 / 16; }
+            if !root.wide : Words { small: true; }
+            Filler { }
+            HorizontalLayout {
+                spacing: 16px;
+                Label { text: T.unofficial; font-size: 14px; color: Theme.dim; vertical-alignment: center; horizontal-stretch: 1; }
+                Select { label: T.language; options: App.languages; index <=> App.language; chosen(i) => { App.set-language(i); } }
+            }
+        }
+    }
+}
+
+component Buttons inherits HorizontalLayout { spacing: 12px; alignment: space-between; vertical-stretch: 0; }
+
+export component Driver-page inherits Body {
+    Title { text: T.driver-missing; }
+    Card {
+        Label { text: T.driver-text; }
+        HorizontalLayout {
+            Label { text: App.job-state; font-weight: 600; color: App.job-done ? Theme.good : Theme.text; horizontal-stretch: 1; }
+            Label { text: App.job-detail; color: Theme.dim; wrap: no-wrap; }
+        }
+        Bar { value: App.job-value; working: App.job-works; fill: App.job-done ? Theme.good : Theme.accent; }
+    }
+    Filler { }
+    Buttons {
+        Button { text: T.back; clicked => { App.back(); } }
+        if !App.job-done : Button { text: T.install-driver; kind: Kind.primary; enabled: !App.job-works; clicked => { App.install-driver(); } }
+        if App.job-done : Button { text: T.go-on; kind: Kind.primary; clicked => { App.next(); } }
+    }
+}
+
+export component Numbered inherits Rectangle {
+    vertical-stretch: 0;
+    in property <int> number;
+    in property <string> title;
+    in property <string> text;
+    background: Theme.panel;
+    border-radius: 6px;
+    accessible-role: list-item;
+    accessible-label: title + ". " + text;
+    HorizontalLayout {
+        padding: 20px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 20px;
+        Label { text: root.number; font-size: 24px; font-weight: 600; color: Theme.accent; horizontal-stretch: 0; wrap: no-wrap; }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.title; font-weight: 600; }
+            Label { text: root.text; color: Theme.dim; }
+        }
+    }
+}
+
+export component Connect-page inherits Body {
+    gap: 16px;
+    Title { text: T.connect; }
+    Numbered { number: 1; title: T.connect-1; text: T.connect-1-text; }
+    Numbered { number: 2; title: T.connect-2; text: T.connect-2-text; }
+    if App.usb-denied : Notice {
+        narrow: root.inner < 640px;
+        title: T.usb-denied;
+        text: T.usb-denied-text;
+        Button { text: T.usb-allow; kind: Kind.primary; clicked => { App.allow-usb(); } }
+    }
+    if !App.usb-denied : Waiting { text: T.waiting-headset; }
+    Filler { }
+    Buttons { Button { text: T.back; clicked => { App.back(); } } }
+}
+
+export component Dot inherits VerticalLayout {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    alignment: center;
+    horizontal-stretch: 0;
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        border-width: 1.5px;
+        border-color: root.on ? Theme.accent : root.enabled ? Theme.outline : Theme.border;
+        Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; opacity: root.on ? 1 : 0; animate opacity { duration: 150ms; } }
+    }
+}
+
+export component Choose-page inherits Body {
+    gap: 16px;
+    Title { text: T.choose; }
+    for d[i] in App.devices : Rectangle {
+        vertical-stretch: 0;
+        property <bool> picked: d.ok && App.device-index == i;
+        background: picked || (touch.has-hover && d.ok) ? Theme.hover : Theme.panel;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: picked ? Theme.accent : Theme.border;
+        animate background, border-color { duration: 150ms; easing: ease-out; }
+        accessible-role: radio-button;
+        accessible-checked: picked;
+        accessible-enabled: d.ok;
+        accessible-label: d.name + ", " + d.detail + ", " + d.state;
+        accessible-action-default => { if (d.ok) { App.device-index = i; App.pick-device(i); } }
+        HorizontalLayout {
+            padding: 16px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 16px;
+            Dot { on: picked; enabled: d.ok; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Label { text: d.name; font-weight: 600; color: d.ok ? Theme.text : Theme.dim; }
+                Label { text: d.detail; color: Theme.dim; }
+            }
+            Label { text: d.state; color: d.ok ? Theme.good : Theme.dim; vertical-alignment: center; wrap: no-wrap; }
+        }
+        touch := TouchArea { enabled: d.ok; mouse-cursor: d.ok ? MouseCursor.pointer : MouseCursor.default; clicked => { App.device-index = i; App.pick-device(i); } }
+    }
+    Waiting { text: T.searching; }
+    Filler { }
+    Buttons {
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.go-on; kind: Kind.primary; enabled: App.device-index >= 0; clicked => { App.next(); } }
+    }
+}
+
+export component Wrong-page inherits Body {
+    Title { text: T.wrong; }
+    Card { Label { text: App.wrong-name; } }
+    Waiting { text: T.waiting-quest; }
+    Filler { }
+    Buttons { Button { text: T.back; clicked => { App.back(); } } }
+}
+
+export component Checks-page inherits Body {
+    Title { text: App.checks-ok ? T.checks-ok : T.checks-not; }
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.panel;
+        border-radius: 6px;
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            for c[i] in App.checks : Rectangle {
+                min-height: 56px;
+                if i > 0 : Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        if c.busy : Busy { }
+                        if !c.busy : Icon { source: c.ok ? @image-url("icons/check.svg") : @image-url("icons/cross.svg"); tint: c.ok ? Theme.good : Theme.bad; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: c.name; font-weight: 600; }
+                        if c.help != "" : Label { text: c.help; }
+                    }
+                    Label { text: c.value; color: c.ok || c.busy ? Theme.dim : Theme.bad; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+    if !App.checks-ok : Waiting { text: T.checks-wait; }
+    Filler { }
+    Buttons {
+        Button { text: T.back; clicked => { App.back(); } }
+        if App.checks-ok : Button { text: T.go-on; kind: Kind.primary; clicked => { App.next(); } }
+    }
+}
+
+export component Locked-page inherits Body {
+    Title { text: T.locked; }
+    Notice { title: T.locked-warning; text: T.locked-warning-text; }
+    Card {
+        Label { text: T.queststack; font-size: 20px; font-weight: 600; }
+        Label { text: T.queststack-text; }
+        HorizontalLayout { alignment: start; Button { text: T.open-queststack; clicked => { App.open-queststack(); } } }
+    }
+    Filler { }
+    Buttons {
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.check-again; kind: Kind.primary; clicked => { App.check-again(); } }
+    }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    spacing: 16px;
+    Label { text: root.name; color: Theme.dim; width: 80px; }
+    Label { text: root.value; wrap: word-wrap; horizontal-stretch: 1; }
+}
+
+component Yes inherits Card {
+    border-width: 1px;
+    border-color: Theme.accent;
+    gap: 16px;
+    Label { text: T.backup-yes; font-size: 20px; font-weight: 600; }
+    Label { text: T.backup-yes-text; }
+    VerticalLayout {
+        spacing: 8px;
+        Fact { name: T.size; value: App.backup-size; }
+        Fact { name: T.duration; value: App.backup-time; }
+        Fact { name: T.folder; value: App.backup-dir; }
+    }
+    FlexboxLayout {
+        spacing: 12px;
+        Button { text: T.do-backup; kind: Kind.primary; clicked => { App.do-backup(); } }
+        Button { text: T.other-folder; clicked => { App.pick-folder(); } }
+    }
+}
+
+component No inherits Card {
+    gap: 16px;
+    Label { text: T.backup-no; font-size: 20px; font-weight: 600; }
+    Label { text: T.backup-no-text; }
+    HorizontalLayout { alignment: start; Button { text: T.without-backup; clicked => { App.no-backup(); } } }
+}
+
+export component Backup-page inherits Body {
+    property <bool> wide: self.inner >= 720px;
+    Title { text: T.backup; }
+    if root.wide : HorizontalLayout { spacing: 24px; Yes { horizontal-stretch: 1; preferred-width: 0px; } No { horizontal-stretch: 1; preferred-width: 0px; } }
+    if !root.wide : Yes { }
+    if !root.wide : No { }
+    Filler { }
+    Buttons { Button { text: T.back; clicked => { App.back(); } } }
+}
+
+component Work-card inherits Card {
+    in property <string> title;
+    in property <color> fill: Theme.accent;
+    in property <color> text-colour: Theme.text;
+    pad: 32px;
+    gap: 16px;
+    if title != "" : Title { text: root.title; }
+    HorizontalLayout {
+        spacing: 24px;
+        Label { text: App.percent; font-size: 48px; font-weight: 600; wrap: no-wrap; }
+        VerticalLayout { alignment: end; horizontal-stretch: 1; padding-bottom: 8px; Label { text: App.remains; color: Theme.dim; horizontal-alignment: right; } }
+    }
+    PartsBar { parts: App.parts; fill: root.fill; value: App.value; }
+    HorizontalLayout {
+        spacing: 24px;
+        Label { text: App.step-name; font-size: 18px; font-weight: 600; horizontal-stretch: 1; }
+        Label { text: App.step-detail; font-size: 18px; color: Theme.dim; horizontal-alignment: right; }
+    }
+    @children
+}
+
+export component Backing-up-page inherits Body {
+    gap: 16px;
+    Work-card { title: T.backing-up; Label { text: App.backup-dir; color: Theme.dim; } }
+    Notice { title: T.do-not-unplug; }
+    Filler { }
+    Buttons { Button { text: T.cancel; clicked => { App.cancel-backup(); } } }
+}
+
+export component Backup-stopped-page inherits Body {
+    Title { text: T.backup-stopped; }
+    Notice { title: App.backup-why; text: App.backup-help; tint: App.backup-unplugged ? Theme.warn : Theme.bad; spinning: App.backup-unplugged; }
+    Card {
+        HorizontalLayout { Label { text: T.backing-up; font-weight: 600; horizontal-stretch: 1; } Label { text: App.percent; color: Theme.dim; wrap: no-wrap; } }
+        Bar { value: App.value; fill: App.backup-unplugged ? Theme.warn : Theme.bad; }
+    }
+    Label { text: T.nothing-changed; }
+    Filler { }
+    FlexboxLayout {
+        spacing: 12px;
+        alignment: space-between;
+        Button { text: T.without-backup; clicked => { App.no-backup(); } }
+        if !App.backup-unplugged : Button { text: T.retry; clicked => { App.retry-backup(); } }
+        if !App.backup-unplugged : Button { text: T.pick-other-folder; kind: Kind.primary; clicked => { App.pick-folder(); } }
+    }
+}
+
+component Fate inherits Card {
+    in property <string> title;
+    in property <string> text;
+    in property <color> tint;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    Label { text: root.title; font-size: 20px; font-weight: 600; color: root.tint; }
+    Label { text: root.text; }
+}
+
+export component Confirm-page inherits Body {
+    property <bool> wide: self.inner >= 640px;
+    property <bool> agreed;
+    Title { text: T.confirm; }
+    if App.backup-made : Notice { narrow: !root.wide; title: T.backup-done; text: App.backup-dir; tint: Theme.good; Button { text: T.open-folder; clicked => { App.open-folder(); } } }
+    if !App.backup-made : Notice { narrow: !root.wide; title: T.backup-none; text: T.backup-none-text; tint: Theme.bad; Button { text: T.make-backup; clicked => { App.go(Page.backup); } } }
+    if root.wide : HorizontalLayout {
+        spacing: 24px;
+        Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }
+        Fate { title: T.kept; text: T.kept-text; tint: Theme.good; }
+    }
+    if !root.wide : Fate { title: T.erased; text: T.erased-text; tint: Theme.bad; }
+    if !root.wide : Fate { title: T.kept; text: T.kept-text; tint: Theme.good; }
+    HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        Label { text: T.steamos-version; vertical-alignment: center; wrap: no-wrap; }
+        Select { label: T.steamos-version; options: [T.stable-advised, T.channel-test-one]; index <=> App.channel; chosen(i) => { App.set-channel(i); } }
+    }
+    HorizontalLayout { alignment: start; Check { width: min(self.preferred-width, root.inner); text: App.backup-made ? T.agree : T.agree-lost; checked <=> root.agreed; } }
+    Filler { }
+    Buttons {
+        Button { text: T.back; clicked => { App.back(); } }
+        Button { text: T.erase-install; kind: Kind.danger; enabled: root.agreed; clicked => { App.install(); } }
+    }
+}
+
+// The USB cable, live: a dot that moves is real data, more of it more dots, always at the same speed.
+component Dots inherits Rectangle {
+    in property <int> count;
+    in property <bool> back;
+    in property <color> tint;
+    in property <length> size;
+    in property <int> slots;
+    property <float> t: count > 0 ? mod(animation-tick() / 1ms, 1100) / 1100 : 0;
+    clip: true;
+    for i in floor(root.width / 96px) + 3 : Rectangle {
+        for s in root.slots : Rectangle {
+            property <length> at: (i - 1) * 96px + s * (96px / root.slots);
+            x: root.back ? at + 96px - root.t * 96px : at + root.t * 96px;
+            width: root.size;
+            height: root.size;
+            border-radius: root.size / 2;
+            background: root.tint;
+            // evenly spread whatever their number: slots 0, 3, 1, 4, 2, 5 in turn
+            opacity: (root.slots == 6 ? (s < 3 ? s * 2 : s * 2 - 5) : s) < root.count ? 1 : 0;
+            animate opacity { duration: 400ms; easing: ease-out; }
+        }
+    }
+}
+
+component Cable inherits Rectangle {
+    vertical-stretch: 0;
+    background: Theme.panel;
+    border-radius: 6px;
+    accessible-role: image;
+    accessible-label: T.usb-link + App.usb-out + " / " + App.usb-in;
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Icon { source: @image-url("icons/pc.svg"); width: 36px; height: 32px; tint: Theme.text; } Label { text: "PC"; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Label { text: App.usb-out + " →"; font-size: 14px; color: Theme.dim; wrap: no-wrap; }
+            Rectangle {
+                height: 28px;
+                clip: true;
+                Rectangle { y: 8px; height: 2px; background: Theme.border; }
+                Rectangle { y: 19px; height: 2px; background: Theme.border; }
+                Dots { x: 0; y: 5px; width: 100%; height: 8px; size: 8px; slots: 6; count: App.dots-out; tint: Theme.accent; }
+                Dots { x: 0; y: 17.5px; width: 100%; height: 5px; size: 5px; slots: 3; count: App.dots-in; back: true; tint: Theme.dim; }
+            }
+            Label { text: "← " + App.usb-in; font-size: 14px; color: Theme.dim; horizontal-alignment: right; wrap: no-wrap; }
+        }
+        VerticalLayout { alignment: center; HorizontalLayout { spacing: 12px; Label { text: T.headset-short; font-weight: 600; vertical-alignment: center; wrap: no-wrap; } Icon { source: @image-url("icons/headset.svg"); width: 40px; height: 32px; tint: Theme.text; } } }
+    }
+}
+
+component Details inherits Rectangle {
+    vertical-stretch: 0;
+    property <bool> open;
+    background: Theme.deep;
+    border-radius: 6px;
+    VerticalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        head := Rectangle {
+            height: 48px;
+            accessible-role: button;
+            accessible-label: T.details;
+            accessible-expanded: root.open;
+            accessible-action-default => { root.open = !root.open; }
+            Icon { x: 0; width: 12px; height: 12px; source: @image-url("icons/right.svg"); transform-rotation: root.open ? 90deg : 0deg; animate transform-rotation { duration: 200ms; easing: ease-out; } }
+            Label { x: 20px; text: T.details; font-weight: 600; vertical-alignment: center; height: 100%; }
+            TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
+        }
+        Rectangle {
+            height: root.open ? 252px : 0px;
+            clip: true;
+            opacity: root.open ? 1 : 0;
+            animate height { duration: 300ms; easing: Ease.soft; }
+            animate opacity { duration: 300ms; easing: ease-out; }
+            log := Flickable {
+                y: 0;
+                height: 188px;
+                content-width: self.width;
+                content-height: max(self.height, lines.preferred-height);
+                // the last line stays in sight
+                content-y: min(0px, self.height - self.content-height);
+                lines := Text { width: log.width; text: App.log; font-family: Theme.mono; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
+            }
+            HorizontalLayout {
+                y: 196px;
+                height: 44px;
+                spacing: 12px;
+                alignment: start;
+                Button { small: true; text: T.copy; enabled: root.open; clicked => { App.copy-log(); } }
+                Button { small: true; text: T.open-logs; enabled: root.open; clicked => { App.open-logs(); } }
+            }
+        }
+    }
+}
+
+export component Installing-page inherits Body {
+    gap: 16px;
+    Work-card { title: T.installing; fill: App.led-live ? App.led : Theme.accent; }
+    Cable { }
+    Notice { title: T.do-not-unplug; text: T.screens-off; }
+    Details { }
+    Filler { }
+}
+
+export component Stopped-page inherits Body {
+    gap: 16px;
+    Title { text: App.stop == Stop.unplugged ? T.unplugged : App.stop == Stop.crashed ? T.crashed : T.stopped; }
+    Work-card {
+        fill: Theme.dark ? #e5533d : Theme.danger;
+        if App.stop-why != "" : Label { text: App.stop-why; color: Theme.bad; font-weight: 600; }
+        Label { text: App.stop-help; }
+    }
+    Details { }
+    if App.stop == Stop.unplugged : Waiting { text: T.waiting-headset; }
+    Filler { }
+    if App.stop != Stop.unplugged : Buttons {
+        Button { text: T.copy-report; clicked => { App.copy-report(); } }
+        Button { text: T.resume; kind: Kind.primary; clicked => { App.resume(); } }
+    }
+}
+
+component Next-thing inherits Card {
+    in property <int> number;
+    in property <string> title;
+    in property <string> text;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    gap: 8px;
+    Label { text: root.number; font-size: 24px; font-weight: 600; color: Theme.accent; }
+    Label { text: root.title; font-size: 18px; font-weight: 600; }
+    Label { text: root.text; color: Theme.dim; }
+}
+
+export component Done-page inherits Body {
+    Label { text: T.done; font-size: 40px; font-weight: 600; }
+    if self.inner >= 720px : HorizontalLayout {
+        spacing: 16px;
+        Next-thing { number: 1; title: T.done-1; text: T.done-1-text; }
+        Next-thing { number: 2; title: T.done-2; text: T.done-2-text; }
+        Next-thing { number: 3; title: T.done-3; text: T.done-3-text; }
+    }
+    if self.inner < 720px : Numbered { number: 1; title: T.done-1; text: T.done-1-text; }
+    if self.inner < 720px : Numbered { number: 2; title: T.done-2; text: T.done-2-text; }
+    if self.inner < 720px : Numbered { number: 3; title: T.done-3; text: T.done-3-text; }
+    Filler { }
+    HorizontalLayout { alignment: start; Button { text: T.to-headset; kind: Kind.primary; clicked => { App.go(Page.headset); } } }
+}
+
+export component Operation-page inherits Body {
+    gap: 16px;
+    Title { text: App.operation-title; }
+    if !App.operation-done : Work-card { }
+    if !App.operation-done : Notice { title: T.do-not-unplug; }
+    if App.operation-done : Notice { text: App.operation-end; tint: Theme.good; }
+    Filler { }
+    if App.operation-done : HorizontalLayout { alignment: start; Button { text: App.operation-button; kind: Kind.primary; clicked => { App.operation-close(); } } }
+}

@@ -5,6 +5,7 @@ The layer's side (its file capped, nothing logged when off) is src/vklayer-steam
 headset shows (the services silent in the journal after a reboot) is in docs/rootfs-build.md, "Logs".
 """
 import importlib.util
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,7 +66,6 @@ def test_ovrstub_never_switched(m):
     # holo-android-tracking.sh waits for a line of android-ovrstub's journal output
     assert "android-ovrstub.service" not in m.UNITS
     tracking = (Path(ROOT) / "device" / "holo-android-tracking.sh").read_text(encoding="utf-8")
-    import re
     for unit in re.findall(r"journalctl -u (\S+)", tracking):
         assert unit + ".service" not in m.UNITS and unit not in m.UNITS
 
@@ -119,9 +119,14 @@ def test_the_install_chooses(tmp_path):
     parts.write_log_conf(str(root), "on")
     assert mod.read_state() == "on"
     agent = (Path(ROOT) / "installer" / "agent.py").read_text(encoding="utf-8")
-    assert '"--logs", "on" if b.get("logs") == "on" else "off"' in agent  # anything but "on" from the app: off
-    app = (Path(ROOT) / "app" / "install.go").read_text(encoding="utf-8")
-    assert 'const installLogs = "off"' in app
+    assert '"--logs", "off" if b.get("logs") == "off" else "on"' in agent  # anything but "off" from the app: on
+    for name in ("gui.rs", "cli.rs"):
+        app = (Path(ROOT) / "app" / "src" / name).read_text(encoding="utf-8")
+        assert "logs: true, tell" in app and "logs: false" not in app, name
+    for name in ("update.py", "remote.py"):
+        text = (Path(ROOT) / "installer" / name).read_text(encoding="utf-8")
+        assert re.search(r'"--logs", choices=\("on", "off"\), default="on"', text), name
+    assert 'logs="on"' in (Path(ROOT) / "installer" / "parts.py").read_text(encoding="utf-8")
 
 
 def _walk(node):
@@ -140,9 +145,33 @@ def test_page_and_driver_agree():
     schema = json.loads((res / "quest1_settingsschema.json").read_text(encoding="utf-8"))
     assert "/settings/driver_quest1/logs" in [n.get("name") for n in _walk(schema)]
     defaults = json.loads((res / "default.vrsettings").read_text(encoding="utf-8"))
-    assert defaults["driver_quest1"]["logs"] is False
+    assert defaults["driver_quest1"]["logs"] is True
     driver = (Path(ROOT) / "src" / "steamvr-quest1" / "driver_quest1.cpp").read_text(encoding="utf-8")
     assert '"/tmp/quest1-logs"' in driver
     assert 'FROM_PAGE = "/tmp/quest1-logs"' in SOURCE.read_text(encoding="utf-8")
     units = (Path(ROOT) / "device" / "holo-logs.sh").read_text(encoding="utf-8")
     assert "PathChanged=/tmp/quest1-logs" in units and "systemctl enable q1-log.path" in units
+
+
+def installed_units():
+    """The services our install scripts write: a heredoc into a .service file, or tracking's unit() and the HALs' hal()."""
+    names = set()
+    for f in [*Path(ROOT, "device").glob("*.sh"), *Path(ROOT, "src").rglob("*.sh"), *Path(ROOT, "installer").glob("*.py")]:
+        text = f.read_text(encoding="utf-8")
+        names |= set(re.findall(r'cat\s*>\s*"?(?:\$\{?\w+\}?|/etc/systemd/(?:system|user))/([\w@-]+)\.service"?\s*<<', text))
+        if f.name in ("holo-android-tracking.sh", "holo-android-hals.sh"):
+            names |= {"android-" + n for n in re.findall(r'^\s*(?:unit|hal) ([\w-]+) "', text, re.M)}
+    return {n + ".service" for n in names}
+
+
+def test_every_service_we_install_follows_the_switch(m):
+    units = installed_units()
+    assert {"monado.service", "android-sensors-hal.service", "android-gralloc.service", "q1-wmr.service"} <= units
+    assert sorted(units - set(m.UNITS) - set(m.EXEMPT)) == []
+    assert not set(m.UNITS) & set(m.EXEMPT)
+
+
+def test_pairing_logs_no_serial():
+    text = (Path(ROOT) / "src" / "q1pairing" / "q1pairing.cpp").read_text(encoding="utf-8")
+    logged = [l for l in text.splitlines() if re.search(r"\bLog\(", l) and re.search(r"serial\.c_str|Serial\(\)", l)]
+    assert logged == []

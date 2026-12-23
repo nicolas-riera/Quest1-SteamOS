@@ -79,6 +79,9 @@ These are hard rules. Do not break them to "try something quickly".
   A third, approved by the user on 2026-12-21: the boot animation `src/q1splash/quest1-boot_450x450.webm`, our own
   movie made by `tools/bootanim/make_bootanim.py` from Meta's boot logo and the Steam Frame's startup movie (its end
   and its sound are the Frame's). Its source pictures stay out of the repository.
+
+  A fourth, approved by the user on 2026-12-23: Meta's product picture of the headset, in the PC app (`app/assets/quest.webp`) and in
+  the pictures of its mockup (`docs/app-mockup/`).
 - **Never patch Valve's or Meta's binaries.** Reading and disassembling them to understand behaviour is fine;
   the fix goes into our own code (the Vulkan layer, the driver, `LD_PRELOAD` shims, settings files).
 - **Never commit personal data**: device serial numbers, Steam IDs, account or user names, e-mail addresses, Wi-Fi
@@ -150,8 +153,8 @@ Rules for installing on the headset:
 
 Since 2026-12-22 the headset installs and updates **itself, in place**: no system image is built or flashed any more, and
 the PC needs 300 MB. [installer/README.md](installer/README.md) has the design and the measurements,
-[docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The Windows
-app (`app/`) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
+[docs/updates.md](docs/updates.md) how the versions sit side by side, how one is updated and how it goes back. The PC
+app (`app/`, Rust, Windows and Linux) runs the same steps for users. Everything comes from public downloads, each checked against a hash pinned in
 `installer/sources.json`; no Meta or Valve file is in the repository.
 
 1. **Boot image and installer image** (x86_64 Debian/Ubuntu or WSL 2, packages listed at the top of
@@ -177,7 +180,7 @@ app (`app/`) runs the same steps for users. Everything comes from public downloa
    ```
    Without `--tree` and `--prebuilt` it takes the published sources and binaries. `update.py install` then makes an update
    of it, and `tools/vm/vm.py` starts the result in QEMU with the headset's kernel (docs/updates.md, "Tests").
-4. **Install on a headset**, as the app does (`app/install.go`):
+4. **Install on a headset**, as the app does (`app/src/engine/work.rs`):
    ```sh
    fastboot boot out/installer.img
    python3 installer/remote.py install --accept-wipe    # wipes the headset; ends with boot.img

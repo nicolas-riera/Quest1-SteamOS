@@ -141,6 +141,7 @@ sh holo-flatpak-gpu.sh install
 sh holo-bootsplash.sh install
 sh holo-logs.sh install
 sh holo-update.sh install
+sh holo-pc-access.sh install
 
 # --- the SteamVR driver: registered for steamos like `vrpathreg adddriver` does ------------------------------
 H=/home/steamos/.config/openvr

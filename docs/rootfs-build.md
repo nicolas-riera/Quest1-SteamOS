@@ -106,7 +106,7 @@ Development logs had piled up on `/userdata` (memory, stream and night logs of p
 (the layer's logs of test programs): deleted, and AGENTS.md section 6 now asks to delete them at the end of the work.
 
 One switch, `quest1-log on|off|status` (`device/q1-log.py`, installed by `device/holo-logs.sh`, its setting in
-`/etc/quest1/log.conf`, on by default). Off: the 15 services we start that write to the journal (fakelogd, Monado,
+`/etc/quest1/log.conf`, on by default). Off: the 15 loudest services we start (every one since 2026-12-23, below: fakelogd, Monado,
 SteamVR, q1handsd, Steam and the shims in its programs, q1trackd, the room view's provider and the others, listed in
 `q1-log.py` with their volume) get a `LogLevelMax=notice` drop-in, which keeps every plain output line out of the
 journal from their next start, and the layer logs nothing from the next program start. A journal-wide
@@ -118,10 +118,10 @@ next two minutes, and vrcompositor's 6.8 MB file moved to `.1` at its first line
 `tests/test_log_switch.py` and `src/vklayer-steamvr/test_logcap.c` test both sides.
 
 Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus Quest" page.
-- The install: `--logs on|off` (`installer/update.py fresh`; `build_image.py` until 2026-12-22) writes
-  `/etc/quest1/log.conf` before the install scripts run (`holo-logs.sh` keeps a setting already there). Off by default and
-  in the app's normal install (`installLogs` in `app/install.go`); on for a closed-testing install (issue #75), whose
-  testers send their logs. Without any setting (a headset set up by hand, like the development one) it is on.
+- The install: on for every install (the user, 2026-12-23; until then off for the normal one). `--logs off`
+  (`installer/update.py fresh`, `remote.py install`) writes `log=off` to `/etc/quest1/log.conf` before the install
+  scripts run (`holo-logs.sh` keeps a setting already there); the app's install sends on
+  (`app/src/engine/work.rs`). An update keeps the headset's setting, so a system installed with off stays off.
 - The page: a "Logs" toggle. The driver shows the system's setting there, read again at each settings poll (twice a
   second), so `quest1-log` on the command line shows on the page too; a change on the page goes to `/tmp/quest1-logs`
   (user steamos), which `q1-log.path` hands to `quest1-log follow` (root: only "on" or "off" is taken).
@@ -129,6 +129,72 @@ Who sets it (same day, the owner's request): the install, and SteamVR's "Oculus 
   off within the poll (SteamVR then drops the key from `steamvr.vrsettings`, off being the default); "on" written to
   `/tmp/quest1-logs` as steamos: the setting on, its 15 drop-ins removed, the page on again. A click on the page
   itself is still to be checked worn.
+
+### What the switch missed (2026-12-23)
+
+Every place our code writes a log was listed from the source and compared with the headset after 6 hours of a boot.
+
+- **60 services were not switched**: `q1-log.py` named the 15 loudest of one boot. `android-sensors-hal` wrote 39 300
+  journal lines in 6 hours, more than any other (fakelogd 29 700, Monado 20 300), and went on with the logs off.
+  `UNITS` now names every service the install writes or overrides, and `EXEMPT` the two left out, with why
+  (android-ovrstub, q1screencast, a user unit). `tests/test_log_switch.py` reads the install scripts and fails when a
+  new service is in neither.
+- **Core dumps** (`q1-core`): written whatever the setting, though they hold a process's memory. None with the logs
+  off; the restart of Steam on broken shared memory stays.
+- **The ADSP crash log** (`/var/log/quest1-adsp.log`): not written with the logs off.
+
+Still written with the logs off, on purpose: the map events (q1anchord reads them), the sleep log, android-ovrstub's
+output. Still not switched: the stall records of the stream (`~steamos/.local/share/quest1/stalls`, src/v4l2shim), the
+daemons of the modem stage (`/run/android-modem`, all empty on the headset), Steam's and SteamVR's own logs and
+minidumps (Valve's).
+
+The journal holds personal data when the logs are on (MAC addresses, the Wi-Fi network's name, serial numbers, Steam
+IDs, from the system, Meta's services and Steam): anything that sends logs off the headset has to strip them.
+
+Checked by the unit tests only, not yet on a headset: the drop-ins take effect at the next boot after an install.
+
+### What the logs cost, now on for everybody (2026-12-23)
+
+Read on the headset, 6.4 hours after a boot (load ~10, the development headset in use):
+
+- **Flash**: the journal is in RAM and writes nothing. What logs write to storage: a core dump at a crash (5 to 16 MB),
+  a stall record at a stream stall (57 KB at most), the ADSP log at its crashes. The map and sleep logs are written
+  whatever the setting (the map log ~190 KB an hour, from its two files and their dates).
+- **Caps**, all added up: on storage, map 8 MB, sleep 64 KB, ADSP 128 KB, stall records 40 files (~2.3 MB), core dumps
+  **256 MB** (new: there were 4 files of any size), so about 267 MB, of which our cores are nearly all. Steam's own logs
+  (174 MB here) are Valve's and are written either way. In RAM: the journal 64 MB, the layer 2 MB a program (~25 MB with
+  the 13 seen).
+- **CPU**: journald 122 s in 22 900 s (0.5 % of one core), fakelogd 45 s (0.2 %), 574 journal lines a minute.
+- **Noise cut**: `q1wmrhal` wrote 39 315 lines (2 MB, all the sensors HAL's output), one for each exposure the HAL asked
+  for: now one when ours takes over or leaves. fakelogd wrote 29 600 lines, 257 different ones once the numbers are
+  taken out: a line that only differs by its numbers is now written once in 10 minutes, with the count. Left: Monado's
+  three statistics lines every 4 s (15 400 lines, 4.7 MB, the most bytes) and q1handsd's (6 400 lines).
+
+`q1pairing` no longer logs the controller's serial.
+
+### `quest1-log report` (2026-12-23)
+
+One archive to send for help: `quest1-log report` writes `/tmp/quest1-report-*.tar.gz` (root's only) and prints its
+name; `quest1-log report -` writes it to the output (the PC app, over ssh). This boot's journal and kernel log, the
+layer's and SteamVR's logs, the map, sleep and ADSP logs, the last stall records, pstore, the names of the core dumps,
+the system's state. Never a core, a minidump, Steam's log folder, vrlink's log, a configuration file, a snapshot or a
+recording. 8 MB of text at most, 90 s at most, each part may fail alone (`notes.txt` says which).
+
+Personal data goes out three ways: the values the headset knows (host, Wi-Fi, account and device names, serial,
+addresses, read only for that) replaced literally; patterns (MAC and IP addresses, e-mail addresses, Steam IDs, UUIDs,
+serials, long hex and token strings, positions); whole lines dropped (vrlink's connection id, passwords and tokens, the
+hands' poses) and whole units (sshd, NetworkManager, wpa_supplicant and others; of Steam's output only our lines and
+failures). A name that is in none of the files read and follows no pattern, as a neighbour's network in a driver's
+line, can still pass: the person sending it can open it first. `tests/test_log_report.py`.
+
+Run on the headset from a temporary folder (nothing installed, 9 hours after a boot): 16 s, 400 KB of archive for 6 MB
+of text. None of the 28 values the headset knows, nor of 13 taken from other places (NetworkManager, BlueZ, Steam's
+connection log), nor an address, a Steam ID, the serial or a position was in it (the only dotted numbers are Chrome's
+version). The journal part (4 MB) went back 55 minutes there, fakelogd's repeats still in it.
+
+The boot before is in it only through what is on disk (map, sleep, ADSP, stall records, core names, pstore). Its
+journal would need `Storage=persistent`: the whole journal written to flash, at least the 10 MB per 6 hours it grew by
+here, against none now. Not done.
 
 ## Proposed build
 

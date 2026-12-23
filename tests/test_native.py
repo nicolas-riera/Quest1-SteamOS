@@ -32,6 +32,7 @@ NATIVE = [
     ("src/camtap/test_roomview_seen.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/gamescopeid/test_config_site.c", "c", ["-std=gnu11"]),
     ("src/memtrim/test_holder_code.c", "c", ["-std=gnu11"]),
+    ("src/smblinks/test_smblinks.c", "c", ["-std=gnu11", "-ldl"]),
     ("src/steamhold/test_steamhold.c", "c", ["-std=gnu11", "-pthread", "-ldl"]),
     ("src/btsdpmtu/test_sdpmtu.c", "c", ["-std=gnu11"]),
     ("src/camtap/test_camtap_pick.c", "c", ["-std=gnu11", "-lm"]),
@@ -85,6 +86,7 @@ NATIVE = [
     ("src/monado/src/xrt/compositor/main/test_black_lift.c", "c", ["-std=gnu11", "-lm"]),
     ("src/monado/src/xrt/compositor/main/test_lift_shaders.c", "c", ["-std=gnu11", "-lm", "-ldl"] if os.name != "nt" else ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_sameupdate.c", "c", ["-std=gnu11"]),
+    ("src/vklayer-steamvr/test_readback_direct.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_layouts.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_vblank_phase.c", "c", ["-std=gnu11"]),
     ("src/texhold/test_shared_objects.c", "c", ["-std=gnu11"]),
@@ -110,6 +112,7 @@ POSIX_ONLY = {
 LINUX_ONLY = {
     # futexes
     "src/q1track/test_q1hands_wake.c": "the hands' samples are announced with a futex",
+    "src/smblinks/test_smblinks.c": "it replaces glibc's fstatat",
     # gettid() (glibc; macOS has none: the macOS CI job failed to build it, 2026-12-21), mmap(), stat(): it includes
     # q1wmrhal.c whole
     "src/q1track/test_q1wmrhal_wait.c": "q1wmrhal names its threads' ids with gettid() and maps shared memory",

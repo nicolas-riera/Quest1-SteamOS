@@ -1,0 +1,376 @@
+//! A headset that runs SteamOS, over the USB cable (docs/pc-access.md): ssh with a key of the app's own, its files as a disk of the PC,
+//! a terminal, updates. Nothing of it runs on the headset while the app does not use it.
+use super::web::Channel;
+use super::{Fault, Res, Stop, Tell, other};
+use crate::lang::tf;
+use crate::sys;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+const HOST: &str = "192.168.77.1";
+const PAIR: u16 = 8078;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Link {
+    /// No cable, a headset asleep, or switched off.
+    #[default]
+    Nothing,
+    /// Its rescue shell answers, SteamOS does not yet.
+    Starting,
+    On,
+}
+
+fn open(port: u16) -> bool {
+    TcpStream::connect_timeout(&format!("{HOST}:{port}").parse().unwrap(), Duration::from_millis(400)).is_ok()
+}
+
+pub fn link() -> Link {
+    if open(22) {
+        Link::On
+    } else if open(23) {
+        Link::Starting
+    } else {
+        Link::Nothing
+    }
+}
+
+fn dir() -> PathBuf {
+    let d = sys::config_dir().join("headset");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+/// Windows' own, not another one of the PATH (Git's reads its options another way).
+fn openssh(name: &str) -> PathBuf {
+    let own = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\OpenSSH").join(format!("{name}.exe")));
+    own.filter(|p| cfg!(windows) && p.exists()).unwrap_or_else(|| name.into())
+}
+
+/// Windows and Linux both have OpenSSH. The headset's keys are looked up in a file of the app's own, under a name of ours: the user's
+/// ~/.ssh is neither read nor written.
+fn ssh(more: &[&str]) -> Command {
+    let mut c = Command::new(openssh("ssh"));
+    let known = dir().join("known_hosts").to_string_lossy().replace('\\', "/");
+    c.args(["-F", "none", "-i"]).arg(dir().join("id_ed25519"));
+    for o in [
+        "IdentitiesOnly=yes",
+        "HostKeyAlias=quest1",
+        &format!("UserKnownHostsFile \"{known}\""),
+        "GlobalKnownHostsFile=none",
+        "StrictHostKeyChecking=yes",
+        "UpdateHostKeys=no",
+        "ConnectTimeout=5",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=3",
+    ] {
+        c.args(["-o", o]);
+    }
+    c.args(more).arg(format!("root@{HOST}"));
+    c
+}
+
+/// This PC's key given to the headset, the headset's learnt. Whoever holds the cable is its owner.
+pub fn pair() -> Res<Value> {
+    let key = dir().join("id_ed25519");
+    if !key.exists() {
+        let o = sys::quiet(openssh("ssh-keygen")).args(["-q", "-t", "ed25519", "-N", "", "-C", "quest1-app", "-f"]).arg(&key).output().map_err(other)?;
+        if !o.status.success() {
+            return Err(Fault::Other(String::from_utf8_lossy(&o.stderr).trim().into()));
+        }
+    }
+    let public = std::fs::read_to_string(key.with_extension("pub"))?;
+    let mut s = TcpStream::connect_timeout(&format!("{HOST}:{PAIR}").parse().unwrap(), Duration::from_secs(4))?;
+    s.set_read_timeout(Some(Duration::from_secs(12)))?;
+    s.write_all(format!("{}\n", public.trim()).as_bytes())?;
+    let mut l = String::new();
+    BufReader::new(s).read_line(&mut l)?;
+    let v: Value = serde_json::from_str(&l).map_err(other)?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(Fault::Other(e.into()));
+    }
+    let known: String = v["hostkeys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|k| format!("quest1 {k}\n")).collect();
+    std::fs::write(dir().join("known_hosts"), known)?;
+    Ok(v)
+}
+
+/// One command in the headset. A PC it does not know yet is paired first.
+pub fn run(command: &str) -> Res<String> {
+    let once = || -> Res<String> {
+        let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
+        sys::hide(&mut c);
+        let o = c.arg(command).stdin(Stdio::null()).output().map_err(other)?;
+        if o.status.success() {
+            Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+        } else {
+            Err(Fault::Other(format!("{} {}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim())))
+        }
+    };
+    match once() {
+        // 255: ssh itself failed (no key there, another headset, keys made again by a new installation)
+        Err(Fault::Other(e)) if e.starts_with("255 ") => {
+            pair()?;
+            once()
+        }
+        r => r,
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    pub battery: u32,
+    pub charging: bool,
+    pub used: u64,
+    pub size: u64,
+    pub version: String,
+    /// The release this version was, "" for one that is none.
+    pub release: String,
+    pub previous: String,
+    pub previous_release: String,
+    pub asleep: bool,
+    /// A version that was tried and not kept.
+    pub failed: String,
+    pub next: String,
+}
+
+pub fn state() -> Res<State> {
+    read_state(&run("quest1-pc state")?)
+}
+
+fn read_state(s: &str) -> Res<State> {
+    let v: Value = serde_json::from_str(s).map_err(other)?;
+    let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let n = |k: &str| v[k].as_u64().unwrap_or(0);
+    Ok(State {
+        battery: n("battery") as u32,
+        charging: v["charging"] == true,
+        used: n("used"),
+        size: n("size"),
+        version: t("version"),
+        release: t("release"),
+        previous: t("previous"),
+        previous_release: t("previous_release"),
+        asleep: v["asleep"] == true,
+        failed: t("failed"),
+        next: t("next"),
+    })
+}
+
+/// Its files as a disk of the PC, opened in the file explorer.
+pub fn open_files() -> Res<()> {
+    let v: Value = serde_json::from_str(&run("quest1-pc share open")?).map_err(other)?;
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let at = mount(&s("share"), &s("user"), &s("password")).map_err(|e| Fault::Other(tf("err-disk", &[&e])))?;
+    sys::open(at);
+    Ok(())
+}
+
+fn mounted() -> PathBuf {
+    dir().join("mounted")
+}
+
+/// The disk goes, and the headset's port is closed. Nothing is left there.
+pub fn close_files() {
+    let Ok(at) = std::fs::read_to_string(mounted()) else { return };
+    if unmount(at.trim()) {
+        let _ = std::fs::remove_file(mounted());
+        let _ = run("quest1-pc share close");
+    }
+}
+
+#[cfg(windows)]
+fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
+    use windows_sys::Win32::NetworkManagement::WNet::{CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W, WNetGetConnectionW};
+    use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+    let remote = format!(r"\\{HOST}\{share}");
+    // open already, by us or by the user's own hand: that one
+    for c in 'D'..='Z' {
+        let (mut name, mut n) = ([0u16; 260], 260u32);
+        let known = unsafe { WNetGetConnectionW(sys::wide(format!("{c}:")).as_ptr(), name.as_mut_ptr(), &mut n) } == 0;
+        let name = String::from_utf16_lossy(&name);
+        if known && name.trim_end_matches('\0').eq_ignore_ascii_case(&remote) && std::path::Path::new(&format!("{c}:\\")).exists() {
+            return Ok(format!("{c}:\\"));
+        }
+    }
+    let used = unsafe { GetLogicalDrives() };
+    for c in "QRSTUVWXYZPONMLKJIHGFE".chars() {
+        if used >> (c as u32 - 'A' as u32) & 1 == 1 {
+            continue;
+        }
+        let (mut local, mut to) = (sys::wide(format!("{c}:")), sys::wide(&remote));
+        let mut r: NETRESOURCEW = unsafe { std::mem::zeroed() };
+        (r.dwType, r.lpLocalName, r.lpRemoteName) = (RESOURCETYPE_DISK, local.as_mut_ptr(), to.as_mut_ptr());
+        let (p, u) = (sys::wide(password), sys::wide(user));
+        for tries in 0.. {
+            // for this session only: Windows keeps neither the drive nor the password
+            match unsafe { WNetAddConnection2W(&r, p.as_ptr(), u.as_ptr(), CONNECT_TEMPORARY) } {
+                0 => {
+                    let at = format!("{c}:\\");
+                    let _ = std::fs::write(mounted(), &at);
+                    return Ok(at);
+                }
+                85 | 1202 => break, // the letter is taken after all (a remembered drive)
+                // for some 20 s after the cable was out, Windows still thinks that nobody is there
+                53 | 64 | 1203 if tries < 12 => std::thread::sleep(Duration::from_secs(2)),
+                e => return Err(std::io::Error::from_raw_os_error(e as i32).to_string()),
+            }
+        }
+    }
+    Err("no free drive letter".into())
+}
+
+#[cfg(windows)]
+fn unmount(at: &str) -> bool {
+    use windows_sys::Win32::NetworkManagement::WNet::WNetCancelConnection2W;
+    // not forced: 2401 is a file that is open on it, 2250 a drive that is gone already
+    matches!(unsafe { WNetCancelConnection2W(sys::wide(at.trim_end_matches('\\')).as_ptr(), 0, 0) }, 0 | 2250)
+}
+
+#[cfg(not(windows))]
+fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
+    let url = format!("smb://{user}@{HOST}/{}", share.replace(' ', "%20"));
+    let mut c = Command::new("gio")
+        .args(["mount", &url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gio: {e}"))?;
+    // it asks for the domain, then the password
+    let _ = c.stdin.take().unwrap().write_all(format!("WORKGROUP\n{password}\n").as_bytes());
+    let o = c.wait_with_output().map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
+    if !o.status.success() && !said.contains("already mounted") {
+        return Err(said);
+    }
+    let _ = std::fs::write(mounted(), &url);
+    Ok(url)
+}
+
+#[cfg(not(windows))]
+fn unmount(at: &str) -> bool {
+    sys::quiet("gio").args(["mount", "-u", at]).output().is_ok_and(|o| o.status.success())
+}
+
+/// A terminal of the PC, in the headset.
+#[cfg(windows)]
+pub fn open_shell() -> Res<()> {
+    use std::os::windows::process::CommandExt;
+    run("true")?; // paired, and it answers: the terminal would only show a line and go
+    ssh(&["-t"]).creation_flags(0x10).spawn().map_err(other)?; // CREATE_NEW_CONSOLE: in the terminal the user chose
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_shell() -> Res<()> {
+    run("true")?;
+    let c = ssh(&["-t"]);
+    const TERMINALS: &[&[&str]] = &[
+        &["xdg-terminal-exec"],
+        &["konsole", "-e"],
+        &["gnome-terminal", "--"],
+        &["kgx", "--"],
+        &["ptyxis", "--"],
+        &["xfce4-terminal", "-x"],
+        &["x-terminal-emulator", "-e"],
+        &["xterm", "-e"],
+    ];
+    for t in TERMINALS {
+        if Command::new(t[0])
+            .args(&t[1..])
+            .arg(c.get_program())
+            .args(c.get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(Fault::Other("no terminal found".into()))
+}
+
+/// The same in the terminal the app itself runs in, or one command there: its exit status.
+pub fn shell_here(command: &[String]) -> Res<i32> {
+    run("true")?;
+    let mut c = ssh(if command.is_empty() { &["-t"] } else { &["-T"] });
+    if !command.is_empty() {
+        c.arg(command.join(" "));
+    }
+    Ok(c.status().map_err(other)?.code().unwrap_or(1))
+}
+
+/// The new version made beside the one in use, while the headset goes on being used. It starts at the next restart.
+pub fn update(channel: Channel, tell: Tell, stop: Stop) -> Res<()> {
+    follow(&format!("quest1-update channel {} >/dev/null && quest1-update install", channel.name()), tell, stop)
+}
+
+pub fn rollback() -> Res<()> {
+    run("quest1-update rollback")?;
+    restart()
+}
+
+pub fn restart() -> Res<()> {
+    // the answer may not come: it is restarting
+    let _ = run("systemctl --no-block reboot");
+    Ok(())
+}
+
+fn follow(command: &str, tell: Tell, stop: Stop) -> Res<()> {
+    run("true")?;
+    let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
+    sys::hide(&mut c);
+    let mut child = c.arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(other)?;
+    let mut why = String::new();
+    for l in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        if stop.check().is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Fault::Cancelled);
+        }
+        if let Some(j) = l.strip_prefix("@error ") {
+            why = serde_json::from_str::<Value>(j).ok().and_then(|v| v["message"].as_str().map(str::to_string)).unwrap_or_default();
+        }
+        if let Some(e) = super::work::parse(&l) {
+            tell(e);
+        }
+    }
+    let s = child.wait().map_err(other)?;
+    // 7: it is up to date already
+    if s.success() || s.code() == Some(7) { Ok(()) } else { Err(Fault::Other(if why.is_empty() { format!("{s}") } else { why })) }
+}
+
+/// The headset's logs, without personal data (quest1-log report), in a file of `folder`.
+pub fn logs(folder: &std::path::Path) -> Res<PathBuf> {
+    run("true")?;
+    let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
+    sys::hide(&mut c);
+    let o = c.arg("quest1-log report -").stdin(Stdio::null()).output().map_err(other)?;
+    if !o.status.success() || o.stdout.is_empty() {
+        return Err(Fault::Other(String::from_utf8_lossy(&o.stderr).trim().into()));
+    }
+    std::fs::create_dir_all(folder)?;
+    let p = folder.join(format!("quest1-logs-{}.tar.gz", crate::logs::clock().replace([' ', ':'], "-")));
+    std::fs::write(&p, o.stdout)?;
+    Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_state() {
+        let s = read_state(
+            r#"{"battery": 82, "charging": true, "used": 41000000000, "size": 56000000000, "version": "2-abc", "release": "1.0.0", "asleep": false}"#,
+        )
+        .unwrap();
+        assert_eq!((s.battery, s.charging, s.release.as_str(), s.previous.as_str()), (82, true, "1.0.0", ""));
+        assert!(read_state("bash: quest1-pc: command not found").is_err());
+    }
+}

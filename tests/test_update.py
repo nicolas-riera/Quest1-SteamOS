@@ -166,15 +166,16 @@ class World:
     def args(self, v, **kw):
         tree, pre, commit = self.release(v)
         d = dict(top=self.top, device=None, tree=tree, prebuilt=pre, commit=commit, logs="off", no_boot=False,
-                 parts=self.parts, live=False, base=None, again=False, reboot=False, fresh=False, manifest=None)
+                 parts=self.parts, live=False, base=None, again=False, reboot=False, fresh=False,
+                 manifest=None, whole=False)
         return types.SimpleNamespace(**dict(d, **kw))
 
-    def make(self, v, fresh=False, valve=1, die=None):
+    def make(self, v, fresh=False, valve=1, die=None, whole=False):
         """An install or update to release v, in a child process; die: the number of the file operation at which it is
         killed (as a power cut would, but for what was not on the disk yet). Returns its exit status."""
         import bootimg
         import update
-        a = self.args(v, fresh=fresh)
+        a = self.args(v, fresh=fresh, whole=whole)
         pid = os.fork()
         if pid == 0:
             rc = 1
@@ -411,6 +412,26 @@ def test_update_keeps_the_users_things_and_the_old_version(world):
     assert read(r("etc/daemon.conf")) == "[General]\nours v2\n" and read(r("etc/daemon.orig")) == "[General]\n"
 
 
+def test_a_repair_makes_every_component_again(world):
+    """The PC app's repair (update.py install --again --whole): the same release, all of its components made again and not only those
+    that changed (none did), the user's files kept."""
+    import update
+    w = world
+    assert w.make(1, fresh=True) == 0
+    old = w.sr().current()
+    tool = w.root("usr/local/sbin/tool")
+    good = read(tool)
+    os.remove(tool)
+    write(tool, "broken")  # (a new file: the version's own, not the one of a tree it came from)
+    write(w.path("home/steamos/save"), "game")
+    assert w.make(1) == 0 and read(os.path.join(w.sr().path(w.sr().get("try")[0]), "usr/local/sbin/tool")) == "broken"
+    update.cancel(w.sr(), no_boot=True)
+    assert w.make(1, whole=True) == 0
+    new = w.sr().get("try")[0]
+    assert new != old and read(os.path.join(w.sr().path(new), "usr/local/sbin/tool")) == good
+    assert read(w.path("home/steamos/save")) == "game"
+
+
 def test_our_edits_start_from_the_original_when_only_ours_changes(world):
     assert world.make(2) == 0, read(world.tmp + "/log")
     world.boot()
@@ -431,6 +452,7 @@ def test_a_version_that_does_not_start(world):
     # its files in the shared folders went back too
     assert (b.id, b.tool, b.tap, b.logo) == (old, "tool v1", "tap v1", "logo v1")
     assert world.sr().get("failed")[0] == "2-a2a2a2a" and world.sr().get("try") == []
+    assert world.sr().get("tried") == ["2-a2a2a2a", "-"]  # made from a folder: no release
     assert world.boot().id == old
 
 

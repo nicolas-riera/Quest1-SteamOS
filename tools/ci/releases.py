@@ -401,11 +401,15 @@ def main():
     p.add_argument("tag")
     p.add_argument("login")
     sub.add_parser("last")
+    sub.add_parser("next").add_argument("--version", default="")
     sub.add_parser("owner").add_argument("login")
     for n in ("withdraw", "verify"):
         sub.add_parser(n).add_argument("tag")
     a = ap.parse_args()
     try:
+        if a.cmd == "next":  # the PC app is built with the number its release will have
+            print(next_version([r["tag"] for r in GitHub().releases()], a.version).lstrip("v"))
+            return
         if a.cmd == "pack":
             print(json.dumps(pack(a.files, a.out, a.commit, a.root), indent=1))
         elif a.cmd == "verify":

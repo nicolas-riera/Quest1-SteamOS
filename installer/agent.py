@@ -13,8 +13,16 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
                                install; one that was interrupted goes on. "wipe" is the user's explicit yes
     POST /update               body {"time"}: update the SteamOS on userdata to the published version
     POST /rollback             body {"time"}: the version before is the one to boot
+    POST /repair               body {"time"}: the version in use made again, all of it, the user's files kept
+    POST /stock                body {"wipe": true, "time"}: Meta's last system again, userdata emptied (installer/blocks.py)
     POST /boot                 nothing changes: "result" then names the boot image of the version in use
     GET  /boot.img             the boot image of the version the last job made (its slot is in "result")
+    GET  /led                  {"rgb": [r, g, b]}: the power LED, as it is right now
+    GET  /parts                what a backup holds: {"id": this headset (a hash), "slot", "chunk", "parts": [{"name", "size",
+                               "used"}]}; GET /chunk?part=NAME&n=N is one piece of it (installer/blocks.py)
+    POST /restore              body {"wipe": true}: userdata is emptied; then PUT /chunk?part=NAME&n=N for each piece, and
+                               then
+                               POST /copied (a backup's end is told so too)
     GET  /tunnel               (Upgrade) a connection the app lends for one download: we send "host:port\n",
                                the app connects there and answers "OK\n", then it carries the bytes
     GET  /events?from=N        {"next": M, "lines": [...], "state"}: the running job's output from line N (the
@@ -22,7 +30,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
     POST /reboot               body {"target": "bootloader" | "" (Android/SteamOS)}
 
 Development: python3 agent.py --listen 127.0.0.1 --port 8077 --userdata FILE_OR_LOOP_DEVICE [--args "--tree DIR ..."]"""
-import argparse, json, os, queue, shlex, socket, subprocess, sys, threading, time
+import argparse, json, math, os, queue, shlex, socket, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -31,6 +39,7 @@ sys.path.insert(0, HERE)
 
 VERSION = 2
 A = None
+B = None  # the partitions, for a backup (installer/blocks.py)
 state = {"job": None, "state": "idle", "rc": None}
 lines, lock = [], threading.Lock()
 
@@ -51,7 +60,7 @@ def size_of(path):
 
 
 def battery():
-    """The headset's charge in % (None elsewhere): the app waits for 50 % before it writes."""
+    """The headset's charge in % (None elsewhere): the app waits for enough of it before it writes."""
     try:
         with open("/sys/class/power_supply/battery/capacity") as f:
             return int(f.read())
@@ -76,18 +85,22 @@ def look():
     system.update({"system": kind}, **more)
 
 
-# --- the power LED: blinks white <-> purple while the headset works, then steady -----------------------------
+# --- the power LED: fades white <-> blue while the headset works, then steady --------------------------------
 # The panels are off for the whole install (micro-init, burn-in), so the LED is the only sign on the headset that
 # it runs. The PMI8998's RGB LED (docs/power-led.md): 0..255 per channel, scaled to Meta's 70/255 like
 # q1-led's default; the kernel's charging triggers are set to none first, or they fight the writes.
 LEDS = "/sys/class/leds"
 LED_TOP = 70
-LED_WHITE, LED_PURPLE = (LED_TOP, LED_TOP, LED_TOP), (LED_TOP, 0, LED_TOP)
+LED_WHITE, LED_BLUE = (LED_TOP, LED_TOP, LED_TOP), (0, 20, LED_TOP)
 LED_DONE, LED_FAILED = (0, LED_TOP, 0), (LED_TOP, 0, 0)
-LED_BLINK_S = 0.5
+LED_FADE_S = 1.2   # white, blue and white again
+LED_TICK_S = 0.04  # 25 colours a second: smooth to the eye, three small writes each
+led_now = LED_WHITE  # what was written last: the app's bar shows it (GET /led)
 
 
 def led_set(rgb):
+    global led_now
+    led_now = rgb
     for ch, v in zip(("red", "green", "blue"), rgb):
         try:
             with open("%s/%s/brightness" % (LEDS, ch), "w") as f:
@@ -105,18 +118,51 @@ def led_take():
             pass
 
 
-def led_blink(done):
-    """White and purple in turn until done is set (the build's end), then steady: green if it worked, red if not."""
+def led_colour(t):
+    """The fade's colour t seconds after its start."""
+    k = 0.5 - 0.5 * math.cos(2 * math.pi * t / LED_FADE_S)
+    return tuple(round(a + (b - a) * k) for a, b in zip(LED_WHITE, LED_BLUE))
+
+
+def led_fade(done):
+    """From white to blue and back until done is set (the work's end), then steady: green if it worked, red if not."""
     led_take()
-    led_set(LED_WHITE)
-    on = False
-    while not done.wait(LED_BLINK_S):
-        on = not on
-        led_set(LED_PURPLE if on else LED_WHITE)
+    start = time.monotonic()
+    while True:
+        led_set(led_colour(time.monotonic() - start))
+        if done.wait(LED_TICK_S):
+            break
     led_set(LED_DONE if state["rc"] in (0, 7) else LED_FAILED)  # 7: up to date already
 
 
-JOBS = ("install", "update", "rollback", "boot")
+JOBS = ("install", "update", "rollback", "boot", "repair", "stock", "backup", "restore")
+copying = None  # a backup or a restore: the PC asks for the pieces, so its end is the PC's to tell
+
+
+def copy_job(name):
+    """The LED fades while the PC copies; it stops by itself when the PC has asked for nothing for a while."""
+    global copying
+    if copying:
+        copying["last"] = time.monotonic()
+        return
+    done = threading.Event()
+    copying = {"done": done, "last": time.monotonic()}
+    state.update(job=name, state="copying", rc=0, result=None, error=None)
+    threading.Thread(target=led_fade, args=(done,), daemon=True).start()
+
+    def watch():
+        while not done.wait(5):
+            if time.monotonic() - copying["last"] > 30:
+                copy_end()
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def copy_end():
+    global copying
+    if copying:
+        copying["done"].set()
+        copying = None
+        state.update(state="done")
 
 
 def run_job(name, cmd, env=None):
@@ -124,7 +170,7 @@ def run_job(name, cmd, env=None):
         lines.append("@agent " + json.dumps({"job": name, "cmd": cmd}))
     done = threading.Event()
     if name in JOBS:
-        threading.Thread(target=led_blink, args=(done,), daemon=True).start()
+        threading.Thread(target=led_fade, args=(done,), daemon=True).start()
     try:
         run_proc(cmd, env)
     finally:
@@ -151,13 +197,14 @@ def run_proc(cmd, env):
     state["state"] = "done" if rc in (0, 7) else "failed"  # 7: up to date already (installer/update.py)
 
 
-def start_job(name, *args):
-    if state["state"] == "running":
+def start_job(name, *args, program="update.py"):
+    if state["state"] == "running" or copying:
         return False
     state.update(job=name, state="running", rc=None, result=None, error=None)
     px = "http://%s:%d" % PROXY
     env = {"http_proxy": px, "https_proxy": px, "HTTP_PROXY": px, "HTTPS_PROXY": px} if A.tunnel else {}
-    cmd = [sys.executable, "-u", os.path.join(HERE, "update.py"), *args, "--device", A.userdata, "--no-boot", *shlex.split(A.args)]
+    cmd = [sys.executable, "-u", os.path.join(HERE, program), *args, "--device", A.userdata, "--no-boot"]
+    cmd += shlex.split(A.args) if program == "update.py" else []
     threading.Thread(target=run_job, args=(name, cmd, env), daemon=True).start()
     return True
 
@@ -279,6 +326,20 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         import bootimg
         u = urlparse(self.path)
+        if u.path == "/led":
+            return self.reply(200, {"rgb": led_now})
+        if u.path in ("/parts", "/chunk"):
+            if state["state"] == "running":
+                return self.reply(409, {"error": "a job is running"})
+            try:
+                if u.path == "/parts":
+                    return self.reply(200, B.parts())
+                q = parse_qs(u.query)
+                data = B.read(q["part"][0], int(q["n"][0]))
+            except (OSError, ValueError, KeyError, B.Error) as e:
+                return self.reply(400, {"error": str(e)})
+            copy_job("backup")
+            return self.send(data)
         if u.path == "/tunnel":  # the PC's way in for our downloads: kept until a proxy client used it
             self.send_response(101)
             self.send_header("Upgrade", "q1tunnel")
@@ -302,13 +363,34 @@ class H(BaseHTTPRequestHandler):
             data = self.boot_image()
             if data is None:
                 return self.reply(409, {"error": "no boot image"})
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self.send(data)
         self.reply(404, {"error": "not found"})
+
+    def send(self, data):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_PUT(self):
+        """A piece of a backup, back to where it was read (POST /restore came first: the user's yes)."""
+        if self.headers.get("Origin"):
+            return self.reply(403, {"error": "not for web pages"})
+        u, n = urlparse(self.path), int(self.headers.get("Content-Length") or 0)
+        if u.path != "/chunk" or n > (5 << 20):
+            self.close_connection = True
+            return self.reply(404, {"error": "not found"})
+        data = self.rfile.read(n)
+        if state["state"] == "running":
+            return self.reply(409, {"error": "a job is running"})
+        try:
+            q = parse_qs(u.query)
+            B.write(q["part"][0], int(q["n"][0]), data)
+        except (OSError, ValueError, KeyError, B.Error) as e:
+            return self.reply(400, {"error": str(e)})
+        copy_job("restore")
+        self.reply(200, {"ok": True})
 
     @staticmethod
     def boot_image():
@@ -329,16 +411,32 @@ class H(BaseHTTPRequestHandler):
         t = b.get("time")
         if t and abs(time.time() - t) > 60:  # no clock at boot (1970): the servers' certificates would not be valid yet
             time.clock_settime(time.CLOCK_REALTIME, t)
-        if u.path in ("/install", "/update", "/rollback", "/boot"):
+        if u.path in ("/restore", "/stock") and b.get("wipe") is not True:
+            return self.reply(403, {"error": "the user has not accepted the wipe"})
+        if u.path == "/restore":
+            if state["state"] == "running":
+                return self.reply(409, {"error": "a job is running"})
+            copy_job("restore")
+            try:
+                B.erase()
+            except (OSError, B.Error) as e:
+                return self.reply(500, {"error": str(e)})
+            return self.reply(200, {"ok": True})
+        if u.path == "/copied":
+            copy_end()
+            return self.reply(200, {"ok": True})
+        if u.path in ("/install", "/update", "/rollback", "/boot", "/repair", "/stock"):
             name, test = u.path[1:], ["--channel", "test"] if b.get("channel") == "test" else []
             if name == "install":
                 if b.get("wipe") is not True:
                     return self.reply(403, {"error": "the user has not accepted the wipe"})
-                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "on" if b.get("logs") == "on" else "off", *test)
+                ok = start_job(name, "fresh", "--accept-wipe", "--logs", "off" if b.get("logs") == "off" else "on", *test)
+            elif name == "stock":
+                ok = start_job(name, "stock", "--accept-wipe", program="blocks.py")
             elif system.get("system") != "steamos":
                 return self.reply(409, {"error": "no SteamOS on this headset"})
             else:
-                ok = start_job(name, {"update": "install"}.get(name, name), *test)
+                ok = start_job(name, *{"update": ["install"], "repair": ["install", "--again", "--whole"]}.get(name, [name]), *test)
             if not ok:
                 return self.reply(409, {"error": "a job is running"})
             return self.reply(202, {"job": name, "state": "running"})
@@ -355,17 +453,24 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    global A
+    global A, B
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--listen", default="192.168.77.1")
     ap.add_argument("--port", type=int, default=8077)
     ap.add_argument("--userdata", help="device (default: the partition named userdata)")
     ap.add_argument("--no-tunnel", dest="tunnel", action="store_false", help="development: this machine's own network")
     ap.add_argument("--args", default="", help="development: more arguments for update.py")
+    ap.add_argument("--parts", help="development: a folder with files in place of the partitions (boot_a, system_a...)")
     A = ap.parse_args()
+    if A.parts:
+        import bootimg
+        bootimg.PARTS = A.parts
     A.userdata = A.userdata or userdata_dev()
     if not A.userdata:
         sys.exit("no userdata partition")
+    import blocks
+    B = blocks.Blocks(A.userdata)
+    B.Error = blocks.Error
     look()
     threading.Thread(target=proxy_server, daemon=True).start()
     ThreadingHTTPServer((A.listen, A.port), H).serve_forever()

@@ -278,6 +278,8 @@ NULL` at each open). The `quest1-output` node is now always running (`node.alway
 `session.suspend-timeout-seconds = 0`, `node.pause-on-idle = false`): the PCM stays open and plays silence
 between sounds (PipeWire ~0 % CPU).
 
+Since 2026-12-23 it is closed while the headset sleeps: it kept the audio DSP, and with it the whole SoC, awake (docs/sleep.md).
+
 ## 2026-11-08 (night): Steam's sounds starved of CPU; the ADSP's receive thread at FIFO 1
 
 The user still heard crackles while Steam worked. Two threads on the way of a sound waited for a CPU:

@@ -26,6 +26,8 @@ COMPONENTS = {
                                   "installer/test_agent_led.py"], build=None,
                             tests=["installer/test_agent_led.py", "tests/test_agent.py"],
                             headset="the micro Linux, the LED, the USB network"),
+    "installer-blocks": dict(owns=["installer/blocks.py"], build=None, tests=["tests/test_installer_blocks.py"],
+                             headset="a backup, a restore and the return to stock (docs/app.md)"),
     "installer-parts": dict(owns=["installer/parts.py", "installer/ext4read.py", "installer/btrfsread.py",
                                   "installer/frame_ota.py", "installer/payload.py", "installer/treecopy.py", "installer/q1net.py",
                                   "installer/sources.json", "installer/meta-exclude.txt", "installer/slim.txt"], build=None,
@@ -36,7 +38,7 @@ COMPONENTS = {
                                    "device/holo-update.sh"], build=None,
                              tests=["tests/test_update.py", "tests/test_update_steam.py"],
                              headset="an update from one release to the next, a version that does not start, the boot partitions"),
-    "app": dict(owns=["app/"], build="go", tests=[], headset="the flash, on a real Quest 1"),
+    "app": dict(owns=["app/"], build="cargo", tests=[], headset="an installation, a backup and a restore, on a real Quest 1"),
     # --- native code: the driver, the layer, Monado ------------------------------------------------------------
     "steamvr-driver": dict(owns=["src/steamvr-quest1/"], build="sdk", lang=CXX,
                            entries=[("src/steamvr-quest1/driver_quest1.cpp", ["-std=c++17"]),
@@ -65,6 +67,7 @@ COMPONENTS = {
                                 "src/vklayer-steamvr/test_blackhold.c",
                                 "src/vklayer-steamvr/test_import_twin.c", "src/vklayer-steamvr/test_logcap.c",
                                 "src/vklayer-steamvr/test_gpu_ring.c", "src/vklayer-steamvr/test_sameupdate.c",
+                                "src/vklayer-steamvr/test_readback_direct.c",
                                 "src/vklayer-steamvr/test_layouts.c", "src/vklayer-steamvr/test_vblank_phase.c",
                                 "tests/test_layer_bounds.py", "tests/test_boot_investigations.py",
                                 "tests/test_vulkan_submit.py"],
@@ -128,6 +131,8 @@ COMPONENTS = {
                     entries=[("src/memtrim/quest1_memtrim.c", ["-std=gnu11"])],
                     tests=["src/memtrim/test_holder_code.c"],
                     headset="Steam's memory use"),
+    "smblinks": dict(owns=["src/smblinks/"], build="host", lang=C, entries=[("src/smblinks/smblinks.c", ["-std=gnu11"])],
+                     tests=["src/smblinks/test_smblinks.c"], headset="nothing: tried against Samba on a PC (docs/pc-access.md)"),
     "q1pmclient": dict(owns=["src/q1pmclient/"], build="host", lang=C,
                        entries=[("src/q1pmclient/quest1_pmclient.c", ["-std=gnu11"])],
                        tests=["tests/test_boot_units.py"], headset="wlan0's time at boot (Meta's cnss-daemon)"),
@@ -180,8 +185,8 @@ COMPONENTS = {
     "q1qam": dict(owns=["src/q1qam/", "src/chromium-hwvideo/"], build=None, tests=["tests/test_q1qam_inject.py", "tests/test_q1qam_retry.py",
                                                                                    "tests/test_unworn_mute.py"], headset="Steam's UI"),
     # --- system setup and tools --------------------------------------------------------------------------------
-    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py"], headset="every script runs on the headset only"),
-    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py"],
+    "device": dict(owns=["device/"], build=None, tests=["tests/test_battery_times.py", "tests/test_sleep.py", "tests/test_holo_audio.py", "tests/test_steam_update.py", "tests/test_mains.py", "tests/test_log_switch.py", "tests/test_shmclean.py", "tests/test_boot_network.py", "tests/test_boot_units.py", "tests/test_steamui_patch.py", "tests/test_pc_access.py"], headset="every script runs on the headset only"),
+    "boot": dict(owns=["initrd/", "kernel/", "recon/"], build="holo", tests=["tests/test_charger_mode.py", "tests/test_usb_gadget.py", "tests/test_lse_emul.py", "tests/test_boot_units.py", "tests/test_boot_investigations.py"],
                  headset="booting it (fastboot boot)"),
     "tools": dict(owns=["tools/"], build=None, tests=["tests/test_roomview_watch.py", "tests/test_boot_investigations.py", "tests/test_camrec.py",
                                                       "tools/headset-dev/test_wmrrec.c"], headset=None),
@@ -215,7 +220,7 @@ def owner(path):
 
 
 def gap_report():
-    rows, levels = [], {"host": 0, "sdk": 0, "holo": 0, "go": 0, None: 0}
+    rows, levels = [], {"host": 0, "sdk": 0, "holo": 0, "cargo": 0, None: 0}
     for name, c in sorted(COMPONENTS.items()):
         levels[c["build"]] += 1
         rows.append((name, c["build"] or "-", len(c["tests"]), c.get("headset") or ""))
@@ -226,7 +231,7 @@ def gap_report():
     out.append("")
     out.append("%d components: %d with a unit test, %d without" % (len(COMPONENTS), tested, len(COMPONENTS) - tested))
     out.append("compile check on a PC: %d host, %d with the public SDKs, %d Go; %d only in prebuilt.yml (Holo root);"
-               " %d nothing to build" % (levels["host"], levels["sdk"], levels["go"], levels["holo"], levels[None]))
+               " %d nothing to build" % (levels["host"], levels["sdk"], levels["cargo"], levels["holo"], levels[None]))
     return "\n".join(out)
 
 

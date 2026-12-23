@@ -12,6 +12,6 @@
 		"reduceBlackSmear": false,
 		"mainsFrequency": 0,
 		"wakeOnPutOn": true,
-		"logs": false
+		"logs": true
 	}
 }

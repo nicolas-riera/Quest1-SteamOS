@@ -24,9 +24,9 @@ class LedTest(unittest.TestCase):
             os.makedirs(os.path.join(self.leds, ch))
             self.write(ch, "trigger", "battery-charging")
             self.write(ch, "brightness", "0")
-        self.saved = (agent.LEDS, agent.LED_BLINK_S, dict(agent.state))
+        self.saved = (agent.LEDS, agent.LED_FADE_S, dict(agent.state))
         agent.LEDS = self.leds
-        agent.LED_BLINK_S = 0.02
+        agent.LED_FADE_S = 0.2
         self.seen = set()
         self.stop = threading.Event()
         self.watcher = threading.Thread(target=self.watch, daemon=True)
@@ -35,7 +35,7 @@ class LedTest(unittest.TestCase):
     def tearDown(self):
         self.stop.set()
         self.watcher.join(5)
-        agent.LEDS, agent.LED_BLINK_S = self.saved[0], self.saved[1]
+        agent.LEDS, agent.LED_FADE_S = self.saved[0], self.saved[1]
         agent.state.clear()
         agent.state.update(self.saved[2])
         self.tmp.cleanup()
@@ -73,12 +73,15 @@ class LedTest(unittest.TestCase):
     def job(self, code):
         return [sys.executable, "-c", code]
 
-    def test_build_blinks_then_green(self):
+    def test_build_fades_then_green(self):
         agent.run_job("install", self.job("import time; time.sleep(0.5)"))
         self.assertEqual(agent.state["rc"], 0)
         self.wait_rgb(agent.LED_DONE)
         self.assertIn(agent.LED_WHITE, self.seen)
-        self.assertIn(agent.LED_PURPLE, self.seen)
+        # colours on the way, not two that take turns; the app shows the last one written
+        self.assertGreater(len(self.seen), 4)
+        self.assertTrue(all(c[2] == agent.LED_TOP for c in self.seen - {(0, 0, 0), agent.LED_DONE} if c[2] > c[0]))
+        self.assertEqual(agent.led_now, agent.LED_DONE)
         for ch in CHANNELS:
             self.assertEqual(self.read(ch, "trigger"), "none")
 
@@ -95,8 +98,14 @@ class LedTest(unittest.TestCase):
         for ch in CHANNELS:
             self.assertEqual(self.read(ch, "trigger"), "battery-charging")
 
+    def test_the_fade(self):
+        agent.LED_FADE_S = 1.0
+        self.assertEqual(agent.led_colour(0), agent.LED_WHITE)
+        self.assertEqual(agent.led_colour(0.5), agent.LED_BLUE)
+        self.assertEqual(agent.led_colour(1.0), agent.LED_WHITE)
+
     def test_colours_scaled_to_top(self):
-        for c in (agent.LED_WHITE, agent.LED_PURPLE, agent.LED_DONE, agent.LED_FAILED):
+        for c in (agent.LED_WHITE, agent.LED_BLUE, agent.LED_DONE, agent.LED_FAILED):
             self.assertTrue(all(0 <= v <= agent.LED_TOP <= 255 for v in c), c)
 
     def test_no_led_files(self):

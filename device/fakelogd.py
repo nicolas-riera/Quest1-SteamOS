@@ -33,6 +33,28 @@ min_pr = 2 + prio.index(os.environ.get('FAKELOGD_LEVEL', 'W')[:1].upper() or 'W'
 BURST, WINDOW = 20, 10.0
 window = {}  # tag -> [window start, lines printed, lines dropped]
 
+# 2026-12-23, logs on for everybody: 29 700 lines in 6 h, the same few over and over (5700 "failed to extrapolate
+# controller tracking state", 5400 "No tracked objects initialized"...). A line that only differs by its numbers is
+# written once in REPEAT seconds; the next one says how many there were.
+REPEAT, SEEN_MAX = 600.0, 1000
+seen = {}  # (tag, message without its numbers) -> [last written, more since]
+numbers_re = re.compile(r'0x[0-9a-fA-F]+|\d+')
+
+
+def repeat(tag, msg, now):
+    """None: this line is a repeat, leave it out. Else what to add to it."""
+    key = (tag, numbers_re.sub('N', msg))
+    e = seen.get(key)
+    if e and now - e[0] < REPEAT:
+        e[1] += 1
+        return None
+    more = ' (%d more like it in %.0f s)' % (e[1], now - e[0]) if e and e[1] else ''
+    if len(seen) >= SEEN_MAX:
+        seen.clear()
+    seen[key] = [now, 0]
+    return more
+
+
 MAPLOG = '/var/log/quest1-map.log'  # shared with q1anchord
 # 2026-12-01: 1 MB covered only ~6 hours: the engine's health monitor repeats "Map tracking did not run", "Performing big
 # search" and "Perceptual HM" lines (each a throttled count) about once a second whenever map tracking struggles, ~65 %
@@ -159,6 +181,9 @@ def handle(d):
     if pr < min_pr:
         return
     now = time.monotonic()
+    more = repeat(tag, msg, now)
+    if more is None:
+        return
     w = window.get(tag)
     if w is None or now - w[0] >= WINDOW:
         if w and w[2]:
@@ -168,7 +193,7 @@ def handle(d):
         w[2] += 1
         return
     w[1] += 1
-    print('%s/%s: %s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip()), flush=True)
+    print('%s/%s: %s%s' % (prio[pr - 2] if 2 <= pr <= 7 else '?', tag, msg.rstrip(), more), flush=True)
 
 
 # Read in batches, at most 5 times a second (2026-12-04, measured with /proc/<pid>/schedstat): woken for each of the

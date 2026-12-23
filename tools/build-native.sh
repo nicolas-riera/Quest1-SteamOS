@@ -16,8 +16,8 @@
 #                      libquest1_v4l2.so and libquest1_vlcfix.so (src/v4l2shim), libquest1_rpspectator.so, libquest1_gamescopeid.so,
 #                      libquest1_texhold.so (src/texhold), libquest1_steamhold.so (src/steamhold),
 #                      dri/quest1_drv_video.so and libquest1_gbm.so (src/vaapi),
-#                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), qt6/plugins/ksystemstats (src/ksysgpu),
-#                      ladspa/quest1_denoise.so (src/q1denoise)
+#                      libquest1_memtrim.so (src/memtrim), libquest1_sdpmtu.so (src/btsdpmtu), libquest1_smblinks.so (src/smblinks),
+#                      qt6/plugins/ksystemstats (src/ksysgpu), ladspa/quest1_denoise.so (src/q1denoise)
 #   /usr/local/share/quest1/chromium-hwvideo   the Flatpak Chromium's extension (src/chromium-hwvideo)
 #   /usr/local/sbin/q1-memguard (src/memguard), /usr/local/sbin/q1-led (src/q1led)
 #   /usr/local/sbin/mount.exfat-fuse (fuse-exfat), /usr/local/bin/ntfs-3g   USB drives in exFAT and NTFS
@@ -148,6 +148,8 @@ cc -O2 -fPIC -shared -fvisibility=hidden -Wextra -o $D/usr/local/lib/libquest1_r
 # Steam's UI renderers give the heap they freed back to the system (preloaded by steam-q1)
 cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/libquest1_memtrim.so \
 	memtrim/quest1_memtrim.c -ldl -lpthread
+# the headset's files on the PC: links are never followed when a folder is deleted (preloaded into smbd by quest1-pc)
+cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/libquest1_smblinks.so smblinks/smblinks.c -ldl
 # bluetoothd's SDP channels with a large MTU: the WMR controllers' records in one answer (device/holo-bluetooth.sh)
 cc -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -Wall -Wextra -o $D/usr/local/lib/libquest1_sdpmtu.so \
 	btsdpmtu/quest1_sdpmtu.c -ldl

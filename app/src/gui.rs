@@ -1,0 +1,1662 @@
+//! The graphical app: takes what the engine says to the pages, and what the pages ask to the engine. Everything here runs on the
+//! window's thread; the works run on their own and come back through `post`.
+use crate::engine::work::{self, Course, Facts, Work};
+use crate::engine::{self, Event, Fault, Stop, Tell, backup, headset, scan, web};
+use crate::lang::{self, bytes, t, tf};
+use crate::settings::{self, Known, Running, Settings};
+use crate::ui::{App, CheckLine, Choice, Device, Headset, Look, Main, Page, Part, Stop as StopKind, T, Theme};
+use crate::{covers, film, logs, sys};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel, Weak};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// What runs on the headset at the moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Job {
+    Install,
+    Backup,
+    Repair,
+    Rollback,
+    /// Back to Horizon OS, from a backup or as new.
+    Horizon,
+}
+
+struct State {
+    ui: Weak<Main>,
+    settings: Settings,
+    page: Page,
+    // the two views that take turns (ui/main.slint)
+    place: f32,
+    risen: f32,
+    front_b: bool,
+
+    seen: scan::Seen,
+    pick: Option<scan::Device>,
+    listed: Vec<scan::Device>,
+    facts: Facts,
+    build: String,
+    free: Option<u64>,
+    net: Option<bool>,
+    looking: bool,
+    back_by: Option<Instant>, // its bootloader is being read: it leaves, and is not expected before this
+    estimate: Option<u64>,
+    backup: Option<PathBuf>,
+    again: bool, // SteamOS is on the headset, and installed again from the page Help
+
+    job: Option<(Job, Stop)>,
+    course: Course,
+    since: Instant,
+    log: Vec<String>,
+    parts: Rc<VecModel<Part>>,
+    meter: (u64, u64, Instant, f64, f64),
+    unplugged: bool,
+    wall: Stop,
+
+    known: Option<headset::State>,
+    asked: Option<Instant>, // when the headset's state was last asked for
+    release: Option<web::Release>,
+    release_for: Option<(web::Channel, Instant)>,
+    picked_backup: Option<PathBuf>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the state, on the window's thread, now.
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+/// Runs `f` with the state, on the window's thread, soon. From any thread.
+fn post(f: impl FnOnce(&mut State) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with(f);
+    });
+}
+
+fn model<X: Clone + 'static>(v: Vec<X>) -> ModelRc<X> {
+    ModelRc::new(VecModel::from(v))
+}
+
+pub fn languages() -> Vec<SharedString> {
+    std::iter::once(t("language-system")).chain(lang::all().into_iter().map(|l| l.1)).map(Into::into).collect()
+}
+
+/// Every string of the pages, in the language chosen.
+pub fn speak(ui: &Main) {
+    lang::fill(&ui.global::<T>(), t);
+    ui.global::<App>().set_languages(model(languages()));
+}
+
+pub fn look(ui: &Main, n: i32) {
+    ui.global::<Theme>().set_look(match n {
+        1 => Look::Dark,
+        2 => Look::Light,
+        _ => Look::System,
+    });
+}
+
+/// Where a page stands on the way through an installation: (part, how far in it), (0, 0) outside of it.
+fn stage(p: Page, value: f32) -> (i32, f32) {
+    match p {
+        Page::Driver | Page::Connect => (1, 0.1),
+        Page::Choose | Page::Wrong => (1, 0.35),
+        Page::Checks => (1, 0.7),
+        Page::Locked => (1, 0.8),
+        Page::Backup => (2, 0.1),
+        Page::BackingUp | Page::BackupStopped => (2, 0.1 + value * 0.9),
+        Page::Confirm => (3, 0.6),
+        Page::Installing | Page::Stopped => (4, value),
+        Page::Done => (4, 1.0),
+        _ => (0, 0.0),
+    }
+}
+
+/// The parts of a bar.
+pub fn parts(c: &Course, works: bool) -> Vec<Part> {
+    (0..c.steps.len()).map(|i| Part { weight: c.steps[i].1 as f32, fill: c.fill(i) as f32, working: works && !c.ended && i == c.at }).collect()
+}
+
+fn percent(v: f64) -> String {
+    format!("{} %", (v * 100.0) as u32)
+}
+
+fn remains(seconds: f64) -> String {
+    let m = (seconds / 60.0).round() as u32;
+    if m > 1 { tf("remains", &[&m.to_string()]) } else { t("remains-one") }
+}
+
+fn hex_end(serial: &str) -> &str {
+    &serial[serial.len().saturating_sub(4)..]
+}
+
+impl State {
+    fn ui(&self) -> Main {
+        self.ui.upgrade().expect("the window lives as long as its thread")
+    }
+
+    fn channel(&self) -> web::Channel {
+        if self.settings.test_versions { web::Channel::Test } else { web::Channel::Stable }
+    }
+
+    // --- pages ---------------------------------------------------------------------------------------------------------------
+
+    /// way: 1 forward, -1 back, 0 something nobody asked for (it fades in where the page was).
+    fn turn(&mut self, to: Page, way: i32) {
+        if to == self.page {
+            return;
+        }
+        self.page = to;
+        let ui = self.ui();
+        self.front_b = !self.front_b;
+        if way == 0 {
+            self.risen += 1.0;
+        } else {
+            self.place += way as f32;
+        }
+        let (slot, born) = (self.place, self.risen);
+        if self.front_b {
+            ui.set_page_b(to);
+            ui.set_slot_b(slot);
+            ui.set_born_b(born);
+        } else {
+            ui.set_page_a(to);
+            ui.set_slot_a(slot);
+            ui.set_born_a(born);
+        }
+        if way == 0 {
+            // the page that was there goes at once: nothing slides
+            if self.front_b { ui.set_page_a(Page::None) } else { ui.set_page_b(Page::None) }
+        }
+        ui.set_front_b(self.front_b);
+        ui.set_place(self.place);
+        ui.set_risen(self.risen);
+        // the one that left is forgotten once it is out of sight
+        slint::Timer::single_shot(Duration::from_millis(450), move || {
+            with(|s| {
+                if s.page == to {
+                    let ui = s.ui();
+                    if s.front_b { ui.set_page_a(Page::None) } else { ui.set_page_b(Page::None) }
+                }
+            });
+        });
+        logs::line(&format!("page {to:?}"));
+        self.bars();
+        self.walls();
+        if matches!(to, Page::Headset | Page::Update | Page::Help) {
+            self.asked = None;
+            self.headset();
+        }
+    }
+
+    /// The four parts at the top.
+    fn bars(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let (step, value) = stage(self.page, self.course.value() as f32);
+        a.set_step(step);
+        a.set_step_value(value);
+        a.set_step_works(matches!(self.page, Page::BackingUp | Page::Installing));
+        a.set_step_failed(
+            matches!(self.page, Page::Wrong | Page::Locked | Page::BackupStopped | Page::Stopped) || (self.page == Page::Checks && self.failing()),
+        );
+        a.set_locked_open(self.job.as_ref().is_some_and(|(j, _)| *j != Job::Backup));
+    }
+
+    /// The covers show behind a backup and an installation, never elsewhere.
+    fn walls(&self) {
+        let on = matches!(self.page, Page::BackingUp | Page::Installing);
+        self.ui().global::<App>().set_wall_opacity(if on { 0.3 } else { 0.0 });
+    }
+
+    fn cover(&mut self, get: impl FnOnce(&Stop) -> Vec<covers::Picture> + Send + 'static) {
+        self.wall.stop();
+        self.wall = Stop::default();
+        let stop = self.wall.clone();
+        std::thread::spawn(move || {
+            let w = get(&stop);
+            if stop.check().is_ok() && !w.is_empty() {
+                post(move |s| {
+                    let v: Vec<Image> = w.into_iter().map(Image::from_rgba8).collect();
+                    s.ui().global::<App>().set_wall(model(v));
+                });
+            }
+        });
+    }
+
+    fn flash(&self, text: String) {
+        let ui = self.ui();
+        ui.global::<App>().set_flash(text.clone().into());
+        let weak = self.ui.clone();
+        slint::Timer::single_shot(Duration::from_millis(3500), move || {
+            if let Some(ui) = weak.upgrade()
+                && ui.global::<App>().get_flash() == text.as_str()
+            {
+                ui.global::<App>().set_flash("".into());
+            }
+        });
+    }
+
+    // --- what is plugged in -----------------------------------------------------------------------------------------------------
+
+    fn saw(&mut self, seen: scan::Seen) {
+        let there = |s: &scan::Seen| (s.steamos == headset::Link::On, s.devices.iter().any(|d| d.is_quest() && d.mode == scan::Mode::Bootloader));
+        let news = there(&self.seen) != there(&seen);
+        self.seen = seen;
+        match self.page {
+            Page::Connect | Page::Choose | Page::Wrong | Page::Driver => self.connect(),
+            Page::Checks => self.check(),
+            Page::BackupStopped if self.unplugged && self.job.is_none() && self.here() => self.back_up(),
+            Page::Stopped if self.unplugged && self.job.is_none() && (self.here() || self.seen.installer) => self.install(),
+            Page::Headset | Page::Update | Page::Help => self.headset(),
+            // (only when that changes: the page can be read with a headset that runs)
+            Page::Dead if news && (self.seen.steamos == headset::Link::On || self.quest().is_some_and(|d| d.mode == scan::Mode::Bootloader)) => {
+                let to = if self.seen.steamos == headset::Link::On { Page::Headset } else { Page::Help };
+                self.turn(to, 0);
+            }
+            _ => {}
+        }
+    }
+
+    /// The headset in hand is plugged in.
+    fn here(&self) -> bool {
+        self.pick.as_ref().is_some_and(|p| self.seen.devices.iter().any(|d| d.serial == p.serial))
+    }
+
+    fn quest(&self) -> Option<&scan::Device> {
+        self.seen.devices.iter().find(|d| d.is_quest())
+    }
+
+    fn connect(&mut self) {
+        if self.seen.steamos == headset::Link::On {
+            // it runs SteamOS already: nothing to install, its own page
+            self.settings.installed = true;
+            settings::save(&self.settings);
+            self.turn(Page::Headset, 1);
+            return;
+        }
+        let ready: Vec<_> = self.seen.devices.iter().filter(|d| d.is_quest()).cloned().collect();
+        let others: Vec<_> = self.seen.devices.iter().filter(|d| !d.product.is_empty() && !d.is_quest()).cloned().collect();
+        let asking = self.seen.devices.iter().any(|d| d.mode == scan::Mode::Asking);
+        self.ui().global::<App>().set_usb_denied(self.seen.devices.iter().any(|d| d.mode == scan::Mode::Denied));
+        match ready.len() {
+            0 if others.is_empty() || asking => {
+                let lost = !sys::has_driver() && self.seen.devices.is_empty();
+                if self.page != Page::Driver && !(lost && self.page == Page::Connect) {
+                    self.turn(Page::Connect, 0);
+                }
+                if lost && self.page == Page::Connect {
+                    self.driver();
+                }
+            }
+            0 => {
+                let names: Vec<_> = others.iter().map(scan::title).collect();
+                self.ui().global::<App>().set_wrong_name(tf("wrong-text", &[&names.join(", ")]).into());
+                self.turn(Page::Wrong, 0);
+            }
+            1 if self.page != Page::Choose => self.take(ready[0].clone()),
+            _ => {
+                let mut all = ready;
+                all.extend(others);
+                if self.listed != all {
+                    let ui = self.ui();
+                    let a = ui.global::<App>();
+                    let old = self.listed.get(a.get_device_index().max(0) as usize).map(|d| d.serial.clone());
+                    let at = all.iter().position(|d| Some(&d.serial) == old.as_ref() && d.is_quest()).or(all.iter().position(|d| d.is_quest()));
+                    a.set_devices(model(all.iter().map(row).collect()));
+                    a.set_device_index(at.map_or(-1, |i| i as i32));
+                    self.listed = all;
+                }
+                self.turn(Page::Choose, 0);
+            }
+        }
+    }
+
+    fn take(&mut self, d: scan::Device) {
+        if self.pick.as_ref().is_none_or(|p| p.serial != d.serial) {
+            self.facts = Facts::default();
+            self.build.clear();
+            self.estimate = None;
+        }
+        self.facts.storage = d.storage.max(self.facts.storage);
+        logs::line(&format!("headset {} GB, {:?}", d.storage, d.mode));
+        self.pick = Some(d);
+        self.net = None;
+        self.listed.clear();
+        self.show_checks();
+        self.turn(Page::Checks, 1);
+        self.check();
+    }
+
+    // --- the checks ----------------------------------------------------------------------------------------------------------------
+
+    fn list(&self) -> Vec<work::Check> {
+        work::checks(&self.facts, self.free, self.net)
+    }
+
+    fn failing(&self) -> bool {
+        self.list().iter().any(|c| c.ok == Some(false))
+    }
+
+    fn show_checks(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let l = self.list();
+        let rows = l.iter().map(|c| CheckLine {
+            name: t(&format!("check-{}", c.id)).into(),
+            value: c.value.clone().into(),
+            help: c.help.clone().into(),
+            ok: c.ok == Some(true),
+            busy: c.ok.is_none(),
+        });
+        a.set_checks(model(rows.collect()));
+        a.set_checks_ok(l.iter().all(|c| c.ok == Some(true)));
+        self.bars();
+    }
+
+    /// Looks again at everything, all the time: what gets fixed turns green by itself.
+    fn check(&mut self) {
+        if self.looking {
+            return;
+        }
+        let Some(d) = self.pick.clone().and_then(|p| self.seen.devices.iter().find(|d| d.serial == p.serial).cloned()) else {
+            if self.back_by.is_none_or(|t| t < Instant::now()) {
+                self.turn(Page::Connect, -1);
+            }
+            return;
+        };
+        self.pick = Some(d.clone());
+        self.looking = true;
+        let (peek, need) = (self.facts.unlocked.is_none(), self.estimate.is_none());
+        if peek {
+            self.back_by = Some(Instant::now() + Duration::from_secs(180));
+        }
+        let stop = Stop::default();
+        std::thread::spawn(move || {
+            let online = std::thread::spawn(web::online);
+            let free = sys::free_space(&sys::cache_dir());
+            let battery = work::battery(&d);
+            let size = if need { backup::estimate(&d) } else { None };
+            let build = if peek { engine::tools::getprop(&d.serial, "ro.build.fingerprint") } else { String::new() };
+            let net = online.join().ok();
+            post(move |s| {
+                s.free = free;
+                s.net = net;
+                s.facts.battery = battery.or(s.facts.battery);
+                s.estimate = size.or(s.estimate);
+                if !build.is_empty() {
+                    s.build = build;
+                }
+                if s.page == Page::Checks {
+                    s.show_checks();
+                }
+            });
+            // last, for the headset leaves for a while
+            let unlocked = if peek { work::unlocked(&d, &stop).ok() } else { None };
+            post(move |s| {
+                s.looking = false;
+                s.facts.unlocked = unlocked.or(s.facts.unlocked);
+                if s.page != Page::Checks {
+                    return;
+                }
+                s.show_checks();
+                if s.facts.unlocked == Some(false) {
+                    s.turn(Page::Locked, 0);
+                }
+            });
+        });
+    }
+
+    fn driver(&mut self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_job_state(t("driver-none").into());
+        a.set_job_detail("".into());
+        a.set_job_value(0.0);
+        a.set_job_works(false);
+        a.set_job_done(false);
+        self.turn(Page::Driver, 0);
+    }
+
+    // --- the backup ----------------------------------------------------------------------------------------------------------------
+
+    fn show_backup(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let size = self.estimate;
+        a.set_backup_size(size.map_or("…".into(), |n| tf("at-most", &[&bytes(n)])).into());
+        // (measured on the cable: see docs/app.md)
+        a.set_backup_time(size.map_or("…".into(), |n| tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])).into());
+        a.set_backup_dir(short(&self.settings.backups).into());
+        a.set_backup_made(self.backup.is_some());
+    }
+
+    fn back_up(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        // (none was picked when one that runs SteamOS is installed again: it says who it is in its bootloader)
+        let any = scan::Device { serial: String::new(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 };
+        let d = self.pick.clone().unwrap_or(any);
+        self.start(
+            Job::Backup,
+            &[("files", 10.0), ("boot", 20.0), ("copy", self.estimate.unwrap_or(20_000_000_000) as f64 / backup::SPEED as f64), ("check", 40.0)],
+        );
+        self.turn(Page::BackingUp, 1);
+        let (folder, build) = (self.settings.backups.clone(), self.build.clone());
+        let in_android = d.mode == scan::Mode::Android;
+        let work = self.work(d.serial.clone());
+        std::thread::spawn(move || {
+            let _awake = sys::keep_awake();
+            // the headset's own games, asked for while Android still runs on it
+            if in_android {
+                let w = covers::meta(&d.serial, &work.stop);
+                post(move |s| {
+                    if !w.is_empty() {
+                        s.ui().global::<App>().set_wall(model(w.into_iter().map(Image::from_rgba8).collect::<Vec<_>>()));
+                    }
+                });
+            }
+            let r = work.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: work.tell.clone(), stop: work.stop.clone() }.save(&folder, &build));
+            post(move |s| s.backed_up(r));
+        });
+    }
+
+    fn backed_up(&mut self, r: engine::Res<PathBuf>) {
+        self.job = None;
+        match r {
+            Ok(p) => {
+                logs::line("backup made and checked");
+                self.settings.last_backup = Some(p.clone());
+                settings::save(&self.settings);
+                self.backup = Some(p);
+                self.show_backup();
+                self.turn(Page::Confirm, 1);
+            }
+            Err(Fault::Cancelled) => {
+                std::thread::spawn(work::leave);
+                self.back_by = Some(Instant::now() + Duration::from_secs(180));
+                if self.page == Page::BackingUp {
+                    self.turn(Page::Backup, -1);
+                }
+            }
+            Err(e) => {
+                logs::line(&format!("backup: {e}"));
+                let folder = self.settings.backups.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let (why, help) = match &e {
+                    Fault::Room(n) => (tf("backup-full", &[&folder]), tf("backup-full-help", &[&bytes(*n)])),
+                    e => (e.to_string(), String::new()),
+                };
+                self.backup_stopped(false, why, help);
+            }
+        }
+    }
+
+    fn backup_stopped(&mut self, unplugged: bool, why: String, help: String) {
+        self.unplugged = unplugged;
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_backup_unplugged(unplugged);
+        a.set_backup_why(why.into());
+        a.set_backup_help(help.into());
+        self.turn(Page::BackupStopped, 0);
+    }
+
+    // --- the long works --------------------------------------------------------------------------------------------------------------
+
+    fn start(&mut self, job: Job, steps: &[(&str, f64)]) {
+        self.job = Some((job, Stop::default()));
+        self.course = Course::new(steps);
+        self.since = Instant::now();
+        self.log.clear();
+        self.unplugged = false;
+        self.parts.set_vec(parts(&self.course, true));
+        logs::line(&format!("{job:?} starts"));
+        self.show_course();
+    }
+
+    /// The engine's side of the job that was just started: what happens there comes back here.
+    fn work(&self, serial: String) -> Work {
+        let tell: Tell = Arc::new(|e| {
+            // progress and the LED come many times a second: only the last of them matters
+            static LED: Mutex<Option<Option<[u8; 3]>>> = Mutex::new(None);
+            static LAST: Mutex<Option<Event>> = Mutex::new(None);
+            match e {
+                Event::Led(c) => {
+                    if LED.lock().unwrap().replace(c).is_none() {
+                        post(|s| {
+                            let c = LED.lock().unwrap().take().flatten();
+                            s.led(c);
+                        });
+                    }
+                }
+                Event::Progress(..) => {
+                    if LAST.lock().unwrap().replace(e).is_none() {
+                        post(|s| {
+                            if let Some(e) = LAST.lock().unwrap().take() {
+                                s.event(e);
+                            }
+                        });
+                    }
+                }
+                e => post(move |s| s.event(e)),
+            }
+        });
+        let stop = self.job.as_ref().map(|j| j.1.clone()).unwrap_or_default();
+        Work { serial, channel: self.channel(), logs: true, tell, stop }
+    }
+
+    fn led(&self, c: Option<[u8; 3]>) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_led_live(c.is_some());
+        if let Some(c) = c {
+            let [r, g, b] = shown(c);
+            a.set_led(slint::Color::from_rgb_u8(r, g, b));
+        }
+    }
+
+    fn event(&mut self, e: Event) {
+        if self.job.is_none() {
+            return;
+        }
+        match &e {
+            Event::Lost(lost) => return self.lost(*lost),
+            Event::Log(l) => self.note(l.clone()),
+            Event::Start(n) => self.note(t(&format!("step-{n}"))),
+            Event::Done(n) => self.note(tf("line-done", &[&step_name(n)])),
+            _ => {}
+        }
+        let before = self.course.at;
+        self.course.event(&e);
+        if let (Some((Job::Install, _)), true) = (&self.job, before != self.course.at || matches!(e, Event::Start(_))) {
+            self.remember();
+        }
+        self.show_course();
+    }
+
+    fn remember(&self) {
+        let r = Running {
+            serial: self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default(),
+            test: self.settings.test_versions,
+            step: self.course.step().into(),
+            percent: (self.course.value() * 100.0) as u32,
+            backup: self.backup.clone(),
+        };
+        settings::set_running(Some(&r));
+    }
+
+    fn note(&mut self, l: String) {
+        logs::line(&l);
+        self.log.push(logs::Stamp(self.since).line(&l));
+        if self.log.len() > 400 {
+            self.log.drain(..100);
+        }
+        self.ui().global::<App>().set_log(self.log.join("\n").into());
+    }
+
+    fn show_course(&mut self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let c = &self.course;
+        let new = parts(c, self.job.is_some() && !self.unplugged);
+        if new.len() != slint::Model::row_count(&*self.parts) {
+            self.parts.set_vec(new);
+        } else {
+            for (i, p) in new.into_iter().enumerate() {
+                if slint::Model::row_data(&*self.parts, i).as_ref() != Some(&p) {
+                    slint::Model::set_row_data(&*self.parts, i, p);
+                }
+            }
+        }
+        a.set_value(c.value() as f32);
+        a.set_percent(percent(c.value()).into());
+        a.set_remains(if c.ended { "".into() } else { remains(c.left(self.since.elapsed().as_secs_f64())).into() });
+        a.set_step_name(step_name(c.step()).into());
+        // seconds of a wait and percents of a battery are no sizes
+        let sized = c.total > 1_000_000;
+        a.set_step_detail(if sized { tf("of", &[&bytes(c.done), &bytes(c.total)]) } else { String::new() }.into());
+        self.cable();
+        self.bars();
+    }
+
+    /// What goes through the cable, twice a second.
+    fn cable(&mut self) {
+        let (out, back) = (engine::agent::CABLE.out.load(Ordering::Relaxed), engine::agent::CABLE.back.load(Ordering::Relaxed));
+        let dt = self.meter.2.elapsed().as_secs_f64();
+        if dt >= 0.5 {
+            let smooth = |old: f64, new: f64| if new == 0.0 && old < 2e3 { 0.0 } else { old * 0.5 + new * 0.5 };
+            self.meter =
+                (out, back, Instant::now(), smooth(self.meter.3, (out - self.meter.0) as f64 / dt), smooth(self.meter.4, (back - self.meter.1) as f64 / dt));
+        }
+        let (o, b) = (self.meter.3, self.meter.4);
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_usb_out(lang::rate(o).into());
+        a.set_usb_in(lang::rate(b).into());
+        a.set_dots_out(if o < 1.0 { 0 } else { (o / 4e6).round().clamp(1.0, 6.0) as i32 });
+        a.set_dots_in(if b < 1.0 { 0 } else { (b / 4e6).round().clamp(1.0, 3.0) as i32 });
+        if o > 1e5 && self.course.total > 1_000_000 && !self.course.ended && self.page == Page::Installing {
+            let d = tf("of", &[&bytes(self.course.done), &bytes(self.course.total)]);
+            a.set_step_detail(format!("{d} · {}", lang::rate(o)).into());
+        }
+    }
+
+    fn lost(&mut self, lost: bool) {
+        self.unplugged = lost;
+        let job = self.job.as_ref().map(|j| j.0);
+        self.show_course();
+        if lost {
+            self.note(t("unplugged"));
+            sys::notify(&t("unplugged"), &t("note-unplugged"));
+            match job {
+                Some(Job::Backup) => self.backup_stopped(true, t("backup-unplugged"), t("backup-unplugged-help")),
+                _ => self.stopped(StopKind::Unplugged, String::new(), t("unplugged-help")),
+            }
+        } else {
+            let back = match job {
+                Some(Job::Backup) => Page::BackingUp,
+                Some(Job::Install) => Page::Installing,
+                _ => Page::Operation,
+            };
+            self.turn(back, 0);
+        }
+    }
+
+    fn stopped(&mut self, kind: StopKind, why: String, help: String) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_stop(kind);
+        a.set_stop_why(why.into());
+        a.set_stop_help(help.into());
+        a.set_remains("".into());
+        self.turn(Page::Stopped, 0);
+    }
+
+    fn install(&mut self) {
+        if self.job.is_some() {
+            return;
+        }
+        let serial = self.pick.as_ref().map(|d| d.serial.clone()).unwrap_or_default();
+        self.start(Job::Install, work::INSTALL);
+        self.remember();
+        self.cover(covers::steam);
+        self.turn(Page::Installing, 1);
+        let work = self.work(serial);
+        std::thread::spawn(move || {
+            let _awake = sys::keep_awake();
+            let r = work.install();
+            post(move |s| s.installed(r));
+        });
+    }
+
+    fn installed(&mut self, r: engine::Res<()>) {
+        self.job = None;
+        match r {
+            Ok(()) => {
+                self.course.end();
+                self.show_course();
+                settings::set_running(None);
+                self.settings.installed = true;
+                self.settings.headset = Some(Known { storage: self.facts.storage, seen: work::now(), ..Default::default() });
+                settings::save(&self.settings);
+                sys::notify(&t("done"), &t("note-done"));
+                self.turn(Page::Done, 1);
+            }
+            Err(e) => {
+                let step = step_name(self.course.step());
+                self.note(tf("line-stopped", &[&step]));
+                self.note(e.to_string());
+                let (why, help, note) = match &e {
+                    Fault::Net(_) => (tf("stopped-net", &[&step]), t("stopped-net-help"), t("note-net")),
+                    e => (e.to_string(), t("stopped-help"), t("note-stopped")),
+                };
+                sys::notify(&t("stopped"), &note);
+                self.show_course();
+                self.stopped(StopKind::Failed, why, help);
+            }
+        }
+        self.bars();
+    }
+
+    // --- repair, the version before, Horizon OS ------------------------------------------------------------------------------------
+
+    fn operate(&mut self, job: Job) {
+        if self.job.is_some() {
+            return;
+        }
+        let backup = self.picked_backup.clone();
+        let steps: Vec<(&str, f64)> = match (job, &backup) {
+            (Job::Horizon, Some(_)) => {
+                vec![("files", 10.0), ("boot", 20.0), ("check", 60.0), ("erase", 10.0), ("system", 40.0), ("data", 300.0), ("restart", 20.0)]
+            }
+            (Job::Horizon, None) => vec![("files", 10.0), ("boot", 20.0), ("stock", 240.0), ("restart", 20.0)],
+            _ => work::REPAIR.to_vec(),
+        };
+        self.start(job, &steps);
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let title = match job {
+            Job::Repair => "repairing",
+            Job::Rollback => "rolling-back",
+            _ => "going-horizon",
+        };
+        a.set_operation_title(t(title).into());
+        a.set_operation_done(false);
+        self.turn(Page::Operation, 1);
+        let serial = self.quest().map(|d| d.serial.clone()).unwrap_or_default();
+        let work = self.work(serial);
+        std::thread::spawn(move || {
+            let _awake = sys::keep_awake();
+            let r = match (job, backup) {
+                (Job::Repair, _) => work.repair(),
+                (Job::Rollback, _) => work.rollback(),
+                (_, Some(b)) => work.restore(&b),
+                _ => work.stock(),
+            };
+            post(move |s| s.operated(job, r));
+        });
+    }
+
+    fn operated(&mut self, job: Job, r: engine::Res<()>) {
+        self.job = None;
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        match r {
+            Ok(()) => {
+                self.course.end();
+                let (title, end, button) = match job {
+                    Job::Repair => ("repaired", "repaired-end", "to-headset"),
+                    Job::Rollback => ("rolled-back", "repaired-end", "to-headset"),
+                    _ if self.picked_backup.is_some() => ("horizon-back", "horizon-back-end", "finish"),
+                    _ => ("horizon-back", "horizon-new-end", "finish"),
+                };
+                a.set_operation_title(t(title).into());
+                a.set_operation_end(t(end).into());
+                a.set_operation_button(t(button).into());
+                a.set_operation_done(true);
+                if job == Job::Horizon {
+                    self.settings.installed = false;
+                    self.settings.headset = None;
+                    settings::save(&self.settings);
+                }
+                sys::notify(&t(title), &t(end));
+                self.turn(Page::Operation, 0);
+            }
+            Err(e) => {
+                logs::line(&format!("{job:?}: {e}"));
+                self.flash(tf("op-stopped", &[&e.to_string()]));
+                self.turn(if job == Job::Horizon { Page::Horizon } else { Page::Help }, -1);
+            }
+        }
+        self.bars();
+    }
+
+    // --- the headset that runs SteamOS ------------------------------------------------------------------------------------------------
+
+    fn headset(&mut self) {
+        let on = self.seen.steamos == headset::Link::On;
+        // its battery and storage, now and then: each look is a short ssh command there
+        if on && self.asked.is_none_or(|a| a.elapsed() > Duration::from_secs(15)) {
+            self.asked = Some(Instant::now());
+            std::thread::spawn(|| {
+                let r = headset::state();
+                post(move |s| match r {
+                    Ok(k) => {
+                        s.settings.headset = Some(Known {
+                            storage: scan::model(k.size),
+                            battery: k.battery,
+                            used: k.used,
+                            version: name(&k.release, &k.version),
+                            seen: work::now(),
+                        });
+                        settings::save(&s.settings);
+                        s.known = Some(k);
+                        s.show_headset();
+                    }
+                    Err(e) => logs::line(&format!("state: {e}")),
+                });
+            });
+        }
+        let c = self.channel();
+        if self.release_for.is_none_or(|(f, a)| f != c || a.elapsed() > Duration::from_secs(3600)) {
+            self.release_for = Some((c, Instant::now()));
+            std::thread::spawn(move || {
+                let r = web::release(c);
+                post(move |s| {
+                    s.release = r.ok();
+                    s.show_headset();
+                });
+            });
+        }
+        self.show_headset();
+    }
+
+    fn show_headset(&self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let quest = self.quest();
+        let last = self.settings.headset.clone();
+        let k = self.known.clone().unwrap_or_default();
+        let on = self.seen.steamos == headset::Link::On;
+        let mode = match (self.seen.steamos, quest.map(|d| d.mode)) {
+            (headset::Link::On, _) if k.asleep => Headset::Asleep,
+            (headset::Link::On, _) if !k.failed.is_empty() => Headset::Reverted,
+            (headset::Link::On, _) => Headset::Usb,
+            (headset::Link::Starting, _) => Headset::Other,
+            (_, Some(scan::Mode::Bootloader)) => Headset::Bootloader,
+            (_, Some(_)) => Headset::Horizon,
+            _ => Headset::Away,
+        };
+        a.set_headset(mode);
+        let (state, message) = match mode {
+            Headset::Usb => ("state-usb", String::new()),
+            Headset::Reverted => ("state-usb", tf("reverted-help", &[&k.failed, &name(&k.release, &k.version)])),
+            Headset::Asleep => ("state-asleep", t("asleep-help")),
+            Headset::Bootloader => ("state-bootloader", t("bootloader-help")),
+            Headset::Horizon => ("state-horizon", t("horizon-help")),
+            Headset::Other => ("state-starting", String::new()),
+            _ => ("state-away", last.as_ref().filter(|l| l.seen > 0).map_or(t("away-help"), |l| tf("away-seen", &[&sys::local_time(l.seen)]))),
+        };
+        a.set_headset_state(t(state).into());
+        a.set_message(message.into());
+        let storage = quest.map(|d| d.storage).filter(|s| *s > 0).or(last.as_ref().map(|l| l.storage)).unwrap_or(0);
+        let gb = |n: u32| format!("{n} {}", t("unit-gb"));
+        a.set_model(if storage > 0 { gb(storage) } else { String::new() }.into());
+        let show = last.filter(|_| mode != Headset::Horizon);
+        a.set_battery(
+            show.as_ref()
+                .filter(|l| l.battery > 0)
+                .map_or(String::new(), |l| if on && k.charging { tf("charging", &[&l.battery.to_string()]) } else { format!("{} %", l.battery) })
+                .into(),
+        );
+        a.set_battery_value(show.as_ref().map_or(0.0, |l| l.battery as f32 / 100.0));
+        a.set_storage(show.as_ref().filter(|l| l.used > 0).map_or(String::new(), |l| tf("of", &[&bytes(l.used), &gb(l.storage)])).into());
+        a.set_storage_value(show.as_ref().map_or(0.0, |l| l.used as f32 / (l.storage.max(1) as f32 * 1e9)));
+        a.set_system(
+            match (&show, mode) {
+                (_, Headset::Horizon) => t("not-installed"),
+                (Some(l), _) if !l.version.is_empty() => tf("version", &[&l.version]),
+                _ => String::new(),
+            }
+            .into(),
+        );
+        // what is newer than what it has
+        let next = self.release.as_ref().filter(|r| on && (web::later(&r.tag, &k.release) || (r.tag == "test" && !k.next.is_empty())));
+        a.set_system_next(next.map_or(String::new(), |r| tf("version-next", &[&r.tag])).into());
+        if let Some(r) = &self.release {
+            let title = if self.page == Page::Update {
+                if r.title.is_empty() { format!("SteamOS {}", r.tag) } else { r.title.clone() }
+            } else {
+                tf("version-out", &[&r.tag])
+            };
+            a.set_update_title(title.into());
+            a.set_update_news(r.news.clone().into());
+        }
+        if a.get_update_state() == 0 {
+            a.set_update_back(tf("update-keeps", &[&name(&k.release, &k.version)]).into());
+        }
+        let previous = if k.previous.is_empty() { String::new() } else { name(&k.previous_release, &k.previous) };
+        a.set_previous(if quest.is_some_and(|d| d.mode == scan::Mode::Bootloader) && previous.is_empty() { "…".into() } else { previous.clone() }.into());
+        let strings = ui.global::<T>();
+        strings.set_rollback_effect(tf("rollback-effect", &[&previous]).into());
+        strings.set_rollback_do(if previous.is_empty() { t("rollback") } else { tf("rollback-do", &[&previous]) }.into());
+    }
+
+    fn do_update(&mut self) {
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        a.set_update_state(1);
+        a.set_job_state(t("update-get").into());
+        a.set_job_value(0.0);
+        a.set_job_detail("0 %".into());
+        let channel = self.channel();
+        let bar = Mutex::new(Course::new(&[("pkgs", 1.0)]));
+        let tell: Tell = Arc::new(move |e| {
+            let mut c = bar.lock().unwrap();
+            if let Event::Plan(p) = &e {
+                // the components that changed, each as long as it is big; copying and checking take their share
+                let sum: f64 = p.iter().map(|x| x.1).sum::<f64>().max(1.0);
+                let mut s = vec![("copy".to_string(), sum * 0.1)];
+                s.extend(p.iter().map(|(n, w)| (n.clone(), w.max(sum * 0.02))));
+                s.push(("finish".into(), sum * 0.1));
+                c.steps = s;
+            }
+            c.event(&e);
+            let (v, step) = (c.value(), c.step().to_string());
+            post(move |s| {
+                let ui = s.ui();
+                let a = ui.global::<App>();
+                a.set_job_value(v as f32);
+                a.set_job_detail(percent(v).into());
+                a.set_job_state(
+                    t(match step.as_str() {
+                        "copy" => "update-make",
+                        "finish" => "step-finish",
+                        _ => "update-get",
+                    })
+                    .into(),
+                );
+            });
+        });
+        std::thread::spawn(move || {
+            let r = headset::update(channel, tell, Stop::default());
+            post(move |s| {
+                let ui = s.ui();
+                let a = ui.global::<App>();
+                match r {
+                    Ok(()) => {
+                        a.set_update_state(2);
+                        let tag = s.release.as_ref().map(|r| r.tag.clone()).unwrap_or_default();
+                        a.set_update_back(tf("update-next", &[&tag]).into());
+                    }
+                    Err(e) => {
+                        a.set_update_state(0);
+                        s.flash(tf("update-failed", &[&e.to_string()]));
+                    }
+                }
+            });
+        });
+    }
+
+    fn choices(&mut self) {
+        let backup = self.picked_backup.clone().or(self.settings.last_backup.clone()).filter(|p| p.exists());
+        let ui = self.ui();
+        let a = ui.global::<App>();
+        let mut v = Vec::new();
+        if let Some(p) = &backup {
+            let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            let made = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            v.push(Choice { name: t("with-backup").into(), detail: format!("{made}, {}", bytes(size)).into() });
+        }
+        v.push(Choice { name: t("as-new").into(), detail: "".into() });
+        a.set_horizon_choices(model(v));
+        a.set_horizon_index(0);
+        self.picked_backup = backup;
+    }
+}
+
+fn row(d: &scan::Device) -> Device {
+    let serial = tf("serial-end", &[hex_end(&d.serial)]);
+    Device {
+        name: scan::title(d).into(),
+        detail: if d.storage > 0 { format!("{} {}, {serial}", d.storage, t("unit-gb")) } else { serial }.into(),
+        state: t(if d.is_quest() { "compatible" } else { "incompatible" }).into(),
+        ok: d.is_quest(),
+    }
+}
+
+/// A version as people know it: its release's number, else the short name of what it was built from.
+fn name(release: &str, version: &str) -> String {
+    if release.is_empty() { version.rsplit('-').next().unwrap_or(version).chars().take(7).collect() } else { release.into() }
+}
+
+pub fn step_name(n: &str) -> String {
+    let own = format!("step-{n}");
+    let s = t(&own);
+    if s != own {
+        return s;
+    }
+    t(match n {
+        "copy" => "backup-copy",
+        "check" => "backup-check",
+        "erase" => "op-erase",
+        "system" => "op-system",
+        "stock" => "op-stock",
+        "data" => "op-data",
+        _ => "op-restart",
+    })
+}
+
+/// The LED's colour as the bar shows it: at full light whatever the LED's own, whose top is far below 255.
+pub fn shown(c: [u8; 3]) -> [u8; 3] {
+    let top = *c.iter().max().unwrap() as f32;
+    if top < 1.0 { [0x24, 0x36, 0x4b] } else { c.map(|v| (v as f32 * 255.0 / top) as u8) }
+}
+
+/// A folder as people read it: "Documents\Quest1-SteamOS".
+fn short(p: &std::path::Path) -> String {
+    let home = sys::documents();
+    match (p.strip_prefix(home.parent().unwrap_or(&home)), p.to_string_lossy()) {
+        (Ok(s), _) => s.to_string_lossy().into_owned(),
+        (_, all) => all.into_owned(),
+    }
+}
+
+/// A folder or a file the user picks, in the system's own window.
+fn pick(what: impl FnOnce() -> Option<PathBuf> + Send + 'static, then: impl FnOnce(&mut State, PathBuf) + Send + 'static) {
+    std::thread::spawn(move || {
+        if let Some(p) = what() {
+            post(move |s| then(s, p));
+        }
+    });
+}
+
+fn copy_text(text: String) {
+    // (kept for as long as the app runs: on Linux the text lives in the program that copied it)
+    static BOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut b = BOARD.lock().unwrap();
+    if b.is_none() {
+        *b = arboard::Clipboard::new().ok();
+    }
+    if let Some(b) = b.as_mut() {
+        let _ = b.set_text(text);
+    }
+}
+
+fn wire(ui: &Main) {
+    let a = ui.global::<App>();
+    a.on_start(|| {
+        with(|s| {
+            s.settings.installed = false;
+            s.again = false;
+            s.pick = None;
+            s.backup = None;
+            s.turn(Page::Connect, 1);
+            s.connect();
+        });
+    });
+    a.on_already(|| {
+        with(|s| {
+            s.settings.installed = true;
+            settings::save(&s.settings);
+            s.turn(Page::Headset, 1);
+        });
+    });
+    a.on_back(|| {
+        with(|s| {
+            let to = match s.page {
+                Page::Backup => Page::Checks,
+                Page::Confirm if s.again => Page::Help,
+                Page::Confirm => Page::Backup,
+                Page::Locked | Page::Checks => Page::Connect,
+                _ => Page::Welcome,
+            };
+            if to == Page::Connect {
+                s.pick = None;
+            }
+            // (a single headset would be taken again at once: from the checks, back means the first page)
+            s.turn(if to == Page::Connect { Page::Welcome } else { to }, -1);
+        });
+    });
+    a.on_next(|| {
+        with(|s| match s.page {
+            Page::Driver => s.turn(Page::Connect, 1),
+            Page::Choose => {
+                let i = s.ui().global::<App>().get_device_index();
+                if let Some(d) = s.listed.get(i.max(0) as usize).filter(|d| d.is_quest()).cloned() {
+                    s.take(d);
+                }
+            }
+            Page::Checks => {
+                s.show_backup();
+                s.turn(Page::Backup, 1);
+            }
+            _ => {}
+        });
+    });
+    a.on_check_again(|| {
+        with(|s| {
+            s.facts.unlocked = None;
+            s.turn(Page::Checks, -1);
+            s.show_checks();
+            s.check();
+        });
+    });
+    a.on_open_queststack(|| sys::open("https://github.com/starseed12345/QuestStack"));
+    a.on_do_backup(|| {
+        with(State::back_up);
+    });
+    a.on_retry_backup(|| {
+        with(State::back_up);
+    });
+    a.on_no_backup(|| {
+        with(|s| {
+            if let Some((_, stop)) = s.job.take() {
+                stop.stop();
+            }
+            s.show_backup();
+            s.turn(Page::Confirm, 1);
+        });
+    });
+    a.on_cancel_backup(|| {
+        with(|s| {
+            if let Some((_, stop)) = &s.job {
+                stop.stop();
+            }
+        });
+    });
+    a.on_pick_folder(|| {
+        pick(
+            || rfd::FileDialog::new().pick_folder(),
+            |s, p| {
+                s.settings.backups = p;
+                settings::save(&s.settings);
+                s.show_backup();
+                if s.page == Page::BackupStopped {
+                    s.back_up();
+                }
+            },
+        );
+    });
+    a.on_open_folder(|| {
+        with(|s| sys::open(s.backup.as_deref().and_then(|p| p.parent()).unwrap_or(&s.settings.backups)));
+    });
+    a.on_install(|| {
+        with(State::install);
+    });
+    a.on_resume(|| {
+        with(State::install);
+    });
+    a.on_copy_log(|| {
+        with(|s| {
+            copy_text(logs::scrub(&s.log.join("\n")));
+            s.flash(t("copied"));
+        });
+    });
+    a.on_open_logs(|| sys::open(logs::folder()));
+    a.on_copy_report(|| {
+        with(|s| {
+            copy_text(logs::report(&s.log.join("\n")));
+            s.flash(t("copied"));
+        });
+    });
+    a.on_fetch_logs(|| {
+        std::thread::spawn(|| {
+            let folder = sys::documents();
+            let r = headset::logs(&folder);
+            post(move |s| match r {
+                Ok(p) => {
+                    s.flash(tf("logs-got", &[&short(p.parent().unwrap_or(&p))]));
+                    sys::open(p.parent().unwrap_or(&p));
+                }
+                Err(e) => s.flash(tf("err-ssh", &[&e.to_string()])),
+            });
+        });
+    });
+    a.on_go(|p| {
+        with(|s| {
+            if p == Page::Horizon {
+                s.choices();
+            }
+            let deep = |p| matches!(p, Page::Dead | Page::Horizon | Page::Update);
+            let way = if p == Page::Backup {
+                -1
+            } else if deep(p) {
+                1
+            } else if deep(s.page) || s.page == Page::Help {
+                -1
+            } else {
+                1
+            };
+            s.turn(p, way);
+        });
+    });
+    a.on_open_files(|| {
+        with(|s| s.ui().global::<App>().set_disk_busy(true));
+        std::thread::spawn(|| {
+            let r = headset::open_files();
+            post(move |s| {
+                s.ui().global::<App>().set_disk_busy(false);
+                if let Err(e) = r {
+                    logs::line(&format!("files: {e}"));
+                    s.flash(e.to_string());
+                }
+            });
+        });
+    });
+    a.on_open_shell(|| {
+        std::thread::spawn(|| {
+            if let Err(e) = headset::open_shell() {
+                post(move |s| s.flash(tf("err-ssh", &[&e.to_string()])));
+            }
+        });
+    });
+    a.on_see_update(|| {
+        with(|s| {
+            s.turn(Page::Update, 1);
+            s.show_headset();
+        });
+    });
+    a.on_do_update(|| {
+        with(State::do_update);
+    });
+    a.on_restart_headset(|| {
+        std::thread::spawn(headset::restart);
+        with(|s| {
+            s.ui().global::<App>().set_update_state(0);
+            s.turn(Page::Headset, -1);
+        });
+    });
+    a.on_open_release(|| {
+        with(|s| sys::open(s.release.as_ref().map(|r| r.page.clone()).filter(|p| !p.is_empty()).unwrap_or(format!("{}/releases", web::REPO))));
+    });
+    a.on_start_steamos(|| {
+        with(|s| {
+            if let Some(d) = s.quest().cloned() {
+                std::thread::spawn(move || engine::tools::fastboot(&d.serial, &["reboot"], 20));
+            }
+        });
+    });
+    a.on_repair(|| {
+        with(|s| s.operate(Job::Repair));
+    });
+    a.on_rollback(|| {
+        with(|s| {
+            if s.seen.steamos == headset::Link::On {
+                std::thread::spawn(|| {
+                    let r = headset::rollback();
+                    post(move |s| match r {
+                        Ok(()) => s.turn(Page::Headset, -1),
+                        Err(e) => s.flash(tf("op-stopped", &[&e.to_string()])),
+                    });
+                });
+            } else {
+                s.operate(Job::Rollback);
+            }
+        });
+    });
+    a.on_reinstall(|| {
+        with(|s| {
+            s.backup = None;
+            s.again = true;
+            s.show_backup();
+            s.pick = s.quest().cloned();
+            s.turn(Page::Confirm, 1);
+        });
+    });
+    a.on_pick_backup(|| {
+        pick(
+            || rfd::FileDialog::new().add_filter("Oculus Quest", &[backup::EXTENSION]).pick_file(),
+            |s, p| match backup::about(&p) {
+                Ok(_) => {
+                    s.picked_backup = Some(p);
+                    s.choices();
+                }
+                Err(e) => s.flash(e.to_string()),
+            },
+        );
+    });
+    a.on_to_horizon(|| {
+        with(|s| {
+            let i = s.ui().global::<App>().get_horizon_index();
+            if s.picked_backup.is_some() && i == 1 {
+                s.picked_backup = None;
+            }
+            s.operate(Job::Horizon);
+        });
+    });
+    a.on_operation_close(|| {
+        with(|s| {
+            let to = if s.settings.installed { Page::Headset } else { Page::Welcome };
+            s.turn(to, 1);
+        });
+    });
+    a.on_set_language(|i| {
+        with(|s| {
+            s.settings.language = if i <= 0 { String::new() } else { lang::all()[i as usize - 1].0.clone() };
+            settings::save(&s.settings);
+            lang::choose(&s.settings.language);
+            let ui = s.ui();
+            speak(&ui);
+            ui.global::<App>().set_language(i);
+            s.show_checks();
+            s.show_backup();
+            s.show_headset();
+            s.show_course();
+        });
+    });
+    a.on_set_look(|i| {
+        with(|s| {
+            s.settings.look = i;
+            settings::save(&s.settings);
+            look(&s.ui(), i);
+        });
+    });
+    a.on_set_channel(|i| {
+        with(|s| {
+            s.settings.test_versions = i == 1;
+            settings::save(&s.settings);
+        });
+    });
+    a.on_set_logs(|on| {
+        with(|s| {
+            s.settings.logs = on;
+            settings::save(&s.settings);
+            logs::enable(on);
+        });
+    });
+    a.on_open_github(|| sys::open(web::REPO));
+    a.on_open_issue(|| sys::open(format!("{}/issues/new/choose", web::REPO)));
+    a.on_open_licences(|| {
+        let p = sys::cache_dir().join("licences.txt");
+        if std::fs::write(&p, crate::LICENCES).is_ok() {
+            sys::open(p);
+        }
+    });
+    a.on_install_driver(install_driver);
+    a.on_allow_usb(|| {
+        std::thread::spawn(|| {
+            if let Err(e) = sys::allow_usb() {
+                post(move |s| s.flash(e));
+            }
+        });
+    });
+
+    // --- the window
+    let w = ui.as_weak();
+    let window = move |f: fn(&Main)| {
+        let w = w.clone();
+        move || {
+            if let Some(ui) = w.upgrade() {
+                f(&ui)
+            }
+        }
+    };
+    a.on_minimise(window(|ui| ui.window().set_minimized(true)));
+    a.on_maximise(window(|ui| {
+        let on = !ui.window().is_maximized();
+        ui.window().set_maximized(on);
+        ui.global::<App>().set_maximised(on);
+    }));
+    a.on_close(window(|ui| {
+        if !ui.global::<App>().get_locked_open() {
+            let _ = slint::quit_event_loop();
+        }
+    }));
+    a.on_drag(window(|ui| {
+        ui.window().with_winit_window(|w| {
+            let _ = w.drag_window();
+        });
+    }));
+    let w = ui.as_weak();
+    a.on_resize(move |side| {
+        use slint::winit_030::winit::window::ResizeDirection as D;
+        const SIDES: [D; 8] = [D::North, D::NorthEast, D::East, D::SouthEast, D::South, D::SouthWest, D::West, D::NorthWest];
+        if let Some(ui) = w.upgrade() {
+            ui.window().with_winit_window(|w| {
+                let _ = w.drag_resize_window(SIDES[side.clamp(0, 7) as usize]);
+            });
+        }
+    });
+    // Alt+F4, the task bar: not in the middle of an installation
+    let w = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if w.upgrade().is_some_and(|ui| ui.global::<App>().get_locked_open()) {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+}
+
+fn install_driver() {
+    let say = |state: &'static str, detail: String, value: f32, works: bool, done: bool| {
+        post(move |s| {
+            let ui = s.ui();
+            let a = ui.global::<App>();
+            a.set_job_state(t(state).into());
+            a.set_job_detail(detail.into());
+            a.set_job_value(value);
+            a.set_job_works(works);
+            a.set_job_done(done);
+        });
+    };
+    say("driver-get", String::new(), 0.0, true, false);
+    std::thread::spawn(move || {
+        let r = sys::install_driver(|v| say(if v < 0.8 { "driver-get" } else { "driver-put" }, percent(v as f64), v, true, false));
+        match r {
+            Ok(()) => say("driver-ok", String::new(), 1.0, false, true),
+            Err(e) => {
+                logs::line(&format!("driver: {e}"));
+                say("driver-failed", String::new(), 0.0, false, false);
+            }
+        }
+    });
+}
+
+/// The boot animation, once, then the welcome fades in with its film.
+fn intro(ui: &Main) {
+    static SKIP: AtomicBool = AtomicBool::new(false);
+    ui.global::<App>().set_intro(1.0);
+    ui.global::<App>().on_skip_intro(|| SKIP.store(true, Ordering::Relaxed));
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        film::play(film::BOOT, false, |f| {
+            let _ = w.upgrade_in_event_loop(|ui| ui.global::<App>().set_boot(Image::from_rgba8(f)));
+            !SKIP.load(Ordering::Relaxed)
+        });
+        let _ = w.upgrade_in_event_loop(|ui| ui.global::<App>().set_intro(0.0));
+    });
+}
+
+/// The film of the welcome page plays as long as the page shows.
+fn welcome_film(ui: &Main) {
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        loop {
+            film::play(film::FILM, true, |f| {
+                FRAMES.fetch_add(1, Ordering::Relaxed);
+                let seen = Arc::new(AtomicBool::new(true));
+                let mine = seen.clone();
+                let _ = w.upgrade_in_event_loop(move |ui| {
+                    let here = with(|s| s.page == Page::Welcome).unwrap_or(true);
+                    mine.store(here, Ordering::Relaxed);
+                    if here {
+                        ui.global::<App>().set_clip(Image::from_rgba8(f));
+                    }
+                });
+                WELCOME.load(Ordering::Relaxed)
+            });
+            while !WELCOME.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    });
+}
+static WELCOME: AtomicBool = AtomicBool::new(true);
+
+/// Opens the window and stays until it is closed.
+pub fn run() -> Result<(), slint::PlatformError> {
+    slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(|a| {
+            #[cfg(windows)]
+            let a = {
+                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+                a.with_undecorated_shadow(true)
+            };
+            a
+        })
+        .select()?;
+    let s = settings::load();
+    lang::choose(&s.language);
+    logs::enable(s.logs);
+    logs::line(&format!("Quest1-SteamOS {} starts", crate::VERSION));
+    let ui = Main::new()?;
+    speak(&ui);
+    look(&ui, s.look);
+    let a = ui.global::<App>();
+    a.set_version(crate::VERSION.into());
+    a.set_language(lang::all().iter().position(|l| l.0 == s.language).map_or(0, |i| i as i32 + 1));
+    a.set_look(s.look);
+    a.set_logs(s.logs);
+    a.set_channel(s.test_versions as i32);
+    let parts = Rc::new(VecModel::default());
+    a.set_parts(ModelRc::from(parts.clone()));
+    let first = !s.installed;
+    let running = settings::running();
+    STATE.with(|st| {
+        *st.borrow_mut() = Some(State {
+            ui: ui.as_weak(),
+            backup: s.last_backup.clone().filter(|p| running.is_some() && p.exists()),
+            settings: s,
+            page: Page::None,
+            place: 0.0,
+            risen: 0.0,
+            front_b: false,
+            seen: Default::default(),
+            pick: None,
+            listed: Vec::new(),
+            facts: Facts::default(),
+            build: String::new(),
+            free: None,
+            net: None,
+            looking: false,
+            back_by: None,
+            estimate: None,
+            again: false,
+            job: None,
+            course: Course::new(work::INSTALL),
+            since: Instant::now(),
+            log: Vec::new(),
+            parts,
+            meter: (0, 0, Instant::now(), 0.0, 0.0),
+            unplugged: false,
+            wall: Stop::default(),
+            known: None,
+            asked: None,
+            release: None,
+            release_for: None,
+            picked_backup: None,
+        })
+    });
+    wire(&ui);
+    with(|s| s.show_backup());
+
+    if let Some(r) = running {
+        // it was installing when it ended: a crash, or the PC went off
+        with(|s| {
+            s.settings.test_versions = r.test;
+            s.pick =
+                Some(scan::Device { serial: r.serial.clone(), mode: scan::Mode::Bootloader, product: scan::PRODUCT.into(), name: String::new(), storage: 0 });
+            s.course.event(&Event::Start(r.step.clone()));
+            s.show_course();
+            s.turn(Page::None, 0);
+            s.stopped(StopKind::Crashed, String::new(), t("crashed-help"));
+        });
+    } else {
+        update_first(first);
+    }
+    std::thread::spawn(|| {
+        let mut scanner = scan::Scanner::default();
+        loop {
+            let seen = scanner.look();
+            post(move |s| s.saw(seen));
+            std::thread::sleep(Duration::from_millis(900));
+        }
+    });
+    let tick = slint::Timer::default();
+    tick.start(slint::TimerMode::Repeated, Duration::from_millis(500), || {
+        with(|s| {
+            WELCOME.store(s.page == Page::Welcome, Ordering::Relaxed);
+            if s.job.is_some() {
+                s.show_course();
+            }
+        });
+    });
+    ui.show()?;
+    if first && settings::running().is_none() {
+        welcome_film(&ui);
+    }
+    slint::run_event_loop()?;
+    headset::close_files();
+    if with(|s| s.job.is_none()).unwrap_or(false) && settings::running().is_none() {
+        work::leave();
+    }
+    engine::tools::end();
+    logs::line("closed");
+    Ok(())
+}
+
+/// The app is made the last one before anything else, without a question: everyone installs with the same one. Without internet it
+/// opens as it is.
+fn update_first(first: bool) {
+    let open = move |s: &mut State| {
+        let to = if first { Page::Welcome } else { Page::Headset };
+        if s.page != to {
+            s.turn(to, 0);
+        }
+    };
+    with(open);
+    if first {
+        with(|s| intro(&s.ui()));
+    }
+    if crate::VERSION == "dev" {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(r) = web::release(web::Channel::Stable) else { return };
+        if !web::later(&r.tag, crate::VERSION) || r.app.is_none() {
+            return;
+        }
+        let tag = r.tag.clone();
+        post(move |s| {
+            let ui = s.ui();
+            let a = ui.global::<App>();
+            a.set_intro(0.0);
+            a.set_app_current(false);
+            a.set_job_state(tf("app-update-get", &[&tag]).into());
+            a.set_job_works(true);
+            s.turn(Page::AppUpdate, 0);
+        });
+        let done = crate::update::replace(&r, |d, all| {
+            post(move |s| {
+                let ui = s.ui();
+                let a = ui.global::<App>();
+                a.set_job_value(d as f32 / all.max(1) as f32);
+                a.set_job_detail(tf("of", &[&bytes(d), &bytes(all)]).into());
+            });
+        });
+        match done {
+            Ok(()) => {
+                post(|s| s.ui().global::<App>().set_job_state(t("app-update-restart").into()));
+                std::thread::sleep(Duration::from_millis(600));
+                crate::update::restart();
+                let _ = slint::invoke_from_event_loop(|| {
+                    let _ = slint::quit_event_loop();
+                });
+            }
+            Err(e) => {
+                logs::line(&format!("app update: {e}"));
+                post(open);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_words() {
+        assert_eq!(name("1.0.0", "3-abcdef1234"), "1.0.0");
+        assert_eq!(name("", "3-abcdef1234"), "abcdef1");
+        assert_eq!(hex_end("1PABC4F2A"), "4F2A");
+        assert_eq!(shown([70, 70, 70]), [255, 255, 255]);
+        assert_eq!(shown([12, 32, 70])[2], 255);
+    }
+
+    #[test]
+    fn every_step_has_a_name() {
+        for (n, _) in work::INSTALL.iter().chain(work::REPAIR).chain(&[
+            ("charge", 0.0),
+            ("copy", 0.0),
+            ("check", 0.0),
+            ("erase", 0.0),
+            ("data", 0.0),
+            ("stock", 0.0),
+            ("restart", 0.0),
+        ]) {
+            assert!(!step_name(n).starts_with("step-") && !step_name(n).starts_with("op-"), "{n}");
+        }
+    }
+}

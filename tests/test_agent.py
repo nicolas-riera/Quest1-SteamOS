@@ -22,7 +22,7 @@ from httprange import Server
 @pytest.fixture
 def ag(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, "LEDS", str(tmp_path))
-    monkeypatch.setattr(agent, "LED_BLINK_S", 0.02)
+    monkeypatch.setattr(agent, "LED_FADE_S", 0.2)
     monkeypatch.setattr(agent, "A", argparse.Namespace(userdata=str(tmp_path / "disk"), tunnel=True, args=""))
     (tmp_path / "disk").write_bytes(b"\0" * 4096)
     monkeypatch.setattr(agent, "mem_total", lambda: 1)
@@ -110,3 +110,76 @@ def test_downloads_go_through_the_pcs_tunnels(ag, monkeypatch):
         assert r.returncode == 0, r.stderr
         assert r.stdout.split()[-1] == hashlib.sha256(data).hexdigest()
         assert [json.loads(l.split(" ", 1)[1])["to"] for l in agent.lines if l.startswith("@tunnel")]
+
+
+class FakeBlocks:
+    """installer/blocks.py's place: tests/test_installer_blocks.py has the real one."""
+    Error = ValueError
+
+    def __init__(self):
+        self.yes, self.kept = False, {}
+
+    def parts(self):
+        return {"id": "x", "slot": "a", "chunk": 4, "parts": [{"name": "boot_a", "size": 4, "used": 4}]}
+
+    def read(self, part, n):
+        if part != "boot_a":
+            raise ValueError("no such partition: %s" % part)
+        return b"piece%d" % n
+
+    def erase(self):
+        self.yes = True
+
+    def write(self, part, n, data):
+        if not self.yes:
+            raise ValueError("%s is not to be written" % part)
+        self.kept[part, n] = data
+
+
+def put(ag, path, data, **headers):
+    r = urllib.request.Request("http://%s:%d%s" % (ag.host, ag.port, path), data=data, method="PUT", headers=headers)
+    with urllib.request.urlopen(r, timeout=20) as a:
+        return json.loads(a.read())
+
+
+def test_a_backup_and_its_way_back(ag, monkeypatch):
+    b = FakeBlocks()
+    monkeypatch.setattr(agent, "B", b)
+    monkeypatch.setattr(agent, "copying", None)
+    assert ag.json("GET", "/parts")["id"] == "x"
+    assert ag.req("GET", "/chunk?part=boot_a&n=3") == b"piece3"
+    with pytest.raises(RuntimeError, match="no such partition"):
+        ag.req("GET", "/chunk?part=xbl&n=0")
+    # while the PC copies, the LED fades and no work starts; it ends when the PC says so
+    assert ag.json("GET", "/info")["state"] == "copying"
+    with pytest.raises(RuntimeError, match="409"):
+        ag.json("POST", "/install", {"wipe": True})
+    ag.json("POST", "/copied", {})
+    assert ag.json("GET", "/info")["state"] == "done"
+
+    # nothing is written before the user's yes, nor for a web page
+    with pytest.raises(urllib.error.HTTPError):
+        put(ag, "/chunk?part=boot_a&n=0", b"data")
+    for body in ({}, {"wipe": "yes"}):
+        with pytest.raises(RuntimeError, match="403"):
+            ag.json("POST", "/restore", body)
+    ag.json("POST", "/restore", {"wipe": True})
+    with pytest.raises(urllib.error.HTTPError, match="403"):
+        put(ag, "/chunk?part=boot_a&n=0", b"data", Origin="https://example.com")
+    assert put(ag, "/chunk?part=boot_a&n=0", b"data") == {"ok": True} and b.kept == {("boot_a", 0): b"data"}
+    ag.json("POST", "/copied", {})
+
+
+def test_the_led_as_it_is(ag):
+    agent.led_set((1, 2, 3))
+    assert ag.json("GET", "/led") == {"rgb": [1, 2, 3]}
+
+
+def test_repair_and_stock(ag, capsys):
+    remote.follow(ag, "/repair", {})
+    assert "args install --again --whole --device" in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="403"):
+        ag.json("POST", "/stock", {})
+    (ag.tmp / "blocks.py").write_text("import sys\nprint('blocks', ' '.join(sys.argv[1:]))\n")
+    remote.follow(ag, "/stock", {"wipe": True})
+    assert "blocks stock --accept-wipe --device" in capsys.readouterr().out

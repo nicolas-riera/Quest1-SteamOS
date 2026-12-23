@@ -1,6 +1,6 @@
 # Installer
 
-Installs SteamOS on a Quest 1 from a Windows PC (or Linux, by hand), and brings updates to a headset that cannot take them
+Installs SteamOS on an Oculus Quest from a Windows or Linux PC, and brings updates to a headset that cannot take them
 by itself. Nothing from Meta or Valve is ever in this repository or in a release: the headset
 downloads their parts from their owners' servers, every one checked against a hash pinned in
 [`sources.json`](sources.json). How the installed system is laid out, updated and brought back:
@@ -8,14 +8,13 @@ downloads their parts from their owners' servers, every one checked against a ha
 
 ## What the user does
 
-1. Downloads `Quest1-SteamOS.exe` (about 20 MB, adb and fastboot included) from the GitHub releases and runs it. It needs
-   300 MB free on the PC.
-2. **Install:** checks (a Quest 1 on Meta's last build `49845030443200410`, whose firmware the bundled tracking stack must
-   match, charged to 50 %, bootloader unlocked), then the warning: the headset will be wiped, Android and all its data are
-   gone. The user has to accept. Then nothing more to do until the headset starts SteamOS.
-3. **Update or repair:** for a headset that runs SteamOS (it normally updates itself, from Steam's settings) or whose
-   installation was interrupted. The user puts the headset in its boot menu (power + volume down); the app says what it
-   found and offers the update, the version before, or a new installation.
+Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows or Linux:
+
+1. **Install:** the checks (an Oculus Quest on any Meta build, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
+   internet), a backup if the user wants one, then the warning: the headset will be erased. Then nothing more to do until the
+   headset starts SteamOS. An installation that was cut goes on from where it was.
+2. **Later:** the headset updates itself, from Steam's settings; the app can do it too, repair SteamOS, go back to the version
+   before, or bring Horizon OS back (the backup, or as new).
 
 ## Design (2026-12-22)
 
@@ -169,7 +168,14 @@ python3 installer/update.py install --device $LOOP --tree NEXT --prebuilt DIR --
 instead of the published ones.
 
 **Back to stock:** the OTA's `boot.img` and `system.img` to both slots, `userdata` wiped; the headset boots Meta's OS and can
-update itself. Not in the app yet.
+update itself. The headset does it itself from the micro Linux (`POST /stock`, `blocks.py stock`): Meta's `fstab.monterey` has
+`formattable` for `/data`, so Android formats a `userdata` that starts with zeros.
+
+**A backup** (2026-12-23, issue #162): `blocks.py` gives the PC what an installation changes (`boot_a/b`, `system_a/b`, `userdata`'s
+blocks in use, the active slot) in pieces of 4 MB, and takes them back, each read again from the storage after it was written. The
+PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash. Checked with files in place of the partitions, by
+the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files. Not yet on a
+headset; whether Android opens its encrypted data again after a wipe is still to be seen.
 
 ## Releases
 
@@ -230,10 +236,10 @@ again, one click), then the login and the library (`"CompletedOOBE" "1"` written
 The language list showed boxes for Chinese, Japanese and Korean: `noto-fonts-cjk` is now in `device/packages.txt`
 (the Frame has it too).
 
-The logs switch (2026-12-18, issue #116, checked only on the development headset): `--logs off` (the app's install)
-should leave `/etc/quest1/log.conf` with `log=off`, the 15 `zz-quest1-log.conf` drop-ins in place and
-`q1-log.path` enabled, so the first boot already keeps those services out of the journal; `--logs on` (closed
-testing) none of the drop-ins. The Go side (`installLogs` in `app/install.go`) was read, not compiled.
+The logs switch (2026-12-18, issue #116, checked only on the development headset): every install is with logs on
+since 2026-12-23 (`log=on` in `/etc/quest1/log.conf`, no `zz-quest1-log.conf` drop-in, `q1-log.path` enabled);
+`--logs off` should leave `log=off` and the drop-ins in place, so that the first boot already keeps the services out of
+the journal. The app asks for them on (`app/src/engine/work.rs`).
 
 ### 2026-12-22: a headset starts what the installer makes
 
@@ -262,8 +268,9 @@ $(losetup -f --show ...)`, then `fastboot boot` of an image made by `tools/build
 
 ## The app
 
-[`app/`](../app/README.md): Go, one exe (~20 MB with adb/fastboot), Edge WebView2 for the window. Its sequence is the one of
-[`remote.py`](remote.py), plus the checks and the flash.
+[`app/`](../app/README.md): Rust, a window on Windows and Linux, a command line on Linux ([docs/app.md](../docs/app.md)). Its
+sequence is the one of [`remote.py`](remote.py), plus the checks, the backup and the flash. It replaced a first app in Go on
+2026-12-23.
 
 ## Notes moved from the to-do list (2026-12-05)
 

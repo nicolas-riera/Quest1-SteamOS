@@ -404,7 +404,7 @@ whoever wants them for another reason:
 
 **To measure**: `tools/headset-dev/socsleep.py` (`tests/test_socsleep.py`). `now` reads who votes, awake. `sleep` waits for real
 suspends and says for each who held the XO, how long each master gave it up, and which bus clocks the kernel still voted for the
-sleep, with their users (the kernel's own `clk/debug_suspend`, put back after). Not run on the headset yet.
+sleep, with their users (the kernel's own `clk/debug_suspend`, put back after). Run on the headset the same day: the next section.
 
 | It says | Then |
 | --- | --- |
@@ -414,3 +414,62 @@ sleep, with their users (the kernel's own `clk/debug_suspend`, put back after). 
 | held by: MPSS | the modem; it can't be stopped, so what it is asked to do in the sleep is all there is to change |
 | held by: SLPI or SPSS | something did vote for them, and the reading above misses it |
 | reached vlow/vmin | it depends on the sleep: compare with one that does not |
+
+## 2026-12-23 (night): the SoC reaches its lowest mode, a third less current asleep (issue #102)
+
+`socsleep.py` over two real sleeps, unplugged (20 s and 145 s): the application CPUs and the modem gave the crystal up all
+along, no bus clock was voted, the ADSP never gave it up. Three faults, found one behind the other:
+
+1. **The sound output kept the audio DSP awake.** PipeWire's output runs all the time, silence between sounds (docs/audio.md,
+   2026-11-08), and every link of the sound card has `ignore_suspend`: the kernel leaves the stream running in a suspend.
+   Found awake, one user of the DSP at a time: with the tracking running the DSP never lets go; with the tracking stopped it
+   does not either, until the output is closed: then it gives the crystal up 6.0 s of 6.0 (four windows). `adsprpcd` changes nothing.
+   quest1-standby now closes the output and the microphone before each suspend (`pactl suspend-sink`, PipeWire stays: Steam's
+   sound never comes back after its restart), again after a charging sound opened them, and opens them after the wake with 0.1 s of
+   silence, as quest1-jack does after a crash of the DSP. That alone fails with a stream in use, a game's sound or a microphone:
+   PipeWire opens a suspended node again at once (ten sleeps, 0 s in vmin). So the card's two devices are first shut to its user
+   (mode 0600, root's); PipeWire says "Permission denied" and the streams wait, at no CPU. Switching the DSP's routes off instead
+   stops the sound but leaves the DSP awake. `q1-chargesound` asks for the sound first when asleep (`quest1-standby --sound-back`).
+2. **The RTC never woke a sleep.** `set_alarm` wrote `/sys/class/rtc/rtc0/wakealarm`, which does not exist here: the PMIC's
+   driver registers its clock before it says that it can wake the system, and sysfs hides the file. `rtc 0` in all 53
+   sleeps of the log. So the battery check (**the power-off at 5 %**) and the end of the Wi-Fi's connected stage ran only when
+   something else woke the headset: the power-off seen on 2026-12-19 came in a night that never suspended. The alarm now goes
+   through `/dev/rtc0` (`RTC_WKALM_SET`).
+3. **A camera's PHY left on for good.** The DSP asleep, the application CPUs held the crystal instead: `debug_suspend` listed the
+   clocks of the third CSI PHY. Two of the four cameras share it, with a count of two; when the camera process ends with its
+   cameras on (a restart of the tracking, a crash), the kernel's shutdown call takes one away. The PHY then stays on until the next
+   reboot, in every sleep. A sleep by itself does not cause it: ovrstub's SLEEP turns the cameras off first.
+   `kernel/camera-csiphy-release.patch` drops all the references at the shutdown. **Not run yet**: it needs the next boot
+   image. For the measurements below the count was put right by hand (the driver's own release call, the stack stopped).
+
+With the three, the whole SoC reached vmin for the first time (its count had been 0 on every boot so far). 8 min each, one after the
+other, Wi-Fi off, the USB session and the charger's input switched off by software (`dwc3`'s `mode`, the battery's `input_suspend`),
+woken by the RTC; the current is the fuel gauge's charge counter over the suspended part alone:
+
+| | Crystal given up by the ADSP | SoC in vmin | Current asleep |
+| --- | ---: | ---: | ---: |
+| the output left open (as before) | 0 s of 456 | 0 s | 43.5 mA |
+| now | 457 s | 445 s of 444 | 29 mA (28.7 and 29.0) |
+
+The 43.5 mA agree with the two nights (46.5 and 49.1 mA, their awake parts included). 29 mA is about 0.8 % of the battery an hour
+(`charge_full` 3875 mAh), 1.1 % before. The cable stayed in: a night unplugged has still to confirm it.
+
+**Ten sleeps in a row** (25 s asked, the Wi-Fi connected, a silent stream playing and the microphone read all along): woken
+10 times of 10, 7 to 15 s suspended in each and all of it in vmin (within the 1 s of the counter). After each one: the same
+processes and streams, both PCMs running, the microphone's bytes flowing, Meta's three units, Bluetooth, the Wi-Fi and the USB
+network back, no unit failed but the ssh sessions that the dropped USB had cut. The tracking, panels on at the minimum: the first
+pose 6.7 and 7.2 s after the end of standby with the sound closed, 6.9 and 7.0 s without, then 5000 poses of 5000 with their
+position. All silent, the output muted: how the first sound after a wake is heard, and Steam's own sounds, are still to be
+listened to. The charging sound asleep was not played either, only the call that opens the card for it.
+
+**Next, not done**: the Bluetooth chip stays powered in a sleep (only its adapter is off). With `quest1-bluetooth` stopped, one
+sleep of 166 s read 26.6 mA, so 2 to 3 mA less; it would cost ~13 s before Bluetooth is back after the wake. While the Wi-Fi is
+connected (the first 10 min), traffic for the headset wakes it every 5 to 10 s.
+
+To sleep for real with the cable in: `none` in `/sys/devices/soc/a800000.ssusb/mode` (back: `peripheral`), 1 in the battery's
+`input_suspend` (back: 0), `QUEST1_STANDBY_MAX=<seconds>` in a volatile drop-in of `systemd-suspend.service`, then `systemctl
+suspend`. From a unit on the headset that puts all of it back, never from ssh: the USB network goes with it.
+
+The first suspend also came 10 s late in every sleep, awake at ~450 mA: the MCU holds the system for 2 s after its stack
+stopped, and the next try was 10 s away. It is 1 s now, for the first ten tries; a USB port held is still tried every 10 s.
+The sleep log's line now says `SoC at its lowest N s`: a sleep that misses it shows at once.

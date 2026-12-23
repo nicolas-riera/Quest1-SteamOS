@@ -6,7 +6,7 @@ outgoing connections and keeps nothing but the boot image. Standard library only
     remote.py status
     remote.py install --accept-wipe [--logs on|off]     erases the headset's userdata
     (install, update: --channel test takes the version being tested instead of the last release)
-    remote.py update | rollback | boot                  (boot: only the boot image of the version in use)
+    remote.py update | rollback | repair | boot                  (boot: only the boot image of the version in use)
         [--agent http://192.168.77.1:8077] [--boot FILE]
 
 At the end it writes the version's boot image to --boot (default boot.img) and says which slot to flash it to."""
@@ -131,10 +131,10 @@ def follow(ag, path, body):
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=["status", "install", "update", "rollback", "boot"])
+    ap.add_argument("command", choices=["status", "install", "update", "rollback", "repair", "boot"])
     ap.add_argument("--agent", default="http://192.168.77.1:8077")
     ap.add_argument("--accept-wipe", action="store_true", help="install: everything on the headset is erased")
-    ap.add_argument("--logs", choices=("on", "off"), default="off", help="install: our logs (on for closed testing)")
+    ap.add_argument("--logs", choices=("on", "off"), default="on", help="install: our logs (on unless asked off)")
     ap.add_argument("--channel", choices=("stable", "test"), default="stable", help="the last release, or the version being tested")
     ap.add_argument("--boot", default="boot.img", help="where the boot image to flash goes")
     a = ap.parse_args()

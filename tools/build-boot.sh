@@ -7,7 +7,8 @@
 #     + kernel/ion-pool-cap.patch + kernel/kgsl-pools.patch + kernel/rt-reserve.patch + kernel/reclaim-latency.patch
 #     + kernel/ext4-evict-nowait.patch + kernel/mdss-pipe-owner.patch + kernel/codec-resume-sync.patch
 #     + kernel/kgsl-map-retry.patch + kernel/futex-pi-livelock.patch + kernel/zstd-page-params.patch
-#     + kernel/swappiness-cgroup2.patch
+#     + kernel/swappiness-cgroup2.patch + kernel/camera-csiphy-release.patch
+#     + kernel/ncm-os-desc.patch
 #     + kernel/boot-bench-short.patch, config = recon/kernel.config + kernel/steamos.config;
 #   - Android's gcc 4.9 prebuilt toolchains (the ones Meta's tree builds with);
 #   - Debian's static busybox, initrd/ from this repo.
@@ -112,6 +113,11 @@ kernel() {
 	git -C kernel apply "$P/kernel/zstd-page-params.patch"
 	# vm.swappiness counts for every cgroup (they had kept 60, from before systemd sets it), and may go up to 200
 	git -C kernel apply "$P/kernel/swappiness-cgroup2.patch"
+	# the third camera PHY, shared by two cameras, is powered down when the camera process goes with its cameras on (it
+	# stayed on until the next reboot, and kept the SoC out of its lowest mode in every sleep)
+	git -C kernel apply "$P/kernel/camera-csiphy-release.patch"
+	# the USB network says "WINNCM" in its Microsoft descriptors: what Windows 10's own driver looks for (issue #165)
+	git -C kernel apply "$P/kernel/ncm-os-desc.patch"
 	# Kconfig sources Meta's unpublished internal/ drivers: empty stand-ins (ignored by git)
 	mkdir -p kernel/drivers/staging/oculus/internal
 	touch kernel/drivers/staging/oculus/internal/Kconfig kernel/drivers/staging/oculus/internal/Makefile
@@ -212,7 +218,7 @@ installer() {
 	aarch64-linux-gnu-gcc -static -O2 -Wall -o root/bin/rb "$P/initrd/rb.c"
 	aarch64-linux-gnu-gcc -static -O2 -Wall -s -o root/bin/fbblank "$P/initrd/fbblank.c"
 	mkdir -p root/installer
-	(cd "$P/installer" && cp agent.py bootimg.py btrfsread.py ext4read.py frame_ota.py parts.py payload.py q1net.py \
+	(cd "$P/installer" && cp agent.py blocks.py bootimg.py btrfsread.py ext4read.py frame_ota.py parts.py payload.py q1net.py \
 		sysroot.py treecopy.py update.py sources.json "$I/root/installer/")
 	# the init and its debug path (USB gadget, telnetd, serial shell) run on a static busybox, as in the native
 	# initramfs: nothing there depends on Alpine's musl; the console nodes the kernel opens before /dev is mounted
