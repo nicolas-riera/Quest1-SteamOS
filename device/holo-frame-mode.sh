@@ -500,6 +500,8 @@ RTC_DEV = "/dev/rtc0"
 RTC_WKALRM = struct.Struct("<BB2x9i") # struct rtc_wkalrm: enabled, pending, struct rtc_time
 RTC_WKALM_SET = 0x4028700F # _IOW('p', 0x0f, struct rtc_wkalrm)
 PCMS = ("/proc/asound/card0/pcm0p/sub0/status", "/proc/asound/card0/pcm0c/sub0/status") # PipeWire's (holo-audio.sh)
+PCM_DEVS = ("/dev/snd/pcmC0D0p", "/dev/snd/pcmC0D0c")
+PCM_MODE, PCM_SHUT = 0o660, 0o600 # root:audio, as udev makes them; shut to PipeWire's user
 SOUND_NODES = (("sink", "quest1-output"), ("source", "quest1-mic"))
 SETTLE = 3.0 # panels off and tracking asleep before the first suspend
 RETRY = 10.0 # light standby between suspend attempts when something holds the system awake
@@ -732,24 +734,36 @@ def as_user(*cmd, data=None):
 def sound_open():
     return any(read(p, "closed") != "closed" for p in PCMS)
 
+def sound_nodes(suspended):
+    for kind, node in SOUND_NODES:
+        as_user("pactl", f"suspend-{kind}", node, "1" if suspended else "0")
+
 def sound_close():
     # The sound card's PCMs closed before a suspend. The output runs all the time (silence between sounds, docs/audio.md),
     # and the kernel leaves it running in a suspend (its links have ignore_suspend): the audio DSP went on playing
-    # nothing, its clocks kept the SoC's crystal on, and the SoC never reached its lowest modes (#102, 2026-12-23). True
-    # when something was closed: sound_back() must follow.
-    if not sound_open():
+    # nothing, its clocks kept the SoC's crystal on, and the SoC never reached its lowest modes (#102, 2026-12-23).
+    # Their devices are shut to PipeWire's user first: with a game's sound or a microphone in use, PipeWire opens a node
+    # that was suspended again at once. The streams wait for the wake. True: sound_back() must follow.
+    if not all(os.path.exists(d) for d in PCM_DEVS):
         return False
-    for kind, node in SOUND_NODES:
-        as_user("pactl", f"suspend-{kind}", node, "1")
+    for dev in PCM_DEVS:
+        os.chmod(dev, PCM_SHUT)
     if sound_open():
-        say("audio: the output did not close, the audio DSP stays awake")
+        sound_nodes(True)
+        end = boottime() + 1.0
+        while sound_open() and boottime() < end:
+            time.sleep(0.05)
+        if sound_open():
+            say("audio: the output did not close, the audio DSP stays awake")
     return True
 
 def sound_back():
     # open again: `suspend-sink 0` alone does nothing before something plays, so 0.1 s of silence (as quest1-jack does)
+    for dev in PCM_DEVS:
+        if os.path.exists(dev):
+            os.chmod(dev, PCM_MODE)
     for _ in range(3):
-        for kind, node in SOUND_NODES:
-            as_user("pactl", f"suspend-{kind}", node, "0")
+        sound_nodes(False)
         as_user("pacat", "--raw", "--device=quest1-output", data=bytes(19200))
         if sound_open():
             return True
@@ -1167,9 +1181,12 @@ def audio_back():
 def audio_worker(audio):
     try:
         # "sound": closed for a suspend that the kernel then refused, the codec was not reset
-        sound_back() if audio == "sound" else audio_back()
+        if audio == "audio":
+            audio_back()
     except (OSError, subprocess.SubprocessError) as e:
         say(f"audio: {e}")
+    if audio == "sound" or not sound_open():
+        sound_back()
 
 def wake_worker(audio, stack):
     # after resume, detached (systemd-run) so that the panels do not wait for it. Each step on its own: sound failing
@@ -1463,6 +1480,8 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] == "--wake":
         sys.exit(wake_worker(sys.argv[2] if sys.argv[2] in ("audio", "sound") else None, sys.argv[3] == "stack"))
+    if len(sys.argv) > 1 and sys.argv[1] == "--sound-back": # q1-chargesound, while asleep
+        sys.exit(0 if sound_back() else 1)
     if len(sys.argv) > 1 and sys.argv[1] == "--radios-back":
         sys.exit(radios_back())
     sys.exit(main())
@@ -1493,6 +1512,8 @@ TimeoutStartSec=infinity
 ExecStopPost=/bin/rm -f /run/quest1-standby
 # ... nor leave the user's apps frozen (quest1-standby's freezer)
 ExecStopPost=-/bin/sh -c 'echo THAWED > /run/q1freeze/standby/freezer.state'
+# ... nor the sound card shut to PipeWire (sound_close)
+ExecStopPost=-/bin/chmod 0660 /dev/snd/pcmC0D0p /dev/snd/pcmC0D0c
 EOF
 
 # a stuck shutdown (seen once natively: loop-mounted root) ends in a forced reboot/power off

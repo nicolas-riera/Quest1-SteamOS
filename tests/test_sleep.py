@@ -431,34 +431,33 @@ def test_rtc_alarm_goes_through_the_device():
 
 def test_sound_closed_for_the_suspend(tmp_path):
     """The output, always running, kept the audio DSP and the SoC's crystal awake in every sleep (#102): closed before each
-    suspend (the charging sound opens it again), and open again after the wake."""
-    log = []
-    w = World([(10, "smp2p"), (100, "button")])
+    suspend (the charging sound opens it again), and open again after the wake. A PipeWire with a game's sound opens a
+    suspended node again at once: only the devices shut to it keep them closed (ten sleeps with a stream, 2026-12-23)."""
+    devs = [tmp_path / "p", tmp_path / "c"]
+    for d in devs:
+        d.write_text("")
+    modes = {}
     is_open = [True]
-    w.ns["sound_open"] = lambda: is_open[0]
 
     def as_user(*cmd, data=None):
-        log.append(cmd[:3])
-        if cmd[0] == "pactl" and cmd[1:] == ("suspend-sink", "quest1-output", "1"):
-            is_open[0] = False
-        if cmd[0] == "pacat":
-            is_open[0] = True
+        if cmd[0] == "pacat" or cmd[1].startswith("suspend"): # the frozen game's stream runs the graph again
+            is_open[0] = all(modes.get(str(d), 0o660) == 0o660 for d in devs)
         return True
-    w.ns["as_user"] = as_user
+    w = World([(10, "smp2p"), (100, "button")])
+    w.ns.update(PCM_DEVS=tuple(map(str, devs)), sound_open=lambda: is_open[0], as_user=as_user)
     kernel = w.ns["suspend"]
 
     def suspend():
-        log.append("suspend")
         assert not is_open[0]
-        is_open[0] = w.suspends == 0 # the charging sound, after the first one
+        if w.suspends == 0: # the charging sound, after the first one
+            assert w.ns["sound_back"]() and is_open[0]
         return kernel()
     w.ns["suspend"] = suspend
-    w.run(tmp_path)
-    close = [("pactl", "suspend-sink", "quest1-output"), ("pactl", "suspend-source", "quest1-mic")]
-    assert log == close + ["suspend"] + close + ["suspend"], log
-    log.clear()
-    w.ns["sound_back"]()
-    assert is_open[0] and log[-1][0] == "pacat"
+    with patch.object(os, "chmod", lambda path, mode: modes.__setitem__(str(path), mode)):
+        w.run(tmp_path)
+        assert w.suspends == 2 and not is_open[0]
+        w.m["spawn_wake"].assert_called_once_with("audio", True)
+        assert w.ns["sound_back"]() and is_open[0] and set(modes.values()) == {0o660}
     # a suspend that the kernel refused, then the button: the codec was not reset, the sound is only opened again
     w = World([(5, "button")])
     w.ns.update(sound_close=lambda: True, suspend=lambda: (False, None))
