@@ -276,6 +276,7 @@ impl State {
         let ready: Vec<_> = self.seen.devices.iter().filter(|d| d.is_quest()).cloned().collect();
         let others: Vec<_> = self.seen.devices.iter().filter(|d| !d.product.is_empty() && !d.is_quest()).cloned().collect();
         let asking = self.seen.devices.iter().any(|d| d.mode == scan::Mode::Asking);
+        self.ui().global::<App>().set_usb_denied(self.seen.devices.iter().any(|d| d.mode == scan::Mode::Denied));
         match ready.len() {
             0 if others.is_empty() || asking => {
                 let lost = !sys::has_driver() && self.seen.devices.is_empty();
@@ -1325,6 +1326,13 @@ fn wire(ui: &Main) {
         }
     });
     a.on_install_driver(install_driver);
+    a.on_allow_usb(|| {
+        std::thread::spawn(|| {
+            if let Err(e) = sys::allow_usb() {
+                post(move |s| s.flash(e));
+            }
+        });
+    });
 
     // --- the window
     let w = ui.as_weak();

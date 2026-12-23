@@ -536,7 +536,7 @@ pub fn battery(d: &scan::Device) -> Option<u32> {
         scan::Mode::Android => battery_level(&tools::adb(&d.serial, &["shell", "dumpsys", "battery"], 8).ok()?),
         // (the bootloader only tells its voltage: 3.7 V is about 30 %. The installer reads the real one before it writes)
         scan::Mode::Bootloader => tools::getvar(&d.serial, "battery-voltage").and_then(|v| v.trim_end_matches("mV").trim().parse::<u32>().ok()).map(volts),
-        scan::Mode::Asking => None,
+        scan::Mode::Asking | scan::Mode::Denied => None,
     }
 }
 

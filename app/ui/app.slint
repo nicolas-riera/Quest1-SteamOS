@@ -39,6 +39,7 @@ export global App {
     // --- the headset to install on
     in property <[Device]> devices;
     in-out property <int> device-index;
+    in property <bool> usb-denied;       // Linux: no right to open it
     in property <string> wrong-name;
     in property <[CheckLine]> checks;
     in property <bool> checks-ok;
@@ -111,6 +112,7 @@ export global App {
     callback next();
     callback skip-intro();
     callback install-driver();
+    callback allow-usb();
     callback pick-device(int);
     callback open-queststack();
     callback check-again();

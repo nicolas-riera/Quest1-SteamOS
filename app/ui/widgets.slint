@@ -150,16 +150,18 @@ export component Notice inherits Rectangle {
     border-width: 1px;
     border-color: tint;
     animate border-color { duration: 300ms; }
-    GridLayout {
+    FlexboxLayout {
         padding: 20px;
         padding-left: 24px;
         padding-right: 24px;
         spacing: 16px;
+        alignment: stretch;
         HorizontalLayout {
-            row: 0;
-            col: 0;
             spacing: 16px;
             horizontal-stretch: 1;
+            // too wide to have the buttons beside it: they wrap
+            min-width: root.narrow ? root.width - 48px : min(260px, root.width - 48px);
+            preferred-width: self.min-width;
             if root.spinning : VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
@@ -174,10 +176,8 @@ export component Notice inherits Rectangle {
             }
         }
         HorizontalLayout {
-            row: root.narrow ? 1 : 0;
-            col: root.narrow ? 0 : 1;
-            alignment: root.narrow ? LayoutAlignment.start : LayoutAlignment.end;
             horizontal-stretch: 0;
+            alignment: start;
             spacing: 12px;
             @children
         }

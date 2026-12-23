@@ -135,7 +135,13 @@ export component Connect-page inherits Body {
     Title { text: T.connect; }
     Numbered { number: 1; title: T.connect-1; text: T.connect-1-text; }
     Numbered { number: 2; title: T.connect-2; text: T.connect-2-text; }
-    Waiting { text: T.waiting-headset; }
+    if App.usb-denied : Notice {
+        narrow: root.inner < 640px;
+        title: T.usb-denied;
+        text: T.usb-denied-text;
+        Button { text: T.usb-allow; kind: Kind.primary; clicked => { App.allow-usb(); } }
+    }
+    if !App.usb-denied : Waiting { text: T.waiting-headset; }
     Filler { }
     Buttons { Button { text: T.back; clicked => { App.back(); } } }
 }

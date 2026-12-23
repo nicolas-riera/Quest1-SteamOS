@@ -8,6 +8,8 @@ pub enum Mode {
     Android,
     /// Android, which waits for the user's yes.
     Asking,
+    /// Linux: this user has no right to open it.
+    Denied,
     Bootloader,
 }
 
@@ -64,6 +66,9 @@ impl Scanner {
         for (serial, state) in adb {
             match state.as_str() {
                 "device" => devices.push(self.ask(serial, Mode::Android)),
+                s if s.starts_with("no permissions") => {
+                    devices.push(Device { serial, mode: Mode::Denied, product: String::new(), name: String::new(), storage: 0 })
+                }
                 "unauthorized" => devices.push(Device { serial, mode: Mode::Asking, product: String::new(), name: String::new(), storage: 0 }),
                 _ => {}
             }

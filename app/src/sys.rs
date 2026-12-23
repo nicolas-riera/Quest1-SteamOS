@@ -201,6 +201,10 @@ mod os {
         if matches!(s.code(), Some(0 | 259 | 3010)) { Ok(()) } else { Err(format!("pnputil: {s}")) }
     }
 
+    pub fn allow_usb() -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn notify(title: &str, text: &str) {
         use tauri_winrt_notification::Toast;
         let id = app_id();
@@ -311,6 +315,18 @@ mod os {
 
     pub fn install_driver(_: impl Fn(f32)) -> Result<(), String> {
         Ok(())
+    }
+
+    /// The right to open the headset over USB, for whoever sits at this PC (`uaccess`): one udev rule, written as an administrator.
+    /// Most distributions have such a rule for Android devices already.
+    pub fn allow_usb() -> Result<(), String> {
+        const RULE: &str = r#"SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2833\", MODE=\"0660\", TAG+=\"uaccess\""#;
+        let script = format!(
+            "echo '{}' > /etc/udev/rules.d/70-oculus-quest.rules && udevadm control --reload && udevadm trigger --subsystem-match=usb --action=add",
+            RULE.replace("\\\"", "\"")
+        );
+        let s = quiet("pkexec").args(["sh", "-c", &script]).status().map_err(|e| format!("pkexec: {e}"))?;
+        if s.success() { Ok(()) } else { Err(format!("pkexec: {s}")) }
     }
 
     pub fn notify(title: &str, text: &str) {
