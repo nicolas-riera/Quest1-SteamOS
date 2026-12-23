@@ -52,8 +52,8 @@ struct Hand
 	Vec handAngVel;    //!< world, rad/s
 	Xform handDfh;     //!< the raw pose (a controller held by the hand) in the wrist's frame, per hand sample
 	int64_t lastSampleNs = 0;
-	//! what goes with each hand sample, drawn between the same two samples as the wrist (2026-12-08): the skeleton (root
-	//! in the raw frame) and the mesh
+	//! what goes with each hand sample and is drawn from the same samples (HandDraw): the skeleton (root in the raw frame)
+	//! and the mesh
 	struct Fingers
 	{
 		Xform dfh; //!< handDfh of this sample (the skeleton's root is its inverse)

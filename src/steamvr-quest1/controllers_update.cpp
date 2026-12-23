@@ -650,7 +650,10 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 				hd.lastHandPos = pw;
 				hd.lastHandRot = qs;
 				hd.lastHandT = ts;
-				Hand::Fingers &ns = hd.draw.Add(ts, now, pw, qs);
+				Vec tips[5]; // Meta's joints 19 (thumb) to 23
+				for (int f = 0; f < 5; f++)
+					tips[f] = {hf.joints[19 + f][0], hf.joints[19 + f][1], hf.joints[19 + f][2]};
+				Hand::Fingers &ns = hd.draw.Add(ts, now, pw, qs, tips);
 				ns.dfh = hd.handDfh;
 				memcpy(ns.bones, hf.bones, sizeof(ns.bones));
 				for (int j = 0; j < 24; j++)
@@ -666,50 +669,59 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		Quat qo = qs;
 		Xform dfhI = hd.handDfh;
 		HandDraw<Hand::Fingers>::Drawn dr;
-		const bool drawn = hd.draw.At(now, dr); // between two samples; false with the first sample alone
+		const bool drawn = hd.draw.At(now, dr); // false with the first sample alone
 		if (drawn) {
 			po = dr.p, qo = dr.q, vo = dr.v, wo = dr.w;
-			// The fingers between the same two samples, at every update (2026-12-08): changed only with each sample,
-			// 20-30 a second, they moved in steps while the wrist moved smoothly (worn: "the hand moves are fluid, not
-			// the fingers"), and the mesh was drawn with the newest fingers on a wrist ~100 ms older. Not carried past
-			// the newest sample. Bone rotations nlerped (a sample's step is a few degrees), the mesh's skinning lerped.
+			// The fingers, at every update as the wrist (2026-12-08): changed only with each sample, 20-30 a second, they
+			// moved in steps while the wrist moved smoothly (worn: "the hand moves are fluid, not the fingers"), and the
+			// mesh was drawn with the newest fingers on a wrist ~100 ms older. Everything is the samples' weighted sum, the
+			// rotations normalized after it (a sample's step is a few degrees).
 			{
-				const Hand::Fingers &a = *dr.a, &b = *dr.b;
-				const float g = (float)dr.g, g0 = 1.0f - g;
-				dfhI = {NLerp(a.dfh.r, b.dfh.r, g), Lerp(a.dfh.t, b.dfh.t, g)};
+				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
+				q1hands::Frame &fi = vf[h];
+				memset(fi.joints, 0, sizeof(fi.joints));
+				memset(fi.skin, 0, sizeof(fi.skin));
+				memset(fi.palmDev, 0, sizeof(fi.palmDev));
+				vr::VRBoneTransform_t bones[q1hands::kBones] = {};
+				QuatSum turn[q1hands::kBones], dfhR;
+				Vec dfhT;
+				dr.Each([&](const Hand::Fingers &x, double w) {
+					const float g = (float)w;
+					dfhR.Add(x.dfh.r, w);
+					dfhT = {dfhT.x + w * x.dfh.t.x, dfhT.y + w * x.dfh.t.y, dfhT.z + w * x.dfh.t.z};
+					for (int j = 0; j < q1hands::kBones; j++) {
+						for (int c = 0; c < 4; c++)
+							bones[j].position.v[c] += g * x.bones[j].position.v[c];
+						const vr::HmdQuaternionf_t &q = x.bones[j].orientation;
+						turn[j].Add({q.w, q.x, q.y, q.z}, w);
+					}
+					for (int j = 0; j < 24; j++) {
+						for (int c = 0; c < 3; c++)
+							fi.joints[j][c] += w * x.joints[j][c];
+						for (int c = 0; c < 12; c++)
+							fi.skin[j][c] += g * x.skin[j][c];
+					}
+					for (int c = 0; c < 3; c++)
+						fi.palmDev[c] += w * x.palmDev[c];
+				});
+				dfhI = {dfhR.Get(), dfhT};
 				const Xform root = Inverse(dfhI);
-				vr::VRBoneTransform_t bones[q1hands::kBones];
 				for (int j = 0; j < q1hands::kBones; j++) {
-					const vr::VRBoneTransform_t &x = a.bones[j], &y = b.bones[j];
-					for (int c = 0; c < 4; c++)
-						bones[j].position.v[c] = g0 * x.position.v[c] + g * y.position.v[c];
-					const Quat qa{x.orientation.w, x.orientation.x, x.orientation.y, x.orientation.z},
-					    qb{y.orientation.w, y.orientation.x, y.orientation.y, y.orientation.z};
-					const Quat qi = NLerp(qa, qb, g);
-					bones[j].orientation = {(float)qi.w, (float)qi.x, (float)qi.y, (float)qi.z};
+					const Quat q = turn[j].Get();
+					bones[j].orientation = {(float)q.w, (float)q.x, (float)q.y, (float)q.z};
 				}
 				SetRootBone(bones[0], root);
 				d->UpdateSkeleton(bones);
 				// Steam Link VR's hand message: the same bones as SteamVR's skeleton (the PC draws them on the pose
 				// of this device it gets with them)
-				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd), (uint32_t)(dr.t * 1e6));
-				static q1hands::Frame vf[2]; // the update thread's only (UpdateHand)
-				q1hands::Frame &fi = vf[h];
-				for (int j = 0; j < 24; j++)
-					for (int c = 0; c < 3; c++)
-						fi.joints[j][c] = g0 * a.joints[j][c] + g * b.joints[j][c];
-				for (int j = 0; j < 24; j++)
-					for (int c = 0; c < 12; c++)
-						fi.skin[j][c] = g0 * a.skin[j][c] + g * b.skin[j][c];
-				for (int c = 0; c < 3; c++)
-					fi.palmDev[c] = g0 * a.palmDev[c] + g * b.palmDev[c];
-				fi.sampleNs = (int64_t)(dr.t * 1e9); // a new picture for q1handviz at each update
+				PublishLink(h, bones, hd.linkTip, ModelPose(PC_XGRIP, d->left), LinkBits(hd), (uint32_t)(now * 1e6));
+				fi.sampleNs = (int64_t)(now * 1e9); // a new picture for q1handviz at each update
 				PublishViz(h, &fi, &hd, root.r, root.t);
 			}
 			if (now - hd.drawLogAt > 10) {
 				hd.drawLogAt = now;
-				CLog("quest1: hands: %s drawn %.0f ms behind (samples %.0f ms old when first seen, at most)\n",
-				     d->left ? "left" : "right", hd.draw.delay * 1e3, hd.draw.age * 1e3);
+				CLog("quest1: hands: %s drawn %.0f ms behind, its fingers %.0f (samples %.0f ms old when first seen)\n",
+				     d->left ? "left" : "right", hd.draw.wrist.delay * 1e3, hd.draw.finger.delay * 1e3, hd.draw.age * 1e3);
 			}
 		}
 		DriverPose_t p{};

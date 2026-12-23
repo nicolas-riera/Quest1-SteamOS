@@ -863,3 +863,82 @@ the pictures' median went from 255 to 80. Worn, in the same sunny room: "it's fi
 Left open: with a light source in view, the 98th percentile stays at 255, and the exposure sits at its floor. A darker
 room with a lamp in view may then give dark hands. A percentile that ignores the brightest spots, or the median, would
 handle that; to be measured worn before changing it.
+
+## 2026-12-23 The hand simulator, a drawing that runs ahead of the samples
+
+User (issue #71): the hands are too smoothed, they lag. No worn recording was possible, so the drawing was worked on off
+the headset. Nothing in this section has been seen on the headset yet.
+
+**The simulator** (`src/steamvr-quest1/hand_sim.h`, run by `test_hand_draw.cpp`). Known hand motions, sampled as the v72
+engine does, go through the driver's own code (`hand_draw.h`, taken out of the driver for this) at the driver's rate, then
+through SteamVR's prediction (half the velocity, 35 ms) to a 72 Hz display. `test_hand_draw table` prints, per motion: the
+lag (the time shift that fits best), the error at the time shown, how far past a stop or a turn-back the hand is drawn (90th
+percentile), the shake of a still hand and the change of velocity from frame to frame, both without the hand's own; the
+point is 12 cm off the wrist, the fingertip is in the wrist's frame.
+
+How far it can be trusted. It gives back what was measured with real hands:
+
+| | Documented | Simulated |
+| --- | --- | --- |
+| Drawn behind, samples 75 ms old (p90 87) | 105-117 ms | 109-112 ms |
+| Still hand, frame to frame, raw samples | 0.93 mm | 0.92 mm |
+| The same with HandStill | 0.17-0.22 mm | 0.16-0.18 mm |
+| Fingers moving, wrist still, raw / HandStill | 3.0 / 2.4 mm | 3.0 / 2.1 mm |
+| Carried to now with the velocities instead of drawn between samples: error on fast moves | 103 against 106 mm | 108 against 102 (wave), 138 against 151 (swing) |
+| The same: change of velocity | 3.9 against 1.0 m/s | 3.0 against 1.3, 3.8 against 1.6 |
+
+For the still hand the noise needed a long tail that nobody measured, chosen to give the 0.93 mm. Also assumed: the noise of
+a moving hand (2 mm per axis at 1 m/s), the 35 ms, and the motions. So the comparison of two drawings is worth more than
+the figures alone. Not simulated: the link between Meta's space and OpenXR's, any smoothing inside Meta's engine (it would
+come on top of every lag here), q1handviz's own picture delay, the pointer, the PC's side of a stream.
+
+**Where the lag comes from.** The newest sample is 58 ms old when the driver sees it, 80 on average until the next one,
+and the panel shows a pose ~35 ms after it is read: 115 ms. The drawing had 116: the hand on the panel was, on average,
+the newest sample as it was. Drawing between two samples cost nothing over that, and nothing under it is possible without
+guessing ahead. Two polls at 90 Hz in series (q1handsd's, the driver's) are ~11 of the 58 ms.
+
+**The new drawing** (`HandDraw`). What is drawn is a weighted sum of the last samples, one set of weights for the wrist and
+one for the fingers, given to everything that is drawn (the skeleton, the mesh, the held controller's offset, Steam Link
+VR's hand message):
+
+- the time drawn is 17 ms more than the samples' usual age behind now for a slow hand, 18 ms less for a fast one
+  (before: the oldest age of the last 8, +15 ms);
+- past the newest sample the last segment's motion is carried on, damped (75 ms at most for the wrist, 40 for the fingers,
+  which were not carried at all). Slowing down between the last two segments, it brakes as measured, to a stop and never
+  back; hardly moving, nothing is carried;
+- a new sample's correction is blended in (26 ms) instead of jumping: that is what pays for the prediction, the plain
+  velocity of 2026-12-09 had none;
+- HandStill is unchanged, before it.
+
+Measured on seeds other than the tuning's, before -> after:
+
+| Motion | Lag (ms) | Error (mm) | Past a stop (mm) | Change of velocity (m/s) |
+| --- | --- | --- | --- | --- |
+| slow drift | 134 -> 131 | 9.2 -> 9.1 | 0 | 0.095 -> 0.072 |
+| reach | 115 -> 99 | 67 -> 58 | 8.3 -> 1.0 | 0.50 -> 0.48 |
+| wave | 117 -> 102 | 101 -> 92 | 29 -> 21 | 1.31 -> 0.87 |
+| swing, hard stops | 116 -> 99 | 149 -> 131 | 48 -> 24 | 1.53 -> 1.11 |
+| wrist turn | 117 -> 99 | 45 -> 39 | 11 -> 4.9 | 0.42 -> 0.36 |
+| reach and grab | 116 -> 99 | 55 -> 48 | 13 -> 11 | 0.43 -> 0.40 |
+| reach, tracking lost | 130 -> 116 | 84 -> 80 | 16 -> 1.8 | 0.92 -> 0.55 |
+| shapeless gestures | 119 -> 107 | 57 -> 55 | 18 -> 21 | 0.78 -> 0.55 |
+| fingers, pinch | 138 -> 120 | | 0.2 -> 2.4 | 0.47 -> 0.37 |
+
+Still hand: 0.16 -> 0.10 mm frame to frame (its fingertips 0.063 -> 0.059); fingers moving, wrist still: 2.1 -> 1.8 mm.
+
+The costs: a finger that stops is drawn up to ~2 mm too far (4.6 with 2.5 times the assumed noise), and motions without
+any shape go 4 mm further past their turns. With 2.5 times the assumed noise the wave (32 -> 34 mm) and the swings (48 ->
+53 mm) also go slightly further; the lag gain stays. With 15 samples a second (tracking half lost) the lag gain is 3-11 ms,
+fingers 13-15, except the slow drift, 8 ms later; fingertips then pass a stop by 5-7 mm. With older samples (+19 ms) the
+gain is the same. With the pose predicted over 70 ms, as
+a PC may, it is 7-13 ms (the slow drift none) and the wrist's overshoot is lower on every motion.
+
+**The limit.** The constants were searched at random (a few thousand sets). Among the last 520, those within today's
+overshoot and jerk on every motion gained 9 ms of lag at most, on average over the motions; the set kept gains 14, the
+shapeless gestures' overshoot being 1.2 times today's; 17 takes 1.5 times on the worst motion. The rest of the lag is the
+samples' age: a millisecond off that is a millisecond off the hand, with no guess.
+
+**Worn check, one minute**, hands mode, dashboard open, two moments to compare with the version before: (1) a hand held
+still, then only its fingers moving; (2) reach and stop dead, wave, then close the fist: does the hand or do the fingers go
+past the stop and come back? The driver's log says every 10 s "drawn N ms behind, its fingers N (samples N ms old when
+first seen)": about 75 with a still hand, less while it moves.
