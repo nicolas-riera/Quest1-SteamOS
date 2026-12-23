@@ -42,7 +42,7 @@ struct q1track_controller {
 	float trigger, grip; /* 0..1 */
 	float stick_x, stick_y; /* -1..1, +y up */
 	float battery; /* 0..1, < 0 = unknown */
-	uint32_t pad;
+	uint32_t type; /* its LED model: 4000 Quest 1, 7001 Quest 2 (q1jedi.h), 0 = not said (an older q1trackd) */
 	struct q1track_pose pose;
 };
 

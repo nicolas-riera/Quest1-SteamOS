@@ -1099,5 +1099,24 @@ void State::UpdateHand(int h, double now, const XrPosef &headPose, bool headVali
 		    hd.frozen.vecAngularAcceleration[k] = 0;
 	hd.frozen.poseTimeOffset = 0;
 	hd.haveFrozen = p.poseIsValid;
+	if (!hd.kind.Drawn(now)) { // SteamVR still changes the model (controller_kind.h, Shown)
+		p.poseIsValid = false;
+		p.result = TrackingResult_Running_OutOfRange;
+	}
 	d->Publish(p, Simulated(h, now));
+}
+
+//! Which controller each hand holds, before its pose is read
+void State::UpdateKinds(double now)
+{
+	static std::string list;
+	static double listAt = 0;
+	const int tracked[2] = {q1kind::TypeOfTracked(TrackedLedModel(0, now)), q1kind::TypeOfTracked(TrackedLedModel(1, now))};
+	if (now >= listAt && (tracked[0] == q1kind::UNKNOWN || tracked[1] == q1kind::UNKNOWN)) {
+		listAt = now + 0.1;
+		list = ReadSmall("/run/q1track/controllers");
+	}
+	for (int h = 0; h < 2; h++)
+		if (hands[h].kind.Step(now, tracked[h], tracked[h] == q1kind::UNKNOWN ? q1kind::HandType(list, h) : q1kind::UNKNOWN))
+			dev[h]->SetQuest2(hands[h].kind.type == q1kind::JEDI);
 }

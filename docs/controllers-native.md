@@ -454,8 +454,12 @@ to it; with two on, the first version showed neither, or the Quest 1 controller 
   reached Meta's service; the controller let go of disappeared and the new one "came only sometimes".
   `tests/test_pick_wait.py` runs both libraries as they are preloaded, over a made-up libsyncboss: 20 presses, 20 changes.
 * `ovrstub` announces one controller a hand (`ovr_pick`), and tells `trackingservice` that the hand's controller left before
-  it announces the next: without that the service kept the first one.
-* `driver_quest1` takes the kind from the controller that is connected (`HandType`), not from the first line of the list.
+  it announces the next: without that the service kept the first one. It looks at the list ten times a second (once until then).
+* **The model goes with the place.** `q1trackd` publishes the LED model of each controller beside its pose (`q1track_shm.h`,
+  `type`), and `driver_quest1` shows that one (`controller_kind.h`, `Shown`); with none tracked, between the two, the connected one
+  of the list, and nothing is drawn for 0.25 s after a change, the time SteamVR takes to change the model. Before, the kind came from
+  the list alone, read every 3 s: the new controller showed as the old one for a second, or the old one as the new one before
+  it went (worn). `q1trackd` looks for a new device ten times a second instead of two.
 
 Changing the battery from one to the other works too, about 6 s, without a restart.
 

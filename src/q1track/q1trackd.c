@@ -345,6 +345,9 @@ static void liveness(int slot, int64_t t, struct q1track_controller *c)
 {
 	static int64_t last_valid[2];
 	static int seen[2];
+	static uint64_t id[2];
+	if (id[slot] != c->id) /* another controller for the hand: what was seen was not this one */
+		id[slot] = c->id, seen[slot] = 0;
 	if (c->pose.valid) {
 		last_valid[slot] = t;
 		if (c->pose.status & Q1TRACK_POS_TRACKED)
@@ -565,7 +568,8 @@ static int do_serve(double hz)
 		struct q1track_controller cs[2];
 		memset(cs, 0, sizeof(cs));
 		if (ctrls) {
-			if (t - last_dev > 500000000LL) {
+			/* (0.5 s until 2026-12-23: a controller that takes another's place came that much later) */
+			if (t - last_dev > 100000000LL) {
 				refresh_devices(0);
 				last_dev = t;
 			}
@@ -585,6 +589,7 @@ static int do_serve(double hz)
 					}
 					liveness(slot, t, &cs[slot]);
 					cs[slot].battery = devs[i].battery;
+					cs[slot].type = devs[i].type;
 				}
 			}
 		}
