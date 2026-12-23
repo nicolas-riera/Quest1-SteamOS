@@ -2,7 +2,7 @@
 runs (docs/updates.md). initrd/rootsel.sh is the other half: it picks the version to boot and puts its root together.
 
     /quest1/roots/<id>/            a whole version (/usr, /etc, /opt...); .complete once it is finished
-    /quest1/boot/                  default, previous, try, failed, last (rootsel.sh)
+    /quest1/boot/                  default, previous, try, failed, last (rootsel.sh); tried: the last new version and its release
     /quest1/update/                the work folder of the install or update in progress
     /home /root /var /data /srv    shared by all versions, never replaced
 

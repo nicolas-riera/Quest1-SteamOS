@@ -59,7 +59,7 @@ fn ssh(more: &[&str]) -> Command {
     for o in [
         "IdentitiesOnly=yes",
         "HostKeyAlias=quest1",
-        &format!("UserKnownHostsFile=\"{known}\""),
+        &format!("UserKnownHostsFile \"{known}\""),
         "GlobalKnownHostsFile=none",
         "StrictHostKeyChecking=yes",
         "UpdateHostKeys=no",
@@ -200,15 +200,19 @@ fn mount(share: &str, user: &str, password: &str) -> Result<String, String> {
         let mut r: NETRESOURCEW = unsafe { std::mem::zeroed() };
         (r.dwType, r.lpLocalName, r.lpRemoteName) = (RESOURCETYPE_DISK, local.as_mut_ptr(), to.as_mut_ptr());
         let (p, u) = (sys::wide(password), sys::wide(user));
-        // for this session only: Windows keeps neither the drive nor the password
-        match unsafe { WNetAddConnection2W(&r, p.as_ptr(), u.as_ptr(), CONNECT_TEMPORARY) } {
-            0 => {
-                let at = format!("{c}:\\");
-                let _ = std::fs::write(mounted(), &at);
-                return Ok(at);
+        for tries in 0.. {
+            // for this session only: Windows keeps neither the drive nor the password
+            match unsafe { WNetAddConnection2W(&r, p.as_ptr(), u.as_ptr(), CONNECT_TEMPORARY) } {
+                0 => {
+                    let at = format!("{c}:\\");
+                    let _ = std::fs::write(mounted(), &at);
+                    return Ok(at);
+                }
+                85 | 1202 => break, // the letter is taken after all (a remembered drive)
+                // for some 20 s after the cable was out, Windows still thinks that nobody is there
+                53 | 64 | 1203 if tries < 12 => std::thread::sleep(Duration::from_secs(2)),
+                e => return Err(std::io::Error::from_raw_os_error(e as i32).to_string()),
             }
-            85 | 1202 => continue, // the letter is taken after all (a remembered drive)
-            e => return Err(std::io::Error::from_raw_os_error(e as i32).to_string()),
         }
     }
     Err("no free drive letter".into())

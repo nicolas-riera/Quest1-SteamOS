@@ -33,3 +33,5 @@ kdeplasma-addons vlc qt6-virtualkeyboard libxtst
 # VLC's decoders for H.264, HEVC, MPEG-4... (libavcodec): Arch splits them out of vlc, which then plays no H.264
 # ("Codec not supported", user 2026-11-10)
 vlc-plugin-ffmpeg
+# the headset's files as a disk of the PC (holo-pc-access.sh, docs/pc-access.md)
+samba

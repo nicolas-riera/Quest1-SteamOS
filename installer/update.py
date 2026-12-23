@@ -449,6 +449,7 @@ def ready(sr, vid, cur, no_boot):
     sr.unset("failed")
     if not sr.get("default"):  # the first installer's system: named, so that it is what a failed trial goes back to
         sr.set("default", cur)
+    sr.set("tried", vid, sr.info(vid).get("release") or "-")  # its release, for when it was not kept and is gone (quest1-pc state)
     sr.set("try", vid, sysroot.TRIES, written or "-")
     log("version %s is ready: it starts at the next restart" % vid)
     return written
