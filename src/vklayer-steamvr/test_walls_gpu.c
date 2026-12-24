@@ -462,55 +462,59 @@ int main(int argc, char **argv)
 	OK(vkCreateFramebuffer(dev, &lf, NULL, &link.fb));
 	void *lp;
 	const VkBuffer lb = buffer(4 * LW * LH, &lp);
-	VkCommandBuffer cb[3] = {commands()};
-	const VkClearColorValue grey = {{.25f, .25f, .25f, 1}};
-	const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-	barrier(cb[0], lout, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-	vkCmdClearColorImage(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &whole);
-	barrier(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
-	OK(vkEndCommandBuffer(cb[0]));
-	cb[1] = qap_over(&d, &link);
-	if (!cb[1])
-		return printf("a stream's: not recorded\n"), 1;
-	cb[2] = commands();
-	const VkBufferImageCopy lo_ = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0}, {LW, LH, 1}};
-	vkCmdCopyImageToBuffer(cb[2], lout, VK_IMAGE_LAYOUT_GENERAL, lb, 1, &lo_);
-	OK(vkEndCommandBuffer(cb[2]));
-	run(3, cb);
-	dump("link", lp, LW, LH);
-	for (uint32_t i = 0; i < link.n; i++) {
-		const struct q1w_part *t = &link.part[i];
-		const uint8_t *e = (const uint8_t *)lp + 4 * t->y * LW;
-		const float *m = u[t->half];
-		int plain = 0, bad = 0, seen = 0, wide = 0;
-		for (uint32_t k = 0; k < t->w * t->h; k++)
-			plain += abs(e[4 * k] - 64) <= 1 && abs(e[4 * k + 1] - 64) <= 1 && e[4 * k + 3] == 255;
-		for (float y = .5f; y < 2.4f; y += .03f) {
-			const float q[4] = {.02f, y + .1f, -1.2f, 1};
-			float a[4], b[4];
-			for (int r = 0; r < 4; r++)
-				a[r] = m[16 + 4 * r] * q[0] + m[17 + 4 * r] * q[1] + m[18 + 4 * r] * q[2] + m[19 + 4 * r];
-			for (int r = 0; r < 4; r++)
-				b[r] = m[32 + 4 * r] * a[0] + m[33 + 4 * r] * a[1] + m[34 + 4 * r] * a[2] + m[35 + 4 * r] * a[3];
-			float x = .5f + .5f * b[0] / b[3], v = .5f - .5f * b[1] / b[3];
-			if (i & 1)
-				x = (x - place[0]) / (place[2] - place[0]), v = (v - place[1]) / (place[3] - place[1]);
-			const int px = (int)(x * LW), row = (int)(v * LW);
-			if (px < 8 || px >= LW - 8 || row < 0 || row >= LW)
-				continue;
-			seen++;
-			const float al = colour[3] * sqrtf(1.4f / sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]));
-			const float want = 255 * enc(dec(64 / 255.f) * (1 - al) + colour[1] * al);
-			float most = 0;
-			for (int j = -1; j < 2; j++)
-				most = fmaxf(most, (float)e[4 * (row * LW + px + j) + 1]);
-			bad += fabsf(most - want) > 12;
-			for (int j = -8; j < 8; j++)
-				wide += abs(e[4 * (row * LW + px + j) + 1] - 64) > 8;
+	// (then the same where the key was taken out of the picture: nothing there, for the room view to show)
+	for (int gone = 0; gone < 2; gone++) {
+		VkCommandBuffer cb[3] = {commands()};
+		const VkClearColorValue grey = {{gone ? 0 : .25f, gone ? 0 : .25f, gone ? 0 : .25f, gone ? 0 : 1}};
+		const int had = gone ? 0 : 64;
+		const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+		barrier(cb[0], lout, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+		vkCmdClearColorImage(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &whole);
+		barrier(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+		OK(vkEndCommandBuffer(cb[0]));
+		cb[1] = qap_over(&d, &link);
+		if (!cb[1])
+			return printf("a stream's: not recorded\n"), 1;
+		cb[2] = commands();
+		const VkBufferImageCopy lo_ = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0}, {LW, LH, 1}};
+		vkCmdCopyImageToBuffer(cb[2], lout, VK_IMAGE_LAYOUT_GENERAL, lb, 1, &lo_);
+		OK(vkEndCommandBuffer(cb[2]));
+		run(3, cb);
+		dump(gone ? "link-keyed" : "link", lp, LW, LH);
+		for (uint32_t i = 0; i < link.n; i++) {
+			const struct q1w_part *t = &link.part[i];
+			const uint8_t *e = (const uint8_t *)lp + 4 * t->y * LW;
+			const float *m = u[t->half];
+			int plain = 0, bad = 0, seen = 0, wide = 0;
+			for (uint32_t k = 0; k < t->w * t->h; k++)
+				plain += abs(e[4 * k] - had) <= 1 && abs(e[4 * k + 1] - had) <= 1 && e[4 * k + 3] == (gone ? 0 : 255);
+			for (float y = .5f; y < 2.4f; y += .03f) {
+				const float q[4] = {.02f, y + .1f, -1.2f, 1};
+				float a[4], b[4];
+				for (int r = 0; r < 4; r++)
+					a[r] = m[16 + 4 * r] * q[0] + m[17 + 4 * r] * q[1] + m[18 + 4 * r] * q[2] + m[19 + 4 * r];
+				for (int r = 0; r < 4; r++)
+					b[r] = m[32 + 4 * r] * a[0] + m[33 + 4 * r] * a[1] + m[34 + 4 * r] * a[2] + m[35 + 4 * r] * a[3];
+				float x = .5f + .5f * b[0] / b[3], v = .5f - .5f * b[1] / b[3];
+				if (i & 1)
+					x = (x - place[0]) / (place[2] - place[0]), v = (v - place[1]) / (place[3] - place[1]);
+				const int px = (int)(x * LW), row = (int)(v * LW);
+				if (px < 8 || px >= LW - 8 || row < 0 || row >= LW)
+					continue;
+				seen++;
+				const float al = colour[3] * sqrtf(1.4f / sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]));
+				const float want = 255 * enc(dec((float)had / 255) * (1 - al) + colour[1] * al);
+				float most = 0, alpha = 0;
+				for (int j = -1; j < 2; j++)
+					most = fmaxf(most, (float)e[4 * (row * LW + px + j) + 1]), alpha = fmaxf(alpha, (float)e[4 * (row * LW + px + j) + 3]);
+				bad += fabsf(most - want) > 12 || fabsf(alpha - (gone ? 255 * al : 255)) > 12;
+				for (int j = -8; j < 8; j++)
+					wide += abs(e[4 * (row * LW + px + j) + 1] - had) > 8;
+			}
+			printf("a %sstream's %s, eye %d: %d of %u pixels the picture's, %d of %d places of the line another colour, %.1f pixels wide (%.2f of an eye's)\n",
+			       gone ? "keyed " : "", i & 1 ? "inset" : "wide view", t->half, plain, t->w * t->h, bad, seen, seen ? (float)wide / (float)seen : 0, t->v.px);
+			failed |= plain < (int)(t->w * t->h / 2) || plain == (int)(t->w * t->h) || bad * 3 > seen || seen < 15;
 		}
-		printf("a stream's %s, eye %d: %d of %u pixels the picture's, %d of %d places of the line another colour, %.1f pixels wide (%.2f of an eye's)\n",
-		       i & 1 ? "inset" : "wide view", t->half, plain, t->w * t->h, bad, seen, seen ? (float)wide / (float)seen : 0, t->v.px);
-		failed |= plain < (int)(t->w * t->h / 2) || plain == (int)(t->w * t->h) || bad * 3 > seen || seen < 15;
 	}
 	return failed;
 }
