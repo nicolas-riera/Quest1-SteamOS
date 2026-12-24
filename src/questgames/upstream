@@ -1,0 +1,6 @@
+# Venture (https://github.com/Villagers654/Venture), GPL-3.0-or-later: the version the engine is made from. sourced by build.sh
+VERSION=0.3.2.1
+COMMIT=5da065b56b2f75c611ae90c720a9495024ccc05d
+SOURCE_SHA256=7668d3a2a597e0bd06febc19414d95ac78cbd02dceeb2bf5ceedd9884162daab
+# its own release for arm64: the Java half, the JRE, ANGLE, FFmpeg and SQLite are taken from it, unchanged
+RELEASE_SHA256=4f956ca160a177ef8f100cf72c16f12187ccb09becdcb5867c0883b7c66df332

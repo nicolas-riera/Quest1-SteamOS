@@ -1,0 +1,58 @@
+What the program starts: no Steam API and no mirror window, which are not in it (cut.txt).
+
+diff --git a/src/runtime/main.cpp b/src/runtime/main.cpp
+--- a/src/runtime/main.cpp
++++ b/src/runtime/main.cpp
+@@ -1,4 +1,3 @@
+-#include "xr/mirror_process.h"
+ #include "xr/trial_timer.h"
+ #include "xr/eye_scale.h"
+ #include "xr/panel_window.h"
+@@ -49,8 +48,6 @@
+ #include "hle/libandroid/libandroid.h"
+ #include "hle/ovrplatform/hle.h"
+ #include "hle/ovrplatform/microphone.h"
+-#include "hle/steam/library.h"
+-#include "hle/steam/bridge.h"
+ #include "hle/vulkan/vulkan.h"
+ #include "audio/audio.h"
+ #include "core/process_exit.h"
+@@ -77,12 +74,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+     std::shared_ptr<venture::PipeChannel> broker = {}) {
+   venture::AddressSpace::get().initialize(venture::process_config().isa());
+   const auto& config = venture::process_config();
+-  if (config.source == "steam") {
+-    auto plan=venture::steam::parse_plan(venture::paths::read_json(game / "plan.json"));
+-    if (plan.package!=config.package || plan.version_code!=config.version_code)
+-      throw std::runtime_error("Steam launch plan does not match configured APK identity");
+-    venture::steam::register_library(plan, config.apk);
+-  }
+   venture::register_all_hle_libraries();
+   venture::hle::register_libandroid();
+   venture::hle::register_libmediandk();
+@@ -94,7 +85,6 @@ std::unique_ptr<venture::ovrplatform::Session> register_libraries(const std::fil
+   venture::xr::eye_scale::begin(config.package);
+   venture::hle::openxr::register_library();
+   venture::hle::vrapi::register_libraries();
+-  if (config.source == "steam") { venture::process_image::publish(); return {}; }
+   venture::ovrplatform::AppIdentity identity;
+   identity.package = config.package;
+   identity.version_code = config.version_code;
+@@ -125,7 +115,6 @@ struct Shutdown {
+     venture::audio::shutdown_libraries();
+     venture::shutdown_trace::phase("host-guest-drain");
+     venture::shutdown_guest_threads();
+-    if (venture::process_config().source == "steam") venture::steam::Bridge::get().shutdown();
+     // A failed boot must not run destructors in partially initialized libraries.
+     thread.exit_requested = true;
+     if (venture::java::host_vm()) {
+@@ -404,9 +393,6 @@ int main(int argc, char** argv) {
+   // Venture foveates the game's own passes; the host's layer would foveate only
+   // its copy (common/environment.h). Before any thread or loader (setenv).
+   venture::environment::disable_host_foveation_layer();
+-  // The desktop mirror's window process (xr/mirror_process.h): nothing else
+-  // of the runtime starts in it.
+-  if (argc == 3 && std::string_view(argv[1]) == "--desktop-mirror") return venture::xr::run_mirror_window(argv[2]);
+   venture::platform::pre_reserve_low_memory();
+   struct ProfileExit { ~ProfileExit() { venture::profile::stop(); } } profile_exit;
+   try {
