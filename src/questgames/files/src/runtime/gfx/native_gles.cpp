@@ -13,14 +13,14 @@
 #include <iterator>
 #include <map>
 #include <mutex>
-#include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/environment.h"
 #include "common/log.h"
 #include "common/paths.h"
-#include "gfx/gpu_device_internal.h"
+#include "gfx/native_gles_internal.h"
 #include "gfx/native_gles_rules.h"
 
 namespace venture::gfx::native_gles {
@@ -30,19 +30,14 @@ void* gles_library = nullptr;
 void* (*bionic_symbol)(void*, const char*) = nullptr;
 PFNEGLGETPROCADDRESSPROC get_proc = nullptr;
 EGLDisplay egl = EGL_NO_DISPLAY;
-bool on = false, remembers = false, foveates = false;
+bool on = false, remembers = false, all_checks = false;
+Found found;
 std::string steps;
 
-[[noreturn]] void stop(const std::string& why) { throw std::runtime_error(why); }
+}  // namespace
 void step(const std::string& text) {
   steps += "  " + text + "\n";
   log::info("gles", "Own driver: {}", text);
-}
-template <class T>
-T gl(const char* name) {
-  auto f = reinterpret_cast<T>(proc(name));
-  if (!f) stop(std::string(name) + " is missing");
-  return f;
 }
 GLenum gl_error() {
   static const auto get = gl<PFNGLGETERRORPROC>("glGetError");
@@ -60,6 +55,29 @@ void check_gl(const char* what) {
 void check(VkResult r, const char* what) {
   if (r != VK_SUCCESS) stop(std::format("{}: VkResult {}", what, int(r)));
 }
+Calls vk;
+Ways ways;
+Waited waited;
+PFN_vkVoidFunction device_call(const char* name) {
+  auto& gpu = gpu_device_state();
+  const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gpu.get_instance_proc_addr(gpu.instance, "vkGetDeviceProcAddr"));
+  return get ? get(gpu.device, name) : nullptr;
+}
+void Calls::load() {
+#define X(name) \
+  if (!(name = reinterpret_cast<PFN_vk##name>(device_call("vk" #name)))) stop("vk" #name " is missing");
+  ENCORE_DEVICE_CALLS(X)
+#undef X
+  auto& gpu = gpu_device_state();
+  reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      gpu.get_instance_proc_addr(gpu.instance, "vkGetPhysicalDeviceMemoryProperties"))(gpu.physical_device, &memory);
+}
+std::uint32_t Calls::type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
+  for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
+    if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+  stop("no memory type fits");
+}
+namespace {
 GLenum gl_format(VkFormat f) {
   switch (f) {
     case VK_FORMAT_R8G8B8A8_UNORM: return GL_RGBA8;
@@ -69,39 +87,6 @@ GLenum gl_format(VkFormat f) {
     default: return 0;
   }
 }
-
-// The Vulkan side, on the device that OpenXR and the engine share.
-#define DEVICE_CALLS(X)                                                                                                   \
-  X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements2) X(AllocateMemory) X(FreeMemory) X(BindImageMemory)          \
-  X(GetMemoryFdKHR) X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)                \
-  X(ResetCommandBuffer) X(CmdPipelineBarrier) X(CmdBlitImage) X(CmdCopyImageToBuffer) X(CreateFence) X(WaitForFences)       \
-  X(ResetFences) X(CreateSemaphore) X(ImportSemaphoreFdKHR) X(GetSemaphoreFdKHR) X(QueueSubmit) X(CreateBuffer)             \
-  X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory)
-struct Calls {
-#define X(name) PFN_vk##name name = nullptr;
-  DEVICE_CALLS(X)
-#undef X
-  VkPhysicalDeviceMemoryProperties memory{};
-  bool load() {
-    auto& gpu = gpu_device_state();
-    const auto instance = [&](const char* name) { return gpu.get_instance_proc_addr(gpu.instance, name); };
-    const auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(instance("vkGetDeviceProcAddr"));
-    if (!get) return false;
-#define X(name)                                                                  \
-  name = reinterpret_cast<PFN_vk##name>(get(gpu.device, "vk" #name)); \
-  if (!name) stop("vk" #name " is missing");
-    DEVICE_CALLS(X)
-#undef X
-    reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(instance("vkGetPhysicalDeviceMemoryProperties"))(
-        gpu.physical_device, &memory);
-    return true;
-  }
-  std::uint32_t type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
-    for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
-      if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
-    stop("no memory type fits");
-  }
-} vk;
 
 // The copies on their way, one command buffer each. Eight: two eyes of four pictures.
 struct Slot {
@@ -147,16 +132,44 @@ void wait(Slot& s) {
 }
 // What the current context drew so far, as a descriptor. -1: it is done already.
 int drawn_so_far() {
-  static const auto create = gl<PFNEGLCREATESYNCKHRPROC>("eglCreateSyncKHR");
-  static const auto destroy = gl<PFNEGLDESTROYSYNCKHRPROC>("eglDestroySyncKHR");
-  static const auto dup = gl<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>("eglDupNativeFenceFDANDROID");
-  static const auto flush = gl<PFNGLFLUSHPROC>("glFlush");
-  const auto sync = create(egl, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
-  if (sync == EGL_NO_SYNC_KHR) stop("no fence for what the game drew");
-  flush();  // the descriptor exists from the flush on
-  const int fd = dup(egl, sync);
-  destroy(egl, sync);
-  return fd;
+  if (ways.drawn_fd) {
+    static const auto create = gl<PFNEGLCREATESYNCKHRPROC>("eglCreateSyncKHR");
+    static const auto destroy = gl<PFNEGLDESTROYSYNCKHRPROC>("eglDestroySyncKHR");
+    static const auto dup = gl<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>("eglDupNativeFenceFDANDROID");
+    static const auto flush = gl<PFNGLFLUSHPROC>("glFlush");
+    if (const auto sync = create(egl, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr); sync != EGL_NO_SYNC_KHR) {
+      flush();  // the descriptor exists from the flush on
+      const int fd = dup(egl, sync);
+      destroy(egl, sync);
+      if (fd >= 0) return fd;
+    }
+  }
+  gl<PFNGLFINISHPROC>("glFinish")();  // no descriptor: then it is done before anybody goes on
+  return -1;
+}
+// The end of what was just submitted, as a descriptor; -1: there is none, wait for the fence.
+//
+// The driver makes it while it takes the submission, and answers VK_ERROR_OUT_OF_HOST_MEMORY until then (read in
+// vulkan.msm8998.so: no object, -1). Our own layer hands submissions to the driver on a thread of its own
+// (src/vklayer-steamvr/quest1_compat_submit.c), so vkQueueSubmit has returned a little earlier: found on the headset,
+// 2026-12-24. Asking again changes nothing in the driver.
+int done_descriptor(VkSemaphore done) {
+  using Clock = std::chrono::steady_clock;
+  const auto begin = Clock::now();
+  for (int tries = 0;; ++tries) {
+    int fd = -1;
+    const VkSemaphoreGetFdInfoKHR out{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, done,
+                                      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
+    const auto r = vk.GetSemaphoreFdKHR(gpu_device_state().device, &out, &fd);
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+    if (r == VK_SUCCESS) {
+      waited.again += tries > 0;
+      waited.worst_ms = std::max(waited.worst_ms, ms);
+      return fd;
+    }
+    if (r != VK_ERROR_OUT_OF_HOST_MEMORY || ms > 100) return -1;
+    std::this_thread::sleep_for(std::chrono::microseconds(50));
+  }
 }
 // The current context's next work waits for it, on the GPU. Takes the descriptor.
 void wait_in_gl(int fd) {
@@ -174,9 +187,9 @@ void wait_in_gl(int fd) {
   destroy(egl, sync);
   if (waits != EGL_TRUE) stop("OpenGL does not wait for Vulkan's fence");
 }
+}  // namespace
 void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels,
-             std::uint32_t layers, std::uint32_t from_family = VK_QUEUE_FAMILY_IGNORED,
-             std::uint32_t to_family = VK_QUEUE_FAMILY_IGNORED) {
+             std::uint32_t layers, std::uint32_t from_family, std::uint32_t to_family) {
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   b.srcAccessMask = from == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
   b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -189,10 +202,7 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
   vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                         nullptr, 1, &b);
 }
-// `record` between OpenGL's work before and its work after. Returns the slot, whose fence says when it is done.
-// after_drawing: false for work that has nothing of OpenGL's to wait for (no context is needed then).
-template <class F>
-Slot& submit(F&& record, bool after_drawing = true, bool gl_waits = true) {
+void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing, bool gl_waits, bool wait_here) {
   auto& gpu = gpu_device_state();
   std::lock_guard queue(gpu.queue_lock);  // always before slots_lock: VrApi's callers hold it already
   std::lock_guard one(slots_lock);
@@ -200,7 +210,6 @@ Slot& submit(F&& record, bool after_drawing = true, bool gl_waits = true) {
   wait(s);
   bool waits = false;
   if (after_drawing) {
-    // -1 says "done already" to Vulkan too
     const int fd = drawn_so_far();
     VkImportSemaphoreFdInfoKHR in{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR, nullptr, s.drawn,
                                   VK_SEMAPHORE_IMPORT_TEMPORARY_BIT, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT, fd};
@@ -225,20 +234,19 @@ Slot& submit(F&& record, bool after_drawing = true, bool gl_waits = true) {
   info.pWaitDstStageMask = &everything;
   info.commandBufferCount = 1;
   info.pCommandBuffers = &s.command;
-  info.signalSemaphoreCount = gl_waits;
+  const bool descriptor = gl_waits && !wait_here && ways.done_fd;
+  info.signalSemaphoreCount = descriptor;
   info.pSignalSemaphores = &s.done;
   check(vk.QueueSubmit(gpu.queue, 1, &info, s.fence), "vkQueueSubmit");
   s.pending = true;
-  if (gl_waits) {
-    int fd = -1;
-    const VkSemaphoreGetFdInfoKHR out{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, s.done,
-                                      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT};
-    check(vk.GetSemaphoreFdKHR(gpu.device, &out, &fd), "vkGetSemaphoreFdKHR");
-    wait_in_gl(fd);
+  if (descriptor) {
+    if (const int fd = done_descriptor(s.done); fd >= 0) return wait_in_gl(fd);
+    ways.done_fd = false;  // (this slot's semaphore is never used again)
+    log::warn("gles", "Vulkan gives no descriptor of its work: the CPU waits for it from now on");
   }
-  return s;
+  if (gl_waits || wait_here) wait(s);
 }
-
+namespace {
 VkImage make_image(const Shape& shape, VkFormat format, VkImageCreateFlags flags) {
   VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
                                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
@@ -251,7 +259,8 @@ VkImage make_image(const Shape& shape, VkFormat format, VkImageCreateFlags flags
   info.arrayLayers = shape.layers;
   info.samples = VK_SAMPLE_COUNT_1_BIT;
   info.tiling = VK_IMAGE_TILING_OPTIMAL;
-  info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   VkImage image{};
   check(vk.CreateImage(gpu_device_state().device, &info, nullptr, &image), "vkCreateImage");
   return image;
@@ -263,103 +272,6 @@ VkMemoryRequirements requirements(VkImage image, bool* dedicated = nullptr) {
   vk.GetImageMemoryRequirements2(gpu_device_state().device, &of, &out);
   if (dedicated) *dedicated = own.requiresDedicatedAllocation;
   return out.memoryRequirements;
-}
-
-// --- the check at the start
-struct Colour {
-  std::uint8_t rgb[3];
-};
-// One for each quarter of each layer: a picture turned, moved, swapped or read with another tiling shows.
-constexpr Colour kColours[2][4] = {{{{255, 0, 0}}, {{0, 255, 0}}, {{0, 0, 255}}, {{255, 255, 0}}},
-                                   {{{0, 255, 255}}, {{255, 0, 255}}, {{255, 255, 255}}, {{0, 0, 0}}}};
-void check_exchange(VkFormat format, std::uint32_t layers) {
-  const Shape shape{1216, 1344, layers, 1, format};  // an eye of the Quest 1
-  const GLenum target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
-  GLuint texture = 0, framebuffer = 0;
-  gl<PFNGLGENTEXTURESPROC>("glGenTextures")(1, &texture);
-  gl<PFNGLBINDTEXTUREPROC>("glBindTexture")(target, texture);
-  std::string why;
-  auto storage = allocate(texture, target, shape, &why);
-  if (!storage) stop(why);
-  gl<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers")(1, &framebuffer);
-  gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, framebuffer);
-  gl<PFNGLENABLEPROC>("glEnable")(GL_SCISSOR_TEST);
-  const int w = int(shape.width) / 2, h = int(shape.height) / 2;
-  for (std::uint32_t layer = 0; layer < layers; ++layer) {
-    if (layers > 1)
-      gl<PFNGLFRAMEBUFFERTEXTURELAYERPROC>("glFramebufferTextureLayer")(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, 0,
-                                                                        GLint(layer));
-    else
-      gl<PFNGLFRAMEBUFFERTEXTURE2DPROC>("glFramebufferTexture2D")(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, texture, 0);
-    if (gl<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus")(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-      stop("OpenGL cannot draw into Vulkan's memory");
-    for (int q = 0; q < 4; ++q) {
-      const auto& c = kColours[layer][q].rgb;
-      gl<PFNGLSCISSORPROC>("glScissor")(q % 2 * w, q / 2 * h, w, h);
-      gl<PFNGLCLEARCOLORPROC>("glClearColor")(c[0] / 255.f, c[1] / 255.f, c[2] / 255.f, 1);
-      gl<PFNGLCLEARPROC>("glClear")(GL_COLOR_BUFFER_BIT);
-    }
-  }
-  check_gl("drawing into Vulkan's memory");
-
-  // near both corners of each quarter, through each of the images that share the bytes
-  const auto device = gpu_device_state().device;
-  std::vector<VkBufferImageCopy> places;
-  for (std::uint32_t layer = 0; layer < layers; ++layer)
-    for (int q = 0; q < 4; ++q)
-      for (int corner = 0; corner < 2; ++corner) {
-        VkBufferImageCopy r{};
-        r.bufferOffset = places.size() * 4;
-        r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
-        r.imageOffset = {q % 2 * w + (corner ? w - 2 : 1), q / 2 * h + (corner ? h - 2 : 1), 0};
-        r.imageExtent = {1, 1, 1};
-        places.push_back(r);
-      }
-  VkBufferCreateInfo buffer_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  buffer_info.size = places.size() * 4;
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-  VkBuffer buffer{};
-  check(vk.CreateBuffer(device, &buffer_info, nullptr, &buffer), "vkCreateBuffer");
-  VkMemoryRequirements need{};
-  vk.GetBufferMemoryRequirements(device, buffer, &need);
-  VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  allocation.allocationSize = need.size;
-  allocation.memoryTypeIndex =
-      vk.type(need.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  VkDeviceMemory memory{};
-  check(vk.AllocateMemory(device, &allocation, nullptr, &memory), "vkAllocateMemory");
-  check(vk.BindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
-  void* mapped = nullptr;
-  check(vk.MapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
-  std::string wrong;
-  for (auto image : {storage->image, storage->srgb}) {
-    if (!image) continue;
-    std::memset(mapped, 0x5a, places.size() * 4);
-    const auto family = gpu_device_state().queue_family;
-    auto& s = submit([&](VkCommandBuffer c) {
-      barrier(c, image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, layers, VK_QUEUE_FAMILY_EXTERNAL, family);
-      vk.CmdCopyImageToBuffer(c, image, VK_IMAGE_LAYOUT_GENERAL, buffer, std::uint32_t(places.size()), places.data());
-      barrier(c, image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, 1, layers, family, VK_QUEUE_FAMILY_EXTERNAL);
-      VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-      vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, nullptr, 0, nullptr);
-    });
-    wait(s);  // (nobody else has any of this yet)
-    const auto* texel = static_cast<const std::uint8_t*>(mapped);
-    for (std::size_t i = 0; i < places.size(); ++i, texel += 4) {
-      const auto& c = kColours[i / 8][i / 2 % 4].rgb;
-      if (std::memcmp(texel, c, 3) != 0 && wrong.empty())
-        wrong = std::format("format {} layer {} quarter {}: {:02x}{:02x}{:02x} for {:02x}{:02x}{:02x}{}", int(format), i / 8,
-                            i / 2 % 4, texel[0], texel[1], texel[2], c[0], c[1], c[2], image == storage->srgb ? " (as sRGB)" : "");
-    }
-  }
-  vk.DestroyBuffer(device, buffer, nullptr);
-  vk.FreeMemory(device, memory, nullptr);
-  gl<PFNGLDISABLEPROC>("glDisable")(GL_SCISSOR_TEST);
-  gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, 0);
-  gl<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers")(1, &framebuffer);
-  gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &texture);
-  check_gl("after the exchange");
-  if (!wrong.empty()) stop("Vulkan sees other colours than OpenGL drew: " + wrong);
 }
 
 // --- the memory of failed starts
@@ -390,12 +302,15 @@ void settled(bool shows) {
   write_note(before);
 }
 void picture_shown() {
-  if (noted && ++shown >= 30) settled(true);
+  if (on && noted && ++shown >= 30) settled(true);
 }
+std::string contents(const std::filesystem::path& file) {
+  std::ifstream in(file);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+std::filesystem::path found_file() { return paths::data_dir() / "own-gles.found"; }
 bool may_try() {
-  std::ifstream in(tries_file());
-  const std::string text((std::istreambuf_iterator<char>(in)), {});
-  before = read_tries(text, engine_id()).count;
+  before = read_tries(contents(tries_file()), engine_id()).count;
   return before < kTries;
 }
 
@@ -430,7 +345,7 @@ void try_all() {
   step("libEGL_adreno.so and libGLESv2_adreno.so loaded");
   std::string why;
   if (!create_device_for_native_gles(&why)) stop("Vulkan device: " + why);
-  if (!vk.load()) stop("Vulkan's calls");
+  vk.load();
   make_slots();
   open_display();
 
@@ -462,18 +377,33 @@ void try_all() {
   step(std::format("{}, {}", text(GL_RENDERER), text(GL_VERSION)));
   const auto extensions = text(GL_EXTENSIONS);
   if (!has_extension(extensions, "GL_EXT_memory_object_fd")) stop("GL_EXT_memory_object_fd is missing");
-  foveates = has_extension(extensions, "GL_QCOM_texture_foveated");
   std::string has;
   for (auto name : {"GL_OVR_multiview2", "GL_OVR_multiview_multisampled_render_to_texture", "GL_EXT_multisampled_render_to_texture",
                     "GL_QCOM_texture_foveated", "GL_EXT_shader_framebuffer_fetch", "GL_KHR_texture_compression_astc_ldr"})
     has += std::format(" {}{}", has_extension(extensions, name) ? "" : "NO ", std::string_view(name).substr(3));
   step("has" + has);
-  for (auto format : {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM})
-    for (std::uint32_t layers : {1u, 2u}) check_exchange(format, layers);
-  step("pictures reach Vulkan as they were drawn (1216x1344, one and two layers, sRGB and not)");
+  const auto kept = all_checks ? std::nullopt : read_found(contents(found_file()), engine_id());
+  if (kept) {
+    found = *kept;
+    ways = {found.drawn_fd, found.done_fd};
+    check_shortly();
+  } else {
+    check_everything(found);
+    paths::atomic_write(found_file(), write_found(found, engine_id()));
+  }
+  step(std::format("order kept by {} and {}; a game draws {}; foveation {}", ways.drawn_fd ? "a sync file" : "glFinish",
+                   ways.done_fd ? "a sync file" : "a CPU wait",
+                   found.layered && found.single ? "into the shared memory" : found.layered || found.single ? "partly into the shared memory"
+                                                                                                    : "into its own, which is copied",
+                   found.foveated ? "on" : "off"));
 }
 }  // namespace
 
+bool start_and_check_all() {
+  all_checks = true;
+  return start();
+}
+bool drawn_into(std::uint32_t layers) { return layers > 1 ? found.layered : found.single; }
 bool start() {
   static std::once_flag once;
   std::call_once(once, [] {
@@ -483,7 +413,7 @@ bool start() {
       step("not asked for (ENCORE_GLES=angle)");
       return;
     }
-    remembers = wanted != "native";
+    remembers = wanted != "native" && !all_checks;
     if (remembers && !may_try()) {
       step(std::format("left alone: {} starts with it ended before a picture ({})", kTries, tries_file().string()));
       return;
@@ -511,6 +441,14 @@ bool active() { return on; }
 EGLDisplay display() { return egl; }
 std::string report() { return steps; }
 
+void* bionic(const char* library, const char* name) {
+  static const auto open = [] {
+    void* hybris = dlopen("libhybris-common.so.1", RTLD_NOW | RTLD_LOCAL);
+    return hybris ? reinterpret_cast<void* (*)(const char*, int)>(dlsym(hybris, "android_dlopen")) : nullptr;
+  }();
+  void* handle = open && bionic_symbol ? open(library, RTLD_NOW) : nullptr;
+  return handle ? bionic_symbol(handle, name) : nullptr;
+}
 void* proc(const char* name) {
   if (!name || !egl_library || std::string_view(name).ends_with("ANGLE")) return nullptr;
   const bool of_egl = std::string_view(name).starts_with("egl");
@@ -655,8 +593,29 @@ void forget(GLuint texture) {
   std::lock_guard lock(foveated_lock);
   foveated.erase(texture);
 }
+GLenum foveate_now(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes) {
+  const auto& f = kFoveation[level];
+  const GLenum target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+  const auto bind = gl<PFNGLBINDTEXTUREPROC>("glBindTexture");
+  GLint before_it = 0;
+  gl<PFNGLGETINTEGERVPROC>("glGetIntegerv")(layers > 1 ? GL_TEXTURE_BINDING_2D_ARRAY : GL_TEXTURE_BINDING_2D, &before_it);
+  bind(target, texture);
+  if (level) {
+    // it stays on for good once it is; "none" is then a least density of 1
+    gl<PFNGLTEXPARAMETERIPROC>("glTexParameteri")(target, GL_TEXTURE_FOVEATED_FEATURE_BITS_QCOM,
+                                                  GL_FOVEATION_ENABLE_BIT_QCOM | GL_FOVEATION_SCALED_BIN_METHOD_BIT_QCOM);
+    const auto set = gl<PFNGLTEXTUREFOVEATIONPARAMETERSQCOMPROC>("glTextureFoveationParametersQCOM");
+    for (std::uint32_t layer = 0; layer < layers; ++layer) {
+      const auto p = focal_point(f, eyes[layers > 1 ? layer : std::uint32_t(eye)]);
+      set(texture, layer, 0, p.x, p.y, p.gain_x, p.gain_y, p.area);
+    }
+  }
+  gl<PFNGLTEXPARAMETERFPROC>("glTexParameterf")(target, GL_TEXTURE_FOVEATED_MIN_PIXEL_DENSITY_QCOM, f.least);
+  bind(target, GLuint(before_it));
+  return gl_error();
+}
 void foveate(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes) {
-  if (!on || !foveates || !texture || layers > 2 || (layers == 1 && (eye < 0 || eye > 1))) return;
+  if (!on || !found.foveated || !texture || layers > 2 || (layers == 1 && (eye < 0 || eye > 1))) return;
   level = std::clamp(level, 0, int(std::size(kFoveation)) - 1);
   {
     std::lock_guard lock(foveated_lock);
@@ -664,30 +623,8 @@ void foveate(GLuint texture, std::uint32_t layers, int eye, int level, const std
     if (it->second == level) return;
     it->second = level;
   }
-  static const auto parameters = reinterpret_cast<PFNGLTEXTUREFOVEATIONPARAMETERSQCOMPROC>(
-      proc("glTextureFoveationParametersQCOM"));
-  if (!parameters) return;
-  const auto& f = kFoveation[level];
-  const GLenum target = layers > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
-  const auto bind = gl<PFNGLBINDTEXTUREPROC>("glBindTexture");
-  const auto set = gl<PFNGLTEXPARAMETERFPROC>("glTexParameterf");
-  GLint before = 0;
-  gl<PFNGLGETINTEGERVPROC>("glGetIntegerv")(layers > 1 ? GL_TEXTURE_BINDING_2D_ARRAY : GL_TEXTURE_BINDING_2D, &before);
-  bind(target, texture);
-  if (level) {
-    // it stays on for good once it is; "none" is then a least density of 1
-    gl<PFNGLTEXPARAMETERIPROC>("glTexParameteri")(target, GL_TEXTURE_FOVEATED_FEATURE_BITS_QCOM,
-                                                  GL_FOVEATION_ENABLE_BIT_QCOM | GL_FOVEATION_SCALED_BIN_METHOD_BIT_QCOM);
-    for (std::uint32_t layer = 0; layer < layers; ++layer) {
-      const auto p = focal_point(f, eyes[layers > 1 ? layer : std::uint32_t(eye)]);
-      parameters(texture, layer, 0, p.x, p.y, p.gain_x, p.gain_y, p.area);
-    }
-  }
-  set(target, GL_TEXTURE_FOVEATED_MIN_PIXEL_DENSITY_QCOM, f.least);
-  bind(target, GLuint(before));
   static std::once_flag said;
-  const auto e = gl_error();
-  if (e != GL_NO_ERROR)
+  if (const auto e = foveate_now(texture, layers, eye, level, eyes); e != GL_NO_ERROR)
     log::warn("gles", "Foveation level {} of texture {}: GL error {:#x}", level, texture, e);
   else
     std::call_once(said, [&] { log::info("gles", "Foveation level {} on a {}-layer eye texture", level, layers); });

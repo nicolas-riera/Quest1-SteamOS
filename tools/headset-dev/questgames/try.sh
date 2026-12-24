@@ -67,7 +67,7 @@ environment() {
 }
 
 run() { # name seconds
-	local log=$D/logs/$1.log t=${2:-40} pid avail low=999999 code=0
+	local log=$D/logs/$1.log t=${2:-40} pid avail low=999999 code=0 cpu=0 now
 	mkdir -p "$D/logs" "$D/data"
 	rm -f "$log"
 	pgrep -x vrserver >/dev/null || { echo "run: SteamVR does not run" >&2; exit 2; }
@@ -78,6 +78,7 @@ run() { # name seconds
 	while kill -0 $pid 2>/dev/null; do
 		avail=$(awk '/MemAvailable/{print int($2 / 1024)}' /proc/meminfo)
 		[ "$avail" -lt "$low" ] && low=$avail
+		now=$(awk '{print ($14 + $15) / 100}' "/proc/$(pgrep -nx "$RUN")/stat" 2>/dev/null) && cpu=$now
 		if [ "$avail" -lt 220 ]; then
 			echo "run: $avail MB left, stopped" >&2
 			pkill -9 -x "$RUN" || true
@@ -85,8 +86,8 @@ run() { # name seconds
 		sleep 0.5
 	done
 	wait $pid || code=$?
-	echo "exit $code, lowest available $low MB; $log, $D/logs/$1.out"
-	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |Own driver|Foveation|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+	echo "exit $code, lowest available $low MB, $cpu s of CPU; $log, $D/logs/$1.out"
+	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
 }
 
 case "${1:-}" in

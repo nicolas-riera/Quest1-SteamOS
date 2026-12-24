@@ -1,0 +1,67 @@
+// What native_gles.cpp and its checks (native_gles_check.cpp) share.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <format>
+#include <functional>
+#include <stdexcept>
+#include <string>
+
+#include "gfx/gpu_device_internal.h"
+#include "gfx/native_gles.h"
+
+namespace venture::gfx::native_gles {
+[[noreturn]] inline void stop(const std::string& why) { throw std::runtime_error(why); }
+void step(const std::string& text);  // a line of the report, and of the log
+void* bionic(const char* library, const char* name);  // a function of one of Android's libraries, or nullptr
+template <class T>
+T gl(const char* name) {
+  auto f = reinterpret_cast<T>(proc(name));
+  if (!f) stop(std::string(name) + " is missing");
+  return f;
+}
+GLenum gl_error();  // the first of those that are waiting, all of them taken
+void check_gl(const char* what);
+void check(VkResult r, const char* what);
+
+// The Vulkan side, on the device that OpenXR and the engine share.
+#define ENCORE_DEVICE_CALLS(X)                                                                                               \
+  X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements2) X(AllocateMemory) X(FreeMemory) X(BindImageMemory)            \
+  X(GetMemoryFdKHR) X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)                  \
+  X(ResetCommandBuffer) X(CmdPipelineBarrier) X(CmdBlitImage) X(CmdCopyImageToBuffer) X(CmdClearColorImage) X(CreateFence)    \
+  X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(ImportSemaphoreFdKHR) X(GetSemaphoreFdKHR) X(QueueSubmit)              \
+  X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory)
+struct Calls {
+#define X(name) PFN_vk##name name = nullptr;
+  ENCORE_DEVICE_CALLS(X)
+#undef X
+  VkPhysicalDeviceMemoryProperties memory{};
+  void load();
+  std::uint32_t type(std::uint32_t bits, VkMemoryPropertyFlags wanted) const;
+};
+extern Calls vk;
+PFN_vkVoidFunction device_call(const char* name);  // one that only a check needs; nullptr if there is none
+void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t levels, std::uint32_t layers,
+             std::uint32_t from_family = VK_QUEUE_FAMILY_IGNORED, std::uint32_t to_family = VK_QUEUE_FAMILY_IGNORED);
+// `record` between OpenGL's work before (if after_drawing) and its work after (if gl_waits). wait: until it is done.
+void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool gl_waits = true, bool wait = false);
+
+// How the order between the two is kept, each way: by a fence's descriptor, on the GPU, or by waiting on the CPU.
+struct Ways {
+  bool drawn_fd = true;  // OpenGL's work before Vulkan's; else glFinish
+  bool done_fd = true;   // Vulkan's before OpenGL's next; else the CPU waits for the copy
+};
+extern Ways ways;
+// How long Vulkan's descriptors took to be there, at worst, and how many had to be asked for again (native_gles.cpp, done_descriptor).
+struct Waited {
+  int again = 0;
+  double worst_ms = 0;
+};
+extern Waited waited;
+
+// What the checks found, kept from one start to the next (native_gles_rules.h, Found).
+struct Found;
+// Everything, with a line for each, or only that pictures arrive in the ways found before. Throws if no way carries a picture.
+void check_everything(Found& found);
+void check_shortly();
+}  // namespace venture::gfx::native_gles

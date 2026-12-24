@@ -27,17 +27,21 @@ namespace venture::gfx::native_gles {
 // Before any other EGL or GL entry point is looked up: loads the driver, makes the Vulkan device, checks the exchange.
 // False: ANGLE. ENCORE_GLES=angle asks for that, ENCORE_GLES=native skips the memory of failed starts (native_gles_rules.h).
 bool start();
+// The same with every check and a line for each (`encore-engine --gles-check`), whatever was found before. Instead of start().
+bool start_and_check_all();
 bool active();
 EGLDisplay display();
 // nullptr for what this driver does not have, and for ANGLE's own functions.
 void* proc(const char* name);
-// `encore-engine --gles-check`: what start() found, a line a step.
+// What it found, a line a step.
 std::string report();
 
 struct Shape {
   std::uint32_t width = 0, height = 0, layers = 1, levels = 1;
   VkFormat format = VK_FORMAT_UNDEFINED;
 };
+// Whether a game may draw into such storage itself, with multiview and samples; else its texture is OpenGL's own and copied into one.
+bool drawn_into(std::uint32_t layers);
 // The memory of a GL texture, seen as a Vulkan image too.
 struct Storage {
   Shape shape;
@@ -61,5 +65,6 @@ void finish();
 // the eyes' fields of view, in radians: left, right, up, down. `eye`: whose picture a texture of one layer holds.
 using Fov = std::array<float, 4>;
 void foveate(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes);
+GLenum foveate_now(GLuint texture, std::uint32_t layers, int eye, int level, const std::array<Fov, 2>& eyes);
 void forget(GLuint texture);
 }  // namespace venture::gfx::native_gles

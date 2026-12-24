@@ -32,7 +32,7 @@ PFN_vkGetInstanceProcAddr real_instance_proc;
 PFN_vkGetDeviceProcAddr real_device_proc;
 PFN_vkQueueSubmit real_submit;
 PFN_vkCreateSemaphore real_create_semaphore;
-int given = 0, waited = 0;
+int given = 0, waited_for = 0, asked = 0;
 VkResult VKAPI_CALL import_fd(VkDevice, const VkImportSemaphoreFdInfoKHR* info) {
   CHECK(info->flags == VK_SEMAPHORE_IMPORT_TEMPORARY_BIT && info->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT);
   CHECK(::close(info->fd) == 0);
@@ -40,6 +40,8 @@ VkResult VKAPI_CALL import_fd(VkDevice, const VkImportSemaphoreFdInfoKHR* info) 
   return VK_SUCCESS;
 }
 VkResult VKAPI_CALL get_fd(VkDevice, const VkSemaphoreGetFdInfoKHR*, int* fd) {
+  // as the headset's driver, until our layer has given it the submission
+  if (++asked < 3) return VK_ERROR_OUT_OF_HOST_MEMORY;
   *fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
   return VK_SUCCESS;
 }
@@ -51,7 +53,8 @@ VkResult VKAPI_CALL create_semaphore(VkDevice device, const VkSemaphoreCreateInf
 VkResult VKAPI_CALL submit(VkQueue queue, std::uint32_t count, const VkSubmitInfo* info, VkFence fence) {
   CHECK(count == 1);
   auto plain = *info;
-  waited += int(plain.waitSemaphoreCount);
+  waited_for += int(plain.waitSemaphoreCount);
+  asked = 0;
   plain.waitSemaphoreCount = plain.signalSemaphoreCount = 0;
   const auto r = real_submit(queue, 1, &plain, fence);
   return r ? r : reinterpret_cast<PFN_vkQueueWaitIdle>(real_device_proc(gpu.device, "vkQueueWaitIdle"))(queue);
@@ -136,9 +139,10 @@ std::vector<std::uint8_t> read(VkImage image, std::uint32_t w, std::uint32_t h, 
   return {bytes, bytes + w * h * 4};
 }
 int run() {
-  const bool ok = native_gles::start();
+  const bool ok = std::getenv("ALL") ? native_gles::start_and_check_all() : native_gles::start();
+  std::printf("%s", native_gles::report().c_str());
   CHECK(ok == native_gles::active());
-  if (!ok) return std::printf("SKIP\n%s", native_gles::report().c_str()), 77;
+  if (!ok) return 77;
   auto gl = []<class T>(T, const char* name) { return reinterpret_cast<T>(native_gles::proc(name)); };
 #define GL(type, name) gl(PFN##type##PROC{}, #name)
   auto egl = native_gles::display();
@@ -158,7 +162,8 @@ int run() {
   auto storage = native_gles::allocate(texture, GL_TEXTURE_2D_ARRAY, {w, h, 2, 1, VK_FORMAT_R8G8B8A8_UNORM}, &why);
   CHECK(storage && storage->srgb);
   const auto note = std::filesystem::path(std::getenv("DATA")) / "own-gles.tries";
-  CHECK(std::filesystem::exists(note));  // a crash from here on would be remembered
+  CHECK(std::filesystem::exists(note) == !std::getenv("ALL"));  // a crash from here on would be remembered
+  CHECK(native_gles::drawn_into(1) && native_gles::drawn_into(2));
   GL(GLGENFRAMEBUFFERS, glGenFramebuffers)(1, &framebuffer);
   GL(GLBINDFRAMEBUFFER, glBindFramebuffer)(GL_FRAMEBUFFER, framebuffer);
   // SteamVR's side
@@ -201,7 +206,7 @@ int run() {
       }
   }
   CHECK(native_gles::hand_over(&why));
-  CHECK(given == before + 41 && waited == given && open_files() == files);  // each waits for OpenGL's; no descriptor is left
+  CHECK(given == before + 41 && waited_for == given && open_files() == files);  // each waits for OpenGL's; no descriptor is left
   CHECK(!std::filesystem::exists(note));  // pictures were shown
   native_gles::foveate(texture, 2, -1, 2, {{{-.8f, .7f, .8f, -.8f}, {-.7f, .8f, .8f, -.8f}}});  // (Mesa has none: nothing happens)
   CHECK(GL(GLGETERROR, glGetError)() == GL_NO_ERROR);

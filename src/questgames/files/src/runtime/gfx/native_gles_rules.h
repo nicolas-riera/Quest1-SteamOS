@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -27,6 +29,31 @@ inline Tries read_tries(std::string_view text, std::string_view engine) {
   return {n};
 }
 inline std::string write_tries(Tries t, std::string_view engine) { return std::to_string(t.count) + ' ' + std::string(engine); }
+
+// What the checks found (native_gles_check.cpp), kept beside the note for the next starts of the same engine.
+struct Found {
+  bool drawn_fd = false, done_fd = false;  // the order kept by descriptors, each way (else the CPU waits)
+  bool single = false, layered = false;    // a game may draw into the shared memory itself, as games do (else a copy is made)
+  bool foveated = false;
+};
+inline std::string write_found(const Found& f, std::string_view engine) {
+  std::string bits;
+  for (bool b : {f.drawn_fd, f.done_fd, f.single, f.layered, f.foveated}) bits += b ? '1' : '0';
+  return bits + ' ' + std::string(engine);
+}
+inline std::optional<Found> read_found(std::string_view text, std::string_view engine) {
+  if (text.size() < 7 || text[5] != ' ' || text.substr(6) != engine) return std::nullopt;
+  for (char c : text.substr(0, 5))
+    if (c != '0' && c != '1') return std::nullopt;
+  const auto on = [&](int i) { return text[std::size_t(i)] == '1'; };
+  return Found{on(0), on(1), on(2), on(3), on(4)};
+}
+// Of stripes one pixel wide (RGBA8, n pixels), how many are still there, in percent.
+inline int stripes_left(const std::uint8_t* row, int n) {
+  int changes = 0;
+  for (int i = 1; i < n; ++i) changes += std::abs(int(row[i * 4]) - int(row[(i - 1) * 4])) > 128;
+  return changes * 100 / (n - 1);
+}
 
 // The game sees what the driver has, less what would let it past the engine: memory and semaphores of other processes, and
 // Android's buffers, which are objects of the engine's here.

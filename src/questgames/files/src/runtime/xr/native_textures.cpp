@@ -24,7 +24,7 @@ native::Shape shape(const ImageDesc& d, std::uint32_t layers, std::uint32_t leve
 }  // namespace
 
 bool NativeTextures::create(Key key, GLenum target, const ImageDesc& d) {
-  if (d.face_count != 1 || d.samples != 1) return false;
+  if (d.face_count != 1 || d.samples != 1 || !native::drawn_into(d.layers)) return false;
   std::string error;
   auto storage = native::allocate(key.second, target, shape(d, d.layers, d.mip_count, d.vk_format), &error);
   if (!storage) {

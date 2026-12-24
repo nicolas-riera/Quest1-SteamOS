@@ -373,6 +373,17 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         assert(read_tries("", "a-1").count == 0 && read_tries("2 a-1", "a-1").count == 2 && read_tries("3 a-0", "a-1").count == 0);
         assert(read_tries("x a-1", "a-1").count == 0 && read_tries("99999 a-1", "a-1").count == 0 && read_tries("2", "").count == 0);
         assert(read_tries(write_tries({3}, "a-1"), "a-1").count == kTries);
+        // what the checks found, for the same engine alone
+        const Found f = {true, false, true, true, false};
+        assert(write_found(f, "a-1") == "10110 a-1" && !read_found("10110 a-1", "a-2") && !read_found("1011 a-1", "a-1"));
+        assert(!read_found("", "") && !read_found("10x10 a-1", "a-1"));
+        const auto back = read_found("10110 a-1", "a-1");
+        assert(back && back->drawn_fd && !back->done_fd && back->single && back->layered && !back->foveated);
+        std::uint8_t row[64 * 4] = {};
+        for (int i = 0; i < 64; ++i) row[i * 4] = i & 1 ? 255 : 0;
+        assert(stripes_left(row, 64) == 100);
+        for (int i = 0; i < 64; ++i) row[i * 4] = 127;
+        assert(stripes_left(row, 64) == 0);
         // Qualcomm's extensions, but not what reaches other processes' memory or Android's buffers
         for (auto yes : {"GL_QCOM_texture_foveated", "GL_OVR_multiview2", "GL_EXT_shader_framebuffer_fetch", "GL_QCOM_tiled_rendering",
                          "GL_KHR_texture_compression_astc_ldr", "GL_OVR_multiview_multisampled_render_to_texture"})
@@ -427,13 +438,20 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     test, runtime = GAMES / "test", GAMES / "files/src/runtime"
     subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
     subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, *headers, "-o", tmp_path / "x",
-                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", "-ldl"], check=True)
+                    test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp", "-ldl"], check=True)
     env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
                EGL_PLATFORM="surfaceless")
     run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
     if run.returncode == 77 and " is missing" in run.stdout:
         pytest.skip("this Mesa cannot share memory: " + run.stdout.strip().splitlines()[-1])
     assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
+    # what a game needs: two views in a pass, samples, and Vulkan's descriptors asked for until they are there
+    for what in ("multiview, two layers", "a sync file: ", "Vulkan, two views in a pass, 4 samples, resolved, drawn"):
+        assert re.search("ok      .*" + re.escape(what), run.stdout), run.stdout
+    assert "NOT ok  foveation" in run.stdout and "foveation off" in run.stdout  # Mesa has none
+    # the next start of the same engine takes what this one found
+    again = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
+    assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file and a sync file" in again.stdout
     off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
     assert off.returncode == 77 and "not asked for" in off.stdout
 

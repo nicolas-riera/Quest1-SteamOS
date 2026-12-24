@@ -21,6 +21,7 @@ source or the binaries, **[G]** guessed.
 | --- | --- | --- |
 | 2026-12-24 | Venture 0.3.2.1 as it is, `try.sh check` | [M] arm64 code on the CPU itself, system calls trapped by seccomp, 32-bit code possible, SteamVR's OpenXR 2.19.3 accepts version 1.0 with `XR_KHR_vulkan_enable2` |
 | 2026-12-24 | `try.sh run hello-vk` | [M] refused: our plan.json had a source that the engine does not know. Fixed, to be run again |
+| 2026-12-24 | our engine, `try.sh check`, `gles` (SteamVR stopped) | [M] Qualcomm's EGL 1.5 and OpenGL ES 3.2 (`V@0555.0`) load by libhybris, draw, and have all the extensions looked for: multiview, with samples too, foveation, framebuffer fetch, ASTC. Then ANGLE all the same: `vkGetSemaphoreFdKHR: VkResult -1`. The cause and the fix are below |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -34,11 +35,11 @@ With our engine, as `steamos`, SteamVR running, from the unpacked `encore-try.ta
 
 ```sh
 export OURS=$PWD/bin
-./try.sh gles               # the own OpenGL ES driver, step by step: a few seconds, no panels, nothing shown
-./try.sh run hello-vk 30    # OpenXR and Vulkan
-./try.sh run hello-gl 30    # OpenXR and OpenGL ES: "Own driver: in use" in what it prints
-./try.sh run quake 60       # VrApi and OpenGL ES
-ENCORE_GLES=angle ./try.sh run quake 60    # the same on ANGLE: pictures, CPU and GPU time beside the line above
+./try.sh gles               # the own OpenGL ES driver, step by step: a few seconds, no SteamVR, nothing shown
+./try.sh run hello-vk 25    # OpenXR and Vulkan
+./try.sh run hello-gl 25    # OpenXR and OpenGL ES: "Own driver: in use" in what it prints
+./try.sh run quake 40       # VrApi and OpenGL ES
+ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitted" and the seconds of CPU beside the run before
 ```
 
 ## Why Venture, and why not as it is
@@ -103,18 +104,35 @@ What had to be made is the way to SteamVR, which takes Vulkan images. Vulkan all
 the order of the two is a fence's descriptor in each direction (`EGL_ANDROID_native_fence_sync`, Vulkan's `SYNC_FD`), so the CPU waits for nothing. All the entry
 points used are exported by the two libraries [R]; the driver finds its context by `pthread_getspecific`, which libhybris maps, and not in a thread slot [R].
 
-**It checks itself, and ANGLE stays behind it.** At each start, before the game, it draws four colours in the corners of a picture of an eye's size, one and two layers, sRGB
-and not, and looks at what Vulkan reads. A missing extension, another colour, an error: ANGLE, and the log says which step (`Own driver: ...`). A crash cannot be caught, so
-each start is noted in `own-gles.tries` until 30 pictures were shown: after three in a row that were not, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
+**The first run failed on that order, and why.** `vkGetSemaphoreFdKHR` was asked for a sync file from the start; this driver has no other. It makes the file as it takes the submission,
+and answers -1 before that (read in `vulkan.msm8998.so`, 0x7c340) [R]. Our own Vulkan layer gives submissions to the driver on a thread of its own, so the engine asked a moment too early. That
+explains the error; the next run confirms it or not. Fixed on both sides: the layer waits for its thread before it passes the question on (`quest1_compat_sync.c`), as Vulkan promises an
+application, and the engine asks again for up to 100 ms, so that it also works with the layer as it is on the headset. Without a descriptor, the CPU waits for the fence; without one of OpenGL's, `glFinish`.
+
+**It checks itself, and ANGLE stays behind it.** At the first start of an engine build, and at each `--gles-check`, it tries what games do, on pictures of an eye's size, and reads the result back through the
+other driver (`gfx/native_gles_check.cpp`): the shared memory in each format, the order each way, what a frame costs each way, multiview, multiview with 4 samples, samples on one layer, foveation (stripes
+a pixel wide: how many are left at the edge), and two views in a pass for Vulkan games. What works is kept in `own-gles.found`, and later starts check one picture only:
+
+| If this fails | then |
+| --- | --- |
+| a sync file, one way or both | the CPU waits there |
+| multiview or samples into the shared memory | the game draws into OpenGL's own texture, which is copied into the shared one |
+| foveation on the shared memory | the game's request is ignored |
+| the shared memory itself, or anything before it | ANGLE; two lines then say whether a gralloc buffer would do |
+
+A crash cannot be caught, so each start is noted in `own-gles.tries` until 30 pictures were shown: after three in a row that were not, ANGLE, until the engine is another build. `ENCORE_GLES=angle` or `native`
 forces one, for comparing.
 
-[T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, 40 frames of two
-layers arrive with their rows and colours right, no descriptor is left open; the fences are played there, as Mesa has none without a GPU. The arm64 engine under qemu, without
-libhybris, falls back. **[G] until the headset says so**: that Qualcomm's two drivers agree on a picture's layout (`try.sh gles` answers), that foveation works on such a texture.
+[T]: the same code, with Mesa's software OpenGL ES and Vulkan in the place of Qualcomm's (`src/questgames/test`, `tests/test_encore.py`): the memory is shared for real, every check but foveation, which Mesa has not,
+passes, 40 frames of two layers arrive with their rows and colours right, no descriptor is left open. The sync files are played there, with a driver that has none until it was asked three times. **[G] until the headset says so**: that
+Qualcomm's two drivers agree on a picture's layout, and that foveation works on such a texture.
 
 **Vulkan**: the calls went to the driver already. What it says of itself is now the driver's too: the five extensions that our layer adds for SteamVR and
 ANGLE (timeline semaphores and others) are not shown to a game (patch 06). A game asking for `VK_EXT_fragment_density_map` finds the driver's own; the map that VrApi and
-`XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R].
+`XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R]. That is the next thing to do for Vulkan games.
+
+ANGLE's side said on the headset "Multiview resolve self-test: view 0 read red 0 instead of 255" [M]. That test clears a picture of 4 samples in a pass that draws nothing, and reads what the pass resolved [R]. A pass
+without a draw may well be what this driver leaves out [G]. `gles` now tries it with a triangle and without: if the drawn one is right, no game is concerned.
 
 **Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images; its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.
