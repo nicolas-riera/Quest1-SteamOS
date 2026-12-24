@@ -37,6 +37,10 @@ if [ "$1" = poweroff ] && /bin/busybox umount -l /oldroot; then
 	bye=
 	[ ! -r /run/q1-led-bye.pid ] || read -r bye < /run/q1-led-bye.pid
 	[ -z "$bye" ] || kill -STOP "$bye"
+	# A hot headset's full fan (q1-fan-bye) was for the shutdown: in charger mode it follows the temperature again
+	for full in /sys/class/hwmon/hwmon*/full; do
+		[ ! -w "$full" ] || echo 0 > "$full"
+	done
 	/bin/q1charger --handoff
 	[ -z "$bye" ] || kill -CONT "$bye" # it gave up: the fade goes on until the power off
 fi

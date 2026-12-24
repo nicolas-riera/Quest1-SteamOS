@@ -3081,3 +3081,24 @@ together. Anything else that systemd starts could be hit the same way (a oneshot
 device unit starts them now and nothing waits for them, docs/pc-access.md.)
 Also: `sys-subsystem-net-devices-usb0.device` had `JobRunningTimeoutSec=10s` (device/holo-pc-access.sh), so that a rescue shell can
 never again hold the start for the default 90 s, whatever the reason. The rule of the charging sound, first taken for the cause, was not.
+
+## 2026-12-24: a hot headset powers off with its fan at full speed
+
+Asked by the owner: cool a hot headset while it shuts down. **Not yet run on the headset.**
+
+**Who drives the fan.** The kernel's driver (`vs1-board.c` with `fan-curve.patch`), alone: no daemon of ours or of Meta's.
+Its poll writes the speed every second, so a speed written to `pwm1` does not stay: it comes down by 8 a second to the
+curve, and with the panels off (as during a shutdown) `pwm1` is ignored. A new attribute, `kernel/fan-full.patch`:
+`/sys/class/hwmon/hwmon*/full`; while it is 1 the fan is at its top level (255), panels on or off, until 0 or the power
+goes. It needs the new boot image; on an older one the script says so and changes nothing.
+
+**When.** `quest1-fan-bye.service` (wanted by `poweroff.target` only: not a restart, not a sleep) runs
+`q1-fan-bye` (`device/q1-fan-bye.sh`) among the first jobs of the shutdown: full speed if a tsens zone reads 65 C or more
+(measured above: idle 54-56 C, streaming 74-85 C) or the battery 38 C or more (2 C under the start of the kernel's
+battery curve; not measured in use). Nothing resident, nothing delayed, always a success. With a charger plugged in the
+shutdown ends in `q1charger`: its exitrd gives the fan back to the curve first, or a headset left charging would run it at
+full for hours.
+
+**Checked.** Off the headset only: `tests/test_fan_bye.py`; the patched driver compiles (the one object, with WSL's
+`aarch64-linux-gnu-gcc`, not the image's compiler). To check on the headset: the fan's speed at `full=1` with the panels
+off, and that it keeps it until the power goes.
