@@ -604,7 +604,7 @@ impl State {
         };
         self.pick = Some(d.clone());
         self.looking = true;
-        let (peek, need) = (self.facts.unlocked.is_none(), self.estimate.is_none());
+        let (peek, need, old) = (self.facts.unlocked.is_none(), self.estimate.is_none(), self.facts.meta != Some(true));
         if peek {
             self.back_by = Some(Instant::now() + Duration::from_secs(180));
         }
@@ -618,7 +618,9 @@ impl State {
             let free = sys::free_space(&sys::cache_dir());
             let battery = work::battery(&d);
             let size = if need { backup::estimate(&d) } else { None };
-            let build = if peek { engine::tools::getprop(&d.serial, "ro.build.fingerprint") } else { String::new() };
+            // (asked again until it is the last one: Meta's update may come meanwhile)
+            let build = if peek || old { engine::tools::getprop(&d.serial, "ro.build.fingerprint") } else { String::new() };
+            let meta = if peek || old { work::meta(&d) } else { None };
             let rates = if peek { work::rates(&d) } else { &[] };
             let net = online.join().ok();
             post(move |s| {
@@ -628,6 +630,7 @@ impl State {
                     return;
                 }
                 s.facts.battery = battery.or(s.facts.battery);
+                s.facts.meta = meta.or(s.facts.meta);
                 if !rates.is_empty() {
                     s.facts.rates = rates;
                 }

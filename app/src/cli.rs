@@ -261,7 +261,7 @@ impl Cli {
         let d = self.pick()?;
         let build = tools::getprop(&d.serial, "ro.build.fingerprint");
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), unlocked: None };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: work::meta(&d), unlocked: None };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {

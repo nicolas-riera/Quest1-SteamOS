@@ -671,6 +671,29 @@ pub struct Facts {
     pub unlocked: Option<bool>,
     /// What the panels take, in Hz; empty: not known.
     pub rates: &'static [u32],
+    /// Meta's last system or a later one is on it; None: not known.
+    pub meta: Option<bool>,
+}
+
+/// Meta's last system for the Oculus Quest (installer/sources.json, meta_ota), and the time it was made (its own post-timestamp).
+const META: &str = "oculus/vr_monterey/monterey:10/QQ3A.200805.001/49845030443200410:user/release-keys";
+const META_MADE: u64 = 1_722_416_542;
+
+/// Is Meta's software on the headset the last one? Its update is what brings the controllers and the sensors the firmware that Meta's
+/// tracking, which SteamOS uses, expects: with an older one the controllers are dead (docs/controllers-native.md), and SteamOS never
+/// writes any. Only told while Android runs.
+pub fn meta(d: &scan::Device) -> Option<bool> {
+    let get = |name| tools::getprop(&d.serial, name);
+    if d.mode == scan::Mode::Android { meta_of(&get("ro.build.fingerprint"), &get("ro.build.date.utc")) } else { None }
+}
+
+fn meta_of(fingerprint: &str, made: &str) -> Option<bool> {
+    if fingerprint.trim() == META {
+        return Some(true);
+    }
+    // (the builds' own numbers do not count up: their dates do. The first Quest is of 2019)
+    let made = made.trim().parse::<u64>().ok().filter(|t| (1_500_000_000..10_000_000_000).contains(t))?;
+    fingerprint.contains("/vr_monterey/").then_some(made >= META_MADE)
 }
 
 pub fn battery(d: &scan::Device) -> Option<u32> {
@@ -944,6 +967,22 @@ mod tests {
     }
 
     #[test]
+    fn metas_software_on_the_headset() {
+        // the last one, as the installer knows it
+        let sources = concat!(env!("CARGO_MANIFEST_DIR"), "/../installer/sources.json");
+        let v: Value = serde_json::from_slice(&std::fs::read(sources).unwrap()).unwrap();
+        assert_eq!(v["meta_ota"]["post_build"], META);
+        let (last, before) = (META_MADE.to_string(), (META_MADE - 1).to_string());
+        assert_eq!(meta_of(&format!("{META}\n"), ""), Some(true), "the same, whatever its date");
+        let old = "oculus/vr_monterey/monterey:7.1.1/NGI77B/256550.6810.0:user/release-keys";
+        assert_eq!((meta_of(old, "1572000000\n"), meta_of(old, &before)), (Some(false), Some(false)));
+        assert_eq!(meta_of("oculus/vr_monterey/monterey:10/QQ3A.200805.001/59845030443200410:user/release-keys", &last), Some(true), "a later one");
+        for (f, d) in [("", ""), (old, ""), (old, "x"), (old, "0"), (old, "99999999999"), ("garbage", &last), ("oculus/hollywood/hollywood:10/x/1:user/release-keys", "1600000000")] {
+            assert_eq!(meta_of(f, d), None, "{f} {d}");
+        }
+    }
+
+    #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
         assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
@@ -953,7 +992,7 @@ mod tests {
 
     #[test]
     fn checks_say_what_to_do() {
-        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72] };
+        let ok = Facts { storage: 64, battery: Some(82), unlocked: Some(true), rates: &[72], meta: Some(true) };
         assert!(checks(&ok, Some(1 << 40), Some(true)).iter().all(|c| c.ok == Some(true) && c.help.is_empty()));
         let bad = Facts { battery: Some(18), ..ok };
         let c = checks(&bad, Some(120_000_000), Some(false));
