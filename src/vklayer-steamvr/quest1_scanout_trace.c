@@ -80,11 +80,13 @@ static void qs_ts_stamp(VkCommandBuffer cb, int e, const char *label)
 //! Once per displayed frame: arms the instrumentation, then logs the results.
 static void rm_stats(void); // quest1_rpmerge.c
 static void qh_stats(void); // quest1_hud.c
+static void qbd_stats(void); // quest1_backdrop.c
 
 static void qs_ts_frame(void)
 {
 	rm_stats();
 	qh_stats();
+	qbd_stats();
 	pthread_mutex_lock(&qs_ts_lock);
 	if (qs_ts.state == 0 && unlink("/tmp/quest1-gputime") == 0) {
 		qs_ts.state = 1;

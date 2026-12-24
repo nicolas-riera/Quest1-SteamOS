@@ -39,6 +39,7 @@
 #include "quest1_frame_queue.h"
 #include "quest1_refresh.h"
 #include "quest1_tick_lead.h"
+#include "quest1_warp_cover.h"
 #include "quest1_pose_age.h"
 #include "quest1_direct_proto.h"
 #include "quest1_lens_decenter.h"
@@ -272,6 +273,7 @@ struct direct_vk
 	//! ncull[h] indices at nidx * (1 + h))
 	uint16_t *iptr;
 	uint32_t ncull[2];
+	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;
 	VkCommandBuffer cmd;

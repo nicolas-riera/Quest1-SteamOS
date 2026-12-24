@@ -388,8 +388,8 @@ static void qd_room_note(VkDevice device, VkPipelineCache cache, const VkGraphic
 	const char *name = NULL;
 	for (uint32_t s = 0; s < ci->stageCount && !name; s++)
 		if (ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
-			name = module_room_name(ci->pStages[s].module);
-	if (!name || !p)
+			name = module_file_name(ci->pStages[s].module);
+	if (!name || !p || strncmp(name, "tracked_camera", 14) != 0)
 		return;
 	const VkPipelineColorBlendStateCreateInfo *cb = ci->pColorBlendState;
 	const VkPipelineMultisampleStateCreateInfo *ms = ci->pMultisampleState;
@@ -637,6 +637,83 @@ static void qd_insets_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
 		LOG("stream: more than %d distortion pipelines: the insets are left out of the newer ones\n", QD_INSET_PIPES);
 }
 
+// The fragment shader's file of each of vrcompositor's pipelines (quest1_backdrop.c, and the trace of quest1_scanout_cmds.c)
+#define QD_NAMED_PIPES 256
+static struct
+{
+	VkPipeline pipe;
+	const char *name;
+	uint32_t stride; //!< its vertices', when their position comes first as three floats (0: not so)
+	bool curved;     //!< its vertex shader bends the mesh
+} qd_named_pipes[QD_NAMED_PIPES];
+static pthread_mutex_t qd_named_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void qd_named_put(VkPipeline p, const char *name, uint32_t stride, bool curved)
+{
+	if (!p)
+		return;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES, k = 0;
+	while (k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && qd_named_pipes[i].pipe != p)
+		i = (i + 1) % QD_NAMED_PIPES, k++;
+	if (k < QD_NAMED_PIPES) { // (a destroyed one keeps its place, for those put after it: its handle may come back)
+		qd_named_pipes[i].pipe = p;
+		qd_named_pipes[i].name = name;
+		qd_named_pipes[i].stride = stride;
+		qd_named_pipes[i].curved = curved;
+	}
+	pthread_mutex_unlock(&qd_named_lock);
+}
+
+static void qd_named_note(const VkGraphicsPipelineCreateInfo *ci, VkPipeline p)
+{
+	const char *fs = NULL, *vs = NULL;
+	for (uint32_t s = 0; s < ci->stageCount; s++)
+		*(ci->pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT ? &fs : &vs) = module_file_name(ci->pStages[s].module);
+	const VkPipelineVertexInputStateCreateInfo *v = ci->pVertexInputState;
+	bool first = false;
+	for (uint32_t i = 0; v && i < v->vertexAttributeDescriptionCount; i++)
+		first |= v->pVertexAttributeDescriptions[i].location == 0 && v->pVertexAttributeDescriptions[i].binding == 0 &&
+		         v->pVertexAttributeDescriptions[i].offset == 0 && v->pVertexAttributeDescriptions[i].format == VK_FORMAT_R32G32B32_SFLOAT;
+	const uint32_t stride = first && vs && v->vertexBindingDescriptionCount == 1 && v->pVertexBindingDescriptions[0].binding == 0
+	                            ? v->pVertexBindingDescriptions[0].stride
+	                            : 0;
+	qd_named_put(p, fs, stride, vs && strstr(vs, "curved"));
+}
+
+//! The file of the fragment shader of pipeline p, NULL when it is not one of SteamVR's
+static const char *qd_pipeline_name(VkPipeline p)
+{
+	const char *r = NULL;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES;
+	for (unsigned k = 0; k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && !r; k++, i = (i + 1) % QD_NAMED_PIPES)
+		if (qd_named_pipes[i].pipe == p) {
+			r = qd_named_pipes[i].name;
+			break;
+		}
+	pthread_mutex_unlock(&qd_named_lock);
+	return r;
+}
+
+//! How pipeline p's vertices lie in their buffer, 20 or 32 bytes each with the position first, and whether its shader bends the mesh.
+//! False: not one of SteamVR's, or other vertices.
+static bool qd_pipeline_mesh(VkPipeline p, uint32_t *stride, bool *curved)
+{
+	bool ok = false;
+	pthread_mutex_lock(&qd_named_lock);
+	unsigned i = (unsigned)(((uint64_t)p >> 4) * 2654435761u) % QD_NAMED_PIPES;
+	for (unsigned k = 0; k < QD_NAMED_PIPES && qd_named_pipes[i].pipe && !ok; k++, i = (i + 1) % QD_NAMED_PIPES)
+		if (qd_named_pipes[i].pipe == p) {
+			*stride = qd_named_pipes[i].stride;
+			*curved = qd_named_pipes[i].curved;
+			ok = *stride == 20 || *stride == 32;
+			break;
+		}
+	pthread_mutex_unlock(&qd_named_lock);
+	return ok;
+}
+
 //! vkDestroyPipeline: a distortion pipeline is forgotten (its handle may come back as another pipeline's)
 static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p, const VkAllocationCallbacks *alloc)
 {
@@ -654,6 +731,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline p,
 	if (plain)
 		device_of(device)->DestroyPipeline(device, plain, alloc);
 	qd_room_forget(device, p, alloc);
+	qd_named_put(p, NULL, 0, false);
 	device_of(device)->DestroyPipeline(device, p, alloc);
 }
 
@@ -758,6 +836,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device, V
 	LOG("timing: graphics pipeline #%u n=%u %llu us cache %zu KB\n", seq, n, (unsigned long long)us,
 	    pc_size_kb(device_of(device)));
 	for (uint32_t i = 0; i < n; i++) {
+		qd_named_note(&ci[i], out[i]);
 		qd_insets_note(&ci[i], out[i]);
 		qd_room_note(device, cache, &ci[i], alloc, out[i]);
 		qd_plain_note(device, cache, &ci[i], alloc, out[i]);

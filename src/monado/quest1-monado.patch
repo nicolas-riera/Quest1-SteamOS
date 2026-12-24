@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..3ed4516
+index 0000000..67798f2
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1385 @@
+@@ -0,0 +1,1387 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -449,6 +449,7 @@ index 0000000..3ed4516
 +#include "quest1_frame_queue.h"
 +#include "quest1_refresh.h"
 +#include "quest1_tick_lead.h"
++#include "quest1_warp_cover.h"
 +#include "quest1_pose_age.h"
 +#include "quest1_direct_proto.h"
 +#include "quest1_lens_decenter.h"
@@ -682,6 +683,7 @@ index 0000000..3ed4516
 +	//! ncull[h] indices at nidx * (1 + h))
 +	uint16_t *iptr;
 +	uint32_t ncull[2];
++	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 +	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 +	VkCommandPool cpool;
 +	VkCommandBuffer cmd;
@@ -3233,10 +3235,10 @@ index 0000000..119597b
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
 new file mode 100644
-index 0000000..448aac8
+index 0000000..6bfb26e
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,751 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_spect.c: part of comp_window_mdp.c (included there, not built alone):
@@ -3832,7 +3834,8 @@ index 0000000..448aac8
 +	// Steam Link VR's picture under the frame (see spect_params): the stream buffer the warp just read for this frame
 +	// (lens mode: every commit is a warp, which imported it and left it SHADER_READ_ONLY_OPTIMAL)
 +	const struct q1d_stream *st = &D->latest_frame.stream;
-+	const struct direct_buf *pic = st->buf >= 0 && st->buf < Q1D_STREAM_BUFS ? &D->stream[st->buf] : NULL;
++	const int32_t from = st->half[1].none ? -1 : st->half[1].own_buf != 0 ? (int32_t)st->half[1].own_buf - 1 : st->buf;
++	const struct direct_buf *pic = st->buf >= 0 && from >= 0 && from < Q1D_STREAM_BUFS ? &D->stream[from] : NULL;
 +	if (pic != NULL && pic->view == VK_NULL_HANDLE) {
 +		pic = NULL;
 +	}
@@ -4459,10 +4462,10 @@ index 0000000..a2e664a
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp.c b/src/xrt/compositor/main/comp_window_mdp_warp.c
 new file mode 100644
-index 0000000..9eeb136
+index 0000000..09da5c4
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp.c
-@@ -0,0 +1,1340 @@
+@@ -0,0 +1,1349 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5169,6 +5172,15 @@ index 0000000..9eeb136
 +	}
 +}
 +
++//! Per vertex, where it lies against each part of the frame that something was drawn into (quest1_warp_cover.h)
++static void
++warp_cover_masks(const float *mesh, const struct q1d_stream_half *sh, uint16_t *mask)
++{
++	for (int i = 0; i < WARP_NV; i++) {
++		mask[i] = q1_cover_mask(mesh + WARP_VTX_FLOATS * i + 2, sh->cover, sh->ncover);
++	}
++}
++
 +//! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
 +//! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 +//! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
@@ -5805,10 +5817,10 @@ index 0000000..9eeb136
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_warp_render.c b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
 new file mode 100644
-index 0000000..4a0debb
+index 0000000..9e0ae0e
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_warp_render.c
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,403 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_warp_render.c: part of comp_window_mdp.c (included there, not built alone):
@@ -5918,18 +5930,24 @@ index 0000000..4a0debb
 +	// Steam Link VR's picture, put under the frame (Q1D_FRAME's stream): one pass with the warp's, which vrcompositor's
 +	// distortion pass did before (2026-12-04)
 +	const struct q1d_stream *st = &D->latest_frame.stream;
-+	struct direct_buf *pic = NULL;
-+	if (st->buf >= 0 && st->buf < Q1D_STREAM_BUFS && P->comp[0][0] != VK_NULL_HANDLE) {
-+		pic = &D->stream[st->buf];
-+		if (pic->ahb == NULL || (pic->image == VK_NULL_HANDLE && !warp_import(t, pic, false))) {
++	struct direct_buf *pics[2] = {NULL, NULL};
++	for (int h = 0; h < 2 && st->buf >= 0 && P->comp[0][0] != VK_NULL_HANDLE; h++) {
++		// (the surroundings of SteamVR's home: a buffer for each half, or none)
++		const int32_t from = st->half[h].own_buf != 0 ? (int32_t)st->half[h].own_buf - 1 : st->buf;
++		if (st->half[h].none || from < 0 || from >= Q1D_STREAM_BUFS) {
++			continue;
++		}
++		struct direct_buf *b = &D->stream[from];
++		if (b->ahb == NULL || (b->image == VK_NULL_HANDLE && !warp_import(t, b, false))) {
 +			static int logged;
 +			if (logged++ < 4) {
-+				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", st->buf);
++				U_LOG_E("mdp: warp: no stream buffer %d: the frame alone", from);
 +			}
-+			pic = NULL;
++			continue;
 +		}
++		pics[h] = b;
 +	}
-+	const bool keyed = pic != NULL && st->key >= 1 && st->key <= 6;
++	const bool keyed = st->buf >= 0 && st->key >= 1 && st->key <= 6;
 +	const size_t mesh_floats = WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1);
 +	// the head-locked overlays' mesh does not move: its masks are made with it, not every vsync
 +	static uint16_t hmask[2][WARP_NV];
@@ -5957,6 +5975,7 @@ index 0000000..4a0debb
 +		warp_build_mesh(D, h, delta_top, delta_bot, cpu, fmask);
 +		memcpy(V->vptr + h * mesh_floats, cpu, sizeof(cpu));
 +		static float pcpu[WARP_VTX_FLOATS * (WARP_GRID + 1) * (WARP_GRID + 1)];
++		const struct direct_buf *pic = pics[h];
 +		if (pic != NULL) {
 +			warp_build_stream_mesh(&st->half[h], cpu, pcpu);
 +			memcpy(V->vptr + (4 + h) * mesh_floats, pcpu, sizeof(pcpu));
@@ -5967,12 +5986,17 @@ index 0000000..4a0debb
 +		static uint16_t list[WARP_GRID * WARP_GRID * 6];
 +		static uint8_t imask[WARP_NV];
 +		V->ncull[h] = warp_cull(D, fmask, hud_on ? hmask[h] : NULL, list);
-+		V->ninner[h] = 0;
++		V->ninner[h] = V->nfree[h] = 0;
 +		if (pic != NULL && (st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]) != VK_NULL_HANDLE) {
 +			const struct q1d_stream_half *sh = &st->half[h];
 +			warp_inner_masks(pcpu, sh, st->empty ? fmask : NULL, imask);
 +			V->ninner[h] = warp_split_inner(imask, sh->place[2] > sh->place[0] && sh->place[3] > sh->place[1], list,
 +			                                V->ncull[h]);
++			if (!st->empty && sh->ncover <= Q1D_COVERS && P->comp[keyed][3] != VK_NULL_HANDLE) {
++				static uint16_t cmask[WARP_NV];
++				warp_cover_masks(cpu, sh, cmask);
++				V->nfree[h] = q1_cover_split(cmask, fmask, sh->ncover, list, V->ninner[h]);
++			}
 +		}
 +		memcpy(V->iptr + V->nidx * (1 + h), list, V->ncull[h] * sizeof(uint16_t));
 +	}
@@ -6015,7 +6039,8 @@ index 0000000..4a0debb
 +			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 +			                         0, NULL, 0, NULL, 1, &ib);
 +		}
-+		if (pic != NULL && h == 0) {
++		struct direct_buf *pic = pics[h];
++		if (pic != NULL && (h == 0 || pic != pics[0])) {
 +			ib.image = pic->image;
 +			vk->vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
 +			                         0, NULL, 0, NULL, 1, &ib);
@@ -6070,10 +6095,15 @@ index 0000000..4a0debb
 +			                        hud_h ? (VkDeviceSize)(2 + h) * mesh_floats * sizeof(float) : off};
 +			VkBuffer cbufs[3] = {V->vbuf, V->vbuf, V->vbuf};
 +			vk->vkCmdBindVertexBuffers(cmd, 0, 3, cbufs, coff);
-+			if (V->ninner[h] > 0) { // the inner cells first, without the per-pixel tests (warp_split_inner)
++			if (V->nfree[h] > 0) { // the cells where the frame holds nothing: the picture alone (q1_cover_split)
++				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, P->comp[keyed][3]);
++				vk->vkCmdDrawIndexed(cmd, V->nfree[h], 1, 0, 0, 0);
++				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
++			}
++			if (V->ninner[h] > V->nfree[h]) { // the inner cells next, without the per-pixel tests (warp_split_inner)
 +				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 +				                      st->empty ? P->comp[keyed][3] : P->comp_inner[keyed][0]);
-+				vk->vkCmdDrawIndexed(cmd, V->ninner[h], 1, 0, 0, 0);
++				vk->vkCmdDrawIndexed(cmd, V->ninner[h] - V->nfree[h], 1, V->nfree[h], 0, 0);
 +				vk->vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, cpipe);
 +			}
 +			if (V->ncull[h] > V->ninner[h]) {
@@ -10163,10 +10193,10 @@ index 0000000..8eb2e62
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..1b6edc4
+index 0000000..3eaa5f8
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,149 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -10247,6 +10277,10 @@ index 0000000..1b6edc4
 +	uint32_t rates[Q1D_RATES];
 +};
 +
++//! q1d_stream_half::cover
++#define Q1D_COVERS 4
++#define Q1D_COVER_ALL 0xffffffffu
++
 +struct q1d_msg
 +{
 +	uint32_t type;
@@ -10291,6 +10325,14 @@ index 0000000..1b6edc4
 +			float inside[4]; //!< the picture outside this rectangle is black: centre u, v, half width, half height
 +			float place[4];  //!< the sharp inset over the view: u0, v0, u1, v1 (u1 <= u0: none)
 +			float tile[4];   //!< the inset, made smaller, in the buffer
++			//! 1 + the buffer that holds this half's picture, when each half has its own (the surroundings of SteamVR's home,
++			//! src/vklayer-steamvr/quest1_backdrop.c); 0: the one of both, `buf`
++			uint32_t own_buf;
++			uint32_t none;   //!< this half has no picture: its frame is all there is
++			//! the parts of the frame's buffer that something was drawn into (u0, v0, u1, v1): the rest is empty, and
++			//! Monado shows the picture there without reading the frame. Q1D_COVER_ALL: not known
++			uint32_t ncover;
++			float cover[Q1D_COVERS][4];
 +		} half[2];
 +	} stream;
 +	//! Q1D_FRAME: the refresh rate vrcompositor presents for by its name, 0: it did not say
@@ -10301,7 +10343,9 @@ index 0000000..1b6edc4
 +//! Steam Link VR frame (sRGB values), which Monado puts under the frame's buffers (Q1D_FRAME's `stream`). With the
 +//! picture composited there, vrcompositor's distortion pass no longer runs while streaming (2026-12-04).
 +#define Q1D_STREAM_HALF 4
-+#define Q1D_STREAM_BUFS 4
++#define Q1D_STREAM_BUFS 8
++//! Of them, Steam Link VR's; the others are for the surroundings of SteamVR's home, two an eye (quest1_backdrop.c)
++#define Q1D_LINK_BUFS 4
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
 index 0000000..17d2a36
@@ -17188,4 +17232,179 @@ index 0000000..fc2cb6a
 +		printf("ok\n");
 +	}
 +	return fails != 0;
++}
+diff --git a/src/xrt/compositor/main/quest1_warp_cover.h b/src/xrt/compositor/main/quest1_warp_cover.h
+new file mode 100755
+index 0000000..90c9d12
+--- /dev/null
++++ b/src/xrt/compositor/main/quest1_warp_cover.h
+@@ -0,0 +1,72 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief Which cells of the warp's grid show nothing of the frame, only the picture under it (comp_window_mdp_warp.c).
++ *
++ * vrcompositor's layer says which parts of the frame's buffer something was drawn into (q1d_stream_half's cover). A cell beside all of
++ * them is drawn with the picture alone: both read there cost 4.8 ms of GPU a frame, the picture alone 2.3 (2026-12-24).
++ *
++ * No Monado in here: test_warp_cover.c checks it on the PC (tests/test_native.py).
++ */
++#pragma once
++
++#include "quest1_direct_proto.h"
++
++#include <stdbool.h>
++#include <stdint.h>
++
++//! Of a vertex, whose three channels lie at uv (u, v each) in the frame's buffer: four bits a part, set when all three are left of it,
++//! right of it, above, below. A cell whose corners share one bit of a part has nothing of that part: its texture coordinates are
++//! interpolated between theirs.
++static inline uint16_t
++q1_cover_mask(const float uv[6], const float cover[Q1D_COVERS][4], uint32_t ncover)
++{
++	uint16_t m = 0;
++	for (uint32_t c = 0; c < ncover && c < Q1D_COVERS; c++) {
++		const float *r = cover[c];
++		uint16_t b = 0xf;
++		for (int k = 0; k < 3; k++) {
++			const float u = uv[2 * k], v = uv[2 * k + 1];
++			b &= (uint16_t)((u <= r[0]) | (u >= r[2]) << 1 | (v <= r[1]) << 2 | (v >= r[3]) << 3);
++		}
++		m |= (uint16_t)(b << (4 * c));
++	}
++	return m;
++}
++
++//! `a`: the masks of a cell's corners, and-ed
++static inline bool
++q1_cover_free(uint16_t a, uint32_t ncover)
++{
++	for (uint32_t c = 0; c < ncover; c++) {
++		if (c >= Q1D_COVERS || ((a >> (4 * c)) & 0xf) == 0) {
++			return false;
++		}
++	}
++	return true;
++}
++
++//! Of the first n indices of idx (six a cell; its corners are indices 0, 1, 2 and 4), those of the free cells first. Returns how many
++//! indices they have. `frame`: a vertex's mask whose bit 12 says that its place is well inside the frame's buffer: beyond it there is the
++//! frame's black border, which is not free.
++static inline uint32_t
++q1_cover_split(const uint16_t *mask, const uint16_t *frame, uint32_t ncover, uint16_t *idx, uint32_t n)
++{
++	uint32_t lo = 0, hi = n;
++	while (lo < hi) {
++		uint16_t *q = idx + lo;
++		if ((frame[q[0]] & frame[q[1]] & frame[q[2]] & frame[q[4]] & (1u << 12)) &&
++		    q1_cover_free(mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]], ncover)) {
++			lo += 6;
++			continue;
++		}
++		hi -= 6;
++		for (int k = 0; k < 6; k++) {
++			const uint16_t t = q[k];
++			q[k] = idx[hi + k];
++			idx[hi + k] = t;
++		}
++	}
++	return lo;
++}
+diff --git a/src/xrt/compositor/main/test_warp_cover.c b/src/xrt/compositor/main/test_warp_cover.c
+new file mode 100755
+index 0000000..3059ddb
+--- /dev/null
++++ b/src/xrt/compositor/main/test_warp_cover.c
+@@ -0,0 +1,91 @@
++// Copyright 2026, Quest1-SteamOS contributors
++// SPDX-License-Identifier: BSL-1.0
++// test_warp_cover.c: quest1_warp_cover.h on bent grids: no pixel of a free cell reads a part of the frame that something was drawn into,
++// and the cells keep their triangles when they are sorted. Exits 0 when every check passes. Built and run by tests/test_native.py.
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "quest1_warp_cover.h"
++
++#define G 24
++#define NV ((G + 1) * (G + 1))
++static float uv[NV][6];
++static uint16_t mask[NV], frame[NV], idx[G * G * 6], was[G * G * 6];
++static int failed;
++#define CHECK(c) \
++	do { \
++		if (!(c)) { \
++			printf("FAIL line %d: %s\n", __LINE__, #c); \
++			failed = 1; \
++		} \
++	} while (0)
++
++static float rnd(float a, float b) { return a + (b - a) * (float)rand() / (float)RAND_MAX; }
++static int cells(const void *a, const void *b) { return memcmp(a, b, 6 * sizeof(uint16_t)); }
++
++int main(void)
++{
++	unsigned free_cells = 0;
++	for (int t = 0; t < 400; t++) {
++		const float bend = rnd(-0.3f, 0.3f), chroma = rnd(0, 0.03f);
++		for (int y = 0; y <= G; y++)
++			for (int x = 0; x <= G; x++)
++				for (int k = 0; k < 3; k++) {
++					const float a = (float)x / G * 2 - 1, b = (float)y / G * 2 - 1, s = 1 + bend * (a * a + b * b) + chroma * (float)k;
++					uv[y * (G + 1) + x][2 * k] = 0.5f + 0.5f * a * s;
++					uv[y * (G + 1) + x][2 * k + 1] = 0.5f + 0.5f * b * s;
++				}
++		float cover[Q1D_COVERS][4];
++		const uint32_t n = (uint32_t)(rand() % (Q1D_COVERS + 1));
++		for (uint32_t c = 0; c < n; c++) {
++			cover[c][0] = rnd(0, 1), cover[c][1] = rnd(0, 1);
++			cover[c][2] = cover[c][0] + rnd(0, 0.4f), cover[c][3] = cover[c][1] + rnd(0, 0.4f);
++		}
++		uint32_t m = 0;
++		for (int i = 0; i < NV; i++) {
++			mask[i] = q1_cover_mask(uv[i], (const float(*)[4])cover, n);
++			frame[i] = rand() % 50 ? 1u << 12 : 0;
++		}
++		for (int y = 0; y < G; y++)
++			for (int x = 0; x < G; x++) {
++				const uint16_t a = (uint16_t)(y * (G + 1) + x), b = a + 1, c = a + G + 1, d = c + 1, q[6] = {a, b, c, b, d, c};
++				memcpy(idx + m, q, sizeof(q));
++				m += 6;
++			}
++		memcpy(was, idx, sizeof(was));
++		const uint32_t lo = q1_cover_split(mask, frame, n, idx, m);
++		CHECK(lo % 6 == 0 && lo <= m);
++		free_cells += lo / 6;
++		for (uint32_t i = 0; i < m; i += 6) {
++			const uint16_t *q = idx + i;
++			const bool in = frame[q[0]] && frame[q[1]] && frame[q[2]] && frame[q[4]];
++			CHECK(i >= lo || in);
++			for (int s = 0; s < 12; s++) { // a point of one of its two triangles
++				const uint16_t *v = q + 3 * (s & 1);
++				float a = rnd(0, 1), b = rnd(0, 1);
++				if (a + b > 1)
++					a = 1 - a, b = 1 - b;
++				bool hit = false;
++				for (int k = 0; k < 3; k++) {
++					const float u = uv[v[0]][2 * k] * (1 - a - b) + uv[v[1]][2 * k] * a + uv[v[2]][2 * k] * b;
++					const float w = uv[v[0]][2 * k + 1] * (1 - a - b) + uv[v[1]][2 * k + 1] * a + uv[v[2]][2 * k + 1] * b;
++					for (uint32_t c = 0; c < n; c++)
++						hit |= u > cover[c][0] + 1e-5f && u < cover[c][2] - 1e-5f && w > cover[c][1] + 1e-5f && w < cover[c][3] - 1e-5f;
++				}
++				CHECK(!hit || i >= lo);
++			}
++		}
++		if (n == 0) // nothing over the picture: every cell well inside the frame's buffer
++			for (uint32_t i = lo; i < m; i += 6)
++				CHECK(!(frame[idx[i]] && frame[idx[i + 1]] && frame[idx[i + 2]] && frame[idx[i + 4]]));
++		qsort(idx, m / 6, 6 * sizeof(uint16_t), cells);
++		qsort(was, m / 6, 6 * sizeof(uint16_t), cells);
++		CHECK(memcmp(idx, was, sizeof(was)) == 0);
++	}
++	CHECK(free_cells > 400 * G * G / 4); // it is worth it
++	CHECK(!q1_cover_free(0xffff, Q1D_COVER_ALL));
++	if (!failed)
++		printf("test_warp_cover: all checks passed\n");
++	return failed;
 +}

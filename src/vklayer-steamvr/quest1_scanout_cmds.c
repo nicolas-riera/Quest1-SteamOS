@@ -2,6 +2,7 @@
 // Part of quest1_scanout.c (included by it, in this order: one translation unit with quest1_compat.c).
 
 #include "quest1_hud.c"
+#include "quest1_backdrop.c"
 
 static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                                        VkSubpassContents contents)
@@ -30,6 +31,7 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 	VkImage half_img = t ? (VkImage)t->img[h] : VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qs_twin_lock);
 	VkRenderPassBeginInfo sb;
+	VkClearValue bd_clear[QS_SFB_ATT];
 	if (qs_scene_w && !eye_pass) { // an eye's pass into the scene image: into the eye's gralloc buffer instead
 		bool scene_fb = false;
 		pthread_mutex_lock(&qs_scene_lock);
@@ -65,6 +67,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			e->hud_open = false;
 			if (e->runs == 1)
 				e->drawn = false;
+			e->bd_mode = QBD_FRAME;
+			e->bd_buf = -1;
+			e->bd_open = e->bd_cleared = e->bd_seen = e->bd_over = false;
 		}
 		int started_eye = start ? e->eye : -1;
 		VkImage target = VK_NULL_HANDLE;
@@ -76,8 +81,36 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdBeginRenderPass(VkCommandBuffer cb, cons
 			pthread_mutex_unlock(&qs_twin_lock);
 		}
 		pthread_mutex_unlock(&qs_cbst_lock);
-		if (started_eye >= 0)
+		if (started_eye >= 0) {
 			qh_eye_start(started_eye);
+			pthread_mutex_lock(&qs_cbst_lock);
+			e = qs_cbst_get(cb, true);
+			const bool plain = e->redirect && !e->compose && !e->stream && target;
+			const int at = e->idx;
+			const bool first = e->runs == 1;
+			pthread_mutex_unlock(&qs_cbst_lock);
+			int buf;
+			const enum qbd_mode m = plain ? qbd_eye_start(sc, at, started_eye, first, &buf) : QBD_FRAME;
+			if (m != QBD_FRAME) {
+				pthread_mutex_lock(&qs_cbst_lock);
+				e = qs_cbst_get(cb, true);
+				e->bd_mode = m;
+				e->bd_buf = buf;
+				pthread_mutex_unlock(&qs_cbst_lock);
+				// what is drawn over the surroundings, on nothing
+				int color = 0;
+				pthread_mutex_lock(&qs_scene_lock);
+				for (unsigned i = 0; i < qs_nsfbs; i++)
+					if (qs_scene_fbs[i].fb == (uint64_t)bi->framebuffer)
+						color = (int)qs_scene_fbs[i].color;
+				pthread_mutex_unlock(&qs_scene_lock);
+				if (bi->clearValueCount > (uint32_t)color && bi->clearValueCount <= QS_SFB_ATT) {
+					memcpy(bd_clear, bi->pClearValues, bi->clearValueCount * sizeof(bd_clear[0]));
+					memset(&bd_clear[color], 0, sizeof(bd_clear[0]));
+					as_meant.pClearValues = bd_clear;
+				}
+			}
+		}
 		VkFramebuffer stw = target ? qs_scene_twin(device_of(cb)->handle, bi->framebuffer, target) : VK_NULL_HANDLE;
 		if (scene_fb) {
 			pthread_mutex_lock(&qs_cbst_lock);
@@ -302,13 +335,31 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDispatchBase(VkCommandBuffer cb, uint32_
 	next(cb, bx, by, bz, x, y, z);
 }
 
+//! The fragment shader's file of the pipeline bound now, for the trace
+static const char *qs_drawn_name(VkCommandBuffer cb)
+{
+	pthread_mutex_lock(&qs_cbst_lock);
+	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
+	const VkPipeline p = e ? (VkPipeline)e->pipe : VK_NULL_HANDLE;
+	pthread_mutex_unlock(&qs_cbst_lock);
+	const char *name = p ? qd_pipeline_name(p) : NULL;
+	return name ? name : "a shader not of SteamVR's files";
+}
+
 static VKAPI_ATTR void VKAPI_CALL qs_CmdDraw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi)
 {
 	QS_TRACE_NEXT(PFN_vkCmdDraw, "vkCmdDraw")
 	if (qs_skipping(cb))
 		return;
+	const enum qbd_is is = qbd_before_draw(cb, vc);
+	if (is == QBD_IS_LEFT_OUT)
+		return;
 	qh_leave(cb);
+	if (is == QBD_IS_OVER)
+		qbd_covers(cb, vc);
 	rm_draw(cb);
+	if (is == QBD_IS_BACK)
+		qbd_enter(cb); // (a split in rm_draw went back to the eye's buffer)
 	if (qs_trace_left > 0 && qs_trace_left--)
 		LOG("trace: cb %p Draw %u x%u\n", (void *)cb, vc, ic);
 	qs_ts_draw(cb, vc * ic);
@@ -323,11 +374,19 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdDrawIndexed(VkCommandBuffer cb, uint32_t
 		qmc_capture(cb); // a composited frame: what the distortion draw would have read (quest1_compose.c)
 		return;
 	}
-	if (!qh_before_draw(cb, n)) // a head-locked quad: into its own buffer
+	const enum qbd_is is = qbd_before_draw(cb, n); // SteamVR's surroundings: into a buffer of theirs, or not at all
+	if (is == QBD_IS_LEFT_OUT)
+		return;
+	if (!qh_before_draw(cb, n)) { // a head-locked quad: into its own buffer
 		qh_leave(cb);
+		if (is == QBD_IS_OVER)
+			qbd_covers(cb, n);
+	}
 	rm_draw(cb);
+	if (is == QBD_IS_BACK)
+		qbd_enter(cb); // (a split in rm_draw went back to the eye's buffer)
 	if (qs_trace_left > 0 && qs_trace_left--)
-		LOG("trace: cb %p DrawIndexed %u x%u first %u\n", (void *)cb, n, ic, fi);
+		LOG("trace: cb %p DrawIndexed %u x%u first %u, %s\n", (void *)cb, n, ic, fi, qs_drawn_name(cb));
 	qs_ts_draw(cb, n * ic);
 	next(cb, n, ic, fi, vo, fin);
 }
@@ -513,7 +572,9 @@ static VKAPI_ATTR void VKAPI_CALL qs_CmdClearAttachments(VkCommandBuffer cb, uin
 	QS_TRACE_NEXT(PFN_vkCmdClearAttachments, "vkCmdClearAttachments")
 	if (qs_skipping(cb))
 		return;
+	qbd_before_draw(cb, 0);
 	qh_leave(cb);
+	qbd_covers(cb, 0);
 	next(cb, n, a, nr, r);
 }
 
@@ -554,6 +615,7 @@ static PFN_vkVoidFunction qs_trace_proc(const char *name)
 	T(CmdDraw)
 	T(CmdDrawIndexed)
 	T(CmdBindPipeline)
+	T(CmdBindVertexBuffers)
 	T(CreateRenderPass)
 	T(DestroyRenderPass)
 #undef T

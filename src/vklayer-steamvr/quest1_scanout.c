@@ -243,6 +243,16 @@ static struct
 	bool noeye;       //!< composited with no eye pass in the frame: its buffer left empty (quest1_compose.c)
 	int dist_half;    //!< the half of the dropped distortion pass being recorded
 	uint64_t pipe;    //!< the graphics pipeline bound last
+	// the surroundings of SteamVR's home drawn apart (quest1_backdrop.c), of the eye being recorded
+	int bd_mode, bd_buf; //!< enum qbd_mode, the buffer they are drawn into
+	bool bd_open;        //!< the open render pass is the one into that buffer
+	bool bd_cleared;     //!< which was cleared in this run
+	bool bd_seen;        //!< one of them was drawn (or left out)
+	bool bd_over;        //!< and something else since
+	bool have_u;
+	float u[48];         //!< the last draw uniforms given: model, view, projection
+	uint64_t vb;         //!< the vertex buffer bound, and where in it
+	VkDeviceSize vb_off;
 } qs_cbst[16];
 static pthread_mutex_t qs_cbst_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -270,7 +280,7 @@ static void qs_hud_closed(VkCommandBuffer cb)
 	pthread_mutex_lock(&qs_cbst_lock);
 	typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
 	if (e)
-		e->hud_open = false;
+		e->hud_open = e->bd_open = false;
 	pthread_mutex_unlock(&qs_cbst_lock);
 }
 

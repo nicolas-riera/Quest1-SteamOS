@@ -1,0 +1,242 @@
+// quest1_backdrop.h: the surroundings of SteamVR's home (sky, floor) drawn less often than its frames: which draws they are, when they
+// are drawn again, where an older drawing of them lies in a new frame, and what part of an eye is covered by what is drawn over them
+// (quest1_backdrop.c; docs/performance.md, 2026-12-24). No Vulkan in here: test_backdrop.c checks it on the PC.
+//
+// Matrices are those of vrcompositor's uniforms: 4x4, row-major, for column vectors (clip = projection * view * model * position).
+#pragma once
+
+#include <math.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "../monado/src/xrt/compositor/main/quest1_direct_proto.h"
+
+//! Whether the fragment shader in SteamVR's file `name` draws the surroundings: they come before anything else in an eye, write no
+//! depth, and are the same from one frame to the next but for the aurora's slow drift (SteamVR 2.19.3).
+static inline bool qbd_is_backdrop(const char *name)
+{
+	static const char *const prefix[] = {"distort_geom_aurora_", "distort_geom_floor_", "distort_geom_horizon_", "distort_geom_fresnel_",
+	                                     "distort_panorama_"};
+	for (unsigned i = 0; name && i < sizeof(prefix) / sizeof(prefix[0]); i++)
+		if (strncmp(name, prefix[i], strlen(prefix[i])) == 0)
+			return true;
+	return false;
+}
+
+//! An eye's camera in a frame: its uniforms' view and projection
+struct qbd_cam
+{
+	float view[16], proj[16];
+};
+
+//! From the 48 floats that begin a draw's uniforms (model, view, projection). False when they are not what they should be.
+static inline bool qbd_cam_from(struct qbd_cam *c, const float u[48])
+{
+	const float *v = u + 16, *p = u + 32;
+	for (int i = 0; i < 48; i++)
+		if (!isfinite(u[i]))
+			return false;
+	for (int i = 0; i < 4; i++)
+		if (fabsf(v[12 + i] - (i == 3)) > 1e-4f || fabsf(p[12 + i] + (i == 2)) > 1e-4f)
+			return false; // (an affine view, w = -z)
+	if (!(p[0] > 0.01f) || !(p[5] > 0.01f) || fabsf(p[1]) > 1e-4f || fabsf(p[4]) > 1e-4f || fabsf(p[3]) > 1e-4f || fabsf(p[7]) > 1e-4f)
+		return false;
+	memcpy(c->view, v, sizeof(c->view));
+	memcpy(c->proj, p, sizeof(c->proj));
+	return true;
+}
+
+//! Where the eye is, in the tracking space
+static inline void qbd_eye_pos(const struct qbd_cam *c, float out[3])
+{
+	const float *v = c->view;
+	for (int i = 0; i < 3; i++)
+		out[i] = -(v[i] * v[3] + v[4 + i] * v[7] + v[8 + i] * v[11]);
+}
+
+//! How far a camera moved from `a` to `b`: in pixels of an eye `h` pixels high for what lies on the floor right under it (the nearest of
+//! the surroundings), and the angle it turned, in degrees
+static inline void qbd_moved(const struct qbd_cam *a, const struct qbd_cam *b, float h, float *px, float *deg)
+{
+	float pa[3], pb[3], d = 0, trace = 0;
+	qbd_eye_pos(a, pa);
+	qbd_eye_pos(b, pb);
+	for (int i = 0; i < 3; i++)
+		d += (pa[i] - pb[i]) * (pa[i] - pb[i]);
+	for (int r = 0; r < 3; r++)
+		for (int k = 0; k < 3; k++)
+			trace += a->view[r * 4 + k] * b->view[r * 4 + k];
+	const float height = fmaxf(0.3f, fabsf(pb[1])), c = fminf(1.0f, fmaxf(-1.0f, (trace - 1) * 0.5f));
+	*px = sqrtf(d) / height * b->proj[5] * h * 0.5f;
+	*deg = acosf(c) * 57.29578f;
+}
+
+//! `h` as q1d_stream_half has it: the row (x, y, 1) of the frame's NDC times it is the place, in clip coordinates, of the same far point
+//! in what was drawn with the camera `was`. Their difference of position is left out (qbd_decide keeps it under a pixel or two).
+static inline void qbd_map(const struct qbd_cam *now, const struct qbd_cam *was, float h[9])
+{
+	const float *P = now->proj, *Q = was->proj;
+	const float A[9] = {1 / P[0], 0, P[2] / P[0], 0, 1 / P[5], P[6] / P[5], 0, 0, -1}; // the NDC to a direction (z = -1)
+	const float C[9] = {Q[0], 0, Q[2], 0, Q[5], Q[6], 0, 0, -1};
+	float R[9], T[9];
+	for (int r = 0; r < 3; r++) // now's view space to was's
+		for (int c = 0; c < 3; c++)
+			R[r * 3 + c] = was->view[r * 4] * now->view[c * 4] + was->view[r * 4 + 1] * now->view[c * 4 + 1] +
+			               was->view[r * 4 + 2] * now->view[c * 4 + 2];
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			T[r * 3 + c] = R[r * 3] * A[c] + R[r * 3 + 1] * A[3 + c] + R[r * 3 + 2] * A[6 + c];
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			h[c * 3 + r] = C[r * 3] * T[c] + C[r * 3 + 1] * T[3 + c] + C[r * 3 + 2] * T[6 + c];
+}
+
+//! The part of the eye's buffer (u0, v0, u1, v1; row 0 at the top) that the box lo..hi of a draw's own coordinates covers, with the
+//! draw's uniforms. False: nothing, it is behind the eye or beside its view.
+static inline bool qbd_rect(const float u[48], const float lo[3], const float hi[3], float rect[4])
+{
+	const float *M = u, *V = u + 16, *P = u + 32, near_w = 0.02f;
+	float clip[8][4], x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+	for (int k = 0; k < 8; k++) {
+		const float p[3] = {k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]};
+		float w[3], e[3];
+		for (int r = 0; r < 3; r++)
+			w[r] = M[r * 4] * p[0] + M[r * 4 + 1] * p[1] + M[r * 4 + 2] * p[2] + M[r * 4 + 3];
+		for (int r = 0; r < 3; r++)
+			e[r] = V[r * 4] * w[0] + V[r * 4 + 1] * w[1] + V[r * 4 + 2] * w[2] + V[r * 4 + 3];
+		for (int r = 0; r < 4; r++)
+			clip[k][r] = P[r * 4] * e[0] + P[r * 4 + 1] * e[1] + P[r * 4 + 2] * e[2] + P[r * 4 + 3];
+	}
+	// the box's edges, cut where they pass behind the eye
+	for (int k = 0; k < 8; k++)
+		for (int axis = 0; axis < 3; axis++) {
+			if (k & (1 << axis))
+				continue;
+			const float *a = clip[k], *b = clip[k | (1 << axis)];
+			if (a[3] < near_w && b[3] < near_w)
+				continue;
+			for (int end = 0; end < 2; end++) {
+				const float *p = end ? b : a, *q = end ? a : b;
+				float x = p[0], y = p[1], w = p[3];
+				if (w < near_w) {
+					const float s = (near_w - q[3]) / (w - q[3]);
+					x = q[0] + s * (x - q[0]);
+					y = q[1] + s * (y - q[1]);
+					w = near_w;
+				}
+				x0 = fminf(x0, x / w), x1 = fmaxf(x1, x / w);
+				y0 = fminf(y0, y / w), y1 = fmaxf(y1, y / w);
+			}
+		}
+	if (!(x0 < 1 && x1 > -1 && y0 < 1 && y1 > -1))
+		return false;
+	rect[0] = fmaxf(0, 0.5f + 0.5f * x0), rect[2] = fminf(1, 0.5f + 0.5f * x1);
+	rect[1] = fmaxf(0, 0.5f - 0.5f * y1), rect[3] = fminf(1, 0.5f - 0.5f * y0);
+	return true;
+}
+
+//! One more rectangle of what is drawn over the surroundings: at most Q1D_COVERS of them, the two whose union adds the least area joined
+//! when there are more
+static inline void qbd_cover(struct q1d_stream_half *s, const float rect[4])
+{
+	float r[Q1D_COVERS + 1][4];
+	unsigned n = s->ncover;
+	if (n > Q1D_COVERS)
+		return; // (Q1D_COVER_ALL)
+	memcpy(r, s->cover, sizeof(s->cover));
+	memcpy(r[n++], rect, sizeof(r[0]));
+	while (n > 1) {
+		unsigned bi = 0, bj = 1;
+		float best = 1e9f, u[4] = {0};
+		for (unsigned i = 0; i < n; i++)
+			for (unsigned j = i + 1; j < n; j++) {
+				const float m[4] = {fminf(r[i][0], r[j][0]), fminf(r[i][1], r[j][1]), fmaxf(r[i][2], r[j][2]), fmaxf(r[i][3], r[j][3])};
+				const float more = (m[2] - m[0]) * (m[3] - m[1]) - (r[i][2] - r[i][0]) * (r[i][3] - r[i][1]) -
+				                   (r[j][2] - r[j][0]) * (r[j][3] - r[j][1]);
+				if (more < best) {
+					best = more, bi = i, bj = j;
+					memcpy(u, m, sizeof(u));
+				}
+			}
+		if (n <= Q1D_COVERS && best > 0) // room for them all, and joining two would only cover more
+			break;
+		memcpy(r[bi], u, sizeof(u));
+		memcpy(r[bj], r[--n], sizeof(u));
+	}
+	s->ncover = n;
+	memcpy(s->cover, r, sizeof(s->cover));
+}
+
+//! The share of the eye that they cover: 1 when it is not known
+static inline float qbd_cover_area(const struct q1d_stream_half *s)
+{
+	if (s->ncover > Q1D_COVERS)
+		return 1;
+	float a = 0;
+	for (unsigned i = 0; i < s->ncover; i++)
+		a += (s->cover[i][2] - s->cover[i][0]) * (s->cover[i][3] - s->cover[i][1]);
+	return fminf(1, a);
+}
+
+//! Too much of the eye is covered for the surroundings to be drawn apart: Monado reads two pictures there, and its pass has a vsync to
+//! meet. With the play area's lines and a controller over nearly the whole eye it took 5 to 6 ms instead of 2.3, and frames were late
+//! (2026-12-24). At once when an eye fills up, back once it has been emptier for a while.
+#define QBD_FULL 0.8f
+#define QBD_FULL_BACK 0.7f
+#define QBD_FULL_NS 500000000ull
+struct qbd_full
+{
+	bool full;
+	uint64_t since_ns; //!< the last time there was more than QBD_FULL_BACK
+};
+static inline bool qbd_full(struct qbd_full *f, float area, uint64_t now_ns)
+{
+	if (area > QBD_FULL)
+		f->full = true;
+	if (area > QBD_FULL_BACK)
+		f->since_ns = now_ns;
+	else if (f->full && now_ns - f->since_ns > QBD_FULL_NS)
+		f->full = false;
+	return f->full;
+}
+
+//! What becomes of an eye's surroundings in a frame
+enum qbd_mode
+{
+	QBD_FRAME, //!< drawn into the frame, as SteamVR does
+	QBD_DRAW,  //!< drawn into a buffer of their own, for this frame and the next ones
+	QBD_KEEP,  //!< the last such buffer is shown, nothing is drawn
+};
+
+//! For how many frames they are shown. Two: one eye's in a frame, the other's in the next, so every frame costs the GPU the same. With
+//! three at 104 Hz (one eye's, the other's, none) the frames were ready up to 2 ms apart, and one in ten missed the time Monado takes
+//! them at (2026-12-24). The aurora drifts slowly: 36 pictures of it a second at 72 Hz, 52 at 104.
+#define QBD_FRAMES 2u
+//! How many pixels off what lies nearest may be because the head moved since, and how far it may have turned (the eye's edge is stretched
+//! over what the turn uncovers)
+#define QBD_PX 1.5f
+#define QBD_DEG 2.0f
+
+struct qbd_state
+{
+	bool have;            //!< a buffer holds them
+	bool freebuf;         //!< there is one to draw them into again
+	unsigned age;         //!< frames since they were drawn
+	float px, deg;        //!< moved since then (qbd_moved), up to the frame before
+	float step_px, step_deg; //!< and from the frame before that one to it: this frame moves about as much
+	bool other_draws;     //!< the other eye's are drawn again in this frame: not both, a frame's GPU time stays even
+};
+
+static inline enum qbd_mode qbd_decide(const struct qbd_state *s)
+{
+	const float px = s->px + s->step_px, deg = s->deg + s->step_deg;
+	const bool good = s->have && px <= QBD_PX && deg <= QBD_DEG;
+	if (good && (s->age < QBD_FRAMES || (s->other_draws && s->age <= QBD_FRAMES)))
+		return QBD_KEEP;
+	if (s->step_px > QBD_PX || s->step_deg > QBD_DEG)
+		return QBD_FRAME; // they would be drawn again every frame: a buffer of their own costs more
+	if (s->freebuf)
+		return QBD_DRAW;
+	return good && s->age < 2 * QBD_FRAMES ? QBD_KEEP : QBD_FRAME;
+}

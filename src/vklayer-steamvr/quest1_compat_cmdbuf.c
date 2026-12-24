@@ -362,8 +362,10 @@ static VKAPI_ATTR void VKAPI_CALL CmdUpdateBuffer(VkCommandBuffer cb, VkBuffer b
                                                   const void *data)
 {
 	qh_note_update(cb, size, data); // quest1_hud.c
+	qbd_note_update(cb, size, data); // quest1_backdrop.c
 	if (su_same(cb, b, off, size, data))
 		return; // the buffer holds it already (quest1_sameupdate.c)
+	qbm_write(b, off, size, data); // (quest1_backdrop.c)
 	if (rm_update(cb, b, off, size, data))
 		return; // absorbed into a merged render pass (quest1_rpmerge.c)
 	bool u32 = size % 4 == 0 && u32_shaped(data, size / 2);
@@ -391,9 +393,11 @@ static VKAPI_ATTR void VKAPI_CALL CmdCopyBuffer(VkCommandBuffer cb, VkBuffer src
 	for (uint32_t k = 0; k < n; k++)
 		u32_note((uint64_t)dst, r[k].dstOffset,
 		         sp && r[k].size % 4 == 0 && u32_shaped((const uint16_t *)(sp + r[k].srcOffset), r[k].size / 2));
+	const uint8_t *vp = sp && n == 1 ? (const uint8_t *)sp + r[0].srcOffset : NULL;
 	const uint64_t smem = bi >= 0 && n == 1 && r[0].size == QSP_BYTES ? u32_bufs[bi].mem : 0;
 	pthread_mutex_unlock(&u32_lock);
 	qmc_note_copy(src, dst, n, r); // (quest1_compose.c: the distortion pass's re-projection)
+	qbm_write(dst, n ? r[0].dstOffset : 0, n ? r[0].size : 0, vp); // (quest1_backdrop.c)
 	if (smem) // the stream's pose (quest1_modifier.c)
 		qsp_note_copy(device_of(cb)->handle, (VkDeviceMemory)smem, r[0].size);
 	qrw_copy(cb, src, n, r); // an upload from vrcompositor's transfer ring (quest1_ringwrap.c)
