@@ -9,7 +9,7 @@
 //
 // So the line given is not the head's tangent now: it is the chord of a curve that is there already when the PC reaches it.
 //
-// The curve, from each pose: the turn goes on at its rate and that rate's slope over the last 60 ms, the eyes with it about the
+// The curve, from each pose: the turn goes on at its rate and that rate's slope over the last 45 ms, the eyes with it about the
 // neck they are 11 cm from, and the neck at its own velocity and that one's slope; each with a gain below 1 (fitted on a
 // recorded head: what is known now is worth less the further ahead). Where the turn brakes harder than that slope says (the slope
 // over 28 ms), it is held back at once, not past its stop: without it a sharp turn went past its end and came back ("it bounces",
@@ -29,12 +29,12 @@
 #include <stdint.h>
 #include <string.h>
 
-#define Q1_LINE_LONG_S 0.060  // the slope's span: shorter shakes more (20 ms: 2 to 3 times), longer comes late
+#define Q1_LINE_LONG_S 0.045  // the slope's span: shorter shakes more (20 ms: 2 to 3 times), longer comes late (60: 0.3 mm)
 #define Q1_LINE_SHORT_S 0.028 // the braking's
 #define Q1_LINE_NECK_V 0.85   // the gains, of a velocity and of its slope: the neck's
 #define Q1_LINE_NECK_A 0.50
-#define Q1_LINE_EYES_V 0.80 // the turn's, for the eyes' place
-#define Q1_LINE_EYES_A 0.65
+#define Q1_LINE_EYES_V 0.75 // the turn's, for the eyes' place
+#define Q1_LINE_EYES_A 0.75
 #define Q1_LINE_TURN_V 0.70 // the turn's, for the turn: less, the headset makes up what is short and not what is past
 #define Q1_LINE_TURN_A 0.50
 #define Q1_LINE_BRAKE 2.0      // how much more than its slope a braking head brakes, by the end
@@ -43,6 +43,10 @@
 #define Q1_LINE_LIGHT_S 0.012   // the light comes that long after the moment the PC draws for
 #define Q1_LINE_ACCEL_MAX 30.0  // m/s^2, and
 #define Q1_LINE_TURN_ACCEL_MAX 100.0 // rad/s^2: no head does more, a tracking that jumps does
+//! A pose that does not come (the driver's thread not run) is not replaced by another source's for this long: the last line goes
+//! on, the PC along it. vrserver's own pose of the head has no speed: 2 to 3 times the step in the picture up to 100 ms
+//! (simulated: 6.3 mm against 2.6 for a gap of 80), and less than the line's from about 130 on.
+#define Q1_LINE_KEEP_NS 100000000ll
 #define Q1_LINE_GAP_NS 60000000ll // poses further apart than this do not belong together
 #define Q1_LINE_JUMP_M 0.05     // nor does a place this far from where the last one led (the room's centre moved)
 #define Q1_LINE_HIST 64         // 270 ms at the 240 poses a second vrlink reads
@@ -208,6 +212,12 @@ static inline void q1_line_promise(const struct q1_head_line *s, int64_t t, doub
 		q[c] /= sqrt(n);
 	for (int c = 0; c < 3; c++)
 		p[c] = p[c] * (1 - f) + pb[c] * f;
+}
+
+//! Whether the PC goes on being told the pose of time pose_ns, or its line, at now_ns
+static inline bool q1_head_line_keeps(int64_t now_ns, int64_t pose_ns)
+{
+	return now_ns - pose_ns < Q1_LINE_KEEP_NS;
 }
 
 //! The head's pose `is` of time t_ns: gives what to tell the PC, for that time. The same pose again gives the same.
