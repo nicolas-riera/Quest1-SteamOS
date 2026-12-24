@@ -22,6 +22,9 @@ EOF
 cat > $U/q1-log.service <<'EOF'
 [Unit]
 Description=Quest 1 logs: on or off as the settings page asks (quest1-log)
+# asked more than 5 times in 10 s, systemd would refuse it, and with it end the .path unit that starts it: nothing
+# would be heard again until a restart (2026-12-24)
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

@@ -40,6 +40,9 @@ EOF
 cat > $U/quest1-update.service <<'EOF'
 [Unit]
 Description=System update (quest1-update)
+# asked more than 5 times in 10 s, systemd would refuse it, and with it end the .path unit that starts it: nothing
+# would be heard again until a restart (2026-12-24)
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

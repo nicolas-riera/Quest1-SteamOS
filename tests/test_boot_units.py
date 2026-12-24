@@ -966,6 +966,22 @@ def test_what_the_picture_needs_is_never_given_up():
             assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit
 
 
+def test_what_a_path_unit_starts_has_no_start_limit():
+    """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
+    ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""
+    paths, units = [], {}
+    for p in sorted(DEVICE.glob("*.sh")):
+        for m in re.finditer(r"(\S+)\.(path|service) <<\s*'?(\w+)'?\n(.*?)\n\3\n", read(p), re.S):
+            name = m[1].rsplit("/", 1)[-1]
+            if m[2] == "path":
+                paths.append(name)
+            else:
+                units[name] = m[4]
+    assert {"q1-log", "q1-mains", "quest1-update"} <= set(paths)
+    for name in paths:
+        assert "\nStartLimitIntervalSec=0\n" in units[name].split("\n[Service]\n")[0], name
+
+
 def test_a_boot_oneshot_remains_active():
     """Each unit that starts asks for sysinit.target again, and so for what that one wants: a oneshot that did not remain active
     ran again each time, until systemd gave up on it (quest1-cpufreq "failed" on a fresh install, 2026-12-23)."""
