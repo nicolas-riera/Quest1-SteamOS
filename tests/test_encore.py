@@ -1,0 +1,236 @@
+"""Encore (src/encore) and its engine (src/questgames), docs/quest-games.md: the engine's download and assembly against a made-up
+release, the sign-in address's way back, the words, the refusals, and that the folder of the engine still says what it is made of."""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+
+ENCORE = Path(ROOT, "src/encore")
+GAMES = Path(ROOT, "src/questgames")
+posix = pytest.mark.skipif(sys.platform != "linux", reason="unix sockets, hard links")
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("ENCORE_LIB", str(tmp_path / "lib"))
+    spec = importlib.util.spec_from_file_location("encore_setup", ENCORE / "encore-setup.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    (tmp_path / "lib").mkdir()
+    for name in m.OURS:
+        (tmp_path / "lib" / name).write_bytes(name.encode())
+    return m
+
+
+FILES = {"java/jdk/lib/server/libjvm.so": b"jvm", "java/jdk/bin/java": b"java", "venture-framework.jar": b"f",
+         "venture-java-bridge.jar": b"b", "libGLESv2.so": b"gl", "libEGL.so": b"egl", "libavcodec.so.62": b"av", "LICENSE": b"gpl",
+         "licenses/angle/LICENSE": b"bsd", "venture": b"their launcher", "venture-runtime": b"their engine", "share/x.svg": b"logo"}
+
+
+def release(m, monkeypatch, tmp_path, files=FILES, extra=()):
+    """A release of Venture's with those files; what the program downloads."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        for name, data in [*(("Venture-linux-arm64/" + n, d) for n, d in files.items()), *extra]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if name.endswith("/java") else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    data = raw.getvalue()
+    archive = tmp_path / "release.tar.gz"
+    archive.write_bytes(data)
+    monkeypatch.setattr(m, "SHA256", hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(m, "SIZE", len(data))
+    asked = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    def urlopen(request, timeout):
+        asked.append(request)
+        start = request.get_header("Range")
+        a = Answer(data[int(start[6:-1]):] if start else data)
+        a.status = 206 if start else 200
+        return a
+
+    monkeypatch.setattr(m.urllib.request, "urlopen", urlopen)
+    # the test's own stdin is empty, which means "stop" to the program
+    hold = threading.Event()
+    monkeypatch.setattr(m.sys, "stdin", type("In", (), {"buffer": type("B", (), {"read": staticmethod(hold.wait)})}))
+    return data, asked
+
+
+def said(capsys):
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+@posix
+def test_the_engine_is_put_together(setup, tmp_path, monkeypatch, capsys):
+    _, asked = release(setup, monkeypatch, tmp_path)
+    assert setup.main(["check"]) == 1
+    assert said(capsys)[-1]["error"] == "engine"
+    assert setup.main(["get"]) == 0
+    assert said(capsys)[-1] == {"ok": True}
+    engine = Path(setup.ENGINE)
+    assert (engine / "encore-engine").read_bytes() == b"encore-engine" and os.access(engine / "encore-engine", os.X_OK)
+    assert (engine / "java/jdk/lib/server/libjvm.so").read_bytes() == b"jvm" and (engine / "licenses/angle/LICENSE").exists()
+    assert os.access(engine / "java/jdk/bin/java", os.X_OK)
+    assert not (engine / "venture").exists() and not (engine / "venture-runtime").exists() and not (engine / "share").exists()
+    assert setup.main(["check"]) == 0
+    # a new version of our programs: put together again, with nothing to download
+    (tmp_path / "lib/encore-cli").write_bytes(b"newer")
+    assert setup.main(["check"]) == 1 and setup.main(["get"]) == 0 and setup.main(["check"]) == 0
+    assert len(asked) == 1 and (engine / "encore-cli").read_bytes() == b"newer"
+    assert setup.main(["remove"]) == 0 and not engine.exists()
+
+
+@posix
+def test_an_interrupted_download_goes_on_and_a_wrong_file_is_refused(setup, tmp_path, monkeypatch, capsys):
+    data, asked = release(setup, monkeypatch, tmp_path)
+    base = Path(setup.DATA, "engine")
+    base.mkdir(parents=True)
+    (base / "venture.part").write_bytes(data[:100])
+    assert setup.main(["get"]) == 0 and asked[0].get_header("Range") == "bytes=100-"
+    setup.main(["remove"])
+    base.mkdir()
+    (base / "venture.part").write_bytes(b"x" * 100)  # something else's beginning
+    capsys.readouterr()
+    assert setup.main(["get"]) == 1 and said(capsys)[-1]["error"] == "download"
+    assert not (base / "venture.part").exists() and not Path(setup.ENGINE).exists()
+    assert setup.main(["get"]) == 0  # and the next try starts from nothing
+
+
+@posix
+def test_the_archive_writes_nowhere_else(setup, tmp_path, monkeypatch):
+    release(setup, monkeypatch, tmp_path, extra=[("Venture-linux-arm64/java/../../../../out", b"no"), ("/java/abs", b"x")])
+    assert setup.main(["get"]) == 0
+    assert not list(tmp_path.rglob("out"))
+
+
+def test_without_our_programs_nothing_is_downloaded(setup, tmp_path, monkeypatch, capsys):
+    _, asked = release(setup, monkeypatch, tmp_path)
+    (tmp_path / "lib/encore-engine").unlink()
+    assert setup.main(["get"]) == 1 and not asked and said(capsys)[-1]["error"] == "engine"
+
+
+@posix
+def test_the_address_of_the_sign_in_comes_back_by_the_desktop(setup, tmp_path):
+    got, came = [], threading.Event()
+    setup.listen(lambda a: (got.append(a), came.set()))
+    assert os.stat(setup.SOCKET).st_mode & 0o777 == 0o600  # for this user alone: the address opens a session
+    address = "oculus://sso?token=0123456789abcdef&blob=" + "A" * 200000
+    assert setup.main(["callback", address]) == 0
+    assert came.wait(5) and got == [address]
+    assert setup.main(["callback", "https://example.org/"]) == 1
+
+
+def test_only_metas_pages_are_opened_or_watched(setup):
+    for url in ("https://auth.meta.com/native_sso/confirm?a=b", "https://www.oculus.com/", "https://meta.com/x"):
+        assert setup.META.match(url), url
+    for url in ("http://auth.meta.com/", "https://meta.com.example.org/", "https://notmeta.com/", "file:///etc/passwd",
+                "https://example.org/https://meta.com/"):
+        assert not setup.META.match(url), url
+    assert setup.main(["browse", "https://example.org/"]) == 1
+    text = json.dumps({"frameId": "1", "url": "oculus://x?token=a&blob=b%3D", "reason": "scriptInitiated"})
+    got = []
+    assert setup.found(text, got.append) and got == ["oculus://x?token=a&blob=b%3D"]
+    # typed keys and requests are never asked of Steam's debug port: they could hold a password
+    source = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert re.findall(r'ws\.call\("(\w+)\.', source) == ["Page"]
+
+
+def test_a_games_name_makes_one_line_of_its_steam_entry(setup):
+    text = setup.entry_text("12345", "Bad\nExec=rm\tname \\ x")
+    assert text.splitlines()[2] == "Name=Bad Exec=rm name \\\\ x" and text.count("Exec=/usr") == 1
+    assert "\nExec=rm" not in text
+    assert setup.main(["steam", "12345;x", "n"]) == 1
+
+
+# --- the words
+def used_words():
+    view = (ENCORE / "view.cpp").read_text(encoding="utf-8")
+    words = set(re.findall(r'words\((?:[^()"]*\? )?"([\w.]+)"', view)) | set(re.findall(r': "(\w+)"[,)]', view))
+    words -= {"Encore"}  # its name, the same in every language
+    words |= set(re.findall(r'fact\("(\w+)"', view)) | {"aboutVenture", "aboutSource", "aboutUnofficial"}
+    return {w for w in words if w != "error."}
+
+
+def test_every_word_the_app_shows_exists_and_no_other(root):
+    en = json.loads(Path(root, "src/q1lang/lang/en.json").read_text(encoding="utf-8"))
+    have = {k[len("encore."):] for k in en if k.startswith("encore.")}
+    errors = {k[len("error."):] for k in have if k.startswith("error.")}
+    assert used_words() == {k for k in have if not k.startswith("error.")}
+    # each word an error can be has a sentence; two are never shown
+    rules = (GAMES / "files/src/encore/rules.h").read_text(encoding="utf-8")
+    kinds = set(re.findall(r'"([\w-]+)"', rules[rules.index("kErrors[]"):rules.index("};")]))
+    assert kinds - {"usage", "cancelled"} == errors - {"engine"}
+    python = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'Refused\("([\w-]+)"', python)) <= errors | {"usage", "cancelled"}
+
+
+# --- the engine's folder
+def test_the_rules_of_encore_cli(build_native):
+    exe = build_native('#include "encore/rules.h"\n#include <cassert>\n#include <string>\n' + r"""
+    int main() {
+        using namespace encore;
+        assert(app_id("2448060205267927") && !app_id("") && !app_id("0123456") && !app_id("12a45") && !app_id("1234"));
+        assert(!app_id("123456789012345678901") && !app_id("12345 "));
+        assert(fits(1'000'000'000, 0, 1'500'000'000) && !fits(1'000'000'000, 0, 1'499'999'999));
+        assert(fits(1'000'000'000, 900'000'000, 600'000'000) && fits(10, 900, 500'000'000)); // what is there counts
+        auto is = [](const char *text, const char *word) { return std::string(error_word(text, "stopped")) == word; };
+        assert(is("Meta says this account does not own this game.", "not-owned"));
+        assert(is("Refresh your library: ownership could not be verified for this download.", "not-owned"));
+        assert(is("No downloadable live Quest release was returned.", "no-version"));
+        assert(is("Could not resolve host: graph.oculus.com", "offline") && is("Not signed in to Meta.", "signed-out"));
+        assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
+        for (auto word : kErrors) assert(!word.empty());
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    subprocess.run([exe], check=True, timeout=10)
+
+
+def test_the_engine_says_whose_it_is():
+    upstream = (GAMES / "upstream").read_text(encoding="utf-8")
+    version, commit, release_sum = (re.search(r"^%s=(\S+)$" % k, upstream, re.M).group(1)
+                                    for k in ("VERSION", "COMMIT", "RELEASE_SHA256"))
+    notice = (GAMES / "NOTICE.md").read_text(encoding="utf-8")
+    assert version in notice and commit in notice and "GNU General Public License" in notice
+    assert "GNU GENERAL PUBLIC LICENSE" in (GAMES / "LICENSE").read_text(encoding="utf-8")[:200]
+    # the headset takes the same release as the engine is built for
+    setup = (ENCORE / "encore-setup.py").read_text(encoding="utf-8")
+    assert 'VERSION = "%s"' % version in setup and 'SHA256 = "%s"' % release_sum in setup
+    for f in (GAMES / "files").rglob("*"):
+        if f.is_file():
+            assert "SPDX-License-Identifier: GPL-3.0-or-later" in f.read_text(encoding="utf-8"), f
+    # and nothing of that folder is in the app, which is under the repository's licence
+    for f in ENCORE.iterdir():
+        if f.suffix in (".h", ".cpp"):
+            assert "questgames/" not in "".join(re.findall(r"#include.*", f.read_text(encoding="utf-8")))
+
+
+def test_ownership_is_asked_before_each_start():
+    """The owner's rule: a game that is not owned does not start. The order in play(): no answer, no process."""
+    cli = (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")
+    play = cli[cli.index("int play("):]
+    assert play.index("plan.local") < play.index("owned_listing(id)") < play.index('"not-owned"') < play.index("process.spawn")
+    patch = (GAMES / "patches/02-meta-only.patch").read_text(encoding="utf-8")
+    assert re.search(r"^-.*override_apk", patch, re.M) and re.search(r'^\+.*"not-entitled"', patch, re.M)
+    cut = (GAMES / "cut.txt").read_text(encoding="utf-8").split()
+    assert "src/common/library/import.cpp" in cut and "src/common/android/adb.cpp" in cut

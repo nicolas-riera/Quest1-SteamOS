@@ -1,0 +1,27 @@
+#!/bin/sh
+# encore-run [encore-cli's arguments]: encore-cli with what a SteamVR client needs on this headset (docs/quest-games.md).
+# The same environment as q1apps' unit (device/holo-desktop.sh): the Adreno's Vulkan driver through libhybris and our layer.
+E=${XDG_DATA_HOME:-$HOME/.local/share}/encore
+export VENTURE_DATA_DIR="$E/data" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" DISPLAY="${DISPLAY:-:1}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+# Steam's own libraries and overlay do not belong in the game's process
+unset LD_PRELOAD LD_LIBRARY_PATH VK_ICD_FILENAMES VK_INSTANCE_LAYERS SDL_VIDEODRIVER
+if [ "$1" != play ]; then
+	exec "$E/engine/current/encore-cli" "$@"
+fi
+export LD_PRELOAD=/opt/hybris/lib/libbionictls.so
+export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib:/opt/steamvr/bin/linuxarm64
+export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
+# the system's own file leads to Monado (device/holo-monado.sh)
+export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
+# what the game would have on Horizon OS, in MB: q1-memguard makes room in the interfaces nobody sees meanwhile
+W=$XDG_RUNTIME_DIR/encore-wants-mb
+echo 1200 > "$W"
+"$E/engine/current/encore-cli" "$@" &
+P=$!
+trap 'kill -TERM $P' TERM INT HUP
+wait $P
+code=$?
+while kill -0 $P 2>/dev/null; do wait $P; code=$?; done
+rm -f "$W"
+exit $code

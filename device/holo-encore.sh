@@ -1,0 +1,60 @@
+#!/bin/sh
+# Encore, the app for the Quest games one owns (docs/quest-games.md, issue #168): the app (src/encore), its entry in the
+# desktop's and Steam's list of programs, and the handler of the oculus:// link that Meta's sign-in ends on. Nothing of it runs
+# until it is opened.
+# Not called by install-image.sh yet: the engine has to be proven on the headset first.
+# Usage: holo-encore.sh install [FOLDER]     FOLDER: encore-app, encore-engine and encore-cli (default /usr/local/lib/encore,
+#                                            where a release's binaries are)
+#        holo-encore.sh uninstall            the users' games, saves and account stay in ~/.local/share/encore
+set -e
+L=/usr/local/lib/encore
+A=/usr/share/applications
+case "$1" in
+install) ;;
+uninstall)
+	rm -rf "$L"
+	rm -f /usr/local/bin/encore $A/encore.desktop $A/encore-sign-in.desktop /usr/share/icons/hicolor/scalable/apps/encore.svg
+	update-desktop-database -q $A 2>/dev/null || true
+	exit 0 ;;
+*) echo "usage: $0 install [FOLDER]|uninstall" >&2; exit 2 ;;
+esac
+S=$(cd "$(dirname "$0")/../src/encore" && pwd)
+F=${2:-$L}
+for b in encore-app encore-engine encore-cli; do
+	[ -f "$F/$b" ] || { echo "holo-encore: $F/$b is missing" >&2; exit 1; }
+done
+mkdir -p "$L"
+if [ "$F" != "$L" ]; then
+	for b in encore-app encore-engine encore-cli; do
+		install -m 755 "$F/$b" "$L/$b.new"
+		mv "$L/$b.new" "$L/$b"
+	done
+fi
+install -m 755 "$S/encore-run" "$L/encore-run"
+install -m 644 "$S/encore-setup.py" "$L/encore-setup.py"
+install -m 755 "$S/encore" /usr/local/bin/encore
+install -Dm644 "$S/encore.svg" /usr/share/icons/hicolor/scalable/apps/encore.svg
+# the licence of the two programs made from Venture, beside them
+install -m 644 "$S/../questgames/LICENSE" "$L/LICENSE.engine"
+install -m 644 "$S/../questgames/NOTICE.md" "$L/NOTICE.engine.md"
+mkdir -p $A
+cat > $A/encore.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Encore
+Exec=/usr/local/bin/encore
+Icon=encore
+Categories=Game;
+StartupWMClass=Encore
+EOF
+cat > $A/encore-sign-in.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Encore
+Exec=/usr/local/bin/encore callback %u
+Icon=encore
+NoDisplay=true
+MimeType=x-scheme-handler/oculus;
+EOF
+update-desktop-database -q $A 2>/dev/null || true
+echo "holo-encore: installed"

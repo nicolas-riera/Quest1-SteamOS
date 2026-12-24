@@ -20,6 +20,7 @@ NATIVE = [
     ("src/steamvr-quest1/test_chaperone_show.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/q1desktop/test_pointer_still.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/q1desktop/test_phys_pointer.cpp", "c++", ["-std=c++17", "-O2"]),
+    ("src/encore/test_model.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_chaperone_anchor.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_floor_height.cpp", "c++", ["-std=c++17", "-O2"]),
     ("src/steamvr-quest1/test_stereo_sgm.cpp", "c++", ["-std=gnu++17", "-O2"]),

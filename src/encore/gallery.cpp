@@ -1,0 +1,126 @@
+// gallery: Encore's pages with made-up contents, as pictures: no headset, no window, no account (as app/examples/gallery).
+//   gallery FOLDER WORDS.json [WIDTHxHEIGHT] [page...]
+#include <cairo.h>
+
+#include <cstdio>
+#include <functional>
+#include <map>
+
+#include "view.h"
+
+static Model with(std::vector<const char *> lines, std::function<Command(Model &)> then = {})
+{
+	Model m;
+	m.start();
+	for (const char *l : lines) {
+		if (std::string(l) == "END") {
+			m.ended();
+			continue;
+		}
+		m.line(Json::parse(l));
+	}
+	if (then)
+		then(m);
+	return m;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc < 3)
+		return fprintf(stderr, "gallery FOLDER WORDS.json [WIDTHxHEIGHT] [page...]\n"), 2;
+	int w = 1280, h = 800;
+	if (argc > 3)
+		sscanf(argv[3], "%dx%d", &w, &h);
+	// games that do not exist, of nobody
+	const char *status = R"({"ok":true,"account":"Alex","installed":[],"free":31200000000})";
+	const char *library =
+	    R"({"ok":true,"complete":true,"free":31200000000,"games":[
+	    {"id":"10001","name":"Paper Lanterns","publisher":"Example Studio","install":{"version":"1.4.2","bytes":812000000,"complete":true}},
+	    {"id":"10002","name":"Harbour Pilot","publisher":"Example Studio","install":{"version":"2.0","bytes":1430000000,"complete":true}},
+	    {"id":"10003","name":"The Clockmaker's Attic","publisher":"Sample Games"},
+	    {"id":"10004","name":"Orbit Choir","publisher":"Sample Games","trial":1800},
+	    {"id":"10005","name":"Low Tide","publisher":"Example Studio"},
+	    {"id":"10006","name":"Northern Kites","publisher":"Nobody & Sons"},
+	    {"id":"10007","name":"Glasshouse","publisher":"Nobody & Sons"},
+	    {"id":"10008","name":"A Very Long Name for a Very Small Game About Trains","publisher":"Sample Games"}]})";
+	std::map<std::string, std::function<Model()>> pages;
+	pages["1-engine"] = [] { return with({R"({"error":"engine"})", "END"}); };
+	pages["2-engine-download"] = [] {
+		Model m = with({R"({"error":"engine"})", "END"});
+		m.get_engine();
+		m.line(Json::parse(R"({"done":28000000,"total":67427092})"));
+		return m;
+	};
+	pages["3-sign-in"] = [] { return with({R"({"ok":true})", "END", R"({"ok":true,"installed":[],"free":31200000000})", "END"}); };
+	pages["4-sign-in-page"] = [] {
+		Model m = with({R"({"ok":true})", "END", R"({"ok":true,"installed":[],"free":31200000000})", "END"});
+		m.sign_in();
+		m.line(Json::parse(R"({"url":"https://example.invalid/"})"));
+		return m;
+	};
+	auto listed = [=] { return with({R"({"ok":true})", "END", status, "END", library, "END"}); };
+	pages["5-library"] = listed;
+	pages["6-game"] = [=] {
+		Model m = listed();
+		m.open(2);
+		m.line(Json::parse(R"({"ok":true,"version":"1.1","bytes":967000000,"free":31200000000})"));
+		m.ended();
+		return m;
+	};
+	pages["7-installing"] = [=] {
+		Model m = listed();
+		m.open(2), m.ended(), m.install();
+		m.line(Json::parse(R"({"done":551000000,"total":967000000})"));
+		return m;
+	};
+	pages["8-installed"] = [=] {
+		Model m = listed();
+		m.open(0);
+		return m;
+	};
+	pages["9-running"] = [=] {
+		Model m = listed();
+		m.open(0), m.play();
+		m.line(Json::parse(R"({"started":true})"));
+		return m;
+	};
+	pages["10-not-owned"] = [=] {
+		Model m = listed();
+		m.open(1), m.play();
+		m.line(Json::parse(R"({"error":"not-owned","text":""})"));
+		m.ended();
+		return m;
+	};
+	pages["11-offline"] = [=] {
+		Model m = listed();
+		m.refresh();
+		m.line(Json::parse(R"({"error":"offline","text":""})"));
+		m.ended();
+		return m;
+	};
+	pages["12-about"] = [=] {
+		Model m = listed();
+		m.about();
+		return m;
+	};
+	for (auto &[name, make] : pages) {
+		bool wanted = argc <= 4;
+		for (int i = 4; i < argc; i++)
+			wanted |= name.find(argv[i]) != name.npos;
+		if (!wanted)
+			continue;
+		View v;
+		v.words.load(argv[2], v.words.words);
+		if (name == "5-library")
+			v.px = 420, v.py = 300; // the pointer over a game
+		cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+		cairo_t *cr = cairo_create(s);
+		v.draw(cr, w, h, make());
+		cairo_destroy(cr);
+		const std::string file = std::string(argv[1]) + "/" + name + ".png";
+		if (cairo_surface_write_to_png(s, file.c_str()) != CAIRO_STATUS_SUCCESS)
+			return fprintf(stderr, "gallery: %s\n", file.c_str()), 1;
+		cairo_surface_destroy(s);
+	}
+	return 0;
+}

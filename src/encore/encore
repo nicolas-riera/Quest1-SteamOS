@@ -1,0 +1,11 @@
+#!/bin/sh
+# encore: the app. encore play ID: a game's own entry in Steam. encore callback URL: the end of Meta's sign-in page.
+L=/usr/local/lib/encore
+case "$1" in
+play) exec "$L/encore-run" play "$2" ;;
+callback) exec python3 "$L/encore-setup.py" callback "$2" ;;
+esac
+ENCORE_WORDS=$(python3 /usr/local/lib/q1lang/q1lang.py file 2>/dev/null)
+export ENCORE_WORDS
+unset LD_PRELOAD LD_LIBRARY_PATH
+exec "$L/encore-app"
