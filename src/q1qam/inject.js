@@ -330,9 +330,9 @@
       if (k) Ye = f;
       return k;
     };
-    // ---- 4b. Steam's own refresh rate slider: the rates over 72 Hz are experimental (docs/direct-scanout.md, "104 Hz") ----
+    // ---- 4b. Steam's own refresh rate slider: which rates are experimental (docs/direct-scanout.md, "104 Hz", "60 Hz") ----
     // The text under it is the one of SteamVR's Video page (device/holo-steamvr.sh), in our words.
-    // It shows with a rate over 72 in the slider, which is there only on panels that take one. The slider's component is not
+    // It shows for the rates over 72 in the slider (Samsung's panels), or for 60 where there is none (AUO's). The slider's component is not
     // exported and sits a few components deep in the Performance tab: their names, from the slider up to the tab, are read from
     // the module's text; a component whose own text draws one of them is on the way, and is given a wrapper that looks for
     // the next in what it renders. Nothing found (another Steam): no text, the menu as it is.
@@ -365,7 +365,7 @@
         w = function Q1RefreshRate(props) {
           const el = f(props);
           try {
-            const rates = el && el.props && Array.isArray(el.props.rValues) ? el.props.rValues.filter((r) => r > 72) : [];
+            const rates = el && el.props && Array.isArray(el.props.rValues) ? el.props.rValues.filter((r, i, all) => r > 72 || (r < 72 && Math.max(...all) <= 72)) : [];
             if (rates.length) return jsx(el.type, { ...el.props, description: experimental(rates) }, el.key || undefined);
           } catch (e) { note('refresh rate:', e.message); }
           return el;

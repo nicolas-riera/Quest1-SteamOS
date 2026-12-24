@@ -3171,14 +3171,14 @@ index 0000000..2135b35
 +}
 diff --git a/src/xrt/compositor/main/comp_window_mdp_refresh.c b/src/xrt/compositor/main/comp_window_mdp_refresh.c
 new file mode 100644
-index 0000000..ceed67e
+index 0000000..4e8addd
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp_refresh.c
 @@ -0,0 +1,185 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// comp_window_mdp_refresh.c: part of comp_window_mdp.c (included there, not built alone):
-+// the panels' refresh rate, 72 Hz or, on panels that take them, 80, 90 and 104 (quest1_refresh.h has the rules).
++// the panels' refresh rate, 72 Hz or, on panels that take them, 60, 80, 90 and 104 (quest1_refresh.h has the rules).
 +
 +/*
 + * vrcompositor's layer says with each frame which rate vrcompositor presents for (q1d_msg::hz, from the display mode
@@ -3306,8 +3306,8 @@ index 0000000..ceed67e
 +	}
 +	refresh_offer(r);
 +	__atomic_store_n(&mdp_refresh.hz, q1_refresh_hz(r), __ATOMIC_RELAXED);
-+	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
-+	        r->rates[0], r->rates[1], r->rates[2], r->rates[3]);
++	U_LOG_W("mdp: refresh rate: %u Hz now, the panels take %u rate%s: %u %u %u %u %u", q1_refresh_hz(r), r->n, r->n > 1 ? "s" : "",
++	        r->rates[0], r->rates[1], r->rates[2], r->rates[3], r->rates[4]);
 +}
 +
 +//! Ten times a second, on the files thread.
@@ -10638,10 +10638,10 @@ index 0000000..8eb2e62
 +};
 diff --git a/src/xrt/compositor/main/quest1_direct_proto.h b/src/xrt/compositor/main/quest1_direct_proto.h
 new file mode 100644
-index 0000000..4513db5
+index 0000000..c795191
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_direct_proto.h
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,199 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Protocol between the Quest 1 Vulkan layer inside vrcompositor (src/vklayer-steamvr/quest1_scanout.c)
@@ -10684,9 +10684,10 @@ index 0000000..4513db5
 +//! just before (quest1_vblank_phase.h)
 +#define Q1D_TICK_LEAD_NS 12500000
 +
-+//! The rate the panels start at, by its name. Samsung's take others (quest1_refresh.h): the list is q1d_vsync::rates
++//! The rate the panels start at, by its name. They take others, AUO's 60, Samsung's more (quest1_refresh.h): the list is
++//! q1d_vsync::rates
 +#define Q1D_HZ_BASE 72u
-+#define Q1D_RATES 4
++#define Q1D_RATES 5
 +//! What a period of `hz` really is: 13.924 ms at 72 (71.82 Hz), and the same 0.25 % more at any other rate (the DSI PLL
 +//! spreads its clock downwards by up to 0.5 %)
 +static inline int64_t
@@ -10694,11 +10695,11 @@ index 0000000..4513db5
 +{
 +	return 13924000ll * Q1D_HZ_BASE / hz;
 +}
-+//! A period the panels can have, 104 Hz (9.64 ms) to 72: q1d_vsync::period_ns is anything else before Monado's first vsync
++//! A period the panels can have, 104 Hz (9.64 ms) to 60 (16.71): q1d_vsync::period_ns is anything else before Monado's first vsync
 +static inline int
 +q1d_period_ok(int64_t period_ns)
 +{
-+	return period_ns > 9000000 && period_ns < 16000000;
++	return period_ns > 9000000 && period_ns < 18000000;
 +}
 +//! What the rate `hz` really is, in mHz: `period_ns` as measured, if it is that rate's, else worked out. SteamVR gets its
 +//! rates from driver_quest1 and from the layer, and matches them to 0.1 Hz: both take them here.
@@ -10712,6 +10713,21 @@ index 0000000..4513db5
 +	return (uint32_t)((1000000000000ll + p / 2) / p);
 +}
 +
++//! q1d_vsync::rates from the lowest to the highest, as SteamVR's buttons and Steam's slider show them: `up`. Returns how many
++static inline uint32_t
++q1d_rates_up(const uint32_t rates[Q1D_RATES], uint32_t up[Q1D_RATES])
++{
++	uint32_t n = 0;
++	for (; n < Q1D_RATES && rates[n] != 0; n++) {
++		uint32_t at = n;
++		for (; at > 0 && up[at - 1] > rates[n]; at--) {
++			up[at] = up[at - 1];
++		}
++		up[at] = rates[n];
++	}
++	return n;
++}
++
 +struct q1d_vsync
 +{
 +	uint32_t seq;      //!< odd while Monado writes: read until two equal even values frame the copy
@@ -10720,7 +10736,7 @@ index 0000000..4513db5
 +	int64_t period_ns; //!< the measured period
 +	uint64_t count;    //!< vsyncs since Monado started (missed ones counted)
 +	uint32_t hz;       //!< the rate the panels run at, by its name (0: an older Monado)
-+	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then upwards; 0: no more. One that did not hold is
++	//! the rates they can be asked for (q1d_msg::hz), Q1D_HZ_BASE first, then the others upwards; 0: no more. One that did not hold is
 +	//! taken away
 +	uint32_t rates[Q1D_RATES];
 +	//! Q1D_PAGE's textures that Monado can show, by place: q1d_msg::tex's id, 0 none. A frame leaves a page out only when its
@@ -11081,26 +11097,27 @@ index 0000000..8f96077
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..0df31b6
+index 0000000..055e6a4
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,398 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
 + * @file
 + * @brief The panels' refresh rate: which ones they take, which one they run at, and the way back when one fails
-+ * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz").
++ * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz", "60 Hz").
 + *
-+ * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 80, 90 and 104 too; AUO's do
-+ * not, and the kernel then says so (fb0/msm_fb_panel_info). 72, 80 and 90 share a DSI clock: the rate is written to
++ * The panels start at 72 Hz. Samsung's take 60 as Meta made them, and 80, 90 and 104 with kernel/panel-90hz.patch and
++ * panel-104hz.patch; AUO's take 60 with panel-60hz.patch. The kernel says which (fb0/msm_fb_panel_info). 60 to 90 share a
++ * DSI clock: the rate is written to
 + * fb0/dynamic_fps and taken by the display engine after the next commit, without a blank. 104 is on a faster clock, its
 + * "link", which the panels take only as they are powered up: fb0/power_on_fps, then off and on, half a second of black.
 + *
 + * What tells whether a rate went well: the vsyncs' period, measured, the display engine's count of underruns, and the left
 + * panel's own frame signal (its TE pin, which SyncBoss times the cameras on; the kernel keeps the last one's time). None of
 + * them sees a panel that shows garbage, so each rate is on trial until somebody has worn the headset at it for half a
-+ * minute, once and for all on that headset. The underruns are looked at in 72 too: panels that came up wrong are powered down and up
++ * minute, once and for all on that headset; but for the one that the panels' maker and Meta declared (q1_refresh_declared). The underruns are looked at in 72 too: panels that came up wrong are powered down and up
 + * again (Q1_REFRESH_RESET). The trial is a file: found at SteamVR's start, the last session ended there (a
 + * hold of the power button, most likely), and SteamVR starts at 72 again (quest1-frame-settings).
 + *
@@ -11128,7 +11145,7 @@ index 0000000..0df31b6
 +}
 +
 +//! What the kernel says it can do (fb0/msm_fb_panel_info: "key=value" lines). `link`: the rates' links (0 the one the panels
-+//! start with, 1 the faster). Returns how many rates, 72 the first.
++//! start with, 1 the faster). Returns how many rates, 72 the first, then the others upwards.
 +static inline uint32_t
 +q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t link[Q1D_RATES])
 +{
@@ -11139,6 +11156,10 @@ index 0000000..0df31b6
 +	if (q1_refresh_info(panel_info, "dyn_fps_en") != 1) {
 +		return n;
 +	}
++	const uint32_t least = q1_refresh_info(panel_info, "min_fps");
++	if (least != 0 && least <= 60) {
++		rates[n++] = 60;
++	}
 +	for (uint32_t hz = 80; hz <= 90 && hz <= q1_refresh_info(panel_info, "max_fps"); hz += 10) {
 +		rates[n++] = hz;
 +	}
@@ -11147,6 +11168,14 @@ index 0000000..0df31b6
 +		rates[n++] = 104;
 +	}
 +	return n;
++}
++
++//! Is this rate, besides 72, one of Meta's own for these panels? 60 on Samsung's: its device tree has declared 60 to 72 Hz for them
++//! since the source release and in the last update's boot image, by the same front porch, and none for AUO's (2026-12-24).
++static inline bool
++q1_refresh_declared(const char *panel_info, uint32_t hz)
++{
++	return hz == 60 && strstr(panel_info, "panel_name=Dual Samsung ") != NULL;
 +}
 +
 +//! Both panels' underruns so far, from the display engine's "stat" file ("... underrun: 00000003"). -1: not there
@@ -11205,7 +11234,7 @@ index 0000000..0df31b6
 +		return prev <= 0 ? 1 : 0;
 +	}
 +	const double d = (double)(ts - prev);
-+	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80
++	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80, six are five at 60
 +	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 +		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
 +			continue;
@@ -11302,12 +11331,15 @@ index 0000000..0df31b6
 +	return -1;
 +}
 +
-+//! `trusted`: bits of the rates known to be good on this headset
++//! `trusted`: bits of the rates known to be good on this headset, besides the declared ones
 +static inline void
 +q1_refresh_start(struct q1_refresh *r, const char *panel_info, uint32_t now_hz, uint32_t trusted)
 +{
 +	*r = (struct q1_refresh){.trusted = trusted, .underruns = -1, .settled = true};
 +	r->n = q1_refresh_rates(panel_info, r->rates, r->link);
++	for (uint32_t k = 1; k < r->n; k++) {
++		r->trusted |= q1_refresh_declared(panel_info, r->rates[k]) ? 1u << k : 0;
++	}
 +	const int i = q1_refresh_index(r, now_hz);
 +	r->now = i > 0 ? (uint32_t)i : 0;
 +}
@@ -13655,10 +13687,10 @@ index 0000000..6d1ec24
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..0e960e0
+index 0000000..ba69b60
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,560 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -13678,11 +13710,12 @@ index 0000000..0e960e0
 +	} while (0)
 +
 +#define MS 1000000ll
-+//! msm_fb_panel_info, cut: Samsung's panels with both patches, with the first, with none, and AUO's
-+#define BOTH "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\npower_on_fps=104\n"
-+#define ONLY90 "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
-+#define META "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung\ndyn_bitclk_en=0\n"
-+#define AUO "pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=72\nmax_fps=72\npanel_name=Dual AUO\ndyn_bitclk_en=0\npower_on_fps=0\n"
++//! msm_fb_panel_info, cut: Samsung's panels with both patches, with the first, with none, AUO's with panel-60hz.patch and without
++#define BOTH "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\npower_on_fps=104\n"
++#define ONLY90 "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=90\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\n"
++#define META "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual Samsung video mode dsi panel\ndyn_bitclk_en=0\n"
++#define AUO "pu_en=0\nmin_w=0\ndyn_fps_en=1\nmin_fps=60\nmax_fps=72\npanel_name=Dual AUO video mode dsi panel w/ DSC+SPR\ndyn_bitclk_en=0\npower_on_fps=0\n"
++#define AUO72 "pu_en=0\nmin_w=0\ndyn_fps_en=0\nmin_fps=0\nmax_fps=0\npanel_name=Dual AUO video mode dsi panel w/ DSC+SPR\ndyn_bitclk_en=0\npower_on_fps=0\n"
 +
 +//! A headset: its panels, the kernel's side of the rate, and quest1_refresh's
 +struct sim
@@ -13777,11 +13810,16 @@ index 0000000..0e960e0
 +test_panels(void)
 +{
 +	uint32_t r[Q1D_RATES], l[Q1D_RATES];
-+	CHECK(q1_refresh_rates(BOTH, r, l) == 4 && r[0] == 72 && r[1] == 80 && r[2] == 90 && r[3] == 104);
-+	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 1);
-+	CHECK(q1_refresh_rates(ONLY90, r, l) == 3 && r[1] == 80 && r[2] == 90 && r[3] == 0);
-+	CHECK(q1_refresh_rates(META, r, l) == 1 && r[0] == 72 && r[1] == 0);
-+	CHECK(q1_refresh_rates(AUO, r, l) == 1);
++	CHECK(q1_refresh_rates(BOTH, r, l) == 5 && r[0] == 72 && r[1] == 60 && r[2] == 80 && r[3] == 90 && r[4] == 104);
++	CHECK(l[0] == 0 && l[1] == 0 && l[2] == 0 && l[3] == 0 && l[4] == 1);
++	CHECK(q1_refresh_rates(ONLY90, r, l) == 4 && r[1] == 60 && r[2] == 80 && r[3] == 90 && r[4] == 0);
++	CHECK(q1_refresh_rates(META, r, l) == 2 && r[0] == 72 && r[1] == 60 && r[2] == 0);
++	CHECK(q1_refresh_rates(AUO, r, l) == 2 && r[0] == 72 && r[1] == 60 && r[2] == 0 && l[1] == 0);
++	CHECK(q1_refresh_rates(AUO72, r, l) == 1 && r[1] == 0);
++	CHECK(q1_refresh_rates("dyn_fps_en=1\nmin_fps=72\nmax_fps=72\n", r, l) == 1);
++	// Meta's own rate for Samsung's panels, and nothing else is
++	CHECK(q1_refresh_declared(BOTH, 60) && q1_refresh_declared(META, 60) && !q1_refresh_declared(AUO, 60) && !q1_refresh_declared("", 60));
++	CHECK(!q1_refresh_declared(BOTH, 80) && !q1_refresh_declared(BOTH, 90) && !q1_refresh_declared(BOTH, 104));
 +	CHECK(q1_refresh_rates("dyn_fps_en=0\nmax_fps=90\npower_on_fps=104\n", r, l) == 1);
 +	CHECK(q1_refresh_rates("", r, l) == 1);
 +	CHECK(q1_refresh_underruns("mdp:\nintf3: play: 00000000 \tvsync: 00045940 \tunderrun: 00000003\nuser_bl: 00000000\n"
@@ -13791,10 +13829,18 @@ index 0000000..0e960e0
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(90) - 89.775) < 0.01); // measured 2026-12-23
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(104) - 103.74) < 0.01);
 +	CHECK(fabs(1e9 / (double)q1d_real_period_ns(80) - 79.80) < 0.01);
-+	for (int i = 0; i < 4; i++) {
-+		CHECK(q1d_period_ok(q1d_real_period_ns((uint32_t[]){72, 80, 90, 104}[i])));
++	CHECK(fabs(1e9 / (double)q1d_real_period_ns(60) - 59.85) < 0.01);
++	for (int i = 0; i < 5; i++) {
++		const int64_t p = q1d_real_period_ns((uint32_t[]){72, 60, 80, 90, 104}[i]);
++		CHECK(q1d_period_ok(p) && q1d_period_ok(p * 102 / 100)); // (as far off as an estimate goes)
 +	}
++	CHECK(!q1d_period_ok(2 * q1d_real_period_ns(104)) && !q1d_period_ok(1000000000 / 50));
 +	CHECK(!q1d_period_ok(0));
++	uint32_t up[Q1D_RATES];
++	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72, 60, 80, 90, 104}, up) == 5);
++	CHECK(up[0] == 60 && up[1] == 72 && up[2] == 80 && up[3] == 90 && up[4] == 104);
++	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72, 60}, up) == 2 && up[0] == 60 && up[1] == 72);
++	CHECK(q1d_rates_up((uint32_t[Q1D_RATES]){72}, up) == 1 && up[0] == 72);
 +}
 +
 +static void
@@ -13838,13 +13884,21 @@ index 0000000..0e960e0
 +	CHECK(s.panels == 80 && s.powers == 6 && s.writes == 8);
 +	run(&s, 72, true, true, 2000 * MS);
 +	CHECK(s.panels == 72 && s.powers == 6 && s.writes == 9 && !s.failed);
++	// 60 on Samsung's panels: live as the others, and Meta's own, so never on trial
++	run(&s, 60, true, true, 1000 * MS);
++	CHECK(s.panels == 60 && s.writes == 10 && s.powers == 6 && !s.trial);
++	run(&s, 104, true, true, 2000 * MS);
++	run(&s, 60, true, true, 3000 * MS);
++	CHECK(s.panels == 60 && s.writes == 11 && s.powers == 8 && !s.trial);
++	run(&s, 72, true, true, 60000 * MS);
++	CHECK(s.panels == 72 && s.writes == 12 && s.powers == 8 && !s.failed);
 +	// a client that does not say (an older layer) changes nothing
 +	run(&s, 90, true, true, 2000 * MS);
 +	run(&s, 0, true, true, 5000 * MS);
-+	CHECK(s.panels == 90 && s.writes == 10);
-+	// known to be good from an earlier start, 90 (bit 2) and not 104: a trial for 104 only
++	CHECK(s.panels == 90 && s.writes == 13);
++	// known to be good from an earlier start, 90 (bit 3) and not 104: a trial for 104 only
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 +	run(&s, 90, true, true, 1000 * MS);
 +	CHECK(!s.trial && s.panels == 90);
 +	run(&s, 104, true, true, 3000 * MS);
@@ -13858,7 +13912,7 @@ index 0000000..0e960e0
 +	// the wearer goes up and down as fast as the menu lets them
 +	s = headset(BOTH);
 +	for (int i = 0; i < 40; i++) {
-+		run(&s, (uint32_t[]){72, 104, 90, 104, 80, 90, 80}[i % 7], true, true, (100 + i * 70 % 900) * MS);
++		run(&s, (uint32_t[]){72, 104, 90, 104, 60, 80, 90, 60, 80}[i % 9], true, true, (100 + i * 70 % 900) * MS);
 +	}
 +	run(&s, 90, true, true, 6000 * MS);
 +	CHECK(!s.failed && s.panels == 90);
@@ -13867,9 +13921,13 @@ index 0000000..0e960e0
 +static void
 +test_not_offered(void)
 +{
-+	const char *infos[] = {META, AUO, ""};
-+	for (int i = 0; i < 3; i++) {
++	const char *infos[] = {META, AUO, AUO72, ""};
++	for (int i = 0; i < 4; i++) {
 +		struct sim s = headset(infos[i]);
++		if (i > 1) {
++			run(&s, 60, true, true, 60000 * MS);
++		}
++		run(&s, 80, true, true, 60000 * MS);
 +		run(&s, 90, true, true, 60000 * MS);
 +		run(&s, 104, true, true, 60000 * MS);
 +		CHECK(s.writes + s.powers == 0 && s.panels == 72);
@@ -13881,12 +13939,44 @@ index 0000000..0e960e0
 +	CHECK(s.writes + s.powers == 0);
 +}
 +
++//! 60 on AUO's panels: nobody has seen them at it, so it has the trial and the way back of the others
++static void
++test_auo(void)
++{
++	struct sim s = headset(AUO);
++	run(&s, 72, true, true, 3000 * MS);
++	run(&s, 60, true, true, 2000 * MS);
++	CHECK(s.panels == 60 && s.writes == 1 && s.powers == 0 && s.trial);
++	run(&s, 60, true, true, 35000 * MS);
++	CHECK(!s.trial && !s.failed);
++	run(&s, 72, true, true, 2000 * MS);
++	CHECK(s.panels == 72 && s.writes == 2 && s.powers == 0);
++	// worn at it before
++	s = headset(AUO);
++	q1_refresh_start(&s.r, AUO, 72, 1u << 1);
++	run(&s, 60, true, true, 2000 * MS);
++	CHECK(s.panels == 60 && !s.trial);
++	// the panels do not follow, or the kernel does not, or the display engine cannot: 72 within two seconds, and 60 no more
++	for (int how = 0; how < 3; how++) {
++		s = headset(AUO);
++		s.bad_hz = 60;
++		s.dark = how == 0;
++		s.stuck = how == 1;
++		s.underruns_step = how == 2 ? 9 : 0;
++		run(&s, 72, true, true, 3000 * MS);
++		run(&s, 60, true, true, 1900 * MS);
++		CHECK(s.failed && s.panels == 72 && s.trial);
++		run(&s, 60, true, true, 60000 * MS);
++		CHECK(s.panels == 72 && s.powers == 0 && s.writes == 2);
++	}
++}
++
 +static void
 +test_off(void)
 +{
 +	// the panels off: nothing is written until they are lit, and the time does not count against the rate
-+	for (int i = 0; i < 3; i++) {
-+		const uint32_t hz = (uint32_t[]){90, 104, 80}[i];
++	for (int i = 0; i < 4; i++) {
++		const uint32_t hz = (uint32_t[]){90, 104, 80, 60}[i];
 +		struct sim s = headset(BOTH);
 +		run(&s, hz, false, false, 60000 * MS);
 +		CHECK(s.writes + s.powers == 0);
@@ -13974,6 +14064,28 @@ index 0000000..0e960e0
 +	CHECK(s.panels == 72 && s.powers >= 1);
 +}
 +
++//! Meta's own 60 on Samsung's panels needs no trial, but it has the way back
++static void
++test_declared_fails(void)
++{
++	for (int how = 0; how < 3; how++) {
++		struct sim s = headset(BOTH);
++		s.bad_hz = 60;
++		s.dark = how == 0;
++		s.stuck = how == 1;
++		s.underruns_step = how == 2 ? 9 : 0;
++		run(&s, 72, true, true, 3000 * MS);
++		run(&s, 60, true, true, 20000 * MS);
++		CHECK(s.failed && s.panels == 72 && !s.trial);
++		s.stuck = false;
++		run(&s, 60, true, true, 60000 * MS);
++		CHECK(s.panels == 72);
++		s.failed = false;
++		run(&s, 90, true, true, 3000 * MS);
++		CHECK(s.panels == 90 && !s.failed);
++	}
++}
++
 +//! Panels that came up wrong (104 to 72, worn, 2026-12-23): powered down and up again by themselves, and no rate blamed for it
 +static void
 +test_came_up_wrong(void)
@@ -13989,7 +14101,7 @@ index 0000000..0e960e0
 +	// on the way from 104 to 90, both known to be good: 90 it is in the end, and still offered
 +	for (int late = 0; late < 2; late++) {
 +		s = headset(BOTH);
-+		q1_refresh_start(&s.r, BOTH, 72, 1u << 2 | 1u << 3);
++		q1_refresh_start(&s.r, BOTH, 72, 1u << 3 | 1u << 4);
 +		run(&s, 104, true, true, 5000 * MS);
 +		s.wrong = 2; // the power-up to 72 ends one and begins another
 +		run(&s, late ? 72 : 90, true, true, 200 * MS);
@@ -13998,7 +14110,7 @@ index 0000000..0e960e0
 +	}
 +	// at 104
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 4);
 +	run(&s, 104, true, true, 5000 * MS);
 +	s.wrong = 1;
 +	run(&s, 104, true, true, 3000 * MS);
@@ -14008,7 +14120,7 @@ index 0000000..0e960e0
 +	for (int known = 0; known < 2; known++) {
 +		for (int times = 1; times <= 4; times++) {
 +			s = headset(BOTH);
-+			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 2 | 1u << 3 : 1u << 2);
++			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 3 | 1u << 4 : 1u << 3);
 +			run(&s, 90, true, true, 5000 * MS);
 +			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
 +			run(&s, 104, true, true, 15000 * MS);
@@ -14024,7 +14136,7 @@ index 0000000..0e960e0
 +	CHECK(s.resets == 6);
 +	// a rate worn before that no longer holds: tried again, then given up, and 72 is left alone
 +	s = headset(BOTH);
-+	q1_refresh_start(&s.r, BOTH, 72, 1u << 2);
++	q1_refresh_start(&s.r, BOTH, 72, 1u << 3);
 +	s.bad_hz = 90;
 +	s.underruns_step = 9;
 +	run(&s, 90, true, true, 20000 * MS);
@@ -14042,7 +14154,7 @@ index 0000000..0e960e0
 +static void
 +test_period(void)
 +{
-+	const uint32_t rates[Q1D_RATES] = {72, 80, 90, 104};
++	const uint32_t rates[Q1D_RATES] = {72, 60, 80, 90, 104};
 +	struct q1_vsync_est e;
 +	q1_vsync_start(&e, 72, 0);
 +	uint64_t count = 0;
@@ -14050,8 +14162,8 @@ index 0000000..0e960e0
 +	unsigned seed = 7;
 +	double t = (double)ts;
 +	uint64_t made = 0;
-+	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72};
-+	for (int part = 0; part < 13; part++) {
++	const uint32_t order[] = {72, 90, 104, 72, 104, 90, 80, 104, 80, 72, 80, 90, 72, 60, 72, 60, 104, 60, 90, 60, 80, 60, 72};
++	for (int part = 0; part < 23; part++) {
 +		const double real = 13924000.0 * 72 / order[part];
 +		for (int i = 0; i < 2000; i++) {
 +			// the thread misses some, and a timestamp is off by up to 60 us; never within the change itself
@@ -14085,6 +14197,16 @@ index 0000000..0e960e0
 +		q1_vsync_add(&e, ts += 9 * 13924000, rates);
 +	}
 +	CHECK(e.hz == 72 && e.period < 13926000 && e.period > 13922000);
++	// nor six at 72, that take as long as five at 60; nor five at 60
++	for (int i = 0; i < 20; i++) {
++		q1_vsync_add(&e, ts += 6 * 13924000, rates);
++	}
++	CHECK(e.hz == 72);
++	q1_vsync_start(&e, 60, 0);
++	for (int i = 0; i < 20; i++) {
++		q1_vsync_add(&e, ts += 5 * 16708800ll, rates);
++	}
++	CHECK(e.hz == 60);
 +	// the last run's estimate of another rate is not taken
 +	q1_vsync_start(&e, 90, 13925000);
 +	CHECK(e.period == (double)q1d_real_period_ns(90));
@@ -14118,8 +14240,10 @@ index 0000000..0e960e0
 +	test_panels();
 +	test_change();
 +	test_not_offered();
++	test_auo();
 +	test_off();
 +	test_failures();
++	test_declared_fails();
 +	test_came_up_wrong();
 +	test_period();
 +	if (fails == 0) {
@@ -14211,10 +14335,10 @@ index 0000000..9990768
 +}
 diff --git a/src/xrt/compositor/main/test_tick_lead.c b/src/xrt/compositor/main/test_tick_lead.c
 new file mode 100644
-index 0000000..f675fd3
+index 0000000..304ece5
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_tick_lead.c
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,65 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_tick_lead.h. Build: gcc -std=gnu11 -O2 test_tick_lead.c -o test_tick_lead
@@ -14234,6 +14358,7 @@ index 0000000..f675fd3
 +#define P72 13888888
 +#define P90 11111111
 +#define P104 9639692
++#define P60 16666666
 +
 +int
 +main(void)
@@ -14267,6 +14392,13 @@ index 0000000..f675fd3
 +	// at 104 it gives the warp 5.8 ms until the commit with something over the picture, and a game alone the pose it had
 +	CHECK(q1_tick_lead(&n, true, P104) == P104 - Q1_TICK_AFTER_VSYNC_NS);
 +	CHECK(q1_tick_lead(&n, false, P104) == P104 - Q1_TICK_AFTER_VSYNC_BUSY_NS);
++	// at 60 a period is longer than either: both are what they are at 72, and the pose no older before the commit
++	n = 0;
++	CHECK(q1_tick_lead(&n, false, P60) == Q1D_TICK_LEAD_NS);
++	for (unsigned i = 0; i < Q1_TICK_LEAD_ALONE; i++) {
++		q1_tick_lead(&n, true, P60);
++	}
++	CHECK(q1_tick_lead(&n, true, P60) == Q1_TICK_LEAD_STREAM_NS);
 +	if (fails == 0) {
 +		printf("ok\n");
 +	}

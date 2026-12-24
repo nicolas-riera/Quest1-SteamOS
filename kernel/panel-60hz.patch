@@ -1,0 +1,48 @@
+--- a/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-dsc-video.dtsi
++++ b/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-dsc-video.dtsi
+@@ -25,6 +25,13 @@
+ 		qcom,mdss-dsi-panel-blackness-level = <50>;
+ 
+ 		// timings
++		// quest1: 60 Hz can be asked for (fb0/dynamic_fps); 72 stays the rate the panels start at. As on Samsung's panels it is
++		// made of the horizontal front porch alone: a line is lit as large a part of the frame as at 72, at the same DSI
++		// clock. Meta declares no other rate for these panels: docs/direct-scanout.md, "60 Hz".
++		qcom,mdss-dsi-pan-enable-dynamic-fps;
++		qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_hfp";
++		qcom,mdss-dsi-min-refresh-rate = <60>;
++		qcom,mdss-dsi-max-refresh-rate = <72>;
+ 		qcom,mdss-dsi-panel-framerate = <72>;
+ 		qcom,mdss-dsi-h-front-porch = <16>;
+ 		qcom,mdss-dsi-h-back-porch = <8>;
+--- a/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-spr-video.dtsi
++++ b/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-spr-video.dtsi
+@@ -25,6 +25,13 @@
+ 		qcom,mdss-dsi-panel-blackness-level = <50>;
+ 
+ 		// timings
++		// quest1: 60 Hz can be asked for (fb0/dynamic_fps); 72 stays the rate the panels start at. As on Samsung's panels it is
++		// made of the horizontal front porch alone: a line is lit as large a part of the frame as at 72, at the same DSI
++		// clock. Meta declares no other rate for these panels: docs/direct-scanout.md, "60 Hz".
++		qcom,mdss-dsi-pan-enable-dynamic-fps;
++		qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_hfp";
++		qcom,mdss-dsi-min-refresh-rate = <60>;
++		qcom,mdss-dsi-max-refresh-rate = <72>;
+ 		qcom,mdss-dsi-panel-framerate = <72>;
+ 		qcom,mdss-dsi-h-front-porch = <16>;
+ 		qcom,mdss-dsi-h-back-porch = <8>;
+--- a/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-video.dtsi
++++ b/arch/arm64/boot/dts/oculus/dsi-panel-auo-lightman-video.dtsi
+@@ -25,6 +25,13 @@
+ 		qcom,mdss-dsi-panel-blackness-level = <50>;
+ 
+ 		// timings
++		// quest1: 60 Hz can be asked for (fb0/dynamic_fps); 72 stays the rate the panels start at. As on Samsung's panels it is
++		// made of the horizontal front porch alone: a line is lit as large a part of the frame as at 72, at the same DSI
++		// clock. Meta declares no other rate for these panels: docs/direct-scanout.md, "60 Hz".
++		qcom,mdss-dsi-pan-enable-dynamic-fps;
++		qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_hfp";
++		qcom,mdss-dsi-min-refresh-rate = <60>;
++		qcom,mdss-dsi-max-refresh-rate = <72>;
+ 		qcom,mdss-dsi-panel-framerate = <72>;
+ 		qcom,mdss-dsi-h-front-porch = <16>;
+ 		qcom,mdss-dsi-h-back-porch = <8>;

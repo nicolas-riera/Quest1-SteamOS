@@ -3,17 +3,18 @@
 /*!
  * @file
  * @brief The panels' refresh rate: which ones they take, which one they run at, and the way back when one fails
- * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz").
+ * (comp_window_mdp_refresh.c; docs/direct-scanout.md "90 Hz", "104 Hz", "60 Hz").
  *
- * The panels start at 72 Hz. With kernel/panel-90hz.patch and panel-104hz.patch Samsung's panels take 80, 90 and 104 too; AUO's do
- * not, and the kernel then says so (fb0/msm_fb_panel_info). 72, 80 and 90 share a DSI clock: the rate is written to
+ * The panels start at 72 Hz. Samsung's take 60 as Meta made them, and 80, 90 and 104 with kernel/panel-90hz.patch and
+ * panel-104hz.patch; AUO's take 60 with panel-60hz.patch. The kernel says which (fb0/msm_fb_panel_info). 60 to 90 share a
+ * DSI clock: the rate is written to
  * fb0/dynamic_fps and taken by the display engine after the next commit, without a blank. 104 is on a faster clock, its
  * "link", which the panels take only as they are powered up: fb0/power_on_fps, then off and on, half a second of black.
  *
  * What tells whether a rate went well: the vsyncs' period, measured, the display engine's count of underruns, and the left
  * panel's own frame signal (its TE pin, which SyncBoss times the cameras on; the kernel keeps the last one's time). None of
  * them sees a panel that shows garbage, so each rate is on trial until somebody has worn the headset at it for half a
- * minute, once and for all on that headset. The underruns are looked at in 72 too: panels that came up wrong are powered down and up
+ * minute, once and for all on that headset; but for the one that the panels' maker and Meta declared (q1_refresh_declared). The underruns are looked at in 72 too: panels that came up wrong are powered down and up
  * again (Q1_REFRESH_RESET). The trial is a file: found at SteamVR's start, the last session ended there (a
  * hold of the power button, most likely), and SteamVR starts at 72 again (quest1-frame-settings).
  *
@@ -41,7 +42,7 @@ q1_refresh_info(const char *panel_info, const char *key)
 }
 
 //! What the kernel says it can do (fb0/msm_fb_panel_info: "key=value" lines). `link`: the rates' links (0 the one the panels
-//! start with, 1 the faster). Returns how many rates, 72 the first.
+//! start with, 1 the faster). Returns how many rates, 72 the first, then the others upwards.
 static inline uint32_t
 q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t link[Q1D_RATES])
 {
@@ -52,6 +53,10 @@ q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t lin
 	if (q1_refresh_info(panel_info, "dyn_fps_en") != 1) {
 		return n;
 	}
+	const uint32_t least = q1_refresh_info(panel_info, "min_fps");
+	if (least != 0 && least <= 60) {
+		rates[n++] = 60;
+	}
 	for (uint32_t hz = 80; hz <= 90 && hz <= q1_refresh_info(panel_info, "max_fps"); hz += 10) {
 		rates[n++] = hz;
 	}
@@ -60,6 +65,14 @@ q1_refresh_rates(const char *panel_info, uint32_t rates[Q1D_RATES], uint32_t lin
 		rates[n++] = 104;
 	}
 	return n;
+}
+
+//! Is this rate, besides 72, one of Meta's own for these panels? 60 on Samsung's: its device tree has declared 60 to 72 Hz for them
+//! since the source release and in the last update's boot image, by the same front porch, and none for AUO's (2026-12-24).
+static inline bool
+q1_refresh_declared(const char *panel_info, uint32_t hz)
+{
+	return hz == 60 && strstr(panel_info, "panel_name=Dual Samsung ") != NULL;
 }
 
 //! Both panels' underruns so far, from the display engine's "stat" file ("... underrun: 00000003"). -1: not there
@@ -118,7 +131,7 @@ q1_vsync_add(struct q1_vsync_est *e, int64_t ts, const uint32_t rates[Q1D_RATES]
 		return prev <= 0 ? 1 : 0;
 	}
 	const double d = (double)(ts - prev);
-	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80
+	// One period of another rate? Only single ones count: four at 72 are five at 90, nine are ten at 80, six are five at 60
 	for (int i = 0; i < Q1D_RATES && rates[i] != 0; i++) {
 		if (rates[i] == e->hz || !q1_vsync_near(d, (double)q1d_real_period_ns(rates[i]))) {
 			continue;
@@ -215,12 +228,15 @@ q1_refresh_index(const struct q1_refresh *r, uint32_t hz)
 	return -1;
 }
 
-//! `trusted`: bits of the rates known to be good on this headset
+//! `trusted`: bits of the rates known to be good on this headset, besides the declared ones
 static inline void
 q1_refresh_start(struct q1_refresh *r, const char *panel_info, uint32_t now_hz, uint32_t trusted)
 {
 	*r = (struct q1_refresh){.trusted = trusted, .underruns = -1, .settled = true};
 	r->n = q1_refresh_rates(panel_info, r->rates, r->link);
+	for (uint32_t k = 1; k < r->n; k++) {
+		r->trusted |= q1_refresh_declared(panel_info, r->rates[k]) ? 1u << k : 0;
+	}
 	const int i = q1_refresh_index(r, now_hz);
 	r->now = i > 0 ? (uint32_t)i : 0;
 }

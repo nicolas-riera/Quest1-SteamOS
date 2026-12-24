@@ -19,7 +19,7 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   SteamOS, by Meta's own updater, because it brings the controllers and the sensors the firmware that the tracking expects, and
   SteamOS never writes any. Four pages, in the third part: the offer, the update, what to do when it stops, and the controllers, which Android
   updates by itself once someone presses their buttons. One that is up to date sees none of them. "Go on without" is on each.
-- **The refresh rates** the panels take are one of the checks' lines, "72, 80, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
+- **The refresh rates** the panels take are one of the checks' lines, "60, 72, 80, 90, 104 Hz" or "60, 72 Hz" (2026-12-24). They go with the maker of the
   panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
   `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
 - **Installing** is the headset's work ([installer/README.md](../installer/README.md)). The app starts the micro Linux

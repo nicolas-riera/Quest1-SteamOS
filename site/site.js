@@ -86,7 +86,7 @@
     root.classList.remove('i18n-wait');
     fit();
     spy();
-    toTab(tabs[picked]);
+    markTabs();
     settle();
   }
   function speak(lang) {
@@ -156,35 +156,56 @@
   nav.addEventListener('pointerover', function (e) { var a = e.target.closest('a'); if (a) toNav(a); });
   nav.addEventListener('pointerleave', function () { toNav(current); });
 
-  // the pages of the app
-  var list = document.querySelector('.tabs'), tabs = all('[role="tab"]', list), toTab = glider(list);
-  var picked = 0, touched = false, seen = false, turn = 0;
-  function pick(i, focus) {
-    picked = (i + tabs.length) % tabs.length;
-    tabs.forEach(function (t, n) {
-      var on = n === picked;
-      t.setAttribute('aria-selected', on);
-      t.tabIndex = on ? 0 : -1;
-      document.getElementById(t.getAttribute('aria-controls')).classList.toggle('on', on);
+  // rows of tabs over pictures of a window: the PC app's pages, and Encore's. Each turns by itself while it is in view,
+  // until a tab is chosen.
+  function showcase(box) {
+    var list = box.querySelector('.tabs'), tabs = all('[role="tab"]', list), glide = glider(list);
+    var picked = Math.max(0, tabs.map(function (t) { return t.getAttribute('aria-selected'); }).indexOf('true'));
+    var touched = false, turn = 0, turned = 0;
+    var ring = box.parentElement.querySelector('.ring');
+    function pick(i, focus) {
+      picked = (i + tabs.length) % tabs.length;
+      tabs.forEach(function (t, n) {
+        var on = n === picked;
+        t.setAttribute('aria-selected', on);
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).classList.toggle('on', on);
+      });
+      glide(tabs[picked]);
+      if (ring) ring.style.setProperty('--turn', ++turned * 90 + 'deg');
+      if (focus) tabs[picked].focus();
+    }
+    function stopTurning() { touched = true; clearInterval(turn); }
+    list.addEventListener('click', function (e) {
+      var t = e.target.closest('[role="tab"]');
+      if (t) { stopTurning(); pick(tabs.indexOf(t)); }
     });
-    toTab(tabs[picked]);
-    if (focus) tabs[picked].focus();
+    list.addEventListener('keydown', function (e) {
+      var to = { ArrowRight: picked + 1, ArrowLeft: picked - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      stopTurning();
+      pick(to, true);
+    });
+    return {
+      mark: function () { glide(tabs[picked]); },
+      watch: function () {
+        new IntersectionObserver(function (entries) {
+          clearInterval(turn);
+          if (!entries[0].isIntersecting || calm.matches || touched) return;
+          turn = setInterval(function () {
+            if (!box.matches(':hover, :focus-within')) pick(picked + 1);
+          }, 5000);
+        }, { threshold: 0.4 }).observe(box);
+      }
+    };
   }
-  function stopTurning() { touched = true; clearInterval(turn); }
-  list.addEventListener('click', function (e) {
-    var t = e.target.closest('[role="tab"]');
-    if (t) { stopTurning(); pick(tabs.indexOf(t)); }
-  });
-  list.addEventListener('keydown', function (e) {
-    var to = { ArrowRight: picked + 1, ArrowLeft: picked - 1, Home: 0, End: tabs.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    stopTurning();
-    pick(to, true);
-  });
+  var shows = all('.showcase').map(showcase);
+  function markTabs() { shows.forEach(function (s) { s.mark(); }); }
 
   // the film starts by itself; with reduced motion only its poster shows
   var film = document.querySelector('.film video');
+  var seen = false; // in view
   function play() {
     if (calm.matches) { film.removeAttribute('autoplay'); film.pause(); return; }
     var p = film.play();
@@ -213,6 +234,15 @@
       img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + games[(c * 3 + r % 5) % games.length] + '/library_600x900.jpg';
       tile.appendChild(img);
     });
+  });
+
+  // Quest games under Encore: their covers on Steam; the name shows until one comes, and stays if none does
+  all('[data-steam]').forEach(function (tile) {
+    var img = new Image();
+    img.alt = tile.textContent;
+    img.referrerPolicy = 'no-referrer';
+    img.onload = function () { tile.appendChild(img); }; // in the page only once it is there: never a broken picture
+    img.src = 'https://cdn.cloudflare.steamstatic.com/steam/apps/' + tile.dataset.steam + '/library_600x900.jpg';
   });
 
   // the contributors, asked from GitHub and kept some hours (it allows 60 requests an hour to an address); no answer,
@@ -289,13 +319,7 @@
     if (seen) play(); else film.pause();
   }).observe(film);
 
-  new IntersectionObserver(function (entries) {
-    clearInterval(turn);
-    if (!entries[0].isIntersecting || calm.matches || touched) return;
-    turn = setInterval(function () {
-      if (!list.parentElement.matches(':hover, :focus-within')) pick(picked + 1);
-    }, 5000);
-  }, { threshold: 0.4 }).observe(document.querySelector('.showcase'));
+  shows.forEach(function (s) { s.watch(); });
 
   // what comes into view rises into place, a row one after the other
   var reveal = new IntersectionObserver(function (entries) {
@@ -313,9 +337,9 @@
   var panel = document.querySelector('.panel');
   new IntersectionObserver(function (entries) { panel.classList.toggle('still', !entries[0].isIntersecting); }).observe(panel);
 
-  addEventListener('resize', function () { fit(); spy(); toTab(tabs[picked]); });
+  addEventListener('resize', function () { fit(); spy(); markTabs(); });
   addEventListener('load', settle);
   if (wanted !== 'en') speak(wanted);
 
-  (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { fit(); spy(); toTab(tabs[picked]); settle(); });
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { fit(); spy(); markTabs(); settle(); });
 })();

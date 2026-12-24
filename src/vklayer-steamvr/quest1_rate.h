@@ -48,7 +48,9 @@ static inline void q1_modes_make(struct q1_modes *m, const uint32_t rates[Q1D_RA
 	m->n = 1;
 	if (rates[0] != Q1D_HZ_BASE)
 		return;
-	for (int i = 1; i < Q1D_RATES && rates[i] > m->hz[m->n - 1] && q1d_period_ok(q1d_real_period_ns(rates[i])); i++) {
+	// (72 first whatever the others are; those upwards, 0 ends them)
+	for (int i = 1; i < Q1D_RATES && rates[i] > (i > 1 ? rates[i - 1] : 0) && rates[i] != Q1D_HZ_BASE &&
+	                q1d_period_ok(q1d_real_period_ns(rates[i])); i++) {
 		m->hz[m->n] = rates[i];
 		m->mhz[m->n++] = q1d_rate_mhz(rates[i], period_ns);
 	}

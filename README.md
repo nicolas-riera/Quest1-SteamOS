@@ -37,7 +37,7 @@ Wi-Fi are driven natively.
 | Part | State |
 | --- | --- |
 | Display | Both panels with lens correction and re-projection, brightness from SteamVR, "Reduce black smearing" in its settings ([direct-scanout](docs/direct-scanout.md)) |
-| Refresh rate | 72 Hz; on headsets with Samsung screens, 80 Hz and 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings or the quick menu ([direct-scanout](docs/direct-scanout.md)) |
+| Refresh rate | 60 Hz (experimental on AUO screens) and 72 Hz; on headsets with Samsung screens, 80 Hz and 90 Hz (experimental) and 104 Hz (very experimental) too, from SteamVR's settings or the quick menu ([direct-scanout](docs/direct-scanout.md)) |
 | Lenses | The physical IPD slider |
 | Head tracking | 6DoF, with Meta's tracking service ([tracking-6dof](docs/tracking-6dof.md)) |
 | Touch controllers | 6DoF, buttons, sticks, vibration; each one with its charge and serial number, and Forget, in the VR settings |
@@ -82,6 +82,27 @@ Wi-Fi are driven natively.
 
 One program for Windows, Linux and macOS that installs SteamOS on the headset and looks after it: a backup of the headset before it is
 erased, its files as a disk of the PC, its terminal, updates, repairs, and the way back to Horizon OS. How it looks and works: [docs/app.md](docs/app.md).
+
+## Encore: the Quest games you own
+
+> **In testing, coming soon.** Encore is not in this branch or in the releases yet.
+
+Encore is a small app on the headset for the Quest 1 games of your own Meta account: sign in on Meta's own page, then install,
+play and uninstall them, in SteamVR. It also installs APK files that you bring. A game's code runs on the headset's own processor, with its own graphics driver and no
+Android underneath, and each installed game gets its entry in your Steam library.
+
+- The games of Meta's store need a Meta account and must be yours. Encore goes round no protection: it asks Meta at each
+  start, and a game your account does not own does not start. So those games are not played offline.
+- An APK of your own (a streaming client, a port of a game made for the Quest 1...) is taken from the headset's Downloads,
+  from what you copied from your PC or from a USB stick: alone, or in a ZIP or a folder with its data files. It needs no Meta
+  account, unless Meta's store sells the app: then the account that owns it.
+- Whether the store sells an APK's app is looked up in [OculusDB](https://oculusdb.rui2015.me), a community's public database,
+  which is sent the package's name only.
+- 32-bit games, among the oldest, do not run.
+- It uses Meta's private web services with your own sign-in, from a program that is not Meta's: Meta's terms may forbid it,
+  and Meta can break it at any time.
+- Its game engine is made from [Venture](https://github.com/Villagers654/Venture), by Villagers654 and its contributors, and is
+  under GPL-3.0-or-later like it; the app itself is MIT.
 
 ## For developers
 
@@ -174,5 +195,6 @@ from Valve's servers and from Meta's last Quest 1 update image.
 
 ## License
 
-MIT ([LICENSE](LICENSE)), except the kernel changes (`kernel/`), GPL-2.0-only like Linux, and
-the Monado changes (`src/monado/`, `src/qbridge/monado/`), BSL-1.0 like Monado.
+MIT ([LICENSE](LICENSE)), except the kernel changes (`kernel/`), GPL-2.0-only like Linux,
+the Monado changes (`src/monado/`, `src/qbridge/monado/`), BSL-1.0 like Monado, and Encore's game
+engine, GPL-3.0-or-later like Venture, which it is made from.
