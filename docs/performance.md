@@ -41,6 +41,15 @@ What each step was:
 - **The stream's pictures by themselves**, whatever vrcompositor does (docs/streaming.md, "the stream's pictures go to Monado by themselves").
 - **The spectator's picture in smaller bands**: the warp waited 1 to 1.5 ms for the end of one.
 
+**Every other vblank while there is nothing to draw.** With the pictures by themselves and no menu open, vrcompositor drew 104 empty frames a second. After a hundred in a row it
+now gets every other vblank (`quest1_vblank_phase.h`, `q1_vblank_every`); the first frame with something in it brings them all back. 104 Hz, menu closed: 51.9 frames a second of
+vrcompositor's, 103.7 pictures of the stream's, and its process takes 36 % of a CPU core instead of 88.
+
+**A second run of all scenes** (22:30, the head rule of docs/streaming.md in it): 101.1 to 103.7 in all 14, twelve of them over 101.7. The weakest are the dashboard opened and closed over
+and over (101.2) and Steam's page as it comes over the room view (101.1).
+
+**During a stream the PC's refresh rate decides**, not the headset's setting: with the PC's SteamVR at 104 Hz, a start at 90 goes to 104 as the stream begins.
+
 ## 2026-12-24 (evening): what Steam weighs at rest; an image that moves where nothing shows it
 
 Panels on, nobody wearing the headset (a recorded head motion replayed), dashboard shown, no stream, 72 Hz, 30 s with
