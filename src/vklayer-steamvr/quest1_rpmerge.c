@@ -225,6 +225,7 @@ struct rm_set
 		VkBuffer b;
 		VkDeviceSize off, range;
 	} buf[RM_SET_BUFS];
+	VkDescriptorImageInfo app[3]; //!< binding 9: of the distortion pass, an app's pictures (quest1_appcopy.c)
 };
 
 //! Under rm_lock.
@@ -324,6 +325,10 @@ static void rm_note_writes(uint32_t nw, const VkWriteDescriptorSet *w, uint32_t 
 			e->bad = true;
 			continue;
 		}
+		if (w[i].dstBinding == 9 && (w[i].descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+		                             w[i].descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))
+			for (uint32_t j = 0; j < w[i].descriptorCount && w[i].dstArrayElement + j < 3; j++)
+				e->app[w[i].dstArrayElement + j] = w[i].pImageInfo[j];
 		if (!rm_buffer_type(w[i].descriptorType))
 			continue;
 		for (uint32_t j = 0; j < w[i].descriptorCount && !e->bad; j++) {

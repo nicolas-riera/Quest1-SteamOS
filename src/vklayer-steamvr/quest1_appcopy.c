@@ -17,10 +17,6 @@
 #include "quest1_app_spv.h"
 #include "quest1_appcopy.h"
 
-#define QAP_IMGS 128
-#define QAP_VIEWS 256
-#define QAP_SETS 1024
-#define QAP_WAYS 4   // places next to each other that a set may be kept at
 #define QAP_FRAMES 8 // copies recorded in turn: twice as many as frames can be on their way
 
 struct qap_tex
@@ -33,24 +29,8 @@ struct qap_tex
 static struct
 {
 	pthread_mutex_t lock;
-	struct
-	{
-		uint64_t img;
-		uint32_t w, h;
-	} img[QAP_IMGS]; //!< the images whose memory is another program's
-	struct
-	{
-		uint64_t view, img;
-	} view[QAP_VIEWS];
-	struct
-	{
-		uint64_t set;
-		unsigned at; //!< when it was written, for the oldest to go
-		struct qap_tex t[3];
-	} set[QAP_SETS]; //!< what a descriptor set's binding 9 holds
-	unsigned writes;
+	struct q1_sizes img, view; //!< of every image, and of the views that a shader reads as a plain picture
 	struct q1_app app;
-	unsigned seen;   //!< the halves of the frame being looked at that were found
 	uint32_t eye[2]; //!< an eye's size in the buffers of now
 	// the copy
 	VkDevice device;
@@ -71,163 +51,101 @@ static struct
 //! vkCreateImage
 static void qap_note_image(VkImage img, const VkImageCreateInfo *ci)
 {
-	if (!qs_scene_w || !find_struct(ci->pNext, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO) || ci->imageType != VK_IMAGE_TYPE_2D ||
-	    ci->samples != VK_SAMPLE_COUNT_1_BIT || ci->extent.width < 256 || ci->extent.height < 256)
+	if (!qs_enabled() || ci->imageType != VK_IMAGE_TYPE_2D)
 		return;
 	pthread_mutex_lock(&qap.lock);
-	int at = -1;
-	for (int i = 0; i < QAP_IMGS; i++)
-		if (qap.img[i].img == (uint64_t)img || (at < 0 && !qap.img[i].img))
-			at = i;
-	if (at >= 0) {
-		qap.img[at].img = (uint64_t)img;
-		qap.img[at].w = ci->extent.width;
-		qap.img[at].h = ci->extent.height;
-	}
+	q1_sizes_put(&qap.img, (uint64_t)img, ci->extent.width, ci->extent.height);
 	pthread_mutex_unlock(&qap.lock);
 }
 
 //! vkDestroyImage
 static void qap_forget_image(VkImage img)
 {
-	if (!qs_scene_w || !img)
+	if (!qs_enabled())
 		return;
 	pthread_mutex_lock(&qap.lock);
-	for (int i = 0; i < QAP_IMGS; i++)
-		if (qap.img[i].img == (uint64_t)img)
-			qap.img[i].img = 0;
-	for (int i = 0; i < QAP_VIEWS; i++)
-		if (qap.view[i].img == (uint64_t)img)
-			qap.view[i].view = qap.view[i].img = 0;
+	q1_sizes_del(&qap.img, (uint64_t)img);
 	pthread_mutex_unlock(&qap.lock);
 }
 
 //! vkCreateImageView
 static void qap_note_view(VkImageView view, const VkImageViewCreateInfo *ci)
 {
-	if (!qs_scene_w)
+	if (!qs_enabled())
 		return;
+	uint32_t w, h;
 	pthread_mutex_lock(&qap.lock);
-	bool known = false;
-	for (int i = 0; i < QAP_IMGS && !known; i++)
-		known = qap.img[i].img && qap.img[i].img == (uint64_t)ci->image;
-	int at = -1;
-	for (int i = 0; i < QAP_VIEWS; i++) {
-		if (qap.view[i].view == (uint64_t)view) // (a handle used again)
-			qap.view[i].view = qap.view[i].img = 0;
-		if (at < 0 && !qap.view[i].view)
-			at = i;
-	}
-	if (known && at >= 0 && ci->viewType == VK_IMAGE_VIEW_TYPE_2D && ci->subresourceRange.baseMipLevel == 0) {
-		qap.view[at].view = (uint64_t)view;
-		qap.view[at].img = (uint64_t)ci->image;
-	}
+	if (ci->viewType == VK_IMAGE_VIEW_TYPE_2D && ci->subresourceRange.baseMipLevel == 0 && q1_sizes_get(&qap.img, (uint64_t)ci->image, &w, &h))
+		q1_sizes_put(&qap.view, (uint64_t)view, w, h);
+	else
+		q1_sizes_del(&qap.view, (uint64_t)view); // (a handle used again)
 	pthread_mutex_unlock(&qap.lock);
 }
 
 //! vkDestroyImageView
 static void qap_forget_view(VkImageView view)
 {
-	if (!qs_scene_w || !view)
+	if (!qs_enabled())
 		return;
 	pthread_mutex_lock(&qap.lock);
-	for (int i = 0; i < QAP_VIEWS; i++)
-		if (qap.view[i].view == (uint64_t)view)
-			qap.view[i].view = qap.view[i].img = 0;
+	q1_sizes_del(&qap.view, (uint64_t)view);
 	pthread_mutex_unlock(&qap.lock);
 }
 
-//! Under qap.lock: where `set` is kept, NULL when it is not (`add`: a place for it).
-static typeof(qap.set[0]) *qap_set_at(uint64_t set, bool add)
+//! The picture that a set of the pass has in place `slot` of its three (rm_set's app); no view when it is not known, or a placeholder.
+static struct qap_tex qap_of_set(VkDescriptorSet set, uint32_t slot)
 {
-	const unsigned k = (unsigned)(((set >> 4) * 0x9e3779b97f4a7c15ull) >> 32) % QAP_SETS;
-	typeof(qap.set[0]) *old = NULL;
-	for (unsigned i = 0; i < QAP_WAYS; i++) {
-		typeof(qap.set[0]) *s = &qap.set[(k + i) % QAP_SETS];
-		if (s->set == set)
-			return s;
-		if (!old || !s->set || (old->set && (int)(s->at - old->at) < 0))
-			old = s;
+	struct qap_tex t = {0};
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_set *e = rm_set_find(set);
+	if (e && slot < 3) {
+		t.view = e->app[slot].imageView;
+		t.layout = e->app[slot].imageLayout;
 	}
-	if (!add)
-		return NULL;
-	memset(old, 0, sizeof(*old));
-	old->set = set;
-	return old;
-}
-
-//! vkUpdateDescriptorSets
-static void qap_note_writes(uint32_t n, const VkWriteDescriptorSet *w)
-{
-	if (!qs_scene_w)
-		return;
-	for (uint32_t i = 0; i < n; i++) {
-		if (w[i].dstBinding != 9 || w[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
-			continue;
-		pthread_mutex_lock(&qap.lock);
-		typeof(qap.set[0]) *s = qap_set_at((uint64_t)w[i].dstSet, true);
-		s->at = ++qap.writes;
-		for (uint32_t k = 0; k < w[i].descriptorCount && w[i].dstArrayElement + k < 3; k++) {
-			s->t[w[i].dstArrayElement + k].view = w[i].pImageInfo[k].imageView;
-			s->t[w[i].dstArrayElement + k].layout = w[i].pImageInfo[k].imageLayout;
-		}
-		pthread_mutex_unlock(&qap.lock);
-	}
-}
-
-//! The three pictures that `set` reads; those that are not an app's have no view.
-static void qap_of_set(VkDescriptorSet set, struct qap_tex t[3])
-{
-	memset(t, 0, 3 * sizeof(t[0]));
+	pthread_mutex_unlock(&rm_lock);
 	pthread_mutex_lock(&qap.lock);
-	const typeof(qap.set[0]) *s = set ? qap_set_at((uint64_t)set, false) : NULL;
-	for (int k = 0; k < 3 && s; k++) {
-		uint64_t img = 0;
-		for (int i = 0; i < QAP_VIEWS && s->t[k].view && !img; i++)
-			if (qap.view[i].view == (uint64_t)s->t[k].view)
-				img = qap.view[i].img;
-		for (int i = 0; i < QAP_IMGS && img; i++)
-			if (qap.img[i].img == img) {
-				t[k] = s->t[k];
-				t[k].w = qap.img[i].w;
-				t[k].h = qap.img[i].h;
-			}
-	}
+	const bool known = q1_sizes_get(&qap.view, (uint64_t)t.view, &t.w, &t.h);
 	pthread_mutex_unlock(&qap.lock);
+	if (!known)
+		t.w = t.h = 0;
+	if (t.w < 64 || t.h < 64)
+		t.view = VK_NULL_HANDLE;
+	return t;
+}
+
+//! What a set has in its three places, for the log
+static void qap_told(const char *what, int half, VkDescriptorSet set, uint32_t slot, uint32_t newest, uint32_t own)
+{
+	VkDescriptorImageInfo a[3] = {{0}};
+	uint32_t w[3] = {0}, h[3] = {0};
+	pthread_mutex_lock(&rm_lock);
+	const struct rm_set *e = rm_set_find(set);
+	if (e)
+		memcpy(a, e->app, sizeof(a));
+	pthread_mutex_unlock(&rm_lock);
+	pthread_mutex_lock(&qap.lock);
+	bool known[3];
+	for (int k = 0; k < 3; k++)
+		known[k] = q1_sizes_get(&qap.view, (uint64_t)a[k].imageView, &w[k], &h[k]);
+	const uint32_t images = qap.img.n, views = qap.view.n;
+	pthread_mutex_unlock(&qap.lock);
+	LOG("an app's picture %s: half %d, place %u (newest %u, own %u) of [%llx %ux%u%s, %llx %ux%u%s, %llx %ux%u%s]; %u images, %u views\n", what,
+	    half, slot, newest, own, (unsigned long long)a[0].imageView, w[0], h[0], known[0] ? "" : "?", (unsigned long long)a[1].imageView, w[1],
+	    h[1], known[1] ? "" : "?", (unsigned long long)a[2].imageView, w[2], h[2], known[2] ? "" : "?", images, views);
 }
 
 //! Whether the frames of now show an app of the headset's own.
 static bool qap_showing(void) { return atomic_load(&qs_app_ns) && qs_pictured() && !qs_streaming(); }
 
-//! A half of a frame that vrcompositor draws itself (render thread): what a copy would need of it.
-static void qap_look(int half, bool found, const struct qap_tex t[3])
+//! A frame that vrcompositor drew itself, at its submit: whether its two pictures were found as a copy would want them.
+static void qap_looked(const struct qap_tex t[2])
 {
-	uint32_t w = 0, h = 0;
-	for (int k = 0; k < 3; k++) {
-		if (!t[k].view)
-			continue;
-		found = found && (!w || (t[k].w == w && t[k].h == h));
-		w = t[k].w;
-		h = t[k].h;
-	}
+	const bool found = t[0].view && t[1].view && t[0].w == t[1].w && t[0].h == t[1].h;
 	pthread_mutex_lock(&qap.lock);
 	const bool was = q1_app_ready(&qap.app, now_ns());
-	static uint32_t fw, fh;
-	if (!found || !w) {
-		q1_app_look(&qap.app, false, 0, 0, now_ns());
-		qap.seen = 0;
-	} else if (!(qap.seen & ~(1u << half)) || w != fw || h != fh) {
-		qap.seen = 1u << half; // (the frame's first)
-	} else {
-		q1_app_look(&qap.app, true, w, h, now_ns());
-		qap.seen = 0;
-	}
-	fw = w, fh = h;
+	q1_app_look(&qap.app, found, t[0].w, t[0].h, now_ns());
 	if (!was && q1_app_ready(&qap.app, now_ns()) && qap.said++ < 40)
-		LOG("an app's picture, %ux%u an eye: composited by Monado from now on\n", w, h);
-	static unsigned missing;
-	if (!(found && w) && missing++ < 8)
-		LOG("an app's picture is not known in half %d (%s): the old way\n", half, w ? "its uniforms or sizes" : "its textures");
+		LOG("an app's picture, %ux%u an eye: composited by Monado from now on (of %u images, %u views)\n", t[0].w, t[0].h, qap.img.n, qap.view.n);
 	pthread_mutex_unlock(&qap.lock);
 }
 

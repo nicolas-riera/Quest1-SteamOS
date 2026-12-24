@@ -4,11 +4,86 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #define Q1_APP_LEARN 8  //!< frames in a row whose picture was found, before the first one without vrcompositor's pass
 #define Q1_APP_TRIES 4  //!< times it is given up for a while, before it is for good (for this app)
 #define Q1_APP_EDGE 4   //!< rows around each eye that repeat its edge
 #define Q1_APP_NEW_NS 1000000000ull //!< no picture for so long: the next one is another app's
+
+//! The sizes of images and of their views, by handle: grows as needed. (2026-12-24: tables of 128 and 256 knew one picture of an app's ring
+//! and not the next.)
+struct q1_sizes
+{
+	struct
+	{
+		uint64_t h; //!< 0: free
+		uint32_t w, ht;
+	} *e;
+	uint32_t cap, n; //!< cap: a power of two
+};
+
+static inline uint32_t q1_sizes_at(const struct q1_sizes *m, uint64_t h)
+{
+	uint32_t i = (uint32_t)((h * 0x9e3779b97f4a7c15ull) >> 32) & (m->cap - 1);
+	while (m->e[i].h && m->e[i].h != h)
+		i = (i + 1) & (m->cap - 1);
+	return i;
+}
+
+static inline bool q1_sizes_get(const struct q1_sizes *m, uint64_t h, uint32_t *w, uint32_t *ht)
+{
+	if (!h || !m->cap)
+		return false;
+	const uint32_t i = q1_sizes_at(m, h);
+	*w = m->e[i].w;
+	*ht = m->e[i].ht;
+	return m->e[i].h == h;
+}
+
+static inline void q1_sizes_put(struct q1_sizes *m, uint64_t h, uint32_t w, uint32_t ht)
+{
+	if (!h)
+		return;
+	if (2 * (m->n + 1) > m->cap) {
+		struct q1_sizes b = {(__typeof__(m->e))calloc(m->cap ? 2 * (size_t)m->cap : 256, sizeof(m->e[0])), m->cap ? 2 * m->cap : 256, m->n};
+		if (!b.e)
+			return; // (not known, then)
+		for (uint32_t i = 0; i < m->cap; i++)
+			if (m->e[i].h)
+				b.e[q1_sizes_at(&b, m->e[i].h)] = m->e[i];
+		free(m->e);
+		*m = b;
+	}
+	const uint32_t i = q1_sizes_at(m, h);
+	m->n += !m->e[i].h;
+	m->e[i].h = h;
+	m->e[i].w = w;
+	m->e[i].ht = ht;
+}
+
+static inline void q1_sizes_del(struct q1_sizes *m, uint64_t h)
+{
+	if (!h || !m->cap)
+		return;
+	uint32_t i = q1_sizes_at(m, h);
+	if (!m->e[i].h)
+		return;
+	m->n--;
+	for (uint32_t k = i;;) { // what lies after it moves up, or it would not be found any more
+		m->e[i].h = 0;
+		for (;;) {
+			k = (k + 1) & (m->cap - 1);
+			if (!m->e[k].h)
+				return;
+			const uint32_t at = (uint32_t)((m->e[k].h * 0x9e3779b97f4a7c15ull) >> 32) & (m->cap - 1);
+			if (((k - at) & (m->cap - 1)) >= ((k - i) & (m->cap - 1)))
+				break;
+		}
+		m->e[i] = m->e[k];
+		i = k;
+	}
+}
 
 struct q1_app
 {

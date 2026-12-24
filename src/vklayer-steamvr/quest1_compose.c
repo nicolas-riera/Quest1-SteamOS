@@ -63,7 +63,7 @@ struct qmc_half_cap
 	const uint8_t *layers; //!< binding 2: where in the stream pose's host memory
 	uint64_t b3mem;       //!< binding 3: the host memory its copy came from, and where
 	VkDeviceSize b3off;
-	struct qap_tex tex[3]; //!< an app's: the pictures the pass reads one of (quest1_appcopy.c)
+	VkDescriptorSet set;  //!< that holds them, and an app's pictures (quest1_appcopy.c)
 };
 
 static struct
@@ -85,6 +85,7 @@ static struct
 		int idx, buf;
 		bool empty; //!< no eye pass: nothing in the frame's buffer
 		bool app;   //!< an app's of the headset's own, copied at the submit
+		bool look;  //!< ... that vrcompositor draws: only looked at
 		struct qmc_half_cap half[2];
 	} cap[16];
 	struct
@@ -498,11 +499,28 @@ static bool qmc_look(VkCommandBuffer cb, int half, struct qmc_half_cap *out)
 		LOG("stream: composited by Monado: a distortion draw's uniforms not found (frame %d, layers %d, re-projection "
 		    "%d)\n",
 		    frame, layers, b3);
+	h.set = c->slot[0].orig;
 	*out = h;
 	return true;
 }
 
-//! An app's frame that vrcompositor draws itself, at each draw: whether the next ones can go to Monado (quest1_appcopy.c).
+//! Call with qmc.lock held: the notes of command buffer cb.
+static unsigned qmc_cap_locked(VkCommandBuffer cb)
+{
+	unsigned i = 0;
+	while (i < 16 && qmc.cap[i].cb && qmc.cap[i].cb != cb)
+		i++;
+	if (i == 16)
+		i = 0;
+	if (qmc.cap[i].cb != cb) {
+		memset(&qmc.cap[i], 0, sizeof(qmc.cap[i]));
+		qmc.cap[i].cb = cb;
+	}
+	return i;
+}
+
+//! An app's frame that vrcompositor draws itself, at each draw of its distortion pass: noted as one of ours would be, and only looked at
+//! at the submit (qmc_submit), to know whether the next ones can go to Monado (quest1_appcopy.c).
 static void qap_learn(VkCommandBuffer cb)
 {
 	pthread_mutex_lock(&qs_cbst_lock);
@@ -510,14 +528,14 @@ static void qap_learn(VkCommandBuffer cb)
 	const int half = e ? e->dist_half : -1;
 	const VkPipeline pipe = e ? (VkPipeline)e->pipe : VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qs_cbst_lock);
-	if (half < 0 || half > 1 || !atomic_load(&qmc_219) || !qd_is_distortion(pipe))
-		return;
 	struct qmc_half_cap h = {0};
-	struct rm_cb *c = rm_get(cb);
-	const bool found = qmc_look(cb, half, &h) && h.have;
-	if (c)
-		qap_of_set(c->slot[0].orig, h.tex);
-	qap_look(half, found, h.tex);
+	if (half < 0 || half > 1 || !atomic_load(&qmc_219) || !qd_is_distortion(pipe) || !qmc_look(cb, half, &h))
+		return;
+	pthread_mutex_lock(&qmc.lock);
+	const unsigned i = qmc_cap_locked(cb);
+	qmc.cap[i].app = qmc.cap[i].look = true;
+	qmc.cap[i].half[half] = h;
+	pthread_mutex_unlock(&qmc.lock);
 }
 
 //! A draw of a composited frame's dropped distortion pass (half `half` of the display image): what its bindings hold,
@@ -539,20 +557,9 @@ static void qmc_capture(VkCommandBuffer cb)
 	if (!qmc_look(cb, half, &h))
 		return;
 	const bool app = !qs_streaming();
-	struct rm_cb *c = rm_get(cb);
-	if (app && c)
-		qap_of_set(c->slot[0].orig, h.tex);
 	pthread_mutex_lock(&qmc.lock);
 	qmc_source_locked(app);
-	unsigned i = 0;
-	while (i < 16 && qmc.cap[i].cb && qmc.cap[i].cb != cb)
-		i++;
-	if (i == 16)
-		i = 0;
-	if (qmc.cap[i].cb != cb) {
-		memset(&qmc.cap[i], 0, sizeof(qmc.cap[i]));
-		qmc.cap[i].cb = cb;
-	}
+	const unsigned i = qmc_cap_locked(cb);
 	qmc.cap[i].idx = idx;
 	qmc.cap[i].buf = app ? 0 : qmc.latest; // (an app's is known at the submit)
 	qmc.cap[i].app = app;
@@ -746,14 +753,27 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					break;
 				}
 				if (cap.app) {
-					tex[h] = hc->tex[qmc_slot(L, B)];
+					const uint32_t slot = qmc_slot(L, B);
+					tex[h] = qap_of_set(hc->set, slot);
 					have_app[h] = st.half[h].inside[2] > 0.0f && st.half[h].inside[3] > 0.0f;
+					static unsigned missing;
+					if (have_app[h] && !tex[h].view && missing++ < 12) {
+						uint32_t newest, own;
+						memcpy(&newest, L, 4);
+						memcpy(&own, &B[96], 4);
+						qap_told("is not known", h, hc->set, slot, newest, own);
+					}
 					st.key = 0; // (vrcompositor's shader keys a stream's only, qd_plain_pipeline)
 				}
 				if (!cap.app)
 					kept_view |= qmc_keep_view(h, &st.half[h], &st.key);
 				if (!cap.empty && !cap.app)
 					qer_cover(cap.idx, h, &st.half[h]);
+			}
+			if (cap.look) {
+				if (st.buf >= 0 && have_app[0] && have_app[1])
+					qap_looked(tex);
+				continue;
 			}
 			if (cap.app) {
 				VkCommandBuffer cbx = VK_NULL_HANDLE;

@@ -60,6 +60,23 @@ int main(void)
 	CHECK(q1_app_ready(&a, t));
 	CHECK(!q1_app_ready(&a, t + 2000 * ms)); // (gone)
 
+	// sizes by handle: thousands at once, and none lost as others go
+	struct q1_sizes m = {0};
+	uint32_t w, h;
+	CHECK(!q1_sizes_get(&m, 5, &w, &h));
+	q1_sizes_del(&m, 5);
+	for (uint64_t i = 1; i <= 5000; i++)
+		q1_sizes_put(&m, i * 0x140, (uint32_t)i, 7);
+	for (uint64_t i = 1; i <= 5000; i += 3)
+		q1_sizes_del(&m, i * 0x140);
+	q1_sizes_put(&m, 2 * 0x140, 99, 8); // (a handle used again)
+	int lost = 0;
+	for (uint64_t i = 1; i <= 5000; i++) {
+		const bool there = q1_sizes_get(&m, i * 0x140, &w, &h);
+		lost += there != (i % 3 != 1) || (there && (w != (i == 2 ? 99 : i) || h != (i == 2 ? 8 : 7)));
+	}
+	CHECK(!lost && m.n == 5000 - 1667 && !q1_sizes_get(&m, 0, &w, &h));
+
 	uint32_t eye[2], buf[2];
 	q1_app_size(1230, 1327, 1500, 1664, eye, buf);
 	CHECK(eye[0] == 1230 && eye[1] == 1327 && buf[0] == 1230 && buf[1] == 2 * 1327 + 4 * Q1_APP_EDGE);

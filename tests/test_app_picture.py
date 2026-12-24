@@ -35,7 +35,7 @@ def test_the_copy(root, build_native, headers):
 
 def test_the_frames_submission(build_native, headers):
     exe = build_native(FRAME, lang="c", flags=[*headers, "-pthread", "-ldl", "-lm"])
-    r = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=20, env=dict(os.environ, QUEST1_DIRECT_SCANOUT="1"))
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
 
 
@@ -58,6 +58,7 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f)
     return VK_SUCCESS;
 }
 static uint8_t L[2800];
+static VkDescriptorSet sets[2] = {(VkDescriptorSet)0x5000, (VkDescriptorSet)0x6000};
 static float F[2][76], B[2][100];
 static VkResult map(VkDevice d, VkDeviceMemory m, VkDeviceSize o, VkDeviceSize s, VkMemoryMapFlags f, void **p)
 {
@@ -95,8 +96,7 @@ static void frame(VkCommandBuffer cb, int idx)
         c->layers = L;
         c->b3mem = 5;
         c->b3off = h * sizeof(B[0]);
-        for (int k = 0; k < 3; k++)
-            c->tex[k] = (struct qap_tex){(VkImageView)(uintptr_t)(16 * (k + 1) + h), VK_IMAGE_LAYOUT_GENERAL, 1000, 1200};
+        c->set = sets[h];
     }
     pthread_mutex_unlock(&qmc.lock);
 }
@@ -126,8 +126,6 @@ int main(void)
     qmc.w = buf[0], qmc.h = buf[1], qmc.n = 4, qmc.of_app = true;
     for (int i = 0; i < 4; i++)
         qmc.b[i].fb = (VkFramebuffer)(uintptr_t)(i + 1);
-    for (int i = 0; i < 20; i++)
-        q1_app_look(&qap.app, true, 1000, 1200, now_ns());
     for (int h = 0; h < 2; h++) {
         uint32_t e = h, own = 0, its = 7;
         memcpy(&F[h][72], &e, 4);
@@ -140,6 +138,53 @@ int main(void)
     picture(0, 7, 1);
     picture(2, 7, .5f);
     put(0, 2); // the newest
+
+    // what vrcompositor makes and writes: the three pictures of an eye in one write, or one by one, each with images and views of any
+    // number before them
+    assert(qs_enabled());
+    VkDescriptorSetLayoutBinding lb = {9, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+    VkDescriptorSetLayoutCreateInfo lc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &lb};
+    VkDescriptorSetLayout ls[2] = {(VkDescriptorSetLayout)0x99, (VkDescriptorSetLayout)0x99};
+    rm_note_layout(ls[0], &lc);
+    VkDescriptorSetAllocateInfo sa = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, (VkDescriptorPool)0x77, 2, ls};
+    rm_note_sets((VkDevice)&q, &sa, sets);
+    VkImageCreateInfo ic = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .extent = {1000, 1200, 1}};
+    VkImageViewCreateInfo vc = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .viewType = VK_IMAGE_VIEW_TYPE_2D};
+    for (uintptr_t i = 0; i < 1000; i++) {
+        qap_note_image((VkImage)(0x100000 + 64 * i), &ic);
+        vc.image = (VkImage)(0x100000 + 64 * i);
+        qap_note_view((VkImageView)(0x900000 + 64 * i), &vc);
+    }
+    VkDescriptorImageInfo ii[2][3];
+    for (int h = 0; h < 2; h++)
+        for (int k = 0; k < 3; k++) {
+            ii[h][k] = (VkDescriptorImageInfo){VK_NULL_HANDLE, (VkImageView)(uintptr_t)(16 * (k + 1) + h), VK_IMAGE_LAYOUT_GENERAL};
+            vc.image = (VkImage)(uintptr_t)(0x200000 + 64 * (2 * k + h));
+            qap_note_image(vc.image, &ic);
+            qap_note_view(ii[h][k].imageView, &vc);
+        }
+    for (uint32_t k = 0; k < 4; k++) {
+        VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[k == 3], 9, k % 3, k == 3 ? 3 : 1,
+                                  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, k == 3 ? ii[1] : &ii[0][k]};
+        rm_note_writes(1, &w, 0, NULL);
+    }
+
+    // eight frames of vrcompositor's own first, looked at as ours: the layer says no before, and yes after
+    memset(&qap.app, 0, sizeof(qap.app));
+    VkSubmitInfo old = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    for (int i = 0; i < Q1_APP_LEARN; i++) {
+        assert(!q1_app_ready(&qap.app, now_ns()));
+        frame(cb, 0);
+        qmc.cap[0].look = true;
+        assert(QueueSubmit((VkQueue)&q, 1, &old, VK_NULL_HANDLE) == VK_SUCCESS);
+    }
+    drain(d);
+    assert(q1_app_ready(&qap.app, now_ns()) && qap.app.w == 1000 && qap.app.h == 1200);
+    for (int i = 0; i < 8; i++)
+        assert(i >= Q1_APP_LEARN || runs[i] == 1); // (nothing of ours in them)
+    memset(runs, 0, sizeof(runs));
+    atomic_store(&calls, 0);
+    assert(qmc.latest == -1);
 
     // the copy runs right after vrcompositor's commands, in the same batch, and the last batch stays as it is
     frame(cb, 1);
@@ -183,7 +228,7 @@ int main(void)
     // a texture that is not known: vrcompositor draws the next ones
     picture(0, 7, 1);
     frame(cb, 0);
-    qmc.cap[0].half[1].tex[0].view = VK_NULL_HANDLE;
+    qap_forget_view((VkImageView)(uintptr_t)(16 * 1 + 1));
     assert(QueueSubmit((VkQueue)&q, 1, &s[1], VK_NULL_HANDLE) == VK_SUCCESS);
     drain(d);
     assert(runs[3] == 1 && qmc.params[0].buf == -1 && !q1_app_ready(&qap.app, now_ns()));

@@ -198,7 +198,7 @@ lies at a random place below 0x7fb8000000 on this kernel, so in some starts insi
 | --- | ---: |
 | the end of the frame on the game's thread | 24.5 to 26 [M] |
 | on a thread of its own (patch 07; `ENCORE_END_HERE=1` is the old way) | 26 to 33 [M] |
-| its picture composited by Monado (below) | to be measured |
+| its picture composited by Monado (below) | the first try gave it none: 47 either way, Steam stopped [M] |
 
 **What held it: the GPU had no time for it.** Its share "25 % busy" was `gpu_busy_percentage`, which stands still while the panels are on (the clock is held at its top, and only its governor counts; frame-features.md). The two traces of a frame (`trace`, below) say the opposite [M]:
 vrwebhelper, on the lowest of the GPU's four rings, always had some 65 batches with the driver, and 69 of 81 were done 3 to 5 ms after hello-vk's own work was, which is what one takes. A ring runs when all above it are empty (or for 6 ms after 50 without, kgsl-starve.patch): the GPU was never idle.
@@ -225,13 +225,20 @@ The kernel's own account says the same (exclusive GPU time in each 13.88 ms, kgs
 So the chain is not one of semaphores: they wait for work that is late. vrcompositor's ring goes before the app's and took 11 to 12 ms of each 13.9 with Monado's; an app had 2 to 3 ms a period, and 5 ms of drawing and copies took two to four of them, as `hello_xr` waits for each eye in turn. The threads are not it
 either: 0.05 to 0.6 ms from a signal to who waits for it, 1.6 at worst.
 
-**Why vrcompositor's frame was that long.** For an app it still did what it did for a stream before 2026-12-04: both eyes rendered into its own images, cleared and stored whole even with nothing in them (3 ms), its distortion pass that lays them over the app's picture (4 ms), and then Monado read that again. Now an app's
-picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, and put under the frame by Monado in the pass it runs anyway. vrcompositor does 1.2 ms a frame for a stream with nothing over it; for an app it should be about that and the copy, some 0.6 [G]. Every app of the headset's own has it, OpenXR or OpenVR, Quest game or not.
+**Why vrcompositor's frame was that long.** For an app it still did what it did for a stream before 2026-12-04. Its passes with Quake in view, in ms (`/tmp/quest1-gputime`) [M]:
+
+| an eye | |
+| --- | ---: |
+| its own image, 1500x1664: cleared, and the first of three meshes of 3456 indices | 0.8 to 0.95 |
+| the two others, a quad, two curved panels | 0.2 |
+| the third curved panel (144 indices, `distort_geom_reflect_ps`), and the end of the pass | 1.35 to 1.6 |
+| the distortion pass, which lays that over the app's picture | 1.7 |
+
+Twice that is 8.4 of the 8.7 (one distortion pass reads 4.3 to 4.6: Monado's warp comes in between). Then Monado read the result again. Now an app's
+picture goes the stream's way (`src/vklayer-steamvr/quest1_appcopy.c`): copied, and put under the frame by Monado in the pass it runs anyway. The distortion pass goes (3.4 ms) and most of the clearing (1.2 to 1.5); the copy comes (0.6 [G]), and what vrcompositor draws over the app stays: the three curved panels are ~2.5 ms, and nothing when nothing is there. Every app of the headset's own has it, OpenXR or OpenVR, Quest game or not.
 
 Which picture is the app's: vrclient fills a ring of three textures an eye, and vrcompositor's vertex shader takes the newest [R, `distort_vs_reproject_layered`]. Which one that is and its pose are written after vrcompositor recorded its frame, so the copy is recorded as the frame is submitted, in a command buffer after vrcompositor's: before the
-submission that gives the textures back to the app. The first eight frames of an app go the old way, to see that all of this is found; so does any app of which it is not.
-
-**SteamVR's pages drew for nobody.** vrwebhelper submitted 72 pictures a second, the GPU got to 39, and as our `vkQueueSubmit` hands the work to a thread and returns, nothing held it: 400 pictures behind, more than five seconds, 3.3 ms of GPU each. It waits now with three on their way (`q1_submits_ahead`), so what it draws is also what is seen next.
+submission that gives the textures back to the app. The first eight frames of an app go the old way, and what the copy would need is looked up at their submit as it would be for a copy; an app of which it is not found stays there. (The first version looked at the draw and took one known picture of the three for enough. Quake's others were not known [M], so it fell back at each try: its tables held 128 images and 256 views, and were most likely full [G]. They grow now, and the log says how many there are.)
 
 **To see it**: `try.sh trace quake` takes two seconds of the engine's calls (`encore/trace.h`), of every submission, wait and signal of the app, vrcompositor and the others (our layer built with `tools/headset-dev/app-trace.patch`, test only). `frames.py` says who is behind on the GPU, which semaphore the app waited for, who signalled it and after how long,
 then two frames event by event. The GPU's own account is `gputrace.sh` and `gpuexcl.py` (tools/headset-dev): each program's time without what preempts it.

@@ -20,19 +20,18 @@ struct device
 	PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
 	PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
 };
-static uint32_t qs_scene_w = 1500;
+static bool qs_enabled(void) { return true; }
 static _Atomic uint64_t qs_app_ns;
 static bool qs_pictured(void) { return true; }
 static bool qs_streaming(void) { return false; }
 static uint64_t now_ns(void) { return 1; }
 #define LOG(...) printf(__VA_ARGS__)
-static const void *find_struct(const void *chain, VkStructureType type)
+static pthread_mutex_t rm_lock = PTHREAD_MUTEX_INITIALIZER; // (a set as quest1_rpmerge.c keeps it)
+static struct rm_set
 {
-	for (const VkBaseInStructure *s = chain; s; s = s->pNext)
-		if (s->sType == type)
-			return s;
-	return NULL;
-}
+	VkDescriptorImageInfo app[3];
+} sets[4];
+static struct rm_set *rm_set_find(VkDescriptorSet s) { return s ? &sets[(uintptr_t)s - 1] : NULL; }
 #include "quest1_appcopy.c"
 
 #define OK(x) \
@@ -54,14 +53,12 @@ static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want)
 			return i;
 	exit(1);
 }
-static VkImage image(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags u, VkImageView *view, bool external)
+static VkImage image(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags u, VkImageView *view)
 {
-	const VkExternalMemoryImageCreateInfo ex = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, NULL, 0};
-	VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, f, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+	const VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, f, {w, h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
 	                        VK_IMAGE_TILING_OPTIMAL, u};
 	VkImage img;
 	OK(vkCreateImage(dev, &ci, NULL, &img));
-	ci.pNext = external ? &ex : NULL;
 	qap_note_image(img, &ci);
 	VkMemoryRequirements mr;
 	vkGetImageMemoryRequirements(dev, img, &mr);
@@ -106,7 +103,7 @@ int main(void)
 	const VkImageUsageFlags su = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	const VkFormat fmt[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
 	VkImageView sv[2][3], ov;
-	VkImage src[2][3], out = image(buf[0], buf[1], VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &ov, false);
+	VkImage src[2][3], out = image(buf[0], buf[1], VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &ov);
 
 	VkCommandPoolCreateInfo pc = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, 0};
 	VkCommandPool pool;
@@ -143,7 +140,7 @@ int main(void)
 		VkDescriptorImageInfo ii[2][3];
 		for (int e = 0; e < 2; e++)
 			for (int s = 0; s < 3; s++) {
-				src[e][s] = image(W, H, fmt[f], su, &sv[e][s], true);
+				src[e][s] = image(W, H, fmt[f], su, &sv[e][s]);
 				barrier(cb[0], src[e][s], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 				const VkBufferImageCopy c = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0}, {W, H, 1}};
 				if (s == 1) // the one of the three that is asked for
@@ -152,24 +149,16 @@ int main(void)
 				ii[e][s] = (VkDescriptorImageInfo){VK_NULL_HANDLE, sv[e][s], ro};
 			}
 		OK(vkEndCommandBuffer(cb[0]));
-		// found again by the sets that vrcompositor writes, one in one write and the other in three
-		const VkDescriptorSet set[2] = {(VkDescriptorSet)(uintptr_t)(0x7000 + f * 64), (VkDescriptorSet)(uintptr_t)(0x7010 + f * 64)};
-		VkWriteDescriptorSet w[4] = {0};
-		for (int i = 0; i < 4; i++) {
-			w[i].dstSet = set[i > 0];
-			w[i].dstBinding = 9;
-			w[i].dstArrayElement = i ? (uint32_t)i - 1 : 0;
-			w[i].descriptorCount = i ? 1 : 3;
-			w[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-			w[i].pImageInfo = i ? &ii[1][i - 1] : ii[0];
-		}
-		qap_note_writes(4, w);
-		struct qap_tex t[3], two[2];
+		struct qap_tex two[2];
 		for (int e = 0; e < 2; e++) {
-			qap_of_set(set[e], t);
-			if (t[0].view != sv[e][0] || t[1].view != sv[e][1] || t[2].view != sv[e][2] || t[1].w != W || t[1].h != H)
-				return printf("eye %d's pictures not found by their set\n", e), 1;
-			two[e] = t[1];
+			const VkDescriptorSet set = (VkDescriptorSet)(uintptr_t)(1 + 2 * f + e);
+			memcpy(sets[2 * f + e].app, ii[e], sizeof(ii[e]));
+			for (uint32_t k = 0; k < 3; k++) {
+				const struct qap_tex t = qap_of_set(set, k);
+				if (t.view != sv[e][k] || t.w != W || t.h != H || t.layout != ro)
+					return printf("eye %d's picture %u not found by its set\n", e, k), 1;
+			}
+			two[e] = qap_of_set(set, 1);
 		}
 		const VkRenderPass rp = qap_pass(&d, dev);
 		if (!rp)
@@ -201,9 +190,9 @@ int main(void)
 		printf("%s: %d values off\n", f ? "linear light" : "sRGB values", off);
 		failed |= off != 0;
 	}
+	const VkDescriptorSet last = (VkDescriptorSet)(uintptr_t)3;
 	qap_forget_view(sv[0][1]);
-	struct qap_tex t[3];
-	qap_of_set((VkDescriptorSet)(uintptr_t)0x7040, t);
-	failed |= t[1].view != VK_NULL_HANDLE || t[0].view == VK_NULL_HANDLE; // a view that is gone is not read
+	failed |= qap_of_set(last, 1).view != VK_NULL_HANDLE || qap_of_set(last, 0).view == VK_NULL_HANDLE; // a view that is gone is not read
+	failed |= qap_of_set(last, 3).view != VK_NULL_HANDLE || qap_of_set(VK_NULL_HANDLE, 0).view != VK_NULL_HANDLE;
 	return failed;
 }

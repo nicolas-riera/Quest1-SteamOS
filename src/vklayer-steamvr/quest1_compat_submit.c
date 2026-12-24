@@ -1,8 +1,6 @@
 // quest1_compat_submit: the queue submission worker: submits off the caller's thread, fences given back, vkQueueSubmit.
 // Part of quest1_compat.c (included by it, in this order: one translation unit).
 
-#include "quest1_gpu_ring.h"
-
 // --- queue submission worker -------------------------------------------------------------------------
 
 struct timeline_op
@@ -351,26 +349,6 @@ static void qsp_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_rpmer
 static void su_submit(uint32_t n, const VkSubmitInfo *submits); // quest1_sameupdate.c
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at); // quest1_compose.c
 
-//! A program of the lowest ring gets ahead of the GPU by so many submissions (q1_submits_ahead), as by the driver's own limit, 50.
-#ifdef __ANDROID__ // (an application: never one of those, and bionic has this wait since Android 11)
-static void submit_room(struct device *d) { (void)d; }
-#else
-static void submit_room(struct device *d)
-{
-	static int most = -1;
-	if (most < 0)
-		most = q1_submits_ahead(program_invocation_short_name);
-	if (!most)
-		return;
-	const uint64_t end = now_ns() + 100000000ull; // (it goes on then: the wait is for its good, never a must)
-	const struct timespec ts = {(time_t)(end / 1000000000ull), (long)(end % 1000000000ull)};
-	pthread_mutex_lock(&d->mutex);
-	while (d->inflight >= (uint32_t)most && pthread_cond_clockwait(&d->cond, &d->mutex, CLOCK_MONOTONIC, &ts) != ETIMEDOUT)
-		;
-	pthread_mutex_unlock(&d->mutex);
-}
-#endif
-
 static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, const VkSubmitInfo *submits, VkFence fence)
 {
 	struct device *d = device_of(queue);
@@ -398,7 +376,6 @@ static VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t n, con
 		at += j->nbatches;
 	} while (at < n);
 	last->app_fence = fence;
-	submit_room(d);
 	su_submit(n, submits);
 	qsp_submit(n, submits);
 	uint32_t with = 0;

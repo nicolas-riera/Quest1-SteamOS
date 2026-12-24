@@ -28,8 +28,6 @@ int main(void)
 		}
 	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // vrcompositor alone is above the others
 		fails += q1_high_ring_process(c[i].prog) != (c[i].prog && !strcmp(c[i].prog, "vrcompositor"));
-	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // SteamVR's pages alone wait for the GPU
-		fails += (q1_submits_ahead(c[i].prog) != 0) != (c[i].prog && !strcmp(c[i].prog, "vrwebhelper"));
 	if (fails)
 		return 1;
 	printf("ok\n");
