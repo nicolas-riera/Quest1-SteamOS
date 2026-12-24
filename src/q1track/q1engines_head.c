@@ -117,7 +117,8 @@ static int head_at(int64_t t_ns, float *q, float *p)
 	}
 	if (!ok || !h.valid)
 		return 0;
-	/* q1trackd publishes T_room * pose (q1room.h room_apply): back to the raw pose, velocities included */
+	/* q1trackd publishes T_room * pose (q1room.h room_apply): back to the raw pose, its linear velocity included
+	 * (the angular one is in the head's frame: the same in both) */
 	float n = rq[0] * rq[0] + rq[1] * rq[1] + rq[2] * rq[2] + rq[3] * rq[3];
 	if (n > 0.5f) {
 		float ci[4] = {-rq[0], -rq[1], -rq[2], rq[3]}, d[3] = {h.position[0] - rp[0], h.position[1] - rp[1],
@@ -125,18 +126,16 @@ static int head_at(int64_t t_ns, float *q, float *p)
 		qrot(ci, d, h.position);
 		qmul(ci, h.orientation, t);
 		memcpy(h.orientation, t, sizeof(t));
-		qrot(ci, h.angular_velocity, d);
-		memcpy(h.angular_velocity, d, sizeof(d));
 		qrot(ci, h.linear_velocity, d);
 		memcpy(h.linear_velocity, d, sizeof(d));
 	}
-	/* the pose is for predicted_ns: carried to t_ns (at most 0.1 s; the angular velocity is in tracking space) */
+	/* the pose is for predicted_ns: carried to t_ns (at most 0.1 s; the angular velocity is in the head's frame) */
 	float dt = (float)((t_ns - h.predicted_ns) * 1e-9);
 	dt = dt > 0.1f ? 0.1f : dt < -0.1f ? -0.1f : dt;
 	float w[3] = {h.angular_velocity[0] * dt, h.angular_velocity[1] * dt, h.angular_velocity[2] * dt};
 	float a = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]), s = a > 1e-9f ? sinf(a / 2) / a : 0.5f;
 	float dq[4] = {w[0] * s, w[1] * s, w[2] * s, cosf(a / 2)};
-	qmul(dq, h.orientation, q);
+	qmul(h.orientation, dq, q);
 	for (int k = 0; k < 3; k++)
 		p[k] = h.position[k] + h.linear_velocity[k] * dt;
 	return 1;

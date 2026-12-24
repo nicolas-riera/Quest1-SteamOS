@@ -38,6 +38,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "q1track_shm.h"
+
 struct pose7 {
 	float q[4];
 	float p[3];
@@ -540,4 +542,16 @@ static void room_apply(const struct pose7 *c, float *orient, float *pos, float *
 		q_rot(c->q, vecs[k], t);
 		memcpy(vecs[k], t, sizeof(t));
 	}
+}
+
+/*
+ * The head's pose in the room. libossdk gives its angular rates in the head's own frame, not in E as the controllers'
+ * (measured 2026-11-03, quest1_hmd.c meta_push): C moves the head with its rates, which stay as they are. Until 2026-12-24 C
+ * turned them too: with C turned by an angle about the vertical (a frame jump carried: 95 degrees once), that much of a
+ * nod's rate went to a roll, in every prediction made with it (the warp's, SteamVR's, the PC's in a stream).
+ */
+static void room_apply_head(const struct pose7 *c, struct q1track_pose *p)
+{
+	float *v[2] = {p->linear_velocity, p->linear_acceleration};
+	room_apply(c, p->orientation, p->position, v, 2);
 }

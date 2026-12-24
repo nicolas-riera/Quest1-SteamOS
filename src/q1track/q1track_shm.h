@@ -29,7 +29,7 @@ struct q1track_pose {
 	int64_t predicted_ns; /* time the pose is predicted for */
 	float orientation[4]; /* x, y, z, w */
 	float position[3];
-	float angular_velocity[3]; /* rad/s, tracking space */
+	float angular_velocity[3]; /* rad/s; the head's in the head's own frame, a controller's in tracking space */
 	float linear_velocity[3];  /* m/s */
 	float angular_acceleration[3];
 	float linear_acceleration[3];

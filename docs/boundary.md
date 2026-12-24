@@ -632,3 +632,14 @@ the dashboard to close, which is up through the whole first setup, and 18 s late
   `floorBase` unchanged, and worn, the floor and the boundary exactly where they were. But `eyeHeight` had gone from 1.37 to 0.77 m: the
   panels stay on for a minute after a start, which counted as worn. It places the head only in a room that is not recognized, whose
   floor would then have been too high. It is learnt with the proximity sensor covered only now (`test_chaperone_anchor.cpp`).
+
+## The head's angular rate turned with the room (2026-12-24)
+
+q1trackd applied the room's correction C to the head's angular rate as it does to its linear one. libossdk gives that rate in the head's
+own frame (measured 2026-11-03: Monado turns it to the base frame itself), so it does not change with the room. With C turned by an
+angle about the vertical, that much of a nod's rate became a roll in every prediction made from it (the warp's, SteamVR's, the PC's):
+a nod of 115 degrees/s, 50 ms ahead, was 4.4 degrees off with C at 45 degrees, 8.1 at 90. C is under a degree in a room that is
+recognized (0.0 to 0.6 in the owner's logs), and large once a frame jump is carried (95 degrees seen on 2026-12-01).
+`room_apply_head` leaves the angular rates alone (`test_room_head.c`); the controllers' are in the tracking space and are still turned.
+q1engines' fallback pose for the hands took the turn back and used the rate in the wrong frame: corrected with it. Simulated; not yet
+run on the headset.
