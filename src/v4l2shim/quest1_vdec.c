@@ -205,7 +205,7 @@ struct q1dec {
 #define BOOT_AFTER_NS 50000000ull
 #define CLIENT_CAPTURE 9 // frame buffers for a client that waits with epoll: the firmware's 6, and 3 for it to hold
 #define SKIP_MAX 144 // packets given back while no stream start came: 2 s at 72 fps, then they all go to the driver
-#define LOW_LATENCY_FPS 90
+#define LOW_LATENCY_FPS 104 // the fastest panels: venus sizes its clocks by it
 #define PACKET_MAX (4u << 20)
 #define PACKET_MAX_VRLINK (2u << 20) // its pictures are 73 to 130 KB, ~300 at the highest bitrate
 #define VENUS_MAX_SIDE 4096u

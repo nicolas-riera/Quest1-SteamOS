@@ -556,9 +556,11 @@ the temperature above. Nothing is written to the panel: 72 Hz is one write, or a
   vblanks and tick lead, the driver's vsync-to-photons time and idle loops. The period estimate follows a change within 3 vsyncs.
   Left at 72 on purpose: the 2D stream client's display in name only (`quest1_streamdrm.c`) and the flat apps' upload cap
   (`q1apps`), which is above the 60 fps they make.
-- **A stream** runs at the rate the headset is at when it starts. vrlink used to send the PC the whole list, and the PC takes the one
-  it prefers, 90 by default: it is told one rate now (`quest1_vrlink_rates.h`). `vrlink.client`'s own setting follows SteamVR's, except
-  while a stream runs.
+- **A stream** runs at the rate chosen in the PC's SteamVR (its settings, General), which offers the headset's own rates: vrlink sends the PC the
+  whole list, the PC asks for the one it prefers, 90 if nobody chose, and the panels follow within a few seconds. Seen in a real stream on
+  2026-12-24: headset at 104, PC at 90, the stream at 90. A filter that told the PC one rate only (2026-12-23) sat on a getter that vrlink never
+  calls; it is gone rather than repaired, as it would have taken that choice off the PC's page. `vrlink.client`'s own setting follows
+  SteamVR's when no stream runs, so the headset has its own rate back afterwards.
 
 ### What 11.1 ms leave
 

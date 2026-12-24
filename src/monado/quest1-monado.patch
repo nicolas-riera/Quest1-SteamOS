@@ -10621,10 +10621,10 @@ index 0000000..8f96077
 +}
 diff --git a/src/xrt/compositor/main/quest1_refresh.h b/src/xrt/compositor/main/quest1_refresh.h
 new file mode 100644
-index 0000000..914833e
+index 0000000..597aed4
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_refresh.h
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,374 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -10786,6 +10786,8 @@ index 0000000..914833e
 +//! Then they are powered down and up again, half a second of black: so many times at most in Q1_REFRESH_RESET_NS
 +#define Q1_REFRESH_RESETS 3
 +#define Q1_REFRESH_RESET_NS 60000000000ll
++//! A rate nobody has worn yet gets one such try: the next time it is the rate's fault
++#define Q1_REFRESH_RESETS_NEW 1
 +//! A panel that has given no frame signal for that long no longer runs
 +#define Q1_REFRESH_TE_NS 500000000ll
 +//! Worn that long at a rate, it is one the wearer can see something at
@@ -10920,7 +10922,10 @@ index 0000000..914833e
 +	if (measured == q1_refresh_hz(r)) {
 +		r->settled = true;
 +	}
-+	bool bad = false;
++	// `wrong`: the panels show nothing of the rate they were powered up at. That is the power-up more often than the rate: at
++	// 90 to 104 Hz under a stream the DSI link came up with its FIFOs in error, and 104 was off the offer until Monado
++	// started anew (2026-12-24)
++	bool bad = false, wrong = false;
 +	if (!r->settled || measured != q1_refresh_hz(r)) {
 +		if (since > Q1_REFRESH_SETTLE_NS && lit > Q1_REFRESH_SETTLE_NS) {
 +			if (r->settled || r->now == 0) {
@@ -10932,7 +10937,7 @@ index 0000000..914833e
 +				r->underruns = -1;
 +				return r->n < 2 ? Q1_REFRESH_NOTHING : power ? Q1_REFRESH_POWER : Q1_REFRESH_WRITE;
 +			}
-+			bad = true;
++			wrong = true;
 +		}
 +	}
 +	if (r->now == 0) {
@@ -10967,8 +10972,17 @@ index 0000000..914833e
 +			}
 +		}
 +		if (r->te && since > Q1_REFRESH_TE_NS && lit > Q1_REFRESH_TE_NS && now - te > Q1_REFRESH_TE_NS) {
-+			bad = true;
++			wrong = true;
 +		}
++	}
++	if (wrong) {
++		const bool trusted = (r->trusted & 1u << r->now) != 0;
++		const bool more = trusted || r->resets < Q1_REFRESH_RESETS_NEW || now - r->reset_ns > Q1_REFRESH_RESET_NS;
++		const int todo = r->link[r->now] != 0 && more ? q1_refresh_reset(r, now) : Q1_REFRESH_NOTHING;
++		if (todo != Q1_REFRESH_NOTHING) {
++			return todo;
++		}
++		bad = true;
 +	}
 +	if (bad) {
 +		r->failed |= 1u << r->now;
@@ -13141,10 +13155,10 @@ index 0000000..6d1ec24
 +}
 diff --git a/src/xrt/compositor/main/test_refresh.c b/src/xrt/compositor/main/test_refresh.c
 new file mode 100644
-index 0000000..91f5d0e
+index 0000000..18e5b63
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_refresh.c
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,435 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +// Unit test of quest1_refresh.h: which rates the panels take, the vsyncs' period through a change of rate, and the way
@@ -13182,6 +13196,7 @@ index 0000000..91f5d0e
 +	bool dark;               //!< ... or the panel stops
 +	int64_t underruns;
 +	int wrong;  //!< so many power-ups go wrong: 90 underruns every 100 ms, at any rate, until the next one
++	int no_link; //!< so many power-ups bring no picture: the vsyncs stay as they were, the panel gives no signal
 +	int resets;
 +	bool no_te; //!< the kernel gives no time for the panel's frame signal
 +	int64_t te;
@@ -13195,7 +13210,7 @@ index 0000000..91f5d0e
 +{
 +	const int64_t lit = s->now + 400 * MS; // the panels' first signals come a while after they are lit
 +	for (int64_t end = s->now + ns; s->now < end; s->now += 100 * MS) {
-+		if (on && !s->stuck && s->now - s->applied_ns >= 100 * MS) {
++		if (on && !s->stuck && s->no_link == 0 && s->now - s->applied_ns >= 100 * MS) {
 +			s->panels = s->kernel;
 +		}
 +		const bool wrong = s->bad_hz != 0 && s->panels == s->bad_hz;
@@ -13205,7 +13220,7 @@ index 0000000..91f5d0e
 +		if (on && s->wrong > 0) {
 +			s->underruns += 90;
 +		}
-+		if (on && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
++		if (on && s->no_link == 0 && (s->now >= lit || s->te > lit - 1000 * MS) && !(s->dark && wrong)) {
 +			s->te = s->now - 5 * MS;
 +		}
 +		const uint32_t before = s->kernel;
@@ -13235,6 +13250,7 @@ index 0000000..91f5d0e
 +				s->kernel = hz;
 +				s->powers++;
 +				s->wrong -= s->wrong > 0;
++				s->no_link -= s->no_link > 0;
 +				s->resets += (d & Q1_REFRESH_RESET) != 0;
 +			}
 +			s->applied_ns = s->now;
@@ -13406,8 +13422,8 @@ index 0000000..91f5d0e
 +		s.bad_hz = hz;
 +		s.dark = true;
 +		run(&s, 72, true, true, 3000 * MS);
-+		run(&s, hz, true, true, 1700 * MS);
-+		CHECK(s.failed && s.panels == 72);
++		run(&s, hz, true, true, (i ? 3400 : 1700) * MS); // (104: one more power-up first)
++		CHECK(s.failed && s.panels == 72 && s.resets == i);
 +		// where its signal is not to be had, it says nothing
 +		s = headset(BOTH);
 +		s.no_te = true;
@@ -13475,6 +13491,18 @@ index 0000000..91f5d0e
 +	s.wrong = 1;
 +	run(&s, 104, true, true, 3000 * MS);
 +	CHECK(s.resets == 1 && !s.failed && s.panels == 104);
++	// the power-up to 104 brings no picture (90 to 104 under a stream, 2026-12-24): the next one does, 104 stays on offer.
++	// One such try for a rate that is new, three for one worn before
++	for (int known = 0; known < 2; known++) {
++		for (int times = 1; times <= 4; times++) {
++			s = headset(BOTH);
++			q1_refresh_start(&s.r, BOTH, 72, known ? 1u << 1 | 1u << 2 : 1u << 1);
++			run(&s, 90, true, true, 5000 * MS);
++			s.no_link = times + 1; // (the first one ends as the panels are powered up for 104)
++			run(&s, 104, true, true, 15000 * MS);
++			CHECK(s.failed == (times > (known ? 3 : 1)) && s.panels == (s.failed ? 72 : 104));
++		}
++	}
 +	// it does not help: three times a minute, no more
 +	s = headset(BOTH);
 +	s.wrong = 1000;

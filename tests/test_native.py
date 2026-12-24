@@ -55,7 +55,6 @@ NATIVE = [
     ("src/q1track/test_q1ctlpick.c", "c", ["-std=gnu11"]),
     ("src/steamvr-quest1/test_controller_kind.cpp", "c++", ["-std=c++17"]),
     ("src/v4l2shim/test_vrlink_caps.c", "c", ["-std=gnu11"]),
-    ("src/v4l2shim/test_vrlink_rates.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_keep_view.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_hud_rect.c", "c", ["-std=gnu11"]),
     ("src/vklayer-steamvr/test_backdrop.c", "c", ["-std=gnu11", "-lm"]),

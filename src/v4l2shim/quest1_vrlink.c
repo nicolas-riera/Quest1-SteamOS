@@ -53,16 +53,14 @@
 #include "../vklayer-steamvr/quest1_logcap.h" // quest1-log off: no stall records
 #include "quest1_decode_said.h"
 #include "quest1_late_start.h"
-#include "quest1_vrlink_rates.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
 // IVRSystem_026's methods, counted in its vtable (openvr.h; float at 23 confirmed in vrlink's own calls)
-enum { SLOT_FLOAT = 23, SLOT_ARRAY = 27, SLOT_STRING = 28, NSLOTS = 512 };
+enum { SLOT_FLOAT = 23, SLOT_STRING = 28, NSLOTS = 512 };
 
 typedef uint32_t (*get_string_t)(void *self, uint32_t dev, int prop, char *buf, uint32_t size, int *err);
 typedef float (*get_float_t)(void *self, uint32_t dev, int prop, int *err);
-typedef uint32_t (*get_array_t)(void *self, uint32_t dev, int prop, uint32_t tag, void *buf, uint32_t size, int *err);
 
 static const struct
 {
@@ -83,7 +81,6 @@ static const struct
 };
 
 static get_string_t real_string;
-static get_array_t real_array;
 static get_float_t real_float;
 static void *real_system; // vrlink's IVRSystem, for raw_pose's controllers (wmr_as_touch)
 // a copy of vrclient's vtable with two methods replaced, and the two words before it (offset to top and type
@@ -155,25 +152,6 @@ static uint32_t string_prop(void *self, uint32_t dev, int prop, char *buf, uint3
 	return real_string(self, dev, prop, buf, size, err);
 }
 
-// logged, to see what else vrlink asks for (the display rates, ...)
-static uint32_t array_prop(void *self, uint32_t dev, int prop, uint32_t tag, void *buf, uint32_t size, int *err)
-{
-	int e = 0;
-	uint32_t n = real_array(self, dev, prop, tag, buf, size, &e);
-	if (err)
-		*err = e;
-	if (prop == 2080 /* DisplayAvailableFrameRates */ && dev == 0 && buf && !e && n <= size) {
-		int fe = 0;
-		const float now = real_float(self, dev, 2002 /* DisplayFrequency */, &fe);
-		n = q1_rates_told(buf, n, fe ? 0 : now);
-	}
-	static int logged;
-	if (logged++ < 24)
-		fprintf(stderr, "quest1_v4l2: vrlink: array property %d of device %u (tag %u): %u bytes, error %d\n", prop, dev,
-		        tag, n, e);
-	return n;
-}
-
 // Copies an object's vtable into copy (2 + NSLOTS words: offset to top and type info, which RTTI reads, then the
 // methods; the class behind an interface has more methods than the interface, so the copy goes on to the end of the
 // mapping or NSLOTS) and returns the copy's methods, or NULL when the vtable does not have more than min_slots.
@@ -222,11 +200,9 @@ static void patch(void *sys)
 		return;
 	}
 	real_string = s;
-	real_array = (get_array_t)vt[SLOT_ARRAY];
 	real_float = (get_float_t)vt[SLOT_FLOAT];
 	real_system = sys;
 	vtable[SLOT_STRING] = (void *)string_prop;
-	vtable[SLOT_ARRAY] = (void *)array_prop;
 	*obj = vtable;
 	fprintf(stderr, "quest1_v4l2: vrlink: identity of a \"Deckard (Oculus Quest)\" with Quest 1 Touch controllers "
 	        "(SteamVR shows %s)\n", model);
