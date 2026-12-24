@@ -31,6 +31,8 @@ preference changes nothing (mode stays `HandTracking`, checked) **[V]**; the con
 (3DoF-ish) and trackingservice puts them to sleep ("Controller sent to sleep as hand tracking is enabled and
 controllers are not in use"). So like Meta's OS on Quest 1: **switch**. q1handsd does it (section 4).
 
+(2026-12-24: what decides it was read in the binaries; it looks possible by the configuration alone: last section.)
+
 ## 3. Data path
 
 ```
@@ -1194,3 +1196,32 @@ ones shown then. Between a Quest 1 and a Quest 2 controller: docs/controllers-na
 
 `test_hand_hold.cpp` has each fault of the list. The figures' log lines now say "lost while it moved" or "out of sight, moving". Not known: whether
 libossdk goes on hearing a controller out of the cameras' sight (the 10 s do not need it).
+
+## 2026-12-24 Multimodal: what keeps a hand and a controller apart (issue #177, read only)
+
+Read in Meta's binaries (trackingservice, the sensors HAL, libsyncboss, `cameramuxmode/config.json`). Nothing below was run.
+
+**Where the frame types come from.** The frames alternate between two kinds. SyncBoss's exposure command has a one-bit flag:
+one setting for the HEADSET frames, one for the others, and the HAL's CONTROLLER and HAND streams both write that second one
+(`syncboss_camera_set_exposure_gain_tag` for type 2, `..._set_controller_exposure_gain_tag` for any other). The setting carries a tag that
+comes back in each picture's metadata (1 HEADSET, 2 CONTROLLER, 4 HAND), so a picture's type is always known. Three kinds of frames
+with an exposure each, all at 25-30 a second, do not fit in that.
+
+**Who gets which frames** is in the configuration: per mode, the kinds of frames, the engines that get each, the exposure rule of
+each. trackingservice only picks the mode's name: `default`, `HandTracking` or `HandTrackingUseIOT`, the last for a hand tracking
+fidelity over 3. In `HandTrackingUseIOT` Meta gives its hand engine the HEADSET frames too, so the glue code takes them.
+
+**The preference `multimodal_hands_and_controllers_enabled`** does two things in v50: it lets a client set the multimodal feature's
+fidelity (refused otherwise, "not supported by app"), and it keeps the 5 s timer from starting that puts unused controllers to sleep in
+hands mode (`persist.ovr.tracking.sleepcontrolleronhandtracking` starts it). It chooses no other frames, which is why setting it alone
+changed nothing (section 2).
+
+| Way | Headset | Controllers | Hands | Needs |
+| --- | --- | --- | --- | --- |
+| A mode of ours: HEADSET + CONTROLLER frames, the hand engine given the HEADSET ones | 25-30 a second | 25-30 | 25-30 | a configuration of ours bound over Meta's |
+| The second setting changed at each frame, CONTROLLER then HAND | 25-30 | 12-15 | 12-15 | a preload in the sensors HAL; both worse than alone |
+
+The first is the one to try: it takes no frame from the head or the controllers. **To prove, in this order:** that the hand engine finds hands
+in frames exposed for the head's tracking; that the v72 engine takes them through `q1engines`; what the engines cost together (the
+controllers' camera thread took 109 ms of CPU a second with the controllers asleep, and the DSP is shared with the head's); that the
+controllers stay awake. Then the driver has to give one hand and one controller.
