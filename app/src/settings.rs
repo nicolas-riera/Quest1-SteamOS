@@ -161,6 +161,8 @@ pub struct Running {
     pub step: String,
     pub percent: u32,
     pub backup: Option<PathBuf>,
+    /// The games' saves that go to the headset once SteamOS runs there (engine/saves.rs).
+    pub saves: Option<PathBuf>,
     /// The headset took the order to erase itself: a whole SteamOS found there later is the one this installation made.
     pub begun: bool,
 }
@@ -173,6 +175,7 @@ pub struct Updating {
     pub storage: u32,
     /// The one made before it, which keeps the old version.
     pub backup: Option<PathBuf>,
+    pub saves: Option<PathBuf>,
 }
 
 pub fn updating() -> Option<Updating> {

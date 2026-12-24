@@ -132,6 +132,20 @@ file system with Holo's 2.5 GB, 600 MB of made-up games and a swap file with 900
 owner, mode and date, the swap file is zeros behind its first block, and `system_a`, `system_b` and `persist` were not written.
 On a headset, nothing of it has run.
 
+## The games' saves (2026-12-24)
+
+What is kept, what cannot be, and where it goes: [quest-games.md](quest-games.md), "The saves of the games". In the app (`src/engine/saves.rs`):
+
+- **Before an installation**, on the page of the backup: a box, "Keep the game saves that can be read (games: 12, 340 MB)", ticked. It holds for each of the page's
+  answers, with a backup, without one, or with the one that is there: the saves are taken first, while Android runs. The headset has just restarted for its
+  bootloader's check, so the box says "…" until Android answers. Without any save there is no box. The page before the erasing says what was kept.
+- **After it**, once SteamOS runs, they go to Encore, and the last page says so. If that fails, SteamOS is installed all the same, the page says why, and the file stays.
+  An installation that the app goes on with after a crash knows of them (`installation.json`), and so does Meta's update.
+- **Installed again from "Help"**, the same box, for Encore's saves.
+- **Before Horizon OS**, the same box beside "Back up SteamOS first". When keeping them fails, nothing is erased.
+- **At any time**, "Game saves" on the headset's page, with SteamOS or with Horizon OS: "Back up" makes a file, "Restore" lists those of the folder, or takes another one.
+- On the command line, `saves` makes a file and `saves FILE` puts one back; `install` and `stock` ask.
+
 ## Several headsets (2026-12-24)
 
 - **The list.** A headset that runs SteamOS joins it as it is plugged in; so does one that was just installed. With a second headset, known or

@@ -6,6 +6,7 @@ pub mod backup;
 pub mod fake;
 pub mod headset;
 pub mod meta;
+pub mod saves;
 pub mod scan;
 pub mod serve;
 pub mod tools;
@@ -35,6 +36,8 @@ pub enum Event {
     Pads(Vec<meta::Pad>),
     /// A backup of SteamOS was made and checked, whatever comes next (work.rs).
     Kept(std::path::PathBuf),
+    /// The games' saves were kept, in this file (saves.rs).
+    Saves(std::path::PathBuf),
     /// The colour of the headset's LED, read from it; None when nothing there can tell.
     Led(Option<[u8; 3]>),
 }

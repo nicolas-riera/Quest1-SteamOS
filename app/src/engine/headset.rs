@@ -4,7 +4,7 @@ use super::web::Channel;
 use super::{Fault, Res, Stop, Tell, other};
 use crate::sys;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -160,6 +160,43 @@ pub fn run(who: &str, command: &str) -> Res<String> {
             once()
         }
         r => r,
+    }
+}
+
+/// A command that is given `input` and whose output `output` reads, both as they are, however large.
+pub fn pipe(who: &str, command: &str, input: Option<&mut dyn Read>, output: &mut dyn FnMut(&mut dyn Read) -> Res<()>) -> Res<()> {
+    run(who, "true")?; // (paired, and the right one: its input is not read twice)
+    let command = only(who, command);
+    #[cfg(test)]
+    if true {
+        let mut given = Vec::new();
+        if let Some(i) = input {
+            i.read_to_end(&mut given)?;
+        }
+        let out = super::fake::pipe(&command, &given).map_err(|(code, e)| failed(who, code, &e))?;
+        return output(&mut out.as_slice());
+    }
+    let mut c = ssh(&["-T", "-o", "BatchMode=yes"]);
+    sys::hide(&mut c);
+    let mut child = c.arg(&command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(other)?;
+    let (mut to, mut from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let given = match input {
+        Some(i) => std::io::copy(i, &mut to).map(|_| ()).map_err(Fault::from),
+        None => Ok(()),
+    };
+    drop(to);
+    let r = given.and_then(|_| output(&mut from));
+    drop(from);
+    if r == Err(Fault::Cancelled) {
+        let _ = child.kill();
+    }
+    let o = child.wait_with_output().map_err(other)?;
+    // (what the headset says of it is the reason, not the pipe that broke because of it. SIGPIPE: we stopped reading)
+    match o.status.code() {
+        _ if r == Err(Fault::Cancelled) => r,
+        Some(0) => r,
+        _ if matches!(r, Err(Fault::Told(..))) => r,
+        code => Err(failed(who, code.unwrap_or(-1), String::from_utf8_lossy(&o.stderr).trim())),
     }
 }
 
