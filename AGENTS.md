@@ -229,7 +229,7 @@ for users. The installer is in testing, not public yet. Everything comes from pu
    fastboot reboot bootloader                           # (power + volume down)
    fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
    fastboot erase system_a && fastboot erase system_b
-   fastboot set_active a && fastboot reboot
+   fastboot set_active a && fastboot reboot             # the slot in use: fastboot getvar current-slot (docs/meta-update.md)
    ```
    This **wipes Android and all its data**. The boot chain, firmware, `modem`, `persist`, `private` and `vision` are never
    touched. Going back to stock means the OTA's `boot.img` and `system.img` to both slots and `userdata` wiped.

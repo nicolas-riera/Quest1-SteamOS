@@ -158,7 +158,7 @@ def main():
     with open(a.boot, "wb") as f:
         f.write(ag.req("GET", "/boot.img", timeout=300))
     if a.command == "install":
-        print("flash %s to boot_a and boot_b, erase system_a and system_b, set_active a" % a.boot)
+        print("flash %s to boot_a and boot_b, erase system_a and system_b, set_active the slot in use" % a.boot)
     elif res.get("slot"):
         print("flash %s to boot_%s" % (a.boot, res["slot"]))
 

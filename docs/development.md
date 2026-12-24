@@ -96,6 +96,7 @@ Each page is a dated engineering log of its area: what was tried, what was measu
 | [Installer](../installer/README.md) | Installing from a PC: the headset downloads and installs in place |
 | [The headset from its PC](pc-access.md) | Its files as a disk in the PC's explorer and a terminal in it, over the USB cable: what the PC app calls |
 | [Updates](updates.md) | Versions of the system side by side: how an update is made, started, kept or undone |
+| [Meta's update](meta-update.md) | Bringing an old headset to Meta's last system before SteamOS: how, what was read in Meta's packages, and what it means for a backup |
 | [PC app](app.md) | The program for Windows, Linux and macOS (macOS not tried on a Mac yet) that installs SteamOS and looks after the headset: its design, page by page |
 | [Games on the headset](games-scouting.md) | Scouting, not started: what x86 games (FEX, Proton) and Android games (Lepton) need from the kernel, the GPU driver and the memory |
 | [Steam quick menu](steam-quick-menu.md) | How our own tab could be added to Steam's quick menu (CEF remote debugging, Decky Loader's method) |

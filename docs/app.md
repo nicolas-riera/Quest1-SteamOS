@@ -13,7 +13,12 @@ How it is built and where its code is: [app/README.md](../app/README.md).
 - **Several headsets** ([below](#several-headsets-2026-12-24)): each is known by its serial number, and a work only touches the one it was
   started for.
 - **The checks** run again all the time: what gets fixed turns green by itself. The bootloader's lock is only told by the bootloader,
-  so the headset restarts there for a moment. Every Meta build is accepted.
+  so the headset restarts there for a moment. "Meta's software" says the version that is on it ("v7"); an old one is no fault, and the room
+  and the download asked for count its update in.
+- **Meta's update** ([meta-update.md](meta-update.md), 2026-12-24): a headset below v50 gets Meta's last system after its backup and before
+  SteamOS, by Meta's own updater, because it brings the controllers and the sensors the firmware that the tracking expects, and
+  SteamOS never writes any. Four pages, in the third part: the offer, the update, what to do when it stops, and the controllers, which Android
+  updates by itself once someone presses their buttons. One that is up to date sees none of them. "Go on without" is on each.
 - **The refresh rates** the panels take are one of the checks' lines, "72, 90, 104 Hz" or "72 Hz" (2026-12-24). They go with the maker of the
   panels, which Android tells without root as `ro.boot.panel_type`: Meta's `init.monterey.rc` has `1TJ350` for "SDC panels" (Samsung's) and
   `1HC350` for "AUO panels". Any other answer, or a headset that is already in its bootloader (which does not tell it): no such line.
@@ -29,7 +34,9 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   on after its last whole piece, unless Android ran since (userdata's superblock tells). The file is read again whole before the app says it is good, and once more before a restore writes
   anything. A restore only goes to the headset the backup came from (a hash of its serial number tells). The headset's serial number is in the file's name
   ("Oculus Quest 1PABCDE0123456 2026-12-24.q1backup") and in its header since 2026-12-24; older ones are found and restored the same.
+  Its header also says which version of Horizon OS it holds, and every page that names a backup shows it; an older file's is found from its build.
   The same hash finds a backup that the PC has already: the page that asks about one says so, and offers to go on with it.
+- **What a backup puts back** is [below](#what-a-backup-puts-back-2026-12-24): not every partition.
 - **A backup's folder can go away**: a USB drive, a network share. A backup then stops with that said, keeps what it has and goes on at the
   next try. A restore, whose headset is half written by then, waits for the file to come back instead of giving up.
 - **A headset that runs SteamOS** is reached by ssh over the cable, with a key of the app's own ([pc-access.md](pc-access.md)). Its files
@@ -48,6 +55,35 @@ How it is built and where its code is: [app/README.md](../app/README.md).
   runs already. Nothing of it shows otherwise.
 - **The app updates itself** at each start from the last release, before anything else; never in the middle of an installation.
 - **Windows' USB driver** is Meta's, downloaded from Meta and checked, only when no driver on the PC knows the headset.
+
+## What a backup puts back (2026-12-24)
+
+Not all of the headset: what an installation of SteamOS writes, and nothing else (`backup.rs`, `PARTS`; `installer/blocks.py`).
+
+| partitions | in the backup, put back | written by Meta's update |
+| --- | --- | --- |
+| `boot_a`, `boot_b` (kernel, recovery) | yes, both | the one of the slot that was not in use |
+| `system_a`, `system_b` (Horizon OS, with `vendor`) | yes, both | the one of the slot that was not in use |
+| `userdata` (apps, games, saves, accounts, still encrypted) | yes, the blocks in use | not by the package; the new Android changes it as it starts |
+| which slot is active | yes | the other slot becomes the active one |
+| the boot chain: `xbl`, `abl`, `tz`, `hyp`, `rpm`, `pmic`, `keymaster`, `cmnlib`, `cmnlib64`, `devcfg`, `ovrtz` | **no** | of the slot that was not in use |
+| `modem` (Wi-Fi, ADSP, video firmware) | **no** | of the slot that was not in use |
+| `persist`, `private`, `vision` (factory calibration, maps) | **no** (a copy of `persist` stays on the PC, never written back) | no |
+| `devinfo` (unlocked or not, the highest boot version seen) | **no** | not by the package; the bootloader writes it |
+| the sensors' MCU and the controllers, which are chips of their own | **no** | not by the package; the new Android updates them |
+
+**Going back to v7** after Meta's update and SteamOS. Say v7 was in slot `a`: the update wrote v50 to `b`, boot chain and modem included, and
+SteamOS went to `b`. The backup writes both `boot` and both `system` again, `userdata`, and makes `a` active. Slot `a`'s own boot chain and modem were
+written by nobody meanwhile: they are still v7's, so what starts is v7 on v7's own chain, and what the backup leaves out of slot `a` is not
+missing. Three things are not as they were:
+
+- slot `b` holds the old `boot_b` and `system_b` over v50's boot chain and modem. It only starts if `a` fails;
+- the sensors and the controllers have v50's firmware, until v7 puts its own back as it starts;
+- `devinfo` and what the keymaster keeps for itself have seen v50. Whether v7 then starts, and still decrypts its data, is for a headset to tell:
+  [meta-update.md](meta-update.md), "A backup of the old version, afterwards".
+
+A backup is only this whole for the slot that was in use when it was made. A headset that Meta's updater updates **twice** after the backup (by hand,
+over Wi-Fi) has a new boot chain in both slots, and the old system would start on that one.
 
 ## Several headsets (2026-12-24)
 
