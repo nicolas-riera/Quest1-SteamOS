@@ -120,6 +120,14 @@ def test_metas_driver_never_without_its_door(root, tmp_path):
     assert go("blob") == 0
 
 
+def test_metas_driver_comes_with_its_compiler(root):
+    """Opened with the first shader only, so nothing misses it before."""
+    text = open(os.path.join(root, HERE, "liblepton-q1.sh"), encoding="utf-8").read()
+    libs = re.search(r"^Q1_BLOBS=\((.*)\)$", text, re.M).group(1).split()
+    assert set(libs) == {"libgsl.so", "libadreno_utils.so", "libllvm-glnext.so", "libllvm-qgl.so"}
+    assert 'for f in "${Q1_BLOBS[@]}"' in text
+
+
 def test_a_dead_compositors_socket_is_not_taken_for_a_live_one(root, tmp_path):
     """The file stays when the guard kills weston: Android's display service then never comes up, nor Android."""
     if os.name == "nt" or not shutil.which("bash") or not hasattr(socket, "AF_UNIX"):

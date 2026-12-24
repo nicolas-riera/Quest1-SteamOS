@@ -13,7 +13,7 @@ chmod +x "$D/test_share"
 
 say "what is there"
 uname -r; ls -ld /vendor /vendor/lib64/hw/vulkan.msm8998.so; sha256sum "$D"/test_share* "$D"/libVk* /vendor/lib64/hw/vulkan.msm8998.so
-cat /home/steamos/.local/share/lepton-q1/blobs.txt; cat /data/vendor/gpu/qgl_config.txt | grep -v '^;'; grep -E "MemAvail|SwapFree" /proc/meminfo
+cat /data/vendor/gpu/qgl_config.txt | grep -v '^;'; grep -E "MemAvail|SwapFree" /proc/meminfo
 ls -la /run/user/1000/ | grep wayland
 python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/user/1000/wayland-lepton"); print("a compositor answers")' 2>&1 | tail -n 1
 

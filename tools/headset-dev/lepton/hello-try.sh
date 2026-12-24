@@ -39,8 +39,10 @@ if start_android 90 dev "${BLOB[@]}"; then
 		[ $dead -lt 2 ] || { say "the application is gone"; break; }
 	done
 	say "the application: $drew times 5 s of drawing"
+	# of a crash, the thread that crashed only: "pid: ..., tid: ..." begins each
 	X /system/bin/logcat -d -v threadtime |
-		grep -a -E "hello_xr:|quest1_compat|quest1_hal|OpenXR-Loader: (Error|Warning)|DEBUG  |libc  .*Fatal" | tail -n 250
+		grep -a -E "hello_xr:|quest1_compat|quest1_hal|OpenXR-Loader: (Error|Warning)|F DEBUG  |libc  .*Fatal" |
+		awk '/F DEBUG .* tid: /{n++} !/F DEBUG/ || n < 2' | tail -n 250
 fi
 say "vrcompositor meanwhile"; tail -c +"$((from + 1))" "$L" | tail -n 60 | cut -c1-220
 android_said "beside SteamVR"

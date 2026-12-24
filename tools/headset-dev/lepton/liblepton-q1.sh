@@ -138,8 +138,10 @@ if q1_wrap setup_podman_mounts; then
 fi
 
 # Our library at the name Lepton's property asks for (ro.hardware.vulkan=adreno), Meta's driver beside it under its own, where ours looks
-# for it, bound read-only from the headset's /vendor; and the libraries it needs (blobs.txt, lepton-check.sh writes it), only those the image has not itself: a library
-# of Android 11 is never replaced by Android 10's.
+# for it, bound read-only from the headset's /vendor; and the libraries it opens. The last one is its shader compiler, opened with the
+# first shader only: a list made from what vrcompositor had open missed it (its shaders come from a cache), and hello_xr died in its
+# first pipeline (2026-12-24). A library that the image has itself is never replaced.
+Q1_BLOBS=(libgsl.so libadreno_utils.so libllvm-glnext.so libllvm-qgl.so)
 q1_blob_mounts() {
 	local v=/vendor/lib64 root=${LEPTON_DIR}/../images/rootfs f
 	q1_find_hal || exit 1
@@ -147,11 +149,11 @@ q1_blob_mounts() {
 	podman_mount_entry "$v/hw/vulkan.msm8998.so" /vendor/lib64/hw/vulkan.msm8998.so ro
 	# the driver's own switches, as SteamVR has them here (device/qgl_config.txt: the extensions it hides otherwise)
 	podman_mount_entry_optional /data/vendor/gpu/qgl_config.txt /data/vendor/gpu/qgl_config.txt ro
-	while read -r f; do
-		if [[ -n "$f" && -e "$v/$f" && ! -e "$root/vendor/lib64/$f" && ! -e "$root/system/lib64/$f" ]]; then
+	for f in "${Q1_BLOBS[@]}"; do
+		if [[ ! -e "$root/vendor/lib64/$f" && ! -e "$root/system/lib64/$f" ]]; then
 			podman_mount_entry "$v/$f" "/vendor/lib64/$f" ro
 		fi
-	done <"${Q1_LEPTON_BLOBS:-$HOME/.local/share/lepton-q1/blobs.txt}"
+	done
 }
 
 if q1_wrap setup_props; then
