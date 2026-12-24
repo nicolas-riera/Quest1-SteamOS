@@ -1,4 +1,4 @@
-// quest1_walls.h: the play area's bounds ("walls") of SteamVR drawn with an app's picture (quest1_walls.c, quest1_walls_draw.c): which
+// quest1_walls.h: the play area's bounds ("walls") of SteamVR drawn with an app's or a stream's picture (quest1_walls.c, quest1_walls_draw.c): which
 // draws they are, what each needs, where it lies in the picture, and when it is sure enough to take them out of vrcompositor's own pass.
 // No Vulkan in here: test_walls.c checks it on the PC (tests/test_native.py).
 //
@@ -73,7 +73,8 @@ struct q1w_list
 {
 	uint64_t cb;       //!< the command buffer they were recorded in, 0: free
 	uint64_t ns;
-	bool take;         //!< they are not in it: they go with the app's picture
+	bool take;         //!< they are not in it: they go with the picture
+	bool link;         //!< a frame of Steam Link VR's: the picture may be one that was shown before
 	bool stale;        //!< one of their buffers was written again after it was drawn from
 	bool cam[2];
 	struct qbd_cam eye[2]; //!< the eye's camera, when `cam`
@@ -158,7 +159,7 @@ static inline bool q1w_within(const float a[16], const float b[16], const float 
 	return deg <= max_deg && m <= max_m; // (not a number: false)
 }
 
-//! A frame with walls whose picture was copied, as one that carries them would be: its `way`, seen from the eye at `at`
+//! A frame with walls whose picture carries them, or would: its `way`, seen from the eye at `at`
 static inline void q1w_look(struct q1w_room *s, const float way[16], const float at[3], uint64_t now)
 {
 	static const float nothing[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -186,7 +187,7 @@ static inline void q1w_look(struct q1w_room *s, const float way[16], const float
 //! A frame with walls that could not carry them
 static inline void q1w_unfit(struct q1w_room *s) { s->steady = 0; }
 
-//! Whether the next frame's walls go with the app's picture
+//! Whether the next frame's walls go with the picture
 static inline bool q1w_ready(const struct q1w_room *s, uint64_t now) { return s->known && now >= s->hold_ns; }
 
 //! They were taken out of a frame, and its picture did not come: vrcompositor draws them for a second, then two, four, eight.
@@ -199,6 +200,18 @@ static inline void q1w_failed(struct q1w_room *s, uint64_t now)
 	s->bad += s->bad < 3;
 	s->steady = 0;
 }
+
+// --- a stream's pictures, shown for several frames ------------------------------------------------------------------------
+//
+// An app's picture is copied in each frame, a stream's when a new one came, often in every second frame only. What a picture has over it, it
+// keeps: a frame that shows it again has its walls already. Whether the frame gets a new one is not known yet when vrcompositor draws them.
+// So they are left out of its eyes only when the picture shown last has them, whichever it will be then: a new one gets them too. The first
+// one gets them in a frame that has vrcompositor's as well, when they are at their faintest.
+
+#define Q1W_OLD_NS 100000000ull //!< a picture older than this: the stream waits, the head does not. vrcompositor draws them where they are now
+
+//! Whether a picture that got its walls at `since` (0: it has none) still stands for them
+static inline bool q1w_carried(uint64_t since, uint64_t now) { return since && now >= since && now - since < Q1W_OLD_NS; }
 
 // --- where they lie in the picture ----------------------------------------------------------------------------------------
 
@@ -217,10 +230,56 @@ struct q1w_view
 	float px;      //!< the picture's pixels to one of vrcompositor's render: the lines are as wide as they were there
 };
 
-//! `way`: q1w_way's; eye_w x eye_h: the picture in the buffer, with Q1_APP_EDGE rows more on both sides, which is what the viewport covers;
-//! `px`: q1w_list's. False: the uniforms are not what they should be.
-static inline bool q1w_view_from(struct q1w_view *v, const struct q1w_pic *p, const float way[16], uint32_t eye_w, uint32_t eye_h, float px)
+//! A part of the buffer that shows something of a half's picture: `of` (u0, v0, u1, v1, as q1w_pic's uv has them) in w x h pixels at x, y
+struct q1w_part
 {
+	uint8_t half;
+	float of[4];
+	uint32_t x, y, w, h;
+	struct q1w_view v;
+};
+
+//! An app's two eyes, one over the other, with Q1_APP_EDGE rows more on both sides
+static inline uint32_t q1w_app_parts(struct q1w_part p[2], const uint32_t eye[2])
+{
+	const float edge = (float)Q1_APP_EDGE / (float)eye[1];
+	for (int k = 0; k < 2; k++) {
+		const struct q1w_part t = {(uint8_t)k, {0, -edge, 1, 1 + edge}, 0, q1_app_row(k, eye[1]) - Q1_APP_EDGE, eye[0], eye[1] + 2 * Q1_APP_EDGE};
+		p[k] = t;
+	}
+	return 2;
+}
+
+//! One rectangle of a stream's buffer of w x h (0..1) that shows the part `of` of its half's picture. False: not one.
+static inline bool q1w_part_at(struct q1w_part *p, int half, const float of[4], const float at[4], uint32_t w, uint32_t h)
+{
+	memset(p, 0, sizeof(*p));
+	p->half = (uint8_t)half;
+	memcpy(p->of, of, sizeof(p->of));
+	const float x0 = at[0] * (float)w, y0 = at[1] * (float)h, x1 = at[2] * (float)w, y1 = at[3] * (float)h;
+	if (!(x0 > -0.5f && y0 > -0.5f && x1 < (float)w + 0.5f && y1 < (float)h + 0.5f && x1 - x0 >= 1 && y1 - y0 >= 1))
+		return false;
+	p->x = (uint32_t)(x0 + 0.5f), p->y = (uint32_t)(y0 + 0.5f);
+	p->w = (uint32_t)(x1 + 0.5f) - p->x, p->h = (uint32_t)(y1 + 0.5f) - p->y;
+	return true;
+}
+
+//! Steam Link VR's picture of one half: its wide view (`uv`), and the sharp inset (`tile`) that Monado puts over the part `place` of it
+//! (place[2] <= place[0]: none). The number of parts, 0: not as known.
+static inline uint32_t q1w_link_parts(struct q1w_part p[2], int half, const float uv[4], const float place[4], const float tile[4], uint32_t w, uint32_t h)
+{
+	const float wide[4] = {fminf(uv[0], uv[2]), fminf(uv[1], uv[3]), fmaxf(uv[0], uv[2]), fmaxf(uv[1], uv[3])};
+	if (!q1w_part_at(&p[0], half, wide, wide, w, h))
+		return 0;
+	if (!(place[2] > place[0]))
+		return 1;
+	return place[3] > place[1] && q1w_part_at(&p[1], half, place, tile, w, h) ? 2 : 0;
+}
+
+//! Into t->v, for the half's picture p. `way`: q1w_way's; `px`: q1w_list's. False: the uniforms are not what they should be.
+static inline bool q1w_view_from(struct q1w_part *t, const struct q1w_pic *p, const float way[16], float px)
+{
+	struct q1w_view *v = &t->v;
 	const float *P = p->proj, *W = p->view;
 	for (int i = 0; i < 16; i++)
 		if (!isfinite(P[i]) || !isfinite(W[i]) || !isfinite(way[i]))
@@ -228,7 +287,7 @@ static inline bool q1w_view_from(struct q1w_view *v, const struct q1w_pic *p, co
 	for (int i = 0; i < 4; i++) // an affine view, w = -z
 		if (fabsf(W[4 * i + 3] - (i == 3)) > 1e-3f || fabsf(P[4 * i + 3] + (i == 2)) > 1e-3f)
 			return false;
-	if (fabsf(P[0]) < 0.01f || fabsf(P[5]) < 0.01f || fabsf(P[12]) > 1e-3f || fabsf(P[13]) > 1e-3f || !eye_w || !eye_h || !(px > 0))
+	if (fabsf(P[0]) < 0.01f || fabsf(P[5]) < 0.01f || fabsf(P[12]) > 1e-3f || fabsf(P[13]) > 1e-3f || !(px > 0))
 		return false;
 	float V[16], C[12]; // the walls' room to the picture's eye, and to x, y, w
 	for (int r = 0; r < 4; r++)
@@ -248,17 +307,17 @@ static inline bool q1w_view_from(struct q1w_view *v, const struct q1w_pic *p, co
 		return false;
 	for (int i = 0; i < 3; i++)
 		v->eye[i] = -(bc[i] * a[3] + ca[i] * b[3] + ab[i] * c[3]) / det;
-	// the picture's clip coordinates to its texture's (y up there, v from uv[1] to uv[3]), and those to the viewport, some rows higher
-	const float du = p->uv[2] - p->uv[0], dv = p->uv[3] - p->uv[1], grow = (float)eye_h / (float)(eye_h + 2 * Q1_APP_EDGE);
-	if (!(fabsf(du) > 0.01f) || !(fabsf(dv) > 0.01f))
+	// the picture's clip coordinates to its texture's (y up there, v from uv[1] to uv[3]), and those to the part's own
+	const float du = p->uv[2] - p->uv[0], dv = p->uv[3] - p->uv[1], sx = 1 / (t->of[2] - t->of[0]), sy = 1 / (t->of[3] - t->of[1]);
+	if (!(fabsf(du) > 0.01f) || !(fabsf(dv) > 0.01f) || !(sx > 0 && sx < 100) || !(sy > 0 && sy < 100))
 		return false;
 	for (int i = 0; i < 3; i++) {
-		v->at[i] = du * a[i] + (p->uv[0] + p->uv[2] - 1) * c[i];
-		v->at[3 + i] = grow * (-dv * b[i] + (p->uv[1] + p->uv[3] - 1) * c[i]);
+		v->at[i] = sx * (du * a[i] + (p->uv[0] + p->uv[2] - t->of[0] - t->of[2]) * c[i]);
+		v->at[3 + i] = sy * (-dv * b[i] + (p->uv[1] + p->uv[3] - t->of[1] - t->of[3]) * c[i]);
 		v->at[6 + i] = c[i];
 	}
 	// (not under 0.7: a line's soft edges would be less than a pixel and a half)
-	v->px = fminf(1.5f, fmaxf(0.7f, fabsf(P[0] * du) * 0.5f * (float)eye_w / px));
+	v->px = fminf(2.5f, fmaxf(0.7f, fabsf(P[0] * du) * sx * 0.5f * (float)t->w / px));
 	return isfinite(v->eye[0]) && isfinite(v->eye[1]) && isfinite(v->eye[2]);
 }
 

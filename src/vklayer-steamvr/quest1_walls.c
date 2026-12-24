@@ -1,4 +1,4 @@
-// quest1_walls: SteamVR's play area bounds taken out of vrcompositor's eyes, for the copy of an app's picture (quest1_walls_draw.c).
+// quest1_walls: SteamVR's play area bounds taken out of vrcompositor's eyes, for the copy of an app's or a stream's picture (quest1_walls_draw.c).
 // Part of quest1_scanout.c (included by quest1_scanout_cmds.c, after quest1_backdrop.c: one translation unit with quest1_compat.c).
 //
 // Near an edge of the play area SteamVR draws its walls over the app: 45 meshes an eye, lines all over the view. An app's picture goes to
@@ -9,10 +9,16 @@
 // Now their draws are noted as vrcompositor records them and left out, and made again at the submit over the app's picture, in the pass that
 // copies it. The eyes then hold nothing, as without walls.
 //
+// Steam Link VR's picture the same way (2026-12-24; its frames had the walls' cost too: Monado's warp 5.2 ms of GPU instead of 3.0, and ~3 ms more of
+// vrcompositor's). Its copy is in vrcompositor's own commands (qcp_record), so the walls are drawn right after them, into each wide view and each
+// sharp inset. A frame that shows a picture again has them already: quest1_walls.h, "a stream's pictures". Not over a picture that the PC keys for
+// the room view: Monado takes its colour as the key, and would make the lines transparent, or tint them. Those are vrcompositor's.
+//
 // The walls keep people from hitting real ones. Twice a replacement of them drew nothing and nobody had looked (docs/streaming.md, "The play
 // area's bounds are SteamVR's again"). So vrcompositor draws them itself as long as anything is not as known: SteamVR's shaders by their code,
 // the pipeline's state, the uniforms, the way from their room to the picture's (quest1_walls.h), a copy in each of the frames before. A frame
 // whose copy then does not come shows the last picture, which has them, and the next ones are vrcompositor's again.
+// So does a stream that waits: its last picture has them where they were (Q1W_OLD_NS).
 
 #include "quest1_walls.h"
 
@@ -30,6 +36,7 @@ static struct
 static _Atomic unsigned qw_noted; //!< lists in use: none almost always
 
 static uint8_t qd_pipeline_walls(VkPipeline p); // quest1_compat_pipelines.c
+static bool qmc_walls_carried(void);             // quest1_compose.c
 
 //! Call with qw.lock held.
 static struct q1w_list *qw_find(VkCommandBuffer cb)
@@ -108,15 +115,16 @@ static bool qw_uniforms(VkCommandBuffer cb, float vs[Q1W_UNIFORMS], float fs[Q1W
 	return have[0] && have[1];
 }
 
-//! Before an indexed draw: true when it is one of the walls' and goes with the app's picture, not into the eye.
+//! Before an indexed draw: true when it is one of the walls' and goes with the picture, not into the eye.
 static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t first, int32_t base, uint32_t first_instance)
 {
 	if (!qs_scene_w)
 		return false;
 	pthread_mutex_lock(&qs_cbst_lock);
 	const typeof(qs_cbst[0]) *e = qs_cbst_get(cb, false);
-	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->own && e->eye >= 0 && e->eye <= 1;
+	const bool ours = e && e->walls && e->in_run && e->redirect && e->compose && e->eye >= 0 && e->eye <= 1;
 	const int eye = ours ? e->eye : 0;
+	const bool link = ours && !e->own;
 	struct q1w_draw d = {.n = n, .first = first, .base = base};
 	if (ours) {
 		d.kind = e->walls;
@@ -163,7 +171,8 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 			memset(l, 0, offsetof(struct q1w_list, d));
 			l->cb = (uint64_t)cb;
 			l->ns = t;
-			l->take = q1w_ready(&qw.room, t);
+			l->link = link;
+			l->take = q1w_ready(&qw.room, t) && (!link || qmc_walls_carried()); // (qw.lock, then qmc.lock: never the other way)
 			atomic_fetch_add(&qw_noted, 1);
 		}
 	}
@@ -189,9 +198,9 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
 	return take;
 }
 
-//! At the submit of cb, whose app's picture is (`can`) copied into a buffer that can carry them: its walls, and in `v` where they lie in each
-//! half's picture `p`. NULL: none, or vrcompositor drew them.
-static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p[2], const uint32_t eye[2], bool can, struct q1w_view v[2])
+//! At the submit of cb, whose picture is (`can`) copied into a buffer that can carry them: its walls, and where they lie in each of the n parts
+//! of the halves' pictures `p` (n 0: a picture shown again, only looked at). NULL: none, or vrcompositor drew them.
+static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p[2], struct q1w_part *part, uint32_t n, bool can)
 {
 	if (!atomic_load(&qw_noted))
 		return NULL;
@@ -224,16 +233,17 @@ static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p
 		q1w_look(&qw.room, way[one], at, t);
 		const float *w = qw.room.known ? qw.room.way : way[one];
 		bool ok = true;
-		for (int k = 0; k < 2 && ok; k++)
-			if (l->n[k])
-				ok = q1w_view_from(&v[k], &p[k], w, eye[0], eye[1], l->px[k]);
+		for (uint32_t i = 0; i < n && ok; i++)
+			if (l->n[part[i].half])
+				ok = q1w_view_from(&part[i], &p[part[i].half], w, l->px[part[i].half]);
 		if (!ok) {
 			q1w_unfit(&qw.room);
 			qw.unfit = "the picture's uniforms";
 		} else if (!qw.room.known) {
 			qw.unfit = "frames do not agree on their room yet";
 		}
-		out = ok && l->take ? l : NULL;
+		// (a stream's first picture with them is one of a frame that has them already)
+		out = ok && (l->take || (l->link && q1w_ready(&qw.room, t))) ? l : NULL;
 	} else if (l) {
 		q1w_unfit(&qw.room);
 	}
@@ -244,13 +254,13 @@ static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p
 		static int logged;
 		if (logged++ < 20)
 			LOG("the play area's walls: %s (%u + %u meshes; their room to the picture's: %.2f degrees, %.3f m)\n",
-			    now_known ? "drawn with the app's picture from the next frame on" : "vrcompositor draws them until frames agree on their room again",
+			    now_known ? "drawn with the picture from the next frame on" : "vrcompositor draws them until frames agree on their room again",
 			    l->n[0], l->n[1], deg, m);
 	}
 	return out;
 }
 
-//! After it: cb is submitted, its walls `drawn` over the picture or not
+//! After it: cb is submitted, the picture it shows has its walls (`drawn`) or not
 static void qw_done(VkCommandBuffer cb, bool drawn)
 {
 	if (!atomic_load(&qw_noted))
@@ -261,7 +271,7 @@ static void qw_done(VkCommandBuffer cb, bool drawn)
 	if (failed)
 		q1w_failed(&qw.room, now_ns());
 	qw.failed += failed;
-	qw.frames += l && drawn;
+	qw.frames += l && l->take && drawn;
 	if (l)
 		qw_free(l);
 	pthread_mutex_unlock(&qw.lock);

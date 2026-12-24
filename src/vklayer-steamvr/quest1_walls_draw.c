@@ -1,4 +1,4 @@
-// quest1_walls_draw: SteamVR's play area bounds over an app's picture, at the end of its copy (quest1_walls.c says why and when).
+// quest1_walls_draw: SteamVR's play area bounds over an app's or a stream's picture, after its copy (quest1_walls.c says why and when).
 // Part of quest1_appcopy.c (included by it: one translation unit with quest1_compat.c).
 //
 // vrcompositor blends them in linear light, over nothing, and Monado puts that over the picture in linear light too. So they are blended here
@@ -10,11 +10,12 @@
 
 #define QWD_PASS 16 // meshes in a pass: Monado's warp gets the GPU between two (qcp_record)
 
-//! What a copy has drawn over it
+//! What a picture has drawn over it: an app's two eyes, or a stream's two wide views with their insets
 struct qwd_over
 {
 	const struct q1w_list *l;
-	struct q1w_view v[2];
+	uint32_t n;
+	struct q1w_part part[4];
 	VkFramebuffer fb; //!< the buffer's sRGB view
 };
 
@@ -108,8 +109,8 @@ static bool qwd_init(struct device *d, VkDevice device)
 	return qwd.ok;
 }
 
-//! Eye k's walls, into the open command buffer of the copy
-static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_over *o, int k, uint32_t w, const uint32_t eye[2])
+//! Part t's walls, into an open command buffer that has the picture
+static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_over *o, const struct q1w_part *t)
 {
 	static PFN_vkCmdBeginRenderPass begin;
 	static PFN_vkCmdEndRenderPass end;
@@ -133,16 +134,16 @@ static void qwd_record(struct device *d, VkCommandBuffer cb, const struct qwd_ov
 		draw = F(CmdDrawIndexed);
 	}
 #undef F
-	const uint32_t y0 = q1_app_row(k, eye[1]) - Q1_APP_EDGE, rows = eye[1] + 2 * Q1_APP_EDGE;
-	const VkRect2D area = {{0, (int32_t)y0}, {w, rows}};
-	const VkViewport v = {0, (float)y0, (float)w, (float)rows, 0, 1};
+	const int k = t->half;
+	const VkRect2D area = {{(int32_t)t->x, (int32_t)t->y}, {t->w, t->h}};
+	const VkViewport v = {(float)t->x, (float)t->y, (float)t->w, (float)t->h, 0, 1};
 	const VkRenderPassBeginInfo ri = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, qwd.rp, o->fb, area, 0, NULL};
 	unsigned in = 0;
 	int bound = Q1W_NONE;
 	for (uint32_t i = 0; i < o->l->n[k]; i++) {
 		const struct q1w_draw *m = &o->l->d[k][i];
 		struct q1w_push p;
-		q1w_push_from(&p, &m->m, &o->v[k]);
+		q1w_push_from(&p, &m->m, &t->v);
 		if (m->boxed && !q1w_seen(&p, m->lo, m->hi))
 			continue;
 		if (in == QWD_PASS) {

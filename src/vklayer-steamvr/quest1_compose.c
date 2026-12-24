@@ -50,8 +50,9 @@ struct qmc_buf
 	VkDeviceMemory mem;
 	VkImageView view;
 	VkFramebuffer fb;
-	VkImageView srgb_view; //!< an app's: for the walls over it (quest1_walls_draw.c), or none
+	VkImageView srgb_view; //!< for the walls over its picture (quest1_walls_draw.c), or none
 	VkFramebuffer srgb_fb;
+	uint64_t walls_ns;     //!< a stream's: when its picture got them, 0: it has none
 	int fd;
 	uint32_t stride_px;
 	bool ubwc;
@@ -77,6 +78,7 @@ static struct
 	uint64_t failed_ns; //!< when it failed: tried again QMC_IDLE_NS later
 	uint32_t w, h;              //!< the buffers' size
 	int latest;                 //!< the buffer of the last picture copied for a composited frame, -1
+	VkCommandBuffer fresh_cb;   //!< a stream's: the command buffer it was copied in
 	int img_buf[QD_MAX_IMAGES]; //!< the buffer each swapchain image's frame shows, -1
 	unsigned sent;              //!< buffers handed to Monado on socket sent_sock - 1
 	int sent_sock;
@@ -154,16 +156,16 @@ static void qmc_buf_free(struct device *d, VkDevice device, struct qmc_buf *b)
 	b->fd = -1;
 }
 
-//! One more buffer of w x h, `app`: for an app's picture (render thread). Call with qmc.lock held.
-static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h, bool app)
+//! One more buffer of w x h (render thread). Call with qmc.lock held.
+static bool qmc_make_locked(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 {
 	struct device *d = sc->d;
 	VkDevice device = sc->device;
-	const VkRenderPass own = app || !qcs.rp ? qap_pass(d, device) : VK_NULL_HANDLE; // (makes what the copy needs)
+	const VkRenderPass own = qap_pass(d, device); // (makes what an app's copy and the walls need)
 	const VkRenderPass rp = qmc.n >= Q1D_LINK_BUFS ? VK_NULL_HANDLE : qcs.rp ? qcs.rp : own;
 	if (!rp)
 		return false;
-	const bool walls = app && qwd.ok; // (seen as sRGB too, as the eyes' own buffers are: the same bytes for Monado)
+	const bool walls = qwd.ok; // (seen as sRGB too, as the eyes' own buffers are: the same bytes for Monado)
 	const VkFormat formats[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB};
 	const VkImageFormatListCreateInfo fl = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, 2, formats};
 	VkExternalMemoryImageCreateInfo emi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, walls ? &fl : NULL};
@@ -253,7 +255,7 @@ static void qmc_release_locked(struct qd_swapchain *sc)
 //! At an eye's first pass with a stream running (render thread): whether this frame is composited by Monado. A buffer
 //! for its copy must be free now (made if needed): the copy comes later in the frame, when the eyes' passes can no
 //! longer go back to vrcompositor's images.
-static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h, bool app)
+static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h)
 {
 	// Remote Play's spectator no longer turns it off (2026-12-16, issue #101): Monado's copy for it composites the
 	// picture too (comp_window_mdp_spect.c), where vrcompositor's distortion pass cost the headset ~2 fps and showed
@@ -271,7 +273,7 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h, bool 
 		qmc.failed = false; // (with buffers made, qmc_release_locked clears it once they go)
 	bool ok = !qmc.failed && fits;
 	if (ok && qmc_free_locked() < 0)
-		ok = qmc_make_locked(sc, w, h, app);
+		ok = qmc_make_locked(sc, w, h);
 	if (ok)
 		qmc.want_ns = now_ns();
 	const uint32_t bh = qmc.h;
@@ -287,7 +289,7 @@ static bool qmc_want_size(struct qd_swapchain *sc, uint32_t w, uint32_t h, bool 
 
 static bool qmc_want(struct qd_swapchain *sc)
 {
-	return qmc_want_size(sc, atomic_load(&qcp_frame_w), atomic_load(&qcp_frame_h), false);
+	return qmc_want_size(sc, atomic_load(&qcp_frame_w), atomic_load(&qcp_frame_h));
 }
 
 //! The same for a frame of an app of the headset's own.
@@ -298,7 +300,7 @@ static bool qap_want(struct qd_swapchain *sc)
 	const bool ready = qap_showing() && q1_app_ready(&qap.app, now_ns());
 	q1_app_size(qap.app.w, qap.app.h, qs_scene_w, qs_scene_h, eye, buf);
 	pthread_mutex_unlock(&qap.lock);
-	if (!ready || !qmc_want_size(sc, buf[0], buf[1], true))
+	if (!ready || !qmc_want_size(sc, buf[0], buf[1]))
 		return false;
 	memcpy(qap.eye, eye, sizeof(eye)); // (the render thread's own)
 	return true;
@@ -375,12 +377,14 @@ static void qmc_source_locked(bool app)
 	memset(&qmc.kv, 0, sizeof(qmc.kv));
 }
 
-//! The copy of the frame's picture into buffer s is recorded: frames from now on show it.
-static void qmc_copied(int s)
+//! The copy of the frame's picture into buffer s is recorded in cb: frames from now on show it.
+static void qmc_copied(VkCommandBuffer cb, int s)
 {
 	pthread_mutex_lock(&qmc.lock);
 	qmc_source_locked(false);
 	qmc.latest = s;
+	qmc.b[s].walls_ns = 0;
+	qmc.fresh_cb = cb;
 	pthread_mutex_unlock(&qmc.lock);
 }
 
@@ -400,7 +404,20 @@ static void qmc_cb_begin(VkCommandBuffer cb)
 	for (unsigned i = 0; i < 16; i++)
 		if (qmc.cap[i].cb == cb)
 			qmc.cap[i].cb = VK_NULL_HANDLE;
+	if (qmc.fresh_cb == cb)
+		qmc.fresh_cb = VK_NULL_HANDLE;
 	pthread_mutex_unlock(&qmc.lock);
+}
+
+//! As vrcompositor draws the walls into a stream's frame: whether the picture shown last has them, and a new one could (quest1_walls.h).
+static bool qmc_walls_carried(void)
+{
+	if (qcp_stream_keyed())
+		return false;
+	pthread_mutex_lock(&qmc.lock);
+	const bool r = !qmc.of_app && qmc.latest >= 0 && q1w_carried(qmc.b[qmc.latest].walls_ns, now_ns());
+	pthread_mutex_unlock(&qmc.lock);
+	return r;
 }
 
 //! vkCmdCopyBuffer: small copies are noted (binding 3 of the distortion pass is filled that way each frame).
@@ -717,7 +734,8 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	}
 	if (!tex[0].view || !tex[1].view || !fb)
 		return false;
-	over.l = qw_over(cb, pic, eye, qwd.ok && over.fb, over.v);
+	over.n = q1w_app_parts(over.part, eye);
+	over.l = qw_over(cb, pic, over.part, over.n, qwd.ok && over.fb);
 	*extra = qap_record(d, fb, w, h, eye, tex, !st->srgb, over.l ? &over : NULL);
 	if (!*extra)
 		return false;
@@ -725,6 +743,45 @@ static bool qap_submit(struct device *d, VkCommandBuffer cb, const struct qap_te
 	st->srgb = 1; // (encoded by the copy when it was not)
 	st->buf = s;
 	return true;
+}
+
+//! The frame of command buffer cb, a stream's, at its submit: the walls that vrcompositor drew in it, or left out, over its picture if that is a
+//! new one; the command buffer for it in *extra. st: the frame's, with the views it shows; pic: with its own eyes' poses.
+static void qmc_walls(struct device *d, VkCommandBuffer cb, struct q1w_pic pic[2], const struct q1d_stream *st, VkCommandBuffer *extra)
+{
+	static struct q1w_pic seen[2]; // (the render thread's: a frame without a view of the picture shows it where it was last seen, qmc_keep_view)
+	for (int h = 0; h < 2; h++) {
+		if (pic[h].have && pic[h].proj[0] != 0 && pic[h].uv[2] != pic[h].uv[0]) {
+			seen[h] = pic[h];
+		} else if (pic[h].have && seen[h].have) {
+			memcpy(seen[h].pose, pic[h].pose, sizeof(pic[h].pose));
+			pic[h] = seen[h];
+		}
+	}
+	if (!atomic_load(&qw_noted))
+		return;
+	const int s = st->buf;
+	pthread_mutex_lock(&qmc.lock);
+	const bool there = s >= 0 && (unsigned)s < qmc.n, fresh = there && qmc.fresh_cb == cb && qmc.latest == s;
+	struct qwd_over over = {.fb = there ? qmc.b[s].srgb_fb : VK_NULL_HANDLE};
+	bool drawn = there && qmc.b[s].walls_ns;
+	const uint32_t w = qmc.w, h = qmc.h;
+	pthread_mutex_unlock(&qmc.lock);
+	bool can = there && qwd.ok && over.fb && st->srgb && !st->key && !qcp_stream_keyed();
+	for (int k = 0; k < 2 && can && fresh; k++) {
+		const uint32_t n = q1w_link_parts(&over.part[over.n], k, st->half[k].uv, st->half[k].place, st->half[k].tile, w, h);
+		can = n > 0;
+		over.n += n;
+	}
+	over.l = qw_over(cb, pic, over.part, over.n, can);
+	if (fresh && over.l && !*extra) {
+		*extra = qap_over(d, &over);
+		drawn = *extra != VK_NULL_HANDLE;
+		pthread_mutex_lock(&qmc.lock);
+		qmc.b[s].walls_ns = drawn ? now_ns() : 0;
+		pthread_mutex_unlock(&qmc.lock);
+	}
+	qw_done(cb, drawn);
 }
 
 //! A frame of an app whose picture was not found: made one of the last picture, with no view of it (qmc_keep_view has the last).
@@ -742,7 +799,8 @@ static void qmc_last(struct q1d_stream *st)
 }
 
 //! vkQueueSubmit, after the stream pose's snapshots are settled (qsp_submit): the parameters of each composited frame
-//! in these command buffers, for its Q1D_FRAME. An app's picture is copied by a command buffer to run after submits[*at]'s: returned.
+//! in these command buffers, for its Q1D_FRAME. An app's picture is copied, and a stream's gets its walls, by a command buffer to run after
+//! submits[*at]'s: returned.
 static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint32_t *at)
 {
 	VkCommandBuffer extra = VK_NULL_HANDLE;
@@ -804,10 +862,10 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 					st.buf = -1;
 					break;
 				}
+				qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
 				if (cap.app) {
 					const uint32_t slot = qmc_slot(L, B);
 					tex[h] = qap_of_set(hc->set, slot);
-					qw_pic(&pic[h], hc->frame, L, B, &st.half[h]);
 					have_app[h] = st.half[h].inside[2] > 0.0f && st.half[h].inside[3] > 0.0f;
 					static unsigned missing;
 					if (have_app[h] && !tex[h].view && missing++ < 12) {
@@ -823,8 +881,18 @@ static VkCommandBuffer qmc_submit(uint32_t n, const VkSubmitInfo *submits, uint3
 				if (!cap.empty && !cap.app)
 					qer_cover(cap.idx, h, &st.half[h]);
 			}
-			if (cap.look || !cap.app)
-				qw_done(cb, false); // (none, but in a frame that became a stream's)
+			if (cap.look)
+				qw_done(cb, false); // (none)
+			else if (!cap.app) {
+				VkCommandBuffer cbx = VK_NULL_HANDLE;
+				if (!extra)
+					qmc_walls(device_of(cb), cb, pic, &st, &cbx);
+				qw_done(cb, false); // (nothing, after it)
+				if (cbx) {
+					extra = cbx;
+					*at = s;
+				}
+			}
 			if (cap.look) {
 				if (st.buf >= 0 && have_app[0] && have_app[1])
 					qap_looked(tex);

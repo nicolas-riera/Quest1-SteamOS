@@ -1,5 +1,6 @@
 // test_walls_gpu.c: SteamVR's play area bounds over the copy of an app's picture (quest1_walls_draw.c) on any Vulkan driver: the lines are where
-// they should be and as bright, the picture around them is the one that was copied, in both eyes. Exits 77 without a driver. Built and run by
+// they should be and as bright, the picture around them is the one that was copied, in both eyes; and over a stream's, in its wide views and in
+// their sharp insets. Exits 77 without a driver. Built and run by
 // tests/test_app_picture.py.
 //
 // With the folder of SteamVR's own shaders as its argument (resources/shaders/vulkan of an installed SteamVR 2.19.3, on no server of ours) it
@@ -329,7 +330,20 @@ int main(int argc, char **argv)
 	}
 
 	static struct q1w_list l;
-	struct qwd_over over = {.l = &l};
+	struct qwd_over over = {.l = &l}, link = {.l = &l};
+	over.n = q1w_app_parts(over.part, eye);
+	// Steam Link VR's buffer: each eye's inset over its wide view
+	enum { LW = 512, LH = 4 * LW };
+	const float place[4] = {.3f, .3f, .7f, .7f}; // of the wide view
+	float uv[2][4], at[2][4], tile[2][4];
+	for (int k = 0; k < 2; k++) {
+		const float top = .25f + .5f * (float)k;
+		const float u_[4] = {0, top, 1, top + .25f}, a_[4] = {place[0], top + .25f * place[1], place[2], top + .25f * place[3]}, t_[4] = {0, top - .25f, 1, top};
+		memcpy(uv[k], u_, sizeof(u_)), memcpy(at[k], a_, sizeof(a_)), memcpy(tile[k], t_, sizeof(t_));
+		link.n += q1w_link_parts(&link.part[link.n], k, uv[k], at[k], tile[k], LW, LH);
+	}
+	if (link.n != 4)
+		return printf("no parts\n"), 1;
 	const float one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 	float u[2][156];
 	for (int k = 0; k < 2; k++) {
@@ -337,7 +351,10 @@ int main(int argc, char **argv)
 		struct q1w_pic pic = {.have = true, .uv = {0, 0, 1, 1}};
 		turned(u[k] + 16, pic.view);
 		turned(u[k] + 32, pic.proj);
-		if (!q1w_view_from(&over.v[k], &pic, one, eye[0], eye[1], u[k][32] * .5f * W))
+		if (!q1w_view_from(&over.part[k], &pic, one, u[k][32] * .5f * W))
+			return printf("no view\n"), 1;
+		memcpy(pic.uv, uv[k], sizeof(pic.uv));
+		if (!q1w_view_from(&link.part[2 * k], &pic, one, u[k][32] * .5f * W) || !q1w_view_from(&link.part[2 * k + 1], &pic, one, u[k][32] * .5f * W))
 			return printf("no view\n"), 1;
 		for (int m = 0; m < MESHES; m++) {
 			struct q1w_draw w = {.vb = (uint64_t)vb[m], .ib = (uint64_t)ib[m], .index_type = VK_INDEX_TYPE_UINT16, .n = count[m],
@@ -436,6 +453,64 @@ int main(int argc, char **argv)
 			printf("  SteamVR's own shaders: %d pixels of walls, %d of the picture differ by more than 4, the most by %d\n", lines, off, worst);
 			failed |= off > lines / 100;
 		}
+	}
+
+	// a stream's picture, grey, copied by somebody else: the middle of the line without dashes in the wide views and in the insets
+	const VkImage lout = image(LW, LH, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+	const VkImageView lv = view(lout, VK_FORMAT_R8G8B8A8_SRGB);
+	const VkFramebufferCreateInfo lf = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, qwd.rp, 1, &lv, LW, LH, 1};
+	OK(vkCreateFramebuffer(dev, &lf, NULL, &link.fb));
+	void *lp;
+	const VkBuffer lb = buffer(4 * LW * LH, &lp);
+	VkCommandBuffer cb[3] = {commands()};
+	const VkClearColorValue grey = {{.25f, .25f, .25f, 1}};
+	const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+	barrier(cb[0], lout, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+	vkCmdClearColorImage(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &whole);
+	barrier(cb[0], lout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+	OK(vkEndCommandBuffer(cb[0]));
+	cb[1] = qap_over(&d, &link);
+	if (!cb[1])
+		return printf("a stream's: not recorded\n"), 1;
+	cb[2] = commands();
+	const VkBufferImageCopy lo_ = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0}, {LW, LH, 1}};
+	vkCmdCopyImageToBuffer(cb[2], lout, VK_IMAGE_LAYOUT_GENERAL, lb, 1, &lo_);
+	OK(vkEndCommandBuffer(cb[2]));
+	run(3, cb);
+	dump("link", lp, LW, LH);
+	for (uint32_t i = 0; i < link.n; i++) {
+		const struct q1w_part *t = &link.part[i];
+		const uint8_t *e = (const uint8_t *)lp + 4 * t->y * LW;
+		const float *m = u[t->half];
+		int plain = 0, bad = 0, seen = 0, wide = 0;
+		for (uint32_t k = 0; k < t->w * t->h; k++)
+			plain += abs(e[4 * k] - 64) <= 1 && abs(e[4 * k + 1] - 64) <= 1 && e[4 * k + 3] == 255;
+		for (float y = .5f; y < 2.4f; y += .03f) {
+			const float q[4] = {.02f, y + .1f, -1.2f, 1};
+			float a[4], b[4];
+			for (int r = 0; r < 4; r++)
+				a[r] = m[16 + 4 * r] * q[0] + m[17 + 4 * r] * q[1] + m[18 + 4 * r] * q[2] + m[19 + 4 * r];
+			for (int r = 0; r < 4; r++)
+				b[r] = m[32 + 4 * r] * a[0] + m[33 + 4 * r] * a[1] + m[34 + 4 * r] * a[2] + m[35 + 4 * r] * a[3];
+			float x = .5f + .5f * b[0] / b[3], v = .5f - .5f * b[1] / b[3];
+			if (i & 1)
+				x = (x - place[0]) / (place[2] - place[0]), v = (v - place[1]) / (place[3] - place[1]);
+			const int px = (int)(x * LW), row = (int)(v * LW);
+			if (px < 8 || px >= LW - 8 || row < 0 || row >= LW)
+				continue;
+			seen++;
+			const float al = colour[3] * sqrtf(1.4f / sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]));
+			const float want = 255 * enc(dec(64 / 255.f) * (1 - al) + colour[1] * al);
+			float most = 0;
+			for (int j = -1; j < 2; j++)
+				most = fmaxf(most, (float)e[4 * (row * LW + px + j) + 1]);
+			bad += fabsf(most - want) > 12;
+			for (int j = -8; j < 8; j++)
+				wide += abs(e[4 * (row * LW + px + j) + 1] - 64) > 8;
+		}
+		printf("a stream's %s, eye %d: %d of %u pixels the picture's, %d of %d places of the line another colour, %.1f pixels wide (%.2f of an eye's)\n",
+		       i & 1 ? "inset" : "wide view", t->half, plain, t->w * t->h, bad, seen, seen ? (float)wide / (float)seen : 0, t->v.px);
+		failed |= plain < (int)(t->w * t->h / 2) || plain == (int)(t->w * t->h) || bad * 3 > seen || seen < 15;
 	}
 	return failed;
 }

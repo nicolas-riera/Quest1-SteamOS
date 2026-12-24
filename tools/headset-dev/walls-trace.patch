@@ -1,50 +1,67 @@
-# Test-only patch for the SteamVR layer (src/vklayer-steamvr; never commit it applied): the play area's walls over an app's picture
-# (quest1_walls.c, docs/quest-games.md "The play area's walls"). `patch -p1` it, build.sh, install the .so. Once a second, in
-# /tmp/quest1-compat-vrcompositor.log ("walls:"): the meshes, their first one's uniforms, the two eyes and the way between their rooms.
+# Test-only patch for the SteamVR layer (src/vklayer-steamvr; never commit it applied): the play area's walls over an app's or a stream's picture
+# (quest1_walls.c, docs/quest-games.md "The play area's walls"). `patch -p1` it, build.sh, install the .so. About once a second, in
+# /tmp/quest1-compat-vrcompositor.log ("walls:"): the meshes, their first one's uniforms, the eyes and the way between their rooms.
 # "vrcwalls" in /tmp/quest1-layer (written as steamos): vrcompositor draws them itself, to compare on one boot.
-diff --git a/src/vklayer-steamvr/quest1_backdrop.c b/src/vklayer-steamvr/quest1_backdrop.c
-index 77c6b3c..6c19214 100644
---- a/src/vklayer-steamvr/quest1_backdrop.c
-+++ b/src/vklayer-steamvr/quest1_backdrop.c
-@@ -179,7 +179,7 @@ static struct
- 	_Atomic unsigned n_frame, n_draw, n_keep, n_all, n_full;
- } qbd = {PTHREAD_MUTEX_INITIALIZER, .eye = {{.cur = -1}, {.cur = -1}}};
- 
--static _Atomic bool qer_is_off, qpg_is_off;
-+static _Atomic bool qer_is_off, qpg_is_off, qw_is_off;
- struct q1d_page_half;
- static bool qpg_cut(VkCommandBuffer cb, const typeof(qs_cbst[0]) *s, const float *rect, float depth, const float *mesh, bool curved,
-                     struct q1d_page_half *p); // quest1_pagecut.c
-@@ -203,6 +203,7 @@ static bool qbd_off(void)
- 		off = strstr(b, "nobackdrop") != NULL;
- 		qer_is_off = strstr(b, "wholeeye") != NULL;
- 		qpg_is_off = strstr(b, "drawpage") != NULL;
-+		qw_is_off = strstr(b, "vrcwalls") != NULL;
- 	}
- 	return off;
- }
-diff --git a/src/vklayer-steamvr/quest1_walls.c b/src/vklayer-steamvr/quest1_walls.c
-index 168997a..46c065d 100644
+--- a/src/vklayer-steamvr/quest1_compose.c
++++ b/src/vklayer-steamvr/quest1_compose.c
+@@ -761,6 +761,10 @@
+ 	if (!atomic_load(&qw_noted))
+ 		return;
+ 	const int s = st->buf;
++	static unsigned told;
++	if (told++ % 104 == 0)
++		LOG("walls: the stream's: buffer %d, key %u, sRGB %u, scale %.2f %.2f %.2f, after it %.2f %.2f %.2f, floor %.3f, empty %u\n", s, st->key, st->srgb,
++		    st->scale[0], st->scale[1], st->scale[2], st->post[0], st->post[1], st->post[2], st->floor_, st->empty);
+ 	pthread_mutex_lock(&qmc.lock);
+ 	const bool there = s >= 0 && (unsigned)s < qmc.n, fresh = there && qmc.fresh_cb == cb && qmc.latest == s;
+ 	struct qwd_over over = {.fb = there ? qmc.b[s].srgb_fb : VK_NULL_HANDLE};
 --- a/src/vklayer-steamvr/quest1_walls.c
 +++ b/src/vklayer-steamvr/quest1_walls.c
-@@ -163,7 +163,8 @@ static bool qw_draw(VkCommandBuffer cb, uint32_t n, uint32_t instances, uint32_t
- 			memset(l, 0, offsetof(struct q1w_list, d));
+@@ -38,6 +38,25 @@
+ static uint8_t qd_pipeline_walls(VkPipeline p); // quest1_compat_pipelines.c
+ static bool qmc_walls_carried(void);             // quest1_compose.c
+ 
++//! "vrcwalls" in /tmp/quest1-layer: vrcompositor draws them, read once a second
++static bool qw_off(void)
++{
++	static _Atomic uint64_t checked;
++	static _Atomic bool off;
++	const uint64_t t = now_ns();
++	if (t - checked > 1000000000ull) {
++		checked = t;
++		char b[256] = {0};
++		FILE *f = fopen("/tmp/quest1-layer", "r");
++		if (f) {
++			b[fread(b, 1, sizeof(b) - 1, f)] = 0;
++			fclose(f);
++		}
++		off = strstr(b, "vrcwalls") != NULL;
++	}
++	return off;
++}
++
+ //! Call with qw.lock held.
+ static struct q1w_list *qw_find(VkCommandBuffer cb)
+ {
+@@ -172,7 +191,7 @@
  			l->cb = (uint64_t)cb;
  			l->ns = t;
--			l->take = q1w_ready(&qw.room, t);
-+			qbd_off();
-+			l->take = q1w_ready(&qw.room, t) && !qw_is_off;
+ 			l->link = link;
+-			l->take = q1w_ready(&qw.room, t) && (!link || qmc_walls_carried()); // (qw.lock, then qmc.lock: never the other way)
++			l->take = q1w_ready(&qw.room, t) && (!link || qmc_walls_carried()) && !qw_off();
  			atomic_fetch_add(&qw_noted, 1);
  		}
  	}
-@@ -220,6 +221,43 @@ static const struct q1w_list *qw_over(VkCommandBuffer cb, const struct q1w_pic p
+@@ -229,6 +248,43 @@
  	if (l)
  		qw.unfit = !can ? "no buffer for them" : l->stale ? "a mesh was written again" : !fit ? "the eyes do not agree" : NULL;
  	const bool was = qw.room.known;
 +	static unsigned seen;
-+	if (l && seen++ % 72 == 0) {
-+		LOG("walls: take %d can %d stale %d fit %d known %d steady %u\n", l->take, can, l->stale, fit, qw.room.known, qw.room.steady);
-+		for (int k = 0; k < 2; k++) {
++	if (l && seen++ % 104 == 0) {
++		LOG("walls: %s take %d can %d parts %u stale %d fit %d known %d steady %u\n", l->link ? "a stream's" : "an app's", l->take, can, n, l->stale, fit,
++		    qw.room.known, qw.room.steady);
++		for (uint32_t i = 0; i < n; i++) {
++			const int k = part[i].half;
 +			if (!l->n[k])
 +				continue;
 +			float deg, m, w[16];
@@ -53,31 +70,38 @@ index 168997a..46c065d 100644
 +			const struct q1w_draw *f = &l->d[k][0];
 +			const struct qbd_cam *c = &l->eye[k];
 +			unsigned boxed = 0, lines = 0, idx = 0, seen_n = 0;
-+			struct q1w_view tv;
-+			const bool vok = q1w_view_from(&tv, &p[k], w, eye[0], eye[1], l->px[k]);
-+			for (uint32_t i = 0; i < l->n[k]; i++) {
++			struct q1w_part tv = part[i];
++			const bool vok = q1w_view_from(&tv, &p[k], w, l->px[k]);
++			for (uint32_t j = 0; j < l->n[k]; j++) {
 +				struct q1w_push pu;
-+				boxed += l->d[k][i].boxed, lines += l->d[k][i].kind == Q1W_LINES, idx += l->d[k][i].n;
++				boxed += l->d[k][j].boxed, lines += l->d[k][j].kind == Q1W_LINES, idx += l->d[k][j].n;
 +				if (vok) {
-+					q1w_push_from(&pu, &l->d[k][i].m, &tv);
-+					seen_n += !l->d[k][i].boxed || q1w_seen(&pu, l->d[k][i].lo, l->d[k][i].hi);
++					q1w_push_from(&pu, &l->d[k][j].m, &tv.v);
++					seen_n += !l->d[k][j].boxed || q1w_seen(&pu, l->d[k][j].lo, l->d[k][j].hi);
 +				}
 +			}
-+			LOG("walls: half %d: %u meshes (%u lines, %u boxed, %u in view), %u indices, way %.3f deg %.4f m [%.4f %.4f %.4f %.3f | %.4f %.4f %.4f %.3f | "
-+			    "%.4f %.4f %.4f %.3f]\n", k, l->n[k], lines, boxed, seen_n, idx, deg, m, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9],
-+			    w[10], w[11]);
++			LOG("walls: half %d, %u,%u %ux%u of %.3f %.3f %.3f %.3f: %u meshes (%u lines, %u boxed, %u in view), %u indices, way %.3f deg %.4f m\n", k, tv.x,
++			    tv.y, tv.w, tv.h, tv.of[0], tv.of[1], tv.of[2], tv.of[3], l->n[k], lines, boxed, seen_n, idx, deg, m);
 +			LOG("walls:   eye %.3f %.3f %.3f, its projection %.3f %.3f %.3f %.3f; picture's %.3f %.3f %.3f %.3f (w %.2f), uv %.3f %.3f %.3f %.3f, "
 +			    "view ok %d, its eye %.3f %.3f %.3f, px %.2f\n", at[0], at[1], at[2], c->proj[0], c->proj[2], c->proj[5], c->proj[6], p[k].proj[0],
-+			    p[k].proj[8], p[k].proj[5], p[k].proj[9], p[k].proj[11], p[k].uv[0], p[k].uv[1], p[k].uv[2], p[k].uv[3], vok, tv.eye[0], tv.eye[1],
-+			    tv.eye[2], tv.px);
-+			LOG("walls:   first: kind %d, %u indices of type %u, vertices +%llu, colour %.2f %.2f %.2f %.2f, uv %.2f %.2f %.2f %.2f %.2f %.2f, "
-+			    "model %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f, box %.2f %.2f %.2f to %.2f %.2f %.2f\n", f->kind, f->n,
-+			    f->index_type, (unsigned long long)f->vb_off, f->m.colour[0], f->m.colour[1], f->m.colour[2], f->m.colour[3], f->m.uv[0],
-+			    f->m.uv[1], f->m.uv[2], f->m.uv[3], f->m.uv[4], f->m.uv[5], f->m.model[0], f->m.model[1], f->m.model[2], f->m.model[3],
-+			    f->m.model[4], f->m.model[5], f->m.model[6], f->m.model[7], f->m.model[8], f->m.model[9], f->m.model[10], f->m.model[11],
-+			    f->lo[0], f->lo[1], f->lo[2], f->hi[0], f->hi[1], f->hi[2]);
++			    p[k].proj[8], p[k].proj[5], p[k].proj[9], p[k].proj[11], p[k].uv[0], p[k].uv[1], p[k].uv[2], p[k].uv[3], vok, tv.v.eye[0], tv.v.eye[1],
++			    tv.v.eye[2], tv.v.px);
++			LOG("walls:   first: kind %d, %u indices of type %u, vertices +%llu, colour %.2f %.2f %.2f %.2f, model %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | "
++			    "%.2f %.2f %.2f %.2f, box %.2f %.2f %.2f to %.2f %.2f %.2f\n", f->kind, f->n, f->index_type, (unsigned long long)f->vb_off, f->m.colour[0],
++			    f->m.colour[1], f->m.colour[2], f->m.colour[3], f->m.model[0], f->m.model[1], f->m.model[2], f->m.model[3], f->m.model[4], f->m.model[5],
++			    f->m.model[6], f->m.model[7], f->m.model[8], f->m.model[9], f->m.model[10], f->m.model[11], f->lo[0], f->lo[1], f->lo[2], f->hi[0],
++			    f->hi[1], f->hi[2]);
 +		}
 +	}
  	if (l && fit && one >= 0) {
  		q1w_look(&qw.room, way[one], at, t);
  		const float *w = qw.room.known ? qw.room.way : way[one];
+@@ -243,7 +299,7 @@
+ 			qw.unfit = "frames do not agree on their room yet";
+ 		}
+ 		// (a stream's first picture with them is one of a frame that has them already)
+-		out = ok && (l->take || (l->link && q1w_ready(&qw.room, t))) ? l : NULL;
++		out = ok && !qw_off() && (l->take || (l->link && q1w_ready(&qw.room, t))) ? l : NULL;
+ 	} else if (l) {
+ 		q1w_unfit(&qw.room);
+ 	}

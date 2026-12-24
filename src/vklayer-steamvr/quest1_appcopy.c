@@ -332,9 +332,36 @@ static VkCommandBuffer qap_record(struct device *d, VkFramebuffer fb, uint32_t w
 			first = false;
 		}
 		if (over && over->l->n[k]) {
-			qwd_record(d, cb, over, k, w, eye);
+			qwd_record(d, cb, over, &over->part[k]);
 			bind(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, qap.pipe[linear]);
 		}
 	}
+	return cb_end(cb) == VK_SUCCESS ? cb : VK_NULL_HANDLE;
+}
+
+//! What `over` draws on a picture that vrcompositor's command buffer copied, a stream's: the command buffer to run after it, VK_NULL_HANDLE when
+//! it cannot be recorded.
+static VkCommandBuffer qap_over(struct device *d, const struct qwd_over *over)
+{
+	const VkDevice device = d->handle;
+	pthread_mutex_lock(&qap.lock);
+	const bool ok = qap_init(d, device);
+	pthread_mutex_unlock(&qap.lock);
+	const unsigned idx = qap.next++ % QAP_FRAMES;
+	if (!ok || !qwd.ok)
+		return VK_NULL_HANDLE;
+	static PFN_vkBeginCommandBuffer cb_begin;
+	static PFN_vkEndCommandBuffer cb_end;
+	if (!cb_end) {
+		cb_begin = (PFN_vkBeginCommandBuffer)d->gdpa(device, "vkBeginCommandBuffer");
+		cb_end = (PFN_vkEndCommandBuffer)d->gdpa(device, "vkEndCommandBuffer");
+	}
+	const VkCommandBuffer cb = qap.cb[idx];
+	const VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
+	if (cb_begin(cb, &bi) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	for (uint32_t i = 0; i < over->n; i++)
+		if (over->l->n[over->part[i].half])
+			qwd_record(d, cb, over, &over->part[i]);
 	return cb_end(cb) == VK_SUCCESS ? cb : VK_NULL_HANDLE;
 }

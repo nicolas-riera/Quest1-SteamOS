@@ -91,11 +91,21 @@ static void places(void)
 		pose(u, rnd(-3, 3), rnd(-1, 1), 0, rnd(-2, 2), rnd(0, 2), rnd(-2, 2));
 		u[106] = u[107] = 1; // the texture coordinates as they are
 		struct q1w_mesh mesh;
-		struct q1w_view v;
-		struct q1w_push push;
-		const uint32_t w = 1216, h = 1344;
-		CHECK(q1w_mesh_from(&mesh, u, u) && q1w_view_from(&v, &pic, got, w, h, 800));
-		q1w_push_from(&push, &mesh, &v);
+		struct q1w_part part[2], in[2];
+		struct q1w_push push, wide, inset;
+		const uint32_t w = 1216, h = 1344, eye[2] = {w, h};
+		CHECK(q1w_app_parts(part, eye) == 2 && part[0].y == 0 && part[1].y == h + 2 * Q1_APP_EDGE && part[1].half == 1);
+		CHECK(q1w_mesh_from(&mesh, u, u) && q1w_view_from(&part[1], &pic, got, 800));
+		q1w_push_from(&push, &mesh, &part[1].v);
+		// the same picture as one of a stream's: its view in an atlas of 1024 x 4096, with a sharp inset
+		struct q1w_pic link = pic;
+		const float place[4] = {.2f, .8125f, .6f, .9375f}, tile[4] = {0, .5f, 1, .75f};
+		link.uv[0] = 0, link.uv[1] = .75f, link.uv[2] = 1, link.uv[3] = 1;
+		CHECK(q1w_link_parts(in, 1, link.uv, place, tile, 1024, 4096) == 2 && in[0].y == 3072 && in[1].y == 2048 && in[1].h == 1024 && in[1].half == 1);
+		CHECK(q1w_view_from(&in[0], &link, got, 800) && q1w_view_from(&in[1], &link, got, 800));
+		CHECK(fabsf(in[1].v.px - fmaxf(.7f, fminf(2.5f, P[0] * 512 / .4f / 800))) < 1e-4f);
+		q1w_push_from(&wide, &mesh, &in[0].v);
+		q1w_push_from(&inset, &mesh, &in[1].v);
 		for (int k = 0; k < 50; k++) {
 			const float p[4] = {rnd(-3, 3), rnd(-2, 2), rnd(-3, 3), 1};
 			float in_room[4], there[4], eye[4], clip[4], d[3], s[3];
@@ -120,6 +130,17 @@ static void places(void)
 			const float lo[3] = {p[0] - .02f, p[1] - .02f, p[2] - .02f}, hi[3] = {p[0] + .02f, p[1] + .02f, p[2] + .02f};
 			if (tu > 0 && tu < 1 && tv > 0 && tv < 1)
 				CHECK(q1w_seen(&push, lo, hi));
+			const struct q1w_push *two[2] = {&wide, &inset};
+			const float au = .5f + .5f * clip[0] / clip[3], av = .75f + .25f * (.5f - .5f * clip[1] / clip[3]); // its place in the atlas
+			for (int q = 0; q < 2; q++) {
+				const float *o = in[q].of;
+				for (int r = 0; r < 3; r++)
+					s[r] = two[q]->at[3 * r] * d[0] + two[q]->at[3 * r + 1] * d[1] + two[q]->at[3 * r + 2] * d[2];
+				const float x = .5f + .5f * s[0] / s[2], y = .5f + .5f * s[1] / s[2], tx = (au - o[0]) / (o[2] - o[0]), ty = (av - o[1]) / (o[3] - o[1]);
+				CHECK(fabsf(x - tx) < 1e-4f * (1 + fabsf(x)) && fabsf(y - ty) < 1e-4f * (1 + fabsf(y)));
+				if (tx > 0 && tx < 1 && ty > 0 && ty < 1)
+					CHECK(q1w_seen(two[q], lo, hi));
+			}
 		}
 		// what is behind the picture's eye, and far beside it, is not drawn
 		float back[4], from[16];
@@ -157,23 +178,36 @@ static void meshes(void)
 	CHECK(!q1w_mesh_from(&m, u, u));
 
 	// a picture that is not one: SteamVR's uniforms before an app's first, or another layout
-	struct q1w_view v;
+	struct q1w_part v[2];
+	const uint32_t eye[2] = {1000, 1000};
+	q1w_app_parts(v, eye);
 	struct q1w_pic p = {.have = true, .uv = {0, 0, 1, 1}};
 	float one[16];
 	pose(one, 0, 0, 0, 0, 0, 0);
-	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	CHECK(!q1w_view_from(v, &p, one, 800));
 	turned(projection, p.proj);
 	turned(one, p.view);
-	CHECK(q1w_view_from(&v, &p, one, 1000, 1000, 800));
-	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 0));
+	CHECK(q1w_view_from(v, &p, one, 800));
+	CHECK(!q1w_view_from(v, &p, one, 0));
 	p.uv[2] = 0;
-	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	CHECK(!q1w_view_from(v, &p, one, 800));
 	p.uv[2] = 1;
 	memcpy(p.proj, projection, sizeof(projection)); // (the other way round)
-	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	CHECK(!q1w_view_from(v, &p, one, 800));
 	turned(projection, p.proj);
 	p.view[0] = NAN;
-	CHECK(!q1w_view_from(&v, &p, one, 1000, 1000, 800));
+	CHECK(!q1w_view_from(v, &p, one, 800));
+
+	// a stream's parts: no inset, and views that are not in the buffer
+	const float wide[4] = {0, .25f, 1, .5f}, none[4] = {0}, place[4] = {.2f, .3f, .6f, .4f}, tile[4] = {0, 0, 1, .25f}, off[4] = {0, .9f, 1, 1.1f};
+	const float bad[4] = {0, NAN, 1, .5f}, thin[4] = {.2f, .4f, .6f, .4f};
+	CHECK(q1w_link_parts(v, 0, wide, none, none, 1024, 4096) == 1 && v[0].x == 0 && v[0].y == 1024 && v[0].w == 1024 && v[0].h == 1024);
+	CHECK(q1w_link_parts(v, 0, wide, place, tile, 1024, 4096) == 2 && v[1].y == 0 && v[1].of[1] == .3f);
+	CHECK(!q1w_link_parts(v, 0, none, none, none, 1024, 4096) && !q1w_link_parts(v, 0, off, none, none, 1024, 4096));
+	CHECK(!q1w_link_parts(v, 0, bad, none, none, 1024, 4096) && !q1w_link_parts(v, 0, wide, place, none, 1024, 4096));
+	CHECK(!q1w_link_parts(v, 0, wide, thin, tile, 1024, 4096));
+	// a picture has its walls for a while
+	CHECK(!q1w_carried(0, 5) && q1w_carried(5, 5) && q1w_carried(5, 4 + Q1W_OLD_NS) && !q1w_carried(5, 5 + Q1W_OLD_NS));
 
 	static struct q1w_list l;
 	l.n[1] = 2;

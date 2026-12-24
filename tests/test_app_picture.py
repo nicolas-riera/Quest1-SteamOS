@@ -41,7 +41,7 @@ def test_the_frames_submission(build_native, headers):
 
 
 def test_the_play_areas_walls(build_native, headers):
-    """SteamVR's walls go from vrcompositor's eye to the app's picture, and back to vrcompositor whenever something is not as known."""
+    """SteamVR's walls go from vrcompositor's eye to the app's or the stream's picture, and back to vrcompositor whenever something is not as known."""
     exe = build_native(FRAME.split("int main(void)")[0] + WALLS, lang="c", flags=[*headers, "-pthread", "-ldl", "-lm"])
     r = subprocess.run([exe], capture_output=True, text=True, timeout=20, env=dict(os.environ, QUEST1_DIRECT_SCANOUT="1"))
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
@@ -351,6 +351,7 @@ static const VkBuffer ub = (VkBuffer)0x7000;
 static float P[16] = {1, 0, .1f, 0, 0, .9f, -.05f, 0, 0, 0, -1, -.1f, 0, 0, -1, 0}, APP[16] = {.8f, 0, 0, 0, 0, .85f, 0, 0, 0, 0, -1, -.1f, 0, 0, -1, 0};
 static float u[2][156];
 static unsigned out; //!< meshes left out of vrcompositor's eyes, in the frame recorded last
+static bool linked; //!< the frames are a stream's
 
 //! A frame of vrcompositor's with the walls, up to its submit. `head`: where it looks; the app's picture is a little older
 static void record(float head)
@@ -387,7 +388,8 @@ static void record(float head)
         memcpy(L + 16 + 32 + h * 448 + 256, m, sizeof(m));
         pthread_mutex_lock(&qs_cbst_lock);
         typeof(qs_cbst[0]) *e = qs_cbst_get(cb, true);
-        e->in_run = e->redirect = e->compose = e->own = true;
+        e->in_run = e->redirect = e->compose = true;
+        e->own = !linked;
         e->eye = h;
         e->walls = Q1W_LINES;
         pthread_mutex_unlock(&qs_cbst_lock);
@@ -418,6 +420,120 @@ static void submitted(void)
     assert(!atomic_load(&qw_noted));
 }
 static void again(void) { qw.room.hold_ns = 0; }
+
+//! A stream's frame, up to its end: with a new picture in it or not, keyed or not. How many meshes were drawn over the picture
+static unsigned streamed(float head, bool fresh, uint32_t key, int *shown)
+{
+    static int idx;
+    const int i = idx++ % 4;
+    qmc_reserved(i);
+    record(head);
+    if (fresh) {
+        VkFramebuffer fb;
+        const int s = qmc_take(&fb);
+        assert(s >= 0);
+        qmc_copied(cb, s);
+    }
+    for (int e = 0; e < 2; e++) { // the wide views of the PC's atlas
+        float bd[16] = {0};
+        bd[1] = 0, bd[5] = .25f + .5f * e, bd[9] = 1, bd[13] = .5f + .5f * e;
+        bd[10] = .5f, bd[14] = .125f;
+        memcpy(L + 16 + 32 + e * 448 + 384, bd, sizeof(bd));
+    }
+    put(16 + 12, key);
+    drawn = 0;
+    frame(cb, i);
+    pthread_mutex_lock(&qmc.lock);
+    qmc.cap[0].app = qmc.cap[0].empty = false;
+    qmc.cap[0].buf = qmc.latest;
+    qmc.img_buf[i] = qmc.latest;
+    pthread_mutex_unlock(&qmc.lock);
+    const VkSubmitInfo s = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    assert(QueueSubmit(queue, 1, &s, VK_NULL_HANDLE) == VK_SUCCESS);
+    drain(dv);
+    assert(runs[0] == (drawn ? 2 : 1)); // (after vrcompositor's commands, or nothing at all)
+    memset(runs, 0, sizeof(runs));
+    atomic_store(&calls, 0);
+    assert(!atomic_load(&qw_noted) && qmc.params[i].buf == qmc.latest);
+    *shown = qmc.params[i].buf;
+    return drawn;
+}
+
+static int streams(void)
+{
+    linked = true;
+    memset(&qw.room, 0, sizeof(qw.room));
+    qmc.w = 1024, qmc.h = 4096;
+    for (int i = 0; i < 4; i++)
+        qmc.b[i].srgb_fb = (VkFramebuffer)(uintptr_t)(i + 11);
+    struct q1_views v = {.eyes = 2};
+    for (int e = 0; e < 2; e++) {
+        const float wide[4] = {0, .25f + .5f * e, 1, .5f + .5f * e}, inset[4] = {.3f, .32f + .5f * e, .7f, .42f + .5f * e};
+        memcpy(v.wide[e], wide, sizeof(wide));
+        memcpy(v.inset[e], inset, sizeof(inset));
+    }
+    qcp_set_picture_views(&v);
+    F[0][57] = F[1][57] = 1; // (sRGB values)
+    int a, b;
+    // vrcompositor's until the way is known, whatever is new; then a picture gets them that is shown with vrcompositor's still
+    unsigned n = 0;
+    for (int i = 0; i < Q1W_LEARN - 1; i++) {
+        n += streamed(.3f, i % 2, 0, &a);
+        assert(out == 0);
+    }
+    assert(n == 0);
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES && out == 0);
+    // from then on none in the eyes: a new picture gets its own, in the wide views and in the insets, one shown again has them
+    for (int i = 0; i < 12; i++) {
+        const bool fresh = i % 3 == 2;
+        assert(streamed(.3f + .1f * i, fresh, 0, &b) == (fresh ? 4 * MESHES : 0));
+        assert(out == 2 * MESHES && (a != b) == fresh && !qw.room.bad);
+        a = b;
+    }
+    // the wide view's and the inset's own places for the same point: the inset shows that part of the wide view, larger
+    for (int h = 0; h < 2; h++) {
+        const struct q1w_push *w = &pushed[2 * h * MESHES], *s = &pushed[(2 * h + 1) * MESHES];
+        const float d[3] = {.3f, -.2f, -1};
+        float x[2][3];
+        for (int i = 0; i < 3; i++) {
+            x[0][i] = w->at[3 * i] * d[0] + w->at[3 * i + 1] * d[1] + w->at[3 * i + 2] * d[2];
+            x[1][i] = s->at[3 * i] * d[0] + s->at[3 * i + 1] * d[1] + s->at[3 * i + 2] * d[2];
+        }
+        const float u = .5f + .5f * x[0][0] / x[0][2], t = .25f + .25f * (.5f + .5f * x[0][1] / x[0][2]);
+        assert(fabsf((u - .3f) / .4f - (.5f + .5f * x[1][0] / x[1][2])) < 1e-3f && fabsf((t - .32f) / .1f - (.5f + .5f * x[1][1] / x[1][2])) < 1e-3f);
+        assert(!memcmp(w->model, s->model, sizeof(w->model)) && s->px > 1.5f * w->px);
+    }
+    // the stream waits: vrcompositor draws them where they are now, over the old picture, until a new one has them
+    qmc.b[qmc.latest].walls_ns -= Q1W_OLD_NS;
+    assert(streamed(.3f, false, 0, &a) == 0 && out == 0);
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES && out == 0);
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES && out == 2 * MESHES);
+    // a picture without them (they were not shown then): the same
+    qmc.b[qmc.latest].walls_ns = 0;
+    assert(streamed(.3f, false, 0, &a) == 0 && out == 0);
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES && out == 0);
+    // the PC keys it: nothing over it. The one frame that did not know goes without, then they are vrcompositor's
+    assert(streamed(.3f, true, 2, &a) == 0 && out == 2 * MESHES);
+    for (int i = 0; i < 5; i++)
+        assert(streamed(.3f, i % 2, 2, &a) == 0 && out == 0);
+    again();
+    for (int i = 0; i < 5; i++)
+        assert(streamed(.3f, i % 2, 2, &a) == 0 && out == 0);
+    // no longer
+    assert(streamed(.3f, true, 0, &a) == 4 * MESHES);
+    // an app's picture has none of a stream's
+    for (int i = 0; i < 2 * Q1W_LEARN; i++)
+        streamed(.3f, true, 0, &a);
+    assert(out == 2 * MESHES && qmc_walls_carried());
+    qmc.of_app = true;
+    assert(!qmc_walls_carried());
+    qmc.of_app = false;
+    // a buffer without its sRGB view
+    for (int i = 0; i < 4; i++)
+        qmc.b[i].srgb_fb = VK_NULL_HANDLE;
+    assert(streamed(.3f, true, 0, &a) == 0 && streamed(.3f, true, 0, &a) == 0 && out == 0);
+    return 0;
+}
 
 static uint8_t kind_of(uint64_t vs, uint64_t fs, VkBlendFactor src, uint32_t stride)
 {
@@ -569,11 +685,8 @@ int main(void)
     submitted();
     again();
 
-    // a frame that vrcompositor composites itself, a stream's, more meshes than there is room for
+    // a frame that vrcompositor composites itself, more meshes than there is room for
     record(.3f);
-    qs_cbst_get(cb, true)->own = false;
-    assert(!qw_draw(cb, 60, 1, 0, 0, 0));
-    qs_cbst_get(cb, true)->own = true;
     qs_cbst_get(cb, true)->compose = false;
     assert(!qw_draw(cb, 60, 1, 0, 0, 0));
     qs_cbst_get(cb, true)->compose = true;
@@ -599,6 +712,8 @@ int main(void)
     assert(drawn == 0);
     record(.3f);
     assert(out == 0);
+    qw_cb_begin(cb);
+    assert(streams() == 0);
     printf("ok\n");
     return 0;
 }
