@@ -4,7 +4,9 @@ import importlib.util
 import os
 import re
 import shutil
+import socket
 import subprocess
+import sys
 
 import pytest
 
@@ -103,6 +105,35 @@ def test_the_applications_vulkan_layer(root, tmp_path):
     # a name Android's loader passes by, a file that is not there: every vkCreateInstance would fail
     assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(other)) is None
     assert layer(root, tmp_path, Q1_LEPTON_LAYER=str(tmp_path / "libVkLayer_x.so")) is None
+
+
+def test_a_dead_compositors_socket_is_not_taken_for_a_live_one(root, tmp_path):
+    """The file stays when the guard kills weston: Android's display service then never comes up, nor Android."""
+    if os.name == "nt" or not shutil.which("bash") or not hasattr(socket, "AF_UNIX"):
+        pytest.skip("needs a Linux bash")
+    run, tool, bins = tmp_path / "r", tmp_path / "Lepton", tmp_path / "bin"
+    for d in (run, tool / "images" / "rootfs", tool / "liblepton", bins):
+        d.mkdir(parents=True)
+    path = str(run / "wayland-lepton")
+    dead = socket.socket(socket.AF_UNIX)
+    dead.bind(path)
+    dead.close()
+    ask = "python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"%s\")'" % path
+    listen = ("import os, socket, time\nif os.path.exists('%s'): os.unlink('%s')\ns = socket.socket(socket.AF_UNIX)\ns.bind('%s')\n"
+              "s.listen()\ntime.sleep(20)\n" % (path, path, path))
+    for f, text in ((tool / "lepton", "#!/bin/sh\n%s && echo connected\n" % ask), (tool / "liblepton" / "liblepton.sh", ""),
+                    (bins / "weston", "#!%s\n%s" % (sys.executable, listen))):
+        f.write_text(text)
+        f.chmod(0o755)
+    env = dict(os.environ, HOME=str(tmp_path), XDG_RUNTIME_DIR=str(run), LEPTON_Q1_SOURCE=str(tool), PATH="%s:%s" % (bins, os.environ["PATH"]))
+    go = lambda: subprocess.run(["bash", os.path.join(root, HERE, "lepton-q1"), "start", "dev"], env=env, text=True,
+                                capture_output=True, timeout=60)
+    r = go()
+    assert r.returncode == 0 and "connected" in r.stdout, r.stderr
+    os.unlink(path)
+    (bins / "weston").write_text("#!/bin/sh\necho no display >&2\nexit 1\n")
+    r = go()
+    assert r.returncode == 1 and "no display" in r.stderr
 
 
 def test_a_release_kernel_has_nothing_of_it(root):

@@ -173,6 +173,20 @@ What a failure of 6 to 8 says:
 | `SIGSYS` in logcat | the filter: the line has the call's number |
 | `hello_xr` stops at `xrCreateInstance` or a "timed out contacting vrserver" | SteamVR's sockets, not this layer: `Q1_LEPTON_NET=host`? |
 
+**Steps 5 to 7 in one go**: Steam and SteamVR stopped, `bash $D/blob-try.sh` as root, under 4 minutes. It runs the test on SteamOS alone, then Android with
+Meta's driver and the test in it, then the same as Steam would start it; or, when Android does not start, once in software to tell whose fault it is. Everything goes to one
+file, `/userdata/lepton-prep/blob-try-DATE.txt`, whose last lines are the result.
+
+### On the headset, 2026-12-24
+
+- **1 to 4 as expected**, Lepton 3.3.11: the test kernel with tracking, Wi-Fi, Steam and SteamVR as before; "refused, as it should be"; Android up in ~30 s, 520 to 600 MB
+  in the unit, 2269 MB still available.
+- **5 stopped, and it was not the driver**: with `Q1_LEPTON_GPU=blob` Android never came up, 60 processes and 518 MB that did not move. Its log has no error of Vulkan, the driver or
+  the linker. It has "hwcomposer: failed to open wayland connection" every 5 s: no display service, so SurfaceFlinger waits for it and all the rest for SurfaceFlinger. `lepton-q1`
+  looked whether the file of the Wayland socket was there, and the file stays when the guard ends an experiment and weston with it: the most likely cause [G], as the start after
+  step 4 found it. It now asks the socket for an answer, starts weston when there is none, and stops with weston's own words when that fails (`tests/test_lepton_prep.py`).
+- Android itself draws in software in both modes (the log: "Google SwiftShader"); only an application that asks for Vulkan gets Meta's driver. That stays so.
+
 Stop at the first step that does not give what is expected; 1 to 7 need no one in the headset. With the Quest 2 port's numbers (Open Brush at
 72 fps on an Adreno 650), 72 on this GPU is not promised.
 
