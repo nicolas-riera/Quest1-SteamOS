@@ -275,6 +275,34 @@ the submit over the copy of the game's picture. The eyes then hold nothing, and 
 The walls are what keeps people from hitting real ones, and two replacements before drew nothing without anybody noticing ([streaming.md](streaming.md), "The play area's bounds
 are SteamVR's again"). To be looked at in a snapshot and worn before the cost is. `tools/headset-dev/walls-trace.patch` has a switch to compare on one boot.
 
+### The wait at a frame's start (2026-12-24)
+
+Beat Saber in a song had 44.8 frames a second at 90 Hz, exactly half, with the CPU and the GPU half idle. In the trace [M]: `xrBeginFrame` came back 5.9 ms after a vsync, the game drew for 12.5 ms, and ended its frame 9.4 ms into
+the next period; SteamVR let the next one begin only 5.9 ms into the one after. It stood still for 7.4 of every 22 ms.
+
+So the engine asks SteamVR for the next frame (its wait and its begin) as soon as one has ended, on a thread of its own, and the game goes on at once with the time that frame will have, a period later (patch 23, `encore/next_frame.h`).
+It meets the answer when it ends the frame, so no more than one is ever on its way. A song at each rate, the walls shown, two windows of 10 s, one run each [M]; late is a frame of over 1.5 periods, the 1 % low is 1000 / the 99th percentile:
+
+| | frames a second | 1 % low | late in 10 s |
+| --- | ---: | ---: | ---: |
+| 72 Hz, in turn | 71.4, 71.5 | 54 | 5, 2 |
+| 72 Hz, beside the wait | 71.8, 71.9 | 60 | 1, 0 |
+| 90 Hz, in turn | 44.8, 44.9 | 36 to 38 | all |
+| 90 Hz, beside the wait | 56.8, 57.6 | 43 | 44 % |
+| 104 Hz, in turn | 51.8, 51.7 | 40 to 41 | all |
+| 104 Hz, beside the wait | 57.9, 57.5 | 47 to 48 | 89 % |
+
+**90 and 104 Hz are out of this CPU's reach in Beat Saber.** From a frame's begin to its end are 13.7 ms beside the wait (11.7 in turn), its main and render threads mostly one after the other: some 70 frames a second at the best. Of the main thread's
+time 63 % is the game's own code, 13 % the engine's, 12 % the kernel's; of the render thread's 41 % is Qualcomm's OpenGL, 19 % the game's, 18 % the engine's; both at 0.3 instructions a cycle, waiting for memory whose clock is at its top [M].
+72 Hz is what Horizon OS ran it at.
+
+So a game goes on beside the wait only when it keeps the rate that way (`Drawing`): not when it draws for longer than a period, and then SteamVR's order gives it every second vsync, evenly, where 57 at 90 Hz were 11 and 22 ms in turn; not when it is
+quick, and has younger poses in turn; not when SteamVR takes long to accept its pictures, the GPU being behind; and not under the dashboard, where the first form had 33.5 frames a second at 104 Hz against 37.9 in turn. That form also never went back
+to the plain order once it had left it, which may be why; no trace was taken there [G]. **The rule is not measured on the headset yet**, nor the spectator's view.
+
+**CPU 7.** The frame threads run realtime on CPUs 4 to 6 with SteamVR's, Monado's, the tracking's and the audio's, 86 % busy in a song at 90 Hz. The thread that waits for the frames has CPU 7 now (patch 21, `encore/frame_thread.h`): it stood ready without
+a CPU for 9.0 % of the time, and does for 0.2 [M]. That alone changed nothing at 90 Hz: 44.9 frames a second, both ways [M].
+
 ### An exception's cost (2026-12-24)
 
 Beat Saber was pressed into the menu in the middle of a song's start, and threw some 30 `NullReferenceException` in each frame from then on: 47 ms a frame, 20 frames a second. Each cost 1.5 ms [M, perf: 47 % of
@@ -293,13 +321,17 @@ The engine works out the same from SteamVR's angles, which are Meta's own here [
 **QuakeQuest's picture in three quarters of the lens' width is the game's own.** While it plays its demo, and in its menu, it draws on a screen of 2 by 1.5 m, 1.5 m away (`SCREEN_COORDS` and `modelScreen` in its v1.4.1 `QuakeQuest_SurfaceView.c`), over a colour of 1 % red: the dark red that reaches the edges of the lens in the snapshots [R].
 A game that is played fills the view.
 
+**The size of an eye is a multiple of what a game is told** (Venture's `eye_scale`): Beat Saber renders 1.206 times as much, so it is told 1008x1114 to render 1216x1344. It shows its start at 1.0 for 15 s. A start that ended in these wrote 1.003 down, the next one was told
+1216x1344 and asked for 1472x1616, which vrcompositor could not allocate ("Failed to allocate new VRCompositor image"): "Unable to submit Oculus frame", and no picture any more [M, 2026-12-24]. Less than what is known is written down only after 90 s now (patch 25,
+`encore/eye_size.h`) [T].
+
 ## What Horizon OS did for a game, and what is done here
 
 | Horizon OS on this headset | Here |
 | --- | --- |
 | An eye of 1216x1344, 72 Hz | the same eye, set by `encore-cli` [R]; the rate is the headset's, 72, 90 or 104 Hz. Until 2026-12-24 `encore-cli` held games at 72 whatever the panels did (`VENTURE_FRAME_RATE`) |
 | `vrapi_SetClockLevels`, `XR_EXT_performance_settings`: CPU 0-4 = big cores held at 979, 1344, 1651, 1958, 2304 MHz; GPU 0-5 = 257, 342, 414, 515, 670, 710 MHz (`powerhint.json`) [R] | nothing to raise: while the panels are on, Monado holds the big cores at 1651 MHz at least, and more under load, and the GPU's governor is `performance` ([performance.md](performance.md)). A game that asks for less does not get less: warmer, not slower |
-| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | the threads that wait for and end the display's frames take `SCHED_FIFO` 1 after 72 frames (patch 21), below SteamVR's and the audio's; the rest is at nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`, whose group keeps a tenth of the time for the others |
+| Marked main and render threads `SCHED_FIFO` 48 on CPUs 4-7 (`threadpolicy.conf`, ELEVATED) [R; G that a game's go there] | the threads that wait for and end the display's frames take `SCHED_FIFO` 1 after 72 frames (patch 21), below SteamVR's and the audio's, and the one that waits has CPU 7; the rest is at nice -10, which `steam.service` allows; CPUs 4-7 by `device/holo-cpuset.sh`, whose group keeps a tenth of the time for the others |
 | The game in front: `schedtune` boost of top-app [R] | a cpu cgroup of its own, weight 4096, as Steam's interface has (`q1-cpuset`, new) |
 | Fixed foveation, levels 0 to 4 | the same numbers, read in the last runtime for the Quest 1 (`libvrapiimpl.so`): sharp within 20x26, 17x19 or 13x14 degrees of the lens' middle, then falling to 1/8 or less. OpenGL games, on the own driver only |
 | Dynamic foveation (the level follows the GPU's load) | the level asked for, always |
@@ -597,6 +629,9 @@ stream, the messages a game may show. Licence notices are as they were.
 **The dashboard closes at the game's first frame** (`patches/17-dashboard.patch`, `vrdash close`): left open, the game ran at 7 to
 12 fps. Once a start: the player may open it over the game. `vrdash hide` does not close it since SteamVR 2.19, so the system button
 is pressed through our driver (`/tmp/quest1-ctrl-press`), only when the dashboard is open.
+
+**A frame limit (#65).** Steam's quick menu has gamescope's (`fps_limit`), and nothing for VR in its pages. SteamVR's own is "framesToThrottle", in its dashboard's page and, for each application, in vrcompositor (read under the application's key, with
+`additionalFramesToPredict`) [R]. Not tried with a game yet.
 
 ## The start of a game
 

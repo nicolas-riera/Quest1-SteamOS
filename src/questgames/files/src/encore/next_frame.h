@@ -19,24 +19,41 @@
 #include <utility>
 
 namespace encore {
-// How long a game draws, from its frame's begin to its end, and whether that is too long to wait in between. A quick game keeps the
-// plain order: it loses nothing by waiting, and has younger poses.
+// How long a game draws, from its frame's begin to its end, and whether it goes on beside the wait. It does when it can keep the
+// display's rate that way and not otherwise:
+// - quick: it loses nothing by waiting, and has younger poses;
+// - drawing for longer than a period: it cannot have every vsync. SteamVR's plain order then gives it every second one, evenly; beside
+//   the wait it had 57 frames a second at 90 Hz, 11 and 22 ms in turn, which is seen as trembling;
+// - pictures that SteamVR takes long to accept: the GPU is behind, and more of them on their way do not make it faster.
 class Drawing {
  public:
   void took(std::int64_t ns) {
-    ns = ns < 0 ? 0 : ns > 100'000'000 ? 100'000'000 : ns;  // a hitch is no average
-    average_ = average_ ? (average_ * 7 + ns) / 8 : ns;
+    add(average_, ns);
+    if (plain_for_ > 0) --plain_for_;
   }
-  bool too_long_to_wait(std::int64_t period) {
+  void ended(std::int64_t ns) { add(end_, ns); }
+  bool goes_on(std::int64_t period) {
     if (period <= 0) return false;
-    return too_long_ = average_ > period * (too_long_ ? 7 : 9) / 20;
+    const bool too_long = average_ * 100 > period * (on_ ? 112 : 100), behind = end_ * 100 > period * (on_ ? 50 : 30);
+    if (on_ && (too_long || behind)) plain_for_ = 720;  // its frames take longer beside the wait than in turn: not back and forth
+    return on_ = !too_long && !behind && plain_for_ == 0 && average_ * 100 > period * (on_ ? 35 : 45);
   }
-  void restart() { average_ = 0, too_long_ = false; }
+  void restart() { *this = {}; }
 
  private:
-  std::int64_t average_ = 0;
-  bool too_long_ = false;
+  static void add(std::int64_t& average, std::int64_t ns) {
+    ns = ns < 0 ? 0 : ns > 100'000'000 ? 100'000'000 : ns;  // a hitch is no average
+    average = average ? (average * 7 + ns) / 8 : ns;
+  }
+  std::int64_t average_ = 0, end_ = 0;
+  int plain_for_ = 0;
+  bool on_ = false;
 };
+
+// Whether the game's wait must be answered without the host. `asked`: the host has been asked for a frame that no end has taken yet; that
+// is the one drawn now when the game began it so (`begun_ahead`), else the one it waits for. The host's own wait may only follow its begin
+// of the frame before (`answered`): with that still under way there is no going back to the plain order yet.
+constexpr bool only_ahead(bool asked, bool begun_ahead, bool answered) { return asked && !(begun_ahead && answered); }
 
 // One request at a time, on a thread of its own: Answer is what the host said of the next frame.
 template <class Answer>

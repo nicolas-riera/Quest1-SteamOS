@@ -944,8 +944,8 @@ def test_the_thread_that_waits_for_frames_has_a_cpu_and_gives_it_to_no_other(bui
 
 @posix
 def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
-    """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: 12 ms of drawing
-    in a period of 11 made two periods of each frame. Beside the drawing it makes one, with a miss now and then."""
+    """encore/next_frame.h against a host that lets a frame begin once a period, after the end of the one before: a frame that
+    ends just after that moment took two periods. Beside the drawing it takes one, and only a game that can keep the rate goes that way."""
     exe = build_native('#include "encore/next_frame.h"\n#include <cassert>\n#include <chrono>\n' + r"""
     using namespace std::chrono;
     constexpr auto period = milliseconds(22);  // twice the headset's, for a busy PC
@@ -954,19 +954,48 @@ def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
     // the host: back at the next multiple of the period
     static int host_wait() { const auto n = (steady_clock::now() - zero) / period + 1; sleep_to(zero + n * period); return int(n); }
     int main() {
-        encore::Drawing d;
-        assert(!d.too_long_to_wait(11'111'111));  // nothing known yet
-        for (int i = 0; i < 40; ++i) d.took(2'000'000);
-        assert(!d.too_long_to_wait(11'111'111));
-        d.took(900'000'000);  // a hitch alone, of at most 100 ms, wears off
-        for (int i = 0; i < 40; ++i) d.took(2'000'000);
-        assert(!d.too_long_to_wait(11'111'111));
-        for (int i = 0; i < 40; ++i) d.took(12'000'000);
-        assert(d.too_long_to_wait(11'111'111) && !d.too_long_to_wait(0));
-        for (int i = 0; i < 40; ++i) d.took(4'500'000);
-        assert(d.too_long_to_wait(11'111'111));  // between the two marks: as before
-        for (int i = 0; i < 40; ++i) d.took(3'000'000);
-        assert(!d.too_long_to_wait(11'111'111));
+        using encore::Drawing;
+        constexpr std::int64_t hz72 = 13'888'889, hz90 = 11'111'111, hz104 = 9'615'385;
+        auto draws = [](Drawing& d, std::int64_t ns, int frames, std::int64_t end = 700'000) { for (int i = 0; i < frames; ++i) d.took(ns), d.ended(end); };
+        Drawing d;
+        assert(!d.goes_on(hz90) && !d.goes_on(0));  // nothing known yet
+        draws(d, 2'000'000, 40);
+        assert(!d.goes_on(hz90));
+        draws(d, 900'000'000, 1), draws(d, 2'000'000, 40);  // a hitch alone wears off
+        assert(!d.goes_on(hz90));
+        // Beat Saber's song, measured: 11.65 ms in turn, 13.7 beside the wait. Every vsync of 72 Hz; of 90 and 104 every second one
+        for (auto period : {hz90, hz104}) { Drawing song; draws(song, 11'650'000, 40); assert(!song.goes_on(period)); }
+        Drawing song;
+        draws(song, 11'650'000, 40);
+        assert(song.goes_on(hz72));
+        draws(song, 13'700'000, 40);
+        assert(song.goes_on(hz72));
+        // a scene that fits in turn and not beside: tried again after ten seconds, not each frame
+        Drawing edge;
+        draws(edge, 10'900'000, 40);
+        assert(edge.goes_on(hz90));
+        draws(edge, 13'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 600);
+        assert(!edge.goes_on(hz90));
+        draws(edge, 10'900'000, 200);
+        assert(edge.goes_on(hz90));
+        draws(edge, 4'500'000, 40);
+        assert(edge.goes_on(hz90));  // between the two marks: as before
+        draws(edge, 3'000'000, 40);
+        assert(!edge.goes_on(hz90));
+        // the GPU is behind
+        Drawing gpu;
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40);
+        assert(gpu.goes_on(hz104));
+        draws(gpu, 8'000'000, 40, 8'500'000);
+        assert(!gpu.goes_on(hz104));
+
+        // back to the plain order: from the frame being drawn, once the host has begun it; never past a frame that is asked for
+        static_assert(!encore::only_ahead(false, false, false) && !encore::only_ahead(true, true, true));
+        static_assert(encore::only_ahead(true, true, false) && encore::only_ahead(true, false, true) && encore::only_ahead(true, false, false));
 
         encore::NextFrame<int> next;
         assert(!next.asked() && !next.take() && !next.look());
@@ -999,3 +1028,59 @@ def test_a_game_that_draws_for_long_keeps_every_vsync(build_native):
         assert(back && !next.asked() && next.ask([] { return 7; }) && *next.take() == 7);
     }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
     subprocess.run([exe], check=True, timeout=60)
+
+
+def added(name):
+    text = (GAMES / "patches" / name).read_text(encoding="utf-8")
+    return "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
+
+
+def test_the_next_frame_is_asked_for_once_and_met_by_its_end():
+    """patches/23: a second wait of the host's for one frame never returns. So it is asked for only when the game has not gone to the
+    host itself, and the end of a frame that was begun ahead takes the answer before SteamVR is given the pictures."""
+    code = added("23-draw-while-waiting.patch")
+    assert "const bool ahead_next = ahead_waited || (!pending_wait && !wait_in_progress && ahead_wanted());" in code
+    assert "if (XR_SUCCEEDED(result) && ahead_next) ask_next_frame(async ? host_waiter : nullptr);" in code
+    assert "next_frame.drain();" in code and "next_frame.cancel();" in code  # a session that ends, or is lost, leaves nobody waiting
+    assert code.index("next_frame.take()") < code.index("ahead_info.displayTime = host->frame.predictedDisplayTime")
+
+
+@posix
+def test_a_start_cut_short_does_not_lose_the_eye_size(build_native):
+    """encore/eye_size.h, Beat Saber's own case played back: known by 1.206, started, ended while it showed its start (1008 wide),
+    started again. It must be told some 1008 then and render 1216, not be told 1216 and ask for 1472, which SteamVR had no memory for."""
+    exe = build_native('#include "encore/eye_size.h"\n#include <cassert>\n#include <cmath>\n' + r"""
+    using namespace std::chrono;
+    constexpr double whole = 1216;
+    static std::optional<double> file;  // what is written down
+    static std::mutex reading;
+    static std::optional<double> read() { std::lock_guard l(reading); return file; }
+    struct Start {  // the engine, from a game's start to its end
+        std::optional<double> known = read();
+        double told = std::round(whole / known.value_or(1));
+        encore::EyeSize size;
+        explicit Start(milliseconds patience = milliseconds(300)) : size(patience) {}
+        double renders(double multiple) {
+            const double wide = std::round(told * multiple), learned = wide / told;
+            size.learned(learned, known, [learned] { std::lock_guard l(reading); file = learned; });
+            return wide;
+        }
+    };
+    static bool near(std::optional<double> a, double b) { return a && std::fabs(*a - b) < 0.002; }
+    int main() {
+        { Start first; assert(first.told == 1216 && first.renders(1.0) == 1216); assert(near(read(), 1.0));
+          assert(first.renders(1.206) == 1466 && near(read(), 1.206)); }  // nothing was known: too large, once
+        { Start cut{hours(1)}; assert(cut.told == 1009 && cut.renders(1.0) == 1009); assert(near(read(), 1.206)); }  // its process ends here, its wait with it
+        { Start again; assert(again.told == 1009 && again.renders(1.0) == 1009 && again.renders(1.206) == 1217); }
+        std::this_thread::sleep_for(milliseconds(500));
+        assert(near(read(), 1.206));  // the small picture's turn is over
+        { Start smaller; smaller.renders(1.0); std::this_thread::sleep_for(milliseconds(500)); }  // a game that has changed
+        assert(near(read(), 1.0));
+    }""", flags=("-std=c++20", "-I" + str(GAMES / "files/src"), "-lpthread"))
+    subprocess.run([exe], check=True)
+    assert "size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier)" in added("25-eye-size-of-a-start.patch")
+
+
+def test_games_run_at_the_headsets_own_rate():
+    """72 frames a second at the most, at 90 Hz too, until 2026-12-24."""
+    assert "VENTURE_FRAME_RATE" not in (GAMES / "files/src/encore/cli.cpp").read_text(encoding="utf-8")

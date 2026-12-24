@@ -1,0 +1,45 @@
+What is known of a game's eye size outlives a start that was cut short (docs/quest-games.md, "The field of view").
+
+diff --git a/src/runtime/xr/eye_scale.cpp b/src/runtime/xr/eye_scale.cpp
+--- a/src/runtime/xr/eye_scale.cpp
++++ b/src/runtime/xr/eye_scale.cpp
+@@ -1,5 +1,6 @@
+ #include "xr/eye_scale.h"
+ #include "common/environment.h"
++#include "encore/eye_size.h"
+ #include "common/json.h"
+ #include "common/log.h"
+ #include "common/paths.h"
+@@ -26,6 +27,8 @@
+   static Process p;
+   return p;
+ }
++std::mutex storing;  // after `mutex`, if both
++void store(const Record& record);
+ } // namespace
+ 
+ Mode parse_mode(std::string_view value) { return value == "off" ? Mode::off : Mode::automatic; }
+@@ -66,6 +69,15 @@
+   log::info("eye-scale", "{}: eye {}x{} told {}x{} target {}x{}: multiplier {:.3f}, {}", p.package, rendered.width,
+             rendered.height, told.width, told.height, target.width, target.height, record.multiplier,
+             state_name(record.state));
++  // Encore: not at once when it is less than what is known: the game may only be starting
++  static encore::EyeSize size;
++  size.learned(record.multiplier, p.start ? std::optional(p.start->multiplier) : std::nullopt, [record] { store(record); });
++}
++
++namespace {
++void store(const Record& record) {
++  auto& p = process();
++  std::lock_guard lock(storing);
+   if (p.written && db::record_json(*p.written) == db::record_json(record)) return;
+   const auto file = db::user_file(paths::data_dir());
+   try {
+@@ -79,6 +91,7 @@
+     log::warn("eye-scale", "Cannot record the eye size: {}", e.what());
+   }
+ }
++}  // namespace
+ 
+ void reset_for_tests() {
+   auto& p = process();
