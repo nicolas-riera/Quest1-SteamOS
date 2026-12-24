@@ -1,8 +1,10 @@
 //! The command line, on Linux: `q1steamos install`, `status`... The same engine and the same words as the window.
+use crate::engine::backup::System;
+use crate::engine::meta::{self, Need, Versions};
 use crate::engine::work::{self, Course, Facts, Work};
 use crate::engine::{self, Event, Fault, Stop, Tell, agent, backup, headset, scan, tools, web};
 use crate::lang::{self, bytes, t, tf};
-use crate::settings::{self, Known, Running, Settings};
+use crate::settings::{self, Known, Running, Settings, Updating};
 use crate::{logs, sys};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -95,7 +97,7 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     o.rest.splice(0..0, words.into_iter().skip(1));
-    if settings::running().is_none() {
+    if settings::running().is_none() && settings::updating().is_none() {
         own_update();
     }
     let mut c = Cli { set, o };
@@ -257,11 +259,10 @@ impl Cli {
         }
     }
 
-    fn checks(&self) -> engine::Res<(scan::Device, Facts, String)> {
+    fn checks(&self) -> engine::Res<(scan::Device, Facts)> {
         let d = self.pick()?;
-        let build = tools::getprop(&d.serial, "ro.build.fingerprint");
         let stop = Stop::default();
-        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: work::meta(&d), unlocked: None };
+        let mut f = Facts { storage: d.storage, battery: work::battery(&d), rates: work::rates(&d), meta: meta::versions(&d), unlocked: None };
         f.unlocked = Some(work::unlocked(&d, &stop)?);
         let mut last = String::new();
         loop {
@@ -289,7 +290,7 @@ impl Cli {
             }
             if l.iter().all(|c| c.ok == Some(true)) {
                 println!("{}", bold(&t("checks-ok")));
-                return Ok((d, f, build));
+                return Ok((d, f));
             }
             println!("{}", t("checks-wait"));
             std::thread::sleep(Duration::from_secs(5));
@@ -307,6 +308,7 @@ impl Cli {
             names,
             led: Mutex::new(None),
             before: Mutex::new((0, 0)),
+            kept: Mutex::new(None),
         });
         let b = bar.clone();
         let tell: Tell = Arc::new(move |e| b.event(e));
@@ -316,7 +318,7 @@ impl Cli {
     // --- installing -----------------------------------------------------------------------------------------------------------------
     fn install(&mut self) -> engine::Res<()> {
         title(1, "part-headset");
-        let (d, f, build) = self.checks()?;
+        let (d, mut f) = self.checks()?;
         title(2, "part-backup");
         println!("{}\n", bold(&t("backup")));
         let size = backup::estimate(&d);
@@ -324,20 +326,29 @@ impl Cli {
             "  {}  {}   {}",
             bold("1"),
             t("backup-yes"),
-            size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n)]), tf("minutes", &[&(n / backup::SPEED / 60 + 1).to_string()])))
+            size.map_or(String::new(), |n| format!("{}, {}", tf("at-most", &[&bytes(n.file)]), tf("minutes", &[&(n.seconds() / 60 + 1).to_string()])))
         );
         println!("  {}  {}   {}\n", bold("2"), t("backup-no"), t("cli-everything-lost"));
         let mut kept = None;
         if !self.o.yes && ask(&t("cli-choice")) == "1" {
             let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
             let other = ask(&tf("cli-folder", &[&folder.to_string_lossy()]));
-            kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &build)?);
+            kept = Some(self.save(&d, if other.is_empty() { folder } else { other.into() }, &f.meta.clone().unwrap_or_default())?);
         }
+        self.meta(&d.serial, &mut f, kept.clone())?;
+        self.confirm(&d.serial, f.storage, kept)
+    }
+
+    fn confirm(&mut self, serial: &str, storage: u32, kept: Option<PathBuf>) -> engine::Res<()> {
         title(3, "part-confirm");
         println!("{}\n", bad(&t("confirm")));
         let row = |k: &str, v: String| println!("  {:<16} {v}", k);
         row(&t("part-backup"), if kept.is_some() { good(&t("cli-done-checked")) } else { bad(&t("cli-none-lost")) });
         row(&bad(&t("erased")), t("erased-text"));
+        let steamos = backup::latest(serial.into(), self.set.backups.clone(), self.set.backups_of(serial), Some(System::SteamOS));
+        if let Some((h, p)) = steamos {
+            println!("  {}  {}, {}\n  {}", good(&t("steamos-backup-there")), h.title(), h.made, blue(&format!("q1steamos restore \"{}\"", p.display())));
+        }
         row(&good(&t("kept")), t("kept-text"));
         row(&t("steamos-version"), match self.installs() {
             web::Channel::Local => format!("{} {}", t("channel-dev"), web::local().map_or(String::new(), |l| l.1)),
@@ -346,10 +357,99 @@ impl Cli {
         println!();
         self.erase()?;
         settings::set_running(None);
-        self.go(&d.serial, f.storage, kept)
+        self.go(serial, storage, kept)
+    }
+
+    /// Meta's update before SteamOS, when the headset or its controllers need it: the same steps as the window's (engine/meta.rs).
+    fn meta(&self, serial: &str, f: &mut Facts, kept: Option<PathBuf>) -> engine::Res<()> {
+        if f.need() == Need::System {
+            let from = f.meta.as_ref().map(|v| v.name.clone()).unwrap_or_default();
+            println!("\n{}\n\n{}", bold(&t("meta-first")), t("meta-first-text"));
+            println!("  Horizon OS {from} → {}, {}, {}", meta::NAME, bytes(meta::SIZE), tf("minutes", &[&crate::gui::meta_minutes().to_string()]));
+            if kept.is_some() {
+                println!("  {}. {}", good(&tf("meta-keeps", &[&from])), tf("meta-keeps-text", &[&from]));
+            }
+            println!("\n  {}  {}\n  {}  {}\n", bold("1"), t("do-update"), bold("2"), t("meta-skip"));
+            if !self.o.yes && ask(&t("cli-choice")) != "1" {
+                return Ok(());
+            }
+            settings::set_updating(Some(&Updating { serial: serial.into(), storage: f.storage, backup: kept }));
+            self.update_meta(serial, f)?;
+        }
+        if f.need() == Need::Nothing && settings::updating().is_none() {
+            return Ok(());
+        }
+        self.pads(serial)?;
+        settings::set_updating(None);
+        Ok(())
+    }
+
+    fn update_meta(&self, serial: &str, f: &mut Facts) -> engine::Res<()> {
+        let _awake = sys::keep_awake();
+        println!("{} {}\n", warn(&t("do-not-unplug")), t("meta-restarts"));
+        let (w, bar) = self.work(serial, meta::STEPS, step_name);
+        let r = w.update_meta();
+        bar.end(r.is_ok());
+        if let Err(e) = &r {
+            if matches!(e, Fault::Told("err-updater", _)) {
+                println!("{}", t("err-updater-help"));
+            }
+            println!("{}\n{}. {}\n{}", t("meta-stopped-help"), t("meta-by-hand"), t("meta-by-hand-text"), t("cli-try-resume"));
+        }
+        f.meta = Some(r?);
+        Ok(())
+    }
+
+    /// Until Android has updated the controllers, or Enter.
+    fn pads(&self, serial: &str) -> engine::Res<()> {
+        println!("\n{}\n\n  1. {}. {}\n  2. {}. {}\n", bold(&t("pads")), t("pads-1"), t("pads-1-text"), t("pads-2"), t("pads-2-text"));
+        println!("{}\n", t("pads-skip-text"));
+        let tell: Tell = Arc::new(|e| match e {
+            Event::Pads(p) => {
+                for l in crate::gui::pad_lines(&p) {
+                    println!("  {} {:<20} {}", if l.ok { good("✓") } else { warn("…") }, l.name, l.state);
+                }
+                println!();
+            }
+            Event::Lost(true) => println!("{}. {}", warn(&t("unplugged")), t("waiting-headset")),
+            Event::Lost(false) => println!("{}", good(&t("cli-recognised"))),
+            Event::Log(l) => logs::line(&l),
+            _ => {}
+        });
+        let (stop, done) = (Stop::default(), Stop::default());
+        // (nobody can press Enter when nothing is typed there: then it is waited for)
+        if std::io::stdin().is_terminal() {
+            println!("{}\n", t("cli-pads-skip"));
+            let (mine, over) = (stop.clone(), done.clone());
+            std::thread::spawn(move || {
+                // looked at, not read: the next question's answer is not for this one
+                while over.check().is_ok() {
+                    let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+                    if unsafe { libc::poll(&mut p, 1, 200) } > 0 {
+                        ask("");
+                        return mine.stop();
+                    }
+                }
+            });
+        }
+        let _awake = sys::keep_awake();
+        let r = (Work { serial: serial.into(), channel: self.installs(), logs: true, tell, stop }).wait_for_pads();
+        done.stop();
+        match r {
+            Err(Fault::Cancelled) | Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     fn resume(&mut self) -> engine::Res<()> {
+        if let Some(u) = settings::updating() {
+            // it ended in Meta's update: that first, then the question that every installation asks
+            let mut f = Facts { storage: u.storage, ..Default::default() };
+            self.update_meta(&u.serial, &mut f)?;
+            self.pads(&u.serial)?;
+            settings::set_updating(None);
+            return self.confirm(&u.serial, u.storage, u.backup);
+        }
         let r = settings::running().ok_or_else(|| Fault::Told("cli-no-resume", Vec::new()))?;
         self.set.test_versions = r.test;
         self.o.release = !r.dev;
@@ -376,7 +476,7 @@ impl Cli {
         }
         let who = settings::running().map(|r| r.serial).unwrap_or_default();
         if let Some(b) = settings::running().and_then(|r| r.backup) {
-            self.set.backups_made.insert(who.clone(), b);
+            self.set.backed_up(&who, b);
         }
         settings::set_running(None);
         self.set.saw(Known { serial: who, storage, seen: work::now(), ..Default::default() });
@@ -389,16 +489,16 @@ impl Cli {
     }
 
     // --- backups -------------------------------------------------------------------------------------------------------------------
-    fn save(&mut self, d: &scan::Device, folder: PathBuf, build: &str) -> engine::Res<PathBuf> {
-        let size = backup::estimate(d).unwrap_or(20_000_000_000);
+    fn save(&mut self, d: &scan::Device, folder: PathBuf, meta: &Versions) -> engine::Res<PathBuf> {
+        let size = backup::estimate(d).map_or(500, |n| n.seconds());
         let _awake = sys::keep_awake();
-        let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", (size / backup::SPEED) as f64), ("check", 40.0)], copy_name);
-        let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, build));
+        let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", size as f64), ("check", 40.0)], copy_name);
+        let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta));
         bar.end(r.is_ok());
         match r {
             Ok(p) => {
                 println!("{} {}", good("✓"), tf("cli-made", &[&p.to_string_lossy()]));
-                self.set.backups_made.insert(d.serial.clone(), p.clone());
+                self.set.backed_up(&d.serial, p.clone());
                 self.set.backups = folder;
                 settings::save(&self.set);
                 Ok(p)
@@ -415,11 +515,47 @@ impl Cli {
         }
     }
 
-    fn backup_only(&mut self) -> engine::Res<()> {
-        let d = self.pick()?;
-        let build = tools::getprop(&d.serial, "ro.build.fingerprint");
+    /// A backup of the headset that runs SteamOS.
+    fn keep(&mut self, serial: &str) -> engine::Res<()> {
         let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
-        self.save(&d, folder, &build)?;
+        println!("{}\n", bold(&t("keep-steamos")));
+        let size = self.steamos_size();
+        println!("  {}  {}\n", folder.display(), size.map_or(String::new(), |n| tf("at-most", &[&bytes(n.file)])));
+        let _awake = sys::keep_awake();
+        let steps: Vec<_> = backup::keep_steps(size).into_iter().chain([("first", 45.0)]).collect();
+        let (w, bar) = self.work(serial, &steps, copy_name);
+        let r = w.back_up(&folder);
+        bar.end(r.is_ok());
+        self.kept(&bar, serial);
+        r?;
+        self.set.backups = folder;
+        settings::save(&self.set);
+        Ok(())
+    }
+
+    /// What a backup of the SteamOS that is there will be.
+    fn steamos_size(&self) -> Option<backup::Size> {
+        headset::state().ok().map(|k| backup::Size::of_steamos(k.used, k.size, k.swap))
+    }
+
+    /// The backup of SteamOS that a work made, whatever came after it.
+    fn kept(&mut self, bar: &Bar, serial: &str) {
+        if let Some(p) = bar.kept.lock().unwrap().take() {
+            println!("{} {}", good("✓"), tf("cli-made", &[&p.to_string_lossy()]));
+            self.set.backed_up(serial, p);
+            settings::save(&self.set);
+        }
+    }
+
+    fn backup_only(&mut self) -> engine::Res<()> {
+        if headset::link() == headset::Link::On
+            && let Ok(serial) = self.there()
+        {
+            return self.keep(&serial);
+        }
+        let d = self.pick()?;
+        let folder = self.o.to.clone().unwrap_or(self.set.backups.clone());
+        self.save(&d, folder, &meta::versions(&d).unwrap_or_default())?;
         // the headset is still in the installer: back to where it was
         work::leave(&d.serial);
         Ok(())
@@ -427,8 +563,29 @@ impl Cli {
 
     fn restore(&mut self) -> engine::Res<()> {
         let p = self.o.rest.first().map(PathBuf::from).or(self.o.backup.clone()).ok_or_else(|| Fault::Told("cli-need-file", Vec::new()))?;
+        if backup::about(&p)?.system == System::SteamOS {
+            return self.restore_steamos(&p);
+        }
         self.o.backup = Some(p);
         self.stock()
+    }
+
+    fn restore_steamos(&mut self, p: &std::path::Path) -> engine::Res<()> {
+        let serial = self.serial()?;
+        let h = backup::of(p, &serial, System::SteamOS)?;
+        println!("{}  {}, {}", bold(&t("restore-steamos")), h.title(), h.made);
+        println!("{} {}", bad(&t("confirm")), t("restore-warning"));
+        self.erase()?;
+        let _awake = sys::keep_awake();
+        let (w, bar) = self.work(&serial, &backup::steps(p), copy_name);
+        let r = w.restore(p, System::SteamOS, None);
+        bar.end(r.is_ok());
+        r?;
+        settings::set_running(None);
+        self.set.saw(Known { serial: h.serial, seen: work::now(), ..Default::default() });
+        settings::save(&self.set);
+        println!("{} {} {}", good("✓"), good(&t("steamos-restored")), t("steamos-restored-end"));
+        Ok(())
     }
 
     // --- a headset that runs SteamOS ---------------------------------------------------------------------------------------------------
@@ -497,7 +654,7 @@ impl Cli {
         if next.is_some() {
             println!("\n{}", t("cli-to-update"));
         }
-        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, version: name, seen: work::now() });
+        self.set.saw(Known { serial, storage, battery: k.battery, used: k.used, swap: k.swap, version: name, seen: work::now() });
         settings::save(&self.set);
         Ok(())
     }
@@ -607,24 +764,30 @@ impl Cli {
         let from = self.o.backup.clone();
         let serial = self.serial()?;
         if let Some(p) = &from {
-            let h = backup::of(p, &serial)?;
-            println!("{}  {}", bold(&t("with-backup")), h.made);
+            let h = backup::of(p, &serial, System::Horizon)?;
+            println!("{}  {}, {}", bold(&t("with-backup")), h.made, h.title());
         } else {
             println!("{}", bold(&t("as-new")));
         }
-        println!("{} {}", bad(&t("confirm")), t("horizon-warning"));
+        let first = headset::link() == headset::Link::On && !self.o.yes && self.agree(&t("keep-first")).is_ok();
+        let keep = first.then(|| self.o.to.clone().unwrap_or(self.set.backups.clone()));
+        println!("{} {}", bad(&t("confirm")), t(if first { "horizon-warning-kept" } else { "horizon-warning" }));
         self.erase()?;
         let _awake = sys::keep_awake();
-        let steps = match &from {
+        let mut steps = match &from {
             Some(p) => backup::steps(p),
             None => vec![("files", 10.0), ("boot", 20.0), ("stock", 75.0), ("restart", 20.0)],
         };
+        if first {
+            steps.splice(..2, backup::keep_steps(self.steamos_size()));
+        }
         let (w, bar) = self.work(&serial, &steps, copy_name);
         let r = match &from {
-            Some(p) => w.restore(p),
-            None => w.stock(),
+            Some(p) => w.restore(p, System::Horizon, keep.as_deref()),
+            None => w.stock(keep.as_deref()),
         };
         bar.end(r.is_ok());
+        self.kept(&bar, &serial);
         r?;
         let gone = if self.set.lists(&serial) { serial } else { self.set.chosen.clone() };
         self.set.gone(&gone);
@@ -679,6 +842,8 @@ struct Bar {
     names: fn(&str) -> String,
     led: Mutex<Option<[u8; 3]>>,
     before: Mutex<(u64, u64)>,
+    /// The backup of SteamOS that was made on the way.
+    kept: Mutex<Option<PathBuf>>,
 }
 
 const WIDE: usize = 48;
@@ -689,8 +854,10 @@ impl Bar {
             Event::Headset(s) => settings::of(s),
             Event::Led(c) => *self.led.lock().unwrap() = *c,
             Event::Log(l) => logs::line(l),
+            Event::Kept(p) => *self.kept.lock().unwrap() = Some(p.clone()),
             Event::Lost(true) => self.say(&warn(&format!("{}. {}", t("unplugged"), t("waiting-headset")))),
             Event::Lost(false) => self.say(&good(&t("cli-recognised"))),
+            Event::Asks(true) => self.say(&warn(&format!("{}. {}", t("connect-2"), t("connect-2-text")))),
             Event::Away(true) => self.say(&warn(&format!("{}. {}", t("backup-away"), t("backup-away-wait")))),
             e => self.c.lock().unwrap().event(e),
         }

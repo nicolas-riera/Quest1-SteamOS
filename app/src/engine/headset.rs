@@ -175,6 +175,8 @@ pub struct State {
     pub charging: bool,
     pub used: u64,
     pub size: u64,
+    /// Its swap file, which is part of what is used.
+    pub swap: u64,
     pub version: String,
     /// The release this version was, "" for one that is none.
     pub release: String,
@@ -194,12 +196,20 @@ pub fn look_again(known: Option<&State>) -> Duration {
 
 /// Of whichever headset answers: it says which one it is.
 pub fn state() -> Res<State> {
-    read_state(&run("", &format!("quest1-pc state && {SERIAL}"))?)
+    read_state(&run("", &format!("quest1-pc state && {SERIAL}; stat -c 'swap %s' /var/swap/swapfile 2>/dev/null || true"))?)
 }
 
 fn read_state(s: &str) -> Res<State> {
-    let (s, serial) = s.trim().split_once('\n').unwrap_or((s, ""));
-    let v: Value = serde_json::from_str(s).map_err(other)?;
+    let mut lines = s.trim().lines();
+    let v: Value = serde_json::from_str(lines.next().unwrap_or("")).map_err(other)?;
+    // (one whose bootloader does not tell its number has no line for it)
+    let (mut serial, mut swap) = ("", 0);
+    for l in lines {
+        match l.strip_prefix("swap ") {
+            Some(n) => swap = n.trim().parse().unwrap_or(0),
+            None => serial = l,
+        }
+    }
     let t = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let n = |k: &str| v[k].as_u64().unwrap_or(0);
     Ok(State {
@@ -208,6 +218,7 @@ fn read_state(s: &str) -> Res<State> {
         charging: v["charging"] == true,
         used: n("used"),
         size: n("size"),
+        swap,
         version: t("version"),
         release: t("release"),
         previous: t("previous"),
@@ -659,6 +670,9 @@ mod tests {
         assert_eq!(hosts(vec!["quest1 c".into()], &one), "quest1 c\nquest1 a\nquest1 b\n");
         assert_eq!(hosts(vec!["quest1 a".into(), "quest1 b".into()], &one), one);
         assert_eq!(read_state("{\"battery\": 5}\n1PABC\n").unwrap().serial, "1PABC");
+        let both = |s: &str| read_state(s).map(|k| (k.serial, k.swap)).unwrap();
+        assert_eq!(both("{\"battery\": 5}\n1PABC\nswap 4294967296\n"), ("1PABC".into(), 4 << 30));
+        assert_eq!((both("{}\nswap 4294967296\n"), both("{}\n")), ((String::new(), 4 << 30), (String::new(), 0)));
     }
 
     #[test]

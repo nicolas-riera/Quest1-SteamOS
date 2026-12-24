@@ -2,7 +2,7 @@
 use super::{Fault, Res, Stop};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -192,11 +192,87 @@ pub fn download(url: &str, out: &Path, want: &str, stop: &Stop, mut told: impl F
     Err(last)
 }
 
+/// The same for a file of hundreds of MB: what came before it was cut, by the network or by the end of the app, is not downloaded again.
+pub fn resume(url: &str, out: &Path, want: &str, size: u64, stop: &Stop, mut told: impl FnMut(u64)) -> Res<()> {
+    if out.metadata().is_ok_and(|m| m.len() == size) && sha256(out).is_ok_and(|s| s == want) {
+        return Ok(());
+    }
+    let part = out.with_extension("part");
+    let (mut last, mut wrong) = (Fault::Net(String::new()), false);
+    let mut attempt = 0;
+    while attempt < 6 {
+        if attempt > 0 {
+            stop.sleep(1500 * attempt)?;
+        }
+        let before = part.metadata().map_or(0, |m| m.len());
+        match more(url, &part, size, stop, SILENCE, &mut told) {
+            Ok(got) if got == want => return Ok(std::fs::rename(&part, out)?),
+            Ok(got) => {
+                let _ = std::fs::remove_file(&part);
+                last = Fault::Told("err-net-files", vec![format!("sha256 {got}, {want} expected")]);
+                if wrong {
+                    break; // twice the same wrong file: it is what the server has
+                }
+                wrong = true;
+            }
+            Err(Fault::Net(e)) => last = Fault::Net(e),
+            Err(e) => return Err(e),
+        }
+        // (a slow line that is cut again and again still gets there)
+        let came = part.metadata().map_or(0, |m| m.len()) > before + (4 << 20);
+        attempt = if came { 1 } else { attempt + 1 };
+    }
+    Err(last)
+}
+
+/// What is missing of `part`, then the hash of the whole.
+fn more(url: &str, part: &Path, size: u64, stop: &Stop, silence: Duration, told: &mut impl FnMut(u64)) -> Res<String> {
+    let mut h = Sha256::new();
+    let mut to = std::fs::File::options().create(true).truncate(false).read(true).write(true).open(part)?;
+    if to.metadata()?.len() > size {
+        to.set_len(0)?;
+    }
+    let (mut have, mut b) = (0, vec![0; 1 << 20]);
+    loop {
+        stop.check()?;
+        let n = to.read(&mut b)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&b[..n]);
+        have += n as u64;
+        told(have);
+    }
+    if have < size {
+        let r = HTTP.get(url).header("Range", format!("bytes={have}-")).call().map_err(fault)?;
+        if r.status() != 206 && have > 0 {
+            // this server only gives the whole of it
+            to.set_len(0)?;
+            to.seek(SeekFrom::Start(0))?;
+            (h, have) = (Sha256::new(), 0);
+        }
+        have = pour(r, &mut to, &mut h, have, stop, silence, told)?;
+    }
+    if have < size {
+        return Err(Fault::Net(format!("{have} bytes of {size}")));
+    }
+    Ok(hex(&h.finalize()))
+}
+
 /// A connection without a byte for that long is given up (as installer/q1net.py does).
 const SILENCE: Duration = Duration::from_secs(20);
 
 fn one(url: &str, part: &Path, stop: &Stop, silence: Duration, told: &mut impl FnMut(u64)) -> Res<String> {
     let r = HTTP.get(url).call().map_err(fault)?;
+    let (mut to, mut h) = (std::fs::File::create(part)?, Sha256::new());
+    pour(r, &mut to, &mut h, 0, stop, silence, told)?;
+    Ok(hex(&h.finalize()))
+}
+
+type Answer = ureq::http::Response<ureq::Body>;
+
+/// An answer to the end of `to` and into `h`, `n` bytes of them there before; how many there are then.
+fn pour(r: Answer, to: &mut std::fs::File, h: &mut Sha256, mut n: u64, stop: &Stop, silence: Duration, told: &mut impl FnMut(u64)) -> Res<u64> {
     let mut from = r.into_body().into_with_config().limit(4 << 30).reader();
     // read by a thread of its own: a Wi-Fi that went leaves a read that never ends, and nothing could stop the work any more
     let (give, take) = std::sync::mpsc::sync_channel(16);
@@ -213,8 +289,7 @@ fn one(url: &str, part: &Path, stop: &Stop, silence: Duration, told: &mut impl F
             }
         }
     });
-    let mut to = std::fs::File::create(part)?;
-    let (mut h, mut n, mut heard) = (Sha256::new(), 0u64, std::time::Instant::now());
+    let mut heard = std::time::Instant::now();
     loop {
         stop.check()?;
         let b = match take.recv_timeout(Duration::from_millis(200)) {
@@ -224,7 +299,7 @@ fn one(url: &str, part: &Path, stop: &Stop, silence: Duration, told: &mut impl F
         };
         if b.is_empty() {
             to.sync_all()?;
-            return Ok(hex(&h.finalize()));
+            return Ok(n);
         }
         heard = std::time::Instant::now();
         to.write_all(&b)?;
@@ -368,6 +443,61 @@ mod tests {
         let got = one(&url, &part, &stop, SILENCE, &mut |_| asks.stop());
         assert!(got == Err(Fault::Cancelled) && start.elapsed() < Duration::from_secs(5), "{got:?}");
         std::fs::remove_file(part).unwrap();
+    }
+
+    #[test]
+    fn a_big_download_goes_on_where_it_was_cut() {
+        // a server that gives 40 bytes of what is asked for at a time, and says less than it promised
+        let data: Vec<u8> = (0..100u8).collect();
+        let want = hex(&Sha256::digest(&data));
+        let serve = |data: Vec<u8>, ranges: bool| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/x", l.local_addr().unwrap());
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = asked.clone();
+            std::thread::spawn(move || {
+                for mut c in l.incoming().flatten() {
+                    let mut b = [0; 4096];
+                    let n = c.read(&mut b).unwrap_or(0);
+                    let text = String::from_utf8_lossy(&b[..n]).to_lowercase();
+                    let from = text.split("bytes=").nth(1).and_then(|r| r.split('-').next()?.parse::<usize>().ok()).filter(|_| ranges);
+                    log.lock().unwrap().push(from);
+                    let rest = &data[from.unwrap_or(0)..];
+                    let code = if from.is_some() { "206 Partial Content" } else { "200 OK" };
+                    let _ = c.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len()).as_bytes());
+                    let _ = c.write_all(if ranges { &rest[..rest.len().min(40)] } else { rest });
+                }
+            });
+            (url, asked)
+        };
+        let d = std::env::temp_dir().join(format!("q1-resume-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let out = d.join("big.zip");
+        let (url, asked) = serve(data.clone(), true);
+        resume(&url, &out, &want, 100, &Stop::default(), |_| {}).unwrap();
+        assert_eq!((std::fs::read(&out).unwrap(), asked.lock().unwrap().clone()), (data.clone(), vec![Some(0), Some(40), Some(80)]));
+        // there already: nothing is asked
+        resume("http://127.0.0.1:1/", &out, &want, 100, &Stop::default(), |_| {}).unwrap();
+        // a server without ranges, half of another file there: from the start
+        std::fs::remove_file(&out).unwrap();
+        std::fs::write(d.join("big.part"), [9; 50]).unwrap();
+        let (url, _) = serve(data.clone(), false);
+        resume(&url, &out, &want, 100, &Stop::default(), |_| {}).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), data);
+        // a wrong half, that the server completes: seen, thrown away, downloaded whole
+        std::fs::remove_file(&out).unwrap();
+        std::fs::write(d.join("big.part"), [9; 50]).unwrap();
+        let (url, asked) = serve(data.clone(), true);
+        resume(&url, &out, &want, 100, &Stop::default(), |_| {}).unwrap();
+        assert_eq!(asked.lock().unwrap()[..3], [Some(50), Some(90), Some(0)]);
+        // stopped, it keeps what came
+        std::fs::remove_file(&out).unwrap();
+        std::fs::write(d.join("big.part"), &data[..30]).unwrap();
+        let stop = Stop::default();
+        stop.stop();
+        assert_eq!(resume(&url, &out, &want, 100, &stop, |_| {}), Err(Fault::Cancelled));
+        assert_eq!(std::fs::read(d.join("big.part")).unwrap().len(), 30);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

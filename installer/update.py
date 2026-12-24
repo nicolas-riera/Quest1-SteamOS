@@ -194,16 +194,17 @@ def format_device(dev):
 @contextlib.contextmanager
 def looked_at(dev):
     """A look at a device: its Sysroot, or None when nothing of ours is on it. Android's userdata is not written to by
-    looking: it is first mounted read-only, its journal left alone; ours is then mounted for real (at once when the label
-    says so: after a power cut, what we wrote last may only be in the journal)."""
+    looking: it is first mounted read-only, its journal left alone; ours is then mounted with its journal (at once when the
+    label says so: after a power cut, what we wrote last may only be in it), read-only too: a backup that was cut goes on only when
+    nothing was written since, and a look is no change (installer/blocks.py, mark)."""
     t = tempfile.mkdtemp(prefix="quest1-look-")
     try:
-        for opts in ("noatime",) if label(dev) == LABEL else ("ro,noload", "noatime"):
+        for opts in ("ro,noatime",) if label(dev) == LABEL else ("ro,noload", "ro,noatime"):
             if subprocess.run(["mount", "-t", "ext4", "-o", opts, dev, t], stderr=subprocess.DEVNULL).returncode:
                 yield None
                 return
             sr = Sysroot(t)
-            if opts == "noatime":
+            if opts == "ro,noatime":
                 yield sr
                 return
             ours = os.path.isdir(sr.p(Q)) or sr.valid(LEGACY)
@@ -227,7 +228,8 @@ def look(dev):
     with looked_at(dev) as sr:
         cur = sr.current() if sr else None
         if cur:
-            return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "previous": previous(sr)}
+            return "steamos", {"version": cur, "commit": sr.info(cur).get("commit"), "release": sr.info(cur).get("release"),
+                               "previous": previous(sr)}
         return ("partial" if sr and State(sr).d.get("fresh") else None), {}
 
 

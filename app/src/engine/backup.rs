@@ -2,12 +2,14 @@
 //!
 //! The micro Linux reads the partitions an installation changes (installer/blocks.py), by pieces of 4 MB, only their blocks in use.
 //! The file: `MAGIC`, a line of JSON (`Head`), then one record per piece in any order, each compressed by itself with its own hash,
-//! then an end. A copy that was cut goes on after its last whole piece. `userdata` is encrypted with keys that never leave the
-//! headset, so a backup only makes sense on the headset it came from, and Horizon OS comes back with the very system it had.
+//! then an end. A copy that was cut goes on after its last whole piece. Horizon OS' `userdata` is encrypted with keys that never leave
+//! the headset, so a backup only makes sense on the headset it came from, and it comes back with the very system it had. SteamOS' own is
+//! not encrypted, but holds what is of one headset too: a backup of it goes back to its own as well.
 use super::agent::Agent;
+use super::meta::Versions;
 use super::{Event, Fault, Res, Stop, Tell, other, scan, tools};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::File;
@@ -18,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8] = b"Q1BACKUP1\n";
-/// What an installation writes, and so what a backup must hold. Nothing else is ever restored.
+/// What an installation writes, and so what a backup of Horizon OS must hold. Nothing else is ever restored.
 pub const PARTS: &[&str] = &["boot_a", "boot_b", "system_a", "system_b", "userdata"];
 pub const EXTENSION: &str = "q1backup";
 const WORKERS: usize = 3;
@@ -26,23 +28,59 @@ const WORKERS: usize = 3;
 /// is the limit.
 pub const SPEED: u64 = 40_000_000;
 
+/// The system that a backup holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum System {
+    /// (also what a backup is that does not say it: one made before 2026-12-24)
+    #[default]
+    Horizon,
+    SteamOS,
+}
+
+impl System {
+    pub fn name(self) -> &'static str {
+        match self {
+            System::Horizon => "Horizon OS",
+            System::SteamOS => "SteamOS",
+        }
+    }
+    /// The partitions it is made of. SteamOS has its own copy of what it takes of Meta's system, and never looks at `system_a` and `_b`,
+    /// which its installation erased: in its backup they are not, and a Horizon OS that is there stays in them, unused.
+    pub fn parts(self) -> &'static [&'static str] {
+        match self {
+            System::Horizon => PARTS,
+            System::SteamOS => &["boot_a", "boot_b", "userdata"],
+        }
+    }
+    /// The step in which the system itself is put back: Horizon OS' is a partition of its own.
+    fn step(self) -> &'static str {
+        if self == System::Horizon { "system" } else { "sysfiles" }
+    }
+}
+
 /// The steps of putting a backup back, each as long as what it has to read or write: the PC's file at 400 MB/s, and 30 MB/s to the
 /// headset, where that same port is the limit again.
 pub fn steps(path: &Path) -> Vec<(&'static str, f64)> {
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     // (its first line only: the window's thread asks)
-    let first = File::open(path).ok().and_then(|mut f| head(&mut f).ok()).map(|h| h.0);
-    let used = |data: bool| first.as_ref().map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| p.used).sum::<u64>());
+    let first = first_line(path);
+    let used = |data: bool| first.as_ref().map_or(0, |h| h.parts.iter().filter(|p| (p.name == "userdata") == data).map(|p| h.sent(p)).sum::<u64>());
+    let system = first.as_ref().map_or(System::Horizon, |h| h.system);
     let time = |bytes: u64, speed: u64| (bytes / speed) as f64 + 1.0;
-    vec![
+    let mut steps = vec![
         ("files", 5.0),
         ("boot", 45.0),
         ("check", time(size, 400_000_000)),
         ("erase", 3.0),
-        ("system", time(used(false), 30_000_000)),
+        (system.step(), time(used(false), 30_000_000)),
         ("data", time(used(true), 30_000_000)),
         ("restart", 20.0),
-    ]
+    ];
+    if system == System::SteamOS {
+        steps.push(("first", 45.0)); // (it says when it runs; Horizon OS does not)
+    }
+    steps
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,10 +95,11 @@ pub struct Part {
 pub struct Head {
     /// Which headset, as a hash of its serial number.
     pub id: String,
+    /// "2026-12-24 15:02" (its day alone until 2026-12-24).
     pub made: String,
     /// The slot in use, "a" or "b".
     pub slot: String,
-    /// Horizon OS's build.
+    /// Horizon OS's build, or SteamOS' version as the headset names it ("3-abcdef0").
     pub build: String,
     pub chunk: u64,
     pub parts: Vec<Part>,
@@ -70,11 +109,45 @@ pub struct Head {
     /// The headset's serial number, "" in a backup made before 2026-12-24.
     #[serde(default)]
     pub serial: String,
+    /// What people call that build ("v7"), "" in a backup made before 2026-12-24, or when the headset did not say it.
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub system: System,
 }
 
 impl Head {
+    /// The version it brings back, as short as it can be told: "v7", else the build's number, "" when nothing of it is known.
+    pub fn meta(&self) -> String {
+        if self.version.is_empty() { super::meta::name(&self.build) } else { self.version.clone() }
+    }
+    /// "Horizon OS v7", "SteamOS 1.0.0".
+    pub fn title(&self) -> String {
+        format!("{} {}", self.system.name(), self.meta()).trim().into()
+    }
+    pub fn day(&self) -> &str {
+        self.made.get(..10).unwrap_or(&self.made)
+    }
+    /// Is it made of what a backup of its system holds, and nothing else?
+    fn whole(&self) -> bool {
+        self.parts.iter().map(|p| p.name.as_str()).eq(self.system.parts().iter().copied())
+    }
+    /// Bytes of a partition that go through the cable, at most. SteamOS' file system is mostly made of empty tables: 256 bytes for each
+    /// 16 kB of storage, 1 GB there of which 50 MB hold something.
+    fn sent(&self, p: &Part) -> u64 {
+        if self.system == System::SteamOS && p.name == "userdata" { p.used.saturating_sub(p.size / 64) } else { p.used }
+    }
     fn used(&self) -> u64 {
-        self.parts.iter().map(|p| p.used).sum()
+        self.parts.iter().map(|p| self.sent(p)).sum()
+    }
+    /// What the file takes at most: what is in use in userdata, whose files are encrypted and do not shrink, and half of the systems.
+    fn takes(&self) -> u64 {
+        let takes = |p: &Part| match self.system {
+            System::SteamOS if p.name == "userdata" => shrunk(self.sent(p)),
+            _ if p.name == "userdata" => p.used,
+            _ => p.used / 2,
+        };
+        self.parts.iter().map(takes).sum()
     }
     fn chunks(&self) -> Vec<(usize, u32)> {
         let mut v = Vec::new();
@@ -161,6 +234,11 @@ fn walk(f: &mut File, from: u64, mut each: impl FnMut(&Record, u64)) -> std::io:
     Ok((false, at))
 }
 
+/// What a backup says of itself in its first line, whole or not: quick enough for the window's thread.
+pub fn first_line(path: &Path) -> Option<Head> {
+    File::open(path).ok().and_then(|mut f| head(&mut f).ok()).map(|h| h.0)
+}
+
 /// What a backup says of itself, without reading all of it.
 pub fn about(path: &Path) -> Res<Head> {
     let mut f = File::open(path)?;
@@ -217,9 +295,13 @@ fn patient_piece(path: &Path, f: &Mutex<File>, gone: &AtomicBool, tell: &Tell, s
     }
 }
 
-/// What a backup says of itself when it is one of this headset ("": whichever): the restore asks the headset itself again.
-pub fn of(path: &Path, serial: &str) -> Res<Head> {
+/// What a backup says of itself when it is one of this headset ("": whichever) and of this system: the restore asks the headset itself
+/// again.
+pub fn of(path: &Path, serial: &str, system: System) -> Res<Head> {
     let h = about(path)?;
+    if h.system != system {
+        return Err(Fault::Told("backup-of-system", vec![h.title()]));
+    }
     if ident(serial).is_some_and(|i| i != h.id) { Err(not_its(&h)) } else { Ok(h) }
 }
 
@@ -227,10 +309,10 @@ fn not_its(h: &Head) -> Fault {
     if h.serial.is_empty() { Fault::Told("backup-other-headset", Vec::new()) } else { Fault::Told("backup-of-headset", vec![h.serial.clone()]) }
 }
 
-/// The last whole backup of this headset: in `folder`, or among the ones made last, wherever they are.
+/// The last whole backup of Horizon OS of this headset: in `folder`, or among the ones made last, wherever they are.
 pub fn found(serial: &str, folder: &Path, last: &[PathBuf]) -> Option<(PathBuf, Head)> {
     let id = ident(serial)?;
-    let mine = |p: PathBuf| about(&p).ok().filter(|h| h.id == id).map(|h| (p, h));
+    let mine = |p: PathBuf| about(&p).ok().filter(|h| h.id == id && h.system == System::Horizon).map(|h| (p, h));
     files(folder)
         .into_iter()
         .chain(last.iter().cloned())
@@ -238,29 +320,38 @@ pub fn found(serial: &str, folder: &Path, last: &[PathBuf]) -> Option<(PathBuf, 
         .max_by_key(|(p, h)| (h.made.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok()))
 }
 
-/// The last backup by what each file says of itself first, to be offered: in `folder`, or `last`. `serial`: "" when the headset cannot
-/// say it (one that runs SteamOS); whose it is and whether it is whole is checked before anything is written (Copy::restore). A place
-/// that does not answer holds nobody for more than 8 s.
-pub fn latest(serial: String, folder: PathBuf, last: Vec<PathBuf>) -> Option<(String, PathBuf)> {
+/// The last one of `all`.
+pub fn latest(serial: String, folder: PathBuf, last: Vec<PathBuf>, system: Option<System>) -> Option<(Head, PathBuf)> {
+    all(serial, folder, last, system).into_iter().next()
+}
+
+/// The backups to be offered, the last one first, by what each file says of itself first: in `folder`, or `last`. `serial`: "" when the
+/// headset cannot say it (one that runs SteamOS); whose it is and whether it is whole is checked before anything is written
+/// (Copy::restore). `system`: None is any. A place that does not answer holds nobody for more than 8 s.
+pub fn all(serial: String, folder: PathBuf, last: Vec<PathBuf>, system: Option<System>) -> Vec<(Head, PathBuf)> {
     let (tell, told) = std::sync::mpsc::channel();
     let id = ident(&serial);
     for list in [Box::new(move || files(&folder)) as Box<dyn FnOnce() -> Vec<PathBuf> + Send>, Box::new(move || last)] {
         let (tell, id) = (tell.clone(), id.clone());
         std::thread::spawn(move || {
             for p in list() {
-                if let Some((h, _)) = File::open(&p).ok().and_then(|mut f| head(&mut f).ok()).filter(|(h, _)| id.as_ref().is_none_or(|i| *i == h.id)) {
-                    let _ = tell.send((h.made, p));
+                if let Some(h) = first_line(&p).filter(|h| id.as_ref().is_none_or(|i| *i == h.id) && system.is_none_or(|s| s == h.system)) {
+                    let _ = tell.send((h, p));
                 }
             }
         });
     }
     drop(tell);
     let until = Instant::now() + Duration::from_secs(8);
-    let mut best = None;
+    let mut all: Vec<(Head, PathBuf)> = Vec::new();
     while let Ok(b) = told.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        best = best.max(Some(b));
+        // (one of the folder may be among the last too)
+        if !all.iter().any(|a| a.1 == b.1) {
+            all.push(b);
+        }
     }
-    best
+    all.sort_by(|a, b| (&b.0.made, &b.1).cmp(&(&a.0.made, &a.1)));
+    all
 }
 
 /// The backups in a folder.
@@ -331,20 +422,31 @@ impl Copy<'_> {
         }
     }
 
-    /// The backup, into `folder`. It is read again and checked before it gets its name.
-    pub fn save(&self, folder: &Path, build: &str) -> Res<PathBuf> {
-        self.save_to(folder, build).map_err(|e| away(folder, e))
+    /// The backup of the system that is there, into `folder`. It is read again and checked before it gets its name.
+    /// `meta`: what Android said of itself, "" and "" without it. A SteamOS tells its version to the installer.
+    pub fn save(&self, folder: &Path, meta: &Versions) -> Res<PathBuf> {
+        self.save_to(folder, meta).map_err(|e| away(folder, e))
     }
 
-    fn save_to(&self, folder: &Path, build: &str) -> Res<PathBuf> {
+    fn save_to(&self, folder: &Path, meta: &Versions) -> Res<PathBuf> {
         std::fs::create_dir_all(folder)?;
-        let v = self.agent.get("/parts")?;
+        let line = Line::default();
+        let info = self.patient(&line, || self.agent.get("/info"))?;
+        let (system, build, version) = match info["system"].as_str() {
+            Some("steamos") => (System::SteamOS, info["version"].as_str().unwrap_or("").into(), steamos_version(&info)),
+            // (as Horizon OS it would be offered for the way back)
+            Some("partial") => return Err(Fault::Told("backup-no-system", Vec::new())),
+            _ => (System::Horizon, meta.build.clone(), meta.name.clone()),
+        };
+        let v = self.patient(&line, || self.agent.get("/parts"))?;
         let mut h = Head {
             id: v["id"].as_str().unwrap_or("").into(),
             serial: self.agent.who().into(),
-            made: crate::logs::clock()[..10].into(),
+            made: crate::sys::local_stamp(super::work::now()),
             slot: v["slot"].as_str().unwrap_or("a").into(),
-            build: build.into(),
+            build,
+            version,
+            system,
             chunk: v["chunk"].as_u64().ok_or_else(|| other("no chunk"))?,
             parts: serde_json::from_value(v["parts"].clone()).map_err(other)?,
             mark: v["mark"].as_str().unwrap_or("").into(),
@@ -352,13 +454,15 @@ impl Copy<'_> {
         if h.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>() != PARTS {
             return Err(Fault::Other("the headset does not have the partitions of an Oculus Quest".into()));
         }
-        let part = folder.join(format!("{}.{EXTENSION}.part", h.id));
+        h.parts.retain(|p| system.parts().contains(&p.name.as_str()));
+        let steamos = if system == System::SteamOS { ".steamos" } else { "" };
+        let part = folder.join(format!("{}{steamos}.{EXTENSION}.part", h.id));
         let mut have = HashSet::new();
         let mut f = File::options().read(true).write(true).create(true).truncate(false).open(&part)?;
         // one that was cut goes on, if nothing was written on the headset since
         let mut at = 0;
         if let Ok((old, from)) = head(&mut f)
-            && (&old.id, &old.slot, &old.parts, old.chunk, &old.mark) == (&h.id, &h.slot, &h.parts, h.chunk, &h.mark)
+            && (&old.id, &old.slot, &old.parts, old.chunk, &old.mark, old.system) == (&h.id, &h.slot, &h.parts, h.chunk, &h.mark, h.system)
         {
             h = old;
             at = walk(&mut f, from, |r, _| {
@@ -378,14 +482,15 @@ impl Copy<'_> {
         let share = total as f64 / h.chunks().len().max(1) as f64;
         let done = AtomicU64::new((have.len() as f64 * share) as u64);
         // what is left to write must fit, the pieces that are there already do
-        let need = (total - done.load(Ordering::Relaxed)) + (64 << 20);
+        let left = 1.0 - done.load(Ordering::Relaxed) as f64 / total.max(1) as f64;
+        let need = (h.takes() as f64 * left) as u64 + (64 << 20);
         if let Some(free) = crate::sys::free_space(folder)
             && free < need
         {
             return Err(Fault::Room(need - free));
         }
         (self.tell)(Event::Start("copy".into()));
-        let (next, line, file) = (AtomicUsize::new(0), Line::default(), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
+        let (next, file) = (AtomicUsize::new(0), Mutex::new(BufWriter::with_capacity(1 << 20, f)));
         let bytes = AtomicU64::new(0);
         let failed: Mutex<Option<Fault>> = Mutex::new(None);
         std::thread::scope(|s| {
@@ -439,23 +544,35 @@ impl Copy<'_> {
         }
         sound?;
         (self.tell)(Event::Done("check".into()));
-        let out = free_name(folder, &h.serial, &h.made);
+        let out = free_name(folder, &h);
         std::fs::rename(&part, &out)?;
         Ok(out)
     }
 
-    /// Puts a backup back on the headset it came from. The file is checked whole before anything is written.
-    pub fn restore(&self, path: &Path) -> Res<Head> {
-        let h = about(path).map_err(|e| away(path, e))?;
-        let v = self.agent.get("/parts")?;
+    /// Puts a backup of `system` back on the headset it came from. The file is checked whole before anything is written.
+    pub fn restore(&self, path: &Path, system: System) -> Res<Head> {
+        let h = of(path, "", system).map_err(|e| away(path, e))?;
+        if !h.whole() {
+            return Err(damaged("parts"));
+        }
+        let line = Line::default();
+        let v = self.patient(&line, || self.agent.get("/parts"))?;
         if v["id"].as_str() != Some(&h.id) {
             return Err(not_its(&h));
         }
         let now: Vec<Part> = serde_json::from_value(v["parts"].clone()).map_err(other)?;
-        let same = now.len() == h.parts.len() && now.iter().zip(&h.parts).all(|(a, b)| (&a.name, a.size) == (&b.name, b.size));
+        let same = h.parts.iter().all(|p| now.iter().any(|n| (&n.name, n.size) == (&p.name, p.size)));
         if !same || v["chunk"].as_u64() != Some(h.chunk) {
             return Err(Fault::Told("backup-other-headset", Vec::new()));
         }
+        // SteamOS starts from the slot in use (work.rs, active), which Meta's updater may have changed since: that one gets the image that
+        // was in use. The two can differ: a way back made by the app writes one of them only
+        let crossed = h.system == System::SteamOS && v["slot"].as_str().is_some_and(|s| s != h.slot);
+        let to = |name: &str| match name {
+            "boot_a" if crossed => "boot_b".to_string(),
+            "boot_b" if crossed => "boot_a".to_string(),
+            n => n.to_string(),
+        };
         (self.tell)(Event::Start("check".into()));
         check(path, &self.stop, |d, all| (self.tell)(Event::Progress("check".into(), d, all))).map_err(|e| away(path, e))?;
         (self.tell)(Event::Done("check".into()));
@@ -466,13 +583,14 @@ impl Copy<'_> {
         f.seek(SeekFrom::Start(at))?;
         walk(&mut f, at, |r, p| records.push((Record { ..*r }, p)))?;
         (self.tell)(Event::Start("erase".into()));
-        self.agent.post("/restore", &json!({"wipe": true}))?;
+        // (asked again after a cable pulled meanwhile, it erases again: nothing was written yet)
+        self.patient(&line, || self.agent.post("/restore", &json!({"wipe": true})))?;
         (self.tell)(Event::Done("erase".into()));
 
         // the system first, then the data: two parts of the bar
         let sizes = |data: bool| records.iter().filter(|(r, _)| (h.parts[r.part as usize].name == "userdata") == data).map(|(r, _)| r.raw as u64).sum::<u64>();
-        let (file, line, gone) = (Mutex::new(f), Line::default(), AtomicBool::new(false));
-        for (step, data) in [("system", false), ("data", true)] {
+        let (file, gone) = (Mutex::new(f), AtomicBool::new(false));
+        for (step, data) in [(h.system.step(), false), ("data", true)] {
             let total = sizes(data).max(1);
             (self.tell)(Event::Start(step.into()));
             let todo: Vec<_> = records.iter().filter(|(r, _)| (h.parts[r.part as usize].name == "userdata") == data).collect();
@@ -487,7 +605,7 @@ impl Copy<'_> {
                                     break;
                                 }
                                 let raw = patient_piece(path, &file, &gone, &self.tell, &self.stop, (r, *p))?;
-                                let to = format!("/chunk?part={}&n={}", h.parts[r.part as usize].name, r.n);
+                                let to = format!("/chunk?part={}&n={}", to(&h.parts[r.part as usize].name), r.n);
                                 self.patient(&line, || self.agent.put(&to, &raw))?;
                                 let d = done.fetch_add(raw.len() as u64, Ordering::Relaxed) + raw.len() as u64;
                                 (self.tell)(Event::Progress(step.into(), d, total));
@@ -568,20 +686,71 @@ pub fn check(path: &Path, stop: &Stop, told: impl Fn(u64, u64) + Sync) -> Res<He
     bad.into_inner().unwrap().map_or(Ok(h), Err)
 }
 
-/// "Oculus Quest 1PABCDE0123456 2026-12-23.q1backup", or with a number when there is one already: a folder sorted by name has each
-/// headset's together, the oldest first.
-fn free_name(folder: &Path, serial: &str, made: &str) -> PathBuf {
-    let serial: String = serial.chars().filter(char::is_ascii_alphanumeric).collect();
-    let what = ["Oculus Quest", &serial, made].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+/// SteamOS as people know it: its release's number, else the short name of what it was built from.
+fn steamos_version(info: &Value) -> String {
+    let t = |k: &str| info[k].as_str().unwrap_or("");
+    let release = t("release").strip_prefix('v').filter(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+    release.unwrap_or(t("commit").get(..7).unwrap_or(t("version"))).into()
+}
+
+/// "Oculus Quest 1PABCDE0123456 2026-12-24 SteamOS 1.0.0.q1backup", or with a number when there is one already: a folder sorted by name
+/// has each headset's together, the oldest first.
+fn free_name(folder: &Path, h: &Head) -> PathBuf {
+    let serial: String = h.serial.chars().filter(char::is_ascii_alphanumeric).collect();
+    let title: String = h.title().chars().filter(|c| c.is_ascii_alphanumeric() || " .-".contains(*c)).collect();
+    let what = ["Oculus Quest", &serial, h.day(), &title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     let name = |n: u32| folder.join(if n == 1 { format!("{what}.{EXTENSION}") } else { format!("{what} ({n}).{EXTENSION}") });
     (1..).map(name).find(|p| !p.exists()).unwrap()
 }
 
-/// How big a backup will be at most, asked of Android before anything starts: /data in use, and the system.
-pub fn estimate(d: &scan::Device) -> Option<u64> {
-    let df = tools::adb(&d.serial, &["shell", "df", "-k", "/data"], 8).ok()?;
-    let used: u64 = df.lines().nth(1)?.split_whitespace().nth(2)?.parse().ok()?;
-    Some(used * 1024 + 5_200_000_000) // both systems and both boot images, full
+/// What a backup will be, known before anything starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Size {
+    /// Bytes on the PC's disk, at most.
+    pub file: u64,
+    /// Bytes that go through the cable.
+    pub sent: u64,
+}
+
+impl Size {
+    /// `used`: the storage in use, as Android counts it. Its files are encrypted: they travel and are kept as they are. Beside them, both
+    /// systems and both boot images: 5.5 GB, which are 3.8 without what is empty in them, and took 2.0 in the file (measured in a real
+    /// backup, 2026-12-24; 5.2 were counted before). Half of the 5.5 are counted, for a system that shrinks less.
+    fn of(used: u64) -> Size {
+        Size { file: used + 2_750_000_000, sent: used + 4_000_000_000 }
+    }
+    /// The same of SteamOS, by what it says of its storage: `swap` stays out (installer/blocks.py). Beside the files, the file system's
+    /// journal (a hundredth of the storage at most) and both boot images.
+    pub fn of_steamos(used: u64, size: u64, swap: u64) -> Size {
+        let (data, boot) = (used.saturating_sub(swap) + size / 100, 134_217_728);
+        Size { file: shrunk(data) + boot / 2, sent: data + boot }
+    }
+    pub fn seconds(&self) -> u64 {
+        self.sent / SPEED
+    }
+}
+
+/// The steps of a backup of SteamOS until its file is checked, each as long as it takes.
+pub fn keep_steps(size: Option<Size>) -> [(&'static str, f64); 4] {
+    let check = size.map_or(40.0, |s| s.file as f64 / 4e8 + 1.0);
+    [("files", 5.0), ("boot", 45.0), ("copy", size.map_or(500, |s| s.seconds()) as f64), ("check", check)]
+}
+
+/// SteamOS' files in a backup. They are not encrypted: those of the system, 8 GB of them at least with SteamVR and Steam, take less than
+/// half (0.43 for Holo's, 2026-12-24). Games shrink little, so all that comes on top of it counts whole.
+fn shrunk(data: u64) -> u64 {
+    data - data.min(8_000_000_000) / 2
+}
+
+/// Asked of Android.
+pub fn estimate(d: &scan::Device) -> Option<Size> {
+    in_use(&tools::adb(&d.serial, &["shell", "df", "-k", "/data"], 8).ok()?).map(Size::of)
+}
+
+/// The bytes in use, of what `df -k` says of one file system.
+fn in_use(df: &str) -> Option<u64> {
+    let numbers = df.lines().nth(1)?.split_whitespace().nth(2)?;
+    Some(numbers.parse::<u64>().ok()? * 1024)
 }
 
 #[cfg(test)]
@@ -599,6 +768,8 @@ mod tests {
             parts: vec![Part { name: "boot_a".into(), size: 10, used: 10 }],
             mark: String::new(),
             serial: String::new(),
+            version: String::new(),
+            system: System::Horizon,
         };
         let p = dir.join("t.q1backup");
         let mut f = File::create(&p).unwrap();
@@ -615,6 +786,19 @@ mod tests {
             f.write_all(&Record { kind: 2, part: 0, enc: 0, n: 3, stored: 0, raw: 0, sha: [0; 32] }.write()).unwrap();
         }
         p
+    }
+
+    #[test]
+    fn a_backup_says_what_it_will_take() {
+        let df = "Filesystem     1K-blocks     Used Available Use% Mounted on\n/dev/block/sda16  52403200 12000000  40403200  23% /data\n";
+        let s = Size::of(in_use(df).unwrap());
+        assert_eq!((s.file, s.sent), (12_288_000_000 + 2_750_000_000, 12_288_000_000 + 4_000_000_000));
+        assert_eq!((in_use(""), in_use("df: /data: Permission denied\n")), (None, None));
+        // the copy asks the disk for no more than what was said, with the partitions as they are on a headset
+        let part = |name: &str, used| Part { name: name.into(), size: used, used };
+        let mut h = head(&mut File::open(file(&folder("size"), false)).unwrap()).unwrap().0;
+        h.parts = vec![part("boot_a", 67_108_864), part("boot_b", 67_108_864), part("system_a", 2_684_354_560), part("system_b", 2_684_354_560), part("userdata", 12_288_000_000)];
+        assert!(h.takes().abs_diff(s.file) < 10_000_000 && h.used() > h.takes());
     }
 
     #[test]
@@ -680,7 +864,7 @@ mod tests {
         assert_eq!(found("1ABC", Path::new("nowhere"), std::slice::from_ref(&p)).unwrap().0, p);
         assert!(found("", &d, std::slice::from_ref(&p)).is_none());
         // to be offered: by its first lines only, and any headset's when this one runs SteamOS, which does not say its serial number
-        let ask = |serial: &str, folder: &Path, last: Option<&Path>| latest(serial.into(), folder.into(), last.map(Path::to_path_buf).into_iter().collect()).map(|b| b.1);
+        let ask = |serial: &str, folder: &Path, last: Option<&Path>| latest(serial.into(), folder.into(), last.map(Path::to_path_buf).into_iter().collect(), None).map(|b| b.1);
         assert_eq!(ask("1ABC", Path::new("nowhere"), Some(&p)), Some(p.clone()));
         assert!(ask("1ABC", &d, Some(Path::new("moved.q1backup"))).is_some_and(|f| f.starts_with(&d)));
         assert!(ask("", &d, None).is_some() && ask("nobody", &d, None).is_none() && ask("", Path::new("nowhere"), None).is_none());
@@ -715,7 +899,7 @@ mod tests {
         let d = folder("cut-copy");
         let save = |mark: &str| {
             let (agent, asked) = headset(mark);
-            let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save_to(&d, "b");
+            let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save_to(&d, &Versions::default());
             (r, asked.lock().unwrap().len())
         };
         let cut = |bad: bool| {
@@ -776,48 +960,121 @@ mod tests {
         f.script(swap());
         let agent = Agent::of("1PAAAA");
         let copy = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() };
-        let p = copy.save(&d, "b").unwrap();
+        let old = Versions { build: "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys".into(), name: "v7".into(), ..Default::default() };
+        let p = copy.save(&d, &old).unwrap();
         let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(name, format!("Oculus Quest 1PAAAA {}.q1backup", &crate::logs::clock()[..10]));
-        assert_eq!(about(&p).unwrap().serial, "1PAAAA");
+        assert_eq!(name, format!("Oculus Quest 1PAAAA {} Horizon OS v7.q1backup", about(&p).unwrap().day()));
+        assert_eq!((about(&p).unwrap().serial.as_str(), about(&p).unwrap().meta().as_str()), ("1PAAAA", "v7"));
         assert_eq!(holds(&p), HashSet::from([b"1PAAAA".repeat(200)]), "no piece of the other");
         drop(f);
 
         // put back on the other one: a no, with nothing written
         let f = plug(&[("1PBBBB", At::Installer)]);
         let other = Agent::of("1PBBBB");
-        let r = Copy { agent: &other, tell: Arc::new(|_| {}), stop: Stop::default() }.restore(&p);
+        let r = Copy { agent: &other, tell: Arc::new(|_| {}), stop: Stop::default() }.restore(&p, System::Horizon);
         assert_eq!(r, Err(Fault::Told("backup-of-headset", vec!["1PAAAA".into()])));
-        assert_eq!(of(&p, "1PBBBB"), r);
+        assert_eq!(of(&p, "1PBBBB", System::Horizon), r);
         assert!(f.done("1PBBBB").is_empty());
         drop(f);
 
         // on its own, with the other in its place for a while: all of it, and nothing into the other
         let f = plug(&[("1PAAAA", At::Installer), ("1PBBBB", At::Out)]);
         f.script(swap());
-        copy.restore(&p).unwrap();
+        copy.restore(&p, System::Horizon).unwrap();
         let done = f.done("1PAAAA");
         assert_eq!((done[0].as_str(), done.iter().filter(|x| *x == "put 1PAAAA").count(), done.last().unwrap().as_str()), ("/restore", 5, "/copied"));
         assert!(f.done("1PBBBB").is_empty());
 
-        // one from before, without the number in its name nor in it: found, checked and put back the same
+        // one from before, without the number in its name nor in it, nor the version: found, checked and put back the same
         let old = d.join("Oculus Quest 2026-12-23.q1backup");
         let text = std::fs::read(&p).unwrap();
-        let (a, s) = (MAGIC.len(), b",\"serial\":\"1PAAAA\"");
+        let (a, s) = (MAGIC.len(), b",\"serial\":\"1PAAAA\",\"version\":\"v7\",\"system\":\"horizon\"");
         let at = a + text[a..].windows(s.len()).position(|w| w == s).unwrap();
         std::fs::write(&old, [&text[..at], &text[at + s.len()..]].concat()).unwrap();
         std::fs::remove_file(&p).unwrap();
         assert_eq!(found("1PAAAA", &d, &[]).unwrap().0, old);
-        assert_eq!(of(&old, "1PBBBB"), Err(Fault::Told("backup-other-headset", Vec::new())));
-        copy.restore(&old).unwrap();
+        assert_eq!((about(&old).unwrap().version.as_str(), about(&old).unwrap().meta().as_str()), ("", "v7"), "its build tells");
+        assert_eq!(of(&old, "1PBBBB", System::Horizon), Err(Fault::Told("backup-other-headset", Vec::new())));
+        copy.restore(&old, System::Horizon).unwrap();
+        assert!(of(&old, "1PAAAA", System::SteamOS).is_err_and(|e| e == Fault::Told("backup-of-system", vec!["Horizon OS v7".into()])));
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
+    fn a_backup_of_steamos_is_what_steamos_is_made_of() {
+        use crate::engine::fake::{At, plug};
+        let d = folder("steamos");
+        let f = plug(&[("1PAAAA", At::Installer), ("1PBBBB", At::Out)]);
+        f.change(|q| {
+            q[0].steamos = true;
+            q[0].slot = "b";
+        });
+        let agent = Agent::of("1PAAAA");
+        let copy = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() };
+        let p = copy.save(&d, &Versions::default()).unwrap();
+        let h = about(&p).unwrap();
+        assert_eq!((h.title().as_str(), h.build.as_str(), h.slot.as_str(), h.whole()), ("SteamOS 1.0.0", "3-abcdef0", "b", true));
+        assert_eq!(p.file_name().unwrap().to_string_lossy(), format!("Oculus Quest 1PAAAA {} SteamOS 1.0.0.q1backup", h.day()));
+        assert_eq!(holds(&p).len(), 3, "both boot images and userdata");
+        // one of Horizon OS beside it, later: each is only found as what it is
+        f.change(|q| q[0].steamos = false);
+        let horizon = copy.save(&d, &Versions::default()).unwrap();
+        let last = |s| latest("1PAAAA".into(), d.clone(), vec![p.clone(), horizon.clone()], s).unwrap().1;
+        assert_eq!((last(Some(System::SteamOS)), last(Some(System::Horizon))), (p.clone(), horizon.clone()));
+        assert_eq!(all("1PAAAA".into(), d.clone(), vec![p.clone()], None).len(), 2, "each file once");
+        assert!(all("1PBBBB".into(), d.clone(), vec![p.clone()], None).is_empty());
+        assert_eq!(found("1PAAAA", &d, std::slice::from_ref(&p)).unwrap().0, horizon);
+        // nor is it put back as the other, nor on another headset: nothing is written
+        f.change(|q| q[0].done.clear());
+        assert_eq!(copy.restore(&p, System::Horizon), Err(Fault::Told("backup-of-system", vec!["SteamOS 1.0.0".into()])));
+        assert!(matches!(copy.restore(&horizon, System::SteamOS), Err(Fault::Told("backup-of-system", _))));
+        assert!(f.done("1PAAAA").is_empty());
+        f.change(|q| (q[0].at, q[1].at) = (At::Out, At::Installer));
+        let other = Agent::of("1PBBBB");
+        let r = Copy { agent: &other, tell: Arc::new(|_| {}), stop: Stop::default() }.restore(&p, System::SteamOS);
+        assert_eq!(r, Err(Fault::Told("backup-of-headset", vec!["1PAAAA".into()])));
+        assert!(f.done("1PBBBB").is_empty());
+        // half an installation is neither
+        let agent = crate::engine::agent::fake(|_, _| (200, br#"{"system": "partial"}"#.to_vec()));
+        let r = Copy { agent: &agent, tell: Arc::new(|_| {}), stop: Stop::default() }.save(&d, &Versions::default());
+        assert_eq!(r, Err(Fault::Told("backup-no-system", Vec::new())));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn steamos_shrinks_and_its_games_do_not() {
+        let gb = 1_000_000_000;
+        // as installed: 8.7 GB and the swap file, on 56 GB
+        let new = Size::of_steamos(13 * gb, 55 * gb, 4_294_967_296);
+        assert!((4 * gb..6 * gb).contains(&new.file) && (8 * gb..10 * gb).contains(&new.sent), "{new:?}");
+        // the copy asks the disk for no more than what was said: the bitmaps count the tables (a 64th) and the journal too
+        let part = |name: &str, size, used| Part { name: name.into(), size, used };
+        let d = folder("steamos-size");
+        let mut h = first_line(&file(&d, false)).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        h.system = System::SteamOS;
+        let disk = 56_092_471_296;
+        let used = 13 * gb - 4_294_967_296 + disk / 64 + 300_000_000;
+        h.parts = vec![part("boot_a", 67_108_864, 67_108_864), part("boot_b", 67_108_864, 67_108_864), part("userdata", disk, used)];
+        assert!(h.takes() <= new.file && h.used() <= new.sent, "{} {} {new:?}", h.takes(), h.used());
+    }
+
+    #[test]
     fn names_that_sort_and_that_every_system_takes() {
-        let n = |serial: &str| free_name(Path::new(""), serial, "2026-12-24").to_string_lossy().into_owned();
-        assert_eq!((n("1PAB").as_str(), n("").as_str()), ("Oculus Quest 1PAB 2026-12-24.q1backup", "Oculus Quest 2026-12-24.q1backup"));
-        assert_eq!(n("1P:/\\*?\"<>|\u{0}"), "Oculus Quest 1P 2026-12-24.q1backup");
+        let d = folder("names");
+        let mut h = first_line(&file(&d, false)).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        (h.made, h.version) = ("2026-12-24 15:02".into(), "v7".into());
+        let mut n = |serial: &str| {
+            h.serial = serial.into();
+            free_name(Path::new(""), &h).to_string_lossy().into_owned()
+        };
+        assert_eq!((n("1PAB").as_str(), n("").as_str()), ("Oculus Quest 1PAB 2026-12-24 Horizon OS v7.q1backup", "Oculus Quest 2026-12-24 Horizon OS v7.q1backup"));
+        assert_eq!(n("1P:/\\*?\"<>|\u{0}"), "Oculus Quest 1P 2026-12-24 Horizon OS v7.q1backup");
+        (h.system, h.version, h.serial) = (System::SteamOS, "1.0/../0".into(), "1PAB".into());
+        assert_eq!(free_name(Path::new(""), &h), Path::new("Oculus Quest 1PAB 2026-12-24 SteamOS 1.0..0.q1backup"));
+        let v = |release: &str| steamos_version(&json!({"release": release, "commit": "abcdef0123", "version": "3-abcdef0"}));
+        assert_eq!((v("v1.2.0"), v("test"), v("")), ("1.2.0".into(), "abcdef0".into(), "abcdef0".into()));
     }
 
     #[test]
@@ -862,10 +1119,10 @@ mod tests {
         });
         let c = Copy { agent: &agent, tell, stop: Stop::default() };
         match std::env::var("Q1_BLOCKS_DO").unwrap().as_str() {
-            "save" => println!("saved {}", c.save(&d, "build").unwrap().display()),
+            "save" => println!("saved {}", c.save(&d, &Versions::default()).unwrap().display()),
             "restore" => {
                 let p = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == EXTENSION)).unwrap();
-                println!("restored {:?}", c.restore(&p).unwrap().slot);
+                println!("restored {:?}", c.restore(&p, about(&p).unwrap().system).unwrap().slot);
             }
             x => panic!("{x}"),
         }

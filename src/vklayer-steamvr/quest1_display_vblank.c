@@ -330,6 +330,12 @@ static bool qd_vsync_mapped(void)
 	return qd_vsync_page != NULL;
 }
 
+//! The id of the panel's texture that Monado can show in this place (Q1D_PAGE), 0: none
+static uint32_t qd_page_shown(uint32_t place)
+{
+	return qd_vsync_mapped() ? __atomic_load_n(&qd_vsync_page->pages[place], __ATOMIC_RELAXED) : 0;
+}
+
 //! What the panels' rate `hz` really is, in mHz, from Monado's page: measured when they run at it, also while they are off
 //! (the last period it published). 0 when there is no page.
 static uint32_t qd_rate_mhz(uint32_t hz)

@@ -11,11 +11,13 @@ downloads their parts from their owners' servers, every one checked against a ha
 Everything goes through [the PC app](../docs/app.md), one file from the GitHub releases for Windows, Linux or macOS
 (macOS never tried on a real Mac). The installer is in testing: it is not public yet.
 
-1. **Install:** the checks (an Oculus Quest on any Meta build, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
-   internet), a backup if the user wants one, then the warning: the headset will be erased. Then nothing more to do until the
-   headset starts SteamOS. An installation that was cut goes on from where it was.
+1. **Install:** the checks (an Oculus Quest, 30 % of battery, an unlocked bootloader, 300 MB on the PC, the
+   internet), a backup if the user wants one, Meta's last system if the headset has an older one than v50 (by Meta's own updater: it brings
+   the controllers' and the sensors' firmware, which SteamOS never writes; [docs/meta-update.md](../docs/meta-update.md)), then the
+   warning: the headset will be erased. Then nothing more to do until the headset starts SteamOS. An installation that was cut goes on
+   from where it was.
 2. **Later:** the headset updates itself, from Steam's settings; the app can do it too, repair SteamOS, go back to the version
-   before, or bring Horizon OS back (the backup, or as new).
+   before, keep SteamOS in a file and put it back, or bring Horizon OS back (the backup, or as new).
 
 ## Design (2026-12-22)
 
@@ -68,7 +70,8 @@ image at the end.
 - **Never touched:** the boot chain and firmware (`xbl`, `abl`, `tz`, `rpm`, `hyp`, `pmic`, `keymaster`, `cmnlib*`,
   `devcfg`, `ovrtz`, `modem`, `bluetooth`...) and the per-device data (`persist`, `private` = the calibration the tracking
   reads, `vision` = Meta's tracking maps, `misc`, `frp`, `devinfo`): none of them is in the OTA or can be rebuilt.
-  Written: `userdata`, `boot_a`, `boot_b`; `system_a`/`system_b` erased; slot `a` made active.
+  Written: `userdata`, `boot_a`, `boot_b`; `system_a`/`system_b` erased; the slot in use stays the active one (until
+  2026-12-24 it was always `a`: after an update by Meta's updater, that one may hold an older boot chain).
 
 ### Measured (2026-12-22, WSL 2, a file the size of the 64 GB model's userdata)
 
@@ -154,7 +157,7 @@ python3 installer/remote.py status
 python3 installer/remote.py install --accept-wipe # wipes the headset; ends with boot.img
 fastboot reboot bootloader                        # (power + volume down)
 fastboot flash boot_a boot.img && fastboot flash boot_b boot.img
-fastboot erase system_a && fastboot erase system_b && fastboot set_active a && fastboot reboot
+fastboot erase system_a && fastboot erase system_b && fastboot set_active a && fastboot reboot   # the slot in use: fastboot getvar current-slot
 ```
 
 Without a headset, into a file, as root (an x86 PC needs qemu-user binfmt for aarch64; `unshare`, GNU tar, zstd,
@@ -179,6 +182,12 @@ PC keeps them in one file (`app/src/engine/backup.rs`), each piece with its hash
 the tests and with the app's own engine against the real agent: the same images, a clean `e2fsck`, the same files; and on a headset,
 whose Android opened its encrypted data again after two wipes ("the whole life of a headset", below). A restore that was cut in the
 middle was started again from its beginning.
+
+**A backup of SteamOS** (2026-12-24, issue #173) goes the same way ([docs/app.md](../docs/app.md#backups-of-steamos-2026-12-24-issue-173)):
+the app asks `/info` what is there, then takes `boot_a`, `boot_b` and `userdata`. `blocks.py` reads the file system that `update.py` makes
+(`MKFS`: 64bit and flex_bg, no checksums, no meta_bg); of the swap file only the first block travels. A look at the headset (`update.py`,
+`looked_at`) mounts it read-only since then: for writing, it changed the superblock at each start of the installer, and a copy that was cut
+could not go on. `tests/test_installer_blocks.py` copies such a storage, an unclean one too, puts it back on another and compares.
 
 ## Releases
 

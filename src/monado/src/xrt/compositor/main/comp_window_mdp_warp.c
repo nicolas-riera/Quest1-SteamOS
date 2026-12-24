@@ -607,6 +607,101 @@ warp_import_usage(struct mdp_target *t, struct direct_buf *b, bool output, VkIma
 static void
 warp_lens_setup(struct mdp_target *t);
 
+//! Call with D->lock held: a panel's texture goes.
+static void
+warp_free_page(struct mdp_target *t, uint32_t k)
+{
+	struct direct_page *p = &t->direct.page[k];
+	__atomic_store_n(&mdp_pages[k], 0, __ATOMIC_RELAXED);
+	if (p->image != VK_NULL_HANDLE || p->mem != VK_NULL_HANDLE) {
+		struct vk_bundle *vk = &t->base.c->base.vk;
+		warp_settle(t, U_TIME_1S_IN_NS); // (a warp that did not finish in its tick may read it)
+		if (p->view != VK_NULL_HANDLE) {
+			vk->vkDestroyImageView(vk->device, p->view, NULL);
+		}
+		if (p->image != VK_NULL_HANDLE) {
+			vk->vkDestroyImage(vk->device, p->image, NULL);
+		}
+		if (p->mem != VK_NULL_HANDLE) {
+			vk->vkFreeMemory(vk->device, p->mem, NULL);
+		}
+	}
+	close_fd(&p->fd);
+	*p = (struct direct_page){.fd = -1};
+}
+
+//! The panel's image as vrcompositor made it, over the same memory. Its values are read as they are stored (no sRGB decoding: they are
+//! what the panels take): the view's format is the one without it, and so must be the image's, which has none of the flags for another.
+static bool
+warp_import_page(struct mdp_target *t, struct direct_page *p)
+{
+	struct vk_bundle *vk = &t->base.c->base.vk;
+	const VkFormat format = p->tex.format == VK_FORMAT_R8G8B8A8_SRGB   ? VK_FORMAT_R8G8B8A8_UNORM
+	                        : p->tex.format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM
+	                                                                   : VK_FORMAT_UNDEFINED;
+	if (format == VK_FORMAT_UNDEFINED || p->fd < 0) {
+		return false;
+	}
+	VkExternalMemoryImageCreateInfo ext = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+	                                       .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+	VkImageCreateInfo ici = {
+	    .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+	    .pNext = &ext,
+	    .flags = p->tex.flags,
+	    .imageType = VK_IMAGE_TYPE_2D,
+	    .format = format,
+	    .extent = {p->w, p->h, 1},
+	    .mipLevels = p->tex.mips,
+	    .arrayLayers = 1,
+	    .samples = VK_SAMPLE_COUNT_1_BIT,
+	    .tiling = VK_IMAGE_TILING_OPTIMAL,
+	    .usage = p->tex.usage,
+	    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	};
+	if (vk->vkCreateImage(vk->device, &ici, NULL, &p->image) != VK_SUCCESS) {
+		p->image = VK_NULL_HANDLE;
+		return false;
+	}
+	VkMemoryRequirements mr;
+	vk->vkGetImageMemoryRequirements(vk->device, p->image, &mr);
+	if (mr.size != p->tex.memory_size) { // another layout: it would show noise (docs/steam-gpu.md, 2026-12-15)
+		U_LOG_W("mdp: warp: a page's image of %llu bytes over %llu", (unsigned long long)mr.size,
+		        (unsigned long long)p->tex.memory_size);
+		return false;
+	}
+	VkImportMemoryFdInfoKHR imp = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+	                               .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT, .fd = p->fd};
+	VkMemoryDedicatedAllocateInfo ded = {.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .pNext = &imp, .image = p->image};
+	VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &ded, .allocationSize = mr.size,
+	                            .memoryTypeIndex = p->tex.memory_type};
+	if (vk->vkAllocateMemory(vk->device, &mai, NULL, &p->mem) != VK_SUCCESS) {
+		p->mem = VK_NULL_HANDLE;
+		return false;
+	}
+	p->fd = -1; // (the driver's now)
+	VkImageViewCreateInfo vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = p->image, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+	                             .format = format, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+	return vk->vkBindImageMemory(vk->device, p->image, p->mem, 0) == VK_SUCCESS &&
+	       vk->vkCreateImageView(vk->device, &vci, NULL, &p->view) == VK_SUCCESS;
+}
+
+//! Call with D->lock held, before a warp: the panels' textures that came since are made ready, and the layer is told which are
+//! (q1d_vsync::pages). None while the spectator's picture is made: it is the frame's, without them.
+static void
+warp_pages(struct mdp_target *t)
+{
+	struct mdp_direct *D = &t->direct;
+	const bool on = D->vk.pipes[0].page[0][0] != VK_NULL_HANDLE && !__atomic_load_n(&mdp_files.spect, __ATOMIC_RELAXED);
+	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
+		struct direct_page *p = &D->page[k];
+		if (on && p->tex.id != 0 && p->view == VK_NULL_HANDLE && !p->failed && !warp_import_page(t, p)) {
+			U_LOG_E("mdp: warp: cannot read page %u: vrcompositor goes on drawing it", k);
+			p->failed = true;
+		}
+		__atomic_store_n(&mdp_pages[k], on && !p->failed ? p->tex.id : 0, __ATOMIC_RELAXED);
+	}
+}
+
 //! quest1_compose_spv.h's push constants (std430: seven vec4)
 struct warp_compose_push
 {
@@ -618,36 +713,12 @@ struct warp_compose_push
 	                //!< the darkest levels and 1 / its knee (quest1_black_lift.h)
 };
 
-//! Steam Link VR's picture's texture coordinates for half buffer `frame`'s mesh (WARP_VTX_FLOATS per vertex, read from
-//! plain memory): each channel's place in the frame's buffer taken through vrcompositor's re-projection of the picture
-//! (Q1D_FRAME's stream: the frame's NDC times h, then the picture's view in the stream buffer), as its distortion pass
-//! did per vertex of its own mesh. The frame mesh's coordinates already hold the lens, its chromatic aberration and
-//! Monado's re-projection, so the picture moves with the frame and is resampled once instead of twice.
-static void
-warp_build_stream_mesh(const struct q1d_stream_half *sh, const float *frame, float *out)
+//! quest1_page_spv.h's: those, and the panel's rectangle
+struct warp_page_push
 {
-	const float *m = sh->h;
-	for (int i = 0; i < (WARP_GRID + 1) * (WARP_GRID + 1); i++) {
-		const float *f = frame + WARP_VTX_FLOATS * i;
-		float *o = out + WARP_VTX_FLOATS * i;
-		o[0] = f[0];
-		o[1] = f[1];
-		for (int k = 0; k < 3; k++) {
-			float u = f[2 + 2 * k], v = f[3 + 2 * k], su = -10.0f, sv = -10.0f; // -10: black (behind the eye)
-			if (u > -5.0f) {
-				float x = 2.0f * u - 1.0f, y = 1.0f - 2.0f * v;
-				float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
-				if (cw > 1e-6f) {
-					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
-					su = sh->uv[0] + (sh->uv[2] - sh->uv[0]) * fx;
-					sv = sh->uv[1] + (sh->uv[3] - sh->uv[1]) * fy;
-				}
-			}
-			o[2 + 2 * k] = su;
-			o[3 + 2 * k] = sv;
-		}
-	}
-}
+	struct warp_compose_push c;
+	float rect[4];
+};
 
 #define WARP_NV ((WARP_GRID + 1) * (WARP_GRID + 1))
 
@@ -683,40 +754,10 @@ warp_cull(const struct mdp_direct *D, const uint16_t *frame, const uint16_t *hud
 	return n;
 }
 
-//! Per vertex, for warp_split_inner: bit 0 when every channel's place is inside the picture's view and, in an empty
-//! frame, 3 texels inside the frame's buffer (frame: warp_vertex_mask; NULL: a frame with something drawn, whose
-//! buffer is read anyway); bits 1-4 when all three lie left of, right of, above, below the inset.
-static void
-warp_inner_masks(const float *pic, const struct q1d_stream_half *sh, const uint16_t *frame, uint8_t *mask)
-{
-	for (int i = 0; i < WARP_NV; i++) {
-		const float *v = pic + WARP_VTX_FLOATS * i + 2;
-		uint8_t m = frame == NULL || ((frame[i] >> 12) & 1) ? 0x1f : 0x1e;
-		for (int k = 0; k < 3; k++) {
-			const float u = v[2 * k], w = v[2 * k + 1];
-			if (fabsf(u - sh->inside[0]) >= sh->inside[2] || fabsf(w - sh->inside[1]) >= sh->inside[3]) {
-				m &= (uint8_t)~1u;
-			}
-			m &= (uint8_t)(1u | (u <= sh->place[0]) << 1 | (u >= sh->place[2]) << 2 | (w <= sh->place[1]) << 3 |
-			               (w >= sh->place[3]) << 4);
-		}
-		mask[i] = m;
-	}
-}
-
-//! Per vertex, where it lies against each part of the frame that something was drawn into (quest1_warp_cover.h)
-static void
-warp_cover_masks(const float *mesh, const struct q1d_stream_half *sh, uint16_t *mask)
-{
-	for (int i = 0; i < WARP_NV; i++) {
-		mask[i] = q1_cover_mask(mesh + WARP_VTX_FLOATS * i + 2, sh->cover, sh->ncover);
-	}
-}
-
 //! An empty frame's cells (idx, n indices from warp_cull) put in two runs: first those that need nothing but the
 //! picture's three taps (drawn with the shader's INNER variant, no per-pixel test), then the others (the frame's edge,
 //! the picture's view's, the inset). A cell is convex and its texture coordinates are interpolated linearly, so its
-//! corners decide (masks: warp_inner_masks). Returns how many indices the first run has. Tested per pixel, the border,
+//! corners decide (masks: q1_soa_inner). Returns how many indices the first run has. Tested per pixel, the border,
 //! the view and the inset cost ~0.45 ms of the 3.4 a vsync (2026-12-04).
 static uint32_t
 warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
@@ -771,9 +812,17 @@ warp_compose_init(struct mdp_target *t)
 	VkPipelineLayoutCreateInfo plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
 	                                   .pSetLayouts = &V->comp_dsl, .pushConstantRangeCount = 1,
 	                                   .pPushConstantRanges = &pcr};
+	const VkPushConstantRange page_pcr = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(struct warp_page_push)};
+	VkPipelineLayoutCreateInfo page_plci = plci;
+	page_plci.pPushConstantRanges = &page_pcr;
 	VkDescriptorSetLayout dsls[2] = {V->comp_dsl, V->comp_dsl};
 	VkDescriptorSetAllocateInfo dai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 	                                   .descriptorPool = V->dpool, .descriptorSetCount = 2, .pSetLayouts = dsls};
+	if (vk->vkAllocateDescriptorSets(vk->device, &dai, V->page_set) != VK_SUCCESS ||
+	    vk->vkCreatePipelineLayout(vk->device, &page_plci, NULL, &V->page_pl) != VK_SUCCESS) {
+		V->page_pl = VK_NULL_HANDLE;
+		U_LOG_E("mdp: warp: panels are not read from their own textures (layout, descriptors)");
+	}
 	return vk->vkAllocateDescriptorSets(vk->device, &dai, V->comp_set) == VK_SUCCESS &&
 	       vk->vkCreatePipelineLayout(vk->device, &plci, NULL, &V->comp_pl) == VK_SUCCESS;
 }
@@ -847,6 +896,36 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_inner[k / 2][k % 2]) !=
 		    VK_SUCCESS) {
 			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
+		}
+	}
+	// the cells of a panel read from its own texture
+	VkShaderModuleCreateInfo gsci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+	                                 .codeSize = sizeof(q1_page_frag_spv), .pCode = q1_page_frag_spv};
+	VkShaderModule gs = VK_NULL_HANDLE;
+	if (V->page_pl != VK_NULL_HANDLE && vk->vkCreateShaderModule(vk->device, &gsci, NULL, &gs) == VK_SUCCESS) {
+		bool all = true;
+		for (int k = 0; k < 6; k++) {
+			VkBool32 sv[4] = {k % 3 == WARP_PAGE_FREE, k % 3 == WARP_PAGE_EDGE, k / 3, lift};
+			VkSpecializationInfo si = {4, me, sizeof(sv), sv};
+			VkPipelineShaderStageCreateInfo st[2] = {
+			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+			    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, gs, "main", &si},
+			};
+			VkGraphicsPipelineCreateInfo gpci = *base;
+			gpci.pStages = st;
+			gpci.pVertexInputState = &vi;
+			gpci.layout = V->page_pl;
+			if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->page[k / 3][k % 3]) != VK_SUCCESS) {
+				P->page[k / 3][k % 3] = VK_NULL_HANDLE;
+				all = false;
+			}
+		}
+		vk->vkDestroyShaderModule(vk->device, gs, NULL);
+		for (int k = 0; k < 6 && !all; k++) { // (all of them or none: warp_pages looks at the first)
+			if (P->page[k / 3][k % 3] != VK_NULL_HANDLE) {
+				vk->vkDestroyPipeline(vk->device, P->page[k / 3][k % 3], NULL);
+			}
+			P->page[k / 3][k % 3] = VK_NULL_HANDLE;
 		}
 	}
 	vk->vkDestroyShaderModule(vk->device, vs, NULL);
@@ -987,14 +1066,17 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 8 + 4] = {&P->warp, &P->hud};
+	VkPipeline *all[2 + 8 + 4 + 6] = {&P->warp, &P->hud};
 	for (int k = 0; k < 8; k++) {
 		all[2 + k] = &P->comp[k / 4][k % 4];
 	}
 	for (int k = 0; k < 4; k++) {
 		all[10 + k] = &P->comp_inner[k / 2][k % 2];
 	}
-	for (int k = 0; k < 14; k++) {
+	for (int k = 0; k < 6; k++) {
+		all[14 + k] = &P->page[k / 3][k % 3];
+	}
+	for (int k = 0; k < 20; k++) {
 		if (*all[k] != VK_NULL_HANDLE) {
 			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 		}
@@ -1018,6 +1100,9 @@ warp_lift_ready(struct mdp_target *t)
 	bool ok = warp_make_pipes(t, true) && (off->hud == VK_NULL_HANDLE || on->hud != VK_NULL_HANDLE);
 	for (int k = 0; k < 8; k++) {
 		ok = ok && (off->comp[k / 4][k % 4] == VK_NULL_HANDLE || on->comp[k / 4][k % 4] != VK_NULL_HANDLE);
+	}
+	for (int k = 0; k < 6; k++) {
+		ok = ok && (off->page[k / 3][k % 3] == VK_NULL_HANDLE || on->page[k / 3][k % 3] != VK_NULL_HANDLE);
 	}
 	for (int k = 0; k < 4; k++) {
 		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
@@ -1077,12 +1162,12 @@ warp_init(struct mdp_target *t)
 	VkDescriptorSetLayoutCreateInfo dslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
 	                                         .bindingCount = 1, .pBindings = &bind};
 	// a set per source buffer, and per buffer of head-locked overlays one more of two (see warp_render); a set per
-	// stream buffer, and the two of the stream's composition (three images each)
+	// stream buffer, and the two of the stream's composition and the two of a panel's cells (three images each)
 	VkDescriptorPoolSize psz = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2 * 3};
+	                            2 * (Q1D_MAX_IMAGES + 3 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4 * 3};
 	VkDescriptorPoolCreateInfo dpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
 	                                   .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
-	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 2,
+	                                   .maxSets = 2 * (Q1D_MAX_IMAGES + 2 * Q1D_HUD_SETS) + Q1D_STREAM_BUFS + 4,
 	                                   .poolSizeCount = 1,
 	                                   .pPoolSizes = &psz};
 	VkSamplerCreateInfo hsci = sci;
@@ -1128,9 +1213,9 @@ warp_init(struct mdp_target *t)
 	}
 
 	// vertices (host visible): the two halves' meshes, rewritten for every warp, then the two of the head-locked
-	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it);
-	// indices
-	const uint32_t nverts = 6 * (WARP_GRID + 1) * (WARP_GRID + 1);
+	// overlays (made once), then the two of Steam Link VR's picture (rewritten for every warp that composites it) and
+	// the two of a panel read from its own texture (the same); indices
+	const uint32_t nverts = 8 * (WARP_GRID + 1) * (WARP_GRID + 1);
 	V->nidx = WARP_GRID * WARP_GRID * 6;
 	VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = nverts * WARP_VTX_FLOATS * sizeof(float),
 	                          .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
@@ -1254,6 +1339,9 @@ warp_free(struct mdp_target *t)
 	for (int k = 0; k < Q1D_STREAM_BUFS; k++) {
 		warp_free_buf_vk(vk, D->vk.dpool, &D->stream[k]);
 	}
+	for (uint32_t k = 0; k < Q1D_PAGES; k++) {
+		warp_free_page(t, k);
+	}
 	for (int k = 0; k < WARP_OUT_SETS; k++) {
 		for (int h = 0; h < 2; h++) {
 			struct direct_buf *b = &D->out[k][h];
@@ -1282,6 +1370,7 @@ warp_free(struct mdp_target *t)
 	if (V->hud_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->hud_pl, NULL);
 	if (V->hud_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->hud_dsl, NULL);
 	if (V->hud_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->hud_sampler, NULL);
+	if (V->page_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->page_pl, NULL);
 	if (V->comp_pl != VK_NULL_HANDLE) vk->vkDestroyPipelineLayout(vk->device, V->comp_pl, NULL);
 	if (V->comp_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(vk->device, V->comp_dsl, NULL);
 	if (V->comp_sampler != VK_NULL_HANDLE) vk->vkDestroySampler(vk->device, V->comp_sampler, NULL);

@@ -10,9 +10,10 @@
 # itself, which no CPUAffinity= can beat.
 #
 # How: a cpuset v1 hierarchy (compiled into the 4.4 kernel; cgroup2 only has memory+pids, no AllowedCPUs), mounted on
-# /run/q1cpuset (/dev/cpuset is the RAM-file stand-in of Android's cpusets for libosutils, leave it). Two sets:
+# /run/q1cpuset (/dev/cpuset is the RAM-file stand-in of Android's cpusets for libosutils, leave it). Three sets:
 #   tracking  CPUs 0-3  the android-* units (Meta's stack)
-#   rest      CPUs 4-7  every other userspace task, Steam, SteamVR, Monado, q1apps, sshd...
+#   ui        CPUs 0-7  Steam's web pages (steamwebhelper), since 2026-12-24 (below)
+#   rest      CPUs 4-7  every other userspace task, SteamVR, Monado, q1apps, sshd...
 # A cpuset is a hard limit: when Steam calls sched_setaffinity(2-6) the kernel cuts it to 4-6. Children inherit the set,
 # and PID 1 is in `rest`, so every unit systemd starts later is born there. Kernel threads stay in the root set
 # (per-CPU kthreads cannot move and must not). The cgroup2 tree systemd uses is untouched: a v1 hierarchy with a
@@ -64,6 +65,14 @@
 # (docs/streaming.md); ksoftirqd/7 had waited up to 472 ms at once since the boot. Normal threads stay on 4-7 (they
 # yield to it: nice -10).
 #
+# Since 2026-12-24 the webhelpers' other threads have the tracking's CPUs too (`ui`, 0-7: they go on 0-6). With a stream at 104 Hz and Steam's
+# page open CPUs 4-6 were 98 % busy, 0-3 half idle, and Steam's GPU process waited three times as long as it ran. What that split was made
+# for (above: the maps and the boundary that moved) cannot come back this way: 98 % of what the tracking does is real-time now and goes first
+# whatever runs there; the 3 % that is not, the map's thread among it, has a weight of nice -10 against them (`weigh`). Ten seconds of
+# scrolling each: the real-time threads waited 1.6 % of the time with Steam kept off, 1.7 with it there, the others 5.6 and 6.9, "Bad map
+# tracking" 8 lines and 3. The same path through Steam over the stream, before and after: the library opened in 3.4 and 2.5 s, the home
+# in 3.8 and 2.6, a long scroll in 12.0 and 8.5, vrcompositor at 103.4 and 103.7 fps.
+#
 # Steam's UI path in cpu cgroups of its own (2026-12-15). The kernel's autogroups are on (sched_autogroup_enabled=1):
 # every session, so every systemd service, is a scheduling group of its own, and the groups share a CPU equally
 # whatever their threads' nice values. Steam's UI renderer's main thread (nice -1, alone on CPU 7 by the pass above)
@@ -97,16 +106,19 @@ import os, sys
 
 SYSTEM_SLICE = "/sys/fs/cgroup/system.slice"
 M = "/run/q1cpuset"
-SETS = {"tracking": "0-3", "rest": "4-7"}
+SETS = {"tracking": "0-3", "rest": "4-7", "ui": "0-7"}
 # android-* units that belong in `rest` (see holo-cpuset.sh)
 REST_UNITS = ("android-q1trackd.service", "android-q1anchord.service", "android-q1anchord-restore.service")
 # interrupts kept off the tracking CPUs (see holo-cpuset.sh): name prefix in /proc/interrupts -> CPU
 IRQS = {"WLAN_CE_": "7", "dwc3": "7"}
-# Steam's webhelpers (see holo-cpuset.sh): the renderers' main threads on CPU 7, every other thread on 4-6; 4-7 for all
-# when no renderer is recognised. Only threads whose affinity is one of these sets are changed.
+# Steam's webhelpers (see holo-cpuset.sh): the renderers' main threads on CPU 7, every other thread on 0-6; 0-7 for all
+# when no renderer is recognised. Only threads whose affinity is one of these sets are changed, or Valve's (2-6), or what `rest` leaves of it.
 WEBHELPER = "steamwebhelper"
 RENDERER_THREAD = "Compositor"
-RENDERER_MAIN, WEBHELPER_REST, WEBHELPER_ALL = {7}, {4, 5, 6}, {4, 5, 6, 7}
+RENDERER_MAIN, WEBHELPER_REST, WEBHELPER_ALL = {7}, set(range(7)), set(range(8))
+KNOWN = (RENDERER_MAIN, WEBHELPER_REST, WEBHELPER_ALL, {2, 3, 4, 5, 6}, {4, 5, 6}, {4, 5, 6, 7})
+# the weight of the tracking's threads that are not real-time, against Steam's on the same CPUs (its autogroup's nice value)
+TRACKING_NICE = "-10"
 # the softirq thread of the Wi-Fi's CPU and its nice value (see holo-cpuset.sh)
 SOFTIRQ = ("ksoftirqd/7", -10)
 # the Wi-Fi's receive CPU, kept free of userspace realtime threads (see holo-cpuset.sh)
@@ -136,7 +148,8 @@ def mount():
 def target(pid):
     try:
         with open("/proc/%s/stat" % pid) as f:
-            st = f.read().rsplit(")", 1)[1].split()
+            name, st = f.read().rsplit(")", 1)
+        st = st.split()
         if st[0] == "Z" or int(st[6]) & 0x200000:  # zombie, PF_KTHREAD
             return None
         for line in open("/proc/%s/cgroup" % pid):
@@ -145,7 +158,7 @@ def target(pid):
             for part in path.split("/"):
                 if part.startswith("android-") and part.endswith(".service"):
                     return "rest" if part in REST_UNITS else "tracking"
-        return "rest"
+        return "ui" if name.endswith("(" + WEBHELPER) else "rest"
     except (OSError, IndexError, ValueError):
         return None
 
@@ -245,8 +258,8 @@ def widen(procs):
             else:
                 want = WEBHELPER_REST
             try:
-                if os.sched_getaffinity(int(t)) in (RENDERER_MAIN, WEBHELPER_REST, WEBHELPER_ALL) and \
-                        os.sched_getaffinity(int(t)) != want:
+                have = os.sched_getaffinity(int(t))
+                if have in KNOWN and have != want:
                     os.sched_setaffinity(int(t), want)
             except OSError:
                 pass  # exited meanwhile
@@ -293,6 +306,18 @@ def steamui(procs, games=()):
                     pass  # exited meanwhile
 
 
+def weigh(pid):
+    """A process of the tracking's: its scheduling group before Steam's on their CPUs."""
+    try:
+        with open("/proc/%s/autogroup" % pid) as f:
+            if f.read().split()[-1] == TRACKING_NICE:
+                return
+        with open("/proc/%s/autogroup" % pid, "w") as f:
+            f.write(TRACKING_NICE)
+    except (OSError, IndexError):
+        pass  # exited meanwhile
+
+
 def keep_rt_off():
     """CPU 7 out of the affinity of every userspace realtime thread in `rest` that has other CPUs (see holo-cpuset.sh)."""
     n = 0
@@ -322,6 +347,9 @@ def run(full, passes):
     irqs()
     procs = webhelpers()
     games = procs.pop(GAME, [])
+    for pid in procs:  # (into `ui` first: in `rest` the kernel refuses them CPUs 0-3)
+        if cur(pid) != "ui":
+            move(pid, "ui")
     widen(procs)
     steamui(procs, games)
     keep_rt_off()
@@ -334,6 +362,8 @@ def run(full, passes):
             want = target(pid)
             if want is None:
                 continue
+            if want == "tracking":
+                weigh(pid)
             # quick: only look at the process leader (new threads inherit the set of their creator)
             if full or cur(pid) != want:
                 n += move(pid, want)
@@ -359,6 +389,8 @@ def quick(unit):
         if pid == str(os.getpid()):
             continue
         want = target(pid)
+        if want == "tracking":
+            weigh(pid)
         if want:
             move(pid, want)
 

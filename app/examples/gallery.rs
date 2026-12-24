@@ -1,6 +1,7 @@
 //! Every page of the app with made-up contents, as pictures: `cargo run --example gallery -- FOLDER [WIDTHxHEIGHT] [language] [dark|light] [still] [page...]`.
 //! To look at a change of the pages without a headset; nothing of the engine runs.
 use q1app::engine::Event;
+use q1app::engine::meta::{self, Pad, Side, Versions};
 use q1app::engine::work::{self, Course, Facts};
 use q1app::lang::{self, bytes, t, tf};
 use q1app::ui::{App, CheckLine, Choice, Device, Headset, Known, Main, Page, Stop};
@@ -56,21 +57,25 @@ fn main() {
     }
     c.event(&Event::Start("frame".into()));
     c.event(&Event::Progress("frame".into(), 212_000_000, 592_000_000));
-    a.set_parts(model(gui::parts(&c, true)));
+    let (running, value, percent) = (gui::parts(&c, true), c.value() as f32, format!("{} %", (c.value() * 100.0) as u32));
+    let detail = format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6));
+    a.set_parts(model(running.clone()));
     let still = gui::parts(&c, false);
-    a.set_value(c.value() as f32);
-    a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+    a.set_value(value);
+    a.set_percent(percent.clone().into());
     a.set_remains(tf("remains", &["5"]).into());
     a.set_step_name(t("step-frame").into());
-    a.set_step_detail(format!("{} · {}", tf("of", &[&bytes(c.done), &bytes(c.total)]), lang::rate(7.1e6)).into());
+    a.set_step_detail(detail.clone().into());
     a.set_usb_out(lang::rate(7.1e6).into());
     a.set_usb_in(lang::rate(1.4e5).into());
     a.set_usb_out_on(true);
     a.set_usb_in_on(true);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
-    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 90, 104], meta: Some(true) };
+    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 80, 90, 104], meta: Some(Versions { build: meta::LAST.into(), name: meta::NAME.into(), ..Default::default() }) };
     let bad = Facts { battery: Some(18), ..ok.clone() };
+    let v7 = Versions { build: "oculus/vr_monterey/monterey:7.1.1/NGI77B/333700.3780.0:user/release-keys".into(), name: "v7".into(), ..Default::default() };
+    let old = Facts { meta: Some(v7), ..ok.clone() };
     let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
         work::checks(f, Some(free), Some(net))
             .iter()
@@ -97,6 +102,7 @@ fn main() {
     ]));
     a.set_wrong_name(tf("wrong-text", &["Meta Quest 2"]).into());
     a.set_model(format!("128 {}", t("unit-gb")).into());
+    a.set_about(format!("{} · {}, Horizon OS v7", gui::capital(&tf("serial-number", &["1PEXAMPLE04F2A"])), tf("last-backup", &["2026-12-23"])).into());
     a.set_battery(tf("charging", &["82"]).into());
     a.set_battery_value(0.82);
     a.set_storage(tf("of", &[&bytes(41_000_000_000), &format!("128 {}", t("unit-gb"))]).into());
@@ -106,7 +112,7 @@ fn main() {
     a.set_update_back(tf("update-keeps", &["1.0"]).into());
     a.set_previous("0.9".into());
     a.set_horizon_choices(model(vec![
-        Choice { name: t("with-backup").into(), detail: format!("Oculus Quest 2026-12-23, {}", bytes(18_200_000_000)).into() },
+        Choice { name: t("with-backup").into(), detail: format!("Horizon OS v7, Oculus Quest 1PEXAMPLE04F2A 2026-12-23, {}", bytes(18_200_000_000)).into() },
         Choice { name: t("as-new").into(), detail: "".into() },
     ]));
 
@@ -128,10 +134,13 @@ fn main() {
             a.set_system_next(if next.is_empty() { String::new() } else { tf("version-next", &[next]) }.into());
             a.set_update_title(tf("version-out", &["1.1"]).into());
             a.set_built("".into());
+            a.set_can_keep(!matches!(h, Headset::Away | Headset::Horizon));
         })
     };
     let good = checks(&ok, 1 << 40, true);
     let wrong = checks(&bad, 120_000_000, false);
+    let meta = checks(&old, 1 << 40, true);
+    let usual = home(Headset::Usb, "state-usb", String::new(), "1.1");
     let pages: Vec<(&str, Page, Set)> = vec![
         (
             "app-update",
@@ -177,14 +186,32 @@ fn main() {
                 a.set_checks_ok(false);
             }),
         ),
+        (
+            "checks-meta",
+            Page::Checks,
+            Box::new(move |a| {
+                step(1, 0.7, false, false)(a);
+                a.set_checks(model(meta.clone()));
+                a.set_checks_ok(true);
+            }),
+        ),
         ("locked", Page::Locked, Box::new(step(1, 0.8, false, true))),
         ("backup", Page::Backup, Box::new(step(2, 0.1, false, false))),
+        (
+            "backup-room",
+            Page::Backup,
+            Box::new(move |a| {
+                step(2, 0.1, false, false)(a);
+                a.set_backup_room(tf("room-low", &[&bytes(9_100_000_000), &bytes(23_400_000_000)]).into());
+            }),
+        ),
         (
             "backup-there",
             Page::Backup,
             Box::new(move |a| {
                 step(2, 0.1, false, false)(a);
-                a.set_backup_found("Oculus Quest 2026-12-23, 17 Go".into());
+                a.set_backup_room("".into());
+                a.set_backup_found(format!("Horizon OS v7, Oculus Quest 1PEXAMPLE04F2A 2026-12-23, {}", bytes(17_000_000_000)).into());
             }),
         ),
         (
@@ -215,6 +242,81 @@ fn main() {
             }),
         ),
         (
+            "meta-offer",
+            Page::MetaOffer,
+            Box::new(move |a| {
+                step(3, 0.05, false, false)(a);
+                a.set_meta_versions("Horizon OS v7 → v50".into());
+                a.set_meta_title(tf("meta-updating", &[meta::NAME]).into());
+                a.set_meta_size(bytes(meta::SIZE).into());
+                a.set_meta_time(tf("minutes", &[&gui::meta_minutes().to_string()]).into());
+                a.set_meta_keeps(tf("meta-keeps", &["v7"]).into());
+                a.set_meta_keeps_text(tf("meta-keeps-text", &["v7"]).into());
+            }),
+        ),
+        (
+            "meta-updating",
+            Page::MetaUpdating,
+            Box::new(move |a| {
+                step(3, 0.2, true, false)(a);
+                let mut c = Course::new(meta::STEPS);
+                c.event(&Event::Start("send".into()));
+                c.event(&Event::Progress("send".into(), 38, 100));
+                a.set_parts(model(gui::parts(&c, true)));
+                a.set_value(c.value() as f32);
+                a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+                a.set_remains(tf("remains", &["8"]).into());
+                a.set_step_name(t("step-send").into());
+                a.set_step_detail("".into());
+            }),
+        ),
+        ("meta-asks", Page::MetaUpdating, Box::new(|a| a.set_meta_asks(true))),
+        (
+            "meta-stopped",
+            Page::MetaStopped,
+            Box::new(move |a| {
+                a.set_meta_asks(false);
+                step(3, 0.2, false, true)(a);
+                a.set_meta_why(t("meta-refused").into());
+                a.set_meta_help(t("meta-stopped-help").into());
+            }),
+        ),
+        (
+            "meta-closed",
+            Page::MetaStopped,
+            Box::new(move |a| {
+                a.set_meta_why(t("err-updater").into());
+                a.set_meta_help(t("err-updater-help").into());
+            }),
+        ),
+        (
+            "meta-unplugged",
+            Page::MetaStopped,
+            Box::new(|a| {
+                a.set_meta_unplugged(true);
+                a.set_meta_why(t("unplugged").into());
+                a.set_meta_help(t("meta-unplugged-help").into());
+            }),
+        ),
+        (
+            "pads",
+            Page::Pads,
+            Box::new(move |a| {
+                a.set_meta_unplugged(false);
+                step(3, 0.45, true, false)(a);
+                let pad = |side, f| Pad { side, firmware: Some(f) };
+                a.set_pads(model(gui::pad_lines(&[pad(Side::Left, meta::PADS), pad(Side::Right, [1, 12, 1])])));
+            }),
+        ),
+        (
+            "pads-slow",
+            Page::Pads,
+            Box::new(|a| {
+                a.set_pads_slow(true);
+                a.set_pads(model(gui::pad_lines(&[])));
+            }),
+        ),
+        (
             "confirm",
             Page::Confirm,
             Box::new(move |a| {
@@ -233,6 +335,12 @@ fn main() {
             Page::Installing,
             Box::new(move |a| {
                 step(4, 0.45, true, false)(a);
+                a.set_parts(model(running.clone()));
+                a.set_value(value);
+                a.set_percent(percent.clone().into());
+                a.set_remains(tf("remains", &["5"]).into());
+                a.set_step_name(t("step-frame").into());
+                a.set_step_detail(detail.clone().into());
                 a.set_again(false);
                 a.set_local("".into());
                 a.set_installs(0);
@@ -281,6 +389,7 @@ fn main() {
         ),
         ("done", Page::Done, Box::new(step(4, 1.0, false, false))),
         ("headset", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
+        ("headset-current", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "")), // (the website's)
         (
             "headset-built",
             Page::Headset,
@@ -295,15 +404,15 @@ fn main() {
         ("headset-bootloader", Page::Headset, home(Headset::Bootloader, "state-bootloader", t("bootloader-help"), "")),
         ("headset-horizon", Page::Headset, home(Headset::Horizon, "state-horizon", t("horizon-help"), "")),
         (
-            "headsets",
-            Page::Headsets,
-            Box::new(|a| {
-                let one = |gb: u32, serial: &str, state: &str, there: bool, day: &str, shown: bool, listed: bool| Known {
-                    name: "Oculus Quest".into(),
-                    detail: format!("{gb} {}, {}", t("unit-gb"), tf("serial-number", &[serial])).into(),
+            "headset-of-several",
+            Page::Headset,
+            Box::new(move |a| {
+                usual(a);
+                let one = |serial: &str, state: &str, there: bool, shown: bool, listed: bool| Known {
+                    serial: serial.into(),
+                    end: serial[serial.len() - 5..].into(),
                     state: t(state).into(),
                     there,
-                    backup: if day.is_empty() { String::new() } else { tf("last-backup", &[day]) }.into(),
                     shown,
                     listed,
                 };
@@ -311,15 +420,14 @@ fn main() {
                 a.set_several(true);
                 a.set_any_headset(true);
                 a.set_serial("1PEXAMPLE04F2A".into());
-                a.set_serial_end("…04F2A".into());
+                a.set_serial_end("04F2A".into());
                 a.set_headsets(model(vec![
-                    one(128, "1PEXAMPLE04F2A", "state-usb", true, "2026-12-23", true, true),
-                    one(64, "1PEXAMPLE091C7", "state-away", false, "", false, true),
-                    one(64, "1PEXAMPLE0D3E8", "state-horizon", true, "", false, false),
+                    one("1PEXAMPLE04F2A", "state-usb", true, true, true),
+                    one("1PEXAMPLE091C7", "state-away", false, false, true),
+                    one("1PEXAMPLE0D3E8", "state-horizon", true, false, false),
                 ]));
             }),
         ),
-        ("headset-of-several", Page::Headset, home(Headset::Usb, "state-usb", String::new(), "1.1")),
         ("help-of-several", Page::Help, Box::new(|_| {})),
         (
             "confirm-of-several",
@@ -352,7 +460,54 @@ fn main() {
         ),
         ("help", Page::Help, Box::new(|_| {})),
         ("dead", Page::Dead, Box::new(|_| {})),
-        ("horizon", Page::Horizon, Box::new(|_| {})),
+        ("horizon", Page::Horizon, Box::new(|a| {
+            a.set_can_keep(true);
+            a.set_keep_first(true);
+            a.set_steamos_size(tf("at-most", &[&bytes(11_600_000_000)]).into());
+            a.set_steamos_time(tf("minutes", &["9"]).into());
+            a.set_keep_first_text(format!("{} ({}, {})", t("keep-first"), tf("at-most", &[&bytes(11_600_000_000)]), tf("minutes", &["9"])).into());
+        })),
+        ("keep", Page::Keep, Box::new(|_| {})),
+        ("keep-no-room", Page::Keep, Box::new(|a| a.set_steamos_room(tf("room-low", &[&bytes(5_200_000_000), &bytes(11_600_000_000)]).into()))),
+        ("restore-none", Page::Restore, Box::new(|a| a.set_steamos_room("".into()))),
+        ("restore", Page::Restore, Box::new(|a| {
+            let one = |version: &str, day: &str, size: u64| Choice { name: format!("SteamOS {version}").into(), detail: format!("{day}, {}", bytes(size)).into() };
+            a.set_steamos_choices(model(vec![one("1.1", "2026-12-24 15:02", 9_300_000_000), one("1.0", "2026-12-20 21:40", 7_800_000_000)]));
+        })),
+        ("confirm-restore", Page::Confirm, Box::new(|a| {
+            a.set_step(3);
+            a.set_step_value(0.6);
+            a.set_backup_made(true);
+            a.set_steamos_found(format!("SteamOS 1.1, 2026-12-24 15:02, {}", bytes(9_300_000_000)).into());
+        })),
+        ("keeping", Page::Operation, Box::new(|a| {
+            a.set_step(0);
+            let mut c = Course::new(&[("files", 5.0), ("boot", 45.0), ("copy", 330.0), ("check", 20.0), ("first", 45.0)]);
+            c.event(&Event::Start("copy".into()));
+            c.event(&Event::Progress("copy".into(), 5_400_000_000, 13_200_000_000));
+            a.set_parts(model(gui::parts(&c, true)));
+            a.set_value(c.value() as f32);
+            a.set_percent(format!("{} %", (c.value() * 100.0) as u32).into());
+            a.set_step_name(t("backup-copy").into());
+            a.set_step_detail(tf("of", &[&bytes(c.done), &bytes(c.total)]).into());
+            a.set_operation_title(t("keeping-steamos").into());
+            a.set_remains(tf("remains", &["5"]).into());
+            a.set_operation_cancels(true);
+            a.set_at_work(true);
+        })),
+        ("kept", Page::Operation, Box::new(|a| {
+            a.set_at_work(false);
+            a.set_operation_title(t("steamos-kept").into());
+            a.set_operation_end(format!("Oculus Quest 1PEXAMPLE04F2A 2026-12-24 SteamOS 1.1, {}", bytes(9_300_000_000)).into());
+            a.set_operation_button(t("to-headset").into());
+            a.set_operation_done(true);
+            a.set_operation_folder(true);
+        })),
+        ("restored", Page::Operation, Box::new(|a| {
+            a.set_operation_title(t("steamos-restored").into());
+            a.set_operation_end(t("steamos-restored-end").into());
+            a.set_operation_folder(false);
+        })),
         (
             "operation",
             Page::Operation,
@@ -364,6 +519,8 @@ fn main() {
                 a.set_step_name(t("op-system-files").into());
                 a.set_step_detail("".into());
                 a.set_operation_title(t("repairing").into());
+                a.set_operation_done(false);
+                a.set_operation_cancels(false);
                 a.set_remains(tf("remains", &["2"]).into());
             }),
         ),

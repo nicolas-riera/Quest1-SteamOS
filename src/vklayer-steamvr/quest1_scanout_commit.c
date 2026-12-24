@@ -128,6 +128,7 @@ static bool qs_mon_present(struct qd_swapchain *sc, uint32_t idx, uint64_t frame
 		m.hud = sc->hud_of[idx];
 		memcpy(m.hud_rect, sc->hud_rect[idx], sizeof(m.hud_rect));
 	}
+	qpg_frame_locked(sc, idx, &m); // a panel left out of the frame, for Monado to read itself (quest1_pagecut.c)
 	sc->app_owned[idx] = false;
 	sc->driver_owned[idx] = true; // until Monado's Q1D_RELEASE
 	bool ok = send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)sizeof(m);

@@ -8,7 +8,7 @@ accepted the wipe, or POST /update asks for an update of the SteamOS that is the
 
     GET  /info                 {"agent", "serial": the headset's own number, "userdata": bytes, "mem": bytes, "battery": %, "slot": "a"|"b", "system":
                                 "steamos" | "partial" (an install that was interrupted) | null, "version", "commit",
-                                "previous", "job", "state", "rc", "error", "result"}
+                                "release": its tag, "previous", "job", "state", "rc", "error", "result"}
     POST /install              body {"wipe": true, "logs": "on"|"off", "time": the PC's Unix time}: format userdata and
                                install; one that was interrupted goes on. "wipe" is the user's explicit yes. This one,
                                /update and /repair take "channel": "test", or "base": "http://127.0.0.1:PORT/", a version
@@ -43,7 +43,7 @@ VERSION = 2
 A = None
 B = None  # the partitions, for a backup (installer/blocks.py)
 state = {"job": None, "state": "idle", "rc": None}
-lines, lock = [], threading.Lock()
+lines, lock, erasing = [], threading.Lock(), threading.Lock()
 
 
 def userdata_dev():
@@ -468,7 +468,8 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(409, {"error": "a job is running"})
             copy_job("restore")
             try:
-                B.erase()
+                with erasing:  # (asked twice when the cable was pulled during the first)
+                    B.erase()
             except (OSError, B.Error) as e:
                 return self.reply(500, {"error": str(e)})
             return self.reply(200, {"ok": True})

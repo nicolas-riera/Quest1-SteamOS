@@ -557,10 +557,8 @@ static int do_serve(double hz)
 				maplog("q1trackd: head given %.1f s after its first pose (%s)", (t - settle.first_ns) * 1e-9,
 				       room.target ? "the room is found" : "the room is not found");
 		}
-		if (p.valid) {
-			float *v[4] = {p.angular_velocity, p.linear_velocity, p.angular_acceleration, p.linear_acceleration};
-			room_apply(&room.c, p.orientation, p.position, v, 4);
-		}
+		if (p.valid)
+			room_apply_head(&room.c, &p);
 		if (t - last_ipd > 1000000000) {
 			ipd = get_ipd();
 			last_ipd = t;
