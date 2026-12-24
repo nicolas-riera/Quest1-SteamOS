@@ -29,6 +29,7 @@ main(void)
 	static struct q1_soa f, o;
 	static uint32_t cover[N];
 	static uint8_t page[N], inner[N];
+	int filled = 0, left = 0; // rounds with the fill, and with a place too far for it
 	srand(3);
 	for (int i = 0; i < 100000; i++) {
 		const float y = rnd(-2, 2), x = rnd(-2, 2);
@@ -48,7 +49,8 @@ main(void)
 		}
 		struct q1d_stream_half sh = {.uv = {0, 0.25f, 1, 0.5f}, .inside = {0.5f, 0.375f, 0.5f, 0.12f}, .place = {0.3f, 0.3f, 0.7f, 0.45f}};
 		for (int k = 0; k < 9; k++) {
-			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-0.2f, 0.2f);
+			const float off = round % 2 ? 0.3f : 0.05f; // well away from the picture, or a turn
+			sh.h[k] = (k % 4 == 0 ? 1 : 0) + rnd(-off, off);
 		}
 		sh.ncover = (uint32_t)(rand() % (Q1D_COVERS + 1));
 		for (uint32_t c = 0; c < sh.ncover; c++) {
@@ -75,9 +77,20 @@ main(void)
 				}
 			}
 		}
-		q1_soa_picture(&sh, &f, &o, N);
+		const bool fill = round % 3 != 0;
+		bool all = fill; // (one place further than the fill goes, and there is none)
+		q1_soa_picture(&sh, &f, &o, fill, N);
 		q1_soa_inner(&o, &sh, inner, N);
 		q1_soa_to(&o, mesh, out, 0, N);
+		for (int i = 0; i < 3 * N && all; i++) {
+			const float u = mesh[8 * (i / 3) + 2 + 2 * (i % 3)], v = mesh[8 * (i / 3) + 3 + 2 * (i % 3)], *m = sh.h;
+			const float x = 2 * u - 1, y = 1 - 2 * v, cw = x * m[2] + y * m[5] + m[8];
+			if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+				all = cw > 1e-6f && q1_warp_picture_near(0.5f + 0.5f * (x * m[0] + y * m[3] + m[6]) / cw) &&
+				      q1_warp_picture_near(0.5f - 0.5f * (x * m[1] + y * m[4] + m[7]) / cw);
+			}
+		}
+		filled += all, left += fill && !all;
 		for (int i = 0; i < N; i++) {
 			CHECK(out[8 * i] == mesh[8 * i] && out[8 * i + 1] == mesh[8 * i + 1]);
 			uint8_t in = 0x1f;
@@ -87,8 +100,12 @@ main(void)
 				const float x = 2 * u - 1, y = 1 - 2 * v;
 				const float cx = x * m[0] + y * m[3] + m[6], cy = x * m[1] + y * m[4] + m[7], cw = x * m[2] + y * m[5] + m[8];
 				if (u > -5 && cw > 1e-6f) {
-					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * (0.5f + 0.5f * cx / cw);
-					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * (0.5f - 0.5f * cy / cw);
+					float fx = 0.5f + 0.5f * cx / cw, fy = 0.5f - 0.5f * cy / cw;
+					if (all) {
+						fx = q1_warp_picture_fill(fx, 1.0f / 1024), fy = q1_warp_picture_fill(fy, 1.0f / 1024);
+					}
+					su = sh.uv[0] + (sh.uv[2] - sh.uv[0]) * fx;
+					sv = sh.uv[1] + (sh.uv[3] - sh.uv[1]) * fy;
 				}
 				const float gu = out[8 * i + 2 + 2 * k], gv = out[8 * i + 3 + 2 * k];
 				CHECK(fabsf(gu - su) < 1e-4f * (1 + fabsf(su)) && fabsf(gv - sv) < 1e-4f * (1 + fabsf(sv)));
@@ -100,6 +117,7 @@ main(void)
 			CHECK(inner[i] == in);
 		}
 	}
+	CHECK(filled > 5 && left > 5);
 	// the rows a panel needs: every cell that is not beside it has its corners in them
 	for (int round = 0; round < 2000; round++) {
 		uint8_t m[41 * 41];

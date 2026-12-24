@@ -42,6 +42,7 @@
 
 #include "quest1_v4l2.h"
 #include "quest1_gate_pool.h"
+#include "quest1_head_rate.h"
 #include "quest1_pose_lead.h"
 #include "quest1_recv_batch.h"
 #include "quest1_dead_link.h"
@@ -2917,71 +2918,6 @@ static bool raw_pose_lead(int64_t sample, int64_t *lead)
 	return q1_pose_lead(&state, sample, lead);
 }
 
-// The head's angular velocity for the PC's prediction, which turns the head on at that constant rate for ~30-97 ms
-// (the PC's horizon changes from session to session): as the head stopped, the picture went past it and came back ("it
-// bounces", user, 2026-11-21). While the head brakes, the rate given turns it as far as a constant deceleration takes
-// it before it stops: never more than measured, never reversed. The deceleration is the rate's least-squares slope over
-// its last 20 ms (the driver's poses, 250 a second) along the turn, taken twice over (BRAKE_GAIN: the head stops harder
-// than a constant deceleration says, and the slope comes late); and the rate is given at 0.9 of the measure.
-// Measured in the stream (2026-11-21, tools/headset-dev: the user's recorded sharp turns and stops given to the PC in
-// place of the head, each frame's pose against the head when it is shown, 30 ms after its submit), against the rate as
-// measured, in the same session: past the head p99 13.5-15.1 -> 2.9 deg (another session 10.8 -> 1.8-1.9), error rms
-// about the same or less (5.6-5.9 -> 5.5; 8.1 -> 6.3-6.7). Tried there too: braking over 30 ms x1, p99 5.3 past; the
-// pose's time 10-15 ms earlier (the PC predicting further) cut the error a little more but brought the bounce back
-// whenever the PC's horizon was long (p99 6.5-9.6 past); the rate x0.7, 0 past but much later (10.4 deg rms).
-// Offline, a constant-acceleration rate (also extending it) halved the error but shook 2-3 times more.
-#define BRAKE_SPAN_NS 20000000ll
-#define BRAKE_GAIN 2.0
-#define BRAKE_SCALE 0.9
-#define BRAKE_HORIZON_S 0.09 // the PC's horizon, about (83 ms on a bench, 97 worn)
-#define BRAKE_HIST 32
-
-static void brake_rate(int64_t t_ns, const double w[3], double out[3])
-{
-	static struct
-	{
-		int64_t t;
-		double w[3];
-	} hist[BRAKE_HIST];
-	static unsigned n, next;
-	for (int c = 0; c < 3; c++)
-		out[c] = w[c] * BRAKE_SCALE;
-	if (!n || hist[(next + BRAKE_HIST - 1) % BRAKE_HIST].t != t_ns) { // a new pose of the driver
-		hist[next].t = t_ns;
-		memcpy(hist[next].w, w, sizeof(hist[next].w));
-		next = (next + 1) % BRAKE_HIST;
-		n += n < BRAKE_HIST;
-	}
-	double st = 0, stt = 0, sw[3] = {0}, swt[3] = {0};
-	unsigned m = 0;
-	for (unsigned k = 0; k < n; k++) {
-		unsigned i = (next + BRAKE_HIST - 1 - k) % BRAKE_HIST;
-		int64_t age = t_ns - hist[i].t;
-		if (age < 0 || age > BRAKE_SPAN_NS)
-			break;
-		double x = -age / 1e9;
-		st += x, stt += x * x, m++;
-		for (int c = 0; c < 3; c++)
-			sw[c] += hist[i].w[c], swt[c] += hist[i].w[c] * x;
-	}
-	double den = m * stt - st * st, wn = sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-	if (m < 3 || den <= 0 || wn < 1e-6)
-		return;
-	double a = 0; // the rate's change along the turn, rad/s^2 (< 0: braking)
-	for (int c = 0; c < 3; c++)
-		a += (m * swt[c] - st * sw[c]) / den * (w[c] / wn) * BRAKE_GAIN;
-	if (a >= 0)
-		return;
-	const double h = BRAKE_HORIZON_S;
-	double ang = wn * h, stop = wn * wn / (2 * -a);
-	double braked = wn / -a < h ? stop : wn * h + 0.5 * a * h * h;
-	if (braked < ang) {
-		double k = (braked > 0 ? braked : 0) / ang;
-		for (int c = 0; c < 3; c++)
-			out[c] = w[c] * k * BRAKE_SCALE;
-	}
-}
-
 // A WMR controller's pose in the Touch's raw frame, as the PC draws it (quest1_vrlink_role.h,
 // quest1_vrlink_grip_to_touch): its driver-from-head part, which vrlink applies as it does the Touch controllers'
 // (controllers.cpp puts their raw frame there too).
@@ -3052,7 +2988,6 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 		memcpy(o + RAW_TIME, &t, sizeof(t));
 		memcpy(o + RAW_TIME_OFFSET, &zero, sizeof(zero));
 		memcpy(o + RAW_POSITION, p.pos, sizeof(p.pos));
-		memcpy(o + RAW_VELOCITY, p.vel, sizeof(p.vel));
 		memcpy(o + RAW_ROTATION, p.q, sizeof(p.q));
 		// The angular velocity goes as measured. It was low-passed (40 ms) from 2026-11-13 while vrcompositor did not
 		// correct the stream's picture for fast changes of its pose, so the rate's noise, times the PC's ~90 ms
@@ -3060,10 +2995,14 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 		// only delayed the rate: the PC's prediction overshot as the head stopped and the picture "bounced" (user,
 		// 2026-11-17). On the user's recorded head (85 s, 92 ms ahead) the low-pass made the prediction error 4.6 deg
 		// rms against 2.9 without, for 10 % less frame-to-frame shake (docs/streaming.md item 15). It goes as
-		// measured but while the head brakes (brake_rate).
-		double ang[3];
-		brake_rate(p.time_ns, p.ang, ang);
+		// measured but while the head brakes (quest1_head_rate.h).
+		static struct q1_head_rate rate;
+		double ang[3], vel[3];
+		q1_head_rate_add(&rate, p.time_ns, p.ang);
+		q1_head_rate_braked(&rate, p.time_ns, p.ang, ang);
 		memcpy(o + RAW_ANGULAR, ang, sizeof(ang));
+		q1_head_eyes_velocity(&rate, p.time_ns, p.q, p.ang, p.vel, vel); // (the eyes go round the neck, not straight on)
+		memcpy(o + RAW_VELOCITY, vel, sizeof(vel));
 	}
 	pthread_mutex_unlock(&lock);
 	return r;

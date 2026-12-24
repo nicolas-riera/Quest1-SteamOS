@@ -91,7 +91,8 @@ warp_half(const struct warp_job *J, int h)
 	q1_soa_from(&m->at, m->cpu, WARP_NV);
 	const struct direct_buf *pic = J->pics[h];
 	if (pic != NULL) {
-		q1_soa_picture(&st->half[h], &m->at, &m->on, WARP_NV);
+		// (the edge drawn on, but not of a keyed picture: the room shows beyond it; nor of the home's surroundings, own_buf)
+		q1_soa_picture(&st->half[h], &m->at, &m->on, !keyed && st->half[h].own_buf == 0, WARP_NV);
 		q1_soa_to(&m->on, m->cpu, m->made, 0, WARP_NV);
 		memcpy(V->vptr + (4 + h) * mesh_floats, m->made, sizeof(m->made));
 		q1_soa_inner(&m->on, &st->half[h], m->imask, WARP_NV);

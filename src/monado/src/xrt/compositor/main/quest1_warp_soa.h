@@ -15,6 +15,7 @@
 
 #include "quest1_page.h"
 #include "quest1_warp_cover.h"
+#include "quest1_warp_edge.h"
 
 #ifdef __aarch64__
 #include <arm_neon.h>
@@ -76,9 +77,44 @@ q1_soa_to(const struct q1_soa *s, const float *mesh, float *out, int at, int n)
 	}
 }
 
-//! The places `f` of the frame's buffer through the picture's re-projection (q1d_stream_half's h and uv). Behind the eye: -10
+//! What a head turn uncovers beyond the picture takes its edge, unless one of its places `o` that show a part of the frame (`f`) is further
+//! than the fill goes (quest1_warp_edge.h). The vertices around the frame too: a cell across the frame's border is cut there by the
+//! frame's own texture, black and opaque beyond its edge; with those left where they were, the picture ended a cell too soon
 static inline void
-q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
+q1_soa_fill(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, int n)
+{
+	const float t = 1.0f / 1024, far0 = -Q1_WARP_PICTURE_FILL, far1 = 1.0f + Q1_WARP_PICTURE_FILL; // a texel of a view: 1024 rows
+	float lo[2], hi[2], a[2], b[2]; // the furthest places, and the edges
+	for (int c = 0; c < 2; c++) {
+		const float from = sh->uv[c], size = sh->uv[c + 2] - from;
+		lo[c] = from + size * (size > 0 ? far0 : far1), hi[c] = from + size * (size > 0 ? far1 : far0);
+		a[c] = from + size * (size > 0 ? t : 1.0f - t), b[c] = from + size * (size > 0 ? 1.0f - t : t);
+	}
+	uint32_t beyond = 0;
+	for (int k = 0; k < 3; k++) {
+		const float *restrict fu = f->u[k], *restrict fv = f->v[k], *restrict pu = o->u[k], *restrict pv = o->v[k];
+		for (int i = 0; i < n; i++) {
+			const int in = (fu[i] >= 0.0f) & (fu[i] <= 1.0f) & (fv[i] >= 0.0f) & (fv[i] <= 1.0f);
+			const int near = (pu[i] >= lo[0]) & (pu[i] <= hi[0]) & (pv[i] >= lo[1]) & (pv[i] <= hi[1]);
+			beyond += (uint32_t)(in & !near);
+		}
+	}
+	for (int k = 0; k < 3 && beyond == 0; k++) {
+		float *restrict pu = o->u[k], *restrict pv = o->v[k];
+		for (int i = 0; i < n; i++) {
+			const float x = pu[i], y = pv[i];
+			const int in = x > -9.0f;
+			const float u = x < a[0] ? a[0] : x > b[0] ? b[0] : x, v = y < a[1] ? a[1] : y > b[1] ? b[1] : y;
+			pu[i] = in ? u : x;
+			pv[i] = in ? v : y;
+		}
+	}
+}
+
+//! The places `f` of the frame's buffer through the picture's re-projection (q1d_stream_half's h and uv). Behind the eye: -10.
+//! fill: see q1_soa_fill
+static inline void
+q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct q1_soa *o, bool fill, int n)
 {
 	const float *m = sh->h;
 	const float su = sh->uv[2] - sh->uv[0], sv = sh->uv[3] - sh->uv[1], ou = sh->uv[0], ov = sh->uv[1];
@@ -94,6 +130,9 @@ q1_soa_picture(const struct q1d_stream_half *sh, const struct q1_soa *f, struct 
 			pu[i] = seen ? a : -10.0f;
 			pv[i] = seen ? b : -10.0f;
 		}
+	}
+	if (fill) {
+		q1_soa_fill(sh, f, o, n);
 	}
 	q1_soa_extremes(o, n);
 }

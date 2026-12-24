@@ -3191,3 +3191,100 @@ A dump of `streaming_client` of 01:06. Its main thread called `SDL_SetWindowIcon
 one: a read at address 8. None of our libraries is in that stack. The shim, preloaded into that client, now answers that one
 call itself (`quest1_streamclient.c`): the overlay keeps its icon. `tests/test_stream_icon.py` plays the two with a stand-in for
 SDL; not seen again in a real 2D stream yet.
+
+## 2026-12-24: the eyes' place while the head turns
+
+Two people, on two headsets: in a Steam Link VR stream something is off with the head, "turning my head is quite jarring from the
+latency"; SteamVR's own home does not have it. Worked out from the code, simulated on a PC, then measured in a real stream with a
+made-up head (below). Not judged worn yet.
+
+**What is left as the light leaves the panels**
+- *The turn: nothing.* vrcompositor's re-projection takes the picture from its own pose to the frame's, Monado's warp from there to
+  the newest one, each row for its own moment, each eye with its own projection. Measured on 2026-12-16: right to 0.5 %.
+- *The eyes' place: all of the PC's error.* Both steps only turn. vrlink gives no depth, so the picture is laid 0.99999 of the way
+  to infinity and the eyes' positions drop out of the maps. What is far is right; what is near is seen from where the PC
+  thought the eyes would be.
+- *The picture's edge.* What the head turned more or less than predicted is black at the side.
+
+**Why the PC is wrong about the place.** It carries the eyes on in a straight line at the speed they are given. But the eyes are 11 cm
+from the point of the neck the head turns about, and most of their speed is that turn: they were behind the head as a turn began, and
+went on past it as it ended. (The braking of 2026-11-21 held back the turn only.) No recording of a real head was left to
+replay, so the heads here are made up: smooth turns about the Oculus SDK's neck, torso and sway, noise on the rates; the ordinary
+ones have the acceleration measured on the owner's (p99 32 rad/s2). mm rms while the head moves, and that error as a time along the
+way (below 0: behind):
+
+| The PC looks ahead by | 50 ms | 65 ms | 80 ms |
+| --- | ---: | ---: | ---: |
+| sharp turns (180 to 420 degrees/s), before | 4.1, -5 ms | 6.4, -10 ms | 9.2, -17 ms |
+| now | 2.4, +1 | 3.8, -1 | 5.9, -5 |
+| ordinary turns (50 to 190), before | 1.7, -3 | 2.6, -6 | 3.6, -10 |
+| now | 1.3, +1 | 1.8, 0 | 2.5, -3 |
+| nods, before | 2.0, -5 | 3.0, -11 | 4.2, -17 |
+| now | 1.7, +4 | 2.4, +2 | 3.3, -2 |
+
+SteamVR's own home has 3.4 mm on the sharp turns: its frames are drawn ~45 ms ahead. With 1 cm at 1 m being 9.4 pixels:
+
+| Sharp turns, 65 ms ahead, pixels rms for what is at | 0.5 m | 1 m | 2 m | 5 m | far |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| before | 11.3 | 5.6 | 2.8 | 1.1 | 0 |
+| now | 7.0 | 3.5 | 1.7 | 0.7 | 0 |
+| now, and the warp moving the picture as if all of it were at 2 m | 5.5 | 2.0 | 0.4 | 0.8 | 1.5 |
+
+**Now** the shim gives the velocity that takes the eyes, over 65 ms, where the head's turn takes them: about the neck, with the
+gyroscope's acceleration, no further than where the turn stops; the neck goes on at its own speed (`quest1_head_rate.h`,
+`test_head_rate.c`). A constant 65 ms does: with the PC anywhere from 50 to 95 ms ahead it is within 15 % of the best. With
+the neck a third shorter or longer than assumed the turns gain as much; the short one's nods gain nothing. It adds no shake: the
+error changes from one picture to the next as much as before (2.2 mm), where an acceleration taken from the linear velocity more than
+doubled that.
+
+**Not done: moving the picture in the warp, at an assumed depth.** It would cost nothing (three numbers in the map), but it takes as
+much from what is far, right today, as it gives to what is near. Over depths spread evenly by ratio from 0.4 to 50 m the best plane is at
+1.95 m and leaves 77 % of the error at the very best; the largest error is smallest with one at 0.8 m, which puts 3.8 pixels on
+the far scene. It is worth having with a depth (one a picture, from the two eyes' views), not with a guess.
+
+**The black at the side** takes the picture's edge now (`q1_soa_fill`), as the frames have since 2026-12-18, up to 0.4 of
+the view: the turn's own error is 9 to 13 degrees at most (p99) on sharp turns, and 11 degrees are 0.31 of it at an eye's outer side. Not for
+a keyed picture, where the room shows, and a picture held through a cut still shows where it ends. No pass more: those cells were drawn
+already, with the slower shader. Seen in snapshots of the panels, the PC given a head that swings by 11 degrees and the headset still: 8 % of an
+eye black at the swing's ends with a limit of 0.25, 0.6 at most with 0.4. They showed two faults of the first version, too: each vertex
+decided for itself, so that beyond the limit the picture ended in a staircase with blocks of one colour, and the vertices just outside the
+frame were left where they were, which cut the picture a cell too soon all along the frame's border. The picture is filled all around or
+not at all now, those vertices with it.
+
+**Also found: a nod predicted partly as a roll, once the room is corrected by an angle.** q1trackd turned the head's angular rate with
+the room's correction, though it is in the head's frame (docs/boundary.md, same date). The owner's correction is 0.5 degrees: not
+their complaint. For another headset, look at `C ... deg` in q1trackd's lines.
+
+**Looked at and right, or too small:** the pose and its rates are of one moment; the linear velocity is in the driver's space, as
+vrlink takes it. The braking still counts on 90 ms where the PC looks 55 to 80 ahead: 0.1 degree, which the warp turns back.
+**Not known without the headset:** whether libossdk's linear velocity is that of the point its pose is of, and how late. Of a point 4 cm
+away, it would be 9 mm wrong in a turn of 200 degrees a second, as much as all of the above.
+
+**Measured in a real stream** (104 Hz, Wi-Fi, the headset still, `headrec.py turns` given to the PC, the two in turn in one session,
+~4,850 pictures each; the eyes of each picture against the head's at the light, 25 to 30 ms after vrlink's submit):
+
+| | Straight on (before) | About the neck (now) |
+| --- | ---: | ---: |
+| mm rms while the eyes move, 25 ms / 30 ms | 5.1, 5.1 / 5.7, 5.8 | 3.7, 3.9 / 4.0, 4.2 |
+| as a time, ms, 25 ms | -21.6, -21.4 | -8.2, -8.2 |
+| behind, p99, mm, 25 ms | 17.4, 17.2 | 11.7, 12.4 |
+| past, p99, mm, 25 ms | 5.9, 6.0 | 7.9, 8.7 |
+
+**What the PC does, from the same data** (0.66 mm rms of the pictures' eyes left unexplained): it takes a pose 52 ms old at the submit and carries it 70 ms
+on, that is to 18 ms after the submit; the light comes about 10 ms after that, a period. Given a speed that reaches the light instead (the same
+model, simulated on that head), the eyes are no longer behind, but the error is no smaller, 3.3 to 3.6 mm either way: what is
+gained as a turn begins is lost as it ends. The 65 ms stay. What is left is the way itself, 80 ms from the pose to the light.
+
+**To measure** (tools/headset-dev/README.md has the tools). 2 and 3 are done, 1 and 4 want somebody to turn the headset:
+1. *The velocity itself, no stream.* `headrec.py record 20 FILE` as root while somebody turns the headset about by hand, tracked, then
+   `headrec.py check FILE`. Right: 0 to 4 ms late, 0.95 to 1.05 of the position's own, a point within 0.01 m. Anything else is a cause
+   of its own, to correct in q1trackd before the rest.
+2. *The eyes' place, the headset still.* The shim with `pred-log-vrlink.patch`; `headrec.py turns /tmp/q1hd/headrec.txt`; a
+   stream, `/tmp/q1-shimreplay`. In one session, 60 s each, twice, alternating: with `/tmp/q1-eyes-straight` (before) and without
+   (now), `/tmp/q1-predlog` around each. `predfit.py`, the line of the moment of the light. Expected on that head, simulated, before
+   -> now: 56 ms ahead 2.7 mm and -7 ms -> 1.8 and +3; 64 ms 3.4 and -10 -> 2.3 and +2; 72 ms 4.1 and -13 -> 2.9 and 0.
+   The turn's lines do not change.
+3. *The black.* Monado with `fake-motion-monado.patch`, `QUEST1_WARP_USAGE=0`, a bright world on the PC: `edgeblack.py 40`, with
+   the old Monado and the new one. Expected: several percent of an eye at most before, under 0.5 now. Then the warp's GPU time and
+   the late commits in Monado's lines, head still and turning: no more than before.
+4. Worn, last: near things (a table, the hands' surroundings) while turning the head; then a fast turn, looking at the side.
