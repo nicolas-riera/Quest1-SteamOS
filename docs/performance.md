@@ -20,7 +20,10 @@ shows 60 begin frames a second and, 31 times a second, an image animation
 `document.documentElement.style.display='none'` there the thread goes to 0.0 %, and **stays there once the page is shown
 again** (19.5 -> 0.0, and after a restart of Steam 12.2 -> 0.0). Not identified: no animated GIF, APNG, WebP or AVIF was
 found in that page's elements, backgrounds or masks, so the compositor likely keeps an image that the DOM no longer has
-(Steam's start-up is the suspect, not checked). Nothing is changed yet. To do: name the image, see whether it comes back
+(Steam's start-up is the suspect, not checked). The likely one, read in Steam's web files (the PC client's) and not yet
+checked on the headset: `images/steam_spinner.png`, an APNG of 180 frames at 60 a second that repeats for ever (the
+loading spinner, also preloaded by the start-up movie's page). No such image was in the page's DOM while the thread
+was busy. Nothing is changed yet. To do: name the image, see whether it comes back
 after navigating, and only then a fix (hiding the page for a moment may lose the gamepad's focus and the scroll positions).
 
 The dashboard hidden was not measured: without a scene application SteamVR's home keeps it open (`vrdash hide`).
