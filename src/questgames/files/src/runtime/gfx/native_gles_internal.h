@@ -30,7 +30,7 @@ void check(VkResult r, const char* what);
 #define ENCORE_DEVICE_CALLS(X)                                                                                               \
   X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements2) X(AllocateMemory) X(FreeMemory) X(BindImageMemory)            \
   X(GetMemoryFdKHR) X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer)                  \
-  X(ResetCommandBuffer) X(CmdPipelineBarrier) X(CmdBlitImage) X(CmdCopyImageToBuffer) X(CmdClearColorImage) X(CreateFence)    \
+  X(ResetCommandBuffer) X(CmdPipelineBarrier) X(CmdBlitImage) X(CmdCopyImage) X(CmdCopyImageToBuffer) X(CmdClearColorImage) X(CreateFence)    \
   X(WaitForFences) X(ResetFences) X(CreateSemaphore) X(ImportSemaphoreFdKHR) X(QueueSubmit)              \
   X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(MapMemory)
 struct Calls {
@@ -112,8 +112,9 @@ std::shared_ptr<Storage> allocate_in(int way, GLenum target, const Shape& shape)
 void take(VkCommandBuffer c, const Storage& s, VkImage image);  // what OpenGL drew, for Vulkan
 void give(VkCommandBuffer c, const Storage& s, VkImage image);  // and back
 
-// How a picture is copied into SteamVR's image (native_gles_copy.cpp), the cheapest first; OpenGL's two end with a plain copy of Vulkan's.
-enum CopyWay { kVulkan, kBlitted, kDrawn, kCopyWays };
+// How a picture is copied into SteamVR's image (native_gles_copy.cpp), the cheapest first: a pass of Vulkan's, vkCmdBlitImage, or OpenGL makes
+// the picture, by glBlitFramebuffer or a draw, and vkCmdCopyImage takes its bytes on.
+enum CopyWay { kPass, kVulkan, kBlitted, kDrawn, kCopyWays };
 struct Target {
   VkImage image{};
   VkFormat format{};
@@ -121,10 +122,20 @@ struct Target {
   std::uint32_t levels = 1, layer = 0;
 };
 extern std::array<int, 16> copying;  // the way for each kind (native_gles_rules.h, copy_kind); -1: none was right
-void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool turned, Look* look = nullptr);  // throws
+void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool turned, std::unique_ptr<Look> look = nullptr);  // throws
 // One layer of a texture into another's one, turned, scaled and converted as their shapes say, by OpenGL. Its state is kept.
 void redraw(int way, GLuint name, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, bool turned);
 void forget_context();  // the current one
+// native_gles_pass.cpp. encoded: the picture's bytes are sRGB.
+struct Job {
+  const Storage* from;
+  std::uint32_t layer, layers;  // of `from`
+  bool encoded, turned;
+  Target to;
+};
+void record_pass(VkCommandBuffer c, const Job* jobs, std::size_t count);
+void know(const Storage& s);
+void forget(const Storage& s);
 GLuint make_program(const char* vertex, const char* fragment);  // throws
 
 // How OpenGL's work comes before Vulkan's: by a fence's descriptor, on the GPU, or glFinish.

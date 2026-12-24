@@ -305,36 +305,58 @@ int run() {
         VK(vkQueueWaitIdle)(gpu.queue);
       }
   }
-  // a picture made sRGB by OpenGL, for OpenXR's path; the game's state is as it was
+  // two pictures of a frame in one submission, into the two layers of one image, and OpenXR's way: the same pass in another's command buffer
   {
-    GLuint other;
-    GL(GLGENTEXTURES, glGenTextures)(1, &other);
-    GL(GLBINDTEXTURE, glBindTexture)(GL_TEXTURE_2D, other);
-    auto bright = native_gles::allocate(other, GL_TEXTURE_2D, {w, h, 1, 1, VK_FORMAT_R8G8B8A8_SRGB}, &why);
-    CHECK(bright);
+    GLuint names[2];
+    GL(GLGENTEXTURES, glGenTextures)(2, names);
+    std::shared_ptr<native_gles::Storage> eyes[2];
     GL(GLDISABLE, glDisable)(GL_SCISSOR_TEST);
-    GL(GLCLEARCOLOR, glClearColor)(64 / 255.f, 0, 0, 1);
-    GL(GLCLEAR, glClear)(GL_COLOR_BUFFER_BIT);  // (layer 1 is attached)
-    GL(GLENABLE, glEnable)(GL_BLEND);
-    GL(GLVIEWPORT, glViewport)(1, 2, 3, 4);
-    CHECK(native_gles::convert(texture, GL_TEXTURE_2D_ARRAY, {w, h, 2, 1, VK_FORMAT_R8G8B8A8_UNORM}, 1, *bright, &why));
-    GLint bound[2]{}, port[4]{};
-    GL(GLGETINTEGERV, glGetIntegerv)(GL_DRAW_FRAMEBUFFER_BINDING, &bound[0]);
-    GL(GLGETINTEGERV, glGetIntegerv)(GL_TEXTURE_BINDING_2D, &bound[1]);
-    GL(GLGETINTEGERV, glGetIntegerv)(GL_VIEWPORT, port);
-    CHECK(GLuint(bound[0]) == framebuffer && GLuint(bound[1]) == other && port[0] == 1 && port[3] == 4 && GL(GLISENABLED, glIsEnabled)(GL_BLEND));
-    CHECK(native_gles::copy(*bright, false, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, 1, false, &why));
-    const auto p = read(to, w, h, 0);
-    CHECK(p[0] > 133 && p[0] < 141 && p[1] == 0);
-    GL(GLDELETETEXTURES, glDeleteTextures)(1, &other);
+    for (int i = 0; i < 2; ++i) {
+      GL(GLBINDTEXTURE, glBindTexture)(GL_TEXTURE_2D, names[i]);
+      eyes[i] = native_gles::allocate(names[i], GL_TEXTURE_2D, {w, h, 1, 1, i ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM}, &why);
+      CHECK(eyes[i]);
+      GL(GLFRAMEBUFFERTEXTURE2D, glFramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, names[i], 0);
+      GL(GLCLEARCOLOR, glClearColor)(64 / 255.f, 0, 0, 1);
+      GL(GLCLEAR, glClear)(GL_COLOR_BUFFER_BIT);
+    }
+    const int fences = given;
+    native_gles::begin_batch();
+    for (std::uint32_t i = 0; i < 2; ++i) CHECK(native_gles::copy(*eyes[i], false, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, 1, true, &why, i));
+    CHECK(given == fences && native_gles::end_batch(&why) && given == fences + 1);
+    for (std::uint32_t i = 0; i < 2; ++i) {
+      const auto p = read(to, w, h, i);
+      CHECK(p[0] > 134 && p[0] < 140 && p[1] == 0);  // light of 64: made sRGB from the one, and the other's own bytes
+    }
+    // (the pass alone in a command buffer that somebody else submits)
+    VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPool pool;
+    VK(vkCreateCommandPool)(gpu.device, &pi, nullptr, &pool);
+    VkCommandBufferAllocateInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    VkCommandBuffer c;
+    VK(vkAllocateCommandBuffers)(gpu.device, &ci, &c);
+    VkCommandBufferBeginInfo b{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VK(vkBeginCommandBuffer)(c, &b);
+    const VkImage both[]{storage->image, storage->image}, stranger[]{to};
+    CHECK(!native_gles::record_copy(c, stranger, 0, 1, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, true, &why));
+    CHECK(native_gles::record_copy(c, both, 0, 2, to, VK_FORMAT_R8G8B8A8_SRGB, {w, h}, true, &why));
+    VK(vkEndCommandBuffer)(c);
+    VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &c};
+    VK(vkQueueSubmit)(gpu.queue, 1, &s, {});
+    VK(vkQueueWaitIdle)(gpu.queue);
+    for (std::uint32_t layer = 0; layer < 2; ++layer) {  // the last frame's shade of 139, light here and made sRGB
+      const auto p = read(to, w, h, layer);
+      const auto* bottom = &p[4 * (w * (h - 3) + 5)];
+      CHECK(p[0] == 0 && p[1] == 0 && bottom[layer] > 190 && bottom[layer] < 198 && bottom[1 - layer] == 0);
+    }
+    GL(GLDELETETEXTURES, glDeleteTextures)(2, names);
     GL(GLFINISH, glFinish)();
-    native_gles::finish();
   }
   CHECK(native_gles::hand_over(&why));
   CHECK(given == before + 42 && waited_for == given && open_files() == files);  // each waits for OpenGL's; no descriptor is left
   CHECK(!std::filesystem::exists(note));  // pictures were shown
   native_gles::foveate(texture, 2, -1, 2, {{{-.8f, .7f, .8f, -.8f}, {-.7f, .8f, .8f, -.8f}}});  // (Mesa has none: nothing happens)
   CHECK(GL(GLGETERROR, glGetError)() == GL_NO_ERROR);
+  native_gles::forget_images(&to, 1);
   native_gles::finish();
   storage.reset();
   CHECK(buffers == 0 && images == 0);  // and none of gralloc's

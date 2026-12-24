@@ -1,11 +1,13 @@
 // A game's picture into SteamVR's image: which driver turns, scales and converts it.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// vkCmdBlitImage does all of it at once, and on this driver not always: QuakeQuest's picture (RGBA8 into SteamVR's sRGB8, turned over,
-// smaller) came out black (headset, 2026-12-24), hello_xr's (sRGB8, turned over) right; a flipped blit of ANGLE's had come out grey before
-// (docs/steam-gpu.md). So each kind of copy is tried at an engine's first start (native_gles_check.cpp), and where Vulkan's is wrong
-// OpenGL makes a picture that needs none of it, in shared memory again, which Vulkan then copies as it is.
+// vkCmdBlitImage does all of it at once, but on this driver a blit that turns a picture over draws nothing: QuakeQuest was black (headset,
+// 2026-12-24; ANGLE's had come out grey before, docs/steam-gpu.md). A pass of our own does it (native_gles_pass.cpp). Each kind of
+// copy is tried at an engine's first start (native_gles_check.cpp), and if the pass is wrong the next way is taken, down to a picture
+// that OpenGL makes as SteamVR wants it, in shared memory again, whose bytes Vulkan then copies.
 #include <algorithm>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 #include "common/log.h"
@@ -213,67 +215,147 @@ const Storage& between(const Shape& shape) {
   }
   return *picture;
 }
-// Vulkan's part. `look`, of `drawn`: what is read on the way.
-void blit(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool turned, std::uint32_t to_layer, Look* look,
-          const Storage& drawn) {
+// Whether the game may draw over it in the next frame, since it did in this one or was never seen before: then its copy is waited for
+// now. Else it is done long before.
+bool drawn_over(const Storage& from) {
+  const auto frame = frame_now();
+  const bool may = !from.copy || frame - from.copied_in <= 1;
+  from.copied_in = frame;
+  return may;
+}
+VkFormat seen_as(const Storage& from, bool as_srgb) { return as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : from.shape.format; }
+
+void look_before(VkCommandBuffer c, Look* look, const Storage& drawn) {
+  if (!look) return;
+  take(c, drawn, drawn.image);
+  look->shared(c, drawn.image);
+  give(c, drawn, drawn.image);
+}
+void look_after(VkCommandBuffer c, Look* look, const Target& to, std::uint32_t layers, std::uint32_t all, VkImageLayout layout) {
+  if (!look) return;
+  barrier(c, to.image, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 1, layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to.layer);
+  look->steamvr(c, to.image, to.size, to.layer + layers - all);
+  barrier(c, to.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout, 1, layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to.layer);
+}
+
+// --- vkCmdBlitImage, and vkCmdCopyImage for a picture that needs neither turning nor another size, nor a view of its bytes
+void transfer(const Storage& from, bool as_srgb, const Target& to, bool turned, bool plain, Look* look, const Storage& drawn) {
   const bool ours = &from != &drawn;  // a picture between, which redraw's caller looks after
   const encore::Doing now("Vulkan's copy into SteamVR's image");
   const auto& shape = from.shape;
-  const auto source = as_srgb && from.srgb ? from.srgb : from.image;
-  // drawn over every frame? A picture that was copied in the frame before, or never, may be; then its copy is waited for now
-  const auto frame = frame_now();
-  const bool waits = !from.copy || frame - from.copied_in <= 1;
-  from.copied_in = frame;
+  const auto source = !plain && as_srgb && from.srgb ? from.srgb : from.image;
+  const bool waits = drawn_over(from) && !ours;
   from.copy = submit([&](VkCommandBuffer c) {
-    if (look) {
-      take(c, drawn, drawn.image);
-      look->shared(c, drawn.image);
-      give(c, drawn, drawn.image);
-    }
+    look_before(c, look, drawn);
     take(c, from, source);
-    auto layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    const auto becomes = [&](VkImageLayout next) {
-      barrier(c, to, layout, next, levels, shape.layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
-      layout = next;
+    const auto becomes = [&](VkImageLayout before, VkImageLayout next) {
+      barrier(c, to.image, before, next, to.levels, shape.layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to.layer);
     };
-    becomes(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    std::vector<VkImageBlit> regions(levels);
-    for (std::uint32_t level = 0; level < levels; ++level) {
-      const auto side = [&](std::uint32_t n) { return std::int32_t(std::max(1u, n >> level)); };
-      auto& r = regions[level];
-      r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, shape.layers};
-      r.dstSubresource.baseArrayLayer = to_layer;
-      r.srcOffsets[0] = {0, turned ? side(shape.height) : 0, 0};
-      r.srcOffsets[1] = {side(shape.width), turned ? 0 : side(shape.height), 1};
-      r.dstOffsets[1] = {side(size.width), side(size.height), 1};
+    becomes(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (plain) {
+      VkImageCopy all{};
+      all.srcSubresource = all.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, shape.layers};
+      all.dstSubresource.baseArrayLayer = to.layer;
+      all.extent = {shape.width, shape.height, 1};
+      vk.CmdCopyImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &all);
+    } else {
+      std::vector<VkImageBlit> regions(to.levels);
+      for (std::uint32_t level = 0; level < to.levels; ++level) {
+        const auto side = [&](std::uint32_t n) { return std::int32_t(std::max(1u, n >> level)); };
+        auto& r = regions[level];
+        r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, shape.layers};
+        r.dstSubresource.baseArrayLayer = to.layer;
+        r.srcOffsets[0] = {0, turned ? side(shape.height) : 0, 0};
+        r.srcOffsets[1] = {side(shape.width), turned ? 0 : side(shape.height), 1};
+        r.dstOffsets[1] = {side(to.size.width), side(to.size.height), 1};
+      }
+      const bool scaled = to.size.width != shape.width || to.size.height != shape.height;
+      vk.CmdBlitImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to.levels, regions.data(),
+                      scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
-    const bool scaled = size.width != shape.width || size.height != shape.height;
-    vk.CmdBlitImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, regions.data(),
-                    scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-    if (look) {
-      becomes(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-      look->steamvr(c, to, size, to_layer + shape.layers - drawn.shape.layers);
-    }
-    becomes(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    becomes(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    look_after(c, look, to, shape.layers, drawn.shape.layers, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     give(c, from, source);
-  }, true, waits && !ours);
+  }, true, waits);
+}
+
+// --- the pass, for one picture or for a frame's
+struct Waiting {
+  Job job;
+  std::unique_ptr<Look> look;
+};
+bool gathering = false;
+std::vector<Waiting> gathered;  // (under the queue's lock)
+
+void carry(const Job* jobs, Look* const* looks, std::size_t count) {
+  const encore::Doing now("Vulkan's pass into SteamVR's images");
+  bool waits = false;
+  for (std::size_t i = 0; i < count; ++i) waits |= drawn_over(*jobs[i].from);
+  const auto number = submit([&](VkCommandBuffer c) {
+    for (std::size_t i = 0; i < count; ++i) look_before(c, looks[i], *jobs[i].from);
+    record_pass(c, jobs, count);
+    for (std::size_t i = 0; i < count; ++i)
+      look_after(c, looks[i], jobs[i].to, jobs[i].layers, jobs[i].layers, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  }, true, waits);
+  for (std::size_t i = 0; i < count; ++i) jobs[i].from->copy = number;
 }
 }  // namespace
 
-void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool turned, Look* look) {
+void begin_batch() {
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  gathered.clear();
+  gathering = true;
+}
+bool end_batch(std::string* error) {
+  std::lock_guard queue(gpu_device_state().queue_lock);
+  gathering = false;
+  const auto all = std::exchange(gathered, {});
+  if (all.empty()) return true;
+  try {
+    std::vector<Job> jobs;
+    std::vector<Look*> looks;
+    for (const auto& w : all) jobs.push_back(w.job), looks.push_back(w.look.get());
+    settle_older_frames();
+    carry(jobs.data(), looks.data(), jobs.size());
+    for (const auto& w : all)
+      if (w.look) w.look->tell(w.job.turned);
+    return true;
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+}
+
+void copy_by(int way, const Storage& from, bool as_srgb, const Target& to, bool turned, std::unique_ptr<Look> look) {
+  const auto seen = seen_as(from, as_srgb);
+  const auto tell = [&] {
+    if (look) look->tell(turned);
+  };
+  if (way == kPass && to.levels == 1) {
+    const Job job{&from, 0, from.shape.layers, seen == VK_FORMAT_R8G8B8A8_SRGB, turned, to};
+    std::lock_guard queue(gpu_device_state().queue_lock);
+    if (gathering) return gathered.push_back({job, std::move(look)});
+    settle_older_frames();
+    Look* const one = look.get();
+    carry(&job, &one, 1);
+    return tell();
+  }
   settle_older_frames();
-  const auto seen = as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : from.shape.format;
   // what OpenGL makes has SteamVR's format, or the game's if only the bytes go on
   const auto format = seen == to.format ? from.shape.format : to.format;
-  if (way == kVulkan || to.levels > 1 || way_for({1, 1, 1, 1, format}) < 0)
-    return blit(from, as_srgb, to.image, to.size, to.levels, turned, to.layer, look, from);
+  if (way <= kVulkan || to.levels > 1 || way_for({1, 1, 1, 1, format}) < 0) {
+    transfer(from, as_srgb, to, turned, false, look.get(), from);
+    return tell();
+  }
   for (std::uint32_t layer = 0; layer < from.shape.layers; ++layer) {
     const Shape shape{to.size.width, to.size.height, 1, 1, format};
     const auto& ready = between(shape);
     settle(ready.copy);
     redraw(way, from.texture, from.target, from.shape, layer, ready, turned);
-    const bool last = layer + 1 == from.shape.layers;
-    blit(ready, seen == to.format && as_srgb, to.image, to.size, 1, false, to.layer + layer, last ? look : nullptr, from);
+    auto its = to;
+    its.layer += layer;
+    transfer(ready, false, its, false, true, layer + 1 == from.shape.layers ? look.get() : nullptr, from);
   }
+  tell();
 }
 }  // namespace venture::gfx::native_gles

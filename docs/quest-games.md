@@ -27,6 +27,7 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR and nothing to see but black**; they were empty, as the next run showed. On ANGLE it dies at its start |
 | 2026-12-24 | the same, fourth build, `dump quake` | [M] foveation works. Not one of Quake's layers reaches SteamVR, for the reason below ("A frame for SteamVR"). 15 to 19 frames a second all the same: not explained yet |
 | 2026-12-24 | the same, fifth build, `dump quake` | [M] **Quake draws**: the dungeon, the menu and the status bar are in the game's texture and, through Vulkan, in the shared memory. SteamVR's image is black: the copy. 1.8 ms of GPU a picture. After about 18 s a crash in a library of the driver's. `hello-gl` is seen on the panels |
+| 2026-12-24 | the same, sixth build, `gles`, `run quake` | [M] 40 s of Quake without a crash, still black. Of the 16 kinds of copy, `vkCmdBlitImage` is wrong in all that turn the picture over |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -126,7 +127,7 @@ a pixel wide: how many are left at the edge), and two views in a pass for Vulkan
 | If this fails | then |
 | --- | --- |
 | the sync file | `glFinish` |
-| a kind of copy into SteamVR's image by Vulkan | OpenGL makes that picture first |
+| the pass into SteamVR's image, for one kind of copy | the blit, or OpenGL makes that picture first |
 | multiview or samples into the shared memory | the game draws into OpenGL's own texture, which is copied into the shared one |
 | foveation on the shared memory | the game's request is ignored |
 | every way to share, or anything before it | ANGLE |
@@ -152,7 +153,7 @@ The engine's own test of the driver ("Multiview resolve self-test") read red 0 f
 draws nothing. Its remedy, keeping every sample and resolving again, costs this kind of GPU much. `gles` now draws such a pass, five times, and that answer is the one used
 (`gfx/multiview_resolve.cpp`, patch 05); it also clears alone, to see whether the first test is the one that is wrong.
 
-**Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images; its rows would then be turned by the
+**Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images: their memory given to OpenGL, when format and size allow it. Its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.
 
 ## A frame for SteamVR
@@ -164,9 +165,13 @@ frames went to SteamVR without a layer, each one [M]. It asks for its field of v
 0 degrees is refused. Meta's runtime has one function behind both getters and converts (`libvrapiimpl.so`, 0x18316c) [R]; so does ours now, for all properties and statuses (`encore/rules.h`). **The 72 fps of the runs before were those of
 empty frames.** Also after Meta's: the refresh rate is told as 72, not 71.83, and "foveation available" (130) is answered yes to an OpenGL ES game when it is.
 
-**The copy.** One `vkCmdBlitImage` turned Quake's picture over, made it smaller and made it sRGB (SteamVR takes no RGBA8 that is not), and what arrived was black [M]; `hello-gl`'s, sRGB from the start and of its size, arrived. A flipped blit of this driver had left a
-panel grey before ([steam-gpu.md](steam-gpu.md)). Which of the three it is `gles` says now: each of the 16 kinds of copy, at the size of Quake's eye, with a grey to tell whether the light is right. Where Vulkan's is wrong, OpenGL makes a picture that needs none
-of it, by `glBlitFramebuffer` or by drawing it, and Vulkan copies that one as it is (`gfx/native_gles_copy.cpp`). On the own driver a picture is no longer made smaller on its way: the headset's runtime showed it as the game made it.
+**The copy.** One `vkCmdBlitImage` turned Quake's picture over, made it smaller and made it sRGB (SteamVR takes no RGBA8 that is not), and what arrived was black. `gles` tried each kind of copy on the headset [M]: a blit whose offsets are the other way round, which is
+how rows are turned over, draws nothing here, whatever else it does (a flipped blit of ANGLE's had left a panel grey, [steam-gpu.md](steam-gpu.md)); and one from an sRGB8 gralloc image takes its bytes for light, so the picture is encoded twice. The rest is right. So the
+engine copies by a pass of its own (`gfx/native_gles_pass.cpp`), as our layer does with pictures: a triangle over all of SteamVR's image, the turning in its texture coordinates, the game's bytes read as RGBA8 and decoded in the shader if they are sRGB. Two layers go in one pass, two separate eyes in
+one submission; SteamVR's images need no barrier, the game's one. An OpenGL ES game on OpenXR takes the same pass, straight from its own texture: the copy in OpenGL before it is gone. The three other ways (the blit; `glBlitFramebuffer` or a draw in OpenGL, then `vkCmdCopyImage`) are still tried after
+it, in this order, and `gles` says which are right and what a frame costs by each. On the own driver a picture is no longer made smaller on its way: the headset's runtime showed it as the game made it.
+
+The CPU no longer waits in `vrapi_SubmitFrame2` until the GPU has done the frame (Venture does, for ANGLE): the copy is an ordinary submission to SteamVR's queue, as a Vulkan game's.
 
 **The crash**: not explained yet. Two things of the engine's that touched the driver in odd ways are gone: the driver's debug messages and the GPU timer of `dump`, and the fence from Vulkan to OpenGL. The engine asked for its descriptor until it was
 there, while our layer's thread was submitting the same semaphore: against Vulkan's rules [R]. No fence is needed: a game draws into its pictures in turn, and the copies of the frames before are done by then; a picture that is drawn over in every frame is waited for.

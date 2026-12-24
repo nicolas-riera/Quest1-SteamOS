@@ -65,7 +65,7 @@ void compare(const Storage& storage) {
         r.imageExtent = {1, 1, 1};
         places.push_back(r);
       }
-  for (auto image : {storage.image, storage.srgb}) {  // each of the images that share the bytes
+  for (auto image : {storage.image, storage.srgb, storage.bytes}) {  // each of the images that share the bytes
     if (!image) continue;
     Buffer seen(places.size() * 8);
     read(storage, image, places, seen);
@@ -77,7 +77,7 @@ void compare(const Storage& storage) {
       if (!std::memcmp(texel.data(), c, 3)) continue;
       if (!wrong++)
         first = std::format("layer {} quarter {}: {:02x}{:02x}{:02x} for {:02x}{:02x}{:02x}{}", i / 8, i / 2 % 4, texel[0], texel[1],
-                            texel[2], c[0], c[1], c[2], image == storage.srgb ? " (read as sRGB)" : "");
+                            texel[2], c[0], c[1], c[2], image == storage.image ? "" : " (in the other encoding)");
     }
     if (wrong) stop(std::format("Vulkan sees {} of {} places in other colours; {}", wrong, places.size(), first));
   }
@@ -357,6 +357,7 @@ struct Image {  // as SteamVR's
   }
   Image(const Image&) = delete;
   ~Image() {
+    if (image) forget_images(&image, 1);
     if (image) vk.DestroyImage(gpu_device_state().device, image, nullptr);
     if (memory) vk.FreeMemory(gpu_device_state().device, memory, nullptr);
   }
@@ -364,8 +365,8 @@ struct Image {  // as SteamVR's
 
 // A copy as it goes to SteamVR, made in one way. Every quarter is where it should be, and a grey as light as it should be.
 constexpr std::uint32_t kLarge = 1641, kSmall = 1427;  // QuakeQuest's eye, and what SteamVR's was made as
-void copied(int way, bool converted, bool turned, bool scaled, std::uint32_t layers) {
-  Texture t(layers, VK_FORMAT_R8G8B8A8_UNORM, -1, layers > 1 ? kWidth : kLarge, layers > 1 ? kHeight : kLarge);
+void copied(int way, VkFormat format, bool converted, bool turned, bool scaled, std::uint32_t layers) {
+  Texture t(layers, format, -1, layers > 1 ? kWidth : kLarge, layers > 1 ? kHeight : kLarge);
   const VkExtent2D size = !scaled ? VkExtent2D{t.width, t.height} : layers > 1 ? VkExtent2D{kWidth * 3 / 4, kHeight * 3 / 4} : VkExtent2D{kSmall, kSmall};
   Image to(VK_FORMAT_R8G8B8A8_SRGB, size.width, size.height, VK_SAMPLE_COUNT_1_BIT,
            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -402,14 +403,16 @@ void copied(int way, bool converted, bool turned, bool scaled, std::uint32_t lay
     gl<PFNGLCLEARPROC>("glClear")(GL_COLOR_BUFFER_BIT);
   }
   arrives();
-  const int red = converted ? 137 : 64, green = converted ? 188 : 128;
+  // (into an sRGB8 texture OpenGL writes 64 and 128 as 137 and 188 itself)
+  const bool lighter = converted || format == VK_FORMAT_R8G8B8A8_SRGB;
+  const int red = lighter ? 137 : 64, green = lighter ? 188 : 128;
   for (std::size_t i = 0; i < places.size(); i += 4)
     if (const auto* p = seen.bytes + i * 4; std::abs(p[0] - red) > 3 || std::abs(p[1] - green) > 3 || p[2])
       stop(std::format("a grey of {} {} 0 is {} {} {}", red, green, p[0], p[1], p[2]));
 }
 // Each kind of copy, and the first way that is right. all: the others too.
 void find_copying(Found& found, bool all) {
-  constexpr const char* kNames[] = {"Vulkan", "glBlitFramebuffer", "drawn by OpenGL"};
+  constexpr const char* kNames[] = {"a pass", "vkCmdBlitImage", "glBlitFramebuffer", "drawn by OpenGL"};
   for (std::size_t kind = 0; kind < found.copying.size(); ++kind) {
     auto& right = found.copying[kind];
     right = -1;
@@ -417,12 +420,16 @@ void find_copying(Found& found, bool all) {
     for (int way = 0; way < kCopyWays; ++way) {
       if (right >= 0 && !all) break;
       const auto begin = Clock::now();
+      const char* at = "";
       try {
-        copied(way, kind & 1, kind & 2, kind & 4, kind & 8 ? 2 : 1);
+        for (auto format : {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB}) {
+          at = format == VK_FORMAT_R8G8B8A8_SRGB ? " (from sRGB8)" : "";
+          if (!(kind & 1) || format == VK_FORMAT_R8G8B8A8_UNORM) copied(way, format, kind & 1, kind & 2, kind & 4, kind & 8 ? 2 : 1);
+        }
         if (right < 0) right = way;
         text += std::format("; {}: ok, {:.0f} ms", kNames[way], ms_since(begin));
       } catch (const std::exception& e) {
-        text += std::format("; {}: NOT ok, {}", kNames[way], e.what());
+        text += std::format("; {}: NOT ok{}, {}", kNames[way], at, e.what());
       }
       gl_error();
     }
@@ -671,6 +678,14 @@ void check_everything(Found& found, int first, bool all) {
   }
   found.foveated = line("foveation, high, on the shared one, 4 samples", [] { return foveated(true, 4); });
   // what a frame costs, by the ways just found: drawn, copied, all of it done
+  if (all)
+    for (int way = 0; way < kCopyWays; ++way) line(std::format("that frame, copied by way {}", way), [&] {
+      Image to(VK_FORMAT_R8G8B8A8_SRGB, kWidth, kHeight, VK_SAMPLE_COUNT_1_BIT,
+               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+      copying.fill(way);
+      return std::format("{:.2f} ms", frame_ms(to.image));
+    });
+  copying = found.copying;
   if (all) line("that frame, by the ways found", [&] {
     Image to(VK_FORMAT_R8G8B8A8_SRGB, kWidth, kHeight, VK_SAMPLE_COUNT_1_BIT,
              VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);

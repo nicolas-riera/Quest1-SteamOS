@@ -21,8 +21,8 @@ class NativeTextures {
   void forget(Key key);
   // The texture (its own memory, or a copy of it: one of the game's own, a cube) into an image of SteamVR's.
   XrResult copy(Key key, GLenum target, const ImageDesc& d, VkImage image, bool bottom_up);
-  // OpenXR's way: a picture a layer, copied when the game releases its texture, read by Vulkan later.
-  XrResult create_staging(const ImageDesc& d, std::uint32_t layers, StagedImage& slot);
+  // OpenXR's way: when the game releases its texture `key`, Vulkan may read it, later: the texture itself, or a copy, a picture a layer.
+  XrResult create_staging(Key key, const ImageDesc& d, std::uint32_t layers, StagedImage& slot);
   bool staged(const StagedImage& slot) const { return staging_.contains(&slot); }
   XrResult stage(std::uint32_t name, GLenum target, const ImageDesc& d, StagedImage& slot);
   void destroy_staging(StagedImage& slot);
@@ -37,6 +37,10 @@ class NativeTextures {
                           std::uint32_t count, GLuint to, GLenum to_target);
   std::map<Key, std::shared_ptr<gfx::native_gles::Storage>> own_;
   std::map<std::pair<Key, VkFormat>, std::vector<Texture>> between_;  // one for all layers, or one a layer
-  std::map<const StagedImage*, std::vector<Texture>> staging_;
+  struct Staged {
+    std::shared_ptr<gfx::native_gles::Storage> own;
+    std::vector<Texture> copies;
+  };
+  std::map<const StagedImage*, Staged> staging_;
 };
 }  // namespace venture::xr

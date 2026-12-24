@@ -56,7 +56,7 @@ inline std::optional<Found> read_found(std::string_view text, std::string_view e
   if (text.size() < 31 || text[29] != ' ' || text.substr(30) != engine) return std::nullopt;
   Found f;
   for (std::size_t i = 0; i < 29; ++i) {
-    const char c = text[i], most = i < 8 ? '6' : i < 12 ? '1' : '2';
+    const char c = text[i], most = i < 8 ? '6' : i < 12 ? '1' : i < 13 ? '2' : '3';
     if ((c < '0' || c > most) && !((i < 8 || i >= 13) && c == '-')) return std::nullopt;
     if (i < 8) f.sharing[i] = c == '-' ? -1 : c - '0';
     if (i >= 13) f.copying[i - 13] = c == '-' ? -1 : c - '0';

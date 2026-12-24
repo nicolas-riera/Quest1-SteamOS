@@ -402,7 +402,7 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         const char* text = "01-34--611102" "000100000000000-" " a-1";
         assert(write_found(f, "a-1") == text && !read_found(text, "a-2") && !read_found("01-34--611102 a-1", "a-1"));
         assert(!read_found("", "") && !read_found("01-34--711102000100000000000- a-1", "a-1"));
-        assert(!read_found("01-34--61-102000100000000000- a-1", "a-1") && !read_found("01-34--611102000300000000000- a-1", "a-1"));
+        assert(!read_found("01-34--61-102000100000000000- a-1", "a-1") && !read_found("01-34--611102000400000000000- a-1", "a-1"));
         const auto back = read_found(text, "a-1");
         assert(back && back->sharing == f.sharing && back->copying == f.copying && back->drawn_fd && back->single && back->layered);
         assert(!back->foveated && back->resolves == Found::one_view && read_found(write_found({}, "e"), "e")->sharing[0] == -1);
@@ -484,7 +484,8 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, "-I", GAMES / "files/src", *headers, "-o", tmp_path / "x",
                     test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp",
                     runtime / "gfx/native_gles_share.cpp", runtime / "gfx/native_gles_look.cpp",
-                    runtime / "gfx/native_gles_copy.cpp", "-rdynamic", "-ldl"], check=True)
+                    runtime / "gfx/native_gles_copy.cpp",
+                    runtime / "gfx/native_gles_pass.cpp", "-rdynamic", "-ldl"], check=True)
     env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
                EGL_PLATFORM="surfaceless")
     run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
@@ -507,7 +508,7 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert "NOT ok" not in run.stdout.replace("NOT ok  foveation", "") and "way 6" in run.stdout
     # every kind of copy into SteamVR's image, in each way
     kinds = re.findall(r"^  into SteamVR's picture.*", run.stdout, re.M)
-    assert len(set(kinds)) == 16 and all(k.count(": ok") == 3 for k in kinds) and "RGBA8 made sRGB, turned over, smaller; Vulkan: ok" in run.stdout
+    assert len(set(kinds)) == 16 and all(k.count(": ok") == 4 for k in kinds) and "RGBA8 made sRGB, turned over, smaller; a pass: ok" in run.stdout
     # looked at (native_gles_look.cpp): three pictures of two layers, at three places, upright
     assert run.stdout.count("SteamVR has the picture") == 6 and "WARNING Look" not in run.stdout
     assert len(list((tmp_path / "dump").iterdir())) == 18

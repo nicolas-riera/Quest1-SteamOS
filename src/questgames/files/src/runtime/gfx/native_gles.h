@@ -53,8 +53,11 @@ struct Storage {
   GLuint texture = 0;  // the name it was first given to, and that one's target
   GLenum target = 0;
   VkImage image{};
-  VkImage srgb{};  // the same bytes read as sRGB, for a UNORM texture that holds encoded colours; may be missing
-  VkDeviceMemory memory{}, srgb_memory{};
+  VkImage srgb{};   // the same bytes read as sRGB, for a UNORM texture that holds encoded colours; may be missing
+  VkImage bytes{};  // the same bytes read as they are, for an sRGB one; may be missing
+  VkDeviceMemory memory{}, second_memory{};
+  mutable VkImageView view{};         // for native_gles_pass.cpp
+  mutable VkDescriptorSet picture{};
   std::shared_ptr<void> buffer;  // the gralloc buffer, if it is one
   std::string about;             // for the check's lines
   mutable std::uint64_t copy = 0, copied_in = 0;  // the submission that read it last, and SteamVR's frame then
@@ -71,10 +74,16 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExte
 // What is submitted to the shared Vulkan queue from here on waits for what the current context drew.
 // `drawn`: a picture that is among it.
 bool hand_over(std::string* error, const Storage* drawn = nullptr);
-// For OpenXR's pictures, which the engine's own Vulkan code copies on (xr/guest_images.cpp): whether an RGBA8 one is better handed to
-// it as sRGB8, since Vulkan's conversion on the way is wrong; and that conversion.
-bool stages_srgb();
-bool convert(GLuint texture, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, std::string* error);
+// Between these two, the copies made by a pass (native_gles_pass.cpp) are gathered, and go to the GPU together at the end: one fence of
+// OpenGL's and one submission for both eyes.
+void begin_batch();
+bool end_batch(std::string* error);
+// For OpenXR's pictures, which the engine's own Vulkan code copies on (xr/guest_images.cpp): the same pass, into its command buffer.
+// `layers`: the source of each, `image` of a Storage. The target ends in COLOR_ATTACHMENT_OPTIMAL.
+bool record_copy(VkCommandBuffer c, const VkImage* layers, std::uint32_t first, std::uint32_t count, VkImage to, VkFormat format, VkExtent2D size,
+                 bool turned, std::string* error);
+// SteamVR's images are about to go.
+void forget_images(const VkImage* images, std::size_t count);
 // A context is no more: neither are the textures and programs made in it, and another may get its number.
 void forget_context(EGLContext context);
 // Every copy so far is done.

@@ -459,11 +459,11 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExte
           std::string* error, std::uint32_t to_layer) {
   try {
     const auto& shape = from.shape;
-    const auto look = on ? Look::due(from) : nullptr;
+    auto look = on ? Look::due(from) : nullptr;
     const bool raw = format == (as_srgb && from.srgb ? VK_FORMAT_R8G8B8A8_SRGB : shape.format);
+    if (look) look->made_srgb = !raw;
     const int way = copying[copy_kind(!raw, bottom_up, size.width != shape.width || size.height != shape.height, shape.layers > 1)];
-    copy_by(std::max(way, 0), from, as_srgb, {to, format, size, std::clamp(levels, 1u, shape.levels), to_layer}, bottom_up, look.get());
-    if (look) look->made_srgb = !raw, look->tell(bottom_up);
+    copy_by(std::max(way, 0), from, as_srgb, {to, format, size, std::clamp(levels, 1u, shape.levels), to_layer}, bottom_up, std::move(look));
     picture_shown();
     return true;
   } catch (const std::exception& e) {
@@ -471,17 +471,6 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkFormat format, VkExte
     return false;
   }
 }
-bool stages_srgb() { return on && copying[copy_kind(true, true, false, false)] != kVulkan; }
-bool convert(GLuint texture, GLenum target, const Shape& shape, std::uint32_t layer, const Storage& to, std::string* error) {
-  try {
-    redraw(std::max(copying[copy_kind(true, false, false, false)], int(kBlitted)), texture, target, shape, layer, to, false);
-    return true;
-  } catch (const std::exception& e) {
-    if (error) *error = e.what();
-    return false;
-  }
-}
-
 bool hand_over(std::string* error, const Storage* drawn) {
   try {
     const auto look = on && drawn ? Look::due(*drawn) : nullptr;

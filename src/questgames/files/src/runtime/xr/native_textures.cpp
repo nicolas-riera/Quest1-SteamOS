@@ -103,20 +103,24 @@ XrResult NativeTextures::copy(Key key, GLenum target, const ImageDesc& d, VkImag
   return XR_SUCCESS;
 }
 
-XrResult NativeTextures::create_staging(const ImageDesc& d, std::uint32_t layers, StagedImage& slot) {
-  auto& textures = staging_[&slot];
-  for (std::uint32_t i = 0; i < layers; ++i) {
-    std::string error;
-    const bool as_srgb = d.face_count == 1 && d.vk_format == VK_FORMAT_R8G8B8A8_UNORM && native::stages_srgb();
-    auto t = make(GL_TEXTURE_2D, shape(d, 1, 1, as_srgb ? VK_FORMAT_R8G8B8A8_SRGB : d.vk_format), &error);
-    if (!t.storage) {
-      destroy_staging(slot);
-      failed("No picture for SteamVR's side: " + error);
-      return XR_ERROR_FEATURE_UNSUPPORTED;
+XrResult NativeTextures::create_staging(Key key, const ImageDesc& d, std::uint32_t layers, StagedImage& slot) {
+  auto& staged = staging_[&slot];
+  if (auto it = own_.find(key); it != own_.end()) {
+    // the game's texture is shared memory already: Vulkan reads that
+    staged.own = it->second;
+    slot.layers.assign(layers, it->second->image);
+  } else
+    for (std::uint32_t i = 0; i < layers; ++i) {
+      std::string error;
+      auto t = make(GL_TEXTURE_2D, shape(d, 1, 1, d.vk_format), &error);
+      if (!t.storage) {
+        destroy_staging(slot);
+        failed("No picture for SteamVR's side: " + error);
+        return XR_ERROR_FEATURE_UNSUPPORTED;
+      }
+      slot.layers.push_back(t.storage->image);
+      staged.copies.push_back(std::move(t));
     }
-    slot.layers.push_back(t.storage->image);
-    textures.push_back(std::move(t));
-  }
   slot.layouts.assign(layers, VK_IMAGE_LAYOUT_GENERAL);
   slot.idle_layout = VK_IMAGE_LAYOUT_GENERAL;
   slot.staged = false;
@@ -125,21 +129,19 @@ XrResult NativeTextures::create_staging(const ImageDesc& d, std::uint32_t layers
 XrResult NativeTextures::stage(std::uint32_t name, GLenum target, const ImageDesc& d, StagedImage& slot) {
   auto it = staging_.find(&slot);
   if (it == staging_.end()) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+  const auto& [own, copies] = it->second;
+  for (std::uint32_t i = 0; i < copies.size(); ++i) copy_layers(name, target, d, 1, i, 1, copies[i].name, GL_TEXTURE_2D);
   std::string error;
-  for (std::uint32_t i = 0; i < it->second.size(); ++i) {
-    const auto& to = it->second[i];
-    if (to.storage->shape.format == d.vk_format) copy_layers(name, target, d, 1, i, 1, to.name, GL_TEXTURE_2D);
-    else if (!native::convert(name, target, shape(d, d.layers, 1, d.vk_format), i, *to.storage, &error)) return failed("A picture made sRGB: " + error);
-  }
-  if (!native::hand_over(&error, it->second.empty() ? nullptr : it->second[0].storage.get())) return failed("Handing a picture to Vulkan: " + error);
-  slot.layouts.assign(it->second.size(), VK_IMAGE_LAYOUT_GENERAL);
+  if (!native::hand_over(&error, own ? own.get() : copies.empty() ? nullptr : copies[0].storage.get()))
+    return failed("Handing a picture to Vulkan: " + error);
+  slot.layouts.assign(slot.layers.size(), VK_IMAGE_LAYOUT_GENERAL);
   slot.staged = true;
   return XR_SUCCESS;
 }
 void NativeTextures::destroy_staging(StagedImage& slot) {
   auto it = staging_.find(&slot);
   if (it == staging_.end()) return;
-  for (auto& t : it->second) gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &t.name);
+  for (auto& t : it->second.copies) gl<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(1, &t.name);
   staging_.erase(it);
   slot = {};
 }

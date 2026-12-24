@@ -120,7 +120,8 @@ void from_gralloc(Storage& out, GLenum target, int format, const Sharing& way) {
     check(vk.BindImageMemory(device, image, memory, 0), "vkBindImageMemory of a gralloc buffer");
   };
   import(shape.format, out.image, out.memory);
-  if (shape.format == VK_FORMAT_R8G8B8A8_UNORM) import(VK_FORMAT_R8G8B8A8_SRGB, out.srgb, out.srgb_memory);
+  if (shape.format == VK_FORMAT_R8G8B8A8_UNORM) import(VK_FORMAT_R8G8B8A8_SRGB, out.srgb, out.second_memory);
+  if (shape.format == VK_FORMAT_R8G8B8A8_SRGB) import(VK_FORMAT_R8G8B8A8_UNORM, out.bytes, out.second_memory);
 
   const bool srgb = shape.format == VK_FORMAT_R8G8B8A8_SRGB;
   const EGLint attributes[]{EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, srgb ? EGL_GL_COLORSPACE_KHR : EGL_NONE, EGL_GL_COLORSPACE_SRGB_KHR, EGL_NONE};
@@ -138,7 +139,7 @@ void from_gralloc(Storage& out, GLenum target, int format, const Sharing& way) {
 void from_memory(Storage& out, GLenum target, int format, const Sharing& way) {
   const auto& shape = out.shape;
   const auto device = gpu_device_state().device;
-  const bool pair = shape.format == VK_FORMAT_R8G8B8A8_UNORM;
+  const bool encoded = shape.format == VK_FORMAT_R8G8B8A8_SRGB, pair = encoded || shape.format == VK_FORMAT_R8G8B8A8_UNORM;
   constexpr auto kind = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
   // What the driver compresses has neither storage use nor another format (docs/steam-gpu.md)
   const VkImageUsageFlags more = way.compressed ? 0 : VK_IMAGE_USAGE_STORAGE_BIT;
@@ -165,24 +166,25 @@ void from_memory(Storage& out, GLenum target, int format, const Sharing& way) {
     check(vk.GetMemoryFdKHR(device, &get, &fd), "vkGetMemoryFdKHR");
     return fd;
   };
+  auto& second = encoded ? out.bytes : out.srgb;  // the same bytes in the other encoding
   if (pair) {
-    out.srgb = make_image(shape, VK_FORMAT_R8G8B8A8_SRGB, flags | alias, more, kind);
-    if (needs(out.srgb).size != need.size) {
-      vk.DestroyImage(device, out.srgb, nullptr);
-      out.srgb = {};
+    second = make_image(shape, encoded ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8B8A8_SRGB, flags | alias, more, kind);
+    if (needs(second).size != need.size) {
+      vk.DestroyImage(device, second, nullptr);
+      second = {};
     } else if (way.dedicated) {
       // one image to a dedicated memory: the same bytes imported once more
       const int fd = descriptor();
-      const VkMemoryDedicatedAllocateInfo its{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, out.srgb, {}};
+      const VkMemoryDedicatedAllocateInfo its{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, second, {}};
       const VkImportMemoryFdInfoKHR in{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, &its, kind, fd};
       const VkMemoryAllocateInfo again{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &in, need.size, info.memoryTypeIndex};
-      if (const auto r = vk.AllocateMemory(device, &again, nullptr, &out.srgb_memory); r != VK_SUCCESS) {
+      if (const auto r = vk.AllocateMemory(device, &again, nullptr, &out.second_memory); r != VK_SUCCESS) {
         ::close(fd);
         check(r, "vkAllocateMemory of the same memory");
       }
-      check(vk.BindImageMemory(device, out.srgb, out.srgb_memory, 0), "vkBindImageMemory");
+      check(vk.BindImageMemory(device, second, out.second_memory, 0), "vkBindImageMemory");
     } else {
-      check(vk.BindImageMemory(device, out.srgb, out.memory, 0), "vkBindImageMemory");
+      check(vk.BindImageMemory(device, second, out.memory, 0), "vkBindImageMemory");
     }
   }
 
@@ -219,9 +221,10 @@ Storage::~Storage() {
     finish();
   } catch (...) {
   }
-  for (auto i : {srgb, image})
+  forget(*this);
+  for (auto i : {srgb, bytes, image})
     if (i) vk.DestroyImage(device, i, nullptr);
-  for (auto m : {srgb_memory, memory})
+  for (auto m : {second_memory, memory})
     if (m) vk.FreeMemory(device, m, nullptr);
 }
 
@@ -246,9 +249,10 @@ std::shared_ptr<Storage> allocate_in(int way, GLenum target, const Shape& shape)
   const auto& how = kSharings[way];
   (how.gralloc ? from_gralloc : from_memory)(*out, target, format, how);
   submit([&](VkCommandBuffer c) {
-    for (auto image : {out->image, out->srgb})
+    for (auto image : {out->image, out->srgb, out->bytes})
       if (image) barrier(c, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, shape.levels, shape.layers);
   }, false, true);
+  know(*out);
   return out;
 }
 }  // namespace venture::gfx::native_gles
