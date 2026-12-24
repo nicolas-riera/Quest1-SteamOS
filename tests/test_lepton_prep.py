@@ -128,6 +128,62 @@ def test_metas_driver_comes_with_its_compiler(root):
     assert 'for f in "${Q1_BLOBS[@]}"' in text
 
 
+WAITS = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <linux/futex.h>
+#include <pthread.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+static int never;
+__attribute__((noinline)) long waits_for_a_frame(void)
+{
+    struct timespec t = {30, 0};
+    long r = syscall(SYS_futex, &never, FUTEX_WAIT, 0, &t, 0, 0);
+    return r + errno;
+}
+static void *frame_loop(void *a) { return (void *)(waits_for_a_frame() + 1); }
+int main(void) { pthread_t t; pthread_create(&t, 0, frame_loop, 0); pthread_setname_np(t, "frames"); pthread_join(t, 0); return 0; }
+"""
+
+
+@pytest.fixture
+def appwatch(root):
+    spec = importlib.util.spec_from_file_location("appwatch", os.path.join(root, HERE, "appwatch.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_where_a_program_waits(root, appwatch, build_native):
+    if not sys.platform.startswith("linux") or os.uname().machine not in appwatch.REGS:
+        pytest.skip("needs Linux")
+    exe = build_native(WAITS, lang="c", flags=["-pthread", "-fno-omit-frame-pointer", "-rdynamic"])
+    p = subprocess.Popen([exe])
+    try:
+        script = os.path.join(root, HERE, "appwatch.py")
+        seen = subprocess.run([sys.executable, script, exe, "1", "all"], capture_output=True, text=True, timeout=60)
+        assert re.search(r"frames +ran +0\.0 %.*\n +20 x S \S+ +(futex|call 202)\(0x[0-9a-f]+, 0x0, 0x0, 0x[0-9a-f]+\)", seen.stdout), seen.stdout + seen.stderr
+        held = subprocess.run([sys.executable, script, exe, "stacks"], capture_output=True, text=True, timeout=60)
+        if "20 x" not in held.stdout.split("frames")[-1]:
+            pytest.skip("no ptrace here: " + held.stdout[-300:])
+        assert re.search(r"thread \d+ frames\n +20 x .*(\n +< .*)*\n +< frame_loop \[", held.stdout), held.stdout
+        if os.uname().machine == "aarch64":  # (x86 keeps no return address of a call without a frame)
+            assert "< waits_for_a_frame [" in held.stdout
+        assert p.poll() is None  # let go of, and still waiting
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_threads_time(appwatch):
+    # 2 s: ran 0.5, waited for a CPU 1.0, put on one 30 times
+    assert appwatch.shares((0, 0, 10), (500000000, 1000000000, 40), 2.0) == (25.0, 50.0, 15.0)
+    assert appwatch.syscall("98 0x7f 0x0 0x2 0x7e 0x0 0x0 0x7fe 0x7f8\n") == "futex(0x7f, 0x0, 0x2, 0x7e)"
+    assert appwatch.syscall("running\n") == "running"
+
+
 def test_a_dead_compositors_socket_is_not_taken_for_a_live_one(root, tmp_path):
     """The file stays when the guard kills weston: Android's display service then never comes up, nor Android."""
     if os.name == "nt" or not shutil.which("bash") or not hasattr(socket, "AF_UNIX"):

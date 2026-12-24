@@ -14,6 +14,7 @@ headset's kernel, ARMv8.0), **[R]** read in a source, **[G]** guessed.
 | `tools/headset-dev/lepton/guard.py` | runs one experiment under a memory limit, a time limit and a watchdog, with its log on `/userdata` |
 | `tools/headset-dev/lepton/setup.sh install\|remove` | podman and what it needs, and all of it gone again |
 | `tools/headset-dev/lepton/lepton-check.sh` | what the headset has and lacks: read only, seconds |
+| `tools/headset-dev/lepton/blob-try.sh`, `hello-try.sh`, `appwatch.py` | steps 5 to 8 as scripts, and where a program waits |
 | `tools/headset-dev/lepton/lepton-q1`, `liblepton-q1.sh` | Valve's Lepton with this headset's differences, Valve's files untouched |
 | `src/vklayer-steamvr/quest1_android.c`, `build_android.sh` | our Vulkan layer for an Android application: SteamVR's shared semaphores on Meta's driver |
 | `src/vklayer-steamvr/quest1_android_hal.c` | what opens Meta's driver in Lepton: it gives it the graphics memory module it expects |
@@ -204,6 +205,14 @@ the panels on at the lowest brightness (AGENTS.md, section 6; the script changes
   `libllvm-qgl.so`, is opened with the first shader only, and was not in the container. The list of libraries had been read from what vrcompositor had open, and its
   shaders come from the cache on disk. The list is now fixed, four libraries, in `liblepton-q1.sh`. [P], the driver in qemu with `hello_xr`'s own shaders and
   pipeline: made with these four, the same abort without the last.
+
+- **8, third run: it draws, and SteamVR shows its waiting room**, taking the application for one that does not answer. How slow it is was not measured: "timeline waits in 5 s: 3 on the
+  CPU" counts only the submissions that found the semaphore not yet signalled, not the frames; it comes with the first submission after 5 s, up to 0.23 s late, so they were
+  rare all the same. vrcompositor's pictures took 30 ms to be drawn meanwhile, 5 ms after. SteamVR's events between processes are futexes in shared memory, with no process
+  number in them [R, 2.17.10's `IPC::SharedObjectEvent`]: the container does not break those. Suspected, not proven: all of Android shares one low priority with the application.
+  `hello-try.sh` now measures it three ways (as it is; the application at a normal priority; Android's own pictures stopped), then runs SteamVR's own `helloxr` without Android.
+  `appwatch.py` says for each thread how long it ran, waited for a CPU and slept, in which system call, and the functions it is in; our layer says every 5 s how many
+  submissions there were, the longest pause, and what was waited for.
 
 ### Meta's driver and Android's graphics memory module
 

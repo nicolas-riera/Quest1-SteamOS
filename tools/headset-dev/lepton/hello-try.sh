@@ -17,6 +17,13 @@ echo "ignore the proximity sensor: $(tr '\0' '\n' <"/proc/$(systemctl show -p Ma
 grep -E "MemAvail|SwapFree" /proc/meminfo; ls -la /opt/steamvr/bin/androidarm64/
 echo "SteamVR's client for Android asks for:"
 grep -a -o -E "AHardwareBuffer_[a-zA-Z]+|VK_(KHR|EXT|ANDROID|NV)_[a-z0-9_]+|CSharedSemaphoreLinux" /opt/steamvr/bin/androidarm64/vrclient.so | sort | uniq -c
+# 11 s of the application: its threads, then what the layer said of the last 5 s
+RATES=()
+look() {
+	say "$1: where it waits"; timeout 25 python3 "$D/appwatch.py" "$PKG" 11
+	RATES+=("$1: $(X /system/bin/logcat -d -s quest1_compat | grep "submissions in" | tail -n 1 | sed 's/.*quest1_compat: //')")
+	echo "${RATES[-1]}"
+}
 fps() { grep -a "display:" "$L" | tail -n "$1" | cut -c1-200; }
 say "vrcompositor before"; fps 3
 touch /run/q1try-since; from=$(stat -c %s "$L")
@@ -27,17 +34,32 @@ if start_android 90 dev "${BLOB[@]}"; then
 	up=0
 	say "$PKG"
 	install_app "$APK" "$PKG"
-	t=$((SECONDS + 45)) dead=0
+	t=$((SECONDS + 30)) dead=0
 	while [ $SECONDS -lt $t ]; do
 		sleep 3
 		# the layer says so every 5 s while the application submits
-		drew=$(X /system/bin/logcat -d -s quest1_compat | grep -c "timeline waits in 5 s")
-		if [ "$drew" -ge 1 ] && [ -n "${Q1_SNAP:-}" ]; then say "a picture: $Q1_SNAP"; timeout 25 bash -c "$Q1_SNAP"; Q1_SNAP=; fi
-		[ "$drew" -lt 4 ] || break
+		drew=$(X /system/bin/logcat -d -s quest1_compat | grep -c "submissions in")
+		[ "$drew" -lt 2 ] || break
 		if X /system/bin/logcat -d -s hello_xr | grep -q '\[Error'; then say "the application stopped with an error"; break; fi
 		X /system/bin/pidof "$PKG" >/dev/null || dead=$((dead + 1))
 		[ $dead -lt 2 ] || { say "the application is gone"; break; }
 	done
+	if [ "$drew" -ge 1 ]; then
+		# Where does a frame wait? As it is; then with the priority of a normal program (the unit's is low, and all of Android shares it);
+		# then with the rest of Android's programs stopped
+		look "as it is"
+		H=$(python3 -c "import sys; sys.path.insert(0, '$D'); import appwatch; print(appwatch.find('$PKG') or '')")
+		say "the functions its threads are in"; timeout 40 python3 "$D/appwatch.py" "$PKG" stacks
+		renice -n 0 -p $(ls "/proc/$H/task") >/dev/null 2>&1; echo -5 >"/proc/$H/autogroup"
+		look "nice 0"
+		[ -z "${Q1_SNAP:-}" ] || { say "a picture: $Q1_SNAP"; timeout 25 bash -c "$Q1_SNAP"; }
+		for p in com.android.systemui com.android.launcher3 com.android.settings com.android.providers.media.module surfaceflinger; do
+			q=$(python3 -c "import sys; sys.path.insert(0, '$D'); import appwatch; print(appwatch.find('$p') or appwatch.find('/system/bin/$p') or '')")
+			[ -z "$q" ] || kill -STOP "$q"
+		done
+		look "nice 0, without Android's own pictures"
+	fi
+	drew=$(X /system/bin/logcat -d -s quest1_compat | grep -c "submissions in")
 	say "the application: $drew times 5 s of drawing"
 	# of a crash, the thread that crashed only: "pid: ..., tid: ..." begins each
 	X /system/bin/logcat -d -v threadtime |
@@ -57,4 +79,14 @@ sleep 6
 say "vrcompositor after"; fps 2
 [ "$(pgrep -x vrcompositor | head -n 1)" = "$VR" ] && same=0 || same=1
 dmesg | grep -i -E "kgsl|gpu fault|q1-core" | tail -n 15
-say "RESULT: Android up $up (0 is good), drew for $drew times 5 s (4 is good), SteamVR still the same $same (0 is good)"
+if [ $SECONDS -lt 185 ] && [ -x /opt/steamvr/bin/linuxarm64/helloxr ]; then
+	say "the same program without Android, to compare"
+	u env XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json timeout 16 /usr/local/bin/steamvr-q1 helloxr -g Vulkan2 >/run/q1try-native 2>&1 &
+	N=$!
+	sleep 5
+	timeout 20 python3 "$D/appwatch.py" /opt/steamvr/bin/linuxarm64/helloxr 6
+	wait $N
+	tail -n 15 /run/q1try-native; rm -f /run/q1try-native
+fi
+say "RESULT: Android up $up (0 is good), drew for $drew times 5 s (4 and more is good), SteamVR still the same $same (0 is good)"
+printf '=== %s\n' "${RATES[@]}"
