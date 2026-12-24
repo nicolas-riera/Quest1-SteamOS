@@ -84,6 +84,20 @@ constexpr bool wants_black_behind(bool steamvr, bool opaque, std::uint32_t layer
   return steamvr && opaque && layers && !has_eyes;
 }
 
+// --- VrApi's properties
+// Meta's runtime keeps each property and each status once, and gives it as a whole number or as a float, whichever a game asks for
+// (libvrapiimpl.so, one function behind both getters: fcvtzs, scvtf). Venture had each on one side only: QuakeQuest asks for its field of
+// view as a whole number, got 0, and no frame of its reached SteamVR (headset, 2026-12-24). These are the ones that are floats here:
+// the refresh rate and the two fields of view; of the statuses, the latencies and the frame counters.
+constexpr bool float_property(int property) { return property == 4 || property == 7 || property == 8; }
+constexpr bool float_status(int status) { return (status >= 5 && status <= 12) || status == 2 || status == 3; }
+// The refresh rate as a game knows it, 72 where the panels' is 71.83: some compare it with their list.
+constexpr float nominal_rate(float measured) {
+  for (float rate : {60.f, 72.f, 80.f, 90.f, 104.f, 120.f})
+    if (measured > rate * .994f && measured < rate * 1.006f) return rate;
+  return measured;
+}
+
 // --- the games' pictures
 // The fields of a game in Meta's answers that hold a picture ({"uri": ...}), the best of a kind first. Seen: the first five in
 // Venture's store code (card()), cover_portrait_image and hero_image in the store's public page (2026-12-24: 720x405, 720x720,

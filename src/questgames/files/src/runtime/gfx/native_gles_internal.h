@@ -79,6 +79,10 @@ class Look {
   std::unique_ptr<Buffer> shared_, steamvr_;
 };
 
+// With the same setting, at each picture handed on: how long the GPU was at the game's OpenGL work since the one before, told every
+// few seconds. A game that waits for the GPU and one that waits for its own CPU look alike from outside.
+void time_the_gpu();
+
 // How a picture is shared (native_gles_share.cpp), the best first.
 struct Sharing {
   const char* name;

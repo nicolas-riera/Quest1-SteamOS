@@ -5,6 +5,7 @@
 // from outside they look the same. So a few pictures are read at each of them: the texture, through OpenGL, by the game's own
 // context; the same memory, through Vulkan; SteamVR's image, before it goes back.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -150,6 +151,48 @@ std::string words(const Seen& s) {
   return std::format("{}mean {:.0f}, {} % not black", points, s.mean, s.lit);
 }
 }  // namespace
+
+void time_the_gpu() {
+  if (folder().empty()) return;
+  static const auto text = reinterpret_cast<const char*>(gl<PFNGLGETSTRINGPROC>("glGetString")(GL_EXTENSIONS));
+  static const bool there = text && has_extension(text, "GL_EXT_disjoint_timer_query");
+  if (!there) return;
+  static const auto make = gl<PFNGLGENQUERIESEXTPROC>("glGenQueriesEXT");
+  static const auto begin = gl<PFNGLBEGINQUERYEXTPROC>("glBeginQueryEXT");
+  static const auto end = gl<PFNGLENDQUERYEXTPROC>("glEndQueryEXT");
+  static const auto ready = gl<PFNGLGETQUERYOBJECTUIVEXTPROC>("glGetQueryObjectuivEXT");
+  static const auto value = gl<PFNGLGETQUERYOBJECTUI64VEXTPROC>("glGetQueryObjectui64vEXT");
+  static const auto context = gl<PFNEGLGETCURRENTCONTEXTPROC>("eglGetCurrentContext");
+  // (the queries are of the first context that hands a picture on; the caller holds the queue's lock, or is that context's thread)
+  static const EGLContext first = context();
+  if (context() != first) return;
+  static std::array<GLuint, 8> queries{};
+  static std::uint64_t started = 0, read = 0;
+  static double busy_ms = 0, most_ms = 0;
+  static int pictures = 0;
+  static auto since = Clock::now();
+  if (!queries[0]) make(GLsizei(queries.size()), queries.data());
+  if (started) end(GL_TIME_ELAPSED_EXT);
+  for (; read < started; ++read) {
+    GLuint done = 0;
+    ready(queries[read % queries.size()], GL_QUERY_RESULT_AVAILABLE_EXT, &done);
+    if (!done && started - read < queries.size()) break;  // (the oldest is waited for, if it is needed again)
+    GLuint64 ns = 0;
+    value(queries[read % queries.size()], GL_QUERY_RESULT_EXT, &ns);
+    busy_ms += double(ns) / 1e6;
+    most_ms = std::max(most_ms, double(ns) / 1e6);
+    ++pictures;
+  }
+  begin(GL_TIME_ELAPSED_EXT, queries[started++ % queries.size()]);
+  if (gl_error() != GL_NO_ERROR) started = read = 0;  // the game has a query of its own under way
+  const double ms = std::chrono::duration<double, std::milli>(Clock::now() - since).count();
+  if (ms < 5000 || !pictures) return;
+  log::info("gles", "GPU: {:.0f} % of the time at the game's OpenGL work, {:.1f} ms a picture, {:.1f} at most, {} pictures in {:.1f} s",
+            busy_ms * 100 / ms, busy_ms / pictures, most_ms, pictures, ms / 1000);
+  busy_ms = most_ms = 0;
+  pictures = 0;
+  since = Clock::now();
+}
 
 std::unique_ptr<Look> Look::due(const Storage& drawn) {
   if (folder().empty() || !drawn.texture) return nullptr;

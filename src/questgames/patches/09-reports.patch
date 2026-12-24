@@ -1,0 +1,76 @@
+How often the engine writes where a game's time goes (encore/report.h).
+
+diff --git a/src/runtime/core/frame_path.cpp b/src/runtime/core/frame_path.cpp
+--- a/src/runtime/core/frame_path.cpp
++++ b/src/runtime/core/frame_path.cpp
+@@ -1,4 +1,5 @@
+ #include "core/frame_path.h"
++#include "encore/report.h"
+ 
+ #include "core/gpu_frames.h"
+ #include "core/hot_spots.h"
+@@ -112,7 +113,7 @@ void run(std::stop_token stop) {
+     std::vector<Frame> frames;
+     {
+       std::unique_lock lock(mutex);
+-      wake.wait_until(lock, stop, window + std::chrono::seconds(60), [] { return !pending.empty(); });
++      wake.wait_until(lock, stop, window + encore::report_every(), [] { return !pending.empty(); });
+       if (stop.stop_requested()) return;
+       frames.swap(pending);
+     }
+@@ -151,7 +152,7 @@ void run(std::stop_token stop) {
+         }
+       }
+     }
+-    if (clock::now() - window < std::chrono::seconds(60)) continue;
++    if (clock::now() - window < encore::report_every()) continue;
+     window = clock::now();
+     if (!long_frames) continue;
+     std::vector<std::pair<std::string, Tally>> ranked(tallies.begin(), tallies.end());
+diff --git a/src/runtime/core/hot_spots.cpp b/src/runtime/core/hot_spots.cpp
+--- a/src/runtime/core/hot_spots.cpp
++++ b/src/runtime/core/hot_spots.cpp
+@@ -1,4 +1,5 @@
+ #include "core/hot_spots.h"
++#include "encore/report.h"
+ #include "common/environment.h"
+ #include "common/log.h"
+ #include "core/capture.h"
+@@ -208,7 +209,7 @@ void summarize(std::uint64_t ticks_per_thread) {
+ void run(std::stop_token stop) {
+   using clock = std::chrono::steady_clock;
+   const auto period = std::chrono::nanoseconds(1'000'000'000 / kHz);
+-  auto next = clock::now(), choose = next, minute = next + std::chrono::seconds(60);
++  auto next = clock::now(), choose = next, minute = next + encore::report_every();
+   std::vector<std::shared_ptr<Thread>> targets;
+   while (!stop.stop_requested()) {
+     next += period;
+@@ -285,8 +286,8 @@ void run(std::stop_token stop) {
+       }
+     }
+     if (now >= minute) {
+-      minute += std::chrono::seconds(60);
+-      summarize(60 * kHz);
++      minute += encore::report_every();
++      summarize(std::uint64_t(encore::report_every().count()) * kHz);
+     }
+   }
+ }
+diff --git a/src/runtime/core/session_timeline.cpp b/src/runtime/core/session_timeline.cpp
+--- a/src/runtime/core/session_timeline.cpp
++++ b/src/runtime/core/session_timeline.cpp
+@@ -1,4 +1,5 @@
+ #include "core/session_timeline.h"
++#include "encore/report.h"
+ #include "common/environment.h"
+ #include "common/log.h"
+ #include "core/memory_pressure.h"
+@@ -22,7 +23,7 @@
+ namespace venture::session_timeline {
+ namespace {
+ constexpr std::uint64_t MiB = 1ull << 20;
+-constexpr auto kInterval = std::chrono::seconds(60);
++const auto kInterval = encore::report_every();
+ constexpr std::size_t kTopThreads = 3;
+ 
+ std::atomic<std::uint64_t> frames{0}, long_frames{0};

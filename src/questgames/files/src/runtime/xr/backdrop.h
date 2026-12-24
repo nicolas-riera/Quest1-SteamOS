@@ -1,10 +1,10 @@
 // Black behind a frame that has no picture of its own for the eyes.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// A game may show nothing but a panel: QuakeQuest's menu is one cylinder, a loading screen often one quad. The headset's own runtime puts them
-// on black. SteamVR takes such a frame, and shows black alone: it draws panels over an application's eyes, and there are none
-// (headset, 2026-12-24: 1800 frames of Quake taken, nothing to see). Venture knew it of the layers it draws itself
-// (hle/vrapi/drawn_layers.h), which became most of them; SteamVR 2.19.3 takes cylinders, so they are handed over now.
+// A game may show nothing but a panel: a menu that is one cylinder, a loading screen that is one quad. The headset's own runtime puts them
+// on black. SteamVR takes such a frame, and shows black alone (Venture, on the Steam Frame: hle/vrapi/drawn_layers.h, which
+// therefore makes eyes of the layers it draws itself). SteamVR 2.19.3 takes cylinders, so they are handed over now. Not seen on the
+// Quest 1 yet.
 //
 // So such a frame gets a projection layer below: a small black picture, drawn once a session.
 #pragma once

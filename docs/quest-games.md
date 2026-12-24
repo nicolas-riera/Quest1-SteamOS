@@ -24,7 +24,8 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | our engine, `try.sh check`, `gles` (SteamVR stopped) | [M] Qualcomm's EGL 1.5 and OpenGL ES 3.2 (`V@0555.0`) load by libhybris, draw, and have all the extensions looked for: multiview, with samples too, foveation, framebuffer fetch, ASTC. Then ANGLE all the same: `vkGetSemaphoreFdKHR: VkResult -1`. The cause and the fix are below |
 | 2026-12-24 | the same, second build | [M] the sync files work. Vulkan sees black where OpenGL drew, in RGBA8 and sRGB8, one layer or two; a texture of a gralloc buffer can be made, of two layers too. ANGLE again, and at the end `corrupted size vs. prev_size`: Android 10's `libvulkan.so`: an extension named twice makes it write past its own list (`quest1_names.h`; the engine too gives each name once now) |
 | 2026-12-24 | the same, third build, `gles` | [M] **`gles: own driver`.** Shared as a compressed gralloc buffer in every format, one layer or two; memory of Vulkan's own is black or refused, whichever way. Sync files in both directions (Vulkan's there after 0.51 ms at worst), 2.71 ms for a frame drawn four times over and copied, against 3.72 with `glFinish` and a wait. Multiview, with 4 samples too, samples on one layer: right. Vulkan resolves both views, 5 times in 5. Foveation: every stripe there, everywhere |
-| 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR, up to 71.6 fps** (30 to 60 in the first 15 s) **and nothing to see but black.** On ANGLE it dies at its start |
+| 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR and nothing to see but black**; they were empty, as the next run showed. On ANGLE it dies at its start |
+| 2026-12-24 | the same, fourth build, `dump quake` | [M] foveation works. Not one of Quake's layers reaches SteamVR, for the reason below ("A frame for SteamVR"). 15 to 19 frames a second all the same: not explained yet |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -135,9 +136,8 @@ forces one, for comparing.
 passes, 40 frames of two layers arrive with their rows and colours right, no descriptor is left open. The sync files are played there, with a driver that has none until it was asked three times. **[G] until the headset says so**: that
 Qualcomm's two drivers agree on a picture's layout, and that foveation works on such a texture.
 
-**Foveation did nothing in the third run** [M], on OpenGL's own texture either. The check drew one triangle, which this driver most likely draws straight into memory, without tiles [G]; foveation is tiles of fewer pixels. It
-now draws as a game does (depth, both cleared, 40 draws, 4 samples), and says what the texture answers of itself (`GL_TEXTURE_FOVEATED_FEATURE_QUERY_QCOM`); `gles` also asks for tiles by
-`GL_BINNING_CONTROL_HINT_QCOM`. Until one of them says "ok", a game's request is ignored.
+**Foveation works** [M]: 100 % of the stripes in the middle, 0 % at the edge, on the shared texture, two layers of 4 samples. In the run before it had seemed to do nothing: the check drew one triangle, which this driver
+most likely draws straight into memory, without the tiles that foveation makes smaller [G]. It draws as a game does now (depth, both cleared, 40 draws).
 
 **The driver's shader cache** is kept between runs as Android keeps it for an application (`EGL_ANDROID_blob_cache`, the game's `com.android.opengl.shaders_cache`): 3 entries were found again at the second start of `hello-gl` [M]. An entry may
 now be 1 MiB instead of 64 KiB, since this driver keeps a whole program in one.
@@ -157,12 +157,14 @@ layer's field of view, up and down exchanged, which SteamVR may refuse.
 
 2026-12-24, after the third run.
 
-**Two causes of black.** The first was ours and hid every application, SteamVR's `helloxr` too: our layer left out vrcompositor's distortion pass when nothing was streamed (`quest1_scanout.c`, fixed). With it `helloxr` is seen, and
-Quake was still black [M]. The second is most likely the next one.
+**Black, for two reasons.** The first was ours and hid every application, SteamVR's `helloxr` too: our layer left out vrcompositor's distortion pass when nothing was streamed (`quest1_scanout.c`, fixed). The second: QuakeQuest's
+frames went to SteamVR without a layer, each one [M]. It asks for its field of view as a whole number (`vrapi_GetSystemPropertyInt`, property 7) and Venture knows that property as a float only: the answer was 0, and a projection of
+0 degrees is refused. Meta's runtime has one function behind both getters and converts (`libvrapiimpl.so`, 0x18316c) [R]; so does ours now, for all properties and statuses (`encore/rules.h`). **The 72 fps of the runs before were those of
+empty frames.** Also after Meta's: the refresh rate is told as 72, not 71.83, and "foveation available" (130) is answered yes to an OpenGL ES game when it is.
 
-**Panels alone.** QuakeQuest shows its menu, its demo and its console as a single `VRAPI_LAYER_TYPE_CYLINDER2`, with no eyes in the frame (read in its source, 1.4.11) [R]. SteamVR draws panels over an application's eyes and shows black without them:
-Venture had met that on the Steam Frame, and turned the layers it draws itself into eyes. Since SteamVR 2.19 takes `XR_KHR_composition_layer_cylinder`, the cylinder was handed over as it was, alone. So the engine puts a black picture for the eyes behind any
-frame that has none (`xr/backdrop.h`, patch 07), for OpenXR games as well. That this was all of it is [G] until it is seen. `ENCORE_DRAW_CYLINDERS=1` draws the cylinder into the eyes, as before 2.19, to compare.
+**Panels alone.** Venture found on the Steam Frame that SteamVR shows a frame without a picture for the eyes as black, whatever panels are in it, and makes eyes of the layers it draws itself. Since SteamVR 2.19 takes
+`XR_KHR_composition_layer_cylinder`, a game's cylinder is handed over as it is. So the engine puts a black picture for the eyes behind any frame that has none (`xr/backdrop.h`, patch 07), for OpenXR games as well [G here].
+`ENCORE_DRAW_CYLINDERS=1` draws the cylinder into the eyes, as before 2.19, to compare. (It was first taken for the reason of Quake's black: true of QuakeQuest 1.4.11's menu, but the test's version is 1.4.1, which has no cylinder.)
 
 **Which place turns a picture black** is now a question for the log: with `try.sh dump`, a few pictures are read from the game's texture by OpenGL, from the shared memory by Vulkan, and from SteamVR's image before it goes back
 (`gfx/native_gles_look.cpp`), with a verdict in words and a PPM of each; the driver's own complaints (`GL_KHR_debug`) are written too. `gles` checks the copy into such an image, turned over and scaled.

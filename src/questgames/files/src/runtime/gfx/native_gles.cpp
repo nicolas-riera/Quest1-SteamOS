@@ -410,6 +410,7 @@ std::optional<bool> resolves_every_view() {
   if (found.resolves == Found::unknown) return std::nullopt;
   return found.resolves == Found::every_view;
 }
+bool foveates() { return on && found.foveated; }
 bool drawn_into(std::uint32_t layers) { return layers > 1 ? found.layered : found.single; }
 bool start() {
   static std::once_flag once;
@@ -523,6 +524,7 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::u
       give(c, from, source);
     });
     if (look) look->tell(bottom_up);
+    if (on) time_the_gpu();
     picture_shown();
     return true;
   } catch (const std::exception& e) {
@@ -542,6 +544,7 @@ bool hand_over(std::string* error, const Storage* drawn) {
       give(c, *drawn, drawn->image);
     }, true, false);
     if (look) look->tell(true);
+    if (on && drawn) time_the_gpu();
     picture_shown();
     return true;
   } catch (const std::exception& e) {

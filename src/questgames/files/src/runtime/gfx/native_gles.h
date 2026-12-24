@@ -45,6 +45,8 @@ struct Shape {
 std::optional<bool> resolves_every_view();
 // Whether a game may draw into such storage itself, with multiview and samples; else its texture is OpenGL's own and copied into one.
 bool drawn_into(std::uint32_t layers);
+// Whether a game's foveation is done (foveate).
+bool foveates();
 // The memory of a GL texture, seen as a Vulkan image too.
 struct Storage {
   Shape shape;

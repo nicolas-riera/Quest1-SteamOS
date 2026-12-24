@@ -66,6 +66,7 @@ environment() {
 	export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
 	export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
 	export VENTURE_DATA_DIR=$D/data VENTURE_HEADSET=quest VENTURE_MIRROR=off VENTURE_PASSTHROUGH=0 VENTURE_LOG_LEVEL=${LEVEL:-1}
+	export ENCORE_REPORT_SECONDS=${ENCORE_REPORT_SECONDS:-10} # where the time of a frame goes, that often
 	export VENTURE_RESOLUTION=1216x1344 VENTURE_FRAME_RATE=72 # what the headset tells its games (src/questgames, cli.cpp)
 }
 
@@ -91,7 +92,7 @@ run() { # name seconds
 	wait $pid || code=$?
 	echo "exit $code, lowest available $low MB, $cpu s of CPU; $log, $D/logs/$1.out"
 	[ -z "${VENTURE_XR_DUMP_DIR:-}" ] || return 0
-	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |frame-path|blob cache|black one behind|drawn at its geometry|Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |frame-path|\[hot\]|timeline|blob cache|black one behind|drawn at its geometry|Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
 }
 
 # Where a black picture was still one: "Look" (src/questgames, native_gles_look.cpp) and the engine's own files of what SteamVR was handed.
@@ -101,8 +102,8 @@ dump() { # name seconds
 	mkdir -p "$to"
 	VENTURE_XR_DUMP_DIR=$to VENTURE_XR_DUMP_EVERY=600 run "$1" "${2:-45}" || true
 	cp "$D/logs/$1.log" "$D/logs/$1.out" "$to/" 2>/dev/null || true
-	grep -E " E | W \[gles\]|Look|black one behind|drawn at its geometry|Layer |layers arrangement|Eye routing|Presentation formats|Frames submitted|frame-path|blob cache" \
-		"$D/logs/$1.log" | cut -c1-330 | head -70
+	grep -E " E | W \[gles\]|Look|GPU:|black one behind|drawn at its geometry|Layer |layers arrangement|Eye routing|Presentation formats|Frames submitted|frame-path|\[hot\]|timeline|blob cache" \
+		"$D/logs/$1.log" | grep -v "resolves to null" | cut -c1-600 | head -90
 	echo "--- the last frame written:"
 	tail -1 "$to/layers.jsonl" 2>/dev/null | cut -c1-900
 	tar -C "$D/dump" -czf "$to.tar.gz" "$1"

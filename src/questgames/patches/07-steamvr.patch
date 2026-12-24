@@ -66,16 +66,26 @@ diff --git a/src/runtime/platform/posix/java_host.cpp b/src/runtime/platform/pos
 diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
 --- a/src/runtime/xr/session.cpp
 +++ b/src/runtime/xr/session.cpp
-@@ -3,6 +3,8 @@
+@@ -3,6 +3,9 @@
  #include "xr/grip_toggle.h"
  #include "xr/system_keyboard.h"
  #include "xr/stats_overlay.h"
 +#include "encore/outcome.h"
++#include "encore/rules.h"
 +#include "xr/backdrop.h"
  #include "common/first_frame_progress.h"
  #include "common/injected_modules.h"
  #include "common/startup_progress.h"
-@@ -475,6 +477,7 @@ XrResult Session::destroy(SessionOwner requested) {
+@@ -107,7 +110,7 @@ XrResult display_refresh_rate(XrSession handle, float *out) {
+                                        DisplayTiming::Source::host);
+     }
+   }
+-  *out = session().display_timing.reported_rate();
++  *out = encore::nominal_rate(session().display_timing.reported_rate());
+   return XR_SUCCESS;
+ }
+ 
+@@ -475,6 +478,7 @@ XrResult Session::destroy(SessionOwner requested) {
    reset_grip_session(handle);
    keyboard::reset_session(handle);
    stats_overlay::reset_session(handle);
@@ -83,7 +93,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
    if (host_waiter) {
      {
        std::lock_guard waiter_lock(host_waiter->mutex);
-@@ -1190,6 +1193,12 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+@@ -1190,6 +1194,12 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
      led_info.displayTime = host_frame.predictedDisplayTime;
      info = &led_info;
    }
@@ -96,7 +106,7 @@ diff --git a/src/runtime/xr/session.cpp b/src/runtime/xr/session.cpp
    // The system keyboard's panel goes on top of the game's layers, for every
    // API. The extended End owns the game's owner, so an asynchronous End keeps
    // both alive; keyboard_frame keeps it for a synchronous one.
-@@ -1249,6 +1258,7 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
+@@ -1249,6 +1259,7 @@ XrResult Session::end(const XrFrameEndInfo *info, std::shared_ptr<const void> ow
    if (XR_SUCCEEDED(result) && lead_active() && !async) request_host_wait();
    if (XR_SUCCEEDED(result)) {
      ++frame_index;
