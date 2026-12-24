@@ -44,7 +44,16 @@ Here Steam's X display is an Xvfb with no window manager and Steam's VR pages ar
 None and the keys are dropped (seen with a test window that took the focus: it got them). The second patch wraps
 `SteamClient.Input.ControllerKeyboardSendText`: while the VR keyboard is open and dispatches to SteamVR (its status
 from `SteamClient.OpenVR.Keyboard.RegisterForStatus`, the same callback Steam's VR store gets), the key goes to
-`OpenVR.Keyboard.SendText`, mapped as `I()` maps it without IN_GAMESCOPE; otherwise to the original."""
+`OpenVR.Keyboard.SendText`, mapped as `I()` maps it without IN_GAMESCOPE; otherwise to the original.
+
+Not a side effect, but speed (issue #47): Steam's hook for a VR device's property (battery, charging, name...; one of them
+for each icon of the VR bar) takes a new callback at every render, so every render of the bar gave back all its native
+listeners and asked for them again through the Steam client: 23 ms of a click for the giving back alone, on the renderer's
+main thread (docs/performance.md, 2026-12-21). The patch wraps `SteamClient.OpenVR.DeviceProperties.
+RegisterForDevicePropertyChange`: one native listener for a device's property serves every callback, and stays while the
+callbacks come and go. 2 s after the last of these, one at a time, a listener nobody has any more is given back and the
+others are asked for anew, as each render did: what a SteamVR restart does to an old listener is not known. The values
+themselves are read as before."""
 import base64, json, os, socket, struct, sys, time, urllib.request
 
 PORT = 8080
@@ -84,6 +93,60 @@ PATCH = r'''(() => {
     };
     input.__q1VRKeyboard = st;
     state.push('patched');
+  }
+  // One native listener for a device's property, whatever the callbacks that come and go at each render (issue #47)
+  const dp = window.SteamClient?.OpenVR?.DeviceProperties, REG = 'RegisterForDevicePropertyChange';
+  if (!window.SteamClient?.OpenVR) {
+    state.push('wait');
+  } else if (typeof dp?.[REG] !== 'function') {
+    state.push('no-device-properties');
+  } else if (dp.__q1Listeners) {
+    state.push('ok');
+  } else {
+    const orig = dp[REG], all = new Map(), touched = new Set();
+    let timer = 0;
+    const native = (l) => orig.call(dp, l.device, l.prop, function () {
+      for (const c of [...l.callbacks]) {
+        try { if (l.callbacks.has(c)) c.fn.apply(this, arguments); } catch (e) { console.error(e); }
+      }
+    });
+    const upkeep = () => {
+      const [key] = touched, l = all.get(key);
+      touched.delete(key);
+      timer = touched.size ? setTimeout(upkeep, 0) : 0;  // one a task: a click in between goes first
+      const old = l.handle;
+      if (l.callbacks.size) l.handle = native(l);
+      else all.delete(key);
+      old.unregister();
+    };
+    const touch = (key) => {
+      touched.add(key);
+      clearTimeout(timer);
+      timer = setTimeout(upkeep, 2000);
+    };
+    const wrapped = function (device, prop, fn, ...more) {
+      if (Object(device) === device || Object(prop) === prop || typeof fn !== 'function' || more.length)
+        return orig.apply(this, arguments);
+      const key = prop + ' ' + device, c = { fn };
+      let l = all.get(key);
+      if (!l) {
+        l = { device, prop, callbacks: new Set(), handle: null };
+        l.handle = native(l);
+        if (typeof l.handle?.unregister !== 'function') return l.handle;  // not what Steam's hook expects either
+        all.set(key, l);
+      }
+      l.callbacks.add(c);
+      touch(key);
+      return { unregister() { if (l.callbacks.delete(c)) touch(key); } };
+    };
+    wrapped.orig = orig;  // to compare both on one boot: docs/performance.md, 2026-12-23
+    dp[REG] = wrapped;
+    if (dp[REG] === wrapped) {
+      dp.__q1Listeners = all;
+      state.push('patched');
+    } else {
+      state.push('no-device-properties');
+    }
   }
   // The Frame's Wi-Fi UI sends band_filter "no6" in the protobufs of Network.Device.Connect and SetOptions;
   // NetworkManager 1.54.2 refuses that band ('no6' is not a valid band) and the connect fails with no profile

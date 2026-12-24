@@ -1,16 +1,18 @@
 # cdplib.py: the pages of Steam's web UI and a small client of Chromium's debugging protocol (127.0.0.1:8080, on the
-# headset), for the benches next to it (uibench.py).
+# headset), for the benches next to it (uibench.py, vrsettings.py, panels.py).
 import base64, json, os, socket, struct, sys, time, urllib.request
 
-def pages():
-    return json.load(urllib.request.urlopen('http://127.0.0.1:8080/json'))
+def pages(port=8080):
+    return json.load(urllib.request.urlopen('http://127.0.0.1:%d/json' % port, timeout=10))
 
 class WS:
-    def __init__(self, url):
-        path = url.split('8080', 1)[1]
-        self.s = socket.create_connection(('127.0.0.1', 8080))
+    on_event = None  # called with each event met while a call waits for its answer
+
+    def __init__(self, url, port=8080, timeout=None):  # 8080: Steam's pages; 9333: SteamVR's (vrsettings.py)
+        path = url.split(str(port), 1)[1]
+        self.s = socket.create_connection(('127.0.0.1', port), timeout=timeout)
         k = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall(f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+        self.s.sendall(f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
                        f'Sec-WebSocket-Key: {k}\r\nSec-WebSocket-Version: 13\r\n\r\n'.encode())
         self.buf = b''
         while b'\r\n\r\n' not in self.buf:
@@ -50,6 +52,8 @@ class WS:
             r = self._recv()
             if r.get('id') == self.id:
                 return r.get('result', {})
+            if self.on_event and 'method' in r:
+                self.on_event(r)
 
     def ev(self, expr):
         r = self.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True})
