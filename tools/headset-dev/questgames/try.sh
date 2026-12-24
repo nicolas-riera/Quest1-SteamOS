@@ -1,0 +1,88 @@
+#!/bin/bash
+# try.sh: does a Quest game's engine run here at all? (issue #168, docs/quest-games.md). As steamos, SteamVR running.
+#
+#   try.sh get                    download the engine and three free apps, each checked against its hash
+#   try.sh check                  what the engine finds here: CPU, seccomp, OpenXR (no game, no panels needed)
+#   try.sh run APP [SECONDS]      APP: hello-gl, hello-vk (Khronos' hello_xr: OpenXR), quake (QuakeQuest: VrApi)
+#   try.sh clean                  delete all of it
+#
+# The engine is Venture's own arm64 release (GPL-3.0-or-later), unchanged. The apps are given away by their authors on
+# their own release pages and ask Meta nothing: hello_xr (Apache-2.0), QuakeQuest (GPL-2.0, with the shareware episode).
+# No account: the engine is told "local", and its platform calls then have nobody to ask for.
+set -euo pipefail
+D=${Q1_TRY_DIR:-$HOME/.local/share/quest-games-try}
+E=$D/engine/Venture-linux-arm64
+GH=https://github.com
+FILES="
+engine.tar.gz 4f956ca160a177ef8f100cf72c16f12187ccb09becdcb5867c0883b7c66df332 $GH/Villagers654/Venture/releases/download/v0.3.2.1/Venture-0.3.2.1-linux-aarch64.tar.gz
+hello-gl.apk 29ae01ef6a4fea41d67816f7051698f2694ab08ced4c16c02bdd978e62975962 $GH/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/hello_xr-OpenGLES-release-1.1.65.apk
+hello-vk.apk 80eaa7105fdefda2936fc74622ac91fec7cf60a9940090b6bb58d92e0a73c2ab $GH/KhronosGroup/OpenXR-SDK-Source/releases/download/release-1.1.65/hello_xr-Vulkan-release-1.1.65.apk
+quake.apk 7dd912f1b5b37b30cc831379355c2858b6c16b3dc7f41d70d146c0b696269d70 $GH/Team-Beef-Studios/QuakeQuest/releases/download/v1.4.1/quakequest-1.4.1.apk"
+
+get() {
+	mkdir -p "$D/engine" "$D/dl"
+	while read -r name sum url; do
+		[ -n "$name" ] || continue
+		if ! echo "$sum  $D/dl/$name" | sha256sum -c --status 2>/dev/null; then
+			echo "get: $name"
+			curl -fSL --progress-bar -o "$D/dl/$name.part" "$url"
+			echo "$sum  $D/dl/$name.part" | sha256sum -c --quiet
+			mv "$D/dl/$name.part" "$D/dl/$name"
+		fi
+	done <<<"$FILES"
+	[ -x "$E/venture-runtime" ] || tar -xzf "$D/dl/engine.tar.gz" -C "$D/engine"
+	app hello-gl org.khronos.openxr.hello_xr.opengles
+	app hello-vk org.khronos.openxr.hello_xr.vulkan
+	app quake com.drbeef.quakequest
+	du -sh "$D"
+}
+
+app() { # name package: what the engine reads of an installed game
+	mkdir -p "$D/apps/$1"
+	ln -sf "$D/dl/$1.apk" "$D/apps/$1/base.apk"
+	printf '{"package":"%s","version":"1","versionCode":1,"source":"local","files":[{"name":"base.apk","kind":"apk"}]}\n' \
+		"$2" >"$D/apps/$1/plan.json"
+}
+
+# the environment of SteamVR's own clients here (device/holo-desktop.sh, q1apps), SteamVR as the OpenXR runtime, and the
+# two extensions that today's ANGLE wants and the Adreno 540's driver lacks (quest1_vkshim.c)
+environment() {
+	export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} DISPLAY=${DISPLAY:-:1}
+	export DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}
+	export LD_PRELOAD=/opt/hybris/lib/libbionictls.so
+	export LD_LIBRARY_PATH=/usr/local/lib/quest1-vk-steam:/opt/hybris/lib:/opt/steamvr/bin/linuxarm64
+	export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
+	export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
+	export VENTURE_DATA_DIR=$D/data VENTURE_HEADSET=quest VENTURE_MIRROR=off VENTURE_PASSTHROUGH=0 VENTURE_LOG_LEVEL=${LEVEL:-1}
+}
+
+run() { # name seconds
+	local log=$D/logs/$1.log t=${2:-40} pid avail low=999999 code=0
+	mkdir -p "$D/logs" "$D/data"
+	rm -f "$log"
+	pgrep -x vrserver >/dev/null || { echo "run: SteamVR does not run" >&2; exit 2; }
+	(environment; exec timeout -k 5 $((t + 60)) "$E/venture-runtime" --game "$D/apps/$1" --account local --log "$log" \
+		--run-seconds "$t") >"$D/logs/$1.out" 2>&1 &
+	pid=$!
+	# the headset locks up when memory runs out (AGENTS.md, section 2): the game goes first
+	while kill -0 $pid 2>/dev/null; do
+		avail=$(awk '/MemAvailable/{print int($2 / 1024)}' /proc/meminfo)
+		[ "$avail" -lt "$low" ] && low=$avail
+		if [ "$avail" -lt 220 ]; then
+			echo "run: $avail MB left, stopped" >&2
+			pkill -9 -x venture-runtime || true
+		fi
+		sleep 0.5
+	done
+	wait $pid || code=$?
+	echo "exit $code, lowest available $low MB; $log, $D/logs/$1.out"
+	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+}
+
+case "${1:-}" in
+get) get ;;
+check) (environment; mkdir -p "$D/data"; timeout 60 "$E/venture-runtime" --host-check) ;;
+run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
+clean) rm -rf "$D" ;;
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac
