@@ -219,6 +219,28 @@ the panels on at the lowest brightness (AGENTS.md, section 6; the script changes
   stand-ins]. SteamVR's own `helloxr` stopped at `CreateVulkanInstanceKHR` in the same run. It was started without our Vulkan, which `steamvr-q1` gives to vrcompositor alone;
   the script now gives it, which is not tried yet.
 
+- **8, fifth and sixth runs: it draws to the end** (10 and 11 times 5 s, SteamVR beside it unharmed) **and SteamVR's waiting scene covers it.** Why is next; `seen-try.sh` is the
+  script for it.
+
+### Why a slow application is not seen
+
+**vrcompositor takes the Android application's frames; it never uncovers them, because they come too slowly.** So nothing is lost in the container: not the images, not the semaphores, not
+the event "new frame" (a shared futex), not the process number, which SteamVR's client replaces with the one outside ("Overriding pid with 12802 (was 1035)") [M, its log].
+
+- vrcompositor's own count at the end of the sixth run [M]: 3665 pictures shown for the application, 3377 of them an older frame again, **all 3665 in the "Startup" column**, which OpenVR's header describes as
+  "before application has fully faded in the first time". An application that is seen leaves that column: Steam Link the day before, 399 of 18023.
+- **SteamVR's own `helloxr`, right after it and without Android, was not uncovered either**: 964 of 964 in "Startup", at 27 new frames a second. It is seen when it runs at 60 to 72.
+- The rule, in vrcompositor 2.19.3 [R, 0x1615a8 to 0x162a7c, 0x1589fc]: at each of its frames it notes whether the application gave a new one. It takes the grid away the first time that
+  **two of its frames running had a new one each**. After 10 frames running without one (139 ms at 72 Hz) it calls the application hung.
+- So the average is not what counts: 27 to 33 a second with an irregular pace has such a pair sooner or later (Quake is seen), a steady 24 or 36 has none, and 5 or 6 a second has none either.
+
+**The rate.** New frames that vrcompositor counted: 288 in 51 s with Android, 5.6 a second, against 27.5 for `helloxr` in the same run. "17 to 20 a second" was the number of waits for a fence;
+`hello_xr` waits once for each eye [G], and what it does once per frame came 8 to 9 times a second. Whether Android costs that is **open**: the two did not run in the same conditions.
+During Android's the dashboard was redrawn (559 overlay pictures made in 22 s, 0 during the other's last 8 s) and vrcompositor took 14.0 ms of GPU a frame, all there is at 72 Hz, against 5.4 ms; and its work goes before the application's.
+That may hold itself up: the waiting scene costs the GPU time that the application lacks to end it [G]. `seen-try.sh` compares them in turn, and uncovers each by hand, with the message that a program's own `FadeGrid` sends.
+
+"GPU 26 %" in the runs above means nothing: `gpu_busy_percentage` stands still while the panels are on (frame-features.md). `appwatch.py` reads `gpu_clock_stats` now.
+
 ### Meta's driver and Android's graphics memory module
 
 The driver asks Android for its "gralloc" module and opens it. Without looking at its version it takes the function at 128 bytes of the device: in the second

@@ -181,9 +181,17 @@ def test_the_scripts_run_from_anywhere(root):
     """podman as steamos refuses to start from root's own folder, where a script is often called."""
     common = open(os.path.join(root, HERE, "try-common.sh"), encoding="utf-8").read()
     assert common.index("\ncd / ") < common.index("podman exec")
-    for f in ("blob-try.sh", "hello-try.sh"):
+    for f in ("blob-try.sh", "hello-try.sh", "seen-try.sh"):
         text = open(os.path.join(root, HERE, f), encoding="utf-8").read()
         assert "/try-common.sh" in text and text.index("/try-common.sh") < text.index("install_app")
+
+
+def test_the_gpus_time(appwatch, monkeypatch):
+    # every clock's microseconds together; no such file (the PC): nothing, and no error
+    monkeypatch.setattr(appwatch, "read", lambda path, default="": "120 30 0 5 \n" if path.endswith("gpu_clock_stats") else default)
+    assert appwatch.gpu_busy_us() == 155
+    monkeypatch.setattr(appwatch, "read", lambda path, default="": default)
+    assert appwatch.gpu_busy_us() == 0
 
 
 def test_a_threads_time(appwatch):

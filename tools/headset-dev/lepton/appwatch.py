@@ -22,6 +22,15 @@ def read(path, default=""):
         return default
 
 
+KGSL = "/sys/class/kgsl/kgsl-3d0/"
+
+
+def gpu_busy_us():
+    """Time the GPU has worked, all its clocks together. Not gpu_busy_percentage, which stands still while the panels are on: it said 26 % for
+    everything (2026-12-24; docs/frame-features.md)."""
+    return sum(int(x) for x in read(KGSL + "gpu_clock_stats").split())
+
+
 def find(name):
     for d in glob.glob("/proc/[0-9]*"):
         if read(d + "/cmdline").split("\0")[0] == name:
@@ -200,14 +209,13 @@ def main():
         return stacks(name, pid)
     seconds, everything = float(sys.argv[2]), "all" in sys.argv[3:]
     t0, th0, cpu0, pr0 = time.monotonic(), threads(pid), cpus(), programs()
-    seen, gpu = collections.defaultdict(collections.Counter), []
+    seen, clocks, busy0 = collections.defaultdict(collections.Counter), [], gpu_busy_us()
     for i in range(20):
         for tid in threads(pid):
             d = "/proc/%d/task/%d/" % (pid, tid)
             state = read(d + "status").split("State:\t")[-1][:1]
             seen[tid]["%s %-24s %s" % (state, read(d + "wchan") or "-", syscall(read(d + "syscall")))] += 1
-        gpu.append("%s at %s MHz" % (read("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage").strip(),
-                                     read("/sys/class/kgsl/kgsl-3d0/gpuclk").strip()[:-6]))
+        clocks.append(read(KGSL + "gpuclk").strip()[:-6] + " MHz")
         # not in step with the frames
         time.sleep(max(0.0, seconds / 20 * (0.7 + 0.03 * i) - 0.0))
     dt, th1, cpu1, pr1 = time.monotonic() - t0, threads(pid), cpus(), programs()
@@ -227,7 +235,8 @@ def main():
                                       for c in sorted(cpu1) if c in cpu0))
     used = sorted(((pr1[p][1] - pr0[p][1]) / HZ * 100 / dt, p) for p in pr1 if p in pr0)[::-1][:14]
     print("  who used them: " + ", ".join("%s %.0f %%" % (pr1[p][0], u) for u, p in used if u >= 1))
-    print("  GPU: " + ", ".join("%s x %d" % x for x in collections.Counter(gpu).most_common(6)))
+    print("  GPU: busy %.0f %%, at %s" % ((gpu_busy_us() - busy0) / dt / 1e4,
+                                        ", ".join("%s x %d" % x for x in collections.Counter(clocks).most_common(6))))
 
 
 if __name__ == "__main__":

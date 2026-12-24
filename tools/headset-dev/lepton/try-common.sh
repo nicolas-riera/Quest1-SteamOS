@@ -23,6 +23,15 @@ V=(env QUEST1_STEAMVR_COMPAT=1 LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/hyb
 peer() { u timeout "$1" "${V[@]}" "$D/test_share" gpu @q1share compositor 300 >"/run/q1try-peer" 2>&1 & PEER=$!; }
 peer_said() { wait "$PEER"; local r=$?; PEER=; say "$1: the compositor's side ended with $r"; cat /run/q1try-peer; return $r; }
 
+# SteamVR's own hello_xr, without Android, for so many seconds (it ends when its input does), through our Vulkan (steamvr-q1 gives that to
+# vrcompositor alone)
+NATIVE=/opt/steamvr/bin/linuxarm64/helloxr
+native() {
+	u "${V[@]}" XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json \
+		LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/steamvr/bin/linuxarm64:/opt/hybris/lib \
+		timeout "$1" $NATIVE -g Vulkan2 < <(sleep $(($1 + 1))) >/run/q1try-native 2>&1
+}
+
 stop_android() {
 	systemctl stop "$UNIT.service" 2>/dev/null
 	[ -z "$GUARD" ] || wait "$GUARD"

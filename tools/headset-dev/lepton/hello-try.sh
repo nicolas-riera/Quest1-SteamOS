@@ -79,15 +79,12 @@ sleep 6
 say "vrcompositor after"; fps 2
 [ "$(pgrep -x vrcompositor | head -n 1)" = "$VR" ] && same=0 || same=1
 dmesg | grep -i -E "kgsl|gpu fault|q1-core" | tail -n 15
-if [ $SECONDS -lt 185 ] && [ -x /opt/steamvr/bin/linuxarm64/helloxr ]; then
+if [ $SECONDS -lt 185 ] && [ -x $NATIVE ]; then
 	say "the same program without Android, to compare"
-	# through our Vulkan (steamvr-q1 gives that to vrcompositor alone); it ends when its input does
-	u "${V[@]}" XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json \
-		LD_LIBRARY_PATH=/usr/local/lib/quest1-vk:/opt/steamvr/bin/linuxarm64:/opt/hybris/lib \
-		timeout 14 /opt/steamvr/bin/linuxarm64/helloxr -g Vulkan2 < <(sleep 15) >/run/q1try-native 2>&1 &
+	native 14 &
 	N=$!
 	sleep 5
-	timeout 20 python3 "$D/appwatch.py" /opt/steamvr/bin/linuxarm64/helloxr 6
+	timeout 20 python3 "$D/appwatch.py" $NATIVE 6
 	wait $N
 	tail -n 15 /run/q1try-native; rm -f /run/q1try-native
 fi
