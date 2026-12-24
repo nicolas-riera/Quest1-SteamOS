@@ -3007,8 +3007,8 @@ static uint64_t raw_pose(void *self, uint32_t dev, void *out)
 	double q[4];
 	memcpy(q, o + RAW_ROTATION, sizeof(q));
 	double qn = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-	// the driver's pose, fresh, and a copy laid out as expected (a unit quaternion where the rotation goes)
-	if (have_lead && tries < 100 && p.valid && now - (uint64_t)p.time_ns < 50000000ull && qn > 0.99 && qn < 1.01) {
+	// the driver's pose, not too old, and a copy laid out as expected (a unit quaternion where the rotation goes)
+	if (have_lead && tries < 100 && p.valid && q1_head_line_keeps((int64_t)now, p.time_ns) && qn > 0.99 && qn < 1.01) {
 		int64_t t = p.time_ns + lead;
 		double zero = 0;
 		memcpy(o + RAW_TIME, &t, sizeof(t));

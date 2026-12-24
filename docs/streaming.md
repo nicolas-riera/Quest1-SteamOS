@@ -3331,50 +3331,72 @@ another amount than the last one's. The headset turns a picture right, never its
 the neck of the same morning (above) used the gyroscope's slope over 20 ms, and its noise, over 80 ms and 11 cm, is 0.4 mm. It had
 been judged on made-up heads, which have no such noise.
 
-mm of the eyes' place at the light, that recording replayed with its own poses' ages (`off`: rms; `shakes`: second difference / 2, rms):
+Simulated: that recording replayed with its own poses' ages, mm of the eyes' place at the light (`off`: rms; `shakes`: second difference / 2, rms):
 
 | The head goes at | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
 | --- | ---: | ---: | ---: |
 | before: off, shakes | 1.2, 0.48 | 3.8, 0.87 | 7.4, 1.37 |
 | the head as measured | 1.2, 0.22 | 5.3, 0.50 | 9.8, 0.79 |
 | the same, were h always 80 ms | 1.2, 0.13 | 4.9, 0.28 | 9.2, 0.54 |
-| **now** | **1.2, 0.18** | **3.9, 0.35** | **6.5, 0.47** |
+| **now** | **1.2, 0.21** | **3.6, 0.37** | **6.2, 0.48** |
 | before, ages 6 ms rms more spread (sd 8) | 1.2, 0.56 | 4.0, 1.22 | 7.7, 1.99 |
-| now | 1.3, 0.19 | 4.3, 0.45 | 7.0, 0.55 |
+| now | 1.3, 0.23 | 3.8, 0.46 | 6.6, 0.62 |
 | before, and one picture in ten missing | 1.3, 0.61 | 3.9, 1.31 | 7.5, 2.03 |
-| now | 1.3, 0.26 | 4.1, 0.57 | 6.9, 0.72 |
+| now | 1.3, 0.28 | 3.7, 0.60 | 6.4, 0.80 |
 
-The PC's own view (the turn, which only the headset corrects): off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.58 degrees in slow
-moves and 1.17 -> 0.82 in fast ones, past the head p99 1.1 -> 1.3, behind it 10.0 -> 7.6.
+The PC's own view (the turn, which only the headset corrects), simulated: off 4.2 -> 3.2 degrees rms while the head turns, second difference 0.90 -> 0.59 degrees
+in slow moves and 1.17 -> 0.77 in fast ones, past the head p99 1.1 -> 1.5, behind it 10.0 -> 7.3.
 
 **Now** (`quest1_head_line.h`, `test_head_line.c`; it replaces `quest1_head_rate.h`) the PC is not told the head's tangent but the chord of a curve:
-1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 60 ms, the eyes with it about the neck, the
-   neck by its own velocity and slope. Gains under 1, near what a fit gives on either half of the recording. A turn that brakes harder than that slope
-   says (28 ms) is held back at once, not past its stop.
+1. *The curve*, from each pose: the turn by its rate and the rate's slope over the last 45 ms, the eyes with it about the neck, the
+   neck by its own velocity and slope. Gains under 1, chosen on that one recording (the error is no larger than before on either half of it, but for 0.02 mm at 0.05
+   to 0.2 m/s in the first half at 104 Hz). A turn that brakes harder than that slope says (28 ms) is held back at once, not past its stop.
 2. *The promise*: the pose for a moment T is the one predicted as T came within reach, and it does not change after. The
    line given goes through the promises of the two ends of the PC's range (h from 75 to 87 ms). Whichever pose the PC takes, it draws T from the same promise.
 3. *The range is measured.* The PC's horizon has been 55 to 97 ms from session to session, and a wrong one costs what the promise
-   gains (57 ms taken for 80: 2.5 -> 4.6 mm off, 0.27 -> 0.93 of shake). A picture comes back with its pose, and the up direction in it does not
+   gains (57 ms taken for 80: 2.3 -> 4.3 mm off, 0.29 -> 1.03 of shake). A picture comes back with its pose, and the up direction in it does not
    depend on the turn about the vertical between the PC's space and ours: the line it was drawn on is found exactly (0.4 millionths of a radian off; the
    next best 50 to 20,000 times worse), on 80 % of the pictures of a head that moves. No clock of the PC's is needed.
    vrlink's log says it once a minute: "the PC draws 81 ms ahead of the head's pose it takes".
+4. *A pose that is late keeps the line*, for 100 ms. After 50, vrserver's own pose was passed on, which has no speed: a step in the picture. For a gap of 80 ms,
+   simulated, the step is 6.3 -> 2.7 mm (median), 14 -> 8.5 (p95); from about 130 ms on vrserver's pose is the nearer. In the worn recording: 2 gaps over 50 ms in 97 s, one of
+   them at its start.
 
 What else reads the pose given on the PC: the place told is not the head's now but where the line passes (a few mm from it as the head
 speeds up). The controllers have their own poses and are not placed from it; `keep_picture_pose` compares a picture's poses with each other only.
 
-**Tried and left** (0.05 to 0.2 m/s, off and shakes):
+**Tried and left**, simulated (0.05 to 0.2 m/s, off and shakes; each against the version of the moment):
 - the tangent of the better curve at 80 ms: 3.6, 0.54. The curve is steady, what each new pose changes in it is not;
-- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): 0.35 -> 0.36. The gaps are not the cause;
+- more poses, evenly (250 a second instead of 184 with gaps of 15 to 20 ms): shakes 0.35 -> 0.36. The gaps are not the cause;
 - a promise averaged over the last 3 or 5 poses: 0.36, and 0.3 to 0.6 mm further off;
-- the slope over 20, 40, 80 ms: 0.47 at 40, 0.29 at 80 with 0.3 mm more off;
-- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms: 0.35;
+- the slope over 60 ms: the same trembling, 0.3 mm further off; over 80 ms: 0.29, 0.6 mm further off;
+- slopes over 20 ms beyond a threshold, both ways: 0.5 to 0.9. Braking alone, over 28 ms, is what is kept;
+- the curve itself followed through a gap instead of the last line: no better up to 100 ms;
 - the promise per display period: not needed, the chord does it with no clock to share.
 
-**What costs**: a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) has its eyes 7.7 -> 9.6 mm off while they go
-over 0.2 m/s, 3.0 -> 3.7 at 0.05 to 0.2; they shake 1.82 -> 0.75 and 1.09 -> 0.55. Its turns go past their end by 2.7 degrees (p99), 3.8 before. What
+**What it costs**, simulated: on a made-up head of sharp turns alone (180 to 400 degrees a second, `headrec.py turns`) the eyes are 7.7 -> 9.1 mm off while they go
+over 0.2 m/s, 3.0 -> 3.8 at 0.05 to 0.2, and 2.6 -> 4.3 as they come to rest; they shake 1.82 -> 0.80, 1.09 -> 0.53 and 1.10 -> 0.67. Its turns go past their end by 4.1 degrees (p99), 3.8 before. What
 is left of the trembling is the pictures' own time: shown a period late, or missing (0.46 mm of the recording's 0.95).
 
-@@HEADSET@@
+**In a real stream** (Wi-Fi, the headset still, the recorded head given to the PC with `pred-log-vrlink.patch`, 30 to 40 s a run, old and new in turn), with this rule's first
+gains (slope over 60 ms, the eyes' 0.80 and 0.65). The light is taken 33 ms after the submit. mm, off and shakes, each run:
+
+| | under 0.02 m/s | 0.05 to 0.2 m/s | over 0.2 m/s |
+| --- | ---: | ---: | ---: |
+| 90 Hz, before | 1.0, 0.25 / 1.0, 0.26 | 3.2, 0.67 / 3.2, 0.68 | 5.5, 1.20 / 5.4, 1.25 |
+| 90 Hz, first gains | 1.0, 0.12 / 1.1, 0.12 | 3.5, 0.24 / 3.6, 0.26 | 5.6, 0.39 / 5.6, 0.43 |
+| 104 Hz, before (one run) | 0.8, 0.22 | 3.1, 0.64 | 5.3, 1.51 |
+| 104 Hz, first gains | 0.8, 0.08 / 0.9, 0.11 | 3.6, 0.31 / 3.9, 0.38 | 5.7, 0.48 / 6.1, 0.70 |
+
+The eyes tremble 2 to 3 times less, and were 0.1 to 0.8 mm further off when they move. The gains above were changed for that: simulated at the two horizons of
+these sessions (75 and 71 ms) the error is under the old rule's again with the same trembling. **Not measured on the headset yet: the new gains, the line kept
+through a gap, sharp turns.** The PC looked 74 ms ahead at 90 Hz (the shim's own measure: 75) and 68 to 74 at 104 (68 to 69).
+
+Two traps of that bench. A gap of 74 ms in the recording made the shim pass the real headset's pose, 11 cm away, for two pictures of each run: it swamped every rms of its group (2.3 mm)
+and looked like the stream's; those 0.25 s are left out above. And the replay read its file once per vrlink, so that runs meant for made-up turns had the recorded head again: the patch
+reads it at each start now.
+
+Worn (the owner, 2026-12-24, first gains): "almost fine when the headset does not lag".
 
 ## 2026-12-24: The spectator's picture drawn into the encoder's memory
 

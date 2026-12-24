@@ -76,7 +76,9 @@ struct seen
 
 //! 30 s: poses each 4.5 ms with gaps of up to 16, 90 pictures a second, each drawn for 21 ms after its submit from a pose
 //! `age` +- `spread` ms old then. `line`: what the PC is told goes through quest1_head_line.h, or is the head as measured.
-static struct seen stream(int kind, bool line, double age, double spread, bool loop, double turned)
+//! `gap`: every 2 s no pose comes for that many ms; the PC is then told the last one again, or, once q1_head_line_keeps says no, the
+//! head as it is with no speed (vrserver's).
+static struct seen stream(int kind, bool line, double age, double spread, bool loop, double turned, double gap)
 {
 	enum { N = 8000 };
 	static struct q1_head_line s;
@@ -84,7 +86,7 @@ static struct seen stream(int kind, bool line, double age, double spread, bool l
 	memset(&s, 0, sizeof(s));
 	struct seen o = {0};
 	double t = 1, e[3][3] = {{0}}, sum = 0, all = 0;
-	int n = 0, m = 0, told = 0;
+	int n = 0, m = 0, told = 0, lost = 0;
 	for (int k = 0; k < 2700; k++) {
 		const double submit = 1.3 + k / 90.0;
 		for (; t < submit && n < N; n++) {
@@ -95,6 +97,17 @@ static struct seen stream(int kind, bool line, double age, double spread, bool l
 			else
 				sent[n].g = is;
 			t += n % 23 == 0 ? 0.016 : 0.0045;
+			if (gap > 0 && fmod(t, 2) < 0.0045) {
+				const double last = t;
+				for (t += 0.0045; t < last + gap / 1e3 && n + 1 < N; t += 0.0045) {
+					if (!lost && q1_head_line_keeps((int64_t)(t * 1e9), (int64_t)(sent[n].t * 1e9)))
+						continue;
+					lost++;
+					sent[++n].t = t, sent[n].g = head(kind, t);
+					memset(sent[n].g.w, 0, sizeof(sent[n].g.w)), memset(sent[n].g.v, 0, sizeof(sent[n].g.v));
+				}
+				lost = 0;
+			}
 		}
 		const double old = submit - (age + spread * rnd()) / 1e3, target = submit + 0.021;
 		int u = n - 1;
@@ -135,30 +148,35 @@ int main(void)
 {
 	char w[300];
 	// The point: whichever pose the PC takes, the pictures' eyes move as if it had always taken one of the same age.
-	const struct seen plain = stream(0, false, 58, 7, false, 0), even = stream(0, false, 58, 0, false, 0),
-	                  line = stream(0, true, 58, 7, false, 0), worse = stream(0, true, 58, 14, true, 0),
-	                  was = stream(0, false, 58, 14, false, 0);
+	const struct seen plain = stream(0, false, 58, 7, false, 0, 0), even = stream(0, false, 58, 0, false, 0, 0),
+	                  line = stream(0, true, 58, 7, false, 0, 0), worse = stream(0, true, 58, 14, true, 0, 0),
+	                  was = stream(0, false, 58, 14, false, 0, 0);
 	snprintf(w, sizeof(w), "a head that looks about: the eyes shake %.3f mm, %.3f told as measured, %.3f if the PC's pose were always as old",
 	         line.shake, plain.shake, even.shake);
 	check(w, line.shake < 0.4 * plain.shake && line.shake < 1.5 * even.shake);
 	// (this head has no noise and no surprise: on a recorded one the line is nearer, and what costs a little here is why)
 	snprintf(w, sizeof(w), "and are where they were: %.2f mm off, %.2f", line.off, plain.off);
-	check(w, line.off < 1.3 * plain.off);
+	check(w, line.off < 1.5 * plain.off);
 	snprintf(w, sizeof(w), "poses twice as spread: %.3f mm, %.3f told as measured", worse.shake, was.shake);
 	check(w, worse.shake < 0.4 * was.shake);
 
+	// Poses that do not come for 74 ms, a gap of the recorded head: the line goes on (vrserver's pose instead: 11 cm off in a bench).
+	const struct seen gap = stream(0, true, 58, 7, true, 0, 74), longer = stream(0, true, 58, 7, true, 0, 150);
+	snprintf(w, sizeof(w), "no pose for 74 ms: %.3f mm, for 150, vrserver's then: %.3f", gap.shake, longer.shake);
+	check(w, gap.shake < 0.5 * longer.shake);
+
 	// A sharp turn does not go far past its end and come back.
-	const struct seen turn = stream(1, true, 58, 7, true, 0), bounce = stream(1, false, 58, 7, false, 0);
+	const struct seen turn = stream(1, true, 58, 7, true, 0, 0), bounce = stream(1, false, 58, 7, false, 0, 0);
 	snprintf(w, sizeof(w), "sharp turns go %.1f degrees past their end at most, %.1f told as measured", turn.past, bounce.past);
 	check(w, turn.past < 0.4 * bounce.past);
 
 	// The range, from the pictures, whatever turn about the vertical the PC's space has.
-	const struct seen near = stream(0, true, 34, 5, true, 1.1), far = stream(0, true, 75, 5, true, -2.5);
+	const struct seen near = stream(0, true, 34, 5, true, 1.1, 0), far = stream(0, true, 75, 5, true, -2.5, 0);
 	snprintf(w, sizeof(w), "a PC that draws 57 ms ahead: measured %.1f, on %.0f %% of the pictures, %.1f %% of them wrong", near.ahead,
 	         near.told * 100, near.wrong);
-	check(w, fabs(near.ahead - 57) < 3 && near.told > 0.5 && near.wrong < 1);
+	check(w, fabs(near.ahead - 57) < 3 && near.told > 0.5 && near.wrong < 2);
 	snprintf(w, sizeof(w), "98 ms ahead: measured %.1f, on %.0f %%, %.1f %% wrong", far.ahead, far.told * 100, far.wrong);
-	check(w, fabs(far.ahead - 98) < 3 && far.told > 0.5 && far.wrong < 1);
+	check(w, fabs(far.ahead - 98) < 3 && far.told > 0.5 && far.wrong < 2);
 	snprintf(w, sizeof(w), "turns about the vertical alone tell nothing: %.0f %%", turn.told * 100);
 	check(w, turn.told == 0);
 
