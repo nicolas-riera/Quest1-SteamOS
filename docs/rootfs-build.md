@@ -205,6 +205,39 @@ at a time; put on in the middle, it goes on later. Measured on the 64 GB model, 
 GBs, 405 ms for the longest. Not `fstrim.timer`: it is due once a week at midnight, and what it missed asleep it does right after the
 start, when the headset is put on.
 
+## What is left out of Holo's packages (2026-12-24)
+
+[`installer/slim.txt`](../installer/slim.txt) holds pacman's `NoExtract` patterns: the files are not unpacked at an install, a
+version made by an update drops them (it shares the rest with the version in use by hard links, which keeps its own), and
+`holo-update.sh` puts the same patterns in `/etc/pacman.conf` for later package updates. An installed system measured 12.9 GB of
+52: swap file 4.1, one version 6.1, Steam in `/home` 2.3. Added on 2026-12-24, from a `du` of that version:
+
+| Left out | MB | Who reads it |
+| --- | --- | --- |
+| Translations of languages not offered (`/usr/share/locale`) | 224 of 515 | programs and KDE; desktop mode takes Steam's language (`plasma-sync-steam-language.sh`), all of which are kept |
+| ibus's emoji names of other languages | 77 of 108 | ibus's emoji picker |
+| Qt WebEngine's words of other languages | 20 of 41 | Qt WebEngine, which falls back to English |
+| Plasma's emoji names of other languages | 7 of 9 | Plasma's emoji picker, which falls back to English |
+| KDE's default wallpaper in portrait and ultrawide | 23 of 39 | Plasma picks the size nearest the screen; 16:9 stays |
+| `libQt6QmlDom.a`, `libQt6QmlLS.a` | 42 | only a build of Qt's own QML language tools |
+
+About 390 MB a version. The languages kept are Steam's (the PC app's 29, Arabic, Malay, `nn` and `no`) with their variants, and
+English; a `{lang}` line of `slim.txt` stands once for each (`parts.slim_patterns`, the awk in `holo-update.sh`, and
+`tests/test_installer_parts.py` holds the two together).
+
+- The room comes back once no version has the files: the version before an update keeps them until the next one removes it.
+- A line taken out of `slim.txt` brings nothing back by itself: the package's files return when pacman installs that package
+  again (its next version, or a repair, which looks only at what `slim.txt` still allows).
+
+Kept, after a look: the Noto CJK fonts (306 MB: seven weights of Sans and seven of Serif, the same characters but not duplicates;
+keeping Sans and Serif Regular and Bold alone would save about 215 MB, a choice of looks), the other Noto fonts, `/usr/share/i18n`
+(to generate a locale), headers and the other static libraries (packages are built on the headset), Python's compiled files
+(start time), the icon and cursor themes, the SteamOS wallpapers (22 MB, offered in the picker), Qt WebEngine's developer tools
+(11 MB), `guile` and `perl` (needed by `make` and `git`).
+
+Not tried on a headset yet: an install or update with these patterns, desktop mode in another language afterwards, and the
+emoji pickers.
+
 ## Proposed build
 
 (2026-11 notes, superseded: the system is installed by [`installer/update.py`](../installer/README.md) on the headset itself,

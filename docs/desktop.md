@@ -119,6 +119,11 @@ Everything above is the same, except gamescope:
   the headset's own storage (`filesystem-mount-system`: its partitions are HintSystem). Checked on the headset: the
   user's exFAT key mounted from Dolphin, files owned by steamos; an NTFS image (mkntfs, on a loop device) mounted by
   udisks, a file written and read back, unmounted.
+- fastfetch, for the terminal (2026-12-24): Holo's repositories have no package, so tools/build-native.sh puts the
+  project's own arm64 release (2.73.1, MIT, hash-checked) in our archive. Its detection named the SoC's board as the
+  host, "mtp" as the CPU and llvmpipe as the GPU (no DRM here), so device/holo-desktop.sh writes
+  `/etc/fastfetch/config.jsonc` with the three spelled out; a user's `~/.config/fastfetch` comes first. Checked on the
+  headset (installed by hand, over ssh): the three lines right, 0.07 s.
 - Apps from Steam's "+" menu start on Steam's own X display (`:1`, Xvfb), which nobody sees: Steam launches them
   as they are, and on the Frame gamescope shows each one as an overlay. That display is also what Remote Play
   streams from the headset; on the Frame it shows the VR view. Steam also had no session bus

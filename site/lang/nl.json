@@ -50,6 +50,7 @@
  "language": "Taal",
  "lead": "SteamOS en SteamVR van Valve op de eerste Quest zelf, zonder Android eronder. En de games van je pc via Steam Link.",
  "legal": "Een onofficieel project, niet verbonden aan en niet gesteund of gesponsord door Meta, Valve of Microsoft. Oculus, Quest en Horizon zijn merken van Meta Platforms. Steam, SteamVR, SteamOS en Steam Frame zijn merken van Valve Corporation. Windows en Windows Mixed Reality zijn merken van de Microsoft-groep.",
+ "liability": "Gebruik op eigen risico. SteamOS is van nature een open, ontgrendeld systeem en dit project wordt geleverd zoals het is, zonder enige garantie. De maker en de bijdragers zijn niet verantwoordelijk voor je headset: niet voor schade, niet voor verloren gegevens en niet voor een headset die niet meer opstart (brick).",
  "more": "Alles wat werkt, onderdeel voor onderdeel",
  "n1": "De eerste Oculus Quest",
  "n2": "Een ontgrendelde bootloader",

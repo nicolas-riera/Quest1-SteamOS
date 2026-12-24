@@ -26,6 +26,8 @@ int main(void)
 			        c[i].low ? "low" : "default");
 			fails++;
 		}
+	for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) // vrcompositor alone is above the others
+		fails += q1_high_ring_process(c[i].prog) != (c[i].prog && !strcmp(c[i].prog, "vrcompositor"));
 	if (fails)
 		return 1;
 	printf("ok\n");

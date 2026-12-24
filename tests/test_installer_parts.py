@@ -254,11 +254,65 @@ def test_every_component_has_a_recipe_and_a_step():
     assert all(os.path.exists(os.path.join(ROOT, n)) for n in parts.Context.REPO)
 
 
+SLIM = os.path.join(ROOT, "installer", "slim.txt")
+
+
+def test_the_translations_that_stay():
+    """Every language offered keeps its translations, with its regional variants and scripts; what no language names stays."""
+    left_out = parts.slim_rules(parts.slim_patterns(SLIM))
+    offered = [n[:-5] for n in os.listdir(os.path.join(ROOT, "app", "lang")) if n.endswith(".json")] + ["ar", "ms"]
+    for lang in offered:
+        short = lang.split("-")[0]
+        for l in (short, short + "_XX", short + "@latin"):
+            assert not left_out("usr/share/locale/%s/" % l), l
+            assert not left_out("usr/share/locale/%s/LC_MESSAGES/kwin.mo" % l), l
+            assert not left_out("usr/share/ibus/dicts/emoji-%s.dict" % l), l
+            assert not left_out("usr/share/plasma/emoji/%s.dict" % l), l
+        assert not left_out("usr/share/qt6/translations/qtwebengine_locales/%s.pak" % lang), lang
+    for path in ("usr/share/locale/locale.alias", "usr/share/qt6/translations/qtwebengine_locales/en-US.pak",
+                 "usr/share/ibus/dicts/unicode-names.dict", "usr/share/wallpapers/Next/contents/images/5120x2880.png",
+                 "usr/share/i18n/locales/ca_ES", "usr/lib/libstdc++.a", "usr/share/fonts/noto-cjk/NotoSerifCJK-Thin.ttc"):
+        assert not left_out(path), path
+    for path in ("usr/share/locale/ca/", "usr/share/locale/ca/LC_MESSAGES/kwin.mo", "usr/share/locale/ast/x",
+                 "usr/share/locale/kok/x", "usr/share/ibus/dicts/emoji-ka.dict", "usr/share/plasma/emoji/sr_Latn.dict",
+                 "usr/share/qt6/translations/qtwebengine_locales/am.pak",
+                 "usr/share/wallpapers/Next/contents/images_dark/7680x2160.png", "usr/lib/libQt6QmlDom.a",
+                 "usr/share/samba/setup/x", "usr/lib/modules/6.1/kernel/a.ko"):
+        assert left_out(path), path
+
+
+def test_the_headset_writes_the_same_patterns_to_pacman_conf():
+    """holo-update.sh expands slim.txt itself, for later package updates: the same patterns, in the same order."""
+    if not shutil.which("awk"):
+        pytest.skip("needs awk")
+    with open(os.path.join(ROOT, "device", "holo-update.sh"), encoding="utf-8") as f:
+        program = re.search(r"awk '(.*?)' \"\$S\"", f.read(), re.S).group(1)
+    said = subprocess.run([shutil.which("awk"), program, SLIM], capture_output=True, text=True, check=True).stdout
+    assert said.splitlines() == ["NoExtract = " + p for p in parts.slim_patterns(SLIM)]
+
+
+def test_the_left_out_files_go_and_the_version_in_use_keeps_them(tmp_path):
+    """An update makes the new version from the one in use by hard links (sysroot.derive), then drops from it."""
+    gone = ["usr/share/locale/ca/LC_MESSAGES/a.mo", "usr/share/doc/p/README", "usr/lib/libQt6QmlLS.a"]
+    stays = ["usr/share/locale/fr/LC_MESSAGES/a.mo", "usr/share/locale/locale.alias", "usr/bin/a", "etc/b"]
+    old, new = tmp_path / "old", tmp_path / "new"
+    for rel in gone + stays:
+        for root in (old, new):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (old / rel).write_text("x")
+        os.link(old / rel, new / rel)
+    c = object.__new__(parts.Context)
+    c.slim = parts.slim_patterns(SLIM)
+    c.drop(str(new))
+    assert all((old / r).exists() for r in gone + stays) and all((new / r).exists() for r in stays)
+    assert not any((new / r).exists() for r in gone)
+    assert not (new / "usr/share/locale/ca").exists() and (new / "usr/share/locale").is_dir()
+
+
 def test_what_is_left_out_of_the_packages():
-    slim = parts.text_lines(os.path.join(ROOT, "installer", "slim.txt"))
-    assert "usr/lib/modules/*" in slim and all(re.fullmatch(r"usr/[a-z0-9./-]+/\*|usr/lib/lib[a-z]+\.so\*|"
-                                                           r"usr/lib/python3\*/site-packages/samba/\*|usr/bin/smbtorture", p) for p in slim)
-    assert not [p for p in slim if "licenses" in p or "include" in p or "locale" in p]
+    slim = parts.slim_patterns(SLIM)
+    assert "usr/lib/modules/*" in slim and all(p.lstrip("!").startswith("usr/") and "{" not in p for p in slim)
+    assert not [p for p in slim if "licenses" in p or "include" in p or p.startswith(("usr/lib/*", "usr/share/*"))]
     # SteamVR's: what a tool or a tracking system this headset does not have needs, never a driver or a controller of ours
     without = json.load(open(os.path.join(ROOT, "installer", "sources.json"), encoding="utf-8"))["steam_frame_ota"]["steamvr_without"]
     assert all(re.match(r"drivers/cv$|tools/|resources/rendermodels/(lh_|lighthouse_|rift_camera)", p) for p in without)

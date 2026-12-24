@@ -12,7 +12,7 @@ forgets it before the next one starts.
     meta    Meta's tracking stack, GPU driver and firmware, from Meta's Quest 1 OTA
     hands   hand tracking v72, from Meta's Quest 2 OTA and the community's converted models
     ours    our binaries, then every install script of this repository (device/), then the repository itself"""
-import contextlib, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
+import contextlib, fnmatch, hashlib, io, json, lzma, os, re, shutil, stat, subprocess, tarfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import btrfsread, ext4read, frame_ota, payload, sysroot
@@ -31,6 +31,32 @@ MARGIN = 400 << 20  # room left to the system in use while an update is made
 def text_lines(path):
     with open(path) as f:
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def slim_patterns(path):
+    """slim.txt as the NoExtract patterns it stands for, in order: a {lang} line once for each of its "languages"."""
+    out, langs = [], []
+    for l in text_lines(path):
+        if l.startswith("languages "):
+            langs = l.split()[1:]
+        elif "{lang}" in l:
+            out += [l.replace("{lang}", n) for n in langs]
+        else:
+            out.append(l)
+    return out
+
+
+def slim_rules(slim):
+    """What pacman makes of its NoExtract patterns: left_out(path, ...) says whether the last pattern that matches one of
+    these names leaves it out ("!": keeps it). A folder's name ends in "/"."""
+    rules = [(not p.startswith("!"), re.compile(fnmatch.translate(p.lstrip("!")))) for p in slim]
+    drops = re.compile("|".join(fnmatch.translate(p) for p in slim if not p.startswith("!")) or "(?!)")
+
+    def left_out(*names):
+        if not any(drops.match(n) for n in names):
+            return False
+        return next((drop for drop, r in reversed(rules) if any(r.match(n) for n in names)), False)
+    return left_out
 
 
 def words(path):
@@ -140,15 +166,15 @@ def damaged(lines, slim, ours):
 
     A warning can stand in the middle of a line: pacman writes them to stderr and its summaries, buffered, to stdout, and both end
     in one pipe ("harfbuzz: 68 total filewarning: konsole: ..."). On 2026-12-23 a deleted konsole was missed that way."""
-    import fnmatch
+    left_out = slim_rules(slim)
     out = {}
     for l in lines:
         m = DAMAGED.search(l)
         if not m:
             continue
         rel = m.group(2)
-        if rel in ours or rel.startswith("var/") or rel in GENERATED or \
-                any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel + "/", p) for p in slim):
+        # (pacman names a folder without its "/")
+        if rel in ours or rel.startswith("var/") or rel in GENERATED or left_out(rel, rel + "/"):
             continue
         if "/" + rel not in out.setdefault(m.group(1), []):  # (its size and its sum: one file)
             out[m.group(1)].append("/" + rel)
@@ -178,7 +204,7 @@ class Context:
             self.src = json.load(f)
         self.dl = os.path.join(sr.work, "dl")
         self.dir = sr.path(vid)
-        self.slim = text_lines(os.path.join(tree, "installer", "slim.txt"))
+        self.slim = slim_patterns(os.path.join(tree, "installer", "slim.txt"))
         self.notes = []
         self.later = 0  # room the components after the packages need
         self.whole = False  # a repair: the packages' own files are looked at too
@@ -224,8 +250,7 @@ class Context:
         fetch(s["url"], z, s["sha256"], s["size"], prog)
         d = self.sr.begin(self.vid)  # from the start: a half unpacked one is thrown away
         self.untar(z, d, prog)
-        for p in self.slim:
-            self.drop(d, p)
+        self.drop(d)
         # what the versions share goes to the top of the file system, pacman's database to the version's own folder
         rmtree(os.path.join(d, sysroot.PACMAN))
         os.makedirs(os.path.join(d, OWN), exist_ok=True)
@@ -258,11 +283,21 @@ class Context:
         if z1.wait() or p.wait():
             raise Error("unpacking %s failed" % os.path.basename(z))
 
-    @staticmethod
-    def drop(root, pattern):
-        import glob
-        for p in glob.glob(os.path.join(root, pattern)):
-            rmtree(p)
+    def drop(self, root):
+        """What slim.txt leaves out, removed from the tree as pacman would not have unpacked it. A version made by an
+        update shares its files with the one in use by hard links: only its own names go."""
+        left_out = slim_rules(self.slim)
+        for top in sorted({p.split("/")[0] for p in self.slim if not p.startswith("!")}):
+            for folder, dirs, files in os.walk(os.path.join(root, top), topdown=False):
+                rel = os.path.relpath(folder, root).replace(os.sep, "/") + "/"
+                links = [d for d in dirs if os.path.islink(os.path.join(folder, d))]
+                for n in files + links:
+                    if left_out(rel + n):
+                        os.remove(os.path.join(folder, n))
+                for n in dirs:
+                    p = os.path.join(folder, n)
+                    if n not in links and left_out(rel + n + "/") and not os.listdir(p):
+                        os.rmdir(p)
 
     def pkgs(self, prog):
         s = self.src["holo_packages"]

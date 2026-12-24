@@ -404,10 +404,10 @@ index eb41c3c..5214613 100644
  
 diff --git a/src/xrt/compositor/main/comp_window_mdp.c b/src/xrt/compositor/main/comp_window_mdp.c
 new file mode 100644
-index 0000000..67798f2
+index 0000000..cf47ac9
 --- /dev/null
 +++ b/src/xrt/compositor/main/comp_window_mdp.c
-@@ -0,0 +1,1387 @@
+@@ -0,0 +1,1406 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -476,6 +476,7 @@ index 0000000..67798f2
 +#include <string.h>
 +#include <sys/file.h>
 +#include <sys/ioctl.h>
++#include <sys/syscall.h>
 +#include <time.h>
 +#include <unistd.h>
 +#include <linux/fb.h>
@@ -1378,15 +1379,33 @@ index 0000000..67798f2
 + *
 + */
 +
++//! The GPU contexts this thread makes from now on with a high priority go to the top ring (`on`), above everybody's: Meta's own addition to
++//! kgsl (IOCTL_KGSL_ALLOW_TID_MAXIMUM_PRIORITY), made for the warp. Vulkan's highest priority that the driver gives (HIGH) is the ring
++//! below, which vrcompositor has since 2026-12-24 (src/vklayer-steamvr/quest1_gpu_ring.h).
++static void
++gpu_top_ring(bool on)
++{
++	const int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
++	const int32_t tid = on ? (int32_t)syscall(SYS_gettid) : -1;
++	if (fd < 0 || ioctl(fd, _IOW(0x09, 0x57, int32_t), &tid) != 0) {
++		U_LOG_W("mdp: no top GPU ring for the warp (%s): next to vrcompositor", strerror(errno));
++	}
++	if (fd >= 0) {
++		close(fd);
++	}
++}
++
 +static bool
 +target_init_pre_vulkan(struct comp_target *ct)
 +{
++	gpu_top_ring(true);
 +	return true;
 +}
 +
 +static bool
 +target_init_post_vulkan(struct comp_target *ct, uint32_t preferred_width, uint32_t preferred_height)
 +{
++	gpu_top_ring(false);
 +	mdpt(ct)->has_init_vulkan = true;
 +	return true;
 +}
@@ -10348,10 +10367,10 @@ index 0000000..3eaa5f8
 +#define Q1D_LINK_BUFS 4
 diff --git a/src/xrt/compositor/main/quest1_frame_queue.h b/src/xrt/compositor/main/quest1_frame_queue.h
 new file mode 100644
-index 0000000..17d2a36
+index 0000000..59e514e
 --- /dev/null
 +++ b/src/xrt/compositor/main/quest1_frame_queue.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,65 @@
 +// Copyright 2026, Quest1-SteamOS contributors
 +// SPDX-License-Identifier: BSL-1.0
 +/*!
@@ -10369,10 +10388,16 @@ index 0000000..17d2a36
 + * late (2026-12-22). A model of it gives the same: with one late frame in 280, a third of all frames were late, with one
 + * in 29, 97 %.
 + *
-+ * So the waiting frame is skipped at once, as long as late frames are rare: over the last two seconds or so, less than one
-+ * tick in ten came without a new frame. In the model, at one late frame in 29: 4 % shown late. It costs a skipped frame
++ * So the waiting frame is skipped at once, as long as late frames are rare: over the last seconds, less than one tick in 17 came
++ * without a new frame. In the model, at one late frame in 29: 4 % shown late. It costs a skipped frame
 + * for each late one (5 irregular steps a second there, against 0.1: the reason to have few late frames in the first place).
-+ * With more of them than that, the frames straddle the tick and the queue is what makes the motion regular: it stays.
++ * With more of them than that, the frames straddle the tick and the queue is what makes the motion regular: it stays, until less than
++ * one tick in 50 comes without a frame.
++ *
++ * It was one limit for both, one in ten (2026-12-24): at 104 Hz with Steam's pages at work, whose batches hold vrcompositor's up by 2.5
++ * to 3.7 ms, 5 to 15 % of the frames come late. The rule changed its mind several times a second, each time a step in the motion and
++ * another prediction of the poses. In the model, at one late frame in ten: 164 changes a minute and 14 irregular steps a second then, under
++ * one a minute and 0.1 now.
 + *
 + * No Monado in here: test_frame_queue.c checks it on the PC (tests/test_native.py).
 + */
@@ -10381,15 +10406,17 @@ index 0000000..17d2a36
 +#include <stdbool.h>
 +#include <stdint.h>
 +
-+//! The share of late ticks is a mean over about 2^7 = 128 ticks, 1.8 s; in 1/65536
-+#define Q1_QUEUE_RATE_SHIFT 7
++//! The share of late ticks is a mean over about 2^8 = 256 ticks, 2.5 s at 104 Hz, 3.6 s at 72; in 1/65536
++#define Q1_QUEUE_RATE_SHIFT 8
 +#define Q1_QUEUE_RATE_ONE 65536
-+//! Late frames beyond this are no accident: the queue stays
-+#define Q1_QUEUE_RATE_MAX (Q1_QUEUE_RATE_ONE / 10)
++//! Late frames beyond this are no accident: the queue stays, until there are fewer than the second
++#define Q1_QUEUE_RATE_MAX (Q1_QUEUE_RATE_ONE * 6 / 100)
++#define Q1_QUEUE_RATE_BACK (Q1_QUEUE_RATE_ONE * 2 / 100)
 +
 +struct q1_frame_queue
 +{
 +	bool came;    //!< a frame came since the last tick
++	bool stays;   //!< late frames are the rule now: the queue is kept
 +	int32_t rate; //!< the share of ticks that no new frame came before
 +};
 +
@@ -10406,7 +10433,8 @@ index 0000000..17d2a36
 +{
 +	q->rate += ((q->came ? 0 : Q1_QUEUE_RATE_ONE) - q->rate) / (1 << Q1_QUEUE_RATE_SHIFT);
 +	q->came = false;
-+	return waiting && q->rate < Q1_QUEUE_RATE_MAX;
++	q->stays = q->rate > (q->stays ? Q1_QUEUE_RATE_BACK : Q1_QUEUE_RATE_MAX);
++	return waiting && !q->stays;
 +}
 diff --git a/src/xrt/compositor/main/quest1_lens_decenter.h b/src/xrt/compositor/main/quest1_lens_decenter.h
 new file mode 100644
@@ -12867,10 +12895,10 @@ index 0000000..e422dbf
 +#endif
 diff --git a/src/xrt/compositor/main/test_frame_queue.c b/src/xrt/compositor/main/test_frame_queue.c
 new file mode 100644
-index 0000000..84b14eb
+index 0000000..a8dabdc
 --- /dev/null
 +++ b/src/xrt/compositor/main/test_frame_queue.c
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,137 @@
 +// Unit test of quest1_frame_queue.h: Monado's ticks over a model of vrcompositor's frames, some of which come after the tick they
 +// were made for. Rare ones must not leave the frames after them late; when they are the rule, every frame is shown once.
 +// Build: gcc -std=gnu11 -O2 test_frame_queue.c -o test_frame_queue
@@ -12979,8 +13007,27 @@ index 0000000..84b14eb
 +	s = run(&q, n, 4, 0);
 +	CHECK(s.steps < 1, "one in four: %.1f steps", s.steps);
 +
-+	// and it goes within three seconds once they come in time again
-+	(void)run(&q, 216, 0, 0);
++	// one in ten, in 14, in 17, for ten minutes: either way, but not back and forth
++	const uint32_t many[] = {10, 14, 17};
++	for (int i = 0; i < 3; i++) {
++		q = (struct q1_frame_queue){0};
++		int changes = 0;
++		for (int k = 0; k < n * 5; k++) {
++			const bool was = q.stays;
++			(void)run(&q, 1, many[i], 0);
++			changes += was != q.stays;
++		}
++		CHECK(changes <= 20, "one in %u: %d changes", many[i], changes);
++		q = (struct q1_frame_queue){0};
++		(void)run(&q, 1440, many[i], 0);
++		s = run(&q, n, many[i], 0);
++		CHECK(many[i] == 17 || s.steps < 1, "one in %u: %.1f steps", many[i], s.steps);
++	}
++
++	// and it goes within eight seconds once they come in time again
++	q = (struct q1_frame_queue){0};
++	(void)run(&q, n, 4, 0);
++	(void)run(&q, 860, 0, 0);
 +	s = run(&q, n, 0, 0);
 +	CHECK(s.late == 0, "in time again: %.1f %% late", s.late);
 +

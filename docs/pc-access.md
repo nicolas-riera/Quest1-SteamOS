@@ -22,7 +22,8 @@ headset for them while the app does not use them (the user, 2026-12-23).
 - **At its root**, `home`, `system` (the running system), `storage` (the whole `userdata`) and each other partition with a file
   system: `persist`, `private`, `vision`, `modem_a`, `modem_b`, `logfs`. The others (boot images, firmware) hold no files.
 - **Everything can be written**: the headset is its owner's. A new file belongs to whom its folder belongs, so what is copied into
-  `home` is Steam's user's. Next to an Android still installed (the development layout) that Android's partitions are read-only.
+  `home` is Steam's user's. Not Meta's firmware and calibration (`persist`, `private`, `vision`, `modem_a`, `modem_b`): the kernel keeps
+  them read-only since 2026-12-24 (`device/holo-android-modem.sh`), for this share as for everything else. Next to an Android still installed (the development layout) that Android's partitions are read-only.
 - **The cable only**: each socket is bound to `usb0` (`BindToDevice=`). The address is not enough: Linux takes a connection to
   192.168.77.1 that comes in by the Wi-Fi.
 - **The cable is what proves the owner.** The first time, the app sends its public key to port 8078 and gets the headset's own keys

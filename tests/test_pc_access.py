@@ -286,8 +286,9 @@ def mountinfo(*lines):
     return pc.parse_mounts("\n".join("%d 1 %s %s %s rw - ext4 /dev/x rw" % (n, d, s, m) for n, (d, s, m) in enumerate(lines)))
 
 
-PARTS = [("userdata", "/dev/sda10", "8:10", "ext4"), ("private", "/dev/sda8", "8:8", "ext4"), ("vision", "/dev/sda9", "8:9", "ext4"),
-         ("modem_a", "/dev/sde5", "8:69", "vfat")]
+PARTS = [("userdata", "/dev/sda10", "8:10", "ext4", False), ("private", "/dev/sda8", "8:8", "ext4", True),
+         ("vision", "/dev/sda9", "8:9", "ext4", True), ("modem_a", "/dev/sde5", "8:69", "vfat", True),
+         ("logfs", "/dev/sde36", "8:100", "vfat", False)]
 
 
 def test_plan_of_an_installed_headset():
@@ -300,16 +301,17 @@ def test_plan_of_an_installed_headset():
     assert p[:5] == [("home", "/home", "bind"), ("system", "/", "bind"), ("system/home", "/home", "bind"),
                      ("system/var", "/var", "bind"), ("system/var/lib/pacman", "/var/lib/pacman", "bind")]
     assert ("storage", "/sysroot", "bind") in p
-    assert ("private", "/persist", "bind") in p  # mounted already: that one, not a second mount with other options
-    assert ("vision", "/dev/sda9", "ext4:rw,nosuid,nodev") in p
-    assert [h for n, _, h in p if n == "modem_a"] == ["vfat:rw,shortname=mixed,utf8"]
+    assert ("private", "/persist", "bind-ro") in p  # mounted already: that one, not a second mount with other options
+    assert ("vision", "/dev/sda9", "ext4:ro,noload") in p  # the kernel has it read-only: no other mount would work
+    assert {n: h for n, _, h in p if n in ("modem_a", "logfs")} == {"modem_a": "vfat:ro,shortname=mixed,utf8",
+                                                                     "logfs": "vfat:rw,shortname=mixed,utf8"}
     assert not [n for n, _, _ in p if n in ("userdata", "system/proc", "system/run", "system/sysroot")]
 
 
 def test_plan_next_to_android_never_writes_its_partitions():
     m = mountinfo(("7:0", "/", "/"), ("8:10", "/", "/userdata"), ("8:8", "/", "/persist"), ("8:6", "/", "/android"),
                   ("8:6", "/system", "/system"))
-    p = {n: (s, h) for n, s, h in pc.plan(m, PARTS + [("system_a", "/dev/sda6", "8:6", "ext4")])}
+    p = {n: (s, h) for n, s, h in pc.plan(m, PARTS + [("system_a", "/dev/sda6", "8:6", "ext4", False)])}
     assert p["storage"] == ("/userdata", "bind") and p["home"] == ("/home", "bind")
     assert p["private"] == ("/persist", "bind-ro") and p["system_a"] == ("/android", "bind-ro")
     assert p["vision"][1] == "ext4:ro,noload" and p["modem_a"][1].startswith("vfat:ro")
