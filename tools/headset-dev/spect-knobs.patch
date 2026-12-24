@@ -1,0 +1,102 @@
+Test only, never commit it applied: the spectator's picture (src/monado, comp_window_mdp_spect.c) made in other ways, switched live to
+compare them on one boot. As steamos: echo "ring=medium nopage" > /tmp/quest1-spect-knobs; an empty file or none: as committed. Words:
+  ring=low, ring=medium  its GPU work on a ring below vrcompositor's (committed: vrcompositor's own)
+  copy                   the encoder gets no buffers: through /dev/shm/quest1-spectator, two copies on the CPU and one on the GPU. Taking it
+                         away counts from the encoder's next start (a new session, or venctest -M)
+  nopage                 vrcompositor draws Steam's page itself while the spectator runs, as before 2026-12-24
+Apply in a Monado tree with src/monado/quest1-monado.patch applied: patch -p1 < spect-knobs.patch
+diff --git a/src/xrt/compositor/main/comp_window_mdp_spect.c b/src/xrt/compositor/main/comp_window_mdp_spect.c
+index 974be62..c5db15b 100644
+--- a/src/xrt/compositor/main/comp_window_mdp_spect.c
++++ b/src/xrt/compositor/main/comp_window_mdp_spect.c
+@@ -42,6 +42,33 @@ struct spect_header
+ 	uint32_t seq;   //!< bumped (release) after each frame
+ };
+ 
++/*
++ * TEST: /tmp/quest1-spect-knobs, looked at once a second (see the patch's header)
++ */
++static struct
++{
++	char now[64];
++	bool copy, nopage;
++} spect_test;
++
++static bool
++spect_test_read(void)
++{
++	char b[sizeof(spect_test.now)];
++	read_text("/tmp/quest1-spect-knobs", b, sizeof(b), NULL);
++	if (strcmp(b, spect_test.now) == 0) {
++		return false;
++	}
++	memcpy(spect_test.now, b, sizeof(b));
++	spect_test.copy = strstr(b, "copy") != NULL;
++	spect_test.nopage = strstr(b, "nopage") != NULL;
++	spect_test_ring = strstr(b, "ring=low") != NULL      ? VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
++	                  : strstr(b, "ring=medium") != NULL ? VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT
++	                                                     : VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT;
++	U_LOG_W("mdp: spectator: TEST knobs: %s", b);
++	return true;
++}
++
+ /*
+  * The thread's buffers.
+  */
+@@ -273,7 +300,7 @@ spect_client_serve(struct mdp_target *t)
+ 	const struct spect_msg *m = &S->pool.shape;
+ 	const uint32_t rows = m->stride > 0 ? (m->bytes + m->stride - 1) / m->stride : 0;
+ 	int fds[SPECT_POOL];
+-	bool ok = spect_shape_ok(m, SPECT_W, SPECT_H);
++	bool ok = spect_shape_ok(m, SPECT_W, SPECT_H) && !spect_test.copy;
+ 	for (int k = 0; k < SPECT_POOL && ok; k++) {
+ 		AHardwareBuffer_Desc d = {.width = SPECT_TW, .height = rows, .layers = 1, .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+ 		                          .usage = SPECT_USAGE};
+@@ -395,7 +422,7 @@ spect_open(struct mdp_target *t)
+ 	sp.sched_priority = MDP_SPECT_RT_PRIO;
+ 	pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+ 	S->failed_ns = ok ? 0 : os_monotonic_get_ns();
+-	__atomic_store_n(&S->page_failed, 0, __ATOMIC_RELAXED);
++	__atomic_store_n(&S->page_failed, spect_test.nopage, __ATOMIC_RELAXED);
+ 	if (ok) {
+ 		U_LOG_W("mdp: spectator: ready in %.0f ms, on the GPU %s", (double)(os_monotonic_get_ns() - t0) / 1e6,
+ 		        S->gpu.high ? "beside vrcompositor" : "below vrcompositor");
+@@ -562,6 +589,16 @@ spect_thread(void *arg)
+ 			}
+ 		}
+ 		const int64_t now = os_monotonic_get_ns(), want = __atomic_load_n(&S->want_ns, __ATOMIC_RELAXED);
++		static int64_t looked;
++		if (now - looked > (int64_t)U_TIME_1S_IN_NS) {
++			looked = now;
++			if (spect_test_read()) {
++				if (spect_test.copy) {
++					spect_client_drop(S);
++				}
++				spect_close(S); // (made again just below)
++			}
++		}
+ 		if (want == 0 || now - want > SPECT_IDLE_NS) {
+ 			spect_close(S);
+ 			S->first_ns = 0;
+diff --git a/src/xrt/compositor/main/quest1_spect_gpu.h b/src/xrt/compositor/main/quest1_spect_gpu.h
+index ad6fd3d..a30c81f 100644
+--- a/src/xrt/compositor/main/quest1_spect_gpu.h
++++ b/src/xrt/compositor/main/quest1_spect_gpu.h
+@@ -107,6 +107,8 @@ struct spect_draw
+ 	const struct q1d_page_half *page; //!< the panel left out of the frame (SPECT_PAGE its texture), or NULL
+ };
+ 
++static VkQueueGlobalPriorityEXT spect_test_ring = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT; // TEST
++
+ struct spect_gpu
+ {
+ 	struct spect_vk vk;
+@@ -336,7 +338,7 @@ spect_gpu_device(struct spect_gpu *G, PFN_vkGetInstanceProcAddr gipa, VkInstance
+ 	G->high = n > 0 && ext[n - 1] == wanted[sizeof(wanted) / sizeof(wanted[0]) - 1];
+ 	const float one = 1.0f;
+ 	const VkDeviceQueueGlobalPriorityCreateInfoEXT high = {
+-	    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT, .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT};
++	    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT, .globalPriority = spect_test_ring};
+ 	VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = G->family,
+ 	                               .queueCount = 1, .pQueuePriorities = &one};
+ 	VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
