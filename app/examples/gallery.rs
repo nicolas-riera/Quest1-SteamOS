@@ -69,7 +69,7 @@ fn main() {
     a.set_usb_in_on(true);
     a.set_log("0:10  Fichiers de l'installateur : terminé\n0:30  Démarrage de l'installateur : terminé\n0:52  SteamOS : terminé".into());
 
-    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 90, 104], meta: Some(true) };
+    let ok = Facts { storage: 128, battery: Some(82), unlocked: Some(true), rates: &[72, 80, 90, 104], meta: Some(true) };
     let bad = Facts { battery: Some(18), ..ok.clone() };
     let checks = |f: &Facts, free, net| -> Vec<CheckLine> {
         work::checks(f, Some(free), Some(net))

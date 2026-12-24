@@ -716,7 +716,7 @@ fn volts(v: u32) -> u32 {
     T.windows(2).find(|w| mv < w[1].0).map_or(100, |w| if mv <= w[0].0 { w[0].1 } else { w[0].1 + (mv - w[0].0) * (w[1].1 - w[0].1) / (w[1].0 - w[0].0) })
 }
 
-/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 90 and 104 Hz too (docs/direct-scanout.md).
+/// What the panels take, in Hz, told while Android runs; empty: not known. Samsung's take 80, 90 and 104 Hz too (docs/direct-scanout.md).
 pub fn rates(d: &scan::Device) -> &'static [u32] {
     if d.mode == scan::Mode::Android { rates_of(&tools::getprop(&d.serial, "ro.boot.panel_type")) } else { &[] }
 }
@@ -724,7 +724,7 @@ pub fn rates(d: &scan::Device) -> &'static [u32] {
 /// Meta's own init.monterey.rc says which is which: "SDC panels" and "AUO panels".
 fn rates_of(panel: &str) -> &'static [u32] {
     match panel.trim() {
-        "1TJ350" => &[72, 90, 104],
+        "1TJ350" => &[72, 80, 90, 104],
         "1HC350" => &[72],
         _ => &[],
     }
@@ -985,7 +985,7 @@ mod tests {
     #[test]
     fn the_panels_rates() {
         let line = |panel| checks(&Facts { rates: rates_of(panel), ..Default::default() }, None, None).into_iter().find(|c| c.id == "rates");
-        assert_eq!(line("1TJ350\n").unwrap().value, "72, 90, 104 Hz");
+        assert_eq!(line("1TJ350\n").unwrap().value, "72, 80, 90, 104 Hz");
         assert_eq!(line("1HC350").unwrap().value, "72 Hz");
         assert_eq!(line(""), None); // not known: nothing is said
     }
