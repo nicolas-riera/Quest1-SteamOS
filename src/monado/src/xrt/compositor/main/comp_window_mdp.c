@@ -250,6 +250,8 @@ struct warp_pipes
 	//! a frame with something drawn: its inner cells (warp_split_inner: no inset, in the picture's view), by [enum
 	//! warp_key][head-locked overlays]
 	VkPipeline comp_inner[3][2];
+	//! the cells wholly in the inset, where it alone shows (warp_split_core), by [enum warp_key][the frame holds nothing there]
+	VkPipeline comp_core[3][2];
 	//! cells of a panel read from its own texture (quest1_page_spv.h), by [nothing, a picture, a keyed picture under it][enum
 	//! warp_page_pipe]
 #define WARP_PAGE_PIPES 9
@@ -325,6 +327,8 @@ struct direct_vk
 	//! after those, the cells that show a panel read from its own texture (q1_page_split): across its edge, in it, of which the
 	//! last `page_free` where the frame holds nothing
 	uint32_t page_edge[2], page_in[2], page_free[2];
+	uint32_t ncore[2];  //!< after the inner ones: those wholly in the sharp inset (warp_split_core), of them first ncfree where the frame holds nothing
+	uint32_t ncfree[2];
 	uint32_t nfree[2];  //!< the first of the inner ones: where the frame holds nothing over the picture (q1_cover_split)
 	uint32_t ninner[2]; //!< the first of those: the inner cells (warp_split_inner), drawn with an INNER variant
 	VkCommandPool cpool;

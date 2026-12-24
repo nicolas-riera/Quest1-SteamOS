@@ -797,6 +797,28 @@ warp_split_inner(const uint8_t *mask, bool inset, uint16_t *idx, uint32_t n)
 	return lo;
 }
 
+//! Of the cells (idx, n indices) those wholly in the sharp inset, inside of where it blends into the wide view, put first (q1_soa_inner's mask).
+//! Returns how many indices they have.
+static uint32_t
+warp_split_core(const uint8_t *mask, uint16_t *idx, uint32_t n)
+{
+	uint32_t lo = 0, hi = n;
+	while (lo < hi) {
+		uint16_t *q = idx + lo;
+		if (mask[q[0]] & mask[q[1]] & mask[q[2]] & mask[q[4]] & 32) {
+			lo += 6;
+			continue;
+		}
+		hi -= 6;
+		for (int k = 0; k < 6; k++) {
+			const uint16_t t = q[k];
+			q[k] = idx[hi + k];
+			idx[hi + k] = t;
+		}
+	}
+	return lo;
+}
+
 //! Call with D->lock held, from warp_init (lens mode): what puts Steam Link VR's picture under the frame
 //! (quest1_compose_spv.h) but the pipelines (warp_compose_pipes). False without it.
 static bool
@@ -879,7 +901,7 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 	VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
 	                                           .vertexBindingDescriptionCount = 3, .pVertexBindingDescriptions = vb,
 	                                           .vertexAttributeDescriptionCount = 10, .pVertexAttributeDescriptions = va};
-	VkSpecializationMapEntry me[6] = {{5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
+	VkSpecializationMapEntry me[7] = {{5, 5 * sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {0, 0, sizeof(VkBool32)},
 	                                  {1, sizeof(VkBool32), sizeof(VkBool32)},
 	                                  {2, 2 * sizeof(VkBool32), sizeof(VkBool32)},
@@ -916,6 +938,22 @@ warp_compose_pipes(struct mdp_target *t, const VkGraphicsPipelineCreateInfo *bas
 		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_inner[k / 2][k % 2]) !=
 		    VK_SUCCESS) {
 			P->comp_inner[k / 2][k % 2] = VK_NULL_HANDLE;
+		}
+	}
+	me[6] = (VkSpecializationMapEntry){6, 6 * sizeof(VkBool32), sizeof(VkBool32)};
+	for (int k = 0; k < 6; k++) {
+		VkBool32 sv[7] = {k / 2 != WARP_KEY_NONE, VK_FALSE, (VkBool32)(k % 2), VK_TRUE, lift, k / 2 == WARP_KEY_BAKED, VK_TRUE};
+		VkSpecializationInfo si = {7, me, sizeof(sv), sv};
+		VkPipelineShaderStageCreateInfo st[2] = {
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", NULL},
+		    {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", &si},
+		};
+		VkGraphicsPipelineCreateInfo gpci = *base;
+		gpci.pStages = st;
+		gpci.pVertexInputState = &vi;
+		gpci.layout = V->comp_pl;
+		if (vk->vkCreateGraphicsPipelines(vk->device, VK_NULL_HANDLE, 1, &gpci, NULL, &P->comp_core[k / 2][k % 2]) != VK_SUCCESS) {
+			P->comp_core[k / 2][k % 2] = VK_NULL_HANDLE;
 		}
 	}
 	// the cells of a panel read from its own texture
@@ -1086,7 +1124,7 @@ warp_make_pipes(struct mdp_target *t, bool lift)
 static void
 warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 {
-	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES] = {&P->warp, &P->hud};
+	VkPipeline *all[2 + 12 + 6 + WARP_PAGE_PIPES + 6] = {&P->warp, &P->hud};
 	for (int k = 0; k < 12; k++) {
 		all[2 + k] = &P->comp[k / 4][k % 4];
 	}
@@ -1096,7 +1134,10 @@ warp_free_pipes(struct vk_bundle *vk, struct warp_pipes *P)
 	for (int k = 0; k < WARP_PAGE_PIPES; k++) {
 		all[20 + k] = &P->page[k / 3][k % 3];
 	}
-	for (int k = 0; k < 20 + WARP_PAGE_PIPES; k++) {
+	for (int k = 0; k < 6; k++) {
+		all[20 + WARP_PAGE_PIPES + k] = &P->comp_core[k / 2][k % 2];
+	}
+	for (int k = 0; k < 26 + WARP_PAGE_PIPES; k++) {
 		if (*all[k] != VK_NULL_HANDLE) {
 			vk->vkDestroyPipeline(vk->device, *all[k], NULL);
 		}
@@ -1126,6 +1167,7 @@ warp_lift_ready(struct mdp_target *t)
 	}
 	for (int k = 0; k < 6; k++) {
 		ok = ok && (off->comp_inner[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_inner[k / 2][k % 2] != VK_NULL_HANDLE);
+		ok = ok && (off->comp_core[k / 2][k % 2] == VK_NULL_HANDLE || on->comp_core[k / 2][k % 2] != VK_NULL_HANDLE);
 	}
 	V->lift_made = ok;
 	V->lift_failed = !ok;
