@@ -5,6 +5,8 @@
 #   try.sh check                  what the engine finds here: CPU, seccomp, OpenXR (no game, no panels needed)
 #   OURS=FOLDER try.sh gles       does the headset's own OpenGL ES driver carry a game, step by step (docs/quest-games.md)
 #   try.sh run APP [SECONDS]      APP: hello-gl, hello-vk (Khronos' hello_xr: OpenXR), quake (QuakeQuest: VrApi)
+#   OURS=FOLDER try.sh dump APP [SECONDS]   the same, and some of its pictures as files, read at each place they pass on their
+#                                 way to SteamVR; ends with the path of an archive of them and the logs
 #   try.sh clean                  delete all of it
 #   OURS=FOLDER try.sh ...        the same with our own engine (src/questgames): FOLDER holds encore-engine
 #
@@ -64,6 +66,7 @@ environment() {
 	export QUEST1_STEAMVR_COMPAT=1 QUEST1_VKSHIM_EMULATE=1
 	export XR_RUNTIME_JSON=/opt/steamvr/steamxr_linuxarm64.json
 	export VENTURE_DATA_DIR=$D/data VENTURE_HEADSET=quest VENTURE_MIRROR=off VENTURE_PASSTHROUGH=0 VENTURE_LOG_LEVEL=${LEVEL:-1}
+	export VENTURE_RESOLUTION=1216x1344 VENTURE_FRAME_RATE=72 # what the headset tells its games (src/questgames, cli.cpp)
 }
 
 run() { # name seconds
@@ -87,7 +90,24 @@ run() { # name seconds
 	done
 	wait $pid || code=$?
 	echo "exit $code, lowest available $low MB, $cpu s of CPU; $log, $D/logs/$1.out"
-	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+	[ -z "${VENTURE_XR_DUMP_DIR:-}" ] || return 0
+	grep -E "^ *[0-9.]+ +[0-9]+ (E|W) |frame-path|blob cache|black one behind|drawn at its geometry|Own driver|Foveation|Frames submitted|Multiview|\[facts\]|engine |Host |ANGLE|Vulkan|first frame|Exit code" "$log" | cut -c1-300 | head -80
+}
+
+# Where a black picture was still one: "Look" (src/questgames, native_gles_look.cpp) and the engine's own files of what SteamVR was handed.
+dump() { # name seconds
+	local to=$D/dump/$1
+	rm -rf "$to" "$to.tar.gz"
+	mkdir -p "$to"
+	VENTURE_XR_DUMP_DIR=$to VENTURE_XR_DUMP_EVERY=600 run "$1" "${2:-45}" || true
+	cp "$D/logs/$1.log" "$D/logs/$1.out" "$to/" 2>/dev/null || true
+	grep -E " E | W \[gles\]|Look|black one behind|drawn at its geometry|Layer |layers arrangement|Eye routing|Presentation formats|Frames submitted|frame-path|blob cache" \
+		"$D/logs/$1.log" | cut -c1-330 | head -70
+	echo "--- the last frame written:"
+	tail -1 "$to/layers.jsonl" 2>/dev/null | cut -c1-900
+	tar -C "$D/dump" -czf "$to.tar.gz" "$1"
+	rm -rf "$to"
+	ls -la "$to.tar.gz"
 }
 
 # Every check in one process, a line at a time. If a driver ends it (134, 139), the ways to share after that one are tried in others, and
@@ -115,6 +135,7 @@ get) get ;;
 check) (environment; mkdir -p "$D/data"; timeout 60 "$E/$RUN" --host-check) ;;
 gles) gles ;;
 run) run "${2:?hello-gl, hello-vk or quake}" "${3:-40}" ;;
+dump) dump "${2:?hello-gl, hello-vk or quake}" "${3:-45}" ;;
 clean) rm -rf "$D" ;;
-*) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
+*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac

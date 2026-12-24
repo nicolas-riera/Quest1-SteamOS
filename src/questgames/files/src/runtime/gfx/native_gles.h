@@ -48,6 +48,8 @@ bool drawn_into(std::uint32_t layers);
 // The memory of a GL texture, seen as a Vulkan image too.
 struct Storage {
   Shape shape;
+  GLuint texture = 0;  // the name it was first given to, and that one's target
+  GLenum target = 0;
   VkImage image{};
   VkImage srgb{};  // the same bytes read as sRGB, for a UNORM texture that holds encoded colours; may be missing
   VkDeviceMemory memory{}, srgb_memory{};
@@ -64,7 +66,8 @@ bool shares(const Shape& shape);
 bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::uint32_t levels, bool bottom_up,
           std::string* error, std::uint32_t to_layer = 0);
 // What is submitted to the shared Vulkan queue from here on waits for what the current context drew.
-bool hand_over(std::string* error);
+// `drawn`: a picture that is among it.
+bool hand_over(std::string* error, const Storage* drawn = nullptr);
 // Every copy so far is done.
 void finish();
 

@@ -125,7 +125,7 @@ XrResult NativeTextures::stage(std::uint32_t name, GLenum target, const ImageDes
   if (it == staging_.end()) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
   for (std::uint32_t i = 0; i < it->second.size(); ++i) copy_layers(name, target, d, 1, i, 1, it->second[i].name, GL_TEXTURE_2D);
   std::string error;
-  if (!native::hand_over(&error)) return failed("Handing a picture to Vulkan: " + error);
+  if (!native::hand_over(&error, it->second.empty() ? nullptr : it->second[0].storage.get())) return failed("Handing a picture to Vulkan: " + error);
   slot.layouts.assign(it->second.size(), VK_IMAGE_LAYOUT_GENERAL);
   slot.staged = true;
   return XR_SUCCESS;

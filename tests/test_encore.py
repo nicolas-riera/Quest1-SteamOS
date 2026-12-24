@@ -328,7 +328,7 @@ def test_every_word_the_app_shows_exists_and_no_other(root):
 
 # --- the engine's folder
 def test_the_rules_of_encore_cli(build_native):
-    exe = build_native('#include "encore/rules.h"\n#include <cassert>\n#include <string>\n' + r"""
+    exe = build_native('#include "encore/rules.h"\n#include "encore/outcome.h"\n#include <cassert>\n#include <string>\n' + r"""
     int main() {
         using namespace encore;
         assert(app_id("2448060205267927") && !app_id("") && !app_id("0123456") && !app_id("12a45") && !app_id("1234"));
@@ -347,6 +347,21 @@ def test_the_rules_of_encore_cli(build_native):
         assert(is("ANGLE: GL_OUT_OF_MEMORY (x)", "memory") && is("anything else", "stopped"));
         for (auto word : kErrors) assert(!word.empty());
         assert(added_by_our_layer("VK_KHR_timeline_semaphore") && !added_by_our_layer("VK_KHR_multiview"));
+        // Vulkan's extensions, each once (Android 10's loader writes past its heap otherwise), in their order
+        const std::string again = "VK_a"; // another pointer to the same name
+        const char* names[] = {"VK_b", "VK_a", again.c_str(), "VK_c", "VK_b"};
+        const auto once = each_once(5, names);
+        assert(once.size() == 3 && once[0] == names[0] && once[1] == names[1] && once[2] == names[3] && each_once(0, nullptr).empty());
+        // panels alone on SteamVR get black behind them; a frame with eyes, an empty one, one over the room and another runtime do not
+        assert(wants_black_behind(true, true, 1, false) && !wants_black_behind(true, true, 2, true));
+        assert(!wants_black_behind(true, true, 0, false) && !wants_black_behind(true, false, 1, false) && !wants_black_behind(false, true, 1, false));
+        // the status of a game that says 0 after it was refused a texture and showed nothing
+        Outcome o;
+        assert(o.status(0) == 0 && o.status(7) == 7);
+        o.refused = true;
+        assert(o.status(0) == Outcome::kNoPicture && o.status(7) == 7);
+        o.frames = 1;
+        assert(o.status(0) == 0);
         // pictures: Meta's delivery servers over https, nothing else
         for (auto url : {"https://scontent-cdg4-1.oculuscdn.com/v/a.webp?stp=dst-webp&oh=1", "https://scontent.xx.fbcdn.net/x"})
             assert(picture_address(url));
@@ -384,6 +399,20 @@ def test_what_a_game_sees_of_the_headsets_own_driver(build_native):
         const auto back = read_found(text, "a-1");
         assert(back && back->sharing == f.sharing && back->drawn_fd && !back->done_fd && back->single && back->layered);
         assert(!back->foveated && back->resolves == Found::one_view && read_found(write_found({}, "e"), "e")->sharing[0] == -1);
+        // a texel in 8 bits: half floats (1, 0.5, 2, a negative one) and ten bits a channel
+        const std::uint8_t half[8] = {0, 0x3c, 0, 0x38, 0, 0x40, 0, 0xbc}, ten[4] = {0xff, 0x03, 0x00, 0xc0};
+        assert((eight_bits(2, half) == std::array<std::uint8_t, 4>{255, 128, 255, 0}));
+        assert((eight_bits(3, ten) == std::array<std::uint8_t, 4>{255, 0, 0, 255}));
+        // where a picture went black
+        std::uint8_t texels[16 * 16 * 4] = {};
+        const Seen black = look_at(texels, 16, 16), nothing;
+        for (int i = 0; i < 16 * 8; ++i) texels[i * 4 + 1] = 200;
+        const Seen lit = look_at(texels, 16, 16);
+        assert(lit.lit == 50 && lit.points[1][1] == 200 && lit.points[3][1] == 0 && lit.mean > 33 && lit.mean < 34 && black.lit == 0);
+        const auto is = [](const char* a, std::string_view b) { return std::string_view(a).find(b) != std::string_view::npos; };
+        assert(is(verdict(black, black, black), "the game drew it black") && is(verdict(lit, black, black), "Vulkan does not see"));
+        assert(is(verdict(lit, lit, black), "the copy into SteamVR's image is black") && is(verdict(lit, lit, lit), "SteamVR has the picture"));
+        assert(is(verdict(lit, lit, nothing), "as far as it was read") && is(verdict(black, lit, lit), "more than OpenGL"));
         std::uint8_t row[64 * 4] = {};
         for (int i = 0; i < 64; ++i) row[i * 4] = i & 1 ? 255 : 0;
         assert(stripes_left(row, 64) == 100);
@@ -444,7 +473,7 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     subprocess.run(["gcc", "-shared", "-fPIC", "-o", tmp_path / "libhybris-common.so.1", test / "hybris.c", "-ldl"], check=True)
     subprocess.run(["g++", "-std=c++20", "-O1", "-DVK_NO_PROTOTYPES", "-I", test, "-I", runtime, *headers, "-o", tmp_path / "x",
                     test / "exchange.cpp", runtime / "gfx/native_gles.cpp", runtime / "gfx/native_gles_check.cpp",
-                    runtime / "gfx/native_gles_share.cpp", "-rdynamic", "-ldl"], check=True)
+                    runtime / "gfx/native_gles_share.cpp", runtime / "gfx/native_gles_look.cpp", "-rdynamic", "-ldl"], check=True)
     env = dict(os.environ, DATA=str(tmp_path), LD_LIBRARY_PATH=str(tmp_path), VK_ICD_FILENAMES=str(icd), LIBGL_ALWAYS_SOFTWARE="1",
                EGL_PLATFORM="surfaceless")
     run = subprocess.run([tmp_path / "x"], env=env, capture_output=True, text=True, timeout=60)
@@ -460,10 +489,17 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert again.returncode == 0 and "multiview, two layers" not in again.stdout and "order kept by a sync file and a sync file" in again.stdout
     # with gralloc buffers, played: the best way, and none is left over; every way is right in the end
     (tmp_path / "own-gles.found").unlink()
-    run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1"), capture_output=True, text=True, timeout=60)
+    run = subprocess.run([tmp_path / "x"], env=dict(env, GRALLOC="1", ALL="1", VENTURE_XR_DUMP_DIR=str(tmp_path / "dump")),
+                         capture_output=True, text=True, timeout=90)
     assert run.returncode == 0 and run.stdout.endswith("OK\n"), run.stdout + run.stderr
     assert "shared as: a gralloc buffer, compressed; two layers: a gralloc buffer, compressed" in run.stdout
     assert "NOT ok" not in run.stdout.replace("NOT ok  foveation", "") and "way 6" in run.stdout
+    assert "the copy into SteamVR's picture, RGBA8 read as sRGB, 2 layers, turned over, smaller" in run.stdout
+    # looked at (native_gles_look.cpp): three pictures of two layers, at three places, upright
+    assert run.stdout.count("SteamVR has the picture") == 6 and "WARNING Look" not in run.stdout
+    assert len(list((tmp_path / "dump").iterdir())) == 18
+    pictures = [(tmp_path / "dump" / ("look-10-0-%s.ppm" % n)).read_bytes() for n in ("1-game", "2-shared", "3-steamvr")]
+    assert pictures[0].startswith(b"P6\n32 24\n255\n\0\0\0") and pictures[0] == pictures[1] == pictures[2]
     # three starts that ended before a picture: each begins a way further, the fourth leaves the driver alone
     engine = (tmp_path / "own-gles.found").read_text().split(" ", 1)[1]
     for failed, way in ((1, "a gralloc buffer, compressed, of one format"), (2, "Vulkan's memory, compressed, dedicated")):
@@ -475,6 +511,33 @@ def test_opengls_pictures_reach_vulkan(tmp_path):
     assert run.returncode == 77 and "left alone" in run.stdout
     off = subprocess.run([tmp_path / "x"], env=dict(env, ENCORE_GLES="angle"), capture_output=True, text=True, timeout=60)
     assert off.returncode == 77 and "not asked for" in off.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux's processes")
+def test_the_javas_tools_start_out_of_the_games_addresses(build_native):
+    """encore/fixed_addresses.h: what is started lies where it lay before, and this process's own setting is put back."""
+    exe = build_native('#include "encore/fixed_addresses.h"\n' + r"""
+    #include <cassert>
+    #include <cstdio>
+    #include <spawn.h>
+    #include <sys/wait.h>
+    extern char** environ;
+    int main(int n, char** args) {
+        if (n > 1) return std::printf("%p %p\n", (void*)&std::printf, (void*)&main) < 0;
+        const int before = personality(0xffffffff);
+        for (int i = 0; i < 4; ++i) {
+            const encore::FixedAddresses fixed;
+            char* child[] = {args[0], (char*)"child", nullptr};
+            pid_t pid;
+            int status = 1;
+            assert(!posix_spawn(&pid, args[0], nullptr, nullptr, child, environ) && waitpid(pid, &status, 0) == pid && !status);
+        }
+        assert(personality(0xffffffff) == before);
+    }""", lang="c++", flags=["-std=c++20", "-I" + str(GAMES / "files/src")])
+    run = subprocess.run([exe], check=True, capture_output=True, text=True, timeout=10)
+    assert len(run.stdout.splitlines()) == 4 and len(set(run.stdout.splitlines())) == 1, run.stdout
+    patch = (GAMES / "patches/07-steamvr.patch").read_text(encoding="utf-8")
+    assert re.search(r"^\+.*FixedAddresses", patch, re.M)
 
 
 def test_the_engine_says_whose_it_is():

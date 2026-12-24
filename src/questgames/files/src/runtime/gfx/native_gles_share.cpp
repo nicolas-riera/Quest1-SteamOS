@@ -242,6 +242,7 @@ std::shared_ptr<Storage> allocate_in(int way, GLenum target, const Shape& shape)
   if (way < 0 || way >= int(std::size(kSharings))) stop("no way to share this format");
   auto out = std::make_shared<Storage>();
   out->shape = shape;
+  out->target = target;
   const auto& how = kSharings[way];
   (how.gralloc ? from_gralloc : from_memory)(*out, target, format, how);
   submit([&](VkCommandBuffer c) {

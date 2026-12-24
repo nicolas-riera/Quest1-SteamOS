@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace encore {
 // Every word that "error" can be; the app has a sentence for each, in every language.
@@ -65,6 +66,22 @@ constexpr bool added_by_our_layer(std::string_view extension) {
                                 "VK_KHR_image_format_list", "VK_EXT_provoking_vertex"})
     if (extension == name) return true;
   return false;
+}
+
+// The names of a list, each once, in their order. Android 10's libvulkan writes past the end of its own list when a name comes twice (its
+// CreateInfoWrapper::SanitizeExtensions makes room for as many names as the driver has, and writes one for each that it is given):
+// the engine's list and the one that SteamVR adds to it share some, and the heap was spoilt (headset, 2026-12-24).
+inline std::vector<const char*> each_once(std::uint32_t count, const char* const* names) {
+  std::vector<const char*> out;
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (names[i] && std::ranges::none_of(out, [&](const char* n) { return std::string_view(n) == names[i]; })) out.push_back(names[i]);
+  return out;
+}
+
+// --- SteamVR's compositor
+// A frame of panels alone needs something for the eyes below them (runtime/xr/backdrop.h). One without layers is left as it is: black already.
+constexpr bool wants_black_behind(bool steamvr, bool opaque, std::uint32_t layers, bool has_eyes) {
+  return steamvr && opaque && layers && !has_eyes;
 }
 
 // --- the games' pictures

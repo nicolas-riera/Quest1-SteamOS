@@ -19,37 +19,6 @@ using Clock = std::chrono::steady_clock;
 double ms_since(Clock::time_point begin) { return std::chrono::duration<double, std::milli>(Clock::now() - begin).count(); }
 
 // --- reading an image back
-struct Buffer {
-  VkBuffer buffer{};
-  VkDeviceMemory memory{};
-  std::uint8_t* bytes = nullptr;
-  explicit Buffer(VkDeviceSize size) {
-    const auto device = gpu_device_state().device;
-    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.size = size;
-    info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    check(vk.CreateBuffer(device, &info, nullptr, &buffer), "vkCreateBuffer");
-    VkMemoryRequirements need{};
-    vk.GetBufferMemoryRequirements(device, buffer, &need);
-    const VkMemoryAllocateInfo allocation{
-        VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, need.size,
-        vk.type(need.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)};
-    check(vk.AllocateMemory(device, &allocation, nullptr, &memory), "vkAllocateMemory");
-    check(vk.BindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
-    void* mapped = nullptr;
-    check(vk.MapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
-    bytes = static_cast<std::uint8_t*>(mapped);
-    std::memset(bytes, 0x5a, size);
-  }
-  ~Buffer() {
-    if (buffer) vk.DestroyBuffer(gpu_device_state().device, buffer, nullptr);
-    if (memory) vk.FreeMemory(gpu_device_state().device, memory, nullptr);
-  }
-};
-void to_host(VkCommandBuffer c) {
-  const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-  vk.CmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-}
 // Pieces of an image that OpenGL drew in, one after the other, as Vulkan sees them.
 void read(const Storage& s, VkImage image, std::vector<VkBufferImageCopy>& pieces, Buffer& to) {
   submit([&](VkCommandBuffer c) {
@@ -218,10 +187,10 @@ GLuint program(const char* vertex, const char* fragment) {
   if (!ok) stop("a program does not link");
   return p;
 }
-void draw(const char* vertex, const char* fragment) {
+void draw(const char* vertex, const char* fragment, int times = 1) {
   const GLuint p = program(vertex, fragment);
   gl<PFNGLUSEPROGRAMPROC>("glUseProgram")(p);
-  gl<PFNGLDRAWARRAYSPROC>("glDrawArrays")(GL_TRIANGLES, 0, 3);
+  for (int i = 0; i < times; ++i) gl<PFNGLDRAWARRAYSPROC>("glDrawArrays")(GL_TRIANGLES, 0, 3);
   gl<PFNGLUSEPROGRAMPROC>("glUseProgram")(0);
   gl<PFNGLDELETEPROGRAMPROC>("glDeleteProgram")(p);
   check_gl("drawing");
@@ -272,14 +241,46 @@ void multisampled() {
   compare(*t.storage);
 }
 // Stripes a pixel wide: where the driver draws fewer pixels they blur. How many are left, in the middle of the lens and at the edge.
-std::string foveated(bool shared) {
+//
+// Drawn as a game draws: with a depth buffer, both cleared, many draws. A lone triangle is a frame that this driver draws straight into
+// memory, without the tiles that are what foveation makes smaller (headset, 2026-12-24: every stripe was there, everywhere).
+std::string foveated(bool shared, int samples, bool ask_for_tiles = false) {
   Texture t(2, VK_FORMAT_R8G8B8A8_UNORM, shared ? -1 : -2);
   const Fov eye{-.785f, .785f, .785f, -.785f};
   if (const auto e = foveate_now(t.name, 2, -1, 3, {eye, eye}); e != GL_NO_ERROR) stop(std::format("GL error {:#x} setting it", e));
-  gl<PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC>("glFramebufferTextureMultiviewOVR")(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, t.name,
-                                                                                0, 0, 2);
+  GLint has = 0, points = 0;
+  const auto ask = gl<PFNGLGETTEXPARAMETERIVPROC>("glGetTexParameteriv");
+  ask(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_FOVEATED_FEATURE_QUERY_QCOM, &has);
+  ask(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_FOVEATED_NUM_FOCAL_POINTS_QUERY_QCOM, &points);
+  gl_error();
+  struct Depth {
+    GLuint name = 0;
+    ~Depth() {
+      if (name) reinterpret_cast<PFNGLDELETETEXTURESPROC>(proc("glDeleteTextures"))(1, &name);
+    }
+  } depth;
+  gl<PFNGLGENTEXTURESPROC>("glGenTextures")(1, &depth.name);
+  gl<PFNGLBINDTEXTUREPROC>("glBindTexture")(GL_TEXTURE_2D_ARRAY, depth.name);
+  gl<PFNGLTEXSTORAGE3DPROC>("glTexStorage3D")(GL_TEXTURE_2D_ARRAY, 1, GL_DEPTH_COMPONENT24, kWidth, kHeight, 2);
+  for (auto [point, name] : {std::pair{GLenum(GL_COLOR_ATTACHMENT0), t.name}, std::pair{GLenum(GL_DEPTH_ATTACHMENT), depth.name}})
+    if (samples > 1)
+      gl<PFNGLFRAMEBUFFERTEXTUREMULTISAMPLEMULTIVIEWOVRPROC>("glFramebufferTextureMultisampleMultiviewOVR")(GL_DRAW_FRAMEBUFFER, point, name, 0,
+                                                                                                           samples, 0, 2);
+    else
+      gl<PFNGLFRAMEBUFFERTEXTUREMULTIVIEWOVRPROC>("glFramebufferTextureMultiviewOVR")(GL_DRAW_FRAMEBUFFER, point, name, 0, 0, 2);
   t.complete();
-  draw(kMultiviewVertex, kStripes);
+  const auto hint = gl<PFNGLHINTPROC>("glHint");
+  if (ask_for_tiles) {
+    hint(GL_BINNING_CONTROL_HINT_QCOM, GL_GPU_OPTIMIZED_QCOM);
+    check_gl("GL_BINNING_CONTROL_HINT_QCOM");
+  }
+  gl<PFNGLENABLEPROC>("glEnable")(GL_DEPTH_TEST);
+  gl<PFNGLDEPTHFUNCPROC>("glDepthFunc")(GL_LEQUAL);
+  gl<PFNGLCLEARCOLORPROC>("glClearColor")(0, 0, 0, 1);
+  gl<PFNGLCLEARPROC>("glClear")(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  draw(kMultiviewVertex, kStripes, 40);
+  gl<PFNGLDISABLEPROC>("glDisable")(GL_DEPTH_TEST);
+  if (ask_for_tiles) hint(GL_BINNING_CONTROL_HINT_QCOM, GL_DONT_CARE);
   std::vector<std::uint8_t> row(kWidth * 4);
   if (shared) {
     std::vector<VkBufferImageCopy> pieces(1);
@@ -290,14 +291,16 @@ std::string foveated(bool shared) {
     read(*t.storage, t.storage->image, pieces, seen);
     std::memcpy(row.data(), seen.bytes, row.size());
   } else {
-    gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, 0);
-    gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, t.framebuffer);
+    GLuint other = 0;
+    gl<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers")(1, &other);
+    gl<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, other);
     t.attach(1);
     gl<PFNGLREADPIXELSPROC>("glReadPixels")(0, kHeight / 2, kWidth, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+    gl<PFNGLDELETEFRAMEBUFFERSPROC>("glDeleteFramebuffers")(1, &other);
     check_gl("glReadPixels");
   }
   const int middle = stripes_left(row.data() + (kWidth / 2 - 64) * 4, 128), edge = stripes_left(row.data() + 4 * 4, 64);
-  const auto text = std::format("{} % of the stripes in the middle, {} % at the edge", middle, edge);
+  const auto text = std::format("{} % of the stripes in the middle, {} % at the edge (features {:#x}, focal points {})", middle, edge, has, points);
   if (middle <= 95 || edge >= 60) stop("it is not foveated: " + text);
   return text;
 }
@@ -352,6 +355,39 @@ struct Target {  // as SteamVR's
     if (memory) vk.FreeMemory(gpu_device_state().device, memory, nullptr);
   }
 };
+
+// The copy as it goes to SteamVR: turned over or not, smaller or not, read as sRGB or not. Every quarter is where it should be.
+void copied(VkFormat format, std::uint32_t layers, bool bottom_up, bool smaller) {
+  Texture t(layers, format);
+  clear_quarters(t, layers);
+  const VkExtent2D size = smaller ? VkExtent2D{kWidth * 3 / 4, kHeight * 3 / 4} : VkExtent2D{kWidth, kHeight};
+  Target to(VK_FORMAT_R8G8B8A8_SRGB, size.width, size.height, VK_SAMPLE_COUNT_1_BIT,
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+  std::string why;
+  if (!copy(*t.storage, format == VK_FORMAT_R8G8B8A8_UNORM, to.image, size, 1, bottom_up, &why)) stop(why);
+  std::vector<VkBufferImageCopy> places;
+  for (std::uint32_t layer = 0; layer < layers; ++layer)
+    for (int q = 0; q < 4; ++q) {
+      VkBufferImageCopy r{};
+      r.bufferOffset = places.size() * 4;
+      r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
+      r.imageOffset = {std::int32_t(size.width) * (1 + q % 2 * 2) / 4, std::int32_t(size.height) * (1 + q / 2 * 2) / 4, 0};
+      r.imageExtent = {1, 1, 1};
+      places.push_back(r);
+    }
+  Buffer seen(places.size() * 4);
+  submit([&](VkCommandBuffer c) {
+    barrier(c, to.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 1, layers);
+    vk.CmdCopyImageToBuffer(c, to.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, seen.buffer, std::uint32_t(places.size()), places.data());
+    to_host(c);
+  }, false, false, true);
+  for (std::size_t i = 0; i < places.size(); ++i) {
+    const auto* c = kColours[i / 4][bottom_up ? i % 4 ^ 2 : i % 4];
+    const auto* p = seen.bytes + i * 4;
+    if (std::memcmp(p, c, 3))
+      stop(std::format("layer {} quarter {}: {:02x}{:02x}{:02x} for {:02x}{:02x}{:02x}", i / 4, i % 4, p[0], p[1], p[2], c[0], c[1], c[2]));
+  }
+}
 
 // --- a Vulkan game's eyes: two views in one pass, four samples, resolved as the pass ends. `drawn`: with a triangle, or cleared alone.
 std::string vulkan_eyes(bool drawn, VkSampleCountFlagBits samples) {
@@ -566,7 +602,7 @@ void check_everything(Found& found, int first, bool all) {
   sharing = found.sharing;
   if (sharing[0] < 0 || sharing[1] < 0) {
     // (nothing below can be tried, but for what OpenGL does alone)
-    if (all) line("foveation, high, on OpenGL's own texture", [] { return foveated(false); });
+    if (all) line("foveation, high, on OpenGL's own texture", [] { return foveated(false, 1); });
     stop("Vulkan and OpenGL do not see the same picture in one memory, in any way");
   }
   const std::uint32_t layers = sharing[4] < 0 || sharing[5] < 0 ? 1 : 2;
@@ -584,6 +620,13 @@ void check_everything(Found& found, int first, bool all) {
     if (!ways.done_fd) stop("vkGetSemaphoreFdKHR gives none within 100 ms of vkQueueSubmit");
     return std::format("{} had to be asked for again, {:.2f} ms at worst", waited.again, waited.worst_ms);
   });
+  if (all)
+    for (auto [format, name] : {std::pair{VK_FORMAT_R8G8B8A8_SRGB, "sRGB8"}, std::pair{VK_FORMAT_R8G8B8A8_UNORM, "RGBA8 read as sRGB"}})
+      for (std::uint32_t n = 1; n <= layers; ++n)
+        for (int how = 0; how < 4; ++how)
+          line(std::format("the copy into SteamVR's picture, {}, {} layer{}{}{}", name, n, n > 1 ? "s" : "", how & 1 ? ", turned over" : "",
+                           how & 2 ? ", smaller" : ""),
+               none([&, format = format] { copied(format, n, how & 1, how & 2); }));
   if (all) line("that frame, by the order kept", [&] {
     Target to(VK_FORMAT_R8G8B8A8_SRGB, kWidth, kHeight, VK_SAMPLE_COUNT_1_BIT,
               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -602,8 +645,14 @@ void check_everything(Found& found, int first, bool all) {
   found.layered = line("multiview, two layers", none([] { multiview(0); }));
   found.layered &= line("multiview, two layers, 4 samples rendered to the texture", none([] { multiview(4); }));
   found.single = line("4 samples rendered to a texture of one layer", none(multisampled));
-  if (all) line("foveation, high, on OpenGL's own texture", [] { return foveated(false); });
-  found.foveated = line("foveation, high, on the shared one", [] { return foveated(true); });
+  if (all) {
+    line("foveation, high, on OpenGL's own texture", [] { return foveated(false, 1); });
+    line("foveation, high, on OpenGL's own texture, 4 samples", [] { return foveated(false, 4); });
+    line("foveation, high, on OpenGL's own texture, tiles asked for", [] { return foveated(false, 1, true); });
+    line("foveation, high, on OpenGL's own texture, 4 samples, tiles asked for", [] { return foveated(false, 4, true); });
+    line("foveation, high, on the shared one", [] { return foveated(true, 1); });
+  }
+  found.foveated = line("foveation, high, on the shared one, 4 samples", [] { return foveated(true, 4); });
   gl_error();
 }
 }  // namespace venture::gfx::native_gles

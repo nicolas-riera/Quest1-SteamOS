@@ -101,6 +101,62 @@ inline FocalPoint focal_point(const Foveation& f, const std::array<float, 4>& fo
   const float rx = 2 * std::tan(f.x_degrees * degree) / width, ry = 2 * std::tan(f.y_degrees * degree) / height;
   return {-(left + right) / width, -(up + down) / height, std::sqrt(f.gain) / rx, std::sqrt(f.gain) / ry, f.gain - 1};
 }
+// A texel of a format as native_gles_share.cpp numbers them (sRGB8, RGBA8, RGBA16F, RGB10_A2), as the drivers store it, in 8 bits.
+inline std::array<std::uint8_t, 4> eight_bits(int format, const std::uint8_t* bytes) {
+  if (format < 2) return {bytes[0], bytes[1], bytes[2], bytes[3]};
+  std::array<std::uint8_t, 4> out{};
+  if (format == 3) {
+    const std::uint32_t all = bytes[0] | bytes[1] << 8 | bytes[2] << 16 | std::uint32_t(bytes[3]) << 24;
+    return {std::uint8_t((all & 1023) >> 2), std::uint8_t((all >> 10 & 1023) >> 2), std::uint8_t((all >> 20 & 1023) >> 2),
+            std::uint8_t((all >> 30) * 85)};
+  }
+  for (std::size_t i = 0; i < 4; ++i) {
+    const int half = bytes[i * 2] | bytes[i * 2 + 1] << 8, exponent = half >> 10 & 31;
+    const float value = std::ldexp(float((half & 1023) + (exponent ? 1024 : 0)), (exponent ? exponent : 1) - 25);
+    out[i] = half >> 15 ? 0 : std::uint8_t(std::min(value, 1.f) * 255 + .5f);  // (infinities are 1)
+  }
+  return out;
+}
+
+// What native_gles_look.cpp found in one picture, at three places on its way: OpenGL's texture, the same memory in Vulkan, SteamVR's image.
+struct Seen {
+  bool there = false;  // it could be read
+  std::array<std::array<std::uint8_t, 4>, 5> points{};  // the middle, then the middles of the quarters
+  double mean = 0;     // of all channels but alpha, 0 to 255
+  int lit = 0;         // percent of the texels that are not black
+};
+// `rgba`: width x height texels of 8 bits a channel.
+inline Seen look_at(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height) {
+  Seen s;
+  s.there = true;
+  const std::uint32_t at[5][2] = {{2, 2}, {1, 1}, {3, 1}, {1, 3}, {3, 3}};
+  for (std::size_t i = 0; i < 5; ++i) {
+    const auto* p = rgba + (std::size_t(height * at[i][1] / 4) * width + width * at[i][0] / 4) * 4;
+    s.points[i] = {p[0], p[1], p[2], p[3]};
+  }
+  std::uint64_t sum = 0, lit = 0;
+  const std::size_t n = std::size_t(width) * height;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto* p = rgba + i * 4;
+    sum += p[0] + p[1] + p[2];
+    lit += std::max({p[0], p[1], p[2]}) > 8;
+  }
+  s.mean = n ? double(sum) / double(n) / 3 : 0;
+  s.lit = n ? int(lit * 100 / n) : 0;
+  return s;
+}
+inline const char* verdict(const Seen& game, const Seen& shared, const Seen& steamvr) {
+  const auto black = [](const Seen& s) { return s.there && s.lit == 0 && s.mean < 1; };
+  const auto far = [](const Seen& a, const Seen& b) { return a.there && b.there && std::abs(a.mean - b.mean) > 16; };
+  if (black(game) && !black(shared) && shared.there) return "Vulkan sees more than OpenGL does";
+  if (black(game)) return "the game drew it black";
+  if (black(shared)) return "Vulkan does not see what OpenGL drew";
+  if (far(game, shared)) return "Vulkan sees another picture than OpenGL";
+  if (black(steamvr)) return "the copy into SteamVR's image is black";
+  if (far(shared, steamvr)) return "SteamVR's image is another picture";
+  if (!steamvr.there) return "there, as far as it was read";
+  return "SteamVR has the picture";
+}
 inline float density(const FocalPoint& p, float x, float y) {
   const float dx = (x - p.x) * p.gain_x, dy = (y - p.y) * p.gain_y;
   return 1 / std::max(dx * dx + dy * dy - p.area, 1.f);

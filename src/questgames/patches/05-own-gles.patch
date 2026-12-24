@@ -51,6 +51,19 @@ diff --git a/src/runtime/gfx/angle.cpp b/src/runtime/gfx/angle.cpp
    if (!queue_lock || !queue_unlock) return false;
    queue_lock(display);
    return true;
+diff --git a/src/runtime/gfx/blob_cache.cpp b/src/runtime/gfx/blob_cache.cpp
+--- a/src/runtime/gfx/blob_cache.cpp
++++ b/src/runtime/gfx/blob_cache.cpp
+@@ -231,7 +231,8 @@ namespace {
+ // pipeline cache into chunks of that size). The total is raised from AOSP's
+ // 2 MiB: Vader Immortal's full set is 1,586 blobs and 8.7 MiB (largest blob
+ // 16.4 KiB), so 64 MiB holds about seven times that before evicting.
+-constexpr BlobStore::Limits kLimits{12 * 1024, 64 * 1024, 64u << 20};
++// Encore: this driver gives a program whole, not in ANGLE's pieces, and one of a big engine may be more than 64 KiB: 1 MiB
++constexpr BlobStore::Limits kLimits{12 * 1024, 1024 * 1024, 64u << 20};
+ // AOSP deferredSaveDelay is 4 s; also bound how long a busy stream of new
+ // programs can postpone the write.
+ constexpr auto kQuiet = std::chrono::seconds(4);
 diff --git a/src/runtime/gfx/dispatch.cpp b/src/runtime/gfx/dispatch.cpp
 --- a/src/runtime/gfx/dispatch.cpp
 +++ b/src/runtime/gfx/dispatch.cpp
@@ -82,7 +95,15 @@ diff --git a/src/runtime/gfx/dispatch.cpp b/src/runtime/gfx/dispatch.cpp
 diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
 --- a/src/runtime/gfx/gpu_device.cpp
 +++ b/src/runtime/gfx/gpu_device.cpp
-@@ -50,6 +50,7 @@ std::optional<VkResult> device_creation_result;
+@@ -8,6 +8,7 @@
+ #include "gfx/angle_callbacks.h"
+ #include "gfx/pipeline_trace.h"
+ #include "gfx/gpu_device_internal.h"
++#include "encore/rules.h"
+ #include "gfx/queue_probe.h"
+ #include "gfx/robust_access.h"
+ #include "gfx/shared_image.h"
+@@ -50,6 +51,7 @@ std::optional<VkResult> device_creation_result;
  bool device_through_xr = false;
  PFN_vkGetInstanceProcAddr angle_loader = nullptr;
  bool unified_image_layouts = false;
@@ -90,7 +111,38 @@ diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
  PFN_vkGetInstanceProcAddr loader() {
    if (angle_loader) return angle_loader;
    static auto fn =
-@@ -619,6 +620,11 @@ VkResult create_device(VkPhysicalDevice physical,
+@@ -246,9 +248,13 @@ VkResult VKAPI_CALL record_instance(const VkInstanceCreateInfo* ci,
+                                     VkInstance* out) {
+   try {
+     std::vector<std::string> names;
+-    remember(names, ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
++    // Encore: SteamVR has added its own list to ours by now, with names that are in both (encore/rules.h)
++    const auto once = encore::each_once(ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
++    remember(names, std::uint32_t(once.size()), once.data());
+     // Venture asks for no layers here: any are the host XR stack's.
+     auto final = *ci;
++    final.enabledExtensionCount = std::uint32_t(once.size());
++    final.ppEnabledExtensionNames = once.data();
+     xr::HostAddedVulkanLayers layers;
+     if (instance_through_xr) layers = xr::leave_out_host_added_vulkan_layers(final, "Venture's shared Vulkan instance");
+     auto r = vk<PFN_vkCreateInstance>(nullptr, "vkCreateInstance")(&final, a, out);
+@@ -282,9 +288,13 @@ VkResult VKAPI_CALL record_device(VkPhysicalDevice p,
+       if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR)
+         unified = reinterpret_cast<const VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR*>(node)->unifiedImageLayouts;
+     std::vector<std::string> names;
+-    remember(names, ci->enabledExtensionCount, ci->ppEnabledExtensionNames);
++    const auto once = encore::each_once(ci->enabledExtensionCount, ci->ppEnabledExtensionNames);  // Encore: as above
++    remember(names, std::uint32_t(once.size()), once.data());
++    auto final = *ci;
++    final.enabledExtensionCount = std::uint32_t(once.size());
++    final.ppEnabledExtensionNames = once.data();
+     auto r =
+-        vk<PFN_vkCreateDevice>(gpu.instance, "vkCreateDevice")(p, ci, a, out);
++        vk<PFN_vkCreateDevice>(gpu.instance, "vkCreateDevice")(p, &final, a, out);
+     device_creation_result = r;
+     if (r == VK_SUCCESS) {
+       unified_image_layouts = unified;
+@@ -619,6 +629,11 @@ VkResult create_device(VkPhysicalDevice physical,
      if (std::ranges::any_of(extensions, [](const auto& e) { return std::strcmp(e.extensionName, shared_image_extension) == 0; }) &&
          std::ranges::none_of(names, [](const char* n) { return std::strcmp(n, shared_image_extension) == 0; }))
        names.push_back(shared_image_extension);
@@ -102,7 +154,7 @@ diff --git a/src/runtime/gfx/gpu_device.cpp b/src/runtime/gfx/gpu_device.cpp
    }
    std::vector<std::string> legacy;
    const bool legacy_ready = xr::host_xr().available &&
-@@ -1073,6 +1079,38 @@ void discard_angle_device() {
+@@ -1073,6 +1088,38 @@ void discard_angle_device() {
    instance_enabled.clear();
    device_enabled.clear();
  }
@@ -206,17 +258,75 @@ diff --git a/src/runtime/hle/gles/gles.cpp b/src/runtime/hle/gles/gles.cpp
 diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphics.cpp
 --- a/src/runtime/hle/openxr/graphics.cpp
 +++ b/src/runtime/hle/openxr/graphics.cpp
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,10 @@
  #include "xr/dev_dump.h"
  #include "gfx/gpu_device.h"
  #include "gfx/foveation_vulkan.h"
 +#include "gfx/native_gles.h"
 +#include "hle/gles/gles_state.h"
 +#include "xr/display_memory.h"
++#include "encore/outcome.h"
  #include "xr/eye_gaze.h"
  #include "xr/math.h"
  #include "common/environment.h"
-@@ -1527,6 +1530,15 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
+@@ -139,7 +143,7 @@ XrResult create_gles_storage(Swapchain& record) {
+   // On failure the caller destroys the ring; a failed staging allocation
+   // releases its own partial storage.
+   auto result = xr_images()->create_ring(record.desc, record.textures);
+-  if (XR_FAILED(result)) return result;
++  if (XR_FAILED(result) || record.guest_only) return result;
+   if (!plain) {
+     result = xr_images()->create_staging(record.desc, record.textures, record.backing->staged());
+     if (XR_SUCCEEDED(result)) return result;
+@@ -388,6 +392,10 @@ VkFormat gl_to_vk(std::int64_t format) {
+     return VK_FORMAT_D24_UNORM_S8_UINT;
+   case 0x81a5:
+     return VK_FORMAT_D16_UNORM;
++  case 0x81a6:
++    return VK_FORMAT_X8_D24_UNORM_PACK32;
++  case 0x8cad:
++    return VK_FORMAT_D32_SFLOAT_S8_UINT;
+   default:
+     return VK_FORMAT_UNDEFINED;
+   }
+@@ -414,6 +422,9 @@ std::vector<std::int64_t> gles_swapchain_formats(const std::vector<std::int64_t>
+   if (std::any_of(host.begin(), host.end(), rgba8))
+     for (std::int64_t f : {0x8c43, 0x8058})
+       if (std::find(gl.begin(), gl.end(), f) == gl.end()) gl.push_back(f);
++  // Encore: and depth, as for Vulkan games (xrEnumerateSwapchainFormats): such a texture is the game's own
++  for (std::int64_t f : {0x81a5, 0x81a6, 0x88f0, 0x8cac, 0x8cad})
++    if (std::find(gl.begin(), gl.end(), f) == gl.end()) gl.push_back(f);
+   return gl;
+ }
+ namespace {
+@@ -1140,6 +1151,9 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
+       log::warn("xr", "The host offers no swapchain format {}; the game's depth stays its own and is not "
+                       "given to the host compositor", info->format);
+   }
++  // Encore: an OpenGL ES game's depth stays its own. The headset's runtime took it for a warp that moves with the head's position; SteamVR's
++  // on the headset turns alone, and OpenGL's depth formats have no copy into Vulkan's.
++  if (state().gles && !surface && depth_stencil_format(VkFormat(copy.format))) format_supported = guest_only = true;
+   // A host may list a depth format the GPU cannot attach (Virtual Desktop
+   // lists D24S8 on AMD): the images take the device's depth format, as the
+   // game's own images do, and the host gets that depth only if it lists it.
+@@ -1262,6 +1276,7 @@ XrResult create_swapchain(XrSession handle, const XrSwapchainCreateInfo *info, X
+ XrResult xrCreateSwapchain(XrSession handle, const XrSwapchainCreateInfo* info, XrSwapchain* out) {
+   const auto result = create_swapchain(handle, info, out, false);
+   if (XR_FAILED(result)) {
++    encore::outcome().refused = true;
+     if (info && info->type == XR_TYPE_SWAPCHAIN_CREATE_INFO)
+       log::warn("xr", "xrCreateSwapchain rejected: result={} flags={} usage={} format={} size={}x{} samples={} faces={} arrays={} mips={} next={}",
+                 int(result), info->createFlags, info->usageFlags, info->format,
+@@ -1513,7 +1528,7 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
+   }() : nullptr;
+   std::uint64_t cpu_begin = 0;
+   const bool cpu_timed = native && platform::profile_cpu_time(*native, cpu_begin);
+-  if (!r.textures.empty()) {
++  if (!r.textures.empty() && !r.guest_only) {
+     auto index = r.acquired.front();
+     if (index >= r.images.size())
+       return XR_ERROR_RUNTIME_FAILURE;
+@@ -1527,6 +1542,15 @@ XrResult xrReleaseSwapchainImage(XrSwapchain handle, const XrSwapchainImageRelea
        result = staged(r)
            ? xr_images()->stage(r.textures[index], r.backing->staged()[index], r.desc)
            : xr_images()->copy_to_image(r.textures[index], r.images[index].image, r.desc, 0, true);
@@ -235,7 +345,15 @@ diff --git a/src/runtime/hle/openxr/graphics.cpp b/src/runtime/hle/openxr/graphi
 diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapchains.cpp
 --- a/src/runtime/hle/vrapi/swapchains.cpp
 +++ b/src/runtime/hle/vrapi/swapchains.cpp
-@@ -27,6 +27,8 @@
+@@ -1,6 +1,7 @@
+ #include <set>
+ #include "common/environment.h"
+ #include "xr/dev_dump.h"
++#include "encore/outcome.h"
+ #include "common/log.h"
+ #include "core/wait.h"
+ #include "gfx/gpu_device.h"
+@@ -27,6 +28,8 @@
  #include <utility>
  #if defined(VENTURE_XR_HAS_ANGLE)
  #include "gfx/angle.h"
@@ -244,7 +362,7 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
  #include "hle/gles/gles_state.h"
  #endif
  
-@@ -119,6 +121,23 @@ XrResult apply_gles_sampler(const Ring &ring, const TextureSamplerState &s) {
+@@ -119,6 +122,23 @@ XrResult apply_gles_sampler(const Ring &ring, const TextureSamplerState &s) {
  #endif
    return XR_SUCCESS;
  }
@@ -268,7 +386,7 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
  XrResult apply_host_sampler(HostChain &h, const TextureSamplerState &s) {
    if (h.sampler_current)
      return XR_SUCCESS;
-@@ -433,6 +452,7 @@ struct Submission {
+@@ -433,6 +453,7 @@ struct Submission {
        if (XR_FAILED(released))
          return released;
        copied.insert(h.handle);
@@ -276,6 +394,14 @@ diff --git a/src/runtime/hle/vrapi/swapchains.cpp b/src/runtime/hle/vrapi/swapch
      }
      return XR_SUCCESS;
    }
+@@ -596,6 +617,7 @@ TextureSwapChain *vrapi_CreateTextureSwapChain4(const SwapChainCreate *ci) {
+   auto r = xr_images()->create_ring(ring->desc, ring->textures);
+   if (XR_SUCCEEDED(r)) r = apply_gles_sampler(*ring, ring->sampler);
+   if (XR_FAILED(r)) {
++    encore::outcome().refused = true;
+     xr_images()->destroy_ring(ring->textures);
+     log::warn("vrapi", "CreateTextureSwapChain4 images failed: {} (format={:#x}, {}x{}, layers={}, levels={}, faces={}, count={})",
+               int(r), ci->format, ci->width, ci->height, ci->array_size, ci->levels, ci->faces, ci->count);
 diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
 --- a/src/runtime/xr/angle_images.cpp
 +++ b/src/runtime/xr/angle_images.cpp
@@ -295,17 +421,38 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
    std::map<Key, ImageDesc> owned;
    // Application textures accepted as copy sources (adopt_texture); never deleted here.
    // owns_texture checks them on use; erased on a mismatch.
-@@ -280,7 +282,8 @@ public:
+@@ -119,6 +121,11 @@ class AngleImages final : public XrImages {
+     return type == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D
+          : type == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_BINDING_CUBE_MAP : GL_TEXTURE_BINDING_2D_ARRAY;
+   }
++  // Encore: a game's depth (XR_KHR_composition_layer_depth) is a texture like its others, and stays the game's (hle/openxr/graphics.cpp).
++  static bool is_depth(std::int64_t format) {
++    return format == GL_DEPTH_COMPONENT16 || format == GL_DEPTH_COMPONENT24 || format == GL_DEPTH_COMPONENT32F ||
++           format == GL_DEPTH24_STENCIL8 || format == GL_DEPTH32F_STENCIL8;
++  }
+   // The images a chain image stages to: one per layer and face.
+   static std::uint32_t staged_images(const ImageDesc &d) { return d.layers * d.face_count; }
+   struct Level {
+@@ -269,7 +276,7 @@ public:
+       return XR_ERROR_VALIDATION_FAILURE;
+     if (d.samples != 1 || (d.face_count != 1 && (d.face_count != 6 || d.layers != 1 || d.width != d.height)) ||
+         (d.gl_format != GL_RGBA8 && d.gl_format != GL_SRGB8_ALPHA8 && d.gl_format != GL_RGBA16F &&
+-         d.gl_format != GL_RGB10_A2))
++         d.gl_format != GL_RGB10_A2 && !is_depth(d.gl_format)))
+       return XR_ERROR_FEATURE_UNSUPPORTED;
+     gfx::preserve_gl_errors();
+     const auto type = target(d);
+@@ -280,7 +287,8 @@ public:
      gfx::angle_function<PFNGLGENTEXTURESPROC>("glGenTextures")(GLsizei(names.size()), names.data());
      for (auto name : names) {
        bind(type, name);
 -      if (type != GL_TEXTURE_2D_ARRAY)
-+      if (gfx::native_gles::active() && native.create({current.get(), name}, type, d)) {}
++      if (gfx::native_gles::active() && !is_depth(d.gl_format) && native.create({current.get(), name}, type, d)) {}
 +      else if (type != GL_TEXTURE_2D_ARRAY)
          gfx::angle_function<PFNGLTEXSTORAGE2DPROC>("glTexStorage2D")(type, d.mip_count, GLenum(d.gl_format),
                                                                       d.width, d.height);
        else
-@@ -305,6 +308,15 @@ public:
+@@ -305,6 +313,15 @@ public:
      if (names.size() != out.size()) return XR_ERROR_VALIDATION_FAILURE;
      for (auto name : names)
        if (!owns_texture(name, d)) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
@@ -321,7 +468,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
      const auto *text = gfx::angle_function<PFNGLGETSTRINGPROC>("glGetString")(GL_EXTENSIONS);
      if (!text || !gfx::has_extension(reinterpret_cast<const char *>(text), "GL_ANGLE_vulkan_image") ||
          !gfx::angle_proc("eglExportVkImageANGLE") || !copy_image())
-@@ -372,6 +384,11 @@ public:
+@@ -372,6 +389,11 @@ public:
      const auto start = vulkan::timing_enabled() ? monotonic_ns() : 0;
      std::unique_lock queue(gfx::gpu_device().queue_lock);
      auto current = group();
@@ -333,7 +480,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
      auto it = staging.find(&slot);
      if (!current || it == staging.end() || it->second.group != current.get() || !owns_texture(name, d) ||
          it->second.textures.size() != staged_images(d) || slot.layers.size() != staged_images(d))
-@@ -412,6 +429,7 @@ public:
+@@ -412,6 +434,7 @@ public:
    void destroy_staging(std::span<StagedImage> slots) override {
      auto current = group();
      for (auto &slot : slots) {
@@ -341,7 +488,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
        auto it = staging.find(&slot);
        if (it == staging.end()) continue;
        auto &record = it->second;
-@@ -448,8 +466,10 @@ public:
+@@ -448,8 +471,10 @@ public:
      }
      std::vector<GLuint> textures;
      for (auto name : names)
@@ -353,7 +500,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
      gfx::angle_function<PFNGLDELETETEXTURESPROC>("glDeleteTextures")(GLsizei(textures.size()),
                                                                       textures.data());
    }
-@@ -580,6 +600,7 @@ public:
+@@ -580,6 +605,7 @@ public:
      for (auto name : names) {
        adopted.erase({current.get(), name});
        unchecked.erase({current.get(), name});
@@ -361,7 +508,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
      }
    }
    XrResult copy_to_image(std::uint32_t name, VkImage image, const ImageDesc &d,
-@@ -597,6 +618,7 @@ public:
+@@ -597,6 +623,7 @@ public:
      // producer's sync in the current context before the GPU-side image copy.
      auto sync_result = wait_producer_sync(fence);
      if (XR_FAILED(sync_result)) return sync_result;
@@ -369,7 +516,7 @@ diff --git a/src/runtime/xr/angle_images.cpp b/src/runtime/xr/angle_images.cpp
      auto copy =
          reinterpret_cast<PFNGLCOPYIMAGESUBDATAPROC>(gfx::angle_proc("glCopyImageSubDataEXT"));
      if (!copy)
-@@ -709,6 +731,12 @@ public:
+@@ -709,6 +736,12 @@ public:
      return copy_failed ? error("Copying the guest XR texture failed") : XR_SUCCESS;
    }
    XrResult release_images(std::span<const VkImage> images) override {

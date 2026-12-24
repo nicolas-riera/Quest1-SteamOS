@@ -22,7 +22,9 @@ source or the binaries, **[G]** guessed.
 | 2026-12-24 | Venture 0.3.2.1 as it is, `try.sh check` | [M] arm64 code on the CPU itself, system calls trapped by seccomp, 32-bit code possible, SteamVR's OpenXR 2.19.3 accepts version 1.0 with `XR_KHR_vulkan_enable2` |
 | 2026-12-24 | `try.sh run hello-vk` | [M] refused: our plan.json had a source that the engine does not know. Fixed, to be run again |
 | 2026-12-24 | our engine, `try.sh check`, `gles` (SteamVR stopped) | [M] Qualcomm's EGL 1.5 and OpenGL ES 3.2 (`V@0555.0`) load by libhybris, draw, and have all the extensions looked for: multiview, with samples too, foveation, framebuffer fetch, ASTC. Then ANGLE all the same: `vkGetSemaphoreFdKHR: VkResult -1`. The cause and the fix are below |
-| 2026-12-24 | the same, second build | [M] the sync files work. Vulkan sees black where OpenGL drew, in RGBA8 and sRGB8, one layer or two; a texture of a gralloc buffer can be made, of two layers too. ANGLE again, and at the end `corrupted size vs. prev_size`: cause not known yet |
+| 2026-12-24 | the same, second build | [M] the sync files work. Vulkan sees black where OpenGL drew, in RGBA8 and sRGB8, one layer or two; a texture of a gralloc buffer can be made, of two layers too. ANGLE again, and at the end `corrupted size vs. prev_size`: Android 10's `libvulkan.so`: an extension named twice makes it write past its own list (`quest1_names.h`; the engine too gives each name once now) |
+| 2026-12-24 | the same, third build, `gles` | [M] **`gles: own driver`.** Shared as a compressed gralloc buffer in every format, one layer or two; memory of Vulkan's own is black or refused, whichever way. Sync files in both directions (Vulkan's there after 0.51 ms at worst), 2.71 ms for a frame drawn four times over and copied, against 3.72 with `glFinish` and a wait. Multiview, with 4 samples too, samples on one layer: right. Vulkan resolves both views, 5 times in 5. Foveation: every stripe there, everywhere |
+| 2026-12-24 | third build, `run` | [M] `hello-vk` runs. `hello-gl` ends by itself: its depth texture was refused. **QuakeQuest: 1800 frames taken by SteamVR, up to 71.6 fps** (30 to 60 in the first 15 s) **and nothing to see but black.** On ANGLE it dies at its start |
 
 On the PC the same night [T]: our engine compiles and links for arm64 (`encore-engine` 30 MB, `encore-cli` 6 MB, `encore-app` 0.1 MB); under qemu both programs start,
 find their other half as `encore-setup.py` puts it together, and refuse to play without an account; the app went through its pages in an X server with made-up
@@ -40,6 +42,7 @@ export OURS=$PWD/bin
 ./try.sh run hello-vk 25    # OpenXR and Vulkan
 ./try.sh run hello-gl 25    # OpenXR and OpenGL ES: "Own driver: in use" in what it prints
 ./try.sh run quake 40       # VrApi and OpenGL ES
+./try.sh dump quake 45      # the same, with some of its pictures as files, read at three places on their way ("Look" in the log)
 ENCORE_GLES=angle ./try.sh run quake 40    # the same on ANGLE: "Frames submitted" and the seconds of CPU beside the run before
 ```
 
@@ -132,6 +135,13 @@ forces one, for comparing.
 passes, 40 frames of two layers arrive with their rows and colours right, no descriptor is left open. The sync files are played there, with a driver that has none until it was asked three times. **[G] until the headset says so**: that
 Qualcomm's two drivers agree on a picture's layout, and that foveation works on such a texture.
 
+**Foveation did nothing in the third run** [M], on OpenGL's own texture either. The check drew one triangle, which this driver most likely draws straight into memory, without tiles [G]; foveation is tiles of fewer pixels. It
+now draws as a game does (depth, both cleared, 40 draws, 4 samples), and says what the texture answers of itself (`GL_TEXTURE_FOVEATED_FEATURE_QUERY_QCOM`); `gles` also asks for tiles by
+`GL_BINNING_CONTROL_HINT_QCOM`. Until one of them says "ok", a game's request is ignored.
+
+**The driver's shader cache** is kept between runs as Android keeps it for an application (`EGL_ANDROID_blob_cache`, the game's `com.android.opengl.shaders_cache`): 3 entries were found again at the second start of `hello-gl` [M]. An entry may
+now be 1 MiB instead of 64 KiB, since this driver keeps a whole program in one.
+
 **Vulkan**: the calls went to the driver already. What it says of itself is now the driver's too: the five extensions that our layer adds for SteamVR and
 ANGLE (timeline semaphores and others) are not shown to a game (patch 06). A game asking for `VK_EXT_fragment_density_map` finds the driver's own; the map that VrApi and
 `XR_FB_foveation_vulkan` hand out is still missing: such a game draws everything at full density [R]. That is the next thing to do for Vulkan games.
@@ -142,6 +152,26 @@ draws nothing. Its remedy, keeping every sample and resolving again, costs this 
 
 **Next, if a frame is short**: the copy to SteamVR (1216x1344 twice, some tenths of a millisecond [G]) goes away if the game draws in SteamVR's own images; its rows would then be turned by the
 layer's field of view, up and down exchanged, which SteamVR may refuse.
+
+## A frame for SteamVR
+
+2026-12-24, after the third run.
+
+**Two causes of black.** The first was ours and hid every application, SteamVR's `helloxr` too: our layer left out vrcompositor's distortion pass when nothing was streamed (`quest1_scanout.c`, fixed). With it `helloxr` is seen, and
+Quake was still black [M]. The second is most likely the next one.
+
+**Panels alone.** QuakeQuest shows its menu, its demo and its console as a single `VRAPI_LAYER_TYPE_CYLINDER2`, with no eyes in the frame (read in its source, 1.4.11) [R]. SteamVR draws panels over an application's eyes and shows black without them:
+Venture had met that on the Steam Frame, and turned the layers it draws itself into eyes. Since SteamVR 2.19 takes `XR_KHR_composition_layer_cylinder`, the cylinder was handed over as it was, alone. So the engine puts a black picture for the eyes behind any
+frame that has none (`xr/backdrop.h`, patch 07), for OpenXR games as well. That this was all of it is [G] until it is seen. `ENCORE_DRAW_CYLINDERS=1` draws the cylinder into the eyes, as before 2.19, to compare.
+
+**Which place turns a picture black** is now a question for the log: with `try.sh dump`, a few pictures are read from the game's texture by OpenGL, from the shared memory by Vulkan, and from SteamVR's image before it goes back
+(`gfx/native_gles_look.cpp`), with a verdict in words and a PPM of each; the driver's own complaints (`GL_KHR_debug`) are written too. `gles` checks the copy into such an image, turned over and scaled.
+
+**A game's depth** (`XR_KHR_composition_layer_depth` in OpenGL ES) is a texture of the game's own now, left out of the frame: SteamVR's warp on the headset is a rotation, which needs none. Before, the engine refused the texture and the game ended,
+with status 0. A game that was refused a texture and showed nothing now ends with status 3.
+
+**"verifier process failed, exit 159"**, once: not a system call that was missing in a list. The kernel traps the system calls made from a game's addresses (0x5580000000 to 0x7f80000000), and what the engine starts inherits that. The Java tools' C library
+lies at a random place below 0x7fb8000000 on this kernel, so in some starts inside [R, arm64 `mmap_base` of Linux 4.4]. They are started without the random part now (`encore/fixed_addresses.h`) [T].
 
 ## What Horizon OS did for a game, and what is done here
 

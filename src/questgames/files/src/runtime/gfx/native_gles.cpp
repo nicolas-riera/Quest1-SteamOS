@@ -368,7 +368,8 @@ void try_all() {
   if (!has_extension(extensions, "GL_EXT_memory_object_fd")) stop("GL_EXT_memory_object_fd is missing");
   std::string has;
   for (auto name : {"GL_OVR_multiview2", "GL_OVR_multiview_multisampled_render_to_texture", "GL_EXT_multisampled_render_to_texture",
-                    "GL_QCOM_texture_foveated", "GL_EXT_shader_framebuffer_fetch", "GL_KHR_texture_compression_astc_ldr"})
+                    "GL_QCOM_texture_foveated", "GL_QCOM_framebuffer_foveated", "GL_QCOM_binning_control",
+                    "GL_EXT_shader_framebuffer_fetch", "GL_KHR_texture_compression_astc_ldr"})
     has += std::format(" {}{}", has_extension(extensions, name) ? "" : "NO ", std::string_view(name).substr(3));
   step("has" + has);
   // a start that failed before may have died of a way to share: the next one begins with the way after it
@@ -471,10 +472,12 @@ void* proc(const char* name) {
   return p;
 }
 
-std::shared_ptr<Storage> allocate(GLuint, GLenum target, const Shape& shape, std::string* error) {
+std::shared_ptr<Storage> allocate(GLuint texture, GLenum target, const Shape& shape, std::string* error) {
   if (on && remembers && !shown) note();
   try {
-    return allocate_in(way_for(shape), target, shape);
+    auto storage = allocate_in(way_for(shape), target, shape);
+    storage->texture = texture;
+    return storage;
   } catch (const std::exception& e) {
     if (error) *error = std::format("{}x{}x{}: {}", shape.width, shape.height, shape.layers, e.what());
     return nullptr;
@@ -488,8 +491,10 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::u
     const auto& shape = from.shape;
     const auto source = as_srgb && from.srgb ? from.srgb : from.image;
     levels = std::clamp(levels, 1u, shape.levels);
+    const auto look = on ? Look::due(from) : nullptr;
     submit([&](VkCommandBuffer c) {
       take(c, from, source);
+      if (look) look->shared(c, source);
       barrier(c, to, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, shape.layers,
               VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
       std::vector<VkImageBlit> regions(levels);
@@ -505,10 +510,19 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::u
       const bool scaled = size.width != shape.width || size.height != shape.height;
       vk.CmdBlitImage(c, source, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, regions.data(),
                       scaled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-      barrier(c, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, levels, shape.layers,
-              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
+      auto layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      const auto becomes = [&](VkImageLayout next) {
+        barrier(c, to, layout, next, levels, shape.layers, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to_layer);
+        layout = next;
+      };
+      if (look) {
+        becomes(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        look->steamvr(c, to, size, to_layer);
+      }
+      becomes(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
       give(c, from, source);
     });
+    if (look) look->tell(bottom_up);
     picture_shown();
     return true;
   } catch (const std::exception& e) {
@@ -517,10 +531,17 @@ bool copy(const Storage& from, bool as_srgb, VkImage to, VkExtent2D size, std::u
   }
 }
 
-bool hand_over(std::string* error) {
+bool hand_over(std::string* error, const Storage* drawn) {
   try {
+    const auto look = on && drawn ? Look::due(*drawn) : nullptr;
     // the semaphore's wait holds back this and all that is submitted to the queue later
-    submit([](VkCommandBuffer) {}, true, false);
+    submit([&](VkCommandBuffer c) {
+      if (!look) return;
+      take(c, *drawn, drawn->image);
+      look->shared(c, drawn->image);
+      give(c, *drawn, drawn->image);
+    }, true, false);
+    if (look) look->tell(true);
     picture_shown();
     return true;
   } catch (const std::exception& e) {

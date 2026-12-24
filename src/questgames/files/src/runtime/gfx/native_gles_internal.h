@@ -5,6 +5,7 @@
 #include <array>
 #include <format>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -47,6 +48,36 @@ void barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout
              std::uint32_t first_layer = 0);
 // `record` between OpenGL's work before (if after_drawing) and its work after (if gl_waits). wait: until it is done.
 void submit(const std::function<void(VkCommandBuffer)>& record, bool after_drawing = true, bool gl_waits = true, bool wait = false);
+
+// Memory that the CPU reads (native_gles_look.cpp).
+struct Buffer {
+  VkBuffer buffer{};
+  VkDeviceMemory memory{};
+  std::uint8_t* bytes = nullptr;
+  explicit Buffer(VkDeviceSize size);
+  Buffer(const Buffer&) = delete;
+  ~Buffer();
+};
+void to_host(VkCommandBuffer c);
+
+// With VENTURE_XR_DUMP_DIR set (try.sh dump), some of the pictures on their way to SteamVR are read at each place they pass, told
+// of in the log and written there as files: which place it is that turns a game black.
+class Look {
+ public:
+  // nullptr, but for a few pictures some seconds apart.
+  static std::unique_ptr<Look> due(const Storage& drawn);
+  void shared(VkCommandBuffer c, VkImage image);                                          // GENERAL
+  void steamvr(VkCommandBuffer c, VkImage image, VkExtent2D size, std::uint32_t layer);  // TRANSFER_SRC_OPTIMAL
+  // After the submission, in the context that drew: reads OpenGL's texture, and says what there is.
+  void tell(bool bottom_up);
+
+ private:
+  explicit Look(const Storage& drawn);
+  const Storage& drawn_;
+  int number_ = 0, format_ = 0;
+  VkExtent2D size_{};
+  std::unique_ptr<Buffer> shared_, steamvr_;
+};
 
 // How a picture is shared (native_gles_share.cpp), the best first.
 struct Sharing {
