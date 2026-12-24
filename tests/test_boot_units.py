@@ -996,6 +996,13 @@ def test_what_the_picture_needs_is_never_given_up():
             assert int(re.search(r"^RestartSec=(\d+)", service, re.M).group(1)) >= 1, unit
 
 
+def test_steamvr_starts_over_a_vrserver_of_somebody_elses():
+    """One that a program had started while there was none kept SteamVR from starting until a reboot (2026-12-24)."""
+    unit = read(DEVICE / "holo-frame-mode.sh").split("cat > /etc/systemd/system/quest1-steamvr.service <<EOF\n")[1].split("\nEOF\n")[0]
+    end = "ExecStartPre=-+/usr/bin/pkill -KILL -x vrserver\n"  # as root, and no failure when there is none
+    assert end in unit and unit.index(end) < unit.index("ExecStart=/usr/local/bin/steamvr-q1 vrserver")
+
+
 def test_what_a_path_unit_starts_has_no_start_limit():
     """Asked for more than 5 times in 10 s (a setting switched to and fro, Steam's update channel), systemd refuses the service and
     ends the .path unit with it ("unit-start-limit-hit"): the setting did nothing more until a restart (2026-12-24)."""

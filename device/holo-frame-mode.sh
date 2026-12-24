@@ -287,6 +287,10 @@ User=steamos
 $ENV
 Environment=QUEST1_COMPAT_SPIRV=
 ExecStartPre=+/usr/bin/install -d -o steamos -g steamos -m 700 /run/user/1000
+# A vrserver that another program started: SteamVR's client library starts one for whoever asks while there is none, from the time between
+# a stop and this start. It has no headset (none of the driver's surroundings), stays for ever, and this unit's own ended at once beside it,
+# 850 times in seven minutes: a black headset until a reboot (2026-12-24). None is this unit's before its start
+ExecStartPre=-+/usr/bin/pkill -KILL -x vrserver
 # as steamos: all it writes is the user's, and as root it followed the links that any of the user's programs could put there
 ExecStartPre=/usr/local/sbin/quest1-frame-settings
 ExecStartPre=/bin/sh -c 'rm -f /home/steamos/.local/share/Steam/logs/vr*.txt /tmp/steamvr/logs/vr*.txt'
