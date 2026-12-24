@@ -1,0 +1,34 @@
+{
+ "taken": [
+  ["files/save.dat", 1200],
+  ["files/SaveGames/Slot 1.sav", 40000],
+  ["files/PlayerData.dat", 0],
+  ["files/Profiles/été 'x' $HOME.json", 10],
+  ["shared_prefs/com.example.game.v2.playerprefs.xml", 900],
+  ["files/screenshots/a.png", 3000000],
+  ["files/replay.zip", 67108864],
+  ["files/artifacts/list.txt", 5],
+  ["files/cachet.json", 5]
+ ],
+ "left": [
+  ["cache/x.json", 10],
+  ["files/Cache/x.json", 10],
+  ["files/il2cpp/Metadata/global-metadata.dat", 9000000],
+  ["files/UnityCache/Shared/x", 10],
+  ["files/mods/libhook.so", 10],
+  ["files/libs/plain", 10],
+  ["code_cache/x", 10],
+  ["files/update.APK", 10],
+  ["files/main.12.com.example.game.obb", 10],
+  ["files/classes.dex", 10],
+  ["files/level.unity3d", 10],
+  ["files/dlc/pack.bundle", 10],
+  ["files/UE4Game/X/Content/Paks/x.pak", 10],
+  ["files/video.mp4", 67108865]
+ ],
+ "never": [
+  "", "/etc/passwd", "../x", "files/../../x", "files//x", "files/./x", "files/", "files/a\\b", "files/a\nb", "files/\u0000", "files/a\ufffdb"
+ ],
+ "packages": ["com.beatgames.beatsaber", "com.Company_2.Game", "de.x"],
+ "no_packages": ["", "game", "..", "com..x", ".com.x", "com.x.", "com/x.y", "com.x y", "1com.x", "com.x;rm", "com.oculus.browser", "com.meta.worlds", "com.facebook.katana", "com.android.x", "COM.Oculus.x"]
+}
