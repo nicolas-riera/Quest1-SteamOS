@@ -150,6 +150,8 @@ int main(void) { pthread_t t; pthread_create(&t, 0, frame_loop, 0); pthread_setn
 
 @pytest.fixture
 def appwatch(root):
+    if os.name == "nt":
+        pytest.skip("reads Linux' /proc")
     spec = importlib.util.spec_from_file_location("appwatch", os.path.join(root, HERE, "appwatch.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -164,6 +166,9 @@ def test_where_a_program_waits(root, appwatch, build_native):
     try:
         script = os.path.join(root, HERE, "appwatch.py")
         seen = subprocess.run([sys.executable, script, exe, "1", "all"], capture_output=True, text=True, timeout=60)
+        # (its calls are for whoever may trace it: not another program of the same user, as Ubuntu is set)
+        if re.search(r"\n +20 x S \S+ +\?", seen.stdout):
+            pytest.skip("no program may look at another's calls here")
         assert re.search(r"frames +ran +0\.0 %.*\n +20 x S \S+ +(futex|call 202)\(0x[0-9a-f]+, 0x0, 0x0, 0x[0-9a-f]+\)", seen.stdout), seen.stdout + seen.stderr
         held = subprocess.run([sys.executable, script, exe, "stacks"], capture_output=True, text=True, timeout=60)
         if "20 x" not in held.stdout.split("frames")[-1]:
@@ -203,8 +208,8 @@ def test_a_threads_time(appwatch):
 
 def test_a_dead_compositors_socket_is_not_taken_for_a_live_one(root, tmp_path):
     """The file stays when the guard kills weston: Android's display service then never comes up, nor Android."""
-    if os.name == "nt" or not shutil.which("bash") or not hasattr(socket, "AF_UNIX"):
-        pytest.skip("needs a Linux bash")
+    if not sys.platform.startswith("linux") or not shutil.which("bash"):  # (a socket's path is too long in macOS' temporary folder)
+        pytest.skip("needs Linux")
     run, tool, bins = tmp_path / "r", tmp_path / "Lepton", tmp_path / "bin"
     for d in (run, tool / "images" / "rootfs", tool / "liblepton", bins):
         d.mkdir(parents=True)
