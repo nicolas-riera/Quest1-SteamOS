@@ -105,6 +105,7 @@
  "backup-there": "Ya tienes un respaldo de este visor",
  "backup-use": "Continuar con este",
  "backup-away": "La carpeta del respaldo no responde",
+ "backup-fat": "Esta unidad no admite archivos de más de 4 GB (FAT32)",
  "backup-away-wait": "Está en una unidad o carpeta de red que ya no está. Seguirá solo en cuanto vuelva.",
  "backup-away-help": "Vuelve a conectar la unidad o la red e inténtalo de nuevo, o elige otra carpeta: lo que ya está ahí se conserva.",
  "backup-yes": "Sí, respaldar primero",

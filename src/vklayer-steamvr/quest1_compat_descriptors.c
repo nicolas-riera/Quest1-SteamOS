@@ -20,6 +20,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyBuffer(VkDevice device, VkBuffer b, con
 	rm_forget_buffer(b);
 	su_forget_buffer(b);
 	u32_forget_buffer(b);
+	qbm_forget((uint64_t)b); // (quest1_backdrop.c)
 	device_of(device)->DestroyBuffer(device, b, alloc);
 }
 

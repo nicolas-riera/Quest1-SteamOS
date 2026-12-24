@@ -73,7 +73,8 @@ struct qd_swapchain
 	int hud_fd[Q1D_HUD_SETS][2];
 	uint32_t hud_stride_px[Q1D_HUD_SETS][2];
 	bool hud_ubwc[Q1D_HUD_SETS][2];
-	bool hud_made, hud_failed;     //!< under mutex
+	bool hud_made;                 //!< under mutex
+	uint64_t hud_failed_ns;        //!< when making them failed, 0: not. Under mutex
 	pthread_t hud_thread;          //!< makes them (qh_ready)
 	bool hud_thread_running;
 	uint64_t hud_used_ns;          //!< the last draw into them (qh_release_idle_locked)

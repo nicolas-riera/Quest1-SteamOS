@@ -105,6 +105,7 @@
  "backup-there": "Erről a headsetről már van mentésed",
  "backup-use": "Folytatás ezzel",
  "backup-away": "A mentés mappája nem válaszol",
+ "backup-fat": "Ez a meghajtó nem fogad 4 GB-nál nagyobb fájlt (FAT32)",
  "backup-away-wait": "Egy olyan meghajtón vagy hálózati megosztáson van, amely eltűnt. Amint visszatér, magától folytatódik.",
  "backup-away-help": "Csatlakoztasd újra a meghajtót vagy a megosztást, és próbáld újra, vagy válassz másik mappát: ami már ott van, megmarad.",
  "backup-yes": "Igen, előbb mentés",

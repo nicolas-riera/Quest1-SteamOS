@@ -400,44 +400,17 @@ static void obj_desc_log(const char *what, uint64_t handle)
 	pthread_mutex_unlock(&g_lock);
 }
 
-// Which bindings each descriptor set layout has, for which stages, and the set layouts of each pipeline layout.
-#define LAYOUTS 1024
-static struct { uint64_t handle; uint32_t n; uint32_t binding[64], stages[64]; } set_layouts[LAYOUTS];
-static struct { uint64_t handle; uint32_t n; uint64_t sets[8]; } pipe_layouts[LAYOUTS];
-static unsigned set_layout_next, pipe_layout_next;
+// Which bindings each pipeline layout gives to which stages (under g_lock)
+#include "quest1_layoutbind.h"
+static struct qlb_table set_layouts, pipe_layouts;
 
 //! Whether the pipeline layout gives (set, binding) to the stage; true when the layouts are unknown.
-//! The newest record of a handle is the one that counts: the driver gives a destroyed layout's handle to a new one, and
-//! the oldest record (found first before) had described another layout. The rewrite of a refused pipeline then kept a
-//! descriptor read the real layout lacks, the pipeline was refused again and vrcompositor crashed (2026-11-20, the
-//! roomview pipeline as the tracking was lost: its layout's handle was in the table twice).
 static bool layout_has(uint64_t pl, uint32_t set, uint32_t binding, uint32_t stage)
 {
-	bool known = false, has = false;
 	pthread_mutex_lock(&g_lock);
-	for (unsigned a = 1; a <= LAYOUTS && pl; a++) {
-		unsigned i = (pipe_layout_next - a) % LAYOUTS;
-		if (pipe_layouts[i].handle != pl)
-			continue;
-		if (set >= pipe_layouts[i].n) {
-			known = true;
-			break;
-		}
-		uint64_t sl = pipe_layouts[i].sets[set];
-		for (unsigned b = 1; b <= LAYOUTS && sl; b++) {
-			unsigned j = (set_layout_next - b) % LAYOUTS;
-			if (set_layouts[j].handle != sl)
-				continue;
-			known = true;
-			for (uint32_t k = 0; k < set_layouts[j].n; k++)
-				if (set_layouts[j].binding[k] == binding)
-					has = (set_layouts[j].stages[k] & stage) != 0;
-			break;
-		}
-		break;
-	}
+	const bool has = qlb_has(&pipe_layouts, pl, set, binding, stage);
 	pthread_mutex_unlock(&g_lock);
-	return !known || has;
+	return has;
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *ci,
@@ -455,17 +428,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,
 		}
 		obj_desc_set((uint64_t)*out, buf);
 		rm_note_layout(*out, ci);
-		if (ci->bindingCount <= 64) {
-			pthread_mutex_lock(&g_lock);
-			unsigned s = set_layout_next++ % LAYOUTS;
-			set_layouts[s].handle = (uint64_t)*out;
-			set_layouts[s].n = ci->bindingCount;
+		pthread_mutex_lock(&g_lock);
+		struct qlb_entry *e = qlb_put(&set_layouts, (uint64_t)*out);
+		if (e && (e->s[0] = qlb_set_new(ci->bindingCount)))
 			for (uint32_t i = 0; i < ci->bindingCount; i++) {
-				set_layouts[s].binding[i] = ci->pBindings[i].binding;
-				set_layouts[s].stages[i] = ci->pBindings[i].descriptorCount ? ci->pBindings[i].stageFlags : 0;
+				e->s[0]->b[i].binding = ci->pBindings[i].binding;
+				e->s[0]->b[i].stages = ci->pBindings[i].descriptorCount ? ci->pBindings[i].stageFlags : 0;
 			}
-			pthread_mutex_unlock(&g_lock);
-		}
+		pthread_mutex_unlock(&g_lock);
 	}
 	return r;
 }
@@ -473,8 +443,19 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,
 static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout l,
                                                              const VkAllocationCallbacks *alloc)
 {
+	pthread_mutex_lock(&g_lock);
+	qlb_del(&set_layouts, (uint64_t)l);
+	pthread_mutex_unlock(&g_lock);
 	if (rm_forget_layout(l, alloc != NULL))
 		device_of(device)->DestroyDescriptorSetLayout(device, l, alloc);
+}
+
+static VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device, VkPipelineLayout l, const VkAllocationCallbacks *alloc)
+{
+	pthread_mutex_lock(&g_lock);
+	qlb_del(&pipe_layouts, (uint64_t)l);
+	pthread_mutex_unlock(&g_lock);
+	device_of(device)->DestroyPipelineLayout(device, l, alloc);
 }
 
 static bool qd_insets_pushed(void); // quest1_compat_pipelines.c
@@ -499,15 +480,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, cons
 		for (uint32_t i = 0; i < ci->setLayoutCount && len < sizeof(buf) - 24; i++)
 			len += (size_t)snprintf(buf + len, sizeof(buf) - len, " %p", (void *)ci->pSetLayouts[i]);
 		obj_desc_set((uint64_t)*out, buf);
-		if (ci->setLayoutCount <= 8) {
-			pthread_mutex_lock(&g_lock);
-			unsigned s = pipe_layout_next++ % LAYOUTS;
-			pipe_layouts[s].handle = (uint64_t)*out;
-			pipe_layouts[s].n = ci->setLayoutCount;
-			for (uint32_t i = 0; i < ci->setLayoutCount; i++)
-				pipe_layouts[s].sets[i] = (uint64_t)ci->pSetLayouts[i];
-			pthread_mutex_unlock(&g_lock);
-		}
+		_Static_assert(sizeof(VkDescriptorSetLayout) == sizeof(uint64_t), "a handle is its number");
+		pthread_mutex_lock(&g_lock);
+		qlb_pipe(&pipe_layouts, &set_layouts, (uint64_t)*out, ci->setLayoutCount, (const uint64_t *)ci->pSetLayouts);
+		pthread_mutex_unlock(&g_lock);
 	}
 	return r;
 }

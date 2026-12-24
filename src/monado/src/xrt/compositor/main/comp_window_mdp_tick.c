@@ -380,7 +380,9 @@ direct_tick(struct mdp_target *t, int64_t vsync)
 			direct_ack_early(D);
 			D->fresh = false;
 			D->need_refresh = false;
-		} else if (commit_raw && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
+		} else if (commit_raw && !D->lens && direct_commit(t, D->buf[D->latest], D->latest, -1, direct_ack_frame(D))) {
+			// (never the eyes as they were rendered, of another size than the panels and without the lens: with no buffer free,
+			// or a warp that could not be made, what the panels show stays. 2026-12-24)
 			committed = true;
 			D->stats.raw_commits++;
 			// the panels show this frame as rendered, i.e. warped by the identity: a head that stays still

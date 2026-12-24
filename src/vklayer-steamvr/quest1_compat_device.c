@@ -184,6 +184,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const Vk
 	GET(CreateGraphicsPipelines);
 	GET(CreateDescriptorSetLayout);
 	GET(DestroyDescriptorSetLayout);
+	GET(DestroyPipelineLayout);
 	GET(CreatePipelineLayout);
 	GET(DestroyPipeline);
 	GET(CreateRenderPass);

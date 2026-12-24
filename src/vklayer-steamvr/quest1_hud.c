@@ -203,7 +203,10 @@ static void *qh_make(void *arg)
 			VkResult r = qs_import(sc, &ici, &sc->hud_ahb[s][h], &sc->hud_image[s][h], &sc->hud_memory[s][h],
 			                       &sc->hud_fd[s][h], &sc->hud_stride_px[s][h], &sc->hud_ubwc[s][h]);
 			if (r != VK_SUCCESS) {
-				LOG("head-locked overlays: buffer %d/%d: %d: they stay in the frame\n", s, h, r);
+				LOG("head-locked overlays: buffer %d/%d: %d: they stay in the frame for now\n", s, h, r);
+				pthread_mutex_lock(&sc->mutex);
+				sc->hud_failed_ns = now_ns(); // (qh_release_idle_locked frees the others)
+				pthread_mutex_unlock(&sc->mutex);
 				return NULL;
 			}
 		}
@@ -217,17 +220,23 @@ static void *qh_make(void *arg)
 	return NULL;
 }
 
-//! Whether the buffers are there; asks for them the first time (render thread).
+//! What could not be made is asked for again after this long. Once it failed, with the memory short for a moment, the head-locked overlays
+//! trembled until SteamVR's next start, and what had been made (up to ~80 MB) stayed (2026-12-24, by reading).
+#define QH_AGAIN_NS 10000000000ull
+
+//! Whether the buffers are there; asks for them when they are not (render thread).
 static bool qh_ready(struct qd_swapchain *sc)
 {
 	pthread_mutex_lock(&sc->mutex);
 	const bool made = sc->hud_made;
 	if (made) // in use from here on: qh_release_idle_locked runs on the completer thread and could free them as they are drawn to
 		sc->hud_used_ns = now_ns();
-	if (!made && !sc->hud_failed && !sc->hud_thread_running) {
+	if (!made && !sc->hud_thread_running && (!sc->hud_failed_ns || now_ns() - sc->hud_failed_ns > QH_AGAIN_NS)) {
+		sc->hud_failed_ns = 0;
 		const int e = pthread_create(&sc->hud_thread, NULL, qh_make, sc);
 		sc->hud_thread_running = e == 0;
-		sc->hud_failed = e != 0;
+		if (e)
+			sc->hud_failed_ns = now_ns();
 		if (e)
 			LOG("head-locked overlays: no thread to make their buffers (%d): they stay in the frame\n", e);
 	}
@@ -266,18 +275,17 @@ static bool qh_send_locked(struct qd_swapchain *sc, int fd)
 #define QH_IDLE_NS 10000000000ull
 static void qh_release_idle_locked(struct qd_swapchain *sc)
 {
-	if (!sc->hud_made || now_ns() - sc->hud_used_ns < QH_IDLE_NS)
+	const bool failed = sc->hud_failed_ns && sc->hud_thread_running; // (a part of them: nothing ever used one)
+	if (!failed && (!sc->hud_made || now_ns() - sc->hud_used_ns < QH_IDLE_NS))
 		return;
-	for (uint32_t i = 0; i < sc->count; i++)
+	for (uint32_t i = 0; i < sc->count && !failed; i++)
 		if (sc->hud_of[i])
 			return;
-	pthread_join(sc->hud_thread, NULL); // (done: it set hud_made)
+	pthread_join(sc->hud_thread, NULL); // (done: it set hud_made or hud_failed_ns)
 	sc->hud_thread_running = false;
 	for (int s = 0; s < Q1D_HUD_SETS; s++)
 		for (int h = 0; h < 2; h++) {
-			if (!sc->hud_image[s][h])
-				continue;
-			if (sc->hud_sent_sock == sc->mon_sock + 1) {
+			if (sc->hud_image[s][h] && sc->hud_sent_sock == sc->mon_sock + 1) {
 				struct q1d_msg m;
 				memset(&m, 0, sizeof(m));
 				m.type = Q1D_BUFFER;
@@ -286,10 +294,14 @@ static void qh_release_idle_locked(struct qd_swapchain *sc)
 				m.stream.buf = -1;
 				send(sc->mon_sock, &m, sizeof(m), MSG_NOSIGNAL);
 			}
-			qs_scene_twins_free(sc, sc->hud_image[s][h]);
-			sc->DestroyImage(sc->device, sc->hud_image[s][h], NULL);
-			sc->FreeMemory(sc->device, sc->hud_memory[s][h], NULL);
-			qs_ahb.release(sc->hud_ahb[s][h]);
+			if (sc->hud_image[s][h]) {
+				qs_scene_twins_free(sc, sc->hud_image[s][h]);
+				sc->DestroyImage(sc->device, sc->hud_image[s][h], NULL);
+			}
+			if (sc->hud_memory[s][h])
+				sc->FreeMemory(sc->device, sc->hud_memory[s][h], NULL);
+			if (sc->hud_ahb[s][h])
+				qs_ahb.release(sc->hud_ahb[s][h]);
 			sc->hud_image[s][h] = VK_NULL_HANDLE;
 			sc->hud_memory[s][h] = VK_NULL_HANDLE;
 			sc->hud_ahb[s][h] = NULL;
@@ -298,7 +310,8 @@ static void qh_release_idle_locked(struct qd_swapchain *sc)
 		}
 	sc->hud_made = false;
 	sc->hud_sent_sock = 0;
-	LOG("head-locked overlays: none for %llu s: their buffers freed\n", QH_IDLE_NS / 1000000000ull);
+	if (!failed)
+		LOG("head-locked overlays: none for %llu s: their buffers freed\n", QH_IDLE_NS / 1000000000ull);
 }
 
 //! The load variant of render pass rp (the one rpmerge continues with, else the clear-less one), or rp.

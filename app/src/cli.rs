@@ -490,7 +490,12 @@ impl Cli {
 
     // --- backups -------------------------------------------------------------------------------------------------------------------
     fn save(&mut self, d: &scan::Device, folder: PathBuf, meta: &Versions) -> engine::Res<PathBuf> {
-        let size = backup::estimate(d).map_or(500, |n| n.seconds());
+        let size = backup::estimate(d);
+        if let Some(e) = size.and_then(|n| backup::no_room(&folder, n.file)) {
+            println!("{}", t("cli-other-folder"));
+            return Err(e);
+        }
+        let size = size.map_or(500, |n| n.seconds());
         let _awake = sys::keep_awake();
         let (w, bar) = self.work(&d.serial, &[("files", 10.0), ("boot", 20.0), ("copy", size as f64), ("check", 40.0)], copy_name);
         let r = w.installer().and_then(|i| backup::Copy { agent: &i.agent, tell: w.tell.clone(), stop: w.stop.clone() }.save(&folder, meta));
@@ -521,6 +526,9 @@ impl Cli {
         println!("{}\n", bold(&t("keep-steamos")));
         let size = self.steamos_size();
         println!("  {}  {}\n", folder.display(), size.map_or(String::new(), |n| tf("at-most", &[&bytes(n.file)])));
+        if let Some(e) = size.and_then(|n| backup::no_room(&folder, n.file)) {
+            return Err(e);
+        }
         let _awake = sys::keep_awake();
         let steps: Vec<_> = backup::keep_steps(size).into_iter().chain([("first", 45.0)]).collect();
         let (w, bar) = self.work(serial, &steps, copy_name);
@@ -581,7 +589,7 @@ impl Cli {
         let r = w.restore(p, System::SteamOS, None);
         bar.end(r.is_ok());
         r?;
-        settings::set_running(None);
+        settings::whole(&serial);
         self.set.saw(Known { serial: h.serial, seen: work::now(), ..Default::default() });
         settings::save(&self.set);
         println!("{} {} {}", good("✓"), good(&t("steamos-restored")), t("steamos-restored-end"));
@@ -771,6 +779,11 @@ impl Cli {
         }
         let first = headset::link() == headset::Link::On && !self.o.yes && self.agree(&t("keep-first")).is_ok();
         let keep = first.then(|| self.o.to.clone().unwrap_or(self.set.backups.clone()));
+        if let (Some(folder), Some(n)) = (&keep, self.steamos_size())
+            && let Some(e) = backup::no_room(folder, n.file)
+        {
+            return Err(e);
+        }
         println!("{} {}", bad(&t("confirm")), t(if first { "horizon-warning-kept" } else { "horizon-warning" }));
         self.erase()?;
         let _awake = sys::keep_awake();
@@ -789,6 +802,7 @@ impl Cli {
         bar.end(r.is_ok());
         self.kept(&bar, &serial);
         r?;
+        settings::whole(&serial);
         let gone = if self.set.lists(&serial) { serial } else { self.set.chosen.clone() };
         self.set.gone(&gone);
         settings::save(&self.set);

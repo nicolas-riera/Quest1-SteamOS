@@ -248,6 +248,13 @@ pub fn set_running(r: Option<&Running>) {
     }
 }
 
+/// This headset holds something whole again, whatever an installation had begun on it: going on with that one would erase it.
+pub fn whole(serial: &str) {
+    if running().is_some_and(|r| crate::engine::same(&r.serial, serial)) {
+        set_running(None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

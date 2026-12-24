@@ -435,9 +435,25 @@ test_period(void)
 	CHECK(e.hz == 72 && e.period == (double)q1d_real_period_ns(72));
 }
 
+static void
+test_vsync_from(void)
+{
+	const int64_t p = 13888889;
+	CHECK(q1_vsync_from(100, p, 50) == 100 && q1_vsync_from(100, p, 100) == 100);
+	CHECK(q1_vsync_from(100, p, 101) == 100 + p && q1_vsync_from(100, p, 100 + p) == 100 + p);
+	CHECK(q1_vsync_from(100, p, 101 + p) == 100 + 2 * p);
+	// the panels off for three days: the same vsync as one at a time, at once
+	int64_t after = 3 * 86400 * (int64_t)1000000000 + 12345, walked = 100;
+	while (walked < after) {
+		walked += 8 * p;
+	}
+	CHECK(q1_vsync_from(100, 8 * p, after) == walked);
+}
+
 int
 main(void)
 {
+	test_vsync_from();
 	test_panels();
 	test_change();
 	test_not_offered();

@@ -105,6 +105,7 @@
  "backup-there": "Bạn đã có bản sao lưu của kính này",
  "backup-use": "Dùng bản này",
  "backup-away": "Thư mục sao lưu không phản hồi",
+ "backup-fat": "Ổ này không nhận tệp trên 4 GB (FAT32)",
  "backup-away-wait": "Nó nằm trên ổ đĩa hoặc thư mục mạng đã mất. Khi có lại, việc sẽ tự tiếp tục.",
  "backup-away-help": "Kết nối lại ổ đĩa hoặc mạng rồi thử lại, hoặc chọn thư mục khác: phần đã có vẫn được giữ.",
  "backup-yes": "Có, sao lưu trước",
