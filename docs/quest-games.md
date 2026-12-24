@@ -454,6 +454,74 @@ A VrApi game's floor-level tracking space was STAGE itself; it is LOCAL_FLOOR no
 The log proves it: `xr: Recenter: the head is at x= z= yaw= in STAGE`, then `xr-space: recentered floor-level space: head x=+0.00 ... z=+0.00 yaw=+0.0`;
 the probe's lines (`after-recenter`, `periodic`) say x, z and yaw too. Not run on the headset yet.
 
+## The saves of the games
+
+2026-12-24. The PC app keeps the saves of the installed games before an installation erases Horizon OS, and Encore's games get them; the same the
+other way. Tested against made-up headsets and folders [T]; **nothing of it has run on a headset**.
+
+### Where a game's save is on Horizon OS, and who can read it
+
+A Quest 1 with Meta's last system (v50, Android 10), as seen by `adb shell` without root (`recon/`: `id.txt`, `mount.txt`, `getprop.txt`, `listings.txt`, `services.txt`):
+
+| Place | What is there | With adb, no root |
+| --- | --- | --- |
+| `/sdcard/Android/data/PKG/files` | Unity's `persistentDataPath`, most games' files | **yes, read and write**: `shell` is in `sdcard_rw`, and `/sdcard` is sdcardfs with `gid=1015,mask=6` [R]. sdcardfs gives what is written there to the game by the folder's name, not by who wrote it [G] |
+| `/sdcard/PKG` | a few older apps | yes, the same |
+| `/sdcard/UE4Game/PROJECT/...` and other folders named by the game | some Unreal games, ports | readable, but nothing says which game's they are: **not taken** |
+| `/sdcard/Android/obb/PKG` | the game's expansion files | readable; no save, not taken |
+| `/data/data/PKG` | `shared_prefs` (Unity's PlayerPrefs), `databases`, `files` | **no** |
+| the same, `run-as PKG` | | only for an app built as debuggable: none of the store's. Not used |
+| the same, `adb backup` | | Android's backup service, `bu` and its question's app are still in v50 [R], but Meta writes that `adb backup` [is not supported](https://developers.meta.com/horizon/documentation/unity/ps-cloud-backup/); each run would need a yes in the headset, and a game can refuse it (`allowBackup`). Not tried, not used |
+
+**Nor from outside of Android.** The app's micro Linux sees the same partition before the wipe, but `userdata` is encrypted file by file
+(`fileencryption=ice` in `fstab.monterey`, `ro.crypto.type=file`), `/sdcard` included (it is `/data/media/0`). The keys are bound to the headset's keymaster and are only there
+once Android has started. A full backup ([app.md](app.md)) holds these files as they are, for that headset and that system alone; no save can be taken out of it.
+
+So what is kept is **the part of the saves that adb can read**. A game that keeps its progress in PlayerPrefs, or a part of it, loses that part, and nothing outside of
+the game tells which games these are. What Meta's cloud keeps stays on Meta's side. The app says "Keep the game saves that can be read", and wherever it names a file made on Horizon OS:
+"Some games also keep progress where Horizon OS lets no PC read it. That part is not in a file made there."
+
+### What is taken
+
+- **Games**: the installed packages that did not come with the system (`pm list packages -3`), without Meta's own (`com.oculus.`, `com.meta.`, `com.facebook.`) and Android's.
+- **Files**: what the game wrote for itself. Left out: caches (`cache`, `UnityCache`), what Unity takes out of the APK (`il2cpp`), mods and libraries, files of a game's own kinds
+  (`apk`, `obb`, `pak`, `assets`, `bundle`...), and any file over 64 MB, which is something downloaded. Nothing that runs, whatever its name: neither ELF, nor DEX, nor scripts.
+- **A game with more than 5000 files or 1 GB left after that** is left out whole: it keeps something else there. The app says how many games and how much before it
+  starts, and writes what was left out to its log.
+- The rules are written twice, `app/src/engine/saves.rs` and `device/quest1-saves.py`, and checked on one list, `tests/saves_cases.json`.
+
+### The file
+
+`Oculus Quest SERIAL 2026-12-24 game saves.q1saves`, in the folder of the backups: a line of JSON (when, which headset, which system, how many files of which game, the hash of the rest), then
+a tar compressed with zstd. It is read again whole once made, and before each use. It is not bound to a headset and can be used as often as one likes. Its members are
+`PKG/data/...`, `PKG/shared/...` and, from Encore only, `PKG/private/...`; a file with anything else in it (a link, `..`, a program, Meta's packages) is refused whole.
+
+From Horizon OS each file is compared with the SHA-256 the headset gives of it. The game is closed first (`am force-stop`).
+
+### In Encore
+
+| Android | The engine's folder (`runtime/hle/libc/vfs.cpp`), under `~/.local/share/encore/data/data/users/ACCOUNT/PKG` |
+| --- | --- |
+| `/sdcard/Android/data/PKG` | `external-data` |
+| `/sdcard/PKG` | `external/PKG` |
+| `/data/data/PKG` | the folder itself: `files`, `shared_prefs`, `databases`, `no_backup` |
+
+After an installation nobody is signed in yet, so the account is not known. `quest1-saves put` (over the cable, as Steam's user) leaves the saves in `~/.local/share/encore/saves/PKG`, and `encore-cli play` moves them to their
+place at the game's next start, once Meta said that the account owns the game and while it does not run (`encore/saves.h`). What the game had there is moved to
+`~/.local/share/encore/saves-kept/PKG-DATE` first; the two last ones of each game stay.
+
+`quest1-saves get` gives the same places back, the private one too: from Encore a save is whole. Of a game that two accounts played, the one played last; saves that no game
+has taken yet count as its own.
+
+### Back on Horizon OS
+
+The page of the way back offers to keep Encore's saves first, while SteamOS still runs. Once the games are installed again and USB debugging is allowed, "Game saves", "Restore" on the headset's page puts them there:
+
+- only to the games that are installed; the others are counted, and the same file can be used again later;
+- what these games have by then goes to a file of its own first (folder `Replaced saves`), and a file that could not be copied is left alone;
+- each file is pushed, then compared by its hash. Files of the old state that the new one does not have are removed, so that two states are not mixed;
+- **the private part cannot be written** without root. Those games are counted as "only in part": a game that keeps everything in PlayerPrefs starts anew there.
+
 ## The menu button
 
 2026-12-24. Meta's contract: the left Menu button is the game's, the right Oculus button alone the system's. Our driver gave SteamVR both as `/input/system`. A game's

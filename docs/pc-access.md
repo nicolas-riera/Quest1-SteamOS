@@ -7,6 +7,7 @@ headset for them while the app does not use them (the user, 2026-12-23).
 | | |
 | --- | --- |
 | `device/holo-pc-access.sh`, `device/quest1-pc.py` | the headset's side: the sockets, and `quest1-pc`, the command the app runs |
+| `device/quest1-saves.py` | the saves of Encore's games, a tar in or out over ssh ([quest-games.md](quest-games.md), "The saves of the games") |
 | `src/smblinks/` | a folder deleted from the PC takes its symbolic links with it, never what they point to |
 | `tools/q1pc.py` | the PC's side without the app, for Windows and Linux: every call below, to copy into the app |
 | `tests/test_pc_access.py` | who gets in, what the disk is made of, what the page shows |
