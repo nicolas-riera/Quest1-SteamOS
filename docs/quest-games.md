@@ -408,6 +408,16 @@ pinch too) go there instead of `/input/system` (`src/steamvr-quest1/quest_game.h
 A game runs while the process whose PID `encore-run` leaves in `$XDG_RUNTIME_DIR/encore-game` is `encore-cli`: a crash or a killed launcher leaves nothing
 stuck. The driver looks three times a second. A press goes where it began. Not run on the headset yet.
 
+## WMR controllers
+
+A game is told it has Touch controllers; on SteamVR's side the engine binds what each controller has (`common/controls.h` of Venture's, `kProfiles`). The G2 has the
+Touch's buttons, its own profile (`hp/mixed_reality_controller`). The reference and Samsung controllers (`microsoft/motion_controller`): trigger, grip (a click, so 0 or 1),
+stick and its click, the menu button (SteamVR reads it as `application_menu`, which our driver has), and A/X and B/Y by the trackpad's lower and upper half, as
+Steam Link VR gets them ([wmr-controllers.md](wmr-controllers.md)). Not quite the same: the halves here are SteamVR's `dpad_down` and `dpad_up` (a click outside the
+pad's middle and nearer the top or bottom than a side; no touch), Steam Link's are every point of the half, touched or clicked. A session without one says `Unable to find input profile for
+holographic_controller` [M]; with one connected, whether SteamVR takes the game's bindings or remaps the Touch's (its file puts X and Y on the same halves
+[R]) is to be seen. Not tried with a game.
+
 ## Building
 
 `src/questgames/build.sh SOURCES WORK OUT`: on arm64, or on a PC with `TOOLCHAIN=cross.cmake` in an Ubuntu 22.04 root with clang 22 and the arm64 libraries
